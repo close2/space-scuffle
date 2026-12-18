@@ -6,7 +6,7 @@
 //! of that hold for its owner. This module answers, from the catalog and ownership alone, which
 //! exits share a hold ([`SimWorld::same_hold`]) and which passengers a carrier's hold holds
 //! ([`SimWorld::hold_passengers`]), and moves a dead exit's cargo to a surviving exit before
-//! the reap ([`SimWorld::relink_hold_cargo`]).
+//! the reap ([`SimWorld::relink_hold_cargo`]); only a completed exit can receive it (Q0205 U-15).
 //!
 //! # How it fits
 //! A passenger's `transport_carrier` stays the one authoritative fact that it is aboard: it
@@ -21,8 +21,8 @@
 //!   live exit until the re-link moves them.
 //! - The re-link keeps each passenger's `boarding_seq`, so the hold's load order is unchanged.
 //! - Validation lets a passenger link to an incomplete carrier only when that carrier is a hold
-//!   exit (an emerging exit may inherit cargo); admission still refuses loading into or
-//!   unloading from one.
+//!   exit; the re-link never creates such a link (Q0205 U-15 (b)), and admission refuses loading
+//!   into or unloading from an incomplete exit.
 
 use crate::{Entity, SimWorld, UnitCatalog};
 use sim_types::{EntityId, HoldId, PlayerId};
@@ -88,18 +88,21 @@ impl SimWorld {
                 .is_some_and(|key| live_exit_hold(&self.entities, &self.catalog, b) == Some(key))
     }
 
-    /// The live exit of hold `key` that the hold's cargo passes to: completed exits first, then
-    /// incomplete ones (an emerging exit, Q0205 U-15), each by lowest id (D-6).
+    /// The live exit of hold `key` that the hold's cargo passes to: the **completed** exit with the
+    /// lowest id (D-6). An emerging exit never keeps the hold alive (Q0205 U-15 (b), plan
+    /// Amendment 4), so with only emerging exits left the result is `None` and the cargo dies
+    /// with the dead exit.
     pub(crate) fn hold_successor(&self, key: (PlayerId, HoldId)) -> Option<EntityId> {
         self.entities
             .values()
             .filter(|entity| {
                 entity.is_alive()
+                    && entity.is_completed
                     && !entity.is_loaded_in_transport()
                     && exit_hold(&self.catalog, entity) == Some(key)
             })
-            .min_by_key(|entity| (!entity.is_completed, entity.id))
             .map(|entity| entity.id)
+            .min()
     }
 
     /// The entities aboard `carrier`'s hold, dead ones awaiting reap included (see
@@ -217,8 +220,8 @@ mod tests {
         Ok(())
     }
 
-    /// D-6, Q0205 U-15: the successor is a completed exit before an incomplete one, then the
-    /// lowest id; an exit of another owner never is.
+    /// D-6, Q0205 U-15 (b): the successor is the completed exit with the lowest id; an emerging
+    /// exit and an exit of another owner never are.
     #[test]
     fn the_successor_is_completed_first_then_lowest_id() -> TestResult {
         let (mut world, a_kind, b_kind) = world_with_exits()?;
@@ -234,12 +237,16 @@ mod tests {
         let key = super::live_exit_hold(&world.entities, &world.catalog, a).ok_or("an exit")?;
         assert_eq!(world.hold_successor(key), Some(a));
         kill(&mut world, a)?;
-        assert_eq!(world.hold_successor(key), Some(complete), "completed first");
+        assert_eq!(
+            world.hold_successor(key),
+            Some(complete),
+            "the completed exit, not the lower-id emerging one"
+        );
         kill(&mut world, complete)?;
         assert_eq!(
             world.hold_successor(key),
-            Some(emerging),
-            "then an emerging exit"
+            None,
+            "an emerging exit is never a successor"
         );
         kill(&mut world, emerging)?;
         assert_eq!(world.hold_successor(key), None, "no exit is left");
