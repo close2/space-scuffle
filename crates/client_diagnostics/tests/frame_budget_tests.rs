@@ -292,11 +292,10 @@ fn the_arena_is_decorated_by_the_shipped_scatter() -> Result<(), Box<dyn Error>>
     use asset_baker::doodads::DoodadCatalog;
 
     let spec = spec()?;
-    let decor = spec
-        .map
-        .decor
-        .clone()
-        .expect("invariant: the shipped spec decorates the arena (plan 2026-12-16-map-look T-4)");
+    let decor =
+        spec.map.decor.clone().expect(
+            "invariant: the shipped spec decorates the arena (plan 2026-12-16-map-look T-4)",
+        );
     let work = tempfile::tempdir()?;
     let root = fixture::build_fixture_root(&spec, &assets(), work.path())?;
     let map_path = root.join(&spec.map.file);
@@ -312,7 +311,10 @@ fn the_arena_is_decorated_by_the_shipped_scatter() -> Result<(), Box<dyn Error>>
     };
     assert_eq!(file, scatter(None, &request, theme, &site)?);
     let layout = validate(&file, &spec.map.theme, theme, &site)?;
-    assert!(!layout.sprites.sprites.is_empty(), "the arena holds no sprite");
+    assert!(
+        !layout.sprites.sprites.is_empty(),
+        "the arena holds no sprite"
+    );
     assert!(!layout.decals.decals.is_empty(), "the arena holds no decal");
     let definition = client::runtime_battle::BattleDefinition::load(
         &root,
