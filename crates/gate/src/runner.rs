@@ -644,6 +644,7 @@ fn write_reuse_stamp(
         overlapped_flakes: Vec::new(),
         resumed_targets: Vec::new(),
         resumed_steps: Vec::new(),
+        gpu_lanes: None,
     };
     stamp.write(dir).map_err(|error| error.to_string())
 }
@@ -1213,7 +1214,13 @@ fn run_tests(
     };
     let memory = MemorySource::discover();
     let limits = memory_limits(options, &memory);
-    let scheduler = Scheduler::new(options.jobs, jobs.clone(), limits);
+    println!(
+        "step test: GPU lanes {} (from {})",
+        options.gpu_lanes,
+        crate::cli::GPU_DRIVER_VAR
+    );
+    let scheduler =
+        Scheduler::with_gpu_lanes(options.jobs, jobs.clone(), limits, options.gpu_lanes);
     let ledger = GpuLedger::for_run(std::env::var_os(LEDGER_VAR), at.log_dir);
     let run = LaneRun {
         root: context.git.root(),
@@ -1363,7 +1370,10 @@ fn recorded(options: &RunOptions) -> (BTreeMap<String, Duration>, BTreeMap<Strin
             timings.insert(target.target.clone(), Duration::from_millis(target.wall_ms));
         }
     }
-    (timings, peak_estimates(&stamps, &host_name()))
+    (
+        timings,
+        peak_estimates(&stamps, &host_name(), options.gpu_lanes),
+    )
 }
 
 /// Writes the stamp of a green run, or says why there is none. `start` is the clean tree the run
@@ -1442,6 +1452,7 @@ fn stamp_run(
         overlapped_flakes: overlapped.to_vec(),
         resumed_targets: report.resumed.targets.keys().cloned().collect(),
         resumed_steps: report.resumed.steps.clone(),
+        gpu_lanes: Some(options.gpu_lanes),
     };
     let dir = stamp_dir(options).map_err(|error| error.to_string())?;
     stamp.write(&dir).map_err(|error| error.to_string())

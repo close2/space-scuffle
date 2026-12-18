@@ -140,18 +140,21 @@ SuiteCatalog(
         // Each also runs when its own file or a support file it loads changes; the rules below
         // add the renderer, HUD-window, live-sync and shader paths. The caps below bound the
         // binaries whose in-process apps and children together passed 6 GiB (Amendment 4).
+        // Every other GPU target is capped at 4, CI's four CPUs: on lavapipe nothing serialises
+        // the children, and libtest's default of one thread per CPU would start 16 clients at
+        // once on the development server (note 2026-12-18-gpu-lavapipe-default D-3).
         // Two parents, each a whole skirmish client in a window child (the HUD and the hangar,
         // B-230). On lavapipe (CI) libtest's four threads ran both at once: 9.4 GiB anonymous plus
         // 8.9 GiB shared (Xvfb and lavapipe images), 14.1 GiB in all, measured on four CPUs; it
         // lost the 16 GB runner in runs 46247520093, 46255211561, 46293107059 and 46296316345.
         // One thread: 7.7 GiB.
         "client/battle_hud_window_tests": (class: Gpu, test_threads: Some(1)),
-        "client/battle_result_window_tests": (class: Gpu),
+        "client/battle_result_window_tests": (class: Gpu, test_threads: Some(4)),
         // The capture path (plan 2026-11-17-gpu-test-readback T-1): one lab program as a window
         // child and as an offscreen child, compared pixel for pixel.
-        "client/capture_path_gpu_tests": (class: Gpu, shard: Some(1)),
-        "client/combat_fx_slot_gpu_tests": (class: Gpu),
-        "client/concealment_gpu_tests": (class: Gpu),
+        "client/capture_path_gpu_tests": (class: Gpu, test_threads: Some(4), shard: Some(1)),
+        "client/combat_fx_slot_gpu_tests": (class: Gpu, test_threads: Some(4)),
+        "client/concealment_gpu_tests": (class: Gpu, test_threads: Some(4)),
         // A matted atlas in the glass bubble (plan 2026-12-09-grey-backdrop-ml-matting WP-C, G-2 and
         // G-3): one Visual Lab child and three shots of one sphere; the parent bakes the plated
         // fixture first, so the plates import selects it too.
@@ -167,7 +170,7 @@ SuiteCatalog(
             "assets/{shaders/glass_shadow.wgsl,catalog/bubble_optics.ron}",
         ]),
         // The burrowed mover on screen (plan 2026-12-08-zerg-burrow C-3).
-        "client/burrow_mover_gpu_tests": (class: Gpu),
+        "client/burrow_mover_gpu_tests": (class: Gpu, test_threads: Some(4)),
         // The attack snapshot on real shaders (plan 2026-11-24-attacker-snapshot WP3): two children,
         // three shots and a sandbox watch. Each child is a whole skirmish client; on lavapipe (CI)
         // the two ran at once and left 2.4 GB of the 16 GB runner (run 46074381310): one thread.
@@ -207,57 +210,57 @@ SuiteCatalog(
         ]),
         // A selected structure's rally (plan 2026-11-23-production-queue WP5): one child, three
         // shots.
-        "client/rally_gpu_tests": (class: Gpu),
+        "client/rally_gpu_tests": (class: Gpu, test_threads: Some(4)),
         // A selected unit's order path (plan 2026-12-02-small-fixes-round N-4, B-249): one child,
         // three shots.
-        "client/order_path_gpu_tests": (class: Gpu),
+        "client/order_path_gpu_tests": (class: Gpu, test_threads: Some(4)),
         // Review captures of the air shadow over a cliff (plan 2026-11-30-terrain-and-air-indicators
         // §6.2): an ignored parent that runs one child only when its review variable is set.
-        "client/air_indicator_review_gpu_tests": (class: Gpu),
+        "client/air_indicator_review_gpu_tests": (class: Gpu, test_threads: Some(4)),
         // Captures of Graviton Beam's lift, Neural Parasite's control and Microbial Shroud's cloud
         // (plan 2026-12-08-control-spells §7, WP5): an ignored parent that runs one child only
         // when its capture variable is set.
-        "client/control_spells_gpu_tests": (class: Gpu),
+        "client/control_spells_gpu_tests": (class: Gpu, test_threads: Some(4)),
         // Review captures of a garrisoned Bunker firing (plan 2026-12-09-bunker-garrison WP5):
         // an ignored parent that runs one child only when its review variable is set.
-        "client/garrison_review_gpu_tests": (class: Gpu),
+        "client/garrison_review_gpu_tests": (class: Gpu, test_threads: Some(4)),
         // GPU captures of a cliff walker's glide and a cliff jumper's flight (plan
         // 2026-12-10-cliff-walkers-and-jumpers P-15, WP4): an ignored parent that runs its
         // children only when its capture variable is set.
-        "client/cliff_movers_gpu_tests": (class: Gpu),
+        "client/cliff_movers_gpu_tests": (class: Gpu, test_threads: Some(4)),
         // Review captures of ground units on a straight diagonal cliff (plan
         // 2026-12-01-straight-diagonal-cliffs §5.2): an ignored parent that runs one child only
         // when its review variable is set. Its CPU twin, `client/diagonal_cliff_tests`, is a
         // `fast` target and needs no entry: every change under crates/client selects it.
-        "client/diagonal_cliff_review_gpu_tests": (class: Gpu),
+        "client/diagonal_cliff_review_gpu_tests": (class: Gpu, test_threads: Some(4)),
         // Review captures of a consumed builder becoming its building (plan
         // 2026-12-10-faction-construction §10, WP5): an ignored parent that runs one child only
         // when its review variable is set.
-        "client/faction_construction_review_gpu_tests": (class: Gpu),
+        "client/faction_construction_review_gpu_tests": (class: Gpu, test_threads: Some(4)),
         // A body drawn tangent to a cliff wall is not cut by the cliff (plan
         // 2026-11-30-terrain-and-air-indicators G-1): one offscreen child, two shots.
-        "client/cliff_contact_gpu_tests": (class: Gpu, shard: Some(1), triggers: [
+        "client/cliff_contact_gpu_tests": (class: Gpu, test_threads: Some(4), shard: Some(1), triggers: [
             "crates/client/src/{terrain/**,scene_controller.rs,bubble_shader.rs}",
             "assets/shaders/terrain*",
         ]),
         // A reused render entity renders as a fresh one (plan 2026-11-29-render-entity-pool R-8):
         // two offscreen children, three shots each, compared bit for bit.
-        "client/render_pool_gpu_tests": (class: Gpu, shard: Some(2), triggers: [
+        "client/render_pool_gpu_tests": (class: Gpu, test_threads: Some(4), shard: Some(2), triggers: [
             "crates/client/src/{scene_controller.rs,render_pool.rs,indicators.rs,bubble_shader.rs}",
         ]),
         // Mode atlases in a real battle (plan 2026-11-09-effect-visualization WP13): one child,
         // three shots.
-        "client/mode_atlas_gpu_tests": (class: Gpu),
-        "client/dome_fill_tests": (class: Gpu),
+        "client/mode_atlas_gpu_tests": (class: Gpu, test_threads: Some(4)),
+        "client/dome_fill_tests": (class: Gpu, test_threads: Some(4)),
         // The low-health look (plan 2026-11-09-effect-visualization Amendment 33, B-120): one
         // child, fourteen shots of one bubble.
-        "client/damage_look_gpu_tests": (class: Gpu, shard: Some(1)),
+        "client/damage_look_gpu_tests": (class: Gpu, test_threads: Some(4), shard: Some(1)),
         // The heaviest target under CI's per-target limit (13 GiB, ci.yml): 12.2 GiB of anonymous
         // plus shared memory at two threads on four CPUs, and still 11.0 GiB at one (447 s against
         // 201 s), because one windowed test holds most of it.
         "client/editor_app_tests": (class: Gpu, test_threads: Some(2), shard: Some(1)),
         // The effect blocks (plan 2026-11-09-effect-visualization WP4): one child, eight shots.
-        "client/effect_gpu_tests": (class: Gpu),
+        "client/effect_gpu_tests": (class: Gpu, test_threads: Some(4)),
         // The slice's effects (WP6b): three parents, three lab children each, at 1280x720. One
         // thread: each child is a whole client, and on lavapipe they would run at once.
         "client/effect_slice_gpu_tests": (class: Gpu, test_threads: Some(1), shard: Some(1)),
@@ -269,15 +272,15 @@ SuiteCatalog(
         // render the identity scene (GPU aging with read-back, CPU aging, forced full copies).
         // Selected like the identity scene: `effects/**`, `assets/shaders/**`, `effects.ron`.
         "client/decal_age_gpu_tests": (class: Gpu, test_threads: Some(1), shard: Some(2)),
-        "client/flipbook_clock_gpu_tests": (class: Gpu),
-        "client/lab_portrait_gpu_tests": (class: Gpu),
+        "client/flipbook_clock_gpu_tests": (class: Gpu, test_threads: Some(4)),
+        "client/lab_portrait_gpu_tests": (class: Gpu, test_threads: Some(4)),
         // On lavapipe (CI) a GPU child keeps its textures in host memory and no GPU lock
         // serializes the children, so each test thread runs a whole client at once: four threads
         // reached 10.6 GiB of private memory (20 GiB of RSS) and lost the 16 GB CI runner; one
         // thread peaks at 4.1 GiB (Amendment 5). On radv the GPU lock serializes the children anyway.
         "client/gpu_validation_tests": (class: Gpu, test_threads: Some(1), shard: Some(1)),
         "client/lab_scene_tests": (class: Gpu, test_threads: Some(4), shard: Some(1)),
-        "client/round2_visual_tests": (class: Gpu),
+        "client/round2_visual_tests": (class: Gpu, test_threads: Some(4)),
         // Seventeen in-process battle apps and one offscreen client child. At libtest's four
         // threads it reached 9.2 GiB anonymous on CI (run 46290520730) and, with the child's
         // shared memory, 10.9 GiB in all measured; at two, 9.0 GiB in 41 s on four CPUs.
@@ -296,9 +299,9 @@ SuiteCatalog(
         // Area and tether looks (plan 2026-11-09-effect-visualization WP10): one parent, a whole
         // skirmish client in its child. One thread, as for the status looks.
         "client/area_link_gpu_tests": (class: Gpu, test_threads: Some(1), shard: Some(1)),
-        "client/terrain_tests": (class: Gpu),
+        "client/terrain_tests": (class: Gpu, test_threads: Some(4)),
         // The frame-budget smoke run renders the 400-unit scenario through the real renderer.
-        "client_diagnostics/frame_budget_tests": (class: Gpu, triggers: [
+        "client_diagnostics/frame_budget_tests": (class: Gpu, test_threads: Some(4), triggers: [
             "crates/client/src/{bubble_shader.rs,bubble_optics.rs,render_compatibility.rs,flipbook_clock.rs,vfx.rs,vfx/**,smog/**,terrain/**,camera.rs}",
             "crates/client/tests/support/gpu_run.rs",
         ]),
@@ -316,7 +319,7 @@ SuiteCatalog(
             "crates/client/tests/support/gpu_run.rs",
         ]),
         // Its `shell_order_audit::gpu_tests` start the real renderer to check the pipeline cache.
-        "client_diagnostics/lib": (class: Gpu, triggers: [
+        "client_diagnostics/lib": (class: Gpu, test_threads: Some(4), triggers: [
             "crates/client/src/{bubble_shader.rs,render_compatibility.rs}",
             "crates/client/tests/support/gpu_run.rs",
         ]),

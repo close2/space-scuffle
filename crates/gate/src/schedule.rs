@@ -39,9 +39,16 @@
 //!   its estimate stays within the ceiling.
 //! - L-4: when nothing is running, the next job starts whatever its estimate and the live
 //!   reading say, so a run can become sequential but never deadlocks.
+//! - L-5 (note 2026-12-18-gpu-lavapipe-default D-4): the GPU lane policy follows the driver of
+//!   the GPU children. With [`GpuLanes::Serial`] (children on the physical GPU, one at a time
+//!   under the GPU lock) L-1 to L-3a hold as written. With [`GpuLanes::Shared`] (children on
+//!   `lavapipe`, no lock) the GPU lane stays, so GPU jobs still run beside the valgrind phase,
+//!   and every free general lane takes the longer of the first general job and the first GPU job
+//!   that fit (L-3), with no limit on GPU jobs at once; only memory admission bounds them.
 
 use crate::catalog::TestClass;
 use crate::workspace::TargetId;
+use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 use std::fmt;
 use std::time::Duration;
@@ -90,8 +97,8 @@ pub enum Lane {
     Valgrind,
     /// The dedicated GPU lane.
     Gpu,
-    /// A second GPU job on the general lane of this number, from 1, once the general queue is
-    /// empty (L-3a).
+    /// A GPU job on the general lane of this number, from 1: a second one once the general queue
+    /// is empty (L-3a), or any one under [`GpuLanes::Shared`] (L-5).
     SecondGpu(usize),
     /// The general lane of this number, from 1.
     General(usize),
@@ -114,6 +121,38 @@ impl fmt::Display for Lane {
             Self::SecondGpu(_) => f.write_str("GPU2"),
             Self::General(number) => write!(f, "L{number}"),
         }
+    }
+}
+
+/// How GPU jobs share the lanes (L-5), which follows the driver their children run on.
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
+pub enum GpuLanes {
+    /// Children on the physical GPU take the GPU lock one at a time, so a second GPU job adds
+    /// only waiting: one GPU lane, and a second GPU job only once the general queue is empty.
+    /// What every run did before the policy existed.
+    #[default]
+    Serial,
+    /// Children on `lavapipe` take no lock and run at once: GPU jobs run on every lane within
+    /// the memory limits.
+    Shared,
+}
+
+impl GpuLanes {
+    /// The policy's name in progress lines and the stamp.
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Serial => "serial",
+            Self::Shared => "shared",
+        }
+    }
+}
+
+impl fmt::Display for GpuLanes {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.name())
     }
 }
 
@@ -163,6 +202,8 @@ pub struct Scheduler {
     limits: MemoryLimits,
     /// Whether the last [`Scheduler::take`] held back a job only because of memory.
     held_for_memory: bool,
+    /// How GPU jobs share the lanes (L-5).
+    gpu_lanes: GpuLanes,
 }
 
 /// Sorts longest-first, ties by target.
@@ -176,9 +217,22 @@ fn longest_first(mut jobs: Vec<Job>) -> VecDeque<Job> {
 }
 
 impl Scheduler {
-    /// A scheduler for `lanes` lanes (zero is read as one) within `limits`.
+    /// A scheduler for `lanes` lanes (zero is read as one) within `limits`, with GPU jobs on
+    /// [`GpuLanes::Serial`] lanes.
     #[must_use]
     pub fn new(lanes: usize, work: Vec<Job>, limits: MemoryLimits) -> Self {
+        Self::with_gpu_lanes(lanes, work, limits, GpuLanes::Serial)
+    }
+
+    /// A scheduler for `lanes` lanes (zero is read as one) within `limits`, with GPU jobs
+    /// sharing the lanes as `gpu_lanes` says (L-5).
+    #[must_use]
+    pub fn with_gpu_lanes(
+        lanes: usize,
+        work: Vec<Job>,
+        limits: MemoryLimits,
+        gpu_lanes: GpuLanes,
+    ) -> Self {
         let lanes = lanes.max(1);
         let dedicated = lanes > 1
             && work
@@ -203,6 +257,7 @@ impl Scheduler {
             running: Vec::new(),
             limits,
             held_for_memory: false,
+            gpu_lanes,
         }
     }
 
@@ -278,6 +333,9 @@ impl Scheduler {
             }
         }
         let free = self.lanes.iter().position(|busy| !busy)? + 1;
+        if self.gpu_lanes == GpuLanes::Shared {
+            return self.take_shared(free, live_mib);
+        }
         if self.general.is_empty() {
             return self.take_second_gpu(free, live_mib);
         }
@@ -291,6 +349,35 @@ impl Scheduler {
         };
         let job = self.general.remove(index)?;
         Some(self.start(job, Lane::General(free)))
+    }
+
+    /// L-5, [`GpuLanes::Shared`]: the free general lane `free` takes the longer of the first
+    /// general job and the first GPU job that fit; ties go to the general job. A GPU job taken
+    /// here runs on [`Lane::SecondGpu`], so the progress lines show it as a GPU job.
+    fn take_shared(&mut self, free: usize, live_mib: Option<u64>) -> Option<(Job, Lane)> {
+        let first_fit =
+            |queue: &VecDeque<Job>| queue.iter().position(|job| self.fits(job.mib(), live_mib));
+        let general = first_fit(&self.general);
+        let gpu = first_fit(&self.gpu);
+        let expected = |queue: &VecDeque<Job>, index: Option<usize>| {
+            index.and_then(|i| queue.get(i)).map(|job| job.expected)
+        };
+        let take_gpu = match (expected(&self.general, general), expected(&self.gpu, gpu)) {
+            (None, None) => {
+                self.held_for_memory |= !self.general.is_empty() || !self.gpu.is_empty();
+                return None;
+            }
+            (Some(_), None) => false,
+            (None, Some(_)) => true,
+            (Some(general), Some(gpu)) => gpu > general,
+        };
+        if take_gpu {
+            let job = self.gpu.remove(gpu?)?;
+            Some(self.start(job, Lane::SecondGpu(free)))
+        } else {
+            let job = self.general.remove(general?)?;
+            Some(self.start(job, Lane::General(free)))
+        }
     }
 
     /// The valgrind phase (L-2a): the next valgrind job once the last has ended, else the
@@ -429,7 +516,20 @@ mod tests {
         limits: MemoryLimits,
         live: &dyn Fn(u64, u64) -> Option<u64>,
     ) -> Vec<Entry> {
-        let mut scheduler = Scheduler::new(lanes, work, limits);
+        replay_lanes(GpuLanes::Serial, lanes, work, limits, live)
+    }
+
+    /// [`replay_with`] under the GPU lane policy `policy`; the L-3a checks apply to `Serial`
+    /// only.
+    fn replay_lanes(
+        policy: GpuLanes,
+        lanes: usize,
+        work: Vec<Job>,
+        limits: MemoryLimits,
+        live: &dyn Fn(u64, u64) -> Option<u64>,
+    ) -> Vec<Entry> {
+        let serial = policy == GpuLanes::Serial;
+        let mut scheduler = Scheduler::with_gpu_lanes(lanes, work, limits, policy);
         let mut now = 0u64;
         let mut running: Vec<(u64, Lane, Job)> = Vec::new();
         let mut log = Vec::new();
@@ -450,7 +550,7 @@ mod tests {
                     lane,
                     name: job.target.to_string(),
                 });
-                if matches!(lane, Lane::SecondGpu(_)) {
+                if serial && matches!(lane, Lane::SecondGpu(_)) {
                     assert!(
                         scheduler.general.is_empty(),
                         "L-3a: a second GPU job only once the general queue is empty"
@@ -460,7 +560,10 @@ mod tests {
                 let gpus = running.iter().filter(|(_, l, _)| *l == Lane::Gpu).count();
                 assert!(gpus <= 1, "two jobs on the GPU lane at once");
                 let all_gpus = running.iter().filter(|(_, l, _)| l.is_gpu()).count();
-                assert!(all_gpus <= 2, "L-3a: more than two GPU jobs at once");
+                assert!(
+                    !serial || all_gpus <= 2,
+                    "L-3a: more than two GPU jobs at once"
+                );
                 assert!(running.len() <= lanes.max(1), "lanes oversubscribed");
                 if running.iter().any(|(_, l, _)| *l == Lane::Exclusive) {
                     assert_eq!(running.len(), 1, "an alone job runs with nothing else");
@@ -841,5 +944,86 @@ mod tests {
         .map(ToString::to_string)
         .collect();
         assert_eq!(names, ["X", "V", "GPU", "GPU2", "L2"]);
+    }
+    /// L-5: under `Shared`, GPU jobs fill every lane beside general jobs, longest first, and more
+    /// than two run at once; under `Serial` the same work keeps L-3a.
+    #[test]
+    fn shared_gpu_lanes_run_gpu_jobs_on_every_lane() {
+        let work = || {
+            vec![
+                job("g1", TestClass::Gpu, 100, Some(1)),
+                job("g2", TestClass::Gpu, 90, Some(1)),
+                job("g3", TestClass::Gpu, 80, Some(1)),
+                job("s1", TestClass::Slow, 50, Some(1)),
+                job("f1", TestClass::Fast, 5, Some(1)),
+            ]
+        };
+        let none = &|_: u64, _: u64| None;
+        let shared = replay_lanes(GpuLanes::Shared, 3, work(), MemoryLimits::UNLIMITED, none);
+        assert_eq!(lane_of(&shared, "c/g1"), Some(Lane::Gpu));
+        for name in ["c/g1", "c/g2", "c/g3"] {
+            assert_eq!(start_of(&shared, name), Some(0), "{name} starts at once");
+        }
+        assert!(shared
+            .iter()
+            .filter(|e| e.name != "c/g1" && e.name.starts_with("c/g"))
+            .all(|e| matches!(e.lane, Lane::SecondGpu(_))));
+        assert_eq!(
+            start_of(&shared, "c/s1"),
+            Some(80),
+            "the general job follows"
+        );
+
+        let serial = replay_lanes(GpuLanes::Serial, 3, work(), MemoryLimits::UNLIMITED, none);
+        assert_eq!(start_of(&serial, "c/s1"), Some(0), "Serial: general first");
+        assert_eq!(
+            start_of(&serial, "c/g3"),
+            Some(95),
+            "Serial: at most two GPU jobs"
+        );
+    }
+
+    /// L-5: under `Shared` a GPU job that does not fit the budget waits while a general job that
+    /// fits starts, and the valgrind phase still keeps the general lanes idle.
+    #[test]
+    fn shared_gpu_lanes_respect_memory_and_the_valgrind_phase() {
+        let limits = MemoryLimits::new(10, None);
+        let none = &|_: u64, _: u64| None;
+        let log = replay_lanes(
+            GpuLanes::Shared,
+            3,
+            vec![
+                job("g_big", TestClass::Gpu, 100, Some(8)),
+                job("g_big2", TestClass::Gpu, 90, Some(8)),
+                job("s_small", TestClass::Slow, 10, Some(2)),
+                job("v", TestClass::Valgrind, 20, Some(1)),
+            ],
+            limits,
+            none,
+        );
+        assert_eq!(lane_of(&log, "c/v"), Some(Lane::Valgrind));
+        assert_eq!(start_of(&log, "c/v"), Some(0));
+        assert_eq!(
+            start_of(&log, "c/g_big"),
+            Some(0),
+            "the GPU lane runs beside valgrind"
+        );
+        assert_eq!(
+            start_of(&log, "c/s_small"),
+            Some(20),
+            "general lanes open after valgrind, and the small job fits beside g_big"
+        );
+        assert_eq!(
+            start_of(&log, "c/g_big2"),
+            Some(100),
+            "8 + 8 MiB exceeds the budget"
+        );
+    }
+
+    #[test]
+    fn the_gpu_lane_policy_is_named_and_serial_by_default() {
+        assert_eq!(GpuLanes::default(), GpuLanes::Serial);
+        assert_eq!(GpuLanes::Serial.to_string(), "serial");
+        assert_eq!(GpuLanes::Shared.to_string(), "shared");
     }
 }

@@ -299,6 +299,7 @@ fn render_contradictions(targets: Vec<StampTarget>) -> String {
         overlapped_flakes: Vec::new(),
         resumed_targets: Vec::new(),
         resumed_steps: Vec::new(),
+        gpu_lanes: None,
     };
     let findings = class_report(&[run]);
     let mut out = String::from(

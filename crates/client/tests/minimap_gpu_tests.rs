@@ -2468,18 +2468,23 @@ struct BudgetStaging {
 
 /// M-B2: the minimap pass costs at most [`BUDGET_GPU_MS`] of GPU time per frame, on average, on
 /// the shipped skirmish with 400 units added and every enemy structure remembered (the bench
-/// M-B1's world), over [`BUDGET_FRAMES`] frames with the clock running. On `lavapipe` (CI) the
-/// figure is recorded over [`BUDGET_FRAMES_SOFTWARE`] frames and nothing is asserted on it: a
-/// software rasteriser's time is not the budget.
+/// M-B1's world), over [`BUDGET_FRAMES`] frames with the clock running. Its child is a
+/// physical one ([`gpu_run::physical_gpu_command`]), so it runs on `radv` wherever the host has
+/// it. On `lavapipe` (CI, or forced) the figure is recorded over [`BUDGET_FRAMES_SOFTWARE`]
+/// frames and nothing is asserted on it: a software rasteriser's time is not the budget.
 #[test]
 fn m_b2_the_minimap_pass_stays_within_its_gpu_budget_at_400_units() -> TestResult {
     if gpu_run::gpu_tests_opted_out() {
         return Ok(());
     }
     let directory = tempfile::tempdir()?;
-    let mut command = gpu_run::virtual_gpu_command(&std::env::current_exe()?);
-    let driver = gpu_run::selected_driver().driver;
-    let (warm, window) = if driver == gpu_run::GpuDriver::Radv {
+    // A GPU-time budget needs the physical GPU (Q0250): radv under the lock wherever it exists.
+    let mut command = gpu_run::physical_gpu_command(&std::env::current_exe()?);
+    let driver = command
+        .driver()
+        .ok_or("a renderer command names its driver")?;
+    let measures = !gpu_run::measures_nothing(gpu_run::GpuUse::Physical, driver);
+    let (warm, window) = if measures {
         (BUDGET_WARM_FRAMES, BUDGET_FRAMES)
     } else {
         (BUDGET_WARM_FRAMES_SOFTWARE, BUDGET_FRAMES_SOFTWARE)
@@ -2531,7 +2536,7 @@ fn m_b2_the_minimap_pass_stays_within_its_gpu_budget_at_400_units() -> TestResul
         shot.marks,
         shot.remembered
     );
-    if driver == gpu_run::GpuDriver::Radv {
+    if measures {
         assert!(
             mean <= BUDGET_GPU_MS,
             "the minimap pass's mean GPU time {mean:.4} ms is within {BUDGET_GPU_MS} ms"
