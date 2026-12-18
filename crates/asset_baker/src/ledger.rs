@@ -7,7 +7,11 @@
 //! `2026-11-09-effect-visualization.md` WP13). It also records the clips and start pictures an
 //! outside generator made with its own tokens and handed in (`external_downloaded` and
 //! `external_pin_downloaded`, written by `import-handin`, module `handin`); those cost this
-//! project nothing and are never counted against the budget. Reviewers' verdicts are free
+//! project nothing and are never counted against the budget. A paid generation that a tool
+//! outside `asset_baker` started on this project's billing is recorded afterwards from that
+//! tool's own spend log (`external_paid_start`, written by `record-external-spend`, module
+//! `external_spend`); it is a paid start and counts against the budget at its model's price.
+//! Reviewers' verdicts are free
 //! lines too: a rejection (`rejected_in_review`, `mode_clip_rejected`) and its withdrawal
 //! (`rejection_withdrawn`, `mode_clip_rejection_withdrawn`), the later line for the same clip
 //! bytes deciding.
@@ -32,6 +36,9 @@
 //! - Lines are only ever appended, each with one `write` and a `sync_data`, and never rewritten.
 //! - An outside generation is never a start: it adds no paid start, so the budget's spent total
 //!   is the same before and after it is recorded.
+//! - An outside paid start (`external_paid_start`) is a paid start of its model, keyed by the
+//!   service's own request id, and touches no clip's history: it neither offers a clip for
+//!   review nor leaves an operation to resume.
 //! - A line that cannot be parsed stops the reader with its line number: a ledger that cannot
 //!   be read cannot prove what was spent, so no run may start on it.
 
@@ -801,6 +808,42 @@ pub enum LedgerEvent {
         /// Where the pin was installed (`assets/ai_keyframes/<slug>_idle.png`).
         path: String,
     },
+    /// A paid generation that a tool outside `asset_baker` started on this project's billing
+    /// (for example the media repository's `flow/omni_api.py` driver of the Vertex AI
+    /// Interactions API), recorded afterwards from that tool's spend log by
+    /// `record-external-spend` (module `external_spend`). `asset_baker` made no request; the
+    /// line exists so that the total budget counts the spend. It is a paid start of `model`,
+    /// priced by `veo_budget.ron` like any start, and touches no clip's history: the clip it
+    /// asked for is handed in separately, if at all.
+    ExternalPaidStart {
+        /// The service's identifier of the request (for the Interactions API, the interaction
+        /// id), unique per start.
+        service_request_id: String,
+        /// The clip stem the request was for, as the spend log names it (for example
+        /// `razor_mantis-burrowed_idle`).
+        stem: String,
+        /// Model identifier, as priced in `veo_budget.ron`.
+        model: String,
+        /// When the outside tool sent the request (UTC, `YYYY-MM-DDThh:mm:ssZ`), as its spend
+        /// log records it.
+        started_utc: String,
+        /// The cost the spend log charged for the start, in US cents; equal to the model's
+        /// price in `veo_budget.ron` when the line was written.
+        cost_usd_cents: u64,
+        /// The last outcome the spend log records for the request (`started` when it records
+        /// none, else for example `completed, downloaded (96 frames)`).
+        outcome: String,
+        /// The outside tool that sent the request, as the operator names it.
+        driver: String,
+        /// Who ran the outside tool.
+        agent: String,
+        /// The spend log, relative to the root of the checkout it was read from.
+        spend_log: String,
+        /// SHA-256 of the spend log as read.
+        spend_log_sha256: String,
+        /// One-based line of the spend log that records the start.
+        spend_log_line: usize,
+    },
     /// A reviewer rejected a downloaded clip.
     RejectedInReview {
         /// Catalog slug.
@@ -939,6 +982,7 @@ impl LedgerEvent {
             | Self::ModeClipRejected { .. }
             | Self::ModeClipRejectionWithdrawn { .. }
             | Self::ExternalPinDownloaded { .. }
+            | Self::ExternalPaidStart { .. }
             | Self::PinInstalled { .. } => None,
         }
     }
@@ -1069,6 +1113,7 @@ impl LedgerEvent {
             | Self::ImageQuotaRefused { .. }
             | Self::ImageRequestFailed { .. }
             | Self::ExternalPinDownloaded { .. }
+            | Self::ExternalPaidStart { .. }
             | Self::PinInstalled { .. } => return None,
         })
     }
@@ -1321,7 +1366,7 @@ impl LedgerHistory {
     fn apply(&mut self, record: &LedgerRecord) {
         let event = &record.event;
         let Some(step) = event.clip_step() else {
-            self.apply_image(event);
+            self.apply_unkeyed(event);
             return;
         };
         let clip = if let Some((set, element)) = event.effect_clip() {
@@ -1396,13 +1441,21 @@ impl LedgerHistory {
         }
     }
 
-    /// Folds an image-model event: a start is a paid start at its model's price unless the
-    /// service refused it for quota.
-    fn apply_image(&mut self, event: &LedgerEvent) {
+    /// Folds an event that names no clip: an image-model start is a paid start at its model's
+    /// price unless the service refused it for quota, and an outside paid start is a paid start
+    /// keyed by [`external_start_key`] of its service request id.
+    fn apply_unkeyed(&mut self, event: &LedgerEvent) {
         match event {
             LedgerEvent::ImageRequestStarted {
                 request_id, model, ..
             } => self.starts.push((request_id.clone(), model.clone())),
+            LedgerEvent::ExternalPaidStart {
+                service_request_id,
+                model,
+                ..
+            } => self
+                .starts
+                .push((external_start_key(service_request_id), model.clone())),
             LedgerEvent::ImageQuotaRefused { request_id, .. } => {
                 self.quota_refused.insert(request_id.clone());
             }
@@ -1438,8 +1491,8 @@ impl LedgerHistory {
     }
 
     /// The model of every start that may have cost a generation, in ledger order: every
-    /// `request_started`, `image_request_started`, `effect_clip_request_started` and
-    /// `mode_clip_request_started` line except
+    /// `request_started`, `image_request_started`, `effect_clip_request_started`,
+    /// `mode_clip_request_started` and `external_paid_start` line except
     /// those the service refused for quota (those cost nothing).
     /// A start that failed ambiguously counts, because it may have started paid work.
     pub fn paid_start_models(&self) -> impl Iterator<Item = &str> {
@@ -1448,6 +1501,14 @@ impl LedgerHistory {
             .filter(|(id, _)| !self.quota_refused.contains(id))
             .map(|(_, model)| model.as_str())
     }
+}
+
+/// The key under which an `external_paid_start` line's start is held among the paid starts:
+/// `external:<service request id>`. The prefix keeps it apart from this pipeline's own request
+/// ids (`<run id>/<n>`), so no quota refusal of ours can cancel it.
+#[must_use]
+pub fn external_start_key(service_request_id: &str) -> String {
+    format!("external:{service_request_id}")
 }
 
 /// Seconds since the Unix epoch now, or 0 if the clock is before it.

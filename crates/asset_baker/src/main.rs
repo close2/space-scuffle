@@ -28,8 +28,9 @@
 //! `docs/plans/2026-11-09-effect-visualization.md` §6) live in `effect_cli`; the mode-media
 //! commands (`mode-veo`, `mode-reject`, `install-mode-clip`, `bake-mode-videos`; the same plan's
 //! WP13) live in `mode_cli`; the commands for an outside generator's hand-ins (`import-handin`,
-//! `install-pin`; `docs/media/README.md`) live in `handin_cli`. A handed-in clip, once
-//! imported, goes through `review`, `install-clip` and `bake-unit-videos` like a download.
+//! `install-pin`; `docs/media/README.md`) and for the paid starts an outside driver made on
+//! this project's billing (`record-external-spend`) live in `handin_cli`. A handed-in clip,
+//! once imported, goes through `review`, `install-clip` and `bake-unit-videos` like a download.
 //! The key-backdrop commands (`key-check`, `generate-pin`; plan
 //! `docs/plans/2026-12-03-swarm-media.md` Amendment 1) live in `pin_cli`; a picture
 //! `generate-pin` made becomes a pin by `install-pin --from-ledger <request>`. `rebake` lives

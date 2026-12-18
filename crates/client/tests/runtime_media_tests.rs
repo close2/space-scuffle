@@ -357,11 +357,12 @@ fn tech_closure(catalog: &UnitCatalog, start: &[&str]) -> std::collections::BTre
 /// P-7 (plan `2026-12-15-swarm-playable` D-7 and Amendment 2), in the running client's registry,
 /// for every shipped loadout:
 /// - every identity it fields is presentable;
-/// - for a loadout of a faction the placeholder list grants (the Sylvan Swarm, the Nocturne
-///   Coven and the Cosmic Enclave), every identity it can make from its start is presentable too;
-/// - for any other loadout, every identity it can make that ships an atlas is presentable. The
-///   rest ship none and are locked `NoMedia` on the card, as `DESIGN.md`'s media-coverage row
-///   records (only the Thor analogue, which no grant covers).
+/// - for a loadout of a faction the placeholder list grants (read from the list: since
+///   2026-12-18 the factions of the retained mode atlases), every identity it can make from its
+///   start is presentable too;
+/// - for any other loadout, every identity it can make that ships an atlas is presentable. Any
+///   identity that ships none is locked `NoMedia` on the card; since 2026-12-18 every catalog
+///   identity ships one, as `DESIGN.md`'s media-coverage row records.
 ///
 /// Each granted faction's start is also fielded by a shipped scenario. Loadouts, scenarios and
 /// factions are read from the data.
