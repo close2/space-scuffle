@@ -37,3 +37,19 @@ Either way you bake the media (plan §9 lists the exact steps and file names); t
 
 ## Answer
 
+
+Agreed (2026-12-17):
+- **(a) Threshold:** Default — damaged below 1/3 of life, undamaged again at ≥ 0.40 (in `assets/catalog/damaged_look.ron`).
+- **(b) Faction rule:** Default — same life rule for all four factions, units and structures.
+- **(c) Layout:** Default — separate companion damaged atlas per identity, loaded per match only when the memory budget allows (paired with Q0237's 48-frame BC7/KTX2 pipeline).
+
+## Resolution
+
+The defaults stand, as built by plan [`2026-12-16-damaged-media-state`](../../plans/2026-12-16-damaged-media-state.md)
+D-5, D-6 and Amendment 1. Amendment 2 of that plan (branch `plan-media-memory-a2`, 2026-12-17) follows Q0237:
+
+- companions are baked at 48 frames;
+- their masters live in the media repository;
+- under the default 4096 MiB budget the largest match shows damaged clips at full resolution once the memory plan's
+  trim (WP5) has landed;
+- under a 2048 MiB budget, large matches leave them out.
