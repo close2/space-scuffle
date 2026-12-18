@@ -11,7 +11,8 @@
 //!    fixed. The floor was restated to trial K′'s figures when rule `D-H11′` landed (owner's
 //!    answer Q0200 (a), §34 item 5). The test still plays `Solver` and prints both pipelines'
 //!    means and `Solver`'s lower bound, so the gap stays visible. Battle 27's zerglings keep the restated no-regression
-//!    floor (§11.13 (1)).
+//!    floor (§11.13 (1)). Both battles' floors were restated under Q0190 (a) when rule `D-H29`
+//!    (an automatic choice takes a top-rank candidate in weapon reach first) landed (§62.8).
 //! 2. **Target switches.** Zergling switches per run stay within the restated caps of battles 26
 //!    to 29 (§11.13 (2)), and every switch of a zergling to an enemy other than the nearest living
 //!    one is one the two sanctioned mechanisms make: a full-ring spill (B-192) or a re-pick by
@@ -56,27 +57,41 @@ use std::path::PathBuf;
 /// 5.0.14 does, and the trace (seed 3,203,386,110, tick 20) shows a colossus keeping a zergling
 /// it chases out of reach where it used to re-sort to the nearest, not a zergling stall. B-18's
 /// second sweep strike leaves `Horizon` below `Solver`'s bootstrap lower bound on this battle;
-/// that shortfall is B-313, and when it is fixed the relative bar returns.
-const BATTLE_26_ENGAGED_FLOOR: f64 = 0.3344;
+/// that shortfall is B-313, and when it is fixed the relative bar returns. Restated again under
+/// Q0190 (a) to trial U's figure, 0.326435, to four places, when rule `D-H29` landed (plan §62.8,
+/// evidence §10.74): an automatic choice takes a top-rank zergling in weapon reach before one
+/// outside it, as 5.0.14's acquisition search does, so the colossi fire on the zerglings beside
+/// them instead of turning to chase a farther one (seed 1, tick 6: colossus #103 takes #70 in
+/// reach over #49 out of reach); the colossi win more runs and the zerglings engage less.
+const BATTLE_26_ENGAGED_FLOOR: f64 = 0.3264;
 
 /// Battle 26's zergling strikes per 1,000 live unit-ticks floor under `Horizon`: set by
 /// Amendment 30 (§34) at the `b18-build` figure, 28.7006, to two places, and restated by the
 /// owner's answer Q0200 (a) (plan `2026-11-28-unified-crowd-horizon` §34 item 5, evidence
 /// §10.47) to trial K′'s figure, 28.3964, to two places, when rule `D-H11′` landed (the colossi
 /// keep out-of-reach chases as 5.0.14 does; see [`BATTLE_26_ENGAGED_FLOOR`]); the gap to
-/// `Solver` is B-313.
-const BATTLE_26_STRIKES_FLOOR: f64 = 28.39;
+/// `Solver` is B-313. Restated under Q0190 (a) to trial U's figure, 27.7737, to two places, when
+/// rule `D-H29` landed (plan §62.8, evidence §10.74; see [`BATTLE_26_ENGAGED_FLOOR`]).
+const BATTLE_26_STRIKES_FLOOR: f64 = 27.77;
 
 /// Battle 27's zergling engaged share floor: H14e's development figure, 0.176811, to four
-/// places (§11.13 (1)).
-const BATTLE_27_ENGAGED_FLOOR: f64 = 0.1768;
+/// places (§11.13 (1)), restated under Q0190 (a) to trial U's figure, 0.070494 (ratio of sums
+/// over the 24 runs), to four places, when rule `D-H29` landed (plan §62.8, evidence §10.74, with
+/// §10.73's decomposition): an ultralisk takes a zergling inside its cleave reach before a farther
+/// one of the same rank, as 5.0.14's acquisition search does (seed 1, tick 77: ultralisk #107
+/// takes #100 in reach over #95 out of reach). The ultralisks stop walking past the zerglings
+/// beside them and strike them instead, so the ring the engaged share counts dies sooner and the
+/// fight ends about 136 ticks earlier; no run stalls and the zerglings still lose every seed.
+const BATTLE_27_ENGAGED_FLOOR: f64 = 0.0704;
 
 /// Battle 27's zergling strikes per 1,000 live unit-ticks floor: H14e's 17.6285, to two places,
 /// restated by Amendment 18 `WP50` to 17.54 (plan `2026-11-28-unified-crowd-horizon` §22.14,
 /// evidence §10.23): under `D-H7r′` the call for help recruits attack-moving zerglings onto the
 /// ultralisk that struck their ally, and their strikes fall to 17.544 (−0.5 %); no run
-/// shows a stall and the zerglings still lose every seed as the claim says.
-const BATTLE_27_STRIKES_FLOOR: f64 = 17.54;
+/// shows a stall and the zerglings still lose every seed as the claim says. Restated under
+/// Q0190 (a) to trial U's figure, 7.5476, to two places, when rule `D-H29` landed (plan §62.8,
+/// evidence §10.74; see [`BATTLE_27_ENGAGED_FLOOR`]).
+const BATTLE_27_STRIKES_FLOOR: f64 = 7.54;
 
 /// Zergling target switches per run, the mean over the development seeds, may not exceed H14e's
 /// figures (§11.13 (2)), restated by Amendment 18 `WP50` (plan `2026-11-28-unified-crowd-horizon`

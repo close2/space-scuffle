@@ -15432,3 +15432,11 @@ expectations only by §62.8); the pins; `DESIGN.md`; this plan's "as built" note
 - **Still to do (WP108's restatement round, an Opus build agent):** §62.8's restatements of guard 1 for battles 27 and 26
   (BU's measured values), the `Solver` battle 26 trace of the U4 note, `DESIGN.md` §4 B-265 and B-398 (fixed + commit),
   clippy, fmt, `cargo gate quick`; then `RUN2.sh` for U6–U7. `WP109` reads U6 and U7.
+- **Restatement round (2026-12-18, done; evidence §10.74 third part).** Guard 1 restated under Q0190 (a) to BU's values:
+  battle 27 engaged 0.0704, strikes 7.54 (ratio of sums over the 24 runs); battle 26 engaged 0.3264, strikes 27.77 (the
+  guard's per-seed means). Battle 26's fixture expectation and claim stay; its comment carries the traces of `Solver`
+  seeds 3, 6 and 21 (U4's note 1; colossi taking a same-rank zergling in reach, decisive, no flag, fire rate 36.58 →
+  36.78 per 1,000) and of `Horizon` seed 11 of record, whose winner flips to the zerglings (9 left). **Decided:** the
+  range is not widened to `Solver`'s 20 (the expectation is `Horizon`'s; widening would fit, Q0162). Battles 15, 44, 45
+  and the `mirror` family carry nothing that stops holding. `DESIGN.md` §4 B-265 and B-398 marked fixed (`e94b5016`).
+  `py/bars.py` is not used by `RUN2.sh` and stays as hashed. Next: `RUN2.sh` (U6–U7) and `WP109`'s reading.

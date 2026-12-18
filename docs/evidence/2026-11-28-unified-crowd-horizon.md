@@ -4690,3 +4690,54 @@ round (§62.8, Q0190 (a)) from BU's measured values: battle 27 (`Horizon` E 0.07
 and battle 26 (from `logs/tests-BU.log`), each with its first moved seed's `D29` trace, the §10.73 decomposition and
 the 5.0.14 sentence; the `Solver` battle 26 expectation misses of note 1; `DESIGN.md` §4 B-265 and B-398; then `RUN2.sh`
 for U6–U7 (`WP109`). Not done in this reading: no restatement, no re-record.
+
+**Restatement round (third part; Opus build agent, 2026-12-18; §62.8, Q0190 (a); nothing re-measured or tuned).**
+Every figure below is BU's from trial U's one run (`~/scratch/hz-wp108/o/`, `logs/tests-BU.log`); the traces of battle
+26's `Solver` seeds 3, 6 and 21 and its `Horizon` seed 11 were replayed once on Bd and BUd with `UCK=1` and attributed
+by the hashed `py/attr.py` (outputs `~/scratch/hz-wp108/tr/s26/`; the Solver catalog copy is RUN.sh's recipe).
+
+The 5.0.14 reason, for every restatement (§62.2 item 3): 5.0.14 sets `ContinuousScan` on no unit weapon the catalog
+models, and its acquisition search switches a chase to a candidate that enters weapon range while its sorts rank only
+the units outside it (§31.5, §10.73 step 4); `D-H29` gives every automatic choice that order within the top rank.
+
+| Item | Restated to (BU) | Was | First moved seed: trace (`D29 tick unit whole-key -> in-reach`) | Outcome B → BU |
+|---|---|---|---|---|
+| Guard 1, battle 27 engaged share | 0.0704 (0.070494, ratio of sums over 24 runs, `o/BU/b265-horizon.csv`) | 0.1768 | seed 1 (`Horizon`), first difference tick 77: `D29 77 107 95 -> 100`, ultralisk #107 takes zergling #100 in reach over #95 | ultralisks 8 left → 8 left (tick 328 → 233) |
+| Guard 1, battle 27 strikes / 1,000 | 7.54 (7.5476) | 17.54 | as above | as above |
+| Guard 1, battle 26 engaged share | 0.3264 (0.326435, the guard's per-seed mean) | 0.3344 | seed 1 (`Horizon`), tick 6: `D29 6 103 49 -> 70`, colossus #103 takes #70 over #49 | zerglings 15 left → 7 left |
+| Guard 1, battle 26 strikes / 1,000 | 27.77 (27.7737) | 28.39 | as above | as above |
+
+Battle 27 (i): §10.73's decomposition. Removing the far picks by 5.0.14's reading lowers both pipelines' engagement
+(H 0.1800 → 0.0705, S 0.2112 → 0.1131, as Ua predicted to four places): ultralisks that strike the zerglings beside them
+kill the ring the engaged share counts, and the fight ends about 136 ticks sooner. The remaining `Horizon`–`Solver` gap
+(0.0426) is the fill and moving-share gap of §10.73 step 2, which B-265's open part was never about; it is not a
+D-H29 effect.
+
+Battle 26 (Q0190 (a) trace of U4's note 1). The fixture expectation `blue (0, 17), red (0, 6)` and the claim are
+unchanged: the matrix test plays `Horizon`, where the expectation holds on all 24 seeds (misses 2 / 2, the same two of
+`16b`). Under `Horizon` the colossi win 22 of 24 (19 before), 3 to 5 left; the zerglings win seeds 11 (of record; its
+winner flips from the colossi with 2 to the zerglings with 9) and 1. Seed 11's first difference is tick 7:
+`D29 7 105 69 -> 100`. Under `Solver` the zerglings win 7 of 24 (15 before):
+
+| `Solver` seed | B | BU | First differing tick | `D29` at or before it |
+|---|---|---|---|---|
+| 3 | colossi, 2 left (tick 372) | zerglings, 20 left (tick 337): miss | 18 | `D29 18 104 59 -> 70` (then `D29 19 106 59 -> 100`) |
+| 6 | zerglings, 20 left (tick 337): miss | colossi, 3 left (tick 346) | 6 | `D29 6 103 49 -> 80` (after `D29 6 101 49 -> 20`) |
+| 21 | zerglings, 10 left (tick 370) | zerglings, 20 left (tick 350): miss | 6 | `D29 6 103 70 -> 80` |
+
+Is it broken behaviour? No. Each first difference is a colossus taking a same-rank zergling in its reach over one
+outside it, which is the rule and 5.0.14's order; all three runs end decisive with no classifier flag on B or BU; the
+colossi's shots per 1,000 live colossus-ticks over battle 26's 24 `Solver` seeds are 36.58 (B) and 36.78 (BU), and
+their engaged share 0.896 and 0.893, so no colossus stands idle or stalls. Two seeds ending with 20 zerglings left is
+the battle's known spread (seed 6 did on B); the range is not widened, because the expectation is `Horizon`'s and
+widening it to a `Solver` count would fit it to this run (Q0162). The `Solver` miss count 21 → 22 is admitted by
+§62.7 U4 as this Q0190 (a) restatement; the restatement is recorded in the fixture's comment for battle 26.
+
+Battles 15, 44, 45 and the `mirror` family moved (U3) but carry no expectation, floor, pin or claim that stops holding:
+every seed of the three battles meets its expectation on both pipelines on BU, as on B, and no test or fixture pins the
+`mirror` family's figures. Their first moved seeds are U3's table above (seed 1: battle 15 `Horizon` (one ultralisk against eight
+marines) 1 left → 1 left; battle 44 4 → 4 left; battle 45 4 → 4 left; mirror seed 3: `Horizon` winner
+side 0 with 1 left → side 1 with 1 left, `Solver` side 1 with 1 left on both).
+
+Reader's note on the script: `py/bars.py` (hashed) is not used by RUN2 (U6 and U7 have their own readers in `RUN2.sh`),
+so it is left unchanged; the reading's scratch copy stays the record of the U4 harness line.
