@@ -2535,7 +2535,11 @@ mod melee_scope_tests {
     /// each entity's merge and cast holds, each effect context's cast point and the merge command's
     /// tag are hashed; behaviour unchanged (WP5's trace-identity probe, all of them unhashed at
     /// schema 93, reproduces the previous value).
-    const SMALL_BATTLE_27_CHECKSUM: u64 = 16_237_368_942_878_357_776;
+    /// Re-pinned for rule `D-H29` (plan `2026-11-28-unified-crowd-horizon` Amendment 58, `WP108`; schema
+    /// 94 unchanged): a chooser chasing out of reach now takes an equal-rank enemy in reach; the scene's
+    /// first substitution is at tick 34 (unit 3 took enemy 15 for the whole-key best 16), and 13 live
+    /// switches remain (evidence §10.74).
+    const SMALL_BATTLE_27_CHECKSUM: u64 = 17_063_621_266_998_944_145;
 
     /// Ticks test 3 plays.
     const SMALL_BATTLE_27_TICKS: u32 = 200;

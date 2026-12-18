@@ -704,7 +704,10 @@ fn b11_least_turning_takes_the_candidate_ahead() -> TestResult {
 
 /// B-11: once its target is lost, a unit whose tie-break is the previous target takes, of two
 /// equal candidates, the one closest to where that target stood, although the other is closer
-/// to the unit.
+/// to the unit. Both stand inside the gunner's reach: rule `D-H29` (plan
+/// `2026-11-28-unified-crowd-horizon` Amendment 58, §62.2) puts a top-rank candidate in reach
+/// before one outside it, so the tie-break decides among equals on the same side of the reach
+/// (the scene's second candidate stood at (17, 19), out of reach, before the rule).
 #[test]
 fn b11_closest_to_previous_takes_the_candidate_nearest_the_lost_target() -> TestResult {
     let mut world = world_with(&[
@@ -722,7 +725,7 @@ fn b11_closest_to_previous_takes_the_candidate_nearest_the_lost_target() -> Test
     // The target leaves scan range at once: lost, as if it had died.
     teleport(&mut world, first, 40, 40)?;
     spawn(&mut world, "target", 1, 10, 20)?;
-    let near_first = spawn(&mut world, "target", 1, 17, 19)?;
+    let near_first = spawn(&mut world, "target", 1, 15, 19)?;
     step(&mut world, 2, None);
     assert_eq!(acquired(&world, chooser), Some(near_first));
     Ok(())

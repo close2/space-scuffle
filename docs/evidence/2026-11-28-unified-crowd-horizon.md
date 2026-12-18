@@ -4606,3 +4606,34 @@ says otherwise. No unit weapon sets `ContinuousScan`. A chase switches when a ca
 `Data__Weapons__Legacy.wikitext` 41–43, paraphrased). In 5.0.14, then, the ultralisk attacks a zergling inside its
 reach. Basis flagged as in §31.5: the switch rule is the wikis' account of the editor. The defect belongs to Phase 4,
 which every pipeline shares; it is not specific to `Horizon`.
+
+### 10.74 Amendment 58 (`WP108`, trial U: rule `D-H29` built; bars U0–U5 pending the run; plan §62)
+
+**Build (2026-12-18, branch `hz-wp108` from `plan-dh29` `74e958c0`, merged with `origin/main` `facc46ab`).**
+Pre-registration `~/scratch/hz-wp108/PREREG.md` (plan §62.7 and §62.8 verbatim, BASE `facc46ab`, the reading of each
+bar in its §2) was hashed before any build (first hash `720ffbb7…`); its §3 addendum names RULE `e94b5016` before any
+BU run. B is `facc46ab`, the commit §10.73 measured, so U0's premise compares with §10.73's H and S rows directly.
+
+- **Rule.** `ScanResult::best_in_reach` and `ScanResult::choice` in `target_acquisition.rs`; `within_weapon_reach` is
+  the one reach test of `reaches_from_here` and of the scan loop (the loop's stationary filter reads it too). No
+  constant, no state, no schema change (94).
+- **Tests (§62.6).** `acquisition_in_reach_tests.rs`, both pipelines. On B (debug, before the rule): test 1 (a
+  `LeastTurning` melee chase), test 2 (a `Closest` ranged chase, mixed radii), test 3 (seek) and the attack-move
+  choice of test 5 red; test 4 (rank), test 5 (Hold Position, a player's attack) and test 7 (permutation) green. With
+  the rule all seven green. The attack-move part of test 5 is red on B because its choice is test 3's seek; its
+  resumption of the attack-move is unchanged. Test 6 (`in_reach_tests`): 73 mobile archetype-stances against a
+  ground and an air target, before research and after each of 112 shipped upgrades, 22,148 boundary comparisons,
+  every one equal to `reaches_from_here`, and `acquisition_reach(..).0 == entity_weapon_range_of(..)` throughout.
+- **Moved before the trial (debug run of every `sim_core` test target on the rule tree; not a bar).** Goldens: only
+  `golden_replay_coven` (checkpoint 7, ticks 301–350; the replay's one `D29` line is at tick 343, unit 40, whole-key
+  best 17 → in-reach 24); the other three fixtures and every `Horizon`/`Solver` pin of `horizon_wp21`, `horizon_wp23`
+  and `horizon_pocket` are unchanged. The unit-test pin `SMALL_BATTLE_27_CHECKSUM` moved (first `D29` at tick 34).
+  Both re-recorded once at schema 94 with these traces. `target_selection_tests`' B-11 `ClosestToPrevious` scene
+  placed its second candidate out of reach; it is restated with both candidates in reach (the tie-break's intent).
+  Guard 1 fails on battle 27 (engaged 0.0705, as §10.73's Ua) and on battle 26 (engaged 0.3264, strikes 27.77
+  against floors 0.3344 / 28.39); both await U0–U5 and §62.8's restatement.
+- **Trial U's run.** `~/scratch/hz-wp108/RUN.sh` (unit `ss-run-hz-wp108`, under the gate lock): B, BU, and the print
+  arms Bd, BUd on the matrix (69 battles × 24 development seeds, both pipelines), the clashes, the stall classifier,
+  the 14 harness families (seeds 1–1,000, both pipelines), `--permute 7` on BU, the showcase, battle 27's probe and
+  `horizon_guard_tests` on BU; U3's replays. Bars `o/bars.txt`, attribution `o/attr.txt`. The bars, the verdict and
+  §62.8's restatements follow in this section after the reading.
