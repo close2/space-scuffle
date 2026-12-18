@@ -32,14 +32,16 @@ use std::path::Path;
 
 /// Catalog files, relative to the repository root, whose `slug` fields are identities (C5).
 /// `faction_derivations.ron` defines the slugs of every derived row (plan
-/// `2026-12-09-nocturne-coven-faction` D-2).
-pub const IDENTITY_CATALOGS: [&str; 6] = [
+/// `2026-12-09-nocturne-coven-faction` D-2); `doodads.ron` the decoration looks (plan
+/// `2026-12-16-map-look` D-8).
+pub const IDENTITY_CATALOGS: [&str; 7] = [
     "assets/catalog/units.ron",
     "assets/catalog/structures.ron",
     "assets/catalog/upgrades.ron",
     "assets/catalog/start_loadouts.ron",
     "assets/catalog/factions.ron",
     "assets/catalog/faction_derivations.ron",
+    "assets/catalog/doodads.ron",
 ];
 
 /// Variants of the enums that named factions and classes in Rust before Phase 9 WP12 (C5).
@@ -300,6 +302,10 @@ mod tests {
                 (
                     "assets/catalog/faction_derivations.ron",
                     "(derivations: [(units: [(from: \"lantern_moth\", slug: \"dusk_moth\")])])",
+                ),
+                (
+                    "assets/catalog/doodads.ron",
+                    "(themes: {\"t\": (looks: [(slug: \"spire_tree\")])})",
                 ),
                 (
                     "crates/sim_core/src/lib.rs",

@@ -478,6 +478,7 @@ fn image_started(request_id: &str, model: &str, kind: ImageRequestKind) -> Ledge
         source_sha256: matches!(kind, ImageRequestKind::OnWhiteEdit).then(|| "d".repeat(64)),
         seed: None,
         style_version: None,
+        generation_config: None,
     }
 }
 

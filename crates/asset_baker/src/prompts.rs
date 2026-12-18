@@ -548,6 +548,9 @@ pub struct MediaStyle {
     /// and the loop treatment of its states. Absent means no unit has mode media.
     #[serde(default)]
     pub modes: crate::mode_media::ModeStyle,
+    /// Neutral map-object stills with real transparency: the limits of P-S1 to P-S5 and the
+    /// sprite bake's parameters (plan `2026-12-16-neutral-images-with-alpha`, D-5 and D-6).
+    pub stills: crate::still::StillSpec,
 }
 
 impl MediaStyle {
@@ -595,6 +598,13 @@ impl MediaStyle {
             reason: error.to_string(),
         })?;
         style.check_house_texts(&path)?;
+        style
+            .stills
+            .validate()
+            .map_err(|reason| BakerError::DataFile {
+                path: path.clone(),
+                reason,
+            })?;
         Ok(style)
     }
 

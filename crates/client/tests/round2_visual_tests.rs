@@ -5,6 +5,13 @@
 //!   validation under each shader-def variant the mesh pipeline can request.
 //! - Module IR of shipped shaders matches the Rust uniform layouts, bindings and feature flags.
 //! - `BubbleUniformGpu` memory layout is strictly 192 bytes and 16-byte aligned.
+//! - `terrain.wgsl`'s `TerrainParams` uniform has the size of the Rust `TerrainParams` (384
+//!   bytes with the map-look plan's lattice, height-blend, macro, detail and variant-rule
+//!   fields), and the shader holds the plan's anti-tiling, variant, macro, detail and decal (D-7)
+//!   functions
+//!   (T-10 of `docs/plans/2026-12-16-map-look.md`).
+//! - `doodad.wgsl` (map-look D-10) composes and validates in every variant, its `DoodadParams`
+//!   uniform has the size of the Rust `DoodadParams`, and it has a vertex and a fragment entry.
 //! - The catalog units with flipbooks are exactly the audited set, each 512 wide and within the
 //!   WebGPU 16384 height limit.
 //! - Ray-sphere selection math passes direct hit, tangent, and miss scenarios.
@@ -161,6 +168,68 @@ fn test_validation_rejects_unknown_import() {
     );
     compose_and_validate("selection_ring.wgsl", &source, SHADER_VARIANTS[0])
         .expect_err("an unknown import must not compose");
+}
+
+#[test]
+fn the_terrain_shader_matches_its_uniform_and_holds_the_map_look_functions() {
+    use bevy::render::render_resource::ShaderType;
+    let source = shipped_source("terrain.wgsl");
+    for variant in SHADER_VARIANTS {
+        let shader = compose_and_validate("terrain.wgsl", &source, variant)
+            .unwrap_or_else(|error| panic!("{error}"));
+        let (name, span) = shader.uniform_struct_at(2, 100);
+        assert_eq!(name, "TerrainParams", "[{}]", variant.name);
+        assert_eq!(
+            u64::try_from(span).expect("a small struct"),
+            client::terrain::TerrainParams::min_size().get(),
+            "[{}]",
+            variant.name
+        );
+        assert_eq!(span, 384, "[{}]", variant.name);
+        for function in [
+            "lattice_uv",
+            "ground_layers",
+            "variant_weight",
+            "fbm3",
+            "rim_band",
+            "reoriented_normal",
+            "height_blend",
+            "far_mix",
+            "biplanar_axes",
+            "cliff_projection_sample",
+            "decal_blend",
+        ] {
+            assert!(
+                shader
+                    .module
+                    .functions
+                    .iter()
+                    .any(|(_, f)| f.name.as_deref() == Some(function)),
+                "terrain.wgsl [{}] lacks {function}",
+                variant.name
+            );
+        }
+    }
+}
+
+#[test]
+fn the_doodad_shader_matches_its_uniform_and_has_both_stages() {
+    use bevy::render::render_resource::ShaderType;
+    let source = shipped_source("doodad.wgsl");
+    for variant in SHADER_VARIANTS {
+        let shader = compose_and_validate("doodad.wgsl", &source, variant)
+            .unwrap_or_else(|error| panic!("{error}"));
+        let (name, span) = shader.uniform_struct_at(2, 0);
+        assert_eq!(name, "DoodadParams", "[{}]", variant.name);
+        assert_eq!(
+            u64::try_from(span).expect("a small struct"),
+            client::doodads::DoodadParams::min_size().get(),
+            "[{}]",
+            variant.name
+        );
+        shader.entry_point(ShaderStage::Vertex, "vertex");
+        shader.entry_point(ShaderStage::Fragment, "fragment");
+    }
 }
 
 #[test]

@@ -1965,3 +1965,122 @@ fn a_housed_worker_is_neither_drawn_nor_picked_in_the_playtest() {
         "the control: drawn once out"
     );
 }
+
+// --- The Decor tool's renderer (plan 2026-12-16-map-look WP6) ------------------------------------
+
+/// A playable map whose fixture directory holds a decoration sidecar made by the real scatter
+/// (a temporary test fixture, never under `assets/`); returns the harness and its sprite count.
+fn decorated_harness() -> (EditorHarness, usize) {
+    use asset_baker::doodads::decor::validate;
+    use asset_baker::doodads::scatter::{scatter, ScatterRequest};
+    use asset_baker::doodads::site::DecorSite;
+    use asset_baker::doodads::DoodadCatalog;
+
+    let doc = playable_document(64, 64);
+    let dir = tempfile::tempdir().expect("create fixture directory");
+    let path = dir.path().join(FIXTURE_MAP_FILE);
+    let catalog = DoodadCatalog::load_from_assets(&resolve_assets_dir()).expect("catalog");
+    let slug = doc.doc.metadata.theme.clone();
+    let theme = catalog.theme(&slug).expect("the theme has doodads");
+    let site = DecorSite::from_document(&doc.doc);
+    let request = ScatterRequest {
+        theme_slug: &slug,
+        rules: client::editor::decor::DEFAULT_SCATTER_RULES,
+        seed: 1,
+    };
+    let decor = scatter(None, &request, theme, &site).expect("the shipped rules scatter");
+    let sprites = validate(&decor, &slug, theme, &site)
+        .expect("valid")
+        .sprites
+        .sprites
+        .len();
+    assert!(sprites > 0, "the fixture scatter places sprites");
+    let mut fixture = doc.with_decor(decor);
+    fixture
+        .save_to(&path, Some(&catalog))
+        .expect("write fixture map and sidecar");
+    let mut harness = EditorHarness::boot(&InitialDocument::Open(path));
+    harness.fixture_dir = Some(dir);
+    (harness, sprites)
+}
+
+impl EditorHarness {
+    fn doodad_fields(&mut self) -> Vec<Entity> {
+        self.app
+            .world_mut()
+            .query_filtered::<Entity, With<client::doodads::DoodadField>>()
+            .iter(self.app.world())
+            .collect()
+    }
+
+    fn decor_redraws(&self) -> u64 {
+        self.app
+            .world()
+            .resource::<client::editor::EditorDecorView>()
+            .redraws()
+    }
+}
+
+#[test]
+fn the_editor_draws_the_sidecar_with_the_battle_renderer_and_redraws_only_on_an_edit() {
+    let (mut harness, sprites) = decorated_harness();
+    let doc = harness.app.world().resource::<EditorDocument>();
+    let placed = doc.decor.placements.len();
+    assert!(placed > 0, "the sidecar was opened");
+    let fields = harness.doodad_fields();
+    assert_eq!(fields.len(), 1, "one doodad field for the map");
+    let view = harness
+        .app
+        .world()
+        .resource::<client::editor::EditorDecorView>();
+    assert_eq!(view.problem, None);
+    let redraws = harness.decor_redraws();
+    assert!(redraws >= 1);
+    let mesh = harness
+        .app
+        .world()
+        .get::<Mesh3d>(fields[0])
+        .expect("the field has a mesh")
+        .0
+        .clone();
+    let entities = harness.app.world().entities().len();
+
+    // Steady state: idle frames redraw nothing and spawn nothing.
+    harness.step(10);
+    assert_eq!(harness.decor_redraws(), redraws);
+    assert_eq!(harness.doodad_fields(), fields);
+    assert_eq!(harness.app.world().entities().len(), entities);
+    assert_eq!(
+        harness
+            .app
+            .world()
+            .get::<Mesh3d>(fields[0])
+            .map(|m| m.0.id()),
+        Some(mesh.id())
+    );
+
+    // A Decor edit (erase the first sprite's cell) redraws once with one field.
+    let erased = {
+        let world = harness.app.world_mut();
+        let mut doc = world.resource_mut::<EditorDocument>();
+        let first = doc.decor.placements[0].clone();
+        let cell = (
+            u32::try_from(first.x_64ths / 64).expect("inside"),
+            u32::try_from(first.z_64ths / 64).expect("inside"),
+        );
+        let command = client::editor::decor::erase_decor_command(&doc.decor, &[cell])
+            .expect("the cell holds a placement");
+        let mut history = History::new();
+        let mut cs = ChangeSet::default();
+        let document = &mut *doc;
+        history.execute_decor(command, &mut document.decor, &mut cs);
+        doc.apply_changeset(&cs, 0.0);
+        doc.decor.placements.len()
+    };
+    harness.step(2);
+    assert_eq!(harness.decor_redraws(), redraws + 1);
+    let after = harness.doodad_fields();
+    assert_eq!(after.len(), 1, "the old field was replaced, not kept");
+    assert_ne!(after, fields);
+    assert!(erased < placed && sprites <= placed);
+}

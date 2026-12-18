@@ -1345,3 +1345,246 @@ fn billboard_fog_child() {
     );
     assert!(client::render_compatibility::run_render_app(&mut app).is_success());
 }
+
+// ---------------------------------------------------------------------------------------------
+// T-9: doodads take the fog (plan `2026-12-16-map-look` §6)
+// ---------------------------------------------------------------------------------------------
+
+/// The map the doodad case draws (the preview's default).
+const DOODAD_MAP: &str = "maps/showcase_canyon.scmap.ron";
+/// Half the side of the square, round the close-up's centre, in which the sprite is found.
+const DOODAD_REGION_HALF_PX: u32 = 160;
+/// A pixel belongs to the sprite where its luminance change exceeds this share of the
+/// region's 99th percentile change.
+const DOODAD_MASK_SHARE: f64 = 0.2;
+/// T-9: an unexplored sprite's mean linear luminance within this of its ground's.
+const DOODAD_UNEXPLORED_TOLERANCE: f64 = 2.0 / 255.0;
+/// T-9: a fogged sprite's luminance ratio within this of the fogged ground's.
+const DOODAD_FOG_RATIO_TOLERANCE: f64 = 0.02;
+/// T-9: the largest change of a visible sprite pixel's channel, in sRGB levels, made by the
+/// fog flag.
+const DOODAD_VISIBLE_LEVELS: u8 = 1;
+
+/// The tallest still (`sway` 0) `Small` sprite look of `theme`: no wind moves it between runs.
+fn still_sprite(theme: &asset_baker::doodads::DoodadTheme) -> &asset_baker::doodads::DoodadLook {
+    theme
+        .sprite_layers()
+        .into_iter()
+        .filter(|layer| {
+            layer.class == asset_baker::doodads::SpriteClass::Small && layer.sway == 0.0
+        })
+        .max_by(|a, b| a.height_units.total_cmp(&b.height_units))
+        .map(|layer| layer.look)
+        .expect("the theme ships a still small sprite")
+}
+
+/// A one-sprite sidecar of `look` anchored at the centre of cell `(x, y)`.
+fn sprite_file(
+    theme_slug: &str,
+    look: &str,
+    (x, y): (u32, u32),
+) -> asset_baker::doodads::decor::DecorFile {
+    asset_baker::doodads::decor::DecorFile {
+        format_version: asset_baker::doodads::decor::DECOR_FORMAT_VERSION,
+        theme: theme_slug.to_string(),
+        scatter: None,
+        placements: vec![asset_baker::doodads::decor::Placement {
+            look: look.to_string(),
+            x_64ths: (x * 64 + 32) as i32,
+            z_64ths: (y * 64 + 32) as i32,
+            yaw_deg: 0,
+            scale_pct: 100,
+            locked: false,
+        }],
+    }
+}
+
+/// A cell whose 5×5 block is open ground at one level, on which a sprite of `look` passes
+/// validation.
+fn sprite_cell(
+    doc: &sim_map::map_format::MapDocument,
+    map: &sim_map::GameMap,
+    theme_slug: &str,
+    theme: &asset_baker::doodads::DoodadTheme,
+    look: &str,
+) -> (u32, u32) {
+    let site = asset_baker::doodads::site::DecorSite::from_document(doc);
+    (2..map.height() - 2)
+        .flat_map(|y| (2..map.width() - 2).map(move |x| (x, y)))
+        .find(|&(x, y)| {
+            let centre = map.cell(x, y).expect("in bounds");
+            let flat = (0..5).all(|dy| {
+                (0..5).all(|dx| {
+                    map.cell(x + dx - 2, y + dy - 2).is_ok_and(|c| {
+                        c.ramp.is_none()
+                            && c.cliff_level == centre.cliff_level
+                            && c.flags.contains(CellFlags::GROUND_PATHABLE)
+                    })
+                })
+            });
+            flat && asset_baker::doodads::decor::resolve_sprites(
+                &sprite_file(theme_slug, look, (x, y)),
+                theme_slug,
+                theme,
+                &site,
+            )
+            .is_ok_and(|layout| layout.sprites.len() == 1)
+        })
+        .expect("the shipped map has open ground the sprite may stand on")
+}
+
+/// One close-up preview run of `point` with `extra`; returns its capture.
+fn doodad_capture(out: &Path, point: (f32, f32), extra: &[&str]) -> image::RgbImage {
+    std::fs::create_dir_all(out).expect("creates");
+    let mut cmd = gpu_run::virtual_gpu_command_on_screen(
+        Path::new(env!("CARGO_BIN_EXE_terrain_preview")),
+        Some("1600x900x24"),
+    );
+    cmd.window(1600, 900);
+    cmd.arg("--out").arg(out);
+    cmd.arg("--map").arg(DOODAD_MAP);
+    cmd.arg("--pose").arg("closeup");
+    cmd.arg("--closeup-at")
+        .arg(format!("{},{}", point.0, point.1));
+    for arg in extra {
+        cmd.arg(arg);
+    }
+    cmd.allow_for_hex_tiling_driver_defect();
+    cmd.assert_passes_validation("terrain_preview");
+    let path = out.join("closeup_0.png");
+    image::open(&path)
+        .unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+        .to_rgb8()
+}
+
+/// The sprite's pixels: where the luminance change from `without` to `with` exceeds
+/// [`DOODAD_MASK_SHARE`] of the region's 99th percentile change.
+fn sprite_mask(with: &image::RgbImage, without: &image::RgbImage) -> Vec<(u32, u32)> {
+    let (cx, cy) = (with.width() / 2, with.height() / 2);
+    let half = DOODAD_REGION_HALF_PX;
+    let pixels: Vec<(u32, u32)> = (cy - half..cy + half)
+        .flat_map(|y| (cx - half..cx + half).map(move |x| (x, y)))
+        .collect();
+    let change = |&(x, y): &(u32, u32)| {
+        (luminance(with.get_pixel(x, y).0) - luminance(without.get_pixel(x, y).0)).abs()
+    };
+    let mut changes: Vec<f64> = pixels.iter().map(change).collect();
+    changes.sort_by(f64::total_cmp);
+    let p99 = changes[changes.len() * 99 / 100];
+    assert!(p99 > 0.01, "the sprite changes nothing (p99 {p99})");
+    pixels
+        .into_iter()
+        .filter(|p| change(p) > DOODAD_MASK_SHARE * p99)
+        .collect()
+}
+
+/// Mean linear luminance of `image` over `mask`.
+fn masked_luminance(image: &image::RgbImage, mask: &[(u32, u32)]) -> f64 {
+    mask.iter()
+        .map(|&(x, y)| luminance(image.get_pixel(x, y).0))
+        .sum::<f64>()
+        / mask.len() as f64
+}
+
+/// T-9 (plan `2026-12-16-map-look` §6): a still sprite on open ground, drawn by the real
+/// `terrain_preview` close up, with every cell at the fog look's unexplored, fogged or visible
+/// level: unexplored, the sprite is as dark as its ground (mean linear luminance over the
+/// sprite's pixels within [`DOODAD_UNEXPLORED_TOLERANCE`] of the same pixels without it);
+/// fogged, the sprite keeps the fogged ground's luminance ratio within
+/// [`DOODAD_FOG_RATIO_TOLERANCE`]; visible with the fog flag on, no channel of a sprite pixel
+/// moves more than [`DOODAD_VISIBLE_LEVELS`] from the frame without the flag.
+#[test]
+fn a_doodad_takes_its_cells_fog_level_on_the_real_shader() {
+    if gpu_run::gpu_tests_opted_out() {
+        return;
+    }
+    let assets = client::resolve_assets_dir();
+    let doc = sim_map::map_format::MapFile::load(&assets.join(DOODAD_MAP))
+        .and_then(|f| f.decode())
+        .expect("the shipped map decodes");
+    let map = doc.to_game_map().expect("the shipped map converts");
+    let catalog = asset_baker::doodads::DoodadCatalog::load_from_assets(&assets)
+        .expect("the doodad catalog loads");
+    let theme_slug = doc.metadata.theme.clone();
+    let theme = catalog
+        .theme(&theme_slug)
+        .expect("the map's theme has doodads");
+    let look = still_sprite(theme);
+    let cell = sprite_cell(&doc, &map, &theme_slug, theme, &look.slug);
+    let dir = tempfile::tempdir().expect("temp dir");
+    let decor = dir.path().join("sprite.decor.ron");
+    std::fs::write(
+        &decor,
+        sprite_file(&theme_slug, &look.slug, cell)
+            .to_ron()
+            .expect("serialises"),
+    )
+    .expect("writes");
+    let decor = decor.to_string_lossy().into_owned();
+    let params = client::fog_of_war::look::FogOfWarLook::load(&assets)
+        .expect("the fog look loads")
+        .params();
+    let level = |share: f32| ((share * 255.0).round() as u8).to_string();
+    let (fogged, unexplored) = (level(params.fogged.x), level(params.unexplored.x));
+    let visible = u8::MAX.to_string();
+    let point = (cell.0 as f32 + 0.5, cell.1 as f32 + 0.5);
+    let run = |name: &str, extra: &[&str]| doodad_capture(&dir.path().join(name), point, extra);
+    let on = run("on", &["--decor", &decor]);
+    let off = run("off", &["--no-decor"]);
+    let fog_on = run("fog_on", &["--decor", &decor, "--fog-level", &fogged]);
+    let fog_off = run("fog_off", &["--no-decor", "--fog-level", &fogged]);
+    let dark_on = run("dark_on", &["--decor", &decor, "--fog-level", &unexplored]);
+    let dark_off = run("dark_off", &["--no-decor", "--fog-level", &unexplored]);
+    let lit_on = run("lit_on", &["--decor", &decor, "--fog-level", &visible]);
+    if let Some(keep) = std::env::var_os(KEEP_VAR) {
+        for name in [
+            "on", "off", "fog_on", "fog_off", "dark_on", "dark_off", "lit_on",
+        ] {
+            let keep = PathBuf::from(&keep).join(format!("doodad_{name}.png"));
+            std::fs::copy(dir.path().join(name).join("closeup_0.png"), keep).expect("keeps");
+        }
+    }
+
+    let mask = sprite_mask(&on, &off);
+    let mean = |image: &image::RgbImage| masked_luminance(image, &mask);
+    eprintln!(
+        "doodad '{}' at cell {cell:?}: {} px; visible {:.4} (ground {:.4}), fogged {:.4} (ground \
+         {:.4}), unexplored {:.4} (ground {:.4})",
+        look.slug,
+        mask.len(),
+        mean(&on),
+        mean(&off),
+        mean(&fog_on),
+        mean(&fog_off),
+        mean(&dark_on),
+        mean(&dark_off),
+    );
+    assert!(
+        (mean(&dark_on) - mean(&dark_off)).abs() <= DOODAD_UNEXPLORED_TOLERANCE,
+        "the unexplored sprite ({}) is not as dark as its ground ({})",
+        mean(&dark_on),
+        mean(&dark_off)
+    );
+    let sprite_ratio = mean(&fog_on) / mean(&on);
+    let ground_ratio = mean(&fog_off) / mean(&off);
+    assert!(
+        ground_ratio < 0.9,
+        "the fog does not darken the ground ({ground_ratio})"
+    );
+    assert!(
+        (sprite_ratio - ground_ratio).abs() <= DOODAD_FOG_RATIO_TOLERANCE,
+        "the sprite is fogged by {sprite_ratio}, the ground by {ground_ratio}"
+    );
+    let largest = mask
+        .iter()
+        .flat_map(|&(x, y)| {
+            let (a, b) = (on.get_pixel(x, y).0, lit_on.get_pixel(x, y).0);
+            (0..3).map(move |c| a[c].abs_diff(b[c]))
+        })
+        .max()
+        .unwrap_or(0);
+    assert!(
+        largest <= DOODAD_VISIBLE_LEVELS,
+        "the fog flag changes a visible sprite pixel by {largest} levels"
+    );
+}

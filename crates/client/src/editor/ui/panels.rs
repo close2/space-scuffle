@@ -18,11 +18,18 @@ use bevy_egui::egui;
 use sim_map::grid::{CliffLevel, RampDir, TerrainKind};
 
 use super::{
-    find_entity_by_id, handle_playtest_entry, handle_save_action, EditorTool, EditorToolState,
-    EditorUiContext, EditorUiState, EditorUiTerrain, PendingUnsavedAction, RampToolMode,
+    find_entity_by_id, handle_playtest_entry, handle_save_action, DecorMode, DecorToolState,
+    EditorTool, EditorToolState, EditorUiContext, EditorUiState, EditorUiTerrain,
+    PendingUnsavedAction, RampToolMode,
 };
 use crate::editor::camera::EditorCameraFocus;
+use asset_baker::doodads::site::DecorSite;
+use asset_baker::doodads::{LookKind, SpriteClass};
+
 use crate::editor::commands::{ChangeSet, EditCommand, History, MapEntity};
+use crate::editor::decor::{
+    drop_invalid_command, normalize_yaw, DecorContext, DECOR_SCALE_RANGE_PCT,
+};
 use crate::editor::document::EditorDocument;
 use crate::editor::file_browser::FileBrowserMode;
 use crate::editor::symmetry::SymmetryMode;
@@ -45,7 +52,8 @@ pub(super) fn render_menu_bar(
 ) {
     egui::TopBottomPanel::top("top_menu_bar").show(ctx, |ui| {
         egui::menu::bar(ui, |ui| {
-            render_file_menu(ui, &mut input.exit_events, state, maps_dir);
+            let doodads = terrain.doodads.as_deref().map(|c| &c.0);
+            render_file_menu(ui, &mut input.exit_events, state, maps_dir, doodads);
             render_edit_menu(ui, state, terrain, now_secs);
             render_view_menu(ui, state, terrain);
             render_symmetry_menu(ui, state);
@@ -69,6 +77,7 @@ fn render_file_menu(
     exit_events: &mut EventWriter<'_, AppExit>,
     state: &mut EditorUiState<'_>,
     maps_dir: &Path,
+    doodads: Option<&asset_baker::doodads::DoodadCatalog>,
 ) {
     let EditorUiState {
         doc,
@@ -99,7 +108,7 @@ fn render_file_menu(
         }
         if ui.button("Save (Ctrl+S)").clicked() {
             ui.close_menu();
-            handle_save_action(doc, file_browser, maps_dir, tool_state);
+            handle_save_action(doc, file_browser, maps_dir, tool_state, doodads);
         }
         if ui.button("Save As…").clicked() {
             ui.close_menu();
@@ -147,7 +156,8 @@ fn render_edit_menu(
         {
             ui.close_menu();
             let mut cs = ChangeSet::default();
-            if history.undo(&mut doc.doc, &mut cs) {
+            let document = &mut **doc;
+            if history.undo(&mut document.doc, &mut document.decor, &mut cs) {
                 doc.apply_changeset(&cs, now_secs);
                 doc.sync_terrain(&cs, terrain_state);
             }
@@ -158,7 +168,8 @@ fn render_edit_menu(
         {
             ui.close_menu();
             let mut cs = ChangeSet::default();
-            if history.redo(&mut doc.doc, &mut cs) {
+            let document = &mut **doc;
+            if history.redo(&mut document.doc, &mut document.decor, &mut cs) {
                 doc.apply_changeset(&cs, now_secs);
                 doc.sync_terrain(&cs, terrain_state);
             }
@@ -224,6 +235,7 @@ pub(super) fn render_toolbox(
     terrain: &EditorUiTerrain<'_>,
 ) {
     let tool_state = &mut state.tool_state;
+    let theme_slug = state.doc.doc.metadata.theme.as_str();
     egui::SidePanel::left("left_toolbox")
         .resizable(false)
         .default_width(220.0)
@@ -250,6 +262,7 @@ pub(super) fn render_toolbox(
                     EditorTool::Eraser,
                     "Eraser (T)",
                 );
+                ui.selectable_value(&mut tool_state.current_tool, EditorTool::Decor, "Decor (O)");
             });
 
             ui.separator();
@@ -264,11 +277,122 @@ pub(super) fn render_toolbox(
                 EditorTool::Eraser => {
                     ui.label("Click cells or entities to erase them.");
                 }
+                EditorTool::Decor => render_decor_options(ui, tool_state, terrain, theme_slug),
             }
 
             ui.separator();
             render_loadout_selectors(ui, tool_state, terrain);
         });
+}
+
+/// The Decor tool's options: its mode, the look palette of the map theme's doodad catalog, the
+/// yaw and scale of new placements, and the brush, rule set and seed of a region scatter.
+fn render_decor_options(
+    ui: &mut egui::Ui,
+    tool_state: &mut EditorToolState,
+    terrain: &EditorUiTerrain<'_>,
+    theme_slug: &str,
+) {
+    ui.label("Decor Mode:");
+    ui.horizontal_wrapped(|ui| {
+        let decor = &mut tool_state.decor;
+        ui.selectable_value(&mut decor.mode, DecorMode::Place, "Place");
+        ui.selectable_value(&mut decor.mode, DecorMode::Erase, "Erase");
+        ui.selectable_value(&mut decor.mode, DecorMode::Move, "Move");
+        ui.selectable_value(&mut decor.mode, DecorMode::Lock, "Lock");
+        ui.selectable_value(&mut decor.mode, DecorMode::Scatter, "Scatter");
+    });
+    let Some(theme) = terrain
+        .doodads
+        .as_ref()
+        .and_then(|catalog| catalog.theme(theme_slug).ok())
+    else {
+        ui.label(format!("The doodad catalog has no theme '{theme_slug}'."));
+        return;
+    };
+    ui.separator();
+    match tool_state.decor.mode {
+        DecorMode::Place => render_decor_palette(ui, &mut tool_state.decor, theme),
+        DecorMode::Erase => {
+            ui.label("Click to remove every decoration anchored in the brush.");
+            render_brush_shape_options(ui, tool_state);
+        }
+        DecorMode::Move => {
+            ui.label("Drag a decoration to move it; a moved one is locked.");
+        }
+        DecorMode::Lock => {
+            ui.label("Click a decoration to lock or unlock it (a re-scatter keeps locked ones).");
+        }
+        DecorMode::Scatter => {
+            render_brush_shape_options(ui, tool_state);
+            render_scatter_options(ui, &mut tool_state.decor, theme);
+        }
+    }
+}
+
+/// The look palette and the yaw and scale of new placements.
+fn render_decor_palette(
+    ui: &mut egui::Ui,
+    decor: &mut DecorToolState,
+    theme: &asset_baker::doodads::DoodadTheme,
+) {
+    ui.label("Look:");
+    egui::ScrollArea::vertical()
+        .max_height(220.0)
+        .show(ui, |ui| {
+            for look in &theme.looks {
+                let selected = decor.look.as_deref() == Some(look.slug.as_str());
+                let kind = match look.kind {
+                    LookKind::Decal { .. } => "decal",
+                    LookKind::Sprite { class, .. } => match class {
+                        SpriteClass::GroundCover => "ground cover",
+                        SpriteClass::Small => "small",
+                        SpriteClass::Tall => "tall",
+                    },
+                };
+                if ui
+                    .selectable_label(selected, format!("{} ({kind})", look.slug))
+                    .clicked()
+                {
+                    decor.look = Some(look.slug.clone());
+                }
+            }
+        });
+    ui.add_space(4.0);
+    let mut yaw = i32::from(decor.yaw_deg);
+    if ui
+        .add(egui::Slider::new(&mut yaw, 0..=359).text("Yaw (°)"))
+        .changed()
+    {
+        decor.yaw_deg = normalize_yaw(yaw);
+    }
+    let (low, high) = DECOR_SCALE_RANGE_PCT;
+    ui.add(egui::Slider::new(&mut decor.scale_pct, low..=high).text("Scale (%)"));
+}
+
+/// The rule set and seed of a region scatter.
+fn render_scatter_options(
+    ui: &mut egui::Ui,
+    decor: &mut DecorToolState,
+    theme: &asset_baker::doodads::DoodadTheme,
+) {
+    egui::ComboBox::from_label("Rules")
+        .selected_text(decor.rules.as_str())
+        .show_ui(ui, |ui| {
+            for name in theme.scatter_rules.keys() {
+                if ui
+                    .selectable_label(decor.rules == *name, name.as_str())
+                    .clicked()
+                {
+                    decor.rules.clone_from(name);
+                }
+            }
+        });
+    ui.horizontal(|ui| {
+        ui.label("Seed:");
+        ui.add(egui::DragValue::new(&mut decor.seed));
+    });
+    ui.label("Each click scatters into the brush with this seed, then advances it.");
 }
 
 /// Options shared by the Brush and Box tools: the brush shape (Brush only), then the paint mode.
@@ -529,8 +653,57 @@ pub(super) fn render_inspector(
             ui.separator();
             render_selected_entity_section(ui, doc, history, tool_state, now_secs);
             ui.separator();
+            render_decor_section(ui, doc, history, tool_state, terrain, now_secs);
+            ui.separator();
             render_validation_section(ui, doc, &mut input.focus_events);
         });
+}
+
+/// The decorations' counts and, when they do not validate, the reason and a button that drops
+/// every placement validation refuses (one undoable edit).
+fn render_decor_section(
+    ui: &mut egui::Ui,
+    doc: &mut ResMut<'_, EditorDocument>,
+    history: &mut History,
+    tool_state: &mut EditorToolState,
+    terrain: &EditorUiTerrain<'_>,
+    now_secs: f64,
+) {
+    ui.collapsing("Decorations", |ui| {
+        let placements = &doc.decor.placements;
+        let locked = placements.iter().filter(|p| p.locked).count();
+        ui.label(format!("{} placements, {locked} locked", placements.len()));
+        let Some(problem) = terrain.decor_view.as_ref().and_then(|v| v.problem.as_ref()) else {
+            return;
+        };
+        ui.colored_label(egui::Color32::from_rgb(230, 90, 80), problem.as_str());
+        if !ui.button("Drop invalid placements").clicked() {
+            return;
+        }
+        let slug = doc.doc.metadata.theme.as_str();
+        let Some(theme) = terrain.doodads.as_ref().and_then(|c| c.theme(slug).ok()) else {
+            return;
+        };
+        let site = DecorSite::from_document(&doc.doc);
+        let ctx = DecorContext {
+            theme_slug: slug,
+            theme,
+            site: &site,
+        };
+        match drop_invalid_command(&doc.decor, &ctx) {
+            Ok(Some(command)) => {
+                let mut cs = ChangeSet::default();
+                let document = &mut **doc;
+                history.execute_decor(command, &mut document.decor, &mut cs);
+                doc.apply_changeset(&cs, now_secs);
+                tool_state.last_status_message = Some("Dropped invalid decorations".into());
+            }
+            Ok(None) => {}
+            Err(error) => {
+                tool_state.last_status_message = Some(format!("Fix by hand: {error}"));
+            }
+        }
+    });
 }
 
 fn render_metadata_section(

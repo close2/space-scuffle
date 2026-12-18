@@ -11,14 +11,20 @@
 //! 3. **Bounded Memory:** Undo history enforces hard caps on command count (`MAX_UNDO_COMMANDS`) and accumulated
 //!    cell delta count (`MAX_UNDO_CELL_DELTAS`), evicting oldest commands from the history queue.
 //! 4. **No Allocations During Steady-State Queries:** Command execution updates pre-allocated change sets.
+//! 5. **One Undo Stack for Map and Decor:** [`History`] keeps the map's [`EditCommand`]s and the
+//!    decoration sidecar's [`DecorCommand`]s (plan `2026-12-16-map-look` WP6) in one order, so
+//!    undo always reverts the newest edit whichever file it touched.
 
 use std::collections::VecDeque;
 
+use asset_baker::doodads::decor::DecorFile;
 use sim_map::map_format::{
     MapCellSpec, MapDocument, MapEntityId, MapMetadata, MapResource, MapStartLocation,
     MapWatchtower,
 };
 use sim_map::validation::CellRect;
+
+use crate::editor::decor::DecorCommand;
 
 /// Maximum number of undo commands preserved in history before evicting oldest entries.
 pub const MAX_UNDO_COMMANDS: usize = 256;
@@ -129,6 +135,8 @@ pub struct ChangeSet {
     pub entities_changed: bool,
     /// Whether document metadata was modified.
     pub metadata_changed: bool,
+    /// Whether the decoration sidecar was modified.
+    pub decor_changed: bool,
 }
 
 impl ChangeSet {
@@ -141,7 +149,10 @@ impl ChangeSet {
     /// Returns true if no changes are recorded.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.cells.is_none() && !self.entities_changed && !self.metadata_changed
+        self.cells.is_none()
+            && !self.entities_changed
+            && !self.metadata_changed
+            && !self.decor_changed
     }
 
     /// Expands the bounding cell rectangle to include the given cell coordinates.
@@ -348,11 +359,49 @@ impl EditCommand {
     }
 }
 
+/// One undoable edit: of the map document or of its decoration sidecar.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HistoryEntry {
+    /// An edit of the [`MapDocument`].
+    Map(EditCommand),
+    /// An edit of the decoration sidecar.
+    Decor(DecorCommand),
+}
+
+impl HistoryEntry {
+    fn apply(&self, doc: &mut MapDocument, decor: &mut DecorFile, cs: &mut ChangeSet) {
+        match self {
+            Self::Map(cmd) => cmd.apply(doc, cs),
+            Self::Decor(cmd) => {
+                cmd.apply(decor);
+                cs.decor_changed = true;
+            }
+        }
+    }
+
+    fn revert(&self, doc: &mut MapDocument, decor: &mut DecorFile, cs: &mut ChangeSet) {
+        match self {
+            Self::Map(cmd) => cmd.revert(doc, cs),
+            Self::Decor(cmd) => {
+                cmd.revert(decor);
+                cs.decor_changed = true;
+            }
+        }
+    }
+
+    fn cell_delta_count(&self) -> usize {
+        match self {
+            Self::Map(cmd) => cmd.cell_delta_count(),
+            Self::Decor(_) => 0,
+        }
+    }
+}
+
 /// Undo/redo stack managing bounded command history.
 #[derive(bevy::prelude::Resource, Debug, Clone)]
 pub struct History {
-    undo: VecDeque<EditCommand>,
-    redo: Vec<EditCommand>,
+    undo: VecDeque<HistoryEntry>,
+    redo: Vec<HistoryEntry>,
     total_deltas: usize,
     max_commands: usize,
     max_deltas: usize,
@@ -388,13 +437,24 @@ impl History {
 
     /// Clears redo stack, appends an already applied command to undo history, and evicts oldest commands exceeding limits.
     pub fn push_applied(&mut self, cmd: EditCommand) {
+        self.push_entry(HistoryEntry::Map(cmd));
+    }
+
+    fn push_entry(&mut self, entry: HistoryEntry) {
         self.merge_open = false;
         self.redo.clear();
-        let deltas = cmd.cell_delta_count();
-        self.total_deltas += deltas;
-        self.undo.push_back(cmd);
+        self.total_deltas += entry.cell_delta_count();
+        self.undo.push_back(entry);
 
         self.enforce_limits();
+    }
+
+    /// Executes the decoration edit `cmd` on `decor`, flags it in `cs`, and registers it into
+    /// the undo history.
+    pub fn execute_decor(&mut self, cmd: DecorCommand, decor: &mut DecorFile, cs: &mut ChangeSet) {
+        cmd.apply(decor);
+        cs.decor_changed = true;
+        self.push_entry(HistoryEntry::Decor(cmd));
     }
 
     /// Executes `cmd` on `doc`, updates `cs`, and registers it into the undo history.
@@ -411,7 +471,7 @@ impl History {
     pub fn execute_merged(&mut self, cmd: EditCommand, doc: &mut MapDocument, cs: &mut ChangeSet) {
         cmd.apply(doc, cs);
         if self.merge_open {
-            if let Some(newest) = self.undo.back_mut() {
+            if let Some(HistoryEntry::Map(newest)) = self.undo.back_mut() {
                 if newest.absorb(&cmd) {
                     self.redo.clear();
                     return;
@@ -429,14 +489,20 @@ impl History {
         self.merge_open = false;
     }
 
-    /// Reverts the most recent command on the undo stack, pushing it onto redo.
+    /// Reverts the most recent command on the undo stack (of the map `doc` or of its
+    /// decoration `decor`), pushing it onto redo.
     ///
     /// Returns `true` if a command was undone, `false` if undo was empty.
-    pub fn undo(&mut self, doc: &mut MapDocument, cs: &mut ChangeSet) -> bool {
+    pub fn undo(
+        &mut self,
+        doc: &mut MapDocument,
+        decor: &mut DecorFile,
+        cs: &mut ChangeSet,
+    ) -> bool {
         self.merge_open = false;
         if let Some(cmd) = self.undo.pop_back() {
             self.total_deltas = self.total_deltas.saturating_sub(cmd.cell_delta_count());
-            cmd.revert(doc, cs);
+            cmd.revert(doc, decor, cs);
             self.redo.push(cmd);
             true
         } else {
@@ -444,13 +510,19 @@ impl History {
         }
     }
 
-    /// Re-applies the most recent command on the redo stack, pushing it onto undo.
+    /// Re-applies the most recent command on the redo stack (of the map `doc` or of its
+    /// decoration `decor`), pushing it onto undo.
     ///
     /// Returns `true` if a command was redone, `false` if redo was empty.
-    pub fn redo(&mut self, doc: &mut MapDocument, cs: &mut ChangeSet) -> bool {
+    pub fn redo(
+        &mut self,
+        doc: &mut MapDocument,
+        decor: &mut DecorFile,
+        cs: &mut ChangeSet,
+    ) -> bool {
         self.merge_open = false;
         if let Some(cmd) = self.redo.pop() {
-            cmd.apply(doc, cs);
+            cmd.apply(doc, decor, cs);
             self.total_deltas += cmd.cell_delta_count();
             self.undo.push_back(cmd);
             self.enforce_limits();

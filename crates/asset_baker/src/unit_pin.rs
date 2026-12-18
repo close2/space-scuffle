@@ -195,6 +195,7 @@ fn one_pin(
         source_sha256: None,
         seed: Some(seed),
         style_version: Some(job.style_version.to_string()),
+        generation_config: None,
     })?;
     let image = match client.generate_seeded(&job.prompt.text, Some(seed)) {
         Ok(image) => image,
