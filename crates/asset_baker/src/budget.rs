@@ -24,6 +24,8 @@
 //! - Image-model requests for effect textures (`image_request_started` lines, plan
 //!   `2026-11-09-effect-visualization.md` §6.6) are paid starts like Veo starts, counted at
 //!   their own model's price against the same total.
+//! - So are the starts a driver outside this pipeline made on the same billing
+//!   (`external_paid_start` lines, `record-external-spend`, module `external_spend`).
 
 use crate::ledger::LedgerHistory;
 use serde::Deserialize;

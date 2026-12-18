@@ -742,7 +742,20 @@ fn d12_the_dry_run_prints_the_spend_of_the_committed_ledger_and_the_planned_cost
         - count("effect_clip_quota_refused")
         - count("mode_clip_quota_refused");
     let images = count("image_request_started") - count("image_quota_refused");
-    let spent_cents = 40 * clips + 11 * images;
+    // Paid starts made outside asset_baker (`record-external-spend`) carry their own price, which
+    // the recorder checked against `veo_budget.ron`; each line is counted at that price.
+    let external_cents: usize = ledger
+        .lines()
+        .filter(|line| line.contains("\"event\":\"external_paid_start\""))
+        .map(|line| {
+            let entry: Value = serde_json::from_str(line).expect("ledger line is JSON");
+            let cents = entry["cost_usd_cents"]
+                .as_u64()
+                .expect("an external paid start records its cost in cents");
+            usize::try_from(cents).expect("invariant: a start's cost in cents fits in usize")
+        })
+        .sum();
+    let spent_cents = 40 * clips + 11 * images + external_cents;
     // The shipped cap: $230.00 since the owner's raise of 2026-11-18 ($200.00 before).
     let remaining_cents = 23_000 - spent_cents;
     let expected = format!(
