@@ -19,6 +19,10 @@
 //!   the simulation alone for the measured window and checks that the match does not end and that
 //!   the combat window fits inside it (plan `docs/plans/2026-11-11-scenario-outer-rings.md`,
 //!   Amendment 2).
+//! - `the_arena_is_decorated_by_the_shipped_scatter` checks the scene option of plan
+//!   `docs/plans/2026-12-16-map-look.md` T-4: the spec decorates the arena, the fixture writes the
+//!   sidecar the scatter of the copied catalog draws, it validates against the arena, and the
+//!   production loader lays it out with sprites and decals.
 //! - `a_contradicting_display_path_is_refused_before_anything_is_written` runs the binary with a
 //!   declared path its environment contradicts. It exits before any renderer exists, so it needs
 //!   neither the GPU harness nor the lock.
@@ -276,6 +280,47 @@ fn the_generated_map_passes_validation_without_warnings() -> Result<(), Box<dyn 
     assert_eq!(
         (document.width, document.height),
         (spec.map.width, spec.map.height)
+    );
+    Ok(())
+}
+
+#[test]
+fn the_arena_is_decorated_by_the_shipped_scatter() -> Result<(), Box<dyn Error>> {
+    use asset_baker::doodads::decor::{load_sidecar, validate};
+    use asset_baker::doodads::scatter::{scatter, ScatterRequest};
+    use asset_baker::doodads::site::DecorSite;
+    use asset_baker::doodads::DoodadCatalog;
+
+    let spec = spec()?;
+    let decor = spec
+        .map
+        .decor
+        .clone()
+        .expect("invariant: the shipped spec decorates the arena (plan 2026-12-16-map-look T-4)");
+    let work = tempfile::tempdir()?;
+    let root = fixture::build_fixture_root(&spec, &assets(), work.path())?;
+    let map_path = root.join(&spec.map.file);
+    let document = sim_map::MapFile::load(&map_path)?.decode()?;
+    let file = load_sidecar(&map_path)?.expect("the fixture writes the arena's sidecar");
+    let catalog = DoodadCatalog::load_from_assets(&root)?;
+    let theme = catalog.theme(&spec.map.theme)?;
+    let site = DecorSite::from_document(&document);
+    let request = ScatterRequest {
+        theme_slug: &spec.map.theme,
+        rules: &decor.rules,
+        seed: decor.seed,
+    };
+    assert_eq!(file, scatter(None, &request, theme, &site)?);
+    let layout = validate(&file, &spec.map.theme, theme, &site)?;
+    assert!(!layout.sprites.sprites.is_empty(), "the arena holds no sprite");
+    assert!(!layout.decals.decals.is_empty(), "the arena holds no decal");
+    let definition = client::runtime_battle::BattleDefinition::load(
+        &root,
+        &fixture::scenario_path(&spec.scenarios[0].name),
+    )?;
+    assert!(
+        definition.decals.is_some() && definition.doodads.is_some(),
+        "the production loader does not read the arena's sidecar"
     );
     Ok(())
 }

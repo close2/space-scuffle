@@ -6,7 +6,9 @@
 //! systems), the real `catalog/`, `maps/`, `scenarios/` and `shaders/`
 //! copied, and then, written into the copy only:
 //! - the flat arena map named by the spec, generated through the `sim_map` document API and
-//!   checked by [`sim_map::validate_map`] with no error and no warning;
+//!   checked by [`sim_map::validate_map`] with no error and no warning, and, when the spec's
+//!   `map.decor` is set, its decoration sidecar drawn by `asset_baker`'s scatter from the copied
+//!   doodad catalog;
 //! - one start loadout per scenario, appended to the copied `catalog/start_loadouts.ron`, whose
 //!   units are the spec's source loadout scaled to the scenario's count ([`scale_loadout`]);
 //! - one scenario file per spec scenario, `scenarios/frame_budget_<name>.ron`
@@ -26,6 +28,10 @@
 //!   its exact proportional share, and splits counts above `u8::MAX` into several entries.
 
 use super::FrameBudgetSpec;
+use asset_baker::doodads::decor::{sidecar_path, DecorError};
+use asset_baker::doodads::scatter::{scatter, ScatterRequest};
+use asset_baker::doodads::site::DecorSite;
+use asset_baker::doodads::{DoodadCatalog, DoodadError};
 use client::runtime_battle::{BattleInitialOrder, BattleScenarioFile};
 use sim_core::scenario::{LoadoutUnit, PlayerSetup, StartLoadout, StartLoadoutCatalog};
 use sim_map::{MapDocument, MapEntityId, MapMetadata, MapStartLocation};
@@ -89,6 +95,15 @@ pub enum FixtureError {
     /// The arena map could not be built or written.
     #[error(transparent)]
     Map(#[from] sim_map::MapFormatError),
+    /// The copied doodad catalog could not be read, or has no theme of the arena's slug.
+    #[error("the arena's doodad catalog: {0}")]
+    DoodadCatalog(#[from] DoodadError),
+    /// The arena's decoration could not be scattered or written.
+    #[error("the arena's decoration: {0}")]
+    Decor(#[from] DecorError),
+    /// The arena's map file name does not end in `.scmap.ron`, so it has no sidecar path.
+    #[error("the arena map {0} is not a `.scmap.ron` file, so it cannot carry a sidecar")]
+    NoSidecarPath(PathBuf),
     /// The generated arena fails map validation.
     #[error("the generated arena fails map validation: {0:?}")]
     InvalidMap(Vec<sim_map::MapValidationError>),
@@ -228,6 +243,30 @@ fn write_arena(spec: &FrameBudgetSpec, root: &Path) -> Result<(), FixtureError> 
     }
     let path = root.join(&spec.map.file);
     document.encode()?.save_atomic(&path)?;
+    write_arena_decor(spec, root, &document, &path)
+}
+
+/// Scatters the arena's decoration sidecar beside `map_path` when the spec asks for one; the
+/// catalog is the copy under `root`, so the run reads the same catalog the battle does.
+fn write_arena_decor(
+    spec: &FrameBudgetSpec,
+    root: &Path,
+    document: &MapDocument,
+    map_path: &Path,
+) -> Result<(), FixtureError> {
+    let Some(decor) = &spec.map.decor else {
+        return Ok(());
+    };
+    let catalog = DoodadCatalog::load_from_assets(root)?;
+    let theme = catalog.theme(&spec.map.theme)?;
+    let request = ScatterRequest {
+        theme_slug: &spec.map.theme,
+        rules: &decor.rules,
+        seed: decor.seed,
+    };
+    let file = scatter(None, &request, theme, &DecorSite::from_document(document))?;
+    let out = sidecar_path(map_path).ok_or_else(|| FixtureError::NoSidecarPath(map_path.into()))?;
+    std::fs::write(&out, file.to_ron()?).map_err(io_at(&out))?;
     Ok(())
 }
 
