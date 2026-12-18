@@ -4607,7 +4607,7 @@ says otherwise. No unit weapon sets `ContinuousScan`. A chase switches when a ca
 reach. Basis flagged as in §31.5: the switch rule is the wikis' account of the editor. The defect belongs to Phase 4,
 which every pipeline shares; it is not specific to `Horizon`.
 
-### 10.74 Amendment 58 (`WP108`, trial U: rule `D-H29` built; bars U0–U5 pending the run; plan §62)
+### 10.74 Amendment 58 (`WP108`, trial U: rule `D-H29` built; bars U0–U5 read 2026-12-18, all pass; plan §62)
 
 **Build (2026-12-18, branch `hz-wp108` from `plan-dh29` `74e958c0`, merged with `origin/main` `facc46ab`).**
 Pre-registration `~/scratch/hz-wp108/PREREG.md` (plan §62.7 and §62.8 verbatim, BASE `facc46ab`, the reading of each
@@ -4637,3 +4637,56 @@ BU run. B is `facc46ab`, the commit §10.73 measured, so U0's premise compares w
   the 14 harness families (seeds 1–1,000, both pipelines), `--permute 7` on BU, the showcase, battle 27's probe and
   `horizon_guard_tests` on BU; U3's replays. Bars `o/bars.txt`, attribution `o/attr.txt`. The bars, the verdict and
   §62.8's restatements follow in this section after the reading.
+
+**Reading of U0–U5 (second part; Sonnet reader, 2026-12-18, once, in order, nothing tuned, Q0162).** `PREREG.sha256`
+verified (every listed file OK, `PREREG.md` §1–§3 unchanged); `logs/RUN.log` has no `FAIL` line; `RUN.done` = `done`.
+Raw output `~/scratch/hz-wp108/o/bars.txt`, `o/attr.txt`, and (the full reading, see the note below) `o/bars-full.txt`.
+Note on the reader: `py/bars.py` stopped at its harness-sums line with a `KeyError` because the `mirror` family's CSV has
+another schema (no `enemy_ov_max`, `deadlocked`, `giveups`, `stuck_with_room`). The hashed script is untouched; a scratch
+copy compares the mirror's own `shove` and `shove_e` columns instead and was run once over the same `o/` files.
+
+| Bar | Measured | Against the bar | Verdict |
+|---|---|---|---|
+| **U0** premise | B `Horizon` battle 27: E 0.1800, K 17.81, far share 0.1814; `Solver`: E 0.2112, K 19.64, far 0.1973 (= §10.73's H and S rows exactly; no sim crate moved since `facc46ab`) | far share ≥ 0.09 | **pass** |
+| **U1** cause | BUd `D29V` unit-ticks: 0 on `Horizon`, 0 on `Solver` (the reference Bd shows 17,490 and 22,582); BU battle 27 far share 0.0048 (`Horizon`), 0.0068 (`Solver`) | exactly 0; ≤ 0.02 each | **pass** |
+| **U2** battle 27 | BU `Horizon`: E 0.0705, K 7.55; `Solver`: E 0.1131, K 11.17; zerglings lose 24/24 on both | H E [0.050, 0.095], K [5.5, 10.0]; S E [0.085, 0.140], K [8.5, 14.0]; 24/24 | **pass** |
+| **U3** attribution | 1,656 runs per pipeline; moved battles 15, 26, 27, 44, 45 on both pipelines (24 seeds each, 23 for battle 26 on `Solver`); the `mirror` family (101 of 1,000 seeds differ on `Horizon`, 109 on `Solver`, lowest seed 3) is the only moved family (the other 13 families' CSVs are byte-identical on both pipelines); showcase probe and the four clash CSVs identical. All 12 first moved seeds carry a `D29` line at or before the first differing tick (table below); `golden_replay_coven`'s one `D29` is at tick 343, inside checkpoint 7 | every moved item has a `D29` line ≤ its first differing tick | **pass** |
+| **U4** no new failure | classifier flags new in BU: 0 (`Horizon` 24 → 24 flagged runs, `Solver` 95 → 91; clashes 0 → 0); decisive B runs not decisive on BU: none; guard 3 test `no_battle_times_out_under_horizon_where_solver_resolves_it` ok (list not extended); `--permute 7` H-3: 0 of 14,000 non-identical; `hold_moved_clean_ticks` 432 / 432 (both pipelines), `shove_e_pair` 0 / 0, `attack_left_band_ticks` `Horizon` 0 / 0 (`Solver` 3,679 → 3,503, lower); clock ends 187 / 187 (`Horizon`), 178 / 178 (`Solver`), none new; harness sums (`enemy_ov_max`, `deadlocked`, `giveups`, `stuck_with_room`) equal in all 13 non-mirror families, both pipelines; lane-fight winner P0 with 4 left on B and BU; expectation misses `Horizon` 2 / 2 (same two, `16b_muta_vs_2_marines` seeds 5, 8), `Solver` 21 → 22 (see the two notes below) | as §62.7 U4 | **pass** (two notes) |
+| **U5** no churn | `battles_26_28_29_zerglings_keep_their_switch_caps` ok, unrestated; battle 27 switches per run 196.75 (B) → 99.42 (BU) against the cap 198.67; automatic two-cycles summed over the matrix: B 15,379 (H 11,297, S 4,082), BU 13,881 (H 10,702, S 3,179) | BU ≤ B | **pass** |
+
+Print-arm identity: u_matrix rows of Bd equal B's and BUd equal BU's in every battle file, both pipelines (0 differing).
+
+U3 first moved seeds (`D29 <tick> <unit> <whole-key best> -> <in-reach best>`; first differing tick; D29 lines before):
+`Horizon`: battle 15 `D29 17 1 9 -> 6` (diff 17; 1), battle 26 `D29 6 103 49 -> 70` (6; 2), battle 27 `D29 77 107 95 -> 100`
+(77; 3), battle 44 `D29 54 3 20 -> 13` (54; 1), battle 45 `D29 218 3 18 -> 10` (218; 2), mirror seed 3 `D29 103 8 4 -> 2`
+(103; 2). `Solver`: battle 15 `D29 39 1 3 -> 4` (39; 1), battle 26 `D29 6 101 49 -> 20` (6; 1), battle 27 `D29 75 105 100 -> 70`
+(75; 1), battle 44 `D29 52 2 17 -> 13` (52; 1), battle 45 `D29 215 3 7 -> 10` (215; 1), mirror seed 3 `D29 104 8 4 -> 2`
+(104; 2).
+
+Notes on U4, for the restatement round (nothing here is a retest or a tuned reading):
+1. *Expectation misses on `Solver` 21 → 22.* Battle 26 loses seed 6 and gains seeds 3 and 21 (battle 26 is a moved
+   battle; the other 20 misses, in battles `16b`, 28 and 39a, are the same seeds on both). §62.7 U4
+   admits misses above B's only as Q0190 (a) restatements each with a trace, so the restatement round must carry the
+   trace of battle 26 on `Solver` for these seeds (and the battle 26 `Horizon` floor, below); if the orchestrator reads
+   this as a miss instead, S-H159 applies and the branch is reverted.
+2. *Mirror `shove` / `shove_e`.* The only harness columns that differ, in the one family that moved (attributed under
+   U3): `Horizon` `shove` 507.78 → 509.59, `shove_e` 94.58 → 94.52; `Solver` `shove` 6,217.73 → 6,219.31, `shove_e`
+   4,596.44 → 4,594.99. Both are meters "reported, not a threshold" (`D-SHOVE`, `D-SHOVE-E`); the registered enemy-push
+   count `shove_e_pair` is 0 / 0 and `hold_moved_clean_ticks` 432 / 432.
+
+Two-cycles with a `D29` leg (the list U5 asks for; per-cycle list in `o/bars-full.txt`, first 40 per pipeline): `Horizon`
+98 (battle 27: 83, battle 15: 7, battle 44: 5, battle 26: 2, battle 45: 1), `Solver` 161 (battle 27: 76, battle 45: 34,
+battle 44: 31, battle 26: 15, battle 15: 5). By the other leg's path: `Horizon` 79 acquisition (`acq`) and 19 a second `D29`
+substitution; `Solver` 135 acquisition and 26 a second `D29`. No two-cycle with a `D29` leg has any other path (the
+reader's classes are `D29`, `acq`, and plain movement; none of the 259 is plain movement). Summed two-cycles fall, so the
+bar holds.
+
+**Guard 1 on BU (debug run `logs/tests-BU.log`, as at build).** `horizon_guard_tests` battle 27 floor fails (engaged
+0.0705 below 0.1768) and battle 26 floor fails (engaged 0.3264 below 0.3344): the two figures §62.8 says to restate;
+every other test of the file and all seven `acquisition_in_reach_tests` are ok.
+
+**Verdict (WP108, U0–U5): all six bars pass. S-H159 does not apply; the rule commits stay.** Next: the restatement
+round (§62.8, Q0190 (a)) from BU's measured values: battle 27 (`Horizon` E 0.0705, K 7.55 from `o/BU/b265-horizon.csv`)
+and battle 26 (from `logs/tests-BU.log`), each with its first moved seed's `D29` trace, the §10.73 decomposition and
+the 5.0.14 sentence; the `Solver` battle 26 expectation misses of note 1; `DESIGN.md` §4 B-265 and B-398; then `RUN2.sh`
+for U6–U7 (`WP109`). Not done in this reading: no restatement, no re-record.

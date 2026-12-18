@@ -15418,3 +15418,17 @@ expectations only by §62.8); the pins; `DESIGN.md`; this plan's "as built" note
   spill-over; battle 27's mobility and standing fill (§61.1, owner contact rules); scan range and the call for help
   (B-13); the weapon's own target and tracked-turret scans (their scope already requires reach or is a separate
   5.0.14 rule).
+
+### 62.11 As built (WP108, reading note 2026-12-18)
+
+- **Built:** rule `D-H29` (`ScanResult::best_in_reach` / `choice`, one `within_weapon_reach` shared by `reaches_from_here`
+  and the scan loop) at `e94b5016`, tests §62.6 1–7 and the one re-record at `8f4a62d2`; schema stays 94, no constant.
+- **Read once (evidence §10.74, second part), U0–U5 all pass:** U0 B far share 0.1814 (≥ 0.09); U1 `D29V` 0 / 0 and battle
+  27 far share 0.0048 / 0.0068 (≤ 0.02); U2 battle 27 `Horizon` E 0.0705 K 7.55, `Solver` E 0.1131 K 11.17, zerglings lose
+  24/24 on both; U3 all 12 first moved seeds carry a `D29` line at or before the first differing tick; U4 no new flag,
+  H-3 0 of 14,000, `shove_e_pair` 0 / 0, `hold_moved_clean_ticks` 432 / 432, showcase and clashes identical, lane winner
+  unchanged, `Solver` expectation misses 21 → 22 (battle 26 seeds 3 and 21 in, seed 6 out: needs the Q0190 (a) trace);
+  U5 battle 27 switches 196.75 → 99.42 (cap 198.67), two-cycles 15,379 → 13,881.
+- **Still to do (WP108's restatement round, an Opus build agent):** §62.8's restatements of guard 1 for battles 27 and 26
+  (BU's measured values), the `Solver` battle 26 trace of the U4 note, `DESIGN.md` §4 B-265 and B-398 (fixed + commit),
+  clippy, fmt, `cargo gate quick`; then `RUN2.sh` for U6–U7. `WP109` reads U6 and U7.
