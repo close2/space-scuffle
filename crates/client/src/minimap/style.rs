@@ -28,8 +28,10 @@ use sim_map::CliffLevel;
 /// Path of the file beneath the runtime assets root.
 pub const MINIMAP_STYLE_PATH: &str = "catalog/minimap.ron";
 
-/// The only `format_version` this loader reads.
-pub const MINIMAP_STYLE_FORMAT: u32 = 1;
+/// The only `format_version` this loader reads: 2, without creep's tint, which moved to each
+/// look of `creep_look.ron` (plan `2026-12-16-per-faction-creep` D-1). A file still holding
+/// format 1's `creep_color` or `creep_mix` is refused as unknown fields.
+pub const MINIMAP_STYLE_FORMAT: u32 = 2;
 
 /// Number of cliff levels, `0..=CliffLevel::MAX`: the length `level_brightness` must have.
 pub const CLIFF_LEVELS: usize = CliffLevel::MAX.0 as usize + 1;
@@ -80,8 +82,6 @@ struct StyleFile {
     level_brightness: Vec<f32>,
     unpathable_color: SrgbTriple,
     edge_mix: f32,
-    creep_color: SrgbTriple,
-    creep_mix: f32,
     fog_darkening: FogFile,
     min_dot_px: f32,
     border_px: f32,
@@ -362,10 +362,6 @@ pub struct MinimapStyle {
     pub unpathable: MinimapColor,
     /// How far a cliff edge's texel is mixed toward the theme's cliff colour, in `[0, 1]`.
     pub edge_mix: f32,
-    /// The colour creep tints the ground toward (plan `2026-12-02-creep` §5).
-    pub creep: MinimapColor,
-    /// How far a cell fully covered by creep is mixed toward [`Self::creep`], in `[0, 1]`.
-    pub creep_mix: f32,
     /// How far fog darkens the terrain, per visibility state.
     pub fog_darkening: FogDarkening,
     /// Smallest side of a dot, in image pixels (`MinUnitDotSize`, `core` `GameUIData:696`).
@@ -444,7 +440,7 @@ impl MinimapStyle {
     /// Validates every field of `file`, in file order.
     fn from_file(file: &StyleFile) -> Result<Self, (&'static str, &'static str)> {
         if file.format_version != MINIMAP_STYLE_FORMAT {
-            return Err(("format_version", "must be 1"));
+            return Err(("format_version", "must be 2"));
         }
         if !file.side_points.is_finite() || file.side_points <= 0.0 {
             return Err(("side_points", "must be positive and finite"));
@@ -467,7 +463,6 @@ impl MinimapStyle {
         if !unit_interval(file.edge_mix) {
             return Err(("edge_mix", "must be finite and in [0, 1]"));
         }
-        let (creep, creep_mix) = creep_tint(file)?;
         let fog = file.fog_darkening;
         if ![fog.visible, fog.fogged, fog.unexplored]
             .into_iter()
@@ -506,8 +501,6 @@ impl MinimapStyle {
             level_brightness,
             unpathable,
             edge_mix: file.edge_mix,
-            creep,
-            creep_mix,
             fog_darkening: FogDarkening {
                 visible: fog.visible,
                 fogged: fog.fogged,
@@ -544,15 +537,6 @@ impl MinimapStyle {
             alerts,
         })
     }
-}
-
-/// Validates creep's tint: its colour and its share (plan `2026-12-02-creep` §5).
-fn creep_tint(file: &StyleFile) -> Result<(MinimapColor, f32), (&'static str, &'static str)> {
-    let color = MinimapColor::prepare("creep_color", file.creep_color)?;
-    if !unit_interval(file.creep_mix) {
-        return Err(("creep_mix", "must be finite and in [0, 1]"));
-    }
-    Ok((color, file.creep_mix))
 }
 
 /// Validates `alerts`.
@@ -668,14 +652,12 @@ mod tests {
     use super::*;
 
     const GOOD: &str = r#"(
-        format_version: 1,
+        format_version: 2,
         side_points: 172.0,
         background: (0.0, 0.0, 0.0),
         level_brightness: [0.55, 0.70, 0.85, 1.0],
         unpathable_color: (0.06, 0.06, 0.08),
         edge_mix: 0.6,
-        creep_color: (0.36, 0.12, 0.32),
-        creep_mix: 0.7,
         fog_darkening: (visible: 0.0, fogged: 0.45, unexplored: 0.85),
         min_dot_px: 3.0,
         border_px: 1.0,
@@ -741,14 +723,6 @@ mod tests {
             field_of(&GOOD.replace("edge_mix: 0.6", "edge_mix: -1.0")),
             "edge_mix"
         );
-        assert_eq!(
-            field_of(&GOOD.replace("creep_color: (0.36,", "creep_color: (1.36,")),
-            "creep_color"
-        );
-        assert_eq!(
-            field_of(&GOOD.replace("creep_mix: 0.7", "creep_mix: NaN")),
-            "creep_mix"
-        );
         assert_eq!(field_of(&GOOD.replace("172.0", "0.0")), "side_points");
         assert_eq!(
             field_of(&GOOD.replace("fogged: 0.45", "fogged: 1.45")),
@@ -802,9 +776,24 @@ mod tests {
             "frustum_color"
         );
         assert_eq!(
-            field_of(&GOOD.replace("format_version: 1", "format_version: 2")),
+            field_of(&GOOD.replace("format_version: 2", "format_version: 1")),
             "format_version"
         );
+    }
+
+    /// Plan `2026-12-16-per-faction-creep` D-1: creep's tint moved to each look of
+    /// `creep_look.ron`; a file still holding format 1's creep fields is refused, never read
+    /// past.
+    #[test]
+    fn the_old_creep_fields_are_refused() {
+        for field in ["creep_color: (0.36, 0.12, 0.32),", "creep_mix: 0.7,"] {
+            let text = GOOD.replace("edge_mix: 0.6,", &format!("edge_mix: 0.6, {field}"));
+            assert_ne!(text, GOOD);
+            assert!(
+                matches!(parse(&text), Err(MinimapStyleError::Parse { .. })),
+                "{field}"
+            );
+        }
     }
 
     /// Plan `2026-12-09-nydus-network` D-11: the completion line splits around its one

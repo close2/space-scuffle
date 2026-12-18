@@ -23,7 +23,7 @@
 
 use crate::autocast::AutocastMask;
 use crate::enums::VisibilityState;
-use crate::ids::{EntityId, PlayerId, ResourceNodeId, Tick, UnitTypeId};
+use crate::ids::{EntityId, FactionId, PlayerId, ResourceNodeId, Tick, UnitTypeId};
 use crate::power::PowerNetworkId;
 use crate::snapshot::{BubbleRenderInstance, PlayerStatusView};
 use crate::supply::Supply;
@@ -152,6 +152,20 @@ pub struct PlayerView {
     /// [`Self::creep`]; 0 before the viewer first knew of creep, and skipped then.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub creep_revision: u64,
+    /// The factions whose creep the viewer knows of, ascending (plan
+    /// `2026-12-16-per-faction-creep` D-4): each names the bitset at its place in
+    /// [`Self::creep_by_faction`]. Presentation only: the faction is whose look a cell of creep is
+    /// drawn with, never a rule (creep stays neutral). Empty exactly when [`Self::creep`] is;
+    /// skipped then, so a record without creep keeps its serialized bytes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub creep_faction_ids: Vec<FactionId>,
+    /// The viewer's known creep split by faction: one bitset per entry of
+    /// [`Self::creep_faction_ids`], in that order, each `creep.len()` words in [`Self::creep`]'s
+    /// layout. A known cell is in exactly one bitset, the faction it had when the viewer last saw
+    /// it (a cell whose faction changes in fog keeps the old one); their union is
+    /// [`Self::creep`]. Skipped when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub creep_by_faction: Vec<u64>,
     /// The viewer's active power fields (plan `2026-12-02-morphs-larva-warpin-power` D-12, WP8),
     /// sorted by source, network and level: the client draws them as rings while the player
     /// places a power user or warps a unit in. Never holds another player's. Skipped when empty,
@@ -321,6 +335,8 @@ impl PlayerView {
         self.creep_generation.clear();
         self.creep.clear();
         self.creep_revision = 0;
+        self.creep_faction_ids.clear();
+        self.creep_by_faction.clear();
         self.power_fields.clear();
         self.larva_spawners.clear();
         self.unit_morphs.clear();
@@ -1107,6 +1123,8 @@ mod tests {
             }],
             creep: vec![0b10],
             creep_revision: 3,
+            creep_faction_ids: vec![FactionId(2)],
+            creep_by_faction: vec![0b10],
             power_fields: vec![PowerFieldView {
                 source: EntityId(50),
                 network: PowerNetworkId(0),
@@ -1498,9 +1516,16 @@ mod tests {
         assert!(with.contains("creep:") && with.contains("creep_revision"));
         let back: PlayerView = ron::from_str(&with).expect("its own output parses");
         assert_eq!(back, view);
+        assert!(with.contains("creep_faction_ids") && with.contains("creep_by_faction"));
         view.creep.clear();
         view.creep_revision = 0;
+        view.creep_faction_ids.clear();
+        view.creep_by_faction.clear();
         let text = ron::to_string(&view).expect("the view has no unserializable field");
+        assert!(
+            !text.contains("creep_faction_ids") && !text.contains("creep_by_faction"),
+            "the per-faction fields are skipped when empty (plan 2026-12-16-per-faction-creep D-4)"
+        );
         assert!(
             !text.contains("creep:") && !text.contains("creep_revision"),
             "{text}"

@@ -1825,3 +1825,53 @@ fn a_left_target_changes_the_world_checksum() {
         "checksum conflated left_target ids"
     );
 }
+
+/// P-6 of plan `2026-12-16-per-faction-creep` (D-3, §6): whose creep a cell is never reaches the
+/// checksum. Two worlds whose creep-spreading town hall's row differs only in its faction, which
+/// no hashed state reads from the row, spread the same creep attributed to different factions;
+/// their checksums are equal on every tick while their attributions differ.
+#[test]
+fn attribution_is_not_hashed() {
+    let make = |faction_shift: u8| {
+        let map = GameMap::from_cells(
+            48,
+            48,
+            vec![MapCell::default_ground(CliffLevel(0)); 48 * 48],
+            Vec::new(),
+            Vec::new(),
+        )
+        .expect("fixture dimensions match its cells");
+        let mut world = sim_fixtures::world(map, 99);
+        let hall = world
+            .catalog
+            .archetypes()
+            .find(|archetype| {
+                archetype.capabilities.creep_source.is_some()
+                    && matches!(archetype.shape, sim_types::ShapeKind::BuildingDome { .. })
+            })
+            .expect("a shipped structure spreads creep")
+            .unit_type_id;
+        let row = world.catalog.get_mut(hall).expect("the hall's row");
+        row.faction = sim_types::FactionId(row.faction.0.wrapping_add(faction_shift));
+        world
+            .spawn_structure(hall, PlayerId(0), 20, 20)
+            .expect("the hall fits");
+        world
+    };
+    let (mut a, mut b) = (make(0), make(7));
+    for tick in 0..40_u32 {
+        assert_eq!(a.compute_checksum(), b.compute_checksum(), "tick {tick}");
+        assert_ne!(
+            a.creep().attribution().factions(),
+            b.creep().attribution().factions(),
+            "premise: the attributions differ"
+        );
+        for world in [&mut a, &mut b] {
+            world.step(&TickBundle {
+                tick: Tick(world.current_tick),
+                commands: Vec::new(),
+                state_checksum: None,
+            });
+        }
+    }
+}

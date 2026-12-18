@@ -5,7 +5,7 @@
     mesh_view_bindings::{view, globals},
 }
 #import "shaders/fog_of_war.wgsl"::{FogOfWarLook, fog_field_level, fog_of_war_shade}
-#import "shaders/creep.wgsl"::{CreepLook, creep_coverage_uv, creep_surface}
+#import "shaders/creep.wgsl"::{CreepLook, CreepSurface, creep_coverage_uv, creep_surface}
 
 // -----------------------------------------------------------------------------
 // Bindings @group(2) @binding(100..115) exactly matching TerrainExtension
@@ -38,8 +38,9 @@ struct TerrainParams {
 @group(2) @binding(110) var<uniform> fog_look: FogOfWarLook;
 @group(2) @binding(111) var fog_field: texture_2d<f32>;
 @group(2) @binding(112) var fog_field_sampler: sampler;
-@group(2) @binding(113) var<uniform> creep_look: CreepLook;
-@group(2) @binding(114) var creep_coverage: texture_2d<f32>;
+// Creep's looks, one per coverage layer (plan docs/plans/2026-12-16-per-faction-creep.md D-5).
+@group(2) @binding(113) var<storage, read> creep_looks: array<CreepLook>;
+@group(2) @binding(114) var creep_coverage: texture_2d_array<f32>;
 @group(2) @binding(115) var creep_coverage_sampler: sampler;
 
 // -----------------------------------------------------------------------------
@@ -313,21 +314,61 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     // (plan docs/plans/2026-12-02-creep.md D-11, §4), so the scene's light and shadows fall on it
     // and the fog of war (bit 6, after lighting) dims remembered creep like the ground under it.
     // It lies on the ground only: never on cliff faces, and it fades with the abyss.
+    // Each look layer (one per faction look, plan docs/plans/2026-12-16-per-faction-creep.md D-5)
+    // covers the cells of the factions drawn in it. A cell is in one layer, so one layer acts on
+    // most fragments and is composed exactly as a single layer; where layers meet (a border, or a
+    // cell cross-fading between looks) their surfaces are averaged by weight and composed by the
+    // summed weight.
     if ((params.overlay_flags & 128u) != 0u) {
-        let coverage = textureSampleLevel(
-            creep_coverage, creep_coverage_sampler, creep_coverage_uv(wp.xz, params.map_size), 0.0,
-        ).r;
-        if (coverage > 0.0) {
-            let creep = creep_surface(wp.xz, coverage, ground_world_normal, globals.time, creep_look);
-            let weight = creep.mask * (1.0 - cliff_w) * abyss_depth;
-            final_albedo = mix(final_albedo, creep.albedo, weight);
-            blended_normal = normalize(mix(blended_normal, creep.normal, weight));
+        let uv = creep_coverage_uv(wp.xz, params.map_size);
+        var count = 0u;
+        var first: CreepSurface;
+        var first_weight = 0.0;
+        var total = 0.0;
+        var albedo_sum = vec3<f32>(0.0);
+        var normal_sum = vec3<f32>(0.0);
+        var roughness_sum = 0.0;
+        var emissive_sum = vec3<f32>(0.0);
+        for (var layer = 0u; layer < arrayLength(&creep_looks); layer = layer + 1u) {
+            let coverage = textureSampleLevel(
+                creep_coverage, creep_coverage_sampler, uv, i32(layer), 0.0,
+            ).r;
+            if (coverage > 0.0) {
+                let creep = creep_surface(
+                    wp.xz, coverage, ground_world_normal, globals.time, creep_looks[layer],
+                );
+                let weight = creep.mask * (1.0 - cliff_w) * abyss_depth;
+                if (count == 0u) {
+                    first = creep;
+                    first_weight = weight;
+                }
+                count = count + 1u;
+                total = total + weight;
+                albedo_sum = albedo_sum + creep.albedo * weight;
+                normal_sum = normal_sum + creep.normal * weight;
+                roughness_sum = roughness_sum + creep.roughness * weight;
+                emissive_sum = emissive_sum + creep.emissive * weight;
+            }
+        }
+        if (count == 1u) {
+            final_albedo = mix(final_albedo, first.albedo, first_weight);
+            blended_normal = normalize(mix(blended_normal, first.normal, first_weight));
+            blended_orm = vec3<f32>(
+                mix(blended_orm.r, 1.0, first_weight),
+                mix(blended_orm.g, first.roughness, first_weight),
+                mix(blended_orm.b, 0.0, first_weight),
+            );
+            emissive = emissive + first.emissive * first_weight;
+        } else if (count > 1u && total > 0.0) {
+            let weight = min(total, 1.0);
+            final_albedo = mix(final_albedo, albedo_sum / total, weight);
+            blended_normal = normalize(mix(blended_normal, normalize(normal_sum), weight));
             blended_orm = vec3<f32>(
                 mix(blended_orm.r, 1.0, weight),
-                mix(blended_orm.g, creep.roughness, weight),
+                mix(blended_orm.g, roughness_sum / total, weight),
                 mix(blended_orm.b, 0.0, weight),
             );
-            emissive = emissive + creep.emissive * weight;
+            emissive = emissive + emissive_sum / total * weight;
         }
     }
 

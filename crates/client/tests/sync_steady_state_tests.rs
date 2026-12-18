@@ -1782,6 +1782,7 @@ fn running_frames_with_growing_creep_rebuild_the_coverage_in_place() {
     let mut harness = skirmish();
     settle(&mut harness, true);
     grow_start_creep(harness.world_mut());
+    harness.draw_unlooked_creep_in_the_shipped_look();
     harness.resume();
     run_ticks(&mut harness, WARM_TICKS);
     let coverage = |harness: &Harness| {

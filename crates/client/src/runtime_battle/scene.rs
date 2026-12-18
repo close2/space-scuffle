@@ -15,7 +15,7 @@ use super::BattleDefinition;
 use crate::battle_pipeline::fog::BattleFog;
 use crate::battle_pipeline::fog_field::FogField;
 use crate::camera::RtsCamera;
-use crate::creep::look::CreepLook;
+use crate::creep::look::CreepLooks;
 use crate::fog_of_war::look::FogOfWarLook;
 use crate::scene_controller::RenderEntityMap;
 use crate::terrain::{spawn_terrain_owned, TerrainLayers, TerrainMaterial};
@@ -333,7 +333,7 @@ pub fn manage_battle_scene(
     mut cameras: Query<'_, '_, &mut RtsCamera>,
     effects: Query<'_, '_, Entity, BattleEffectFilter>,
     mut session: ResMut<'_, crate::battle_pipeline::session::BattleSession>,
-    (fog_look, creep_look): (Option<Res<'_, FogOfWarLook>>, Option<Res<'_, CreepLook>>),
+    (fog_look, creep_looks): (Option<Res<'_, FogOfWarLook>>, Option<Res<'_, CreepLooks>>),
 ) {
     if lab.current_tab != LabTab::LiveBattle
         || ((session.world().is_some() || lab.battle_failure.is_some())
@@ -383,7 +383,7 @@ pub fn manage_battle_scene(
         Some(0),
         TerrainLayers {
             fog_of_war: fog_look.as_deref().map(FogOfWarLook::params),
-            creep: creep_look.as_deref().map(CreepLook::params),
+            creep: creep_looks.as_deref().map(CreepLooks::layer_count),
         },
     ) {
         commands.entity(new_root).despawn_recursive();

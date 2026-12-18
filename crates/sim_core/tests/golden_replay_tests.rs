@@ -589,3 +589,69 @@ fn golden_orders_at_tolerance_zero_equal_single_unit_commands() -> Result<(), Bo
     assert_eq!(sums[0].len(), usize::try_from(replay.total_ticks)?);
     Ok(())
 }
+
+/// P-8 of plan `2026-12-16-per-faction-creep` (§6): whose creep each cell is, hashed in this
+/// test and never in the checksum, is the same on every determinism target. P-4's world: two
+/// creep-spreading town halls of different factions (chosen by their data) whose creep
+/// overlaps; the older dies at tick 5, so its overlap passes to the younger and its lone cells
+/// recede in its faction (its source stops by tick 8). Each checkpoint's digest of the faction bitsets (`xxh64` over each
+/// faction's ID and words, little-endian) equals the recorded one.
+#[test]
+fn creep_attribution_is_identical_on_every_target() -> Result<(), Box<dyn Error>> {
+    const CHECKPOINTS: [(u32, u64); 4] = [
+        (1, 0x4bc4_4d15_a7bd_2df5),
+        (8, 0x2b64_ab39_d6b5_40de),
+        (60, 0x8eb3_4f85_925c_f3cb),
+        (240, 0xa279_ac1f_d335_f840),
+    ];
+    let side = 64_u32;
+    let cells =
+        vec![sim_map::MapCell::default_ground(sim_map::CliffLevel(0)); (side * side) as usize];
+    let map = sim_map::GameMap::from_cells(side, side, cells, Vec::new(), Vec::new())?;
+    let mut world = sim_fixtures::try_world(map, 29)?;
+    let mut halls: BTreeMap<sim_types::FactionId, sim_types::UnitTypeId> = BTreeMap::new();
+    for arch in world.catalog.archetypes() {
+        if arch.capabilities.creep_source.is_some()
+            && matches!(arch.shape, sim_types::ShapeKind::BuildingDome { .. })
+            && arch
+                .placement_excludes
+                .has(sim_types::PlacementFlag::NearResources)
+        {
+            halls.entry(arch.faction).or_insert(arch.unit_type_id);
+        }
+    }
+    let mut rows = halls.values().copied();
+    let (Some(older_row), Some(younger_row)) = (rows.next(), rows.next()) else {
+        return Err("two factions with a creep-spreading town hall".into());
+    };
+    let older = world.spawn_structure(older_row, PlayerId(0), 20, 24)?;
+    world.spawn_structure(younger_row, PlayerId(1), 32, 24)?;
+    let mut digests = Vec::new();
+    for tick in 0..240_u32 {
+        if tick == 5 {
+            if let Some(hall) = world.entities.get_mut(&older) {
+                hall.hp = SimScalar::ZERO;
+            }
+        }
+        world.step(&TickBundle {
+            tick: Tick(tick),
+            commands: Vec::new(),
+            state_checksum: None,
+        });
+        if CHECKPOINTS.iter().any(|(at, _)| *at == tick + 1) {
+            let mut bytes = Vec::new();
+            for (faction, words) in world.creep().attribution().factions() {
+                bytes.push(faction.0);
+                for word in words {
+                    bytes.extend(word.to_le_bytes());
+                }
+            }
+            digests.push((tick + 1, xxhash_rust::xxh64::xxh64(&bytes, 0)));
+        }
+    }
+    assert_eq!(
+        digests, CHECKPOINTS,
+        "the attribution digests at P-4's checkpoints"
+    );
+    Ok(())
+}
