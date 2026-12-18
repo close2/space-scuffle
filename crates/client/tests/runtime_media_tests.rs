@@ -39,7 +39,8 @@ fn temporary_root() -> Result<tempfile::TempDir, Box<dyn std::error::Error>> {
 }
 
 /// B-388: every shipped atlas (unit, named and mode) is one render-world-only texture array whose
-/// recorded source names the PNG the loader reads from the baked files, byte-identical atlases
+/// recorded source names the PNG the loader reads from the baked files (B-399: in this
+/// renderer-less app, an array without pixel bytes), byte-identical atlases
 /// share one array, and the client holds no other image for them (no whole-strip portrait): the
 /// only other image is the Lab portrait, one frame of the largest atlas.
 #[test]
@@ -85,6 +86,11 @@ fn b388_atlases_are_render_world_only_and_no_portrait_duplicates_a_strip() -> Te
             "{slug}: the array is not made from its baked PNG"
         );
         assert_eq!(source.size, image.texture_descriptor.size, "{slug}");
+        // B-399: this app has no renderer, so the array keeps its descriptor and no pixels.
+        assert!(
+            image.data.is_empty(),
+            "{slug}: a renderer-less app holds no atlas pixels"
+        );
         atlases.insert(handle.id());
     }
     for (id, handle) in &registry.textures_by_id {
@@ -1152,43 +1158,62 @@ fn c4_admitted_atlases_preserve_rgba8_srgb_and_alpha_bytes() -> TestResult {
 
     let (app, catalog) = shipped_media()?;
     let registry = app.world().resource::<FlipbookRegistry>();
-    // This app has no render world, so the render-world-only arrays are never extracted and
-    // `Assets<Image>` still holds the exact bytes Bevy would upload.
+    // This app has no renderer, so its atlas arrays carry no pixel bytes (B-399). The bytes a
+    // rendering client uploads are the array `texture_array` builds from the loader's decode of
+    // the baked files, which the registry's recorded source (the PNG's digest and the shape)
+    // names; each such array is built here, one at a time, and compared with the PNG.
     let images = app.world().resource::<Assets<Image>>();
     let textures_dir = root().join("textures");
 
-    let verify_image = |name: &str, handle: &Handle<Image>| -> TestResult {
-        let image = images
-            .get(handle)
-            .ok_or_else(|| format!("{name}: missing Image asset"))?;
-        assert_eq!(
-            image.texture_descriptor.format,
-            TextureFormat::Rgba8UnormSrgb,
-            "{name}: texture format must be Rgba8UnormSrgb"
-        );
-        let data = &image.data;
-        let png = image::open(textures_dir.join(format!("{name}.png")))?.to_rgba8();
-        let expected = png.as_raw();
-        assert_eq!(
-            data.len(),
-            expected.len(),
-            "{name}: GPU image byte length differs from PNG"
-        );
-        for (px_idx, (gpu_px, png_px)) in data
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .zip(expected.as_chunks::<4>().0.iter())
-            .enumerate()
-        {
+    // Returns whether the uploaded bytes hold a transparent pixel.
+    let verify_image =
+        |name: &str, handle: &Handle<Image>| -> Result<bool, Box<dyn std::error::Error>> {
+            let registered = images
+                .get(handle)
+                .ok_or_else(|| format!("{name}: missing Image asset"))?;
+            let source = registry
+                .atlas_source(handle)
+                .ok_or_else(|| format!("{name}: no recorded source"))?;
+            let files = asset_baker::media::read_unit_media(&textures_dir, name, None)?;
             assert_eq!(
-                gpu_px[3], png_px[3],
-                "{name}: alpha mismatch at pixel {px_idx} (gpu={}, png={})",
-                gpu_px[3], png_px[3]
+                source.png_digest, files.png_digest,
+                "{name}: the registered array is not made from its baked PNG"
             );
-        }
-        Ok(())
-    };
+            let media = files.decode()?;
+            let image = client::media::texture_array(&media.metadata, media.rgba);
+            assert_eq!(
+                image.texture_descriptor, registered.texture_descriptor,
+                "{name}: the registered array's descriptor differs from its upload's"
+            );
+            assert_eq!(source.size, image.texture_descriptor.size, "{name}");
+            assert_eq!(
+                image.texture_descriptor.format,
+                TextureFormat::Rgba8UnormSrgb,
+                "{name}: texture format must be Rgba8UnormSrgb"
+            );
+            let data = &image.data;
+            let png = image::open(textures_dir.join(format!("{name}.png")))?.to_rgba8();
+            let expected = png.as_raw();
+            assert_eq!(
+                data.len(),
+                expected.len(),
+                "{name}: GPU image byte length differs from PNG"
+            );
+            for (px_idx, (gpu_px, png_px)) in data
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .zip(expected.as_chunks::<4>().0.iter())
+                .enumerate()
+            {
+                assert_eq!(
+                    gpu_px[3], png_px[3],
+                    "{name}: alpha mismatch at pixel {px_idx} (gpu={}, png={})",
+                    gpu_px[3], png_px[3]
+                );
+            }
+            Ok(data.as_chunks::<4>().0.iter().any(|px| px[3] == 0))
+        };
 
     let mut checked_units = 0_usize;
     let mut matted_with_transparency = 0_usize;
@@ -1196,12 +1221,7 @@ fn c4_admitted_atlases_preserve_rgba8_srgb_and_alpha_bytes() -> TestResult {
         let Some(handle) = registry.get_texture(arch.unit_type_id) else {
             continue;
         };
-        verify_image(&arch.slug, &handle)?;
-        let gpu_data = &images
-            .get(&handle)
-            .ok_or("admitted unit texture data")?
-            .data;
-        if gpu_data.as_chunks::<4>().0.iter().any(|px| px[3] == 0) {
+        if verify_image(&arch.slug, &handle)? {
             matted_with_transparency += 1;
         }
         checked_units += 1;
