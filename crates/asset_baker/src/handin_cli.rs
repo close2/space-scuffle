@@ -5,11 +5,13 @@
 //! Parses and runs `import-handin <dir>` (checks one attempt of a hand-in folder and records
 //! it in the ledger, [`asset_baker::handin::import_handin`]), `import-handin --media <checkout>
 //! --clip <stem>` (hand-in v2: checks one clip of a media checkout and records it,
-//! [`asset_baker::handin_media::import_media_clip`]) and `install-pin` (copies a recorded start
-//! picture into the keyframes directory, [`asset_baker::handin_pin::install_pin`]).
+//! [`asset_baker::handin_media::import_media_clip`]), `install-pin` (copies a recorded start
+//! picture into the keyframes directory, [`asset_baker::handin_pin::install_pin`]) and
+//! `record-external-spend` (records the paid starts an outside driver made on this project's
+//! billing from its spend log, [`asset_baker::external_spend::record_external_spend`]).
 //!
 //! # How it fits
-//! Both are free and offline: they read local files, run ffprobe and FFmpeg, and append to the
+//! All are free and offline: they read local files, run ffprobe and FFmpeg, and append to the
 //! ledger. A recorded v1 clip then goes through the existing `review`, `install-clip` and
 //! `bake-unit-videos`; a v2 clip stays in the media checkout and is baked from there.
 //! `audit-media --strict --ledger <ledger>` verifies either.
@@ -20,12 +22,14 @@
 //! - `install-pin --from-ledger` installs only a picture whose bytes the ledger recorded for
 //!   the identity (plan `docs/plans/2026-12-03-swarm-media.md` A1.4).
 
+use asset_baker::budget::{BudgetConfig, BUDGET_FILE};
 use asset_baker::clip_review::DEFAULT_FFMPEG_PATH;
+use asset_baker::external_spend::{record_external_spend, ExternalSpendRequest};
 use asset_baker::ffmpeg_importer::DEFAULT_FFPROBE_PATH;
 use asset_baker::handin::{import_handin, HandinContext, HandinImport, HandinKind};
 use asset_baker::handin_media::{import_media_clip, MediaClipRequest, MediaHandinContext};
 use asset_baker::handin_pin::{install_pin, PinRequests};
-use asset_baker::ledger::{new_run_id, read_ledger, Ledger};
+use asset_baker::ledger::{new_run_id, read_ledger, Ledger, LedgerHistory};
 use asset_baker::unit_pin::{install_pin_from_ledger, PinInstall};
 use asset_baker::veo_client::{VeoRequestSettings, VEO_REQUEST_FILE};
 use asset_baker::veo_plan::state_slug;
@@ -107,6 +111,27 @@ pub enum HandinCommand {
         #[arg(long)]
         replace: bool,
     },
+    /// Records in the ledger the paid generations that a tool outside this pipeline started on
+    /// this project's billing, read from that tool's spend log (one `external_paid_start` line
+    /// per start the ledger does not yet hold), so that the total budget counts them. Prints the
+    /// budget's spend before and after. Free and offline.
+    RecordExternalSpend {
+        /// The root of the checkout the spend log is in, e.g. `~/scratch/media-pipeline`.
+        #[arg(long)]
+        media: PathBuf,
+        /// The spend log, relative to the checkout, e.g. `raw/videos_g3/api_spend.md`.
+        #[arg(long)]
+        spend_log: PathBuf,
+        /// The outside tool that sent the requests, as the ledger records it.
+        #[arg(long)]
+        driver: String,
+        /// Who ran it, as the ledger records it.
+        #[arg(long)]
+        agent: String,
+        /// The ledger (e.g. `docs/evidence/veo/ledger.jsonl`).
+        #[arg(long)]
+        ledger: PathBuf,
+    },
 }
 
 /// Runs one hand-in subcommand.
@@ -176,7 +201,49 @@ pub fn run(assets: Option<&Path>, command: HandinCommand) -> RunResult {
                 _ => Err("install-pin needs exactly one of --pin and --from-ledger".into()),
             }
         }
+        HandinCommand::RecordExternalSpend {
+            media,
+            spend_log,
+            driver,
+            agent,
+            ledger,
+        } => {
+            let request = ExternalSpendRequest {
+                checkout: &media,
+                spend_log: &spend_log,
+                driver: &driver,
+                agent: &agent,
+            };
+            run_record_external_spend(assets, &ledger, &request)
+        }
     }
+}
+
+/// `record-external-spend`: records an outside driver's paid starts and prints the spend.
+fn run_record_external_spend(
+    assets: Option<&Path>,
+    ledger_path: &Path,
+    request: &ExternalSpendRequest<'_>,
+) -> RunResult {
+    let root = asset_baker::resolve_assets_root(assets)?;
+    let budget = BudgetConfig::load(&root.join(BUDGET_FILE))?;
+    let records = read_ledger(ledger_path)?;
+    let before = budget.spent_cents(&LedgerHistory::from_records(&records))?;
+    println!("Budget before: {}.", budget.spend_line(before));
+    let mut ledger = Ledger::open(ledger_path, new_run_id())?;
+    let report = record_external_spend(&budget, &records, &mut ledger, request)?;
+    let after = budget.spent_cents(&LedgerHistory::load(ledger_path)?)?;
+    println!(
+        "Recorded {} of the {} paid starts in {} (SHA-256 {}), {} cents; {} were already recorded.",
+        report.recorded,
+        report.starts_in_log,
+        request.spend_log.display(),
+        report.spend_log_sha256,
+        report.recorded_cents,
+        report.already_recorded
+    );
+    println!("Budget after: {}.", budget.spend_line(after));
+    Ok(())
 }
 
 /// `install-pin --from-ledger`: installs a `generate-pin` picture and records it.
