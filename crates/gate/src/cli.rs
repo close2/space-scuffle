@@ -53,7 +53,8 @@ options:
                       kill and fail a test executable whose process tree passes x GiB of
                       anonymous memory (default $SPACE_SCUFFLE_GATE_TARGET_MEMORY_GIB, else no
                       limit; CI sets one below its runner's memory)
-  --no-reuse          test even when a green stamp of this tree exists
+  --no-reuse          test even when a green stamp of this tree exists, or of a tree it differs
+                      from only in docs (Q0250)
   --resume            reuse the passes of this tier's last runs on this tree (same rustc and
                       suites.ron) and run only the targets and steps that did not pass
   --log-dir <dir>     logs (default ~/scratch/logs/gate/<tree-hash>/<tier>/, a resumed run's in
@@ -109,7 +110,8 @@ pub struct RunOptions {
     /// The most one target's process tree may hold in MiB before the gate kills it and fails
     /// it, or `None` for no limit.
     pub target_memory_limit_mib: Option<u64>,
-    /// Test even when a green stamp of the same tree could be reused.
+    /// Test even when a green stamp of the same tree could be reused, or one of an earlier tree
+    /// carried over across a docs-only drift.
     pub no_reuse: bool,
     /// Reuse the passed targets and steps of this tier's recorded runs on the same tree, and
     /// run only the rest (plan 2026-11-11-faster-gates Amendment 1).

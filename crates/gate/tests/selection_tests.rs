@@ -4,6 +4,9 @@
 //! Pins the tier semantics of blueprint §3.3 to concrete changes of this repository: a simulation
 //! change, an `asset_baker` change, a headless client change, a renderer change, a shader change,
 //! a support-file change, a shipped-atlas change, a docs-only change and a workspace-wide change.
+//! It also pins which drifts let a green stamp carry over to a new tree (Q0250 (a)): a docs-only
+//! drift does; a code, asset, shader, manifest, lockfile, catalog or renamed-into-trigger drift
+//! does not; and with no stamp in the history the tier runs as before.
 //! Each test names the targets that must and must not be selected, so a catalog edit that
 //! silently drops a contract fails here.
 //!
@@ -14,11 +17,13 @@
 //!
 //! # Invariants
 //! - The paths used are real files of the repository; the tests check that before selecting.
+//!   The drift tests are the exception: a drift names paths as a diff does, removed ones too.
 
 use gate::{
-    select, select_change, Change, ClippyScope, CompleteCause, FileVersions, GateError, Inputs,
-    Reason, Selection, SourceIndex, SuiteCatalog, TargetId, TestClass, Tier, Workspace,
-    CATALOG_PATH, LOCKFILE_PATH,
+    capture, find_carry, select, select_change, selects_only_docs_work, BranchCommit, Change,
+    ChangeSpec, ClippyScope, CompleteCause, FileVersions, GateError, Git, Inputs, Reason,
+    Selection, SourceIndex, Stamp, StampTarget, SuiteCatalog, TargetId, TestClass, Tier, Workspace,
+    CARRY_HISTORY_LIMIT, CATALOG_PATH, LOCKFILE_PATH,
 };
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -823,6 +828,220 @@ fn a_member_lock_change_without_a_dev_only_manifest_change_selects_the_complete_
     assert_eq!(
         cause(&selection),
         "Cargo.lock: sim_core dependencies changed without a dev-only manifest change"
+    );
+    Ok(())
+}
+
+/// Whether a drift of `paths` (with both versions of the files in `contents`) between a stamped
+/// tree and `HEAD` lets that tree's green stamp carry over (Q0250 (a)). The paths need not
+/// exist: a rename's old path is gone from the checkout.
+fn drift_carries<const N: usize>(
+    repo: &Repo,
+    paths: &[&str],
+    contents: [(&str, FileVersions); N],
+) -> Result<bool, GateError> {
+    let inputs = Inputs {
+        catalog: &repo.catalog,
+        workspace: &repo.workspace,
+        sources: &repo.sources,
+    };
+    let change = Change {
+        paths: paths.iter().map(ToString::to_string).collect(),
+        contents: contents
+            .into_iter()
+            .map(|(path, versions)| (path.to_string(), versions))
+            .collect(),
+    };
+    let selection = select_change(Tier::Package, inputs, &change)?;
+    Ok(selects_only_docs_work(&selection))
+}
+
+#[test]
+fn a_docs_only_drift_carries_a_green_stamp_over() -> Result<(), GateError> {
+    let repo = Repo::load()?;
+    assert!(drift_carries(
+        &repo,
+        &[
+            "docs/plans/2026-11-04-tiered-test-gates.md",
+            "docs/questions/open/9999-new-question.md",
+            "AGENTS.md",
+            "crates/gate/README.md",
+        ],
+        [],
+    )?);
+    Ok(())
+}
+
+#[test]
+fn a_code_asset_shader_or_manifest_drift_does_not_carry() -> Result<(), GateError> {
+    let repo = Repo::load()?;
+    for path in [
+        "crates/sim_core/src/lib.rs",
+        "crates/gate/tests/selection_tests.rs",
+        "assets/shaders/bubble_dome.wgsl",
+        "assets/catalog/units.ron",
+        ".github/workflows/ci.yml",
+        "Cargo.toml",
+        LOCKFILE_PATH,
+        "crates/sim_core/Cargo.toml",
+        "an/unmatched/path.bin",
+        "docs/plans/README.md",
+        "docs/evidence/veo/ledger.jsonl",
+    ] {
+        assert!(
+            !drift_carries(&repo, &["docs/a.md", path], [])?,
+            "{path} must keep a stamp from carrying"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn a_suite_catalog_drift_never_carries_even_a_comment() -> Result<(), GateError> {
+    let repo = Repo::load()?;
+    let after = real_text(CATALOG_PATH)?;
+    let before = edited(&after, "// Every tier runs the charter checks.\n", "");
+    let versions = FileVersions {
+        before: Some(before),
+        after: Some(after),
+    };
+    assert!(!drift_carries(
+        &repo,
+        &["docs/a.md", CATALOG_PATH],
+        [(CATALOG_PATH, versions)]
+    )?);
+    Ok(())
+}
+
+/// Runs `git args` in `dir`, committing unsigned as a fixed author.
+fn git(dir: &Path, args: &[&str]) -> Result<String, GateError> {
+    let mut full = vec![
+        "-c",
+        "user.name=gate",
+        "-c",
+        "user.email=gate@example.invalid",
+        "-c",
+        "commit.gpgsign=false",
+    ];
+    full.extend_from_slice(args);
+    capture("git", &full, dir)
+}
+
+#[test]
+fn a_rename_of_a_doc_into_a_trigger_path_does_not_carry() -> Result<(), GateError> {
+    let repo = Repo::load()?;
+    let temp = tempfile::tempdir().map_err(|source| GateError::Io {
+        path: PathBuf::from("tempdir"),
+        source,
+    })?;
+    let dir = temp.path();
+    let write = |path: &str, text: &str| -> Result<(), GateError> {
+        let full = dir.join(path);
+        let parent = full.parent().unwrap_or(dir).to_path_buf();
+        std::fs::create_dir_all(&parent).map_err(|source| GateError::Io {
+            path: parent,
+            source,
+        })?;
+        std::fs::write(&full, text).map_err(|source| GateError::Io { path: full, source })
+    };
+    git(dir, &["init", "--quiet"])?;
+    write("docs/notes.md", "fn main() {}\n")?;
+    git(dir, &["add", "."])?;
+    git(dir, &["commit", "--quiet", "-m", "stamped"])?;
+    let shaders = dir.join("assets/shaders");
+    std::fs::create_dir_all(&shaders).map_err(|source| GateError::Io {
+        path: shaders,
+        source,
+    })?;
+    git(
+        dir,
+        &["mv", "docs/notes.md", "assets/shaders/bubble_dome.wgsl"],
+    )?;
+    git(dir, &["commit", "--quiet", "-m", "rename"])?;
+    let history = Git::discover(dir)?;
+    let drift = history.changed_paths(&ChangeSpec::Between("HEAD^".into(), "HEAD".into()))?;
+    assert_eq!(
+        drift,
+        BTreeSet::from([
+            "assets/shaders/bubble_dome.wgsl".to_string(),
+            "docs/notes.md".to_string()
+        ]),
+        "a rename is judged at both of its paths"
+    );
+    let paths: Vec<&str> = drift.iter().map(String::as_str).collect();
+    assert!(!drift_carries(&repo, &paths, [])?);
+    Ok(())
+}
+
+/// A green stamp of `tier` for `tree`.
+fn green_stamp(tier: Tier, tree: &str) -> Stamp {
+    Stamp {
+        tier,
+        tree: tree.to_string(),
+        commit: format!("commit-of-{tree}"),
+        base: None,
+        host: "vm".to_string(),
+        finished_unix_s: 0,
+        targets: vec![StampTarget {
+            target: "workspace_checks/charter".to_string(),
+            class: TestClass::Fast,
+            wall_ms: 1,
+            cpu_ms: None,
+            passed: true,
+            peak_anon_mib: None,
+        }],
+        commands: Vec::new(),
+        flakes: Vec::new(),
+        retries: Vec::new(),
+        reused: None,
+        slice_peak_anon_mib: None,
+        jobs: None,
+        test_wall_ms: None,
+        overlapped_flakes: Vec::new(),
+        resumed_targets: Vec::new(),
+        resumed_steps: Vec::new(),
+    }
+}
+
+#[test]
+fn with_no_stamp_in_the_history_the_tier_runs_as_before() -> Result<(), GateError> {
+    let history: Vec<BranchCommit> = (0..CARRY_HISTORY_LIMIT)
+        .map(|n| BranchCommit {
+            commit: format!("c{n}"),
+            tree: format!("t{n}"),
+        })
+        .collect();
+    let mut judged = 0;
+    let carry = find_carry(
+        &history,
+        "t0",
+        Tier::Merge,
+        |_, _| Ok(None),
+        |_| {
+            judged += 1;
+            Ok(Some(BTreeSet::new()))
+        },
+    )?;
+    assert_eq!(carry, None);
+    assert_eq!(judged, 0, "no drift is computed without a stamp");
+    let stamps = tempfile::tempdir().map_err(|source| GateError::Io {
+        path: PathBuf::from("tempdir"),
+        source,
+    })?;
+    let path = green_stamp(Tier::Package, "t7").write(stamps.path())?;
+    let carry = find_carry(
+        &history,
+        "t0",
+        Tier::Merge,
+        |tree, tier| {
+            Ok(Stamp::read(stamps.path(), tree, tier)?
+                .map(|stamp| (stamps.path().join(Stamp::file_name(tree, tier)), stamp)))
+        },
+        |_| Ok(Some(BTreeSet::from(["docs/a.md".to_string()]))),
+    )?;
+    assert_eq!(
+        carry.map(|carry| (carry.path, carry.from.commit)),
+        Some((path, "c7".to_string()))
     );
     Ok(())
 }
