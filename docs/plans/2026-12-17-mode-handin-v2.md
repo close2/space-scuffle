@@ -625,3 +625,9 @@ The whole mode ships at once: an atlas is baked only when every slice it needs h
   (S-4); a rejection takes the atlas out again and sends the slice back to the pipeline.
 - **Docs.** `missing-media.md` rows 13–23 are `shipped`; DESIGN.md B-378, B-395 (4 modes remain: rows 24–27) and the
   media coverage row; the plans README row.
+- **Checks (batch 2).** `verify-media --rebake --gpu-exact` of the eleven atlases against the checkout at `239df1a4`:
+  11 passed, 0 failed (rc=0, frame-budget Notes only). `asset_baker` `mode_media_tests`, `placeholder_tests`,
+  `media_tests` (8, 24 and 13 tests) and `client` `runtime_media_tests` (30) pass. The last test needed one change:
+  `burrowed_stances_without_an_atlas_are_drawn_from_their_units_clips` required at least one burrowed stance without
+  an atlas, and batch 2 gave the last such stances (the Coven's) theirs; it now requires that the catalog has burrowed
+  stances with atlases and keeps the no-atlas rules for a future stance without media.
