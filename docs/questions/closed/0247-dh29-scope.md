@@ -30,3 +30,12 @@ now kill the zerglings beside them. They already lose every run. The guard's flo
 
 ## Answer
 
+(a) Every weapon, every automatic choice (first pick and chase), every pipeline — agreed (2026-12-18).
+
+
+## Resolution
+
+(a) is carried out as the default already built into rule `D-H29` of the Horizon plan
+([`2026-11-28-unified-crowd-horizon`](../../plans/2026-11-28-unified-crowd-horizon.md) §62): every weapon, every
+automatic choice (first pick and chase), every pipeline, with battle 27's floors restated under Q0190 (a) with a trace
+for each moved battle. B-265 and B-398 are fixed by `WP108`, once it lands. Closed 2026-12-19 (branch `q-close-1219`).
