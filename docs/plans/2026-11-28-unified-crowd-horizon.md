@@ -15831,6 +15831,38 @@ expectations only by §62.8); the pins; `DESIGN.md`; this plan's "as built" note
   (B-13); the weapon's own target and tracked-turret scans (their scope already requires reach or is a separate
   5.0.14 rule).
 
+### 62.11 As built (WP108, reading note 2026-12-18)
+
+- **Built:** rule `D-H29` (`ScanResult::best_in_reach` / `choice`, one `within_weapon_reach` shared by `reaches_from_here`
+  and the scan loop) at `e94b5016`, tests §62.6 1–7 and the one re-record at `8f4a62d2`; schema stays 94, no constant.
+- **Read once (evidence §10.74, second part), U0–U5 all pass:** U0 B far share 0.1814 (≥ 0.09); U1 `D29V` 0 / 0 and battle
+  27 far share 0.0048 / 0.0068 (≤ 0.02); U2 battle 27 `Horizon` E 0.0705 K 7.55, `Solver` E 0.1131 K 11.17, zerglings lose
+  24/24 on both; U3 all 12 first moved seeds carry a `D29` line at or before the first differing tick; U4 no new flag,
+  H-3 0 of 14,000, `shove_e_pair` 0 / 0, `hold_moved_clean_ticks` 432 / 432, showcase and clashes identical, lane winner
+  unchanged, `Solver` expectation misses 21 → 22 (battle 26 seeds 3 and 21 in, seed 6 out: needs the Q0190 (a) trace);
+  U5 battle 27 switches 196.75 → 99.42 (cap 198.67), two-cycles 15,379 → 13,881.
+- **Still to do (WP108's restatement round, an Opus build agent):** §62.8's restatements of guard 1 for battles 27 and 26
+  (BU's measured values), the `Solver` battle 26 trace of the U4 note, `DESIGN.md` §4 B-265 and B-398 (fixed + commit),
+  clippy, fmt, `cargo gate quick`; then `RUN2.sh` for U6–U7. `WP109` reads U6 and U7.
+- **Restatement round (2026-12-18, done; evidence §10.74 third part).** Guard 1 restated under Q0190 (a) to BU's values:
+  battle 27 engaged 0.0704, strikes 7.54 (ratio of sums over the 24 runs); battle 26 engaged 0.3264, strikes 27.77 (the
+  guard's per-seed means). Battle 26's fixture expectation and claim stay; its comment carries the traces of `Solver`
+  seeds 3, 6 and 21 (U4's note 1; colossi taking a same-rank zergling in reach, decisive, no flag, fire rate 36.58 →
+  36.78 per 1,000) and of `Horizon` seed 11 of record, whose winner flips to the zerglings (9 left). **Decided:** the
+  range is not widened to `Solver`'s 20 (the expectation is `Horizon`'s; widening would fit, Q0162). Battles 15, 44, 45
+  and the `mirror` family carry nothing that stops holding. `DESIGN.md` §4 B-265 and B-398 marked fixed (`e94b5016`).
+  `py/bars.py` is not used by `RUN2.sh` and stays as hashed. Next: `RUN2.sh` (U6–U7) and `WP109`'s reading.
+- **`WP109` reading (2026-12-19, evidence §10.74 fourth part; read once, nothing tuned).** U7 **passes** (XD
+  7,000,001–7,010,000 on Horizon, BU against B: no family worse, answers pass, mirror M1 inside its interval, 0 new
+  flags; only the `mirror` family moved, 806 of 10,000 runs). U6's bench passes (every scenario ≥ 25 ticks/s, lowest 33).
+  **U6's C-0 misses on one row: `salvo, 80+160` is +2.38 % M instructions per tick (22.958 → 23.505) against the +2 % bar;
+  the other 13 rows pass (P(BU) ≥ 55.2).** S-H160 applies: the build is to be reverted and the branch not landed, B-265
+  and B-398 back to open; the reader reverted nothing. **Decided (WP108 agent, kept):** XD is run on Horizon only (the
+  default pipeline, as WP99's XD); `Solver` XD is out of scope and a possible follow-up.
+- **Reverted (2026-12-19, S-H160; owner question Q0251).** The rule, its tests, the re-recorded golden and pin and the
+  guard restatements are removed from `crates/` (equal to `74e958c0`'s tree); the built state stays at the local tag
+  `hz-wp108-dh29-built`. `DESIGN.md` §4 B-265 and B-398 are open again, citing §10.74 and the U6 miss.
+
 ## 63. Amendment 59 (design agent for the orchestrator, 2026-12-18) — Rule `D-H27` Made Build-Ready: a Stand the Acquire Leash Alone Makes Is a Straight Chase, So the Leash Gives the Chase Up as StarCraft II 5.0.14 Does; the Frozen Leashed Chase Split From B-273 as B-400; One Pre-registered Trial, Trial L (`WP106`, `WP110`), Sequential After Trial U
 
 - **Author:** a design agent for the orchestrator. Charter §6, full plan: the rule can move harness figures, and
