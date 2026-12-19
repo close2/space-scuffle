@@ -16,12 +16,15 @@
 
 use std::path::{Path, PathBuf};
 
+use asset_baker::doodads::decor::DecorError;
+use asset_baker::doodads::{DoodadCatalog, DoodadError};
 use asset_baker::{TerrainThemeCatalog, TerrainThemeError};
 use sim_core::catalog::{CatalogLoadError, RuntimeCatalogs};
 use sim_core::scenario::{ScenarioError, StartLoadoutCatalog};
 use sim_map::map_format::{MapFile, MapFormatError, MapMetadata};
 
 use crate::assets::{AssetsDirError, ResolvedAssetsRoot};
+use crate::editor::decor::load_decor;
 use crate::editor::document::EditorDocument;
 use crate::editor::markers::MapEntityVisualCatalog;
 use crate::player_presentation::{PlayerPalette, PresentationError};
@@ -70,6 +73,18 @@ pub enum EditorStartupError {
     /// The map names a terrain theme absent from the catalog.
     #[error("map requests unknown terrain theme {0}")]
     UnknownTheme(String),
+    /// The doodad catalog could not be read, parsed or validated.
+    #[error("cannot load the doodad catalog: {0}")]
+    Doodads(#[from] DoodadError),
+    /// The map's decoration sidecar exists but cannot be read.
+    #[error("cannot read the decorations of {path}: {source}")]
+    Decor {
+        /// The map file whose sidecar failed.
+        path: PathBuf,
+        /// The sidecar failure.
+        #[source]
+        source: DecorError,
+    },
 }
 
 /// Document the editor opens on launch.
@@ -106,6 +121,8 @@ pub struct EditorStartup {
     pub catalogs: RuntimeCatalogs,
     /// Ownership colors for playtest participants.
     pub palette: PlayerPalette,
+    /// Decoration looks per terrain theme (`catalog/doodads.ron`), for the Decor tool.
+    pub doodads: DoodadCatalog,
     /// The document to edit first.
     pub document: EditorDocument,
 }
@@ -132,6 +149,7 @@ impl EditorStartup {
         let loadouts = StartLoadoutCatalog::load(root.join("catalog/start_loadouts.ron"))?;
         let default_loadout = loadouts.editor_default()?.slug.clone();
         let catalogs = RuntimeCatalogs::load_from_directory(root.join("catalog"))?;
+        let doodads = DoodadCatalog::load_from_assets(root)?;
 
         let visuals_path = root.join("catalog/map_entity_visuals.ron");
         let visuals = MapEntityVisualCatalog::load(&visuals_path).map_err(|error| {
@@ -163,6 +181,7 @@ impl EditorStartup {
             visuals,
             catalogs,
             palette,
+            doodads,
             document,
         })
     }
@@ -175,7 +194,12 @@ fn open_document(path: &Path) -> Result<EditorDocument, EditorStartupError> {
             path: path.to_path_buf(),
             source,
         })?;
-    Ok(EditorDocument::new(doc, Some(path.to_path_buf())))
+    let decor =
+        load_decor(path, &doc.metadata.theme).map_err(|source| EditorStartupError::Decor {
+            path: path.to_path_buf(),
+            source,
+        })?;
+    Ok(EditorDocument::new(doc, Some(path.to_path_buf())).with_decor(decor))
 }
 
 fn blank_document(

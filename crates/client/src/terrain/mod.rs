@@ -13,21 +13,25 @@
 //! - Rebuilt chunk entities immediately update their [`Aabb`] to prevent frustum culling errors.
 //! - Unwalkable abyss drops fade into the void backdrop according to theme settings.
 
+pub mod decals;
 pub mod fields;
+pub mod look;
 pub mod material;
 pub mod mesher;
 pub mod picking;
 pub mod theme_gpu;
 
+pub use decals::{load_map_decals, DecalLoadError, TerrainDecals};
 pub use fields::{
     create_creep_coverage_image, create_fog_field_image, create_overlay_image, create_splat_image,
     update_overlay_image, update_splat_image,
 };
 pub use material::{
-    create_default_terrain_base_material, CreepLookParams, FogOfWarParams, TerrainExtension,
-    TerrainLayers, TerrainMaterial, TerrainParams, HEX_CONTRAST, OVERLAY_FLAG_BRUSH,
-    OVERLAY_FLAG_BUILDABILITY, OVERLAY_FLAG_CREEP, OVERLAY_FLAG_FOG_OF_WAR, OVERLAY_FLAG_GRID,
-    OVERLAY_FLAG_LOS, OVERLAY_FLAG_PATHABILITY, OVERLAY_FLAG_VALIDATION,
+    create_default_terrain_base_material, lattice_cells, CreepLookParams, FogOfWarParams,
+    TerrainExtension, TerrainLayers, TerrainMaterial, TerrainParams, CREEP_LOOKS_BUFFER,
+    HEX_CONTRAST, OVERLAY_FLAG_BRUSH, OVERLAY_FLAG_BUILDABILITY, OVERLAY_FLAG_CREEP,
+    OVERLAY_FLAG_DECALS, OVERLAY_FLAG_FOG_OF_WAR, OVERLAY_FLAG_GRID, OVERLAY_FLAG_LOS,
+    OVERLAY_FLAG_PATHABILITY, OVERLAY_FLAG_VALIDATION,
 };
 pub use mesher::{
     apply_scratch_to_mesh, build_chunk_mesh, cliff_level_height, compute_floor_ao,
@@ -183,6 +187,18 @@ impl Plugin for TerrainPlugin {
                 Update,
                 update_terrain_system.run_if(resource_exists::<TerrainState>),
             );
+        // Every terrain material binds the creep looks; until a battle's looks are loaded the
+        // buffer holds one look no terrain reads. A headless app has no storage buffer assets
+        // and draws nothing.
+        if let Some(mut buffers) = app
+            .world_mut()
+            .get_resource_mut::<Assets<bevy::render::storage::ShaderStorageBuffer>>()
+        {
+            buffers.insert(
+                CREEP_LOOKS_BUFFER.id(),
+                bevy::render::storage::ShaderStorageBuffer::from(vec![CreepLookParams::NONE]),
+            );
+        }
     }
 }
 
@@ -328,7 +344,77 @@ pub fn spawn_terrain(
         None,
         None,
         TerrainLayers::default(),
+        None,
     )
+    .map(|_| ())
+}
+
+/// The terrain uniform of a spawned map: the theme's parameters, this map's macro-map offset
+/// (a presentation hash of its splat, plan `2026-12-16-map-look` D-3), the overlay flags (the
+/// given ones, or the theme's default) and the flags of the presentation `layers`.
+fn spawn_params(
+    theme: &TerrainTheme,
+    splat_image: &Image,
+    overlay_flags: Option<u32>,
+    layers: TerrainLayers,
+) -> TerrainParams {
+    let size = splat_image.texture_descriptor.size;
+    let mut params = TerrainParams::from_theme(theme, size.width, size.height);
+    params.macro_offset = material::macro_offset(
+        &splat_image.data,
+        theme.macro_map.as_ref().map_or(1.0, |m| m.period_units),
+    );
+    if let Some(flags) = overlay_flags {
+        params.overlay_flags = flags;
+    }
+    params.overlay_flags |= layers.overlay_flags();
+    params
+}
+
+/// Loads the theme's texture arrays, macro and detail maps and the decal textures of `decals`
+/// (the neutral set without), and adds them to `images`: albedo, normal, ORM, macro, detail,
+/// decal slots, decal table, decal albedo, decal normal.
+///
+/// # Errors
+/// [`TerrainThemeError`] if a required real texture cannot be loaded.
+fn add_theme_textures(
+    images: &mut Assets<Image>,
+    theme: &TerrainTheme,
+    decals: Option<&TerrainDecals>,
+    assets_dir: &Path,
+) -> Result<[Handle<Image>; 9], TerrainThemeError> {
+    let theme_textures = load_theme_texture_arrays(theme, assets_dir)?;
+    let decal_textures = decals::load_decal_textures(decals, assets_dir)?;
+    Ok([
+        theme_textures.albedo,
+        theme_textures.normal,
+        theme_textures.orm,
+        theme_textures.macro_map,
+        theme_textures.detail,
+        decal_textures.cells,
+        decal_textures.table,
+        decal_textures.albedo,
+        decal_textures.normal,
+    ]
+    .map(|image| images.add(image)))
+}
+
+/// Adds `map`'s field images: the given `splat` (made from the map by [`create_splat_image`]),
+/// the overlay from the map, a bare fog field, and a bare creep coverage of `creep_layers` look
+/// layers.
+fn add_field_images(
+    images: &mut Assets<Image>,
+    map: &GameMap,
+    splat: Image,
+    creep_layers: u32,
+) -> TerrainFieldImages {
+    let (width, height) = (map.width(), map.height());
+    TerrainFieldImages {
+        splat: images.add(splat),
+        overlay: images.add(create_overlay_image(map)),
+        fog_field: images.add(create_fog_field_image(width, height)),
+        creep_coverage: images.add(create_creep_coverage_image(width, height, creep_layers)),
+    }
 }
 
 /// Spawns terrain with optional explicit ownership for runtime reset and tab visibility.
@@ -340,7 +426,10 @@ pub fn spawn_terrain(
 /// of war's look for a battle presented to a player sets [`OVERLAY_FLAG_FOG_OF_WAR`] and shades
 /// the ground from the fog field, and creep's look for a battle sets [`OVERLAY_FLAG_CREEP`] and
 /// composes creep from the creep coverage; a layer without a look (the editor, the sandbox's
-/// fog) never reads its texture.
+/// fog) never reads its texture. `decals`, the map's validated terrain decals (plan
+/// `2026-12-16-map-look` D-7), sets [`OVERLAY_FLAG_DECALS`] and binds their textures; without
+/// them the decal bindings hold neutral texels the shader never reads. Returns the handle of
+/// the terrain's fog field, which the map's doodads ([`crate::doodads`]) share.
 ///
 /// # Errors
 /// Returns [`TerrainThemeError`] if a required real texture cannot be loaded.
@@ -365,44 +454,44 @@ pub fn spawn_terrain_owned(
     owner: Option<Entity>,
     overlay_flags: Option<u32>,
     layers: TerrainLayers,
-) -> Result<(), TerrainThemeError> {
+    decals: Option<&TerrainDecals>,
+) -> Result<Handle<Image>, TerrainThemeError> {
     let width = map.width();
     let height = map.height();
 
-    // 1. Load theme texture arrays with full CPU mip chains
-    let gpu_textures = load_theme_texture_arrays(theme, assets_dir)?;
-    let albedo_handle = images.add(gpu_textures.albedo);
-    let normal_handle = images.add(gpu_textures.normal);
-    let orm_handle = images.add(gpu_textures.orm);
+    // 1. Load theme texture arrays and the decal layers with full CPU mip chains
+    let [albedo, normal, orm, macro_map, detail, decal_cells, decal_table, decal_albedo, decal_normal] =
+        add_theme_textures(images, theme, decals, assets_dir)?;
 
-    // 2. Generate splat and overlay field images
+    // 2. Generate the splat field image
+    let creep_layers = layers.creep_coverage_layers();
     let splat_image = create_splat_image(&map);
-    let overlay_image = create_overlay_image(&map);
-    let splat_handle = images.add(splat_image);
-    let overlay_handle = images.add(overlay_image);
-    let fog_field_handle = images.add(create_fog_field_image(width, height));
-    let creep_coverage_handle = images.add(create_creep_coverage_image(width, height));
-
     // 3. Construct TerrainParams uniform
-    let mut params = TerrainParams::from_theme(theme, width, height);
-    if let Some(flags) = overlay_flags {
-        params.overlay_flags = flags;
+    let mut params = spawn_params(theme, &splat_image, overlay_flags, layers);
+    if decals.is_some() {
+        params.overlay_flags |= OVERLAY_FLAG_DECALS;
     }
-    params.overlay_flags |= layers.overlay_flags();
+    let fields = add_field_images(images, &map, splat_image, creep_layers);
 
     // 4. Construct extended material
     let base_material = create_default_terrain_base_material();
     let extension = TerrainExtension {
         params,
-        albedo: albedo_handle,
-        normal: normal_handle,
-        orm: orm_handle,
-        splat: splat_handle.clone(),
-        overlay: overlay_handle.clone(),
+        albedo,
+        normal,
+        orm,
+        splat: fields.splat.clone(),
+        overlay: fields.overlay.clone(),
         fog_of_war: layers.fog_of_war.unwrap_or(FogOfWarParams::CLEAR),
-        fog_field: fog_field_handle.clone(),
-        creep: layers.creep.unwrap_or(CreepLookParams::NONE),
-        creep_coverage: creep_coverage_handle.clone(),
+        fog_field: fields.fog_field.clone(),
+        creep_looks: CREEP_LOOKS_BUFFER,
+        creep_coverage: fields.creep_coverage.clone(),
+        macro_map,
+        detail,
+        decal_cells,
+        decal_table,
+        decal_albedo,
+        decal_normal,
     };
     let mat_handle = materials.add(ExtendedMaterial {
         base: base_material,
@@ -479,13 +568,9 @@ pub fn spawn_terrain_owned(
         rows,
     });
     commands.insert_resource(TerrainMaterialHandle(mat_handle));
-    commands.insert_resource(TerrainFieldImages {
-        splat: splat_handle,
-        overlay: overlay_handle,
-        fog_field: fog_field_handle,
-        creep_coverage: creep_coverage_handle,
-    });
+    let fog_field = fields.fog_field.clone();
+    commands.insert_resource(fields);
     commands.insert_resource(TerrainParamsState(params));
 
-    Ok(())
+    Ok(fog_field)
 }

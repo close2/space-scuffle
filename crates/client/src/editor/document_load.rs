@@ -15,9 +15,12 @@
 //! 3. **No Silent Failures:** A failure is reported through the dialog that requested it and on the
 //!    status bar.
 //! 4. **No Silent Substitution:** A map naming an unknown theme is refused, never given another's.
+//! 5. **The Sidecar Travels With the Map:** opening a map reads its `<stem>.decor.ron` (plan
+//!    `2026-12-16-map-look` WP6); one that exists but cannot be read refuses the open.
 
 use std::path::{Path, PathBuf};
 
+use asset_baker::doodads::decor::DecorError;
 use asset_baker::TerrainThemeError;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
@@ -27,11 +30,13 @@ use crate::assets::ResolvedAssetsRoot;
 use crate::editor::app::ThemeCatalogResource;
 use crate::editor::camera::EditorCameraFocus;
 use crate::editor::commands::History;
+use crate::editor::decor::load_decor;
+use crate::editor::decor_view::{empty_decal_layout, DoodadCatalogResource};
 use crate::editor::document::EditorDocument;
 use crate::editor::file_browser::FileBrowserState;
 use crate::editor::los_preview::LosPreviewState;
 use crate::editor::ui::{EditorToolState, NewMapModalState};
-use crate::terrain::{spawn_terrain_owned, TerrainMaterial, TerrainParamsState};
+use crate::terrain::{spawn_terrain_owned, TerrainDecals, TerrainMaterial, TerrainParamsState};
 
 /// Marks the root entity that owns one document's terrain chunks, lighting and backdrop.
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
@@ -58,6 +63,9 @@ pub enum DocumentLoadError {
     /// A texture required by the map's theme could not be loaded.
     #[error(transparent)]
     Terrain(#[from] TerrainThemeError),
+    /// The map's decoration sidecar exists but cannot be read.
+    #[error("cannot read the map's decorations: {0}")]
+    Decor(#[from] DecorError),
 }
 
 /// Asset stores and catalogs needed to spawn a document's terrain.
@@ -69,6 +77,7 @@ pub struct EditorTerrainSpawner<'w, 's> {
     std_materials: ResMut<'w, Assets<StandardMaterial>>,
     images: ResMut<'w, Assets<Image>>,
     themes: Res<'w, ThemeCatalogResource>,
+    doodads: Option<Res<'w, DoodadCatalogResource>>,
     units: Res<'w, crate::CatalogResource>,
     assets_root: Res<'w, ResolvedAssetsRoot>,
 }
@@ -93,6 +102,16 @@ impl EditorTerrainSpawner<'_, '_> {
             .get(theme_slug)
             .ok_or_else(|| DocumentLoadError::UnknownTheme(theme_slug.clone()))?;
         let game_map = doc.to_game_map()?;
+        // The theme's decal arrays are bound from the start, under an empty layout, so the
+        // Decor tool's first decal needs only new layout textures (`decor_view`).
+        let decals = self
+            .doodads
+            .as_ref()
+            .and_then(|catalog| catalog.theme(theme_slug).ok())
+            .map(|theme| TerrainDecals {
+                theme: theme.clone(),
+                layout: empty_decal_layout(doc.width, doc.height),
+            });
 
         let root = self
             .commands
@@ -111,6 +130,7 @@ impl EditorTerrainSpawner<'_, '_> {
             Some(root),
             overlay_flags,
             crate::terrain::TerrainLayers::default(),
+            decals.as_ref(),
         ) {
             self.commands.entity(root).despawn_recursive();
             return Err(error.into());
@@ -126,7 +146,8 @@ impl EditorTerrainSpawner<'_, '_> {
 
 fn read_document(path: &Path) -> Result<EditorDocument, DocumentLoadError> {
     let doc = MapFile::load(path)?.decode()?;
-    Ok(EditorDocument::new(doc, Some(path.to_path_buf())))
+    let decor = load_decor(path, &doc.metadata.theme)?;
+    Ok(EditorDocument::new(doc, Some(path.to_path_buf())).with_decor(decor))
 }
 
 /// System replacing the active document when a [`LoadDocumentRequest`] arrives.

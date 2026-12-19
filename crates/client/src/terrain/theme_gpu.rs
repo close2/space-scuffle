@@ -2,8 +2,14 @@
 //! and void backdrop setup.
 //!
 //! # Architectural Responsibilities
-//! - **Texture Arrays with CPU Mips:** Loads baked layer PNGs (Grass, `MetalPlate`, Dirt, Cliff)
-//!   and compiles them into 4-layer 2D texture arrays with full CPU-generated mip chains.
+//! - **Texture Arrays with CPU Mips:** Loads baked layer PNGs (Grass, `MetalPlate`, Dirt, Cliff,
+//!   then every material variant in catalog order, plan `2026-12-16-map-look` D-2) and compiles
+//!   them into 2D texture arrays with full CPU-generated mip chains.
+//! - **Macro and Detail Maps:** Loads the theme's macro colour map (D-3) and detail normal map
+//!   (D-4) as linear 2D textures with mips. A theme without one gets a neutral 1×1 binding (mid
+//!   grey, a flat normal) that the shader reads at strength 0, so the technique is off; it is
+//!   never a stand-in for missing media, since a theme that names a map fails loudly when its
+//!   file is absent.
 //! - **Color-Space Correct Mip Filtering:** Albedo maps average in linear RGB and re-encode to sRGB;
 //!   normal maps decode to vectors, average, renormalize, and re-encode; ORM maps average linearly.
 //! - **Layer-Major Memory Layout:** Packs textures in layer-major order `[Layer 0 Mips, Layer 1 Mips, ...]`
@@ -15,7 +21,7 @@
 
 use std::path::{Path, PathBuf};
 
-use asset_baker::terrain_theme::{TerrainTheme, TerrainThemeError, ThemeLayer};
+use asset_baker::terrain_theme::{TerrainTheme, TerrainThemeError};
 use bevy::image::{ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerDescriptor};
 use bevy::pbr::{CascadeShadowConfigBuilder, DirectionalLight};
 use bevy::prelude::*;
@@ -46,13 +52,23 @@ pub const TERRAIN_ANISOTROPY_OVERRIDE_ENV: &str = "SPACE_SCUFFLE_TERRAIN_MAX_ANI
 
 /// GPU texture resources created from a terrain theme.
 pub struct ThemeGpuTextures {
-    /// 4-layer 2D array texture containing albedo maps in sRGB format.
+    /// 2D array texture of albedo maps in sRGB format, one layer per
+    /// [`TerrainTheme::array_layers`] entry.
     pub albedo: Image,
-    /// 4-layer 2D array texture containing tangent-space normal maps in linear format.
+    /// 2D array texture of tangent-space normal maps in linear format, layered as `albedo`.
     pub normal: Image,
-    /// 4-layer 2D array texture containing packed ORM maps in linear format.
+    /// 2D array texture of packed ORM maps in linear format, layered as `albedo`.
     pub orm: Image,
+    /// The macro colour map (D-3), linear `Rgba8Unorm` with mips, or the neutral 1×1 binding.
+    pub macro_map: Image,
+    /// The detail normal map (D-4), linear `Rgba8Unorm` with mips, or the neutral 1×1 binding.
+    pub detail: Image,
 }
+
+/// The neutral macro texel: mid grey, an overlay of `× 1`.
+const NEUTRAL_MACRO: [u8; 4] = [128, 128, 128, 255];
+/// The neutral detail texel: the flat tangent-space normal `(0, 0, 1)`.
+const NEUTRAL_DETAIL: [u8; 4] = [128, 128, 255, 255];
 
 pub use asset_baker::{linear_to_srgb, srgb_to_linear};
 
@@ -245,9 +261,10 @@ pub fn generate_mip_chain(
     mips
 }
 
-/// Loads a theme's baked PNG textures and creates three 4-layer 2D array [`Image`] assets.
+/// Loads a theme's baked PNG textures and creates its three 2D array [`Image`] assets and its
+/// macro and detail textures.
 ///
-/// Textures load layer by layer in [`TerrainTheme::ordered_layers`] order (`load_layer`); each
+/// Textures load layer by layer in [`TerrainTheme::array_layers`] order (`load_layer`); each
 /// map kind then becomes one array (`build_texture_array`) whose layers carry full CPU mip chains
 /// in layer-major order.
 ///
@@ -275,11 +292,12 @@ pub fn load_theme_texture_arrays(
         );
     }
 
-    let mut albedo_bases = Vec::with_capacity(4);
-    let mut normal_bases = Vec::with_capacity(4);
-    let mut orm_bases = Vec::with_capacity(4);
-    for layer in theme.ordered_layers() {
-        let [albedo, normal, orm] = load_layer(theme, layer, assets_root)?;
+    let layers = theme.array_layers();
+    let mut albedo_bases = Vec::with_capacity(layers.len());
+    let mut normal_bases = Vec::with_capacity(layers.len());
+    let mut orm_bases = Vec::with_capacity(layers.len());
+    for (layer, _kind) in &layers {
+        let [albedo, normal, orm] = load_layer(theme, layer.name(), assets_root)?;
         albedo_bases.push(albedo);
         normal_bases.push(normal);
         orm_bases.push(orm);
@@ -309,7 +327,67 @@ pub fn load_theme_texture_arrays(
             TextureFormat::Rgba8Unorm,
             &array,
         ),
+        macro_map: match &theme.macro_map {
+            Some(macro_map) => single_texture(
+                decode_required(&assets_root.join(theme.baked_macro_path(macro_map)))?,
+                downsample_orm_linear,
+                anisotropy_clamp,
+            ),
+            None => single_texture(
+                RgbaImage::from_pixel(1, 1, image::Rgba(NEUTRAL_MACRO)),
+                downsample_orm_linear,
+                anisotropy_clamp,
+            ),
+        },
+        detail: match &theme.detail {
+            Some(detail) => single_texture(
+                decode_required(&assets_root.join(theme.baked_detail_path(detail)))?,
+                downsample_normal_renormalized,
+                anisotropy_clamp,
+            ),
+            None => single_texture(
+                RgbaImage::from_pixel(1, 1, image::Rgba(NEUTRAL_DETAIL)),
+                downsample_normal_renormalized,
+                anisotropy_clamp,
+            ),
+        },
     })
+}
+
+/// Decodes the required file at `path`, refusing a missing one with
+/// [`TerrainThemeError::MissingSource`].
+pub(crate) fn decode_required(path: &Path) -> Result<RgbaImage, TerrainThemeError> {
+    if !path.exists() {
+        return Err(TerrainThemeError::MissingSource(path.to_path_buf()));
+    }
+    decode_rgba(path)
+}
+
+/// One linear `Rgba8Unorm` 2D [`Image`] from a square `base` with a full CPU mip chain made with
+/// `downsample`, sampled like the arrays.
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_precision_loss,
+    clippy::cast_sign_loss,
+    reason = "texture sizes stay far below the range of f32 and u32"
+)]
+fn single_texture(
+    base: RgbaImage,
+    downsample: fn(&RgbaImage) -> RgbaImage,
+    anisotropy_clamp: u16,
+) -> Image {
+    let size = base.width();
+    let shape = ArrayShape {
+        size,
+        mip_levels: (size as f32).log2() as u32 + 1,
+        anisotropy_clamp,
+    };
+    let mut image = build_texture_array(vec![base], downsample, TextureFormat::Rgba8Unorm, &shape);
+    image.texture_view_descriptor = Some(TextureViewDescriptor {
+        dimension: Some(TextureViewDimension::D2),
+        ..default()
+    });
+    image
 }
 
 /// Loads one theme layer's baked `[albedo, normal, orm]` images.
@@ -322,10 +400,10 @@ pub fn load_theme_texture_arrays(
 /// otherwise [`TerrainThemeError::Image`] for the first file that fails to decode.
 fn load_layer(
     theme: &TerrainTheme,
-    layer: &ThemeLayer,
+    name: &str,
     assets_root: &Path,
 ) -> Result<[RgbaImage; 3], TerrainThemeError> {
-    let paths = theme.baked_paths(layer);
+    let paths = theme.baked_paths_named(name);
     let files = [
         assets_root.join(&paths.albedo),
         assets_root.join(&paths.normal),
@@ -350,19 +428,19 @@ fn decode_rgba(path: &Path) -> Result<RgbaImage, TerrainThemeError> {
 }
 
 /// Shape and sampling shared by the three terrain texture arrays.
-struct ArrayShape {
+pub(crate) struct ArrayShape {
     /// Edge length of mip 0 in texels.
-    size: u32,
+    pub(crate) size: u32,
     /// Mip levels per layer, down to 1x1.
-    mip_levels: u32,
+    pub(crate) mip_levels: u32,
     /// Anisotropic filtering clamp of the sampler.
-    anisotropy_clamp: u16,
+    pub(crate) anisotropy_clamp: u16,
 }
 
-/// Builds one 4-layer 2D array [`Image`] from its layer base images: a CPU mip chain per layer
+/// Builds one 2D array [`Image`] from its layer base images (one layer each): a CPU mip chain per layer
 /// made with `downsample`, packed layer-major (`[layer 0 mips, layer 1 mips, ...]`), with a
 /// repeating trilinear sampler.
-fn build_texture_array(
+pub(crate) fn build_texture_array(
     bases: Vec<RgbaImage>,
     downsample: fn(&RgbaImage) -> RgbaImage,
     format: TextureFormat,
@@ -374,13 +452,14 @@ fn build_texture_array(
         anisotropy_clamp,
     } = *shape;
 
-    // Calculate total buffer size across all 4 layers and their mips
+    // Calculate total buffer size across all layers and their mips
     let mut per_layer_bytes = 0usize;
     for k in 0..mip_levels {
         let d = (size >> k).max(1) as usize;
         per_layer_bytes += d * d * 4;
     }
-    let total_bytes = per_layer_bytes * 4;
+    let layer_count = bases.len();
+    let total_bytes = per_layer_bytes * layer_count;
 
     // Pack in layer-major order: Layer 0 (all mips), Layer 1 (all mips), ...
     let mut data = Vec::with_capacity(total_bytes);
@@ -397,7 +476,7 @@ fn build_texture_array(
             size: Extent3d {
                 width: size,
                 height: size,
-                depth_or_array_layers: 4,
+                depth_or_array_layers: u32::try_from(layer_count).unwrap_or(u32::MAX),
             },
             mip_level_count: mip_levels,
             sample_count: 1,

@@ -314,6 +314,7 @@ fn record_image(ledger: &mut Ledger, element: &str, file: &Path, kind: ImageRequ
             source_sha256: None,
             seed: None,
             style_version: None,
+            generation_config: None,
         })
         .expect("started");
     let (width, height) = image::image_dimensions(file).expect("dims");

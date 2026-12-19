@@ -405,9 +405,15 @@ fn small_theme() -> TerrainTheme {
 fn write_seeded_textures(theme: &TerrainTheme, root: &std::path::Path) {
     std::fs::create_dir_all(root.join(&theme.baked_dir)).expect("create baked dir");
     let mut rng = SplitMix64(0x7e47_0123_0009_0004);
-    for layer in theme.ordered_layers() {
-        let paths = theme.baked_paths(layer);
-        for rel in [&paths.albedo, &paths.normal, &paths.orm] {
+    let mut files = Vec::new();
+    for (layer, _kind) in theme.array_layers() {
+        let paths = theme.baked_paths_named(layer.name());
+        files.extend([paths.albedo, paths.normal, paths.orm]);
+    }
+    files.extend(theme.macro_map.as_ref().map(|m| theme.baked_macro_path(m)));
+    files.extend(theme.detail.as_ref().map(|d| theme.baked_detail_path(d)));
+    {
+        for rel in &files {
             let mut img = image::RgbaImage::new(THEME_TEST_SIZE, THEME_TEST_SIZE);
             for px in img.pixels_mut() {
                 let bits = rng.next().to_le_bytes();
@@ -441,16 +447,24 @@ fn theme_texture_arrays_are_bit_exact() {
     hash_image(&mut h, &textures.albedo);
     hash_image(&mut h, &textures.normal);
     hash_image(&mut h, &textures.orm);
+    hash_image(&mut h, &textures.macro_map);
+    hash_image(&mut h, &textures.detail);
     println!("theme arrays: 0x{:016x}", h.0);
     assert_eq!(
-        h.0, 0x2b3a_25b6_f4e8_46ce,
+        h.0, 0x5eb9_4f93_ad65_7786,
         "terrain texture array bytes or layout changed"
     );
 
     // The sampler clamp follows the override variable exactly as production reads it.
     let override_value = std::env::var(TERRAIN_ANISOTROPY_OVERRIDE_ENV).ok();
     let clamp = terrain_anisotropy_clamp(override_value.as_deref()).expect("valid override");
-    for image in [&textures.albedo, &textures.normal, &textures.orm] {
+    for image in [
+        &textures.albedo,
+        &textures.normal,
+        &textures.orm,
+        &textures.macro_map,
+        &textures.detail,
+    ] {
         let ImageSampler::Descriptor(sampler) = &image.sampler else {
             panic!("terrain arrays carry an explicit sampler descriptor");
         };

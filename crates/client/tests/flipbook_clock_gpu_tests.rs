@@ -4,7 +4,9 @@
 //! Proves decisions D-2, D-3 and D-6 of `docs/plans/2026-11-04-battle-flipbook-animation.md` on
 //! the real renderer: a bubble material whose lanes never change shows, at every clock value, the
 //! atlas layer that `client::flipbook_clock::flipbook_layer` computes, and with frame blending the
-//! mix that `flipbook_sample` describes. The integer frame function must agree with the Rust
+//! mix that `flipbook_sample` describes, for loops and, by D-8 of
+//! `docs/plans/2026-12-16-flipbook-media-memory.md`, for once and hold slices and one-shot clips
+//! replayed as loops. The integer frame function must agree with the Rust
 //! reference exactly at every frame boundary, on `radv` and on `lavapipe`.
 //!
 //! # How it fits
@@ -12,9 +14,9 @@
 //! as `combat_fx_slot_gpu_tests.rs` does, so the harness locks the physical GPU for the child only.
 //! The child renders offscreen, into a canvas with no window or display (`client::offscreen`).
 //! It runs Bevy's renderer with the production `BubbleDomeMaterialPlugin` (material, clock
-//! buffer and its in-place upload) and the shipped `bubble_dome.wgsl`, on a black stage with two
-//! bubbles: one plain and one with frame blending. Their atlas is a fixture whose layers are solid,
-//! distinct colours, so a pixel names its layer. Only `FlipbookClock` changes between shots; the
+//! buffer and its in-place upload) and the shipped `bubble_dome.wgsl`, on a black stage with five
+//! bubbles ([`BUBBLES`]): a plain loop, and blending lanes of every kind. Their atlas is a
+//! fixture whose layers are solid, distinct colours, so a pixel names its layer. Only `FlipbookClock` changes between shots; the
 //! child writes the centre pixel of each bubble per clock value, and the parent judges them.
 //!
 //! # Invariants verified
@@ -23,7 +25,10 @@
 //! - Without blending, the layer on screen equals `flipbook_layer` at all 64 clock values: both
 //!   sides of every frame boundary in two cycles, mid-frame values, and the wrap of the `u32` clock.
 //! - With blending, the colour on screen is the linear mix of the layer and the next one by
-//!   `FlipbookSample::blend_weight`, within 2/255 per channel.
+//!   `FlipbookSample::blend_weight`, within 2/255 per channel: for a looping clip, a one-shot clip
+//!   replayed as a loop (no blend from the last layer into the first), and a once and a hold
+//!   pass started at [`PHASE_ZERO_AT`] (blending during the pass, never past the last layer, and
+//!   unblended after it).
 //! - The material is never modified while the clock moves: the clock reaches the GPU only through
 //!   the shared buffer written in place.
 
@@ -54,7 +59,7 @@ use client::bubble_shader::{
 };
 use client::flipbook_clock::{
     flipbook_layer, flipbook_sample, FlipbookClock, FlipbookClockGpu, FlipbookLanes, FlipbookMode,
-    FlipbookSpan, ANIM_BLEND_BIT, CLOCK_UNITS_PER_TICK,
+    FlipbookSpan, LoopBlend, ANIM_BLEND_BIT, ANIM_NO_WRAP_BIT, CLOCK_UNITS_PER_TICK,
 };
 use client::offscreen::{windowless_plugins, CaptureTarget, OffscreenCanvas};
 use client::render_compatibility::{run_render_app, RenderCompatibilityPlugin};
@@ -93,8 +98,58 @@ const SHOT_CYCLES: [u32; 2] = [0, 5];
 const CANVAS_SIZE: UVec2 = UVec2::new(320, 180);
 /// Distance from the camera to the bubbles' plane, in world units.
 const CAMERA_DISTANCE: f32 = 6.0;
-/// Centres of the plain and the blending bubble, in world units.
-const BUBBLE_CENTRES: [Vec3; 2] = [Vec3::new(-1.3, 0.0, 0.0), Vec3::new(1.3, 0.0, 0.0)];
+/// The bubbles of the stage, in order: their lanes and centres.
+const BUBBLES: [Bubble; 5] = [
+    Bubble::PlainLoop,
+    Bubble::WrapLoop,
+    Bubble::ToLastLoop,
+    Bubble::Once,
+    Bubble::Hold,
+];
+
+/// One bubble of the stage: which lanes it plays.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Bubble {
+    /// A loop without blending, judged by the layer it shows.
+    PlainLoop,
+    /// A blending loop that wraps from its last layer into its first.
+    WrapLoop,
+    /// A blending loop of a one-shot clip: never from its last layer into its first.
+    ToLastLoop,
+    /// One blending pass from [`PHASE_ZERO_AT`], then the first layer.
+    Once,
+    /// One blending pass from [`PHASE_ZERO_AT`], then the last layer held.
+    Hold,
+}
+
+impl Bubble {
+    /// The bubble's lanes.
+    fn lanes(self) -> FlipbookLanes {
+        match self {
+            Self::PlainLoop => FlipbookLanes::looping(span(), PHASE_ZERO_AT, LoopBlend::Off),
+            Self::WrapLoop => FlipbookLanes::looping(span(), PHASE_ZERO_AT, LoopBlend::Wrap),
+            Self::ToLastLoop => FlipbookLanes::looping(span(), PHASE_ZERO_AT, LoopBlend::ToLast),
+            Self::Once => FlipbookLanes::once(span(), PHASE_ZERO_AT, false, true),
+            Self::Hold => FlipbookLanes::once(span(), PHASE_ZERO_AT, true, true),
+        }
+    }
+
+    /// Whether the material has the frame-blend feature on.
+    fn blends(self) -> bool {
+        self != Self::PlainLoop
+    }
+
+    /// Centre of the bubble, in world units: a three-by-two grid facing the camera.
+    fn centre(self) -> Vec3 {
+        match self {
+            Self::PlainLoop => Vec3::new(-2.6, 1.2, 0.0),
+            Self::WrapLoop => Vec3::new(0.0, 1.2, 0.0),
+            Self::ToLastLoop => Vec3::new(2.6, 1.2, 0.0),
+            Self::Once => Vec3::new(-2.6, -1.2, 0.0),
+            Self::Hold => Vec3::new(0.0, -1.2, 0.0),
+        }
+    }
+}
 
 /// Frames between a clock change and its capture.
 const SETTLE_FRAMES: u32 = 3;
@@ -108,10 +163,8 @@ const CHANNEL_TOLERANCE: i32 = 2;
 struct ClockShot {
     /// Clock value presented, in clock units.
     now: u32,
-    /// Centre pixel of the plain bubble, sRGB.
-    plain: [u8; 3],
-    /// Centre pixel of the blending bubble, sRGB.
-    blended: [u8; 3],
+    /// Centre pixel of each bubble of [`BUBBLES`], in order, sRGB.
+    pixels: Vec<[u8; 3]>,
 }
 
 /// What the child saw, for the parent to check.
@@ -135,11 +188,6 @@ fn layer_colour(layer: u32) -> [u8; 3] {
 /// The played slice.
 fn span() -> FlipbookSpan {
     FlipbookSpan::new(SPAN_BASE, SPAN_COUNT, SPAN_PERIOD).expect("invariant: a valid fixture span")
-}
-
-/// Lanes of the plain (`blend == false`) or the blending bubble.
-fn lanes(blend: bool) -> FlipbookLanes {
-    FlipbookLanes::looping(span(), PHASE_ZERO_AT, blend)
 }
 
 /// Every clock value shot, in order.
@@ -205,9 +253,9 @@ fn nearest_layer(pixel: [u8; 3]) -> u32 {
         .expect("invariant: the fixture has layers")
 }
 
-/// The colour the blending bubble must show at `now`.
-fn expected_blend(now: u32) -> [u8; 3] {
-    let sample = flipbook_sample(now, &lanes(true));
+/// The colour a blending bubble with `lanes` must show at `now`.
+fn expected_blend(now: u32, lanes: &FlipbookLanes) -> [u8; 3] {
+    let sample = flipbook_sample(now, lanes);
     let weight = f64::from(sample.blend_weight());
     let (from, to) = (layer_colour(sample.layer), layer_colour(sample.next_layer));
     [0, 1, 2].map(|c| encode(decode(from[c]) * (1.0 - weight) + decode(to[c]) * weight))
@@ -251,6 +299,7 @@ fn the_fragment_selects_its_layer_from_the_clock_and_every_lane() {
         ("ANIM_MODE_ONCE", FlipbookMode::Once as u32),
         ("ANIM_MODE_MASK", FlipbookMode::MASK),
         ("ANIM_BLEND_BIT", ANIM_BLEND_BIT),
+        ("ANIM_NO_WRAP_BIT", ANIM_NO_WRAP_BIT),
     ] {
         assert_eq!(
             shader.u32_constant(name),
@@ -272,7 +321,69 @@ fn the_fixture_layers_are_far_apart() {
     assert_eq!(clock_values().len(), 64);
 }
 
-/// D-2 and D-6 on the real renderer: the GPU picks the Rust mirror's layer at every boundary.
+/// The shots exercise every blend branch of D-8 at least once, so the GPU comparison below
+/// covers them: mid-frame mixes of each blending bubble, the wrap of the looping clip, the
+/// unblended last layer of the one-shot loop and of a pass, and both kinds of after-the-pass.
+#[test]
+fn the_shots_cover_every_blend_branch() {
+    let last = SPAN_BASE + SPAN_COUNT - 1;
+    let samples = |bubble: Bubble| {
+        let lanes = bubble.lanes();
+        clock_values()
+            .into_iter()
+            .map(move |now| flipbook_sample(now, &lanes))
+            .collect::<Vec<_>>()
+    };
+    for bubble in [
+        Bubble::WrapLoop,
+        Bubble::ToLastLoop,
+        Bubble::Once,
+        Bubble::Hold,
+    ] {
+        assert!(
+            samples(bubble)
+                .iter()
+                .any(|s| s.next_layer == s.layer + 1 && s.blend_numerator > 0),
+            "{bubble:?} mixes toward its next layer"
+        );
+        let unblended_last = samples(bubble)
+            .iter()
+            .any(|s| s.layer == last && s.next_layer == last && s.blend_numerator == 0);
+        assert_eq!(
+            unblended_last,
+            bubble != Bubble::WrapLoop,
+            "{bubble:?} shows its last layer unblended unless it wraps"
+        );
+    }
+    assert!(samples(Bubble::WrapLoop)
+        .iter()
+        .any(|s| s.layer == last && s.next_layer == SPAN_BASE && s.blend_numerator > 0));
+    assert!(samples(Bubble::ToLastLoop)
+        .iter()
+        .all(|s| s.layer != last || s.blend_numerator == 0));
+    // After the pass (cycle 5 and the wrap of the clock): a once shows its first layer, a hold
+    // its last, both unblended.
+    let after = clock_values()
+        .into_iter()
+        .filter(|now| now.wrapping_sub(PHASE_ZERO_AT) >= SPAN_PERIOD)
+        .count();
+    assert!(after >= 30);
+    for (bubble, shown) in [(Bubble::Once, SPAN_BASE), (Bubble::Hold, last)] {
+        let lanes = bubble.lanes();
+        for now in clock_values() {
+            if now.wrapping_sub(PHASE_ZERO_AT) >= SPAN_PERIOD {
+                let sample = flipbook_sample(now, &lanes);
+                assert_eq!(
+                    (sample.layer, sample.next_layer, sample.blend_numerator),
+                    (shown, shown, 0)
+                );
+            }
+        }
+    }
+}
+
+/// D-2 and D-6 on the real renderer, and D-8 of the media-memory plan: the GPU picks the Rust
+/// mirror's layers and blend weight at every boundary, for every kind of lanes.
 #[test]
 fn the_shader_picks_the_rust_layer_at_every_clock_value() -> TestResult {
     if gpu_run::gpu_tests_opted_out() {
@@ -295,24 +406,31 @@ fn the_shader_picks_the_rust_layer_at_every_clock_value() -> TestResult {
     let mut failures = Vec::new();
     let (mut plain_worst, mut blend_worst) = (0, 0);
     for shot in &report.shots {
-        let layer = flipbook_layer(shot.now, &lanes(false));
-        let seen = nearest_layer(shot.plain);
-        let plain_distance = channel_distance(shot.plain, layer_colour(layer));
-        plain_worst = plain_worst.max(plain_distance);
-        if seen != layer || plain_distance > CHANNEL_TOLERANCE {
-            failures.push(format!(
-                "plain at {}: expected layer {layer}, saw layer {seen} ({:?})",
-                shot.now, shot.plain
-            ));
-        }
-        let blend = expected_blend(shot.now);
-        let blend_distance = channel_distance(shot.blended, blend);
-        blend_worst = blend_worst.max(blend_distance);
-        if blend_distance > CHANNEL_TOLERANCE {
-            failures.push(format!(
-                "blended at {}: expected {blend:?}, saw {:?}",
-                shot.now, shot.blended
-            ));
+        assert_eq!(shot.pixels.len(), BUBBLES.len(), "one pixel per bubble");
+        for (bubble, pixel) in BUBBLES.into_iter().zip(shot.pixels.iter().copied()) {
+            let lanes = bubble.lanes();
+            if bubble.blends() {
+                let blend = expected_blend(shot.now, &lanes);
+                let distance = channel_distance(pixel, blend);
+                blend_worst = blend_worst.max(distance);
+                if distance > CHANNEL_TOLERANCE {
+                    failures.push(format!(
+                        "{bubble:?} at {}: expected {blend:?}, saw {pixel:?}",
+                        shot.now
+                    ));
+                }
+                continue;
+            }
+            let layer = flipbook_layer(shot.now, &lanes);
+            let seen = nearest_layer(pixel);
+            let distance = channel_distance(pixel, layer_colour(layer));
+            plain_worst = plain_worst.max(distance);
+            if seen != layer || distance > CHANNEL_TOLERANCE {
+                failures.push(format!(
+                    "{bubble:?} at {}: expected layer {layer}, saw layer {seen} ({pixel:?})",
+                    shot.now
+                ));
+            }
         }
     }
     eprintln!(
@@ -361,7 +479,7 @@ struct Stage {
     /// Set by the screenshot observer.
     captured: Option<image::RgbImage>,
     /// Physical pixel at each bubble's centre, once the camera is placed.
-    centres: Option<[(u32, u32); 2]>,
+    centres: Option<[(u32, u32); BUBBLES.len()]>,
     material_modifications: u32,
 }
 
@@ -393,19 +511,19 @@ fn fixture_atlas() -> Image {
 }
 
 /// A bubble uniform that shows only its media: every optical effect off, fully opaque.
-fn media_only_uniform(blend: bool) -> BubbleUniformGpu {
+fn media_only_uniform(bubble: Bubble) -> BubbleUniformGpu {
     BubbleUniformGpu {
         radius: 1.0,
-        feature_flags: if blend { FLAG_FRAME_BLEND } else { 0 },
+        feature_flags: if bubble.blends() { FLAG_FRAME_BLEND } else { 0 },
         optics_media: Vec4::new(0.0, 0.04, 5.0, 0.0),
         optics_glare: Vec4::new(0.3, 0.0, 0.0, 0.5),
         optics_signals: Vec4::new(0.0, 1.0, 0.0, 0.0),
         ..default()
     }
-    .with_flipbook_lanes(lanes(blend))
+    .with_flipbook_lanes(bubble.lanes())
 }
 
-/// Spawns the camera, rendering into the capture target, and the two bubbles.
+/// Spawns the camera, rendering into the capture target, and the bubbles.
 #[expect(
     clippy::needless_pass_by_value,
     reason = "Bevy passes system parameters by value"
@@ -430,15 +548,15 @@ fn setup_stage(
     ));
     let sphere = meshes.add(Sphere::new(1.0).mesh().uv(48, 32));
     let atlas = images.add(fixture_atlas());
-    for (centre, blend) in BUBBLE_CENTRES.into_iter().zip([false, true]) {
+    for bubble in BUBBLES {
         let material = materials.add(BubbleDomeMaterial::new(
-            media_only_uniform(blend),
+            media_only_uniform(bubble),
             Some(atlas.clone()),
         ));
         commands.spawn((
             Mesh3d(sphere.clone()),
             MeshMaterial3d(material),
-            Transform::from_translation(centre),
+            Transform::from_translation(bubble.centre()),
         ));
     }
 }
@@ -450,10 +568,13 @@ fn setup_stage(
     clippy::cast_sign_loss,
     reason = "the centres are inside a 320 by 180 canvas"
 )]
-fn bubble_centres(camera: &Camera, transform: &GlobalTransform) -> Option<[(u32, u32); 2]> {
-    let mut centres = [(0, 0); 2];
-    for (pixel, centre) in centres.iter_mut().zip(BUBBLE_CENTRES) {
-        let viewport = camera.world_to_viewport(transform, centre).ok()?;
+fn bubble_centres(
+    camera: &Camera,
+    transform: &GlobalTransform,
+) -> Option<[(u32, u32); BUBBLES.len()]> {
+    let mut centres = [(0, 0); BUBBLES.len()];
+    for (pixel, bubble) in centres.iter_mut().zip(BUBBLES) {
+        let viewport = camera.world_to_viewport(transform, bubble.centre()).ok()?;
         *pixel = (viewport.x.round() as u32, viewport.y.round() as u32);
     }
     Some(centres)
@@ -496,9 +617,9 @@ fn run_shots(
         let centres = stage
             .centres
             .expect("invariant: centres found before capturing");
-        let [plain, blended] = centres.map(|(x, y)| image.get_pixel(x, y).0);
+        let pixels = centres.map(|(x, y)| image.get_pixel(x, y).0).to_vec();
         match stage.current.take() {
-            None if plain != [0, 0, 0] && blended != [0, 0, 0] => stage.warm = true,
+            None if pixels.iter().all(|pixel| *pixel != [0, 0, 0]) => stage.warm = true,
             None => {
                 stage.warm_up_attempts += 1;
                 assert!(
@@ -506,11 +627,7 @@ fn run_shots(
                     "the bubbles never drew"
                 );
             }
-            Some(now) => stage.shots.push(ClockShot {
-                now,
-                plain,
-                blended,
-            }),
+            Some(now) => stage.shots.push(ClockShot { now, pixels }),
         }
         stage.settled_frames = 0;
     }

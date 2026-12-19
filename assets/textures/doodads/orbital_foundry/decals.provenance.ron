@@ -1,0 +1,98 @@
+(
+    format_version: 1,
+    theme: "orbital_foundry",
+    bake: "asset_baker bake-decals --theme orbital_foundry --media-source <media checkout>=be75e57eb61ca89be26bf9ed15e11beb5323211c",
+    decals: [
+        (
+            look: "crack_web",
+            origin: (
+                ledger_request: "20261217T190619Z-2529474/1",
+                media_path: "raw/map_look_v1/crack_web/1.png",
+                media_commit: "be75e57eb61ca89be26bf9ed15e11beb5323211c",
+            ),
+            source_sha256: "1c470f894d0e9df682e8b9e436dba47fa97813590ac8f340f37038c3c2f1a1f4",
+            baked: {
+                "textures/doodads/orbital_foundry/decals/crack_web_albedo.png": "73560b766372aac21547c1fbd4b1b51cf1cf7039c60877a1034376349a5666d3",
+                "textures/doodads/orbital_foundry/decals/crack_web_normal.png": "59003b073181fa4d2489008f1a088e528fa53412669ceb8833a2df02cef4e636",
+            },
+        ),
+        (
+            look: "crack_line",
+            origin: (
+                ledger_request: "20261217T190738Z-2566013/1",
+                media_path: "raw/map_look_v1/crack_line/1.png",
+                media_commit: "be75e57eb61ca89be26bf9ed15e11beb5323211c",
+            ),
+            source_sha256: "fda95bebbace7cf27e28707b3d47fb2a60798eed09ee546a8921ccb83ce93c25",
+            baked: {
+                "textures/doodads/orbital_foundry/decals/crack_line_albedo.png": "a57c8e6afe92d303a4fa37d48907935df94b64dcc941255e76317b42b61fd32d",
+                "textures/doodads/orbital_foundry/decals/crack_line_normal.png": "fe2f2c1a6caa7cfabed9be25ce4ffe8449f364efc644f0273704ee5646f73a8f",
+            },
+        ),
+        (
+            look: "scorch_mark",
+            origin: (
+                ledger_request: "20261217T190800Z-2572948/1",
+                media_path: "raw/map_look_v1/scorch_mark/1.png",
+                media_commit: "be75e57eb61ca89be26bf9ed15e11beb5323211c",
+            ),
+            source_sha256: "b9fc7ab3ca674054846d984ff7fcaf631ef5e0108d52852c920e012234f2eca6",
+            baked: {
+                "textures/doodads/orbital_foundry/decals/scorch_mark_albedo.png": "77be5f439db3406472a710949d3e9eff337f448329c369c8c88c8a7f0b193d68",
+                "textures/doodads/orbital_foundry/decals/scorch_mark_normal.png": "eac37163e6af0e4b7950ea945f0f31c3b23314bb8b15e01049233fedf0c6f37a",
+            },
+        ),
+        (
+            look: "oil_stain",
+            origin: (
+                ledger_request: "20261217T190918Z-2614995/1",
+                media_path: "raw/map_look_v1/oil_stain/1.png",
+                media_commit: "be75e57eb61ca89be26bf9ed15e11beb5323211c",
+            ),
+            source_sha256: "a669b047fb75b1418ef5dc4414a1cb068fd28ce95e4527ce0dd9dacf1c0fa897",
+            baked: {
+                "textures/doodads/orbital_foundry/decals/oil_stain_albedo.png": "ce830798262e9a2edaafb0a7dfd460597aa6646f604b658e979522a8727c28f8",
+                "textures/doodads/orbital_foundry/decals/oil_stain_normal.png": "e423cffc22318a6e3c4c09b89cc6754be1b2ba18572f6848090ee07f9b3f6327",
+            },
+        ),
+        (
+            look: "moss_patch",
+            origin: (
+                ledger_request: "20261217T190932Z-2625163/1",
+                media_path: "raw/map_look_v1/moss_patch/1.png",
+                media_commit: "be75e57eb61ca89be26bf9ed15e11beb5323211c",
+            ),
+            source_sha256: "d3aaff078c54b671764045d7482abe3cd3eff8f7284df423aced7255c5f4a395",
+            baked: {
+                "textures/doodads/orbital_foundry/decals/moss_patch_albedo.png": "cb5cef4087f3249510894230fc2f2936ea87253eeee33c2b20667d2e8a809819",
+                "textures/doodads/orbital_foundry/decals/moss_patch_normal.png": "8f5e071796a60dfd515c5a4a9e113fe9ef0195fffa0ea14093e78ce38b69c3a8",
+            },
+        ),
+        (
+            look: "rubble_scatter",
+            origin: (
+                ledger_request: "20261217T190946Z-2632223/1",
+                media_path: "raw/map_look_v1/rubble_scatter/1.png",
+                media_commit: "be75e57eb61ca89be26bf9ed15e11beb5323211c",
+            ),
+            source_sha256: "9d66cfc7265daf53ea5d88c264ddeb3bc78e9d073c1e7ae57a21a2f1dc2782a6",
+            baked: {
+                "textures/doodads/orbital_foundry/decals/rubble_scatter_albedo.png": "aa4b0d46026dfe1e2262e20dab777e9f0e20833887bed4afef94a63a0c74e9af",
+                "textures/doodads/orbital_foundry/decals/rubble_scatter_normal.png": "1b7186a35f08d066e5435ec34cb68d674403cfc30f10ff7c013fa3bf4cfbe576",
+            },
+        ),
+        (
+            look: "tread_tracks",
+            origin: (
+                ledger_request: "20261217T191103Z-2644309/1",
+                media_path: "raw/map_look_v1/tread_tracks/1.png",
+                media_commit: "be75e57eb61ca89be26bf9ed15e11beb5323211c",
+            ),
+            source_sha256: "23ee702f7676fc04e163f8560454d0ce462897eca808a1bacf859e330e4f51f0",
+            baked: {
+                "textures/doodads/orbital_foundry/decals/tread_tracks_albedo.png": "b7a7924b0cc193cb88236b2ed92fc751d269013c54b435a9b939f01b012553fb",
+                "textures/doodads/orbital_foundry/decals/tread_tracks_normal.png": "db7242d2c9c0a749d088687e88a0d56132e59ce4efefcf0fa6473083ed0f0b46",
+            },
+        ),
+    ],
+)

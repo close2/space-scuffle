@@ -18,6 +18,9 @@
 //! - Every atlas asked for is accounted for: passed, or named with its failures; an atlas
 //!   named by `--atlas` that names no media fails the command.
 //! - Nothing under `assets/` is written.
+//! - Billboard sprites with a record (`textures/map_entities/*.provenance.ron`) are re-baked
+//!   from their still and compared byte for byte, whatever `--rebake` says: their bake is
+//!   cheap.
 
 use asset_baker::clip_review::DEFAULT_FFMPEG_PATH;
 use asset_baker::media_verify::{
@@ -25,6 +28,10 @@ use asset_baker::media_verify::{
 };
 use asset_baker::prompts::MediaStyle;
 use asset_baker::provenance::MediaRepository;
+use asset_baker::sprite_bake::{sprite_records, verify_sprite, SpriteProvenance};
+
+/// The directory of the billboard sprites under the textures directory.
+const SPRITE_DIR: &str = "map_entities";
 use clap::{Args, ValueEnum};
 use std::error::Error;
 use std::path::{Path, PathBuf};
@@ -78,6 +85,7 @@ fn print(
     what: PrintWhat,
     repository: &MediaRepository,
     records: &[asset_baker::provenance::MediaProvenance],
+    sprites: &[(PathBuf, SpriteProvenance)],
 ) {
     match what {
         PrintWhat::Repository => println!("{}", repository.url),
@@ -89,6 +97,12 @@ fn print(
         PrintWhat::Paths => {
             for (commit, path) in referenced_paths(records) {
                 println!("{commit} {path}");
+            }
+            for (_, record) in sprites {
+                println!(
+                    "{} {}",
+                    record.source.media.commit, record.source.media.path
+                );
             }
         }
     }
@@ -103,8 +117,15 @@ pub(crate) fn run(assets: Option<&Path>, args: &VerifyMediaArgs) -> RunResult {
         .clone()
         .unwrap_or_else(|| root.join("textures"));
     let records = media_records(&textures_dir, &args.atlases)?;
+    // Billboard sprites (plan 2026-12-16-neutral-images-with-alpha, T-6) are checked unless
+    // `--atlas` selects atlases.
+    let sprites = if args.atlases.is_empty() {
+        sprite_records(&textures_dir.join(SPRITE_DIR))?
+    } else {
+        Vec::new()
+    };
     if let Some(what) = args.print {
-        print(what, &repository, &records);
+        print(what, &repository, &records, &sprites);
         return Ok(());
     }
     let checkouts = args
@@ -156,6 +177,18 @@ pub(crate) fn run(assets: Option<&Path>, args: &VerifyMediaArgs) -> RunResult {
                 println!("        {failure}");
             }
             failed.push(verdict.name.clone());
+        }
+    }
+    for (path, record) in &sprites {
+        let failures = verify_sprite(path, record, checkouts);
+        if failures.is_empty() {
+            println!("    {}: sprite re-baked byte for byte", record.sprite);
+        } else {
+            println!("    {}: FAILED", record.sprite);
+            for failure in &failures {
+                println!("        {failure}");
+            }
+            failed.push(record.sprite.clone());
         }
     }
     println!(
