@@ -15447,3 +15447,6 @@ expectations only by §62.8); the pins; `DESIGN.md`; this plan's "as built" note
   the other 13 rows pass (P(BU) ≥ 55.2).** S-H160 applies: the build is to be reverted and the branch not landed, B-265
   and B-398 back to open; the reader reverted nothing. **Decided (WP108 agent, kept):** XD is run on Horizon only (the
   default pipeline, as WP99's XD); `Solver` XD is out of scope and a possible follow-up.
+- **Reverted (2026-12-19, S-H160; owner question Q0251).** The rule, its tests, the re-recorded golden and pin and the
+  guard restatements are removed from `crates/` (equal to `74e958c0`'s tree); the built state stays at the local tag
+  `hz-wp108-dh29-built`. `DESIGN.md` §4 B-265 and B-398 are open again, citing §10.74 and the U6 miss.

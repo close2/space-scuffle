@@ -57,11 +57,6 @@
     // trace-identity probe left every checkpoint identical at schema 93 with all of them
     // unhashed, and no unit of the three analogues, no Hellion morph and no merge is in this
     // replay (evidence §1 V-10, §4).
-    // Re-recorded for plan 2026-11-28-unified-crowd-horizon Amendment 58, rule D-H29 (WP108; schema 94
-    // unchanged): an automatic choice takes a top-rank candidate in weapon reach before one outside it.
-    // Checkpoints 1 to 6 (ticks to 300) are unchanged; checkpoint 7 (ticks 301 to 350) and after moved,
-    // and the only substitution of the replay is at tick 343 (unit 40 took enemy 24, in reach, for the
-    // whole-key best 17; evidence §10.74).
     checksum_schema: 94,
     seed: 0xC0E7_2026_1209,
     total_ticks: 600,
@@ -98,11 +93,11 @@
         0x1c15019c131da1e6,
         0xc0b4a842a925b81c,
         0x1ec6c2b29e85a2cd,
-        0x04bf739919ce5ecf,
-        0x8b7795745dcc5b34,
-        0x46b5d0cfc0a7efec,
-        0x23db1fa594af8675,
-        0x7d99889531babb56,
-        0x6a9c4798ff09469a,
+        0x77c6b9b0d5b0e893,
+        0xbde8897d9e444d22,
+        0x9070b168dcc7669a,
+        0x5fc7df47673f6e42,
+        0x4ffc019e3e7dbe7c,
+        0xcc880d9970210d54,
     ],
 )

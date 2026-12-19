@@ -30,14 +30,6 @@
 //!    priority) is in scan range; once the target is lost or out of reach, the unit takes the
 //!    best candidate by the whole key; among equals, the archetype's tie-break decides (closest,
 //!    least turning, or closest to the previous target).
-//!    Whenever an automatic choice is made from the scan (a unit seeking a target, or an
-//!    automatic chase that re-sorts), a candidate inside weapon reach from where the unit stands
-//!    goes before one outside it among the candidates of the top rank: the choice is the best by
-//!    the whole key among the in-reach candidates when one of them has the rank of the scan's
-//!    best, otherwise the scan's best (rule `D-H29`, plan `2026-11-28-unified-crowd-horizon`
-//!    Amendment 58, §62.2; `StarCraft` II 5.0.14 sets `ContinuousScan` on no unit weapon the
-//!    catalog models, so a chase switches when a candidate enters weapon range, §31.5). Rank still
-//!    decides before reach, so reach never lifts a lower rank over a higher one.
 //!    Under `MovementPipeline::Horizon` an automatic chase that is not in reach, with a weapon
 //!    against its target that is not a melee weapon, keeps its target until a candidate enters
 //!    weapon reach, the target is lost, or the target leaves the reach it was in (rule `D-H11′`,
@@ -196,38 +188,6 @@ struct ScanResult {
     best: Option<TargetPriorityKey>,
     /// The unit's current target, if it is still a candidate.
     current: Option<TargetPriorityKey>,
-    /// Top-ranked candidate among those the unit's weapon reaches from where it stands
-    /// ([`within_weapon_reach`]); rule `D-H29` prefers it within the top rank.
-    best_in_reach: Option<TargetPriorityKey>,
-}
-
-impl ScanResult {
-    /// The candidate an automatic choice from this scan takes (rule `D-H29`, plan
-    /// `2026-11-28-unified-crowd-horizon` §62.2): the best in weapon reach when it has the rank of
-    /// the best (within the top rank a candidate in reach goes first), otherwise the best; `None`
-    /// when the scan found no candidate.
-    fn choice(self) -> Option<TargetPriorityKey> {
-        let best = self.best?;
-        Some(
-            self.best_in_reach
-                .filter(|in_reach| in_reach.rank() == best.rank())
-                .unwrap_or(best),
-        )
-    }
-}
-
-/// Whether a weapon of effective range `range` reaches a target whose centre lies `distance` from
-/// its unit's, both radii together being `radii` and its minimum range `min_range` (all world
-/// units): edge to edge within the range and, for a weapon with a minimum range, not inside it.
-/// The one reach test of [`SimWorld::reaches_from_here`] and of the scan's in-reach candidate
-/// (rule `D-H29`, plan `2026-11-28-unified-crowd-horizon` §62.2 item 5).
-fn within_weapon_reach(
-    distance: SimScalar,
-    range: SimScalar,
-    radii: SimScalar,
-    min_range: SimScalar,
-) -> bool {
-    distance <= range + radii && (min_range <= SimScalar::ZERO || distance >= min_range + radii)
 }
 
 impl SimWorld {
@@ -1048,12 +1008,11 @@ impl SimWorld {
         else {
             return false;
         };
-        within_weapon_reach(
-            entity.position.distance(target.position),
-            self.entity_weapon_range_of(entity, weapon, arch),
-            entity.firing_radius(arch) + target_arch.collision_radius,
-            weapon.min_range,
-        )
+        let radii = entity.firing_radius(arch) + target_arch.collision_radius;
+        let reach = self.entity_weapon_range_of(entity, weapon, arch) + radii;
+        let distance = entity.position.distance(target.position);
+        distance <= reach
+            && (weapon.min_range <= SimScalar::ZERO || distance >= weapon.min_range + radii)
     }
 
     /// Whether `target`, held in reach by `entity`, is a threat of the catalog's highest attack
@@ -1076,16 +1035,6 @@ impl SimWorld {
     }
 
     /// Scans for a better target and returns what should change, without mutating.
-    ///
-    /// The scan's best is read through rule `D-H29` (plan `2026-11-28-unified-crowd-horizon`
-    /// Amendment 58, §62.2; module invariant 3): when a candidate the unit's weapon reaches from
-    /// where it stands has the rank of the scan's best, the best such candidate by the whole key
-    /// stands in for the scan's best, and every later step (`D-H11′`'s keep, the in-reach keep
-    /// against an equal, `D-H7e`, the engage) reads it. A held or tracked unit's scan admits only
-    /// candidates in reach, so its choice is unchanged; a player's attack order returns before the
-    /// scan. Basis (§31.5, §62.2 item 3): `StarCraft` II 5.0.14 sets `ContinuousScan` on no unit
-    /// weapon the catalog models, so a chase switches when a candidate enters weapon range, and
-    /// the acquisition sorts rank units outside weapon range after those inside it.
     ///
     // PERFORMANCE RATIONALE:
     // Why: The neighbourhood scan is the costliest step of this phase, and in a battle nearly
@@ -1160,7 +1109,7 @@ impl SimWorld {
             neighbors,
             candidates,
         );
-        let Some(best) = scan.choice() else {
+        let Some(best) = scan.best else {
             return self.without_candidate(
                 engagement,
                 entity,
@@ -1509,8 +1458,7 @@ impl SimWorld {
         .fold(entity.scan_range(arch), SimScalar::max)
     }
 
-    /// Ranks every enemy `entity` could attack, returning the best, the best its weapon reaches from
-    /// where it stands (rule `D-H29`) and the current target.
+    /// Ranks every enemy `entity` could attack, returning the best and the current target.
     ///
     /// An enemy is a candidate when its edge lies within the scan range of `entity`'s edge: the
     /// centre distance minus both collision radii, as weapon reach is measured (`StarCraft` II
@@ -1602,10 +1550,7 @@ impl SimWorld {
             if weapon.min_range > SimScalar::ZERO && dist < weapon.min_range + radii {
                 continue;
             }
-            // The zone and the weapon were checked above; this is `reaches_from_here`'s test
-            // read from the loop's own figures (§62.2 item 5).
-            let in_reach = within_weapon_reach(dist, range, radii, weapon.min_range);
-            if scope.stationary && !in_reach {
+            if scope.stationary && !self.reaches_from_here(entity, arch, neighbor) {
                 continue;
             }
 
@@ -1629,9 +1574,6 @@ impl SimWorld {
             }
             if result.best.is_none_or(|best| key < best) {
                 result.best = Some(key);
-            }
-            if in_reach && result.best_in_reach.is_none_or(|best| key < best) {
-                result.best_in_reach = Some(key);
             }
         }
         result
@@ -2535,11 +2477,7 @@ mod melee_scope_tests {
     /// each entity's merge and cast holds, each effect context's cast point and the merge command's
     /// tag are hashed; behaviour unchanged (WP5's trace-identity probe, all of them unhashed at
     /// schema 93, reproduces the previous value).
-    /// Re-pinned for rule `D-H29` (plan `2026-11-28-unified-crowd-horizon` Amendment 58, `WP108`; schema
-    /// 94 unchanged): a chooser chasing out of reach now takes an equal-rank enemy in reach; the scene's
-    /// first substitution is at tick 34 (unit 3 took enemy 15 for the whole-key best 16), and 13 live
-    /// switches remain (evidence §10.74).
-    const SMALL_BATTLE_27_CHECKSUM: u64 = 17_063_621_266_998_944_145;
+    const SMALL_BATTLE_27_CHECKSUM: u64 = 16_237_368_942_878_357_776;
 
     /// Ticks test 3 plays.
     const SMALL_BATTLE_27_TICKS: u32 = 200;
@@ -2615,219 +2553,6 @@ mod melee_scope_tests {
             world.compute_checksum(),
             SMALL_BATTLE_27_CHECKSUM,
             "{switches} switches"
-        );
-        Ok(())
-    }
-}
-
-#[cfg(test)]
-mod in_reach_tests {
-    //! Plan `2026-11-28-unified-crowd-horizon` Amendment 58, rule `D-H29`, §62.6 test 6: the
-    //! scan's in-reach candidate ([`ScanResult::best_in_reach`]) is read with exactly the test of
-    //! [`SimWorld::reaches_from_here`]. For every shipped mobile archetype, in its default stance
-    //! and in each of its modes (a zoned mode without marks admits nothing), against a ground and
-    //! an air target, before any research and after each shipped upgrade in turn: the range the
-    //! scan reads (`acquisition_reach(..).0`) equals `entity_weapon_range_of`, and on a grid of
-    //! distances around the reach and minimum-range boundaries a scanned target is in reach for
-    //! the scan exactly when `reaches_from_here` says so.
-    use super::{ScanResult, ScanScope};
-    use crate::test_support::world;
-    use crate::world::SimWorld;
-    use sim_map::{CliffLevel, GameMap, MapCell};
-    use sim_types::{EntityId, MoverType, PlayerId, ShapeKind, SimScalar, SimVec2, UnitTypeId};
-
-    type TestResult = Result<(), Box<dyn std::error::Error>>;
-
-    /// Where every chooser stands, world units.
-    fn post() -> SimVec2 {
-        SimVec2::from_i32(32, 64)
-    }
-
-    /// The shipped mobile archetype of lowest type id moving on `mover`.
-    fn target_kind(world: &SimWorld, mover: MoverType) -> Result<UnitTypeId, String> {
-        world
-            .catalog
-            .archetypes()
-            .filter(|a| {
-                a.default_locomotion.mover_type == mover
-                    && a.default_locomotion.max_speed > SimScalar::ZERO
-                    && !matches!(a.shape, ShapeKind::BuildingDome { .. })
-            })
-            .map(|a| a.unit_type_id)
-            .min()
-            .ok_or_else(|| format!("a mobile {mover:?} archetype"))
-    }
-
-    /// `chooser`'s scan with `target` alone in the spatial hash.
-    fn scan_of(world: &mut SimWorld, chooser: EntityId, target: EntityId) -> Option<ScanResult> {
-        let at = world.entities.get(&target)?.position;
-        world.spatial_hash.clear();
-        world.spatial_hash.insert(target, at);
-        let entity = world.entities.get(&chooser)?;
-        let arch = world.catalog.get(entity.unit_type_id).ok()?;
-        let largest_radius = world
-            .catalog
-            .archetypes()
-            .map(|a| a.collision_radius)
-            .fold(SimScalar::ZERO, SimScalar::max);
-        let scope = ScanScope {
-            stationary: false,
-            tracking: None,
-            own_target: None,
-            tracked: false,
-            lifted: world.acquire_lifted(entity, arch),
-            largest_radius,
-        };
-        Some(world.scan_candidates(entity, arch, None, scope, &mut Vec::new(), &mut Vec::new()))
-    }
-
-    /// Counts of the comparisons one pass made: (scanned and in reach, scanned and out of reach).
-    #[derive(Default)]
-    struct Tally {
-        inside: u32,
-        outside: u32,
-    }
-
-    /// One pass over every chooser and both targets; fails on the first disagreement.
-    fn check_all(
-        world: &mut SimWorld,
-        choosers: &[EntityId],
-        targets: &[EntityId],
-        tally: &mut Tally,
-    ) -> TestResult {
-        let epsilon = SimScalar::ONE / 64;
-        for &chooser in choosers {
-            for &target in targets {
-                let (entity, target_entity) = (
-                    world.entities.get(&chooser).ok_or("chooser")?,
-                    world.entities.get(&target).ok_or("target")?,
-                );
-                let arch = world.catalog.get(entity.unit_type_id)?.clone();
-                let target_arch = world.catalog.get(target_entity.unit_type_id)?.clone();
-                let Some(weapon) = arch
-                    .weapon_in_stance(
-                        target_entity.combat_plane(&target_arch),
-                        entity.stance_weapons(&arch),
-                    )
-                    .filter(|weapon| entity.weapon_usable(weapon))
-                    .cloned()
-                else {
-                    continue;
-                };
-                let range = world.entity_weapon_range_of(entity, &weapon, &arch);
-                assert_eq!(
-                    world.acquisition_reach(entity, &arch, &weapon).0,
-                    range,
-                    "{} ({:?}): the scan's range is the weapon's effective range",
-                    arch.slug,
-                    entity.active_mode
-                );
-                let radii = entity.firing_radius(&arch) + target_arch.collision_radius;
-                let mut distances = vec![
-                    range + radii - epsilon,
-                    range + radii,
-                    range + radii + epsilon,
-                ];
-                if weapon.min_range > SimScalar::ZERO {
-                    let inner = weapon.min_range + radii;
-                    distances.extend([inner - epsilon, inner, inner + epsilon]);
-                }
-                for distance in distances {
-                    let at = SimVec2::new(post().x + distance, post().y);
-                    let placed = world.entities.get_mut(&target).ok_or("target")?;
-                    placed.position = at;
-                    placed.pos_at_tick_start = at;
-                    let Some(scan) = scan_of(world, chooser, target) else {
-                        return Err("scan".into());
-                    };
-                    if scan.best.is_none() {
-                        continue;
-                    }
-                    let (entity, target_entity) = (
-                        world.entities.get(&chooser).ok_or("chooser")?,
-                        world.entities.get(&target).ok_or("target")?,
-                    );
-                    let reaches = world.reaches_from_here(entity, &arch, target_entity);
-                    assert_eq!(
-                        scan.best_in_reach.is_some(),
-                        reaches,
-                        "{} ({:?}) against {} at {distance:?}",
-                        arch.slug,
-                        entity.active_mode,
-                        target_arch.slug
-                    );
-                    if reaches {
-                        tally.inside += 1;
-                    } else {
-                        tally.outside += 1;
-                    }
-                }
-            }
-        }
-        Ok(())
-    }
-
-    /// Test 6.
-    #[test]
-    fn the_scans_reach_is_reaches_from_here() -> TestResult {
-        let map = GameMap::new(128, 128, MapCell::default_ground(CliffLevel(0)))?;
-        let mut world = world(map, 29);
-        let me = PlayerId(0);
-        let kinds: Vec<(UnitTypeId, Vec<Option<String>>)> = world
-            .catalog
-            .archetypes()
-            .filter(|a| {
-                !matches!(a.shape, ShapeKind::BuildingDome { .. })
-                    && a.default_locomotion.max_speed > SimScalar::ZERO
-                    && (a.ground_weapon.is_some() || a.air_weapon.is_some() || a.weapon.is_some())
-            })
-            .map(|a| {
-                let modes = std::iter::once(None)
-                    .chain(a.modes.iter().map(|m| Some(m.mode_name.clone())))
-                    .collect();
-                (a.unit_type_id, modes)
-            })
-            .collect();
-        let mut choosers = Vec::new();
-        for (kind, modes) in kinds {
-            for mode in modes {
-                let id = world.spawn_unit(kind, me, post())?;
-                let entity = world.entities.get_mut(&id).ok_or("chooser")?;
-                entity.active_mode = mode;
-                entity.channeling_remaining_ticks = 0;
-                choosers.push(id);
-            }
-        }
-        // Spotters along the row light every boundary the grid visits.
-        let spotter = target_kind(&world, MoverType::Ground)?;
-        for x in (36..=60).step_by(6) {
-            world.spawn_unit(spotter, me, SimVec2::from_i32(x, 72))?;
-        }
-        world.update_vision();
-        let targets = [
-            world.spawn_unit(target_kind(&world, MoverType::Ground)?, PlayerId(1), post())?,
-            world.spawn_unit(target_kind(&world, MoverType::Air)?, PlayerId(1), post())?,
-        ];
-        let mut tally = Tally::default();
-        check_all(&mut world, &choosers, &targets, &mut tally)?;
-        let slugs: Vec<String> = world
-            .upgrade_catalog
-            .upgrades()
-            .map(|u| u.slug.clone())
-            .collect();
-        let mut researched = 0_u32;
-        for slug in slugs {
-            if world.research_upgrade(me, &slug).is_ok() {
-                researched += 1;
-                check_all(&mut world, &choosers, &targets, &mut tally)?;
-            }
-        }
-        assert!(researched > 0, "premise: upgrades were researched");
-        assert!(
-            tally.inside > 0 && tally.outside > 0,
-            "premise: both sides of the boundary were compared ({}, {})",
-            tally.inside,
-            tally.outside
         );
         Ok(())
     }

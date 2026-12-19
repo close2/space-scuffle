@@ -991,19 +991,6 @@
         // the classifier ends all three decisive with no flag. Over the seeds of record and 1 to 20 the colossi win
         // 19 with 1 to 6 left (seeds of record 3203386110, 11, 22 and 33 with 1, 2, 6 and 3) and the zerglings 5
         // with 4 to 17 left (seeds 1, 9, 14, 16 and 17). Evidence 2026-11-28-unified-crowd-horizon section 10.52.
-        // Restated for plan 2026-11-28-unified-crowd-horizon Amendment 58 (rule D-H29, an automatic choice takes a
-        // top-rank candidate in weapon reach before one outside it; section 62.8) under the owner's standing rule
-        // Q0190 (a); the expectation and the claim are unchanged. 5.0.14 sets ContinuousScan on no unit weapon and its
-        // acquisition search switches to a candidate that enters weapon range, so a colossus fires on the zergling
-        // beside it instead of turning to one outside its reach. Under Horizon over the seeds of record and 1 to 20
-        // the colossi win 22 with 3 to 5 left (seeds of record 3203386110, 22 and 33 with 5, 3 and 5) and the zerglings
-        // 2 (seed 11 of record with 9 left, its winner flipped from the colossi with 2; seed 1 with 7). Trace, seed 11
-        // tick 7 (its first difference): colossus #105 takes zergling #100 in reach where it took #69 out of reach.
-        // Under Solver the zerglings win 7 of 24 (15 before); seeds 3 and 21 end with 20 zerglings left, above the
-        // range, where seed 6 did before (now the colossi with 3). Traces (first differences): seed 3 tick 18, colossus
-        // #104 takes #70 over #59; seed 6 tick 6, #103 takes #80 over #49; seed 21 tick 6, #103 takes #80 over #70.
-        // All three end decisive with no classifier flag, and the colossi's shots per 1,000 live colossus-ticks over
-        // the 24 seeds are 36.58 before and 36.78 after. Evidence 2026-11-28-unified-crowd-horizon section 10.74.
         expect: (blue: (0, 17), red: (0, 6)),
     ),
     (
