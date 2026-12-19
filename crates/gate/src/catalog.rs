@@ -596,7 +596,10 @@ mod tests {
         assert_eq!(catalog.shard_of(&TargetId::test("app", "x")), None);
         let soak = TargetId::test("app", "soak_tests");
         assert!(catalog.full_only_of(&soak) && !catalog.full_only_of(&lib));
-        assert_eq!(catalog.full_only_targets(), vec!["app/soak_tests".to_string()]);
+        assert_eq!(
+            catalog.full_only_targets(),
+            vec!["app/soak_tests".to_string()]
+        );
         Ok(())
     }
 
