@@ -40,6 +40,7 @@ use super::{
     gpu_texture_array, read_gpu_files, AtlasKind, AtlasOrigin, AtlasPixels, AtlasSource,
     ClientMediaError, ClientMediaStatus, FlipbookRegistry, MediaDevice, ModeAtlas, UploadKey,
 };
+use crate::battle_pipeline::commands::SessionGeneration;
 use crate::battle_pipeline::session::BattleSession;
 use crate::bubble_shader::ContentWindow;
 use crate::media_budget::{MediaBudget, MediaBudgetError, TierChoice};
@@ -51,6 +52,7 @@ use asset_baker::gpu_texture::ktx2_file;
 use asset_baker::media::MediaLoadError;
 use asset_baker::FlipbookAtlasMeta;
 use bevy::prelude::*;
+use sim_core::UnitCatalog;
 use sim_types::{FactionId, UnitTypeId};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -195,6 +197,10 @@ pub(super) struct Residency {
     pixels: AtlasPixels,
     /// The ladder index of the tier the resident GPU atlases were uploaded at.
     tier: Option<usize>,
+    /// The working set applied last, `None` before the first. An admitted identity outside it
+    /// that a live battle shows is not yet requested (Amendment 3): admission latency, not a
+    /// failure ([`ClientMediaStatus::require_live`]).
+    pub(super) applied: Option<WorkingSet>,
 }
 
 impl Residency {
@@ -208,6 +214,7 @@ impl Residency {
             device,
             pixels,
             tier: None,
+            applied: None,
         }
     }
 
@@ -465,6 +472,7 @@ impl ClientMediaStatus {
             }
         }
         self.residency.tier = Some(choice.index);
+        self.residency.applied = Some(set.clone());
         for key in &wanted {
             if !self.residency.resident.contains_key(key) {
                 self.residency
@@ -479,22 +487,53 @@ impl ClientMediaStatus {
 }
 
 /// What [`apply_media_residency_system`] keeps between frames: the Lab lineup it reads the
-/// shown factions from, the factions requested this frame and those applied last.
+/// shown factions from, the factions requested this frame and those applied last, and the
+/// factions the battle session's world has shown since the session began (Amendment 3).
 // PERFORMANCE RATIONALE:
 // Why: the system runs every frame, and charter §3.3 forbids steady-state allocation.
 // What: the requested factions are gathered into a retained vector and compared with the
-//   applied ones; a working set is built only when they differ.
-// Trade-off: two small vectors of faction ids live for the app's lifetime.
+//   applied ones; a working set is built only when they differ. The session's world is scanned
+//   into a retained vector of the factions seen, pushing a faction only when it is new.
+// Trade-off: three small vectors of faction ids live for the app's lifetime, and every frame
+//   of a live battle walks the current snapshot's bubbles once (a catalog index per bubble and
+//   a search of a list of at most a few factions).
 #[derive(Debug, Default)]
 pub struct ResidencyRequests {
     lineup: ShowcaseLineup,
     requested: Vec<FactionId>,
     applied: Option<Vec<FactionId>>,
+    /// The session generation `seen` belongs to.
+    generation: Option<SessionGeneration>,
+    /// Every faction of an identity the session's world has shown, in first-seen order. It
+    /// only grows within a session, so an atlas stays resident once its faction has appeared.
+    seen: Vec<FactionId>,
+}
+
+impl ResidencyRequests {
+    /// Adds to `seen` the faction of every identity in `session`'s current snapshot (plan
+    /// Amendment 3, part (b)); a new session generation starts the list afresh. Allocates only
+    /// when a faction is seen for the first time in the app's life.
+    fn observe_world(&mut self, catalog: &UnitCatalog, session: &BattleSession) {
+        let generation = session.commands.generation();
+        if self.generation != generation {
+            self.generation = generation;
+            self.seen.clear();
+        }
+        for bubble in &session.frames.current().bubbles {
+            // An identity outside the catalog cannot be admitted; the tick reports it.
+            if let Ok(archetype) = catalog.get(bubble.unit_type) {
+                if !self.seen.contains(&archetype.faction) {
+                    self.seen.push(archetype.faction);
+                }
+            }
+        }
+    }
 }
 
 /// Derives the media working set from what the client shows and applies it when it changes
-/// (plan `2026-12-16-flipbook-media-memory.md` D-4): the factions of the battle session's
-/// players, of the Lab lineup's shown identities while the Visual Lab tab is open, and of the
+/// (plan `2026-12-16-flipbook-media-memory.md` D-4 and Amendment 3): the factions of the battle
+/// session's start loadouts and of every identity its world has shown (a unit of another
+/// faction appearing mid-match is requested on the next frame), of the Lab lineup's shown identities while the Visual Lab tab is open, and of the
 /// swarm stress test's identity while it runs. Does nothing on a bundle without GPU files.
 /// Runs after a session is committed and before anything presents it; a failure is recorded on
 /// the [`ClientMediaStatus`], which stops presentation.
@@ -528,9 +567,11 @@ pub fn apply_media_residency_system(
     }
     requests.requested.clear();
     if let Some(session) = &session {
+        requests.observe_world(&catalog.0, session);
         requests
             .requested
             .extend(session.metadata.factions.iter().copied());
+        requests.requested.extend(requests.seen.iter().copied());
     }
     if let Some(lab) = &lab {
         match lab.current_tab {
