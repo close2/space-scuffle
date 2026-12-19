@@ -15891,3 +15891,188 @@ it is), `movement/ring.rs` (`Solver`), `target_acquisition.rs` (trial U's), `che
 - **Out of scope:** B-273's class (i) gap (correct; §59.3 item 1); `Solver`'s analogue (Q0249); what an idle unit does
   after a give-up (5.0.14's `AcquireLeashResetRadius` return, B-142's open measure question); the spill-over's leash
   slack; `D-H29`'s scope (Q0247).
+
+## 64. Amendment 60 (planning agent for the orchestrator, 2026-12-19) — Q0235 (b): Rule `D-H25` Accepted as Measured; Trial G″ Registered With Battle 31's Walk-Away Bar Set to Strictly Lower Than the Base (Owner Waiver of Q0162 for That Bar Only); Sequential After Trial L (`WP111`–`WP112`)
+
+- **Author:** a planning agent for the orchestrator. Charter §6, full plan: the rule moves battle outcomes, goldens,
+  the showcase and the checksum. **Planning base:** `origin/main` `b0e24e6e` (checksum schema 94; `D-H11′` kept;
+  no `D-H23`, `D-H27` or `D-H29` in the simulation crates). **Branch:** `hz-plan60`. Docs only; nothing was built or
+  measured.
+- **Inputs:** Q0235 (closed, answer (b), 2026-12-16): "Accept `D-H25` as measured: register trial G″ with the
+  battle-31 walk-away bar set to strictly lower than the base (waiving Q0162 for this bar) — agreed"; §55 (rule
+  `D-H25` §55.4, its prototype read in §55.5, tests §55.6, bars §55.7, stop rules §55.8, `WP103`'s scope §55.9);
+  evidence §10.67; §63 (trial L, its sequencing paragraph in §63.2); §62.11 on branch `hz-wp108` (trial U stopped
+  under S-H160, `D-H29` reverted); §53.14 on branch `hz-wp99` (`D-H23` reverted under S-H139); Q0162; Q0190 (a).
+- **Evidence** (planning only; evidence §10.75): no run. **No held-out set was played, traced, replayed or read**
+  (HZ-A, HZ-H, HZ-B2, HZ-C2, HC, HF, HE, 500,001–500,016); XD was not played.
+- **Not reopened.** `D-H25`'s text (§55.4), its tests (§55.6), every bar of §55.7 but the one the owner set, §55.3's
+  closed list of holds, `D-H11′` and every kept rule, melee chases (§31.13 item 2).
+
+### 64.1 What the owner decided, and what it does not change
+
+Q0235's answer (b) accepts `D-H25` **as measured** in §55.5 and replaces exactly one clause of G1′: battle 31's summed
+away-projection, which §55.7 bounded by two thirds of the base's, is now bounded by **strictly lower than the base's**
+(the prototype measured 531.33 against the base's 758.60, §10.67). The owner set this bar after seeing that figure, and
+waived Q0162 for **this bar only**: every other bar of §55.7 stays as registered before any figure existed, the rule
+is not re-tuned, and no further bar may be re-read under this waiver. Trial G″ is therefore trial G′ (§55.7–§55.9) run
+on the built rule with that single clause replaced, plus the fidelity check §64.5 G0″ that ties the built rule to the
+prototype the owner accepted.
+
+### 64.2 The rule (unchanged)
+
+Rule `D-H25` is built **exactly as §55.4 words it**: `MovementMemory::detour_pick: Option<EntityId>`; made by
+`D-H12`'s detour switch (written beside `left_target`), `None` from every other frontier switch; while
+`detour_pick == Some(current target)` the chase commits to its target whenever the target's own evaluation is `Open`
+and the detour branch does not run; released by automatic targeting's engage (`engage_remembering`), a full ring's
+spill-over and a new order (`MovementMemory::restart`); the hold reads the id, so a pick that is no longer the target
+is inert. `D-H12` (§31.8 with A37.1) is built with it word for word, since `D-H25` is `D-H12` with a held pick and
+`D-H12` is not on `main`. **No constant, no window, margin or count.** StarCraft II 5.0.14 basis as §55.4 (flagged:
+Horizon's own ring model, bounded to one choice, then 5.0.14's keep).
+
+- **Checksum.** `detour_pick` is hashed after `chase_in_reach` (one option tag, then the id). Schema step **96,
+  provisional** (`main` is at 94; 95 is the heal-and-repair plan's); it renumbers to the next free number when `WP112`
+  lands. Rustdoc line in `checksum.rs` citing §55.4 and this amendment.
+- **Interaction with `D-H27` (trial L), read from §63.2 and §55.4, no new clause.** `D-H27` turns a leashed automatic
+  chase's stand into a straight-chase standby, which is not `Open`, so the hold never applies to it and today's
+  spill-over runs. A leash give-up (`abandon_pursuit`) leaves the target, so a pick it leaves is inert by §55.4's last
+  sentence and is cleared at the next engage. The two rules share `movement/frontier.rs` but no predicate; a build of
+  `D-H25` on a `main` with `D-H27` merges the two by text, not by meaning.
+
+### 64.3 The base, and how a builder re-checks it (the analogue of §63.2's sequencing)
+
+**Sequencing (decided): trial L first, then trial G″; never one run.** Both rules move `Horizon` battles through the
+frontier (`D-H27` predicted byte-identical on the matrix, but battles 31 and 33 are named as the plausible moves, and
+battle 31 carries G1″'s waived bar), and each trial's attribution bar needs every move to carry its own rule's print
+(`D27` for L3; `GSW` or `HOLD` for G″'s). A combined arm could be read against neither, and one stop would revert both.
+Trial L is registered first (Amendment 59), is built (`hz-wp106`) and waits only for trial U's verdict to reach `main`.
+So:
+
+1. **The base B of trial G″ is `origin/main` at `WP111`'s measurement, after trial L's verdict is on `main`:** `D-H27`
+   landed (`WP110` passed and the branch merged) or not (trial L stopped under S-H157, or `WP110` reverted it). Which
+   of the two B holds is written in `PREREG.md` as `BASE <sha> D-H27 <on|off>`.
+2. **The two reverts in flight do not change B's simulation.** On 2026-12-19 `hz-wp108`'s tip (`27ad9354`, `D-H29`
+   reverted under S-H160) and `hz-wp99`'s tip (`f116b4c9`, `D-H23` reverted under S-H139) differ from `origin/main`
+   in no file under `crates/sim_types`, `crates/sim_map` or `crates/sim_core/src` (`git diff --stat origin/main <tip>
+   -- …` empty); they change tests, docs and records only. Whether they have landed when `WP111` measures is recorded
+   in `PREREG.md` but does not change B's simulation. If either branch is re-cut so that it does change those paths,
+   S-H161 applies as to any other move of `main`.
+3. **The builder's check, before PREREG is hashed:** `git fetch`; confirm trial L's verdict on `origin/main` (the
+   evidence block of `WP106`'s verdict and §63's "as built" note, or the revert commit, are on `main`; `hz-wp106`'s
+   branch is merged or recorded as stopped); `git merge origin/main` into `hz-wp111`; then
+   `git -C /home/spacescuffle/space-scuffle rev-parse origin/main > ~/scratch/hz-wp111/L.ok` and record
+   `git log --oneline -1` and `git diff --stat <L.ok> -- crates/sim_types crates/sim_map crates/sim_core/src` (empty
+   by construction at that moment). Only then are the arms built from `L.ok` (B) and from `hz-wp111`'s HEAD on top of
+   it (BG″).
+4. **B is always re-measured** with §55.7's tools (S-H161): the B-294 probe and `g12.py` are not part of trial L's
+   runs, so trial L's B or BL outputs cannot stand in for it. The registered classifier's matrix outputs of trial L's
+   final arm may be reused for B's classifier column only if their tree's simulation crates equal `L.ok`'s (empty
+   `git diff --stat` over the three paths and the fixture) and one matrix seed of battle 31 re-runs byte-identical.
+5. **`main` moving after the measurement:** before `WP112` lands the rule, if `git diff --stat <L.ok> origin/main`
+   over the three simulation paths or `crates/sim_core/tests/fixtures/` is non-empty, B and BG″ are re-measured on
+   the new `main` and every bar is read again on it (S-H165); otherwise the measurement stands.
+
+`WP111`'s code and tests may be written before trial L's verdict (from `origin/main`, then merged); its measurement
+never starts before it.
+
+### 64.4 Tests
+
+§55.6 unchanged: §31.9's `D-H12` tests 8–14 (`crates/sim_core/tests/horizon_pursuit_detour_tests.rs` and the
+frontier's test module) with A37.1's scope, and `D-H25`'s tests 15–20 (15 and 16 red on B; 17–18 green before and
+after; 19 the checksum field and schema; 20 permutation). On a `main` with `D-H27`, test 15's scene is checked to
+hold no leashed stand (its chase is within 21 of its leash origin), so `D-H27` does not touch it.
+
+### 64.5 Trial G″: bars (registered now, before any build; development seeds and XD only)
+
+**Arms.** **B** = `L.ok` (§64.3), re-measured first. **BG″** = B + `D-H25` (with `D-H12`) as built in `WP111`.
+**BG″d** = BG″ + `GSW` and `HOLD` prints (env `B294SRC`, the prints of `mkGs.py gdbg` and `mkH25.py` ported onto the
+built code as a scratch diff `mkdbgG2.py`, never committed); identical to BG″ with the env unset (print-arm identity).
+**P** (the prototype) = B + `~/scratch/hz-plan51/scripts/mkGs.py Gs` + `mkH25.py H`, applied unchanged if they apply,
+otherwise ported by meaning and the diff hashed in `PREREG.md`. **HB** = trial G's recorded figures (41 flip-flops,
+36 two-cycles; §10.55), fixed as in §55.7. Tools as §55.7 (`~/scratch/hz-wp76/scripts`, the registered classifier
+`stall_probe.rs`, `~/scratch/hz-plan51/scripts/h2.py`). One run each; nothing tuned. **Seed sets** as §55.7: the
+matrix's development seeds on the tree's fixture (both pipelines), clashes 1–4 and 7, the 13 harness families and the
+mirror at development seeds 1–1,000, the showcase skirmish, and XD 7,000,001–7,010,000 **only on BG″** (§31.10 (ii):
+the same rows). Forbidden: HZ-A, HZ-H, HZ-B2, HZ-C2, HC, HF, HE, seeds 500,001–500,016.
+
+- **G0″ (fidelity: the rule the owner accepted).** On battles 30, 31, 34 and 45 at every development seed, BG″'s
+  probe output and matrix rows are byte-identical to P's. A difference stops `WP111` (S-H163).
+- **Common bars:** §55.7's common bars, word for word (§31.10 (i)–(vi) as A37.2 reads them; every moved battle's
+  first moved seed attributed to a `GSW` or `HOLD` of the same unit at or before the first difference; battle 41 all
+  six alive and #4's longest out-of-reach stand ≤ 25 ticks per seed; battle 39a no roach wipe; battle 31 every run
+  decisive; every new clock end traced to units still fighting; the 13 harness families byte-identical, the mirror may
+  move, `rows.py` not worse in any family, XD on BG″ the same rows; H-3 0 of 14,000; showcase run clause none,
+  walk-away clause none over, the lane fight's winner reported (S-H51); C-0 every row ≥ 54 and the release bench
+  every scenario ≥ 25; `Solver` and `Legacy` byte-identical (S-H57); goldens once, first difference traced).
+- **G1″ (the cause).** Ranged pursuit episodes whose own steps project more than the unit's diameter away from the
+  target: at most two thirds of B's in total, and lower than B's in each of battles 30, 31 and 34 (§55.7, unchanged);
+  **battle 31's summed away-projection strictly lower than B's** (Q0235 (b), the owner's bar; replaces §55.7's "at
+  most two thirds of B's"; Q0162 waived by the owner for this clause only).
+- **G2″ (no churn back; §55.7's G2′ unchanged).** Ranged flip-flops at most HB's 41 and two-cycles at most HB's 36;
+  every BG″ flip-flop traced with `h2.py`; a return out of a held pick stops measurement (S-H164); a return by
+  automatic targeting is a defect of `D-H11′` (S-H89); returns by a new pick after a release are counted per path.
+- **G3″ (the flank walk; G3′ unchanged).** Battle 41 byte-identical to B; tests 10 and 12 green.
+- **G4″ (the hold is what it says; G4′ unchanged).** On BG″d, every run of battles 30, 31 and 34: every `GSW` writes a
+  pick and no `GSW` leaves a target that is the unit's pick at that tick. Information: `HOLD` ticks per battle.
+
+**Predicted (information, not a bar).** If B reproduces §55.1 and P reproduces §55.5's arm H (258 episodes over the
+diameter, 40 / 120 / 62; battle 31 531.33; 3 flip-flops, 3 two-cycles; no new flag), G1″ and G2″ pass; the classifier
+showed battle 33's six new clock ends of units still fighting, which the common bar admits when traced. The showcase
+was not run in §55.5: trial G's `D-H12` flipped the lane fight P0 → P1 (Q0211), so a flip is plausible and is reported
+under S-H51. If `D-H27` is on B and moves battle 31 or 33, G1″ reads against that B as measured.
+
+### 64.6 Stop rules (fixed in advance)
+
+- **S-H161 (base and premise, `WP111`).** No measurement before trial L's verdict is on `origin/main` and §64.3's check
+  is recorded (`L.ok`). B is re-measured first with §55.7's tools; it must reproduce §55.1's G1 reference (456; 76 /
+  262 / 83; 758.60) or the moved figures are reported with the first moved battle's trace to the commit that moved
+  them (`D-H27` by a `D27` line, or another landed change), and G1″ reads against B as measured. If B has fewer than
+  228 episodes over the diameter (half of §55.1's), the trial stops: the cause it addresses is gone.
+- **S-H162 (one reading).** `PREREG.md` holds §55.4 and §64.5–§64.6 verbatim with `BASE <sha> D-H27 <on|off>`, and is
+  hashed with every script and `RUN.sh` before any BG″ run. The bars are read once in PREREG's order. A failed bar is
+  traced, recorded and the rule is reverted (the branch is not landed): no other hold, release, window, margin, scope
+  or bar is tried, the owner's waiver is not extended to any other clause, and B-294 cause 1 stays open.
+- **S-H163 (fidelity).** A G0″ difference stops `WP111` before any bar is read; the first differing tick is traced to
+  the line of code where BG″ and P part, and the reader records which of the two §55.4's text describes. Neither arm is
+  changed to match the other in this trial (the accepted rule is the prototype as measured; a built rule that differs
+  from it is not that rule).
+- **S-H164 (reach).** A return out of a held pick (G2″, G4″), a harness family that moves where §31.10 (ii) predicts
+  byte-identity, a `Solver` or `Legacy` run that moves, or a moved battle whose first difference shows no `GSW` or
+  `HOLD` of the unit, stops measurement until traced.
+- **S-H165 (owner's rules and order).** A WP that needs a friend pressed (Q0164 (a)), a holder moved or an enemy's push
+  changed stops. One heavy measurement at a time, queued under the gate lock; one building agent for `D-H25`; no other
+  Horizon trial measures on the same `main` while `WP111`'s `RUN.sh` runs. `main` moving after the measurement:
+  §64.3 item 5.
+- **S-H51, S-H57, S-H89 and S-H90 carry.** S-H51: a lane-fight winner change goes to the owner with the take before
+  any re-time; it does not stop the trial.
+
+### 64.7 Work packages
+
+| WP | Scope | Size | Depends on | Done when |
+|---|---|---|---|---|
+| `WP111` | **Build and trial (an Opus build agent), `WP103`'s scope with §64's bars.** Branch `hz-wp111` from `origin/main`; code and tests may start at once; measurement only after trial L's verdict is on `main` (§64.3). Build `D-H12` and `D-H25` as §64.2: `MovementMemory::detour_pick` (rustdoc citing §55.4), its writes in `locomotion.rs` (the frontier switch) and `target_acquisition.rs` (`engage_remembering`), the detour branch and the hold in `frontier.rs` (`commits_to_current_target`'s caller and the spill loop; rustdoc citing §31.5, §55.4 and §64), the checksum field and schema 96 (provisional). Tests 8–20, red/green as §55.6 marks. Merge `main` after the verdict; §64.3's check (`L.ok`); goldens and pins that move re-recorded once on that tree, each first difference traced to a `GSW` or `HOLD`; clippy, fmt. `PREREG.md` (S-H162) and `PREREG.sha256`; arms B, BG″, BG″d, P (release); a smoke on seeds 1–3 of every part; `RUN.sh` (every bar of §64.5 including XD on BG″, C-0 and the bench; log, `RUN.done` "done" or "FAIL <why>", holding the gate lock throughout) written, hashed and handed to the orchestrator as unit `ss-run-hz-wp111`. | M (rule ≈ 120 lines with `D-H12`, tests ≈ 300; run ≈ 3–5 h under the lock) | this amendment on `main`; trial L's verdict on `main` (measurement only) | branch committed with the rule, tests and re-recorded pins; `RUN.sh` queued |
+| `WP112` | **Read, then land or revert.** (a) A Sonnet reader: `sha256sum -c PREREG.sha256`; `grep '^FAIL' logs/RUN.log` empty; print-arm identity; G0″, S-H161's premise, then G1″–G4″ and the common bars once in PREREG's order; the verdict in evidence §10.75's second part and this section's "as built" note. (b) On a pass, an Opus build agent: §55.7's Q0190 (a) restatements of moved battles (first moved seed's trace with its `GSW`/`HOLD` line, one sentence of reason), `DESIGN.md` B-294 cause 1 fixed or narrowed, the showcase take if the lane fight moved (S-H51), §64.3 item 5's re-check, `cargo gate quick`, then the verifier's package gate. On any miss: S-H162, revert the rule commits (tests kept at a tag), record, B-294 cause 1 stays open. | S | `WP111`, `RUN.done` | verdict recorded; branch landed through the orchestrator's merge, or reverted with the stop recorded |
+
+**File ownership (`WP111`).** As `WP103` (§55.9): `crates/sim_core/src/movement/frontier.rs`,
+`crates/sim_core/src/movement/locomotion.rs`, `crates/sim_core/src/target_acquisition.rs` (one write),
+`crates/sim_core/src/entity.rs` (one field), `crates/sim_core/src/checksum.rs` and `checksum/encoding.rs`, the two
+test files, the pins and goldens, the fixture (restatements only, `WP112` (b)), `DESIGN.md` (B-294), this plan's "as
+built" note and the evidence. **Untouched:** `horizon.rs`, `solver/`, `contact.rs`, `tuning.rs` (no constant),
+`sim_map`, `sim_types`, the catalog, `client`. The derived Nocturne Coven rows need nothing (the rule reads the
+weapon's melee flag and an entity field).
+
+### 64.8 Records, decisions and out of scope
+
+- **`DESIGN.md` B-294:** this amendment appended (cause 1: trial G″ planned under Q0235 (b), sequential after trial L).
+- **Q0235:** carried out by this amendment.
+- **Decided (agent's call, charter §8).**
+  1. Trial L before trial G″ (§64.3): L was registered first and is built; a shared base would leave neither trial's
+     attribution bar readable.
+  2. The fidelity bar G0″ (S-H149's byte-for-byte reproduction, moved from `WP103` to the trial itself): the owner
+     accepted the rule as measured, so the built rule must be the measured one.
+  3. B is always re-measured (S-H161): trial L's runs do not include the B-294 probe.
+  4. `D-H12` is built with `D-H25`; `D-H12` alone is not offered (Q0235 (d) not chosen).
+  5. No owner question: the base is fixed by the sequencing, and the only owner-set bar is Q0235's.
+- **Numbers.** Amendment 60 / §64; trial G″; rule `D-H25` (name kept); `WP111`–`WP112`; stop rules S-H161–S-H165;
+  evidence §10.75; checksum schema 96, provisional. No new bug, no question.
+- **Out of scope:** melee chases (§31.13 item 2); B-294 cause 2 (fixed by `D-H11′`); the frontier's receding slot as
+  such (Q0235 (c), not chosen); slot reservation; battle 45's three switches (§55.1; attributed like any other move).

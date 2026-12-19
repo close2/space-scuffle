@@ -24,3 +24,10 @@ and nothing was tuned.
 ## Answer
 
 (b) Accept `D-H25` as measured: register trial G″ with the battle-31 walk-away bar set to strictly lower than the base (waiving Q0162 for this bar) — agreed (2026-12-16).
+
+## Resolution
+
+Carried out by Horizon plan Amendment 60 (§64, evidence §10.75, branch `hz-plan60`, 2026-12-19): trial G″ registered
+(`WP111`–`WP112`, S-H161–S-H165). `D-H25` (with `D-H12`) is built exactly as §55.4 words it; every bar of §55.7 stands
+except battle 31's summed walk-away, now strictly lower than the base's (your waiver of Q0162, for that bar only); a
+fidelity bar ties the built rule to the measured prototype. The trial measures on `main` after trial L's verdict.
