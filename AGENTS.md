@@ -177,9 +177,12 @@ driver, memory and disk details of [`docs/guides/gpu-and-disk.md`](docs/guides/g
   reproduce a CI result exactly. It needs no lock.
 - **GPU tests lock the GPU themselves, one test child at a time,** through `crates/client/tests/support/gpu_run.rs`.
   Run `cargo test --workspace` as it is and never wrap it in `with-gpu-lock`.
-- **Run one `cargo gate` or workspace `cargo test` at a time across all worktrees.** Wrap any workspace
-  `cargo test` outside `cargo gate` in `flock ~/scratch/gate.lock`, and start other heavy runs only within the
-  memory headroom the guide names.
+- **Gates take the gate lock by priority (owner decision Q0252).** `cargo gate` queues for `~/scratch/gate.lock`
+  across all worktrees and is served landings (`merge`) first, then `quick`, then `package` and `full`. One `quick`
+  gate may run beside a `package` or `full` gate while the slice's anonymous memory stays below the guide's
+  threshold; never two `package` gates, and nothing beside a `merge` gate. Run any workspace `cargo test` outside
+  `cargo gate` as `cargo gate lock -- …` (it queues as a `package` gate), and start other heavy runs only within
+  the memory headroom the guide names.
 - **Hot build output goes on the home disk; large files go on `~/scratch`.** Every agent worktree builds into
   `CARGO_TARGET_DIR=/home/spacescuffle/cargo-target/<worktree-name>`; large logs, captures, rendered sheets,
   corpora and gate stamps belong under `~/scratch`. Remove a worktree and its target directory once its branch is

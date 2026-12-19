@@ -22,14 +22,17 @@
 //! - Every traversal and every report is ordered (`BTreeMap`, sorted vectors), so two runs on the
 //!   same inputs print the same text.
 
+mod build_cache;
 mod catalog;
 mod catalog_diff;
 mod changes;
 mod cli;
 mod crash;
+mod drift;
 mod execute;
 mod explain;
 mod gate_lock;
+mod gate_queue;
 mod glob;
 mod gpu_ledger;
 mod lockfile;
@@ -49,6 +52,7 @@ mod tier;
 mod timings;
 mod workspace;
 
+pub use build_cache::{build_wrapper, check_tier, is_wrapper, resolve_program};
 pub use catalog::{
     CommandStep, PathRule, SuiteCatalog, TargetEntry, TargetRef, TestClass, CALLERS, CATALOG_PATH,
 };
@@ -62,6 +66,7 @@ pub use cli::{
 pub use crash::{
     compiler_crashed, crash_log, incremental_dirs, run_with_crash_retry, StepRun, COMPILER_PANIC,
 };
+pub use drift::{find_carry, selects_only_docs_work, Carry, CARRY_HISTORY_LIMIT};
 pub use execute::{
     build_invocations, failed_tests, failure_excerpt, first_failure_report, gib, lanes_tsv,
     mark_flakes, over_memory_note, overlapping, rerun_alone, run_targets, stop_path, stop_request,
@@ -69,8 +74,13 @@ pub use execute::{
 };
 pub use explain::render_selection;
 pub use gate_lock::{
-    current_holder, lock_path, stale_group_warning, waiting_message, GateLock, Holder, HELD_VAR,
-    LOCK_PATH_VAR,
+    current_holder, lock_path, side_path, stale_group_warning, waiting_message, GateLock, Holder,
+    Waiting, HELD_VAR, LOCK_PATH_VAR,
+};
+pub use gate_queue::{
+    is_stale, liveness_of_stat, may_run_beside, position, read_liveness, threshold_from_var,
+    BesideRule, Liveness, Priority, Queue, Ticket, TicketGuard, ANON_STAT_VAR, BESIDE_GIB_VAR,
+    DEFAULT_BESIDE_GIB,
 };
 pub use glob::Glob;
 pub use gpu_ledger::{
@@ -202,6 +212,18 @@ pub enum GateError {
          CARGO_TARGET_DIR=/home/spacescuffle/cargo-target/<worktree-name> first (charter §7)"
     )]
     TargetDirRequired(PathBuf),
+    /// A stamp tier was started through a build-cache wrapper (Q0252 item 3).
+    #[error(
+        "`{tier}` writes the stamp authority and builds with plain Cargo only, but the gate's \
+         Cargo is the build-cache wrapper {wrapper}; run it as `cargo gate {tier}` without \
+         CARGO or RUSTC_WRAPPER set to a cache (owner decision Q0252, item 3)"
+    )]
+    BuildCacheRefused {
+        /// The refused tier.
+        tier: String,
+        /// The wrapper found.
+        wrapper: PathBuf,
+    },
     /// The command line could not be understood.
     #[error("{0}\n\n{USAGE}")]
     Usage(String),

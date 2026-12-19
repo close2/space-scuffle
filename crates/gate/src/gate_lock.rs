@@ -1,36 +1,48 @@
-//! The gate lock: one `cargo gate` run at a time for the whole user, across all worktrees.
+//! The gate lock: which `cargo gate` runs, for the whole user, across all worktrees.
 //!
 //! # Responsibility
 //! Owns [`GateLock`], an exclusive `flock(2)` on one file (by default
 //! `$HOME/scratch/gate.lock`, overridden by [`LOCK_PATH_VAR`]) that a gate tier takes before its
-//! first build or test step and releases when it ends. While it waits it prints one line naming
-//! the holder; once it holds the lock it records itself as the holder ([`Holder`]).
+//! first build or test step and releases when it ends, and the side lock `<lock>.side`
+//! ([`side_path`]) that every `quick` and `merge` gate also holds. Waiters do not race for the
+//! lock: they wait in the priority queue of `gate_queue.rs` and are served merge, then quick,
+//! then package (owner decision Q0252, item 2). While it waits a gate prints one line naming the
+//! holder; once it holds the lock it records itself as the holder ([`Holder`]).
 //!
 //! # Why
 //! Four concurrent gates in separate target directories once pushed the user's cgroup over its
 //! `memory.high` limit (44 GiB, no swap): the kernel throttled the whole slice and the server
 //! froze (owner's incident report, 2026-11-05; blueprint
-//! `docs/plans/2026-11-04-tiered-test-gates.md`, Amendment 2). Each gate is already sized for
-//! the whole machine, so gates must run one after another, not side by side.
+//! `docs/plans/2026-11-04-tiered-test-gates.md`, Amendment 2). Each gate is sized for the whole
+//! machine, so gates run one after another, with one exception the owner allowed once the slice
+//! limit grew to 90 GB (Q0252, item 5): one `quick` gate may run beside a `package` gate while
+//! the slice's anonymous memory stays below a threshold ([`crate::BesideRule`]).
 //!
 //! # How it fits
-//! `src/main.rs` takes the lock for `quick`, `package`, `full` and `merge`, and never for
-//! `explain`, `timings` or `suspects`, which build and run nothing. After taking it, `main.rs`
-//! sets [`HELD_VAR`] to the lock's path in its own environment, so every process the gate
-//! starts inherits it. A `cargo gate` started inside a gate (a test that runs the tool, say)
+//! `src/main.rs` takes the lock for `quick`, `package`, `full`, `merge` and `lock`, and never
+//! for `explain`, `timings` or `suspects`, which build and run nothing. After taking it,
+//! `main.rs` sets [`HELD_VAR`] to the lock's path in its own environment, so every process the
+//! gate starts inherits it. A `cargo gate` started inside a gate (a test that runs the tool, say)
 //! sees that marker for the same path and runs without locking instead of waiting forever for
-//! its own parent. `flock(1)` takes part in the same protocol, so
-//! `flock ~/scratch/gate.lock cargo test --workspace` serializes with gates too, and a gate
-//! started under such a `flock` finds its ancestor in `/proc/locks` and runs inside that hold.
+//! its own parent. `flock(1)` takes part in the same exclusion, so
+//! `flock ~/scratch/gate.lock cargo test --workspace` still serializes with gates, though it
+//! bypasses the queue (use `cargo gate lock` instead); a gate started under such a `flock` finds
+//! its ancestor in `/proc/locks` and runs inside that hold.
 //!
 //! # Invariants
-//! - The lock is held from [`GateLock::acquire`] until the [`GateLock`] is dropped; the kernel
-//!   releases it if the process dies, so a crashed gate never leaves a stale lock.
-//! - The holder record names the process that holds the lock or is empty: it is written only
+//! - The lock is held from [`GateLock::acquire_with`] until the [`GateLock`] is dropped; the
+//!   kernel releases it if the process dies, so a crashed gate never leaves a stale lock, and
+//!   the queue drops a crashed waiter's ticket (`gate_queue.rs`).
+//! - Only the waiter first in service order tries the locks, and it takes all it needs or
+//!   nothing: a `merge` gate the side lock and the gate lock, a `quick` gate the side lock and
+//!   either the gate lock or the admission beside a `package` holder, any other the gate lock.
+//!   So two `package` gates never run together, nothing runs beside a `merge` gate, and at most
+//!   one `quick` gate runs.
+//! - A holder record names the process that holds that lock or is empty: it is written only
 //!   after the lock is taken and cleared before it is released.
-//! - A gate that takes the lock deletes any stop request beside it (`<lock>.stop`): a request
-//!   names the holder it was written for, which has ended. It warns, without killing anything,
-//!   when processes of the previous holder's process group are still alive (plan
+//! - A gate that takes the gate lock deletes any stop request beside it (`<lock>.stop`): a
+//!   request names the holder it was written for, which has ended. It warns, without killing
+//!   anything, when processes of the previous holder's process group are still alive (plan
 //!   2026-11-11-faster-gates §3.4).
 //! - A nested call skips the lock only when the marker names the very file it would lock, or
 //!   when `/proc/locks` names one of its ancestors as the holder (a gate started under
@@ -41,8 +53,9 @@ use std::fmt;
 use std::fs::{File, OpenOptions, TryLockError};
 use std::io::{Read as _, Seek as _, SeekFrom, Write as _};
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use crate::gate_queue::{position, read_liveness, BesideRule, Priority, Queue};
 use crate::GateError;
 
 /// Variable that overrides the lock file's path.
@@ -149,12 +162,14 @@ pub struct LockOwner {
 ///
 /// `holder` is the record read from the file, if any; `now_unix_s` dates its age. A lock taken
 /// by `flock(1)` carries no record; then `owner`, the process `/proc/locks` names, is shown.
+/// `ahead` is the number of waiters served before this one (Q0252: merge, quick, package).
 #[must_use]
 pub fn waiting_message(
     path: &Path,
     holder: Option<&Holder>,
     owner: Option<&LockOwner>,
     now_unix_s: u64,
+    ahead: usize,
 ) -> String {
     let unrecorded = || match owner {
         Some(owner) => format!("pid {} (`{}`)", owner.pid, owner.command_line),
@@ -170,8 +185,8 @@ pub fn waiting_message(
         )
     });
     format!(
-        "cargo gate: waiting for the gate lock {} held by {who}; one gate runs at a time \
-         (charter §7)",
+        "cargo gate: waiting for the gate lock {} held by {who}; {ahead} waiter(s) ahead, \
+         served merge, quick, package (charter §7, Q0252)",
         path.display()
     )
 }
@@ -192,11 +207,52 @@ pub fn lock_path() -> Result<PathBuf, GateError> {
     Ok(PathBuf::from(home).join(DEFAULT_RELATIVE_PATH))
 }
 
+/// The side lock beside the gate lock at `path`: `<lock>.side`. Every `quick` and `merge` gate
+/// holds it, so at most one `quick` gate runs, and a landing excludes every other gate.
+#[must_use]
+pub fn side_path(path: &Path) -> PathBuf {
+    let mut name = path.as_os_str().to_os_string();
+    name.push(".side");
+    PathBuf::from(name)
+}
+
+/// How a waiting gate polls the queue and decides on running beside another gate.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Waiting {
+    /// How long the waiter sleeps between two looks at the queue and the locks.
+    pub poll: Duration,
+    /// When a `quick` gate may run beside a `package` gate.
+    pub beside: BesideRule,
+}
+
+impl Default for Waiting {
+    /// One look per second; never beside another gate.
+    fn default() -> Self {
+        Self {
+            poll: DEFAULT_POLL,
+            beside: BesideRule::disabled(),
+        }
+    }
+}
+
+/// The poll period of [`Waiting::default`]: a waiter notices a released lock within a second,
+/// negligible against any gate's length.
+const DEFAULT_POLL: Duration = Duration::from_secs(1);
+
 /// How a [`GateLock`] came to be held.
 #[derive(Debug)]
 enum Hold {
-    /// This process took the lock through this open file.
-    Owned(File),
+    /// This process took the gate lock through `main`, and the side lock through `side` when its
+    /// priority needs it (`quick`, `merge`).
+    Owned {
+        /// The gate lock file.
+        main: File,
+        /// The side lock file, if held.
+        side: Option<File>,
+    },
+    /// A `quick` gate running beside the `package` gate that holds the gate lock: it holds only
+    /// the side lock.
+    Beside(File),
     /// A parent gate holds it; this nested call takes nothing (see [`HELD_VAR`]).
     Inherited,
 }
@@ -210,19 +266,96 @@ pub struct GateLock {
     hold: Hold,
 }
 
+/// Opens (creating it and its directory) a lock file without truncating it: until the lock is
+/// ours, the file is the current holder's record.
+fn open_lock_file(path: &Path) -> Result<File, GateError> {
+    let io = |source| GateError::Io {
+        path: path.to_path_buf(),
+        source,
+    };
+    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        std::fs::create_dir_all(parent).map_err(io)?;
+    }
+    OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(path)
+        .map_err(io)
+}
+
+/// Takes an exclusive `flock` on `file` without waiting: `Ok(false)` when another holds it.
+fn try_exclusive(file: &File, path: &Path) -> Result<bool, GateError> {
+    match file.try_lock() {
+        Ok(()) => Ok(true),
+        Err(TryLockError::WouldBlock) => Ok(false),
+        Err(TryLockError::Error(source)) => Err(GateError::Io {
+            path: path.to_path_buf(),
+            source,
+        }),
+    }
+}
+
+/// Reads a lock file's holder record from its start; an unreadable record reads as none, which
+/// only weakens a message or counts the holder as a plain test run.
+fn read_record(mut file: &File) -> Option<Holder> {
+    let mut record = String::new();
+    if file.seek(SeekFrom::Start(0)).is_err() || file.read_to_string(&mut record).is_err() {
+        return None;
+    }
+    Holder::parse(&record)
+}
+
+/// Replaces a held lock file's content with `holder`'s record.
+fn write_record(mut file: &File, path: &Path, holder: &Holder) -> Result<(), GateError> {
+    let io = |source| GateError::Io {
+        path: path.to_path_buf(),
+        source,
+    };
+    file.set_len(0).map_err(io)?;
+    file.seek(SeekFrom::Start(0)).map_err(io)?;
+    file.write_all(holder.to_record().as_bytes()).map_err(io)?;
+    file.flush().map_err(io)
+}
+
 impl GateLock {
-    /// Takes the lock at `path` for `holder`, waiting as long as another process holds it.
-    ///
-    /// `held_marker` is the value of [`HELD_VAR`] in this process: when it names `path`, a
-    /// parent gate holds the lock and this call returns at once without locking. Before it
-    /// blocks, `on_wait` receives the [`waiting_message`] once.
+    /// Takes the lock at `path` for `holder` as [`Self::acquire_with`] does, polling once a
+    /// second and never running beside another gate.
     ///
     /// # Errors
-    /// [`GateError::Io`] when the file cannot be created, locked or written.
+    /// As [`Self::acquire_with`].
     pub fn acquire(
         path: &Path,
         held_marker: Option<&OsStr>,
         holder: &Holder,
+        on_wait: impl FnOnce(&str),
+    ) -> Result<Self, GateError> {
+        Self::acquire_with(path, held_marker, holder, &Waiting::default(), on_wait)
+    }
+
+    /// Takes the lock at `path` for `holder`, waiting in the priority queue as long as needed.
+    ///
+    /// `holder.tier` sets the priority ([`Priority::of_holder`]): the waiter enters the queue
+    /// beside the lock and tries the locks only while it is first in service order (merge, then
+    /// quick, then package; earliest arrival first). A `merge` gate takes the side lock and the
+    /// gate lock; a `package` gate (`full`, plain runs) the gate lock; a `quick` gate the side
+    /// lock and then the gate lock, or, when a `package` gate holds that and `waiting.beside`
+    /// admits it, runs beside it on the side lock alone.
+    ///
+    /// `held_marker` is the value of [`HELD_VAR`] in this process: when it names `path`, a
+    /// parent gate holds the lock and this call returns at once without locking; so it does
+    /// when an ancestor process holds the gate lock (`flock ~/scratch/gate.lock cargo gate …`).
+    /// The first time the waiter cannot proceed, `on_wait` receives the [`waiting_message`].
+    ///
+    /// # Errors
+    /// [`GateError::Io`] when a lock file, the queue or a record cannot be created, locked or
+    /// written.
+    pub fn acquire_with(
+        path: &Path,
+        held_marker: Option<&OsStr>,
+        holder: &Holder,
+        waiting: &Waiting,
         on_wait: impl FnOnce(&str),
     ) -> Result<Self, GateError> {
         let inherited = || Self {
@@ -232,64 +365,74 @@ impl GateLock {
         if held_marker.is_some_and(|marker| Path::new(marker) == path) {
             return Ok(inherited());
         }
-        let io = |source| GateError::Io {
-            path: path.to_path_buf(),
-            source,
-        };
-        if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
-            std::fs::create_dir_all(parent).map_err(io)?;
+        let main = open_lock_file(path)?;
+        if held_by_ancestor(&main, path)? {
+            return Ok(inherited());
         }
-        // Not truncated on open: the file is the current holder's record until the lock is ours.
-        let mut file = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(path)
-            .map_err(io)?;
-        match file.try_lock() {
-            Ok(()) => {}
-            Err(TryLockError::WouldBlock) => {
-                let owner = lock_owner(&file);
-                // `flock ~/scratch/gate.lock cargo gate …` holds the lock in an ancestor that set
-                // no marker; waiting for it would wait forever.
-                if owner.as_ref().is_some_and(|owner| is_ancestor(owner.pid)) {
-                    return Ok(inherited());
+        let side_file = side_path(path);
+        let side = open_lock_file(&side_file)?;
+        let priority = Priority::of_holder(Some(&holder.tier));
+        let queue = Queue::for_lock(path);
+        let ticket = queue.enter(priority, &holder.tier)?;
+        let mut on_wait = Some(on_wait);
+        let hold = loop {
+            let live = queue.live_tickets(&read_liveness)?;
+            let ahead = position(&live, ticket.ticket());
+            if ahead == 0 {
+                if let Some(hold) = try_take(priority, &main, path, &side, &side_file, waiting)? {
+                    break hold;
                 }
-                let mut record = String::new();
-                // An unreadable record only weakens the message; the wait is unaffected.
-                if file.read_to_string(&mut record).is_err() {
-                    record.clear();
-                }
-                on_wait(&waiting_message(
-                    path,
-                    Holder::parse(&record).as_ref(),
-                    owner.as_ref(),
-                    unix_now(),
-                ));
-                file.lock().map_err(io)?;
             }
-            Err(TryLockError::Error(source)) => return Err(io(source)),
+            if let Some(report) = on_wait.take() {
+                let main_holder = read_record(&main);
+                let shown = main_holder.or_else(|| read_record(&side));
+                report(&waiting_message(
+                    path,
+                    shown.as_ref(),
+                    lock_owner(&main).as_ref(),
+                    unix_now(),
+                    ahead,
+                ));
+            }
+            std::thread::sleep(waiting.poll);
+        };
+        drop(ticket);
+        Self::record_hold(path, &side_file, hold, holder)
+    }
+
+    /// Writes `holder`'s record into every file `hold` holds; for the gate lock, first warns
+    /// about the previous holder's processes and removes its stale stop request.
+    fn record_hold(
+        path: &Path,
+        side_file: &Path,
+        hold: Hold,
+        holder: &Holder,
+    ) -> Result<Self, GateError> {
+        match &hold {
+            Hold::Owned { main, side } => {
+                warn_about_previous_group(read_record(main).as_ref(), holder);
+                // A stop request beside the lock was written for an earlier holder: stale.
+                match std::fs::remove_file(crate::execute::stop_path(path)) {
+                    Ok(()) => {}
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(source) => {
+                        return Err(GateError::Io {
+                            path: path.to_path_buf(),
+                            source,
+                        })
+                    }
+                }
+                write_record(main, path, holder)?;
+                if let Some(side) = side {
+                    write_record(side, side_file, holder)?;
+                }
+            }
+            Hold::Beside(side) => write_record(side, side_file, holder)?,
+            Hold::Inherited => {}
         }
-        let mut previous = String::new();
-        // An unreadable record only loses the warning about the previous holder's processes.
-        if file.seek(SeekFrom::Start(0)).is_err() || file.read_to_string(&mut previous).is_err() {
-            previous.clear();
-        }
-        warn_about_previous_group(Holder::parse(&previous).as_ref(), holder);
-        // A stop request beside the lock was written for an earlier holder: stale.
-        match std::fs::remove_file(crate::execute::stop_path(path)) {
-            Ok(()) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(source) => return Err(io(source)),
-        }
-        file.set_len(0).map_err(io)?;
-        file.seek(SeekFrom::Start(0)).map_err(io)?;
-        file.write_all(holder.to_record().as_bytes()).map_err(io)?;
-        file.flush().map_err(io)?;
         Ok(Self {
             path: path.to_path_buf(),
-            hold: Hold::Owned(file),
+            hold,
         })
     }
 
@@ -304,6 +447,77 @@ impl GateLock {
     pub fn is_inherited(&self) -> bool {
         matches!(self.hold, Hold::Inherited)
     }
+
+    /// Whether this gate runs beside a `package` gate that holds the gate lock.
+    #[must_use]
+    pub fn is_beside(&self) -> bool {
+        matches!(self.hold, Hold::Beside(_))
+    }
+}
+
+/// Whether the gate lock in `main` is held by an ancestor of this process (`flock(1)` around
+/// the gate): then the gate runs inside that hold.
+fn held_by_ancestor(main: &File, path: &Path) -> Result<bool, GateError> {
+    match main.try_lock_shared() {
+        Ok(()) => {
+            main.unlock().map_err(|source| GateError::Io {
+                path: path.to_path_buf(),
+                source,
+            })?;
+            Ok(false)
+        }
+        Err(TryLockError::WouldBlock) => {
+            Ok(lock_owner(main).is_some_and(|owner| is_ancestor(owner.pid)))
+        }
+        Err(TryLockError::Error(source)) => Err(GateError::Io {
+            path: path.to_path_buf(),
+            source,
+        }),
+    }
+}
+
+/// One attempt, without waiting, to take what `priority` needs; `None` leaves nothing held.
+fn try_take(
+    priority: Priority,
+    main: &File,
+    path: &Path,
+    side: &File,
+    side_file: &Path,
+    waiting: &Waiting,
+) -> Result<Option<Hold>, GateError> {
+    let clone = |file: &File, path: &Path| {
+        file.try_clone().map_err(|source| GateError::Io {
+            path: path.to_path_buf(),
+            source,
+        })
+    };
+    let release = |file: &File, path: &Path| {
+        file.unlock().map_err(|source| GateError::Io {
+            path: path.to_path_buf(),
+            source,
+        })
+    };
+    if priority == Priority::Package {
+        return Ok(try_exclusive(main, path)?
+            .then(|| clone(main, path))
+            .transpose()?
+            .map(|main| Hold::Owned { main, side: None }));
+    }
+    if !try_exclusive(side, side_file)? {
+        return Ok(None);
+    }
+    if try_exclusive(main, path)? {
+        return Ok(Some(Hold::Owned {
+            main: clone(main, path)?,
+            side: Some(clone(side, side_file)?),
+        }));
+    }
+    let main_priority = Priority::of_holder(read_record(main).as_ref().map(|h| h.tier.as_str()));
+    if priority == Priority::Quick && waiting.beside.admits(main_priority) {
+        return Ok(Some(Hold::Beside(clone(side, side_file)?)));
+    }
+    release(side, side_file)?;
+    Ok(None)
 }
 
 /// Prints a warning when processes of `previous`'s process group are still alive: a gate killed
@@ -458,16 +672,21 @@ fn is_ancestor(_pid: u32) -> bool {
 
 impl Drop for GateLock {
     fn drop(&mut self) {
-        if let Hold::Owned(file) = &self.hold {
-            // Clear the record while the lock is still held, so the next holder never reads a
-            // stale one; a failure only leaves a stale record, which the next holder overwrites.
+        // Clear each record while its lock is still held, so the next holder never reads a
+        // stale one; a failure only leaves a stale record, which the next holder overwrites.
+        // Closing the files, right after this, releases the `flock`s.
+        let held: Vec<&File> = match &self.hold {
+            Hold::Owned { main, side } => std::iter::once(main).chain(side).collect(),
+            Hold::Beside(side) => vec![side],
+            Hold::Inherited => Vec::new(),
+        };
+        for file in held {
             if file.set_len(0).is_err() {
                 eprintln!(
-                    "cargo gate: could not clear the holder record in {}",
+                    "cargo gate: could not clear a holder record of {}",
                     self.path.display()
                 );
             }
-            // Closing the file, right after this, releases the `flock`.
         }
     }
 }
@@ -475,7 +694,12 @@ impl Drop for GateLock {
 impl fmt::Display for GateLock {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self.hold {
-            Hold::Owned(_) => write!(f, "gate lock {}", self.path.display()),
+            Hold::Owned { .. } => write!(f, "gate lock {}", self.path.display()),
+            Hold::Beside(_) => write!(
+                f,
+                "gate lock {} (beside the package gate that holds it)",
+                self.path.display()
+            ),
             Hold::Inherited => write!(
                 f,
                 "gate lock {} (held by the parent gate)",
@@ -514,17 +738,17 @@ mod tests {
     fn the_waiting_message_names_the_holder_or_says_there_is_no_record() {
         let path = Path::new("/home/u/scratch/gate.lock");
         assert_eq!(
-            waiting_message(path, Some(&holder("package")), None, 1_042),
+            waiting_message(path, Some(&holder("package")), None, 1_042, 2),
             "cargo gate: waiting for the gate lock /home/u/scratch/gate.lock held by pid 4242 \
-             (cargo gate package in /home/u/repo/.claude/worktrees/agent-x, for 42 s); one gate \
-             runs at a time (charter §7)"
+             (cargo gate package in /home/u/repo/.claude/worktrees/agent-x, for 42 s); 2 \
+             waiter(s) ahead, served merge, quick, package (charter §7, Q0252)"
         );
-        assert!(waiting_message(path, None, None, 0).contains("left no holder record"));
+        assert!(waiting_message(path, None, None, 0, 0).contains("left no holder record"));
         let owner = LockOwner {
             pid: 7,
             command_line: "flock /home/u/scratch/gate.lock cargo test".to_string(),
         };
-        assert!(waiting_message(path, None, Some(&owner), 0)
+        assert!(waiting_message(path, None, Some(&owner), 0, 0)
             .contains("held by pid 7 (`flock /home/u/scratch/gate.lock cargo test`)"));
     }
 
@@ -655,5 +879,218 @@ mod tests {
         let lock = GateLock::acquire(&path, Some(other.as_os_str()), &holder("quick"), |_| {})?;
         assert!(!lock.is_inherited());
         Ok(())
+    }
+
+    /// A test's wait: polls quickly and admits a quick gate beside a package gate while the
+    /// fake `memory.stat` at `stat` is below 70 GiB.
+    fn fast(stat: Option<&Path>) -> Waiting {
+        Waiting {
+            poll: Duration::from_millis(20),
+            beside: BesideRule {
+                anon_stat: stat.map(Path::to_path_buf),
+                threshold_mib: 70 * 1024,
+            },
+        }
+    }
+
+    fn temp() -> tempfile::TempDir {
+        tempfile::tempdir().expect("invariant: the temporary directory is writable")
+    }
+
+    fn write_anon(stat: &Path, gib: u64) {
+        std::fs::write(stat, format!("anon {}\n", gib << 30)).expect("invariant: writable");
+    }
+
+    /// Starts a thread that takes the lock as `tier` and reports `tier` once it holds it; it
+    /// keeps the lock until `release` sends or is dropped.
+    fn waiter(
+        path: &Path,
+        tier: &'static str,
+        waiting: Waiting,
+        report: mpsc::Sender<&'static str>,
+    ) -> (mpsc::Sender<()>, std::thread::JoinHandle<bool>) {
+        let (release, released) = mpsc::channel::<()>();
+        let path = path.to_path_buf();
+        let handle = std::thread::spawn(move || {
+            let lock = GateLock::acquire_with(&path, None, &holder(tier), &waiting, |_| {})
+                .expect("invariant: the private lock can be taken");
+            report
+                .send(tier)
+                .expect("invariant: the test keeps the receiver alive");
+            released.recv().ok();
+            lock.is_beside()
+        });
+        (release, handle)
+    }
+
+    /// Waits until the queue beside `path` holds `count` live tickets.
+    fn wait_for_tickets(path: &Path, count: usize) {
+        let queue = Queue::for_lock(path);
+        for _ in 0..500 {
+            let live = queue
+                .live_tickets(&read_liveness)
+                .expect("invariant: the queue is readable");
+            if live.len() == count {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        panic!("the queue never held {count} ticket(s)");
+    }
+
+    #[test]
+    fn a_later_merge_is_served_before_an_earlier_package_and_quick() {
+        let dir = temp();
+        let path = dir.path().join("gate.lock");
+        let first = GateLock::acquire_with(&path, None, &holder("full"), &fast(None), |_| {})
+            .expect("invariant: a free lock is taken");
+        let (sender, order) = mpsc::channel();
+        let package = waiter(&path, "package", fast(None), sender.clone());
+        wait_for_tickets(&path, 1);
+        let quick = waiter(&path, "quick", fast(None), sender.clone());
+        wait_for_tickets(&path, 2);
+        let merge = waiter(&path, "merge feature", fast(None), sender);
+        wait_for_tickets(&path, 3);
+        drop(first);
+        let mut served = Vec::new();
+        for (release, handle) in [merge, quick, package] {
+            served.push(
+                order
+                    .recv_timeout(Duration::from_secs(10))
+                    .expect("invariant: the next waiter is served within 10 s"),
+            );
+            assert!(
+                order.recv_timeout(Duration::from_millis(200)).is_err(),
+                "two gates held the lock at once"
+            );
+            release.send(()).ok();
+            assert!(!handle.join().expect("invariant: the waiter does not panic"));
+        }
+        assert_eq!(served, ["merge feature", "quick", "package"]);
+    }
+
+    #[test]
+    fn a_quick_gate_runs_beside_a_package_gate_while_anon_is_below_the_threshold() {
+        let dir = temp();
+        let path = dir.path().join("gate.lock");
+        let stat = dir.path().join("memory.stat");
+        write_anon(&stat, 30);
+        let package = GateLock::acquire_with(&path, None, &holder("package"), &fast(None), |_| {})
+            .expect("invariant: a free lock is taken");
+        let beside =
+            GateLock::acquire_with(&path, None, &holder("quick"), &fast(Some(&stat)), |m| {
+                panic!("a quick gate below the threshold must not wait: {m}")
+            })
+            .expect("invariant: the side lock is free");
+        assert!(beside.is_beside());
+        let record = std::fs::read_to_string(side_path(&path)).expect("invariant: readable");
+        assert_eq!(Holder::parse(&record), Some(holder("quick")));
+        // A second quick gate waits: at most one quick gate runs.
+        let (sender, served) = mpsc::channel();
+        let second = waiter(&path, "quick", fast(Some(&stat)), sender);
+        assert!(served.recv_timeout(Duration::from_millis(300)).is_err());
+        drop(beside);
+        assert_eq!(
+            served.recv_timeout(Duration::from_secs(10)).ok(),
+            Some("quick")
+        );
+        second.0.send(()).ok();
+        assert!(
+            second.1.join().expect("invariant: no panic"),
+            "it ran beside"
+        );
+        drop(package);
+    }
+
+    #[test]
+    fn a_quick_gate_waits_above_the_threshold_and_beside_a_landing() {
+        let dir = temp();
+        let path = dir.path().join("gate.lock");
+        let stat = dir.path().join("memory.stat");
+        write_anon(&stat, 75);
+        for tier in ["package", "merge feature", "quick"] {
+            let held = GateLock::acquire_with(&path, None, &holder(tier), &fast(None), |_| {})
+                .expect("invariant: a free lock is taken");
+            if tier != "package" {
+                write_anon(&stat, 1);
+            }
+            let (sender, served) = mpsc::channel();
+            let quick = waiter(&path, "quick", fast(Some(&stat)), sender);
+            assert!(
+                served.recv_timeout(Duration::from_millis(300)).is_err(),
+                "a quick gate started beside {tier}"
+            );
+            drop(held);
+            assert_eq!(
+                served.recv_timeout(Duration::from_secs(10)).ok(),
+                Some("quick")
+            );
+            quick.0.send(()).ok();
+            assert!(
+                !quick.1.join().expect("invariant: no panic"),
+                "it took the lock"
+            );
+            write_anon(&stat, 75);
+        }
+    }
+
+    #[test]
+    fn a_landing_waits_for_the_quick_gate_beside_the_package_gate() {
+        let dir = temp();
+        let path = dir.path().join("gate.lock");
+        let stat = dir.path().join("memory.stat");
+        write_anon(&stat, 10);
+        let package = GateLock::acquire_with(&path, None, &holder("package"), &fast(None), |_| {})
+            .expect("invariant: a free lock is taken");
+        let beside =
+            GateLock::acquire_with(&path, None, &holder("quick"), &fast(Some(&stat)), |_| {})
+                .expect("invariant: admitted beside");
+        let (sender, served) = mpsc::channel();
+        let merge = waiter(&path, "merge feature", fast(None), sender);
+        drop(package);
+        assert!(
+            served.recv_timeout(Duration::from_millis(300)).is_err(),
+            "the landing started beside a quick gate"
+        );
+        drop(beside);
+        assert_eq!(
+            served.recv_timeout(Duration::from_secs(10)).ok(),
+            Some("merge feature")
+        );
+        merge.0.send(()).ok();
+        merge.1.join().expect("invariant: no panic");
+    }
+
+    #[test]
+    fn a_crashed_waiters_ticket_does_not_block_the_queue() {
+        let dir = temp();
+        let path = dir.path().join("gate.lock");
+        // A process that has ended: its pid names no live process (or a later one, with
+        // another start time, which counts as stale too).
+        let mut ended = std::process::Command::new("true")
+            .spawn()
+            .expect("invariant: true(1) exists");
+        let pid = ended.id();
+        ended.wait().expect("invariant: the child is ours");
+        let queue = Queue::for_lock(&path);
+        std::fs::create_dir_all(queue.dir()).expect("invariant: writable");
+        let crashed = crate::Ticket {
+            priority: Priority::Merge,
+            arrived_ns: 1,
+            pid,
+            start_ticks: Some(1),
+            what: "merge crashed".to_string(),
+        };
+        std::fs::write(queue.dir().join(crashed.file_name()), crashed.to_record())
+            .expect("invariant: writable");
+        let lock = GateLock::acquire_with(&path, None, &holder("package"), &fast(None), |m| {
+            panic!("a dead merge ticket must not block: {m}")
+        })
+        .expect("invariant: the lock is free");
+        assert!(
+            !queue.dir().join(crashed.file_name()).exists(),
+            "cleaned up"
+        );
+        drop(lock);
     }
 }

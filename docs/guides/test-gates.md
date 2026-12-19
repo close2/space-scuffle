@@ -20,7 +20,7 @@ behaviour through public APIs. Each crate covers at least the subjects below, in
 | `client_diagnostics` | Capture pipeline, one-way dependency on `client`, and the showcase storyboard, cards and a reproducible take | `runtime_capture_tests.rs`, `dependency_direction_tests.rs`, `showcase_tests.rs` |
 | `sim_fixtures` | The embedded catalogs equal the shipped files; the battle sandbox is built whole | `fixture_tests.rs` |
 | `workspace_checks` | The charter checks of charter §9 (listed in `docs/guides/charter-checks.md`) | `charter.rs` |
-| `gate` | Selection, globs, scheduling, stamps, catalog consistency | `selection_tests.rs`, `suite_catalog_tests.rs` |
+| `gate` | Selection, globs, scheduling, stamps, docs-only drift carry-over, catalog consistency | `selection_tests.rs`, `suite_catalog_tests.rs` |
 
 ## What each tier runs
 
@@ -37,12 +37,37 @@ behaviour through public APIs. Each crate covers at least the subjects below, in
   catalog rule.
 - Docs-only changes: `cargo gate package` runs fmt and `workspace_checks` only.
 
+## The gate lock, its queue, and the build cache
+
+Every tier waits for the gate lock in a priority queue: `merge`, then `quick`, then `package` and `full`, and one
+`quick` gate may run beside a `package` or `full` gate while the slice's memory allows (owner decision Q0252). The
+rules, their variables, and the gate tool's `lock` command, which runs a plain test run or measurement through the
+same queue, are in [`gpu-and-disk.md`](gpu-and-disk.md), "Memory and concurrent test runs".
+
+The `quick` tier may build through the `mbx` build cache (Q0252 item 3). The alias behind `cargo gate quick`
+starts the tool through Cargo, which sets `$CARGO` to the real Cargo, so build the gate binary with plain Cargo
+first and run it directly, with `CARGO` naming a shim that sends the build, check, clippy, test and run commands to
+`mbx`: `CARGO=<shim> "$CARGO_TARGET_DIR"/debug/gate quick`. `package`, `merge` and `full` write the stamp
+authority and refuse to start when `$CARGO` is the cache program or a script, or `RUSTC_WRAPPER` names `mbx`
+(`crates/gate/src/build_cache.rs`).
+
 ## Test a tree once
 
 A tier passes at once, without building or running anything, when its tree already has a green stamp of that tier
 or a stricter one; a green `package` stamp counts for `merge` and `full` when the agent merged `main` right before
 its gate and nothing landed since (the merged tree is the tested tree). Merge branches one at a time in that order,
 batch pushes to a few a day, and run at most one or two building agents at once.
+
+A green stamp also carries over across docs-only drift (owner decision Q0250 (a), 2026-12-18). When no stamp
+names the tree of a clean `HEAD`, `merge` and `full` look through the 200 newest commits of `HEAD`'s history
+(first parents and merged branches) for a tree S with a green stamp they accept, checking the stamps first and
+the drift only for a stamped tree. If the drift from S to `HEAD` selects, under the catalog's own `package`
+selection, nothing more than a docs-only change does (fmt and the `always` targets: no clippy, no catalog
+command, no other target), the tier runs only that docs-only work, prints the carried stamp and the drift's
+files, and on green writes its own stamp of the new tree naming the carried one. A drift that touches the suite
+catalog never carries, and a rename counts at both of its paths. `--no-reuse` turns the carry-over off with the
+exact reuse. The rule is pinned by the drift tests in `crates/gate/tests/selection_tests.rs` and the unit tests
+of `crates/gate/src/drift.rs`.
 
 ## The matting tool's tests
 
