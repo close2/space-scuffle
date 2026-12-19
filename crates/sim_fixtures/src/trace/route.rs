@@ -34,6 +34,7 @@
 
 use super::blocking::{attackers_in_range, BlockingMeter, BlockingMetrics, ReversalEvent};
 use super::cli::RunError;
+use super::reversal_class::ReversalClassCounts;
 use super::route_clearance::{
     clearance_boxes, clearance_csv, clearance_markdown, episodes_csv, routes_csv, ClearanceMeter,
     ClearanceReport,
@@ -699,14 +700,16 @@ fn lines(rows: &[String]) -> String {
 }
 
 /// One line per counted reversal: the tick, the unit, its owner, its position, both steps
-/// (world units and world units per tick, four decimals) and its cause, `proposal` or `contact`
-/// (plan `2026-11-19-crowd-edge-steering` D-5).
+/// (world units and world units per tick, four decimals), its cause, `proposal` or `contact`
+/// (plan `2026-11-19-crowd-edge-steering` D-5), and its class
+/// ([`super::reversal_class::ReversalClass::label`]).
 #[must_use]
 pub fn reversals_csv(events: &[ReversalEvent]) -> String {
-    let mut rows = vec!["tick,entity,owner,x,y,before_x,before_y,now_x,now_y,cause".to_owned()];
+    let mut rows =
+        vec!["tick,entity,owner,x,y,before_x,before_y,now_x,now_y,cause,class".to_owned()];
     rows.extend(events.iter().map(|e| {
         format!(
-            "{},{},{},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{}",
+            "{},{},{},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{},{}",
             e.tick,
             e.entity.0,
             e.owner,
@@ -716,7 +719,8 @@ pub fn reversals_csv(events: &[ReversalEvent]) -> String {
             e.before.1,
             e.now.0,
             e.now.1,
-            if e.proposal { "proposal" } else { "contact" }
+            if e.proposal { "proposal" } else { "contact" },
+            e.class.label()
         )
     }));
     lines(&rows)
@@ -816,8 +820,34 @@ pub fn summary_markdown(output: &RouteTraceOutput) -> String {
         ));
     }
     rows.push(String::new());
+    rows.extend(class_markdown(output));
+    rows.push(String::new());
     rows.extend(overlap_markdown(&output.overlap));
     lines(&rows)
+}
+
+/// The reversals of each owner per class ([`super::reversal_class`]): R-E as the class probe of
+/// plan `2026-11-19-crowd-edge-steering` counted it, and the part of it with a crossing friend.
+fn class_markdown(output: &RouteTraceOutput) -> Vec<String> {
+    let mut rows = vec![
+        "| Owner | Contact | R-F route | R-A walk | R-E (probe) | R-E crossing friend |".to_owned(),
+        "|---:|---:|---:|---:|---:|---:|".to_owned(),
+    ];
+    for &(owner, _) in &output.blocking {
+        let mut counts = ReversalClassCounts::default();
+        for event in output.reversals.iter().filter(|e| e.owner == owner) {
+            counts.count(event.class);
+        }
+        rows.push(format!(
+            "| {owner} | {} | {} | {} | {} | {} |",
+            counts.contact,
+            counts.route_adoption,
+            counts.walk_retreat,
+            counts.probe_r_e(),
+            counts.crossing_body
+        ));
+    }
+    rows
 }
 
 fn mean(values: &[f64]) -> f64 {
@@ -943,11 +973,12 @@ mod tests {
             before: (0.1, 0.0),
             now: (-0.1, 0.01),
             proposal: true,
+            class: crate::trace::reversal_class::ReversalClass::CrossingBody,
         };
         assert_eq!(
             super::reversals_csv(&[event]),
-            "tick,entity,owner,x,y,before_x,before_y,now_x,now_y,cause\n\
-             12,7,1,3.2500,4.5000,0.1000,0.0000,-0.1000,0.0100,proposal\n"
+            "tick,entity,owner,x,y,before_x,before_y,now_x,now_y,cause,class\n\
+             12,7,1,3.2500,4.5000,0.1000,0.0000,-0.1000,0.0100,proposal,R-E-crossing\n"
         );
     }
 }

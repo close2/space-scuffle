@@ -31,6 +31,11 @@
         height: 128,
         theme: "orbital_foundry",
         start_footprint: (5, 5),
+        // The arena is decorated as the shipped maps are (plan docs/plans/2026-12-16-map-look.md
+        // T-4): the theme's default scatter rules at seed 1, written beside the generated map.
+        // The flat, open arena takes no tall doodad (they stand only on cells that are not
+        // pathable or that block sight), so the scene holds small sprites, ground cover and decals.
+        decor: Some((seed: 1, rules: "default")),
     ),
     // Start cells are the top-left cells of the footprints: slots 0 and 4 of the former eight-player
     // circle around (64.5, 64.5), 44 cells apart on one row. `target_cell` overrides the attack-move

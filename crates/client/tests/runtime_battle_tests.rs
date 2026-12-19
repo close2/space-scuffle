@@ -422,8 +422,10 @@ fn structured_terrain_sampling_preserves_uniform_layout() -> TestResult {
     use client::terrain::TerrainParams;
     let definition = BattleDefinition::load(&assets(), DEFAULT_BATTLE_SCENARIO.as_ref())?;
     let params = TerrainParams::from_theme(&definition.theme, 64, 64);
-    assert_eq!(TerrainParams::min_size().get(), 64);
-    assert_eq!(size_of::<TerrainParams>(), 64);
+    // The map-look plan's lattice, height-blend, macro, detail and variant-rule fields
+    // (docs/plans/2026-12-16-map-look.md D-1 to D-5) grew the uniform from 64 to 384 bytes.
+    assert_eq!(TerrainParams::min_size().get(), 384);
+    assert_eq!(size_of::<TerrainParams>(), 384);
     assert_eq!(
         params.regular_tiling_mask,
         1 << 1,

@@ -183,6 +183,7 @@ mod tests {
             reused: None,
             slice_peak_anon_mib: None,
             jobs: None,
+            gpu_lanes: None,
             test_wall_ms: None,
             overlapped_flakes: Vec::new(),
             resumed_targets: Vec::new(),

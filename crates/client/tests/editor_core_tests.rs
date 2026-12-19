@@ -20,6 +20,7 @@
 use client::editor::commands::{
     CellDelta, ChangeSet, EditCommand, History, MapEntity, MAX_UNDO_COMMANDS,
 };
+use client::editor::decor::empty_decor;
 use client::editor::document::EditorDocument;
 use client::editor::file_browser::{FileBrowserMode, FileBrowserState};
 use client::editor::stroke::StrokeRecorder;
@@ -38,6 +39,11 @@ use client::editor::ui::{
 };
 use client::terrain::TerrainState;
 use sim_core::scenario::StartLoadoutCatalog;
+
+/// An empty decoration sidecar: these tests edit the map only.
+fn no_decor() -> asset_baker::doodads::decor::DecorFile {
+    empty_decor("orbital_foundry")
+}
 use sim_map::grid::{
     CellFlags, CliffLevel, RampDir, ResourceKind, TerrainKind, MAX_RAMP_RUN_CELLS,
 };
@@ -112,7 +118,7 @@ fn test_history_paint_cells_roundtrip() {
 
     // 1. Undo restores bit-for-bit exact initial document
     let mut cs_undo = ChangeSet::empty();
-    let undone = history.undo(&mut doc, &mut cs_undo);
+    let undone = history.undo(&mut doc, &mut no_decor(), &mut cs_undo);
     assert!(undone);
     assert_eq!(doc, initial_doc);
     assert_eq!(
@@ -125,7 +131,7 @@ fn test_history_paint_cells_roundtrip() {
 
     // 2. Redo restores bit-for-bit exact painted document
     let mut cs_redo = ChangeSet::empty();
-    let redone = history.redo(&mut doc, &mut cs_redo);
+    let redone = history.redo(&mut doc, &mut no_decor(), &mut cs_redo);
     assert!(redone);
     assert_eq!(doc, painted_doc);
     assert_eq!(
@@ -178,13 +184,13 @@ fn test_history_entities_lifecycle_roundtrip() {
 
     // Undo add entities
     let mut cs_undo = ChangeSet::empty();
-    assert!(history.undo(&mut doc, &mut cs_undo));
+    assert!(history.undo(&mut doc, &mut no_decor(), &mut cs_undo));
     assert!(cs_undo.entities_changed);
     assert_eq!(doc, initial_doc);
 
     // Redo add entities
     let mut cs_redo = ChangeSet::empty();
-    assert!(history.redo(&mut doc, &mut cs_redo));
+    assert!(history.redo(&mut doc, &mut no_decor(), &mut cs_redo));
     assert_eq!(doc, doc_with_entities);
 
     // Test RemoveEntities
@@ -197,7 +203,7 @@ fn test_history_entities_lifecycle_roundtrip() {
     assert_eq!(doc, initial_doc);
 
     // Undo remove entities restores them
-    assert!(history.undo(&mut doc, &mut ChangeSet::empty()));
+    assert!(history.undo(&mut doc, &mut no_decor(), &mut ChangeSet::empty()));
     assert_eq!(doc, doc_with_entities);
 }
 
@@ -232,11 +238,11 @@ fn test_history_modify_entity_roundtrip() {
     let modified_doc = doc.clone();
 
     // Undo restores original
-    assert!(history.undo(&mut doc, &mut ChangeSet::empty()));
+    assert!(history.undo(&mut doc, &mut no_decor(), &mut ChangeSet::empty()));
     assert_eq!(doc, initial_doc);
 
     // Redo restores modified
-    assert!(history.redo(&mut doc, &mut ChangeSet::empty()));
+    assert!(history.redo(&mut doc, &mut no_decor(), &mut ChangeSet::empty()));
     assert_eq!(doc, modified_doc);
 }
 
@@ -277,10 +283,10 @@ fn test_history_modify_entities_batch_roundtrip() {
     assert_eq!(doc.resources[1].cell, (12, 12));
     let after_doc = doc.clone();
 
-    assert!(history.undo(&mut doc, &mut ChangeSet::empty()));
+    assert!(history.undo(&mut doc, &mut no_decor(), &mut ChangeSet::empty()));
     assert_eq!(doc, initial_doc);
 
-    assert!(history.redo(&mut doc, &mut ChangeSet::empty()));
+    assert!(history.redo(&mut doc, &mut no_decor(), &mut ChangeSet::empty()));
     assert_eq!(doc, after_doc);
 }
 
@@ -310,11 +316,11 @@ fn test_history_set_metadata_roundtrip() {
     let meta_doc = doc.clone();
 
     // Undo restores initial metadata
-    assert!(history.undo(&mut doc, &mut ChangeSet::empty()));
+    assert!(history.undo(&mut doc, &mut no_decor(), &mut ChangeSet::empty()));
     assert_eq!(doc, initial_doc);
 
     // Redo restores new metadata
-    assert!(history.redo(&mut doc, &mut ChangeSet::empty()));
+    assert!(history.redo(&mut doc, &mut no_decor(), &mut ChangeSet::empty()));
     assert_eq!(doc, meta_doc);
 }
 
@@ -333,7 +339,7 @@ fn test_history_redo_cleared_on_new_command() {
     history.execute(cmd1, &mut doc, &mut ChangeSet::empty());
     assert_eq!(history.undo_len(), 1);
 
-    assert!(history.undo(&mut doc, &mut ChangeSet::empty()));
+    assert!(history.undo(&mut doc, &mut no_decor(), &mut ChangeSet::empty()));
     assert_eq!(history.undo_len(), 0);
     assert_eq!(history.redo_len(), 1);
     assert!(history.can_redo());
@@ -371,15 +377,15 @@ fn test_history_command_count_eviction() {
     assert_eq!(history.total_deltas(), 0);
 
     // Undoing 3 commands succeeds
-    assert!(history.undo(&mut doc, &mut ChangeSet::empty()));
+    assert!(history.undo(&mut doc, &mut no_decor(), &mut ChangeSet::empty()));
     assert_eq!(doc.metadata.title, "Title 3");
-    assert!(history.undo(&mut doc, &mut ChangeSet::empty()));
+    assert!(history.undo(&mut doc, &mut no_decor(), &mut ChangeSet::empty()));
     assert_eq!(doc.metadata.title, "Title 2");
-    assert!(history.undo(&mut doc, &mut ChangeSet::empty()));
+    assert!(history.undo(&mut doc, &mut no_decor(), &mut ChangeSet::empty()));
     assert_eq!(doc.metadata.title, "Title 1");
 
     // 4th undo fails because command 1 was evicted
-    assert!(!history.undo(&mut doc, &mut ChangeSet::empty()));
+    assert!(!history.undo(&mut doc, &mut no_decor(), &mut ChangeSet::empty()));
 }
 
 #[test]
@@ -632,7 +638,7 @@ fn test_stroke_rotate180_real_brush_stroke() {
     assert_eq!(doc.cell(13, 12).expect("cell").level, CliffLevel(3));
 
     // Undo restores both cells back to initial document
-    assert!(history.undo(&mut doc, &mut cs));
+    assert!(history.undo(&mut doc, &mut no_decor(), &mut cs));
     assert_eq!(doc, initial_doc);
     assert_eq!(doc.cell(2, 3).expect("cell").level, CliffLevel(1));
     assert_eq!(doc.cell(13, 12).expect("cell").level, CliffLevel(1));
@@ -1361,6 +1367,7 @@ impl UnsavedFlow {
             self.dir.path(),
             &mut self.new_map,
             &mut self.tools,
+            None,
         )
     }
 }
@@ -1546,12 +1553,12 @@ fn test_continuous_edit_is_one_undo_entry() {
 
     assert_eq!(doc.metadata.title, "Map");
     assert_eq!(history.undo_len(), 1, "typing one word is one edit");
-    assert!(history.undo(&mut doc, &mut cs));
+    assert!(history.undo(&mut doc, &mut no_decor(), &mut cs));
     assert_eq!(
         doc, original,
         "undo must restore the text before typing began"
     );
-    assert!(history.redo(&mut doc, &mut cs));
+    assert!(history.redo(&mut doc, &mut no_decor(), &mut cs));
     assert_eq!(doc.metadata.title, "Map");
 }
 
@@ -1565,7 +1572,7 @@ fn test_sealed_edit_does_not_merge_with_the_next_one() {
     history.seal_merge();
     history.execute_merged(titled(&doc, "Second"), &mut doc, &mut cs);
     assert_eq!(history.undo_len(), 2);
-    assert!(history.undo(&mut doc, &mut cs));
+    assert!(history.undo(&mut doc, &mut no_decor(), &mut cs));
     assert_eq!(doc.metadata.title, "First");
 }
 
@@ -1600,8 +1607,8 @@ fn test_continuous_edit_does_not_merge_across_other_commands_or_entities() {
     history.execute_merged(modify(2, 100, 200), &mut doc, &mut cs);
     assert_eq!(history.undo_len(), 3, "another entity is another edit");
 
-    history.undo(&mut doc, &mut cs);
-    history.undo(&mut doc, &mut cs);
+    history.undo(&mut doc, &mut no_decor(), &mut cs);
+    history.undo(&mut doc, &mut no_decor(), &mut cs);
     assert_eq!(doc.resources[0].amount, 100);
     history.execute_merged(modify(1, 100, 150), &mut doc, &mut cs);
     assert_eq!(history.redo_len(), 0);
@@ -1744,6 +1751,386 @@ fn every_editor_tool_leaves_an_encodable_document() {
         assert!(
             placed >= 2,
             "{dir:?} ramps are placed with and without symmetry"
+        );
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Decor tool (plan `docs/plans/2026-12-16-map-look.md` WP6, T-8). Looks are chosen from the
+// shipped doodad catalog by class, never by slug (check C5).
+// ---------------------------------------------------------------------------------------------
+
+mod decor {
+    use std::path::Path;
+
+    use asset_baker::doodads::decor::{validate, DecorError, DecorFile};
+    use asset_baker::doodads::site::DecorSite;
+    use asset_baker::doodads::{DoodadCatalog, DoodadTheme, LookKind, SpriteClass};
+    use client::editor::commands::{ChangeSet, History};
+    use client::editor::decor::{
+        drop_invalid_command, erase_decor_command, load_decor, move_decor_command, pick_placement,
+        place_decor_command, scatter_region_command, toggle_lock_command, DecorCommand,
+        DecorContext, DecorSaveError, DEFAULT_SCATTER_RULES,
+    };
+    use client::editor::document::{EditorDocument, EditorSaveError};
+    use client::editor::tools::{brush_footprint, BrushShape, PaintOp};
+    use sim_map::grid::TerrainKind;
+    use sim_map::map_format::{MapDocument, MapFile};
+
+    /// The shipped `showcase_canyon` map and the shipped doodad catalog.
+    fn fixture() -> (MapDocument, DoodadCatalog) {
+        let assets = client::resolve_assets_dir();
+        let doc = MapFile::load(&assets.join("maps/showcase_canyon.scmap.ron"))
+            .and_then(|file| file.decode())
+            .expect("the shipped map decodes");
+        let catalog = DoodadCatalog::load_from_assets(&assets).expect("the catalog loads");
+        (doc, catalog)
+    }
+
+    fn theme_of<'a>(catalog: &'a DoodadCatalog, doc: &MapDocument) -> &'a DoodadTheme {
+        catalog
+            .theme(&doc.metadata.theme)
+            .expect("the shipped map's theme has doodads")
+    }
+
+    /// The first sprite look of `class` in catalog order.
+    fn look_of(theme: &DoodadTheme, class: SpriteClass) -> String {
+        theme
+            .looks
+            .iter()
+            .find(|look| matches!(look.kind, LookKind::Sprite { class: c, .. } if c == class))
+            .map(|look| look.slug.clone())
+            .expect("the theme has a look of the class")
+    }
+
+    /// The centres (1/64 unit) of the cells where `look` may be placed in `file`, in row order.
+    fn valid_spots(
+        file: &DecorFile,
+        ctx: &DecorContext<'_>,
+        look: &str,
+        limit: usize,
+    ) -> Vec<(i32, i32)> {
+        let mut spots = Vec::new();
+        for y in 0..ctx.site.height() {
+            for x in 0..ctx.site.width() {
+                let at = (
+                    i32::try_from(x).expect("small") * 64 + 32,
+                    i32::try_from(y).expect("small") * 64 + 32,
+                );
+                if place_decor_command(file, ctx, look, at, 0, 100).is_ok() {
+                    spots.push(at);
+                    if spots.len() == limit {
+                        return spots;
+                    }
+                }
+            }
+        }
+        spots
+    }
+
+    /// Applies `command` through the history as the viewport does.
+    fn run(doc: &mut EditorDocument, history: &mut History, command: DecorCommand) {
+        let mut cs = ChangeSet::default();
+        history.execute_decor(command, &mut doc.decor, &mut cs);
+        assert!(cs.decor_changed && cs.cells.is_none());
+        doc.apply_changeset(&cs, 0.0);
+    }
+
+    /// Undoes then redoes the newest edit, checking each against the expected files.
+    fn undo_redo(doc: &mut EditorDocument, history: &mut History, before: &DecorFile) {
+        let after = doc.decor.clone();
+        let revision = doc.decor_revision;
+        let mut cs = ChangeSet::default();
+        assert!(history.undo(&mut doc.doc, &mut doc.decor, &mut cs));
+        doc.apply_changeset(&cs, 0.0);
+        assert_eq!(&doc.decor, before, "undo restores the file exactly");
+        assert!(doc.decor_revision > revision, "undo redraws");
+        let mut cs = ChangeSet::default();
+        assert!(history.redo(&mut doc.doc, &mut doc.decor, &mut cs));
+        doc.apply_changeset(&cs, 0.0);
+        assert_eq!(doc.decor, after, "redo repeats the edit");
+    }
+
+    #[test]
+    fn place_erase_move_lock_and_scatter_in_region_are_each_undoable() {
+        let (map, catalog) = fixture();
+        let theme = theme_of(&catalog, &map);
+        let slug = map.metadata.theme.clone();
+        let site = DecorSite::from_document(&map);
+        let ctx = DecorContext {
+            theme_slug: &slug,
+            theme,
+            site: &site,
+        };
+        let mut doc = EditorDocument::new(map.clone(), None);
+        let mut history = History::new();
+        let look = look_of(theme, SpriteClass::Small);
+        let spots = valid_spots(&doc.decor, &ctx, &look, 40);
+        assert!(spots.len() >= 2, "the map has room for a small look");
+
+        // Place.
+        let before = doc.decor.clone();
+        let command =
+            place_decor_command(&doc.decor, &ctx, &look, spots[0], 30, 120).expect("a valid spot");
+        run(&mut doc, &mut history, command);
+        assert_eq!(doc.decor.placements.len(), 1);
+        let placed = &doc.decor.placements[0];
+        assert!(placed.locked, "a hand-placed decoration is locked");
+        assert_eq!((placed.yaw_deg, placed.scale_pct), (30, 120));
+        undo_redo(&mut doc, &mut history, &before);
+
+        // Lock (toggle off).
+        let before = doc.decor.clone();
+        let index = pick_placement(&doc.decor, theme, spots[0]).expect("picks the placement");
+        let command = toggle_lock_command(&doc.decor, index).expect("index exists");
+        run(&mut doc, &mut history, command);
+        assert!(!doc.decor.placements[0].locked);
+        undo_redo(&mut doc, &mut history, &before);
+
+        // Move: the moved placement is locked again.
+        let before = doc.decor.clone();
+        let target = *spots.last().expect("several spots");
+        let command = move_decor_command(&doc.decor, &ctx, index, target)
+            .expect("a valid target")
+            .expect("a real move");
+        run(&mut doc, &mut history, command);
+        let moved = &doc.decor.placements[0];
+        assert_eq!((moved.x_64ths, moved.z_64ths), target);
+        assert!(moved.locked);
+        assert_eq!(
+            move_decor_command(&doc.decor, &ctx, index, target).expect("no error"),
+            None,
+            "a move onto itself is no edit"
+        );
+        undo_redo(&mut doc, &mut history, &before);
+
+        // Scatter in a brush region around the map centre.
+        let before = doc.decor.clone();
+        let mut cells = Vec::new();
+        let centre = (doc.doc.width / 2, doc.doc.height / 2);
+        brush_footprint(
+            BrushShape::Circle,
+            7,
+            centre,
+            doc.doc.width,
+            doc.doc.height,
+            &mut cells,
+        );
+        let command = scatter_region_command(&doc.decor, &ctx, &cells, DEFAULT_SCATTER_RULES, 3)
+            .expect("the shipped rules scatter")
+            .expect("the region has room");
+        let again = scatter_region_command(&doc.decor, &ctx, &cells, DEFAULT_SCATTER_RULES, 3)
+            .expect("as before");
+        assert_eq!(
+            Some(&command),
+            again.as_ref(),
+            "the same seed scatters the same"
+        );
+        run(&mut doc, &mut history, command);
+        let added = &doc.decor.placements[before.placements.len()..];
+        assert!(!added.is_empty());
+        for p in added {
+            assert!(p.locked, "region placements are locked");
+            let cell = site.cell_of(p.x_64ths, p.z_64ths).expect("inside the map");
+            assert!(cells.contains(&cell), "{p:?} is outside the brush");
+        }
+        validate(&doc.decor, &slug, theme, &site).expect("the result validates");
+        undo_redo(&mut doc, &mut history, &before);
+
+        // Erase everything in the brush.
+        let before = doc.decor.clone();
+        let command = erase_decor_command(&doc.decor, &cells).expect("the brush holds placements");
+        run(&mut doc, &mut history, command);
+        assert!(doc
+            .decor
+            .placements
+            .iter()
+            .all(|p| { !cells.contains(&site.cell_of(p.x_64ths, p.z_64ths).expect("inside")) }));
+        undo_redo(&mut doc, &mut history, &before);
+
+        // The map itself never changed.
+        assert_eq!(doc.doc, map);
+    }
+
+    #[test]
+    fn map_and_decor_edits_share_one_undo_order() {
+        let (map, catalog) = fixture();
+        let theme = theme_of(&catalog, &map);
+        let slug = map.metadata.theme.clone();
+        let site = DecorSite::from_document(&map);
+        let ctx = DecorContext {
+            theme_slug: &slug,
+            theme,
+            site: &site,
+        };
+        let mut doc = EditorDocument::new(map.clone(), None);
+        let mut history = History::new();
+        let look = look_of(theme, SpriteClass::Small);
+        let spot = valid_spots(&doc.decor, &ctx, &look, 1)[0];
+        let command = place_decor_command(&doc.decor, &ctx, &look, spot, 0, 100).expect("valid");
+        run(&mut doc, &mut history, command);
+        let paint = client::editor::tools::box_fill_command(
+            &doc.doc,
+            sim_map::validation::CellRect {
+                min: (0, 0),
+                max_inclusive: (1, 1),
+            },
+            &PaintOp::Terrain(TerrainKind::Dirt),
+            client::editor::symmetry::SymmetryMode::None,
+            "Box Fill",
+        );
+        history.execute(paint, &mut doc.doc, &mut ChangeSet::default());
+        // The newest edit (the paint) is undone first, then the placement.
+        let mut cs = ChangeSet::default();
+        assert!(history.undo(&mut doc.doc, &mut doc.decor, &mut cs));
+        assert!(cs.cells.is_some() && !cs.decor_changed);
+        assert_eq!(doc.doc, map);
+        assert_eq!(doc.decor.placements.len(), 1);
+        let mut cs = ChangeSet::default();
+        assert!(history.undo(&mut doc.doc, &mut doc.decor, &mut cs));
+        assert!(cs.decor_changed && cs.cells.is_none());
+        assert!(doc.decor.placements.is_empty());
+    }
+
+    #[test]
+    fn save_then_load_is_byte_identical_and_leaves_the_map_file_alone() {
+        let (map, catalog) = fixture();
+        let theme = theme_of(&catalog, &map);
+        let slug = map.metadata.theme.clone();
+        let site = DecorSite::from_document(&map);
+        let ctx = DecorContext {
+            theme_slug: &slug,
+            theme,
+            site: &site,
+        };
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let path = dir.path().join("probe.scmap.ron");
+        let sidecar = dir.path().join("probe.decor.ron");
+
+        // A map saved without decorations writes no sidecar.
+        let mut plain = EditorDocument::new(map.clone(), None);
+        plain.save_to(&path, Some(&catalog)).expect("saves");
+        let map_bytes = std::fs::read(&path).expect("the map was written");
+        assert!(!sidecar.exists(), "no decorations, no sidecar");
+
+        let mut doc = EditorDocument::new(map.clone(), None);
+        let mut history = History::new();
+        let mut cells = Vec::new();
+        let centre = (doc.doc.width / 3, doc.doc.height / 2);
+        brush_footprint(
+            BrushShape::Square,
+            6,
+            centre,
+            doc.doc.width,
+            doc.doc.height,
+            &mut cells,
+        );
+        let command = scatter_region_command(&doc.decor, &ctx, &cells, DEFAULT_SCATTER_RULES, 11)
+            .expect("scatters")
+            .expect("room");
+        run(&mut doc, &mut history, command);
+        doc.save_to(&path, Some(&catalog)).expect("saves");
+        assert!(!doc.dirty);
+        assert_eq!(
+            std::fs::read(&path).expect("the map"),
+            map_bytes,
+            "decorations never change the map file"
+        );
+        let first = std::fs::read(&sidecar).expect("the sidecar was written");
+
+        // Load it back as the editor does and save it again elsewhere.
+        let loaded = load_decor(&path, &slug).expect("the sidecar loads");
+        assert_eq!(loaded, doc.decor);
+        validate(&loaded, &slug, theme, &site).expect("the loader accepts it");
+        let mut reopened = EditorDocument::new(map, None).with_decor(loaded);
+        let other = dir.path().join("copy.scmap.ron");
+        reopened.save_to(&other, Some(&catalog)).expect("saves");
+        let second = std::fs::read(dir.path().join("copy.decor.ron")).expect("written");
+        assert_eq!(first, second, "save, load and save is byte-identical");
+        assert!(!dir.path().join("probe.decor.ron.tmp").exists());
+
+        // Emptying the decorations of a map that has a sidecar saves an empty one.
+        let all: Vec<(u32, u32)> = (0..reopened.doc.height)
+            .flat_map(|y| (0..reopened.doc.width).map(move |x| (x, y)))
+            .collect();
+        let erase = erase_decor_command(&reopened.decor, &all).expect("there is something");
+        run(&mut reopened, &mut history, erase);
+        reopened.save_to(&other, Some(&catalog)).expect("saves");
+        let emptied = load_decor(&other, &slug).expect("loads");
+        assert!(emptied.placements.is_empty());
+    }
+
+    #[test]
+    fn an_invalid_decoration_is_refused_on_save_and_drop_invalid_repairs_it() {
+        let (map, catalog) = fixture();
+        let theme = theme_of(&catalog, &map);
+        let slug = map.metadata.theme.clone();
+        let site = DecorSite::from_document(&map);
+        let ctx = DecorContext {
+            theme_slug: &slug,
+            theme,
+            site: &site,
+        };
+        let mut doc = EditorDocument::new(map, None);
+        let mut history = History::new();
+        let look = look_of(theme, SpriteClass::Small);
+        let spots = valid_spots(&doc.decor, &ctx, &look, 2);
+        for &spot in &spots {
+            let command =
+                place_decor_command(&doc.decor, &ctx, &look, spot, 0, 100).expect("valid");
+            run(&mut doc, &mut history, command);
+        }
+        // Painting abyss under the first placement strands it.
+        let cell = site.cell_of(spots[0].0, spots[0].1).expect("inside");
+        let paint = client::editor::tools::box_fill_command(
+            &doc.doc,
+            sim_map::validation::CellRect {
+                min: cell,
+                max_inclusive: cell,
+            },
+            &PaintOp::Terrain(TerrainKind::Abyss),
+            client::editor::symmetry::SymmetryMode::None,
+            "Box Fill",
+        );
+        history.execute(paint, &mut doc.doc, &mut ChangeSet::default());
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let path = dir.path().join("stranded.scmap.ron");
+        let refused = doc.save_to(&path, Some(&catalog));
+        assert!(
+            matches!(
+                refused,
+                Err(EditorSaveError::Decor(DecorSaveError::Invalid(
+                    DecorError::Surface { index: 0, .. }
+                )))
+            ),
+            "{refused:?}"
+        );
+        assert!(!path.exists(), "a refused save writes nothing");
+
+        let site = DecorSite::from_document(&doc.doc);
+        let ctx = DecorContext {
+            theme_slug: &slug,
+            theme,
+            site: &site,
+        };
+        let command = drop_invalid_command(&doc.decor, &ctx)
+            .expect("every error names a placement")
+            .expect("one placement is invalid");
+        let DecorCommand::Remove { removed } = &command else {
+            panic!("drop_invalid removes");
+        };
+        assert_eq!(removed.len(), 1);
+        assert_eq!(removed[0].0, 0);
+        run(&mut doc, &mut history, command);
+        assert_eq!(drop_invalid_command(&doc.decor, &ctx).expect("valid"), None);
+        doc.save_to(&path, Some(&catalog)).expect("now it saves");
+        assert!(path.exists());
+        assert_eq!(
+            load_decor(Path::new(&path), &slug)
+                .expect("loads")
+                .placements
+                .len(),
+            1
         );
     }
 }

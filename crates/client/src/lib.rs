@@ -44,6 +44,7 @@ pub mod bubble_shader;
 pub mod camera;
 pub mod camera_drag;
 pub mod creep;
+pub mod doodads;
 pub mod editor;
 pub mod effects;
 pub mod flipbook_clock;
@@ -488,6 +489,7 @@ impl ClientAppPlugin {
 fn add_scene_plugins(app: &mut App) {
     app.add_plugins((
         terrain::TerrainPlugin,
+        doodads::DoodadPlugin,
         runtime_battle::SceneEnvironmentPlugin,
         render_compatibility::RenderCompatibilityPlugin,
         runtime_battle::BattleRenderVerificationPlugin,

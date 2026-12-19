@@ -43,6 +43,7 @@
 //! - Retired order and patch buffers return to a pool, so a world in steady state allocates
 //!   nothing here.
 
+pub mod attribution;
 mod commands;
 mod effects;
 mod knowledge;
@@ -52,9 +53,10 @@ mod phase;
 pub use commands::CreepGenerationRejection;
 
 use crate::weapon_timing::SimulationDiagnostic;
+use attribution::CreepAttribution;
 use order::OrderScratch;
 use sim_map::SimMap;
-use sim_types::{CreepSourceId, EntityId, SimScalar, SimVec2, Tick};
+use sim_types::{CreepSourceId, EntityId, FactionId, SimScalar, SimVec2, Tick};
 
 use crate::catalog::{CreepDecay, CreepRules, CreepSourceRule};
 
@@ -318,6 +320,9 @@ pub struct CreepSourceState {
     pub(crate) cursor: u32,
     /// Row-major cells in growth order; derived from the map at activation, not hashed.
     pub(crate) order: Vec<u32>,
+    /// The faction of the source's archetype, read when it activated: whose look its creep is
+    /// drawn with (plan `2026-12-16-per-faction-creep` D-3). Presentation only, not hashed.
+    pub(crate) faction: FactionId,
 }
 
 impl CreepSourceState {
@@ -357,6 +362,12 @@ impl CreepSourceState {
         &self.order
     }
 
+    /// The faction of the source's archetype (plan `2026-12-16-per-faction-creep` D-3).
+    #[must_use]
+    pub const fn faction(&self) -> FactionId {
+        self.faction
+    }
+
     /// The supported cells: the claimed prefix of the order.
     fn claimed(&self) -> &[u32] {
         self.order
@@ -374,6 +385,9 @@ pub struct RecessionPatch {
     pub(crate) cursor: u32,
     /// Ticks accumulated towards the next decay step.
     pub(crate) acc: SimScalar,
+    /// The faction of the source whose stop made the patch: whose look its cells are drawn with
+    /// (plan `2026-12-16-per-faction-creep` D-3). Presentation only, not hashed.
+    pub(crate) faction: FactionId,
 }
 
 impl RecessionPatch {
@@ -387,6 +401,12 @@ impl RecessionPatch {
     #[must_use]
     pub const fn cursor(&self) -> u32 {
         self.cursor
+    }
+
+    /// The faction of the source whose stop made the patch.
+    #[must_use]
+    pub const fn faction(&self) -> FactionId {
+        self.faction
     }
 }
 
@@ -414,6 +434,9 @@ pub struct CreepWorld {
     scratch: OrderScratch,
     /// What each player knows of creep (D-12, WP7): presentation, never hashed.
     pub(crate) remembered: knowledge::RememberedCreep,
+    /// Whose creep each cell is (plan `2026-12-16-per-faction-creep` D-3): derived,
+    /// presentation only, never hashed.
+    pub(crate) attribution: CreepAttribution,
 }
 
 impl Default for CreepField {
@@ -428,6 +451,7 @@ impl CreepWorld {
     pub fn new(width: u32, height: u32) -> Self {
         Self {
             field: CreepField::new(width, height),
+            attribution: CreepAttribution::new((width as usize) * (height as usize)),
             ..Self::default()
         }
     }
@@ -475,6 +499,20 @@ impl CreepWorld {
         support
     }
 
+    /// Whose creep each cell is, kept as the creep changes (plan `2026-12-16-per-faction-creep`
+    /// D-3).
+    #[must_use]
+    pub const fn attribution(&self) -> &CreepAttribution {
+        &self.attribution
+    }
+
+    /// The attribution recomputed from the sources and patches alone; agrees with
+    /// [`Self::attribution`] whenever the invariants hold ([`CreepAttribution::agrees_with`]).
+    #[must_use]
+    pub fn rebuilt_attribution(&self) -> CreepAttribution {
+        CreepAttribution::rebuilt(&self.field, &self.sources, &self.patches)
+    }
+
     /// Whether nothing is live: no source and no patch.
     fn is_idle(&self) -> bool {
         self.sources.is_empty() && self.patches.is_empty()
@@ -501,10 +539,11 @@ impl CreepWorld {
         &mut self,
         map: &SimMap,
         rules: &CreepRules,
-        (entity, rule, anchor): (EntityId, CreepSourceId, (u32, u32)),
+        (entity, rule, anchor, faction): (EntityId, CreepSourceId, (u32, u32), FactionId),
         stage: CreepStage,
     ) -> Result<(), CreepError> {
         let source = rules.source(rule).ok_or(CreepError::UnknownRule { rule })?;
+        self.attribution.resolve_stale(faction, &self.sources);
         let (mask, claimed, grow) = match stage {
             CreepStage::Build => (source.build.as_ref(), None, false),
             CreepStage::Birth => (Some(&source.birth), None, true),
@@ -538,6 +577,7 @@ impl CreepWorld {
             period_acc: SimScalar::ZERO,
             cursor: 0,
             order,
+            faction,
         };
         let supported = self.advance(&mut state, seeds);
         state.phase = match stage {
@@ -565,7 +605,10 @@ impl CreepWorld {
     /// Makes `entity` a source of `rule` at `anchor` that waits out the rule's delay before its
     /// first mask: [`CreepPhase::Delay`], no cells, the accumulator at zero. Does nothing when
     /// `entity` already has a source.
-    pub(crate) fn wait(&mut self, (entity, rule, anchor): (EntityId, CreepSourceId, (u32, u32))) {
+    pub(crate) fn wait(
+        &mut self,
+        (entity, rule, anchor, faction): (EntityId, CreepSourceId, (u32, u32), FactionId),
+    ) {
         let Err(index) = self
             .sources
             .binary_search_by_key(&entity, |state| state.entity)
@@ -583,6 +626,7 @@ impl CreepWorld {
                 period_acc: SimScalar::ZERO,
                 cursor: 0,
                 order,
+                faction,
             },
         );
     }
@@ -603,14 +647,14 @@ impl CreepWorld {
         &mut self,
         map: &SimMap,
         rules: &CreepRules,
-        (entity, rule, anchor): (EntityId, CreepSourceId, (u32, u32)),
+        (entity, rule, anchor, faction): (EntityId, CreepSourceId, (u32, u32), FactionId),
         stage: CreepStage,
     ) -> Result<(), CreepError> {
         let source = rules.source(rule).ok_or(CreepError::UnknownRule { rule })?;
         let carry = self.source_of(entity).map_or(SimScalar::ZERO, |state| {
             (state.period_acc - source.delay_ticks).max(SimScalar::ZERO)
         });
-        let result = self.activate(map, rules, (entity, rule, anchor), stage);
+        let result = self.activate(map, rules, (entity, rule, anchor, faction), stage);
         let started = self
             .sources
             .binary_search_by_key(&entity, |state| state.entity)
@@ -630,7 +674,10 @@ impl CreepWorld {
             let Some(&cell) = state.order.get(state.cursor as usize) else {
                 break;
             };
+            let was_unsupported = self.field.unsupported(cell);
             self.field.add_support(cell)?;
+            self.attribution
+                .claim(cell, (state.entity, state.faction), was_unsupported);
             state.cursor += 1;
         }
         Ok(())
@@ -640,7 +687,11 @@ impl CreepWorld {
     /// farthest first. The source's order buffer becomes the patch's.
     fn stop(&mut self, state: CreepSourceState) -> Result<(), CreepError> {
         let CreepSourceState {
-            mut order, cursor, ..
+            mut order,
+            cursor,
+            entity,
+            faction,
+            ..
         } = state;
         order.truncate(cursor as usize);
         let mut result = Ok(());
@@ -648,7 +699,9 @@ impl CreepWorld {
             if let Err(error) = self.field.remove_support(cell) {
                 result = result.and(Err(error));
             }
+            self.attribution.release(cell, entity, &self.field);
         }
+        self.attribution.settle(faction, &self.sources);
         let field = &self.field;
         order.retain(|&cell| field.unsupported(cell) && field.has_creep_index(cell));
         order.reverse();
@@ -659,6 +712,7 @@ impl CreepWorld {
                 cells: order,
                 cursor: 0,
                 acc: SimScalar::ZERO,
+                faction,
             });
         }
         result
@@ -687,7 +741,7 @@ impl CreepWorld {
                 });
                 continue;
             };
-            if let Err(source) = grow_source(&mut self.field, state, rule) {
+            if let Err(source) = grow_source(&mut self.field, &mut self.attribution, state, rule) {
                 diagnostics.push(SimulationDiagnostic::CreepInvariant { tick, source });
             }
         }
@@ -712,7 +766,7 @@ impl CreepWorld {
             return;
         };
         for patch in self.patches.iter_mut().take(existing) {
-            recede_patch(&mut self.field, patch, decay);
+            recede_patch(&mut self.field, &mut self.attribution, patch, decay);
         }
         let mut index = 0;
         while index < self.patches.len() {
@@ -734,6 +788,7 @@ impl CreepWorld {
 /// passes cells that already have creep and stops after `cells_per_period` cells without.
 fn grow_source(
     field: &mut CreepField,
+    attribution: &mut CreepAttribution,
     state: &mut CreepSourceState,
     rule: &CreepSourceRule,
 ) -> Result<(), CreepError> {
@@ -745,9 +800,11 @@ fn grow_source(
             let Some(&cell) = state.order.get(state.cursor as usize) else {
                 break;
             };
+            let was_unsupported = field.unsupported(cell);
             if field.add_support(cell)? {
                 claimed += 1;
             }
+            attribution.claim(cell, (state.entity, state.faction), was_unsupported);
             state.cursor += 1;
         }
         if state.cursor as usize >= state.order.len() {
@@ -761,7 +818,12 @@ fn grow_source(
 /// Adds a tick to `patch`'s accumulator and takes each decay step it completes: the next
 /// `cells_per_step` cells still without support lose their creep; a cell supported again is
 /// passed and keeps it.
-fn recede_patch(field: &mut CreepField, patch: &mut RecessionPatch, decay: CreepDecay) {
+fn recede_patch(
+    field: &mut CreepField,
+    attribution: &mut CreepAttribution,
+    patch: &mut RecessionPatch,
+    decay: CreepDecay,
+) {
     patch.acc += SimScalar::ONE;
     while patch.acc >= decay.step_ticks && (patch.cursor as usize) < patch.cells.len() {
         patch.acc -= decay.step_ticks;
@@ -773,6 +835,7 @@ fn recede_patch(field: &mut CreepField, patch: &mut RecessionPatch, decay: Creep
             patch.cursor += 1;
             if field.unsupported(cell) && field.has_creep_index(cell) {
                 field.clear(cell);
+                attribution.remove(cell);
                 removed += 1;
             }
         }

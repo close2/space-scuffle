@@ -34,6 +34,10 @@
 // A `targets` entry may set `test_threads: Some(n)`: the gate then runs that executable with
 // `--test-threads=n` instead of libtest's one thread per CPU, to bound its peak memory.
 //
+// A `targets` entry may set `full_only: true`: only `cargo gate full` (and CI) runs it. `package` and
+// `merge` leave it out of every selection, whatever selected it, and a `package` stamp stands in for
+// `full` only if it holds the target (crates/gate/src/stamp.rs). Q0252 item 4 (owner, 2026-12-19).
+//
 // A `targets` entry may set `shard: Some(k)`: CI's job for shard k of its matrix runs it
 // (`cargo gate full` with SPACE_SCUFFLE_GATE_SHARD=k/n, crates/gate/src/shard.rs); the last shard
 // runs every target with no `shard`, clippy, the doc tests and the commands. Shards 1 and 2 hold
@@ -122,7 +126,9 @@ SuiteCatalog(
         "client/air_indicator_tests": (class: Slow, test_threads: Some(2)),
         "sim_core/sc2_who_wins_matchup_matrix_tests": (class: Slow),
         "sim_core/horizon_battle_checks_tests": (class: Slow),
-        "sim_core/horizon_guard_tests": (class: Slow),
+        // Full tier only (owner, Q0252 item 4, 2026-12-19): about 40 minutes, run by `cargo gate full` on
+        // `main` and by CI, not by `package` or `merge`.
+        "sim_core/horizon_guard_tests": (class: Slow, full_only: true),
         // Every melee attacker against every structure row from eight bearings (plan
         // 2026-12-11-melee-reach-to-small-structures P-1): about 90 s on four threads.
         "sim_core/melee_structure_reach_tests": (class: Slow),
@@ -140,18 +146,21 @@ SuiteCatalog(
         // Each also runs when its own file or a support file it loads changes; the rules below
         // add the renderer, HUD-window, live-sync and shader paths. The caps below bound the
         // binaries whose in-process apps and children together passed 6 GiB (Amendment 4).
+        // Every other GPU target is capped at 4, CI's four CPUs: on lavapipe nothing serialises
+        // the children, and libtest's default of one thread per CPU would start 16 clients at
+        // once on the development server (note 2026-12-18-gpu-lavapipe-default D-3).
         // Two parents, each a whole skirmish client in a window child (the HUD and the hangar,
         // B-230). On lavapipe (CI) libtest's four threads ran both at once: 9.4 GiB anonymous plus
         // 8.9 GiB shared (Xvfb and lavapipe images), 14.1 GiB in all, measured on four CPUs; it
         // lost the 16 GB runner in runs 46247520093, 46255211561, 46293107059 and 46296316345.
         // One thread: 7.7 GiB.
         "client/battle_hud_window_tests": (class: Gpu, test_threads: Some(1)),
-        "client/battle_result_window_tests": (class: Gpu),
+        "client/battle_result_window_tests": (class: Gpu, test_threads: Some(4)),
         // The capture path (plan 2026-11-17-gpu-test-readback T-1): one lab program as a window
         // child and as an offscreen child, compared pixel for pixel.
-        "client/capture_path_gpu_tests": (class: Gpu, shard: Some(1)),
-        "client/combat_fx_slot_gpu_tests": (class: Gpu),
-        "client/concealment_gpu_tests": (class: Gpu),
+        "client/capture_path_gpu_tests": (class: Gpu, test_threads: Some(4), shard: Some(1)),
+        "client/combat_fx_slot_gpu_tests": (class: Gpu, test_threads: Some(4)),
+        "client/concealment_gpu_tests": (class: Gpu, test_threads: Some(4)),
         // A matted atlas in the glass bubble (plan 2026-12-09-grey-backdrop-ml-matting WP-C, G-2 and
         // G-3): one Visual Lab child and three shots of one sphere; the parent bakes the plated
         // fixture first, so the plates import selects it too.
@@ -167,7 +176,7 @@ SuiteCatalog(
             "assets/{shaders/glass_shadow.wgsl,catalog/bubble_optics.ron}",
         ]),
         // The burrowed mover on screen (plan 2026-12-08-zerg-burrow C-3).
-        "client/burrow_mover_gpu_tests": (class: Gpu),
+        "client/burrow_mover_gpu_tests": (class: Gpu, test_threads: Some(4)),
         // The attack snapshot on real shaders (plan 2026-11-24-attacker-snapshot WP3): two children,
         // three shots and a sandbox watch. Each child is a whole skirmish client; on lavapipe (CI)
         // the two ran at once and left 2.4 GB of the 16 GB runner (run 46074381310): one thread.
@@ -194,6 +203,10 @@ SuiteCatalog(
         "client/fog_of_war_gpu_tests": (class: Gpu, test_threads: Some(1), triggers: [
             "crates/client/src/{fog_of_war/**,battle_pipeline/fog.rs,battle_pipeline/fog_field.rs,battle_hud/fog.rs,terrain/**,runtime_battle/scene.rs}",
             "assets/{shaders/fog_of_war.wgsl,shaders/terrain.wgsl,catalog/fog_of_war.ron}",
+            // T-9 (plan 2026-12-16-map-look): a doodad sprite drawn close up by terrain_preview.
+            "crates/client/src/{doodads/**,bin/terrain_preview.rs}",
+            "crates/asset_baker/src/{doodads.rs,doodads/**}",
+            "assets/{shaders/doodad.wgsl,catalog/doodads.ron,textures/doodads/**}",
         ]),
         // Creep on the ground and on the minimap (plan 2026-12-02-creep WP8, CR-13): three parents,
         // each a whole skirmish client in its window child (the shipped map, the second map and
@@ -205,59 +218,66 @@ SuiteCatalog(
             "assets/{scenarios/swarm_skirmish.ron,media/interim_placeholders.ron}",
             "crates/sim_core/src/creep/**",
         ]),
+        // Terrain decals (plan 2026-12-16-map-look WP4, D-7): four `terrain_preview` children,
+        // top-down captures of one decal on flat ground and on a ramp, with and without fog.
+        "client/terrain_decal_gpu_tests": (class: Gpu, test_threads: Some(1), triggers: [
+            "crates/client/src/{terrain/**,bin/terrain_preview.rs,fog_of_war/look.rs}",
+            "crates/asset_baker/src/{doodads.rs,doodads/**}",
+            "assets/{shaders/terrain.wgsl,shaders/fog_of_war.wgsl,catalog/doodads.ron,catalog/fog_of_war.ron,textures/doodads/**}",
+        ]),
         // A selected structure's rally (plan 2026-11-23-production-queue WP5): one child, three
         // shots.
-        "client/rally_gpu_tests": (class: Gpu),
+        "client/rally_gpu_tests": (class: Gpu, test_threads: Some(4)),
         // A selected unit's order path (plan 2026-12-02-small-fixes-round N-4, B-249): one child,
         // three shots.
-        "client/order_path_gpu_tests": (class: Gpu),
+        "client/order_path_gpu_tests": (class: Gpu, test_threads: Some(4)),
         // Review captures of the air shadow over a cliff (plan 2026-11-30-terrain-and-air-indicators
         // §6.2): an ignored parent that runs one child only when its review variable is set.
-        "client/air_indicator_review_gpu_tests": (class: Gpu),
+        "client/air_indicator_review_gpu_tests": (class: Gpu, test_threads: Some(4)),
         // Captures of Graviton Beam's lift, Neural Parasite's control and Microbial Shroud's cloud
         // (plan 2026-12-08-control-spells §7, WP5): an ignored parent that runs one child only
         // when its capture variable is set.
-        "client/control_spells_gpu_tests": (class: Gpu),
+        "client/control_spells_gpu_tests": (class: Gpu, test_threads: Some(4)),
         // Review captures of a garrisoned Bunker firing (plan 2026-12-09-bunker-garrison WP5):
         // an ignored parent that runs one child only when its review variable is set.
-        "client/garrison_review_gpu_tests": (class: Gpu),
+        "client/garrison_review_gpu_tests": (class: Gpu, test_threads: Some(4)),
         // GPU captures of a cliff walker's glide and a cliff jumper's flight (plan
         // 2026-12-10-cliff-walkers-and-jumpers P-15, WP4): an ignored parent that runs its
         // children only when its capture variable is set.
-        "client/cliff_movers_gpu_tests": (class: Gpu),
+        "client/cliff_movers_gpu_tests": (class: Gpu, test_threads: Some(4)),
         // Review captures of ground units on a straight diagonal cliff (plan
         // 2026-12-01-straight-diagonal-cliffs §5.2): an ignored parent that runs one child only
         // when its review variable is set. Its CPU twin, `client/diagonal_cliff_tests`, is a
         // `fast` target and needs no entry: every change under crates/client selects it.
-        "client/diagonal_cliff_review_gpu_tests": (class: Gpu),
+        "client/diagonal_cliff_review_gpu_tests": (class: Gpu, test_threads: Some(4)),
         // Review captures of a consumed builder becoming its building (plan
         // 2026-12-10-faction-construction §10, WP5): an ignored parent that runs one child only
         // when its review variable is set.
-        "client/faction_construction_review_gpu_tests": (class: Gpu),
+        "client/faction_construction_review_gpu_tests": (class: Gpu, test_threads: Some(4)),
         // A body drawn tangent to a cliff wall is not cut by the cliff (plan
         // 2026-11-30-terrain-and-air-indicators G-1): one offscreen child, two shots.
-        "client/cliff_contact_gpu_tests": (class: Gpu, shard: Some(1), triggers: [
+        "client/cliff_contact_gpu_tests": (class: Gpu, test_threads: Some(4), shard: Some(1), triggers: [
             "crates/client/src/{terrain/**,scene_controller.rs,bubble_shader.rs}",
             "assets/shaders/terrain*",
         ]),
         // A reused render entity renders as a fresh one (plan 2026-11-29-render-entity-pool R-8):
         // two offscreen children, three shots each, compared bit for bit.
-        "client/render_pool_gpu_tests": (class: Gpu, shard: Some(2), triggers: [
+        "client/render_pool_gpu_tests": (class: Gpu, test_threads: Some(4), shard: Some(2), triggers: [
             "crates/client/src/{scene_controller.rs,render_pool.rs,indicators.rs,bubble_shader.rs}",
         ]),
         // Mode atlases in a real battle (plan 2026-11-09-effect-visualization WP13): one child,
         // three shots.
-        "client/mode_atlas_gpu_tests": (class: Gpu),
-        "client/dome_fill_tests": (class: Gpu),
+        "client/mode_atlas_gpu_tests": (class: Gpu, test_threads: Some(4)),
+        "client/dome_fill_tests": (class: Gpu, test_threads: Some(4)),
         // The low-health look (plan 2026-11-09-effect-visualization Amendment 33, B-120): one
         // child, fourteen shots of one bubble.
-        "client/damage_look_gpu_tests": (class: Gpu, shard: Some(1)),
+        "client/damage_look_gpu_tests": (class: Gpu, test_threads: Some(4), shard: Some(1)),
         // The heaviest target under CI's per-target limit (13 GiB, ci.yml): 12.2 GiB of anonymous
         // plus shared memory at two threads on four CPUs, and still 11.0 GiB at one (447 s against
         // 201 s), because one windowed test holds most of it.
         "client/editor_app_tests": (class: Gpu, test_threads: Some(2), shard: Some(1)),
         // The effect blocks (plan 2026-11-09-effect-visualization WP4): one child, eight shots.
-        "client/effect_gpu_tests": (class: Gpu),
+        "client/effect_gpu_tests": (class: Gpu, test_threads: Some(4)),
         // The slice's effects (WP6b): three parents, three lab children each, at 1280x720. One
         // thread: each child is a whole client, and on lavapipe they would run at once.
         "client/effect_slice_gpu_tests": (class: Gpu, test_threads: Some(1), shard: Some(1)),
@@ -269,15 +289,15 @@ SuiteCatalog(
         // render the identity scene (GPU aging with read-back, CPU aging, forced full copies).
         // Selected like the identity scene: `effects/**`, `assets/shaders/**`, `effects.ron`.
         "client/decal_age_gpu_tests": (class: Gpu, test_threads: Some(1), shard: Some(2)),
-        "client/flipbook_clock_gpu_tests": (class: Gpu),
-        "client/lab_portrait_gpu_tests": (class: Gpu),
+        "client/flipbook_clock_gpu_tests": (class: Gpu, test_threads: Some(4)),
+        "client/lab_portrait_gpu_tests": (class: Gpu, test_threads: Some(4)),
         // On lavapipe (CI) a GPU child keeps its textures in host memory and no GPU lock
         // serializes the children, so each test thread runs a whole client at once: four threads
         // reached 10.6 GiB of private memory (20 GiB of RSS) and lost the 16 GB CI runner; one
         // thread peaks at 4.1 GiB (Amendment 5). On radv the GPU lock serializes the children anyway.
         "client/gpu_validation_tests": (class: Gpu, test_threads: Some(1), shard: Some(1)),
         "client/lab_scene_tests": (class: Gpu, test_threads: Some(4), shard: Some(1)),
-        "client/round2_visual_tests": (class: Gpu),
+        "client/round2_visual_tests": (class: Gpu, test_threads: Some(4)),
         // Seventeen in-process battle apps and one offscreen client child. At libtest's four
         // threads it reached 9.2 GiB anonymous on CI (run 46290520730) and, with the child's
         // shared memory, 10.9 GiB in all measured; at two, 9.0 GiB in 41 s on four CPUs.
@@ -300,13 +320,13 @@ SuiteCatalog(
         // Area and tether looks (plan 2026-11-09-effect-visualization WP10): one parent, a whole
         // skirmish client in its child. One thread, as for the status looks.
         "client/area_link_gpu_tests": (class: Gpu, test_threads: Some(1), shard: Some(1)),
-        "client/terrain_tests": (class: Gpu),
+        "client/terrain_tests": (class: Gpu, test_threads: Some(4)),
         // The frame-budget smoke run renders the 400-unit scenario through the real renderer.
         // Exclusive (B-394): its 400-unit child measures a frame window under a 120 s limit and
         // timed out after waiting 185 s for the GPU lock beside two other GPU targets; alone it
         // passes in about 51 s (18 of 18 tests). Evidence: ~/scratch/logs/gate/5e9757b15ab249d9702a02bbd3c2b7a739398d17/package/lanes.tsv and the
         // client__*.log files there; DESIGN.md §4 B-394.
-        "client_diagnostics/frame_budget_tests": (class: Gpu, exclusive: true, triggers: [
+        "client_diagnostics/frame_budget_tests": (class: Gpu, exclusive: true, test_threads: Some(4), triggers: [
             "crates/client/src/{bubble_shader.rs,bubble_optics.rs,render_compatibility.rs,flipbook_clock.rs,vfx.rs,vfx/**,smog/**,terrain/**,camera.rs}",
             "crates/client/tests/support/gpu_run.rs",
         ]),
@@ -329,7 +349,7 @@ SuiteCatalog(
         // lane overlapped another GPU target; alone the target passes (133 tests, recorded median
         // 24 s). Evidence: ~/scratch/logs/gate/5e9757b15ab249d9702a02bbd3c2b7a739398d17/package/lanes.tsv and the
         // client__*.log files there; DESIGN.md §4 B-394.
-        "client_diagnostics/lib": (class: Gpu, exclusive: true, triggers: [
+        "client_diagnostics/lib": (class: Gpu, exclusive: true, test_threads: Some(4), triggers: [
             "crates/client/src/{bubble_shader.rs,render_compatibility.rs}",
             "crates/client/tests/support/gpu_run.rs",
         ]),
@@ -349,9 +369,13 @@ SuiteCatalog(
         // and the run hung for 26,440 s at 61.7 GiB and 0.3 CPU-seconds; alone it passed in 415 s.
         // Evidence: ~/scratch/logs/gate/e98eddc8eb7e3146b797d25045433d754cd18e74/package/lanes.tsv
         // and client__sync_allocation_count_tests.log there (estimate_mib 58293, the hang's row).
-        "client/sync_allocation_count_tests": (class: Valgrind, exclusive: true, test_threads: Some(1), shard: Some(2), triggers: [
+        // Full tier only (owner, Q0252 item 4, 2026-12-19): about 50 minutes, run by `cargo gate full` on
+        // `main` and by CI, not by `package` or `merge`.
+        "client/sync_allocation_count_tests": (class: Valgrind, exclusive: true, full_only: true, test_threads: Some(1), shard: Some(2), triggers: [
             "crates/client/src/{battle_pipeline/**,presentation.rs,runtime_battle/**,player_presentation/**,effects/**,battle_hud/attack_snapshots.rs,minimap/**,fog_of_war/**,creep/**}",
             "crates/client/src/{scene_controller.rs,render_pool.rs,indicators.rs,bubble_shader.rs}",
+            // The doodad cover writer runs in the running live child (plan 2026-12-16-map-look T-5).
+            "crates/client/src/doodads/**",
         ]),
         // Valgrind: counts the effect engine's steady-state allocations (plan
         // 2026-11-10-spellcaster-mechanics D-18).
@@ -887,6 +911,9 @@ SuiteCatalog(
                 "asset_baker/ledger_tests",
                 "asset_baker/handin_tests",
                 "asset_baker/pin_tests",
+                // The `stills` block and the g3 still text (plan
+                // 2026-12-16-neutral-images-with-alpha, T-1 to T-3).
+                "asset_baker/sprite_bake_tests",
                 "client/player_presentation_tests",
                 "client/runtime_media_tests",
                 "client/mode_atlas_gpu_tests",
@@ -919,6 +946,25 @@ SuiteCatalog(
             ],
         ),
         (
+            // The doodad catalog (plan 2026-12-16-map-look D-8): the baker's tests validate it
+            // against the maps and the baked decal layers, the client loads it from the runtime
+            // root, and a battle loads it with its map's decoration sidecar (D-9; the sidecars,
+            // `assets/maps/*.decor.ron`, are WP7's and fall under "maps and scenarios").
+            name: "doodads and decorations",
+            paths: ["assets/catalog/doodads.ron"],
+            targets: [
+                "asset_baker/doodad_tests",
+                // The map editor's Decor tool reads the catalog's looks and scatter rules (WP6).
+                "client/editor_core_tests",
+                "client/editor_entity_placement_tests",
+                "client/runtime_assets_tests",
+                "client/runtime_battle_tests",
+                "client/terrain_decal_gpu_tests",
+                "client/fog_of_war_gpu_tests",
+                "client/sync_steady_state_tests",
+            ],
+        ),
+        (
             name: "maps and scenarios",
             paths: ["assets/maps/**", "assets/scenarios/**"],
             crates: ["sim_map", "sim_core", "sim_fixtures"],
@@ -930,6 +976,10 @@ SuiteCatalog(
                 "client_diagnostics/showcase_storyboard_tests",
                 // Plays the shipped Swarm start (plan 2026-12-15-swarm-playable WP6).
                 "client/swarm_card_live_tests",
+                // Validates every map's decoration sidecar and places decals on every map; the
+                // decal GPU test draws `showcase_canyon` (plan 2026-12-16-map-look WP4).
+                "asset_baker/doodad_tests",
+                "client/terrain_decal_gpu_tests",
             ],
         ),
         (
@@ -962,12 +1012,19 @@ SuiteCatalog(
                 "asset_baker/plates_tests",
                 "asset_baker/effect_texture_tests",
                 "asset_baker/image_client_tests",
+                // `map-art` reads the shipped budget (plan 2026-12-16-map-look, WP2).
+                "asset_baker/map_art_tests",
+                // `generate-still` reads the shipped budget (plan
+                // 2026-12-16-neutral-images-with-alpha, Amendment 1).
+                "asset_baker/sprite_bake_tests",
                 "asset_baker/effect_veo_tests",
                 "asset_baker/mode_media_tests",
                 "asset_baker/provenance_tests",
                 // Real donors' atlases, records and clips are copied into its bundles.
                 "asset_baker/placeholder_tests",
                 "asset_baker/terrain_assets_tests",
+                // The baked decal layers and their provenance (plan 2026-12-16-map-look WP4).
+                "asset_baker/doodad_tests",
                 "client/runtime_media_tests",
                 "client/round2_visual_tests",
                 "client/mode_atlas_gpu_tests",
@@ -986,6 +1043,8 @@ SuiteCatalog(
                 "asset_baker/provenance_tests",
                 "asset_baker/bake_integrity_tests",
                 "asset_baker/placeholder_tests",
+                // The decal provenance cites its ledger requests (plan 2026-12-16-map-look WP4).
+                "asset_baker/doodad_tests",
             ],
         ),
         (
@@ -1070,6 +1129,8 @@ SuiteCatalog(
             "client/runtime_assets_tests",
             "client/lab_scene_tests",
             "client_diagnostics/palette_fixture_tests",
+            // The editor's Decor tool calls the baker's validation and region scatter (map-look WP6).
+            "client/editor_core_tests",
         ],
         // Its `gpu` targets run by their triggers.
         "client": [

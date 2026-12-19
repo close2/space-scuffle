@@ -168,15 +168,18 @@ Development runs on a shared VM whose physical **AMD Radeon RX 580** is shared w
 the machine also has software Vulkan (`lavapipe`). Every agent follows these rules, with the commands, lock and
 driver, memory and disk details of [`docs/guides/gpu-and-disk.md`](docs/guides/gpu-and-disk.md):
 
-- **Use the physical GPU** by default for every GPU task: rendering, visual checks, validation runs and GPU tests.
+- **The physical GPU is for speed and GPU performance only (Q0250).** Correctness work (GPU tests, visual checks,
+  validation runs) may run on software Vulkan (`lavapipe`), which needs no lock. Use the physical GPU where it
+  makes a run faster or where real GPU performance is measured (frame budgets, performance captures, tests that
+  assert a GPU-time budget); such a run or test names the physical GPU and never measures `lavapipe` as if it were
+  the GPU.
 - **Hold the GPU lock per command, never for hours.** Wrap each command that runs on the physical GPU in
   `with-gpu-lock`, one test process or one capture at a time, never a whole test suite or session; this includes
   running `client` or any other binary with no driver selected. Select the driver with both `WGPU_BACKEND=vulkan`
   and `VK_ICD_FILENAMES`. Raise the lock's timeout only for a single long command.
-- **Software Vulkan is the fallback, not the default:** use `lavapipe` only where no physical GPU exists (CI) or to
-  reproduce a CI result exactly. It needs no lock.
-- **GPU tests lock the GPU themselves, one test child at a time,** through `crates/client/tests/support/gpu_run.rs`.
-  Run `cargo test --workspace` as it is and never wrap it in `with-gpu-lock`.
+- **GPU tests choose their driver through `crates/client/tests/support/gpu_run.rs`:** correctness children on the
+  driver the guide names, physical children on the RX 580, each physical child under the GPU lock taken by the
+  harness. Run `cargo test --workspace` as it is and never wrap it in `with-gpu-lock`.
 - **Gates take the gate lock by priority (owner decision Q0252).** `cargo gate` queues for `~/scratch/gate.lock`
   across all worktrees and is served landings (`merge`) first, then `quick`, then `package` and `full`. One `quick`
   gate may run beside a `package` or `full` gate while the slice's anonymous memory stays below the guide's

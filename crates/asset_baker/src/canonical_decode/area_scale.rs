@@ -26,13 +26,16 @@ use super::ConvertError;
 /// The taps of one output pixel along one axis: its first source pixel and the integer weight
 /// of each source pixel from there on.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct AxisTaps {
-    first: usize,
-    weights: Vec<u32>,
+pub(crate) struct AxisTaps {
+    /// The first source pixel the output pixel covers.
+    pub(crate) first: usize,
+    /// The integer weight of each source pixel from `first` on; they sum to the source size.
+    pub(crate) weights: Vec<u32>,
 }
 
-/// The area filter from `source` to `output` pixels along one axis.
-fn axis_taps(source: u32, output: u32) -> Vec<AxisTaps> {
+/// The area filter from `source` to `output` pixels along one axis (also the sprite bake's,
+/// [`crate::sprite_bake`]).
+pub(crate) fn axis_taps(source: u32, output: u32) -> Vec<AxisTaps> {
     let (s, d) = (u64::from(source), u64::from(output));
     (0..d)
         .map(|i| {

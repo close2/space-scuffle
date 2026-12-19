@@ -421,6 +421,11 @@ fn named_generation(event: &LedgerEvent) -> Option<(&str, &str, Option<&str>)> {
             style_version: Some(id),
             prompt,
             ..
+        }
+        | LedgerEvent::ExternalStillDownloaded {
+            style_version: Some(id),
+            prompt,
+            ..
         } => Some((id, prompt, None)),
         LedgerEvent::ExternalDownloaded {
             style_version: Some(id),
@@ -455,7 +460,11 @@ pub fn check_ledger_generations(
     for numbered in ledger {
         let event = &numbered.record.event;
         if let Some((id, prompt, negative)) = named_generation(event) {
-            let image = matches!(event, LedgerEvent::ImageRequestStarted { .. });
+            let image = matches!(
+                event,
+                LedgerEvent::ImageRequestStarted { .. }
+                    | LedgerEvent::ExternalStillDownloaded { .. }
+            );
             let result = if image {
                 generations.check_sent_still(id, prompt)
             } else {
@@ -665,6 +674,7 @@ mod tests {
                     source_sha256: None,
                     seed: None,
                     style_version: Some("b".to_string()),
+                    generation_config: None,
                 },
             },
         };

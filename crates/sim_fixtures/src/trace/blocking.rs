@@ -18,8 +18,8 @@
 //! - **stall give-ups** ([`BlockingMetrics::stall_giveups`]): the `NoProgress` and
 //!   `PursuitAbandoned` route outcomes, orders given up because the unit stopped gaining ground.
 //!
-//! Every counted reversal is also kept as a [`ReversalEvent`] (tick, unit, position and both
-//! steps), so a run's reversals can be attributed to units and places
+//! Every counted reversal is also kept as a [`ReversalEvent`] (tick, unit, position, both steps
+//! and its class of plan `2026-11-19-crowd-edge-steering` §1.2, [`super::reversal_class`]), so a run's reversals can be attributed to units and places
 //! ([`BlockingMeter::reversal_events`]; the route trace writes them as `reversals.csv`, plan
 //! `2026-11-18-structure-contact` Amendment 1).
 //!
@@ -40,10 +40,14 @@
 //! - A unit's first observed tick never counts a reversal: it has no previous step.
 //! - Counts are per owner slot and never decrease.
 
+use super::reversal_class::{
+    classify, crosses_line, FriendTrack, ReversalClass, ReversalClassCounts, ReversalFacts,
+    RouteMark, UnitTrack,
+};
 use super::{attack_target, in_band, to_f64, Reach};
 use sim_core::movement::RouteOutcomeKind;
 use sim_core::{Entity, SimWorld, UnitArchetype};
-use sim_types::{EntityId, PlayerId, SimVec2, UnitOrder};
+use sim_types::{EntityId, PlayerId, SimScalar, SimVec2, UnitOrder};
 use std::collections::BTreeMap;
 
 /// Gap between body edges, world units, within which a friend counts as blocking an attacker:
@@ -136,6 +140,8 @@ pub struct ReversalEvent {
     pub now: (f64, f64),
     /// Whether the unit's proposed steps reversed too ([`BlockingMetrics::proposal_reversals`]).
     pub proposal: bool,
+    /// Its class ([`super::reversal_class`]); [`ReversalClass::Contact`] iff `proposal` is false.
+    pub class: ReversalClass,
 }
 
 /// A unit's last observed step and intent.
@@ -145,6 +151,69 @@ struct LastStep {
     /// The step the unit proposed (`SimWorld::proposed_step`), if it proposed one.
     proposed: Option<(f64, f64)>,
     intent: Intent,
+    /// Its centre after the step, world units.
+    position: (f64, f64),
+    /// Its funnel route after the step.
+    route: RouteMark,
+    /// Its next waypoint after the step, world units, if it has a route.
+    next_waypoint: Option<(f64, f64)>,
+    /// The surround walk's distance walked after the step (`MovementMemory::flank_walked`).
+    flank_walked: SimScalar,
+    /// Whether the surround walk stepped on this tick: active after it, or its distance changed.
+    walked: bool,
+    /// Its owner slot.
+    owner: u8,
+    /// Its collision radius, world units.
+    radius: f64,
+    /// What steering saw of it when this tick started: its state after the tick before, if
+    /// observed.
+    start: Option<TickStart>,
+}
+
+/// A unit as steering saw it at the start of a tick: the tick-start snapshot every pipeline
+/// decides its step from.
+#[derive(Debug, Clone, Copy)]
+struct TickStart {
+    /// Its centre, world units.
+    position: (f64, f64),
+    /// Its next waypoint, world units, if it had a route.
+    next_waypoint: Option<(f64, f64)>,
+}
+
+impl LastStep {
+    /// The step `entity` (`id`, of archetype `arch`) took on the tick `world` has just stepped;
+    /// `last` is its step of the tick before, if observed.
+    fn of(
+        world: &SimWorld,
+        id: EntityId,
+        entity: &Entity,
+        arch: &UnitArchetype,
+        last: Option<&Self>,
+    ) -> Self {
+        let memory = &entity.movement;
+        Self {
+            velocity: (to_f64(entity.velocity.x), to_f64(entity.velocity.y)),
+            proposed: world
+                .proposed_step(id)
+                .map(|step| (to_f64(step.x), to_f64(step.y))),
+            intent: Intent::of(entity),
+            position: (to_f64(entity.position.x), to_f64(entity.position.y)),
+            route: RouteMark::of(&entity.current_funnel_waypoints),
+            next_waypoint: entity
+                .current_funnel_waypoints
+                .first()
+                .map(|point| (to_f64(point.x), to_f64(point.y))),
+            flank_walked: memory.flank_walked,
+            walked: memory.flank_active
+                || last.is_some_and(|last| last.flank_walked != memory.flank_walked),
+            owner: entity.owner.0,
+            radius: to_f64(arch.collision_radius),
+            start: last.map(|last| TickStart {
+                position: last.position,
+                next_waypoint: last.next_waypoint,
+            }),
+        }
+    }
 }
 
 /// Counts the blocking metrics of a battle, one [`Self::observe`] per tick.
@@ -158,6 +227,8 @@ pub struct BlockingMeter {
     unit_reversals: BTreeMap<EntityId, u32>,
     /// Every counted reversal, in the order counted (tick, then entity).
     events: Vec<ReversalEvent>,
+    /// Reversals per owner slot and class.
+    classes: BTreeMap<u8, ReversalClassCounts>,
 }
 
 impl BlockingMeter {
@@ -187,44 +258,92 @@ impl BlockingMeter {
             let Ok(arch) = world.catalog.get(entity.unit_type_id) else {
                 continue;
             };
-            let velocity = (to_f64(entity.velocity.x), to_f64(entity.velocity.y));
-            let proposed = world
-                .proposed_step(id)
-                .map(|step| (to_f64(step.x), to_f64(step.y)));
-            let intent = Intent::of(entity);
-            if let Some(last) = self.last.get(&id) {
-                if last.intent == intent
-                    && is_reversal(last.velocity, velocity)
+            let last = self.last.get(&id);
+            let now = LastStep::of(world, id, entity, arch, last);
+            if let Some(last) = last {
+                if last.intent == now.intent
+                    && is_reversal(last.velocity, now.velocity)
                     && !excused(world, entity, arch)
                 {
-                    let proposal = last
-                        .proposed
-                        .zip(proposed)
-                        .is_some_and(|(before, now)| is_reversal(before, now));
-                    self.count_reversal(ReversalEvent {
-                        tick: world.current_tick,
-                        entity: id,
-                        owner: entity.owner.0,
-                        position: (to_f64(entity.position.x), to_f64(entity.position.y)),
-                        before: last.velocity,
-                        now: velocity,
-                        proposal,
-                    });
+                    let event = self.reversal_event(world, entity, last, &now);
+                    self.count_reversal(event);
                 }
             }
             if is_blocked_attacker(world, entity, arch) {
                 self.owner(entity.owner).blocked_attacker_ticks += 1;
             }
-            seen.insert(
-                id,
-                LastStep {
-                    velocity,
-                    proposed,
-                    intent,
-                },
-            );
+            seen.insert(id, now);
         }
         self.last = seen;
+    }
+
+    /// The reversal of `entity` from its step `last` to its step `now`, with its class.
+    fn reversal_event(
+        &self,
+        world: &SimWorld,
+        entity: &Entity,
+        last: &LastStep,
+        now: &LastStep,
+    ) -> ReversalEvent {
+        let proposal = last
+            .proposed
+            .zip(now.proposed)
+            .is_some_and(|(before, after)| is_reversal(before, after));
+        let facts = ReversalFacts {
+            proposal,
+            route_adopted: now.route.adopted_after(last.route),
+            walked: last.walked || now.walked,
+            crossing: proposal && self.friend_crossed(entity.id, last),
+        };
+        ReversalEvent {
+            tick: world.current_tick,
+            entity: entity.id,
+            owner: entity.owner.0,
+            position: now.position,
+            before: last.velocity,
+            now: now.velocity,
+            proposal,
+            class: classify(facts),
+        }
+    }
+
+    /// Whether a friend of the unit `id` crossed its line between the starts of the two ticks
+    /// of a reversal ([`crosses_line`]): the tick-start snapshots the two steps were decided
+    /// from. `last` is the unit's step on the earlier tick; the later tick started from the
+    /// state it left, which the meter holds for every unit. The line is the way to the unit's
+    /// next waypoint at the earlier start (steering's reference, which it bends), or without a
+    /// route the step it proposed (or took) on the earlier tick.
+    fn friend_crossed(&self, id: EntityId, last: &LastStep) -> bool {
+        let Some(start) = last.start else {
+            return false;
+        };
+        let unit = UnitTrack {
+            before: start.position,
+            now: last.position,
+            line: start.next_waypoint.map_or_else(
+                || last.proposed.unwrap_or(last.velocity),
+                |point| (point.0 - start.position.0, point.1 - start.position.1),
+            ),
+        };
+        self.last.iter().any(|(&friend_id, friend)| {
+            let Some(friend_start) = friend.start else {
+                return false;
+            };
+            friend_id != id
+                && friend.owner == last.owner
+                && crosses_line(
+                    unit,
+                    FriendTrack {
+                        before: friend_start.position,
+                        now: friend.position,
+                        step: friend.velocity,
+                        edge_gap: (friend.position.0 - last.position.0)
+                            .hypot(friend.position.1 - last.position.1)
+                            - friend.radius
+                            - last.radius,
+                    },
+                )
+        })
     }
 
     /// The counters of `owner`; zero for an owner never seen.
@@ -253,6 +372,22 @@ impl BlockingMeter {
         &self.events
     }
 
+    /// The reversals of `owner` per class; zero for an owner never seen.
+    #[must_use]
+    pub fn classes_of_owner(&self, owner: PlayerId) -> ReversalClassCounts {
+        self.classes.get(&owner.0).copied().unwrap_or_default()
+    }
+
+    /// The reversals of every owner per class, summed.
+    #[must_use]
+    pub fn class_total(&self) -> ReversalClassCounts {
+        self.classes
+            .values()
+            .fold(ReversalClassCounts::default(), |sum, owner| {
+                sum.plus(*owner)
+            })
+    }
+
     /// Counts `event` for its owner and unit, by its class, and logs it.
     fn count_reversal(&mut self, event: ReversalEvent) {
         let metrics = self.owner(PlayerId(event.owner));
@@ -263,6 +398,10 @@ impl BlockingMeter {
             metrics.contact_reversals += 1;
         }
         *self.unit_reversals.entry(event.entity).or_default() += 1;
+        self.classes
+            .entry(event.owner)
+            .or_default()
+            .count(event.class);
         self.events.push(event);
     }
 
@@ -423,6 +562,7 @@ mod tests {
                 before: (0.125, 0.0),
                 now: (-0.125, 0.0),
                 proposal: false,
+                class: ReversalClass::Contact,
             }
         );
         assert_eq!(events[1].tick, 4);
@@ -495,6 +635,67 @@ mod tests {
             events.iter().map(|e| e.proposal).collect::<Vec<_>>(),
             [true, false]
         );
+        Ok(())
+    }
+
+    /// A proposal reversal is classed by what happened around it ([`super::super::reversal_class`]):
+    /// with a moving friend that crosses the unit's line ahead between the two tick starts it is
+    /// R-E with a crossing friend; with the same friend staying on one side it is R-E's
+    /// remainder. The unit walks a `Move` east and is set down beyond its goal at the end of its
+    /// first tick, so its proposals reverse under one order; the friend is placed by hand before
+    /// the meter looks, so the tick-start snapshots are known.
+    #[test]
+    fn proposal_reversals_are_classed_by_a_crossing_friend(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        use sim_map::{CliffLevel, GameMap, MapCell};
+        use sim_types::MoverType;
+        let at = |x: f64, y: f64| SimVec2::new(SimScalar::from_num(x), SimScalar::from_num(y));
+        let class_with =
+            |friend_now: (f64, f64)| -> Result<ReversalClass, Box<dyn std::error::Error>> {
+                let map = GameMap::new(40, 32, MapCell::default_ground(CliffLevel(0)))?;
+                let mut world = crate::world(map, 7);
+                let kind = world
+                    .catalog
+                    .archetypes()
+                    .find(|a| {
+                        a.default_locomotion.mover_type == MoverType::Ground
+                            && a.default_locomotion.max_speed > SimScalar::ZERO
+                            && !a.is_immobile_by_default()
+                    })
+                    .map(|a| a.unit_type_id)
+                    .ok_or("a mobile ground unit")?;
+                let id = world.spawn_unit(kind, PlayerId(0), at(8.0, 16.0))?;
+                // Ahead of the unit, right of its eastward line, walking north.
+                let friend = world.spawn_unit(kind, PlayerId(0), at(10.0, 15.9))?;
+                world.entities.get_mut(&friend).ok_or("friend")?.velocity = at(0.0, 0.1);
+                let order = UnitOrder::Move {
+                    target: at(16.0, 16.0),
+                };
+                world.try_issue_movement(PlayerId(0), &[id], &order, false)?;
+                let mut meter = BlockingMeter::new();
+                meter.observe(&world);
+                world.current_tick += 1;
+                world.step_movement_and_steering();
+                let body = world.entities.get_mut(&friend).ok_or("friend")?;
+                body.position = at(friend_now.0, friend_now.1);
+                body.velocity = at(0.0, 0.1);
+                let unit = world.entities.get_mut(&id).ok_or("spawned")?;
+                unit.position = at(24.0, 16.0);
+                unit.current_funnel_waypoints.clear();
+                meter.observe(&world);
+                world.current_tick += 1;
+                world.step_movement_and_steering();
+                meter.observe(&world);
+                let events = meter.reversal_events();
+                let event = events.first().ok_or("one reversal")?;
+                assert!(event.proposal, "{events:?}");
+                assert_eq!(meter.class_total().total(), 1);
+                Ok(event.class)
+            };
+        // Ahead of the unit's new place, on the old line's left: it crossed.
+        assert_eq!(class_with((25.0, 16.1))?, ReversalClass::CrossingBody);
+        // Still on the right: no crossing.
+        assert_eq!(class_with((25.0, 15.9))?, ReversalClass::OtherProposal);
         Ok(())
     }
 

@@ -21,6 +21,7 @@
 
 use crate::catalog::TestClass;
 use crate::changes::Git;
+use crate::schedule::GpuLanes;
 use crate::tier::Tier;
 use crate::GateError;
 use serde::{Deserialize, Serialize};
@@ -76,9 +77,11 @@ pub struct Stamp {
     #[serde(default)]
     pub retries: Vec<String>,
     /// The file name of the green stamp of the same tree this run reused instead of building and
-    /// testing (blueprint Amendment 3, "test a tree once"), or of the earlier tree's stamp it
-    /// carried over across a docs-only drift, running only the docs-only selection (Q0250 (a));
-    /// `None` for a run that tested. Stamps written before this field existed read as `None`.
+    /// testing (blueprint Amendment 3, "test a tree once"), of the earlier tree's stamp it
+    /// carried over across a docs-only drift, running only the docs-only selection (Q0250 (a)),
+    /// or of the `package` or `merge` stamp a delta `full` run stood on, running only what that
+    /// stamp does not vouch for ([`Stamp::delta_base`], Q0252 item 4); `None` for a run that
+    /// tested everything it selected. Stamps written before this field existed read as `None`.
     #[serde(default)]
     pub reused: Option<String>,
     /// The largest `anon` of the user slice during the test phase, in MiB. Older stamps read as
@@ -104,25 +107,41 @@ pub struct Stamp {
     /// The steps this run did not run again, for the same reason. Older stamps read as none.
     #[serde(default)]
     pub resumed_steps: Vec<String>,
+    /// How the run's GPU jobs shared the lanes, which decides what their peaks mean
+    /// ([`peak_estimates`]; note 2026-12-18-gpu-lavapipe-default D-5). `None` for a stamp that
+    /// ran no targets, and for older stamps, which ran [`GpuLanes::Serial`].
+    #[serde(default)]
+    pub gpu_lanes: Option<GpuLanes>,
 }
 
 /// How many recent runs of a target on this host its memory estimate looks back over.
 pub const ESTIMATE_RUNS: usize = 5;
 
 /// Each target's memory estimate in MiB: the largest `peak_anon_mib` among its
-/// [`ESTIMATE_RUNS`] most recent recorded peaks in stamps of `host` (plan §3.3). Targets with
-/// no recorded peak on this host are absent.
+/// [`ESTIMATE_RUNS`] most recent recorded peaks in stamps of `host` (plan §3.3). A `gpu`
+/// target's peaks count only from stamps measured under `gpu_lanes`
+/// ([`Stamp::measured_gpu_lanes`]), because a `lavapipe` child keeps its textures in host memory
+/// and a `radv` child does not. Targets with no such peak on this host are absent, so they run
+/// alone once (L-2) and are measured.
 #[must_use]
-pub fn peak_estimates(stamps: &[Stamp], host: &str) -> std::collections::BTreeMap<String, u64> {
+pub fn peak_estimates(
+    stamps: &[Stamp],
+    host: &str,
+    gpu_lanes: GpuLanes,
+) -> std::collections::BTreeMap<String, u64> {
     let mut ours: Vec<&Stamp> = stamps.iter().filter(|s| s.host == host).collect();
     ours.sort_by_key(|s| std::cmp::Reverse(s.finished_unix_s));
     let mut seen: std::collections::BTreeMap<String, (usize, u64)> =
         std::collections::BTreeMap::new();
     for stamp in ours {
+        let same_lanes = stamp.measured_gpu_lanes() == gpu_lanes;
         for target in &stamp.targets {
             let Some(peak) = target.peak_anon_mib else {
                 continue;
             };
+            if target.class == TestClass::Gpu && !same_lanes {
+                continue;
+            }
             let (runs, largest) = seen.entry(target.target.clone()).or_insert((0, 0));
             if *runs < ESTIMATE_RUNS {
                 *runs += 1;
@@ -174,6 +193,11 @@ pub fn accepted_tiers(tier: Tier) -> &'static [Tier] {
     }
 }
 
+/// The tiers whose green stamp of the same tree a `full` run may stand on as a delta run, in
+/// order of preference ([`Stamp::delta_base`]): a `package` stamp vouches for every target but
+/// the `full_only` ones, a `merge` stamp only for what it ran (`select::narrow_to_delta`).
+pub const DELTA_BASE_TIERS: [Tier; 2] = [Tier::Package, Tier::Merge];
+
 /// The tree and commit of a clean working tree: what a stamp may name.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StampTree {
@@ -200,6 +224,13 @@ impl StampTree {
 }
 
 impl Stamp {
+    /// The GPU lane policy the run's peaks were measured under: [`Stamp::gpu_lanes`], or
+    /// [`GpuLanes::Serial`] for a stamp written before the field existed.
+    #[must_use]
+    pub fn measured_gpu_lanes(&self) -> GpuLanes {
+        self.gpu_lanes.unwrap_or(GpuLanes::Serial)
+    }
+
     /// Whether every target the stamp records passed.
     #[must_use]
     pub fn is_green(&self) -> bool {
@@ -214,6 +245,22 @@ impl Stamp {
     /// # Errors
     /// Repository errors other than a dirty tree; [`Stamp::read`] errors for a candidate file.
     pub fn reusable(repo: &Git, dir: &Path, tier: Tier) -> Result<Option<Reuse>, GateError> {
+        Self::reusable_covering(repo, dir, tier, &[])
+    }
+
+    /// As [`Stamp::reusable`], and a `package` stamp stands in for `full` only when it holds every
+    /// target of `full_only` (the catalog's `full_only` targets, [`crate::SuiteCatalog::full_only_targets`]):
+    /// a `package` run leaves them out, so such a stamp has not run what `full` must run (Q0252
+    /// item 4). A `merge` run takes a `package` stamp as before.
+    ///
+    /// # Errors
+    /// As [`Stamp::reusable`].
+    pub fn reusable_covering(
+        repo: &Git,
+        dir: &Path,
+        tier: Tier,
+        full_only: &[String],
+    ) -> Result<Option<Reuse>, GateError> {
         let accepted = accepted_tiers(tier);
         if accepted.is_empty() {
             return Ok(None);
@@ -227,9 +274,48 @@ impl Stamp {
             let Some(stamp) = Self::read(dir, &head.tree, *candidate)? else {
                 continue;
             };
-            if stamp.tree == head.tree && stamp.tier == *candidate && stamp.is_green() {
+            let covers = tier != Tier::Full
+                || *candidate == Tier::Full
+                || full_only.iter().all(|name| {
+                    stamp
+                        .targets
+                        .iter()
+                        .any(|target| target.target == *name && target.passed)
+                });
+            if stamp.tree == head.tree && stamp.tier == *candidate && stamp.is_green() && covers {
                 return Ok(Some(Reuse {
                     path: dir.join(Self::file_name(&head.tree, *candidate)),
+                    stamp,
+                    head,
+                }));
+            }
+        }
+        Ok(None)
+    }
+
+    /// The green stamp in `dir` of the clean `HEAD` tree of `repo` that a `full` run may stand on
+    /// as a delta run, when [`Stamp::reusable_covering`] found none to reuse whole: the first of
+    /// [`DELTA_BASE_TIERS`] with a green stamp of exactly that tree (Q0252 item 4). The `full`
+    /// run then runs only what the stamp does not vouch for (`select::narrow_to_delta`).
+    ///
+    /// A dirty working tree has no base, because its tree hash does not name what would be
+    /// tested; a stamp of another tree or with a failed target is never a base.
+    ///
+    /// # Errors
+    /// Repository errors other than a dirty tree; [`Stamp::read`] errors for a candidate file.
+    pub fn delta_base(repo: &Git, dir: &Path) -> Result<Option<Reuse>, GateError> {
+        let head = match StampTree::of_clean_head(repo) {
+            Ok(head) => head,
+            Err(GateError::DirtyTree(_)) => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        for candidate in DELTA_BASE_TIERS {
+            let Some(stamp) = Self::read(dir, &head.tree, candidate)? else {
+                continue;
+            };
+            if stamp.tree == head.tree && stamp.tier == candidate && stamp.is_green() {
+                return Ok(Some(Reuse {
+                    path: dir.join(Self::file_name(&head.tree, candidate)),
                     stamp,
                     head,
                 }));
@@ -366,6 +452,7 @@ mod tests {
             overlapped_flakes: Vec::new(),
             resumed_targets: Vec::new(),
             resumed_steps: Vec::new(),
+            gpu_lanes: None,
         }
     }
 
@@ -439,13 +526,72 @@ mod tests {
         }
         stamps.push(run("here", 7, None));
         stamps.push(run("elsewhere", 8, Some(20_000)));
-        let estimates = peak_estimates(&stamps, "here");
+        let estimates = peak_estimates(&stamps, "here", GpuLanes::Serial);
         assert_eq!(estimates.get(&name), Some(&4_000));
         assert_eq!(
-            peak_estimates(&stamps, "nowhere").get(&name),
+            peak_estimates(&stamps, "nowhere", GpuLanes::Serial).get(&name),
             None,
             "another host's stamps are ignored"
         );
+    }
+
+    /// D-5: a `gpu` target's estimate comes only from stamps of the current GPU lane policy;
+    /// other classes count from every stamp, and a stamp without the field ran `Serial`.
+    #[test]
+    fn a_gpu_estimate_counts_only_stamps_of_the_same_gpu_lanes() -> Result<(), GateError> {
+        let run = |finished: u64, lanes: Option<GpuLanes>, peak: u64| {
+            let mut stamp = sample();
+            stamp.host = "here".to_string();
+            stamp.finished_unix_s = finished;
+            stamp.gpu_lanes = lanes;
+            stamp.targets = vec![
+                StampTarget {
+                    target: "client/g_tests".into(),
+                    class: TestClass::Gpu,
+                    wall_ms: 1,
+                    cpu_ms: None,
+                    passed: true,
+                    peak_anon_mib: Some(peak),
+                },
+                StampTarget {
+                    target: "client/lib".into(),
+                    class: TestClass::Slow,
+                    wall_ms: 1,
+                    cpu_ms: None,
+                    passed: true,
+                    peak_anon_mib: Some(peak),
+                },
+            ];
+            stamp
+        };
+        let stamps = vec![
+            run(1, None, 5_000),
+            run(2, Some(GpuLanes::Serial), 4_000),
+            run(3, Some(GpuLanes::Shared), 9_000),
+        ];
+        let serial = peak_estimates(&stamps, "here", GpuLanes::Serial);
+        assert_eq!(serial.get("client/g_tests"), Some(&5_000));
+        assert_eq!(serial.get("client/lib"), Some(&9_000));
+        let shared = peak_estimates(&stamps, "here", GpuLanes::Shared);
+        assert_eq!(shared.get("client/g_tests"), Some(&9_000));
+        assert_eq!(
+            peak_estimates(&stamps[..2], "here", GpuLanes::Shared).get("client/g_tests"),
+            None,
+            "no Shared peak yet: the gpu target runs alone once"
+        );
+
+        let old = sample().to_ron()?.replace("gpu_lanes: None,", "");
+        assert!(!old.contains("gpu_lanes"), "{old}");
+        let parsed = Stamp::from_ron(&old, Path::new("old.ron"))?;
+        assert_eq!(parsed.gpu_lanes, None);
+        assert_eq!(parsed.measured_gpu_lanes(), GpuLanes::Serial);
+        let mut shared_stamp = sample();
+        shared_stamp.gpu_lanes = Some(GpuLanes::Shared);
+        assert_eq!(
+            Stamp::from_ron(&shared_stamp.to_ron()?, Path::new("new.ron"))?,
+            shared_stamp
+        );
+        Ok(())
     }
 
     #[test]
@@ -519,6 +665,101 @@ mod tests {
         let merge = green(Tier::Merge, &tree).write(stamps.path())?;
         let reuse = Stamp::reusable(&repo, stamps.path(), Tier::Merge)?;
         assert_eq!(reuse.map(|reuse| reuse.path), Some(merge));
+        Ok(())
+    }
+
+    #[test]
+    fn a_package_stamp_stands_in_for_full_only_when_it_holds_the_full_only_targets(
+    ) -> Result<(), GateError> {
+        let (_repo_dir, repo) = repository()?;
+        let tree = repo.tree("HEAD")?;
+        let stamps = tempfile::tempdir().map_err(io(Path::new("tempdir")))?;
+        let package = green(Tier::Package, &tree);
+        package.write(stamps.path())?;
+        let held = vec!["client/sync_allocation_count_tests".to_string()];
+        assert_eq!(
+            Stamp::reusable_covering(&repo, stamps.path(), Tier::Full, &held)?,
+            None,
+            "a package stamp without the full-only target has not run it"
+        );
+        assert!(
+            Stamp::reusable_covering(&repo, stamps.path(), Tier::Merge, &held)?.is_some(),
+            "merge takes the package stamp as before"
+        );
+        assert!(Stamp::reusable_covering(&repo, stamps.path(), Tier::Full, &[])?.is_some());
+        let mut covering = package.clone();
+        covering.targets.push(StampTarget {
+            target: held[0].clone(),
+            class: TestClass::Valgrind,
+            wall_ms: 1,
+            cpu_ms: None,
+            passed: true,
+            peak_anon_mib: None,
+        });
+        covering.write(stamps.path())?;
+        assert!(Stamp::reusable_covering(&repo, stamps.path(), Tier::Full, &held)?.is_some());
+        green(Tier::Full, &tree).write(stamps.path())?;
+        let full = Stamp::reusable_covering(&repo, stamps.path(), Tier::Full, &held)?;
+        assert_eq!(full.map(|reuse| reuse.stamp.tier), Some(Tier::Full));
+        Ok(())
+    }
+
+    #[test]
+    fn a_delta_full_stands_on_the_package_stamp_of_its_tree_before_the_merge_stamp(
+    ) -> Result<(), GateError> {
+        let (_repo_dir, repo) = repository()?;
+        let tree = repo.tree("HEAD")?;
+        let stamps = tempfile::tempdir().map_err(io(Path::new("tempdir")))?;
+        assert_eq!(Stamp::delta_base(&repo, stamps.path())?, None, "no stamp");
+        let merge = green(Tier::Merge, &tree).write(stamps.path())?;
+        let base = Stamp::delta_base(&repo, stamps.path())?;
+        assert_eq!(base.map(|base| base.path), Some(merge));
+        let package = green(Tier::Package, &tree).write(stamps.path())?;
+        let base = Stamp::delta_base(&repo, stamps.path())?;
+        assert_eq!(
+            base.as_ref().map(|base| (&base.path, base.stamp.tier)),
+            Some((&package, Tier::Package)),
+            "a package stamp vouches for more than a merge stamp"
+        );
+        assert_eq!(base.map(|base| base.head.tree), Some(tree));
+        Ok(())
+    }
+
+    #[test]
+    fn a_delta_full_never_stands_on_another_tree_a_red_or_a_full_stamp_or_a_dirty_tree(
+    ) -> Result<(), GateError> {
+        let (repo_dir, repo) = repository()?;
+        let tree = repo.tree("HEAD")?;
+        let stamps = tempfile::tempdir().map_err(io(Path::new("tempdir")))?;
+        green(Tier::Package, "0123456789abcdef").write(stamps.path())?;
+        assert_eq!(
+            Stamp::delta_base(&repo, stamps.path())?,
+            None,
+            "a stamp of another tree"
+        );
+        let mut red = green(Tier::Package, &tree);
+        red.targets[0].passed = false;
+        red.write(stamps.path())?;
+        assert_eq!(
+            Stamp::delta_base(&repo, stamps.path())?,
+            None,
+            "a red stamp"
+        );
+        green(Tier::Full, &tree).write(stamps.path())?;
+        assert_eq!(
+            Stamp::delta_base(&repo, stamps.path())?,
+            None,
+            "a full stamp is reused whole, never a delta base"
+        );
+        green(Tier::Package, &tree).write(stamps.path())?;
+        assert!(Stamp::delta_base(&repo, stamps.path())?.is_some());
+        let file = repo_dir.path().join("a.txt");
+        std::fs::write(&file, "changed").map_err(io(&file))?;
+        assert_eq!(
+            Stamp::delta_base(&repo, stamps.path())?,
+            None,
+            "a dirty working tree"
+        );
         Ok(())
     }
 

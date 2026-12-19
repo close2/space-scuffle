@@ -313,6 +313,23 @@ pub struct ArenaSpec {
     pub theme: String,
     /// Start footprint `(width, height)` in cells; it must hold the source loadout's town hall.
     pub start_footprint: (u8, u8),
+    /// The arena's decoration sidecar (plan `docs/plans/2026-12-16-map-look.md` T-4): when set,
+    /// the fixture scatters the theme's doodads and decals over the arena and writes
+    /// `<stem>.decor.ron` beside it, which the battle loads as it loads a shipped map's.
+    /// `None` (the default) leaves the arena bare.
+    #[serde(default)]
+    pub decor: Option<ArenaDecorSpec>,
+}
+
+/// The scatter that decorates the arena: the same `asset_baker` scatter a shipped map's sidecar
+/// is drawn with (`asset_baker scatter-decor`), over the generated map.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ArenaDecorSpec {
+    /// The scatter's seed.
+    pub seed: u64,
+    /// The rule set of the theme's `scatter_rules` in `catalog/doodads.ron`.
+    pub rules: String,
 }
 
 /// One player of every scenario.
@@ -991,6 +1008,16 @@ mod tests {
             regular_tiling_mask: 0,
             pad: 0,
             guardrail_emissive: Vec4::ZERO,
+            lattice_cells: UVec4::ZERO,
+            height_blend_depth: 0.2,
+            macro_strength: 0.0,
+            macro_period: 1.0,
+            detail_period: 1.0,
+            macro_offset: Vec2::ZERO,
+            variant_count: 0,
+            detail_strength: Vec4::ZERO,
+            variant_layers: [UVec4::ZERO; 8],
+            variant_rules: [Vec4::ZERO; 8],
         };
         let mut app = App::new();
         app.add_systems(Update, clear_fog_of_war_flag);

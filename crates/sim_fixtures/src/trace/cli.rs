@@ -25,9 +25,11 @@
 //!   `2026-11-27-gated-movement` `WP0a`) plays the throughput benchmark's 400-unit battle of the
 //!   named unit with the battle meter.
 
+use super::blocking::BlockingMeter;
 use super::report::{
     aggregate_markdown, run_markdown, seeds_csv, ticks_csv, units_csv, SeedResult,
 };
+use super::reversal_trace::ReversalTracer;
 use super::{BattleTrace, TraceError};
 use crate::matchup::{BattleRun, MatchupError, Matrix, MATRIX_RON};
 use sim_core::catalog::{CatalogLoadError, RuntimeCatalogs};
@@ -35,7 +37,7 @@ use std::path::{Path, PathBuf};
 
 /// The usage text printed on an argument error.
 pub const USAGE: &str = "usage: matchup_trace --battle <name> --out <dir> [--seed <n>]... \
-[--seeds <count>] [--catalog-dir <dir>] [--fixture <file>] [--no-unit-csv]
+[--seeds <count>] [--catalog-dir <dir>] [--fixture <file>] [--no-unit-csv] [--reversals]
        matchup_trace --all-battles --out <dir> [--seed <n>]... [--seeds <count>] \
 [--catalog-dir <dir>] [--fixture <file>] [--compare <matrix.csv>] [--jobs <n>]
        matchup_trace --clash <unit> --out <dir> [--seed <n>]... [--seeds <count>] \
@@ -53,6 +55,8 @@ pub const USAGE: &str = "usage: matchup_trace --battle <name> --out <dir> [--see
   --catalog-dir      catalog directory to load instead of the shipped catalog
   --fixture          matchup matrix file to read instead of the shipped one
   --no-unit-csv      skip the per-unit CSV files (battle mode)
+  --reversals        also write seed_<n>_reversals.csv (battle mode): what steering saw on both
+                     ticks of every proposal reversal of the blocking meter
   --compare <file>   matrix.csv of an earlier --all-battles run: report the battles whose
                      rows differ, or that nothing moved
   --jobs <n>         battles played at once in --all-battles mode (default 4)";
@@ -144,6 +148,8 @@ pub struct TraceArgs {
     pub jobs: usize,
     /// The unit whose 400-unit clash to play (clash mode); `None` otherwise.
     pub clash: Option<String>,
+    /// Whether to write the reversal decision trace (battle mode, [`super::reversal_trace`]).
+    pub reversals: bool,
 }
 
 impl TraceArgs {
@@ -169,6 +175,7 @@ impl TraceArgs {
             compare: None,
             jobs: DEFAULT_JOBS,
             clash: None,
+            reversals: false,
         };
         while let Some(flag) = args.next() {
             let mut value = || {
@@ -187,6 +194,7 @@ impl TraceArgs {
                 "--catalog-dir" => parsed.catalog_dir = Some(PathBuf::from(value()?)),
                 "--fixture" => parsed.fixture = Some(PathBuf::from(value()?)),
                 "--no-unit-csv" => parsed.unit_csv = false,
+                "--reversals" => parsed.reversals = true,
                 _ => return Err(RunError::Usage(format!("unknown argument {flag}"))),
             }
         }
@@ -211,6 +219,9 @@ impl TraceArgs {
             return Err(RunError::Usage(
                 "--compare and --jobs need --all-battles".into(),
             ));
+        }
+        if parsed.reversals && parsed.battle.is_none() {
+            return Err(RunError::Usage("--reversals needs --battle".into()));
         }
         if let Some(jobs) = jobs {
             parsed.jobs = usize::try_from(jobs)
@@ -314,7 +325,8 @@ pub fn run(args: &TraceArgs) -> Result<RunOutput, RunError> {
     let mut results = Vec::new();
     for seed in args.seed_list(&matrix.seeds) {
         let jitter = matrix.jitter_for(seed);
-        let trace = trace_battle(battle, catalogs.clone(), seed, jitter)?;
+        let mut tracer = args.reversals.then(ReversalTracing::default);
+        let trace = trace_battle_with(battle, catalogs.clone(), seed, jitter, tracer.as_mut())?;
         let summary = trace.summary();
         let stem = directory.join(format!("seed_{seed}"));
         write(
@@ -327,6 +339,12 @@ pub fn run(args: &TraceArgs) -> Result<RunOutput, RunError> {
         write(&path_with_suffix(&stem, "_ticks.csv"), &ticks_csv(&trace))?;
         if args.unit_csv {
             write(&path_with_suffix(&stem, "_units.csv"), &units_csv(&trace))?;
+        }
+        if let Some(tracing) = &tracer {
+            write(
+                &path_with_suffix(&stem, "_reversals.csv"),
+                &tracing.tracer.csv(),
+            )?;
         }
         results.push(SeedResult {
             seed,
@@ -359,6 +377,29 @@ pub fn trace_battle(
     seed: u64,
     jitter: f32,
 ) -> Result<BattleTrace, RunError> {
+    trace_battle_with(battle, catalogs, seed, jitter, None)
+}
+
+/// A blocking meter and the reversal decision tracer that reads it (`--reversals`).
+#[derive(Debug, Clone, Default)]
+pub struct ReversalTracing {
+    /// The meter whose proposal reversals are traced.
+    pub meter: BlockingMeter,
+    /// The tracer.
+    pub tracer: ReversalTracer,
+}
+
+/// [`trace_battle`], also feeding `reversals`, when given, after every tick.
+///
+/// # Errors
+/// As [`trace_battle`].
+pub fn trace_battle_with(
+    battle: &crate::matchup::Battle,
+    catalogs: RuntimeCatalogs,
+    seed: u64,
+    jitter: f32,
+    mut reversals: Option<&mut ReversalTracing>,
+) -> Result<BattleTrace, RunError> {
     let mut run = BattleRun::new(battle, catalogs, seed, jitter)?;
     let mut trace = BattleTrace::new(&run.world, &run.blue, &run.red)?;
     while !run.is_finished() {
@@ -372,6 +413,10 @@ pub fn trace_battle(
         }
         trace.follow_merges(run.world.completed_merges());
         trace.record(&run.world)?;
+        if let Some(tracing) = reversals.as_deref_mut() {
+            tracing.meter.observe(&run.world);
+            tracing.tracer.observe(&run.world, &tracing.meter);
+        }
     }
     Ok(trace)
 }
@@ -427,8 +472,9 @@ mod tests {
     fn parses_every_flag() -> Result<(), RunError> {
         let parsed = args(
             "--battle b --out o --seed 5 --seed 6 --seeds 3 --catalog-dir c --fixture f \
-             --no-unit-csv",
+             --no-unit-csv --reversals",
         )?;
+        assert!(parsed.reversals);
         assert_eq!(parsed.battle.as_deref(), Some("b"));
         assert!(!parsed.all_battles);
         assert_eq!(parsed.jobs, DEFAULT_JOBS);
@@ -464,6 +510,7 @@ mod tests {
             "--clash u --battle b --out o",
             "--clash u --all-battles --out o",
             "--clash u --out o --jobs 2",
+            "--all-battles --out o --reversals",
         ] {
             assert!(matches!(args(bad), Err(RunError::Usage(_))), "{bad}");
         }

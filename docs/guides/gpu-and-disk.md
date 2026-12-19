@@ -11,8 +11,12 @@ Development runs on a shared VM. Its physical **AMD Radeon RX 580** (Ellesmere, 
 
 ## Using the GPU
 
-- **Use the physical GPU.** It is the default for every GPU task: rendering, visual checks, validation runs and GPU
-  tests. The other users need it only about 1% of the time, so do not avoid it.
+- **The physical GPU is for speed and GPU performance (Q0250).** Correctness work (GPU tests, visual checks,
+  validation runs, review renders whose timing does not matter) may run on `lavapipe` with no lock. Use the RX 580
+  where it makes a run faster, or where real GPU performance is measured: the frame-budget measurement, performance
+  captures, and tests that assert a GPU-time budget. Those name the physical GPU (`radv`) and never report a
+  `lavapipe` time as a GPU time. The other users need the GPU only about 1% of the time, so do not avoid it when it
+  is the faster choice.
 - **Hold the GPU lock per command, never for hours.** Wrap each command that runs on the physical GPU in
   `with-gpu-lock`, and release it between tasks so the other users get a short slot. Lock one test process or one
   capture at a time, not a whole test suite or session. A wait of a few seconds for the lock is normal. Unlocked use
@@ -38,8 +42,7 @@ Development runs on a shared VM. Its physical **AMD Radeon RX 580** (Ellesmere, 
   (`crates/client/tests/support/gpu_run.rs`) each take a ticket in `/run/lock/gpu.queue`, and only the earliest live
   ticket tries the lock, so a series of holds cannot starve a waiting test child (B-136 fixed, Q0088). Exclusion is
   still the `flock` on `/run/lock/gpu.lock`, so no pause between holds is needed.
-- **Software Vulkan is the fallback, not the default.** Use `lavapipe` only where no physical GPU exists (CI) or to
-  reproduce a CI result exactly. It needs no lock:
+- **Software Vulkan needs no lock.** `lavapipe` is CI's only driver and serves every correctness run here:
   ```bash
   WGPU_BACKEND=vulkan VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json <command>
   ```
@@ -47,19 +50,35 @@ Development runs on a shared VM. Its physical **AMD Radeon RX 580** (Ellesmere, 
   wgpu may fall back to its OpenGL backend, which runs on the physical GPU through `radeonsi` with no lock. The ICD
   files are `radeon_icd.json` and `lvp_icd.json`; the `*.x86_64.json` names some distributions use do not exist on
   this server.
-- **GPU tests lock the GPU themselves, one test child at a time.** `crates/client/tests/support/gpu_run.rs` runs
-  each GPU test child on the physical GPU (`radv`). A child that only reads its own pictures renders offscreen,
-  with no window and no display. A child that needs a window presents through a headless KWin
-  (`kwin_wayland --virtual --xwayland`), which composites on the same GPU inside the child's lock; where KWin, Xwayland or
-  `XDG_RUNTIME_DIR` is missing, the harness uses `xvfb-run` with `MESA_VK_WSI_DEBUG=sw` and says so. On `lavapipe` windowed children
-  stay on Xvfb, because KWin would composite on the physical GPU without the lock.
-  `SPACE_SCUFFLE_GPU_TEST_DISPLAY=kwin` or `=xvfb` forces the display and never falls back. The harness
-  takes `/run/lock/gpu.lock` (or its fallback, above), the lock `with-gpu-lock` uses, just before the child
-  starts, and releases it once the child and every process it started are gone, so other users get the GPU between children. Run `cargo test --workspace` as it is and never wrap it in
-  `with-gpu-lock`; the harness detects that and fails. A child waits up to `GPU_LOCK_TIMEOUT` (default 290 s) for
-  the lock and then has 120 s to finish. Where the radeon driver, a usable render node or `with-gpu-lock` is missing,
-  as on CI, the harness uses `lavapipe` with no lock. `SPACE_SCUFFLE_GPU_TEST_DRIVER=lavapipe` reproduces CI on this
-  server, and `=radv` fails instead of falling back.
+- **GPU tests choose their driver per use.** `crates/client/tests/support/gpu_run.rs` runs every GPU test child.
+  A child is a *correctness* child (every builder but the `physical_*` ones) or a *physical* child
+  (`physical_gpu_command`, for a test that asserts a GPU-time budget, such as the minimap's M-B2, or that tests a
+  present path only the physical GPU has, the headless KWin). `SPACE_SCUFFLE_GPU_TEST_DRIVER` decides the driver:
+  - unset or `auto`: correctness children run on `lavapipe` (the driver measured faster for the gate's GPU targets,
+    note `docs/plans/2026-12-18-gpu-lavapipe-default.md` §4) with no lock, and on `radv` only where `lavapipe` is
+    missing; physical children run on `radv` where the radeon driver, a usable render node and `with-gpu-lock`
+    exist, and on `lavapipe` otherwise (CI), where the harness prints a `WARNING:` line and the test records its
+    figures without asserting a budget;
+  - `radv`: every child on the physical GPU, failing instead of falling back;
+  - `lavapipe`: every child on `lavapipe`, exactly as CI runs.
+- **On `lavapipe` a target's children run at once,** up to the target's `test_threads` in
+  `crates/gate/suites.ron`, each a whole client in host memory; those caps keep a target within the memory headroom
+  below. A child that only reads its own pictures renders offscreen, with no window and no display. A windowed
+  child on `lavapipe` presents under Xvfb (`xvfb-run`), never under KWin, which would composite on the physical GPU
+  without the lock.
+- **Physical children lock the GPU one at a time.** On `radv` a windowed child presents through a headless KWin
+  (`kwin_wayland --virtual --xwayland`), which composites on the same GPU inside the child's lock; where KWin,
+  Xwayland or `XDG_RUNTIME_DIR` is missing, the harness uses `xvfb-run` with `MESA_VK_WSI_DEBUG=sw` and says so.
+  `SPACE_SCUFFLE_GPU_TEST_DISPLAY=kwin` or `=xvfb` forces the display and never falls back. The harness takes
+  `/run/lock/gpu.lock` (or its fallback, above), the lock `with-gpu-lock` uses, just before a `radv` child starts,
+  and releases it once the child and every process it started are gone, so other users get the GPU between
+  children. Run `cargo test --workspace` as it is and never wrap it in `with-gpu-lock`; the harness detects that and
+  fails. A child waits up to `GPU_LOCK_TIMEOUT` (default 290 s) for the lock and then has 120 s to finish (300 s on
+  `lavapipe`).
+- **The gate follows the driver.** `cargo gate` reads `SPACE_SCUFFLE_GPU_TEST_DRIVER` once: with `radv` its `gpu`
+  targets keep one GPU lane, because their children wait for the lock anyway; otherwise they share every lane
+  within the memory budget, and a `gpu` target's memory estimate comes only from stamps of the same lane policy
+  (a target with none runs alone once and is measured).
 
 ## Memory and concurrent test runs
 

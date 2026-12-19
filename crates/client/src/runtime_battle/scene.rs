@@ -15,7 +15,7 @@ use super::BattleDefinition;
 use crate::battle_pipeline::fog::BattleFog;
 use crate::battle_pipeline::fog_field::FogField;
 use crate::camera::RtsCamera;
-use crate::creep::look::CreepLook;
+use crate::creep::look::CreepLooks;
 use crate::fog_of_war::look::FogOfWarLook;
 use crate::scene_controller::RenderEntityMap;
 use crate::terrain::{spawn_terrain_owned, TerrainLayers, TerrainMaterial};
@@ -296,6 +296,38 @@ fn commit_battle(
     lab.battle_failure = None;
 }
 
+/// Why a battle's doodads could not be drawn.
+#[derive(Debug, thiserror::Error)]
+pub enum DoodadSpawnError {
+    /// The map has doodads but the app has no [`crate::doodads::DoodadPlugin`].
+    #[error("the map has doodad sprites but the app registers no doodad renderer (DoodadPlugin)")]
+    NoRenderer,
+    /// The sprite layers could not be loaded.
+    #[error(transparent)]
+    Textures(#[from] asset_baker::TerrainThemeError),
+}
+
+/// Spawns a battle's doodads with the doodad material assets, which exist only when the app
+/// registers [`crate::doodads::DoodadPlugin`].
+///
+/// # Errors
+/// [`DoodadSpawnError::NoRenderer`] without the plugin, [`DoodadSpawnError::Textures`] when the
+/// sprite layers cannot be loaded.
+fn spawn_battle_doodads(
+    commands: &mut Commands<'_, '_>,
+    (meshes, materials, images): (
+        &mut Assets<Mesh>,
+        Option<&mut Assets<crate::doodads::DoodadMaterial>>,
+        &mut Assets<Image>,
+    ),
+    doodads: &crate::doodads::MapDoodads,
+    spawn: crate::doodads::DoodadSpawn<'_>,
+) -> Result<(), DoodadSpawnError> {
+    let materials = materials.ok_or(DoodadSpawnError::NoRenderer)?;
+    crate::doodads::spawn_doodads(commands, meshes, materials, images, doodads, spawn)?;
+    Ok(())
+}
+
 /// Installs or resets the selected battle transactionally using the same loaded definition.
 ///
 /// Each stage that can fail (world, start approaches, session, terrain) runs before the old
@@ -326,14 +358,17 @@ pub fn manage_battle_scene(
     mut render_entities: ResMut<'_, RenderEntityMap>,
     mut selection: ResMut<'_, SelectionState>,
     mut meshes: ResMut<'_, Assets<Mesh>>,
-    mut terrain_materials: ResMut<'_, Assets<TerrainMaterial>>,
+    (mut terrain_materials, mut doodad_materials): (
+        ResMut<'_, Assets<TerrainMaterial>>,
+        Option<ResMut<'_, Assets<crate::doodads::DoodadMaterial>>>,
+    ),
     mut materials: ResMut<'_, Assets<StandardMaterial>>,
     mut images: ResMut<'_, Assets<Image>>,
     scenes: Query<'_, '_, Entity, With<BattleSceneRoot>>,
     mut cameras: Query<'_, '_, &mut RtsCamera>,
     effects: Query<'_, '_, Entity, BattleEffectFilter>,
     mut session: ResMut<'_, crate::battle_pipeline::session::BattleSession>,
-    (fog_look, creep_look): (Option<Res<'_, FogOfWarLook>>, Option<Res<'_, CreepLook>>),
+    (fog_look, creep_looks): (Option<Res<'_, FogOfWarLook>>, Option<Res<'_, CreepLooks>>),
 ) {
     if lab.current_tab != LabTab::LiveBattle
         || ((session.world().is_some() || lab.battle_failure.is_some())
@@ -369,7 +404,7 @@ pub fn manage_battle_scene(
     let new_root = commands
         .spawn((BattleSceneRoot, Transform::IDENTITY, Visibility::Visible))
         .id();
-    if let Err(error) = spawn_terrain_owned(
+    let fog_field = match spawn_terrain_owned(
         &mut commands,
         &mut meshes,
         &mut terrain_materials,
@@ -383,12 +418,31 @@ pub fn manage_battle_scene(
         Some(0),
         TerrainLayers {
             fog_of_war: fog_look.as_deref().map(FogOfWarLook::params),
-            creep: creep_look.as_deref().map(CreepLook::params),
+            creep: creep_looks.as_deref().map(CreepLooks::layer_count),
         },
+        definition.decals.as_ref(),
     ) {
-        commands.entity(new_root).despawn_recursive();
-        record_battle_failure(&mut lab, "Battle terrain initialization", &error);
-        return;
+        Ok(fog_field) => fog_field,
+        Err(error) => {
+            commands.entity(new_root).despawn_recursive();
+            record_battle_failure(&mut lab, "Battle terrain initialization", &error);
+            return;
+        }
+    };
+    if let Some(doodads) = &definition.doodads {
+        let spawn = crate::doodads::DoodadSpawn {
+            map: &world.map,
+            assets_dir: assets_root.as_path(),
+            fog_field,
+            fog_of_war: fog_look.as_deref().map(FogOfWarLook::params),
+            owner: Some(new_root),
+        };
+        let assets = (&mut *meshes, doodad_materials.as_deref_mut(), &mut *images);
+        if let Err(error) = spawn_battle_doodads(&mut commands, assets, doodads, spawn) {
+            commands.entity(new_root).despawn_recursive();
+            record_battle_failure(&mut lab, "Battle doodad initialization", &error);
+            return;
+        }
     }
 
     let presentation = spawn_map_objects(

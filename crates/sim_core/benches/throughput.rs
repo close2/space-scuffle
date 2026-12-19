@@ -27,12 +27,22 @@
 //! - The rule catalogs are loaded from disk at run time, as the game loads them: from
 //!   `$SPACE_SCUFFLE_ASSETS/catalog` when that is set, else from the repository's `assets/catalog`.
 //!
+//! - `--search-shadow <visit cap>` runs every row under the shadow search (plan
+//!   `2026-12-17-b154-visit-cap-cost` §3.5, adopted by Q0244 (c)): each TA* pass also runs TA*
+//!   with that visit cap and throws its result away, so the battle is production's. The binary
+//!   prints the shadow's tally per row. Its cost is read with `perf stat -e instructions:u`
+//!   against the arm whose cap is production's own (`NAV_TA_STAR_TRIANGLE_VISITS`), which runs
+//!   production's search twice: the difference per measured tick is the candidate's search
+//!   alone. `--scenario <label>` runs one row only, and `--ticks <n>` and `--repeats <n>`
+//!   override the table's measured ticks and repeats, so two runs at different `--ticks`
+//!   separate the measured ticks from building and warming the world.
+//!
 //! Run with `cargo bench -p sim_core --bench throughput [-- --floor <ticks per second>]`.
 
 use serde::Deserialize;
 use sim_core::catalog::RuntimeCatalogs;
 use sim_core::SimWorld;
-use sim_map::{CliffLevel, GameMap, MapCell, MapFile};
+use sim_map::{CliffLevel, GameMap, MapCell, MapFile, SearchShadow, ShadowReport};
 use sim_types::{
     EntityId, PlayerCommand, PlayerId, SimScalar, SimVec2, Tick, TickBundle, UnitOrder,
 };
@@ -65,7 +75,14 @@ struct BenchmarkConfig {
     repeats: usize,
     /// Map and army sizes to measure, in table order.
     scenarios: Vec<Scenario>,
+    /// The shadow search every world runs under (`--search-shadow`), not read from the table.
+    #[serde(skip)]
+    search_shadow: Option<SearchShadow>,
 }
+
+/// One repeat's result: ticks per second, the row's load means if it counts one, and the
+/// shadow search's tally if one was set.
+type Sample = (f64, Option<SpellLoadMeans>, Option<ShadowReport>);
 
 /// One row of the throughput table.
 #[derive(Debug, Clone, Deserialize)]
@@ -264,6 +281,17 @@ fn catalog_directory() -> PathBuf {
 /// Builds a battle-ready world with `catalogs`, returning it with the next tick to execute and
 /// the second army.
 fn build_world(
+    config: &BenchmarkConfig,
+    catalogs: &RuntimeCatalogs,
+    scenario: &Scenario,
+) -> Result<(SimWorld, u32, Vec<EntityId>), Box<dyn Error>> {
+    let (mut world, tick, red) = build_scenario_world(config, catalogs, scenario)?;
+    world.pathfinder.set_search_shadow(config.search_shadow);
+    Ok((world, tick, red))
+}
+
+/// The scenario's world, its first tick and the second army, before any measurement setting.
+fn build_scenario_world(
     config: &BenchmarkConfig,
     catalogs: &RuntimeCatalogs,
     scenario: &Scenario,
@@ -740,7 +768,7 @@ fn measure_larva(
     config: &BenchmarkConfig,
     catalogs: &RuntimeCatalogs,
     scenario: &Scenario,
-) -> Result<(f64, Option<SpellLoadMeans>), Box<dyn Error>> {
+) -> Result<Sample, Box<dyn Error>> {
     let (mut world, _, _) = build_world(config, catalogs, scenario)?;
     let load = spawn_larva_macro(&mut world, scenario)?.ok_or("a swarm_macro row")?;
     let mut tick = world.current_tick + 1;
@@ -754,7 +782,11 @@ fn measure_larva(
         bodies += usize::try_from(world.larva_phase_stats().bodies)?;
     }
     let rate = f64::from(config.ticks) / started.elapsed().as_secs_f64();
-    Ok((rate, Some((mean(bodies, config.ticks), 0.0))))
+    Ok((
+        rate,
+        Some((mean(bodies, config.ticks), 0.0)),
+        shadow_report(&world),
+    ))
 }
 
 /// The power users of `world` standing unpowered at the latest power phase.
@@ -1039,7 +1071,7 @@ fn measure(
     config: &BenchmarkConfig,
     catalogs: &RuntimeCatalogs,
     scenario: &Scenario,
-) -> Result<(f64, Option<SpellLoadMeans>), Box<dyn Error>> {
+) -> Result<Sample, Box<dyn Error>> {
     if scenario.larva_spawners > 0 {
         return measure_larva(config, catalogs, scenario);
     }
@@ -1071,7 +1103,11 @@ fn measure(
             || scenario.razed_structures > 0
             || !scenario.squads.is_empty()
             || scenario.power_sources > 0;
-        return Ok((rate, counted.then(|| (mean(members, config.ticks), 0.0))));
+        return Ok((
+            rate,
+            counted.then(|| (mean(members, config.ticks), 0.0)),
+            shadow_report(&world),
+        ));
     }
     if scenario.map_file.is_some() {
         return Err("a spell scenario needs a flat map".into());
@@ -1088,79 +1124,156 @@ fn measure(
         driver.sample(&world);
     }
     let rate = f64::from(config.ticks) / started.elapsed().as_secs_f64();
-    Ok((rate, Some(driver.means())))
+    Ok((rate, Some(driver.means()), shadow_report(&world)))
 }
 
-/// The minimum median ticks per second from `--floor <n>`, if given.
+/// The shadow search's tally of `world`'s pathfinder, if a shadow is set.
+fn shadow_report(world: &SimWorld) -> Option<ShadowReport> {
+    world.pathfinder.search_shadow_report().copied()
+}
+
+/// The command line's settings.
+#[derive(Debug, Default, PartialEq)]
+struct Options {
+    /// The minimum median ticks per second (`--floor <n>`), if given.
+    floor: Option<f64>,
+    /// The visit cap of the shadow search's candidate (`--search-shadow <cap>`), if given.
+    search_shadow: Option<SearchShadow>,
+    /// The one row to run (`--scenario <label>`, as the table prints it), if given.
+    scenario: Option<String>,
+    /// Measured ticks per repeat (`--ticks <n>`), overriding the table's.
+    ticks: Option<u32>,
+    /// Repeats per row (`--repeats <n>`), overriding the table's.
+    repeats: Option<usize>,
+}
+
+/// The value after `flag`, parsed, or an error naming the flag and what it needs.
+fn flag_value<T: std::str::FromStr>(
+    args: &mut impl Iterator<Item = String>,
+    flag: &str,
+    needs: &str,
+) -> Result<T, Box<dyn Error>> {
+    let value = args.next().ok_or(format!("{flag} needs {needs}"))?;
+    value
+        .parse()
+        .map_err(|_| format!("{flag} {value}: not {needs}").into())
+}
+
+/// The settings of the command line.
 ///
 /// Cargo passes `--bench` to every benchmark binary; it is accepted and ignored. Any other
 /// argument is an error, so a mistyped floor can never pass as no floor.
-fn floor_from_args(args: impl IntoIterator<Item = String>) -> Result<Option<f64>, Box<dyn Error>> {
-    let mut floor = None;
+fn options_from_args(args: impl IntoIterator<Item = String>) -> Result<Options, Box<dyn Error>> {
+    let mut options = Options::default();
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--bench" => {}
             "--floor" => {
-                let value = args
-                    .next()
-                    .ok_or("--floor needs a number of ticks per second")?;
-                let ticks: u32 = value.parse().map_err(|_| {
-                    format!("--floor {value}: not a whole number of ticks per second")
-                })?;
-                floor = Some(f64::from(ticks));
+                let ticks: u32 =
+                    flag_value(&mut args, "--floor", "a whole number of ticks per second")?;
+                options.floor = Some(f64::from(ticks));
             }
-            other => return Err(format!("unknown argument `{other}`; expected --floor <n>").into()),
+            "--search-shadow" => {
+                let cap: u8 = flag_value(&mut args, "--search-shadow", "a visit cap of 1 to 255")?;
+                options.search_shadow = Some(SearchShadow::new(cap)?);
+            }
+            "--scenario" => {
+                options.scenario = Some(args.next().ok_or("--scenario needs a row label")?);
+            }
+            "--ticks" => {
+                options.ticks = Some(flag_value(&mut args, "--ticks", "a number of ticks")?);
+            }
+            "--repeats" => {
+                options.repeats = Some(flag_value(&mut args, "--repeats", "a number of repeats")?);
+            }
+            other => {
+                return Err(format!(
+                    "unknown argument `{other}`; expected --floor <n>, --search-shadow <cap>, \
+                     --scenario <label>, --ticks <n> or --repeats <n>"
+                )
+                .into())
+            }
         }
     }
-    Ok(floor)
+    Ok(options)
+}
+
+/// One line of the shadow search's tally for a row: what the candidate did against production.
+fn shadow_line(label: &str, cap: u8, report: &ShadowReport) -> String {
+    // Presentation only: a ratio of two counts for the reader.
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "a printed ratio of expansion counts"
+    )]
+    let ratio = report.shadow_expansions as f64 / report.production_expansions.max(1) as f64;
+    format!(
+        "{label}: shadow search at visit cap {cap}: {} TA* passes; expansions {} against \
+         production's {} (x {ratio:.2}); candidate shorter on {} (largest by {:.3} world units), \
+         longer on {} (largest by {:.3}), equal on {}; a route only for the candidate on {}, \
+         only for production on {}, for neither on {}",
+        report.passes,
+        report.shadow_expansions,
+        report.production_expansions,
+        report.shorter,
+        report.largest_saving.to_f32(),
+        report.longer,
+        report.largest_excess.to_f32(),
+        report.equal,
+        report.shadow_only,
+        report.production_only,
+        report.neither,
+    )
+}
+
+/// The printed load line of a row's repeat: what its measured ticks counted, per tick.
+fn load_line(scenario: &Scenario, (first, second): SpellLoadMeans) -> String {
+    let label = scenario.label();
+    if scenario.spawner_units > 0 || scenario.razed_structures > 0 {
+        format!("{label}: {first:.1} spawned units alive per measured tick (the clock includes counting them)")
+    } else if scenario.hangar_units > 0 {
+        format!("{label}: {first:.1} launched members per measured tick (the clock includes counting them)")
+    } else if !scenario.squads.is_empty() {
+        format!("{label}: {first:.1} missiles in flight per measured tick (the clock includes counting them)")
+    } else if scenario.power_sources > 0 {
+        format!("{label}: {first:.1} unpowered users per measured tick (the clock includes counting them)")
+    } else if scenario.larva_spawners > 0 {
+        format!("{label}: {first:.1} larva bodies stepped per measured tick")
+    } else {
+        format!("{label}: {first:.1} live areas and {second:.1} statuses per measured tick")
+    }
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
-    let floor = floor_from_args(std::env::args().skip(1))?;
-    let config: BenchmarkConfig = ron::from_str(SCENARIO_TABLE)?;
+    let options = options_from_args(std::env::args().skip(1))?;
+    let mut config: BenchmarkConfig = ron::from_str(SCENARIO_TABLE)?;
+    config.search_shadow = options.search_shadow;
+    config.ticks = options.ticks.unwrap_or(config.ticks);
+    config.repeats = options.repeats.unwrap_or(config.repeats);
+    if let Some(label) = &options.scenario {
+        config
+            .scenarios
+            .retain(|scenario| scenario.label() == *label);
+        if config.scenarios.is_empty() {
+            return Err(format!("--scenario {label}: no row of the table has that label").into());
+        }
+    }
     let catalogs = RuntimeCatalogs::load_from_directory(catalog_directory())?;
     println!("| Map | Units | Ticks/s (median of {}) |", config.repeats);
     println!("|---|---:|---:|");
     let mut below = Vec::new();
     let mut loads = Vec::new();
+    let mut shadows = Vec::new();
     for scenario in &config.scenarios {
         let mut samples = Vec::with_capacity(config.repeats);
         for _ in 0..config.repeats {
-            let (rate, load) = measure(&config, &catalogs, scenario)?;
+            let (rate, load, shadow) = measure(&config, &catalogs, scenario)?;
             samples.push(rate);
-            if let Some((first, second)) = load {
-                loads.push(if scenario.spawner_units > 0 || scenario.razed_structures > 0 {
-                    format!(
-                        "{}: {first:.1} spawned units alive per measured tick (the clock includes counting them)",
-                        scenario.label()
-                    )
-                } else if scenario.hangar_units > 0 {
-                    format!(
-                        "{}: {first:.1} launched members per measured tick (the clock includes counting them)",
-                        scenario.label()
-                    )
-                } else if !scenario.squads.is_empty() {
-                    format!(
-                        "{}: {first:.1} missiles in flight per measured tick (the clock includes counting them)",
-                        scenario.label()
-                    )
-                } else if scenario.power_sources > 0 {
-                    format!(
-                        "{}: {first:.1} unpowered users per measured tick (the clock includes counting them)",
-                        scenario.label()
-                    )
-                } else if scenario.larva_spawners > 0 {
-                    format!(
-                        "{}: {first:.1} larva bodies stepped per measured tick",
-                        scenario.label()
-                    )
-                } else {
-                    format!(
-                        "{}: {first:.1} live areas and {second:.1} statuses per measured tick",
-                        scenario.label()
-                    )
-                });
+            if let Some(load) = load {
+                loads.push(load_line(scenario, load));
+            }
+            if let (Some(spec), Some(report)) = (config.search_shadow, shadow) {
+                shadows.push(shadow_line(&scenario.label(), spec.visit_cap(), &report));
             }
         }
         samples.sort_by(f64::total_cmp);
@@ -1172,7 +1285,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             scenario.label(),
             scenario.units
         );
-        if floor.is_some_and(|floor| *median < floor) {
+        if options.floor.is_some_and(|floor| *median < floor) {
             below.push(format!(
                 "{} with {} units at {median:.0} ticks/s",
                 scenario.label(),
@@ -1180,13 +1293,14 @@ fn main() -> Result<(), Box<dyn Error>> {
             ));
         }
     }
-    // The spell load of each repeat; the simulation is deterministic, so the repeats agree and
-    // one line remains. Printed so a reader can check what a spell row measured.
+    // The load (and shadow tally) of each repeat; the simulation is deterministic, so the
+    // repeats agree and one line remains. Printed so a reader can check what a row measured.
     loads.dedup();
-    for load in &loads {
+    shadows.dedup();
+    for load in loads.iter().chain(&shadows) {
         println!("\n{load}");
     }
-    match floor {
+    match options.floor {
         None => Ok(()),
         Some(floor) if below.is_empty() => {
             println!("\nEvery scenario meets the floor of {floor:.0} ticks/s.");

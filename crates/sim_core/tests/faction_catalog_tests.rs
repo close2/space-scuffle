@@ -201,6 +201,7 @@ fn a_fourth_faction_added_in_data_builds_its_own_structure() -> TestResult {
             display_name: "Test Fourth Faction",
             accent_srgb: (200, 200, 40),
             lore: "Exists only in this test's temporary catalog.",
+            creep_look: Some("test_fourth_look"),
         )"#,
     )?;
     bundle.write("factions.ron", &factions)?;
@@ -235,6 +236,11 @@ fn a_fourth_faction_added_in_data_builds_its_own_structure() -> TestResult {
         .units
         .get_by_slug("test_fourth_dome")
         .ok_or("fourth dome loaded")?;
+    // P-7 (plan `2026-12-16-per-faction-creep` D-2): the faction's creep look is data too.
+    assert_eq!(
+        catalogs.units.factions().creep_look(builder.faction),
+        Some("test_fourth_look")
+    );
     let shipped = catalogs
         .units
         .get_by_slug(&shipped_dome)
