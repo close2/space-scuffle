@@ -117,6 +117,7 @@ fn render_boundary(selection: &Selection, out: &mut String) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::boundary::Cause;
     use crate::select::{PathMatch, Reason, Selected};
     use crate::tier::Tier;
     use crate::workspace::TargetId;
@@ -165,5 +166,28 @@ mod tests {
         );
         assert!(text.contains("downstream of core"));
         assert!(text.contains("Clippy: whole workspace"));
+        assert!(!text.contains("Boundary:"), "no verdict judged it");
+
+        let mut stable = selection.clone();
+        stable.boundary = Some(BoundaryVerdict::Stable);
+        let gpu = TargetId::test("app", "gpu_tests");
+        if let Some(selected) = stable.targets.remove(&gpu) {
+            stable.boundary_skipped.insert(gpu, selected.reasons);
+        }
+        let text = render_selection(&stable, "changes since main");
+        assert!(text.contains("Boundary: stable"), "{text}");
+        assert!(text.contains("Pruned by the boundary (1):\n  app/gpu_tests  downstream of core"));
+
+        let mut unstable = selection;
+        unstable.boundary = Some(BoundaryVerdict::Unstable(vec![Cause::Api {
+            krate: "core".into(),
+        }]));
+        let text = render_selection(&unstable, "changes since main");
+        assert!(
+            text.contains("Boundary: unstable: F-4: API of core changed."),
+            "{text}"
+        );
+        assert!(text.contains("  cause F-4: API of core changed"), "{text}");
+        assert!(!text.contains("Pruned by the boundary"));
     }
 }

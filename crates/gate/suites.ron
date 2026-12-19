@@ -38,6 +38,16 @@
 // `merge` leave it out of every selection, whatever selected it, and a `package` stamp stands in for
 // `full` only if it holds the target (crates/gate/src/stamp.rs). Q0252 item 4 (owner, 2026-12-19).
 //
+// The `boundary` section, when set, lets `package` and `merge` skip the client-side suites of a
+// simulation change that leaves the simulation's boundary as it was (crates/gate/src/boundary.rs,
+// plan 2026-12-19-gate-boundary-and-sim-split D-1 to D-7): when every changed `guarded` crate
+// keeps its public API token for token and `digest_file` is unchanged, a target of a `pruned`
+// crate that only a `guarded` crate's downstream contract selected is pruned, and `digest_target`
+// runs to prove the outputs unchanged. A target any other reason selects (its crate, its own
+// file, a rule, a trigger, another crate's contract) stays; `quick` and `full` never prune; a
+// `package` stamp that pruned never stands for `full`; `--no-boundary` or
+// SPACE_SCUFFLE_GATE_NO_BOUNDARY=1 turns it off; a change to the section selects the complete suite.
+//
 // A `targets` entry may set `shard: Some(k)`: CI's job for shard k of its matrix runs it
 // (`cargo gate full` with SPACE_SCUFFLE_GATE_SHARD=k/n, crates/gate/src/shard.rs); the last shard
 // runs every target with no `shard`, clippy, the doc tests and the commands. Shards 1 and 2 hold
@@ -1174,4 +1184,10 @@ SuiteCatalog(
             args: ["check", "-p", "sim_types", "-p", "sim_map", "-p", "sim_core", "--target", "wasm32-unknown-unknown", "--locked"],
         ),
     ],
+    // The boundary-stable skip (plan 2026-12-19-gate-boundary-and-sim-split D-6): off until WP-B3
+    // adds the digest test and enables it here as
+    //     boundary: Some((guarded: [the simulation crates], pruned: [the client-side crates],
+    //                     digest_target: "sim_core/boundary_digest_tests",
+    //                     digest_file: "crates/sim_core/tests/fixtures/boundary_digest.ron")),
+    boundary: None,
 )

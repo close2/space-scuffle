@@ -8,7 +8,9 @@
 //! the computation equals an independent scan of the targets whose code calls `sim_fixtures::`; every glob matches a tracked file; every tracked path is covered
 //! by some entry; `full` selects every test target `cargo metadata` lists; and the shards of CI's
 //! matrix (`.github/workflows/ci.yml`) together select each of them exactly once, under a
-//! per-target memory limit that leaves the runner room.
+//! per-target memory limit that leaves the runner room; and a `boundary` section guards exactly
+//! the simulation crates, prunes only existing crates and names an existing digest target and
+//! file (plan 2026-12-19-gate-boundary-and-sim-split D-6).
 //!
 //! # How it fits
 //! The selection trusts the catalog; this test is why it may. A new GPU test file, a renamed
@@ -544,5 +546,121 @@ fn every_exclusive_target_names_its_evidence_in_a_comment() -> Result<(), GateEr
     );
     let cited = "    // Fails under load: docs/evidence/2026-11-12-gate-lanes.md.\n    \"a/x_tests\": (class: Slow, exclusive: true),\n";
     assert_eq!(exclusive_without_evidence(cited), Vec::<String>::new());
+    Ok(())
+}
+
+/// The crates `pub const SIMULATION_CRATES` lists in `crates/workspace_checks/src/checks.rs`,
+/// read as text: the gate depends on no workspace crate (charter §5).
+fn simulation_crates(root: &Path) -> Result<BTreeSet<String>, GateError> {
+    let path = root.join("crates/workspace_checks/src/checks.rs");
+    let text = std::fs::read_to_string(&path).map_err(|source| GateError::Io {
+        path: path.clone(),
+        source,
+    })?;
+    let line = text
+        .lines()
+        .find(|line| line.starts_with("pub const SIMULATION_CRATES"))
+        .ok_or_else(|| {
+            GateError::Catalog(format!("{} has no SIMULATION_CRATES", path.display()))
+        })?;
+    let list = line
+        .split_once('=')
+        .map(|(_, list)| list)
+        .ok_or_else(|| GateError::Catalog(format!("malformed SIMULATION_CRATES: {line}")))?;
+    Ok(list
+        .split('"')
+        .skip(1)
+        .step_by(2)
+        .map(str::to_string)
+        .collect())
+}
+
+/// The findings of plan 2026-12-19-gate-boundary-and-sim-split D-6 for a `boundary` section:
+/// `guarded` is exactly the simulation crates, every `pruned` crate exists, and the digest target
+/// and file exist.
+fn boundary_findings(
+    spec: &gate::BoundarySpec,
+    workspace: &Workspace,
+    simulation: &BTreeSet<String>,
+    tracked: &BTreeSet<String>,
+) -> Vec<String> {
+    let mut findings = Vec::new();
+    let guarded: BTreeSet<String> = spec.guarded.iter().cloned().collect();
+    if guarded != *simulation || guarded.len() != spec.guarded.len() {
+        findings.push(format!(
+            "boundary: guarded {:?} is not SIMULATION_CRATES {simulation:?}",
+            spec.guarded
+        ));
+    }
+    for krate in &spec.pruned {
+        if workspace.package(krate).is_none() {
+            findings.push(format!(
+                "boundary: pruned crate `{krate}` is not a workspace crate"
+            ));
+        }
+    }
+    if !workspace
+        .test_targets()
+        .any(|target| target.id == spec.digest_target)
+    {
+        findings.push(format!(
+            "boundary: digest target {} is not a workspace test target",
+            spec.digest_target
+        ));
+    }
+    if !tracked.contains(&spec.digest_file) {
+        findings.push(format!(
+            "boundary: digest file {} is not a tracked file",
+            spec.digest_file
+        ));
+    }
+    findings
+}
+
+#[test]
+fn the_boundary_section_names_the_simulation_crates_and_an_existing_digest() -> Result<(), GateError>
+{
+    let repo = Repo::load()?;
+    let simulation = simulation_crates(&repo.root)?;
+    assert_eq!(
+        simulation.len(),
+        3,
+        "SIMULATION_CRATES parsed as {simulation:?}"
+    );
+    // The section is `None` until WP-B3 enables the skip; the check then holds it to D-6.
+    let findings = repo
+        .catalog
+        .boundary
+        .as_ref()
+        .map_or_else(Vec::new, |spec| {
+            boundary_findings(spec, &repo.workspace, &simulation, &repo.tracked)
+        });
+    assert_clean("boundary section", &findings);
+
+    // The same check on fixture sections, against this repository.
+    let parse = |section: &str| {
+        let text = format!("SuiteCatalog(global: [], docs: [], boundary: Some(({section})))");
+        SuiteCatalog::parse(&text, Path::new("fixture.ron"))
+    };
+    let good = parse(
+        r#"guarded: ["sim_types", "sim_map", "sim_core"], pruned: ["client", "asset_baker"],
+           digest_target: "sim_core/lib", digest_file: "crates/sim_core/Cargo.toml""#,
+    )?;
+    let spec = good
+        .boundary
+        .ok_or_else(|| GateError::Catalog("the fixture section was dropped".to_string()))?;
+    assert_eq!(
+        boundary_findings(&spec, &repo.workspace, &simulation, &repo.tracked),
+        Vec::<String>::new()
+    );
+    let bad = parse(
+        r#"guarded: ["sim_types", "sim_core"], pruned: ["client", "no_such_crate"],
+           digest_target: "sim_core/no_such_tests", digest_file: "crates/sim_core/none.ron""#,
+    )?;
+    let spec = bad
+        .boundary
+        .ok_or_else(|| GateError::Catalog("the fixture section was dropped".to_string()))?;
+    let findings = boundary_findings(&spec, &repo.workspace, &simulation, &repo.tracked);
+    assert_eq!(findings.len(), 4, "{findings:#?}");
     Ok(())
 }
