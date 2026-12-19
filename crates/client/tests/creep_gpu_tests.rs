@@ -18,7 +18,7 @@
 //!   The minimap is read back.
 //! - `nocreep`: the same frame with `OVERLAY_FLAG_CREEP` cleared.
 //! - `fogged`: the town hall and the scout die, so the viewer loses sight; the creep recedes in
-//!   the simulation for [`FOG_TICKS`] ticks while the viewer remembers it as last seen. The
+//!   the simulation until [`MIN_FROZEN_CELLS`] cells the viewer remembers are gone in truth. The
 //!   minimap is read back.
 //! - `fogged_nocreep`: the same frame with the flag cleared.
 //! - `receded`: a new scout stands on a cell whose creep receded in the fog, so the viewer sees
@@ -130,10 +130,19 @@ const SETTLE_FRAMES: u32 = 4;
 const STILL_CAMERA_FRAMES: u32 = 3;
 /// Half the side of a measured patch round a cell's centre, world units.
 const PATCH_HALF: f32 = 0.4;
-/// Ticks the clock runs with the viewer blind before the fogged shot: the simulation recedes
-/// one cell per 18.75 ticks, farthest first, so about 32 cells of the creep's rim (its corners
-/// first) are gone in truth.
-const FOG_TICKS: u32 = 600;
+/// Cells the view must still show creep on, the simulation having receded them, before the
+/// fogged shot: the clock runs with the viewer blind until the creep cell is fogged and this
+/// many cells are frozen at last sight (B-407).
+///
+/// The simulation recedes one cell per 18.75 ticks with no delay (`creep_rules.ron`), farthest
+/// first, and the first cells to go are the creep's corners, which the viewer never saw, so how
+/// many ticks that takes depends on the map: measured on lavapipe 2026-12-19, 250 ticks left 1
+/// frozen cell on `showcase_canyon`, 3 on `default_arena` and 3 on the Swarm start. Waiting on
+/// the condition instead of a fixed count is also the cheaper wait: the battle clock advances at
+/// most 5 ticks per rendered frame (`battle_pipeline::clock`) and a frame on lavapipe takes about
+/// 0.5 s, so the former fixed 600 ticks took about 120 of some 215 frames, and four such
+/// children in parallel on a loaded host overran the 300 s run limit (`DESIGN.md` §4).
+const MIN_FROZEN_CELLS: u32 = 4;
 /// The creep cell must be at least this many cells from the scout and the town hall's centre,
 /// so no minimap mark covers its pixel.
 const MARK_CLEARANCE: i64 = 4;
@@ -461,8 +470,9 @@ fn assert_creep(report: &CreepReport, directory: &Path) -> TestResult {
         "fogged creep is not dimmed: {share:.3}"
     );
     assert!(
-        report.frozen_cells > 0,
-        "the view holds no creep the simulation receded in the fog: {report:?}"
+        report.frozen_cells >= MIN_FROZEN_CELLS,
+        "the view holds fewer than {MIN_FROZEN_CELLS} cells of creep the simulation receded in \
+         the fog: {report:?}"
     );
     assert!(
         report.cleared_on_sight > 0,
@@ -875,7 +885,12 @@ fn choose_cells(
 
 /// Whether shot `shot`'s condition holds: the creep cell's state, and for the creep shot the
 /// creep itself.
-fn ready_for(shot: usize, staging: &Staging, model: &HudModel, coverage: &CreepCoverage) -> bool {
+fn ready_for(
+    shot: usize,
+    staging: &Staging,
+    (model, coverage): (&HudModel, &CreepCoverage),
+    world: &sim_core::SimWorld,
+) -> bool {
     let (sx, sy) = staging.site.expect("staged");
     let scout_cell = (i64::from(sx + SCOUT_OFFSET), i64::from(sy) + 2);
     match shot {
@@ -886,9 +901,11 @@ fn ready_for(shot: usize, staging: &Staging, model: &HudModel, coverage: &CreepC
             let beside = (sy as usize + 2) * width + sx as usize + 6;
             coverage.targets().get(beside) == Some(&FULL_COVERAGE)
         }
+        // The creep cell is fogged, and enough remembered cells receded in truth.
         3 => {
             let (x, y) = staging.creep_cell.expect("chosen");
             state_of(model, i64::from(x), i64::from(y)) == Some(VisibilityState::Fogged)
+                && frozen_count(world, coverage) >= MIN_FROZEN_CELLS
         }
         5 => {
             let (x, y) = staging.frozen_seen.expect("chosen");
@@ -910,6 +927,14 @@ fn state_name(state: Option<VisibilityState>) -> String {
         None => "Off",
     }
     .to_owned()
+}
+
+/// How many cells [`frozen_cells`] marks.
+fn frozen_count(world: &sim_core::SimWorld, coverage: &CreepCoverage) -> u32 {
+    frozen_cells(world, coverage)
+        .iter()
+        .filter(|frozen| **frozen)
+        .count() as u32
 }
 
 /// Cells whose shown coverage is full while the simulation has no creep there.
@@ -995,7 +1020,10 @@ fn stage_shots(
             }
         }
         Phase::Waiting { shot, since } => {
-            if tick > since + 1 && ready_for(shot, staging, &inputs.model, &inputs.coverage) {
+            let world = inputs.session.world().expect("a ready session has a world");
+            if tick > since + 1
+                && ready_for(shot, staging, (&inputs.model, &inputs.coverage), world)
+            {
                 inputs.lab.battle_paused = true;
                 Phase::Framing {
                     shot,
@@ -1069,8 +1097,7 @@ fn stage_shots(
             }
             if shot == 3 {
                 staging.frozen = frozen_cells(world, &inputs.coverage);
-                staging.report.frozen_cells =
-                    staging.frozen.iter().filter(|frozen| **frozen).count() as u32;
+                staging.report.frozen_cells = frozen_count(world, &inputs.coverage);
             }
             if shot == 5 {
                 let levels = inputs.coverage.levels();
@@ -1176,7 +1203,6 @@ fn stage_shots(
                 }
                 inputs.lab.battle_paused = false;
                 let since = published_tick(&inputs.session);
-                let since = if next == 3 { since + FOG_TICKS } else { since };
                 Phase::Waiting { shot: next, since }
             }
         }
