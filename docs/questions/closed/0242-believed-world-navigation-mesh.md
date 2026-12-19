@@ -26,3 +26,10 @@ Options:
 
 (b) Keep B-258 and B-397 open as named residuals (2026-12-18).
 
+
+## Resolution
+
+(b) is carried out as the default already recorded in plan
+[`2026-12-17-b258-clamp-far-exit`](../../plans/2026-12-17-b258-clamp-far-exit.md) §5: B-258 and B-397 stay open in
+`DESIGN.md` §4 as named residuals, and no fourth clamp attempt is made. No believed-world mesh plan is written; it is
+reopened only if partial-knowledge routing shows a visible problem in play. Closed 2026-12-19 (branch `q-close-1219`).

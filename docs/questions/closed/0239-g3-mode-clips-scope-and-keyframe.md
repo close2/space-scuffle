@@ -37,3 +37,14 @@ mode.
 
 (a), (b), (c) Defaults agreed. Do not put new items into `docs/media/missing-media.md`; agents should create them themselves. `missing-media.md` is a handover file for the owner's local notebook agent only (2026-12-18).
 
+
+## Resolution
+
+(a), (b) and (c) are carried out as the defaults already built and recorded in plan
+[`2026-12-17-mode-handin-v2`](../../plans/2026-12-17-mode-handin-v2.md) §9: the modes and their order (rows 1–2, then
+the burrowed rows 3–23, then rows 24–27, no cloaked videos), the mode keyframe as a still made from the Idle keyframe,
+and the retained placeholders until a mode's new atlas ships. The owner's added instruction (2026-12-18) is recorded as
+decision O-7 of that plan and in [`docs/guides/media-pipeline.md`](../../guides/media-pipeline.md) §5: nothing is added
+to `docs/media/missing-media.md`, which is a handover file for the owner's local notebook agent only; project agents
+make the media they need themselves, within the media budget and the paid-generation rules. `missing-media.md` is not
+edited. Closed 2026-12-19 (branch `q-close-1219`).
