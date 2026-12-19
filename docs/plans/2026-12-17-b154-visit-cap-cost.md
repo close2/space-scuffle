@@ -243,6 +243,10 @@ Both are a new subsystem and a full plan. They are not a rule for TA*'s cap, and
   stays open.
 - **Q0244.** How B-154 is held until a believed-world mesh exists. Default: (a), keep the cap of 4 and B-154 as a named
   residual, with no further cap attempt before Q0242 is answered.
+- **Q0244 answered (owner, 2026-12-18): (a) and (c).** The cap of 4 and B-154 stay as a named residual until a
+  believed-world mesh is planned (Q0242 (b): none is planned now). (c) The shadow measurement of §3.5 (`B154_SHADOW`) is
+  adopted as the instrument for a search's cost on rows whose battle a changed route moves. It is not yet built; the
+  next build item is `b154-shadow-instrument` (the instrument as a test-only probe, with its own short plan note).
 - **Released numbers.** B-398 and B-399 are not used. This plan uses no schema number.
 - **Scratch.** Everything is in `~/scratch/plan-b154/`: `probe.diff`, `c_*.raw`, `g_*.raw`, `cmp.py`,
   `corpus_table.txt`, `golden_table.txt`, `razed/`, `run_arm*.sh`, `razed.sh` and `shadow.sh`. The probe tree,

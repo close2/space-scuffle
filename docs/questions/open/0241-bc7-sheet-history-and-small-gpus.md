@@ -59,3 +59,26 @@ Default: **the player's setting**. Alternative: the game reads the driver's memo
 - **(b)** Rewrite history once the PNG move to the media repository lands.
 - **(c)** Player can choose (`--media-budget`), and autodetect via driver heuristics where available (2026-12-18).
 
+
+## Partial resolution (2026-12-19)
+
+(b) and (c) are answered; (a) is still open, so this file stays in `open/`.
+
+- **(b)** carried out as: rewrite the game repository's history once the PNG move to the media repository has landed
+  (not before; the rewrite needs the ruleset steps of the GitHub ruleset memory and backups under `refs/prereg`). It is a
+  later round, queued after the move.
+- **(c)** carried out as: the player can choose the budget (`--media-budget`), and the game also picks it by itself from
+  driver heuristics where the driver gives a memory figure (Vulkan and Windows; not browsers). The autodetect is an
+  addition to the plan's Amendment 2 §A2.6; until it is built the player's setting is the only path.
+- **(a)** the owner asked for the sheet to be delivered (branch and `owner-sheet` files); the orchestrator is
+  delivering it. The default (uncompressed videos) holds until the owner answers.
+
+## Delivered for (a) (2026-12-19)
+
+The comparison sheet is delivered on the media repository's branch `owner-sheet-q0241` (commit `ff0d5cbb`), folder
+`review/q0241-bc7-owner-sheet/`:
+<https://github.com/close2/space-scuffle-media-pipeline/tree/owner-sheet-q0241/review/q0241-bc7-owner-sheet>.
+Start with its `README.md`, then `sheet.md`. Look first at rows 8–15 (the 8 most-changed frames, with `.mp4` clips), at
+262 and 58 px. The code is on the game repository's branch `media-memory-wp1` (`a0d9d61e`, now pushed to `origin`);
+its evidence is `docs/evidence/2026-12-16-flipbook-media-memory.md` §7 on that branch. (a) stays open, waiting on the
+owner's look; the default stays: the game does not switch to the compressed files.
