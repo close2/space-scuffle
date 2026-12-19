@@ -15,7 +15,7 @@ profile the autocast scan. It was applied unchanged three times and failed each 
 - BENCH3, five alternating rounds: 9 of 14 below -2 % (loads 18 to 154), including 256x256 with 0 units, where the branch has
   nothing to scan; the larva row at the same time is +25.9 %.
 
-The profile S-4 asks for was done with callgrind (evidence §3.1): the branch adds +0.07 % to +0.13 % instructions per tick on six
+The profile S-4 asks for was done with callgrind (evidence §3.1 of `docs/evidence/2026-12-16-heal-and-repair.md` on branch `heal-build`, not yet on `main`; §3.2 has the BENCH3 table): the branch adds +0.07 % to +0.13 % instructions per tick on six
 rows, with no O(N²) work, no allocation and no repair cost; the heal code is about 9 k Ir per tick at 400 units. Nothing is left to fix.
 The wall-clock bar cannot separate a 0.1 % cost from host noise of ±20 % while another agent shares the machine.
 
