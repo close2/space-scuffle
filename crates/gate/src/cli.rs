@@ -13,9 +13,14 @@
 //! - A shard comes from `--shard`, else [`SHARD_VAR`]; only `full` takes one (`shard.rs`).
 //! - Lanes come from `--jobs`, else [`JOBS_VAR`], else [`DEFAULT_JOBS`] (3: one GPU lane and two
 //!   general lanes, accepted by the A/B of plan 2026-11-11-faster-gates §7 and §12; CI sets
-//!   [`JOBS_VAR`] to 1). The environment is read once, by
+//!   [`JOBS_VAR`] to 1).
+//! - GPU jobs share the lanes as [`GPU_DRIVER_VAR`] says (note 2026-12-18-gpu-lavapipe-default
+//!   D-4): `radv` keeps them serial; unset, `auto` and `lavapipe` put their children on
+//!   `lavapipe`, so they share the lanes. Any other value is a usage error, as it is for the GPU
+//!   harness. The environment is read once, by
 //!   [`parse_args`]; [`parse_args_with`] takes it as a value, so parsing stays testable.
 
+use crate::schedule::GpuLanes;
 use crate::shard::Shard;
 use crate::tier::Tier;
 use crate::GateError;
@@ -63,7 +68,13 @@ options:
   --shard <k>/<n>     full only: run shard k of n of the complete suite and write no stamp
                       (default $SPACE_SCUFFLE_GATE_SHARD; the catalog's `shard` fields assign
                       targets, and the last shard runs every unassigned target and the steps)
-  --from-log <file>   timings and suspects only: read a `cargo test` log";
+  --from-log <file>   timings and suspects only: read a `cargo test` log
+
+environment:
+  SPACE_SCUFFLE_GPU_TEST_DRIVER
+                      radv: GPU targets keep one GPU lane (their children take the GPU lock);
+                      unset, auto or lavapipe: their children run on lavapipe with no lock and
+                      GPU targets share every lane within the memory limits";
 
 /// The environment variable that sets the lanes when `--jobs` is absent.
 pub const JOBS_VAR: &str = "SPACE_SCUFFLE_GATE_JOBS";
@@ -74,6 +85,11 @@ pub const SHARD_VAR: &str = "SPACE_SCUFFLE_GATE_SHARD";
 /// The environment variable that sets the per-target memory limit, in GiB, when
 /// `--target-memory-limit-gib` is absent.
 pub const TARGET_MEMORY_VAR: &str = "SPACE_SCUFFLE_GATE_TARGET_MEMORY_GIB";
+
+/// The GPU test harness's driver request (`crates/client/tests/support/gpu_run.rs`,
+/// `DRIVER_VAR`), which every test executable inherits from the gate. The gate reads it only to
+/// choose [`GpuLanes`]; it never sets it.
+pub const GPU_DRIVER_VAR: &str = "SPACE_SCUFFLE_GPU_TEST_DRIVER";
 
 /// The lanes when neither `--jobs` nor [`JOBS_VAR`] sets them: one GPU lane and two general
 /// lanes. The A/B of 2026-11-11 measured the test phase of the complete suite at 2,842 s against
@@ -118,6 +134,8 @@ pub struct RunOptions {
     pub stop_file: Option<PathBuf>,
     /// For `full` only: the shard of the complete suite this run runs, or `None` for all of it.
     pub shard: Option<Shard>,
+    /// How GPU jobs share the lanes, from [`GPU_DRIVER_VAR`] ([`gpu_lanes_from_env`]).
+    pub gpu_lanes: GpuLanes,
 }
 
 impl Default for RunOptions {
@@ -136,6 +154,7 @@ impl Default for RunOptions {
             resume: false,
             stop_file: None,
             shard: None,
+            gpu_lanes: GpuLanes::Shared,
         }
     }
 }
@@ -301,7 +320,39 @@ fn parse_flags(rest: &[String]) -> Result<Flags, GateError> {
 pub fn parse_args(args: &[String]) -> Result<Command, GateError> {
     let command = parse_args_with(args, std::env::var(JOBS_VAR).ok().as_deref())?;
     let command = with_shard_var(command, std::env::var(SHARD_VAR).ok().as_deref())?;
+    let command = with_gpu_driver_var(command, std::env::var(GPU_DRIVER_VAR).ok().as_deref())?;
     with_target_memory_var(command, std::env::var(TARGET_MEMORY_VAR).ok().as_deref())
+}
+
+/// The GPU lane policy [`GPU_DRIVER_VAR`]'s value asks for: [`GpuLanes::Serial`] for `radv`,
+/// whose children take the GPU lock one at a time, and [`GpuLanes::Shared`] for `lavapipe`,
+/// `auto` or no value, whose children run on `lavapipe` with no lock on a host that has it.
+///
+/// # Errors
+/// [`GateError::Usage`] for any other value, which the GPU harness would refuse too.
+pub fn gpu_lanes_from_env(value: Option<&str>) -> Result<GpuLanes, GateError> {
+    match value.map(str::trim) {
+        None | Some("auto" | "lavapipe") => Ok(GpuLanes::Shared),
+        Some("radv") => Ok(GpuLanes::Serial),
+        Some(other) => Err(GateError::Usage(format!(
+            "{GPU_DRIVER_VAR} must be radv, lavapipe or auto, not `{other}`"
+        ))),
+    }
+}
+
+/// Sets the GPU lane policy of a test run (`quick`, `package`, `full`, `merge`) from
+/// `driver_var`, the value of [`GPU_DRIVER_VAR`] ([`gpu_lanes_from_env`]).
+///
+/// # Errors
+/// As [`gpu_lanes_from_env`], for a test run only.
+pub fn with_gpu_driver_var(
+    mut command: Command,
+    driver_var: Option<&str>,
+) -> Result<Command, GateError> {
+    if let Command::Run { options, .. } | Command::Merge { options, .. } = &mut command {
+        options.gpu_lanes = gpu_lanes_from_env(driver_var)?;
+    }
+    Ok(command)
 }
 
 /// Sets the per-target memory limit of a test run (`quick`, `package`, `full`, `merge`) from
@@ -474,6 +525,35 @@ mod tests {
         assert_eq!(RunOptions::default().jobs, 3);
         assert!(parse_args_with(&args("full"), Some("zero")).is_err());
         assert!(parse_args_with(&args("full"), Some("0")).is_err());
+    }
+
+    #[test]
+    fn the_gpu_driver_variable_chooses_the_gpu_lanes_of_test_runs() -> Result<(), GateError> {
+        let lanes = |line: &str, var: Option<&str>| -> Result<Option<GpuLanes>, GateError> {
+            Ok(match with_gpu_driver_var(parse(line)?, var)? {
+                Command::Run { options, .. } | Command::Merge { options, .. } => {
+                    Some(options.gpu_lanes)
+                }
+                _ => None,
+            })
+        };
+        assert_eq!(lanes("package", None)?, Some(GpuLanes::Shared));
+        assert_eq!(lanes("full", Some("auto"))?, Some(GpuLanes::Shared));
+        assert_eq!(lanes("quick", Some("lavapipe"))?, Some(GpuLanes::Shared));
+        assert_eq!(lanes("package", Some(" radv "))?, Some(GpuLanes::Serial));
+        assert_eq!(lanes("merge b", Some("radv"))?, Some(GpuLanes::Serial));
+        let refused = lanes("full", Some("nvidia"));
+        let message = match refused {
+            Err(GateError::Usage(message)) => message,
+            other => format!("not a usage error: {other:?}"),
+        };
+        assert!(message.contains(GPU_DRIVER_VAR), "{message}");
+        assert!(
+            with_gpu_driver_var(parse("timings")?, Some("nvidia")).is_ok(),
+            "a command that runs no tests ignores it"
+        );
+        assert_eq!(RunOptions::default().gpu_lanes, GpuLanes::Shared);
+        Ok(())
     }
 
     #[test]

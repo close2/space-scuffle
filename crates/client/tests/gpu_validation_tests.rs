@@ -43,7 +43,7 @@ mod shader_ir;
 use gpu_run::{
     AdapterEvidence, AllowedValidationId, ChildDisplay, DisplayRequest, DisplaySelectionError,
     DisplayServer, DriverRequest, DriverSelectionError, FindingSeverity, GpuCommand, GpuDriver,
-    GpuLock, GpuLockError, GpuLockPaths, HostDisplay, HostGpu, LockHolder, LockHome,
+    GpuLock, GpuLockError, GpuLockPaths, GpuUse, HostDisplay, HostGpu, LockHolder, LockHome,
     MissingDisplayTool, MissingPrerequisite, RenderNode, Ticket, ValidationReport,
     VALIDATION_ALLOWLIST,
 };
@@ -348,22 +348,54 @@ fn usable_node() -> RenderNode {
     RenderNode::Usable(PathBuf::from("/dev/dri/renderD128"))
 }
 
-/// R1: `auto` picks `radv` only with all three prerequisites, a forced driver never falls back,
+/// R1a (Q0250): under `auto` each use takes its preferred driver where the host has both, and
+/// the other one where it has only that; a physical child on `lavapipe` measures nothing.
+#[test]
+fn auto_driver_selection_per_use() {
+    use GpuUse::{Correctness, Physical};
+    let full = host(true, usable_node(), true, true);
+    let correctness =
+        gpu_run::select_driver(DriverRequest::Auto, Correctness, &full).expect("a driver");
+    assert_eq!(correctness.driver, gpu_run::CORRECTNESS_DRIVER);
+    assert_eq!(Correctness.preferred_driver(), gpu_run::CORRECTNESS_DRIVER);
+    assert_eq!(Physical.preferred_driver(), GpuDriver::Radv);
+    let radv_only = host(true, usable_node(), true, false);
+    let lavapipe_only = host(false, RenderNode::Missing, false, true);
+    for use_ in [Correctness, Physical] {
+        let on_radv = gpu_run::select_driver(DriverRequest::Auto, use_, &radv_only).expect("radv");
+        assert_eq!(on_radv.driver, GpuDriver::Radv, "{use_:?}");
+        assert!(
+            on_radv
+                .reason
+                .starts_with(&format!("auto, {}: ", use_.name())),
+            "{on_radv}"
+        );
+        let on_lavapipe =
+            gpu_run::select_driver(DriverRequest::Auto, use_, &lavapipe_only).expect("lavapipe");
+        assert_eq!(on_lavapipe.driver, GpuDriver::Lavapipe, "{use_:?}");
+    }
+    assert!(gpu_run::measures_nothing(Physical, GpuDriver::Lavapipe));
+    assert!(!gpu_run::measures_nothing(Physical, GpuDriver::Radv));
+    assert!(!gpu_run::measures_nothing(Correctness, GpuDriver::Lavapipe));
+}
+
+/// R1 (Q0250): `auto` picks the use's preferred driver where the host has it and the other one
+/// otherwise; `radv` needs all three prerequisites, a forced driver never falls back for any use,
 /// and every missing prerequisite is named.
 #[test]
 fn driver_selection_matrix() {
+    use GpuUse::{Correctness, Physical};
     let full = host(true, usable_node(), true, true);
-    let selection = gpu_run::select_driver(DriverRequest::Auto, &full).expect("radv host");
-    assert_eq!(selection.driver, GpuDriver::Radv);
+    let physical = gpu_run::select_driver(DriverRequest::Auto, Physical, &full).expect("radv host");
+    assert_eq!(physical.driver, GpuDriver::Radv);
     assert_eq!(
-        selection.manifest,
+        physical.manifest,
         PathBuf::from("/usr/share/vulkan/icd.d/radeon_icd.json")
     );
     assert_eq!(
-        selection.to_string(),
-        "driver radv (auto: radeon_icd.json, /dev/dri/renderD128, with-gpu-lock on PATH)"
+        physical.to_string(),
+        "driver radv (auto, physical: radeon_icd.json, /dev/dri/renderD128, with-gpu-lock on PATH)"
     );
-
     let inaccessible = RenderNode::Inaccessible(PathBuf::from("/dev/dri/renderD128"));
     let lacking_one = [
         (
@@ -384,18 +416,21 @@ fn driver_selection_matrix() {
         ),
     ];
     for (host, missing) in &lacking_one {
-        let auto = gpu_run::select_driver(DriverRequest::Auto, host).expect("lavapipe fallback");
+        let auto =
+            gpu_run::select_driver(DriverRequest::Auto, Physical, host).expect("lavapipe fallback");
         assert_eq!(auto.driver, GpuDriver::Lavapipe, "{host:?}");
         assert!(auto.reason.contains(&missing.to_string()), "{auto}");
-        assert_eq!(
-            gpu_run::select_driver(DriverRequest::Radv, host),
-            Err(DriverSelectionError::RadvUnavailable(vec![missing.clone()])),
-            "forced radv must fail, not fall back: {host:?}"
-        );
+        for use_ in [Correctness, Physical] {
+            assert_eq!(
+                gpu_run::select_driver(DriverRequest::Radv, use_, host),
+                Err(DriverSelectionError::RadvUnavailable(vec![missing.clone()])),
+                "forced radv must fail, not fall back: {host:?}"
+            );
+        }
     }
 
     let bare = host(false, RenderNode::Missing, false, true);
-    let Err(error) = gpu_run::select_driver(DriverRequest::Radv, &bare) else {
+    let Err(error) = gpu_run::select_driver(DriverRequest::Radv, Physical, &bare) else {
         panic!("forced radv on a host without a GPU must fail");
     };
     let message = error.to_string();
@@ -408,23 +443,27 @@ fn driver_selection_matrix() {
     }
     assert!(message.contains("never falls back"), "{message}");
 
-    let forced = gpu_run::select_driver(DriverRequest::Lavapipe, &full).expect("lavapipe");
-    assert_eq!(forced.driver, GpuDriver::Lavapipe);
-    assert_eq!(forced.to_string(), "driver lavapipe (forced)");
-    assert_eq!(
-        gpu_run::select_driver(
-            DriverRequest::Lavapipe,
-            &host(true, usable_node(), true, false)
-        ),
-        Err(DriverSelectionError::LavapipeMissing)
-    );
-    assert!(matches!(
-        gpu_run::select_driver(
-            DriverRequest::Auto,
-            &host(false, RenderNode::Missing, false, false)
-        ),
-        Err(DriverSelectionError::NoDriver(missing)) if missing.len() == 3
-    ));
+    let radv_only = host(true, usable_node(), true, false);
+    for use_ in [Correctness, Physical] {
+        let forced =
+            gpu_run::select_driver(DriverRequest::Lavapipe, use_, &full).expect("lavapipe");
+        assert_eq!(forced.driver, GpuDriver::Lavapipe);
+        assert_eq!(forced.to_string(), "driver lavapipe (forced)");
+        let forced = gpu_run::select_driver(DriverRequest::Radv, use_, &full).expect("radv");
+        assert_eq!(forced.to_string(), "driver radv (forced)");
+        assert_eq!(
+            gpu_run::select_driver(DriverRequest::Lavapipe, use_, &radv_only),
+            Err(DriverSelectionError::LavapipeMissing)
+        );
+        assert!(matches!(
+            gpu_run::select_driver(
+                DriverRequest::Auto,
+                use_,
+                &host(false, RenderNode::Missing, false, false)
+            ),
+            Err(DriverSelectionError::NoDriver(missing)) if missing.len() == 3
+        ));
+    }
 
     assert_eq!(DriverRequest::parse(None), Ok(DriverRequest::Auto));
     assert_eq!(DriverRequest::parse(Some("auto")), Ok(DriverRequest::Auto));
@@ -1205,8 +1244,9 @@ fn adapter_lines_are_parsed_and_checked() {
     );
 }
 
-/// R7: the driver the harness selected is the one that rendered. On this server with `auto` that
-/// is `radv`; with `SPACE_SCUFFLE_GPU_TEST_DRIVER=lavapipe` (CI) it is `llvmpipe`.
+/// R7: for each use, the driver the harness selected is the one that rendered. On this server
+/// with `auto` a correctness child renders on [`gpu_run::CORRECTNESS_DRIVER`] and a physical one
+/// on `radv`; with `SPACE_SCUFFLE_GPU_TEST_DRIVER=lavapipe` (CI) both render on `llvmpipe`.
 #[test]
 fn the_selected_driver_is_the_one_that_rendered() {
     if gpu_run::gpu_tests_opted_out() {
@@ -1214,26 +1254,25 @@ fn the_selected_driver_is_the_one_that_rendered() {
     }
     let request = DriverRequest::parse(std::env::var(gpu_run::DRIVER_VAR).ok().as_deref())
         .expect("a valid driver request");
-    let expected = match request {
-        DriverRequest::Radv => GpuDriver::Radv,
-        DriverRequest::Auto if HostGpu::probe().missing_radv_prerequisites().is_empty() => {
-            GpuDriver::Radv
-        }
-        DriverRequest::Lavapipe | DriverRequest::Auto => GpuDriver::Lavapipe,
-    };
-    let mut command = gpu_run::virtual_gpu_command(Path::new(env!("CARGO_BIN_EXE_client")));
-    command.args(["--lab", "--max-frames", "10"]);
-    let run = command.run("client --lab --max-frames 10");
-    let rendered = run
-        .adapter
-        .as_ref()
-        .map_or("nothing", |adapter| adapter.driver.as_str());
-    assert_eq!(
-        rendered,
-        expected.adapter_driver(),
-        "expected {expected}, rendered on {rendered}"
-    );
-    assert_eq!(gpu_run::selected_driver().driver, expected);
+    for use_ in [GpuUse::Correctness, GpuUse::Physical] {
+        let expected = gpu_run::select_driver(request, use_, &HostGpu::probe())
+            .expect("a driver on this host")
+            .driver;
+        let mut command =
+            gpu_run::windowed_gpu_command(Path::new(env!("CARGO_BIN_EXE_client")), None, use_);
+        command.args(["--lab", "--max-frames", "10"]);
+        let run = command.run(&format!("client --lab --max-frames 10, {}", use_.name()));
+        let rendered = run
+            .adapter
+            .as_ref()
+            .map_or("nothing", |adapter| adapter.driver.as_str());
+        assert_eq!(
+            rendered,
+            expected.adapter_driver(),
+            "{use_:?}: expected {expected}, rendered on {rendered}"
+        );
+        assert_eq!(gpu_run::selected_driver_for(use_).driver, expected);
+    }
 }
 
 /// R8: the host's `with-gpu-lock`, when present, locks the same file as the harness resolves on
@@ -2071,15 +2110,16 @@ fn display_selection_matrix() {
     );
 }
 
-/// Whether this process's windowed children use `KWin`; when not, says why and checks that a
-/// lavapipe process never does.
+/// Whether this process's physical windowed children ([`GpuUse::Physical`]) use `KWin`, the
+/// present path only the physical GPU has; when not, says why and checks that lavapipe never
+/// does.
 fn kwin_is_selected(test: &str) -> bool {
-    let display = gpu_run::selected_display();
+    let display = gpu_run::selected_display_for(GpuUse::Physical);
     if display.server == DisplayServer::Kwin {
         return true;
     }
     eprintln!("{test}: no KWin run, because the {display}");
-    if gpu_run::selected_driver().driver == GpuDriver::Lavapipe {
+    if gpu_run::selected_driver_for(GpuUse::Physical).driver == GpuDriver::Lavapipe {
         assert_eq!(
             display.server,
             DisplayServer::Xvfb,
@@ -2120,7 +2160,8 @@ fn a_failing_kwin_session_fails_the_run() -> Result<(), Box<dyn std::error::Erro
     }
     let directory = tempfile::tempdir()?;
     let program = script(directory.path(), "exit3.sh", "echo kwin-probe-ran; exit 3")?;
-    let command = gpu_run::virtual_gpu_command_with(&program, None, DisplayRequest::Kwin);
+    let command =
+        gpu_run::virtual_gpu_command_with(&program, None, DisplayRequest::Kwin, GpuUse::Physical);
     assert_eq!(command.display_name(), "kwin");
     let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         command.run("kwin exit 3 probe")
@@ -2270,7 +2311,8 @@ fn kwin_probe(
         "probe.sh",
         &format!("{} > /dev/null\n{body}", x_client.display()),
     )?;
-    let mut command = gpu_run::virtual_gpu_command_with(&program, None, DisplayRequest::Kwin);
+    let mut command =
+        gpu_run::virtual_gpu_command_with(&program, None, DisplayRequest::Kwin, GpuUse::Physical);
     command.env(key, value).set_run_limit_for_self_test(20);
     let (socket, session_directory) = command
         .kwin_session_paths()
@@ -2600,8 +2642,12 @@ fn an_xvfb_run_leaves_no_x_server_files() {
         return;
     }
     let before = x_displays();
-    let command =
-        gpu_run::virtual_gpu_command_with(Path::new("/bin/true"), None, DisplayRequest::Xvfb);
+    let command = gpu_run::virtual_gpu_command_with(
+        Path::new("/bin/true"),
+        None,
+        DisplayRequest::Xvfb,
+        GpuUse::Correctness,
+    );
     assert!(
         command.display_name().starts_with("xvfb"),
         "{}",
@@ -2628,7 +2674,8 @@ fn a_stale_session_directory_is_refused() -> Result<(), Box<dyn std::error::Erro
     }
     let directory = tempfile::tempdir()?;
     let program = script(directory.path(), "exit3.sh", "exit 3")?;
-    let command = gpu_run::virtual_gpu_command_with(&program, None, DisplayRequest::Kwin);
+    let command =
+        gpu_run::virtual_gpu_command_with(&program, None, DisplayRequest::Kwin, GpuUse::Physical);
     let (_, session_directory) = command
         .kwin_session_paths()
         .ok_or("a KWin command has a KWin session")?;

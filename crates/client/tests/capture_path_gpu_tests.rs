@@ -235,15 +235,17 @@ fn keep_captures(keep: &Path, driver: &str, children: &[(&str, &Path)]) -> TestR
 /// Number of PNGs every child writes: the ground, the stills and the sequence frames.
 const CAPTURES: usize = 1 + STILL_FRACTIONS.len() + SEQUENCE_FRAMES;
 
-/// Runs the window child on the display `request` forces, under validation, into a new
-/// directory, and checks the ledger names one of `displays`.
+/// Runs the window child for `use_` on the display `request` forces, under validation, into a
+/// new directory, and checks the ledger names one of `displays`.
 fn window_child(
     request: gpu_run::DisplayRequest,
+    use_: gpu_run::GpuUse,
     label: &str,
     displays: &[&str],
 ) -> TestResult<(tempfile::TempDir, gpu_run::GpuRun)> {
     let directory = tempfile::tempdir()?;
-    let mut window = gpu_run::virtual_gpu_command_with(&std::env::current_exe()?, None, request);
+    let mut window =
+        gpu_run::virtual_gpu_command_with(&std::env::current_exe()?, None, request, use_);
     window.args(["--ignored", "--exact", "--nocapture", WINDOW_CHILD]);
     window.env(OUT_VAR, directory.path());
     let run = window.assert_passes_validation(label);
@@ -340,6 +342,7 @@ fn an_offscreen_lab_capture_equals_its_window_capture() -> TestResult {
     let driver = gpu_run::selected_driver().driver.name();
     let (window_dir, _) = window_child(
         gpu_run::DisplayRequest::Xvfb,
+        gpu_run::GpuUse::Correctness,
         "capture path, window on Xvfb",
         &["xvfb-sw", "xvfb"],
     )?;
@@ -370,16 +373,18 @@ fn an_offscreen_lab_capture_equals_its_window_capture() -> TestResult {
     )
 }
 
-/// T-2: the window capture through the headless `KWin` equals the one through Xvfb. Only where
-/// this process's windowed children use `KWin` (radv on a host with `KWin`); elsewhere it checks
-/// that a lavapipe process stays on Xvfb.
+/// T-2: the window capture through the headless `KWin` equals the one through Xvfb. `KWin` is a
+/// present path of the physical GPU, so both children are [`gpu_run::GpuUse::Physical`]; it runs
+/// only where those children use `KWin` (radv on a host with `KWin`), and elsewhere checks that
+/// a lavapipe process stays on Xvfb.
 #[test]
 fn a_kwin_capture_equals_its_xvfb_capture() -> TestResult {
     if gpu_run::gpu_tests_opted_out() {
         return Ok(());
     }
-    let display = gpu_run::selected_display();
-    let driver = gpu_run::selected_driver().driver;
+    let physical = gpu_run::GpuUse::Physical;
+    let display = gpu_run::selected_display_for(physical);
+    let driver = gpu_run::selected_driver_for(physical).driver;
     if display.server != gpu_run::DisplayServer::Kwin {
         if driver == gpu_run::GpuDriver::Lavapipe {
             assert_eq!(display.server, gpu_run::DisplayServer::Xvfb, "{display}");
@@ -389,11 +394,13 @@ fn a_kwin_capture_equals_its_xvfb_capture() -> TestResult {
     }
     let (xvfb_dir, _) = window_child(
         gpu_run::DisplayRequest::Xvfb,
+        physical,
         "capture path, window on Xvfb",
         &["xvfb-sw"],
     )?;
     let (kwin_dir, _) = window_child(
         gpu_run::DisplayRequest::Kwin,
+        physical,
         "capture path, window on KWin",
         &["kwin"],
     )?;
