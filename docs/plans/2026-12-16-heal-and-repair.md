@@ -566,3 +566,9 @@ the struck Infestor analogue beside it, so its owner switches Heal off by comman
 `player_view_tests::cast_states_report_...` picks the first shipped unarmed unit, now the shuttle with Heal, a cast
 command that the view rightly lists; the test keeps that unit's non-cast abilities and drops its casts and
 autocasts before adding its scratch cast (on `main` the unit had none, so the test's meaning is unchanged).
+
+**S-4 (throughput), recorded 2026-12-19 ([evidence](../evidence/2026-12-16-heal-and-repair.md) §3, §3.1, §3.2).** The pre-registered wall-clock
+bar FAILED on every re-run on a loaded host (BENCH2: 4 of 14 scenarios; BENCH3: 9 of 14, including rows with nothing to scan), applied
+unchanged and not tuned. The profile the bar calls for (callgrind) shows +0.07 % to +0.13 % instructions per tick, no O(N²) work and no
+allocation, so no code changed. The charter floor (25 ticks/s) holds. Whether S-4 is restated as an instruction-count bar is Q0253
+(default: keep the wall-clock bar and re-run at a quiet hour).

@@ -120,3 +120,43 @@ brief's fix applies only if the cost is real, and it is not. This is a diagnosis
 ticks/s bar, so it is re-read unchanged by `~/scratch/heal-build/BENCH3.sh` (unit `ss-run-heal-bench3`: five alternating
 rounds of the real bench under `gate.lock`, logs `~/scratch/heal-build/bench3/`, marker `bench3/DONE`). The S-4 verdict above
 stays FAIL until that run is read.
+
+### 3.2 Third wall-clock run (BENCH3), S-4 applied unchanged
+
+`~/scratch/heal-build/BENCH3.sh` (unit `ss-run-heal-bench3`, exit 0, marker `bench3/DONE`) ran five alternating rounds (base first) of
+`cargo bench -p sim_core --bench throughput` under `gate.lock`. Base is `3c65d190`, branch is `8e6adb20` (the code of `619fdf1c`; only
+evidence differs). Logs `~/scratch/heal-build/bench3/{base,branch}_{1..5}.log`. The stop line is S-4 exactly as pre-registered and
+unchanged (Q0162, no tuning): a branch median more than 2 % below base's on any of the 14 scenarios is a FAIL. Each cell is ticks/s
+(the bench's own median of 3 inside a run); delta is branch median over base median.
+
+Load average (1 min) read before each run: base 23.25, 24.65, 90.34, 18.49, 60.73; branch 43.49, 153.84, 41.57, 26.86, 32.39.
+
+| Scenario (map, units) | Base runs 1–5 | Base median | Branch runs 1–5 | Branch median | Delta | Stop line |
+|---|---|---:|---|---:|---:|:--:|
+| 64x64, 0 units | 2593 / 2582 / 1713 / 2536 / 531 | 2536 | 2536 / 2551 / 2592 / 1660 / 2089 | 2536 | +0.0 % | ok |
+| **64x64, 100 units** (control) | 563 / 569 / 298 / 556 / 498 | 556 | 500 / 556 / 571 / 439 / 554 | 554 | -0.4 % | ok |
+| **64x64, 400 units** | 64 / 50 / 66 / 66 / 63 | 64 | 57 / 39 / 42 / 54 / 58 | 54 | -15.6 % | **FAIL** |
+| 128x128, 400 units | 146 / 94 / 91 / 141 / 138 | 138 | 110 / 141 / 82 / 131 / 95 | 110 | -20.3 % | **FAIL** |
+| 256x256, 0 units | 152 / 158 / 146 / 150 / 148 | 150 | 129 / 112 / 74 / 149 / 119 | 119 | -20.7 % | **FAIL** |
+| showcase_canyon.scmap.ron, 400 units | 51 / 51 / 29 / 50 / 42 | 50 | 51 / 30 / 37 / 51 / 43 | 43 | -14.0 % | **FAIL** |
+| 64x64, 67 casters, 400 units | 97 / 97 / 71 / 92 / 62 | 92 | 97 / 89 / 83 / 87 / 89 | 89 | -3.3 % | **FAIL** |
+| **64x64, 12 hangar units, 200 units** (control) | 183 / 269 / 158 / 274 / 269 | 269 | 193 / 231 / 194 / 269 / 232 | 231 | -14.1 % | **FAIL** |
+| 64x64, 12 spawner units, 200 units | 173 / 270 / 287 / 290 / 220 | 270 | 279 / 212 / 224 / 286 / 197 | 224 | -17.0 % | **FAIL** |
+| **64x64, 12 razed structures, 100 units** | 189 / 191 / 162 / 137 / 180 | 180 | 181 / 188 / 176 / 171 / 160 | 176 | -2.2 % | **FAIL** |
+| **64x64, 160 squad units, 80 units** | 215 / 209 / 188 / 236 / 185 | 209 | 175 / 211 / 223 / 229 / 208 | 211 | +1.0 % | ok |
+| 64x64, 6 creep sources, 400 units | 53 / 53 / 47 / 53 / 33 | 53 | 47 / 51 / 56 / 50 / 55 | 51 | -3.8 % | **FAIL** |
+| **64x64, 20 power fields and 30 users, 100 units** | 212 / 222 / 202 / 224 / 186 | 212 | 228 / 196 / 222 / 216 / 225 | 222 | +4.7 % | ok |
+| 64x64, 4 larva spawners and 30 eggs, 0 units | 786 / 1098 / 848 / 1055 / 710 | 848 | 1068 / 1034 / 1061 / 1082 / 1077 | 1068 | +25.9 % | ok |
+
+**Verdict: S-4 FAILS** (9 of 14 scenarios below the -2 % line; of the six named rows: 64x64/400 -15.6 %, hangar/200 control -14.1 %,
+razed -2.2 % fail; squad +1.0 %, power +4.7 %, 64x64/100 control -0.4 % pass). Applied unchanged; nothing tuned, nothing re-judged.
+
+**Reading, not a re-judgement.** The failing set moved between runs (BENCH2: 4 of 14, now 9 of 14, and only 64x64/400 and razed
+fail in both), and its members include rows the branch cannot touch: 256x256 with 0 units (-20.7 %, no entity to scan), 128x128/400
+(-20.3 %) and the hangar control (-14.1 %), while the branch was faster on the larva row (+25.9 %) whose base median sits on a low
+run (710–1098). Branch runs 2 (load 153.84) and 3 account for several of the low cells. §3.1 measured the deterministic cost: +0.07 %
+to +0.13 % instructions per tick on six rows including the four that failed in BENCH2, with no O(N²) work and no allocation. A
+0.1 % instruction change cannot give -15 % to -21 %. The wall-clock deltas are host noise (loads 18 to 154 on a shared VM with another
+agent), but the pre-registered bar is a wall-clock bar and is missed, so the verdict stays FAIL. **Charter floor** (25 ticks/s):
+holds, the lowest single branch run is 30 ticks/s (canyon) and every branch median is at least 43. Filed as Q0253: whether S-4 is
+restated as an instruction-count bar; default: keep the wall-clock bar and re-run at a quiet hour.
