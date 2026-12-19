@@ -4800,3 +4800,18 @@ played or measured**; no held-out set was played, traced, replayed or read (HZ-A
   sequenced after trial L.
 - **Scratch:** `~/scratch/hz-plan60/` (`STATE.md`); the build brief `~/scratch/briefs/wp111.md`.
 - **The second part** of this block is `WP112`'s verdict (trial G″'s per-arm rows, the G0″ check and the traces).
+
+### 10.76 Amendment 61 (planning: `D-H30`, trial M registered; plan §65)
+
+Planning agent, 2026-12-19, branch `hz-plan61` (`b144-trace` `3f8b14d9` merged with `hz-plan60` `91715820`; `main`
+schema 94). Docs only: **nothing was built, played or measured**; no held-out set was played, traced, replayed or read
+(HZ-A, HZ-H, HZ-B2, HZ-C2, HC, HF, HE, 500,001–500,016); XD was not played.
+
+- **Inputs read:** evidence `2026-12-19-b144-trace` (§2 trace, §3 counterfactual 40 of 61, §4 survey, §6 proposal and
+  bars) and `2026-12-19-b144-under-horizon` (figures of record: R-E 292, crossing 27, all reversals 5,033, showcase
+  R-E 1 and 34 reversals); plan §63.2 and §64.3 (sequencing); code paths of §65.2.
+- **Code facts used:** `active_prev_heading` feeds three readers in `horizon_step` (`closest_choice`, `boxed_step`'s
+  wait, `apply_heading_continuity`'s settle); only the first changes. `compute_step_velocity` is `horizon_step`'s one
+  production caller; `MotionProposal::new` is the per-tick entry where the field is cleared.
+- **Scratch:** `~/scratch/hz-plan61/` (`STATE.md`); the build brief `~/scratch/briefs/wp113.md`.
+- **The second part** of this block is `WP114`'s verdict (trial M's per-arm rows and traces).
