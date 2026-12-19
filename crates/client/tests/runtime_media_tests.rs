@@ -864,23 +864,28 @@ fn shipped_mode_atlases_are_admitted_with_their_identity() -> TestResult {
 /// or provenance record names the stance (no media was made for it; the bundle holds no clips
 /// since the owner removed `assets/videos/` on 2026-12-16, so a record is what would name a
 /// stance's clips), no mode atlas is admitted for it, and its
-/// unit is presentable exactly when the unit's own media ship. At least one such stance is
-/// playable (the burrowed Roach analogue), and every stance with an atlas of its own is the
-/// existing mode media (the Lurker analogue's).
+/// unit is presentable exactly when the unit's own media ship. Mode hand-in v2 WP5 batch 2 gave
+/// the last such stances (the Coven's) their own atlases, so every shipped burrowed stance has one
+/// and the rules above bind only a future stance that ships without media; the test then holds
+/// that the catalog still has burrowed stances and that each one with an atlas is the existing
+/// mode media (the Lurker analogue's and the 21 of WP5).
 #[test]
 fn burrowed_stances_without_an_atlas_are_drawn_from_their_units_clips() -> TestResult {
     let (app, catalog) = shipped_media()?;
     let registry = app.world().resource::<FlipbookRegistry>();
     let with_atlas = shipped_mode_atlases(&catalog);
-    let mut playable = 0_usize;
+    let mut burrowed_with_atlas = 0_usize;
     for arch in catalog.archetypes() {
         for (index, mode) in arch.modes.iter().enumerate() {
             let index = u8::try_from(index)?;
-            if !mode.burrowed
-                || with_atlas
-                    .iter()
-                    .any(|(_, id, at, _)| (*id, *at) == (arch.unit_type_id, index))
+            if !mode.burrowed {
+                continue;
+            }
+            if with_atlas
+                .iter()
+                .any(|(_, id, at, _)| (*id, *at) == (arch.unit_type_id, index))
             {
+                burrowed_with_atlas += 1;
                 continue;
             }
             let name = asset_baker::mode_media::ModeAtlasId {
@@ -911,7 +916,6 @@ fn burrowed_stances_without_an_atlas_are_drawn_from_their_units_clips() -> TestR
             );
             if ships_media(&arch.slug) {
                 presentable(&app, arch.unit_type_id)?;
-                playable += 1;
             } else {
                 assert!(
                     presentable(&app, arch.unit_type_id).is_err(),
@@ -922,8 +926,8 @@ fn burrowed_stances_without_an_atlas_are_drawn_from_their_units_clips() -> TestR
         }
     }
     assert!(
-        playable >= 1,
-        "a burrowed stance is drawn from its unit's clips"
+        burrowed_with_atlas >= 1,
+        "the catalog has burrowed stances, each with its own mode atlas"
     );
     Ok(())
 }

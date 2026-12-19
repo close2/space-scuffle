@@ -601,3 +601,27 @@ The whole mode ships at once: an atlas is baked only when every slice it needs h
   row.
 - **Checks.** `verify-media --rebake --gpu-exact` of the ten atlases against the checkout at `239df1a4`: see the
   commit's verification line below.
+
+### WP5 batch 2 (branch `mode-handin-wp5b`, 2026-12-19)
+
+- **Scope.** Rows 13 to 23 of `missing-media.md` §2.2, the Nocturne Coven burrowed atlases, from media `239df1a4`: 43
+  clips (5 + 4 + 4 + 4 + 5 + 3 + 4 + 4 + 3 + 4 + 3). Base: branch `mode-handin-wp5` (`fbcecd7a`). The bake-only `modes`
+  entries of WP4 (D-8) were enough; `media_style.ron` is unchanged.
+- **Hand-in.** `import-handin --media <checkout> --clip <slug>-burrowed_<slice> --agent …` for the 43 clips: 43
+  `external_mode_clip_downloaded` lines (cost 0); the agent text names the Vertex Interactions API driver
+  (`flow/omni_api.py`) for every row, as the owner's notes state.
+- **Bake.** `bake-mode-videos` per row (184 to 320 s each), 48 frames per slice, BC7 sRGB KTX2. **No seam was
+  refused**, so no state needed the A3.9 `scale_lock: false` override. Plate sets (idle/walk/attack/cast/enter/leave as
+  the row has them): ghoul_thrall `2d3fd4e0`, `ecabcf49`, `b763e5ac` (cast), `66b4321c`, `b504302b`; crypt_stalker
+  `5b11467b`, `1c7691c5`, `05c12dca`, `32e9bac3`; blighted_bloater `c8d87351`, `b9d32687`, `a5a3b32c`, `18ebbf83`;
+  necro_mortar `ad1cb424`, `87acf780`, `39a7c885`, `48163264`; bone_juggernaut `15bcbce5`, `2359caf4`, `32bdd089`,
+  `aa13a61a`, `2e027893`; blood_spitter `b5f63287`, `4cf16d7e`, `9286f303`; grave_burrower `7221fb01`, `22c7fad8`,
+  `d9211720`, `cd826dae`; abomination_behemoth `9a565d01`, `5a08a91c`, `45bffae0`, `2d5ae109`; vampire_matriarch
+  `de72577c`, `45a964fb`, `ad096266`; necro_acolyte `6affd89a`, `c8b9b71b`, `daf78dbe`, `c0430605`; grave_cairn
+  `0ffd7aa0`, `e1c8e4bd`, `505d327a`. Every slice is `Plates` with its `media`.
+- **Sizes (S-5).** PNG masters 47, 46, 53, 59 MB (rows 13–16, one commit, 205 MB), 70, 42, 31, 60 MB (rows 17–20, 203
+  MB) and 39, 36, 14 MB (rows 21–23, 89 MB); KTX2 3.9 to 29 MB each.
+- **Sheets.** `matte-sheet` pages of the eleven atlases are in `~/scratch/mode-handin-wp5b/sheets/` for the owner's look
+  (S-4); a rejection takes the atlas out again and sends the slice back to the pipeline.
+- **Docs.** `missing-media.md` rows 13–23 are `shipped`; DESIGN.md B-378, B-395 (4 modes remain: rows 24–27) and the
+  media coverage row; the plans README row.

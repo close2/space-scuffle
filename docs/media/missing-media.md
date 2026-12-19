@@ -179,17 +179,17 @@ in, rows 1 and 2 first (WP4), then the rest in batches (WP5).
 | 10 | `hive_matron` | sylvan_swarm | `burrowed` | Queen | idle, enter, leave | delivered `64e01f3a` (Vertex API); **shipped** (mode hand-in v2 WP5 batch 1, pinned `239df1a4`) |
 | 11 | `mycelium_shaman` | sylvan_swarm | `burrowed` | Infestor | idle, walk, enter, leave | delivered `5285f608` (Vertex API); **shipped** (mode hand-in v2 WP5 batch 1, pinned `239df1a4`) |
 | 12 | `moss_seedpod_dome` | sylvan_swarm | `burrowed` | Creep Tumor (**unverified**) | idle, enter, leave | delivered `7d6549e4` (Vertex API); **shipped** (mode hand-in v2 WP5 batch 1, pinned `239df1a4`) |
-| 13 | `ghoul_thrall` | nocturne_coven | `burrowed` | Drone | idle, attack, cast, enter, leave | delivered `fd04d911` (Vertex API); not importable until mode hand-in v2 |
-| 14 | `crypt_stalker` | nocturne_coven | `burrowed` | Zergling | idle, attack, enter, leave | delivered `239df1a4` (Vertex API); not importable until mode hand-in v2 |
-| 15 | `blighted_bloater` | nocturne_coven | `burrowed` | Baneling | idle, attack, enter, leave | delivered `1ff2ec8f` (Vertex API); not importable until mode hand-in v2 |
-| 16 | `necro_mortar` | nocturne_coven | `burrowed` | Ravager | idle, attack, enter, leave | delivered `2206f57c` (Vertex API); not importable until mode hand-in v2 |
-| 17 | `bone_juggernaut` | nocturne_coven | `burrowed` | Roach | idle, walk, attack, enter, leave | delivered `1c3d3c04` (Vertex API); not importable until mode hand-in v2 |
-| 18 | `blood_spitter` | nocturne_coven | `burrowed` | Hydralisk | idle, enter, leave | delivered `3c2399da` (Vertex API); not importable until mode hand-in v2 |
-| 19 | `grave_burrower` | nocturne_coven | `burrowed` | Lurker | idle, attack, enter, leave | delivered `99cba7f0` (Vertex API); not importable until mode hand-in v2 |
-| 20 | `abomination_behemoth` | nocturne_coven | `burrowed` | Ultralisk | idle, attack, enter, leave | delivered `58bae6a4` (Vertex API); not importable until mode hand-in v2 |
-| 21 | `vampire_matriarch` | nocturne_coven | `burrowed` | Queen | idle, enter, leave | delivered `547a2258` (Vertex API); not importable until mode hand-in v2 |
-| 22 | `necro_acolyte` | nocturne_coven | `burrowed` | Infestor | idle, walk, enter, leave | delivered `1a60e6a7` (Vertex API); not importable until mode hand-in v2 |
-| 23 | `grave_cairn` | nocturne_coven | `burrowed` | Creep Tumor (**unverified**) | idle, enter, leave | delivered `f5071b93` (Vertex API); not importable until mode hand-in v2 |
+| 13 | `ghoul_thrall` | nocturne_coven | `burrowed` | Drone | idle, attack, cast, enter, leave | delivered `fd04d911` (Vertex API); **shipped** (mode hand-in v2 WP5 batch 2, pinned `239df1a4`) |
+| 14 | `crypt_stalker` | nocturne_coven | `burrowed` | Zergling | idle, attack, enter, leave | delivered `239df1a4` (Vertex API); **shipped** (mode hand-in v2 WP5 batch 2, pinned `239df1a4`) |
+| 15 | `blighted_bloater` | nocturne_coven | `burrowed` | Baneling | idle, attack, enter, leave | delivered `1ff2ec8f` (Vertex API); **shipped** (mode hand-in v2 WP5 batch 2, pinned `239df1a4`) |
+| 16 | `necro_mortar` | nocturne_coven | `burrowed` | Ravager | idle, attack, enter, leave | delivered `2206f57c` (Vertex API); **shipped** (mode hand-in v2 WP5 batch 2, pinned `239df1a4`) |
+| 17 | `bone_juggernaut` | nocturne_coven | `burrowed` | Roach | idle, walk, attack, enter, leave | delivered `1c3d3c04` (Vertex API); **shipped** (mode hand-in v2 WP5 batch 2, pinned `239df1a4`) |
+| 18 | `blood_spitter` | nocturne_coven | `burrowed` | Hydralisk | idle, enter, leave | delivered `3c2399da` (Vertex API); **shipped** (mode hand-in v2 WP5 batch 2, pinned `239df1a4`) |
+| 19 | `grave_burrower` | nocturne_coven | `burrowed` | Lurker | idle, attack, enter, leave | delivered `99cba7f0` (Vertex API); **shipped** (mode hand-in v2 WP5 batch 2, pinned `239df1a4`) |
+| 20 | `abomination_behemoth` | nocturne_coven | `burrowed` | Ultralisk | idle, attack, enter, leave | delivered `58bae6a4` (Vertex API); **shipped** (mode hand-in v2 WP5 batch 2, pinned `239df1a4`) |
+| 21 | `vampire_matriarch` | nocturne_coven | `burrowed` | Queen | idle, enter, leave | delivered `547a2258` (Vertex API); **shipped** (mode hand-in v2 WP5 batch 2, pinned `239df1a4`) |
+| 22 | `necro_acolyte` | nocturne_coven | `burrowed` | Infestor | idle, walk, enter, leave | delivered `1a60e6a7` (Vertex API); **shipped** (mode hand-in v2 WP5 batch 2, pinned `239df1a4`) |
+| 23 | `grave_cairn` | nocturne_coven | `burrowed` | Creep Tumor (**unverified**) | idle, enter, leave | delivered `f5071b93` (Vertex API); **shipped** (mode hand-in v2 WP5 batch 2, pinned `239df1a4`) |
 | 24 | `colossus_mech` | automaton_directorate | `high_impact` | Thor, High Impact Payload | idle, walk, attack, enter, leave | delivered `65ff1824` (Vertex API); not importable until mode hand-in v2 |
 | 25 | `vector_interceptor` | automaton_directorate | `assault_mode` | Viking, landed | idle, walk, attack, enter, leave | delivered `7446c9bc` (Vertex API); not importable until mode hand-in v2 |
 | 26 | `sky_bastion` | automaton_directorate | `defender_mode` | Liberator, Defender Mode | idle, attack, enter, leave | delivered `b8638a70` (Vertex API); not importable until mode hand-in v2 |
@@ -199,10 +199,9 @@ in, rows 1 and 2 first (WP4), then the rest in batches (WP5).
 
 Notes:
 
-- **Optional except rows 1 and 2.** Rows 1 to 12 are shipped (rows 1 and 2 in WP4, the Swarm burrowed rows 3 to 12 in
-  WP5 batch 1). Every other row shows the default atlas today, which is allowed. Rows 13 to 23 are the Coven burrowed
-  clips; the burrowed stances of those identities are currently drawn from the unit's own clips with the burrow
-  effects (dig, mound, emerge).
+- **Optional except rows 1 and 2.** Rows 1 to 23 are shipped (rows 1 and 2 in WP4, the Swarm burrowed rows 3 to 12 in
+  WP5 batch 1, the Coven burrowed rows 13 to 23 in WP5 batch 2). Rows 24 to 27 show the default atlas today, which
+  is allowed; those modes are currently drawn from the unit's own clips with their effects.
 - **Cloaked (rows 28, 29):** the cloak is drawn by the client's shader on the default atlas, so separate cloaked clips
   probably add nothing. They are not made; make them only if the owner asks.
 - **Burrowed structures (rows 12, 23):** a structure that sinks into the ground. Its burrowed Idle is a mound, as the
