@@ -32,8 +32,8 @@ behaviour through public APIs. Each crate covers at least the subjects below, in
   `quick` and the tests its change needs; a verifier agent on a cheap model then runs `package` and reports the
   stamp, or the failing targets, which go back to the implementation agent. A target marked `full_only: true` in
   `crates/gate/suites.ron` is left out of every `package` and `merge` selection, whatever selected it: today
-  `client/sync_allocation_count_tests` (valgrind, about 50 minutes) and `sim_core/horizon_guard_tests` (about 40
-  minutes), by the owner's decision of 2026-12-19 (Q0252 item 4). They run in `cargo gate full` and on CI.
+  `crates/client/tests/sync_allocation_count_tests.rs` (valgrind, about 50 minutes) and
+  `crates/sim_core/tests/horizon_guard_tests.rs` (about 40 minutes), by the owner's decision of 2026-12-19 (Q0252 item 4). They run in `cargo gate full` and on CI.
 - `cargo gate merge <branch>`: the orchestrator, for each merge to `main`.
 - `cargo gate full`: the full gate, on `main` before a push that contains a crate change, and on CI. It runs the
   `full_only` targets, so a `package` stamp of the same tree no longer lets it pass at once (a stamp stands in only if
