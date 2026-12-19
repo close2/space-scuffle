@@ -169,16 +169,16 @@ in, rows 1 and 2 first (WP4), then the rest in batches (WP5).
 |---|---|---|---|---|---|---|
 | 1 | `railgun_crawler` | automaton_directorate | `siege_mode` | Siege Tank, sieged | idle, attack, enter, leave | delivered `01de620a` (Flow); **shipped** (mode hand-in v2 WP4, pinned `239df1a4`), the retained placeholder retired |
 | 2 | `burrow_scorpion` | sylvan_swarm | `burrowed` | Lurker, burrowed | idle, attack, enter, leave | delivered `f07b4e2c` (Flow); **shipped** (mode hand-in v2 WP4, pinned `239df1a4`), the retained placeholder retired |
-| 3 | `rhino_beetle` | sylvan_swarm | `burrowed` | Roach | idle, walk, attack, enter, leave | delivered `d1685076` (Flow); owed under B-378; not importable until mode hand-in v2 |
-| 4 | `nectar_worker` | sylvan_swarm | `burrowed` | Drone | idle, attack, cast, enter, leave | delivered `05decda7` (Flow); owed under B-378; not importable until mode hand-in v2 |
-| 5 | `razor_mantis` | sylvan_swarm | `burrowed` | Zergling | idle, attack, enter, leave | delivered `8afad7af` (Vertex API); owed under B-378; not importable until mode hand-in v2 |
-| 6 | `volatile_tick` | sylvan_swarm | `burrowed` | Baneling | idle, attack, enter, leave | delivered `514b4bc6` (Vertex API); owed under B-378; not importable until mode hand-in v2 |
-| 7 | `mortar_stag` | sylvan_swarm | `burrowed` | Ravager | idle, attack, enter, leave | delivered `a811074f` (Vertex API); owed under B-378; not importable until mode hand-in v2 |
-| 8 | `thorn_viper` | sylvan_swarm | `burrowed` | Hydralisk | idle, enter, leave | delivered `2b10ded3` (Vertex API); owed under B-378; not importable until mode hand-in v2 |
-| 9 | `stag_behemoth` | sylvan_swarm | `burrowed` | Ultralisk | idle, attack, enter, leave | delivered `115e7243` (Vertex API); owed under B-378; not importable until mode hand-in v2 |
-| 10 | `hive_matron` | sylvan_swarm | `burrowed` | Queen | idle, enter, leave | delivered `64e01f3a` (Vertex API); owed under B-378; not importable until mode hand-in v2 |
-| 11 | `mycelium_shaman` | sylvan_swarm | `burrowed` | Infestor | idle, walk, enter, leave | delivered `5285f608` (Vertex API); owed under B-378; not importable until mode hand-in v2 |
-| 12 | `moss_seedpod_dome` | sylvan_swarm | `burrowed` | Creep Tumor (**unverified**) | idle, enter, leave | delivered `7d6549e4` (Vertex API); not importable until mode hand-in v2 |
+| 3 | `rhino_beetle` | sylvan_swarm | `burrowed` | Roach | idle, walk, attack, enter, leave | delivered `d1685076` (Flow); **shipped** (mode hand-in v2 WP5 batch 1, pinned `239df1a4`) |
+| 4 | `nectar_worker` | sylvan_swarm | `burrowed` | Drone | idle, attack, cast, enter, leave | delivered `05decda7` (Flow); **shipped** (mode hand-in v2 WP5 batch 1, pinned `239df1a4`) |
+| 5 | `razor_mantis` | sylvan_swarm | `burrowed` | Zergling | idle, attack, enter, leave | delivered `8afad7af` (Vertex API); **shipped** (mode hand-in v2 WP5 batch 1, pinned `239df1a4`) |
+| 6 | `volatile_tick` | sylvan_swarm | `burrowed` | Baneling | idle, attack, enter, leave | delivered `514b4bc6` (Vertex API); **shipped** (mode hand-in v2 WP5 batch 1, pinned `239df1a4`) |
+| 7 | `mortar_stag` | sylvan_swarm | `burrowed` | Ravager | idle, attack, enter, leave | delivered `a811074f` (Vertex API); **shipped** (mode hand-in v2 WP5 batch 1, pinned `239df1a4`) |
+| 8 | `thorn_viper` | sylvan_swarm | `burrowed` | Hydralisk | idle, enter, leave | delivered `2b10ded3` (Vertex API); **shipped** (mode hand-in v2 WP5 batch 1, pinned `239df1a4`) |
+| 9 | `stag_behemoth` | sylvan_swarm | `burrowed` | Ultralisk | idle, attack, enter, leave | delivered `115e7243` (Vertex API); **shipped** (mode hand-in v2 WP5 batch 1, pinned `239df1a4`) |
+| 10 | `hive_matron` | sylvan_swarm | `burrowed` | Queen | idle, enter, leave | delivered `64e01f3a` (Vertex API); **shipped** (mode hand-in v2 WP5 batch 1, pinned `239df1a4`) |
+| 11 | `mycelium_shaman` | sylvan_swarm | `burrowed` | Infestor | idle, walk, enter, leave | delivered `5285f608` (Vertex API); **shipped** (mode hand-in v2 WP5 batch 1, pinned `239df1a4`) |
+| 12 | `moss_seedpod_dome` | sylvan_swarm | `burrowed` | Creep Tumor (**unverified**) | idle, enter, leave | delivered `7d6549e4` (Vertex API); **shipped** (mode hand-in v2 WP5 batch 1, pinned `239df1a4`) |
 | 13 | `ghoul_thrall` | nocturne_coven | `burrowed` | Drone | idle, attack, cast, enter, leave | delivered `fd04d911` (Vertex API); not importable until mode hand-in v2 |
 | 14 | `crypt_stalker` | nocturne_coven | `burrowed` | Zergling | idle, attack, enter, leave | delivered `239df1a4` (Vertex API); not importable until mode hand-in v2 |
 | 15 | `blighted_bloater` | nocturne_coven | `burrowed` | Baneling | idle, attack, enter, leave | delivered `1ff2ec8f` (Vertex API); not importable until mode hand-in v2 |
@@ -199,9 +199,10 @@ in, rows 1 and 2 first (WP4), then the rest in batches (WP5).
 
 Notes:
 
-- **Optional except rows 1 and 2.** Every row except 1 and 2 shows the default atlas today, which is allowed. Rows
-  3 to 23 are the burrowed clips DESIGN.md's B-378 says are still owed. The burrowed stances are currently drawn from
-  the unit's own clips with the burrow effects (dig, mound, emerge).
+- **Optional except rows 1 and 2.** Rows 1 to 12 are shipped (rows 1 and 2 in WP4, the Swarm burrowed rows 3 to 12 in
+  WP5 batch 1). Every other row shows the default atlas today, which is allowed. Rows 13 to 23 are the Coven burrowed
+  clips; the burrowed stances of those identities are currently drawn from the unit's own clips with the burrow
+  effects (dig, mound, emerge).
 - **Cloaked (rows 28, 29):** the cloak is drawn by the client's shader on the default atlas, so separate cloaked clips
   probably add nothing. They are not made; make them only if the owner asks.
 - **Burrowed structures (rows 12, 23):** a structure that sinks into the ground. Its burrowed Idle is a mound, as the
@@ -272,9 +273,9 @@ own body), passed matting. Its Idle and Walk plate sets are `fbf0bbbe`. Its atla
 at `239df1a4` (Idle, Walk, Attack), its entry and the Cosmic Enclave's grant left the list in the same commit, and
 `audit-media --strict` grades it `Verified`. It donated to no one, so no placeholder was reinstalled.
 
-**Retained mode atlases.** The list still holds `burrow_scorpion-burrowed` and `railgun_crawler-siege_mode` under
-`mode_atlases`: their own pre-g3 atlases, kept because their clips left the repository (owner decision of
-2026-12-16). Their g3 mode clips are delivered (§2, rows 1 and 2) and replace them once the mode hand-in v2 lands.
+**Retained mode atlases.** None remain: `burrow_scorpion-burrowed` and `railgun_crawler-siege_mode` were pre-g3
+atlases kept on the list (owner decision of 2026-12-16) until mode hand-in v2 WP4 replaced them with g3 bakes of
+their delivered clips (§2, rows 1 and 2).
 
 ---
 

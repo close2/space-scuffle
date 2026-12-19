@@ -574,3 +574,30 @@ The whole mode ships at once: an atlas is baked only when every slice it needs h
   burrowed mounds and sieged crawlers from the new atlases with no placeholder label; stills and the take in
   `~/scratch/mode-handin-wp4/capture/`. `verify-media --rebake --gpu-exact` of both atlases against the media
   checkout at `239df1a4`: 2 passed.
+
+### WP5 batch 1 (branch `mode-handin-wp5`, 2026-12-19)
+
+- **Scope.** Rows 3 to 12 of `missing-media.md` §2.2, the Sylvan Swarm burrowed atlases, from media `239df1a4`: 39
+  clips (5 + 5 + 4 + 4 + 4 + 3 + 4 + 3 + 4 + 3; the brief's 41 was a miscount). Base: branch `mode-handin-wp4`
+  (`5a0da9f7`). The bake-only `modes` entries of WP4 (D-8) were enough; `media_style.ron` is unchanged.
+- **Hand-in.** `import-handin --media <checkout> --clip <slug>-burrowed_<slice> --agent …` for the 39 clips: 39
+  `external_mode_clip_downloaded` lines (cost 0). The agent text names Flow (`flow/clips_v2.py`) for rows 3 and 4 and
+  the Vertex Interactions API driver (`flow/omni_api.py`) for rows 5 to 12, as the owner's notes state.
+- **Bake.** `bake-mode-videos` per row (170 to 410 s each) with `--plates <slice>=<checkout>/plates/g3/<stem>/<id>`
+  and `--media-source <checkout>=239df1a4…`; 48 frames per slice, BC7 sRGB KTX2. **No seam was refused**, so no state
+  needed the A3.9 `scale_lock: false` override. Plate sets (idle/walk/attack/cast/enter/leave as the row has them):
+  rhino_beetle `ba7f1998`, `b5d99e9a`, `3b210f26`, —, `9005489c`, `a0816c17`; nectar_worker `a8e63d42`, —, `c3671998`,
+  `5a3d23d2`, `77770de1`, `4eb5c7c0`; razor_mantis `e3f33d40`, `3c682ea8`, `48db6589`, `0e0bb183`; volatile_tick
+  `b3ef7e61`, `aeaf38da`, `40b15cb7`, `d82c4b0d`; mortar_stag `f7b6ee9e`, `90ab3b41`, `485b108d`, `f17c105a`;
+  thorn_viper `1e606c55`, `5e3d172a`, `4bd7c3a6`; stag_behemoth `b77e168a`, `04e07fb5`, `bce10c1d`, `665f4b66`;
+  hive_matron `43add4d7`, `7ae100cd`, `7115a8e7`; mycelium_shaman `a11424e1`, `2db81371`, `bec5e47d`, `fe9cbf4d`;
+  moss_seedpod_dome `137bd118`, `753ada4a`, `75581eb0`. Every slice is `Plates` with its `media`.
+- **Sizes (S-5).** PNG masters 35, 41, 23, 30, 23 MB (rows 3–7, one commit, 152 MB) and 18, 41, 19, 28, 18 MB (rows
+  8–12, a second commit, 124 MB); KTX2 5.5 to 14.5 MB each.
+- **Sheets.** `matte-sheet` pages of the ten atlases are in `~/scratch/mode-handin-wp5/sheets/` for the owner's look
+  (S-4); a rejection takes the atlas out again and sends the slice back to the pipeline.
+- **Docs.** `missing-media.md` rows 3–12 are `shipped`, its retained-placeholder paragraph is corrected; DESIGN.md
+  B-378 (presentation part fixed), B-395 (15 modes remain: rows 13–27) and the media coverage row; the plans README
+  row.
+- **Checks.** `verify-media --rebake --gpu-exact` of the ten atlases against the checkout at `239df1a4`: see the
+  commit's verification line below.
