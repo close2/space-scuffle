@@ -24,3 +24,5 @@ Options:
 
 ## Answer
 
+(b) Keep B-258 and B-397 open as named residuals (2026-12-18).
+

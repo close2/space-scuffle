@@ -749,6 +749,7 @@ pub fn setup_bubble_assets_system(
         &catalog.0,
         &mut images,
         limits,
+        crate::media::AtlasPixels::for_renderer(render_device.is_some()),
         failure_policy.map_or_else(crate::media::MediaFailurePolicy::default, |policy| {
             policy.clone()
         }),

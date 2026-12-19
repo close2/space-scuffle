@@ -35,3 +35,5 @@ mode.
 
 ## Answer
 
+(a), (b), (c) Defaults agreed. Do not put new items into `docs/media/missing-media.md`; agents should create them themselves. `missing-media.md` is a handover file for the owner's local notebook agent only (2026-12-18).
+
