@@ -10,12 +10,18 @@
 //! - which slices a mode atlas must hold ([`required_mode_slices`]): every state the client can
 //!   display in the mode, and both morphs;
 //! - the `modes` section of `media_style.ron` ([`ModeStyle`]): the text of each slice's clip and
-//!   the loop treatment of its looping states, checked against the catalog;
+//!   the loop treatment of its looping states, checked against the catalog. An entry for the
+//!   paid path gives every text; a bake-only entry for handed-in g3 clips gives none (plan
+//!   `2026-12-17-mode-handin-v2.md`, D-8), and `mode-veo` refuses its slices;
 //! - each clip's prompt ([`build_mode_prompt`]) and pictures ([`plan_mode_pictures`]).
 //!
 //! # How it fits
 //! `asset_baker mode-veo` generates one clip at a time through [`crate::paid_clip`];
-//! `install-mode-clip` copies a reviewed download into the bundle's `videos` directory; and
+//! `install-mode-clip` copies a reviewed download into the bundle's `videos` directory; a mode
+//! clip made by another generator in the media repository (`<slug>-<mode>_<slice>.mp4`) is
+//! instead recorded where it lies by `import-handin --media` ([`crate::handin_media`], plan
+//! `2026-12-17-mode-handin-v2.md`), with the picture rules of
+//! [`crate::handin_media::allowed_mode_pictures`] in place of [`plan_mode_pictures`]; and
 //! `bake-mode-videos` packs a mode's clips into its atlas with a provenance record. The client
 //! admits a mode atlas next to the unit's default atlas (`client::media`) and shows it from the
 //! published stance (`client::flipbook_clock`).
@@ -26,7 +32,8 @@
 //! mode's picture and ends on the default Idle picture.
 //!
 //! A mode whose pose leaves the default frame (raised barrels) has a [`Reframe`]: its morphs
-//! start and end on the Idle picture shrunk with a margin of backdrop
+//! start and end on the Idle picture shrunk with a margin of backdrop (of transparency, for a
+//! g3 keyframe; plan `2026-12-17-mode-handin-v2.md`, D-7)
 //! ([`ModeAtlasId::reframed_idle_picture`], `reframe-mode-picture`), and its bake crops the
 //! clips back to the default atlas's scale ([`crate::BakeFraming::ReframedLetterbox`]).
 //!
@@ -88,7 +95,13 @@ impl ModeAtlasId<'_> {
     /// starts and its leave morph ends.
     #[must_use]
     pub fn reframed_idle_picture(&self, keyframes_dir: &Path) -> PathBuf {
-        keyframes_dir.join(format!("{}_reframed_idle.png", self.atlas_name()))
+        keyframes_dir.join(format!("{}.png", self.reframed_idle_stem()))
+    }
+
+    /// The file stem of [`Self::reframed_idle_picture`], `<slug>-<mode>_reframed_idle`.
+    #[must_use]
+    pub fn reframed_idle_stem(&self) -> String {
+        format!("{}_reframed_idle", self.atlas_name())
     }
 }
 
@@ -174,12 +187,18 @@ pub struct ModeMediaSpec {
     /// must dig into soil) or leaves too little room under `max_prompt_chars`.
     #[serde(default)]
     pub look: Option<String>,
-    /// Action text of the enter morph (default stance into the mode).
-    pub enter: String,
-    /// Action text of the leave morph (the mode back to the default stance).
-    pub leave: String,
-    /// Action text of each state shown in the mode; exactly the states of
-    /// [`required_mode_slices`].
+    /// Action text of the enter morph (default stance into the mode), for the paid
+    /// `mode-veo` path. A bake-only entry (plan `2026-12-17-mode-handin-v2.md`, D-8) gives no
+    /// text at all: a handed-in g3 clip's prompt is the media repository's request list.
+    /// Written as a plain string, as before the field became optional.
+    #[serde(default, deserialize_with = "present_text")]
+    pub enter: Option<String>,
+    /// Action text of the leave morph (the mode back to the default stance); see `enter`.
+    #[serde(default, deserialize_with = "present_text")]
+    pub leave: Option<String>,
+    /// Action text of each state shown in the mode: exactly the states of
+    /// [`required_mode_slices`] when the entry gives any text, and empty for a bake-only entry.
+    #[serde(default)]
     pub texts: BTreeMap<AnimState, String>,
     /// Loop treatment of the mode's states: whether the request pins the clip's last frame to
     /// the mode's picture, and the bake's seam repair. Only a state the mode shows may appear,
@@ -191,6 +210,16 @@ pub struct ModeMediaSpec {
     /// unit's Idle picture itself and bake with the unit's framing.
     #[serde(default)]
     pub reframe: Option<Reframe>,
+}
+
+/// Reads an optional text written as a plain string: present means `Some`, and an absent field
+/// is `None` through `#[serde(default)]`. So the entries written before the texts became
+/// optional (plan `2026-12-17-mode-handin-v2.md`, D-8) keep their exact text.
+fn present_text<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    String::deserialize(deserializer).map(Some)
 }
 
 /// A mode's reframe (`modes.<slug>.<mode>.reframe` in `media_style.ron`): its clips start on
@@ -260,22 +289,34 @@ impl ModeMediaSpec {
     #[must_use]
     pub fn text(&self, slot: SliceKey) -> Option<&str> {
         match slot {
-            SliceKey::Morph(Morph::Enter) => Some(&self.enter),
-            SliceKey::Morph(Morph::Leave) => Some(&self.leave),
+            SliceKey::Morph(Morph::Enter) => self.enter.as_deref(),
+            SliceKey::Morph(Morph::Leave) => self.leave.as_deref(),
             SliceKey::Action(state) => self.texts.get(&state).map(String::as_str),
             SliceKey::Damaged(_) => None,
         }
     }
 
-    /// Every action text with its slice, in [`SliceKey`] order.
+    /// Every action text the entry gives, with its slice, in [`SliceKey`] order.
     pub fn slot_texts(&self) -> impl Iterator<Item = (SliceKey, &str)> {
         self.texts
             .iter()
             .map(|(state, text)| (SliceKey::Action(*state), text.as_str()))
-            .chain([
-                (SliceKey::Morph(Morph::Enter), self.enter.as_str()),
-                (SliceKey::Morph(Morph::Leave), self.leave.as_str()),
-            ])
+            .chain(
+                [
+                    (SliceKey::Morph(Morph::Enter), self.enter.as_deref()),
+                    (SliceKey::Morph(Morph::Leave), self.leave.as_deref()),
+                ]
+                .into_iter()
+                .filter_map(|(slot, text)| Some((slot, text?))),
+            )
+    }
+
+    /// Whether the entry gives any action text: a full entry of the paid `mode-veo` path,
+    /// which must then give every text its mode needs, rather than a bake-only entry (plan
+    /// `2026-12-17-mode-handin-v2.md`, D-8).
+    #[must_use]
+    pub fn has_texts(&self) -> bool {
+        self.enter.is_some() || self.leave.is_some() || !self.texts.is_empty()
     }
 
     /// Whether the clip of `slot` pins its last frame: a state whose loop treatment says so.
@@ -321,9 +362,10 @@ impl ModeStyle {
     ///
     /// # Errors
     /// [`BakerError::DataFile`] naming the first problem: a slug the catalog does not hold
-    /// exactly, a mode the unit does not have, a state the mode needs without a text or a text
-    /// for a state the mode never shows, an empty text, a loop treatment for a state the mode
-    /// does not show, a seam on a state that does not loop, a cross-fade longer than
+    /// exactly, a mode the unit does not have, an entry that gives some action text but not
+    /// every slice's (a bake-only entry gives none, plan `2026-12-17-mode-handin-v2.md`, D-8),
+    /// a text for a state the mode never shows, an empty text, a loop treatment for a state
+    /// the mode does not show, a seam on a state that does not loop, a cross-fade longer than
     /// [`MAX_CROSSFADE_FRAMES`] or a quarter of the slice's frame budget, or a reframe out of range.
     pub fn check(
         &self,
@@ -345,7 +387,7 @@ impl ModeStyle {
             let (_, mode) = catalog_mode(archetype, id.stance, path)?;
             let required = required_mode_slices(archetype, mode);
             let label = id.atlas_name();
-            for slot in &required {
+            for slot in required.iter().filter(|_| spec.has_texts()) {
                 match spec.text(*slot) {
                     None => {
                         return Err(invalid(format!(
@@ -453,7 +495,10 @@ pub fn build_mode_prompt(
         .and_then(|spec| spec.text(slot))
         .ok_or_else(|| BakerError::DataFile {
             path: style_path.to_path_buf(),
-            reason: format!("modes: {} has no text for {slot}", id.atlas_name()),
+            reason: format!(
+                "modes: {} has no text for {slot} (a bake-only entry has none; `mode-veo` needs every text)",
+                id.atlas_name()
+            ),
         })?;
     let look = spec
         .and_then(|spec| spec.look.as_deref())

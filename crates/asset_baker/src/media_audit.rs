@@ -789,6 +789,7 @@ fn audit_mode_atlases(
         ledger: inputs.ledger,
         styles: inputs.styles,
         media_repository: inputs.media_repository,
+        routes: inputs.routes,
         clips_retained: false,
     };
     let mut records: Vec<ModeAuditRecord> = catalog

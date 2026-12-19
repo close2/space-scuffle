@@ -14,6 +14,10 @@
 //! - the clip's canonical decode equals the record's `decode.decoded_sha256` (S-1, which the
 //!   test suite cannot run for clips that are not in the bundle).
 //!
+//! A reframed mode atlas whose record names its start picture in the repository
+//! (`bake.reframe.picture`, plan `2026-12-17-mode-handin-v2.md`, D-7) must also have that
+//! picture hash as `picture_sha256` at the commit its slices name.
+//!
 //! With a re-bake ([`RebakeCheck`]) it also re-bakes each such atlas through
 //! [`rebake_from_provenance`] into a temporary directory and requires the PNG and the manifest
 //! to equal the recorded `atlas_sha256` and `manifest_sha256` byte for byte.
@@ -199,7 +203,7 @@ fn has_media(record: &MediaProvenance) -> bool {
 }
 
 /// Every `(commit, path)` the `records` name in the media repository: each clip, each plate
-/// set's directory, as recorded, and the cited master of each record and of every other atlas
+/// set's directory, a reframed mode's start picture, as recorded, and the cited master of each record and of every other atlas
 /// of its identity in `textures_dir` (a GPU encode reads the whole identity). A sparse checkout
 /// of these paths is all [`verify_media`] reads.
 ///
@@ -230,18 +234,72 @@ pub fn referenced_paths(
     Ok(paths)
 }
 
-/// The clips and plate sets of `records`.
+/// The clips, plate sets and reframed mode start pictures of `records` (a picture at every
+/// commit its atlas's slices name; plan `2026-12-17-mode-handin-v2.md`, D-7).
 fn media_paths_of(records: &[MediaProvenance]) -> BTreeSet<(String, String)> {
-    records
-        .iter()
-        .flat_map(|record| slices(record).into_iter().map(|(_, slice)| slice))
-        .filter_map(|slice| slice.media.as_ref())
-        .flat_map(|media| {
-            std::iter::once(media.clip.clone())
+    let mut paths = BTreeSet::new();
+    for record in records {
+        let picture = record
+            .bake
+            .reframe
+            .as_ref()
+            .and_then(|reframe| reframe.picture.clone());
+        for media in slices(record)
+            .into_iter()
+            .filter_map(|(_, slice)| slice.media.as_ref())
+        {
+            for path in std::iter::once(media.clip.clone())
                 .chain(media.plates.clone())
-                .map(|path| (media.commit.clone(), path))
-        })
+                .chain(picture.clone())
+            {
+                paths.insert((media.commit.clone(), path));
+            }
+        }
+    }
+    paths
+}
+
+/// The commits the slices of `record` name in their `media`, sorted and without repeats.
+fn media_commits(record: &MediaProvenance) -> BTreeSet<&str> {
+    slices(record)
+        .into_iter()
+        .filter_map(|(_, slice)| slice.media.as_ref().map(|media| media.commit.as_str()))
         .collect()
+}
+
+/// The reframed start picture `record` names in the media repository hashes as recorded at
+/// every commit its slices name (plan `2026-12-17-mode-handin-v2.md`, D-7); `Ok` for a record
+/// that names none. `Err` names the first commit where it is missing or differs.
+fn check_reframe_picture(record: &MediaProvenance, checkouts: &Path) -> Result<(), String> {
+    let Some(reframe) = &record.bake.reframe else {
+        return Ok(());
+    };
+    let Some(picture) = &reframe.picture else {
+        return Ok(());
+    };
+    for commit in media_commits(record) {
+        let path = resolve(checkouts, commit)
+            .filter(|root| root.is_dir())
+            .ok_or_else(|| {
+                format!(
+                    "commit '{commit}' is not checked out under '{}'",
+                    checkouts.display()
+                )
+            })
+            .and_then(|root| {
+                resolve(&root, picture).ok_or_else(|| {
+                    format!("'{picture}' is not a relative path of normal components")
+                })
+            })?;
+        let actual = file_sha256(&path).map_err(|error| error.to_string())?;
+        if actual != reframe.picture_sha256 {
+            return Err(format!(
+                "the reframed start picture '{picture}' hashes {actual} at commit {commit}, the record says {}",
+                reframe.picture_sha256
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// Checks every atlas of `records` against the media checkouts as the module docs say, and
@@ -259,6 +317,9 @@ pub fn verify_media(
         let mut failures = Vec::new();
         if let Err(message) = check_files(record, request) {
             failures.push(message);
+        }
+        if let Err(message) = check_reframe_picture(record, request.checkouts) {
+            failures.push(format!("reframe: {message}"));
         }
         let mut count = 0;
         for (slot, slice) in slices(record) {

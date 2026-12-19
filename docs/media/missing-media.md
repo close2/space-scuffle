@@ -130,14 +130,24 @@ Prompt texts exist in `assets/catalog/media_style.ron` (`modes`) only for `railg
 `burrow_scorpion`/`burrowed`; they are a good model for the others. The siege mode needs extra room above the hull
 (its prompt reframes the start picture to 70 %, `reframe`); a mode whose pose leaves the frame needs the same.
 
-**Not built yet: the hand-in of g3 mode clips.** Today `import-handin --media` accepts only `<catalog slug>_<state>`
-stems, so `burrow_scorpion-burrowed_idle` is refused, and `bake-mode-videos` accepts only clips with a paid Veo
-`mode_clip_downloaded` ledger line. A small build package (hand-in v2 for mode slices, and plates and media
-references in `bake-mode-videos`, which already takes `--plates SLICE=DIR` and `--media-source`) must land before
-these clips can be baked. The media repository made and matted them under the names above
-(`raw/videos_g3/<slug>-<mode>_<slice>.mp4`, `raw/keyframes_g3/<slug>-<mode>.png`, `plates/g3/<slug>-<mode>_<slice>/`;
-the siege mode also has `raw/keyframes_g3/railgun_crawler-siege_mode_reframed_idle.png`, its Idle start picture
-reframed to 70 %), so that package takes them in under those names.
+**Built by plan [`2026-12-17-mode-handin-v2`](../plans/2026-12-17-mode-handin-v2.md) WP1–WP2: the hand-in and
+bake of g3 mode clips.** `import-handin --media` takes a `<slug>-<mode>_<slice>` stem and writes one
+`external_mode_clip_downloaded` ledger line; `bake-mode-videos` finds each clip's origin in that line, bakes from
+the checkout with its plate sets and records where the clips, plate sets and reframed start picture are in the
+media repository; `verify-media` checks them at the pinned commit. The names above are kept; the plan's §4 and §8
+are the full request. The commands, run from this repository against a checkout of the media repository at the
+delivered commit:
+
+```text
+asset_baker import-handin --media <checkout> --clip <slug>-<mode>_<slice> --agent "<who ran Flow>" \
+    --ledger docs/evidence/veo/ledger.jsonl
+asset_baker bake-mode-videos --unit <slug> --mode <mode> \
+    --videos-dir <checkout>/raw/videos_g3 --keyframes-dir <checkout>/raw/keyframes_g3 \
+    --plates idle=<checkout>/plates/g3/<slug>-<mode>_idle/<id> --plates enter=… --plates leave=… [--plates attack=…] \
+    --media-source <checkout>=<commit> --ledger docs/evidence/veo/ledger.jsonl
+asset_baker audit-media --strict --ledger docs/evidence/veo/ledger.jsonl --report <file>
+tools/media_verify/run --rebake all
+```
 
 **How they were made.** Rows 1 to 4 were made in Flow (Omni 1.2 Flash, Flow's `/animate` command, `flow/clips_v2.py`).
 Rows 5 to 27 were made through the Vertex AI Interactions API with Omni 1.2 Flash (the media repository's
@@ -152,8 +162,8 @@ on 2026-12-18. The mode keyframes and mode prompts are commit `ab0125b0`.
 
 Computed from the catalog with `required_mode_slices` on `5ff2d790` (the catalog's modes are unchanged on
 `facc46ab`). Analogue names are from the catalog's comments and the Coven derivation. "Delivered" names the media
-commit that holds the row's clips and plate sets; every delivered row waits for the mode hand-in v2 before it can be
-taken in.
+commit that holds the row's clips and plate sets; the mode hand-in v2 (plan `2026-12-17-mode-handin-v2`) takes them
+in, rows 1 and 2 first (WP4), then the rest in batches (WP5).
 
 | # | Identity slug | Faction | Mode | Analogue | Slices needed | Status |
 |---|---|---|---|---|---|---|
@@ -290,7 +300,7 @@ What remains:
 | Item | Who | State |
 |---|---|---|
 | Cloaked mode clips, rows 28 and 29 (§2) | media pipeline | **only on the owner's request**; not made |
-| Mode clips of rows 1 to 27 (§2) | this project | delivered (`01de620a` … `64dbb86d`, keyframes `ab0125b0`); waiting for the **mode hand-in v2** build package, which then imports and bakes them and retires the two retained mode atlases |
+| Mode clips of rows 1 to 27 (§2) | this project | delivered (`01de620a` … `64dbb86d`, keyframes `ab0125b0`); the **mode hand-in v2** (WP1–WP2 built) takes them in: rows 1 and 2 by WP4, which retires the two retained mode atlases, the rest by WP5 batches |
 | 150 damaged clips and plate sets (§3) | this project | delivered (last plate sets `aa67ea03`); waiting for the damaged plan's WP1 and WP2 |
 | `repair_shuttle_attack` (§5) | this project | delivered (`81b17f12`); waiting for the heal follow-up of Q0238 (a) |
 | Neutral map objects (§5) | the owner | waiting for the **owner's pick** per object |

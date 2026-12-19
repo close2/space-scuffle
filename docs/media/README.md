@@ -206,6 +206,67 @@ compares it byte for byte. `tools/media_verify/run` makes those checkouts from t
 (`assets/media/media_repository.ron`) and runs it, exactly as CI's job `media-verify` does; `rebake --media-source
 <checkout>=<commit>` re-bakes such an atlas from a checkout.
 
+### 5.1 Mode clips
+
+A unit's catalog mode (a sieged tank, a burrowed scorpion) has its own atlas `<slug>-<mode>`, holding the states the
+unit shows in the mode and the two morphs `enter` and `leave` (plan `docs/plans/2026-12-17-mode-handin-v2.md`). Its g3
+clips are handed in like unit clips, from the same checkout:
+
+```text
+raw/videos_<g>/<slug>-<mode>_<slice>.mp4          slice: enter, idle, walk, attack, cast or leave
+raw/keyframes_<g>/<slug>-<mode>.png                the mode keyframe M, made from the Idle keyframe as ingredient
+raw/keyframes_<g>/<slug>-<mode>_walk.png           an optional mid-stride mode keyframe W
+raw/keyframes_<g>/<slug>-<mode>_reframed_idle.png  a reframed mode's Idle keyframe, written by reframe-mode-picture
+```
+
+The generation log's picture column has one more form for a morph, which starts and ends on different pictures:
+`grey/<a>.png start, grey/<b>.png end` (a comma and one space). `I` is the unit's Idle keyframe `<slug>_idle`, or
+`<slug>-<mode>_reframed_idle` when the mode has a `reframe` in `media_style.ron`:
+
+| Slice | Pictures |
+|---|---|
+| `enter` | `I` start, `M` end |
+| `leave` | `M` start, `I` end |
+| `idle`, `attack`, `cast` | `M start+end` when the state's loop is pinned (`loops.<State>.pin_end`), else `M start` |
+| `walk` | as a state, starting on `M` or `W` |
+
+**1. Record each clip:**
+
+```text
+asset_baker import-handin --media <checkout> --clip <slug>-<mode>_<slice> --agent "<who ran Flow>" \
+    --ledger docs/evidence/veo/ledger.jsonl
+```
+
+Besides the checks of a unit clip (format, log entry, prompt with the generation's sentence, bytes not recorded
+before), it refuses, writing nothing, a mode the unit's catalog entry does not have, a slice the mode's atlas never
+holds, a damaged slice (a mode atlas has none), a mode without a `modes` entry in `media_style.ron`, pictures that
+break the table above, a keyframe they name that is not a PNG in `raw/keyframes_<g>/`, and a reframed `I` whose line
+in `raw/keyframes_<g>/log.md` does not say `asset_baker reframe-mode-picture` wrote it from `<slug>_idle.png`. A unit
+clip sent the two-picture form is refused too.
+
+It writes one `external_mode_clip_downloaded` line, keyed like the paid `mode_clip_*` lines by `slug`, `stance` and
+`slot`, so `mode-reject` and `mode-withdraw-rejection` apply to it. The line records the model, generator, agent,
+prompt, `style_version`, the SHA-256 of the start keyframe (`keyframe_sha256`) and of the end keyframe
+(`last_frame_sha256`, none for an unpinned state), the clip's format and path, and a `media` block whose
+`end_keyframe` names the end keyframe when it is another file than the start.
+
+**2. Bake and audit.**
+
+```text
+asset_baker bake-mode-videos --unit <slug> --mode <mode> \
+    --videos-dir <checkout>/raw/videos_g3 --keyframes-dir <checkout>/raw/keyframes_g3 \
+    --plates idle=<checkout>/plates/g3/<slug>-<mode>_idle/<id> --plates enter=... --plates leave=... \
+    --media-source <checkout>=<commit> --ledger docs/evidence/veo/ledger.jsonl
+asset_baker audit-media --strict --ledger docs/evidence/veo/ledger.jsonl --report <file>
+tools/media_verify/run --rebake all
+```
+
+A mode slice's origin is `ExternalClip` citing its `external_mode_clip_downloaded` line;
+`audit-media --strict` checks that line field for field (an `ExternalClip` that cites no line is refused), a standing
+`mode_clip_rejected` of its bytes, its style generation, and that its matte agrees with the generation's alpha route.
+The bake's lookup of hand-in lines is plan WP2; until it lands, `bake-mode-videos` finds only paid
+`mode_clip_downloaded` lines.
+
 ## 6. No clips in main (owner decision of 2026-12-16)
 
 The owner removed `assets/videos/` (102 clips, 134 MiB) from main to shrink the repository, and will re-create those

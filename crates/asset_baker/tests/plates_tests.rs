@@ -38,8 +38,10 @@
 //! `verify-media --rebake --gpu-exact`. T-D1 (plan `2026-12-16-damaged-media-state.md` WP2) hands in
 //! the fixture and its time-reversed copy (re-hashed plates) as Idle and damaged clips, bakes them
 //! packed and runs the strict audit; T-D2 bakes them as the identity and its damaged companion and
-//! runs the strict audit and `verify-media --rebake` over the companion's own files. The committed
-//! fixture is never changed.
+//! runs the strict audit and `verify-media --rebake` over the companion's own files. T-MH7 (plan
+//! `2026-12-17-mode-handin-v2.md`) lays the fixture out as every slice of a mode atlas in a
+//! temporary media checkout, hands each in, bakes the mode with its plates and runs
+//! `verify-media --rebake`. The committed fixture is never changed.
 
 #![allow(
     clippy::expect_used,
@@ -2378,4 +2380,212 @@ fn t_d2_a_damaged_companion_is_audited_from_its_own_files() {
     assert!(!refused.status.success(), "{text}");
     assert!(text.contains("damaged companion: "), "{text}");
     std::fs::write(&manifest, original).expect("restore the manifest");
+}
+
+/// T-MH7 (plan `2026-12-17-mode-handin-v2.md`, WP2): a mode atlas baked from plates through
+/// the mode hand-in. P-2 binds a plate set to its clip's bytes and decode, not to the clip's
+/// file name (`plates::verify_plate_set`), so the fixture clip is laid out in a temporary media
+/// checkout under each slice's mode stem (`<slug>-<mode>_<slice>.mp4`, one copy per slice the
+/// first styled mode without a reframe needs) with the fixture's plate set at
+/// `plates/<g>/<stem>/<id>/`, a log entry with the slice's pictures (D-5) and a prompt; each is
+/// handed in with `import-handin --media`. `bake-mode-videos --plates --media-source` records
+/// every slice `Plates` with its `media` and an `ExternalClip` origin; `verify-media --rebake`
+/// passes on that checkout and fails on a changed clip byte. The committed fixture is never
+/// changed.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn t_mh7_a_handed_in_mode_bakes_from_plates_and_passes_verify_media_rebake() {
+    use asset_baker::handin_media::{allowed_mode_pictures, MediaLayout};
+    use asset_baker::mode_media::{catalog_mode, required_mode_slices, ModeAtlasId};
+    use std::fmt::Write as _;
+    let shipped = MediaStyle::load(&common::cli::shipped_assets()).expect("the shipped style");
+    let (slug, stance) = shipped
+        .modes
+        .modes()
+        .find(|(_, spec)| spec.reframe.is_none())
+        .map(|(id, _)| (id.slug.to_string(), id.stance.to_string()))
+        .expect("the shipped style names a mode without a reframe");
+    let id = ModeAtlasId {
+        slug: &slug,
+        stance: &stance,
+    };
+    let catalog = common::cli::shipped_catalog();
+    let archetype = catalog.get_by_slug(&slug).expect("a catalog unit");
+    let style_file = common::cli::shipped_assets().join(asset_baker::prompts::MEDIA_STYLE_FILE);
+    let (_, mode) = catalog_mode(archetype, &stance, &style_file).expect("a catalog mode");
+    let slots = required_mode_slices(archetype, mode);
+    let spec = shipped.modes.spec(id).expect("styled");
+
+    let bundle = tempfile::tempdir().expect("tempdir");
+    for sub in ["catalog", "media"] {
+        copy_tree(
+            &common::cli::shipped_assets().join(sub),
+            &bundle.path().join(sub),
+        );
+    }
+    std::fs::remove_file(
+        bundle
+            .path()
+            .join(asset_baker::placeholders::PLACEHOLDER_LIST_FILE),
+    )
+    .expect("the copied placeholder list");
+    let textures = bundle.path().join("textures");
+    std::fs::create_dir_all(&textures).expect("textures");
+    let ledger = bundle.path().join("ledger.jsonl");
+
+    let generation = shipped.style.current();
+    let layout = MediaLayout::of(generation.id);
+    let checkouts = bundle.path().join("checkouts");
+    let root = checkouts.join(MEDIA_COMMIT);
+    for dir in [&layout.videos, &layout.keyframes, "prompts"] {
+        std::fs::create_dir_all(root.join(dir)).expect("checkout dir");
+    }
+    // The pictures the slices start and end on: the Idle keyframe `I` and the mode keyframe
+    // `M`, two distinct transparent RGBA pictures (the hand-in hashes them and reads their size).
+    for (stem, tint) in [(format!("{slug}_idle"), 40_u8), (id.atlas_name(), 200)] {
+        image::RgbaImage::from_fn(272, 153, |x, y| {
+            let inside = (16..256).contains(&x) && (16..137).contains(&y);
+            image::Rgba([tint, 128, 255 - tint, if inside { 255 } else { 0 }])
+        })
+        .save_with_format(
+            root.join(&layout.keyframes).join(format!("{stem}.png")),
+            image::ImageFormat::Png,
+        )
+        .expect("keyframe");
+    }
+    let mut log = String::new();
+    let mut prompts = serde_json::Map::new();
+    let mut plates = Vec::new();
+    for slot in &slots {
+        let stem = id.clip_file(*slot).trim_end_matches(".mp4").to_string();
+        std::fs::copy(
+            fixture_clip(),
+            root.join(&layout.videos).join(format!("{stem}.mp4")),
+        )
+        .expect("clip");
+        let set = root
+            .join("plates")
+            .join(generation.id)
+            .join(&stem)
+            .join(FIXTURE_SET);
+        copy_tree(&fixture_set(), &set);
+        plates.push(format!("{slot}={}", set.display()));
+        let pictures = allowed_mode_pictures(id, spec, *slot)[0]
+            .to_string()
+            .split(", ")
+            .map(|part| format!("grey/{part}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        writeln!(
+            log,
+            "{stem}.mp4 | Omni 1.2 Flash (Flow, Frames, 720p, 4s, x1) | {pictures} | 61s | the fixture as a mode clip"
+        )
+        .expect("writing to a String cannot fail");
+        prompts.insert(
+            stem.clone(),
+            serde_json::json!({ "prompt": format!("The unit changes its stance. {}", generation.text()) }),
+        );
+    }
+    std::fs::write(root.join(&layout.log), log).expect("log");
+    std::fs::write(
+        root.join(&layout.prompts),
+        serde_json::Value::Object(prompts).to_string(),
+    )
+    .expect("prompts");
+    for slot in &slots {
+        let stem = id.clip_file(*slot).trim_end_matches(".mp4").to_string();
+        let imported = common::cli::baker_with_assets(bundle.path())
+            .args(["import-handin", "--media"])
+            .arg(&root)
+            .args(["--clip", &stem, "--agent", "a test", "--ledger"])
+            .arg(&ledger)
+            .output()
+            .expect("run baker");
+        assert!(
+            imported.status.success(),
+            "{stem}: {}",
+            common::cli::text(&imported)
+        );
+    }
+
+    let mut bake = common::cli::baker_with_assets(bundle.path());
+    bake.args(["bake-mode-videos", "--unit", &slug, "--mode", &stance])
+        .arg("--videos-dir")
+        .arg(root.join(&layout.videos))
+        .arg("--keyframes-dir")
+        .arg(root.join(&layout.keyframes))
+        .arg("--output-dir")
+        .arg(&textures)
+        .arg("--ledger")
+        .arg(&ledger)
+        .arg("--media-source")
+        .arg(format!("{}={MEDIA_COMMIT}", root.display()))
+        .args(["--size", &FRAME_SIZE.to_string(), "--fps", &FPS.to_string()]);
+    for value in &plates {
+        bake.arg("--plates").arg(value);
+    }
+    let baked = bake.output().expect("run baker");
+    assert!(baked.status.success(), "{}", common::cli::text(&baked));
+    let record =
+        MediaProvenance::load(&textures.join(format!("{}.provenance.ron", id.atlas_name())))
+            .expect("record loads");
+    assert_eq!(record.format_version, PLATES_PROVENANCE_FORMAT_VERSION);
+    for (line, slot) in (1..).zip(&slots) {
+        let slice = record.slice(*slot).expect("every slice is baked");
+        assert!(
+            matches!(&slice.matte, Some(StateMatte::Plates { plate_set_id, .. }) if plate_set_id == FIXTURE_SET),
+            "{slot}: {:?}",
+            slice.matte
+        );
+        assert!(
+            matches!(&slice.origin, ClipOrigin::ExternalClip { ledger_line: Some(cited), .. } if *cited == line),
+            "{slot}: {:?}",
+            slice.origin
+        );
+        let stem = id.clip_file(*slot).trim_end_matches(".mp4").to_string();
+        assert_eq!(
+            slice.media,
+            Some(MediaReference {
+                commit: MEDIA_COMMIT.into(),
+                clip: format!("{}/{stem}.mp4", layout.videos),
+                plates: Some(format!("plates/{}/{stem}/{FIXTURE_SET}", generation.id)),
+                plates_record_sha256: Some(fixture_record_sha256()),
+            }),
+            "{slot}"
+        );
+    }
+
+    let verify = || {
+        common::cli::baker_with_assets(bundle.path())
+            .arg("verify-media")
+            .arg("--media-checkouts")
+            .arg(&checkouts)
+            .arg("--textures-dir")
+            .arg(&textures)
+            .arg("--rebake")
+            .output()
+            .expect("run baker")
+    };
+    let passed = verify();
+    assert!(passed.status.success(), "{}", common::cli::text(&passed));
+    assert!(
+        common::cli::text(&passed).contains("re-baked byte for byte"),
+        "{}",
+        common::cli::text(&passed)
+    );
+    let first = slots[0];
+    let stem = id.clip_file(first).trim_end_matches(".mp4").to_string();
+    with_flipped_byte(
+        &root.join(&layout.videos).join(format!("{stem}.mp4")),
+        || {
+            let failed = verify();
+            assert!(!failed.status.success(), "{}", common::cli::text(&failed));
+            assert!(
+                common::cli::text(&failed)
+                    .contains(&format!("clip '{}/{stem}.mp4'", layout.videos)),
+                "{}",
+                common::cli::text(&failed)
+            );
+        },
+    );
 }

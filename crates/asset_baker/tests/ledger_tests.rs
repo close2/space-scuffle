@@ -25,7 +25,7 @@ use asset_baker::ledger::{
     format_utc, new_run_id, read_ledger, ApiMode, ClipGenerator, ImageRequestKind, Ledger,
     LedgerError, LedgerEvent, LedgerHistory, MediaHandin, OperationOutcome,
 };
-use asset_baker::manifest::SliceKey;
+use asset_baker::manifest::{Morph, SliceKey};
 use asset_baker::VeoParameters;
 use sim_types::enums::AnimState;
 
@@ -721,7 +721,7 @@ fn a_veo_handin_line_writes_no_generator_and_a_media_handin_line_round_trips_it(
         prompts_sha256: "4".repeat(64),
         log_entry:
             "fixture_identity_idle.mp4 | M (G) | grey/fixture_identity_idle.png start+end | 1s | n"
-                .to_string(),
+                .to_string(),        end_keyframe: None,
     };
     let v1 = external(ClipGenerator::Veo, None);
     let v2 = external(ClipGenerator::Other, Some(media));
@@ -930,4 +930,104 @@ fn a_spend_log_outside_the_checkout_or_without_a_driver_is_refused() {
         );
     }
     assert_eq!(read_ledger(&ledger_path).expect("read").len(), 0);
+}
+
+/// An `external_mode_clip_downloaded` line of the enter morph of mode `fixture_mode`.
+fn external_mode_enter(sha256: &str) -> LedgerEvent {
+    LedgerEvent::ExternalModeClipDownloaded {
+        slug: SLUG.to_string(),
+        stance: "fixture_mode".to_string(),
+        slot: SliceKey::Morph(Morph::Enter),
+        model: "fixture-model".to_string(),
+        generator_environment: "Fixture Studio".to_string(),
+        generator_agent: "a test".to_string(),
+        generated_utc: "unrecorded".to_string(),
+        prompt: "a prompt".to_string(),
+        prompt_sha256: "0".repeat(64),
+        style_version: "g".to_string(),
+        keyframe_sha256: "1".repeat(64),
+        last_frame_sha256: Some("5".repeat(64)),
+        cost_usd_cents: 0,
+        bytes: 10,
+        sha256: sha256.to_string(),
+        duration_seconds: 4.0,
+        frames: 96,
+        width: 1280,
+        height: 720,
+        path: "raw/videos_g/fixture_identity-fixture_mode_enter.mp4".to_string(),
+        media: MediaHandin {
+            clip: "raw/videos_g/fixture_identity-fixture_mode_enter.mp4".to_string(),
+            keyframe: Some("raw/keyframes_g/fixture_identity_idle.png".to_string()),
+            keyframe_size: Some((2720, 1530)),
+            prompts: "prompts/clips_g.json".to_string(),
+            prompts_sha256: "4".repeat(64),
+            log_entry: "fixture_identity-fixture_mode_enter.mp4 | M (G) | grey/fixture_identity_idle.png start, grey/fixture_identity-fixture_mode.png end | 1s | n".to_string(),
+            end_keyframe: Some("raw/keyframes_g/fixture_identity-fixture_mode.png".to_string()),
+        },
+    }
+}
+
+#[test]
+fn a_mode_handin_line_round_trips_names_its_slot_and_folds_into_the_mode_history() {
+    let sha = "3".repeat(64);
+    let handin = external_mode_enter(&sha);
+    assert_eq!(
+        handin.mode_clip(),
+        Some((SLUG, "fixture_mode", SliceKey::Morph(Morph::Enter)))
+    );
+    assert_eq!(handin.clip(), None, "it names no unit state");
+    let rejected = LedgerEvent::ModeClipRejected {
+        slug: SLUG.to_string(),
+        stance: "fixture_mode".to_string(),
+        slot: SliceKey::Morph(Morph::Enter),
+        sha256: sha.clone(),
+        reason: "the legs pop in".to_string(),
+    };
+    let (_dir, path) = ledger_with(vec![handin.clone(), rejected]);
+    let text = std::fs::read_to_string(&path).expect("ledger text");
+    let first = text.lines().next().expect("a line");
+    assert!(
+        first.contains(r#""event":"external_mode_clip_downloaded""#),
+        "{first}"
+    );
+    assert!(first.contains(r#""slot":"enter""#), "{first}");
+    assert!(first.contains(r#""end_keyframe":"raw/keyframes_g/fixture_identity-fixture_mode.png""#));
+    let records = read_ledger(&path).expect("read");
+    assert_eq!(records[0].event, handin);
+    // The line's bytes are its own serialisation: it reads back to exactly what was written.
+    assert_eq!(
+        serde_json::to_string(&records[0]).expect("encode"),
+        first,
+        "a mode hand-in line keeps its bytes"
+    );
+    let history = LedgerHistory::from_records(&records);
+    let clip = history
+        .mode_clip(SLUG, "fixture_mode", SliceKey::Morph(Morph::Enter))
+        .expect("the mode history knows the slot");
+    assert!(clip.downloaded_sha256.contains(&sha));
+    assert!(clip.rejected_sha256.contains(&sha));
+    assert_eq!(
+        clip.downloaded, None,
+        "the rejected download is not offered"
+    );
+    assert_eq!(clip.paid_attempts, 0, "a hand-in is no paid start");
+    let numbered = asset_baker::ledger::read_ledger_numbered(&path).expect("numbered");
+    assert!(asset_baker::provenance::mode_clip_rejection_stands(
+        &numbered,
+        SLUG,
+        "fixture_mode",
+        SliceKey::Morph(Morph::Enter),
+        &sha
+    ));
+}
+
+#[test]
+fn a_media_handin_without_an_end_keyframe_writes_none() {
+    let mut handin = external_mode_enter(&"3".repeat(64));
+    if let LedgerEvent::ExternalModeClipDownloaded { media, .. } = &mut handin {
+        media.end_keyframe = None;
+    }
+    let (_dir, path) = ledger_with(vec![handin]);
+    let text = std::fs::read_to_string(&path).expect("ledger text");
+    assert!(!text.contains("end_keyframe"), "{text}");
 }
