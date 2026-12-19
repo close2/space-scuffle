@@ -90,6 +90,10 @@ commands that check memory on the shared server.
 
 ## 5. Two ways to create media
 
+**`docs/media/missing-media.md` is the owner's handover file for their local notebook agent only** (owner, Q0239,
+2026-12-18). Do not add items to it: project agents make the media they need themselves, respecting the media budget and
+the paid-generation rules.
+
 The owner asked for both ways to be presented. Clips can come from either; keyframes come from Flow only (§5.3).
 
 ### 5.1 Flow in a browser

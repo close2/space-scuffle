@@ -4631,3 +4631,192 @@ deadlocks (HB → HBQ): `Horizon` 3,233 → 3,163; `Solver` 5,432 → 5,398; `Le
 **Verdict.** Trial Q stops (S-H153 on Q1, Q2, Q3; S-H155 on Q4). `D-H26` not built; `WP105` does not run. Q0204 (b) and
 B-377 stay open. Tests 17–21 are kept at `refs/prereg/hz-wp104-testc` and `~/scratch/hz-wp104/tests/`.
 - **The next evidence block** is the orchestrator's (§10.71 and later).
+
+### 10.72 Amendment 56 (measurement: B-242 re-measured under `Horizon`; plan §60)
+
+- **Tree.** `origin/main` at `facc46ab` (`contact.pipeline: Horizon`), branch `b242-horizon`, 2026-12-17. No production
+  code changed.
+- **Instrument.** The wall-grazing probe of [`2026-11-29-wall-grazing`](2026-11-29-wall-grazing.md) (its Instruments), ported
+  unchanged in its measurement to today's API (`PathRequestWithVision::class = TerrainClass::GROUND`; the mover type and
+  terrain radius read from `Entity::locomotion`): `~/scratch/b242-horizon/probe/`, outputs `~/scratch/b242-horizon/
+  {hz,sv}/{p0,s1..s8}/ticks.csv`. Classification by the original script, unchanged
+  (`~/scratch/wall-grazing/summ.py`): touching = clearance at the terrain radius below 0.005 on a moving unit-tick (step
+  above 0.005); **aim** (proposal into the wall), **push** (step deeper than the proposal), **ride** (neither); the
+  same four regions. The script reproduces the original figures on the original outputs; B-242's 3,026 is the sum over the ramps and the block, without Elsewhere.
+- **Runs.** `scenarios/showcase.ron`, 2,300 ticks, the default seed and seeds 1–8 (the original nine development seeds;
+  no held-out seed), once per arm: **H** = `main` as shipped (`Horizon`); **S** = the same tree with only
+  `pipeline: Solver` in a copy of `movement_rules.ron` (asset tree `~/scratch/b242-horizon/assets-solver/`, every other
+  file a link to the worktree's). Under H no match ends within 2,300 ticks; under S seven of nine end at ticks
+  1,857–2,230 (player 0). Moving ground unit-ticks are comparable (default seed: H 8,578, S 8,480, the original 8,992).
+
+| Region | H aim / push / ride | H longest run | S aim / push / ride | S longest run | Original (Solver, schema 61) |
+|---|---|---|---|---|---|
+| Ramp W channel | 9 / 540 / 1 | 18 (unit 13, t154) | 36 / 378 / 27 | 24 (13, t155) | 39 / 378 / 35, 24 |
+| Ramp E channel | 0 / 18 / 1 | 1 | 41 / 310 / 40 | 14 (5, t807) | 37 / 270 / 27, 14 |
+| Central block | 18 / 54 / 5 | 4 (8, t287) | 73 / 425 / 2,199 | 41 (5, t339) | 107 / 1,110 / 1,023, 77 |
+| Elsewhere | 9 / 9 / 9 | 3 | 36 / 9 / 36 | 3 | 42 / 9 / 58, 3 |
+| **Ramps and block (B-242's sum)** | **646** (ride 7) | | **3,529** (ride 2,266) | | **3,026** (ride 1,085) |
+
+- **Per seed, H is almost constant** (74–76 touching unit-ticks): every H contact falls in the first 300 ticks except
+  one ramp-E tick (unit 5, t842, seed 5), before any random draw separates the seeds.
+- **Default seed fractions.** Touching: H 75 of 8,578 moving unit-ticks (0.9 %), S 396 of 8,480 (4.7 %), original 276
+  of 8,992 (3.1 %). Within the 0.05 margin: H 271 (3.2 %), S 866 (10.2 %), original 1,016 (11 %).
+- **Mechanism (`an3.py`).** On touching unit-ticks the proposed step points away from the wall (normal component above
+  0.001) on 600 of 673 under H (all regions; 89 %, mean +0.0144 a tick) and on 1,092 of 3,610 under S (30 %, mean +0.0020): `Horizon`'s
+  polar horizon steering casts the nearby walls as shadows (`horizon.rs` `cast_wall_shadows`) and turns the proposal
+  off the wall, which is the lateral restoring term B-242 cause (iv) lacked; on the block's open corners `D-H8` (§24.5)
+  also widens the route margin to up to half the radius (cause (iii) there).
+- **The residue: ramp W's side wall, ticks 117–171, the same on every seed.** Rhino beetles 12 and 13 (terrain
+  radius 0.5) take the taut route along the side wall y = 12 at 0.05 clearance (their waypoint (29.06, 11.45)); the
+  column of pulse bots beside them (y 10.6–10.9, in contact at 0.868 against 0.875) holds them at y = 11.5. Their
+  proposal points 0.004–0.016 away from the wall each tick and the step's normal part is 0: they are **pushed**
+  (540 of 550 unit-ticks), not riding, and leave the wall at the corner (29, 12). Units 6, 7 and 10 graze the same
+  corner for 2–5 ticks. The original evidence counted the same ramp entry under `Solver` (452), and case B there
+  already recorded that a taut route through this ramp hugs the side wall as geometry that StarCraft II shares.
+- **Causes still in the code.** (iii) `CORNER_SAFETY_MARGIN` 0.05 where `D-H8` cannot widen (passages narrower than
+  4r + 0.1 beside the corner, the ramp channel); (v) `drop_passed_waypoints` still hands corners off with the disc at
+  zero clearance (`locomotion.rs`, unchanged). Neither shows as riding under H on these nine seeds.
+- **Scripts.** `~/scratch/b242-horizon/{an2.py,an3.py}` and the original `summ.py`; logs in `STATE.md` there.
+
+### 10.71 Amendment 55 (diagnosis: B-273 traced; plan §59)
+
+Diagnosis agent, 2026-12-17, branch `b273-trace` (`origin/main` `79dce325`). **No held-out set was played, traced,
+replayed or read** (HZ-A, HZ-H, HZ-B2, HZ-C2, HC, HF, HE, 500,001–500,016), and XD 7,000,001–7,010,000 (the range
+§14.6 measured) was not used. The seeds are **XD 7,010,001–7,012,000, `enemy-press` only**: development by §14.2's
+registration, and no `enemy-press` figure of that range existed before this round. Nothing was tuned or built.
+
+- **Scratch** `~/scratch/b273-trace/` (never committed): `mh-b273` (the harness example `movement_harness`, release,
+  `79dce325`); `b273_trace.rs` (the trace tool, a throw-away `sim_core` example removed before the commit) with its
+  binaries `b273-tr` and `b273-tr2`; `ep-{solver,horizon}.csv` (the sweep); `params.txt`, `sample.txt`,
+  `deficit-sample.txt`; `h/`, `s/`, `h2/` (per-scene traces); `classify2.py` (the pre-registered classifier),
+  `classify3.py` (with the refinement), `class-prereg.txt`, `class-refined.txt`, `class-def-prereg.txt`,
+  `class-def-refined.txt`, `iiw*.txt` (the class (ii) walkers); `STATE.md` (the rules as written before each step).
+- **Sweep** (`mh-b273 --family enemy-press --from 7010001 --count 2000 --pipeline solver|horizon`):
+
+| Scenes | `Solver` completions | `Horizon` completions | Scenes with a completion (S / H) | H < S (deficit) / H > S |
+|---|---:|---:|---|---|
+| all 2,000 | 314 | 251 | 57 / 49 | 44 / 39 |
+| idle stance, 693 | 287 | 190 (−34 %) | 43 / 23 | 38 / 18 |
+
+  The 38 idle deficit scenes hold 229 of the lost completions; enemy-moved unit-ticks per deficit scene S 575.3,
+  H 313.8. This reproduces §14.6's direction and size on a fresh range (idle −34 % here; §14.6 −39 % idle).
+- **Trace tool.** Plays a scene through `ScenePlay` exactly as the harness does and records, per attack-mover:
+  shots (the weapon cooldown restarting), route outcomes (`PursuitAbandoned`, `NoProgress`), ticks standing still,
+  its order and target, its `MovementMemory` (slot claim, leash origin), and at ticks T−101 and T−1 (T = the scene's
+  bound) two breadth-first searches on a 0.125-unit grid of the walker's free centre positions: **strict** (every
+  other unit an obstacle) and **relaxed** (only enemies and friends inside an enemy's weapon band; a waiting friend
+  may be nudged), each asking whether a free position inside the weapon band of its own target, or of any enemy, is
+  reachable. `h2/` adds the nearest such position (enemy, path length, edge distance) and the free and reachable
+  angles of the engagement ring at `r + R + range − 0.02` (720 samples), at contact tolerance 0.
+- **What the idle scenes are.** The idle enemies are unarmed. Hit, a helpless idle unit flees 5 world units from its
+  attacker (`target_acquisition.rs`, `HELPLESS_FLEE_DISTANCE`, StarCraft II's flight of a unit that cannot answer).
+  The attackers come from the west, so the line breaks up eastward, toward the walkers' goal (44, 24). A walker
+  "completes" only if it reaches the goal and never holds an enemy then; one that acquires an enemy attacks it
+  (1,000,000 life) for the rest of the scene, as a StarCraft II attack-mover does.
+- **The gap's mechanism (38 deficit scenes, traced under both arms).** Of `Solver`'s 171 walkers complete at the
+  bound, 163 hold an attack order at the bound under `Horizon`. `Horizon`'s nearest enemy ends within 6 of the goal
+  in 29 of 38 scenes (`Solver` 4 of 38) and nearer the goal than `Solver`'s in 35 of 38. Under `Horizon` the fled
+  enemies stop near the goal and the walkers arriving there acquire them inside scan range 5.5; under `Solver` the
+  walkers' contact carries the enemies on, away from the goal (the enemy-moved figure above). The trace's
+  completion proxy (no order and no give-up at the bound) differs from the harness's (a walker counted once it
+  first arrives) in 10 scenes, where `Solver`'s walkers arrived and later took an enemy.
+- **Classification** (rules in plan §59.2, written to `STATE.md` before the traces they apply to):
+
+| Set | Pre-registered (i) / (ii) / (iii) | Refined (i) / (ii) / (iii) |
+|---|---|---|
+| first 200 idle seeds (7,010,003 … 7,010,598) | 56 / 68 / 76 | 59 / 9 / 132 |
+| the 38 idle deficit scenes (7 of them in the 200) | 11 / 12 / 15 | 14 / 3 / 21 |
+
+  Walkers of the 200 not complete at the bound: engaged 2,689; waiting at a full ring 2,025; pursuing 1,243; given up
+  (`PursuitAbandoned`) 1,092; pre-registered path-open 721, of which the free position is on an enemy beyond scan
+  range 606, only inside the band off the engagement ring 71, a sliver of ring touching the map edge 23 (the walker's
+  disc 0.000–0.015 from the boundary: 7,010,494's enemy 1 at (47.08, 1.30), 7,010,552's enemy 3 at (47.44, 23.15),
+  free arc 266.5°–269.5°), and **the frozen leashed chase 21**; other 23.
+- **(ii): the frozen leashed chase.** 21 walkers in 9 of the 200 (7,010,144: 12, 13, 20, 28; 7,010,146: 22, 30, 31,
+  38, 46, 53, 61; 7,010,165: 18; 7,010,184: 7; 7,010,199: 13, 14, 20; 7,010,242: 7; 7,010,486: 33; 7,010,552: 30, 50;
+  7,010,570: 52) and 9 in 3 of the deficit scenes (7,011,262: 40; 7,011,654: 9, 15, 23; 7,011,894: 20, 21, 25, 26, 27).
+  Each chased a fleeing enemy toward the map's edge and stands 0.7–24 units (edge to edge) from it for 55–460 ticks, its target's ring
+  open (e.g. 7,010,144 walker 12 at (36.26, 0.56), target at (16.66, 0.39), ring 242 angles free, 238 reachable),
+  its slot claim the point it stands on (`FrontierAim::Stand`), and its target's ring wholly beyond the
+  21-unit `AcquireLeashRadius` from where the chase began (target 21.2–38.3 from the leash origin, less the ring's
+  radius), or the walker itself beyond it (21.08–22.40). The frontier offers no ring angle outside the leash
+  (`frontier.rs` `prefilter_candidate_angle`), so the evaluation falls to standby and the walker stands; and a
+  `Horizon` stand returns from `prepare_pursuit` (`locomotion.rs`) before `chase_target`, whose step stage holds the
+  leash give-up (`beyond_leash`, `abandon_pursuit`). The chase is therefore neither continued to the leash nor given
+  up: the walker holds an attack order on an enemy it never approaches.
+- **(iii)** is in every scene a walker that gave its chase up (`PursuitAbandoned` after it passed the leash, 1,092
+  walkers in the 200): a fleeing helpless enemy chased past 21 units, StarCraft II's leash, correct. Besides that,
+  3 scenes of the 200 and 4 of the 38 have walkers still walking their attack-move or unclassified at the bound.
+- **Process.** The sweep and traces ran unlocked at 3–4 threads per arm (load average 60–100 from other agents;
+  the gate lock was held by another agent's quick gate); about 75 minutes of wall time in all. No process remains.
+
+### 10.73 Amendment 57 (diagnosis: B-265, battle 27's engagement gap decomposed; plan §61)
+
+Branch `b265-trace` from `main` `facc46ab`. Battle `27_100_lings_vs_8_ultralisks`, the 24 development seeds as
+`horizon_guard_tests` plays them; no held-out or XD seed. Scratch `~/scratch/b265-trace/`: the method was
+pre-registered in `STATE.md` before any run; probe `b265_probe.rs` (sha256 `39e63f105662b3e6…`) and the Phase 4 arm
+switch `probe.diff` (sha256 `a6ef2632b15cb422…`, environment variable, never committed); per-arm CSVs
+`arm-{horizon,solver}-{0,1,2}.csv`, `x-*.csv`; `agg.py`, `shap.py`, outputs `agg.txt`, `shap.txt`, `precise.txt`.
+One run per arm; nothing tuned.
+
+**Arms.** H and S: `main` under `Horizon` and `Solver`. The arms Ua and Uc change Phase 4 only for an archetype whose
+tie-break is `LeastTurning`, under an automatic attack whose target is out of reach from where it stands. Ua
+("in-reach first") re-sorts among the candidates in weapon reach from where the unit stands, when there are any.
+Uc is Ua plus 5.0.14's keep: with no candidate in reach, a valid held target that has not left the reach it was in
+is kept.
+
+| Arm | engaged share | strikes / 1,000 | ticks | ultralisk far picks¹ | ultralisk moving share | fill standing / moving² | zergling blocked | ultralisk travel, ticks 100–200³ |
+|---|---|---|---|---|---|---|---|---|
+| H | 0.1800 | 17.81 | 331.1 | 0.181 | 0.638 | 3.202 / 0.248 | 0.015 | 43.1 |
+| S | 0.2112 | 19.64 | 325.5 | 0.197 | 0.598 | 3.359 / 0.455 | 0.118 | 34.1 |
+| H+Ua | 0.0705 | 7.55 | 194.8 | 0.005 | 0.576 | 1.416 / 0.012 | 0.004 | 25.0 |
+| S+Ua | 0.1131 | 11.17 | 213.8 | 0.007 | 0.583 | 1.923 / 0.243 | 0.016 | 20.8 |
+| H+Uc | 0.0643 | 7.02 | 182.8 | 0.003 | 0.556 | 1.289 / 0.017 | 0.004 | 18.8 |
+| S+Uc | 0.1042 | 10.42 | 219.7 | 0.006 | 0.600 | 1.695 / 0.278 | 0.020 | 22.4 |
+
+¹ Share of live ultralisk-ticks in which the ultralisk moves, its target is out of reach (2.375 centre to centre)
+and a zergling is in reach. ² Zerglings in band (1.475), each counted once against its nearest ultralisk, per
+ultralisk-tick, split by whether the ultralisk moved more than 10 % of its top speed that tick. ³ Summed over the
+ultralisks, mean per run. The zerglings lose every run in every arm.
+
+**Today's gap.** S − H = 0.0312 engaged share and 1.83 strikes. The row's figures (0.177 / 17.6 against 0.223 / 20.8)
+were H14e's; the guard's floors (0.1768 / 17.54) hold.
+
+**Step 1: the ultralisks' target picks (causal arms).** This step explains 0 % of the gap. The far picks happen
+about equally often under both pipelines (0.181 and 0.197). Removing them, by 5.0.14's reading (Uc), lowers both
+pipelines' zergling engagement: H falls by 0.116 and S by 0.107. It also widens the gap to 0.0399 (Ua: 0.0426). The
+fight ends about 136 ticks sooner on H (331 → 183–195), because ultralisks that strike the zerglings beside them kill
+the ring that the engaged share counts. The candidate named in B-265 therefore does not cause `Horizon`'s shortfall.
+It is a fidelity defect of its own (step 4).
+
+**Step 2: what remains, by exact Shapley over the identity E = ρ · Σ p(m) f(m)** (H → S, `shap.txt`):
+
+| Factor | Contribution | Share of the gap |
+|---|---|---|
+| ρ, live ultralisk-ticks per live zergling-tick (kill dynamics) | −0.0126 | −40 % (favours `Horizon`) |
+| p, the ultralisks' moving share (`Horizon`'s move more) | +0.0154 | +49 % |
+| f, fill on a moving ultralisk | +0.0170 | +55 % |
+| f, fill on a standing ultralisk (slotting and surround) | +0.0079 | +25 % |
+| Engaged by the trace's `Activity` but in no ultralisk's band at the sample | +0.0036 | +12 % |
+
+The split of f between standing and moving holds p at the mean of the two arms, so the five rows sum to 101 %.
+Under the faithful ultralisks (H+Uc → S+Uc) the fill difference carries 94 % of a gap of 0.0399.
+
+**Step 3: the contact rules, as registered.** The registered test finds 0 % here. No zergling stands closer than 0.95
+of the contact distance to its ultralisk in either pipeline, and fill above the ring capacity (11) is 0.002 on H and
+0 on S. **Exploratory, not registered:** S's ultralisks stand pinned on 13.9 % of their live ticks (target out of
+reach, not moving) against H's 6.5 % (`x-*.csv`). S's zerglings are blocked on 11.8 % of their ticks against H's
+1.5 %. Both numbers fit the owner's contact rules: `Solver`'s pressed mass holds the ultralisks in place and keeps
+zerglings on them, so the moving components (p and moving fill, about 104 %) would be the rules' consequence. This
+method attributes that by association, not by cause.
+
+**Step 4: SC2 fidelity of the ultralisks' choice.** `KaiserBlades` sets `AcquirePrioritization ByAngle` and
+`Options Melee` (`liberty` WeaponData.xml:430–439), so the `LeastTurning` tie-break itself is faithful. What is not
+faithful is the candidate set. Phase 4 re-sorts an out-of-reach melee chase every tick over all of its scan
+candidates and never prefers one inside weapon reach. A moving ultralisk therefore walks past zerglings it could
+strike (reach 2.375) towards one up to the scan's edge that lies ahead of it: 18 % of its live ticks on H. 5.0.14
+says otherwise. No unit weapon sets `ContinuousScan`. A chase switches when a candidate enters weapon range
+(Liquipedia *Automatic Targeting*, §31.5). The sorts govern the units *outside* weapon range (sc2mapster mirror
+`Data__Weapons__Legacy.wikitext` 41–43, paraphrased). In 5.0.14, then, the ultralisk attacks a zergling inside its
+reach. Basis flagged as in §31.5: the switch rule is the wikis' account of the editor. The defect belongs to Phase 4,
+which every pipeline shares; it is not specific to `Horizon`.
