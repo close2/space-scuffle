@@ -82,3 +82,8 @@ Start with its `README.md`, then `sheet.md`. Look first at rows 8–15 (the 8 mo
 262 and 58 px. The code is on the game repository's branch `media-memory-wp1` (`a0d9d61e`, now pushed to `origin`);
 its evidence is `docs/evidence/2026-12-16-flipbook-media-memory.md` §7 on that branch. (a) stays open, waiting on the
 owner's look; the default stays: the game does not switch to the compressed files.
+
+## Answer (a) (2026-12-19)
+
+**(a) accept.** The owner viewed the comparison sheet and sees no difference: switch the game to the BC7 compressed
+atlases for all units (no `accept except` list). (b) and (c) are recorded above.
