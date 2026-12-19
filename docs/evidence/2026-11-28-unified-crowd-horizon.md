@@ -4741,3 +4741,29 @@ side 0 with 1 left → side 1 with 1 left, `Solver` side 1 with 1 left on both).
 
 Reader's note on the script: `py/bars.py` (hashed) is not used by RUN2 (U6 and U7 have their own readers in `RUN2.sh`),
 so it is left unchanged; the reading's scratch copy stays the record of the U4 harness line.
+
+**Fourth part: U6 and U7 read once (`WP109`, a Sonnet reader, 2026-12-19; `RUN2.sh` done 2026-12-18 02:57, quick gate `rc=0` at `38c2620d`; nothing re-run or tuned). Verdict: U6 MISSED on one C-0 row, so S-H160; U7 passes.**
+
+`logs/FAILS2.txt` is empty: every part of `RUN2.sh` ran.
+
+| Bar | Reading | Verdict |
+|---|---|---|
+| U6 C-0 (14 rows, BU/B ≤ +2 % M instructions per tick, P(BU) ≥ 54) | 13 rows pass; **r11 (`salvo, 80+160`): B 22.958, BU 23.505 M/tick, +2.38 %, over the +2 % bar** (P(BU) 240.7). Every row's P(BU) ≥ 54 (lowest: showcase_canyon 55.2, creep 55.8). | **FAIL (r11)** |
+| U6 bench (BU, every scenario ≥ 25 ticks/s) | Lowest: showcase_canyon, 400 units, 33; 64x64, 6 creep sources, 49; no scenario below the floor. Host load averages were 77–98 during the bench (wall clock only informs). B's bench: lowest 43. | pass |
+| U7 XD 7,000,001–7,010,000 (Horizon, BU against B) | not-worse failures none (families and yrows); U7 answers pass (no family has fewer); mirror: M1 5259 / 5283 inside [4791, 5732]; new flags 0; winners B {0: 346, 1: 319, 2: 9335}, BU {0: 348, 1: 314, 2: 9338}; U7 new flags 0. | pass |
+
+C-0 rows, M instructions per tick (B / BU, BU/B): 64x64 0 units 2.449 / 2.449 (+0.00 %); 64x64 100 10.807 / 10.812 (+0.05 %);
+64x64 400 86.710 / 86.762 (+0.06 %); 128x128 400 41.656 / 41.659 (+0.01 %); 256x256 0 38.894 / 38.894 (+0.00 %);
+showcase_canyon 400 119.663 / 119.667 (+0.00 %); 67 casters 57.515 / 54.199 (−5.77 %); hangar 20.253 / 20.366 (+0.56 %);
+spawner 19.519 / 19.536 (+0.09 %); razed 29.760 / 29.769 (+0.03 %); **salvo 22.958 / 23.505 (+2.38 %, miss)**;
+creep 101.270 / 101.308 (+0.04 %); power 25.307 / 24.733 (−2.27 %); larva 5.506 / 5.507 (+0.01 %).
+
+XD families that moved on Horizon: only `mirror` (806 of 10,000 runs moved); `gap`, `arc`, `cross`, `corridor`, `corner`,
+`hold-line`, `enemy-press`, `deep-queue`, `wedge`, `hallway`, `stutter`, `surround-moving` and `lanes` are identical.
+
+Reader's note on r11 (information; not a re-measurement): callgrind counts are instruction counts of a fixed scenario,
+so the +2.38 % is not wall-clock noise. Its cause was not traced (the two other rows that move, r07 −5.77 % and r13
+−2.27 %, move down); §62.4 forbids an optimisation inside `WP108` and S-H160 forbids a scope change in this trial.
+**Decision (S-H160): the build is to be reverted and the
+branch not landed (B-265 and B-398 back to open); this reader did not revert.** The orchestrator starts the revert per §62.8,
+or owns a re-registered successor trial that names r11's cost.

@@ -15440,3 +15440,10 @@ expectations only by §62.8); the pins; `DESIGN.md`; this plan's "as built" note
   range is not widened to `Solver`'s 20 (the expectation is `Horizon`'s; widening would fit, Q0162). Battles 15, 44, 45
   and the `mirror` family carry nothing that stops holding. `DESIGN.md` §4 B-265 and B-398 marked fixed (`e94b5016`).
   `py/bars.py` is not used by `RUN2.sh` and stays as hashed. Next: `RUN2.sh` (U6–U7) and `WP109`'s reading.
+- **`WP109` reading (2026-12-19, evidence §10.74 fourth part; read once, nothing tuned).** U7 **passes** (XD
+  7,000,001–7,010,000 on Horizon, BU against B: no family worse, answers pass, mirror M1 inside its interval, 0 new
+  flags; only the `mirror` family moved, 806 of 10,000 runs). U6's bench passes (every scenario ≥ 25 ticks/s, lowest 33).
+  **U6's C-0 misses on one row: `salvo, 80+160` is +2.38 % M instructions per tick (22.958 → 23.505) against the +2 % bar;
+  the other 13 rows pass (P(BU) ≥ 55.2).** S-H160 applies: the build is to be reverted and the branch not landed, B-265
+  and B-398 back to open; the reader reverted nothing. **Decided (WP108 agent, kept):** XD is run on Horizon only (the
+  default pipeline, as WP99's XD); `Solver` XD is out of scope and a possible follow-up.
