@@ -1644,3 +1644,19 @@ unlanded stack, so that it can be gated and landed at once.
     residency).
 - **Register:** B-392 fixed (shipped atlases carry their mip chain); B-401's cause is gone (no shipped unit atlas is
   decoded at startup) and its radv limit stays at 240 s until WP6 measures the children.
+
+## Amendment 3 (orchestrator, 2026-12-19): D-4 working set covers the session's identities
+
+Short note (charter §6), answering WP1b's "Left open" item on the live battle's working set. D-4 is amended:
+
+- **Working set of a live battle.** It is the union of (a) the factions of the session's start loadouts and (b) the
+  factions of every identity present in the session's world (read from the `RenderSnapshot` / `PlayerView` the client
+  already reads), recomputed when a new faction first appears.
+- **Admission latency, not a substitute look.** An atlas that becomes needed and is not yet resident is requested at
+  once and uploaded through the existing residency path. Until it is resident the unit is drawn with no flipbook frame
+  for at most the frames the upload takes, and the client never stops the match for it. No placeholder art is drawn in
+  its place (charter §1.2).
+- **Steady state.** Once every needed atlas is resident, sync allocates nothing (`sync_steady_state_tests`,
+  `sync_allocation_count_tests`).
+- **Tested by** a unit of a non-loadout faction appearing mid-match (the WP1b failures of `render_pool_tests`,
+  `sync_steady_state_tests`, `battle_card_tests` and `runtime_battle_tests` are the targets).
