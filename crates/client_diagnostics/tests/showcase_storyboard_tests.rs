@@ -100,7 +100,7 @@ impl Fixture {
     }
 
     /// Points [`Self::textures`] at a temporary directory of links to every shipped texture
-    /// file except the three files of one catalog identity the shipped storyboard does not
+    /// file except the media files of one catalog identity the shipped storyboard does not
     /// name, so a mutation can name an identity without media: since plan
     /// `2026-12-15-swarm-playable` Amendment 2 every shipped identity may have media. The
     /// returned directory must outlive the fixture's use of it.
@@ -112,11 +112,11 @@ impl Fixture {
             .archetypes()
             .map(|archetype| archetype.slug.clone())
             .find(|slug| {
-                self.textures.join(format!("{slug}.png")).is_file()
+                self.textures.join(format!("{slug}.flipbook.ron")).is_file()
                     && !named.contains(&format!("\"{slug}\""))
             })
             .ok_or("an identity with media that the storyboard does not name")?;
-        let withheld_files: Vec<String> = ["png", "flipbook.ron", "provenance.ron"]
+        let withheld_files: Vec<String> = ["png", "ktx2", "flipbook.ron", "provenance.ron"]
             .iter()
             .map(|suffix| format!("{withheld}.{suffix}"))
             .collect();
@@ -139,7 +139,7 @@ impl Fixture {
             .units
             .archetypes()
             .map(|archetype| archetype.slug.clone())
-            .find(|slug| !self.textures.join(format!("{slug}.png")).exists())
+            .find(|slug| !self.textures.join(format!("{slug}.flipbook.ron")).exists())
             .expect("the catalog has identities without media")
     }
 }
@@ -509,9 +509,10 @@ fn the_showcase_scenario_fields_only_media_backed_identities() -> Result<(), Box
         }
         assert!(slugs.len() >= 2, "{}: {slugs:?}", scenario.display());
         for slug in &slugs {
-            let media = asset_baker::media::load_unit_media(&textures, slug, None)
+            // Admission's path: the GPU file when one ships, else the PNG master (WP-M2).
+            let metadata = client::media::check_atlas_files(&textures, slug)
                 .map_err(|error| format!("{}: {slug}: {error}", scenario.display()))?;
-            assert_eq!(&media.metadata.name, slug);
+            assert_eq!(&metadata.name, slug);
         }
     }
     Ok(())

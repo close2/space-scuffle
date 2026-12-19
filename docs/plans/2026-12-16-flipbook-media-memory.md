@@ -1532,3 +1532,49 @@ fixtures, and on `main` (no GPU file, no companion) nothing changes.
   the plain N-layer array and manifest with no `damaged` map and frees the composed array; a companion of 8-texel
   frames makes its identity unavailable).
 - **Not built here:** the damaged-media plan's WP3 (the switch a bubble makes to its damaged clip).
+
+## As built: WP-M2 (branch `media-memory-wpm2`, 2026-12-17): game-side readers off the PNG
+
+Built on `media-memory-wp3` (WP1, WP2, WP3 parts 1 and 2) to §A2.6's `client`/`client_diagnostics` rows. Like WP2
+and WP3 it does not merge to `main` before WP1b (§A2.3); nothing reads a shipped KTX2 (none exists), the KTX2 paths
+are tested on fixtures, and on today's PNG-only bundle every reader behaves as before.
+
+**Rule:** no `client` or `client_diagnostics` code or test opens a shipped `<atlas>.png` directly any more. Each reads
+an atlas on admission's path: the GPU file (manifest, provenance record, KTX2 header; levels only where texels are
+compared) when `<atlas>.ktx2` ships, else the PNG master, the path WP1b and WP-M3 remove.
+
+| Reader | Before | After |
+|---|---|---|
+| `client::media` | – | `check_atlas_files(dir, name)` (new, public): admission's file checks without an upload or a device; a GPU file wins even when a PNG sits beside it |
+| `client_diagnostics` `showcase/storyboard.rs` ("has media") | `load_unit_media` (PNG decode) | `check_atlas_files` (KTX2 header, or the PNG) |
+| `client_diagnostics` `runtime_capture/media.rs` (capture binding evidence, also the shell-order audit's) | read and decode the PNG; a `Ktx2` origin compared with the PNG's SHA-256 | `AtlasOrigin::Ktx2`: `read_unit_gpu_media` (admission's header checks), the recorded master equals the file's `ss.source_png_sha256`, format, layers, and a size equal to one level of the chain (a tier from mip 1 uploads level 1); the PNG is not read. `AtlasOrigin::Png`: as before, and refused while a GPU file ships. New `CaptureError::MediaGpuFile` |
+| `client_diagnostics` `frame_budget/fixture.rs` | hard-links `textures/` | unchanged (links KTX2s too) |
+| client tests | `read_unit_media` digest, `image::open` of shipped PNGs, copies of `<slug>.png` | `tests/support/shipped_atlas.rs` (new): `origin` (master SHA-256 or BLAKE3, no decode), `files` (what admission reads: manifest + KTX2 + provenance, or manifest + PNG), `ShippedAtlas::load` / `frame` (level 0 as RGBA8; BC7 decoded on the CPU) / `image` (the production uploader's array) |
+| `runtime_media_tests` | b388 origin from the PNG digest; c4 alpha from the PNG; `copy_media` copies PNGs; "ships" = PNG exists | origin from `shipped_atlas::origin`; c4 compares a GPU upload with the file's levels byte for byte and counts transparency on the CPU decode; the Lab portrait checked per format; `copy_media` copies admission's files; "ships" = manifest exists; `shipped_media()` makes the whole catalog resident at the first tier when the bundle has GPU files (startup uploads none since WP3 part 2) |
+| `lab_portrait_gpu_tests` | `load_unit_media` + `texture_array`, RGBA8 portrait | `ShippedAtlas` + production uploader, a portrait of the atlas's format |
+| `round2_visual_tests` | `image::open` of every shipped PNG (512 wide, strip height) | KTX2 header (512 × 512 layers, one per frame, ≤ 256 layers) or the PNG header (`image::image_dimensions`, no decode) |
+| `support/fixture_root.rs` (opaque and Constructing fixtures) | `image::open` of the shipped PNG; links the PNG | frames from `ShippedAtlas`; the mirror also withholds `<slug>.ktx2`; links admission's files |
+| `client_diagnostics` `showcase_storyboard_tests` | "has media" = PNG exists; `load_unit_media` | manifest exists; `check_atlas_files`; the withheld identity's `.ktx2` withheld too |
+| `runtime_media_tests` stale-file cases ("a PNG master is present, and still not used") | copied the shipped PNG | write a decodable fixture PNG of the manifest's strip |
+
+**CPU decode:** `bcdec_rs` is not added as a `client` dev-dependency. The tests use the baker's public decoder
+(`asset_baker::gpu_texture::decode_layer`, which calls `bcdec_rs`), so there is one BC7 decode in the workspace, the
+same one `encode-gpu --report` and the WP2 GPU check use. Recorded as a deviation from row 6's wording, not its
+intent.
+
+**Re-recorded shots: none.** No committed golden reads unit atlas pixels: the only committed stills are the effect
+goldens of `effect_slice_gpu_tests` (`tests/data/effects/<driver>/`), drawn on bare ground without unit bubbles; the
+showcase's BLAKE3 frame hashes compare two runs of one tree, not a stored file. GPU captures of bubbles measure
+properties (changed pixels, alpha classes, sectors), not stored images, so BC7's pixel changes at WP1b re-record
+nothing; the opaque fixture of `stance_gpu_tests` and `cliff_contact_gpu_tests` then flattens the BC7 decode.
+
+**Left for WP1b (recorded, charter §8):**
+- `concept_video` has no provenance record (the other 152 atlases have one), so it can never pass admission as a GPU
+  file; WP1b must give it one (or keep it a PNG and say so) before converting it.
+- `lab_portrait_gpu_tests` reads the portrait back with Bevy 0.15's `Readback`, which panics on a block-compressed
+  texture (`pixel_size`). With today's PNG `concept_video` (and an RGBA8 owner fallback) it is unchanged; a BC7
+  `concept_video` makes the test fail with a message naming this section, never a skip. WP1b then adds a raw
+  texture-to-buffer copy of the BC7 portrait and compares blocks with the file's layer.
+- `b388_…` and `c4_…` on a bundle with GPU files depend on `shipped_media()` applying the whole-catalog working set; at
+  48 frames (WP-O) the whole catalog at mip 0 may exceed a CI process's memory (§A2.2), and those tests should then
+  walk faction by faction as the WP3 cycling test does.

@@ -863,6 +863,30 @@ fn gpu_upload(atlas: &str, files: &UnitGpuMediaFiles) -> (UploadKey, AtlasFootpr
 
 /// Reads and checks `slug`'s GPU file for `device`: [`read_unit_gpu_media`], then refuses a BC7
 /// file on a device without BC.
+/// Reads and checks atlas `name`'s files in `directory` as admission does, for a CPU-only caller
+/// that must know an atlas would be admitted without uploading it (the showcase storyboard's
+/// "has media" check): when `<name>.ktx2` exists, its manifest, provenance record and KTX2
+/// header ([`read_unit_gpu_media`], no texel decoded and the PNG master never read); otherwise
+/// its manifest and decoded PNG master ([`load_unit_media`]), the path work package 1b removes.
+/// Device limits are not checked (`None`): the caller has no device.
+///
+/// Returns the atlas's checked manifest.
+///
+/// # Errors
+/// The first [`MediaLoadError`] of the path taken; a GPU file that does not match its manifest
+/// or provenance is an error even when a PNG master is present, as at admission.
+pub fn check_atlas_files(
+    directory: &Path,
+    name: &str,
+) -> Result<FlipbookAtlasMeta, MediaLoadError> {
+    if has_gpu_media(directory, name)? {
+        return Ok(read_unit_gpu_media(directory, name, None)?
+            .manifest
+            .metadata);
+    }
+    Ok(load_unit_media(directory, name, None)?.metadata)
+}
+
 fn read_gpu_files(
     directory: &Path,
     slug: &str,
@@ -1337,6 +1361,28 @@ mod tests {
 
     /// A GPU file's levels are stored level by level; Bevy uploads layer by layer, each with its
     /// chain, so `gpu_texture_array` interleaves them, keeps every level and samples trilinearly.
+    /// `check_atlas_files` takes admission's path: a PNG master when no GPU file exists, and a
+    /// GPU file, when one exists, even if a valid PNG master sits beside it.
+    #[test]
+    fn checking_atlas_files_follows_admission_and_never_falls_back_to_the_png() -> TestResult {
+        let dir = tempfile::tempdir()?;
+        let donor = meta("donor", 2, 2);
+        write(dir.path(), &donor, 10)?;
+        assert_eq!(check_atlas_files(dir.path(), "donor")?, donor);
+        // A GPU file without a provenance record is refused; the PNG is not used instead.
+        std::fs::write(dir.path().join("donor.ktx2"), b"not a ktx2 file")?;
+        assert!(matches!(
+            check_atlas_files(dir.path(), "donor"),
+            Err(MediaLoadError::GpuTexture { .. })
+        ));
+        assert!(check_atlas_files(dir.path(), "absent").is_err());
+        assert!(matches!(
+            check_atlas_files(dir.path(), "../escape"),
+            Err(MediaLoadError::InvalidSlug { .. })
+        ));
+        Ok(())
+    }
+
     #[test]
     fn a_gpu_file_becomes_a_layer_major_render_world_array_with_its_mips() {
         // Two 8×8 layers of RGBA8: level 0 holds bytes 1 (layer 0) and 2 (layer 1), level 1

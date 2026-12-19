@@ -93,6 +93,17 @@ pub enum CaptureError {
         #[source]
         source: image::ImageError,
     },
+    /// The archetype's GPU file (`<slug>.ktx2`), its manifest or its provenance record could not
+    /// be read or does not pass admission's header checks (plan
+    /// `2026-12-16-flipbook-media-memory.md`, WP-M2).
+    #[error("capture media GPU file of `{slug}`: {source}")]
+    MediaGpuFile {
+        /// The atlas name.
+        slug: String,
+        /// Typed loader failure, naming the file (boxed: the loader's error is large).
+        #[source]
+        source: Box<asset_baker::media::MediaLoadError>,
+    },
     /// Loaded media/binding does not equal the authored archetype's data.
     #[error("capture media mismatch at {path}: {reason}")]
     MediaMismatch {
