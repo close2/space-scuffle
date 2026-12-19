@@ -63,10 +63,25 @@ Development runs on a shared VM. Its physical **AMD Radeon RX 580** (Ellesmere, 
 
 ## Memory and concurrent test runs
 
-- **Run one `cargo gate` or workspace `cargo test` at a time across all worktrees.** `cargo gate` serializes itself
-  through the gate lock (`~/scratch/gate.lock`, `crates/gate/src/gate_lock.rs`); wrap any other workspace
-  `cargo test` in `flock ~/scratch/gate.lock`. Before other heavy runs, check the `anon` line of
-  `/sys/fs/cgroup/user.slice/user-1002.slice/memory.stat` and keep it below about 56 GiB of the 66 GiB limit
+- **Gates take the gate lock by priority (owner decision Q0252, items 2 and 5).** `cargo gate` takes the gate lock
+  (`~/scratch/gate.lock`, `crates/gate/src/gate_lock.rs`) itself. Waiters do not race: each writes a ticket into
+  `~/scratch/gate.lock.queue/` and only the first in service order tries the lock, landings (`merge`) before
+  `quick` before `package` and `full`, earliest arrival first within a priority (`crates/gate/src/gate_queue.rs`).
+  A waiter that crashed leaves a ticket the next reader removes once its process is gone. The unit tests of
+  `gate_lock.rs` and `gate_queue.rs` and `crates/gate/tests/gate_lock_tests.rs` pin the order, the admission below
+  and the clean-up.
+- **One `quick` gate may run beside a `package` or `full` gate.** It is admitted when the slice's `anon` is below
+  the threshold when it starts: `SPACE_SCUFFLE_GATE_BESIDE_ANON_GIB` (default 70 GiB of the 90 GB slice limit; `0`
+  turns it off), read from the `memory.stat` named by `SPACE_SCUFFLE_GATE_ANON_STAT` (default: the gate's own
+  limited cgroup, here `/sys/fs/cgroup/user.slice/user-1002.slice/memory.stat`). Every `quick` and `merge` gate
+  also holds the side lock `~/scratch/gate.lock.side`, so at most one `quick` gate runs and a landing runs alone.
+  The admitted gate's lanes then follow the live reading as every gate's do. GPU tests still take the GPU lock one
+  test child at a time.
+- **Run other workspace `cargo test` runs and heavy measurements through the queue:** `cargo gate lock -- <command>`
+  queues as a `package` gate (`--as quick` or `--as merge` for another priority) and exits with the command's
+  status. A bare `flock ~/scratch/gate.lock …` still excludes gates but bypasses the queue, so a waiting `flock`
+  can take the lock ahead of a landing; use it only where the gate tool cannot build. Before other heavy runs,
+  check the `anon` line of the slice's `memory.stat` and keep it below about 70 GiB of the 90 GB limit
   (`memory.current` also counts reclaimable page cache).
 - **The matting tool runs on the CPU only, inside its own environment.** `tools/matting/run` keeps its Python, packages
   and caches under `MATTING_HOME` (default `~/scratch/matting-env/`): about 0.8 GiB for the model-free frame, about

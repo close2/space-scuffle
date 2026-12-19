@@ -9,7 +9,9 @@
 //! It also proves `cargo gate stop` (plan `docs/plans/2026-11-11-faster-gates.md` §3.4): with
 //! no holder it says so; with one it writes a request the holder obeys, ending red without a
 //! stamp; a stale request is removed by the next holder; and a new holder warns about live
-//! processes of the previous holder's group.
+//! processes of the previous holder's group. Finally it proves the priority queue at the process
+//! level (owner decision Q0252): `cargo gate lock` runs a command under the lock and returns its
+//! status, and a landing that arrives later is served before a `package` waiter.
 //!
 //! # How it fits
 //! Each test uses a private lock file, pointed to by [`LOCK_PATH_VAR`], so it never touches the
@@ -585,4 +587,73 @@ fn stop_writes_a_request_naming_the_holder_and_the_holder_ends_red_without_a_sta
         !stop_path(&lock).exists(),
         "the answered request is removed"
     );
+}
+
+#[test]
+fn lock_runs_its_command_under_the_lock_and_returns_its_status() {
+    let (_dir, lock, work) = sandbox();
+    let output = gate_output(&["lock", "--", "sh", "-c", "exit 7"], &work, &lock);
+    assert_eq!(output.status.code(), Some(7));
+    let output = gate_output(
+        &[
+            "lock",
+            "--as",
+            "quick",
+            "--",
+            "sh",
+            "-c",
+            "test -n \"$SPACE_SCUFFLE_GATE_LOCK_HELD\"",
+        ],
+        &work,
+        &lock,
+    );
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "the command sees the held marker"
+    );
+    let record = std::fs::read_to_string(&lock).expect("invariant: the lock file exists");
+    assert!(
+        record.is_empty(),
+        "the record is cleared after the command: {record:?}"
+    );
+}
+
+#[test]
+fn a_later_landing_is_served_before_an_earlier_package_waiter() {
+    let (dir, lock, work) = sandbox();
+    let order = dir.path().join("order");
+    let held = OtherHolder::take(&lock, &work);
+    let append = |name: &str| format!("echo {name} >> '{}'; sleep 1", order.display());
+    let package_script = append("package");
+    let mut package = GateChild::start(
+        &[],
+        &["lock", "--as", "package", "--", "sh", "-c", &package_script],
+        &work,
+        &lock,
+        None,
+    );
+    package
+        .next_line(PATIENCE)
+        .expect("the package waiter printed no waiting line");
+    let merge_script = append("merge");
+    let mut merge = GateChild::start(
+        &[],
+        &["lock", "--as", "merge", "--", "sh", "-c", &merge_script],
+        &work,
+        &lock,
+        None,
+    );
+    merge
+        .next_line(PATIENCE)
+        .expect("the landing printed no waiting line");
+    drop(held);
+    for child in [&mut merge, &mut package] {
+        assert_eq!(
+            child.exit_within(PATIENCE).and_then(|status| status.code()),
+            Some(0)
+        );
+    }
+    let served = std::fs::read_to_string(&order).expect("invariant: both commands ran");
+    assert_eq!(served.lines().collect::<Vec<_>>(), ["merge", "package"]);
 }

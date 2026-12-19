@@ -573,8 +573,9 @@ pub fn run_tier(command: &Command, cwd: &Path) -> Result<RunReport, GateError> {
         Command::Explain { .. }
         | Command::Timings { .. }
         | Command::Suspects { .. }
-        | Command::Stop => Err(GateError::Usage(
-            "explain, timings, suspects and stop run no tier".to_string(),
+        | Command::Stop
+        | Command::Lock { .. } => Err(GateError::Usage(
+            "explain, timings, suspects, stop and lock run no tier".to_string(),
         )),
     }
 }
@@ -618,7 +619,8 @@ fn reusing_tier(command: &Command) -> Option<(Tier, &RunOptions)> {
         Command::Explain { .. }
         | Command::Timings { .. }
         | Command::Suspects { .. }
-        | Command::Stop => return None,
+        | Command::Stop
+        | Command::Lock { .. } => return None,
     };
     (!options.no_run && !options.no_reuse).then_some((tier, options))
 }

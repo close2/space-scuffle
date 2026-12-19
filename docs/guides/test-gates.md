@@ -37,6 +37,21 @@ behaviour through public APIs. Each crate covers at least the subjects below, in
   catalog rule.
 - Docs-only changes: `cargo gate package` runs fmt and `workspace_checks` only.
 
+## The gate lock, its queue, and the build cache
+
+Every tier waits for the gate lock in a priority queue: `merge`, then `quick`, then `package` and `full`, and one
+`quick` gate may run beside a `package` or `full` gate while the slice's memory allows (owner decision Q0252; the
+rules and their variables are in [`gpu-and-disk.md`](gpu-and-disk.md), "Memory and concurrent test runs").
+`cargo gate lock -- <command>` runs a command that is not a gate, a plain `cargo test` measurement say, through the
+same queue.
+
+The `quick` tier may build through the `mbx` build cache (Q0252 item 3). `cargo gate` is `cargo run`, which sets
+`$CARGO` to the real Cargo, so build the gate binary with plain Cargo first and run it directly with `CARGO` naming
+a shim that sends `build`, `check`, `clippy`, `test` and `run` to `mbx`:
+`CARGO=<shim> "$CARGO_TARGET_DIR"/debug/gate quick`. `package`, `merge` and `full` write the stamp authority and
+refuse to start when `$CARGO` is the cache program or a script, or `RUSTC_WRAPPER` names `mbx`
+(`crates/gate/src/build_cache.rs`).
+
 ## Test a tree once
 
 A tier passes at once, without building or running anything, when its tree already has a green stamp of that tier

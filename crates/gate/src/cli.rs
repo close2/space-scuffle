@@ -16,6 +16,7 @@
 //!   [`JOBS_VAR`] to 1). The environment is read once, by
 //!   [`parse_args`]; [`parse_args_with`] takes it as a value, so parsing stays testable.
 
+use crate::gate_queue::Priority;
 use crate::shard::Shard;
 use crate::tier::Tier;
 use crate::GateError;
@@ -38,6 +39,10 @@ usage:
   cargo gate suspects [<target>...] [--from-log <file>] [--base <rev>]
                                   the red rule's suspect list for failing targets, named or read
                                   from a `cargo test` log (a red CI run)
+  cargo gate lock [--as merge|quick|package] -- <command> [<arg>...]
+                                  run a command that is not a gate (a plain `cargo test`
+                                  measurement) under the gate lock, queued with the priority
+                                  given (default package); exits with the command's status
   cargo gate stop                 ask the gate holding the gate lock to kill its running tests,
                                   skip the rest and exit red without a stamp; never waits
 
@@ -186,6 +191,37 @@ pub enum Command {
     },
     /// Ask the gate that holds the gate lock to stop (plan §3.4).
     Stop,
+    /// Run a command that is not a gate under the gate lock, queued with `priority` (Q0252).
+    Lock {
+        /// The queue priority it waits with.
+        priority: Priority,
+        /// The program and its arguments; never empty.
+        command: Vec<String>,
+    },
+}
+
+/// Parses the arguments of `lock` after the word itself: `[--as <priority>] -- <command>…`.
+fn parse_lock(rest: &[String]) -> Result<Command, GateError> {
+    let usage = |message: &str| GateError::Usage(format!("lock: {message}"));
+    let separator = rest
+        .iter()
+        .position(|arg| arg == "--")
+        .ok_or_else(|| usage("put `--` before the command"))?;
+    let (flags, command) = (&rest[..separator], &rest[separator + 1..]);
+    let priority = match flags {
+        [] => Priority::Package,
+        [flag, value] if flag == "--as" => {
+            Priority::parse(value).ok_or_else(|| usage(&format!("unknown priority `{value}`")))?
+        }
+        _ => return Err(usage("the only option is `--as merge|quick|package`")),
+    };
+    if command.is_empty() {
+        return Err(usage("no command after `--`"));
+    }
+    Ok(Command::Lock {
+        priority,
+        command: command.to_vec(),
+    })
 }
 
 /// A positive number of GiB as MiB.
@@ -364,6 +400,9 @@ pub fn parse_args_with(args: &[String], jobs_var: Option<&str>) -> Result<Comman
     let (word, rest) = args
         .split_first()
         .ok_or_else(|| usage("no command given".to_string()))?;
+    if word == "lock" {
+        return parse_lock(rest);
+    }
     let Flags {
         mut options,
         jobs_given,
@@ -561,6 +600,34 @@ mod tests {
             matches!(parse("merge feature --resume")?, Command::Merge { options, .. } if options.resume)
         );
         assert_eq!(options_of(parse("package")).map(|o| o.resume), Some(false));
+        Ok(())
+    }
+
+    #[test]
+    fn lock_parses_a_priority_and_a_command_after_the_separator() -> Result<(), GateError> {
+        assert_eq!(
+            parse("lock -- cargo test --workspace")?,
+            Command::Lock {
+                priority: Priority::Package,
+                command: ["cargo", "test", "--workspace"].map(String::from).to_vec(),
+            }
+        );
+        assert_eq!(
+            parse("lock --as quick -- true")?,
+            Command::Lock {
+                priority: Priority::Quick,
+                command: vec!["true".to_string()],
+            }
+        );
+        for mistake in [
+            "lock",
+            "lock cargo test",
+            "lock --",
+            "lock --as urgent -- true",
+            "lock --jobs 2 -- true",
+        ] {
+            assert!(parse(mistake).is_err(), "{mistake}");
+        }
         Ok(())
     }
 
