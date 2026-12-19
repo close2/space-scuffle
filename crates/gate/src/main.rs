@@ -19,9 +19,9 @@
 
 use gate::{
     check_tier, class_report, current_holder, failing_targets, lock_path, parse_args,
-    parse_test_log, render_log_timings, render_selection, repeated_flakes, run_tier, select_change,
-    stamp_dir, stop_path, stop_request, suspect_report, BesideRule, Command, Context, GateError,
-    GateLock, Holder, Stamp, TargetId, Waiting, FLAKE_LIMIT, HELD_VAR,
+    parse_test_log, render_log_timings, render_selection, repeated_flakes, run_tier, stamp_dir,
+    stop_path, stop_request, suspect_report, BesideRule, Command, Context, GateError, GateLock,
+    Holder, Stamp, TargetId, Waiting, FLAKE_LIMIT, HELD_VAR,
 };
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -33,11 +33,13 @@ fn explain(
     cwd: &Path,
     spec: Option<&str>,
     tier: gate::Tier,
-    main_ref: &str,
+    options: &gate::RunOptions,
 ) -> Result<(), GateError> {
     let context = Context::load(cwd)?;
-    let (change, what) = context.changes(spec, main_ref)?;
-    let selection = select_change(tier, context.inputs(), &change)?;
+    let (change, what) = context.changes(spec, &options.main_ref)?;
+    let change_spec = context.change_spec(spec, &options.main_ref)?;
+    let selection =
+        context.select_with_boundary(tier, &change, &change_spec, options.no_boundary)?;
     print!("{}", render_selection(&selection, &what));
     Ok(())
 }
@@ -264,7 +266,7 @@ fn run(args: &[String]) -> Result<Verdict, GateError> {
             spec,
             tier,
             options,
-        } => explain(&cwd, spec.as_deref(), *tier, &options.main_ref).map(green),
+        } => explain(&cwd, spec.as_deref(), *tier, options).map(green),
         Command::Timings { from_log, options } => {
             timings(&cwd, from_log.as_deref(), options).map(green)
         }

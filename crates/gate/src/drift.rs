@@ -184,6 +184,7 @@ mod tests {
             slice_peak_anon_mib: None,
             jobs: None,
             gpu_lanes: None,
+            boundary_skipped: Vec::new(),
             test_wall_ms: None,
             overlapped_flakes: Vec::new(),
             resumed_targets: Vec::new(),
@@ -324,6 +325,8 @@ mod tests {
             } else {
                 ClippyScope::Workspace
             },
+            boundary: None,
+            boundary_skipped: BTreeMap::new(),
         }
     }
 

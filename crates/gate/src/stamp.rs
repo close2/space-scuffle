@@ -112,6 +112,11 @@ pub struct Stamp {
     /// ran no targets, and for older stamps, which ran [`GpuLanes::Serial`].
     #[serde(default)]
     pub gpu_lanes: Option<GpuLanes>,
+    /// The targets the selection selected but a stable boundary pruned, unrun (plan
+    /// 2026-12-19-gate-boundary-and-sim-split D-4, D-5). A `full` run never stands on this stamp
+    /// without running them. Older stamps read as none.
+    #[serde(default)]
+    pub boundary_skipped: Vec<String>,
 }
 
 /// How many recent runs of a target on this host its memory estimate looks back over.
@@ -274,14 +279,8 @@ impl Stamp {
             let Some(stamp) = Self::read(dir, &head.tree, *candidate)? else {
                 continue;
             };
-            let covers = tier != Tier::Full
-                || *candidate == Tier::Full
-                || full_only.iter().all(|name| {
-                    stamp
-                        .targets
-                        .iter()
-                        .any(|target| target.target == *name && target.passed)
-                });
+            let covers =
+                tier != Tier::Full || *candidate == Tier::Full || stamp.stands_for_full(full_only);
             if stamp.tree == head.tree && stamp.tier == *candidate && stamp.is_green() && covers {
                 return Ok(Some(Reuse {
                     path: dir.join(Self::file_name(&head.tree, *candidate)),
@@ -322,6 +321,20 @@ impl Stamp {
             }
         }
         Ok(None)
+    }
+
+    /// Whether this stamp of a lesser tier may stand for a `full` run of its tree: it passed every
+    /// `full_only` target of `full_only` and pruned nothing at the boundary (a target in
+    /// [`Stamp::boundary_skipped`] was selected but never ran; plan
+    /// 2026-12-19-gate-boundary-and-sim-split D-5, R-7).
+    #[must_use]
+    pub fn stands_for_full(&self, full_only: &[String]) -> bool {
+        self.boundary_skipped.is_empty()
+            && full_only.iter().all(|name| {
+                self.targets
+                    .iter()
+                    .any(|target| target.target == *name && target.passed)
+            })
     }
 
     /// The file name of the stamp for `tree` and `tier`.
@@ -453,6 +466,7 @@ mod tests {
             resumed_targets: Vec::new(),
             resumed_steps: Vec::new(),
             gpu_lanes: None,
+            boundary_skipped: Vec::new(),
         }
     }
 
@@ -638,6 +652,34 @@ mod tests {
             tree: tree.to_string(),
             ..sample()
         }
+    }
+
+    #[test]
+    fn a_package_stamp_that_pruned_at_the_boundary_never_stands_for_full() -> Result<(), GateError>
+    {
+        let (_repo_dir, repo) = repository()?;
+        let stamps = tempfile::tempdir().map_err(io(Path::new("tempdir")))?;
+        let tree = repo.tree("HEAD")?;
+        let mut pruned = green(Tier::Package, &tree);
+        pruned.boundary_skipped = vec!["client/headless_tests".to_string()];
+        assert!(!pruned.stands_for_full(&[]));
+        assert!(green(Tier::Package, &tree).stands_for_full(&[]));
+        pruned.write(stamps.path())?;
+        let full = Stamp::reusable_covering(&repo, stamps.path(), Tier::Full, &[])?;
+        assert!(full.is_none(), "full must run the pruned target");
+        let merge = Stamp::reusable_covering(&repo, stamps.path(), Tier::Merge, &[])?;
+        assert!(
+            merge.is_some(),
+            "merge prunes at the boundary as package does"
+        );
+        // A stamp written before the field existed reads as having pruned nothing.
+        let old = green(Tier::Package, &tree)
+            .to_ron()?
+            .replace("boundary_skipped: [],", "");
+        assert!(!old.contains("boundary_skipped"), "{old}");
+        let parsed = Stamp::from_ron(&old, Path::new("old.ron"))?;
+        assert_eq!(parsed.boundary_skipped, Vec::<String>::new());
+        Ok(())
     }
 
     #[test]

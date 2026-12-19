@@ -181,6 +181,8 @@ mod tests {
             ]),
             commands: BTreeMap::from([("golden".to_string(), BTreeSet::from([Reason::Complete]))]),
             clippy: ClippyScope::Workspace,
+            boundary: None,
+            boundary_skipped: BTreeMap::new(),
         }
     }
 

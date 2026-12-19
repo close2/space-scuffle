@@ -14,6 +14,7 @@
 //! - The output is a pure function of the selection; targets are listed in catalog name order
 //!   within each class, classes from `fast` to `valgrind`.
 
+use crate::boundary::BoundaryVerdict;
 use crate::catalog::TestClass;
 use crate::select::{ClippyScope, Selection};
 use std::fmt::Write as _;
@@ -57,6 +58,7 @@ pub fn render_selection(selection: &Selection, what: &str) -> String {
         }
     };
     let _ = writeln!(out, "Clippy: {clippy}.");
+    render_boundary(selection, &mut out);
     let _ = writeln!(out, "\nTargets ({}):", selection.targets.len());
     let width = selection
         .targets
@@ -84,6 +86,32 @@ pub fn render_selection(selection: &Selection, what: &str) -> String {
         }
     }
     out
+}
+
+/// The boundary verdict, when one judged the selection, and every target it pruned with the
+/// reasons that had selected it (plan 2026-12-19-gate-boundary-and-sim-split §4.1).
+fn render_boundary(selection: &Selection, out: &mut String) {
+    let Some(verdict) = &selection.boundary else {
+        return;
+    };
+    let _ = writeln!(out, "Boundary: {verdict}.");
+    if let BoundaryVerdict::Unstable(causes) = verdict {
+        for cause in causes {
+            let _ = writeln!(out, "  cause {cause}");
+        }
+    }
+    if selection.boundary_skipped.is_empty() {
+        return;
+    }
+    let _ = writeln!(
+        out,
+        "Pruned by the boundary ({}):",
+        selection.boundary_skipped.len()
+    );
+    for (id, reasons) in &selection.boundary_skipped {
+        let reasons: Vec<String> = reasons.iter().map(ToString::to_string).collect();
+        let _ = writeln!(out, "  {id}  {}", reasons.join("; "));
+    }
 }
 
 #[cfg(test)]
@@ -123,6 +151,8 @@ mod tests {
             ]),
             commands: BTreeMap::new(),
             clippy: ClippyScope::Workspace,
+            boundary: None,
+            boundary_skipped: BTreeMap::new(),
         };
         let text = render_selection(&selection, "changes since main");
         assert!(text.contains("package tier, changes since main (1 changed path(s))"));

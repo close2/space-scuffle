@@ -22,6 +22,7 @@
 //! - Every traversal and every report is ordered (`BTreeMap`, sorted vectors), so two runs on the
 //!   same inputs print the same text.
 
+mod boundary;
 mod build_cache;
 mod catalog;
 mod catalog_diff;
@@ -52,16 +53,23 @@ mod tier;
 mod timings;
 mod workspace;
 
+pub use boundary::{
+    api_entries, api_fingerprint, changed_guarded, cheap_causes, verdict, BoundaryError,
+    BoundaryVerdict, Cause, CrateSources, Fingerprint, GuardedSources, SourceFailure,
+    VerdictInputs,
+};
 pub use build_cache::{build_wrapper, check_tier, is_wrapper, resolve_program};
 pub use catalog::{
-    CommandStep, PathRule, SuiteCatalog, TargetEntry, TargetRef, TestClass, CALLERS, CATALOG_PATH,
+    BoundarySpec, CommandStep, PathRule, SuiteCatalog, TargetEntry, TargetRef, TestClass, CALLERS,
+    CATALOG_PATH,
 };
 pub use catalog_diff::{CatalogDiff, RuleChange};
 pub use changes::{capture, ChangeSpec, Git};
 pub use cli::{
-    gpu_lanes_from_env, parse_args, parse_args_with, with_gpu_driver_var, with_shard_var,
-    with_target_memory_var, Command, RunOptions, CEILING_MARGIN_MIB, DEFAULT_JOBS,
-    DEFAULT_MEMORY_BUDGET_MIB, GPU_DRIVER_VAR, JOBS_VAR, SHARD_VAR, TARGET_MEMORY_VAR, USAGE,
+    gpu_lanes_from_env, parse_args, parse_args_with, with_gpu_driver_var, with_no_boundary_var,
+    with_shard_var, with_target_memory_var, Command, RunOptions, CEILING_MARGIN_MIB, DEFAULT_JOBS,
+    DEFAULT_MEMORY_BUDGET_MIB, GPU_DRIVER_VAR, JOBS_VAR, NO_BOUNDARY_VAR, SHARD_VAR,
+    TARGET_MEMORY_VAR, USAGE,
 };
 pub use crash::{
     compiler_crashed, crash_log, incremental_dirs, run_with_crash_retry, StepRun, COMPILER_PANIC,
@@ -101,8 +109,9 @@ pub use resume::{
 pub use runner::{check_target_dir, run_tier, stamp_dir, Context, RunReport, StepResult};
 pub use schedule::{GpuLanes, Job, Lane, MemoryLimits, Scheduler};
 pub use select::{
-    is_judged_by_content, narrow_to_delta, select, select_change, Change, ClippyScope,
-    CompleteCause, FileVersions, Inputs, PathMatch, Reason, Selected, Selection, LOCKFILE_PATH,
+    is_judged_by_content, narrow_to_delta, prune_boundary, select, select_change, Change,
+    ClippyScope, CompleteCause, FileVersions, Inputs, PathMatch, Reason, Selected, Selection,
+    LOCKFILE_PATH,
 };
 pub use shard::{shard_selection, Shard};
 pub use sources::{
@@ -166,6 +175,14 @@ pub enum GateError {
     /// Cargo printed JSON this crate could not parse.
     #[error("invalid JSON from Cargo: {0}")]
     Json(#[from] serde_json::Error),
+    /// A Git command succeeded but printed output of an unexpected shape.
+    #[error("`{command}` printed unexpected output: {what}")]
+    GitOutput {
+        /// The command line, for the report.
+        command: String,
+        /// What was wrong with the output.
+        what: String,
+    },
     /// `cargo metadata` output lacks a field the gate relies on.
     #[error("`cargo metadata` output lacks {0}")]
     MetadataShape(&'static str),

@@ -65,6 +65,7 @@ impl Repo {
             catalog: &self.catalog,
             workspace: &self.workspace,
             sources: &self.sources,
+            boundary: None,
         }
     }
 

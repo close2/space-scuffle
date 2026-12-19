@@ -248,6 +248,24 @@ pub struct SuiteCatalog {
     pub downstream: BTreeMap<String, Vec<TargetRef>>,
     /// Extra commands.
     pub commands: Vec<CommandStep>,
+    /// The boundary-stable skip (plan 2026-12-19-gate-boundary-and-sim-split D-6); `None`
+    /// disables it.
+    pub boundary: Option<BoundarySpec>,
+}
+
+/// The catalog's `boundary` section: which crates guard the boundary, which crates' targets a
+/// stable boundary may prune, and the digest test and file that prove the outputs unchanged
+/// (plan 2026-12-19-gate-boundary-and-sim-split D-1, D-6).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BoundarySpec {
+    /// The guarded crates (the simulation crates): a change to them may prune.
+    pub guarded: Vec<String>,
+    /// The crates whose downstream-only targets a stable boundary prunes.
+    pub pruned: Vec<String>,
+    /// The test target that recomputes the boundary digest and compares it with the file.
+    pub digest_target: TargetId,
+    /// The committed digest file, relative to the repository root.
+    pub digest_file: String,
 }
 
 /// The file's syntax, before globs and references are checked.
@@ -266,6 +284,17 @@ struct RawCatalog {
     downstream: BTreeMap<String, Vec<String>>,
     #[serde(default)]
     commands: Vec<RawCommand>,
+    #[serde(default)]
+    boundary: Option<RawBoundary>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawBoundary {
+    guarded: Vec<String>,
+    pruned: Vec<String>,
+    digest_target: String,
+    digest_file: String,
 }
 
 #[derive(Deserialize)]
@@ -316,6 +345,34 @@ fn globs(patterns: &[String]) -> Result<Vec<Glob>, GateError> {
 /// Parses every reference of `texts`.
 fn refs(texts: &[String]) -> Result<Vec<TargetRef>, GateError> {
     texts.iter().map(|text| TargetRef::parse(text)).collect()
+}
+
+/// Checks the `boundary` section's syntax: one named digest target, a relative digest file, and
+/// no crate both guarded and pruned.
+fn parse_boundary(raw: &RawBoundary) -> Result<BoundarySpec, GateError> {
+    let TargetRef::Target(digest_target) = TargetRef::parse(&raw.digest_target)? else {
+        return Err(GateError::Catalog(format!(
+            "boundary: digest_target `{}` must name one target, not a class",
+            raw.digest_target
+        )));
+    };
+    if raw.digest_file.is_empty() || raw.digest_file.starts_with('/') {
+        return Err(GateError::Catalog(format!(
+            "boundary: digest_file `{}` must be a path relative to the repository root",
+            raw.digest_file
+        )));
+    }
+    if let Some(both) = raw.guarded.iter().find(|name| raw.pruned.contains(name)) {
+        return Err(GateError::Catalog(format!(
+            "boundary: `{both}` is both guarded and pruned"
+        )));
+    }
+    Ok(BoundarySpec {
+        guarded: raw.guarded.clone(),
+        pruned: raw.pruned.clone(),
+        digest_target,
+        digest_file: raw.digest_file.clone(),
+    })
 }
 
 impl SuiteCatalog {
@@ -397,6 +454,7 @@ impl SuiteCatalog {
                 })
             })
             .collect::<Result<_, GateError>>()?;
+        let boundary = raw.boundary.as_ref().map(parse_boundary).transpose()?;
         Ok(Self {
             global: globs(&raw.global)?,
             docs: globs(&raw.docs)?,
@@ -405,6 +463,7 @@ impl SuiteCatalog {
             rules,
             downstream,
             commands,
+            boundary,
         })
     }
 
@@ -600,6 +659,39 @@ mod tests {
             catalog.full_only_targets(),
             vec!["app/soak_tests".to_string()]
         );
+        Ok(())
+    }
+
+    #[test]
+    fn the_boundary_section_parses_and_is_checked() -> Result<(), GateError> {
+        let path = Path::new("suites.ron");
+        assert_eq!(SuiteCatalog::parse(SAMPLE, path)?.boundary, None);
+        let with = |section: &str| {
+            SAMPLE.replacen("commands:", &format!("{section}\n        commands:"), 1)
+        };
+        let good = with(
+            r#"boundary: Some((guarded: ["core"], pruned: ["app"],
+                digest_target: "core/digest_tests", digest_file: "crates/core/digest.ron")),"#,
+        );
+        let spec = SuiteCatalog::parse(&good, path)?
+            .boundary
+            .ok_or_else(|| GateError::Catalog("the section was dropped".to_string()))?;
+        assert_eq!(spec.guarded, ["core"]);
+        assert_eq!(spec.pruned, ["app"]);
+        assert_eq!(spec.digest_target, TargetId::test("core", "digest_tests"));
+        assert_eq!(spec.digest_file, "crates/core/digest.ron");
+        assert_eq!(
+            SuiteCatalog::parse(&with("boundary: None,"), path)?.boundary,
+            None
+        );
+        for bad in [
+            good.replace("core/digest_tests", "core/@slow"),
+            good.replace("crates/core/digest.ron", "/abs/digest.ron"),
+            good.replace("pruned: [\"app\"]", "pruned: [\"core\"]"),
+            good.replace("digest_file:", "extra: 1, digest_file:"),
+        ] {
+            assert!(SuiteCatalog::parse(&bad, path).is_err(), "{bad}");
+        }
         Ok(())
     }
 
