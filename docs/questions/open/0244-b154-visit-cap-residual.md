@@ -32,3 +32,5 @@ The choices:
 
 ## Answer
 
+(a) and (c) Keep the visit cap of 4 and B-154 open as a named residual until a believed-world mesh is planned, and adopt the shadow measurement instrument (plan §3.5) (2026-12-18).
+

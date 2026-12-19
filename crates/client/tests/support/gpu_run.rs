@@ -438,11 +438,16 @@ const DRM_DIRECTORY: &str = "/dev/dri";
 /// Name prefix of a DRM render node, such as `renderD128`.
 const RENDER_NODE_PREFIX: &str = "renderD";
 
-/// Run limit on `radv`, in seconds: about three times the slowest child measured on the RX 580
-/// (39.8 s, the windowed skirmish; plan section 3.2), so a hung child holds the GPU at most
-/// 142 s: the limit, [`KILL_GRACE_SECS`], [`GROUP_EXIT_GRACE`], [`GROUP_KILL_WAIT`] and
-/// [`OUTPUT_DRAIN_SECS`] ([`run_to_end`]).
-const RADV_RUN_LIMIT_SECS: u32 = 120;
+/// Run limit on `radv`, in seconds: about twice the slowest child measured on the RX 580. The
+/// limit was 120 s, three times the 39.8 s windowed skirmish of plan section 3.2, until every
+/// child came to decode and upload all 174 shipped atlases (4.81 GiB of RGBA) at startup: on
+/// 2026-12-18 that took 40–55 s of each child, and the siege stance child and `creep_gpu_tests`
+/// ran 106–121 s on a serial decode (B-401, `DESIGN.md` §4). The parallel decode of
+/// `client::media` takes back about 15–18 s of that; the residency of the flipbook-media-memory
+/// plan (D-4, D-2) is the fix that will let this limit come down again. A hung child holds the
+/// GPU at most 262 s: the limit, [`KILL_GRACE_SECS`], [`GROUP_EXIT_GRACE`], [`GROUP_KILL_WAIT`]
+/// and [`OUTPUT_DRAIN_SECS`] ([`run_to_end`]).
+const RADV_RUN_LIMIT_SECS: u32 = 240;
 
 /// Run limit on `lavapipe`, in seconds.
 ///
