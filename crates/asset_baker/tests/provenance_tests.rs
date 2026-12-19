@@ -2162,7 +2162,8 @@ fn t_mh9_a_reframed_picture_in_the_media_repository_round_trips_and_is_verified_
         plates_record_sha256: None,
     });
     saved_text(&record);
-    let paths = referenced_paths(std::slice::from_ref(&record));
+    let paths = referenced_paths(std::slice::from_ref(&record), &fixture.textures())
+        .expect("the referenced paths are listed");
     assert!(
         paths.contains(&(commit.clone(), picture.clone())),
         "{paths:?}"
@@ -2180,6 +2181,7 @@ fn t_mh9_a_reframed_picture_in_the_media_repository_round_trips_and_is_verified_
                 checkouts: checkouts.path(),
                 ffmpeg: Path::new("/usr/bin/ffmpeg"),
                 rebake: None,
+                gpu: None,
             },
         )
         .expect("the verification runs");

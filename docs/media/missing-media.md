@@ -167,8 +167,8 @@ in, rows 1 and 2 first (WP4), then the rest in batches (WP5).
 
 | # | Identity slug | Faction | Mode | Analogue | Slices needed | Status |
 |---|---|---|---|---|---|---|
-| 1 | `railgun_crawler` | automaton_directorate | `siege_mode` | Siege Tank, sieged | idle, attack, enter, leave | delivered `01de620a` (Flow); replaces the retained interim placeholder; not importable until mode hand-in v2 |
-| 2 | `burrow_scorpion` | sylvan_swarm | `burrowed` | Lurker, burrowed | idle, attack, enter, leave | delivered `f07b4e2c` (Flow); replaces the retained interim placeholder; not importable until mode hand-in v2 |
+| 1 | `railgun_crawler` | automaton_directorate | `siege_mode` | Siege Tank, sieged | idle, attack, enter, leave | delivered `01de620a` (Flow); **shipped** (mode hand-in v2 WP4, pinned `239df1a4`), the retained placeholder retired |
+| 2 | `burrow_scorpion` | sylvan_swarm | `burrowed` | Lurker, burrowed | idle, attack, enter, leave | delivered `f07b4e2c` (Flow); **shipped** (mode hand-in v2 WP4, pinned `239df1a4`), the retained placeholder retired |
 | 3 | `rhino_beetle` | sylvan_swarm | `burrowed` | Roach | idle, walk, attack, enter, leave | delivered `d1685076` (Flow); owed under B-378; not importable until mode hand-in v2 |
 | 4 | `nectar_worker` | sylvan_swarm | `burrowed` | Drone | idle, attack, cast, enter, leave | delivered `05decda7` (Flow); owed under B-378; not importable until mode hand-in v2 |
 | 5 | `razor_mantis` | sylvan_swarm | `burrowed` | Zergling | idle, attack, enter, leave | delivered `8afad7af` (Vertex API); owed under B-378; not importable until mode hand-in v2 |
@@ -288,7 +288,7 @@ at `239df1a4` (Idle, Walk, Attack), its entry and the Cosmic Enclave's grant lef
 
 Nothing else is missing: on `main`, every state that each of the 150 identities publishes has a g3 clip and an
 accepted plate set in the media repository, and every identity ships its own g3 atlas. DESIGN.md's media coverage
-row says the same: 150 of 150 identities ship g3 atlases, and the two shipped mode atlases are not g3.
+row says the same: 150 of 150 identities ship g3 atlases, and so do the two shipped mode atlases.
 
 ---
 
@@ -300,7 +300,7 @@ What remains:
 | Item | Who | State |
 |---|---|---|
 | Cloaked mode clips, rows 28 and 29 (§2) | media pipeline | **only on the owner's request**; not made |
-| Mode clips of rows 1 to 27 (§2) | this project | delivered (`01de620a` … `64dbb86d`, keyframes `ab0125b0`); the **mode hand-in v2** (WP1–WP2 built) takes them in: rows 1 and 2 by WP4, which retires the two retained mode atlases, the rest by WP5 batches |
+| Mode clips of rows 1 to 27 (§2) | this project | delivered (`01de620a` … `64dbb86d`, keyframes `ab0125b0`); rows 1 and 2 shipped by the **mode hand-in v2**'s WP4 (the two retained mode atlases retired); rows 3 to 27 are taken in by its WP5 batches |
 | 150 damaged clips and plate sets (§3) | this project | delivered (last plate sets `aa67ea03`); waiting for the damaged plan's WP1 and WP2 |
 | `repair_shuttle_attack` (§5) | this project | delivered (`81b17f12`); waiting for the heal follow-up of Q0238 (a) |
 | Neutral map objects (§5) | the owner | waiting for the **owner's pick** per object |

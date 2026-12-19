@@ -50,7 +50,8 @@
 //!   between the Idle keyframe and the mode keyframe, a state starts on the mode keyframe and
 //!   ends on it when its loop is pinned), every keyframe they name is a PNG in
 //!   `raw/keyframes_<g>/`, and a reframed mode's morph starts or ends on the reframed Idle
-//!   keyframe that the keyframe log says `reframe-mode-picture` wrote;
+//!   keyframe that the keyframe log says `reframe-mode-picture` wrote, or, with no log line,
+//!   that has that tool's geometry (Q0254; [`check_reframe_origin`]);
 //! - the request list holds the clip's prompt, and it carries generation `<g>`'s sentence and
 //!   terms ([`crate::style_generations::StyleGenerations::check_sent`]); Flow takes no negative
 //!   prompt, so none is recorded.
@@ -76,6 +77,7 @@
 //!   read.
 
 use crate::ffmpeg_importer::VideoProbe;
+use crate::framing::{compare_transparent_reframe, REFRAME_ALPHA_TOLERANCE};
 use crate::handin::{
     check_clip_format, check_id, read_present, HandinError, HandinImport, HandinKind,
 };
@@ -113,8 +115,9 @@ const PICTURE_SEPARATOR: &str = ", ";
 /// The log entry's picture column of a text-to-video clip.
 const TEXT_TO_VIDEO: &str = "text";
 
-/// The tool whose keyframe log line a reframed Idle keyframe must have (D-7 of plan
-/// `2026-12-17-mode-handin-v2.md`): the second column of that line starts with it.
+/// The tool whose keyframe log line a reframed Idle keyframe has (D-7 of plan
+/// `2026-12-17-mode-handin-v2.md`): the second column of that line starts with it. Without such
+/// a line the picture must have the tool's geometry (Q0254, [`check_reframe_origin`]).
 const REFRAME_TOOL: &str = "asset_baker reframe-mode-picture";
 
 /// What [`import_media_clip`] checks a clip against: the run-time catalog and media data, and
@@ -895,8 +898,8 @@ struct ModePictureFiles {
 }
 
 /// Checks a mode clip's pictures against [`allowed_mode_pictures`], reads every keyframe they
-/// name (each must be a PNG in the keyframes directory), and for a reframed mode checks that the
-/// keyframe log records the reframed Idle keyframe as written by `reframe-mode-picture` (D-7).
+/// name (each must be a PNG in the keyframes directory), and for a reframed mode's morph checks
+/// where the reframed Idle keyframe comes from ([`check_reframe_origin`]; D-7, Q0254).
 fn check_mode_pictures(
     request: &MediaClipRequest<'_>,
     layout: &MediaLayout,
@@ -946,24 +949,48 @@ fn check_mode_pictures(
             ))
         }
     };
-    if spec.reframe.is_some() && matches!(slot, SliceKey::Morph(_)) {
-        check_reframe_logged(request.checkout, layout, id).map_err(|reason| {
-            refusal(
-                format!("{}/{}.png", layout.keyframes, id.reframed_idle_stem()),
-                reason,
-            )
-        })?;
+    if let (Some(reframe), SliceKey::Morph(_)) = (spec.reframe, slot) {
+        check_reframe_origin(request.checkout, layout, id, reframe.scale_permille).map_err(
+            |reason| {
+                refusal(
+                    format!("{}/{}.png", layout.keyframes, id.reframed_idle_stem()),
+                    reason,
+                )
+            },
+        )?;
     }
     Ok(ModePictureFiles { start, end })
 }
 
-/// Whether the keyframe log records the reframed Idle keyframe of `id` as written by
-/// `reframe-mode-picture` from the unit's Idle keyframe (its last line counts). Returns why
-/// not.
-fn check_reframe_logged(
+/// The largest [`crate::framing::ReframeComparison::mean_difference_milli`] a reframed Idle
+/// keyframe without a `reframe-mode-picture` log line may have (Q0254): a quarter of an 8-bit
+/// step. The media pipeline's alpha-weighted Lanczos twin of the tool's picture measured 25
+/// (2026-12-19, media commit `239df1a4`), a different picture of the same unit (its mode
+/// keyframe) 6 730.
+const REFRAME_TWIN_MAX_MEAN_MILLI: u64 = 250;
+
+/// The largest [`crate::framing::ReframeComparison::alpha_mismatch_ppm`] such a keyframe may
+/// have (Q0254): one pixel in a thousand. The twin measured 0, the mode keyframe 37 746.
+const REFRAME_TWIN_MAX_ALPHA_PPM: u64 = 1_000;
+
+/// Checks where the reframed Idle keyframe of `id` comes from (D-7 of plan
+/// `2026-12-17-mode-handin-v2.md`, and Q0254's default). Accepted when
+/// - the keyframe log's last line for it says `reframe-mode-picture` wrote it from the unit's
+///   Idle keyframe, or
+/// - the log has no line for it and the picture has the tool's geometry: compared with the
+///   transparent reframe the tool computes of the unit's Idle keyframe at `scale_permille`
+///   ([`compare_transparent_reframe`]), it has no α > 0 in the margin and differs by at most
+///   [`REFRAME_TWIN_MAX_MEAN_MILLI`] and [`REFRAME_TWIN_MAX_ALPHA_PPM`]. This is the media
+///   pipeline's own RGBA copy of the tool's picture, made where the tool refuses a source whose
+///   border is partly transparent. The picture's hash is recorded by the clip's line and by the
+///   atlas's `ReframeRecord`, so the bytes accepted are the bytes cited.
+///
+/// Returns why not.
+fn check_reframe_origin(
     checkout: &Path,
     layout: &MediaLayout,
     id: ModeAtlasId<'_>,
+    scale_permille: u32,
 ) -> Result<(), String> {
     let log_path = checkout.join(&layout.keyframe_log);
     let text = std::fs::read_to_string(&log_path).map_err(|error| {
@@ -973,16 +1000,53 @@ fn check_reframe_logged(
         )
     })?;
     let file = format!("{}.png", id.reframed_idle_stem());
-    let line = last_line_of(&text, &file).ok_or_else(|| {
-        format!("the keyframe log has no line for it; write it with `{REFRAME_TOOL}` and log it")
-    })?;
-    let columns: Vec<&str> = line.split(" | ").map(str::trim).collect();
     let idle = format!("{}_{}.png", id.slug, state_slug(AnimState::Idle));
+    let Some(line) = last_line_of(&text, &file) else {
+        return check_reframe_geometry(checkout, layout, (&file, &idle), scale_permille);
+    };
+    let columns: Vec<&str> = line.split(" | ").map(str::trim).collect();
     match columns.as_slice() {
         [_, tool, source, ..] if tool.starts_with(REFRAME_TOOL) && *source == idle => Ok(()),
         _ => Err(format!(
             "its keyframe log line '{line}' does not say it was written by `{REFRAME_TOOL}` from {idle}"
         )),
+    }
+}
+
+/// The geometry check of [`check_reframe_origin`] for a reframed Idle keyframe `file` with no
+/// keyframe log line, against the Idle keyframe `idle`, both in the keyframe directory.
+fn check_reframe_geometry(
+    checkout: &Path,
+    layout: &MediaLayout,
+    (file, idle): (&str, &str),
+    scale_permille: u32,
+) -> Result<(), String> {
+    let open = |name: &str| {
+        let path = checkout.join(&layout.keyframes).join(name);
+        image::open(&path)
+            .map(|picture| picture.to_rgba8())
+            .map_err(|error| format!("'{}' does not decode: {error}", path.display()))
+    };
+    let unlogged = || {
+        format!(
+            "the keyframe log has no line for it, and it is not the picture `{REFRAME_TOOL}` computes of {idle} at {scale_permille} per mille"
+        )
+    };
+    let comparison = compare_transparent_reframe(&open(idle)?, &open(file)?, scale_permille)
+        .map_err(|error| format!("{}: {error}", unlogged()))?;
+    let within = comparison.outside_alpha == 0
+        && comparison.mean_difference_milli <= REFRAME_TWIN_MAX_MEAN_MILLI
+        && comparison.alpha_mismatch_ppm <= REFRAME_TWIN_MAX_ALPHA_PPM;
+    if within {
+        Ok(())
+    } else {
+        Err(format!(
+            "{} ({} pixels with alpha in the margin, mean difference {} thousandths of a step, {} ppm of pixels with alpha off by more than {REFRAME_ALPHA_TOLERANCE}); write it with `{REFRAME_TOOL}` and log it",
+            unlogged(),
+            comparison.outside_alpha,
+            comparison.mean_difference_milli,
+            comparison.alpha_mismatch_ppm
+        ))
     }
 }
 
@@ -1183,7 +1247,7 @@ mod tests {
                 HandinSlot::Unit {
                     slug: id.slug,
                     word: "idle",
-                    state: AnimState::Idle
+                    slot: SliceKey::Action(AnimState::Idle)
                 }
             );
         }

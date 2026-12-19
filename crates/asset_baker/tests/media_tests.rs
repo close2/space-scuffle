@@ -194,6 +194,17 @@ fn real_catalog_media_audit_is_ordered_and_strict_passes_only_with_the_ledger() 
         .iter()
         .all(|entry| entry.status != MediaAuditStatus::KnownConceptDuplicate));
     assert_placeholders_agree(&report, &list);
+    // T-MH11 (plan 2026-12-17-mode-handin-v2, WP4): every shipped mode atlas is a g3 bake whose
+    // slices name their media, graded `Verified`, and none is a retained interim placeholder.
+    assert!(
+        !report.mode_entries.is_empty(),
+        "the bundle ships mode atlases"
+    );
+    for mode in &report.mode_entries {
+        assert_eq!(mode.status, MediaAuditStatus::Verified, "{mode:?}");
+        assert_eq!(mode.placeholder_authority, None, "{mode:?}");
+        assert!(mode.unchecked.is_empty(), "{mode:?}");
+    }
     // The strict audit without the list refuses every placeholder (unlisted).
     let unlisted = audit_media(
         &root(),

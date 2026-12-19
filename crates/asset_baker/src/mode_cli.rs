@@ -35,6 +35,7 @@ use asset_baker::ffmpeg_importer::{FrameSpec, PlatesInputs};
 use asset_baker::framing::{DEFAULT_UNIT_FPS, DEFAULT_UNIT_FRAME_SIZE};
 use asset_baker::ledger::{
     new_run_id, read_ledger_numbered, sha256_file, Ledger, LedgerEvent, LedgerHistory,
+    NumberedRecord,
 };
 use asset_baker::mode_media::{
     build_mode_prompt, catalog_mode, check_mode_clip, plan_mode_pictures, required_mode_slices,
@@ -46,7 +47,7 @@ use asset_baker::prompts::{
 };
 use asset_baker::provenance::{
     bake_mode_with_provenance_with_matte, external_origin_of_mode_clip, mode_clip_rejection_stands,
-    veo_origin_of_mode_clip, ReframeRecord, SliceClip,
+    veo_origin_of_mode_clip, ClipOrigin, ReframeRecord, SliceClip,
 };
 use asset_baker::veo_client::{
     VeoParameters, VeoRequestSettings, DEFAULT_VEO_MODEL, VEO_REQUEST_FILE,
@@ -816,6 +817,39 @@ fn reframe_record(
     }))
 }
 
+/// The origin of the installed clip `path` of slice `slot` of `id`, from `records`: a paid Veo
+/// download first, then a hand-in (plan `2026-12-17-mode-handin-v2.md`, D-3); the same bytes are
+/// never both, and a paid line keeps the record it always had. A clip whose rejection stands is
+/// refused.
+fn mode_clip_origin(
+    records: &[NumberedRecord],
+    id: ModeAtlasId<'_>,
+    slot: SliceKey,
+    path: &Path,
+) -> Result<ClipOrigin, Box<dyn Error>> {
+    let sha256 = sha256_file(path)?;
+    // A paid Veo download first, then a hand-in (plan `2026-12-17-mode-handin-v2.md`,
+    // D-3): the same bytes are never both, and a paid line keeps the record it always had.
+    let origin = veo_origin_of_mode_clip(records, id.slug, id.stance, slot, &sha256)
+        .or_else(|| external_origin_of_mode_clip(records, id.slug, id.stance, slot, &sha256))
+        .ok_or_else(|| {
+            format!(
+                "{} {slot}: '{}' has neither a `mode_clip_downloaded` nor an `external_mode_clip_downloaded` line in the ledger; its provenance is unknown",
+                id.atlas_name(),
+                path.display()
+            )
+        })?;
+    if mode_clip_rejection_stands(records, id.slug, id.stance, slot, &sha256) {
+        return Err(format!(
+            "{} {slot}: '{}' was rejected by a reviewer (`mode-reject`) and the rejection stands",
+            id.atlas_name(),
+            path.display()
+        )
+        .into());
+    }
+    Ok(origin)
+}
+
 /// `bake-mode-videos`: packs every slice the mode needs from its installed clip.
 fn run_bake(
     (assets, media_checkout): (Option<&Path>, Option<&Path>),
@@ -845,26 +879,7 @@ fn run_bake(
             )
             .into());
         }
-        let sha256 = sha256_file(&path)?;
-        // A paid Veo download first, then a hand-in (plan `2026-12-17-mode-handin-v2.md`,
-        // D-3): the same bytes are never both, and a paid line keeps the record it always had.
-        let origin = veo_origin_of_mode_clip(&records, id.slug, id.stance, slot, &sha256)
-            .or_else(|| external_origin_of_mode_clip(&records, id.slug, id.stance, slot, &sha256))
-            .ok_or_else(|| {
-                format!(
-                    "{} {slot}: '{}' has neither a `mode_clip_downloaded` nor an `external_mode_clip_downloaded` line in the ledger; its provenance is unknown",
-                    id.atlas_name(),
-                    path.display()
-                )
-            })?;
-        if mode_clip_rejection_stands(&records, id.slug, id.stance, slot, &sha256) {
-            return Err(format!(
-                "{} {slot}: '{}' was rejected by a reviewer (`mode-reject`) and the rejection stands",
-                id.atlas_name(),
-                path.display()
-            )
-            .into());
-        }
+        let origin = mode_clip_origin(&records, id, slot, &path)?;
         clips.push(SliceClip {
             slot,
             path,

@@ -509,3 +509,63 @@ The whole mode ships at once: an atlas is baked only when every slice it needs h
   copies the §5.2 bullet into the memory plan as its amendment when this branch lands.
 - **Tests.** T-MH6 and T-MH10 (`mode_media_tests.rs`), T-MH7 (`plates_tests.rs`), T-MH8 (`framing_tests.rs`), T-MH9
   (`provenance_tests.rs`). No committed ledger line, manifest or provenance record changed (S-1).
+
+### WP4 (branch `mode-handin-wp4`, 2026-12-19)
+
+- **Base.** Branch `media-memory-wp1b` (`cae38dd5`, memory plan WP1/WP1b with the damaged-media hand-in), merged
+  with `mode-handin-wp2` (`ae943da8`) and `origin/main`. The two hand-ins met in `handin_media.rs`: a stem without a
+  dash is a unit or damaged clip (`HandinSlot::Unit` carries its `SliceKey`, `Action` or `Damaged`), a stem with one
+  a mode clip, whose damaged slice stays refused (§5.3). `referenced_paths` keeps the memory plan's masters and adds
+  the reframed picture (D-7).
+- **Frames and KTX2 (§5.1, §5.2, K-4).** The memory plan's WP1 is in this tree, so the atlases were baked once with
+  its `frame_budget` (`per_slice: 48`): 48 frames of each slice's 59–60 at 15 fps, 192 layers, and
+  `bake-mode-videos` already writes the KTX2 (`gpu_cli::write_gpu_texture`, added by the memory plan's WP1, so §5.2
+  needs no change here): BC7 sRGB, 7.6 MiB (`burrow_scorpion-burrowed`) and 11.6 MiB
+  (`railgun_crawler-siege_mode`). PNG masters: 25.1 MB and 40.8 MB (S-5).
+- **`modes` entries.** Rows 1 and 2 kept their full entries; both already pin Idle and Attack (`pin_end: true`), which
+  the delivery's `start+end` log lines need (WP3 finding 2). No seam was refused, so no `scale_lock` override.
+  WP4 also added the bake-only entries (D-8) of rows 3 to 27, which their hand-in needs first (WP3 finding 1): every
+  state they list is pinned (finding 2), the looping states (Idle, Walk, Cast) take the default seam repair of
+  `loops.states` (`scale_lock: true, crossfade_frames: 2`) and Attack none; WP5 overrides a seam its bake refuses.
+  Tests of the paid Veo path pick a mode whose entry has texts (`shipped_veo_modes` in `mode_media_tests.rs`).
+- **Row 1's reframed picture (Q0254, default (b)).** The keyframe log of media `239df1a4` has no
+  `reframe-mode-picture` line for `railgun_crawler-siege_mode_reframed_idle.png`: the pipeline ran the tool on the
+  grey-flattened Idle picture (what Flow received) and made the transparent file itself in Python with the tool's
+  geometry, because the tool refuses the transparent Idle picture (partly transparent border). A log line would
+  misstate its origin, so the hand-in now accepts an unlogged reframed picture when it has the tool's geometry
+  (`handin_media::check_reframe_origin`): `framing::compare_transparent_reframe` computes the tool's transparent
+  reframe of the Idle keyframe at the mode's scale, whatever the source's border, and the picture must have no α > 0
+  in the margin, a mean premultiplied difference of at most 250 thousandths of a step and at most 1,000 ppm of
+  pixels with alpha off by more than 32. Measured: the delivered copy 25 / 0 ppm; the siege keyframe (another
+  picture of the unit) 6,730 / 37,746 ppm. A logged tool line is accepted as before. The picture's SHA-256 is in the
+  enter and leave lines (`keyframe_sha256`, `last_frame_sha256`) and in the atlas's `ReframeRecord`
+  (`picture_sha256`, `picture: raw/keyframes_g3/railgun_crawler-siege_mode_reframed_idle.png`), which `verify-media`
+  checks at the pinned commit. Tests: `framing` unit test
+  `a_twin_of_the_transparent_reframe_compares_equal_and_a_moved_one_does_not`, `handin_tests.rs`
+  `an_unlogged_reframed_idle_keyframe_is_accepted_only_with_the_tools_geometry`.
+- **Hand-in.** `import-handin --media <checkout of 239df1a4> --clip <stem> --agent "owner (Flow pipeline of the media
+  repository, flow/clips_v2.py)"` for the 8 clips: ledger lines 2162–2169 (`external_mode_clip_downloaded`, cost 0).
+- **Bake.** `bake-mode-videos --unit <slug> --mode <mode> --videos-dir <checkout>/raw/videos_g3 --keyframes-dir
+  <checkout>/raw/keyframes_g3 --plates <slice>=<checkout>/plates/g3/<stem>/<id> … --media-source
+  <checkout>=239df1a4d8a21bff88324479e13d3690b00e51f5`. Plate sets: siege idle `2168d87976f26d43`, attack
+  `40d41a4b3e44ef6e`, enter `2fe8a615eebdc4a4`, leave `de8a6218bf9fd634`; burrowed idle `c41794f3e963ac74`, attack
+  `fb805bddecc286e0`, enter `b90e6a8baf11e5a0`, leave `ba636346dc7e669d`. Every slice is `Plates` with its `media`
+  and an `ExternalClip` origin citing its line. S-3 did not fire: every enter and leave plate set passed P-1 to P-9,
+  and the sheets show no cut matter.
+- **Sheets (S-4 of the grey matting plan).** `matte-sheet` pages of both atlases are in
+  `~/scratch/mode-handin-wp4/sheets/` for the owner's look; a rejection takes the atlas out again and sends the
+  slice back to the pipeline.
+- **D-9.** (1) Both `mode_atlases` entries and their two grants left `assets/media/interim_placeholders.ron`; the
+  loader accepts an empty `grants` list (`placeholder_tests.rs`, `media_tests.rs`). (2) `"burrow_scorpion-burrowed":
+  Opaque` left `matte.per_clip`: no shipped record is keyed (every atlas is plated), so no recorded matte spec hash
+  covers it (K-5). (3) `assets/ai_keyframes/burrow_scorpion-burrowed.png`, `railgun_crawler-siege_mode.png` and
+  `railgun_crawler-siege_mode_reframed_idle.png` stay: the paid Veo mode path's tests (`mode-veo --dry-run` in
+  `mode_media_tests.rs`, O-3) and `every_shipped_reframed_picture_is_what_reframe_mode_picture_writes` read them;
+  they wait for WP-V of the grey matting plan (A7.9). (4) DESIGN.md's media coverage row says the mode atlases are
+  g3; B-395 records rows 1–2 done; B-378 says the list is empty and still owes the Swarm burrowed atlases (WP5).
+- **Tests (T-MH11).** `media_tests.rs`: every shipped mode atlas is `Verified`, with no placeholder authority and
+  nothing unchecked. `placeholder_tests.rs`: `a_list_that_still_retains_a_g3_mode_atlas_is_reported` (the audit's
+  "listed as a retained mode atlas, but every slice names its media; remove its entry" problem, and `Verified`
+  unlisted); the two retained-atlas tests now pick a shipped mode atlas from the catalog and, for the audit test,
+  drop its records' media references in the temporary bundle, as a pre-g3 retained atlas had none.
+  `mode_media_tests.rs`: the reframe test accepts an `ExternalClip` enter origin.

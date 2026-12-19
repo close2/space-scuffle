@@ -819,6 +819,101 @@ fn transparent_reframe(source: &RgbaImage, inner_size: (u32, u32)) -> RgbaImage 
     image
 }
 
+/// How a reframed start picture made outside `reframe-mode-picture` compares with the
+/// transparent reframe that tool computes of the same source ([`compare_transparent_reframe`];
+/// plan `docs/plans/2026-12-17-mode-handin-v2.md`, Q0254).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ReframeComparison {
+    /// Pixels of the candidate with α > 0 outside the centred rectangle of the reframed size:
+    /// a picture of the tool's geometry has none.
+    pub outside_alpha: u64,
+    /// Mean absolute difference of the alpha-premultiplied channels (R, G, B, A) of the
+    /// candidate and the tool's reframe, over the whole canvas, in thousandths of an 8-bit step.
+    pub mean_difference_milli: u64,
+    /// Share of the canvas's pixels whose alpha differs by more than
+    /// [`REFRAME_ALPHA_TOLERANCE`], in parts per million: a moved or rescaled subject makes it
+    /// large, a different resampling filter only touches the subject's edge.
+    pub alpha_mismatch_ppm: u64,
+}
+
+/// The alpha difference above which [`ReframeComparison::alpha_mismatch_ppm`] counts a pixel, in
+/// 8-bit steps.
+pub const REFRAME_ALPHA_TOLERANCE: u8 = 32;
+
+/// Compares `candidate`, a reframed start picture made by another program, with the transparent
+/// reframe [`reframe_picture`] computes of `source` at `scale_permille`: `source` shrunk to
+/// [`reframed_side`] of each side with alpha-premultiplied Lanczos and centred on a transparent
+/// canvas of its size. The comparison is computed whatever `source`'s border holds, because it
+/// only checks the geometry: a source whose border is partly transparent is refused by
+/// [`reframe_picture`] (its margin could not stay seamless) but still has a well-defined shrunk
+/// picture.
+///
+/// # Errors
+/// [`BakerError::ValidationFailed`] when the two pictures differ in size, or the scale keeps no
+/// pixel or no margin.
+pub fn compare_transparent_reframe(
+    source: &RgbaImage,
+    candidate: &RgbaImage,
+    scale_permille: u32,
+) -> Result<ReframeComparison, BakerError> {
+    let invalid = |reason: String| BakerError::ValidationFailed {
+        name: "reframed picture".into(),
+        reason,
+    };
+    let (width, height) = source.dimensions();
+    if candidate.dimensions() != (width, height) {
+        return Err(invalid(format!(
+            "it is {}x{}, its source {width}x{height}",
+            candidate.width(),
+            candidate.height()
+        )));
+    }
+    let inner = (
+        reframed_side(width, scale_permille),
+        reframed_side(height, scale_permille),
+    );
+    if inner.0 == 0 || inner.1 == 0 || inner == (width, height) {
+        return Err(invalid(format!(
+            "a {width}x{height} source keeps no pixel, or no margin, at {scale_permille} per mille"
+        )));
+    }
+    let tool = transparent_reframe(source, inner);
+    let layout = ReframeLayout {
+        canvas: (width, height),
+        inner,
+        margin_rgb: [0; 3],
+    };
+    let premultiplied = |pixel: &Rgba<u8>| {
+        let alpha = u32::from(pixel[3]);
+        [
+            u32::from(pixel[0]) * alpha / 255,
+            u32::from(pixel[1]) * alpha / 255,
+            u32::from(pixel[2]) * alpha / 255,
+            alpha,
+        ]
+    };
+    let (mut outside_alpha, mut difference, mut alpha_mismatch) = (0_u64, 0_u64, 0_u64);
+    for ((x, y, own), theirs) in candidate.enumerate_pixels().zip(tool.pixels()) {
+        if own[3] > 0 && layout.inner_point(x, y).is_none() {
+            outside_alpha += 1;
+        }
+        if own[3].abs_diff(theirs[3]) > REFRAME_ALPHA_TOLERANCE {
+            alpha_mismatch += 1;
+        }
+        difference += premultiplied(own)
+            .into_iter()
+            .zip(premultiplied(theirs))
+            .map(|(a, b)| u64::from(a.abs_diff(b)))
+            .sum::<u64>();
+    }
+    let pixels = u64::from(width) * u64::from(height);
+    Ok(ReframeComparison {
+        outside_alpha,
+        mean_difference_milli: difference * 1000 / (pixels * 4),
+        alpha_mismatch_ppm: alpha_mismatch * 1_000_000 / pixels,
+    })
+}
+
 /// `numerator / denominator` rounded to the nearest integer and clamped to a byte.
 fn scale_channel(numerator: u32, denominator: u32) -> u8 {
     u8::try_from((numerator + denominator / 2) / denominator.max(1)).unwrap_or(u8::MAX)
@@ -1169,5 +1264,59 @@ mod tests {
             );
         }
         assert!(reframe_picture(&wide(2, 2), 999, 0).is_err(), "no margin");
+    }
+
+    /// A subject on a transparent canvas whose border band is partly transparent (the subject
+    /// touches the edge), as the Idle keyframe of a reframed g3 mode can be.
+    fn edge_touching() -> RgbaImage {
+        RgbaImage::from_fn(320, 180, |x, y| {
+            let alpha = if x < 200 && (20..160).contains(&y) {
+                255
+            } else if x < 204 {
+                128
+            } else {
+                0
+            };
+            Rgba([u8::try_from(x % 256).unwrap(), 90, 200, alpha])
+        })
+    }
+
+    #[test]
+    fn a_twin_of_the_transparent_reframe_compares_equal_and_a_moved_one_does_not() {
+        let source = edge_touching();
+        assert!(
+            reframe_picture(&source, 700, 0).is_err(),
+            "the tool refuses it"
+        );
+        let inner = (reframed_side(320, 700), reframed_side(180, 700));
+        let tool = transparent_reframe(&source, inner);
+        let same = compare_transparent_reframe(&source, &tool, 700).unwrap();
+        assert_eq!(
+            same,
+            ReframeComparison {
+                outside_alpha: 0,
+                mean_difference_milli: 0,
+                alpha_mismatch_ppm: 0
+            }
+        );
+        let mut moved = RgbaImage::new(320, 180);
+        image::imageops::replace(&mut moved, &tool, 6, 0);
+        let off = compare_transparent_reframe(&source, &moved, 700).unwrap();
+        assert!(off.alpha_mismatch_ppm > 1_000, "{off:?}");
+        assert!(off.mean_difference_milli > 250, "{off:?}");
+        let unshrunk = compare_transparent_reframe(&source, &source, 700).unwrap();
+        assert!(unshrunk.outside_alpha > 0, "{unshrunk:?}");
+        let other_scale =
+            transparent_reframe(&source, (reframed_side(320, 600), reframed_side(180, 600)));
+        let scaled = compare_transparent_reframe(&source, &other_scale, 700).unwrap();
+        assert!(scaled.mean_difference_milli > 1_000, "{scaled:?}");
+        assert!(
+            compare_transparent_reframe(&source, &wide(32, 18), 700).is_err(),
+            "sizes differ"
+        );
+        assert!(
+            compare_transparent_reframe(&wide(2, 2), &wide(2, 2), 999).is_err(),
+            "no margin"
+        );
     }
 }

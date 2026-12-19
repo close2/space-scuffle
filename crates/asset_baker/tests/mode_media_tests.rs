@@ -15,7 +15,7 @@ use asset_baker::ledger::{
 };
 use asset_baker::mode_media::{
     build_mode_prompt, catalog_mode, check_mode_clip, plan_mode_pictures, required_mode_slices,
-    ModeAtlasId, Reframe,
+    ModeAtlasId, ModeMediaSpec, Reframe,
 };
 use asset_baker::prompts::{check_prompt, MediaStyle, MEDIA_STYLE_FILE};
 use asset_baker::provenance::{
@@ -57,6 +57,27 @@ fn shipped_modes() -> Vec<(String, String, Vec<SliceKey>)> {
     modes
 }
 
+/// The shipped modes whose `modes` entry is a full Veo entry with its prompt texts, as
+/// [`shipped_modes`] (plan `2026-12-17-mode-handin-v2.md`, D-8: a bake-only entry has none, and
+/// the paid Veo path refuses its slices).
+fn shipped_veo_modes() -> Vec<(String, String, Vec<SliceKey>)> {
+    let style = shipped_style();
+    let modes: Vec<_> = shipped_modes()
+        .into_iter()
+        .filter(|(slug, stance, _)| {
+            style
+                .modes
+                .spec(ModeAtlasId { slug, stance })
+                .is_some_and(ModeMediaSpec::has_texts)
+        })
+        .collect();
+    assert!(
+        !modes.is_empty(),
+        "the shipped style names a Veo mode entry"
+    );
+    modes
+}
+
 /// A copy of the shipped catalog and media data with `media_style.ron` edited.
 fn bundle_with_style(edit: impl Fn(String) -> String) -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
@@ -83,7 +104,7 @@ fn style_error(edit: impl Fn(String) -> String) -> String {
 
 /// The first shipped mode entry's opening line, `"<mode>": (`, and its slug.
 fn first_mode_entry() -> (String, String) {
-    let (slug, stance, _) = shipped_modes().remove(0);
+    let (slug, stance, _) = shipped_veo_modes().remove(0);
     (slug, format!("\"{stance}\": ("))
 }
 
@@ -119,7 +140,7 @@ fn every_shipped_mode_prompt_passes_the_prompt_rules() {
     let catalog = shipped_catalog();
     let style = shipped_style();
     let style_path = shipped_assets().join(MEDIA_STYLE_FILE);
-    for (slug, stance, required) in shipped_modes() {
+    for (slug, stance, required) in shipped_veo_modes() {
         let id = ModeAtlasId {
             slug: &slug,
             stance: &stance,
@@ -228,7 +249,7 @@ fn a_cross_fade_beyond_a_quarter_of_the_mode_budget_is_refused() {
 fn pictures_chain_the_morphs_through_the_mode_picture() {
     let dir = tempfile::tempdir().unwrap();
     let style = shipped_style();
-    let (slug, stance, _) = shipped_modes().remove(0);
+    let (slug, stance, _) = shipped_veo_modes().remove(0);
     let id = ModeAtlasId {
         slug: &slug,
         stance: &stance,
@@ -291,7 +312,7 @@ fn pictures_chain_the_morphs_through_the_mode_picture() {
 fn a_reframed_mode_chains_its_morphs_through_the_reframed_idle_picture() {
     let dir = tempfile::tempdir().unwrap();
     let style = shipped_style();
-    let (slug, stance, _) = shipped_modes().remove(0);
+    let (slug, stance, _) = shipped_veo_modes().remove(0);
     let id = ModeAtlasId {
         slug: &slug,
         stance: &stance,
@@ -342,7 +363,7 @@ fn a_reframed_mode_chains_its_morphs_through_the_reframed_idle_picture() {
 fn a_reframed_mode_bakes_with_the_reframed_letterbox_of_its_unit() {
     let style = shipped_style();
     let path = shipped_assets().join(MEDIA_STYLE_FILE);
-    let (slug, stance, _) = shipped_modes().remove(0);
+    let (slug, stance, _) = shipped_veo_modes().remove(0);
     let id = ModeAtlasId {
         slug: &slug,
         stance: &stance,
@@ -402,7 +423,7 @@ fn a_reframe_out_of_range_is_refused() {
 
 #[test]
 fn a_reframe_of_a_centre_cropped_unit_is_refused_before_any_spend() {
-    let (slug, stance, _) = shipped_modes().remove(0);
+    let (slug, stance, _) = shipped_veo_modes().remove(0);
     let bundle = bundle_with_style(|text| {
         let text = text.replace(&format!("\"{slug}\": Letterbox(feather_permille: 30),"), "");
         with_first_mode_reframe(text, "(scale_permille: 700, picture_feather_permille: 60)")
@@ -471,11 +492,21 @@ fn every_shipped_mode_atlas_records_its_reframe() {
             id.atlas_name()
         );
         if spec.reframe.is_some() {
-            // The Enter morph started on exactly that picture.
+            // The Enter morph started on exactly that picture, a paid Veo clip or a handed-in
+            // g3 clip (plan `2026-12-17-mode-handin-v2.md`, D-3).
             let enter = &record.morphs[&Morph::Enter].origin;
-            assert!(
-                matches!(enter, asset_baker::provenance::ClipOrigin::Veo { keyframe_sha256, .. }
-                    if keyframe_sha256.as_deref() == wanted.as_ref().map(|w| w.picture_sha256.as_str())),
+            let start = match enter {
+                asset_baker::provenance::ClipOrigin::Veo {
+                    keyframe_sha256, ..
+                }
+                | asset_baker::provenance::ClipOrigin::ExternalClip {
+                    keyframe_sha256, ..
+                } => keyframe_sha256.as_deref(),
+                _ => None,
+            };
+            assert_eq!(
+                start,
+                wanted.as_ref().map(|w| w.picture_sha256.as_str()),
                 "{enter:?}"
             );
         }
@@ -785,7 +816,7 @@ fn the_shipped_ledger_prices_every_mode_start() {
 
 #[test]
 fn a_mode_dry_run_prints_the_request_and_refuses_a_slice_the_mode_never_shows() {
-    let (slug, stance, required) = shipped_modes().remove(0);
+    let (slug, stance, required) = shipped_veo_modes().remove(0);
     let dir = tempfile::tempdir().unwrap();
     let ledger = dir.path().join("ledger.jsonl");
     let run = |slice: &str| {
@@ -1091,7 +1122,7 @@ fn a_retained_mode_atlas_verifies_without_its_clips_but_keeps_every_other_check(
 
 #[test]
 fn a_rejection_is_withdrawn_only_where_one_stands() {
-    let (slug, stance, _) = shipped_modes().remove(0);
+    let (slug, stance, _) = shipped_veo_modes().remove(0);
     let dir = tempfile::tempdir().unwrap();
     let clip = dir.path().join("clip.mp4");
     std::fs::write(&clip, b"clip bytes").unwrap();
@@ -1234,11 +1265,11 @@ fn mode_entry_value(text: &str, slug: &str, stance: &str) -> std::ops::Range<usi
     panic!("the mode's entry is not closed");
 }
 
-/// The first styled mode without a reframe, `(slug, stance, required slices)`, picked at run
-/// time from the shipped data.
+/// The first styled Veo mode (an entry with texts) without a reframe, `(slug, stance, required
+/// slices)`, picked at run time from the shipped data.
 fn unreframed_mode() -> (String, String, Vec<SliceKey>) {
     let style = shipped_style();
-    shipped_modes()
+    shipped_veo_modes()
         .into_iter()
         .find(|(slug, stance, _)| {
             style

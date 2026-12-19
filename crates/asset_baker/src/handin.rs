@@ -995,7 +995,7 @@ pub enum HandinKind {
     Pin,
     /// A clip of this slice of one of the unit's mode atlases (hand-in v2 of a mode clip; the
     /// import's `attempt_id` is the clip's stem, which names the mode).
-    ModeClip(crate::manifest::SliceKey),
+    ModeClip(SliceKey),
 }
 
 /// What [`import_handin`] recorded.

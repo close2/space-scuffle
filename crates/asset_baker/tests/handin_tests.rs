@@ -1634,9 +1634,8 @@ fn record_external_spend_adds_an_outside_drivers_starts_to_the_budget_once() {
 
 // --- Hand-in v2 of mode clips (plan 2026-12-17-mode-handin-v2, T-MH3 and T-MH4) --------------
 
-use asset_baker::handin::HandinKind;
 use asset_baker::handin_media::allowed_mode_pictures;
-use asset_baker::manifest::{Morph, SliceKey};
+use asset_baker::manifest::Morph;
 use asset_baker::mode_media::ModeAtlasId;
 
 /// A styled catalog mode of the shipped data, picked at run time: the first whose `modes` entry
@@ -1999,4 +1998,92 @@ fn a_reframed_mode_morph_needs_its_logged_reframed_idle_keyframe() {
         } => assert_eq!(*keyframe_sha256, checkout.keyframe_sha(&reframed)),
         other => panic!("not an external_mode_clip_downloaded line: {other:?}"),
     }
+}
+
+/// Q0254's default (plan `2026-12-17-mode-handin-v2.md`, WP4 As-built): a reframed Idle keyframe
+/// with no keyframe log line is accepted when it has `reframe-mode-picture`'s geometry, i.e. it
+/// is the transparent reframe of the Idle keyframe at the mode's scale; the same picture moved
+/// by a few pixels is refused, and so is a picture of another scale.
+#[test]
+fn an_unlogged_reframed_idle_keyframe_is_accepted_only_with_the_tools_geometry() {
+    let bundle = Bundle::new(false);
+    let (slug, stance) = styled_mode(&bundle, true);
+    let id = ModeAtlasId {
+        slug: &slug,
+        stance: &stance,
+    };
+    let scale = bundle
+        .data()
+        .style
+        .modes
+        .spec(id)
+        .and_then(|spec| spec.reframe)
+        .expect("a reframed mode")
+        .scale_permille;
+    let atlas = id.atlas_name();
+    let idle = format!("{slug}_idle");
+    let reframed = id.reframed_idle_stem();
+    let enter = format!("{atlas}_enter");
+    let mut checkout = Checkout::new(&bundle);
+    write_keyframe(&checkout.keyframe_path(&idle), 20);
+    let source = image::open(checkout.keyframe_path(&idle))
+        .expect("idle keyframe")
+        .to_rgba8();
+    let tool = asset_baker::framing::reframe_picture(&source, scale, 0)
+        .expect("the fixture's border is transparent")
+        .image;
+    let reframed_path = checkout.keyframe_path(&reframed);
+    let write_reframed = |picture: &image::RgbaImage| {
+        picture
+            .save_with_format(&reframed_path, image::ImageFormat::Png)
+            .expect("reframed keyframe");
+    };
+    // The keyframe log has no line for the reframed keyframe, only a note naming it, as the
+    // media repository's log has.
+    std::fs::create_dir_all(checkout.root().join(&checkout.layout.keyframes)).expect("dir");
+    std::fs::write(
+        checkout.root().join(&checkout.layout.keyframe_log),
+        format!("({reframed}.png is not generated: it is the RGBA twin of the reframe.)\n"),
+    )
+    .expect("keyframe log");
+    // Moved four pixels to the right.
+    let mut moved = image::RgbaImage::new(tool.width(), tool.height());
+    image::imageops::replace(&mut moved, &tool, 4, 0);
+    write_reframed(&moved);
+    checkout.add_mode(
+        &bundle,
+        &enter,
+        &format!("grey/{reframed}.png start, grey/{atlas}.png end"),
+        &[&reframed, &atlas],
+        0,
+    );
+    assert_geometry_refused(&checkout, &bundle, &enter);
+    // Another scale.
+    let other = asset_baker::framing::reframe_picture(&source, scale - 100, 0)
+        .expect("another scale")
+        .image;
+    write_reframed(&other);
+    assert_geometry_refused(&checkout, &bundle, &enter);
+    assert!(bundle.ledger_lines().is_empty(), "a refusal writes nothing");
+    // The tool's own geometry, with no keyframe log line: accepted, and its hash recorded.
+    write_reframed(&tool);
+    let imported = checkout
+        .import(&bundle, &enter, "agent")
+        .expect("an unlogged reframed keyframe of the tool's geometry imports");
+    match &imported.record.event {
+        LedgerEvent::ExternalModeClipDownloaded {
+            keyframe_sha256, ..
+        } => assert_eq!(*keyframe_sha256, checkout.keyframe_sha(&reframed)),
+        other => panic!("not an external_mode_clip_downloaded line: {other:?}"),
+    }
+}
+
+/// Asserts that `stem` is refused because its reframed Idle keyframe lacks the tool's geometry.
+fn assert_geometry_refused(checkout: &Checkout, bundle: &Bundle, stem: &str) {
+    let refused = checkout.import(bundle, stem, "agent");
+    assert!(
+        matches!(&refused, Err(HandinError::MediaPicture { reason, .. })
+            if reason.contains("is not the picture `asset_baker reframe-mode-picture` computes")),
+        "{stem}: {refused:?}"
+    );
 }

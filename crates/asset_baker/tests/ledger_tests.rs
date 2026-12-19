@@ -721,7 +721,8 @@ fn a_veo_handin_line_writes_no_generator_and_a_media_handin_line_round_trips_it(
         prompts_sha256: "4".repeat(64),
         log_entry:
             "fixture_identity_idle.mp4 | M (G) | grey/fixture_identity_idle.png start+end | 1s | n"
-                .to_string(),        end_keyframe: None,
+                .to_string(),
+        end_keyframe: None,
     };
     let v1 = external(ClipGenerator::Veo, None);
     let v2 = external(ClipGenerator::Other, Some(media));
