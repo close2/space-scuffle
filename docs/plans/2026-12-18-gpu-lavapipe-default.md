@@ -51,8 +51,44 @@ before picking the default (§4).
 
 ## 4. Measurement
 
-Pending at the commit of this note; the result, the default it picks and the peak memory are recorded here in the
-commit that implements D-2.
+Run of 2026-12-19 (unit `ss-run-gpu-lavapipe-default`, `measure/RUN.sh`): seven GPU targets, each arm in its own
+40 GiB unit under the gate lock, on a heavily loaded host (load average about 130 on 48 cores, other agents running).
+`radv` ran one target at a time (`GpuLanes::Serial`); `lavapipe` ran three targets at once (`GpuLanes::Shared`), each
+with the catalog's `test_threads`. The harness timer of the run was broken (every `times.tsv` cell read 0.0), so the
+times below are the libtest `finished in` lines of the per-target logs and the units' own wall clocks.
+
+| Target (test threads) | radv, 1 lane (s) | lavapipe, 3 lanes (s) | exit radv / lavapipe |
+|---|---|---|---|
+| stance_gpu_tests (1) | 288.7 | 659.1 | 0 / 0 |
+| battle_hud_window_tests (1) | 191.1 | 199.8 | 101 / 0 |
+| attack_snapshot_gpu_tests (1) | 273.3 | 433.0 | 0 / 0 |
+| round2_visual_tests (default) | 84.5 | 126.8 | 0 / 0 |
+| fog_of_war_gpu_tests (1) | 198.4 | 221.6 | 0 / 0 |
+| media_alpha_gpu_tests (1) | 125.3 | 129.6 | 0 / 0 |
+| lab_scene_tests (4) | 87.9 | 156.2 | 0 / 0 |
+| Sum of the targets | 1,249 | 1,927 | |
+| **Wall clock of the arm** | **1,253 (20 min 52 s)** | **705 (11 min 45 s)** | |
+| Peak memory of the unit | 18.4 GiB | 32.6 GiB | |
+| CPU time of the unit | 25 min 28 s | 94 min 11 s | |
+
+- **Result.** `lavapipe` with three lanes finished the subset in 56 % of the `radv` wall time (705 s against
+  1,253 s) although each target alone is slower on it (sum 1,927 s against 1,249 s), because the lanes overlap them. It
+  costs 14 GiB more memory (32.6 against 18.4 GiB, inside the 40 GiB unit) and 3.7 times the CPU time. Every
+  `lavapipe` target passed.
+- **Decision (D-2, D-4).** `CORRECTNESS_DRIVER` stays `Lavapipe`: `auto` picks `lavapipe` for correctness, and an
+  unset or `auto` gate environment uses `GpuLanes::Shared`. `radv` stays available by forcing it, with one dedicated
+  lane.
+- **The `radv` failure (`battle_hud_window_tests`, `the_hangar_entries_and_line_lie_inside_the_command_panel`).**
+  The test did not fail an assertion: the windowed hangar child was killed at the 120 s `radv` limit
+  (`exit=124`; launch 5.0 s, startup and frames 33.3 s, then 81.3 s after the last log record, with the KWin session
+  noting `QProcess: Destroyed while process ... still running`). The same child on `lavapipe` passed in 98.6 s, and the
+  HUD child of the same target passed on `radv` in 70 s. This is a timeout of the KWin windowed path under host load,
+  the failure class of B-394, not a defect of the branch (the branch changes only driver selection and the lanes,
+  and the forced-`radv` child command is unchanged) and not a `radv`-only layout bug. No new bug number is
+  proposed. A single run cannot exclude a rare `radv`-only stall; the next `radv` run on a quiet host would tell.
+- **Margin.** The `lavapipe` windowed hangar child took 98.6 s of its limit while three lanes shared the loaded host,
+  and the stance targets took 659 s with one thread each; a loaded host can therefore still time out a `lavapipe`
+  child. The limits are unchanged by this note.
 
 ## 5. Out of scope
 
