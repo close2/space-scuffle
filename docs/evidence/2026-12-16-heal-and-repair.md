@@ -85,3 +85,38 @@ Load average (1 min, read after each run): base 188.78, 41.60, 35.61, 22.00, 188
 the spread inside a side shows (e.g. 64x64 0 units branch 1337–2555, base 2030–2525). Seven scenarios have the branch median above base's and one is equal, so the
 noise is larger than the 2 % line, and the four failures are not shown to be real losses or to come from the autocast scan; but the bar was set
 before the run and is missed, so the verdict stays FAIL until a quieter measurement or a profile (the S-4 action) says otherwise.
+
+### 3.1 Diagnosis by instruction count (the S-4 action)
+
+The S-4 action ("profile the autocast scan") was carried out with a deterministic instrument: callgrind instruction counts,
+which do not depend on host load (the method of the range-upgrades S-R5 run). Base is the merge-base `3c65d190`, branch is
+`619fdf1c`, both by `git archive`. The driver (`~/scratch/heal-build/cg/make.sh`) is each tree's own throughput bench, copied
+verbatim, whose `main` is replaced by one run of a scenario: its setup and warm ticks, then 0 or 300 measured ticks, with no
+per-tick counting. Per-tick cost = (Ir at 300 − Ir at 0) / 300, one run each (callgrind is exact, so one run is enough).
+Outputs: `~/scratch/heal-build/cg/r1/` (`summary.txt`, `pertick.txt`, `*.out`).
+
+| Scenario (map, units) | Base Ir per tick | Branch Ir per tick | Change |
+|---|---:|---:|---:|
+| 64x64, 100 units (control) | 10.808 M | 10.822 M | +0.13 % |
+| 64x64, 400 units | 86.711 M | 86.768 M | +0.07 % |
+| 64x64, 12 hangar units, 200 units (control) | 20.249 M | 20.273 M | +0.12 % |
+| 64x64, 12 razed structures, 100 units | 29.757 M | 29.793 M | +0.12 % |
+| 64x64, 160 squad units, 80 units | 22.958 M | 22.983 M | +0.11 % |
+| 64x64, 20 power fields and 30 users, 100 units | 25.297 M | 25.322 M | +0.10 % |
+
+**Where the extra instructions go.** No bench scenario has a healer, so the autocast scan never searches: per tick it walks
+the entities once to find none due in its stagger slot (`start_healer_autocasts` and `free_to_autocast`, about 3.5 k Ir per
+tick at 400 units), and the healing pass walks them once to find no healing (`run_healing`). The largest new cost is hashing
+each entity's `healing` field into the per-tick checksum (schema 95; `Option<HealingState>::encode`, about 5.8 k Ir per tick at
+400 units). Together that is about 9 k of the 57 k extra Ir per tick at 400 units (0.01 %); the rest is spread thinly over
+movement and checksum functions (e.g. `RingTerrain::fits` +96 k, `RingTerrain::append_blocked_arcs` −80 k), which is the
+compiler inlining differently in a larger `sim_core`, not new work. There is no O(N²) search, no per-tick allocation and no
+repair work over structures in these scenarios. The four scenarios that failed cost no more than the two controls that passed
+(+0.07 % to +0.12 % against +0.12 % and +0.13 %).
+
+**Conclusion.** The heal branch adds at most 0.13 % instructions per tick; nothing in it costs what the wall-clock deltas of
+§3 (−6.4 % to −26.6 %) would need, so those deltas are host noise (load 23–189 during the runs). No code was changed: the
+brief's fix applies only if the cost is real, and it is not. This is a diagnosis, not a re-judgement: S-4 is a wall-clock
+ticks/s bar, so it is re-read unchanged by `~/scratch/heal-build/BENCH3.sh` (unit `ss-run-heal-bench3`: five alternating
+rounds of the real bench under `gate.lock`, logs `~/scratch/heal-build/bench3/`, marker `bench3/DONE`). The S-4 verdict above
+stays FAIL until that run is read.
