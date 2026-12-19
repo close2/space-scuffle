@@ -48,6 +48,8 @@
 //! - [`veo_run`]: Executes a plan under the spending rules, writing every event to the ledger.
 //! - [`ledger`]: The append-only JSON-lines record of every paid request.
 //! - [`budget`]: The total-spend budget and per-model prices from `media/veo_budget.ron`.
+//! - [`external_spend`]: Records paid generations that a tool outside this pipeline started on
+//!   the project's billing, read from that tool's spend log, so that the budget counts them.
 //! - [`clip_review`]: Keyframes, contact sheets, review verdicts, installation and import.
 //! - [`handin`] and [`handin_pin`]: Checks and records clips and start pictures that an outside
 //!   generator made with its own tokens and handed in under `docs/media/veo-handin/`, so that
@@ -81,6 +83,7 @@ pub mod clip_review;
 pub mod damaged_bake;
 pub mod effects;
 pub mod error;
+pub mod external_spend;
 pub mod ffmpeg_importer;
 pub mod frame_budget;
 pub mod framing;

@@ -9,9 +9,18 @@
 //! A1.3): a text a ledger line used cannot be edited without this test failing, and that a
 //! hand-in line keeps its bytes: a v1 line writes no `generator` and no `media`, a v2 line
 //! (plan `2026-12-09-grey-backdrop-ml-matting` WP-H1) round-trips both.
+//!
+//! The outside paid starts (`external_paid_start`, `record-external-spend`, module
+//! `external_spend`) are proved here too: each start of a spend log becomes one line that the
+//! budget counts at its model's price, a second run records nothing, and a log that disagrees
+//! with the budget or the ledger writes nothing.
 
 #![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
+use asset_baker::budget::BudgetConfig;
+use asset_baker::external_spend::{
+    record_external_spend, ExternalSpendError, ExternalSpendReport, ExternalSpendRequest,
+};
 use asset_baker::ledger::{
     format_utc, new_run_id, read_ledger, ApiMode, ClipGenerator, ImageRequestKind, Ledger,
     LedgerError, LedgerEvent, LedgerHistory, MediaHandin, OperationOutcome,
@@ -732,4 +741,193 @@ fn a_veo_handin_line_writes_no_generator_and_a_media_handin_line_round_trips_it(
     // reads back as a Veo hand-in.
     assert_eq!(records[0].event, v1);
     assert_eq!(records[1].event, v2);
+}
+
+const SPEND_HEADER: &str = "| time (UTC) | stem | model | interaction id | outcome | cents | running total (cents) |\n|---|---|---|---|---|---|---|\n";
+
+/// A budget pricing `fixture-model` at 45 cents, the price the fixture spend logs charge.
+fn spend_budget() -> BudgetConfig {
+    BudgetConfig {
+        total_budget_usd_cents: 23_000,
+        price_per_generation_usd_cents: [("fixture-model".to_string(), 45)].into_iter().collect(),
+    }
+}
+
+/// Writes `rows` as the spend log `raw/api_spend.md` of a fixture checkout.
+fn spend_checkout(rows: &str) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().expect("tempdir");
+    std::fs::create_dir_all(dir.path().join("raw")).expect("raw dir");
+    std::fs::write(
+        dir.path().join("raw/api_spend.md"),
+        format!("# Spend\n\n{SPEND_HEADER}{rows}"),
+    )
+    .expect("spend log");
+    dir
+}
+
+/// Records the fixture checkout's spend log into the ledger at `ledger_path`.
+fn record_spend(
+    checkout: &std::path::Path,
+    ledger_path: &std::path::Path,
+    budget: &BudgetConfig,
+) -> Result<ExternalSpendReport, ExternalSpendError> {
+    let records = read_ledger(ledger_path).expect("read ledger");
+    let mut ledger = Ledger::open(ledger_path, new_run_id()).expect("open");
+    let request = ExternalSpendRequest {
+        checkout,
+        spend_log: std::path::Path::new("raw/api_spend.md"),
+        driver: "flow/omni_api.py",
+        agent: "fixture agent",
+    };
+    record_external_spend(budget, &records, &mut ledger, &request)
+}
+
+const TWO_STARTS: &str = "| 2026-12-17T14:37:49Z | a_idle | fixture-model | ID1 | started | 45 | 45 |\n\
+| 2026-12-17T14:38:38Z | a_idle | fixture-model | ID1 | completed, downloaded (96 frames) | 0 | 45 |\n\
+| 2026-12-17T15:44:20Z | b-burrowed_leave | fixture-model | ID2 | started | 45 | 90 |\n\
+| 2026-12-17T15:44:24Z | b-burrowed_leave | fixture-model | ID2 | failed: status failed \"\" | 0 | 90 |\n";
+
+#[test]
+fn outside_paid_starts_count_against_the_budget_once_and_touch_no_clip() {
+    let checkout = spend_checkout(TWO_STARTS);
+    let (_dir, ledger_path) = ledger_with(vec![started("r/1", AnimState::Idle)]);
+    let budget = spend_budget();
+    let before = budget
+        .spent_cents(&LedgerHistory::load(&ledger_path).expect("history"))
+        .expect("spent");
+
+    let report = record_spend(checkout.path(), &ledger_path, &budget).expect("recorded");
+
+    assert_eq!(
+        (
+            report.starts_in_log,
+            report.recorded,
+            report.already_recorded
+        ),
+        (2, 2, 0)
+    );
+    assert_eq!(report.recorded_cents, 90);
+    let history = LedgerHistory::load(&ledger_path).expect("history");
+    assert_eq!(budget.spent_cents(&history).expect("spent"), before + 90);
+    assert_eq!(history.clip(SLUG, AnimState::Walk), None);
+    let records = read_ledger(&ledger_path).expect("read");
+    let LedgerEvent::ExternalPaidStart {
+        service_request_id,
+        stem,
+        started_utc,
+        cost_usd_cents,
+        outcome,
+        spend_log,
+        spend_log_line,
+        spend_log_sha256,
+        ..
+    } = &records[2].event
+    else {
+        panic!("expected an outside paid start, got {:?}", records[2].event);
+    };
+    assert_eq!(service_request_id, "ID2");
+    assert_eq!(stem, "b-burrowed_leave");
+    assert_eq!(started_utc, "2026-12-17T15:44:20Z");
+    assert_eq!(*cost_usd_cents, 45);
+    assert_eq!(outcome, "failed: status failed \"\"");
+    assert_eq!(spend_log, "raw/api_spend.md");
+    assert_eq!(
+        *spend_log_line, 7,
+        "the start's row, below the title and the header"
+    );
+    assert_eq!(spend_log_sha256, &report.spend_log_sha256);
+
+    let again = record_spend(checkout.path(), &ledger_path, &budget).expect("second run");
+    assert_eq!((again.recorded, again.already_recorded), (0, 2));
+    assert_eq!(read_ledger(&ledger_path).expect("read").len(), 3);
+}
+
+#[test]
+fn a_grown_spend_log_records_only_its_new_starts() {
+    let (_dir, ledger_path) = ledger_with(Vec::new());
+    let budget = spend_budget();
+    let first = spend_checkout(TWO_STARTS);
+    record_spend(first.path(), &ledger_path, &budget).expect("first log");
+    let grown = spend_checkout(&format!(
+        "{TWO_STARTS}| 2026-12-17T16:00:00Z | c_idle | fixture-model | ID3 | started | 45 | 135 |\n"
+    ));
+
+    let report = record_spend(grown.path(), &ledger_path, &budget).expect("grown log");
+
+    assert_eq!((report.recorded, report.already_recorded), (1, 2));
+    let history = LedgerHistory::load(&ledger_path).expect("history");
+    assert_eq!(budget.spent_cents(&history).expect("spent"), 135);
+}
+
+#[test]
+fn a_spend_log_that_disagrees_with_the_budget_or_the_ledger_writes_nothing() {
+    let (_dir, ledger_path) = ledger_with(Vec::new());
+    let checkout = spend_checkout(TWO_STARTS);
+    let cheaper = BudgetConfig {
+        total_budget_usd_cents: 23_000,
+        price_per_generation_usd_cents: [("fixture-model".to_string(), 40)].into_iter().collect(),
+    };
+    let mismatch = record_spend(checkout.path(), &ledger_path, &cheaper).expect_err("price");
+    assert!(
+        matches!(
+            mismatch,
+            ExternalSpendError::PriceMismatch {
+                line: 5,
+                logged: 45,
+                priced: 40,
+                ..
+            }
+        ),
+        "{mismatch}"
+    );
+    let unpriced = BudgetConfig {
+        total_budget_usd_cents: 23_000,
+        price_per_generation_usd_cents: [("other-model".to_string(), 45)].into_iter().collect(),
+    };
+    let unpriced = record_spend(checkout.path(), &ledger_path, &unpriced).expect_err("unpriced");
+    assert!(
+        matches!(unpriced, ExternalSpendError::Budget(_)),
+        "{unpriced}"
+    );
+    assert_eq!(read_ledger(&ledger_path).expect("read").len(), 0);
+
+    record_spend(checkout.path(), &ledger_path, &spend_budget()).expect("recorded");
+    let renamed = spend_checkout(&TWO_STARTS.replace("b-burrowed_leave", "c-burrowed_leave"));
+    let conflict =
+        record_spend(renamed.path(), &ledger_path, &spend_budget()).expect_err("conflict");
+    assert!(
+        matches!(&conflict, ExternalSpendError::ConflictingRecord { service_request_id, .. } if service_request_id == "ID2"),
+        "{conflict}"
+    );
+    assert_eq!(read_ledger(&ledger_path).expect("read").len(), 2);
+}
+
+#[test]
+fn a_spend_log_outside_the_checkout_or_without_a_driver_is_refused() {
+    let (_dir, ledger_path) = ledger_with(Vec::new());
+    let checkout = spend_checkout(TWO_STARTS);
+    let mut ledger = Ledger::open(&ledger_path, new_run_id()).expect("open");
+    for (spend_log, driver) in [
+        ("../raw/api_spend.md", "flow/omni_api.py"),
+        ("/raw/api_spend.md", "flow/omni_api.py"),
+        ("raw/api_spend.md", " "),
+    ] {
+        let request = ExternalSpendRequest {
+            checkout: checkout.path(),
+            spend_log: std::path::Path::new(spend_log),
+            driver,
+            agent: "fixture agent",
+        };
+        let refused = record_external_spend(&spend_budget(), &[], &mut ledger, &request)
+            .expect_err("refused");
+        assert!(
+            matches!(
+                refused,
+                ExternalSpendError::LogPathOutside { .. }
+                    | ExternalSpendError::EmptyField { field: "driver" }
+            ),
+            "{spend_log}: {refused}"
+        );
+    }
+    assert_eq!(read_ledger(&ledger_path).expect("read").len(), 0);
 }

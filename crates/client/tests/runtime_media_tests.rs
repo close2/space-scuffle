@@ -46,7 +46,8 @@ fn temporary_root() -> Result<tempfile::TempDir, Box<dyn std::error::Error>> {
 }
 
 /// B-388: every shipped atlas (unit, named and mode) is one render-world-only texture array whose
-/// recorded source names the PNG the loader reads from the baked files, byte-identical atlases
+/// recorded source names the PNG the loader reads from the baked files (B-399: in this
+/// renderer-less app, an array without pixel bytes), byte-identical atlases
 /// share one array, and the client holds no other image for them (no whole-strip portrait): the
 /// only other image is the Lab portrait, one frame of the largest atlas.
 #[test]
@@ -92,6 +93,11 @@ fn b388_atlases_are_render_world_only_and_no_portrait_duplicates_a_strip() -> Te
             "{slug}: the array is not made from its shipped GPU file or PNG master"
         );
         assert_eq!(source.size, image.texture_descriptor.size, "{slug}");
+        // B-399: this app has no renderer, so the array keeps its descriptor and no pixels.
+        assert!(
+            image.data.is_empty(),
+            "{slug}: a renderer-less app holds no atlas pixels"
+        );
         atlases.insert(handle.id());
     }
     for (id, handle) in &registry.textures_by_id {
@@ -395,11 +401,12 @@ fn tech_closure(catalog: &UnitCatalog, start: &[&str]) -> std::collections::BTre
 /// P-7 (plan `2026-12-15-swarm-playable` D-7 and Amendment 2), in the running client's registry,
 /// for every shipped loadout:
 /// - every identity it fields is presentable;
-/// - for a loadout of a faction the placeholder list grants (the Sylvan Swarm, the Nocturne
-///   Coven and the Cosmic Enclave), every identity it can make from its start is presentable too;
-/// - for any other loadout, every identity it can make that ships an atlas is presentable. The
-///   rest ship none and are locked `NoMedia` on the card, as `DESIGN.md`'s media-coverage row
-///   records (only the Thor analogue, which no grant covers).
+/// - for a loadout of a faction the placeholder list grants (read from the list: since
+///   2026-12-18 the factions of the retained mode atlases), every identity it can make from its
+///   start is presentable too;
+/// - for any other loadout, every identity it can make that ships an atlas is presentable. Any
+///   identity that ships none is locked `NoMedia` on the card; since 2026-12-18 every catalog
+///   identity ships one, as `DESIGN.md`'s media-coverage row records.
 ///
 /// Each granted faction's start is also fielded by a shipped scenario. Loadouts, scenarios and
 /// factions are read from the data.
@@ -1194,67 +1201,90 @@ fn a_hangar_unit_is_presentable_only_with_its_members_media() -> TestResult {
 /// file. The branch's count of matted atlases waits for the re-bake (WP-M4): today
 /// every shipped atlas is opaque.
 #[test]
+#[allow(clippy::too_many_lines)] // test code (charter §2.4 exempts tests)
 fn c4_admitted_atlases_preserve_rgba8_srgb_and_alpha_bytes() -> TestResult {
     use bevy::render::render_resource::TextureFormat;
 
     let (app, catalog) = shipped_media()?;
     let registry = app.world().resource::<FlipbookRegistry>();
-    // This app has no render world, so the render-world-only arrays are never extracted and
-    // `Assets<Image>` still holds the exact bytes Bevy would upload.
+    // This app has no renderer, so its atlas arrays carry no pixel bytes (B-399). The bytes a
+    // rendering client uploads are the array `texture_array` builds from the loader's decode of
+    // the baked files, which the registry's recorded source (the PNG's digest and the shape)
+    // names; each such array is built here, one at a time, and compared with the PNG.
     let images = app.world().resource::<Assets<Image>>();
     let textures_dir = root().join("textures");
 
     // Returns whether the shipped atlas holds a fully transparent texel at full size.
-    let verify_image =
-        |name: &str, handle: &Handle<Image>| -> Result<bool, Box<dyn std::error::Error>> {
-            let image = images
-                .get(handle)
-                .ok_or_else(|| format!("{name}: missing Image asset"))?;
-            let shipped = shipped_atlas::ShippedAtlas::load(&textures_dir, name)?;
+    let verify_image = |name: &str,
+                        handle: &Handle<Image>|
+     -> Result<bool, Box<dyn std::error::Error>> {
+        let registered = images
+            .get(handle)
+            .ok_or_else(|| format!("{name}: missing Image asset"))?;
+        let shipped = shipped_atlas::ShippedAtlas::load(&textures_dir, name)?;
+        if let shipped_atlas::ShippedAtlas::Gpu { .. } = shipped {
             let expected = shipped.image();
             assert_eq!(
-                image.texture_descriptor.format, expected.texture_descriptor.format,
+                registered.texture_descriptor.format, expected.texture_descriptor.format,
                 "{name}: texture format must be the shipped file's"
             );
-            if let shipped_atlas::ShippedAtlas::Gpu { .. } = shipped {
-                assert!(
-                    image.data == expected.data,
-                    "{name}: the uploaded array is not the GPU file's levels"
-                );
-                for layer in 0..shipped.metadata().total_frames {
-                    if shipped.frame(layer)?.pixels().any(|px| px[3] == 0) {
-                        return Ok(true);
-                    }
+            assert!(
+                registered.data == expected.data,
+                "{name}: the uploaded array is not the GPU file's levels"
+            );
+            for layer in 0..shipped.metadata().total_frames {
+                if shipped.frame(layer)?.pixels().any(|px| px[3] == 0) {
+                    return Ok(true);
                 }
-                return Ok(false);
             }
+            return Ok(false);
+        }
+        // A PNG-decoded array in this renderer-less app carries no bytes (B-399): the
+        // upload a rendering client makes is rebuilt from the loader's decode and checked
+        // against the registered descriptor and recorded source.
+        let source = registry
+            .atlas_source(handle)
+            .ok_or_else(|| format!("{name}: no recorded source"))?;
+        let files = asset_baker::media::read_unit_media(&textures_dir, name, None)?;
+        assert!(
+            matches!(&source.origin, client::AtlasOrigin::Png { blake3 } if *blake3 == files.png_digest),
+            "{name}: the registered array is not made from its baked PNG"
+        );
+        let media = files.decode()?;
+        let image = client::media::texture_array(&media.metadata, media.rgba);
+        assert_eq!(
+            image.texture_descriptor, registered.texture_descriptor,
+            "{name}: the registered array's descriptor differs from its upload's"
+        );
+        assert_eq!(source.size, image.texture_descriptor.size, "{name}");
+        assert_eq!(
+            image.texture_descriptor.format,
+            TextureFormat::Rgba8UnormSrgb,
+            "{name}: texture format must be Rgba8UnormSrgb"
+        );
+        let data = &image.data;
+        let png = image::open(textures_dir.join(format!("{name}.png")))?.to_rgba8();
+        let expected = png.as_raw();
+        assert_eq!(
+            data.len(),
+            expected.len(),
+            "{name}: GPU image byte length differs from PNG"
+        );
+        for (px_idx, (gpu_px, png_px)) in data
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(expected.as_chunks::<4>().0.iter())
+            .enumerate()
+        {
             assert_eq!(
-                image.texture_descriptor.format,
-                TextureFormat::Rgba8UnormSrgb,
-                "{name}: texture format must be Rgba8UnormSrgb"
+                gpu_px[3], png_px[3],
+                "{name}: alpha mismatch at pixel {px_idx} (gpu={}, png={})",
+                gpu_px[3], png_px[3]
             );
-            let data = &image.data;
-            let expected = &expected.data;
-            assert_eq!(
-                data.len(),
-                expected.len(),
-                "{name}: GPU image byte length differs from PNG"
-            );
-            for (px_idx, (gpu_px, png_px)) in data
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .zip(expected.as_chunks::<4>().0.iter())
-                .enumerate()
-            {
-                assert_eq!(
-                    gpu_px[3], png_px[3],
-                    "{name}: alpha mismatch at pixel {px_idx} (gpu={}, png={})",
-                    gpu_px[3], png_px[3]
-                );
-            }
-            Ok(data.as_chunks::<4>().0.iter().any(|px| px[3] == 0))
-        };
+        }
+        Ok(data.as_chunks::<4>().0.iter().any(|px| px[3] == 0))
+    };
 
     let mut checked_units = 0_usize;
     let mut matted_with_transparency = 0_usize;
@@ -1580,6 +1610,7 @@ fn a_bc7_file_without_block_compression_stops_presentation_and_uploads_nothing()
         &catalog,
         &mut images,
         without_bc,
+        client::media::AtlasPixels::Upload,
         MediaFailurePolicy::default(),
     );
     assert!(matches!(
@@ -1594,6 +1625,7 @@ fn a_bc7_file_without_block_compression_stops_presentation_and_uploads_nothing()
         &catalog,
         &mut images,
         client::media::MediaDevice::CPU_ONLY,
+        client::media::AtlasPixels::Upload,
         MediaFailurePolicy::default(),
     );
     assert!(status.failure().is_none());
@@ -1625,6 +1657,7 @@ fn a_working_set_tier_is_chosen_from_the_gpu_file_headers() -> TestResult {
         &catalog,
         &mut images,
         client::media::MediaDevice::CPU_ONLY,
+        client::media::AtlasPixels::Upload,
         MediaFailurePolicy::default(),
     );
     let faction = catalog.get(id)?.faction;

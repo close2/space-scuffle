@@ -16,7 +16,9 @@
 //! - No test here writes into the shipped root: the media is the shipped media, as a player gets
 //!   it. The two tests of a card entry without media boot a temporary root of links to the
 //!   shipped files with one raised structure's atlas left out, because every structure the
-//!   worker raises now ships media (Veo batch 4).
+//!   worker raises now ships media (Veo batch 4). The placeholder label test boots a temporary
+//!   root whose placeholder list is the shipped one plus one fixture unit entry, because since
+//!   2026-12-18 the shipped list names only retained mode atlases.
 
 #![allow(
     clippy::unwrap_used,
@@ -2004,16 +2006,105 @@ fn the_build_list_offers_no_morph_only_row() {
     assert!(raised_by(&harness, worker).contains(&source));
 }
 
+/// The shipped placeholder list's file name inside `media/`.
+fn placeholder_list_name() -> std::ffi::OsString {
+    std::path::Path::new(asset_baker::placeholders::PLACEHOLDER_LIST_FILE)
+        .file_name()
+        .expect("invariant: the placeholder list path names a file")
+        .to_os_string()
+}
+
+/// A temporary assets root, the shipped one but for its placeholder list, which is the shipped
+/// list plus a fixture grant: for the first faction the shipped list does not grant, one of its
+/// mobile units outside the required set that lives off creep, shown with another catalog
+/// identity as its donor. Every other file links to the shipped one, so the client loads the
+/// shipped catalog and media through its production path; the fixture list lives only in the
+/// returned directory (charter §1.2), which must outlive the harness booted from it. The
+/// identities are chosen from the data, never named. Unix only: the mirror is made of links.
+#[cfg(unix)]
+fn root_with_a_unit_placeholder() -> tempfile::TempDir {
+    let directory = tempfile::tempdir().expect("temporary root");
+    for entry in std::fs::read_dir(assets()).expect("shipped root") {
+        let entry = entry.expect("shipped root entry");
+        if entry.file_name() != "media" {
+            std::os::unix::fs::symlink(entry.path(), directory.path().join(entry.file_name()))
+                .expect("link to a shipped directory");
+        }
+    }
+    let media = directory.path().join("media");
+    std::fs::create_dir(&media).expect("temporary media directory");
+    for entry in std::fs::read_dir(assets().join("media")).expect("shipped media") {
+        let entry = entry.expect("shipped media file");
+        if entry.file_name() != placeholder_list_name() {
+            std::os::unix::fs::symlink(entry.path(), media.join(entry.file_name()))
+                .expect("link to a shipped media file");
+        }
+    }
+    let catalog = asset_baker::load_catalogs(&assets())
+        .expect("the shipped catalogs")
+        .units;
+    let required = asset_baker::provenance::RequiredSet::load(
+        &assets().join(asset_baker::provenance::REQUIRED_SET_FILE),
+        &catalog,
+    )
+    .expect("the shipped required set");
+    let text =
+        std::fs::read_to_string(assets().join(asset_baker::placeholders::PLACEHOLDER_LIST_FILE))
+            .expect("the shipped placeholder list");
+    let shipped: asset_baker::placeholders::PlaceholderList =
+        ron::from_str(&text).expect("the shipped list parses");
+    let granted: std::collections::BTreeSet<&str> = shipped
+        .grants
+        .iter()
+        .map(|grant| grant.faction.as_str())
+        .collect();
+    let (faction, slug, donor) = catalog
+        .factions()
+        .factions()
+        .filter(|faction| !granted.contains(faction.slug.as_str()))
+        .find_map(|faction| {
+            let unit = catalog.archetypes().find(|arch| {
+                arch.faction == faction.faction_id
+                    && !arch.is_immobile_by_default()
+                    && arch.capabilities.larva_body.is_none()
+                    && required.tier_of(&arch.slug).is_none()
+            })?;
+            let donor = catalog
+                .archetypes()
+                .find(|arch| arch.unit_type_id != unit.unit_type_id)?;
+            Some((faction.slug.clone(), unit.slug.clone(), donor.slug.clone()))
+        })
+        .expect("an ungranted faction with a mobile unit outside the required set");
+    let end = text.rfind("\n    ],").expect("the list's grants end");
+    let fixture = format!(
+        "{}\n        (\n            authority: \"fixture\",\n            faction: \"{faction}\",\n            \
+         placeholders: [(slug: \"{slug}\", donor: \"{donor}\")],\n        ),{}",
+        &text[..end],
+        &text[end..]
+    );
+    std::fs::write(media.join(placeholder_list_name()), fixture).expect("the fixture list");
+    directory
+}
+
 /// P-8 (plan `2026-12-15-swarm-playable` D-6): a unit shown with interim placeholder media
 /// carries, on its focus card, one muted line naming its donor; a unit with its own media does
-/// not; and the media summary counts the placeholders. The identities are read from the shipped
-/// placeholder list, never named here.
+/// not; and the media summary counts the placeholders. Since every identity ships its own atlas,
+/// the unit placeholder is a fixture entry added to the shipped list in a temporary root
+/// ([`root_with_a_unit_placeholder`]); the retained mode atlases are the shipped list's. The
+/// identities are read from the lists, never named here.
+#[cfg(unix)]
 #[test]
 fn a_placeholder_identity_is_labelled_on_its_focus_card_and_a_real_one_is_not() {
-    let mut harness = skirmish();
+    let root = root_with_a_unit_placeholder();
+    let mut harness = Harness::boot_root(root.path(), ClientMode::Skirmish, SKIRMISH_SCENARIO);
+    let position = harness.simulated_position(worker(&harness));
+    harness.look_at(position);
     let list: asset_baker::placeholders::PlaceholderList = ron::from_str(
-        &std::fs::read_to_string(assets().join(asset_baker::placeholders::PLACEHOLDER_LIST_FILE))
-            .expect("the shipped placeholder list"),
+        &std::fs::read_to_string(
+            root.path()
+                .join(asset_baker::placeholders::PLACEHOLDER_LIST_FILE),
+        )
+        .expect("the fixture placeholder list"),
     )
     .expect("the list parses");
     // A listed mobile unit that lives off creep, so it can stand beside the Directorate worker.

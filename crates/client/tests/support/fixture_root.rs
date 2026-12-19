@@ -215,7 +215,7 @@ pub fn root_with_damaged_idle(
     }
     let textures = directory.path().join("textures");
     std::fs::create_dir(&textures).expect("temporary textures directory");
-    let edited: Vec<[String; 3]> = slugs.iter().map(|slug| media_files(slug)).collect();
+    let edited: Vec<[String; 4]> = slugs.iter().map(|slug| media_files(slug)).collect();
     for entry in std::fs::read_dir(shipped.join("textures")).expect("shipped textures") {
         let entry = entry.expect("shipped texture");
         let name = entry.file_name();

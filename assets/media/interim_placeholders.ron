@@ -14,10 +14,13 @@
 // donor, or its twin's own atlas where that is verified. A legacy atlas (`rhino_beetle`) is
 // neither a donor nor replaced: a real atlas always wins (D-4). The 28 Enclave identities that
 // grey matting WP-H4b baked (`psi_grey` among them) left this list in the commit that installed
-// them; the Enclave's grant keeps only the Archon analogue, which has no Attack clip yet. Grey
+// them; the Enclave's grant kept only the Archon analogue, which had no Attack clip yet. Grey
 // matting WP-H4e baked the last Sylvan Swarm and Nocturne Coven identities and the Directorate's
 // Hellbat and Battlecruiser analogues, so the Swarm's, the Coven's and the Directorate's grants
-// left this list.
+// left this list. The Archon analogue (`twin_soul_avatar`) got its Attack clip in the media
+// repository (81b17f12) and its own atlas on 2026-12-18 (docs/media/missing-media.md §4), so the
+// Enclave's grant left this list too: no identity shows a donor's atlas any more, and only the
+// retained mode atlases below remain.
 //
 // Retained mode atlases (`mode_atlases`, owner decision of 2026-12-16 removing assets/videos/ from
 // main; charter §1.2, Q0223 (b)): the burrowed and siege-mode atlases were baked from clips that
@@ -29,16 +32,6 @@
 (
     format_version: 2,
     grants: [
-        (
-            authority: "Q0227 (b)",
-            faction: "cosmic_enclave",
-            placeholders: [
-                // The Archon analogue (plan 2026-12-15-hellbat-archon-battlecruiser D-11): the
-                // Enclave's verified ground donors are the templars' it merges from, so the
-                // Directorate's ground unit of its footprint (radius 1).
-                (slug: "twin_soul_avatar", donor: "colossus_mech"),
-            ],
-        ),
         (
             authority: "owner 2026-12-16 (assets/videos removed), Q0223 (b)",
             faction: "automaton_directorate",

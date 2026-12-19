@@ -56,8 +56,8 @@ use asset_baker::{
     gpu_media::{has_gpu_media, read_unit_gpu_media, GpuMediaError, UnitGpuMediaFiles},
     gpu_texture::ktx2_file::{self, TextureArray},
     media::{
-        load_unit_media, media_paths, read_unit_media, require_slices, MediaLoadError,
-        TextureLimits,
+        load_unit_media, media_paths, read_unit_media, require_slices, LoadedUnitMedia,
+        MediaLoadError, TextureLimits, UnitMediaFiles,
     },
     media_audit::{MediaAuditRecord, MediaAuditStatus},
     mode_media::{required_mode_slices, ModeAtlasId},
@@ -79,12 +79,13 @@ use residency::{Residency, Slot};
 use sim_core::{ActionSet, UnitArchetype, UnitCatalog};
 use sim_types::{AnimState, UnitTypeId};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fmt::Write as _,
+    num::NonZeroUsize,
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, Ordering},
-        Arc,
+        Arc, Mutex, PoisonError,
     },
 };
 
@@ -490,9 +491,44 @@ impl MediaDevice {
     }
 }
 
+/// Whether an app keeps the decoded pixels of its atlases in its main world until the
+/// renderer uploads them (B-399).
+///
+/// Every atlas is read, hashed, checked and decoded either way, so admission, the audit
+/// (alpha range included) and the recorded [`AtlasSource`] are the same; only what the app's
+/// `Assets<Image>` holds afterwards differs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AtlasPixels {
+    /// The app renders: each texture array carries its RGBA bytes, which Bevy uploads and then
+    /// drops from the main world ([`RenderAssetUsages::RENDER_WORLD`], B-388).
+    Upload,
+    /// The app has no renderer (no `RenderDevice`, so no render world): nothing will ever upload
+    /// an atlas, so each texture array keeps its descriptor, view and usage but no pixel bytes.
+    /// Without this, every headless app (each CPU test thread's client) held all 152 shipped
+    /// atlases, 4.66 GiB of RGBA, that nothing reads (B-399).
+    DescriptorOnly,
+}
+
+impl AtlasPixels {
+    /// [`AtlasPixels::Upload`] when the app has a render device, else
+    /// [`AtlasPixels::DescriptorOnly`].
+    #[must_use]
+    pub fn for_renderer(has_render_device: bool) -> Self {
+        if has_render_device {
+            Self::Upload
+        } else {
+            Self::DescriptorOnly
+        }
+    }
+}
+
+/// The identity of the concept atlas, admitted before every catalog identity.
+const CONCEPT_SLUG: &str = "concept_video";
+
 /// Admits every catalog identity's media (and the concept atlas) from `directory`, the bundle's
-/// `textures`, adding each distinct atlas's texture array to `images` for `device`, and returns
-/// the registry with the admission status (see the module docs). The startup system
+/// `textures`, adding each distinct PNG-decoded atlas's texture array to `images` for `device`
+/// (with or without its pixels, as `pixels` says, B-399), and returns the registry with the
+/// admission status (see the module docs). The startup system
 /// [`crate::setup_bubble_assets_system`] calls it with the render device's [`MediaDevice`].
 #[must_use]
 pub fn load_registry(
@@ -500,32 +536,39 @@ pub fn load_registry(
     catalog: &UnitCatalog,
     images: &mut Assets<Image>,
     device: MediaDevice,
+    pixels: AtlasPixels,
     policy: MediaFailurePolicy,
 ) -> (FlipbookRegistry, ClientMediaStatus) {
     let mut registry = FlipbookRegistry::default();
     let mut residency = Residency::new(directory, device);
-    let mut atlases = SharedAtlases::default();
-    let concept_media = atlases.admit(directory, "concept_video", device, None, images);
+    let mut atlases = SharedAtlases::new(pixels);
+    let concept_media = atlases.admit(directory, CONCEPT_SLUG, device, None, images);
+    let slugs: Vec<&str> = catalog
+        .archetypes()
+        .map(|archetype| archetype.slug.as_str())
+        .collect();
+    let prepared = atlases.prepare_catalog(directory, slugs, device.limits);
     let concept_digest = concept_media.as_ref().ok().and_then(|media| {
-        media
-            .audit
+        let audit = &media.audit;
+        audit
             .png_digest
             .clone()
-            .or_else(|| media.audit.master_sha256.clone())
+            .or_else(|| audit.master_sha256.clone())
     });
     let concept = register(
         directory,
-        "concept_video",
+        CONCEPT_SLUG,
         None,
         concept_media,
         &mut registry,
         &mut residency,
     );
     let mut entries = BTreeMap::new();
-    for archetype in catalog.archetypes() {
-        let media = atlases.admit(
+    for (archetype, media) in catalog.archetypes().zip(prepared) {
+        let media = atlases.admit_prepared(
             directory,
             &archetype.slug,
+            media,
             device,
             concept_digest.as_deref(),
             images,
@@ -545,6 +588,7 @@ pub fn load_registry(
                 directory,
                 archetype,
                 device,
+                pixels,
                 images,
                 &mut registry,
                 &mut residency,
@@ -704,16 +748,25 @@ struct SharedAtlas {
     alpha_range: [u8; 2],
 }
 
-/// The atlases decoded from PNG masters and uploaded so far at startup, keyed by the PNG's
-/// BLAKE3 digest with the frame split its texture array's layers follow (`frame_height`,
-/// `total_frames`; the width and strip height are the file's own, so equal PNGs give equal
-/// values). GPU files are shared by their [`UploadKey`] in [`Residency`] instead.
-#[derive(Default)]
+/// The atlases decoded from PNG masters so far at startup, keyed by the PNG's BLAKE3 digest and
+/// the frame split its texture array's layers follow (`frame_height`, `total_frames`; the width
+/// and strip height are the PNG's own, so equal bytes give equal values), and whether their
+/// arrays keep their pixels ([`AtlasPixels`]). GPU files are shared by their [`UploadKey`] in
+/// [`Residency`] instead.
 struct SharedAtlases {
     by_png: BTreeMap<(String, u32, u32), SharedAtlas>,
+    pixels: AtlasPixels,
 }
 
 impl SharedAtlases {
+    /// No atlas decoded yet; each array added later keeps its pixels as `pixels` says.
+    fn new(pixels: AtlasPixels) -> Self {
+        Self {
+            by_png: BTreeMap::new(),
+            pixels,
+        }
+    }
+
     /// Admits `slug`'s own files from `directory`: its GPU file if it ships one
     /// ([`Self::admit_gpu`]), else its PNG master, which it reads and checks, then decodes and
     /// uploads unless an identity admitted earlier had a PNG with the same digest and frame
@@ -742,35 +795,60 @@ impl SharedAtlases {
         concept_digest: Option<&str>,
         images: &mut Assets<Image>,
     ) -> Result<AdmittedMedia, MediaLoadError> {
-        if has_gpu_media(directory, slug)? {
-            return admit_gpu(directory, slug, device, concept_digest);
-        }
-        companion::refuse_png_companion(directory, slug)?;
-        let files = read_unit_media(directory, slug, device.limits)?;
-        let key = (
-            files.png_digest.clone(),
-            files.metadata.frame_height,
-            files.metadata.total_frames,
-        );
-        let upload = png_upload(slug, &files.png_digest, &files.metadata);
-        if let Some(shared) = self.by_png.get(&key) {
-            return Ok(AdmittedMedia {
-                audit: MediaAuditRecord::loaded_shared(
-                    slug,
-                    &files,
-                    shared.alpha_range,
-                    concept_digest,
-                ),
-                metadata: files.metadata,
-                uploaded: Some((shared.texture.clone(), shared.source.clone())),
-                upload,
-                companion: None,
-            });
-        }
-        let media = files.decode()?;
+        let prepared = prepare_read(directory, slug, device.limits);
+        self.admit_prepared(directory, slug, prepared, device, concept_digest, images)
+    }
+
+    /// Admits `slug` from `prepared` exactly as [`Self::admit`] would from its files: an
+    /// identity that ships a GPU file is admitted from it ([`admit_gpu`]); a decode made ahead
+    /// of time is used only for an identity no earlier identity shares a key with (otherwise it
+    /// shares that identity's arrays), and files read but not decoded are decoded here unless an
+    /// earlier identity's arrays can be shared.
+    ///
+    /// # Errors
+    /// As [`Self::admit`].
+    fn admit_prepared(
+        &mut self,
+        directory: &Path,
+        slug: &str,
+        prepared: PreparedMedia,
+        device: MediaDevice,
+        concept_digest: Option<&str>,
+        images: &mut Assets<Image>,
+    ) -> Result<AdmittedMedia, MediaLoadError> {
+        let media = match prepared {
+            PreparedMedia::Gpu => return admit_gpu(directory, slug, device, concept_digest),
+            PreparedMedia::Decoded(media) => media?,
+            PreparedMedia::Read(files) => {
+                let files = files?;
+                let key = atlas_key(&files.png_digest, &files.metadata);
+                if let Some(shared) = self.by_png.get(&key) {
+                    return Ok(AdmittedMedia {
+                        audit: MediaAuditRecord::loaded_shared(
+                            slug,
+                            &files,
+                            shared.alpha_range,
+                            concept_digest,
+                        ),
+                        upload: png_upload(slug, &files.png_digest, &files.metadata),
+                        metadata: files.metadata,
+                        uploaded: Some((shared.texture.clone(), shared.source.clone())),
+                        companion: None,
+                    });
+                }
+                files.decode()?
+            }
+        };
+        let upload = png_upload(slug, &media.png_digest, &media.metadata);
         let audit = MediaAuditRecord::loaded(slug, &media, concept_digest);
-        let (texture, source) =
-            upload_atlas(images, &media.metadata, media.rgba, &media.png_digest);
+        let key = atlas_key(&media.png_digest, &media.metadata);
+        let (texture, source) = upload_atlas(
+            images,
+            &media.metadata,
+            media.rgba,
+            &media.png_digest,
+            self.pixels,
+        );
         self.by_png.insert(
             key,
             SharedAtlas {
@@ -787,6 +865,170 @@ impl SharedAtlases {
             companion: None,
         })
     }
+
+    /// What admission needs of every identity in `slugs`, in `slugs` order, read ahead from
+    /// `directory`: on [`Self::prepare_in_parallel`]'s worker pool when the arrays keep their
+    /// pixels; read lazily one identity at a time otherwise, since a renderer-less app holds one
+    /// PNG at a time and libtest already runs one such client per test thread (B-399).
+    fn prepare_catalog<'a>(
+        &self,
+        directory: &'a Path,
+        slugs: Vec<&'a str>,
+        limits: Option<TextureLimits>,
+    ) -> Box<dyn Iterator<Item = PreparedMedia> + 'a> {
+        match self.pixels {
+            AtlasPixels::Upload => Box::new(
+                self.prepare_in_parallel(directory, &slugs, limits, decode_workers())
+                    .into_iter(),
+            ),
+            AtlasPixels::DescriptorOnly => Box::new(
+                slugs
+                    .into_iter()
+                    .map(move |slug| prepare_read(directory, slug, limits)),
+            ),
+        }
+    }
+
+    /// Reads the files of every identity in `slugs`, then decodes, ahead of admission, the PNG
+    /// of each identity that is the first (in `slugs` order) with its key and shares it with no
+    /// atlas admitted so far; both steps run on up to `workers` threads. Returns one
+    /// [`PreparedMedia`] per slug, in `slugs` order, for [`Self::admit_prepared`]: admitting
+    /// them in that order gives the same arrays, handles, audits and errors as [`Self::admit`]
+    /// on each slug in turn.
+    // PERFORMANCE RATIONALE:
+    // Why: a rendering client decodes every distinct shipped atlas at startup, 174 PNGs and
+    //   4.81 GiB of RGBA on 2026-12-18. Decoded on one thread this took about 20 s of each GPU
+    //   test child, which pushed the slowest radv children past their 120 s limit (B-401).
+    // What: the reads and the decodes, which touch no shared state, run on a bounded pool of
+    //   scoped threads; deduplication, uploads and registration stay serial, in catalog order.
+    // Trade-off: every identity's PNG bytes (0.9 GiB compressed) are held at once until
+    //   admitted instead of one at a time, and the code needs this second, prepared admission
+    //   path beside the serial one (a unit test holds the two equal). A renderer-less app, which
+    //   keeps no pixels and of which libtest runs one per test thread, stays on the serial path.
+    fn prepare_in_parallel(
+        &self,
+        directory: &Path,
+        slugs: &[&str],
+        limits: Option<TextureLimits>,
+        workers: NonZeroUsize,
+    ) -> Vec<PreparedMedia> {
+        let read = map_in_parallel(slugs.to_vec(), workers, |slug| {
+            prepare_read(directory, slug, limits)
+        });
+        let mut keys: BTreeSet<_> = self.by_png.keys().cloned().collect();
+        let mut decodes = Vec::new();
+        let mut prepared: Vec<Option<PreparedMedia>> = read
+            .into_iter()
+            .map(|prepared| match prepared {
+                PreparedMedia::Read(Ok(files))
+                    if keys.insert(atlas_key(&files.png_digest, &files.metadata)) =>
+                {
+                    decodes.push(files);
+                    None
+                }
+                prepared => Some(prepared),
+            })
+            .collect();
+        let mut decoded = map_in_parallel(decodes, workers, UnitMediaFiles::decode).into_iter();
+        for slot in prepared.iter_mut().filter(|slot| slot.is_none()) {
+            *slot = decoded.next().map(PreparedMedia::Decoded);
+        }
+        // Each empty slot pushed one decode, in the same order, so every slot is now filled.
+        prepared.into_iter().flatten().collect()
+    }
+}
+
+/// The key of an atlas's texture arrays: its PNG's BLAKE3 digest and the frame split its layers
+/// follow (see [`SharedAtlases`]).
+fn atlas_key(png_digest: &str, metadata: &FlipbookAtlasMeta) -> (String, u32, u32) {
+    (
+        png_digest.to_owned(),
+        metadata.frame_height,
+        metadata.total_frames,
+    )
+}
+
+/// One identity's media made ready ahead of admission (see
+/// [`SharedAtlases::prepare_in_parallel`]).
+enum PreparedMedia {
+    /// The identity ships a GPU file, which admission reads and checks itself ([`admit_gpu`]);
+    /// nothing is decoded ahead of it.
+    Gpu,
+    /// The identity's files as read and checked, or why they could not be; not decoded.
+    Read(Result<UnitMediaFiles, MediaLoadError>),
+    /// The decode of the identity's PNG, which no earlier identity shares.
+    Decoded(Result<LoadedUnitMedia, MediaLoadError>),
+}
+
+/// What admission needs read ahead for `slug` in `directory`: [`PreparedMedia::Gpu`] when it
+/// ships a GPU file, else its PNG master's files as read and checked ([`read_unit_media`] with
+/// `limits`), after refusing a companion beside a PNG-only identity (see
+/// [`companion::refuse_png_companion`]).
+fn prepare_read(directory: &Path, slug: &str, limits: Option<TextureLimits>) -> PreparedMedia {
+    match has_gpu_media(directory, slug) {
+        Ok(true) => PreparedMedia::Gpu,
+        Ok(false) => PreparedMedia::Read(
+            companion::refuse_png_companion(directory, slug)
+                .and_then(|()| read_unit_media(directory, slug, limits)),
+        ),
+        Err(error) => PreparedMedia::Read(Err(error)),
+    }
+}
+
+/// The most threads that decode atlases at startup. Decoding is CPU-bound; the development
+/// server gives this project 16 CPUs, and eight leave half of them to the jobs running beside
+/// a GPU test child (other agents' builds and CPU tests).
+const MAX_DECODE_WORKERS: usize = 8;
+
+/// The threads that decode atlases at startup: the host's available parallelism, at most
+/// [`MAX_DECODE_WORKERS`], and one when the host cannot say.
+fn decode_workers() -> NonZeroUsize {
+    std::thread::available_parallelism().map_or(NonZeroUsize::MIN, |available| {
+        NonZeroUsize::new(available.get().min(MAX_DECODE_WORKERS)).unwrap_or(NonZeroUsize::MIN)
+    })
+}
+
+/// Applies `work` to every item on up to `workers` scoped threads, each taking the next item
+/// when it is free, and returns the results in the items' order whatever order they finish in.
+/// A panic in `work` is resumed on the calling thread.
+fn map_in_parallel<T: Send, R: Send>(
+    items: Vec<T>,
+    workers: NonZeroUsize,
+    work: impl Fn(T) -> R + Sync,
+) -> Vec<R> {
+    let count = items.len();
+    let queue = Mutex::new(items.into_iter().enumerate());
+    let mut slots: Vec<Option<R>> = std::iter::repeat_with(|| None).take(count).collect();
+    std::thread::scope(|scope| {
+        let threads: Vec<_> = (0..workers.get().min(count))
+            .map(|_| {
+                scope.spawn(|| {
+                    let mut done = Vec::new();
+                    loop {
+                        // A poisoned queue only means another worker panicked; its panic is
+                        // resumed below, and the iterator itself is intact.
+                        let next = queue.lock().unwrap_or_else(PoisonError::into_inner).next();
+                        let Some((index, item)) = next else {
+                            break done;
+                        };
+                        done.push((index, work(item)));
+                    }
+                })
+            })
+            .collect();
+        for thread in threads {
+            match thread.join() {
+                Ok(done) => {
+                    for (index, result) in done {
+                        slots[index] = Some(result);
+                    }
+                }
+                Err(panic) => std::panic::resume_unwind(panic),
+            }
+        }
+    });
+    // Every item was taken by exactly one worker, so every slot is filled.
+    slots.into_iter().flatten().collect()
 }
 
 /// Admits `slug` from its GPU file alone (see the module docs): the manifest, provenance record
@@ -978,14 +1220,29 @@ fn register(
 }
 
 /// Adds the texture array of an atlas (see [`texture_array`]) decoded from the PNG with BLAKE3
-/// digest `png_digest`, and returns its handle with what it was made from.
+/// digest `png_digest`, and returns its handle with what it was made from. With
+/// [`AtlasPixels::DescriptorOnly`] the added array holds no pixel bytes (the `rgba` buffer is
+/// freed here); its descriptor and the returned source are those of the full array.
 fn upload_atlas(
     images: &mut Assets<Image>,
     metadata: &FlipbookAtlasMeta,
     rgba: Vec<u8>,
     png_digest: &str,
+    pixels: AtlasPixels,
 ) -> (Handle<Image>, AtlasSource) {
-    let array = texture_array(metadata, rgba);
+    let mut array = texture_array(metadata, rgba);
+    // PERFORMANCE RATIONALE:
+    // Why: an app without a renderer never extracts or uploads an atlas, so a RENDER_WORLD array
+    //   keeps its bytes in the main world for the app's whole life: 4.66 GiB for the 152 shipped
+    //   atlases per headless client, and libtest runs one client per test thread, which took
+    //   twelve client test targets past CI's 13 GiB per-target limit (B-399).
+    // What: such an app adds the array with its full descriptor and no pixel bytes.
+    // Trade-off: a headless app cannot read an atlas's pixels back from `Assets<Image>`; nothing
+    //   in the client does, the recorded `AtlasSource` (PNG digest and shape) identifies each
+    //   array, and tests that need the bytes build them with `texture_array` from the loader.
+    if pixels == AtlasPixels::DescriptorOnly {
+        array.data = Vec::new();
+    }
     let source = AtlasSource {
         origin: AtlasOrigin::Png {
             blake3: png_digest.to_owned(),
@@ -1094,6 +1351,7 @@ fn register_modes(
     directory: &Path,
     archetype: &UnitArchetype,
     device: MediaDevice,
+    pixels: AtlasPixels,
     images: &mut Assets<Image>,
     registry: &mut FlipbookRegistry,
     residency: &mut Residency,
@@ -1144,8 +1402,13 @@ fn register_modes(
                 uploads.push((key, footprint));
             }
             ModeUpload::Png(media) => {
-                let (texture, source) =
-                    upload_atlas(images, &media.metadata, media.rgba, &media.png_digest);
+                let (texture, source) = upload_atlas(
+                    images,
+                    &media.metadata,
+                    media.rgba,
+                    &media.png_digest,
+                    pixels,
+                );
                 registry.atlas_sources.insert(texture.id(), source);
                 registry.modes_by_id.insert(
                     (archetype.unit_type_id, index),
@@ -1168,7 +1431,7 @@ enum ModeUpload {
     /// Its GPU file's upload key and footprint (uploaded by [`residency`]).
     Gpu((UploadKey, AtlasFootprint)),
     /// Its decoded PNG master.
-    Png(asset_baker::media::LoadedUnitMedia),
+    Png(LoadedUnitMedia),
 }
 
 /// Stops presentation after a typed media failure and preserves visible diagnostics.
@@ -1241,7 +1504,7 @@ mod tests {
         // Same PNG bytes, another frame split: its texture array has other layers.
         write(dir.path(), &meta("resplit", 4, 1), 10)?;
         let mut images = Assets::<Image>::default();
-        let mut atlases = SharedAtlases::default();
+        let mut atlases = SharedAtlases::new(AtlasPixels::Upload);
         let mut admit =
             |slug: &str| atlases.admit(dir.path(), slug, MediaDevice::CPU_ONLY, None, &mut images);
         let donor = admit("donor")?;
@@ -1278,7 +1541,7 @@ mod tests {
         let dir = tempfile::tempdir()?;
         write(dir.path(), &meta("donor", 2, 2), 10)?;
         let mut images = Assets::<Image>::default();
-        let mut atlases = SharedAtlases::default();
+        let mut atlases = SharedAtlases::new(AtlasPixels::Upload);
         atlases.admit(
             dir.path(),
             "donor",
@@ -1310,6 +1573,50 @@ mod tests {
         Ok(())
     }
 
+    /// B-399: an app without a renderer admits the same atlas with the same source, audit and
+    /// array descriptor, but the array holds no pixel bytes; a rendering app's holds all of them.
+    #[test]
+    fn a_renderer_less_app_keeps_each_atlas_descriptor_without_its_pixels() -> TestResult {
+        let dir = tempfile::tempdir()?;
+        write(dir.path(), &meta("donor", 2, 2), 10)?;
+        let mut rendered = Assets::<Image>::default();
+        let mut headless = Assets::<Image>::default();
+        let full = SharedAtlases::new(AtlasPixels::for_renderer(true)).admit(
+            dir.path(),
+            "donor",
+            MediaDevice::CPU_ONLY,
+            None,
+            &mut rendered,
+        )?;
+        let bare = SharedAtlases::new(AtlasPixels::for_renderer(false)).admit(
+            dir.path(),
+            "donor",
+            MediaDevice::CPU_ONLY,
+            None,
+            &mut headless,
+        )?;
+        let (full_texture, full_source) = full.uploaded.ok_or("a PNG array is uploaded")?;
+        let (bare_texture, bare_source) = bare.uploaded.ok_or("a PNG array is uploaded")?;
+        assert_eq!(bare_source, full_source);
+        assert_eq!(bare.audit.png_digest, full.audit.png_digest);
+        assert_eq!(bare.audit.alpha_range, full.audit.alpha_range);
+        assert_eq!(bare.audit.status, full.audit.status);
+        let full_image = rendered.get(&full_texture).ok_or("the full array")?;
+        let bare_image = headless.get(&bare_texture).ok_or("the bare array")?;
+        assert_eq!(full_image.data.len(), 2 * 2 * 2 * 4, "every texel's RGBA");
+        assert!(
+            bare_image.data.is_empty(),
+            "no pixel bytes without a renderer"
+        );
+        assert_eq!(bare_image.texture_descriptor, full_image.texture_descriptor);
+        assert_eq!(
+            bare_image.texture_view_descriptor,
+            full_image.texture_view_descriptor
+        );
+        assert_eq!(bare_image.asset_usage, full_image.asset_usage);
+        Ok(())
+    }
+
     /// B-388: an admitted atlas is uploaded once, to the render world only, as a copyable
     /// texture array, and its source records the PNG's digest and the array's shape; nothing
     /// else (no whole-strip portrait) is added for it.
@@ -1318,7 +1625,7 @@ mod tests {
         let dir = tempfile::tempdir()?;
         write(dir.path(), &meta("donor", 2, 2), 10)?;
         let mut images = Assets::<Image>::default();
-        let mut atlases = SharedAtlases::default();
+        let mut atlases = SharedAtlases::new(AtlasPixels::Upload);
         let donor = atlases.admit(
             dir.path(),
             "donor",
@@ -1383,6 +1690,134 @@ mod tests {
         Ok(())
     }
 
+    /// What one admission left behind, comparable across two loaders: the audit (as its RON),
+    /// the metadata, the handle, the source and the added array's bytes; or the error's text.
+    fn admitted_view(
+        admitted: Result<AdmittedMedia, MediaLoadError>,
+        images: &Assets<Image>,
+    ) -> Result<String, Box<dyn std::error::Error>> {
+        Ok(match admitted {
+            Ok(media) => {
+                let (texture, source) = media.uploaded.as_ref().ok_or("a PNG array")?;
+                let image = images.get(texture).ok_or("the array is added")?;
+                format!(
+                    "{} {:?} {:?} {:?} {:?} {:?}",
+                    ron::to_string(&media.audit)?,
+                    media.metadata,
+                    texture.id(),
+                    source,
+                    image.texture_descriptor,
+                    image.data,
+                )
+            }
+            Err(error) => format!("error: {error}"),
+        })
+    }
+
+    /// B-401: admitting identities prepared on several threads gives exactly what the serial
+    /// loader gives, identity by identity and in order: the same audits and errors, the same
+    /// shared and distinct arrays with the same handles, and the same pixel bytes.
+    #[test]
+    fn the_parallel_loader_admits_exactly_what_the_serial_loader_admits() -> TestResult {
+        let dir = tempfile::tempdir()?;
+        write(dir.path(), &meta("first", 2, 2), 10)?;
+        write(dir.path(), &meta("copy", 2, 2), 10)?;
+        write(dir.path(), &meta("other", 2, 2), 200)?;
+        write(dir.path(), &meta("resplit", 4, 1), 10)?;
+        write(dir.path(), &meta("third", 2, 2), 90)?;
+        write(dir.path(), &meta("copy_of_third", 2, 2), 90)?;
+        // A PNG that does not decode, and a byte copy of it: each reports its own error.
+        for slug in ["broken", "broken_copy"] {
+            std::fs::write(
+                dir.path().join(format!("{slug}.flipbook.ron")),
+                ron::to_string(&meta(slug, 2, 2))?,
+            )?;
+            // Its header is whole, so it reads; its pixel data and end are cut, so it fails to
+            // decode.
+            let mut png = std::fs::read(dir.path().join("first.png"))?;
+            png.truncate(png.len().saturating_sub(20));
+            std::fs::write(dir.path().join(format!("{slug}.png")), png)?;
+        }
+        let slugs = [
+            "copy",
+            "first",
+            "other",
+            "absent",
+            "resplit",
+            "broken",
+            "third",
+            "broken_copy",
+            "copy_of_third",
+            "concept",
+        ];
+        // `concept` is admitted before the others, as `load_registry` admits the concept atlas.
+        write(dir.path(), &meta("concept", 2, 2), 90)?;
+
+        let mut serial_images = Assets::<Image>::default();
+        let mut serial = SharedAtlases::new(AtlasPixels::Upload);
+        let mut expected = vec![admitted_view(
+            serial.admit(
+                dir.path(),
+                "concept",
+                MediaDevice::CPU_ONLY,
+                None,
+                &mut serial_images,
+            ),
+            &serial_images,
+        )?];
+        for slug in slugs {
+            let admitted = serial.admit(
+                dir.path(),
+                slug,
+                MediaDevice::CPU_ONLY,
+                Some("digest"),
+                &mut serial_images,
+            );
+            expected.push(admitted_view(admitted, &serial_images)?);
+        }
+
+        for workers in [1, 3, 16] {
+            let workers = NonZeroUsize::new(workers).ok_or("workers")?;
+            let mut images = Assets::<Image>::default();
+            let mut atlases = SharedAtlases::new(AtlasPixels::Upload);
+            let mut actual = vec![admitted_view(
+                atlases.admit(
+                    dir.path(),
+                    "concept",
+                    MediaDevice::CPU_ONLY,
+                    None,
+                    &mut images,
+                ),
+                &images,
+            )?];
+            let prepared = atlases.prepare_in_parallel(dir.path(), &slugs, None, workers);
+            assert_eq!(prepared.len(), slugs.len());
+            for (slug, media) in slugs.into_iter().zip(prepared) {
+                let admitted = atlases.admit_prepared(
+                    dir.path(),
+                    slug,
+                    media,
+                    MediaDevice::CPU_ONLY,
+                    Some("digest"),
+                    &mut images,
+                );
+                actual.push(admitted_view(admitted, &images)?);
+            }
+            assert_eq!(actual, expected, "{workers} workers");
+            assert_eq!(images.len(), serial_images.len(), "{workers} workers");
+        }
+        // concept/third/copy_of_third share, first/copy share, other and resplit stand alone.
+        assert_eq!(serial_images.len(), 4);
+        assert_eq!(
+            expected
+                .iter()
+                .filter(|view| view.starts_with("error"))
+                .count(),
+            3
+        );
+        Ok(())
+    }
+
     #[test]
     fn a_gpu_file_becomes_a_layer_major_render_world_array_with_its_mips() {
         // Two 8×8 layers of RGBA8: level 0 holds bytes 1 (layer 0) and 2 (layer 1), level 1
@@ -1443,6 +1878,23 @@ mod tests {
         assert_eq!(
             gpu_texture_array(&bc7).texture_descriptor.format,
             TextureFormat::Bc7RgbaUnormSrgb
+        );
+    }
+
+    #[test]
+    fn map_in_parallel_keeps_the_items_order() {
+        let items: Vec<u64> = (0..100).collect();
+        for workers in [1, 4, 200] {
+            let workers = NonZeroUsize::new(workers).unwrap_or(NonZeroUsize::MIN);
+            let squares = map_in_parallel(items.clone(), workers, |item| item * item);
+            assert_eq!(
+                squares,
+                items.iter().map(|item| item * item).collect::<Vec<_>>()
+            );
+        }
+        assert_eq!(
+            map_in_parallel(Vec::<u8>::new(), NonZeroUsize::MIN, |item| item),
+            Vec::<u8>::new()
         );
     }
 }

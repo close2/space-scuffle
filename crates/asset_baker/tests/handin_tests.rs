@@ -4,7 +4,9 @@
 //! `audit-media --strict` with the `ExternalVeo` provenance origin. Hand-in v2 (`import-handin
 //! --media`, plan `2026-12-09-grey-backdrop-ml-matting` WP-H1) is checked here against a
 //! media checkout built in a temporary directory; its end-to-end path with real plates is in
-//! `plates_tests.rs` (T-V1).
+//! `plates_tests.rs` (T-V1). `record-external-spend`, which records an outside driver's paid
+//! starts from its spend log, is checked here through the CLI against the shipped budget; its
+//! rules are proved in `ledger_tests.rs`.
 //!
 //! # Fixtures
 //! Every hand-in is built in a temporary directory. Its clips are real H.264 MP4s with an AAC
@@ -1557,4 +1559,75 @@ fn a_silent_media_clip_is_refused_and_the_cli_needs_clip_and_agent() {
         .expect("run baker");
     assert!(output.status.success(), "{}", text(&output));
     assert_eq!(bundle.ledger_lines()[0]["generator"], "other");
+}
+
+/// `record-external-spend` records each paid start of a spend log once, at the shipped budget's
+/// price of its model, and prints the spend before and after.
+#[test]
+fn record_external_spend_adds_an_outside_drivers_starts_to_the_budget_once() {
+    let budget = BudgetConfig::load(&shipped_assets().join(asset_baker::budget::BUDGET_FILE))
+        .expect("shipped budget");
+    let (model, price) = budget
+        .price_per_generation_usd_cents
+        .iter()
+        .next()
+        .expect("a priced model");
+    let checkout = tempfile::tempdir().expect("checkout");
+    std::fs::create_dir_all(checkout.path().join("raw")).expect("raw dir");
+    std::fs::write(
+        checkout.path().join("raw/api_spend.md"),
+        format!(
+            "# Spend\n\n| time (UTC) | stem | model | interaction id | outcome | cents | running total (cents) |\n\
+             |---|---|---|---|---|---|---|\n\
+             | 2026-12-17T14:37:49Z | fixture-burrowed_idle | {model} | ID-1 | started | {price} | {price} |\n\
+             | 2026-12-17T14:38:38Z | fixture-burrowed_idle | {model} | ID-1 | completed, downloaded (96 frames) | 0 | {price} |\n"
+        ),
+    )
+    .expect("spend log");
+    let ledger_dir = tempfile::tempdir().expect("ledger dir");
+    let ledger = ledger_dir.path().join("ledger.jsonl");
+    let run = || {
+        common::cli::baker()
+            .arg("record-external-spend")
+            .arg("--media")
+            .arg(checkout.path())
+            .args([
+                "--spend-log",
+                "raw/api_spend.md",
+                "--driver",
+                "flow/omni_api.py",
+            ])
+            .args(["--agent", "fixture agent", "--ledger"])
+            .arg(&ledger)
+            .output()
+            .expect("run baker")
+    };
+
+    let first = run();
+    assert!(first.status.success(), "{}", text(&first));
+    let stdout = String::from_utf8_lossy(&first.stdout);
+    let spent = asset_baker::budget::format_usd(*price);
+    assert!(stdout.contains("Budget before: $0.00 spent"), "{stdout}");
+    assert!(
+        stdout.contains(&format!("Budget after: {spent} spent")),
+        "{stdout}"
+    );
+    let records = read_ledger(&ledger).expect("ledger");
+    assert_eq!(records.len(), 1);
+    assert!(matches!(
+        &records[0].event,
+        LedgerEvent::ExternalPaidStart { service_request_id, outcome, .. }
+            if service_request_id == "ID-1" && outcome == "completed, downloaded (96 frames)"
+    ));
+
+    let second = run();
+    assert!(second.status.success(), "{}", text(&second));
+    assert!(
+        String::from_utf8_lossy(&second.stdout).contains("Recorded 0 of the 1 paid starts"),
+        "{}",
+        text(&second)
+    );
+    assert_eq!(read_ledger(&ledger).expect("ledger").len(), 1);
+    let history = LedgerHistory::load(&ledger).expect("history");
+    assert_eq!(budget.spent_cents(&history).expect("spent"), *price);
 }

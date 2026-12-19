@@ -30,3 +30,9 @@ Planned as plan [`2026-11-28-unified-crowd-horizon`](../../plans/2026-11-28-unif
 (§56): rule `D-H26` clause 1 queues a `Horizon` attack-move walk that waits behind a friend it may not push, in one
 pre-registered trial (trial Q, `WP104`–`WP105`) together with B-377's fix (clause 2). The trace found that the
 existing queue for attack-move walks (D-4, Q0089) never runs under `Horizon` (§56.1). (Design agent, 2026-12-16.)
+
+Trial Q's verdict (Amendment 54, §58, evidence §10.70, 2026-12-17): trial Q **stopped** (S-H153 on Q1–Q3, S-H155 on Q4).
+Clause 1 did not rescue test 19's scene (its attack-movers do not stand while they wait: own step above
+`STANDING_DRIFT` on 226 and 202 of 400 ticks, given up at t292 and t298 against t251 on HB), and the showcase's #7 is
+given up 49 ticks later, at t1,268 (HB t1,219). `D-H26` is not built. The owner's choice (b) is still agreed; the rule
+that serves it needs a new amendment and its own trial (S-H153). (Measurement agent, 2026-12-17.)
