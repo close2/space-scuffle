@@ -56,6 +56,7 @@ pub mod input_policy;
 pub mod lab_portrait;
 pub mod lab_stage;
 pub mod lab_ui;
+pub mod layered_upload;
 pub mod media;
 pub mod media_budget;
 pub mod media_working_set;
@@ -503,6 +504,7 @@ fn add_scene_plugins(app: &mut App) {
 fn add_material_and_feature_plugins(app: &mut App) {
     app.add_plugins(transparent_order::TransparentOrderPlugin)
         .add_plugins(bubble_shader::BubbleDomeMaterialPlugin)
+        .add_plugins(layered_upload::LayeredImageUploadPlugin)
         .add_plugins(lab_portrait::LabPortraitPlugin)
         .add_plugins(MaterialPlugin::<SelectionRingMaterial>::default())
         .add_plugins(bubble_optics::BubbleOpticsPlugin)

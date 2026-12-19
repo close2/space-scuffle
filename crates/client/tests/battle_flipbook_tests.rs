@@ -973,3 +973,80 @@ fn a_hit_unit_shows_its_damaged_idle_and_turns_back_when_healed() {
     let healed = phase(&harness, worker);
     assert!(!healed.damaged && !healed.shows_damaged, "{healed:?}");
 }
+
+/// Plan `2026-12-16-flipbook-media-memory.md` Amendment 3: a unit of a faction outside the
+/// session's start loadouts that appears mid-match keeps the match running; the residency
+/// requests its faction on the next frame, and the unit is drawn with its own atlas, never with
+/// another identity's, after at most one frame drawn with no flipbook texture.
+#[test]
+fn a_unit_of_a_faction_new_to_the_session_is_made_resident_and_drawn_with_its_atlas() {
+    let mut harness = boot(ClientMode::Skirmish, SKIRMISH_SCENARIO);
+    let unit_type = {
+        let world = harness.app.world();
+        let session = world.resource::<BattleSession>();
+        let registry = world.resource::<FlipbookRegistry>();
+        let media = world.resource::<client::media::ClientMediaStatus>();
+        assert!(
+            media.has_gpu_atlases(),
+            "the shipped bundle ships GPU files"
+        );
+        harness
+            .world()
+            .catalog
+            .archetypes()
+            .find(|archetype| {
+                !session.metadata.factions.contains(&archetype.faction)
+                    && !archetype.is_immobile_by_default()
+                    && media
+                        .admits(archetype.unit_type_id, AnimState::Idle)
+                        .is_ok()
+                    && registry.get_texture(archetype.unit_type_id).is_none()
+            })
+            .expect("the catalog holds a mobile unit of a faction no start loadout names")
+            .unit_type_id
+    };
+    let near = local_workers(&harness)[0];
+    let at = harness.open_ground(harness.simulated_position(near), 3.0);
+    let id = harness
+        .world_mut()
+        .spawn_unit(unit_type, LOCAL_PLAYER, battle_harness::sim_position(at))
+        .expect("open ground beside a worker");
+    harness.resume();
+    let mut untextured = 0;
+    let mut frames = 0;
+    let bound = loop {
+        // `step` asserts that the battle keeps running.
+        harness.step(1);
+        frames += 1;
+        assert!(frames < 20, "the new unit is never drawn with its atlas");
+        let world = harness.app.world();
+        let Some(entity) = world.resource::<RenderEntityMap>().get(id) else {
+            continue;
+        };
+        let Some(material) = world
+            .get::<MeshMaterial3d<BubbleDomeMaterial>>(entity)
+            .and_then(|handle| {
+                world
+                    .resource::<Assets<BubbleDomeMaterial>>()
+                    .get(&handle.0)
+            })
+        else {
+            continue;
+        };
+        match &material.video_texture {
+            Some(texture) => break texture.clone(),
+            None => untextured += 1,
+        }
+    };
+    harness.pause();
+    let registry = harness.app.world().resource::<FlipbookRegistry>();
+    assert_eq!(
+        registry.get_texture(unit_type).as_ref(),
+        Some(&bound),
+        "the unit is drawn with its own resident atlas"
+    );
+    assert!(
+        untextured <= 1,
+        "the unit waits at most one frame for its upload, waited {untextured}"
+    );
+}

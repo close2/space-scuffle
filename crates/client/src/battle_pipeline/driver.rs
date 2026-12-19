@@ -308,8 +308,11 @@ pub fn advance_battle_ticks(
     }
     let before = session.frames.current().tick;
     let result = session.advance_committed(time.delta(), active, paused, speed, |snapshot| {
+        // A unit of a faction new to the session is admission latency, not a failure (plan
+        // `2026-12-16-flipbook-media-memory.md` Amendment 3): the residency requests its atlas
+        // on the next frame, and it is drawn with no flipbook frame until then.
         for instance in &snapshot.bubbles {
-            media.require(&registry, instance.unit_type, instance.anim_state)?;
+            media.require_live(&registry, instance.unit_type, instance.anim_state)?;
         }
         Ok(())
     });

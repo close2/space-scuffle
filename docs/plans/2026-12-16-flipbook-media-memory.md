@@ -1660,3 +1660,23 @@ Short note (charter §6), answering WP1b's "Left open" item on the live battle's
   `sync_allocation_count_tests`).
 - **Tested by** a unit of a non-loadout faction appearing mid-match (the WP1b failures of `render_pool_tests`,
   `sync_steady_state_tests`, `battle_card_tests` and `runtime_battle_tests` are the targets).
+
+### A3.1 As built (branch `media-memory-wp1b`, 2026-12-19)
+
+- **Working set.** `apply_media_residency_system` now also scans the session's current `RenderSnapshot` bubbles
+  (`ResidencyRequests::observe_world`) into a retained list of the factions seen. The list only grows within a
+  session generation and starts afresh with a new one, so an atlas stays resident once its faction has appeared.
+  It allocates only when a faction is seen for the first time, and a working set is rebuilt only when the
+  requested factions change.
+- **Latency, not failure.** The tick validates each record with `ClientMediaStatus::require_live`. It returns
+  `Ok(false)` for an admitted identity that is not resident because the working set applied last
+  (`Residency::applied`) does not include it. That identity is uploaded by the next frame's residency, and sync
+  draws it with no flipbook texture until then (`LiveBubbleFrame` already takes an absent atlas). An identity
+  that the applied set does include but that is not resident (its upload failed) still stops the match.
+  - **Decision:** in the headless harness (one tick per frame) the wait is at most one frame.
+- **Tests.** `battle_flipbook_tests::a_unit_of_a_faction_new_to_the_session_is_made_resident_and_drawn_with_its_atlas`
+  spawns a mobile unit of a faction no start loadout names, mid-match. The battle keeps running, the unit is
+  drawn with its own resident atlas, and it waits at most one frame. The WP1b targets are green: `render_pool_tests` 13,
+  `sync_steady_state_tests` 25, `battle_card_tests` 39, `battle_flipbook_tests` 11.
+- **The two GPU child timeouts were not load (B-403).** Bevy's one queue write per (layer, mip) under the
+  validation layer caused them. `client::layered_upload` now writes one level of all layers per call; details are in `DESIGN.md` §4 B-403.

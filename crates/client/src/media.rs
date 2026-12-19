@@ -164,7 +164,9 @@ pub enum ClientMediaError {
     },
     /// An admitted identity whose atlas is not resident was requested: no working set applied
     /// so far includes it (plan `2026-12-16-flipbook-media-memory.md` D-4). A context that shows
-    /// an identity outside its session's working set fails here rather than drawing nothing.
+    /// an identity outside its session's working set fails here rather than drawing nothing,
+    /// except the live battle while the identity is not yet requested
+    /// ([`ClientMediaStatus::require_live`], Amendment 3).
     #[error("the atlas of {slug} is not resident: no session's media working set includes it")]
     NotResident {
         /// The identity's slug (`concept_video` for the concept control).
@@ -285,6 +287,38 @@ impl ClientMediaStatus {
     #[must_use]
     pub fn audit(&self, unit_type: UnitTypeId) -> Option<&MediaAuditRecord> {
         self.entries.get(&unit_type).map(|entry| &entry.audit)
+    }
+
+    /// [`Self::require`] for a record of the live battle (plan
+    /// `2026-12-16-flipbook-media-memory.md` Amendment 3). Returns `Ok(true)` when the record's
+    /// atlas is resident and bound, and `Ok(false)` when the identity is admitted but its atlas is
+    /// not resident because no working set applied so far includes it: a unit of a faction new to
+    /// the session, which the residency requests on its next run
+    /// ([`apply_media_residency_system`]). Until then the unit is drawn with no flipbook frame;
+    /// no other art is drawn in its place (charter §1.2). Allocates nothing when resident.
+    ///
+    /// # Errors
+    /// As [`Self::require`], and [`ClientMediaError::NotResident`] for an identity the applied
+    /// working set includes (its upload failed, so it will never become resident).
+    pub fn require_live(
+        &self,
+        registry: &FlipbookRegistry,
+        unit_type: UnitTypeId,
+        action: AnimState,
+    ) -> Result<bool, ClientMediaError> {
+        match self.require(registry, unit_type, action) {
+            Ok(()) => Ok(true),
+            Err(ClientMediaError::NotResident { .. })
+                if !self
+                    .residency
+                    .applied
+                    .as_ref()
+                    .is_some_and(|set| set.contains(unit_type)) =>
+            {
+                Ok(false)
+            }
+            Err(error) => Err(error),
+        }
     }
 
     /// Validates the exact registered pair and explicitly authored requested action.
