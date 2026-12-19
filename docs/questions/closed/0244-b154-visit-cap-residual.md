@@ -32,3 +32,14 @@ The choices:
 
 ## Answer
 
+(a) and (c) Keep the visit cap of 4 and B-154 open as a named residual until a believed-world mesh is planned, and adopt the shadow measurement instrument (plan §3.5) (2026-12-18).
+
+
+## Resolution
+
+(a) is carried out as the default already recorded in plan
+[`2026-12-17-b154-visit-cap-cost`](../../plans/2026-12-17-b154-visit-cap-cost.md) §6: the visit cap stays 4 and B-154
+stays open in `DESIGN.md` §4 as a named residual until a believed-world mesh is planned (Q0242 (b) means none is planned
+now). (c) is adopted: the shadow measurement instrument of that plan's §3.5 (`B154_SHADOW`) is the instrument for a
+search's cost on rows whose battle a changed route moves. It is not built here; the plan's decisions (§6) name it as
+the next build item, `b154-shadow-instrument`. Closed 2026-12-19 (branch `q-close-1219`).

@@ -15634,7 +15634,7 @@ expectations only by §62.8); the pins; `DESIGN.md`; this plan's "as built" note
   pathfinding" or acquisition status row in §4 gains one sentence (an automatic choice prefers a top-rank candidate
   in reach); §5's throughput table is updated only if the bench figures move. (The brief's "DESIGN §8" does not exist:
   `DESIGN.md` has sections 1–6; §4 holds the bug register and §5 the throughput.)
-- **Owner question Q0247 (filed, `docs/questions/open/0247-dh29-scope.md`, not blocking).** Whether `D-H29` covers
+- **Owner question Q0247 (answered (a) 2026-12-18; filed, `docs/questions/closed/0247-dh29-scope.md`, not blocking).** Whether `D-H29` covers
   every weapon and initial acquisition (default, §62.2), melee chases only, or `LeastTurning` chases only, and whether
   battle 27's floors may be restated downward under Q0190 (a). Default meanwhile: every weapon, every automatic choice,
   restated under Q0190 (a) with traces.
@@ -15875,7 +15875,7 @@ it is), `movement/ring.rs` (`Solver`), `target_acquisition.rs` (trial U's), `che
 - **`DESIGN.md` §4.** B-273 closed as traced (its completion gap is correct behaviour under the owner's contact
   rules; its open part moves to B-400). **B-400** registered now (open; fix `D-H27`, trial L). When `WP106`/`WP110`
   land: B-400 fixed with the commit and any restated battles; §5's throughput table updated only if the bench moves.
-- **Owner question Q0249** (filed, `docs/questions/open/0249-dh27-scope.md`, not blocking): whether `D-H27` stays
+- **Owner question Q0249** (answered (a) 2026-12-18; filed, `docs/questions/closed/0249-dh27-scope.md`, not blocking): whether `D-H27` stays
   `Horizon`-only (default) or also covers `Solver`'s narrower analogue in `ring_aim_with`.
 - **Decided (agent's call, charter §8).**
   1. `Horizon` only; `Solver`'s analogue recorded under B-400 (not observed; `Solver` is the comparison pipeline,

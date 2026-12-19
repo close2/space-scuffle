@@ -25,3 +25,11 @@ point is still inside the leash). It was not seen in the test scenes.
 
 ## Answer
 
+(a) Change `Horizon` only; `Solver` stays byte-identical for the trial — agreed (2026-12-18).
+
+
+## Resolution
+
+(a) is carried out as the default already built into rule `D-H27` of the Horizon plan
+([`2026-11-28-unified-crowd-horizon`](../../plans/2026-11-28-unified-crowd-horizon.md) §63): `Horizon` only; `Solver`
+stays byte-identical, and its narrower case stays recorded under B-400. Closed 2026-12-19 (branch `q-close-1219`).
