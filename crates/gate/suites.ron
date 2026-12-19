@@ -291,7 +291,11 @@ SuiteCatalog(
         "client/smog_bouncing_bubbles_tests": (class: Gpu, test_threads: Some(2)),
         // Concealment and stance looks (plan 2026-11-09-effect-visualization WP8): two parents,
         // each a whole skirmish client in its child. One thread, as for the slice's effects.
-        "client/stance_gpu_tests": (class: Gpu, test_threads: Some(1), shard: Some(1)),
+        // Exclusive (B-394): on the b262-land merge gate (tree 1d28eb29) its 194 GPU children
+        // waited 2,139 s for the GPU lock and it failed after 442 s on a loaded host; alone it
+        // takes about 2 minutes (recorded median 124 s). Evidence: ~/scratch/logs/gate/5e9757b15ab249d9702a02bbd3c2b7a739398d17/package/lanes.tsv and the
+        // client__*.log files there; DESIGN.md §4 B-394.
+        "client/stance_gpu_tests": (class: Gpu, exclusive: true, test_threads: Some(1), shard: Some(1)),
         // Status and death looks (plan 2026-11-09-effect-visualization WP9): two parents, each
         // a whole skirmish client in its child. One thread, as for the stance looks.
         "client/status_gpu_tests": (class: Gpu, test_threads: Some(1), shard: Some(1)),
@@ -301,7 +305,11 @@ SuiteCatalog(
         "client/area_link_gpu_tests": (class: Gpu, test_threads: Some(1), shard: Some(1)),
         "client/terrain_tests": (class: Gpu, test_threads: Some(4)),
         // The frame-budget smoke run renders the 400-unit scenario through the real renderer.
-        "client_diagnostics/frame_budget_tests": (class: Gpu, test_threads: Some(4), triggers: [
+        // Exclusive (B-394): its 400-unit child measures a frame window under a 120 s limit and
+        // timed out after waiting 185 s for the GPU lock beside two other GPU targets; alone it
+        // passes in about 51 s (18 of 18 tests). Evidence: ~/scratch/logs/gate/5e9757b15ab249d9702a02bbd3c2b7a739398d17/package/lanes.tsv and the
+        // client__*.log files there; DESIGN.md §4 B-394.
+        "client_diagnostics/frame_budget_tests": (class: Gpu, exclusive: true, test_threads: Some(4), triggers: [
             "crates/client/src/{bubble_shader.rs,bubble_optics.rs,render_compatibility.rs,flipbook_clock.rs,vfx.rs,vfx/**,smog/**,terrain/**,camera.rs}",
             "crates/client/tests/support/gpu_run.rs",
         ]),
@@ -319,7 +327,12 @@ SuiteCatalog(
             "crates/client/tests/support/gpu_run.rs",
         ]),
         // Its `shell_order_audit::gpu_tests` start the real renderer to check the pipeline cache.
-        "client_diagnostics/lib": (class: Gpu, test_threads: Some(4), triggers: [
+        // Exclusive (B-394), not a longer lock wait: the gate sets no `GPU_LOCK_TIMEOUT` per
+        // target, and the one flake was a child that never got the lock within 290 s while the
+        // lane overlapped another GPU target; alone the target passes (133 tests, recorded median
+        // 24 s). Evidence: ~/scratch/logs/gate/5e9757b15ab249d9702a02bbd3c2b7a739398d17/package/lanes.tsv and the
+        // client__*.log files there; DESIGN.md §4 B-394.
+        "client_diagnostics/lib": (class: Gpu, exclusive: true, test_threads: Some(4), triggers: [
             "crates/client/src/{bubble_shader.rs,render_compatibility.rs}",
             "crates/client/tests/support/gpu_run.rs",
         ]),

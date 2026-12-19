@@ -11,7 +11,10 @@
 //! not a ramp, no structure, not claimed). Every existing scenario was placed by that rule, so
 //! the builder must reproduce it cell for cell wherever it applies; that is what keeps every
 //! existing scenario's checksum unchanged. `shipped_scenarios_match_the_three_ring_oracle`
-//! checks it on every scenario under `assets/scenarios/`.
+//! checks it on every scenario under `assets/scenarios/`, with the clearance rule of B-390: a
+//! unit skips an oracle cell where its collision disc would overlap one already placed of the
+//! same movement layer ([`oracle_placement`]). The generated loadouts here use units no wider
+//! than half a cell, which never skip a cell, so the properties below test the plain oracle.
 //!
 //! ## Properties
 //! - **P1 (compatibility):** the first `min(n, oracle capacity)` placements equal the oracle's.
@@ -37,6 +40,7 @@ use std::collections::{BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
 
 use proptest::prelude::*;
+use sim_core::movement::MovementLayer;
 use sim_core::scenario::{
     build_world_with_catalogs, load_scenario_world, ring_perimeter, LoadoutUnit, PlayerSetup,
     ScenarioError, StartLoadout, StartLoadoutCatalog,
@@ -46,7 +50,7 @@ use sim_map::{
     validate_map, CellFlags, CliffLevel, MapCellSpec, MapDocument, MapEntityId, MapMetadata,
     MapResource, MapStartLocation, ResourceKind, TerrainKind,
 };
-use sim_types::{ShapeKind, UnitTypeId};
+use sim_types::{ShapeKind, SimScalar, SimVec2, UnitTypeId};
 
 /// Inner rings whose placement is pinned for compatibility.
 const INNER_RINGS: i32 = 3;
@@ -262,6 +266,46 @@ fn oracle_cells(world: &SimWorld, hall: Rect, level: CliffLevel) -> Vec<(i32, i3
         })
         .filter(|&(x, y)| terrain_p(world, level, x, y))
         .collect()
+}
+
+/// The three-ring oracle with B-390's clearance: walks [`oracle_cells`] in order and gives each
+/// of `units` (in spawn order) the next cell at whose centre its collision disc clears every disc
+/// already placed in the same movement layer (touching allowed). Returns the cells used.
+fn oracle_placement(
+    world: &SimWorld,
+    hall: Rect,
+    level: CliffLevel,
+    units: &[UnitTypeId],
+) -> Vec<(i32, i32)> {
+    let mut placed: Vec<(SimVec2, SimScalar, MovementLayer)> = Vec::new();
+    let mut cells = Vec::new();
+    let mut next = units.iter();
+    let Some(mut unit) = next.next() else {
+        return cells;
+    };
+    for (x, y) in oracle_cells(world, hall, level) {
+        let arch = world.catalog.get(*unit).expect("a placed unit's archetype");
+        let centre = SimVec2::new(
+            SimScalar::from_num(x) + SimScalar::HALF,
+            SimScalar::from_num(y) + SimScalar::HALF,
+        );
+        let radius = arch.collision_radius;
+        let layer = MovementLayer::from_mover(arch.default_locomotion().mover_type);
+        let clear = placed.iter().all(|&(other, other_radius, other_layer)| {
+            let reach = radius + other_radius;
+            other_layer != layer || other.distance_sq(centre) >= reach * reach
+        });
+        if !clear {
+            continue;
+        }
+        placed.push((centre, radius, layer));
+        cells.push((x, y));
+        match next.next() {
+            Some(following) => unit = following,
+            None => break,
+        }
+    }
+    cells
 }
 
 /// Other starts' inner zones: every start's footprint but `own`'s, grown by three cells.
@@ -645,7 +689,8 @@ fn assets_root() -> PathBuf {
 }
 
 /// Every shipped scenario, built from the real assets root by the production loader, places
-/// each player's units exactly where the three-ring oracle does (plan §4.3).
+/// each player's units exactly where the three-ring oracle with B-390's clearance does (plan
+/// §4.3).
 #[test]
 fn shipped_scenarios_match_the_three_ring_oracle() {
     let assets = assets_root();
@@ -665,9 +710,10 @@ fn shipped_scenarios_match_the_three_ring_oracle() {
             let Some((hall, level)) = hall_of(&world, slot) else {
                 continue;
             };
-            let cells: Vec<(i32, i32)> =
-                units_of(&world, slot).into_iter().map(|(_, c)| c).collect();
-            let oracle = oracle_cells(&world, hall, level);
+            let units = units_of(&world, slot);
+            let cells: Vec<(i32, i32)> = units.iter().map(|&(_, c)| c).collect();
+            let types: Vec<UnitTypeId> = units.iter().map(|&(t, _)| t).collect();
+            let oracle = oracle_placement(&world, hall, level, &types);
             assert!(
                 cells.len() <= oracle.len(),
                 "{}: slot {slot} reaches beyond ring 3",

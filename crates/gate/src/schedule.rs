@@ -735,6 +735,41 @@ mod tests {
         assert_eq!(start_of(&log, "c/a"), Some(17));
     }
 
+    /// L-2 beats L-5: a GPU job marked `exclusive` (B-394) runs first and alone under both lane
+    /// policies, and the shared lanes open only after it ends.
+    #[test]
+    fn an_exclusive_gpu_job_runs_alone_under_both_gpu_lane_policies() {
+        let none = &|_: u64, _: u64| None;
+        for policy in [GpuLanes::Serial, GpuLanes::Shared] {
+            let mut marked = job("x", TestClass::Gpu, 30, Some(1));
+            marked.exclusive = true;
+            let log = replay_lanes(
+                policy,
+                3,
+                vec![
+                    job("g1", TestClass::Gpu, 100, Some(1)),
+                    job("g2", TestClass::Gpu, 90, Some(1)),
+                    marked,
+                    job("s1", TestClass::Slow, 50, Some(1)),
+                ],
+                MemoryLimits::UNLIMITED,
+                none,
+            );
+            assert_eq!(
+                (start_of(&log, "c/x"), lane_of(&log, "c/x")),
+                (Some(0), Some(Lane::Exclusive)),
+                "{policy}: the exclusive job starts first, on the exclusive lane"
+            );
+            for name in ["c/g1", "c/g2", "c/s1"] {
+                assert_eq!(
+                    start_of(&log, name),
+                    Some(30),
+                    "{policy}: {name} waits for the exclusive job"
+                );
+            }
+        }
+    }
+
     #[test]
     fn an_idle_general_lane_takes_a_second_gpu_job_once_the_general_queue_is_empty() {
         let log = replay(

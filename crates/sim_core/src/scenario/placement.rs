@@ -30,6 +30,12 @@
 //!   [`ScenarioError::NotEnoughSpawnCells`] with the counts; no world is returned.
 //! - Integer cell arithmetic only; the region is a `Vec<bool>` and a `VecDeque`, built at most
 //!   once per player at setup and never during a tick.
+//! - **No two starting bodies overlap (B-390).** [`SpawnClaims`] records every placed unit's
+//!   disc; a cell is taken only when the unit's disc at the cell centre clears every placed disc
+//!   of the same movement layer (`distance >= r_a + r_b`, touching allowed). One unit per cell
+//!   leaves cell centres 1 world unit apart, so this skips cells only for units whose radii sum
+//!   past 1 (a Siege Tank analogue's 0.875, a Lurker analogue's 0.9375); loadouts of smaller
+//!   units are placed exactly as before.
 
 use std::collections::{BTreeSet, VecDeque};
 
@@ -37,7 +43,85 @@ use sim_map::{CellFlags, MapDocument, MapEntityId, TerrainKind};
 use sim_types::{PlayerId, SimScalar, SimVec2, UnitTypeId};
 
 use super::{ring_perimeter, PlacedHall, ScenarioError, INNER_RING_COUNT};
+use crate::movement::MovementLayer;
 use crate::world::SimWorld;
+
+/// A starting unit's disc as placed: centre and collision radius in world units, and the
+/// movement layer whose bodies it shares space with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct PlacedBody {
+    centre: SimVec2,
+    radius: SimScalar,
+    layer: MovementLayer,
+}
+
+/// What the starting units of one build have taken so far, across every player: the cells they
+/// stand on and their discs (B-390).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(super) struct SpawnClaims {
+    /// Cells holding a starting unit, `(x, y)`.
+    cells: BTreeSet<(u32, u32)>,
+    /// Every placed unit's disc, in placement order.
+    bodies: Vec<PlacedBody>,
+}
+
+impl SpawnClaims {
+    /// No cell and no body taken.
+    pub(super) fn new() -> Self {
+        Self::default()
+    }
+
+    /// Whether `cell` already holds a starting unit.
+    pub(super) fn holds(&self, cell: (u32, u32)) -> bool {
+        self.cells.contains(&cell)
+    }
+
+    /// Spawns a `unit_type` of player `slot` at the centre of the unclaimed `cell` when its disc
+    /// (the archetype's `collision_radius`, world units) clears every placed disc of the same
+    /// movement layer, and claims the cell; otherwise leaves the world unchanged. Returns
+    /// whether the unit was spawned.
+    ///
+    /// # Errors
+    /// [`ScenarioError::Spawn`] when `unit_type` is not in the world's catalog or cannot be
+    /// spawned.
+    // PERFORMANCE RATIONALE:
+    // Why: A starting loadout holds a few dozen units and this runs once per candidate cell at
+    //      setup only, never during a tick.
+    // What: A linear scan of the placed discs instead of a spatial index.
+    // Trade-off: O(units × candidate cells) at setup, negligible against map conversion.
+    pub(super) fn try_spawn(
+        &mut self,
+        world: &mut SimWorld,
+        slot: u8,
+        unit_type: UnitTypeId,
+        cell: (u32, u32),
+    ) -> Result<bool, ScenarioError> {
+        let archetype = world.catalog.get(unit_type)?;
+        let body = PlacedBody {
+            centre: SimVec2::new(
+                SimScalar::from_num(cell.0) + SimScalar::HALF,
+                SimScalar::from_num(cell.1) + SimScalar::HALF,
+            ),
+            radius: archetype.collision_radius,
+            layer: MovementLayer::from_mover(archetype.default_locomotion().mover_type),
+        };
+        if self.holds(cell) || !self.clears(body) {
+            return Ok(false);
+        }
+        world.spawn_unit(unit_type, PlayerId(slot), body.centre)?;
+        self.cells.insert(cell);
+        self.bodies.push(body);
+        Ok(true)
+    }
+
+    /// Whether `body` overlaps no placed body of its layer; discs that only touch are clear.
+    fn clears(&self, body: PlacedBody) -> bool {
+        self.bodies.iter().all(|placed| {
+            let reach = placed.radius + body.radius;
+            placed.layer != body.layer || placed.centre.distance_sq(body.centre) >= reach * reach
+        })
+    }
+}
 
 /// An inclusive rectangle of cells in signed cell coordinates; it may extend past the map edge.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -217,8 +301,9 @@ fn hall_region(world: &SimWorld, hall: &PlacedHall, rules: &OuterRingRules) -> H
 
 /// Places `units[placed..]` for player `slot` on rings `INNER_RING_COUNT + 1, …` around `hall`,
 /// each ring in [`ring_perimeter`] order, on cells of the hall's ground region that hold no
-/// resource node or watchtower and are not in `claimed_cells`. Units keep loadout order and are
-/// spawned at the cell centre; every used cell is added to `claimed_cells`.
+/// resource node or watchtower and that `claims` admits ([`SpawnClaims::try_spawn`]: not held,
+/// and the unit's disc clears every placed one). Units keep loadout order and are spawned at the
+/// cell centre; every used cell and disc is added to `claims`.
 ///
 /// `placed` is the number of units rings 1 to 3 already placed. The inner zone of the hall's own
 /// start location (`hall.start`) is not reserved against it.
@@ -232,7 +317,7 @@ pub(super) fn place_outer_rings(
     hall: &PlacedHall,
     units: &[UnitTypeId],
     mut placed: usize,
-    claimed_cells: &mut BTreeSet<(u32, u32)>,
+    claims: &mut SpawnClaims,
     rules: &OuterRingRules,
 ) -> Result<(), ScenarioError> {
     let region = hall_region(world, hall, rules);
@@ -250,16 +335,12 @@ pub(super) fn place_outer_rings(
             let Some(cell) = region.member_cell(x, y) else {
                 continue;
             };
-            if rules.point_cells.contains(&cell) || claimed_cells.contains(&cell) {
+            if rules.point_cells.contains(&cell) {
                 continue;
             }
-            let pos = SimVec2::new(
-                SimScalar::from_num(cell.0) + SimScalar::HALF,
-                SimScalar::from_num(cell.1) + SimScalar::HALF,
-            );
-            world.spawn_unit(unit_type, PlayerId(slot), pos)?;
-            claimed_cells.insert(cell);
-            placed += 1;
+            if claims.try_spawn(world, slot, unit_type, cell)? {
+                placed += 1;
+            }
         }
     }
     if placed < units.len() {
@@ -275,7 +356,6 @@ pub(super) fn place_outer_rings(
 #[cfg(test)]
 #[allow(clippy::expect_used)]
 mod tests {
-    use std::collections::BTreeSet;
 
     use sim_map::{
         CellFlags, CliffLevel, MapCellSpec, MapDocument, MapEntityId, MapMetadata, MapResource,
@@ -287,7 +367,8 @@ mod tests {
         build_world_with_catalogs, place_ring_units, ring_perimeter, LoadoutUnit, PlacedHall,
         PlayerSetup, ScenarioError, StartLoadout, StartLoadoutCatalog,
     };
-    use super::OuterRingRules;
+    use super::{OuterRingRules, SpawnClaims};
+    use crate::movement::MovementLayer;
     use crate::world::SimWorld;
 
     /// The hall of slot 0 on every map here: a 5x5 dome on the 5x5 start at `(6, 6)`.
@@ -550,7 +631,7 @@ mod tests {
         });
         let rules = OuterRingRules::from_document(&doc);
         let units = vec![roster.first_type; 106];
-        let mut claimed = BTreeSet::new();
+        let mut claimed = SpawnClaims::new();
         place_ring_units(&mut world, 0, &hall, &units, &mut claimed, &rules)?;
 
         let cells = cells_of(&world, 0);
@@ -616,14 +697,28 @@ mod tests {
         let (mut world, hall) = bare_hall(&roster);
         moat(&mut world, 5);
         let units = vec![roster.first_type; 144];
-        place_ring_units(&mut world, 0, &hall, &units, &mut BTreeSet::new(), &rules)?;
+        place_ring_units(
+            &mut world,
+            0,
+            &hall,
+            &units,
+            &mut SpawnClaims::new(),
+            &rules,
+        )?;
         let cells = cells_of(&world, 0);
         assert_eq!(cells, rings(1..=4));
 
         let (mut world, hall) = bare_hall(&roster);
         moat(&mut world, 5);
         let units = vec![roster.first_type; 150];
-        let result = place_ring_units(&mut world, 0, &hall, &units, &mut BTreeSet::new(), &rules);
+        let result = place_ring_units(
+            &mut world,
+            0,
+            &hall,
+            &units,
+            &mut SpawnClaims::new(),
+            &rules,
+        );
         assert!(matches!(
             result,
             Err(ScenarioError::NotEnoughSpawnCells {
@@ -657,7 +752,14 @@ mod tests {
         // Rings 1 to 5 hold 200 cells; three are abyss.
         let free = 200 - 3;
         let units = vec![roster.first_type; 250];
-        let result = place_ring_units(&mut world, 0, &hall, &units, &mut BTreeSet::new(), &rules);
+        let result = place_ring_units(
+            &mut world,
+            0,
+            &hall,
+            &units,
+            &mut SpawnClaims::new(),
+            &rules,
+        );
         assert!(
             matches!(
                 result,
@@ -681,6 +783,118 @@ mod tests {
         assert_eq!(expected.len(), 200, "rings 1 to 5 of a 5x5 hall");
         assert_eq!(cells, expected);
         assert!(cells.iter().all(|&c| ring_of(c) <= 5));
+        Ok(())
+    }
+
+    /// The shipped ground and air mobile archetypes of the largest collision radius, as
+    /// `(slug, type, radius)`.
+    fn widest(layer: MovementLayer) -> (String, UnitTypeId, sim_types::SimScalar) {
+        let catalog = crate::test_support::shipped_catalogs().units;
+        let widest = catalog
+            .archetypes()
+            .filter(|a| {
+                matches!(a.shape, ShapeKind::UnitSphere)
+                    && MovementLayer::from_mover(a.default_locomotion().mover_type) == layer
+            })
+            .max_by_key(|a| a.collision_radius)
+            .expect("invariant: the shipped catalog has mobile units of both layers");
+        (
+            widest.slug.clone(),
+            widest.unit_type_id,
+            widest.collision_radius,
+        )
+    }
+
+    /// B-390: a loadout of units wider than half a cell skips the cells their discs would
+    /// overlap, so no two start overlapping; with radii of at most one cell, every other cell of
+    /// ring 1 is taken.
+    #[test]
+    fn wide_units_skip_cells_their_discs_would_overlap() -> Result<(), ScenarioError> {
+        let (slug, _, radius) = widest(MovementLayer::Ground);
+        let half = sim_types::SimScalar::HALF;
+        assert!(
+            radius > half && radius <= sim_types::SimScalar::ONE,
+            "the widest shipped ground unit ({slug}, {radius:?}) is wider than half a cell and at most one"
+        );
+        let doc = document((24, 24));
+        let loadouts = StartLoadoutCatalog {
+            loadouts: vec![StartLoadout {
+                slug: "p0".to_string(),
+                display_name: "p0".to_string(),
+                editor_default: true,
+                town_hall: roster().hall,
+                units: vec![LoadoutUnit { slug, count: 10 }],
+                starting_resources: None,
+            }],
+        };
+        let players = [PlayerSetup {
+            player_slot: 0,
+            loadout_slug: "p0".to_string(),
+        }];
+        let catalogs = crate::test_support::shipped_catalogs();
+        let world = build_world_with_catalogs(
+            &doc,
+            &loadouts,
+            &players,
+            3,
+            catalogs.units,
+            catalogs.upgrades,
+        )?;
+        let cells = cells_of(&world, 0);
+        assert_eq!(cells.len(), 10, "every unit is placed");
+        let ring_one = rings(1..=1);
+        assert_eq!(
+            cells[..2],
+            [ring_one[0], ring_one[2]],
+            "every other cell of ring 1"
+        );
+        let units: Vec<_> = world
+            .entities
+            .values()
+            .filter(|e| e.owner == PlayerId(0) && !world.map.structures().contains_key(&e.id))
+            .collect();
+        for (i, a) in units.iter().enumerate() {
+            for b in &units[i + 1..] {
+                let reach = radius + radius;
+                assert!(
+                    a.position.distance_sq(b.position) >= reach * reach,
+                    "{:?} at {:?} overlaps {:?} at {:?}",
+                    a.id,
+                    a.position,
+                    b.id,
+                    b.position
+                );
+            }
+        }
+        Ok(())
+    }
+
+    /// B-390: [`SpawnClaims::try_spawn`] refuses a held cell and a disc that overlaps a placed one
+    /// of the same layer, and admits one of the other layer, which shares no space with it.
+    #[test]
+    fn a_claim_refuses_overlap_only_within_a_layer() -> Result<(), ScenarioError> {
+        let roster = roster();
+        let (_, ground, _) = widest(MovementLayer::Ground);
+        let (_, air, _) = widest(MovementLayer::Air);
+        let (mut world, _) = bare_hall(&roster);
+        let mut claims = SpawnClaims::new();
+        assert!(claims.try_spawn(&mut world, 0, ground, (2, 2))?);
+        assert!(claims.holds((2, 2)));
+        assert!(
+            !claims.try_spawn(&mut world, 0, roster.first_type, (2, 2))?,
+            "held cell"
+        );
+        assert!(
+            !claims.try_spawn(&mut world, 0, ground, (3, 2))?,
+            "overlapping disc"
+        );
+        assert!(!claims.holds((3, 2)), "a refused cell stays free");
+        assert!(claims.try_spawn(&mut world, 0, air, (3, 2))?, "other layer");
+        assert!(
+            claims.try_spawn(&mut world, 0, ground, (4, 2))?,
+            "two cells apart"
+        );
+        assert_eq!(cells_of(&world, 0), [(2, 2), (3, 2), (4, 2)]);
         Ok(())
     }
 }
