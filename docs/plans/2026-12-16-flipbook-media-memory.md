@@ -950,7 +950,7 @@ Columns of each row:
 The sheet also carries 2-second side-by-side animations (24 fps, D-8 blending) of the 8 most-changed rows. Its index
 lists the reported D-7 and D-7′ numbers of each row.
 
-**Acceptance.** The owner answers [Q0241](../questions/open/0241-bc7-sheet-history-and-small-gpus.md) (a). Until then
+**Acceptance.** The owner answers [Q0241](../questions/closed/0241-bc7-sheet-history-and-small-gpus.md) (a). Until then
 the game does not switch: no KTX2 is committed under `assets/`, and WP2 does not merge to `main`. The code of WP2,
 WP3, WP-M1 and WP4 may be built and merged meanwhile, on fixtures, as long as it does not make the client read
 shipped KTX2s.
@@ -1097,7 +1097,7 @@ records; audited `InterimPlaceholder`, labelled in the client).
 - **Q0240** moves to `closed/`. Its resolution: answered by the owner's Q0237 (b) and (d) (2026-12-17). The answer is
   option (e): BC7 everywhere; D-7 and D-7′ are reported only; the owner's look at the sheet is the acceptance; the
   RGBA8 fallback applies only to identities the owner names. This is Amendment 2 §A2.3.
-- **[Q0241](../questions/open/0241-bc7-sheet-history-and-small-gpus.md)** asks three things:
+- **[Q0241](../questions/closed/0241-bc7-sheet-history-and-small-gpus.md)** asks three things:
   - (a) the owner's look at the sheet (accept, accept except named identities, or reject). Default: nothing switches
     until answered.
   - (b) rewrite the game repository's history to drop the old PNG blobs. Default: no.
@@ -1578,3 +1578,69 @@ nothing; the opaque fixture of `stance_gpu_tests` and `cliff_contact_gpu_tests` 
 - `b388_…` and `c4_…` on a bundle with GPU files depend on `shipped_media()` applying the whole-catalog working set; at
   48 frames (WP-O) the whole catalog at mip 0 may exceed a CI process's memory (§A2.2), and those tests should then
   walk faction by faction as the WP3 cycling test does.
+
+## As built: WP1b (branch `media-memory-wp1b`, 2026-12-19): the converted set
+
+The owner answered [Q0241](../questions/closed/0241-bc7-sheet-history-and-small-gpus.md) (a) "accept" for all units,
+with no `accept except` list (`732139d9`). WP1b commits the converted set on one integration tip that holds the whole
+unlanded stack, so that it can be gated and landed at once.
+
+- **The stack.** `media-memory-wp1b` = `damaged-media-wp3` (`5e8beaf7`: this plan's WP1, WP2, WP3, WP5, WP-M1, the
+  damaged-media plan's WP1–WP3 and companion composition) + `media-memory-wpm2` (`f22e7b1c`; the plan's two
+  appended As-built sections both kept) + `origin/main` (`444060c3`). §A2.8 and the damaged-media plan's A2.4 allow all
+  of it once WP1b is in; WP-M3 (the PNG move) and WP4 (already in another batch) are not part of it.
+  - **Decision (merge, charter §8):** `main`'s B-399 (a renderer-less app keeps no atlas bytes) and B-401 (PNG reads
+    and decodes on a worker pool) were written against the PNG-only loader. Both are kept inside the residency loader:
+    `PreparedMedia::Gpu` admits an identity with a GPU file from it with nothing decoded ahead, the PNG path keeps the
+    worker pool, and `AtlasPixels::apply` drops the bytes of **every** array a renderer-less app adds, PNG-decoded or a
+    resident GPU file (`Residency` carries the `AtlasPixels`), since a headless test client making a working set
+    resident would otherwise hold its levels exactly as B-399 describes.
+  - **Decision:** `ClientMediaStatus::require` reports a missing action before residency (a fact of the admitted
+    manifest, whatever is resident).
+- **The encode, once, nothing tuned** (`~/scratch/media-memory-wp1b/run/run.sh`, binary from `444060c3`):
+  `encode-gpu --all --jobs 12 --report` over a scratch copy of `assets/textures/`, then `--check --exact`. 153 atlases
+  BC7_SRGB, 0 RGBA8 (`gpu_format: (rgba8: [])`, the answer's empty list, unchanged), 336.4 MiB on disk, 922.5 MiB of
+  levels; encode 1,289 s. Evidence §8.
+- **"Byte-identical to the sheet's encode", as checked.** The sheet's files (`run4`, WP1 code `72aeaf82`) are
+  untrimmed; this tree holds WP5, whose files keep only the content rectangle, so whole files cannot be byte-equal.
+  What the owner judged is preserved exactly and is checked by a scratch comparator
+  (`~/scratch/media-memory-wp1b/compare/`): **152 of 153 files hold, at levels 0–3 inside their rectangle, exactly
+  run4's BC7 blocks** (validated first: WP5's scratch encode against run4 153 of 153; a flipped byte is caught), and
+  the same 152 are byte-equal to WP5's scratch encode. Levels 4 and up differ by WP5's block alignment, as its As built
+  records. The 153rd, `twin_soul_avatar`, has a new master: `main` replaced its interim placeholder with g3 media on
+  2026-12-18, after the sheet; it is encoded by the same code, and the owner's answer covers all units. `--check
+  --exact` on this tree reproduces every file byte for byte.
+- **Committed:** 152 KTX2s under `assets/textures/` (329.2 MiB), every atlas with a provenance record.
+  - **Decision (charter §8): `concept_video` stays on its PNG master.** It is not a unit and has no provenance record,
+    and a GPU file is admitted by the record's digest (§A2.4), so it could never be admitted; WP-M2's note left the
+    choice to WP1b. Its KTX2 (7.2 MiB) is not shipped, and the Lab portrait readback of `lab_portrait_gpu_tests`, which
+    reads the concept atlas, stays RGBA8 (WP-M2's raw-copy BC7 readback is not needed). WP-M3 decides its record and
+    move with the other masters.
+- **The shipped-set check** (`media_tests::every_shipped_atlas_ships_a_gpu_file_its_check_and_admission_accept`): every
+  atlas with a record ships `<name>.ktx2`, `check_atlas` (no measuring) accepts it against master, manifest and
+  `gpu_format`, the client's `read_unit_gpu_media` admits it; no KTX2 without a record or manifest; `gpu_format.rgba8`
+  names only shipped atlases.
+- **Tests changed with the shipped set:** `runtime_media_tests` boots on the shipped bundle now make the catalog's
+  atlases resident (`update_resident`, `make_catalog_resident`; startup uploads no GPU file, D-4); C-4 and the BC7
+  admission and cycling tests check a GPU array's descriptor and count its bytes from the descriptor
+  (`array_bytes`), since the renderer-less test app keeps none.
+- **Gap found by shipping, fixed here (WP3 D-4): the smog showcase.** It chose its actors at startup by
+  `require` (resident and bound), which no GPU atlas is at startup, so every client stopped with "no admitted mobile
+  unit has its own media for the smog showcase". It now chooses by admission (`ClientMediaStatus::admits`: admitted and
+  authors Walk), records them (`smog::SmogShowcaseActors`), the residency adds their factions to the Visual Lab's
+  working set while the showcase runs, and `smog::bind_smog_bubble_media_system` rebinds a showcase bubble's material
+  (texture and uniform) when its identity's resident atlas changes; it writes nothing in steady state.
+- **Left open at hand-back (next round, recorded in `~/scratch/media-memory-wp1b/STATE.md`):**
+  - **The live battle's working set is only the loadouts' factions** (`CommittedBattleMetadata::factions`). A unit of
+    another faction in the world (the tests spawn catalog-chosen units such as `psi_grey`, `mothership_carrier`,
+    `flying_saucer` directly; a map placement could do the same) stops the match: "the atlas of … is not resident: no
+    session's media working set includes it". Proposed: the residency also takes the factions of the identities in
+    the session's published snapshot, and a bubble whose atlas is not yet resident waits a frame rather than failing.
+    This changes D-4's behaviour, so it needs a short amendment before it is built. Targets: `render_pool_tests`
+    (8), `sync_steady_state_tests` (5), `battle_card_tests` (2), `runtime_battle_tests` (1).
+  - Two radv GPU children time out at 240 s with the shipped set (`round2_visual_tests::test_real_gpu_startup_and_frame_limit_30`
+    `client --lab --max-frames 30`, `runtime_battle_tests::production_plugin_schedule_initializes_terrain_and_restores_tab_camera`);
+    not yet diagnosed (load average about 100 during the run; may be the Lab working set's first upload or a wait on
+    residency).
+- **Register:** B-392 fixed (shipped atlases carry their mip chain); B-401's cause is gone (no shipped unit atlas is
+  decoded at startup) and its radv limit stays at 240 s until WP6 measures the children.

@@ -37,8 +37,8 @@
 //!   resident.
 
 use super::{
-    gpu_texture_array, read_gpu_files, AtlasKind, AtlasOrigin, AtlasSource, ClientMediaError,
-    ClientMediaStatus, FlipbookRegistry, MediaDevice, ModeAtlas, UploadKey,
+    gpu_texture_array, read_gpu_files, AtlasKind, AtlasOrigin, AtlasPixels, AtlasSource,
+    ClientMediaError, ClientMediaStatus, FlipbookRegistry, MediaDevice, ModeAtlas, UploadKey,
 };
 use crate::battle_pipeline::session::BattleSession;
 use crate::bubble_shader::ContentWindow;
@@ -191,18 +191,22 @@ pub(super) struct Residency {
     directory: PathBuf,
     /// The device the files were admitted for.
     device: MediaDevice,
+    /// Whether uploaded arrays keep their levels' bytes (none without a renderer, B-399).
+    pixels: AtlasPixels,
     /// The ladder index of the tier the resident GPU atlases were uploaded at.
     tier: Option<usize>,
 }
 
 impl Residency {
-    /// An empty residency for the bundle directory `directory` and `device`.
-    pub(super) fn new(directory: &Path, device: MediaDevice) -> Self {
+    /// An empty residency for the bundle directory `directory` and `device`, whose uploads keep
+    /// their bytes as `pixels` says.
+    pub(super) fn new(directory: &Path, device: MediaDevice, pixels: AtlasPixels) -> Self {
         Self {
             resident: BTreeMap::new(),
             gpu: BTreeMap::new(),
             directory: directory.to_owned(),
             device,
+            pixels,
             tier: None,
         }
     }
@@ -319,7 +323,8 @@ impl Residency {
             }
             .into());
         }
-        let array = gpu_texture_array(&texture);
+        let mut array = gpu_texture_array(&texture);
+        self.pixels.apply(&mut array);
         let source = AtlasSource {
             origin: AtlasOrigin::Ktx2 { master_sha256 },
             size: array.texture_descriptor.size,
@@ -506,6 +511,7 @@ pub fn apply_media_residency_system(
     budget: Option<Res<'_, MediaBudget>>,
     session: Option<Res<'_, BattleSession>>,
     lab: Option<Res<'_, LabState>>,
+    smog_actors: Option<Res<'_, crate::smog::SmogShowcaseActors>>,
     status: Option<ResMut<'_, ClientMediaStatus>>,
     registry: Option<ResMut<'_, FlipbookRegistry>>,
     mut images: ResMut<'_, Assets<Image>>,
@@ -528,13 +534,25 @@ pub fn apply_media_residency_system(
     }
     if let Some(lab) = &lab {
         match lab.current_tab {
-            LabTab::VisualLab => requests.requested.extend(
-                requests
-                    .lineup
-                    .archetypes(&catalog.0)
-                    .take(LAB_LINEUP_SLOTS)
-                    .map(|archetype| archetype.faction),
-            ),
+            LabTab::VisualLab => {
+                requests.requested.extend(
+                    requests
+                        .lineup
+                        .archetypes(&catalog.0)
+                        .take(LAB_LINEUP_SLOTS)
+                        .map(|archetype| archetype.faction),
+                );
+                // The smog showcase's bubbles, while it runs (see `SmogShowcaseActors`).
+                if let Some(actors) = smog_actors.as_ref().filter(|_| lab.smog_bouncing_active) {
+                    requests.requested.extend(
+                        actors
+                            .0
+                            .iter()
+                            .filter_map(|&id| catalog.0.get(id).ok())
+                            .map(|archetype| archetype.faction),
+                    );
+                }
+            }
             LabTab::SwarmStressTest if lab.swarm_active => requests
                 .requested
                 .extend(swarm_archetype(&catalog.0).map(|archetype| archetype.faction)),

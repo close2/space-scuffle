@@ -396,8 +396,8 @@ const WEBGPU_MAX_ARRAY_LAYERS: u32 = 256;
 
 /// Asserts that atlas `name` holds every frame of `meta` at 512 × 512 within WebGPU's default
 /// limits, read on admission's path without decoding a texel (plan
-/// `2026-12-16-flipbook-media-memory.md`, WP-M2): a GPU file's header (one 512-texel layer per
-/// frame) when `<name>.ktx2` ships, else the PNG master's header (a vertical strip).
+/// `2026-12-16-flipbook-media-memory.md`, WP-M2): a GPU file's header (one layer per frame, the
+/// frame's content rectangle, WP5) when `<name>.ktx2` ships, else the PNG master's header (a vertical strip).
 fn assert_atlas_shape(textures_dir: &std::path::Path, name: &str, meta: &FlipbookAtlasMeta) {
     let gpu = asset_baker::gpu_media::has_gpu_media(textures_dir, name)
         .unwrap_or_else(|error| panic!("{name}: atlas name: {error}"));
@@ -406,9 +406,20 @@ fn assert_atlas_shape(textures_dir: &std::path::Path, name: &str, meta: &Flipboo
             .unwrap_or_else(|error| panic!("{name}: GPU file must be admitted: {error}"));
         let header = &files.header;
         assert_eq!(
-            (header.width, header.height),
+            (meta.frame_width, meta.frame_height),
             (512, 512),
-            "{name} layers must be exactly 512 × 512"
+            "{name} frames must be exactly 512 × 512"
+        );
+        // A trimmed file's layer is its content rectangle inside the 512-px frame (WP5, D-3).
+        let rect = files.content_rect;
+        assert_eq!(
+            (header.width, header.height),
+            (rect.width, rect.height),
+            "{name} layers must be its content rectangle"
+        );
+        assert!(
+            rect.fits(meta.frame_width, meta.frame_height),
+            "{name}: content rectangle {rect:?} lies inside the frame"
         );
         assert_eq!(
             header.layers, meta.total_frames,

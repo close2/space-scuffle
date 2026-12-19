@@ -310,6 +310,40 @@ impl ClientMediaStatus {
         )
     }
 
+    /// Whether `unit_type`'s media is admitted and authors `action`, whatever is resident: the
+    /// check for a consumer that chooses identities before a working set makes them resident
+    /// (the smog showcase at startup, D-4). [`Self::require`] adds the residency and binding
+    /// checks a draw needs. Performs no I/O.
+    ///
+    /// # Errors
+    /// [`ClientMediaError::UnknownIdentity`] for an identity outside the catalog;
+    /// [`ClientMediaError::Unavailable`] for a failed admission or a missing action.
+    pub fn admits(&self, unit_type: UnitTypeId, action: AnimState) -> Result<(), ClientMediaError> {
+        let entry = self
+            .entries
+            .get(&unit_type)
+            .ok_or(ClientMediaError::UnknownIdentity { unit_type })?;
+        Self::admitted_with(entry, action).map(|_| ())
+    }
+
+    /// `entry`'s admission when it is admitted and authors `action`.
+    fn admitted_with(entry: &Entry, action: AnimState) -> Result<&Admitted, ClientMediaError> {
+        let admitted =
+            entry
+                .admission
+                .as_ref()
+                .map_err(|source| ClientMediaError::Unavailable {
+                    slug: entry.audit.slug.clone(),
+                    source: source.clone(),
+                })?;
+        asset_baker::media::require_action(&admitted.metadata, &admitted.metadata_path, action)
+            .map_err(|source| ClientMediaError::Unavailable {
+                slug: entry.audit.slug.clone(),
+                source: Arc::new(source),
+            })?;
+        Ok(admitted)
+    }
+
     /// Whether every action the simulation can publish for `unit_type` is admitted.
     ///
     /// The tick driver refuses a snapshot action by action, so an identity is presentable only
@@ -368,14 +402,9 @@ impl ClientMediaStatus {
         texture: Option<&Handle<Image>>,
         action: AnimState,
     ) -> Result<(), ClientMediaError> {
-        let admitted =
-            entry
-                .admission
-                .as_ref()
-                .map_err(|source| ClientMediaError::Unavailable {
-                    slug: entry.audit.slug.clone(),
-                    source: source.clone(),
-                })?;
+        // A missing action is a fact of the admitted manifest, whatever is resident, so it is
+        // reported before residency.
+        let admitted = Self::admitted_with(entry, action)?;
         // Under a tier with damaged clips the identity is resident composed with its companion
         // and bound with the composed manifest ([`companion`]); otherwise plain.
         let composed = entry.companion.as_ref().and_then(|companion| {
@@ -399,11 +428,7 @@ impl ClientMediaStatus {
                 slug: entry.audit.slug.clone(),
             });
         }
-        asset_baker::media::require_action(&admitted.metadata, &admitted.metadata_path, action)
-            .map_err(|source| ClientMediaError::Unavailable {
-                slug: entry.audit.slug.clone(),
-                source: Arc::new(source),
-            })
+        Ok(())
     }
 
     /// The distinct uploads of the working set `set` with the concept control (plan
@@ -510,6 +535,27 @@ pub enum AtlasPixels {
 }
 
 impl AtlasPixels {
+    /// Drops the pixel bytes of the atlas texture array `array` under
+    /// [`AtlasPixels::DescriptorOnly`], keeping its descriptor, view and usage; leaves it whole
+    /// under [`AtlasPixels::Upload`]. Every atlas array the client adds, from a PNG master or a
+    /// GPU file ([`residency`]), passes through here.
+    // PERFORMANCE RATIONALE:
+    // Why: an app without a renderer never extracts or uploads an atlas, so a RENDER_WORLD array
+    //   keeps its bytes in the main world for the app's whole life: 4.66 GiB for the 152 shipped
+    //   atlases per headless client, and libtest runs one client per test thread, which took
+    //   twelve client test targets past CI's 13 GiB per-target limit (B-399). A working set of
+    //   GPU files made resident in such an app would hold its levels alike.
+    // What: such an app adds the array with its full descriptor and no pixel bytes.
+    // Trade-off: a headless app cannot read an atlas's pixels back from `Assets<Image>`; nothing
+    //   in the client does, the recorded `AtlasSource` (PNG digest or master SHA-256, and the
+    //   shape) identifies each array, and tests that need the bytes build them with
+    //   `texture_array` or `gpu_texture_array` from the loader.
+    pub fn apply(self, array: &mut Image) {
+        if self == Self::DescriptorOnly {
+            array.data = Vec::new();
+        }
+    }
+
     /// [`AtlasPixels::Upload`] when the app has a render device, else
     /// [`AtlasPixels::DescriptorOnly`].
     #[must_use]
@@ -540,7 +586,7 @@ pub fn load_registry(
     policy: MediaFailurePolicy,
 ) -> (FlipbookRegistry, ClientMediaStatus) {
     let mut registry = FlipbookRegistry::default();
-    let mut residency = Residency::new(directory, device);
+    let mut residency = Residency::new(directory, device, pixels);
     let mut atlases = SharedAtlases::new(pixels);
     let concept_media = atlases.admit(directory, CONCEPT_SLUG, device, None, images);
     let slugs: Vec<&str> = catalog
@@ -1231,18 +1277,7 @@ fn upload_atlas(
     pixels: AtlasPixels,
 ) -> (Handle<Image>, AtlasSource) {
     let mut array = texture_array(metadata, rgba);
-    // PERFORMANCE RATIONALE:
-    // Why: an app without a renderer never extracts or uploads an atlas, so a RENDER_WORLD array
-    //   keeps its bytes in the main world for the app's whole life: 4.66 GiB for the 152 shipped
-    //   atlases per headless client, and libtest runs one client per test thread, which took
-    //   twelve client test targets past CI's 13 GiB per-target limit (B-399).
-    // What: such an app adds the array with its full descriptor and no pixel bytes.
-    // Trade-off: a headless app cannot read an atlas's pixels back from `Assets<Image>`; nothing
-    //   in the client does, the recorded `AtlasSource` (PNG digest and shape) identifies each
-    //   array, and tests that need the bytes build them with `texture_array` from the loader.
-    if pixels == AtlasPixels::DescriptorOnly {
-        array.data = Vec::new();
-    }
+    pixels.apply(&mut array);
     let source = AtlasSource {
         origin: AtlasOrigin::Png {
             blake3: png_digest.to_owned(),

@@ -210,7 +210,7 @@ fn exact_registry_preserves_unavailable_ids_and_rejects_changed_bindings() -> Te
         LabState::default(),
         MediaFailurePolicy::default(),
     )?;
-    app.update();
+    update_resident(&mut app)?;
     let status = app.world().resource::<ClientMediaStatus>();
     let registry = app.world().resource::<FlipbookRegistry>();
     status.require(registry, id, AnimState::Idle)?;
@@ -259,29 +259,47 @@ fn shipped_media() -> Result<(App, UnitCatalog), Box<dyn std::error::Error>> {
     )?;
     app.update();
     if ships_gpu_files()? {
-        // WP3 part 2 (D-4): startup uploads no GPU file. Make every shipped atlas resident at
-        // full size (the first tier, from mip 0), as a session showing all of them would, so the
-        // checks below see every upload.
-        let default = client::media_budget::MediaBudget::load(
-            &root(),
-            &client::media_budget::BudgetSelection::default(),
-        )?;
-        let full = client::media_budget::MediaBudget::load(
-            &root(),
-            &client::media_budget::BudgetSelection {
-                tier: Some(default.tiers.first().ok_or("a budget tier")?.name.clone()),
-                ..client::media_budget::BudgetSelection::default()
-            },
-        )?;
-        let factions: Vec<_> = catalog
-            .archetypes()
-            .map(|arch| arch.faction)
-            .collect::<std::collections::BTreeSet<_>>()
-            .into_iter()
-            .collect();
-        apply_set(&mut app, &factions, &full)?;
+        make_catalog_resident(&mut app)?;
     }
     Ok((app, catalog))
+}
+
+/// The shipped budget with its first tier forced (full size, from mip 0).
+fn first_tier_budget() -> Result<client::media_budget::MediaBudget, Box<dyn std::error::Error>> {
+    let default = client::media_budget::MediaBudget::load(
+        &root(),
+        &client::media_budget::BudgetSelection::default(),
+    )?;
+    Ok(client::media_budget::MediaBudget::load(
+        &root(),
+        &client::media_budget::BudgetSelection {
+            tier: Some(default.tiers.first().ok_or("a budget tier")?.name.clone()),
+            ..client::media_budget::BudgetSelection::default()
+        },
+    )?)
+}
+
+/// Makes every atlas `app`'s catalog admits resident at the first tier, as a session showing
+/// all of them would: startup uploads no GPU file (WP3 part 2, D-4), and since work package 1b
+/// every shipped identity has one.
+fn make_catalog_resident(app: &mut App) -> TestResult {
+    let factions: Vec<_> = app
+        .world()
+        .resource::<client::CatalogResource>()
+        .0
+        .archetypes()
+        .map(|arch| arch.faction)
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    apply_set(app, &factions, &first_tier_budget()?)?;
+    Ok(())
+}
+
+/// Runs `app`'s startup, then [`make_catalog_resident`].
+fn update_resident(app: &mut App) -> TestResult {
+    app.update();
+    make_catalog_resident(app)
 }
 
 /// Whether the shipped bundle has any GPU file (`*.ktx2`); none does before work package 1b.
@@ -339,7 +357,7 @@ fn presentable_refuses_an_identity_without_media() -> TestResult {
         LabState::default(),
         MediaFailurePolicy::default(),
     )?;
-    app.update();
+    update_resident(&mut app)?;
     presentable(&app, kept.unit_type_id)?;
     let Err(error) = presentable(&app, missing.unit_type_id) else {
         return Err("no media was shipped for it".into());
@@ -529,7 +547,7 @@ fn media_without(
         LabState::default(),
         MediaFailurePolicy::default(),
     )?;
-    app.update();
+    update_resident(&mut app)?;
     Ok((directory, app))
 }
 
@@ -613,7 +631,7 @@ fn presentable_ignores_an_action_the_simulation_never_publishes() -> TestResult 
         LabState::default(),
         MediaFailurePolicy::default(),
     )?;
-    app.update();
+    update_resident(&mut app)?;
 
     let status = app.world().resource::<ClientMediaStatus>();
     let registry = app.world().resource::<FlipbookRegistry>();
@@ -1006,7 +1024,7 @@ fn a_unit_whose_modes_ship_no_atlas_keeps_its_default_atlas() -> TestResult {
         LabState::default(),
         MediaFailurePolicy::default(),
     )?;
-    app.update();
+    update_resident(&mut app)?;
     presentable(&app, unit_type)?;
     assert!(app
         .world()
@@ -1065,7 +1083,7 @@ fn a_spawning_unit_is_presentable_only_with_its_spawns_media() -> TestResult {
             LabState::default(),
             MediaFailurePolicy::default(),
         )?;
-        app.update();
+        update_resident(&mut app)?;
         let result = presentable(&app, *host);
         if with_spawn {
             result?;
@@ -1122,7 +1140,7 @@ fn a_structure_is_presentable_only_with_its_death_spawns_media() -> TestResult {
             LabState::default(),
             MediaFailurePolicy::default(),
         )?;
-        app.update();
+        update_resident(&mut app)?;
         let result = presentable(&app, host);
         if with_spawn {
             result?;
@@ -1177,7 +1195,7 @@ fn a_hangar_unit_is_presentable_only_with_its_members_media() -> TestResult {
             LabState::default(),
             MediaFailurePolicy::default(),
         )?;
-        app.update();
+        update_resident(&mut app)?;
         let result = presentable(&app, *host);
         if with_member {
             result?;
@@ -1196,9 +1214,9 @@ fn a_hangar_unit_is_presentable_only_with_its_members_media() -> TestResult {
 /// mode atlas loads with the alpha of its shipped file, never stripped or forced opaque, so a
 /// keyed atlas reaches the shader with its matte. An atlas decoded from its PNG master is
 /// `TextureFormat::Rgba8UnormSrgb` with the PNG's alpha bytes; one uploaded from its GPU file
-/// (plan `2026-12-16-flipbook-media-memory.md`, WP-M2) holds exactly the bytes of the file's
-/// levels (BC7 blocks carry their alpha), and its alpha is counted on the CPU decode of the
-/// file. The branch's count of matted atlases waits for the re-bake (WP-M4): today
+/// (plan `2026-12-16-flipbook-media-memory.md`, WP-M2) is the production uploader's array of
+/// the file's levels (BC7 blocks carry their alpha; this renderer-less app keeps its descriptor
+/// only, B-399), and its alpha is counted on the CPU decode of the file. The branch's count of matted atlases waits for the re-bake (WP-M4): today
 /// every shipped atlas is opaque.
 #[test]
 #[allow(clippy::too_many_lines)] // test code (charter §2.4 exempts tests)
@@ -1224,13 +1242,16 @@ fn c4_admitted_atlases_preserve_rgba8_srgb_and_alpha_bytes() -> TestResult {
         let shipped = shipped_atlas::ShippedAtlas::load(&textures_dir, name)?;
         if let shipped_atlas::ShippedAtlas::Gpu { .. } = shipped {
             let expected = shipped.image();
+            // The array a rendering client uploads is `expected`, the production uploader's
+            // array of the file's levels; this renderer-less app keeps only its descriptor
+            // (B-399), which must be that array's.
             assert_eq!(
-                registered.texture_descriptor.format, expected.texture_descriptor.format,
-                "{name}: texture format must be the shipped file's"
+                registered.texture_descriptor, expected.texture_descriptor,
+                "{name}: the registered array's descriptor is not the GPU file's upload's"
             );
             assert!(
-                registered.data == expected.data,
-                "{name}: the uploaded array is not the GPU file's levels"
+                registered.data.is_empty(),
+                "{name}: a renderer-less app holds no atlas pixels"
             );
             for layer in 0..shipped.metadata().total_frames {
                 if shipped.frame(layer)?.pixels().any(|px| px[3] == 0) {
@@ -1462,8 +1483,13 @@ fn a_gpu_file_is_admitted_without_its_png_as_a_bc7_array_with_its_mip_chain() ->
         image.texture_descriptor.size.depth_or_array_layers,
         meta.total_frames
     );
-    // BC7 blocks of 16 bytes: (16 + 4 + 1) blocks a layer.
-    assert_eq!(image.data.len(), 21 * 16 * meta.total_frames as usize);
+    // BC7 blocks of 16 bytes: (16 + 4 + 1) blocks a layer; this renderer-less app keeps the
+    // descriptor and none of the bytes (B-399).
+    assert_eq!(array_bytes(image), 21 * 16 * u64::from(meta.total_frames));
+    assert!(
+        image.data.is_empty(),
+        "a renderer-less app holds no atlas pixels"
+    );
     let portrait = app.world().resource::<client::lab_portrait::LabPortrait>();
     assert!(
         portrait.image_of(TextureFormat::Bc7RgbaUnormSrgb).is_some(),
@@ -1699,6 +1725,24 @@ fn a_working_set_tier_is_chosen_from_the_gpu_file_headers() -> TestResult {
 
 /// Adds Bevy's asset tracking for images to `app`, so that an image whose last strong handle
 /// is dropped leaves `Assets<Image>` on the next update, as in the client.
+/// The bytes the levels of texture array `image` occupy on the GPU, from its descriptor (a
+/// renderer-less app keeps no pixel bytes, B-399): whole blocks of its format per level and
+/// layer.
+fn array_bytes(image: &Image) -> u64 {
+    let descriptor = &image.texture_descriptor;
+    let (block_width, block_height) = descriptor.format.block_dimensions();
+    let block_bytes = u64::from(descriptor.format.block_copy_size(None).unwrap_or(0));
+    (0..descriptor.mip_level_count)
+        .map(|level| {
+            let width = (descriptor.size.width >> level).max(1);
+            let height = (descriptor.size.height >> level).max(1);
+            u64::from(width.div_ceil(block_width)) * u64::from(height.div_ceil(block_height))
+        })
+        .sum::<u64>()
+        * block_bytes
+        * u64::from(descriptor.size.depth_or_array_layers)
+}
+
 fn track_images(app: &mut App) {
     app.add_plugins(AssetPlugin::default())
         .init_asset::<Image>();
@@ -1862,7 +1906,7 @@ fn cycling_the_catalog_faction_by_faction_keeps_one_working_set_resident() -> Te
         );
         let bytes: u64 = resident
             .iter()
-            .map(|id| images.get(*id).map_or(0, |image| image.data.len() as u64))
+            .map(|id| images.get(*id).map_or(0, array_bytes))
             .sum();
         assert_eq!(
             bytes, choice.bytes,
@@ -2308,7 +2352,7 @@ fn media_edited(
         LabState::default(),
         MediaFailurePolicy::default(),
     )?;
-    app.update();
+    update_resident(&mut app)?;
     Ok((directory, app))
 }
 

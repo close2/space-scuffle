@@ -87,3 +87,13 @@ owner's look; the default stays: the game does not switch to the compressed file
 
 **(a) accept.** The owner viewed the comparison sheet and sees no difference: switch the game to the BC7 compressed
 atlases for all units (no `accept except` list). (b) and (c) are recorded above.
+
+## Resolution (2026-12-19)
+
+(a) carried out on branch `media-memory-wp1b` (to land with the rest of the compressed-media work): the game switches
+to the BC7 compressed atlases for every unit, no identity in `gpu_format.rgba8` (the list stays empty). The 152 unit
+and mode atlases ship their `.ktx2` beside the PNG masters; the compressed levels the game uses up close (0–3) are
+block for block the ones on the sheet you looked at, except `twin_soul_avatar`, whose clip was replaced on 2026-12-18
+after the sheet and was compressed by the same code. The concept atlas (not a unit) stays uncompressed for now.
+Details: plan `2026-12-16-flipbook-media-memory`, "As built: WP1b", evidence §8. (b) and (c) are carried out as
+recorded above, in later rounds (the history rewrite after the PNG move; the budget autodetect).

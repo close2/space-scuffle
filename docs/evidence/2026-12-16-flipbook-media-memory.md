@@ -504,3 +504,31 @@ seeded row is below that of every most-changed row (4.2–6.3 against 7.6–8.4)
 
 **Time:** `encode-gpu --all` with the sheet 889 s (14 threads); `--check --exact` 436 s; the unit in all 1,325 s on the
 shared machine.
+
+## 8. WP1b: the converted set committed (Q0241 (a) accepted)
+
+Branch `media-memory-wp1b`, code `444060c3` (the whole unlanded stack with `origin/main` merged; plan "As built:
+WP1b"); 2026-12-19. Raw output: `~/scratch/media-memory-wp1b/run/` (`run.sh`, `encode.log`, `encode-report.md`,
+`check.log`), comparator `~/scratch/media-memory-wp1b/compare/` and its output `compare.log`.
+
+**Method, as `run.sh` and run once; nothing was tuned.** `asset_baker encode-gpu --all --dir textures --jobs 12 --report
+encode-report.md`, then `encode-gpu --all --dir textures --jobs 12 --check --exact`, over a scratch copy of the shipped
+`assets/textures/` (153 atlases, `gpu_format: (rgba8: [])`). The KTX2s were then copied into `assets/textures/`, all
+but `concept_video`'s (no provenance record; plan "As built: WP1b").
+
+**Result:** encode exit 0, all 153 BC7_SRGB, 0 RGBA8: "Encoded 153 atlas(es), 0 as RGBA8 (named by the owner): 336.4
+MiB on disk, 922.5 MiB of levels (63.6 % saved by supercompression)." Shipped: 152 files, 329.2 MiB on disk (the PNG
+masters beside them: 850.9 MiB). `--check --exact`: check exit 0, "153 atlas(es) pass" (each re-encode byte-equal to the file written; the committed copies are `cmp`-equal to them).
+
+**Against the owner's sheet (§7, `run4`, untrimmed).** For every file, the BC7 blocks of levels 0–3 inside its
+`ss.content_rect` were compared with the blocks at the same place in run4's file:
+
+| Atlases | Levels 0–3 equal to the sheet's blocks | Byte-equal to WP5's scratch encode |
+|---|---|---|
+| 152 (every master unchanged since the sheet) | yes | yes |
+| `twin_soul_avatar` (new g3 master on `main`, 2026-12-18) | no (another master) | no (another master) |
+
+The comparator was validated before use: WP5's trimmed encode against run4, 153 of 153 equal; a copy with one flipped
+byte, refused at the first differing block row.
+
+**Time:** encode 1,289 s and check 665 s on 12 threads at `nice 15`, load average about 100 on the shared machine.

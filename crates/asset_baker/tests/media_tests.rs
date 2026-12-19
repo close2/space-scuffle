@@ -511,3 +511,72 @@ fn retired_batch_and_cli_do_not_write_or_fall_back() -> TestResult {
     assert!(!output.exists());
     Ok(())
 }
+
+/// The shipped-set check (plan `2026-12-16-flipbook-media-memory` §7 as amended by Amendment 2
+/// §A2.3; WP1b): every shipped atlas (each `<name>.flipbook.ron` of `assets/textures`) with a
+/// provenance record ships its GPU file `<name>.ktx2`, which `check_atlas` accepts against its
+/// PNG master, manifest and `media_style.ron`'s `gpu_format` (master digest, layers, size,
+/// levels, keys, the format rule, one format per identity) and which the client's admission
+/// (`read_unit_gpu_media`: manifest, provenance digest, KTX2 header) admits. An atlas without a
+/// record (the concept atlas) cannot be admitted from a GPU file (§A2.4 keys it by the record's
+/// digest), so it ships none and stays on its PNG master; no GPU file ships without its
+/// manifest. The D-7 and D-7′ numbers are information only (§A2.3), so nothing is measured
+/// here; byte reproduction is `encode-gpu --check --exact` in `tools/media_verify/run`.
+#[test]
+fn every_shipped_atlas_ships_a_gpu_file_its_check_and_admission_accept() -> TestResult {
+    use asset_baker::gpu_media::read_unit_gpu_media;
+    use asset_baker::gpu_texture::{atlas_names, check_atlas};
+    use asset_baker::prompts::MediaStyle;
+
+    let root = root();
+    let textures = root.join("textures");
+    let style = MediaStyle::load(&root)?;
+    let atlases = atlas_names(&textures)?;
+    assert!(!atlases.is_empty(), "the shipped bundle holds atlases");
+    for name in &style.gpu_format.rgba8 {
+        assert!(
+            atlases.contains(name),
+            "gpu_format.rgba8 names {name}, which is not shipped"
+        );
+    }
+    let mut failures = Vec::new();
+    let mut converted = 0_usize;
+    for atlas in &atlases {
+        let gpu_file = textures.join(format!("{atlas}.ktx2"));
+        if !textures.join(format!("{atlas}.provenance.ron")).is_file() {
+            if gpu_file.exists() {
+                failures.push(format!("{atlas}: a GPU file without a provenance record"));
+            }
+            continue;
+        }
+        converted += 1;
+        if let Err(error) = check_atlas(textures.as_path(), atlas, &style.gpu_format, false) {
+            failures.push(format!("{atlas}: {error}"));
+        } else if let Err(error) = read_unit_gpu_media(&textures, atlas, None) {
+            failures.push(format!("{atlas}: admission: {error}"));
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "shipped GPU files refused: {failures:#?}"
+    );
+    assert!(
+        converted * 2 > atlases.len(),
+        "most shipped atlases carry a record and a GPU file ({converted} of {})",
+        atlases.len()
+    );
+    let mut orphans = Vec::new();
+    for entry in std::fs::read_dir(&textures)? {
+        let file = entry?.file_name();
+        if let Some(stem) = file.to_str().and_then(|f| f.strip_suffix(".ktx2")) {
+            if !atlases.iter().any(|atlas| atlas == stem) {
+                orphans.push(stem.to_owned());
+            }
+        }
+    }
+    assert!(
+        orphans.is_empty(),
+        "GPU files without a manifest: {orphans:?}"
+    );
+    Ok(())
+}

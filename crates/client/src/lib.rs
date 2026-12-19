@@ -1073,6 +1073,7 @@ fn add_headless_systems(app: &mut App) {
             sync_swarm_stress_system,
             (
                 smog::sync_bouncing_smog_bubbles_system,
+                smog::bind_smog_bubble_media_system,
                 smog::update_smog_field_system,
             )
                 .chain(),

@@ -64,7 +64,7 @@ Plan [`2026-12-16-flipbook-media-memory`](../../plans/2026-12-16-flipbook-media-
 - D-7 and D-7′ are still computed and reported, but they are no longer acceptance bars. S-1 and S-1′ are retired.
 - The acceptance step before the game switches is the owner's look at a new side-by-side sheet: 8 seeded identities
   plus the 8 most-changed frames by a ranking fixed in advance. That look is asked as
-  [Q0241](../open/0241-bc7-sheet-history-and-small-gpus.md) (a).
+  [Q0241](0241-bc7-sheet-history-and-small-gpus.md) (a).
 - The per-identity RGBA8 fallback stays, but only for identities the owner names (`media_style.ron`
   `gpu_format.rgba8`, empty by default).
 - Option (d), no compression, cannot hold 48 frames: the largest match would need 9.0 GiB, so it is not taken.
