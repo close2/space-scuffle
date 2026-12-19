@@ -13,6 +13,10 @@
 //!   held by an ancestor fails at once, whether the ancestor is `flock(1)` itself or a shell that
 //!   locked through a `flock(1)` helper, as `with-gpu-lock` does. These tests lock a private file
 //!   and run on every host, CI included.
+//! - The software slots (B-407): `lavapipe` children take a slot of their test process, never the
+//!   shared GPU lock, and the process has as many as libtest has test threads (1 unless asked), so
+//!   plain `cargo test` never renders two at once; a wait is recorded outside the run time, and an
+//!   expired wait names the holders.
 //! - The fair queue (plan `2026-11-17-gpu-test-readback`, Amendment 5, B-136) serves waiters in
 //!   order of arrival, ignores dead, reused and expired tickets, and lets no series of short holds
 //!   starve a queued waiter. These tests use a private lock file and queue directory.
@@ -44,8 +48,8 @@ use gpu_run::{
     AdapterEvidence, AllowedValidationId, ChildDisplay, DisplayRequest, DisplaySelectionError,
     DisplayServer, DriverRequest, DriverSelectionError, FindingSeverity, GpuCommand, GpuDriver,
     GpuLock, GpuLockError, GpuLockPaths, GpuUse, HostDisplay, HostGpu, LockHolder, LockHome,
-    MissingDisplayTool, MissingPrerequisite, RenderNode, Ticket, ValidationReport,
-    VALIDATION_ALLOWLIST,
+    MissingDisplayTool, MissingPrerequisite, RenderNode, SoftwareSlots, Ticket, ValidationReport,
+    LOCK_WAIT_VAR, VALIDATION_ALLOWLIST,
 };
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -568,6 +572,215 @@ fn a_busy_lock_times_out_without_starting_the_child() -> Result<(), Box<dyn std:
         assert_eq!(holder.pid, std::process::id(), "this process holds it");
     }
     Ok(())
+}
+
+/// A pool of `capacity` software slots that lives as long as the test binary, as `GpuCommand`
+/// needs.
+fn leaked_slots(capacity: usize) -> &'static SoftwareSlots {
+    Box::leak(Box::new(SoftwareSlots::new(capacity)))
+}
+
+/// B-407: with one slot, two `lavapipe` children of one test process never run at the same time.
+/// The second waits for the slot before it spawns, so its wait is recorded outside its run time
+/// and the two runs do not overlap.
+#[test]
+fn software_children_run_one_at_a_time() -> Result<(), Box<dyn std::error::Error>> {
+    let directory = tempfile::tempdir()?;
+    let slots = leaked_slots(1);
+    // Each child stamps its start and its end in nanoseconds, with two seconds in between.
+    let script = r#"date +%s%N > "$OUT"; sleep 2; date +%s%N >> "$OUT""#;
+    let run_child = |name: &'static str| {
+        let out = directory.path().join(name);
+        std::thread::spawn(move || {
+            let mut command =
+                GpuCommand::software_probe(Path::new("/bin/sh"), slots, Duration::from_secs(30));
+            command.args(["-c", script]).env("OUT", &out);
+            let run = command.run(name);
+            (run, out)
+        })
+    };
+    let first = run_child("first software child");
+    std::thread::sleep(Duration::from_millis(500));
+    let second = run_child("second software child");
+    let (first_run, first_out) = first.join().map_err(|_| "the first child panicked")?;
+    let (second_run, second_out) = second.join().map_err(|_| "the second child panicked")?;
+    let stamps = |path: &Path| -> Result<Vec<u128>, Box<dyn std::error::Error>> {
+        Ok(std::fs::read_to_string(path)?
+            .lines()
+            .map(str::parse)
+            .collect::<Result<_, _>>()?)
+    };
+    let (first_stamps, second_stamps) = (stamps(&first_out)?, stamps(&second_out)?);
+    assert!(
+        second_stamps[0] >= first_stamps[1],
+        "the second child started at {} before the first ended at {}",
+        second_stamps[0],
+        first_stamps[1]
+    );
+    assert!(first_run.lock_wait.is_none() && second_run.lock_wait.is_none());
+    let first_wait = first_run
+        .software_wait
+        .ok_or("the first child has no wait")?;
+    let second_wait = second_run
+        .software_wait
+        .ok_or("the second child has no wait")?;
+    assert!(
+        first_wait < Duration::from_secs(1),
+        "first waited {first_wait:?}"
+    );
+    assert!(
+        second_wait >= Duration::from_millis(1200),
+        "second waited {second_wait:?}"
+    );
+    assert!(
+        second_run.run_time < Duration::from_secs(4),
+        "the wait must stay outside the run time, which was {:?}",
+        second_run.run_time
+    );
+    let line = &second_run.ledger;
+    assert!(line.contains("\tsoftware_wait_s=1."), "{line}");
+    assert!(line.contains("\tlock_wait_s=-\t"), "{line}");
+    assert!(line.contains("\tlock=software-slot\t"), "{line}");
+    assert_eq!(
+        slots.holders(),
+        Vec::<String>::new(),
+        "both slots must be free again"
+    );
+    Ok(())
+}
+
+/// B-407: with two slots, two children overlap (an explicit `--test-threads 2` keeps its
+/// concurrency, as `cargo gate` targets with `test_threads: Some(4)` rely on), a third waits for
+/// the earliest to finish, and waiters are served in order of arrival.
+#[test]
+fn software_slots_admit_as_many_children_as_their_capacity() {
+    let slots = leaked_slots(2);
+    let wait = Duration::from_secs(10);
+    let (first, _) = slots.acquire("first", wait).expect("a free slot");
+    let (second, _) = slots.acquire("second", wait).expect("a second free slot");
+    assert_eq!(slots.holders().len(), 2);
+    let order = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let queue = |name: &'static str| {
+        let order = std::sync::Arc::clone(&order);
+        std::thread::spawn(move || {
+            let (slot, _) = slots
+                .acquire(name, Duration::from_secs(10))
+                .expect("a slot in turn");
+            order
+                .lock()
+                .expect("invariant: no holder panics")
+                .push(name);
+            std::thread::sleep(Duration::from_millis(200));
+            drop(slot);
+        })
+    };
+    let third = queue("third");
+    std::thread::sleep(Duration::from_millis(300));
+    let fourth = queue("fourth");
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(order
+        .lock()
+        .expect("invariant: no holder panics")
+        .is_empty());
+    drop(first);
+    third.join().expect("the third child must finish");
+    drop(second);
+    fourth.join().expect("the fourth child must finish");
+    assert_eq!(
+        *order.lock().expect("invariant: no holder panics"),
+        ["third", "fourth"]
+    );
+    assert_eq!(slots.holders(), Vec::<String>::new());
+}
+
+/// B-407: slots that stay taken time out without starting the child, and the error says what
+/// holds them.
+#[test]
+fn busy_software_slots_name_their_holders() -> Result<(), Box<dyn std::error::Error>> {
+    let directory = tempfile::tempdir()?;
+    let marker = directory.path().join("started");
+    let slots = leaked_slots(1);
+    let (held, _) = slots.acquire("creep_gpu_tests probe", Duration::from_secs(1))?;
+    let mut command =
+        GpuCommand::software_probe(Path::new("/bin/sh"), slots, Duration::from_secs(1));
+    command
+        .args(["-c", r#"touch "$MARKER""#])
+        .env("MARKER", &marker);
+    let started = Instant::now();
+    let result = command.try_run("busy software slot probe");
+    assert!(started.elapsed() < Duration::from_secs(10));
+    let Err(error @ GpuLockError::SoftwareBusy { .. }) = result else {
+        panic!("busy software slots must time out, got {result:?}");
+    };
+    let message = error.to_string();
+    assert!(
+        message.contains("at most 1 lavapipe child(ren) at a time"),
+        "{message}"
+    );
+    assert!(
+        message.contains(&format!(
+            "held by creep_gpu_tests probe (pid {})",
+            std::process::id()
+        )),
+        "{message}"
+    );
+    assert!(message.contains(LOCK_WAIT_VAR), "{message}");
+    assert!(!marker.exists(), "the child must not start without a slot");
+    drop(held);
+    // The timed-out waiter left the queue: the next taker gets the slot at once.
+    let (_free, waited) = slots.acquire("next", Duration::from_secs(1))?;
+    assert!(waited < Duration::from_secs(1), "{waited:?}");
+    Ok(())
+}
+
+/// B-407: the capacity is libtest's thread count when it was set explicitly (argument over
+/// variable), and 1 otherwise, never the default of one thread per core.
+#[test]
+fn software_capacity_follows_an_explicit_test_thread_count() {
+    let args = |words: &[&str]| {
+        words
+            .iter()
+            .map(|word| (*word).to_owned())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(gpu_run::capacity_from(args(&["bin"]), None), 1);
+    assert_eq!(
+        gpu_run::capacity_from(args(&["bin", "--nocapture"]), None),
+        1
+    );
+    assert_eq!(
+        gpu_run::capacity_from(args(&["bin", "--test-threads=4"]), None),
+        4
+    );
+    assert_eq!(
+        gpu_run::capacity_from(args(&["bin", "--test-threads", "3"]), None),
+        3
+    );
+    assert_eq!(gpu_run::capacity_from(args(&["bin"]), Some("2")), 2);
+    assert_eq!(
+        gpu_run::capacity_from(args(&["bin", "--test-threads=1"]), Some("8")),
+        1
+    );
+    assert_eq!(
+        gpu_run::capacity_from(args(&["bin", "--test-threads=0"]), None),
+        1
+    );
+    assert_eq!(
+        gpu_run::capacity_from(args(&["bin", "--test-threads=many"]), None),
+        1
+    );
+    assert_eq!(gpu_run::capacity_from(args(&["bin"]), Some("")), 1);
+}
+
+/// B-407: a `lavapipe` renderer takes a software slot, never the shared GPU lock, and a `radv`
+/// renderer keeps the shared one.
+#[test]
+fn lavapipe_takes_a_software_slot_and_radv_the_shared_lock() {
+    let child = Path::new("/fixture/child");
+    let lavapipe = GpuCommand::inspect(child, &ChildDisplay::None, GpuDriver::Lavapipe);
+    let radv = GpuCommand::inspect(child, &ChildDisplay::None, GpuDriver::Radv);
+    assert_eq!(lavapipe.lock_name(), "software-slot");
+    assert_eq!(radv.lock_name(), "shared");
 }
 
 /// Variable naming the private lock file of [`ancestor_lock_child`].
