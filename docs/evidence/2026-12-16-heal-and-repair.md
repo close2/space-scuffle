@@ -49,3 +49,39 @@ only) and the pins above re-pinned, each with its note; log `~/scratch/heal-buil
 Both claims hold; nothing was tuned. In 52 the Thor analogue kills the three bots with its first three shots, so the
 drones repair only what the bots dealt before (35 life at most); `battle_52_keeps_the_thor_above_85_percent_and_pays_per_point`
 checks the 85 % floor and the price per point on every matrix seed.
+
+## 3. Throughput re-run (S-4)
+
+The first A/B (single runs on a noisy host) lost 6.1 % / 4.4 %, so S-4 was re-run by `~/scratch/heal-build/BENCH2.sh`: five alternating
+rounds per side (base first, then branch), each `cargo bench -p sim_core --bench throughput` under `gate.lock`. Base is the merge-base
+`3c65d190`; branch is `d38c7378`. Logs `~/scratch/heal-build/bench2/{base,branch}_{1..5}.log`. The pre-set stop line is: any scenario where
+the branch's median is more than 2 % below base's. Each cell is ticks/s (the bench's own median of 3 inside one run); the delta is branch
+median over base median.
+
+Load average (1 min, read after each run): base 188.78, 41.60, 35.61, 22.00, 188.03; branch 32.15, 23.32, 24.67, 189.21, 144.71.
+
+| Scenario (map, units) | Base runs 1–5 | Base median | Branch runs 1–5 | Branch median | Delta | Branch min ≥ 25 | Stop line |
+|---|---|---:|---|---:|---:|:--:|:--:|
+| 64x64, 0 units | 2525 / 2030 / 2447 / 2330 / 2037 | 2330 | 2292 / 2551 / 1337 / 2555 / 1692 | 2292 | -1.6 % | yes | ok |
+| 64x64, 100 units | 557 / 368 / 487 / 405 / 355 | 405 | 447 / 528 / 518 / 434 / 286 | 447 | +10.4 % | yes | ok |
+| 64x64, 400 units | 65 / 61 / 39 / 59 / 37 | 59 | 49 / 61 / 54 / 31 / 55 | 54 | -8.5 % | yes | **FAIL** |
+| 128x128, 400 units | 105 / 137 / 115 / 137 / 75 | 115 | 102 / 142 / 135 / 139 / 146 | 139 | +20.9 % | yes | ok |
+| 256x256, 0 units | 125 / 154 / 135 / 126 / 101 | 126 | 143 / 158 / 158 / 147 / 159 | 158 | +25.4 % | yes | ok |
+| showcase_canyon.scmap.ron, 400 units | 37 / 48 / 45 / 50 / 33 | 45 | 47 / 51 / 51 / 31 / 50 | 50 | +11.1 % | yes | ok |
+| 64x64, 67 casters, 400 units | 68 / 95 / 66 / 71 / 58 | 68 | 67 / 64 / 97 / 59 / 86 | 67 | -1.5 % | yes | ok |
+| 64x64, 12 hangar units, 200 units | 188 / 265 / 237 / 270 / 152 | 237 | 265 / 269 / 279 / 159 / 167 | 265 | +11.8 % | yes | ok |
+| 64x64, 12 spawner units, 200 units | 290 / 236 / 271 / 244 / 161 | 244 | 274 / 282 / 283 / 150 / 161 | 274 | +12.3 % | yes | ok |
+| 64x64, 12 razed structures, 100 units | 97 / 185 / 143 / 191 / 127 | 143 | 66 / 194 / 191 / 104 / 105 | 105 | -26.6 % | yes | **FAIL** |
+| 64x64, 160 squad units, 80 units | 218 / 219 / 72 / 234 / 215 | 218 | 232 / 204 / 187 / 212 / 154 | 204 | -6.4 % | yes | **FAIL** |
+| 64x64, 6 creep sources, 400 units | 49 / 56 / 54 / 53 / 40 | 53 | 55 / 54 / 53 / 31 / 33 | 53 | +0.0 % | yes | ok |
+| 64x64, 20 power fields and 30 users, 100 units | 178 / 218 / 207 / 156 / 166 | 178 | 141 / 204 / 226 / 123 / 123 | 141 | -20.8 % | yes | **FAIL** |
+| 64x64, 4 larva spawners and 30 eggs, 0 units | 667 / 1069 / 970 / 973 / 601 | 970 | 1078 / 1078 / 1051 / 1029 / 1079 | 1078 | +11.1 % | yes | ok |
+
+**Verdict: S-4 FAILS.** 4 of 14 scenarios have a branch median more than 2 % below base's: 64x64 / 400 units (-8.5 %); 64x64, 12 razed structures / 100 units (-26.6 %); 64x64, 160 squad units / 80 units (-6.4 %); 64x64, 20 power fields and 30 users / 100 units (-20.8 %). Per the pre-set rule the build stops here and the autocast scan is to be profiled (the plan's S-4 action); nothing was tuned and nothing was re-run.
+
+**Charter floor.** Every branch scenario meets 25 ticks/s: the lowest single branch run is 31 ticks/s and every branch median is at least 50.
+
+**Reading, not a re-judgement.** The host was far from quiet: four of the ten runs ended at load above 140 (base 1, 5; branch 4, 5), which
+the spread inside a side shows (e.g. 64x64 0 units branch 1337–2555, base 2030–2525). Seven scenarios have the branch median above base's and one is equal, so the
+noise is larger than the 2 % line, and the four failures are not shown to be real losses or to come from the autocast scan; but the bar was set
+before the run and is missed, so the verdict stays FAIL until a quieter measurement or a profile (the S-4 action) says otherwise.
