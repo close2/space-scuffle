@@ -427,7 +427,7 @@ The whole mode ships at once: an atlas is baked only when every slice it needs h
 
 ## 9. Decisions for the owner
 
-[Q0239](../questions/open/0239-g3-mode-clips-scope-and-keyframe.md), defaults in bold:
+[Q0239](../questions/closed/0239-g3-mode-clips-scope-and-keyframe.md), defaults in bold:
 
 - (a) Which modes get g3 atlases, in what order: **rows 1–2, then the Swarm and Coven burrowed rows 3–23, then rows
   24–27; the cloaked rows 28–29 not (the shader draws the cloak)** / only rows 1–2 / a list.
@@ -448,6 +448,9 @@ The whole mode ships at once: an atlas is baked only when every slice it needs h
 - **O-5. A cloaked mode atlas** (rows 28, 29): not wanted by default (Q0239 (a)).
 - **O-6. Moving `assets/ai_keyframes/`** (grey matting A7.9, WP-V): unchanged; D-9 step 3 removes only the mode
   pictures no record or test reads.
+- **O-7. `docs/media/missing-media.md` (owner, Q0239, 2026-12-18).** It is a handover file for the owner's local notebook
+  agent only. No new item is added to it; project agents make the media they need themselves, within the media budget
+  and the paid-generation rules. (Q0239 (a)–(c) are answered as the defaults of §9.)
 
 ## 11. Risks and stop rules
 
