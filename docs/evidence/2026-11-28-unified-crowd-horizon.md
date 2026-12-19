@@ -4981,3 +4981,33 @@ so the +2.38 % is not wall-clock noise. Its cause was not traced (the two other 
 **Decision (S-H160): the build is to be reverted and the
 branch not landed (B-265 and B-398 back to open); this reader did not revert.** The orchestrator starts the revert per §62.8,
 or owns a re-registered successor trial that names r11's cost.
+
+### 10.75 Amendment 60 (planning: Q0235 (b), trial G″ registered; plan §64)
+
+Planning agent, 2026-12-19, branch `hz-plan60` (`origin/main` `b0e24e6e`, schema 94). Docs only: **nothing was built,
+played or measured**; no held-out set was played, traced, replayed or read (HZ-A, HZ-H, HZ-B2, HZ-C2, HC, HF, HE,
+500,001–500,016); XD was not played.
+
+- **Inputs read:** plan §55 and evidence §10.67 (the prototype's figures: base 456 episodes over the diameter, battle
+  31 758.60; arm H 258, battle 31 531.33, 3 flip-flops, 3 two-cycles); Q0235's answer (b); plan §63.2's sequencing.
+- **Base check (plan §64.3 item 2):** `git diff --stat origin/main <tip> -- crates/sim_types crates/sim_map
+  crates/sim_core/src` is empty for `hz-wp108` `27ad9354` (`D-H29` reverted) and `hz-wp99` `f116b4c9` (`D-H23`
+  reverted); `hz-wp106` (`D-H27`) changes `crates/sim_core/src/movement/frontier.rs` (+294 lines), so trial G″ is
+  sequenced after trial L.
+- **Scratch:** `~/scratch/hz-plan60/` (`STATE.md`); the build brief `~/scratch/briefs/wp111.md`.
+- **The second part** of this block is `WP112`'s verdict (trial G″'s per-arm rows, the G0″ check and the traces).
+
+### 10.76 Amendment 61 (planning: `D-H30`, trial M registered; plan §65)
+
+Planning agent, 2026-12-19, branch `hz-plan61` (`b144-trace` `3f8b14d9` merged with `hz-plan60` `91715820`; `main`
+schema 94). Docs only: **nothing was built, played or measured**; no held-out set was played, traced, replayed or read
+(HZ-A, HZ-H, HZ-B2, HZ-C2, HC, HF, HE, 500,001–500,016); XD was not played.
+
+- **Inputs read:** evidence `2026-12-19-b144-trace` (§2 trace, §3 counterfactual 40 of 61, §4 survey, §6 proposal and
+  bars) and `2026-12-19-b144-under-horizon` (figures of record: R-E 292, crossing 27, all reversals 5,033, showcase
+  R-E 1 and 34 reversals); plan §63.2 and §64.3 (sequencing); code paths of §65.2.
+- **Code facts used:** `active_prev_heading` feeds three readers in `horizon_step` (`closest_choice`, `boxed_step`'s
+  wait, `apply_heading_continuity`'s settle); only the first changes. `compute_step_velocity` is `horizon_step`'s one
+  production caller; `MotionProposal::new` is the per-tick entry where the field is cleared.
+- **Scratch:** `~/scratch/hz-plan61/` (`STATE.md`); the build brief `~/scratch/briefs/wp113.md`.
+- **The second part** of this block is `WP114`'s verdict (trial M's per-arm rows and traces).
