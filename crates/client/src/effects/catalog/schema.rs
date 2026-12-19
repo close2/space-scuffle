@@ -124,6 +124,10 @@ pub enum EventKind {
     Mode,
     /// A unit's death.
     Death,
+    /// One end of a teleport (`CombatEventVisual::Teleport`, plan
+    /// `2026-11-05-sc2-deviation-fixes` Amendment 32, N-32-2): where the unit left or where it
+    /// landed. It binds the unit's radius and height, as a death does.
+    Teleport,
 }
 
 /// A value the simulation publishes for an event (§5.4), multiplied by a layer's `scale`.
@@ -1200,6 +1204,21 @@ pub struct DefaultsDef {
     /// held `Shell` layer, which modulates the image's own bubble; nothing is spawned.
     #[serde(default)]
     pub snapshot: Option<String>,
+    /// The looks of a teleport (plan `2026-11-05-sc2-deviation-fixes` Amendment 32, N-32-2).
+    #[serde(default)]
+    pub teleport: TeleportDefaultsDef,
+}
+
+/// The looks every teleport uses; each entry is optional and names a `Teleport` effect.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TeleportDefaultsDef {
+    /// Laid where the unit stood.
+    #[serde(default)]
+    pub depart: Option<String>,
+    /// Laid where the unit landed.
+    #[serde(default)]
+    pub arrive: Option<String>,
 }
 
 /// The looks of concealment; every entry is optional and names a `Mode` effect.

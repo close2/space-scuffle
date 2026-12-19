@@ -58,7 +58,11 @@ pub const fn provides(event: EventKind, binding: Binding) -> bool {
         B::LinkLength => matches!(event, EventKind::Link),
         B::UnitRadius | B::UnitHeight => matches!(
             event,
-            EventKind::Status | EventKind::Mode | EventKind::Death | EventKind::Point
+            EventKind::Status
+                | EventKind::Mode
+                | EventKind::Death
+                | EventKind::Point
+                | EventKind::Teleport
         ),
         B::ChannelProgress => matches!(event, EventKind::Mode),
         B::BarrierRatio => matches!(event, EventKind::Status),

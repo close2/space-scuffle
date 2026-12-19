@@ -368,6 +368,21 @@ pub enum EffectCatalogError {
         /// The effect name.
         effect: String,
     },
+    /// `defaults.teleport` names an effect not made for `Teleport` events (plan
+    /// `2026-11-05-sc2-deviation-fixes` Amendment 32, N-32-2).
+    #[error(
+        "'{path}': defaults teleport {slot} names effect '{effect}' made for {found:?} events, not Teleport"
+    )]
+    TeleportLookWrongKind {
+        /// The vocabulary file.
+        path: PathBuf,
+        /// `depart` or `arrive`.
+        slot: &'static str,
+        /// The effect name.
+        effect: String,
+        /// The effect's kind.
+        found: EventKind,
+    },
     /// A mode's `moving` slot names an effect that does not say how often it repeats.
     #[error("unit '{unit}' mode moving names effect '{name}', which has no `repeat` period")]
     TrailWithoutRepeat {

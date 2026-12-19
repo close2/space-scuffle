@@ -106,7 +106,8 @@ fn world(position: [f32; 3]) -> Vec3 {
 fn event_points(event: &CombatEventVisual) -> Vec<Vec3> {
     match event {
         CombatEventVisual::HitscanTracer { from, to, .. }
-        | CombatEventVisual::BeamVisual { from, to, .. } => vec![world(*from), world(*to)],
+        | CombatEventVisual::BeamVisual { from, to, .. }
+        | CombatEventVisual::Teleport { from, to, .. } => vec![world(*from), world(*to)],
         CombatEventVisual::ProjectileVisual {
             pos,
             vel,

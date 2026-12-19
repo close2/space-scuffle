@@ -44,10 +44,11 @@ use crate::catalog::UnitArchetype;
 use crate::entity::{Entity, ATTACK_DASH_BUFF_ID, OVERCLOCK_BUFF_ID};
 use crate::world::abilities::researched_channel_ticks;
 use crate::world::stance_motion::StanceResearch;
+use sim_map::SimMap;
 use sim_types::{
-    AbilityEffectSpec, AbilitySource, Concealment, EffectSource, EntityId, MergedView,
-    ModeTransitionView, PlayerId, SimAngle, SimScalar, SimVec2, StanceView, StatusFlags, Tick,
-    UnitTypeId, WeaponKey, WeaponSlot, WeaponSpec,
+    AbilityEffectSpec, AbilitySource, CombatEventVisual, Concealment, EffectSource, EntityId,
+    MergedView, ModeTransitionView, PlayerId, SimAngle, SimScalar, SimVec2, StanceView,
+    StatusFlags, Tick, UnitTypeId, WeaponKey, WeaponSlot, WeaponSpec,
 };
 
 /// Where a spell missile presented as a projectile landed on this tick: the provenance of a
@@ -62,6 +63,35 @@ pub(crate) struct SpellImpactRecord {
     pub(crate) contact: SimVec2,
     /// The caster type and ability that launched it.
     pub(crate) source: AbilitySource,
+}
+
+/// The teleport event of `entity` (of archetype `arch`), which `source`'s teleport has just moved
+/// from `from` to where it now stands (plan `2026-11-05-sc2-deviation-fixes` Amendment 32,
+/// N-32-1). Presentation output only: the fixed-point positions and radius become `f32` here, on
+/// the way out, and nothing is read back.
+pub(crate) fn teleport_event(
+    map: &SimMap,
+    entity: &Entity,
+    arch: &UnitArchetype,
+    from: SimVec2,
+    source: AbilitySource,
+) -> CombatEventVisual {
+    let at = |point: SimVec2| {
+        [
+            point.x.to_f32(),
+            point.y.to_f32(),
+            map.terrain_altitude_at(point),
+        ]
+    };
+    CombatEventVisual::Teleport {
+        from: at(from),
+        to: at(entity.position),
+        radius: arch.drawn_radius().to_f32(),
+        entity: entity.id,
+        owner: entity.owner,
+        concealment: concealment(entity, arch),
+        source,
+    }
 }
 
 /// A structure whose completion raised an alert on this tick (plan `2026-12-09-nydus-network`

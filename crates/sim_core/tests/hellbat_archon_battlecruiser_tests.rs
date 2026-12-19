@@ -1206,10 +1206,17 @@ fn fold_jump_placement() {
         .expect("spawned");
     idle(&mut world, 1);
     jump(&mut world, ship, at(70.0, 32.0));
-    idle(&mut world, 40);
+    let teleports = idle_teleports(&mut world, 40, ship);
     let landed = world.entities[&ship].position;
     assert!(landed.x <= SimScalar::from_num(64) && landed.x > SimScalar::from_num(49));
     assert!(landed.distance(at(64.0, 32.0)) <= SimScalar::from_num(15));
+    // Plan `2026-11-05-sc2-deviation-fixes` Amendment 32 (N-32-1): the `Teleport` node's move
+    // publishes one teleport event of the jump, from where the ship stood to where it landed.
+    let index = ability_index(&world, ship, "Fold Jump");
+    assert_eq!(
+        teleports,
+        [([20.0, 32.0], [landed.x.to_f32(), landed.y.to_f32()], index)]
+    );
     let mut world = self::world(33);
     let ship = world
         .spawn_unit(kind(&world, DREADNOUGHT), BLUE, at(20.0, 32.0))
@@ -1217,12 +1224,51 @@ fn fold_jump_placement() {
     idle(&mut world, 1);
     let index = ability_index(&world, ship, "Fold Jump");
     step_with(&mut world, vec![cast_to(ship, index, at(90.0, 32.0))]);
-    idle(&mut world, 60);
+    let teleports = idle_teleports(&mut world, 60, ship);
     assert!(
         world.entities[&ship].position.distance(at(20.0, 32.0)) < SimScalar::from_num(1),
         "nothing moves the ship 26 off the map: {:?}",
         world.entities[&ship].position
     );
+    assert_eq!(teleports, [], "a jump that lands nowhere publishes nothing");
+}
+
+/// Steps `world` `ticks` times with no commands, as [`idle`] does, and returns the teleport
+/// events of `unit` its snapshots published: where it left and landed (`[x, y]`, world units)
+/// and the index of the ability whose teleport moved it.
+fn idle_teleports(
+    world: &mut SimWorld,
+    ticks: u32,
+    unit: EntityId,
+) -> Vec<([f32; 2], [f32; 2], u8)> {
+    let mut found = Vec::new();
+    for _ in 0..ticks {
+        let snapshot = world.step(&TickBundle {
+            tick: Tick(world.current_tick),
+            commands: Vec::new(),
+            state_checksum: None,
+        });
+        let diagnostics: Vec<_> = world.drain_diagnostics().collect();
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        found.extend(
+            snapshot
+                .combat_events
+                .iter()
+                .filter_map(|event| match event {
+                    sim_types::CombatEventVisual::Teleport {
+                        from,
+                        to,
+                        entity,
+                        source,
+                        ..
+                    } if *entity == unit => {
+                        Some(([from[0], from[1]], [to[0], to[1]], source.ability))
+                    }
+                    _ => None,
+                }),
+        );
+    }
+    found
 }
 
 #[path = "support/effect_world.rs"]

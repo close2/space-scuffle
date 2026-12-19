@@ -280,10 +280,19 @@ impl BattleFog {
     /// and its handler cuts it by the fog over its whole reach, laying nothing the viewer sees
     /// none of (`effects::areas::lay_spell_impact`; plan `2026-11-17-effect-snapshot-identity`
     /// D-6). A rule at its centre would drop an impact centred in fog whose edge the viewer sees.
+    /// A teleport is delivered when either end may be shown: its handler judges each end, and
+    /// the unit's detection, on its own (`effects::teleport::lay_teleport`; plan
+    /// `2026-11-05-sc2-deviation-fixes` Amendment 32, N-32-2).
     #[must_use]
     pub fn reveals(&self, event: &CombatEventVisual) -> bool {
         if matches!(event, CombatEventVisual::SpellImpact { .. }) {
             return true;
+        }
+        if let CombatEventVisual::Teleport {
+            from, to, owner, ..
+        } = event
+        {
+            return self.shows(*owner, from[0], from[1]) || self.shows(*owner, to[0], to[1]);
         }
         let [x, y] = event.anchor();
         self.shows(event.owner(), x, y)

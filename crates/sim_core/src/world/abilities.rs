@@ -23,6 +23,7 @@ use crate::world::mode_zone::ZoneMarks;
 use crate::world::stance_motion::StanceResearch;
 use crate::SimWorld;
 use rand::Rng;
+use sim_map::SimMap;
 use sim_types::{
     AbilityEffectSpec, AbilitySource, EntityId, LandingSpec, ModeDirection, SimScalar, SimVec2,
     UnitModeSpec, UnitTypeId,
@@ -1024,11 +1025,9 @@ impl SimWorld {
                     (landing.or(target_pos), target_entity),
                 );
             }
-            AbilityEffectSpec::BlinkTeleport { .. } => {
-                if let Some(dest) = destination {
-                    entity.teleport_to(dest);
-                }
-            }
+            AbilityEffectSpec::BlinkTeleport { .. } => self.pending_events.extend(
+                destination.map(|to| blink_caster(&self.map, entity, arch, (to, ability_index))),
+            ),
             // The upkeep counts it down and removes the structure (D-1).
             AbilityEffectSpec::Salvage(spec) => entity.start_salvage(spec),
         }
@@ -1219,6 +1218,24 @@ impl SimWorld {
         };
         self.run_effect_walk(root, context);
     }
+}
+
+/// Moves the caster `entity` (of archetype `arch`) of a committed `BlinkTeleport` to its admitted
+/// destination `to` (D-31-3) and returns the teleport event of its ability `ability_index`, the
+/// presentation of the move (plan `2026-11-05-sc2-deviation-fixes` Amendment 32, N-32-1).
+fn blink_caster(
+    map: &SimMap,
+    entity: &mut Entity,
+    arch: &UnitArchetype,
+    (to, ability_index): (SimVec2, u8),
+) -> sim_types::CombatEventVisual {
+    let from = entity.position;
+    entity.teleport_to(to);
+    let source = AbilitySource {
+        unit_type: entity.unit_type_id,
+        ability: ability_index,
+    };
+    crate::world::presentation::teleport_event(map, entity, arch, from, source)
 }
 
 #[cfg(test)]

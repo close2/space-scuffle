@@ -59,11 +59,12 @@ const FLOAT_ALLOWLIST: &[FloatAllowance] = &[
     },
     FloatAllowance {
         path: "crates/sim_types/src/snapshot.rs",
-        count: 35,
+        count: 38,
         reason: "presentation: `RenderSnapshot` is the documented fixed-point to GPU boundary, \
                  including a foundation's damage-look ratio (B-210), a thrown missile's drawn \
-                 bend (plan `2026-11-27-missile-throws-and-escorts` D-6) and a zoned mode's \
-                 point (plan `2026-12-08-liberator-defender-viking-landing` §5)",
+                 bend (plan `2026-11-27-missile-throws-and-escorts` D-6), a zoned mode's \
+                 point (plan `2026-12-08-liberator-defender-viking-landing` §5) and a \
+                 teleport's ends and radius (plan `2026-11-05-sc2-deviation-fixes` Amendment 32)",
     },
     FloatAllowance {
         path: "crates/sim_types/src/player_view.rs",

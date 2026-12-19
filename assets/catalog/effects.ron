@@ -3333,6 +3333,75 @@
                 ),
             ],
         ),
+        // ---- B-317: teleports and Lunge (plan 2026-11-05-sc2-deviation-fixes Amendment 32) ------
+        // Composed from the vocabulary above only (no new media, charter §1.2). Where a unit left
+        // by a teleport (defaults.teleport.depart): a cold blue flash the size of its bubble,
+        // lifted to its middle, that blooms and collapses, cold motes thrown off it.
+        "teleport_depart": (
+            class: Minor,
+            event: Teleport,
+            layers: [
+                (
+                    block: Sprite(texture: "droplet", ramp: "plasma_body", shape: Radial, lift: 1.0,
+                        soft_depth: 0.3, sort_bias: -0.05),
+                    size: (bind: UnitRadius, scale: 1.5), size_curve: "flash_grow", duration: 0.3,
+                    curve: "body_glow", priority: Critical,
+                ),
+                (
+                    block: Sprite(texture: "droplet", ramp: "plasma", shape: Radial, lift: 1.0,
+                        soft_depth: 0.3, rotation: Random, erosion: "glow_break",
+                        breakup: (noise: "noise_tile", scale: 1.6, amount: 0.45, softness: 0.3)),
+                    size: (bind: UnitRadius, scale: 1.3), size_curve: "flash_grow", duration: 0.2,
+                    curve: "flash",
+                ),
+                (block: Particles(emitter: "energy_sparks"), size: (bind: UnitRadius, scale: 0.5)),
+            ],
+        ),
+        // Where it landed (defaults.teleport.arrive): the same cold flash, and a thin blue ring
+        // racing out over the ground from under the bubble to twice its radius.
+        "teleport_arrive": (
+            class: Minor,
+            event: Teleport,
+            layers: [
+                (
+                    block: Sprite(texture: "droplet", ramp: "plasma_body", shape: Radial, lift: 1.0,
+                        soft_depth: 0.3, sort_bias: -0.05),
+                    size: (bind: UnitRadius, scale: 1.5), size_curve: "flash_grow", duration: 0.3,
+                    curve: "body_glow", priority: Critical,
+                ),
+                (
+                    block: Sprite(texture: "droplet", ramp: "plasma", shape: Radial, lift: 1.0,
+                        soft_depth: 0.3, rotation: Random, erosion: "glow_break",
+                        breakup: (noise: "noise_tile", scale: 1.6, amount: 0.45, softness: 0.3)),
+                    size: (bind: UnitRadius, scale: 1.3), size_curve: "flash_grow", duration: 0.2,
+                    curve: "flash",
+                ),
+                (
+                    block: Ring(texture: "droplet", ramp: "plasma", orient: Ground,
+                        thickness: 0.25, mapping: Front, height: 0.03, erosion: "front_break",
+                        breakup: (noise: "noise_tile", scale: 6.0, amount: 0.5, softness: 0.15)),
+                    radius: (from: (bind: UnitRadius, scale: 0.6), to: (bind: UnitRadius, scale: 2.0),
+                        curve: "front"),
+                    size_curve: "thin_out", duration: 0.35, curve: "front_fade",
+                ),
+                (block: Particles(emitter: "energy_sparks"), size: (bind: UnitRadius, scale: 0.5)),
+            ],
+        ),
+        // Lunging (the Hydralisk analogue's `lunge` status, defaults.status_by_name): the body
+        // rimmed a hot yellow-white while the buff lasts, flaring as it starts, its feet tearing
+        // up the ground as a charge does (`charge_dust`, while it moves).
+        "lunge_surge": (
+            class: Minor,
+            event: Status,
+            emit: Some((effect: "charge_dust", every: 0.1, moving: true)),
+            layers: [
+                (
+                    block: Shell(tint: (1.0, 0.85, 0.45, 0.16), rim: (1.0, 0.90, 0.55, 0.85)),
+                    duration: 0.1, curve: "come_in", held: true, exit: 0.25, priority: Critical,
+                ),
+                (block: Shell(rim: (1.0, 0.95, 0.75, 0.95)), duration: 0.25, curve: "flash"),
+            ],
+        ),
         // ---- WP11, F1: Fungal Growth (plan Amendment 24) --------------------------------------
         // The missile in flight: a clot of dark spores in a sickly yellow-green glow, carried
         // above the ground where the simulation flies it, shedding glowing motes that hang and
@@ -3634,6 +3703,8 @@
         // `concussive_daze` with it; a storm's victims show nothing named.
         status_by_name: {
             "fungal_growth": "fungal_affliction",
+            // Plan 2026-11-05-sc2-deviation-fixes Amendment 32 (B-317).
+            "lunge": "lunge_surge",
         },
         concealment: (
             burrow_enter: "burrow_dig",
@@ -3647,6 +3718,9 @@
         // The still image of an attacker that struck the viewer unseen (plan
         // 2026-11-24-attacker-snapshot D-5): exactly one held Shell layer.
         snapshot: "attack_snapshot",
+        // Every teleport (Blink, Shadow Stride, a jump) lays these where its unit left and
+        // where it landed (plan 2026-11-05-sc2-deviation-fixes Amendment 32, N-32-2).
+        teleport: (depart: "teleport_depart", arrive: "teleport_arrive"),
     ),
     // World units over which a look cut by the viewer's fog (an enemy area seen in part) fades
     // out at the cut, the fade wholly on the seen side: the cut's drawn end is moved inward so
