@@ -11,7 +11,9 @@
 //
 // - `total_budget_usd_cents`: the most every generation the service accepted may cost together,
 //   at list price, in US cents. Spend is summed from the ledger's `request_started` lines (a
-//   start the service refused for quota costs nothing); a run is charged its whole
+//   start the service refused for quota costs nothing) and the other paid-start lines, among
+//   them `external_paid_start`: a start a driver outside asset_baker made on this billing,
+//   recorded from its spend log by `asset_baker record-external-spend`; a run is charged its whole
 //   `--max-generations` before it starts. $230.00 since 2026-11-18 (owner); $200.00 before, below
 //   the owner's 200 EUR allowance.
 // - `price_per_generation_usd_cents`: the list price of one generation, in US cents, per model

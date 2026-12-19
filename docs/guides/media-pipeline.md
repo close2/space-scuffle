@@ -90,6 +90,10 @@ commands that check memory on the shared server.
 
 ## 5. Two ways to create media
 
+**`docs/media/missing-media.md` is the owner's handover file for their local notebook agent only** (owner, Q0239,
+2026-12-18). Do not add items to it: project agents make the media they need themselves, respecting the media budget and
+the paid-generation rules.
+
 The owner asked for both ways to be presented. Clips can come from either; keyframes come from Flow only (§5.3).
 
 ### 5.1 Flow in a browser
@@ -109,6 +113,13 @@ The owner asked for both ways to be presented. Clips can come from either; keyfr
 - It sends a start frame and, for a state whose `loops` entry in `media_style.ron` sets `pin_end`, the same picture
   as the end frame, at 720p (the default `--resolution`) and the 4 s of `assets/media/veo_request.ron`.
 - It writes its own ledger lines, and GCP billing pays for it within `assets/media/veo_budget.ron`.
+- A driver outside `asset_baker` that calls the same API on the same billing
+  (`<media>/flow/omni_api.py`, which sends the request of `omni_client.rs`) writes no ledger line. It keeps a spend log
+  instead (`<media>/raw/videos_g3/api_spend.md`: one row per started request, its cost and a running total), and
+  `asset_baker record-external-spend --media <checkout> --spend-log <path> --driver <tool> --agent <who> --ledger
+  docs/evidence/veo/ledger.jsonl` records each start the ledger does not yet hold as an `external_paid_start`
+  line, so that the budget counts it. It refuses a log whose cost per start differs from the budget's price, and
+  prints the spend before and after. The clips themselves are handed in as any outside clip (stage 7).
 - Before a paid run, run `generate-veo --dry-run` (prints the plan, the prompts and the frames each request sends,
   and reads no credential) and `veo-preflight --model gemini-omni-1.2-flash` (free GETs that show whether the key may
   call the Interactions API). Nobody has checked the key recently, so start with the preflight.
