@@ -237,6 +237,22 @@ impl Stamp {
     /// # Errors
     /// Repository errors other than a dirty tree; [`Stamp::read`] errors for a candidate file.
     pub fn reusable(repo: &Git, dir: &Path, tier: Tier) -> Result<Option<Reuse>, GateError> {
+        Self::reusable_covering(repo, dir, tier, &[])
+    }
+
+    /// As [`Stamp::reusable`], and a `package` stamp stands in for `full` only when it holds every
+    /// target of `full_only` (the catalog's `full_only` targets, [`crate::SuiteCatalog::full_only_targets`]):
+    /// a `package` run leaves them out, so such a stamp has not run what `full` must run (Q0252
+    /// item 4). A `merge` run takes a `package` stamp as before.
+    ///
+    /// # Errors
+    /// As [`Stamp::reusable`].
+    pub fn reusable_covering(
+        repo: &Git,
+        dir: &Path,
+        tier: Tier,
+        full_only: &[String],
+    ) -> Result<Option<Reuse>, GateError> {
         let accepted = accepted_tiers(tier);
         if accepted.is_empty() {
             return Ok(None);
@@ -250,7 +266,15 @@ impl Stamp {
             let Some(stamp) = Self::read(dir, &head.tree, *candidate)? else {
                 continue;
             };
-            if stamp.tree == head.tree && stamp.tier == *candidate && stamp.is_green() {
+            let covers = tier != Tier::Full
+                || *candidate == Tier::Full
+                || full_only.iter().all(|name| {
+                    stamp
+                        .targets
+                        .iter()
+                        .any(|target| target.target == *name && target.passed)
+                });
+            if stamp.tree == head.tree && stamp.tier == *candidate && stamp.is_green() && covers {
                 return Ok(Some(Reuse {
                     path: dir.join(Self::file_name(&head.tree, *candidate)),
                     stamp,
@@ -602,6 +626,42 @@ mod tests {
         let merge = green(Tier::Merge, &tree).write(stamps.path())?;
         let reuse = Stamp::reusable(&repo, stamps.path(), Tier::Merge)?;
         assert_eq!(reuse.map(|reuse| reuse.path), Some(merge));
+        Ok(())
+    }
+
+    #[test]
+    fn a_package_stamp_stands_in_for_full_only_when_it_holds_the_full_only_targets(
+    ) -> Result<(), GateError> {
+        let (_repo_dir, repo) = repository()?;
+        let tree = repo.tree("HEAD")?;
+        let stamps = tempfile::tempdir().map_err(io(Path::new("tempdir")))?;
+        let package = green(Tier::Package, &tree);
+        package.write(stamps.path())?;
+        let held = vec!["client/sync_allocation_count_tests".to_string()];
+        assert_eq!(
+            Stamp::reusable_covering(&repo, stamps.path(), Tier::Full, &held)?,
+            None,
+            "a package stamp without the full-only target has not run it"
+        );
+        assert!(
+            Stamp::reusable_covering(&repo, stamps.path(), Tier::Merge, &held)?.is_some(),
+            "merge takes the package stamp as before"
+        );
+        assert!(Stamp::reusable_covering(&repo, stamps.path(), Tier::Full, &[])?.is_some());
+        let mut covering = package.clone();
+        covering.targets.push(StampTarget {
+            target: held[0].clone(),
+            class: TestClass::Valgrind,
+            wall_ms: 1,
+            cpu_ms: None,
+            passed: true,
+            peak_anon_mib: None,
+        });
+        covering.write(stamps.path())?;
+        assert!(Stamp::reusable_covering(&repo, stamps.path(), Tier::Full, &held)?.is_some());
+        green(Tier::Full, &tree).write(stamps.path())?;
+        let full = Stamp::reusable_covering(&repo, stamps.path(), Tier::Full, &held)?;
+        assert_eq!(full.map(|reuse| reuse.stamp.tier), Some(Tier::Full));
         Ok(())
     }
 

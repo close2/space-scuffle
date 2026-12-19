@@ -30,9 +30,14 @@ behaviour through public APIs. Each crate covers at least the subjects below, in
   touches their triggers), the tests the catalog's path rules and downstream contracts select, and the golden
   replays in release and on `wasm32-wasip1` for simulation changes. The implementation agent hands back after
   `quick` and the tests its change needs; a verifier agent on a cheap model then runs `package` and reports the
-  stamp, or the failing targets, which go back to the implementation agent.
+  stamp, or the failing targets, which go back to the implementation agent. A target marked `full_only: true` in
+  `crates/gate/suites.ron` is left out of every `package` and `merge` selection, whatever selected it: today
+  `client/sync_allocation_count_tests` (valgrind, about 50 minutes) and `sim_core/horizon_guard_tests` (about 40
+  minutes), by the owner's decision of 2026-12-19 (Q0252 item 4). They run in `cargo gate full` and on CI.
 - `cargo gate merge <branch>`: the orchestrator, for each merge to `main`.
-- `cargo gate full`: the full gate, on `main` before a push that contains a crate change, and on CI. Push only a
+- `cargo gate full`: the full gate, on `main` before a push that contains a crate change, and on CI. It runs the
+  `full_only` targets, so a `package` stamp of the same tree no longer lets it pass at once (a stamp stands in only if
+  it holds them); a full run on a package-stamped tree therefore runs the whole suite. Push only a
   commit whose tree has a green stamp. When it is red, fix forward or revert within an hour, and add the missing
   catalog rule.
 - Docs-only changes: `cargo gate package` runs fmt and `workspace_checks` only.
@@ -40,7 +45,7 @@ behaviour through public APIs. Each crate covers at least the subjects below, in
 ## Test a tree once
 
 A tier passes at once, without building or running anything, when its tree already has a green stamp of that tier
-or a stricter one; a green `package` stamp counts for `merge` and `full` when the agent merged `main` right before
+or a stricter one; a green `package` stamp counts for `merge`, and for `full` when it holds every `full_only` target, when the agent merged `main` right before
 its gate and nothing landed since (the merged tree is the tested tree). Merge branches one at a time in that order,
 batch pushes to a few a day, and run at most one or two building agents at once.
 

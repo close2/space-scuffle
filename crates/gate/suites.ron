@@ -34,6 +34,10 @@
 // A `targets` entry may set `test_threads: Some(n)`: the gate then runs that executable with
 // `--test-threads=n` instead of libtest's one thread per CPU, to bound its peak memory.
 //
+// A `targets` entry may set `full_only: true`: only `cargo gate full` (and CI) runs it. `package` and
+// `merge` leave it out of every selection, whatever selected it, and a `package` stamp stands in for
+// `full` only if it holds the target (crates/gate/src/stamp.rs). Q0252 item 4 (owner, 2026-12-19).
+//
 // A `targets` entry may set `shard: Some(k)`: CI's job for shard k of its matrix runs it
 // (`cargo gate full` with SPACE_SCUFFLE_GATE_SHARD=k/n, crates/gate/src/shard.rs); the last shard
 // runs every target with no `shard`, clippy, the doc tests and the commands. Shards 1 and 2 hold
@@ -122,7 +126,9 @@ SuiteCatalog(
         "client/air_indicator_tests": (class: Slow, test_threads: Some(2)),
         "sim_core/sc2_who_wins_matchup_matrix_tests": (class: Slow),
         "sim_core/horizon_battle_checks_tests": (class: Slow),
-        "sim_core/horizon_guard_tests": (class: Slow),
+        // Full tier only (owner, Q0252 item 4, 2026-12-19): about 40 minutes, run by `cargo gate full` on
+        // `main` and by CI, not by `package` or `merge`.
+        "sim_core/horizon_guard_tests": (class: Slow, full_only: true),
         // Every melee attacker against every structure row from eight bearings (plan
         // 2026-12-11-melee-reach-to-small-structures P-1): about 90 s on four threads.
         "sim_core/melee_structure_reach_tests": (class: Slow),
@@ -352,7 +358,9 @@ SuiteCatalog(
         // and the run hung for 26,440 s at 61.7 GiB and 0.3 CPU-seconds; alone it passed in 415 s.
         // Evidence: ~/scratch/logs/gate/e98eddc8eb7e3146b797d25045433d754cd18e74/package/lanes.tsv
         // and client__sync_allocation_count_tests.log there (estimate_mib 58293, the hang's row).
-        "client/sync_allocation_count_tests": (class: Valgrind, exclusive: true, test_threads: Some(1), shard: Some(2), triggers: [
+        // Full tier only (owner, Q0252 item 4, 2026-12-19): about 50 minutes, run by `cargo gate full` on
+        // `main` and by CI, not by `package` or `merge`.
+        "client/sync_allocation_count_tests": (class: Valgrind, exclusive: true, full_only: true, test_threads: Some(1), shard: Some(2), triggers: [
             "crates/client/src/{battle_pipeline/**,presentation.rs,runtime_battle/**,player_presentation/**,effects/**,battle_hud/attack_snapshots.rs,minimap/**,fog_of_war/**,creep/**}",
             "crates/client/src/{scene_controller.rs,render_pool.rs,indicators.rs,bubble_shader.rs}",
         ]),

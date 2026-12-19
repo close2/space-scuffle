@@ -590,7 +590,8 @@ fn reuse_green_stamp(context: &Context, command: &Command) -> Result<Option<RunR
         return Ok(None);
     }
     let dir = stamp_dir(options)?;
-    let Some(reuse) = Stamp::reusable(&context.git, &dir, tier)? else {
+    let full_only = context.catalog.full_only_targets();
+    let Some(reuse) = Stamp::reusable_covering(&context.git, &dir, tier, &full_only)? else {
         return Ok(None);
     };
     let message = reuse.message(tier);
