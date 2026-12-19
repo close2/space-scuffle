@@ -17,8 +17,8 @@
 //!   it. The two tests of a card entry without media boot a temporary root of links to the
 //!   shipped files with one raised structure's atlas left out, because every structure the
 //!   worker raises now ships media (Veo batch 4). The placeholder label test boots a temporary
-//!   root whose placeholder list is the shipped one plus one fixture unit entry, because since
-//!   2026-12-18 the shipped list names only retained mode atlases.
+//!   root whose placeholder list is the shipped one plus a fixture unit entry and a fixture
+//!   retained mode atlas, because the shipped list is empty since mode hand-in v2 WP4.
 
 #![allow(
     clippy::unwrap_used,
@@ -2015,9 +2015,9 @@ fn placeholder_list_name() -> std::ffi::OsString {
 }
 
 /// A temporary assets root, the shipped one but for its placeholder list, which is the shipped
-/// list plus a fixture grant: for the first faction the shipped list does not grant, one of its
+/// list plus fixture grants: for the first faction the shipped list does not grant, one of its
 /// mobile units outside the required set that lives off creep, shown with another catalog
-/// identity as its donor. Every other file links to the shipped one, so the client loads the
+/// identity as its donor; and the first shipped mode atlas, retained under its faction. Every other file links to the shipped one, so the client loads the
 /// shipped catalog and media through its production path; the fixture list lives only in the
 /// returned directory (charter §1.2), which must outlive the harness booted from it. The
 /// identities are chosen from the data, never named. Unix only: the mirror is made of links.
@@ -2075,22 +2075,54 @@ fn root_with_a_unit_placeholder() -> tempfile::TempDir {
             Some((faction.slug.clone(), unit.slug.clone(), donor.slug.clone()))
         })
         .expect("an ungranted faction with a mobile unit outside the required set");
-    let end = text.rfind("\n    ],").expect("the list's grants end");
-    let fixture = format!(
-        "{}\n        (\n            authority: \"fixture\",\n            faction: \"{faction}\",\n            \
-         placeholders: [(slug: \"{slug}\", donor: \"{donor}\")],\n        ),{}",
-        &text[..end],
-        &text[end..]
+    // A retained mode atlas (owner decision of 2026-12-16): the shipped list retains none since
+    // mode hand-in v2 WP4 re-baked both from g3 clips, so the fixture retains the first shipped
+    // mode atlas, under its identity's faction.
+    let (mode_faction, mode_slug, mode) = catalog
+        .archetypes()
+        .flat_map(|arch| arch.modes.iter().map(move |mode| (arch, mode)))
+        .find(|(arch, mode)| {
+            assets()
+                .join("textures")
+                .join(format!("{}-{}.png", arch.slug, mode.mode_name))
+                .is_file()
+        })
+        .and_then(|(arch, mode)| {
+            let faction = catalog.factions().faction(arch.faction)?.slug.clone();
+            Some((faction, arch.slug.clone(), mode.mode_name.clone()))
+        })
+        .expect("the bundle ships a mode atlas");
+    assert!(
+        !granted.contains(mode_faction.as_str()),
+        "the mode atlas's faction is not granted by the shipped list"
     );
+    let retained = format!("mode_atlases: [(slug: \"{mode_slug}\", mode: \"{mode}\")]");
+    let unit_grant = |modes: &str| {
+        format!(
+            "\n        (\n            authority: \"fixture\",\n            faction: \"{faction}\",\n            \
+             placeholders: [(slug: \"{slug}\", donor: \"{donor}\")],{modes}\n        ),"
+        )
+    };
+    let grants = if mode_faction == faction {
+        unit_grant(&format!("\n            {retained},"))
+    } else {
+        format!(
+            "{}\n        (\n            authority: \"fixture\",\n            faction: \"{mode_faction}\",\n            \
+             placeholders: [],\n            {retained},\n        ),",
+            unit_grant("")
+        )
+    };
+    let start = text.find("grants: [").expect("the list's grants") + "grants: [".len();
+    let fixture = format!("{}{grants}{}", &text[..start], &text[start..]);
     std::fs::write(media.join(placeholder_list_name()), fixture).expect("the fixture list");
     directory
 }
 
 /// P-8 (plan `2026-12-15-swarm-playable` D-6): a unit shown with interim placeholder media
 /// carries, on its focus card, one muted line naming its donor; a unit with its own media does
-/// not; and the media summary counts the placeholders. Since every identity ships its own atlas,
-/// the unit placeholder is a fixture entry added to the shipped list in a temporary root
-/// ([`root_with_a_unit_placeholder`]); the retained mode atlases are the shipped list's. The
+/// not; and the media summary counts the placeholders. Since every identity ships its own atlas
+/// and every mode atlas is g3, the unit placeholder and the retained mode atlas are fixture
+/// entries added to the shipped list in a temporary root ([`root_with_a_unit_placeholder`]). The
 /// identities are read from the lists, never named here.
 #[cfg(unix)]
 #[test]
@@ -2160,7 +2192,7 @@ fn a_placeholder_identity_is_labelled_on_its_focus_card_and_a_real_one_is_not() 
     // `assets/videos/`) labels its unit, naming the mode.
     assert!(
         list.mode_entries().next().is_some(),
-        "the shipped list retains a mode atlas"
+        "the fixture list retains a mode atlas"
     );
     for (_, retained) in list.mode_entries() {
         let unit = harness

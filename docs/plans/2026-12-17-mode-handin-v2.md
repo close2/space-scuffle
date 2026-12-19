@@ -568,4 +568,9 @@ The whole mode ships at once: an atlas is baked only when every slice it needs h
   "listed as a retained mode atlas, but every slice names its media; remove its entry" problem, and `Verified`
   unlisted); the two retained-atlas tests now pick a shipped mode atlas from the catalog and, for the audit test,
   drop its records' media references in the temporary bundle, as a pre-g3 retained atlas had none.
-  `mode_media_tests.rs`: the reframe test accepts an `ExternalClip` enter origin.
+  `mode_media_tests.rs`: the reframe test accepts an `ExternalClip` enter origin. `client/tests/battle_card_tests.rs`:
+  the placeholder label test's fixture list now also retains the first shipped mode atlas (the shipped list is empty).
+- **Captures.** `showcase take --take effects` (radeon, `with-gpu-lock`, Xvfb): the `entrench` scene shows the
+  burrowed mounds and sieged crawlers from the new atlases with no placeholder label; stills and the take in
+  `~/scratch/mode-handin-wp4/capture/`. `verify-media --rebake --gpu-exact` of both atlases against the media
+  checkout at `239df1a4`: 2 passed.

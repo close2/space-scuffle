@@ -419,9 +419,9 @@ fn tech_closure(catalog: &UnitCatalog, start: &[&str]) -> std::collections::BTre
 /// P-7 (plan `2026-12-15-swarm-playable` D-7 and Amendment 2), in the running client's registry,
 /// for every shipped loadout:
 /// - every identity it fields is presentable;
-/// - for a loadout of a faction the placeholder list grants (read from the list: since
-///   2026-12-18 the factions of the retained mode atlases), every identity it can make from its
-///   start is presentable too;
+/// - for a loadout of a faction the placeholder list grants (read from the list; it grants none
+///   since mode hand-in v2 WP4 retired the retained mode atlases), every identity it can make
+///   from its start is presentable too;
 /// - for any other loadout, every identity it can make that ships an atlas is presentable. Any
 ///   identity that ships none is locked `NoMedia` on the card; since 2026-12-18 every catalog
 ///   identity ships one, as `DESIGN.md`'s media-coverage row records.
@@ -456,7 +456,6 @@ fn every_identity_a_shipped_loadout_fields_is_presentable() -> TestResult {
                 .ok_or_else(|| format!("the grant's faction {}", grant.faction))
         })
         .collect::<Result<std::collections::BTreeSet<_>, _>>()?;
-    assert!(!granted.is_empty(), "the list grants a faction");
     let ships_atlas = |slug: &str| ships_media(slug);
     let mut fielded_starts = std::collections::BTreeSet::new();
     for loadout in &loadouts.loadouts {
