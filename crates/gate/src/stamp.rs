@@ -77,8 +77,10 @@ pub struct Stamp {
     #[serde(default)]
     pub retries: Vec<String>,
     /// The file name of the green stamp of the same tree this run reused instead of building and
-    /// testing (blueprint Amendment 3, "test a tree once"); `None` for a run that tested. Stamps
-    /// written before this field existed read as `None`.
+    /// testing (blueprint Amendment 3, "test a tree once"), or of the `package` or `merge` stamp a
+    /// delta `full` run stood on, running only what that stamp does not vouch for
+    /// ([`Stamp::delta_base`], Q0252 item 4); `None` for a run that tested everything it
+    /// selected. Stamps written before this field existed read as `None`.
     #[serde(default)]
     pub reused: Option<String>,
     /// The largest `anon` of the user slice during the test phase, in MiB. Older stamps read as
@@ -190,6 +192,11 @@ pub fn accepted_tiers(tier: Tier) -> &'static [Tier] {
     }
 }
 
+/// The tiers whose green stamp of the same tree a `full` run may stand on as a delta run, in
+/// order of preference ([`Stamp::delta_base`]): a `package` stamp vouches for every target but
+/// the `full_only` ones, a `merge` stamp only for what it ran (`select::narrow_to_delta`).
+pub const DELTA_BASE_TIERS: [Tier; 2] = [Tier::Package, Tier::Merge];
+
 /// The tree and commit of a clean working tree: what a stamp may name.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StampTree {
@@ -277,6 +284,37 @@ impl Stamp {
             if stamp.tree == head.tree && stamp.tier == *candidate && stamp.is_green() && covers {
                 return Ok(Some(Reuse {
                     path: dir.join(Self::file_name(&head.tree, *candidate)),
+                    stamp,
+                    head,
+                }));
+            }
+        }
+        Ok(None)
+    }
+
+    /// The green stamp in `dir` of the clean `HEAD` tree of `repo` that a `full` run may stand on
+    /// as a delta run, when [`Stamp::reusable_covering`] found none to reuse whole: the first of
+    /// [`DELTA_BASE_TIERS`] with a green stamp of exactly that tree (Q0252 item 4). The `full`
+    /// run then runs only what the stamp does not vouch for (`select::narrow_to_delta`).
+    ///
+    /// A dirty working tree has no base, because its tree hash does not name what would be
+    /// tested; a stamp of another tree or with a failed target is never a base.
+    ///
+    /// # Errors
+    /// Repository errors other than a dirty tree; [`Stamp::read`] errors for a candidate file.
+    pub fn delta_base(repo: &Git, dir: &Path) -> Result<Option<Reuse>, GateError> {
+        let head = match StampTree::of_clean_head(repo) {
+            Ok(head) => head,
+            Err(GateError::DirtyTree(_)) => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        for candidate in DELTA_BASE_TIERS {
+            let Some(stamp) = Self::read(dir, &head.tree, candidate)? else {
+                continue;
+            };
+            if stamp.tree == head.tree && stamp.tier == candidate && stamp.is_green() {
+                return Ok(Some(Reuse {
+                    path: dir.join(Self::file_name(&head.tree, candidate)),
                     stamp,
                     head,
                 }));
@@ -662,6 +700,65 @@ mod tests {
         green(Tier::Full, &tree).write(stamps.path())?;
         let full = Stamp::reusable_covering(&repo, stamps.path(), Tier::Full, &held)?;
         assert_eq!(full.map(|reuse| reuse.stamp.tier), Some(Tier::Full));
+        Ok(())
+    }
+
+    #[test]
+    fn a_delta_full_stands_on_the_package_stamp_of_its_tree_before_the_merge_stamp(
+    ) -> Result<(), GateError> {
+        let (_repo_dir, repo) = repository()?;
+        let tree = repo.tree("HEAD")?;
+        let stamps = tempfile::tempdir().map_err(io(Path::new("tempdir")))?;
+        assert_eq!(Stamp::delta_base(&repo, stamps.path())?, None, "no stamp");
+        let merge = green(Tier::Merge, &tree).write(stamps.path())?;
+        let base = Stamp::delta_base(&repo, stamps.path())?;
+        assert_eq!(base.map(|base| base.path), Some(merge));
+        let package = green(Tier::Package, &tree).write(stamps.path())?;
+        let base = Stamp::delta_base(&repo, stamps.path())?;
+        assert_eq!(
+            base.as_ref().map(|base| (&base.path, base.stamp.tier)),
+            Some((&package, Tier::Package)),
+            "a package stamp vouches for more than a merge stamp"
+        );
+        assert_eq!(base.map(|base| base.head.tree), Some(tree));
+        Ok(())
+    }
+
+    #[test]
+    fn a_delta_full_never_stands_on_another_tree_a_red_or_a_full_stamp_or_a_dirty_tree(
+    ) -> Result<(), GateError> {
+        let (repo_dir, repo) = repository()?;
+        let tree = repo.tree("HEAD")?;
+        let stamps = tempfile::tempdir().map_err(io(Path::new("tempdir")))?;
+        green(Tier::Package, "0123456789abcdef").write(stamps.path())?;
+        assert_eq!(
+            Stamp::delta_base(&repo, stamps.path())?,
+            None,
+            "a stamp of another tree"
+        );
+        let mut red = green(Tier::Package, &tree);
+        red.targets[0].passed = false;
+        red.write(stamps.path())?;
+        assert_eq!(
+            Stamp::delta_base(&repo, stamps.path())?,
+            None,
+            "a red stamp"
+        );
+        green(Tier::Full, &tree).write(stamps.path())?;
+        assert_eq!(
+            Stamp::delta_base(&repo, stamps.path())?,
+            None,
+            "a full stamp is reused whole, never a delta base"
+        );
+        green(Tier::Package, &tree).write(stamps.path())?;
+        assert!(Stamp::delta_base(&repo, stamps.path())?.is_some());
+        let file = repo_dir.path().join("a.txt");
+        std::fs::write(&file, "changed").map_err(io(&file))?;
+        assert_eq!(
+            Stamp::delta_base(&repo, stamps.path())?,
+            None,
+            "a dirty working tree"
+        );
         Ok(())
     }
 

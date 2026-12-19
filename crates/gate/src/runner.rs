@@ -11,7 +11,9 @@
 //! Cargo step (`crash.rs`, Amendment 1), and the report's notes: the time
 //! saved against the last `full` stamp (blueprint §8) and, for a red `full` run, the red rule's
 //! suspect list (`suspects.rs`). Before building, `merge` and `full` reuse a green stamp of the
-//! same clean tree when one exists (Amendment 3, "test a tree once").
+//! same clean tree when one exists (Amendment 3, "test a tree once"); a `full` run that finds
+//! none but a green `package` or `merge` stamp of the tree runs only what that stamp does not
+//! vouch for (a delta run, Q0252 item 4).
 //! Every run on a clean tree records each step's and target's result as it arrives
 //! (`resume.rs`), and `--resume` skips what that record shows passed on the same tree,
 //! toolchain and catalog (plan 2026-11-11-faster-gates, Amendment 1; Q0082).
@@ -30,6 +32,8 @@
 //! - A flaky target never makes a run green; only the one repeat of a `full` run can.
 //! - A reused run builds and runs nothing, and its stamp names the stamp it stands on; it is
 //!   only ever for the exact tree that stamp recorded, on a clean working tree.
+//! - A delta `full` run is only ever on the exact clean tree its base stamp recorded, and only
+//!   its green run writes a `full` stamp, which names the base in [`Stamp::reused`].
 //! - A resumed run skips only recorded passes, so its stamp, like any other, means every selected
 //!   target and step passed on this tree; a flaky target has to pass in a later run first.
 
@@ -49,7 +53,8 @@ use crate::merge::{changed_crates, choose_stamp, overlapping_crates, BranchCommi
 use crate::resume::{plan_resume, RecordedOutcome, ResultRecord, ResumeKey, ResumePlan, Resumed};
 use crate::schedule::{Job, MemoryLimits, Scheduler};
 use crate::select::{
-    is_judged_by_content, select_change, Change, ClippyScope, Inputs, Reason, Selected, Selection,
+    is_judged_by_content, narrow_to_delta, select_change, Change, ClippyScope, Inputs, Reason,
+    Selected, Selection,
 };
 use crate::shard::shard_selection;
 use crate::sources::SourceIndex;
@@ -500,6 +505,16 @@ pub fn run_tier(command: &Command, cwd: &Path) -> Result<RunReport, GateError> {
                 context.changes(options.base.as_deref(), &options.main_ref)?
             };
             let mut selection = select_change(*tier, context.inputs(), &change)?;
+            let delta = delta_base(&context, *tier, options)?;
+            let what = match &delta {
+                Some(base) => {
+                    narrow_to_delta(&mut selection, &base.stamp, &context.catalog);
+                    let message = delta_message(base, &selection);
+                    println!("{message}");
+                    format!("delta on the {} stamp of this tree", base.stamp.tier)
+                }
+                None => what,
+            };
             if let Some(shard) = options.shard {
                 let whole = selection.targets.len();
                 selection = shard_selection(selection, &context.catalog, shard)?;
@@ -551,6 +566,10 @@ pub fn run_tier(command: &Command, cwd: &Path) -> Result<RunReport, GateError> {
                      its stamp.",
                     flakes.join(", ")
                 ));
+            }
+            if let (Some(base), Ok(path)) = (&delta, &report.stamp) {
+                report.stamp = name_delta_base(path, base);
+                report.notes.push(delta_message(base, &selection));
             }
             annotate(&context, &mut report, options)?;
             Ok(report)
@@ -608,6 +627,54 @@ fn reuse_green_stamp(context: &Context, command: &Command) -> Result<Option<RunR
         resumed: Resumed::default(),
         gpu: None,
     }))
+}
+
+/// For `full` on a clean tree that no stamp lets pass whole ([`reuse_green_stamp`]): the green
+/// `package` or `merge` stamp of the same tree it runs a delta on ([`Stamp::delta_base`], Q0252
+/// item 4). `None` for every other tier, for a shard (which splits the complete suite), and with
+/// `--no-run` or `--no-reuse`.
+///
+/// # Errors
+/// Repository and stamp-directory errors.
+fn delta_base(
+    context: &Context,
+    tier: Tier,
+    options: &RunOptions,
+) -> Result<Option<Reuse>, GateError> {
+    if tier != Tier::Full || options.shard.is_some() || options.no_run || options.no_reuse {
+        return Ok(None);
+    }
+    Stamp::delta_base(&context.git, &stamp_dir(options)?)
+}
+
+/// The line a delta `full` run prints and notes: which stamp it stands on and what it still runs.
+fn delta_message(base: &Reuse, selection: &Selection) -> String {
+    let targets: Vec<String> = selection.targets.keys().map(ToString::to_string).collect();
+    format!(
+        "cargo gate full: tree {} has a green {} stamp ({}, commit {}); this delta run runs only          what it does not vouch for: {} target(s) [{}], {} catalog command(s) (Q0252 item 4)",
+        base.head.tree,
+        base.stamp.tier,
+        base.path.display(),
+        base.stamp.commit,
+        targets.len(),
+        targets.join(", "),
+        selection.commands.len()
+    )
+}
+
+/// Records in the `full` stamp at `path`, just written by a green delta run, the file name of
+/// the stamp it stood on in [`Stamp::reused`], and returns the path.
+fn name_delta_base(path: &Path, base: &Reuse) -> Result<PathBuf, String> {
+    let text = std::fs::read_to_string(path).map_err(|error| error.to_string())?;
+    let mut stamp = Stamp::from_ron(&text, path).map_err(|error| error.to_string())?;
+    stamp.reused = base
+        .path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned());
+    let dir = path
+        .parent()
+        .ok_or_else(|| format!("stamp {} has no directory", path.display()))?;
+    stamp.write(dir).map_err(|error| error.to_string())
 }
 
 /// Writes `tier`'s stamp for a run that reused `reuse`: no targets or commands, and the reused

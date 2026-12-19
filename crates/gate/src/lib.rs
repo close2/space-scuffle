@@ -91,8 +91,8 @@ pub use resume::{
 pub use runner::{check_target_dir, run_tier, stamp_dir, Context, RunReport, StepResult};
 pub use schedule::{GpuLanes, Job, Lane, MemoryLimits, Scheduler};
 pub use select::{
-    is_judged_by_content, select, select_change, Change, ClippyScope, CompleteCause, FileVersions,
-    Inputs, PathMatch, Reason, Selected, Selection, LOCKFILE_PATH,
+    is_judged_by_content, narrow_to_delta, select, select_change, Change, ClippyScope,
+    CompleteCause, FileVersions, Inputs, PathMatch, Reason, Selected, Selection, LOCKFILE_PATH,
 };
 pub use shard::{shard_selection, Shard};
 pub use sources::{
@@ -100,7 +100,8 @@ pub use sources::{
     SourceIndex,
 };
 pub use stamp::{
-    accepted_tiers, peak_estimates, Reuse, Stamp, StampTarget, StampTree, ESTIMATE_RUNS,
+    accepted_tiers, peak_estimates, Reuse, Stamp, StampTarget, StampTree, DELTA_BASE_TIERS,
+    ESTIMATE_RUNS,
 };
 pub use suspects::{
     changes_since, last_green_full, render_suspects, suspect_report, suspects_for, MainCommit,

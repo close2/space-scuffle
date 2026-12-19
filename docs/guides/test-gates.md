@@ -20,7 +20,7 @@ behaviour through public APIs. Each crate covers at least the subjects below, in
 | `client_diagnostics` | Capture pipeline, one-way dependency on `client`, and the showcase storyboard, cards and a reproducible take | `runtime_capture_tests.rs`, `dependency_direction_tests.rs`, `showcase_tests.rs` |
 | `sim_fixtures` | The embedded catalogs equal the shipped files; the battle sandbox is built whole | `fixture_tests.rs` |
 | `workspace_checks` | The charter checks of charter §9 (listed in `docs/guides/charter-checks.md`) | `charter.rs` |
-| `gate` | Selection, globs, scheduling, stamps, catalog consistency | `selection_tests.rs`, `suite_catalog_tests.rs` |
+| `gate` | Selection, globs, scheduling, stamps, delta full runs, catalog consistency | `selection_tests.rs`, `suite_catalog_tests.rs`, `delta_full_tests.rs` |
 
 ## What each tier runs
 
@@ -37,7 +37,8 @@ behaviour through public APIs. Each crate covers at least the subjects below, in
 - `cargo gate merge <branch>`: the orchestrator, for each merge to `main`.
 - `cargo gate full`: the full gate, on `main` before a push that contains a crate change, and on CI. It runs the
   `full_only` targets, so a `package` stamp of the same tree no longer lets it pass at once (a stamp stands in only if
-  it holds them); a full run on a package-stamped tree therefore runs the whole suite. Push only a
+  it holds them); on a tree with a green `package` or `merge` stamp it runs as a delta run instead (see "Test a tree
+  once"), so a package-stamped tree costs only its `full_only` targets. Push only a
   commit whose tree has a green stamp. When it is red, fix forward or revert within an hour, and add the missing
   catalog rule.
 - Docs-only changes: `cargo gate package` runs fmt and `workspace_checks` only.
@@ -46,7 +47,22 @@ behaviour through public APIs. Each crate covers at least the subjects below, in
 
 A tier passes at once, without building or running anything, when its tree already has a green stamp of that tier
 or a stricter one; a green `package` stamp counts for `merge`, and for `full` when it holds every `full_only` target, when the agent merged `main` right before
-its gate and nothing landed since (the merged tree is the tested tree). Merge branches one at a time in that order,
+its gate and nothing landed since (the merged tree is the tested tree).
+
+When no stamp lets `cargo gate full` pass at once but its clean tree has a green `package` stamp, or else a green
+`merge` stamp, of exactly that tree, the full run is a delta run on it (Q0252 item 4) and prints which stamp it stands
+on and what it still runs:
+- On a `package` stamp it runs only the `full_only` targets the stamp did not pass, with fmt and no clippy, doc
+  test or catalog command: a `package` stamp stands in for the rest of the suite as it did for `full` before
+  `full_only` existed.
+- On a `merge` stamp it runs every target the stamp did not pass, the catalog commands the stamp does not name,
+  clippy on the whole workspace and the doc tests of the libraries it runs: a `merge` stamp vouches only for what it
+  ran.
+- Only a green delta run writes the `full` stamp; it lists the targets the delta run ran and names the stamp it stood
+  on in its `reused` field. A red target, a `full_only` one included, writes no stamp. A stamp of another tree, a red
+  stamp or a dirty working tree is never a base, and a shard, `--no-run` or `--no-reuse` runs the whole suite.
+
+Merge branches one at a time in that order,
 batch pushes to a few a day, and run at most one or two building agents at once.
 
 ## The matting tool's tests

@@ -679,6 +679,41 @@ fn drop_full_only(selection: &mut Selection, catalog: &SuiteCatalog) {
         .retain(|target, _| !catalog.full_only_of(target));
 }
 
+/// Narrows a `full` selection to a delta run on `base`, a green `package` or `merge` stamp of the
+/// same tree ([`crate::Stamp::delta_base`], Q0252 item 4), keeping only what `base` does not
+/// vouch for:
+/// - a `package` stamp stands in for the complete suite except the `full_only` targets, as it
+///   did for `full` before they existed (Q0055, "test a tree once"): only the `full_only` targets
+///   it did not pass are kept, and no command and no clippy run;
+/// - a `merge` stamp vouches only for what it ran: the targets it passed and the catalog commands
+///   it names are dropped, everything else stays, and clippy runs on the whole workspace.
+///
+/// The selection stops being `complete`, so the runner builds only the kept targets and runs the
+/// doc tests only of the crates whose library target is kept (a `package` stamp's tree passed
+/// them, a `merge` stamp's only for the libraries it ran).
+pub fn narrow_to_delta(selection: &mut Selection, base: &crate::Stamp, catalog: &SuiteCatalog) {
+    let stands_in = base.tier == Tier::Package;
+    let passed: BTreeSet<&str> = base
+        .targets
+        .iter()
+        .filter(|target| target.passed)
+        .map(|target| target.target.as_str())
+        .collect();
+    selection.targets.retain(|target, _| {
+        let vouched = stands_in && !catalog.full_only_of(target);
+        !vouched && !passed.contains(target.to_string().as_str())
+    });
+    selection
+        .commands
+        .retain(|name, _| !stands_in && !base.commands.contains(name));
+    selection.clippy = if stands_in {
+        ClippyScope::Skip
+    } else {
+        ClippyScope::Workspace
+    };
+    selection.complete = None;
+}
+
 /// Keeps what `quick` runs: the `fast` targets the change selects directly (its crates, its
 /// path rules, the `always` list), no commands, and clippy on the changed crates only.
 fn narrow_to_quick(selection: &mut Selection) {
@@ -942,6 +977,135 @@ mod tests {
         for id in &held {
             assert!(full.targets.contains_key(id), "full must run {id}");
         }
+        Ok(())
+    }
+
+    /// A fixture whose catalog marks `app/alloc_tests` and `app/headless_tests` `full_only`.
+    fn full_only_fixture() -> Result<Fixture, GateError> {
+        let mut fixture = Fixture::new()?;
+        let catalog = CATALOG.replace(
+            "\"app/alloc_tests\": (class: Valgrind),",
+            "\"app/alloc_tests\": (class: Valgrind, full_only: true),\n\
+             \"app/headless_tests\": (class: Slow, full_only: true),",
+        );
+        fixture.catalog = SuiteCatalog::parse(&catalog, Path::new("suites.ron"))?;
+        Ok(fixture)
+    }
+
+    /// A green stamp of `tier` that passed `targets` and ran `commands`.
+    fn base_stamp(tier: Tier, targets: &[String], commands: &[String]) -> crate::Stamp {
+        crate::Stamp {
+            tier,
+            tree: "t".into(),
+            commit: "c".into(),
+            base: None,
+            host: "vm".into(),
+            finished_unix_s: 1,
+            targets: targets
+                .iter()
+                .map(|target| crate::StampTarget {
+                    target: target.clone(),
+                    class: TestClass::Slow,
+                    wall_ms: 1,
+                    cpu_ms: None,
+                    passed: true,
+                    peak_anon_mib: None,
+                })
+                .collect(),
+            commands: commands.to_vec(),
+            flakes: Vec::new(),
+            retries: Vec::new(),
+            reused: None,
+            slice_peak_anon_mib: None,
+            jobs: None,
+            test_wall_ms: None,
+            overlapped_flakes: Vec::new(),
+            resumed_targets: Vec::new(),
+            resumed_steps: Vec::new(),
+            gpu_lanes: None,
+        }
+    }
+
+    #[test]
+    fn a_delta_full_on_a_package_stamp_runs_only_the_full_only_targets() -> Result<(), GateError> {
+        let fixture = full_only_fixture()?;
+        let package = fixture.select(Tier::Package, &["Cargo.toml"])?;
+        assert!(package.complete.is_some());
+        let base = base_stamp(
+            Tier::Package,
+            &names(&package),
+            &package.commands.keys().cloned().collect::<Vec<_>>(),
+        );
+        let mut full = fixture.select(Tier::Full, &[])?;
+        narrow_to_delta(&mut full, &base, &fixture.catalog);
+        assert_eq!(names(&full), ["app/alloc_tests", "app/headless_tests"]);
+        assert!(
+            full.commands.is_empty(),
+            "the package stamp ran the commands"
+        );
+        assert_eq!(full.clippy, ClippyScope::Skip);
+        assert_eq!(full.complete, None, "only the kept targets are built");
+
+        // A package stamp stands in for the suite whatever it selected (Q0055); it never ran a
+        // `full_only` target, so a partial one still leaves exactly those.
+        let partial = base_stamp(Tier::Package, &["core/lib".to_string()], &[]);
+        let mut full = fixture.select(Tier::Full, &[])?;
+        narrow_to_delta(&mut full, &partial, &fixture.catalog);
+        assert_eq!(names(&full), ["app/alloc_tests", "app/headless_tests"]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_delta_full_keeps_only_the_full_only_targets_its_base_did_not_pass() -> Result<(), GateError>
+    {
+        let fixture = full_only_fixture()?;
+        let base = base_stamp(Tier::Package, &["app/headless_tests".to_string()], &[]);
+        let mut full = fixture.select(Tier::Full, &[])?;
+        narrow_to_delta(&mut full, &base, &fixture.catalog);
+        assert_eq!(names(&full), ["app/alloc_tests"]);
+        let mut failed = base_stamp(Tier::Package, &["app/headless_tests".to_string()], &[]);
+        failed.targets[0].passed = false;
+        let mut full = fixture.select(Tier::Full, &[])?;
+        narrow_to_delta(&mut full, &failed, &fixture.catalog);
+        assert_eq!(
+            names(&full),
+            ["app/alloc_tests", "app/headless_tests"],
+            "only a pass is vouched for"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_delta_full_on_a_merge_stamp_runs_everything_it_did_not() -> Result<(), GateError> {
+        let fixture = full_only_fixture()?;
+        let every = fixture.select(Tier::Full, &[])?;
+        let command = every
+            .commands
+            .keys()
+            .next()
+            .cloned()
+            .ok_or_else(|| GateError::Usage("the fixture catalog has a command".into()))?;
+        let base = base_stamp(
+            Tier::Merge,
+            &["core/lib".to_string(), "checks/charter".to_string()],
+            std::slice::from_ref(&command),
+        );
+        let mut full = every.clone();
+        narrow_to_delta(&mut full, &base, &fixture.catalog);
+        let mut expected = names(&every);
+        expected.retain(|name| name != "core/lib" && name != "checks/charter");
+        assert_eq!(names(&full), expected);
+        assert!(full
+            .targets
+            .contains_key(&TargetId::test("app", "alloc_tests")));
+        assert!(!full.commands.contains_key(&command));
+        assert_eq!(full.commands.len() + 1, every.commands.len());
+        assert_eq!(
+            full.clippy,
+            ClippyScope::Workspace,
+            "a merge stamp records no clippy scope"
+        );
+        assert_eq!(full.complete, None);
         Ok(())
     }
 
