@@ -72,6 +72,7 @@ pub mod lanes;
 pub mod predicates;
 pub mod search;
 pub mod segment;
+pub mod shadow;
 
 use sim_types::{EntityId, ResourceNodeId, SimScalar, SimVec2, VisibilityState};
 use thiserror::Error;

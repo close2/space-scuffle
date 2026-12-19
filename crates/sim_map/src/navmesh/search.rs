@@ -83,6 +83,7 @@ use super::segment::{
     nearest_blocking_point, nearest_blocking_point_exhaustive, obstacle_vertices_near,
     segment_clear, SegmentScratch, WallContact, WallSegment,
 };
+use super::shadow::{SearchShadow, ShadowReport, ShadowState};
 use super::{next, prev, Access, NavMesh};
 use crate::error::{MapError, Result};
 use crate::grid::GameMap;
@@ -318,6 +319,9 @@ pub struct MeshSearch {
     /// Buffers of `D-H8`'s re-emission, boxed so the search (held inline by every world's
     /// pathfinder) grows by one pointer.
     widen: Box<WidenScratch>,
+    /// The shadow search and its tally (plan `2026-12-17-b154-visit-cap-cost` §3.5), `None`
+    /// unless a measurement sets it; boxed so the search grows by one pointer.
+    shadow: Option<Box<ShadowState>>,
 }
 
 /// The vector from the point of `[a, b]` nearest `p` to `p`, in world units.
@@ -447,6 +451,22 @@ impl MeshSearch {
     #[must_use]
     pub fn refine_longest_epoch(&self) -> u64 {
         self.funnel.longest_epoch
+    }
+
+    /// Sets the shadow search (plan `2026-12-17-b154-visit-cap-cost` §3.5, `shadow.rs`), or
+    /// clears it with `None`; either way the tally starts afresh. Routes do not change.
+    pub(crate) fn set_shadow(&mut self, shadow: Option<SearchShadow>) {
+        self.shadow = shadow.map(|spec| Box::new(ShadowState::new(spec)));
+    }
+
+    /// The shadow search set by [`Self::set_shadow`], if any.
+    pub(crate) fn shadow(&self) -> Option<SearchShadow> {
+        self.shadow.as_ref().map(|state| state.spec)
+    }
+
+    /// The shadow's tally since it was set, or `None` when no shadow is set.
+    pub(crate) fn shadow_report(&self) -> Option<&ShadowReport> {
+        self.shadow.as_ref().map(|state| &state.report)
     }
 
     /// The funnel's scratch, for the funnel's unit tests (plan
@@ -1248,7 +1268,61 @@ impl MeshSearch {
     /// expanded. It runs until no open node's `f` is below the best route's length (D-2 of plan
     /// `2026-11-20-tastar-budget`), at most `3 × NAV_TA_STAR_TRIANGLE_VISITS × T` expansions on a
     /// mesh of `T` triangles (per lane word for a restricted search, see the module invariants).
+    ///
+    /// With a shadow set (`shadow.rs`), the shadow's candidate runs first and is thrown away;
+    /// what it leaves behind that outlives a pass is restored, so the result is the same.
     fn ta_star(&mut self, query: &Query<'_>, start_triangle: u32) -> (Option<FunnelRoute>, u32) {
+        if self.shadow.is_none() {
+            return self.capped_ta_star(query, start_triangle, NAV_TA_STAR_TRIANGLE_VISITS);
+        }
+        self.shadowed_ta_star(query, start_triangle)
+    }
+
+    /// [`Self::ta_star`] under a shadow: runs the candidate, restores the channel and the
+    /// funnel's counters it changed, runs production's search and records both in the tally.
+    #[cold]
+    fn shadowed_ta_star(
+        &mut self,
+        query: &Query<'_>,
+        start_triangle: u32,
+    ) -> (Option<FunnelRoute>, u32) {
+        let Some(mut state) = self.shadow.take() else {
+            return self.capped_ta_star(query, start_triangle, NAV_TA_STAR_TRIANGLE_VISITS);
+        };
+        state.saved_portals.clear();
+        state.saved_portals.extend_from_slice(&self.portals);
+        let counters = (
+            self.funnel.bound_hits,
+            self.funnel.closures,
+            self.funnel.longest_epoch,
+        );
+        let (candidate, candidate_expansions) =
+            self.capped_ta_star(query, start_triangle, state.spec.visit_cap());
+        (
+            self.funnel.bound_hits,
+            self.funnel.closures,
+            self.funnel.longest_epoch,
+        ) = counters;
+        self.portals.clear();
+        self.portals.extend_from_slice(&state.saved_portals);
+        let (route, expansions) =
+            self.capped_ta_star(query, start_triangle, NAV_TA_STAR_TRIANGLE_VISITS);
+        state.report.record(
+            (route.as_ref().map(|r| r.length), expansions),
+            (candidate.map(|r| r.length), candidate_expansions),
+        );
+        self.shadow = Some(state);
+        (route, expansions)
+    }
+
+    /// TA* with `visit_cap` arrivals expanded per state ([`NAV_TA_STAR_TRIANGLE_VISITS`] in
+    /// production; another cap only in a shadow's candidate).
+    fn capped_ta_star(
+        &mut self,
+        query: &Query<'_>,
+        start_triangle: u32,
+        visit_cap: u8,
+    ) -> (Option<FunnelRoute>, u32) {
         let rho = query.radius + CORNER_SAFETY_MARGIN;
         let (s, g) = (
             query.mesh.triangle_vertices(start_triangle),
@@ -1324,15 +1398,12 @@ impl MeshSearch {
             // arrival in a state is expanded.
             let state = 3 * node.triangle as usize + usize::from(node.entry.min(2));
             if query.lane.is_some() {
-                if !self
-                    .lanes
-                    .visit(state, node.word, NAV_TA_STAR_TRIANGLE_VISITS)
-                {
+                if !self.lanes.visit(state, node.word, visit_cap) {
                     continue;
                 }
             } else {
                 let visits = &mut self.visits[state];
-                if *visits >= NAV_TA_STAR_TRIANGLE_VISITS {
+                if *visits >= visit_cap {
                     continue;
                 }
                 *visits += 1;
