@@ -4785,3 +4785,18 @@ says otherwise. No unit weapon sets `ContinuousScan`. A chase switches when a ca
 `Data__Weapons__Legacy.wikitext` 41–43, paraphrased). In 5.0.14, then, the ultralisk attacks a zergling inside its
 reach. Basis flagged as in §31.5: the switch rule is the wikis' account of the editor. The defect belongs to Phase 4,
 which every pipeline shares; it is not specific to `Horizon`.
+
+### 10.75 Amendment 60 (planning: Q0235 (b), trial G″ registered; plan §64)
+
+Planning agent, 2026-12-19, branch `hz-plan60` (`origin/main` `b0e24e6e`, schema 94). Docs only: **nothing was built,
+played or measured**; no held-out set was played, traced, replayed or read (HZ-A, HZ-H, HZ-B2, HZ-C2, HC, HF, HE,
+500,001–500,016); XD was not played.
+
+- **Inputs read:** plan §55 and evidence §10.67 (the prototype's figures: base 456 episodes over the diameter, battle
+  31 758.60; arm H 258, battle 31 531.33, 3 flip-flops, 3 two-cycles); Q0235's answer (b); plan §63.2's sequencing.
+- **Base check (plan §64.3 item 2):** `git diff --stat origin/main <tip> -- crates/sim_types crates/sim_map
+  crates/sim_core/src` is empty for `hz-wp108` `27ad9354` (`D-H29` reverted) and `hz-wp99` `f116b4c9` (`D-H23`
+  reverted); `hz-wp106` (`D-H27`) changes `crates/sim_core/src/movement/frontier.rs` (+294 lines), so trial G″ is
+  sequenced after trial L.
+- **Scratch:** `~/scratch/hz-plan60/` (`STATE.md`); the build brief `~/scratch/briefs/wp111.md`.
+- **The second part** of this block is `WP112`'s verdict (trial G″'s per-arm rows, the G0″ check and the traces).
