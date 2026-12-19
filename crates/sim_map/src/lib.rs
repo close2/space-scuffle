@@ -49,6 +49,7 @@ pub use navmesh::{
     predicates::LatticePoint,
     search::MeshRoute,
     segment::{WallContact, WallSegment},
+    shadow::{SearchShadow, ShadowError, ShadowReport},
     EdgeKind, NavMesh, NavMeshError, TriangleKind, TriangleLabel,
 };
 pub use pathfinding::{

@@ -55,6 +55,7 @@ use crate::grid::{GameMap, PlacedStructure};
 use crate::navmesh::lanes::{LaneCuts, LaneWord};
 use crate::navmesh::search::{LaneRestriction, MeshRoute, MeshSearch};
 use crate::navmesh::segment::{WallContact, WallSegment};
+use crate::navmesh::shadow::{SearchShadow, ShadowReport};
 use crate::navmesh::{self, NavMesh};
 use crate::traversal::TerrainClass;
 use crate::vision::PlayerVisionMap;
@@ -692,6 +693,28 @@ impl Pathfinder {
     #[must_use]
     pub fn corner_rule(&self) -> CornerRule {
         self.mesh_search.corner_rule
+    }
+
+    /// Sets the shadow search of every later TA* pass (plan `2026-12-17-b154-visit-cap-cost`
+    /// §3.5, adopted by Q0244 (c)), or clears it with `None`; either way its tally starts afresh.
+    /// A measurement instrument: each pass also runs the shadow's candidate and throws its
+    /// result away, so every route, and so the world, stays exactly as without it. Off unless
+    /// set; no simulation path sets it.
+    pub fn set_search_shadow(&mut self, shadow: Option<SearchShadow>) {
+        self.mesh_search.set_shadow(shadow);
+    }
+
+    /// The shadow search set by [`Self::set_search_shadow`], if any.
+    #[must_use]
+    pub fn search_shadow(&self) -> Option<SearchShadow> {
+        self.mesh_search.shadow()
+    }
+
+    /// What the shadow search has measured since it was set: per TA* pass, the candidate's
+    /// route and expansions against production's. `None` when no shadow is set.
+    #[must_use]
+    pub fn search_shadow_report(&self) -> Option<&ShadowReport> {
+        self.mesh_search.shadow_report()
     }
 
     /// The terrain's lane cuts (plan `2026-11-10-group-routing`, D-2), one per terrain obstacle.

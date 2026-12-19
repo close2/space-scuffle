@@ -212,6 +212,10 @@ fn populate(world: &mut SimWorld, replay: &GoldenReplay) -> Result<SquadRoster, 
 
 /// Watches a replay tick by tick, through the public world state only.
 trait ReplayObserver {
+    /// Called once with the populated world before the first tick; nothing by default.
+    fn prepare(&mut self, _world: &mut SimWorld) -> Result<(), Box<dyn Error>> {
+        Ok(())
+    }
     /// Called with the world as it stands before each tick is stepped.
     fn before_step(&mut self, world: &SimWorld) -> Result<(), Box<dyn Error>>;
     /// Called with the world after each tick, once its diagnostics are known to be empty.
@@ -396,6 +400,7 @@ fn replay_with(
         world.catalog.set_movement_rules(rules);
     }
     let squads = populate(&mut world, replay)?;
+    observer.prepare(&mut world)?;
     let initial: Vec<EntityId> = world.entities.keys().copied().collect();
 
     let mut checksums = Vec::new();
@@ -544,6 +549,57 @@ fn golden_replay_orders_reproduces_every_checkpoint() -> Result<(), Box<dyn Erro
         "golden_replay_orders must contain a mid-route repath: no unit walking a Move order \
          had its dropped route searched again away from its goal"
     );
+    Ok(())
+}
+
+/// Turns on the shadow search (plan `2026-12-17-b154-visit-cap-cost` §3.5, Q0244 (c)) with the
+/// visit cap lifted, after checking that a fresh world has none.
+struct LiftedCapShadow;
+
+impl ReplayObserver for LiftedCapShadow {
+    fn prepare(&mut self, world: &mut SimWorld) -> Result<(), Box<dyn Error>> {
+        assert_eq!(
+            world.pathfinder.search_shadow(),
+            None,
+            "a world must start with the shadow search off"
+        );
+        world
+            .pathfinder
+            .set_search_shadow(Some(sim_map::SearchShadow::new(u8::MAX)?));
+        Ok(())
+    }
+
+    fn before_step(&mut self, _world: &SimWorld) -> Result<(), Box<dyn Error>> {
+        Ok(())
+    }
+
+    fn after_step(&mut self, _world: &SimWorld) -> Result<(), Box<dyn Error>> {
+        Ok(())
+    }
+}
+
+/// The shadow search is a measurement instrument only (Q0244 (c)): with its candidate, TA*
+/// with the visit cap lifted, run beside every pass, every fixture still reproduces every
+/// recorded checkpoint, and the shadow did run.
+#[test]
+fn golden_replays_reproduce_every_checkpoint_under_the_search_shadow() -> Result<(), Box<dyn Error>>
+{
+    for (name, source) in [
+        ("golden_replay", FIXTURE),
+        ("golden_replay_orders", ORDERS_FIXTURE),
+        ("golden_replay_coven", COVEN_FIXTURE),
+        ("golden_replay_swarm", SWARM_FIXTURE),
+    ] {
+        let world = assert_reproduces(name, source, &mut LiftedCapShadow)?;
+        let report = world
+            .pathfinder
+            .search_shadow_report()
+            .ok_or_else(|| format!("{name}: the shadow search was cleared"))?;
+        assert!(
+            report.passes > 0,
+            "{name}: no TA* pass ran under the shadow"
+        );
+    }
     Ok(())
 }
 
