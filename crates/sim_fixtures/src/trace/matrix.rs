@@ -6,7 +6,9 @@
 //! [`BattleRun`], judges each run with the shared expectation check ([`Expected::holds`]), and
 //! writes `<out>/matrix.csv` (one row per battle and seed, [`CSV_HEADER`]) and `<out>/matrix.md`
 //! (per-battle summary, the expectation failures, and with `--compare` the battles that moved
-//! against an earlier `matrix.csv`, or the line "bit-identical to <file>").
+//! against an earlier `matrix.csv`, or the line "bit-identical to <file>") It also writes
+//! `<out>/reversal_classes.csv` ([`reversal_classes_csv`]): each run's reversals per class of plan
+//! `2026-11-19-crowd-edge-steering` §1.2, a measurement that is never read back.
 //!
 //! # How it fits
 //! The measurement step of every package of plan `2026-11-04-combat-sc2-alignment` (D-5): a rule
@@ -55,6 +57,7 @@ use super::cli::{
 use super::contact_checks::{
     ContactChecks, ContactMeter, CrowdChecks, MovementChecks, MovementSide, SideChecks,
 };
+use super::reversal_class::ReversalClassCounts;
 use crate::matchup::{Battle, BattleRun, Expected, Matrix, Outcome};
 use sim_core::catalog::RuntimeCatalogs;
 use sim_types::SimScalar;
@@ -208,6 +211,9 @@ pub struct MatrixRow {
     /// The columns of plan `2026-11-27-gated-movement` (`WP0a`); `None` for a row read from a
     /// table written before them.
     pub movement: Option<MovementChecks>,
+    /// Both sides' reversals per class ([`super::reversal_class`]), written to
+    /// `reversal_classes.csv` and never to `matrix.csv`; `None` for a row read from a table.
+    pub classes: Option<ReversalClassCounts>,
 }
 
 impl MatrixRow {
@@ -344,6 +350,7 @@ impl MatrixRow {
             reversal_split: split,
             checks,
             movement,
+            classes: None,
         })
     }
 }
@@ -706,6 +713,10 @@ pub fn run_matrix(args: &TraceArgs) -> Result<MatrixOutput, RunError> {
     };
     create_dir(&args.out)?;
     write(&csv_path, &matrix_csv(&rows))?;
+    write(
+        &args.out.join("reversal_classes.csv"),
+        &reversal_classes_csv(&rows),
+    )?;
     let preamble = format!(
         "{} Seeds per battle: {} ({} of record).",
         source_line(args),
@@ -818,7 +829,42 @@ fn play_one(
         reversal_split: true,
         checks: Some(contact.total()),
         movement: Some(contact.movement()),
+        classes: Some(meter.class_total()),
     })
+}
+
+/// Header of `reversal_classes.csv`.
+pub const CLASSES_CSV_HEADER: &str =
+    "battle,seed,of_record,contact,route_adoption,walk_retreat,crossing_body,other_proposal";
+
+/// One line per row that holds class counts ([`MatrixRow::classes`]), after
+/// [`CLASSES_CSV_HEADER`]: the reversals of both sides per class of plan
+/// `2026-11-19-crowd-edge-steering` §1.2 ([`super::reversal_class`]). R-E as that plan's probe
+/// counted it is `crossing_body + other_proposal`.
+#[must_use]
+pub fn reversal_classes_csv(rows: &[MatrixRow]) -> String {
+    let mut out = String::from(CLASSES_CSV_HEADER);
+    out.push('\n');
+    for row in rows {
+        let Some(c) = row.classes else {
+            continue;
+        };
+        push(
+            &mut out,
+            format_args!(
+                "{},{},{},{},{},{},{},{}\n",
+                row.battle,
+                row.seed,
+                row.of_record,
+                c.contact,
+                c.route_adoption,
+                c.walk_retreat,
+                c.crossing_body,
+                c.other_proposal
+            ),
+        );
+    }
+    out
 }
 
 /// The per-battle figures of `matrix.md`.
@@ -1220,6 +1266,7 @@ mod tests {
                     },
                 ],
             }),
+            classes: None,
         }
     }
 
