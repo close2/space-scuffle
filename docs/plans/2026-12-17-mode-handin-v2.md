@@ -631,3 +631,25 @@ The whole mode ships at once: an atlas is baked only when every slice it needs h
   `burrowed_stances_without_an_atlas_are_drawn_from_their_units_clips` required at least one burrowed stance without
   an atlas, and batch 2 gave the last such stances (the Coven's) theirs; it now requires that the catalog has burrowed
   stances with atlases and keeps the no-atlas rules for a future stance without media.
+
+### WP5 batch 3 (branch `mode-handin-wp5c`, 2026-12-20)
+
+- **Scope.** Rows 24 to 27 of `missing-media.md` §2.2, the four non-burrowed stances, from media `239df1a4`: 17 clips
+  (the brief counted 14; the rows list 5 + 5 + 4 + 3): `colossus_mech` `high_impact` (idle, walk, attack, enter, leave),
+  `vector_interceptor` `assault_mode` (idle, walk, attack, enter, leave), `sky_bastion` `defender_mode` (idle, attack,
+  enter, leave) and `stealth_eye_orb` `surveillance` (idle, enter, leave). Base: branch `mode-handin-wp5b` (`cd721567`).
+  The four catalog modes exist (`units.ron`) and the bake-only `modes` entries of WP4 name them, so the bake picked the
+  right mode with no code change; `high_impact` accepted its Walk slice.
+- **Hand-in.** `import-handin` for the 17 clips: 17 `external_mode_clip_downloaded` lines (cost 0); the agent text names
+  the Vertex Interactions API driver (`flow/omni_api.py`) for every row.
+- **Bake.** `bake-mode-videos` per row (183 to 561 s), 48 frames per slice, BC7 sRGB KTX2. **One seam was refused**: the
+  Walk slice of `colossus_mech-high_impact` (fitted growth 0.57 %, largest departure from the fitted line 1.22 %, above the
+  0.5 % steady-zoom limit). Per the A3.9 rule its seam is now `Some((scale_lock: false, crossfade_frames: 0))` in the
+  `modes` entry of `media_style.ron` (a comment says why) and the row was re-baked. The other 16 clips needed no override.
+  Plate sets: colossus_mech `d1524de0`, `744b4ba4`, `b52d2f57`, `2d8547f0`, `0111f96f`; vector_interceptor `8ff52af9`,
+  `34012025`, `46c0cc4b`, `b1ec4b42`, `264ea7d9`; sky_bastion `fd923ac8`, `be2bce23`, `d643803e`, `27c5ea4b`;
+  stealth_eye_orb `dbf439de`, `c807d69c`, `eaa6f5e2`. Every slice is `Plates` with its `media`.
+- **Sizes (S-5).** PNG masters 32, 31, 32 and 51 MB (146 MB, one commit); KTX2 9, 10, 10 and 16 MB.
+- **Sheets.** `matte-sheet` pages of the four atlases are in `~/scratch/mode-handin-wp5c/sheets/` for the owner's look (S-4).
+- **Docs.** `missing-media.md` rows 24–27 are `shipped`; DESIGN.md B-395 is fixed (all 27 modes ship their own atlas),
+  B-378 and the media coverage row (27 mode atlases); the plans README row.

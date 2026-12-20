@@ -190,18 +190,18 @@ in, rows 1 and 2 first (WP4), then the rest in batches (WP5).
 | 21 | `vampire_matriarch` | nocturne_coven | `burrowed` | Queen | idle, enter, leave | delivered `547a2258` (Vertex API); **shipped** (mode hand-in v2 WP5 batch 2, pinned `239df1a4`) |
 | 22 | `necro_acolyte` | nocturne_coven | `burrowed` | Infestor | idle, walk, enter, leave | delivered `1a60e6a7` (Vertex API); **shipped** (mode hand-in v2 WP5 batch 2, pinned `239df1a4`) |
 | 23 | `grave_cairn` | nocturne_coven | `burrowed` | Creep Tumor (**unverified**) | idle, enter, leave | delivered `f5071b93` (Vertex API); **shipped** (mode hand-in v2 WP5 batch 2, pinned `239df1a4`) |
-| 24 | `colossus_mech` | automaton_directorate | `high_impact` | Thor, High Impact Payload | idle, walk, attack, enter, leave | delivered `65ff1824` (Vertex API); not importable until mode hand-in v2 |
-| 25 | `vector_interceptor` | automaton_directorate | `assault_mode` | Viking, landed | idle, walk, attack, enter, leave | delivered `7446c9bc` (Vertex API); not importable until mode hand-in v2 |
-| 26 | `sky_bastion` | automaton_directorate | `defender_mode` | Liberator, Defender Mode | idle, attack, enter, leave | delivered `b8638a70` (Vertex API); not importable until mode hand-in v2 |
-| 27 | `stealth_eye_orb` | cosmic_enclave | `surveillance` | Observer, Surveillance Mode | idle, enter, leave | delivered `64dbb86d` (Vertex API); not importable until mode hand-in v2 |
+| 24 | `colossus_mech` | automaton_directorate | `high_impact` | Thor, High Impact Payload | idle, walk, attack, enter, leave | delivered `65ff1824` (Vertex API); **shipped** (mode hand-in v2 WP5 batch 3, pinned `239df1a4`) |
+| 25 | `vector_interceptor` | automaton_directorate | `assault_mode` | Viking, landed | idle, walk, attack, enter, leave | delivered `7446c9bc` (Vertex API); **shipped** (mode hand-in v2 WP5 batch 3, pinned `239df1a4`) |
+| 26 | `sky_bastion` | automaton_directorate | `defender_mode` | Liberator, Defender Mode | idle, attack, enter, leave | delivered `b8638a70` (Vertex API); **shipped** (mode hand-in v2 WP5 batch 3, pinned `239df1a4`) |
+| 27 | `stealth_eye_orb` | cosmic_enclave | `surveillance` | Observer, Surveillance Mode | idle, enter, leave | delivered `64dbb86d` (Vertex API); **shipped** (mode hand-in v2 WP5 batch 3, pinned `239df1a4`) |
 | 28 | `specter_android` | automaton_directorate | `cloaked` | Ghost, cloaked | idle, walk, attack, enter, leave | not made: the owner has not asked for it (below) |
 | 29 | `cloak_gunship` | automaton_directorate | `cloaked` | Banshee, cloaked | idle, walk, attack, enter, leave | not made: the owner has not asked for it (below) |
 
 Notes:
 
-- **Optional except rows 1 and 2.** Rows 1 to 23 are shipped (rows 1 and 2 in WP4, the Swarm burrowed rows 3 to 12 in
-  WP5 batch 1, the Coven burrowed rows 13 to 23 in WP5 batch 2). Rows 24 to 27 show the default atlas today, which
-  is allowed; those modes are currently drawn from the unit's own clips with their effects.
+- **Optional except rows 1 and 2.** Rows 1 to 27 are shipped (rows 1 and 2 in WP4, the Swarm burrowed rows 3 to 12 in
+  WP5 batch 1, the Coven burrowed rows 13 to 23 in WP5 batch 2, the Directorate and Enclave stances of rows 24 to 27
+  in WP5 batch 3). No catalog mode is without its own atlas any more.
 - **Cloaked (rows 28, 29):** the cloak is drawn by the client's shader on the default atlas, so separate cloaked clips
   probably add nothing. They are not made; make them only if the owner asks.
 - **Burrowed structures (rows 12, 23):** a structure that sinks into the ground. Its burrowed Idle is a mound, as the
