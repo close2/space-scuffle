@@ -27,6 +27,7 @@ mod catalog_diff;
 mod changes;
 mod cli;
 mod crash;
+mod drift;
 mod execute;
 mod explain;
 mod gate_lock;
@@ -62,6 +63,7 @@ pub use cli::{
 pub use crash::{
     compiler_crashed, crash_log, incremental_dirs, run_with_crash_retry, StepRun, COMPILER_PANIC,
 };
+pub use drift::{find_carry, selects_only_docs_work, Carry, CARRY_HISTORY_LIMIT};
 pub use execute::{
     build_invocations, failed_tests, failure_excerpt, first_failure_report, gib, lanes_tsv,
     mark_flakes, over_memory_note, overlapping, rerun_alone, run_targets, stop_path, stop_request,
