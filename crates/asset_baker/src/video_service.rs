@@ -181,10 +181,7 @@ mod tests {
     use crate::veo_client::VeoCredentials;
 
     fn vertex_client() -> VeoClient {
-        VeoClient::with_credentials(VeoCredentials {
-            api_key: "AQ.test-key".to_string(),
-            project_id: Some("project".to_string()),
-        })
+        VeoClient::with_credentials(VeoCredentials::from_api_key("AQ.test-key", Some("project")))
     }
 
     #[test]

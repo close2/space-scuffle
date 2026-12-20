@@ -159,4 +159,48 @@ to +0.13 % instructions per tick on six rows including the four that failed in B
 0.1 % instruction change cannot give -15 % to -21 %. The wall-clock deltas are host noise (loads 18 to 154 on a shared VM with another
 agent), but the pre-registered bar is a wall-clock bar and is missed, so the verdict stays FAIL. **Charter floor** (25 ticks/s):
 holds, the lowest single branch run is 30 ticks/s (canyon) and every branch median is at least 43. Filed as Q0253: whether S-4 is
-restated as an instruction-count bar; default: keep the wall-clock bar and re-run at a quiet hour.
+restated as an instruction-count bar; default: keep the wall-clock bar and re-run at a quiet hour. **Answered 2026-12-20 (option 2): §3.3 applies the restated bar, verdict PASS.**
+
+### 3.3 S-4 restated as an instruction-count bar (Q0253): verdict PASS
+
+The owner answered Q0253 on 2026-12-20 with option (2): S-4 is, for this plan and later ones, an **instruction-count bar**: per tick,
+callgrind `Ir` of the branch no more than 2 % above base on the scenarios, with the wall-clock run kept as the charter-floor
+(25 ticks/s) check. It is applied as stated, to all 14 scenarios of `throughput_scenarios.ron`, nothing tuned (Q0162).
+
+**Method.** As §3.1: base `3c65d190` and branch `619fdf1c` (the code of `8e6adb20`, which only adds evidence) by `git archive`; each tree's
+own `crates/sim_core/benches/throughput.rs` is the driver (`cg/make2.sh`), its `main` replaced by one run of the chosen row that mirrors
+`measure` (plain, larva and spell rows alike: setup, the row's warm ticks with its own commands, then 0 or 300 measured ticks, no timing),
+default release profile. Per-tick `Ir` = (`Ir` at 300 − `Ir` at 0) / 300, one run each (callgrind is exact). Rows 1, 2, 7, 9, 10 and 12
+come from §3.1 (`cg/r1/`, driver `make.sh`); rows 0, 3, 4, 5, 6, 8, 11 and 13 are new (`cg/r2/`, driver `make2.sh`; §3.1's driver
+refused spell and larva rows). Row 1 was run again with the new driver as a check: base 10.807 M, branch 10.822 M, the same checksums
+(`aa64a54947aedd24`, `2762bfa34a4f3413`) as §3.1. Outputs and scripts: `~/scratch/heal-build/cg/{r1,r2}/` (`run.sh`, `run2.sh`, `run3.sh`).
+
+| # | Scenario (map, units) | Base Ir per tick | Branch Ir per tick | Change | Bar (+2 %) |
+|--:|---|---:|---:|---:|:--:|
+| 0 | 64x64, 0 units | 2.449 M | 2.450 M | +0.02 % | ok |
+| 1 | 64x64, 100 units (control) | 10.808 M | 10.822 M | +0.13 % | ok |
+| 2 | 64x64, 400 units | 86.711 M | 86.768 M | +0.07 % | ok |
+| 3 | 128x128, 400 units | 41.659 M | 41.711 M | +0.13 % | ok |
+| 4 | 256x256, 0 units | 38.894 M | 38.895 M | +0.00 % | ok |
+| 5 | showcase_canyon.scmap.ron, 400 units | 119.663 M | 119.716 M | +0.04 % | ok |
+| 6 | 64x64, 67 casters, 400 units | 57.514 M | 57.576 M | +0.11 % | ok |
+| 7 | 64x64, 12 hangar units, 200 units (control) | 20.249 M | 20.273 M | +0.12 % | ok |
+| 8 | 64x64, 12 spawner units, 200 units | 19.516 M | 19.538 M | +0.11 % | ok |
+| 9 | 64x64, 12 razed structures, 100 units | 29.757 M | 29.793 M | +0.12 % | ok |
+| 10 | 64x64, 160 squad units, 80 units | 22.958 M | 22.983 M | +0.11 % | ok |
+| 11 | 64x64, 6 creep sources, 400 units | 101.269 M | 101.332 M | +0.06 % | ok |
+| 12 | 64x64, 20 power fields and 30 users, 100 units | 25.297 M | 25.322 M | +0.10 % | ok |
+| 13 | 64x64, 4 larva spawners and 30 eggs, 0 units | 5.507 M | 5.518 M | +0.21 % | ok |
+
+Every one of the 14 scenarios has an `Ir` figure. The worst change is **+0.21 %** (row 13, larva; 11 k of 5.5 M per tick; the §3.1 profile of
+the passes the branch adds, about 9 k per tick at 400 units, is the same order), against a bar of +2 %; the rows with nothing to scan (0, 4) change by
++0.02 % and +0.00 %.
+
+**Charter floor (25 ticks/s), from BENCH3's wall-clock medians (§3.2) on the branch:** every scenario is at or above 43 ticks/s
+(lowest median: showcase_canyon, 400 units, 43; next 64x64 / 400 units, 54; 6 creep sources, 51); the lowest single branch run is
+30 ticks/s (canyon, load 154), above the floor too. The floor holds on every scenario.
+
+**Verdict: S-4 PASS** under the restated bar (worst +0.21 % Ir per tick against +2 %; charter floor holds, lowest branch median 43
+ticks/s). The wall-clock FAILs of §3 and §3.2 are not re-judged: they were measured on a host at load 18 to 189 and are explained by
+§3.1 and this table (a 0.2 % instruction change cannot cost 15 %); under the restated bar they no longer stop the build. No code
+changed for S-4.

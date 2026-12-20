@@ -28,8 +28,9 @@
 //! `docs/plans/2026-11-09-effect-visualization.md` §6) live in `effect_cli`; the mode-media
 //! commands (`mode-veo`, `mode-reject`, `install-mode-clip`, `bake-mode-videos`; the same plan's
 //! WP13) live in `mode_cli`; the commands for an outside generator's hand-ins (`import-handin`,
-//! `install-pin`; `docs/media/README.md`) live in `handin_cli`. A handed-in clip, once
-//! imported, goes through `review`, `install-clip` and `bake-unit-videos` like a download.
+//! `install-pin`; `docs/media/README.md`) and for the paid starts an outside driver made on
+//! this project's billing (`record-external-spend`) live in `handin_cli`. A handed-in clip,
+//! once imported, goes through `review`, `install-clip` and `bake-unit-videos` like a download.
 //! The key-backdrop commands (`key-check`, `generate-pin`; plan
 //! `docs/plans/2026-12-03-swarm-media.md` Amendment 1) live in `pin_cli`; a picture
 //! `generate-pin` made becomes a pin by `install-pin --from-ledger <request>`. `rebake` lives
@@ -1275,25 +1276,33 @@ fn run_veo_preflight(
     }
 }
 
-/// `veo-preflight --model gemini-omni-*`: the two free GETs of [`OmniClient::preflight`],
-/// printed with each refusal's status and redacted message.
+/// `veo-preflight --model gemini-omni-*`: the free probes of [`OmniClient::preflight`],
+/// printed with each refusal's status and redacted message. The project-less express probes
+/// are reported as not applicable in OAuth mode.
 fn run_omni_preflight(client: &OmniClient) -> RunResult {
     let report = client.preflight()?;
     println!("Mode: {} (global endpoint)", client.mode().label());
     println!("Model: {}", report.model_id);
     for (what, probe) in [
-        ("Model resource", &report.model),
-        ("Interactions API", &report.interactions),
-        ("Model resource, project-less path", &report.express_model),
+        ("Model resource", Some(&report.model)),
+        ("Interactions API", Some(&report.interactions)),
+        (
+            "Model resource, project-less path",
+            report.express_model.as_ref(),
+        ),
         (
             "Interactions API, project-less path",
-            &report.express_interactions,
+            report.express_interactions.as_ref(),
         ),
         (
             "Interactions API, empty create (POST {})",
-            &report.empty_create,
+            Some(&report.empty_create),
         ),
     ] {
+        let Some(probe) = probe else {
+            println!("{what}: not applicable (an API-key express-mode diagnosis)");
+            continue;
+        };
         println!("{what}: HTTP {}", probe.http_status);
         if let Some(status) = &probe.error_status {
             println!("  error status: {status}");
@@ -1304,14 +1313,14 @@ fn run_omni_preflight(client: &OmniClient) -> RunResult {
     }
     let reachable = report.interactions_reachable();
     println!(
-        "Interactions API reachable with this key: {}",
+        "Interactions API reachable with these credentials: {}",
         if reachable { "yes" } else { "no" }
     );
     if reachable {
         Ok(())
     } else {
         Err(format!(
-            "the key cannot call the Interactions API for '{}' (HTTP {})",
+            "these credentials cannot call the Interactions API for '{}' (HTTP {})",
             report.model_id, report.interactions.http_status
         )
         .into())

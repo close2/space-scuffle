@@ -48,6 +48,8 @@
 //! - [`veo_run`]: Executes a plan under the spending rules, writing every event to the ledger.
 //! - [`ledger`]: The append-only JSON-lines record of every paid request.
 //! - [`budget`]: The total-spend budget and per-model prices from `media/veo_budget.ron`.
+//! - [`external_spend`]: Records paid generations that a tool outside this pipeline started on
+//!   the project's billing, read from that tool's spend log, so that the budget counts them.
 //! - [`clip_review`]: Keyframes, contact sheets, review verdicts, installation and import.
 //! - [`handin`] and [`handin_pin`]: Checks and records clips and start pictures that an outside
 //!   generator made with its own tokens and handed in under `docs/media/veo-handin/`, so that
@@ -78,6 +80,7 @@ pub mod canonical_decode;
 pub mod clip_review;
 pub mod effects;
 pub mod error;
+pub mod external_spend;
 pub mod ffmpeg_importer;
 pub mod framing;
 pub mod handin;
@@ -110,6 +113,7 @@ pub mod unit_pin;
 pub mod veo_client;
 pub mod veo_plan;
 pub mod veo_run;
+pub mod vertex_auth;
 pub mod video_service;
 
 pub use assets_root::{load_catalogs, resolve_assets_root};
@@ -150,6 +154,9 @@ pub use veo_client::{
 };
 pub use veo_plan::{plan_run, RunPlan, VeoDirs};
 pub use veo_run::{execute_plan, RunContext, RunSummary};
+pub use vertex_auth::{
+    AccessTokenProvider, AuthMode, Clock, GcloudTokenCommand, SystemClock, TokenSource, VeoAuth,
+};
 pub use video_service::VideoService;
 
 use std::collections::BTreeMap;

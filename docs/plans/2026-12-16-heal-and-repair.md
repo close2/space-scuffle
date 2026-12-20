@@ -371,6 +371,7 @@ autocast on, except Heal on any Repair Shuttle they hold (none on `main`, WP0 co
 - **S-2.** If a matrix battle 1–50 changes winner or survivors, stop and trace before any re-record.
 - **S-3.** If battle 51 or 52 breaks its claim, report it with a trace; do not tune values (they are 5.0.14's).
 - **S-4.** If the throughput benchmark loses more than 2 % on any scenario, stop and profile the autocast scan.
+  *Restated 2026-12-20 (owner, Q0253; Amendment 2): the loss is measured in instructions per tick, callgrind `Ir` more than 2 % above base on any scenario; the wall-clock run only checks the charter floor (25 ticks/s).*
 
 ---
 
@@ -570,5 +571,24 @@ autocasts before adding its scratch cast (on `main` the unit had none, so the te
 **S-4 (throughput), recorded 2026-12-19 ([evidence](../evidence/2026-12-16-heal-and-repair.md) §3, §3.1, §3.2).** The pre-registered wall-clock
 bar FAILED on every re-run on a loaded host (BENCH2: 4 of 14 scenarios; BENCH3: 9 of 14, including rows with nothing to scan), applied
 unchanged and not tuned. The profile the bar calls for (callgrind) shows +0.07 % to +0.13 % instructions per tick, no O(N²) work and no
-allocation, so no code changed. The charter floor (25 ticks/s) holds. Whether S-4 is restated as an instruction-count bar is Q0253
-(default: keep the wall-clock bar and re-run at a quiet hour).
+allocation, so no code changed. The charter floor (25 ticks/s) holds. S-4 was then restated as an instruction-count bar
+by the owner (Q0253, answered 2026-12-20): see Amendment 2.
+
+## Amendment 2 (2026-12-20, Q0253): S-4 is an instruction-count bar
+
+**Owner decision (Q0253, option 2, 2026-12-20).** Restate S-4 as an instruction-count bar for this plan and later ones: per tick,
+callgrind `Ir` of the branch no more than 2 % above base on the scenarios, with the wall-clock run kept as the charter-floor
+(25 ticks/s) check. The reason is the one the three wall-clock runs showed: on the shared VM (load 18 to 189) the wall-clock bar
+cannot tell a 0.1 % cost from noise of ±20 %, while `Ir` is exact and independent of load.
+
+**The bar, stated.** S-4 stops the build only if, on any of the 14 scenarios of `throughput_scenarios.ron`, (Ir at 300 measured ticks
+− Ir at 0) / 300 of the branch exceeds base's by more than 2 %; the wall-clock bench still runs and stops the build if any scenario's
+median falls below 25 ticks/s. Everything else of S-4 is unchanged (the action on a hit: profile the autocast scan).
+
+**Verdict (evidence §3.3): S-4 PASS.** All 14 scenarios have an `Ir` figure; the worst change is +0.21 % (larva row), the rest +0.00 %
+to +0.13 %; the lowest branch median of BENCH3 is 43 ticks/s (canyon), above the floor. The earlier wall-clock FAILs (§3, §3.2) stay on
+record as host noise and no longer stop the build. No code changed.
+
+**For later plans.** A speed bar of the S-4 kind ("the throughput benchmark loses more than N %") is, from this decision on, an `Ir`-per-tick
+bar measured by callgrind on the scenarios the plan names, plus the 25 ticks/s floor check on the wall-clock run; a plan states its bar that
+way. The method (driver, per-tick differencing, scripts) is in evidence §3.3 and `~/scratch/heal-build/cg/`.
