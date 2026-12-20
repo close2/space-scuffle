@@ -175,6 +175,18 @@
 //!   `assets` put back to `e657c39f`, all nineteen passed on main's values, so no smog code or
 //!   output changed. Old values: startup `0x936e_53d6_b71b_72a3`, Visual Lab
 //!   `0x18b3_9938_396d_d622`, swarm `0x5644_5a90_a555_ad85`, live battle `0x78da_b6ee_d61a_31cf`.
+//! - The BC7 GPU texture set of every identity (flipbook media memory WP1b, commit `4201ae32`; plan
+//!   `2026-12-16-flipbook-media-memory`, Q0241 (a)) re-recorded the four system goldens (glibc
+//!   2.41, `x86_64`), because the production app on the real asset root binds each atlas's
+//!   `.ktx2` file when one exists, and that commit adds a `.ktx2` for every atlas. Mode hand-in v2
+//!   WP5 batch 3 found it while its quick gate was red: with `assets` put back to the tree of
+//!   `origin/main` all four passed on the previous values; with the tree of `4201ae32` and with
+//!   each later tree of the mode hand-in v2 branches (`07ba5e3d` WP4, `85e869e5`, `bf781dc7`,
+//!   `6824354c`, `c1cea9f0`, `11c0f45e`, `fdd8e2e1`) the four values were the same, so none of the
+//!   mode atlases moved them; and with every `.ktx2` file moved out of the final tree all
+//!   four passed on the previous values, so no smog code, shader or other output changed. Old
+//!   values: startup `0xccc7_e96e_a35b_fffb`, Visual Lab `0xd29d_428d_888c_9652`, swarm
+//!   `0x4300_2d6c_dbb7_b5fd`, live battle `0x2989_3e82_552d_10a7`.
 //! - A golden may only change together with a deliberate, documented change in smog output.
 
 #![allow(
@@ -1054,11 +1066,11 @@ fn require_smog_activity(app: &App) -> usize {
     stats.active_bubbles
 }
 
-const GOLDEN_SYSTEMS_STARTUP: u64 = 0xccc7_e96e_a35b_fffb;
+const GOLDEN_SYSTEMS_STARTUP: u64 = 0xb16e_ff07_21c1_8b57;
 const GOLDEN_SYSTEMS_NOISE: u64 = 0x1fe2_2cc0_e03e_f783;
-const GOLDEN_SYSTEMS_VISUAL_LAB: u64 = 0xd29d_428d_888c_9652;
-const GOLDEN_SYSTEMS_SWARM: u64 = 0x4300_2d6c_dbb7_b5fd;
-const GOLDEN_SYSTEMS_LIVE_BATTLE: u64 = 0x2989_3e82_552d_10a7;
+const GOLDEN_SYSTEMS_VISUAL_LAB: u64 = 0x2921_7f79_334c_d264;
+const GOLDEN_SYSTEMS_SWARM: u64 = 0xb165_d6c2_fd0f_f19f;
+const GOLDEN_SYSTEMS_LIVE_BATTLE: u64 = 0x04d3_178e_f045_128d;
 
 /// The headless Visual Lab app after its startup frame (the clock's first update has `dt = 0`).
 fn startup_app() -> Result<App, Box<dyn std::error::Error>> {

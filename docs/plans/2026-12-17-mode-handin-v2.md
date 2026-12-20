@@ -653,3 +653,14 @@ The whole mode ships at once: an atlas is baked only when every slice it needs h
 - **Sheets.** `matte-sheet` pages of the four atlases are in `~/scratch/mode-handin-wp5c/sheets/` for the owner's look (S-4).
 - **Docs.** `missing-media.md` rows 24–27 are `shipped`; DESIGN.md B-395 is fixed (all 27 modes ship their own atlas),
   B-378 and the media coverage row (27 mode atlases); the plans README row.
+- **Smog goldens (orchestrator's finding on the batch 2 quick gate).** `client/smog_golden_tests` was red on the four system
+  goldens on the branch chain `mode-handin-wp4` → `wp5b`. The cause is **not** a mode atlas: with `assets` put back to
+  the tree of `origin/main` all four pass on their recorded values; with the asset trees of `4201ae32` (the BC7 set,
+  flipbook media memory WP1b, one `.ktx2` for every atlas), `07ba5e3d` (WP4), `85e869e5`, `bf781dc7`, `6824354c`,
+  `c1cea9f0`, `11c0f45e` and `fdd8e2e1` (this batch) the four values are identical (startup `0xb16e_ff07_21c1_8b57`,
+  Visual Lab `0x2921_7f79_334c_d264`, swarm `0xb165_d6c2_fd0f_f19f`, live battle `0x04d3_178e_f045_128d`); and with every
+  `.ktx2` moved out of the final tree all four pass on the old values (so no smog code, shader or `media_style.ron`
+  change moved them). Each of the four runs the production app on the real asset root, whose bubbles bind a
+  `.ktx2` where one exists. They were re-recorded once, on the final tree, in a commit of their own (the old values are
+  in the test's header); the branch that adds the BC7 set (`media-memory-wp1b`) did not re-record them, so any tree
+  carrying it needs the same four values. Method and logs: `~/scratch/mode-handin-wp5c/logs/smog/`.
