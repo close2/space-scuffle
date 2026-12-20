@@ -29,3 +29,5 @@ Options:
 
 ## Answer
 
+
+(2) Restate S-4 as an instruction-count bar for this plan and later ones: per tick, callgrind Ir of the branch no more than 2 % above base on the scenarios, with the wall-clock run kept as the charter-floor (25 ticks/s) check. Agreed (2026-12-20).
