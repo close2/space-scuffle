@@ -1,6 +1,6 @@
 'use strict';
 // node run.js [set] [filter]   set = dev | held | sum | tricky | ablate | perf | det | one <scenario> '<params json>'
-const { P } = require('./sim.js'); const { S, rng } = require('./scenarios.js');
+const { P, TR } = require('./sim.js'); const { S, rng } = require('./scenarios.js');
 const FP = { h: 0, n: 0 }; // ablation fingerprint: hash of every metric of every case (wall-clock excluded), so "changes nothing" is exact
 const fpAdd = (str) => { for (let i = 0; i < str.length; i++) FP.h = (Math.imul(FP.h, 31) + str.charCodeAt(i)) | 0; FP.n++; };
 
@@ -9,7 +9,7 @@ function run(name, params) {
   const t0 = process.hrtime.bigint();
   for (; t < sc.max; t++) {
     sim.step();
-    for (const a of sim.units) { if (a.dead) continue; const w = sim.grid.wdAt(a.x, a.y) - a.type.r; if (-w > wallPen) wallPen = -w;
+    for (const a of sim.units) { if (a.dead) continue; const w = sim.grid.wdAt(a.x, a.y) - TR(a.type); if (-w > wallPen) wallPen = -w;
       for (const b of sim.near(a, a.type.r + 1.1, tmp)) { if (b.id < a.id || b.dead) continue; const R = a.type.r + b.type.r, ov = (R - Math.hypot(a.x - b.x, a.y - b.y)) / R; if (ov <= 0) continue; if (a.player !== b.player) { if (ov > enemyOv) enemyOv = ov; } else { if (ov > maxOv) { maxOv = ov; ovAt = t + ':' + a.mode + '/' + b.mode; } ovSum += ov; ovN++; if (ov > 0.2) ovBig++; } } }
     if (sc.done()) { t++; break; }
   }

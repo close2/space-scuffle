@@ -662,3 +662,417 @@ Every case completes exactly as the prototype (`t_plug` waits 6/6 with 0 travel 
 
 The 256×256 `bigmap.js` rows (A9-9), the §8.4 ablation tests and the throughput rows are not run in this round
 (plan Amendment 10, A10-10); WP-C5's successor round runs them.
+
+## P-2. Prototype step P-2: radius split, Follow and Patrol (plan Amendment 11)
+
+### P-2.0 Step 0: re-baseline (A9-2 / A9-11 ported, exact arc merge)
+
+Arc-merge check (`mergecheck.js`, 200,000 random arc sets of 1–7 arcs split at ±π, join tolerance 0.02, compared with a
+JavaScript transcription of `arcs::merge_connected_to_zero`): the fixpoint loop differs in 11,894 sets, in flags only
+(bounds: 0 differences); the original two-pass scan differs in bounds in 3,155. After the change `sim.js` is the sweep.
+
+Outputs after the change (`node run.js sum dev`, `sum held <seed>`; `coarse: "full"`), family lines verbatim:
+
+```
+# dev-full
+blocked   cases=5 incomplete=0 rev/1k=0.00 revMax=0 flips/1k=0.00 wall/1k=0.0 stuck/1k=0.0 maxOv=0 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0 worstDetour=1.051 friendsDisplaced=0
+choke     cases=3 incomplete=0 rev/1k=0.77 revMax=1 flips/1k=0.06 wall/1k=10.6 stuck/1k=0.4 maxOv=0.338 ovBig=14 enemyOv=0 pushedOut=0 holdMoved=0 flow=18.4,11.31,20.42 wallBefore=29 wallInside=300
+surround  cases=2 incomplete=0 rev/1k=3.56 revMax=11 flips/1k=0.57 wall/1k=0.0 stuck/1k=6.2 maxOv=0.2 ovBig=1 enemyOv=0 pushedOut=0 holdMoved=0 fillSecs=5.3,4 att=58/100,0/100
+firing    cases=1 incomplete=0 rev/1k=0.37 revMax=5 flips/1k=0.29 wall/1k=0.0 stuck/1k=5.9 maxOv=0.162 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0
+headon    cases=2 incomplete=0 rev/1k=0.20 revMax=1 flips/1k=0.71 wall/1k=0.0 stuck/1k=3.7 maxOv=0.168 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0
+unreach   cases=2 incomplete=0 rev/1k=0.00 revMax=0 flips/1k=0.00 wall/1k=1.4 stuck/1k=0.0 maxOv=0 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0
+fog       cases=2 incomplete=0 rev/1k=0.00 revMax=0 flips/1k=0.00 wall/1k=13.9 stuck/1k=0.3 maxOv=0.126 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0
+FINGERPRINT 89455bd cases=17
+# held-20261219
+blocked   cases=8 incomplete=0 rev/1k=0.00 revMax=0 flips/1k=0.00 wall/1k=0.0 stuck/1k=0.0 maxOv=0 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0 worstDetour=1.148 friendsDisplaced=0
+choke     cases=8 incomplete=0 rev/1k=0.61 revMax=2 flips/1k=0.09 wall/1k=8.2 stuck/1k=0.1 maxOv=0.261 ovBig=8 enemyOv=0 pushedOut=0 holdMoved=0 flow=15.48,19.44,18.64,13.57,11.88,13.27,21,10.16 wallBefore=38 wallInside=605
+surround  cases=8 incomplete=0 rev/1k=2.66 revMax=30 flips/1k=0.33 wall/1k=0.0 stuck/1k=11.1 maxOv=0.35 ovBig=26 enemyOv=0.025 pushedOut=0 holdMoved=0 fillSecs=7.8,5,9.8,4.4,9.2,7.3,6.8,3.3 att=46/46,39/51,56/110,29/48,33/104,51/84,23/57,16/42
+firing    cases=8 incomplete=0 rev/1k=0.83 revMax=10 flips/1k=0.34 wall/1k=0.0 stuck/1k=12.1 maxOv=0.292 ovBig=59 enemyOv=0 pushedOut=0 holdMoved=0
+headon    cases=8 incomplete=0 rev/1k=0.60 revMax=2 flips/1k=0.38 wall/1k=0.0 stuck/1k=15.5 maxOv=0.187 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0
+unreach   cases=8 incomplete=0 rev/1k=0.00 revMax=0 flips/1k=0.00 wall/1k=1.4 stuck/1k=0.0 maxOv=0 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0
+fog       cases=8 incomplete=0 rev/1k=0.31 revMax=2 flips/1k=0.03 wall/1k=15.7 stuck/1k=2.0 maxOv=0.144 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0
+FINGERPRINT 5000b643 cases=56
+# held-9600001
+blocked   cases=8 incomplete=0 rev/1k=0.00 revMax=0 flips/1k=0.00 wall/1k=0.0 stuck/1k=0.0 maxOv=0 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0 worstDetour=1.085 friendsDisplaced=0
+choke     cases=8 incomplete=0 rev/1k=0.62 revMax=2 flips/1k=0.01 wall/1k=14.2 stuck/1k=0.6 maxOv=0.335 ovBig=39 enemyOv=0 pushedOut=0 holdMoved=0 flow=14.18,17.5,14.02,12.69,9.64,9.87,17.22,11.25 wallBefore=126 wallInside=1278
+surround  cases=8 incomplete=0 rev/1k=2.46 revMax=31 flips/1k=0.35 wall/1k=0.0 stuck/1k=8.7 maxOv=0.207 ovBig=8 enemyOv=0.003 pushedOut=0 holdMoved=0 fillSecs=8.2,6.8,6.2,2.8,7.8,5.5,8.6,5.3 att=62/119,38/114,80/89,16/104,24/51,70/101,25/57,62/62
+firing    cases=8 incomplete=0 rev/1k=0.61 revMax=6 flips/1k=0.22 wall/1k=0.0 stuck/1k=8.0 maxOv=0.247 ovBig=42 enemyOv=0 pushedOut=0 holdMoved=0
+headon    cases=8 incomplete=0 rev/1k=0.60 revMax=3 flips/1k=0.26 wall/1k=0.0 stuck/1k=2.4 maxOv=0.204 ovBig=1 enemyOv=0 pushedOut=0 holdMoved=0
+unreach   cases=8 incomplete=0 rev/1k=0.00 revMax=0 flips/1k=0.00 wall/1k=1.4 stuck/1k=0.0 maxOv=0 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0
+fog       cases=8 incomplete=0 rev/1k=0.34 revMax=3 flips/1k=0.00 wall/1k=15.1 stuck/1k=2.5 maxOv=0.152 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0
+FINGERPRINT 49f90d14 cases=56
+# held-9600002
+blocked   cases=8 incomplete=0 rev/1k=0.00 revMax=0 flips/1k=0.00 wall/1k=0.0 stuck/1k=0.0 maxOv=0 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0 worstDetour=1.082 friendsDisplaced=0
+choke     cases=8 incomplete=0 rev/1k=0.61 revMax=3 flips/1k=0.06 wall/1k=12.2 stuck/1k=0.4 maxOv=0.255 ovBig=3 enemyOv=0 pushedOut=0 holdMoved=0 flow=20.5,7.67,18.27,15.74,8.23,11.41,12.8,20.09 wallBefore=68 wallInside=987
+surround  cases=8 incomplete=0 rev/1k=1.71 revMax=12 flips/1k=0.29 wall/1k=0.0 stuck/1k=11.9 maxOv=0.225 ovBig=4 enemyOv=0.007 pushedOut=0 holdMoved=0 fillSecs=3.7,12.6,3.2,5.2,11.9,3.8,7.3,3.5 att=16/57,46/91,20/107,40/48,54/54,13/60,44/64,42/44
+firing    cases=8 incomplete=2 rev/1k=0.76 revMax=16 flips/1k=0.28 wall/1k=0.2 stuck/1k=10.8 maxOv=0.267 ovBig=73 enemyOv=0 pushedOut=0 holdMoved=0
+headon    cases=8 incomplete=0 rev/1k=0.60 revMax=3 flips/1k=0.53 wall/1k=0.0 stuck/1k=9.7 maxOv=0.191 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0
+unreach   cases=8 incomplete=0 rev/1k=0.00 revMax=0 flips/1k=0.00 wall/1k=1.4 stuck/1k=0.0 maxOv=0 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0
+fog       cases=8 incomplete=0 rev/1k=0.37 revMax=2 flips/1k=0.04 wall/1k=15.5 stuck/1k=1.0 maxOv=0.172 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0
+FINGERPRINT 8eb8c7e4 cases=56
+# held-9600003
+blocked   cases=8 incomplete=0 rev/1k=0.00 revMax=0 flips/1k=0.00 wall/1k=0.0 stuck/1k=0.0 maxOv=0 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0 worstDetour=1.125 friendsDisplaced=0
+choke     cases=8 incomplete=0 rev/1k=0.58 revMax=2 flips/1k=0.08 wall/1k=13.3 stuck/1k=1.1 maxOv=0.357 ovBig=30 enemyOv=0 pushedOut=0 holdMoved=0 flow=6.13,9.06,14.1,16.78,11.75,6.89,6.29,8.93 wallBefore=270 wallInside=1064
+surround  cases=8 incomplete=0 rev/1k=4.77 revMax=108 flips/1k=0.52 wall/1k=0.0 stuck/1k=17.9 maxOv=0.372 ovBig=53 enemyOv=0.036 pushedOut=0 holdMoved=0 fillSecs=8.3,6.1,4.6,6,8.7,7.7,5.7,10.3 att=29/99,20/101,30/120,25/110,35/87,25/84,58/101,53/72
+firing    cases=8 incomplete=0 rev/1k=0.49 revMax=18 flips/1k=0.11 wall/1k=0.0 stuck/1k=5.4 maxOv=0.265 ovBig=29 enemyOv=0 pushedOut=0 holdMoved=0
+headon    cases=8 incomplete=0 rev/1k=0.73 revMax=3 flips/1k=0.42 wall/1k=0.0 stuck/1k=10.7 maxOv=0.18 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0
+unreach   cases=8 incomplete=0 rev/1k=0.00 revMax=0 flips/1k=0.00 wall/1k=1.4 stuck/1k=0.0 maxOv=0 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0
+fog       cases=8 incomplete=0 rev/1k=0.44 revMax=2 flips/1k=0.02 wall/1k=15.8 stuck/1k=3.6 maxOv=0.16 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0
+FINGERPRINT f2aebb21 cases=56
+# held-9600004
+blocked   cases=8 incomplete=0 rev/1k=0.00 revMax=0 flips/1k=0.00 wall/1k=0.0 stuck/1k=0.0 maxOv=0 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0 worstDetour=1.031 friendsDisplaced=0
+choke     cases=8 incomplete=0 rev/1k=0.44 revMax=2 flips/1k=0.03 wall/1k=13.4 stuck/1k=0.8 maxOv=0.265 ovBig=20 enemyOv=0 pushedOut=0 holdMoved=0 flow=14.33,10.54,8.25,10.66,15.57,9,17.57,16.28 wallBefore=188 wallInside=1186
+surround  cases=8 incomplete=0 rev/1k=2.15 revMax=27 flips/1k=0.31 wall/1k=0.0 stuck/1k=8.6 maxOv=0.254 ovBig=10 enemyOv=0.007 pushedOut=0 holdMoved=0 fillSecs=4.2,6.2,4.2,7.8,9.4,5.4,4.2,7.7 att=22/70,19/53,13/102,52/69,45/94,61/61,29/63,48/48
+firing    cases=8 incomplete=0 rev/1k=0.64 revMax=16 flips/1k=0.25 wall/1k=0.0 stuck/1k=8.6 maxOv=0.245 ovBig=25 enemyOv=0 pushedOut=0 holdMoved=0
+headon    cases=8 incomplete=0 rev/1k=0.56 revMax=3 flips/1k=0.38 wall/1k=0.0 stuck/1k=8.5 maxOv=0.158 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0
+unreach   cases=8 incomplete=0 rev/1k=0.00 revMax=0 flips/1k=0.00 wall/1k=1.4 stuck/1k=0.0 maxOv=0 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0
+fog       cases=8 incomplete=0 rev/1k=0.45 revMax=2 flips/1k=0.08 wall/1k=16.1 stuck/1k=3.2 maxOv=0.186 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0
+FINGERPRINT 433cea4c cases=56
+# dev, coarse "tile"
+blocked   cases=5 incomplete=0 rev/1k=0.00 revMax=0 flips/1k=0.00 wall/1k=0.0 stuck/1k=0.0 maxOv=0 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0 worstDetour=1.051 friendsDisplaced=0
+choke     cases=3 incomplete=0 rev/1k=1.06 revMax=2 flips/1k=0.10 wall/1k=11.5 stuck/1k=0.3 maxOv=0.259 ovBig=12 enemyOv=0 pushedOut=0 holdMoved=0 flow=18.06,11.59,20.42 wallBefore=37 wallInside=324
+surround  cases=2 incomplete=0 rev/1k=3.56 revMax=11 flips/1k=0.57 wall/1k=0.0 stuck/1k=6.2 maxOv=0.2 ovBig=1 enemyOv=0 pushedOut=0 holdMoved=0 fillSecs=5.3,4 att=58/100,0/100
+firing    cases=1 incomplete=0 rev/1k=0.40 revMax=5 flips/1k=0.22 wall/1k=0.0 stuck/1k=8.1 maxOv=0.159 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0
+headon    cases=2 incomplete=0 rev/1k=0.20 revMax=1 flips/1k=0.71 wall/1k=0.0 stuck/1k=3.7 maxOv=0.168 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0
+unreach   cases=2 incomplete=0 rev/1k=0.00 revMax=0 flips/1k=0.00 wall/1k=1.1 stuck/1k=0.0 maxOv=0 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0
+fog       cases=2 incomplete=0 rev/1k=0.00 revMax=0 flips/1k=0.00 wall/1k=13.0 stuck/1k=0.3 maxOv=0.126 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0
+FINGERPRINT ff2050b1 cases=17
+```
+
+Amendment 6 (a) bars (reference column of that amendment): choke rev/1k ≤ 1.0, worst ≤ 5, max overlap ≤ 0.45, flow
+per case equal to the reference (unchanged by step 0); surround rev/1k ≤ 6 (worst 4.77), attackers summed 293 / 377 /
+275 / 275 / 289 against 293 / 373 / 276 / 276 / 290 (≥ 0.95×), fill summed 53.6 / 51.2 / 51.2 / 57.4 / 49.1 against
+53.6 / 50.9 / 54.3 / 59.1 / 48.5 (≤ 1.15×), enemy overlap ≤ 0.036, max overlap ≤ 0.372; firing unfinished ≤ 2 (the
+saturated line on 9,600,002, as before), rev/1k ≤ 0.83; head-on and fog unchanged; blocked and unreachable rev 0.
+`tricky`: byte-identical to §P-R (18 cases, `msPerTick` excluded). **All bars hold.**
+
+### P-2.1 Criterion 1: gaps (`node run.js one t_mixed '<params>'`, frozen build `f58a7d1d`)
+
+```
+t_mixed {"gap":1.4,"big":"hulk50"}
+ticks=377 timedOut=false rev=12 revMax=3 flips=1 wallTicks=115 stuckTicks=57 stillTravel=3.28 maxOv=0.287 ovAt=132:move/move ovBig=2 enemyOv=0 wallPen=0 small=10/10 big=4/4 bigWentAround=0 units=14 coarse=null
+t_mixed {"gap":1.8,"big":"hulk75"}
+ticks=360 timedOut=false rev=7 revMax=2 flips=7 wallTicks=186 stuckTicks=61 stillTravel=4.85 maxOv=0.251 ovAt=133:move/move ovBig=4 enemyOv=0 wallPen=0 small=10/10 big=4/4 bigWentAround=0 units=14 coarse=null
+t_mixed {"gap":1.4,"big":"hulk75"}
+ticks=457 timedOut=false rev=0 revMax=0 flips=0 wallTicks=119 stuckTicks=25 stillTravel=2.69 maxOv=0.199 ovAt=139:move/move ovBig=0 enemyOv=0 wallPen=0 small=10/10 big=4/4 bigWentAround=4 units=14 coarse=null
+t_mixed {"gap":1.8,"big":"brute"}
+ticks=452 timedOut=false rev=1 revMax=1 flips=0 wallTicks=80 stuckTicks=5 stillTravel=0.66 maxOv=0.139 ovAt=124:move/move ovBig=0 enemyOv=0 wallPen=0 small=10/10 big=4/4 bigWentAround=4 units=14 coarse=null
+```
+
+Pass: the big units with terrain radius 0.5 (gap 1.4) and 0.75 (gap 1.8) all take the gap (`bigWentAround=0`); with
+0.75 at gap 1.4 and with `brute` (`tr` = `r` = 1.0) at gap 1.8 all four go round (`bigWentAround=4`); every unit
+arrives; `wallPen=0`.
+
+### P-2.2 Criterion 2: identity, and criterion 3: the split arm (`P.trSplit`)
+
+Without `trSplit` (no type with `tr` ≠ `r` in use), dev, `tricky` and the five validation sets equal step 0's outputs
+(§P-2.0) except the wall-clock field `msPerTick` inside two `INCOMPLETE` notes of 9,600,002: same fingerprints. The
+measurement was made before the freeze and repeated on `f58a7d1d` with identical outputs. With `trSplit`
+(`node bars.js <§P-R set> <arm>`, Amendment 6 (a) bars against its reference column):
+
+| Set | Result | Changed family lines against step 0 |
+|---|---|---|
+| dev | PASS | none |
+| 20261219 | PASS | choke firing unreach fog  |
+| 9600001 | PASS | choke firing unreach fog  |
+| 9600002 | PASS | choke firing headon unreach fog  |
+| 9600003 | PASS | choke firing unreach fog  |
+| 9600004 | PASS | blocked choke firing unreach fog  |
+
+`tricky` with `trSplit`: every case has the same completion and worst unit; `t_mixed` (brutes now `tr` 0.75, gap 1.4)
+453 → 457 ticks, all others byte-identical in ticks. **Criterion 3 passes.**
+
+Split-arm family lines, verbatim:
+
+```
+# dev
+blocked   cases=5 incomplete=0 rev/1k=0.00 revMax=0 flips/1k=0.00 wall/1k=0.0 stuck/1k=0.0 maxOv=0 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0 worstDetour=1.051 friendsDisplaced=0
+choke     cases=3 incomplete=0 rev/1k=0.77 revMax=1 flips/1k=0.06 wall/1k=10.6 stuck/1k=0.4 maxOv=0.338 ovBig=14 enemyOv=0 pushedOut=0 holdMoved=0 flow=18.4,11.31,20.42 wallBefore=29 wallInside=300
+surround  cases=2 incomplete=0 rev/1k=3.56 revMax=11 flips/1k=0.57 wall/1k=0.0 stuck/1k=6.2 maxOv=0.2 ovBig=1 enemyOv=0 pushedOut=0 holdMoved=0 fillSecs=5.3,4 att=58/100,0/100
+firing    cases=1 incomplete=0 rev/1k=0.37 revMax=5 flips/1k=0.29 wall/1k=0.0 stuck/1k=5.9 maxOv=0.162 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0
+headon    cases=2 incomplete=0 rev/1k=0.20 revMax=1 flips/1k=0.71 wall/1k=0.0 stuck/1k=3.7 maxOv=0.168 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0
+unreach   cases=2 incomplete=0 rev/1k=0.00 revMax=0 flips/1k=0.00 wall/1k=1.4 stuck/1k=0.0 maxOv=0 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0
+fog       cases=2 incomplete=0 rev/1k=0.00 revMax=0 flips/1k=0.00 wall/1k=13.9 stuck/1k=0.3 maxOv=0.126 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0
+FINGERPRINT 89455bd cases=17
+# 20261219
+blocked   cases=8 incomplete=0 rev/1k=0.00 revMax=0 flips/1k=0.00 wall/1k=0.0 stuck/1k=0.0 maxOv=0 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0 worstDetour=1.148 friendsDisplaced=0
+choke     cases=8 incomplete=0 rev/1k=0.62 revMax=2 flips/1k=0.08 wall/1k=7.6 stuck/1k=0.1 maxOv=0.261 ovBig=8 enemyOv=0 pushedOut=0 holdMoved=0 flow=15.48,19.44,18.64,13.57,11.88,13.27,21,10.16 wallBefore=32 wallInside=569
+surround  cases=8 incomplete=0 rev/1k=2.66 revMax=30 flips/1k=0.33 wall/1k=0.0 stuck/1k=11.1 maxOv=0.35 ovBig=26 enemyOv=0.025 pushedOut=0 holdMoved=0 fillSecs=7.8,5,9.8,4.4,9.2,7.3,6.8,3.3 att=46/46,39/51,56/110,29/48,33/104,51/84,23/57,16/42
+firing    cases=8 incomplete=0 rev/1k=0.87 revMax=16 flips/1k=0.34 wall/1k=0.0 stuck/1k=10.9 maxOv=0.292 ovBig=59 enemyOv=0 pushedOut=0 holdMoved=0
+headon    cases=8 incomplete=0 rev/1k=0.60 revMax=2 flips/1k=0.38 wall/1k=0.0 stuck/1k=15.5 maxOv=0.187 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0
+unreach   cases=8 incomplete=0 rev/1k=0.00 revMax=0 flips/1k=0.00 wall/1k=1.3 stuck/1k=0.0 maxOv=0 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0
+fog       cases=8 incomplete=0 rev/1k=0.33 revMax=2 flips/1k=0.06 wall/1k=14.1 stuck/1k=2.6 maxOv=0.144 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0
+FINGERPRINT 693e4034 cases=56
+# 9600001
+blocked   cases=8 incomplete=0 rev/1k=0.00 revMax=0 flips/1k=0.00 wall/1k=0.0 stuck/1k=0.0 maxOv=0 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0 worstDetour=1.085 friendsDisplaced=0
+choke     cases=8 incomplete=0 rev/1k=0.63 revMax=2 flips/1k=0.03 wall/1k=13.4 stuck/1k=1.0 maxOv=0.335 ovBig=35 enemyOv=0 pushedOut=0 holdMoved=0 flow=14.18,17.5,14.02,12.69,10.13,10.04,17.22,11.25 wallBefore=119 wallInside=1194
+surround  cases=8 incomplete=0 rev/1k=2.46 revMax=31 flips/1k=0.35 wall/1k=0.0 stuck/1k=8.7 maxOv=0.207 ovBig=8 enemyOv=0.003 pushedOut=0 holdMoved=0 fillSecs=8.2,6.8,6.2,2.8,7.8,5.5,8.6,5.3 att=62/119,38/114,80/89,16/104,24/51,70/101,25/57,62/62
+firing    cases=8 incomplete=0 rev/1k=0.60 revMax=3 flips/1k=0.25 wall/1k=0.0 stuck/1k=7.3 maxOv=0.247 ovBig=42 enemyOv=0 pushedOut=0 holdMoved=0
+headon    cases=8 incomplete=0 rev/1k=0.60 revMax=3 flips/1k=0.26 wall/1k=0.0 stuck/1k=2.4 maxOv=0.204 ovBig=1 enemyOv=0 pushedOut=0 holdMoved=0
+unreach   cases=8 incomplete=0 rev/1k=0.00 revMax=0 flips/1k=0.00 wall/1k=1.1 stuck/1k=0.0 maxOv=0 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0
+fog       cases=8 incomplete=0 rev/1k=0.34 revMax=3 flips/1k=0.00 wall/1k=15.0 stuck/1k=3.0 maxOv=0.152 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0
+FINGERPRINT d39faafa cases=56
+# 9600002
+blocked   cases=8 incomplete=0 rev/1k=0.00 revMax=0 flips/1k=0.00 wall/1k=0.0 stuck/1k=0.0 maxOv=0 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0 worstDetour=1.082 friendsDisplaced=0
+choke     cases=8 incomplete=0 rev/1k=0.55 revMax=3 flips/1k=0.04 wall/1k=11.9 stuck/1k=0.3 maxOv=0.255 ovBig=2 enemyOv=0 pushedOut=0 holdMoved=0 flow=20.5,8.77,18.27,15.74,8.77,11.41,12.8,20.09 wallBefore=46 wallInside=973
+surround  cases=8 incomplete=0 rev/1k=1.71 revMax=12 flips/1k=0.29 wall/1k=0.0 stuck/1k=11.9 maxOv=0.225 ovBig=4 enemyOv=0.007 pushedOut=0 holdMoved=0 fillSecs=3.7,12.6,3.2,5.2,11.9,3.8,7.3,3.5 att=16/57,46/91,20/107,40/48,54/54,13/60,44/64,42/44
+firing    cases=8 incomplete=2 rev/1k=0.60 revMax=9 flips/1k=0.30 wall/1k=0.1 stuck/1k=10.8 maxOv=0.267 ovBig=71 enemyOv=0 pushedOut=0 holdMoved=0
+headon    cases=8 incomplete=0 rev/1k=0.61 revMax=3 flips/1k=0.53 wall/1k=0.0 stuck/1k=9.7 maxOv=0.191 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0
+unreach   cases=8 incomplete=0 rev/1k=0.00 revMax=0 flips/1k=0.00 wall/1k=1.3 stuck/1k=0.0 maxOv=0 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0
+fog       cases=8 incomplete=0 rev/1k=0.37 revMax=1 flips/1k=0.00 wall/1k=14.5 stuck/1k=2.9 maxOv=0.172 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0
+FINGERPRINT 9f6a7687 cases=56
+# 9600003
+blocked   cases=8 incomplete=0 rev/1k=0.00 revMax=0 flips/1k=0.00 wall/1k=0.0 stuck/1k=0.0 maxOv=0 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0 worstDetour=1.125 friendsDisplaced=0
+choke     cases=8 incomplete=0 rev/1k=0.66 revMax=3 flips/1k=0.07 wall/1k=11.2 stuck/1k=1.2 maxOv=0.357 ovBig=22 enemyOv=0 pushedOut=0 holdMoved=0 flow=6.63,9.06,14.1,16.78,11.75,8.33,6.82,8.93 wallBefore=187 wallInside=937
+surround  cases=8 incomplete=0 rev/1k=4.77 revMax=108 flips/1k=0.52 wall/1k=0.0 stuck/1k=17.9 maxOv=0.372 ovBig=53 enemyOv=0.036 pushedOut=0 holdMoved=0 fillSecs=8.3,6.1,4.6,6,8.7,7.7,5.7,10.3 att=29/99,20/101,30/120,25/110,35/87,25/84,58/101,53/72
+firing    cases=8 incomplete=0 rev/1k=0.47 revMax=18 flips/1k=0.14 wall/1k=0.0 stuck/1k=5.6 maxOv=0.265 ovBig=29 enemyOv=0 pushedOut=0 holdMoved=0
+headon    cases=8 incomplete=0 rev/1k=0.73 revMax=3 flips/1k=0.42 wall/1k=0.0 stuck/1k=10.7 maxOv=0.18 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0
+unreach   cases=8 incomplete=0 rev/1k=0.00 revMax=0 flips/1k=0.00 wall/1k=1.2 stuck/1k=0.0 maxOv=0 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0
+fog       cases=8 incomplete=0 rev/1k=0.39 revMax=2 flips/1k=0.07 wall/1k=15.5 stuck/1k=4.7 maxOv=0.16 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0
+FINGERPRINT 556e15f1 cases=56
+# 9600004
+blocked   cases=8 incomplete=0 rev/1k=0.00 revMax=0 flips/1k=0.00 wall/1k=0.0 stuck/1k=0.0 maxOv=0 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0 worstDetour=1.032 friendsDisplaced=0
+choke     cases=8 incomplete=0 rev/1k=0.44 revMax=2 flips/1k=0.03 wall/1k=13.0 stuck/1k=0.4 maxOv=0.265 ovBig=14 enemyOv=0 pushedOut=0 holdMoved=0 flow=14.33,10.54,9.48,10.66,15.57,10.04,17.57,16.28 wallBefore=139 wallInside=1180
+surround  cases=8 incomplete=0 rev/1k=2.15 revMax=27 flips/1k=0.31 wall/1k=0.0 stuck/1k=8.6 maxOv=0.254 ovBig=10 enemyOv=0.007 pushedOut=0 holdMoved=0 fillSecs=4.2,6.2,4.2,7.8,9.4,5.4,4.2,7.7 att=22/70,19/53,13/102,52/69,45/94,61/61,29/63,48/48
+firing    cases=8 incomplete=0 rev/1k=0.51 revMax=6 flips/1k=0.19 wall/1k=0.0 stuck/1k=7.1 maxOv=0.245 ovBig=25 enemyOv=0 pushedOut=0 holdMoved=0
+headon    cases=8 incomplete=0 rev/1k=0.56 revMax=3 flips/1k=0.38 wall/1k=0.0 stuck/1k=8.5 maxOv=0.158 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0
+unreach   cases=8 incomplete=0 rev/1k=0.00 revMax=0 flips/1k=0.00 wall/1k=1.3 stuck/1k=0.0 maxOv=0 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0
+fog       cases=8 incomplete=0 rev/1k=0.54 revMax=2 flips/1k=0.11 wall/1k=15.2 stuck/1k=3.2 maxOv=0.186 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0
+FINGERPRINT c9c74667 cases=56
+```
+
+### P-2.3 Item 5: Follow and Patrol (information)
+
+```
+p2_follow {}
+ticks=571 timedOut=false rev=7 revMax=4 flips=6 wallTicks=0 stuckTicks=1 stillTravel=7.14 maxOv=0.13 ovAt=417:move/move ovBig=0 enemyOv=0 wallPen=0 legs=3/3 resting=6/6 farthest=3.19 units=7 coarse=null
+p2_follow {"type":"blade"}
+ticks=576 timedOut=false rev=8 revMax=4 flips=3 wallTicks=6 stuckTicks=1 stillTravel=3.73 maxOv=0.133 ovAt=265:move/move ovBig=0 enemyOv=0 wallPen=0 legs=3/3 resting=6/6 farthest=3.61 units=7 coarse=null
+p2_follow {"n":12,"type":"rifle"}
+ticks=572 timedOut=false rev=37 revMax=6 flips=9 wallTicks=16 stuckTicks=5 stillTravel=13.26 maxOv=0.168 ovAt=270:move/move ovBig=0 enemyOv=0 wallPen=0 legs=3/3 resting=12/12 farthest=5.08 units=13 coarse=null
+p2_patrol {}
+ticks=986 timedOut=false rev=0 revMax=0 flips=0 wallTicks=174 stuckTicks=0 stillTravel=0 maxOv=0.126 ovAt=26:move/move ovBig=0 enemyOv=0 wallPen=0 legs=4/4 units=12 coarse=null
+p2_patrol {"type":"blade"}
+ticks=1335 timedOut=false rev=24 revMax=4 flips=0 wallTicks=172 stuckTicks=0 stillTravel=0.14 maxOv=0.125 ovAt=13:move/move ovBig=0 enemyOv=0 wallPen=0 legs=4/4 units=12 coarse=null
+p2_patrol {"n":24,"type":"rifle"}
+ticks=1277 timedOut=false rev=0 revMax=0 flips=0 wallTicks=465 stuckTicks=0 stillTravel=0 maxOv=0.124 ovAt=992:move/move ovBig=0 enemyOv=0 wallPen=0 legs=4/4 units=24 coarse=null
+```
+
+Every case completes (Follow: three leader legs, every follower at rest by the leader or by a resting follower, farthest
+3.2–5.1 from the leader; Patrol: four legs through a 3-wide gap). Rev/1k (run.js's definition, all units): Follow 1.75
+/ 1.98 / 4.98, Patrol 0 / 1.50 / 0. The Follow rows exceed the 1.2 information bar: the reversals are contact pushes
+between followers in the stop-and-go of 5.0.14's rest rule behind a slower leader (rest on touch, resume after the
+leader moves the slop 1.0; traced: every reversal is a follower behind the leader, five of seven at rest), not a
+steering fault; recorded, not tuned (item 5 does not gate). Two rules had to match the Rust code before Follow worked
+at all, both found on the development scene: a rest by a resting follower counts only while that rest is still valid
+(`resting_on`), and the joining follower inherits that follower's anchor (`follow.rs`, the `joined` anchor); without
+them resting followers chain-rest on one another and never resume.
+
+### P-2.4 Criterion 4: test seed 9,700,003 (run once on `f58a7d1d`; nothing changed afterwards)
+
+`node run.js sum held 9700003` without and with `P_OVERRIDE='{"trSplit":true}'`, verbatim:
+
+```
+# without trSplit
+blocked   cases=8 incomplete=0 rev/1k=0.00 revMax=0 flips/1k=0.00 wall/1k=0.0 stuck/1k=0.0 maxOv=0 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0 worstDetour=1.076 friendsDisplaced=0
+choke     cases=8 incomplete=0 rev/1k=0.50 revMax=3 flips/1k=0.11 wall/1k=11.4 stuck/1k=2.0 maxOv=0.244 ovBig=16 enemyOv=0 pushedOut=0 holdMoved=0 flow=15.35,8.65,6.11,8.45,6.37,22.5,6.76,19.64 wallBefore=300 wallInside=954
+surround  cases=8 incomplete=0 rev/1k=2.20 revMax=18 flips/1k=0.40 wall/1k=0.0 stuck/1k=10.4 maxOv=0.245 ovBig=5 enemyOv=0.028 pushedOut=0 holdMoved=0 fillSecs=8.6,3.9,5.7,6.3,5,5,6.1,6.6 att=30/61,29/45,23/87,29/64,17/90,56/56,21/67,23/96
+firing    cases=8 incomplete=0 rev/1k=0.51 revMax=7 flips/1k=0.22 wall/1k=0.0 stuck/1k=8.9 maxOv=0.247 ovBig=27 enemyOv=0 pushedOut=0 holdMoved=0
+headon    cases=8 incomplete=0 rev/1k=0.66 revMax=5 flips/1k=0.53 wall/1k=0.0 stuck/1k=15.4 maxOv=0.19 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0
+unreach   cases=8 incomplete=0 rev/1k=0.00 revMax=0 flips/1k=0.00 wall/1k=1.4 stuck/1k=0.0 maxOv=0 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0
+fog       cases=8 incomplete=0 rev/1k=0.30 revMax=2 flips/1k=0.00 wall/1k=14.5 stuck/1k=3.4 maxOv=0.158 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0
+FINGERPRINT cfe19b37 cases=56
+# with trSplit
+blocked   cases=8 incomplete=0 rev/1k=0.00 revMax=0 flips/1k=0.00 wall/1k=0.0 stuck/1k=0.0 maxOv=0 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0 worstDetour=1.076 friendsDisplaced=0
+choke     cases=8 incomplete=0 rev/1k=0.50 revMax=2 flips/1k=0.05 wall/1k=9.1 stuck/1k=1.2 maxOv=0.224 ovBig=11 enemyOv=0 pushedOut=0 holdMoved=0 flow=15.35,9.38,6.47,9.01,6.8,22.5,7.52,19.64 wallBefore=198 wallInside=796
+surround  cases=8 incomplete=0 rev/1k=2.20 revMax=18 flips/1k=0.40 wall/1k=0.0 stuck/1k=10.4 maxOv=0.245 ovBig=5 enemyOv=0.028 pushedOut=0 holdMoved=0 fillSecs=8.6,3.9,5.7,6.3,5,5,6.1,6.6 att=30/61,29/45,23/87,29/64,17/90,56/56,21/67,23/96
+firing    cases=8 incomplete=0 rev/1k=0.65 revMax=12 flips/1k=0.23 wall/1k=0.0 stuck/1k=9.8 maxOv=0.247 ovBig=27 enemyOv=0 pushedOut=0 holdMoved=0
+headon    cases=8 incomplete=0 rev/1k=0.66 revMax=5 flips/1k=0.53 wall/1k=0.0 stuck/1k=15.4 maxOv=0.19 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0
+unreach   cases=8 incomplete=0 rev/1k=0.00 revMax=0 flips/1k=0.00 wall/1k=1.1 stuck/1k=0.0 maxOv=0 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0
+fog       cases=8 incomplete=0 rev/1k=0.47 revMax=2 flips/1k=0.05 wall/1k=13.9 stuck/1k=4.8 maxOv=0.158 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0
+FINGERPRINT c95141f6 cases=56
+```
+
+`node bars.js` (split against unsplit): every family passes (choke flow per case ≥ 1.000× the unsplit run, surround
+attackers 228 / 228 and fill 47.2 / 47.2, firing rev/1k 0.65, head-on worst 5, fog rev/1k 0.47). **Verdict P-2: pass.**
+
+## P-3. Prototype step P-3: turn rates, acceleration, B-92's lateral bound (plan Amendment 12)
+
+### P-3.1 Development and validation (frozen build `5f3be3f9`; the model code is unchanged since `f58a7d1d`)
+
+Two corrections were made on the development scenes before any criterion run, both matching the Rust code: units not
+in mode `move` (arrived, resting, waiting, attacking) stand at once, as `MotionProposal::finish` does, instead of
+decelerating (worker scenes slid past their goals and never went idle); the braking speed `√(2·decel·d)` caps the
+desired speed in `goTo`, where the stall counter sees it, instead of after steering (braking was read as a stall).
+
+`node p3.js <set>` per arm, `node p3.js cmp off-<set>.jsonl catalog-<set>.jsonl` (criteria 1–3):
+
+```
+# dev
+blocked    rev/1k 0.00->0.00  flips/1k 0.00->0.00  ticks 645->645 (1.000)
+choke      rev/1k 0.77->0.90  flips/1k 0.06->0.10  ticks 850->849 (0.999)
+surround   rev/1k 3.56->4.13  flips/1k 0.57->0.59  ticks 1235->1244 (1.007)
+firing     rev/1k 0.37->0.37  flips/1k 0.29->0.29  ticks 700->700 (1.000)
+headon     rev/1k 0.20->0.30  flips/1k 0.71->1.01  ticks 494->494 (1.000)
+unreach    rev/1k 0.00->0.00  flips/1k 0.00->0.00  ticks 1400->1400 (1.000)
+fog        rev/1k 0.00->0.00  flips/1k 0.00->0.00  ticks 758->758 (1.000)
+FAIL: choke flips/1k 0.06->0.10; headon rev/1k 0.20->0.30; headon flips/1k 0.71->1.01
+# tricky
+tricky     rev/1k 1.73->1.73  flips/1k 0.40->0.35  ticks 5560->5597 (1.007)
+PASS
+# workers
+choke      rev/1k 0.67->0.22  flips/1k 0.00->0.11  ticks 601->624 (1.038)
+headon     rev/1k 0.34->0.19  flips/1k 0.93->0.81  ticks 513->527 (1.027)
+p2_patrol  rev/1k 0.00->0.00  flips/1k 0.00->0.00  ticks 1035->1094 (1.057)
+FAIL: choke flips/1k 0.00->0.11
+# 20261219
+blocked    rev/1k 0.00->0.00  flips/1k 0.00->0.00  ticks 1402->1403 (1.001)
+choke      rev/1k 0.61->0.61  flips/1k 0.09->0.09  ticks 2580->2584 (1.002)
+surround   rev/1k 2.66->2.63  flips/1k 0.33->0.35  ticks 7200->7200 (1.000)
+firing     rev/1k 0.83->0.79  flips/1k 0.34->0.33  ticks 5600->5600 (1.000)
+headon     rev/1k 0.60->0.60  flips/1k 0.38->0.38  ticks 2900->2900 (1.000)
+unreach    rev/1k 0.00->0.00  flips/1k 0.00->0.00  ticks 5600->5600 (1.000)
+fog        rev/1k 0.31->0.28  flips/1k 0.03->0.03  ticks 3942->3939 (0.999)
+PASS
+# 9600001
+blocked    rev/1k 0.00->0.00  flips/1k 0.00->0.00  ticks 1282->1282 (1.000)
+choke      rev/1k 0.62->0.66  flips/1k 0.01->0.01  ticks 2771->2772 (1.000)
+surround   rev/1k 2.46->2.43  flips/1k 0.35->0.34  ticks 7200->7200 (1.000)
+firing     rev/1k 0.61->0.67  flips/1k 0.22->0.21  ticks 5600->5600 (1.000)
+headon     rev/1k 0.60->0.57  flips/1k 0.26->0.26  ticks 2900->2898 (0.999)
+unreach    rev/1k 0.00->0.00  flips/1k 0.00->0.00  ticks 5600->5600 (1.000)
+fog        rev/1k 0.34->0.24  flips/1k 0.00->0.00  ticks 3389->3391 (1.001)
+PASS
+# 9600002
+blocked    rev/1k 0.00->0.00  flips/1k 0.00->0.00  ticks 1328->1328 (1.000)
+choke      rev/1k 0.61->0.60  flips/1k 0.06->0.07  ticks 2710->2709 (1.000)
+surround   rev/1k 1.71->1.81  flips/1k 0.29->0.32  ticks 7200->7200 (1.000)
+firing     rev/1k 0.76->0.56  flips/1k 0.28->0.31  ticks 5600->5600 (1.000)
+headon     rev/1k 0.60->0.58  flips/1k 0.53->0.49  ticks 2764->2770 (1.002)
+unreach    rev/1k 0.00->0.00  flips/1k 0.00->0.00  ticks 5600->5600 (1.000)
+fog        rev/1k 0.37->0.37  flips/1k 0.04->0.04  ticks 3791->3793 (1.001)
+FAIL: choke flips/1k 0.06->0.07
+# 9600003
+blocked    rev/1k 0.00->0.00  flips/1k 0.00->0.00  ticks 1361->1361 (1.000)
+choke      rev/1k 0.58->0.58  flips/1k 0.08->0.08  ticks 2961->2961 (1.000)
+surround   rev/1k 4.77->4.68  flips/1k 0.52->0.48  ticks 7200->7200 (1.000)
+firing     rev/1k 0.49->0.44  flips/1k 0.11->0.13  ticks 5600->5600 (1.000)
+headon     rev/1k 0.73->0.81  flips/1k 0.42->0.44  ticks 2906->2900 (0.998)
+unreach    rev/1k 0.00->0.00  flips/1k 0.00->0.00  ticks 5600->5600 (1.000)
+fog        rev/1k 0.44->0.44  flips/1k 0.02->0.02  ticks 4057->4058 (1.000)
+PASS
+# 9600004
+blocked    rev/1k 0.00->0.00  flips/1k 0.00->0.00  ticks 1258->1258 (1.000)
+choke      rev/1k 0.44->0.45  flips/1k 0.03->0.03  ticks 2867->2866 (1.000)
+surround   rev/1k 2.15->2.15  flips/1k 0.31->0.30  ticks 7200->7200 (1.000)
+firing     rev/1k 0.64->0.65  flips/1k 0.25->0.27  ticks 5600->5600 (1.000)
+headon     rev/1k 0.56->0.56  flips/1k 0.38->0.38  ticks 2519->2518 (1.000)
+unreach    rev/1k 0.00->0.00  flips/1k 0.00->0.00  ticks 5600->5600 (1.000)
+fog        rev/1k 0.45->0.45  flips/1k 0.08->0.08  ticks 3630->3630 (1.000)
+PASS
+```
+
+Criterion 4 (`node bars.js <§P-R set> catalog-<set>.sum`): **PASS** on dev and all five validation sets.
+
+**Noise floor.** The unchanged prototype with every start moved by `P.eps` 1 (Amendment 6 (a)'s method), compared the
+same way:
+
+```
+# eps 1, dev
+blocked    rev/1k 0.00->0.00  flips/1k 0.00->0.00  ticks 645->645 (1.000)
+choke      rev/1k 0.77->0.99  flips/1k 0.06->0.13  ticks 850->857 (1.008)
+surround   rev/1k 3.56->3.75  flips/1k 0.57->0.49  ticks 1235->1244 (1.007)
+firing     rev/1k 0.37->0.29  flips/1k 0.29->0.22  ticks 700->700 (1.000)
+headon     rev/1k 0.20->0.20  flips/1k 0.71->0.70  ticks 494->499 (1.010)
+unreach    rev/1k 0.00->0.00  flips/1k 0.00->0.00  ticks 1400->1400 (1.000)
+fog        rev/1k 0.00->0.00  flips/1k 0.00->0.00  ticks 758->758 (1.000)
+FAIL: choke rev/1k 0.77->0.99; choke flips/1k 0.06->0.13
+# eps 1, workers
+choke      rev/1k 0.67->0.61  flips/1k 0.00->0.06  ticks 601->600 (0.998)
+headon     rev/1k 0.34->0.15  flips/1k 0.93->0.78  ticks 513->510 (0.994)
+p2_patrol  rev/1k 0.00->0.00  flips/1k 0.00->0.00  ticks 1035->1035 (1.000)
+FAIL: choke flips/1k 0.00->0.06
+# eps 1, 9600002
+blocked    rev/1k 0.00->0.00  flips/1k 0.00->0.00  ticks 1328->1328 (1.000)
+choke      rev/1k 0.61->0.57  flips/1k 0.06->0.08  ticks 2710->2695 (0.994)
+surround   rev/1k 1.71->1.86  flips/1k 0.29->0.29  ticks 7200->7200 (1.000)
+firing     rev/1k 0.76->0.73  flips/1k 0.28->0.35  ticks 5600->5600 (1.000)
+headon     rev/1k 0.60->0.71  flips/1k 0.53->0.54  ticks 2764->2731 (0.988)
+unreach    rev/1k 0.00->0.00  flips/1k 0.00->0.00  ticks 5600->5600 (1.000)
+fog        rev/1k 0.37->0.44  flips/1k 0.04->0.07  ticks 3791->3785 (0.998)
+FAIL: choke flips/1k 0.06->0.08; firing flips/1k 0.28->0.35; fog rev/1k 0.37->0.44; fog flips/1k 0.04->0.07
+```
+
+The three rows the `catalog` arm misses (dev choke flips 0.06 → 0.10 and head-on 0.20 → 0.30 / 0.71 → 1.01; worker
+choke flips 0 → 0.11, i.e. 2 flips in 18,400 unit-ticks; 9,600,002 choke flips 0.06 → 0.07, one flip) are of the size the
+noise run produces on the same sets (dev choke flips 0.13, worker choke 0.06, 9,600,002 choke flips 0.08 and three more
+rows). Summed over dev and the five validation sets the arm moves every family by less than 1.2× (below).
+
+### P-3.2 Effect of each limit, summed over dev and the five validation sets (rev/1k, flips/1k, unit-ticks ratio)
+
+```
+lat     choke 0.58->0.60, 0.05->0.06, 1.000 | surround 2.91->2.91, 0.38->0.38, 1.000 | firing 0.67->0.62, 0.25->0.25, 1.000 | headon 0.61->0.61, 0.41->0.42, 1.000 | fog 0.38->0.36, 0.03->0.03, 1.000
+accel   choke 0.58->0.58, 0.05->0.05, 1.000 | surround 2.91->2.91, 0.38->0.38, 1.000 | firing 0.67->0.67, 0.25->0.25, 1.000 | headon 0.61->0.61, 0.41->0.41, 1.000 | fog 0.38->0.38, 0.03->0.03, 1.000
+turn    choke 0.58->0.58, 0.05->0.05, 1.000 | surround 2.91->2.91, 0.38->0.38, 1.000 | firing 0.67->0.67, 0.25->0.25, 1.000 | headon 0.61->0.61, 0.41->0.41, 1.000 | fog 0.38->0.38, 0.03->0.03, 1.000
+catalog choke 0.58->0.60, 0.05->0.06, 1.000 | surround 2.91->2.91, 0.38->0.38, 1.000 | firing 0.67->0.62, 0.25->0.25, 1.000 | headon 0.61->0.61, 0.41->0.42, 1.000 | fog 0.38->0.36, 0.03->0.03, 1.000
+workers lat     choke{"type":"worker"} ticks 300->300 rev 8->9 flips 0->0 | choke{"type":"worker","n":20,"gapW":1.75} ticks 301->301 rev 4->4 flips 0->0 | headon{"type":"worker","typeB":"worker"} ticks 244->244 rev 1->1 flips 0->0 | headon{"type":"worker","typeB":"worker","cross":true} ticks 269->265 rev 6->5 flips 19->16 | p2_patrol{"type":"worker"} ticks 1035->1035 rev 0->0 flips 0->0
+workers accel   choke{"type":"worker"} ticks 300->298 rev 8->4 flips 0->1 | choke{"type":"worker","n":20,"gapW":1.75} ticks 301->325 rev 4->1 flips 0->1 | headon{"type":"worker","typeB":"worker"} ticks 244->256 rev 1->0 flips 0->0 | headon{"type":"worker","typeB":"worker","cross":true} ticks 269->276 rev 6->0 flips 19->21 | p2_patrol{"type":"worker"} ticks 1035->1094 rev 0->0 flips 0->0
+workers turn    choke{"type":"worker"} ticks 300->300 rev 8->8 flips 0->0 | choke{"type":"worker","n":20,"gapW":1.75} ticks 301->301 rev 4->4 flips 0->0 | headon{"type":"worker","typeB":"worker"} ticks 244->244 rev 1->1 flips 0->0 | headon{"type":"worker","typeB":"worker","cross":true} ticks 269->269 rev 6->6 flips 19->19 | p2_patrol{"type":"worker"} ticks 1035->1035 rev 0->0 flips 0->0
+workers catalog choke{"type":"worker"} ticks 300->298 rev 8->3 flips 0->1 | choke{"type":"worker","n":20,"gapW":1.75} ticks 301->326 rev 4->1 flips 0->1 | headon{"type":"worker","typeB":"worker"} ticks 244->256 rev 1->0 flips 0->0 | headon{"type":"worker","typeB":"worker","cross":true} ticks 269->271 rev 6->4 flips 19->17 | p2_patrol{"type":"worker"} ticks 1035->1094 rev 0->0 flips 0->0
+```
+
+- **B-92 (`lat`)** binds for the fast units (runner, lancer: the bound acts above about 61° of turn per tick) and is
+  the only limit that changes the runner families; summed over the six sets it moves reversals by at most 8 % in any family (side flips by at most one hundredth per 1,000 unit-ticks)
+  (choke rev/1k 0.58 → 0.60, firing 0.67 → 0.62, fog 0.38 → 0.36), completion times unchanged (≤ 0.1 %).
+- **Acceleration** changes only the worker scenes (the only type with a finite rate, 0.00784 per tick²): completion
+  +2.7–5.7 %, reversals down (choke 0.67 → 0.27, head-on 0.34 → 0), side flips 0 → 3 in the choke.
+- **Turn rate** changes nothing measured: only `turn_before_move` types (brute, dummy, hulks) can be gated, and in these
+  scenes their step direction never turns faster than 20.16° per tick after the first step.
+
+### P-3.3 Test seed 9,700,004 (run once on `5f3be3f9`; nothing changed afterwards)
+
+`node p3.js held 9700004` and `node run.js sum held 9700004`, without and with `P_OVERRIDE='{"loco":"catalog"}'`:
+
+```
+# p3.js cmp (criteria 1-3)
+blocked    rev/1k 0.00->0.00  flips/1k 0.00->0.00  ticks 1446->1447 (1.001)
+choke      rev/1k 0.76->0.76  flips/1k 0.01->0.01  ticks 2755->2756 (1.000)
+surround   rev/1k 3.33->3.35  flips/1k 0.40->0.38  ticks 7200->7200 (1.000)
+firing     rev/1k 1.02->0.68  flips/1k 0.27->0.20  ticks 5600->5600 (1.000)
+headon     rev/1k 0.77->0.76  flips/1k 0.17->0.18  ticks 2778->2788 (1.004)
+unreach    rev/1k 0.00->0.00  flips/1k 0.00->0.00  ticks 5600->5600 (1.000)
+fog        rev/1k 0.26->0.30  flips/1k 0.00->0.00  ticks 3757->3758 (1.000)
+PASS
+# bars.js, catalog against off (criterion 4)
+blocked   pass | pushedOut 0; holdMoved 0; rev 0; flips 0.00; detour 1.162 <= 1.20; friendsDisplaced 0 <= 0.05
+choke     pass | pushedOut 0; holdMoved 0; incomplete 0; rev/1k 0.76 <= 1.0; worst 4 <= 5; flow min ratio 1.000 >= 0.85; maxOv 0.249 <= 0.45
+surround  pass | pushedOut 0; holdMoved 0; incomplete 0 <= 1; rev/1k 3.35 <= 6; att 238/238 >= 0.95; fill 55.8/55.9 <= 1.15; enemyOv 0.01 <= 0.10; maxOv 0.23 <= 0.50
+firing    pass | pushedOut 0; holdMoved 0; incomplete 0 <= 2; rev/1k 0.68 <= 1.2
+headon    pass | pushedOut 0; holdMoved 0; incomplete 0; rev/1k 0.76 <= 1.2; worst 3 <= 8
+unreach   pass | pushedOut 0; holdMoved 0; rev 0; incomplete 0
+fog       pass | pushedOut 0; holdMoved 0; incomplete 0; rev/1k 0.3 <= 0.8; worst 3 <= 5
+PASS
+# sum, loco off
+blocked   cases=8 incomplete=0 rev/1k=0.00 revMax=0 flips/1k=0.00 wall/1k=0.0 stuck/1k=0.0 maxOv=0 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0 worstDetour=1.162 friendsDisplaced=0
+choke     cases=8 incomplete=0 rev/1k=0.76 revMax=4 flips/1k=0.01 wall/1k=9.1 stuck/1k=1.0 maxOv=0.249 ovBig=11 enemyOv=0 pushedOut=0 holdMoved=0 flow=6.45,18.06,17.24,16.04,9.73,10.91,6.82,9.26 wallBefore=169 wallInside=621
+surround  cases=8 incomplete=0 rev/1k=3.33 revMax=20 flips/1k=0.40 wall/1k=0.0 stuck/1k=12.8 maxOv=0.211 ovBig=3 enemyOv=0.01 pushedOut=0 holdMoved=0 fillSecs=6.8,3.9,12,4.7,7.6,4.6,6.5,9.8 att=22/86,30/89,29/117,13/56,49/51,13/110,50/50,32/56
+firing    cases=8 incomplete=0 rev/1k=1.02 revMax=39 flips/1k=0.27 wall/1k=0.0 stuck/1k=12.1 maxOv=0.265 ovBig=119 enemyOv=0 pushedOut=0 holdMoved=0
+headon    cases=8 incomplete=0 rev/1k=0.77 revMax=3 flips/1k=0.17 wall/1k=0.0 stuck/1k=6.2 maxOv=0.169 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0
+unreach   cases=8 incomplete=0 rev/1k=0.00 revMax=0 flips/1k=0.00 wall/1k=1.4 stuck/1k=0.0 maxOv=0 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0
+fog       cases=8 incomplete=0 rev/1k=0.26 revMax=3 flips/1k=0.00 wall/1k=15.2 stuck/1k=2.0 maxOv=0.16 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0
+FINGERPRINT a1b5b4e4 cases=56
+# sum, loco catalog
+blocked   cases=8 incomplete=0 rev/1k=0.00 revMax=0 flips/1k=0.00 wall/1k=0.0 stuck/1k=0.1 maxOv=0 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0 worstDetour=1.162 friendsDisplaced=0
+choke     cases=8 incomplete=0 rev/1k=0.76 revMax=4 flips/1k=0.01 wall/1k=9.1 stuck/1k=1.1 maxOv=0.249 ovBig=11 enemyOv=0 pushedOut=0 holdMoved=0 flow=6.45,18.06,17.24,16.04,9.73,10.91,6.82,9.26 wallBefore=169 wallInside=621
+surround  cases=8 incomplete=0 rev/1k=3.35 revMax=20 flips/1k=0.38 wall/1k=0.0 stuck/1k=12.7 maxOv=0.23 ovBig=3 enemyOv=0.01 pushedOut=0 holdMoved=0 fillSecs=6.8,4.4,12,4.7,7.7,4.6,5.8,9.8 att=22/86,31/89,29/117,13/56,48/51,13/110,50/50,32/56
+firing    cases=8 incomplete=0 rev/1k=0.68 revMax=7 flips/1k=0.20 wall/1k=0.0 stuck/1k=9.8 maxOv=0.265 ovBig=119 enemyOv=0 pushedOut=0 holdMoved=0
+headon    cases=8 incomplete=0 rev/1k=0.76 revMax=3 flips/1k=0.18 wall/1k=0.0 stuck/1k=6.1 maxOv=0.169 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0
+unreach   cases=8 incomplete=0 rev/1k=0.00 revMax=0 flips/1k=0.00 wall/1k=1.4 stuck/1k=0.0 maxOv=0 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0
+fog       cases=8 incomplete=0 rev/1k=0.30 revMax=3 flips/1k=0.00 wall/1k=15.2 stuck/1k=2.0 maxOv=0.16 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0
+FINGERPRINT a64dc961 cases=56
+```
+
+**Verdict P-3:** criteria 2–6 pass everywhere, and criterion 1 passes on the test seed, on `tricky` and on four of
+the five validation sets. Criterion 1 is missed on three low-count rows of the development scenes and one validation
+set, which the noise run misses too. As pre-registered, that is a miss, not a pass: plan Amendment 12 (a) records it
+and Q0263 asks whether criterion 1 is judged by Amendment 6 (a)'s principle.

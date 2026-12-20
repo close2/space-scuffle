@@ -7,6 +7,9 @@
 (function (root) {
   const DT = 1 / 25, Q = 4096, CS = 0.25, INF = 0x3fffffff;
   const P = { // tunables (ablated in run.js)
+    followSlop: 1.0,    // P-2 Follow: a resting follower resumes once its target moved this far from where it stood (5.0.14 FollowRangeSlop 1)
+    trSplit: false,
+    loco: 'off',        // P-3 measurement arm: 'catalog' (turn rate, acceleration/deceleration, B-92 lateral bound from type.loco), or 'lat' / 'accel' / 'turn' alone     // P-2 measurement arm: the families' types take their catalog analogues' terrain radii (TR)
     groupField: true,   // one route field per group goal (false: one per destination spot, the pre-feedback prototype)
     mfFeas: true,       // a field-guided melee unit picks a side only where its engagement field has no stamped body
     mergeTol: 0.02,     // blocked arcs closer than this (rad) are one obstacle: the sliver between them cannot be walked
@@ -31,6 +34,8 @@
     // groupField is on, the reference since 2026-12-20; per destination spot with groupField false);
     // 'fullGroup' | 'mesh' | 'tile' = one field per group goal, corridor-limited (mesh, tile), from a per-tick budget
     coarse: 'full', budget: 8192, tile: 16, dil: 4, stale: false, extAttach: 4, sync: false,
+    // Amendment 9 departures ported back (P-2/P-3 round): A9-2 region-aware channel targets, A9-11 edge-joined attach walk
+    routeRegion: true, attachEdge: true,
     // P-1c: component labels from the tile graph (coarse.js CompLabels) instead of the whole-map flood (default since
     // P-1c's verdict: same partition and same fingerprints, evidence §P-1c); compCheck: compare them with the flood after
     // map load and every belief change (criterion 1; measurement only)
@@ -122,7 +127,7 @@
   class Belief { // what one player thinks the terrain is
     constructor(grid, id) { this.g = grid.clone(); this.fields = new Map(); this.comps = new Map(); this.near = new Map(); this.version = 0; this.builds = 0; this.id = id; this.cf = new Map();
       this.cl = new Map(); // P-1c: component labels from the tile graph, per radius class (only with P.compGraph or P.compCheck)
-      if (P.compGraph || P.compCheck) { const rs = [...new Set(Object.values(TYPES).map(t => P.rq ? Math.ceil(t.r / P.rq - 1e-9) * P.rq : t.r))].sort((a, b) => a - b); for (const r of rs) this.labels(r); } }
+      if (P.compGraph || P.compCheck) { const rs = [...new Set(Object.values(TYPES).map(t => P.rq ? Math.ceil(TR(t) / P.rq - 1e-9) * P.rq : TR(t)))].sort((a, b) => a - b); for (const r of rs) this.labels(r); } }
     rebuild(sim, p) { // static terrain + structures this player has seen + units on Hold Position (they never make way)
       const oldG = this.g; this.g = sim.grid0.clone(); for (const s of sim.structs) if (s.seen[p]) this.g.rect(s.x0, s.y0, s.x1, s.y1, 1);
       for (const o of sim.units) { if (o.dead || !o.hold) continue; const R = o.type.r - 0.04, g = this.g; for (let y = Math.max(0, Math.floor((o.y - R) / CS)); y < Math.min(g.h, Math.ceil((o.y + R) / CS)); y++) for (let x = Math.max(0, Math.floor((o.x - R) / CS)); x < Math.min(g.w, Math.ceil((o.x + R) / CS)); x++) { const dx = (x + .5) * CS - o.x, dy = (y + .5) * CS - o.y; if (dx * dx + dy * dy < R * R) g.b[y * g.w + x] = 1; } }
@@ -150,15 +155,21 @@
   }
 
   // ---------------------------------------------------------------- sim
+  // P-2: terrain radius (5.0.14 InnerRadius): routes, line of sight, terrain feasibility and the clamp use it; contact and
+  // steering discs use the collision radius r. P.trSplit gives the families' types their catalog analogues' terrain radii.
+  const TR = (t) => (P.trSplit && t.trSplit !== undefined) ? t.trSplit : (t.tr !== undefined ? t.tr : t.r);
   const TYPES = {
-    runner: { r: 0.375, speed: 4.13, accel: 1000, range: 0.1, acq: 6, dmg: 5, cd: 12, hp: 35, prio: 10, melee: true },
-    blade: { r: 0.5, speed: 3.15, accel: 1000, range: 0.1, acq: 6, dmg: 8, cd: 21, hp: 150, prio: 10, melee: true },
-    rifle: { r: 0.375, speed: 3.15, accel: 1000, range: 5, acq: 7, dmg: 6, cd: 15, hp: 45, prio: 10 },
-    lancer: { r: 0.625, speed: 4.13, accel: 1000, range: 6, acq: 8, dmg: 13, cd: 33, hp: 160, prio: 10 },
-    brute: { r: 1.0, speed: 2.95, accel: 1000, range: 1, acq: 6, dmg: 35, cd: 21, hp: 500, prio: 10, melee: true },
-    dummy: { r: 1.0, speed: 2.95, accel: 1000, range: 0, acq: 0, dmg: 0, cd: 0, hp: 1e9, prio: 10 },
-    post: { r: 0.375, speed: 3, accel: 1000, range: 0, acq: 0, dmg: 0, cd: 0, hp: 1e9, prio: 10 },
-    slow: { r: 0.625, speed: 2.25, accel: 1000, range: 0, acq: 0, dmg: 0, cd: 0, hp: 1e9, prio: 10 },
+    runner: { r: 0.375, speed: 4.13, accel: 1000, range: 0.1, acq: 6, dmg: 5, cd: 12, hp: 35, prio: 10, melee: true , loco: { turn: 55.99, accel: 3.136, decel: 3.136, lat: 0.14445 } },
+    blade: { r: 0.5, trSplit: 0.375, speed: 3.15, accel: 1000, range: 0.1, acq: 6, dmg: 8, cd: 21, hp: 150, prio: 10, melee: true , loco: { turn: 55.99, accel: 3.136, decel: 3.136, lat: 0.14445 } },
+    rifle: { r: 0.375, speed: 3.15, accel: 1000, range: 5, acq: 7, dmg: 6, cd: 15, hp: 45, prio: 10 , loco: { turn: 55.99, accel: 3.136, decel: 3.136, lat: 0.14445 } },
+    lancer: { r: 0.625, trSplit: 0.5, speed: 4.13, accel: 1000, range: 6, acq: 8, dmg: 13, cd: 33, hp: 160, prio: 10 , loco: { turn: 55.99, accel: 3.136, decel: 3.136, lat: 0.14445 } },
+    brute: { r: 1.0, trSplit: 0.75, speed: 2.95, accel: 1000, range: 1, acq: 6, dmg: 35, cd: 21, hp: 500, prio: 10, melee: true , loco: { turn: 20.16, tbm: true, accel: 3.136, decel: 3.136, lat: 0.14445 } },
+    hulk50: { r: 1.0, tr: 0.5, speed: 2.95, accel: 1000, range: 1, acq: 6, dmg: 35, cd: 21, hp: 500, prio: 10, melee: true , loco: { turn: 20.16, tbm: true, accel: 3.136, decel: 3.136, lat: 0.14445 } }, // P-2: brute with a terrain radius below its collision radius
+    hulk75: { r: 1.0, tr: 0.75, speed: 2.95, accel: 1000, range: 1, acq: 6, dmg: 35, cd: 21, hp: 500, prio: 10, melee: true , loco: { turn: 20.16, tbm: true, accel: 3.136, decel: 3.136, lat: 0.14445 } },
+    worker: { r: 0.375, speed: 3.9375, accel: 1000, range: 0.1, acq: 0, dmg: 0, cd: 0, hp: 45, prio: 10, melee: true, loco: { turn: 55.99, accel: 0.00784, decel: 0.00784, lat: 0.14445 } }, // P-3: SCV analogue (catalog per-tick values in loco)
+    dummy: { r: 1.0, speed: 2.95, accel: 1000, range: 0, acq: 0, dmg: 0, cd: 0, hp: 1e9, prio: 10 , loco: { turn: 20.16, tbm: true, accel: 3.136, decel: 3.136, lat: 0 } },
+    post: { r: 0.375, speed: 3, accel: 1000, range: 0, acq: 0, dmg: 0, cd: 0, hp: 1e9, prio: 10 , loco: { turn: 55.99, accel: 3.136, decel: 3.136, lat: 0.14445 } },
+    slow: { r: 0.625, trSplit: 0.5, speed: 2.25, accel: 1000, range: 0, acq: 0, dmg: 0, cd: 0, hp: 1e9, prio: 10 , loco: { turn: 40.32, accel: 3.136, decel: 3.136, lat: 0.14426 } },
   };
   class Sim {
     constructor(W, H) { this.grid = new Grid(W, H); this.units = []; this.tick = 0; this.structs = []; this.c = { steerU: 0, steerN: 0, steerI: 0, pairN: 0, route: 0, los: 0, mfCells: 0, mfBuilds: 0, mfStamp: 0 }; this.beliefs = {}; this.groups = 0; this.mfId = 0; this.mfDirty = false; this.sight = 9; this.P = P; this.log = []; }
@@ -179,7 +190,7 @@
       for (const u of us) {
         this.release(u); u.target = null; u.hold = o.kind === 'hold'; u.side = 0; u.blocked = 0;
         u.order = { kind: o.kind, x: o.x, y: o.y, gx: o.x, gy: o.y, target: o.target || null, gid, n: us.length, arr: rs * Math.sqrt(us.length) * 1.4 + 0.5 };
-        if (keep) { const ox = o.x + u.x - cx, oy = o.y + u.y - cy; if (this.grid.wdAt(ox, oy) > u.type.r + 0.1 && this.grid.los(o.x, o.y, ox, oy, u.type.r)) { u.order.x = ox; u.order.y = oy; u.order.spot = true; } }
+        if (keep) { const ox = o.x + u.x - cx, oy = o.y + u.y - cy; if (this.grid.wdAt(ox, oy) > TR(u.type) + 0.1 && this.grid.los(o.x, o.y, ox, oy, TR(u.type))) { u.order.x = ox; u.order.y = oy; u.order.spot = true; } }
         if (o.kind === 'stop' || o.kind === 'hold') u.order.kind = 'idle';
         u.mode = 'idle';
       }
@@ -187,12 +198,12 @@
       if (holdCh) for (const p of [0, 1]) this.beliefs[p].rebuild(this, p);
     }
     spots(us, o, cx, cy) { // a group ordered to one point gets distinct stopping places (hex lattice), far side filled first
-      let rm = 0; for (const u of us) rm = Math.max(rm, u.type.r); const sp = 2 * rm * 1.1, n = us.length, pts = [];
+      let rm = 0, rt = 0; for (const u of us) { rm = Math.max(rm, u.type.r); rt = Math.max(rt, TR(u.type)); } const sp = 2 * rm * 1.1, n = us.length, pts = [];
       let dx = o.x - cx, dy = o.y - cy; const dl = Math.hypot(dx, dy) || 1; dx /= dl; dy /= dl;
       const span = Math.ceil(Math.sqrt(n)) + 3, cand = [];
       for (let j = -span; j <= span; j++) for (let i = -span; i <= span; i++) { const x = o.x + (i + (j & 1) * 0.5) * sp, y = o.y + j * sp * 0.866; cand.push([(x - o.x) ** 2 + (y - o.y) ** 2, x, y]); }
       cand.sort((a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2]);
-      for (const c of cand) { if (pts.length >= n) break; if (this.grid.wdAt(c[1], c[2]) > rm + 0.1 && this.grid.los(o.x, o.y, c[1], c[2], rm)) pts.push({ x: c[1], y: c[2] }); }
+      for (const c of cand) { if (pts.length >= n) break; if (this.grid.wdAt(c[1], c[2]) > rt + 0.1 && this.grid.los(o.x, o.y, c[1], c[2], rt)) pts.push({ x: c[1], y: c[2] }); }
       if (pts.length < n) return;
       const lat = (p) => -(p.x - o.x) * dy + (p.y - o.y) * dx, alo = (p) => (p.x - o.x) * dx + (p.y - o.y) * dy;
       const U = us.slice().sort((a, b) => lat(a) - lat(b) || a.id - b.id), S = pts.sort((a, b) => lat(a) - lat(b) || alo(a) - alo(b));
@@ -207,7 +218,7 @@
     // ---- layer 1: route query -> direction + remaining distance
     route(u, gx, gy, fgx, fgy) { // (fgx, fgy): the group's goal; with P.groupField its field serves every unit of the group
       this.c.route++;
-      const B = this.beliefs[u.player], g = B.g, r = P.rq ? Math.ceil(u.type.r / P.rq - 1e-9) * P.rq : u.type.r, lab = B.lab(r), n = g.w * g.h;
+      const B = this.beliefs[u.player], g = B.g, r = P.rq ? Math.ceil(TR(u.type) / P.rq - 1e-9) * P.rq : TR(u.type), lab = B.lab(r), n = g.w * g.h;
       let uc = g.cell(u.x, u.y);
       if (!lab(uc)) { let best = 1e9, bc = -1; for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) { const c = uc + dy * g.w + dx; if (c >= 0 && c < n && lab(c)) { const d = Math.hypot(g.cx(c) - u.x, g.cy(c) - u.y); if (d < best) { best = d; bc = c; } } } if (bc < 0) return { dx: 0, dy: 0, dist: 0, snapped: true, gx: u.x, gy: u.y }; uc = bc; }
       let gc = g.cell(gx, gy), snapped = false;
@@ -234,16 +245,16 @@
     release(u) { if (u.slot) { const a = u.slot.T.arcs; const i = a.findIndex(e => e.u === u); if (i >= 0) a.splice(i, 1); u.slot = null; } }
     ringGeom(u, T) { const rho = T.type.r + u.type.r + 0.5 * u.type.range; return { rho, hw: Math.asin(Math.min(1, (u.type.r + P.slotPad) / rho)) }; }
     statics(u, T, rho) { // ring arcs unusable because of terrain or other hard bodies; refreshed every 16 ticks
-      if (T.stat && T.statTick + 16 > this.tick && T.statR === u.type.r) return T.stat;
+      if (T.stat && T.statTick + 16 > this.tick && T.statR === u.type.r && T.statT === TR(u.type)) return T.stat;
       const out = [], N = 32, tmp = [];
       this.near(T, rho + 3, tmp);
       for (let i = 0; i < N; i++) {
         const a = -Math.PI + (i + .5) * 2 * Math.PI / N, x = T.x + rho * Math.cos(a), y = T.y + rho * Math.sin(a);
-        let bad = this.grid.wdAt(x, y) < u.type.r - 0.02;
+        let bad = this.grid.wdAt(x, y) < TR(u.type) - 0.02;
         if (!bad) for (const o of tmp) { if (o === T || o.dead) continue; if (o.player !== u.player || o.hold || (o.mode === 'attack' && o.target !== T)) { if (Math.hypot(o.x - x, o.y - y) < o.type.r + u.type.r - 0.05) { bad = true; break; } } }
         if (bad) out.push({ a, hw: Math.PI / N, u: null });
       }
-      T.stat = out; T.statTick = this.tick; T.statR = u.type.r; return out;
+      T.stat = out; T.statTick = this.tick; T.statR = u.type.r; T.statT = TR(u.type); return out;
     }
     slotCands(u, T) { // evenly spaced slot centres for this attacker size; phase fixed by the first request
       const { rho, hw } = this.ringGeom(u, T); if (!T.arcs) T.arcs = [];
@@ -271,7 +282,9 @@
     goTo(u, x, y, stopAt, fgx, fgy) {
       const rt = this.route(u, x, y, fgx, fgy); u.rt = rt;
       if (rt.dist <= stopAt) return true;
-      u.pdx = rt.dx; u.pdy = rt.dy; u.want = Math.min(u.type.speed, (rt.dist - stopAt) / DT + 0.2); u.goalDist = rt.dist; u.mode = 'move'; return false;
+      u.pdx = rt.dx; u.pdy = rt.dy; u.want = Math.min(u.type.speed, (rt.dist - stopAt) / DT + 0.2); u.goalDist = rt.dist; u.mode = 'move';
+      if (u.type.loco && (P.loco === 'catalog' || P.loco === 'accel')) u.want = Math.min(u.want, Math.sqrt(2 * u.type.loco.decel * 625 * (rt.dist - stopAt))); // P-3: brake so the deceleration stops it at the goal
+      return false;
     }
     pursue(u, T) {
       const d = Math.hypot(T.x - u.x, T.y - u.y), reach = T.type.r + u.type.r + u.type.range;
@@ -331,14 +344,14 @@
       return out.map(a => ({ T, a, rho, x: T.x + rho * Math.cos(a), y: T.y + rho * Math.sin(a) }));
     }
     buildMF(S) {
-      const u0 = S[0], r = u0.type.r, pl = u0.player, g = this.beliefs[pl].g, c = 0.25; let E = [];
+      const u0 = S[0], r = u0.type.r, rT = TR(u0.type), pl = u0.player, g = this.beliefs[pl].g, c = 0.25; let E = [];
       if (u0.seekT) { if (!u0.seekT.dead) E = [u0.seekT]; } else for (const o of this.units) { if (o.dead || o.player === pl) continue; for (const s of S) if (Math.hypot(o.x - s.x, o.y - s.y) - o.type.r <= s.type.acq + 8) { E.push(o); break; } }
       const F = { id: ++this.mfId, tick: this.tick, c, slots: [], nx: 0, ny: 0, E: E.map(o => [o, o.x, o.y]) }; if (!E.length) return F;
       let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9; for (const o of S.concat(E)) { x0 = Math.min(x0, o.x); y0 = Math.min(y0, o.y); x1 = Math.max(x1, o.x); y1 = Math.max(y1, o.y); }
       x0 = Math.max(0, Math.floor(x0 - 5)); y0 = Math.max(0, Math.floor(y0 - 5)); x1 = Math.min(g.W, Math.ceil(x1 + 5)); y1 = Math.min(g.H, Math.ceil(y1 + 5));
       const nx = Math.round((x1 - x0) / c), ny = Math.round((y1 - y0) / c), occ = new Uint8Array(nx * ny), occ2 = new Uint8Array(nx * ny);
       F.x0 = x0; F.y0 = y0; F.nx = nx; F.ny = ny; F.occ = occ; F.occ2 = occ2; this.c.mfBuilds++; this.c.mfStamp += nx * ny;
-      for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) { const w = g.wdAt(x0 + (i + .5) * c, y0 + (j + .5) * c); if (w < r - 0.02) occ[j * nx + i] = 1; if (w < r + 0.1) occ2[j * nx + i] = 1; }
+      for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) { const w = g.wdAt(x0 + (i + .5) * c, y0 + (j + .5) * c); if (w < rT - 0.02) occ[j * nx + i] = 1; if (w < rT + 0.1) occ2[j * nx + i] = 1; }
       for (const o of this.units) { if (o.dead || !(o.player !== pl || o.hold || o.mode === 'attack')) continue; const R = o.type.r + r - 0.06, R2 = R + 0.2, i0 = Math.max(0, Math.floor((o.x - R2 - x0) / c)), i1 = Math.min(nx - 1, Math.floor((o.x + R2 - x0) / c)), j0 = Math.max(0, Math.floor((o.y - R2 - y0) / c)), j1 = Math.min(ny - 1, Math.floor((o.y + R2 - y0) / c));
         for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) { const dx = x0 + (i + .5) * c - o.x, dy = y0 + (j + .5) * c - o.y, dd = dx * dx + dy * dy; if (dd < R * R) occ[j * nx + i] = 1; if (dd < R2 * R2) occ2[j * nx + i] = 1; } }
       const heap = [], push = (d, k) => { let i = heap.length; heap.push([d, k]); while (i > 0) { const p = (i - 1) >> 1; if (heap[p][0] < d || (heap[p][0] === d && heap[p][1] <= k)) break; heap[i] = heap[p]; i = p; } heap[i] = [d, k]; };
@@ -401,6 +414,7 @@
       if (u.target && u.target.dead) u.target = null;
       if (u.hold) { u.mode = 'idle'; const T = u.type.dmg ? this.acquire(u, u.type.range + u.type.r) : null; if (T && u.cool <= 0) { T.hp -= u.type.dmg; u.cool = u.type.cd; if (T.hp <= 0) this.kill(T); } return; }
       if (o.kind === 'attack') { if (!o.target || o.target.dead) { u.order = { kind: 'idle' }; u.mode = 'idle'; return; } u.target = o.target; return this.pursue(u, o.target); }
+      if (o.kind === 'follow') return this.follow(u, o);
       if (o.kind === 'idle' || o.kind === 'amove') {
         if (u.type.dmg > 0) {
           if (!u.target && (u.id + this.tick) % 4 === 0) { const T = this.acquire(u, u.type.acq); if (T) { u.target = T; u.leashX = u.x; u.leashY = u.y; } }
@@ -415,6 +429,33 @@
       if (this.goTo(u, o.x, o.y, 0.08, o.gx, o.gy)) this.arrive(u);
       else if (u.blocked > (u.rt.snapped ? 12 : 25) && u.rt.dist < o.arr) this.arrive(u); // stalled inside the group's arrival area (or next to a substitute goal): that counts as there
     }
+    follow(u, o) { // P-2, composed from existing layers (Rust follow.rs, plan 2026-11-26-follow-order D-3..D-5): walk to the target's tick-start position; rest on touch
+      const T = o.target; if (!T || T.dead) { u.order = { kind: 'idle' }; u.mode = 'idle'; return; } // (radius sum + 0.1) or on touching a follower resting on it; resume once the target
+      if (o.rest) { if (Math.hypot(T.x - o.rx, T.y - o.ry) <= P.followSlop) { u.mode = 'idle'; return; } o.rest = false; } // moved more than the slop from where it stood. No group.
+      const touch = (a) => Math.hypot(a.x - u.x, a.y - u.y) <= a.type.r + u.type.r + 0.1;
+      let anc = touch(T) ? [T.x, T.y] : null; // the anchor: where the target stands now, or the anchor of the joined follower (lowest id), as Rust's join
+      if (!anc) { let best = null; for (const f of this.near(u, u.type.r + 2.2, this.tmpF || (this.tmpF = []))) if (f !== u && !f.dead && f.order.kind === 'follow' && f.order.target === T && f.order.rest && Math.hypot(T.x - f.order.rx, T.y - f.order.ry) <= P.followSlop && touch(f) && (!best || f.id < best.id)) best = f; // a rest counts only while still valid (Rust resting_on)
+        if (best) anc = [best.order.rx, best.order.ry]; }
+      if (anc) { o.rest = true; o.rx = anc[0]; o.ry = anc[1]; u.mode = 'idle'; u.want = 0; u.side = 0; return; }
+      this.release(u); this.goTo(u, T.x, T.y, 0.08);
+    }
+    locomote(u) { // P-3 (plan Amendment 12): catalog locomotion limits on the committed velocity; loco values are per tick (×25 per second)
+      if (u.mode !== 'move') { u.vx = u.nvx; u.vy = u.nvy; u.x += u.vx * DT; u.y += u.vy * DT; return; } // arrival, rest, wait and attack stand at once (Rust MotionProposal::finish)
+      const L = u.type.loco, all = P.loco === 'catalog', uLat = all || P.loco === 'lat', uAcc = all || P.loco === 'accel', uTurn = all || P.loco === 'turn';
+      const aMax = uAcc ? L.accel * 25 : u.type.accel * DT, dMax = uAcc ? L.decel * 25 : u.type.accel * DT; // largest change of speed per tick (units per second)
+      let nvx = u.nvx, nvy = u.nvy;
+      let dvx = nvx - u.vx, dvy = nvy - u.vy; const ps = Math.hypot(u.vx, u.vy);
+      if (ps > 1e-9) { const ux = u.vx / ps, uy = u.vy / ps; let t = dvx * ux + dvy * uy, s = dvy * ux - dvx * uy; // along-track t, lateral s (left normal)
+        if (uLat && L.lat > 0 && Math.abs(s) > L.lat * 25) s = Math.sign(s) * L.lat * 25; // B-92 D-2 friction circle
+        if (uAcc) t = Math.max(-dMax, Math.min(aMax, t));
+        dvx = t * ux - s * uy; dvy = t * uy + s * ux; }
+      if (!uAcc || ps <= 1e-9) { const dl = Math.hypot(dvx, dvy); if (dl > aMax) { dvx *= aMax / dl; dvy *= aMax / dl; } } // from rest (or without the split): one isotropic limit
+      let vx = u.vx + dvx, vy = u.vy + dvy;
+      if (uTurn) { const sp = Math.hypot(vx, vy); if (sp > 1e-9) { const dir = Math.atan2(vy, vx); if (u.hd === undefined) u.hd = dir; // heading starts along the first step
+          const diff = angd(dir, u.hd), rate = L.turn * Math.PI / 180; if (L.tbm && Math.abs(diff) > rate) { vx = 0; vy = 0; } // turn_before_move: step voided while beyond one tick's turn
+          u.hd = u.hd + Math.max(-rate, Math.min(rate, diff)); } }
+      u.vx = vx; u.vy = vy; u.x += vx * DT; u.y += vy * DT;
+    }
     arrive(u) { u.order = { kind: 'idle', gid: u.order.gid, arrived: true }; u.mode = 'idle'; u.want = 0; u.side = 0; u.blocked = 0; }
 
     // ---- layer 3: steering. Blocked-direction intervals + side commitment (VFH+/tangent style)
@@ -423,7 +464,7 @@
       if (u.ep && (u.ep.gid !== u.order.gid || u.ep.T !== u.target)) { u.ep = null; u.trapUntil = 0; u.trapK = 0; }
       if (u.fg) { u.ep = null; u.trapUntil = 0; }
       if (u.trapUntil > this.tick) { u.mode = 'wait'; return; } // boxed in by bodies that will not move: stand calmly, retry later
-      let speed = u.want; const pa = Math.atan2(u.pdy, u.pdx), ur = u.type.r, iv = [];
+      let speed = u.want; const pa = Math.atan2(u.pdy, u.pdx), ur = u.type.r, urT = TR(u.type), iv = [];
       const nb = this.near(u, P.look + ur + 1.3, this._nb || (this._nb = []));
       let arriveHere = false, hitAny = false, hitHard = false, hitMin = 1e9;
       this.c.steerU++;
@@ -468,13 +509,15 @@
       if (hitAny && u.noDetour) { speed = 0; u.mode = 'wait'; } // queued unit: never wanders, just waits its turn
       else if (hitAny) {
         iv.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
-        const merged = (hardOnly) => { let lo = 1, hi = -1, fl = 0; // union of blocked arcs connected to direction 0
-          for (let ch = true; ch;) { ch = false; // repeat until nothing joins: a chain of arcs can reach the union from either side
-            for (const e of iv) { if (hardOnly && !(e[2] & 4)) continue; if (lo > hi) { if (e[0] <= 0 && e[1] >= 0) { lo = e[0]; hi = e[1]; fl |= e[2]; ch = true; } } else if (e[0] <= hi + P.mergeTol && e[1] >= lo - P.mergeTol && (e[0] < lo || e[1] > hi)) { if (e[0] < lo) lo = e[0]; if (e[1] > hi) hi = e[1]; fl |= e[2]; ch = true; } } }
-          return lo <= hi ? [lo - P.arcWiden, hi + P.arcWiden, fl] : null; };
+        const merged = (hardOnly) => { // union of blocked arcs connected to direction 0: one sweep over iv (sorted by lo), as Rust arcs::merge_connected_to_zero
+          let lo = 1, hi = -1, fl = 0, z = false; // every arc of the component adds its flags, nested ones included (the earlier fixpoint scan skipped those)
+          for (const e of iv) { if (hardOnly && !(e[2] & 4)) continue; const cz = e[0] <= 0 && e[1] >= 0;
+            if (lo <= hi && e[0] <= hi + P.mergeTol) { if (e[1] > hi) hi = e[1]; fl |= e[2]; z = z || cz; }
+            else { if (lo <= hi && z) break; lo = e[0]; hi = e[1]; fl = e[2]; z = cz; } }
+          return lo <= hi && z ? [lo - P.arcWiden, hi + P.arcWiden, fl] : null; };
         const F = u.fg && P.mfFeas ? u.fgF : null, occAt = (x, y) => { const i = Math.floor((x - F.x0) / F.c), j = Math.floor((y - F.y0) / F.c); return i >= 0 && j >= 0 && i < F.nx && j < F.ny && F.occ[j * F.nx + i] === 1; };
         const feas = (a) => { if (Math.abs(a) > 3.0) return false; const dx = Math.cos(pa + a), dy = Math.sin(pa + a); if (F && (occAt(u.x + dx * 0.5, u.y + dy * 0.5) || occAt(u.x + dx * 1.1, u.y + dy * 1.1))) return false; // a field-guided unit treats the bodies stamped into its field like terrain
-          return this.grid.wdAt(u.x + dx * 0.5, u.y + dy * 0.5) >= ur - 0.03 && this.grid.wdAt(u.x + dx * 1.1, u.y + dy * 1.1) >= ur - 0.03; };
+          return this.grid.wdAt(u.x + dx * 0.5, u.y + dy * 0.5) >= urT - 0.03 && this.grid.wdAt(u.x + dx * 1.1, u.y + dy * 1.1) >= urT - 0.03; };
         const pick = (m, lim) => { // choose a side of a blocked arc, honouring the committed side; 0 = no usable side
           const wL = feas(m[1]), wR = feas(m[0]), fL = wL && m[1] <= lim, fR = wR && -m[0] <= lim; let s = u.side;
           if (s === 1 && !fL) s = (!wL && fR) ? -1 : 0; else if (s === -1 && !fR) s = (!wR && fL) ? 1 : 0;
@@ -536,7 +579,7 @@
     }
     clamp() {
       for (const u of this.units) { if (u.dead || u.hold) continue; // terrain always wins
-        const tr = P.rq && P.rqClamp ? Math.ceil(u.type.r / P.rq - 1e-9) * P.rq : u.type.r;
+        const tr = P.rq && P.rqClamp ? Math.ceil(TR(u.type) / P.rq - 1e-9) * P.rq : TR(u.type);
         for (let k = 0; k < 2; k++) { const w = this.grid.wdAt(u.x, u.y); if (w >= tr) break; const e = 0.08, gx = this.grid.wdAt(u.x + e, u.y) - this.grid.wdAt(u.x - e, u.y), gy = this.grid.wdAt(u.x, u.y + e) - this.grid.wdAt(u.x, u.y - e), gl = Math.hypot(gx, gy); if (gl < 1e-9) break; u.x += gx / gl * (tr - w); u.y += gy / gl * (tr - w); u.wallHit = true; } }
     }
     shove(u, dx, dy, tangential, free) {
@@ -554,7 +597,7 @@
       for (const u of us) if (!u.dead) { u.px = u.x; u.py = u.y; u.wallHit = false; u.pm = u.mode; }
       for (const u of us) if (!u.dead) this.think(u);
       for (const u of us) if (!u.dead) this.steer(u);
-      for (const u of us) { if (u.dead) continue; let dvx = u.nvx - u.vx, dvy = u.nvy - u.vy; const dl = Math.hypot(dvx, dvy), mx = u.type.accel * DT; if (dl > mx) { dvx *= mx / dl; dvy *= mx / dl; } u.vx += dvx; u.vy += dvy; u.x += u.vx * DT; u.y += u.vy * DT; }
+      for (const u of us) { if (u.dead) continue; if (P.loco !== 'off' && u.type.loco) { this.locomote(u); continue; } let dvx = u.nvx - u.vx, dvy = u.nvy - u.vy; const dl = Math.hypot(dvx, dvy), mx = u.type.accel * DT; if (dl > mx) { dvx *= mx / dl; dvy *= mx / dl; } u.vx += dvx; u.vy += dvy; u.x += u.vx * DT; u.y += u.vy * DT; }
       this.contacts();
       for (const u of us) { if (u.dead) continue;
         if (u.hold) { u.x = u.px; u.y = u.py; }
@@ -568,6 +611,6 @@
       }
     }
   }
-  const api = { Sim, Grid, TYPES, P, DT, CS };
+  const api = { Sim, Grid, TYPES, P, DT, CS, TR };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.MoveSim = api;
 })(typeof window !== 'undefined' ? window : globalThis);
