@@ -1072,3 +1072,86 @@ WP-C7 and skipped by name. Still not the default pipeline. Decisions:
   (contact never moves a holder, no enemy displacement, pair-order permutation); one integration file per family (§8.3 —
   WP-C5 has `cleanroom_family_tests.rs` with one test per family and `cleanroom_skeleton_tests.rs`); `test-gates.md`
   subjects; the throughput rows (§10 asks for them at WP-C5 and WP-C7 against CR-§8's estimate).
+
+## Amendment 14 (WP-C5b, 2026-12-20, branch `cleanroom-wp7b`): the work A10-10 deferred
+
+WP-C5b built the tests, scenes and rows A10-10 deferred. Evidence §4 has every number. Behaviour is unchanged except for
+one firm-rule defect a new property test found (A14-1). The development, adversarial and five validation sets produce
+byte-identical harness output before and after it, and the golden replays are unchanged.
+
+- **A14-1. B-416 fixed: no shove by a wall-held enemy.** In the contact layer's pinned pass, the body that is not
+  wall-held gave way in full whatever its owner (as in the prototype's `pairPass(1, true)`). A moving enemy held against a
+  wall therefore pushed a standing unit aside, against the module invariant and the owner rule that enemies never push.
+  Now only a friend, or a unit that is itself moving, gives way; any other pair waits. Found by
+  `cleanroom_property_tests.rs`, which pins it with a fixed case.
+- **A14-2. Two standing, overlapping enemies still separate evenly** (the prototype's deadlock rule: neither of them
+  pushes). This is the one exception to "moved by an enemy only while moving", recorded in the module invariants.
+  **Q0265** asks the owner, default (a): keep it.
+- **A14-3. §8.4 ablation tests** (`cleanroom_ablation_tests.rs`, slow tier). The directions were pre-registered from
+  `ABLATIONS.md` before the first run (development set only, run once, nothing tuned):
+  - T-A1 `moving_overlap_permille: 0`: head-on stuck/1k rises 6.15 → 8.51 and choke ovBig falls 17 → 0, both as
+    pre-registered. Choke stuck/1k also rises, 0.67 → 2.08 (§8.4's example).
+  - T-A2 rigid anchored (mobility 0, cap 0): surround ovBig rises 24 → 53, as pre-registered. Asserted.
+  - T-A3 look-ahead 1.5 / 6: firing stuck/1k goes 5.97 → 7.66 / 3.99. The pre-registered "rises at both" fails at
+    6. The firing family's bars belong to WP-C7, so the direction is **not asserted**: the test records the
+    measurement, and **WP-C7 re-registers T-A3** once the intent layer owns firing.
+- **A14-4. §8.2 property tests** (`cleanroom_property_tests.rs`, 256 generated crowds each):
+  - a holder never moves;
+  - no unit is displaced by a moving enemy, including a wall-held one;
+  - no unit that is not holding ends deeper than 1/64 inside the sampled wall distance, starting from at most one fine
+    cell inside;
+  - pair-order permutation.
+  
+  `cleanroom_live_tests.rs` checks two things at world level:
+  - **T-F5 live:** a runner at every 1/64 offset of a quarter-unit square in front of a concave corner, driven in by its
+    order and four friends. 256 scenes; the deepest exact-geometry penetration is 0.0082.
+  - **Rotated order:** the same choke under a rotated processing order plays identically.
+  
+  The harness's `wallPen` measures exact geometry, while the clamp works on the fine EDT's bilinear sample. That metric
+  reaches 0.024–0.025 in `tricky`, the validation sets and the large scenes, which is lattice interpolation and not a
+  clamp failure. The firm 1/64 rule is stated, and tested, against the sampled field.
+- **A14-5. One file per family (§8.3):** `cleanroom_{blocked,choke,headon,unreach,fog}_tests.rs`, sharing
+  `tests/support/cleanroom_family.rs` (firm rules per family). `cleanroom_family_tests.rs` keeps the cross-family parts:
+  the WP-C7 families' firm rules, the adversarial list and determinism. `test-gates.md` gains the subjects.
+- **A14-6. Large-map scenes (A9-9).** `sim_fixtures::harness::cleanroom::bigmap` ports `big_choke` and `big_fog`
+  (set `big`, `movement_harness --cleanroom big`). It deviates from the prototype in three ways:
+  - Cliff walls sit on whole cells, the row or column just before each step: one unit thick, shifted half a unit
+    towards −x/−y. Fractional walls would be overlapping structure footprints.
+  - `big_fog`'s three structures are split into the rectangles of the free cells they cover, because the simulation
+    refuses a structure on rock.
+  - There is no `sameComp` self-check.
+  
+  **`big_multi` is not ported.** Its draws filter candidates by the prototype's own `wdAt` and radius-1 labels, so a
+  port would draw different scenes. It is deferred to WP-C7 or to a lattice-exact port of the filter.
+
+  **Open finding (not judged, next round):** under `Cleanroom`, `big_choke` ends after 2,591 ticks with 288/400 arrived
+  and maxOv 0.996, and `big_fog` after 1,771 ticks with 72/120 arrived. The prototype's P-1 tile arm: `big_choke`
+  3,835 ticks with 400/400 through, `big_fog` 2,444 ticks with 120/120 arrived. `Horizon` on the same port also leaves
+  about 284/400 and 68/120 without arriving, which points first at the port of the scene (connectivity after the cliff
+  shift, or the split structures), then at arrival. Diagnose before the 256×256 rows are judged.
+- **A14-7. Wall distance per belief change (A9-5).** A whole rebuild on the 256×256 map (1,025² lattice) costs
+  383 M user-space instructions, about 66 ms at the benchmark host's 5.8 G/s. That is a spike of more than one tick's
+  real-time budget on each belief change. The incremental EDT stays out of scope (A9-5). WP-C7 measures whether the
+  spike matters under the cost bar (Q0261).
+- **A14-8. Throughput rows (§10).** `throughput_scenarios.ron` gains the 400-unit choke row (64², 6-cell gap,
+  3-cell wall, plain Move), under the shipped pipeline and under `Cleanroom`, and the bench gains `--pipeline`.
+  Measured with `perf stat -e instructions:u`, (300 − 100 ticks) / 200, at load average about 140, where instruction
+  counts are unaffected:
+
+  | Row | Horizon M/tick | Cleanroom M/tick | ratio | ms/tick at 5.8 G/s (Cleanroom) |
+  |---|---:|---:|---:|---:|
+  | 64², 0 + 100 + 400 units | 124.5 | 65.6 | 0.53 | 11.3 |
+  | 128², 400 units | 42.2 | 63.7 | 1.51 | 11.0 |
+  | showcase canyon, 400 units | 142.1 | 93.7 | 0.66 | 16.2 |
+  | 64² choke gap 6, 400 units | 104.1 | 91.2 | 0.88 | 15.7 |
+
+  The setup plus first 100 ticks costs 2.4–4.7× `Horizon`'s under `Cleanroom`. That is the lazy route layer's build
+  on the first tick (tile graphs per radius class, A9-4) and the wall distance.
+  
+  **Against CR-§8's estimate** (1.6–2.8 ms per tick at 400 units, movement only), the whole tick is 5.6–9.8× that.
+  The figures include the rest of the simulation (weapons, vision, orders), and the flat rows fight without an
+  engagement field. The movement share is not separated here; WP-C7 profiles it. On the 128² row, Q0261's default
+  (a) (≤ `Horizon` + 25 %) **fails**. All rows stay well above 50 ticks/s.
+
+  Recorded in `DESIGN.md` §5. `Cleanroom` is not the default pipeline, so CI's 25 ticks/s floor reaches it only through the
+  new clean-room choke row. That row needs fewer instructions per tick than the shipped rows CI already passes.

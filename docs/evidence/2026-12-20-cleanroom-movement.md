@@ -662,3 +662,56 @@ Every case completes exactly as the prototype (`t_plug` waits 6/6 with 0 travel 
 
 The 256×256 `bigmap.js` rows (A9-9), the §8.4 ablation tests and the throughput rows are not run in this round
 (plan Amendment 10, A10-10); WP-C5's successor round runs them.
+
+## 4. WP-C5b: large-map rows, ablations, throughput (branch `cleanroom-wp7b`, plan Amendment 14)
+
+Harness `movement_harness --cleanroom big --pipeline <p> --jobs 2` (release, commit `6ca211ab`'s tree). Summary lines verbatim:
+
+```
+Cleanroom:
+big_choke cases=1 incomplete=0 rev/1k=0.33 revMax=7 flips/1k=0.19 wall/1k=1.8 stuck/1k=0.1 maxOv=0.996 ovBig=1337 enemyOv=0.000 wallPen=0.024 pushedOut=0 holdMoved=0.0000
+big_fog   cases=1 incomplete=0 rev/1k=0.61 revMax=13 flips/1k=0.37 wall/1k=1.7 stuck/1k=0.1 maxOv=0.995 ovBig=525 enemyOv=0.000 wallPen=0.025 pushedOut=0 holdMoved=0.0000
+    ticks=2591 timedOut=false rev=344 revMax=7 flips=200 wallTicks=1864 wallBefore=0 wallInside=0 stuckTicks=68 stillTravel=1657.37 stillIdle=1657.37 stillAnchored=0.00 stillHold=0.00 maxOv=0.996 ovBig=1337 enemyOv=0.000 wallPen=0.024 pushedOutAll=0 arrived=288/400 units=400
+    ticks=1771 timedOut=false rev=130 revMax=13 flips=78 wallTicks=354 wallBefore=0 wallInside=0 stuckTicks=19 stillTravel=364.21 stillIdle=364.21 stillAnchored=0.00 stillHold=0.00 maxOv=0.995 ovBig=525 enemyOv=0.000 wallPen=0.025 pushedOutAll=0 arrived=72/120 revealTick=0 frozenTicks=1 units=120
+Horizon (information only):
+big_choke cases=1 incomplete=1 rev/1k=0.88 revMax=54 flips/1k=0.36 wall/1k=290.6 stuck/1k=290.1 maxOv=0.785 ovBig=25474 enemyOv=0.000 wallPen=1.750 pushedOut=0 holdMoved=0.0000
+big_fog   cases=1 incomplete=1 rev/1k=0.14 revMax=18 flips/1k=0.04 wall/1k=433.7 stuck/1k=433.3 maxOv=0.495 ovBig=662 enemyOv=0.000 wallPen=1.750 pushedOut=0 holdMoved=0.0000
+ticks=9000 timedOut=true rev=3164 revMax=54 flips=1290 wallTicks=1046028 wallBefore=0 wallInside=0 stuckTicks=1044378 stillTravel=2668.90 stillIdle=2668.90 stillAnchored=0.00 stillHold=0.00 maxOv=0.785 ovBig=25474 enemyOv=0.000 wallPen=1.750 pushedOutAll=0 arrived=284/400 units=400
+ticks=9000 timedOut=true rev=156 revMax=18 flips=41 wallTicks=468399 wallBefore=0 wallInside=0 stuckTicks=468011 stillTravel=258.61 stillIdle=258.61 stillAnchored=0.00 stillHold=0.00 maxOv=0.495 ovBig=662 enemyOv=0.000 wallPen=1.750 pushedOutAll=0 arrived=68/120 revealTick=0 frozenTicks=468002 units=120
+INCOMPLETE {} -> ticks=9000 timedOut=true rev=3164 revMax=54 flips=1290 wallTicks=1046028 wallBefore=0 wallInside=0 stuckTicks=1044378 stillTravel=2668.90 stillIdle=2668.90 stillAnchored=0.00 stillHold=0.00 maxOv=0.785 ovBig=25474 enemyOv=0.000 wallPen=1.750 pushedOutAll=0 arrived=284/400 units=400
+INCOMPLETE {} -> ticks=9000 timedOut=true rev=156 revMax=18 flips=41 wallTicks=468399 wallBefore=0 wallInside=0 stuckTicks=468011 stillTravel=258.61 stillIdle=258.61 stillAnchored=0.00 stillHold=0.00 maxOv=0.495 ovBig=662 enemyOv=0.000 wallPen=1.750 pushedOutAll=0 arrived=68/120 revealTick=0 frozenTicks=468002 units=120
+```
+
+Prototype reference (§P-1.3, tile arm, budget 8192): `choke_tile_b8192` 3,835 ticks, 400/400 through, rev/1k 0.34, revMax 14; `fog_tile` 2,444 ticks, 120/120 arrived, rev/1k 0.30, revMax 3. The port's arrival gap is an open finding (Amendment 14, A14-6).
+
+Ablations (development set, `cleanroom_ablation_tests.rs --nocapture`, release):
+
+```
+T-A1: head-on stuck/1k 6.15 -> 8.51; choke ovBig 17 -> 0, stuck/1k 0.67 -> 2.08
+T-A2: surround ovBig 24 -> 53; firing flips 11 -> 4
+T-A3 look 1500: firing stuck/1k 5.97 -> 7.66, flips 11 -> 18
+T-A3 look 6000: firing stuck/1k 5.97 -> 3.99, flips 11 -> 2
+```
+
+Throughput (`perf stat -e instructions:u`, bench `--scenario <row> --ticks 100|300 --repeats 1 [--pipeline P]`; raw counts, label|ticks|instructions):
+
+```
+64x64, choke gap 6|100|5499573641
+64x64, choke gap 6, Cleanroom|100|13034471959
+64x64, Horizon|100|5251415218
+64x64, Cleanroom|100|17204454189
+128x128, Horizon|100|4405553148
+128x128, Cleanroom|100|20671518115
+showcase_canyon.scmap.ron, Horizon|100|11039335662
+showcase_canyon.scmap.ron, Cleanroom|100|12035999640
+64x64, choke gap 6|300|26326134703
+64x64, choke gap 6, Cleanroom|300|31274628253
+64x64, Horizon|300|30161266358
+64x64, Cleanroom|300|30315295382
+128x128, Horizon|300|12854653802
+128x128, Cleanroom|300|33402821684
+showcase_canyon.scmap.ron, Horizon|300|39458429245
+showcase_canyon.scmap.ron, Cleanroom|300|30782814823
+```
+
+Wall distance rebuild, 1,025² lattice (throwaway example, not committed): 1 build 383,652,948 instructions; 11 builds 4,215,893,790 (383.2 M per build).

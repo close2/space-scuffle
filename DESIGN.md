@@ -764,6 +764,8 @@ frame-time cost. Two captures of the default script are byte-identical. These ar
 machine, not figures of record:
 [`docs/evidence/2026-11-04-battle-flipbook-animation.md`](docs/evidence/2026-11-04-battle-flipbook-animation.md).
 
+
+**Clean-room pipeline, first throughput rows** (plan [`2026-12-20-cleanroom-movement`](docs/plans/2026-12-20-cleanroom-movement.md) Amendment 14, A14-8, branch `cleanroom-wp7b`). A 400-unit choke row (64x64, a 6-cell gap in a 3-cell wall, plain Move) runs under the shipped pipeline and under `Cleanroom`; `--pipeline` runs any row under another pipeline. User-space instructions per measured tick, Horizon → Cleanroom (`perf stat`, (300 − 100 ticks) / 200): 64x64 rows 124.5 → 65.6 M, 128x128 42.2 → 63.7 M (+51 %, above the +25 % default of Q0261), showcase canyon 142.1 → 93.7 M, choke 104.1 → 91.2 M. Setup and the first 100 ticks cost 2.4–4.7 times as much under `Cleanroom`, because the route layer is built lazily on the first tick. That is 11–16 ms a tick at 5.8 G/s, 5.6–9.8 times CR-§8's movement-only estimate of 1.6–2.8 ms; the movement share is profiled in WP-C7. A whole wall-distance rebuild on a 256x256 map costs 383 M instructions (about 66 ms) per belief change ([evidence](docs/evidence/2026-12-20-cleanroom-movement.md) §4).
 ---
 
 ## 6. Documentation Map
