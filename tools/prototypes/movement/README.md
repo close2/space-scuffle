@@ -25,6 +25,8 @@ design to it and uses the numbers below as its bars. Charter §6 and
 | `bigmap.js` | P-1 large map: `assets/maps/showcase_canyon.scmap.ron` scaled 4× (256×256 units) and the scenes `big_choke`, `big_fog`, `big_multi` |
 | `p1.js` | P-1 driver: per-case runs, the §9.4 check against the `full` reference, large-map runs, report table |
 | `p1c.js` | P-1c driver: component labels from the tile graph checked against the whole-map flood (partition, cost) |
+| `bars.js` | Plan Amendment 6 (a)'s bars for one seed set: `node bars.js <reference sum> <arm sum>` |
+| `p3.js` | P-3 driver: per-case JSON lines of a set, and `cmp` for Amendment 12's criteria 1–3 |
 | `mergecheck.js` | P-2 step 0: the arc merge variants against the Rust sweep on random arc sets |
 | `render.js` | PNG snapshots of a scenario (Node built-ins `fs` and `zlib` only) |
 | `viewer.html` | Browser viewer for any scenario |
@@ -109,3 +111,20 @@ Results and verdict: `docs/evidence/2026-12-20-cleanroom-movement.md` §P-1c.
 Column meanings are in DESIGN.md §6 and §9 (`rev/1k`: reversals per 1000 moving unit-ticks; `flips`: side flips;
 `wall`: wall-contact unit-ticks; `stuck`: stalled unit-ticks; `maxOv`/`ovBig`: worst friendly overlap and pair-ticks
 above 0.2 of the radius sum; `pushedOut`: attackers pushed out of range; `holdMoved`: Hold Position displacement).
+
+## P-2 and P-3 (2026-12-20, plan Amendments 11 and 12)
+
+- `TR(type)`: the terrain radius (`tr`, default `r`). Routes, line of sight, terrain feasibility and the clamp use it;
+  contact and steering discs use `r`. `P.trSplit` gives blade, lancer, brute and slow their catalog analogues'
+  terrain radii; `hulk50` / `hulk75` are brutes with terrain radius 0.5 / 0.75; `t_mixed` takes `gap` and `big`.
+- Follow (`order kind 'follow'`, `P.followSlop`) and Patrol are composed from existing layers; scenes `p2_follow`,
+  `p2_patrol`.
+- `P.loco`: `'off'` (default), `'catalog'` (turn rate with `turn_before_move`, acceleration/deceleration with braking,
+  B-92's lateral friction circle, all from `type.loco` in per-tick catalog units), or `'lat'` / `'accel'` / `'turn'`
+  alone. Type `worker` (SCV analogue, slow acceleration).
+
+```
+P_OVERRIDE='{"trSplit":true}' node run.js sum held 20261219
+P_OVERRIDE='{"loco":"catalog"}' node p3.js dev > catalog-dev.jsonl; node p3.js dev > off-dev.jsonl; node p3.js cmp off-dev.jsonl catalog-dev.jsonl
+```
+
