@@ -257,7 +257,7 @@ fn update_one_belief(
             .map
             .structures()
             .get(&id)
-            .is_some_and(|s| s.blocks_ground());
+            .is_some_and(sim_map::PlacedStructure::blocks_ground);
         if !on_map && !cells_of(footprint).any(|(x, y)| is_known(x, y)) {
             gone.push(id);
         }
@@ -295,6 +295,10 @@ fn clearance_of(
 }
 
 /// One unit's decision this tick.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent outputs of one decision, read by the contact body"
+)]
 #[derive(Debug, Clone, Copy)]
 struct Plan {
     id: EntityId,

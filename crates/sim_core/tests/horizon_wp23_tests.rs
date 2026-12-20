@@ -161,10 +161,11 @@ fn solver_is_unaffected_by_wp23() {
 /// each entity's merge and cast holds, each effect context's cast point and the merge command's
 /// tag are hashed; behaviour unchanged (WP5's trace-identity probe, all of them unhashed at
 /// schema 93, reproduces the previous value).
-/// Re-pinned for checksum schema 98 (plan `2026-12-20-cleanroom-movement` WP-C2, 94 -> 98): each
+/// Re-pinned for checksum schema 98 (plan `2026-12-20-cleanroom-movement` WP-C2, 94 -> 98; again
+/// at WP-C5, whose memory fields add constant default bytes): each
 /// entity's clean-room memory is hashed; behaviour unchanged (the probe with the memory unhashed
 /// at schema 94 reproduces the previous value).
-const SOLVER_GAP_A_CHECKSUM: u64 = 9_519_358_221_957_736_682;
+const SOLVER_GAP_A_CHECKSUM: u64 = 6_171_993_285_542_386_517;
 /// `Solver`'s world checksum after `gap` XD 7,065,557, before `WP23`.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 3 `WP4b` (checksum schema
 /// 73 -> 74; Amendment 4, A4.6): the map's convex bevels and the capped clearance field are
@@ -240,10 +241,11 @@ const SOLVER_GAP_A_CHECKSUM: u64 = 9_519_358_221_957_736_682;
 /// pull reached the refinement's round bound in a cycle: from (11.25, 23) twice, 29.405 -> 29.443;
 /// (9.75, 24.5) 30.694 -> 30.733; (11.25, 26) 29.169 -> 29.206; (12.75, 24.5) 27.704 -> 27.742.
 /// Every later change follows from those, from tick 0 on.
-/// Re-pinned for checksum schema 98 (plan `2026-12-20-cleanroom-movement` WP-C2, 94 -> 98): each
+/// Re-pinned for checksum schema 98 (plan `2026-12-20-cleanroom-movement` WP-C2, 94 -> 98; again
+/// at WP-C5, whose memory fields add constant default bytes): each
 /// entity's clean-room memory is hashed; behaviour unchanged (the probe with the memory unhashed
 /// at schema 94 reproduces the previous value).
-const SOLVER_GAP_B_CHECKSUM: u64 = 7_075_095_472_596_163_446;
+const SOLVER_GAP_B_CHECKSUM: u64 = 8_612_633_751_001_470_594;
 /// `Solver`'s world checksum after `gap` development seed 759, before `WP23`.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 3 `WP4b` (checksum schema
 /// 73 -> 74; Amendment 4, A4.6): the map's convex bevels and the capped clearance field are
@@ -313,10 +315,11 @@ const SOLVER_GAP_B_CHECKSUM: u64 = 7_075_095_472_596_163_446;
 /// each entity's merge and cast holds, each effect context's cast point and the merge command's
 /// tag are hashed; behaviour unchanged (WP5's trace-identity probe, all of them unhashed at
 /// schema 93, reproduces the previous value).
-/// Re-pinned for checksum schema 98 (plan `2026-12-20-cleanroom-movement` WP-C2, 94 -> 98): each
+/// Re-pinned for checksum schema 98 (plan `2026-12-20-cleanroom-movement` WP-C2, 94 -> 98; again
+/// at WP-C5, whose memory fields add constant default bytes): each
 /// entity's clean-room memory is hashed; behaviour unchanged (the probe with the memory unhashed
 /// at schema 94 reproduces the previous value).
-const SOLVER_GAP_DEV_CHECKSUM: u64 = 17_777_665_131_917_414_575;
+const SOLVER_GAP_DEV_CHECKSUM: u64 = 13_951_017_296_879_895_753;
 /// `Solver`'s world checksum after `cross` development seed 1, before `WP23`.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 3 `WP4b` (checksum schema
 /// 73 -> 74; Amendment 4, A4.6): the map's convex bevels and the capped clearance field are
@@ -386,10 +389,11 @@ const SOLVER_GAP_DEV_CHECKSUM: u64 = 17_777_665_131_917_414_575;
 /// each entity's merge and cast holds, each effect context's cast point and the merge command's
 /// tag are hashed; behaviour unchanged (WP5's trace-identity probe, all of them unhashed at
 /// schema 93, reproduces the previous value).
-/// Re-pinned for checksum schema 98 (plan `2026-12-20-cleanroom-movement` WP-C2, 94 -> 98): each
+/// Re-pinned for checksum schema 98 (plan `2026-12-20-cleanroom-movement` WP-C2, 94 -> 98; again
+/// at WP-C5, whose memory fields add constant default bytes): each
 /// entity's clean-room memory is hashed; behaviour unchanged (the probe with the memory unhashed
 /// at schema 94 reproduces the previous value).
-const SOLVER_CROSS_CHECKSUM: u64 = 1_527_246_227_969_198_444;
+const SOLVER_CROSS_CHECKSUM: u64 = 4_239_456_557_245_414_101;
 /// `Solver`'s world checksum after `enemy-press` development seed 311, before `WP23`.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 4: the map's corner bevels
 /// re-apex the corner fans (Lemma L-6); first difference tick 447 (`Solver`) / 500 (`Horizon`):
@@ -465,7 +469,8 @@ const SOLVER_CROSS_CHECKSUM: u64 = 1_527_246_227_969_198_444;
 /// each entity's merge and cast holds, each effect context's cast point and the merge command's
 /// tag are hashed; behaviour unchanged (WP5's trace-identity probe, all of them unhashed at
 /// schema 93, reproduces the previous value).
-/// Re-pinned for checksum schema 98 (plan `2026-12-20-cleanroom-movement` WP-C2, 94 -> 98): each
+/// Re-pinned for checksum schema 98 (plan `2026-12-20-cleanroom-movement` WP-C2, 94 -> 98; again
+/// at WP-C5, whose memory fields add constant default bytes): each
 /// entity's clean-room memory is hashed; behaviour unchanged (the probe with the memory unhashed
 /// at schema 94 reproduces the previous value).
-const SOLVER_ENEMY_PRESS_CHECKSUM: u64 = 15_202_176_292_339_677_228;
+const SOLVER_ENEMY_PRESS_CHECKSUM: u64 = 7_594_956_562_892_558_436;

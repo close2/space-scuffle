@@ -224,7 +224,7 @@ fn group_members(
         .iter()
         .find(|g| g.ordinal_of(id) == Some(active));
     let Some(group) = group else {
-        return member(id, active).map(|m| vec![(m, 0)]).unwrap_or_default();
+        return member(id, active).map_or_else(Vec::new, |m| vec![(m, 0)]);
     };
     group
         .members

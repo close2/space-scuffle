@@ -448,8 +448,9 @@ fn scan_neighbours(
             scan.hit_any = true;
             scan.hit_hard |= hard;
         }
-        let flags =
-            u8::from(pushable) * PUSHABLE | u8::from(oncoming) * ONCOMING | u8::from(hard) * HARD;
+        let flags = (u8::from(pushable) * PUSHABLE)
+            | (u8::from(oncoming) * ONCOMING)
+            | (u8::from(hard) * HARD);
         push_blocked_arc(arcs, frame, offset, radius, o.id.0, flags)?;
     }
     Ok(scan)
@@ -990,7 +991,8 @@ mod tests {
         }
         assert_eq!(run(&u, &mut memory, &[enemy])?, SteerOutcome::Wait);
         assert_eq!(memory.trap.level, 1);
-        let offset = u16::try_from(7 % 23)?;
+        // The per-id offset of unit 1: 1 · 7 mod 23.
+        let offset: u16 = 7;
         assert_eq!(memory.trap.ticks_left, (TRAP_BASE_TICKS << 1) + offset);
         // While the back-off runs the unit waits.
         assert_eq!(run(&u, &mut memory, &[])?, SteerOutcome::Wait);

@@ -2044,6 +2044,10 @@ mod tests {
     /// their clean-room memory digest differently, for every field; the mode tags and sides are
     /// distinct.
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "test: one variant per hashed field, listed flat"
+    )]
     fn an_entity_hashes_its_cleanroom_memory() -> Result<(), Box<dyn std::error::Error>> {
         use crate::movement::cleanroom::memory::{
             AssignedPlace, CleanroomMemory, CleanroomMode, CommitSide, Episode, TrapBackoff,

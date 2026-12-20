@@ -17,6 +17,10 @@
     // trace-identity probe left every checkpoint identical at schema 93 with all of them
     // unhashed, and no unit of the three analogues, no Hellion morph and no merge is in this
     // replay (evidence §1 V-10, §4).
+    // Re-recorded for plan 2026-12-20-cleanroom-movement WP-C5 (checksum schema 98, still
+    // provisional and unlanded: the clean-room memory gained the steering side, episode, stall
+    // counter, travel goal, group and arrival fields): every checkpoint changed by the constant
+    // bytes of the default memory only; this replay does not run the clean-room pipeline.
     checksum_schema: 98,
     start: Some("swarm_skirmish"),
     seed: 2026121501,
@@ -34,25 +38,25 @@
         (tick: 460, squads: ["pack"], order: AttackMove(55, 55)),
     ],
     checksums: [
-        0x75e3b377ea583603,
-        0x8c6e0f50e76c74d7,
-        0xc2124da476c40a5d,
-        0x405f22695e6bcf46,
-        0xedff0a2a8e3592c5,
-        0x32349e49ce036ee1,
-        0xbd4a5b818278b1b2,
-        0xae858d099024f38f,
-        0x33cd62d731253e1a,
-        0xf847b5176c5e9b15,
-        0x00aff21f55b492a3,
-        0x752880d316fbfc42,
-        0xd1882393cc5201ba,
-        0xe481cc19f301a092,
-        0xeeba4764c24abf26,
-        0xaab03ab68f492cf5,
-        0xe19f602f66aea666,
-        0x323fcac0f8182b80,
-        0xa7d2548618c8b056,
-        0x3b08d23d79a71436,
+        0x77e0fd880de227b9,
+        0x081e6e5ddc434b82,
+        0x136b86cd67f2a2ba,
+        0x747b21ec348f3434,
+        0xdaa9e4d5c41364f3,
+        0x5febf9fd62c58dfc,
+        0x7d496e9d90457f3b,
+        0xeaf66c39d3d2cf19,
+        0x8b221372d48fac3e,
+        0xfb3f77dfa88c707c,
+        0x5d029ee0125a177a,
+        0xa05ea67fba1a867f,
+        0xa90ca0b3b9f570db,
+        0xbedaab8259ae8b46,
+        0xe5173f0ee0bd06d0,
+        0xff32800824a79c7a,
+        0x95cf03d879c8c59d,
+        0xfd3fa5381842b739,
+        0xa80dea9a14523b74,
+        0x15f953d25b205805,
     ],
 )

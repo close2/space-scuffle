@@ -169,12 +169,12 @@ pub const fn milli(thousandths: u32) -> SimScalar {
 ///
 /// # Errors
 /// [`CleanroomMathError::Overflow`] when a component leaves Q32.32.
-pub fn rotate(v: SimVec2, cos_raw: i64, sin_raw: i64) -> Result<SimVec2, CleanroomMathError> {
-    let (x, y) = (i128::from(v.x.raw()), i128::from(v.y.raw()));
-    let (c, s) = (i128::from(cos_raw), i128::from(sin_raw));
+pub fn rotate(vector: SimVec2, cos_raw: i64, sin_raw: i64) -> Result<SimVec2, CleanroomMathError> {
+    let (vx, vy) = (i128::from(vector.x.raw()), i128::from(vector.y.raw()));
+    let (cos, sin) = (i128::from(cos_raw), i128::from(sin_raw));
     Ok(SimVec2::new(
-        narrow(shr_toward_zero(x * c - y * s, FRACTION_BITS))?,
-        narrow(shr_toward_zero(x * s + y * c, FRACTION_BITS))?,
+        narrow(shr_toward_zero(vx * cos - vy * sin, FRACTION_BITS))?,
+        narrow(shr_toward_zero(vx * sin + vy * cos, FRACTION_BITS))?,
     ))
 }
 

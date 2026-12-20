@@ -295,10 +295,11 @@ use std::path::PathBuf;
 /// each entity's merge and cast holds, each effect context's cast point and the merge command's
 /// tag are hashed; behaviour unchanged (WP5's trace-identity probe, all of them unhashed at
 /// schema 93, reproduces the previous value).
-/// Re-pinned for checksum schema 98 (plan `2026-12-20-cleanroom-movement` WP-C2, 94 -> 98): each
+/// Re-pinned for checksum schema 98 (plan `2026-12-20-cleanroom-movement` WP-C2, 94 -> 98; again
+/// at WP-C5, whose memory fields add constant default bytes): each
 /// entity's clean-room memory is hashed; behaviour unchanged (the probe with the memory unhashed
 /// at schema 94 reproduces the previous value).
-const DEFAULT_SANDBOX_CHECKSUM: u64 = 14_628_589_966_974_298_715;
+const DEFAULT_SANDBOX_CHECKSUM: u64 = 15_000_267_115_629_173_621;
 
 fn shipped_catalog_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/catalog")

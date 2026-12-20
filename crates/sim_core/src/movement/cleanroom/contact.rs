@@ -68,6 +68,10 @@ const COINCIDENT: SimScalar = SimScalar::from_raw(4295);
 const WALL_UNIT_RAW: i64 = 1 << 26;
 
 /// One body in the contact layer.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent per-body flags of the mobility table (CR-§3.4), not a state machine"
+)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ContactBody {
     /// The unit.
@@ -285,7 +289,7 @@ fn slide_along_wall(
     }
     let step = scale(tangent, need)?;
     let back = scale_ratio(step, ma, ma + mb)?;
-    bodies[ai].position = bodies[ai].position - back;
+    bodies[ai].position -= back;
     bodies[bi].position += scale_ratio(step, mb, ma + mb)?;
     Ok(())
 }

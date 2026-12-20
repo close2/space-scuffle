@@ -35,6 +35,10 @@ use crate::world::SimWorld;
 use sim_types::{CollisionClass, EntityId, PlayerId, SimScalar, SimVec2, UnitOrder};
 
 /// One unit as its neighbours see it at the start of the tick.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent facts a neighbour reads (CR-§3.3's classification), not a state machine"
+)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SnapshotBody {
     /// The unit.
