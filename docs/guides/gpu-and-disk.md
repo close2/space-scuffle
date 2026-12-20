@@ -12,7 +12,7 @@ Development runs on a shared VM. Its physical **AMD Radeon RX 580** (Ellesmere, 
 ## Using the GPU
 
 - **The physical GPU is for speed and GPU performance (Q0250).** Correctness work (GPU tests, visual checks,
-  validation runs, review renders whose timing does not matter) may run on `lavapipe` with no lock. Use the RX 580
+  validation runs, review renders whose timing does not matter) may run on `lavapipe` with no GPU lock. Use the RX 580
   where it makes a run faster, or where real GPU performance is measured: the frame-budget measurement, performance
   captures, and tests that assert a GPU-time budget. Those name the physical GPU (`radv`) and never report a
   `lavapipe` time as a GPU time. The other users need the GPU only about 1% of the time, so do not avoid it when it
@@ -42,7 +42,8 @@ Development runs on a shared VM. Its physical **AMD Radeon RX 580** (Ellesmere, 
   (`crates/client/tests/support/gpu_run.rs`) each take a ticket in `/run/lock/gpu.queue`, and only the earliest live
   ticket tries the lock, so a series of holds cannot starve a waiting test child (B-136 fixed, Q0088). Exclusion is
   still the `flock` on `/run/lock/gpu.lock`, so no pause between holds is needed.
-- **Software Vulkan needs no lock.** `lavapipe` is CI's only driver and serves every correctness run here:
+- **Software Vulkan needs no GPU lock.** `lavapipe` is CI's only driver and serves every correctness run here
+  (`/run/lock/gpu.lock` is never taken for it, because no shared hardware is used):
   ```bash
   WGPU_BACKEND=vulkan VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json <command>
   ```
@@ -55,15 +56,22 @@ Development runs on a shared VM. Its physical **AMD Radeon RX 580** (Ellesmere, 
   (`physical_gpu_command`, for a test that asserts a GPU-time budget, such as the minimap's M-B2, or that tests a
   present path only the physical GPU has, the headless KWin). `SPACE_SCUFFLE_GPU_TEST_DRIVER` decides the driver:
   - unset or `auto`: correctness children run on `lavapipe` (the driver measured faster for the gate's GPU targets,
-    note `docs/plans/2026-12-18-gpu-lavapipe-default.md` §4) with no lock, and on `radv` only where `lavapipe` is
+    note `docs/plans/2026-12-18-gpu-lavapipe-default.md` §4) with no GPU lock, and on `radv` only where `lavapipe` is
     missing; physical children run on `radv` where the radeon driver, a usable render node and `with-gpu-lock`
     exist, and on `lavapipe` otherwise (CI), where the harness prints a `WARNING:` line and the test records its
     figures without asserting a budget;
   - `radv`: every child on the physical GPU, failing instead of falling back;
   - `lavapipe`: every child on `lavapipe`, exactly as CI runs.
-- **On `lavapipe` a target's children run at once,** up to the target's `test_threads` in
-  `crates/gate/suites.ron`, each a whole client in host memory; those caps keep a target within the memory headroom
-  below. A child that only reads its own pictures renders offscreen, with no window and no display. A windowed
+- **On `lavapipe` a test process runs as many children at once as libtest runs tests,** and that is one unless
+  `--test-threads` or `RUST_TEST_THREADS` says more (B-407). Each software child renders on every core, so a plain
+  `cargo test`, whose libtest default is one thread per core, would run several at once, each several times slower,
+  and overrun the 300 s run limit on a loaded host. The harness therefore queues `lavapipe` children in the test
+  process (`SoftwareSlots` in `gpu_run.rs`, in order of arrival, no file and never `/run/lock/gpu.lock`) and sizes
+  the queue by the explicit thread count, so a target that `crates/gate/suites.ron` caps at `test_threads: Some(4)`
+  keeps its four children at once, each a whole client in host memory; those caps keep a target within the memory
+  headroom below. The wait for a slot comes before the child starts, so it never eats the child's run limit; it is
+  at most `GPU_LOCK_TIMEOUT` (default 1800 s), and an expired wait names the children that hold the slots. The
+  ledger records it as `software_wait_s` (`lock=software-slot`), apart from `lock_wait_s`, the shared lock's wait. A child that only reads its own pictures renders offscreen, with no window and no display. A windowed
   child on `lavapipe` presents under Xvfb (`xvfb-run`), never under KWin, which would composite on the physical GPU
   without the lock.
 - **Physical children lock the GPU one at a time.** On `radv` a windowed child presents through a headless KWin
@@ -75,6 +83,14 @@ Development runs on a shared VM. Its physical **AMD Radeon RX 580** (Ellesmere, 
   children. Run `cargo test --workspace` as it is and never wrap it in `with-gpu-lock`; the harness detects that and
   fails. A child waits up to `GPU_LOCK_TIMEOUT` (default 290 s) for the lock and then has 120 s to finish (300 s on
   `lavapipe`).
+- **The harness writes the lock log like `with-gpu-lock` (B-413).** For each `radv` child it appends to the lock
+  directory's `gpu-lock.log` (`/run/lock/gpu-lock.log` on this server) an `ACQUIRE` line once it holds the lock, a
+  `RELEASE` line when the child is gone and a `TIMEOUT` line when a wait expires, in the script's format
+  (`<UTC time> ACQUIRE user=<u> pid=<pid> wait_ms=<n> cmd=<cmd>`, `RELEASE ... rc=<n> dur_ms=<n> ...`, `TIMEOUT ...
+  timeout=<n>s ...`), so the other users see a test child in the shared log. `pid` is the test process's, which holds
+  the lock for the child's run; `cmd=` reads `[<test binary>: <label>] <the child's command line>`. A test process
+  killed mid-run leaves an `ACQUIRE` with no `RELEASE`. A failed write is said on stderr and does not fail the test.
+  `lavapipe` children take no physical lock and write nothing.
 - **The gate follows the driver.** `cargo gate` reads `SPACE_SCUFFLE_GPU_TEST_DRIVER` once: with `radv` its `gpu`
   targets keep one GPU lane, because their children wait for the lock anyway; otherwise they share every lane
   within the memory budget, and a `gpu` target's memory estimate comes only from stamps of the same lane policy

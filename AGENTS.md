@@ -169,7 +169,7 @@ the machine also has software Vulkan (`lavapipe`). Every agent follows these rul
 driver, memory and disk details of [`docs/guides/gpu-and-disk.md`](docs/guides/gpu-and-disk.md):
 
 - **The physical GPU is for speed and GPU performance only (Q0250).** Correctness work (GPU tests, visual checks,
-  validation runs) may run on software Vulkan (`lavapipe`), which needs no lock. Use the physical GPU where it
+  validation runs) may run on software Vulkan (`lavapipe`), which needs no GPU lock (the test harness serializes its own `lavapipe` children). Use the physical GPU where it
   makes a run faster or where real GPU performance is measured (frame budgets, performance captures, tests that
   assert a GPU-time budget); such a run or test names the physical GPU and never measures `lavapipe` as if it were
   the GPU.
