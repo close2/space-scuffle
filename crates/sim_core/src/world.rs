@@ -601,6 +601,21 @@ impl SimWorld {
     /// normal `step_into` establishes this precondition once for its phase sequence.
     pub fn step_movement_and_steering(&mut self) {
         self.reset_hull_turn_budgets();
+        // Plan `2026-12-20-cleanroom-movement` §2.1: the clean-room pipeline replaces the whole
+        // movement phase; a failure (every layer before WP-C5) is reported, never answered by
+        // another pipeline.
+        if self
+            .catalog
+            .movement_rules()
+            .contact()
+            .pipeline
+            .runs_cleanroom()
+        {
+            if let Err(error) = crate::movement::cleanroom::step(self) {
+                self.report_movement_invariant(error.into());
+            }
+            return;
+        }
         self.advance_checked_movement();
     }
 

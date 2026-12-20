@@ -726,6 +726,10 @@ pub struct Entity {
     pub current_funnel_waypoints: Vec<SimVec2>,
     /// Movement order progress carried between ticks.
     pub movement: MovementMemory,
+    /// The clean-room pipeline's per-unit state (plan `2026-12-20-cleanroom-movement` §2.2):
+    /// mode, commitment, trap back-off, latched wait, retarget clock, assigned place and the
+    /// follow inputs. Default (idle, empty) under every other pipeline. Hashed (schema 98).
+    pub cleanroom: crate::movement::cleanroom::memory::CleanroomMemory,
     /// Weapon state machine phase.
     pub weapon_phase: WeaponPhase,
     /// Remaining ticks until weapon cooldown expires.
@@ -1030,6 +1034,16 @@ fn start_hangar(
         .map(|spec| crate::hangar::HangarState::new(&spec))
 }
 
+/// The strike magazine a new unit of `capabilities` holds: fully armed, as authored (plan
+/// `2026-11-28-broodlings` D-3).
+fn start_strike_magazine(
+    capabilities: &sim_types::ArchetypeCapabilities,
+) -> Option<StrikeMagazineState> {
+    capabilities
+        .strike_magazine
+        .map(StrikeMagazineState::stocked)
+}
+
 /// The larva state a new spawner of `capabilities` holds (plan
 /// `2026-12-02-morphs-larva-warpin-power` WP7); `None` for every other unit.
 fn start_larva(
@@ -1174,6 +1188,7 @@ impl Entity {
                 flank_left: id.0.is_multiple_of(2),
                 ..MovementMemory::default()
             },
+            cleanroom: crate::movement::cleanroom::memory::CleanroomMemory::default(),
             weapon_phase: WeaponPhase::Ready,
             weapon_cooldown_remaining: 0,
             weapon_delay_carry: SimScalar::ZERO,
@@ -1237,9 +1252,7 @@ impl Entity {
             hull_turn_budget: archetype.default_locomotion().turn_rate.raw(),
             hangar: start_hangar(capabilities),
             hangar_link: None,
-            strike_magazine: capabilities
-                .strike_magazine
-                .map(StrikeMagazineState::stocked),
+            strike_magazine: start_strike_magazine(capabilities),
             timed_life: None,
             generating_creep: false,
             morph: None,

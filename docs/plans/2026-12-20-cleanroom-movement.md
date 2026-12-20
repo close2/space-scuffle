@@ -568,3 +568,49 @@ WP-C1 built the pure kernels in `crates/sim_core/src/movement/cleanroom/{fixed,a
 - **A1-7. T-F1 near-ties.** A case is a near-tie when perturbing the join tolerance or direction 0 by 1e-7 changes
   the float reference's choice; then any perturbed choice is accepted. 60,000 generated cases passed at the 2⁻²⁰ rad
   bar during WP-C1 (512 run in the suite).
+
+## Amendment 2 (WP-C2, 2026-12-20): pipeline skeleton as built
+
+WP-C2 built the skeleton the layers plug into. P-0's amendment (branch `cleanroom-p0`, numbered "Amendment 1" there;
+it becomes Amendment 3 when the branches meet, or keeps its number and this one renumbers, whichever lands second)
+fixes the tunable list this section follows. Decisions:
+
+- **A2-1. Selector.** `MovementPipeline::Cleanroom` is a fourth variant of the existing `contact.pipeline` field
+  (`runs_cleanroom()`); `runs_solver()` and `runs_horizon()` are false for it. The shipped default stays `Horizon`.
+  Under `Cleanroom` the tick replaces `step_movement_and_steering` (after the hull-turn budget reset) by
+  `cleanroom::step` and `resolve_collisions_and_push` by `cleanroom::resolve_contact`; target acquisition is the
+  shared, non-Horizon code until WP-C7 adds layer 2's choice.
+- **A2-2. Rules section: four fields, integers only.** After P-0 (`followGap` and `retarget` live but marginal →
+  constants; `closeUp`, `queueGap` deleted) the §5.2 rows that stay product rules are `soft`, `nudge` (mobility and
+  cap) and `look`. The section is `cleanroom: (moving_overlap_permille: 120, anchored_slide_mobility_permille: 300,
+  anchored_slide_milli_per_tick: 40, look_ahead_milli: 3000)`: §5.2's `anchored_slide_per_tick: 0.04` and
+  `look_ahead: 3.0` are written in thousandths of a world unit so that no float is read (charter §3.1), converted to
+  `SimScalar` rounded toward zero. `follow_gap`, `retarget_period_ticks` and `retarget_margin` of §5.2 are **not**
+  rules fields; WP-C6/WP-C7 add them as constants with their family tests (§8.4).
+- **A2-3. Optional section, required by the pipeline.** The section is optional (D-1); `MovementRules::with_contact`
+  refuses `Cleanroom` without it (`CatalogInvalidValue { definition: "contact", field: "pipeline" }`), so a world
+  that runs the pipeline always has its rules. Bounds: overlap 0–999 ‰ (the shrunk contact radius stays positive),
+  mobility 0–1000 ‰, slide cap 0–250 milli (one fine-grid cell, D-6), look-ahead 1–65535 milli. Errors are the
+  catalog's typed `SimCoreError::CatalogInvalidValue` (definition `cleanroom`) and `RonDeserializationError` for
+  unknown, missing, float or negative fields (`deny_unknown_fields`).
+- **A2-4. Stubs are errors.** `cleanroom::layers::run(layer)` returns `CleanroomError::LayerNotBuilt { layer,
+  work_package }` for every layer (intent WP-C7, route WP-C4, steer/contact/clamp WP-C5). The tick reports it as
+  `SimulationDiagnostic::MovementInvariant { source: MovementInvariant::Cleanroom(..) }`, once for the movement
+  phase (at layer 2, intent) and once for the contact phase (at layer 4), every tick, and moves no unit. One file
+  `layers.rs` names the layers instead of five empty files; each building WP replaces its arm with a call into the
+  layer's module of §2.3. The harness keeps refusing `--pipeline cleanroom` (`CLEANROOM_NOT_BUILT`).
+- **A2-5. `CleanroomMemory` (pure, `memory.rs`).** Fields: `mode` (Idle, Move, Attack, Wait), `intent_direction`,
+  `want_speed`, `commitment: Option<Commitment { side, kind (Hard/Soft), origin, wall_flips, boxed_ticks,
+  soft_ticks_left }>`, `trap: TrapBackoff { level, ticks_left }`, `latched_wait`, `retarget_ticks`,
+  `place: Option<AssignedPlace { target, index, row }>`. §2.2's list plus the two follow inputs (intent direction,
+  want-speed): the snapshot must read them from the previous tick, so they are hashed state, not scratch.
+- **A2-6. Snapshot (`snapshot.rs`, world-bound).** `CleanroomSnapshot::rebuild(&SimWorld)` keeps one
+  `SnapshotBody { id, owner, class, position, velocity, radius, push_priority, immovable, mode, intent_direction,
+  want_speed }` per unit that takes part in movement, does not pass through units and is not a registered
+  structure, in ascending id; the class is `movement::collision_class_of`'s. It lives in `MovementWorkspace`, is
+  rebuilt by `cleanroom::step` and is not hashed (a function of hashed state).
+- **A2-7. Checksum schema 98.** 95 (heal-build), 96 (hz-wp111), 97 (hz-wp113) are taken on open branches; 98 was
+  free on origin/main and every branch. `Entity::cleanroom` is encoded after `holds`. Behaviour is unchanged: with
+  the memory unhashed at schema 94 every golden replay and checksum pin reproduced (`golden_replay_tests`,
+  `horizon_pocket`, `horizon_wp21`, `horizon_wp23`, `battle_27_in_small`, `fixture_tests`); the four goldens and the
+  fifteen pins are re-recorded once at 98 (schema bytes and the constant memory bytes only).
