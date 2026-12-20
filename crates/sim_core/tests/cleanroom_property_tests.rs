@@ -17,7 +17,7 @@
 //!   true today; the test guards against a future parallel pass.
 //!
 //! The world-level guards (`T-F5` with every layer live, and the same scene under a rotated
-//! processing order) are in `cleanroom_corner_tests.rs`.
+//! processing order) are in `cleanroom_live_tests.rs`.
 //!
 //! # Invariants
 //! - Generated data only; no scene seed of the movement harness is played.
