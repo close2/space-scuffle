@@ -37,3 +37,11 @@ Options:
   control and try a fix for the group-field cost first.
 
 ## Answer
+
+## Owner instruction (2026-12-20, chat; recorded by the orchestrator)
+
+"Don't prototype or change anything now, but describe all problems in a markdown file for the other agent, which
+will take a look." The problems are written up for the clean-room design's author in
+`/scratch/spacescuffle/movement-cleanroom/FEEDBACK-FROM-SPACE-SCUFFLE.md` (group-field spread, mesh corridor size,
+unmentioned costs, the prototype arc-merge bug, open choices). Until that review comes back: no P-1b, no WP-C4, and
+no arm is chosen; the default (a) is suspended. Answer here when the review is in.
