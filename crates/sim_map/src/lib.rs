@@ -19,6 +19,7 @@
 
 pub mod diagonal;
 pub mod error;
+pub mod fields;
 pub mod footprint;
 pub mod grid;
 pub mod map_format;

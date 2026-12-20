@@ -726,6 +726,10 @@ pub struct Entity {
     pub current_funnel_waypoints: Vec<SimVec2>,
     /// Movement order progress carried between ticks.
     pub movement: MovementMemory,
+    /// The clean-room pipeline's per-unit state (plan `2026-12-20-cleanroom-movement` §2.2):
+    /// mode, commitment, trap back-off, latched wait, retarget clock, assigned place and the
+    /// follow inputs. Default (idle, empty) under every other pipeline. Hashed (schema 98).
+    pub cleanroom: crate::movement::cleanroom::memory::CleanroomMemory,
     /// Weapon state machine phase.
     pub weapon_phase: WeaponPhase,
     /// Remaining ticks until weapon cooldown expires.
@@ -1186,6 +1190,7 @@ impl Entity {
                 flank_left: id.0.is_multiple_of(2),
                 ..MovementMemory::default()
             },
+            cleanroom: crate::movement::cleanroom::memory::CleanroomMemory::default(),
             weapon_phase: WeaponPhase::Ready,
             weapon_cooldown_remaining: 0,
             weapon_delay_carry: SimScalar::ZERO,

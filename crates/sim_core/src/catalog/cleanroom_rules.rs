@@ -1,0 +1,293 @@
+//! The `cleanroom` section of `assets/catalog/movement_rules.ron`: the product rules of the
+//! clean-room movement pipeline (plan `2026-12-20-cleanroom-movement` §5.2, D-1, D-8).
+//!
+//! # Responsibility
+//! Parses and validates the four tunables of the clean-room design that are product rules
+//! rather than implementation constants: the overlap two moving friends may keep (deviation
+//! D-ε1), the slide mobility and per-tick slide cap of an anchored attacker (D-ε3), and the
+//! steering look-ahead. Every other prototype tunable is a named constant of the pipeline's own
+//! modules (plan §5.2, P-0's Amendment 1: `closeUp` and `queueGap` deleted; `follow_gap` and the
+//! retarget period and margin are "live but marginal" and become constants, so none of them is a
+//! rules field).
+//!
+//! # How it fits
+//! [`MovementRules`](super::MovementRules) carries an optional [`CleanroomRules`]; the section is
+//! optional in the file (plan D-1) but required whenever the contact section selects
+//! [`MovementPipeline::Cleanroom`](super::MovementPipeline::Cleanroom), so a world that runs the
+//! clean-room pipeline always has its rules. Like every catalog the section is not hashed;
+//! lockstep peers must load equal files.
+//!
+//! # Units
+//! The file writes lengths in thousandths of a world unit (`_milli`) and fractions in permille,
+//! so no float is read (charter §3.1). The accessors convert lengths to [`SimScalar`] world
+//! units exactly up to the Q32.32 lattice (rounded toward zero).
+//!
+//! # Invariants
+//! A [`CleanroomRules`] value always has `moving_overlap_permille < 1000` (the shrunk contact
+//! radius stays positive), `anchored_slide_mobility_permille ≤ 1000`, a slide cap of at most
+//! [`MAX_ANCHORED_SLIDE_MILLI_PER_TICK`] and a look-ahead of at least one thousandth of a world
+//! unit.
+
+use crate::error::{SimCoreError, SimResult};
+use serde::Deserialize;
+use sim_types::SimScalar;
+
+/// The largest accepted anchored slide per tick, in thousandths of a world unit: one cell of the
+/// clean-room fine grid (plan D-6, `1/4` world unit). A larger rotation step could carry an
+/// anchored attacker across a fine-grid wall sample in one tick, which the terrain clamp
+/// (CR-§3.5) samples on that grid.
+pub const MAX_ANCHORED_SLIDE_MILLI_PER_TICK: u16 = 250;
+
+/// The largest accepted moving-friend overlap, in permille of the radius sum (exclusive): at
+/// 1000 the shrunk contact radius would be zero.
+pub const MAX_MOVING_OVERLAP_PERMILLE: u16 = 1000;
+
+/// The most a mobility may be, in permille: full mobility.
+pub const MAX_MOBILITY_PERMILLE: u16 = 1000;
+
+/// Thousandths of a world unit per world unit, the scale of every `_milli` field.
+const MILLI_PER_UNIT: i64 = 1000;
+
+/// The product rules of the clean-room pipeline (plan §5.2), validated.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CleanroomRules {
+    moving_overlap_permille: u16,
+    anchored_slide_mobility_permille: u16,
+    anchored_slide_milli_per_tick: u16,
+    look_ahead_milli: u16,
+}
+
+/// The section as the file writes it; widths wider than the stored ones so that an out-of-range
+/// value is a named validation error, not a RON parse error.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CleanroomRulesFile {
+    /// D-ε1 (prototype `soft` 0.12): two moving friends may overlap by this many thousandths of
+    /// their radius sum.
+    pub moving_overlap_permille: u32,
+    /// D-ε3 (prototype `nudge` 0.3): the share, in permille, of a friend's push an anchored
+    /// attacker takes as rotation about its target.
+    pub anchored_slide_mobility_permille: u32,
+    /// D-ε3 (prototype cap 0.04 per tick): the most an anchored attacker slides per tick when its
+    /// pusher is not anchored, thousandths of a world unit.
+    pub anchored_slide_milli_per_tick: u32,
+    /// CR-§3.3 (prototype `look` 3.0): the steering look-ahead, thousandths of a world unit.
+    pub look_ahead_milli: u32,
+}
+
+impl CleanroomRules {
+    /// The values of plan §5.2, the prototype's: overlap 120 ‰, slide mobility 300 ‰, slide cap
+    /// 0.04 world units per tick, look-ahead 3 world units. The shipped file authors the same
+    /// values; this constant exists for tests and tools that build rules in code.
+    pub const PROTOTYPE: Self = Self {
+        moving_overlap_permille: 120,
+        anchored_slide_mobility_permille: 300,
+        anchored_slide_milli_per_tick: 40,
+        look_ahead_milli: 3000,
+    };
+
+    /// Validates the section as written.
+    ///
+    /// # Errors
+    /// [`SimCoreError::CatalogInvalidValue`] with definition `cleanroom` naming the first field
+    /// out of range: an overlap of 1000 ‰ or more, a mobility above 1000 ‰, a slide cap above
+    /// [`MAX_ANCHORED_SLIDE_MILLI_PER_TICK`], or a look-ahead of 0 or above `u16::MAX`.
+    pub fn from_file(file: CleanroomRulesFile) -> SimResult<Self> {
+        let moving_overlap_permille = bounded(
+            file.moving_overlap_permille,
+            0,
+            MAX_MOVING_OVERLAP_PERMILLE - 1,
+            "moving_overlap_permille",
+            "must be from 0 to 999 permille",
+        )?;
+        let anchored_slide_mobility_permille = bounded(
+            file.anchored_slide_mobility_permille,
+            0,
+            MAX_MOBILITY_PERMILLE,
+            "anchored_slide_mobility_permille",
+            "must be from 0 to 1000 permille",
+        )?;
+        let anchored_slide_milli_per_tick = bounded(
+            file.anchored_slide_milli_per_tick,
+            0,
+            MAX_ANCHORED_SLIDE_MILLI_PER_TICK,
+            "anchored_slide_milli_per_tick",
+            "must be from 0 to 250 thousandths of a world unit (one fine-grid cell)",
+        )?;
+        let look_ahead_milli = bounded(
+            file.look_ahead_milli,
+            1,
+            u16::MAX,
+            "look_ahead_milli",
+            "must be from 1 to 65535 thousandths of a world unit",
+        )?;
+        Ok(Self {
+            moving_overlap_permille,
+            anchored_slide_mobility_permille,
+            anchored_slide_milli_per_tick,
+            look_ahead_milli,
+        })
+    }
+
+    /// D-ε1: the overlap two moving friends may keep, permille of their radius sum.
+    #[must_use]
+    pub const fn moving_overlap_permille(self) -> u16 {
+        self.moving_overlap_permille
+    }
+
+    /// D-ε3: the share of a friend's push an anchored attacker takes as rotation, permille.
+    #[must_use]
+    pub const fn anchored_slide_mobility_permille(self) -> u16 {
+        self.anchored_slide_mobility_permille
+    }
+
+    /// D-ε3: the most an anchored attacker slides per tick, world units per tick.
+    #[must_use]
+    pub fn anchored_slide_per_tick(self) -> SimScalar {
+        milli_to_units(self.anchored_slide_milli_per_tick)
+    }
+
+    /// CR-§3.3: the steering look-ahead, world units.
+    #[must_use]
+    pub fn look_ahead(self) -> SimScalar {
+        milli_to_units(self.look_ahead_milli)
+    }
+}
+
+impl TryFrom<CleanroomRulesFile> for CleanroomRules {
+    type Error = SimCoreError;
+
+    fn try_from(file: CleanroomRulesFile) -> SimResult<Self> {
+        Self::from_file(file)
+    }
+}
+
+/// `value` as a `u16` if it lies in `min..=max`, else the named validation error.
+fn bounded(value: u32, min: u16, max: u16, field: &str, reason: &'static str) -> SimResult<u16> {
+    u16::try_from(value)
+        .ok()
+        .filter(|narrow| (min..=max).contains(narrow))
+        .ok_or_else(|| SimCoreError::CatalogInvalidValue {
+            definition: "cleanroom".to_owned(),
+            field: field.to_owned(),
+            reason,
+        })
+}
+
+/// Thousandths of a world unit as world units, rounded toward zero on the Q32.32 lattice.
+fn milli_to_units(milli: u16) -> SimScalar {
+    // `milli << 32` fits an i64 (16 + 32 bits); the quotient of non-negative values rounds
+    // toward zero, which is the only rounding a non-negative integer division has.
+    SimScalar::from_raw((i64::from(milli) << 32) / MILLI_PER_UNIT)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn file() -> CleanroomRulesFile {
+        CleanroomRulesFile {
+            moving_overlap_permille: 120,
+            anchored_slide_mobility_permille: 300,
+            anchored_slide_milli_per_tick: 40,
+            look_ahead_milli: 3000,
+        }
+    }
+
+    #[test]
+    fn the_prototype_values_validate_and_convert() -> SimResult<()> {
+        let rules = CleanroomRules::from_file(file())?;
+        assert_eq!(rules, CleanroomRules::PROTOTYPE);
+        assert_eq!(rules.moving_overlap_permille(), 120);
+        assert_eq!(rules.anchored_slide_mobility_permille(), 300);
+        assert_eq!(rules.look_ahead(), SimScalar::from_i32(3));
+        // 0.04 rounded toward zero on the 2^-32 lattice: floor(0.04 * 2^32) = 171_798_691.
+        assert_eq!(rules.anchored_slide_per_tick().raw(), 171_798_691);
+        Ok(())
+    }
+
+    #[test]
+    fn every_bound_is_inclusive_and_one_past_it_is_refused() -> SimResult<()> {
+        let edges = CleanroomRulesFile {
+            moving_overlap_permille: 999,
+            anchored_slide_mobility_permille: 1000,
+            anchored_slide_milli_per_tick: 250,
+            look_ahead_milli: 65_535,
+        };
+        CleanroomRules::from_file(edges)?;
+        let zeros = CleanroomRulesFile {
+            moving_overlap_permille: 0,
+            anchored_slide_mobility_permille: 0,
+            anchored_slide_milli_per_tick: 0,
+            look_ahead_milli: 1,
+        };
+        assert_eq!(
+            CleanroomRules::from_file(zeros)?.anchored_slide_per_tick(),
+            SimScalar::ZERO
+        );
+        let cases: [(&str, CleanroomRulesFile); 6] = [
+            (
+                "moving_overlap_permille",
+                CleanroomRulesFile {
+                    moving_overlap_permille: 1000,
+                    ..file()
+                },
+            ),
+            (
+                "anchored_slide_mobility_permille",
+                CleanroomRulesFile {
+                    anchored_slide_mobility_permille: 1001,
+                    ..file()
+                },
+            ),
+            (
+                "anchored_slide_milli_per_tick",
+                CleanroomRulesFile {
+                    anchored_slide_milli_per_tick: 251,
+                    ..file()
+                },
+            ),
+            (
+                "look_ahead_milli",
+                CleanroomRulesFile {
+                    look_ahead_milli: 0,
+                    ..file()
+                },
+            ),
+            (
+                "look_ahead_milli",
+                CleanroomRulesFile {
+                    look_ahead_milli: 65_536,
+                    ..file()
+                },
+            ),
+            (
+                "moving_overlap_permille",
+                CleanroomRulesFile {
+                    moving_overlap_permille: u32::MAX,
+                    ..file()
+                },
+            ),
+        ];
+        for (named, case) in cases {
+            let result = CleanroomRules::from_file(case);
+            assert!(
+                matches!(
+                    &result,
+                    Err(SimCoreError::CatalogInvalidValue { definition, field, .. })
+                        if definition == "cleanroom" && field == named
+                ),
+                "{named}: {result:?}"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn conversion_rounds_toward_zero() {
+        // 1 milli = 2^32 / 1000 = 4_294_967.296 → 4_294_967.
+        assert_eq!(milli_to_units(1).raw(), 4_294_967);
+        assert_eq!(milli_to_units(1000), SimScalar::ONE);
+        assert_eq!(milli_to_units(u16::MAX).raw(), (65_535_i64 << 32) / 1000);
+    }
+}

@@ -423,6 +423,14 @@ SuiteCatalog(
             targets: ["asset_baker/plates_tests"],
         ),
         (
+            // The movement prototype (plan 2026-12-20-cleanroom-movement, owner Q0260): a Node.js
+            // script that no build or test runs; it is not authoritative. The charter checks
+            // (`always`) read its README.
+            name: "movement prototype",
+            paths: ["tools/prototypes/**"],
+            targets: ["workspace_checks/@fast"],
+        ),
+        (
             // The media verification script (plan 2026-12-09-grey-backdrop-ml-matting, Amendment 7
             // §A7.5): it clones the media repository and runs `asset_baker verify-media`, in CI's
             // `media-verify` job and locally, never in `cargo gate`, which stays offline. The

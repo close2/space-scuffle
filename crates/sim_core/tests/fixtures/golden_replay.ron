@@ -760,11 +760,7 @@
     // trace-identity probe left every checkpoint identical at schema 93 with all of them
     // unhashed, and no unit of the three analogues, no Hellion morph and no merge is in this
     // replay (evidence §1 V-10, §4).
-    // Re-recorded for plan 2026-12-16-heal-and-repair WP8 (checksum schema 94 -> 95: each
-    // entity's healing and the healer autocast key's tag 4 are hashed): every checkpoint changed
-    // by the schema only. WP5's probe left every checkpoint identical at schema 94 with the
-    // healing unhashed, and no healer casts and no healer switch is on in this replay (evidence §2).
-    checksum_schema: 95,
+    checksum_schema: 98,
     seed: 0x5EED_0F_5CAFF1E,
     total_ticks: 1000,
     checkpoint_interval: 50,
@@ -790,25 +786,25 @@
         (tick: 760, squads: ["red_psi", "red_siege"], order: Stop),
     ],
     checksums: [
-        0x5da28ae7c6cbe366,
-        0xc42a15e9a34190b4,
-        0x271a8c114dde95c7,
-        0xaf794e8f938174ed,
-        0x8884eba69893811a,
-        0x10bfd70cfea80023,
-        0xfa9a253b7393d1e5,
-        0xb1fe6c188cd44f14,
-        0xe11aba35e3a24b0a,
-        0x275cf670977c2586,
-        0xd68a539ed34aa5e5,
-        0x1f91afce06420997,
-        0xdaba6f89cc4589ee,
-        0x9192516770ca876d,
-        0xa506285f3f2867d6,
-        0x1f939d32016e413f,
-        0xcbdd8c6b35838834,
-        0x6ae4ae6f5b9be6a8,
-        0x2af277735e67c5ab,
-        0x3c164042cc8e49e4,
+        0x5d8092fee3058b9e,
+        0x4b35316d6a3bc2bb,
+        0x06956a5890e67964,
+        0x047026903cbb0a69,
+        0xde4ad1320afcd531,
+        0x9c2f05f0d914204c,
+        0x98ac7fecd53ca73c,
+        0xcdd53cc44d33db37,
+        0x79e308fbebd5eef8,
+        0x4580f51bef199118,
+        0xbca3753010ae8eec,
+        0xfcb6e08ca737d5b6,
+        0xefac62dfe58ea8a9,
+        0x2f6c3333dcf89367,
+        0xe35706be87c0b755,
+        0xbc6aa73a6c70860a,
+        0x15ad4fbf8ecbac59,
+        0x9f8ac780d6a5ceee,
+        0x01fa9b25453114ba,
+        0x431d9a8940e77cb1,
     ],
 )

@@ -1,0 +1,85 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Movement prototype viewer</title>
+<style>
+  body { margin: 0; background: #121212; color: #ddd; font: 13px system-ui, sans-serif; }
+  #bar { padding: 8px 12px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  select, button, input { background: #222; color: #ddd; border: 1px solid #444; border-radius: 4px; padding: 4px 8px; font: inherit; }
+  canvas { display: block; max-width: 100%; }
+  #legend span { margin-right: 12px; } #legend i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 4px; }
+  #stats { font-family: ui-monospace, monospace; white-space: pre-wrap; padding: 4px 12px; color: #9a9; }
+</style>
+<div id="bar">
+  <select id="scen"></select>
+  <input id="params" size="38" placeholder='params JSON, e.g. {"n":50,"gapW":2}'>
+  <button id="restart">Restart</button><button id="pause">Pause</button><button id="step">Step</button>
+  <label>speed <select id="speed"><option>0.25</option><option>0.5</option><option selected>1</option><option>2</option><option>4</option></select>×</label>
+  <label><input type="checkbox" id="trails" checked> trails</label>
+  <label title="melee units without an attack place take a reserved standing place in the rows behind the attackers; off = they park where they first meet the crowd"><input type="checkbox" id="closeUp" checked> queue closes up</label>
+  <span id="tick"></span>
+</div>
+<div id="bar">
+  <label>case from the review rounds <select id="preset"><option value="">—</option></select></label>
+  <label title="off = one route field per stopping place, as the prototype measured before the port's feedback"><input type="checkbox" id="groupField" checked> one route field per group</label>
+  <label title="off = a melee unit may pick a side that its engagement field knows is closed (about 9 % more reversals in surrounds)"><input type="checkbox" id="mfFeas" checked> sides respect the engagement field</label>
+  <label title="route with radii rounded up to a quarter unit, as the port chose">radius classes <select id="rq"><option value="0">exact</option><option value="route">quarter, route only</option><option value="clamp">quarter, route + terrain clamp</option></select></label>
+  <label title="moves every start position by up to 2·n/4096 of a unit: same design, different run">start jitter <select id="eps"><option>0</option><option>1</option><option>3</option></select></label>
+  <span id="note" style="color:#9a9"></span>
+</div>
+<div id="bar"><div id="legend">
+  <span><i style="background:#3c8cff"></i>moving</span><span><i style="background:#969696"></i>idle</span><span><i style="background:#f0463c"></i>attacking (anchored)</span>
+  <span><i style="background:#f0be28"></i>waiting / queued</span><span><i style="background:#fff"></i>Hold Position</span><span><i style="background:#c878dc"></i>enemy</span><span><i style="background:#6e3c6e;border-radius:0"></i>structure</span>
+</div></div>
+<canvas id="c"></canvas>
+<div id="stats"></div>
+<script src="coarse.js"></script>
+<script src="sim.js"></script>
+<script src="scenarios.js"></script>
+<script>
+const { S } = MoveScen, $ = (id) => document.getElementById(id), cv = $('c'), ctx = cv.getContext('2d');
+const COL = { move: '#3c8cff', idle: '#969696', attack: '#f0463c', wait: '#f0be28' };
+let sc, Z = 16, paused = false, acc = 0, trail, tctx, finished = false;
+for (const k of Object.keys(S)) { const o = document.createElement('option'); o.textContent = k; $('scen').appendChild(o); }
+// cases that came up in the review rounds: [label, scenario, params, switches, what to look for]
+const PRESETS = [
+  ['Surround where one unit used to shake forever (fixed)', 'surround', { n: 50, m: 2, sp: 4.402117640711367, type: 'runner', seed: 90896 }, {}, 'before: from tick 328 one unit left of the right-hand target reversed every tick (577 reversals); now worst unit 7'],
+  ['Long choke, one field per group (flow 7.9/s)', 'choke', { n: 35, gapW: 3.228501473926008, cols: 17, len: 7.784827830153517, type: 'blade', seed: 233336 }, {}, 'largest flow loss found: everyone aims along the middle of the gap'],
+  ['Long choke, one field per stopping place (flow 9.3/s)', 'choke', { n: 35, gapW: 3.228501473926008, cols: 17, len: 7.784827830153517, type: 'blade', seed: 233336 }, { groupField: false }, 'units sort themselves towards their own side of the exit'],
+  ['Saturated firing line (unfinished)', 'firing', { n: 45, foesN: 10, type: 'lancer', seed: 629649 }, {}, '31 of 45 attack; the rest keep looking for a place along a full line'],
+  ['Surround, two far-apart targets (unfinished, fresh seed)', 'surround', { n: 86, m: 2, sp: 6.627963632158936, type: 'blade', seed: 592189 }, {}, '18 attack, 7 still moving after 36 s'],
+  ['Diagonal crossing, 2 × 40', 't_xcross', { n: 40, cols: 5 }, {}, ''],
+  ['Diagonal crossing, small against big units', 't_xcross', { n: 12, typeB: 'brute' }, {}, ''],
+  ['Fast behind slow, wider corridor, 20 fast', 't_overtake_push', { w: 4, n: 20 }, {}, 'no overtaking; weaving behind the slow units'],
+  ['Quarter radius classes, route only: choke', 'choke', { n: 30, gapW: 2.6260608330368997, cols: 14, len: 2.052641124580987, type: 'runner', seed: 459344 }, { rq: 'route' }, 'units near the walls stand in cells their own field calls impassable: 35 reversals instead of 2'],
+  ['Quarter radius classes, route + clamp: holder in a choke', 't_holdchoke', {}, { rq: 'clamp' }, 'the gaps beside the holder are closed for the class: the group stops in front'],
+];
+PRESETS.forEach((q, i) => { const o = document.createElement('option'); o.value = i; o.textContent = q[0]; $('preset').appendChild(o); });
+function applySwitches() { const P = MoveSim.P, rq = $('rq').value; P.groupField = $('groupField').checked; P.mfFeas = $('mfFeas').checked; P.rq = rq === '0' ? 0 : 0.25; P.rqClamp = rq === 'clamp'; P.eps = +$('eps').value; }
+$('preset').onchange = () => { const q = PRESETS[$('preset').value]; if (!q) { $('note').textContent = ''; return; } $('scen').value = q[1]; $('params').value = JSON.stringify(q[2]); const sw = q[3];
+  $('groupField').checked = sw.groupField !== false; $('mfFeas').checked = sw.mfFeas !== false; $('rq').value = sw.rq || '0'; $('eps').value = '0'; $('note').textContent = q[4]; restart(); };
+for (const id of ['groupField', 'mfFeas', 'rq', 'eps']) $(id).onchange = () => restart();
+function restart() {
+  let p = {}; try { p = JSON.parse($('params').value || '{}'); } catch (e) { alert('bad JSON'); }
+  applySwitches(); sc = S[$('scen').value](p); const g = sc.sim.grid; Z = Math.min(20, Math.floor(Math.min(innerWidth / g.W, (innerHeight - 150) / g.H)));
+  cv.width = g.W * Z; cv.height = g.H * Z; trail = document.createElement('canvas'); trail.width = cv.width; trail.height = cv.height; tctx = trail.getContext('2d'); finished = false; draw();
+}
+function draw() {
+  const sim = sc.sim, g = sim.grid; ctx.fillStyle = '#121212'; ctx.fillRect(0, 0, cv.width, cv.height);
+  ctx.fillStyle = '#463e32'; const cs = g.W / g.w * Z; for (let y = 0; y < g.h; y++) for (let x = 0; x < g.w; x++) if (g.b[y * g.w + x]) ctx.fillRect(x * cs, y * cs, cs + .5, cs + .5);
+  ctx.fillStyle = '#6e3c6e'; for (const s of sim.structs) ctx.fillRect(s.x0 * Z, s.y0 * Z, (s.x1 - s.x0) * Z, (s.y1 - s.y0) * Z);
+  if ($('trails').checked) ctx.drawImage(trail, 0, 0);
+  for (const u of sim.units) { if (u.dead) continue; ctx.beginPath(); ctx.arc(u.x * Z, u.y * Z, u.type.r * Z, 0, 7); ctx.fillStyle = u.hold ? '#fff' : u.player ? '#c878dc' : COL[u.mode]; ctx.fill(); ctx.strokeStyle = '#000'; ctx.lineWidth = 1; ctx.stroke();
+    if (u.mode === 'move') { ctx.beginPath(); ctx.moveTo(u.x * Z, u.y * Z); ctx.lineTo((u.x + u.pdx * u.type.r * 1.6) * Z, (u.y + u.pdy * u.type.r * 1.6) * Z); ctx.strokeStyle = '#fff'; ctx.stroke(); } }
+  $('tick').textContent = 'tick ' + sim.tick + ' (' + (sim.tick / 25).toFixed(1) + ' s)' + (finished ? ' — done' : '');
+  const m = sc.movers, sum = (k) => m.reduce((a, u) => a + (u.m[k] || 0), 0);
+  $('stats').textContent = 'reversals ' + sum('rev') + '   side flips ' + sum('flips') + '   wall-contact ticks ' + sum('wall') + '   stalled ticks ' + sum('stuck') + '\n' + JSON.stringify(sc.check());
+}
+function tick() { if (finished) return; sc.sim.step(); tctx.fillStyle = 'rgba(60,140,90,0.6)'; for (const u of sc.movers) if (!u.dead && u.mode === 'move') tctx.fillRect(u.x * Z, u.y * Z, 1, 1); if (sc.done() || sc.sim.tick >= sc.max) finished = true; }
+let last = performance.now();
+function loop(now) { const dt = Math.min(0.1, (now - last) / 1000); last = now; if (!paused) { acc += dt * 25 * +$('speed').value; let n = 0; while (acc >= 1 && n++ < 8) { tick(); acc -= 1; } draw(); } requestAnimationFrame(loop); }
+$('closeUp').onchange = () => { MoveSim.P.mfRanks = $('closeUp').checked ? 3 : 0; restart(); };
+$('restart').onclick = restart; $('scen').onchange = () => { $('params').value = ''; $('preset').value = ''; $('note').textContent = ''; restart(); };
+$('pause').onclick = () => { paused = !paused; $('pause').textContent = paused ? 'Play' : 'Pause'; };
+$('step').onclick = () => { paused = true; $('pause').textContent = 'Play'; tick(); draw(); };
+restart(); requestAnimationFrame(loop);
+</script>

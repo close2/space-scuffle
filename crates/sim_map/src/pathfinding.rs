@@ -51,6 +51,8 @@
 
 use crate::diagonal::{BevelCorners, DiagonalCut};
 use crate::error::{MapError, Result};
+use crate::fields::edt::EdtScratch;
+use crate::fields::lattice::{for_each_footprint_wall_point, for_each_terrain_wall_point};
 use crate::grid::{GameMap, PlacedStructure};
 use crate::navmesh::lanes::{LaneCuts, LaneWord};
 use crate::navmesh::search::{LaneRestriction, MeshRoute, MeshSearch};
@@ -163,12 +165,8 @@ struct ClearanceWorkspace {
     caps: Vec<u32>,
     /// Squared distance to the nearest wall, in squared half-cell units.
     squared_distance: Vec<u32>,
-    /// One-dimensional distance to the nearest wall along each column.
-    column_distance: Vec<u32>,
-    /// Column index of each parabola in the row's lower envelope.
-    envelope_column: Vec<usize>,
-    /// First row position at which each parabola is the minimum.
-    envelope_start: Vec<usize>,
+    /// Retained buffers of the shared distance transform ([`crate::fields`]).
+    transform: EdtScratch,
 }
 
 impl ClearanceWorkspace {
@@ -182,9 +180,7 @@ impl ClearanceWorkspace {
             walls: vec![false; points],
             caps: vec![u32::MAX; points],
             squared_distance: vec![0; points],
-            column_distance: vec![0; points],
-            envelope_column: vec![0; lattice_width],
-            envelope_start: vec![0; lattice_width],
+            transform: EdtScratch::new(lattice_width, lattice_height),
         }
     }
 
@@ -198,44 +194,14 @@ impl ClearanceWorkspace {
     /// `2026-12-02-diagonal-cliff-walkability` D-4).
     fn mark_terrain_walls(&mut self, map: &GameMap) {
         self.walls.fill(false);
-        for x in 0..self.lattice_width {
-            self.mark_wall(x, 0);
-            self.mark_wall(x, self.lattice_height - 1);
-        }
-        for y in 0..self.lattice_height {
-            self.mark_wall(0, y);
-            self.mark_wall(self.lattice_width - 1, y);
-        }
-        let (width, height) = (map.width(), map.height());
-        for y in 0..height {
-            for x in 0..width {
-                let cell = (x, y);
-                if !map.terrain_step_is_connected(cell, cell) {
-                    self.mark_cell_wall(x as usize, y as usize);
-                    continue;
-                }
-                if map.diagonal_cut(x, y).is_some() {
+        let lattice_width = self.lattice_width;
+        let walls = &mut self.walls;
+        for_each_terrain_wall_point(map, 2, |x, y| walls[y * lattice_width + x] = true);
+        for y in 0..map.height() {
+            for x in 0..map.width() {
+                if map.terrain_step_is_connected((x, y), (x, y)) && map.diagonal_cut(x, y).is_some()
+                {
                     self.mark_wall(2 * x as usize + 1, 2 * y as usize + 1);
-                }
-                let east = (x + 1, y);
-                if x + 1 < width
-                    && map.terrain_step_is_connected(east, east)
-                    && !map.terrain_step_is_connected(cell, east)
-                {
-                    let edge = 2 * x as usize + 2;
-                    for offset in 0..=2 {
-                        self.mark_wall(edge, 2 * y as usize + offset);
-                    }
-                }
-                let north = (x, y + 1);
-                if y + 1 < height
-                    && map.terrain_step_is_connected(north, north)
-                    && !map.terrain_step_is_connected(cell, north)
-                {
-                    let edge = 2 * y as usize + 2;
-                    for offset in 0..=2 {
-                        self.mark_wall(2 * x as usize + offset, edge);
-                    }
                 }
             }
         }
@@ -285,14 +251,6 @@ impl ClearanceWorkspace {
         }
     }
 
-    fn mark_cell_wall(&mut self, x: usize, y: usize) {
-        for offset_y in 0..=2 {
-            for offset_x in 0..=2 {
-                self.mark_wall(2 * x + offset_x, 2 * y + offset_y);
-            }
-        }
-    }
-
     /// Adds every structure's and every standing resource node's shape to the walls: the four
     /// corners of every half-cell whose open interior meets the shape's open interior (D-6; plan
     /// `2026-11-20-resource-footprints` D-5 M4). For a full-box shape that is every lattice point
@@ -307,112 +265,24 @@ impl ClearanceWorkspace {
             .resources()
             .iter()
             .filter_map(|resource| resource.placed.map(|placed| placed.footprint));
+        let lattice_width = self.lattice_width;
+        let walls = &mut self.walls;
         for footprint in structures.chain(nodes) {
             any = true;
-            let (left, bottom) = (
-                i64::from(footprint.top_left.0) * 2,
-                i64::from(footprint.top_left.1) * 2,
-            );
-            let (right, top) = (
-                left + 2 * i64::from(footprint.width),
-                bottom + 2 * i64::from(footprint.height),
-            );
-            for hy in bottom..top {
-                for hx in left..right {
-                    if footprint.meets_open_half_cell(hx, hy) {
-                        let (x, y) = (
-                            usize::try_from(hx).unwrap_or(0),
-                            usize::try_from(hy).unwrap_or(0),
-                        );
-                        for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
-                            self.mark_wall(x + dx, y + dy);
-                        }
-                    }
-                }
-            }
+            for_each_footprint_wall_point(&footprint, 2, |x, y| {
+                walls[y * lattice_width + x] = true;
+            });
         }
         any
     }
 
-    /// Computes the exact squared Euclidean distance from every lattice point to a wall.
-    // PERFORMANCE RATIONALE:
-    // Why: Clearance is recomputed for the whole map whenever a structure changes, and a naive
-    // nearest-wall search visits O(points * walls) pairs.
-    // What: The two-pass transform of Meijster et al. runs in O(points). The first pass finds
-    // the nearest wall along each column; the second takes the lower envelope of the resulting
-    // parabolas along each row. All arithmetic is integer, so the result is deterministic.
-    // Trade-off: Retained scratch buffers and an algorithm that needs explaining, in exchange
-    // for an exact field with no heap allocation per recomputation.
-    #[expect(
-        clippy::cast_possible_truncation,
-        clippy::cast_possible_wrap,
-        clippy::cast_sign_loss,
-        reason = "lattice coordinates are at most twice a map side, far below i64::MAX, and \
-                  `first` is past a valid start and below `columns` where it is converted"
-    )]
+    /// Computes the exact squared Euclidean distance from every lattice point to a wall, with
+    /// the transform shared with the clean-room wall-distance field ([`EdtScratch::run`]). The
+    /// border is always a wall, so every distance is finite.
     fn run_distance_transform(&mut self) {
-        let (columns, rows) = (self.lattice_width, self.lattice_height);
-        // The border is always a wall, so every distance below is finite.
-        for x in 0..columns {
-            let mut distance = u32::MAX;
-            for y in 0..rows {
-                distance = if self.walls[y * columns + x] {
-                    0
-                } else {
-                    distance.saturating_add(1)
-                };
-                self.column_distance[y * columns + x] = distance;
-            }
-            for y in (0..rows - 1).rev() {
-                let above = self.column_distance[(y + 1) * columns + x].saturating_add(1);
-                let here = &mut self.column_distance[y * columns + x];
-                *here = (*here).min(above);
-            }
-        }
-
-        for y in 0..rows {
-            let row = y * columns;
-            let height = |x: usize| i64::from(self.column_distance[row + x]);
-            let parabola = |at: usize, x: usize| {
-                let across = at as i64 - x as i64;
-                across * across + height(x) * height(x)
-            };
-            let crossing = |left: usize, right: usize| {
-                let (l, r) = (left as i64, right as i64);
-                (r * r - l * l + height(right) * height(right) - height(left) * height(left))
-                    .div_euclid(2 * (r - l))
-            };
-
-            let mut top = 0_usize;
-            self.envelope_column[0] = 0;
-            self.envelope_start[0] = 0;
-            for x in 1..columns {
-                loop {
-                    let start = self.envelope_start[top];
-                    if parabola(start, self.envelope_column[top]) <= parabola(start, x) {
-                        let first = crossing(self.envelope_column[top], x) + 1;
-                        if first < columns as i64 {
-                            top += 1;
-                            self.envelope_column[top] = x;
-                            self.envelope_start[top] = first as usize;
-                        }
-                        break;
-                    }
-                    if top == 0 {
-                        self.envelope_column[0] = x;
-                        break;
-                    }
-                    top -= 1;
-                }
-            }
-            for x in (0..columns).rev() {
-                let squared = parabola(x, self.envelope_column[top]);
-                self.squared_distance[row + x] = u32::try_from(squared).unwrap_or(u32::MAX);
-                if top > 0 && x == self.envelope_start[top] {
-                    top -= 1;
-                }
-            }
-        }
+        let walls = &self.walls;
+        self.transform
+            .run(|point| walls[point], &mut self.squared_distance);
     }
 
     /// Writes the clearance of each cell: the best clearance at any lattice point in the cell,
