@@ -286,6 +286,9 @@ fn runtime_scene_app() -> Result<bevy::prelude::App, Box<dyn std::error::Error>>
     .init_asset::<Mesh>()
     .init_asset::<StandardMaterial>()
     .init_asset::<TerrainMaterial>()
+    // The shipped arena is decorated (map-look WP7): a battle with doodads needs the doodad
+    // renderer's material assets, as `DoodadPlugin` registers them in the client.
+    .init_asset::<client::doodads::DoodadMaterial>()
     .insert_resource(definition.palette.clone())
     .init_resource::<client::player_presentation::PresentationStatus>()
     .add_event::<AppExit>()
@@ -352,7 +355,12 @@ fn runtime_scene_reset_and_tab_visibility_preserve_the_loaded_map() -> TestResul
         .resource::<Assets<TerrainMaterial>>()
         .get(material_handle)
         .ok_or("terrain material missing")?;
-    assert_eq!(material.extension.params.overlay_flags, 0);
+    // No editor overlay, fog or creep in this app; the shipped arena's decoration sidecar holds
+    // decals (map-look WP7), which the terrain composes as a map layer.
+    assert_eq!(
+        material.extension.params.overlay_flags,
+        client::terrain::material::OVERLAY_FLAG_DECALS
+    );
     app.world_mut()
         .resource_mut::<client::LabState>()
         .battle_reset_requested = true;

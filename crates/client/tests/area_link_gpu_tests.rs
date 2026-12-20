@@ -193,8 +193,8 @@ const OUTSIDE_SPILL_PX: f32 = 4.0;
 /// Radii out to which E1-5 (b) seeks spill: beyond lie the staged units at
 /// [`SPOT_CLEARANCE`] and their shadows.
 const SPILL_REACH: f32 = 1.2;
-/// Levels by which an area's median luminance at 0.92 R and 0.97 R may exceed it at 0.5 R
-/// (WP10 review 2, A2-1).
+/// Levels by which the median luminance an area's look adds to the floor at 0.92 R and 0.97 R
+/// may exceed what it adds at 0.5 R (WP10 review 2, A2-1).
 const RIM_ALLOWANCE: f32 = 4.0;
 /// Least ratio of the grip's visible width at the victim to the tongue's median width
 /// (A2-2 (c)).
@@ -2200,6 +2200,29 @@ fn worst_neighbour_ratio(cells: &[([i32; 2], [[f32; 2]; 4])]) -> f32 {
     worst
 }
 
+/// Median, over every ray, of the luminance the look adds to the bare floor at `share` of the
+/// radius (A2-1 on a textured floor): the floor's own light, which varies under the area since
+/// the map-look plan's macro texture, decals and doodads (`2026-12-16-map-look.md`), cancels.
+fn ring_change(
+    area: &AreaShot,
+    (whole, bare): (&image::RgbImage, &image::RgbImage),
+    share: f32,
+) -> f32 {
+    let index =
+        ((share - RAY_FROM) / (RAY_TO - RAY_FROM) * (RAY_SAMPLES - 1) as f32).round() as usize;
+    let mut values: Vec<f32> = area
+        .rays
+        .iter()
+        .filter_map(|ray| {
+            let look = pixel_at(whole, ray[index])?;
+            let floor = pixel_at(bare, ray[index])?;
+            Some(luminance(look) - luminance(floor))
+        })
+        .collect();
+    values.sort_by(f32::total_cmp);
+    values.get(values.len() / 2).copied().unwrap_or(0.0)
+}
+
 /// Median luminance of the whole look over every ray at `share` of the radius (A2-1).
 fn ring_luminance(area: &AreaShot, whole: &image::RgbImage, share: f32) -> f32 {
     let index =
@@ -2419,16 +2442,24 @@ fn areas_and_tethers_are_drawn_to_their_published_extent_and_only_where_seen() -
             "'{}': the edge can be seen: {contrast}",
             area.look
         );
-        // A2-1 (WP10 review 2): the outer band no lighter than the body.
-        let rings = [0.5, 0.8, 0.92, 0.97].map(|share| ring_luminance(area, &whole, share));
+        // A2-1 (WP10 review 2): the outer band no lighter than the body. The light the look adds
+        // to the floor is compared, not the pictured light: on the uniform floor the two are the
+        // same test, and on the map-look plan's textured floor the floor under the rim can be
+        // lighter than under the body by more than the allowance (batch-1219a: 0.92 R stood 6.8
+        // levels above 0.5 R pictured, the look darkening the rim more than the body).
+        let shares = [0.5, 0.8, 0.92, 0.97];
+        let rings = shares.map(|share| ring_luminance(area, &whole, share));
+        let floor = shares.map(|share| ring_luminance(area, &bare, share));
+        let change = shares.map(|share| ring_change(area, (&whole, &bare), share));
         eprintln!(
-            "driver {driver}: area '{}': median luminance over 32 rays at 0.5 R {:.1}, 0.8 R {:.1}, \
-             0.92 R {:.1}, 0.97 R {:.1}",
-            area.look, rings[0], rings[1], rings[2], rings[3]
+            "driver {driver}: area '{}': median luminance over 32 rays at 0.5 R, 0.8 R, 0.92 R, \
+             0.97 R: pictured {rings:.1?}, bare floor {floor:.1?}, added by the look {change:.1?}",
+            area.look
         );
         assert!(
-            rings[2] <= rings[0] + RIM_ALLOWANCE && rings[3] <= rings[0] + RIM_ALLOWANCE,
-            "'{}': the outer band is no lighter than the body: {rings:?}",
+            change[2] <= change[0] + RIM_ALLOWANCE && change[3] <= change[0] + RIM_ALLOWANCE,
+            "'{}': the outer band is no lighter than the body: the look adds {change:?} \
+             (pictured {rings:?}, bare floor {floor:?})",
             area.look
         );
         assert_eq!(spill, 0, "'{}': nothing spills past the edge", area.look);
