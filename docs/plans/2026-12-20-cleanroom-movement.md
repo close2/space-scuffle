@@ -1067,6 +1067,25 @@ clearance of 0.575 and a 1.8 gap 0.775.
    `p2_follow` and `p2_patrol` are reported (completion, reversals, side flips, stalled ticks) and must show no
    incomplete case and rev/1k ≤ 1.2 (the head-on bar); they do not gate WP-C6, whose Rust tests are §8.3's.
 
+### (c) P-2 verdict: pass (frozen build `f58a7d1d`; evidence §P-2.1–§P-2.4)
+
+1. **Gaps: pass.** Terrain radius 0.5 at gap 1.4 and 0.75 at gap 1.8: all four big units (collision radius 1.0) take
+   the gap; 0.75 at gap 1.4 and 1.0 at gap 1.8: all four go round; all 14 arrive, `wallPen` 0.
+2. **Identity: pass.** Without a split type the outputs equal step 0's (fingerprints identical).
+3. **Split arm: pass** on dev and the five validation sets (every Amendment 6 (a) bar; choke flow per case ≥ 1.000×,
+   the split only widens gaps for blade, lancer, brute and slow) and on `tricky` (same completions and worst units;
+   `t_mixed` 453 → 457 ticks).
+4. **Test seed 9,700,003 (once): pass**, every bar with the unsplit run as reference.
+5. **Follow and Patrol (information):** all six cases complete. Follow's rev/1k is 1.75–4.98 (contact pushes in the
+   stop-and-go of 5.0.14's rest rule behind a slower leader), above the 1.2 information bar; it does not gate and is
+   recorded for WP-C6's Rust scenario tests (§8.3), which should report the same quantity. The prototype needed two
+   rules the Rust follow already has (a follower's rest counts only while valid, `resting_on`; a joining follower
+   inherits the anchor): the port takes `follow.rs` as it is.
+
+**For WP-C6:** route classes, line of sight, the corridor field, steering's terrain feasibility, the ring statics, the
+engagement field's terrain stamp and the clamp take `terrain_radius`; contact, steering discs and ring geometry take
+`collision_radius` (as D-5′ already routes). No new tunable. Next test seed: 9,700,004 (P-3).
+
 ## Amendment 12 (2026-12-20, branch `cleanroom-p23`, prototype step P-3): turn rates, acceleration, B-92's bound
 
 Evidence §P-3. Pre-registration (committed with Amendment 11 (b), before any P-3 measurement and before the test seed).
