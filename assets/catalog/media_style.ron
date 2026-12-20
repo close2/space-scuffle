@@ -1234,7 +1234,9 @@
             "burrowed": (loops: { Idle: (pin_end: true, seam: Some((scale_lock: true, crossfade_frames: 2))) }),
         },
         "colossus_mech": {
-            "high_impact": (loops: { Idle: (pin_end: true, seam: Some((scale_lock: true, crossfade_frames: 2))), Walk: (pin_end: true, seam: Some((scale_lock: true, crossfade_frames: 2))), Attack: (pin_end: true, seam: None) }),
+            // Walk: the delivered clip's scale drifts (fitted growth 0.57 %, largest departure 1.22 %), so its seam
+            // repair is refused by the steady-zoom rule; the seam is left unrepaired (mode hand-in v2 WP5 batch 3).
+            "high_impact": (loops: { Idle: (pin_end: true, seam: Some((scale_lock: true, crossfade_frames: 2))), Walk: (pin_end: true, seam: Some((scale_lock: false, crossfade_frames: 0))), Attack: (pin_end: true, seam: None) }),
         },
         "vector_interceptor": {
             "assault_mode": (loops: { Idle: (pin_end: true, seam: Some((scale_lock: true, crossfade_frames: 2))), Walk: (pin_end: true, seam: Some((scale_lock: true, crossfade_frames: 2))), Attack: (pin_end: true, seam: None) }),
