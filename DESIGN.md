@@ -59,7 +59,6 @@ flowchart TD
     ST --> AB
     SM --> AB
     SC --> AB
-    SM -.-> AB
     ST --> CL
     SM --> CL
     SC --> CL
@@ -79,8 +78,8 @@ flowchart TD
     ST -.-> WC
 ```
 
-`asset_baker` depends on `sim_core` for the unit catalog it discovers archetypes from, and on `sim_map` in its tests,
-which play worlds to hold its publishable-actions rule to what they show. `sim_fixtures` embeds the
+`asset_baker` depends on `sim_core` for the unit catalog it discovers archetypes from, and on `sim_map` (its tests play worlds on
+its maps, to hold its publishable-actions rule to what they show). `sim_fixtures` embeds the
 shipped catalogs for tests only; `sim_core` uses it in its integration tests, and its own unit tests embed the same
 files through `sim_core::test_support`, because a dev-dependency cycle would link a second copy of `sim_core`.
 `gate` depends on no workspace crate: it reads `cargo metadata`, Git and the sources as data, so a broken crate

@@ -46,5 +46,3 @@ ktx2 = "0.3.0"
 ruzstd = "0.7.3"
 # The shipped catalogs, embedded for tests only; the baker loads them from disk.
 sim_fixtures.workspace = true
-# The open test maps and the scripted match's map file (published-actions tests).
-sim_map.workspace = true
