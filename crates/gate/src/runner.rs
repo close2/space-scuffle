@@ -652,12 +652,15 @@ fn carry_green_stamp(context: &Context, command: &Command) -> Result<Option<RunR
         .map(|(commit, tree)| BranchCommit { commit, tree })
         .collect();
     let mut drift_selection = None;
+    // A carried `package` stamp stands in for `full` only as the exact reuse lets it (Q0252 item 4).
+    let full_only = context.catalog.full_only_targets();
     let carry = find_carry(
         &candidates,
         &head.tree,
         tier,
         |tree, accepted| {
             Ok(Stamp::read(&dir, tree, accepted)?
+                .filter(|stamp| stamp.covers_for(tier, &full_only))
                 .map(|stamp| (dir.join(Stamp::file_name(tree, accepted)), stamp)))
         },
         |from| {

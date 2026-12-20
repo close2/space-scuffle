@@ -1037,6 +1037,7 @@ fn green_stamp(tier: Tier, tree: &str) -> Stamp {
         overlapped_flakes: Vec::new(),
         resumed_targets: Vec::new(),
         resumed_steps: Vec::new(),
+        gpu_lanes: None,
     }
 }
 

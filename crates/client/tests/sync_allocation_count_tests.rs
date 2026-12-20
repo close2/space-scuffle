@@ -671,8 +671,9 @@ fn check_creep_coverage(app: &App, (rebuilds_before, blends_before): (u64, u64))
         .world()
         .resource::<client::battle_pipeline::creep_coverage::CreepCoverage>();
     let size = coverage.size();
-    if coverage.levels().len() != size.x as usize * size.y as usize || coverage.levels().is_empty()
-    {
+    // One byte per cell in each look layer (plan `2026-12-16-per-faction-creep` WP3).
+    let cells = size.x as usize * size.y as usize * coverage.layers();
+    if coverage.levels().len() != cells || coverage.levels().is_empty() {
         return Err(format!("the creep coverage does not cover the map: {size}").into());
     }
     if coverage.rebuilds() <= rebuilds_before {

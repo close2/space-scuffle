@@ -119,7 +119,7 @@ mod unit_cycling;
 mod decorated_root;
 
 use client::doodads::cover::{CoverRect, DoodadCoverState};
-use client::doodads::DoodadField;
+use client::doodads::{DoodadField, DoodadMaterial};
 
 use client::battle_hud::attack_snapshots::{AttackSnapshotBubble, AttackSnapshotPool};
 
@@ -284,6 +284,7 @@ watched_assets!(
     CombatFxMaterial,
     SmogVolumeMaterial,
     TerrainMaterial,
+    DoodadMaterial,
     Image,
     Mesh,
     (),
@@ -1801,6 +1802,7 @@ fn running_frames_with_growing_creep_rebuild_the_coverage_in_place() {
             coverage.blend_steps(),
             coverage.levels().len(),
             coverage.size(),
+            coverage.layers(),
             coverage
                 .targets()
                 .iter()
@@ -1808,18 +1810,20 @@ fn running_frames_with_growing_creep_rebuild_the_coverage_in_place() {
                 .count(),
         )
     };
-    let (rebuilds, blends, cells, size, known) = coverage(&harness);
+    let (rebuilds, blends, cells, size, layers, known) = coverage(&harness);
+    // One byte per cell in each look layer (plan `2026-12-16-per-faction-creep` WP3).
+    assert!(layers > 0, "premise: the coverage has a look layer");
     assert_eq!(
         cells,
-        size.x as usize * size.y as usize,
-        "premise: the coverage covers the map"
+        size.x as usize * size.y as usize * layers,
+        "premise: the coverage covers the map in every layer"
     );
     assert!(known > 0, "premise: the viewer sees its base's creep");
     let entities = census(&harness);
     let buffers = retained_buffers(harness.app.world());
     reset(&mut harness);
     run_ticks(&mut harness, MOVING_TICKS);
-    let (rebuilt, blended, _, _, grown) = coverage(&harness);
+    let (rebuilt, blended, _, _, _, grown) = coverage(&harness);
     assert!(
         grown > known,
         "the creep grew in the window: {known} then {grown}"

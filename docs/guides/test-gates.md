@@ -51,7 +51,8 @@ batch pushes to a few a day, and run at most one or two building agents at once.
 
 A green stamp also carries over across docs-only drift (owner decision Q0250 (a), 2026-12-18). When no stamp
 names the tree of a clean `HEAD`, `merge` and `full` look through the 200 newest commits of `HEAD`'s history
-(first parents and merged branches) for a tree S with a green stamp they accept, checking the stamps first and
+(first parents and merged branches) for a tree S with a green stamp they accept (for `full`, a `package` stamp only when it holds every `full_only`
+target, as for the exact reuse), checking the stamps first and
 the drift only for a stamped tree. If the drift from S to `HEAD` selects, under the catalog's own `package`
 selection, nothing more than a docs-only change does (fmt and the `always` targets: no clippy, no catalog
 command, no other target), the tier runs only that docs-only work, prints the carried stamp and the drift's
