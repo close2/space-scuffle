@@ -5011,3 +5011,21 @@ schema 94). Docs only: **nothing was built, played or measured**; no held-out se
   production caller; `MotionProposal::new` is the per-tick entry where the field is cleared.
 - **Scratch:** `~/scratch/hz-plan61/` (`STATE.md`); the build brief `~/scratch/briefs/wp113.md`.
 - **The second part** of this block is `WP114`'s verdict (trial M's per-arm rows and traces).
+
+### 10.77 Amendment 62 (planning: `D-H31`, trial O registered; plan §66)
+
+Planning agent, 2026-12-19, branch `hz-plan62` (from `b313-trace` `92d6e55f`, which sits on `batch-1219a` and holds
+Amendments 60–61; `main` schema 94). Docs only: **nothing was built, played or measured**; no held-out set was played,
+traced, replayed or read (HZ-A, HZ-H, HZ-B2, HZ-C2, HC, HF, HE, 500,001–500,016); XD was not played.
+
+- **Inputs read:** evidence `2026-12-19-b313-trace` (§1 figures: `Horizon` 0.3345 / 28.40, `Solver` 0.3540 / 30.21,
+  bounds 0.3458 / 29.59; §3 inside-hull 0.10 against 0.21, flanking 25.7 against 16.0 ticks per zergling; §4 survey;
+  §5 proposal and bars); Q0255 (default (a)); plan §64.3 and §65.8 (sequencing); code paths of §66.2.
+- **Code facts used:** `attacking_at_start` is tracked only under `Horizon` and rebuilt every tick, so a flag on
+  `AttackBand` adds no hashed state (no schema step); the steering body scan already has a no-shadow branch with the
+  parting throttle for a lower-priority friend that does not hold ground, which the rule reuses for the yielding
+  pair; the frontier's inner-ring evaluation builds its spec with `inner_ring: None`, so the walk-under predicate must
+  be carried to it, and the ring cache's key needs one bit for it to stay exact; the inner-ring condition does not
+  exclude a structure target, so the rule excludes `spec.foundation` explicitly.
+- **Scratch:** `~/scratch/hz-plan62/` (`STATE.md`); the build brief `~/scratch/briefs/wp115.md`.
+- **The second part** of this block is `WP116`'s verdict (trial O's per-arm rows and traces).
