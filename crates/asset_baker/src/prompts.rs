@@ -29,7 +29,7 @@
 
 use crate::error::BakerError;
 use crate::frame_budget::AtlasFrameBudget;
-use crate::framing::{FramingPolicy, DEFAULT_UNIT_FRAME_SIZE};
+use crate::framing::FramingPolicy;
 use crate::published_actions::publishable_actions;
 use serde::{Deserialize, Serialize};
 use sim_types::enums::{AnimState, ShapeKind};
