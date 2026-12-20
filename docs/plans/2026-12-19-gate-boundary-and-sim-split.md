@@ -525,6 +525,78 @@ value is structural: a 16,400-line pure crate with an API tested without `SimWor
 rebuild that no longer recompiles the solver when only world code changed (about 14 % of `sim_core`'s lines).
 **Part 3 saves almost nothing** beyond WP-P1's golden runs for media-rule changes.
 
+### 8.1 Amendment 1 (WP-B4, 2026-12-20): `explain` with and without the skip over the last 60 simulation-only commits
+
+**Method.** The window is the 60 newest non-merge commits of `origin/main` (`e253f2eb`) that change `sim_types`,
+`sim_map` or `sim_core` and none of `client`, `asset_baker`, `client_diagnostics` (2026-12-13 to 2026-12-19, back to
+`3b4f5b1b`), plus the three simulation-only landings among the last 60 first-parent merges (`9cba5539`, `2acbe298`,
+`55fb917a`). For each commit *C* with parent *P*, a scratch tree takes *P* (and, on the other side, *C*) and adds
+the WP-B3 `boundary` section and the WP-B2 digest test with its committed fixture, identically on both sides, so
+F-5 never fires; then `cargo gate explain P'..C' --tier package` runs once as is and once with `--no-boundary`
+(the gate binary of `gate-boundary-wp3` `0ab339e2`; no test ran). In all 63 pairs the target counts differ by exactly
+the pruned count. The digest file is therefore **assumed unchanged**: the skip counts below are an upper bound, which
+the next table narrows by what each commit touched. Times are the medians of the 60 newest package stamps
+(`~/scratch/gate-stamps/`), summed serially as in §1.1 and CPU in brackets; a gate overlaps lanes, so wall in a real
+run is lower. Raw outputs: `~/scratch/gate-boundary-wp4/out/`, tables `analysis.txt`, `rows.json`.
+
+| Of the 60 commits | Commits | Pruned targets per commit | Summed median test time saved |
+|---|---:|---:|---:|
+| API of a guarded crate changed (F-4: `sim_map` 10, `sim_core` 6, `sim_types` 3, several 8); nothing pruned | 27 | 0 | 0 |
+| Public API unchanged (`Boundary: stable`) | 33 | 4 to 13 (mean 7.2) | 262 min (551 CPU) |
+| ... of which a golden fixture, catalog, map or scenario file changed: the digest moves and is re-recorded, so F-5 says unstable | 8 | 5 (mean) | 50 min, **not** saved |
+| ... of which no simulation `src` and no data file changed: the digest cannot move | 5 | 4 to 9 (mean 8) | **47 min** (100 CPU), sure skips |
+| ... of which only `src` changed, subject `test`/`docs`/`style`/nav test removal (outputs very likely unchanged) | 11 | 4 to 13 | **124 min**, plausible skips |
+| ... of which only `src` changed, subject `fix`/`feat`/revert of a movement change (digest unknown without running it) | 9 | mostly 9 or 4 | 40 min, unknown |
+
+So **5 of 60 commits (8 %) are sure skips, up to 16 (27 %) are plausible, at most 25 (42 %) if every src-only commit
+left the digest alone**; the 27 commits that change an API (45 %) and the 8 that re-record data never skip. The
+plausible-skip saving is about 171 min of median serial test time over the 16 commits (mean 10.7 min each; a
+`sim_core`-only commit prunes 9 targets, `sim_map` 4, `sim_types` 5, and 13 when a map change selects more). Targets
+pruned, by number of the 33 stable commits: `pipeline_presentation_tests` 27, `simulation_diagnostics_tests` 27,
+`battle_result_tests` 26, `player_presentation_tests` 24, `battle_mode_tests` 23, `battle_flipbook_tests` 21,
+`runtime_catalog_tests` 19, `battle_cast_tests` 18, `skirmish_match_tests` 18, `editor_core_tests`,
+`editor_entity_placement_tests`, `mesher_golden_tests`, `runtime_battle_tests` 8 each, `headless_tests` 1. Of the
+three simulation-only landings, one (`9cba5539`, 9 targets, 11.6 min) is stable and two change an API: the
+`merge` gate of a landing skips in about one landing in 60 first-parent merges (3 of 60 are simulation-only at all),
+which confirms §8's "where it applies": the skip pays on per-branch gates and on batches of simulation branches only.
+
+**Client build time saved** (one warm target, debug profile, `nice -n 15`, `CARGO_BUILD_JOBS=6`, the machine at load
+average 57 to 105 under other agents' gates, so wall times are noisy; CPU is steadier). After a body-only edit of
+`sim_core/src/lib.rs`, rebuilding exactly what the gate would build for the nine pruned targets
+(`cargo test --locked --no-run -p client --test` of the eight client targets, and `-p asset_baker --test
+runtime_catalog_tests`):
+
+| Run | `sim_core` test build (shared, kept) | 8 client targets (saved) | `runtime_catalog_tests` (saved) |
+|---|---|---|---|
+| 1 (load about 105) | 11.7 s wall, 11.3 s user | 33.8 s wall, 26.0 s user, 8.8 s sys | 100.8 s wall, 287 s user (first `-p asset_baker` build: rebuilt dependencies for its feature set) |
+| 2 (load 57 and falling) | 14.2 s wall, 9.3 s user | 84.1 s wall, 36.6 s user, 10.5 s sys | 27.5 s wall, 18.3 s user |
+
+The saving is **about 45 to 55 s of CPU, 1 to 2 min of wall, per skipped package or merge run** (run 2 and run 1's
+client figure; the 287 s of run 1 is a one-time feature rebuild and not counted). It is small beside the 11.5 min of
+test time; the real saving is the tests.
+
+**S-B2 (CI check, read-only `gh`).** CI runs only on pushed tips, so there is no per-commit result: the 63 commits are
+covered by the first completed run on a tip that contains them. Run `49991776846` (tip `3c65d190`, 2026-12-17) covers
+55, `50477809611` (`9cba5539`) 6, `50220705763` (`7e21f12b`) 2; all three are red.
+- `49991776846`: ten client targets failed, **two of them pruned ones** (`client/battle_flipbook_tests`,
+  `client/skirmish_match_tests`). All ten, and `client/editor_app_tests`, `lab_scene_tests` and
+  `sync_allocation_count_tests` in its other shards, were killed by the per-target memory limit (13.0 to 13.8 GiB, "its
+  process tree held ... past the per-target limit of 13.0 GiB", also on the alone-rerun): B-388's client-memory failure,
+  which hit dozens of client targets in earlier runs of unrelated commits too (for example `49886832749` on 2026-12-16
+  fails `battle_cast_tests`, `battle_mode_tests`, `battle_result_tests`, `battle_flipbook_tests`, ...). No assertion
+  failed.
+- `50477809611`: `sim_map/pathfinding_properties` (a `sim_map` target, never pruned). `50220705763`: memory kills of
+  `sync_allocation_count_tests`, `editor_app_tests`, `lab_scene_tests` (none pruned).
+- CI on `732139d9` (`50499654758`, 2026-12-19) is green and contains all 63 commits, so every pruned target passed on
+  the final tree.
+
+**Verdict: S-B2 does not trigger.** No pruned target failed on an assertion for any of the 63 commits; the only failures
+of pruned targets (two, in one run) were the CI memory kills that fail those targets whatever the commit holds, and
+they passed on the later green tip. `boundary: Some` stays on. Caveats for the orchestrator: CI resolves batches, not
+commits, so this is evidence on tips only; and the digest could not be computed without running tests, so the skip
+counts are bounds (5 sure, 16 plausible, 25 at most). The first real merge gates with the skip on (`explain` prints
+`Boundary:` and the pruned list) are the next evidence; any later red pruned target adds a rule or digest section (R-1).
+
 ## 9. Work packages and sequencing
 
 ### 9.1 Work packages
@@ -534,7 +606,7 @@ rebuild that no longer recompiles the solver when only world code changed (about
 | WP-B1 | Gate: `boundary` catalog section (disabled: `None`), `boundary.rs` fingerprint and verdict, reason-based pruning, `Reason::Boundary`, `explain`, stamp field, `--no-boundary`; tests §7.1 (T-B5's `full` half as "runs everything" until `gate-full-reuse` lands) | M (about 700 + 700 test lines; `crates/gate` only) | `gate-priority` and `gate-full-reuse` landed or merged in (both edit `runner.rs`, `stamp.rs`) | Opus |
 | WP-B2 | Simulation digest: `boundary_digest_tests.rs`, shared golden driver as `crates/sim_core/tests/support/golden.rs` (loaded with `#[path]` by both tests), the committed `boundary_digest.ron`, the "boundary digest" path rule | M (about 500 + 150 lines; `sim_core` tests, `suites.ron`) | none (parallel with WP-B1) | Opus |
 | WP-B3 | Turn on: `boundary: Some(…)` in `suites.ron`, guide text (§4.2), C22 row, T-B5 with the delta `full` | S | WP-B1, WP-B2 | Sonnet |
-| WP-B4 | Evidence: `explain` with and without the skip on the last 60 simulation-only commits of `main` (how many would skip, which targets), the client build time saved on one warm target; numbers into §8 as an amendment | S (no code) | WP-B3 | Sonnet |
+| WP-B4 | Evidence: `explain` with and without the skip on the last 60 simulation-only commits of `main` (how many would skip, which targets), the client build time saved on one warm target; numbers into §8 as an amendment (done 2026-12-20, §8.1) | S (no code) | WP-B3 | Sonnet |
 | WP-M1 | Move script and dry run: `tools/moves/sim_motion/{move.py,pathmap.tsv,README.md}`, run on a scratch branch from `main`, the new crate's integration tests and docs, all §7.3 checks on the scratch branch; **not landed** | L (script about 400 lines; about 400 test and doc lines) | Q0257 default or answer | Opus |
 | WP-M2 | Landing: run `move.py` on the window's tip (§9.2), `cargo fmt` commit, full gate, throughput bar, land as the first commit of the next batch | M | WP-M1, the window | Opus |
 | WP-M3 | Clean-up: replay `move.py` on every branch still in flight that touches moved files; after the last replay, remove `tools/moves/sim_motion/move.py` (the README and `pathmap.tsv` stay as the record) | S | WP-M2 | Sonnet |
