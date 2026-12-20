@@ -1935,7 +1935,8 @@ fn shipped_shots_draw_along_their_paths() -> TestResult {
 
 // --- WP11 round 2: every shipped weapon look can be seen (review 1, E1-5) ----------------------
 //
-// Every `Shot` and `Point` look a shipped unit names, and the default death, in the production
+// Every `Shot` and `Point` look a shipped unit names, the default death and the teleport looks
+// (plan `2026-11-05-sc2-deviation-fixes` Amendment 32), in the production
 // lab at the battle camera's default zoom on the brightest and the darkest ground: at its peak
 // of the sampled ages, the pixels the whole look changes by at least [`SEEN_LEVELS`] cover at
 // least its class's [`seen_minimum`], and its `Critical` layers' median contrast against the
@@ -1959,7 +1960,8 @@ struct LookSubject {
     bound: client::effects::binding::BoundValues,
 }
 
-/// Every travel and impact a shipped unit names, and the default death, sorted by name.
+/// Every travel and impact a shipped unit names, the default death and the teleport looks,
+/// sorted by name.
 fn look_subjects() -> Vec<LookSubject> {
     use client::effects::catalog::schema::EventKind;
     let catalog = catalog();
@@ -1975,6 +1977,15 @@ fn look_subjects() -> Vec<LookSubject> {
             .defaults
             .death
             .and_then(|id| catalog.effect(id))
+            .map(|effect| effect.name.clone()),
+    );
+    // A teleport's departure and arrival (plan `2026-11-05-sc2-deviation-fixes` Amendment 32).
+    let teleport = catalog.defaults.teleport;
+    names.extend(
+        [teleport.depart, teleport.arrive]
+            .into_iter()
+            .flatten()
+            .filter_map(|id| catalog.effect(id))
             .map(|effect| effect.name.clone()),
     );
     names.sort();
@@ -1993,9 +2004,11 @@ fn look_subjects() -> Vec<LookSubject> {
                 EventKind::Shot => client::effects::binding::BoundValues::default()
                     .with(Binding::LineLength, SHOT_LENGTH)
                     .with(Binding::FlightTime, if flies { SHOT_FLIGHT } else { 0.0 }),
-                EventKind::Death => client::effects::binding::BoundValues::default()
-                    .with(Binding::UnitRadius, DEATH_RADIUS)
-                    .with(Binding::UnitHeight, DEATH_RADIUS * 2.0),
+                EventKind::Death | EventKind::Teleport => {
+                    client::effects::binding::BoundValues::default()
+                        .with(Binding::UnitRadius, DEATH_RADIUS)
+                        .with(Binding::UnitHeight, DEATH_RADIUS * 2.0)
+                }
                 // An impact as a battle binds it: struck by an attacker towards -x, on a bubble
                 // of a Pulse Bot's radius (its anchor on that bubble's near surface).
                 _ => client::effects::binding::BoundValues::default()

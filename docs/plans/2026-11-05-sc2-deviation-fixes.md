@@ -2011,3 +2011,58 @@ were built by one agent in one branch, in the plan's order; WP2 to WP5 share one
   stance-orders copy drops `transient` and researches a locked switch).
 - **Observation, out of scope:** a scenario's `EnterModes` gives every unit its first `ToggleMode` ability, so a
   future scenario with a Ghost or Banshee analogue would queue a (locked) cloak. No shipped scenario has one.
+
+## Amendment 32 (short note, charter §6, 2026-12-19): B-317, the teleport and Lunge looks
+
+B-317 (`DESIGN.md` §4, filed by Amendment 31 WP6 under D-31-7) says a Blink or Shadow Stride draws no teleport effect
+and Lunge shows no status mark. This short note (a presentation-only change: no battle outcome, golden replay or
+checksum moves) states what changes, why and how it is tested. Built on `main` `732139d9`.
+
+**What changes.**
+
+- **N-32-1. A teleport event, presentation output only.** Every relocation by a teleport publishes one
+  `CombatEventVisual::Teleport` in `RenderSnapshot::combat_events` on the tick it ran: a committed `BlinkTeleport`
+  cast (Blink, Shadow Stride; `world/abilities.rs`) and a `Teleport` effect node (`effects/teleport.rs`, the
+  Hyperjump), both through `Entity::teleport_to`. It carries `from` and `to` (`[x, y, terrain altitude]`, world
+  units), the unit's drawn bubble `radius`, its `entity` id, its `owner`, its `concealment` when it moved, and the
+  caster type and ability (`AbilitySource`). It is pushed into `SimWorld::pending_events` like a shatter or a splash
+  and leaves with the next snapshot. Not hashed: no checksum field, no schema change (stays where `main` is), and
+  no float enters simulation state (the `f32` values are written from `SimVec2` on the way out only, C7). A teleport
+  that finds no place (refused cast, failed node) moves nothing and publishes nothing.
+- **N-32-2. The looks, composed from the vocabulary.** `assets/catalog/effects.ron` gains a new event kind
+  `Teleport` (binds `UnitRadius` and `UnitHeight`, as a death does), two effects composed only from existing
+  textures, ramps, curves and emitters (no new media, charter §1.2): `teleport_depart`, a cold flash and sparks
+  where the unit stood, and `teleport_arrive`, the same flash, a ground ring and sparks where it lands; and
+  `defaults.teleport: (depart: ..., arrive: ...)`, which every teleport uses. The client lays `depart` at `from` and
+  `arrive` at `to` on the frame the presentation reaches the tick. Fog: `BattleFog::reveals` delivers a teleport
+  when either end may be shown; each half is laid only where the viewer is shown it (`BattleFog::shows`), and
+  nothing is laid for an enemy unit that was concealed and that the viewer does not detect (`BattleFog::detects`), so
+  an undetected Dark Templar analogue's Shadow Stride gives nothing away.
+- **N-32-3. The `lunge` look.** `defaults.status_by_name` gains `"lunge": "lunge_surge"`, a `Status` effect
+  composed from the vocabulary (a held shell rim on the bubble and the existing `charge_dust` laid while it moves),
+  held while the simulation publishes the status (plan `2026-11-17-effect-snapshot-identity` D-5). `statuses.ron`
+  is unchanged except its comment.
+- **N-32-4. Data-driven.** No unit, ability or status name enters production Rust (charter §3.3, C5): the event is
+  raised by the effect kind, the looks are chosen by `effects.ron`, the Lunge look by the status's catalog name in
+  data. A unit's own block cannot name its own teleport look yet; that is deferred (out of scope) until a unit needs
+  one.
+
+**Why.** 5.0.14 draws both teleports (the Stalker's Blink and the Dark Templar's Shadow Stride have warp-out and
+warp-in models) and marks a Lunging Hydralisk; B-317 recorded their absence as a presentation bug.
+
+**How it is tested.**
+
+- `sim_types`: a `Teleport` event round-trips through serde, and its `owner`, `source` and `anchor` (the arrival).
+- `sim_core` tests: a committed Blink publishes exactly one `Teleport` with its `from`, `to`, radius, owner and
+  source, publishing it changes no checksum, and it leaves with the snapshot that published it; a refused Blink
+  publishes none (`spells_and_abilities_tests.rs`); a `Teleport` node's jump publishes one, and a jump that lands
+  nowhere none (`hellbat_archon_battlecruiser_tests.rs`).
+- `client` unit tests (`effects/teleport.rs`): the shipped vocabulary resolves `defaults.teleport` to `Teleport`
+  effects; a teleport event lays depart at `from` and arrive at `to`, bound to the unit's radius; through a real
+  `BattleFog`, an end the viewer is not shown is not laid, an undetected concealed enemy's teleport lays nothing, the
+  viewer's own is laid whole; `effect_catalog_tests.rs`: the shipped `lunge` status resolves to its named look.
+- `client` GPU test (lavapipe): `shipped_weapon_looks_can_be_seen` measures `teleport_depart` and
+  `teleport_arrive` with the other shipped spawned looks.
+
+**Out of scope.** Per-unit or per-ability teleport looks; a Lunge dash animation (the status is a speed buff and is
+drawn as one). No question is raised: no new media is needed.

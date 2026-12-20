@@ -10,7 +10,8 @@
 //!   effect where it lands; a `BubbleShatter` spawns the dead unit's `death` effect, sized by
 //!   its radius, where it stood (plan WP9), and the legacy glass shatter is then left out
 //!   ([`replaces_shatter`]); a `SpellImpact` lays its ability's missile impact where the
-//!   simulation ran it (`effects::areas::lay_spell_impact`). A tracer, beam or projectile also spawns its weapon's `travel`
+//!   simulation ran it (`effects::areas::lay_spell_impact`); a `Teleport` lays the vocabulary's
+//!   departure and arrival looks (`effects::teleport::lay_teleport`). A tracer, beam or projectile also spawns its weapon's `travel`
 //!   effect along the shot's line from the muzzle to where it lands ([`travel_request`], plan
 //!   WP11), and the legacy combat card of an event whose unit names its weapon's looks is left
 //!   out ([`replaces_legacy`]). An instant hit's, a blow's or a projectile's point is first
@@ -325,8 +326,10 @@ pub fn spawn_request_struck(
         }),
         // A spell missile's impact is the impact of its ability's missile look, laid by
         // `effects::areas::lay_spell_impact`, not by a weapon's tables: it asks for no weapon
-        // spawn (plan `2026-11-17-effect-snapshot-identity` D-6).
-        CombatEventVisual::SpellImpact { .. } => None,
+        // spawn (plan `2026-11-17-effect-snapshot-identity` D-6). Nor does a teleport, whose
+        // looks `effects::teleport::lay_teleport` lays (plan `2026-11-05-sc2-deviation-fixes`
+        // Amendment 32, N-32-2).
+        CombatEventVisual::SpellImpact { .. } | CombatEventVisual::Teleport { .. } => None,
     }
 }
 
@@ -391,7 +394,8 @@ pub fn travel_request(
         CombatEventVisual::MeleeSlashVisual { .. }
         | CombatEventVisual::SplashVisual { .. }
         | CombatEventVisual::BubbleShatter { .. }
-        | CombatEventVisual::SpellImpact { .. } => return None,
+        | CombatEventVisual::SpellImpact { .. }
+        | CombatEventVisual::Teleport { .. } => return None,
     };
     let effect = tables.travel(*source)?;
     catalog.effect(effect)?;
@@ -568,7 +572,9 @@ pub fn replaces_legacy(tables: Option<&UnitEffectTables>, event: &CombatEventVis
         | CombatEventVisual::MeleeSlashVisual { source, .. } => {
             tables.is_some_and(|tables| tables.names_weapon(*source))
         }
-        CombatEventVisual::SplashVisual { .. } | CombatEventVisual::SpellImpact { .. } => false,
+        CombatEventVisual::SplashVisual { .. }
+        | CombatEventVisual::SpellImpact { .. }
+        | CombatEventVisual::Teleport { .. } => false,
     }
 }
 
@@ -750,6 +756,8 @@ fn dispatch_combat_event(
         };
         super::areas::lay_spell_impact(&event, fog, &mut keep);
     }
+    // A teleport's departure and arrival (plan `2026-11-05-sc2-deviation-fixes` Amendment 32).
+    super::teleport::lay_teleport(&event, fog, catalog, runtime, now);
 }
 
 /// Spawns the effect of every admitted combat event.

@@ -952,6 +952,50 @@ fn shipped_named_status_looks_hold_a_critical_layer() {
     }
 }
 
+/// Plan `2026-11-05-sc2-deviation-fixes` Amendment 32 (B-317): every shipped status that changes
+/// its bearer's speed shows a mark, through a presentation kind the vocabulary has a default look
+/// for or through a look named for the status itself; the Lunge status (`lunge`) names its own.
+#[test]
+fn every_shipped_speed_status_shows_a_mark() {
+    let root = ResolvedAssetsRoot::resolve().expect("the assets root resolves");
+    let catalog = EffectCatalog::load(&root.as_path().join(EFFECTS_CATALOG_PATH), root.as_path())
+        .expect("the shipped vocabulary loads");
+    let units = sim_fixtures::shipped_catalogs().units;
+    let tables = UnitEffectTables::build(&units, &catalog).expect("the shipped blocks resolve");
+    let spells = units.spells();
+    let mut speed_statuses = 0;
+    for index in 0..spells.status_count() {
+        let id = sim_types::StatusId(u16::try_from(index).expect("few statuses"));
+        let status = spells.status(id).expect("every index resolves");
+        if status.spec.move_speed_factor == sim_types::SimScalar::ONE {
+            continue;
+        }
+        speed_statuses += 1;
+        let by_kind = status
+            .spec
+            .presentation
+            .iter()
+            .any(|kind| catalog.defaults.status.contains_key(kind));
+        assert!(
+            by_kind || tables.named_status(id).is_some(),
+            "{}: changes speed and shows no mark",
+            status.spec.name
+        );
+    }
+    assert!(
+        speed_statuses >= 3,
+        "the shipped speed statuses are checked"
+    );
+    let lunge = spells.status_id("lunge").expect("the shipped Lunge status");
+    let look = tables
+        .named_status(lunge)
+        .expect("Lunge names its own look");
+    assert_eq!(
+        catalog.effect(look).expect("loaded").event,
+        EventKind::Status
+    );
+}
+
 #[test]
 fn an_edited_copy_of_the_shipped_vocabulary_loads_a_different_effect_without_a_rebuild() {
     let root = ResolvedAssetsRoot::resolve().expect("the assets root resolves");

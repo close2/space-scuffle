@@ -259,8 +259,7 @@ impl SimWorld {
                 spawn_range,
             } => {
                 let (moved, _) = self.status_bearer(which, unit, context)?;
-                let point = context.cast_point?;
-                self.teleport_by_effect(moved, point, placement_range, spawn_range);
+                self.teleport_by_effect(moved, &context, (placement_range, spawn_range));
                 None
             }
         }

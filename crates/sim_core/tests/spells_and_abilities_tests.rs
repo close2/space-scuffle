@@ -30,6 +30,7 @@ use sim_types::{
     OverclockSpec, PlayerId, SimAngle, SimScalar, SimVec2, SplashSpec, Tick, TickBundle, UnitOrder,
     WeaponSpec, WeaponVisualKind,
 };
+use sim_types::{AbilitySource, CombatEventVisual, Concealment, RenderSnapshot};
 
 fn empty_bundle(tick: u32) -> TickBundle {
     TickBundle {
@@ -573,6 +574,59 @@ fn test_blink_teleport_across_cliff_chasm() {
         world.entities.get(&unit_id).unwrap().ability_cooldowns[0],
         175,
         "Blink cooldown must be incurred"
+    );
+
+    // 3. Plan `2026-11-05-sc2-deviation-fixes` Amendment 32 (B-317): the refused blink published
+    // nothing, the committed one exactly one teleport event, unhashed and drained once.
+    let checksum = world.compute_checksum();
+    let mut snapshot = RenderSnapshot::default();
+    world.write_render_snapshot(&mut snapshot);
+    let teleports: Vec<&CombatEventVisual> = snapshot
+        .combat_events
+        .iter()
+        .filter(|event| matches!(event, CombatEventVisual::Teleport { .. }))
+        .collect();
+    let radius = world
+        .catalog
+        .get(crawler_id)
+        .unwrap()
+        .drawn_radius()
+        .to_f32();
+    assert_eq!(
+        teleports,
+        [&CombatEventVisual::Teleport {
+            from: [
+                12.0,
+                16.0,
+                world.map.terrain_altitude_at(SimVec2::new(
+                    SimScalar::from_num(12),
+                    SimScalar::from_num(16)
+                ))
+            ],
+            to: [19.0, 16.0, world.map.terrain_altitude_at(valid_dest)],
+            radius,
+            entity: unit_id,
+            owner: player_blue,
+            concealment: Concealment::None,
+            source: AbilitySource {
+                unit_type: crawler_id,
+                ability: 0,
+            },
+        }],
+        "one teleport, from where the unit stood to where it landed"
+    );
+    assert_eq!(
+        world.compute_checksum(),
+        checksum,
+        "the event is presentation only: publishing it changes no hashed state"
+    );
+    world.write_render_snapshot(&mut snapshot);
+    assert!(
+        !snapshot
+            .combat_events
+            .iter()
+            .any(|event| matches!(event, CombatEventVisual::Teleport { .. })),
+        "the event leaves with the snapshot that published it"
     );
 }
 

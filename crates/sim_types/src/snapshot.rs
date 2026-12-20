@@ -291,6 +291,27 @@ pub enum CombatEventVisual {
         /// The caster type and ability that launched it.
         source: AbilitySource,
     },
+    /// A unit relocated at once by a teleport, emitted on the tick it moved (plan
+    /// `2026-11-05-sc2-deviation-fixes` Amendment 32, N-32-1): a committed `BlinkTeleport` cast or
+    /// a `Teleport` effect node. Presentation only and unhashed; a teleport that found no place
+    /// emits none.
+    Teleport {
+        /// Where the unit stood, `[x, y, terrain altitude]` in world units.
+        from: [f32; 3],
+        /// Where it landed, `[x, y, terrain altitude]` in world units.
+        to: [f32; 3],
+        /// The unit's drawn bubble radius, world units.
+        radius: f32,
+        /// The unit that moved.
+        entity: EntityId,
+        /// Its owner.
+        owner: PlayerId,
+        /// How it was concealed when it moved: a client lays nothing for an enemy it does not
+        /// detect.
+        concealment: Concealment,
+        /// The caster type and ability whose teleport moved it.
+        source: AbilitySource,
+    },
 }
 
 impl CombatEventVisual {
@@ -305,12 +326,13 @@ impl CombatEventVisual {
             | Self::MeleeSlashVisual { owner, .. }
             | Self::BubbleShatter { owner, .. }
             | Self::SplashVisual { owner, .. }
-            | Self::SpellImpact { owner, .. } => *owner,
+            | Self::SpellImpact { owner, .. }
+            | Self::Teleport { owner, .. } => *owner,
         }
     }
 
-    /// The archetype and weapon a weapon event came from; `None` for a shatter and a spell
-    /// impact, which are no weapon's.
+    /// The archetype and weapon a weapon event came from; `None` for a shatter, a spell impact
+    /// and a teleport, which are no weapon's.
     #[must_use]
     pub const fn source(&self) -> Option<EffectSource> {
         match self {
@@ -319,14 +341,15 @@ impl CombatEventVisual {
             | Self::BeamVisual { source, .. }
             | Self::MeleeSlashVisual { source, .. }
             | Self::SplashVisual { source, .. } => Some(*source),
-            Self::BubbleShatter { .. } | Self::SpellImpact { .. } => None,
+            Self::BubbleShatter { .. } | Self::SpellImpact { .. } | Self::Teleport { .. } => None,
         }
     }
 
     /// Returns where this event lands on the map plane, `[x, y]` in world units.
     ///
     /// That is the impact of a tracer or beam, the expected arrival of a timed projectile, where
-    /// a spell missile landed, and the position of anything else (a splash's search centre). A
+    /// a spell missile landed, where a teleported unit landed, and the position of anything else
+    /// (a splash's search centre). A
     /// client judges whether a viewer may see an event by this point.
     /// Every event position is `[x, y, altitude]`, so the first two components are the map plane.
     /// Derived from visual data only, so it takes no part in the simulation.
@@ -346,7 +369,8 @@ impl CombatEventVisual {
             Self::MeleeSlashVisual { pos, .. }
             | Self::BubbleShatter { pos, .. }
             | Self::SplashVisual { center: pos, .. }
-            | Self::SpellImpact { pos, .. } => [pos[0], pos[1]],
+            | Self::SpellImpact { pos, .. }
+            | Self::Teleport { to: pos, .. } => [pos[0], pos[1]],
         }
     }
 }
@@ -561,6 +585,29 @@ mod tests {
         assert_eq!(impact.anchor(), [6.5, 9.25]);
         assert_eq!(impact.owner(), OWNER);
         assert_eq!(impact.source(), None, "an ability's impact is no weapon's");
+    }
+
+    #[test]
+    fn a_teleport_is_anchored_where_it_landed_is_no_weapons_and_round_trips() {
+        let source = AbilitySource {
+            unit_type: UnitTypeId(7),
+            ability: 1,
+        };
+        let teleport = CombatEventVisual::Teleport {
+            from: [2.0, 3.0, 0.0],
+            to: [9.5, 4.25, 1.0],
+            radius: 0.625,
+            entity: EntityId(5),
+            owner: OWNER,
+            concealment: Concealment::Cloaked,
+            source,
+        };
+        assert_eq!(teleport.anchor(), [9.5, 4.25], "judged where it landed");
+        assert_eq!(teleport.owner(), OWNER);
+        assert_eq!(teleport.source(), None, "a teleport is no weapon's");
+        let text = ron::to_string(&teleport).expect("invariant: a plain event serializes");
+        let back: CombatEventVisual = ron::from_str(&text).expect("invariant: its own text parses");
+        assert_eq!(back, teleport);
     }
 
     #[test]

@@ -631,8 +631,11 @@ impl CombatEffectSpawner<'_, '_, '_> {
             ),
             // Area-damage searches and spell missiles' impacts are drawn by the effect system
             // alone (plans `2026-11-09-effect-visualization` WP6 and
-            // `2026-11-17-effect-snapshot-identity` D-6); the legacy cards draw none.
-            CombatEventVisual::SplashVisual { .. } | CombatEventVisual::SpellImpact { .. } => {}
+            // `2026-11-17-effect-snapshot-identity` D-6), and teleports by it alone too (plan
+            // `2026-11-05-sc2-deviation-fixes` Amendment 32); the legacy cards draw none.
+            CombatEventVisual::SplashVisual { .. }
+            | CombatEventVisual::SpellImpact { .. }
+            | CombatEventVisual::Teleport { .. } => {}
         }
     }
 

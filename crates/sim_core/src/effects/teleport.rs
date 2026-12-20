@@ -19,19 +19,24 @@
 //! - The unit's orders are left as they were (`ClearQueuedOrders 0`).
 
 use crate::SimWorld;
-use sim_types::{EntityId, SimScalar, SimVec2};
+use sim_types::{EffectContext, EntityId, SimScalar, SimVec2};
 
 impl SimWorld {
-    /// Moves `unit` to `point` (the cast's target point, world units) as a teleport effect does
-    /// (see the module docs): the point drawn onto the map within `spawn_range`, then the first
-    /// place the unit's body fits within `placement_range` of it. Returns whether it moved.
+    /// Moves `unit` to the `context`'s cast point (world units) as a teleport effect does (see the
+    /// module docs): the point drawn onto the map within `spawn_range`, then the first place the
+    /// unit's body fits within `placement_range` of it. A move publishes a teleport event of the
+    /// context's ability, the cast whose tree ran the node (plan
+    /// `2026-11-05-sc2-deviation-fixes` Amendment 32, N-32-1). Returns whether it moved; a
+    /// context without a cast point moves nothing.
     pub(crate) fn teleport_by_effect(
         &mut self,
         unit: EntityId,
-        point: SimVec2,
-        placement_range: SimScalar,
-        spawn_range: SimScalar,
+        context: &EffectContext,
+        (placement_range, spawn_range): (SimScalar, SimScalar),
     ) -> bool {
+        let Some(point) = context.cast_point else {
+            return false;
+        };
         let width = SimScalar::from_num(self.map.width());
         let height = SimScalar::from_num(self.map.height());
         let on_map = SimVec2::new(
@@ -47,7 +52,19 @@ impl SimWorld {
         let Some(entity) = self.entities.get_mut(&unit) else {
             return false;
         };
+        let from = entity.position;
         entity.teleport_to(destination);
+        // Presentation only (plan `2026-11-05-sc2-deviation-fixes` Amendment 32, N-32-1).
+        if let Ok(arch) = self.catalog.get(entity.unit_type_id) {
+            self.pending_events
+                .push(crate::world::presentation::teleport_event(
+                    &self.map,
+                    entity,
+                    arch,
+                    from,
+                    context.ability,
+                ));
+        }
         true
     }
 }

@@ -104,8 +104,8 @@
         ),
         (
             // HydraliskFrenzy buff, voidmulti BehaviorData:1070-1076, applied to the Hydralisk
-            // analogue by its Lunge (plan 2026-11-05-sc2-deviation-fixes Amendment 31, R6). No mark
-            // is presented (B-317).
+            // analogue by its Lunge (plan 2026-11-05-sc2-deviation-fixes Amendment 31, R6). Its mark
+            // is `lunge_surge`, named by `effects.ron` `defaults.status_by_name` (Amendment 32).
             name: "lunge",
             duration_ticks: 17.857143,                          // Duration 1 Normal s, :1074
             move_speed_factor: 2.0,                             // MoveSpeedMultiplier, :1075
