@@ -1,5 +1,5 @@
 'use strict';
-// P-1 driver (plan 2026-12-20-cleanroom-movement §6; pre-registration in docs/evidence/2026-12-20-cleanroom-movement-p1.md).
+// P-1 driver (plan 2026-12-20-cleanroom-movement §6; pre-registration in docs/evidence/2026-12-20-cleanroom-movement.md §P-1).
 //   node p1.js cases <set> <out.json>          set = dev | tricky | held:<seed>; mode from P_OVERRIDE (e.g. '{"coarse":"tile"}')
 //   node p1.js check <armDir> <baseDir> [sets]  §9.4 rows: arm run vs the 'full' reference, per set; criterion 2 (worst tick)
 //   node p1.js big <scenario> <out.json> ['{params}']   large-map run: per-order cells vs a full-map field, worst tick,

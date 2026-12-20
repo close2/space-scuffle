@@ -1,13 +1,19 @@
 'use strict';
 // Prototype of the proposed ground-movement architecture (script, for iteration only).
-// Layers: (1) belief grid + cost-to-go fields  (2) order logic / slot rings
+// Layers: (1) belief grid + cost-to-go fields  (2) order logic / engagement field
 //         (3) interval steering with side commitment  (4) contact resolution  (5) terrain clamp.
 // Floats are used for speed of iteration, but unit state is snapped to a 1/4096 lattice every
 // tick and every decision reads only the previous tick's snapshot in unit-id order.
 (function (root) {
   const DT = 1 / 25, Q = 4096, CS = 0.25, INF = 0x3fffffff;
   const P = { // tunables (ablated in run.js)
-    retarget: true, gapFill: true, routeOwnsHold: true, mfield: true, mfEvery: 8, mfRounds: 3, mfRanks: 3, mfSpill: true, mfHard: true, look: 3.0,          // steering look-ahead (world units)
+    groupField: true,   // one route field per group goal (false: one per destination spot, the pre-feedback prototype)
+    mfFeas: true,       // a field-guided melee unit picks a side only where its engagement field has no stamped body
+    mergeTol: 0.02,     // blocked arcs closer than this (rad) are one obstacle: the sliver between them cannot be walked
+    arcWiden: 0.03,     // the chosen edge of a blocked arc is this much (rad) outside it, so the next tick does not graze the same body
+    eps: 0,             // measurement only: move every start position by up to 2*eps lattice steps (noise floor, DESIGN.md 7.6)
+    rq: 0, rqClamp: false, // measurement only: round route radius classes up to this step (0 = exact radii); rqClamp: the terrain clamp uses the class radius too
+    retarget: true, gapFill: true, routeOwnsHold: true, mfEvery: 8, mfRounds: 3, mfRanks: 3, mfSpill: true, mfHard: true, look: 3.0,          // steering look-ahead (world units)
     margin: 0.06,       // extra clearance when walking around a unit
     soft: 0.12,         // overlap allowed between two *moving* friends (fraction of radius sum)
     wallK: 1.5,         // wall-proximity cost multiplier in fields
@@ -16,12 +22,13 @@
     followGap: 0.6,     // start speed-matching a same-direction friend ahead inside this gap
     slotPad: 0.03,      // angular padding of melee slots (world units of radius)
     nudge: 0.3,         // mobility of an anchored attacker for tangential nudges (0 = rigid)
-    bug: true, steering: true, follow: true, slots: true, rightBias: true, // ablation switches
+    bug: true, steering: true, follow: true, rightBias: true, // ablation switches
     lead: 1.0,          // melee slot rings are centred on the target's predicted position (0 = off)
     softMax: 1.2,       // largest detour angle (rad) accepted to walk around pushable friends before pushing instead
     creep: 0.3,         // a follower never slows below this fraction of its speed (keeps queues from freezing)
     chain: 28,          // field look-ahead cells
-    // P-1 coarse route level (coarse.js): 'full' = whole-map field per destination spot (the reference, unbudgeted);
+    // P-1 coarse route level (coarse.js): 'full' = whole-map field per goal, unbudgeted (per group goal while
+    // groupField is on, the reference since 2026-12-20; per destination spot with groupField false);
     // 'fullGroup' | 'mesh' | 'tile' = one field per group goal, corridor-limited (mesh, tile), from a per-tick budget
     coarse: 'full', budget: 8192, tile: 16, dil: 4, stale: false, extAttach: 4, sync: false,
   };
@@ -148,7 +155,7 @@
     ready() { this.grid.finalize(); this.grid0 = this.grid.clone(); for (const p of [0, 1]) this.beliefs[p] = new Belief(this.grid, p); this.coarse = P.coarse !== 'full' ? new Co.Coarse(this) : null; }
     addStruct(x0, y0, x1, y1, knownTo = []) { const s = { x0, y0, x1, y1, seen: {} }; this.structs.push(s); this.grid.rect(x0, y0, x1, y1, 1); this.grid.finalize(); for (const p of knownTo) { s.seen[p] = 1; this.beliefs[p].rebuild(this, p); } }
     add(type, player, x, y) {
-      const u = { id: this.units.length, type: TYPES[type], tn: type, player, x: q(x), y: q(y), vx: 0, vy: 0, ax: 0, ay: 0, pdx: 1, pdy: 0, want: 0, mode: 'idle', hold: false,
+      const u = { id: this.units.length, type: TYPES[type], tn: type, player, x: q(x) + P.eps * ((this.units.length * 7919) % 5 - 2) / Q, y: q(y) + P.eps * ((this.units.length * 104729) % 5 - 2) / Q, vx: 0, vy: 0, ax: 0, ay: 0, pdx: 1, pdy: 0, want: 0, mode: 'idle', hold: false,
         order: { kind: 'idle' }, target: null, slot: null, side: 0, sideTtl: 0, blocked: 0, hp: TYPES[type].hp, cool: 0, dead: false, goalDist: 0,
         m: { rev: 0, wall: 0, still: 0, travel: 0, flips: 0, pushedOut: 0, stuck: 0 } };
       this.units.push(u); return u;
@@ -188,9 +195,9 @@
     near(u, R, out) { out.length = 0; const x0 = Math.floor((u.x - R) / 2), x1 = Math.floor((u.x + R) / 2), y0 = Math.floor((u.y - R) / 2), y1 = Math.floor((u.y + R) / 2); for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) { const b = this.hash.get((x << 12) | y); if (b) for (const o of b) if (o !== u) out.push(o); } return out; }
 
     // ---- layer 1: route query -> direction + remaining distance
-    route(u, gx, gy, fgx, fgy) { // (fgx, fgy): the group goal whose field serves this unit (coarse modes only)
+    route(u, gx, gy, fgx, fgy) { // (fgx, fgy): the group's goal; with P.groupField its field serves every unit of the group
       this.c.route++;
-      const B = this.beliefs[u.player], g = B.g, r = u.type.r, L = B.comp(r);
+      const B = this.beliefs[u.player], g = B.g, r = P.rq ? Math.ceil(u.type.r / P.rq - 1e-9) * P.rq : u.type.r, L = B.comp(r);
       let uc = g.cell(u.x, u.y);
       if (!L[uc]) { let best = 1e9, bc = -1; for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) { const c = uc + dy * g.w + dx; if (c >= 0 && c < L.length && L[c]) { const d = Math.hypot(g.cx(c) - u.x, g.cy(c) - u.y); if (d < best) { best = d; bc = c; } } } if (bc < 0) return { dx: 0, dy: 0, dist: 0, snapped: true, gx: u.x, gy: u.y }; uc = bc; }
       let gc = g.cell(gx, gy), snapped = false;
@@ -198,10 +205,10 @@
       const ddx = gx - u.x, ddy = gy - u.y, dd = Math.hypot(ddx, ddy);
       if (dd < 1e-9) return { dx: 0, dy: 0, dist: 0, snapped, gx, gy };
       if (g.los(u.x, u.y, gx, gy, r)) return { dx: ddx / dd, dy: ddy / dd, dist: dd, snapped, gx, gy };
-      let f, fc = gc;
-      if (!this.coarse) f = B.field(gc, r);
-      else { if (fgx !== undefined) { fc = g.cell(fgx, fgy); if (L[fc] !== L[uc]) fc = B.nearest(L[uc], r, fgx, fgy); }
-        f = this.coarse.field(u, B, fc, r, uc, fgx !== undefined); if (!f) { u.notReady = (u.notReady || 0) + 1; return { dx: ddx / dd, dy: ddy / dd, dist: dd, snapped, gx, gy, notReady: true }; } f = f.dist; }
+      let fc = gc; if ((P.groupField || this.coarse) && fgx !== undefined) { fc = g.cell(fgx, fgy); if (L[fc] !== L[uc]) fc = B.nearest(L[uc], r, fgx, fgy); }
+      let f;
+      if (!this.coarse) f = B.field(fc, r);
+      else { f = this.coarse.field(u, B, fc, r, uc, fgx !== undefined); if (!f) { u.notReady = (u.notReady || 0) + 1; return { dx: ddx / dd, dy: ddy / dd, dist: dd, snapped, gx, gy, notReady: true }; } f = f.dist; }
       let c = uc, tx = g.cx(uc), ty = g.cy(uc), seen = false;
       for (let s = 0; s < P.chain; s++) {
         let bn = -1, bd = f[c]; const x = c % g.w;
@@ -210,8 +217,6 @@
         if ((s & 1) === 1 || s < 2) { if (g.los(u.x, u.y, g.cx(c), g.cy(c), r)) { tx = g.cx(c); ty = g.cy(c); seen = true; } else if (seen) break; }
       }
       const ex = tx - u.x, ey = ty - u.y, el = Math.hypot(ex, ey) || 1;
-      // with a group field (coarse modes) f[uc] is the walking distance to the group goal: the remaining distance the stall
-      // rule compares with the group's arrival area (CR-§7.5), so it is used as is (P-1)
       return { dx: ex / el, dy: ey / el, dist: Math.max(dd, f[uc] * CS / 10 / (1 + 0)), snapped, gx, gy };
     }
 
@@ -234,7 +239,7 @@
       const { rho, hw } = this.ringGeom(u, T); if (!T.arcs) T.arcs = [];
       const K = Math.max(1, Math.floor(Math.PI / hw)), th0 = Math.atan2(u.y - T.y, u.x - T.x);
       if (T.phase === undefined) T.phase = th0;
-      const arcs = T.arcs.filter(e => e.u !== u).concat(this.statics(u, T, rho)).concat((T.deadArcs || []).filter(e => e.until > this.tick));
+      const arcs = T.arcs.filter(e => e.u !== u).concat(this.statics(u, T, rho));
       const free = (c) => { for (const e of arcs) if (Math.abs(angd(c, e.a)) < e.hw + hw - 1e-6) return false; return true; };
       const gap = () => { // lattice exhausted: any angular gap wide enough for one body, packed tightly against a neighbour
         if (!P.gapFill || !arcs.length) return null; const A = arcs.slice().sort((x, y) => x.a - y.a); let best = null, bd = 1e9;
@@ -243,24 +248,12 @@
         return best; };
       return { rho, hw, K, th0, free, gap };
     }
-    slotReq(u, T) {
-      const { rho, hw, K, th0, free, gap } = this.slotCands(u, T);
-      let best = null, bd = 1e9;
-      for (let i = 0; i < K; i++) { const c = angd(T.phase + i * 2 * Math.PI / K, 0), d = Math.abs(angd(c, th0)); if (d < bd - 1e-9 && free(c)) { bd = d; best = c; } }
-      if (best === null) best = gap();
-      if (best === null) { // steal the reservation of a unit that is much farther from its slot than we would be
-        let gain = 2.0, ev = null;
-        for (const e of T.arcs) { if (e.anch || e.u === u || e.hw < hw - 1e-6) continue; const sx = T.x + rho * Math.cos(e.a), sy = T.y + rho * Math.sin(e.a); const mine = Math.hypot(sx - u.x, sy - u.y), theirs = Math.hypot(sx - e.u.x, sy - e.u.y); if (theirs - mine > gain) { gain = theirs - mine; ev = e; } }
-        if (!ev) return false; best = ev.a; this.release(ev.u);
-      }
-      this.release(u); const e = { a: best, hw, u, anch: false }; T.arcs.push(e); u.slot = { T, e, rho }; return true;
-    }
     capacityLeft(u, T) { const { K, free, gap } = this.slotCands(u, T); for (let i = 0; i < K; i++) if (free(angd(T.phase + i * 2 * Math.PI / K, 0))) return true; return gap() !== null; }
-    acquire(u, R, wantFree) { // nearest enemy; melee prefers targets that still have ring capacity
+    acquire(u, R) { // nearest enemy; melee prefers targets that still have ring capacity
       let best = null, bs = 1e9; const tmp = this.near(u, R + 2, []);
       for (const o of tmp) {
         if (o.player === u.player || o.dead) continue; const d = Math.hypot(o.x - u.x, o.y - u.y) - o.type.r; if (d > R) continue;
-        let s = d; if (u.type.melee && P.slots) { if (!this.capacityLeft(u, o)) { if (wantFree) continue; s += 100; } }
+        let s = d; if (u.type.melee) { if (!this.capacityLeft(u, o)) s += 100; }
         if (s < bs - 1e-9) { bs = s; best = o; }
       }
       return best;
@@ -272,36 +265,17 @@
     }
     pursue(u, T) {
       const d = Math.hypot(T.x - u.x, T.y - u.y), reach = T.type.r + u.type.r + u.type.range;
-      let inRange = d <= reach + (u.mode === 'attack' ? 0.12 : 0.02);
-      if (u.type.melee && P.mfield && !(inRange && u.mode === 'attack')) { if (u.mode === 'attack') { this.release(u); this.mfDirty = true; } return this.seek(u, T); }
-      if (inRange && u.type.melee && P.slots && u.mode !== 'attack') { // melee: settle on the slot first so the ring packs tightly
-        if (!u.slot || u.slot.T !== T) this.slotReq(u, T);
-        if (u.slot && u.slot.T === T) { const sx = T.x + u.slot.rho * Math.cos(u.slot.e.a), sy = T.y + u.slot.rho * Math.sin(u.slot.e.a); if (Math.hypot(sx - u.x, sy - u.y) > 0.2 && u.blocked < 8) inRange = false; }
-      }
+      const inRange = d <= reach + (u.mode === 'attack' ? 0.12 : 0.02);
+      if (u.type.melee && !(inRange && u.mode === 'attack')) { if (u.mode === 'attack') { this.release(u); this.mfDirty = true; } return this.seek(u, T); } // melee: places come from the engagement field
       if (inRange) { // in range: anchor and fight
-        if (u.type.melee && P.slots) { const { rho, hw } = this.ringGeom(u, T), a = Math.atan2(u.y - T.y, u.x - T.x); if (!u.slot || u.slot.T !== T || !u.slot.e.anch || Math.abs(angd(u.slot.e.a, a)) > 0.05) { this.release(u); if (!T.arcs) T.arcs = []; for (const e of T.arcs.slice()) if (!e.anch && Math.abs(angd(e.a, a)) < e.hw + hw - 0.02) this.release(e.u); const e = { a, hw, u, anch: true }; T.arcs.push(e); u.slot = { T, e, rho }; } }
+        if (u.type.melee) { const { rho, hw } = this.ringGeom(u, T), a = Math.atan2(u.y - T.y, u.x - T.x); if (!u.slot || u.slot.T !== T || Math.abs(angd(u.slot.e.a, a)) > 0.05) { this.release(u); if (!T.arcs) T.arcs = []; const e = { a, hw, u, anch: true }; T.arcs.push(e); u.slot = { T, e, rho }; } }
         if (u.mode !== 'attack') this.mfDirty = true;
         u.mode = 'attack'; u.want = 0; u.waitT = 0;
         if (u.cool <= 0 && u.type.dmg > 0) { T.hp -= u.type.dmg; u.cool = u.type.cd; if (T.hp <= 0) this.kill(T); }
         return;
       }
-      let gx = T.x, gy = T.y; u.noDetour = false; u.sideHint = 0;
-      if (u.type.melee && P.slots) {
-        if (!u.slot || u.slot.T !== T) { if (!this.slotReq(u, T)) { // ring full: look elsewhere, else queue calmly
-            if ((u.id + this.tick) % 8 === 0 && u.order.kind !== 'attack') { const o = this.acquire(u, u.type.acq + 6, true); if (o && o !== T) { u.target = o; return this.pursue(u, o); } }
-            u.noDetour = true; u.waitT = (u.waitT || 0) + 1;
-            if (d <= reach + 2 * u.type.r + 1.2 || u.blocked > 4 || (u.pm === 'wait' && d <= reach + 8)) { u.mode = 'wait'; u.want = 0; u.blocked = 0; return; }
-          } }
-        if (u.slot) { const e = u.slot.e, lead = Math.min(1, d / u.type.speed) * P.lead; gx = T.x + T.ax * lead + u.slot.rho * Math.cos(e.a); gy = T.y + T.ay * lead + u.slot.rho * Math.sin(e.a); const da = angd(e.a, Math.atan2(u.y - T.y, u.x - T.x)); u.sideHint = Math.abs(da) > 0.15 ? (da > 0 ? -1 : 1) : 0;
-          for (const st of this.statics(u, T, u.slot.rho)) if (Math.abs(angd(st.a, e.a)) < st.hw + e.hw * 0.5) { u.noProg = 99; break; }
-          const sd = Math.hypot(gx - u.x, gy - u.y); // watchdog: a slot we make no progress towards is unusable for a while
-          if (u.slotBest === undefined || u.slotFor !== e || sd < u.slotBest - 0.2) { u.slotBest = sd; u.slotFor = e; u.noProg = 0; } else u.noProg++;
-          if (u.noProg > 40) { u.fails = (u.fails || 0) + 1; (T.deadArcs = T.deadArcs || []).push({ a: e.a, hw: e.hw * 0.6, u: null, until: this.tick + 120 * Math.min(8, u.fails) }); this.release(u); u.blocked = 0; u.slotBest = undefined; } }
-      }
-      let arrived = this.goTo(u, gx, gy, 0.03);
-      if (u.rt.snapped && u.slot) { this.release(u); arrived = this.goTo(u, T.x, T.y, 0.03); }
-      if (arrived) { u.mode = 'wait'; u.want = 0; } // nearest reachable point, target not in range: stand
-      else if (u.rt.snapped && !u.type.melee) { /* walking to the nearest reachable point */ }
+      u.noDetour = false; u.sideHint = 0;
+      if (this.goTo(u, T.x, T.y, 0.03)) { u.mode = 'wait'; u.want = 0; } // nearest reachable point, target not in range: stand
     }
     // ---- melee engagement field: walking distance to the nearest free attack place, shared by all seekers of one kind
     seek(u, T) {
@@ -315,7 +289,7 @@
         else if (dT <= reach + 0.02 && (sd <= 0.2 || u.blocked >= 8)) { u.mode = 'move'; return this.pursue2(u, TT); }
         let dx = tk.dx, dy = tk.dy, dist = tk.dist;
         if (tk.direct) { const gx = sx + TT.ax * lead, gy = sy + TT.ay * lead, gl = Math.hypot(gx - u.x, gy - u.y) || 1; dx = (gx - u.x) / gl; dy = (gy - u.y) / gl; dist = gl; }
-        u.pdx = dx; u.pdy = dy; u.want = Math.min(u.type.speed, dist / DT + 0.2); u.goalDist = dist; u.mode = 'move'; u.rt = { snapped: false }; u.fg = true; return;
+        u.pdx = dx; u.pdy = dy; u.want = Math.min(u.type.speed, dist / DT + 0.2); u.goalDist = dist; u.mode = 'move'; u.rt = { snapped: false }; u.fg = true; u.fgF = F; return;
       }
       // no place for this unit right now: queue calmly
       const d = Math.hypot(T.x - u.x, T.y - u.y), reach = T.type.r + u.type.r + u.type.range;
@@ -415,12 +389,12 @@
     think(u) {
       u.want = 0; u.noDetour = false; u.sideHint = 0; u.fg = false; const o = u.order; if (u.cool > 0) u.cool--;
       if (u.target && u.target.dead) u.target = null;
-      if (u.hold) { u.mode = 'idle'; const T = u.type.dmg ? this.acquire(u, u.type.range + u.type.r, false) : null; if (T && u.cool <= 0) { T.hp -= u.type.dmg; u.cool = u.type.cd; if (T.hp <= 0) this.kill(T); } return; }
+      if (u.hold) { u.mode = 'idle'; const T = u.type.dmg ? this.acquire(u, u.type.range + u.type.r) : null; if (T && u.cool <= 0) { T.hp -= u.type.dmg; u.cool = u.type.cd; if (T.hp <= 0) this.kill(T); } return; }
       if (o.kind === 'attack') { if (!o.target || o.target.dead) { u.order = { kind: 'idle' }; u.mode = 'idle'; return; } u.target = o.target; return this.pursue(u, o.target); }
       if (o.kind === 'idle' || o.kind === 'amove') {
         if (u.type.dmg > 0) {
-          if (!u.target && (u.id + this.tick) % 4 === 0) { const T = this.acquire(u, u.type.acq, false); if (T) { u.target = T; u.leashX = u.x; u.leashY = u.y; } }
-          else if (u.target && u.mode !== 'attack' && P.retarget && !(u.type.melee && P.mfield) && (u.id + this.tick) % 8 === 0) { const T = this.acquire(u, u.type.acq, false), sc = (o) => Math.hypot(o.x - u.x, o.y - u.y) - o.type.r + (u.type.melee && P.slots && !this.capacityLeft(u, o) ? 100 : 0);
+          if (!u.target && (u.id + this.tick) % 4 === 0) { const T = this.acquire(u, u.type.acq); if (T) { u.target = T; u.leashX = u.x; u.leashY = u.y; } }
+          else if (u.target && u.mode !== 'attack' && P.retarget && !u.type.melee && (u.id + this.tick) % 8 === 0) { const T = this.acquire(u, u.type.acq), sc = (o) => Math.hypot(o.x - u.x, o.y - u.y) - o.type.r;
             if (T && T !== u.target && sc(T) < sc(u.target) - 0.5) { this.release(u); u.target = T; } }
           if (u.target) { if (Math.hypot(u.x - u.leashX, u.y - u.leashY) > 21) { u.target = null; this.release(u); } else return this.pursue(u, u.target); }
         }
@@ -485,9 +459,12 @@
       else if (hitAny) {
         iv.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
         const merged = (hardOnly) => { let lo = 1, hi = -1, fl = 0; // union of blocked arcs connected to direction 0
-          for (let pass = 0; pass < 2; pass++) for (const e of iv) { if (hardOnly && !(e[2] & 4)) continue; if (lo > hi) { if (e[0] <= 0 && e[1] >= 0) { lo = e[0]; hi = e[1]; fl |= e[2]; } } else if (e[0] <= hi + 0.02 && e[1] >= lo - 0.02) { if (e[0] < lo) lo = e[0]; if (e[1] > hi) hi = e[1]; fl |= e[2]; } }
-          return lo <= hi ? [lo - 0.03, hi + 0.03, fl] : null; };
-        const feas = (a) => { if (Math.abs(a) > 3.0) return false; const dx = Math.cos(pa + a), dy = Math.sin(pa + a); return this.grid.wdAt(u.x + dx * 0.5, u.y + dy * 0.5) >= ur - 0.03 && this.grid.wdAt(u.x + dx * 1.1, u.y + dy * 1.1) >= ur - 0.03; };
+          for (let ch = true; ch;) { ch = false; // repeat until nothing joins: a chain of arcs can reach the union from either side
+            for (const e of iv) { if (hardOnly && !(e[2] & 4)) continue; if (lo > hi) { if (e[0] <= 0 && e[1] >= 0) { lo = e[0]; hi = e[1]; fl |= e[2]; ch = true; } } else if (e[0] <= hi + P.mergeTol && e[1] >= lo - P.mergeTol && (e[0] < lo || e[1] > hi)) { if (e[0] < lo) lo = e[0]; if (e[1] > hi) hi = e[1]; fl |= e[2]; ch = true; } } }
+          return lo <= hi ? [lo - P.arcWiden, hi + P.arcWiden, fl] : null; };
+        const F = u.fg && P.mfFeas ? u.fgF : null, occAt = (x, y) => { const i = Math.floor((x - F.x0) / F.c), j = Math.floor((y - F.y0) / F.c); return i >= 0 && j >= 0 && i < F.nx && j < F.ny && F.occ[j * F.nx + i] === 1; };
+        const feas = (a) => { if (Math.abs(a) > 3.0) return false; const dx = Math.cos(pa + a), dy = Math.sin(pa + a); if (F && (occAt(u.x + dx * 0.5, u.y + dy * 0.5) || occAt(u.x + dx * 1.1, u.y + dy * 1.1))) return false; // a field-guided unit treats the bodies stamped into its field like terrain
+          return this.grid.wdAt(u.x + dx * 0.5, u.y + dy * 0.5) >= ur - 0.03 && this.grid.wdAt(u.x + dx * 1.1, u.y + dy * 1.1) >= ur - 0.03; };
         const pick = (m, lim) => { // choose a side of a blocked arc, honouring the committed side; 0 = no usable side
           const wL = feas(m[1]), wR = feas(m[0]), fL = wL && m[1] <= lim, fR = wR && -m[0] <= lim; let s = u.side;
           if (s === 1 && !fL) s = (!wL && fR) ? -1 : 0; else if (s === -1 && !fR) s = (!wR && fL) ? 1 : 0;
@@ -549,7 +526,8 @@
     }
     clamp() {
       for (const u of this.units) { if (u.dead || u.hold) continue; // terrain always wins
-        for (let k = 0; k < 2; k++) { const w = this.grid.wdAt(u.x, u.y); if (w >= u.type.r) break; const e = 0.08, gx = this.grid.wdAt(u.x + e, u.y) - this.grid.wdAt(u.x - e, u.y), gy = this.grid.wdAt(u.x, u.y + e) - this.grid.wdAt(u.x, u.y - e), gl = Math.hypot(gx, gy); if (gl < 1e-9) break; u.x += gx / gl * (u.type.r - w); u.y += gy / gl * (u.type.r - w); u.wallHit = true; } }
+        const tr = P.rq && P.rqClamp ? Math.ceil(u.type.r / P.rq - 1e-9) * P.rq : u.type.r;
+        for (let k = 0; k < 2; k++) { const w = this.grid.wdAt(u.x, u.y); if (w >= tr) break; const e = 0.08, gx = this.grid.wdAt(u.x + e, u.y) - this.grid.wdAt(u.x - e, u.y), gy = this.grid.wdAt(u.x, u.y + e) - this.grid.wdAt(u.x, u.y - e), gl = Math.hypot(gx, gy); if (gl < 1e-9) break; u.x += gx / gl * (tr - w); u.y += gy / gl * (tr - w); u.wallHit = true; } }
     }
     shove(u, dx, dy, tangential, free) {
       if (tangential) { // anchored attacker: rotate about its target (range is preserved exactly); pushes from non-anchored friends are capped
@@ -559,7 +537,7 @@
       u.x += dx; u.y += dy;
     }
     step() {
-      this.tick++; this.rebuild(); if (P.mfield) this.meleeFields();
+      this.tick++; this.rebuild(); this.meleeFields();
       for (const s of this.structs) for (const p of [0, 1]) if (!s.seen[p]) for (const u of this.units) if (u.player === p && !u.dead) { const dx = Math.max(s.x0 - u.x, 0, u.x - s.x1), dy = Math.max(s.y0 - u.y, 0, u.y - s.y1); if (dx * dx + dy * dy < this.sight * this.sight) { s.seen[p] = 1; this.beliefs[p].rebuild(this, p); this.log.push([this.tick, 'reveal', p]); break; } }
       if (this.coarse) this.coarse.tick();
       const us = this.units;

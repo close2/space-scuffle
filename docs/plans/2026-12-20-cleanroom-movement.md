@@ -9,7 +9,7 @@ design onto the existing simulation, fixes the fixed-point forms, plans a protot
 prototype did not cover (charter §6, "Prototype new algorithms first"), and orders the work packages around the
 movement work already in flight.
 
-**Numbers.** Owner question **Q0261** (§15) and **Q0262** (P-1 arm, Amendment 2). Bugs **B-408 … B-411** (§13.2; B-412 released). Checksum schema **98,
+**Numbers.** Owner question **Q0261** (§15) and **Q0262** (P-1 arm, Amendment 2; closed (b), Amendment 6). Bugs **B-408 … B-411** (§13.2; B-412 released). Checksum schema **98,
 provisional**; it renumbers to the next free number at WP-C2, the first WP that adds hashed state. Deviations
 **D-ε1 … D-ε6** are sanctioned in the [Q0052](../questions/closed/0052-sanctioned-sc2-deviations.md) addendum of
 2026-12-20.
@@ -128,12 +128,12 @@ half by its path map.
   navmesh channel (TA* on known structures) as the corridor, fields inside its triangles' cells; (b) CR-§3.1's
   16×16-cell tile portal graph. Pre-registered criteria in §6 (P-1). Tie → (a), which reuses tested, fog-aware
   code. Either way the field layer and its interface `route(unit, goal) → (direction, remaining, snapped)` are
-  the same, so WP-C3 does not wait for P-1; WP-C4 does.
+  the same, so WP-C3 does not wait for P-1; WP-C4 does. *Resolved by Amendment 6 (b): arm (b), Q0262.*
 - **D-5. Fields and components are keyed by (player, belief version, radius class, goal cell)** and built from a
   per-tick budget counted in **cells expanded**, never wall-clock time (CR-§5 hard part 4). A unit whose field is
   not ready steers straight at its goal (CR-§3.1). Radius classes: the distinct `terrain_radius` values of the
   catalog, rounded up to the fine grid's 1/4 unit; the catalog has few, so the number of classes stays small
-  (WP-C3 asserts at most 8 and fails loudly above).
+  (WP-C3 asserts at most 8 and fails loudly above). *Replaced by D-5′, Amendment 6 (c): exact radii, routing radius = clamp radius.*
 - **D-6. Fine grid 1/4 world unit**, as the prototype (`CS = 0.25`). Maps are whole cells of one world unit, so the
   fine grid is 4× per axis; the wall-distance field is built once per terrain change, the belief overlay per
   player.
@@ -245,6 +245,7 @@ exists for performance (a bound on work per tick), it carries a `// PERFORMANCE 
 | `retarget` | retarget until first shot, every 8 ticks, 0.5 nearer | `cleanroom.retarget_period_ticks: 8`, `retarget_margin: 0.5` | P-0 adds (CR-§7.5 measured it once) |
 | `mfield`, `mfEvery` 8, `mfRounds` 3, `mfRanks` 3, `mfSpill`, `mfHard` | engagement field switch, rebuild period, rounds, rows, spill, hard stamping | consts, field always on; rounds capped at one per tick (CR-§8) | P-0 adds each |
 | `steering` | layer 3 master switch (ablation only) | not switchable in Rust | P-0 adds |
+| *Amendment 6 (e) adds `groupField`, `mfFeas`, `mergeTol`, `arcWiden` and deletes `slots`, `mfield` and the reservation path.* | | | |
 | `queueGap` 0.15, `gapFill`, `routeOwnsHold`, `closeUp` | standing-row gap, gap offers, holders in route grid, close-up (off) | consts; `closeUp` is off in the prototype and is **deleted** unless P-0 shows a use | P-0 adds |
 
 ## 6. Prototype steps before Rust
@@ -260,6 +261,7 @@ with a regression elsewhere).
 |---|---|---|---|
 | **P-0** | Ablation rows for the 19 tunables without one (the `steering` master switch included) (§5.2); delete tunables that change nothing | no (measurement) | each row run on dev + `held(777, 3)` as `run.js ablate`; "changes nothing" = every family metric within run-to-run identity (the prototype is deterministic, so any change counts) |
 | **P-1** | Coarse route level (D-4): arm (a) navmesh-channel corridor, arm (b) 16×16 tile portal graph; both with fields only inside the corridor, cached by (belief version, goal cell, radius class), built from a cells-expanded budget; "not ready → steer straight" | **yes** | on a 256×256 map with the canyon's features scaled and the 400-unit choke: cells expanded per order ≤ 10 % of a full-map field; worst tick ≤ budget; every existing scenario within §9.4; route length within 5 % of the full-map field's; tie → (a). Arm (a) models the navmesh as a JS port of a CDT corridor over the same obstacles (no claim beyond corridor shape) |
+| **P-1c** | Component labels from the tile portal graph (per-tile regions, union–find over portal nodes, dirty-tile relabel); Amendment 6 (d) | **yes** | Amendment 6 (d): exact partition, unchanged behaviour, cost ≤ 10 % of a flood per belief change; test seed 9,700,002 |
 | **P-2** | Unit–structure radius smaller than unit–unit radius; Follow and Patrol orders | Follow/Patrol: **no** — they compose existing layers (goal = followed unit's predicted position; patrol = alternating move goals) and port 5.0.14 rules already in the code (`follow.rs`); the radius split **yes** (route classes and clamp by terrain radius, contact by collision radius) | radius split: `t_mixed` with big units of terrain radius < collision radius pass gaps the terrain radius fits and no others; all scenarios within §9.4. Follow/Patrol get Rust scenario tests only (§8.3) |
 | **P-3** | Turn rates, non-instant acceleration (workers), B-92's lateral-acceleration friction circle | **yes** (they change steering's feasible set) | with each unit's `turn_rate`/`acceleration`/lateral limit from a sample of catalog rows: reversals and side flips per family ≤ 1.2× the baseline, no new incomplete case, no scenario's completion time worse than 1.15×; record the B-92 effect per family |
 | **P-4** | Ranged "any position in range" engagement field (B-408) | **yes** | 32 firing cases (validation seed) plus the saturated-line case of CR-§6 item 3: units still repositioning at the end ≤ 1 case; worst unit ≤ 16 reversals; attackers in range ≥ the sticky-target figure (41 of 44); field cost per tick ≤ the melee field's measured cost (CR-§8) |
@@ -280,7 +282,9 @@ stated.
 | **WP-C1** | Fixed-point kernels, pure: rounding helpers, pseudo-angle, disc tangents, arc build/split/merge, truncated hit test, slot table and generator test; T-F1, T-F2 | M | — |
 | **WP-C2** | Pipeline skeleton: `MovementPipeline::Cleanroom`, the `cleanroom` rules section (parsed, validated), `CleanroomMemory` on `Entity` (hashed; **schema bump**, 98 provisional → next free), snapshot struct, empty layer stubs that are *errors* if selected (no silent fallback); checksum byte-literal tests | S | WP-C1 |
 | **WP-C3** | `sim_map::fields`: `WallDistanceField` (signed EDT, bilinear sample, gradient), belief passability (terrain + known structures + holder stamps), component labels per radius class, Dijkstra field with wall cost and bucket queue, sphere trace, chain walk; full-map fields only (P-1 not needed); T-F3, T-F5; `sim_map` unit and integration tests | L | WP-C1 |
-| **WP-C4** | Route layer with the coarse level chosen by P-1, field cache keyed per D-5, cells-expanded budget, "not ready → straight"; T-F4 | M | P-1, WP-C3 |
+| **WP-C0b** | Harness follow-up: `friendsDisplaced`, `wallBefore`/`wallInside`, `TRICKY` variants (Amendment 6 (f)) | S | WP-C0 |
+| **WP-C3b** | Exact radius classes, routing radius = clamp radius (D-5′, Amendment 6 (c)); stale amendment citations | S | WP-C3 |
+| **WP-C4** | Route layer with the tile portal graph (Amendment 6 (b)), labels per P-1c, field cache keyed per D-5′, cells-expanded budget, "not ready → straight"; T-F4 | M | P-1, P-1c, WP-C3b |
 | **WP-C5** | Steer + contact + clamp (layers 3–5) and integration with instant acceleration, on full-map fields: families blocked, choke, head-on, unreachable, fog, and the adversarial list's movement-only cases pass their bars (§9.4); `Cleanroom` golden replay added to the determinism jobs | L | WP-C2, WP-C3 (WP-C4 for the 256×256 rows) |
 | **WP-C6** | Locomotion of P-2/P-3: terrain vs collision radius split, turn rates, acceleration/deceleration, B-92's friction circle at the commit site (§12.2), Follow and Patrol under `Cleanroom` | M | P-2, P-3, WP-C5 |
 | **WP-C7** | Intent: target choice with retargeting until the first shot, leash, group destination spots, fallback arrival, latched unreachable wait, lead pursuit, the melee engagement field (local grid, multi-source Dijkstra, assignment ≤ 1 round per tick, window cap, standing rows); families surround and firing pass | L | WP-C5 |
@@ -368,6 +372,8 @@ speed 0.5), so Rust and prototype numbers are comparable.
 ### 9.4 Bars (prototype numbers, `node run.js sum dev` / `tricky` / validation seed 20261219 on Node.js v20.19.2,
 recorded in `tools/prototypes/movement/README.md` and evidence §P)
 
+*Replaced by Amendment 6 (a) (owner 2026-12-20): new bars and a re-recorded prototype column. The table below is history.*
+
 A Rust family passes when, on the development set and on each validation seed, every row holds. Tolerances absorb
 the lattice difference (D-7) and the coarse route level; they were fixed before any Rust measurement.
 
@@ -414,6 +420,8 @@ next round (never fixed in the same round).
   amend.
 - **S-C5** (WP-C8): the test tier shows a new failure class not seen in development or validation → report, do not
   switch the default in that round; the next round may.
+- **S-C7** (P-1c, Amendment 6 (d)): component labels from the portal graph differ from the flood's partition or change
+  any result → WP-C4 keeps the whole-map flood per belief version and an owner question is filed.
 - **S-C6** (any): a rule the owner marked firm (holder displacement, enemy push) measures non-zero → stop; it is a
   bug, never a tolerance.
 
@@ -517,7 +525,7 @@ and unchanged. WP-C4 marks them accordingly.
 top (Q0093 (c): at most +60 % instructions over the legacy pipeline and ≥ 50 ticks/s). Options: (a) **default:**
 instructions ≤ `Horizon` + 25 % on every throughput row and ≥ 50 ticks/s on the 400-unit rows; (b) charter floor
 only (25 ticks/s); (c) a stricter bar (no more instructions than `Horizon`). Filed as
-`docs/questions/open/0261-cleanroom-cost-bar.md`. Q0262 (P-1 arm) is open since Amendment 2.
+`docs/questions/open/0261-cleanroom-cost-bar.md`. Q0262 (P-1 arm) was asked in Amendment 2 and closed (b) in Amendment 6.
 
 ## 16. Out of scope
 
@@ -533,7 +541,7 @@ only (25 ticks/s); (c) a stricter bar (no more instructions than `Horizon`). Fil
 
 | Kind | Used | Released |
 |---|---|---|
-| Questions | Q0260 (closed, owner decisions), Q0261 (open, cost bar) | Q0262 (open since Amendment 2, P-1 arm) |
+| Questions | Q0260 (closed, owner decisions), Q0261 (open, cost bar) | Q0262 (closed (b), Amendments 2 and 6) |
 | Bugs | B-408, B-409, B-410, B-411 | B-412 (the leash's unmodelled `AcquireLeashResetRadius` and `AcquireMovementLimit` are already a recorded minor difference in B-142) |
 | Checksum schema | 98 provisional (WP-C2; renumbers then) | — |
 | Deviations | D-ε1 … D-ε6 (Q0052 addendum 2026-12-20) | — |
@@ -544,7 +552,7 @@ only (25 ticks/s); (c) a stricter bar (no more instructions than `Horizon`). Fil
 **A3-n**), 4 = WP-C3 (its "Amendment 2", A2-n → **A4-n**), 5 = WP-C2 (its "Amendment 2", A2-n → **A5-n**). Code
 comments written before the renumbering still cite the old numbers: `cleanroom/arcs.rs` and `cleanroom/fixed.rs`
 ("Amendment 1" = Amendment 3) and `sim_map/src/fields/lattice.rs` ("Amendment 2 A2-1" = A4-1); WP-C3b corrects them
-(Amendment 6 (g)). `cleanroom_rules_tests.rs`' "P-0 Amendment 1" is unchanged.
+(Amendment 6 (c)). `cleanroom_rules_tests.rs`' "P-0 Amendment 1" is unchanged.
 
 ## Amendment 1 (2026-12-20, prototype step P-0): ablation result, §5.2 last column
 
@@ -577,8 +585,8 @@ closed.
 
 P-1 built both arms of D-4 in the prototype (`coarse.js`, the canyon map ×4 in `bigmap.js`, driver `p1.js`). Their
 readings of the criteria were committed before any run. Frozen build `a892069b`. Evidence:
-`docs/evidence/2026-12-20-cleanroom-movement-p1.md`, the P-1 section of this plan's evidence file; merge it into
-`docs/evidence/2026-12-20-cleanroom-movement.md` as §P-1 when that file lands from `cleanroom-wp1`.
+`docs/evidence/2026-12-20-cleanroom-movement.md` §P-1 (written as a separate `-p1.md` file and merged there on branch
+`cleanroom-reply`).
 
 - **Result.** Arm (a), the Delaunay channel, uses 51 % of a whole-map field per order on the 400-unit canyon scene and
   fails criterion 1. Arm (b), the 16×16-cell tile portal graph, uses 7.7 % and passes it. Both arms pass the budget and
@@ -721,3 +729,151 @@ on branch `cleanroom-wp3` and was renumbered when the branches met, see the numb
   the memory unhashed at schema 94 every golden replay and checksum pin reproduced (`golden_replay_tests`,
   `horizon_pocket`, `horizon_wp21`, `horizon_wp23`, `battle_27_in_small`, `fixture_tests`); the four goldens and the
   fifteen pins are re-recorded once at 98 (schema bytes and the constant memory bytes only).
+
+## Amendment 6 (2026-12-20, branch `cleanroom-reply`): the design author's reply, loosened bars, tile route, exact radius classes
+
+The design's author answered the port's feedback (`docs/research/movement-cleanroom/FEEDBACK-FROM-SPACE-SCUFFLE.md`)
+in [`REPLY-TO-SPACE-SCUFFLE.md`](../research/movement-cleanroom/REPLY-TO-SPACE-SCUFFLE.md) (cited **CR-R§n**) and
+updated CR-§3.1, §3.3, §5, §6 and §7.6 and the prototype. Both are imported (`docs/research/movement-cleanroom/`,
+`tools/prototypes/movement/`; our P-1 files `coarse.js`, `bigmap.js`, `p1.js` and the fingerprint are kept, and the
+merged prototype reproduces the author's `sum dev` and `tricky` output bit for bit). Owner, 2026-12-20 (chat):
+"please read REPLY-TO-SPACE-SCUFFLE.md from the other agent. loosening the checks as specified is accepted by me."
+Recorded in [Q0260](../questions/closed/0260-cleanroom-movement.md) (addendum) and
+[Q0262](../questions/closed/0262-cleanroom-coarse-route-arm.md) (closed, answer (b)). New prototype baseline: README,
+`node run.js sum dev` fingerprint `af45a318`.
+
+### (a) §9.4 bars replaced
+
+**Why.** CR-§7.6 measured that the old §9.4 rows fail the unchanged design against itself: moving every start position
+by at most 1/2048 of a unit (`P.eps` 1) fails 36 rows over 16 seed sets, more than one field per group goal (20).
+Single worst units and single-case ratios other than choke flow are noise; sums over a seed set are stable.
+
+**Two principles** (CR-R, "Proposal for the bars"): ratios against the prototype only for quantities with a small
+noise floor (flow per choke case; attackers and fill time *summed over a seed set*); worst-unit and maximum values
+only as loose absolute caps. **The Rust build is judged as one more perturbed run** of the prototype: the integer
+lattice (D-7) moves single-case numbers as much as `eps` does, so no extra Rust tolerance is added on top.
+
+**Bars**, per seed set (the development set, and each validation seed 20261219, 9,600,001 … 9,600,004 on its own);
+these replace §9.4's table:
+
+| Family | Bar for `Cleanroom` |
+|---|---|
+| All | attackers pushed out of range **0**, holder moved **0** (exact; S-C6 unchanged) |
+| Blocked | unchanged: rev 0, flips 0, worst detour ≤ 1.20, friends displaced ≤ 0.05 |
+| Unreachable | unchanged: rev 0, travel after rest 0 |
+| Choke | all complete; rev/1k ≤ 1.0; worst unit ≤ 5; flow per case ≥ 0.85× prototype; max overlap ≤ 0.45 |
+| Surround | unfinished ≤ 1; rev/1k ≤ 6; attackers summed over the set ≥ 0.95× prototype; fill time summed ≤ 1.15× prototype; enemy overlap ≤ 0.10; max overlap ≤ 0.50 |
+| Firing | unfinished ≤ 2; rev/1k ≤ 1.2 |
+| Head-on | all complete; rev/1k ≤ 1.2; worst unit ≤ 8 |
+| Fog | all complete; rev/1k ≤ 0.8; worst unit ≤ 5 |
+| Adversarial | unchanged from §9.4 (the reply does not address it): same completions as `tricky`; times ≤ 1.25×; revMax ≤ max(2×, 4); `t_chase` and `t_overtake_push` (both variants) report only (B-410). The list now includes the reply's variants `t_xcross {"n":40,"cols":5}`, `t_xcross {"n":12,"typeB":"brute"}`, `t_overtake_push {"w":4,"n":20}` |
+| Report, do not gate | worst unit in surround and firing (the author saw up to 108 and 24); deep-overlap pair-ticks (`ovBig`); wall contact before/inside the gap; frozen ticks at discovery in fog; side flips |
+
+§9.4's other rows (all-family `enemyOv` ≤ 0.03, `ovBig` ≤ 2×, firing "all in range", surround attackers per case,
+revMax ≤ 1.5× ratios) are withdrawn.
+
+**Prototype reference, re-recorded** from the current prototype (`groupField: true`, Node.js v20.19.2,
+`node run.js sum dev` / `sum held <seed>`; raw output in the evidence file §P-R). Never run on test seeds.
+
+| Set | Choke rev/1k · worst · maxOv · flow sum (min case) | Surround unfinished · rev/1k · att sum · fill sum · enemyOv · maxOv · worst | Firing unfinished · rev/1k · worst | Head-on rev/1k · worst | Fog rev/1k · worst | Blocked detour |
+|---|---|---|---|---|---|---|
+| dev | 0.77 · 1 · 0.338 · 50.13 (11.31) | 0 · 3.79 · 58 · 9.3 · 0 · 0.22 · 13 | 0 · 0.40 · 5 | 0.20 · 1 | 0.00 · 0 | 1.051 |
+| 20261219 | 0.61 · 2 · 0.261 · 123.44 (10.16) | 0 · 2.68 · 293 · 53.6 · 0.025 · 0.35 · 30 | 0 · 0.68 · 11 | 0.60 · 2 | 0.31 · 2 | 1.148 |
+| 9,600,001 | 0.62 · 2 · 0.335 · 106.37 (9.64) | 0 · 2.44 · 373 · 50.9 · 0.003 · 0.207 · 31 | 0 · 0.67 · 5 | 0.60 · 3 | 0.34 · 3 | 1.085 |
+| 9,600,002 | 0.61 · 3 · 0.255 · 114.71 (7.67) | 0 · 1.86 · 276 · 54.3 · 0.007 · 0.223 · 26 | **2** · 0.67 · 8 | 0.60 · 3 | 0.37 · 2 | 1.082 |
+| 9,600,003 | 0.58 · 2 · 0.357 · 79.93 (6.13) | 0 · 5.03 · 276 · 59.1 · 0.036 · 0.372 · 108 | 0 · 0.48 · 17 | 0.73 · 3 | 0.44 · 2 | 1.125 |
+| 9,600,004 | 0.44 · 2 · 0.265 · 102.20 (8.25) | 0 · 2.20 · 290 · 48.5 · 0.007 · 0.232 · 26 | 0 · 0.49 · 5 | 0.56 · 3 | 0.45 · 2 | 1.031 |
+
+The prototype passes every bar on every set (the two unfinished firing cases on 9,600,002 are the saturated line,
+B-408, at the cap of 2). Blocked and unreachable: rev 0, friends displaced 0 everywhere; `pushedOut` and
+`holdMoved` 0 in all 297 cases.
+
+### (b) Route form: the tile portal graph (D-4 resolved, Q0262 (b))
+
+D-4's tie rule is superseded by the owner's answer. **WP-C4 ports arm (b)**: a portal graph per radius class over
+16×16 fine-cell tiles (4×4 world units), built at map load (about 4.4 whole-map fields of work per class; a
+`PERFORMANCE RATIONALE` block), corridor-limited fields keyed (player, belief version, radius class, goal cell), one
+per group goal, a resumable Dijkstra from a per-tick budget in cells expanded (prototype 8192), "not ready → steer
+straight", `extAttach` 4, dirty-tile repair (changed cells + radius + wall fade) from the same budget on each belief
+change, and component labels from the graph ((d)). Arm (a) and its band-limit prototype step are dropped; S-C3 is
+spent (P-1 met its criteria with arm (b) on 1, 2 and 4, criterion 3 being the accepted group-field cost). Amendment
+2's "new item" (group-field cost) is closed: the author measured choke flow −2.4 % in total and accepted it
+(CR-R§1a); nothing replaces the per-spot spread, and the new prototype column already contains it. §13.1's navmesh
+route rows (B-141, B-146, B-149, B-154, B-255, B-258, B-259, B-267, B-397) are therefore superseded under `Cleanroom`;
+WP-C4 marks them, WP-C8 closes them with evidence.
+
+### (c) D-5 replaced: routing radius = clamp radius, exact classes (WP-C3b)
+
+**D-5′.** Fields and components stay keyed by (player, belief version, radius class, goal cell) and built from the
+cells-expanded budget. **The radius a unit is routed with is the radius the terrain clamp holds it to**
+(`StanceLocomotion::terrain_radius`), and **radius classes are the exact distinct terrain radii** of the catalog,
+not rounded to a quarter unit. CR-§3.1 / CR-R§3 measured D-5's rounding: with the class radius used for routing and
+the real radius for the clamp, flow fell to 0.85× (53 of 123 choke cases below 0.85×) and choke reversals tripled;
+rounding both closes gaps 0.75–1.0 wide for radius-0.375 units (`t_sleeper`, `t_holdchoke` stop in front). If the
+catalog ever has more than 8 distinct terrain radii, WP-C3's assertion fails loudly and an owner question asks
+whether to merge classes (rounding route *and* clamp, accepting the closed gaps as a product decision). This also
+settles P-2's routing radius: route by the terrain radius.
+
+**WP-C3b (S, new; fix of cleanroom-wp4's A4-4).** In `sim_map::fields` the class clearance is the exact terrain
+radius on the field's 1/64 scale, rounded **up** to 1/64 only where a radius is not a multiple of 1/64 (WP-C5's clamp
+uses the same class value, so route and clamp agree); the quarter-unit rounding and the sentence "the catalog's 0.375
+shares the 0.5 class" go. Tests: a gap a radius-0.375 class fits and a 0.5 class does not is passable for the first
+and not the second (components and cost field); the class list of the shipped catalog and of the test fixture has
+no rounding and at most 8 entries. It also corrects the three stale amendment citations in code comments named in
+the numbering note above Amendment 1 (`cleanroom/arcs.rs`, `cleanroom/fixed.rs` → Amendment 3;
+`fields/lattice.rs` → Amendment 4 A4-1). No golden replay moves (`Cleanroom` is not the default).
+
+### (d) Component labels from the portal graph: prototype step P-1c (before WP-C4)
+
+CR-§3.1 now requires it and nobody has prototyped it (charter §6, new algorithm). **P-1c** (JavaScript only, in
+`coarse.js` beside the tile graph): label regions inside each tile per radius class, join them with a union–find
+over portal nodes, and on a belief change relabel only the dirty tiles and redo the union over the graph; `B.comp(r)`
+answers "same component?" and the component snap from these labels when `P.compGraph` is on (default off until
+P-1c's verdict). Pre-registered criteria, fixed before any run:
+
+1. **Exact.** For every radius class, the partition of passable cells equals the whole-map flood's (label values may
+   differ, the equivalence classes may not) after map load and after every belief change, on every case of the
+   development set, `tricky`, validation seeds 20261219 and 9,600,001 … 9,600,004 and the canyon ×4 scenes
+   `big_fog` and `big_multi`: **0 mismatches**.
+2. **Behaviour unchanged.** With `compGraph` on, `node run.js sum dev`, `tricky` and the five validation sets print
+   the same results and fingerprints as with it off (the labels feed only equality tests and the snap scan, whose
+   order is by cell index, not by label value).
+3. **Cost.** Map load: labelling ≤ 1 whole-map flood of cell visits per class (on top of the portal scan). Belief
+   change, summed over `big_fog` and `big_multi`: mean cells relabelled per change ≤ 10 % of a whole-map flood, and
+   no change touches more than its dirty tiles' cells plus one pass over the graph's portal nodes.
+4. **Test seed:** one run on 9,700,002 on the frozen build (criteria 1 and 2 only), reported verbatim.
+
+If criterion 1 or 2 fails, WP-C4 keeps the whole-map flood per belief version (WP-C3's `components`) with a
+`PERFORMANCE RATIONALE` stating the cost, and files an owner question; if only 3 fails, the measurement is recorded
+and WP-C4 ports the graph labels anyway when they are cheaper than the flood (stop rule **S-C7**).
+
+### (e) §5.2 tunables
+
+| Prototype `P` | Meaning | Rust home | Ablation row |
+|---|---|---|---|
+| `groupField` true | one route field per group goal | always on, not switchable (WP-C4) | `fieldPerSpot` |
+| `mfFeas` true | a field-guided melee unit picks a side only where its engagement field's stamped map is open, at the terrain's two probe points (CR-§3.3; removed the endless shake of seed 8,800,009) | always on (WP-C7, with the engagement field) | `noFieldFeas` |
+| `mergeTol` 0.02 rad | arcs closer than this are one obstacle (the sliver is narrower than any heading error) | const `ARC_MERGE_TOLERANCE` (pseudo-angle; WP-C1's `join`) | `noMergeTol` |
+| `arcWiden` 0.03 rad | the chosen edge lies this far outside its arc, so the next tick does not graze the same body | const `ARC_WIDEN` (pseudo-angle) | `noMergeTol` (both 0: firing unfinished 11 → 17 of 363) |
+| `eps`, `rq`, `rqClamp` | measurement only (noise floor; radius-class rounding) | **not ported** | `quarterRadiusClasses`, `quarterRadiusClassesClamp` |
+
+**Deleted, do not port** (the author removed them with bit-identical results on 144 cases): `slots`, `mfield`, the
+per-unit reservation path (`slotReq`, take-over, the progress watchdog, dead arcs), and `closeUp`, `queueGap`
+(Amendment 1). §5.2's rows `slots` and `mfield` read accordingly: places come only from the engagement field;
+`slotPad` stays as `PLACE_PAD`. The arc merge is the exact connected component (CR-R§2), as WP-C1 built (A3-5).
+`run.js ablate` now has 43 variants (baseline included) (the P-0 rows minus `noSlots`/`noMfield`, plus the author's).
+
+### (f) WP-C0b: harness follow-up (S)
+
+Port to `sim_fixtures::harness::cleanroom` what the prototype added: `friendsDisplaced` in the blocked family (the
+maximum of the scene's `postsMoved`, printed beside `worstDetour`); `wallBefore` / `wallInside` in the choke family
+(unit-ticks of a moving unit with wall contact, centre before the wall's face `x < 32` or past it; the default scene
+gives 15 / 85 in the author's single run); and the adversarial list as `TRICKY` with its three parameter variants
+((a)). The evidence's table format gains the columns of (a). Tests: the metrics on the default scenes match the
+prototype's output for the same cases (the harness's existing comparison tests).
+
+### (g) Order of work after this amendment
+
+**P-1c ∥ (WP-C3b + WP-C0b) → WP-C4 → WP-C5 → WP-C6 / WP-C7 → WP-C8 …** WP-C4 depends on P-1c's verdict (labels) and
+WP-C3b (exact classes); WP-C5 builds on WP-C4's route layer (its 256×256 rows need it anyway). P-2 … P-4 may run beside
+any of these (prototype only). Next test seed after P-1c: 9,700,003.

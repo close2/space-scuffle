@@ -32,9 +32,9 @@
     g.rect(32, 0, 32 + len, 16 - gapW / 2); g.rect(32, 16 + gapW / 2, 32 + len, 32); sim.ready();
     const us = block(sim, type, 0, n, 12, 16, cols, 1.1, R);
     sim.order(us, { kind: 'move', x: 52, y: 16 });
-    let first = 0, last = 0;
-    return { sim, max: 1500, movers: us, done: () => { const c = us.filter(u => u.x > 32 + len).length; if (c > 0 && !first) first = sim.tick; if (c === n && !last) last = sim.tick; return allIdle(us); },
-      check: () => ({ through: us.filter(u => u.x > 32 + len).length + '/' + n, flow: last ? +((n - 1) / ((last - first) / 25)).toFixed(2) : 0, passT: last }) };
+    let first = 0, last = 0, wallBefore = 0, wallInside = 0;
+    return { sim, max: 1500, movers: us, done: () => { for (const u of us) if (u.wallHit && u.mode === 'move') { if (u.x < 32) wallBefore++; else wallInside++; } const c = us.filter(u => u.x > 32 + len).length; if (c > 0 && !first) first = sim.tick; if (c === n && !last) last = sim.tick; return allIdle(us); },
+      check: () => ({ through: us.filter(u => u.x > 32 + len).length + '/' + n, flow: last ? +((n - 1) / ((last - first) / 25)).toFixed(2) : 0, passT: last, wallBefore, wallInside }) };
   };
 
   // 3. melee surround
@@ -182,7 +182,7 @@
     sim.order(A, { kind: 'move', x: 50, y: 33 }); sim.order(B, { kind: 'move', x: 50, y: 7 }); const us = A.concat(B); const sp = sim.units[0].type.speed, vB = B[0].type.speed;
     return { sim, max: 1500, movers: us, done: () => allIdle(us), check: () => ({ arrived: us.filter(u => u.order.arrived).length + '/' + us.length, freeRunTicks: Math.round(Math.hypot(42, 26) / Math.min(sp, vB) * 25), meanPathRatio: +(us.reduce((a, u) => a + u.m.travel, 0) / us.length / Math.hypot(42, 26)).toFixed(3) }) }; };
 
-  if (typeof module !== 'undefined' && module.exports) require('./bigmap.js').register(S, Sim, rng); // P-1 large-map scenes (Node only: they read the map file)
   const api = { S, rng };
+  if (typeof module !== 'undefined' && module.exports) require('./bigmap.js').register(S, Sim, rng); // P-1 large-map scenes (Node only: they read the map file)
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.MoveScen = api;
 })(typeof window !== 'undefined' ? window : globalThis);

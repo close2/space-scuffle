@@ -34,3 +34,17 @@ its §4 proposes?
    [Q0052](0052-sanctioned-sc2-deviations.md) dated 2026-12-20. They take effect with the clean-room pipeline (plan
    WP-C8, when it becomes the default); until then the existing pipeline keeps D-α … D-δ. Unchanged and firm: Hold
    Position never moves; enemies never push.
+
+## Addendum (owner, 2026-12-20, chat): the acceptance bars are loosened
+
+After the port's feedback (`docs/research/movement-cleanroom/FEEDBACK-FROM-SPACE-SCUFFLE.md`) the design's author
+showed that the plan's §9.4 bars fail the unchanged design against itself once start positions move by 1/2048 of a
+unit, and proposed new bars ([`REPLY-TO-SPACE-SCUFFLE.md`](../../research/movement-cleanroom/REPLY-TO-SPACE-SCUFFLE.md),
+"Proposal for the bars"). Owner: "please read REPLY-TO-SPACE-SCUFFLE.md from the other agent. loosening the checks as
+specified is accepted by me."
+
+**Resolution.** Plan `docs/plans/2026-12-20-cleanroom-movement.md` Amendment 6 (a) replaces the §9.4 bars by the
+reply's table, with its two principles (ratios against the prototype only for quantities with a small noise floor;
+worst-unit and maximum values only as loose absolute caps) and its rule that the Rust build is judged as one more
+perturbed run. The firm rules are unchanged: attackers pushed out of range 0 and Hold Position displacement 0, exactly.
+The same answer settles Q0262 as (b).

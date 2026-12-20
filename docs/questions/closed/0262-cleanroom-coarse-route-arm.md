@@ -7,7 +7,7 @@
 ## Question
 
 Before porting, the plan prototyped two ways to keep route fields small on large maps
-(evidence `docs/evidence/2026-12-20-cleanroom-movement-p1.md`):
+(evidence `docs/evidence/2026-12-20-cleanroom-movement.md` §P-1):
 
 - **arm (a)**: a corridor made of navmesh triangles (the kind of mesh the game already has);
 - **arm (b)**: a corridor made of 4×4-unit tiles joined by portals.
@@ -45,3 +45,19 @@ will take a look." The problems are written up for the clean-room design's autho
 `/scratch/spacescuffle/movement-cleanroom/FEEDBACK-FROM-SPACE-SCUFFLE.md` (group-field spread, mesh corridor size,
 unmentioned costs, the prototype arc-merge bug, open choices). Until that review comes back: no P-1b, no WP-C4, and
 no arm is chosen; the default (a) is suspended. Answer here when the review is in.
+
+## Answer (owner, 2026-12-20, chat)
+
+**(b), the tile portal graph.** The design's author answered the feedback in
+[`REPLY-TO-SPACE-SCUFFLE.md`](../../research/movement-cleanroom/REPLY-TO-SPACE-SCUFFLE.md) §1b ("Agreed. The design
+specifies tiles (§3.1), not a mesh; port arm (b)."), and the owner accepted that reply: "please read
+REPLY-TO-SPACE-SCUFFLE.md from the other agent. loosening the checks as specified is accepted by me."
+
+## Resolution
+
+2026-12-20, branch `cleanroom-reply`, plan `docs/plans/2026-12-20-cleanroom-movement.md` **Amendment 6**: arm (b) is
+the route form; WP-C4 ports the 16×16-cell tile portal graph per radius class with dirty-tile repair. Component labels
+come from the portal graph (per-tile regions, union–find over portal nodes, dirty-tile relabel), prototyped first as
+step P-1c. Criterion 3's failures were the group field's cost, which the author measured as choke flow −2.4 % in total
+and accepted; the §9.4 reference column is re-recorded from the current prototype (`groupField: true`) and the bars
+are replaced (Q0260 addendum).

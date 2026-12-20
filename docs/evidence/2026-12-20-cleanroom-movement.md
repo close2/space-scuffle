@@ -6,6 +6,8 @@ scenario builders, unit types, generator and metrics (`tools/prototypes/movement
 the port makes (§1), how each CR-§9 metric is read from world state (§1.2), and one information-only run of every
 ported scene under `Horizon` next to the prototype's numbers (§2). Development set, the adversarial list and
 validation seed 20261219 only; no test-tier seed (9,700,001+) and no forbidden held-out set was run.
+Two prototype sections follow: §P-1 (prototype step P-1, the coarse route level; §P-1.4 is its one test-seed run,
+9,700,001) and §P-R (the prototype reference after the design author's reply, plan Amendment 6 (a)).
 
 ## 1. Lattice: what the port rounds
 
@@ -130,3 +132,322 @@ prototype is run on the same seeds before WP-C8); its README records only the de
 Against CR-§7.1's prototype outcomes: `t_pocket` does not arrive under `Horizon` in 900 ticks (prototype: 8 s,
 0 reversals); `t_plug` keeps moving after 16 s (50.4 units, 30 reversals; prototype: none); the others arrive.
 `crowd400` (the scale scene, `run.js perf`) is ported and builds but is not part of a set and was not run.
+
+## P-1. Prototype step P-1: coarse route level (moved here from `2026-12-20-cleanroom-movement-p1.md`, plan Amendment 2)
+
+
+### P-1.1 Pre-registration (written and committed before any arm was run)
+
+The criteria are the plan's (§6, P-1). The interpretations below fix what each word means in the prototype. They were
+committed before the first measurement of either arm and are not changed afterwards; any later doubt is written as a
+note next to the result, never as a new reading.
+
+**Arms.** `P.coarse` selects the route level; `full` (the default) is the unchanged prototype (one whole-map Dijkstra
+per destination spot, unbudgeted), so the README baseline and every §9.4 reference number stay reproducible.
+
+- `mesh` — arm (a): a Delaunay triangulation of the belief grid's obstacle outlines (outline lattice points at every
+  outline corner and every second lattice point along straight outline runs; points are integers, so the orientation
+  and in-circle tests are exact in doubles). It is a *conforming* stand-in for the CDT (no constrained-edge
+  recovery); triangles are classified free when they hold a passable cell. Channel search: Dijkstra over free
+  triangles from the goal triangle, cost = distance between successive edge midpoints, an edge usable by radius r when
+  the largest wall clearance sampled along it is ≥ r. Corridor cells = the channel triangles' cells, dilated by
+  `P.dil` = 4 fine cells (1 world unit).
+- `tile` — arm (b): 16×16 fine-cell tiles (4×4 world units, CR-§3.1's "16×16 cells" read as cells of the 1/4-unit
+  grid the fields use); one portal per maximal run of cell pairs passable for r across a tile edge, nodes on both
+  sides; intra-tile edge costs by Dijkstra inside the tile with the field's own cost; per radius class. Channel
+  search: Dijkstra over portal nodes from the goal tile until every target's best entry is fixed (stop when the popped
+  key ≥ every target's best `node cost + 10 × octile distance`). Corridor cells = the cells of the channel tiles.
+- Both: one field per **group goal** (not per destination spot), cached by (belief version, goal cell, radius class);
+  the corridor is the union of the channels from every unit of the ordering group; the Dijkstra runs only on corridor
+  cells; a unit outside a ready field's cells asks for an extension (its own channel added; the settled border cells
+  re-expanded). All field, search-cell and tile-maintenance work runs from a per-tick budget counted in **cells
+  expanded** (`P.budget` = 8192 by default, chosen before any measurement as roughly 0.3 ms at CR-§8's estimated
+  30–40 ns per cell); a field that is not ready makes the unit steer straight at its goal (D-5). `fullGroup` (whole-map
+  field per group goal, same budget) is the control that separates "group goal + budget" from "corridor".
+
+**Large-map scenarios** (`bigmap.js`): `assets/maps/showcase_canyon.scmap.ron` read at run time and scaled 4× to 256×256
+world units (1024×1024 fine cells): unpathable cells are rock, level changes are 1-unit cliff walls except along ramps.
+- `big_choke` — the criterion scene: 400 runners in the south-west high ground ordered to the north-east high ground;
+  the route crosses both ramps, the middle ground past the plateau, and the north-east ramp is closed by the 400-unit
+  choke of `crowd400` (a 3-unit wall with a 6-unit gap).
+- `big_fog` — 120 runners on the same route with three structures the player has not seen standing on it, so the
+  belief version changes during the order.
+- `big_multi` — eight groups of 25 (six of runners, two of radius-1 brutes: two radius classes) ordered at tick 1 to
+  eight different goals, re-ordered at tick 500 (budget contention).
+
+**Criteria, as measured.**
+1. *Cells expanded per order ≤ 10 % of a full-map field:* for each order, the cells expanded for all fields of its
+   (player, goal cell, radius class) over the order's life — every belief version, every extension, plus the tile
+   arm's goal-tile search cells — divided by the cells one whole-map field from the same goal settles on the initial
+   belief grid. Must hold for every order of `big_choke` (the criterion scene) and is reported for `big_fog` and
+   `big_multi`. Tile-graph maintenance during play, triangulation rebuilds, component labels and abstract nodes are
+   reported beside it, not added (both arms' load-time builds are excluded alike).
+2. *Worst tick ≤ budget:* the largest number of cells expanded in one tick (fields + search cells + tile maintenance)
+   ≤ `P.budget`, in every large scene and every existing scene.
+3. *Every existing scenario within §9.4:* the development set, the adversarial list and each validation seed of §9.3
+   (20261219 and 9,600,001–9,600,004, `held(seed, 8)`), run with the arm, checked row by row against the §9.4 bars with the `full` run as the prototype reference
+   (`node p1.js check <arm>`); rows whose metric `run.js` does not compute (friends displaced, wall contact *before*
+   the gap) are checked on the nearest computed metric and say so.
+4. *Route length within 5 % of the full-map field's:* in `big_choke`, every 8th unit by id walks as a point (0.25-unit
+   steps, terrain clamp, no other units) from its start to the group goal following the route query, once with the
+   whole-map field and once with the arm's field; the sum of the arm's lengths ≤ 1.05 × the sum of the full field's.
+   The worst unit's ratio is reported.
+
+**Choice.** An arm passes when all four hold. Exactly one passes → that arm. Both pass, or neither → (a) (the plan's
+tie rule), with the failures reported. **Ablations** (reported, not deciding): arm (a) vs (b); budget 2048 / 8192 /
+32768 / unlimited; `fullGroup`; arm (a) dilation 0 and 8; stale-field fallback (`P.stale`: keep the previous belief
+version's field until the new one is ready, instead of steering straight).
+
+**Seeds.** Development and validation as §9.3 (validation seeds 20261219 and 9,600,001–9,600,004). The single test-seed
+run on the frozen build uses seed **9,700,001** (`node run.js sum held 9700001` with the chosen arm and with `full`),
+run once after the choice, reported verbatim, nothing fixed afterwards.
+
+### P-1.2 Development iterations (before the freeze)
+
+The large scenes and the validation seeds are development and validation tiers (§9.3); changes made after looking at
+them are listed here with the numbers that drove them. The criteria and their readings (P-1.1) did not change.
+
+- **Iteration 0** (first run of both arms; working tree before `a892069b`, which differs only by Changes 1–3): `big_choke` cells per order / full-map field:
+  tile **0.128** (109,766 / 857,792; 167 corridor tiles at the start, 80 extensions adding 162 tiles), mesh **0.512**;
+  route length 0.995 / 0.993; worst tick = budget. Extension then meant a new channel search from the goal to the stray
+  unit, which often laid a parallel lane.
+- **Change 1, both arms (`P.extAttach` = 4):** a unit outside the corridor is first joined to the nearest corridor
+  element by a breadth-first walk over element adjacency (at most 4 steps); only if none is found is a channel searched
+  from the goal. Tile: 0.128 → **0.077**; mesh: 0.512 → 0.512 (its extensions were few). Kept as the default.
+- **Change 2, both arms:** field heap keys `dist × 2^20 + cell`, so equal costs settle in cell order as in
+  `sim.js buildField` (the guide's tie-break rule). No metric changed on the diagnostic seeds.
+- **Change 3, both arms:** with a group field, the remaining distance the stall rule compares with the group's arrival
+  area is the walking distance to the **group goal** (it was that distance minus the goal–spot offset). No metric changed.
+- **Diagnosis of criterion 3** (validation seeds 20261219, 9,600,001, 9,600,002): the same regression rows appear with
+  `fullGroup` at unlimited budget, with fields built synchronously on request (`P.sync`), with the own spot's field
+  inside the arrival radius (`spotNear`, deleted: identical numbers) and with Change 2 or 3. The cause is the **group-goal
+  field** itself (one field per group, CR-§8): all units descend the same field and lose the lane spread that per-spot
+  fields gave through chokes (choke flow, one firing case's reversals). It is not caused by the corridor, the budget or
+  the one-tick "not ready" delay.
+
+Frozen build: **`a892069b`** (`tools/prototypes/movement/`, defaults `budget` 8192, `tile` 16, `dil` 4, `extAttach` 4).
+Raw outputs: `~/scratch/cleanroom-p1/F/` (not in the repository; every number below re-runs with the README commands).
+
+### P-1.3 Results on the frozen build
+
+#### Large map (`node p1.js report`; one row per run, 400 units in `big_choke`, 120 in `big_fog`, 200 in `big_multi`)
+
+| run | ticks | done | orders: cells / full-map field (ratio) | worst tick / budget | not-ready unit-ticks | route sum arm/full (worst unit) | rev/1k, revMax | ext (attached) | abstract nodes | maint cells | load-time (tile init cells / mesh points, ms) |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| choke_fullGroup_b0 | 3766 | 400/400 | 857792/857792 (1) | 857792 / ∞ | 400 | 1.0001 (1.0004) | 0.16, 10 | 0 (0) | 0 | 0 | 0 / 0 |
+| choke_fullGroup_b8192 | 3807 | 400/400 | 857792/857792 (1) | 8192 / 8192 | 42000 | 1.0001 (1.0004) | 0.28, 17 | 0 (0) | 0 | 0 | 0 / 0 |
+| choke_mesh_att0 | 3823 | 400/400 | 438922/857792 (0.5117) | 8192 / 8192 | 21609 | 0.9934 (0.9938) | 0.43, 12 | 9 (0) | 13950 | 0 | 5904 / 688 |
+| choke_mesh_b0 | 3793 | 400/400 | 435513/857792 (0.5077) | 435513 / ∞ | 400 | 0.9934 (0.9938) | 0.26, 9 | 0 (0) | 3622 | 0 | 5904 / 683 |
+| choke_mesh_b2048 | 3944 | 400/400 | 451355/857792 (0.5262) | 2048 / 2048 | 88065 | 0.9934 (0.9938) | 1.07, 22 | 33 (13) | 19459 | 0 | 5904 / 752 |
+| choke_mesh_b32768 | 3804 | 400/400 | 435513/857792 (0.5077) | 32768 / 32768 | 5600 | 0.9934 (0.9938) | 0.28, 10 | 0 (0) | 3622 | 0 | 5904 / 739 |
+| choke_mesh_b8192 | 3823 | 400/400 | 438922/857792 (0.5117) | 8192 / 8192 | 21609 | 0.9934 (0.9938) | 0.43, 12 | 9 (8) | 4786 | 0 | 5904 / 645 |
+| choke_mesh_dil0 | 3783 | 400/400 | 418024/857792 (0.4873) | 8192 / 8192 | 20408 | 0.9916 (0.9921) | 0.36, 12 | 8 (7) | 3638 | 0 | 5904 / 635 |
+| choke_mesh_dil8 | 3827 | 400/400 | 454110/857792 (0.5294) | 8192 / 8192 | 22400 | 0.9951 (0.9955) | 0.40, 12 | 0 (0) | 3622 | 0 | 5904 / 660 |
+| choke_tile_att0 | 3698 | 400/400 | 109766/857792 (0.128) | 8192 / 8192 | 2880 | 0.9947 (0.9975) | 0.37, 12 | 80 (0) | 369543 | 0 | 3740468 / 0 |
+| choke_tile_b0 | 3800 | 400/400 | 66456/857792 (0.0775) | 42231 / ∞ | 469 | 0.9947 (0.9977) | 0.37, 23 | 69 (66) | 12073 | 0 | 3740468 / 0 |
+| choke_tile_b2048 | 3795 | 400/400 | 70350/857792 (0.082) | 2048 / 2048 | 9288 | 0.9947 (0.9977) | 0.39, 12 | 78 (71) | 12087 | 0 | 3740468 / 0 |
+| choke_tile_b32768 | 3832 | 400/400 | 67757/857792 (0.079) | 32768 / 32768 | 864 | 0.9947 (0.9977) | 0.28, 10 | 64 (59) | 12066 | 0 | 3740468 / 0 |
+| choke_tile_b8192 | 3835 | 400/400 | 66198/857792 (0.0772) | 8192 / 8192 | 2473 | 0.9947 (0.9977) | 0.34, 14 | 73 (71) | 12078 | 0 | 3740468 / 0 |
+| fog_mesh | 2576 | 120/120 | 1060051/857792 (1.2358) | 8192 / 8192 | 15840 | — | 0.35, 4 | 0 (0) | 10682 | 0 | 24444 / 3008 |
+| fog_mesh_stale | 2530 | 120/120 | 1012789/857792 (1.1807) | 8192 / 8192 | 6480 | — | 0.15, 3 | 0 (0) | 8237 | 0 | 18208 / 2131 |
+| fog_tile | 2444 | 120/120 | 140747/857792 (0.1641) | 8192 / 8192 | 2090 | — | 0.30, 3 | 46 (38) | 35507 | 35524 | 3740468 / 0 |
+| fog_tile_stale | 2428 | 120/120 | 134716/857792 (0.157) | 8192 / 8192 | 526 | — | 0.26, 3 | 45 (41) | 35145 | 35524 | 3740468 / 0 |
+| multi_mesh | 3362 | 200/200 | max 0.517 over 11 keys | 8192 / 8192 | 18185 | — | 0.42, 14 | 57 (10) | 45806 | 0 | 5904 / 652 |
+| multi_mesh_b2048 | 3941 | 200/200 | max 0.4572 over 11 keys | 2048 / 2048 | 97600 | — | 0.38, 13 | 231 (35) | 38979 | 0 | 5904 / 643 |
+| multi_tile | 3229 | 200/200 | max 0.0543 over 10 keys | 8192 / 8192 | 1397 | — | 0.41, 7 | 169 (168) | 77535 | 0 | 7387714 / 0 |
+| multi_tile_b2048 | 3264 | 200/200 | max 0.0617 over 10 keys | 2048 / 2048 | 5183 | — | 0.51, 9 | 176 (161) | 77424 | 0 | 7387714 / 0 |
+
+Notes: `fullGroup` is the no-corridor control. Tile-arm load-time work (portal scan + intra-tile costs for every tile,
+per radius class) is 3.74 M cells per radius class, i.e. about 4.4 whole-map fields, done once per map; mesh load
+time is 5,904 outline points (645–750 ms in JavaScript). In `big_fog` every reveal bumps the belief version: the tile
+arm's dirty-tile maintenance (35,524 cells) runs from the budget; the mesh is re-triangulated whole (3 s in total). Both
+arms rebuild the component labels per version (whole map; a WP-C4 item for either arm). Mesh corridors stay large
+because a Delaunay triangulation with points only on obstacle outlines has a few huge triangles over open ground
+(largest 41,574 cells); dilation 0 or 8 moves the ratio only between 0.487 and 0.529.
+
+#### Existing scenarios (§9.4, `node p1.js check <arm> <full>`, 334 rows over dev, tricky and five validation seeds)
+
+The `full` reference fails 4 rows against itself (absolute bars on seeds 9,600,002–9,600,003: firing incomplete 2,
+surround enemyOv 0.033 and maxOv 0.43, fog revMax 3). Rows beyond those:
+
+| Arm | Fails | Rows the reference passes but the arm fails |
+|---|---|---|
+| tile | 10 | 20261219 choke flow case 3 18.64/22 (0.847); 9,600,001 firing revMax 21 vs 4; 9,600,002 choke ovBig 22 vs 8; 9,600,003 choke maxOv 0.353; 9,600,004 choke flow case 5 15.57/18.33 (0.849), fog revMax 3 |
+| mesh | 10 | 9,600,001 firing revMax 26 vs 4; 9,600,002 choke ovBig 19 vs 8, fog revMax 3; 9,600,003 choke maxOv 0.363; 9,600,004 choke flow case 5 0.849, firing revMax 20 vs 10 |
+| fullGroup (control) | 7 | 20261219 choke flow 0.847; 9,600,001 firing revMax 26 vs 4; 9,600,003 choke maxOv 0.388 (+ 9,600,004 fog revMax 3 counted with the reference rows) |
+
+Development set and adversarial list: no failing row for either arm. Budget ablation on the development set: tile and
+mesh at 2048, 32768 and unlimited all pass every row; worst tick 2048 at budget 2048; unlimited needs at most 7,036
+(tile) and 32,742 (mesh) cells in one tick. Worst tick over every existing case at the default budget: 8,192 for both.
+
+#### Criteria
+
+| Criterion | arm (a) mesh | arm (b) tile |
+|---|---|---|
+| 1. cells per order ≤ 10 % (`big_choke`) | **0.512 — fail** | **0.077 — pass** (big_fog 0.164, big_multi max 0.054: reported) |
+| 2. worst tick ≤ budget | pass (8,192 / 8,192 everywhere) | pass |
+| 3. existing scenarios within §9.4 | **fail** (6 rows) | **fail** (6 rows) |
+| 4. route length ≤ 1.05 × full | pass (0.9934, worst unit 0.9938) | pass (0.9947, worst unit 0.9977) |
+
+**Choice by the pre-registered rule: neither arm passes all four → arm (a).** Arm (b) passes three of four criteria, and
+arm (a) passes two. Criterion 3 fails for both arms and for the control for the same shared reason (P-1.2). The rule is
+applied as written. [Q0262](../questions/open/0262-cleanroom-coarse-route-arm.md) asks the owner whether to keep that
+result (default) or port arm (b) (recommended).
+
+### P-1.4 Test seed (run once on `a892069b`, after the choice; nothing changed afterwards)
+
+`node run.js sum held 9700001`, verbatim. Reference (`full`):
+
+```
+blocked   cases=8 incomplete=0 rev/1k=0.00 revMax=0 flips/1k=0.00 wall/1k=0.0 stuck/1k=0.0 maxOv=0 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0 worstDetour=1.09
+choke     cases=8 incomplete=0 rev/1k=0.54 revMax=2 flips/1k=0.02 wall/1k=12.9 stuck/1k=0.6 maxOv=0.276 ovBig=25 enemyOv=0 pushedOut=0 holdMoved=0 flow=7.47,16.98,8.33,14.39,12.81,10.98,9.12,13.64
+surround  cases=8 incomplete=0 rev/1k=2.53 revMax=18 flips/1k=0.27 wall/1k=0.0 stuck/1k=6.8 maxOv=0.279 ovBig=33 enemyOv=0.004 pushedOut=0 holdMoved=0 fillSecs=5.7,5.3,7.3,4.4,4,4.6,7.2,4.5 att=58/92,39/73,37/98,18/62,30/106,13/116,44/76,49/97
+firing    cases=8 incomplete=0 rev/1k=0.81 revMax=19 flips/1k=0.15 wall/1k=0.0 stuck/1k=8.5 maxOv=0.251 ovBig=60 enemyOv=0 pushedOut=0 holdMoved=0
+headon    cases=8 incomplete=0 rev/1k=0.55 revMax=3 flips/1k=0.61 wall/1k=0.0 stuck/1k=10.9 maxOv=0.158 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0
+unreach   cases=8 incomplete=0 rev/1k=0.00 revMax=0 flips/1k=0.00 wall/1k=1.4 stuck/1k=0.0 maxOv=0 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0
+fog       cases=8 incomplete=0 rev/1k=0.47 revMax=3 flips/1k=0.07 wall/1k=15.8 stuck/1k=4.2 maxOv=0.172 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0
+FINGERPRINT 41e8f393 cases=56
+```
+
+Chosen arm (a) (`P_OVERRIDE='{"coarse":"mesh"}'`):
+
+```
+blocked   cases=8 incomplete=0 rev/1k=0.00 revMax=0 flips/1k=0.00 wall/1k=0.0 stuck/1k=0.0 maxOv=0 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0 worstDetour=1.09
+choke     cases=8 incomplete=0 rev/1k=0.45 revMax=3 flips/1k=0.02 wall/1k=9.7 stuck/1k=0.4 maxOv=0.22 ovBig=7 enemyOv=0 pushedOut=0 holdMoved=0 flow=7.18,17.65,8.2,13.57,12.97,10.47,9.45,12.77
+surround  cases=8 incomplete=0 rev/1k=2.53 revMax=18 flips/1k=0.27 wall/1k=0.0 stuck/1k=6.8 maxOv=0.279 ovBig=33 enemyOv=0.004 pushedOut=0 holdMoved=0 fillSecs=5.7,5.3,7.3,4.4,4,4.6,7.2,4.5 att=58/92,39/73,37/98,18/62,30/106,13/116,44/76,49/97
+firing    cases=8 incomplete=0 rev/1k=0.81 revMax=14 flips/1k=0.17 wall/1k=0.0 stuck/1k=8.5 maxOv=0.252 ovBig=59 enemyOv=0 pushedOut=0 holdMoved=0
+headon    cases=8 incomplete=0 rev/1k=0.55 revMax=3 flips/1k=0.61 wall/1k=0.0 stuck/1k=10.9 maxOv=0.158 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0
+unreach   cases=8 incomplete=0 rev/1k=0.00 revMax=0 flips/1k=0.00 wall/1k=0.9 stuck/1k=0.0 maxOv=0 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0
+fog       cases=8 incomplete=0 rev/1k=0.42 revMax=2 flips/1k=0.02 wall/1k=15.0 stuck/1k=5.3 maxOv=0.157 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0
+FINGERPRINT 848c0999 cases=56
+```
+
+Against the §9.4 rows: no regression. Choke flow is 0.94–1.04 × the reference per case, ovBig 7 vs 25, firing revMax
+14 vs 19, fog revMax 2 vs 3; surround, headon and blocked are unchanged. Arm (b) was not run on the test seed (the
+pre-registration names the chosen arm only). The next prototype step rotates to seed 9,700,002.
+
+## P-R. Prototype reference after the design author's reply (plan Amendment 6 (a), 2026-12-20)
+
+Prototype as imported on branch `cleanroom-reply` (the author's 2026-12-20 tree with our P-1 files; `groupField: true`),
+Node.js v20.19.2. Never run on test seeds. Output verbatim (`node run.js sum dev`, `node run.js sum held <seed>`).
+
+### P-R dev
+
+```
+blocked   cases=5 incomplete=0 rev/1k=0.00 revMax=0 flips/1k=0.00 wall/1k=0.0 stuck/1k=0.0 maxOv=0 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0 worstDetour=1.051 friendsDisplaced=0
+choke     cases=3 incomplete=0 rev/1k=0.77 revMax=1 flips/1k=0.06 wall/1k=10.6 stuck/1k=0.4 maxOv=0.338 ovBig=14 enemyOv=0 pushedOut=0 holdMoved=0 flow=18.4,11.31,20.42 wallBefore=29 wallInside=300
+surround  cases=2 incomplete=0 rev/1k=3.79 revMax=13 flips/1k=0.55 wall/1k=0.0 stuck/1k=6.3 maxOv=0.22 ovBig=8 enemyOv=0 pushedOut=0 holdMoved=0 fillSecs=5.3,4 att=58/100,0/100
+firing    cases=1 incomplete=0 rev/1k=0.40 revMax=5 flips/1k=0.40 wall/1k=0.0 stuck/1k=6.2 maxOv=0.162 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0
+headon    cases=2 incomplete=0 rev/1k=0.20 revMax=1 flips/1k=0.71 wall/1k=0.0 stuck/1k=3.7 maxOv=0.168 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0
+unreach   cases=2 incomplete=0 rev/1k=0.00 revMax=0 flips/1k=0.00 wall/1k=1.4 stuck/1k=0.0 maxOv=0 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0
+fog       cases=2 incomplete=0 rev/1k=0.00 revMax=0 flips/1k=0.00 wall/1k=13.9 stuck/1k=0.3 maxOv=0.126 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0
+FINGERPRINT af45a318 cases=17
+```
+
+### P-R 20261219
+
+```
+blocked   cases=8 incomplete=0 rev/1k=0.00 revMax=0 flips/1k=0.00 wall/1k=0.0 stuck/1k=0.0 maxOv=0 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0 worstDetour=1.148 friendsDisplaced=0
+choke     cases=8 incomplete=0 rev/1k=0.61 revMax=2 flips/1k=0.09 wall/1k=8.2 stuck/1k=0.1 maxOv=0.261 ovBig=8 enemyOv=0 pushedOut=0 holdMoved=0 flow=15.48,19.44,18.64,13.57,11.88,13.27,21,10.16 wallBefore=38 wallInside=605
+surround  cases=8 incomplete=0 rev/1k=2.68 revMax=30 flips/1k=0.34 wall/1k=0.0 stuck/1k=11.2 maxOv=0.35 ovBig=26 enemyOv=0.025 pushedOut=0 holdMoved=0 fillSecs=7.8,5,9.8,4.4,9.2,7.3,6.8,3.3 att=46/46,39/51,56/110,29/48,33/104,51/84,23/57,16/42
+firing    cases=8 incomplete=0 rev/1k=0.68 revMax=11 flips/1k=0.31 wall/1k=0.0 stuck/1k=10.2 maxOv=0.292 ovBig=59 enemyOv=0 pushedOut=0 holdMoved=0
+headon    cases=8 incomplete=0 rev/1k=0.60 revMax=2 flips/1k=0.38 wall/1k=0.0 stuck/1k=15.5 maxOv=0.187 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0
+unreach   cases=8 incomplete=0 rev/1k=0.00 revMax=0 flips/1k=0.00 wall/1k=1.4 stuck/1k=0.0 maxOv=0 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0
+fog       cases=8 incomplete=0 rev/1k=0.31 revMax=2 flips/1k=0.03 wall/1k=15.7 stuck/1k=2.0 maxOv=0.144 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0
+FINGERPRINT 23b992b4 cases=56
+```
+
+### P-R 9600001
+
+```
+blocked   cases=8 incomplete=0 rev/1k=0.00 revMax=0 flips/1k=0.00 wall/1k=0.0 stuck/1k=0.0 maxOv=0 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0 worstDetour=1.085 friendsDisplaced=0
+choke     cases=8 incomplete=0 rev/1k=0.62 revMax=2 flips/1k=0.01 wall/1k=14.2 stuck/1k=0.6 maxOv=0.335 ovBig=39 enemyOv=0 pushedOut=0 holdMoved=0 flow=14.18,17.5,14.02,12.69,9.64,9.87,17.22,11.25 wallBefore=126 wallInside=1278
+surround  cases=8 incomplete=0 rev/1k=2.44 revMax=31 flips/1k=0.34 wall/1k=0.0 stuck/1k=8.7 maxOv=0.207 ovBig=8 enemyOv=0.003 pushedOut=0 holdMoved=0 fillSecs=8.2,6.8,5.9,2.8,7.8,5.5,8.6,5.3 att=62/119,38/114,76/89,16/104,24/51,70/101,25/57,62/62
+firing    cases=8 incomplete=0 rev/1k=0.67 revMax=5 flips/1k=0.22 wall/1k=0.0 stuck/1k=8.8 maxOv=0.247 ovBig=42 enemyOv=0 pushedOut=0 holdMoved=0
+headon    cases=8 incomplete=0 rev/1k=0.60 revMax=3 flips/1k=0.26 wall/1k=0.0 stuck/1k=2.4 maxOv=0.204 ovBig=1 enemyOv=0 pushedOut=0 holdMoved=0
+unreach   cases=8 incomplete=0 rev/1k=0.00 revMax=0 flips/1k=0.00 wall/1k=1.4 stuck/1k=0.0 maxOv=0 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0
+fog       cases=8 incomplete=0 rev/1k=0.34 revMax=3 flips/1k=0.00 wall/1k=15.1 stuck/1k=2.5 maxOv=0.152 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0
+FINGERPRINT f3d3c170 cases=56
+```
+
+### P-R 9600002
+
+```
+blocked   cases=8 incomplete=0 rev/1k=0.00 revMax=0 flips/1k=0.00 wall/1k=0.0 stuck/1k=0.0 maxOv=0 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0 worstDetour=1.082 friendsDisplaced=0
+choke     cases=8 incomplete=0 rev/1k=0.61 revMax=3 flips/1k=0.06 wall/1k=12.2 stuck/1k=0.4 maxOv=0.255 ovBig=3 enemyOv=0 pushedOut=0 holdMoved=0 flow=20.5,7.67,18.27,15.74,8.23,11.41,12.8,20.09 wallBefore=68 wallInside=987
+surround  cases=8 incomplete=0 rev/1k=1.86 revMax=26 flips/1k=0.29 wall/1k=0.0 stuck/1k=12.2 maxOv=0.223 ovBig=3 enemyOv=0.007 pushedOut=0 holdMoved=0 fillSecs=3.7,13.1,4.1,5.2,11.9,5.5,7.3,3.5 att=16/57,47/91,19/107,40/48,54/54,14/60,44/64,42/44
+firing    cases=8 incomplete=2 rev/1k=0.67 revMax=8 flips/1k=0.34 wall/1k=0.1 stuck/1k=10.5 maxOv=0.267 ovBig=71 enemyOv=0 pushedOut=0 holdMoved=0
+     INCOMPLETE {"n":42,"foesN":10,"type":"lancer","seed":592050} -> ticks=700 timedOut=true rev=63 revMax=8 flips=31 wallTicks=14 stuckTicks=733 stillTravel=36.27 maxOv=0.267 ovAt=0:move/move ovBig=26 enemyOv=0 wallPen=0 attacking=31/42 pushedOut=0 holdMoved=0 stillMoving=7 msPerTick=2.593 units=53 coarse=null
+     INCOMPLETE {"n":34,"foesN":10,"type":"lancer","seed":226415} -> ticks=700 timedOut=true rev=22 revMax=4 flips=16 wallTicks=14 stuckTicks=471 stillTravel=6.55 maxOv=0.248 ovAt=0:move/move ovBig=21 enemyOv=0 wallPen=0 attacking=31/34 pushedOut=0 holdMoved=0 stillMoving=3 msPerTick=0.771 units=45 coarse=null
+headon    cases=8 incomplete=0 rev/1k=0.60 revMax=3 flips/1k=0.55 wall/1k=0.0 stuck/1k=9.8 maxOv=0.191 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0
+unreach   cases=8 incomplete=0 rev/1k=0.00 revMax=0 flips/1k=0.00 wall/1k=1.4 stuck/1k=0.0 maxOv=0 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0
+fog       cases=8 incomplete=0 rev/1k=0.37 revMax=2 flips/1k=0.04 wall/1k=15.5 stuck/1k=1.0 maxOv=0.172 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0
+FINGERPRINT 17978fa9 cases=56
+```
+
+### P-R 9600003
+
+```
+blocked   cases=8 incomplete=0 rev/1k=0.00 revMax=0 flips/1k=0.00 wall/1k=0.0 stuck/1k=0.0 maxOv=0 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0 worstDetour=1.125 friendsDisplaced=0
+choke     cases=8 incomplete=0 rev/1k=0.58 revMax=2 flips/1k=0.08 wall/1k=13.3 stuck/1k=1.1 maxOv=0.357 ovBig=30 enemyOv=0 pushedOut=0 holdMoved=0 flow=6.13,9.06,14.1,16.78,11.75,6.89,6.29,8.93 wallBefore=270 wallInside=1064
+surround  cases=8 incomplete=0 rev/1k=5.03 revMax=108 flips/1k=0.52 wall/1k=0.0 stuck/1k=18.9 maxOv=0.372 ovBig=77 enemyOv=0.036 pushedOut=0 holdMoved=0 fillSecs=8.3,6.1,4.6,7.7,8.7,7.7,5.7,10.3 att=29/99,20/101,30/120,26/110,35/87,25/84,58/101,53/72
+firing    cases=8 incomplete=0 rev/1k=0.48 revMax=17 flips/1k=0.12 wall/1k=0.0 stuck/1k=5.5 maxOv=0.265 ovBig=29 enemyOv=0 pushedOut=0 holdMoved=0
+headon    cases=8 incomplete=0 rev/1k=0.73 revMax=3 flips/1k=0.42 wall/1k=0.0 stuck/1k=10.7 maxOv=0.18 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0
+unreach   cases=8 incomplete=0 rev/1k=0.00 revMax=0 flips/1k=0.00 wall/1k=1.4 stuck/1k=0.0 maxOv=0 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0
+fog       cases=8 incomplete=0 rev/1k=0.44 revMax=2 flips/1k=0.02 wall/1k=15.8 stuck/1k=3.6 maxOv=0.16 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0
+FINGERPRINT a43cb191 cases=56
+```
+
+### P-R 9600004
+
+```
+blocked   cases=8 incomplete=0 rev/1k=0.00 revMax=0 flips/1k=0.00 wall/1k=0.0 stuck/1k=0.0 maxOv=0 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0 worstDetour=1.031 friendsDisplaced=0
+choke     cases=8 incomplete=0 rev/1k=0.44 revMax=2 flips/1k=0.03 wall/1k=13.4 stuck/1k=0.8 maxOv=0.265 ovBig=20 enemyOv=0 pushedOut=0 holdMoved=0 flow=14.33,10.54,8.25,10.66,15.57,9,17.57,16.28 wallBefore=188 wallInside=1186
+surround  cases=8 incomplete=0 rev/1k=2.20 revMax=26 flips/1k=0.33 wall/1k=0.0 stuck/1k=8.8 maxOv=0.232 ovBig=4 enemyOv=0.007 pushedOut=0 holdMoved=0 fillSecs=4.2,6.2,4.2,7.8,8.8,5.4,4.2,7.7 att=22/70,19/53,13/102,52/69,46/94,61/61,29/63,48/48
+firing    cases=8 incomplete=0 rev/1k=0.49 revMax=5 flips/1k=0.21 wall/1k=0.0 stuck/1k=8.3 maxOv=0.245 ovBig=25 enemyOv=0 pushedOut=0 holdMoved=0
+headon    cases=8 incomplete=0 rev/1k=0.56 revMax=3 flips/1k=0.38 wall/1k=0.0 stuck/1k=8.5 maxOv=0.158 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0
+unreach   cases=8 incomplete=0 rev/1k=0.00 revMax=0 flips/1k=0.00 wall/1k=1.4 stuck/1k=0.0 maxOv=0 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0
+fog       cases=8 incomplete=0 rev/1k=0.45 revMax=2 flips/1k=0.08 wall/1k=16.1 stuck/1k=3.2 maxOv=0.186 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0
+FINGERPRINT e0eeafa6 cases=56
+```
+
+### P-R tricky
+
+```
+t_pocket 
+    ticks=200 timedOut=false rev=0 revMax=0 flips=0 wallTicks=0 stuckTicks=0 stillTravel=0 maxOv=0 ovAt=102:idle/move ovBig=0 enemyOv=0 wallPen=0 arrived=true detour=1.03 traps=0 holdMoved=0 units=18
+t_plug 
+    ticks=900 timedOut=true rev=0 revMax=0 flips=0 wallTicks=0 stuckTicks=21 stillTravel=0.11 maxOv=0.12 ovAt=98:move/move ovBig=0 enemyOv=0 wallPen=0 passed=0 travelAfter16s=0 revAfter16s=0 waiting=6/6 units=11
+t_corridor 
+    ticks=273 timedOut=false rev=4 revMax=2 flips=4 wallTicks=14 stuckTicks=23 stillTravel=0 maxOv=0.138 ovAt=112:move/move ovBig=0 enemyOv=0 wallPen=0 arrived=24/24 units=24
+t_sleeper 
+    ticks=231 timedOut=false rev=0 revMax=0 flips=0 wallTicks=77 stuckTicks=0 stillTravel=16.92 maxOv=0.101 ovAt=123:idle/idle ovBig=0 enemyOv=0 wallPen=0 arrived=5/5 sleepersOut=2/2 units=7
+t_chase 
+    ticks=700 timedOut=true rev=176 revMax=19 flips=23 wallTicks=0 stuckTicks=81 stillTravel=19.06 maxOv=0.188 ovAt=318:move/move ovBig=0 enemyOv=0.038 wallPen=0 attackingAvgLast10s=15 foeProgress=31.4 units=43
+t_mixed 
+    ticks=453 timedOut=false rev=0 revMax=0 flips=0 wallTicks=125 stuckTicks=10 stillTravel=0.8 maxOv=0.199 ovAt=139:move/move ovBig=0 enemyOv=0 wallPen=0 small=10/10 big=4/4 bigWentAround=4 units=14
+t_drop 
+    ticks=397 timedOut=false rev=2 revMax=1 flips=0 wallTicks=137 stuckTicks=20 stillTravel=0.33 maxOv=0.168 ovAt=155:move/move ovBig=0 enemyOv=0 wallPen=0 arrived=20/20 frozenTicks=0 units=20
+t_spam 
+    ticks=250 timedOut=false rev=210 revMax=7 flips=0 wallTicks=0 stuckTicks=0 stillTravel=0 maxOv=0 ovAt= ovBig=0 enemyOv=0 wallPen=0 arrived=30/30 units=30
+t_enemies 
+    ticks=306 timedOut=false rev=0 revMax=0 flips=0 wallTicks=0 stuckTicks=9 stillTravel=0 maxOv=0.144 ovAt=144:move/move ovBig=0 enemyOv=0.019 wallPen=0 arrived=32/32 units=32
+t_holdchoke 
+    ticks=269 timedOut=false rev=2 revMax=2 flips=0 wallTicks=53 stuckTicks=11 stillTravel=0 maxOv=0.162 ovAt=113:move/move ovBig=0 enemyOv=0 wallPen=0 arrived=24/24 halfThroughTick=138 holdMoved=0 units=25
+t_rockgoal 
+    ticks=166 timedOut=false rev=3 revMax=1 flips=0 wallTicks=0 stuckTicks=2 stillTravel=8.6 maxOv=0.135 ovAt=135:move/move ovBig=0 enemyOv=0 wallPen=0 settled=16/16 meanDistToRock=1.79 units=16
+t_rock 
+    ticks=317 timedOut=false rev=0 revMax=0 flips=0 wallTicks=137 stuckTicks=0 stillTravel=0 maxOv=0.184 ovAt=144:move/move ovBig=0 enemyOv=0 wallPen=0 arrived=60/60 units=60
+t_overtake 
+    ticks=606 timedOut=false rev=0 revMax=0 flips=0 wallTicks=82 stuckTicks=0 stillTravel=0 maxOv=0.142 ovAt=119:move/move ovBig=0 enemyOv=0 wallPen=0 arrived=18/18 fastDoneTick=426 freeRunTicks=406 units=18
+t_overtake_push 
+    ticks=617 timedOut=false rev=51 revMax=39 flips=86 wallTicks=16 stuckTicks=167 stillTravel=0.74 maxOv=0.152 ovAt=176:move/move ovBig=0 enemyOv=0 wallPen=0 arrived=18/18 fastPassedInsideCorridor=0/12 fastDoneTick=617 fastFreeRunTicks=406 slowDoneTick=609 slowFreeRunTicks=600 units=18
+t_xcross 
+    ticks=382 timedOut=false rev=9 revMax=2 flips=14 wallTicks=0 stuckTicks=80 stillTravel=0.21 maxOv=0.205 ovAt=275:move/move ovBig=2 enemyOv=0 wallPen=0 arrived=40/40 freeRunTicks=299 meanPathRatio=1.074 units=40
+t_xcross {"n":40,"cols":5}
+    ticks=386 timedOut=false rev=20 revMax=3 flips=41 wallTicks=0 stuckTicks=544 stillTravel=11.19 maxOv=0.174 ovAt=191:move/move ovBig=0 enemyOv=0 wallPen=0 arrived=80/80 freeRunTicks=299 meanPathRatio=1.028 units=80
+t_xcross {"n":12,"typeB":"brute"}
+    ticks=424 timedOut=false rev=7 revMax=1 flips=0 wallTicks=0 stuckTicks=2 stillTravel=1.03 maxOv=0.125 ovAt=391:move/move ovBig=0 enemyOv=0 wallPen=0 arrived=24/24 freeRunTicks=419 meanPathRatio=0.972 units=24
+t_overtake_push {"w":4,"n":20}
+    ticks=636 timedOut=false rev=37 revMax=11 flips=79 wallTicks=43 stuckTicks=337 stillTravel=2.05 maxOv=0.149 ovAt=280:move/move ovBig=0 enemyOv=0 wallPen=0 arrived=26/26 fastPassedInsideCorridor=0/20 fastDoneTick=636 fastFreeRunTicks=406 slowDoneTick=612 slowFreeRunTicks=600 units=26
+```

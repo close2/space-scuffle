@@ -1,6 +1,6 @@
 # Ground-unit movement — design
 
-Status: design phase. Backed by a script prototype in [`tools/prototypes/movement/`](../../../tools/prototypes/movement/) (Node.js, ~700 lines) that was used to
+Status: design phase. Backed by a script prototype in [`tools/prototypes/movement/`](../../../tools/prototypes/movement/) (Node.js, ~800 lines) that was used to
 choose between alternatives and to measure every claim marked *measured* below. Claims marked *estimated* or
 *not prototyped* were not demonstrated. The literature survey with sources is in [`SURVEY-NOTES.md`](SURVEY-NOTES.md).
 
@@ -26,8 +26,9 @@ The three ideas that did most of the work in the prototype:
 2. **An obstacle only blocks a direction if you would reach it before your goal, and a chosen side is kept until you
    are closer to the goal than where the block began.** Both are textbook (truncated velocity obstacle; Bug leave
    condition). Getting either wrong produced orbiting and ping-pong; getting them right removed it.
-3. **One layer per obstacle.** If a route already goes round a body, steering must not avoid it again (§3.3). Two
-   layers avoiding the same body with different margins was the cause of the worst freezes found.
+3. **One layer per obstacle.** If a route already goes round a body, steering must not avoid it again, and a side
+   steering picks must be open in that route's obstacle map (§3.3). Two layers treating the same body differently
+   were the cause of the worst freezes and of the one endless shake found.
 
 What the design does **not** solve well is listed in §6 — read that before adopting it.
 
@@ -80,18 +81,35 @@ could run in parallel. Layers 4–5 are sequential in unit-id order.
 **State (per player):** *belief grid* = static terrain + structures that player has seen + units on Hold Position.
 A signed wall-distance field derived from it. Connected-component labels per radius class.
 
-**Query:** `route(unit, goal) → (direction, remaining distance, snapped?)`
+**Query:** `route(unit, own stopping place, group goal) → (direction, remaining distance, snapped?)`
 
-1. If the goal is not in the unit's connected component, replace it by the cell of that component nearest to the
-   goal (`snapped`). This single rule handles unreachable targets, goals inside rock and plugged corridors.
-2. If a straight segment to the goal has clearance ≥ unit radius (sphere-traced on the wall-distance field, bounded
-   steps): go straight.
-3. Otherwise walk the integer cost-to-go field downhill for a bounded number of cells and aim at the farthest cell
-   on that chain still visible with clearance (on-the-fly string pulling).
+1. If the stopping place is not in the unit's connected component, replace it by the cell of that component nearest
+   to it (`snapped`). This single rule handles unreachable targets, goals inside rock and plugged corridors.
+2. If a straight segment to the stopping place has clearance ≥ unit radius (sphere-traced on the wall-distance
+   field, bounded steps): go straight.
+3. Otherwise walk the **group goal's** integer cost-to-go field downhill for a bounded number of cells and aim at
+   the farthest cell on that chain still visible with clearance (on-the-fly string pulling).
+
+**One field per group goal.** Every unit of an order descends the same field, keyed (belief version, group goal
+cell, radius class); its own stopping place matters only once it is in sight (rule 2). Stopping places are chosen
+visible from the group goal (§3.2), so a unit that reaches the goal's surroundings sees its place. The prototype
+first built a field per stopping place (284 fields for one 400-unit order); with one per group that order builds 1.
+*Measured* price over 123 random choke cases: flow 2.4 % lower in total (per case 0.84–1.09×, median 0.98×),
+because inside a long gap everyone now aims along one line instead of towards their own side of the exit. Every
+other family is unchanged within run-to-run noise (§7.6). Accepted; no replacement mechanism.
 
 **Field:** Dijkstra from the goal, 8-connected, step cost 10/14 × (1 + 1.5·k), k falling from 1 at the wall to 0 at
 one world unit of clearance. Passable = wall distance ≥ unit radius, so each radius class has its own fields and big
 units route around gaps only small units fit (*measured*, `t_mixed`).
+
+**Radius classes are the exact unit radii.** The radius a unit is routed with must be the radius the terrain clamp
+holds it to. Routing radius-0.375 units with a class rounded up to 0.5 while they still squeeze to 0.375 against
+walls puts them in cells their own field calls impassable: *measured* over 123 choke cases, flow fell to 0.85× in
+total (53 cases below 0.85×), choke reversals tripled, and the fog worst unit went from 3 to 11 reversals. If
+classes must be merged, the clamp has to use the class radius too. That is calm again (choke reversals 0.64 per
+1000 unit-ticks against 0.57) but the unit then really is that large against terrain: flow 0.95×, and gaps between
+0.75 and 1.0 wide close for small units (`t_sleeper` and `t_holdchoke` end with the group stopped in front of the
+gap).
 
 **Why Hold Position units are in the belief grid:** they are the one kind of body that is stationary by player
 command, so they are routed around like a temporary structure. This turned a concave pocket of holding units from
@@ -102,22 +120,36 @@ stamped — two attempts at that made firing lines worse (§7.4).
 version, which invalidates the player's cached fields; they are rebuilt on demand. Meanwhile units keep moving:
 steering and the terrain clamp always use true nearby terrain.
 
-**Production form (*not prototyped*):** the prototype runs a whole-map Dijkstra per goal cell. For real maps:
-tiles of 16×16 cells with a portal graph (A* over at most a few hundred nodes), fields computed only inside the
-corridor tiles, cached by (belief version, goal cell, radius class), built from a per-tick time budget. A unit whose
-field is not ready steers straight at the goal; it never stands still waiting for a path.
+**Production form (*not prototyped here*; the Space Scuffle port prototyped it, see §7.6):** the prototype runs a
+whole-map Dijkstra per group goal. For real maps: tiles of 16×16 cells with a portal graph, the field computed only
+inside the corridor tiles, cached by (belief version, goal cell, radius class), built from a per-tick budget counted
+in cells expanded. A unit whose field is not ready steers straight at the goal; it never stands still waiting for a
+path. The port measured this on a 256×256-unit map with a 400-unit order: 7.7 % of a whole-map field per order,
+routes 0.5 % shorter than the whole-map field's, worst tick equal to the budget. Costs the port found that belong
+to this form:
+
+- *Map load:* portal scan and intra-tile costs are about 4.4 whole-map fields of work per radius class, once per
+  map (it can be stored with the map).
+- *Belief change (fog reveal, Hold Position):* only tiles within (radius + wall-cost fade) of a changed cell are
+  recomputed, from the same budget.
+- *Connected components* must not be a whole-map flood per belief version. Label regions inside each tile and join
+  them over the portal graph (union–find over portal nodes); a belief change relabels its dirty tiles and redoes
+  the union over the graph. *Not prototyped by anyone yet.*
+- A corridor taken from a triangle mesh whose points lie only on obstacle outlines is not a substitute: its open-
+  ground triangles are huge, so the corridor covered about half the map in the port's measurement.
 
 ### 3.2 Layer 2 — Intent
 
 **Reads:** order, target, own state. **Writes:** mode ∈ {idle, move, attack (anchored), wait}, goal point,
-want-speed, slot reservations.
+want-speed, anchored attack places.
 
 - **Group move:** a compact group keeps its relative offsets. Otherwise the group gets distinct *destination spots*
   on a hexagonal lattice around the goal, far side filled first, lateral order preserved. This removed arrival
   jostling: the three choke development cases went from 327–505 to 280–292 ticks in total, and stalled unit-ticks
   from 110–286 to 1–11 (*measured*).
 - **Fallback arrival:** a unit whose goal point is covered by an idle friend it is touching arrives where it stands.
-- **Target choice:** nearest enemy in acquisition range; melee units skip targets whose ring has no free slot.
+- **Target choice:** nearest enemy in acquisition range; a melee unit's actual target is then the one its assigned
+  place belongs to (below).
   Auto-acquired chases end 21 units from where they began.
 - **Retargeting until the first shot:** a unit that has a target but is not yet attacking repeats the choice every
   8 ticks and switches if another enemy is at least 0.5 nearer (explicit Attack orders never switch). Without this
@@ -167,6 +199,15 @@ tried to avoid the same body with slightly different margins and fought: units f
 "trapped" back-off below and froze for seconds in front of a free path (`t_holdchoke`: 21/24 through after 120 s
 and 954 reversals for one unit → 24/24 in 11 s and 3 reversals).
 
+The same principle has a second half: **a side is only usable if it is open in the map of whoever owns the
+obstacles.** For every unit that is the terrain. For a melee unit walking its engagement field it is also that
+field's stamped bodies, tested at the same two probe points as the terrain. Without it, steering walked a unit
+round a waiting friend into a dead end between two attackers, the field sent it back, and it shook at full speed
+every tick for the rest of the run (577 reversals; found in 1 of 128 random surround cases). With it, over those
+cases: reversals per 1000 unit-ticks 3.58 → 3.12, worst unit 577 → 48, deep-overlap pair-ticks −30 %, attackers
+−0.5 % (*measured* on the build before the exact arc merge of step 2 below; on the current build the check
+removes 9 % of surround reversals over 120 cases and no case shakes without it).
+
 Each neighbour is classified by *state*, never by unit identity:
 
 | Neighbour | Treated as |
@@ -180,8 +221,12 @@ Each hard/soft body contributes the arc of directions it blocks (tangents to its
 Then:
 
 1. **Truncated test.** If the straight run to the goal reaches no body before the goal: go straight.
-2. **Walk around if cheap.** Take the union of arcs connected to the desired direction and steer along its nearer
-   edge, provided the edge is clear of walls. If only pushable bodies are involved and the detour exceeds about 70°,
+2. **Walk around if cheap.** Take the union of arcs connected to the desired direction — the whole connected
+   component: a chain of arcs, each overlapping only the next, joins from either side — and steer along its nearer
+   edge, provided the edge is clear of walls. Two arcs closer than 0.02 rad count as overlapping (the sliver
+   between them is narrower than any heading error), and the edge is taken 0.03 rad outside the union so the next
+   tick does not graze the same body. Removing both constants changed no family beyond noise except firing-line
+   cases left unfinished, 11 → 17 of 363; kept. If only pushable bodies are involved and the detour exceeds about 70°,
    go straight and shoulder through instead.
 3. **Hard bodies only:** if the all-bodies detour is not usable, walk around the hard ones and push the soft ones.
 4. **Boxed in by hard bodies:** stop.
@@ -236,17 +281,19 @@ integer implementation. The design was kept free of operations that are hard in 
 |---|---|
 | Positions, velocities | Q20.12 in `i32`; products in `i64` |
 | Distances, normalisation | integer square root (exact); zero-length vectors get an id-derived fallback direction |
-| Blocked arcs | **No `atan2`/`asin`.** Tangent directions to a disc need one integer sqrt: `t = (c·√(d²−R²) ± c⊥·R)/d²`. Arcs are compared, sorted and merged by a *pseudo-angle* (monotone in angle, one division) measured from the desired direction. The chosen edge is already a vector, so no `sin`/`cos` |
+| Blocked arcs | **No `atan2`/`asin`.** Tangent directions to a disc need one integer sqrt: `t = (c·√(d²−R²) ± c⊥·R)/d²`. Arcs are compared, sorted and merged by a *pseudo-angle* (monotone in angle, one division) measured from the desired direction, in a signed range so that the wrap lies directly behind the unit. The chosen edge is already a vector, so no `sin`/`cos` |
 | Truncated hit test | dot and cross products, one sqrt |
 | Slot positions | K from a table lookup; slot i by a sin/cos table (4096 entries, Q1.14) |
-| Wall distance | exact squared Euclidean transform in integers, sqrt at build time, stored as `u16` in 1/64 units; bilinear sampling with integer weights |
+| Wall distance | exact squared Euclidean transform in integers, sqrt at build time, stored as signed `i16` in 1/64 units (negative inside walls: the clamp needs the depth); bilinear sampling with integer weights |
 | Fields | integer costs, bucket queue, ties by cell index |
 | Contact | fixed pair order; three passes |
 
 **Hard parts**, in order of expected trouble:
 
 1. *Pseudo-angle arcs near ±180°* (bodies behind the unit): arcs must be split at the wrap, and the "connected to
-   direction 0" union must not depend on sort stability. Property-test against a float reference.
+   direction 0" union must be the exact connected component, independent of sort order. The prototype itself got
+   this wrong at first (a two-pass merge missed chains arriving from the clockwise side; found by the port, fixed,
+   §7.6). Property-test against a brute-force reference.
 2. *Division rounding.* Every division needs a stated rounding rule, identical on all targets; shifts of negative
    values differ from division.
 3. *Order of belief updates.* Reveal events must be applied in a fixed order (player, then structure id) before any
@@ -265,8 +312,8 @@ ticks while moving faster than 0.5) per 1000 unit-ticks. Small unit: radius 0.37
 
 | # | Scenario | How it is handled | Result |
 |---|---|---|---|
-| 1 | Blocked by friends | Arc union of the line → one edge, side committed; hold units are also in the route | 29/29 cases arrive, **0 reversals, 0 side flips**, path ≤ 1.15× straight, friends displaced by 0.0 |
-| 2 | Choke | Wall-cost field aims units into the gap from where they stand; speed matching; destination spots | 27/27 cases pass. Flow 18.4 units/s through a 2.5-wide gap (3 abreast at full speed ≈ 19). Wall contact for 40 units: **9 unit-ticks before the entrance**, 134 inside the gap itself |
+| 1 | Blocked by friends | Arc union of the line → one edge, side committed; hold units are also in the route | 29/29 cases arrive, **0 reversals, 0 side flips**, path ≤ 1.15× straight, friends displaced by 0.0 (`friendsDisplaced`) |
+| 2 | Choke | Wall-cost field aims units into the gap from where they stand; speed matching; destination spots | 27/27 cases pass. Flow 18.4 units/s through a 2.5-wide gap (3 abreast at full speed ≈ 19). Wall contact for 40 units: **15 unit-ticks in front of the wall's face**, 85 inside the gap itself (`wallBefore`, `wallInside`) |
 | 3 | Melee surround | Engagement field: attack places and standing rows assigned by walking distance | 100 vs 6: 58 attacking of 60 places, 90 % of that 4.0–5.5 s after first contact; the other 42 stand in the rows behind, median 0.9 from a target. 18/18 cases end with at most 2 units still moving |
 | 4 | Firing line | Anchored units are hard obstacles; arrivals walk along the line | 24/25 cases: all in range. **0 pushes out of range, holder moved 0.0** in every run |
 | 5 | Head-on / crossing | Keep-right bias, soft overlap, push | 26/26 cases arrive; 0.1–0.8 rev/1k, worst unit 4 reversals |
@@ -274,26 +321,28 @@ ticks while moving faster than 0.5) per 1000 unit-ticks. Small unit: radius 0.37
 | 7 | Surprise block under fog | Belief update → field rebuild; steering uses true terrain meanwhile | 26/26 arrive; 0–8 slow unit-ticks at discovery in the cases inspected |
 | 8 | Stability | Commitment, latched states, passive waiting | Idle and holding units never move by themselves; see failures below |
 
-Cases: 17 development + 56 validation + 112 fresh (§7.2), run before the changes of §7.5. After them, development,
-validation and one new seed (129 cases) were re-run: rows 1, 2, 5, 6, 7 are unchanged to the digit (the one
-exception: worst detour in row 1 is 1.051 instead of 1.056), rows 3 and 4 are as stated here and in §7.5.
+Cases: 17 development + 56 validation + 112 fresh (§7.2), run before the changes of §7.5 and §7.6. The current
+build's numbers over 16 seed sets are in §7.6; the rows above still hold except where §7.6 says otherwise.
 
 ### Handled poorly — be aware
 
 1. **Melee crowds are livelier and overlap more than before.** With every surplus unit walking to a standing place,
-   surround runs show 3.3–4.5 reversals per 1000 unit-ticks (1.0–1.5 with units parked far out), worst unit 38, and
-   overlap peaks of 0.30 between moving friends (allowance 0.12) in 10–32 pair-ticks per run.
-2. **Fleeing targets are pinned later.** In `t_chase` the targets get 36 units far before being surrounded (20 with
+   surround runs show 3.2 reversals per 1000 unit-ticks over 366 cases (1.0–1.5 with units parked far out). The
+   worst unit of a case has 11 reversals in the median case, 26 in one case of ten and 108 in the worst; overlap
+   between friends peaks at 0.27 in the usual case and 0.46 in the worst (allowance 0.12); attackers overlap their
+   target by up to 0.08 of the radius sum for a few ticks under crowd pressure. 1 of 366 cases ended with more than
+   2 units still moving.
+2. **Fleeing targets are pinned later.** In `t_chase` the targets get 31 units far before being surrounded (20 with
    the reservation scheme); attackers settle at 15–17 of 40 either way.
 3. **Long firing lines.** When the arc at maximum range is full, the remainder wait behind or walk to the ends. When
    the line is full from map edge to map edge (44 radius-0.625 units against 10 targets) retargeting makes this
    worse: 32 of 44 attack and 5 keep walking the line (one unit 55 reversals), where sticky targets let 41 find a
-   place by going round. One
-   fresh case had 7 of 39 units still repositioning after 28 s; worst single unit 51 reversals in validation.
+   place by going round. Over 363 random firing cases 11 (3 %) end with units still repositioning after 28 s, all
+   of them 32–45 large units against 6–10 targets; worst single unit 24 reversals.
 4. **Concave obstacles made of anchored attackers or enemies.** Only boundary following plus calm waiting. Hold
    units are solved at route level; these are not.
-5. **Overlap peaks.** Moving friends reached 0.24–0.32 of their radius sum for a few pair-ticks inside tight chokes
-   (allowance 0.12), because terrain wins over separation.
+5. **Overlap peaks.** Moving friends reached 0.27 of their radius sum in one choke case of ten and 0.42 in the
+   worst of 369 (allowance 0.12) for a few pair-ticks, because terrain wins over separation.
 6. **Fast units cannot pass slower friends in a corridor the slow ones fill** (`t_overtake_push`): they stay behind
    — accepted — but weave while doing so (86 side flips, one unit 39 reversals in 25 s). A rule that checked for
    room beside the blocker calmed this and broke the two-way corridor case; not kept.
@@ -301,7 +350,8 @@ exception: worst detour in row 1 is 1.051 instead of 1.056), rows 3 and 4 are as
    number of assignment rounds need hard caps in the real implementation. Ranged units do not use it, so the
    saturated firing line (item 3) is untouched; the same field with "any position in range" as the places is the
    obvious next step and is *not prototyped*.
-8. **Not prototyped at all:** Follow and Patrol orders; turn rates; non-instant acceleration (workers); a unit–structure
+8. **One route field per group costs 2.4 % of choke flow** against one per stopping place (§3.1). Accepted.
+9. **Not prototyped at all:** Follow and Patrol orders; turn rates; non-instant acceleration (workers); a unit–structure
    radius smaller than the unit–unit radius; the hierarchical/time-sliced field builder; integer arithmetic.
 
 ## 7. Evidence
@@ -314,18 +364,18 @@ exception: worst detour in row 1 is 1.051 instead of 1.056), rows 3 and 4 are as
 | Corridor fully plugged by holders (no way exists) | Nobody passes (correct); all 6 settle at the plug, 0 reversals, no movement after 16 s |
 | Two friendly groups head-on inside a 3-wide corridor | 24/24 arrive, 4 reversals in total |
 | Idle friends dozing in a one-unit-wide corridor | Pushed out ahead of the movers; overlap ≤ 0.10 |
-| 40 melee units vs 3 fleeing targets | Targets pinned after 36 units of flight; 15 attacking on average, the rest within 1 unit behind |
+| 40 melee units vs 3 fleeing targets | Targets pinned after 31 units of flight; 15 attacking on average, the rest within 1 unit behind |
 | Gap fits small units only | Small 10/10 through the gap; big 4/4 take the long way |
 | Structure dropped on the route mid-march | 20/20 arrive, 0 frozen ticks |
 | Group re-ordered every 8 ticks for 8 s, then left alone | 30/30 arrive; 0 reversals after the orders stop |
 | Two unarmed enemy groups marching through each other | 32/32 arrive, 0 reversals, enemy overlap ≤ 0.025 |
-| Holder in the middle of a choke | 24/24 through in 11 s, 3 reversals, holder not moved (was 21/24 after 120 s; §3.3) |
+| Holder in the middle of a choke | 24/24 through in 11 s, 2 reversals, holder not moved (was 21/24 after 120 s; §3.3) |
 | Group goal inside solid rock | 16/16 settle at the rock face |
 | Round rock in the path of 60 units | 60/60, 0 reversals |
 | Fast units behind a slow column in a corridor | Overtake; fast group 5 % slower than free running |
 | Same, corridor filled by the slow units (added on request) | No overtaking; fast units arrive with the slow ones; weaving (§6 item 6) |
-| Two groups crossing diagonally (added on request) | 40/40 and 80/80 arrive, 28–31 % slower than free running, worst unit 2–3 reversals, path 1.03–1.07× |
-| Diagonal crossing, small group against big units | 24/24 arrive, 5 reversals in total |
+| Two groups crossing diagonally (added on request; `t_xcross` `{}` and `{"n":40,"cols":5}`) | 40/40 and 80/80 arrive, 28–29 % slower than free running, worst unit 2–3 reversals, path 1.03–1.07× |
+| Diagonal crossing, small group against big units (`t_xcross` `{"n":12,"typeB":"brute"}`) | 24/24 arrive, 7 reversals in total, worst unit 1 |
 
 ### 7.2 Generalisation
 
@@ -342,7 +392,7 @@ Fresh-test reversals per 1000 unit-ticks: blocked 0 · choke 0.8 · surround 1.0
 
 | Removed | Effect |
 |---|---|
-| Slot rings | Surround: 4 of 5 incomplete; attackers 29/17/23/24 instead of 51/31/62/28; stalled time ×20 |
+| Slot rings (measured on the reservation scheme; the switch no longer exists, §7.6) | Surround: 4 of 5 incomplete; attackers 29/17/23/24 instead of 51/31/62/28; stalled time ×20 |
 | Speed matching | Choke: deep-overlap events 20 → 497, wall contact ×2.3 (flow +30 %) |
 | Wall cost in fields | Choke wall contact ×1.9 |
 | Keep-right bias | Head-on reversals ×1.8 |
@@ -378,6 +428,67 @@ Four changes, each replacing rules instead of adding to them. Old = the build §
 
 Costs of the second round: §6 items 1, 2, 7.
 
+### 7.6 Third round (feedback from the Space Scuffle port)
+
+The port's four findings and what was done; every number is *measured* on 16 seed sets (the development set plus
+15 seeds × 56 random cases; 123 choke, 122 surround, 121 firing cases and so on per run).
+
+**Noise floor.** `P.eps` moves every start position by at most 2·eps/4096 of a unit (eps 1: 0.0005 units). The
+same design, run with eps 0, 1 and 3, was checked against the port's pass/fail rows (per seed, most of them ratios
+against the eps-0 run or caps taken from one seed):
+
+| Run, judged against | Rows failed (16 seed sets) |
+|---|---|
+| Previous build against itself | 13 (absolute caps only) |
+| Previous build, eps 1 / eps 3, against previous build | 39 / 28 |
+| Previous build with one field per group, against previous build | 20 |
+| Current build against itself | 16 |
+| Current build, eps 1 / eps 3, against current build | 36 / 31 |
+
+So those rows cannot tell a design change from a thousandth of a unit. What is stable is anything pooled over a
+seed set or more — the three perturbed runs of the current build give choke flow sums of 1701 / 1705 / 1702,
+surround attackers 4553 / 4551 / 4593, surround reversals per 1000 unit-ticks 3.14 / 3.23 / 3.10 — and what is
+not is any single worst unit (surround worst unit over a run: 108 / 72 / 43) or single-case ratio other than flow.
+
+**Changes** (pooled over the three perturbed runs each, about 365 cases per family):
+
+| Family | Previous build | Current build |
+|---|---|---|
+| Choke: flow sum · rev/1k · worst overlap | 5235 · 0.62 · 0.36 | 5109 (−2.4 %) · 0.59 · 0.42 |
+| Surround: rev/1k · worst unit · attackers · unfinished | 3.57 · 577 · 13,662 · 4 | 3.16 · 108 · 13,697 · 1 |
+| Surround: deep-overlap pair-ticks per case · worst enemy overlap | 5.1 · 0.106 | 3.8 · 0.079 |
+| Firing: rev/1k · worst unit · unfinished | 0.63 · 48 · 12 | 0.56 · 24 · 11 |
+| Head-on: rev/1k · worst unit | 0.71 · 7 | 0.66 · 7 |
+| Fog: rev/1k · worst unit | 0.30 · 3 | 0.30 · 4 |
+| Blocked, unreachable | 0 reversals, all complete | same |
+
+1. **One route field per group goal** (§3.1) is now what the prototype does; before, the document said one per
+   group and the prototype measured one per stopping place. Cost: the choke flow above. Nothing replaces the lost
+   spread.
+2. **Exact arc merge** (§3.3 step 2, §5): the port's bug report was right. Alone it moves surround reversals 3.58 →
+   3.43 and head-on 0.71 → 0.65 per 1000 unit-ticks; nothing gets worse beyond noise.
+3. **A side must be open in the engagement field's map** (§3.3): removes the endless shake.
+4. **Removed, with bit-identical results on 144 cases:** the per-unit reservation path the engagement field had made
+   unreachable (reserve, take over, watchdog, dead arcs) and the switches `closeUp`, `queueGap`, `slots`, `mfield`.
+
+**Spread of one seed set (56 cases) of the current build**, over 45 sets — for whoever sets bars:
+
+| Family | rev/1k (median, max) | Worst unit (median, p90, max) | Max friendly overlap (p90, max) | Unfinished per set (max) | Ratio to the eps-0 run |
+|---|---|---|---|---|---|
+| Blocked, unreachable | 0, 0 | 0, 0, 0 | 0, 0 | 0 | — |
+| Choke | 0.60, 0.79 | 2, 3, 4 | 0.36, 0.42 | 0 | flow per case ≥ 0.94 |
+| Surround | 2.75, 5.43 | 27, 43, 108 | 0.41, 0.46 | 1 | attackers per set 0.99–1.03; fill time per set 0.94–1.08 |
+| Firing | 0.54, 0.90 | 8, 19, 24 | 0.28, 0.29 | 2 | — |
+| Head-on | 0.63, 0.93 | 3, 4, 7 | 0.20, 0.20 | 0 | — |
+| Fog | 0.29, 0.56 | 2, 3, 4 | 0.20, 0.20 | 0 | — |
+
+Enemy overlap: 0 everywhere except surround (median 0.017, p90 0.051, max 0.079). Attackers pushed out of range
+and holder displacement: 0 in all 2,571 cases.
+
+**Fresh seed, run once on the frozen build** (56 cases): 2 unfinished — one surround (86 radius-0.5 units on 2
+targets 6.6 apart: 18 attacking, 7 still moving after 36 s, fill 14.6 s) and one saturated firing line (45 large
+units on 10 targets: 31 attacking, 12 still moving). Both are §6 items 1 and 3.
+
 ## 8. Cost at 400 units
 
 *Measured* operation counts in the densest test (400 small units through a 6-wide choke), per unit per tick:
@@ -403,9 +514,8 @@ implementation should run at most one assignment round per tick and cap the wind
 inside the 1.6–2.8 ms above plus roughly 0.2–0.4 ms.
 
 Fields are the part that is **not** per-unit: a full-map Dijkstra on a 512×512 grid is a few milliseconds, too much
-to do per goal per tick. Hence the tile hierarchy and work-unit budget of §3.1, which is *not prototyped*. (The
-prototype also builds one field per destination spot — 284 for one 400-unit order — where the design needs one per
-group plus line-of-sight for the last metres.)
+to do per goal per tick. Hence one field per group goal, the tile hierarchy and the work-unit budget of §3.1. The
+prototype builds 1 field for the 400-unit order (*measured*); the hierarchy was prototyped by the port (§7.6).
 
 ## 9. Measuring success
 
@@ -432,15 +542,20 @@ Avoiding tuning to the scenes:
 - Keep a separate **adversarial** list (§7.1) written by someone looking for trouble, not for coverage.
 - Every tunable gets an ablation row; a constant that changes nothing is deleted.
 - Report the worst unit and the incomplete cases verbatim next to the averages.
+- **Measure the noise floor before setting a bar.** Crowd runs are chaotic: moving every start position by a
+  thousandth of a unit changes single-case and worst-unit numbers by more than most design changes do (§7.6). A bar
+  must sit outside what that perturbation alone produces, and worst-unit and maximum-overlap values belong in the
+  report, with a loose cap, not in a pass/fail ratio against one reference run.
 
 ## 10. Running the prototype
 
 ```
-cd tools/prototypes/movement
+cd proto
 node run.js sum dev          # development set, one line per scenario family
 node run.js sum held 12345   # 56 random cases from a seed
-node run.js tricky           # adversarial situations
-node run.js one t_xcross '{"n":40,"cols":5}'   # a single scenario with parameters
+node run.js tricky           # adversarial situations, including the parameter variants §7.1 cites
+node run.js one t_xcross '{"n":12,"typeB":"brute"}'   # a single scenario with parameters
+P_OVERRIDE='{"eps":1}' node run.js sum held 12345    # any tunable from the command line (here: the noise-floor jitter)
 node run.js ablate           # ablation table (about 8 minutes)
 node run.js perf             # operation counts at 400 units
 node render.js surround '{}' 300,600 /tmp/shot 18   # PNG snapshots

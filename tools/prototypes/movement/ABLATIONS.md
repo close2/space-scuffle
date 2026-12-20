@@ -67,7 +67,7 @@ rows above.
 
 ## P-1 (2026-12-20): coarse route level
 
-Run on the frozen build `a892069b`. Full tables and the criteria are in `docs/evidence/2026-12-20-cleanroom-movement-p1.md`.
+Run on the frozen build `a892069b`. Full tables and the criteria are in `docs/evidence/2026-12-20-cleanroom-movement.md` §P-1.
 `big_choke` = 400 units on the 256×256 canyon map; "ratio" = cells expanded per order ÷ one whole-map field.
 
 | Variant | Effect |
@@ -80,3 +80,20 @@ Run on the frozen build `a892069b`. Full tables and the criteria are in `docs/ev
 | `stale` (keep the old version's field until the new one is ready) | `big_fog` not-ready unit-ticks 2,090 → 526 (tile), 15,840 → 6,480 (mesh); reversals and completion barely change. Not adopted (design says steer straight); a WP-C4 option |
 | `sync` (build on request, no budget; diagnostic) | same criterion-3 regressions as the budgeted runs: the cause is the group-goal field |
 | `spotNear` (own spot's field within the arrival radius) | identical numbers on three validation seeds: **deleted** |
+
+## Design author's round (2026-12-20, `REPLY-TO-SPACE-SCUFFLE.md`)
+
+The author's tree, imported on branch `cleanroom-reply` (plan Amendment 6), deletes `slots`, `mfield` and the per-unit
+reservation path they guarded (bit-identical on 144 cases), makes `groupField` the default (so the P-0 baseline
+fingerprint `d26b385c` no longer applies: the dev-only fingerprint is now `af45a318`), and adds the rows below. The
+numbers are the author's (pooled over three perturbed runs of 16 seed sets, about 365 cases per family), not re-run here.
+
+| Variant | Effect |
+|---|---|
+| `fieldPerSpot` (`groupField: false`) | choke flow sum +2.4 % (per case 0.84–1.09× the other way); no other family outside noise. Group field kept (owner) |
+| `noFieldFeas` (`mfFeas: false`) | surround reversals +9 % on the current build; on the previous build one unit shook 577 times (seed 8,800,009). Kept |
+| `noMergeTol` (`mergeTol` and `arcWiden` 0) | firing unfinished 11 → 17 of 363, surround 1 → 3 of 366; rest in noise. Kept |
+| `quarterRadiusClasses` (`rq: 0.25`) | choke flow 0.85×, 53 of 123 cases below 0.85×, choke rev/1k 0.57 → 1.69; fog worst unit 3 → 11. Rejected (plan D-5′) |
+| `quarterRadiusClassesClamp` (`rq: 0.25, rqClamp: true`) | calm (choke rev/1k 0.64) but flow 0.95× and gaps 0.75–1.0 close for radius-0.375 units (`t_sleeper`, `t_holdchoke` stop). Rejected unless the owner wants fewer classes |
+
+`eps`, `rq` and `rqClamp` are measurement switches and are not ported.
