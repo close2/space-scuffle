@@ -13,6 +13,10 @@
 //!   held by an ancestor fails at once, whether the ancestor is `flock(1)` itself or a shell that
 //!   locked through a `flock(1)` helper, as `with-gpu-lock` does. These tests lock a private file
 //!   and run on every host, CI included.
+//! - The lock log (B-413): a `radv` child's hold is logged in the lock directory's `gpu-lock.log` in
+//!   `with-gpu-lock`'s format, an `ACQUIRE` before the child runs and a `RELEASE` after it (a
+//!   `TIMEOUT` for an expired wait), so the other users of the host see it; a failed write is said
+//!   on stderr and never fails the run. These tests use a temporary lock directory.
 //! - The software slots (B-407): `lavapipe` children take a slot of their test process, never the
 //!   shared GPU lock, and the process has as many as libtest has test threads (1 unless asked), so
 //!   plain `cargo test` never renders two at once; a wait is recorded outside the run time, and an
@@ -47,9 +51,9 @@ mod shader_ir;
 use gpu_run::{
     AdapterEvidence, AllowedValidationId, ChildDisplay, DisplayRequest, DisplaySelectionError,
     DisplayServer, DriverRequest, DriverSelectionError, FindingSeverity, GpuCommand, GpuDriver,
-    GpuLock, GpuLockError, GpuLockPaths, GpuUse, HostDisplay, HostGpu, LockHolder, LockHome,
-    MissingDisplayTool, MissingPrerequisite, RenderNode, SoftwareSlots, Ticket, ValidationReport,
-    LOCK_WAIT_VAR, VALIDATION_ALLOWLIST,
+    GpuLock, GpuLockError, GpuLockPaths, GpuUse, HostDisplay, HostGpu, LockEvent, LockHolder,
+    LockHome, LockLogger, MissingDisplayTool, MissingPrerequisite, RenderNode, SoftwareSlots,
+    Ticket, ValidationReport, LOCK_WAIT_VAR, VALIDATION_ALLOWLIST,
 };
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -1072,6 +1076,233 @@ fn open_tool_holds_are_read_from_the_lock_log() {
     assert!(open[0].contains("pid=2 cmd=two"), "{open:?}");
     assert!(open[1].contains("pid=4 cmd=four"), "{open:?}");
     assert_eq!(gpu_run::open_tool_holds(""), Vec::<String>::new());
+}
+
+/// B-413: a line of the lock log has `with-gpu-lock`'s format for each event, one line each, and
+/// the existing reader of the log ([`gpu_run::open_tool_holds`]) pairs them by PID.
+#[test]
+fn lock_log_lines_follow_the_format_of_the_lock_tool() {
+    // 2026-12-20T01:22:46Z, a line of the shared log.
+    let time = SystemTime::UNIX_EPOCH + Duration::from_secs(1_797_729_766);
+    assert_eq!(gpu_run::utc_timestamp(time), "2026-12-20T01:22:46Z");
+    assert_eq!(
+        gpu_run::utc_timestamp(SystemTime::UNIX_EPOCH),
+        "1970-01-01T00:00:00Z"
+    );
+    // A leap day, and the last second of a year.
+    let leap = SystemTime::UNIX_EPOCH + Duration::from_secs(1_709_164_799);
+    assert_eq!(gpu_run::utc_timestamp(leap), "2024-02-28T23:59:59Z");
+    let leap_day = leap + Duration::from_secs(1);
+    assert_eq!(gpu_run::utc_timestamp(leap_day), "2024-02-29T00:00:00Z");
+    let year_end = SystemTime::UNIX_EPOCH + Duration::from_secs(1_767_225_599);
+    assert_eq!(gpu_run::utc_timestamp(year_end), "2025-12-31T23:59:59Z");
+
+    let acquire = LockEvent::Acquire {
+        wait: Duration::from_millis(46_150),
+    };
+    assert_eq!(
+        gpu_run::lock_log_line(time, acquire, "spacescuffle", 3_482_888, "bin --help"),
+        "2026-12-20T01:22:46Z ACQUIRE user=spacescuffle pid=3482888 wait_ms=46150 cmd=bin --help\n"
+    );
+    let release = LockEvent::Release {
+        rc: 101,
+        held: Duration::from_millis(582),
+    };
+    assert_eq!(
+        gpu_run::lock_log_line(time, release, "spacescuffle", 3_482_888, "bin --help"),
+        "2026-12-20T01:22:46Z RELEASE user=spacescuffle pid=3482888 rc=101 dur_ms=582 cmd=bin --help\n"
+    );
+    let timeout = LockEvent::Timeout {
+        timeout: Duration::from_secs(290),
+    };
+    assert_eq!(
+        gpu_run::lock_log_line(time, timeout, "quorra", 7, "bin"),
+        "2026-12-20T01:22:46Z TIMEOUT user=quorra pid=7 timeout=290s cmd=bin\n"
+    );
+    // A newline or tab in the command cannot split the line.
+    let line = gpu_run::lock_log_line(time, acquire, "u", 1, "a\nb\tc\r");
+    assert_eq!(line.matches('\n').count(), 1, "{line:?}");
+    assert!(line.ends_with("cmd=a b c \n"), "{line:?}");
+
+    let log = [
+        gpu_run::lock_log_line(time, acquire, "u", 1, "one"),
+        gpu_run::lock_log_line(time, release, "u", 1, "one"),
+        gpu_run::lock_log_line(time, acquire, "u", 2, "two"),
+        gpu_run::lock_log_line(time, acquire, "u", 3, "three"),
+        gpu_run::lock_log_line(time, timeout, "u", 3, "three"),
+    ]
+    .concat();
+    let open = gpu_run::open_tool_holds(&log);
+    assert_eq!(open.len(), 1, "{open:?}");
+    assert!(
+        open[0].contains("pid=2 ") && open[0].ends_with("cmd=two"),
+        "{open:?}"
+    );
+}
+
+/// The lock directory of a lock-log self-test, inside `directory`, and its probe: `program` run
+/// as a child that takes that directory's lock and logs it.
+fn logged_probe(
+    directory: &Path,
+    program: &str,
+    wait: Duration,
+) -> Result<(GpuLockPaths, GpuCommand), Box<dyn std::error::Error>> {
+    let paths = GpuLockPaths::resolve(false, Some(directory))?;
+    let probe = GpuCommand::lock_log_probe(Path::new(program), &paths, wait);
+    Ok((paths, probe))
+}
+
+/// The fields of a lock log line that [`gpu_run::open_tool_holds`] and the owner read: its event
+/// word, and the value of `key=` if present.
+fn log_event_and_field<'a>(line: &'a str, key: &str) -> (&'a str, Option<&'a str>) {
+    let mut words = line.split_whitespace();
+    let event = words.nth(1).unwrap_or_default();
+    let field = line
+        .split_whitespace()
+        .find_map(|word| word.strip_prefix(key));
+    (event, field)
+}
+
+/// B-413: a child run through the lock of a directory is logged there, an `ACQUIRE` before the
+/// child starts and a `RELEASE` once it is gone, with this process's PID, the run's label and the
+/// child's command line in `cmd=`, as `with-gpu-lock` logs its own holds.
+#[test]
+fn a_locked_child_is_logged_with_acquire_and_release() -> Result<(), Box<dyn std::error::Error>> {
+    let directory = tempfile::tempdir()?;
+    let (paths, mut command) = logged_probe(directory.path(), "/bin/sh", Duration::from_secs(5))?;
+    let seen = directory.path().join("seen-by-the-child");
+    command
+        .args(["-c", r#"cat "$LOG" > "$SEEN"; sleep 1"#])
+        .env("LOG", &paths.log)
+        .env("SEEN", &seen);
+    command.run("logged probe");
+
+    let during = std::fs::read_to_string(&seen)?;
+    let lines: Vec<&str> = during.lines().collect();
+    assert_eq!(lines.len(), 1, "the child sees only the ACQUIRE: {during}");
+    let (event, pid) = log_event_and_field(lines[0], "pid=");
+    assert_eq!(event, "ACQUIRE", "{during}");
+    assert_eq!(pid, Some(std::process::id().to_string().as_str()));
+    assert_eq!(
+        gpu_run::open_tool_holds(&during).len(),
+        1,
+        "while the child runs its hold is open"
+    );
+
+    let after = std::fs::read_to_string(&paths.log)?;
+    let lines: Vec<&str> = after.lines().collect();
+    assert_eq!(lines.len(), 2, "{after}");
+    let (first, wait) = log_event_and_field(lines[0], "wait_ms=");
+    assert_eq!(first, "ACQUIRE");
+    assert!(
+        wait.is_some_and(|wait| wait.parse::<u64>().is_ok()),
+        "{after}"
+    );
+    let (second, code) = log_event_and_field(lines[1], "rc=");
+    assert_eq!(second, "RELEASE");
+    assert_eq!(code, Some("0"), "{after}");
+    let (_, held) = log_event_and_field(lines[1], "dur_ms=");
+    let held: u64 = held.expect("a RELEASE records how long it held").parse()?;
+    assert!(
+        held >= 1_000,
+        "the child slept 1 s, held {held} ms: {after}"
+    );
+    for line in &lines {
+        assert!(
+            line.contains(" user=")
+                && line.contains(" cmd=[gpu_validation_tests: logged probe] ")
+                && line.contains(" /bin/sh -c "),
+            "the line names the test and the child's command line: {line}"
+        );
+    }
+    assert!(
+        gpu_run::open_tool_holds(&after).is_empty(),
+        "the hold is closed once the child is gone: {after}"
+    );
+    Ok(())
+}
+
+/// B-413: an expired wait is logged as a `TIMEOUT` of this PID and starts no child; a parent
+/// killed while its child runs leaves an `ACQUIRE` with no `RELEASE`, which the reader of the log
+/// shows as an open hold of the parent's PID.
+#[test]
+fn an_expired_wait_is_logged_as_a_timeout() -> Result<(), Box<dyn std::error::Error>> {
+    let directory = tempfile::tempdir()?;
+    let (paths, command) = logged_probe(directory.path(), "/bin/true", Duration::from_secs(1))?;
+    paths.ensure_dir()?;
+    let holder = std::fs::File::create(&paths.lock)?;
+    holder.lock()?;
+    let result = command.try_run("starved logged probe");
+    assert!(
+        matches!(result, Err(GpuLockError::TimedOut { .. })),
+        "{result:?}"
+    );
+    let log = std::fs::read_to_string(&paths.log)?;
+    let lines: Vec<&str> = log.lines().collect();
+    assert_eq!(lines.len(), 1, "{log}");
+    let (event, timeout) = log_event_and_field(lines[0], "timeout=");
+    assert_eq!(event, "TIMEOUT", "{log}");
+    assert_eq!(timeout, Some("1s"), "{log}");
+    assert!(lines[0].contains("starved logged probe]"), "{log}");
+    assert!(gpu_run::open_tool_holds(&log).is_empty(), "{log}");
+
+    // A parent killed mid-run: its ACQUIRE is the last line, open.
+    let acquire = LockLogger::new(&paths.log, "killed parent", &Command::new("/bin/true"));
+    acquire.record(LockEvent::Acquire {
+        wait: Duration::ZERO,
+    });
+    let open = gpu_run::open_tool_holds(&std::fs::read_to_string(&paths.log)?);
+    assert_eq!(open.len(), 1, "{open:?}");
+    assert!(
+        open[0].contains(&format!("pid={} ", std::process::id()))
+            && open[0].contains("killed parent]"),
+        "{open:?}"
+    );
+    Ok(())
+}
+
+/// B-413: a log that cannot be written is said on stderr and does not fail the run, because the
+/// lock, not the log, keeps the other users out. The log of the child here is a directory.
+#[test]
+fn a_log_write_failure_is_reported_and_does_not_fail_the_run(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let directory = tempfile::tempdir()?;
+    let output = Command::new(std::env::current_exe()?)
+        .args([
+            "--ignored",
+            "--exact",
+            "--nocapture",
+            "unwritable_log_child",
+        ])
+        .env(ANCESTOR_LOCK_VAR, directory.path())
+        .output()?;
+    let log = gpu_run::captured_log(&output);
+    assert!(
+        output.status.success(),
+        "the run must pass without its log:\n{}",
+        gpu_run::tail(&log)
+    );
+    assert!(log.contains("1 passed"), "the child test must run:\n{log}");
+    assert!(
+        log.contains("cannot append to the GPU lock log")
+            && log.contains("missing line:")
+            && log.contains(" ACQUIRE "),
+        "the failure is said on stderr:\n{log}"
+    );
+    Ok(())
+}
+
+/// The child of [`a_log_write_failure_is_reported_and_does_not_fail_the_run`].
+#[test]
+#[ignore = "launched by a_log_write_failure_is_reported_and_does_not_fail_the_run"]
+fn unwritable_log_child() -> Result<(), Box<dyn std::error::Error>> {
+    let root = PathBuf::from(std::env::var_os(ANCESTOR_LOCK_VAR).expect("the parent names it"));
+    let (paths, command) = logged_probe(&root, "/bin/true", Duration::from_secs(5))?;
+    paths.ensure_dir()?;
+    std::fs::create_dir(&paths.log)?;
+    let run = command.run("unlogged probe");
+    assert!(run.lock_wait.is_some());
+    Ok(())
 }
 
 /// A holder that no longer runs is described as a lock handed on, not as a running command, and

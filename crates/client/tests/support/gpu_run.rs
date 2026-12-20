@@ -22,6 +22,11 @@
 //!   Where `/run/lock` is not writable, a single-user host without a shared GPU, the lock lives
 //!   in `$XDG_RUNTIME_DIR/gpu-lock/` instead; with neither, a `radv` child fails and never runs
 //!   unlocked ([`GpuLockPaths::resolve`]).
+//!   Like `with-gpu-lock`, the harness appends an `ACQUIRE` line when it holds the lock, a
+//!   `RELEASE` line when the child is gone and a `TIMEOUT` line when a wait expires to the lock
+//!   directory's `gpu-lock.log`, in the script's own format, so the other users of the GPU see
+//!   test children in the shared log ([`LockLogger`], B-413). A failed write is said on stderr
+//!   and never fails the test.
 //!   When the host's `with-gpu-lock` declares the fair queue ([`QUEUE_DIR_NAME`], B-136), the
 //!   harness takes the lock in order of arrival with every other taker that queues
 //!   ([`GpuLock::acquire_queued`], [`Ticket`]), so a series of short holds cannot starve a child.
@@ -1545,6 +1550,239 @@ pub fn open_tool_holds(log: &str) -> Vec<String> {
     open.into_iter().map(|(_, line)| line.to_owned()).collect()
 }
 
+// ---------------------------------------------------------------------------------------------
+// The lock log (B-413)
+// ---------------------------------------------------------------------------------------------
+
+/// One event of the lock log, with the numbers `with-gpu-lock` records for it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LockEvent {
+    /// The lock is held; the taker waited `wait` for it.
+    Acquire {
+        /// Time from the first attempt to the lock.
+        wait: Duration,
+    },
+    /// The command is gone and the lock is about to go.
+    Release {
+        /// The command's exit code: the shell's, `128 + signal` after a signal, or `-1` when the
+        /// harness could not read the child's status.
+        rc: i32,
+        /// Time from the `ACQUIRE` to this line.
+        held: Duration,
+    },
+    /// The wait for the lock expired.
+    Timeout {
+        /// The wait that expired.
+        timeout: Duration,
+    },
+}
+
+impl LockEvent {
+    /// The event's word in the log and the fields that follow the PID, as `with-gpu-lock`
+    /// writes them: `ACQUIRE wait_ms=<n>`, `RELEASE rc=<n> dur_ms=<n>`, `TIMEOUT timeout=<n>s`.
+    fn word_and_fields(self) -> (&'static str, String) {
+        match self {
+            Self::Acquire { wait } => ("ACQUIRE", format!("wait_ms={}", wait.as_millis())),
+            Self::Release { rc, held } => {
+                ("RELEASE", format!("rc={rc} dur_ms={}", held.as_millis()))
+            }
+            Self::Timeout { timeout } => ("TIMEOUT", format!("timeout={}s", timeout.as_secs())),
+        }
+    }
+}
+
+/// `YYYY-MM-DDTHH:MM:SSZ` (UTC, whole seconds) for `time`, the stamp `date -u
+/// +%Y-%m-%dT%H:%M:%SZ` gives `with-gpu-lock`. A time before 1970 reads as the epoch.
+pub fn utc_timestamp(time: SystemTime) -> String {
+    let seconds = time
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs();
+    let days = i64::try_from(seconds / SECONDS_PER_DAY).unwrap_or(i64::MAX);
+    let of_day = seconds % SECONDS_PER_DAY;
+    let (year, month, day) = civil_from_days(days);
+    format!(
+        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z",
+        of_day / 3_600,
+        of_day % 3_600 / 60,
+        of_day % 60
+    )
+}
+
+/// Seconds in a day of the proleptic Gregorian calendar, which has no leap seconds in Unix time.
+const SECONDS_PER_DAY: u64 = 86_400;
+
+/// The proleptic Gregorian date `(year, month, day)` of the day `days` after 1970-01-01: the
+/// inverse of [`days_from_civil`] (H. Hinnant's `civil_from_days`).
+fn civil_from_days(days: i64) -> (i64, i64, i64) {
+    let shifted = days.saturating_add(719_468);
+    let era = shifted.div_euclid(146_097);
+    let day_of_era = shifted.rem_euclid(146_097);
+    let year_of_era =
+        (day_of_era - day_of_era / 1_460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let month_index = (5 * day_of_year + 2) / 153;
+    let day = day_of_year - (153 * month_index + 2) / 5 + 1;
+    let month = if month_index < 10 {
+        month_index + 3
+    } else {
+        month_index - 9
+    };
+    let year = year_of_era + era * 400 + i64::from(month <= 2);
+    (year, month, day)
+}
+
+/// One line of the lock log, newline included, in the format of `with-gpu-lock`:
+/// `<UTC time> <EVENT> user=<user> pid=<pid> <event fields> cmd=<command>`.
+///
+/// Control characters of `command` become spaces, so the line stays one line and one `write`.
+pub fn lock_log_line(
+    time: SystemTime,
+    event: LockEvent,
+    user: &str,
+    pid: u32,
+    command: &str,
+) -> String {
+    let (word, fields) = event.word_and_fields();
+    let command: String = command
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    format!(
+        "{} {word} user={user} pid={pid} {fields} cmd={command}\n",
+        utc_timestamp(time)
+    )
+}
+
+/// Appends `line` to the lock log at `path`, creating the file if it is absent, with one
+/// `write` on a descriptor opened with `O_APPEND`, so lines of concurrent takers never mix.
+///
+/// # Errors
+/// The operating system's reason when the file cannot be opened or written, and
+/// [`std::io::ErrorKind::WriteZero`] when the write took only part of the line.
+pub fn append_lock_log_line(path: &Path, line: &str) -> std::io::Result<()> {
+    let mut file = OpenOptions::new().create(true).append(true).open(path)?;
+    let written = file.write(line.as_bytes())?;
+    if written == line.len() {
+        Ok(())
+    } else {
+        Err(std::io::Error::new(
+            std::io::ErrorKind::WriteZero,
+            format!("wrote {written} of {} bytes", line.len()),
+        ))
+    }
+}
+
+/// The name `with-gpu-lock` logs for the user: `$USER`, else the owner of this process.
+fn log_user() -> String {
+    if let Some(user) = std::env::var("USER").ok().filter(|user| !user.is_empty()) {
+        return user;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt as _;
+        if let Ok(metadata) = std::fs::metadata("/proc/self") {
+            return format!("uid{}", metadata.uid());
+        }
+    }
+    "unknown".to_owned()
+}
+
+/// Writes the lock log lines of one physical-GPU child, as `with-gpu-lock` would for the same
+/// hold (B-413): the lock's log is shared with the other users of the host, who read it to see
+/// who holds the GPU.
+///
+/// The PID is this process's: it holds the lock for the child's whole run, as the shell of
+/// `with-gpu-lock` does, so an `ACQUIRE` whose process was killed stays open in
+/// [`open_tool_holds`] like a killed script's. `cmd=` names the test binary and the run's label,
+/// then the command line of the child.
+#[derive(Debug, Clone)]
+pub struct LockLogger {
+    /// The log file ([`GpuLockPaths::log`]).
+    path: PathBuf,
+    /// The user the lines name.
+    user: String,
+    /// The holder's PID.
+    pid: u32,
+    /// The `cmd=` text.
+    command: String,
+}
+
+impl LockLogger {
+    /// A logger that appends to `log` for the child `launch`, which `label` names.
+    pub fn new(log: &Path, label: &str, launch: &Command) -> Self {
+        let words: Vec<String> = std::iter::once(launch.get_program())
+            .chain(launch.get_args())
+            .map(|part| part.to_string_lossy().into_owned())
+            .collect();
+        let binary = std::env::current_exe()
+            .ok()
+            .and_then(|path| {
+                path.file_stem()
+                    .map(|stem| stem.to_string_lossy().into_owned())
+            })
+            .map_or_else(
+                || "test".to_owned(),
+                |stem| strip_build_hash(&stem).to_owned(),
+            );
+        Self {
+            path: log.to_owned(),
+            user: log_user(),
+            pid: std::process::id(),
+            command: format!("[{binary}: {label}] {}", words.join(" ")),
+        }
+    }
+
+    /// The line the logger writes for `event` at `time`.
+    pub fn line(&self, time: SystemTime, event: LockEvent) -> String {
+        lock_log_line(time, event, &self.user, self.pid, &self.command)
+    }
+
+    /// Appends `event` now. A failed write is said on stderr and never fails the test: the lock
+    /// is what excludes other users, the log only informs them.
+    pub fn record(&self, event: LockEvent) {
+        let line = self.line(SystemTime::now(), event);
+        if let Err(error) = append_lock_log_line(&self.path, &line) {
+            eprintln!(
+                "gpu_run: cannot append to the GPU lock log {}: {error}; missing line: {}",
+                self.path.display(),
+                line.trim_end()
+            );
+        }
+    }
+}
+
+/// The exit code `with-gpu-lock` would log for `status`: the code, or `128 + signal` for a
+/// process a signal ended, as a shell reports it.
+fn exit_code(status: ExitStatus) -> i32 {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::ExitStatusExt as _;
+        if let Some(signal) = status.signal() {
+            return SHELL_SIGNAL_BASE + signal;
+        }
+    }
+    status.code().unwrap_or(-1)
+}
+
+/// What a shell adds to a signal's number to report the death of its child by that signal.
+const SHELL_SIGNAL_BASE: i32 = 128;
+
+/// `name` without the `-<16 hex digits>` that cargo appends to a test binary's file name.
+fn strip_build_hash(name: &str) -> &str {
+    match name.rsplit_once('-') {
+        Some((stem, hash))
+            if hash.len() == BUILD_HASH_DIGITS && hash.chars().all(|c| c.is_ascii_hexdigit()) =>
+        {
+            stem
+        }
+        _ => name,
+    }
+}
+
+/// Hexadecimal digits of the hash cargo appends to a test binary's name.
+const BUILD_HASH_DIGITS: usize = 16;
+
 /// Opens `path` read-write, creating it with mode 0666 if it is absent.
 #[cfg(unix)]
 fn open_lock_file(path: &Path) -> std::io::Result<File> {
@@ -2430,6 +2668,9 @@ enum LockPolicy {
     /// A slot of the process's [`SoftwareSlots`], waiting up to the given time: `lavapipe`
     /// children take one in turn, so that no more render at once than libtest runs tests (B-407).
     Software(&'static SoftwareSlots, Duration),
+    /// The lock file and log of the given directory, with no queue, waiting up to the given time:
+    /// self-tests of the lock log only, which run the shared protocol in a temporary directory.
+    Directory(GpuLockPaths, Duration),
 }
 
 impl LockPolicy {
@@ -2442,8 +2683,22 @@ impl LockPolicy {
             Self::Shared => "shared",
             Self::Private(..) => "private lock",
             Self::Software(..) => "software-slot",
+            Self::Directory(..) => "private directory",
         }
     }
+}
+
+/// The lock a child holds while it runs, with what its run logs and records.
+#[derive(Debug)]
+struct HeldLock {
+    /// The lock; `None` when the child's policy takes none.
+    guard: Option<GpuLock>,
+    /// How long the wait for the lock took, when there was one.
+    wait: Option<Duration>,
+    /// The writer of the lock directory's log, for a lock `with-gpu-lock` also takes (B-413).
+    log: Option<LockLogger>,
+    /// The ledger's name of the lock policy.
+    lock_name: &'static str,
 }
 
 /// What a child is, which decides the checks its run gets.
@@ -3109,6 +3364,18 @@ impl GpuCommand {
         }
     }
 
+    /// A self-test child that takes the lock of the directory `paths` the way a `radv` child
+    /// takes the shared one, and logs it in `paths.log` ([`LockLogger`]): `program` runs under
+    /// `timeout` after a wait of up to `wait`.
+    ///
+    /// Only the harness's own lock-log tests use this, with a temporary directory, so they
+    /// never touch the shared lock or its log.
+    pub fn lock_log_probe(program: &Path, paths: &GpuLockPaths, wait: Duration) -> Self {
+        let mut probe = Self::lock_probe(program, &paths.lock, wait);
+        probe.lock = LockPolicy::Directory(paths.clone(), wait);
+        probe
+    }
+
     /// A self-test child that takes a slot of `slots`, as a `lavapipe` child takes one of the
     /// process's own ([`process_software_slots`]): `program` runs under `timeout` after a wait of
     /// up to `wait`, and an expired wait is [`GpuLockError::SoftwareBusy`].
@@ -3280,49 +3547,26 @@ impl GpuCommand {
         let preload = preload_executable(&self.program).unwrap_or_else(|error| {
             panic!("{label}: cannot read {}: {error}", self.program.display())
         });
-        let shared = match &self.lock {
-            LockPolicy::Shared => Some(
-                shared_lock_paths()
-                    .map_err(|error| GpuLockError::NoLockDirectory(error.clone()))?,
-            ),
-            LockPolicy::None | LockPolicy::Private(..) | LockPolicy::Software(..) => None,
-        };
-        let queue = shared.and_then(shared_queue);
-        let lock_name = self.lock.name(queue.is_some());
-        let (slot, software_wait) = self.take_software_slot(label, lock_name, preload)?;
-        let acquired = match (&self.lock, shared) {
-            (LockPolicy::Private(path, wait), _) => GpuLock::acquire(path, *wait).map(Some),
-            (_, Some(paths)) => paths
-                .ensure_dir()
-                .map_err(|source| GpuLockError::Open {
-                    path: paths.dir.clone(),
-                    source,
-                })
-                .and_then(|()| GpuLock::acquire_queued(&paths.lock, queue, shared_lock_wait()))
-                .map(Some),
-            (_, None) => Ok(None),
-        };
-        let (guard, lock_wait) = match acquired {
-            Ok(Some((guard, waited))) => (Some(guard), Some(waited)),
-            Ok(None) => (None, None),
-            Err(error) => {
-                if let GpuLockError::TimedOut { waited, .. } = &error {
-                    append_to_ledger(&lock_timeout_ledger_line(
-                        label,
-                        self.driver(),
-                        self.display,
-                        lock_name,
-                        preload,
-                        *waited,
-                    ));
-                }
-                return Err(error);
-            }
-        };
+        let (slot, software_wait) =
+            self.take_software_slot(label, self.lock.name(false), preload)?;
+        let HeldLock {
+            guard,
+            wait: lock_wait,
+            log,
+            lock_name,
+        } = self.take_lock(label, &launch, preload)?;
         let spawned = SystemTime::now();
         let started = Instant::now();
         let output = run_to_end(&mut launch);
         let run_time = started.elapsed();
+        // The release is logged while the lock is still held, so that no later taker's `ACQUIRE`
+        // can precede it in the log.
+        if let Some(log) = &log {
+            let rc = output
+                .as_ref()
+                .map_or(-1, |output| exit_code(output.status));
+            log.record(LockEvent::Release { rc, held: run_time });
+        }
         drop(guard);
         drop(slot);
         let output =
@@ -3352,6 +3596,85 @@ impl GpuCommand {
         keep_run_log(label, &log);
         run.assert_completed(label, self.run_limit_secs);
         Ok(run)
+    }
+
+    /// Takes the lock this child's policy names, if any, and logs the hold in the lock
+    /// directory's log as `with-gpu-lock` does (B-413): an `ACQUIRE` once the lock is held, or a
+    /// `TIMEOUT` when the wait expires, which the ledger records too. The shared lock and the
+    /// lock directories of self-tests are logged; a private lock file, a software slot and no
+    /// lock are not.
+    ///
+    /// # Errors
+    /// [`GpuLockError`] when the lock directory cannot be resolved or used, an ancestor holds the
+    /// lock, or the wait expired.
+    fn take_lock(
+        &self,
+        label: &str,
+        launch: &Command,
+        preload: Duration,
+    ) -> Result<HeldLock, GpuLockError> {
+        let shared = match &self.lock {
+            LockPolicy::Shared => Some((
+                shared_lock_paths()
+                    .map_err(|error| GpuLockError::NoLockDirectory(error.clone()))?,
+                shared_lock_wait(),
+            )),
+            LockPolicy::Directory(paths, wait) => Some((paths, *wait)),
+            LockPolicy::None | LockPolicy::Private(..) | LockPolicy::Software(..) => None,
+        };
+        let queue = match &self.lock {
+            LockPolicy::Shared => shared.and_then(|(paths, _)| shared_queue(paths)),
+            _ => None,
+        };
+        let lock_name = self.lock.name(queue.is_some());
+        let acquired = match (&self.lock, shared) {
+            (LockPolicy::Private(path, wait), _) => GpuLock::acquire(path, *wait).map(Some),
+            (_, Some((paths, wait))) => paths
+                .ensure_dir()
+                .map_err(|source| GpuLockError::Open {
+                    path: paths.dir.clone(),
+                    source,
+                })
+                .and_then(|()| GpuLock::acquire_queued(&paths.lock, queue, wait))
+                .map(Some),
+            (_, None) => Ok(None),
+        };
+        let log = shared.map(|(paths, _)| LockLogger::new(&paths.log, label, launch));
+        match acquired {
+            Ok(Some((guard, waited))) => {
+                if let Some(log) = &log {
+                    log.record(LockEvent::Acquire { wait: waited });
+                }
+                Ok(HeldLock {
+                    guard: Some(guard),
+                    wait: Some(waited),
+                    log,
+                    lock_name,
+                })
+            }
+            Ok(None) => Ok(HeldLock {
+                guard: None,
+                wait: None,
+                log,
+                lock_name,
+            }),
+            Err(error) => {
+                if let GpuLockError::TimedOut { waited, .. } = &error {
+                    if let Some(log) = &log {
+                        log.record(LockEvent::Timeout { timeout: *waited });
+                    }
+                    append_to_ledger(&lock_timeout_ledger_line(
+                        label,
+                        self.driver(),
+                        self.display,
+                        lock_name,
+                        preload,
+                        *waited,
+                    ));
+                }
+                Err(error)
+            }
+        }
     }
 
     /// Takes a software slot when this child is a `lavapipe` renderer: the slot and the time

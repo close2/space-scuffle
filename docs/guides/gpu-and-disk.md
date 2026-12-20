@@ -83,6 +83,14 @@ Development runs on a shared VM. Its physical **AMD Radeon RX 580** (Ellesmere, 
   children. Run `cargo test --workspace` as it is and never wrap it in `with-gpu-lock`; the harness detects that and
   fails. A child waits up to `GPU_LOCK_TIMEOUT` (default 290 s) for the lock and then has 120 s to finish (300 s on
   `lavapipe`).
+- **The harness writes the lock log like `with-gpu-lock` (B-413).** For each `radv` child it appends to the lock
+  directory's `gpu-lock.log` (`/run/lock/gpu-lock.log` on this server) an `ACQUIRE` line once it holds the lock, a
+  `RELEASE` line when the child is gone and a `TIMEOUT` line when a wait expires, in the script's format
+  (`<UTC time> ACQUIRE user=<u> pid=<pid> wait_ms=<n> cmd=<cmd>`, `RELEASE ... rc=<n> dur_ms=<n> ...`, `TIMEOUT ...
+  timeout=<n>s ...`), so the other users see a test child in the shared log. `pid` is the test process's, which holds
+  the lock for the child's run; `cmd=` reads `[<test binary>: <label>] <the child's command line>`. A test process
+  killed mid-run leaves an `ACQUIRE` with no `RELEASE`. A failed write is said on stderr and does not fail the test.
+  `lavapipe` children take no physical lock and write nothing.
 - **The gate follows the driver.** `cargo gate` reads `SPACE_SCUFFLE_GPU_TEST_DRIVER` once: with `radv` its `gpu`
   targets keep one GPU lane, because their children wait for the lock anyway; otherwise they share every lane
   within the memory budget, and a `gpu` target's memory estimate comes only from stamps of the same lane policy
