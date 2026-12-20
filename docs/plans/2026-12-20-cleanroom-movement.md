@@ -1141,6 +1141,6 @@ Validation failures may drive changes before the freeze; each change is recorded
 - **For WP-C6:** the limits act on the committed velocity in this order: B-92 lateral bound, then the along-track
   acceleration/deceleration clamp (one isotropic limit from rest), then the `turn_before_move` gate, which voids the
   step and turns the heading at the rate. Braking enters the desired speed. Units not moving stand at once. The plan
-  `plan-b92`'s `lateral_bound` is the first step; D-ε4 supersedes its D-B49 spacing arm, and P-3 showed no use for
-  the arm. No new tunable.
+  `plan-b92`'s `lateral_bound` is the first step; P-3 measured no spacing arm, so its D-B49 arm stays superseded by
+  D-ε4 (§12.2). No new tunable.
 
