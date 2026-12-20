@@ -664,8 +664,19 @@ pub fn select_change(
     };
     if tier == Tier::Quick {
         narrow_to_quick(&mut selection);
+    } else if tier != Tier::Full {
+        drop_full_only(&mut selection, inputs.catalog);
     }
     Ok(selection)
+}
+
+/// Removes the targets the catalog marks `full_only` from a `package` or `merge` selection,
+/// whatever selected them (a crate change, a rule, a trigger, a downstream contract or a complete
+/// run): only `full` runs them (Q0252 item 4).
+fn drop_full_only(selection: &mut Selection, catalog: &SuiteCatalog) {
+    selection
+        .targets
+        .retain(|target, _| !catalog.full_only_of(target));
 }
 
 /// Keeps what `quick` runs: the `fast` targets the change selects directly (its crates, its
@@ -893,6 +904,44 @@ mod tests {
             !app.targets.contains_key(&TargetId::lib("app")),
             "slow is not quick"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn a_full_only_target_runs_in_the_full_tier_alone() -> Result<(), GateError> {
+        let mut fixture = Fixture::new()?;
+        let catalog = CATALOG.replace(
+            "\"app/alloc_tests\": (class: Valgrind),",
+            "\"app/alloc_tests\": (class: Valgrind, full_only: true, triggers: [\"crates/app/src/**\"]),\n\
+             \"app/headless_tests\": (class: Slow, full_only: true),",
+        );
+        fixture.catalog = SuiteCatalog::parse(&catalog, Path::new("suites.ron"))?;
+        let held = [
+            TargetId::test("app", "alloc_tests"),
+            TargetId::test("app", "headless_tests"),
+        ];
+        for (tier, paths) in [
+            (Tier::Package, vec!["crates/core/src/a.rs"]),
+            (Tier::Package, vec!["crates/app/src/input.rs"]),
+            (Tier::Package, vec!["crates/app/tests/alloc_tests.rs"]),
+            (Tier::Package, vec!["Cargo.toml"]),
+            (Tier::Merge, vec!["crates/core/src/a.rs"]),
+            (Tier::Quick, vec!["crates/core/src/a.rs"]),
+        ] {
+            let selection = fixture.select(tier, &paths)?;
+            for id in &held {
+                assert!(
+                    !selection.targets.contains_key(id),
+                    "{tier} {paths:?} must leave out the full-only {id}"
+                );
+            }
+        }
+        let package = fixture.select(Tier::Package, &["Cargo.toml"])?;
+        assert!(package.complete.is_some() && package.targets.contains_key(&TargetId::lib("app")));
+        let full = fixture.select(Tier::Full, &[])?;
+        for id in &held {
+            assert!(full.targets.contains_key(id), "full must run {id}");
+        }
         Ok(())
     }
 

@@ -522,7 +522,8 @@ D-8, after Q0231 is answered and the pipeline has delivered. It is an amendment 
   media are the owner's pipeline.
 - **Textured creep surfaces** are designed (D-8) but not built. Reason: their format follows the delivered media.
 - **The Coven keeps the Swarm's look meanwhile**, because the interim placeholder rule does not cover creep (D-7).
-  It is not given an invented palette ahead of the answer.
+  It is not given an invented palette ahead of the answer. *Superseded by Amendment 1: the owner chose (a) with the
+  interim (c), so the Coven draws `grave_earth`.*
 - **Per-faction creep rules (rates, masks)** are out of scope. They are simulation, and the derivation forbids a
   mechanical difference.
 - **Per-faction `blend_seconds`** is not offered (D-1).
@@ -547,3 +548,75 @@ D-8, after Q0231 is answered and the pipeline has delivered. It is an amendment 
 - **Schema:** none taken; `main` is at 94.
 - **Bugs:** none.
 - **Plan date:** 2026-12-16.
+
+---
+
+## As built
+
+Built on branch `creep-build` from `plan-creep-look` `1c145ad2`, merged with `origin/main` `a86c5f97`, 2026-12-16;
+one commit per work package (WP0 `7d145136`, WP1 `4677a09e`, WP2 `1a6d7293`, WP3 `a5230daf`, WP4 `06b82e81`, WP5
+this section). Records in the [evidence](../evidence/2026-12-16-per-faction-creep.md).
+
+- **As planned:** D-1 to D-6; P-1 to P-12 as the tests §7 names; no schema step (94), no golden or pin re-recorded.
+- **V-3 found no view byte pin**, so WP4 re-recorded nothing (evidence §1).
+- **`checksum/encoding.rs` is edited, its bytes are not.** Its `fields!` macro destructures every field, so the two new
+  unhashed fields (`CreepSourceState::faction`, `RecessionPatch::faction`) are listed in its `unhashed { .. }`
+  clauses. No byte is encoded differently; `attribution_is_not_hashed` and the unchanged goldens show it (§6's "not
+  edited" meant no hashing change).
+- **Tests that give a look-less faction creep** (`creep_presentation_tests`, `sync_steady_state_tests`,
+  `sync_allocation_count_tests` in memory, `creep_gpu_tests::creep_root` on disk) map that faction to the shipped
+  look, since start-up refuses a creep faction without one (D-2). Their frames are unchanged.
+- **S-C2:** callgrind `64x64, 400` +0.74 % and `creep` +0.95 % Ir per tick against WP0's base, checksums identical;
+  the `creep` row projects to about 57 ticks/s (evidence §3). No stop rule fired.
+- **WP-M** stays open behind Q0231.
+
+---
+
+## Amendment 1 (2026-12-17): the Coven's interim dead-earth look (Q0231 (a) with (c))
+
+Short note (charter §6): a data change the owner dictated, with its tests.
+
+- **Owner answer (Q0231, 2026-12-16):** (a), dark dead earth with a weathered tomb as the tumor, is the target; (c)
+  meanwhile: apply (a)'s dark dead-earth colours and matte parameters on the existing procedural shader at once,
+  until the tileable texture and the tumor clips arrive. This supersedes D-7's interim rule and §14's "the Coven keeps
+  the Swarm's look": the owner chose a parameters-only look, so it is no invented palette.
+- **What changes (data only, no code path):** `creep_look.ron` gains the look `grave_earth`, and the Coven's
+  `factions.ron` row names it. The Coven's creep is now drawn in a second look layer of its own (D-2, D-5). No new
+  media, no texture; `creep.wgsl` is unchanged. WP-M's media part (the ground texture and `grave_cairn`'s clips) stays
+  open; `grave_cairn` keeps its Q0227 (b) placeholder.
+- **Values (interim choice, derived from Q0231 (a)).** Q0231 gives the base, sRGB (0.12, 0.10, 0.09), and roughness
+  about 0.9 numerically; the rest is derived from its description and recorded here:
+
+  | Field | Value | From Q0231 (a) |
+  |---|---|---|
+  | `base_color` | (0.12, 0.10, 0.09) | the base, as given |
+  | `vein_color` | (0.17, 0.19, 0.15) | grey-green mould in the cracks; the pattern's veins are the cracks |
+  | `rim_color` | (0.19, 0.17, 0.15) | the dry, greyed crumbling edge |
+  | `glow_color`, `glow_strength` | (0.40, 0.50, 0.44), 0.01 | "at most a very faint cold green-grey grave light" |
+  | `subsurface_color`, `subsurface_strength` | (0.12, 0.10, 0.09), 0.0 | no glow: dry earth scatters none |
+  | `roughness`, `vein_gloss` | 0.9, 0.03 | matte, roughness about 0.9 |
+  | `pattern_scale`, `warp` | 1.3, 0.7 | finer, less organic cracks than the Swarm's veins |
+  | `relief` | 0.12 | relief from cracks, not raised veins |
+  | `edge_noise`, `edge_softness` | 0.40, 0.03 | drier and more broken than the Swarm's wet lumpy rim |
+  | `pulse_seconds` | 6.0 | the faint grave light's slow breath |
+  | `minimap_color`, `minimap_mix` | (0.20, 0.17, 0.15), 0.7 | ash-brown; the mix as the Swarm's |
+
+  The values are art (Q0020) and can be changed in data without a rebuild. The procedural pattern can only draw
+  vein-like cracks, as Q0231 said; a true cracked-soil pattern needs the texture or a WP-M code amendment.
+- **Tests.**
+  - `creep::look` unit tests: the shipped file resolves one layer per distinct look named;
+    `a_derived_faction_naming_its_own_look_draws_dark_matte_dead_earth` checks that a derived creep faction naming
+    its own look draws in a layer of its own whose look is dark (base luminance below sRGB 0.15 grey), nearly grey,
+    matte (roughness ≥ 0.85), with dark cracks and at most a faint glow. Found by data, not by name (C5).
+  - `creep_presentation_tests`: one coverage layer per look layer (now two).
+  - `creep_gpu_tests::two_factions_creep_draws_in_two_looks` (P-9) now runs on the shipped assets root: the Swarm's
+    region shifts toward purple, and the Coven's is dark (luminance below 0.4 of the bare ground's) and nearly
+    colourless (channels within 0.25 of the brightest), not purple. The test fixture look is removed, since shipped
+    data now has two looks. The other GPU runs are unchanged (their hall's faction is given the Swarm's look).
+- **Capture (radv, physical GPU, 2026-12-17):** `~/scratch/coven-creep-interim/before_after_two_looks.png` and
+  `before_after_minimap.png`; raw shots in `before/` and `after/`. *Before* is P-9's scene with a look of the
+  Swarm's values in the Coven's layer; *after* is the shipped `grave_earth`. In the Coven's region the drawn colour
+  goes from linear (0.43, 0.16, 0.31), luminance 0.56 of the bare ground's, to (0.099, 0.094, 0.090), 0.23 of it;
+  the before scene fails the new P-9 checks and the after scene passes. Under the battle's lighting the base reads
+  as a mid ash-grey with mould-green cracks and a broken rim; darker or browner values are a data edit.
+- **No schema step, no golden, no bug, no question.** Presentation only.

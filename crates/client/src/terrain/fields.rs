@@ -18,7 +18,9 @@
 
 use bevy::prelude::*;
 use bevy::render::render_asset::RenderAssetUsages;
-use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+use bevy::render::render_resource::{
+    Extent3d, TextureDimension, TextureFormat, TextureViewDescriptor, TextureViewDimension,
+};
 use sim_map::grid::{CellFlags, GameMap, TerrainKind};
 use sim_map::validation::{CellRect, MapValidationReport};
 use sim_map::vision::PlayerVisionMap;
@@ -86,16 +88,27 @@ pub fn create_fog_field_image(width: u32, height: u32) -> Image {
     image
 }
 
-/// Creates the `WxH` creep coverage [`Image`]: one `R8Unorm` byte per cell, every cell `0`
-/// (bare), sampled bilinearly with its edges clamped, so the coverage blends between cell
-/// centres and creep's rim falls on a cell's border.
+/// Creates the `WxH` creep coverage [`Image`] of `layers` look layers (plan
+/// `2026-12-16-per-faction-creep` D-5): a 2D texture array, one `R8Unorm` byte per cell and
+/// layer, every cell `0` (bare), sampled bilinearly with its edges clamped, so the coverage
+/// blends between cell centres and creep's rim falls on a cell's border. Its view is a
+/// `2d_array` even with one layer, as the terrain and the minimap bind it.
 ///
 /// Like the fog field it is a render-world asset ([`RenderAssetUsages::RENDER_WORLD`]): Bevy
 /// moves it out of the main world when it uploads it, and its texels are written in place in the
 /// render world from the [`CreepCoverage`](crate::battle_pipeline::creep_coverage::CreepCoverage).
 #[must_use]
-pub fn create_creep_coverage_image(width: u32, height: u32) -> Image {
-    create_fog_field_image(width, height)
+pub fn create_creep_coverage_image(width: u32, height: u32, layers: u32) -> Image {
+    let layers = layers.max(1);
+    let mut image = create_fog_field_image(width, height);
+    let size = &mut image.texture_descriptor.size;
+    size.depth_or_array_layers = layers;
+    image.data = vec![0; (size.width as usize) * (size.height as usize) * (layers as usize)];
+    image.texture_view_descriptor = Some(TextureViewDescriptor {
+        dimension: Some(TextureViewDimension::D2Array),
+        ..default()
+    });
+    image
 }
 
 /// Creates a new `WxH` [`Image`] initialized with tactical overlay channels from the simulation map.

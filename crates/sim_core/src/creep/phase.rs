@@ -42,6 +42,9 @@
 //!   1 to 4: worlds without creep pay one comparison per tick there. The damage step always runs,
 //!   since a structure off creep is damaged whether or not creep exists anywhere.
 //! - Every failure is reported as a [`SimulationDiagnostic::CreepInvariant`]; none is silent.
+//! - Each source carries its archetype's faction, and every claim, stop and removal keeps the
+//!   attribution (whose look each cell is drawn with, plan `2026-12-16-per-faction-creep` D-3)
+//!   in step; debug builds compare it with its rebuild at the end of steps 1 to 4.
 
 use super::{CreepError, CreepStage};
 use crate::catalog::UnitCatalog;
@@ -49,11 +52,13 @@ use crate::entity::Entity;
 use crate::weapon_timing::SimulationDiagnostic;
 use crate::world::SimWorld;
 use sim_map::{CellFlags, SimMap};
-use sim_types::{CreepSourceId, EntityId, SimScalar, SimVec2, Tick};
+use sim_types::{CreepSourceId, EntityId, FactionId, SimScalar, SimVec2, Tick};
 
-/// The rule `entity` wants to be a source of now, if any: its archetype's `creep_source`, or
-/// its `creep_generation` source while the unit generates ([`generates_now`]). An archetype
-/// missing from the catalog wants none (the production phase reports such an entity).
+/// The rule `entity` wants to be a source of now, if any, with its archetype's faction (whose
+/// look the creep is drawn with, plan `2026-12-16-per-faction-creep` D-3): its archetype's
+/// `creep_source`, or its `creep_generation` source while the unit generates
+/// ([`generates_now`]). An archetype missing from the catalog wants none (the production phase
+/// reports such an entity).
 ///
 /// # Errors
 /// [`CreepError::UnknownSource`] when the name is not a rule of the catalog's creep rules.
@@ -61,7 +66,7 @@ fn wanted_rule(
     catalog: &UnitCatalog,
     map: &SimMap,
     entity: &Entity,
-) -> Result<Option<CreepSourceId>, CreepError> {
+) -> Result<Option<(CreepSourceId, FactionId)>, CreepError> {
     let Ok(archetype) = catalog.get(entity.unit_type_id) else {
         return Ok(None);
     };
@@ -74,7 +79,7 @@ fn wanted_rule(
     catalog
         .creep_rules()
         .source_id(name)
-        .map(Some)
+        .map(|rule| Some((rule, archetype.faction)))
         .ok_or_else(|| CreepError::UnknownSource {
             entity: entity.id,
             name: name.to_owned(),
@@ -140,6 +145,15 @@ impl SimWorld {
             &mut self.tick_diagnostics,
         );
         self.add_creep_sources(tick);
+        // Plan `2026-12-16-per-faction-creep` D-3: debug builds check the kept attribution
+        // against one rebuilt from the sources and patches every tick (release builds skip it).
+        debug_assert!(
+            self.creep
+                .attribution
+                .agrees_with(&self.creep.rebuilt_attribution()),
+            "tick {}: the creep attribution differs from its rebuild",
+            tick.0
+        );
     }
 
     /// Gives structure `id`, present when the match starts, its source's start mask at once
@@ -151,10 +165,10 @@ impl SimWorld {
         };
         let tick = Tick(self.current_tick);
         let result = wanted_rule(&self.catalog, &self.map, entity).and_then(|rule| match rule {
-            Some(rule) => self.creep.activate(
+            Some((rule, faction)) => self.creep.activate(
                 &self.map,
                 self.catalog.creep_rules(),
-                (id, rule, anchor_of(entity)),
+                (id, rule, anchor_of(entity), faction),
                 CreepStage::Start,
             ),
             None => Ok(()),
@@ -174,6 +188,7 @@ impl SimWorld {
                 wanted_rule(&self.catalog, &self.map, entity)
                     .ok()
                     .flatten()
+                    .map(|(rule, _)| rule)
                     .filter(|_| anchor_of(entity) == state.anchor)
             });
             if wanted == Some(state.rule) {
@@ -201,8 +216,8 @@ impl SimWorld {
             ..
         } = self;
         for (&id, entity) in entities.iter() {
-            let rule = match wanted_rule(catalog, map, entity) {
-                Ok(Some(rule)) => rule,
+            let (rule, faction) = match wanted_rule(catalog, map, entity) {
+                Ok(Some(wanted)) => wanted,
                 Ok(None) => continue,
                 Err(source) => {
                     tick_diagnostics.push(SimulationDiagnostic::CreepInvariant { tick, source });
@@ -222,7 +237,7 @@ impl SimWorld {
             } else {
                 CreepStage::Birth
             };
-            let source = (id, rule, anchor_of(entity));
+            let source = (id, rule, anchor_of(entity), faction);
             let result = match creep.source_of(id).map(|state| state.phase) {
                 None if delay > SimScalar::ZERO => {
                     creep.wait(source);

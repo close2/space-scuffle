@@ -741,6 +741,37 @@ fn matrix_args(text: &str) -> Result<TraceArgs, RunError> {
     TraceArgs::parse(text.split_whitespace().map(str::to_owned))
 }
 
+/// Each run's reversals per class (plan `2026-11-19-crowd-edge-steering` §1.2) in
+/// `<out>/reversal_classes.csv`: one row per run of `matrix.csv` (`lines`, header first), the
+/// classes sum to its reversals, and the contact class is its contact-caused count.
+fn the_classes_match_the_matrix_rows(out: &std::path::Path, lines: &[&str]) -> TestResult {
+    let classes = std::fs::read_to_string(out.join("reversal_classes.csv"))?;
+    let class_lines: Vec<&str> = classes.lines().collect();
+    assert_eq!(
+        class_lines[0],
+        sim_fixtures::trace::matrix::CLASSES_CSV_HEADER
+    );
+    assert_eq!(class_lines.len(), lines.len());
+    for (class_line, line) in class_lines[1..].iter().zip(&lines[1..]) {
+        let key: Vec<&str> = line.split(',').take(3).collect();
+        let class_cells: Vec<&str> = class_line.split(',').collect();
+        assert_eq!(&class_cells[..3], &key[..], "{class_line}");
+        let counts: Vec<u32> = class_cells[3..]
+            .iter()
+            .map(|cell| cell.parse())
+            .collect::<Result<_, _>>()?;
+        let blocking: Vec<u32> = line
+            .split(',')
+            .skip(9)
+            .take(5)
+            .map(str::parse)
+            .collect::<Result<_, _>>()?;
+        assert_eq!(counts.iter().sum::<u32>(), blocking[1], "{class_line}");
+        assert_eq!(counts[0], blocking[4], "{class_line}");
+    }
+    Ok(())
+}
+
 #[test]
 fn the_matrix_mode_writes_every_battle_and_seed_and_compares_runs() -> TestResult {
     let root = fresh_dir("trace_matrix_mode_test")?;
@@ -793,6 +824,7 @@ fn the_matrix_mode_writes_every_battle_and_seed_and_compares_runs() -> TestResul
         assert_eq!(cells[1], cells[3] + cells[4], "{line}");
     }
     assert_eq!(lines.len(), 7);
+    the_classes_match_the_matrix_rows(&first, &lines)?;
     let first_row: Vec<&str> = lines[1].split(',').collect();
     assert_eq!(&first_row[..3], ["marine_vs_roach", "3203386110", "true"]);
     assert!(

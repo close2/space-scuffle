@@ -442,3 +442,37 @@ Decision:
   key a backdrop to fake transparency (the plan's stop rule stands).
 - **Q0230's "who runs Flow" item** is answered by this amendment for the API route; its other items (colours, shadow, candidates)
   keep their defaults.
+
+## As built: WP-1, WP-2, WP-G0 and WP-G (branch `neutral-build`, 2026-12-16; not yet merged)
+
+- **WP-1** is a patch for the media repository, not committed anywhere: `~/scratch/neutral-build/media-repo.patch`
+  (made against the media repository's `main` at `15159279`; `git apply --check` passes). It adds
+  `prompts/neutral_g3.py` (reads `SUFFIX` from `kf_g3.py`'s source with `ast`, because importing `kf_g3.py` rewrites
+  `kf_g3.json`), the generated `prompts/neutral_g3.json` (`{ "<id>": { "prompt", "catalog_entry" } }`) and
+  `flow/kf_neutral.py`. Under Amendment 1 the Flow run is optional; the request list is what `generate-still` read.
+- **WP-2** (crate `asset_baker`): `still.rs` (P-S1 to P-S5, `StillSpec`), `still_handin.rs` (request lists, the Flow
+  import, `find_still_line`), `neutral_still.rs` (the API job), `sprite_bake.rs` (bake, `SpriteProvenance`, re-bake and
+  `verify_sprite`), `still_cli.rs`; the ledger gains `external_still_downloaded`, the image-request kind `neutral_still`
+  (set `neutral_still`) and an optional `generation_config` on `image_request_started`; `verify-media` re-bakes every
+  `textures/map_entities/*.provenance.ron` (T-6); T-1 to T-3 are `tests/sprite_bake_tests.rs` and unit tests.
+  Differences from D-4 to D-6, recorded here:
+  - the Flow import is its own subcommand, `import-still --still <png> --media-source ROOT=COMMIT --agent <who>`, not a
+    third shape of `import-handin`; the entry comes from the folder's `prompts.json`, so there is no `--catalog-entry`;
+  - `stills.limits.clear_alpha_max` is **15**, not 0, and the bake trims by it: every g3 Flow keyframe sampled (25)
+    carries alpha 1–15 traces in empty areas, up to 10 in the border (the ossuary keyframe failed P-S2 at 0 with alpha
+    3), and Google's transparency guide says to treat alpha < 16 as empty. P-S5's share is data
+    (`min_straight_edge_ppm`, 1 %) like the others;
+  - the resample is the area scaler's exact-rational taps (`axis_taps`) in integer premultiplied linear light, a sibling
+    of `AreaScaler` (which is RGB-only) and of the scale lock's bilinear premultiplied path;
+  - the fixture is 640×360, not about 340×192: at 1/8.5 the antialiased edge is 4.9 % of the box and fails P-S4 (a
+    measure that grows as a picture shrinks); `resample-still` made it from the ossuary keyframe;
+  - `check-still` (free measures) and `preview-sprite` (the bake without a record, for review sheets) were added.
+- **WP-G0** passed and **WP-G** ran through the API (evidence
+  [`2026-12-16-neutral-images-with-alpha.md`](../evidence/2026-12-16-neutral-images-with-alpha.md)): model
+  `gemini-nano-banana-3` on Vertex AI `global`, 2K 16:9, `imageConfig.background: TRANSPARENT`, PNG, thinking `MEDIUM`;
+  priced at 11 cents in `veo_budget.ron`. 13 candidates (4 mineral, 5 gas by an operator slip, 4 tower), all passing
+  P-S1 to P-S5; ledger lines 1940–1969. The downloads are on the VM at `~/scratch/neutral-build/raw/neutral_g3/` and
+  must reach the media repository (owner) before WP-4's `bake-sprite --media-source`.
+- **WP-R sheets** are review artefacts in `~/scratch/neutral-build/sheets/`, composited by a scratch script from
+  `preview-sprite` output on ground of the §1.2 capture (the game has one terrain theme, so two of its grounds: deck
+  plating and regolith), not an `asset_baker` command. The owner picks.

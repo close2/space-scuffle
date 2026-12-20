@@ -22,9 +22,10 @@
 use sim_core::SimWorld;
 use sim_map::{CliffLevel, GameMap, MapCell};
 use sim_types::{
-    EntityId, MoverType, PlacementFlag, PlayerId, PlayerView, ShapeKind, SimScalar, SimVec2, Tick,
-    TickBundle, UnitTypeId, VisibilityState,
+    EntityId, FactionId, MoverType, PlacementFlag, PlayerId, PlayerView, ShapeKind, SimScalar,
+    SimVec2, Tick, TickBundle, UnitTypeId, VisibilityState,
 };
+use std::collections::BTreeMap;
 use std::error::Error;
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -59,19 +60,56 @@ fn known(view: &PlayerView, cell: usize) -> bool {
         .is_some_and(|word| word & (1 << (cell % 64)) != 0)
 }
 
+/// The faction `view` publishes cell `cell`'s known creep under, and how many bitsets hold it
+/// (plan `2026-12-16-per-faction-creep` D-4).
+fn known_faction(view: &PlayerView, cell: usize) -> (Option<FactionId>, usize) {
+    let stride = view.creep.len();
+    let mut found = (None, 0);
+    for (index, faction) in view.creep_faction_ids.iter().enumerate() {
+        let set = view
+            .creep_by_faction
+            .get(index * stride + cell / 64)
+            .is_some_and(|word| word & (1 << (cell % 64)) != 0);
+        if set {
+            found = (Some(*faction), found.1 + 1);
+        }
+    }
+    found
+}
+
 /// The leak check of D-12 for `viewer`: no known creep on an unexplored cell, and on every
-/// visible cell exactly the truth. Returns the number of known cells.
+/// visible cell exactly the truth, with the true faction (plan `2026-12-16-per-faction-creep`
+/// P-5); each known cell is in exactly one published faction bitset and no other cell in any.
+/// Returns the number of known cells.
 fn check_view(world: &SimWorld, viewer: PlayerId) -> usize {
     let view = view_of(world, viewer);
     let field = world.creep().field();
+    let attribution = world.creep().attribution();
+    assert_eq!(
+        view.creep_by_faction.len(),
+        view.creep.len() * view.creep_faction_ids.len(),
+        "one bitset per published faction"
+    );
+    assert_eq!(view.creep.is_empty(), view.creep_faction_ids.is_empty());
     let mut count = 0;
     for (cell, state) in view.visibility.iter().enumerate() {
         let bit = known(&view, cell);
         let index = u32::try_from(cell).unwrap_or(u32::MAX);
+        let (faction, holders) = known_faction(&view, cell);
+        assert_eq!(
+            holders,
+            usize::from(bit),
+            "cell {cell}: the split's union is the creep"
+        );
         match state {
             VisibilityState::Unexplored => assert!(!bit, "cell {cell} is unexplored"),
             VisibilityState::Visible => {
                 assert_eq!(bit, field.has_creep_index(index), "visible cell {cell}");
+                assert_eq!(
+                    faction,
+                    attribution.faction_of(index),
+                    "visible cell {cell}"
+                );
             }
             VisibilityState::Fogged => {}
         }
@@ -175,6 +213,118 @@ fn fogged_creep_is_frozen_at_last_sight_and_unexplored_shows_none() -> TestResul
     let looked = view_of(&world, VIEWER);
     assert!(looked.creep_revision > frozen.creep_revision);
     assert!(again < seen, "the second look shows the receded creep");
+    Ok(())
+}
+
+/// Two creep-spreading town halls of different factions, by their data: the first such row of
+/// the lowest faction, and the first of the next.
+fn two_halls(world: &SimWorld) -> Result<[(UnitTypeId, FactionId); 2], Box<dyn Error>> {
+    let mut by_faction: BTreeMap<FactionId, UnitTypeId> = BTreeMap::new();
+    for arch in world.catalog.archetypes() {
+        if arch.capabilities.creep_source.is_some()
+            && matches!(arch.shape, ShapeKind::BuildingDome { .. })
+            && arch.placement_excludes.has(PlacementFlag::NearResources)
+        {
+            by_faction.entry(arch.faction).or_insert(arch.unit_type_id);
+        }
+    }
+    let mut halls = by_faction.into_iter().map(|(faction, id)| (id, faction));
+    match (halls.next(), halls.next()) {
+        (Some(first), Some(second)) => Ok([first, second]),
+        _ => Err("two factions with a creep-spreading town hall".into()),
+    }
+}
+
+/// P-5 of plan `2026-12-16-per-faction-creep` (D-4): the viewer sees the overlap of two halls'
+/// creep in the older hall's faction; the older hall dies in fog, so the overlap is the
+/// younger's in truth, but the viewer keeps its last-seen faction; a second look shows the
+/// truth. Unexplored cells are in no bitset, and the split's union is `PlayerView::creep`
+/// throughout (`check_view`).
+#[test]
+fn faction_change_in_fog_is_not_seen() -> TestResult {
+    let cells = vec![MapCell::default_ground(CliffLevel(0)); (SIDE * SIDE) as usize];
+    let map = GameMap::from_cells(SIDE, SIDE, cells, Vec::new(), Vec::new())?;
+    let mut world = sim_fixtures::try_world(map, 47)?;
+    let [(older_type, older_faction), (younger_type, younger_faction)] = two_halls(&world)?;
+    let older = world.spawn_structure(older_type, OWNER, 28, 28)?;
+    world.spawn_structure(younger_type, OWNER, 40, 28)?;
+    step(&mut world);
+    let scout_kind = scout_type(&world)?;
+    let at = SimVec2::from_i32(36, 31);
+    let scout = world.spawn_unit(scout_kind, VIEWER, at)?;
+    step(&mut world);
+    check_view(&world, VIEWER);
+    let first = view_of(&world, VIEWER);
+    // The overlap cells the viewer sees: supported by both halls, shown as the older's.
+    let overlap: Vec<usize> = (0..(SIDE * SIDE) as usize)
+        .filter(|&cell| {
+            first.visibility[cell] == VisibilityState::Visible
+                && world.creep().field().support()[cell] >= 2
+        })
+        .collect();
+    assert!(!overlap.is_empty(), "premise: the scout sees the overlap");
+    for &cell in &overlap {
+        assert_eq!(
+            known_faction(&first, cell).0,
+            Some(older_faction),
+            "cell {cell}"
+        );
+    }
+    assert!(
+        (0..(SIDE * SIDE) as usize)
+            .filter(|&cell| first.visibility[cell] == VisibilityState::Unexplored)
+            .all(|cell| known_faction(&first, cell).1 == 0),
+        "unexplored cells are in no bitset"
+    );
+
+    world.entities.get_mut(&scout).ok_or("the scout")?.hp = SimScalar::ZERO;
+    step(&mut world);
+    step(&mut world);
+    world.entities.get_mut(&older).ok_or("the older hall")?.hp = SimScalar::ZERO;
+    step(&mut world);
+    step(&mut world);
+    let attribution = world.creep().attribution();
+    for &cell in &overlap {
+        let index = u32::try_from(cell)?;
+        assert_eq!(
+            attribution.faction_of(index),
+            Some(younger_faction),
+            "truth, cell {cell}"
+        );
+    }
+    let fogged = view_of(&world, VIEWER);
+    check_view(&world, VIEWER);
+    for &cell in &overlap {
+        assert_ne!(
+            fogged.visibility[cell],
+            VisibilityState::Visible,
+            "premise: in fog"
+        );
+        assert_eq!(
+            known_faction(&fogged, cell).0,
+            Some(older_faction),
+            "cell {cell} keeps its last-seen faction in fog"
+        );
+    }
+    assert_eq!(
+        fogged.creep_revision,
+        view_of(&world, VIEWER).creep_revision
+    );
+
+    world.spawn_unit(scout_kind, VIEWER, at)?;
+    step(&mut world);
+    check_view(&world, VIEWER);
+    let again = view_of(&world, VIEWER);
+    assert!(again.creep_revision > fogged.creep_revision);
+    for &cell in &overlap {
+        if again.visibility[cell] == VisibilityState::Visible {
+            assert_eq!(
+                known_faction(&again, cell).0,
+                Some(younger_faction),
+                "cell {cell}"
+            );
+        }
+    }
     Ok(())
 }
 

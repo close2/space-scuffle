@@ -148,14 +148,15 @@ const ANIM_MODE_LOOP: u32 = 1u;       // cycles frame_count layers once per anim
 const ANIM_MODE_ONCE_HOLD: u32 = 2u;  // plays once, then holds the last layer
 const ANIM_MODE_ONCE: u32 = 3u;       // plays once, then shows frame_base again
 const ANIM_MODE_MASK: u32 = 3u;
-const ANIM_BLEND_BIT: u32 = 4u;       // bit 2: this loop asks for frame blending
+const ANIM_BLEND_BIT: u32 = 4u;       // bit 2: these lanes ask for frame blending (any mode but fixed)
+const ANIM_NO_WRAP_BIT: u32 = 8u;     // bit 3: a blending loop's last layer does not blend into its first
 
 // The layers a bubble shows at one clock time.
 struct FlipbookSample {
     layer: u32,
     next_layer: u32,          // layer blended in; equals layer when not blending
     blend_numerator: u32,     // weight of next_layer = blend_numerator / blend_denominator
-    blend_denominator: u32,   // 0 when not blending
+    blend_denominator: u32,   // the period when the lanes blend, else 0
 };
 
 // Mirror of client::flipbook_clock::flipbook_sample, operation for operation. Every value is a
@@ -172,29 +173,40 @@ fn flipbook_select(
 ) -> FlipbookSample {
     var sample = FlipbookSample(base, base, 0u, 0u);
     let mode = mode_bits & ANIM_MODE_MASK;
+    let blend = (mode_bits & ANIM_BLEND_BIT) != 0u;
     if (mode == ANIM_MODE_FIXED || period == 0u || count == 0u) {
         return sample;
     }
+    if (blend) {
+        sample.blend_denominator = period;
+    }
     let elapsed = now - origin;
+    var scaled = 0u;
+    var may_blend = true;
     if (mode == ANIM_MODE_LOOP) {
-        let phase = ((elapsed % period) + offset) % period;
-        let scaled = phase * count;
-        let step = scaled / period;
-        sample.layer = base + step;
-        sample.next_layer = sample.layer;
-        if ((mode_bits & ANIM_BLEND_BIT) != 0u) {
-            sample.next_layer = base + (step + 1u) % count;
-            sample.blend_numerator = scaled % period;
-            sample.blend_denominator = period;
+        scaled = (((elapsed % period) + offset) % period) * count;
+    } else {
+        if (mode != ANIM_MODE_ONCE_HOLD && elapsed >= period) {
+            return sample;
         }
-        return sample;
+        scaled = min(elapsed, period - 1u) * count;
+        may_blend = elapsed < period;
     }
-    if (mode != ANIM_MODE_ONCE_HOLD && elapsed >= period) {
-        return sample;
-    }
-    let clamped = min(elapsed, period - 1u);
-    sample.layer = base + clamped * count / period;
+    let step = scaled / period;
+    sample.layer = base + step;
     sample.next_layer = sample.layer;
+    if (!blend || !may_blend) {
+        return sample;
+    }
+    // D-8: blend toward the next layer, never past the last; only a looping clip wraps.
+    let next = step + 1u;
+    if (next < count) {
+        sample.next_layer = base + next;
+        sample.blend_numerator = scaled % period;
+    } else if (mode == ANIM_MODE_LOOP && (mode_bits & ANIM_NO_WRAP_BIT) == 0u) {
+        sample.next_layer = base;
+        sample.blend_numerator = scaled % period;
+    }
     return sample;
 }
 
@@ -376,11 +388,13 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     );
     let media_alpha = (bubble.feature_flags & FLAG_MEDIA_ALPHA) != 0u;
     var media = media_term(sample_media(lens_uv, flipbook.layer), media_alpha);
-    // Frame blending (plan D-6): a loop that asks for it, on a material with the feature on, mixes
-    // in the next layer by the sub-frame time. The condition reads only the bubble uniform, so the
-    // three extra samples stay in uniform control flow and cost nothing for other bubbles.
+    // Frame blending (plan D-6, every slice by D-8 of the media-memory plan): lanes that ask for
+    // it, on a material with the feature on, mix in the next layer by the sub-frame time. The
+    // condition reads only the bubble uniform, so the three extra samples stay in uniform control
+    // flow and cost nothing for other bubbles. Blending lanes always carry the period as the
+    // weight's denominator, so the weight is never 0/0.
     let blend_frames = (bubble.feature_flags & FLAG_FRAME_BLEND) != 0u
-        && (bubble.anim_mode & ANIM_MODE_MASK) == ANIM_MODE_LOOP
+        && (bubble.anim_mode & ANIM_MODE_MASK) != ANIM_MODE_FIXED
         && (bubble.anim_mode & ANIM_BLEND_BIT) != 0u
         && bubble.anim_period != 0u
         && bubble.frame_count != 0u;

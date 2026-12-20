@@ -11,6 +11,9 @@
 // Adding a faction or class needs a new, unused ID and no code change.
 //
 // `accent_srgb` is the faction's badge colour in the Visual Lab, as 8-bit sRGB.
+// `creep_look` names the look its creep is drawn with, a key of `creep_look.ron` (plan
+// 2026-12-16-per-faction-creep D-2); presentation only. A faction that names none inherits the look
+// of the faction it is derived from (`faction_derivations.ron`).
 (
     factions: [
         (
@@ -33,6 +36,7 @@
             display_name: "Sylvan Swarm",
             accent_srgb: (255, 120, 40),
             lore: "Bioluminescent predators, armoured beetles and corrosive bio-acid.",
+            creep_look: Some("sylvan_film"),
         ),
         // Derived from the Sylvan Swarm by faction_derivations.ron (plan
         // 2026-12-09-nocturne-coven-faction): its rows are the Swarm's under its own identities.
@@ -42,6 +46,7 @@
             display_name: "Nocturne Coven",
             accent_srgb: (190, 30, 60),
             lore: "Risen ghouls, gothic vampires, stitched abominations and gargoyles of black stone.",
+            creep_look: Some("grave_earth"),        // Q0231 (a), interim parameters (c)
         ),
     ],
     weapon_classes: [

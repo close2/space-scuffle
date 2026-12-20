@@ -191,6 +191,7 @@ mod tests {
             overlapped_flakes: Vec::new(),
             resumed_targets: Vec::new(),
             resumed_steps: Vec::new(),
+            gpu_lanes: None,
         }
     }
 

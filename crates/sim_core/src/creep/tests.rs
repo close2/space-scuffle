@@ -40,12 +40,20 @@ fn flat(side: u32) -> Result<GameMap, Box<dyn Error>> {
 }
 
 const SOURCE: CreepSourceId = CreepSourceId(0);
+/// The faction of every test source.
+const F: FactionId = FactionId(2);
 
 fn tick_world(world: &mut CreepWorld, rules: &CreepRules) -> Vec<SimulationDiagnostic> {
     let mut diagnostics = Vec::new();
     let existing = world.patches.len();
     world.grow(rules, Tick(0), &mut diagnostics);
     world.recede(rules.decay(), existing, Tick(0), &mut diagnostics);
+    assert!(
+        world
+            .attribution()
+            .agrees_with(&world.rebuilt_attribution()),
+        "the kept attribution equals the rebuilt one (P-3)"
+    );
     diagnostics
 }
 
@@ -112,7 +120,7 @@ fn a_build_stage_holds_its_mask_and_birth_replaces_it_without_a_gap() -> TestRes
     let map = flat(16)?;
     let rules = default_rules()?;
     let mut world = CreepWorld::new(16, 16);
-    let source = (EntityId(7), SOURCE, (8, 8));
+    let source = (EntityId(7), SOURCE, (8, 8), F);
     world.activate(&map, &rules, source, CreepStage::Build)?;
     assert_eq!(world.field.count(), 1);
     assert_eq!(world.sources[0].phase, CreepPhase::Build);
@@ -142,7 +150,7 @@ fn a_waiting_source_counts_its_delay_and_carries_the_rest_into_its_period() -> T
     let map = flat(16)?;
     let rules = default_rules()?;
     let mut world = CreepWorld::new(16, 16);
-    let source = (EntityId(3), SOURCE, (8, 8));
+    let source = (EntityId(3), SOURCE, (8, 8), F);
     let delay = SimScalar::from_num(2.5);
     world.wait(source);
     world.wait(source);
@@ -167,7 +175,7 @@ fn a_waiting_source_counts_its_delay_and_carries_the_rest_into_its_period() -> T
         "the carried ticks complete a period at once"
     );
 
-    let waiting = (EntityId(4), SOURCE, (2, 2));
+    let waiting = (EntityId(4), SOURCE, (2, 2), F);
     world.wait(waiting);
     let taken = world.sources.remove(0);
     world.stop(taken)?;
@@ -191,7 +199,7 @@ fn growth_claims_one_cell_per_exact_period_then_is_grown() -> TestResult {
     world.activate(
         &map,
         &rules,
-        (EntityId(1), SOURCE, (8, 8)),
+        (EntityId(1), SOURCE, (8, 8), F),
         CreepStage::Birth,
     )?;
     // Period 2.5: claims on ticks 3, 5, 8, 10, 13, … (⌈2.5 k⌉).
@@ -218,13 +226,13 @@ fn a_shared_cell_is_passed_free_and_several_cells_per_period_are_claimed() -> Te
     world.activate(
         &map,
         &rules,
-        (EntityId(1), SOURCE, (8, 8)),
+        (EntityId(1), SOURCE, (8, 8), F),
         CreepStage::Birth,
     )?;
     world.activate(
         &map,
         &rules,
-        (EntityId(2), SOURCE, (10, 8)),
+        (EntityId(2), SOURCE, (10, 8), F),
         CreepStage::Birth,
     )?;
     // Two 3 × 3 births two cells apart share one column.
@@ -244,13 +252,13 @@ fn a_stopped_source_recedes_farthest_first_and_shared_cells_stay() -> TestResult
     world.activate(
         &map,
         &rules,
-        (EntityId(1), SOURCE, (5, 8)),
+        (EntityId(1), SOURCE, (5, 8), F),
         CreepStage::Start,
     )?;
     world.activate(
         &map,
         &rules,
-        (EntityId(2), SOURCE, (8, 8)),
+        (EntityId(2), SOURCE, (8, 8), F),
         CreepStage::Start,
     )?;
     assert_eq!(world.field.count(), 40);
@@ -293,7 +301,7 @@ fn a_cell_supported_again_is_passed_and_keeps_its_creep() -> TestResult {
     world.activate(
         &map,
         &rules,
-        (EntityId(1), SOURCE, (8, 8)),
+        (EntityId(1), SOURCE, (8, 8), F),
         CreepStage::Start,
     )?;
     let state = world.sources.remove(0);
@@ -303,7 +311,7 @@ fn a_cell_supported_again_is_passed_and_keeps_its_creep() -> TestResult {
     world.activate(
         &map,
         &rules,
-        (EntityId(2), SOURCE, (8, 8)),
+        (EntityId(2), SOURCE, (8, 8), F),
         CreepStage::Birth,
     )?;
     for _ in 0..200 {
@@ -324,7 +332,7 @@ fn an_unknown_rule_is_an_error_that_changes_nothing() -> TestResult {
     let result = world.activate(
         &map,
         &rules,
-        (EntityId(1), CreepSourceId(4), (8, 8)),
+        (EntityId(1), CreepSourceId(4), (8, 8), F),
         CreepStage::Birth,
     );
     assert_eq!(
@@ -339,7 +347,7 @@ fn an_unknown_rule_is_an_error_that_changes_nothing() -> TestResult {
     world.activate(
         &map,
         &rules,
-        (EntityId(1), SOURCE, (8, 8)),
+        (EntityId(1), SOURCE, (8, 8), F),
         CreepStage::Birth,
     )?;
     let diagnostics = tick_world(&mut world, &CreepRules::NONE);
@@ -355,7 +363,7 @@ fn a_patch_without_a_decay_rule_is_reported() -> TestResult {
     world.activate(
         &map,
         &rules,
-        (EntityId(1), SOURCE, (8, 8)),
+        (EntityId(1), SOURCE, (8, 8), F),
         CreepStage::Start,
     )?;
     let state = world.sources.remove(0);
@@ -381,7 +389,7 @@ fn buffers_are_reused_in_steady_state() -> TestResult {
         world.activate(
             &map,
             &rules,
-            (EntityId(round), SOURCE, (8, 8)),
+            (EntityId(round), SOURCE, (8, 8), F),
             CreepStage::Start,
         )?;
         let state = world.sources.remove(0);
@@ -453,6 +461,7 @@ fn the_checksum_covers_cells_sources_and_patches_but_not_derived_state() -> Test
                 cells: vec![1],
                 cursor: 0,
                 acc: SimScalar::ZERO,
+                faction: F,
             });
         },
     ];
@@ -466,6 +475,7 @@ fn the_checksum_covers_cells_sources_and_patches_but_not_derived_state() -> Test
         cells: vec![1, 2],
         cursor: 0,
         acc: SimScalar::ZERO,
+        faction: F,
     });
     let with_patch = patched.compute_checksum();
     let patch_edits: [fn(&mut CreepWorld); 3] = [
@@ -479,6 +489,7 @@ fn the_checksum_covers_cells_sources_and_patches_but_not_derived_state() -> Test
             cells: vec![1, 2],
             cursor: 0,
             acc: SimScalar::ZERO,
+            faction: F,
         });
         assert_ne!(changed(&mut fresh, &edit), with_patch);
     }
@@ -505,7 +516,7 @@ fn the_checksum_covers_the_generation_switch_and_a_waiting_source() -> TestResul
         .generating_creep = true;
     let switched = world.compute_checksum();
     assert_ne!(switched, base, "the switch is hashed");
-    world.creep.wait((unit, CreepSourceId(0), (30, 30)));
+    world.creep.wait((unit, CreepSourceId(0), (30, 30), F));
     let waiting = world.compute_checksum();
     assert_ne!(waiting, switched, "a waiting source is hashed");
     world.creep.sources[0].period_acc = SimScalar::ONE;

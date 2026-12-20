@@ -47,7 +47,8 @@
 //!   running live child also runs the minimap's frame systems (the alert log, layout, marks
 //!   rebuilt on every tick with the held snapshot's square, fog bytes on every refill; plan
 //!   `2026-12-01-minimap` M-S2), and the fog-of-war field rebuilt from the fog on every refill
-//!   (plan `2026-12-02-fog-of-war-presentation` F-4).
+//!   (plan `2026-12-02-fog-of-war-presentation` F-4), and the doodad cover writer, which compares
+//!   the shown structures' footprints on every frame (plan `2026-12-16-map-look` T-5).
 //! - `brood_cycle_live_frames` and `brood_cycle_baseline_frames` are the same pair on the default
 //!   battle with every mobile unit killed and a Brood Lord analogue attacking a durable unarmed
 //!   target, so Broodlings arrive and expire on their own clocks; one 40 ms tick a frame, a
@@ -585,11 +586,42 @@ fn refresh_snapshot_fog(
 /// attack-snapshot pool after the live sync. The field is rebuilt from the fog on every refill
 /// with the shipped look and faded on every frame (plan `2026-12-02-fog-of-war-presentation`
 /// F-4, F-9); the coverage is rebuilt from the view's known creep, which grows at the start bases,
-/// and blended (plan `2026-12-02-creep` CR-13).
+/// and blended (plan `2026-12-02-creep` CR-13). The doodad cover writer (plan
+/// `2026-12-16-map-look` T-5) follows the refill: a doodad field's cover of the map's size
+/// stands in for a decorated map's (the writer reads only its size and image id), so every frame
+/// gathers the shown structures' and the remembered image's footprints and compares them.
 fn add_snapshot_presentation(app: &mut App) -> TestResult {
     let root = app.world().resource::<client::ResolvedAssetsRoot>().clone();
+    let size = {
+        let session = app.world().resource::<BattleSession>();
+        let world = session.world().ok_or("the session holds its world")?;
+        UVec2::new(world.map.width(), world.map.height())
+    };
+    app.world_mut().spawn(client::doodads::cover::DoodadCover {
+        image: Handle::default(),
+        size,
+    });
     let look = client::fog_of_war::look::FogOfWarLook::load(root.as_path())?;
-    let creep = client::creep::look::CreepLook::load(root.as_path())?;
+    let catalog = app.world().resource::<client::CatalogResource>();
+    let mut creep = client::creep::look::CreepLooks::load(root.as_path(), catalog)?;
+    // `grow_start_creep` gives a row of a faction that names no creep look a creep source in
+    // memory; that faction is drawn in the shipped look, as a `factions.ron` row naming it would
+    // be (plan `2026-12-16-per-faction-creep` D-2).
+    let shipped = creep
+        .layers()
+        .first()
+        .ok_or("a shipped creep look")?
+        .name
+        .clone();
+    let unmapped: Vec<_> = catalog
+        .factions()
+        .factions()
+        .map(|def| def.faction_id)
+        .filter(|&id| creep.layer_of(id).is_none())
+        .collect();
+    for faction in unmapped {
+        creep.map_faction(faction, &shipped)?;
+    }
     app.init_resource::<HeldView>()
         .init_resource::<client::battle_pipeline::fog::BattleFog>()
         .init_resource::<client::battle_pipeline::fog_field::FogField>()
@@ -597,10 +629,12 @@ fn add_snapshot_presentation(app: &mut App) -> TestResult {
         .insert_resource(look)
         .insert_resource(creep)
         .init_resource::<client::battle_hud::attack_snapshots::AttackSnapshotPool>()
+        .init_resource::<client::doodads::cover::DoodadCoverState>()
         .add_systems(
             Update,
             (
                 refresh_snapshot_fog,
+                client::doodads::cover::update_doodad_cover,
                 client::fog_of_war::refresh_fog_field,
                 client::creep::refresh_creep_coverage,
                 client::battle_hud::attack_snapshots::sync_attack_snapshots,
@@ -637,8 +671,9 @@ fn check_creep_coverage(app: &App, (rebuilds_before, blends_before): (u64, u64))
         .world()
         .resource::<client::battle_pipeline::creep_coverage::CreepCoverage>();
     let size = coverage.size();
-    if coverage.levels().len() != size.x as usize * size.y as usize || coverage.levels().is_empty()
-    {
+    // One byte per cell in each look layer (plan `2026-12-16-per-faction-creep` WP3).
+    let cells = size.x as usize * size.y as usize * coverage.layers();
+    if coverage.levels().len() != cells || coverage.levels().is_empty() {
         return Err(format!("the creep coverage does not cover the map: {size}").into());
     }
     if coverage.rebuilds() <= rebuilds_before {
@@ -680,6 +715,34 @@ fn check_fog_field(app: &App, (rebuilds_before, fades_before): (u64, u64)) -> Te
         return Err(format!(
             "the fog field did not fade in the window: {fades_before} steps then {}",
             field.fade_steps()
+        )
+        .into());
+    }
+    Ok(())
+}
+
+/// Cover cells written so far, 0 in a child without the doodad cover writer.
+fn doodad_cover_cells(app: &App) -> u64 {
+    app.world()
+        .get_resource::<client::doodads::cover::DoodadCoverState>()
+        .map_or(0, client::doodads::cover::DoodadCoverState::cells_written)
+}
+
+/// The running live child's check of the doodad cover after its window (plan
+/// `2026-12-16-map-look` T-5): it holds footprints (the bases' and the remembered image's), and
+/// the window, in which no structure is placed, razed, seen or forgotten, wrote no cell.
+fn check_doodad_cover(app: &App, cells_before: u64) -> TestResult {
+    let cover = app
+        .world()
+        .resource::<client::doodads::cover::DoodadCoverState>();
+    if cover.shown().is_empty() {
+        return Err("the doodad cover holds no footprint".into());
+    }
+    if cover.cells_written() != cells_before {
+        return Err(format!(
+            "the doodad cover wrote cells in a window without structure changes: {cells_before} \
+             then {}",
+            cover.cells_written()
         )
         .into());
     }
@@ -1901,6 +1964,7 @@ fn run_child(variant: Variant) -> TestResult {
     let marks_before = marks_generation(&app);
     let fog_field_before = fog_field_counts(&app);
     let creep_before = creep_coverage_counts(&app);
+    let cover_before = doodad_cover_cells(&app);
     measured_steady_frames(&mut app, frames);
     if matches!(
         variant,
@@ -1940,6 +2004,7 @@ fn run_child(variant: Variant) -> TestResult {
         check_minimap(&app, marks_before)?;
         check_fog_field(&app, fog_field_before)?;
         check_creep_coverage(&app, creep_before)?;
+        check_doodad_cover(&app, cover_before)?;
     }
     let crew = app
         .world()

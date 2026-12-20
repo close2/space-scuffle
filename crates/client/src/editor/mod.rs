@@ -3,8 +3,8 @@
 //! # Architectural Charter
 //! In accordance with Implementation Plan 21 §6, §7 and `AGENTS.md`,
 //! this module provides the pure-logic domain model, command history, stroke recording,
-//! symmetry transformations, holographic markers, egui UI, and live playtest execution for the
-//! Space Scuffle map editor.
+//! symmetry transformations, holographic markers, egui UI, the Decor tool for the map's decoration
+//! sidecar, and live playtest execution for the Space Scuffle map editor.
 //!
 //! # Invariants Maintained
 //! 1. **Pure Logic & Determinism:** Editor core commands and history maintain bit-for-bit determinism
@@ -21,6 +21,8 @@
 pub mod app;
 pub mod camera;
 pub mod commands;
+pub mod decor;
+pub mod decor_view;
 pub mod document;
 pub mod document_load;
 pub mod file_browser;
@@ -40,9 +42,16 @@ pub use app::{
 };
 pub use camera::{editor_camera_system, focus_cell, EditorCameraFocus, CAMERA_HEIGHT_EASE_PER_SEC};
 pub use commands::{
-    CellDelta, ChangeSet, EditCommand, History, MapEntity, MAX_UNDO_CELL_DELTAS, MAX_UNDO_COMMANDS,
+    CellDelta, ChangeSet, EditCommand, History, HistoryEntry, MapEntity, MAX_UNDO_CELL_DELTAS,
+    MAX_UNDO_COMMANDS,
 };
-pub use document::EditorDocument;
+pub use decor::{
+    anchor_64ths, drop_invalid_command, empty_decor, erase_decor_command, load_decor,
+    move_decor_command, pick_placement, place_decor_command, save_decor, scatter_region_command,
+    toggle_lock_command, DecorCommand, DecorContext, DecorSaveError,
+};
+pub use decor_view::{sync_editor_decor_system, DoodadCatalogResource, EditorDecorView};
+pub use document::{EditorDocument, EditorSaveError};
 pub use document_load::{
     apply_document_load_system, DocumentLoadError, EditorTerrainRoot, EditorTerrainSpawner,
     LoadDocumentRequest,
@@ -76,9 +85,9 @@ pub use tools::{
     MAX_BRUSH_RADIUS,
 };
 pub use ui::{
-    apply_unsaved_choice, editor_ui_system, EditorTool, EditorToolState, EntityDrag,
-    NewMapModalState, PendingUnsavedAction, RampToolMode, UnsavedChangesModalState, UnsavedChoice,
-    UnsavedOutcome, VALIDATION_DEBOUNCE_SECS,
+    apply_unsaved_choice, editor_ui_system, DecorMode, DecorToolState, EditorTool, EditorToolState,
+    EntityDrag, NewMapModalState, PendingUnsavedAction, RampToolMode, UnsavedChangesModalState,
+    UnsavedChoice, UnsavedOutcome, VALIDATION_DEBOUNCE_SECS,
 };
 pub use verification::{
     check_render_pipelines, get_verify_poses, update_playtest_verification_system,

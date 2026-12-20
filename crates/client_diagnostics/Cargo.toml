@@ -28,6 +28,10 @@ path = "src/bin/renderer_shutdown_probe.rs"
 name = "frame_budget_series"
 path = "src/bin/frame_budget_series.rs"
 
+[[bin]]
+name = "tiling_report"
+path = "src/bin/tiling_report.rs"
+
 [[bench]]
 name = "effect_frame"
 harness = false

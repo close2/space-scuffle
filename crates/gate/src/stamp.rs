@@ -21,6 +21,7 @@
 
 use crate::catalog::TestClass;
 use crate::changes::Git;
+use crate::schedule::GpuLanes;
 use crate::tier::Tier;
 use crate::GateError;
 use serde::{Deserialize, Serialize};
@@ -104,25 +105,41 @@ pub struct Stamp {
     /// The steps this run did not run again, for the same reason. Older stamps read as none.
     #[serde(default)]
     pub resumed_steps: Vec<String>,
+    /// How the run's GPU jobs shared the lanes, which decides what their peaks mean
+    /// ([`peak_estimates`]; note 2026-12-18-gpu-lavapipe-default D-5). `None` for a stamp that
+    /// ran no targets, and for older stamps, which ran [`GpuLanes::Serial`].
+    #[serde(default)]
+    pub gpu_lanes: Option<GpuLanes>,
 }
 
 /// How many recent runs of a target on this host its memory estimate looks back over.
 pub const ESTIMATE_RUNS: usize = 5;
 
 /// Each target's memory estimate in MiB: the largest `peak_anon_mib` among its
-/// [`ESTIMATE_RUNS`] most recent recorded peaks in stamps of `host` (plan §3.3). Targets with
-/// no recorded peak on this host are absent.
+/// [`ESTIMATE_RUNS`] most recent recorded peaks in stamps of `host` (plan §3.3). A `gpu`
+/// target's peaks count only from stamps measured under `gpu_lanes`
+/// ([`Stamp::measured_gpu_lanes`]), because a `lavapipe` child keeps its textures in host memory
+/// and a `radv` child does not. Targets with no such peak on this host are absent, so they run
+/// alone once (L-2) and are measured.
 #[must_use]
-pub fn peak_estimates(stamps: &[Stamp], host: &str) -> std::collections::BTreeMap<String, u64> {
+pub fn peak_estimates(
+    stamps: &[Stamp],
+    host: &str,
+    gpu_lanes: GpuLanes,
+) -> std::collections::BTreeMap<String, u64> {
     let mut ours: Vec<&Stamp> = stamps.iter().filter(|s| s.host == host).collect();
     ours.sort_by_key(|s| std::cmp::Reverse(s.finished_unix_s));
     let mut seen: std::collections::BTreeMap<String, (usize, u64)> =
         std::collections::BTreeMap::new();
     for stamp in ours {
+        let same_lanes = stamp.measured_gpu_lanes() == gpu_lanes;
         for target in &stamp.targets {
             let Some(peak) = target.peak_anon_mib else {
                 continue;
             };
+            if target.class == TestClass::Gpu && !same_lanes {
+                continue;
+            }
             let (runs, largest) = seen.entry(target.target.clone()).or_insert((0, 0));
             if *runs < ESTIMATE_RUNS {
                 *runs += 1;
@@ -200,6 +217,13 @@ impl StampTree {
 }
 
 impl Stamp {
+    /// The GPU lane policy the run's peaks were measured under: [`Stamp::gpu_lanes`], or
+    /// [`GpuLanes::Serial`] for a stamp written before the field existed.
+    #[must_use]
+    pub fn measured_gpu_lanes(&self) -> GpuLanes {
+        self.gpu_lanes.unwrap_or(GpuLanes::Serial)
+    }
+
     /// Whether every target the stamp records passed.
     #[must_use]
     pub fn is_green(&self) -> bool {
@@ -214,6 +238,22 @@ impl Stamp {
     /// # Errors
     /// Repository errors other than a dirty tree; [`Stamp::read`] errors for a candidate file.
     pub fn reusable(repo: &Git, dir: &Path, tier: Tier) -> Result<Option<Reuse>, GateError> {
+        Self::reusable_covering(repo, dir, tier, &[])
+    }
+
+    /// As [`Stamp::reusable`], and a `package` stamp stands in for `full` only when it holds every
+    /// target of `full_only` (the catalog's `full_only` targets, [`crate::SuiteCatalog::full_only_targets`]):
+    /// a `package` run leaves them out, so such a stamp has not run what `full` must run (Q0252
+    /// item 4). A `merge` run takes a `package` stamp as before.
+    ///
+    /// # Errors
+    /// As [`Stamp::reusable`].
+    pub fn reusable_covering(
+        repo: &Git,
+        dir: &Path,
+        tier: Tier,
+        full_only: &[String],
+    ) -> Result<Option<Reuse>, GateError> {
         let accepted = accepted_tiers(tier);
         if accepted.is_empty() {
             return Ok(None);
@@ -227,7 +267,8 @@ impl Stamp {
             let Some(stamp) = Self::read(dir, &head.tree, *candidate)? else {
                 continue;
             };
-            if stamp.tree == head.tree && stamp.tier == *candidate && stamp.is_green() {
+            let covers = stamp.covers_for(tier, full_only);
+            if stamp.tree == head.tree && stamp.tier == *candidate && stamp.is_green() && covers {
                 return Ok(Some(Reuse {
                     path: dir.join(Self::file_name(&head.tree, *candidate)),
                     stamp,
@@ -236,6 +277,20 @@ impl Stamp {
             }
         }
         Ok(None)
+    }
+
+    /// Whether this stamp has run what `tier` must run: always, except that a `package` stamp
+    /// stands in for `full` only when it holds every target of `full_only` passed (Q0252 item 4).
+    /// Used by the exact reuse ([`Stamp::reusable_covering`]) and the docs-drift carry-over.
+    #[must_use]
+    pub fn covers_for(&self, tier: Tier, full_only: &[String]) -> bool {
+        tier != Tier::Full
+            || self.tier == Tier::Full
+            || full_only.iter().all(|name| {
+                self.targets
+                    .iter()
+                    .any(|target| target.target == *name && target.passed)
+            })
     }
 
     /// The file name of the stamp for `tree` and `tier`.
@@ -366,6 +421,7 @@ mod tests {
             overlapped_flakes: Vec::new(),
             resumed_targets: Vec::new(),
             resumed_steps: Vec::new(),
+            gpu_lanes: None,
         }
     }
 
@@ -439,13 +495,72 @@ mod tests {
         }
         stamps.push(run("here", 7, None));
         stamps.push(run("elsewhere", 8, Some(20_000)));
-        let estimates = peak_estimates(&stamps, "here");
+        let estimates = peak_estimates(&stamps, "here", GpuLanes::Serial);
         assert_eq!(estimates.get(&name), Some(&4_000));
         assert_eq!(
-            peak_estimates(&stamps, "nowhere").get(&name),
+            peak_estimates(&stamps, "nowhere", GpuLanes::Serial).get(&name),
             None,
             "another host's stamps are ignored"
         );
+    }
+
+    /// D-5: a `gpu` target's estimate comes only from stamps of the current GPU lane policy;
+    /// other classes count from every stamp, and a stamp without the field ran `Serial`.
+    #[test]
+    fn a_gpu_estimate_counts_only_stamps_of_the_same_gpu_lanes() -> Result<(), GateError> {
+        let run = |finished: u64, lanes: Option<GpuLanes>, peak: u64| {
+            let mut stamp = sample();
+            stamp.host = "here".to_string();
+            stamp.finished_unix_s = finished;
+            stamp.gpu_lanes = lanes;
+            stamp.targets = vec![
+                StampTarget {
+                    target: "client/g_tests".into(),
+                    class: TestClass::Gpu,
+                    wall_ms: 1,
+                    cpu_ms: None,
+                    passed: true,
+                    peak_anon_mib: Some(peak),
+                },
+                StampTarget {
+                    target: "client/lib".into(),
+                    class: TestClass::Slow,
+                    wall_ms: 1,
+                    cpu_ms: None,
+                    passed: true,
+                    peak_anon_mib: Some(peak),
+                },
+            ];
+            stamp
+        };
+        let stamps = vec![
+            run(1, None, 5_000),
+            run(2, Some(GpuLanes::Serial), 4_000),
+            run(3, Some(GpuLanes::Shared), 9_000),
+        ];
+        let serial = peak_estimates(&stamps, "here", GpuLanes::Serial);
+        assert_eq!(serial.get("client/g_tests"), Some(&5_000));
+        assert_eq!(serial.get("client/lib"), Some(&9_000));
+        let shared = peak_estimates(&stamps, "here", GpuLanes::Shared);
+        assert_eq!(shared.get("client/g_tests"), Some(&9_000));
+        assert_eq!(
+            peak_estimates(&stamps[..2], "here", GpuLanes::Shared).get("client/g_tests"),
+            None,
+            "no Shared peak yet: the gpu target runs alone once"
+        );
+
+        let old = sample().to_ron()?.replace("gpu_lanes: None,", "");
+        assert!(!old.contains("gpu_lanes"), "{old}");
+        let parsed = Stamp::from_ron(&old, Path::new("old.ron"))?;
+        assert_eq!(parsed.gpu_lanes, None);
+        assert_eq!(parsed.measured_gpu_lanes(), GpuLanes::Serial);
+        let mut shared_stamp = sample();
+        shared_stamp.gpu_lanes = Some(GpuLanes::Shared);
+        assert_eq!(
+            Stamp::from_ron(&shared_stamp.to_ron()?, Path::new("new.ron"))?,
+            shared_stamp
+        );
+        Ok(())
     }
 
     #[test]
@@ -520,6 +635,69 @@ mod tests {
         let reuse = Stamp::reusable(&repo, stamps.path(), Tier::Merge)?;
         assert_eq!(reuse.map(|reuse| reuse.path), Some(merge));
         Ok(())
+    }
+
+    #[test]
+    fn a_package_stamp_stands_in_for_full_only_when_it_holds_the_full_only_targets(
+    ) -> Result<(), GateError> {
+        let (_repo_dir, repo) = repository()?;
+        let tree = repo.tree("HEAD")?;
+        let stamps = tempfile::tempdir().map_err(io(Path::new("tempdir")))?;
+        let package = green(Tier::Package, &tree);
+        package.write(stamps.path())?;
+        let held = vec!["client/sync_allocation_count_tests".to_string()];
+        assert_eq!(
+            Stamp::reusable_covering(&repo, stamps.path(), Tier::Full, &held)?,
+            None,
+            "a package stamp without the full-only target has not run it"
+        );
+        assert!(
+            Stamp::reusable_covering(&repo, stamps.path(), Tier::Merge, &held)?.is_some(),
+            "merge takes the package stamp as before"
+        );
+        assert!(Stamp::reusable_covering(&repo, stamps.path(), Tier::Full, &[])?.is_some());
+        let mut covering = package.clone();
+        covering.targets.push(StampTarget {
+            target: held[0].clone(),
+            class: TestClass::Valgrind,
+            wall_ms: 1,
+            cpu_ms: None,
+            passed: true,
+            peak_anon_mib: None,
+        });
+        covering.write(stamps.path())?;
+        assert!(Stamp::reusable_covering(&repo, stamps.path(), Tier::Full, &held)?.is_some());
+        green(Tier::Full, &tree).write(stamps.path())?;
+        let full = Stamp::reusable_covering(&repo, stamps.path(), Tier::Full, &held)?;
+        assert_eq!(full.map(|reuse| reuse.stamp.tier), Some(Tier::Full));
+        Ok(())
+    }
+
+    /// The rule the exact reuse and the docs-drift carry-over share (Q0252 item 4).
+    #[test]
+    fn a_package_stamp_covers_full_only_with_every_full_only_target_passed() {
+        let held = vec!["client/sync_allocation_count_tests".to_string()];
+        let mut package = green(Tier::Package, "t");
+        assert!(package.covers_for(Tier::Merge, &held));
+        assert!(package.covers_for(Tier::Full, &[]));
+        assert!(!package.covers_for(Tier::Full, &held));
+        package.targets.push(StampTarget {
+            target: held[0].clone(),
+            class: TestClass::Slow,
+            wall_ms: 1,
+            cpu_ms: None,
+            passed: false,
+            peak_anon_mib: None,
+        });
+        assert!(
+            !package.covers_for(Tier::Full, &held),
+            "a failed run covers nothing"
+        );
+        if let Some(target) = package.targets.last_mut() {
+            target.passed = true;
+        }
+        assert!(package.covers_for(Tier::Full, &held));
+        assert!(green(Tier::Full, "t").covers_for(Tier::Full, &held));
     }
 
     #[test]

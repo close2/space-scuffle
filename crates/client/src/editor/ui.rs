@@ -32,6 +32,7 @@ use sim_map::map_format::{MapDocument, MapEntityId};
 use crate::editor::app::{MapsDirectory, ThemeCatalogResource};
 use crate::editor::camera::EditorCameraFocus;
 use crate::editor::commands::{ChangeSet, History, MapEntity};
+use crate::editor::decor_view::{DoodadCatalogResource, EditorDecorView};
 use crate::editor::document::EditorDocument;
 use crate::editor::document_load::LoadDocumentRequest;
 use crate::editor::file_browser::{FileBrowserMode, FileBrowserState};
@@ -72,6 +73,57 @@ pub enum EditorTool {
     Select,
     /// Eraser tool for removing entities or clearing painted flags.
     Eraser,
+    /// Decor tool for the map's decoration sidecar (plan `2026-12-16-map-look` WP6).
+    Decor,
+}
+
+/// What a click of the Decor tool does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DecorMode {
+    /// Place the selected look at the pointer.
+    #[default]
+    Place,
+    /// Remove every placement anchored in the brush.
+    Erase,
+    /// Drag a placement to a new position.
+    Move,
+    /// Toggle a placement's `locked` flag.
+    Lock,
+    /// Scatter the rule set with the seed into the brush.
+    Scatter,
+}
+
+/// The Decor tool's settings.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DecorToolState {
+    /// What a click does.
+    pub mode: DecorMode,
+    /// The look to place (a slug of the map theme's doodad catalog).
+    pub look: Option<String>,
+    /// The yaw of new placements in whole degrees, `[0, 360)`.
+    pub yaw_deg: i16,
+    /// The scale of new placements in percent.
+    pub scale_pct: u16,
+    /// The seed of the next region scatter.
+    pub seed: u64,
+    /// The scatter rule set's name.
+    pub rules: String,
+    /// The placement being dragged by [`DecorMode::Move`].
+    pub dragging: Option<usize>,
+}
+
+impl Default for DecorToolState {
+    fn default() -> Self {
+        Self {
+            mode: DecorMode::Place,
+            look: None,
+            yaw_deg: 0,
+            scale_pct: 100,
+            seed: 1,
+            rules: crate::editor::decor::DEFAULT_SCATTER_RULES.to_string(),
+            dragging: None,
+        }
+    }
 }
 
 /// Ramp orientation mode in the toolbox.
@@ -182,6 +234,8 @@ pub struct EditorToolState {
     pub scratch_coords: Vec<(u32, u32)>,
     /// Selected playtest loadout slug per player slot.
     pub player_loadouts: [String; 8],
+    /// The Decor tool's settings.
+    pub decor: DecorToolState,
 }
 
 impl EditorToolState {
@@ -209,6 +263,7 @@ impl EditorToolState {
             stroke_recorder: StrokeRecorder::new(width, height),
             scratch_coords: Vec::with_capacity(256),
             player_loadouts: std::array::from_fn(|_| default_loadout.to_owned()),
+            decor: DecorToolState::default(),
         }
     }
 }
@@ -278,6 +333,10 @@ pub struct EditorUiTerrain<'w> {
     pub images: ResMut<'w, Assets<Image>>,
     /// Catalog of visual themes (canyon, orbital foundry, etc.).
     pub theme_catalog: Option<Res<'w, ThemeCatalogResource>>,
+    /// Decoration looks per theme, for the Decor tool.
+    pub doodads: Option<Res<'w, DoodadCatalogResource>>,
+    /// What the editor could not draw of the decorations, for the inspector.
+    pub decor_view: Option<Res<'w, EditorDecorView>>,
     /// Starting army loadout compositions.
     pub loadouts: Option<Res<'w, StartLoadoutCatalogResource>>,
     /// Dynamic unit catalog definitions.
@@ -382,23 +441,19 @@ fn handle_global_shortcuts(
         playtest,
         ..
     } = state;
-    let EditorUiTerrain {
-        terrain_state,
-        terrain_params,
-        ..
-    } = terrain;
-
     let ctrl = keyboard.pressed(KeyCode::ControlLeft) || keyboard.pressed(KeyCode::ControlRight);
     let shift = keyboard.pressed(KeyCode::ShiftLeft) || keyboard.pressed(KeyCode::ShiftRight);
 
     if ctrl && keyboard.just_pressed(KeyCode::KeyS) {
-        handle_save_action(doc, file_browser, maps_dir, tool_state);
+        let doodads = terrain.doodads.as_deref().map(|c| &c.0);
+        handle_save_action(doc, file_browser, maps_dir, tool_state, doodads);
     } else if ctrl && !shift && keyboard.just_pressed(KeyCode::KeyZ) {
         if !tool_state.is_painting {
             let mut cs = ChangeSet::default();
-            if history.undo(&mut doc.doc, &mut cs) {
+            let document = &mut **doc;
+            if history.undo(&mut document.doc, &mut document.decor, &mut cs) {
                 doc.apply_changeset(&cs, now_secs);
-                doc.sync_terrain(&cs, terrain_state);
+                doc.sync_terrain(&cs, &mut terrain.terrain_state);
                 tool_state.last_status_message = Some("Undo edit".into());
             }
         }
@@ -407,9 +462,10 @@ fn handle_global_shortcuts(
     {
         if !tool_state.is_painting {
             let mut cs = ChangeSet::default();
-            if history.redo(&mut doc.doc, &mut cs) {
+            let document = &mut **doc;
+            if history.redo(&mut document.doc, &mut document.decor, &mut cs) {
                 doc.apply_changeset(&cs, now_secs);
-                doc.sync_terrain(&cs, terrain_state);
+                doc.sync_terrain(&cs, &mut terrain.terrain_state);
                 tool_state.last_status_message = Some("Redo edit".into());
             }
         }
@@ -428,7 +484,7 @@ fn handle_global_shortcuts(
             }
         }
     } else {
-        handle_tool_shortcuts(keyboard, tool_state, terrain_params, los_state);
+        handle_tool_shortcuts(keyboard, tool_state, &mut terrain.terrain_params, los_state);
     }
 }
 
@@ -451,6 +507,8 @@ fn handle_tool_shortcuts(
         tool_state.current_tool = EditorTool::Select;
     } else if keyboard.just_pressed(KeyCode::KeyT) {
         tool_state.current_tool = EditorTool::Eraser;
+    } else if keyboard.just_pressed(KeyCode::KeyO) {
+        tool_state.current_tool = EditorTool::Decor;
     } else if keyboard.just_pressed(KeyCode::BracketLeft) {
         tool_state.brush_radius = tool_state.brush_radius.saturating_sub(1).max(1);
     } else if keyboard.just_pressed(KeyCode::BracketRight) {
@@ -503,12 +561,11 @@ fn handle_save_action(
     file_browser: &mut FileBrowserState,
     maps_dir: &Path,
     tool_state: &mut EditorToolState,
+    doodads: Option<&asset_baker::doodads::DoodadCatalog>,
 ) -> SaveOutcome {
     if let Some(path) = doc.path.clone() {
-        doc.revalidate();
-        match doc.doc.encode().and_then(|file| file.save_atomic(&path)) {
+        match doc.save_to(&path, doodads) {
             Ok(()) => {
-                doc.mark_saved(path.clone());
                 tool_state.last_status_message = Some(format!("Saved {}", path.display()));
                 SaveOutcome::Saved
             }

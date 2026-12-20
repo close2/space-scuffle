@@ -56,9 +56,9 @@ pub use catalog::{
 pub use catalog_diff::{CatalogDiff, RuleChange};
 pub use changes::{capture, ChangeSpec, Git};
 pub use cli::{
-    parse_args, parse_args_with, with_shard_var, with_target_memory_var, Command, RunOptions,
-    CEILING_MARGIN_MIB, DEFAULT_JOBS, DEFAULT_MEMORY_BUDGET_MIB, JOBS_VAR, SHARD_VAR,
-    TARGET_MEMORY_VAR, USAGE,
+    gpu_lanes_from_env, parse_args, parse_args_with, with_gpu_driver_var, with_shard_var,
+    with_target_memory_var, Command, RunOptions, CEILING_MARGIN_MIB, DEFAULT_JOBS,
+    DEFAULT_MEMORY_BUDGET_MIB, GPU_DRIVER_VAR, JOBS_VAR, SHARD_VAR, TARGET_MEMORY_VAR, USAGE,
 };
 pub use crash::{
     compiler_crashed, crash_log, incremental_dirs, run_with_crash_retry, StepRun, COMPILER_PANIC,
@@ -91,7 +91,7 @@ pub use resume::{
     RecordedTarget, ResultRecord, ResumeKey, ResumePlan, Resumed, KEY_ENVIRONMENT, RESULTS_DIR,
 };
 pub use runner::{check_target_dir, run_tier, stamp_dir, Context, RunReport, StepResult};
-pub use schedule::{Job, Lane, MemoryLimits, Scheduler};
+pub use schedule::{GpuLanes, Job, Lane, MemoryLimits, Scheduler};
 pub use select::{
     is_judged_by_content, select, select_change, Change, ClippyScope, CompleteCause, FileVersions,
     Inputs, PathMatch, Reason, Selected, Selection, LOCKFILE_PATH,

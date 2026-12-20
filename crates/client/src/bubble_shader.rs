@@ -65,8 +65,9 @@ pub const FLAG_SPEED_BOOSTED: u32 = 1 << 7;
 pub const FLAG_FACING_STRIPE: u32 = 1 << 8;
 /// Feature bitflag: Attack target-lock aperture ring on sphere.
 pub const FLAG_ATTACK_APERTURE: u32 = 1 << 9;
-/// Feature bitflag: Blend consecutive flipbook layers of a loop by the sub-frame time
-/// (plan D-6). A bubble blends only when its `anim_mode` also carries
+/// Feature bitflag: Blend consecutive flipbook layers of a slice by the sub-frame time
+/// (plan D-6; every slice by D-8 of `2026-12-16-flipbook-media-memory.md`). A bubble blends only
+/// when its `anim_mode` also carries
 /// [`ANIM_BLEND_BIT`](crate::flipbook_clock::ANIM_BLEND_BIT).
 pub const FLAG_FRAME_BLEND: u32 = 1 << 10;
 /// Feature bitflag: the bubble's atlas carries straight alpha (manifest `alpha: Straight`,
@@ -161,7 +162,8 @@ mod gpu_layout {
         pub anim_period: u32,
         /// Layers in the slice (`FlipbookLanes::count`).
         pub frame_count: u32,
-        /// Flipbook mode in bits 0 and 1, blend request in bit 2 (`FlipbookLanes::mode`).
+        /// Flipbook mode in bits 0 and 1, blend request in bit 2, no-wrap in bit 3
+        /// (`FlipbookLanes::mode`).
         pub anim_mode: u32,
         /// Loop phase offset in clock units (`FlipbookLanes::offset`).
         pub anim_offset: u32,

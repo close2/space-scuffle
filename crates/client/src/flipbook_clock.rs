@@ -160,9 +160,50 @@ impl FlipbookMode {
     }
 }
 
-/// Bit of `anim_mode` that asks for blending between consecutive layers of a loop. The shader
-/// blends only when the material's `FLAG_FRAME_BLEND` feature flag is also set.
+/// Bit of `anim_mode` that asks for blending between consecutive layers of a slice, in every mode
+/// but [`FlipbookMode::Fixed`] (plan `2026-12-16-flipbook-media-memory.md` D-8). The shader blends
+/// only when the material's `FLAG_FRAME_BLEND` feature flag is also set.
 pub const ANIM_BLEND_BIT: u32 = 1 << 2;
+
+/// Bit of `anim_mode` that keeps a blending [`FlipbookMode::Loop`] from blending its last layer
+/// into its first: the loop replays a one-shot clip (a sustained attack swing), whose last frame
+/// does not lead into its first (D-8). Once and hold modes never blend past the last layer, with
+/// or without it.
+pub const ANIM_NO_WRAP_BIT: u32 = 1 << 3;
+
+/// How a looping slice blends consecutive layers (D-6 of the battle-flipbook plan, D-8 of the
+/// media-memory plan).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LoopBlend {
+    /// No blending: each layer shows unmixed for its whole step.
+    Off,
+    /// Blend toward the next layer, and from the last layer into the first: a looping clip.
+    Wrap,
+    /// Blend toward the next layer, never past the last: a one-shot clip replayed as a loop.
+    ToLast,
+}
+
+impl LoopBlend {
+    /// The blend of a slice whose manifest says it loops (`looping`) or is a one-shot clip.
+    #[must_use]
+    pub const fn for_slice(looping: bool) -> Self {
+        if looping {
+            Self::Wrap
+        } else {
+            Self::ToLast
+        }
+    }
+
+    /// The `anim_mode` bits of this blend ([`ANIM_BLEND_BIT`], [`ANIM_NO_WRAP_BIT`]).
+    #[must_use]
+    pub const fn mode_bits(self) -> u32 {
+        match self {
+            Self::Off => 0,
+            Self::Wrap => ANIM_BLEND_BIT,
+            Self::ToLast => ANIM_BLEND_BIT | ANIM_NO_WRAP_BIT,
+        }
+    }
+}
 
 /// Why a slice cannot be played by the flipbook clock.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -261,7 +302,8 @@ pub struct FlipbookLanes {
     pub period: u32,
     /// Layers in the slice (`frame_count`).
     pub count: u32,
-    /// [`FlipbookMode`] in bits 0 and 1, [`ANIM_BLEND_BIT`] in bit 2 (`anim_mode`).
+    /// [`FlipbookMode`] in bits 0 and 1, [`ANIM_BLEND_BIT`] in bit 2 and [`ANIM_NO_WRAP_BIT`] in
+    /// bit 3 (`anim_mode`).
     pub mode: u32,
     /// Phase added to a loop's elapsed time, in clock units, below `period` (`anim_offset`).
     pub offset: u32,
@@ -285,9 +327,9 @@ impl FlipbookLanes {
     ///
     /// The lanes are canonical: the origin is 0 and the start is folded into the offset
     /// `(−phase_zero_at) mod period`, so two calls for the same loop phase give equal lanes even
-    /// when their starts differ by whole periods. `blend` asks for frame blending (D-6).
+    /// when their starts differ by whole periods. `blend` says how consecutive layers blend.
     #[must_use]
-    pub const fn looping(span: FlipbookSpan, phase_zero_at: u32, blend: bool) -> Self {
+    pub const fn looping(span: FlipbookSpan, phase_zero_at: u32, blend: LoopBlend) -> Self {
         let period = span.period;
         let offset = (period - phase_zero_at % period) % period;
         Self {
@@ -295,15 +337,16 @@ impl FlipbookLanes {
             base: span.base,
             period,
             count: span.count,
-            mode: FlipbookMode::Loop as u32 | if blend { ANIM_BLEND_BIT } else { 0 },
+            mode: FlipbookMode::Loop as u32 | blend.mode_bits(),
             offset,
         }
     }
 
     /// Lanes that play `span` once from clock time `started_at`, then hold the last layer
-    /// (`hold_last`) or return to the first.
+    /// (`hold_last`) or return to the first. `blend` mixes each layer toward the next by the
+    /// sub-frame time, never past the last layer (D-8).
     #[must_use]
-    pub const fn once(span: FlipbookSpan, started_at: u32, hold_last: bool) -> Self {
+    pub const fn once(span: FlipbookSpan, started_at: u32, hold_last: bool, blend: bool) -> Self {
         let mode = if hold_last {
             FlipbookMode::OnceHold
         } else {
@@ -314,7 +357,7 @@ impl FlipbookLanes {
             base: span.base,
             period: span.period,
             count: span.count,
-            mode: mode as u32,
+            mode: mode as u32 | if blend { ANIM_BLEND_BIT } else { 0 },
             offset: 0,
         }
     }
@@ -325,11 +368,12 @@ impl FlipbookLanes {
 pub struct FlipbookSample {
     /// Atlas layer shown.
     pub layer: u32,
-    /// Layer blended in: the next layer of a blending loop, else `layer`.
+    /// Layer blended in: the next layer of blending lanes, else `layer`.
     pub next_layer: u32,
-    /// Numerator of the weight of `next_layer`; zero when not blending.
+    /// Numerator of the weight of `next_layer`; zero when nothing is blended in.
     pub blend_numerator: u32,
-    /// Denominator of the weight of `next_layer` (the loop's period); zero when not blending.
+    /// Denominator of the weight of `next_layer`: the lanes' period when they blend
+    /// ([`ANIM_BLEND_BIT`]), zero otherwise.
     pub blend_denominator: u32,
 }
 
@@ -361,60 +405,68 @@ impl FlipbookSample {
 /// | `OnceHold` | `base + min(e, period − 1) · count / period` |
 /// | `Once` | as `OnceHold` while `e < period`, then `base` |
 ///
-/// A loop with [`ANIM_BLEND_BIT`] also returns the next layer of the slice (the first after the
-/// last) and the blend weight `((phase · count) % period) / period`. Lanes with no period or no
-/// frames show `base`. Every operation is the wrapping `u32` arithmetic of WGSL.
+/// Lanes with [`ANIM_BLEND_BIT`] in any mode but `Fixed` blend (D-8): the weight denominator is
+/// the period, and with `scaled = phase · count` (a loop) or `e · count` (a pass under way),
+/// the next layer is the one after `layer` with weight `(scaled % period) / period`.
+///
+/// | blending lanes | next layer and weight |
+/// |---|---|
+/// | `Loop`, not the last layer | the next layer, by the sub-frame time |
+/// | `Loop`, last layer | the first layer by the sub-frame time; with [`ANIM_NO_WRAP_BIT`], none (weight 0) |
+/// | `Once`/`OnceHold` while `e < period`, not the last layer | the next layer, by the sub-frame time |
+/// | `Once`/`OnceHold` on the last layer, after the pass or holding | none (weight 0) |
+///
+/// "None" means `next_layer = layer` and a zero numerator over the period, so the shader's weight
+/// is exactly 0 and never 0/0. Lanes with no period or no frames show `base`. Every operation is
+/// the wrapping `u32` arithmetic of WGSL.
 #[must_use]
 pub const fn flipbook_sample(now: u32, lanes: &FlipbookLanes) -> FlipbookSample {
-    let still = FlipbookSample {
+    let (period, count) = (lanes.period, lanes.count);
+    let mode = FlipbookMode::from_bits(lanes.mode);
+    let blend = lanes.mode & ANIM_BLEND_BIT != 0;
+    let mut sample = FlipbookSample {
         layer: lanes.base,
         next_layer: lanes.base,
         blend_numerator: 0,
         blend_denominator: 0,
     };
-    let (period, count) = (lanes.period, lanes.count);
-    let mode = FlipbookMode::from_bits(lanes.mode);
     if matches!(mode, FlipbookMode::Fixed) || period == 0 || count == 0 {
-        return still;
+        return sample;
+    }
+    if blend {
+        sample.blend_denominator = period;
     }
     let elapsed = now.wrapping_sub(lanes.origin);
-    match mode {
-        FlipbookMode::Loop => {
-            let phase = (elapsed % period).wrapping_add(lanes.offset) % period;
-            let scaled = phase.wrapping_mul(count);
-            let step = scaled / period;
-            let layer = lanes.base.wrapping_add(step);
-            if lanes.mode & ANIM_BLEND_BIT == 0 {
-                return FlipbookSample {
-                    layer,
-                    next_layer: layer,
-                    ..still
-                };
-            }
-            FlipbookSample {
-                layer,
-                next_layer: lanes.base.wrapping_add(step.wrapping_add(1) % count),
-                blend_numerator: scaled % period,
-                blend_denominator: period,
-            }
-        }
-        FlipbookMode::Once if elapsed >= period => still,
+    let (scaled, may_blend) = match mode {
+        FlipbookMode::Loop => (
+            ((elapsed % period).wrapping_add(lanes.offset) % period).wrapping_mul(count),
+            true,
+        ),
+        FlipbookMode::Once if elapsed >= period => return sample,
         FlipbookMode::Fixed | FlipbookMode::OnceHold | FlipbookMode::Once => {
             let clamped = if elapsed < period - 1 {
                 elapsed
             } else {
                 period - 1
             };
-            let layer = lanes
-                .base
-                .wrapping_add(clamped.wrapping_mul(count) / period);
-            FlipbookSample {
-                layer,
-                next_layer: layer,
-                ..still
-            }
+            (clamped.wrapping_mul(count), elapsed < period)
         }
+    };
+    let step = scaled / period;
+    sample.layer = lanes.base.wrapping_add(step);
+    sample.next_layer = sample.layer;
+    if !blend || !may_blend {
+        return sample;
     }
+    let next = step.wrapping_add(1);
+    if next < count {
+        sample.next_layer = lanes.base.wrapping_add(next);
+        sample.blend_numerator = scaled % period;
+    } else if matches!(mode, FlipbookMode::Loop) && lanes.mode & ANIM_NO_WRAP_BIT == 0 {
+        sample.next_layer = lanes.base;
+        sample.blend_numerator = scaled % period;
+    }
+    sample
 }
 
 /// The atlas layer a bubble with `lanes` shows at clock time `now` (see [`flipbook_sample`]).
@@ -762,7 +814,7 @@ pub fn battle_lanes(
             Ok(FlipbookLanes::looping(
                 span,
                 clock_at_tick(release),
-                slice.looping,
+                LoopBlend::for_slice(slice.looping),
             ))
         }
         // B-156: no swing publishes no release tick, and the tick the client saw the action
@@ -816,7 +868,7 @@ fn morph_lanes(
     let period = u32::from(nominal).wrapping_mul(CLOCK_UNITS_PER_TICK);
     let span = FlipbookSpan::new(slice.start_frame, slice.frame_count, period)?;
     let start = i64::from(presented.0) - i64::from(nominal - remaining);
-    Ok(FlipbookLanes::once(span, clock_at_tick(start), true))
+    Ok(FlipbookLanes::once(span, clock_at_tick(start), true, true))
 }
 
 /// The flipbook lanes of a bubble in a scene without a battle: the Lab preview, the inspector
@@ -853,7 +905,11 @@ pub fn scene_lanes(
                 slice.frame_count,
                 slice_period(meta, slice),
             )?;
-            Ok(FlipbookLanes::looping(span, since, slice.looping))
+            Ok(FlipbookLanes::looping(
+                span,
+                since,
+                LoopBlend::for_slice(slice.looping),
+            ))
         }
         AnimState::Constructing => construction_lanes(slice, build_progress),
         _ => clip_lanes(meta, slice, since),
@@ -890,9 +946,9 @@ fn clip_lanes(
         slice_period(meta, slice),
     )?;
     Ok(if slice.looping {
-        FlipbookLanes::looping(span, since, true)
+        FlipbookLanes::looping(span, since, LoopBlend::Wrap)
     } else {
-        FlipbookLanes::once(span, since, slice.hold_last_frame)
+        FlipbookLanes::once(span, since, slice.hold_last_frame, true)
     })
 }
 
@@ -988,7 +1044,7 @@ mod tests {
     #[test]
     fn a_loop_steps_exactly_at_every_frame_boundary_and_wraps() {
         let span = span();
-        let lanes = FlipbookLanes::looping(span, 0, false);
+        let lanes = FlipbookLanes::looping(span, 0, LoopBlend::Off);
         assert_eq!(flipbook_layer(0, &lanes), 30, "e = 0 shows the first layer");
         for k in 1..span.count() {
             let at = boundary(k, span.count(), span.period());
@@ -1011,13 +1067,13 @@ mod tests {
         // and must match the shader's modular result.
         let lanes = FlipbookLanes {
             origin: 100,
-            ..FlipbookLanes::looping(span, 0, false)
+            ..FlipbookLanes::looping(span, 0, LoopBlend::Off)
         };
         let e = 50u32.wrapping_sub(100);
         let expected = 30 + (e % span.period()) * span.count() / span.period();
         assert_eq!(flipbook_layer(50, &lanes), expected);
         // The clock itself wrapping: u32::MAX then 0 are consecutive units.
-        let lanes = FlipbookLanes::looping(span, 0, false);
+        let lanes = FlipbookLanes::looping(span, 0, LoopBlend::Off);
         let before = flipbook_layer(u32::MAX, &lanes);
         let after = flipbook_layer(0, &lanes);
         assert!((30..40).contains(&before) && after == 30);
@@ -1027,7 +1083,7 @@ mod tests {
     fn the_canonical_loop_offset_matches_an_origin_at_the_start() {
         let span = span();
         for since in [0, 1, 1023, 4095, 4096, 77_777, u32::MAX - 5000] {
-            let canonical = FlipbookLanes::looping(span, since, false);
+            let canonical = FlipbookLanes::looping(span, since, LoopBlend::Off);
             assert_eq!(canonical.origin, 0);
             assert!(canonical.offset < span.period());
             let from_origin = FlipbookLanes {
@@ -1047,15 +1103,15 @@ mod tests {
         // The same phase a whole number of periods later gives equal lanes, so a steady
         // repetition changes no material.
         assert_eq!(
-            FlipbookLanes::looping(span, 9000, true),
-            FlipbookLanes::looping(span, 9000 + 7 * span.period(), true)
+            FlipbookLanes::looping(span, 9000, LoopBlend::Wrap),
+            FlipbookLanes::looping(span, 9000 + 7 * span.period(), LoopBlend::Wrap)
         );
     }
 
     #[test]
     fn a_held_one_shot_stops_on_its_last_layer() {
         let span = span();
-        let lanes = FlipbookLanes::once(span, 5000, true);
+        let lanes = FlipbookLanes::once(span, 5000, true, false);
         assert_eq!(flipbook_layer(5000, &lanes), 30, "e = 0");
         for k in 1..span.count() {
             let at = 5000 + boundary(k, span.count(), span.period());
@@ -1070,7 +1126,7 @@ mod tests {
     #[test]
     fn an_unheld_one_shot_returns_to_its_first_layer() {
         let span = span();
-        let lanes = FlipbookLanes::once(span, 5000, false);
+        let lanes = FlipbookLanes::once(span, 5000, false, false);
         assert_eq!(flipbook_layer(5000, &lanes), 30);
         assert_eq!(flipbook_layer(5000 + span.period() - 1, &lanes), 39);
         assert_eq!(flipbook_layer(5000 + span.period(), &lanes), 30);
@@ -1082,7 +1138,7 @@ mod tests {
         // 128 frames over 60 s of game time, the limit the plan states, is well inside u32.
         let sixty_seconds = 60 * 25 * CLOCK_UNITS_PER_TICK;
         let span = FlipbookSpan::new(0, 128, sixty_seconds).expect("invariant: within the limit");
-        let lanes = FlipbookLanes::looping(span, 0, true);
+        let lanes = FlipbookLanes::looping(span, 0, LoopBlend::Wrap);
         for k in 1..128 {
             let at = boundary(k, 128, sixty_seconds);
             assert_eq!(flipbook_layer(at, &lanes), k);
@@ -1091,7 +1147,7 @@ mod tests {
         // The largest period for 128 frames is still accepted; one more unit is refused.
         let largest = u32::MAX / 128;
         let span = FlipbookSpan::new(0, 128, largest).expect("invariant: period · 128 fits u32");
-        let lanes = FlipbookLanes::looping(span, 0, false);
+        let lanes = FlipbookLanes::looping(span, 0, LoopBlend::Off);
         assert_eq!(flipbook_layer(largest - 1, &lanes), 127);
         assert_eq!(
             FlipbookSpan::new(0, 128, largest + 1),
@@ -1150,7 +1206,7 @@ mod tests {
     #[test]
     fn blending_mixes_toward_the_next_layer_and_wraps_to_the_first() {
         let span = span();
-        let lanes = FlipbookLanes::looping(span, 0, true);
+        let lanes = FlipbookLanes::looping(span, 0, LoopBlend::Wrap);
         let sample = flipbook_sample(0, &lanes);
         assert_eq!((sample.layer, sample.next_layer), (30, 31));
         assert_eq!(sample.blend_weight(), 0.0);
@@ -1163,17 +1219,117 @@ mod tests {
         let sample = flipbook_sample(span.period() - 1, &lanes);
         assert_eq!((sample.layer, sample.next_layer), (39, 30));
         assert!(sample.blend_weight() > 0.9 && sample.blend_weight() < 1.0);
-        // Without the blend bit, and in hold or fixed modes, nothing is blended.
+        // Without the blend bit, in any mode, and in fixed lanes even with it, nothing is blended.
+        let fixed_with_bit = FlipbookLanes {
+            mode: FlipbookMode::Fixed as u32 | ANIM_BLEND_BIT,
+            ..FlipbookLanes::fixed(4)
+        };
         for lanes in [
-            FlipbookLanes::looping(span, 0, false),
-            FlipbookLanes::once(span, 0, true),
+            FlipbookLanes::looping(span, 0, LoopBlend::Off),
+            FlipbookLanes::once(span, 0, true, false),
+            FlipbookLanes::once(span, 0, false, false),
             FlipbookLanes::fixed(4),
+            fixed_with_bit,
         ] {
             let sample = flipbook_sample(half, &lanes);
             assert_eq!(sample.next_layer, sample.layer);
             assert_eq!(sample.blend_numerator, 0);
+            assert_eq!(sample.blend_denominator, 0);
             assert_eq!(sample.blend_weight(), 0.0);
         }
+    }
+
+    /// The reference of D-8 in exact rational arithmetic: a pass `e` clock units in shows layer
+    /// `⌊e · count / period⌋` mixed toward the next one by the fractional part, never past the
+    /// last layer. Returns `(layer offset, next offset, weight numerator)` over `period`.
+    fn once_reference(e: u64, count: u64, period: u64) -> (u64, u64, u64) {
+        let step = e * count / period;
+        if step + 1 < count {
+            (step, step + 1, e * count % period)
+        } else {
+            (step, step, 0)
+        }
+    }
+
+    #[test]
+    fn once_and_hold_slices_blend_toward_the_next_layer_and_never_past_the_last() {
+        let span = span();
+        let (period, count) = (span.period(), span.count());
+        for hold in [true, false] {
+            let lanes = FlipbookLanes::once(span, 5000, hold, true);
+            // Every clock value of the pass equals the rational reference.
+            for e in 0..period {
+                let sample = flipbook_sample(5000 + e, &lanes);
+                let (step, next, numerator) =
+                    once_reference(u64::from(e), u64::from(count), u64::from(period));
+                assert_eq!(u64::from(sample.layer - 30), step, "layer at {e}");
+                assert_eq!(u64::from(sample.next_layer - 30), next, "next at {e}");
+                assert_eq!(
+                    u64::from(sample.blend_numerator),
+                    numerator,
+                    "weight at {e}"
+                );
+                assert_eq!(sample.blend_denominator, period);
+                assert!(sample.next_layer < 30 + count, "never past the last layer");
+            }
+            // Halfway through the first frame the next layer weighs about one half.
+            let half = flipbook_sample(5000 + period / count / 2, &lanes);
+            assert_eq!((half.layer, half.next_layer), (30, 31));
+            assert!((half.blend_weight() - 0.5).abs() < 0.01);
+            // The last frame of the pass shows unblended.
+            let last = flipbook_sample(5000 + period - 1, &lanes);
+            assert_eq!(
+                (last.layer, last.next_layer, last.blend_numerator),
+                (39, 39, 0)
+            );
+            // After the pass: a hold shows its last layer unblended, a once its first.
+            for after in [period, period + 1, 7 * period + 3, u32::MAX - 5000] {
+                let sample = flipbook_sample(5000u32.wrapping_add(after), &lanes);
+                let shown = if hold { 39 } else { 30 };
+                assert_eq!(
+                    (sample.layer, sample.next_layer, sample.blend_numerator),
+                    (shown, shown, 0),
+                    "after the pass by {after}, hold {hold}"
+                );
+                assert_eq!(sample.blend_weight(), 0.0);
+            }
+        }
+    }
+
+    #[test]
+    fn a_one_shot_clip_replayed_as_a_loop_blends_to_its_last_layer_but_not_into_its_first() {
+        let span = span();
+        let (period, count) = (span.period(), span.count());
+        let to_last = FlipbookLanes::looping(span, 0, LoopBlend::ToLast);
+        let wrap = FlipbookLanes::looping(span, 0, LoopBlend::Wrap);
+        assert_eq!(to_last.mode & ANIM_NO_WRAP_BIT, ANIM_NO_WRAP_BIT);
+        for e in 0..2 * period {
+            let (clamped, wrapped) = (flipbook_sample(e, &to_last), flipbook_sample(e, &wrap));
+            assert_eq!(clamped.layer, wrapped.layer, "the same layer at {e}");
+            assert_eq!(clamped.blend_denominator, period);
+            if clamped.layer == 30 + count - 1 {
+                assert_eq!((clamped.next_layer, clamped.blend_numerator), (39, 0));
+                assert_eq!(wrapped.next_layer, 30, "a looping clip wraps");
+            } else {
+                assert_eq!(clamped, wrapped, "identical before the last layer, at {e}");
+            }
+        }
+        assert_eq!(LoopBlend::for_slice(true), LoopBlend::Wrap);
+        assert_eq!(LoopBlend::for_slice(false), LoopBlend::ToLast);
+        assert_eq!(LoopBlend::Off.mode_bits(), 0);
+    }
+
+    #[test]
+    fn clips_and_morphs_play_once_with_blending() {
+        // A one-shot clip slice blends (D-8): the lanes of a non-looping slice carry the bit.
+        let mut once = atlas();
+        if let Some(walk) = once.actions.get_mut(&AnimState::Walk) {
+            walk.looping = false;
+            walk.hold_last_frame = false;
+        }
+        let lanes = scene_lanes(Some(&once), AnimState::Walk, None, 0)
+            .expect("invariant: the fixture's Walk slice is playable");
+        assert_eq!(lanes.mode, FlipbookMode::Once as u32 | ANIM_BLEND_BIT);
     }
 
     #[test]
@@ -1596,8 +1752,8 @@ mod tests {
         assert_eq!(lanes.period, 15 * 1024);
         assert_eq!(
             lanes.mode,
-            FlipbookMode::Loop as u32,
-            "the slice is not a loop: no blend"
+            FlipbookMode::Loop as u32 | ANIM_BLEND_BIT | ANIM_NO_WRAP_BIT,
+            "the slice is not a loop: it blends, but never from its last layer into its first"
         );
         // The next swing at the same period gives the same lanes: no material changes.
         let next = lanes_at(&record(AnimState::Idle, Some(swing(0))), 115, 0);
@@ -1623,13 +1779,16 @@ mod tests {
             );
         }
         // It is the scene's sustained swing on the shared clock: the slice at its clip speed,
-        // looped from clock time 0, without blending for the fixture's one-shot slice.
+        // looped from clock time 0, blending but never past the fixture's one-shot slice's end.
         assert_eq!(
             lanes,
             scene_lanes(Some(&atlas()), AnimState::Attack, None, 0)
                 .expect("invariant: the fixture's Attack slice is playable")
         );
-        assert_eq!(lanes.mode, FlipbookMode::Loop as u32);
+        assert_eq!(
+            lanes.mode,
+            FlipbookMode::Loop as u32 | ANIM_BLEND_BIT | ANIM_NO_WRAP_BIT
+        );
         assert_eq!(flipbook_layer(0, &lanes), 20);
     }
 
@@ -1663,6 +1822,7 @@ mod tests {
             FlipbookLanes::once(
                 FlipbookSpan::new(10, 10, 10 * 25 * 1024 / 15).expect("invariant: valid"),
                 480 * 1024,
+                true,
                 true,
             )
         );
@@ -1783,12 +1943,16 @@ mod tests {
     }
 
     #[test]
-    fn a_scene_attack_is_a_sustained_loop_without_blending_for_a_one_shot_clip() {
+    fn a_scene_attack_is_a_sustained_loop_blending_to_the_last_frame_of_a_one_shot_clip() {
         // The fixture's Attack slice plays once in the manifest; with no swing to time it, the
         // scene loops it at the clip's speed, as the battle loops its Attack.
         let since = 1_000;
         let attack = scene_at(AnimState::Attack, None, since);
-        assert_eq!(attack.mode, FlipbookMode::Loop as u32, "no blend bit");
+        assert_eq!(
+            attack.mode,
+            FlipbookMode::Loop as u32 | ANIM_BLEND_BIT | ANIM_NO_WRAP_BIT,
+            "blends, never from the last layer into the first"
+        );
         assert_eq!(flipbook_layer(since, &attack), 20);
         assert_eq!(flipbook_layer(since + attack.period, &attack), 20);
         assert_eq!(flipbook_layer(since + attack.period - 1, &attack), 29);
