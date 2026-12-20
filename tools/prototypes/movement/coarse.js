@@ -177,6 +177,83 @@
   }
 
   // ---------------------------------------------------------------- the coarse level
+
+  // ---------------------------------------------------------------- P-1c: component labels from the tile graph (plan Amendment 6 (d))
+  // One per (belief, radius class). Each tile is labelled by a 4-neighbour flood restricted to the tile; every maximal run
+  // of cell pairs passable on both sides of a tile edge is one portal (TileGraph's definition) joining one local region on
+  // each side; a union-find over all tile regions gives the components. Tiles keep their border labels, so an edge's
+  // portals are rebuilt from the two tiles' stored borders without reading a clean tile's cells. On a belief change only
+  // the dirty tiles are relabelled; the region numbering, the union over every portal and the roots are redone.
+  const compStats = { builds: 0, buildVisits: 0, buildCells: 0, changes: [], checks: 0, mismatches: 0, mismatchAt: [] };
+  class CompLabels {
+    constructor(B, r, T) {
+      const g = B.g; this.B = B; this.r = r; this.T = T; this.w = g.w; this.h = g.h; this.tw = Math.ceil(g.w / T); this.th = Math.ceil(g.h / T);
+      const nt = this.tw * this.th; this.loc = new Int32Array(g.w * g.h); this.gen = new Int32Array(g.w * g.h); this.pass = 0;
+      this.cnt = new Int32Array(nt); this.bd = new Array(4 * nt); this.ep = new Array(2 * nt); this.base = new Int32Array(nt); this.root = null; this.portals = 0;
+      let visits = 0; for (let t = 0; t < nt; t++) visits += this.labelTile(t);
+      for (let t = 0; t < nt; t++) { this.edge(t, 0); this.edge(t, 1); }
+      const U = this.union(); compStats.builds++; compStats.buildVisits += visits; compStats.buildCells += g.w * g.h;
+      this.lastBuild = { r, visits, cells: g.w * g.h, tiles: nt, regions: U.regions, portals: U.portals };
+      this.at = this.at.bind(this);
+    }
+    ok(c) { return this.B.g.wd[c] >= this.r - TOL; }
+    tileBox(t) { const T = this.T, x0 = (t % this.tw) * T, y0 = (t / this.tw | 0) * T; return [x0, y0, Math.min(T, this.w - x0), Math.min(T, this.h - y0)]; }
+    labelTile(t) { // -> cell visits (the outer scan; the flood pops only cells the scan also visits)
+      const w = this.w, [x0, y0, tw, th] = this.tileBox(t), loc = this.loc, gen = this.gen, pass = ++this.pass, st = []; let k = 0, visits = 0;
+      for (let y = y0; y < y0 + th; y++) for (let x = x0; x < x0 + tw; x++) { const s = y * w + x; visits++;
+        if (gen[s] === pass) continue; gen[s] = pass; if (!this.ok(s)) { loc[s] = 0; continue; }
+        loc[s] = ++k; st.push(s);
+        while (st.length) { const c = st.pop(), cx = c % w, cy = c / w | 0;
+          if (cx > x0) this.flood(c - 1, k, pass, st); if (cx < x0 + tw - 1) this.flood(c + 1, k, pass, st);
+          if (cy > y0) this.flood(c - w, k, pass, st); if (cy < y0 + th - 1) this.flood(c + w, k, pass, st); } }
+      this.cnt[t] = k; const col = (x) => { const a = new Int32Array(th); for (let i = 0; i < th; i++) a[i] = loc[(y0 + i) * w + x]; return a; }, row = (y) => { const a = new Int32Array(tw); for (let i = 0; i < tw; i++) a[i] = loc[y * w + x0 + i]; return a; };
+      this.bd[4 * t] = col(x0); this.bd[4 * t + 1] = col(x0 + tw - 1); this.bd[4 * t + 2] = row(y0); this.bd[4 * t + 3] = row(y0 + th - 1); // left, right, top, bottom
+      return visits;
+    }
+    flood(c, k, pass, st) { if (this.gen[c] === pass) return; if (!this.ok(c)) return; this.gen[c] = pass; this.loc[c] = k; st.push(c); } // impassable cells are left to the outer scan
+    edge(t, side) { // side 0: right edge (t | t+1), side 1: bottom edge (t | t+tw); portals as [local label here, local label there, ...]
+      const tx = t % this.tw, ty = t / this.tw | 0, out = [];
+      if (side === 0 ? tx + 1 < this.tw : ty + 1 < this.th) { const A = this.bd[4 * t + (side ? 3 : 1)], Bn = this.bd[4 * (t + (side ? this.tw : 1)) + (side ? 2 : 0)]; let run = -1;
+        for (let i = 0; i <= A.length; i++) { const open = i < A.length && A[i] > 0 && Bn[i] > 0; if (open && run < 0) run = i; if (!open && run >= 0) { out.push(A[run], Bn[run]); run = -1; } } }
+      this.ep[2 * t + side] = out;
+    }
+    union() { // region numbering (one pass over tiles), union over every portal (one pass), roots (one pass over regions)
+      const nt = this.tw * this.th, base = this.base; let R = 0; for (let t = 0; t < nt; t++) { base[t] = R; R += this.cnt[t]; }
+      const par = new Int32Array(R); for (let i = 0; i < R; i++) par[i] = i;
+      const find = (i) => { while (par[i] !== i) { par[i] = par[par[i]]; i = par[i]; } return i; };
+      let portals = 0;
+      for (let t = 0; t < nt; t++) for (let side = 0; side < 2; side++) { const E = this.ep[2 * t + side], nb = t + (side ? this.tw : 1);
+        for (let k = 0; k < E.length; k += 2) { portals++; const a = find(base[t] + E[k] - 1), b = find(base[nb] + E[k + 1] - 1); if (a !== b) { if (a < b) par[b] = a; else par[a] = b; } } }
+      const root = new Int32Array(R); for (let i = 0; i < R; i++) root[i] = find(i);
+      this.root = root; this.portals = portals; return { regions: R, portals };
+    }
+    at(c) { const l = this.loc[c]; if (!l) return 0; const T = this.T; return this.root[this.base[((c / this.w | 0) / T | 0) * this.tw + ((c % this.w) / T | 0)] + l - 1] + 1; }
+    rebuild(oldG) { // belief changed: relabel the dirty tiles, rebuild their edges from stored borders, redo the union
+      const g = this.B.g, w = this.w, T = this.T, pad = Math.ceil((this.r + 0.5) / 0.25), dirty = new Set();
+      for (let c = 0; c < w * this.h; c++) if (oldG.b[c] !== g.b[c]) { const x = c % w, y = c / w | 0;
+        for (let ty = Math.max(0, (y - pad) / T | 0); ty <= Math.min(this.th - 1, (y + pad) / T | 0); ty++) for (let tx = Math.max(0, (x - pad) / T | 0); tx <= Math.min(this.tw - 1, (x + pad) / T | 0); tx++) dirty.add(ty * this.tw + tx); }
+      const D = [...dirty].sort((a, b) => a - b); let visits = 0, dirtyCells = 0;
+      for (const t of D) { visits += this.labelTile(t); const b = this.tileBox(t); dirtyCells += b[2] * b[3]; }
+      for (const t of D) { const tx = t % this.tw, ty = t / this.tw | 0; this.edge(t, 0); this.edge(t, 1); if (tx > 0) this.edge(t - 1, 0); if (ty > 0) this.edge(t - this.tw, 1); }
+      const U = this.union(); let portalCount = 0; for (const E of this.ep) portalCount += E.length / 2;
+      const rec = { r: this.r, player: this.B.id, version: this.B.version, visits, dirtyTiles: D.length, dirtyCells, cells: w * this.h, portals: U.portals, portalCount, regions: U.regions, tiles: this.tw * this.th };
+      compStats.changes.push(rec); return rec;
+    }
+  }
+  function floodLabels(g, r) { // the whole-map 4-neighbour flood of Belief.comp, uncached (checker only)
+    const w = g.w, n = w * g.h, L = new Int32Array(n), st = []; let id = 0;
+    for (let s = 0; s < n; s++) { if (L[s] || g.wd[s] < r - TOL) continue; id++; L[s] = id; st.push(s);
+      while (st.length) { const c = st.pop(), x = c % w; for (const nc of [c - 1, c + 1, c - w, c + w]) { if (nc < 0 || nc >= n) continue; if (Math.abs(nc % w - x) > 1) continue; if (!L[nc] && g.wd[nc] >= r - TOL) { L[nc] = id; st.push(nc); } } } }
+    return { L, count: id };
+  }
+  function checkPartition(CL, where) { // criterion 1: same passable set, and flood label <-> graph label both functions
+    const g = CL.B.g, F = floodLabels(g, CL.r), n = g.w * g.h, f2g = new Int32Array(F.count + 1), g2f = new Map(); let bad = 0;
+    for (let c = 0; c < n; c++) { const a = F.L[c], b = CL.at(c); if (!a !== !b) { bad++; break; } if (!a) continue;
+      if (f2g[a] === 0) f2g[a] = b; else if (f2g[a] !== b) { bad++; break; }
+      const q = g2f.get(b); if (q === undefined) g2f.set(b, a); else if (q !== a) { bad++; break; } }
+    compStats.checks++; if (bad) { compStats.mismatches++; if (compStats.mismatchAt.length < 20) compStats.mismatchAt.push(where + ' r=' + CL.r + ' player=' + CL.B.id + ' v=' + CL.B.version); }
+    return !bad;
+  }
   class Coarse {
     constructor(sim) { this.sim = sim; this.P = sim.P; this.mode = sim.P.coarse; this.q = []; this.graphs = new Map(); this.sync = !!sim.P.sync; // sync: build on request, no budget (diagnostic only)
       this.stats = { tickMax: 0, ticks: 0, fieldCells: 0, searchCells: 0, maint: 0, initCells: 0, scanChecks: 0, nodes: 0, mark: 0, meshPts: 0, meshBuilds: 0, meshMs: 0, ext: 0, extFail: 0, notReady: 0, fields: 0, dropped: 0, unreached: 0, staleUsed: 0 };
@@ -244,6 +321,6 @@
         G.rescan(dirty, false); }
     }
   }
-  const api = { Coarse, RField, delaunay, INF };
+  const api = { Coarse, RField, delaunay, INF, CompLabels, checkPartition, compStats };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.MoveCoarse = api;
 })(typeof window !== 'undefined' ? window : globalThis);

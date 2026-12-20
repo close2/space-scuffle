@@ -24,6 +24,7 @@ design to it and uses the numbers below as its bars. Charter §6 and
 | `coarse.js` | P-1 coarse route level: arm (a) Delaunay channel (`mesh`), arm (b) 16×16-cell tile portal graph (`tile`), control `fullGroup`; corridor-limited fields from a per-tick cell budget |
 | `bigmap.js` | P-1 large map: `assets/maps/showcase_canyon.scmap.ron` scaled 4× (256×256 units) and the scenes `big_choke`, `big_fog`, `big_multi` |
 | `p1.js` | P-1 driver: per-case runs, the §9.4 check against the `full` reference, large-map runs, report table |
+| `p1c.js` | P-1c driver: component labels from the tile graph checked against the whole-map flood (partition, cost) |
 | `render.js` | PNG snapshots of a scenario (Node built-ins `fs` and `zlib` only) |
 | `viewer.html` | Browser viewer for any scenario |
 
@@ -84,6 +85,22 @@ node p1.js report <dirOfBigJson>
 ```
 
 Results and the arm choice: `docs/evidence/2026-12-20-cleanroom-movement.md` §P-1.
+
+## Component labels from the tile graph (P-1c, 2026-12-20)
+
+`P.compGraph` makes `route` and `Belief.nearest` read "same component?" from `coarse.js` `CompLabels` (per radius
+class: a flood inside each 16×16-cell tile, a union–find over the portals, dirty tiles relabelled on a belief change)
+instead of the whole-map flood; `P.compCheck` compares the two partitions after map load and every belief change.
+`B.lab(r)` is the only reader. Examples:
+
+```
+node p1c.js check dev                                  # criterion 1 (also tricky, held:<seed>); prints checks and mismatches
+node p1c.js check big_fog /tmp/fog.json                # large map (coarse 'tile'): criterion 1 and the cost per belief change
+node p1c.js selftest                                   # the checker must report mismatches when the portals are dropped
+P_OVERRIDE='{"compGraph":true}' node run.js sum dev    # criterion 2: same output and FINGERPRINT as without it
+```
+
+Results and verdict: `docs/evidence/2026-12-20-cleanroom-movement.md` §P-1c.
 
 Column meanings are in DESIGN.md §6 and §9 (`rev/1k`: reversals per 1000 moving unit-ticks; `flips`: side flips;
 `wall`: wall-contact unit-ticks; `stuck`: stalled unit-ticks; `maxOv`/`ovBig`: worst friendly overlap and pair-ticks
