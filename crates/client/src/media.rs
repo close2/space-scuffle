@@ -32,6 +32,7 @@ use asset_baker::{
     mode_media::{required_mode_slices, ModeAtlasId},
     FlipbookAtlasMeta,
 };
+use asset_baker::{publishable_actions, ActionSet};
 use bevy::{
     prelude::*,
     render::{
@@ -42,7 +43,7 @@ use bevy::{
         },
     },
 };
-use sim_core::{ActionSet, UnitArchetype, UnitCatalog};
+use sim_core::{UnitArchetype, UnitCatalog};
 use sim_types::{AnimState, UnitTypeId};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -133,7 +134,7 @@ struct Entry {
     audit: MediaAuditRecord,
     admission: Result<Admitted, Arc<MediaLoadError>>,
     /// Actions the simulation can publish for this identity, from
-    /// [`UnitCatalog::publishable_actions`]. Empty for the concept control.
+    /// [`publishable_actions`]. Empty for the concept control.
     publishable: ActionSet,
     /// The units this identity brings into a battle by itself, [`UnitArchetype::created_units`]:
     /// a hangar unit's member (plan `2026-11-28-carrier-interceptors` D-11 item 1) and the units
@@ -234,7 +235,7 @@ impl ClientMediaStatus {
     ///
     /// The tick driver refuses a snapshot action by action, so an identity is presentable only
     /// if no action of it could stop the match. Which actions those are is the simulation's
-    /// rule, [`UnitCatalog::publishable_actions`], evaluated once at load: a structure is never
+    /// rule, [`publishable_actions`], evaluated once at load: a structure is never
     /// asked for a walk, so media without one does not disable it. A hangar unit is presentable
     /// only if its member is too, since it launches the member into the battle (plan
     /// `2026-11-28-carrier-interceptors` D-11 item 1), and a unit whose missiles create units
@@ -396,7 +397,7 @@ pub(crate) fn load_registry(
             media,
             &mut registry,
         );
-        entry.publishable = catalog.publishable_actions(archetype);
+        entry.publishable = publishable_actions(catalog, archetype);
         entry.creates = archetype.created_units();
         if entry.admission.is_ok() {
             if let Err(error) =

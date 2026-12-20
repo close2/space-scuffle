@@ -13,6 +13,7 @@
 //!   looping state. [`RunDirs::gemini`] selects the Gemini API.
 
 use super::{CurlShim, FakeServer, Reply};
+use asset_baker::publishable_actions;
 use sim_types::enums::AnimState;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -184,7 +185,8 @@ pub fn identity_with_actions(
     catalog
         .archetypes()
         .find(|archetype| {
-            let published: Vec<AnimState> = catalog.publishable_actions(archetype).iter().collect();
+            let published: Vec<AnimState> =
+                publishable_actions(catalog, archetype).iter().collect();
             published.len() == wanted.len()
                 && wanted.iter().all(|state| published.contains(state))
                 && (!authored || wanted.iter().all(|s| archetype.veo_prompt(*s).is_some()))

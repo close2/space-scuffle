@@ -35,6 +35,7 @@ use asset_baker::matte_check::{
 use asset_baker::matte_reference::ReferenceFrame;
 use asset_baker::prompts::SeamRepair;
 use asset_baker::provenance::MediaProvenance;
+use asset_baker::publishable_actions;
 use asset_baker::{BakerError, MediaStyle, SliceKey};
 use sim_types::enums::AnimState;
 use std::collections::BTreeMap;
@@ -1583,8 +1584,7 @@ fn letterboxed_identity(style: &MediaStyle) -> String {
     let slug = catalog
         .archetypes()
         .find(|archetype| {
-            let idle = catalog
-                .publishable_actions(archetype)
+            let idle = publishable_actions(&catalog, archetype)
                 .iter()
                 .any(|state| state == AnimState::Idle);
             let framing = style.framing.framing_for(&archetype.slug, &archetype.shape);

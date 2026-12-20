@@ -1,5 +1,6 @@
 //! The shipped derived faction is its source faction under new identities (plan
-//! `2026-12-09-nocturne-coven-faction` T-C1, T-C2 and T-C4).
+//! `2026-12-09-nocturne-coven-faction` T-C1 and T-C2; T-C4 moved to `asset_baker`'s
+//! `published_actions_tests.rs` with the publishable-actions rule).
 //!
 //! # Responsibility
 //! Loads the shipped catalog from `assets/catalog/` through
@@ -9,7 +10,6 @@
 //!   the plan's D-5 (plus the Burrow research's twin, plan `2026-12-08-zerg-burrow`), and each
 //!   derived row's mechanical projection equals its twin's;
 //! - T-C2: no derived display text equals a display text of the source faction;
-//! - T-C4: each derived identity publishes the same animation states as its twin;
 //! - P-14 of plan `2026-12-15-swarm-playable` (larva half): a creep-bound larva's twin is
 //!   creep-bound with the same reach.
 //!
@@ -225,23 +225,6 @@ fn no_source_display_text_leaks_into_the_derived_faction() -> TestResult {
         !derived_texts.is_empty(),
         "the derived faction shows some text"
     );
-    Ok(())
-}
-
-/// T-C4: each derived identity publishes the same animation states as its twin.
-#[test]
-fn each_derived_identity_publishes_its_twins_actions() -> TestResult {
-    let (catalogs, derivation) = shipped()?;
-    for row in derivation.units.iter().chain(&derivation.structures) {
-        let source = slug_row(&catalogs, &row.from)?;
-        let derived = slug_row(&catalogs, &row.slug)?;
-        assert_eq!(
-            catalogs.units.publishable_actions(derived),
-            catalogs.units.publishable_actions(source),
-            "{}",
-            row.slug
-        );
-    }
     Ok(())
 }
 

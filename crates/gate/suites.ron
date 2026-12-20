@@ -132,6 +132,9 @@ SuiteCatalog(
         "asset_baker/procedural_tests": (class: Slow),
         "asset_baker/loop_check_tests": (class: Slow),
         "asset_baker/veo_cli_tests": (class: Slow),
+        // Plays the scripted skirmish for two seeds (plan 2026-12-19-gate-boundary-and-sim-split
+        // Amendment 1): about 80 s in debug under load.
+        "asset_baker/published_actions_match_tests": (class: Slow),
         // Matte v2's T-1 (plan 2026-11-30-unit-matte-v2-and-glass-landing §6): decodes the 23
         // real clips of the review's hard units twice, about 100 s.
         "asset_baker/matte_v2_tests": (class: Slow),
@@ -449,6 +452,17 @@ SuiteCatalog(
             name: "bevel and cut test support",
             paths: ["crates/sim_map/tests/support/{bevel.rs,diagonal.rs}"],
             targets: ["client/diagonal_cliff_tests"],
+        ),
+        (
+            // `asset_baker`'s publishable-actions tests load `sim_core`'s scripted-match driver and
+            // twin map by `#[path]` (plan 2026-12-19-gate-boundary-and-sim-split Amendment 1), so a
+            // change to either is a change to those targets.
+            name: "full-match and twin-map test support",
+            paths: ["crates/sim_core/tests/support/{full_match.rs,twin_map.rs}"],
+            targets: [
+                "asset_baker/published_actions_tests",
+                "asset_baker/published_actions_match_tests",
+            ],
         ),
         (
             name: "HUD windows",

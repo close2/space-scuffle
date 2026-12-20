@@ -58,6 +58,8 @@
 //!   a checkout of the media repository, which the bake cites as `ExternalClip` origins.
 //! - [`provenance`]: Provenance records written with each bake, the data-defined required set,
 //!   and the checks behind the audit's `Verified` status.
+//! - [`published_actions`]: Which animation states the simulation can publish for each
+//!   archetype, so the media contract asks only for clips a match can show.
 //! - [`rebake`]: Re-bakes an atlas from its provenance record with the current matte spec,
 //!   and says whether its inputs changed (`rebake --changed-only`).
 //! - [`media_audit`]: The read-only audit of installed media; `--strict` over the required set.
@@ -105,6 +107,7 @@ pub mod plates;
 pub mod procedural_generator;
 pub mod prompts;
 pub mod provenance;
+pub mod published_actions;
 pub mod rebake;
 pub mod style_generations;
 pub mod terrain_texture;
@@ -132,6 +135,7 @@ pub use procedural_generator::{
     generate_procedural_unit_atlas, write_procedural_atlas, ProceduralAtlasOutput,
 };
 pub use prompts::{build_action_prompt, MediaStyle};
+pub use published_actions::{can_ever_be_armed, can_ever_move, publishable_actions, ActionSet};
 pub use terrain_texture::{
     bake_theme, derive_height, derive_normal, derive_orm, find_horizontal_min_cut,
     find_vertical_min_cut, linear_to_srgb, linear_to_srgb_image, load_and_resize, make_tileable,

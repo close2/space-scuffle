@@ -33,3 +33,5 @@ sha2 = "0.10"
 tempfile = "3.17"
 # The shipped catalogs, embedded for tests only; the baker loads them from disk.
 sim_fixtures.workspace = true
+# The open test maps and the scripted match's map file (published-actions tests).
+sim_map.workspace = true

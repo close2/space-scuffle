@@ -45,6 +45,7 @@ use asset_baker::provenance::{
     provenance_path, MediaProvenance, MediaRepository, RequiredIdentity, RequiredSet, Tier,
     UnverifiedReason, PLACEHOLDER_PROVENANCE_FORMAT_VERSION, REQUIRED_SET_FILE,
 };
+use asset_baker::publishable_actions;
 use asset_baker::{FlipbookAtlasMeta, MediaStyle};
 use sim_core::catalog::RuntimeCatalogs;
 use sim_core::UnitCatalog;
@@ -159,7 +160,7 @@ fn placeholder_candidate(
                 .any(|identity| identity.slug == arch.slug)
         })
         .filter(|arch| {
-            let published = catalog.publishable_actions(arch);
+            let published = publishable_actions(catalog, arch);
             published.iter().any(|state| state == AnimState::Cast) == cast
                 && (cast
                     || published
@@ -184,10 +185,10 @@ fn donor_for(
     exclude: &[&str],
 ) -> Result<String, Box<dyn std::error::Error>> {
     let required = shipped_required(catalog)?;
-    let wanted: Vec<AnimState> = catalog
-        .publishable_actions(catalog.get_by_slug(slug).ok_or("the slug")?)
-        .iter()
-        .collect();
+    let wanted: Vec<AnimState> =
+        publishable_actions(catalog, catalog.get_by_slug(slug).ok_or("the slug")?)
+            .iter()
+            .collect();
     let mut donors: Vec<&str> = required
         .identities
         .iter()

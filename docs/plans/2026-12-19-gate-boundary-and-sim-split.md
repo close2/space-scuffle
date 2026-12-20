@@ -608,3 +608,36 @@ Stop rules:
 - **S-M2:** the pure set needs any item that takes `SimWorld`, `Entity` or a catalog type, or more than 120
   `pub(crate)` items must become `pub`: stop and amend the inventory (§5.1) rather than widen the crate.
 - **S-M3:** the throughput bar fails after `#[inline]` on the measured hot functions: stop; the move does not land.
+
+## Amendment 1 (2026-12-19, orchestrator scoping under charter §8): WP-P1 is not a pure file move
+
+**What was found.** `sim_core/src/published_actions.rs` holds, besides `ActionSet`, the inherent methods
+`UnitCatalog::publishable_actions`, `UnitArchetype::can_ever_move` and `UnitArchetype::can_ever_be_armed`. A crate
+cannot add inherent methods to another crate's types, and two `sim_core` tests used the rule
+(`full_match_tests.rs`, `coven_catalog_tests.rs` T-C4) although `sim_core` cannot depend on `asset_baker`
+(charter §5, C1). §6.3 assumed a plain move.
+
+**Decision (option A).**
+
+- `ActionSet` and the rule move to `crates/asset_baker/src/published_actions.rs`; the three methods become free
+  functions `publishable_actions(&UnitCatalog, &UnitArchetype)`, `can_ever_move(&UnitArchetype)` and
+  `can_ever_be_armed(&UnitArchetype)`, re-exported at the crate root with `ActionSet`. Every call site (baker
+  `placeholders`, `media_audit`, `prompts`, `veo_plan` and their tests; `client/src/media.rs`,
+  `runtime_media_tests.rs`, `round2_visual_tests.rs`) calls the free functions. The rule's text is unchanged.
+- `sim_core`'s `pub mod published_actions`, `pub use published_actions::ActionSet` and the `ActionSet` lines of
+  `world_api_surface_tests.rs` are removed.
+- `published_actions_tests.rs` moves to `crates/asset_baker/tests/`, and T-C4 joins it, loading
+  `sim_core/tests/support/twin_map.rs` with `#[path]`.
+- The skirmish driver of `full_match_tests.rs` (constants, catalog loading, `Script`, `Played`, `Plays`, `advance`,
+  `play`, `play_pairs`) is extracted unchanged to `crates/sim_core/tests/support/full_match.rs` (items made `pub`,
+  `dead_code` allowed), loaded with `#[path]` by `full_match_tests.rs` and by the new
+  `crates/asset_baker/tests/published_actions_match_tests.rs`, which keeps the containment check over the scripted
+  match for both seeds. `full_match_tests.rs` keeps its other assertions.
+- `asset_baker` gains the dev-dependency `sim_map` (a layer before it, so C1 holds); `sim_fixtures` was one already.
+- `crates/gate/suites.ron` gains the path rule "full-match and twin-map test support": a change to either support
+  file selects the two `asset_baker` targets that load it.
+
+**Tests.** Pure move: golden replays, `full_match_tests` and `coven_catalog_tests` unchanged in outcome; the moved and
+new `asset_baker` tests pass; `world_api_surface_tests` passes without `ActionSet`. Rejected: option B (drop the
+full-match containment, losing harvest and construction coverage); keeping the rule in `sim_core` with only the type
+moved (impossible, the rule returns it).

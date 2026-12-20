@@ -1,21 +1,27 @@
 //! The publishable-actions rule, held against what real worlds put in their snapshots.
 //!
 //! # Responsibility
-//! `UnitCatalog::publishable_actions` decides which media a presentation layer must hold. If it
+//! `asset_baker::publishable_actions` decides which media a presentation layer must hold. If it
 //! left out a state the simulation can publish, a client trusting it would stop a match with a
 //! media failure. This file plays worlds and fails if any snapshot shows a state the rule omits.
 //!
 //! # How it fits
-//! The rule is read from catalog data in `sim_core/src/published_actions.rs`. Here every
+//! The rule is read from catalog data in `asset_baker/src/published_actions.rs`. Here every
 //! archetype of the shipped catalog fights, moves and casts every ability it declares, on open
-//! ground. `full_match_tests.rs` holds the same rule over a whole scripted match, which adds
-//! harvesting and construction.
+//! ground. `published_actions_match_tests.rs` holds the same rule over the whole scripted match of
+//! `sim_core`'s `full_match_tests.rs`, which adds harvesting and construction. T-C4 of plan
+//! `2026-12-09-nocturne-coven-faction` (each derived identity publishes its twin's states) is
+//! here too, since the rule now lives in this crate.
 //!
 //! # Invariants
 //! - Only public commands drive the world after setup.
 //! - The check is containment: observed states are a subset of the rule's states. The rule may
 //!   over-approximate, and a separate assertion makes sure the run is not vacuous.
 
+#[path = "../../sim_core/tests/support/twin_map.rs"]
+mod twin_map;
+
+use asset_baker::publishable_actions;
 use sim_core::UnitCatalog;
 use sim_map::{CliffLevel, GameMap, MapCell};
 use sim_types::{
@@ -70,7 +76,7 @@ fn assert_allowed(
     for &(unit_type, state) in seen {
         let archetype = catalog.get(unit_type)?;
         assert!(
-            catalog.publishable_actions(archetype).contains(state),
+            publishable_actions(catalog, archetype).contains(state),
             "{} published {state:?}, which the rule leaves out",
             archetype.slug
         );
@@ -197,4 +203,23 @@ fn every_cast(
         }
     }
     Ok(commands)
+}
+
+/// T-C4 of plan `2026-12-09-nocturne-coven-faction`: each derived identity publishes the same
+/// animation states as its twin. Moved here from `sim_core`'s `coven_catalog_tests.rs` with the
+/// rule (plan `2026-12-19-gate-boundary-and-sim-split` §6.3).
+#[test]
+fn each_derived_identity_publishes_its_twins_actions() -> TestResult {
+    let (catalogs, derivation) = twin_map::shipped()?;
+    for row in derivation.units.iter().chain(&derivation.structures) {
+        let source = twin_map::slug_row(&catalogs, &row.from)?;
+        let derived = twin_map::slug_row(&catalogs, &row.slug)?;
+        assert_eq!(
+            publishable_actions(&catalogs.units, derived),
+            publishable_actions(&catalogs.units, source),
+            "{}",
+            row.slug
+        );
+    }
+    Ok(())
 }

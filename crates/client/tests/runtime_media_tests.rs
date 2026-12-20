@@ -4,6 +4,7 @@
 //! metadata in temporary bundles. They verify typed failure propagation, not shader
 //! compilation or artistic quality; native capture separately covers those boundaries.
 
+use asset_baker::publishable_actions;
 use asset_baker::{media::MediaLoadError, media_audit::MediaAuditStatus, FlipbookAtlasMeta};
 use bevy::prelude::*;
 use client::{
@@ -454,7 +455,7 @@ fn every_required_identity_is_presentable() -> TestResult {
         status
             .presentable(registry, archetype.unit_type_id)
             .map_err(|error| format!("{} is not presentable: {error}", identity.slug))?;
-        for action in catalog.publishable_actions(archetype).iter() {
+        for action in publishable_actions(&catalog, archetype).iter() {
             status
                 .require(registry, archetype.unit_type_id, action)
                 .map_err(|error| {
@@ -511,8 +512,7 @@ fn presentable_refuses_an_identity_missing_a_single_action() -> TestResult {
         .archetypes()
         .filter(|arch| ships_media(&arch.slug))
         .find_map(|arch| {
-            catalog
-                .publishable_actions(arch)
+            publishable_actions(catalog, arch)
                 .iter()
                 .find(|&action| action != AnimState::Idle)
                 .map(|action| (arch, action))
@@ -549,9 +549,7 @@ fn presentable_ignores_an_action_the_simulation_never_publishes() -> TestResult 
         })
         .ok_or("a structure with shipped media")?;
     assert!(
-        !catalog
-            .publishable_actions(structure)
-            .contains(AnimState::Walk),
+        !publishable_actions(catalog, structure).contains(AnimState::Walk),
         "the simulation never walks {}",
         structure.slug
     );

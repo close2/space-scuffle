@@ -30,6 +30,7 @@ use asset_baker::{
     build_action_prompt, plan_run, BakerError, MediaStyle, VeoDirs, VeoParameters,
     VeoRequestSettings,
 };
+use asset_baker::{can_ever_move, publishable_actions};
 use common::style_text::with_section_overrides;
 use sim_types::enums::{AnimState, ShapeKind};
 use std::fmt::Write as _;
@@ -67,8 +68,7 @@ fn dirs(root: &Path) -> VeoDirs {
 /// An identity with authored prompts for every state it publishes, and one without any.
 fn authored_and_unauthored(catalog: &sim_core::UnitCatalog) -> (String, String) {
     let all_authored = |a: &sim_core::UnitArchetype| {
-        catalog
-            .publishable_actions(a)
+        publishable_actions(catalog, a)
             .iter()
             .all(|state| a.veo_prompt(state).is_some())
     };
@@ -147,13 +147,13 @@ fn published_states_put_idle_first_and_refuse_unpublished_filters() {
         assert_eq!(states.first(), Some(&AnimState::Idle), "{}", archetype.slug);
         assert_eq!(
             states.len(),
-            catalog.publishable_actions(archetype).iter().count()
+            publishable_actions(&catalog, archetype).iter().count()
         );
         assert!(!states.contains(&AnimState::Die), "Die is never published");
     }
     let immobile = catalog
         .archetypes()
-        .find(|a| !a.can_ever_move())
+        .find(|a| !can_ever_move(a))
         .expect("an immobile identity");
     assert!(matches!(
         published_states(&catalog, &immobile.slug, Some(&[AnimState::Walk])),
@@ -302,7 +302,7 @@ fn loops_invalid_policies_are_refused_at_load() {
     let catalog = catalog();
     let four = catalog
         .archetypes()
-        .find(|a| catalog.publishable_actions(a).iter().count() == 4)
+        .find(|a| publishable_actions(&catalog, a).iter().count() == 4)
         .expect("an identity publishing four states");
     let over_budget = load_edited(|text| {
         with_loop_overrides(
@@ -536,7 +536,7 @@ fn actions_every_structure_uses_the_building_dome_texts_or_its_own_override() {
         "structures have a Constructing text of their own"
     );
     for archetype in domes {
-        for state in catalog.publishable_actions(archetype).iter() {
+        for state in publishable_actions(&catalog, archetype).iter() {
             let prompt =
                 build_action_prompt(&catalog, &style, &archetype.slug, state).expect("prompt");
             let own = style
@@ -595,12 +595,7 @@ fn actions_an_override_changes_only_its_identity_and_state() {
     let catalog = catalog();
     let dome = catalog
         .archetypes()
-        .find(|a| {
-            is_dome(a)
-                && catalog
-                    .publishable_actions(a)
-                    .contains(AnimState::Constructing)
-        })
+        .find(|a| is_dome(a) && publishable_actions(&catalog, a).contains(AnimState::Constructing))
         .expect("a raised structure");
     let other = catalog
         .archetypes()
@@ -679,7 +674,7 @@ fn actions_invalid_policies_are_refused_at_load() {
     let catalog = catalog();
     let immobile = catalog
         .archetypes()
-        .find(|a| !a.can_ever_move())
+        .find(|a| !can_ever_move(a))
         .expect("an immobile identity");
     let unpublished = load_edited(|text| {
         with_action_overrides(
@@ -753,7 +748,7 @@ fn actions_every_published_clip_prompt_fits_the_length_limit() {
     let catalog = catalog();
     let style = style();
     for archetype in catalog.archetypes() {
-        for state in catalog.publishable_actions(archetype).iter() {
+        for state in publishable_actions(&catalog, archetype).iter() {
             let prompt =
                 build_action_prompt(&catalog, &style, &archetype.slug, state).expect("prompt");
             let chars = prompt.text.chars().count();

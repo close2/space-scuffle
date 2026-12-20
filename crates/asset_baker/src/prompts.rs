@@ -29,6 +29,7 @@
 
 use crate::error::BakerError;
 use crate::framing::{FramingPolicy, DEFAULT_UNIT_FRAME_SIZE};
+use crate::published_actions::publishable_actions;
 use serde::{Deserialize, Serialize};
 use sim_types::enums::{AnimState, ShapeKind};
 use std::collections::BTreeMap;
@@ -206,7 +207,7 @@ impl LoopPolicy {
                     .get(&archetype.slug)
                     .is_none_or(|states| !states.contains_key(&state)),
             };
-            let published = catalog.publishable_actions(archetype);
+            let published = publishable_actions(catalog, archetype);
             if !applies || !published.contains(state) {
                 continue;
             }
@@ -444,7 +445,7 @@ impl ActionPolicy {
                     slug: slug.clone(),
                 });
             };
-            let published = catalog.publishable_actions(archetype);
+            let published = publishable_actions(catalog, archetype);
             if let Some(state) = states.keys().find(|state| !published.contains(**state)) {
                 return Err(invalid(format!(
                     "actions.overrides {slug} {state:?}: '{slug}' does not publish {state:?}"
@@ -478,7 +479,7 @@ impl ActionPolicy {
             }
         }
         for archetype in catalog.archetypes() {
-            for state in catalog.publishable_actions(archetype).iter() {
+            for state in publishable_actions(catalog, archetype).iter() {
                 if self
                     .text_for(&archetype.slug, &archetype.shape, state)
                     .is_none()
