@@ -600,7 +600,7 @@ fn the_extension_speed_up_is_bit_identical() {
 /// at WP-C5, whose memory fields add constant default bytes): each
 /// entity's clean-room memory is hashed; behaviour unchanged (the probe with the memory unhashed
 /// at schema 94 reproduces the previous value).
-const HORIZON_DEEP_QUEUE_CHECKSUM: u64 = 9_011_241_376_107_749_645;
+const HORIZON_DEEP_QUEUE_CHECKSUM: u64 = 13_585_650_891_663_289_693;
 /// The same after `stutter` XD 7,003,623.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 3 `WP4b` (checksum schema
 /// 73 -> 74; Amendment 4, A4.6): the map's convex bevels and the capped clearance field are
@@ -680,7 +680,7 @@ const HORIZON_DEEP_QUEUE_CHECKSUM: u64 = 9_011_241_376_107_749_645;
 /// at WP-C5, whose memory fields add constant default bytes): each
 /// entity's clean-room memory is hashed; behaviour unchanged (the probe with the memory unhashed
 /// at schema 94 reproduces the previous value).
-const HORIZON_STUTTER_CHECKSUM: u64 = 10_710_435_114_170_170_066;
+const HORIZON_STUTTER_CHECKSUM: u64 = 555_462_078_351_811_376;
 /// The same after `corner` XD 7,013,232.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 3 `WP4b` (checksum schema
 /// 73 -> 74; Amendment 4, A4.6): the map's convex bevels and the capped clearance field are
@@ -754,7 +754,7 @@ const HORIZON_STUTTER_CHECKSUM: u64 = 10_710_435_114_170_170_066;
 /// at WP-C5, whose memory fields add constant default bytes): each
 /// entity's clean-room memory is hashed; behaviour unchanged (the probe with the memory unhashed
 /// at schema 94 reproduces the previous value).
-const HORIZON_CORNER_CHECKSUM: u64 = 4_222_420_229_561_071_905;
+const HORIZON_CORNER_CHECKSUM: u64 = 18_096_139_359_753_039_736;
 /// The same after `enemy-press` development seed 311.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 4: the map's corner bevels
 /// re-apex the corner fans (Lemma L-6); first difference tick 447 (`Solver`) / 500 (`Horizon`):
@@ -839,4 +839,4 @@ const HORIZON_CORNER_CHECKSUM: u64 = 4_222_420_229_561_071_905;
 /// at WP-C5, whose memory fields add constant default bytes): each
 /// entity's clean-room memory is hashed; behaviour unchanged (the probe with the memory unhashed
 /// at schema 94 reproduces the previous value).
-const HORIZON_ENEMY_PRESS_CHECKSUM: u64 = 12_622_856_429_849_293_402;
+const HORIZON_ENEMY_PRESS_CHECKSUM: u64 = 1_039_017_188_380_866_511;
