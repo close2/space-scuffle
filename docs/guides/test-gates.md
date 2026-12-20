@@ -41,6 +41,21 @@ behaviour through public APIs. Each crate covers at least the subjects below, in
   once"), so a package-stamped tree costs only its `full_only` targets. Push only a
   commit whose tree has a green stamp. When it is red, fix forward or revert within an hour, and add the missing
   catalog rule.
+- **The boundary skip** (`package` and `merge` only; plan `2026-12-19-gate-boundary-and-sim-split`). The
+  `boundary` section of `crates/gate/suites.ron` names the guarded simulation crates, the client-side crates whose
+  targets may be pruned, and the digest test with its committed file. When every changed guarded crate keeps its
+  public API token for token (body edits, private functions, comments, docs and `#[cfg(test)]` code do not count) and
+  the digest file is unchanged, the gate prunes each client-side target that only a guarded crate's downstream
+  contract selected, and adds the digest test, which replays fixed scenarios and compares the outputs the client
+  reads with the committed digest. A target that any other reason selects (its own crate or file, a path rule, a
+  trigger, another crate's contract) stays. Any doubt turns the skip off and runs everything: `quick` and `full`
+  never prune, nor does a change that fails to parse, changes the API, the digest file or a guarded `build.rs`, or
+  selects the complete suite. A `package` stamp that pruned never stands in for `full`, and a delta `full` runs
+  the pruned targets. The gate's `explain` subcommand prints the verdict, its causes and each pruned target;
+  `--no-boundary` or `SPACE_SCUFFLE_GATE_NO_BOUNDARY=1` turns the skip off. When the digest test fails and the
+  output change is intended, it writes the new digest and prints its path: copy it over
+  `crates/sim_core/tests/fixtures/boundary_digest.ron` in the same commit, as for the golden replays; that changed
+  file turns the skip off for the commit, so the gate runs every client-side suite against the new outputs.
 - Docs-only changes: `cargo gate package` runs fmt and `workspace_checks` only.
 
 ## The gate lock, its queue, and the build cache

@@ -12,9 +12,9 @@
 //! - T-B4: `--no-boundary`, or `SPACE_SCUFFLE_GATE_NO_BOUNDARY=1`, prunes nothing (F-1);
 //! - T-B5: a `package` run of T-B1's change records the pruned target in its stamp without
 //!   running it, and a following `full` on the same tree runs it (R-7);
-//! - T-B6: on a scratch clone of this repository with the section enabled in the clone only, a
-//!   body-only `sim_core` change prunes exactly the client-side targets that only a simulation
-//!   contract selected and keeps every other target.
+//! - T-B6: on a scratch clone of this repository (its real `boundary` section and digest target),
+//!   a body-only `sim_core` change prunes exactly the client-side targets that only a simulation
+//!   contract selected, adds `sim_core/boundary_digest_tests` and keeps every other target.
 //!
 //! # How it fits
 //! The verdict and the pruning are unit-tested on synthetic sources in `src/boundary.rs` and
@@ -410,19 +410,9 @@ fn t_b6_on_this_repository_a_body_only_sim_core_change_prunes_only_contract_targ
     let catalog_path = clone.join("crates/gate/suites.ron");
     let catalog = std::fs::read_to_string(&catalog_path).expect("invariant: the catalog exists");
     assert!(
-        catalog.contains("    boundary: None,\n"),
-        "the repository's section is off"
+        catalog.contains("digest_target: \"sim_core/boundary_digest_tests\""),
+        "the repository's section is on, with the real digest target"
     );
-    // The digest test does not exist before WP-B2; an existing target and file stand in.
-    let enabled = catalog.replace(
-        "    boundary: None,\n",
-        "    boundary: Some((guarded: [\"sim_types\", \"sim_map\", \"sim_core\"],\n\
-         pruned: [\"client\", \"asset_baker\", \"client_diagnostics\"],\n\
-         digest_target: \"sim_core/golden_replay_tests\",\n\
-         digest_file: \"crates/sim_core/Cargo.toml\")),\n",
-    );
-    std::fs::write(&catalog_path, enabled).expect("invariant: writable");
-    commit(&clone, "enable the boundary section in the clone only");
     run(&clone, "git", &["checkout", "--quiet", "-b", "work"]);
     let lib = clone.join("crates/sim_core/src/lib.rs");
     let text = std::fs::read_to_string(&lib).expect("invariant: sim_core has a lib.rs");
@@ -464,4 +454,8 @@ fn t_b6_on_this_repository_a_body_only_sim_core_change_prunes_only_contract_targ
         );
     }
     assert!(kept.contains("sim_core/golden_replay_tests"), "{judged}");
+    assert!(
+        kept.contains("sim_core/boundary_digest_tests"),
+        "the digest target proves the outputs unchanged:\n{judged}"
+    );
 }

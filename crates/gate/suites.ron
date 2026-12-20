@@ -1196,10 +1196,15 @@ SuiteCatalog(
             args: ["check", "-p", "sim_types", "-p", "sim_map", "-p", "sim_core", "--target", "wasm32-unknown-unknown", "--locked"],
         ),
     ],
-    // The boundary-stable skip (plan 2026-12-19-gate-boundary-and-sim-split D-6): off until WP-B3
-    // adds the digest test and enables it here as
-    //     boundary: Some((guarded: [the simulation crates], pruned: [the client-side crates],
-    //                     digest_target: "sim_core/boundary_digest_tests",
-    //                     digest_file: "crates/sim_core/tests/fixtures/boundary_digest.ron")),
-    boundary: None,
+    // The boundary-stable skip (plan 2026-12-19-gate-boundary-and-sim-split D-6; on since WP-B3).
+    // `guarded` is the simulation crates (C22 checks it against SIMULATION_CRATES), `pruned` the
+    // client-side crates whose targets a guarded crate's downstream contract alone may select.
+    // `digest_target` proves the simulation's outputs unchanged against `digest_file`, the
+    // committed output digest; re-record it as the failing test prints (docs/guides/test-gates.md).
+    boundary: Some((
+        guarded: ["sim_types", "sim_map", "sim_core"],
+        pruned: ["client", "asset_baker", "client_diagnostics"],
+        digest_target: "sim_core/boundary_digest_tests",
+        digest_file: "crates/sim_core/tests/fixtures/boundary_digest.ron",
+    )),
 )
