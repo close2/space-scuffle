@@ -77,8 +77,9 @@ pub struct Stamp {
     #[serde(default)]
     pub retries: Vec<String>,
     /// The file name of the green stamp of the same tree this run reused instead of building and
-    /// testing (blueprint Amendment 3, "test a tree once"); `None` for a run that tested. Stamps
-    /// written before this field existed read as `None`.
+    /// testing (blueprint Amendment 3, "test a tree once"), or of the earlier tree's stamp it
+    /// carried over across a docs-only drift, running only the docs-only selection (Q0250 (a));
+    /// `None` for a run that tested. Stamps written before this field existed read as `None`.
     #[serde(default)]
     pub reused: Option<String>,
     /// The largest `anon` of the user slice during the test phase, in MiB. Older stamps read as
@@ -266,14 +267,7 @@ impl Stamp {
             let Some(stamp) = Self::read(dir, &head.tree, *candidate)? else {
                 continue;
             };
-            let covers = tier != Tier::Full
-                || *candidate == Tier::Full
-                || full_only.iter().all(|name| {
-                    stamp
-                        .targets
-                        .iter()
-                        .any(|target| target.target == *name && target.passed)
-                });
+            let covers = stamp.covers_for(tier, full_only);
             if stamp.tree == head.tree && stamp.tier == *candidate && stamp.is_green() && covers {
                 return Ok(Some(Reuse {
                     path: dir.join(Self::file_name(&head.tree, *candidate)),
@@ -283,6 +277,20 @@ impl Stamp {
             }
         }
         Ok(None)
+    }
+
+    /// Whether this stamp has run what `tier` must run: always, except that a `package` stamp
+    /// stands in for `full` only when it holds every target of `full_only` passed (Q0252 item 4).
+    /// Used by the exact reuse ([`Stamp::reusable_covering`]) and the docs-drift carry-over.
+    #[must_use]
+    pub fn covers_for(&self, tier: Tier, full_only: &[String]) -> bool {
+        tier != Tier::Full
+            || self.tier == Tier::Full
+            || full_only.iter().all(|name| {
+                self.targets
+                    .iter()
+                    .any(|target| target.target == *name && target.passed)
+            })
     }
 
     /// The file name of the stamp for `tree` and `tier`.
@@ -663,6 +671,33 @@ mod tests {
         let full = Stamp::reusable_covering(&repo, stamps.path(), Tier::Full, &held)?;
         assert_eq!(full.map(|reuse| reuse.stamp.tier), Some(Tier::Full));
         Ok(())
+    }
+
+    /// The rule the exact reuse and the docs-drift carry-over share (Q0252 item 4).
+    #[test]
+    fn a_package_stamp_covers_full_only_with_every_full_only_target_passed() {
+        let held = vec!["client/sync_allocation_count_tests".to_string()];
+        let mut package = green(Tier::Package, "t");
+        assert!(package.covers_for(Tier::Merge, &held));
+        assert!(package.covers_for(Tier::Full, &[]));
+        assert!(!package.covers_for(Tier::Full, &held));
+        package.targets.push(StampTarget {
+            target: held[0].clone(),
+            class: TestClass::Slow,
+            wall_ms: 1,
+            cpu_ms: None,
+            passed: false,
+            peak_anon_mib: None,
+        });
+        assert!(
+            !package.covers_for(Tier::Full, &held),
+            "a failed run covers nothing"
+        );
+        if let Some(target) = package.targets.last_mut() {
+            target.passed = true;
+        }
+        assert!(package.covers_for(Tier::Full, &held));
+        assert!(green(Tier::Full, "t").covers_for(Tier::Full, &held));
     }
 
     #[test]

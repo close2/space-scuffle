@@ -11,7 +11,9 @@
 //! Cargo step (`crash.rs`, Amendment 1), and the report's notes: the time
 //! saved against the last `full` stamp (blueprint §8) and, for a red `full` run, the red rule's
 //! suspect list (`suspects.rs`). Before building, `merge` and `full` reuse a green stamp of the
-//! same clean tree when one exists (Amendment 3, "test a tree once").
+//! same clean tree when one exists (Amendment 3, "test a tree once"), or else carry over the
+//! green stamp of a tree in `HEAD`'s history whose drift selects only docs work, running only
+//! that docs-only selection (`drift.rs`, Q0250 (a)).
 //! Every run on a clean tree records each step's and target's result as it arrives
 //! (`resume.rs`), and `--resume` skips what that record shows passed on the same tree,
 //! toolchain and catalog (plan 2026-11-11-faster-gates, Amendment 1; Q0082).
@@ -30,6 +32,8 @@
 //! - A flaky target never makes a run green; only the one repeat of a `full` run can.
 //! - A reused run builds and runs nothing, and its stamp names the stamp it stands on; it is
 //!   only ever for the exact tree that stamp recorded, on a clean working tree.
+//! - A carried run runs the docs-only selection of its drift, and only its green run writes a
+//!   stamp, which names the carried stamp; it is only ever on a clean working tree.
 //! - A resumed run skips only recorded passes, so its stamp, like any other, means every selected
 //!   target and step passed on this tree; a flaky target has to pass in a later run first.
 
@@ -38,6 +42,7 @@ use crate::changes::{cargo_program, ChangeSpec, Git};
 use crate::cli::{Command, RunOptions};
 use crate::cli::{CEILING_MARGIN_MIB, DEFAULT_MEMORY_BUDGET_MIB};
 use crate::crash::{crash_log, incremental_dirs, run_with_crash_retry};
+use crate::drift::{find_carry, selects_only_docs_work, Carry, CARRY_HISTORY_LIMIT};
 use crate::execute::{
     build_targets, gib, lanes_tsv, mark_flakes, overlapping, rerun_alone, run_logged, run_targets,
     time_limit, LaneRun, Outcome, TargetResult,
@@ -53,7 +58,7 @@ use crate::select::{
 };
 use crate::shard::shard_selection;
 use crate::sources::SourceIndex;
-use crate::stamp::peak_estimates;
+use crate::stamp::{accepted_tiers, peak_estimates};
 use crate::stamp::{Reuse, Stamp, StampTarget, StampTree};
 use crate::suspects::suspect_report;
 use crate::tier::Tier;
@@ -486,6 +491,9 @@ pub fn run_tier(command: &Command, cwd: &Path) -> Result<RunReport, GateError> {
     if let Some(report) = reuse_green_stamp(&context, command)? {
         return Ok(report);
     }
+    if let Some(report) = carry_green_stamp(&context, command)? {
+        return Ok(report);
+    }
     if let Some(pgid) = own_process_group() {
         println!(
             "process group {pgid}: stop with `cargo gate stop`, or `kill -TERM -- -{pgid}` for \
@@ -578,17 +586,9 @@ pub fn run_tier(command: &Command, cwd: &Path) -> Result<RunReport, GateError> {
 /// # Errors
 /// Repository and stamp-directory errors.
 fn reuse_green_stamp(context: &Context, command: &Command) -> Result<Option<RunReport>, GateError> {
-    let (tier, options) = match command {
-        Command::Run { tier, options } => (*tier, options),
-        Command::Merge { options, .. } => (Tier::Merge, options),
-        Command::Explain { .. }
-        | Command::Timings { .. }
-        | Command::Suspects { .. }
-        | Command::Stop => return Ok(None),
-    };
-    if options.no_run || options.no_reuse {
+    let Some((tier, options)) = reusing_tier(command) else {
         return Ok(None);
-    }
+    };
     let dir = stamp_dir(options)?;
     let full_only = context.catalog.full_only_targets();
     let Some(reuse) = Stamp::reusable_covering(&context.git, &dir, tier, &full_only)? else {
@@ -608,6 +608,107 @@ fn reuse_green_stamp(context: &Context, command: &Command) -> Result<Option<RunR
         resumed: Resumed::default(),
         gpu: None,
     }))
+}
+
+/// The tier and options of a command that may stand on an earlier green stamp: a `run` or
+/// `merge` that builds and runs (no `--no-run`) and allows reuse (no `--no-reuse`).
+fn reusing_tier(command: &Command) -> Option<(Tier, &RunOptions)> {
+    let (tier, options) = match command {
+        Command::Run { tier, options } => (*tier, options),
+        Command::Merge { options, .. } => (Tier::Merge, options),
+        Command::Explain { .. }
+        | Command::Timings { .. }
+        | Command::Suspects { .. }
+        | Command::Stop => return None,
+    };
+    (!options.no_run && !options.no_reuse).then_some((tier, options))
+}
+
+/// For `merge` and `full` when no stamp names the clean `HEAD` tree: carries over the green
+/// stamp of a tree in `HEAD`'s history whose drift to `HEAD` selects only docs work (Q0250 (a),
+/// `drift.rs`), prints which stamp and the drift's files, runs only that docs-only selection,
+/// and on green writes this tier's stamp of the new tree naming the carried one. `None` means
+/// the tier runs as before.
+///
+/// # Errors
+/// Repository, stamp-directory and run errors.
+fn carry_green_stamp(context: &Context, command: &Command) -> Result<Option<RunReport>, GateError> {
+    let Some((tier, options)) = reusing_tier(command) else {
+        return Ok(None);
+    };
+    if options.shard.is_some() || accepted_tiers(tier).is_empty() {
+        return Ok(None);
+    }
+    let head = match StampTree::of_clean_head(&context.git) {
+        Ok(head) => head,
+        Err(GateError::DirtyTree(_)) => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    let dir = stamp_dir(options)?;
+    let candidates: Vec<BranchCommit> = context
+        .git
+        .history_with_trees(&head.commit, CARRY_HISTORY_LIMIT)?
+        .into_iter()
+        .map(|(commit, tree)| BranchCommit { commit, tree })
+        .collect();
+    let mut drift_selection = None;
+    // A carried `package` stamp stands in for `full` only as the exact reuse lets it (Q0252 item 4).
+    let full_only = context.catalog.full_only_targets();
+    let carry = find_carry(
+        &candidates,
+        &head.tree,
+        tier,
+        |tree, accepted| {
+            Ok(Stamp::read(&dir, tree, accepted)?
+                .filter(|stamp| stamp.covers_for(tier, &full_only))
+                .map(|stamp| (dir.join(Stamp::file_name(tree, accepted)), stamp)))
+        },
+        |from| {
+            let spec = ChangeSpec::Between(from.commit.clone(), head.commit.clone());
+            let change = context.change(&spec)?;
+            let selection = select_change(Tier::Package, context.inputs(), &change)?;
+            if !selects_only_docs_work(&selection) {
+                return Ok(None);
+            }
+            drift_selection = Some(selection);
+            Ok(Some(change.paths))
+        },
+    )?;
+    let (Some(carry), Some(mut selection)) = (carry, drift_selection) else {
+        return Ok(None);
+    };
+    selection.tier = tier;
+    let message = carry.message(tier);
+    println!("{message}");
+    let what = format!(
+        "drift {}..{}",
+        short(&carry.from.commit),
+        short(&head.commit)
+    );
+    println!("{}", render_selection(&selection, &what));
+    let recorder = Recorder::start(context, &selection, options, options.resume)?;
+    let mut report = execute(context, &selection, options, recorder.as_ref(), (&[], &[]))?;
+    if let Ok(path) = &report.stamp {
+        report.stamp = name_carried_stamp(path, &carry);
+    }
+    report.notes.push(message);
+    annotate(context, &mut report, options)?;
+    Ok(Some(report))
+}
+
+/// Records in the stamp at `path`, just written for a carried run, the carried stamp's file
+/// name in [`Stamp::reused`], and returns the path.
+fn name_carried_stamp(path: &Path, carry: &Carry) -> Result<PathBuf, String> {
+    let text = std::fs::read_to_string(path).map_err(|error| error.to_string())?;
+    let mut stamp = Stamp::from_ron(&text, path).map_err(|error| error.to_string())?;
+    stamp.reused = carry
+        .path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned());
+    let dir = path
+        .parent()
+        .ok_or_else(|| format!("stamp {} has no directory", path.display()))?;
+    stamp.write(dir).map_err(|error| error.to_string())
 }
 
 /// Writes `tier`'s stamp for a run that reused `reuse`: no targets or commands, and the reused
