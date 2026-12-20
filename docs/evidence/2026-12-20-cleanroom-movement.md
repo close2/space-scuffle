@@ -594,3 +594,86 @@ same fingerprints and results on all seven outputs and the test seed. Criterion 
 belief change mean 1.1 % of a flood (`big_fog`), every change within its dirty tiles plus one portal pass. WP-C4
 ports the graph labels (plan Amendment 7); S-C7 does not fire. `P.compGraph` is now true by default (criterion 2 showed
 identical fingerprints, so the README baseline is unchanged).
+
+## P-2. Prototype step P-2: radius split, Follow and Patrol (plan Amendment 11)
+
+### P-2.0 Step 0: re-baseline (A9-2 / A9-11 ported, exact arc merge)
+
+Arc-merge check (`mergecheck.js`, 200,000 random arc sets of 1–7 arcs split at ±π, join tolerance 0.02, compared with a
+JavaScript transcription of `arcs::merge_connected_to_zero`): the fixpoint loop differs in 11,894 sets, in flags only
+(bounds: 0 differences); the original two-pass scan differs in bounds in 3,155. After the change `sim.js` is the sweep.
+
+Outputs after the change (`node run.js sum dev`, `sum held <seed>`; `coarse: "full"`), family lines verbatim:
+
+```
+# dev-full
+blocked   cases=5 incomplete=0 rev/1k=0.00 revMax=0 flips/1k=0.00 wall/1k=0.0 stuck/1k=0.0 maxOv=0 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0 worstDetour=1.051 friendsDisplaced=0
+choke     cases=3 incomplete=0 rev/1k=0.77 revMax=1 flips/1k=0.06 wall/1k=10.6 stuck/1k=0.4 maxOv=0.338 ovBig=14 enemyOv=0 pushedOut=0 holdMoved=0 flow=18.4,11.31,20.42 wallBefore=29 wallInside=300
+surround  cases=2 incomplete=0 rev/1k=3.56 revMax=11 flips/1k=0.57 wall/1k=0.0 stuck/1k=6.2 maxOv=0.2 ovBig=1 enemyOv=0 pushedOut=0 holdMoved=0 fillSecs=5.3,4 att=58/100,0/100
+firing    cases=1 incomplete=0 rev/1k=0.37 revMax=5 flips/1k=0.29 wall/1k=0.0 stuck/1k=5.9 maxOv=0.162 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0
+headon    cases=2 incomplete=0 rev/1k=0.20 revMax=1 flips/1k=0.71 wall/1k=0.0 stuck/1k=3.7 maxOv=0.168 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0
+unreach   cases=2 incomplete=0 rev/1k=0.00 revMax=0 flips/1k=0.00 wall/1k=1.4 stuck/1k=0.0 maxOv=0 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0
+fog       cases=2 incomplete=0 rev/1k=0.00 revMax=0 flips/1k=0.00 wall/1k=13.9 stuck/1k=0.3 maxOv=0.126 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0
+FINGERPRINT 89455bd cases=17
+# held-20261219
+blocked   cases=8 incomplete=0 rev/1k=0.00 revMax=0 flips/1k=0.00 wall/1k=0.0 stuck/1k=0.0 maxOv=0 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0 worstDetour=1.148 friendsDisplaced=0
+choke     cases=8 incomplete=0 rev/1k=0.61 revMax=2 flips/1k=0.09 wall/1k=8.2 stuck/1k=0.1 maxOv=0.261 ovBig=8 enemyOv=0 pushedOut=0 holdMoved=0 flow=15.48,19.44,18.64,13.57,11.88,13.27,21,10.16 wallBefore=38 wallInside=605
+surround  cases=8 incomplete=0 rev/1k=2.66 revMax=30 flips/1k=0.33 wall/1k=0.0 stuck/1k=11.1 maxOv=0.35 ovBig=26 enemyOv=0.025 pushedOut=0 holdMoved=0 fillSecs=7.8,5,9.8,4.4,9.2,7.3,6.8,3.3 att=46/46,39/51,56/110,29/48,33/104,51/84,23/57,16/42
+firing    cases=8 incomplete=0 rev/1k=0.83 revMax=10 flips/1k=0.34 wall/1k=0.0 stuck/1k=12.1 maxOv=0.292 ovBig=59 enemyOv=0 pushedOut=0 holdMoved=0
+headon    cases=8 incomplete=0 rev/1k=0.60 revMax=2 flips/1k=0.38 wall/1k=0.0 stuck/1k=15.5 maxOv=0.187 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0
+unreach   cases=8 incomplete=0 rev/1k=0.00 revMax=0 flips/1k=0.00 wall/1k=1.4 stuck/1k=0.0 maxOv=0 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0
+fog       cases=8 incomplete=0 rev/1k=0.31 revMax=2 flips/1k=0.03 wall/1k=15.7 stuck/1k=2.0 maxOv=0.144 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0
+FINGERPRINT 5000b643 cases=56
+# held-9600001
+blocked   cases=8 incomplete=0 rev/1k=0.00 revMax=0 flips/1k=0.00 wall/1k=0.0 stuck/1k=0.0 maxOv=0 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0 worstDetour=1.085 friendsDisplaced=0
+choke     cases=8 incomplete=0 rev/1k=0.62 revMax=2 flips/1k=0.01 wall/1k=14.2 stuck/1k=0.6 maxOv=0.335 ovBig=39 enemyOv=0 pushedOut=0 holdMoved=0 flow=14.18,17.5,14.02,12.69,9.64,9.87,17.22,11.25 wallBefore=126 wallInside=1278
+surround  cases=8 incomplete=0 rev/1k=2.46 revMax=31 flips/1k=0.35 wall/1k=0.0 stuck/1k=8.7 maxOv=0.207 ovBig=8 enemyOv=0.003 pushedOut=0 holdMoved=0 fillSecs=8.2,6.8,6.2,2.8,7.8,5.5,8.6,5.3 att=62/119,38/114,80/89,16/104,24/51,70/101,25/57,62/62
+firing    cases=8 incomplete=0 rev/1k=0.61 revMax=6 flips/1k=0.22 wall/1k=0.0 stuck/1k=8.0 maxOv=0.247 ovBig=42 enemyOv=0 pushedOut=0 holdMoved=0
+headon    cases=8 incomplete=0 rev/1k=0.60 revMax=3 flips/1k=0.26 wall/1k=0.0 stuck/1k=2.4 maxOv=0.204 ovBig=1 enemyOv=0 pushedOut=0 holdMoved=0
+unreach   cases=8 incomplete=0 rev/1k=0.00 revMax=0 flips/1k=0.00 wall/1k=1.4 stuck/1k=0.0 maxOv=0 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0
+fog       cases=8 incomplete=0 rev/1k=0.34 revMax=3 flips/1k=0.00 wall/1k=15.1 stuck/1k=2.5 maxOv=0.152 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0
+FINGERPRINT 49f90d14 cases=56
+# held-9600002
+blocked   cases=8 incomplete=0 rev/1k=0.00 revMax=0 flips/1k=0.00 wall/1k=0.0 stuck/1k=0.0 maxOv=0 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0 worstDetour=1.082 friendsDisplaced=0
+choke     cases=8 incomplete=0 rev/1k=0.61 revMax=3 flips/1k=0.06 wall/1k=12.2 stuck/1k=0.4 maxOv=0.255 ovBig=3 enemyOv=0 pushedOut=0 holdMoved=0 flow=20.5,7.67,18.27,15.74,8.23,11.41,12.8,20.09 wallBefore=68 wallInside=987
+surround  cases=8 incomplete=0 rev/1k=1.71 revMax=12 flips/1k=0.29 wall/1k=0.0 stuck/1k=11.9 maxOv=0.225 ovBig=4 enemyOv=0.007 pushedOut=0 holdMoved=0 fillSecs=3.7,12.6,3.2,5.2,11.9,3.8,7.3,3.5 att=16/57,46/91,20/107,40/48,54/54,13/60,44/64,42/44
+firing    cases=8 incomplete=2 rev/1k=0.76 revMax=16 flips/1k=0.28 wall/1k=0.2 stuck/1k=10.8 maxOv=0.267 ovBig=73 enemyOv=0 pushedOut=0 holdMoved=0
+headon    cases=8 incomplete=0 rev/1k=0.60 revMax=3 flips/1k=0.53 wall/1k=0.0 stuck/1k=9.7 maxOv=0.191 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0
+unreach   cases=8 incomplete=0 rev/1k=0.00 revMax=0 flips/1k=0.00 wall/1k=1.4 stuck/1k=0.0 maxOv=0 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0
+fog       cases=8 incomplete=0 rev/1k=0.37 revMax=2 flips/1k=0.04 wall/1k=15.5 stuck/1k=1.0 maxOv=0.172 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0
+FINGERPRINT 8eb8c7e4 cases=56
+# held-9600003
+blocked   cases=8 incomplete=0 rev/1k=0.00 revMax=0 flips/1k=0.00 wall/1k=0.0 stuck/1k=0.0 maxOv=0 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0 worstDetour=1.125 friendsDisplaced=0
+choke     cases=8 incomplete=0 rev/1k=0.58 revMax=2 flips/1k=0.08 wall/1k=13.3 stuck/1k=1.1 maxOv=0.357 ovBig=30 enemyOv=0 pushedOut=0 holdMoved=0 flow=6.13,9.06,14.1,16.78,11.75,6.89,6.29,8.93 wallBefore=270 wallInside=1064
+surround  cases=8 incomplete=0 rev/1k=4.77 revMax=108 flips/1k=0.52 wall/1k=0.0 stuck/1k=17.9 maxOv=0.372 ovBig=53 enemyOv=0.036 pushedOut=0 holdMoved=0 fillSecs=8.3,6.1,4.6,6,8.7,7.7,5.7,10.3 att=29/99,20/101,30/120,25/110,35/87,25/84,58/101,53/72
+firing    cases=8 incomplete=0 rev/1k=0.49 revMax=18 flips/1k=0.11 wall/1k=0.0 stuck/1k=5.4 maxOv=0.265 ovBig=29 enemyOv=0 pushedOut=0 holdMoved=0
+headon    cases=8 incomplete=0 rev/1k=0.73 revMax=3 flips/1k=0.42 wall/1k=0.0 stuck/1k=10.7 maxOv=0.18 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0
+unreach   cases=8 incomplete=0 rev/1k=0.00 revMax=0 flips/1k=0.00 wall/1k=1.4 stuck/1k=0.0 maxOv=0 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0
+fog       cases=8 incomplete=0 rev/1k=0.44 revMax=2 flips/1k=0.02 wall/1k=15.8 stuck/1k=3.6 maxOv=0.16 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0
+FINGERPRINT f2aebb21 cases=56
+# held-9600004
+blocked   cases=8 incomplete=0 rev/1k=0.00 revMax=0 flips/1k=0.00 wall/1k=0.0 stuck/1k=0.0 maxOv=0 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0 worstDetour=1.031 friendsDisplaced=0
+choke     cases=8 incomplete=0 rev/1k=0.44 revMax=2 flips/1k=0.03 wall/1k=13.4 stuck/1k=0.8 maxOv=0.265 ovBig=20 enemyOv=0 pushedOut=0 holdMoved=0 flow=14.33,10.54,8.25,10.66,15.57,9,17.57,16.28 wallBefore=188 wallInside=1186
+surround  cases=8 incomplete=0 rev/1k=2.15 revMax=27 flips/1k=0.31 wall/1k=0.0 stuck/1k=8.6 maxOv=0.254 ovBig=10 enemyOv=0.007 pushedOut=0 holdMoved=0 fillSecs=4.2,6.2,4.2,7.8,9.4,5.4,4.2,7.7 att=22/70,19/53,13/102,52/69,45/94,61/61,29/63,48/48
+firing    cases=8 incomplete=0 rev/1k=0.64 revMax=16 flips/1k=0.25 wall/1k=0.0 stuck/1k=8.6 maxOv=0.245 ovBig=25 enemyOv=0 pushedOut=0 holdMoved=0
+headon    cases=8 incomplete=0 rev/1k=0.56 revMax=3 flips/1k=0.38 wall/1k=0.0 stuck/1k=8.5 maxOv=0.158 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0
+unreach   cases=8 incomplete=0 rev/1k=0.00 revMax=0 flips/1k=0.00 wall/1k=1.4 stuck/1k=0.0 maxOv=0 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0
+fog       cases=8 incomplete=0 rev/1k=0.45 revMax=2 flips/1k=0.08 wall/1k=16.1 stuck/1k=3.2 maxOv=0.186 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0
+FINGERPRINT 433cea4c cases=56
+# dev, coarse "tile"
+blocked   cases=5 incomplete=0 rev/1k=0.00 revMax=0 flips/1k=0.00 wall/1k=0.0 stuck/1k=0.0 maxOv=0 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0 worstDetour=1.051 friendsDisplaced=0
+choke     cases=3 incomplete=0 rev/1k=1.06 revMax=2 flips/1k=0.10 wall/1k=11.5 stuck/1k=0.3 maxOv=0.259 ovBig=12 enemyOv=0 pushedOut=0 holdMoved=0 flow=18.06,11.59,20.42 wallBefore=37 wallInside=324
+surround  cases=2 incomplete=0 rev/1k=3.56 revMax=11 flips/1k=0.57 wall/1k=0.0 stuck/1k=6.2 maxOv=0.2 ovBig=1 enemyOv=0 pushedOut=0 holdMoved=0 fillSecs=5.3,4 att=58/100,0/100
+firing    cases=1 incomplete=0 rev/1k=0.40 revMax=5 flips/1k=0.22 wall/1k=0.0 stuck/1k=8.1 maxOv=0.159 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0
+headon    cases=2 incomplete=0 rev/1k=0.20 revMax=1 flips/1k=0.71 wall/1k=0.0 stuck/1k=3.7 maxOv=0.168 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0
+unreach   cases=2 incomplete=0 rev/1k=0.00 revMax=0 flips/1k=0.00 wall/1k=1.1 stuck/1k=0.0 maxOv=0 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0
+fog       cases=2 incomplete=0 rev/1k=0.00 revMax=0 flips/1k=0.00 wall/1k=13.0 stuck/1k=0.3 maxOv=0.126 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0
+FINGERPRINT ff2050b1 cases=17
+```
+
+Amendment 6 (a) bars (reference column of that amendment): choke rev/1k ≤ 1.0, worst ≤ 5, max overlap ≤ 0.45, flow
+per case equal to the reference (unchanged by step 0); surround rev/1k ≤ 6 (worst 4.77), attackers summed 293 / 377 /
+275 / 275 / 289 against 293 / 373 / 276 / 276 / 290 (≥ 0.95×), fill summed 53.6 / 51.2 / 51.2 / 57.4 / 49.1 against
+53.6 / 50.9 / 54.3 / 59.1 / 48.5 (≤ 1.15×), enemy overlap ≤ 0.036, max overlap ≤ 0.372; firing unfinished ≤ 2 (the
+saturated line on 9,600,002, as before), rev/1k ≤ 0.83; head-on and fog unchanged; blocked and unreachable rev 0.
+`tricky`: byte-identical to §P-R (18 cases, `msPerTick` excluded). **All bars hold.**

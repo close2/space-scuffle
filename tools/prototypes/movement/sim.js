@@ -470,10 +470,12 @@
       if (hitAny && u.noDetour) { speed = 0; u.mode = 'wait'; } // queued unit: never wanders, just waits its turn
       else if (hitAny) {
         iv.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
-        const merged = (hardOnly) => { let lo = 1, hi = -1, fl = 0; // union of blocked arcs connected to direction 0
-          for (let ch = true; ch;) { ch = false; // repeat until nothing joins: a chain of arcs can reach the union from either side
-            for (const e of iv) { if (hardOnly && !(e[2] & 4)) continue; if (lo > hi) { if (e[0] <= 0 && e[1] >= 0) { lo = e[0]; hi = e[1]; fl |= e[2]; ch = true; } } else if (e[0] <= hi + P.mergeTol && e[1] >= lo - P.mergeTol && (e[0] < lo || e[1] > hi)) { if (e[0] < lo) lo = e[0]; if (e[1] > hi) hi = e[1]; fl |= e[2]; ch = true; } } }
-          return lo <= hi ? [lo - P.arcWiden, hi + P.arcWiden, fl] : null; };
+        const merged = (hardOnly) => { // union of blocked arcs connected to direction 0: one sweep over iv (sorted by lo), as Rust arcs::merge_connected_to_zero
+          let lo = 1, hi = -1, fl = 0, z = false; // every arc of the component adds its flags, nested ones included (the earlier fixpoint scan skipped those)
+          for (const e of iv) { if (hardOnly && !(e[2] & 4)) continue; const cz = e[0] <= 0 && e[1] >= 0;
+            if (lo <= hi && e[0] <= hi + P.mergeTol) { if (e[1] > hi) hi = e[1]; fl |= e[2]; z = z || cz; }
+            else { if (lo <= hi && z) break; lo = e[0]; hi = e[1]; fl = e[2]; z = cz; } }
+          return lo <= hi && z ? [lo - P.arcWiden, hi + P.arcWiden, fl] : null; };
         const F = u.fg && P.mfFeas ? u.fgF : null, occAt = (x, y) => { const i = Math.floor((x - F.x0) / F.c), j = Math.floor((y - F.y0) / F.c); return i >= 0 && j >= 0 && i < F.nx && j < F.ny && F.occ[j * F.nx + i] === 1; };
         const feas = (a) => { if (Math.abs(a) > 3.0) return false; const dx = Math.cos(pa + a), dy = Math.sin(pa + a); if (F && (occAt(u.x + dx * 0.5, u.y + dy * 0.5) || occAt(u.x + dx * 1.1, u.y + dy * 1.1))) return false; // a field-guided unit treats the bodies stamped into its field like terrain
           return this.grid.wdAt(u.x + dx * 0.5, u.y + dy * 0.5) >= ur - 0.03 && this.grid.wdAt(u.x + dx * 1.1, u.y + dy * 1.1) >= ur - 0.03; };

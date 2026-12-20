@@ -1015,3 +1015,86 @@ merged). New: `sim_map::fields::{tiles, tile_components, portal_graph}`, `Corrid
   (`PortalGraph::attach`). Found by `cleanroom_route_tests.rs` (a stray unit south-west of a group: attached, still
   unreached). Reach is unchanged (still at most four steps, Chebyshev); porting it back to `coarse.js` is proposed
   with A9-2.
+
+## Amendment 11 (2026-12-20, branch `cleanroom-p23`, prototype step P-2): re-baseline, radius split, Follow and Patrol
+
+Evidence: `docs/evidence/2026-12-20-cleanroom-movement.md` §P-2. JavaScript only (`tools/prototypes/movement/`).
+
+### (a) Step 0: re-baseline after porting A9-2 / A9-11 and fixing the arc merge
+
+- **A9-2 and A9-11 ported** to `coarse.js` (`P.routeRegion`, `P.attachEdge`, both on; commit `ef83b830`). Under
+  `coarse: "tile"` they change nothing on dev (fingerprint `43e54318` with and without), on `tricky` (byte-identical)
+  or on `sum held 20261219` (`4ebdd6e6` both). On the 256×256 scenes they act as intended: `big_choke` finishes in
+  3,789 ticks instead of 3,812 (worst unit 8 reversals instead of 21; ring extensions 66 instead of 71), `big_fog` in
+  2,442 instead of 2,444 (route ratio unchanged within 0.0002). The default `coarse: "full"` is not affected.
+- **Arc merge.** The two-pass scan named in A3-5 had already been replaced by the design author's fixpoint loop
+  (Amendment 6), whose bounds equal the Rust sweep (`arcs::merge_connected_to_zero`) in 200,000 random arc sets.
+  Its flags did not: an arc lying wholly inside the union already built never joined, so its push, oncoming and hard
+  flags were lost (11,894 of 200,000 sets differ from the Rust result; the old two-pass scan differs in bounds in
+  3,155). `sim.js` now uses the Rust sweep itself (sorted by `lo`; every arc of the component adds its flags). The
+  check script is recorded in the evidence (§P-2.0).
+- **Effect** (`coarse: "full"`): dev moves only in surround (rev/1k 3.79 → 3.56, worst 13 → 11, `ovBig` 8 → 1) and
+  firing (0.40 → 0.37); new dev fingerprint `89455bd` (tile `ff2050b1`). `tricky` is byte-identical to §P-R. Every
+  Amendment 6 (a) bar holds on dev and on the five validation seeds (evidence §P-2.0 table). **Verdict: step 0
+  complete; the new outputs are the baseline of P-2 and P-3.** The README baseline is updated.
+
+### (b) P-2 pre-registration (committed before any P-2 measurement and before the test seed)
+
+The prototype gets a per-type **terrain radius** `tr` (default `r`). Route radius classes, line-of-sight, the route
+field, steering's terrain feasibility, the ring statics' terrain test, the engagement field's terrain stamp, formation
+spot terrain tests and the clamp use `tr`; contact, steering discs and ring geometry keep `r`. `run.js` measures
+`wallPen` against `tr`. New types `hulk50` and `hulk75`: `brute` with `tr` 0.5 and 0.75. `t_mixed` takes `gap`
+(default 1.4) and `big` (default `brute`). The prototype's route grid samples cell centres, so a 1.4 gap gives a
+clearance of 0.575 and a 1.8 gap 0.775.
+
+1. **Gaps (pass/fail).** `t_mixed` with `{gap 1.4, big hulk50}` and `{gap 1.8, big hulk75}`: all 14 arrive and
+   `bigWentAround` = 0 (every big unit uses the gap its terrain radius fits). With `{gap 1.4, big hulk75}` and
+   `{gap 1.8, big brute}`: all 14 arrive and `bigWentAround` = 4 (no big unit enters a gap its terrain radius does
+   not fit). `wallPen` = 0 in all four.
+2. **Identity (exact).** With no type whose `tr` differs from `r` in use, dev, `tricky` and the five validation sets
+   are byte-identical to step 0 (same fingerprints and outputs).
+3. **Split arm on the existing families.** `P.trSplit` gives the families' types the terrain radii of their catalog
+   analogues (5.0.14 `InnerRadius`: blade 0.375 (Zealot), lancer 0.5 (Stalker), brute 0.75 (Ultralisk), slow 0.5 (Hellbat);
+   runner, rifle, post and dummy keep `r`). Dev and the five validation sets pass every Amendment 6 (a) bar against
+   its reference column; `tricky`: same completions, times ≤ 1.25×, worst unit ≤ max(2×, 4) against step 0.
+4. **Test seed 9,700,003, run once** on the frozen build: `sum held 9700003` without and with `P.trSplit`; the split
+   arm must pass the Amendment 6 (a) bars with the unsplit run as its reference column. Reported verbatim, nothing
+   changed afterwards.
+5. **Follow and Patrol (information, §6: no new algorithm).** They are composed from existing layers, as the plan
+   says: Follow = a per-unit order whose goal is the target's tick-start position, with rest on touch (radius sum +
+   0.1, or touching a follower resting on the same target) and resume after the target moves more than the slop
+   (1.0, `FollowRangeSlop`), no group; Patrol = alternating group move orders between two points. Scenarios
+   `p2_follow` and `p2_patrol` are reported (completion, reversals, side flips, stalled ticks) and must show no
+   incomplete case and rev/1k ≤ 1.2 (the head-on bar); they do not gate WP-C6, whose Rust tests are §8.3's.
+
+## Amendment 12 (2026-12-20, branch `cleanroom-p23`, prototype step P-3): turn rates, acceleration, B-92's bound
+
+Evidence §P-3. Pre-registration (committed with Amendment 11 (b), before any P-3 measurement and before the test seed).
+
+**Model** (the plain readings of 5.0.14's fields that the Rust code and plan `plan-b92` D-2/D-4 use), per tick, after
+steering's desired velocity `d` and before contact, with `p` last tick's own velocity:
+- **B-92 friction circle (`lat`).** `Δ = d − p = t·û + s·n̂` (`û = p/|p|`); if `p ≠ 0` and `|s| > lat·DT`,
+  `s ← sign(s)·lat·DT`.
+- **Acceleration / deceleration.** `t ≤ accel·DT` and `t ≥ −decel·DT`; from rest `|Δ| ≤ accel·DT`.
+- **Turn rate.** A heading turns towards the step at `turn` per tick; for a `turn_before_move` type the step is voided
+  (velocity 0) while the step's direction lies beyond one tick's turn of the heading (`gate_step_by_facing`). For the
+  other types the turn rate governs facing only, as in the Rust code.
+- **Catalog sample** (`census.txt` of `plan-b92`, per tick ×25 for the prototype's seconds): runner = Zergling
+  (turn 55.99°/tick, lat 0.14445, accel = decel 3.136 per tick²), rifle = Marine, blade = Zealot, post = Marine,
+  lancer = Stalker (all turn 55.99°, lat 0.14445, accel 3.136), brute = Ultralisk (turn 20.16°, `turn_before_move`,
+  lat 0.14445), dummy = Thor (20.16°, `turn_before_move`, lat unset = unbounded), slow = Hellbat (40.32°, lat 0.14426),
+  new type worker = SCV (r 0.375, speed 0.1575/tick, accel = decel 0.00784 per tick², turn 55.99°, lat 0.14445).
+- **Arms:** `P.loco: "catalog"` (all three), and for the record `"lat"`, `"accel"`, `"turn"` alone; baseline =
+  step 0 (instant, unbounded). Worker scenes: `choke {type: worker}`, `headon {type: worker, typeB: worker}` and
+  `p2_patrol {type: worker}`, whose baseline is the same scene with `P.loco` off.
+
+**Criteria** for the `catalog` arm on dev, `tricky` and the five validation sets, each against step 0:
+1. Reversals and side flips per family (rev/1k, flips/1k) ≤ 1.2× the baseline (where the baseline is 0: ≤ 0.05).
+2. No new incomplete case (per case).
+3. No case's completion time (ticks) worse than 1.15× the baseline (cases the baseline finishes).
+4. Every Amendment 6 (a) bar holds.
+5. The B-92 effect per family (the `lat` arm against the baseline: rev/1k, flips/1k, ticks summed) is recorded.
+6. **Test seed 9,700,004, run once** on the frozen build: `sum held 9700004` and its per-case ticks, baseline and
+   `catalog`, criteria 1–4 checked and reported verbatim; nothing changed afterwards.
+
+Validation failures may drive changes before the freeze; each change is recorded here.
