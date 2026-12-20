@@ -568,3 +568,42 @@ WP-C1 built the pure kernels in `crates/sim_core/src/movement/cleanroom/{fixed,a
 - **A1-7. T-F1 near-ties.** A case is a near-tie when perturbing the join tolerance or direction 0 by 1e-7 changes
   the float reference's choice; then any perturbed choice is accepted. 60,000 generated cases passed at the 2⁻²⁰ rad
   bar during WP-C1 (512 run in the suite).
+
+## Amendment 2 (WP-C3, 2026-12-20): the field layer as built
+
+WP-C3 built `crates/sim_map/src/fields/` (`lattice`, `edt`, `wall_distance`, `belief`, `components`, `cost_field`,
+`trace`, `chain`), tested by its unit tests and `crates/sim_map/tests/fields_tests.rs` (T-F3, T-F5). Decisions:
+
+- **A2-1. Lattice points, not cell centres.** The fields live on the quarter-unit *corner* lattice, `4w + 1` by
+  `4h + 1` points (D-6's fine grid, sampled at its corners), the clearance field's half-cell lattice refined. Cliff
+  edges have no thickness, so a cell-centred grid (the prototype's) would have to wall one side of every cliff; on
+  the corner lattice an edge is a line of wall points and distances to cells, edges and the border are exact.
+- **A2-2. Signed `i16`, not `u16`.** §2.2/§4.1 say signed and CR-§5 says `u16`; the clamp needs the depth inside
+  walls, so the field is `i16` in 1/64 units: open points `⌊√(256·s)⌋`, wall points `−(⌊√(256·s′)⌋ − 16)` (a wall
+  point beside the open is 0). Floors make every stored distance an underestimate by < 1/64.
+- **A2-3. Terrain clips rasterised exactly; one EDT.** Diagonal cuts' outer triangles and convex bevels' triangles
+  are walled at every lattice point of the closed triangle (no Lemma L-3 caps needed at this resolution); beside a
+  45° wall the field overestimates by at most `1/4 − 1/(4√2)` ≈ 0.073 (< 5/64), pinned on the diagonal fixture.
+  Structures use `PlacedFootprint::meets_open_quarter_cell` (new, the half-cell predicate generalised to
+  `meets_open_square`). The Meijster transform and the terrain/footprint rasterisation moved out of
+  `pathfinding.rs` into `fields::{edt, lattice}` and the clearance field calls them (no duplicate; clearance
+  tests unchanged).
+- **A2-4. Passability.** A point is passable for a radius class when it is open (value > 0) and its value is at
+  least the class's clearance less `CLEARANCE_TOLERANCE` = 3/64 (prototype 0.05). Classes round the terrain radius
+  up to a quarter unit (D-5), so the catalog's 0.375 shares the 0.5 class; WP-C5 measures whether that costs a
+  scenario bar (risk, not a decision).
+- **A2-5. Wall cost in 1/1024.** Multiplier `1024 + 24·k₆₄`, `k₆₄ = clamp((64 − (d − c))·64/64, 0, 64)`, step
+  `step·(m_a + m_b)/2048` floored (10–35); the prototype's `>> 4` on 1/8 multipliers is the same rule, coarser.
+  Dial bucket ring of 36. Costs are order independent; `CostFieldBuilder::run(budget)` slices the build by points
+  expanded for WP-C4 (D-5).
+- **A2-6. Gradient and fallback.** Central differences of the bilinear sample 1/8 unit either side; zero → towards
+  the previous position → the caller's id direction (`SimAngle(id · 40503)`). `WallDistanceField::project_out`
+  moves along it by the remaining deficit, bounded steps; T-F5 checks 16,641 positions (every 1/64 within ±1 unit
+  of a concave corner) clear half a unit within 16 steps.
+- **A2-7. Belief.** `BeliefPassability` keeps structures by id (exact footprints) and holders sorted by id, so
+  reveal order cannot matter (T-F3 over all 24 orders); its version bumps only on a real change. WP-C4 maps
+  `update_known_structures` onto `reveal_structure`/`forget_structure`.
+- **A2-8. Snap and chain as the prototype.** `nearest_in_component` is the prototype's whole-component scan (WP-C4
+  caches it); `nearest_passable_near(pos, 2)` is its ±2-cell start search; `downhill_aim` walks `CHAIN_CELLS` = 28
+  points with a sphere trace on steps 0, 1 and every odd step, stopping at the first hidden point after a visible
+  one. The sphere trace keeps the prototype's 96 steps, 1/8-unit minimum step and 2/64 tolerance.
