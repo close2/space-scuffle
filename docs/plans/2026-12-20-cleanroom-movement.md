@@ -1,0 +1,539 @@
+# Blueprint: Clean-Room Ground Movement — Porting the Five-Layer Design to the Deterministic Simulation
+
+**Status: proposed, nothing built.** Owner request 2026-12-20 ([Q0260](../questions/closed/0260-cleanroom-movement.md)):
+implement the clean-room movement design and keep its prototype in the repository. The design is
+[`docs/research/movement-cleanroom/DESIGN.md`](../research/movement-cleanroom/DESIGN.md) (cited below as **CR-§n**),
+its problem statement and survey sit beside it, and the Node.js prototype is
+[`tools/prototypes/movement/`](../../tools/prototypes/movement/) (cited as **the prototype**). This plan maps the
+design onto the existing simulation, fixes the fixed-point forms, plans a prototype step for every part the
+prototype did not cover (charter §6, "Prototype new algorithms first"), and orders the work packages around the
+movement work already in flight.
+
+**Numbers.** Owner question **Q0261** (§15; Q0262 released). Bugs **B-408 … B-411** (§13.2; B-412 released). Checksum schema **98,
+provisional**; it renumbers to the next free number at WP-C2, the first WP that adds hashed state. Deviations
+**D-ε1 … D-ε6** are sanctioned in the [Q0052](../questions/closed/0052-sanctioned-sc2-deviations.md) addendum of
+2026-12-20.
+
+---
+
+## Contents
+
+1. [What is ported, and the rules it brings](#1-what-is-ported-and-the-rules-it-brings)
+2. [Mapping the design onto the existing code](#2-mapping-the-design-onto-the-existing-code)
+3. [Decisions](#3-decisions)
+4. [Fixed point](#4-fixed-point)
+5. [Data: catalog fields and named constants](#5-data-catalog-fields-and-named-constants)
+6. [Prototype steps before Rust](#6-prototype-steps-before-rust)
+7. [Work packages](#7-work-packages)
+8. [Tests](#8-tests)
+9. [Acceptance: scenarios, metrics, seeds and bars](#9-acceptance-scenarios-metrics-seeds-and-bars)
+10. [Project bars](#10-project-bars)
+11. [Stop rules](#11-stop-rules)
+12. [Sequencing with work in flight](#12-sequencing-with-work-in-flight)
+13. [Bug register](#13-bug-register)
+14. [Risks](#14-risks)
+15. [Owner question Q0261](#15-owner-question-q0261)
+16. [Out of scope](#16-out-of-scope)
+17. [Numbers](#17-numbers)
+
+---
+
+## 1. What is ported, and the rules it brings
+
+The design (CR-§1, CR-§3) has five layers. Per tick, layers 1–3 read the **previous tick's snapshot** of other
+units (order independent), layers 4–5 run sequentially in unit-id order:
+
+| # | Layer | Job | CR |
+|---|---|---|---|
+| 1 | Route | Direction and remaining distance to the goal on the player's *belief* grid: integer cost-to-go fields with a wall-proximity cost per radius class, line-of-sight shortcut, connected-component snap | §3.1 |
+| 2 | Intent | Orders, target choice with retargeting until the first shot, group destination spots, the melee **engagement field** (attack places and standing rows assigned by walking distance), latched unreachable wait | §3.2 |
+| 3 | Steer | Blocked-direction arcs of hard/soft neighbours classified by *state*, truncated test, walk-around-if-cheap, Bug-style side commitment, speed matching of same-direction friends, keep-right bias | §3.3 |
+| 4 | Contact | Three Gauss–Seidel passes in (id, id) order, mobility by state, 12 % soft overlap between moving friends only, anchored attackers rotate about their target | §3.4 |
+| 5 | Terrain clamp | Projection out along the wall-distance gradient, one pinned pair pass, clamp again | §3.5 |
+
+The owner accepted CR-§4 in full (Q0260 item 3). The rules take effect under the new pipeline and replace D-α, D-β
+and D-δ when it becomes the default (WP-C8): **D-ε1** 12 % overlap between moving friends only, **D-ε2** state
+decides push first (hold > anchored > moving > idle), per-type priority after, **D-ε3** friends slide an anchored
+attacker only around its target at constant range, slowly, **D-ε4** same-direction moving friends yield (speed
+matching), **D-ε5** explicit melee places, **D-ε6** belief-based (fog-aware) routing. Firm and unchanged: Hold
+Position never moves; enemies never push.
+
+What the design handles poorly (CR-§6 "Handled poorly") is carried as bug rows (§13.2) or as prototype steps (§6),
+never hidden.
+
+## 2. Mapping the design onto the existing code
+
+Surveyed on `origin/main` `e253f2eb`. The shipped pipeline is `Horizon` (`assets/catalog/movement_rules.ron`); the
+selector is `MovementPipeline { Legacy, Solver, Horizon }` in `crates/sim_core/src/catalog/movement_rules.rs`, read
+through `catalog.movement_rules().contact().pipeline`.
+
+### 2.1 Where the tick branches today
+
+`SimWorld::step_into` (`crates/sim_core/src/world.rs`) runs, in order: commands → … → `update_vision` →
+`switch_follows_to_attacks` → `acquire_targets` → `trigger_attack_dashes` → `step_movement_and_steering` →
+`resolve_collisions_and_push` → weapons → … → `update_remembered_structures` → checksum. The pipeline is branched on
+in four places, which are exactly the hooks of the new variant:
+
+| Hook | Function today | Under `Cleanroom` |
+|---|---|---|
+| Acquisition | `target_acquisition::acquire_targets` (Horizon branches for call-for-help and phase-4 choice) | Layer 2's target choice (`cleanroom::intent::choose_targets`); the shared acquisition code (scan range, leash origin, call-for-help, weapon validity) is reused unchanged |
+| Movement | `locomotion::advance_checked_movement` → `prepare_movement_snapshot` → `prepare_actor_motion` → `prepare_pursuit` (Horizon: `apply_horizon_frontier`) → `commit_motion` | One call `cleanroom::step(world)` that builds the snapshot, runs layers 1–3 per unit in id order and integrates; `commit_motion`'s generic half (cliff jumps, stance motion, cast facing, flee, strafe) is reused |
+| Steering | `locomotion::step_toward` with `HorizonContext` | Not called; layer 3 replaces it |
+| Contact | `collision::resolve_collisions_and_push` → `solve_contacts` (`solve_horizon` / `solve`) | `cleanroom::contact::resolve` (layers 4–5) |
+
+### 2.2 Reused, replaced, new
+
+| Need of the design | Exists today | Verdict |
+|---|---|---|
+| Neighbour scan (CR-§8: uniform hash, 2-unit cells) | `movement::grid::BodyGrid` (`rebuild`, `for_each_near`), one per collision class; snapshot type `steering::SteeringObstacle` | **Reused.** The snapshot gains the state class of CR-§3.3 (hard / soft / follow inputs: mode, intent direction, want-speed) as a new pipeline-local struct built from the same pass |
+| Signed wall-distance field (u16, 1/64 unit, bilinear) | `Pathfinder::clearance_at`: unsigned `u8` in eighths of a unit per whole cell, from a distance transform (`recompute_clearance`) | **New**, beside it in `sim_map`: `WallDistanceField` (exact squared EDT on the fine grid, signed, `u16` 1/64 units). The existing clearance stays for the other pipelines and placement |
+| Terrain clamp | `movement::contact::{project_out, settle_on_terrain, slide_along_wall}` | **Replaced** for `Cleanroom` by the gradient projection of CR-§3.5; the existing functions stay for the other pipelines until WP-C10 |
+| Connected components per radius class | none; `Pathfinder::nearest_reachable_point` floods per query, cached per tick (`ReachCache`) | **New**: component labels per (belief version, radius class), built with the fields (§3 D-5). `nearest_reachable_point` stays for the other pipelines |
+| Global route | CDT navmesh + TA* + radius funnel (`sim_map::navmesh`, `find_path_with_vision`), one route per unit in `Entity::current_funnel_waypoints`; `RouteGroup`/`GroupLane` share a leader's lane | **Coarse level chosen by prototype step P-1** (D-4): the navmesh channel or a 16×16 tile portal graph supplies the corridor; the **fine level is new**: integer cost-to-go fields with wall cost inside the corridor. Per-unit funnel waypoints are not used by `Cleanroom` |
+| Fog belief | `SimWorld::known_blocked_cells: PerPlayer<Vec<bool>>`, updated by `update_known_structures`; already passed to routing; terrain fully known | **Reused** as the structure half of the belief grid; Hold Position bodies are stamped on top per player (CR-§3.1). The belief version is new (a counter per player bumped by `update_known_structures` and by hold changes) |
+| Fixed point | `SimScalar` (Q32.32 in `i64`, `sqrt`), `SimVec2`, `SimAngle(u16)` with the 1024-entry `SIN_TABLE`; `movement::integer_sqrt(u128)`; checked ops in `movement::math` | **Reused.** No new number type (D-7) |
+| Blocked arcs | `movement::concave::{ArcInterval, blocking_interval}` (angle based, `asin_half_angle`) | **New** pseudo-angle arcs (§4.2); the concave module is Solver/Horizon-only and is not reused |
+| Melee places | `ring::ring_aim` (Solver), `frontier::frontier_aim` (Horizon) | **Replaced** by the engagement field (new) |
+| Attack band, anchoring | `AttackBand { target, min, max }`; `engaged()`; `SteeringObstacle::anchored` | **Reused**: "anchored" is `engaged()` under `Cleanroom` (in range of a live target), the band gives ρ for D-ε3's rotation |
+| Hold Position | `is_holding_position`, `cannot_be_pushed()` | **Reused** unchanged (mobility 0) |
+| Per-type data | `StanceLocomotion { max_speed, acceleration, deceleration, turn_rate, stationary_turn_rate, turn_before_move, terrain_radius }`; `UnitArchetype { collision_radius, separation_radius, push_priority, collision_class, … }` | **Reused**; no new per-type field is required for WP-C1–C8 (§5.1) |
+| Per-unit state | generic: `position`, `velocity`, `own_velocity`, `heading`, `MovementMemory` (progress, stall, `leash_origin`, …); Solver-only `side_partner`, `side_left`, `slot`; Horizon-only `side_pref`, `left_target`, `chase_in_reach` | Generic fields **reused**. New: a `CleanroomMemory` (mode, commitment side and episode origin, trap back-off, latched wait, retarget clock, assigned place) — hashed (schema 98 provisional) |
+| Scenario harness | `sim_fixtures::harness` (families, `ScenarioMeter`, `reverses()`, `--pipeline legacy\|solver\|horizon`), trace tools in `sim_fixtures::trace` | **Reused and extended**: `--pipeline cleanroom`, the CR-§9 metrics that are missing, the prototype's scenario builders (§9) |
+| Throughput bench | `benches/throughput.rs`, `throughput_scenarios.ron` | **Reused**; one 400-unit choke row added (CR-§8's densest scene) |
+
+### 2.3 Where the new code lives
+
+`crates/sim_map/src/fields/` (new): `WallDistanceField`, belief passability grid, cost-to-go field builder,
+component labels, sphere trace, chain walk — pure terrain functions with no world state, beside the navmesh.
+`crates/sim_core/src/movement/cleanroom/` (new): `mod.rs` (the tick entry), `snapshot.rs`, `route.rs` (field cache
+and queries), `intent.rs`, `engagement.rs`, `steer.rs`, `arcs.rs`, `contact.rs`, `clamp.rs`, `memory.rs`. The
+files are split **pure** (no `SimWorld`, `Entity` or catalog: `arcs`, `steer`'s core, `contact`'s pair rule,
+`engagement`'s assignment) and **world-bound** from the start, so the `sim_motion` move (§12.3) can take the pure
+half by its path map.
+
+## 3. Decisions
+
+- **D-1. A fourth pipeline, `MovementPipeline::Cleanroom`, beside `Horizon`.** It is selected by the existing
+  selector in `movement_rules.ron`; its own rules go in a new optional section `cleanroom: ( … )` of that file
+  (§5.2). It becomes the default in WP-C8, once every bar of §9–§10 passes; `Horizon`, `Solver` and their exclusive
+  code are retired in WP-C10 (D-13). Rationale: the owner's default; a side-by-side pipeline lets every bar compare
+  the two on the same scenes and keeps `main` shippable throughout.
+- **D-2. Port the design, not the prototype's code.** Each layer is written from CR-§3 with the prototype as the
+  reference behaviour. Where the prototype and the design text differ, the prototype (which produced the numbers)
+  wins and the difference is recorded as an amendment to this plan.
+- **D-3. Snapshot semantics exactly as CR-§3.** Layers 1–3 read only the previous tick's snapshot and the unit's
+  own state, so per-unit decisions are order independent; layers 4–5 are sequential in id order. The engagement
+  field and route fields are built before any unit thinks, in a fixed order (player, then group key).
+- **D-4. The coarse route level is chosen by measurement (prototype step P-1).** Two arms: (a) the existing CDT
+  navmesh channel (TA* on known structures) as the corridor, fields inside its triangles' cells; (b) CR-§3.1's
+  16×16-cell tile portal graph. Pre-registered criteria in §6 (P-1). Tie → (a), which reuses tested, fog-aware
+  code. Either way the field layer and its interface `route(unit, goal) → (direction, remaining, snapped)` are
+  the same, so WP-C3 does not wait for P-1; WP-C4 does.
+- **D-5. Fields and components are keyed by (player, belief version, radius class, goal cell)** and built from a
+  per-tick budget counted in **cells expanded**, never wall-clock time (CR-§5 hard part 4). A unit whose field is
+  not ready steers straight at its goal (CR-§3.1). Radius classes: the distinct `terrain_radius` values of the
+  catalog, rounded up to the fine grid's 1/4 unit; the catalog has few, so the number of classes stays small
+  (WP-C3 asserts at most 8 and fails loudly above).
+- **D-6. Fine grid 1/4 world unit**, as the prototype (`CS = 0.25`). Maps are whole cells of one world unit, so the
+  fine grid is 4× per axis; the wall-distance field is built once per terrain change, the belief overlay per
+  player.
+- **D-7. Existing number types.** `SimScalar` is Q32.32, finer than CR-§5's Q20.12; the design's integer forms
+  carry over with `i64` values and `i128` products. The prototype's 1/4096 lattice is coarser than Q32.32, so
+  bar comparisons use tolerances (§9.4), never exact equality with the prototype.
+- **D-8. Data-driven, no identities.** Every behaviour reads per-type data (radius, terrain radius, speed,
+  acceleration, push priority, weapon range, melee flag derived from range) and the rules section; no Rust names a
+  unit (charter §3.3, C5). Tunables become catalog fields when they are product rules (overlap, slide rate, retarget
+  period) and named constants with a doc comment otherwise (§5.2).
+- **D-9. Every tunable keeps an ablation row.** The prototype ablates 12 of its 27 tunables; prototype step P-0
+  adds the missing rows before any Rust WP, and a tunable whose removal changes nothing is deleted (CR-§9). In Rust,
+  every rules-section field has a scenario test that flips it and shows the metric it exists for (§8.4).
+- **D-10. Stall and give-up.** The existing 10 s stall give-up (B-189, B-377) does not apply under `Cleanroom`:
+  the design replaces it by latched waits, trap back-off and "stalled inside the group's arrival area counts as
+  arrived" (CR-§7.5). A `Move` is never silently dropped; a unit that cannot progress ends in mode `wait`, visible
+  to the client as idle-waiting.
+- **D-11. Follow, Patrol, turn rates, non-instant acceleration, unit–structure radius** are prototyped first (P-2,
+  P-3), then ported (WP-C6). B-92's friction-circle bound (plan `2026-12-19-lateral-acceleration-and-separation`
+  on branch `plan-b92`, D-2) is the model of P-3 (§12.2).
+- **D-12. The ranged "any position in range" field** (CR-§6 item 7) is prototyped (P-4) because it is the named fix
+  for the saturated firing line (B-408). It is built (WP-C9) only if P-4 meets its bars; otherwise B-408 stays open
+  with the measurement.
+- **D-13. Retirement.** WP-C10 deletes `Horizon` and `Solver` and the code only they use, after `Cleanroom` has been
+  the default for one batch landing with no red full gate. `Legacy` stays until the tests that pin it are ported
+  (they are listed by WP-C10, not deleted blind).
+- **D-14. The new pipeline lives in `sim_core` with a pure/world-bound split** (§2.3) and moves to `sim_motion` by
+  the move script if and when that crate lands (§12.3). It does not wait for the move.
+
+## 4. Fixed point
+
+Every rule of CR-§5, in the project's types. "Rounding" names the rule; it is identical on all targets because
+it is written out in integer code, never left to a shift of a negative value (CR-§5 hard part 2).
+
+### 4.1 Forms
+
+| Operation | Form | Rounding |
+|---|---|---|
+| Positions, velocities | `SimVec2` (Q32.32 `i64`), products `i128` | as `SimScalar` today |
+| Distance, normalise | `integer_sqrt(u128)` on squared lengths; zero vector → id-derived fallback direction `SimAngle(id · 40503 mod 65536)` | floor sqrt, then divide toward zero |
+| Tangents to a disc | `t = (c·√(d²−R²) ± c⊥·R)/d²` with one `integer_sqrt` | divide toward zero; `d² ≤ R²` (inside) → the body is "touching", handled by contact, not by arcs |
+| Arc order | pseudo-angle `p(v) ∈ [0, 4)` of a vector relative to the desired direction: `dy/(|dx|+|dy|)` per quadrant, one division | toward zero, ties by neighbour id |
+| Truncated hit test | dot and cross products, one sqrt | exact up to the sqrt |
+| Slot count K | table indexed by `(r + pad)/ρ` in 1/1024 steps | the table is generated by a build-time test from the float formula and checked in; the runtime reads it |
+| Slot position i | `SimAngle` from i·65536/K, `SIN_TABLE` (1024 entries, linear interpolation as today) | floor of i·65536/K |
+| Wall distance | terrain cells and footprint outlines rasterised exactly on the quarter-cell lattice (`sim_map::footprint`'s integer predicates); exact squared EDT in integers on the fine grid, `isqrt` at build time, `i16` signed in 1/64 units (negative inside); bilinear sample with integer weights | weights in 1/256 of a cell, round half away from zero |
+| Gradient for clamp | central differences of the bilinear sample; zero gradient → direction toward the previous position, then the id fallback (CR-§5 hard part 5) | — |
+| Fields | integer costs 10/14 × (1 + wall term in 1/16), bucket queue (Dial), ties by cell index | integer |
+| Contact | fixed (id, id) pair order, three passes, mobility weights as integer ratios | divide toward zero |
+
+### 4.2 The hard parts and their tests
+
+1. **Pseudo-angle arcs near ±180°.** Arcs that straddle the wrap are split; the union "connected to direction 0"
+   is computed by a scan that does not depend on sort stability (keys are (pseudo-angle, neighbour id), total).
+   **Property test (T-F1)** against a float reference (`f64`, test code only) on generated neighbour sets
+   including bodies behind and exactly beside the unit: the chosen edge matches the float choice, and its
+   direction differs by ≤ 2⁻²⁰ rad equivalent, except on recorded near-ties (both edges within 2⁻²⁰), where
+   either edge is accepted.
+2. **Division rounding.** Every division in `cleanroom` goes through two helpers, `div_toward_zero` and
+   `div_round_half_away`, with unit tests for every sign combination (T-F2); clippy forbids `>>` on signed values in
+   the module (a `#![deny]` of a project lint, or a review rule if no lint exists — WP-C1 decides and records it).
+3. **Belief update order.** Reveal events are applied in (player, structure id) order before any unit thinks; the
+   field cache is keyed by belief version, so a build that finishes late cannot change a result (T-F3: shuffle the
+   reveal arrival order in the test, identical checksums).
+4. **Time-sliced builds.** The budget counts cells expanded (D-5). T-F4: the same scene with budgets 1×, 2× and
+   unlimited gives the same checksums within one budget and documented differences across budgets; no wall-clock
+   input exists in the module (C9 already forbids clocks).
+5. **Wall gradient zero in corners.** T-F5: units pushed into concave corners at every 1/64 offset exit along the
+   fallback without leaving terrain penetration.
+
+The determinism jobs (charter §3.1: Linux, Windows, macOS ARM64, `wasm32-wasip1`, debug and release) run a golden
+replay with `Cleanroom` from WP-C5 on (§10).
+
+## 5. Data: catalog fields and named constants
+
+### 5.1 Per-type data (catalog, existing fields)
+
+| Design input | Catalog source |
+|---|---|
+| Body radius vs units | `UnitArchetype::collision_radius` |
+| Radius vs terrain (route class, clamp) | `StanceLocomotion::terrain_radius` (5.0.14 `min(InnerRadius, Radius)`); P-2 confirms the design holds with a terrain radius smaller than the unit radius |
+| Speed, acceleration, deceleration, turn rate | `StanceLocomotion` |
+| Push priority (between equal states, D-ε2) | `UnitArchetype::push_priority` (10 for all but data overrides) |
+| Melee or ranged, ρ for places | the weapon's range and the target's radius; "melee" is the existing classification `target_acquisition` uses (`melee_kind`); WP-C7 names the predicate it calls and adds none of its own |
+| Acquisition range, leash | existing acquisition data and the leash of `movement_rules.ron` (`pursuit.acquire_leash_radius` 21, measured from where the chase began, B-142's fix); the prototype's straight-line 21 is the same rule |
+
+No new per-type field is needed. `AlliedPushPriority` is not modelled (B-411).
+
+### 5.2 The prototype's tunables
+
+Product rules go into `movement_rules.ron`'s new `cleanroom` section (validated, with invariants in the module
+docs); the rest become `pub(crate) const` with a `///` doc naming the CR section and the ablation. Where a constant
+exists for performance (a bound on work per tick), it carries a `// PERFORMANCE RATIONALE:` block.
+
+| Prototype `P` | Meaning | Rust home | Ablation row |
+|---|---|---|---|
+| `soft` 0.12 | moving-friend overlap (D-ε1) | `cleanroom.moving_overlap_permille: 120` | prototype `soft0`/`soft25`; Rust T-A1 |
+| `nudge` 0.3, cap 0.04/tick | anchored slide mobility and rate (D-ε3) | `cleanroom.anchored_slide_mobility_permille: 300`, `anchored_slide_per_tick: 0.04` | `rigidAnchored`; T-A2 |
+| `look` 3.0 | steering look-ahead | `cleanroom.look_ahead: 3.0` | P-0 adds; T-A3 |
+| `margin` 0.06 | walk-around clearance | const `WALK_AROUND_MARGIN` | P-0 adds |
+| `softMax` 1.2 rad | detour beyond which a unit shoulders through pushables | const `SHOULDER_DETOUR` (as a pseudo-angle) | `alwaysPush`/`neverPush` |
+| `commitTtl` 12, `bug` | soft-body commitment timer; Bug rule switch | const `SOFT_COMMIT_TICKS`; Bug rule not switchable | `noBugCommit`, `commitTtl0` |
+| `follow`, `followGap` 0.6, `creep` 0.3 | speed matching (D-ε4) | `cleanroom.follow_gap`, const `FOLLOW_MIN_SPEED_PERMILLE` | `noFollow`; P-0 adds gap and creep |
+| `rightBias` | keep-right head-on bias | const switch removed; bias angle const | `noRightBias` |
+| `wallK` 1.5, `wallD` 1.0 | field wall cost and fade | consts `FIELD_WALL_COST_SIXTEENTHS: 24`, `FIELD_WALL_FADE` | `noWallCost`; P-0 adds fade |
+| `chain` 28 | field look-ahead cells | const with PERFORMANCE RATIONALE | P-0 adds |
+| `slots`, `slotPad` 0.03 | melee places, padding | always on; const `PLACE_PAD` | `noSlots`; P-0 adds pad |
+| `lead` 1.0 | lead pursuit horizon (s) | const `LEAD_TICKS: 25` | `noLead` |
+| `retarget` | retarget until first shot, every 8 ticks, 0.5 nearer | `cleanroom.retarget_period_ticks: 8`, `retarget_margin: 0.5` | P-0 adds (CR-§7.5 measured it once) |
+| `mfield`, `mfEvery` 8, `mfRounds` 3, `mfRanks` 3, `mfSpill`, `mfHard` | engagement field switch, rebuild period, rounds, rows, spill, hard stamping | consts, field always on; rounds capped at one per tick (CR-§8) | P-0 adds each |
+| `queueGap` 0.15, `gapFill`, `routeOwnsHold`, `closeUp` | standing-row gap, gap offers, holders in route grid, close-up (off) | consts; `closeUp` is off in the prototype and is **deleted** unless P-0 shows a use | P-0 adds |
+
+## 6. Prototype steps before Rust
+
+Per charter §6, each part the prototype did not cover (CR-§6 item 8, CR-§6 item 7) gets a prototype step in
+`tools/prototypes/movement/` when it is a new algorithm. Each step is a WP of its own (an agent round, JavaScript
+only), extends `run.js` with its scenarios and ablations, runs development and validation sets, and ends with one
+test-seed run on its frozen build, recorded in an evidence file `docs/evidence/2026-12-20-cleanroom-movement.md`
+(§n per step). The existing scenario numbers must stay within the tolerances of §9.4 (a step may not buy its gain
+with a regression elsewhere).
+
+| Step | Covers | New algorithm? | Pre-registered criteria |
+|---|---|---|---|
+| **P-0** | Ablation rows for the 15 tunables without one (§5.2); delete tunables that change nothing | no (measurement) | each row run on dev + `held(777, 3)` as `run.js ablate`; "changes nothing" = every family metric within run-to-run identity (the prototype is deterministic, so any change counts) |
+| **P-1** | Coarse route level (D-4): arm (a) navmesh-channel corridor, arm (b) 16×16 tile portal graph; both with fields only inside the corridor, cached by (belief version, goal cell, radius class), built from a cells-expanded budget; "not ready → steer straight" | **yes** | on a 256×256 map with the canyon's features scaled and the 400-unit choke: cells expanded per order ≤ 10 % of a full-map field; worst tick ≤ budget; every existing scenario within §9.4; route length within 5 % of the full-map field's; tie → (a). Arm (a) models the navmesh as a JS port of a CDT corridor over the same obstacles (no claim beyond corridor shape) |
+| **P-2** | Unit–structure radius smaller than unit–unit radius; Follow and Patrol orders | Follow/Patrol: **no** — they compose existing layers (goal = followed unit's predicted position; patrol = alternating move goals) and port 5.0.14 rules already in the code (`follow.rs`); the radius split **yes** (route classes and clamp by terrain radius, contact by collision radius) | radius split: `t_mixed` with big units of terrain radius < collision radius pass gaps the terrain radius fits and no others; all scenarios within §9.4. Follow/Patrol get Rust scenario tests only (§8.3) |
+| **P-3** | Turn rates, non-instant acceleration (workers), B-92's lateral-acceleration friction circle | **yes** (they change steering's feasible set) | with each unit's `turn_rate`/`acceleration`/lateral limit from a sample of catalog rows: reversals and side flips per family ≤ 1.2× the baseline, no new incomplete case, no scenario's completion time worse than 1.15×; record the B-92 effect per family |
+| **P-4** | Ranged "any position in range" engagement field (B-408) | **yes** | 32 firing cases (validation seed) plus the saturated-line case of CR-§6 item 3: units still repositioning at the end ≤ 1 case; worst unit ≤ 16 reversals; attackers in range ≥ the sticky-target figure (41 of 44); field cost per tick ≤ the melee field's measured cost (CR-§8) |
+| — | Integer arithmetic (CR-§6 item 8) | not a prototype step: the Rust port *is* the integer implementation; T-F1–T-F5 test it against float references | — |
+| — | Hierarchical time slicing | inside P-1 | — |
+
+## 7. Work packages
+
+Sizes: S ≤ 1 day of an agent, M 1–3, L 3–6. Each Rust WP ends with `cargo gate quick`, its targeted tests and the
+`Cleanroom` scenario suite of §9 at its current scope (families not yet ported are skipped by name, never by a
+silent pass); none changes the default pipeline before WP-C8, so no golden replay moves before WP-C8 except where
+stated.
+
+| WP | Scope | Size | Depends on |
+|---|---|---|---|
+| **P-0** | Prototype: missing ablation rows, delete inert tunables (§6) | S | — |
+| **WP-C0** | Harness: `--pipeline cleanroom` (falls back to a loud "not built" error until WP-C5), the CR-§9 metrics missing from `ScenarioMeter` (side flips, wall contact split before/inside a gap, overlap > 0.2 count, enemy overlap, terrain penetration, displacement by state, out-of-range pushes, holder displacement, attackers over time / time to 90 % of peak, frozen ticks at discovery), a Rust port of the prototype's `mulberry32` and scenario builders (§9.1), the test unit catalog fixture; evidence file skeleton | M | — |
+| **WP-C1** | Fixed-point kernels, pure: rounding helpers, pseudo-angle, disc tangents, arc build/split/merge, truncated hit test, slot table and generator test; T-F1, T-F2 | M | — |
+| **WP-C2** | Pipeline skeleton: `MovementPipeline::Cleanroom`, the `cleanroom` rules section (parsed, validated), `CleanroomMemory` on `Entity` (hashed; **schema bump**, 98 provisional → next free), snapshot struct, empty layer stubs that are *errors* if selected (no silent fallback); checksum byte-literal tests | S | WP-C1 |
+| **WP-C3** | `sim_map::fields`: `WallDistanceField` (signed EDT, bilinear sample, gradient), belief passability (terrain + known structures + holder stamps), component labels per radius class, Dijkstra field with wall cost and bucket queue, sphere trace, chain walk; full-map fields only (P-1 not needed); T-F3, T-F5; `sim_map` unit and integration tests | L | WP-C1 |
+| **WP-C4** | Route layer with the coarse level chosen by P-1, field cache keyed per D-5, cells-expanded budget, "not ready → straight"; T-F4 | M | P-1, WP-C3 |
+| **WP-C5** | Steer + contact + clamp (layers 3–5) and integration with instant acceleration, on full-map fields: families blocked, choke, head-on, unreachable, fog, and the adversarial list's movement-only cases pass their bars (§9.4); `Cleanroom` golden replay added to the determinism jobs | L | WP-C2, WP-C3 (WP-C4 for the 256×256 rows) |
+| **WP-C6** | Locomotion of P-2/P-3: terrain vs collision radius split, turn rates, acceleration/deceleration, B-92's friction circle at the commit site (§12.2), Follow and Patrol under `Cleanroom` | M | P-2, P-3, WP-C5 |
+| **WP-C7** | Intent: target choice with retargeting until the first shot, leash, group destination spots, fallback arrival, latched unreachable wait, lead pursuit, the melee engagement field (local grid, multi-source Dijkstra, assignment ≤ 1 round per tick, window cap, standing rows); families surround and firing pass | L | WP-C5 |
+| **WP-C8** | Make `Cleanroom` the default: all bars of §9 and §10, matrix and showcase restated with traces (Q0190 (a)), golden replays re-recorded **once**, D-ε1…D-ε6 take effect, DESIGN.md §3/§4/§5 updated, superseded bug rows (§13.1) closed or restated with evidence | M | WP-C4, WP-C6, WP-C7, Q0261 or its default |
+| **WP-C9** | Ranged engagement field, if P-4 met its bars (D-12); B-408 | M | P-4, WP-C8 |
+| **WP-C10** | Retire `Horizon` and `Solver` (D-13): delete their exclusive code, tests and rules fields; port or list the tests that pin `Legacy`; DESIGN.md §2 | M | WP-C8 + one green batch landing |
+
+Prototype steps P-1 … P-4 can run in parallel with WP-C0 … WP-C3 (they touch only `tools/prototypes/movement/`);
+at most two building agents at once (charter §4).
+
+## 8. Tests
+
+### 8.1 Unit tests (`#[cfg(test)]`, every new module)
+
+Rounding helpers (all sign combinations); pseudo-angle monotonicity; tangent vectors on and inside the disc;
+arc split at the wrap; union connected to direction 0; commitment state machine (keep side, release when nearer
+than the block origin, trap after return or two wall-forced flips or 1.4 s boxed, back-off doubling with id
+offset); mobility table of CR-§3.4 for every state pair; soft overlap only for two movers; anchored rotation keeps
+range exactly; EDT against brute force on small grids; field ties by cell index; component snap; engagement
+assignment (rounds, nearest-first last round, rows).
+
+### 8.2 Property tests
+
+T-F1 (arcs vs float reference), T-F2 (rounding), T-F3 (reveal order), T-F4 (budget independence within a budget),
+T-F5 (clamp in corners), and: contact never moves a holder; contact never displaces a unit by an enemy unless the
+unit itself moves; after the clamp no unit penetrates terrain by more than 1/64; a generated crowd's pair order
+permutation gives the same result (fixed order makes it trivially so — the test guards against a future
+parallelisation).
+
+### 8.3 Integration tests (`crates/sim_core/tests/cleanroom_*_tests.rs`)
+
+One file per family of §9.1 (scenario bars), plus: `cleanroom_determinism_tests.rs` (same seed twice, and the
+golden replay), `cleanroom_rules_tests.rs` (rules section parse, validation errors), `cleanroom_orders_tests.rs`
+(Move, Attack-move, Attack, Follow, Patrol, Hold, Stop under `Cleanroom`, the leash), and
+`cleanroom_fog_tests.rs` (belief, replanning, version-keyed cache). `crates/sim_map/tests/fields_tests.rs` for the
+field layer through its public API. `docs/guides/test-gates.md` gains the subjects (C15) in WP-C0.
+
+### 8.4 Ablation tests
+
+For each `cleanroom` rules field (D-9): a test that runs the family it exists for with the field at its ablation
+value and asserts the direction of the effect the prototype measured (e.g. `moving_overlap_permille: 0` raises
+stalled unit-ticks in the choke family). These are slow-tier tests.
+
+## 9. Acceptance: scenarios, metrics, seeds and bars
+
+### 9.1 Scenarios ported
+
+All builders of `tools/prototypes/movement/scenarios.js` are ported to `sim_fixtures` (WP-C0) with their parameter
+names: the seven families `blocked`, `choke`, `surround`, `firing`, `headon`, `unreach`, `fog` (CR-§6 rows 1–7;
+row 8 "stability" is measured in all of them) and the adversarial list of CR-§7.1 (`t_pocket`, `t_plug`,
+`t_corridor`, `t_sleeper`, `t_chase`, `t_mixed`, `t_drop`, `t_spam`, `t_enemies`, `t_holdchoke`, `t_rockgoal`,
+`t_rock`, `t_overtake`, `t_overtake_push`, `t_xcross` and its mixed-size variant) plus `crowd400`. Unit types come
+from a test catalog fixture with the prototype's types (e.g. runner: radius 0.375, speed 4.13, melee; rifle:
+0.375, 3.15, range 5; dummy: 1.0, 2.95), so no test names a shipped unit; a second run of each family uses the
+shipped catalog's analogues selected by property (radius, speed, melee) for information. Obstacles are built as
+map cells and structure footprint outlines, which `sim_map::footprint` places on the quarter-cell lattice (the
+fine grid of D-6). Most prototype coordinates lie on that lattice; those that do not (e.g. `t_mixed`'s gap of 1.4)
+are rounded to the nearest lattice value that keeps the scene's purpose (small units fit, big ones do not), and
+WP-C0 records each such rounding in the evidence file. Circular rocks become 16-vertex outlines (the footprint
+limit), recorded likewise.
+
+### 9.2 Metrics
+
+The CR-§9 table, computed from simulation state, no visual judgement, reported per family with **worst unit and
+incomplete cases verbatim** next to averages: completion and time; reversals per 1000 moving unit-ticks and worst
+unit; side flips; stalled unit-ticks (moving, < 25 % of want-speed); wall-contact unit-ticks split before/inside a
+gap; max friendly overlap and pair-ticks above 0.2; max enemy overlap; max terrain penetration; distance travelled
+by idle, waiting, anchored and holding units; attackers pushed out of range; holder displacement; family-specific
+(detour ratio, flow, attackers over time and time to 90 % of peak, distance to target at rest, frozen ticks at
+discovery). Definitions follow `run.js` exactly (the reversal is a velocity turn > 90° between two ticks above
+speed 0.5), so Rust and prototype numbers are comparable.
+
+### 9.3 Seed tiers (Q0162: no fitting to the test set)
+
+- **Development:** the 17 fixed cases of `run.js` `DEV` and the adversarial list. Tuned on.
+- **Validation:** `held(seed, 8)` draws, ported bit-exactly (the generator is integer): seeds **20261219** (the
+  prototype's default) and **9,600,001 – 9,600,004**. Failures may be inspected and drive changes; each change is an
+  amendment.
+- **Test:** seeds **9,700,001 – 9,700,002**, run **once** per frozen build at WP-C8 (and at WP-C9), reported
+  verbatim, never fixed in the same round; the next round rotates to the next two seeds of that range. None of these
+  ranges overlaps the forbidden held-out sets (HZ-A, HZ-H, HZ-B2, HZ-C2, HC, HF, HE, 500,001–500,016,
+  XD 7,000,001–7,010,000).
+- The prototype is run on the same seeds before WP-C8 and its table is the reference (evidence §P).
+
+### 9.4 Bars (prototype numbers, `node run.js sum dev` / `tricky` / validation seed 20261219 on Node.js v20.19.2,
+recorded in `tools/prototypes/movement/README.md` and evidence §P)
+
+A Rust family passes when, on the development set and on each validation seed, every row holds. Tolerances absorb
+the lattice difference (D-7) and the coarse route level; they were fixed before any Rust measurement.
+
+| Family | Prototype (dev / val 20261219) | Bar for `Cleanroom` |
+|---|---|---|
+| all | incomplete 0 / 0 | **0 incomplete** in development and validation |
+| all | `pushedOut` 0, `holdMoved` 0 | **exactly 0** (firm rules) |
+| all | `enemyOv` ≤ 0.005 / 0.016 | ≤ 0.03 of the radius sum |
+| blocked | rev 0, flips 0, detour ≤ 1.051 / 1.148 | rev 0, flips 0, worst detour ≤ 1.20, friends displaced ≤ 0.05 |
+| choke | rev/1k 0.87 / 0.60, revMax 2, flow 18.4 (dev case 1) | rev/1k ≤ 1.5, revMax ≤ 4, flow ≥ 0.85× prototype per case, wall contact before the gap ≤ 2× prototype |
+| surround | att 58/100, fill 5.5 s (dev case 1); revMax 16 / 38 | attackers ≥ 0.9× prototype per case, time to 90 % of peak ≤ 1.25×, rev/1k ≤ 6, revMax ≤ 1.5× |
+| firing | revMax 4 / 15, all in range | all in range in development; revMax ≤ 1.5× |
+| headon | rev/1k 0.10 / 0.62, revMax 1 / 3 | rev/1k ≤ 1.0, revMax ≤ 4 |
+| unreach | rev 0, no drift | rev 0, travel after rest 0 |
+| fog | rev/1k 0 / 0.17, revMax 0 / 1 | revMax ≤ 2, frozen ticks at discovery ≤ 10 |
+| overlap | maxOv ≤ 0.31 (surround), `ovBig` per family as recorded | maxOv ≤ 0.35; `ovBig` ≤ 2× prototype per family |
+| adversarial | as `baseline-tricky` (README/evidence): e.g. `t_holdchoke` 24/24 by tick 271, holder 0; `t_plug` 6/6 waiting, 0 travel after 16 s; `t_pocket` arrives, rev 0 | same completions; times ≤ 1.25×; revMax ≤ 2× or ≤ 4, whichever is larger; `t_chase` and `t_overtake_push` are bug rows (B-410, §13.2) and report only |
+
+The test tier at WP-C8 reports against the same rows; a failure there is reported and becomes an amendment for the
+next round (never fixed in the same round).
+
+## 10. Project bars
+
+- **Golden replays** re-recorded **once**, in WP-C8, on the tree the orchestrator names (batch landing rule).
+- **Matrix and showcase** restated with traces under `Cleanroom` (owner Q0190 (a): good movement may flip close
+  battles); every flipped winner is recorded with its first difference, never held.
+- **Throughput** (charter §3.1): every scenario of `cargo bench -p sim_core --bench throughput` ≥ 25 ticks/s in
+  release; plus the cost bar of **Q0261** (default: instructions ≤ `Horizon`'s + 25 % on each row and ≥ 50 ticks/s
+  on the 400-unit rows, as the owner's earlier solver bar Q0093 (c) set a floor). A new row: 400 units through a
+  6-wide choke (CR-§8). CR-§8 estimates 1.6–2.8 ms per tick at 400 units plus 0.2–0.4 ms for the engagement field;
+  WP-C5 and WP-C7 measure against that estimate and record the result in DESIGN.md §5.
+- **wasm** build (`wasm32-unknown-unknown`) and the **determinism jobs** with a `Cleanroom` golden replay from WP-C5.
+- Charter: no floats in state (C7), no identities (C5), functions ≤ 100 lines, `//!`/`///` docs,
+  `PERFORMANCE RATIONALE` on every bound and packed layout.
+
+## 11. Stop rules
+
+- **S-C1** (WP-C5, WP-C7): a family misses a §9.4 bar on development after two amendment rounds → stop, write the
+  trace and the prototype comparison, and return to the prototype (a P-step) instead of tuning Rust alone.
+- **S-C2** (WP-C5): any determinism job differs across targets → stop all `Cleanroom` WPs until fixed.
+- **S-C3** (P-1): neither arm meets its criteria → stop WP-C4; WP-C8 proceeds only on maps whose full-map field
+  fits the budget, and an owner question is filed with the measurement.
+- **S-C4** (WP-C8): throughput below 25 ticks/s on any row, or the Q0261 bar missed → no default switch; profile and
+  amend.
+- **S-C5** (WP-C8): the test tier shows a new failure class not seen in development or validation → report, do not
+  switch the default in that round; the next round may.
+- **S-C6** (any): a rule the owner marked firm (holder displacement, enemy push) measures non-zero → stop; it is a
+  bug, never a tolerance.
+
+## 12. Sequencing with work in flight
+
+### 12.1 Horizon trials
+
+Trials L (`D-H27`, `hz-wp106`), G″ (`D-H25`, `hz-wp111`), M (`D-H30`, `hz-wp113`) and O (`D-H31`, `hz-wp115`) of
+plan [`2026-11-28-unified-crowd-horizon`](2026-11-28-unified-crowd-horizon.md) Amendments 59–62 change code that
+`Cleanroom` replaces (frontier, locomotion's Horizon steering, Horizon contact).
+
+- **Decision: stop all four trials now** (no further build, measurement or verdict rounds). Each gets a one-line
+  verdict "stopped: superseded by plan `2026-12-20-cleanroom-movement` (Q0260)" in the Horizon plan as Amendment
+  63, written by the orchestrator's next Horizon docs round. Their bugs (B-400, B-294/B-265 pursuit detours, B-144,
+  B-313) move to §13.1's list and are re-measured under `Cleanroom`.
+- **Kept (pipeline-independent):** the reversal classification and trace tooling of `hz-wp113`
+  (`sim_fixtures/src/trace/reversal_class.rs`, `reversal_trace.rs` and their `blocking`/`route`/`matrix` changes) is
+  harness code used by any pipeline; WP-C0 salvages it by cherry-picking those files as a separate commit (or
+  rewrites them if they depend on Horizon internals). The leash scenarios of `hz-wp106`
+  (`horizon_leash_chase_tests.rs`) become `Cleanroom` acceptance input for the leash (WP-C7), since 5.0.14's leash
+  is the same under any pipeline.
+- Until WP-C8 `Horizon` stays the default and its open rows stay open; no new Horizon trial is started.
+
+### 12.2 B-92 (branch `plan-b92`)
+
+Plan `2026-12-19-lateral-acceleration-and-separation` builds a pure friction-circle bound with **one call site in
+every pipeline** (its D-3) and measures it under `Horizon`. Decision: its start gate item 1 is met by the stop
+verdicts of §12.1; its pure function and call site are built as planned (pipeline-independent), but its bars are
+**measured under `Cleanroom`** instead of `Horizon` (a Horizon measurement would be discarded at WP-C10). P-3
+prototypes the same bound first; WP-C6 calls the function at `Cleanroom`'s commit site. B-49's data correction
+(its D-5) is independent and may land at any time; its spacing arm D-B49 is superseded by D-ε4 (speed matching)
+unless P-3 shows a use. This is recorded on the B-92 plan by the orchestrator as an amendment.
+
+### 12.3 The `sim_motion` move (branch `plan-gate-boundary`, WP-M1–M3, Q0257)
+
+Decision (D-14): `Cleanroom` does not wait for the move. It is written as new files with a pure/world-bound split
+(§2.3). If the move lands before WP-C2, the pure `cleanroom` modules are created in `sim_motion` and the field layer
+stays in `sim_map` (navigation stays in `sim_map` per that plan's D-8). If it lands later, its script's path map
+gains the pure `cleanroom` files. WP-C10 deletes many files the move would carry; landing WP-C10 before the move
+shrinks the move.
+
+## 13. Bug register
+
+### 13.1 Rows this plan supersedes (marked "planned: cleanroom movement" in `DESIGN.md` §4)
+
+Open rows whose cause is the `Horizon`/`Solver` local movement or the route layer this plan replaces. Each is
+re-measured under `Cleanroom` at WP-C8 and then closed (with the measurement) or restated:
+
+| Row | Subject |
+|---|---|
+| B-103 | blocked unit at a crowd edge steps back and forth; rear unit in a corridor |
+| B-144 | side taken for a single crossing friend |
+| B-189 | give-ups and completion under the contact solver (D-10 removes the give-up) |
+| B-193 | enemy contact moves engaged units |
+| B-241 | first leg not checked for the disc |
+| B-272 | no steering shadow for a stopped friend under `Horizon` |
+| B-275 | unreachable goal: crowd front goes idle |
+| B-294 | pursuer detours behind its own firing line |
+| B-300 | units bump into walls rounding a corner |
+| B-310 | ally nudge of an engaged melee attacker (replaced by D-ε3) |
+| B-311 | friends whose walks close are never parted |
+| B-312 | targetless attack-mover boxed by attacking friends rocks |
+| B-313 | battle 26: zerglings engage less under `Horizon` |
+| B-318 | ring walker rocks beside a corner point |
+| B-328 | Sub-Pass B's enemy clamp re-closes a pair |
+| B-359 | walker cannot step through a friend–wall gap it fits |
+| B-377 | stall count against best-ever distance (D-10) |
+| B-400 | frozen leashed chase |
+
+Route rows of the navmesh under partial knowledge (B-141, B-146, B-149, B-154, B-255, B-258, B-259, B-267, B-397)
+are superseded only if P-1 chooses the tile graph (D-4 arm (b)); if it chooses the navmesh channel they stay open
+and unchanged. WP-C4 marks them accordingly.
+
+### 13.2 New rows (differ from 5.0.14 behaviour, not sanctioned)
+
+| Row | Deviation | Fix path |
+|---|---|---|
+| **B-408** | Saturated firing line: when the arc at maximum range is full, the remainder walk the line; with the line full edge to edge, 5 of 44 keep walking (one unit 55 reversals) and one fresh case had 7 of 39 repositioning after 28 s (CR-§6 item 3). 5.0.14 ranged units stand and wait | P-4, WP-C9 (D-12) |
+| **B-409** | Concave pockets made of anchored attackers or enemies are handled only by boundary following and calm waiting (CR-§6 item 4); 5.0.14 units are reported to steer round concave obstacles (CR-§2.1, Medium) | open; a P-step after WP-C8 if the scenarios show it |
+| **B-410** | Fast units behind slower friends that fill a corridor weave (86 side flips, one unit 39 reversals in 25 s, `t_overtake_push`) and a fleeing group is pinned only after 36 units of flight (`t_chase`, 354 reversals) (CR-§6 items 2 and 6) | open; reported by the adversarial suite, not a bar |
+| **B-411** | 5.0.14's `AlliedPushPriority = 1` (Siege Tank, Thor, Ultralisk, Mothership analogues) is not modelled; its meaning ("push priority when moving through stationary allies") is unsourced beyond the field name (CR-§2.1, SURVEY-NOTES §0.2) | open; data field and rule when a source appears |
+
+## 14. Risks
+
+- **R-1 Fixed-point port drifts from the prototype.** Mitigated by per-case comparison on identical seeds and
+  generators (§9.3) and by T-F1–T-F5; S-C1 sends design problems back to the prototype.
+- **R-2 Field cost on real maps.** P-1 measures before WP-C4; S-C3 bounds the fallout.
+- **R-3 The matrix shifts widely.** Expected (D-ε5 explicit places fill 3–4× more melee attackers, CR-§7.3); Q0190
+  (a) allows it; WP-C8 restates with traces.
+- **R-4 Engagement field spikes** (38,000 cells in one tick, CR-§8). One assignment round per tick and a window
+  cap are part of WP-C7, with a PERFORMANCE RATIONALE and a worst-tick test.
+- **R-5 Partial-knowledge interplay.** Belief routing exists today only for structures; the belief version must
+  be bumped on every reveal and hold change (T-F3).
+- **R-6 Two pipelines' maintenance cost until WP-C10.** No Horizon trials meanwhile (§12.1).
+- **R-7 The prototype's scenes are small (≤ 90×40).** The throughput rows and the canyon map add real map scale;
+  P-1 adds a 256×256 case.
+
+## 15. Owner question Q0261
+
+**Q0261: the cost bar for `Cleanroom`.** Charter §3.1 requires 25 ticks/s; earlier pipelines had an owner bar on
+top (Q0093 (c): at most +60 % instructions over the legacy pipeline and ≥ 50 ticks/s). Options: (a) **default:**
+instructions ≤ `Horizon` + 25 % on every throughput row and ≥ 50 ticks/s on the 400-unit rows; (b) charter floor
+only (25 ticks/s); (c) a stricter bar (no more instructions than `Horizon`). Filed as
+`docs/questions/open/0261-cleanroom-cost-bar.md`. Q0262 is released.
+
+## 16. Out of scope
+
+- Air movement (the design covers ground units; Air keeps its current code under every pipeline).
+- Cliff jumpers and walkers' special traversal (`cliff_jump.rs`) — reused unchanged; their interaction with the
+  field layer is a WP-C6 check, not a redesign.
+- Transport loading, burrow movement, Nydus exits: reused through `commit_motion`'s generic half.
+- A believed-world navmesh (Q0242) — independent; only relevant if P-1 chooses arm (a).
+- Client presentation changes (the client already presents positions and states; a `wait` mode is shown as idle).
+- Parallel execution of layers 1–3 (the snapshot design allows it; not planned).
+
+## 17. Numbers
+
+| Kind | Used | Released |
+|---|---|---|
+| Questions | Q0260 (closed, owner decisions), Q0261 (open, cost bar) | Q0262 |
+| Bugs | B-408, B-409, B-410, B-411 | B-412 (the leash's unmodelled `AcquireLeashResetRadius` and `AcquireMovementLimit` are already a recorded minor difference in B-142) |
+| Checksum schema | 98 provisional (WP-C2; renumbers then) | — |
+| Deviations | D-ε1 … D-ε6 (Q0052 addendum 2026-12-20) | — |
+| Seeds | validation 20261219, 9,600,001–9,600,004; test 9,700,001 onward, two per round | — |
