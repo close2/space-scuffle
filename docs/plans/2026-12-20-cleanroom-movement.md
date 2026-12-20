@@ -538,3 +538,30 @@ only (25 ticks/s); (c) a stricter bar (no more instructions than `Horizon`). Fil
 | Checksum schema | 98 provisional (WP-C2; renumbers then) | — |
 | Deviations | D-ε1 … D-ε6 (Q0052 addendum 2026-12-20) | — |
 | Seeds | validation 20261219, 9,600,001–9,600,004; test 9,700,001 onward, two per round | — |
+
+## Amendment 1 (2026-12-20, prototype step P-0): ablation result, §5.2 last column
+
+P-0 ran every tunable of `P` on the development set plus `held(777, 3)` (any metric change counts; each variant hashes
+every metric of every case). The full table, with the rows of the ten tunables that already had one, is
+`tools/prototypes/movement/ABLATIONS.md`; the baseline did not change (fingerprint `d26b385c`; `node run.js sum dev`
+equals the README).
+
+- **Deleted (WP-C2+ do not port them):** `closeUp` (on: only `surround` moves, with no consistent gain over three
+  `queueGap` values) and `queueGap` (read only inside the `closeUp` branch; identical to baseline with it off). The
+  standing-row `wait` rule stays as the `closeUp`-off branch. The tunable count is **27**, not 29 (D-9, CR-§9).
+- **Inert on the whole set, kept:** `gapFill` is identical on dev + `held(777, 3)` and on validation seeds 20261219,
+  9,600,002 and 9,600,004, but changes surround outcomes on 9,600,001 and 9,600,003, so it stays (marginal effect:
+  a constant and a test, not a rules field).
+- **Live but marginal** (effect only in one family or in unreported columns): `lead` (`noLead` changes only tick
+  counts), `followGap` 1.2, `mfRanks` 6 (no use of rank 4+), `mfEvery`, `routeOwnsHold`, `retarget`. They become constants
+  with a test of the family they affect (§8.4); none gets a `cleanroom` rules field.
+- **Large effect** (tests T-A* flip these): `steering`, `creep`, `mfHard`, `mfRounds`, `follow`, `softMax`, `soft`,
+  `chain`, `look`, `margin`.
+
+§5.2's "Ablation row" column therefore reads: `look`, `margin`, `followGap`, `creep`, `wallD`, `chain`, `slotPad`,
+`retarget`, `mfield`, `mfEvery`, `mfRounds`, `mfRanks`, `mfSpill`, `mfHard`, `gapFill`, `routeOwnsHold` and `steering`
+now have prototype rows (`look1_5`/`look6`, `margin0`/`margin0_2`, `followGap0_3`/`followGap1_2`, `creep0`/`creep0_6`,
+`wallD0_5`/`wallD2`, `chain14`/`chain56`, `slotPad0`/`slotPad0_1`, `noRetarget`, `noMfield`, `mfEvery1`/`mfEvery32`,
+`mfRounds1`/`mfRounds6`, `mfRanks1`/`mfRanks6`, `noMfSpill`, `noMfHard`, `noGapFill`, `noRouteOwnsHold`, `noSteering`);
+`closeUp` and `queueGap` have rows in `ABLATIONS.md` only and are removed from the prototype. Every "P-0 adds" cell is
+closed.

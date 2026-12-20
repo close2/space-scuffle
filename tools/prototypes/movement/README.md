@@ -20,6 +20,7 @@ design to it and uses the numbers below as its bars. Charter §6 and
 | `sim.js` | The model: grid, fields, intent, steering, contact, clamp; tunables in `P` |
 | `scenarios.js` | Scenario builders (`S`), the seeded scenario generator, the development set |
 | `run.js` | Command line: scenario sets, summaries, adversarial list, ablations, operation counts |
+| `ABLATIONS.md` | The ablation table of every tunable (P-0, 2026-12-20) and the tunables deleted |
 | `render.js` | PNG snapshots of a scenario (Node built-ins `fs` and `zlib` only) |
 | `viewer.html` | Browser viewer for any scenario |
 
@@ -34,7 +35,8 @@ node run.js sum dev          # development set, one line per scenario family (ab
 node run.js sum held 12345   # 56 random cases from a seed
 node run.js tricky           # adversarial situations
 node run.js one t_xcross '{"n":40,"cols":5}'   # a single scenario with parameters
-node run.js ablate           # ablation table (about 8 minutes)
+node run.js ablate           # ablation table: 39 variants, each on dev + held(777, 3) (about 20 minutes of CPU)
+node run.js ablate look6,noSteering   # chosen variants only (add `baseline` to print it); each prints a FINGERPRINT
 node run.js perf             # operation counts at 400 units
 node render.js surround '{}' 300,600 /tmp/shot 18   # PNG snapshots
 ```
@@ -53,6 +55,9 @@ headon    cases=2 incomplete=0 rev/1k=0.10 revMax=1 flips/1k=0.52 wall/1k=0.0 st
 unreach   cases=2 incomplete=0 rev/1k=0.00 revMax=0 flips/1k=0.00 wall/1k=1.4 stuck/1k=0.0 maxOv=0 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0
 fog       cases=2 incomplete=0 rev/1k=0.00 revMax=0 flips/1k=0.00 wall/1k=13.6 stuck/1k=0.3 maxOv=0.125 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0
 ```
+
+P-0 (2026-12-20) ablated every tunable and deleted `closeUp` and `queueGap`; the baseline above is unchanged (see
+[`ABLATIONS.md`](ABLATIONS.md)). Environment variable `P_OVERRIDE='{"gapFill":false}'` overrides tunables for one-off runs.
 
 Column meanings are in DESIGN.md §6 and §9 (`rev/1k`: reversals per 1000 moving unit-ticks; `flips`: side flips;
 `wall`: wall-contact unit-ticks; `stuck`: stalled unit-ticks; `maxOv`/`ovBig`: worst friendly overlap and pair-ticks
