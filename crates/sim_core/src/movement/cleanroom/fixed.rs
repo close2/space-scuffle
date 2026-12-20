@@ -156,10 +156,100 @@ pub fn normalize_or_fallback(v: SimVec2, id: u32) -> SimVec2 {
     v.normalize().unwrap_or_else(|_| fallback_direction(id))
 }
 
+/// `thousandths / 1000` world units as a Q32.32 scalar, truncated toward zero (constants of
+/// the design stated in thousandths, so that no float is written).
+#[must_use]
+pub const fn milli(thousandths: u32) -> SimScalar {
+    // Positive operands only: the division truncates toward zero.
+    SimScalar::from_raw(((thousandths as i64) << FRACTION_BITS) / 1000)
+}
+
+/// `v` rotated counter-clockwise by the angle whose cosine and sine are `cos_raw` and `sin_raw`
+/// (Q32.32 raw values), each component truncated toward zero.
+///
+/// # Errors
+/// [`CleanroomMathError::Overflow`] when a component leaves Q32.32.
+pub fn rotate(v: SimVec2, cos_raw: i64, sin_raw: i64) -> Result<SimVec2, CleanroomMathError> {
+    let (x, y) = (i128::from(v.x.raw()), i128::from(v.y.raw()));
+    let (c, s) = (i128::from(cos_raw), i128::from(sin_raw));
+    Ok(SimVec2::new(
+        narrow(shr_toward_zero(x * c - y * s, FRACTION_BITS))?,
+        narrow(shr_toward_zero(x * s + y * c, FRACTION_BITS))?,
+    ))
+}
+
+/// `v · k` component-wise, each product truncated toward zero.
+///
+/// # Errors
+/// [`CleanroomMathError::Overflow`] when a component leaves Q32.32.
+pub fn scale(v: SimVec2, k: SimScalar) -> Result<SimVec2, CleanroomMathError> {
+    Ok(SimVec2::new(
+        mul_toward_zero(v.x, k)?,
+        mul_toward_zero(v.y, k)?,
+    ))
+}
+
+/// `v · numerator / denominator` component-wise, truncated toward zero (integer ratios of the
+/// contact layer's mobility weights).
+///
+/// # Errors
+/// [`CleanroomMathError::DivisionByZero`] for a zero denominator.
+pub fn scale_ratio(
+    v: SimVec2,
+    numerator: i64,
+    denominator: i64,
+) -> Result<SimVec2, CleanroomMathError> {
+    let part = |c: SimScalar| {
+        narrow(div_toward_zero(
+            i128::from(c.raw()) * i128::from(numerator),
+            i128::from(denominator),
+        )?)
+    };
+    Ok(SimVec2::new(part(v.x)?, part(v.y)?))
+}
+
+/// The length of `v`, world units: floor root of the exact raw square.
+#[must_use]
+pub fn length(v: SimVec2) -> SimScalar {
+    let x = u128::from(v.x.raw().unsigned_abs());
+    let y = u128::from(v.y.raw().unsigned_abs());
+    let root = crate::movement::integer_sqrt(x * x + y * y);
+    SimScalar::from_raw(i64::try_from(root).unwrap_or(i64::MAX))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::path::Path;
+
+    #[test]
+    fn milli_rotate_scale_and_length_round_toward_zero() -> Result<(), CleanroomMathError> {
+        assert_eq!(milli(1000), SimScalar::ONE);
+        assert_eq!(milli(500), SimScalar::HALF);
+        assert_eq!(milli(1).raw(), 4_294_967);
+        // A quarter turn (cos 0, sin 1) maps x to y and y to −x exactly.
+        let q = 1i64 << FRACTION_BITS;
+        let v = SimVec2::from_i32(3, -2);
+        assert_eq!(rotate(v, 0, q)?, SimVec2::from_i32(2, 3));
+        assert_eq!(
+            scale(v, SimScalar::HALF)?,
+            SimVec2::new(milli(1500), SimScalar::from_i32(-1))
+        );
+        assert_eq!(
+            scale_ratio(
+                SimVec2::new(SimScalar::from_raw(-7), SimScalar::from_raw(7)),
+                1,
+                2
+            )?,
+            SimVec2::new(SimScalar::from_raw(-3), SimScalar::from_raw(3))
+        );
+        assert_eq!(
+            scale_ratio(v, 1, 0),
+            Err(CleanroomMathError::DivisionByZero)
+        );
+        assert_eq!(length(SimVec2::from_i32(3, -4)), SimScalar::from_i32(5));
+        Ok(())
+    }
 
     #[test]
     fn div_toward_zero_truncates_every_sign_combination() -> Result<(), CleanroomMathError> {

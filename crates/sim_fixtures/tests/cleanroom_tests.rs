@@ -5,8 +5,8 @@
 //! development set and the validation draws are the prototype's cases; every builder's world is
 //! built from the test type fixture with its obstacles on the quarter-cell lattice; a scene plays
 //! end to end under a built pipeline and reports the CR-§9 columns and its own; a scene plays the
-//! same twice; and the command line accepts `--pipeline cleanroom` only to refuse it loudly, and
-//! refuses the test tier and the forbidden held-out seeds.
+//! same twice; and the command line plays `--pipeline cleanroom` (WP-C5) and refuses the test
+//! tier and the forbidden held-out seeds.
 //!
 //! # How it fits
 //! The unit tests next to each module pin the definitions on hand-built inputs; these play real
@@ -20,8 +20,8 @@ use sim_fixtures::harness::cleanroom::run::{run_scene, summary};
 use sim_fixtures::harness::cleanroom::scenes::{build, Params};
 use sim_fixtures::harness::cleanroom::sets::{dev, held, tricky, VALIDATION_SEED};
 use sim_fixtures::harness::cleanroom::types::TypeTable;
-use sim_fixtures::harness::cli::{execute, parse, CleanSet, Command, PipelineArg};
-use sim_fixtures::harness::{HarnessError, RunOptions, CLEANROOM_NOT_BUILT};
+use sim_fixtures::harness::cli::{parse, CleanSet, Command, PipelineArg};
+use sim_fixtures::harness::RunOptions;
 use std::error::Error;
 
 fn args(text: &str) -> Vec<String> {
@@ -99,22 +99,24 @@ fn a_fractional_choke_and_a_dropped_structure_play() -> Result<(), Box<dyn Error
 }
 
 #[test]
-fn the_cleanroom_pipeline_is_accepted_and_refused_loudly() -> Result<(), Box<dyn Error>> {
-    let command = parse(&args("--family gap --pipeline cleanroom --out x.csv"))?;
-    let Command::Play { pipeline, .. } = &command else {
-        return Err("a play command".into());
+fn the_cleanroom_pipeline_is_accepted_and_plays() -> Result<(), Box<dyn Error>> {
+    let command = parse(&args("--cleanroom dev --pipeline cleanroom --out x.txt"))?;
+    let Command::Cleanroom { pipeline, .. } = &command else {
+        return Err("a cleanroom command".into());
     };
-    assert_eq!(*pipeline, Some(PipelineArg::Cleanroom));
-    match execute(&command, &RunOptions::default()) {
-        Err(HarnessError::NotBuilt(message)) => assert_eq!(message, CLEANROOM_NOT_BUILT),
-        other => return Err(format!("expected the not-built refusal, got {other:?}").into()),
-    }
-    let clean = parse(&args("--cleanroom dev --pipeline cleanroom --out x.txt"))?;
-    assert!(matches!(
-        execute(&clean, &RunOptions::default()),
-        Err(HarnessError::NotBuilt(_))
-    ));
-    assert!(!std::path::Path::new("x.txt").exists(), "nothing written");
+    assert_eq!(
+        *pipeline,
+        Some(PipelineArg::Built(MovementPipeline::Cleanroom))
+    );
+    let options = PipelineArg::parse("cleanroom")?.options()?;
+    let types = TypeTable::load()?;
+    let scene = build("blocked", &Params::default(), &types)?;
+    let result = run_scene(&scene, &options)?;
+    assert!(
+        sim_fixtures::harness::cleanroom::run::complete(&result),
+        "the default blocked scene completes: {}",
+        result.line()
+    );
     Ok(())
 }
 

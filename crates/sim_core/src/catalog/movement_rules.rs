@@ -79,9 +79,9 @@ pub enum MovementPipeline {
     Horizon,
     /// Plan `2026-12-20-cleanroom-movement` (D-1): the five-layer clean-room pipeline (route
     /// fields, intent, steering, contact, terrain clamp). Its rules are the file's `cleanroom`
-    /// section, required when this pipeline is selected. Until WP-C5 builds its layers, a tick
-    /// under it reports `CleanroomError::LayerNotBuilt` as a movement diagnostic and moves no
-    /// unit; it never falls back to another pipeline.
+    /// section, required when this pipeline is selected. WP-C5 builds it for ground units on
+    /// `Move`, `AttackMove`, `AttackTarget`, Hold Position and Stop; any other order or mover is
+    /// reported as `CleanroomError::Unsupported` and stands, never handled by another pipeline.
     Cleanroom,
 }
 

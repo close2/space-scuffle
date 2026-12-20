@@ -3,26 +3,24 @@
 //!
 //! # Responsibility
 //! Owns the five-layer `MovementPipeline::Cleanroom` (route fields, intent, steering, contact,
-//! clamp) and its tick entry. Work package WP-C2 adds the skeleton the layers plug into:
-//! - [`step`] and [`resolve_contact`], the two hooks the tick calls under `Cleanroom` in place
-//!   of the other pipelines' movement and contact phases (plan §2.1);
-//! - [`snapshot`]: the previous-tick snapshot layers 1–3 read (D-3);
-//! - [`memory`]: the hashed per-unit state, `Entity::cleanroom` (checksum schema 98);
-//! - [`layers`]: the layers as named stubs that are **errors** until built, so selecting the
-//!   pipeline before WP-C5 reports a [`CleanroomError`] each tick and never falls back to
-//!   another pipeline.
+//! clamp) and its tick entry:
+//! - [`tick`] (WP-C5): the workspace and the two hooks the world calls in place of the other
+//!   pipelines' movement and contact phases (plan §2.1), [`step`] and [`resolve_contact`];
+//! - [`snapshot`] (WP-C2): the previous-tick snapshot layers 1–3 read (D-3);
+//! - [`memory`] (WP-C2, reshaped by WP-C5): the hashed per-unit state, `Entity::cleanroom`
+//!   (checksum schema 98);
+//! - [`route`] (WP-C4), layer 1: the per-player belief, component labels and portal graph per
+//!   radius class, the corridor-field cache and the budgeted route work;
+//! - [`orders`] (WP-C5): the order bridge — the part of layer 2 the movement families need
+//!   (travel with group spots, direct pursuit, hold); the full intent layer is WP-C7, and an
+//!   order it does not cover yet is reported, never answered by another pipeline;
+//! - [`steer`] (WP-C5), layer 3; [`contact`] (WP-C5), layers 4 and 5; [`neighbours`], the
+//!   bucket grid both scan with.
 //!
-//! Work package WP-C4 adds [`route`], layer 1: the per-player belief, component labels and
-//! portal graph per radius class, the corridor-field cache keyed (player, belief version,
-//! radius class, goal) and the budgeted route work. No tick calls it yet (the intent layer,
-//! WP-C7, and the tick integration, WP-C5, come first); its tests drive it directly.
-//!
-//! Work package WP-C1 added its **pure** fixed-point kernels, which no tick calls yet:
-//! - [`fixed`]: division and shift rounding rules, Q32.32 products, the id-derived fallback
-//!   direction;
-//! - [`arcs`]: pseudo-angle, disc tangents, blocked arcs split at ±180°, the union connected to
-//!   the desired direction, the truncated hit test;
-//! - [`places`]: the melee place count from a checked-in table and place positions.
+//! The pure kernels of WP-C1: [`fixed`] (division and shift rounding, Q32.32 products, the
+//! id-derived fallback direction), [`arcs`] (pseudo-angle, disc tangents, blocked arcs, the union
+//! connected to the desired direction, the truncated hit test), [`places`] (the melee place
+//! count and positions, used from WP-C7).
 //!
 //! The pure modules read no `SimWorld`, `Entity` or catalog (plan §2.3), so the `sim_motion`
 //! split (plan §12.3) can move them by path.
@@ -33,16 +31,20 @@
 //!   (enforced by the unit test `cleanroom_sources_shift_no_signed_values`).
 
 pub mod arcs;
+pub mod contact;
 pub mod fixed;
-pub mod layers;
 pub mod memory;
+pub mod neighbours;
+pub mod orders;
 mod place_count_table;
 pub mod places;
 pub mod route;
 pub mod snapshot;
+pub mod steer;
+pub(crate) mod tick;
 
-use crate::world::SimWorld;
-use layers::CleanroomLayer;
+pub(crate) use tick::{resolve_contact, step};
+
 use sim_types::EntityId;
 use thiserror::Error;
 
@@ -50,18 +52,27 @@ use thiserror::Error;
 /// (`MovementInvariant::Cleanroom`); the phase it ends moves no unit.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum CleanroomError {
-    /// The pipeline reached a layer that is not built yet (plan `2026-12-20-cleanroom-movement`
-    /// §7); never answered by another pipeline.
+    /// A unit's order or mover is not built under `Cleanroom` yet (plan
+    /// `2026-12-20-cleanroom-movement` §7); the unit stands this tick, and no other pipeline
+    /// answers.
     #[error(
-        "clean-room layer {layer} is not built yet (plan 2026-12-20-cleanroom-movement \
-         {work_package}); no unit moved this phase"
+        "clean-room {what} of {entity:?} is not built yet (plan 2026-12-20-cleanroom-movement \
+         {work_package}); the unit stands"
     )]
-    LayerNotBuilt {
-        /// The layer reached.
-        layer: CleanroomLayer,
+    Unsupported {
+        /// The unit.
+        entity: EntityId,
+        /// What is missing.
+        what: &'static str,
         /// The work package that builds it.
         work_package: &'static str,
     },
+    /// The route layer failed.
+    #[error("clean-room route: {0}")]
+    Route(#[from] route::RouteError),
+    /// A fixed-point kernel failed (a position beyond the map's range).
+    #[error("clean-room arithmetic: {0:?}")]
+    Math(#[from] fixed::CleanroomMathError),
     /// `Cleanroom` is selected but the movement rules carry no `cleanroom` section. The rules'
     /// validation refuses that combination, so this means the rules were replaced unchecked.
     #[error("the Cleanroom pipeline is selected but the movement rules have no cleanroom section")]
@@ -69,36 +80,4 @@ pub enum CleanroomError {
     /// An entity references an archetype the catalog does not have.
     #[error("clean-room entity {0:?} references a missing archetype")]
     MissingArchetype(EntityId),
-}
-
-/// The movement hook under `Cleanroom` (plan §2.1 "Movement"): rebuilds the previous-tick
-/// snapshot, then runs layers 2, 1 and 3 for every unit in id order and integrates.
-///
-/// # Errors
-/// [`CleanroomError::MissingRules`] without clean-room rules, a snapshot error, or
-/// [`CleanroomError::LayerNotBuilt`] at the first layer not built (every layer, before WP-C5).
-pub(crate) fn step(world: &mut SimWorld) -> Result<(), CleanroomError> {
-    if world.catalog.movement_rules().cleanroom().is_none() {
-        return Err(CleanroomError::MissingRules);
-    }
-    let mut snapshot = std::mem::take(&mut world.movement.cleanroom_snapshot);
-    let built = snapshot.rebuild(world);
-    world.movement.cleanroom_snapshot = snapshot;
-    built?;
-    layers::run(CleanroomLayer::Intent)?;
-    layers::run(CleanroomLayer::Route)?;
-    layers::run(CleanroomLayer::Steer)
-}
-
-/// The contact hook under `Cleanroom` (plan §2.1 "Contact"): layers 4 and 5.
-///
-/// # Errors
-/// [`CleanroomError::MissingRules`] without clean-room rules, or
-/// [`CleanroomError::LayerNotBuilt`] at the first layer not built (every layer, before WP-C5).
-pub(crate) fn resolve_contact(world: &SimWorld) -> Result<(), CleanroomError> {
-    if world.catalog.movement_rules().cleanroom().is_none() {
-        return Err(CleanroomError::MissingRules);
-    }
-    layers::run(CleanroomLayer::Contact)?;
-    layers::run(CleanroomLayer::Clamp)
 }

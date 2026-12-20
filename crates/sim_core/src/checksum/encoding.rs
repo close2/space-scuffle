@@ -17,7 +17,7 @@ use crate::hangar::{DockedMember, HangarLink, HangarState, LaunchChannel};
 use crate::larva::{LarvaLink, LarvaState, QueuedInject};
 use crate::match_state::MatchState;
 use crate::movement::cleanroom::memory::{
-    AssignedPlace, CleanroomMemory, CleanroomMode, CommitKind, CommitSide, Commitment, TrapBackoff,
+    AssignedPlace, CleanroomMemory, CleanroomMode, CommitSide, Episode, TrapBackoff, TravelGoal,
 };
 use crate::movement::cliff_jump::{CliffJump, CliffJumpPhase};
 use crate::movement::groups::{GroupLane, LaneState, RouteGroup, RouteGroupId, RouteGroupKind};
@@ -1228,14 +1228,19 @@ tags!(FollowKind { Move = 0, AcquireMove = 1 });
 // Plan `2026-12-20-cleanroom-movement` WP-C2 (schema 98): the clean-room per-unit state.
 tags!(CleanroomMode { Idle = 0, Move = 1, Attack = 2, Wait = 3 });
 tags!(CommitSide { Left = 0, Right = 1 });
-tags!(CommitKind { Hard = 0, Soft = 1 });
-fields!(Commitment {
-    side,
-    kind,
+fields!(Episode {
     origin,
-    wall_flips,
+    block_remaining,
+    far,
+    flips,
     boxed_ticks,
-    soft_ticks_left
+    ordinal,
+    target
+});
+fields!(TravelGoal {
+    ordinal,
+    spot,
+    arrival
 });
 fields!(TrapBackoff { level, ticks_left });
 fields!(AssignedPlace { target, index, row });
@@ -1243,11 +1248,17 @@ fields!(CleanroomMemory {
     mode,
     intent_direction,
     want_speed,
-    commitment,
+    side,
+    side_ticks_left,
+    episode,
     trap,
     latched_wait,
     retarget_ticks,
-    place
+    place,
+    blocked,
+    travel,
+    group,
+    arrived
 });
 fields!(Cargo { kind, amount });
 fields!(UnitTask {
@@ -1940,21 +1951,28 @@ mod tests {
     #[test]
     fn a_cleanroom_memory_encodes_its_fields_in_order() {
         use crate::movement::cleanroom::memory::{
-            AssignedPlace, CleanroomMemory, CleanroomMode, CommitKind, CommitSide, Commitment,
-            TrapBackoff,
+            AssignedPlace, CleanroomMemory, CleanroomMode, CommitSide, Episode, TrapBackoff,
+            TravelGoal,
         };
         use sim_types::{EntityId, SimScalar, SimVec2};
         let raw = |v: i64| v.to_le_bytes();
-        // The default: idle, zero vectors, no commitment, no trap, no wait, clock 0, no place.
+        // The default: idle, zero vectors, no side, no episode, no trap, no wait, clock 0, no
+        // place, not stalled, no travel goal, no group, not arrived.
         let mut bytes = header();
         bytes.push(0);
         bytes.extend(raw(0));
         bytes.extend(raw(0));
         bytes.extend(raw(0));
         bytes.push(0);
+        bytes.extend([0, 0]);
+        bytes.push(0);
         bytes.extend([0, 0, 0]);
         bytes.push(0);
         bytes.extend([0, 0]);
+        bytes.push(0);
+        bytes.extend([0, 0]);
+        bytes.push(0);
+        bytes.extend([0, 0, 0, 0]);
         bytes.push(0);
         assert_eq!(digest(&CleanroomMemory::default()), xxh64(&bytes, 0));
         // Every field set.
@@ -1962,13 +1980,16 @@ mod tests {
             mode: CleanroomMode::Wait,
             intent_direction: SimVec2::new(SimScalar::from_raw(0x0102), SimScalar::from_raw(-3)),
             want_speed: SimScalar::from_raw(0x0405),
-            commitment: Some(Commitment {
-                side: CommitSide::Right,
-                kind: CommitKind::Soft,
+            side: Some(CommitSide::Right),
+            side_ticks_left: 0x0b0c,
+            episode: Some(Episode {
                 origin: SimVec2::new(SimScalar::from_raw(6), SimScalar::from_raw(7)),
-                wall_flips: 8,
+                block_remaining: SimScalar::from_raw(0x22),
+                far: true,
+                flips: 8,
                 boxed_ticks: 0x090a,
-                soft_ticks_left: 0x0b0c,
+                ordinal: 0x2324_2526,
+                target: Some(EntityId(0x2728_292a)),
             }),
             trap: TrapBackoff {
                 level: 13,
@@ -1981,20 +2002,41 @@ mod tests {
                 index: 0x1617,
                 row: 0x18,
             }),
+            blocked: 0x1920,
+            travel: Some(TravelGoal {
+                ordinal: 0x3132_3334,
+                spot: SimVec2::new(SimScalar::from_raw(0x35), SimScalar::from_raw(0x36)),
+                arrival: SimScalar::from_raw(0x37),
+            }),
+            group: 0x4142_4344,
+            arrived: true,
         };
         let mut bytes = header();
         bytes.push(3);
         bytes.extend(raw(0x0102));
         bytes.extend(raw(-3));
         bytes.extend(raw(0x0405));
-        bytes.extend([1, 1, 1]);
+        bytes.extend([1, 1]);
+        bytes.extend([0x0c, 0x0b]);
+        bytes.push(1);
         bytes.extend(raw(6));
         bytes.extend(raw(7));
-        bytes.extend([8, 0x0a, 0x09, 0x0c, 0x0b]);
+        bytes.extend(raw(0x22));
+        bytes.extend([1, 8, 0x0a, 0x09]);
+        bytes.extend([0x26, 0x25, 0x24, 0x23]);
+        bytes.extend([1, 0x2a, 0x29, 0x28, 0x27]);
         bytes.extend([13, 0x0f, 0x0e]);
         bytes.push(1);
         bytes.extend([0x11, 0x10]);
         bytes.extend([1, 0x15, 0x14, 0x13, 0x12, 0x17, 0x16, 0x18]);
+        bytes.extend([0x20, 0x19]);
+        bytes.push(1);
+        bytes.extend([0x34, 0x33, 0x32, 0x31]);
+        bytes.extend(raw(0x35));
+        bytes.extend(raw(0x36));
+        bytes.extend(raw(0x37));
+        bytes.extend([0x44, 0x43, 0x42, 0x41]);
+        bytes.push(1);
         assert_eq!(digest(&memory), xxh64(&bytes, 0));
     }
 
@@ -2004,21 +2046,22 @@ mod tests {
     #[test]
     fn an_entity_hashes_its_cleanroom_memory() -> Result<(), Box<dyn std::error::Error>> {
         use crate::movement::cleanroom::memory::{
-            AssignedPlace, CleanroomMemory, CleanroomMode, CommitKind, CommitSide, Commitment,
-            TrapBackoff,
+            AssignedPlace, CleanroomMemory, CleanroomMode, CommitSide, Episode, TrapBackoff,
+            TravelGoal,
         };
         use sim_types::{EntityId, PlayerId, SimScalar, SimVec2};
         let catalogs = crate::test_support::shipped_catalogs();
         let arch = catalogs.units.archetypes().next().ok_or("a row")?;
         let still = crate::Entity::from_archetype(EntityId(1), PlayerId(0), SimVec2::ZERO, arch);
         let base = still.cleanroom;
-        let commitment = Commitment {
-            side: CommitSide::Left,
-            kind: CommitKind::Hard,
+        let episode = Episode {
             origin: SimVec2::ZERO,
-            wall_flips: 0,
+            block_remaining: SimScalar::ZERO,
+            far: false,
+            flips: 0,
             boxed_ticks: 0,
-            soft_ticks_left: 0,
+            ordinal: 0,
+            target: None,
         };
         let variants = [
             CleanroomMemory {
@@ -2042,14 +2085,40 @@ mod tests {
                 ..base
             },
             CleanroomMemory {
-                commitment: Some(commitment),
+                side: Some(CommitSide::Left),
                 ..base
             },
             CleanroomMemory {
-                commitment: Some(Commitment {
-                    side: CommitSide::Right,
-                    ..commitment
+                side: Some(CommitSide::Right),
+                ..base
+            },
+            CleanroomMemory {
+                side_ticks_left: 1,
+                ..base
+            },
+            CleanroomMemory {
+                episode: Some(episode),
+                ..base
+            },
+            CleanroomMemory {
+                episode: Some(Episode {
+                    far: true,
+                    ..episode
                 }),
+                ..base
+            },
+            CleanroomMemory { blocked: 1, ..base },
+            CleanroomMemory {
+                travel: Some(TravelGoal {
+                    ordinal: 0,
+                    spot: SimVec2::ZERO,
+                    arrival: SimScalar::ZERO,
+                }),
+                ..base
+            },
+            CleanroomMemory { group: 1, ..base },
+            CleanroomMemory {
+                arrived: true,
                 ..base
             },
             CleanroomMemory {

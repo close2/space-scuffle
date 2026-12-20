@@ -4,10 +4,12 @@
 //! # Responsibility
 //! Owns [`CleanroomSnapshot`]: one [`SnapshotBody`] per unit that takes part in movement and
 //! collides, in ascending entity id, holding what a neighbour may know about it — position,
-//! velocity, body radius, push priority, whether contact may move it at all, and the follow
-//! inputs of CR-§3.3 (mode, intent direction, want-speed) its [`CleanroomMemory`] carried out of
-//! the previous tick. Layers 1–3 read only this snapshot and the unit's own state, so per-unit
-//! decisions do not depend on the order units are visited in (CR-§3).
+//! velocity, body radius, push priority, whether contact may move it at all, the follow inputs
+//! of CR-§3.3 (mode, intent direction, want-speed, greatest speed) and the state its neighbours'
+//! steering reads (stall counter, trap, group, arrival, Hold Position), all as its
+//! [`CleanroomMemory`] and orders carried them out of the previous tick. Layers 1–3 read only
+//! this snapshot and the unit's own state, so per-unit decisions do not depend on the order
+//! units are visited in (CR-§3).
 //!
 //! # How it fits
 //! The tick entry ([`super::step`]) rebuilds the snapshot at the start of the clean-room movement
@@ -30,7 +32,7 @@ use super::memory::CleanroomMode;
 use super::CleanroomError;
 use crate::movement::{collision_class_of, MovementLayer};
 use crate::world::SimWorld;
-use sim_types::{CollisionClass, EntityId, PlayerId, SimScalar, SimVec2};
+use sim_types::{CollisionClass, EntityId, PlayerId, SimScalar, SimVec2, UnitOrder};
 
 /// One unit as its neighbours see it at the start of the tick.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -58,6 +60,21 @@ pub struct SnapshotBody {
     pub intent_direction: SimVec2,
     /// The speed it wanted last tick, world units per tick.
     pub want_speed: SimScalar,
+    /// Its greatest speed in its current stance, world units per tick (CR-§3.3: a friend 15 %
+    /// slower is passed, not followed).
+    pub max_speed: SimScalar,
+    /// Whether its current order is Hold Position (a hard body the route already avoids).
+    pub holding: bool,
+    /// Its stall counter out of the previous tick (`CleanroomMemory::blocked`).
+    pub blocked: u16,
+    /// Whether it is waiting out a trap back-off.
+    pub trapped: bool,
+    /// Ticks left in that back-off (adopted by a group member that touches it).
+    pub trap_ticks_left: u16,
+    /// The route group of its current or last travel order, 0 for none.
+    pub group: u32,
+    /// Whether it arrived at its last travel goal and has had no order since.
+    pub arrived: bool,
 }
 
 /// The previous-tick snapshot of every colliding unit, sorted by id.
@@ -131,6 +148,13 @@ impl CleanroomSnapshot {
                 mode: memory.mode,
                 intent_direction: memory.intent_direction,
                 want_speed: memory.want_speed,
+                max_speed: entity.locomotion(archetype).max_speed,
+                holding: matches!(entity.order_queue.front(), Some(UnitOrder::HoldPosition)),
+                blocked: memory.blocked,
+                trapped: memory.trap.ticks_left > 0,
+                trap_ticks_left: memory.trap.ticks_left,
+                group: memory.group,
+                arrived: memory.arrived,
             });
         }
         Ok(())

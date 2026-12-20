@@ -186,14 +186,7 @@ pub enum HarnessError {
     /// The command line is malformed.
     #[error("usage: {0}")]
     Usage(String),
-    /// The run asks for something not built yet (plan `2026-12-20-cleanroom-movement`: the
-    /// `Cleanroom` pipeline before WP-C5); never answered by another pipeline.
-    #[error("{0}")]
-    NotBuilt(&'static str),
 }
-
-/// The refusal of `--pipeline cleanroom` until the pipeline exists.
-pub const CLEANROOM_NOT_BUILT: &str = "Cleanroom is not built yet; plan WP-C5";
 
 /// What a run plays under.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -684,8 +677,8 @@ pub mod cli {
     //! prints §5's tables of the runs in the directories and the verdicts of every run after
     //! the first against it. `--cleanroom` plays a clean-room scene set (plan
     //! `2026-12-20-cleanroom-movement` §9.3: development, adversarial, or the validation draws of
-    //! a seed) and writes each case's line and `run.js`'s family summary. `--pipeline cleanroom` is
-    //! accepted and refused when run ([`super::CLEANROOM_NOT_BUILT`]) until WP-C5 builds it.
+    //! a seed) and writes each case's line and `run.js`'s family summary. `--pipeline cleanroom` plays
+    //! the clean-room pipeline (built by WP-C5).
 
     use super::cleanroom::{self, run as clean_run, sets};
     use super::{permutation, report, run_range, Family, HarnessError, RunOptions};
@@ -696,10 +689,8 @@ pub mod cli {
     /// The pipeline a run asks for.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub enum PipelineArg {
-        /// A built pipeline.
+        /// A built pipeline (`Cleanroom` since plan `2026-12-20-cleanroom-movement` WP-C5).
         Built(MovementPipeline),
-        /// The clean-room pipeline, refused until it exists.
-        Cleanroom,
     }
 
     impl PipelineArg {
@@ -712,7 +703,7 @@ pub mod cli {
                 "legacy" => Self::Built(MovementPipeline::Legacy),
                 "solver" => Self::Built(MovementPipeline::Solver),
                 "horizon" => Self::Built(MovementPipeline::Horizon),
-                "cleanroom" => Self::Cleanroom,
+                "cleanroom" => Self::Built(MovementPipeline::Cleanroom),
                 _ => {
                     return Err(HarnessError::Usage(
                         "--pipeline legacy|solver|horizon|cleanroom".to_owned(),
@@ -724,11 +715,10 @@ pub mod cli {
         /// The run options of this pipeline.
         ///
         /// # Errors
-        /// [`HarnessError::NotBuilt`] for [`Self::Cleanroom`]; the shipped rules' refusal.
+        /// The shipped rules' refusal of the pipeline ([`HarnessError::Usage`]).
         pub fn options(self) -> Result<RunOptions, HarnessError> {
             match self {
                 Self::Built(pipeline) => RunOptions::with_pipeline(pipeline),
-                Self::Cleanroom => Err(HarnessError::NotBuilt(super::CLEANROOM_NOT_BUILT)),
             }
         }
     }

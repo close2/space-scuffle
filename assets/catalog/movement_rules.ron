@@ -75,8 +75,9 @@
 //   unit, and the largest round fraction whose full margin needs no more than 5r of far clearance.
 //   Honoured under the Horizon pipeline only; absent reads 0 (the uniform margin).
 // - `pipeline: Cleanroom` (plan `docs/plans/2026-12-20-cleanroom-movement.md` D-1): the five-layer
-//   clean-room pipeline; it needs the `cleanroom` section below. Until its work package WP-C5
-//   builds the layers, a tick under it reports a movement diagnostic and moves no unit.
+//   clean-room pipeline; it needs the `cleanroom` section below. Built for ground units on
+//   Move, AttackMove, AttackTarget, Hold and Stop (WP-C5); other orders and air units are
+//   reported as movement diagnostics and stand until WP-C6/WP-C7. Not the default.
 //
 // `cleanroom` (optional; required when `pipeline` is Cleanroom): the product rules of the
 // clean-room pipeline (plan `docs/plans/2026-12-20-cleanroom-movement.md` §5.2, sanctioned

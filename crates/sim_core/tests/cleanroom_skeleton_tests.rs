@@ -1,10 +1,12 @@
 //! The clean-room pipeline skeleton (plan `2026-12-20-cleanroom-movement` WP-C2, §8).
 //!
 //! # Responsibility
-//! Pins, through the public world API, what WP-C2 promises before any layer is built:
-//! - a world that selects `Cleanroom` reports `MovementInvariant::Cleanroom(LayerNotBuilt)` for
-//!   its movement and its contact phase on every tick, and no unit moves: no silent no-op, no
-//!   fallback to another pipeline;
+//! Pins, through the public world API, what the skeleton promises (WP-C2, as built on by
+//! WP-C5):
+//! - a world that selects `Cleanroom` walks its ordered units to their goals through the
+//!   clean-room layers and reports no clean-room diagnostic, and an order the pipeline does not
+//!   build yet is reported (`CleanroomError::Unsupported`) every tick while the unit stands: no
+//!   silent no-op, no fallback to another pipeline;
 //! - the previous-tick snapshot holds every colliding unit, in ascending id, with the fields
 //!   neighbours read;
 //! - every unit is created with the default clean-room memory, and the memory is part of the
@@ -13,13 +15,12 @@
 //!
 //! # How it fits
 //! The byte layout of the memory's encoding is pinned by the unit tests of
-//! `checksum/encoding.rs`; the layer stubs' errors by `movement/cleanroom/layers.rs`.
+//! `checksum/encoding.rs`.
 //!
 //! # Invariants
 //! - Orders go through `PlayerCommand` only; memory is set directly only to prove it is hashed.
 
 use sim_core::catalog::{ContactRules, MovementPipeline};
-use sim_core::movement::cleanroom::layers::CleanroomLayer;
 use sim_core::movement::cleanroom::memory::{CleanroomMemory, CleanroomMode};
 use sim_core::movement::cleanroom::snapshot::CleanroomSnapshot;
 use sim_core::movement::cleanroom::CleanroomError;
@@ -95,20 +96,57 @@ fn cleanroom_errors(world: &SimWorld) -> Vec<CleanroomError> {
 }
 
 #[test]
-fn a_cleanroom_tick_reports_its_unbuilt_layers_and_moves_no_unit() -> TestResult {
+fn a_cleanroom_tick_walks_ordered_units_to_their_goal_without_diagnostics() -> TestResult {
     let (mut world, ids) = world_under(MovementPipeline::Cleanroom)?;
-    let before: Vec<SimVec2> = ids
-        .iter()
-        .map(|id| world.entities.get(id).map(|e| e.position))
-        .collect::<Option<_>>()
-        .ok_or("spawned")?;
     let order = PlayerCommand {
         player_id: PlayerId(0),
         entities: ids[..2].to_vec(),
         order: UnitOrder::Move { target: at(20, 20) },
         queue: false,
     };
-    for t in 0..40 {
+    for t in 0..300 {
+        let commands = if t == 0 {
+            vec![order.clone()]
+        } else {
+            Vec::new()
+        };
+        tick(&mut world, t, commands);
+        assert_eq!(
+            cleanroom_errors(&world),
+            Vec::<CleanroomError>::new(),
+            "tick {t}"
+        );
+    }
+    for id in &ids[..2] {
+        let entity = world.entities.get(id).ok_or("alive")?;
+        assert!(
+            entity.order_queue.is_empty(),
+            "{id:?} arrived and ended its order"
+        );
+        let left = (entity.position - at(20, 20)).length();
+        assert!(
+            left < SimScalar::from_i32(3),
+            "{id:?} stands near the goal: {left:?}"
+        );
+        assert!(entity.cleanroom.arrived);
+    }
+    Ok(())
+}
+
+#[test]
+fn an_order_cleanroom_does_not_build_yet_is_reported_and_the_unit_stands() -> TestResult {
+    let (mut world, ids) = world_under(MovementPipeline::Cleanroom)?;
+    let start = world.entities.get(&ids[0]).ok_or("spawned")?.position;
+    let order = PlayerCommand {
+        player_id: PlayerId(0),
+        entities: vec![ids[0]],
+        order: UnitOrder::Follow {
+            target: ids[1],
+            kind: sim_types::FollowKind::Move,
+        },
+        queue: false,
+    };
+    for t in 0..10 {
         let commands = if t == 0 {
             vec![order.clone()]
         } else {
@@ -118,23 +156,15 @@ fn a_cleanroom_tick_reports_its_unbuilt_layers_and_moves_no_unit() -> TestResult
         let errors = cleanroom_errors(&world);
         assert_eq!(
             errors,
-            vec![
-                CleanroomError::LayerNotBuilt {
-                    layer: CleanroomLayer::Intent,
-                    work_package: "WP-C7",
-                },
-                CleanroomError::LayerNotBuilt {
-                    layer: CleanroomLayer::Contact,
-                    work_package: "WP-C5",
-                },
-            ],
-            "tick {t}: one error per phase, every tick"
+            vec![CleanroomError::Unsupported {
+                entity: ids[0],
+                what: "order",
+                work_package: "WP-C6",
+            }],
+            "tick {t}"
         );
     }
-    for (id, start) in ids.iter().zip(&before) {
-        let entity = world.entities.get(id).ok_or("alive")?;
-        assert_eq!(entity.position, *start, "{id:?} must not move");
-    }
+    assert_eq!(world.entities.get(&ids[0]).ok_or("alive")?.position, start);
     Ok(())
 }
 
