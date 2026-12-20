@@ -158,7 +158,12 @@ The crate graph is acyclic, and every crate is in exactly one of three lists: [C
      note the change requires.
 2. **Stage 2 — Implementation Sub-Agent:**
    - Implementation sub-agents write the code and tests strictly following the plan or note.
-3. **Tool-neutral:** the charter names no model or tool for either stage; each session uses the agents it has.
+3. **Prototype new algorithms first.** When a new algorithm is to be implemented, the planner considers a prototype
+   in a scripting language first: claims measured on it, every tunable ablated, and scenario sets split into
+   development, validation and test seeds. The prototype lives under `tools/prototypes/<name>/`, is never
+   authoritative, and the Rust plan ports the design it chose; a plan that skips the prototype says why, as
+   [`docs/guides/prototyping.md`](docs/guides/prototyping.md) describes. [Procedure]
+4. **Tool-neutral:** the charter names no model or tool for either stage; each session uses the agents it has.
 
 ---
 
