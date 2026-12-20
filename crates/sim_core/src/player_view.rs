@@ -371,6 +371,14 @@ impl SimWorld {
                 total_ticks: u32::from(total),
             });
         }
+        // Plan `2026-12-16-heal-and-repair` §5: the healing's target, for the order line.
+        if let Some(healing) = entity.healing {
+            out.healings.push(sim_types::HealingView {
+                entity: entity.id,
+                ability_index: healing.ability,
+                target: healing.target,
+            });
+        }
     }
 
     /// The merges completed on the latest tick, in completion order (plan
@@ -592,6 +600,8 @@ impl SimWorld {
                     if mode_name == name)
                     && self.is_ability_unlocked(arch, viewer, &ability.name)
             }),
+            // A healer ability needs what its cast needs (plan `2026-12-16-heal-and-repair` D-6).
+            AutocastSource::Ability(name) => self.is_ability_unlocked(arch, viewer, name),
             AutocastSource::Morph(_) => {
                 let researched =
                     &Self::upgrades_of(&self.player_upgrades, viewer).completed_upgrade_slugs;

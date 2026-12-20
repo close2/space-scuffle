@@ -52,6 +52,7 @@ mod effects;
 mod factions;
 mod foundation;
 mod hangar_validation;
+mod healer_validation;
 mod holds;
 mod larva;
 mod merges;
@@ -1309,6 +1310,7 @@ impl UnitCatalog {
         self.validate_death_spawns()?;
         self.validate_detonations()?;
         self.validate_salvages()?;
+        self.validate_healers()?;
         self.validate_morphs()?;
         self.validate_merges()?;
         self.validate_autocasts()?;

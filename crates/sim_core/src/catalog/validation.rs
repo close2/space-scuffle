@@ -1218,7 +1218,8 @@ fn cast_holds(definition: &str, field: &str, ability: &AbilitySpec) -> SimResult
 /// Checks the cast facing arc (`facing_arc_deg`; plan `2026-12-14-cast-facing` D-1) of an
 /// ability at `field` of `definition`, whose archetype holds `modes`: the width lies in
 /// `0..=360` degrees, and a non-zero width is authored only where the gate reads it, on a
-/// targeted effect cast (an effect tree aimed at a point or a unit), on a teleport aimed at a
+/// targeted effect cast (an effect tree aimed at a point or a unit, or a healer; plan
+/// `2026-12-16-heal-and-repair` D-5), on a teleport aimed at a
 /// point (Amendment 1) or on a switch into a zoned mode. The default `0` is accepted
 /// everywhere, because nothing else reads it.
 fn facing_arc(
@@ -1242,7 +1243,7 @@ fn facing_arc(
         return Ok(());
     }
     let gated = match &ability.effect {
-        AbilityEffectSpec::Effect(_) => ability.is_targeted_cast(),
+        AbilityEffectSpec::Effect(_) | AbilityEffectSpec::Healer(_) => ability.is_targeted_cast(),
         AbilityEffectSpec::BlinkTeleport { .. } => ability.is_point_teleport(),
         AbilityEffectSpec::SwitchMode { mode_name } => modes
             .iter()

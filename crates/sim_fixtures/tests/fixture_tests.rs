@@ -295,7 +295,10 @@ use std::path::PathBuf;
 /// each entity's merge and cast holds, each effect context's cast point and the merge command's
 /// tag are hashed; behaviour unchanged (WP5's trace-identity probe, all of them unhashed at
 /// schema 93, reproduces the previous value).
-const DEFAULT_SANDBOX_CHECKSUM: u64 = 17_122_195_093_218_831_235;
+/// Re-pinned for checksum schema 95 (plan `2026-12-16-heal-and-repair` WP8, 94 -> 95): each entity's
+/// healing and the healer autocast key's tag are hashed; behaviour unchanged (WP5's probe, the healing
+/// unhashed at schema 94, reproduces the previous value).
+const DEFAULT_SANDBOX_CHECKSUM: u64 = 9_248_084_767_584_659_371;
 
 fn shipped_catalog_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/catalog")

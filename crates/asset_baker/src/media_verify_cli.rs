@@ -28,7 +28,8 @@
 use asset_baker::clip_review::DEFAULT_FFMPEG_PATH;
 use asset_baker::gpu_texture::EncodeOptions;
 use asset_baker::media_verify::{
-    media_records, referenced_paths, verify_media, GpuCheck, MediaVerifyRequest, RebakeCheck,
+    media_records, referenced_paths, verify_media, AtlasVerdict, GpuCheck, MediaVerifyRequest,
+    RebakeCheck,
 };
 use asset_baker::prompts::MediaStyle;
 use asset_baker::provenance::MediaRepository;
@@ -120,6 +121,62 @@ fn print(
     Ok(())
 }
 
+/// Prints each atlas verdict and each billboard sprite's re-bake check, and returns the names that
+/// failed.
+fn report_verdicts(
+    verdicts: &[AtlasVerdict],
+    sprites: &[(PathBuf, SpriteProvenance)],
+    checkouts: &Path,
+    gpu_exact: bool,
+) -> Vec<String> {
+    let mut failed = Vec::new();
+    for verdict in verdicts {
+        if verdict.failures.is_empty() {
+            let master = verdict.master.as_ref().map_or_else(String::new, |m| {
+                format!(
+                    "; master {} at {} verified with its KTX2{}",
+                    m.path,
+                    m.commit,
+                    if gpu_exact {
+                        ", re-encoded byte for byte"
+                    } else {
+                        ""
+                    }
+                )
+            });
+            println!(
+                "    {}: {} slice(s) with media verified{}{master}",
+                verdict.name,
+                verdict.slices,
+                if verdict.rebaked {
+                    "; re-baked byte for byte"
+                } else {
+                    ""
+                }
+            );
+        } else {
+            println!("    {}: FAILED", verdict.name);
+            for failure in &verdict.failures {
+                println!("        {failure}");
+            }
+            failed.push(verdict.name.clone());
+        }
+    }
+    for (path, record) in sprites {
+        let failures = verify_sprite(path, record, checkouts);
+        if failures.is_empty() {
+            println!("    {}: sprite re-baked byte for byte", record.sprite);
+        } else {
+            println!("    {}: FAILED", record.sprite);
+            for failure in &failures {
+                println!("        {failure}");
+            }
+            failed.push(record.sprite.clone());
+        }
+    }
+    failed
+}
+
 /// `verify-media`: see the module docs.
 pub(crate) fn run(assets: Option<&Path>, args: &VerifyMediaArgs) -> RunResult {
     let root = asset_baker::resolve_assets_root(assets)?;
@@ -180,51 +237,7 @@ pub(crate) fn run(assets: Option<&Path>, args: &VerifyMediaArgs) -> RunResult {
             }),
         },
     )?;
-    let mut failed = Vec::new();
-    for verdict in &verdicts {
-        if verdict.failures.is_empty() {
-            let master = verdict.master.as_ref().map_or_else(String::new, |m| {
-                format!(
-                    "; master {} at {} verified with its KTX2{}",
-                    m.path,
-                    m.commit,
-                    if args.gpu_exact {
-                        ", re-encoded byte for byte"
-                    } else {
-                        ""
-                    }
-                )
-            });
-            println!(
-                "    {}: {} slice(s) with media verified{}{master}",
-                verdict.name,
-                verdict.slices,
-                if verdict.rebaked {
-                    "; re-baked byte for byte"
-                } else {
-                    ""
-                }
-            );
-        } else {
-            println!("    {}: FAILED", verdict.name);
-            for failure in &verdict.failures {
-                println!("        {failure}");
-            }
-            failed.push(verdict.name.clone());
-        }
-    }
-    for (path, record) in &sprites {
-        let failures = verify_sprite(path, record, checkouts);
-        if failures.is_empty() {
-            println!("    {}: sprite re-baked byte for byte", record.sprite);
-        } else {
-            println!("    {}: FAILED", record.sprite);
-            for failure in &failures {
-                println!("        {failure}");
-            }
-            failed.push(record.sprite.clone());
-        }
-    }
+    let failed = report_verdicts(&verdicts, &sprites, checkouts, args.gpu_exact);
     println!(
         "==> verify-media: {} atlas(es) with media, {} passed, {} failed.",
         verdicts.len(),

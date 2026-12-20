@@ -1597,7 +1597,13 @@ fn cast_states_report_the_viewers_casters_cooldown_and_energy() -> TestResult {
     let (mut world, _hidden, plain, _) = concealment_world()?;
     let index = {
         let archetype = world.catalog.get_mut(plain)?;
-        archetype.abilities.truncate(1);
+        // Only the scratch cast is a cast here: the shipped unarmed unit may carry a cast of its
+        // own (the Repair Shuttle's Heal, plan 2026-12-16-heal-and-repair D-10), and its other
+        // abilities stay to show that they are not listed.
+        archetype
+            .abilities
+            .retain(|ability| !ability.is_cast_command());
+        archetype.capabilities.autocasts.clear();
         archetype.abilities.push(scratch_cast(50));
         u8::try_from(archetype.abilities.len() - 1)?
     };

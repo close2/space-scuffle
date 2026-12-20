@@ -18,6 +18,7 @@
 #![warn(missing_docs)]
 #![deny(clippy::unreachable)]
 
+pub(crate) mod archetype_gates;
 pub mod catalog;
 pub mod checksum;
 pub mod combat;

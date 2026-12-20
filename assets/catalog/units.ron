@@ -153,6 +153,42 @@
                 // PeonMaintained 1 and RangeIncludesBuilding 1 (core AbilData:166-181): the builder works
                 // at the site's edge for the whole build (plan 2026-12-10-faction-construction D-1, C1, C3).
                 builder: Some((peon: Maintained, approach: Edge)),
+                // 5.0.14 Repair, a CAbilEffectTarget (liberty AbilData:1136-1164) whose effect Repair is a
+                // CEffectCreateHealer (liberty EffectData:2866-2878); plan 2026-12-16-heal-and-repair D-8.
+                abilities: [
+                    (
+                        name: "Repair",
+                        target_kind: TargetEntity,
+                        energy_cost: 0.0,               // no Cost: drained per point instead
+                        cooldown_ticks: 0,
+                        cast_range: 0.0,                // no Range: the default 0, contact edge to edge
+                        // BestUnit 0 (liberty AbilData:1136-1164): every selected worker repairs.
+                        single_caster: false,
+                        // TargetFilters "Mechanical,Visible;Self,Enemy,Missile,Stasis,UnderConstruction,
+                        // Dead,Hidden,Hallucination" (voidmulti AbilData:1764-1766): own Mechanical units
+                        // and structures, completed only.
+                        target_filter: Some((
+                            alliance: FriendlyButSelf,
+                            structures: Include,
+                            with_attributes: [Mechanical],
+                            completed_only: true,
+                        )),
+                        effect: Healer((
+                            vital: Life,
+                            // RechargeVitalRate 1 with TimeFactor 1 (EffectData:2866-2878): the
+                            // target's own build rate, a full restore in one build time.
+                            rate: TargetBuildTime(time_factor: 1.0),
+                            // DrainResourceCostFactor 0.25 for every resource: a full repair from 0
+                            // life costs a quarter of the target's cost.
+                            drain: OwnerResources(cost_fraction: 0.25),
+                            range_slop: 0.2,            // RangeSlop 0.2, libertymulti AbilData:198-200
+                            // AutoCastRange 7, no TargetSorts: the engine's nearest first.
+                            autocast: Some((range: 7.0, min_caster_energy: 0.0, sorts: [Distance])),
+                        )),
+                    ),
+                ],
+                // Flags AutoCast without AutoCastOn: Auto-Repair is off at creation.
+                autocasts: [(source: Ability("Repair"), name: "Auto-Repair", on_at_creation: false)],
             ),
             // Presentation (plan 2026-11-09-effect-visualization §5.3, WP11): each weapon's own looks.
             effects: (
@@ -1862,6 +1898,48 @@
                     initial_unload_delay_ticks: 0,
                     garrison: None,
                 )),
+                // 5.0.14 MedivacHeal, a CAbilEffectTarget (liberty AbilData:1272-1300) whose effect
+                // MedivacHeal is a CEffectCreateHealer (liberty EffectData:2851-2865); plan
+                // 2026-12-16-heal-and-repair D-8.
+                abilities: [
+                    (
+                        name: "Heal",
+                        target_kind: TargetEntity,
+                        energy_cost: 0.0,               // no Cost: drained per point instead
+                        cooldown_ticks: 0,
+                        cast_range: 4.0,                // Range 4
+                        facing_arc_deg: 14.9963,        // Arc 14.9963
+                        // TargetFilters "Biological,Visible;Self,Enemy,Structure,Missile,Dead,Hidden,
+                        // Invulnerable" (voidmulti AbilData:692-694, balancemulti :587-589); NotWarpingIn.
+                        target_filter: Some((
+                            alliance: FriendlyButSelf,
+                            structures: Exclude,
+                            with_attributes: [Biological],
+                            not_warping: true,
+                        )),
+                        effect: Healer((
+                            vital: Life,
+                            // RechargeVitalRate 9 per Normal s (EffectData:2851-2865) x 1.4 / 25 = 0.504 per tick.
+                            rate: PerTick(0.504),
+                            // DrainVital Energy, DrainVitalCostFactor 0.33 energy per point restored.
+                            drain: CasterEnergy(per_point: 0.33),
+                            range_slop: 1.0,            // RangeSlop 1, the core AbilData:41 default
+                            // AutoCastRange 6; healCasterMinEnergy 5 (liberty ValidatorData:1273-1278);
+                            // TargetSorts TSAlliancePassive (a no-op with one player a side), TSLifeFraction,
+                            // TSDistance.
+                            autocast: Some((
+                                range: 6.0,
+                                min_caster_energy: 5.0,
+                                sorts: [LifeFraction, Distance],
+                            )),
+                        )),
+                        // Flags AllowMovement and NoDeceleration.
+                        stops_without_deceleration: true,
+                        casts_while_moving: true,
+                    ),
+                ],
+                // Flags AutoCast and AutoCastOn: Heal is on at creation.
+                autocasts: [(source: Ability("Heal"), name: "Heal", on_at_creation: true)],
             ),
             veo_prompts: {
                 Idle: "Repair Shuttle: a single compact armored twin-engine dropship with slate-steel hull plates, glowing green nanite healing emitters and two vectoring VTOL thrusters, hovering steady in mid-air, one aircraft in the middle of the frame and fully visible, with wide empty space on both sides, no characters, no other vehicles.",

@@ -91,7 +91,11 @@ impl SimWorld {
     ) -> Option<CastFacing> {
         let ability = self.cast_ability(actor, ability_index)?;
         let gated = match (&ability.effect, switch) {
-            (AbilityEffectSpec::Effect(_), None) => ability.is_targeted_cast(),
+            // A healer faces its target before it commits (plan `2026-12-16-heal-and-repair`
+            // D-5, 5.0.14 `MedivacHeal`'s `Arc`).
+            (AbilityEffectSpec::Effect(_) | AbilityEffectSpec::Healer(_), None) => {
+                ability.is_targeted_cast()
+            }
             (AbilityEffectSpec::BlinkTeleport { .. }, None) => ability.is_point_teleport(),
             (AbilityEffectSpec::SwitchMode { .. }, Some(direction)) => {
                 self.catalog.get(actor.unit_type_id).is_ok_and(|arch| {

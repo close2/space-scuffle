@@ -527,6 +527,11 @@ pub struct ResolvedFilter {
     pub without_statuses: StatusList,
     /// Attributes none of which the unit's archetype may have.
     pub without_attributes: AttributeFlags,
+    /// Attributes every one of which the unit's archetype must have (plan
+    /// `2026-12-16-heal-and-repair` D-7).
+    pub with_attributes: AttributeFlags,
+    /// Whether a unit not yet completed is refused (plan `2026-12-16-heal-and-repair` D-7).
+    pub completed_only: bool,
     /// Whether only a completed unit whose archetype spawns larva passes.
     pub spawns_larva: bool,
     /// Whether only a unit carrying no passengers passes (`HasNoCargo`).
@@ -896,6 +901,8 @@ impl SpellCatalog {
             structures: filter.structures,
             without_statuses,
             without_attributes: attribute_flags(&filter.without_attributes),
+            with_attributes: attribute_flags(&filter.with_attributes),
+            completed_only: filter.completed_only,
             spawns_larva: filter.spawns_larva,
             without_cargo: filter.without_cargo,
             not_warping: filter.not_warping,

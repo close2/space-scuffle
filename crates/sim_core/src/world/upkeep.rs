@@ -4,8 +4,8 @@
 //! Advances production, then each living entity's channel, cooldown, buff, damage-delay,
 //! regeneration, mode-drain, strike-magazine, hit-flash and timed-life timers, then the world's
 //! pending death spawns (`super::death_spawns`), then the effect engine's missiles, persistents,
-//! statuses and displacements (stepped by `crate::effects`, which owns them), then completes
-//! production.
+//! statuses and displacements (stepped by `crate::effects`, which owns them), then the healers
+//! (`super::healing`), then completes production.
 //!
 //! # How it fits
 //! The second phase of `step_into`, after commands and before unit tasks. Damage (phase 9,
@@ -47,6 +47,9 @@
 //!   switch's channel clock, after the per-entity upkeep and before the unit tasks, and the
 //!   pathfinder is rebuilt once when any opened (plan `2026-12-15-swarm-playable` D-8,
 //!   `world/footprint_switch.rs`).
+//! - Healers restore and pay after the effect sub-steps and the channel pass, before the unit
+//!   tasks, acquisition and movement, in ascending id (plan `2026-12-16-heal-and-repair` D-4,
+//!   `world/healing.rs`): restoring is not damage, so it resets no regeneration delay.
 //! - A foundation whose record raises itself (`Raising::Itself`: laid by an ability, plan
 //!   `2026-12-02-creep` D-10, or by a released builder, plan `2026-12-10-faction-construction`
 //!   D-2) gains one worked tick per tick after the per-entity upkeep, with no builder, so a
@@ -165,6 +168,11 @@ impl SimWorld {
         // Channels end after the effect sub-steps and before the unit tasks, movement and
         // acquisition read the caster (plan `2026-12-08-control-spells` D-1).
         self.end_broken_channels();
+
+        // Healers restore and pay after the effect sub-steps and the channel pass, before the
+        // unit tasks, acquisition and movement read them (plan `2026-12-16-heal-and-repair`
+        // D-4).
+        self.run_healing();
 
         // A zone ends on the tick its unit is carried, displaced (Abduct, cast this tick or
         // earlier) or leashed away (plan `2026-12-08-liberator-defender-viking-landing` D-3).

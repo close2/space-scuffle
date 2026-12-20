@@ -31,3 +31,12 @@ Options:
 
 
 (2) Restate S-4 as an instruction-count bar for this plan and later ones: per tick, callgrind Ir of the branch no more than 2 % above base on the scenarios, with the wall-clock run kept as the charter-floor (25 ticks/s) check. Agreed (2026-12-20).
+
+## Resolution
+
+Answered 2026-12-20: option (2), S-4 restated as an instruction-count bar (callgrind `Ir` per tick of the branch no more than 2 % above
+base, wall-clock run kept as the 25 ticks/s charter-floor check). Applied on branch `heal-build`: plan
+`docs/plans/2026-12-16-heal-and-repair.md` §9 S-4 and Amendment 2 (which also says later plans state their speed bars as `Ir` bars), and
+evidence `docs/evidence/2026-12-16-heal-and-repair.md` §3.3 with all 14 scenarios: worst change +0.21 %, S-4 PASS; lowest branch
+median 43 ticks/s. Moved to `closed/` with the commit that carries this line.
+

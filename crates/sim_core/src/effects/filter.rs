@@ -125,6 +125,9 @@ pub(crate) fn passes_filter_on_cargo(
         FilterAlliance::AnyButSelf => context.caster != Some(entity.id),
         FilterAlliance::Enemy => entity.owner != context.owner,
         FilterAlliance::Friendly => entity.owner == context.owner,
+        FilterAlliance::FriendlyButSelf => {
+            entity.owner == context.owner && context.caster != Some(entity.id)
+        }
     };
     if !alliance {
         return false;
@@ -147,6 +150,13 @@ pub(crate) fn passes_filter_on_cargo(
         || catalog
             .get(entity.unit_type_id)
             .is_ok_and(|arch| !arch.attributes.intersects(filter.without_attributes));
+    // Every required attribute (plan `2026-12-16-heal-and-repair` D-7).
+    let required = filter.with_attributes.is_empty()
+        || catalog
+            .get(entity.unit_type_id)
+            .is_ok_and(|arch| arch.attributes.contains(filter.with_attributes));
+    // Repair's `UnderConstruction` exclusion (D-7).
+    let completed = !filter.completed_only || entity.is_completed;
     // A larva spawner must be one by capability and completed (plan
     // `2026-12-02-morphs-larva-warpin-power` D-10).
     let spawner = !filter.spawns_larva
@@ -165,6 +175,8 @@ pub(crate) fn passes_filter_on_cargo(
     structures
         && garrison
         && attributes
+        && required
+        && completed
         && spawner
         && !warping
         && !cargo

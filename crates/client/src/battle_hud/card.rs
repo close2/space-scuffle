@@ -1029,7 +1029,8 @@ fn cast_entry(model: &HudModel, facts: &[SelectedFact], cast: CastId) -> Option<
                 (!cast_unavailable(model, fact, command.ability_index)).then_some((fact, *command))
             })
     };
-    let (_, first) = contributors().next()?;
+    let (first_fact, first) = contributors().next()?;
+    let holder = first_fact.unit_type;
     // `None` as soon as one holder is free; otherwise the reason nearest to casting.
     let block = contributors().try_fold(CastBlock::Research, |nearest, (fact, command)| {
         cast_block(model, fact, command).map(|block| nearest.max(block))
@@ -1045,9 +1046,19 @@ fn cast_entry(model: &HudModel, facts: &[SelectedFact], cast: CastId) -> Option<
         CastTarget::Unit => CardAction::Mode(CommandMode::CastOnUnit(labels.key)),
         CastTarget::Instant => CardAction::CastNow(labels.key),
     };
-    Some(CardEntry {
+    let entry = CardEntry {
         lock,
         ..CardEntry::free(action, CardLabel::Cast(cast))
+    };
+    // A healer's autocast (Heal, Auto-Repair) rides on its cast entry's right click (plan
+    // `2026-12-16-heal-and-repair` D-10, 5.0.14's `AutoCast` button).
+    let key = AutocastKey::Ability {
+        holder,
+        index: first.ability_index,
+    };
+    Some(match autocast_state(model, facts, key) {
+        Some(state) => entry.with_switch(key, state),
+        None => entry,
     })
 }
 
@@ -1058,7 +1069,8 @@ fn cast_entry(model: &HudModel, facts: &[SelectedFact], cast: CastId) -> Option<
 /// click and no "(auto)" look, since 5.0.14 shows it as two command buttons, not an `AutoCast`
 /// button.
 fn autocast_entry(model: &HudModel, facts: &[SelectedFact], key: AutocastKey) -> Option<CardEntry> {
-    if matches!(key, AutocastKey::Morph { .. }) {
+    // A morph's and a healer's switch ride on their own entries' right click.
+    if matches!(key, AutocastKey::Morph { .. } | AutocastKey::Ability { .. }) {
         return None;
     }
     let state = autocast_state(model, facts, key)?;
@@ -2036,7 +2048,16 @@ mod tests {
         let mut world = flat_world()?;
         let unit = worker(&mut world)?;
         let card = card_for(&world, &[unit]);
-        assert_eq!(labels(&card), [CardLabel::Attack, CardLabel::Build]);
+        // The worker's Repair is a cast entry, between Attack and Build (plan
+        // `2026-12-16-heal-and-repair` D-10).
+        let shown = labels(&card);
+        assert!(
+            matches!(
+                shown.as_slice(),
+                [CardLabel::Attack, CardLabel::Cast(_), CardLabel::Build]
+            ),
+            "{shown:?}"
+        );
         let [Some(stop), Some(hold)] = &card.fixed else {
             return Err("a mobile unit shows Stop and Hold".into());
         };
@@ -2180,9 +2201,16 @@ mod tests {
         let structure = factory(&mut world, 30)?;
         let card = card_for(&world, &[unit, other, structure]);
         let shown = labels_before_load_all(&card);
-        assert_eq!(shown[..2], [CardLabel::Attack, CardLabel::Build]);
+        // The workers' one Repair entry, not repeated (plan `2026-12-16-heal-and-repair` D-10).
+        assert!(
+            matches!(
+                shown[..3],
+                [CardLabel::Attack, CardLabel::Cast(_), CardLabel::Build]
+            ),
+            "{shown:?}"
+        );
         // The structure's trains, then its one rally entry last (plan `2026-11-25-rallies` D-8).
-        let (rally, trains) = shown[2..].split_last().ok_or("entries")?;
+        let (rally, trains) = shown[3..].split_last().ok_or("entries")?;
         assert!(trains
             .iter()
             .all(|label| matches!(label, CardLabel::Unit(_) | CardLabel::Morph(_))));
@@ -4901,6 +4929,86 @@ mod tests {
         Ok(())
     }
 
+    fn healer_source(source: &sim_types::AutocastSource) -> bool {
+        matches!(source, sim_types::AutocastSource::Ability(_))
+    }
+
+    /// The switch a healer's cast entry carries: its autocast key, from the archetype's list.
+    fn healer_key(world: &SimWorld, unit_type: UnitTypeId) -> Outcome<AutocastKey> {
+        let archetype = world.catalog.get(unit_type)?;
+        let spec = archetype
+            .capabilities
+            .autocasts
+            .iter()
+            .find(|spec| healer_source(&spec.source))
+            .ok_or("a healer autocast")?;
+        Ok(world
+            .catalog
+            .autocast_key(archetype, spec)
+            .ok_or("a resolved key")?)
+    }
+
+    /// Plan `2026-12-16-heal-and-repair` §10, D-10: each healer's cast entry (Heal, Repair)
+    /// carries its own autocast switch on the right click, shown on when its catalog entry is
+    /// on at creation; in a selection holding both, each entry switches only its own key, so
+    /// Heal and Repair never switch each other.
+    #[test]
+    fn a_healer_cast_entry_carries_its_own_autocast_switch() -> TestResult {
+        let mut world = flat_world()?;
+        let mut healers: Vec<UnitTypeId> = world
+            .catalog
+            .archetypes()
+            .filter(|a| {
+                a.capabilities
+                    .autocasts
+                    .iter()
+                    .any(|s| healer_source(&s.source))
+            })
+            .map(|a| a.unit_type_id)
+            .collect();
+        healers.truncate(2);
+        assert_eq!(healers.len(), 2, "the shipped Heal and Repair");
+        let mut units = Vec::new();
+        for (slot, &kind) in (0..).zip(&healers) {
+            units.push(world.spawn_unit(kind, ME, SimVec2::from_i32(20 + 4 * slot, 30))?);
+        }
+        order(&mut world, Vec::new());
+        let mut keys = Vec::new();
+        for (&unit, &kind) in units.iter().zip(&healers) {
+            let key = healer_key(&world, kind)?;
+            let on = world.catalog.get(kind)?.capabilities.autocasts[0].on_at_creation;
+            let card = card_for(&world, &[unit]);
+            let entry = card
+                .slots
+                .iter()
+                .flatten()
+                .find(|slot| matches!(slot.label, CardLabel::Cast(_)))
+                .ok_or("the healer's cast entry")?;
+            assert_eq!(entry.autocast, Some(on));
+            assert_eq!(
+                entry.secondary,
+                Some(CardAction::Order(UnitOrder::SetAutocast {
+                    ability: key,
+                    on: !on
+                }))
+            );
+            keys.push(key);
+        }
+        assert_ne!(keys[0], keys[1], "each healer has its own key");
+        let both = card_for(&world, &units);
+        let switches: Vec<_> = both
+            .slots
+            .iter()
+            .flatten()
+            .filter_map(|slot| match slot.secondary {
+                Some(CardAction::Order(UnitOrder::SetAutocast { ability, .. })) => Some(ability),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(switches, keys, "one switch per cast entry, each its own");
+        Ok(())
+    }
+
     /// C-1: a researched dasher shows its autocast entry on, with "(auto)" and both clicks
     /// switching it off; unresearched, the entry is locked by research and issues nothing.
     #[test]
@@ -4994,7 +5102,8 @@ mod tests {
                 AutocastKey::Morph { into } => Some(into),
                 AutocastKey::AttackDash
                 | AutocastKey::AcquireExcluded
-                | AutocastKey::LeaveMode { .. } => None,
+                | AutocastKey::LeaveMode { .. }
+                | AutocastKey::Ability { .. } => None,
             })
             .ok_or("a morph autocast")?;
         let card = card_for(&world, &[structure]);

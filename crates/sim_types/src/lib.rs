@@ -27,6 +27,7 @@ pub mod effects;
 pub mod enums;
 pub mod errors;
 pub mod footprint;
+pub mod healer;
 pub mod ids;
 pub mod larva;
 pub mod locomotion;
@@ -78,6 +79,9 @@ pub use errors::MathError;
 pub use footprint::{
     FootprintShape, QuarterOutline, FOOTPRINT_QUARTERS_PER_CELL, QUARTER_OUTLINE_CAPACITY,
 };
+pub use healer::{
+    restored_this_tick, HealDrain, HealRate, HealSort, HealedVital, HealerAutocast, HealerSpec,
+};
 pub use ids::{
     ArmorClassId, CollisionClass, EntityId, FactionId, HoldId, PerPlayer, PlayerId, PlayerSlot,
     PlayerSlotError, ResourceNodeId, TeamId, Tick, UnitTypeId, WeaponClassId, MAX_PLAYERS,
@@ -91,8 +95,8 @@ pub use placement::{PlacementFlag, PlacementFlags};
 pub use player_view::{
     AbilityLockView, AbilityPrepView, AttackSnapshotView, AutocastView, CarrierView, CastStateView,
     ChannelStateView, CommandOptionView, CommandSubject, CreepGenerationView, FormingView,
-    HangarView, LarvaSpawnerView, LarvaView, MergedView, ModeStateView, OptionLock, OrderPathKind,
-    OrderPathView, PlayerView, PowerFieldView, QueuedItem, QueuedJobView, RallyView,
+    HangarView, HealingView, LarvaSpawnerView, LarvaView, MergedView, ModeStateView, OptionLock,
+    OrderPathKind, OrderPathView, PlayerView, PowerFieldView, QueuedItem, QueuedJobView, RallyView,
     RememberedStructureView, SalvageView, SiteRefusal, StructureAlertView, StructureQueueView,
     UnitMorphView, VisibleNodeView, WarpGateView,
 };

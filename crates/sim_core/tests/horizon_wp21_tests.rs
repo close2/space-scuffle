@@ -254,7 +254,10 @@ fn solver_is_unaffected_by_wp21() {
 /// each entity's merge and cast holds, each effect context's cast point and the merge command's
 /// tag are hashed; behaviour unchanged (WP5's trace-identity probe, all of them unhashed at
 /// schema 93, reproduces the previous value).
-const SOLVER_STUTTER_CHECKSUM: u64 = 16_251_624_412_406_783_117;
+/// Re-pinned for checksum schema 95 (plan `2026-12-16-heal-and-repair` WP8, 94 -> 95): each entity's
+/// healing and the healer autocast key's tag are hashed; behaviour unchanged (WP5's probe, the healing
+/// unhashed at schema 94, reproduces the previous value).
+const SOLVER_STUTTER_CHECKSUM: u64 = 6_040_560_994_155_523_157;
 /// `Solver`'s world checksum after `corner` XD 7,013,232, before `WP21`.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 3 `WP4b` (checksum schema
 /// 73 -> 74; Amendment 4, A4.6): the map's convex bevels and the capped clearance field are
@@ -324,7 +327,10 @@ const SOLVER_STUTTER_CHECKSUM: u64 = 16_251_624_412_406_783_117;
 /// each entity's merge and cast holds, each effect context's cast point and the merge command's
 /// tag are hashed; behaviour unchanged (WP5's trace-identity probe, all of them unhashed at
 /// schema 93, reproduces the previous value).
-const SOLVER_CORNER_CHECKSUM: u64 = 15_868_870_775_338_194_609;
+/// Re-pinned for checksum schema 95 (plan `2026-12-16-heal-and-repair` WP8, 94 -> 95): each entity's
+/// healing and the healer autocast key's tag are hashed; behaviour unchanged (WP5's probe, the healing
+/// unhashed at schema 94, reproduces the previous value).
+const SOLVER_CORNER_CHECKSUM: u64 = 637_779_490_099_567_016;
 /// `Solver`'s world checksum after `enemy-press` development seed 311, before `WP21`.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 4: the map's corner bevels
 /// re-apex the corner fans (Lemma L-6); first difference tick 447 (`Solver`) / 500 (`Horizon`):
@@ -400,7 +406,10 @@ const SOLVER_CORNER_CHECKSUM: u64 = 15_868_870_775_338_194_609;
 /// each entity's merge and cast holds, each effect context's cast point and the merge command's
 /// tag are hashed; behaviour unchanged (WP5's trace-identity probe, all of them unhashed at
 /// schema 93, reproduces the previous value).
-const SOLVER_ENEMY_PRESS_CHECKSUM: u64 = 15_223_193_489_116_969_073;
+/// Re-pinned for checksum schema 95 (plan `2026-12-16-heal-and-repair` WP8, 94 -> 95): each entity's
+/// healing and the healer autocast key's tag are hashed; behaviour unchanged (WP5's probe, the healing
+/// unhashed at schema 94, reproduces the previous value).
+const SOLVER_ENEMY_PRESS_CHECKSUM: u64 = 11_357_990_455_215_403_402;
 /// `Solver`'s world checksum after `deep-queue` XD 7,002,909, before `WP21`.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 3 `WP4b` (checksum schema
 /// 73 -> 74; Amendment 4, A4.6): the map's convex bevels and the capped clearance field are
@@ -474,7 +483,10 @@ const SOLVER_ENEMY_PRESS_CHECKSUM: u64 = 15_223_193_489_116_969_073;
 /// each entity's merge and cast holds, each effect context's cast point and the merge command's
 /// tag are hashed; behaviour unchanged (WP5's trace-identity probe, all of them unhashed at
 /// schema 93, reproduces the previous value).
-const SOLVER_DEEP_QUEUE_CHECKSUM: u64 = 4_080_788_580_821_813_444;
+/// Re-pinned for checksum schema 95 (plan `2026-12-16-heal-and-repair` WP8, 94 -> 95): each entity's
+/// healing and the healer autocast key's tag are hashed; behaviour unchanged (WP5's probe, the healing
+/// unhashed at schema 94, reproduces the previous value).
+const SOLVER_DEEP_QUEUE_CHECKSUM: u64 = 16_711_244_056_019_451_183;
 
 /// §14.10 test 5.8: the exact speed-up built with `D-H7j` (an uncached pair farther apart than
 /// its radius sum is rejected before the dead band is computed) changes no result. Each scene
@@ -580,7 +592,10 @@ fn the_extension_speed_up_is_bit_identical() {
 /// each entity's merge and cast holds, each effect context's cast point and the merge command's
 /// tag are hashed; behaviour unchanged (WP5's trace-identity probe, all of them unhashed at
 /// schema 93, reproduces the previous value).
-const HORIZON_DEEP_QUEUE_CHECKSUM: u64 = 2_385_883_568_490_542_347;
+/// Re-pinned for checksum schema 95 (plan `2026-12-16-heal-and-repair` WP8, 94 -> 95): each entity's
+/// healing and the healer autocast key's tag are hashed; behaviour unchanged (WP5's probe, the healing
+/// unhashed at schema 94, reproduces the previous value).
+const HORIZON_DEEP_QUEUE_CHECKSUM: u64 = 15_499_252_642_689_281_037;
 /// The same after `stutter` XD 7,003,623.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 3 `WP4b` (checksum schema
 /// 73 -> 74; Amendment 4, A4.6): the map's convex bevels and the capped clearance field are
@@ -656,7 +671,10 @@ const HORIZON_DEEP_QUEUE_CHECKSUM: u64 = 2_385_883_568_490_542_347;
 /// each entity's merge and cast holds, each effect context's cast point and the merge command's
 /// tag are hashed; behaviour unchanged (WP5's trace-identity probe, all of them unhashed at
 /// schema 93, reproduces the previous value).
-const HORIZON_STUTTER_CHECKSUM: u64 = 10_053_428_571_025_057_345;
+/// Re-pinned for checksum schema 95 (plan `2026-12-16-heal-and-repair` WP8, 94 -> 95): each entity's
+/// healing and the healer autocast key's tag are hashed; behaviour unchanged (WP5's probe, the healing
+/// unhashed at schema 94, reproduces the previous value).
+const HORIZON_STUTTER_CHECKSUM: u64 = 16_927_963_089_400_677_202;
 /// The same after `corner` XD 7,013,232.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 3 `WP4b` (checksum schema
 /// 73 -> 74; Amendment 4, A4.6): the map's convex bevels and the capped clearance field are
@@ -726,7 +744,10 @@ const HORIZON_STUTTER_CHECKSUM: u64 = 10_053_428_571_025_057_345;
 /// each entity's merge and cast holds, each effect context's cast point and the merge command's
 /// tag are hashed; behaviour unchanged (WP5's trace-identity probe, all of them unhashed at
 /// schema 93, reproduces the previous value).
-const HORIZON_CORNER_CHECKSUM: u64 = 3_526_498_197_517_966_307;
+/// Re-pinned for checksum schema 95 (plan `2026-12-16-heal-and-repair` WP8, 94 -> 95): each entity's
+/// healing and the healer autocast key's tag are hashed; behaviour unchanged (WP5's probe, the healing
+/// unhashed at schema 94, reproduces the previous value).
+const HORIZON_CORNER_CHECKSUM: u64 = 12_669_412_300_761_961_413;
 /// The same after `enemy-press` development seed 311.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 4: the map's corner bevels
 /// re-apex the corner fans (Lemma L-6); first difference tick 447 (`Solver`) / 500 (`Horizon`):
@@ -807,4 +828,7 @@ const HORIZON_CORNER_CHECKSUM: u64 = 3_526_498_197_517_966_307;
 /// each entity's merge and cast holds, each effect context's cast point and the merge command's
 /// tag are hashed; behaviour unchanged (WP5's trace-identity probe, all of them unhashed at
 /// schema 93, reproduces the previous value).
-const HORIZON_ENEMY_PRESS_CHECKSUM: u64 = 6_353_982_499_756_749_285;
+/// Re-pinned for checksum schema 95 (plan `2026-12-16-heal-and-repair` WP8, 94 -> 95): each entity's
+/// healing and the healer autocast key's tag are hashed; behaviour unchanged (WP5's probe, the healing
+/// unhashed at schema 94, reproduces the previous value).
+const HORIZON_ENEMY_PRESS_CHECKSUM: u64 = 9_070_470_060_123_300_624;

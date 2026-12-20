@@ -1000,6 +1000,10 @@ pub struct Entity {
     /// The unit's cast prep and finish hold (plan D-7, D-8). Empty for every unit holding neither.
     /// Hashed (schema 94).
     pub(crate) holds: crate::world::prep::CastHolds,
+    /// The healing the unit performs (plan `2026-12-16-heal-and-repair` D-4): set when a cast of
+    /// a healer ability commits, cleared when it ends. `None` for every unit not healing.
+    /// Hashed (schema 95).
+    pub(crate) healing: Option<crate::world::healing::HealingState>,
     /// The entity's autocast switches (plan `2026-12-07-autocast-toggle` D-3; 5.0.14 `Flags
     /// AutoCast`): bit `i` is its archetype's `i`-th autocast, on when set. Created with the
     /// archetype's `on_at_creation` bits, carried across an archetype switch by
@@ -1028,6 +1032,14 @@ fn start_hangar(
     capabilities
         .hangar
         .map(|spec| crate::hangar::HangarState::new(&spec))
+}
+
+/// The strike magazine a new unit of `capabilities` holds: stocked as authored (plan
+/// `2026-11-28-broodlings` D-3).
+fn start_magazine(capabilities: &sim_types::ArchetypeCapabilities) -> Option<StrikeMagazineState> {
+    capabilities
+        .strike_magazine
+        .map(StrikeMagazineState::stocked)
 }
 
 /// The larva state a new spawner of `capabilities` holds (plan
@@ -1237,9 +1249,7 @@ impl Entity {
             hull_turn_budget: archetype.default_locomotion().turn_rate.raw(),
             hangar: start_hangar(capabilities),
             hangar_link: None,
-            strike_magazine: capabilities
-                .strike_magazine
-                .map(StrikeMagazineState::stocked),
+            strike_magazine: start_magazine(capabilities),
             timed_life: None,
             generating_creep: false,
             morph: None,
@@ -1247,6 +1257,7 @@ impl Entity {
             warp_charge: crate::production::WarpCharge::READY,
             merge: crate::world::merge::MergeState::default(),
             holds: crate::world::prep::CastHolds::default(),
+            healing: None,
             autocast: sim_types::AutocastMask::at_creation(&archetype.capabilities.autocasts),
             larva: start_larva(capabilities),
             larva_of: None,

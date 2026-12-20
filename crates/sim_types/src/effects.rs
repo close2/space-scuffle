@@ -55,6 +55,10 @@ pub enum FilterAlliance {
     Enemy,
     /// Units of the context's owner only, the caster included.
     Friendly,
+    /// Units of the context's owner only, not the casting unit itself (5.0.14 `-;Self,Enemy`
+    /// with no allied player in a match: Heal and Repair; plan `2026-12-16-heal-and-repair`
+    /// D-7).
+    FriendlyButSelf,
 }
 
 /// A locomotion plane a [`TargetFilter`] admits.
@@ -130,6 +134,16 @@ pub struct TargetFilter {
     /// exclusions); empty admits every unit.
     #[serde(default)]
     pub without_attributes: Vec<Attribute>,
+    /// Attributes every one of which the unit must have (5.0.14's required filter set, such as
+    /// Heal's `Biological` and Repair's `Mechanical`; plan `2026-12-16-heal-and-repair` D-7);
+    /// empty admits every unit.
+    #[serde(default)]
+    pub with_attributes: Vec<Attribute>,
+    /// Whether a unit not yet completed (a structure under construction) is refused (5.0.14's
+    /// `UnderConstruction` exclusion of Repair; plan `2026-12-16-heal-and-repair` D-7);
+    /// omitted, `false`.
+    #[serde(default)]
+    pub completed_only: bool,
     /// Whether only a completed unit whose archetype spawns larva passes (5.0.14 validator
     /// `IsHatcheryLairOrHive` with the `UnderConstruction` exclusion of the Queen's
     /// `SpawnLarva` target filters; plan `2026-12-02-morphs-larva-warpin-power` D-10). Read by
@@ -164,6 +178,8 @@ impl Default for TargetFilter {
             structures: StructureRule::Include,
             without_statuses: Vec::new(),
             without_attributes: Vec::new(),
+            with_attributes: Vec::new(),
+            completed_only: false,
             spawns_larva: false,
             without_cargo: false,
             not_warping: false,

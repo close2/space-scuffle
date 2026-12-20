@@ -132,6 +132,7 @@ impl SmartPlan {
 /// | Target | Rows, in order (the first the member takes wins) |
 /// |---|---|
 /// | Enemy unit `e` | `AttackTarget { e, Explicit }`; else `Follow { e, Move }` when `e` is mobile; else `Move` to the ground below it |
+/// | Friendly damaged completed unit `u` a member's healer admits (plan `2026-12-16-heal-and-repair` D-10) | `CastAbility` of that healer at `u`, before every row below; else the rows below |
 /// | Friendly foundation `f` its builders raise (an extractor only while no builder works at it) | `Construct { f }`; else `Move` to the ground |
 /// | Friendly foundation that raises itself (plan `2026-12-10-faction-construction` D-11) | `Move` to the ground |
 /// | Friendly completed carrier `c` whose spec allows a smart load | `Load { c }`; else `Follow { c, Move }`; nothing for `c` itself |
@@ -174,6 +175,7 @@ pub fn smart_plan(
     for &member in selection {
         let first = rows.iter().zip(&subjects).position(|(row, subject)| {
             subject.is_some_and(|subject| takes(world, owner, member, row, subject))
+                && heals_by_row(world, member, row)
         });
         if let Some(index) = first {
             recipients[index].push(member);
@@ -189,6 +191,51 @@ pub fn smart_plan(
         orders,
         marker_at: target.ground(),
     }
+}
+
+/// Whether `member` may take `row` as a right click: a cast row is a healer's smart command (plan
+/// `2026-12-16-heal-and-repair` D-10), taken only by a member whose ability at the row's index is
+/// a healer, so no other unit-target ability that happens to share the index casts on a friend.
+/// Every other row is taken by the member rule alone.
+fn heals_by_row(world: &SimWorld, member: EntityId, row: &UnitOrder) -> bool {
+    let UnitOrder::CastAbility { ability_index, .. } = *row else {
+        return true;
+    };
+    world
+        .entities
+        .get(&member)
+        .and_then(|entity| world.catalog.get(entity.unit_type_id).ok())
+        .and_then(|archetype| archetype.abilities.get(usize::from(ability_index)))
+        .is_some_and(|ability| ability.effect.healer().is_some())
+}
+
+/// The smart heal rows on `friend` (plan `2026-12-16-heal-and-repair` D-10; 5.0.14 `MedivacHeal`
+/// and `Repair` carry `Flags Smart`): one cast at `friend` per ability index at which any
+/// archetype of the catalog holds a healer, in ascending index. Which member takes one, and
+/// whether `friend` is damaged and admitted, is the member rule's ([`heals_by_row`], then the
+/// simulation's admission through `takes`).
+fn heal_rows(world: &SimWorld, friend: EntityId) -> impl Iterator<Item = UnitOrder> {
+    let mut indices: Vec<u8> = world
+        .catalog
+        .archetypes()
+        .flat_map(|archetype| {
+            archetype
+                .abilities
+                .iter()
+                .zip(0_u8..)
+                .filter(|(ability, _)| ability.effect.healer().is_some())
+                .map(|(_, index)| index)
+        })
+        .collect();
+    indices.sort_unstable();
+    indices.dedup();
+    indices
+        .into_iter()
+        .map(move |ability_index| UnitOrder::CastAbility {
+            ability_index,
+            target_pos: None,
+            target_entity: Some(friend),
+        })
 }
 
 /// The rows of [`smart_plan`]'s table for `target`, in order.
@@ -306,31 +353,40 @@ fn friendly_rows(world: &SimWorld, friend: EntityId, ground: Vec3) -> Vec<UnitOr
         && entity
             .construction
             .is_some_and(|record| record.is_worked_on(Tick(world.current_tick)));
-    [
-        (raised_by_builders && !(extractor && worked))
-            .then_some(UnitOrder::Construct { foundation: friend }),
-        (completed
-            && archetype
-                .capabilities
-                .transport
-                .as_ref()
-                .is_some_and(|spec| spec.smart_load))
-        .then_some(UnitOrder::Load { carrier: friend }),
-        (completed && archetype.is_resource_dropoff).then_some(UnitOrder::ReturnCargo),
-        (extractor && (completed || worked))
-            .then(|| node_under(world, friend))
-            .flatten()
-            .map(|target| UnitOrder::Harvest { target }),
-        (completed && mobile && walker).then_some(UnitOrder::LoadUnit { passenger: friend }),
-        mobile.then_some(UnitOrder::Follow {
-            target: friend,
-            kind: FollowKind::Move,
-        }),
-        (!mobile).then(|| move_to(ground)),
-    ]
-    .into_iter()
-    .flatten()
-    .collect()
+    // A healer's smart command comes first: 5.0.14 lists `MedivacHeal` before
+    // `MedivacTransport` and `Repair` before `SCVHarvest` and `TerranBuild` (`liberty`
+    // UnitData:5475-5478, :4760-4765; plan `2026-12-16-heal-and-repair` D-10). It admits only a
+    // damaged completed friend, so it never shadows a row of an undamaged one.
+    let heals = heal_rows(world, friend);
+    heals
+        .chain(
+            [
+                (raised_by_builders && !(extractor && worked))
+                    .then_some(UnitOrder::Construct { foundation: friend }),
+                (completed
+                    && archetype
+                        .capabilities
+                        .transport
+                        .as_ref()
+                        .is_some_and(|spec| spec.smart_load))
+                .then_some(UnitOrder::Load { carrier: friend }),
+                (completed && archetype.is_resource_dropoff).then_some(UnitOrder::ReturnCargo),
+                (extractor && (completed || worked))
+                    .then(|| node_under(world, friend))
+                    .flatten()
+                    .map(|target| UnitOrder::Harvest { target }),
+                (completed && mobile && walker)
+                    .then_some(UnitOrder::LoadUnit { passenger: friend }),
+                mobile.then_some(UnitOrder::Follow {
+                    target: friend,
+                    kind: FollowKind::Move,
+                }),
+                (!mobile).then(|| move_to(ground)),
+            ]
+            .into_iter()
+            .flatten(),
+        )
+        .collect()
 }
 
 /// The resource node beneath `structure`, if any.
@@ -536,6 +592,7 @@ mod tests {
             rows.iter().position(|row| {
                 order_subject(world, ME, row)
                     .is_ok_and(|subject| takes(world, ME, member, row, subject))
+                    && heals_by_row(world, member, row)
             })
         };
         let mut expected: Vec<(usize, Vec<EntityId>)> = Vec::new();
@@ -1401,6 +1458,99 @@ mod tests {
             rally(&world, PointerTarget::Friendly(extractor, ground)),
             RallyTarget::Unit(extractor),
             "an unfinished extractor stays a unit"
+        );
+        Ok(())
+    }
+
+    /// The healer row of `archetype` (plan `2026-12-16-heal-and-repair` D-10): whether one of
+    /// its abilities is a healer paid with `energy` (Heal) or not (Repair).
+    fn heals_with_energy(archetype: &UnitArchetype, energy: bool) -> bool {
+        archetype.abilities.iter().any(|ability| {
+            ability.effect.healer().is_some_and(|spec| {
+                matches!(spec.drain, sim_types::HealDrain::CasterEnergy { .. }) == energy
+            })
+        })
+    }
+
+    fn damage(world: &mut SimWorld, id: EntityId) -> TestResult {
+        let entity = world.entities.get_mut(&id).ok_or("absent")?;
+        entity.hp = entity.max_hp - SimScalar::from_i32(10);
+        Ok(())
+    }
+
+    /// Plan §10 (`2026-12-16-heal-and-repair` D-10): a right click of an energy healer (the
+    /// Repair Shuttle) on a damaged own Biological walker casts its heal at it; on the same
+    /// walker at full life the heal row refuses it (V-3) and it falls through to its next row.
+    #[test]
+    fn a_healer_heals_a_damaged_friend_and_falls_through_on_a_full_one() -> TestResult {
+        let mut world = flat_world()?;
+        let healer = unit_where(&mut world, 0, |a| heals_with_energy(a, true))?;
+        let patient = unit_where(&mut world, 1, |a| {
+            a.attributes.contains(sim_types::AttributeFlags::BIOLOGICAL)
+                && a.default_locomotion.mover_type == MoverType::Ground
+                && a.capabilities.transport.is_none()
+        })?;
+        let ground = POINT;
+        let full = plan_on(&world, &[healer], PointerTarget::Friendly(patient, ground));
+        assert!(
+            full.iter()
+                .all(|(order, _)| !matches!(order, UnitOrder::CastAbility { .. })),
+            "{full:?}"
+        );
+        assert_eq!(full.len(), 1, "the next row takes the healer: {full:?}");
+        damage(&mut world, patient)?;
+        let damaged = plan_on(&world, &[healer], PointerTarget::Friendly(patient, ground));
+        assert!(
+            matches!(
+                damaged.as_slice(),
+                [(UnitOrder::CastAbility { target_entity: Some(target), .. }, members)]
+                    if *target == patient && members == &[healer]
+            ),
+            "{damaged:?}"
+        );
+        Ok(())
+    }
+
+    /// Plan §10: a worker's right click on a damaged own completed structure repairs it; a
+    /// soldier in the same selection, which has no healer, takes the structure's move.
+    #[test]
+    fn a_worker_repairs_a_damaged_own_structure() -> TestResult {
+        let mut world = flat_world()?;
+        let worker = worker(&mut world, 0)?;
+        assert!(
+            heals_with_energy(
+                world
+                    .catalog
+                    .get(world.entities.get(&worker).ok_or("absent")?.unit_type_id)?,
+                false
+            ),
+            "the shipped worker repairs"
+        );
+        let soldier = soldier(&mut world, 1)?;
+        let dome = structure_where(&mut world, worker, 20, |a| {
+            !a.is_resource_dropoff
+                && !a.capabilities.is_gas_extractor
+                && a.capabilities.transport.is_none()
+        })?;
+        damage(&mut world, dome)?;
+        let plan = plan_on(
+            &world,
+            &[worker, soldier],
+            PointerTarget::Friendly(dome, POINT),
+        );
+        assert!(
+            matches!(
+                plan.first(),
+                Some((UnitOrder::CastAbility { target_entity: Some(target), .. }, members))
+                    if *target == dome && members == &[worker]
+            ),
+            "{plan:?}"
+        );
+        assert!(
+            plan.iter()
+                .any(|(order, members)| matches!(order, UnitOrder::Move { .. })
+                    && members == &[soldier]),
+            "{plan:?}"
         );
         Ok(())
     }

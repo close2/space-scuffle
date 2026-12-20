@@ -1265,7 +1265,11 @@ pub const fn cast_of_ability(ability: &AbilitySpec) -> Option<CastTarget> {
             AbilityTargetKind::TargetPosition,
             AbilityEffectSpec::Effect(_) | AbilityEffectSpec::PlaceStructure(_),
         ) => Some(CastTarget::Point),
-        (AbilityTargetKind::TargetEntity, AbilityEffectSpec::Effect(_)) => Some(CastTarget::Unit),
+        // A healer is cast on a unit too (plan `2026-12-16-heal-and-repair` D-10).
+        (
+            AbilityTargetKind::TargetEntity,
+            AbilityEffectSpec::Effect(_) | AbilityEffectSpec::Healer(_),
+        ) => Some(CastTarget::Unit),
         (
             AbilityTargetKind::InstantSelf,
             AbilityEffectSpec::Effect(_)

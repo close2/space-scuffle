@@ -57,7 +57,11 @@
     // trace-identity probe left every checkpoint identical at schema 93 with all of them
     // unhashed, and no unit of the three analogues, no Hellion morph and no merge is in this
     // replay (evidence §1 V-10, §4).
-    checksum_schema: 94,
+    // Re-recorded for plan 2026-12-16-heal-and-repair WP8 (checksum schema 94 -> 95: each
+    // entity's healing and the healer autocast key's tag 4 are hashed): every checkpoint changed
+    // by the schema only. WP5's probe left every checkpoint identical at schema 94 with the
+    // healing unhashed, and no healer casts and no healer switch is on in this replay (evidence §2).
+    checksum_schema: 95,
     seed: 0xC0E7_2026_1209,
     total_ticks: 600,
     checkpoint_interval: 50,
@@ -87,17 +91,17 @@
         (tick: 540, squads: ["swarm_pack", "swarm_line"], order: Stop),
     ],
     checksums: [
-        0xb7492e4581ac52d7,
-        0x90629559c7e677cc,
-        0x1f43468f63cf3be0,
-        0x1c15019c131da1e6,
-        0xc0b4a842a925b81c,
-        0x1ec6c2b29e85a2cd,
-        0x77c6b9b0d5b0e893,
-        0xbde8897d9e444d22,
-        0x9070b168dcc7669a,
-        0x5fc7df47673f6e42,
-        0x4ffc019e3e7dbe7c,
-        0xcc880d9970210d54,
+        0xf086d5e9099bcb53,
+        0xa06795d69bc339d0,
+        0x9230b19ac059f1de,
+        0xd5c66f6ce9b5e3cf,
+        0x46318f2aefec20d7,
+        0xc09f39000f212b41,
+        0x14ee83ae77fc0034,
+        0x69006d47ec68338b,
+        0x26d7f845d839778a,
+        0x1bd23d96573e0872,
+        0xed2769617996b1c3,
+        0x694f75aabe80aae1,
     ],
 )
