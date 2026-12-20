@@ -15,7 +15,9 @@
 //! 2. **Clamp**: a body inside terrain (its sampled wall distance below its clearance) is
 //!    projected out along the wall-distance gradient, at most twice, and marked wall-held.
 //! 3. **One pinned pass**: a wall-held body is immovable for a body that is not, which gives way
-//!    instead; two wall-held bodies separate only along the wall's tangent.
+//!    instead if it is a friend or itself moving (a standing unit never gives way to an enemy,
+//!    B-416; the prototype's pass ignores the owner); two wall-held bodies separate only along the
+//!    wall's tangent.
 //! 4. **Clamp again**: terrain always wins.
 //!
 //! # How it fits
@@ -29,7 +31,9 @@
 //!
 //! # Invariants
 //! - A body with `hold` set never moves (mobility 0 against everyone, skipped by the clamp).
-//! - A body is moved by an enemy only when it is itself moving.
+//! - A body is moved by an enemy only when it is itself moving, with one exception kept from the
+//!   prototype (Q0265): two overlapping enemies of which neither moves separate evenly, since
+//!   neither pushes the other and nothing else would ever part them.
 //! - Integer only; the pair order is fixed, so the result is a function of the input slice.
 
 use sim_map::fields::WallDistanceField;
@@ -235,11 +239,12 @@ fn separate(
         mb = if both { FULL } else { nudge };
     }
     if pinned {
-        // A wall-held body is immovable for one that is not, which gives way instead; two
-        // wall-held bodies separate along the wall's tangent only; other pairs wait.
+        // A wall-held body is immovable for one that is not, which gives way instead (only a
+        // friend or a unit that is itself moving: an enemy never shoves a standing unit, B-416);
+        // two wall-held bodies separate along the wall's tangent only; other pairs wait.
         match (a.wall_hit, b.wall_hit) {
-            (true, false) if !b.hold => (ma, mb) = (0, FULL),
-            (false, true) if !a.hold => (ma, mb) = (FULL, 0),
+            (true, false) if !b.hold && (friends || b.moving) => (ma, mb) = (0, FULL),
+            (false, true) if !a.hold && (friends || a.moving) => (ma, mb) = (FULL, 0),
             (true, true) if ma + mb > 0 => {
                 return slide_along_wall(bodies, ai, bi, walls, (ma, mb), reach, delta);
             }
