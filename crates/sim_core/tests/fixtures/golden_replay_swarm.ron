@@ -17,6 +17,10 @@
     // trace-identity probe left every checkpoint identical at schema 93 with all of them
     // unhashed, and no unit of the three analogues, no Hellion morph and no merge is in this
     // replay (evidence §1 V-10, §4).
+    // Re-recorded in batch-1220a (checksum schema 98 = cleanroom's clean-room memory, WP-C2, on top of
+    // heal-repair's healing, schema 95): every checkpoint changed by the schema only. With the healing
+    // unhashed the lists equal cleanroom-wp6's, and with the clean-room memory unhashed at schema 95
+    // they equal heal-build's, so neither branch's behaviour moved (~/scratch/batch-1220a/STATE.md).
     checksum_schema: 98,
     start: Some("swarm_skirmish"),
     seed: 2026121501,
@@ -34,25 +38,25 @@
         (tick: 460, squads: ["pack"], order: AttackMove(55, 55)),
     ],
     checksums: [
-        0x75e3b377ea583603,
-        0x8c6e0f50e76c74d7,
-        0xc2124da476c40a5d,
-        0x405f22695e6bcf46,
-        0xedff0a2a8e3592c5,
-        0x32349e49ce036ee1,
-        0xbd4a5b818278b1b2,
-        0xae858d099024f38f,
-        0x33cd62d731253e1a,
-        0xf847b5176c5e9b15,
-        0x00aff21f55b492a3,
-        0x752880d316fbfc42,
-        0xd1882393cc5201ba,
-        0xe481cc19f301a092,
-        0xeeba4764c24abf26,
-        0xaab03ab68f492cf5,
-        0xe19f602f66aea666,
-        0x323fcac0f8182b80,
-        0xa7d2548618c8b056,
-        0x3b08d23d79a71436,
+        0x5be2741ec77ce3d2,
+        0x36997f26d3bcc128,
+        0x78f5c62d8ca7cbb3,
+        0x1b8174ad47e1af72,
+        0xd232ec57f1176616,
+        0x2d174edd97c7bf98,
+        0x5e5b07b6dc3fa1b5,
+        0xfc77705358f69a01,
+        0x6fc0a2002fa65775,
+        0x8236a5b4efa5c307,
+        0xc5c9ea0e1c5ed237,
+        0xcf88178aa6c90fa9,
+        0x20bf21e4ba9edb22,
+        0x77a9c0752a434de9,
+        0xc033c0c40ceb3458,
+        0xbe02098d4116d0c9,
+        0x0783f25bc3fab0bb,
+        0x88ed5708dc8f9822,
+        0x9f58157faddeac8f,
+        0xdc673d700efb6578,
     ],
 )
