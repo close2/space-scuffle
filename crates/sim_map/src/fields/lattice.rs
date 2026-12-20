@@ -3,7 +3,7 @@
 //! # Responsibility
 //! [`FineLattice`] names the points of the fields: one every quarter world unit, `4w + 1` by
 //! `4h + 1` for a `w × h` map, so point `(4x, 4y)` is the south-west corner of map cell `(x, y)`
-//! (plan `2026-12-20-cleanroom-movement` D-6, Amendment 2 A2-1). [`WallMask`] is one bit per
+//! (plan `2026-12-20-cleanroom-movement` D-6, Amendment 4 A4-1). [`WallMask`] is one bit per
 //! point: set where the point lies on or inside a wall. It is the input of every field: the
 //! terrain mask ([`WallMask::terrain`]), the true mask with every structure
 //! ([`WallMask::from_map`]) and each player's belief ([`super::BeliefPassability`]) are all
@@ -278,7 +278,7 @@ impl WallMask {
     }
 
     /// Stamps a disc: every point strictly closer than `radius` world units to `centre`. A body
-    /// on Hold Position is stamped this way into its player's belief (plan D-5, CR-§3.1); the
+    /// on Hold Position is stamped this way into its player's belief (plan D-5′ of Amendment 6 (c), CR-§3.1); the
     /// caller passes the radius it wants walled (the prototype uses the body radius less
     /// 0.04). A radius of zero or less stamps nothing.
     pub fn stamp_disc(&mut self, centre: SimVec2, radius: SimScalar) {

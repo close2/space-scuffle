@@ -22,7 +22,7 @@
 //! `sim_map` owns terrain; these fields are terrain plus a caller-supplied wall mask, so they
 //! know nothing of units, players or orders. The clean-room route layer (`sim_core`, WP-C4)
 //! keys and caches them per (player, belief version, radius class, goal) and spends a budget of
-//! points expanded per tick (plan D-5); the existing clearance field and navigation mesh stay
+//! points expanded per tick (plan D-5′ of Amendment 6 (c)); the existing clearance field and navigation mesh stay
 //! for the other pipelines. The distance transform is shared with the clearance field.
 //!
 //! # Invariants
@@ -82,7 +82,7 @@ pub enum FieldError {
     /// Two inputs cover different lattices.
     #[error("the inputs cover different lattices")]
     LatticeMismatch,
-    /// More distinct radius classes than [`MAX_RADIUS_CLASSES`] (plan D-5 fails loudly).
+    /// More distinct radius classes than [`MAX_RADIUS_CLASSES`] (plan D-5′ of Amendment 6 (c) fails loudly).
     #[error("{count} radius classes exceed the limit of {MAX_RADIUS_CLASSES}")]
     TooManyRadiusClasses {
         /// Distinct classes requested.

@@ -5,7 +5,7 @@
 //! [`dev`] is `run.js`'s `DEV` (17 fixed cases), [`held`] its `held(seed, k)` (parameters drawn
 //! from ranges never used while tuning, by the ported generator, so a seed gives the prototype's
 //! cases to the bit) and [`tricky`] the adversarial list of CR-§7.1 (every `t_*` builder with its
-//! defaults, plus `t_xcross`'s two documented variants).
+//! defaults, plus the three parameter variants of `run.js`'s `TRICKY`).
 //!
 //! # How it fits
 //! The runner ([`super::run`]) plays a set case by case. The seed tiers are the caller's
@@ -187,11 +187,10 @@ fn held_fog(r: &mut Mulberry32) -> Params {
         .num("seed", seed)
 }
 
-/// The adversarial list: `run.js tricky` (every `t_*` builder with its defaults, in
-/// `scenarios.js` order), then `t_xcross`'s variants of CR-§7.1: 40 per group in 5 columns (the
-/// README's example, "80/80 arrive"), and the mixed-size crossing, small runners against brutes
-/// 12 per group ("24/24 arrive"; the prototype records no parameters for it, so these are WP-C0's
-/// reading, evidence `2026-12-20-cleanroom-movement` §1).
+/// The adversarial list: `run.js`'s `TRICKY` (every `t_*` builder with its defaults, in
+/// `scenarios.js` order), then its three parameter variants (plan Amendment 6 (a), (f)):
+/// `t_xcross {"n":40,"cols":5}`, `t_xcross {"n":12,"typeB":"brute"}` and
+/// `t_overtake_push {"w":4,"n":20}`.
 #[must_use]
 pub fn tricky() -> Vec<Case> {
     let mut out: Vec<Case> = super::scenes::NAMES
@@ -203,6 +202,10 @@ pub fn tricky() -> Vec<Case> {
     out.push((
         "t_xcross",
         Params::none().num("n", 12.0).text("typeB", "brute"),
+    ));
+    out.push((
+        "t_overtake_push",
+        Params::none().num("w", 4.0).num("n", 20.0),
     ));
     out
 }
@@ -259,11 +262,21 @@ mod tests {
     }
 
     #[test]
-    fn tricky_lists_every_adversarial_builder_and_the_crossing_variants() {
+    fn tricky_lists_every_adversarial_builder_and_the_three_variants() {
         let cases = tricky();
-        assert_eq!(cases.len(), 15 + 2);
+        assert_eq!(cases.len(), 15 + 3);
         assert_eq!(cases[0].0, "t_pocket");
         assert_eq!(cases[14].0, "t_xcross");
-        assert_eq!(cases[16].1.to_json(), r#"{"n":12,"typeB":"brute"}"#);
+        // `run.js`'s `TRICKY` variants, in its order and with its JSON.
+        let variants: Vec<(&str, String)> =
+            cases[15..].iter().map(|(n, p)| (*n, p.to_json())).collect();
+        assert_eq!(
+            variants,
+            [
+                ("t_xcross", r#"{"n":40,"cols":5}"#.to_owned()),
+                ("t_xcross", r#"{"n":12,"typeB":"brute"}"#.to_owned()),
+                ("t_overtake_push", r#"{"w":4,"n":20}"#.to_owned()),
+            ]
+        );
     }
 }

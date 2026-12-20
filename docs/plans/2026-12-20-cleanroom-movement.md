@@ -669,6 +669,7 @@ WP-C3 built `crates/sim_map/src/fields/` (`lattice`, `edt`, `wall_distance`, `be
   least the class's clearance less `CLEARANCE_TOLERANCE` = 3/64 (prototype 0.05). Classes round the terrain radius
   up to a quarter unit (D-5), so the catalog's 0.375 shares the 0.5 class; WP-C5 measures whether that costs a
   scenario bar (risk, not a decision).
+  *Replaced by D-5′ (Amendment 6 (c)); built by WP-C3b, Amendment 8 A8-1: classes are exact 1/64 radii.*
 - **A4-5. Wall cost in 1/1024.** Multiplier `1024 + 24·k₆₄`, `k₆₄ = clamp((64 − (d − c))·64/64, 0, 64)`, step
   `step·(m_a + m_b)/2048` floored (10–35); the prototype's `>> 4` on 1/8 multipliers is the same rule, coarser.
   Dial bucket ring of 36. Costs are order independent; `CostFieldBuilder::run(budget)` slices the build by points
@@ -877,3 +878,45 @@ prototype's output for the same cases (the harness's existing comparison tests).
 **P-1c ∥ (WP-C3b + WP-C0b) → WP-C4 → WP-C5 → WP-C6 / WP-C7 → WP-C8 …** WP-C4 depends on P-1c's verdict (labels) and
 WP-C3b (exact classes); WP-C5 builds on WP-C4's route layer (its 256×256 rows need it anyway). P-2 … P-4 may run beside
 any of these (prototype only). Next test seed after P-1c: 9,700,003.
+
+## Amendment 8 (WP-C3b + WP-C0b, 2026-12-20, branch `cleanroom-wp5`): exact classes and harness follow-up as built
+
+WP-C3b and WP-C0b of Amendment 6 (c) and (f), built on branch `cleanroom-wp5` (from `cleanroom-reply`). No checksum,
+golden or default-pipeline change. Decisions:
+
+- **A8-1. Class value.** `RadiusClass` holds `⌈64·r⌉` in 1/64 world units (the field's own scale): exact for every
+  multiple of 1/64, rounded up by less than 1/64 otherwise (`RadiusClass::is_exact_for` says which).
+  `RadiusClass::radius()` returns the class value in world units; **WP-C5's clamp holds a unit to that value**, so
+  route and clamp agree (D-5′). `MAX_RADIUS_CLASSES` stays 8 with its loud `TooManyRadiusClasses` error; the
+  accepted range is unchanged (0 to 64 world units).
+- **A8-2. What exact classes change on the quarter lattice.** Stored distances are `⌊16·√s⌋` for a whole squared
+  lattice distance `s`, so between a 0.375 class (passable from 21/64) and a 0.5 class (from 29/64) lies exactly one
+  value, 22/64 (`s` = 2). An axis-aligned gap stores whole steps (16/64, 32/64, …) and passes both classes or
+  neither, so on cell terrain the two classes differ only where a wall runs diagonally: diagonal cuts and bevels,
+  holder discs and structure corners. The tests therefore use a 45° channel 5/√2 steps (0.884 world units) wide,
+  on hand-built masks (`components.rs` unit test, `fields_tests.rs`): connected for 0.375 (components and cost
+  field), two components for 0.5. CR-§3.1's closed gaps "0.75–1.0 wide" exist on this lattice only on diagonals;
+  WP-C5 measures `t_sleeper` and `t_holdchoke` as before.
+- **A8-3. Catalog class list.** `sim_map` cannot read the catalog (charter §5), so the check lives in
+  `sim_fixtures` (`cleanroom::types` unit test `terrain_radii_give_exact_and_few_radius_classes`): every terrain
+  radius of a moving non-air body, in every stance, of the shipped catalog and of the clean-room type fixture
+  (loaded through the catalog loader) is exact on 1/64, and each source has 1 to 8 classes. Both pass.
+- **A8-4. Wall split at the face.** `Scene::gap` (an x-range) is replaced by `Scene::wall_face`, the gap's west face.
+  Wall contact of a moving unit under test counts as `wallBefore` when its centre is west of the face and as
+  `wallInside` otherwise, past the gap included, exactly as `scenarios.js`' `choke` (`x < 32`). WP-C0 counted only
+  contact inside the gap's x-range, so evidence §2's `wallInside` numbers used the old rule.
+- **A8-5. Family line and bar row.** The family line follows `run.js sum`: `worstDetour` and `friendsDisplaced`
+  (maximum of the cases' `postsMoved`) for `blocked`, `flow`, `wallBefore`, `wallInside` for `choke` only,
+  `fillSecs` and `att` for `surround`. `run::bar_row` / `BAR_HEADER` print one row per seed set with the columns of
+  Amendment 6 (a) (choke flow sum and min case, surround attackers and fill time summed, enemy overlap, worst unit),
+  plus choke wall before/inside and blocked friends displaced (report columns); every `--cleanroom` report ends with
+  it. `tricky()` is `run.js`'s `TRICKY`: the 15 `t_*` defaults and its three variants.
+- **A8-6. Tests of the metrics.** Each metric has a unit test on hand-built input (meter trace for the wall split;
+  hand-built `SceneResult`s for `friendsDisplaced`, flow sum/min, attackers and fill sums, the bar row). A comparison
+  of the default scenes with the prototype's numbers waits for the `Cleanroom` pipeline (WP-C5): under `Horizon` the
+  numbers are expected to differ.
+- **A8-7. Evidence §2 not re-run.** A release build of the harness and three sets under a held gate lock exceed the
+  10-minute allowance; §2 stays as recorded (old wall-split rule, old family line), and the next table is
+  `Cleanroom`'s at WP-C5.
+- **A8-8. Stale citations.** `cleanroom/arcs.rs` → Amendment 3 A3-5, `cleanroom/fixed.rs` → Amendment 3 A3-2,
+  `fields/lattice.rs` → Amendment 4 A4-1; the fields' other "plan D-5" citations now name D-5′.

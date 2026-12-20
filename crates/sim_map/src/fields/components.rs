@@ -1,11 +1,18 @@
 //! Radius classes and the connected components of each (plan `2026-12-20-cleanroom-movement`
-//! D-5, §2.2; design CR-§3.1 route rule 1).
+//! D-5′ of Amendment 6 (c), §2.2; design CR-§3.1 route rule 1, "Radius classes are the exact
+//! unit radii").
 //!
 //! # Responsibility
-//! A [`RadiusClass`] is a terrain radius rounded up to the fine grid's quarter unit; a point is
-//! **passable** for it when the wall distance there is at least the class's clearance, less
-//! [`CLEARANCE_TOLERANCE`], and never a wall point. [`RadiusClasses`] is the set of classes a catalog needs, at most
-//! [`MAX_RADIUS_CLASSES`] (plan D-5 fails loudly above). [`ComponentLabels`] labels the
+//! A [`RadiusClass`] is a terrain radius on the wall-distance field's own scale, 1/64 world
+//! unit: exact for every radius that is a multiple of 1/64 (every radius the shipped catalog
+//! authors), rounded **up** to the next 1/64 otherwise. A point is **passable** for it when the
+//! wall distance there is at least the class's clearance, less [`CLEARANCE_TOLERANCE`], and
+//! never a wall point. The radius a unit is routed with is the radius the terrain clamp holds it
+//! to (D-5′): the clean-room clamp (WP-C5) must hold a unit to [`RadiusClass::radius`] of its
+//! class, the same value the route was planned with, never a differently rounded one.
+//! [`RadiusClasses`] is the set of classes a catalog needs, at most [`MAX_RADIUS_CLASSES`]
+//! (D-5′ fails loudly above, and an owner question decides whether to merge classes).
+//! [`ComponentLabels`] labels the
 //! passable points of one class by connected component and answers the route's snap: the
 //! point of a component nearest to a goal, and the passable point nearest to a unit that stands
 //! just off the passable set.
@@ -21,9 +28,9 @@ use sim_types::{SimScalar, SimVec2};
 
 use super::lattice::FineLattice;
 use super::wall_distance::WallDistanceField;
-use super::{FieldError, WALL_UNITS_PER_STEP};
+use super::{FieldError, WALL_UNITS_PER_WORLD};
 
-/// The most radius classes a catalog may need (plan D-5).
+/// The most radius classes a catalog may need (plan D-5′, Amendment 6 (c)).
 pub const MAX_RADIUS_CLASSES: usize = 8;
 
 /// Slack under a class's clearance that still counts as passable, in 1/64 world units: 3/64
@@ -31,13 +38,18 @@ pub const MAX_RADIUS_CLASSES: usize = 8;
 /// quantisation, so a disc exactly as wide as a gap still fits it.
 pub const CLEARANCE_TOLERANCE: i32 = 3;
 
-/// The largest terrain radius accepted, in quarter units (64 world units).
-const MAX_RADIUS_QUARTERS: i64 = 256;
+/// The largest terrain radius accepted, in 1/64 world units (64 world units).
+const MAX_RADIUS_SIXTY_FOURTHS: i64 = 64 * 64;
 
-/// A terrain radius rounded up to a quarter world unit (plan D-5).
+/// Raw Q32.32 bits below the field's 1/64 scale: a radius whose raw value has none of them set
+/// is a whole number of 1/64 units and its class is exact.
+const BELOW_SIXTY_FOURTH_MASK: i64 = (1 << 26) - 1;
+
+/// A terrain radius in 1/64 world units, rounded up only where it is not a multiple of 1/64
+/// (plan D-5′, Amendment 6 (c)).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct RadiusClass {
-    /// The rounded radius in 1/64 world units (a multiple of 16).
+    /// The class radius in 1/64 world units: `⌈64·radius⌉`.
     clearance: i32,
 }
 
@@ -45,7 +57,8 @@ impl RadiusClass {
     /// The class of a point-sized body: any open point is passable.
     pub const ZERO: Self = Self { clearance: 0 };
 
-    /// The class of a terrain radius in world units: `⌈4·radius⌉` quarter units.
+    /// The class of a terrain radius in world units: `⌈64·radius⌉` 1/64 units, which is the
+    /// radius itself whenever it is a multiple of 1/64 ([`Self::is_exact_for`]).
     ///
     /// # Errors
     /// [`FieldError::InvalidRadius`] for a negative radius or one above 64 world units.
@@ -55,19 +68,36 @@ impl RadiusClass {
         if raw < 0 {
             return Err(invalid);
         }
-        let quarters = (i128::from(raw) * 4 + 0xFFFF_FFFF) >> 32;
-        let quarters = i64::try_from(quarters).map_err(|_| invalid)?;
-        if quarters > MAX_RADIUS_QUARTERS {
+        let units = i128::from(raw) * i128::from(WALL_UNITS_PER_WORLD);
+        let sixty_fourths = (units + 0xFFFF_FFFF) >> 32;
+        let sixty_fourths = i64::try_from(sixty_fourths).map_err(|_| invalid)?;
+        if sixty_fourths > MAX_RADIUS_SIXTY_FOURTHS {
             return Err(invalid);
         }
-        let clearance = i32::try_from(quarters).map_err(|_| invalid)? * WALL_UNITS_PER_STEP;
+        let clearance = i32::try_from(sixty_fourths).map_err(|_| invalid)?;
         Ok(Self { clearance })
     }
 
-    /// The rounded radius in 1/64 world units.
+    /// Whether `radius` (world units) is a whole number of 1/64 units, so that its class holds
+    /// it without rounding. A radius for which this is false is rounded up by
+    /// [`Self::from_terrain_radius`] by less than 1/64.
+    #[must_use]
+    pub const fn is_exact_for(radius: SimScalar) -> bool {
+        radius.raw() & BELOW_SIXTY_FOURTH_MASK == 0
+    }
+
+    /// The class radius in 1/64 world units: the clearance a point needs (less
+    /// [`CLEARANCE_TOLERANCE`]) to be passable.
     #[must_use]
     pub const fn clearance(self) -> i32 {
         self.clearance
+    }
+
+    /// The class radius in world units. Route and terrain clamp use this one value (D-5′): it
+    /// equals the unit's terrain radius when that is exact ([`Self::is_exact_for`]).
+    #[must_use]
+    pub fn radius(self) -> SimScalar {
+        SimScalar::from_raw(i64::from(self.clearance) << 26)
     }
 
     /// Whether point `index` of `field` is passable for this class: an open point (positive
@@ -188,7 +218,7 @@ impl ComponentLabels {
     /// component. This is route rule 1's snap: a goal outside the unit's component is replaced
     /// by it.
     // PERFORMANCE RATIONALE:
-    // Why: A snap happens once per (goal, component) and the route layer caches it (plan D-5);
+    // Why: A snap happens once per (goal, component) and the route layer caches it (plan D-5′);
     // a bounded ring search needs a fallback for goals far from the component anyway.
     // What: One linear scan of the labels with integer distances.
     // Trade-off: O(points) per uncached snap, against a spatial index rebuilt per belief version.
@@ -259,22 +289,50 @@ mod tests {
         SimScalar::from_raw(quarters << 30)
     }
 
+    /// Radius in 1/64 world units.
+    fn r64(sixty_fourths: i64) -> SimScalar {
+        SimScalar::from_raw(sixty_fourths << 26)
+    }
+
     #[test]
-    fn radii_round_up_to_quarter_units() -> Result<(), FieldError> {
+    fn classes_are_the_exact_radius_in_sixty_fourths() -> Result<(), FieldError> {
         assert_eq!(
             RadiusClass::from_terrain_radius(SimScalar::ZERO)?.clearance(),
             0
         );
         assert_eq!(RadiusClass::from_terrain_radius(q(2))?.clearance(), 32);
+        // Every multiple of 1/64 is its own class, and its radius round-trips exactly.
+        for sixty_fourths in [1, 20, 24, 32, 36, 60, 4096] {
+            let radius = r64(sixty_fourths);
+            assert!(RadiusClass::is_exact_for(radius));
+            let class = RadiusClass::from_terrain_radius(radius)?;
+            assert_eq!(i64::from(class.clearance()), sixty_fourths);
+            assert_eq!(class.radius(), radius);
+        }
+        // Off the 1/64 scale the class rounds up by less than 1/64, and says so.
         let just_over = SimScalar::from_raw((2 << 30) + 1);
-        assert_eq!(RadiusClass::from_terrain_radius(just_over)?.clearance(), 48);
-        let three_eighths = SimScalar::from_raw(3 << 29);
+        assert!(!RadiusClass::is_exact_for(just_over));
+        assert_eq!(RadiusClass::from_terrain_radius(just_over)?.clearance(), 33);
+        let just_under = SimScalar::from_raw((2 << 30) - 1);
         assert_eq!(
-            RadiusClass::from_terrain_radius(three_eighths)?.clearance(),
+            RadiusClass::from_terrain_radius(just_under)?.clearance(),
             32
         );
         assert!(RadiusClass::from_terrain_radius(-SimScalar::EPSILON).is_err());
+        assert!(RadiusClass::from_terrain_radius(SimScalar::from_raw((64 << 32) + 1)).is_err());
         assert!(RadiusClass::from_terrain_radius(SimScalar::from_i32(65)).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn three_eighths_and_one_half_are_distinct_classes() -> Result<(), FieldError> {
+        let three_eighths = RadiusClass::from_terrain_radius(r64(24))?;
+        let half = RadiusClass::from_terrain_radius(q(2))?;
+        assert_ne!(three_eighths, half);
+        assert_eq!(three_eighths.clearance(), 24);
+        let set = RadiusClasses::from_radii([q(2), r64(24), q(2)])?;
+        assert_eq!(set.as_slice(), &[three_eighths, half]);
+        assert_eq!(set.class_of(r64(24)), Some(three_eighths));
         Ok(())
     }
 
@@ -282,14 +340,54 @@ mod tests {
     fn more_than_eight_classes_fail_loudly() -> Result<(), FieldError> {
         let eight = RadiusClasses::from_radii((1..=8).map(q))?;
         assert_eq!(eight.as_slice().len(), 8);
-        let dup = RadiusClasses::from_radii([q(1), q(1), SimScalar::from_raw(1 << 29)])?;
-        assert_eq!(dup.as_slice().len(), 1, "0.125 rounds up to the 0.25 class");
+        let dup = RadiusClasses::from_radii([q(1), q(1), r64(16)])?;
+        assert_eq!(dup.as_slice().len(), 1, "0.25 three times is one class");
+        let near = RadiusClasses::from_radii([q(1), SimScalar::from_raw(1 << 29)])?;
+        assert_eq!(
+            near.as_slice().len(),
+            2,
+            "0.125 no longer joins the 0.25 class"
+        );
         assert_eq!(
             RadiusClasses::from_radii((1..=9).map(q)),
             Err(FieldError::TooManyRadiusClasses { count: 9 })
         );
         assert_eq!(eight.class_of(q(3)).map(RadiusClass::clearance), Some(48));
         assert_eq!(eight.class_of(q(20)), None);
+        assert_eq!(eight.class_of(r64(47)), None);
+        Ok(())
+    }
+
+    /// A 33x33-point lattice whose band `12 ≤ x + y ≤ 52` is wall except a 45° channel, the
+    /// lines `1 ≤ x − y ≤ 4`, joining two open rooms. The channel's walls are the lines
+    /// `x − y = 0` and `5`, `5/√2` steps (0.884 world units) apart; its middle lines lie
+    /// `√2` steps (22/64 stored) from the nearest wall points.
+    fn diagonal_channel() -> Result<WallDistanceField, FieldError> {
+        let lattice = FineLattice::with_points(33, 33)?;
+        let mut mask = WallMask::open(lattice);
+        for y in 0..33_u32 {
+            for x in 0..33_u32 {
+                let (sum, diff) = (i64::from(x + y), i64::from(x) - i64::from(y));
+                if (12..=52).contains(&sum) && !(1..=4).contains(&diff) {
+                    mask.set(y * 33 + x);
+                }
+            }
+        }
+        Ok(WallDistanceField::build(&mask))
+    }
+
+    #[test]
+    fn a_gap_narrower_than_one_unit_passes_three_eighths_but_not_one_half() -> Result<(), FieldError>
+    {
+        let field = diagonal_channel()?;
+        let small = ComponentLabels::build(&field, RadiusClass::from_terrain_radius(r64(24))?);
+        let half = ComponentLabels::build(&field, RadiusClass::from_terrain_radius(q(2))?);
+        let (a, b) = (0, 33 * 33 - 1);
+        assert_eq!(small.count(), 1);
+        assert_eq!(small.label(a), small.label(b));
+        assert_eq!(half.count(), 2);
+        assert_ne!(half.label(a), half.label(b));
+        assert!(half.label(a) != 0 && half.label(b) != 0);
         Ok(())
     }
 

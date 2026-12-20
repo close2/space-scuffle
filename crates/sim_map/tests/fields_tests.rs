@@ -376,9 +376,61 @@ fn a_one_cell_gap_fits_half_unit_radii_and_closes_for_larger_ones() -> TestResul
     let larger = ComponentLabels::build(&field, class(3)?);
     assert_eq!(half.count(), 1, "radius 0.5 fits a 1-unit gap exactly");
     assert_eq!(larger.count(), 2, "radius 0.75 does not");
-    // Three-eighths rounds up to the half-unit class and fits too.
+    // Three-eighths is its own class (plan D-5′, Amendment 6 (c)) and fits too.
     let three_eighths = RadiusClass::from_terrain_radius(SimScalar::from_raw(3 << 29))?;
-    assert_eq!(three_eighths, class(2)?);
+    assert_ne!(three_eighths, class(2)?);
+    assert_eq!(three_eighths.clearance(), 24);
+    assert_eq!(ComponentLabels::build(&field, three_eighths).count(), 1);
+    Ok(())
+}
+
+/// A 61x61-point lattice (a 15x15 map's) whose band `24 ≤ x + y ≤ 96` is wall except a 45°
+/// channel, the lines `1 ≤ x − y ≤ 4`, between two open rooms. The channel's walls are the lines
+/// `x − y = 0` and `5`: 5/√2 steps, 0.884 world units apart, wider than a radius-0.375 body
+/// (0.75) and narrower than a radius-0.5 one (1.0). On the quarter lattice the middle lines
+/// lie √2 steps (22/64 stored) from the walls: at least 24/64 less the tolerance, below 32/64
+/// less it. An axis-aligned gap cannot separate the two classes on this lattice (its stored
+/// distances are whole steps, 16/64 or 32/64), so the channel is diagonal.
+fn diagonal_channel() -> Result<WallDistanceField, FieldError> {
+    let lattice = FineLattice::with_points(61, 61)?;
+    let mut mask = WallMask::open(lattice);
+    for y in 0..61_u32 {
+        for x in 0..61_u32 {
+            let (sum, diff) = (i64::from(x + y), i64::from(x) - i64::from(y));
+            if (24..=96).contains(&sum) && !(1..=4).contains(&diff) {
+                mask.set(y * 61 + x);
+            }
+        }
+    }
+    Ok(WallDistanceField::build(&mask))
+}
+
+#[test]
+fn a_gap_that_fits_three_eighths_but_not_one_half_connects_only_the_smaller_class() -> TestResult {
+    let field = diagonal_channel()?;
+    let three_eighths = RadiusClass::from_terrain_radius(SimScalar::from_raw(3 << 29))?;
+    let half = class(2)?;
+    let lattice = field.lattice();
+    let start = lattice.index(4, 4).ok_or("on the lattice")?;
+    let goal = lattice.index(56, 56).ok_or("on the lattice")?;
+    // Components.
+    let small = ComponentLabels::build(&field, three_eighths);
+    assert_eq!(small.count(), 1);
+    assert_eq!(small.label(start), small.label(goal));
+    let large = ComponentLabels::build(&field, half);
+    assert_eq!(large.count(), 2);
+    assert!(large.label(start) != 0 && large.label(goal) != 0);
+    assert_ne!(large.label(start), large.label(goal));
+    // Cost field: the route goes through the channel for 0.375 and not for 0.5.
+    let small_costs = CostField::build(&field, three_eighths, goal)?;
+    let through = lattice.index(32, 30).ok_or("on the lattice")?;
+    assert!(three_eighths.passable(&field, through));
+    assert!(!half.passable(&field, through));
+    assert!(small_costs.cost(through).is_some());
+    assert!(small_costs.cost(start).is_some());
+    let large_costs = CostField::build(&field, half, goal)?;
+    assert_eq!(large_costs.cost(through), None);
+    assert_eq!(large_costs.cost(start), None);
     Ok(())
 }
 

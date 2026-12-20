@@ -10,7 +10,7 @@
 //! needs both orthogonal neighbours passable (no corner cutting).
 //!
 //! [`CostFieldBuilder`] runs the search in slices, each bounded by a number of points
-//! **expanded** (plan D-5, CR-§5 hard part 4): the route layer spends a per-tick budget of
+//! **expanded** (plan D-5′ of Amendment 6 (c), CR-§5 hard part 4): the route layer spends a per-tick budget of
 //! work, never of time.
 //!
 //! # Integer forms

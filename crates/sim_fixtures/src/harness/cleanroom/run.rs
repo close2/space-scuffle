@@ -574,7 +574,7 @@ fn known_to_player0(world: &SimWorld, scene: &Scene, index: usize) -> bool {
 pub fn run_scene(scene: &Scene, options: &RunOptions) -> Result<SceneResult, HarnessError> {
     let built = build_world(scene, options)?;
     let (mut world, ids, structures) = (built.world, built.ids, built.structures);
-    let mut meter = CleanroomMeter::new(ids.len(), &scene.movers, scene.gap);
+    let mut meter = CleanroomMeter::new(ids.len(), &scene.movers, scene.wall_face);
     let mut walls = Walls::of(&world);
     meter.place(&sample_world(&world, &ids, &walls, &[]));
     let mut state = State {
@@ -688,8 +688,20 @@ pub struct FamilySummary {
     pub pushed_out: u32,
     /// Scene-reported holder displacement.
     pub hold_moved: f64,
-    /// Family extras (`fillSecs`, `att`, `worstDetour`, `flow`) as printed.
-    pub extras: Vec<String>,
+    /// `blocked`: the largest detour of a case (`worstDetour`).
+    pub worst_detour: f64,
+    /// `blocked`: the largest distance the posts of a case moved, summed over its posts
+    /// (`friendsDisplaced`, the maximum of the cases' `postsMoved`; plan Amendment 6 (f)).
+    pub friends_displaced: f64,
+    /// `choke`: each case's flow, units per second (`flow`), in case order.
+    pub flows: Vec<f64>,
+    /// `surround`: each case's attackers at the end (`attacking`), in case order.
+    pub attackers: Vec<u32>,
+    /// `surround`: each case's attacker count after the case's targets are subtracted
+    /// (`units − m`), the denominator `run.js` prints after `att=`.
+    pub attacker_slots: Vec<u32>,
+    /// `surround`: each case's seconds from first contact to 90 % of peak (`fillSecs`).
+    pub fills: Vec<f64>,
     /// The incomplete cases, verbatim.
     pub notes: Vec<String>,
 }
@@ -750,51 +762,195 @@ pub fn summary(results: &[SceneResult]) -> Vec<FamilySummary> {
             a.incomplete += 1;
             a.notes.push(format!("{} -> {}", r.params, r.line()));
         }
-        let extra = match r.name.as_str() {
-            "surround" => Some(format!(
-                "fill={} att={}/{}",
-                r.text("fillSecs").unwrap_or("?"),
-                r.text("attacking").unwrap_or("?"),
-                r.units - r.foes
-            )),
-            "blocked" => r.text("detour").map(|d| format!("detour={d}")),
-            "choke" => r.text("flow").map(|f| format!("flow={f}")),
-            _ => None,
-        };
-        a.extras.extend(extra);
+        family_columns(a, r);
     }
     out
 }
 
+/// Adds `r`'s family-specific columns to `a`, as `run.js`'s `summary` keeps them.
+fn family_columns(a: &mut FamilySummary, r: &SceneResult) {
+    match r.name.as_str() {
+        "surround" => {
+            #[expect(
+                clippy::cast_possible_truncation,
+                clippy::cast_sign_loss,
+                reason = "a count"
+            )]
+            let attacking = r.check("attacking").unwrap_or(0.0) as u32;
+            a.attackers.push(attacking);
+            a.attacker_slots.push(r.units.saturating_sub(r.foes));
+            a.fills.push(r.check("fillSecs").unwrap_or(0.0));
+        }
+        "blocked" => {
+            a.worst_detour = a.worst_detour.max(r.check("detour").unwrap_or(0.0));
+            a.friends_displaced = a
+                .friends_displaced
+                .max(r.check("postsMoved").unwrap_or(0.0));
+        }
+        "choke" => a.flows.push(r.check("flow").unwrap_or(0.0)),
+        _ => {}
+    }
+}
+
+/// Joins `values` with commas, as JavaScript prints an array.
+fn joined<T: std::fmt::Display>(values: &[T]) -> String {
+    values
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
 impl FamilySummary {
-    /// The family's line as `run.js sum` prints it, plus the wall split and penetration.
+    /// Reversals per 1000 unit-ticks (`rev/1k`).
+    #[must_use]
+    pub fn rev_per_1k(&self) -> f64 {
+        self.per_1k(self.rev)
+    }
+
+    fn per_1k(&self, v: u32) -> f64 {
+        let k = self.unit_ticks / 1000.0;
+        if k > 0.0 {
+            f64::from(v) / k
+        } else {
+            0.0
+        }
+    }
+
+    /// `choke`: the flows summed over the cases (plan Amendment 6 (a), "flow per case").
+    #[must_use]
+    pub fn flow_sum(&self) -> f64 {
+        self.flows.iter().sum()
+    }
+
+    /// `choke`: the smallest case flow, or `None` without a choke case.
+    #[must_use]
+    pub fn flow_min(&self) -> Option<f64> {
+        self.flows.iter().copied().reduce(f64::min)
+    }
+
+    /// `surround`: the attackers summed over the cases (plan Amendment 6 (a)).
+    #[must_use]
+    pub fn attackers_sum(&self) -> u32 {
+        self.attackers.iter().sum()
+    }
+
+    /// `surround`: the fill times summed over the cases, seconds (plan Amendment 6 (a)).
+    #[must_use]
+    pub fn fill_sum(&self) -> f64 {
+        self.fills.iter().sum()
+    }
+
+    /// The family's line as `run.js sum` prints it (its family columns: `fillSecs`/`att`,
+    /// `worstDetour`/`friendsDisplaced`, `flow`/`wallBefore`/`wallInside`), plus the terrain
+    /// penetration.
     #[must_use]
     pub fn line(&self) -> String {
-        let k = self.unit_ticks / 1000.0;
-        let per = |v: u32| if k > 0.0 { f64::from(v) / k } else { 0.0 };
-        format!(
+        let mut line = format!(
             "{:<9} cases={} incomplete={} rev/1k={:.2} revMax={} flips/1k={:.2} wall/1k={:.1} \
-             wallBefore={} wallInside={} stuck/1k={:.1} maxOv={:.3} ovBig={} enemyOv={:.3} \
-             wallPen={:.3} pushedOut={} holdMoved={:.4} {}",
+             stuck/1k={:.1} maxOv={:.3} ovBig={} enemyOv={:.3} wallPen={:.3} pushedOut={} \
+             holdMoved={:.4}",
             self.family,
             self.cases,
             self.incomplete,
-            per(self.rev),
+            self.rev_per_1k(),
             self.rev_max,
-            per(self.flips),
-            per(self.wall),
-            self.wall_before,
-            self.wall_inside,
-            per(self.stuck),
+            self.per_1k(self.flips),
+            self.per_1k(self.wall),
+            self.per_1k(self.stuck),
             self.max_ov,
             self.ov_big,
             self.enemy_ov,
             self.wall_pen,
             self.pushed_out,
             self.hold_moved,
-            self.extras.join(" "),
-        )
+        );
+        let att: Vec<String> = self
+            .attackers
+            .iter()
+            .zip(&self.attacker_slots)
+            .map(|(a, s)| format!("{a}/{s}"))
+            .collect();
+        match self.family.as_str() {
+            "surround" => {
+                let _ = write!(
+                    line,
+                    " fillSecs={} att={}",
+                    joined(&self.fills),
+                    att.join(",")
+                );
+            }
+            "blocked" => {
+                let _ = write!(
+                    line,
+                    " worstDetour={} friendsDisplaced={}",
+                    self.worst_detour, self.friends_displaced
+                );
+            }
+            "choke" => {
+                let _ = write!(
+                    line,
+                    " flow={} wallBefore={} wallInside={}",
+                    joined(&self.flows),
+                    self.wall_before,
+                    self.wall_inside
+                );
+            }
+            _ => {}
+        }
+        line
     }
+}
+
+/// The header of the bar table of plan Amendment 6 (a), one row per seed set ([`bar_row`]).
+pub const BAR_HEADER: &str = "| Set | Choke rev/1k · worst · maxOv · flow sum (min case) · \
+wall before/inside | Surround unfinished · rev/1k · att sum · fill sum · enemyOv · maxOv · worst \
+| Firing unfinished · rev/1k · worst | Head-on rev/1k · worst | Fog rev/1k · worst | Blocked \
+detour · friends displaced |\n|---|---|---|---|---|---|---|";
+
+/// One row of the bar table of plan Amendment 6 (a) for the seed set `set` from its family
+/// summaries ([`summary`]): per family the columns its bars read, `—` for a family the set
+/// lacks. "worst" is the worst unit's reversals (`revMax`), "unfinished" the incomplete cases.
+#[must_use]
+pub fn bar_row(set: &str, families: &[FamilySummary]) -> String {
+    let find = |name: &str| families.iter().find(|f| f.family == name);
+    let cell = |name: &str, f: &dyn Fn(&FamilySummary) -> String| {
+        find(name).map_or_else(|| "—".to_owned(), f)
+    };
+    let choke = cell("choke", &|f| {
+        format!(
+            "{:.2} · {} · {:.3} · {:.2} ({:.2}) · {}/{}",
+            f.rev_per_1k(),
+            f.rev_max,
+            f.max_ov,
+            f.flow_sum(),
+            f.flow_min().unwrap_or(0.0),
+            f.wall_before,
+            f.wall_inside
+        )
+    });
+    let surround = cell("surround", &|f| {
+        format!(
+            "{} · {:.2} · {} · {:.1} · {:.3} · {:.3} · {}",
+            f.incomplete,
+            f.rev_per_1k(),
+            f.attackers_sum(),
+            f.fill_sum(),
+            f.enemy_ov,
+            f.max_ov,
+            f.rev_max
+        )
+    });
+    let firing = cell("firing", &|f| {
+        format!("{} · {:.2} · {}", f.incomplete, f.rev_per_1k(), f.rev_max)
+    });
+    let rev_worst = |f: &FamilySummary| format!("{:.2} · {}", f.rev_per_1k(), f.rev_max);
+    let headon = cell("headon", &rev_worst);
+    let fog = cell("fog", &rev_worst);
+    let blocked = cell("blocked", &|f| {
+        format!("{:.3} · {:.3}", f.worst_detour, f.friends_displaced)
+    });
+    format!("| {set} | {choke} | {surround} | {firing} | {headon} | {fog} | {blocked} |")
 }
 
 #[cfg(test)]
@@ -852,5 +1008,120 @@ mod tests {
         assert_eq!(lines.len(), 2);
         assert_eq!(lines[0].incomplete, 1);
         assert!(lines[0].line().starts_with("choke"));
+    }
+
+    /// A finished case of `name` with the given scene columns.
+    fn case(name: &str, units: u32, foes: u32, checks: &[(&str, &str)]) -> SceneResult {
+        SceneResult {
+            name: name.to_owned(),
+            params: "{}".to_owned(),
+            ticks: 100,
+            timed_out: false,
+            units,
+            row: CleanroomRow::default(),
+            checks: checks
+                .iter()
+                .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+                .collect(),
+            foes,
+            mortal: false,
+        }
+    }
+
+    #[test]
+    fn friends_displaced_is_the_largest_case_posts_moved() {
+        let lines = summary(&[
+            case(
+                "blocked",
+                4,
+                0,
+                &[("detour", "1.051"), ("postsMoved", "0.02")],
+            ),
+            case(
+                "blocked",
+                4,
+                0,
+                &[("detour", "1.2"), ("postsMoved", "0.125")],
+            ),
+            case("blocked", 4, 0, &[("detour", "1.1"), ("postsMoved", "0")]),
+        ]);
+        assert!((lines[0].friends_displaced - 0.125).abs() < 1e-12);
+        assert!((lines[0].worst_detour - 1.2).abs() < 1e-12);
+        assert!(lines[0]
+            .line()
+            .ends_with(" worstDetour=1.2 friendsDisplaced=0.125"));
+    }
+
+    #[test]
+    fn choke_flows_and_wall_split_sum_over_the_cases() {
+        let mut a = case("choke", 40, 0, &[("flow", "11.31")]);
+        a.row.wall_before = 10;
+        a.row.wall_inside = 80;
+        let mut b = case("choke", 20, 0, &[("flow", "9.5")]);
+        b.row.wall_before = 5;
+        b.row.wall_inside = 5;
+        let lines = summary(&[a, b]);
+        let choke = &lines[0];
+        assert!((choke.flow_sum() - 20.81).abs() < 1e-9);
+        assert_eq!(choke.flow_min(), Some(9.5));
+        assert_eq!((choke.wall_before, choke.wall_inside), (15, 85));
+        assert!(choke
+            .line()
+            .ends_with(" flow=11.31,9.5 wallBefore=15 wallInside=85"));
+        assert_eq!(FamilySummary::default().flow_min(), None);
+    }
+
+    #[test]
+    fn surround_attackers_and_fill_times_sum_over_the_cases() {
+        let lines = summary(&[
+            case(
+                "surround",
+                20,
+                6,
+                &[("attacking", "12"), ("fillSecs", "2.5")],
+            ),
+            case("surround", 30, 6, &[("attacking", "17"), ("fillSecs", "4")]),
+        ]);
+        let s = &lines[0];
+        assert_eq!(s.attackers_sum(), 29);
+        assert!((s.fill_sum() - 6.5).abs() < 1e-12);
+        assert!(s.line().ends_with(" fillSecs=2.5,4 att=12/14,17/24"));
+    }
+
+    #[test]
+    fn the_bar_row_has_the_columns_of_amendment_six() {
+        let mut choke = case("choke", 40, 0, &[("flow", "11.31")]);
+        choke.row.rev_max = 1;
+        choke.row.max_ov = 0.338;
+        choke.row.wall_before = 15;
+        choke.row.wall_inside = 85;
+        let mut surround = case(
+            "surround",
+            20,
+            6,
+            &[
+                ("attacking", "12"),
+                ("fillSecs", "2.5"),
+                ("stillMoving", "0"),
+            ],
+        );
+        surround.row.enemy_ov = 0.025;
+        surround.row.rev_max = 13;
+        let families = summary(&[
+            choke,
+            surround,
+            case("blocked", 4, 0, &[("detour", "1.051"), ("postsMoved", "0")]),
+        ]);
+        let row = bar_row("dev", &families);
+        assert_eq!(
+            row,
+            "| dev | 0.00 · 1 · 0.338 · 11.31 (11.31) · 15/85 | \
+             0 · 0.00 · 12 · 2.5 · 0.025 · 0.000 · 13 | — | — | — | 1.051 · 0.000 |"
+        );
+        let columns = |line: &str| line.matches('|').count();
+        assert_eq!(
+            columns(&row),
+            columns(BAR_HEADER.lines().next().unwrap_or(""))
+        );
     }
 }

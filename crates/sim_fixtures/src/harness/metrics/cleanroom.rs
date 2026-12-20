@@ -10,7 +10,9 @@
 //!   summed and maximised over the scene's units under test (`rev`, `revMax`);
 //! - **side flips**: see [`SIDE_SINE`];
 //! - **stalled unit-ticks** (`stuck`): a moving unit slower than a quarter of its wanted speed;
-//! - **wall contact** (`wall`) of moving units, split before and inside the scene's gap;
+//! - **wall contact** (`wall`) of moving units, split at the scene's wall face into before it
+//!   (`wallBefore`, centre west of the face) and inside or past it (`wallInside`), as
+//!   `scenarios.js`' `choke` splits it at `x < 32`;
 //! - **overlap**: the largest friendly overlap share of the radius sum (`maxOv`), the friendly
 //!   pair-ticks above 0.2 (`ovBig`), the largest enemy overlap (`enemyOv`); **terrain
 //!   penetration** (`wallPen`), the deepest a disc reached past a wall;
@@ -183,9 +185,9 @@ pub struct CleanroomRow {
     pub flips: u32,
     /// Wall-contact unit-ticks of moving units under test.
     pub wall: u32,
-    /// Of those, before the scene's gap.
+    /// Of those, with the centre west of the scene's wall face (`wallBefore`).
     pub wall_before: u32,
-    /// Of those, inside the scene's gap.
+    /// Of those, with the centre at or past the scene's wall face (`wallInside`).
     pub wall_inside: u32,
     /// Stalled unit-ticks of the units under test.
     pub stuck: u32,
@@ -214,20 +216,20 @@ pub struct CleanroomRow {
 pub struct CleanroomMeter {
     tracks: Vec<UnitTrack>,
     movers: Vec<usize>,
-    gap: Option<(f64, f64)>,
+    face: Option<f64>,
     row: CleanroomRow,
     tick: u32,
 }
 
 impl CleanroomMeter {
-    /// A meter for `units` units, of which `movers` (indices) are under test; `gap` is the x-range
-    /// splitting wall contact.
+    /// A meter for `units` units, of which `movers` (indices) are under test; `face` is the x of
+    /// the gap's west face, world units, splitting wall contact.
     #[must_use]
-    pub fn new(units: usize, movers: &[usize], gap: Option<(f64, f64)>) -> Self {
+    pub fn new(units: usize, movers: &[usize], face: Option<f64>) -> Self {
         Self {
             tracks: vec![UnitTrack::default(); units],
             movers: movers.to_vec(),
-            gap,
+            face,
             row: CleanroomRow::default(),
             tick: 0,
         }
@@ -306,10 +308,10 @@ impl CleanroomMeter {
                 track.wall += 1;
                 if mover {
                     self.row.wall += 1;
-                    if let Some((x0, x1)) = self.gap {
-                        if sample.position.0 < x0 {
+                    if let Some(face) = self.face {
+                        if sample.position.0 < face {
                             self.row.wall_before += 1;
-                        } else if sample.position.0 <= x1 {
+                        } else {
                             self.row.wall_inside += 1;
                         }
                     }
@@ -658,7 +660,7 @@ mod tests {
     fn play(trace: &[Vec<(f64, f64, Mode)>], edit: impl Fn(usize, &mut Sample)) -> CleanroomMeter {
         let units = trace[0].len();
         let movers: Vec<usize> = (0..units).collect();
-        let mut meter = CleanroomMeter::new(units, &movers, Some((10.0, 12.0)));
+        let mut meter = CleanroomMeter::new(units, &movers, Some(10.0));
         for tick in trace {
             let samples: Vec<Sample> = tick
                 .iter()
@@ -726,20 +728,25 @@ mod tests {
     }
 
     #[test]
-    fn wall_contact_of_movers_splits_before_and_inside_the_gap_and_depth_is_kept() {
+    fn wall_contact_of_movers_splits_at_the_wall_face_and_depth_is_kept() {
         use Mode::{Idle, Move};
-        let trace = vec![
-            vec![(9.0, 0.0, Move), (11.0, 0.0, Move), (13.0, 0.0, Idle)],
-            vec![(9.0, 0.0, Move), (11.0, 0.0, Move), (13.0, 0.0, Idle)],
+        // The face is at x = 10 (`play`): one mover before it, one inside the gap, one past the
+        // gap (still `wallInside`, as `scenarios.js` counts every `x >= 32`), one idle.
+        let tick = vec![
+            (9.0, 0.0, Move),
+            (11.0, 0.0, Move),
+            (30.0, 0.0, Move),
+            (13.0, 0.0, Idle),
         ];
+        let trace = vec![tick.clone(), tick];
         // Every unit's disc touches a wall; the second reaches 0.1 into it.
         let row = play(&trace, |i, s| {
             s.wall_distance = if i == 1 { 0.4 } else { 0.5 };
         })
         .finish();
-        assert_eq!(row.wall, 4, "the idle unit's contact is not counted");
+        assert_eq!(row.wall, 6, "the idle unit's contact is not counted");
         assert_eq!(row.wall_before, 2);
-        assert_eq!(row.wall_inside, 2);
+        assert_eq!(row.wall_inside, 4);
         assert!((row.wall_pen - 0.1).abs() < 1e-12);
     }
 

@@ -418,9 +418,11 @@ pub struct Scene {
     pub movers: Vec<usize>,
     /// What the scene watches.
     pub watch: Watch,
-    /// The x-range of the scene's gap, world units, splitting wall contact into before and inside
-    /// it (DESIGN.md §6 row 2); `None` for a scene without one.
-    pub gap: Option<(f64, f64)>,
+    /// The x of the west face of the scene's gap, world units: wall contact of a moving unit
+    /// whose centre is west of it counts as before the gap, at or past it as inside, as
+    /// `scenarios.js`' `choke` splits `wallBefore` / `wallInside` at its face `x = 32`
+    /// (DESIGN.md §6 row 2); `None` for a scene without a gap.
+    pub wall_face: Option<f64>,
 }
 
 /// The prototype's default `sim.sight`, world units.
@@ -448,7 +450,7 @@ impl<'a> Builder<'a> {
                 max_ticks: 0,
                 movers: Vec::new(),
                 watch: Watch::Plug { units: Vec::new() },
-                gap: None,
+                wall_face: None,
             },
             types,
         }
@@ -698,7 +700,7 @@ fn choke(p: &Params, types: &TypeTable) -> Result<Scene, HarnessError> {
             to: point(52.0, 16.0),
         },
     );
-    b.scene.gap = Some((32.0, 32.0 + len));
+    b.scene.wall_face = Some(32.0);
     let watch = Watch::Through {
         units: us.clone(),
         exit_x: 32.0 + len,
@@ -888,7 +890,7 @@ fn crowd400(p: &Params, types: &TypeTable) -> Result<Scene, HarnessError> {
             to: point(75.0, 24.0),
         },
     );
-    b.scene.gap = Some((48.0, 51.0));
+    b.scene.wall_face = Some(48.0);
     let watch = Watch::Through {
         units: us.clone(),
         exit_x: 51.0,
@@ -952,7 +954,7 @@ fn t_plug(p: &Params, types: &TypeTable) -> Result<Scene, HarnessError> {
             to: point(42.0, 15.0),
         },
     );
-    b.scene.gap = Some((20.0, 30.0));
+    b.scene.wall_face = Some(20.0);
     let watch = Watch::Plug { units: us.clone() };
     Ok(b.finish(900, us, watch))
 }
@@ -982,7 +984,7 @@ fn t_corridor(p: &Params, types: &TypeTable) -> Result<Scene, HarnessError> {
             to: point(10.0, 15.0),
         },
     );
-    b.scene.gap = Some((32.0 - len / 2.0, 32.0 + len / 2.0));
+    b.scene.wall_face = Some(32.0 - len / 2.0);
     let us: Vec<usize> = a.into_iter().chain(group_b).collect();
     let watch = Watch::Arrive {
         units: us.clone(),
@@ -1011,7 +1013,7 @@ fn t_sleeper(p: &Params, types: &TypeTable) -> Result<Scene, HarnessError> {
             to: point(42.0, 15.0),
         },
     );
-    b.scene.gap = Some((18.0, 32.0));
+    b.scene.wall_face = Some(18.0);
     let watch = Watch::Sleeper {
         units: us.clone(),
         sleepers,
@@ -1066,7 +1068,7 @@ fn t_mixed(p: &Params, types: &TypeTable) -> Result<Scene, HarnessError> {
             to: point(50.0, 20.0),
         },
     );
-    b.scene.gap = Some((30.0, 33.0));
+    b.scene.wall_face = Some(30.0);
     let watch = Watch::Mixed { small, big };
     Ok(b.finish(1200, us, watch))
 }
@@ -1157,7 +1159,7 @@ fn t_holdchoke(p: &Params, types: &TypeTable) -> Result<Scene, HarnessError> {
             to: point(52.0, 16.0),
         },
     );
-    b.scene.gap = Some((32.0, 34.0));
+    b.scene.wall_face = Some(32.0);
     let watch = Watch::HoldChoke {
         units: us.clone(),
         holder,
@@ -1245,7 +1247,7 @@ fn t_overtake(p: &Params, types: &TypeTable, push: bool) -> Result<Scene, Harnes
             to: point(72.0, 22.0),
         },
     );
-    b.scene.gap = Some((20.0, 60.0));
+    b.scene.wall_face = Some(20.0);
     let us: Vec<usize> = slow.iter().chain(&fast).copied().collect();
     let max = if push { 2000 } else { 1500 };
     let watch = Watch::Overtake { slow, fast, push };

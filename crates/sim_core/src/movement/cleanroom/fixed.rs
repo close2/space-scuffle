@@ -15,7 +15,7 @@
 //!   saturated silently.
 //! - The module rule "no `>>` on a signed value" is enforced by the unit test
 //!   `cleanroom_sources_shift_no_signed_values` (no Clippy lint expresses it; WP-C1's decision,
-//!   recorded in the plan's Amendment 1): a binary `>>` appears only in this file, on unsigned
+//!   recorded in the plan's Amendment 3, A3-2): a binary `>>` appears only in this file, on unsigned
 //!   operands.
 
 use sim_types::{SimAngle, SimScalar, SimVec2};

@@ -904,7 +904,8 @@ pub mod cli {
         })
     }
 
-    /// The report of a clean-room set: each case's `run.js`-style line, then the family summary.
+    /// The report of a clean-room set: each case's `run.js`-style line, the family summary, and
+    /// the set's row of the bar table of plan Amendment 6 (a).
     ///
     /// # Errors
     /// Any [`HarnessError`] of the set's scenes.
@@ -924,13 +925,25 @@ pub mod cli {
             let _ = writeln!(text, "{:<15} {}\n    {}", r.name, r.params, r.line());
         }
         text.push_str("\n## summary\n");
-        for family in clean_run::summary(&results) {
+        let families = clean_run::summary(&results);
+        for family in &families {
             text.push_str(&family.line());
             text.push('\n');
             for note in &family.notes {
                 let _ = writeln!(text, "     INCOMPLETE {note}");
             }
         }
+        let label = match set {
+            CleanSet::Dev => "dev".to_owned(),
+            CleanSet::Tricky => "tricky".to_owned(),
+            CleanSet::Held(seed) => seed.to_string(),
+        };
+        let _ = writeln!(
+            text,
+            "\n## bars (plan Amendment 6 (a))\n{}\n{}",
+            clean_run::BAR_HEADER,
+            clean_run::bar_row(&label, &families)
+        );
         Ok(text)
     }
 

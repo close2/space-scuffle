@@ -363,7 +363,7 @@ pub struct MergedArc {
 /// wrap are separate, as in the prototype.
 ///
 /// The prototype's two-pass scan can miss a chain of two or more arcs that reach the component
-/// only from its clockwise side; this sweep includes them (plan Amendment 1).
+/// only from its clockwise side; this sweep includes them (plan Amendment 3, A3-5).
 pub fn merge_connected_to_zero(
     arcs: &mut [BlockedArc],
     join: PseudoAngle,

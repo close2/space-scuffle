@@ -278,4 +278,62 @@ mod tests {
             .expect("invariant: row 6 was loaded");
         assert!(dummy.weapon.is_none());
     }
+
+    /// Plan D-5′ (Amendment 6 (c)): the route classes are the exact terrain radii, so every
+    /// terrain radius a moving ground body can have, in the shipped catalog (every stance) and
+    /// in this fixture, is a whole number of 1/64 units (no class rounds it) and there are at
+    /// most `MAX_RADIUS_CLASSES` of them.
+    #[test]
+    fn terrain_radii_give_exact_and_few_radius_classes() {
+        use sim_map::fields::{RadiusClass, RadiusClasses, MAX_RADIUS_CLASSES};
+        use sim_types::{MoverType, SimScalar};
+        let moving_ground_radii = |units: &sim_core::UnitCatalog| {
+            let mut radii: Vec<(String, SimScalar)> = Vec::new();
+            for arch in units.archetypes() {
+                let stances = std::iter::once(arch.default_locomotion())
+                    .chain(arch.modes.iter().filter_map(|m| m.locomotion.as_ref()));
+                for loco in stances {
+                    if loco.mover_type != MoverType::Air && loco.max_speed > SimScalar::ZERO {
+                        radii.push((arch.slug.clone(), loco.terrain_radius));
+                    }
+                }
+            }
+            radii
+        };
+        let shipped = moving_ground_radii(&crate::shipped_catalogs().units);
+        let table = TypeTable::load().expect("invariant: the committed fixture parses");
+        let factions = crate::shipped_factions();
+        let faction = factions
+            .factions()
+            .next()
+            .map(|f| f.slug.clone())
+            .expect("invariant: the shipped catalog has a faction");
+        let rows: Vec<String> = (1_u16..)
+            .zip(table.iter())
+            .map(|(id, spec)| spec.unit_ron(&spec.name, id, &faction, 9.0, spec.life))
+            .collect();
+        let fixture_units = sim_core::UnitCatalog::from_ron_str(
+            &factions,
+            &format!("(units: [{}])", rows.join(",")),
+        )
+        .expect("invariant: every test type is a valid catalog row");
+        let fixture = moving_ground_radii(&fixture_units);
+        assert_eq!(fixture.len(), table.iter().count());
+        for (source, radii) in [("shipped catalog", &shipped), ("fixture", &fixture)] {
+            let rounded: Vec<&str> = radii
+                .iter()
+                .filter(|(_, r)| !RadiusClass::is_exact_for(*r))
+                .map(|(slug, _)| slug.as_str())
+                .collect();
+            assert!(
+                rounded.is_empty(),
+                "{source}: radii that round: {rounded:?}"
+            );
+            let classes = RadiusClasses::from_radii(radii.iter().map(|(_, r)| *r));
+            assert!(
+                matches!(&classes, Ok(c) if (1..=MAX_RADIUS_CLASSES).contains(&c.as_slice().len())),
+                "{source}: {classes:?}"
+            );
+        }
+    }
 }
