@@ -49,6 +49,7 @@ const FIXTURE: &str = include_str!("fixtures/golden_replay.ron");
 const ORDERS_FIXTURE: &str = include_str!("fixtures/golden_replay_orders.ron");
 const COVEN_FIXTURE: &str = include_str!("fixtures/golden_replay_coven.ron");
 const SWARM_FIXTURE: &str = include_str!("fixtures/golden_replay_swarm.ron");
+const CLEANROOM_FIXTURE: &str = include_str!("fixtures/golden_replay_cleanroom.ron");
 const MAP: &str = include_str!("../../../assets/maps/default_arena.scmap.ron");
 /// The shipped starts a fixture may name, each with its scenario and map, embedded.
 const STARTS: [(&str, &str, &str); 1] = [(
@@ -65,6 +66,10 @@ struct GoldenReplay {
     /// empty.
     #[serde(default)]
     start: Option<String>,
+    /// The movement pipeline the replay plays under, replacing the shipped one: `"cleanroom"`
+    /// (plan `2026-12-20-cleanroom-movement` WP-C5); `None` for the shipped pipeline.
+    #[serde(default)]
+    pipeline: Option<String>,
     seed: u64,
     total_ticks: u32,
     checkpoint_interval: u32,
@@ -357,7 +362,19 @@ fn replay_checksums(
     replay: &GoldenReplay,
     observer: &mut dyn ReplayObserver,
 ) -> Result<Replayed, Box<dyn Error>> {
-    replay_with(replay, observer, None, false)
+    let rules = match replay.pipeline.as_deref() {
+        None => None,
+        Some("cleanroom") => {
+            let shipped = sim_fixtures::shipped_catalogs().units.movement_rules();
+            let contact = sim_core::catalog::ContactRules {
+                pipeline: sim_core::catalog::MovementPipeline::Cleanroom,
+                ..shipped.contact()
+            };
+            Some(shipped.with_contact(contact)?)
+        }
+        Some(other) => return Err(format!("unknown fixture pipeline {other}").into()),
+    };
+    replay_with(replay, observer, rules, false)
 }
 
 /// Runs the script with the catalog's movement rules replaced by `rules` when given, and with
@@ -511,6 +528,28 @@ fn golden_replay_reproduces_every_checkpoint() -> Result<(), Box<dyn Error>> {
 #[test]
 fn golden_replay_coven_reproduces_every_checkpoint() -> Result<(), Box<dyn Error>> {
     assert_reproduces("golden_replay_coven", COVEN_FIXTURE, &mut ChecksumsOnly)?;
+    Ok(())
+}
+
+/// Plan `2026-12-20-cleanroom-movement` WP-C5 (§4.2, §10): the clean-room pipeline reproduces
+/// every checkpoint of its own replay on every target the determinism jobs run, with no
+/// diagnostic (every order of the script is one WP-C5 builds).
+#[test]
+fn golden_replay_cleanroom_reproduces_every_checkpoint() -> Result<(), Box<dyn Error>> {
+    let world = assert_reproduces(
+        "golden_replay_cleanroom",
+        CLEANROOM_FIXTURE,
+        &mut ChecksumsOnly,
+    )?;
+    assert!(
+        world
+            .catalog
+            .movement_rules()
+            .contact()
+            .pipeline
+            .runs_cleanroom(),
+        "golden_replay_cleanroom must play under the clean-room pipeline"
+    );
     Ok(())
 }
 

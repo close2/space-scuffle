@@ -77,6 +77,10 @@ pub enum CleanroomError {
     /// validation refuses that combination, so this means the rules were replaced unchecked.
     #[error("the Cleanroom pipeline is selected but the movement rules have no cleanroom section")]
     MissingRules,
+    /// A moving unit's terrain radius is not one of the route layer's radius classes (the
+    /// classes are read from the catalog when the layer is built; plan D-5′).
+    #[error("clean-room entity {0:?} has a terrain radius outside the route classes")]
+    NoRadiusClass(EntityId),
     /// An entity references an archetype the catalog does not have.
     #[error("clean-room entity {0:?} references a missing archetype")]
     MissingArchetype(EntityId),

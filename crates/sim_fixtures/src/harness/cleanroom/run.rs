@@ -384,6 +384,7 @@ fn checks(scene: &Scene, view: &View<'_>, state: &State) -> Vec<(String, String)
                 Mode::Move => "move",
                 Mode::Attack => "attack",
                 Mode::Hold => "hold",
+                Mode::Wait => "wait",
                 Mode::Idle => "idle",
             };
             out.push(("mode", mode.to_owned()));
@@ -614,7 +615,21 @@ pub fn run_scene(scene: &Scene, options: &RunOptions) -> Result<SceneResult, Har
             })
             .map(|o| o.entity)
             .collect();
-        world.drain_diagnostics().for_each(drop);
+        // A clean-room failure (an unsupported order or mover, a route error) ends the scene
+        // loudly: a scene that measured a unit standing for that reason would be a false number.
+        let failure = world.drain_diagnostics().find_map(|d| match d {
+            sim_core::SimulationDiagnostic::MovementInvariant {
+                source: sim_core::movement::MovementInvariant::Cleanroom(error),
+                ..
+            } => Some(error),
+            _ => None,
+        });
+        if let Some(error) = failure {
+            return Err(HarnessError::World(format!(
+                "{} tick {ticks}: {error}",
+                scene.name
+            )));
+        }
         meter.observe_samples(&sample_world(&world, &ids, &walls, &gave_up));
         if state.reveal == 0 && known_to_player0(&world, scene, 0) {
             state.reveal = ticks;

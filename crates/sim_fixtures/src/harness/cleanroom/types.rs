@@ -97,7 +97,8 @@ impl TypeTable {
     ///
     /// # Errors
     /// [`HarnessError::World`] when it does not parse, a name repeats, or a value is not finite or
-    /// out of range (radius and speed positive, the others not negative).
+    /// out of range (radius positive, the others not negative; speed 0 is a target that never
+    /// moves).
     pub fn from_ron_str(text: &str) -> Result<Self, HarnessError> {
         let file: TypeFile =
             ron::from_str(text).map_err(|e| HarnessError::World(format!("types: {e}")))?;
@@ -113,7 +114,6 @@ impl TypeTable {
             ];
             let valid = values.iter().all(|v| v.is_finite() && *v >= 0.0)
                 && spec.radius > 0.0
-                && spec.speed > 0.0
                 && spec.life > 0.0;
             if !valid {
                 return Err(HarnessError::World(format!(

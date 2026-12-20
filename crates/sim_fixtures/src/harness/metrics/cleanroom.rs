@@ -91,6 +91,10 @@ pub enum Mode {
     Attack,
     /// Under Hold Position.
     Hold,
+    /// Under an order but waiting in place: the clean-room mode `wait` (latched at an
+    /// unreachable goal, in a trap back-off, or queued; plan `2026-12-20-cleanroom-movement`
+    /// D-10). Counted with idle units' travel, as the prototype counts every mode but `move`.
+    Wait,
 }
 
 /// One unit's state after a tick, as the meter reads it.
@@ -296,7 +300,7 @@ impl CleanroomMeter {
                 track.still += step;
                 self.row.still_travel += step;
                 match sample.mode {
-                    Mode::Idle => self.row.still_idle += step,
+                    Mode::Idle | Mode::Wait => self.row.still_idle += step,
                     Mode::Attack => self.row.still_anchored += step,
                     Mode::Hold => self.row.still_hold += step,
                     Mode::Move => {}
@@ -603,12 +607,20 @@ fn sample_unit(world: &SimWorld, id: EntityId, walls: &Walls, gave_up: bool) -> 
     let idle = front.is_none();
     let hold = matches!(front, Some(UnitOrder::HoldPosition));
     let in_range = target.is_some_and(|(_, d, band, _)| d <= band + 1e-9);
-    let mode = if in_range {
+    // The clean-room pipeline anchors with the prototype's 0.02 slack beyond the band
+    // (`pursue()`); its own mode decides, as `run.js` reads `u.mode`. Other pipelines leave the
+    // clean-room mode idle.
+    let anchored =
+        entity.cleanroom.mode == sim_core::movement::cleanroom::memory::CleanroomMode::Attack;
+    let mode = if in_range || anchored {
         Mode::Attack
     } else if hold {
         Mode::Hold
     } else if idle {
         Mode::Idle
+    } else if entity.cleanroom.mode == sim_core::movement::cleanroom::memory::CleanroomMode::Wait {
+        // Only the clean-room pipeline writes this mode; other pipelines leave it idle.
+        Mode::Wait
     } else {
         Mode::Move
     };

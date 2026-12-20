@@ -4,7 +4,7 @@
 //! `goTo()`, `pursue()`).
 //!
 //! # Responsibility
-//! - [`intent_of`] reads a unit's front order: none, Stop or Idle → stand; Hold Position → stand,
+//! - [`intent_of`] reads a unit's front order: none, Stop or Idle → stand (Stop is consumed); Hold Position → stand,
 //!   immovable; `Move` / `AttackMove` → travel to the unit's spot; `AttackTarget` → pursue the
 //!   target to weapon range, anchor in range, or wait latched at the nearest reachable point.
 //!   Every other order is not built under `Cleanroom` yet and is answered with an explicit
@@ -86,7 +86,7 @@ pub fn intent_of(world: &SimWorld, id: EntityId) -> Intent {
         return Intent::Stand;
     };
     match entity.order_queue.front() {
-        None | Some(UnitOrder::Stop) => Intent::Stand,
+        None | Some(UnitOrder::Stop | UnitOrder::Idle) => Intent::Stand,
         Some(UnitOrder::HoldPosition) => Intent::Hold,
         Some(UnitOrder::Move { target }) => Intent::Travel {
             kind: TravelKind::Move,

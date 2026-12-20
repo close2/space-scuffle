@@ -340,6 +340,12 @@ fn decide(
         clearance: 0,
         arrived: false,
     };
+    // A body that cannot move (speed 0: an immobile unit) only stands; it needs no route class
+    // and contact never moves it (`immovable`).
+    if body.max_speed <= SimScalar::ZERO {
+        finish_memory(world, body.id, &mut CleanroomMemory::default(), &stand);
+        return stand;
+    }
     let unit = match unit_of(world, classes, body) {
         Ok(unit) => unit,
         Err(error) => {
@@ -413,7 +419,7 @@ fn unit_of(
     }
     let class = classes
         .class_of(policy.terrain)
-        .ok_or(CleanroomError::MissingArchetype(body.id))?;
+        .ok_or(CleanroomError::NoRadiusClass(body.id))?;
     Ok(Unit {
         body,
         class,
@@ -673,6 +679,10 @@ fn finish_memory(world: &mut SimWorld, id: EntityId, memory: &mut CleanroomMemor
     let Some(entity) = world.entities.get_mut(&id) else {
         return;
     };
+    // Stop ends at once: the unit stands with no order, as under the other pipelines.
+    if matches!(entity.order_queue.front(), Some(UnitOrder::Stop)) {
+        entity.order_queue.pop_front();
+    }
     if plan.arrived {
         if matches!(
             entity.order_queue.front(),
