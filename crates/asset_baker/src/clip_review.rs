@@ -493,7 +493,7 @@ pub struct LoopCheckRequest<'a> {
     pub clip: &'a Path,
     /// The bake geometry: square side in pixels, rate in frames per second, framing.
     pub spec: FrameSpec,
-    /// The state's frame budget in the atlas (`ffmpeg_importer::frames_per_state`).
+    /// The state's frame budget in the atlas (`AtlasFrameBudget::frames_per_state`).
     pub budget: usize,
     /// The state's seam repair from the loop policy, `None` for a state baked without one.
     pub seam: Option<SeamRepair>,

@@ -19,6 +19,11 @@
 //! - Mobile units and building domes share one full UV sphere mesh. A dome is placed with its centre
 //!   on the ground, so its lower half lies below the terrain and only the upper half is seen.
 //! - Missing or malformed media is retained as typed unavailable status; no texture is substituted.
+//! - A bubble whose atlas holds only a part of each frame (a trimmed GPU file, plan
+//!   `2026-12-16-flipbook-media-memory.md` D-3 and WP5) carries that part as its
+//!   [`ContentWindow`] ([`BubbleUniformGpu::with_content_window`], from
+//!   [`FlipbookRegistry::content_window`]); the shader maps the frame's UV into it and draws
+//!   transparency outside it. A whole-frame atlas carries none, and its three lanes are 0.
 //! - No bubble casts a shadow-map shadow: [`BubbleInstance`] requires [`NotShadowCaster`]. Its
 //!   shadow is the glass shadow decal of [`crate::glass_shadow`] (plan
 //!   `2026-12-09-grey-backdrop-ml-matting` Amendment 4).
@@ -102,7 +107,7 @@ mod gpu_layout {
     // What: Fields are strictly ordered: vec4 (16B), vec3+f32 (16B), 4x u32/f32 (16B) chunks, totaling exactly 192 bytes.
     // Modular optical feature toggles are packed into `feature_flags: u32` bitmask with four additional optical vec4 lanes after the original 96 bytes,
     // the flipbook lanes that do not fit the earlier rows fill the next 16-byte row, and the per-bubble seed with
-    // explicit padding fills the last one.
+    // the content window's three packed lanes (16-bit pairs) fills the last one.
     // Trade-off: Manual struct layout in exchange for zero runtime padding overhead and zero shader misalignment faults.
     #[repr(C)]
     #[derive(Debug, Clone, Copy, PartialEq, bytemuck::Pod, bytemuck::Zeroable, ShaderType)]
@@ -170,12 +175,14 @@ mod gpu_layout {
         /// The bubble's entity id, a stable per-bubble seed: the critical brown-out's phase,
         /// so damaged units do not flicker in step (plan Amendment 33, B-120 review round 1).
         pub seed: u32,
-        /// Padding of the last 16-byte row; always 0.
-        pub pad0: u32,
-        /// Padding of the last 16-byte row; always 0.
-        pub pad1: u32,
-        /// Padding of the last 16-byte row; always 0.
-        pub pad2: u32,
+        /// The content window's origin in frame pixels, `x | y << 16` (see
+        /// [`ContentWindow`](super::ContentWindow)); 0 with the other two for a whole frame.
+        pub content_origin: u32,
+        /// The content window's size in frame pixels, `width | height << 16`.
+        pub content_size: u32,
+        /// The frame's size in pixels, `width | height << 16`; 0 when the atlas holds whole
+        /// frames, which the shader samples unmapped.
+        pub content_frame: u32,
     }
 
     /// GPU uniform matching `struct ShellUniform` in `bubble_dome.wgsl`: the modulation of a
@@ -253,9 +260,9 @@ impl Default for BubbleUniformGpu {
             anim_mode: 0,
             anim_offset: 0,
             seed: 0,
-            pad0: 0,
-            pad1: 0,
-            pad2: 0,
+            content_origin: 0,
+            content_size: 0,
+            content_frame: 0,
         }
     }
 }
@@ -391,6 +398,18 @@ impl BubbleUniformGpu {
         } else {
             self.feature_flags &= !FLAG_MEDIA_ALPHA;
         }
+        self
+    }
+
+    /// Returns this uniform with the content window lanes of `window` (the part of each frame
+    /// the bubble's atlas holds, [`FlipbookRegistry::content_window`]), or all 0 for an atlas
+    /// of whole frames (`None`).
+    #[must_use]
+    pub fn with_content_window(mut self, window: Option<ContentWindow>) -> Self {
+        [self.content_origin, self.content_size, self.content_frame] = match window {
+            Some(window) => window.packed(),
+            None => [0; 3],
+        };
         self
     }
 
@@ -620,6 +639,10 @@ pub struct FlipbookRegistry {
     /// ([`crate::media::texture_array`]), so this is the main world's record of their shape and
     /// pixels; identities sharing one texture share one entry.
     pub atlas_sources: BTreeMap<AssetId<Image>, AtlasSource>,
+    /// The content window of each admitted atlas texture that holds only a part of each frame
+    /// (a trimmed GPU file, plan `2026-12-16-flipbook-media-memory.md` WP5), keyed by its
+    /// image's asset id; a texture without an entry holds whole frames.
+    pub content_windows: BTreeMap<AssetId<Image>, ContentWindow>,
     /// Mode atlases (plan `2026-11-09-effect-visualization.md` WP13) keyed by `UnitTypeId` and
     /// the mode's index in the archetype's `modes`: what a unit shows in that mode and while it
     /// morphs into or out of it. A mode without an entry shows the default atlas.
@@ -673,6 +696,13 @@ impl FlipbookRegistry {
         self.atlas_sources.get(&texture.id())
     }
 
+    /// The content window of the atlas texture `texture` (see [`Self::content_windows`]):
+    /// `None` for whole frames or no texture.
+    #[must_use]
+    pub fn content_window(&self, texture: Option<&Handle<Image>>) -> Option<ContentWindow> {
+        texture.and_then(|texture| self.content_windows.get(&texture.id()).copied())
+    }
+
     /// The largest frame, in texels (width, height), of any admitted atlas; `(1, 1)` when none
     /// is admitted. The Lab portrait ([`crate::lab_portrait::LabPortrait`]) is this large.
     #[must_use]
@@ -685,20 +715,138 @@ impl FlipbookRegistry {
     }
 }
 
-/// What an admitted atlas texture was made from: the PNG's digest and the texture's shape. The
-/// texture itself is uploaded to the GPU only (`RenderAssetUsages::RENDER_WORLD`), so the main
+/// The part of each frame an atlas texture holds when it is not the whole frame (a trimmed GPU
+/// file's `ss.content_rect`, plan `2026-12-16-flipbook-media-memory.md` D-3 and WP5), in frame
+/// pixels at the finest level (a budget tier that uploads from a coarser level keeps the same
+/// window: the shader works in the frame's UV).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ContentWindow {
+    /// Top-left corner (x, y).
+    origin: [u16; 2],
+    /// Width and height.
+    size: [u16; 2],
+    /// The frame's width and height.
+    frame: [u16; 2],
+}
+
+/// Why a content rectangle cannot be a [`ContentWindow`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum ContentWindowError {
+    /// The rectangle is empty or not inside the frame.
+    #[error("content rectangle {rect:?} is not inside the {frame:?} frame")]
+    OutsideFrame {
+        /// The rectangle (x, y, width, height).
+        rect: [u32; 4],
+        /// The frame (width, height).
+        frame: [u32; 2],
+    },
+    /// The frame is wider or taller than the 16-bit lanes the uniform packs it in.
+    #[error("a {frame:?} frame does not fit the uniform's 16-bit lanes")]
+    TooLarge {
+        /// The frame (width, height).
+        frame: [u32; 2],
+    },
+}
+
+impl ContentWindow {
+    /// The window of `rect` in a `frame` (width, height) frame: `None` when `rect` is the whole
+    /// frame, which needs no mapping.
+    ///
+    /// # Errors
+    /// [`ContentWindowError::OutsideFrame`] for an empty rectangle or one not inside the frame;
+    /// [`ContentWindowError::TooLarge`] for a frame side above 65,535 pixels.
+    pub fn new(
+        rect: asset_baker::gpu_texture::mips::ContentRect,
+        frame: [u32; 2],
+    ) -> Result<Option<Self>, ContentWindowError> {
+        if !rect.fits(frame[0], frame[1]) {
+            return Err(ContentWindowError::OutsideFrame {
+                rect: [rect.x, rect.y, rect.width, rect.height],
+                frame,
+            });
+        }
+        if rect
+            == (asset_baker::gpu_texture::mips::ContentRect {
+                x: 0,
+                y: 0,
+                width: frame[0],
+                height: frame[1],
+            })
+        {
+            return Ok(None);
+        }
+        let side =
+            |value: u32| u16::try_from(value).map_err(|_| ContentWindowError::TooLarge { frame });
+        Ok(Some(Self {
+            origin: [side(rect.x)?, side(rect.y)?],
+            size: [side(rect.width)?, side(rect.height)?],
+            frame: [side(frame[0])?, side(frame[1])?],
+        }))
+    }
+
+    /// The window's corners as shares of the frame (`[0, 1]` on each axis, origin top left):
+    /// where the atlas's texels lie in the frame, e.g. for drawing it in a frame-sized portrait.
+    #[must_use]
+    pub fn frame_share(self) -> [Vec2; 2] {
+        let pair = |[x, y]: [u16; 2]| Vec2::new(f32::from(x), f32::from(y));
+        let frame = pair(self.frame);
+        let min = pair(self.origin) / frame;
+        [min, min + pair(self.size) / frame]
+    }
+
+    /// The three uniform lanes: origin, size and frame, each `first | second << 16`.
+    #[must_use]
+    pub fn packed(self) -> [u32; 3] {
+        let pair = |[low, high]: [u16; 2]| u32::from(low) | u32::from(high) << 16;
+        [pair(self.origin), pair(self.size), pair(self.frame)]
+    }
+}
+
+/// What an admitted atlas texture was made from: the master it shows and the texture's shape.
+/// The texture itself is uploaded to the GPU only (`RenderAssetUsages::RENDER_WORLD`), so the main
 /// world keeps no copy of its pixels; code that must know which pixels a texture holds compares
-/// this digest with the baked file's.
+/// [`Self::origin`] with the baked files.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AtlasSource {
-    /// BLAKE3 digest (lowercase hex) of the PNG whose decoded RGBA8 pixels the texture holds.
-    pub png_digest: String,
+    /// The file the texture was made from and the digest naming its master.
+    pub origin: AtlasOrigin,
     /// Texture size in texels: frame width, frame height, and one array layer per frame.
     pub size: bevy::render::render_resource::Extent3d,
     /// Texture dimension (always `D2`; the frames are array layers).
     pub dimension: bevy::render::render_resource::TextureDimension,
-    /// Texel format (always `Rgba8UnormSrgb`).
+    /// Texel format: `Rgba8UnormSrgb` for an atlas decoded from its PNG or a GPU file that falls
+    /// back to RGBA8, `Bc7RgbaUnormSrgb` for a BC7 GPU file.
     pub format: bevy::render::render_resource::TextureFormat,
+}
+
+/// Which file an atlas texture was made from (plan `2026-12-16-flipbook-media-memory.md` WP2 and
+/// Amendment 2 §A2.4).
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum AtlasOrigin {
+    /// Decoded from the identity's PNG master, which has no GPU file yet: the PNG's BLAKE3
+    /// digest (lowercase hex), one mip level of RGBA8.
+    Png {
+        /// BLAKE3 of the PNG bytes decoded.
+        blake3: String,
+    },
+    /// Uploaded from the identity's KTX2 GPU file with its mip chain: the SHA-256 (lowercase
+    /// hex) of the PNG master it was encoded from (`ss.source_png_sha256`, equal to the
+    /// provenance's `atlas_sha256`).
+    Ktx2 {
+        /// SHA-256 of the master.
+        master_sha256: String,
+    },
+}
+
+impl AtlasOrigin {
+    /// The digest naming the pixels: the PNG's BLAKE3 or the master's SHA-256.
+    #[must_use]
+    pub fn digest(&self) -> &str {
+        match self {
+            Self::Png { blake3 } => blake3,
+            Self::Ktx2 { master_sha256 } => master_sha256,
+        }
+    }
 }
 
 /// Shared mesh handles for unit spheres and building domes.
@@ -715,6 +863,10 @@ pub struct BubbleSharedMeshes {
     clippy::needless_pass_by_value,
     reason = "Bevy passes system parameters by value"
 )]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "each Bevy system parameter is a separate declared data dependency"
+)]
 pub fn setup_bubble_assets_system(
     mut commands: Commands<'_, '_>,
     mut meshes: ResMut<'_, Assets<Mesh>>,
@@ -723,6 +875,7 @@ pub fn setup_bubble_assets_system(
     assets_root: Option<Res<'_, crate::ResolvedAssetsRoot>>,
     render_device: Option<Res<'_, bevy::render::renderer::RenderDevice>>,
     failure_policy: Option<Res<'_, crate::media::MediaFailurePolicy>>,
+    media_budget: Option<Res<'_, crate::media_budget::MediaBudget>>,
 ) {
     // 1. Mobile Unit Sphere Mesh (radius 1.0, high-tessellation UV sphere for smooth silhouette)
     let sphere = meshes.add(Sphere::new(1.0).mesh().uv(80, 52));
@@ -737,30 +890,122 @@ pub fn setup_bubble_assets_system(
     });
 
     let textures_dir = crate::assets::texture_assets_dir(assets_root.as_deref());
-    let limits = render_device.as_ref().map(|device| {
-        let limits = device.limits();
-        asset_baker::media::TextureLimits {
-            max_dimension_2d: limits.max_texture_dimension_2d,
-            max_array_layers: limits.max_texture_array_layers,
-        }
-    });
-    let (registry, status) = crate::media::load_registry(
+    let device = render_device
+        .as_ref()
+        .map_or(crate::media::MediaDevice::CPU_ONLY, |device| {
+            crate::media::MediaDevice::of(device)
+        });
+    let (registry, mut status) = crate::media::load_registry(
         &textures_dir,
         &catalog.0,
         &mut images,
-        limits,
+        device,
         crate::media::AtlasPixels::for_renderer(render_device.is_some()),
         failure_policy.map_or_else(crate::media::MediaFailurePolicy::default, |policy| {
             policy.clone()
         }),
     );
-    commands.insert_resource(crate::lab_portrait::LabPortrait::new(
+    // GPU atlases are not resident yet, so the portrait is sized and formatted from what was
+    // admitted, not from what was uploaded.
+    commands.insert_resource(crate::lab_portrait::LabPortrait::with_formats(
         &mut images,
-        registry.largest_frame(),
+        status.largest_admitted_frame(),
+        status.admitted_formats(),
     ));
+    if status.has_gpu_atlases() && media_budget.is_none() {
+        // An app started without `--media-budget` (headless check, editor, tests) uses the
+        // shipped file's default budget.
+        let root = assets_root
+            .as_deref()
+            .map_or_else(crate::resolve_assets_dir, |root| root.as_path().to_owned());
+        match crate::media_budget::MediaBudget::load(
+            &root,
+            &crate::media_budget::BudgetSelection::default(),
+        ) {
+            Ok(budget) => commands.insert_resource(budget),
+            Err(error) => status.record_failure(error.into()),
+        }
+    }
     commands.insert_resource(status);
     commands.insert_resource(registry);
 }
 
 /// Canonical alias for the bubble synchronization system.
 pub use crate::scene_controller::sync_live_battle_system as sync_bubbles_system;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use asset_baker::gpu_texture::mips::ContentRect;
+
+    type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+    const RECT: ContentRect = ContentRect {
+        x: 64,
+        y: 32,
+        width: 160,
+        height: 128,
+    };
+
+    #[test]
+    fn a_content_window_packs_its_rectangle_and_frame_in_16_bit_pairs() -> TestResult {
+        let window = ContentWindow::new(RECT, [256, 256])?.ok_or("trimmed")?;
+        assert_eq!(window.packed(), [0x0020_0040, 0x0080_00a0, 0x0100_0100]);
+        assert_eq!(
+            window.frame_share(),
+            [Vec2::new(0.25, 0.125), Vec2::new(0.875, 0.625)]
+        );
+        let uniform = BubbleUniformGpu::default().with_content_window(Some(window));
+        assert_eq!(
+            [
+                uniform.content_origin,
+                uniform.content_size,
+                uniform.content_frame
+            ],
+            window.packed()
+        );
+        let cleared = uniform.with_content_window(None);
+        assert_eq!(cleared, BubbleUniformGpu::default());
+        assert!(
+            !cleared.renders_same_as(&uniform),
+            "a window change is visible"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_whole_frame_needs_no_window_and_a_bad_rectangle_is_refused() {
+        assert_eq!(
+            ContentWindow::new(ContentRect::full(256), [256, 256]),
+            Ok(None)
+        );
+        assert!(matches!(
+            ContentWindow::new(RECT, [200, 256]),
+            Err(ContentWindowError::OutsideFrame { .. })
+        ));
+        let large = ContentRect {
+            x: 0,
+            y: 0,
+            width: 8,
+            height: 8,
+        };
+        assert_eq!(
+            ContentWindow::new(large, [70_000, 70_000]),
+            Err(ContentWindowError::TooLarge {
+                frame: [70_000, 70_000]
+            })
+        );
+    }
+
+    #[test]
+    fn the_registry_finds_a_window_by_its_texture() -> TestResult {
+        let mut registry = FlipbookRegistry::default();
+        let texture = Handle::<Image>::weak_from_u128(7);
+        assert_eq!(registry.content_window(Some(&texture)), None);
+        let window = ContentWindow::new(RECT, [256, 256])?.ok_or("trimmed")?;
+        registry.content_windows.insert(texture.id(), window);
+        assert_eq!(registry.content_window(Some(&texture)), Some(window));
+        assert_eq!(registry.content_window(None), None);
+        Ok(())
+    }
+}

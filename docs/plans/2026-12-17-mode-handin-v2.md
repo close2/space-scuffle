@@ -26,6 +26,7 @@
 9. [Decisions for the owner](#9-decisions-for-the-owner)
 10. [Out of scope and recorded decisions](#10-out-of-scope-and-recorded-decisions)
 11. [Risks and stop rules](#11-risks-and-stop-rules)
+12. [As built](#12-as-built)
 
 ---
 
@@ -472,3 +473,194 @@ The whole mode ships at once: an atlas is baked only when every slice it needs h
   on the sheets, stop WP4 and register **B-396** (morph clips cannot be matted forward from their start keyframe)
   with the plate verdicts; the remedy is an amendment (O-4), not a looser P-check.
 - **S-4.** The owner rejects a sheet: the atlas is not committed; the slice goes back to the pipeline.
+
+## 12. As built
+
+### WP2 (branch `mode-handin-wp2`, 2026-12-17)
+
+- **Origin order (D-3).** `bake-mode-videos` looks a clip up as `veo_origin_of_mode_clip`, then
+  `external_origin_of_mode_clip`; a clip with neither line is refused naming both line kinds. The bake also refuses a
+  clip whose `mode_clip_rejected` stands (a hand-in clip has no install step that would refuse it earlier).
+- **Transparent reframe (D-7).** `framing::reframe_border` classifies the source's border (the
+  `measure_bar_rgb` band, `max(1, short_side / 64)` pixels, on all four sides): all α = 255 keeps the backdrop path
+  byte for byte; all α = 0 shrinks the picture with alpha-premultiplied Lanczos onto a transparent canvas, with no
+  feather (`picture_feather_permille` is range-checked and has no effect), `ReframedPicture.margin_rgb: None`; any
+  other border is refused (`BakerError::ValidationFailed`, "partly transparent"). `reframe-mode-picture` saves a
+  transparent result as RGBA and an opaque one as RGB, as before.
+- **`ReframeRecord.picture`.** Written by `bake-mode-videos --media-source` as the picture's path relative to the
+  checkout (`MediaSource::picture`; a picture outside it is `ProvenanceError::MediaPictureOutside`). The commit is
+  that of the atlas's slices' `media`. `verify-media --print paths` lists it at every commit the slices name, and
+  `verify-media` checks `picture_sha256` there (a failure is reported as `reframe: …`).
+  `every_shipped_reframed_picture_is_what_reframe_mode_picture_writes` skips a record with `picture`, and
+  `every_shipped_mode_atlas_records_its_reframe` takes the hash of such a picture from the record.
+- **Optional texts (D-8).** `ModeMediaSpec.enter`/`leave` are `Option<String>` read from a plain string (a custom
+  deserializer, so the shipped `media_style.ron` is unchanged), `texts` defaults to empty; `ModeMediaSpec::has_texts`
+  decides whether `check` requires every slice's text. `mode-veo` of a slice without a text fails in
+  `build_mode_prompt` (`BakerError::DataFile`) before the ledger, the budget or any credential is read.
+- **Re-bake.** `rebake_from_provenance` re-bakes a mode atlas with `ExternalClip` origins and plates from the record
+  alone (origins and the reframe record are copied, clips and plate sets read from the media checkout); T-MH7's
+  `verify-media --rebake` proves it byte for byte. No change was needed.
+- **T-MH7.** P-2 binds a plate set to its clip's bytes and canonical decode, not to its file name
+  (`plates::verify_plate_set`), so the positive test was built as planned: the committed fixture clip, copied under
+  each slice's mode stem with the fixture plate set, handed in, baked with `--plates` and verified with
+  `verify-media --rebake`.
+- **KTX2 (§5.2).** The memory plan's WP1 is not on `main` (paused on Q0240), so WP2 writes no KTX2. WP2 lands
+  first, so by §5.2's rule the memory plan's WP1 adds the `gpu_texture` call to `bake-mode-videos`; the orchestrator
+  copies the §5.2 bullet into the memory plan as its amendment when this branch lands.
+- **Tests.** T-MH6 and T-MH10 (`mode_media_tests.rs`), T-MH7 (`plates_tests.rs`), T-MH8 (`framing_tests.rs`), T-MH9
+  (`provenance_tests.rs`). No committed ledger line, manifest or provenance record changed (S-1).
+
+### WP4 (branch `mode-handin-wp4`, 2026-12-19)
+
+- **Base.** Branch `media-memory-wp1b` (`cae38dd5`, memory plan WP1/WP1b with the damaged-media hand-in), merged
+  with `mode-handin-wp2` (`ae943da8`) and `origin/main`. The two hand-ins met in `handin_media.rs`: a stem without a
+  dash is a unit or damaged clip (`HandinSlot::Unit` carries its `SliceKey`, `Action` or `Damaged`), a stem with one
+  a mode clip, whose damaged slice stays refused (§5.3). `referenced_paths` keeps the memory plan's masters and adds
+  the reframed picture (D-7).
+- **Frames and KTX2 (§5.1, §5.2, K-4).** The memory plan's WP1 is in this tree, so the atlases were baked once with
+  its `frame_budget` (`per_slice: 48`): 48 frames of each slice's 59–60 at 15 fps, 192 layers, and
+  `bake-mode-videos` already writes the KTX2 (`gpu_cli::write_gpu_texture`, added by the memory plan's WP1, so §5.2
+  needs no change here): BC7 sRGB, 7.6 MiB (`burrow_scorpion-burrowed`) and 11.6 MiB
+  (`railgun_crawler-siege_mode`). PNG masters: 25.1 MB and 40.8 MB (S-5).
+- **`modes` entries.** Rows 1 and 2 kept their full entries; both already pin Idle and Attack (`pin_end: true`), which
+  the delivery's `start+end` log lines need (WP3 finding 2). No seam was refused, so no `scale_lock` override.
+  WP4 also added the bake-only entries (D-8) of rows 3 to 27, which their hand-in needs first (WP3 finding 1): every
+  state they list is pinned (finding 2), the looping states (Idle, Walk, Cast) take the default seam repair of
+  `loops.states` (`scale_lock: true, crossfade_frames: 2`) and Attack none; WP5 overrides a seam its bake refuses.
+  Tests of the paid Veo path pick a mode whose entry has texts (`shipped_veo_modes` in `mode_media_tests.rs`).
+- **Row 1's reframed picture (Q0254, default (b)).** The keyframe log of media `239df1a4` has no
+  `reframe-mode-picture` line for `railgun_crawler-siege_mode_reframed_idle.png`: the pipeline ran the tool on the
+  grey-flattened Idle picture (what Flow received) and made the transparent file itself in Python with the tool's
+  geometry, because the tool refuses the transparent Idle picture (partly transparent border). A log line would
+  misstate its origin, so the hand-in now accepts an unlogged reframed picture when it has the tool's geometry
+  (`handin_media::check_reframe_origin`): `framing::compare_transparent_reframe` computes the tool's transparent
+  reframe of the Idle keyframe at the mode's scale, whatever the source's border, and the picture must have no α > 0
+  in the margin, a mean premultiplied difference of at most 250 thousandths of a step and at most 1,000 ppm of
+  pixels with alpha off by more than 32. Measured: the delivered copy 25 / 0 ppm; the siege keyframe (another
+  picture of the unit) 6,730 / 37,746 ppm. A logged tool line is accepted as before. The picture's SHA-256 is in the
+  enter and leave lines (`keyframe_sha256`, `last_frame_sha256`) and in the atlas's `ReframeRecord`
+  (`picture_sha256`, `picture: raw/keyframes_g3/railgun_crawler-siege_mode_reframed_idle.png`), which `verify-media`
+  checks at the pinned commit. Tests: `framing` unit test
+  `a_twin_of_the_transparent_reframe_compares_equal_and_a_moved_one_does_not`, `handin_tests.rs`
+  `an_unlogged_reframed_idle_keyframe_is_accepted_only_with_the_tools_geometry`.
+- **Hand-in.** `import-handin --media <checkout of 239df1a4> --clip <stem> --agent "owner (Flow pipeline of the media
+  repository, flow/clips_v2.py)"` for the 8 clips: ledger lines 2162–2169 (`external_mode_clip_downloaded`, cost 0).
+- **Bake.** `bake-mode-videos --unit <slug> --mode <mode> --videos-dir <checkout>/raw/videos_g3 --keyframes-dir
+  <checkout>/raw/keyframes_g3 --plates <slice>=<checkout>/plates/g3/<stem>/<id> … --media-source
+  <checkout>=239df1a4d8a21bff88324479e13d3690b00e51f5`. Plate sets: siege idle `2168d87976f26d43`, attack
+  `40d41a4b3e44ef6e`, enter `2fe8a615eebdc4a4`, leave `de8a6218bf9fd634`; burrowed idle `c41794f3e963ac74`, attack
+  `fb805bddecc286e0`, enter `b90e6a8baf11e5a0`, leave `ba636346dc7e669d`. Every slice is `Plates` with its `media`
+  and an `ExternalClip` origin citing its line. S-3 did not fire: every enter and leave plate set passed P-1 to P-9,
+  and the sheets show no cut matter.
+- **Sheets (S-4 of the grey matting plan).** `matte-sheet` pages of both atlases are in
+  `~/scratch/mode-handin-wp4/sheets/` for the owner's look; a rejection takes the atlas out again and sends the
+  slice back to the pipeline.
+- **D-9.** (1) Both `mode_atlases` entries and their two grants left `assets/media/interim_placeholders.ron`; the
+  loader accepts an empty `grants` list (`placeholder_tests.rs`, `media_tests.rs`). (2) `"burrow_scorpion-burrowed":
+  Opaque` left `matte.per_clip`: no shipped record is keyed (every atlas is plated), so no recorded matte spec hash
+  covers it (K-5). (3) `assets/ai_keyframes/burrow_scorpion-burrowed.png`, `railgun_crawler-siege_mode.png` and
+  `railgun_crawler-siege_mode_reframed_idle.png` stay: the paid Veo mode path's tests (`mode-veo --dry-run` in
+  `mode_media_tests.rs`, O-3) and `every_shipped_reframed_picture_is_what_reframe_mode_picture_writes` read them;
+  they wait for WP-V of the grey matting plan (A7.9). (4) DESIGN.md's media coverage row says the mode atlases are
+  g3; B-395 records rows 1–2 done; B-378 says the list is empty and still owes the Swarm burrowed atlases (WP5).
+- **Tests (T-MH11).** `media_tests.rs`: every shipped mode atlas is `Verified`, with no placeholder authority and
+  nothing unchecked. `placeholder_tests.rs`: `a_list_that_still_retains_a_g3_mode_atlas_is_reported` (the audit's
+  "listed as a retained mode atlas, but every slice names its media; remove its entry" problem, and `Verified`
+  unlisted); the two retained-atlas tests now pick a shipped mode atlas from the catalog and, for the audit test,
+  drop its records' media references in the temporary bundle, as a pre-g3 retained atlas had none.
+  `mode_media_tests.rs`: the reframe test accepts an `ExternalClip` enter origin. `client/tests/battle_card_tests.rs`:
+  the placeholder label test's fixture list now also retains the first shipped mode atlas (the shipped list is empty).
+- **Captures.** `showcase take --take effects` (radeon, `with-gpu-lock`, Xvfb): the `entrench` scene shows the
+  burrowed mounds and sieged crawlers from the new atlases with no placeholder label; stills and the take in
+  `~/scratch/mode-handin-wp4/capture/`. `verify-media --rebake --gpu-exact` of both atlases against the media
+  checkout at `239df1a4`: 2 passed.
+
+### WP5 batch 1 (branch `mode-handin-wp5`, 2026-12-19)
+
+- **Scope.** Rows 3 to 12 of `missing-media.md` §2.2, the Sylvan Swarm burrowed atlases, from media `239df1a4`: 39
+  clips (5 + 5 + 4 + 4 + 4 + 3 + 4 + 3 + 4 + 3; the brief's 41 was a miscount). Base: branch `mode-handin-wp4`
+  (`5a0da9f7`). The bake-only `modes` entries of WP4 (D-8) were enough; `media_style.ron` is unchanged.
+- **Hand-in.** `import-handin --media <checkout> --clip <slug>-burrowed_<slice> --agent …` for the 39 clips: 39
+  `external_mode_clip_downloaded` lines (cost 0). The agent text names Flow (`flow/clips_v2.py`) for rows 3 and 4 and
+  the Vertex Interactions API driver (`flow/omni_api.py`) for rows 5 to 12, as the owner's notes state.
+- **Bake.** `bake-mode-videos` per row (170 to 410 s each) with `--plates <slice>=<checkout>/plates/g3/<stem>/<id>`
+  and `--media-source <checkout>=239df1a4…`; 48 frames per slice, BC7 sRGB KTX2. **No seam was refused**, so no state
+  needed the A3.9 `scale_lock: false` override. Plate sets (idle/walk/attack/cast/enter/leave as the row has them):
+  rhino_beetle `ba7f1998`, `b5d99e9a`, `3b210f26`, —, `9005489c`, `a0816c17`; nectar_worker `a8e63d42`, —, `c3671998`,
+  `5a3d23d2`, `77770de1`, `4eb5c7c0`; razor_mantis `e3f33d40`, `3c682ea8`, `48db6589`, `0e0bb183`; volatile_tick
+  `b3ef7e61`, `aeaf38da`, `40b15cb7`, `d82c4b0d`; mortar_stag `f7b6ee9e`, `90ab3b41`, `485b108d`, `f17c105a`;
+  thorn_viper `1e606c55`, `5e3d172a`, `4bd7c3a6`; stag_behemoth `b77e168a`, `04e07fb5`, `bce10c1d`, `665f4b66`;
+  hive_matron `43add4d7`, `7ae100cd`, `7115a8e7`; mycelium_shaman `a11424e1`, `2db81371`, `bec5e47d`, `fe9cbf4d`;
+  moss_seedpod_dome `137bd118`, `753ada4a`, `75581eb0`. Every slice is `Plates` with its `media`.
+- **Sizes (S-5).** PNG masters 35, 41, 23, 30, 23 MB (rows 3–7, one commit, 152 MB) and 18, 41, 19, 28, 18 MB (rows
+  8–12, a second commit, 124 MB); KTX2 5.5 to 14.5 MB each.
+- **Sheets.** `matte-sheet` pages of the ten atlases are in `~/scratch/mode-handin-wp5/sheets/` for the owner's look
+  (S-4); a rejection takes the atlas out again and sends the slice back to the pipeline.
+- **Docs.** `missing-media.md` rows 3–12 are `shipped`, its retained-placeholder paragraph is corrected; DESIGN.md
+  B-378 (presentation part fixed), B-395 (15 modes remain: rows 13–27) and the media coverage row; the plans README
+  row.
+- **Checks.** `verify-media --rebake --gpu-exact` of the ten atlases against the checkout at `239df1a4`: see the
+  commit's verification line below.
+
+### WP5 batch 2 (branch `mode-handin-wp5b`, 2026-12-19)
+
+- **Scope.** Rows 13 to 23 of `missing-media.md` §2.2, the Nocturne Coven burrowed atlases, from media `239df1a4`: 43
+  clips (5 + 4 + 4 + 4 + 5 + 3 + 4 + 4 + 3 + 4 + 3). Base: branch `mode-handin-wp5` (`fbcecd7a`). The bake-only `modes`
+  entries of WP4 (D-8) were enough; `media_style.ron` is unchanged.
+- **Hand-in.** `import-handin --media <checkout> --clip <slug>-burrowed_<slice> --agent …` for the 43 clips: 43
+  `external_mode_clip_downloaded` lines (cost 0); the agent text names the Vertex Interactions API driver
+  (`flow/omni_api.py`) for every row, as the owner's notes state.
+- **Bake.** `bake-mode-videos` per row (184 to 320 s each), 48 frames per slice, BC7 sRGB KTX2. **No seam was
+  refused**, so no state needed the A3.9 `scale_lock: false` override. Plate sets (idle/walk/attack/cast/enter/leave as
+  the row has them): ghoul_thrall `2d3fd4e0`, `ecabcf49`, `b763e5ac` (cast), `66b4321c`, `b504302b`; crypt_stalker
+  `5b11467b`, `1c7691c5`, `05c12dca`, `32e9bac3`; blighted_bloater `c8d87351`, `b9d32687`, `a5a3b32c`, `18ebbf83`;
+  necro_mortar `ad1cb424`, `87acf780`, `39a7c885`, `48163264`; bone_juggernaut `15bcbce5`, `2359caf4`, `32bdd089`,
+  `aa13a61a`, `2e027893`; blood_spitter `b5f63287`, `4cf16d7e`, `9286f303`; grave_burrower `7221fb01`, `22c7fad8`,
+  `d9211720`, `cd826dae`; abomination_behemoth `9a565d01`, `5a08a91c`, `45bffae0`, `2d5ae109`; vampire_matriarch
+  `de72577c`, `45a964fb`, `ad096266`; necro_acolyte `6affd89a`, `c8b9b71b`, `daf78dbe`, `c0430605`; grave_cairn
+  `0ffd7aa0`, `e1c8e4bd`, `505d327a`. Every slice is `Plates` with its `media`.
+- **Sizes (S-5).** PNG masters 47, 46, 53, 59 MB (rows 13–16, one commit, 205 MB), 70, 42, 31, 60 MB (rows 17–20, 203
+  MB) and 39, 36, 14 MB (rows 21–23, 89 MB); KTX2 3.9 to 29 MB each.
+- **Sheets.** `matte-sheet` pages of the eleven atlases are in `~/scratch/mode-handin-wp5b/sheets/` for the owner's look
+  (S-4); a rejection takes the atlas out again and sends the slice back to the pipeline.
+- **Docs.** `missing-media.md` rows 13–23 are `shipped`; DESIGN.md B-378, B-395 (4 modes remain: rows 24–27) and the
+  media coverage row; the plans README row.
+- **Checks (batch 2).** `verify-media --rebake --gpu-exact` of the eleven atlases against the checkout at `239df1a4`:
+  11 passed, 0 failed (rc=0, frame-budget Notes only). `asset_baker` `mode_media_tests`, `placeholder_tests`,
+  `media_tests` (8, 24 and 13 tests) and `client` `runtime_media_tests` (30) pass. The last test needed one change:
+  `burrowed_stances_without_an_atlas_are_drawn_from_their_units_clips` required at least one burrowed stance without
+  an atlas, and batch 2 gave the last such stances (the Coven's) theirs; it now requires that the catalog has burrowed
+  stances with atlases and keeps the no-atlas rules for a future stance without media.
+
+### WP5 batch 3 (branch `mode-handin-wp5c`, 2026-12-20)
+
+- **Scope.** Rows 24 to 27 of `missing-media.md` §2.2, the four non-burrowed stances, from media `239df1a4`: 17 clips
+  (the brief counted 14; the rows list 5 + 5 + 4 + 3): `colossus_mech` `high_impact` (idle, walk, attack, enter, leave),
+  `vector_interceptor` `assault_mode` (idle, walk, attack, enter, leave), `sky_bastion` `defender_mode` (idle, attack,
+  enter, leave) and `stealth_eye_orb` `surveillance` (idle, enter, leave). Base: branch `mode-handin-wp5b` (`cd721567`).
+  The four catalog modes exist (`units.ron`) and the bake-only `modes` entries of WP4 name them, so the bake picked the
+  right mode with no code change; `high_impact` accepted its Walk slice.
+- **Hand-in.** `import-handin` for the 17 clips: 17 `external_mode_clip_downloaded` lines (cost 0); the agent text names
+  the Vertex Interactions API driver (`flow/omni_api.py`) for every row.
+- **Bake.** `bake-mode-videos` per row (183 to 561 s), 48 frames per slice, BC7 sRGB KTX2. **One seam was refused**: the
+  Walk slice of `colossus_mech-high_impact` (fitted growth 0.57 %, largest departure from the fitted line 1.22 %, above the
+  0.5 % steady-zoom limit). Per the A3.9 rule its seam is now `Some((scale_lock: false, crossfade_frames: 0))` in the
+  `modes` entry of `media_style.ron` (a comment says why) and the row was re-baked. The other 16 clips needed no override.
+  Plate sets: colossus_mech `d1524de0`, `744b4ba4`, `b52d2f57`, `2d8547f0`, `0111f96f`; vector_interceptor `8ff52af9`,
+  `34012025`, `46c0cc4b`, `b1ec4b42`, `264ea7d9`; sky_bastion `fd923ac8`, `be2bce23`, `d643803e`, `27c5ea4b`;
+  stealth_eye_orb `dbf439de`, `c807d69c`, `eaa6f5e2`. Every slice is `Plates` with its `media`.
+- **Sizes (S-5).** PNG masters 32, 31, 32 and 51 MB (146 MB, one commit); KTX2 9, 10, 10 and 16 MB.
+- **Sheets.** `matte-sheet` pages of the four atlases are in `~/scratch/mode-handin-wp5c/sheets/` for the owner's look (S-4).
+- **Docs.** `missing-media.md` rows 24–27 are `shipped`; DESIGN.md B-395 is fixed (all 27 modes ship their own atlas),
+  B-378 and the media coverage row (27 mode atlases); the plans README row.
+- **Smog goldens (orchestrator's finding on the batch 2 quick gate).** `client/smog_golden_tests` was red on the four system
+  goldens on the branch chain `mode-handin-wp4` → `wp5b`. The cause is **not** a mode atlas: with `assets` put back to
+  the tree of `origin/main` all four pass on their recorded values; with the asset trees of `4201ae32` (the BC7 set,
+  flipbook media memory WP1b, one `.ktx2` for every atlas), `07ba5e3d` (WP4), `85e869e5`, `bf781dc7`, `6824354c`,
+  `c1cea9f0`, `11c0f45e` and `fdd8e2e1` (this batch) the four values are identical (startup `0xb16e_ff07_21c1_8b57`,
+  Visual Lab `0x2921_7f79_334c_d264`, swarm `0xb165_d6c2_fd0f_f19f`, live battle `0x04d3_178e_f045_128d`); and with every
+  `.ktx2` moved out of the final tree all four pass on the old values (so no smog code, shader or `media_style.ron`
+  change moved them). Each of the four runs the production app on the real asset root, whose bubbles bind a
+  `.ktx2` where one exists. They were re-recorded once, on the final tree, in a commit of their own (the old values are
+  in the test's header); the branch that adds the BC7 set (`media-memory-wp1b`) did not re-record them, so any tree
+  carrying it needs the same four values. Method and logs: `~/scratch/mode-handin-wp5c/logs/smog/`.

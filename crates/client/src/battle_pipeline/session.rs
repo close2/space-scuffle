@@ -33,6 +33,9 @@ pub struct CommittedBattleMetadata {
     pub map_title: String,
     /// Validated participant labels, sorted by owner.
     pub players: Vec<ParticipantMetadata>,
+    /// The factions of the players' start loadouts: what the session's media working set is
+    /// made of ([`crate::media_working_set`]; plan `2026-12-16-flipbook-media-memory` D-4).
+    pub factions: std::collections::BTreeSet<sim_types::FactionId>,
 }
 
 impl CommittedBattleMetadata {
@@ -43,11 +46,18 @@ impl CommittedBattleMetadata {
         definition: &crate::runtime_battle::BattleDefinition,
     ) -> Result<Self, PipelineError> {
         let mut players = Vec::with_capacity(definition.scenario.players.len());
+        let mut factions = std::collections::BTreeSet::new();
         for player in &definition.scenario.players {
             let loadout = definition
                 .loadouts
                 .get(&player.loadout_slug)
                 .ok_or(PipelineError::Metadata("validated loadout is absent"))?;
+            factions.extend(
+                crate::media_working_set::loadout_factions(&definition.catalogs.units, [loadout])
+                    .map_err(|_| {
+                    PipelineError::Metadata("a loadout names an identity outside the catalog")
+                })?,
+            );
             let style = definition.palette.resolve(PlayerId(player.player_slot))?;
             players.push(ParticipantMetadata {
                 owner: PlayerId(player.player_slot),
@@ -59,6 +69,7 @@ impl CommittedBattleMetadata {
         Ok(Self {
             map_title: definition.document.metadata.title.clone(),
             players,
+            factions,
         })
     }
 }

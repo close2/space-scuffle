@@ -140,7 +140,8 @@ impl Inventory {
         }
         // A flipbook atlas lives only in the render world (B-388): it leaves `Assets<Image>`
         // once uploaded, so it is always recorded by its immutable source, the PNG digest and
-        // texture shape the client recorded, which stands for its pixels.
+        // texture shape the client recorded (the PNG's BLAKE3, or the master SHA-256 of its GPU
+        // file), which stands for its pixels.
         if let Some(source) = world
             .get_resource::<client::FlipbookRegistry>()
             .and_then(|registry| registry.atlas_source(handle))
@@ -151,7 +152,7 @@ impl Inventory {
                     "render-world flipbook atlas; size={:?}; dimension={:?}; format={:?}",
                     source.size, source.dimension, source.format
                 ),
-                source.png_digest.as_bytes(),
+                source.origin.digest().as_bytes(),
                 limit,
             );
         }

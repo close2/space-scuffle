@@ -37,6 +37,7 @@ use crate::ffmpeg_importer::{probe_video, VideoProbe};
 use crate::ledger::{
     sha256_hex, ClipGenerator, Ledger, LedgerError, LedgerEvent, LedgerHistory, LedgerRecord,
 };
+use crate::manifest::SliceKey;
 use crate::prompts::{build_action_prompt_on, KeyframeSource, MediaStyle};
 use crate::style_generations::StyleRef;
 use crate::veo_client::VeoRequestSettings;
@@ -330,6 +331,31 @@ pub enum HandinError {
     /// Hand-in v2: no one is named as the agent who ran the generator.
     #[error("hand-in v2 needs a non-blank --agent: who ran the generator")]
     MediaAgentBlank,
+    /// Hand-in v2 of a mode clip (`<slug>-<mode>_<slice>`, plan `2026-12-17-mode-handin-v2.md`
+    /// D-1): the slug has no such catalog mode, the mode never shows the slice, the slice is a
+    /// damaged variant (a mode atlas has none), or `media_style.ron` has no `modes` entry for
+    /// the mode.
+    #[error("mode clip '{clip}': {reason}")]
+    MediaModeClip {
+        /// The clip's file stem.
+        clip: String,
+        /// What is wrong.
+        reason: String,
+    },
+    /// Hand-in v2 of a mode clip: a picture the generation log names breaks the slice's picture
+    /// rule (plan `2026-12-17-mode-handin-v2.md` D-5), or a keyframe the rule needs is missing
+    /// from the checkout.
+    #[error("mode clip '{clip}' ({slot}), picture '{file}': {reason}")]
+    MediaPicture {
+        /// The clip's file stem.
+        clip: String,
+        /// The slice, as its stem (`enter`, `idle`, ...).
+        slot: String,
+        /// The keyframe file concerned, relative to the checkout, or the log's picture column.
+        file: String,
+        /// What is wrong.
+        reason: String,
+    },
 }
 
 impl From<BakerError> for HandinError {
@@ -962,8 +988,14 @@ pub fn choose_attempt(
 pub enum HandinKind {
     /// A clip of this state.
     Clip(AnimState),
+    /// A clip of this state's damaged variant (hand-in v2 only; plan
+    /// `2026-12-16-damaged-media-state.md` §5.4).
+    Damaged(AnimState),
     /// The identity's start picture.
     Pin,
+    /// A clip of this slice of one of the unit's mode atlases (hand-in v2 of a mode clip; the
+    /// import's `attempt_id` is the clip's stem, which names the mode).
+    ModeClip(SliceKey),
 }
 
 /// What [`import_handin`] recorded.
@@ -1061,7 +1093,7 @@ fn import_clip(
     }
     let record = ledger.append(LedgerEvent::ExternalDownloaded {
         slug: slug.to_string(),
-        state,
+        slot: SliceKey::Action(state),
         model: chosen.model.clone(),
         prompt: chosen.prompt.clone(),
         prompt_sha256: chosen.prompt_sha256.clone(),
@@ -1150,7 +1182,7 @@ pub fn external_note(
     records.iter().rev().find_map(|record| match &record.event {
         LedgerEvent::ExternalDownloaded {
             slug: s,
-            state: st,
+            slot: st,
             sha256: h,
             model,
             attempt_id,
@@ -1159,7 +1191,7 @@ pub fn external_note(
             prompt_variant,
             prompt,
             ..
-        } if s == slug && *st == state && h == sha256 => {
+        } if s == slug && *st == SliceKey::Action(state) && h == sha256 => {
             let variant = prompt_variant.as_ref().map_or_else(String::new, |reason| {
                 format!("\n  PROMPT VARIANT: {reason}\n  prompt sent: {prompt}")
             });

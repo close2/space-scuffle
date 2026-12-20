@@ -2,12 +2,15 @@
 //! Amendment 7 §A7.5 (2)).
 //!
 //! # Responsibility
-//! Selects the atlases whose provenance records name media in the media repository (all, or
-//! those `--atlas` names), checks each against `--media-checkouts <DIR>`, where `<DIR>/<commit>/`
-//! is a checkout of each pinned commit, and with `--rebake` re-bakes them; prints one line per
-//! atlas and every failure, and fails when any atlas does. `--print` instead prints what the CI
-//! job needs to make the checkouts: the repository's URL, the atlas names, or every
-//! `<commit> <path>` the records name.
+//! Selects the atlases whose provenance records name media or cite their PNG master in the
+//! media repository (all, or those `--atlas` names), checks each against
+//! `--media-checkouts <DIR>`, where `<DIR>/<commit>/` is a checkout of each pinned commit, and
+//! with `--rebake` re-bakes them; for an atlas that cites its master, checks its KTX2 against
+//! the master (`encode-gpu --check`) and with `--gpu-exact` re-encodes it byte for byte (plan
+//! `2026-12-16-flipbook-media-memory.md` Amendment 2 §A2.6). Prints one line per atlas and every
+//! failure, and fails when any atlas does. `--print` instead prints what the CI job needs to
+//! make the checkouts: the repository's URL, the atlas names, or every `<commit> <path>` the
+//! records name (clips, plate sets and masters).
 //!
 //! # How it fits
 //! A binary module of `asset_baker`; `main` dispatches [`VerifyMediaArgs`] here, and the work
@@ -23,8 +26,9 @@
 //!   cheap.
 
 use asset_baker::clip_review::DEFAULT_FFMPEG_PATH;
+use asset_baker::gpu_texture::EncodeOptions;
 use asset_baker::media_verify::{
-    media_records, referenced_paths, verify_media, MediaVerifyRequest, RebakeCheck,
+    media_records, referenced_paths, verify_media, GpuCheck, MediaVerifyRequest, RebakeCheck,
 };
 use asset_baker::prompts::MediaStyle;
 use asset_baker::provenance::MediaRepository;
@@ -46,7 +50,8 @@ pub enum PrintWhat {
     Repository,
     /// The names of the selected atlases with media, one per line.
     Atlases,
-    /// `<commit> <path>` for every clip and plate set the selected atlases name, sorted.
+    /// `<commit> <path>` for every clip, plate set and master the selected atlases (and their
+    /// identities' companions) name, sorted.
     Paths,
 }
 
@@ -61,6 +66,11 @@ pub struct VerifyMediaArgs {
     /// equal the recorded hashes byte for byte.
     #[arg(long)]
     pub rebake: bool,
+
+    /// For each atlas that cites its master: also re-encode its KTX2 from the master and
+    /// require the committed file byte for byte (`encode-gpu --check --exact`).
+    #[arg(long)]
+    pub gpu_exact: bool,
 
     /// Only these exact atlas names (repeatable); default: every atlas with media.
     #[arg(long = "atlas")]
@@ -86,7 +96,8 @@ fn print(
     repository: &MediaRepository,
     records: &[asset_baker::provenance::MediaProvenance],
     sprites: &[(PathBuf, SpriteProvenance)],
-) {
+    textures_dir: &Path,
+) -> RunResult {
     match what {
         PrintWhat::Repository => println!("{}", repository.url),
         PrintWhat::Atlases => {
@@ -95,7 +106,7 @@ fn print(
             }
         }
         PrintWhat::Paths => {
-            for (commit, path) in referenced_paths(records) {
+            for (commit, path) in referenced_paths(records, textures_dir)? {
                 println!("{commit} {path}");
             }
             for (_, record) in sprites {
@@ -106,6 +117,7 @@ fn print(
             }
         }
     }
+    Ok(())
 }
 
 /// `verify-media`: see the module docs.
@@ -125,8 +137,7 @@ pub(crate) fn run(assets: Option<&Path>, args: &VerifyMediaArgs) -> RunResult {
         Vec::new()
     };
     if let Some(what) = args.print {
-        print(what, &repository, &records, &sprites);
-        return Ok(());
+        return print(what, &repository, &records, &sprites, &textures_dir);
     }
     let checkouts = args
         .media_checkouts
@@ -139,13 +150,19 @@ pub(crate) fn run(assets: Option<&Path>, args: &VerifyMediaArgs) -> RunResult {
         .clone()
         .unwrap_or_else(|| root.join("videos"));
     println!(
-        "==> {} atlas(es) with media in '{}' (media repository {}); checking against '{}'{}.",
+        "==> {} atlas(es) with media in '{}' (media repository {}); checking against '{}'{}{}.",
         records.len(),
         textures_dir.display(),
         repository.url,
         checkouts.display(),
-        if args.rebake { ", with re-bake" } else { "" }
+        if args.rebake { ", with re-bake" } else { "" },
+        if args.gpu_exact {
+            ", with the exact GPU re-encode"
+        } else {
+            ""
+        }
     );
+    let threads = std::thread::available_parallelism().unwrap_or(std::num::NonZeroUsize::MIN);
     let verdicts = verify_media(
         &records,
         &MediaVerifyRequest {
@@ -156,13 +173,30 @@ pub(crate) fn run(assets: Option<&Path>, args: &VerifyMediaArgs) -> RunResult {
                 style: &style,
                 videos_dir: &videos_dir,
             }),
+            gpu: Some(GpuCheck {
+                policy: &style.gpu_format,
+                options: EncodeOptions::of_budget(&style.frame_budget, threads),
+                exact: args.gpu_exact,
+            }),
         },
     )?;
     let mut failed = Vec::new();
     for verdict in &verdicts {
         if verdict.failures.is_empty() {
+            let master = verdict.master.as_ref().map_or_else(String::new, |m| {
+                format!(
+                    "; master {} at {} verified with its KTX2{}",
+                    m.path,
+                    m.commit,
+                    if args.gpu_exact {
+                        ", re-encoded byte for byte"
+                    } else {
+                        ""
+                    }
+                )
+            });
             println!(
-                "    {}: {} slice(s) with media verified{}",
+                "    {}: {} slice(s) with media verified{}{master}",
                 verdict.name,
                 verdict.slices,
                 if verdict.rebaked {

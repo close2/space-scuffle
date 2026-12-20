@@ -977,11 +977,10 @@
         coverage_min: 0.005,        // smallest opaque share of a frame (R-5)
         coverage_max: 0.80,         // largest opaque share of a frame (R-5)
         // Atlas or clip stem -> a declared key of its own, or Opaque for media that is not a
-        // studio clip (the burrowed dirt clips). Every entry is listed in provenance. A new
-        // entry needs the owner's word, recorded in the plan (stop rule S-2).
-        per_clip: {
-            "burrow_scorpion-burrowed": Opaque,
-        },
+        // studio clip. Every entry is listed in provenance. A new entry needs the owner's word,
+        // recorded in the plan (stop rule S-2). The burrowed scorpion's Opaque entry left with
+        // its pre-g3 atlas (plan 2026-12-17-mode-handin-v2 WP4, D-9): its g3 atlas is plated.
+        per_clip: {},
     ),
 
     // Pre-matted alpha plates (docs/plans/2026-12-09-grey-backdrop-ml-matting.md, D-4 to D-6).
@@ -1197,8 +1196,109 @@
                 },
             ),
         },
+        // Bake-only entries (plan docs/plans/2026-12-17-mode-handin-v2.md D-8, WP5): the g3 clips of
+        // these modes are delivered in the media repository (docs/media/missing-media.md §2.2, rows 3
+        // to 27) with their prompts there, so an entry holds only `loops`. Every state is pinned,
+        // because the delivery sends each state's mode keyframe as both its start and its end picture
+        // (the hand-in's picture rule follows `pin_end`, D-5); the looping states take the default
+        // seam repair of `loops.states` above, and a seam the bake refuses gets a reviewed override
+        // here when its batch is baked.
+        "rhino_beetle": {
+            "burrowed": (loops: { Idle: (pin_end: true, seam: Some((scale_lock: true, crossfade_frames: 2))), Walk: (pin_end: true, seam: Some((scale_lock: true, crossfade_frames: 2))), Attack: (pin_end: true, seam: None) }),
+        },
+        "nectar_worker": {
+            "burrowed": (loops: { Idle: (pin_end: true, seam: Some((scale_lock: true, crossfade_frames: 2))), Attack: (pin_end: true, seam: None), Cast: (pin_end: true, seam: Some((scale_lock: true, crossfade_frames: 2))) }),
+        },
+        "razor_mantis": {
+            "burrowed": (loops: { Idle: (pin_end: true, seam: Some((scale_lock: true, crossfade_frames: 2))), Attack: (pin_end: true, seam: None) }),
+        },
+        "volatile_tick": {
+            "burrowed": (loops: { Idle: (pin_end: true, seam: Some((scale_lock: true, crossfade_frames: 2))), Attack: (pin_end: true, seam: None) }),
+        },
+        "mortar_stag": {
+            "burrowed": (loops: { Idle: (pin_end: true, seam: Some((scale_lock: true, crossfade_frames: 2))), Attack: (pin_end: true, seam: None) }),
+        },
+        "thorn_viper": {
+            "burrowed": (loops: { Idle: (pin_end: true, seam: Some((scale_lock: true, crossfade_frames: 2))) }),
+        },
+        "stag_behemoth": {
+            "burrowed": (loops: { Idle: (pin_end: true, seam: Some((scale_lock: true, crossfade_frames: 2))), Attack: (pin_end: true, seam: None) }),
+        },
+        "hive_matron": {
+            "burrowed": (loops: { Idle: (pin_end: true, seam: Some((scale_lock: true, crossfade_frames: 2))) }),
+        },
+        "mycelium_shaman": {
+            "burrowed": (loops: { Idle: (pin_end: true, seam: Some((scale_lock: true, crossfade_frames: 2))), Walk: (pin_end: true, seam: Some((scale_lock: true, crossfade_frames: 2))) }),
+        },
+        "moss_seedpod_dome": {
+            "burrowed": (loops: { Idle: (pin_end: true, seam: Some((scale_lock: true, crossfade_frames: 2))) }),
+        },
+        "ghoul_thrall": {
+            "burrowed": (loops: { Idle: (pin_end: true, seam: Some((scale_lock: true, crossfade_frames: 2))), Attack: (pin_end: true, seam: None), Cast: (pin_end: true, seam: Some((scale_lock: true, crossfade_frames: 2))) }),
+        },
+        "crypt_stalker": {
+            "burrowed": (loops: { Idle: (pin_end: true, seam: Some((scale_lock: true, crossfade_frames: 2))), Attack: (pin_end: true, seam: None) }),
+        },
+        "blighted_bloater": {
+            "burrowed": (loops: { Idle: (pin_end: true, seam: Some((scale_lock: true, crossfade_frames: 2))), Attack: (pin_end: true, seam: None) }),
+        },
+        "necro_mortar": {
+            "burrowed": (loops: { Idle: (pin_end: true, seam: Some((scale_lock: true, crossfade_frames: 2))), Attack: (pin_end: true, seam: None) }),
+        },
+        "bone_juggernaut": {
+            "burrowed": (loops: { Idle: (pin_end: true, seam: Some((scale_lock: true, crossfade_frames: 2))), Walk: (pin_end: true, seam: Some((scale_lock: true, crossfade_frames: 2))), Attack: (pin_end: true, seam: None) }),
+        },
+        "blood_spitter": {
+            "burrowed": (loops: { Idle: (pin_end: true, seam: Some((scale_lock: true, crossfade_frames: 2))) }),
+        },
+        "grave_burrower": {
+            "burrowed": (loops: { Idle: (pin_end: true, seam: Some((scale_lock: true, crossfade_frames: 2))), Attack: (pin_end: true, seam: None) }),
+        },
+        "abomination_behemoth": {
+            "burrowed": (loops: { Idle: (pin_end: true, seam: Some((scale_lock: true, crossfade_frames: 2))), Attack: (pin_end: true, seam: None) }),
+        },
+        "vampire_matriarch": {
+            "burrowed": (loops: { Idle: (pin_end: true, seam: Some((scale_lock: true, crossfade_frames: 2))) }),
+        },
+        "necro_acolyte": {
+            "burrowed": (loops: { Idle: (pin_end: true, seam: Some((scale_lock: true, crossfade_frames: 2))), Walk: (pin_end: true, seam: Some((scale_lock: true, crossfade_frames: 2))) }),
+        },
+        "grave_cairn": {
+            "burrowed": (loops: { Idle: (pin_end: true, seam: Some((scale_lock: true, crossfade_frames: 2))) }),
+        },
+        "colossus_mech": {
+            // Walk: the delivered clip's scale drifts (fitted growth 0.57 %, largest departure 1.22 %), so its seam
+            // repair is refused by the steady-zoom rule; the seam is left unrepaired (mode hand-in v2 WP5 batch 3).
+            "high_impact": (loops: { Idle: (pin_end: true, seam: Some((scale_lock: true, crossfade_frames: 2))), Walk: (pin_end: true, seam: Some((scale_lock: false, crossfade_frames: 0))), Attack: (pin_end: true, seam: None) }),
+        },
+        "vector_interceptor": {
+            "assault_mode": (loops: { Idle: (pin_end: true, seam: Some((scale_lock: true, crossfade_frames: 2))), Walk: (pin_end: true, seam: Some((scale_lock: true, crossfade_frames: 2))), Attack: (pin_end: true, seam: None) }),
+        },
+        "sky_bastion": {
+            "defender_mode": (loops: { Idle: (pin_end: true, seam: Some((scale_lock: true, crossfade_frames: 2))), Attack: (pin_end: true, seam: None) }),
+        },
+        "stealth_eye_orb": {
+            "surveillance": (loops: { Idle: (pin_end: true, seam: Some((scale_lock: true, crossfade_frames: 2))) }),
+        },
     },
 
+    // Frame budget of a flipbook atlas (plan docs/plans/2026-12-16-flipbook-media-memory.md, D-1,
+    // D-3, D-6, Amendment 2 §A2.1; Q0237 (b)). A bake keeps min(per_slice, max_per_atlas /
+    // (slices + companion slices)) frames of each slice, sampled evenly from its clip (48 of a
+    // 96-frame source clip is every second frame), and records the number in the provenance's
+    // `max_frames_per_state`; `rebake` reproduces the recorded number unless `--frames` raises
+    // it, so editing this changes only new bakes.
+    // - max_per_atlas: array layers of one identity's composed array (its atlas and its damaged
+    //   companion together), at most 256 (wgpu's and WebGPU's guaranteed
+    //   `max_texture_array_layers`); the GPU encode refuses an identity above it.
+    // - trim_margin_mip: the GPU file's content rectangle keeps 2^m transparent texels on each
+    //   side, m the coarsest mip a bubble is expected to sample (3: 8 px).
+    frame_budget: (per_slice: 48, max_per_atlas: 256, trim_margin_mip: 3),
+    // GPU file format of flipbook atlases (plan 2026-12-16-flipbook-media-memory.md Amendment 2
+    // §A2.3): every atlas is BC7 sRGB except the identities the owner names here, which
+    // `encode-gpu` writes (with their companions) as RGBA8 sRGB with `ss.fallback = "owner"`.
+    // Atlas names, e.g. "rhino_beetle"; empty until the owner names one (Q0241 (a)).
+    gpu_format: (rgba8: []),
     // Prompt class "effect element" (docs/plans/2026-11-09-effect-visualization.md §6.1 to §6.4):
     // greyscale shape and shading of one isolated effect element on pure black, for the image
     // model (stills, decals) and for Veo (camera-facing flipbooks). Colour, size and timing come

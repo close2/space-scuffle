@@ -26,9 +26,10 @@
 mod common;
 
 use asset_baker::budget::BudgetConfig;
-use asset_baker::handin::{import_handin, HandinContext, HandinError, HandinImport};
+use asset_baker::handin::{import_handin, HandinContext, HandinError, HandinImport, HandinKind};
 use asset_baker::handin_pin::PinRequests;
 use asset_baker::ledger::{read_ledger, sha256_hex, Ledger, LedgerEvent, LedgerHistory};
+use asset_baker::manifest::SliceKey;
 use asset_baker::veo_client::{VeoRequestSettings, VEO_REQUEST_FILE};
 use asset_baker::MediaStyle;
 use common::cli::{baker_with_assets, combat_unit, shipped_assets, text, write_picture};
@@ -1332,9 +1333,11 @@ fn a_media_clip_of_no_published_state_or_with_a_foreign_picture_is_refused() {
     let bundle = Bundle::new(false);
     let mut checkout = Checkout::new(&bundle);
     let idle = stem(&bundle, "idle");
-    let damaged = stem(&bundle, "damaged");
-    checkout.add(&bundle, &damaged, &idle, (0, false, false));
-    let refused = checkout.import(&bundle, &damaged, "agent");
+    // `dam` is no state's word and never a shortening of `damaged` (plan
+    // `2026-12-16-damaged-media-state.md` §5.4).
+    let dam = stem(&bundle, "dam");
+    checkout.add(&bundle, &dam, &idle, (0, false, false));
+    let refused = checkout.import(&bundle, &dam, "agent");
     assert!(
         matches!(refused, Err(HandinError::MediaClipName { .. })),
         "{refused:?}"
@@ -1367,6 +1370,71 @@ fn a_media_clip_of_no_published_state_or_with_a_foreign_picture_is_refused() {
         "{refused:?}"
     );
     assert_eq!(bundle.ledger_lines().len(), 1, "only the Walk was recorded");
+}
+
+/// The slot an `external_downloaded` line names, as written in the ledger file.
+fn ledger_slot(imported: &HandinImport) -> String {
+    let line = serde_json::to_value(&imported.record).expect("the record encodes");
+    line["state"].as_str().expect("a state field").to_string()
+}
+
+/// WP2 (plan `2026-12-16-damaged-media-state.md` §5.4, §6): `<slug>_damaged` is the damaged
+/// variant of Idle and is recorded with the slot `damaged`, on its own keyframe;
+/// `<slug>_damaged_walk` resolves to the damaged Walk; a damaged clip of an unknown slug, of a
+/// state without a damaged variant, and a shortening of `damaged` are refused.
+#[test]
+fn a_damaged_media_clip_is_recorded_under_its_damaged_slot() {
+    let bundle = Bundle::new(false);
+    let mut checkout = Checkout::new(&bundle);
+    let idle = stem(&bundle, "idle");
+    let damaged = stem(&bundle, "damaged");
+    let damaged_walk = stem(&bundle, "damaged_walk");
+    checkout.add(&bundle, &damaged, &damaged, (10, false, false));
+    checkout.add(&bundle, &damaged_walk, &idle, (30, false, true));
+    let imported = checkout
+        .import(&bundle, &damaged, "the owner's Flow pipeline")
+        .expect("the damaged clip imports");
+    assert_eq!(imported.kind, HandinKind::Damaged(AnimState::Idle));
+    assert_eq!(ledger_slot(&imported), "damaged");
+    assert_eq!(
+        imported.record.event.damaged_clip(),
+        Some((bundle.slug.as_str(), AnimState::Idle))
+    );
+    assert_eq!(imported.record.event.clip(), None, "not the Idle clip");
+    let walk = checkout
+        .import(&bundle, &damaged_walk, "agent")
+        .expect("the damaged Walk imports");
+    assert_eq!(walk.kind, HandinKind::Damaged(AnimState::Walk));
+    assert_eq!(ledger_slot(&walk), "damaged_walk");
+    let history = LedgerHistory::load(&bundle.ledger()).expect("history");
+    assert!(history
+        .slice_clip(&bundle.slug, SliceKey::Damaged(AnimState::Idle))
+        .is_some_and(|clip| clip.downloaded_sha256.contains(&imported.sha256)));
+    assert!(history.clip(&bundle.slug, AnimState::Idle).is_none());
+    let again = checkout.import(&bundle, &damaged, "agent");
+    assert!(
+        matches!(again, Err(HandinError::AlreadyRecorded { .. })),
+        "{again:?}"
+    );
+
+    // A unit has no damaged Constructing; an unknown slug and a shortening name nothing.
+    let refusals = [
+        stem(&bundle, "damaged_construct"),
+        "no_such_identity_damaged".to_string(),
+        stem(&bundle, "damage"),
+    ];
+    for clip in &refusals {
+        checkout.add(&bundle, clip, &idle, (50, false, true));
+        let refused = checkout.import(&bundle, clip, "agent");
+        assert!(
+            matches!(
+                refused,
+                Err(HandinError::MediaClipName { .. } | HandinError::Baker(_))
+            ),
+            "{clip}: {refused:?}"
+        );
+    }
+    assert_eq!(bundle.ledger_lines().len(), 2, "only the two damaged clips");
 }
 
 #[test]
@@ -1562,4 +1630,460 @@ fn record_external_spend_adds_an_outside_drivers_starts_to_the_budget_once() {
     assert_eq!(read_ledger(&ledger).expect("ledger").len(), 1);
     let history = LedgerHistory::load(&ledger).expect("history");
     assert_eq!(budget.spent_cents(&history).expect("spent"), *price);
+}
+
+// --- Hand-in v2 of mode clips (plan 2026-12-17-mode-handin-v2, T-MH3 and T-MH4) --------------
+
+use asset_baker::handin_media::allowed_mode_pictures;
+use asset_baker::manifest::Morph;
+use asset_baker::mode_media::ModeAtlasId;
+
+/// A styled catalog mode of the shipped data, picked at run time: the first whose `modes` entry
+/// has a reframe when `reframed`, else the first without one. Returns `(slug, mode)`.
+fn styled_mode(bundle: &Bundle, reframed: bool) -> (String, String) {
+    let data = bundle.data();
+    let found = data
+        .style
+        .modes
+        .modes()
+        .find(|(_, spec)| spec.reframe.is_some() == reframed)
+        .map(|(id, _)| (id.slug.to_string(), id.stance.to_string()));
+    found.expect("the shipped media style names a mode of this kind")
+}
+
+/// Writes a small RGBA keyframe of tint `tint` with a transparent border, so that keyframes of
+/// different tints have different bytes.
+fn write_keyframe(path: &Path, tint: u8) {
+    let image = image::RgbaImage::from_fn(272, 153, |x, y| {
+        let inside = (16..256).contains(&x) && (16..137).contains(&y);
+        image::Rgba([tint, 128, 255 - tint, if inside { 255 } else { 0 }])
+    });
+    image
+        .save_with_format(path, image::ImageFormat::Png)
+        .expect("write keyframe");
+}
+
+impl Checkout {
+    /// Adds mode clip `stem` of tint `hue`, its log entry with the picture column `pictures`,
+    /// the keyframes `keyframes` (each written with its own tint unless it exists) and a prompt
+    /// carrying the generation's sentence.
+    fn add_mode(
+        &mut self,
+        bundle: &Bundle,
+        stem: &str,
+        pictures: &str,
+        keyframes: &[&str],
+        hue: u32,
+    ) {
+        make_clip(
+            &self
+                .root()
+                .join(&self.layout.videos)
+                .join(format!("{stem}.mp4")),
+            "1280x720",
+            hue,
+            false,
+        );
+        for (index, keyframe) in keyframes.iter().enumerate() {
+            let path = self.keyframe_path(keyframe);
+            if !path.exists() {
+                write_keyframe(&path, u8::try_from(index * 60 + 20).expect("small tint"));
+            }
+        }
+        writeln!(
+            self.log,
+            "{stem}.mp4 | Omni 1.2 Flash (Flow, Frames, 720p, 4s, x1) | {pictures} | 61s | a mode clip"
+        )
+        .expect("writing to a String cannot fail");
+        let sentence = bundle.data().style.style.current().text().to_string();
+        self.prompts.insert(
+            stem.to_string(),
+            json!({ "prompt": format!("The unit changes its stance. {sentence}") }),
+        );
+        self.write();
+    }
+
+    fn keyframe_path(&self, stem: &str) -> PathBuf {
+        self.root()
+            .join(&self.layout.keyframes)
+            .join(format!("{stem}.png"))
+    }
+
+    fn keyframe_sha(&self, stem: &str) -> String {
+        sha256_hex(&std::fs::read(self.keyframe_path(stem)).expect("keyframe"))
+    }
+}
+
+/// The picture column of `pictures` as the media pipeline writes it (`grey/<frame>.png ...`).
+fn grey(pictures: &str) -> String {
+    pictures
+        .split(", ")
+        .map(|part| format!("grey/{part}"))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn a_mode_enter_clip_is_recorded_once_with_both_keyframes_and_nothing_copied() {
+    let bundle = Bundle::new(false);
+    let (slug, stance) = styled_mode(&bundle, false);
+    let atlas = ModeAtlasId {
+        slug: &slug,
+        stance: &stance,
+    }
+    .atlas_name();
+    let idle = format!("{slug}_idle");
+    let enter = format!("{atlas}_enter");
+    let mut checkout = Checkout::new(&bundle);
+    checkout.add_mode(
+        &bundle,
+        &enter,
+        &format!("grey/{idle}.png start, grey/{atlas}.png end"),
+        &[&idle, &atlas],
+        0,
+    );
+    let imported = checkout
+        .import(&bundle, &enter, "the owner's Flow pipeline")
+        .expect("a mode enter clip imports");
+    assert_eq!(
+        imported.kind,
+        HandinKind::ModeClip(SliceKey::Morph(Morph::Enter))
+    );
+    assert_eq!(imported.attempt_id, enter);
+    assert_eq!(imported.slug, slug);
+    match &imported.record.event {
+        LedgerEvent::ExternalModeClipDownloaded {
+            slug: line_slug,
+            stance: line_stance,
+            slot,
+            model,
+            generator_environment,
+            generator_agent,
+            generated_utc,
+            prompt,
+            prompt_sha256,
+            style_version,
+            keyframe_sha256,
+            last_frame_sha256,
+            cost_usd_cents,
+            path,
+            media,
+            width,
+            height,
+            ..
+        } => {
+            assert_eq!((line_slug, line_stance), (&slug, &stance));
+            assert_eq!(*slot, SliceKey::Morph(Morph::Enter));
+            assert_eq!(model, "Omni 1.2 Flash");
+            assert_eq!(generator_environment, "Flow, Frames, 720p, 4s, x1");
+            assert_eq!(generator_agent, "the owner's Flow pipeline");
+            assert_eq!(generated_utc, "unrecorded");
+            assert!(prompt.starts_with("The unit changes its stance."));
+            assert_eq!(*prompt_sha256, sha256_hex(prompt.as_bytes()));
+            assert_eq!(*style_version, checkout.generation);
+            assert_eq!(*keyframe_sha256, checkout.keyframe_sha(&idle));
+            assert_eq!(
+                last_frame_sha256.as_deref(),
+                Some(checkout.keyframe_sha(&atlas).as_str())
+            );
+            assert_ne!(Some(keyframe_sha256), last_frame_sha256.as_ref());
+            assert_eq!(*cost_usd_cents, 0);
+            assert_eq!((*width, *height), (1280, 720));
+            assert_eq!(*path, format!("{}/{enter}.mp4", checkout.layout.videos));
+            assert_eq!(media.clip, *path);
+            assert_eq!(
+                media.keyframe.as_deref(),
+                Some(format!("{}/{idle}.png", checkout.layout.keyframes).as_str())
+            );
+            assert_eq!(
+                media.end_keyframe.as_deref(),
+                Some(format!("{}/{atlas}.png", checkout.layout.keyframes).as_str())
+            );
+            assert_eq!(media.keyframe_size, Some((272, 153)));
+            assert!(media.log_entry.starts_with(&format!("{enter}.mp4 | ")));
+        }
+        other => panic!("not an external_mode_clip_downloaded line: {other:?}"),
+    }
+    let line = &bundle.ledger_lines()[0];
+    assert_eq!(line["event"], "external_mode_clip_downloaded");
+    assert_eq!(line["slot"], "enter");
+    // The ledger's mode history knows the bytes, so the same clip is never recorded twice.
+    let history = LedgerHistory::load(&bundle.ledger()).expect("history");
+    assert!(history
+        .mode_clip(&slug, &stance, SliceKey::Morph(Morph::Enter))
+        .is_some_and(|clip| clip.downloaded_sha256.contains(&imported.sha256)));
+    let again = checkout.import(&bundle, &enter, "the owner's Flow pipeline");
+    assert!(
+        matches!(again, Err(HandinError::AlreadyRecorded { .. })),
+        "{again:?}"
+    );
+    assert_eq!(bundle.ledger_lines().len(), 1);
+    // Nothing is copied into the bundle, and the import spends nothing.
+    for sub in ["videos", "textures", "ai_keyframes"] {
+        assert_eq!(
+            std::fs::read_dir(bundle.root().join(sub))
+                .expect("bundle dir")
+                .count(),
+            0,
+            "{sub}"
+        );
+    }
+    let budget = BudgetConfig::load(&bundle.root().join("media/veo_budget.ron")).expect("budget");
+    assert_eq!(budget.spent_cents(&history).expect("spent"), 0);
+    // A state in the mode starts on the mode keyframe, as its loop treatment says.
+    let data = bundle.data();
+    let id = ModeAtlasId {
+        slug: &slug,
+        stance: &stance,
+    };
+    let spec = data.style.modes.spec(id).expect("styled");
+    let idle_slot = SliceKey::Action(AnimState::Idle);
+    let pictures = allowed_mode_pictures(id, spec, idle_slot)[0].to_string();
+    let mode_idle = format!("{atlas}_idle");
+    checkout.add_mode(&bundle, &mode_idle, &grey(&pictures), &[&atlas], 10);
+    let imported = checkout
+        .import(&bundle, &mode_idle, "agent")
+        .expect("a mode Idle clip imports");
+    match &imported.record.event {
+        LedgerEvent::ExternalModeClipDownloaded {
+            keyframe_sha256,
+            last_frame_sha256,
+            media,
+            ..
+        } => {
+            assert_eq!(*keyframe_sha256, checkout.keyframe_sha(&atlas));
+            assert_eq!(
+                last_frame_sha256.is_some(),
+                spec.pins_end(idle_slot),
+                "a pinned loop ends on its start picture"
+            );
+            assert_eq!(media.end_keyframe, None, "one picture is not written twice");
+        }
+        other => panic!("not an external_mode_clip_downloaded line: {other:?}"),
+    }
+}
+
+/// Asserts that `stem` is refused with [`HandinError::MediaPicture`].
+fn assert_picture_refused(checkout: &Checkout, bundle: &Bundle, stem: &str) {
+    let refused = checkout.import(bundle, stem, "agent");
+    assert!(
+        matches!(refused, Err(HandinError::MediaPicture { .. })),
+        "{stem}: {refused:?}"
+    );
+}
+
+#[test]
+fn a_mode_clip_that_breaks_its_slices_picture_rule_is_refused() {
+    let bundle = Bundle::new(false);
+    let (slug, stance) = styled_mode(&bundle, false);
+    let atlas = format!("{slug}-{stance}");
+    let idle = format!("{slug}_idle");
+    let mut checkout = Checkout::new(&bundle);
+    // An Idle that ends on the unit's Idle keyframe.
+    let mode_idle = format!("{atlas}_idle");
+    checkout.add_mode(
+        &bundle,
+        &mode_idle,
+        &format!("grey/{atlas}.png start, grey/{idle}.png end"),
+        &[&atlas, &idle],
+        0,
+    );
+    assert_picture_refused(&checkout, &bundle, &mode_idle);
+    // An enter that starts on the mode keyframe.
+    let enter = format!("{atlas}_enter");
+    checkout.add_mode(
+        &bundle,
+        &enter,
+        &format!("grey/{atlas}.png start, grey/{atlas}.png end"),
+        &[],
+        10,
+    );
+    assert_picture_refused(&checkout, &bundle, &enter);
+    // A leave without its end picture, and one made from text.
+    let leave = format!("{atlas}_leave");
+    checkout.add_mode(&bundle, &leave, &format!("grey/{atlas}.png start"), &[], 20);
+    assert_picture_refused(&checkout, &bundle, &leave);
+    checkout.add_mode(&bundle, &leave, "text", &[], 20);
+    assert_picture_refused(&checkout, &bundle, &leave);
+
+    // A slice whose mode keyframe was never made.
+    let bare_bundle = Bundle::new(false);
+    let mut bare = Checkout::new(&bare_bundle);
+    let data = bare_bundle.data();
+    let id = ModeAtlasId {
+        slug: &slug,
+        stance: &stance,
+    };
+    let spec = data.style.modes.spec(id).expect("styled");
+    let pictures =
+        allowed_mode_pictures(id, spec, SliceKey::Action(AnimState::Idle))[0].to_string();
+    bare.add_mode(&bare_bundle, &mode_idle, &grey(&pictures), &[], 0);
+    assert_picture_refused(&bare, &bare_bundle, &mode_idle);
+    assert!(
+        bare_bundle.ledger_lines().is_empty(),
+        "a refusal writes nothing"
+    );
+
+    // A unit clip sent the two-picture form.
+    let unit_idle = format!("{slug}_idle");
+    checkout.add_mode(
+        &bundle,
+        &unit_idle,
+        &format!("grey/{idle}.png start, grey/{atlas}.png end"),
+        &[],
+        30,
+    );
+    let refused = checkout.import(&bundle, &unit_idle, "agent");
+    assert!(
+        matches!(refused, Err(HandinError::MediaLogEntry { .. })),
+        "{refused:?}"
+    );
+    assert!(bundle.ledger_lines().is_empty(), "a refusal writes nothing");
+}
+
+#[test]
+fn a_reframed_mode_morph_needs_its_logged_reframed_idle_keyframe() {
+    let bundle = Bundle::new(false);
+    let (slug, stance) = styled_mode(&bundle, true);
+    let id = ModeAtlasId {
+        slug: &slug,
+        stance: &stance,
+    };
+    let atlas = id.atlas_name();
+    let idle = format!("{slug}_idle");
+    let reframed = id.reframed_idle_stem();
+    let enter = format!("{atlas}_enter");
+    let mut checkout = Checkout::new(&bundle);
+    // The plain Idle keyframe is not the reframed mode's start.
+    checkout.add_mode(
+        &bundle,
+        &enter,
+        &format!("grey/{idle}.png start, grey/{atlas}.png end"),
+        &[&idle, &atlas],
+        0,
+    );
+    assert_picture_refused(&checkout, &bundle, &enter);
+    // The reframed keyframe, without its keyframe log line.
+    checkout.add_mode(
+        &bundle,
+        &enter,
+        &format!("grey/{reframed}.png start, grey/{atlas}.png end"),
+        &[&reframed],
+        0,
+    );
+    assert_picture_refused(&checkout, &bundle, &enter);
+    let keyframe_log = checkout.root().join(&checkout.layout.keyframe_log);
+    std::fs::write(
+        &keyframe_log,
+        format!("{reframed}.png | Nano Banana 3 (Flow) | {idle}.png ingredient | 1s | drawn\n"),
+    )
+    .expect("keyframe log");
+    assert_picture_refused(&checkout, &bundle, &enter);
+    assert!(bundle.ledger_lines().is_empty(), "a refusal writes nothing");
+    // Logged as reframe-mode-picture wrote it from the Idle keyframe: accepted.
+    std::fs::write(
+        &keyframe_log,
+        format!(
+            "{reframed}.png | asset_baker reframe-mode-picture (0123abc) | {idle}.png | - | scale 700 permille\n"
+        ),
+    )
+    .expect("keyframe log");
+    let imported = checkout
+        .import(&bundle, &enter, "agent")
+        .expect("a reframed enter imports");
+    match &imported.record.event {
+        LedgerEvent::ExternalModeClipDownloaded {
+            keyframe_sha256, ..
+        } => assert_eq!(*keyframe_sha256, checkout.keyframe_sha(&reframed)),
+        other => panic!("not an external_mode_clip_downloaded line: {other:?}"),
+    }
+}
+
+/// Q0254's default (plan `2026-12-17-mode-handin-v2.md`, WP4 As-built): a reframed Idle keyframe
+/// with no keyframe log line is accepted when it has `reframe-mode-picture`'s geometry, i.e. it
+/// is the transparent reframe of the Idle keyframe at the mode's scale; the same picture moved
+/// by a few pixels is refused, and so is a picture of another scale.
+#[test]
+fn an_unlogged_reframed_idle_keyframe_is_accepted_only_with_the_tools_geometry() {
+    let bundle = Bundle::new(false);
+    let (slug, stance) = styled_mode(&bundle, true);
+    let id = ModeAtlasId {
+        slug: &slug,
+        stance: &stance,
+    };
+    let scale = bundle
+        .data()
+        .style
+        .modes
+        .spec(id)
+        .and_then(|spec| spec.reframe)
+        .expect("a reframed mode")
+        .scale_permille;
+    let atlas = id.atlas_name();
+    let idle = format!("{slug}_idle");
+    let reframed = id.reframed_idle_stem();
+    let enter = format!("{atlas}_enter");
+    let mut checkout = Checkout::new(&bundle);
+    write_keyframe(&checkout.keyframe_path(&idle), 20);
+    let source = image::open(checkout.keyframe_path(&idle))
+        .expect("idle keyframe")
+        .to_rgba8();
+    let tool = asset_baker::framing::reframe_picture(&source, scale, 0)
+        .expect("the fixture's border is transparent")
+        .image;
+    let reframed_path = checkout.keyframe_path(&reframed);
+    let write_reframed = |picture: &image::RgbaImage| {
+        picture
+            .save_with_format(&reframed_path, image::ImageFormat::Png)
+            .expect("reframed keyframe");
+    };
+    // The keyframe log has no line for the reframed keyframe, only a note naming it, as the
+    // media repository's log has.
+    std::fs::create_dir_all(checkout.root().join(&checkout.layout.keyframes)).expect("dir");
+    std::fs::write(
+        checkout.root().join(&checkout.layout.keyframe_log),
+        format!("({reframed}.png is not generated: it is the RGBA twin of the reframe.)\n"),
+    )
+    .expect("keyframe log");
+    // Moved four pixels to the right.
+    let mut moved = image::RgbaImage::new(tool.width(), tool.height());
+    image::imageops::replace(&mut moved, &tool, 4, 0);
+    write_reframed(&moved);
+    checkout.add_mode(
+        &bundle,
+        &enter,
+        &format!("grey/{reframed}.png start, grey/{atlas}.png end"),
+        &[&reframed, &atlas],
+        0,
+    );
+    assert_geometry_refused(&checkout, &bundle, &enter);
+    // Another scale.
+    let other = asset_baker::framing::reframe_picture(&source, scale - 100, 0)
+        .expect("another scale")
+        .image;
+    write_reframed(&other);
+    assert_geometry_refused(&checkout, &bundle, &enter);
+    assert!(bundle.ledger_lines().is_empty(), "a refusal writes nothing");
+    // The tool's own geometry, with no keyframe log line: accepted, and its hash recorded.
+    write_reframed(&tool);
+    let imported = checkout
+        .import(&bundle, &enter, "agent")
+        .expect("an unlogged reframed keyframe of the tool's geometry imports");
+    match &imported.record.event {
+        LedgerEvent::ExternalModeClipDownloaded {
+            keyframe_sha256, ..
+        } => assert_eq!(*keyframe_sha256, checkout.keyframe_sha(&reframed)),
+        other => panic!("not an external_mode_clip_downloaded line: {other:?}"),
+    }
+}
+
+/// Asserts that `stem` is refused because its reframed Idle keyframe lacks the tool's geometry.
+fn assert_geometry_refused(checkout: &Checkout, bundle: &Bundle, stem: &str) {
+    let refused = checkout.import(bundle, stem, "agent");
+    assert!(
+        matches!(&refused, Err(HandinError::MediaPicture { reason, .. })
+            if reason.contains("is not the picture `asset_baker reframe-mode-picture` computes")),
+        "{stem}: {refused:?}"
+    );
 }

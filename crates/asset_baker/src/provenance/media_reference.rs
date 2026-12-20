@@ -7,7 +7,8 @@
 //!   repository's root, and the SHA-256 of the plate set's `plates.ron`.
 //! - [`MediaSource`] is the baker's `--media-source <ROOT>=<COMMIT>`: a checkout of the media
 //!   repository and the commit it is said to hold. It turns the clip and plate-set paths of a
-//!   bake into a [`MediaReference`], refusing a path outside the checkout.
+//!   bake into a [`MediaReference`], and a reframed mode's start picture into its recorded
+//!   path, refusing a path outside the checkout.
 //! - [`MediaRepository`] is `assets/media/media_repository.ron`, the one repository every
 //!   reference points into. The URL is data, so no Rust names it.
 //! - [`reference_problem`] is the well-formedness check of a reference that every audit runs
@@ -142,19 +143,41 @@ impl MediaSource {
         })
     }
 
+    /// The path of a reframed mode's start picture `picture` relative to the root,
+    /// `/`-separated, as [`crate::provenance::ReframeRecord::picture`] records it (plan
+    /// `2026-12-17-mode-handin-v2.md`, D-7).
+    ///
+    /// # Errors
+    /// [`ProvenanceError::MediaPictureOutside`] for a picture that is not inside the checkout;
+    /// [`ProvenanceError::Io`] when it cannot be resolved.
+    pub fn picture(&self, picture: &Path) -> Result<String, ProvenanceError> {
+        self.relative_with(picture, || ProvenanceError::MediaPictureOutside {
+            path: picture.to_path_buf(),
+            root: self.root.clone(),
+        })
+    }
+
     /// `path` relative to the root, `/`-separated.
     fn relative(&self, slot: SliceKey, path: &Path) -> Result<String, ProvenanceError> {
-        let outside = || ProvenanceError::MediaPathOutside {
+        self.relative_with(path, || ProvenanceError::MediaPathOutside {
             slot,
             path: path.to_path_buf(),
             root: self.root.clone(),
-        };
+        })
+    }
+
+    /// `path` relative to the root, `/`-separated; `outside()` when it is not inside.
+    fn relative_with(
+        &self,
+        path: &Path,
+        outside: impl Fn() -> ProvenanceError,
+    ) -> Result<String, ProvenanceError> {
         let resolved = canonical(path)?;
         let inner = resolved.strip_prefix(&self.root).map_err(|_| outside())?;
         let parts = inner
             .components()
             .map(|component| match component {
-                Component::Normal(part) => part.to_str().ok_or_else(outside),
+                Component::Normal(part) => part.to_str().ok_or_else(&outside),
                 _ => Err(outside()),
             })
             .collect::<Result<Vec<&str>, _>>()?;

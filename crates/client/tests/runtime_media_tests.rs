@@ -1,6 +1,7 @@
 //! Actual startup registry and production scene admission without replacement media.
 //!
-//! These CPU/ECS tests load real own-file PNGs and deliberately damaged copies of
+//! These CPU/ECS tests load the real shipped atlases (from their GPU files when they ship,
+//! else their PNG masters; `support/shipped_atlas.rs`) and deliberately damaged copies of
 //! metadata in temporary bundles. They verify typed failure propagation, not shader
 //! compilation or artistic quality; native capture separately covers those boundaries.
 
@@ -32,9 +33,15 @@ fn temporary_root() -> Result<tempfile::TempDir, Box<dyn std::error::Error>> {
     let directory = tempfile::tempdir()?;
     std::fs::create_dir(directory.path().join("shaders"))?;
     std::fs::create_dir(directory.path().join("textures"))?;
+    std::fs::create_dir(directory.path().join("catalog"))?;
     std::fs::copy(
         root().join("shaders/bubble_dome.wgsl"),
         directory.path().join("shaders/bubble_dome.wgsl"),
+    )?;
+    // The budget a bundle with GPU files is made resident under (WP3 part 2).
+    std::fs::copy(
+        root().join("catalog/media_budget.ron"),
+        directory.path().join("catalog/media_budget.ron"),
     )?;
     Ok(directory)
 }
@@ -81,10 +88,10 @@ fn b388_atlases_are_render_world_only_and_no_portrait_duplicates_a_strip() -> Te
         let source = registry
             .atlas_source(handle)
             .ok_or_else(|| format!("{slug}: no recorded source"))?;
-        let files = asset_baker::media::read_unit_media(&textures_dir, slug, None)?;
         assert_eq!(
-            source.png_digest, files.png_digest,
-            "{slug}: the array is not made from its baked PNG"
+            source.origin,
+            shipped_atlas::origin(&textures_dir, slug)?,
+            "{slug}: the array is not made from its shipped GPU file or PNG master"
         );
         assert_eq!(source.size, image.texture_descriptor.size, "{slug}");
         // B-399: this app has no renderer, so the array keeps its descriptor and no pixels.
@@ -108,32 +115,41 @@ fn b388_atlases_are_render_world_only_and_no_portrait_duplicates_a_strip() -> Te
     let portrait = app.world().resource::<client::lab_portrait::LabPortrait>();
     let largest = registry.largest_frame();
     assert_eq!(portrait.size(), largest);
-    let portrait_image = images
-        .get(portrait.image())
-        .ok_or("the Lab portrait image")?;
-    assert_eq!(
-        portrait_image.data.len(),
-        4 * largest.x as usize * largest.y as usize,
-        "the Lab portrait is one frame"
-    );
+    // One portrait image per atlas format in use (WP2), each exactly one frame of its format.
+    for (format, handle) in portrait.images() {
+        let portrait_image = images.get(handle).ok_or("the Lab portrait image")?;
+        let (block_width, block_height) = format.block_dimensions();
+        let block_bytes = format
+            .block_copy_size(None)
+            .ok_or("a portrait format has a block size")?;
+        assert_eq!(
+            portrait_image.data.len(),
+            (largest.x / block_width) as usize
+                * (largest.y / block_height) as usize
+                * block_bytes as usize,
+            "the Lab portrait is one {format:?} frame"
+        );
+    }
     assert_eq!(
         images.len(),
-        atlases.len() + 1,
+        atlases.len() + portrait.images().len(),
         "the client holds the atlases and the Lab portrait only; no portrait strips"
     );
     Ok(())
 }
 
+/// Copies `slug`'s shipped files admission reads into the bundle at `directory`: with `image`,
+/// its manifest and its atlas (its GPU file and provenance record when one ships, else its PNG
+/// master, `support/shipped_atlas.rs`); without, its manifest only.
 fn copy_media(directory: &Path, slug: &str, image: bool) -> TestResult {
-    for suffix in if image {
-        vec![".png", ".flipbook.ron"]
+    let textures = root().join("textures");
+    let files = if image {
+        shipped_atlas::files(&textures, slug)?
     } else {
-        vec![".flipbook.ron"]
-    } {
-        std::fs::copy(
-            root().join("textures").join(format!("{slug}{suffix}")),
-            directory.join("textures").join(format!("{slug}{suffix}")),
-        )?;
+        vec![format!("{slug}.flipbook.ron")]
+    };
+    for file in files {
+        std::fs::copy(textures.join(&file), directory.join("textures").join(&file))?;
     }
     Ok(())
 }
@@ -195,7 +211,7 @@ fn exact_registry_preserves_unavailable_ids_and_rejects_changed_bindings() -> Te
         LabState::default(),
         MediaFailurePolicy::default(),
     )?;
-    app.update();
+    update_resident(&mut app)?;
     let status = app.world().resource::<ClientMediaStatus>();
     let registry = app.world().resource::<FlipbookRegistry>();
     status.require(registry, id, AnimState::Idle)?;
@@ -243,7 +259,58 @@ fn shipped_media() -> Result<(App, UnitCatalog), Box<dyn std::error::Error>> {
         MediaFailurePolicy::default(),
     )?;
     app.update();
+    if ships_gpu_files()? {
+        make_catalog_resident(&mut app)?;
+    }
     Ok((app, catalog))
+}
+
+/// The shipped budget with its first tier forced (full size, from mip 0).
+fn first_tier_budget() -> Result<client::media_budget::MediaBudget, Box<dyn std::error::Error>> {
+    let default = client::media_budget::MediaBudget::load(
+        &root(),
+        &client::media_budget::BudgetSelection::default(),
+    )?;
+    Ok(client::media_budget::MediaBudget::load(
+        &root(),
+        &client::media_budget::BudgetSelection {
+            tier: Some(default.tiers.first().ok_or("a budget tier")?.name.clone()),
+            ..client::media_budget::BudgetSelection::default()
+        },
+    )?)
+}
+
+/// Makes every atlas `app`'s catalog admits resident at the first tier, as a session showing
+/// all of them would: startup uploads no GPU file (WP3 part 2, D-4), and since work package 1b
+/// every shipped identity has one.
+fn make_catalog_resident(app: &mut App) -> TestResult {
+    let factions: Vec<_> = app
+        .world()
+        .resource::<client::CatalogResource>()
+        .0
+        .archetypes()
+        .map(|arch| arch.faction)
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    apply_set(app, &factions, &first_tier_budget()?)?;
+    Ok(())
+}
+
+/// Runs `app`'s startup, then [`make_catalog_resident`].
+fn update_resident(app: &mut App) -> TestResult {
+    app.update();
+    make_catalog_resident(app)
+}
+
+/// Whether the shipped bundle has any GPU file (`*.ktx2`); none does before work package 1b.
+fn ships_gpu_files() -> Result<bool, Box<dyn std::error::Error>> {
+    for entry in std::fs::read_dir(root().join("textures"))? {
+        if entry?.path().extension().is_some_and(|ext| ext == "ktx2") {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 fn presentable(app: &App, unit_type: UnitTypeId) -> Result<(), ClientMediaError> {
@@ -273,12 +340,7 @@ fn presentable_refuses_an_identity_without_media() -> TestResult {
     // Since Amendment 2 of plan 2026-12-15-swarm-playable every shipped identity may have media,
     // so the identity is withheld from a temporary bundle that ships one other identity's files.
     let catalog = bundle()?.catalogs.units;
-    let ships = |slug: &str| {
-        root()
-            .join("textures")
-            .join(format!("{slug}.png"))
-            .is_file()
-    };
+    let ships = |slug: &str| ships_media(slug);
     // The kept identity has no mode, so its own two files admit it.
     let kept = catalog
         .archetypes()
@@ -296,7 +358,7 @@ fn presentable_refuses_an_identity_without_media() -> TestResult {
         LabState::default(),
         MediaFailurePolicy::default(),
     )?;
-    app.update();
+    update_resident(&mut app)?;
     presentable(&app, kept.unit_type_id)?;
     let Err(error) = presentable(&app, missing.unit_type_id) else {
         return Err("no media was shipped for it".into());
@@ -358,9 +420,9 @@ fn tech_closure(catalog: &UnitCatalog, start: &[&str]) -> std::collections::BTre
 /// P-7 (plan `2026-12-15-swarm-playable` D-7 and Amendment 2), in the running client's registry,
 /// for every shipped loadout:
 /// - every identity it fields is presentable;
-/// - for a loadout of a faction the placeholder list grants (read from the list: since
-///   2026-12-18 the factions of the retained mode atlases), every identity it can make from its
-///   start is presentable too;
+/// - for a loadout of a faction the placeholder list grants (read from the list; it grants none
+///   since mode hand-in v2 WP4 retired the retained mode atlases), every identity it can make
+///   from its start is presentable too;
 /// - for any other loadout, every identity it can make that ships an atlas is presentable. Any
 ///   identity that ships none is locked `NoMedia` on the card; since 2026-12-18 every catalog
 ///   identity ships one, as `DESIGN.md`'s media-coverage row records.
@@ -395,13 +457,7 @@ fn every_identity_a_shipped_loadout_fields_is_presentable() -> TestResult {
                 .ok_or_else(|| format!("the grant's faction {}", grant.faction))
         })
         .collect::<Result<std::collections::BTreeSet<_>, _>>()?;
-    assert!(!granted.is_empty(), "the list grants a faction");
-    let ships_atlas = |slug: &str| {
-        root()
-            .join("textures")
-            .join(format!("{slug}.png"))
-            .is_file()
-    };
+    let ships_atlas = |slug: &str| ships_media(slug);
     let mut fielded_starts = std::collections::BTreeSet::new();
     for loadout in &loadouts.loadouts {
         let start: Vec<&str> = std::iter::once(loadout.town_hall.as_str())
@@ -491,7 +547,7 @@ fn media_without(
         LabState::default(),
         MediaFailurePolicy::default(),
     )?;
-    app.update();
+    update_resident(&mut app)?;
     Ok((directory, app))
 }
 
@@ -572,7 +628,7 @@ fn presentable_ignores_an_action_the_simulation_never_publishes() -> TestResult 
         LabState::default(),
         MediaFailurePolicy::default(),
     )?;
-    app.update();
+    update_resident(&mut app)?;
 
     let status = app.world().resource::<ClientMediaStatus>();
     let registry = app.world().resource::<FlipbookRegistry>();
@@ -806,23 +862,28 @@ fn shipped_mode_atlases_are_admitted_with_their_identity() -> TestResult {
 /// or provenance record names the stance (no media was made for it; the bundle holds no clips
 /// since the owner removed `assets/videos/` on 2026-12-16, so a record is what would name a
 /// stance's clips), no mode atlas is admitted for it, and its
-/// unit is presentable exactly when the unit's own media ship. At least one such stance is
-/// playable (the burrowed Roach analogue), and every stance with an atlas of its own is the
-/// existing mode media (the Lurker analogue's).
+/// unit is presentable exactly when the unit's own media ship. Mode hand-in v2 WP5 batch 2 gave
+/// the last such stances (the Coven's) their own atlases, so every shipped burrowed stance has one
+/// and the rules above bind only a future stance that ships without media; the test then holds
+/// that the catalog still has burrowed stances and that each one with an atlas is the existing
+/// mode media (the Lurker analogue's and the 21 of WP5).
 #[test]
 fn burrowed_stances_without_an_atlas_are_drawn_from_their_units_clips() -> TestResult {
     let (app, catalog) = shipped_media()?;
     let registry = app.world().resource::<FlipbookRegistry>();
     let with_atlas = shipped_mode_atlases(&catalog);
-    let mut playable = 0_usize;
+    let mut burrowed_with_atlas = 0_usize;
     for arch in catalog.archetypes() {
         for (index, mode) in arch.modes.iter().enumerate() {
             let index = u8::try_from(index)?;
-            if !mode.burrowed
-                || with_atlas
-                    .iter()
-                    .any(|(_, id, at, _)| (*id, *at) == (arch.unit_type_id, index))
+            if !mode.burrowed {
+                continue;
+            }
+            if with_atlas
+                .iter()
+                .any(|(_, id, at, _)| (*id, *at) == (arch.unit_type_id, index))
             {
+                burrowed_with_atlas += 1;
                 continue;
             }
             let name = asset_baker::mode_media::ModeAtlasId {
@@ -831,10 +892,15 @@ fn burrowed_stances_without_an_atlas_are_drawn_from_their_units_clips() -> TestR
             }
             .atlas_name();
             assert!(!ships_media(&name), "{name}: no atlas metadata");
-            assert!(
-                !root().join("textures").join(format!("{name}.png")).exists(),
-                "{name}: no atlas texture"
-            );
+            for suffix in ["png", "ktx2"] {
+                assert!(
+                    !root()
+                        .join("textures")
+                        .join(format!("{name}.{suffix}"))
+                        .exists(),
+                    "{name}: no atlas texture ({suffix})"
+                );
+            }
             assert!(
                 !root()
                     .join("textures")
@@ -848,7 +914,6 @@ fn burrowed_stances_without_an_atlas_are_drawn_from_their_units_clips() -> TestR
             );
             if ships_media(&arch.slug) {
                 presentable(&app, arch.unit_type_id)?;
-                playable += 1;
             } else {
                 assert!(
                     presentable(&app, arch.unit_type_id).is_err(),
@@ -859,8 +924,8 @@ fn burrowed_stances_without_an_atlas_are_drawn_from_their_units_clips() -> TestR
         }
     }
     assert!(
-        playable >= 1,
-        "a burrowed stance is drawn from its unit's clips"
+        burrowed_with_atlas >= 1,
+        "the catalog has burrowed stances, each with its own mode atlas"
     );
     Ok(())
 }
@@ -960,7 +1025,7 @@ fn a_unit_whose_modes_ship_no_atlas_keeps_its_default_atlas() -> TestResult {
         LabState::default(),
         MediaFailurePolicy::default(),
     )?;
-    app.update();
+    update_resident(&mut app)?;
     presentable(&app, unit_type)?;
     assert!(app
         .world()
@@ -1019,7 +1084,7 @@ fn a_spawning_unit_is_presentable_only_with_its_spawns_media() -> TestResult {
             LabState::default(),
             MediaFailurePolicy::default(),
         )?;
-        app.update();
+        update_resident(&mut app)?;
         let result = presentable(&app, *host);
         if with_spawn {
             result?;
@@ -1076,7 +1141,7 @@ fn a_structure_is_presentable_only_with_its_death_spawns_media() -> TestResult {
             LabState::default(),
             MediaFailurePolicy::default(),
         )?;
-        app.update();
+        update_resident(&mut app)?;
         let result = presentable(&app, host);
         if with_spawn {
             result?;
@@ -1131,7 +1196,7 @@ fn a_hangar_unit_is_presentable_only_with_its_members_media() -> TestResult {
             LabState::default(),
             MediaFailurePolicy::default(),
         )?;
-        app.update();
+        update_resident(&mut app)?;
         let result = presentable(&app, *host);
         if with_member {
             result?;
@@ -1147,11 +1212,15 @@ fn a_hangar_unit_is_presentable_only_with_its_members_media() -> TestResult {
 
 /// C-4 (plan `2026-11-28-natural-soap-film-glass.md` §6.2, taken by plan
 /// `2026-11-30-unit-matte-v2-and-glass-landing.md` §7 step (b)): every admitted unit atlas and
-/// mode atlas loads as `TextureFormat::Rgba8UnormSrgb` with the alpha bytes
-/// of its PNG on disk, never stripped or forced opaque, so a keyed atlas reaches the shader
-/// with its matte. The branch's count of matted atlases waits for the re-bake (WP-M4): today
+/// mode atlas loads with the alpha of its shipped file, never stripped or forced opaque, so a
+/// keyed atlas reaches the shader with its matte. An atlas decoded from its PNG master is
+/// `TextureFormat::Rgba8UnormSrgb` with the PNG's alpha bytes; one uploaded from its GPU file
+/// (plan `2026-12-16-flipbook-media-memory.md`, WP-M2) is the production uploader's array of
+/// the file's levels (BC7 blocks carry their alpha; this renderer-less app keeps its descriptor
+/// only, B-399), and its alpha is counted on the CPU decode of the file. The branch's count of matted atlases waits for the re-bake (WP-M4): today
 /// every shipped atlas is opaque.
 #[test]
+#[allow(clippy::too_many_lines)] // test code (charter §2.4 exempts tests)
 fn c4_admitted_atlases_preserve_rgba8_srgb_and_alpha_bytes() -> TestResult {
     use bevy::render::render_resource::TextureFormat;
 
@@ -1164,55 +1233,80 @@ fn c4_admitted_atlases_preserve_rgba8_srgb_and_alpha_bytes() -> TestResult {
     let images = app.world().resource::<Assets<Image>>();
     let textures_dir = root().join("textures");
 
-    // Returns whether the uploaded bytes hold a transparent pixel.
-    let verify_image =
-        |name: &str, handle: &Handle<Image>| -> Result<bool, Box<dyn std::error::Error>> {
-            let registered = images
-                .get(handle)
-                .ok_or_else(|| format!("{name}: missing Image asset"))?;
-            let source = registry
-                .atlas_source(handle)
-                .ok_or_else(|| format!("{name}: no recorded source"))?;
-            let files = asset_baker::media::read_unit_media(&textures_dir, name, None)?;
+    // Returns whether the shipped atlas holds a fully transparent texel at full size.
+    let verify_image = |name: &str,
+                        handle: &Handle<Image>|
+     -> Result<bool, Box<dyn std::error::Error>> {
+        let registered = images
+            .get(handle)
+            .ok_or_else(|| format!("{name}: missing Image asset"))?;
+        let shipped = shipped_atlas::ShippedAtlas::load(&textures_dir, name)?;
+        if let shipped_atlas::ShippedAtlas::Gpu { .. } = shipped {
+            let expected = shipped.image();
+            // The array a rendering client uploads is `expected`, the production uploader's
+            // array of the file's levels; this renderer-less app keeps only its descriptor
+            // (B-399), which must be that array's.
             assert_eq!(
-                source.png_digest, files.png_digest,
-                "{name}: the registered array is not made from its baked PNG"
+                registered.texture_descriptor, expected.texture_descriptor,
+                "{name}: the registered array's descriptor is not the GPU file's upload's"
             );
-            let media = files.decode()?;
-            let image = client::media::texture_array(&media.metadata, media.rgba);
-            assert_eq!(
-                image.texture_descriptor, registered.texture_descriptor,
-                "{name}: the registered array's descriptor differs from its upload's"
+            assert!(
+                registered.data.is_empty(),
+                "{name}: a renderer-less app holds no atlas pixels"
             );
-            assert_eq!(source.size, image.texture_descriptor.size, "{name}");
-            assert_eq!(
-                image.texture_descriptor.format,
-                TextureFormat::Rgba8UnormSrgb,
-                "{name}: texture format must be Rgba8UnormSrgb"
-            );
-            let data = &image.data;
-            let png = image::open(textures_dir.join(format!("{name}.png")))?.to_rgba8();
-            let expected = png.as_raw();
-            assert_eq!(
-                data.len(),
-                expected.len(),
-                "{name}: GPU image byte length differs from PNG"
-            );
-            for (px_idx, (gpu_px, png_px)) in data
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .zip(expected.as_chunks::<4>().0.iter())
-                .enumerate()
-            {
-                assert_eq!(
-                    gpu_px[3], png_px[3],
-                    "{name}: alpha mismatch at pixel {px_idx} (gpu={}, png={})",
-                    gpu_px[3], png_px[3]
-                );
+            for layer in 0..shipped.metadata().total_frames {
+                if shipped.frame(layer)?.pixels().any(|px| px[3] == 0) {
+                    return Ok(true);
+                }
             }
-            Ok(data.as_chunks::<4>().0.iter().any(|px| px[3] == 0))
-        };
+            return Ok(false);
+        }
+        // A PNG-decoded array in this renderer-less app carries no bytes (B-399): the
+        // upload a rendering client makes is rebuilt from the loader's decode and checked
+        // against the registered descriptor and recorded source.
+        let source = registry
+            .atlas_source(handle)
+            .ok_or_else(|| format!("{name}: no recorded source"))?;
+        let files = asset_baker::media::read_unit_media(&textures_dir, name, None)?;
+        assert!(
+            matches!(&source.origin, client::AtlasOrigin::Png { blake3 } if *blake3 == files.png_digest),
+            "{name}: the registered array is not made from its baked PNG"
+        );
+        let media = files.decode()?;
+        let image = client::media::texture_array(&media.metadata, media.rgba);
+        assert_eq!(
+            image.texture_descriptor, registered.texture_descriptor,
+            "{name}: the registered array's descriptor differs from its upload's"
+        );
+        assert_eq!(source.size, image.texture_descriptor.size, "{name}");
+        assert_eq!(
+            image.texture_descriptor.format,
+            TextureFormat::Rgba8UnormSrgb,
+            "{name}: texture format must be Rgba8UnormSrgb"
+        );
+        let data = &image.data;
+        let png = image::open(textures_dir.join(format!("{name}.png")))?.to_rgba8();
+        let expected = png.as_raw();
+        assert_eq!(
+            data.len(),
+            expected.len(),
+            "{name}: GPU image byte length differs from PNG"
+        );
+        for (px_idx, (gpu_px, png_px)) in data
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(expected.as_chunks::<4>().0.iter())
+            .enumerate()
+        {
+            assert_eq!(
+                gpu_px[3], png_px[3],
+                "{name}: alpha mismatch at pixel {px_idx} (gpu={}, png={})",
+                gpu_px[3], png_px[3]
+            );
+        }
+        Ok(data.as_chunks::<4>().0.iter().any(|px| px[3] == 0))
+    };
 
     let mut checked_units = 0_usize;
     let mut matted_with_transparency = 0_usize;
@@ -1248,5 +1342,1085 @@ fn c4_admitted_atlases_preserve_rgba8_srgb_and_alpha_bytes() -> TestResult {
     );
     assert!(checked_modes >= 2, "expected shipped mode atlases checked");
     println!("{matted_with_transparency} admitted unit atlases hold transparent pixels");
+    Ok(())
+}
+
+#[allow(
+    dead_code,
+    reason = "shared by several test binaries that each use a subset"
+)]
+#[path = "support/gpu_file_fixture.rs"]
+mod gpu_file_fixture;
+
+#[allow(
+    dead_code,
+    reason = "shared by several test binaries that each use a subset"
+)]
+#[path = "support/shipped_atlas.rs"]
+mod shipped_atlas;
+
+/// [`gpu_file_bundle`]'s bundle: its root, catalog, the hero's id and slug, and the master's
+/// SHA-256.
+type GpuFileBundle = (tempfile::TempDir, UnitCatalog, UnitTypeId, String, String);
+
+/// A temporary bundle in which the showcase hero ships only a GPU file (plan
+/// `2026-12-16-flipbook-media-memory.md` WP2): its shipped manifest shrunk to 16-texel frames, its
+/// shipped provenance record, and a KTX2 of `fixture`-built frames naming that record's master.
+/// No PNG is copied. Returns the root, the hero's id and slug, and the master's SHA-256.
+fn gpu_file_bundle(
+    format: asset_baker::gpu_texture::ktx2_file::TextureFormat,
+    edit: impl FnOnce(&mut asset_baker::gpu_texture::ktx2_file::TextureArray),
+) -> Result<GpuFileBundle, Box<dyn std::error::Error>> {
+    let catalog = bundle()?.catalogs.units;
+    let archetype = catalog
+        .archetypes()
+        .find(|arch| arch.showcase_hero)
+        .ok_or("showcase media")?;
+    let (id, slug) = (archetype.unit_type_id, archetype.slug.clone());
+    let directory = temporary_root()?;
+    let textures = directory.path().join("textures");
+    let mut meta = FlipbookAtlasMeta::load_from_ron(
+        &root().join("textures").join(format!("{slug}.flipbook.ron")),
+    )?;
+    meta.frame_width = 16;
+    meta.frame_height = 16;
+    meta.save_to_ron(&textures.join(format!("{slug}.flipbook.ron")))?;
+    let record = format!("{slug}.provenance.ron");
+    std::fs::copy(
+        root().join("textures").join(&record),
+        textures.join(&record),
+    )?;
+    let master =
+        asset_baker::provenance::MediaProvenance::load(&textures.join(&record))?.atlas_sha256;
+    let mut texture = gpu_file_fixture::encode(
+        &gpu_file_fixture::frames(16, meta.total_frames),
+        format,
+        &master,
+    )?;
+    edit(&mut texture);
+    gpu_file_fixture::write(&textures.join(format!("{slug}.ktx2")), &texture)?;
+    Ok((directory, catalog, id, slug, master))
+}
+
+/// WP2: an identity with a GPU file is admitted from it alone (no PNG exists here), uploaded as
+/// one BC7 sRGB texture array with its whole mip chain, render-world only, and its evidence
+/// names the master; the summary counts it as a GPU file. WP3 part 2 (D-4): startup uploads
+/// nothing; the upload happens when a working set with the identity's faction is applied.
+#[test]
+fn a_gpu_file_is_admitted_without_its_png_as_a_bc7_array_with_its_mip_chain() -> TestResult {
+    use asset_baker::gpu_texture::ktx2_file::TextureFormat as FileFormat;
+    use bevy::render::{render_asset::RenderAssetUsages, render_resource::TextureFormat};
+
+    let (directory, catalog, id, slug, master) = gpu_file_bundle(FileFormat::Bc7Srgb, |_| {})?;
+    assert!(!directory
+        .path()
+        .join(format!("textures/{slug}.png"))
+        .exists());
+    let mut app = app(
+        directory.path(),
+        catalog,
+        LabState::default(),
+        MediaFailurePolicy::default(),
+    )?;
+    app.update();
+    {
+        let status = app.world().resource::<ClientMediaStatus>();
+        let registry = app.world().resource::<FlipbookRegistry>();
+        assert!(
+            registry.atlas_sources.is_empty(),
+            "startup uploads no atlas"
+        );
+        assert!(matches!(
+            status.require(registry, id, AnimState::Idle),
+            Err(ClientMediaError::NotResident { slug: ref not_resident }) if *not_resident == slug
+        ));
+    }
+    let faction = catalog_faction(&app, id)?;
+    apply_factions(&mut app, &[faction])?;
+    let status = app.world().resource::<ClientMediaStatus>();
+    let registry = app.world().resource::<FlipbookRegistry>();
+    status.require(registry, id, AnimState::Idle)?;
+    assert!(status.failure().is_none());
+    assert!(
+        status.summary_text().contains("Media tier full "),
+        "{}",
+        status.summary_text()
+    );
+    let audit = status.audit(id).ok_or("an audit record")?;
+    assert_eq!(audit.master_sha256.as_deref(), Some(master.as_str()));
+    assert_eq!(audit.png_digest, None, "the PNG is neither read nor hashed");
+    assert!(
+        status
+            .summary_text()
+            .contains("Atlases: 1 from GPU files, 0 decoded"),
+        "{}",
+        status.summary_text()
+    );
+    let handle = registry.get_texture(id).ok_or("a texture")?;
+    let source = registry.atlas_source(&handle).ok_or("a source")?;
+    assert_eq!(
+        source.origin,
+        client::AtlasOrigin::Ktx2 {
+            master_sha256: master
+        }
+    );
+    assert_eq!(source.format, TextureFormat::Bc7RgbaUnormSrgb);
+    let image = app
+        .world()
+        .resource::<Assets<Image>>()
+        .get(&handle)
+        .ok_or("the array is added")?;
+    assert_eq!(image.asset_usage, RenderAssetUsages::RENDER_WORLD);
+    assert_eq!(
+        image.texture_descriptor.format,
+        TextureFormat::Bc7RgbaUnormSrgb
+    );
+    assert_eq!(
+        image.texture_descriptor.mip_level_count, 3,
+        "16, 8 and 4 texels"
+    );
+    let meta = registry.get_meta(id).ok_or("metadata")?;
+    assert_eq!(
+        image.texture_descriptor.size.depth_or_array_layers,
+        meta.total_frames
+    );
+    // BC7 blocks of 16 bytes: (16 + 4 + 1) blocks a layer; this renderer-less app keeps the
+    // descriptor and none of the bytes (B-399).
+    assert_eq!(array_bytes(image), 21 * 16 * u64::from(meta.total_frames));
+    assert!(
+        image.data.is_empty(),
+        "a renderer-less app holds no atlas pixels"
+    );
+    let portrait = app.world().resource::<client::lab_portrait::LabPortrait>();
+    assert!(
+        portrait.image_of(TextureFormat::Bc7RgbaUnormSrgb).is_some(),
+        "the Lab portrait can copy a BC7 frame"
+    );
+    Ok(())
+}
+
+/// WP2 (D-2, Amendment 2 §A2.4): a GPU file that names another master, has another layer count
+/// or another format than its manifest and record allow is the identity's typed failure; the
+/// PNG next to it is never decoded instead.
+#[test]
+fn a_gpu_file_that_differs_is_a_typed_failure_and_the_png_is_never_used_instead() -> TestResult {
+    use asset_baker::gpu_media::GpuMediaError;
+    use asset_baker::gpu_texture::{ktx2_file::TextureFormat as FileFormat, KEY_SOURCE_PNG};
+
+    type Edit = Box<dyn FnOnce(&mut asset_baker::gpu_texture::ktx2_file::TextureArray)>;
+    type Case = (&'static str, FileFormat, Edit, fn(&GpuMediaError) -> bool);
+    let cases: Vec<Case> = vec![
+        (
+            "stale master",
+            FileFormat::Bc7Srgb,
+            Box::new(|texture| {
+                texture
+                    .key_values
+                    .insert(KEY_SOURCE_PNG.into(), "0".repeat(64));
+            }),
+            |cause| matches!(cause, GpuMediaError::StaleMaster { .. }),
+        ),
+        (
+            "one layer short",
+            FileFormat::Bc7Srgb,
+            Box::new(|texture| {
+                let layers = texture.layers as usize;
+                for level in &mut texture.levels {
+                    level.truncate(level.len() / layers * (layers - 1));
+                }
+                texture.layers -= 1;
+            }),
+            |cause| matches!(cause, GpuMediaError::LayerCount { .. }),
+        ),
+        (
+            "RGBA8 without the owner's fallback",
+            FileFormat::Rgba8Srgb,
+            Box::new(|texture| {
+                texture
+                    .key_values
+                    .remove(asset_baker::gpu_texture::KEY_FALLBACK);
+            }),
+            |cause| matches!(cause, GpuMediaError::FallbackRule { .. }),
+        ),
+    ];
+    for (name, format, edit, expected) in cases {
+        let (directory, catalog, id, slug, _) = gpu_file_bundle(format, edit)?;
+        // A decodable PNG of the manifest's strip is present, and still not used (WP-M2: the
+        // shipped master is not read; after work package M3 it is not in this repository).
+        let meta = FlipbookAtlasMeta::load_from_ron(
+            &directory
+                .path()
+                .join(format!("textures/{slug}.flipbook.ron")),
+        )?;
+        image::RgbaImage::from_pixel(
+            meta.frame_width,
+            meta.frame_height * meta.total_frames,
+            image::Rgba([90, 120, 150, 255]),
+        )
+        .save(directory.path().join(format!("textures/{slug}.png")))?;
+        let mut app = app(
+            directory.path(),
+            catalog,
+            LabState::default(),
+            MediaFailurePolicy::default(),
+        )?;
+        app.update();
+        let status = app.world().resource::<ClientMediaStatus>();
+        let registry = app.world().resource::<FlipbookRegistry>();
+        assert!(
+            registry.get_texture(id).is_none(),
+            "{name}: nothing uploaded"
+        );
+        assert_eq!(
+            status.audit(id).ok_or("an audit record")?.status,
+            MediaAuditStatus::MalformedAsset,
+            "{name}"
+        );
+        let refusal = status.require(registry, id, AnimState::Idle);
+        let cause = match &refusal {
+            Err(ClientMediaError::Unavailable { source, .. }) => match &**source {
+                MediaLoadError::GpuTexture { cause, .. } => Some(cause),
+                _ => None,
+            },
+            _ => None,
+        };
+        assert!(
+            cause.is_some_and(|cause| expected(cause)),
+            "{name}: {refusal:?}"
+        );
+    }
+    Ok(())
+}
+
+/// D-2: on an adapter without BC texture compression a BC7 GPU file is refused, nothing is
+/// uploaded or decoded in its place, and presentation stops with `NoBlockCompression`; the
+/// same bundle is admitted on an adapter with BC.
+#[test]
+fn a_bc7_file_without_block_compression_stops_presentation_and_uploads_nothing() -> TestResult {
+    let assets = root();
+    let catalog = bundle()?.catalogs.units;
+    let slug = catalog
+        .archetypes()
+        .find(|archetype| archetype.showcase_hero)
+        .ok_or("a showcase hero")?
+        .slug
+        .clone();
+    let directory = tempfile::tempdir()?;
+    let textures = directory.path().join("textures");
+    std::fs::create_dir(&textures)?;
+    let mut meta =
+        FlipbookAtlasMeta::load_from_ron(&assets.join(format!("textures/{slug}.flipbook.ron")))?;
+    meta.frame_width = 8;
+    meta.frame_height = 8;
+    meta.save_to_ron(&textures.join(format!("{slug}.flipbook.ron")))?;
+    let record = format!("{slug}.provenance.ron");
+    std::fs::copy(
+        assets.join("textures").join(&record),
+        textures.join(&record),
+    )?;
+    let master =
+        asset_baker::provenance::MediaProvenance::load(&textures.join(&record))?.atlas_sha256;
+    let texture = gpu_file_fixture::encode(
+        &gpu_file_fixture::frames(8, meta.total_frames),
+        asset_baker::gpu_texture::ktx2_file::TextureFormat::Bc7Srgb,
+        &master,
+    )?;
+    gpu_file_fixture::write(&textures.join(format!("{slug}.ktx2")), &texture)?;
+
+    let without_bc = client::media::MediaDevice {
+        limits: None,
+        block_compression: false,
+    };
+    let mut images = Assets::<Image>::default();
+    let (registry, status) = client::media::load_registry(
+        &textures,
+        &catalog,
+        &mut images,
+        without_bc,
+        client::media::AtlasPixels::Upload,
+        MediaFailurePolicy::default(),
+    );
+    assert!(matches!(
+        status.failure(),
+        Some(ClientMediaError::NoBlockCompression { atlas }) if *atlas == slug
+    ));
+    assert_eq!(images.len(), 0, "nothing uploaded, nothing decoded instead");
+    assert!(registry.atlas_sources.is_empty());
+
+    let (registry, status) = client::media::load_registry(
+        &textures,
+        &catalog,
+        &mut images,
+        client::media::MediaDevice::CPU_ONLY,
+        client::media::AtlasPixels::Upload,
+        MediaFailurePolicy::default(),
+    );
+    assert!(status.failure().is_none());
+    assert!(status.has_gpu_atlases());
+    assert!(
+        registry.atlas_sources.is_empty(),
+        "admission uploads nothing"
+    );
+    assert_eq!(images.len(), 0);
+    Ok(())
+}
+
+/// WP3 (D-5, Amendment 2 §A2.5): the tier of a session's working set is chosen from the GPU
+/// files' headers alone. The fixture identity's 16-texel BC7 file holds levels of 16, 8 and 4
+/// texels; its faction's working set counts it once, the tiers' first mips drop its finer
+/// levels, and a budget below the finest tier's bytes steps down the ladder.
+#[test]
+fn a_working_set_tier_is_chosen_from_the_gpu_file_headers() -> TestResult {
+    use client::media_budget::{BudgetSelection, MediaBudget};
+    use client::media_working_set::WorkingSet;
+
+    let (directory, catalog, id, _slug, _) = gpu_file_bundle(
+        asset_baker::gpu_texture::ktx2_file::TextureFormat::Bc7Srgb,
+        |_| {},
+    )?;
+    let mut images = Assets::<Image>::default();
+    let (_registry, status) = client::media::load_registry(
+        &directory.path().join("textures"),
+        &catalog,
+        &mut images,
+        client::media::MediaDevice::CPU_ONLY,
+        client::media::AtlasPixels::Upload,
+        MediaFailurePolicy::default(),
+    );
+    let faction = catalog.get(id)?.faction;
+    let set = WorkingSet::of_factions(&catalog, &std::collections::BTreeSet::from([faction]));
+    let uploads = status.working_set_uploads(&set);
+    let gpu: Vec<_> = uploads
+        .iter()
+        .filter(|upload| upload.atlas.has_chain)
+        .collect();
+    assert_eq!(gpu.len(), 1, "only the fixture identity ships a GPU file");
+    let layers = u64::from(gpu[0].atlas.layers);
+    let budget = MediaBudget::load(&root(), &BudgetSelection::default())?;
+    let only_gpu = [gpu[0].clone()];
+    let full = budget.choose(&only_gpu)?;
+    assert_eq!((full.index, full.bytes), (0, 21 * 16 * layers));
+    let mut tight = budget.clone();
+    tight.budget_bytes = 21 * 16 * layers - 1;
+    let half = tight.choose(&only_gpu)?;
+    assert_eq!(
+        (tight.tiers[half.index].first_mip, half.bytes),
+        (1, 5 * 16 * layers),
+        "8 and 4 texels: 4 + 1 blocks a layer"
+    );
+    let forced = MediaBudget::load(
+        &root(),
+        &BudgetSelection {
+            tier: Some("quarter_without_damaged".into()),
+            ..BudgetSelection::default()
+        },
+    )?;
+    assert_eq!(forced.choose(&only_gpu)?.bytes, 16 * layers);
+    assert_eq!(
+        status.working_set_tier(&set, &budget)?,
+        status.working_set_tier(&set, &budget)?,
+        "same inputs, same tier"
+    );
+    Ok(())
+}
+
+/// Adds Bevy's asset tracking for images to `app`, so that an image whose last strong handle
+/// is dropped leaves `Assets<Image>` on the next update, as in the client.
+/// The bytes the levels of texture array `image` occupy on the GPU, from its descriptor (a
+/// renderer-less app keeps no pixel bytes, B-399): whole blocks of its format per level and
+/// layer.
+fn array_bytes(image: &Image) -> u64 {
+    let descriptor = &image.texture_descriptor;
+    let (block_width, block_height) = descriptor.format.block_dimensions();
+    let block_bytes = u64::from(descriptor.format.block_copy_size(None).unwrap_or(0));
+    (0..descriptor.mip_level_count)
+        .map(|level| {
+            let width = (descriptor.size.width >> level).max(1);
+            let height = (descriptor.size.height >> level).max(1);
+            u64::from(width.div_ceil(block_width)) * u64::from(height.div_ceil(block_height))
+        })
+        .sum::<u64>()
+        * block_bytes
+        * u64::from(descriptor.size.depth_or_array_layers)
+}
+
+fn track_images(app: &mut App) {
+    app.add_plugins(AssetPlugin::default())
+        .init_asset::<Image>();
+}
+
+/// The faction of `id` in `app`'s catalog.
+fn catalog_faction(
+    app: &App,
+    id: UnitTypeId,
+) -> Result<sim_types::FactionId, Box<dyn std::error::Error>> {
+    Ok(app
+        .world()
+        .resource::<client::CatalogResource>()
+        .0
+        .get(id)?
+        .faction)
+}
+
+/// Applies the working set of `factions` to `app`'s media under the shipped default budget, as
+/// a session of those factions does.
+fn apply_factions(
+    app: &mut App,
+    factions: &[sim_types::FactionId],
+) -> Result<client::media_budget::TierChoice, Box<dyn std::error::Error>> {
+    let budget = client::media_budget::MediaBudget::load(
+        &root(),
+        &client::media_budget::BudgetSelection::default(),
+    )?;
+    apply_set(app, factions, &budget)
+}
+
+/// Applies the working set of `factions` to `app`'s media under `budget`.
+fn apply_set(
+    app: &mut App,
+    factions: &[sim_types::FactionId],
+    budget: &client::media_budget::MediaBudget,
+) -> Result<client::media_budget::TierChoice, Box<dyn std::error::Error>> {
+    let world = app.world_mut();
+    let set = client::media_working_set::WorkingSet::of_factions(
+        &world.resource::<client::CatalogResource>().0,
+        &factions.iter().copied().collect(),
+    );
+    let mut status = world
+        .remove_resource::<ClientMediaStatus>()
+        .ok_or("media status")?;
+    let mut registry = world
+        .remove_resource::<FlipbookRegistry>()
+        .ok_or("registry")?;
+    let applied = status.apply_working_set(
+        &set,
+        budget,
+        &mut registry,
+        &mut world.resource_mut::<Assets<Image>>(),
+    );
+    world.insert_resource(status);
+    world.insert_resource(registry);
+    Ok(applied?)
+}
+
+/// A temporary bundle in which every catalog identity ships only a GPU file of 16-texel frames
+/// (no PNG, no mode atlas, no concept control), each naming its shipped provenance record's
+/// master, so identities whose shipped atlases are copies of one master share one upload.
+fn catalog_gpu_bundle() -> Result<(tempfile::TempDir, UnitCatalog), Box<dyn std::error::Error>> {
+    use asset_baker::gpu_texture::{ktx2_file::TextureFormat, KEY_SOURCE_PNG};
+
+    let catalog = bundle()?.catalogs.units;
+    let directory = temporary_root()?;
+    let textures = directory.path().join("textures");
+    // PERFORMANCE RATIONALE:
+    // Why: BC7 encoding dominates the fixture; ~150 identities share a few frame counts.
+    // What: encode one array per frame count and only change the master key per identity.
+    // Trade-off: every identity of one frame count has the same pixels, which no test compares.
+    let mut encoded: std::collections::BTreeMap<
+        u32,
+        asset_baker::gpu_texture::ktx2_file::TextureArray,
+    > = std::collections::BTreeMap::new();
+    for archetype in catalog.archetypes() {
+        let slug = &archetype.slug;
+        let mut meta = FlipbookAtlasMeta::load_from_ron(
+            &root().join("textures").join(format!("{slug}.flipbook.ron")),
+        )?;
+        meta.frame_width = 16;
+        meta.frame_height = 16;
+        meta.save_to_ron(&textures.join(format!("{slug}.flipbook.ron")))?;
+        let record = format!("{slug}.provenance.ron");
+        std::fs::copy(
+            root().join("textures").join(&record),
+            textures.join(&record),
+        )?;
+        let master =
+            asset_baker::provenance::MediaProvenance::load(&textures.join(&record))?.atlas_sha256;
+        let mut texture = match encoded.entry(meta.total_frames) {
+            std::collections::btree_map::Entry::Occupied(entry) => entry.get().clone(),
+            std::collections::btree_map::Entry::Vacant(entry) => entry
+                .insert(gpu_file_fixture::encode(
+                    &gpu_file_fixture::frames(16, meta.total_frames),
+                    TextureFormat::Bc7Srgb,
+                    &master,
+                )?)
+                .clone(),
+        };
+        texture.key_values.insert(KEY_SOURCE_PNG.into(), master);
+        gpu_file_fixture::write(&textures.join(format!("{slug}.ktx2")), &texture)?;
+    }
+    Ok((directory, catalog))
+}
+
+/// WP3 part 2 (D-4, §A2.2, plan §7): startup uploads no atlas, and cycling the whole catalog
+/// faction by faction holds one working set at a time: each faction's identities (with the
+/// units they create) are presentable, exactly the set's distinct uploads are resident, their
+/// bytes are the tier's count and within the budget, and the previous faction's uploads it does
+/// not share are dropped from `Assets<Image>` once Bevy processes the dropped handles.
+#[test]
+fn cycling_the_catalog_faction_by_faction_keeps_one_working_set_resident() -> TestResult {
+    let (directory, catalog) = catalog_gpu_bundle()?;
+    let mut app = app(
+        directory.path(),
+        catalog.clone(),
+        LabState::default(),
+        MediaFailurePolicy::default(),
+    )?;
+    track_images(&mut app);
+    app.update();
+    {
+        let status = app.world().resource::<ClientMediaStatus>();
+        assert!(status.failure().is_none(), "{:?}", status.failure());
+        assert!(status.has_gpu_atlases());
+        assert_eq!(
+            status.resident_gpu_textures().count(),
+            0,
+            "startup uploads none"
+        );
+        assert!(app
+            .world()
+            .resource::<FlipbookRegistry>()
+            .atlas_sources
+            .is_empty());
+    }
+    let budget = client::media_budget::MediaBudget::load(
+        &root(),
+        &client::media_budget::BudgetSelection::default(),
+    )?;
+    let walk = client::media_working_set::WorkingSet::catalog_by_faction(&catalog);
+    assert!(walk.len() > 1, "the walk crosses factions");
+    let mut previous: Vec<AssetId<Image>> = Vec::new();
+    for (faction, set) in &walk {
+        let choice = apply_set(&mut app, &[*faction], &budget)?;
+        app.update();
+        let status = app.world().resource::<ClientMediaStatus>();
+        let registry = app.world().resource::<FlipbookRegistry>();
+        let images = app.world().resource::<Assets<Image>>();
+        for id in set.identities() {
+            status.presentable(registry, id)?;
+        }
+        let resident: Vec<AssetId<Image>> =
+            status.resident_gpu_textures().map(Handle::id).collect();
+        assert_eq!(
+            resident.len(),
+            status.working_set_uploads(set).len(),
+            "{faction:?}: one upload per distinct atlas of the set"
+        );
+        let bytes: u64 = resident
+            .iter()
+            .map(|id| images.get(*id).map_or(0, array_bytes))
+            .sum();
+        assert_eq!(
+            bytes, choice.bytes,
+            "{faction:?}: the tier's count is what is uploaded"
+        );
+        assert!(
+            bytes <= budget.budget_bytes,
+            "{faction:?}: within the budget"
+        );
+        for id in previous.iter().filter(|id| !resident.contains(id)) {
+            assert!(
+                images.get(*id).is_none(),
+                "{faction:?}: a released atlas is freed"
+            );
+        }
+        for archetype in catalog
+            .archetypes()
+            .filter(|arch| !set.contains(arch.unit_type_id))
+        {
+            let shares = registry
+                .get_texture(archetype.unit_type_id)
+                .is_some_and(|handle| resident.contains(&handle.id()));
+            if !shares {
+                assert!(
+                    matches!(
+                        status.require(registry, archetype.unit_type_id, AnimState::Idle),
+                        Err(ClientMediaError::NotResident { .. })
+                    ),
+                    "{faction:?}: {} lies outside the working set",
+                    archetype.slug
+                );
+            }
+        }
+        previous = resident;
+    }
+    Ok(())
+}
+
+/// WP3 part 2 (D-5, §A2.5): a tier from mip 1 uploads the file without its finest level (half
+/// the side, one level fewer); a tier change re-uploads, and the same set and tier again upload
+/// nothing new.
+#[test]
+fn a_tier_from_mip_one_uploads_from_the_second_level_and_a_tier_change_re_uploads() -> TestResult {
+    let (directory, catalog, id, _slug, _) = gpu_file_bundle(
+        asset_baker::gpu_texture::ktx2_file::TextureFormat::Bc7Srgb,
+        |_| {},
+    )?;
+    let mut app = app(
+        directory.path(),
+        catalog,
+        LabState::default(),
+        MediaFailurePolicy::default(),
+    )?;
+    track_images(&mut app);
+    app.update();
+    let faction = catalog_faction(&app, id)?;
+    let mut budget = client::media_budget::MediaBudget::load(
+        &root(),
+        &client::media_budget::BudgetSelection {
+            tier: Some("half".into()),
+            ..Default::default()
+        },
+    )?;
+    let choice = apply_set(&mut app, &[faction], &budget)?;
+    assert!(choice.forced);
+    let texture_of = |app: &App| -> Result<(AssetId<Image>, u32, u32), Box<dyn std::error::Error>> {
+        let handle = app
+            .world()
+            .resource::<FlipbookRegistry>()
+            .get_texture(id)
+            .ok_or("resident")?;
+        let image = app
+            .world()
+            .resource::<Assets<Image>>()
+            .get(&handle)
+            .ok_or("uploaded")?;
+        Ok((
+            handle.id(),
+            image.texture_descriptor.size.width,
+            image.texture_descriptor.mip_level_count,
+        ))
+    };
+    let (half, width, mips) = texture_of(&app)?;
+    assert_eq!((width, mips), (8, 2), "8 and 4 texels");
+    let summary = app
+        .world()
+        .resource::<ClientMediaStatus>()
+        .summary_text()
+        .to_owned();
+    assert!(summary.contains("Media tier half (from mip 1"), "{summary}");
+    assert!(summary.contains("(forced by --media-tier)"), "{summary}");
+    apply_set(&mut app, &[faction], &budget)?;
+    assert_eq!(
+        texture_of(&app)?.0,
+        half,
+        "the same set and tier upload nothing"
+    );
+    budget.forced = Some(0);
+    apply_set(&mut app, &[faction], &budget)?;
+    let (full, width, mips) = texture_of(&app)?;
+    assert_ne!(full, half, "a tier change re-uploads");
+    assert_eq!((width, mips), (16, 3));
+    app.update();
+    assert!(app.world().resource::<Assets<Image>>().get(half).is_none());
+    Ok(())
+}
+
+/// Writes a damaged companion `<slug>.damaged` beside the GPU-file identity of `bundle` (a
+/// temporary test fixture, never shipped): its manifest (the identity's with `frames` frames of
+/// damaged Idle and no action), its record (the identity's, renamed, naming `master`) and a
+/// KTX2 of `side`-texel fixture frames naming `master`.
+fn write_companion(bundle: &GpuFileBundle, frames: u32, side: u32, master: &str) -> TestResult {
+    use asset_baker::manifest::{damaged_companion_name, ActionSlice};
+    let (directory, _, _, slug, _) = bundle;
+    let textures = directory.path().join("textures");
+    let name = damaged_companion_name(slug);
+    let mut meta =
+        FlipbookAtlasMeta::load_from_ron(&textures.join(format!("{slug}.flipbook.ron")))?;
+    meta.name.clone_from(&name);
+    meta.frame_width = side;
+    meta.frame_height = side;
+    meta.total_frames = frames;
+    meta.actions.clear();
+    meta.morphs.clear();
+    meta.damaged.insert(
+        AnimState::Idle,
+        ActionSlice {
+            start_frame: 0,
+            frame_count: frames,
+            looping: true,
+            hold_last_frame: false,
+            duration_ms: None,
+        },
+    );
+    meta.save_to_ron(&textures.join(format!("{name}.flipbook.ron")))?;
+    let mut record = asset_baker::provenance::MediaProvenance::load(
+        &textures.join(format!("{slug}.provenance.ron")),
+    )?;
+    record.name.clone_from(&name);
+    master.clone_into(&mut record.atlas_sha256);
+    record.save(&textures.join(format!("{name}.provenance.ron")))?;
+    let texture = gpu_file_fixture::encode(
+        &gpu_file_fixture::frames(side, frames),
+        asset_baker::gpu_texture::ktx2_file::TextureFormat::Bc7Srgb,
+        master,
+    )?;
+    gpu_file_fixture::write(&textures.join(format!("{name}.ktx2")), &texture)?;
+    Ok(())
+}
+
+/// Memory plan D-4 (companion composition): an identity's damaged companion is admitted with it
+/// (its footprint joins the identity's own upload); under a tier with damaged clips the resident
+/// array is the identity's layers followed by the companion's and the registry's manifest has the
+/// companion's slice shifted into `damaged`; under a tier without them the plain array and
+/// manifest are resident and the composed array is freed. A companion of another frame size
+/// makes its identity unavailable with a typed reason.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn a_damaged_companion_is_composed_into_its_identitys_array_only_under_a_damaged_tier() -> TestResult
+{
+    use asset_baker::gpu_texture::ktx2_file::TextureFormat;
+    let bundle = gpu_file_bundle(TextureFormat::Bc7Srgb, |_| {})?;
+    write_companion(&bundle, 2, 16, &"c".repeat(64))?;
+    let (directory, catalog, id, _, _) = bundle;
+    let mut game = app(
+        directory.path(),
+        catalog,
+        LabState::default(),
+        MediaFailurePolicy::default(),
+    )?;
+    track_images(&mut game);
+    game.update();
+    let faction = catalog_faction(&game, id)?;
+    let set = client::media_working_set::WorkingSet::of_factions(
+        &game.world().resource::<client::CatalogResource>().0,
+        &[faction].into_iter().collect(),
+    );
+    let uploads = game
+        .world()
+        .resource::<ClientMediaStatus>()
+        .working_set_uploads(&set);
+    let companion = uploads
+        .iter()
+        .find_map(|upload| upload.companion.as_ref())
+        .ok_or("the identity's upload carries its companion")?;
+    assert_eq!((companion.layers, companion.width), (2, 16));
+    let plain_frames = game
+        .world()
+        .resource::<FlipbookRegistry>()
+        .manifests_by_id
+        .get(&id)
+        .ok_or("admitted")?
+        .total_frames;
+    let tier = |name: &str| {
+        client::media_budget::MediaBudget::load(
+            &root(),
+            &client::media_budget::BudgetSelection {
+                tier: Some(name.into()),
+                ..Default::default()
+            },
+        )
+    };
+    let resident = |game: &App| -> Result<
+        (AssetId<Image>, u32, FlipbookAtlasMeta),
+        Box<dyn std::error::Error>,
+    > {
+        let registry = game.world().resource::<FlipbookRegistry>();
+        let handle = registry.get_texture(id).ok_or("resident")?;
+        let image = game
+            .world()
+            .resource::<Assets<Image>>()
+            .get(&handle)
+            .ok_or("uploaded")?;
+        let manifest = registry.manifests_by_id.get(&id).ok_or("manifest")?.clone();
+        Ok((
+            handle.id(),
+            image.texture_descriptor.size.depth_or_array_layers,
+            manifest,
+        ))
+    };
+    apply_set(&mut game, &[faction], &tier("full")?)?;
+    let (composed, layers, manifest) = resident(&game)?;
+    assert_eq!(layers, plain_frames + 2);
+    assert_eq!(manifest.total_frames, plain_frames + 2);
+    let damaged = manifest
+        .damaged
+        .get(&AnimState::Idle)
+        .ok_or("damaged Idle")?;
+    assert_eq!(
+        (damaged.start_frame, damaged.frame_count),
+        (plain_frames, 2)
+    );
+    presentable(&game, id)?;
+
+    apply_set(&mut game, &[faction], &tier("full_without_damaged")?)?;
+    let (plain, layers, manifest) = resident(&game)?;
+    assert_ne!(plain, composed);
+    assert_eq!(layers, plain_frames);
+    assert_eq!(manifest.total_frames, plain_frames);
+    assert!(
+        manifest.damaged.is_empty(),
+        "D-3's fallback: no damaged map"
+    );
+    game.update();
+    assert!(
+        game.world()
+            .resource::<Assets<Image>>()
+            .get(composed)
+            .is_none(),
+        "the composed array is freed"
+    );
+
+    let bundle = gpu_file_bundle(TextureFormat::Bc7Srgb, |_| {})?;
+    write_companion(&bundle, 2, 8, &"c".repeat(64))?;
+    let (directory, catalog, id, _, _) = bundle;
+    let mut app = app(
+        directory.path(),
+        catalog,
+        LabState::default(),
+        MediaFailurePolicy::default(),
+    )?;
+    app.update();
+    let Err(refused) = presentable(&app, id) else {
+        return Err("a companion of another frame size is refused".into());
+    };
+    assert!(format!("{refused:?}").contains("Companion"), "{refused:?}");
+    Ok(())
+}
+
+/// WP5 (D-3): a trimmed GPU file (level 0 is its content rectangle) is admitted; while it is
+/// resident the registry holds its content window, which the bubble uniform carries in its three
+/// content lanes; releasing the upload drops the window; and a tier whose first level would not
+/// be whole BC7 blocks is a typed failure, never an upload the device refuses.
+#[test]
+fn a_trimmed_gpu_file_is_resident_with_its_content_window() -> TestResult {
+    use asset_baker::gpu_texture::{
+        ktx2_file::TextureFormat, mips::ContentRect, KEY_CONTENT_RECT, KEY_SOURCE_PNG,
+    };
+    let rect = ContentRect {
+        x: 4,
+        y: 8,
+        width: 12,
+        height: 8,
+    };
+    let (directory, catalog, id, _slug, _) = gpu_file_bundle(TextureFormat::Bc7Srgb, |texture| {
+        let master = texture.key_values[KEY_SOURCE_PNG].clone();
+        let frames: Vec<_> = gpu_file_fixture::frames(16, texture.layers)
+            .iter()
+            .map(|frame| rect.crop(frame))
+            .collect();
+        // A refused encode leaves the untrimmed file, which the size check below rejects.
+        if let Ok(mut trimmed) = gpu_file_fixture::encode(&frames, TextureFormat::Bc7Srgb, &master)
+        {
+            trimmed
+                .key_values
+                .insert(KEY_CONTENT_RECT.into(), rect.to_string());
+            *texture = trimmed;
+        }
+    })?;
+    let mut app = app(
+        directory.path(),
+        catalog,
+        LabState::default(),
+        MediaFailurePolicy::default(),
+    )?;
+    track_images(&mut app);
+    app.update();
+    {
+        let status = app.world().resource::<ClientMediaStatus>();
+        assert!(status.failure().is_none(), "{:?}", status.failure());
+    }
+    let faction = catalog_faction(&app, id)?;
+    apply_factions(&mut app, &[faction])?;
+    let registry = app.world().resource::<FlipbookRegistry>();
+    let texture = registry.get_texture(id).ok_or("resident")?;
+    let window = registry
+        .content_window(Some(&texture))
+        .ok_or("a trimmed upload has a content window")?;
+    assert_eq!(
+        window,
+        client::ContentWindow::new(rect, [16, 16])?.ok_or("trimmed")?
+    );
+    let image = app
+        .world()
+        .resource::<Assets<Image>>()
+        .get(&texture)
+        .ok_or("uploaded")?;
+    assert_eq!(
+        (
+            image.texture_descriptor.size.width,
+            image.texture_descriptor.size.height
+        ),
+        (12, 8),
+        "the upload holds the rectangle"
+    );
+    let uniform = client::BubbleUniformGpu::default().with_content_window(Some(window));
+    assert_eq!(
+        [
+            uniform.content_origin,
+            uniform.content_size,
+            uniform.content_frame
+        ],
+        [0x0008_0004, 0x0008_000c, 0x0010_0010],
+        "x | y << 16, width | height << 16, frame"
+    );
+    let texture_id = texture.id();
+    drop(texture);
+
+    // Leaving the faction releases the upload and its window.
+    apply_factions(&mut app, &[])?;
+    assert!(!app
+        .world()
+        .resource::<FlipbookRegistry>()
+        .content_windows
+        .contains_key(&texture_id));
+
+    // From mip 1 the rectangle's level is 6x4: not whole blocks, a typed failure.
+    let budget = client::media_budget::MediaBudget::load(
+        &root(),
+        &client::media_budget::BudgetSelection {
+            tier: Some("half".into()),
+            ..Default::default()
+        },
+    )?;
+    let refused = apply_set(&mut app, &[faction], &budget);
+    let message = refused
+        .err()
+        .map_or_else(String::new, |error| error.to_string());
+    assert!(message.contains("not whole 4x4 blocks"), "{message}");
+    Ok(())
+}
+
+/// WP3 part 2 (D-4): the production residency system makes the Visual Lab's lineup factions
+/// resident while the Lab tab is open, uploads nothing more on later frames, and releases them
+/// when no tab shows them.
+#[test]
+fn the_residency_system_follows_the_lab_tab_and_is_idle_in_steady_state() -> TestResult {
+    let (directory, catalog, id, _slug, _) = gpu_file_bundle(
+        asset_baker::gpu_texture::ktx2_file::TextureFormat::Bc7Srgb,
+        |_| {},
+    )?;
+    let mut app = app(
+        directory.path(),
+        catalog,
+        LabState {
+            current_tab: LabTab::VisualLab,
+            ..LabState::default()
+        },
+        MediaFailurePolicy::default(),
+    )?;
+    track_images(&mut app);
+    app.add_systems(Update, client::media::apply_media_residency_system);
+    app.update();
+    let resident = |app: &App| {
+        app.world()
+            .resource::<FlipbookRegistry>()
+            .get_texture(id)
+            .map(|handle| handle.id())
+    };
+    let first = resident(&app).ok_or("the Lab's hero is resident")?;
+    {
+        let status = app.world().resource::<ClientMediaStatus>();
+        assert!(status.failure().is_none(), "{:?}", status.failure());
+        status.require(
+            app.world().resource::<FlipbookRegistry>(),
+            id,
+            AnimState::Idle,
+        )?;
+    }
+    app.update();
+    app.update();
+    assert_eq!(
+        resident(&app),
+        Some(first),
+        "no re-upload while nothing changes"
+    );
+    app.world_mut().resource_mut::<LabState>().current_tab = LabTab::LiveBattle;
+    app.update();
+    app.update();
+    assert_eq!(resident(&app), None, "no tab shows the hero's faction");
+    assert!(app.world().resource::<Assets<Image>>().get(first).is_none());
+    Ok(())
+}
+
+/// A temporary bundle in which `slug`'s shipped manifest is changed by `edit`, booted.
+fn media_edited(
+    catalog: &UnitCatalog,
+    slug: &str,
+    edit: impl Fn(&mut FlipbookAtlasMeta),
+) -> Result<(tempfile::TempDir, App), Box<dyn std::error::Error>> {
+    let directory = temporary_root()?;
+    copy_media(directory.path(), slug, true)?;
+    let metadata_path = directory
+        .path()
+        .join("textures")
+        .join(format!("{slug}.flipbook.ron"));
+    let mut metadata: FlipbookAtlasMeta = ron::from_str(&std::fs::read_to_string(&metadata_path)?)?;
+    edit(&mut metadata);
+    std::fs::write(&metadata_path, ron::to_string(&metadata)?)?;
+    let mut app = app(
+        directory.path(),
+        catalog.clone(),
+        LabState::default(),
+        MediaFailurePolicy::default(),
+    )?;
+    update_resident(&mut app)?;
+    Ok((directory, app))
+}
+
+/// Damaged media WP3 (plan `2026-12-16-damaged-media-state.md` §6): a temporary bundle whose
+/// identity packs a damaged Idle slice (D-2 (a), still accepted) is admitted with the slice in
+/// its registered manifest, and the shipped bundle, which holds no damaged slice yet, loads
+/// unchanged.
+#[test]
+fn an_atlas_with_a_damaged_slice_is_admitted_and_the_shipped_bundle_has_none() -> TestResult {
+    let (app, catalog) = shipped_media()?;
+    let registry = app.world().resource::<FlipbookRegistry>();
+    for archetype in catalog.archetypes().filter(|arch| ships_media(&arch.slug)) {
+        presentable(&app, archetype.unit_type_id)?;
+        let meta = registry
+            .get_meta(archetype.unit_type_id)
+            .ok_or_else(|| format!("{} has no registered manifest", archetype.slug))?;
+        assert!(
+            meta.damaged.is_empty(),
+            "{} ships a damaged slice",
+            archetype.slug
+        );
+    }
+
+    let archetype = catalog
+        .archetypes()
+        .find(|arch| ships_media(&arch.slug))
+        .ok_or("an identity with shipped media")?;
+    let (_directory, app) = media_edited(&catalog, &archetype.slug, |meta| {
+        let idle = meta.actions[&AnimState::Idle];
+        meta.damaged.insert(AnimState::Idle, idle);
+    })?;
+    presentable(&app, archetype.unit_type_id)?;
+    let registry = app.world().resource::<FlipbookRegistry>();
+    let meta = registry
+        .get_meta(archetype.unit_type_id)
+        .ok_or("the edited identity has no registered manifest")?;
+    assert_eq!(
+        meta.damaged.get(&AnimState::Idle),
+        meta.actions.get(&AnimState::Idle),
+        "the damaged Idle slice is registered"
+    );
+    Ok(())
+}
+
+/// Damaged media WP3 (plan `2026-12-16-damaged-media-state.md` O-2): a mode atlas holding a
+/// damaged slice refuses its identity with a typed error at admission; no mode atlas shows a
+/// damaged clip. Every mode atlas holds its morphs, and the manifest's validation refuses a
+/// damaged slice beside them.
+#[test]
+fn a_mode_atlas_with_a_damaged_slice_refuses_its_identity() -> TestResult {
+    let catalog = bundle()?.catalogs.units;
+    let (slug, unit_type, _, name) = shipped_mode_atlases(&catalog)
+        .into_iter()
+        .next()
+        .ok_or("a shipped mode atlas")?;
+    let (_directory, app) = mode_media_with(&catalog, &slug, &name, |meta| {
+        let idle = meta.actions[&AnimState::Idle];
+        meta.damaged.insert(AnimState::Idle, idle);
+    })?;
+    let Err(error) = presentable(&app, unit_type) else {
+        return Err("a mode atlas with a damaged slice was admitted".into());
+    };
+    assert!(
+        matches!(error, ClientMediaError::Unavailable { ref source, .. }
+            if matches!(source.as_ref(), MediaLoadError::Metadata { source, .. }
+                if source.to_string().contains("damaged"))),
+        "{error}"
+    );
     Ok(())
 }

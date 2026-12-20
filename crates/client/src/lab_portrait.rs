@@ -8,9 +8,17 @@
 //! top-left corner ([`copy_portrait_frame`]) before any pass draws, and egui draws the corner the
 //! frame fills. The copy runs only when the request changes, so a still portrait costs nothing.
 //!
-//! Invariants: the portrait image is never larger than one frame of the largest atlas, a request
-//! names a layer that exists in its atlas and a frame that fits the portrait (checked again in the
-//! render world before copying), and nothing outside this module writes the portrait.
+//! A texture copy needs equal formats, and atlases come as RGBA8 (decoded from a PNG master) or
+//! as BC7 (uploaded from a KTX2 GPU file, plan `2026-12-16-flipbook-media-memory.md` WP2), so the
+//! portrait holds one image per atlas format in use ([`LabPortrait::with_formats`]); a frame is
+//! copied into the image of its atlas's format, block for block, without decoding. egui samples
+//! either kind alike.
+//!
+//! Invariants: each portrait image is never larger than one frame of the largest atlas (rounded
+//! up to whole 4×4 blocks for a compressed format), a request names a layer that exists in its
+//! atlas, a frame that fits the portrait and a portrait image of the atlas's format (checked
+//! again in the render world before copying), and nothing outside this module writes the
+//! portrait.
 
 use crate::bubble_shader::AtlasSource;
 use bevy::prelude::*;
@@ -25,11 +33,12 @@ use bevy::render::{
     Extract, ExtractSchedule, Render, RenderApp, RenderSet,
 };
 
-/// The Lab portrait: one image the size of the largest admitted frame, and the frame it should
-/// show.
+/// The Lab portrait: one image per atlas format, each the size of the largest admitted frame,
+/// and the frame it should show.
 #[derive(Resource, Debug, Clone)]
 pub struct LabPortrait {
-    image: Handle<Image>,
+    /// The portrait image of each format, the first being [`Self::image`].
+    images: Vec<(TextureFormat, Handle<Image>)>,
     size: UVec2,
     request: Option<PortraitCopy>,
 }
@@ -66,30 +75,48 @@ pub enum PortraitError {
         /// The portrait's size in texels.
         portrait: UVec2,
     },
+    /// The portrait has no image of the atlas's texel format, which was not in use when it was
+    /// made.
+    #[error("the portrait has no {format:?} image")]
+    NoImageOfFormat {
+        /// The atlas's format.
+        format: TextureFormat,
+    },
 }
 
 impl LabPortrait {
-    /// Adds a transparent portrait image of `size` texels (the largest admitted frame) to
-    /// `images`. It lives only in the render world, where [`copy_portrait_frame`] fills it.
+    /// Adds a transparent RGBA8 portrait image of `size` texels (the largest admitted frame) to
+    /// `images`: [`Self::with_formats`] for atlases decoded from PNG masters only.
     #[must_use]
     pub fn new(images: &mut Assets<Image>, size: UVec2) -> Self {
+        Self::with_formats(images, size, [TextureFormat::Rgba8UnormSrgb])
+    }
+
+    /// Adds one transparent portrait image of `size` texels (the largest admitted frame) per
+    /// distinct format of `formats` (the admitted atlases' formats; RGBA8 when empty) to
+    /// `images`. Each lives only in the render world, where [`copy_portrait_frame`] fills it.
+    #[must_use]
+    pub fn with_formats(
+        images: &mut Assets<Image>,
+        size: UVec2,
+        formats: impl IntoIterator<Item = TextureFormat>,
+    ) -> Self {
         let size = size.max(UVec2::ONE);
-        let mut image = Image::new_fill(
-            Extent3d {
-                width: size.x,
-                height: size.y,
-                depth_or_array_layers: 1,
-            },
-            TextureDimension::D2,
-            &[0, 0, 0, 0],
-            TextureFormat::Rgba8UnormSrgb,
-            RenderAssetUsages::RENDER_WORLD,
-        );
-        // The copy writes it (`COPY_DST`, Bevy's default); it may be read back (`COPY_SRC`).
-        image.texture_descriptor.usage |= TextureUsages::COPY_SRC;
-        let image = images.add(image);
+        let mut distinct: Vec<TextureFormat> = Vec::new();
+        for format in formats {
+            if !distinct.contains(&format) {
+                distinct.push(format);
+            }
+        }
+        if distinct.is_empty() {
+            distinct.push(TextureFormat::Rgba8UnormSrgb);
+        }
+        let images = distinct
+            .into_iter()
+            .map(|format| (format, images.add(portrait_image(size, format))))
+            .collect();
         Self {
-            image,
+            images,
             size,
             request: None,
         }
@@ -118,19 +145,41 @@ impl LabPortrait {
                 portrait: self.size,
             });
         }
+        let image = self
+            .image_of(source.format)
+            .ok_or(PortraitError::NoImageOfFormat {
+                format: source.format,
+            })?
+            .clone();
         self.request = Some(PortraitCopy {
             atlas: atlas.id(),
-            portrait: self.image.id(),
+            portrait: image.id(),
             layer,
             frame,
         });
-        Ok((self.image.clone(), frame.as_vec2() / self.size.as_vec2()))
+        Ok((image, frame.as_vec2() / self.size.as_vec2()))
     }
 
-    /// The portrait image.
+    /// The first portrait image (RGBA8 when the portrait was made with [`Self::new`]).
     #[must_use]
     pub fn image(&self) -> &Handle<Image> {
-        &self.image
+        // `with_formats` always makes at least one image.
+        &self.images[0].1
+    }
+
+    /// The portrait image of texel format `format`, if the portrait has one.
+    #[must_use]
+    pub fn image_of(&self, format: TextureFormat) -> Option<&Handle<Image>> {
+        self.images
+            .iter()
+            .find(|(candidate, _)| *candidate == format)
+            .map(|(_, image)| image)
+    }
+
+    /// Every portrait image with its format.
+    #[must_use]
+    pub fn images(&self) -> &[(TextureFormat, Handle<Image>)] {
+        &self.images
     }
 
     /// The portrait's size in texels.
@@ -144,6 +193,41 @@ impl LabPortrait {
     pub fn request(&self) -> Option<PortraitCopy> {
         self.request
     }
+}
+
+/// A transparent, render-world-only portrait image of `size` texels in `format`, which a frame
+/// copy writes (`COPY_DST`, Bevy's default) and a test may read back (`COPY_SRC`). A compressed
+/// format is rounded up to whole blocks and starts as all-zero blocks, which BC7 decodes to
+/// transparent black (a reserved mode).
+fn portrait_image(size: UVec2, format: TextureFormat) -> Image {
+    let (block_width, block_height) = format.block_dimensions();
+    let extent = Extent3d {
+        width: size.x.next_multiple_of(block_width),
+        height: size.y.next_multiple_of(block_height),
+        depth_or_array_layers: 1,
+    };
+    let mut image = if format.is_compressed() {
+        let blocks = (extent.width / block_width) * (extent.height / block_height);
+        let block_bytes = format.block_copy_size(None).unwrap_or(0);
+        let mut image = Image {
+            data: vec![0; blocks as usize * block_bytes as usize],
+            asset_usage: RenderAssetUsages::RENDER_WORLD,
+            ..default()
+        };
+        image.texture_descriptor.size = extent;
+        image.texture_descriptor.format = format;
+        image
+    } else {
+        Image::new_fill(
+            extent,
+            TextureDimension::D2,
+            &vec![0; format.block_copy_size(None).unwrap_or(4) as usize],
+            format,
+            RenderAssetUsages::RENDER_WORLD,
+        )
+    };
+    image.texture_descriptor.usage |= TextureUsages::COPY_SRC;
+    image
 }
 
 /// The render world's view of the portrait: the frame asked for and the frame last copied.
@@ -209,6 +293,7 @@ fn copy_portrait_frame(
         return;
     };
     let fits = request.layer < atlas.texture.depth_or_array_layers()
+        && atlas.texture_format == portrait.texture_format
         && request.frame.x == atlas.texture.width()
         && request.frame.y == atlas.texture.height()
         && request.frame.x <= portrait.size.x
@@ -254,7 +339,9 @@ mod tests {
 
     fn source(width: u32, height: u32, layers: u32) -> AtlasSource {
         AtlasSource {
-            png_digest: "digest".into(),
+            origin: crate::bubble_shader::AtlasOrigin::Png {
+                blake3: "digest".into(),
+            },
             size: Extent3d {
                 width,
                 height,
@@ -336,5 +423,55 @@ mod tests {
         let mut images = Assets::<Image>::default();
         let portrait = LabPortrait::new(&mut images, UVec2::ZERO);
         assert_eq!(portrait.size(), UVec2::ONE);
+    }
+
+    /// A BC7 atlas (a GPU file, plan `2026-12-16-flipbook-media-memory.md` WP2) is copied into a
+    /// BC7 portrait of whole transparent blocks; a format the portrait lacks is refused.
+    #[test]
+    fn each_atlas_format_has_its_own_portrait_and_a_missing_one_is_refused(
+    ) -> Result<(), PortraitError> {
+        let mut images = Assets::<Image>::default();
+        let mut portrait = LabPortrait::with_formats(
+            &mut images,
+            UVec2::new(6, 4),
+            [
+                TextureFormat::Bc7RgbaUnormSrgb,
+                TextureFormat::Rgba8UnormSrgb,
+                TextureFormat::Bc7RgbaUnormSrgb,
+            ],
+        );
+        assert_eq!(portrait.images().len(), 2);
+        let bc7 = portrait
+            .image_of(TextureFormat::Bc7RgbaUnormSrgb)
+            .and_then(|handle| images.get(handle))
+            .map(|image| (image.texture_descriptor.size, image.data.clone()));
+        assert_eq!(
+            bc7,
+            Some((
+                Extent3d {
+                    width: 8,
+                    height: 4,
+                    depth_or_array_layers: 1
+                },
+                vec![0; 2 * 16]
+            )),
+            "rounded up to whole blocks, all zero (transparent)"
+        );
+        let atlas = Handle::<Image>::weak_from_u128(7);
+        let mut source = source(4, 4, 2);
+        source.format = TextureFormat::Bc7RgbaUnormSrgb;
+        let (shown, _) = portrait.show(&atlas, &source, 1)?;
+        assert_eq!(
+            Some(&shown),
+            portrait.image_of(TextureFormat::Bc7RgbaUnormSrgb)
+        );
+        source.format = TextureFormat::Bc1RgbaUnormSrgb;
+        assert_eq!(
+            portrait.show(&atlas, &source, 1),
+            Err(PortraitError::NoImageOfFormat {
+                format: TextureFormat::Bc1RgbaUnormSrgb
+            })
+        );
+        Ok(())
     }
 }

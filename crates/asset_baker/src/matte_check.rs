@@ -33,9 +33,7 @@
 use crate::canonical_decode::colour::{oklab_distance, oklab_from_srgb};
 use crate::clip_review::DEFAULT_FFMPEG_PATH;
 use crate::error::BakerError;
-use crate::ffmpeg_importer::{
-    decode_repaired_source, frames_per_state, keyed_crossfade, FrameSpec,
-};
+use crate::ffmpeg_importer::{decode_repaired_source, keyed_crossfade, FrameSpec};
 use crate::manifest::SliceKey;
 use crate::matte::measure::KeyMeasurement;
 use crate::matte::{key_clip, ClipMatte, MatteError, MatteSpec, RimCounts, StateMatte, PER_MILLE};
@@ -77,6 +75,10 @@ pub const T11_KEYWARD_TOLERANCE: f32 = 0.01;
 /// Why a matte check could not run.
 #[derive(Debug, thiserror::Error)]
 pub enum CheckError {
+    /// The atlas's PNG master could not be found or differs from its record (plan
+    /// `2026-12-16-flipbook-media-memory.md` Amendment 2 §A2.6).
+    #[error(transparent)]
+    Master(#[from] crate::masters::MasterError),
     /// A provenance record could not be read.
     #[error(transparent)]
     Provenance(#[from] ProvenanceError),
@@ -516,12 +518,17 @@ pub struct StateSource<'a> {
     pub style: &'a MediaStyle,
 }
 
-/// Decodes `atlas.png` of `textures_dir`.
+/// Decodes `atlas`'s PNG master: `<atlas>.png` of the textures directory, or the master in the
+/// store's media checkout ([`crate::masters::AtlasStore::master_png`]).
 ///
 /// # Errors
+/// [`CheckError::Master`] when the master cannot be found or differs from its record;
 /// [`CheckError::Image`].
-pub fn load_atlas(textures_dir: &Path, atlas: &str) -> Result<RgbaImage, CheckError> {
-    let path = textures_dir.join(format!("{atlas}.png"));
+pub fn load_atlas<'a>(
+    store: impl Into<crate::masters::AtlasStore<'a>>,
+    atlas: &str,
+) -> Result<RgbaImage, CheckError> {
+    let path = store.into().master_png(atlas)?;
     image::open(&path)
         .map(|image| image.to_rgba8())
         .map_err(|source| CheckError::Image { path, source })
@@ -573,17 +580,19 @@ pub fn load_keyed_state(source: StateSource<'_>) -> Result<KeyedState, CheckErro
         size: record.bake.frame_size,
         fps: record.bake.fps,
         framing: record.bake.framing,
+        budget: crate::rebake::rebake_budget(&style.frame_budget, record, None),
     };
-    let seam = match slot {
-        SliceKey::Action(anim) => seams_for(style, record).get(&anim).copied(),
-        SliceKey::Morph(_) => None,
-    };
+    // A damaged variant takes its base state's repair (plan
+    // `2026-12-16-damaged-media-state.md`, D-1).
+    let seam = slot
+        .base_state()
+        .and_then(|anim| seams_for(style, record).get(&anim).copied());
     let label = format!("{} {slot}", record.name);
     let content = decode_repaired_source(
         Path::new(DEFAULT_FFMPEG_PATH),
         &videos_dir.join(&state.clip),
         spec,
-        frames_per_state(spec.size, ordered.len()),
+        spec.budget.frames_per_state(ordered.len()),
         &label,
         seam,
     )?;
@@ -1297,6 +1306,7 @@ mod tests {
             name: "unit".into(),
             atlas_sha256: String::new(),
             manifest_sha256: String::new(),
+            master: None,
             bake: BakeParameters {
                 frame_size: 64,
                 fps: 15,
@@ -1306,6 +1316,7 @@ mod tests {
                 reframe: None,
             },
             states: BTreeMap::from([(AnimState::Idle, state)]),
+            damaged: BTreeMap::new(),
             morphs: BTreeMap::new(),
             placeholder: None,
         }

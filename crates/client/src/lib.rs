@@ -44,6 +44,7 @@ pub mod bubble_shader;
 pub mod camera;
 pub mod camera_drag;
 pub mod creep;
+pub mod damaged_look;
 pub mod doodads;
 pub mod editor;
 pub mod effects;
@@ -56,7 +57,10 @@ pub mod input_policy;
 pub mod lab_portrait;
 pub mod lab_stage;
 pub mod lab_ui;
+pub mod layered_upload;
 pub mod media;
+pub mod media_budget;
+pub mod media_working_set;
 pub mod minimap;
 pub mod offscreen;
 pub mod player_presentation;
@@ -74,8 +78,9 @@ pub mod vfx;
 
 pub use assets::{try_resolve_assets_dir, AssetsDirError, ResolvedAssetsRoot};
 pub use bubble_shader::{
-    setup_bubble_assets_system, sync_bubbles_system, AtlasSource, BubbleDomeMaterial,
-    BubbleInstance, BubbleSharedMeshes, BubbleUniformGpu, FlipbookRegistry,
+    setup_bubble_assets_system, sync_bubbles_system, AtlasOrigin, AtlasSource, BubbleDomeMaterial,
+    BubbleInstance, BubbleSharedMeshes, BubbleUniformGpu, ContentWindow, ContentWindowError,
+    FlipbookRegistry,
 };
 pub use camera::{
     camera_control_system, update_camera_system, RtsCamera, DEFAULT_CAMERA_PITCH_RAD,
@@ -501,9 +506,11 @@ fn add_scene_plugins(app: &mut App) {
 fn add_material_and_feature_plugins(app: &mut App) {
     app.add_plugins(transparent_order::TransparentOrderPlugin)
         .add_plugins(bubble_shader::BubbleDomeMaterialPlugin)
+        .add_plugins(layered_upload::LayeredImageUploadPlugin)
         .add_plugins(lab_portrait::LabPortraitPlugin)
         .add_plugins(MaterialPlugin::<SelectionRingMaterial>::default())
         .add_plugins(bubble_optics::BubbleOpticsPlugin)
+        .add_plugins(damaged_look::DamagedLookPlugin)
         .add_plugins(glass_shadow::GlassShadowPlugin)
         .add_plugins(CombatFxPlugin)
         .add_plugins(effects::EffectsPlugin)
@@ -542,6 +549,13 @@ fn add_battle_pipeline_systems(app: &mut App) {
         )
             .chain()
             .in_set(battle_pipeline::BattleSet::CommitSession),
+    )
+    .add_systems(
+        Update,
+        // The working set of a session committed this frame is resident before its first tick.
+        media::apply_media_residency_system
+            .after(battle_pipeline::BattleSet::CommitSession)
+            .before(battle_pipeline::BattleSet::AdvanceTicks),
     )
     .add_systems(
         Update,
@@ -657,6 +671,25 @@ pub fn run_app_with_options(
     scenario_path: &std::path::Path,
     screenshot_out: Option<PathBuf>,
 ) -> AppExit {
+    run_app_with_media_budget(
+        mode,
+        max_frames,
+        scenario_path,
+        screenshot_out,
+        &media_budget::BudgetSelection::default(),
+    )
+}
+
+/// [`run_app_with_options`] with the flipbook texture budget the command line selects
+/// (`--media-budget`, `--media-budget-mib`, `--media-tier`; [`media_budget`]).
+#[must_use]
+pub fn run_app_with_media_budget(
+    mode: ClientMode,
+    max_frames: Option<u64>,
+    scenario_path: &std::path::Path,
+    screenshot_out: Option<PathBuf>,
+    media_budget: &media_budget::BudgetSelection,
+) -> AppExit {
     if mode == ClientMode::HeadlessCheck {
         return match run_headless_check() {
             Ok(()) => {
@@ -670,7 +703,14 @@ pub fn run_app_with_options(
         };
     }
 
-    match build_graphical_app_with_options(mode, max_frames, scenario_path, screenshot_out) {
+    match assemble_graphical_app(
+        mode,
+        max_frames,
+        scenario_path,
+        screenshot_out,
+        false,
+        media_budget,
+    ) {
         Ok(mut app) => {
             let media_policy = app.world().resource::<media::MediaFailurePolicy>().clone();
             media_policy.final_exit(render_compatibility::run_render_app(&mut app))
@@ -694,6 +734,10 @@ pub enum ClientStartupError {
     /// Headless math verification does not create a graphical application.
     #[error("headless-check mode is not a graphical application")]
     HeadlessMode,
+    /// The flipbook texture budget (`catalog/media_budget.ron`) or its command-line selection
+    /// cannot be used.
+    #[error(transparent)]
+    MediaBudget(#[from] media_budget::MediaBudgetError),
 }
 
 /// Builds the same production graphical application used by normal client startup.
@@ -721,7 +765,14 @@ pub fn build_graphical_app_with_options(
     scenario_path: &std::path::Path,
     screenshot_out: Option<PathBuf>,
 ) -> Result<App, ClientStartupError> {
-    assemble_graphical_app(mode, max_frames, scenario_path, screenshot_out, false)
+    assemble_graphical_app(
+        mode,
+        max_frames,
+        scenario_path,
+        screenshot_out,
+        false,
+        &media_budget::BudgetSelection::default(),
+    )
 }
 
 /// Builds the production graphical application for a window opened away from the main thread.
@@ -736,7 +787,14 @@ pub fn build_graphical_app_off_main_thread(
     max_frames: Option<u64>,
     scenario_path: &std::path::Path,
 ) -> Result<App, ClientStartupError> {
-    assemble_graphical_app(mode, max_frames, scenario_path, None, true)
+    assemble_graphical_app(
+        mode,
+        max_frames,
+        scenario_path,
+        None,
+        true,
+        &media_budget::BudgetSelection::default(),
+    )
 }
 
 fn assemble_graphical_app(
@@ -745,11 +803,13 @@ fn assemble_graphical_app(
     scenario_path: &std::path::Path,
     screenshot_out: Option<PathBuf>,
     run_on_any_thread: bool,
+    media_budget: &media_budget::BudgetSelection,
 ) -> Result<App, ClientStartupError> {
     if mode == ClientMode::HeadlessCheck {
         return Err(ClientStartupError::HeadlessMode);
     }
     let assets_root = ResolvedAssetsRoot::resolve()?;
+    let media_budget = media_budget::MediaBudget::load(assets_root.as_path(), media_budget)?;
     let asset_file_path = assets_root.bevy_file_path()?.to_owned();
     let battle_definition =
         runtime_battle::BattleDefinition::load(assets_root.as_path(), scenario_path)?;
@@ -763,6 +823,7 @@ fn assemble_graphical_app(
 
     let mut app = App::new();
     app.insert_resource(catalog)
+        .insert_resource(media_budget)
         .insert_resource(battle_definition.palette.clone())
         .insert_resource(battle_definition)
         .insert_resource(assets_root)
@@ -973,6 +1034,13 @@ fn insert_headless_battle(app: &mut App, root: ResolvedAssetsRoot) -> Result<(),
 
 /// The production Startup and Update systems the headless check exercises.
 fn add_headless_systems(app: &mut App) {
+    app.add_systems(
+        Update,
+        media::apply_media_residency_system
+            .before(battle_pipeline::driver::advance_battle_ticks)
+            .before(sync_lab_preview_system)
+            .before(sync_swarm_stress_system),
+    );
     // Add all production Startup systems
     app.add_systems(
         Startup,
@@ -1009,6 +1077,7 @@ fn add_headless_systems(app: &mut App) {
             sync_swarm_stress_system,
             (
                 smog::sync_bouncing_smog_bubbles_system,
+                smog::bind_smog_bubble_media_system,
                 smog::update_smog_field_system,
             )
                 .chain(),

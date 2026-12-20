@@ -19,9 +19,8 @@
 use asset_baker::prompts::MediaStyle;
 use asset_baker::provenance::{MediaProvenance, MediaSource};
 use asset_baker::rebake::{
-    rebake_from_provenance, rebake_reasons, seams_for, MediaCheckouts, RebakeAlpha,
+    rebake_budget, rebake_from_provenance, rebake_reasons, seams_for, MediaCheckouts, RebakeAlpha,
 };
-use asset_baker::veo_plan::state_slug;
 use clap::Args;
 use std::collections::BTreeSet;
 use std::error::Error;
@@ -65,6 +64,12 @@ pub struct RebakeArgs {
     /// nor `--plates-store`, and its new record names COMMIT; needed to re-bake such a slice.
     #[arg(long = "media-source", value_name = "ROOT=COMMIT")]
     pub media_source: Option<String>,
+
+    /// Frames per slice for this re-bake (plan `2026-12-16-flipbook-media-memory.md`, §10),
+    /// e.g. 24 for every fourth frame of a 96-frame clip; default: the record's own number, so
+    /// the atlas keeps its approved frames. Every other parameter comes from the record.
+    #[arg(long, value_parser = clap::value_parser!(u32).range(1..))]
+    pub frames: Option<u32>,
 }
 
 /// The provenance records in `dir`, sorted by path.
@@ -87,7 +92,11 @@ fn records_in(dir: &Path) -> Result<Vec<PathBuf>, Box<dyn Error>> {
 }
 
 /// `rebake`: see the module docs.
-pub(crate) fn run(assets: Option<&Path>, args: &RebakeArgs) -> RunResult {
+pub(crate) fn run(
+    assets: Option<&Path>,
+    media_checkout: Option<&Path>,
+    args: &RebakeArgs,
+) -> RunResult {
     let root = asset_baker::resolve_assets_root(assets)?;
     let catalog = asset_baker::load_catalogs(&root)?.units;
     let style = MediaStyle::load_for_catalog(&root, &catalog)?;
@@ -120,6 +129,7 @@ pub(crate) fn run(assets: Option<&Path>, args: &RebakeArgs) -> RunResult {
             continue;
         }
         let seams = seams_for(&style, &prior);
+        let budget = rebake_budget(&style.frame_budget, &prior, args.frames);
         let alpha = RebakeAlpha {
             matte: &style.matte,
             plates: &style.plates,
@@ -127,7 +137,7 @@ pub(crate) fn run(assets: Option<&Path>, args: &RebakeArgs) -> RunResult {
             media: media.as_ref().map(MediaCheckouts::Source),
         };
         if args.changed_only {
-            let reasons = rebake_reasons(&prior, &videos_dir, &seams, alpha)?;
+            let reasons = rebake_reasons(&prior, &videos_dir, (&seams, budget), alpha)?;
             if reasons.is_empty() {
                 println!("==> '{}' is unchanged; not re-baked.", prior.name);
                 unchanged += 1;
@@ -138,13 +148,13 @@ pub(crate) fn run(assets: Option<&Path>, args: &RebakeArgs) -> RunResult {
             }
         }
         println!("==> Re-baking '{}' ({})...", prior.name, prior.bake.framing);
-        let record = rebake_from_provenance(&prior, &videos_dir, &output_dir, &seams, alpha)?;
-        for (state, entry) in &record.states {
-            crate::print_matte(state_slug(*state), entry.matte.as_ref());
+        let record =
+            rebake_from_provenance(&prior, &videos_dir, &output_dir, (&seams, budget), alpha)?;
+        for (slot, entry) in record.slices() {
+            crate::print_matte(slot.stem(), entry.matte.as_ref());
         }
-        for (morph, entry) in &record.morphs {
-            crate::print_matte(morph.stem(), entry.matte.as_ref());
-        }
+        keep_citation(&output_dir, &prior, record)?;
+        crate::gpu_cli::write_gpu_texture(&output_dir, &prior.name, &style, media_checkout)?;
         baked += 1;
     }
     let missing: Vec<&&str> = wanted
@@ -162,5 +172,33 @@ pub(crate) fn run(assets: Option<&Path>, args: &RebakeArgs) -> RunResult {
         "==> Re-baked {baked} atlas(es) into '{}'; {unchanged} unchanged.",
         output_dir.display()
     );
+    Ok(())
+}
+
+/// Keeps `prior`'s `master` citation on the re-baked `record` (saved in `output_dir`) when the
+/// re-bake reproduced the cited master byte for byte (plan `2026-12-16-flipbook-media-memory.md`
+/// Amendment 2 §A2.6); a re-bake that changed the PNG leaves the record unpinned, for
+/// `masters pin` after the new master is pushed.
+///
+/// # Errors
+/// The record cannot be written.
+fn keep_citation(output_dir: &Path, prior: &MediaProvenance, record: MediaProvenance) -> RunResult {
+    let Some(master) = prior.master.clone() else {
+        return Ok(());
+    };
+    if record.atlas_sha256 == prior.atlas_sha256 {
+        let mut pinned = record;
+        pinned.master = Some(master);
+        pinned.save(&output_dir.join(format!("{}.provenance.ron", prior.name)))?;
+        println!(
+            "    '{}': the master is unchanged; its citation stays.",
+            prior.name
+        );
+    } else {
+        println!(
+            "    '{}': the master changed; `masters pin` cites the new one once it is pushed.",
+            prior.name
+        );
+    }
     Ok(())
 }

@@ -33,7 +33,15 @@
 //! runs `audit-media --strict`. T-M1 bakes with `--media-source`; T-M2 lays the fixture out
 //! as a media repository checkout in a temporary directory, bakes from it and runs
 //! `verify-media --rebake`, then changes a copy's clip, `plates.ron` and atlas one byte at a
-//! time. The committed fixture is never changed.
+//! time. T-M3 (plan `2026-12-16-flipbook-media-memory.md` Amendment 2 §A2.6) bakes into that
+//! checkout with `--media-checkout`, pins the master with `masters pin` and verifies it with
+//! `verify-media --rebake --gpu-exact`. T-D1 (plan `2026-12-16-damaged-media-state.md` WP2) hands in
+//! the fixture and its time-reversed copy (re-hashed plates) as Idle and damaged clips, bakes them
+//! packed and runs the strict audit; T-D2 bakes them as the identity and its damaged companion and
+//! runs the strict audit and `verify-media --rebake` over the companion's own files. T-MH7 (plan
+//! `2026-12-17-mode-handin-v2.md`) lays the fixture out as every slice of a mode atlas in a
+//! temporary media checkout, hands each in, bakes the mode with its plates and runs
+//! `verify-media --rebake`. The committed fixture is never changed.
 
 #![allow(
     clippy::expect_used,
@@ -59,6 +67,7 @@ use asset_baker::provenance::{
 use asset_baker::{BakerError, FlipbookAtlasMeta, MediaStyle, StateMatte};
 use sim_types::enums::AnimState;
 use std::collections::BTreeSet;
+use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::Output;
 use std::sync::OnceLock;
@@ -70,7 +79,9 @@ const FIXTURE_SET: &str = "400b43dc651d109b";
 
 /// SHA-256 of the atlas PNG the fixture bakes to at [`FRAME_SIZE`] and [`FPS`] (T-P9). It
 /// changes only when the bake's algorithm, the shipped `plates` parameters or the fixture
-/// change, and then by an amendment.
+/// change, and then by an amendment. Since plan `2026-12-16-flipbook-media-memory.md` WP1 the
+/// bake keeps `media_style.ron`'s `frame_budget.per_slice` frames, not the strip limit's 32;
+/// Amendment 2 §A2.1 raised that budget from 24 to 48 (re-pinned on branch `media-memory-wp1`).
 const FIXTURE_ATLAS_SHA256: &str =
     "76bd76a40d4bd99f222c26aa708da9b552960f131505c43054f1adbcfb5cf5e8";
 
@@ -1724,7 +1735,19 @@ impl MediaCheckout {
 
     /// Bakes `work`'s unit from the checkout with `--media-source` and asserts success.
     fn bake(&self, work: &Work) {
-        let output = common::cli::baker_with_assets(&work.path)
+        let output = self.bake_with(work, &[], None);
+        assert!(output.status.success(), "{}", common::cli::text(&output));
+    }
+
+    /// Bakes `work`'s unit from the checkout with `--media-source`, then `flag` and `value` (for
+    /// example `--media-checkout <dir>`).
+    fn bake_with(&self, work: &Work, flag: &[&str], value: Option<&Path>) -> Output {
+        let mut command = common::cli::baker_with_assets(&work.path);
+        command.args(flag);
+        if let Some(value) = value {
+            command.arg(value);
+        }
+        command
             .args(["bake-unit-videos", "--unit", &work.slug, "--idle"])
             .arg(&self.clip)
             .arg("--videos-dir")
@@ -1739,8 +1762,7 @@ impl MediaCheckout {
             .arg(format!("{}={MEDIA_COMMIT}", self.root.display()))
             .args(["--size", &FRAME_SIZE.to_string(), "--fps", &FPS.to_string()])
             .output()
-            .expect("run baker");
-        assert!(output.status.success(), "{}", common::cli::text(&output));
+            .expect("run baker")
     }
 
     /// Runs `verify-media` over `work`'s textures with these checkouts.
@@ -1841,4 +1863,729 @@ fn t_m2_verify_media_rebakes_the_fixture_from_a_media_checkout_and_finds_each_ch
     });
     let again = media.verify(&work, &[]);
     assert!(again.status.success(), "{}", common::cli::text(&again));
+}
+
+/// T-M3 (plan `2026-12-16-flipbook-media-memory.md` Amendment 2 §A2.6, WP-M1): masters in the
+/// media repository. The fixture is baked from a media checkout with `--media-checkout`: the
+/// PNG master moves into the checkout's `masters/textures/`, the KTX2 and records stay in the
+/// textures directory. `encode-gpu --check --exact` finds no master without the checkout and
+/// passes with it; `masters pin` cites the master; `verify-media` then reads it at its commit,
+/// re-bakes it and re-encodes its KTX2 byte for byte, and names the commit and path when the
+/// master or the KTX2 changes; a re-bake that reproduces the master keeps its citation.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn t_m3_a_master_moves_to_the_media_checkout_is_pinned_and_verified() {
+    let work = Work::new(None);
+    let media = MediaCheckout::new(&work);
+    let master_path = format!("masters/textures/{}.png", work.slug);
+    let master = media.root.join(&master_path);
+    let ktx2 = work.textures().join(format!("{}.ktx2", work.slug));
+
+    let output = media.bake_with(&work, &["--media-checkout"], Some(&media.root));
+    assert!(output.status.success(), "{}", common::cli::text(&output));
+    assert!(
+        common::cli::text(&output).contains("PNG master: moved to"),
+        "{}",
+        common::cli::text(&output)
+    );
+    assert!(master.is_file(), "the master is in the checkout");
+    assert!(
+        !work.png().exists(),
+        "no PNG stays in the textures directory"
+    );
+    assert!(ktx2.is_file(), "the KTX2 is in the textures directory");
+    assert_eq!(sha256_file(&master), work.record().atlas_sha256);
+    assert_eq!(work.record().master, None, "unpinned until `masters pin`");
+
+    let encode_check = |checkout: Option<&Path>| {
+        let mut command = common::cli::baker_with_assets(&work.path);
+        command
+            .args([
+                "encode-gpu",
+                "--unit",
+                &work.slug,
+                "--check",
+                "--exact",
+                "--dir",
+            ])
+            .arg(work.textures());
+        if let Some(checkout) = checkout {
+            command.arg("--media-checkout").arg(checkout);
+        }
+        command.output().expect("run baker")
+    };
+    let missing = encode_check(None);
+    assert!(!missing.status.success(), "{}", common::cli::text(&missing));
+    assert!(
+        common::cli::text(&missing).contains("is missing"),
+        "{}",
+        common::cli::text(&missing)
+    );
+    let found = encode_check(Some(&media.root));
+    assert!(found.status.success(), "{}", common::cli::text(&found));
+
+    let pin = |commit: &str| {
+        common::cli::baker_with_assets(&work.path)
+            .args(["masters", "pin", "--commit", commit, "--textures-dir"])
+            .arg(work.textures())
+            .arg("--media-checkout")
+            .arg(&media.root)
+            .output()
+            .expect("run baker")
+    };
+    let refused = pin("not-a-commit");
+    assert!(!refused.status.success(), "{}", common::cli::text(&refused));
+    assert_eq!(work.record().master, None);
+    let pinned = pin(MEDIA_COMMIT);
+    assert!(pinned.status.success(), "{}", common::cli::text(&pinned));
+    assert_eq!(
+        work.record().master,
+        Some(asset_baker::masters::MasterReference {
+            commit: MEDIA_COMMIT.into(),
+            path: master_path.clone(),
+        })
+    );
+    let again = pin(MEDIA_COMMIT);
+    assert!(
+        common::cli::text(&again).contains("0 record(s) cite"),
+        "{}",
+        common::cli::text(&again)
+    );
+    let cited = encode_check(None);
+    assert!(
+        common::cli::text(&cited).contains(MEDIA_COMMIT)
+            && common::cli::text(&cited).contains("--media-checkout"),
+        "a cited master without a checkout names its commit: {}",
+        common::cli::text(&cited)
+    );
+
+    let paths = media.verify(&work, &["--print", "paths"]);
+    assert!(
+        String::from_utf8_lossy(&paths.stdout).contains(&format!("{MEDIA_COMMIT} {master_path}\n")),
+        "{}",
+        common::cli::text(&paths)
+    );
+    let passed = media.verify(&work, &["--rebake", "--gpu-exact"]);
+    let text = common::cli::text(&passed);
+    assert!(passed.status.success(), "{text}");
+    assert!(text.contains("re-baked byte for byte"), "{text}");
+    assert!(
+        text.contains("verified with its KTX2, re-encoded byte for byte"),
+        "{text}"
+    );
+
+    let fails = |what: &str, extra: &[&str], needles: &[&str]| {
+        let output = media.verify(&work, extra);
+        let text = common::cli::text(&output);
+        assert!(!output.status.success(), "{what}: {text}");
+        for needle in needles {
+            assert!(text.contains(needle), "{what}: {text}");
+        }
+    };
+    with_flipped_byte(&master, || {
+        fails(
+            "a changed master byte",
+            &[],
+            &[MEDIA_COMMIT, &master_path, "hashes"],
+        );
+    });
+    with_flipped_byte(&ktx2, || {
+        fails(
+            "a changed KTX2 byte",
+            &["--gpu-exact"],
+            &["encode-gpu --check"],
+        );
+    });
+
+    let rebake = common::cli::baker_with_assets(&work.path)
+        .arg("rebake")
+        .arg("--provenance-dir")
+        .arg(work.textures())
+        .arg("--output-dir")
+        .arg(work.textures())
+        .args(["--atlas", &work.slug])
+        .arg("--media-source")
+        .arg(format!("{}={MEDIA_COMMIT}", media.root.display()))
+        .arg("--media-checkout")
+        .arg(&media.root)
+        .output()
+        .expect("run baker");
+    let text = common::cli::text(&rebake);
+    assert!(rebake.status.success(), "{text}");
+    assert!(text.contains("its citation stays"), "{text}");
+    assert!(work.record().master.is_some(), "{text}");
+    assert!(!work.png().exists(), "the re-baked master moved too");
+    assert_eq!(sha256_file(&master), work.record().atlas_sha256);
+}
+
+/// A clip distinct from the fixture with a valid plate set of its own, for T-D1: the fixture's
+/// frames and plates in reverse order, the frames re-encoded losslessly with a silent sound
+/// track (the hand-in's format), and the set re-hashed as a tool writes one ([`rehashed_set`]).
+/// Returns the clip and the set's directory, both under `dir`.
+fn reversed_fixture(dir: &Path) -> (PathBuf, PathBuf) {
+    let fixture = load_plate_set(&fixture_set()).expect("the fixture loads");
+    let frames_dir = dir.join("reversed_frames");
+    std::fs::create_dir_all(&frames_dir).expect("frames dir");
+    let last = fixture.planes.len() - 1;
+    let (width, height) = (fixture.record.source.width, fixture.record.source.height);
+    decode_native(&ffmpeg(), &fixture_clip(), &mut |index, rgb| {
+        image::RgbImage::from_raw(width, height, rgb.to_vec())
+            .expect("frame size")
+            .save(frames_dir.join(format!("f_{:04}.png", last - index)))
+            .expect("frame png");
+    })
+    .expect("the fixture decodes");
+    let clip = dir.join("reversed.mp4");
+    let status = std::process::Command::new(ffmpeg())
+        .args(["-y", "-loglevel", "error", "-framerate", "24", "-i"])
+        .arg(frames_dir.join("f_%04d.png"))
+        .args(["-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo"])
+        .args([
+            "-map",
+            "0:v",
+            "-map",
+            "1:a",
+            "-c:v",
+            "libx264",
+            "-qp",
+            "0",
+            "-preset",
+            "ultrafast",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+            "-shortest",
+        ])
+        .arg(&clip)
+        .status()
+        .expect("ffmpeg runs");
+    assert!(
+        status.success(),
+        "ffmpeg could not encode the reversed clip"
+    );
+    let planes: Vec<Vec<u8>> = fixture.planes.iter().rev().cloned().collect();
+    let set = rehashed_set(&dir.join("plates"), &fixture, &planes, Some(&clip));
+    (clip, set)
+}
+
+/// The hand-in of T-D1 and T-D2: the fixture as `slug`'s Idle clip and its time-reversed copy
+/// as its damaged clip `<slug>_damaged`, each imported through hand-in v2 from a media checkout
+/// in `work` and copied into the bundle's videos (the audit reads them there). Returns the
+/// ledger, the checkout's videos directory and the reversed clip's plate set.
+fn hand_in_idle_and_damaged(work: &Work, slug: &str) -> (PathBuf, PathBuf, PathBuf) {
+    let style = MediaStyle::load(&work.path).expect("the bundle's style loads");
+    let generation = style.style.current();
+    let layout = asset_baker::handin_media::MediaLayout::of(generation.id);
+    let checkout = work.path.join("media-checkout");
+    for dir in [&layout.videos, &layout.keyframes, "prompts"] {
+        std::fs::create_dir_all(checkout.join(dir)).expect("checkout dir");
+    }
+    let mut log = String::new();
+    let mut prompts = serde_json::Map::new();
+    let (reversed, reversed_set) = reversed_fixture(&work.path.join("reversed"));
+    for (word, source) in [("idle", fixture_clip()), ("damaged", reversed)] {
+        let stem = format!("{slug}_{word}");
+        std::fs::copy(
+            &source,
+            checkout.join(&layout.videos).join(format!("{stem}.mp4")),
+        )
+        .expect("clip");
+        // The audit reads the bundle's copy of each clip (as in T-V1).
+        std::fs::copy(
+            &source,
+            work.path.join("videos").join(format!("{stem}.mp4")),
+        )
+        .expect("bundle clip");
+        std::fs::copy(
+            fixture_dir().join("aether_automaton_idle_seed.png"),
+            checkout.join(&layout.keyframes).join(format!("{stem}.png")),
+        )
+        .expect("keyframe");
+        writeln!(
+            log,
+            "{stem}.mp4 | Omni 1.2 Flash (Flow, Frames, 720p, 4s, x1) | grey/{stem}.png start+end | 61s | the pilot clip"
+        )
+        .expect("writing to a String cannot fail");
+        prompts.insert(
+            stem,
+            serde_json::json!({ "prompt": format!("The automaton idles. {}", generation.text()) }),
+        );
+    }
+    std::fs::write(checkout.join(&layout.log), log).expect("log");
+    std::fs::write(
+        checkout.join(&layout.prompts),
+        serde_json::Value::Object(prompts).to_string(),
+    )
+    .expect("prompts");
+    let ledger = work.path.join("ledger.jsonl");
+    for word in ["idle", "damaged"] {
+        let imported = common::cli::baker_with_assets(&work.path)
+            .args(["import-handin", "--media"])
+            .arg(&checkout)
+            .args([
+                "--clip",
+                &format!("{slug}_{word}"),
+                "--agent",
+                "a test",
+                "--ledger",
+            ])
+            .arg(&ledger)
+            .output()
+            .expect("run baker");
+        assert!(
+            imported.status.success(),
+            "{}",
+            common::cli::text(&imported)
+        );
+    }
+    let lines = std::fs::read_to_string(&ledger).expect("ledger");
+    assert!(lines
+        .lines()
+        .nth(1)
+        .is_some_and(|line| line.contains("\"state\":\"damaged\"")));
+    (ledger, checkout.join(&layout.videos), reversed_set)
+}
+
+/// T-D1 (plan `2026-12-16-damaged-media-state.md` WP2, §6): the fixture handed in through hand-in
+/// v2 as an identity's Idle clip and as its damaged clip `<slug>_damaged` (slot `damaged`, on its
+/// own keyframe), baked packed with both plate sets (`--plates damaged=`), records the damaged
+/// slice's `ExternalClip` origin citing its own line, passes `audit-media --strict`, and fails
+/// it once the damaged slice's recorded clip hash is wrong.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn t_d1_a_handed_in_damaged_clip_bakes_with_its_plates_and_passes_the_strict_audit() {
+    let catalog = common::cli::shipped_catalog();
+    let slug = common::cli::identity_with_actions(&catalog, &[AnimState::Idle], false, |_| true);
+    let work = Work::for_unit(None, false, slug.clone());
+    let (ledger, videos, reversed_set) = hand_in_idle_and_damaged(&work, &slug);
+
+    let baked = common::cli::baker_with_assets(&work.path)
+        .args(["bake-unit-videos", "--unit", &slug, "--idle"])
+        .arg(videos.join(format!("{slug}_idle.mp4")))
+        .arg("--damaged")
+        .arg(videos.join(format!("{slug}_damaged.mp4")))
+        .arg("--videos-dir")
+        .arg(&videos)
+        .arg("--output-dir")
+        .arg(work.textures())
+        .arg("--ledger")
+        .arg(&ledger)
+        .arg("--plates")
+        .arg(format!("idle={}", work.set_dir().display()))
+        .arg("--plates")
+        .arg(format!("damaged={}", reversed_set.display()))
+        .args(["--size", &FRAME_SIZE.to_string(), "--fps", &FPS.to_string()])
+        .output()
+        .expect("run baker");
+    assert!(baked.status.success(), "{}", common::cli::text(&baked));
+    let record = work.record();
+    let damaged = &record.damaged[&AnimState::Idle];
+    assert!(matches!(
+        damaged.origin,
+        ClipOrigin::ExternalClip {
+            ledger_line: Some(2),
+            ..
+        }
+    ));
+    assert!(matches!(damaged.matte, Some(StateMatte::Plates { .. })));
+    assert_eq!(
+        damaged.start_frame,
+        record.states[&AnimState::Idle].frame_count,
+        "packed after the state"
+    );
+
+    let required = work.path.join("required.ron");
+    std::fs::write(
+        &required,
+        format!("(format_version: 1, identities: [(slug: \"{slug}\", tier: Required)])"),
+    )
+    .expect("required set");
+    let audit = |report: &str| {
+        common::cli::baker_with_assets(&work.path)
+            .args(["audit-media", "--strict", "--required-set"])
+            .arg(&required)
+            .arg("--report")
+            .arg(work.path.join(report))
+            .arg("--ledger")
+            .arg(&ledger)
+            .output()
+            .expect("run baker")
+    };
+    let verified = audit("report.json");
+    assert!(
+        verified.status.success(),
+        "{}",
+        common::cli::text(&verified)
+    );
+
+    let mut wrong = record.clone();
+    wrong
+        .damaged
+        .get_mut(&AnimState::Idle)
+        .expect("damaged record")
+        .clip_sha256 = "0".repeat(64);
+    wrong
+        .save(&work.textures().join(format!("{slug}.provenance.ron")))
+        .expect("save the wrong record");
+    let refused = audit("report-wrong.json");
+    assert!(!refused.status.success(), "{}", common::cli::text(&refused));
+    assert!(
+        common::cli::text(&refused).contains("Damaged Idle"),
+        "{}",
+        common::cli::text(&refused)
+    );
+}
+
+/// T-D2 (plan `2026-12-16-damaged-media-state.md` WP2b, §6): the hand-in of T-D1 baked as an
+/// identity (Idle) and its damaged companion `<slug>.damaged` (`--companion damaged`, both
+/// plated). `audit-media --strict` reads the companion's own files: its entry is `Verified`
+/// (its record and manifest, `validate_companion` against the identity, its damaged slice's
+/// clip, plates and ledger line); the strict audit fails, naming the companion, once the
+/// companion's recorded clip hash is wrong or its base state leaves the identity's atlas.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn t_d2_a_damaged_companion_is_audited_from_its_own_files() {
+    let catalog = common::cli::shipped_catalog();
+    let slug = common::cli::identity_with_actions(&catalog, &[AnimState::Idle], false, |_| true);
+    let work = Work::for_unit(None, false, slug.clone());
+    let (ledger, videos, reversed_set) = hand_in_idle_and_damaged(&work, &slug);
+    let companion = asset_baker::manifest::damaged_companion_name(&slug);
+    // The media repository's layout for plate sets (`plates/g3/<clip stem>/<set id>`), which a
+    // media reference must name.
+    let canonical = |stem: &str, set: &Path| {
+        let id = set.file_name().expect("a set directory");
+        let to = work.path.join("plates/g3").join(stem).join(id);
+        copy_tree(set, &to);
+        to
+    };
+    let idle_set = canonical(&format!("{slug}_idle"), &work.set_dir());
+    let damaged_set = canonical(&format!("{slug}_damaged"), &reversed_set);
+    let bake = |args: &[std::ffi::OsString]| {
+        let output = common::cli::baker_with_assets(&work.path)
+            .args(["bake-unit-videos", "--unit", &slug])
+            .args(args)
+            .arg("--videos-dir")
+            .arg(&videos)
+            .arg("--output-dir")
+            .arg(work.textures())
+            .arg("--ledger")
+            .arg(&ledger)
+            .arg("--media-source")
+            .arg(format!("{}={MEDIA_COMMIT}", work.path.display()))
+            .args(["--size", &FRAME_SIZE.to_string(), "--fps", &FPS.to_string()])
+            .output()
+            .expect("run baker");
+        assert!(output.status.success(), "{}", common::cli::text(&output));
+    };
+    bake(&[
+        "--idle".into(),
+        videos.join(format!("{slug}_idle.mp4")).into(),
+        "--plates".into(),
+        format!("idle={}", idle_set.display()).into(),
+    ]);
+    bake(&[
+        "--companion".into(),
+        "damaged".into(),
+        "--damaged".into(),
+        videos.join(format!("{slug}_damaged.mp4")).into(),
+        "--plates".into(),
+        format!("damaged={}", damaged_set.display()).into(),
+    ]);
+    let record_path = work.textures().join(format!("{companion}.provenance.ron"));
+    let record = MediaProvenance::load(&record_path).expect("the companion's record");
+    assert!(record.states.is_empty());
+    assert!(matches!(
+        record.damaged[&AnimState::Idle].origin,
+        ClipOrigin::ExternalClip {
+            ledger_line: Some(2),
+            ..
+        }
+    ));
+
+    let required = work.path.join("required.ron");
+    std::fs::write(
+        &required,
+        format!("(format_version: 1, identities: [(slug: \"{slug}\", tier: Required)])"),
+    )
+    .expect("required set");
+    let audit = |report: &str| {
+        common::cli::baker_with_assets(&work.path)
+            .args(["audit-media", "--strict", "--required-set"])
+            .arg(&required)
+            .arg("--report")
+            .arg(work.path.join(report))
+            .arg("--ledger")
+            .arg(&ledger)
+            .output()
+            .expect("run baker")
+    };
+    let verified = audit("report.json");
+    let text = common::cli::text(&verified);
+    assert!(verified.status.success(), "{text}");
+    assert!(
+        text.contains(&format!("{companion} (damaged companion, Verified)")),
+        "{text}"
+    );
+    let report: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(work.path.join("report.json")).expect("report"))
+            .expect("json");
+    assert_eq!(report["format_version"], 5);
+    assert_eq!(report["companion_entries"][0]["atlas"], companion.as_str());
+
+    // `verify-media` reads the companion's record like any other: its clip and plates at the
+    // commit, and a re-bake byte for byte (the work directory serves as the commit's checkout).
+    let checkouts = tempfile::tempdir().expect("checkouts");
+    std::os::unix::fs::symlink(&work.path, checkouts.path().join(MEDIA_COMMIT))
+        .expect("checkout link");
+    let verified = common::cli::baker_with_assets(&work.path)
+        .arg("verify-media")
+        .arg("--media-checkouts")
+        .arg(checkouts.path())
+        .arg("--textures-dir")
+        .arg(work.textures())
+        .arg("--rebake")
+        .output()
+        .expect("run baker");
+    let text = common::cli::text(&verified);
+    assert!(verified.status.success(), "{text}");
+    assert!(
+        text.contains("2 atlas(es) with media, 2 passed, 0 failed"),
+        "{text}"
+    );
+    assert!(text.contains(&companion), "{text}");
+
+    let mut wrong = record.clone();
+    wrong
+        .damaged
+        .get_mut(&AnimState::Idle)
+        .expect("damaged record")
+        .clip_sha256 = "0".repeat(64);
+    wrong.save(&record_path).expect("save the wrong record");
+    let refused = audit("report-wrong.json");
+    let text = common::cli::text(&refused);
+    assert!(!refused.status.success(), "{text}");
+    assert!(text.contains(&format!("{companion}: ")), "{text}");
+    record.save(&record_path).expect("restore the record");
+
+    // The identity's manifest without Idle: the companion's base state is gone.
+    let manifest = work.textures().join(format!("{slug}.flipbook.ron"));
+    let original = std::fs::read(&manifest).expect("manifest");
+    let mut meta = FlipbookAtlasMeta::load_from_ron(&manifest).expect("identity manifest");
+    let idle = meta.actions.remove(&AnimState::Idle).expect("Idle");
+    meta.actions.insert(AnimState::Walk, idle);
+    meta.save_to_ron(&manifest).expect("save");
+    let refused = audit("report-base.json");
+    let text = common::cli::text(&refused);
+    assert!(!refused.status.success(), "{text}");
+    assert!(text.contains("damaged companion: "), "{text}");
+    std::fs::write(&manifest, original).expect("restore the manifest");
+}
+
+/// T-MH7 (plan `2026-12-17-mode-handin-v2.md`, WP2): a mode atlas baked from plates through
+/// the mode hand-in. P-2 binds a plate set to its clip's bytes and decode, not to the clip's
+/// file name (`plates::verify_plate_set`), so the fixture clip is laid out in a temporary media
+/// checkout under each slice's mode stem (`<slug>-<mode>_<slice>.mp4`, one copy per slice the
+/// first styled mode without a reframe needs) with the fixture's plate set at
+/// `plates/<g>/<stem>/<id>/`, a log entry with the slice's pictures (D-5) and a prompt; each is
+/// handed in with `import-handin --media`. `bake-mode-videos --plates --media-source` records
+/// every slice `Plates` with its `media` and an `ExternalClip` origin; `verify-media --rebake`
+/// passes on that checkout and fails on a changed clip byte. The committed fixture is never
+/// changed.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn t_mh7_a_handed_in_mode_bakes_from_plates_and_passes_verify_media_rebake() {
+    use asset_baker::handin_media::{allowed_mode_pictures, MediaLayout};
+    use asset_baker::mode_media::{catalog_mode, required_mode_slices, ModeAtlasId};
+    use std::fmt::Write as _;
+    let shipped = MediaStyle::load(&common::cli::shipped_assets()).expect("the shipped style");
+    let (slug, stance) = shipped
+        .modes
+        .modes()
+        .find(|(_, spec)| spec.reframe.is_none())
+        .map(|(id, _)| (id.slug.to_string(), id.stance.to_string()))
+        .expect("the shipped style names a mode without a reframe");
+    let id = ModeAtlasId {
+        slug: &slug,
+        stance: &stance,
+    };
+    let catalog = common::cli::shipped_catalog();
+    let archetype = catalog.get_by_slug(&slug).expect("a catalog unit");
+    let style_file = common::cli::shipped_assets().join(asset_baker::prompts::MEDIA_STYLE_FILE);
+    let (_, mode) = catalog_mode(archetype, &stance, &style_file).expect("a catalog mode");
+    let slots = required_mode_slices(archetype, mode);
+    let spec = shipped.modes.spec(id).expect("styled");
+
+    let bundle = tempfile::tempdir().expect("tempdir");
+    for sub in ["catalog", "media"] {
+        copy_tree(
+            &common::cli::shipped_assets().join(sub),
+            &bundle.path().join(sub),
+        );
+    }
+    std::fs::remove_file(
+        bundle
+            .path()
+            .join(asset_baker::placeholders::PLACEHOLDER_LIST_FILE),
+    )
+    .expect("the copied placeholder list");
+    let textures = bundle.path().join("textures");
+    std::fs::create_dir_all(&textures).expect("textures");
+    let ledger = bundle.path().join("ledger.jsonl");
+
+    let generation = shipped.style.current();
+    let layout = MediaLayout::of(generation.id);
+    let checkouts = bundle.path().join("checkouts");
+    let root = checkouts.join(MEDIA_COMMIT);
+    for dir in [&layout.videos, &layout.keyframes, "prompts"] {
+        std::fs::create_dir_all(root.join(dir)).expect("checkout dir");
+    }
+    // The pictures the slices start and end on: the Idle keyframe `I` and the mode keyframe
+    // `M`, two distinct transparent RGBA pictures (the hand-in hashes them and reads their size).
+    for (stem, tint) in [(format!("{slug}_idle"), 40_u8), (id.atlas_name(), 200)] {
+        image::RgbaImage::from_fn(272, 153, |x, y| {
+            let inside = (16..256).contains(&x) && (16..137).contains(&y);
+            image::Rgba([tint, 128, 255 - tint, if inside { 255 } else { 0 }])
+        })
+        .save_with_format(
+            root.join(&layout.keyframes).join(format!("{stem}.png")),
+            image::ImageFormat::Png,
+        )
+        .expect("keyframe");
+    }
+    let mut log = String::new();
+    let mut prompts = serde_json::Map::new();
+    let mut plates = Vec::new();
+    for slot in &slots {
+        let stem = id.clip_file(*slot).trim_end_matches(".mp4").to_string();
+        std::fs::copy(
+            fixture_clip(),
+            root.join(&layout.videos).join(format!("{stem}.mp4")),
+        )
+        .expect("clip");
+        let set = root
+            .join("plates")
+            .join(generation.id)
+            .join(&stem)
+            .join(FIXTURE_SET);
+        copy_tree(&fixture_set(), &set);
+        plates.push(format!("{slot}={}", set.display()));
+        let pictures = allowed_mode_pictures(id, spec, *slot)[0]
+            .to_string()
+            .split(", ")
+            .map(|part| format!("grey/{part}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        writeln!(
+            log,
+            "{stem}.mp4 | Omni 1.2 Flash (Flow, Frames, 720p, 4s, x1) | {pictures} | 61s | the fixture as a mode clip"
+        )
+        .expect("writing to a String cannot fail");
+        prompts.insert(
+            stem.clone(),
+            serde_json::json!({ "prompt": format!("The unit changes its stance. {}", generation.text()) }),
+        );
+    }
+    std::fs::write(root.join(&layout.log), log).expect("log");
+    std::fs::write(
+        root.join(&layout.prompts),
+        serde_json::Value::Object(prompts).to_string(),
+    )
+    .expect("prompts");
+    for slot in &slots {
+        let stem = id.clip_file(*slot).trim_end_matches(".mp4").to_string();
+        let imported = common::cli::baker_with_assets(bundle.path())
+            .args(["import-handin", "--media"])
+            .arg(&root)
+            .args(["--clip", &stem, "--agent", "a test", "--ledger"])
+            .arg(&ledger)
+            .output()
+            .expect("run baker");
+        assert!(
+            imported.status.success(),
+            "{stem}: {}",
+            common::cli::text(&imported)
+        );
+    }
+
+    let mut bake = common::cli::baker_with_assets(bundle.path());
+    bake.args(["bake-mode-videos", "--unit", &slug, "--mode", &stance])
+        .arg("--videos-dir")
+        .arg(root.join(&layout.videos))
+        .arg("--keyframes-dir")
+        .arg(root.join(&layout.keyframes))
+        .arg("--output-dir")
+        .arg(&textures)
+        .arg("--ledger")
+        .arg(&ledger)
+        .arg("--media-source")
+        .arg(format!("{}={MEDIA_COMMIT}", root.display()))
+        .args(["--size", &FRAME_SIZE.to_string(), "--fps", &FPS.to_string()]);
+    for value in &plates {
+        bake.arg("--plates").arg(value);
+    }
+    let baked = bake.output().expect("run baker");
+    assert!(baked.status.success(), "{}", common::cli::text(&baked));
+    let record =
+        MediaProvenance::load(&textures.join(format!("{}.provenance.ron", id.atlas_name())))
+            .expect("record loads");
+    assert_eq!(record.format_version, PLATES_PROVENANCE_FORMAT_VERSION);
+    for (line, slot) in (1..).zip(&slots) {
+        let slice = record.slice(*slot).expect("every slice is baked");
+        assert!(
+            matches!(&slice.matte, Some(StateMatte::Plates { plate_set_id, .. }) if plate_set_id == FIXTURE_SET),
+            "{slot}: {:?}",
+            slice.matte
+        );
+        assert!(
+            matches!(&slice.origin, ClipOrigin::ExternalClip { ledger_line: Some(cited), .. } if *cited == line),
+            "{slot}: {:?}",
+            slice.origin
+        );
+        let stem = id.clip_file(*slot).trim_end_matches(".mp4").to_string();
+        assert_eq!(
+            slice.media,
+            Some(MediaReference {
+                commit: MEDIA_COMMIT.into(),
+                clip: format!("{}/{stem}.mp4", layout.videos),
+                plates: Some(format!("plates/{}/{stem}/{FIXTURE_SET}", generation.id)),
+                plates_record_sha256: Some(fixture_record_sha256()),
+            }),
+            "{slot}"
+        );
+    }
+
+    let verify = || {
+        common::cli::baker_with_assets(bundle.path())
+            .arg("verify-media")
+            .arg("--media-checkouts")
+            .arg(&checkouts)
+            .arg("--textures-dir")
+            .arg(&textures)
+            .arg("--rebake")
+            .output()
+            .expect("run baker")
+    };
+    let passed = verify();
+    assert!(passed.status.success(), "{}", common::cli::text(&passed));
+    assert!(
+        common::cli::text(&passed).contains("re-baked byte for byte"),
+        "{}",
+        common::cli::text(&passed)
+    );
+    let first = slots[0];
+    let stem = id.clip_file(first).trim_end_matches(".mp4").to_string();
+    with_flipped_byte(
+        &root.join(&layout.videos).join(format!("{stem}.mp4")),
+        || {
+            let failed = verify();
+            assert!(!failed.status.success(), "{}", common::cli::text(&failed));
+            assert!(
+                common::cli::text(&failed)
+                    .contains(&format!("clip '{}/{stem}.mp4'", layout.videos)),
+                "{}",
+                common::cli::text(&failed)
+            );
+        },
+    );
 }

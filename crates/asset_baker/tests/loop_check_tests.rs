@@ -54,6 +54,8 @@ const SPEC: FrameSpec = FrameSpec {
     framing: BakeFraming::Letterbox {
         feather_permille: 30,
     },
+    // The loop check is given its frame count explicitly.
+    budget: asset_baker::frame_budget::AtlasFrameBudget::LAYER_LIMIT_ONLY,
 };
 
 /// The shipped repair of a looping state: scale lock, then a two-frame cross-fade.
