@@ -151,7 +151,7 @@ proptest! {
 
 #[test]
 fn a_repaired_graph_equals_one_built_on_the_new_belief() -> TestResult {
-    let map = random_map(24, 20, 12, 0x5eed_c4)?;
+    let map = random_map(24, 20, 12, 0x005e_edc4)?;
     let structures = [
         PlacedFootprint::new((5, 5), StructureFootprint::square(3, 3)),
         PlacedFootprint::new((14, 9), StructureFootprint::square(2, 4)),

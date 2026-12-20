@@ -44,8 +44,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use sim_map::fields::{
     downhill_aim, sphere_trace, BeliefPassability, CorridorFieldBuilder, CostField, FieldError,
-    PortalGraph, RadiusClass, RadiusClasses, TileComponents, Trace, WallDistanceField, WallMask,
-    CHAIN_CELLS, FIELD_WALL_FADE, TILE_SIDE,
+    FineLattice, PortalGraph, RadiusClass, RadiusClasses, TileComponents, Trace, WallDistanceField,
+    WallMask, CHAIN_CELLS, FIELD_WALL_FADE, TILE_SIDE,
 };
 use sim_types::{SimScalar, SimVec2};
 use thiserror::Error;
@@ -238,6 +238,21 @@ struct FieldEntry {
 }
 
 impl FieldEntry {
+    /// A field waiting for its channel search; the targets are the requesting unit's start
+    /// point and the group members' points.
+    fn new(start: u32, group: Option<GroupGoal<'_>>, lattice: FineLattice) -> Self {
+        let mut targets = vec![start];
+        if let Some(group) = group {
+            targets.extend(group.members.iter().map(|&m| lattice.nearest_point(m)));
+        }
+        Self {
+            state: FieldState::Search,
+            targets,
+            pending: Vec::new(),
+            tried: BTreeSet::new(),
+        }
+    }
+
     fn ready(&self) -> Option<&CorridorFieldBuilder> {
         match &self.state {
             FieldState::Build(b) if b.is_ready() => Some(b),
@@ -523,18 +538,9 @@ impl RouteLayer {
             goal: field_goal,
         };
         let entry = self.fields.entry(key).or_insert_with(|| {
-            let mut targets = vec![start];
-            if let Some(group) = query.group {
-                targets.extend(group.members.iter().map(|&m| lattice.nearest_point(m)));
-            }
             self.stats.fields_started += 1;
             self.queue.push(key);
-            FieldEntry {
-                state: FieldState::Search,
-                targets,
-                pending: Vec::new(),
-                tried: BTreeSet::new(),
-            }
+            FieldEntry::new(start, query.group, lattice)
         });
         if let Some(builder) = entry.ready() {
             if let Some(remaining) = builder.field().remaining(start) {
@@ -757,7 +763,6 @@ fn pad_steps(units: i32) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sim_map::fields::FineLattice;
 
     fn class(sixty_fourths: i64) -> Result<RadiusClass, FieldError> {
         RadiusClass::from_terrain_radius(SimScalar::from_raw(sixty_fourths << 26))

@@ -712,7 +712,7 @@ mod tests {
         let lattice = FineLattice::with_points(10, 10)?;
         assert_eq!(octile(lattice, 0, 3), 30);
         assert_eq!(octile(lattice, 0, 3 * 10 + 3), 42);
-        assert_eq!(octile(lattice, 0, 1 * 10 + 3), 34);
+        assert_eq!(octile(lattice, 0, 10 + 3), 34);
         Ok(())
     }
 }

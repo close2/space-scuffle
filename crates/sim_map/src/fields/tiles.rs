@@ -240,7 +240,7 @@ mod tests {
         let grid = TileGrid::new(lattice);
         let old = WallMask::open(lattice);
         let mut new = old.clone();
-        assert!(grid.dirty_tiles(&old, &new, 3)?.is_empty());
+        assert_eq!(grid.dirty_tiles(&old, &new, 3)?, Vec::<u32>::new());
         new.set(20 * 48 + 20); // tile 4's interior
         assert_eq!(grid.dirty_tiles(&old, &new, 3)?, vec![4]);
         assert_eq!(grid.dirty_tiles(&old, &new, 5)?, vec![0, 1, 3, 4]);
