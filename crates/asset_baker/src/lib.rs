@@ -145,11 +145,11 @@ pub use procedural_generator::{
     generate_procedural_unit_atlas, write_procedural_atlas, ProceduralAtlasOutput,
 };
 pub use prompts::{build_action_prompt, MediaStyle};
+pub use published_actions::{can_ever_be_armed, can_ever_move, publishable_actions, ActionSet};
 pub use terrain_lattice::{
     lattice_check, LatticeAxis, LatticeLine, LatticeReport, LATTICE_CELLS_RANGE,
     LATTICE_MIN_COVERAGE, LATTICE_PEAK_RATIO, LATTICE_TOLERANCE,
 };
-pub use published_actions::{can_ever_be_armed, can_ever_move, publishable_actions, ActionSet};
 pub use terrain_texture::{
     albedo_with_height, bake_theme, derive_height, derive_normal, derive_orm,
     find_horizontal_min_cut, find_vertical_min_cut, linear_to_srgb, linear_to_srgb_image,
