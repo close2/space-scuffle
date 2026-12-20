@@ -1,15 +1,14 @@
-//! The clean-room movement families of WP-C5 against their bars (plan
-//! `2026-12-20-cleanroom-movement` §8.3, §9, Amendment 6 (a), Amendment 10).
+//! The clean-room movement families of WP-C5: the rules that span families (plan
+//! `2026-12-20-cleanroom-movement` §8.3, §9, Amendment 6 (a), Amendment 10, Amendment 14).
 //!
 //! # Responsibility
-//! Plays the development set (`run.js` `DEV`) and the adversarial list under
-//! `MovementPipeline::Cleanroom` through the movement harness and asserts, per family, the rows
-//! of Amendment 6 (a) that WP-C5 owns: blocked, choke, head-on, unreachable and fog, plus the
-//! firm rules (no attacker pushed out of range, no holder moved) in every family, and the
-//! adversarial completions. Surround and firing depend on the intent layer (WP-C7) and are
-//! skipped **by name** ([`WP_C7_FAMILIES`]), never passed silently. The validation seeds are
-//! measured by the harness binary and recorded in the evidence file, not here (a test may not
-//! tune on them).
+//! The parts of the family bars that span families: the families whose bars belong to the
+//! intent layer (WP-C7: surround, firing) keep the firm rules (no attacker pushed out of range,
+//! no holder moved) although their own rows are skipped **by name**, never passed silently; the
+//! adversarial list completes as the prototype; a scene plays identically twice. Each family
+//! WP-C5 owns has its own file (`cleanroom_{blocked,choke,headon,unreach,fog}_tests.rs`, plan
+//! §8.3, Amendment 14). The validation seeds are measured by the harness binary and recorded in
+//! the evidence file, not here (a test may not tune on them).
 //!
 //! # How it fits
 //! The scene builders, metrics and summaries are `sim_fixtures::harness::cleanroom`'s; the
@@ -18,8 +17,12 @@
 //! # Invariants
 //! - No test seed (9,700,001 and up) and no forbidden held-out seed is played.
 
+#[path = "support/cleanroom_family.rs"]
+mod cleanroom_family;
+
+use cleanroom_family::play_family;
 use sim_core::catalog::MovementPipeline;
-use sim_fixtures::harness::cleanroom::run::{complete, summary, FamilySummary, SceneResult};
+use sim_fixtures::harness::cleanroom::run::{complete, SceneResult};
 use sim_fixtures::harness::cleanroom::run_set;
 use sim_fixtures::harness::cleanroom::sets::{dev, tricky};
 use sim_fixtures::harness::RunOptions;
@@ -30,9 +33,6 @@ type TestResult = Result<(), Box<dyn Error>>;
 /// Families whose bars belong to WP-C7 (intent: engagement field, retargeting).
 const WP_C7_FAMILIES: [&str; 2] = ["surround", "firing"];
 
-/// The prototype's choke flow per development case (evidence §P-R dev: `flow=18.4,11.31,20.42`).
-const PROTOTYPE_DEV_FLOWS: [f64; 3] = [18.4, 11.31, 20.42];
-
 fn play(
     cases: &[sim_fixtures::harness::cleanroom::sets::Case],
 ) -> Result<Vec<SceneResult>, Box<dyn Error>> {
@@ -40,78 +40,12 @@ fn play(
     Ok(run_set(cases, 4, &options)?)
 }
 
-fn family<'a>(
-    families: &'a [FamilySummary],
-    name: &str,
-) -> Result<&'a FamilySummary, Box<dyn Error>> {
-    families
-        .iter()
-        .find(|f| f.family == name)
-        .ok_or_else(|| format!("family {name} missing").into())
-}
-
 #[test]
-fn the_development_set_meets_the_wp_c5_bars() -> TestResult {
-    let results = play(&dev())?;
-    let families = summary(&results);
-    for f in &families {
-        assert_eq!(
-            f.pushed_out, 0,
-            "{}: attackers pushed out of range",
-            f.family
-        );
-        assert!(f.hold_moved == 0.0, "{}: a holder moved", f.family);
-        if WP_C7_FAMILIES.contains(&f.family.as_str()) {
-            continue;
-        }
-        assert_eq!(f.incomplete, 0, "{}: {:?}", f.family, f.notes);
+fn the_intent_families_keep_the_firm_rules() -> TestResult {
+    for family in WP_C7_FAMILIES {
+        // `play_family` asserts the firm rules; the family's own rows are WP-C7's.
+        play_family(family)?;
     }
-    let blocked = family(&families, "blocked")?;
-    assert_eq!(
-        (blocked.rev, blocked.flips),
-        (0, 0),
-        "blocked: reversals and side flips"
-    );
-    assert!(
-        blocked.worst_detour <= 1.20,
-        "blocked detour {}",
-        blocked.worst_detour
-    );
-    assert!(
-        blocked.friends_displaced <= 0.05,
-        "blocked displaced {}",
-        blocked.friends_displaced
-    );
-    let choke = family(&families, "choke")?;
-    assert!(
-        choke.rev_per_1k() <= 1.0,
-        "choke rev/1k {}",
-        choke.rev_per_1k()
-    );
-    assert!(
-        choke.rev_max <= 5 && choke.max_ov <= 0.45,
-        "choke worst {} maxOv {}",
-        choke.rev_max,
-        choke.max_ov
-    );
-    for (flow, reference) in choke.flows.iter().zip(PROTOTYPE_DEV_FLOWS) {
-        assert!(
-            *flow >= 0.85 * reference,
-            "choke flow {flow} against {reference}"
-        );
-    }
-    let headon = family(&families, "headon")?;
-    assert!(
-        headon.rev_per_1k() <= 1.2 && headon.rev_max <= 8,
-        "head-on {headon:?}"
-    );
-    let unreach = family(&families, "unreach")?;
-    assert_eq!(unreach.rev, 0, "unreachable: reversals");
-    for r in results.iter().filter(|r| r.name == "unreach") {
-        assert_eq!(r.check("driftAfterRest"), Some(0.0), "{}", r.line());
-    }
-    let fog = family(&families, "fog")?;
-    assert!(fog.rev_per_1k() <= 0.8 && fog.rev_max <= 5, "fog {fog:?}");
     Ok(())
 }
 
