@@ -80,7 +80,35 @@ pub(crate) struct CleanroomWorkspace {
     bodies: Vec<ContactBody>,
     members: Vec<SimVec2>,
     plans: Vec<Plan>,
+    pending: Vec<(Decision, Option<CleanroomMemory>)>,
     errors: Vec<CleanroomError>,
+}
+
+/// What phase one of a unit's decision (intent and route) left for phase two.
+#[derive(Debug, Clone, Copy)]
+enum Decision {
+    /// Final: the unit stands, waits, anchors or arrived.
+    Done(Plan),
+    /// It moves: steer with these inputs; the plan to fall back to on an error.
+    Steer(SteerUnit, Plan),
+}
+
+/// Writes a unit's intent of this tick into its snapshot body for its neighbours' steering.
+fn publish_intent(body: &mut SnapshotBody, decision: &Decision) {
+    match decision {
+        Decision::Done(plan) => {
+            body.mode = plan.mode;
+            body.intent_direction = SimVec2::ZERO;
+            body.want_speed = SimScalar::ZERO;
+            body.arrived |= plan.arrived;
+        }
+        Decision::Steer(unit, _) => {
+            body.mode = CleanroomMode::Move;
+            body.intent_direction = unit.direction;
+            body.want_speed = unit.want;
+            body.arrived = false;
+        }
+    }
 }
 
 /// The movement hook (module documentation, steps 1–5).
@@ -134,14 +162,40 @@ fn step_with(
         look_ahead: rules.look_ahead(),
         moving_overlap_permille: rules.moving_overlap_permille(),
     };
-    // Every unit decides before any moves, so a decision reads tick-start positions only.
+    // Every unit decides before any moves, so a decision reads tick-start positions only. As in
+    // the prototype (every `think()` before any `steer()`), intent and route run for every unit
+    // first, and steering then reads its neighbours' intent of this tick (mode, direction,
+    // want-speed, arrival) with their tick-start positions: still independent of visit order.
+    let mut pending = std::mem::take(&mut ws.pending);
+    pending.clear();
     for index in 0..snapshot.bodies().len() {
         let Some(&body) = snapshot.bodies().get(index) else {
             break;
         };
-        let plan = decide(world, ws, snapshot, &classes, params, body);
+        pending.push(decide(world, ws, &classes, body));
+    }
+    for (body, (decision, _)) in snapshot.bodies_mut().iter_mut().zip(&pending) {
+        publish_intent(body, decision);
+    }
+    for (decision, memory) in pending.drain(..) {
+        let (plan, memory) = match (decision, memory) {
+            (Decision::Steer(unit, base), Some(mut memory)) => {
+                let steered = run_steer(ws, snapshot, params, &unit, &mut memory, base);
+                let plan = steered.unwrap_or_else(|error| {
+                    ws.errors.push(error);
+                    base
+                });
+                (plan, Some(memory))
+            }
+            (Decision::Steer(_, base), None) => (base, None),
+            (Decision::Done(plan), memory) => (plan, memory),
+        };
+        if let Some(mut memory) = memory {
+            finish_memory(world, plan.id, &mut memory, &plan);
+        }
         ws.plans.push(plan);
     }
+    ws.pending = pending;
     let mut plans = std::mem::take(&mut ws.plans);
     for plan in &plans {
         integrate(world, ws, plan);
@@ -325,13 +379,11 @@ struct Unit {
 
 /// Layers 2, 1 and 3 for one unit; errors are recorded and the unit stands.
 fn decide(
-    world: &mut SimWorld,
+    world: &SimWorld,
     ws: &mut CleanroomWorkspace,
-    snapshot: &CleanroomSnapshot,
     classes: &RadiusClasses,
-    params: SteerParams,
     body: SnapshotBody,
-) -> Plan {
+) -> (Decision, Option<CleanroomMemory>) {
     let stand = Plan {
         id: body.id,
         class: body.class,
@@ -347,14 +399,13 @@ fn decide(
     // A body that cannot move (speed 0: an immobile unit) only stands; it needs no route class
     // and contact never moves it (`immovable`).
     if body.max_speed <= SimScalar::ZERO {
-        finish_memory(world, body.id, &mut CleanroomMemory::default(), &stand);
-        return stand;
+        return (Decision::Done(stand), Some(CleanroomMemory::default()));
     }
     let unit = match unit_of(world, classes, body) {
         Ok(unit) => unit,
         Err(error) => {
             ws.errors.push(error);
-            return stand;
+            return (Decision::Done(stand), None);
         }
     };
     let stand = Plan {
@@ -363,43 +414,24 @@ fn decide(
     };
     let mut memory = unit.memory;
     let result = match orders::intent_of(world, body.id) {
-        Intent::Stand | Intent::Hold => Ok(stand),
+        Intent::Stand | Intent::Hold => Ok(Decision::Done(stand)),
         Intent::Unsupported(work_package) => Err(CleanroomError::Unsupported {
             entity: body.id,
             what: "order",
             work_package,
         }),
-        Intent::Travel { kind, target } => travel(
-            world,
-            ws,
-            snapshot,
-            params,
-            &unit,
-            &mut memory,
-            kind,
-            target,
-        ),
+        Intent::Travel { kind, target } => travel(world, ws, &unit, &mut memory, kind, target),
         Intent::Pursue {
             target,
             position,
             reach,
-        } => pursue(
-            ws,
-            snapshot,
-            params,
-            &unit,
-            &mut memory,
-            target,
-            position,
-            reach,
-        ),
+        } => pursue(ws, &unit, &mut memory, target, position, reach),
     };
-    let plan = result.unwrap_or_else(|error| {
+    let decision = result.unwrap_or_else(|error| {
         ws.errors.push(error);
-        stand
+        Decision::Done(stand)
     });
-    finish_memory(world, body.id, &mut memory, &plan);
-    plan
+    (decision, Some(memory))
 }
 
 /// The unit record of `body`, or an error for a mover the pipeline does not build yet.
@@ -457,21 +489,16 @@ fn want_speed(unit: &Unit, remaining: SimScalar, stop: SimScalar) -> SimScalar {
     unit.max_speed.min(remaining - stop + ARRIVAL_SPEED_PAD)
 }
 
-/// Travel to the unit's spot (prototype `think()` move branch, `goTo()`, then `steer()`).
-#[expect(
-    clippy::too_many_arguments,
-    reason = "one call site; the layer's inputs, unbundled"
-)]
+/// Travel to the unit's spot (prototype `think()` move branch and `goTo()`; steering follows in
+/// phase two).
 fn travel(
-    world: &mut SimWorld,
+    world: &SimWorld,
     ws: &mut CleanroomWorkspace,
-    snapshot: &CleanroomSnapshot,
-    params: SteerParams,
     unit: &Unit,
     memory: &mut CleanroomMemory,
     kind: TravelKind,
     target: SimVec2,
-) -> Result<Plan, CleanroomError> {
+) -> Result<Decision, CleanroomError> {
     let travel = memory.travel.filter(|t| t.ordinal == unit.ordinal);
     let goal = travel.map_or(target, |t| t.spot);
     let arrival = travel.map_or(SimScalar::ONE, |t| t.arrival);
@@ -479,17 +506,17 @@ fn travel(
     let answer = route_to(ws, unit, goal, Some(target))?;
     let base = stand_plan(unit);
     if answer.remaining <= TRAVEL_STOP {
-        return Ok(Plan {
+        return Ok(Decision::Done(Plan {
             arrived: true,
             ..base
-        });
+        }));
     }
     let stalled = if answer.snapped { 12 } else { 25 };
     if memory.blocked > stalled && answer.remaining < arrival {
-        return Ok(Plan {
+        return Ok(Decision::Done(Plan {
             arrived: true,
             ..base
-        });
+        }));
     }
     let want = want_speed(unit, answer.remaining, TRAVEL_STOP);
     let steer_unit = SteerUnit {
@@ -507,7 +534,7 @@ fn travel(
     };
     memory.intent_direction = answer.direction;
     memory.want_speed = want;
-    run_steer(ws, snapshot, params, &steer_unit, memory, base)
+    Ok(Decision::Steer(steer_unit, base))
 }
 
 /// The positions of the unit's route group members of its radius class (the channel search's
@@ -536,21 +563,16 @@ fn group_positions(world: &SimWorld, ws: &mut CleanroomWorkspace, unit: &Unit, g
     }
 }
 
-/// Pursue a target to weapon range (prototype `pursue()` for a ranged unit).
-#[expect(
-    clippy::too_many_arguments,
-    reason = "one call site; the layer's inputs, unbundled"
-)]
+/// Pursue a target to weapon range (prototype `pursue()` for a ranged unit; steering follows
+/// in phase two).
 fn pursue(
     ws: &mut CleanroomWorkspace,
-    snapshot: &CleanroomSnapshot,
-    params: SteerParams,
     unit: &Unit,
     memory: &mut CleanroomMemory,
     target: EntityId,
     position: SimVec2,
     reach: SimScalar,
-) -> Result<Plan, CleanroomError> {
+) -> Result<Decision, CleanroomError> {
     let base = stand_plan(unit);
     let slack = if memory.mode == CleanroomMode::Attack {
         orders::RANGE_SLACK_ANCHORED
@@ -558,20 +580,20 @@ fn pursue(
         orders::RANGE_SLACK_APPROACH
     };
     if length(position - unit.body.position) <= reach + slack {
-        return Ok(Plan {
+        return Ok(Decision::Done(Plan {
             mode: CleanroomMode::Attack,
             anchor: Some(position),
             ..base
-        });
+        }));
     }
     ws.members.clear();
     let answer = route_to(ws, unit, position, None)?;
     if answer.remaining <= PURSUIT_STOP {
         memory.latched_wait = true;
-        return Ok(Plan {
+        return Ok(Decision::Done(Plan {
             mode: CleanroomMode::Wait,
             ..base
-        });
+        }));
     }
     memory.latched_wait = false;
     let want = want_speed(unit, answer.remaining, PURSUIT_STOP);
@@ -586,7 +608,7 @@ fn pursue(
     };
     memory.intent_direction = answer.direction;
     memory.want_speed = want;
-    run_steer(ws, snapshot, params, &steer_unit, memory, base)
+    Ok(Decision::Steer(steer_unit, base))
 }
 
 fn stand_plan(unit: &Unit) -> Plan {

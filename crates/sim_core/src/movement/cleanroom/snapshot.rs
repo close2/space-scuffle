@@ -94,6 +94,12 @@ impl CleanroomSnapshot {
         &self.bodies
     }
 
+    /// The bodies, mutable: the tick entry publishes each unit's intent of this tick into its
+    /// body before steering reads it (ids and positions are left unchanged, so the order holds).
+    pub(crate) fn bodies_mut(&mut self) -> &mut [SnapshotBody] {
+        &mut self.bodies
+    }
+
     /// The body of `id`, if it is in the snapshot.
     #[must_use]
     pub fn body(&self, id: EntityId) -> Option<&SnapshotBody> {
