@@ -30,6 +30,7 @@
 //!   100,001 to 101,000, held-out 9,000,001 to 9,001,000) are the caller's discipline.
 
 pub mod answers;
+pub mod cleanroom;
 pub mod corpus;
 pub mod metrics;
 pub mod mirror;
@@ -185,7 +186,14 @@ pub enum HarnessError {
     /// The command line is malformed.
     #[error("usage: {0}")]
     Usage(String),
+    /// The run asks for something not built yet (plan `2026-12-20-cleanroom-movement`: the
+    /// `Cleanroom` pipeline before WP-C5); never answered by another pipeline.
+    #[error("{0}")]
+    NotBuilt(&'static str),
 }
+
+/// The refusal of `--pipeline cleanroom` until the pipeline exists.
+pub const CLEANROOM_NOT_BUILT: &str = "Cleanroom is not built yet; plan WP-C5";
 
 /// What a run plays under.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -666,17 +674,74 @@ pub mod cli {
     //! movement_harness --family gap --from 1 --count 1000 --pipeline solver \
     //!     --crowd-iterations 151 --out r/gap.csv
     //! movement_harness --aggregate today=<dir> [label=<dir> ...]
+    //! movement_harness --cleanroom dev|tricky|held [--seed 20261219] [--pipeline horizon] \
+    //!     [--jobs 4] --out cleanroom-dev.txt
     //! ```
     //! The first form plays one family's range and writes its CSV; the second plays each scene
     //! twice, the second time with the processing order rotated by the offset (plan
     //! `2026-11-27-gated-movement`'s permutation mode), and writes where the plays part; the
     //! third sets C-3′'s crowd cap on top of the chosen pipeline (that plan's arm R); the last
     //! prints §5's tables of the runs in the directories and the verdicts of every run after
-    //! the first against it.
+    //! the first against it. `--cleanroom` plays a clean-room scene set (plan
+    //! `2026-12-20-cleanroom-movement` §9.3: development, adversarial, or the validation draws of
+    //! a seed) and writes each case's line and `run.js`'s family summary. `--pipeline cleanroom` is
+    //! accepted and refused when run ([`super::CLEANROOM_NOT_BUILT`]) until WP-C5 builds it.
 
+    use super::cleanroom::{self, run as clean_run, sets};
     use super::{permutation, report, run_range, Family, HarnessError, RunOptions};
     use sim_core::catalog::MovementPipeline;
     use std::path::PathBuf;
+
+    /// The pipeline a run asks for.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum PipelineArg {
+        /// A built pipeline.
+        Built(MovementPipeline),
+        /// The clean-room pipeline, refused until it exists.
+        Cleanroom,
+    }
+
+    impl PipelineArg {
+        /// Parses a `--pipeline` value.
+        ///
+        /// # Errors
+        /// [`HarnessError::Usage`] for an unknown name.
+        pub fn parse(value: &str) -> Result<Self, HarnessError> {
+            Ok(match value {
+                "legacy" => Self::Built(MovementPipeline::Legacy),
+                "solver" => Self::Built(MovementPipeline::Solver),
+                "horizon" => Self::Built(MovementPipeline::Horizon),
+                "cleanroom" => Self::Cleanroom,
+                _ => {
+                    return Err(HarnessError::Usage(
+                        "--pipeline legacy|solver|horizon|cleanroom".to_owned(),
+                    ))
+                }
+            })
+        }
+
+        /// The run options of this pipeline.
+        ///
+        /// # Errors
+        /// [`HarnessError::NotBuilt`] for [`Self::Cleanroom`]; the shipped rules' refusal.
+        pub fn options(self) -> Result<RunOptions, HarnessError> {
+            match self {
+                Self::Built(pipeline) => RunOptions::with_pipeline(pipeline),
+                Self::Cleanroom => Err(HarnessError::NotBuilt(super::CLEANROOM_NOT_BUILT)),
+            }
+        }
+    }
+
+    /// A clean-room scene set.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum CleanSet {
+        /// `run.js`'s `DEV`.
+        Dev,
+        /// The adversarial list.
+        Tricky,
+        /// `held(seed, 8)`.
+        Held(u64),
+    }
 
     /// What the command line asks for.
     #[derive(Debug, Clone, PartialEq, Eq)]
@@ -694,7 +759,7 @@ pub mod cli {
             /// Where to write the CSV.
             out: PathBuf,
             /// The contact pipeline to play under; the shipped one when `None`.
-            pipeline: Option<MovementPipeline>,
+            pipeline: Option<PipelineArg>,
             /// The permutation mode's rotation offset; `None` plays the scenes once.
             permute: Option<u32>,
             /// C-3′'s crowd cap (`contact.crowd_iterations`) to play under; the chosen rules'
@@ -703,6 +768,54 @@ pub mod cli {
         },
         /// Aggregate run directories, each `label=dir`.
         Aggregate(Vec<(String, PathBuf)>),
+        /// Play a clean-room scene set.
+        Cleanroom {
+            /// The set.
+            set: CleanSet,
+            /// The pipeline; the shipped one when `None`.
+            pipeline: Option<PipelineArg>,
+            /// Worker threads.
+            jobs: usize,
+            /// Where to write the lines and summary.
+            out: PathBuf,
+        },
+    }
+
+    /// Parses `--cleanroom <set> ...` (`args` after the flag's value).
+    fn parse_cleanroom(set: &str, rest: &[String]) -> Result<Command, HarnessError> {
+        let usage = |what: &str| HarnessError::Usage(what.to_owned());
+        let (mut seed, mut pipeline, mut jobs, mut out) = (sets::VALIDATION_SEED, None, 1, None);
+        let mut iter = rest.iter();
+        while let Some(flag) = iter.next() {
+            let value = iter
+                .next()
+                .ok_or_else(|| usage(&format!("{flag} needs a value")))?;
+            match flag.as_str() {
+                "--seed" => seed = value.parse().map_err(|_| usage("--seed takes a seed"))?,
+                "--pipeline" => pipeline = Some(PipelineArg::parse(value)?),
+                "--jobs" => jobs = value.parse().map_err(|_| usage("--jobs takes a number"))?,
+                "--out" => out = Some(PathBuf::from(value)),
+                other => return Err(usage(&format!("unknown argument {other}"))),
+            }
+        }
+        let set = match set {
+            "dev" => CleanSet::Dev,
+            "tricky" => CleanSet::Tricky,
+            "held" if cleanroom::seed_allowed(seed) => CleanSet::Held(seed),
+            "held" => {
+                return Err(usage(
+                    "--seed: the test tier (9,700,001+) runs once per frozen build at WP-C8, and \
+                     forbidden held-out seeds never run (plan 2026-12-20-cleanroom-movement §9.3)",
+                ))
+            }
+            _ => return Err(usage("--cleanroom dev|tricky|held")),
+        };
+        Ok(Command::Cleanroom {
+            set,
+            pipeline,
+            jobs,
+            out: out.ok_or_else(|| usage("--out <file>"))?,
+        })
     }
 
     /// Parses `args` (without the program name).
@@ -724,6 +837,10 @@ pub mod cli {
             } else {
                 Ok(Command::Aggregate(runs))
             };
+        }
+        if args.first().map(String::as_str) == Some("--cleanroom") {
+            let set = args.get(1).ok_or_else(|| usage("--cleanroom needs a set"))?;
+            return parse_cleanroom(set, &args[2..]);
         }
         let (mut family, mut from, mut count, mut relabel, mut jobs, mut out) =
             (None, 1_u64, 1_u64, false, 1_usize, None);
@@ -757,14 +874,7 @@ pub mod cli {
                             .map_err(|_| usage("--permute takes an offset"))?,
                     );
                 }
-                "--pipeline" => {
-                    pipeline = Some(match value()?.as_str() {
-                        "legacy" => MovementPipeline::Legacy,
-                        "solver" => MovementPipeline::Solver,
-                        "horizon" => MovementPipeline::Horizon,
-                        _ => return Err(usage("--pipeline legacy|solver|horizon")),
-                    });
-                }
+                "--pipeline" => pipeline = Some(PipelineArg::parse(&value()?)?),
                 "--crowd-iterations" => {
                     crowd_iterations = Some(
                         value()?
@@ -792,6 +902,36 @@ pub mod cli {
         })
     }
 
+    /// The report of a clean-room set: each case's `run.js`-style line, then the family summary.
+    ///
+    /// # Errors
+    /// Any [`HarnessError`] of the set's scenes.
+    pub fn cleanroom_report(
+        set: CleanSet,
+        jobs: usize,
+        options: &RunOptions,
+    ) -> Result<String, HarnessError> {
+        let cases = match set {
+            CleanSet::Dev => sets::dev(),
+            CleanSet::Tricky => sets::tricky(),
+            CleanSet::Held(seed) => sets::held(seed, sets::HELD_PER_FAMILY),
+        };
+        let results = cleanroom::run_set(&cases, jobs, options)?;
+        let mut text = String::new();
+        for r in &results {
+            text.push_str(&format!("{:<15} {}\n    {}\n", r.name, r.params, r.line()));
+        }
+        text.push_str("\n## summary\n");
+        for family in clean_run::summary(&results) {
+            text.push_str(&family.line());
+            text.push('\n');
+            for note in &family.notes {
+                text.push_str(&format!("     INCOMPLETE {note}\n"));
+            }
+        }
+        Ok(text)
+    }
+
     /// Runs `command` and returns what to print.
     ///
     /// # Errors
@@ -809,7 +949,7 @@ pub mod cli {
                 crowd_iterations,
             } => {
                 let piped = match pipeline {
-                    Some(pipeline) => RunOptions::with_pipeline(*pipeline)?,
+                    Some(pipeline) => pipeline.options()?,
                     None => *options,
                 };
                 let chosen = match crowd_iterations {
@@ -830,6 +970,21 @@ pub mod cli {
                     family.name(),
                     out.display()
                 ))
+            }
+            Command::Cleanroom {
+                set,
+                pipeline,
+                jobs,
+                out,
+            } => {
+                let chosen = match pipeline {
+                    Some(pipeline) => pipeline.options()?,
+                    None => *options,
+                };
+                let text = cleanroom_report(*set, *jobs, &chosen)?;
+                std::fs::write(out, &text)
+                    .map_err(|e| HarnessError::Io(format!("{}: {e}", out.display())))?;
+                Ok(text)
             }
             Command::Aggregate(dirs) => {
                 let runs = dirs
