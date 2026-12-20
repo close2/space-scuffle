@@ -515,3 +515,82 @@ verbatim. Nothing is changed afterwards.
 
 **Verdict.** Pass = criteria 1 and 2 hold on every listed set (criterion 4 reported); criterion 3 decides only between
 "port" and "port when cheaper" (S-C7). Node.js v20.19.2.
+
+### P-1c.2 Criterion 1 (exact) and criterion 3 (cost), frozen build `d1d63eee`
+
+`node p1c.js check <set>` (Node.js v20.19.2; full JSON in `~/scratch/cleanroom-p1c/c1/`, not in the repository). A
+*check* is one (belief, class) comparison after a map-load build or a belief change; a *change* row is one (belief
+change, class).
+
+| Set | Cases | Builds | Checks | Mismatches | Changes | Map-load visits / flood | Relabel / flood per change: mean, max | Every change within its dirty tiles; one portal pass |
+|---|---|---|---|---|---|---|---|---|
+| dev | 17 | 136 | 168 | 0 | 32 | 1.000 | 0.029, 0.053 | yes; yes |
+| tricky | 18 | 144 | 176 | 0 | 32 | 1.000 | 0.047, 0.064 | yes; yes |
+| held 20261219 | 56 | 448 | 608 | 0 | 160 | 1.000 | 0.029, 0.080 | yes; yes |
+| held 9600001 | 56 | 448 | 608 | 0 | 160 | 1.000 | 0.029, 0.107 | yes; yes |
+| held 9600002 | 56 | 448 | 624 | 0 | 176 | 1.000 | 0.032, 0.080 | yes; yes |
+| held 9600003 | 56 | 448 | 592 | 0 | 144 | 1.000 | 0.025, 0.080 | yes; yes |
+| held 9600004 | 56 | 448 | 616 | 0 | 168 | 1.000 | 0.029, 0.080 | yes; yes |
+| `big_fog` (`coarse: 'tile'`) | 1 | 8 | 32 | 0 | 24 | 1.000 | **0.0114, 0.0227** | yes; yes |
+| `big_multi` (`coarse: 'tile'`) | 1 | 8 | 8 | 0 | 0 | 1.000 | — (no belief change) | — |
+| **all** | 317 | 2,536 | **3,432** | **0** | 896 | | | |
+
+`big_fog` (1024×1024 fine cells, 4,096 tiles): six belief changes × four classes; the first changes no cell (0 cells
+relabelled); the others relabel 93, 93, 36, 24 and 33 tiles (23,808 cells at most, 2.3 % of a flood). The union pass
+visits about 7,400 portals, 3,900 regions and the 4,096 tiles per change. The small-map rows are reported only
+(criterion 3 names `big_fog` and `big_multi`); their 80-tile maps make one dirty tile 1.3 % of a flood.
+`node p1c.js selftest` (portals dropped) reports 8 mismatches of 8 checks, so the checker does see a wrong partition.
+
+Notes (doubts, not new readings): `big_multi` has no belief change, so the belief-change mean is `big_fog`'s alone.
+Map-load labelling is exactly one visit per cell (1.000 flood): it meets "≤ 1" at the bound, by construction.
+
+### P-1c.3 Criterion 2 (behaviour unchanged)
+
+`node run.js sum dev`, `sum held <seed>` (five validation seeds) and `tricky`, without and with
+`P_OVERRIDE='{"compGraph":true}'` (outputs in `~/scratch/cleanroom-p1c/c2/`):
+
+| Set | FINGERPRINT off = on | stdout |
+|---|---|---|
+| dev | af45a318 = af45a318 | byte-identical |
+| held 20261219 | 23b992b4 = 23b992b4 | byte-identical |
+| held 9600001 | f3d3c170 = f3d3c170 | byte-identical |
+| held 9600002 | 17978fa9 = 17978fa9 | identical except `msPerTick=` in two `INCOMPLETE` lines |
+| held 9600003 | a43cb191 = a43cb191 | byte-identical |
+| held 9600004 | e0eeafa6 = e0eeafa6 | byte-identical |
+| tricky | (none) | identical after removing `msPerTick=` |
+
+The runs without `compGraph` equal §P-R's printed output on every set.
+
+Notes: the pre-registration expected byte identity of `sum` output, but `sum` prints wall-clock `msPerTick` inside its
+`INCOMPLETE` lines; 9,600,002's only differences are those two fields. §P-R's tricky block was recorded without the
+`msPerTick=` and `coarse=null` fields; with both removed it equals this run's line for line.
+
+### P-1c.4 Test seed 9,700,002 (run once on `d1d63eee`; nothing changed afterwards)
+
+`node p1c.js check held:9700002`, verbatim:
+
+```
+{"set":"held:9700002","cases":56,"builds":448,"checks":600,"mismatches":0,"changes":152,"mismatchAt":[],"buildMaxRatio":1}
+COST {"changeClassPairs":152,"meanRelabelRatio":0.02702,"maxRelabelRatio":0.08,"allWithinDirty":true,"allOnePortalPass":true,"meanDirtyTiles":3.4,"tiles":80,"meanPortals":267,"meanRegions":147}
+```
+
+`node run.js sum held 9700002` with `P_OVERRIDE='{"compGraph":true}'`, verbatim; the run without it is byte-identical
+(`cmp` of the two outputs: no difference):
+
+```
+blocked   cases=8 incomplete=0 rev/1k=0.00 revMax=0 flips/1k=0.00 wall/1k=0.0 stuck/1k=0.0 maxOv=0 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0 worstDetour=1.072 friendsDisplaced=0
+choke     cases=8 incomplete=0 rev/1k=0.54 revMax=3 flips/1k=0.03 wall/1k=11.4 stuck/1k=0.6 maxOv=0.253 ovBig=19 enemyOv=0 pushedOut=0 holdMoved=0 flow=18.27,20,12.78,15.51,16.28,13.7,11.14,11.03 wallBefore=90 wallInside=1028
+surround  cases=8 incomplete=1 rev/1k=4.26 revMax=48 flips/1k=0.40 wall/1k=0.0 stuck/1k=13.5 maxOv=0.566 ovBig=118 enemyOv=0.085 pushedOut=0 holdMoved=0 fillSecs=6.9,6.9,8.1,5.6,6.5,4.1,14.7,5.4 att=49/49,50/110,46/107,80/103,40/50,31/96,18/102,49/54
+     INCOMPLETE {"n":102,"m":2,"sp":5.832117534987629,"type":"blade","seed":571498} -> ticks=900 timedOut=true rev=961 revMax=48 flips=15 wallTicks=0 stuckTicks=2266 stillTravel=434.88 maxOv=0.296 ovAt=522:wait/wait ovBig=28 enemyOv=0 wallPen=0 attacking=18 peak=18 t90=538 firstContact=171 fillSecs=14.7 stillMoving=11 waiting=73 dead=0 msPerTic
+firing    cases=8 incomplete=0 rev/1k=0.57 revMax=7 flips/1k=0.26 wall/1k=0.0 stuck/1k=8.5 maxOv=0.252 ovBig=30 enemyOv=0 pushedOut=0 holdMoved=0
+headon    cases=8 incomplete=0 rev/1k=0.52 revMax=2 flips/1k=0.65 wall/1k=0.0 stuck/1k=5.2 maxOv=0.188 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0
+unreach   cases=8 incomplete=0 rev/1k=0.00 revMax=0 flips/1k=0.00 wall/1k=1.4 stuck/1k=0.0 maxOv=0 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0
+fog       cases=8 incomplete=0 rev/1k=0.37 revMax=2 flips/1k=0.04 wall/1k=15.5 stuck/1k=3.0 maxOv=0.174 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0
+FINGERPRINT cd9a416e cases=56
+```
+
+**Verdict P-1c: pass.** Criterion 1: 0 mismatches in 3,432 checks (and in 600 more on the test seed). Criterion 2: the
+same fingerprints and results on all seven outputs and the test seed. Criterion 3: map load 1.000 flood per class;
+belief change mean 1.1 % of a flood (`big_fog`), every change within its dirty tiles plus one portal pass. WP-C4
+ports the graph labels (plan Amendment 7); S-C7 does not fire. `P.compGraph` is now true by default (criterion 2 showed
+identical fingerprints, so the README baseline is unchanged).

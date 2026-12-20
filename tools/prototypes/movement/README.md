@@ -88,7 +88,7 @@ Results and the arm choice: `docs/evidence/2026-12-20-cleanroom-movement.md` §P
 
 ## Component labels from the tile graph (P-1c, 2026-12-20)
 
-`P.compGraph` makes `route` and `Belief.nearest` read "same component?" from `coarse.js` `CompLabels` (per radius
+`P.compGraph` (on by default since the P-1c verdict) makes `route` and `Belief.nearest` read "same component?" from `coarse.js` `CompLabels` (per radius
 class: a flood inside each 16×16-cell tile, a union–find over the portals, dirty tiles relabelled on a belief change)
 instead of the whole-map flood; `P.compCheck` compares the two partitions after map load and every belief change.
 `B.lab(r)` is the only reader. Examples:
@@ -97,7 +97,7 @@ instead of the whole-map flood; `P.compCheck` compares the two partitions after 
 node p1c.js check dev                                  # criterion 1 (also tricky, held:<seed>); prints checks and mismatches
 node p1c.js check big_fog /tmp/fog.json                # large map (coarse 'tile'): criterion 1 and the cost per belief change
 node p1c.js selftest                                   # the checker must report mismatches when the portals are dropped
-P_OVERRIDE='{"compGraph":true}' node run.js sum dev    # criterion 2: same output and FINGERPRINT as without it
+P_OVERRIDE='{"compGraph":false}' node run.js sum dev   # criterion 2: same output and FINGERPRINT as the default
 ```
 
 Results and verdict: `docs/evidence/2026-12-20-cleanroom-movement.md` §P-1c.

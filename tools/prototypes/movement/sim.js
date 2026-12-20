@@ -31,9 +31,10 @@
     // groupField is on, the reference since 2026-12-20; per destination spot with groupField false);
     // 'fullGroup' | 'mesh' | 'tile' = one field per group goal, corridor-limited (mesh, tile), from a per-tick budget
     coarse: 'full', budget: 8192, tile: 16, dil: 4, stale: false, extAttach: 4, sync: false,
-    // P-1c: component labels from the tile graph (coarse.js CompLabels) instead of the whole-map flood; compCheck: compare
-    // them with the flood after map load and every belief change (criterion 1; measurement only)
-    compGraph: false, compCheck: false,
+    // P-1c: component labels from the tile graph (coarse.js CompLabels) instead of the whole-map flood (default since
+    // P-1c's verdict: same partition and same fingerprints, evidence §P-1c); compCheck: compare them with the flood after
+    // map load and every belief change (criterion 1; measurement only)
+    compGraph: true, compCheck: false,
   };
   const Co = typeof module !== 'undefined' ? require('./coarse.js') : root.MoveCoarse;
   const angd = (a, b) => { let d = a - b; while (d > Math.PI) d -= 2 * Math.PI; while (d <= -Math.PI) d += 2 * Math.PI; return d; };
