@@ -77,8 +77,9 @@ pub struct Stamp {
     #[serde(default)]
     pub retries: Vec<String>,
     /// The file name of the green stamp of the same tree this run reused instead of building and
-    /// testing (blueprint Amendment 3, "test a tree once"); `None` for a run that tested. Stamps
-    /// written before this field existed read as `None`.
+    /// testing (blueprint Amendment 3, "test a tree once"), or of the earlier tree's stamp it
+    /// carried over across a docs-only drift, running only the docs-only selection (Q0250 (a));
+    /// `None` for a run that tested. Stamps written before this field existed read as `None`.
     #[serde(default)]
     pub reused: Option<String>,
     /// The largest `anon` of the user slice during the test phase, in MiB. Older stamps read as
