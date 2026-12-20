@@ -1015,3 +1015,60 @@ merged). New: `sim_map::fields::{tiles, tile_components, portal_graph}`, `Corrid
   (`PortalGraph::attach`). Found by `cleanroom_route_tests.rs` (a stray unit south-west of a group: attached, still
   unreached). Reach is unchanged (still at most four steps, Chebyshev); porting it back to `coarse.js` is proposed
   with A9-2.
+
+## Amendment 10 (WP-C5, 2026-12-20, branch `cleanroom-wp7`): steer, contact and clamp as built; the first moving pipeline
+
+WP-C5 built layers 3–5 (`cleanroom::{steer, contact, neighbours}`), the order bridge (`cleanroom::orders`) and the tick
+entry (`cleanroom::tick`); the WP-C2 stub module `layers.rs` is deleted (every layer has its module). `--pipeline
+cleanroom` plays. Evidence §3: **every WP-C5 family meets the Amendment 6 (a) bars on development and on validation
+seeds 20261219 and 9,600,001 … 9,600,004**, and the adversarial list completes as the prototype; surround and firing are
+WP-C7 and skipped by name. Still not the default pipeline. Decisions:
+
+- **A10-1. Order bridge, not layer 2.** WP-C5's families need orders before WP-C7 exists, so `orders.rs` carries the part
+  of layer 2 they use, ported from `sim.js`: `Move`/`AttackMove` travel to a group spot (`order()`'s formation offset when
+  the group is compact, else `spots()`'s hex lattice, else the point; arrival radius `1.4·r̄·√n + 0.5`; "stalled inside the
+  arrival area counts as arrived", D-10), `AttackTarget` pursues to weapon range, anchors in range (0.02 / 0.12 slack) and
+  waits latched at the nearest reachable point, Hold stands immovable, Stop is consumed. Melee units pursue directly until
+  the engagement field (WP-C7). Every other order is `CleanroomError::Unsupported { work_package }` each tick (Follow:
+  WP-C6; abilities, Patrol etc.: WP-C7) and the unit stands; air and cliff-crossing movers likewise (WP-C6). Group identity
+  and goal are the existing route groups (`movement::groups`), reconciled each `Cleanroom` tick.
+- **A10-2. Memory reshaped inside schema 98.** 98 is provisional and unlanded, so its shape changes in place:
+  `commitment` became `side`, `side_ticks_left` and `episode: Option<Episode { origin, block_remaining, far, flips,
+  boxed_ticks, ordinal, target }>` (the prototype keeps side and Bug episode apart), and `blocked` (stall counter),
+  `travel: Option<TravelGoal { ordinal, spot, arrival }>`, `group`, `arrived` were added (the snapshot reads them from
+  neighbours). The four goldens and the eleven affected pins were re-recorded at 98 for the constant default bytes only
+  (no other pipeline reads or writes the memory).
+- **A10-3. Workspace not hashed (A9-6 decided).** `MovementWorkspace::cleanroom` holds the route layer (built lazily on the
+  first `Cleanroom` tick: terrain plus resource nodes, classes = every moving ground stance's terrain radius, one slot per
+  player present) and the true walls' wall distance (terrain, nodes and every ground-blocking structure; rebuilt when
+  `GameMap::cell_revision` moves). It is a function of the hashed history advanced once per tick from a work budget;
+  `SimWorld` is never cloned or loaded mid-match, so no peer holds it without its history. A future mid-match load must
+  rebuild it by replay or hash the progress.
+- **A10-4. Beliefs.** Each tick, in (player, structure id) order: a ground-blocking structure is believed while any of its
+  cells is in `known_blocked_cells`; a believed structure gone from the map is forgotten once none of its cells is; every
+  Hold Position body (any owner, as `Belief.rebuild`) is a holder stamp of radius `r − 0.04`. Versions bump only on change.
+- **A10-5. Clamp and steering walls are the true walls**, as the prototype's `grid` (the route uses the belief). Steering's
+  side probes accept `clearance − 2/64` (prototype `ur − 0.03`).
+- **A10-6. Fixed-point forms.** Radian constants become pseudo-angles (`p(0.02)`, `p(1.2)`, `p(1.5)`, `p(3.0)`) or exact
+  rotations (cos/sin of 0.03 and 1.0 rad, Q32.32); the follow cone `|θ| < 0.8·asin(k)` reads a 65-entry table of
+  `sin(0.8·asin(i/64))` checked against the float formula by a unit test; the keep-right bias compares the left edge rotated
+  by 1 rad with the right edge. Mobilities are thousandths (10 / priority → 10000 / priority). The neighbour grid's scan
+  order (cell x, cell y, id) is the prototype's hash order, which the trap adoption and the Gauss–Seidel passes depend on.
+- **A10-7. Steering reads this tick's neighbour intent (amendment round 1 of S-C1).** D-3 says layers 1–3 read the previous
+  tick's snapshot; the prototype runs every `think()` before any `steer()`, so steering sees neighbours' *current* mode,
+  direction, want-speed and arrival with their tick-start positions. D-2 (prototype wins) applies: the tick runs intent and
+  route for every unit, publishes each intent into the snapshot, then steers every unit. Still independent of visit order.
+  Effect on development: choke rev/1k 1.0034 → 0.77 (prototype 0.77), fog 0.28 → 0.00 (prototype 0.00).
+- **A10-8. Harness.** `PipelineArg::Cleanroom` and `HarnessError::NotBuilt` are gone; a clean-room diagnostic ends a scene
+  with an error (no number measured on a unit that stood for a missing feature); the meter reads the clean-room modes
+  `wait` (new `Mode::Wait`, counted with idle travel) and `attack` (the anchor slack), as `run.js` reads `u.mode`. The type
+  fixture's `dummy` has speed 0: the simulation sends a struck weaponless unit away from its attacker (helpless flee), which
+  the prototype lacks, and no scene orders a dummy; an immobile body stands without a route class.
+- **A10-9. Golden replay.** `golden_replay_cleanroom.ron` (default arena, shipped catalog, `contact.pipeline` replaced by
+  `Cleanroom`, Move/AttackMove/Hold/Stop only, units die) runs in `golden_replay_tests`, so every determinism job (Linux,
+  Windows, macOS ARM64, `wasm32-wasip1`, debug and release) replays it with no workflow change.
+- **A10-10. Deferred to the next round (recorded, not dropped):** the 256×256 `bigmap.js` rows (A9-9) and their wall-distance
+  rebuild cost (A9-5); §8.4's ablation tests; §4.2's T-F5-with-live-layers and §8.2's property tests on generated crowds
+  (contact never moves a holder, no enemy displacement, pair-order permutation); one integration file per family (§8.3 —
+  WP-C5 has `cleanroom_family_tests.rs` with one test per family and `cleanroom_skeleton_tests.rs`); `test-gates.md`
+  subjects; the throughput rows (§10 asks for them at WP-C5 and WP-C7 against CR-§8's estimate).

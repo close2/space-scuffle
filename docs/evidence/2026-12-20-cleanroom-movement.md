@@ -594,3 +594,71 @@ same fingerprints and results on all seven outputs and the test seed. Criterion 
 belief change mean 1.1 % of a flood (`big_fog`), every change within its dirty tiles plus one portal pass. WP-C4
 ports the graph labels (plan Amendment 7); S-C7 does not fire. `P.compGraph` is now true by default (criterion 2 showed
 identical fingerprints, so the README baseline is unchanged).
+
+## 3. WP-C5: `Cleanroom` against the Amendment 6 (a) bars (branch `cleanroom-wp7`, plan Amendment 10)
+
+Harness `movement_harness --cleanroom <set> --pipeline cleanroom` (release, `sim_core` example), commit `4da16505`;
+sets: development, `tricky`, validation seeds 20261219 and 9,600,001 … 9,600,004 (never a test seed). Surround and
+firing are WP-C7 (intent) and are **skipped by name**: their numbers are printed, not judged. One amendment round
+(A10-7) was spent on development: the first build read choke rev/1k 1.0034 (bar ≤ 1.0); after A10-7 it reads 0.77,
+the prototype's own value.
+
+### 3.1 Bar rows (the harness's `## bars` row per set, verbatim)
+
+| Set | Choke rev/1k · worst · maxOv · flow sum (min case) · wall before/inside | Surround (WP-C7, report) | Firing (WP-C7, report) | Head-on rev/1k · worst | Fog rev/1k · worst | Blocked detour · friends displaced |
+|---|---|---|---|---|---|---|
+| dev | 0.77 · 1 · 0.291 · 49.79 (11.31) · 57/448 | 1 · 6.14 · 54 · 24.9 · 0.004 · 0.429 · 28 | 0 · 0.37 · 2 | 0.25 · 2 | 0.00 · 0 | 1.107 · 0.000 |
+| 20261219 | 0.53 · 2 · 0.316 · 122.64 (10.05) · 82/1255 | 8 · 5.85 · 239 · 146.8 · 0.006 · 0.220 · 63 | 0 · 0.82 · 30 | 0.72 · 4 | 0.56 · 3 | 1.148 · 0.000 |
+| 9600001 | 0.45 · 2 · 0.320 · 104.19 (9.20) · 211/2193 | 8 · 6.97 · 286 · 148.8 · 0.008 · 0.290 · 59 | 0 · 0.50 · 5 | 0.70 · 3 | 0.41 · 4 | 1.085 · 0.000 |
+| 9600002 | 0.52 · 2 · 0.287 · 114.25 (7.42) · 124/1471 | 8 · 6.47 · 228 · 154.1 · 0.000 · 0.252 · 58 | 2 · 0.71 · 13 | 0.64 · 3 | 0.37 · 2 | 1.082 · 0.000 |
+| 9600003 | 0.70 · 3 · 0.323 · 79.77 (5.80) · 353/2029 | 8 · 7.26 · 245 · 145.8 · 0.099 · 0.271 · 80 | 0 · 0.42 · 4 | 0.74 · 4 | 0.59 · 2 | 1.125 · 0.000 |
+| 9600004 | 0.38 · 2 · 0.317 · 104.43 (8.87) · 262/2012 | 8 · 6.52 · 241 · 157.4 · 0.000 · 0.246 · 70 | 0 · 0.60 · 14 | 0.58 · 2 | 0.61 · 4 | 1.031 · 0.000 |
+
+### 3.2 Verdict per family (bars of Amendment 6 (a))
+
+| Family | dev | 20261219 | 9,600,001 | 9,600,002 | 9,600,003 | 9,600,004 |
+|---|---|---|---|---|---|---|
+| All: pushed out 0, holder moved 0 | pass | pass | pass | pass | pass | pass |
+| Blocked: rev 0, flips 0, detour ≤ 1.20, displaced ≤ 0.05 | pass | pass | pass | pass | pass | pass |
+| Unreachable: rev 0, travel after rest 0 (all 0 incomplete) | pass | pass | pass | pass | pass | pass |
+| Choke: complete, rev/1k ≤ 1.0, worst ≤ 5, flow/case ≥ 0.85×, maxOv ≤ 0.45 | pass | pass | pass | pass | pass | pass |
+| Head-on: complete, rev/1k ≤ 1.2, worst ≤ 8 | pass | pass | pass | pass | pass | pass |
+| Fog: complete, rev/1k ≤ 0.8, worst ≤ 5 | pass | pass | pass | pass | pass | pass |
+| Surround, firing | skipped by name (WP-C7) | | | | | |
+
+Choke flow per case against §P-R, smallest ratio per set: dev 0.982, 20261219 0.946, 9,600,001 0.938, 9,600,002
+0.963, 9,600,003 0.919, 9,600,004 0.953. Blocked detours equal the prototype's to three places on every validation set.
+Surround is unfinished in 8 of 8 validation cases (and 1 of 2 on dev): no engagement field yet; firing happens to meet
+its row on every set (unfinished ≤ 2, rev/1k ≤ 0.82).
+
+### 3.3 Adversarial list (`tricky`) against §P-R tricky
+
+Every case completes exactly as the prototype (`t_plug` waits 6/6 with 0 travel after 16 s in both); ticks ratio at most
+1.09 (`t_sleeper`), revMax within max(2×, 4) everywhere. `t_chase` and `t_overtake_push` (both variants) report only
+(B-410): `t_chase` revMax 12 (prototype 19), `t_overtake_push` revMax 37 / 13 (prototype 39 / 11).
+
+| Case | prototype ticks → ours | revMax prototype → ours |
+|---|---|---|
+| `t_pocket {}` | 200 → 201 (1.00) | 0 → 0 (pass) |
+| `t_plug {}` | 900 → 900 (1.00) | 0 → 0 (pass) |
+| `t_corridor {}` | 273 → 273 (1.00) | 2 → 2 (pass) |
+| `t_sleeper {}` | 231 → 251 (1.09) | 0 → 0 (pass) |
+| `t_chase {}` | 700 → 700 (1.00) | 19 → 12 (REPORT) |
+| `t_mixed {}` | 453 → 453 (1.00) | 0 → 1 (pass) |
+| `t_drop {}` | 397 → 399 (1.01) | 1 → 1 (pass) |
+| `t_spam {}` | 250 → 250 (1.00) | 7 → 7 (pass) |
+| `t_enemies {}` | 306 → 306 (1.00) | 0 → 0 (pass) |
+| `t_holdchoke {}` | 269 → 267 (0.99) | 2 → 0 (pass) |
+| `t_rockgoal {}` | 166 → 167 (1.01) | 1 → 2 (pass) |
+| `t_rock {}` | 317 → 324 (1.02) | 0 → 0 (pass) |
+| `t_overtake {}` | 606 → 606 (1.00) | 0 → 0 (pass) |
+| `t_overtake_push {}` | 617 → 654 (1.06) | 39 → 37 (REPORT) |
+| `t_xcross {}` | 382 → 405 (1.06) | 2 → 3 (pass) |
+| `t_xcross {"n":40,"cols":5}` | 386 → 388 (1.01) | 3 → 3 (pass) |
+| `t_xcross {"n":12,"typeB":"brute"}` | 424 → 420 (0.99) | 1 → 1 (pass) |
+| `t_overtake_push {"w":4,"n":20}` | 636 → 635 (1.00) | 11 → 13 (REPORT) |
+
+### 3.4 What the port does not measure yet
+
+The 256×256 `bigmap.js` rows (A9-9), the §8.4 ablation tests and the throughput rows are not run in this round
+(plan Amendment 10, A10-10); WP-C5's successor round runs them.
