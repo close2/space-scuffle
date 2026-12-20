@@ -59,6 +59,7 @@ flowchart TD
     ST --> AB
     SM --> AB
     SC --> AB
+    SM -.-> AB
     ST --> CL
     SM --> CL
     SC --> CL
@@ -78,7 +79,8 @@ flowchart TD
     ST -.-> WC
 ```
 
-`asset_baker` depends on `sim_core` for the unit catalog it discovers archetypes from. `sim_fixtures` embeds the
+`asset_baker` depends on `sim_core` for the unit catalog it discovers archetypes from, and on `sim_map` in its tests,
+which play worlds to hold its publishable-actions rule to what they show. `sim_fixtures` embeds the
 shipped catalogs for tests only; `sim_core` uses it in its integration tests, and its own unit tests embed the same
 files through `sim_core::test_support`, because a dev-dependency cycle would link a second copy of `sim_core`.
 `gate` depends on no workspace crate: it reads `cargo metadata`, Git and the sources as data, so a broken crate
@@ -96,7 +98,8 @@ cannot break the tool that selects its tests.
 - **`asset_baker`** — generates Veo clips within a total-spend budget, turns them into flipbook atlases (ffmpeg only
   decodes; colour conversion, frame selection, crop and scale are integer Rust, the same bytes on every host), bakes
   terrain textures, and audits media. It reads the unit catalog from `sim_core` to know which archetypes
-  need media and which actions each publishes. A paid run goes `validate-prompts`, `generate-veo --dry-run`
+  need media, and owns the rule of which actions each publishes (`asset_baker::publishable_actions`). A paid run
+  goes `validate-prompts`, `generate-veo --dry-run`
   (both free, no credential read), `veo-preflight` (one free authenticated GET), `generate-veo --max-generations N
   --ledger docs/evidence/veo/ledger.jsonl --clips-dir ~/scratch/veo/clips`, `review`, `install-clip`, then
   `bake-unit-videos`; prompts and the house style are data (`assets/catalog/media_style.ron`), the total budget

@@ -42,6 +42,7 @@ mod gpu_run;
 #[path = "support/shader_ir.rs"]
 mod shader_ir;
 
+use asset_baker::publishable_actions;
 use asset_baker::FlipbookAtlasMeta;
 use bevy::prelude::*;
 use client::bubble_shader::{
@@ -508,7 +509,7 @@ fn test_starter_manifests_multi_action_offsets_and_bounds() {
         // Every action the simulation can publish for the starter has its own slice. Actions it
         // never publishes need none: a fallback mapping onto another action's frames is what the
         // provenance audit refuses (plan 2026-11-04-phase-8-5-veo-media.md, D-6).
-        let published = catalog.publishable_actions(arch);
+        let published = publishable_actions(&catalog, arch);
         for state in published.iter() {
             let slice = meta
                 .actions

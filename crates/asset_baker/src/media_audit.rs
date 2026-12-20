@@ -45,6 +45,7 @@ use crate::provenance::{
     verify_provenance_verdict, MediaProvenance, ModeVerifyContext, ProvenanceVerdict, RequiredSet,
     Tier, UnverifiedReason, VerifyContext,
 };
+use crate::published_actions::publishable_actions;
 use crate::FlipbookAtlasMeta;
 use serde::Serialize;
 use sim_core::UnitCatalog;
@@ -529,7 +530,7 @@ pub fn audit_media(
             let mut record = match load_unit_media(&textures, slug, None) {
                 Ok(media) => {
                     let published: Vec<AnimState> =
-                        catalog.publishable_actions(archetype).iter().collect();
+                        publishable_actions(catalog, archetype).iter().collect();
                     let context = VerifyContext {
                         textures_dir: &textures,
                         videos_dir: &videos,

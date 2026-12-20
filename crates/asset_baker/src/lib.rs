@@ -61,6 +61,8 @@
 //! - [`still`], [`still_handin`], [`neutral_still`], [`sprite_bake`]: neutral map-object stills
 //!   with real transparency, their checks (P-S1 to P-S5), their ledger lines (Flow hand-in or
 //!   image API) and their bake into billboard sprites with provenance (`bake-sprite`).
+//! - [`published_actions`]: Which animation states the simulation can publish for each
+//!   archetype, so the media contract asks only for clips a match can show.
 //! - [`rebake`]: Re-bakes an atlas from its provenance record with the current matte spec,
 //!   and says whether its inputs changed (`rebake --changed-only`).
 //! - [`media_audit`]: The read-only audit of installed media; `--strict` over the required set.
@@ -110,6 +112,7 @@ pub mod plates;
 pub mod procedural_generator;
 pub mod prompts;
 pub mod provenance;
+pub mod published_actions;
 pub mod rebake;
 pub mod sprite_bake;
 pub mod still;
@@ -146,6 +149,7 @@ pub use terrain_lattice::{
     lattice_check, LatticeAxis, LatticeLine, LatticeReport, LATTICE_CELLS_RANGE,
     LATTICE_MIN_COVERAGE, LATTICE_PEAK_RATIO, LATTICE_TOLERANCE,
 };
+pub use published_actions::{can_ever_be_armed, can_ever_move, publishable_actions, ActionSet};
 pub use terrain_texture::{
     albedo_with_height, bake_theme, derive_height, derive_normal, derive_orm,
     find_horizontal_min_cut, find_vertical_min_cut, linear_to_srgb, linear_to_srgb_image,

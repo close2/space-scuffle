@@ -1,5 +1,9 @@
 //! Which animation states the simulation can publish for each archetype.
 //!
+//! The baker owns the media contract, so it owns this rule (plan
+//! `2026-12-19-gate-boundary-and-sim-split` §6.3, WP-P1): a change to which clips an archetype
+//! publishes is a media change, not a simulation change.
+//!
 //! # Responsibility
 //! Owns the one rule that answers "can an entity of this archetype ever appear in a
 //! [`RenderSnapshot`](sim_types::snapshot::RenderSnapshot) with this
@@ -7,8 +11,9 @@
 //! to draw asks this module, instead of demanding every state of every identity.
 //!
 //! # How it fits
-//! `Entity::current_anim` is the only source of `BubbleRenderInstance::anim_state`. It is
-//! written in exactly these places, and each rule below names the capability that gates it:
+//! In `sim_core`, `Entity::current_anim` is the only source of
+//! `BubbleRenderInstance::anim_state`. It is written in exactly these places, and each rule below
+//! names the capability that gates it:
 //!
 //! | State | Writer | Gate |
 //! |---|---|---|
@@ -27,9 +32,10 @@
 //! - The rule reads catalog data only: shapes, speeds, weapons, modes, abilities and
 //!   capabilities. It never names an identity.
 //! - It may over-approximate, never under-approximate: a state it leaves out can never be
-//!   published. `published_actions_tests.rs` checks that against what real worlds emit.
+//!   published. `published_actions_tests.rs` in this crate checks that against what real
+//!   worlds emit.
 
-use crate::catalog::{UnitArchetype, UnitCatalog};
+use sim_core::{UnitArchetype, UnitCatalog};
 use sim_types::{AbilityEffectSpec, AnimState};
 
 /// A set of [`AnimState`]s, stored as one bit per state in declaration order.
@@ -78,55 +84,51 @@ impl ActionSet {
     }
 }
 
-impl UnitArchetype {
-    /// Whether an entity of this archetype can ever be mobile, so that locomotion runs for it.
-    ///
-    /// True when it is mobile by default or when one of its modes clears `is_immobile` (a
-    /// burrow is such a mode: leaving it restores the default stance).
-    #[must_use]
-    pub fn can_ever_move(&self) -> bool {
-        !self.is_immobile_by_default() || self.modes.iter().any(|mode| !mode.is_immobile)
-    }
-
-    /// Whether an entity of this archetype can ever hold a weapon: its own, or one a mode or a
-    /// siege toggle installs.
-    #[must_use]
-    pub fn can_ever_be_armed(&self) -> bool {
-        self.weapon.is_some()
-            || self.ground_weapon.is_some()
-            || self.air_weapon.is_some()
-            || self.modes.iter().any(|mode| {
-                matches!(mode.ground_weapon_override, Some(Some(_)))
-                    || matches!(mode.air_weapon_override, Some(Some(_)))
-            })
-            || self
-                .abilities
-                .iter()
-                .any(|ability| matches!(ability.effect, AbilityEffectSpec::SiegeModeToggle { .. }))
-    }
+/// Whether an entity of `archetype` can ever be mobile, so that locomotion runs for it.
+///
+/// True when it is mobile by default or when one of its modes clears `is_immobile` (a
+/// burrow is such a mode: leaving it restores the default stance).
+#[must_use]
+pub fn can_ever_move(archetype: &UnitArchetype) -> bool {
+    !archetype.is_immobile_by_default() || archetype.modes.iter().any(|mode| !mode.is_immobile)
 }
 
-impl UnitCatalog {
-    /// Every animation state the simulation can publish for an entity of `archetype`.
-    ///
-    /// `archetype` should belong to this catalog: `Constructing` depends on whether any
-    /// archetype here can raise it. See the module table for each rule.
-    #[must_use]
-    pub fn publishable_actions(&self, archetype: &UnitArchetype) -> ActionSet {
-        let raised = archetype.placed_by_ability
-            || self
-                .archetypes()
-                .any(|builder| builder.can_raise(archetype));
-        let mobile = archetype.can_ever_move();
-        let casts =
-            archetype.capabilities.harvester.is_some() || archetype.capabilities.can_construct();
-        ActionSet::EMPTY
-            .with(AnimState::Idle)
-            .with_if(AnimState::Constructing, raised)
-            .with_if(AnimState::Walk, mobile)
-            .with_if(AnimState::Attack, mobile && archetype.can_ever_be_armed())
-            .with_if(AnimState::Cast, casts)
-    }
+/// Whether an entity of `archetype` can ever hold a weapon: its own, or one a mode or a siege
+/// toggle installs.
+#[must_use]
+pub fn can_ever_be_armed(archetype: &UnitArchetype) -> bool {
+    archetype.weapon.is_some()
+        || archetype.ground_weapon.is_some()
+        || archetype.air_weapon.is_some()
+        || archetype.modes.iter().any(|mode| {
+            matches!(mode.ground_weapon_override, Some(Some(_)))
+                || matches!(mode.air_weapon_override, Some(Some(_)))
+        })
+        || archetype
+            .abilities
+            .iter()
+            .any(|ability| matches!(ability.effect, AbilityEffectSpec::SiegeModeToggle { .. }))
+}
+
+/// Every animation state the simulation can publish for an entity of `archetype`.
+///
+/// `archetype` should belong to `catalog`: `Constructing` depends on whether any archetype
+/// there can raise it. See the module table for each rule.
+#[must_use]
+pub fn publishable_actions(catalog: &UnitCatalog, archetype: &UnitArchetype) -> ActionSet {
+    let raised = archetype.placed_by_ability
+        || catalog
+            .archetypes()
+            .any(|builder| builder.can_raise(archetype));
+    let mobile = can_ever_move(archetype);
+    let casts =
+        archetype.capabilities.harvester.is_some() || archetype.capabilities.can_construct();
+    ActionSet::EMPTY
+        .with(AnimState::Idle)
+        .with_if(AnimState::Constructing, raised)
+        .with_if(AnimState::Walk, mobile)
+        .with_if(AnimState::Attack, mobile && can_ever_be_armed(archetype))
+        .with_if(AnimState::Cast, casts)
 }
 
 #[cfg(test)]
@@ -137,7 +139,7 @@ mod tests {
 
     fn shipped() -> UnitCatalog {
         UnitCatalog::from_ron_str_bundle(
-            &crate::test_support::shipped_factions(),
+            &sim_fixtures::shipped_factions(),
             include_str!("../../../assets/catalog/units.ron"),
             include_str!("../../../assets/catalog/structures.ron"),
         )
@@ -167,7 +169,7 @@ mod tests {
     fn no_identity_is_ever_asked_to_die_and_every_one_idles() {
         let catalog = shipped();
         for archetype in catalog.archetypes() {
-            let set = catalog.publishable_actions(archetype);
+            let set = publishable_actions(&catalog, archetype);
             assert!(set.contains(AnimState::Idle), "{}", archetype.slug);
             assert!(!set.contains(AnimState::Die), "{}", archetype.slug);
         }
@@ -182,7 +184,7 @@ mod tests {
         let mut seen = 0;
         for dome in domes {
             seen += 1;
-            let set = catalog.publishable_actions(dome);
+            let set = publishable_actions(&catalog, dome);
             assert!(!set.contains(AnimState::Walk), "{}", dome.slug);
             assert!(!set.contains(AnimState::Attack), "{}", dome.slug);
             assert!(set.contains(AnimState::Constructing), "{}", dome.slug);
@@ -198,7 +200,7 @@ mod tests {
             .find(|a| a.is_immobile_by_default() && a.modes.is_empty() && a.abilities.is_empty())
             .expect("the shipped catalog has an immobile archetype")
             .clone();
-        assert!(!anchored.can_ever_move());
+        assert!(!can_ever_move(&anchored));
 
         let mut moded = anchored.clone();
         moded.modes.push(sim_types::UnitModeSpec {
@@ -233,7 +235,7 @@ mod tests {
             footprint: None,
             footprint_ticks: None,
         });
-        assert!(moded.can_ever_move());
-        assert!(!anchored.can_ever_move());
+        assert!(can_ever_move(&moded));
+        assert!(!can_ever_move(&anchored));
     }
 }

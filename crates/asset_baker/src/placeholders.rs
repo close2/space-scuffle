@@ -51,6 +51,7 @@ use crate::provenance::{
     provenance_path, MediaProvenance, PlaceholderRecord, ProvenanceError, RequiredSet,
     PLACEHOLDER_PROVENANCE_FORMAT_VERSION,
 };
+use crate::published_actions::publishable_actions;
 use serde::{Deserialize, Serialize};
 use sim_core::UnitCatalog;
 use sim_types::AnimState;
@@ -645,8 +646,7 @@ fn plan_entry(
     let archetype = catalog
         .get_by_slug(&slug)
         .ok_or_else(|| PlaceholderError::UnknownSlug { slug: slug.clone() })?;
-    if let Some(state) = catalog
-        .publishable_actions(archetype)
+    if let Some(state) = publishable_actions(catalog, archetype)
         .iter()
         .find(|state| !donor_meta.actions.contains_key(state))
     {

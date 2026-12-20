@@ -13,7 +13,8 @@
 //! # How it fits
 //! `coven_catalog_tests.rs` compares each derived row with its rewritten twin;
 //! `coven_mirror_tests.rs` compares a Coven match's state with the rewritten state of the same
-//! Swarm match. Each test file uses part of this module, so it allows `dead_code`.
+//! Swarm match; `asset_baker`'s `published_actions_tests.rs` (T-C4) compares the states each
+//! twin publishes. Each test file uses part of this module, so it allows `dead_code`.
 //!
 //! # Invariants
 //! - IDs are rewritten only as `Debug` prints them compactly (`UnitTypeId(34)`); callers format
