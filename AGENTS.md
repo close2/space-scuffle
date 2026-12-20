@@ -21,6 +21,8 @@ document, test and scale a large, real-time, deterministic project in Rust.
   - `expect` is permitted only when the immediately preceding code guarantees the invariant, and its message starts
     with `invariant:` and states it. [CI: clippy, C10]
   - A fallible result is never discarded with `let _ =` in the simulation crates. [CI: C12]
+- **Never read, print or commit the .env files or the tmp directory in the repository root:** they hold real
+  credentials. [Procedure]
 
 ### 1.2 Zero Fake Assets, Procedural Stand-Ins, or Silent Workarounds
 - **Never fake media or systems in code.** When a task requires real video (e.g. Veo `.mp4` animations), real 3D
