@@ -15,6 +15,10 @@
 //!   points are connected for one radius class;
 //! - [`CostField`] and [`CostFieldBuilder`]: the integer cost-to-go field (Dijkstra with a
 //!   bucket queue, 8-connected, wall cost), buildable in slices counted in points expanded;
+//! - [`TileGrid`], [`TileComponents`], [`PortalGraph`] and [`CorridorFieldBuilder`]: the
+//!   route layer's coarse level (WP-C4, Amendments 6 (b) and 7): 16×16-point tiles, component
+//!   labels from per-tile regions joined by a union–find over portals, the portal graph with
+//!   its channel search, and cost fields confined to a channel's tiles;
 //! - [`sphere_trace`]: the bounded clearance test of a straight segment;
 //! - [`downhill_aim`]: the bounded walk down a cost field with on-the-fly string pulling.
 //!
@@ -39,6 +43,9 @@ mod chain;
 mod components;
 mod cost_field;
 pub(crate) mod lattice;
+mod portal_graph;
+mod tile_components;
+mod tiles;
 mod trace;
 mod wall_distance;
 
@@ -48,10 +55,13 @@ pub use components::{
     ComponentLabels, RadiusClass, RadiusClasses, CLEARANCE_TOLERANCE, MAX_RADIUS_CLASSES,
 };
 pub use cost_field::{
-    BuildProgress, CostField, CostFieldBuilder, DIAGONAL_STEP_COST, FIELD_WALL_COST_SIXTEENTHS,
-    FIELD_WALL_FADE, STRAIGHT_STEP_COST,
+    BuildProgress, CorridorFieldBuilder, CostField, CostFieldBuilder, DIAGONAL_STEP_COST,
+    FIELD_WALL_COST_SIXTEENTHS, FIELD_WALL_FADE, STRAIGHT_STEP_COST,
 };
 pub use lattice::{FineLattice, WallMask, MAX_LATTICE_SIDE};
+pub use portal_graph::{ChannelSearch, GraphWork, PortalGraph, PortalNode};
+pub use tile_components::{LabelWork, TileComponents};
+pub use tiles::{TileBounds, TileGrid, TILE_SIDE};
 pub use trace::{sphere_trace, Trace, TRACE_MAX_STEPS, TRACE_MIN_STEP, TRACE_TOLERANCE};
 pub use wall_distance::{
     EscapeDirection, EscapeSource, Projection, WallDistanceField, GRADIENT_PROBE,
@@ -109,6 +119,9 @@ pub enum FieldError {
     /// A sliced build was finished before its queue emptied.
     #[error("the cost field build has not finished")]
     BuildUnfinished,
+    /// A channel search was asked of a portal graph with repair jobs still queued.
+    #[error("the portal graph has repair jobs pending")]
+    GraphNotClean,
 }
 
 /// `numerator / denominator` rounded to the nearest integer, halves away from zero (plan §4.1).

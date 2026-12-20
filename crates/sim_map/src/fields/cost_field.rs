@@ -27,10 +27,14 @@
 //! - The cost of a point never exceeds the cost of a passable neighbour plus the step between
 //!   them (property-tested), and the goal is the only point of cost 0.
 
+use std::cmp::Reverse;
+use std::collections::BinaryHeap;
+
 use sim_types::SimScalar;
 
 use super::components::RadiusClass;
 use super::lattice::FineLattice;
+use super::tiles::TileGrid;
 use super::wall_distance::WallDistanceField;
 use super::FieldError;
 
@@ -75,9 +79,26 @@ fn multiplier(field: &WallDistanceField, class: RadiusClass, index: u32) -> u32 
     MULTIPLIER_ONE + FIELD_WALL_COST_SIXTEENTHS * k.unsigned_abs()
 }
 
+/// The cost of the step from `from` to its neighbour `to` for `class` (module documentation,
+/// "Integer forms"): the step's base cost times the mean of the two wall multipliers.
+pub(super) fn step_cost(
+    field: &WallDistanceField,
+    class: RadiusClass,
+    from: u32,
+    to: u32,
+    diagonal: bool,
+) -> u32 {
+    let step = if diagonal {
+        DIAGONAL_STEP_COST
+    } else {
+        STRAIGHT_STEP_COST
+    };
+    step * (multiplier(field, class, from) + multiplier(field, class, to)) / (2 * MULTIPLIER_ONE)
+}
+
 /// Whether the step from `from` to its neighbour `to` is allowed for `class`: `to` passable and,
 /// for a diagonal, both orthogonal neighbours passable.
-fn step_allowed(
+pub(super) fn step_allowed(
     lattice: FineLattice,
     passable: impl Fn(u32) -> bool,
     from: u32,
@@ -317,6 +338,196 @@ impl CostFieldBuilder {
     }
 }
 
+/// A cost-to-go field restricted to a corridor of tiles, built in slices of points expanded
+/// and extendable by more tiles (plan Amendment 2 "What WP-C4 ports", Amendment 6 (b); the
+/// prototype's `RField`).
+///
+/// The search is the cost field's own (same steps, wall cost and corner rule), but only points
+/// of the corridor's tiles are entered; a diagonal step also needs both orthogonal points in
+/// the corridor. Equal costs settle in point order (a binary heap keyed by cost, then point),
+/// so a sliced build expands the same points in the same slices on every target. Once
+/// [`Self::is_ready`], [`Self::field`] holds the exact shortest costs **within the corridor**;
+/// points outside it are unreached.
+#[derive(Debug, Clone)]
+pub struct CorridorFieldBuilder {
+    field: CostField,
+    grid: TileGrid,
+    region: Vec<bool>,
+    closed: Vec<bool>,
+    // PERFORMANCE RATIONALE:
+    // Why: An extension re-queues settled points whose costs lie below the search front, which
+    // Dial's bucket ring (sized by the largest step) cannot hold.
+    // What: A binary heap of (cost, point) pairs, smallest first.
+    // Trade-off: O(log n) per push and pop instead of the ring's O(1).
+    heap: BinaryHeap<Reverse<(u32, u32)>>,
+    expanded: u64,
+}
+
+impl CorridorFieldBuilder {
+    /// Starts a build towards `goal` for `class`, entering only the points of `tiles` and of
+    /// the goal's own tile.
+    ///
+    /// # Errors
+    /// [`FieldError::PointOffLattice`] for a goal off the lattice and
+    /// [`FieldError::GoalBlocked`] for a goal not passable for `class`.
+    pub fn new(
+        walls: &WallDistanceField,
+        class: RadiusClass,
+        goal: u32,
+        tiles: &[u32],
+    ) -> Result<Self, FieldError> {
+        let lattice = walls.lattice();
+        if goal as usize >= lattice.len() {
+            return Err(FieldError::PointOffLattice { index: goal });
+        }
+        if !class.passable(walls, goal) {
+            return Err(FieldError::GoalBlocked { goal });
+        }
+        let grid = TileGrid::new(lattice);
+        let mut region = vec![false; grid.len()];
+        region[grid.tile_of(goal) as usize] = true;
+        for &tile in tiles {
+            if let Some(slot) = region.get_mut(tile as usize) {
+                *slot = true;
+            }
+        }
+        let mut costs = vec![u32::MAX; lattice.len()];
+        costs[goal as usize] = 0;
+        let mut heap = BinaryHeap::new();
+        heap.push(Reverse((0, goal)));
+        Ok(Self {
+            field: CostField {
+                lattice,
+                class,
+                goal,
+                costs,
+            },
+            grid,
+            region,
+            closed: vec![false; lattice.len()],
+            heap,
+            expanded: 0,
+        })
+    }
+
+    /// Whether the queue is empty: every corridor point the goal reaches has its final cost.
+    #[must_use]
+    pub fn is_ready(&self) -> bool {
+        self.heap.is_empty()
+    }
+
+    /// The field as built so far: final costs for the whole corridor once [`Self::is_ready`],
+    /// partial (some costs too high, some points unreached) before.
+    #[must_use]
+    pub const fn field(&self) -> &CostField {
+        &self.field
+    }
+
+    /// Points expanded over the whole build, extensions included.
+    #[must_use]
+    pub const fn expanded(&self) -> u64 {
+        self.expanded
+    }
+
+    /// Whether tile `tile` belongs to the corridor.
+    #[must_use]
+    pub fn contains_tile(&self, tile: u32) -> bool {
+        self.region.get(tile as usize).copied().unwrap_or(false)
+    }
+
+    /// Number of corridor tiles.
+    #[must_use]
+    pub fn tile_count(&self) -> usize {
+        self.region.iter().filter(|&&t| t).count()
+    }
+
+    /// Expands at most `budget` more points; returns how many it expanded. `walls` must be the
+    /// field the build started on.
+    ///
+    /// # Errors
+    /// [`FieldError::LatticeMismatch`] when `walls` covers another lattice.
+    pub fn run(&mut self, walls: &WallDistanceField, budget: u64) -> Result<u64, FieldError> {
+        if walls.lattice() != self.field.lattice {
+            return Err(FieldError::LatticeMismatch);
+        }
+        let mut spent = 0_u64;
+        while spent < budget {
+            let Some(Reverse((cost, point))) = self.heap.pop() else {
+                break;
+            };
+            if cost > self.field.costs[point as usize] {
+                continue;
+            }
+            self.expand(walls, point, cost);
+            spent += 1;
+        }
+        self.expanded += spent;
+        Ok(spent)
+    }
+
+    fn allowed(&self, walls: &WallDistanceField, point: u32) -> bool {
+        self.region[self.grid.tile_of(point) as usize] && self.field.class.passable(walls, point)
+    }
+
+    fn expand(&mut self, walls: &WallDistanceField, point: u32, cost: u32) {
+        self.closed[point as usize] = true;
+        let lattice = self.field.lattice;
+        let class = self.field.class;
+        for (neighbour, diagonal) in lattice.neighbours(point) {
+            if !step_allowed(
+                lattice,
+                |p| self.allowed(walls, p),
+                point,
+                neighbour,
+                diagonal,
+            ) {
+                continue;
+            }
+            let total = cost + step_cost(walls, class, point, neighbour, diagonal);
+            if total < self.field.costs[neighbour as usize] {
+                self.field.costs[neighbour as usize] = total;
+                self.heap.push(Reverse((total, neighbour)));
+            }
+        }
+    }
+
+    /// Adds `tiles` to the corridor and re-queues every settled point beside them, so the next
+    /// [`Self::run`] carries the costs into the new tiles. Returns the points re-queued.
+    pub fn extend(&mut self, tiles: &[u32]) -> u32 {
+        let lattice = self.field.lattice;
+        let mut requeued = 0;
+        let mut added = Vec::new();
+        for &tile in tiles {
+            if let Some(slot) = self.region.get_mut(tile as usize) {
+                if !*slot {
+                    *slot = true;
+                    added.push(tile);
+                }
+            }
+        }
+        for tile in added {
+            let b = self.grid.bounds(tile);
+            let (x0, y0) = (i64::from(b.x0) - 1, i64::from(b.y0) - 1);
+            let (x1, y1) = (i64::from(b.x0 + b.width), i64::from(b.y0 + b.height));
+            for y in y0..=y1 {
+                for x in x0..=x1 {
+                    let ring = x == x0 || x == x1 || y == y0 || y == y1;
+                    let Some(point) = lattice.index(x, y).filter(|_| ring) else {
+                        continue;
+                    };
+                    if self.closed[point as usize] {
+                        self.closed[point as usize] = false;
+                        self.heap
+                            .push(Reverse((self.field.costs[point as usize], point)));
+                        requeued += 1;
+                    }
+                }
+            }
+        }
+        requeued
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -440,6 +651,68 @@ mod tests {
         assert_eq!(costs.downhill(12), None);
         // From (2, 0): (1, 1) and (3, 1) cost 14, (2, 1) costs 10.
         assert_eq!(costs.downhill(2), Some(7));
+        Ok(())
+    }
+
+    fn walled_room() -> Result<WallDistanceField, FieldError> {
+        let mut mask = WallMask::open(FineLattice::with_points(40, 40)?);
+        for y in 0..30 {
+            mask.set(y * 40 + 18);
+        }
+        Ok(WallDistanceField::build(&mask))
+    }
+
+    #[test]
+    fn a_corridor_of_every_tile_equals_the_whole_field_in_any_slices() -> Result<(), FieldError> {
+        let walls = walled_room()?;
+        let goal = 5 * 40 + 30;
+        let whole = CostField::build(&walls, zero(), goal)?;
+        let all: Vec<u32> = (0..9).collect();
+        for budget in [1_u64, 17, 256, u64::MAX] {
+            let mut corridor = CorridorFieldBuilder::new(&walls, zero(), goal, &all)?;
+            let mut slices = 0_u32;
+            while !corridor.is_ready() {
+                assert!(corridor.run(&walls, budget)? <= budget);
+                slices += 1;
+            }
+            assert_eq!(corridor.field().costs, whole.costs, "budget {budget}");
+            assert_eq!(
+                corridor.expanded(),
+                corridor.run(&walls, 0)? + corridor.expanded()
+            );
+            assert!(slices >= 1);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn an_extended_corridor_equals_one_built_with_the_tiles_at_once() -> Result<(), FieldError> {
+        let walls = walled_room()?;
+        let goal = 5 * 40 + 30;
+        let mut grown = CorridorFieldBuilder::new(&walls, zero(), goal, &[1, 2])?;
+        grown.run(&walls, u64::MAX)?;
+        assert_eq!(
+            grown.field().cost(5 * 40 + 2),
+            None,
+            "tile 0 is outside the corridor"
+        );
+        assert!(!grown.contains_tile(0));
+        assert!(grown.extend(&[0, 3, 4, 5]) > 0);
+        assert!(!grown.is_ready());
+        grown.run(&walls, u64::MAX)?;
+        let mut once = CorridorFieldBuilder::new(&walls, zero(), goal, &[0, 1, 2, 3, 4, 5])?;
+        once.run(&walls, u64::MAX)?;
+        assert_eq!(grown.field().costs, once.field().costs);
+        assert_eq!(grown.tile_count(), 6);
+        assert_eq!(
+            grown.extend(&[0]),
+            0,
+            "a tile already in the corridor adds nothing"
+        );
+        assert_eq!(
+            CorridorFieldBuilder::new(&walls, zero(), 18, &[]).map(|c| c.tile_count()),
+            Err(FieldError::GoalBlocked { goal: 18 })
+        );
         Ok(())
     }
 }

@@ -12,6 +12,11 @@
 //!   pipeline before WP-C5 reports a [`CleanroomError`] each tick and never falls back to
 //!   another pipeline.
 //!
+//! Work package WP-C4 adds [`route`], layer 1: the per-player belief, component labels and
+//! portal graph per radius class, the corridor-field cache keyed (player, belief version,
+//! radius class, goal) and the budgeted route work. No tick calls it yet (the intent layer,
+//! WP-C7, and the tick integration, WP-C5, come first); its tests drive it directly.
+//!
 //! Work package WP-C1 added its **pure** fixed-point kernels, which no tick calls yet:
 //! - [`fixed`]: division and shift rounding rules, Q32.32 products, the id-derived fallback
 //!   direction;
@@ -33,6 +38,7 @@ pub mod layers;
 pub mod memory;
 mod place_count_table;
 pub mod places;
+pub mod route;
 pub mod snapshot;
 
 use crate::world::SimWorld;

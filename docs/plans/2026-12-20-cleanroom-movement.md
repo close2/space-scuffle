@@ -952,3 +952,66 @@ golden or default-pipeline change. Decisions:
   `Cleanroom`'s at WP-C5.
 - **A8-8. Stale citations.** `cleanroom/arcs.rs` → Amendment 3 A3-5, `cleanroom/fixed.rs` → Amendment 3 A3-2,
   `fields/lattice.rs` → Amendment 4 A4-1; the fields' other "plan D-5" citations now name D-5′.
+
+## Amendment 9 (WP-C4, 2026-12-20, branch `cleanroom-wp6`): the route layer as built
+
+WP-C4 of Amendment 6 (b) and Amendment 7, built on branch `cleanroom-wp6` (from `cleanroom-wp5` with `cleanroom-p1c`
+merged). New: `sim_map::fields::{tiles, tile_components, portal_graph}`, `CorridorFieldBuilder` in
+`fields/cost_field.rs`, `WallMask::for_each_changed_point`, and `sim_core::movement::cleanroom::route`
+(`RouteLayer`). No checksum, golden or default-pipeline change. Decisions:
+
+- **A9-1. Tiles on the corner lattice.** A tile is 16×16 lattice points (4×4 world units, A4-1's lattice); a
+  `4w + 1`-point side leaves a last tile one point wide. Portals, regions and corridors are defined on these tiles
+  exactly as the prototype defines them on its cells.
+- **A9-2. Channel search: a target is reached only from its own region of its tile (deviation from the prototype).**
+  The prototype offers each node's octile estimate to every target of the node's tile, even one behind a wall inside
+  the tile; its corridor then misses the target and the unit waits for an extension or steers straight. On the shipped
+  canyon (`route_graph_tests.rs`, 93 start/goal pairs, radius 0.375) one pair stayed unreached even after three
+  ring extensions. Here a node offers its estimate only to targets in the same local region of the tile
+  (`TileComponents::local_region`, the labels of the same belief and class), and a target in the goal's tile is skipped
+  only when it shares the goal's region. Result on the same 93 pairs: every corridor reaches its target with no
+  extension, its cost is within 5 % of the whole-map field's at every start, and corridors plus searches expand 7.5 %
+  of the whole-map fields' points. It is a fix of the search's target rule, not a new algorithm; porting it back to
+  `coarse.js` is proposed for the next prototype step (not required by any bar).
+- **A9-3. Corridor field.** `CorridorFieldBuilder` uses the cost field's steps, wall cost and corner rule but a binary
+  heap keyed (cost, point) instead of Dial's ring, because an extension re-queues settled points below the search
+  front (`PERFORMANCE RATIONALE`). With every tile in the corridor it equals `CostField::build` exactly, in any
+  slicing; an extended corridor equals one built with the added tiles at once (unit tests).
+- **A9-4. Labels and repair as prototyped.** `TileComponents` keeps every point's local label (two bytes) and reads
+  an edge's portals from them instead of separate border arrays (the same data). The relabel runs at once inside the
+  belief change (Amendment 7). Dirty padding: `⌈(c + 32)/16⌉` lattice steps for the labels (the prototype's
+  `⌈(r + 0.5)/0.25⌉`), `⌈(c + 64 + 32)/16⌉` for the graph (wall fade added). The graph rescans every portal per change
+  (as `TileGraph.rescan`) and queues one job per node of each dirty tile and of each tile whose node points moved;
+  jobs run from the tick budget, searches wait until the graph is clean. A repaired graph equals one built fresh on the
+  new belief (`route_graph_tests.rs`, four classes, three reveals).
+- **A9-5. Wall distance per belief change.** The belief's `WallDistanceField` is rebuilt whole on each change (WP-C3's
+  EDT), outside the budget, as in the prototype (which re-finalises its grid). An incremental EDT is out of scope;
+  WP-C5 measures the cost on the 256×256 rows.
+- **A9-6. Not wired into `SimWorld` yet.** `RouteLayer` is world-free (belief, labels, graphs, the field cache keyed
+  `FieldKey { player, version, class, goal }` per D-5′, one queue, one budget); the route arm of
+  `cleanroom::layers` stays a stub because the intent stub (WP-C7) errors before it, and the harness keeps refusing
+  `--pipeline cleanroom`. **WP-C5 decides** where the layer lives (`MovementWorkspace`, built lazily only under
+  `Cleanroom`, so other pipelines pay no load cost), feeds the belief from `update_known_structures` and Hold Position
+  changes (`update_belief`), and calls `tick()` once per tick before any unit routes. The layer is a cache of hashed
+  state plus build progress; if WP-C5 keeps it across ticks it must either rebuild it identically on load or hash the
+  progress (schema rule).
+- **A9-7. Budget accounting.** Graph jobs, goal-tile searches (orders and extensions) and corridor-field points count
+  against `ROUTE_BUDGET_POINTS` (8192); abstract node pops do not (as P-1). A job, search or extension starts only
+  with a whole tile (256 points) left, so a tick never exceeds the budget (`RouteError::BudgetExceeded` guards it;
+  tested with repairs in flight). Order: graph jobs (player, class), then fields in request order.
+- **A9-8. T-F4 as built.** Route-only (no steer/contact yet): twelve units walking as points round a wall under budgets
+  1024, 2048 and unlimited. Same budget twice → identical trace (modes, directions, remaining distances, points per
+  tick). Across budgets the finished group field is identical; the documented difference is the number of queries
+  answered "not ready" (strictly fewer with more budget; 12 with unlimited, the one tick before the first build).
+- **A9-9. Not ported here.** The 256×256 `bigmap.js` scenes (§8 names none for WP-C4; §7 gives the 256×256 rows to
+  WP-C5, which needs this layer), and `P.stale` (off in the prototype). Measurement counters (`RouteStats`,
+  `order_work`) exist for WP-C5's P-1-style rows.
+- **A9-10. Bug rows.** §13.1's navmesh route rows (B-141, B-146, B-149, B-154, B-255, B-258, B-259, B-267, B-397) are
+  marked "planned: cleanroom movement (route)" in `DESIGN.md` §4; WP-C8 closes or restates them with evidence.
+- **A9-11. Extension walk joins tiles by an edge (deviation from the prototype).** The prototype's `extAttach` walk
+  steps to all eight tile neighbours, so it can join a stray tile to the corridor at a corner only; a field cannot
+  cross a tile corner (a diagonal step needs both orthogonal points in the corridor), and the unit keeps steering
+  straight until it reaches another cell. Here every diagonal step of the walk also adds its two orthogonal tiles
+  (`PortalGraph::attach`). Found by `cleanroom_route_tests.rs` (a stray unit south-west of a group: attached, still
+  unreached). Reach is unchanged (still at most four steps, Chebyshev); porting it back to `coarse.js` is proposed
+  with A9-2.

@@ -273,7 +273,7 @@ impl ComponentLabels {
 }
 
 /// Squared distance between point `index` and `target`, in squared raw Q32.32 units.
-fn squared_raw_distance(lattice: FineLattice, index: u32, target: SimVec2) -> i128 {
+pub(super) fn squared_raw_distance(lattice: FineLattice, index: u32, target: SimVec2) -> i128 {
     let p = lattice.position(index);
     let dx = i128::from(p.x.raw()) - i128::from(target.x.raw());
     let dy = i128::from(p.y.raw()) - i128::from(target.y.raw());

@@ -259,6 +259,32 @@ impl WallMask {
         Ok(())
     }
 
+    /// Calls `f` with every point whose wall bit differs between this mask and `other`, in
+    /// increasing index order. The route layer derives its dirty tiles from these points on a
+    /// belief change (plan `2026-12-20-cleanroom-movement` Amendment 7).
+    ///
+    /// # Errors
+    /// [`FieldError::LatticeMismatch`] when the two masks cover different lattices.
+    pub fn for_each_changed_point(
+        &self,
+        other: &Self,
+        mut f: impl FnMut(u32),
+    ) -> Result<(), FieldError> {
+        if self.lattice != other.lattice {
+            return Err(FieldError::LatticeMismatch);
+        }
+        for (word_index, (mine, theirs)) in self.words.iter().zip(&other.words).enumerate() {
+            let mut diff = mine ^ theirs;
+            while diff != 0 {
+                let bit = diff.trailing_zeros();
+                diff &= diff - 1;
+                let index = word_index * 64 + bit as usize;
+                f(u32::try_from(index).unwrap_or(u32::MAX));
+            }
+        }
+        Ok(())
+    }
+
     /// Stamps a structure's or resource node's shape (module invariants).
     pub fn stamp_footprint(&mut self, footprint: &PlacedFootprint) {
         for_each_footprint_wall_point(footprint, FINE_STEPS_PER_CELL as usize, |x, y| {

@@ -1,0 +1,349 @@
+//! # Integration Test: the clean-room route layer (layer 1)
+//!
+//! # Responsibility
+//! Plan `2026-12-20-cleanroom-movement` WP-C4, through the public API of
+//! `sim_core::movement::cleanroom::route`, on real `GameMap` terrain:
+//! - **T-F4** (budget independence within a budget): a group walking round a wall as points,
+//!   driven only by route answers, gives the identical trace when run twice with the same
+//!   budget; across budgets 1×, 2× and unlimited the finished field is identical and the
+//!   documented difference is only how many queries were answered "not ready" (fewer with a
+//!   larger budget);
+//! - the budget is never exceeded, including ticks with graph repair after a belief change;
+//! - the field cache is keyed by belief version: a reveal drops the field, the next one is
+//!   built on the new belief, and a no-op reveal keeps it;
+//! - one field serves a whole group; a stray unit gets an extension; a goal in another
+//!   component is snapped; the labels after belief changes equal the whole-map flood.
+//!
+//! # How it fits
+//! No tick calls the route layer before WP-C5 (the intent layer comes first), so these tests are
+//! its only world-free callers; `sim_map`'s `route_graph_tests.rs` covers the coarse level.
+//!
+//! # Invariants
+//! Integer only; units walk as points (no contact, no clamp): the tests are about the route.
+
+use sim_core::movement::cleanroom::route::{
+    GroupGoal, RouteBudget, RouteError, RouteLayer, RouteMode, RouteQuery, ROUTE_BUDGET_POINTS,
+};
+use sim_map::fields::{ComponentLabels, RadiusClass, RadiusClasses, WallMask};
+use sim_map::{CellFlags, CliffLevel, GameMap, MapCell, PlacedFootprint, StructureFootprint};
+use sim_types::{EntityId, SimScalar, SimVec2};
+
+type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+/// Radius 0.375 world units (24/64), the prototype's runner and rifle.
+fn runner() -> Result<RadiusClass, Box<dyn std::error::Error>> {
+    Ok(RadiusClass::from_terrain_radius(SimScalar::from_raw(
+        24 << 26,
+    ))?)
+}
+
+/// A 32×24-cell map with a wall at x = 16 from y = 0 to 17 (a 6-cell gap at the north end)
+/// and a block of rock in the west half.
+fn wall_map() -> Result<GameMap, Box<dyn std::error::Error>> {
+    let mut map = GameMap::new(32, 24, MapCell::default_ground(CliffLevel(1)))?;
+    for y in 0..18 {
+        map.cell_mut(16, y)?.flags = CellFlags::empty();
+    }
+    for y in 8..12 {
+        for x in 6..9 {
+            map.cell_mut(x, y)?.flags = CellFlags::empty();
+        }
+    }
+    Ok(map)
+}
+
+fn layer(budget: RouteBudget) -> Result<RouteLayer, Box<dyn std::error::Error>> {
+    let terrain = WallMask::terrain(&wall_map()?)?;
+    let classes = RadiusClasses::from_radii([SimScalar::from_raw(24 << 26)])?;
+    Ok(RouteLayer::new(&terrain, classes, 2, budget)?)
+}
+
+fn at(x: i32, y: i32) -> SimVec2 {
+    SimVec2::from_i32(x, y)
+}
+
+/// One recorded tick: points expanded, then every unit's (mode, direction, remaining).
+type TickTrace = (u64, Vec<(RouteMode, SimVec2, SimScalar)>);
+
+/// Twelve units west of the wall walk towards a group goal east of it, a quarter unit per
+/// tick along their route direction, for `ticks` ticks.
+fn walk(routes: &mut RouteLayer, ticks: u32) -> Result<(Vec<TickTrace>, Vec<SimVec2>), RouteError> {
+    let class = RadiusClass::from_terrain_radius(SimScalar::from_raw(24 << 26))?;
+    let mut units: Vec<SimVec2> = (0..12)
+        .map(|i| at(3 + (i % 4) * 2, 3 + (i / 4) * 2))
+        .collect();
+    let goal = at(26, 4);
+    let step = SimScalar::from_raw(1 << 30);
+    let mut trace = Vec::new();
+    for _ in 0..ticks {
+        let used = routes.tick()?;
+        let members = units.clone();
+        let mut answers = Vec::new();
+        for unit in &mut units {
+            let query = RouteQuery {
+                position: *unit,
+                class,
+                goal,
+                group: Some(GroupGoal {
+                    goal,
+                    members: &members,
+                }),
+            };
+            let answer = routes.route(0, &query)?;
+            if answer.remaining > step {
+                *unit += answer.direction * step;
+            }
+            answers.push((answer.mode, answer.direction, answer.remaining));
+        }
+        trace.push((used, answers));
+    }
+    Ok((trace, units))
+}
+
+#[test]
+fn t_f4_same_budget_same_trace_and_budgets_differ_only_in_waiting() -> TestResult {
+    let goal_point = layer(RouteBudget::Unlimited)?
+        .walls(0)?
+        .lattice()
+        .nearest_point(at(26, 4));
+    let mut not_ready = Vec::new();
+    let mut fields = Vec::new();
+    let mut extensions = Vec::new();
+    for budget in [
+        RouteBudget::PointsPerTick(1024),
+        RouteBudget::PointsPerTick(2048),
+        RouteBudget::Unlimited,
+    ] {
+        let (first, end_a) = walk(&mut layer(budget)?, 160)?;
+        let mut again = layer(budget)?;
+        let (second, end_b) = walk(&mut again, 160)?;
+        assert_eq!(
+            first, second,
+            "{budget:?}: the same budget gives the same trace"
+        );
+        assert_eq!(end_a, end_b);
+        if let RouteBudget::PointsPerTick(points) = budget {
+            assert!(first.iter().all(|(used, _)| *used <= points), "{budget:?}");
+            assert!(again.stats().worst_tick <= points);
+        }
+        // Everyone ends at the goal, round the wall.
+        for unit in &end_a {
+            assert!(
+                (*unit - at(26, 4)).length() < SimScalar::from_i32(2),
+                "{budget:?}: {unit:?}"
+            );
+        }
+        let field = again
+            .ready_field(0, runner()?, goal_point)
+            .ok_or("the group's field is ready")?;
+        fields.push(field.clone());
+        not_ready.push(again.stats().not_ready);
+        extensions.push(again.stats().extensions);
+        assert_eq!(again.stats().fields_started, 1, "one field for the group");
+    }
+    assert_eq!(
+        fields[0], fields[1],
+        "the finished field does not depend on the budget"
+    );
+    assert_eq!(fields[1], fields[2]);
+    assert!(
+        not_ready[0] > not_ready[1] && not_ready[1] > not_ready[2],
+        "{not_ready:?}"
+    );
+    // Unlimited: every unit waits the one tick before the first build, and a unit outside the
+    // corridor one more tick for its extension.
+    assert_eq!(
+        not_ready[2],
+        12 + extensions[2],
+        "{not_ready:?} {extensions:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn the_budget_holds_through_belief_changes_and_repairs() -> TestResult {
+    let mut routes = layer(RouteBudget::PointsPerTick(ROUTE_BUDGET_POINTS / 16))?;
+    let class = runner()?;
+    let mut position = at(3, 3);
+    for tick in 0..200_u32 {
+        if tick % 40 == 10 {
+            let id = EntityId(tick);
+            let footprint =
+                PlacedFootprint::new((20 + tick / 40, 6), StructureFootprint::square(2, 2));
+            assert!(routes.update_belief(0, |b| b.reveal_structure(id, footprint))?);
+        }
+        let used = routes.tick()?;
+        assert!(used <= ROUTE_BUDGET_POINTS / 16, "tick {tick}: {used}");
+        let answer = routes.route(
+            0,
+            &RouteQuery {
+                position,
+                class,
+                goal: at(26, 4),
+                group: None,
+            },
+        )?;
+        position += answer.direction * SimScalar::from_raw(1 << 30);
+    }
+    let stats = routes.stats();
+    assert!(stats.maintenance_points > 0, "repairs ran from the budget");
+    assert_eq!(stats.belief_changes, 5);
+    assert!(stats.worst_tick <= ROUTE_BUDGET_POINTS / 16);
+    Ok(())
+}
+
+#[test]
+fn a_reveal_invalidates_the_field_and_a_no_op_does_not() -> TestResult {
+    let mut routes = layer(RouteBudget::Unlimited)?;
+    let class = runner()?;
+    let query = RouteQuery {
+        position: at(3, 3),
+        class,
+        goal: at(26, 4),
+        group: None,
+    };
+    let goal_point = routes.walls(0)?.lattice().nearest_point(at(26, 4));
+    assert_eq!(routes.route(0, &query)?.mode, RouteMode::NotReady);
+    routes.tick()?;
+    let before = routes.route(0, &query)?;
+    assert_eq!(before.mode, RouteMode::Field);
+    let version = routes.belief(0)?.version();
+    // A structure in the gap: the walk round it is longer.
+    let gap = PlacedFootprint::new((15, 19), StructureFootprint::square(3, 3));
+    assert!(routes.update_belief(0, |b| b.reveal_structure(EntityId(9), gap))?);
+    assert_eq!(routes.belief(0)?.version(), version + 1);
+    assert!(
+        routes.ready_field(0, class, goal_point).is_none(),
+        "the old version's field is gone"
+    );
+    assert_eq!(routes.route(0, &query)?.mode, RouteMode::NotReady);
+    routes.tick()?;
+    let after = routes.route(0, &query)?;
+    assert_eq!(after.mode, RouteMode::Field);
+    assert!(
+        after.remaining > before.remaining,
+        "{:?} vs {:?}",
+        after.remaining,
+        before.remaining
+    );
+    // The other player has not seen it: its belief and fields are untouched.
+    assert_eq!(routes.belief(1)?.version(), 0);
+    // Seeing the same structure again changes nothing and keeps the field.
+    assert!(!routes.update_belief(0, |b| b.reveal_structure(EntityId(9), gap))?);
+    assert!(routes.ready_field(0, class, goal_point).is_some());
+    assert_eq!(routes.stats().fields_started, 2);
+    Ok(())
+}
+
+#[test]
+fn labels_after_belief_changes_equal_the_flood() -> TestResult {
+    let mut routes = layer(RouteBudget::Unlimited)?;
+    let class = runner()?;
+    let shapes = [((15, 19), 3), ((4, 4), 2), ((20, 10), 4)];
+    for (i, &((x, y), size)) in shapes.iter().enumerate() {
+        let footprint = PlacedFootprint::new((x, y), StructureFootprint::square(size, size));
+        let id = EntityId(u32::try_from(i)?);
+        routes.update_belief(1, |b| b.reveal_structure(id, footprint))?;
+        let walls = routes.walls(1)?;
+        let oracle = ComponentLabels::build(walls, class);
+        let labels = routes.components(1, class)?;
+        let n = u32::try_from(walls.lattice().len())?;
+        for a in (0..n).step_by(7) {
+            for b in [0, n / 3, n / 2, n - 1] {
+                let same_oracle = oracle.label(a) != 0 && oracle.label(a) == oracle.label(b);
+                let same_tiles =
+                    labels.component(a) != 0 && labels.component(a) == labels.component(b);
+                assert_eq!(same_oracle, same_tiles, "points {a}, {b} after reveal {i}");
+            }
+            assert_eq!(oracle.label(a) == 0, labels.component(a) == 0);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_goal_in_another_component_is_snapped_into_the_units() -> TestResult {
+    let mut routes = layer(RouteBudget::Unlimited)?;
+    let class = runner()?;
+    // The goal lies inside the rock block (cells 6..9 × 8..12).
+    let answer = routes.route(
+        0,
+        &RouteQuery {
+            position: at(3, 3),
+            class,
+            goal: at(7, 10),
+            group: None,
+        },
+    )?;
+    assert!(answer.snapped);
+    let walls = routes.walls(0)?;
+    let labels = routes.components(0, class)?;
+    let start = walls.lattice().nearest_point(at(3, 3));
+    let snapped = walls.lattice().nearest_point(answer.goal);
+    assert_eq!(labels.component(snapped), labels.component(start));
+    assert!((answer.goal - at(7, 10)).length() <= SimScalar::from_i32(2));
+    Ok(())
+}
+
+#[test]
+fn a_stray_unit_gets_an_extension_then_follows_the_field() -> TestResult {
+    let mut routes = layer(RouteBudget::Unlimited)?;
+    let class = runner()?;
+    let goal = at(26, 4);
+    let members = [at(3, 3)];
+    let group = Some(GroupGoal {
+        goal,
+        members: &members,
+    });
+    routes.route(
+        0,
+        &RouteQuery {
+            position: at(3, 3),
+            class,
+            goal,
+            group,
+        },
+    )?;
+    routes.tick()?;
+    // A unit of the same group far from the corridor (south-west, behind the rock).
+    let stray = RouteQuery {
+        position: at(2, 21),
+        class,
+        goal,
+        group,
+    };
+    let first = routes.route(0, &stray)?;
+    assert_eq!(first.mode, RouteMode::NotReady);
+    routes.tick()?;
+    let second = routes.route(0, &stray)?;
+    assert_eq!(second.mode, RouteMode::Field);
+    let stats = routes.stats();
+    assert_eq!(stats.fields_started, 1);
+    assert!(stats.extensions >= 1);
+    Ok(())
+}
+
+#[test]
+fn unknown_players_and_classes_are_typed_errors() -> TestResult {
+    let mut routes = layer(RouteBudget::Unlimited)?;
+    let query = RouteQuery {
+        position: at(3, 3),
+        class: runner()?,
+        goal: at(5, 5),
+        group: None,
+    };
+    assert_eq!(routes.route(7, &query), Err(RouteError::UnknownPlayer(7)));
+    assert!(routes.update_belief(7, |_| ()).is_err());
+    let other = RadiusClass::from_terrain_radius(SimScalar::ONE)?;
+    assert!(matches!(
+        routes.route(
+            0,
+            &RouteQuery {
+                class: other,
+                ..query
+            }
+        ),
+        Err(RouteError::UnknownClass(64))
+    ));
+    Ok(())
+}
