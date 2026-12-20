@@ -312,9 +312,17 @@ use std::collections::BTreeMap;
 /// option tag then the point), after `target`; and the merge command, `UnitOrder::Merge`, as tag
 /// 33 then its partner as an option (plan `2026-12-15-hellbat-archon-battlecruiser` §6, D-5, D-7,
 /// D-8).
+/// Schema 98 adds each entity's clean-room state, `Entity::cleanroom` (its mode tag — 0 `Idle`,
+/// 1 `Move`, 2 `Attack`, 3 `Wait` — intent direction, want-speed (`SimScalar` raw), commitment
+/// (an option tag, then its side tag — 0 `Left`, 1 `Right` — kind tag — 0 `Hard`, 1 `Soft` —
+/// origin, wall flips (a `u8`), boxed ticks and soft ticks left (each a `u16`)), trap back-off
+/// (a `u8` level and a `u16` countdown), latched wait (a `bool`), retarget clock (a `u16`) and
+/// assigned place (an option tag, then its target id, index (a `u16`) and row (a `u8`))), after
+/// `holds` (plan `2026-12-20-cleanroom-movement` §2.2, WP-C2). 95–97 are taken by the
+/// heal-repair and Horizon trial branches in flight.
 /// The numbers are provisional (86 is the cloak/Thor build's, now on this branch's base) and each
 /// step renumbers to the next free number at merge.
-pub const CHECKSUM_SCHEMA_VERSION: u32 = 94;
+pub const CHECKSUM_SCHEMA_VERSION: u32 = 98;
 
 // PERFORMANCE RATIONALE:
 // Why: Serializing a complete world into a temporary byte vector allocates per checksum.

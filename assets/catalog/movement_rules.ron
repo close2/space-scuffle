@@ -74,6 +74,24 @@
 //   above one contact iteration's largest friend step (9/20 of the radius), proportional to the
 //   unit, and the largest round fraction whose full margin needs no more than 5r of far clearance.
 //   Honoured under the Horizon pipeline only; absent reads 0 (the uniform margin).
+// - `pipeline: Cleanroom` (plan `docs/plans/2026-12-20-cleanroom-movement.md` D-1): the five-layer
+//   clean-room pipeline; it needs the `cleanroom` section below. Until its work package WP-C5
+//   builds the layers, a tick under it reports a movement diagnostic and moves no unit.
+//
+// `cleanroom` (optional; required when `pipeline` is Cleanroom): the product rules of the
+// clean-room pipeline (plan `docs/plans/2026-12-20-cleanroom-movement.md` §5.2, sanctioned
+// deviations D-epsilon-1 and D-epsilon-3 of `docs/questions/closed/0052-sanctioned-sc2-deviations.md`).
+// Read only under that pipeline; the values are the prototype's (`tools/prototypes/movement/`).
+// - `moving_overlap_permille` (D-epsilon-1, prototype `soft` 0.12): two moving friends may overlap
+//   by this many thousandths of their radius sum; everyone else is separated exactly. 0 to 999.
+// - `anchored_slide_mobility_permille` (D-epsilon-3, prototype `nudge` 0.3): the share of a
+//   friend's push an anchored attacker takes, as rotation about its target that keeps its range
+//   exactly. 0 to 1000.
+// - `anchored_slide_milli_per_tick` (D-epsilon-3, prototype cap 0.04): the most an anchored attacker
+//   slides per tick when its pusher is not anchored, in thousandths of a world unit. 0 to 250
+//   (one cell of the quarter-unit fine grid).
+// - `look_ahead_milli` (prototype `look` 3.0): the distance within which steering considers
+//   neighbours, in thousandths of a world unit. 1 to 65535.
 // Validated at load: iterations >= 1, 0 < dead_band_permille < moving_overlap_permille < 1000,
 // side_horizon_factor >= 1, iterations <= crowd_iterations <= 1000, crowd_depth >= 1 and
 // open_corner_margin_permille <= 1000.
@@ -97,5 +115,11 @@
         crowd_iterations: 21,
         crowd_depth: 12,
         open_corner_margin_permille: 500,
+    ),
+    cleanroom: (
+        moving_overlap_permille: 120,
+        anchored_slide_mobility_permille: 300,
+        anchored_slide_milli_per_tick: 40,
+        look_ahead_milli: 3000,
     ),
 )

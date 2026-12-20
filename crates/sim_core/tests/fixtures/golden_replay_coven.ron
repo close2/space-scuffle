@@ -57,7 +57,7 @@
     // trace-identity probe left every checkpoint identical at schema 93 with all of them
     // unhashed, and no unit of the three analogues, no Hellion morph and no merge is in this
     // replay (evidence §1 V-10, §4).
-    checksum_schema: 94,
+    checksum_schema: 98,
     seed: 0xC0E7_2026_1209,
     total_ticks: 600,
     checkpoint_interval: 50,
@@ -87,17 +87,17 @@
         (tick: 540, squads: ["swarm_pack", "swarm_line"], order: Stop),
     ],
     checksums: [
-        0xb7492e4581ac52d7,
-        0x90629559c7e677cc,
-        0x1f43468f63cf3be0,
-        0x1c15019c131da1e6,
-        0xc0b4a842a925b81c,
-        0x1ec6c2b29e85a2cd,
-        0x77c6b9b0d5b0e893,
-        0xbde8897d9e444d22,
-        0x9070b168dcc7669a,
-        0x5fc7df47673f6e42,
-        0x4ffc019e3e7dbe7c,
-        0xcc880d9970210d54,
+        0x043722125276792d,
+        0x20a5812a384219ca,
+        0x9648b258dcee99fa,
+        0xd97241d850390409,
+        0xd86fc218aa3b1206,
+        0x24226131fab9a4ad,
+        0x388a90eafa79eddd,
+        0x3bfb1ed838a27cab,
+        0xcfeeaf42d3bbf813,
+        0x36b672b769582044,
+        0xcf427965c4eeb08a,
+        0xaac1a7ee96b9e7f3,
     ],
 )
