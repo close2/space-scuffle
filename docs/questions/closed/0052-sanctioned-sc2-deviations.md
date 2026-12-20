@@ -113,3 +113,20 @@ option (c), which closes B-189's `cross` part in the bug register of `DESIGN.md`
   (`D-H21`, §50) stopped, and the best successor, `D-H22` (§51), reached the crowded families and could not be
   narrowed without a fitted threshold (Q0162). No rule is planned; changing D-β (Q0229 (b)) would reopen it.
 
+
+## Addendum (2026-12-20): clean-room movement rule changes, from Q0260
+
+Sanctioned by the owner's answer to [Q0260](0260-cleanroom-movement.md), item 3 (DESIGN.md §4 of
+`docs/research/movement-cleanroom/` in full), for plan `docs/plans/2026-12-20-cleanroom-movement.md`. They apply under
+the clean-room pipeline (`MovementPipeline::Cleanroom`) and replace D-α, D-β and D-δ when it becomes the default
+(plan WP-C8); under the other pipelines nothing changes. Unchanged and firm: a unit on Hold Position is never moved
+by anyone, and enemies never push each other.
+
+| ID | Deviation | Replaces |
+|---|---|---|
+| **D-ε1** | Two *moving* friends may overlap by up to 12 % of their radius sum; every other pair (idle, waiting, anchored, holding, enemy) is resolved to exact contact. Peaks above 12 % for a few pair-ticks inside tight chokes are accepted (terrain wins over separation). | D-α (about 5 % moving, 1 % at rest) |
+| **D-ε2** | Push order is decided by *state* first — Hold Position > anchored attacker > moving > idle/waiting ("idle units lose") — and by the authored per-type push priority only between friends of equal state. | the uniform per-type priority |
+| **D-ε3** | A friend may only slide an anchored attacker *around its target at constant range* (never radially), at most 0.04 world units per tick when the pusher is not itself anchored. | D-δ (nudge along the ring within the weapon band) |
+| **D-ε4** | Friends moving the same way (intent directions within 60°, the one ahead not more than 15 % slower) *yield* and match the speed of the one ahead instead of pushing it; other moving friends push equally. | D-β (moving friends push by priority) |
+| **D-ε5** | Melee units are given explicit, distinct attack places (and standing rows behind them) by a shared engagement field; StarCraft II is believed (low confidence) to surround emergently. | D-γ's free slot on the weapon-range arc |
+| **D-ε6** | Routes are planned on what the player *believes* the terrain is (structures it has seen); StarCraft II is believed (low confidence) to path on the true map. A route found blocked on discovery is replanned. | — |
