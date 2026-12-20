@@ -37,12 +37,19 @@
 //!   override the table's measured ticks and repeats, so two runs at different `--ticks`
 //!   separate the measured ticks from building and warming the world.
 //!
+//! - `--pipeline <name>` (`Horizon`, `Cleanroom`, …) runs every row under that local movement
+//!   pipeline instead of the shipped one, for the clean-room cost bar (plan
+//!   `2026-12-20-cleanroom-movement` §10, Q0261: instructions against `Horizon`'s per row); a
+//!   row may also name its own pipeline (the table's clean-room choke row). A choke row
+//!   (`choke_gap`) walks every unit of one player through a gap in a wall across the map's
+//!   middle (CR-§8's densest scene).
+//!
 //! Run with `cargo bench -p sim_core --bench throughput [-- --floor <ticks per second>]`.
 
 use serde::Deserialize;
-use sim_core::catalog::RuntimeCatalogs;
+use sim_core::catalog::{ContactRules, MovementPipeline, RuntimeCatalogs};
 use sim_core::SimWorld;
-use sim_map::{CliffLevel, GameMap, MapCell, MapFile, SearchShadow, ShadowReport};
+use sim_map::{CellFlags, CliffLevel, GameMap, MapCell, MapFile, SearchShadow, ShadowReport};
 use sim_types::{
     EntityId, PlayerCommand, PlayerId, SimScalar, SimVec2, Tick, TickBundle, UnitOrder,
 };
@@ -169,6 +176,16 @@ struct Scenario {
     /// Eggs ordered in a `swarm_macro` row (see [`Self::larva_spawners`]).
     #[serde(default)]
     larva_eggs: u32,
+    /// A choke row (plan `2026-12-20-cleanroom-movement` §10, CR-§8's densest scene): when
+    /// non-zero, a wall [`CHOKE_WALL_CELLS`] thick crosses the flat map's middle with a gap of
+    /// this many cells centred on it, and every unit belongs to the first player and walks
+    /// (plain Move) from the west through the gap to the east side. No second army.
+    #[serde(default)]
+    choke_gap: u32,
+    /// The local movement pipeline this row runs under, replacing the shipped rules' (the
+    /// clean-room rows of plan `2026-12-20-cleanroom-movement` §10); `--pipeline` overrides it.
+    #[serde(default)]
+    pipeline: Option<MovementPipeline>,
 }
 
 /// One squad of a squad scenario: `count` units of `unit_slug` for player `player` (0 or 1),
@@ -209,11 +226,21 @@ struct SpellLoad {
 
 impl Scenario {
     fn label(&self) -> String {
+        let label = self.load_label();
+        match self.pipeline {
+            Some(pipeline) => format!("{label}, {pipeline:?}"),
+            None => label,
+        }
+    }
+
+    fn load_label(&self) -> String {
         let map = self
             .map_file
             .clone()
             .unwrap_or_else(|| format!("{0}x{0}", self.map_cells));
-        if self.hangar_units > 0 {
+        if self.choke_gap > 0 {
+            format!("{map}, choke gap {}", self.choke_gap)
+        } else if self.hangar_units > 0 {
             format!("{map}, {} hangar units", self.hangar_units)
         } else if self.spawner_units > 0 {
             format!("{map}, {} spawner units", self.spawner_units)
@@ -285,7 +312,21 @@ fn build_world(
     catalogs: &RuntimeCatalogs,
     scenario: &Scenario,
 ) -> Result<(SimWorld, u32, Vec<EntityId>), Box<dyn Error>> {
-    let (mut world, tick, red) = build_scenario_world(config, catalogs, scenario)?;
+    let (mut world, tick, red) = match scenario.pipeline {
+        None => build_scenario_world(config, catalogs, scenario)?,
+        Some(pipeline) => {
+            let mut chosen = catalogs.clone();
+            let rules = chosen.units.movement_rules();
+            let contact = ContactRules {
+                pipeline,
+                ..rules.contact()
+            };
+            chosen
+                .units
+                .set_movement_rules(rules.with_contact(contact)?);
+            build_scenario_world(config, &chosen, scenario)?
+        }
+    };
     world.pathfinder.set_search_shadow(config.search_shadow);
     Ok((world, tick, red))
 }
@@ -298,6 +339,9 @@ fn build_scenario_world(
 ) -> Result<(SimWorld, u32, Vec<EntityId>), Box<dyn Error>> {
     if let Some(file) = &scenario.map_file {
         return build_terrain_world(config, catalogs, file, scenario.units);
+    }
+    if scenario.choke_gap > 0 {
+        return build_choke_world(config, catalogs, scenario);
     }
     let map = GameMap::new(
         scenario.map_cells,
@@ -354,6 +398,61 @@ fn build_scenario_world(
         )],
     );
     Ok((world, tick, red))
+}
+
+/// Thickness in cells of a choke row's wall (CR-§8's scene: a 3-unit wall).
+const CHOKE_WALL_CELLS: u32 = 3;
+
+/// A choke row's world (see [`Scenario::choke_gap`]): the flat map with its wall, every unit
+/// of the first player in [`FORMATION_COLUMNS`] west of it, ordered on the first tick to walk to
+/// the east side's middle. Returns no second army.
+fn build_choke_world(
+    config: &BenchmarkConfig,
+    catalogs: &RuntimeCatalogs,
+    scenario: &Scenario,
+) -> Result<(SimWorld, u32, Vec<EntityId>), Box<dyn Error>> {
+    let side = scenario.map_cells;
+    let (wall_x, mid) = (side / 2, side / 2);
+    let gap = mid - scenario.choke_gap / 2..mid - scenario.choke_gap / 2 + scenario.choke_gap;
+    let mut cells = vec![MapCell::default_ground(CliffLevel(0)); (side * side) as usize];
+    for y in (0..side).filter(|y| !gap.contains(y)) {
+        for x in wall_x..wall_x + CHOKE_WALL_CELLS {
+            if let Some(cell) = cells.get_mut((y * side + x) as usize) {
+                cell.flags = CellFlags::empty();
+            }
+        }
+    }
+    let map = GameMap::from_cells(side, side, cells, Vec::new(), Vec::new())?;
+    let mut world = SimWorld::with_catalogs(
+        map,
+        config.seed,
+        catalogs.units.clone(),
+        catalogs.upgrades.clone(),
+    )?;
+    let unit_type = world
+        .catalog
+        .id_by_slug(&config.unit_slug)
+        .ok_or("scenario unit_slug is not in the catalog")?;
+    let top = mid - FORMATION_COLUMNS / 2;
+    let mut walkers = Vec::new();
+    for index in 0..scenario.units {
+        let spawn = position(
+            FORMATION_MARGIN + index / FORMATION_COLUMNS,
+            top + index % FORMATION_COLUMNS,
+        )?;
+        walkers.push(world.spawn_unit(unit_type, PlayerId(0), spawn)?);
+    }
+    let mut tick = 0;
+    let order = PlayerCommand {
+        player_id: PlayerId(0),
+        entities: walkers,
+        order: UnitOrder::Move {
+            target: position(side - ORDER_MARGIN, mid)?,
+        },
+        queue: false,
+    };
+    step_with(&mut world, &mut tick, vec![order]);
+    Ok((world, tick, Vec::new()))
 }
 
 /// Cells between two hangar units in their row below the first army.
@@ -1145,6 +1244,8 @@ struct Options {
     ticks: Option<u32>,
     /// Repeats per row (`--repeats <n>`), overriding the table's.
     repeats: Option<usize>,
+    /// The pipeline every row runs under (`--pipeline <name>`), overriding the table's.
+    pipeline: Option<MovementPipeline>,
 }
 
 /// The value after `flag`, parsed, or an error naming the flag and what it needs.
@@ -1187,10 +1288,17 @@ fn options_from_args(args: impl IntoIterator<Item = String>) -> Result<Options, 
             "--repeats" => {
                 options.repeats = Some(flag_value(&mut args, "--repeats", "a number of repeats")?);
             }
+            "--pipeline" => {
+                let name = args.next().ok_or("--pipeline needs a pipeline name")?;
+                options.pipeline = Some(
+                    ron::from_str(&name)
+                        .map_err(|_| format!("--pipeline {name}: not a movement pipeline"))?,
+                );
+            }
             other => {
                 return Err(format!(
                     "unknown argument `{other}`; expected --floor <n>, --search-shadow <cap>, \
-                     --scenario <label>, --ticks <n> or --repeats <n>"
+                     --scenario <label>, --ticks <n>, --repeats <n> or --pipeline <name>"
                 )
                 .into())
             }
@@ -1250,6 +1358,11 @@ fn main() -> Result<(), Box<dyn Error>> {
     config.search_shadow = options.search_shadow;
     config.ticks = options.ticks.unwrap_or(config.ticks);
     config.repeats = options.repeats.unwrap_or(config.repeats);
+    if let Some(pipeline) = options.pipeline {
+        for scenario in &mut config.scenarios {
+            scenario.pipeline = Some(pipeline);
+        }
+    }
     if let Some(label) = &options.scenario {
         config
             .scenarios

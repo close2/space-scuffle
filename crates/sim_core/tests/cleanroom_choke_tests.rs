@@ -27,7 +27,12 @@ fn the_choke_family_meets_its_bars() -> TestResult {
     let (_, f) = play_family("choke")?;
     assert_eq!(f.incomplete, 0, "{:?}", f.notes);
     assert!(f.rev_per_1k() <= 1.0, "rev/1k {}", f.rev_per_1k());
-    assert!(f.rev_max <= 5 && f.max_ov <= 0.45, "worst {} maxOv {}", f.rev_max, f.max_ov);
+    assert!(
+        f.rev_max <= 5 && f.max_ov <= 0.45,
+        "worst {} maxOv {}",
+        f.rev_max,
+        f.max_ov
+    );
     assert_eq!(f.flows.len(), PROTOTYPE_DEV_FLOWS.len());
     for (flow, reference) in f.flows.iter().zip(PROTOTYPE_DEV_FLOWS) {
         assert!(*flow >= 0.85 * reference, "flow {flow} against {reference}");

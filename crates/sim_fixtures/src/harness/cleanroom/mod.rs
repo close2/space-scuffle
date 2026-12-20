@@ -11,7 +11,7 @@
 //!
 //! # How it fits
 //! Test support beside the older families ([`super::corpus`], [`super::answers`]): the movement
-//! harness binary runs a set with `--cleanroom dev|tricky|held` under any pipeline, the
+//! harness binary runs a set with `--cleanroom dev|tricky|big|held` under any pipeline, the
 //! `Cleanroom` pipeline (built by WP-C2 to WP-C5) with `--pipeline cleanroom`. The prototype in
 //! `tools/prototypes/movement/` stays the reference its numbers are compared with (evidence
 //! `2026-12-20-cleanroom-movement`).
@@ -22,6 +22,7 @@
 //! - The seed tiers of plan §9.3 are guarded: the test seeds and the forbidden held-out ranges
 //!   are refused ([`seed_allowed`]).
 
+pub mod bigmap;
 pub mod rng;
 pub mod run;
 pub mod scenes;

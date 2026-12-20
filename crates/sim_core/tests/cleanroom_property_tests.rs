@@ -129,7 +129,13 @@ fn resolve(bodies: &mut [ContactBody], walls: &WallDistanceField) -> Result<(), 
 /// A crowd anywhere in the box (positions from 1 to 19 world units).
 fn crowd() -> impl Strategy<Value = Vec<Seed>> {
     prop::collection::vec(
-        (0_u8..2, 0_u8..4, prop::bool::weighted(0.2), 64_i64..1216, 64_i64..1216),
+        (
+            0_u8..2,
+            0_u8..4,
+            prop::bool::weighted(0.2),
+            64_i64..1216,
+            64_i64..1216,
+        ),
         1..28,
     )
 }
@@ -242,6 +248,11 @@ fn a_wall_held_enemy_does_not_shove_a_standing_unit() -> Result<(), TestCaseErro
     ];
     let before = crowd[0].position;
     resolve(&mut crowd, &walls)?;
-    prop_assert_eq!(crowd[0].position, before, "standing unit displaced: {:?}", crowd);
+    prop_assert_eq!(
+        crowd[0].position,
+        before,
+        "standing unit displaced: {:?}",
+        crowd
+    );
     Ok(())
 }

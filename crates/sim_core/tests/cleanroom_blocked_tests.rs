@@ -24,6 +24,10 @@ fn the_blocked_family_meets_its_bars() -> TestResult {
     assert_eq!(f.incomplete, 0, "{:?}", f.notes);
     assert_eq!((f.rev, f.flips), (0, 0), "reversals and side flips");
     assert!(f.worst_detour <= 1.20, "detour {}", f.worst_detour);
-    assert!(f.friends_displaced <= 0.05, "displaced {}", f.friends_displaced);
+    assert!(
+        f.friends_displaced <= 0.05,
+        "displaced {}",
+        f.friends_displaced
+    );
     Ok(())
 }

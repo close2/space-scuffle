@@ -19,6 +19,12 @@
         // Terrain: the showcase canyon's ramps and plateau, 400 units marching between the
         // bases through the route planner (sc2 pathfinding WP8).
         (map_cells: 64, units: 400, map_file: Some("showcase_canyon.scmap.ron")),
+        // Choke (plan 2026-12-20-cleanroom-movement §10, CR-§8's densest scene): 400 units of one
+        // player walk through a 6-cell gap in a 3-cell wall across the 64x64 map's middle, under
+        // the shipped pipeline and under the clean-room pipeline (WP-C5's measurement against
+        // CR-§8's estimate, 1.6-2.8 ms per tick at 400 units; recorded in DESIGN.md §5).
+        (map_cells: 64, units: 400, choke_gap: 6),
+        (map_cells: 64, units: 400, choke_gap: 6, pipeline: Some(Cleanroom)),
         // Spells (plan 2026-11-10-spellcaster-mechanics WP6): the 64x64 battle of 400 units with
         // the first army's spellcasters casting at the second army throughout: Blinding Clouds
         // and Psionic Storms (live areas), Fungal Growths (missiles, two statuses per unit).

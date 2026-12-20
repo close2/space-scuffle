@@ -38,8 +38,8 @@ const Q: i64 = 4096;
 /// 1/64 world unit in scene units.
 const SIXTY_FOURTH: i64 = Q / 64;
 
-/// The runner's radius, world units (the type fixture's `runner`).
-const RUNNER_RADIUS: f64 = 0.375;
+/// The runner's radius (the type fixture's `runner`, 0.375 world units) in scene units.
+const RUNNER_RADIUS: i64 = 3 * Q / 8;
 
 /// The concave corner's inner point, world units: walls fill x ≥ 8 (y from 2 to 10) and
 /// y ≥ 9 (x from 2 to 9).
@@ -63,7 +63,7 @@ fn corner_scene(dx: i64, dy: i64) -> Scene {
             y1: quarter(10),
         },
     ];
-    let radius = (RUNNER_RADIUS * 4096.0) as i64;
+    let radius = RUNNER_RADIUS;
     let start = |c: i64, d: i64| c * Q - radius - Q / 4 + d * SIXTY_FOURTH;
     let mut units = vec![SceneUnit {
         kind: "runner".to_owned(),
@@ -82,7 +82,9 @@ fn corner_scene(dx: i64, dy: i64) -> Scene {
     let goal = (CORNER.0 * Q, CORNER.1 * Q);
     Scene {
         name: "corner".to_owned(),
-        params: Params::none().num("dx", dx as f64).num("dy", dy as f64),
+        params: Params::none()
+            .num("dx", f64::from(i32::try_from(dx).unwrap_or(i32::MAX)))
+            .num("dy", f64::from(i32::try_from(dy).unwrap_or(i32::MAX))),
         size: (12, 12),
         walls,
         rocks: Vec::new(),
@@ -141,7 +143,7 @@ fn a_rotated_processing_order_plays_a_choke_identically() -> TestResult {
     let shipped = RunOptions::with_pipeline(MovementPipeline::Cleanroom)?;
     let rotated = RunOptions {
         order_rotation: 7,
-        ..shipped.clone()
+        ..shipped
     };
     assert_eq!(run_set(&cases, 1, &shipped)?, run_set(&cases, 1, &rotated)?);
     Ok(())

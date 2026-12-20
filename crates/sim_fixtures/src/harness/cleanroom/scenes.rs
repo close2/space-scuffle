@@ -429,13 +429,13 @@ pub struct Scene {
 pub const DEFAULT_SIGHT: f64 = 9.0;
 
 /// A scene under construction: the prototype's `Sim` calls as methods.
-struct Builder<'a> {
-    scene: Scene,
+pub(super) struct Builder<'a> {
+    pub(super) scene: Scene,
     types: &'a TypeTable,
 }
 
 impl<'a> Builder<'a> {
-    fn new(name: &str, params: &Params, size: (u32, u32), types: &'a TypeTable) -> Self {
+    pub(super) fn new(name: &str, params: &Params, size: (u32, u32), types: &'a TypeTable) -> Self {
         Self {
             scene: Scene {
                 name: name.to_owned(),
@@ -457,7 +457,7 @@ impl<'a> Builder<'a> {
     }
 
     /// The prototype's `Grid.rect`, clipped to the map; an empty rectangle is dropped.
-    fn rect(&mut self, x0: f64, y0: f64, x1: f64, y1: f64) {
+    pub(super) fn rect(&mut self, x0: f64, y0: f64, x1: f64, y1: f64) {
         if let Some(rect) = self.quarter_rect(x0, y0, x1, y1) {
             self.scene.walls.push(rect);
         }
@@ -478,7 +478,7 @@ impl<'a> Builder<'a> {
     }
 
     /// The prototype's `sim.addStruct`.
-    fn structure(&mut self, rect: (f64, f64, f64, f64), after_tick: u32, known: bool) {
+    pub(super) fn structure(&mut self, rect: (f64, f64, f64, f64), after_tick: u32, known: bool) {
         if let Some(rect) = self.quarter_rect(rect.0, rect.1, rect.2, rect.3) {
             self.scene.structures.push(SceneStructure {
                 rect,
@@ -489,7 +489,13 @@ impl<'a> Builder<'a> {
     }
 
     /// The prototype's `sim.add`: the new unit's index.
-    fn add(&mut self, kind: &str, player: u8, x: f64, y: f64) -> Result<usize, HarnessError> {
+    pub(super) fn add(
+        &mut self,
+        kind: &str,
+        player: u8,
+        x: f64,
+        y: f64,
+    ) -> Result<usize, HarnessError> {
         self.types.get(kind)?;
         self.scene.units.push(SceneUnit {
             kind: kind.to_owned(),
@@ -506,7 +512,7 @@ impl<'a> Builder<'a> {
         clippy::too_many_arguments,
         reason = "the prototype's own signature, kept for a line-by-line port"
     )]
-    fn block(
+    pub(super) fn block(
         &mut self,
         kind: &str,
         player: u8,
@@ -531,7 +537,7 @@ impl<'a> Builder<'a> {
     }
 
     /// The prototype's `sim.order(units, order)` at the opening, or after `after_tick`.
-    fn order(&mut self, after_tick: u32, units: &[usize], command: Command) {
+    pub(super) fn order(&mut self, after_tick: u32, units: &[usize], command: Command) {
         self.scene.orders.push(SceneOrder {
             after_tick,
             units: units.to_vec(),
@@ -539,7 +545,7 @@ impl<'a> Builder<'a> {
         });
     }
 
-    fn finish(mut self, max_ticks: u32, movers: Vec<usize>, watch: Watch) -> Scene {
+    pub(super) fn finish(mut self, max_ticks: u32, movers: Vec<usize>, watch: Watch) -> Scene {
         self.scene.max_ticks = max_ticks;
         self.scene.movers = movers;
         self.scene.watch = watch;
@@ -557,7 +563,7 @@ const fn as_f64(value: usize) -> f64 {
 }
 
 /// A point in 1/4096 world units.
-fn point(x: f64, y: f64) -> (i64, i64) {
+pub(super) fn point(x: f64, y: f64) -> (i64, i64) {
     (to_q(x), to_q(y))
 }
 
@@ -617,6 +623,8 @@ pub fn build(name: &str, params: &Params, types: &TypeTable) -> Result<Scene, Ha
         "t_overtake" => t_overtake(params, types, false),
         "t_overtake_push" => t_overtake(params, types, true),
         "t_xcross" => t_xcross(params, types),
+        "big_choke" => super::bigmap::big_choke(params, types),
+        "big_fog" => super::bigmap::big_fog(params, types),
         _ => Err(HarnessError::Scene("unknown clean-room scene")),
     }
 }

@@ -32,7 +32,10 @@ pub fn play_family(family: &str) -> Result<(Vec<SceneResult>, FamilySummary), Bo
         .into_iter()
         .find(|f| f.family == family)
         .ok_or_else(|| format!("family {family} has no development case"))?;
-    assert_eq!(summary.pushed_out, 0, "{family}: attackers pushed out of range");
+    assert_eq!(
+        summary.pushed_out, 0,
+        "{family}: attackers pushed out of range"
+    );
     assert!(summary.hold_moved == 0.0, "{family}: a holder moved");
     Ok((results, summary))
 }

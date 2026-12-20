@@ -64,6 +64,13 @@ pub fn dev() -> Vec<Case> {
     ]
 }
 
+/// The large-map scenes of P-1 (`bigmap.js`; [`super::bigmap`]): `big_choke` and `big_fog` with
+/// their defaults (400 and 120 runners on the 256 × 256 canyon).
+#[must_use]
+pub fn big() -> Vec<Case> {
+    vec![("big_choke", Params::none()), ("big_fog", Params::none())]
+}
+
 /// `run.js`'s `held(seed, k)`: `k` rounds of one drawn case per family, in family order.
 #[must_use]
 pub fn held(seed: u64, k: usize) -> Vec<Case> {

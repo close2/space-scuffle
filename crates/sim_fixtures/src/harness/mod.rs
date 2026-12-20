@@ -667,7 +667,7 @@ pub mod cli {
     //! movement_harness --family gap --from 1 --count 1000 --pipeline solver \
     //!     --crowd-iterations 151 --out r/gap.csv
     //! movement_harness --aggregate today=<dir> [label=<dir> ...]
-    //! movement_harness --cleanroom dev|tricky|held [--seed 20261219] [--pipeline horizon] \
+    //! movement_harness --cleanroom dev|tricky|big|held [--seed 20261219] [--pipeline horizon] \
     //!     [--jobs 4] --out cleanroom-dev.txt
     //! ```
     //! The first form plays one family's range and writes its CSV; the second plays each scene
@@ -730,6 +730,8 @@ pub mod cli {
         Dev,
         /// The adversarial list.
         Tricky,
+        /// The large-map scenes of P-1 (`bigmap.js`).
+        Big,
         /// `held(seed, 8)`.
         Held(u64),
     }
@@ -793,12 +795,13 @@ pub mod cli {
             match set {
                 "dev" => CleanSet::Dev,
                 "tricky" => CleanSet::Tricky,
+                "big" => CleanSet::Big,
                 "held" if cleanroom::seed_allowed(seed) => CleanSet::Held(seed),
                 "held" => return Err(usage(
                     "--seed: the test tier (9,700,001+) runs once per frozen build at WP-C8, and \
                      forbidden held-out seeds never run (plan 2026-12-20-cleanroom-movement §9.3)",
                 )),
-                _ => return Err(usage("--cleanroom dev|tricky|held")),
+                _ => return Err(usage("--cleanroom dev|tricky|big|held")),
             };
         Ok(Command::Cleanroom {
             set,
@@ -907,6 +910,7 @@ pub mod cli {
         let cases = match set {
             CleanSet::Dev => sets::dev(),
             CleanSet::Tricky => sets::tricky(),
+            CleanSet::Big => sets::big(),
             CleanSet::Held(seed) => sets::held(seed, sets::HELD_PER_FAMILY),
         };
         let results = cleanroom::run_set(&cases, jobs, options)?;
@@ -926,6 +930,7 @@ pub mod cli {
         let label = match set {
             CleanSet::Dev => "dev".to_owned(),
             CleanSet::Tricky => "tricky".to_owned(),
+            CleanSet::Big => "big".to_owned(),
             CleanSet::Held(seed) => seed.to_string(),
         };
         let _ = writeln!(
