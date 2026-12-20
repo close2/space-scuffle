@@ -21,7 +21,11 @@
     softMax: 1.2,       // largest detour angle (rad) accepted to walk around pushable friends before pushing instead
     creep: 0.3,         // a follower never slows below this fraction of its speed (keeps queues from freezing)
     chain: 28,          // field look-ahead cells
+    // P-1 coarse route level (coarse.js): 'full' = whole-map field per destination spot (the reference, unbudgeted);
+    // 'fullGroup' | 'mesh' | 'tile' = one field per group goal, corridor-limited (mesh, tile), from a per-tick budget
+    coarse: 'full', budget: 8192, tile: 16, dil: 4, stale: false, extAttach: 4, sync: false,
   };
+  const Co = typeof module !== 'undefined' ? require('./coarse.js') : root.MoveCoarse;
   const angd = (a, b) => { let d = a - b; while (d > Math.PI) d -= 2 * Math.PI; while (d <= -Math.PI) d += 2 * Math.PI; return d; };
   const q = (v) => Math.round(v * Q) / Q;
 
@@ -105,11 +109,11 @@
     return dist;
   }
   class Belief { // what one player thinks the terrain is
-    constructor(grid) { this.g = grid.clone(); this.fields = new Map(); this.comps = new Map(); this.near = new Map(); this.version = 0; this.builds = 0; }
+    constructor(grid, id) { this.g = grid.clone(); this.fields = new Map(); this.comps = new Map(); this.near = new Map(); this.version = 0; this.builds = 0; this.id = id; this.cf = new Map(); }
     rebuild(sim, p) { // static terrain + structures this player has seen + units on Hold Position (they never make way)
-      this.g = sim.grid0.clone(); for (const s of sim.structs) if (s.seen[p]) this.g.rect(s.x0, s.y0, s.x1, s.y1, 1);
+      const oldG = this.g; this.g = sim.grid0.clone(); for (const s of sim.structs) if (s.seen[p]) this.g.rect(s.x0, s.y0, s.x1, s.y1, 1);
       for (const o of sim.units) { if (o.dead || !o.hold) continue; const R = o.type.r - 0.04, g = this.g; for (let y = Math.max(0, Math.floor((o.y - R) / CS)); y < Math.min(g.h, Math.ceil((o.y + R) / CS)); y++) for (let x = Math.max(0, Math.floor((o.x - R) / CS)); x < Math.min(g.w, Math.ceil((o.x + R) / CS)); x++) { const dx = (x + .5) * CS - o.x, dy = (y + .5) * CS - o.y; if (dx * dx + dy * dy < R * R) g.b[y * g.w + x] = 1; } }
-      this.g.finalize(); this.fields.clear(); this.comps.clear(); this.near.clear(); this.version++; }
+      this.g.finalize(); this.fields.clear(); this.comps.clear(); this.near.clear(); this.version++; if (sim.coarse) sim.coarse.onRebuild(this, oldG); }
     comp(r) {
       let L = this.comps.get(r); if (L) return L;
       const g = this.g, w = g.w, n = w * g.h; L = new Int32Array(n); let id = 0; const st = [];
@@ -141,7 +145,7 @@
   };
   class Sim {
     constructor(W, H) { this.grid = new Grid(W, H); this.units = []; this.tick = 0; this.structs = []; this.c = { steerU: 0, steerN: 0, steerI: 0, pairN: 0, route: 0, los: 0, mfCells: 0, mfBuilds: 0, mfStamp: 0 }; this.beliefs = {}; this.groups = 0; this.mfId = 0; this.mfDirty = false; this.sight = 9; this.P = P; this.log = []; }
-    ready() { this.grid.finalize(); this.grid0 = this.grid.clone(); for (const p of [0, 1]) this.beliefs[p] = new Belief(this.grid); }
+    ready() { this.grid.finalize(); this.grid0 = this.grid.clone(); for (const p of [0, 1]) this.beliefs[p] = new Belief(this.grid, p); this.coarse = P.coarse !== 'full' ? new Co.Coarse(this) : null; }
     addStruct(x0, y0, x1, y1, knownTo = []) { const s = { x0, y0, x1, y1, seen: {} }; this.structs.push(s); this.grid.rect(x0, y0, x1, y1, 1); this.grid.finalize(); for (const p of knownTo) { s.seen[p] = 1; this.beliefs[p].rebuild(this, p); } }
     add(type, player, x, y) {
       const u = { id: this.units.length, type: TYPES[type], tn: type, player, x: q(x), y: q(y), vx: 0, vy: 0, ax: 0, ay: 0, pdx: 1, pdy: 0, want: 0, mode: 'idle', hold: false,
@@ -184,7 +188,7 @@
     near(u, R, out) { out.length = 0; const x0 = Math.floor((u.x - R) / 2), x1 = Math.floor((u.x + R) / 2), y0 = Math.floor((u.y - R) / 2), y1 = Math.floor((u.y + R) / 2); for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) { const b = this.hash.get((x << 12) | y); if (b) for (const o of b) if (o !== u) out.push(o); } return out; }
 
     // ---- layer 1: route query -> direction + remaining distance
-    route(u, gx, gy) {
+    route(u, gx, gy, fgx, fgy) { // (fgx, fgy): the group goal whose field serves this unit (coarse modes only)
       this.c.route++;
       const B = this.beliefs[u.player], g = B.g, r = u.type.r, L = B.comp(r);
       let uc = g.cell(u.x, u.y);
@@ -194,7 +198,11 @@
       const ddx = gx - u.x, ddy = gy - u.y, dd = Math.hypot(ddx, ddy);
       if (dd < 1e-9) return { dx: 0, dy: 0, dist: 0, snapped, gx, gy };
       if (g.los(u.x, u.y, gx, gy, r)) return { dx: ddx / dd, dy: ddy / dd, dist: dd, snapped, gx, gy };
-      const f = B.field(gc, r); let c = uc, tx = g.cx(uc), ty = g.cy(uc), seen = false;
+      let f, fc = gc;
+      if (!this.coarse) f = B.field(gc, r);
+      else { if (fgx !== undefined) { fc = g.cell(fgx, fgy); if (L[fc] !== L[uc]) fc = B.nearest(L[uc], r, fgx, fgy); }
+        f = this.coarse.field(u, B, fc, r, uc, fgx !== undefined); if (!f) { u.notReady = (u.notReady || 0) + 1; return { dx: ddx / dd, dy: ddy / dd, dist: dd, snapped, gx, gy, notReady: true }; } f = f.dist; }
+      let c = uc, tx = g.cx(uc), ty = g.cy(uc), seen = false;
       for (let s = 0; s < P.chain; s++) {
         let bn = -1, bd = f[c]; const x = c % g.w;
         for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { if (!dx && !dy) continue; const nx = x + dx; if (nx < 0 || nx >= g.w) continue; const nc = c + dy * g.w + dx; if (nc < 0 || nc >= f.length || f[nc] >= bd) continue; if (dx && dy && (f[c + dx] >= INF || f[c + dy * g.w] >= INF)) continue; bd = f[nc]; bn = nc; }
@@ -202,6 +210,8 @@
         if ((s & 1) === 1 || s < 2) { if (g.los(u.x, u.y, g.cx(c), g.cy(c), r)) { tx = g.cx(c); ty = g.cy(c); seen = true; } else if (seen) break; }
       }
       const ex = tx - u.x, ey = ty - u.y, el = Math.hypot(ex, ey) || 1;
+      // with a group field (coarse modes) f[uc] is the walking distance to the group goal: the remaining distance the stall
+      // rule compares with the group's arrival area (CR-§7.5), so it is used as is (P-1)
       return { dx: ex / el, dy: ey / el, dist: Math.max(dd, f[uc] * CS / 10 / (1 + 0)), snapped, gx, gy };
     }
 
@@ -255,8 +265,8 @@
       }
       return best;
     }
-    goTo(u, x, y, stopAt) {
-      const rt = this.route(u, x, y); u.rt = rt;
+    goTo(u, x, y, stopAt, fgx, fgy) {
+      const rt = this.route(u, x, y, fgx, fgy); u.rt = rt;
       if (rt.dist <= stopAt) return true;
       u.pdx = rt.dx; u.pdy = rt.dy; u.want = Math.min(u.type.speed, (rt.dist - stopAt) / DT + 0.2); u.goalDist = rt.dist; u.mode = 'move'; return false;
     }
@@ -418,7 +428,7 @@
       }
       // move / amove travel
       this.release(u);
-      if (this.goTo(u, o.x, o.y, 0.08)) this.arrive(u);
+      if (this.goTo(u, o.x, o.y, 0.08, o.gx, o.gy)) this.arrive(u);
       else if (u.blocked > (u.rt.snapped ? 12 : 25) && u.rt.dist < o.arr) this.arrive(u); // stalled inside the group's arrival area (or next to a substitute goal): that counts as there
     }
     arrive(u) { u.order = { kind: 'idle', gid: u.order.gid, arrived: true }; u.mode = 'idle'; u.want = 0; u.side = 0; u.blocked = 0; }
@@ -551,6 +561,7 @@
     step() {
       this.tick++; this.rebuild(); if (P.mfield) this.meleeFields();
       for (const s of this.structs) for (const p of [0, 1]) if (!s.seen[p]) for (const u of this.units) if (u.player === p && !u.dead) { const dx = Math.max(s.x0 - u.x, 0, u.x - s.x1), dy = Math.max(s.y0 - u.y, 0, u.y - s.y1); if (dx * dx + dy * dy < this.sight * this.sight) { s.seen[p] = 1; this.beliefs[p].rebuild(this, p); this.log.push([this.tick, 'reveal', p]); break; } }
+      if (this.coarse) this.coarse.tick();
       const us = this.units;
       for (const u of us) if (!u.dead) { u.px = u.x; u.py = u.y; u.wallHit = false; u.pm = u.mode; }
       for (const u of us) if (!u.dead) this.think(u);

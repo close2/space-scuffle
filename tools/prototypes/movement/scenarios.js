@@ -182,6 +182,7 @@
     sim.order(A, { kind: 'move', x: 50, y: 33 }); sim.order(B, { kind: 'move', x: 50, y: 7 }); const us = A.concat(B); const sp = sim.units[0].type.speed, vB = B[0].type.speed;
     return { sim, max: 1500, movers: us, done: () => allIdle(us), check: () => ({ arrived: us.filter(u => u.order.arrived).length + '/' + us.length, freeRunTicks: Math.round(Math.hypot(42, 26) / Math.min(sp, vB) * 25), meanPathRatio: +(us.reduce((a, u) => a + u.m.travel, 0) / us.length / Math.hypot(42, 26)).toFixed(3) }) }; };
 
+  if (typeof module !== 'undefined' && module.exports) require('./bigmap.js').register(S, Sim, rng); // P-1 large-map scenes (Node only: they read the map file)
   const api = { S, rng };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.MoveScen = api;
 })(typeof window !== 'undefined' ? window : globalThis);

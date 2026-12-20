@@ -16,8 +16,8 @@ function run(name, params) {
   const ms = Number(process.hrtime.bigint() - t0) / 1e6;
   const mv = sc.movers, sum = (k) => mv.reduce((a, u) => a + u.m[k], 0), mx = (k) => mv.reduce((a, u) => Math.max(a, u.m[k]), 0);
   const res = { ticks: t, timedOut: t >= sc.max, rev: sum('rev'), revMax: mx('rev'), flips: sum('flips'), wallTicks: sum('wall'), stuckTicks: sum('stuck'), stillTravel: +sim.units.reduce((a, u) => a + u.m.still, 0).toFixed(2),
-    maxOv: +maxOv.toFixed(3), ovAt, ovBig, enemyOv: +enemyOv.toFixed(3), wallPen: +wallPen.toFixed(3), ...sc.check(), msPerTick: +(ms / t).toFixed(3), units: sim.units.length };
-  const { msPerTick, ...det } = res; fpAdd(name + JSON.stringify(det)); return res;
+    maxOv: +maxOv.toFixed(3), ovAt, ovBig, enemyOv: +enemyOv.toFixed(3), wallPen: +wallPen.toFixed(3), ...sc.check(), msPerTick: +(ms / t).toFixed(3), units: sim.units.length, coarse: sim.coarse ? { ...sim.coarse.stats } : null };
+  const { msPerTick, coarse, ...det } = res; fpAdd(name + JSON.stringify(det)); run.last = sc; return res; // coarse-level counters (P-1) are reported, not fingerprinted
 }
 const DEV = [
   ['blocked', {}], ['blocked', { state: 'hold' }], ['blocked', { state: 'attack', kind: 'attack' }], ['blocked', { n: 5, off: 0.3 }], ['blocked', { kind: 'attack' }],
