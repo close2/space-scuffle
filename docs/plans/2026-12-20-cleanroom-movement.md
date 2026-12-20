@@ -538,3 +538,33 @@ only (25 ticks/s); (c) a stricter bar (no more instructions than `Horizon`). Fil
 | Checksum schema | 98 provisional (WP-C2; renumbers then) | — |
 | Deviations | D-ε1 … D-ε6 (Q0052 addendum 2026-12-20) | — |
 | Seeds | validation 20261219, 9,600,001–9,600,004; test 9,700,001 onward, two per round | — |
+
+## Amendment 1 (WP-C1, 2026-12-20): fixed-point kernels as built
+
+WP-C1 built the pure kernels in `crates/sim_core/src/movement/cleanroom/{fixed,arcs,places,place_count_table}.rs`
+(public, so `crates/sim_core/tests/cleanroom_kernel_tests.rs` tests them through the API). Decisions:
+
+- **A1-1. Module files.** §2.3 lists no home for the rounding helpers or the place table; they are `fixed.rs` and
+  `places.rs` (+ the data file `place_count_table.rs`), all pure. The arc kernels are `arcs.rs`, as listed.
+- **A1-2. Signed-shift rule (§4.2 item 2).** No Clippy lint forbids `>>` on signed values, so the rule is a unit test,
+  `fixed::tests::cleanroom_sources_shift_no_signed_values`: outside `fixed.rs` no clean-room source contains a binary
+  ` >> ` or ` >>= `; signed shifts go through `fixed::shr_toward_zero` (magnitude shifted, sign restored).
+- **A1-3. Pseudo-angle range.** §4.1 writes `p ∈ [0, 4)`; the kernel uses the signed form `(−2, 2]` (0 = desired
+  direction, ±1 perpendiculars, 2 behind), so that the wrap where arcs are split is behind the unit (CR-§5 hard
+  part 1) and "connected to direction 0" is a test of `lo ≤ 0 ≤ hi`. The range width is still 4.
+- **A1-4. Inside the disc (`d ≤ R`).** §4.1 says contact handles it; the prototype (D-2) also blocks the half-plane
+  towards the body (`hw = π/2`). The kernel returns `DiscView::Touching` with edges `c` turned by ∓90° and builds that
+  arc; contact still separates the bodies. Coincident centres take the neighbour's fallback direction.
+- **A1-5. Union connected to direction 0.** The prototype's two-pass scan over arcs sorted by `lo` misses a chain of
+  two or more arcs that reaches the component only from its clockwise side (example in
+  `arcs::tests::merge_follows_chains_on_both_sides_regardless_of_order`). The kernel computes the exact connected
+  component by one sweep after a sort on a key covering every field, so the result is independent of input order and
+  sort stability. As in the prototype the union does not continue across ±180°. P-0 may measure whether the
+  prototype's scan changes any scenario; the Rust rule is the component.
+- **A1-6. Place table index.** `(r + pad)/ρ` is rounded **up** to 1/1024 (`⌈1024 · (r + pad)/ρ⌉`, clamped to 1024),
+  so the table never yields more places than the float formula. Generation snaps values within 1e-9 of an integer
+  before the floor: at index 512 the f64 quotient is `5.999…9` while `π / asin(1/2) = 6` exactly. Entry 1024 is 2
+  (prototype clamps the `asin` argument to 1).
+- **A1-7. T-F1 near-ties.** A case is a near-tie when perturbing the join tolerance or direction 0 by 1e-7 changes
+  the float reference's choice; then any perturbed choice is accepted. 60,000 generated cases passed at the 2⁻²⁰ rad
+  bar during WP-C1 (512 run in the suite).
