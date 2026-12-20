@@ -64,9 +64,10 @@ fn entry_text(entry: Option<&TargetEntry>) -> String {
                 .timeout_s
                 .map_or_else(|| "computed".to_string(), |s| format!("{s} s"));
             format!(
-                "class {}, test_threads {threads}, exclusive {}, timeout {timeout}, triggers [{}]",
+                "class {}, test_threads {threads}, exclusive {}, full_only {}, timeout {timeout}, triggers [{}]",
                 entry.class,
                 entry.exclusive,
+                entry.full_only,
                 triggers.join(", ")
             )
         },

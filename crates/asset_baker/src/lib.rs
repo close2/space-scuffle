@@ -58,6 +58,9 @@
 //!   a checkout of the media repository, which the bake cites as `ExternalClip` origins.
 //! - [`provenance`]: Provenance records written with each bake, the data-defined required set,
 //!   and the checks behind the audit's `Verified` status.
+//! - [`still`], [`still_handin`], [`neutral_still`], [`sprite_bake`]: neutral map-object stills
+//!   with real transparency, their checks (P-S1 to P-S5), their ledger lines (Flow hand-in or
+//!   image API) and their bake into billboard sprites with provenance (`bake-sprite`).
 //! - [`rebake`]: Re-bakes an atlas from its provenance record with the current matte spec,
 //!   and says whether its inputs changed (`rebake --changed-only`).
 //! - [`media_audit`]: The read-only audit of installed media; `--strict` over the required set.
@@ -78,6 +81,7 @@ pub mod assets_root;
 pub mod budget;
 pub mod canonical_decode;
 pub mod clip_review;
+pub mod doodads;
 pub mod effects;
 pub mod error;
 pub mod external_spend;
@@ -98,6 +102,7 @@ pub mod media;
 pub mod media_audit;
 pub mod media_verify;
 pub mod mode_media;
+pub mod neutral_still;
 pub mod omni_client;
 pub mod paid_clip;
 pub mod placeholders;
@@ -106,7 +111,12 @@ pub mod procedural_generator;
 pub mod prompts;
 pub mod provenance;
 pub mod rebake;
+pub mod sprite_bake;
+pub mod still;
+pub mod still_handin;
 pub mod style_generations;
+pub mod terrain_lattice;
+pub mod terrain_provenance;
 pub mod terrain_texture;
 pub mod terrain_theme;
 pub mod unit_pin;
@@ -132,19 +142,25 @@ pub use procedural_generator::{
     generate_procedural_unit_atlas, write_procedural_atlas, ProceduralAtlasOutput,
 };
 pub use prompts::{build_action_prompt, MediaStyle};
+pub use terrain_lattice::{
+    lattice_check, LatticeAxis, LatticeLine, LatticeReport, LATTICE_CELLS_RANGE,
+    LATTICE_MIN_COVERAGE, LATTICE_PEAK_RATIO, LATTICE_TOLERANCE,
+};
 pub use terrain_texture::{
-    bake_theme, derive_height, derive_normal, derive_orm, find_horizontal_min_cut,
-    find_vertical_min_cut, linear_to_srgb, linear_to_srgb_image, load_and_resize, make_tileable,
-    seam_score, smoothstep, srgb_to_linear, tiled_preview, BakeReport, GrayF32Image,
-    LayerBakeReport, MinCutBuffers, Rgba32FImage, Rgba8Image, AO_MAX_CLAMP, AO_MIN_CLAMP, AO_SCALE,
-    LUMA_REC709_B, LUMA_REC709_G, LUMA_REC709_R, MAX_ASPECT_RATIO_DEVIATION, PYRAMID_LEVELS,
-    SEAM_CORE_WIDTH_DIVISOR, SEAM_HALF_WIDTH_DIVISOR, SEAM_SCORE_DISCONTINUITY_SENTINEL,
-    STDDEV_5X5_RADIUS,
+    albedo_with_height, bake_theme, derive_height, derive_normal, derive_orm,
+    find_horizontal_min_cut, find_vertical_min_cut, linear_to_srgb, linear_to_srgb_image,
+    load_and_resize, make_tileable, seam_score, smoothstep, srgb_to_linear, tiled_preview,
+    BakeReport, GrayF32Image, LayerBakeReport, MinCutBuffers, Rgba32FImage, Rgba8Image,
+    AO_MAX_CLAMP, AO_MIN_CLAMP, AO_SCALE, LUMA_REC709_B, LUMA_REC709_G, LUMA_REC709_R,
+    MAX_ASPECT_RATIO_DEVIATION, PYRAMID_LEVELS, SEAM_CORE_WIDTH_DIVISOR, SEAM_HALF_WIDTH_DIVISOR,
+    SEAM_SCORE_DISCONTINUITY_SENTINEL, STDDEV_5X5_RADIUS,
 };
 pub use terrain_theme::{
-    BakedLayerPaths, TerrainTheme, TerrainThemeCatalog, TerrainThemeError, ThemeBackdrop,
-    ThemeLayer, ThemeLayers, ThemeLighting, TilingMode, LAYER_INDEX_CLIFF, LAYER_INDEX_DIRT,
-    LAYER_INDEX_GRASS, LAYER_INDEX_METAL_PLATE, MAX_THEME_TEXTURE_SIZE, MIN_THEME_TEXTURE_SIZE,
+    ArrayLayer, BakedLayerPaths, Lattice, SourceOrigin, TerrainTheme, TerrainThemeCatalog,
+    TerrainThemeError, ThemeBackdrop, ThemeDetail, ThemeLayer, ThemeLayers, ThemeLighting,
+    ThemeMacro, ThemeVariant, TilingMode, VariantRule, LAYER_INDEX_CLIFF, LAYER_INDEX_DIRT,
+    LAYER_INDEX_GRASS, LAYER_INDEX_METAL_PLATE, MAX_THEME_TEXTURE_SIZE, MAX_THEME_VARIANTS,
+    MIN_THEME_TEXTURE_SIZE, RIM_BAND_MAX_WIDTH_UNITS,
 };
 pub use veo_client::{
     resolve_credentials, resolve_credentials_from, validate_catalog_slug, VeoClient,

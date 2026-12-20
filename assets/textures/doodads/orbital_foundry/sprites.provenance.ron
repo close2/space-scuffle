@@ -1,0 +1,223 @@
+(
+    format_version: 1,
+    theme: "orbital_foundry",
+    bake: "asset_baker bake-doodads --theme orbital_foundry --media-source <media checkout>=be75e57eb61ca89be26bf9ed15e11beb5323211c",
+    sprites: [
+        (
+            look: "spire_tree",
+            origin: (
+                ledger_request: "20261217T190006Z-2463120/1",
+                media_path: "raw/map_look_v1/spire_tree/1.png",
+                media_commit: "be75e57eb61ca89be26bf9ed15e11beb5323211c",
+            ),
+            source_sha256: "c55bfa99bb10f11265c1fc848b7379c188aa0b5362bd6922912f0705d764d54f",
+            baked: {
+                "textures/doodads/orbital_foundry/sprites/spire_tree.png": "072c78f900cd0d40c320783ed9c06c80d9714877020a727a0411843f2479121b",
+            },
+        ),
+        (
+            look: "fungal_tree",
+            origin: (
+                ledger_request: "20261217T191240Z-2687437/1",
+                media_path: "raw/map_look_v1/fungal_tree/1.png",
+                media_commit: "be75e57eb61ca89be26bf9ed15e11beb5323211c",
+            ),
+            source_sha256: "5dc6a9bd1edcabf16f939b8e362d461eeb6451c5ee1f2191f9479bbc20bf5c20",
+            baked: {
+                "textures/doodads/orbital_foundry/sprites/fungal_tree.png": "76d9e57b2c8fad297429be33d637bb7e98cb8c70b942b334e9c430a11490c92c",
+            },
+        ),
+        (
+            look: "crystal_pillar",
+            origin: (
+                ledger_request: "20261217T191258Z-2694327/1",
+                media_path: "raw/map_look_v1/crystal_pillar/1.png",
+                media_commit: "be75e57eb61ca89be26bf9ed15e11beb5323211c",
+            ),
+            source_sha256: "ae6a93331475b4bfaca2ab860cb67ffd4c57b5ce1d0711f20f5e337ff339ebdb",
+            baked: {
+                "textures/doodads/orbital_foundry/sprites/crystal_pillar.png": "4cd9f485fc1d08f0398e1d440aeb2645e5b530be5dd92736401dc6fc29462388",
+            },
+        ),
+        (
+            look: "ruined_column",
+            origin: (
+                ledger_request: "20261217T191443Z-2720575/1",
+                media_path: "raw/map_look_v1/ruined_column/1.png",
+                media_commit: "be75e57eb61ca89be26bf9ed15e11beb5323211c",
+            ),
+            source_sha256: "c083cbd4f1f25d50c6568635ce5ad438bb55c441edcb83fc1de4951e5496c107",
+            baked: {
+                "textures/doodads/orbital_foundry/sprites/ruined_column.png": "dbefd05f59da00e195d049a1028ff9d3b768d0ad362d3704bd0f543f99830a0a",
+            },
+        ),
+        (
+            look: "antenna_mast",
+            origin: (
+                ledger_request: "20261217T191517Z-2727258/1",
+                media_path: "raw/map_look_v1/antenna_mast/1.png",
+                media_commit: "be75e57eb61ca89be26bf9ed15e11beb5323211c",
+            ),
+            source_sha256: "2caaf4a4f707911e42ae44aeedaaa313076bd6df71d8f2593244feb102966ad7",
+            baked: {
+                "textures/doodads/orbital_foundry/sprites/antenna_mast.png": "a52925678a1ce0fb6c6eaba7f0b46d85e307bcfd3ece979e46b2a2df11243882",
+            },
+        ),
+        (
+            look: "ruin_wall",
+            origin: (
+                ledger_request: "20261217T192747Z-2916755/1",
+                media_path: "raw/map_look_v1/ruin_wall/1.png",
+                media_commit: "be75e57eb61ca89be26bf9ed15e11beb5323211c",
+            ),
+            source_sha256: "7380b50095ac0d1ca92082ddae4ec2df674f129a47f57f8be5f67856b6105ec8",
+            baked: {
+                "textures/doodads/orbital_foundry/sprites/ruin_wall.png": "0fa0d6ee6aec1726d8e4c958c24412ee7705489e7272bd1bd73a788241f4e5c7",
+            },
+        ),
+        (
+            look: "boulder_large",
+            origin: (
+                ledger_request: "20261217T191641Z-2746554/1",
+                media_path: "raw/map_look_v1/boulder_large/1.png",
+                media_commit: "be75e57eb61ca89be26bf9ed15e11beb5323211c",
+            ),
+            source_sha256: "84abd530bda41aeaec2b4d9a3782e1be6d52986130bcc6d79082704f4bd5114f",
+            baked: {
+                "textures/doodads/orbital_foundry/sprites/boulder_large.png": "a89d50273f254ea429812910da08eda54be89f352cd2722ffd71af79e8997a9e",
+            },
+        ),
+        (
+            look: "boulder_cluster",
+            origin: (
+                ledger_request: "20261217T191705Z-2752889/1",
+                media_path: "raw/map_look_v1/boulder_cluster/1.png",
+                media_commit: "be75e57eb61ca89be26bf9ed15e11beb5323211c",
+            ),
+            source_sha256: "997586da180010c634ae643b0b93f6e34b7537a2f01c842cb1950e08b6edf051",
+            baked: {
+                "textures/doodads/orbital_foundry/sprites/boulder_cluster.png": "a9dcc0429053fd1c66990683eed0158e010b7d291e43c57579219e2afec24be8",
+            },
+        ),
+        (
+            look: "crystal_shards",
+            origin: (
+                ledger_request: "20261217T191845Z-2761459/1",
+                media_path: "raw/map_look_v1/crystal_shards/1.png",
+                media_commit: "be75e57eb61ca89be26bf9ed15e11beb5323211c",
+            ),
+            source_sha256: "4b8377312248cf1d6e8825d55d1897ab1a7b1117e96b39e28c8c82ecbf0c336f",
+            baked: {
+                "textures/doodads/orbital_foundry/sprites/crystal_shards.png": "8d0538447b68c2adfd9adc40f9e22b1217b0e2d2a9b71c165b4d0919a29cc1e2",
+            },
+        ),
+        (
+            look: "shrub_teal",
+            origin: (
+                ledger_request: "20261217T192027Z-2781763/1",
+                media_path: "raw/map_look_v1/shrub_teal/1.png",
+                media_commit: "be75e57eb61ca89be26bf9ed15e11beb5323211c",
+            ),
+            source_sha256: "b66b350fe5fbfeaf5e448e08711c9fff970ce8b780a2d628febae4e20a2fb05a",
+            baked: {
+                "textures/doodads/orbital_foundry/sprites/shrub_teal.png": "70d327106e75a8fe3438ee3a39adfd9c532b0eafbb4ff6e3ec6c81aef7c713ce",
+            },
+        ),
+        (
+            look: "shrub_dry",
+            origin: (
+                ledger_request: "20261217T192047Z-2789161/1",
+                media_path: "raw/map_look_v1/shrub_dry/1.png",
+                media_commit: "be75e57eb61ca89be26bf9ed15e11beb5323211c",
+            ),
+            source_sha256: "293a8b3aa386e9d012052ee256f2f0f1472cbbdda8a1841780c4b26c5a583970",
+            baked: {
+                "textures/doodads/orbital_foundry/sprites/shrub_dry.png": "3fe90ffa2a6a7bd2d3b6d12a2d6655696c6fd9c32732e287a1068fc3d83251d2",
+            },
+        ),
+        (
+            look: "grass_tuft_a",
+            origin: (
+                ledger_request: "20261217T192220Z-2834374/1",
+                media_path: "raw/map_look_v1/grass_tuft_a/1.png",
+                media_commit: "be75e57eb61ca89be26bf9ed15e11beb5323211c",
+            ),
+            source_sha256: "5327ca79eb6d59dca96c92093aa5aee32a17269174b4d390b5a9d0a27907df02",
+            baked: {
+                "textures/doodads/orbital_foundry/sprites/grass_tuft_a.png": "46763e241acbfa97066e883c4d0555cc9a0f8871c1e24c62366b3db0653ea4e8",
+            },
+        ),
+        (
+            look: "grass_tuft_b",
+            origin: (
+                ledger_request: "20261217T192250Z-2846872/1",
+                media_path: "raw/map_look_v1/grass_tuft_b/1.png",
+                media_commit: "be75e57eb61ca89be26bf9ed15e11beb5323211c",
+            ),
+            source_sha256: "02a2726c367fcb752a5f56b702523fbdc7535f6a0083a16d676f5cb3c4c456a4",
+            baked: {
+                "textures/doodads/orbital_foundry/sprites/grass_tuft_b.png": "6c6fff46e9d44bc473f5140d9a4016574e4fd68e893c8a45d18b6ddac4213208",
+            },
+        ),
+        (
+            look: "debris_plates",
+            origin: (
+                ledger_request: "20261217T192449Z-2879063/1",
+                media_path: "raw/map_look_v1/debris_plates/1.png",
+                media_commit: "be75e57eb61ca89be26bf9ed15e11beb5323211c",
+            ),
+            source_sha256: "a23528e33a9dd4d65e33b0cc0f6f2eb9703272bb70a75d366f9f81b1fea7133c",
+            baked: {
+                "textures/doodads/orbital_foundry/sprites/debris_plates.png": "cbf45b4605517d0754e97593546157cfb9e87d78947a634542b774feb7ee0f9b",
+            },
+        ),
+        (
+            look: "pipe_segment",
+            origin: (
+                ledger_request: "20261217T192607Z-2883599/1",
+                media_path: "raw/map_look_v1/pipe_segment/1.png",
+                media_commit: "be75e57eb61ca89be26bf9ed15e11beb5323211c",
+            ),
+            source_sha256: "1d49f5d48e23b38ab62a5d3711f21ca5787d323ad13da169d587389914517ba8",
+            baked: {
+                "textures/doodads/orbital_foundry/sprites/pipe_segment.png": "97e84b5a0149fe7b56f817f2e79535c2997e2d12b719ffa7ba1697b1ba862fe9",
+            },
+        ),
+        (
+            look: "crate_wreck",
+            origin: (
+                ledger_request: "20261217T192725Z-2915566/1",
+                media_path: "raw/map_look_v1/crate_wreck/1.png",
+                media_commit: "be75e57eb61ca89be26bf9ed15e11beb5323211c",
+            ),
+            source_sha256: "553a69b70cb2b119b9cd56719782ae41d50ab6ef9b904d882e5887b1cb6008c0",
+            baked: {
+                "textures/doodads/orbital_foundry/sprites/crate_wreck.png": "a235e26221e4e6c97f8f0e0ed8da09cfe450acfbb30dde8420f5d2e737361bbe",
+            },
+        ),
+        (
+            look: "rock_small",
+            origin: (
+                ledger_request: "20261217T191828Z-2761221/1",
+                media_path: "raw/map_look_v1/rock_small/1.png",
+                media_commit: "be75e57eb61ca89be26bf9ed15e11beb5323211c",
+            ),
+            source_sha256: "2405ddbce08422b435ea9d2dd0663373c587d0e034d12331cdf664f36d6970c8",
+            baked: {
+                "textures/doodads/orbital_foundry/sprites/rock_small.png": "9fd20a516241796808de18dba040db1bb9abdbb986f954e5485794ca5d01c3c7",
+            },
+        ),
+        (
+            look: "glow_flowers",
+            origin: (
+                ledger_request: "20261217T192429Z-2878095/1",
+                media_path: "raw/map_look_v1/glow_flowers/1.png",
+                media_commit: "be75e57eb61ca89be26bf9ed15e11beb5323211c",
+            ),
+            source_sha256: "0a2b0a0759a82d1219c33474eaf1fce25f5001f6d0978bdbad6ae354a1756808",
+            baked: {
+                "textures/doodads/orbital_foundry/sprites/glow_flowers.png": "ddb3d82bb9048bfb2eb8854b87c014777716bb1801852f3df2f6d60d048347fc",
+            },
+        ),
+    ],
+)

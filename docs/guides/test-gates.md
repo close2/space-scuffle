@@ -14,9 +14,9 @@ behaviour through public APIs. Each crate covers at least the subjects below, in
 |---|---|---|
 | `sim_types` | Fixed-point identities, overflow policy, trig, angle wrap, serialization; property tests | `math_identities.rs`, `overflow_policy_tests.rs`, `trig_determinism.rs`, `angle_extremes_tests.rs`, `scalar_serialization.rs`, `snapshot_serialization.rs`, `math_properties.rs` |
 | `sim_map` | High-ground line of sight, air reveal, ramps, structure wall-offs, clearance field, navigation mesh, triangle A* and radius funnel; property tests; the clean-room fields (plan `2026-12-20-cleanroom-movement` WP-C3): signed wall distance against brute force, belief reveal order (T-F3), radius classes and gaps, cost-field consistency, trace and chain round a wall, projection out of concave corners (T-F5); the route layer's coarse level (WP-C4): tile component labels equal the whole-map flood through belief changes (property), a repaired portal graph equals a fresh one, canyon corridor fields within 5 % of the whole-map field | `vision_tests.rs`, `ramp_vision_tests.rs`, `wall_off_tests.rs`, `clearance_field_tests.rs`, `navmesh_tests.rs`, `funnel_tests.rs`, `reachability_tests.rs`, `pathfinding_properties.rs`, `validation_tests.rs`, `fields_tests.rs`, `route_graph_tests.rs` |
-| `sim_core` | Weapon timing with cancelable backswing, turrets, shield and armour spillover, push priority versus Hold Position, a whole match through `PlayerCommand`, cross-target golden replay; the clean-room route layer (plan `2026-12-20-cleanroom-movement` WP-C4): same trace within a budget (T-F4), the budget never exceeded, the field cache keyed by belief version | `stutter_step_tests.rs`, `turret_tracking_tests.rs`, `damage_and_shields_tests.rs`, `push_priority_tests.rs`, `full_match_tests.rs`, `golden_replay_tests.rs`, `cleanroom_route_tests.rs` |
-| `asset_baker` | Fixture flipbooks, frame validation, manifest round trip, media integrity, procedural output kept out of runtime paths, pre-matted alpha plates import, media references and their verification, interim placeholder media (install, audit, list) | `procedural_tests.rs`, `bake_integrity_tests.rs`, `manifest_tests.rs`, `media_tests.rs`, `plates_tests.rs`, `provenance_tests.rs`, `placeholder_tests.rs` |
-| `client` | Shader validation, uniform packing, camera, scene transitions, a skirmish won through input alone, the glass shadow | `gpu_validation_tests.rs`, `round2_visual_tests.rs`, `camera_drag_tests.rs`, `lab_scene_tests.rs`, `skirmish_match_tests.rs`, `glass_shadow_gpu_tests.rs` |
+| `sim_core` | Weapon timing with cancelable backswing, turrets, shield and armour spillover, push priority versus Hold Position, a whole match through `PlayerCommand`, cross-target golden replay; the clean-room route layer (plan `2026-12-20-cleanroom-movement` WP-C4): same trace within a budget (T-F4), the budget never exceeded, the field cache keyed by belief version; the clean-room pipeline (WP-C5): every movement family against its bars, the order bridge and its unsupported orders, the golden replay under `Cleanroom` | `stutter_step_tests.rs`, `turret_tracking_tests.rs`, `damage_and_shields_tests.rs`, `push_priority_tests.rs`, `full_match_tests.rs`, `golden_replay_tests.rs`, `cleanroom_route_tests.rs`, `cleanroom_family_tests.rs`, `cleanroom_skeleton_tests.rs` |
+| `asset_baker` | Fixture flipbooks, frame validation, manifest round trip, media integrity, procedural output kept out of runtime paths, pre-matted alpha plates import, media references and their verification, interim placeholder media (install, audit, list), neutral stills with real transparency (checks, import, generation, sprite bake and its re-bake), the doodad catalog, baked terrain decals and decoration sidecars | `procedural_tests.rs`, `bake_integrity_tests.rs`, `manifest_tests.rs`, `media_tests.rs`, `plates_tests.rs`, `provenance_tests.rs`, `placeholder_tests.rs`, `sprite_bake_tests.rs`, `doodad_tests.rs` |
+| `client` | Shader validation, uniform packing, camera, scene transitions, a skirmish won through input alone, the glass shadow, terrain decals on a ramp and in the fog | `gpu_validation_tests.rs`, `round2_visual_tests.rs`, `camera_drag_tests.rs`, `lab_scene_tests.rs`, `skirmish_match_tests.rs`, `glass_shadow_gpu_tests.rs`, `terrain_decal_gpu_tests.rs` |
 | `client_diagnostics` | Capture pipeline, one-way dependency on `client`, and the showcase storyboard, cards and a reproducible take | `runtime_capture_tests.rs`, `dependency_direction_tests.rs`, `showcase_tests.rs` |
 | `sim_fixtures` | The embedded catalogs equal the shipped files; the battle sandbox is built whole; the clean-room scenes (plan `2026-12-20-cleanroom-movement` WP-C0): the prototype's sets and draws, every scene's world, a scene played end to end, the loud `--pipeline cleanroom` refusal and the seed-tier guard | `fixture_tests.rs`, `cleanroom_tests.rs` |
 | `workspace_checks` | The charter checks of charter §9 (listed in `docs/guides/charter-checks.md`) | `charter.rs` |
@@ -30,9 +30,14 @@ behaviour through public APIs. Each crate covers at least the subjects below, in
   touches their triggers), the tests the catalog's path rules and downstream contracts select, and the golden
   replays in release and on `wasm32-wasip1` for simulation changes. The implementation agent hands back after
   `quick` and the tests its change needs; a verifier agent on a cheap model then runs `package` and reports the
-  stamp, or the failing targets, which go back to the implementation agent.
+  stamp, or the failing targets, which go back to the implementation agent. A target marked `full_only: true` in
+  `crates/gate/suites.ron` is left out of every `package` and `merge` selection, whatever selected it: today
+  `crates/client/tests/sync_allocation_count_tests.rs` (valgrind, about 50 minutes) and
+  `crates/sim_core/tests/horizon_guard_tests.rs` (about 40 minutes), by the owner's decision of 2026-12-19 (Q0252 item 4). They run in `cargo gate full` and on CI.
 - `cargo gate merge <branch>`: the orchestrator, for each merge to `main`.
-- `cargo gate full`: the full gate, on `main` before a push that contains a crate change, and on CI. Push only a
+- `cargo gate full`: the full gate, on `main` before a push that contains a crate change, and on CI. It runs the
+  `full_only` targets, so a `package` stamp of the same tree no longer lets it pass at once (a stamp stands in only if
+  it holds them); a full run on a package-stamped tree therefore runs the whole suite. Push only a
   commit whose tree has a green stamp. When it is red, fix forward or revert within an hour, and add the missing
   catalog rule.
 - Docs-only changes: `cargo gate package` runs fmt and `workspace_checks` only.
@@ -40,13 +45,14 @@ behaviour through public APIs. Each crate covers at least the subjects below, in
 ## Test a tree once
 
 A tier passes at once, without building or running anything, when its tree already has a green stamp of that tier
-or a stricter one; a green `package` stamp counts for `merge` and `full` when the agent merged `main` right before
+or a stricter one; a green `package` stamp counts for `merge`, and for `full` when it holds every `full_only` target, when the agent merged `main` right before
 its gate and nothing landed since (the merged tree is the tested tree). Merge branches one at a time in that order,
 batch pushes to a few a day, and run at most one or two building agents at once.
 
 A green stamp also carries over across docs-only drift (owner decision Q0250 (a), 2026-12-18). When no stamp
 names the tree of a clean `HEAD`, `merge` and `full` look through the 200 newest commits of `HEAD`'s history
-(first parents and merged branches) for a tree S with a green stamp they accept, checking the stamps first and
+(first parents and merged branches) for a tree S with a green stamp they accept (for `full`, a `package` stamp only when it holds every `full_only`
+target, as for the exact reuse), checking the stamps first and
 the drift only for a stamped tree. If the drift from S to `HEAD` selects, under the catalog's own `package`
 selection, nothing more than a docs-only change does (fmt and the `always` targets: no clippy, no catalog
 command, no other target), the tier runs only that docs-only work, prints the carried stamp and the drift's

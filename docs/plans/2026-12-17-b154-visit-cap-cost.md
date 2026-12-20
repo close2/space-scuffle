@@ -20,6 +20,9 @@ be held until then.
 
 No code changes. No golden replay, pin, battle or checksum moves. No schema number is used; B-398 and B-399 are released.
 
+As built (§10, Q0244 (c)): the shadow instrument of §3.5 is a measurement-only switch of the search. It moves no
+route, golden or checksum.
+
 ---
 
 ## 1. The defect and the earlier attempts
@@ -269,3 +272,69 @@ above would still move the razed throughput row's world and both golden route co
 ## 9. Numbers
 
 Pre-assigned by the brief: Q0244 is used; B-398 and B-399 are released, unused. No schema number.
+
+## 10. As built: the shadow instrument (Q0244 (c), branch `b154-shadow`)
+
+The owner adopted §3.5's shadow measurement as an instrument (Q0244 (c), 2026-12-18). It is built as a measurement-only
+switch of the search; B-154 stays open with the cap of 4 (Q0244 (a)).
+
+**What is built.**
+- `crates/sim_map/src/navmesh/shadow.rs`:
+  - `SearchShadow`, the candidate: TA* with another visit cap (1 to 255). A cap of 0 is the typed error
+    `ShadowError::ZeroVisitCap`.
+  - `ShadowReport`, its tally, integers only. Per TA* pass it counts the expansions of both searches and whether the
+    candidate's route is equal, shorter or longer (with the largest saving and excess in world units), or found only
+    by one of them or by neither.
+- `search.rs`:
+  - `ta_star` runs production's capped search, as before, unless a shadow is set. With one set (`shadowed_ta_star`,
+    `#[cold]`), it first runs the candidate, `capped_ta_star` with the shadow's cap, and throws its route away.
+  - It then restores what the candidate leaves behind that outlives a pass: the last route's channel and the funnel's
+    three refinement counters. The rest is reset by every pass.
+  - Finally it runs production's search, returns that result and records both searches in the tally.
+- `Pathfinder::set_search_shadow`, `search_shadow` and `search_shadow_report` give access to the switch. No simulation
+  path sets it, so a world starts with it off.
+- The throughput bench takes `--search-shadow <cap>`, plus `--scenario <label>`, `--ticks <n>` and `--repeats <n>`.
+  With a shadow set it prints each row's tally.
+
+**Scope.** The candidate differs from production in its visit cap only. Each of §3.1's other probes (the shrunk-portal
+bound, the certificate retry and the ε-stop) would be a new candidate kind added to `SearchShadow` by the plan that
+needs it. The `B154_*` diagnostic counters of the probe (bound violations, discards, uncertified passes) are not
+built either.
+
+**How to measure a candidate** (§3.5's method):
+1. Run the row under `perf stat -e instructions:u` at two values of `--ticks` (0 and 300), with `--repeats 1`. The
+   per-tick figure is the difference divided by the ticks.
+2. Do this for the candidate's cap and for production's own cap, 4. The cap-4 arm runs production's search twice.
+3. The candidate's search cost per tick is the candidate arm minus the cap-4 arm.
+
+**Tests.**
+- `navmesh::shadow::tests` cover the typed error, the tally's outcomes and its largest saving and excess.
+- `sim_map/tests/search_shadow_tests.rs` routes 40 layouts of the corpus, unrestricted and in their own lane:
+  - With the shadow at cap 255, every route, error and funnel diagnostic equals a plain pathfinder's.
+  - At cap 4 the tally finds no difference and equal expansions.
+  - At cap 255 it finds shorter channels at more expansions.
+  - The shadow is off by default and clears.
+- `sim_core/tests/golden_replay_tests.rs`, `golden_replays_reproduce_every_checkpoint_under_the_search_shadow`:
+  - A fresh world has no shadow.
+  - With the cap lifted to 255, all four golden fixtures reproduce every recorded checkpoint, and the shadow ran.
+
+**Zero cost when off.**
+- Every golden replay reproduces its recorded checksums unchanged; no pin or golden was re-recorded.
+- The razed row (`64x64, 12 razed structures`, 250 warm and 300 measured ticks, one repeat) under `perf stat`:
+  - `origin/main` `cc530ec3`: 23,363,137,872 instructions.
+  - This branch, shadow off: 23,364,767,174, which is +0.007 %.
+
+**The instrument on the razed row** (this branch, per measured tick, `(I(300) − I(0)) / 300`):
+
+| Arm | Per tick | Candidate's search minus the cap-4 arm | Tally over the run (passes; shorter / longer; expansions) |
+|---|---:|---:|---|
+| Shadow off | 29,674,316 | — | — |
+| Shadow at cap 4 (production twice) | 31,001,627 | production's own TA*: 1,327,311 (4.47 %) | 392; 0 / 0; × 1.00 |
+| Shadow at cap 8 | 31,836,740 | +835,113 (**+2.81 %**) | 392; 63 / 4; × 1.78 |
+| Shadow at cap 255 | 59,425,496 | +28,423,869 (**+95.8 %**, × 22.4 TA*) | 392; 112 / 0 (largest saving 0.416); × 29.15 |
+
+- **Agreement with §3.5.** The figures match the scratch probe on `79dce325`: production's TA* is 1.33 M against
+  1.38 M a tick, and cap 8 costs +2.81 % against +2.90 %.
+- **The opening is warm-heavy.** At cap 255 the build and warm ticks cost 364.2 G instructions, against 22.8 G at
+  cap 4.
+- Logs and `run.sh` are in `~/scratch/b154-shadow/perf/`.

@@ -4,8 +4,12 @@
 //! # Responsibility
 //! Owns everything about how a GPU test child is launched:
 //! - **Driver selection.** [`select_driver`] chooses `radv` (the physical GPU) or `lavapipe`
-//!   (software Vulkan) once per test process from `SPACE_SCUFFLE_GPU_TEST_DRIVER` and the host's
-//!   prerequisites, and never falls back from a forced choice.
+//!   (software Vulkan) once per test process and use ([`GpuUse`]) from
+//!   `SPACE_SCUFFLE_GPU_TEST_DRIVER` and the host's prerequisites, and never falls back from a
+//!   forced choice. Under `auto`, correctness children run on [`CORRECTNESS_DRIVER`] where the
+//!   host has it, with no lock; children that measure real GPU time or need the physical
+//!   present path ([`physical_gpu_command`]) run on `radv` where the host has it (Q0250, note
+//!   `docs/plans/2026-12-18-gpu-lavapipe-default.md`).
 //! - **Display selection.** [`select_display`] chooses where windowed children present, once per
 //!   test process, from `SPACE_SCUFFLE_GPU_TEST_DISPLAY` (`auto`, `kwin`, `xvfb`): a headless
 //!   `KWin` on `radv` where the host has `kwin_wayland`, `Xwayland` and `XDG_RUNTIME_DIR`;
@@ -738,57 +742,111 @@ impl fmt::Display for DriverSelectionError {
     }
 }
 
-/// Chooses the driver for `request` on `host`. A pure function: it reads nothing but its inputs.
+/// What a GPU test child is run for, which decides the driver `auto` picks (Q0250, note
+/// `docs/plans/2026-12-18-gpu-lavapipe-default.md` D-1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GpuUse {
+    /// The child proves behaviour, pictures or validation. Any driver serves; `auto` picks
+    /// [`CORRECTNESS_DRIVER`] where the host has it.
+    Correctness,
+    /// The child measures real GPU time, or exercises a path only the physical GPU has (the
+    /// headless `KWin` present). `auto` picks `radv` wherever every prerequisite is present.
+    Physical,
+}
+
+impl GpuUse {
+    /// The name used in selection lines.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Correctness => "correctness",
+            Self::Physical => "physical",
+        }
+    }
+
+    /// The driver `auto` prefers for this use on a host that has both.
+    pub fn preferred_driver(self) -> GpuDriver {
+        match self {
+            Self::Correctness => CORRECTNESS_DRIVER,
+            Self::Physical => GpuDriver::Radv,
+        }
+    }
+
+    /// The index of this use in per-use tables.
+    fn index(self) -> usize {
+        match self {
+            Self::Correctness => 0,
+            Self::Physical => 1,
+        }
+    }
+}
+
+/// The driver `auto` picks for correctness children on a host that has both drivers: the one
+/// measured faster for the gate's GPU targets (note `2026-12-18-gpu-lavapipe-default` §4).
+pub const CORRECTNESS_DRIVER: GpuDriver = GpuDriver::Lavapipe;
+
+/// Chooses the driver for `request` and `use_` on `host`. A pure function: it reads nothing but
+/// its inputs.
+///
+/// A forced driver (`radv`, `lavapipe`) serves every use and never falls back. `auto` takes
+/// [`GpuUse::preferred_driver`] when the host has it, and the other driver otherwise; its reason
+/// names the use and the evidence.
 ///
 /// # Errors
-/// [`DriverSelectionError`] when the requested driver is not available. A forced driver never
-/// falls back to the other one.
+/// [`DriverSelectionError`] when the requested driver is not available.
 pub fn select_driver(
     request: DriverRequest,
+    use_: GpuUse,
     host: &HostGpu,
 ) -> Result<GpuSelection, DriverSelectionError> {
     let missing = host.missing_radv_prerequisites();
     let radv = |reason: String| -> Option<GpuSelection> {
-        host.radv_manifest.as_ref().map(|manifest| GpuSelection {
-            driver: GpuDriver::Radv,
-            manifest: manifest.clone(),
-            reason,
-        })
+        host.radv_manifest
+            .as_ref()
+            .filter(|_| missing.is_empty())
+            .map(|manifest| GpuSelection {
+                driver: GpuDriver::Radv,
+                manifest: manifest.clone(),
+                reason,
+            })
     };
-    let lavapipe = |reason: &str| -> Option<GpuSelection> {
+    let lavapipe = |reason: String| -> Option<GpuSelection> {
         host.lavapipe_manifest
             .as_ref()
             .map(|manifest| GpuSelection {
                 driver: GpuDriver::Lavapipe,
                 manifest: manifest.clone(),
-                reason: reason.to_owned(),
+                reason,
             })
     };
+    let missing_text = || {
+        missing
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join("; ")
+    };
     match request {
-        DriverRequest::Radv if missing.is_empty() => {
-            radv("forced".to_owned()).ok_or(DriverSelectionError::RadvUnavailable(missing))
-        }
-        DriverRequest::Radv => Err(DriverSelectionError::RadvUnavailable(missing)),
-        DriverRequest::Lavapipe => lavapipe("forced").ok_or(DriverSelectionError::LavapipeMissing),
-        DriverRequest::Auto if missing.is_empty() => {
-            radv(auto_radv_evidence(host)).ok_or(DriverSelectionError::NoDriver(missing))
+        DriverRequest::Radv => radv("forced".to_owned())
+            .ok_or_else(|| DriverSelectionError::RadvUnavailable(missing.clone())),
+        DriverRequest::Lavapipe => {
+            lavapipe("forced".to_owned()).ok_or(DriverSelectionError::LavapipeMissing)
         }
         DriverRequest::Auto => {
-            let reason = format!(
-                "auto: radv unavailable, {}",
-                missing
-                    .iter()
-                    .map(ToString::to_string)
-                    .collect::<Vec<_>>()
-                    .join("; ")
-            );
-            lavapipe(&reason).ok_or(DriverSelectionError::NoDriver(missing))
+            let use_name = use_.name();
+            let on_radv = || radv(format!("auto, {use_name}: {}", auto_radv_evidence(host)));
+            let on_lavapipe = |why: &str| lavapipe(format!("auto, {use_name}: {why}"));
+            let chosen = match use_.preferred_driver() {
+                GpuDriver::Radv => on_radv()
+                    .or_else(|| on_lavapipe(&format!("radv unavailable, {}", missing_text()))),
+                GpuDriver::Lavapipe => on_lavapipe("lavapipe preferred, no lock").or_else(on_radv),
+            };
+            chosen.ok_or_else(|| DriverSelectionError::NoDriver(missing.clone()))
         }
     }
 }
 
-/// The evidence line of an `auto` choice of `radv`, such as
-/// `auto: radeon_icd.json, /dev/dri/renderD128, with-gpu-lock on PATH`.
+/// The evidence of an `auto` choice of `radv`, such as
+/// `radeon_icd.json, /dev/dri/renderD128, with-gpu-lock on PATH`.
 fn auto_radv_evidence(host: &HostGpu) -> String {
     let manifest = host
         .radv_manifest
@@ -799,23 +857,39 @@ fn auto_radv_evidence(host: &HostGpu) -> String {
         RenderNode::Usable(node) | RenderNode::Inaccessible(node) => node.display().to_string(),
         RenderNode::Missing => String::new(),
     };
-    format!("auto: {manifest}, {node}, {LOCK_TOOL} on PATH")
+    format!("{manifest}, {node}, {LOCK_TOOL} on PATH")
 }
 
-/// The driver of this test process, chosen once from [`DRIVER_VAR`] and [`HostGpu::probe`].
+/// Whether a child of `use_` on `driver` measures nothing real: a [`GpuUse::Physical`] child
+/// that runs on `lavapipe` (CI, or a forced `lavapipe`). Such a test records its figures and
+/// asserts no GPU-time budget, and the selection line says so with `WARNING:`.
+pub fn measures_nothing(use_: GpuUse, driver: GpuDriver) -> bool {
+    use_ == GpuUse::Physical && driver == GpuDriver::Lavapipe
+}
+
+/// The driver of this test process's children of `use_`, chosen once per use from
+/// [`DRIVER_VAR`] and [`HostGpu::probe`].
 ///
-/// Prints one line naming the choice to stderr the first time.
+/// Prints one line naming the choice to stderr the first time, starting with `WARNING:` when
+/// [`measures_nothing`] holds.
 ///
 /// # Panics
 /// Panics with the [`DriverSelectionError`] when no driver can be selected.
-pub fn selected_driver() -> &'static GpuSelection {
-    static SELECTION: OnceLock<Result<GpuSelection, DriverSelectionError>> = OnceLock::new();
-    let selection = SELECTION.get_or_init(|| {
+pub fn selected_driver_for(use_: GpuUse) -> &'static GpuSelection {
+    static SELECTIONS: [OnceLock<Result<GpuSelection, DriverSelectionError>>; 2] =
+        [OnceLock::new(), OnceLock::new()];
+    let selection = SELECTIONS[use_.index()].get_or_init(|| {
         let value = std::env::var(DRIVER_VAR).ok();
         let selection = DriverRequest::parse(value.as_deref())
-            .and_then(|request| select_driver(request, &HostGpu::probe()));
-        if let Ok(selection) = &selection {
-            eprintln!("gpu_run: {selection}");
+            .and_then(|request| select_driver(request, use_, &HostGpu::probe()));
+        match &selection {
+            Ok(selection) if measures_nothing(use_, selection.driver) => eprintln!(
+                "WARNING: gpu_run: {} {selection}; no real GPU time is measured, so no GPU-time \
+                 budget is asserted",
+                use_.name()
+            ),
+            Ok(selection) => eprintln!("gpu_run: {} {selection}", use_.name()),
+            Err(_) => {}
         }
         selection
     });
@@ -823,6 +897,15 @@ pub fn selected_driver() -> &'static GpuSelection {
         Ok(selection) => selection,
         Err(error) => panic!("gpu_run: {error}"),
     }
+}
+
+/// The driver of this test process's correctness children ([`GpuUse::Correctness`]), which every
+/// builder but the `physical_*` ones uses.
+///
+/// # Panics
+/// As [`selected_driver_for`].
+pub fn selected_driver() -> &'static GpuSelection {
+    selected_driver_for(GpuUse::Correctness)
 }
 
 /// Returns the first of `paths` that exists.
@@ -2065,8 +2148,8 @@ pub fn select_display(
     }
 }
 
-/// The display of this test process's windowed children, chosen once from [`DISPLAY_VAR`], the
-/// selected driver and [`HostDisplay::probe`].
+/// The display of this test process's windowed children of `use_`, chosen once per use from
+/// [`DISPLAY_VAR`], the driver of that use ([`selected_driver_for`]) and [`HostDisplay::probe`].
 ///
 /// Prints one line naming the choice to stderr the first time, starting with `WARNING:` when
 /// `auto` fell back from `KWin` on `radv`.
@@ -2074,16 +2157,19 @@ pub fn select_display(
 /// # Panics
 /// Panics with the [`DisplaySelectionError`] when no display can be selected, or when no driver
 /// can.
-pub fn selected_display() -> &'static DisplaySelection {
-    static SELECTION: OnceLock<Result<DisplaySelection, DisplaySelectionError>> = OnceLock::new();
-    let driver = selected_driver().driver;
-    let selection = SELECTION.get_or_init(|| {
+pub fn selected_display_for(use_: GpuUse) -> &'static DisplaySelection {
+    static SELECTIONS: [OnceLock<Result<DisplaySelection, DisplaySelectionError>>; 2] =
+        [OnceLock::new(), OnceLock::new()];
+    let driver = selected_driver_for(use_).driver;
+    let selection = SELECTIONS[use_.index()].get_or_init(|| {
         let value = std::env::var(DISPLAY_VAR).ok();
         let selection = DisplayRequest::parse(value.as_deref())
             .and_then(|request| select_display(request, driver, &HostDisplay::probe()));
         match &selection {
-            Ok(selection) if selection.fell_back => eprintln!("WARNING: gpu_run: {selection}"),
-            Ok(selection) => eprintln!("gpu_run: {selection}"),
+            Ok(selection) if selection.fell_back => {
+                eprintln!("WARNING: gpu_run: {} {selection}", use_.name());
+            }
+            Ok(selection) => eprintln!("gpu_run: {} {selection}", use_.name()),
             Err(_) => {}
         }
         selection
@@ -2092,6 +2178,14 @@ pub fn selected_display() -> &'static DisplaySelection {
         Ok(selection) => selection,
         Err(error) => panic!("gpu_run: {error}"),
     }
+}
+
+/// The display of this test process's correctness children ([`GpuUse::Correctness`]).
+///
+/// # Panics
+/// As [`selected_display_for`].
+pub fn selected_display() -> &'static DisplaySelection {
+    selected_display_for(GpuUse::Correctness)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -2545,6 +2639,8 @@ pub struct GpuCommand {
     display: &'static str,
     /// `false` for a command built by [`GpuCommand::inspect`], which never runs.
     runnable: bool,
+    /// The Vulkan manifest the child receives as `VK_ICD_FILENAMES`; empty for a lock self-test.
+    manifest: PathBuf,
     /// The window the child asks for, in physical pixels, when the test declares it
     /// ([`GpuCommand::window`]).
     window: Option<(u32, u32)>,
@@ -2613,13 +2709,32 @@ pub fn run_offscreen_test_child(test_name: &str, label: &str) -> GpuRun {
 /// # Panics
 /// As [`virtual_gpu_command`].
 pub fn virtual_gpu_command_on_screen(binary: &Path, screen: Option<&str>) -> GpuCommand {
-    let display = ChildDisplay::windowed(selected_display(), screen);
-    GpuCommand::renderer(binary, &display, selected_driver())
+    windowed_gpu_command(binary, screen, GpuUse::Correctness)
 }
 
-/// Builds a windowed command as [`virtual_gpu_command_on_screen`] does, on the display `request`
-/// selects for this one command instead of the process's [`selected_display`]. The equivalence
-/// tests use it to run one child on Xvfb and on `KWin`.
+/// Builds a windowed command of `binary` for `use_`, on the display of that use
+/// ([`selected_display_for`]) and of the size `screen` when given.
+///
+/// # Panics
+/// Panics when no driver or no display can be selected for `use_`.
+pub fn windowed_gpu_command(binary: &Path, screen: Option<&str>, use_: GpuUse) -> GpuCommand {
+    let display = ChildDisplay::windowed(selected_display_for(use_), screen);
+    GpuCommand::renderer(binary, &display, selected_driver_for(use_))
+}
+
+/// Builds a windowed command of `binary` for [`GpuUse::Physical`]: on `radv` under the lock
+/// wherever the host has it, so a GPU-time budget it measures is real. Check the command's
+/// [`GpuCommand::driver`] with [`measures_nothing`] before asserting a budget.
+///
+/// # Panics
+/// As [`windowed_gpu_command`].
+pub fn physical_gpu_command(binary: &Path) -> GpuCommand {
+    windowed_gpu_command(binary, None, GpuUse::Physical)
+}
+
+/// Builds a windowed command for `use_` as [`windowed_gpu_command`] does, on the display
+/// `request` selects for this one command instead of the process's [`selected_display_for`]. The
+/// equivalence tests use it to run one child on Xvfb and on `KWin`.
 ///
 /// # Panics
 /// Panics when no driver can be selected, or when `request` cannot be met
@@ -2628,8 +2743,9 @@ pub fn virtual_gpu_command_with(
     binary: &Path,
     screen: Option<&str>,
     request: DisplayRequest,
+    use_: GpuUse,
 ) -> GpuCommand {
-    let selection = selected_driver();
+    let selection = selected_driver_for(use_);
     let display = select_display(request, selection.driver, &HostDisplay::probe())
         .unwrap_or_else(|error| panic!("gpu_run: {error}"));
     GpuCommand::renderer(binary, &ChildDisplay::windowed(&display, screen), selection)
@@ -2736,6 +2852,7 @@ impl GpuCommand {
             display: display.ledger_name(driver),
             runnable: true,
             window: None,
+            manifest: selection.manifest.clone(),
         }
     }
 
@@ -2757,6 +2874,7 @@ impl GpuCommand {
             display: "none",
             runnable: true,
             window: None,
+            manifest: PathBuf::new(),
         }
     }
 
@@ -2864,7 +2982,7 @@ impl GpuCommand {
     /// so `client --battle` still creates it under validation on an affected host.
     pub fn allow_for_hex_tiling_driver_defect(&mut self) -> &mut Self {
         if self.driver() == Some(GpuDriver::Lavapipe) {
-            let release = lavapipe_release(&selected_driver().manifest);
+            let release = lavapipe_release(&self.manifest);
             if let Some(value) = anisotropy_override(GpuDriver::Lavapipe, release) {
                 self.command.env(TERRAIN_ANISOTROPY_OVERRIDE_ENV, value);
             }

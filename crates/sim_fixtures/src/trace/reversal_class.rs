@@ -28,7 +28,7 @@
 //! states (positions, proposed steps, `MovementMemory`'s surround-walk fields and the funnel
 //! route) and stores the class on its [`super::blocking::ReversalEvent`]. The facts are
 //! pipeline-neutral: they read what every pipeline writes, so the same classes are counted under
-//! `Solver` and `Horizon` (evidence `2026-12-19-b144-under-horizon` on branch `hz-wp113`).
+//! `Solver` and `Horizon` (evidence `2026-12-19-b144-under-horizon`).
 //!
 //! # Invariants
 //! - Exactly one class per reversal, decided in the order above.

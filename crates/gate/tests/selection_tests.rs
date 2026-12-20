@@ -55,6 +55,15 @@ impl Repo {
         })
     }
 
+    /// The targets a complete `package` selection holds: every test target but the catalog's
+    /// `full_only` ones, which only `full` runs (Q0252 item 4).
+    fn package_complete_count(&self) -> usize {
+        self.workspace
+            .test_targets()
+            .filter(|target| !self.catalog.full_only_of(&target.id))
+            .count()
+    }
+
     /// The selection of `tier` for `paths`, which must exist in the checkout.
     fn select(&self, tier: Tier, paths: &[&str]) -> Result<Selection, GateError> {
         for path in paths {
@@ -253,9 +262,40 @@ fn a_renderer_change_runs_every_client_gpu_binary_and_the_frame_budget() -> Resu
     );
     assert_every_gpu_binary(&repo, &selection);
     assert!(
-        has(&selection, "client/sync_allocation_count_tests"),
+        !has(&selection, "client/sync_allocation_count_tests"),
+        "the valgrind test is full_only (Q0252 item 4): the package tier leaves it out"
+    );
+    let full = repo.select(Tier::Full, &["crates/client/src/bubble_shader.rs"])?;
+    assert!(
+        has(&full, "client/sync_allocation_count_tests"),
         "the bubble material the live synchroniser writes is the valgrind test's subject (plan \
-         2026-11-29-render-entity-pool §6.1)"
+         2026-11-29-render-entity-pool §6.1); the full tier runs it"
+    );
+    Ok(())
+}
+
+#[test]
+fn the_two_full_only_targets_leave_package_and_merge_selections_and_stay_in_full(
+) -> Result<(), GateError> {
+    let repo = Repo::load()?;
+    let guard = "sim_core/horizon_guard_tests";
+    let valgrind = "client/sync_allocation_count_tests";
+    for tier in [Tier::Package, Tier::Merge] {
+        let sim = repo.select(tier, &["crates/sim_core/src/lib.rs"])?;
+        assert!(
+            !has(&sim, guard) && !has(&sim, valgrind),
+            "{tier}: a sim_core change leaves the full-only targets out"
+        );
+        assert!(
+            has(&sim, "sim_core/golden_replay_tests"),
+            "{tier}: the other sim_core targets still run"
+        );
+    }
+    let full = repo.select(Tier::Full, &[])?;
+    assert!(has(&full, guard) && has(&full, valgrind), "full runs both");
+    assert_eq!(
+        repo.catalog.full_only_targets(),
+        vec![valgrind.to_string(), guard.to_string()]
     );
     Ok(())
 }
@@ -264,7 +304,16 @@ fn a_renderer_change_runs_every_client_gpu_binary_and_the_frame_budget() -> Resu
 fn a_live_sync_change_runs_valgrind_and_the_skirmish() -> Result<(), GateError> {
     let repo = Repo::load()?;
     let selection = repo.select(Tier::Package, &["crates/client/src/presentation.rs"])?;
-    assert!(has(&selection, "client/sync_allocation_count_tests"));
+    assert!(
+        !has(&selection, "client/sync_allocation_count_tests"),
+        "full_only (Q0252 item 4): the package tier leaves the valgrind test out"
+    );
+    assert!(repo
+        .catalog
+        .full_only_of(&TargetId::test("client", "sync_allocation_count_tests")));
+    assert!(repo
+        .catalog
+        .full_only_of(&TargetId::test("sim_core", "horizon_guard_tests")));
     assert!(has(&selection, "client/skirmish_match_tests"));
     assert!(has(&selection, "client/runtime_battle_tests"));
     assert!(!has(&selection, "client/gpu_validation_tests"));
@@ -406,10 +455,7 @@ fn a_workspace_input_selects_the_complete_suite() -> Result<(), GateError> {
         selection.complete,
         Some(CompleteCause::Global { .. })
     ));
-    assert_eq!(
-        selection.targets.len(),
-        repo.workspace.test_targets().count()
-    );
+    assert_eq!(selection.targets.len(), repo.package_complete_count());
     Ok(())
 }
 
@@ -590,10 +636,7 @@ fn a_global_or_docs_catalog_edit_selects_the_complete_suite() -> Result<(), Gate
             "{:?}",
             selection.complete
         );
-        assert_eq!(
-            selection.targets.len(),
-            repo.workspace.test_targets().count()
-        );
+        assert_eq!(selection.targets.len(), repo.package_complete_count());
     }
     Ok(())
 }
@@ -652,10 +695,7 @@ fn the_path_only_form_still_selects_the_complete_suite_for_the_catalog_and_the_l
     for path in [CATALOG_PATH, LOCKFILE_PATH, "crates/sim_core/Cargo.toml"] {
         let selection = repo.select(Tier::Package, &[path])?;
         assert!(selection.complete.is_some(), "{path}");
-        assert_eq!(
-            selection.targets.len(),
-            repo.workspace.test_targets().count()
-        );
+        assert_eq!(selection.targets.len(), repo.package_complete_count());
     }
     Ok(())
 }
@@ -780,10 +820,7 @@ fn a_runtime_dependency_change_selects_the_complete_suite() -> Result<(), GateEr
         cause(&selection),
         "crates/sim_core/Cargo.toml: [dependencies] changed"
     );
-    assert_eq!(
-        selection.targets.len(),
-        repo.workspace.test_targets().count()
-    );
+    assert_eq!(selection.targets.len(), repo.package_complete_count());
     Ok(())
 }
 
@@ -1000,6 +1037,7 @@ fn green_stamp(tier: Tier, tree: &str) -> Stamp {
         overlapped_flakes: Vec::new(),
         resumed_targets: Vec::new(),
         resumed_steps: Vec::new(),
+        gpu_lanes: None,
     }
 }
 

@@ -12,6 +12,8 @@
 
 use std::path::Path;
 
+use asset_baker::doodads::DoodadCatalog;
+
 use bevy::app::AppExit;
 use bevy::prelude::*;
 use bevy_egui::egui;
@@ -34,7 +36,8 @@ pub(super) fn render_dialogs(
     terrain: &EditorUiTerrain<'_>,
     maps_dir: &Path,
 ) {
-    handle_file_browser(ctx, input, state, maps_dir);
+    let doodads = terrain.doodads.as_deref().map(|c| &c.0);
+    handle_file_browser(ctx, input, state, maps_dir, doodads);
     render_new_map_modal(
         ctx,
         &mut state.new_map_modal,
@@ -50,6 +53,7 @@ pub(super) fn render_dialogs(
         &mut state.new_map_modal,
         &mut state.tool_state,
         &mut input.exit_events,
+        doodads,
     );
 }
 
@@ -58,6 +62,7 @@ fn handle_file_browser(
     input: &mut EditorUiContext<'_, '_>,
     state: &mut EditorUiState<'_>,
     maps_dir: &Path,
+    doodads: Option<&DoodadCatalog>,
 ) {
     let EditorUiContext {
         exit_events,
@@ -77,27 +82,20 @@ fn handle_file_browser(
             FileBrowserAction::Load(path) => {
                 load_requests.send(LoadDocumentRequest::Open(path));
             }
-            FileBrowserAction::Save(path) => {
-                match doc.doc.encode().and_then(|file| file.save_atomic(&path)) {
-                    Ok(()) => {
-                        doc.mark_saved(path.clone());
-                        tool_state.last_status_message = Some(format!("Saved {}", path.display()));
-                        let outcome = resume_pending_action(
-                            unsaved_modal,
-                            file_browser,
-                            maps_dir,
-                            new_map_modal,
-                        );
-                        if outcome == UnsavedOutcome::Exit {
-                            exit_events.send(AppExit::Success);
-                        }
-                    }
-                    Err(e) => {
-                        file_browser.error_banner = Some(format!("Failed to save map: {e}"));
-                        file_browser.is_open = true;
+            FileBrowserAction::Save(path) => match doc.save_to(&path, doodads) {
+                Ok(()) => {
+                    tool_state.last_status_message = Some(format!("Saved {}", path.display()));
+                    let outcome =
+                        resume_pending_action(unsaved_modal, file_browser, maps_dir, new_map_modal);
+                    if outcome == UnsavedOutcome::Exit {
+                        exit_events.send(AppExit::Success);
                     }
                 }
-            }
+                Err(e) => {
+                    file_browser.error_banner = Some(format!("Failed to save map: {e}"));
+                    file_browser.is_open = true;
+                }
+            },
             FileBrowserAction::Cancel => unsaved_modal.pending_action = None,
         }
     }
@@ -227,6 +225,10 @@ fn resume_pending_action(
 /// - [`UnsavedChoice::Discard`] resumes the action but leaves [`EditorDocument::dirty`] set: the
 ///   edits still exist until a new document replaces them, and that dialog can be cancelled.
 /// - [`UnsavedChoice::Cancel`] abandons the action.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the dialog's state lives in separate Bevy resources"
+)]
 pub fn apply_unsaved_choice(
     choice: UnsavedChoice,
     modal: &mut UnsavedChangesModalState,
@@ -235,19 +237,22 @@ pub fn apply_unsaved_choice(
     maps_dir: &Path,
     new_map: &mut NewMapModalState,
     tool_state: &mut EditorToolState,
+    doodads: Option<&DoodadCatalog>,
 ) -> UnsavedOutcome {
     match choice {
-        UnsavedChoice::Save => match handle_save_action(doc, file_browser, maps_dir, tool_state) {
-            SaveOutcome::Saved => {
-                modal.is_open = false;
-                resume_pending_action(modal, file_browser, maps_dir, new_map)
+        UnsavedChoice::Save => {
+            match handle_save_action(doc, file_browser, maps_dir, tool_state, doodads) {
+                SaveOutcome::Saved => {
+                    modal.is_open = false;
+                    resume_pending_action(modal, file_browser, maps_dir, new_map)
+                }
+                SaveOutcome::AwaitingPath => {
+                    modal.is_open = false;
+                    UnsavedOutcome::Continue
+                }
+                SaveOutcome::Failed => UnsavedOutcome::Continue,
             }
-            SaveOutcome::AwaitingPath => {
-                modal.is_open = false;
-                UnsavedOutcome::Continue
-            }
-            SaveOutcome::Failed => UnsavedOutcome::Continue,
-        },
+        }
         UnsavedChoice::Discard => {
             modal.is_open = false;
             resume_pending_action(modal, file_browser, maps_dir, new_map)
@@ -273,6 +278,7 @@ fn render_unsaved_changes_modal(
     new_map: &mut NewMapModalState,
     tool_state: &mut EditorToolState,
     exit_events: &mut EventWriter<'_, AppExit>,
+    doodads: Option<&DoodadCatalog>,
 ) {
     if !modal.is_open {
         return;
@@ -310,6 +316,7 @@ fn render_unsaved_changes_modal(
             maps_dir,
             new_map,
             tool_state,
+            doodads,
         );
         if outcome == UnsavedOutcome::Exit {
             exit_events.send(AppExit::Success);

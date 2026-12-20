@@ -60,6 +60,7 @@ use bevy::render::{Extract, ExtractSchedule, Render, RenderApp, RenderSet};
 use super::layout::MinimapLayout;
 use super::style::{MinimapStyle, MinimapStyleStatus};
 use super::{MinimapFrame, MinimapMark, MINIMAP_FORMAT};
+use crate::creep::look::CreepLooks;
 
 /// The shader, beneath the assets root.
 pub const MINIMAP_SHADER: &str = "shaders/minimap.wgsl";
@@ -80,7 +81,7 @@ const FOG_FORMAT: TextureFormat = TextureFormat::R8Unorm;
 /// Instances the marks draw adds past the marks for the camera frustum's edges.
 const FRUSTUM_EDGES: u32 = 4;
 
-/// The shader's `MinimapUniform`, 176 bytes.
+/// The shader's `MinimapUniform`, 160 bytes.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, bytemuck::Pod, bytemuck::Zeroable)]
 struct MinimapUniform {
@@ -100,10 +101,8 @@ struct MinimapUniform {
     frustum_px: f32,
     frustum_color: [f32; 4],
     frustum: [[f32; 4]; 2],
-    /// Creep's tint: linear RGB, and in `w` how far a fully covered cell is mixed toward it.
-    creep: [f32; 4],
 }
-const _: () = assert!(size_of::<MinimapUniform>() == 176);
+const _: () = assert!(size_of::<MinimapUniform>() == 160);
 
 /// What the renderer created and drew, shared between the main and render worlds.
 ///
@@ -122,6 +121,7 @@ struct RenderCounters {
     fog_textures: AtomicU64,
     mark_buffers: AtomicU64,
     bind_groups: AtomicU64,
+    tint_buffers: AtomicU64,
     drawn_marks: AtomicU64,
 }
 
@@ -139,15 +139,16 @@ impl MinimapRenderEvidence {
     }
 
     /// GPU resources created so far: `[uniform buffers, cell textures, fog textures, mark
-    /// buffers, bind groups]`.
+    /// buffers, bind groups, creep tint buffers]`.
     #[must_use]
-    pub fn created(&self) -> [u64; 5] {
+    pub fn created(&self) -> [u64; 6] {
         [
             self.0.uniform_buffers.load(Ordering::Relaxed),
             self.0.cell_textures.load(Ordering::Relaxed),
             self.0.fog_textures.load(Ordering::Relaxed),
             self.0.mark_buffers.load(Ordering::Relaxed),
             self.0.bind_groups.load(Ordering::Relaxed),
+            self.0.tint_buffers.load(Ordering::Relaxed),
         ]
     }
 
@@ -209,6 +210,11 @@ pub struct ExtractedMinimap {
     tick: u32,
     frustum: Option<[Vec2; 4]>,
     style: Option<MinimapStyle>,
+    /// Each creep look layer's tint (plan `2026-12-16-per-faction-creep` D-5): linear RGB, and
+    /// in `w` how far a fully covered cell is mixed toward it.
+    creep_tints: Vec<[f32; 4]>,
+    /// Moves whenever `creep_tints` changed.
+    creep_tints_generation: u64,
 }
 
 /// Mirrors the frame, copying a vector only when its generation moved.
@@ -219,9 +225,20 @@ pub struct ExtractedMinimap {
 pub fn extract_minimap(
     frame: Extract<'_, '_, Option<Res<'_, MinimapFrame>>>,
     style: Extract<'_, '_, Option<Res<'_, MinimapStyle>>>,
+    looks: Extract<'_, '_, Option<Res<'_, CreepLooks>>>,
     mut extracted: ResMut<'_, ExtractedMinimap>,
 ) {
     let extracted = extracted.as_mut();
+    if let Some(looks) = looks.as_deref() {
+        if !looks
+            .minimap_tints()
+            .eq(extracted.creep_tints.iter().copied())
+        {
+            extracted.creep_tints.clear();
+            extracted.creep_tints.extend(looks.minimap_tints());
+            extracted.creep_tints_generation += 1;
+        }
+    }
     let Some(frame) = frame.as_deref() else {
         extracted.image = None;
         return;
@@ -282,7 +299,8 @@ impl FromWorld for MinimapPipeline {
                     sampler(SamplerBindingType::Filtering),
                     storage_buffer_read_only_sized(false, None),
                     texture_2d(TextureSampleType::Float { filterable: true }),
-                    texture_2d(TextureSampleType::Float { filterable: true }),
+                    texture_2d_array(TextureSampleType::Float { filterable: true }),
+                    storage_buffer_read_only_sized(false, None),
                 ),
             ),
         );
@@ -395,6 +413,9 @@ pub struct MinimapGpu {
     mark_capacity: usize,
     marks_uploaded: u64,
     mark_count: u32,
+    /// The creep tints, one per look layer, and how many it holds.
+    creep_tints: Option<(Buffer, usize)>,
+    creep_tints_uploaded: u64,
     frustum_on: bool,
     bind_group: Option<BindGroup>,
     bound: Option<BoundResources>,
@@ -410,6 +431,7 @@ struct BoundResources {
     marks: bevy::render::render_resource::BufferId,
     fog: bevy::render::render_resource::TextureViewId,
     creep: bevy::render::render_resource::TextureViewId,
+    creep_tints: bevy::render::render_resource::BufferId,
 }
 
 /// Writes the uniform, uploads what changed and keeps the bind group current.
@@ -446,10 +468,15 @@ pub fn prepare_minimap_gpu(
     upload_cells(&device, &queue, gpu, counters, &extracted);
     upload_fog(&device, &queue, gpu, counters, &extracted);
     upload_marks(&device, &queue, gpu, counters, &extracted);
+    upload_creep_tints(&device, &queue, gpu, counters, &extracted);
     write_uniform(&device, &queue, gpu, counters, &extracted, layout, style);
-    let (Some(uniform), Some((_, cells, _)), Some((_, fog, _)), Some(marks)) =
-        (&gpu.uniform, &gpu.cells, &gpu.fog, &gpu.marks)
-    else {
+    let (Some(uniform), Some((_, cells, _)), Some((_, fog, _)), Some(marks), Some((tints, _))) = (
+        &gpu.uniform,
+        &gpu.cells,
+        &gpu.fog,
+        &gpu.marks,
+        &gpu.creep_tints,
+    ) else {
         return;
     };
     let bound = BoundResources {
@@ -459,6 +486,7 @@ pub fn prepare_minimap_gpu(
         marks: marks.id(),
         fog: fog.id(),
         creep: creep.texture_view.id(),
+        creep_tints: tints.id(),
     };
     if gpu.bound != Some(bound) {
         let sampler = gpu.sampler.get_or_insert_with(|| {
@@ -485,6 +513,7 @@ pub fn prepare_minimap_gpu(
                 marks.as_entire_binding(),
                 fog,
                 &creep.texture_view,
+                tints.as_entire_binding(),
             )),
         ));
         gpu.bound = Some(bound);
@@ -530,10 +559,6 @@ fn write_uniform(
         frustum_px: style.frustum_px,
         frustum_color: style.frustum.linear,
         frustum,
-        creep: {
-            let [r, g, b, _] = style.creep.linear;
-            [r, g, b, style.creep_mix]
-        },
     };
     let uniform = gpu.uniform.get_or_insert_with(|| {
         counters.uniform_buffers.fetch_add(1, Ordering::Relaxed);
@@ -686,6 +711,46 @@ fn upload_marks(
     }
     gpu.mark_count = u32::try_from(extracted.marks.len()).unwrap_or(u32::MAX);
     gpu.marks_uploaded = extracted.marks_generation;
+}
+
+/// Uploads the creep look layers' tints when they changed, creating the buffer for a new layer
+/// count; with no looks, one tint that mixes nothing.
+fn upload_creep_tints(
+    device: &RenderDevice,
+    queue: &RenderQueue,
+    gpu: &mut MinimapGpu,
+    counters: &RenderCounters,
+    extracted: &ExtractedMinimap,
+) {
+    let needed = extracted.creep_tints.len().max(1);
+    if gpu
+        .creep_tints
+        .as_ref()
+        .is_none_or(|(_, held)| *held != needed)
+    {
+        gpu.creep_tints = Some((
+            device.create_buffer(&BufferDescriptor {
+                label: Some("minimap_creep_tints"),
+                size: (needed * size_of::<[f32; 4]>()) as u64,
+                usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }),
+            needed,
+        ));
+        gpu.creep_tints_uploaded = u64::MAX;
+        counters.tint_buffers.fetch_add(1, Ordering::Relaxed);
+    }
+    if gpu.creep_tints_uploaded == extracted.creep_tints_generation {
+        return;
+    }
+    if let Some((buffer, _)) = &gpu.creep_tints {
+        if extracted.creep_tints.is_empty() {
+            queue.write_buffer(buffer, 0, bytemuck::bytes_of(&[0.0_f32; 4]));
+        } else {
+            queue.write_buffer(buffer, 0, bytemuck::cast_slice(&extracted.creep_tints));
+        }
+    }
+    gpu.creep_tints_uploaded = extracted.creep_tints_generation;
 }
 
 /// Label of [`MinimapNode`] in the top-level render graph.

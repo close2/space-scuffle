@@ -197,6 +197,9 @@ pub struct TargetEntry {
     /// `SPACE_SCUFFLE_GATE_SHARD=<k>/<n>`, `shard.rs`), or `None` for the last shard, which runs
     /// every target the catalog assigns to no other shard.
     pub shard: Option<u32>,
+    /// Whether only the `full` tier runs it: `package` and `merge` leave it out of every
+    /// selection, whatever the change (Q0252 item 4). `full` and CI still run it.
+    pub full_only: bool,
 }
 
 /// A path rule: a change under `paths` selects `targets` and the `fast`/`slow` targets of
@@ -279,6 +282,8 @@ struct RawEntry {
     timeout_s: Option<u64>,
     #[serde(default)]
     shard: Option<u32>,
+    #[serde(default)]
+    full_only: bool,
 }
 
 #[derive(Deserialize)]
@@ -352,6 +357,7 @@ impl SuiteCatalog {
                 exclusive: entry.exclusive,
                 timeout_s: entry.timeout_s,
                 shard: entry.shard,
+                full_only: entry.full_only,
             };
             targets.insert(id, entry);
         }
@@ -437,6 +443,24 @@ impl SuiteCatalog {
         self.targets
             .get(target)
             .is_some_and(|entry| entry.exclusive)
+    }
+
+    /// Whether `target` is marked `full_only: true`, so that only the `full` tier runs it.
+    #[must_use]
+    pub fn full_only_of(&self, target: &TargetId) -> bool {
+        self.targets
+            .get(target)
+            .is_some_and(|entry| entry.full_only)
+    }
+
+    /// Every target marked `full_only: true`, spelt as in the catalog (`client/lib`), in order.
+    #[must_use]
+    pub fn full_only_targets(&self) -> Vec<String> {
+        self.targets
+            .iter()
+            .filter(|(_, entry)| entry.full_only)
+            .map(|(id, _)| id.to_string())
+            .collect()
     }
 
     /// The `timeout_s` limit of `target`, if the catalog sets one.
@@ -531,6 +555,7 @@ mod tests {
             "app/lib": (class: Slow),
             "app/heavy_tests": (class: Slow, test_threads: Some(2)),
             "app/touchy_tests": (class: Slow, exclusive: true, timeout_s: Some(600)),
+            "app/soak_tests": (class: Slow, full_only: true),
         },
         rules: [(name: "shaders", paths: ["assets/shaders/**"], targets: ["app/@gpu"])],
         downstream: {"core": ["app/headless_tests"]},
@@ -569,6 +594,12 @@ mod tests {
         );
         assert_eq!(catalog.shard_of(&lib), None);
         assert_eq!(catalog.shard_of(&TargetId::test("app", "x")), None);
+        let soak = TargetId::test("app", "soak_tests");
+        assert!(catalog.full_only_of(&soak) && !catalog.full_only_of(&lib));
+        assert_eq!(
+            catalog.full_only_targets(),
+            vec!["app/soak_tests".to_string()]
+        );
         Ok(())
     }
 

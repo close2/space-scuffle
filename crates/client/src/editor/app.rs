@@ -18,7 +18,9 @@
 //! 5. **Housed Units Stay Hidden:** The playtest registers the game's
 //!    [`apply_battle_fog`] after scene sync, so a unit inside a structure is neither drawn nor
 //!    selected there either (plan `2026-11-24-hidden-harvesters` D-10, Amendment 3, B-358).
-//! 6. **Acyclic Module Organization:** Does not depend on the main Visual Lab ui (`lab_ui_system`)
+//! 6. **Decor Drawn Like the Battle:** the map's decoration sidecar is drawn by the battle's doodad
+//!    renderer and terrain decals ([`crate::editor::decor_view`], plan `2026-12-16-map-look` WP6).
+//! 7. **Acyclic Module Organization:** Does not depend on the main Visual Lab ui (`lab_ui_system`)
 //!    or arena environment generators (`spawn_lab_stage`).
 
 use std::path::PathBuf;
@@ -41,6 +43,7 @@ use crate::bubble_shader::{setup_bubble_assets_system, BubbleDomeMaterialPlugin}
 use crate::camera::RtsCamera;
 use crate::editor::camera::{editor_camera_system, EditorCameraFocus};
 use crate::editor::commands::History;
+use crate::editor::decor_view::{sync_editor_decor_system, DoodadCatalogResource, EditorDecorView};
 use crate::editor::document::EditorDocument;
 use crate::editor::document_load::{
     apply_document_load_system, EditorTerrainSpawner, LoadDocumentRequest,
@@ -214,6 +217,7 @@ impl MapEditorPlugin {
             visuals,
             catalogs,
             palette,
+            doodads,
             document,
         } = self.startup.clone();
         let map_w = document.doc.width;
@@ -225,6 +229,8 @@ impl MapEditorPlugin {
             .insert_resource(CatalogResource(catalogs.units.clone()))
             .insert_resource(EditorRulesResource(catalogs))
             .insert_resource(ThemeCatalogResource(themes))
+            .insert_resource(DoodadCatalogResource(doodads))
+            .init_resource::<EditorDecorView>()
             .insert_resource(StartLoadoutCatalogResource(loadouts))
             .insert_resource(visuals)
             .insert_resource(palette)
@@ -255,6 +261,7 @@ impl MapEditorPlugin {
             .add_event::<EditorCameraFocus>()
             .add_event::<LoadDocumentRequest>()
             .add_plugins(TerrainPlugin)
+            .add_plugins(crate::doodads::DoodadPlugin)
             .add_plugins(BubbleOpticsPlugin)
             .add_plugins(BubbleDomeMaterialPlugin)
             .add_plugins(MaterialPlugin::<SelectionRingMaterial>::default())
@@ -284,6 +291,7 @@ fn add_editing_systems(app: &mut App, verify_render: bool) {
             frame_limit_system,
             editor_window_close_system,
             apply_document_load_system.after(editor_ui_system),
+            sync_editor_decor_system.after(apply_document_load_system),
             editor_camera_system,
             update_marker_billboards_system,
             sync_marker_entities_system,

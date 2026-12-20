@@ -23,7 +23,10 @@ image.workspace = true
 clap = { version = "4.5", features = ["derive"] }
 tempfile = "3.17"
 sim_types.workspace = true
+sim_map.workspace = true
 sim_core.workspace = true
+rand.workspace = true
+rand_chacha.workspace = true
 serde_json = "1.0"
 base64 = "0.22"
 blake3 = "1.8.7"

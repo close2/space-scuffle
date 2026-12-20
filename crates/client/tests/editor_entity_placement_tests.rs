@@ -142,3 +142,85 @@ fn a_cell_on_the_symmetry_axis_is_placed_once() {
         );
     }
 }
+
+/// Decor tool (plan `docs/plans/2026-12-16-map-look.md` WP6, T-8): a placement the shared
+/// validation refuses is refused in the editor with its reason, and the file is unchanged.
+/// Looks are chosen by class from the shipped catalog, never by slug (check C5).
+#[test]
+fn a_decor_placement_that_validation_refuses_is_refused_with_its_reason() {
+    use asset_baker::doodads::decor::DecorError;
+    use asset_baker::doodads::site::DecorSite;
+    use asset_baker::doodads::{DoodadCatalog, LookKind, SpriteClass};
+    use client::editor::decor::{
+        empty_decor, move_decor_command, place_decor_command, DecorContext,
+    };
+
+    let assets = client::resolve_assets_dir();
+    let catalog = DoodadCatalog::load_from_assets(&assets).expect("the catalog loads");
+    let doc = blank_document(24, 24);
+    let theme = catalog
+        .theme(&doc.metadata.theme)
+        .expect("the theme has doodads");
+    let site = DecorSite::from_document(&doc);
+    let ctx = DecorContext {
+        theme_slug: &doc.metadata.theme,
+        theme,
+        site: &site,
+    };
+    let of_class = |class: SpriteClass| {
+        theme
+            .looks
+            .iter()
+            .find(|look| matches!(look.kind, LookKind::Sprite { class: c, .. } if c == class))
+            .map(|look| look.slug.clone())
+            .expect("a look of the class")
+    };
+    let file = empty_decor(&doc.metadata.theme);
+    let centre = (12 * 64 + 32, 12 * 64 + 32);
+
+    // A tall look on open walkable ground (Q0233 default).
+    let tall = place_decor_command(&file, &ctx, &of_class(SpriteClass::Tall), centre, 0, 100);
+    assert!(
+        matches!(
+            tall,
+            Err(DecorError::TallOnOpenGround {
+                index: 0,
+                x: 12,
+                y: 12,
+                ..
+            })
+        ),
+        "{tall:?}"
+    );
+    let message = tall.expect_err("refused").to_string();
+    assert!(message.contains("open, walkable"), "{message}");
+
+    // A look the catalog lacks, an anchor outside the map, a scale beyond the radius limit.
+    let unknown = place_decor_command(&file, &ctx, "no_such_look_anywhere", centre, 0, 100);
+    assert!(
+        matches!(unknown, Err(DecorError::UnknownLook { index: 0, .. })),
+        "{unknown:?}"
+    );
+    let small = of_class(SpriteClass::Small);
+    let outside = place_decor_command(&file, &ctx, &small, (-5, 40), 0, 100);
+    assert!(
+        matches!(outside, Err(DecorError::OutsideMap { .. })),
+        "{outside:?}"
+    );
+    let huge = place_decor_command(&file, &ctx, &small, centre, 0, u16::MAX);
+    assert!(
+        matches!(huge, Err(DecorError::SpriteScale { .. })),
+        "{huge:?}"
+    );
+
+    // A valid placement, then a move the rules refuse: the file stays as it was.
+    let command = place_decor_command(&file, &ctx, &small, centre, 0, 100).expect("valid");
+    let mut placed = file.clone();
+    command.apply(&mut placed);
+    let moved = move_decor_command(&placed, &ctx, 0, (24 * 64 + 10, 40));
+    assert!(
+        matches!(moved, Err(DecorError::OutsideMap { .. })),
+        "{moved:?}"
+    );
+    assert_eq!(placed.placements.len(), 1);
+}

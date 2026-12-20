@@ -8,8 +8,8 @@
 //! unload waits `initial_unload_delay_ticks`, then sets down one per `unload_period_ticks`, and
 //! takes only the cargo aboard when it was ordered (P-4, P-5, D-4); two exits unloading never set
 //! a passenger down twice (P-6); the hold's room is counted across its exits (P-7); a dead
-//! exit's cargo passes to a surviving exit, an emerging one included, and dies with the last
-//! (P-8 to P-10, D-6); and who may board (P-16).
+//! exit's cargo passes to a surviving completed exit, never an emerging one, and dies with the
+//! last (P-8 to P-10′, D-6, Q0205 U-15 (b)); and who may board (P-16).
 //!
 //! # How it fits
 //! The general carrier rules are `unload_cadence_tests`, `structure_transport_tests`,
@@ -829,11 +829,71 @@ fn same_tick_deaths_keep_the_cargo_while_one_exit_lives() -> TestResult {
     Ok(())
 }
 
-/// P-10: the Network dying while the Worm emerges passes the cargo to the Worm, which refuses
-/// Load and Unload All until it completes, and can then be unloaded.
+/// P-10′ (Q0205 U-15 (b), plan Amendment 4): an emerging Worm never keeps the hold. The Network
+/// dying while the only other exit is an emerging Worm kills the cargo once and releases its
+/// supply; the Worm refuses Load and Unload All while it emerges (`IncompleteEntity`).
 fn emerging_exit(rotation: u32) -> Result<u64, Box<dyn Error>> {
     let mut nydus = Nydus::new(rotation)?;
     let (network, worm) = (nydus.network, nydus.worm);
+    nydus
+        .world
+        .entities
+        .get_mut(&worm)
+        .ok_or("the Worm")?
+        .is_completed = false;
+    let lings = loaded(&mut nydus, 2)?;
+    let per_ling = {
+        let kind = nydus.world.entities[&lings[0]].unit_type_id;
+        nydus.world.catalog.get(kind)?.supply_cost.halves()
+    };
+    let outsider = nydus.lings(ME, (41.5, 41.5), 1)?;
+    let supply_before = nydus.world.player_resources[PlayerSlot::ALL[0]]
+        .supply_used
+        .halves();
+    assert_eq!(
+        nydus.order(&outsider, UnitOrder::Load { carrier: worm })?,
+        Err(TransportAdmissionError::IncompleteEntity(worm).into())
+    );
+    assert_eq!(
+        nydus.order(&[worm], UnitOrder::UnloadAll)?,
+        Err(TransportAdmissionError::IncompleteEntity(worm).into())
+    );
+    nydus.kill(network)?;
+    nydus.step(Vec::new())?;
+    for ling in &lings {
+        assert!(
+            !nydus.world.entities.contains_key(ling),
+            "{ling:?} died: an emerging Worm does not keep the hold"
+        );
+    }
+    assert!(
+        nydus.world.entities.contains_key(&worm),
+        "the emerging Worm itself stays"
+    );
+    let supply_after = nydus.world.player_resources[PlayerSlot::ALL[0]]
+        .supply_used
+        .halves();
+    assert_eq!(
+        supply_before - supply_after,
+        per_ling * 2,
+        "the cargo's supply is released once"
+    );
+    Ok(nydus.world.compute_checksum())
+}
+
+#[test]
+fn an_emerging_exit_does_not_keep_the_hold() -> TestResult {
+    emerging_exit(0)?;
+    Ok(())
+}
+
+/// P-10′: with a completed exit and an emerging Worm both left, the cargo goes to the completed
+/// exit (not the lower-id emerging one) and can be unloaded there.
+fn completed_exit_before_emerging(rotation: u32) -> Result<u64, Box<dyn Error>> {
+    let mut nydus = Nydus::new(rotation)?;
+    let (network, worm) = (nydus.network, nydus.worm);
+    let completed = nydus.second_worm(SECOND_WORM_CELL)?;
+    assert!(worm < completed, "the emerging Worm has the lower id");
     nydus
         .world
         .entities
@@ -846,38 +906,23 @@ fn emerging_exit(rotation: u32) -> Result<u64, Box<dyn Error>> {
     for ling in &lings {
         assert_eq!(
             nydus.carrier_of(*ling),
-            Some(worm),
-            "the emerging Worm keeps the hold"
+            Some(completed),
+            "the completed exit holds it, not the emerging Worm"
         );
     }
-    let outsider = nydus.lings(ME, (41.5, 41.5), 1)?;
-    assert_eq!(
-        nydus.order(&outsider, UnitOrder::Load { carrier: worm })?,
-        Err(TransportAdmissionError::IncompleteEntity(worm).into())
-    );
-    assert_eq!(
-        nydus.order(&[worm], UnitOrder::UnloadAll)?,
-        Err(TransportAdmissionError::IncompleteEntity(worm).into())
-    );
     nydus
-        .world
-        .entities
-        .get_mut(&worm)
-        .ok_or("the Worm")?
-        .is_completed = true;
-    nydus
-        .order(&[worm], UnitOrder::UnloadAll)?
+        .order(&[completed], UnitOrder::UnloadAll)?
         .map_err(|e| format!("{e:?}"))?;
     let left = nydus.drain(&lings)?;
     for (_, _, point) in left {
-        assert!(nydus.lands_by(worm, point)?);
+        assert!(nydus.lands_by(completed, point)?);
     }
     Ok(nydus.world.compute_checksum())
 }
 
 #[test]
-fn an_emerging_exit_keeps_the_hold() -> TestResult {
-    emerging_exit(0)?;
+fn a_completed_exit_is_chosen_before_an_emerging_one() -> TestResult {
+    completed_exit_before_emerging(0)?;
     Ok(())
 }
 
@@ -1053,7 +1098,7 @@ fn every_admitted_walker_boards_the_worm_from_its_ring_cells() -> TestResult {
 #[test]
 fn every_scenario_is_independent_of_the_movement_order() -> TestResult {
     type Scenario = fn(u32) -> Result<u64, Box<dyn Error>>;
-    let scenarios: [(&str, Scenario); 8] = [
+    let scenarios: [(&str, Scenario); 9] = [
         ("P-1", shared_hold),
         ("P-2", load_order_across_exits),
         ("P-3", load_period),
@@ -1061,7 +1106,8 @@ fn every_scenario_is_independent_of_the_movement_order() -> TestResult {
         ("P-5", snapshot),
         ("P-6", two_exits_unloading),
         ("P-8", exit_death),
-        ("P-10", emerging_exit),
+        ("P-10′", emerging_exit),
+        ("P-10′ completed", completed_exit_before_emerging),
     ];
     for (name, scenario) in scenarios {
         let sums = ROTATIONS

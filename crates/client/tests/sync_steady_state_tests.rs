@@ -115,6 +115,12 @@ mod attack_snapshot_stage;
 #[path = "support/unit_cycling.rs"]
 mod unit_cycling;
 
+#[path = "support/decorated_root.rs"]
+mod decorated_root;
+
+use client::doodads::cover::{CoverRect, DoodadCoverState};
+use client::doodads::{DoodadField, DoodadMaterial};
+
 use client::battle_hud::attack_snapshots::{AttackSnapshotBubble, AttackSnapshotPool};
 
 /// Frames a battle gets to load its media and map presentation before a test gives up.
@@ -278,6 +284,7 @@ watched_assets!(
     CombatFxMaterial,
     SmogVolumeMaterial,
     TerrainMaterial,
+    DoodadMaterial,
     Image,
     Mesh,
     (),
@@ -485,6 +492,9 @@ fn retained_buffers(world: &World) -> Vec<Buffer> {
     }
     if let Some(chunks) = world.get_resource::<TerrainChunks>() {
         found.push(vector("terrain.chunks", &chunks.chunks));
+    }
+    if let Some(cover) = world.get_resource::<DoodadCoverState>() {
+        found.extend(cover.retained_buffers());
     }
     found
 }
@@ -1782,6 +1792,7 @@ fn running_frames_with_growing_creep_rebuild_the_coverage_in_place() {
     let mut harness = skirmish();
     settle(&mut harness, true);
     grow_start_creep(harness.world_mut());
+    harness.draw_unlooked_creep_in_the_shipped_look();
     harness.resume();
     run_ticks(&mut harness, WARM_TICKS);
     let coverage = |harness: &Harness| {
@@ -1791,6 +1802,7 @@ fn running_frames_with_growing_creep_rebuild_the_coverage_in_place() {
             coverage.blend_steps(),
             coverage.levels().len(),
             coverage.size(),
+            coverage.layers(),
             coverage
                 .targets()
                 .iter()
@@ -1798,18 +1810,20 @@ fn running_frames_with_growing_creep_rebuild_the_coverage_in_place() {
                 .count(),
         )
     };
-    let (rebuilds, blends, cells, size, known) = coverage(&harness);
+    let (rebuilds, blends, cells, size, layers, known) = coverage(&harness);
+    // One byte per cell in each look layer (plan `2026-12-16-per-faction-creep` WP3).
+    assert!(layers > 0, "premise: the coverage has a look layer");
     assert_eq!(
         cells,
-        size.x as usize * size.y as usize,
-        "premise: the coverage covers the map"
+        size.x as usize * size.y as usize * layers,
+        "premise: the coverage covers the map in every layer"
     );
     assert!(known > 0, "premise: the viewer sees its base's creep");
     let entities = census(&harness);
     let buffers = retained_buffers(harness.app.world());
     reset(&mut harness);
     run_ticks(&mut harness, MOVING_TICKS);
-    let (rebuilt, blended, _, _, grown) = coverage(&harness);
+    let (rebuilt, blended, _, _, _, grown) = coverage(&harness);
     assert!(
         grown > known,
         "the creep grew in the window: {known} then {grown}"
@@ -2441,6 +2455,171 @@ fn razing_cycling_create_and_remove_nothing() {
         bubble.unit_type == spawned
     });
     assert_eq!(pool_stats(&harness).beyond_bound, 0, "within the bound");
+}
+
+// --- A decorated map (plan 2026-12-16-map-look T-5) ----------------------------------------------
+
+/// Ticks a placed structure stands, and then lies razed, in each cover cycle: long enough for
+/// its bubble to be presented and, after its death, to leave the snapshot.
+const COVER_HALF_CYCLE_TICKS: u32 = 60;
+
+/// Cover cycles in the measured window, after one warm-up cycle.
+const COVER_CYCLES: u64 = 3;
+
+/// The smallest structure of the local faction that trains nothing and is no gas extractor, and
+/// its footprint `(w, h)` in cells.
+fn cover_host(harness: &Harness) -> (sim_types::UnitTypeId, (u32, u32)) {
+    let world = harness.world();
+    let faction = world
+        .catalog
+        .get(world.entities[&harness.local_structure()].unit_type_id)
+        .expect("the base's archetype")
+        .faction;
+    world
+        .catalog
+        .archetypes()
+        .filter(|a| {
+            a.faction == faction && a.trains_units.is_empty() && !a.capabilities.is_gas_extractor
+        })
+        .filter_map(|a| {
+            a.shape.footprint().map(|(w, h)| {
+                (
+                    u32::from(w) * u32::from(h),
+                    a.unit_type_id,
+                    (u32::from(w), u32::from(h)),
+                )
+            })
+        })
+        .min()
+        .map(|(_, id, size)| (id, size))
+        .expect("the faction has a structure that trains nothing")
+}
+
+/// T-5 (plan `2026-12-16-map-look` §6): on the default battle with a scattered decoration
+/// sidecar, the doodads load through the production path and paused frames change nothing. Then,
+/// with every mobile unit gone, a structure of the local player is placed and razed at one site
+/// every [`COVER_HALF_CYCLE_TICKS`]: after one warm-up cycle, [`COVER_CYCLES`] cycles write
+/// exactly the cells of its footprint twice each (placed, razed) and no other cell, the held
+/// footprint is the placed cells while it stands, and the window adds and removes no asset,
+/// modifies none but the bubble, ring, standard and glass shadow materials of the redrawn host,
+/// spawns no entity and moves no retained buffer (the cover's among them).
+#[test]
+fn a_decorated_map_writes_only_the_footprints_of_structures_placed_and_razed() {
+    let (root, sprites) = decorated_root::root_with_decorated_map(
+        &battle_harness::assets(),
+        "maps/showcase_canyon.scmap.ron",
+    );
+    assert!(sprites > 0, "the fixture sidecar holds sprites");
+    let mut harness = Harness::boot_root(
+        root.path(),
+        ClientMode::LiveBattle,
+        client::runtime_battle::DEFAULT_BATTLE_SCENARIO,
+    );
+    harness.frame_army();
+    settle(&mut harness, true);
+    let fields = {
+        let world = harness.app.world_mut();
+        world
+            .query_filtered::<(), With<DoodadField>>()
+            .iter(world)
+            .count()
+    };
+    assert_eq!(fields, 1, "the decorated map spawns its doodad field");
+    let cover = |harness: &Harness| {
+        harness
+            .app
+            .world()
+            .resource::<DoodadCoverState>()
+            .cells_written()
+    };
+    let before = cover(&harness);
+    assert_paused_frames_change_nothing(&mut harness);
+    assert_eq!(cover(&harness), before, "paused frames write no cover cell");
+
+    let (host, (w, h)) = cover_host(&harness);
+    let base = harness.local_structure();
+    let ground = harness.open_ground(harness.simulated_position(base), 10.0);
+    let world = harness.world_mut();
+    unit_cycling::kill_mobile_units(world);
+    let (x, y) = world
+        .map
+        .world_to_cell(battle_harness::sim_position(ground))
+        .expect("open ground lies on the map");
+    harness.resume();
+    run_ticks(&mut harness, COVER_HALF_CYCLE_TICKS);
+    let site = CoverRect { x, y, w, h };
+    let cycle = |harness: &mut Harness| {
+        let placed = harness
+            .world_mut()
+            .spawn_structure(host, LOCAL_PLAYER, x, y)
+            .expect("the site is free");
+        run_ticks(harness, COVER_HALF_CYCLE_TICKS);
+        assert!(
+            harness
+                .app
+                .world()
+                .resource::<DoodadCoverState>()
+                .shown()
+                .contains(&site),
+            "the placed structure's footprint is held"
+        );
+        harness
+            .world_mut()
+            .entities
+            .get_mut(&placed)
+            .expect("the host")
+            .hp = sim_types::SimScalar::ZERO;
+        run_ticks(harness, COVER_HALF_CYCLE_TICKS);
+        assert!(
+            !harness
+                .app
+                .world()
+                .resource::<DoodadCoverState>()
+                .shown()
+                .contains(&site),
+            "the razed structure's footprint is released"
+        );
+    };
+    cycle(&mut harness);
+
+    let entities = census(&harness);
+    let buffers = retained_buffers(harness.app.world());
+    let written = cover(&harness);
+    reset(&mut harness);
+    for _ in 0..COVER_CYCLES {
+        cycle(&mut harness);
+    }
+    assert_eq!(
+        cover(&harness) - written,
+        COVER_CYCLES * 2 * u64::from(w * h),
+        "each cycle writes the footprint's cells once placed and once razed, and nothing else"
+    );
+    let tally = tallies(&harness);
+    assert_eq!(
+        tally.others(&[
+            (
+                type_name::<Assets<BubbleDomeMaterial>>(),
+                EventKind::Modified
+            ),
+            (
+                type_name::<Assets<SelectionRingMaterial>>(),
+                EventKind::Modified
+            ),
+            (type_name::<Assets<StandardMaterial>>(), EventKind::Modified),
+            (
+                type_name::<Assets<GlassShadowMaterial>>(),
+                EventKind::Modified
+            ),
+        ]),
+        Vec::new(),
+        "asset events beyond the redrawn host's materials"
+    );
+    assert_eq!(census(&harness), entities, "entities spawned or despawned");
+    assert_eq!(
+        moved(&buffers, &retained_buffers(harness.app.world())),
+        Vec::new(),
+        "retained buffers moved"
+    );
 }
 
 // --- A mixed right click (plan 2026-12-01-rallies-and-smart-command P-6) ------------------------

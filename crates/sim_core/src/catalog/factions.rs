@@ -45,6 +45,11 @@ pub struct FactionDef {
     /// catalog loader; `None` for a faction with authored rows and for a catalog of
     /// `factions.ron` alone.
     pub derived_from: Option<FactionId>,
+    /// The name of the look its creep is drawn with, a key of `creep_look.ron` (plan
+    /// `2026-12-16-per-faction-creep` D-2): presentation only, like [`Self::accent_srgb`]. The
+    /// simulation stores it and never reads it for an outcome or a hash. `None` inherits the look
+    /// of the faction this one is derived from ([`FactionCatalog::creep_look`]).
+    pub creep_look: Option<String>,
 }
 
 /// One weapon class: the group of weapons a `WeaponDamageLevel` upgrade raises together.
@@ -102,6 +107,8 @@ struct FactionDefFile {
     display_name: String,
     accent_srgb: (u8, u8, u8),
     lore: String,
+    #[serde(default)]
+    creep_look: Option<String>,
 }
 
 /// An authored weapon or armour class, whose faction is still a slug.
@@ -156,6 +163,17 @@ impl FactionCatalog {
             .map_err(|e| SimCoreError::RonDeserializationError(e.to_string()))?;
         let mut catalog = Self::default();
         for faction in file.factions {
+            if faction
+                .creep_look
+                .as_deref()
+                .is_some_and(|look| look.trim().is_empty())
+            {
+                return Err(SimCoreError::CatalogInvalidValue {
+                    definition: format!("faction {}", faction.faction_id),
+                    field: "creep_look".to_owned(),
+                    reason: "must not be blank",
+                });
+            }
             let def = FactionDef {
                 faction_id: FactionId(faction.faction_id),
                 slug: faction.slug.clone(),
@@ -163,6 +181,7 @@ impl FactionCatalog {
                 accent_srgb: faction.accent_srgb,
                 lore: faction.lore,
                 derived_from: None,
+                creep_look: faction.creep_look,
             };
             insert_unique(
                 "faction",
@@ -251,6 +270,24 @@ impl FactionCatalog {
         self.factions
             .get(&faction)
             .is_some_and(|def| def.derived_from.is_some())
+    }
+
+    /// The name of the look `faction`'s creep is drawn with (plan `2026-12-16-per-faction-creep`
+    /// D-2): the faction's own [`FactionDef::creep_look`], or else the look its
+    /// [`FactionDef::derived_from`] faction resolves to; `None` when neither names one or the
+    /// faction is unknown. Presentation only: no simulation outcome reads it.
+    #[must_use]
+    pub fn creep_look(&self, faction: FactionId) -> Option<&str> {
+        // The derivation loader refuses cycles; the walk is still bounded by the number of
+        // factions, so a catalog edited after load cannot loop.
+        let mut current = self.factions.get(&faction)?;
+        for _ in 0..self.factions.len() {
+            if let Some(look) = current.creep_look.as_deref() {
+                return Some(look);
+            }
+            current = self.factions.get(&current.derived_from?)?;
+        }
+        None
     }
 
     /// Records that `faction`'s rows are derived from `from`'s; the derivation loader calls
@@ -468,5 +505,43 @@ mod tests {
         assert!(catalog.weapon_class(WeaponClassId(7)).is_some());
         assert!(catalog.armor_class(ArmorClassId(7)).is_some());
         Ok(())
+    }
+    #[test]
+    fn a_creep_look_is_the_factions_own_or_inherited_through_its_derivation() -> SimResult<()> {
+        let text = TWO_FACTIONS.replace(r#"lore: "s")"#, r#"lore: "s", creep_look: Some("moss"))"#);
+        let mut catalog = FactionCatalog::from_ron_str(&text)?;
+        let (north, south) = (FactionId(4), FactionId(1));
+        assert_eq!(catalog.creep_look(south), Some("moss"));
+        assert_eq!(catalog.creep_look(north), None, "no look and no source");
+        assert_eq!(catalog.creep_look(FactionId(9)), None, "unknown faction");
+        catalog.mark_derived(north, south);
+        assert_eq!(catalog.creep_look(north), Some("moss"), "inherited");
+        if let Some(def) = catalog.factions.get_mut(&north) {
+            def.creep_look = Some("ash".to_owned());
+        }
+        assert_eq!(catalog.creep_look(north), Some("ash"), "its own overrides");
+        // A cycle (which the derivation loader refuses) ends the walk instead of looping.
+        if let Some(def) = catalog.factions.get_mut(&north) {
+            def.creep_look = None;
+        }
+        catalog.mark_derived(south, north);
+        if let Some(def) = catalog.factions.get_mut(&south) {
+            def.creep_look = None;
+        }
+        assert_eq!(catalog.creep_look(north), None);
+        Ok(())
+    }
+
+    #[test]
+    fn a_blank_creep_look_is_refused() {
+        let text = TWO_FACTIONS.replace(r#"lore: "n")"#, r#"lore: "n", creep_look: Some(" "))"#);
+        assert_eq!(
+            FactionCatalog::from_ron_str(&text),
+            Err(SimCoreError::CatalogInvalidValue {
+                definition: "faction 4".to_owned(),
+                field: "creep_look".to_owned(),
+                reason: "must not be blank",
+            })
+        );
     }
 }

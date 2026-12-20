@@ -18,7 +18,7 @@
 //!   The minimap is read back.
 //! - `nocreep`: the same frame with `OVERLAY_FLAG_CREEP` cleared.
 //! - `fogged`: the town hall and the scout die, so the viewer loses sight; the creep recedes in
-//!   the simulation for [`FOG_TICKS`] ticks while the viewer remembers it as last seen. The
+//!   the simulation until [`MIN_FROZEN_CELLS`] cells the viewer remembers are gone in truth. The
 //!   minimap is read back.
 //! - `fogged_nocreep`: the same frame with the flag cleared.
 //! - `receded`: a new scout stands on a cell whose creep receded in the fog, so the viewer sees
@@ -34,8 +34,8 @@
 //!   and is dimmed (at most [`FOGGED_SHARE`] of the visible creep's luminance), while the view
 //!   holds known creep cells the simulation has receded since (frozen at last sight);
 //! - once seen again, cells that receded in the fog show no creep;
-//! - the minimap's pixel at `P` is the bare pixel mixed toward `minimap.ron`'s creep tint by
-//!   its share, within [`MINIMAP_TOLERANCE`] in linear light, and darker in the fog;
+//! - the minimap's pixel at `P` is the bare pixel mixed toward the creep look's minimap tint by
+//!   its share (`creep_look.ron`, plan `2026-12-16-per-faction-creep` D-1), within [`MINIMAP_TOLERANCE`] in linear light, and darker in the fog;
 //! - the coverage was written in place into the one texture Bevy created, a band of rows at a
 //!   time.
 //!
@@ -82,9 +82,9 @@ use client::battle_pipeline::fog_field::FogField;
 use client::battle_pipeline::session::BattleSession;
 use client::battle_pipeline::BattleSet;
 use client::bubble_shader::FlipbookRegistry;
+use client::creep::look::CreepLooks;
 use client::creep::upload::CreepUploadEvidence;
 use client::media::ClientMediaStatus;
-use client::minimap::style::MinimapStyle;
 use client::minimap::MinimapFrame;
 use client::runtime_battle::SKIRMISH_SCENARIO;
 use client::terrain::{TerrainParamsState, OVERLAY_FLAG_CREEP};
@@ -130,10 +130,19 @@ const SETTLE_FRAMES: u32 = 4;
 const STILL_CAMERA_FRAMES: u32 = 3;
 /// Half the side of a measured patch round a cell's centre, world units.
 const PATCH_HALF: f32 = 0.4;
-/// Ticks the clock runs with the viewer blind before the fogged shot: the simulation recedes
-/// one cell per 18.75 ticks, farthest first, so about 32 cells of the creep's rim (its corners
-/// first) are gone in truth.
-const FOG_TICKS: u32 = 600;
+/// Cells the view must still show creep on, the simulation having receded them, before the
+/// fogged shot: the clock runs with the viewer blind until the creep cell is fogged and this
+/// many cells are frozen at last sight (B-407).
+///
+/// The simulation recedes one cell per 18.75 ticks with no delay (`creep_rules.ron`), farthest
+/// first, and the first cells to go are the creep's corners, which the viewer never saw, so how
+/// many ticks that takes depends on the map: measured on lavapipe 2026-12-19, 250 ticks left 1
+/// frozen cell on `showcase_canyon`, 3 on `default_arena` and 3 on the Swarm start. Waiting on
+/// the condition instead of a fixed count is also the cheaper wait: the battle clock advances at
+/// most 5 ticks per rendered frame (`battle_pipeline::clock`) and a frame on lavapipe takes about
+/// 0.5 s, so the former fixed 600 ticks took about 120 of some 215 frames, and four such
+/// children in parallel on a loaded host overran the 300 s run limit (`DESIGN.md` §4).
+const MIN_FROZEN_CELLS: u32 = 4;
 /// The creep cell must be at least this many cells from the scout and the town hall's centre,
 /// so no minimap mark covers its pixel.
 const MARK_CLEARANCE: i64 = 4;
@@ -290,7 +299,7 @@ fn creep_root(root: &Path, map: Option<&str>) -> TestResult {
             std::fs::create_dir(root.join(&name))?;
             for inner in std::fs::read_dir(entry.path())? {
                 let inner = inner?;
-                if inner.file_name() != "structures.ron" {
+                if inner.file_name() != "structures.ron" && inner.file_name() != "factions.ron" {
                     std::os::unix::fs::symlink(
                         inner.path(),
                         root.join(&name).join(inner.file_name()),
@@ -312,6 +321,7 @@ fn creep_root(root: &Path, map: Option<&str>) -> TestResult {
     let mut rows = structures.split("        (\n            structure_type_id:");
     edited.push_str(rows.next().ok_or("the file has a header")?);
     let mut given = false;
+    let mut faction = None;
     for row in rows {
         edited.push_str("        (\n            structure_type_id:");
         let slug = row
@@ -324,6 +334,11 @@ fn creep_root(root: &Path, map: Option<&str>) -> TestResult {
             .join(format!("textures/{slug}.flipbook.ron"))
             .exists();
         if !given && town_hall && media && !row.contains("creep_source:") {
+            faction = row
+                .split("faction: \"")
+                .nth(1)
+                .and_then(|rest| rest.split('"').next())
+                .map(str::to_owned);
             edited.push_str(&row.replacen(
                 "placement_requires: [],",
                 &format!("placement_requires: [],\n            creep_source: Some(\"{source}\"),"),
@@ -339,6 +354,32 @@ fn creep_root(root: &Path, map: Option<&str>) -> TestResult {
         "premise: a town hall with media takes the creep source"
     );
     std::fs::write(root.join("catalog/structures.ron"), edited)?;
+    // The hall's faction names no creep look, so it is given the first shipped look a faction
+    // names (the Swarm's; plan `2026-12-16-per-faction-creep` D-2): the frame is drawn with that
+    // look, as before looks were per faction, and the purple shift `assert_creep` checks holds.
+    let faction = faction.ok_or("the hall's row names its faction")?;
+    let factions = std::fs::read_to_string(shipped.join("catalog/factions.ron"))?;
+    let look = factions
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("creep_look: Some(\""))
+        .and_then(|rest| rest.split('"').next())
+        .ok_or("a shipped faction names a creep look")?;
+    let anchor = format!("slug: \"{faction}\",");
+    let at = factions
+        .find(&anchor)
+        .ok_or("the hall's faction is in factions.ron")?;
+    let row_end = at
+        + factions[at..]
+            .find("\n        ),")
+            .ok_or("the faction's row ends")?;
+    let mut edited = factions.clone();
+    if !factions[at..row_end].contains("creep_look:") {
+        edited.insert_str(
+            at + anchor.len(),
+            &format!("\n            creep_look: Some(\"{look}\"),"),
+        );
+    }
+    std::fs::write(root.join("catalog/factions.ron"), edited)?;
     if let Some(map) = map {
         let scenario = std::fs::read_to_string(shipped.join(SKIRMISH_SCENARIO))?
             .replace("maps/showcase_canyon.scmap.ron", map);
@@ -429,8 +470,9 @@ fn assert_creep(report: &CreepReport, directory: &Path) -> TestResult {
         "fogged creep is not dimmed: {share:.3}"
     );
     assert!(
-        report.frozen_cells > 0,
-        "the view holds no creep the simulation receded in the fog: {report:?}"
+        report.frozen_cells >= MIN_FROZEN_CELLS,
+        "the view holds fewer than {MIN_FROZEN_CELLS} cells of creep the simulation receded in \
+         the fog: {report:?}"
     );
     assert!(
         report.cleared_on_sight > 0,
@@ -843,7 +885,12 @@ fn choose_cells(
 
 /// Whether shot `shot`'s condition holds: the creep cell's state, and for the creep shot the
 /// creep itself.
-fn ready_for(shot: usize, staging: &Staging, model: &HudModel, coverage: &CreepCoverage) -> bool {
+fn ready_for(
+    shot: usize,
+    staging: &Staging,
+    (model, coverage): (&HudModel, &CreepCoverage),
+    world: &sim_core::SimWorld,
+) -> bool {
     let (sx, sy) = staging.site.expect("staged");
     let scout_cell = (i64::from(sx + SCOUT_OFFSET), i64::from(sy) + 2);
     match shot {
@@ -854,9 +901,11 @@ fn ready_for(shot: usize, staging: &Staging, model: &HudModel, coverage: &CreepC
             let beside = (sy as usize + 2) * width + sx as usize + 6;
             coverage.targets().get(beside) == Some(&FULL_COVERAGE)
         }
+        // The creep cell is fogged, and enough remembered cells receded in truth.
         3 => {
             let (x, y) = staging.creep_cell.expect("chosen");
             state_of(model, i64::from(x), i64::from(y)) == Some(VisibilityState::Fogged)
+                && frozen_count(world, coverage) >= MIN_FROZEN_CELLS
         }
         5 => {
             let (x, y) = staging.frozen_seen.expect("chosen");
@@ -880,6 +929,14 @@ fn state_name(state: Option<VisibilityState>) -> String {
     .to_owned()
 }
 
+/// How many cells [`frozen_cells`] marks.
+fn frozen_count(world: &sim_core::SimWorld, coverage: &CreepCoverage) -> u32 {
+    frozen_cells(world, coverage)
+        .iter()
+        .filter(|frozen| **frozen)
+        .count() as u32
+}
+
 /// Cells whose shown coverage is full while the simulation has no creep there.
 fn frozen_cells(world: &sim_core::SimWorld, coverage: &CreepCoverage) -> Vec<bool> {
     let field = world.creep().field();
@@ -901,7 +958,7 @@ struct Inputs<'w, 's> {
     field: Option<Res<'w, FogField>>,
     terrain: ResMut<'w, TerrainParamsState>,
     frame: Option<Res<'w, MinimapFrame>>,
-    style: Option<Res<'w, MinimapStyle>>,
+    looks: Option<Res<'w, CreepLooks>>,
     evidence: Res<'w, CreepUploadEvidence>,
     media: Res<'w, ClientMediaStatus>,
     registry: Res<'w, FlipbookRegistry>,
@@ -963,7 +1020,10 @@ fn stage_shots(
             }
         }
         Phase::Waiting { shot, since } => {
-            if tick > since + 1 && ready_for(shot, staging, &inputs.model, &inputs.coverage) {
+            let world = inputs.session.world().expect("a ready session has a world");
+            if tick > since + 1
+                && ready_for(shot, staging, (&inputs.model, &inputs.coverage), world)
+            {
                 inputs.lab.battle_paused = true;
                 Phase::Framing {
                     shot,
@@ -1022,9 +1082,8 @@ fn stage_shots(
                 let pixel = layout.to_minimap(centre(creep_cell));
                 staging.report.minimap_pixel = [pixel.x as u32, pixel.y as u32];
                 staging.report.minimap_side = frame.side_px();
-                let style = inputs.style.as_deref().expect("the minimap's style");
-                let [r, g, b, _] = style.creep.linear;
-                staging.report.tint = [r, g, b, style.creep_mix];
+                let looks = inputs.looks.as_deref().expect("the creep looks");
+                staging.report.tint = looks.layers()[0].look.minimap_tint();
             }
             if shot == 0 {
                 staging.bare_levels = inputs.coverage.levels().to_vec();
@@ -1038,8 +1097,7 @@ fn stage_shots(
             }
             if shot == 3 {
                 staging.frozen = frozen_cells(world, &inputs.coverage);
-                staging.report.frozen_cells =
-                    staging.frozen.iter().filter(|frozen| **frozen).count() as u32;
+                staging.report.frozen_cells = frozen_count(world, &inputs.coverage);
             }
             if shot == 5 {
                 let levels = inputs.coverage.levels();
@@ -1145,7 +1203,6 @@ fn stage_shots(
                 }
                 inputs.lab.battle_paused = false;
                 let since = published_tick(&inputs.session);
-                let since = if next == 3 { since + FOG_TICKS } else { since };
                 Phase::Waiting { shot: next, since }
             }
         }
@@ -1238,5 +1295,553 @@ fn creep_child() {
         ..Staging::default()
     })
     .add_systems(Update, stage_shots.in_set(BattleSet::Present));
+    assert!(client::render_compatibility::run_render_app(&mut app).is_success());
+}
+
+// ---------------------------------------------------------------------------------------------
+// P-9 of plan `2026-12-16-per-faction-creep`: two factions' creep drawn in two looks in one scene.
+// ---------------------------------------------------------------------------------------------
+
+/// Environment variable that makes the child stage the two-look scene.
+const TWO_LOOKS_VAR: &str = "SPACE_SCUFFLE_CREEP_TWO_LOOKS";
+/// Name of the two-look child's libtest entry.
+const TWO_LOOKS_CHILD: &str = "creep_two_looks_child";
+/// File the two-look child writes its [`TwoLooksReport`] to.
+const TWO_LOOKS_REPORT: &str = "two_looks.ron";
+/// The two halls' sites lie at least this many cells apart, so neither's creep reaches the
+/// other's measured cell.
+const HALL_SEPARATION: i64 = 26;
+/// Camera distance that frames both halls' creep.
+const TWO_LOOKS_DISTANCE: f32 = 44.0;
+/// Smallest distance, in linear light, between the colour shifts creep makes in the two regions.
+const MIN_LOOK_SEPARATION: f64 = 0.02;
+/// The dead-earth region's luminance is below this share of the bare ground's (Q0231 (a): dark
+/// soil). Measured on radv 2026-12-17: about 0.23; the Swarm's look in that region about 0.56.
+const DEAD_EARTH_DARKENING: f64 = 0.4;
+/// The dead-earth region's channels lie within this share of its brightest channel (Q0231 (a):
+/// ash-brown to grey-black, no purple). Measured on radv 2026-12-17: about 0.09; the Swarm's look
+/// in that region about 0.63.
+const DEAD_EARTH_CHROMA: f64 = 0.25;
+
+/// What the two-look child saw: per region (0 the first faction's look, 1 the second's), its
+/// cell, window patch, minimap pixel and look tint.
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct TwoLooksReport {
+    cells: Vec<[u32; 2]>,
+    patches: Vec<[u32; 4]>,
+    minimap_pixels: Vec<[u32; 2]>,
+    tints: Vec<[f32; 4]>,
+    /// Each region's look layer.
+    layers: Vec<u32>,
+    /// The look layers of the battle and of the texture written last.
+    layer_count: u32,
+    texture_layers: u64,
+}
+
+/// The two-look child's progress.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum TwoPhase {
+    #[default]
+    Boot,
+    Waiting,
+    Settling {
+        frames: u32,
+    },
+    Capturing {
+        shot: usize,
+    },
+    Captured {
+        shot: usize,
+    },
+    Done,
+}
+
+/// The two-look child's state.
+#[derive(Resource, Debug, Default)]
+struct TwoLooks {
+    directory: PathBuf,
+    phase: TwoPhase,
+    /// Each hall's minimum cell, and the scout beside each.
+    sites: Vec<(u32, u32)>,
+    report: TwoLooksReport,
+}
+
+/// A creep town hall of the two-look scene: its row, footprint and look layer.
+type LookHall = (sim_types::UnitTypeId, (u32, u32), usize);
+
+/// The two shots: with creep, and the same frame without.
+const TWO_SHOTS: [&str; 2] = ["two_looks", "two_looks_nocreep"];
+
+/// P-9: a Swarm and a Coven town hall (found as the presentable creep town halls of two factions
+/// whose looks differ) spread creep on one map, from the shipped assets root: each faction draws
+/// its shipped look (the Coven its own dead earth since Q0231 (c)). Each region's pixels shift the
+/// way its own look does (the first look toward purple, the second darker), the two regions
+/// differ, and the minimap tints each region toward its own look's tint.
+#[test]
+fn two_factions_creep_draws_in_two_looks() -> TestResult {
+    if gpu_run::gpu_tests_opted_out() {
+        return Ok(());
+    }
+    let directory = tempfile::tempdir()?;
+    let mut command = gpu_run::virtual_gpu_command(&std::env::current_exe()?);
+    command.args(["--ignored", "--exact", "--nocapture", TWO_LOOKS_CHILD]);
+    command.env(CHILD_OUT_VAR, directory.path());
+    command.env(CHILD_SCENARIO_VAR, SWARM_SCENARIO);
+    command.env(TWO_LOOKS_VAR, "1");
+    command.allow_for_hex_tiling_driver_defect();
+    command.assert_passes_validation("creep two looks");
+    let report: TwoLooksReport = ron::from_str(&std::fs::read_to_string(
+        directory.path().join(TWO_LOOKS_REPORT),
+    )?)?;
+    if let Some(keep) = std::env::var_os(KEEP_VAR) {
+        let keep = Path::new(&keep).join("creep_two_looks");
+        std::fs::create_dir_all(&keep)?;
+        for entry in std::fs::read_dir(directory.path())? {
+            let entry = entry?;
+            std::fs::copy(entry.path(), keep.join(entry.file_name()))?;
+        }
+    }
+    assert_two_looks(&report, directory.path())
+}
+
+/// The mean linear colour of `image` over `patch`.
+fn region_colour(image: &image::RgbImage, patch: [u32; 4]) -> [f64; 3] {
+    mean_linear(image, patch)
+}
+
+/// P-9's claims on the two-look child's report and pictures.
+fn assert_two_looks(report: &TwoLooksReport, directory: &Path) -> TestResult {
+    assert_eq!(report.layer_count, 2, "two looks, two layers");
+    assert_eq!(
+        report.texture_layers, 2,
+        "the coverage texture has two layers"
+    );
+    assert_eq!(
+        report.layers,
+        vec![0, 1],
+        "each region in its own look's layer"
+    );
+    let creep = image::open(directory.join("two_looks.png"))?.to_rgb8();
+    let bare = image::open(directory.join("two_looks_nocreep.png"))?.to_rgb8();
+    let mut shifts = Vec::new();
+    let mut drawn = Vec::new();
+    for (region, &patch) in report.patches.iter().enumerate() {
+        let difference = mean_difference(&creep, &bare, patch);
+        assert!(
+            difference >= MIN_CREEP_DIFFERENCE,
+            "region {region}: creep is drawn ({difference:.2} levels)"
+        );
+        let (with, without) = (region_colour(&creep, patch), region_colour(&bare, patch));
+        drawn.push((with, without));
+        shifts.push([
+            with[0] - without[0],
+            with[1] - without[1],
+            with[2] - without[2],
+        ]);
+    }
+    let [first, second] = [shifts[0], shifts[1]];
+    assert!(
+        first[0] + first[2] > 2.0 * first[1],
+        "the first look shifts toward purple: {first:?}"
+    );
+    let (with, without) = drawn[1];
+    assert!(
+        luminance(with) < DEAD_EARTH_DARKENING * luminance(without),
+        "the second look, dead earth, darkens the ground: {with:?} against {without:?}"
+    );
+    let (high, low) = (
+        with.iter().copied().fold(f64::MIN, f64::max),
+        with.iter().copied().fold(f64::MAX, f64::min),
+    );
+    assert!(
+        high - low < DEAD_EARTH_CHROMA * high,
+        "the second look, dead earth, is nearly colourless, not purple: {with:?} ({second:?})"
+    );
+    let separation = (0..3)
+        .map(|c| (first[c] - second[c]).powi(2))
+        .sum::<f64>()
+        .sqrt();
+    assert!(
+        separation >= MIN_LOOK_SEPARATION,
+        "the two regions are drawn differently ({separation:.4})"
+    );
+    let minimap = image::open(directory.join("minimap_two_looks.png"))?.to_rgb8();
+    let pixel = |region: usize| {
+        let [x, y] = report.minimap_pixels[region];
+        let p = minimap.get_pixel(x, y).0;
+        [linear(p[0]), linear(p[1]), linear(p[2])]
+    };
+    let (a, b) = (pixel(0), pixel(1));
+    let (ta, tb) = (report.tints[0], report.tints[1]);
+    let along: f64 = (0..3)
+        .map(|c| (a[c] - b[c]) * f64::from(ta[c] - tb[c]))
+        .sum();
+    assert!(
+        along > 0.0,
+        "the minimap tints each region toward its own look: {a:?} {b:?} against {ta:?} {tb:?}"
+    );
+    Ok(())
+}
+
+/// The presentable creep town halls of two factions drawn in different look layers, lowest
+/// faction first, each with its footprint and layer: found by capabilities, media and looks,
+/// never by name (charter §3.3).
+fn two_look_halls(
+    world: &sim_core::SimWorld,
+    media: &ClientMediaStatus,
+    registry: &FlipbookRegistry,
+    looks: &CreepLooks,
+) -> Vec<LookHall> {
+    let mut halls: Vec<LookHall> = Vec::new();
+    let mut archetypes: Vec<_> = world.catalog.archetypes().collect();
+    archetypes.sort_by_key(|arch| (arch.faction, arch.unit_type_id));
+    for arch in archetypes {
+        let Some(layer) = looks.layer_of(arch.faction) else {
+            continue;
+        };
+        let sim_types::ShapeKind::BuildingDome {
+            footprint_w,
+            footprint_h,
+            ..
+        } = arch.shape
+        else {
+            continue;
+        };
+        if arch.capabilities.creep_source.is_some()
+            && arch
+                .placement_excludes
+                .has(sim_types::PlacementFlag::NearResources)
+            && media.presentable(registry, arch.unit_type_id).is_ok()
+            && halls.iter().all(|(_, _, held)| *held != layer)
+        {
+            halls.push((
+                arch.unit_type_id,
+                (u32::from(footprint_w), u32::from(footprint_h)),
+                layer,
+            ));
+        }
+    }
+    assert!(
+        halls.len() >= 2,
+        "two presentable creep halls in two looks: {halls:?}"
+    );
+    halls.truncate(2);
+    halls
+}
+
+/// The open site nearest the middle of the map for a hall of footprint `size`, at least
+/// [`HALL_SEPARATION`] cells from `away` when given, with its row along +x open for a scout.
+fn choose_site_away(
+    world: &sim_core::SimWorld,
+    (w, h): (u32, u32),
+    away: Option<(u32, u32)>,
+) -> (u32, u32) {
+    let map = &world.map;
+    let (mx, my) = (i64::from(map.width() / 2), i64::from(map.height() / 2));
+    let far = |x: i64, y: i64| {
+        away.is_none_or(|(ax, ay)| {
+            (x - i64::from(ax)).abs().max((y - i64::from(ay)).abs()) >= HALL_SEPARATION
+        })
+    };
+    let fits = |x: i64, y: i64| {
+        far(x, y)
+            && map
+                .can_place_building(x as u32, y as u32, w as u8, h as u8)
+                .is_ok()
+            && (0..i64::from(h))
+                .all(|dy| (0..i64::from(w)).all(|dx| open_cell(map, x + dx, y + dy)))
+            && (0..=i64::from(SCOUT_OFFSET)).all(|step| open_cell(map, x + step, y + 2))
+    };
+    let limit = i64::from(map.width().max(map.height()));
+    for radius in 0..limit {
+        for dy in -radius..=radius {
+            for dx in -radius..=radius {
+                let (x, y) = (mx + dx, my + dy);
+                if dx.abs().max(dy.abs()) == radius && x >= 0 && y >= 0 && fits(x, y) {
+                    return (x as u32, y as u32);
+                }
+            }
+        }
+    }
+    panic!("no open site for a town hall on the map");
+}
+
+/// Whether every cell within `reach` of `cell` has, in layer `layer`, shown and target coverage
+/// `level`, and no coverage in any other layer.
+fn layer_coverage_around(
+    coverage: &CreepCoverage,
+    layer: usize,
+    cell: (i64, i64),
+    reach: i64,
+    level: u8,
+) -> bool {
+    let width = i64::from(coverage.size().x);
+    let height = i64::from(coverage.size().y);
+    (-reach..=reach).all(|dy| {
+        (-reach..=reach).all(|dx| {
+            let (x, y) = (cell.0 + dx, cell.1 + dy);
+            if x < 0 || y < 0 || x >= width || y >= height {
+                return false;
+            }
+            let index = (y * width + x) as usize;
+            (0..coverage.layers()).all(|other| {
+                let expected = if other == layer { level } else { 0 };
+                coverage.layer_targets(other)[index] == expected
+                    && coverage.layer_levels(other)[index] == expected
+            })
+        })
+    })
+}
+
+/// Chooses, for each hall, a cell fully in its layer and in no other, open, visible, lit,
+/// clear of the minimap's marks and on screen, nearest its scout, and fills the report.
+fn choose_two_cells(
+    staging: &mut TwoLooks,
+    halls: &[LookHall],
+    (world, model, coverage): (&sim_core::SimWorld, &HudModel, &CreepCoverage),
+    (frame, looks): (&MinimapFrame, &CreepLooks),
+    camera: (&Camera, &GlobalTransform),
+) {
+    let layout = frame.layout().expect("a laid out minimap");
+    let width = i64::from(world.map.width());
+    let distance = |a: (i64, i64), b: (i64, i64)| (a.0 - b.0).abs().max((a.1 - b.1).abs());
+    for (&(sx, sy), &(_, _, layer)) in staging.sites.iter().zip(halls) {
+        let scout = (i64::from(sx + SCOUT_OFFSET), i64::from(sy) + 2);
+        let hall = (i64::from(sx) + 2, i64::from(sy) + 2);
+        let mut candidates: Vec<(i64, i64)> = (0..i64::from(world.map.height()))
+            .flat_map(|y| (0..width).map(move |x| (x, y)))
+            .collect();
+        candidates.sort_by_key(|cell| (distance(*cell, scout), cell.1, cell.0));
+        let cell = candidates
+            .into_iter()
+            .find(|&(x, y)| {
+                open_cell(&world.map, x, y)
+                    && distance((x, y), scout) >= MARK_CLEARANCE
+                    && distance((x, y), hall) >= SHADOW_CLEARANCE
+                    && layer_coverage_around(coverage, layer, (x, y), 1, FULL_COVERAGE)
+                    && state_of(model, x, y) == Some(VisibilityState::Visible)
+                    && on_screen(camera.0, cell_patch(world, camera, (x as u32, y as u32)))
+            })
+            .unwrap_or_else(|| panic!("no cell of layer {layer} in view"));
+        let cell = (cell.0 as u32, cell.1 as u32);
+        staging.report.cells.push([cell.0, cell.1]);
+        staging.report.patches.push(cell_patch(world, camera, cell));
+        let pixel = layout.to_minimap(centre(cell));
+        staging
+            .report
+            .minimap_pixels
+            .push([pixel.x as u32, pixel.y as u32]);
+        staging
+            .report
+            .tints
+            .push(looks.layers()[layer].look.minimap_tint());
+        staging.report.layers.push(layer as u32);
+    }
+    staging.report.layer_count = looks.layer_count();
+}
+
+/// Advances the two-look child by one frame: sets both halls and their scouts down, waits for
+/// both creeps to be known and settled, then shoots the scene with creep and without.
+#[allow(
+    clippy::needless_pass_by_value,
+    reason = "a Bevy system with one declared parameter per dependency"
+)]
+fn stage_two_looks(
+    mut commands: Commands<'_, '_>,
+    mut staging: ResMut<'_, TwoLooks>,
+    mut inputs: Inputs<'_, '_>,
+    mut exit: EventWriter<'_, AppExit>,
+    mut halls: Local<'_, Vec<LookHall>>,
+) {
+    if !inputs.session.is_ready() {
+        return;
+    }
+    let settling = inputs.field.as_deref().is_some_and(FogField::is_fading)
+        || inputs.coverage.is_blending()
+        || !shot_ready::ready(&inputs.readiness);
+    let tick = published_tick(&inputs.session);
+    let Ok((camera, camera_transform, mut rts)) = inputs.cameras.get_single_mut() else {
+        return;
+    };
+    let staging = staging.as_mut();
+    staging.phase = match staging.phase {
+        TwoPhase::Boot if tick < 2 => TwoPhase::Boot,
+        TwoPhase::Boot => {
+            let looks = inputs.looks.as_deref().expect("the creep looks").clone();
+            let world = inputs
+                .session
+                .world_mut()
+                .expect("a ready session has a world");
+            *halls = two_look_halls(world, &inputs.media, &inputs.registry, &looks);
+            let first = choose_site_away(world, halls[0].1, None);
+            let second = choose_site_away(world, halls[1].1, Some(first));
+            staging.sites = vec![first, second];
+            for (&(kind, _, _), &(x, y)) in halls.iter().zip(&staging.sites) {
+                world
+                    .spawn_structure(kind, LOCAL_PLAYER, x, y)
+                    .expect("the chosen site is open");
+                spawn_scout(world, x + SCOUT_OFFSET, y + 2);
+            }
+            let middle = (centre(first) + centre(second)) * 0.5;
+            rts.target = middle + Vec2::new(SCOUT_OFFSET as f32 * 0.5, 2.0);
+            rts.distance = TWO_LOOKS_DISTANCE;
+            inputs.lab.battle_paused = false;
+            TwoPhase::Waiting
+        }
+        TwoPhase::Waiting => {
+            // Both halls' own creep, beside their footprints, is known in its own layer.
+            let width = inputs.coverage.size().x as usize;
+            let known = staging
+                .sites
+                .iter()
+                .zip(halls.iter())
+                .all(|(&(sx, sy), hall)| {
+                    let beside = (sy as usize + 2) * width + sx as usize + 6;
+                    inputs.coverage.layer_targets(hall.2).get(beside) == Some(&FULL_COVERAGE)
+                });
+            if known && tick > 4 {
+                inputs.lab.battle_paused = true;
+                TwoPhase::Settling { frames: 0 }
+            } else {
+                TwoPhase::Waiting
+            }
+        }
+        TwoPhase::Settling { frames }
+            if frames < SETTLE_FRAMES + STILL_CAMERA_FRAMES || settling =>
+        {
+            TwoPhase::Settling {
+                frames: if settling { 0 } else { frames + 1 },
+            }
+        }
+        TwoPhase::Settling { .. } => {
+            let shot = usize::from(inputs.terrain.overlay_flags & OVERLAY_FLAG_CREEP == 0);
+            if shot == 0 {
+                choose_two_cells(
+                    staging,
+                    &halls,
+                    (
+                        inputs.session.world().expect("a ready session has a world"),
+                        &inputs.model,
+                        &inputs.coverage,
+                    ),
+                    (
+                        inputs.frame.as_deref().expect("the minimap exists"),
+                        inputs.looks.as_deref().expect("the creep looks"),
+                    ),
+                    (camera, camera_transform),
+                );
+            }
+            let minimap = (shot == 0)
+                .then(|| {
+                    inputs
+                        .frame
+                        .as_deref()
+                        .and_then(MinimapFrame::image)
+                        .cloned()
+                })
+                .flatten();
+            let side = inputs.frame.as_deref().map_or(0, MinimapFrame::side_px);
+            capture_two(
+                &mut commands,
+                &staging.directory,
+                shot,
+                minimap.map(|m| (m, side)),
+            );
+            TwoPhase::Capturing { shot }
+        }
+        TwoPhase::Capturing { shot } => TwoPhase::Capturing { shot },
+        TwoPhase::Captured { shot: 0 } => {
+            inputs.terrain.overlay_flags &= !OVERLAY_FLAG_CREEP;
+            TwoPhase::Settling { frames: 0 }
+        }
+        TwoPhase::Captured { .. } => {
+            staging.report.texture_layers = inputs.evidence.layers();
+            let text = ron::to_string(&staging.report).expect("plain data");
+            std::fs::write(staging.directory.join(TWO_LOOKS_REPORT), text)
+                .expect("the parent's directory is writable");
+            exit.send(AppExit::Success);
+            TwoPhase::Done
+        }
+        TwoPhase::Done => TwoPhase::Done,
+    };
+}
+
+/// Requests two-look shot `shot`, then the minimap's readback if `minimap` names its image and
+/// side; the observers mark the shot captured.
+fn capture_two(
+    commands: &mut Commands<'_, '_>,
+    directory: &Path,
+    shot: usize,
+    minimap: Option<(Handle<Image>, u32)>,
+) {
+    let path = directory.join(format!("{}.png", TWO_SHOTS[shot]));
+    let minimap_path = directory.join(format!("minimap_{}.png", TWO_SHOTS[shot]));
+    commands.spawn(Screenshot::primary_window()).observe(
+        move |trigger: Trigger<'_, ScreenshotCaptured>,
+              mut commands: Commands<'_, '_>,
+              mut staging: ResMut<'_, TwoLooks>| {
+            trigger
+                .event()
+                .0
+                .clone()
+                .try_into_dynamic()
+                .expect("a screenshot converts to an image")
+                .to_rgb8()
+                .save(&path)
+                .expect("a screenshot must be written");
+            let Some((image, side)) = minimap.clone() else {
+                staging.phase = TwoPhase::Captured { shot };
+                return;
+            };
+            let minimap_path = minimap_path.clone();
+            commands.spawn(Readback::texture(image)).observe(
+                move |trigger: Trigger<'_, ReadbackComplete>,
+                      mut commands: Commands<'_, '_>,
+                      mut staging: ResMut<'_, TwoLooks>| {
+                    if staging.phase != (TwoPhase::Capturing { shot }) {
+                        return;
+                    }
+                    let stride = (side * 4).div_ceil(256) * 256;
+                    let mut pixels = Vec::with_capacity((side * side * 4) as usize);
+                    for row in 0..side {
+                        let start = (row * stride) as usize;
+                        pixels.extend_from_slice(
+                            &trigger.event().0[start..start + (side * 4) as usize],
+                        );
+                    }
+                    image::RgbaImage::from_raw(side, side, pixels)
+                        .expect("the readback holds side × side pixels")
+                        .save(&minimap_path)
+                        .expect("the minimap is written");
+                    commands.entity(trigger.entity()).despawn();
+                    staging.phase = TwoPhase::Captured { shot };
+                },
+            );
+        },
+    );
+}
+
+/// The child of [`two_factions_creep_draws_in_two_looks`].
+#[test]
+#[ignore = "launched by the test above on a virtual display"]
+fn creep_two_looks_child() {
+    let directory = std::env::var_os(CHILD_OUT_VAR).expect("the parent names a directory");
+    let scenario = std::env::var(CHILD_SCENARIO_VAR).expect("the parent names a scenario");
+    assert!(
+        std::env::var_os(TWO_LOOKS_VAR).is_some(),
+        "launched by the parent"
+    );
+    let mut app = client::build_graphical_app_off_main_thread(
+        ClientMode::Skirmish,
+        Some(CHILD_FRAME_LIMIT),
+        scenario.as_ref(),
+    )
+    .expect("the assets must start the client");
+    shot_ready::install(&mut app);
+    app.insert_resource(TwoLooks {
+        directory: Path::new(&directory).to_path_buf(),
+        ..TwoLooks::default()
+    })
+    .add_systems(Update, stage_two_looks.in_set(BattleSet::Present));
     assert!(client::render_compatibility::run_render_app(&mut app).is_success());
 }

@@ -50,8 +50,6 @@ struct MinimapUniform {
     // The view's ground trapezoid in pixels: top-left, top-right (xy, zw of [0]), bottom-right,
     // bottom-left (of [1]).
     frustum: array<vec4<f32>, 2>,
-    // Creep's tint: linear RGB, and in w how far a fully covered cell is mixed toward it.
-    creep: vec4<f32>,
 }
 
 // One shape in minimap pixels (Rust `MinimapMark`, 48 bytes).
@@ -76,9 +74,12 @@ struct MinimapMark {
 @group(0) @binding(6) var<storage, read> marks: array<MinimapMark>;
 // R8Unorm, one byte per cell: how far fog darkens the cell toward the background (D-4).
 @group(0) @binding(7) var fog: texture_2d<f32>;
-// R8Unorm, one byte per cell: the terrain's creep coverage, 1 where the viewer knows creep
-// (client::battle_pipeline::creep_coverage; plan docs/plans/2026-12-02-creep.md §5).
-@group(0) @binding(8) var creep: texture_2d<f32>;
+// R8Unorm, one byte per cell and look layer: the terrain's creep coverage, 1 where the viewer
+// knows creep drawn in that layer's look (client::battle_pipeline::creep_coverage; plan
+// docs/plans/2026-12-02-creep.md §5, docs/plans/2026-12-16-per-faction-creep.md D-5).
+@group(0) @binding(8) var creep: texture_2d_array<f32>;
+// Each look layer's tint: linear RGB, and in w how far a fully covered cell is mixed toward it.
+@group(0) @binding(9) var<storage, read> creep_tints: array<vec4<f32>>;
 
 // Mark kinds (Rust `minimap::marks::MARK_*`).
 const MARK_SQUARE: u32 = 0u;
@@ -153,8 +154,14 @@ fn terrain_fs(in: FullScreen) -> @location(0) vec4<f32> {
     let cell = vec2<i32>(floor(world));
     let darkening = textureSampleLevel(fog, splat_sampler, world / minimap.map_size, 0.0).r;
     // Creep tints the ground before fog darkens it, so remembered creep is darkened with it.
-    let coverage = textureSampleLevel(creep, splat_sampler, world / minimap.map_size, 0.0).r;
-    let ground = mix(ground_color(cell), minimap.creep.rgb, minimap.creep.w * coverage);
+    // Each layer mixes toward its own look's tint; a cell is in one layer, so one mix acts.
+    var ground = ground_color(cell);
+    for (var layer = 0u; layer < arrayLength(&creep_tints); layer = layer + 1u) {
+        let coverage =
+            textureSampleLevel(creep, splat_sampler, world / minimap.map_size, i32(layer), 0.0).r;
+        let tint = creep_tints[layer];
+        ground = mix(ground, tint.rgb, tint.w * coverage);
+    }
     return vec4<f32>(mix(ground, minimap.background.rgb, darkening), 1.0);
 }
 

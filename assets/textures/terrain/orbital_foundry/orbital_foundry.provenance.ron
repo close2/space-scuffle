@@ -1,0 +1,128 @@
+(
+    format_version: 1,
+    theme: "orbital_foundry",
+    sources: [
+        (
+            look: "lumen_moss_patchy",
+            source: "source_art/terrain/orbital_foundry/lumen_moss_patchy.jpg",
+            source_sha256: "2dae0dcc0d14779da2279dc032e19f68dea9c3170e0d5946f600b609cac65e3c",
+            origin: (
+                ledger_request: "20261217T190150Z-2474007/1",
+                media_path: "raw/map_look_v1/lumen_moss_patchy/1.jpg",
+                media_commit: "be75e57eb61ca89be26bf9ed15e11beb5323211c",
+            ),
+            baked: {
+                "textures/terrain/orbital_foundry/lumen_moss_patchy_albedo.png": "3c0c5ae635e9654b349949d92cacacc701ea4186eb9c744a926706a98108fade",
+                "textures/terrain/orbital_foundry/lumen_moss_patchy_normal.png": "0c8ae935b206bb45768a74d2cadbaff129fac58080f10ba6155e826c2f42722b",
+                "textures/terrain/orbital_foundry/lumen_moss_patchy_orm.png": "7df13dc618a8b823b876b00b86e47be85caf0ab557545caa120349551b67a436",
+                "textures/terrain/orbital_foundry/lumen_moss_patchy_tiled_preview.png": "97af10766f0e05e2d51059cfadf7eb9ef5ac38e9fa79a9e22e3bf782f89088f2",
+            },
+        ),
+        (
+            look: "deck_plating_grid",
+            source: "source_art/terrain/orbital_foundry/deck_plating_grid.jpg",
+            source_sha256: "9d807e98f680e2fa8af87f3e527c152a87c9d619523a57809a9f3df40fccf39a",
+            origin: (
+                ledger_request: "20261217T190210Z-2476861/1",
+                media_path: "raw/map_look_v1/deck_plating_grid/1.jpg",
+                media_commit: "be75e57eb61ca89be26bf9ed15e11beb5323211c",
+            ),
+            baked: {
+                "textures/terrain/orbital_foundry/deck_plating_grid_albedo.png": "1f3bcd37047219cc13ff520673b41f6735a10f287ecf5962e14379be148f7cd9",
+                "textures/terrain/orbital_foundry/deck_plating_grid_normal.png": "a4f4e89bfff864eacb05721a866600f16964cf11bb7a89edc42f38db61e3e8af",
+                "textures/terrain/orbital_foundry/deck_plating_grid_orm.png": "a1708b3c812545ee887c976827f35a31f2bb3cb24a3fa7f1fa9d781e7d060738",
+                "textures/terrain/orbital_foundry/deck_plating_grid_tiled_preview.png": "4818aff4591ae77c4b7dcbdfc1e74584600dc514199e4c6242771486dd0250de",
+            },
+        ),
+        (
+            look: "deck_plating_worn",
+            source: "source_art/terrain/orbital_foundry/deck_plating_worn.jpg",
+            source_sha256: "6df66d88576a60eebb71e91ca29f8f698f37fdebd4c91d449c4debd4ad8039fb",
+            origin: (
+                ledger_request: "20261217T190326Z-2496663/1",
+                media_path: "raw/map_look_v1/deck_plating_worn/1.jpg",
+                media_commit: "be75e57eb61ca89be26bf9ed15e11beb5323211c",
+            ),
+            baked: {
+                "textures/terrain/orbital_foundry/deck_plating_worn_albedo.png": "0920110d014655dd32a6a9d302d9eed6c4b55689e4f9b9151de46e3951d52224",
+                "textures/terrain/orbital_foundry/deck_plating_worn_normal.png": "e3708f003eb65aabd5111741fdcad6b50a2837ead42f1f23a506eb27eca44a31",
+                "textures/terrain/orbital_foundry/deck_plating_worn_orm.png": "cda5691535940b5c94a5c823a160f0c744a5e3b5749bc64ef0c098c1ab20aa9e",
+                "textures/terrain/orbital_foundry/deck_plating_worn_tiled_preview.png": "8512bc185700ab7133eb999896d95af528e541aef6849fff7cb76d5d57028576",
+            },
+        ),
+        (
+            look: "regolith_cracked",
+            source: "source_art/terrain/orbital_foundry/regolith_cracked.jpg",
+            source_sha256: "634d179be52e2d44dbf367db54ba6ff87d9058f516daa50e1916de0b3379fdb5",
+            origin: (
+                ledger_request: "20261217T190127Z-2471291/1",
+                media_path: "raw/map_look_v1/regolith_cracked/1.jpg",
+                media_commit: "be75e57eb61ca89be26bf9ed15e11beb5323211c",
+            ),
+            baked: {
+                "textures/terrain/orbital_foundry/regolith_cracked_albedo.png": "5c0458d55d244963e7bc11c736e3f9095804a2edc83393dc17c1f0207a0ead4b",
+                "textures/terrain/orbital_foundry/regolith_cracked_normal.png": "bf087fd323309d84dede15136501699901fae115d2a8c040f8c9234c2ea971d2",
+                "textures/terrain/orbital_foundry/regolith_cracked_orm.png": "53bcd901af66087c7e9e79de139b32a4427c8af78ca960bb247c172694372768",
+                "textures/terrain/orbital_foundry/regolith_cracked_tiled_preview.png": "48b7cb9f14d776033d0c4ad420f0d25cafe452c7be5616e9241e4cf04a83755a",
+            },
+        ),
+        (
+            look: "regolith_gravel",
+            source: "source_art/terrain/orbital_foundry/regolith_gravel.jpg",
+            source_sha256: "15b53d98bbae917606c9f660d16156484ef19d57f32c3faafefcbadc45671191",
+            origin: (
+                ledger_request: "20261217T190136Z-2472511/1",
+                media_path: "raw/map_look_v1/regolith_gravel/1.jpg",
+                media_commit: "be75e57eb61ca89be26bf9ed15e11beb5323211c",
+            ),
+            baked: {
+                "textures/terrain/orbital_foundry/regolith_gravel_albedo.png": "389f7b29b489cd52b0f48cf743c1504a56f5dfa3f7ce4bca3ff96b106cc215af",
+                "textures/terrain/orbital_foundry/regolith_gravel_normal.png": "9f61362531660c6fed7605d6b8cd819bd9cf4554842f1f13af9c28f8aa74e223",
+                "textures/terrain/orbital_foundry/regolith_gravel_orm.png": "f4d5b8ddb018078a1973f68e2d88361f615e2d128be4ee065c52545a4f41b5da",
+                "textures/terrain/orbital_foundry/regolith_gravel_tiled_preview.png": "2b1eb8b63e50d007fb56fb1a1ade3009e0bd6b14709beda6468eac11f1e53f82",
+            },
+        ),
+        (
+            look: "basalt_wall_mossy",
+            source: "source_art/terrain/orbital_foundry/basalt_wall_mossy.jpg",
+            source_sha256: "6bb982a1d450591a10db15aac96c6f1cbfad6dd7cf222694990fa41ab142b0e9",
+            origin: (
+                ledger_request: "20261217T190336Z-2498693/1",
+                media_path: "raw/map_look_v1/basalt_wall_mossy/1.jpg",
+                media_commit: "be75e57eb61ca89be26bf9ed15e11beb5323211c",
+            ),
+            baked: {
+                "textures/terrain/orbital_foundry/basalt_wall_mossy_albedo.png": "6073cdf9518fd14d2c71f14e330b6071a3ea3573f786c50387659f04c1e4d46c",
+                "textures/terrain/orbital_foundry/basalt_wall_mossy_normal.png": "91b05258662a0667627a2a364714f8ec69516c1b08650f42477f3a7fe65e83c3",
+                "textures/terrain/orbital_foundry/basalt_wall_mossy_orm.png": "46ada26de5c9ecff3323c1169a65cbc587dac1872e5c30aa285e7c70ac1696cb",
+                "textures/terrain/orbital_foundry/basalt_wall_mossy_tiled_preview.png": "743018233b8d573b5c1a767e81199f6923d47ea54a9e870abc317f94bd4958d5",
+            },
+        ),
+        (
+            look: "macro_map",
+            source: "source_art/terrain/orbital_foundry/terrain_macro.jpg",
+            source_sha256: "0d7f612154ea1a3fdf1e376ad810192bda1a6fd7f1a9f3d7529ebe820a247010",
+            origin: (
+                ledger_request: "20261217T190349Z-2501574/1",
+                media_path: "raw/map_look_v1/terrain_macro/1.jpg",
+                media_commit: "be75e57eb61ca89be26bf9ed15e11beb5323211c",
+            ),
+            baked: {
+                "textures/terrain/orbital_foundry/terrain_macro.png": "82cffd448ddbd22f70051944dc2f08dab374a284302c87fb6965d6145e04cba1",
+            },
+        ),
+        (
+            look: "detail",
+            source: "source_art/terrain/orbital_foundry/ground_detail.jpg",
+            source_sha256: "c6080f253cad10ae48691c70f499a470f9a6ef3a4f3c0959b89029c8e6454170",
+            origin: (
+                ledger_request: "20261217T190504Z-2511522/1",
+                media_path: "raw/map_look_v1/ground_detail/1.jpg",
+                media_commit: "be75e57eb61ca89be26bf9ed15e11beb5323211c",
+            ),
+            baked: {
+                "textures/terrain/orbital_foundry/ground_detail_normal.png": "153a71d742f1199e9895cb1ae4212b17c1317e71623c2c81389011a45c3662fd",
+            },
+        ),
+    ],
+)

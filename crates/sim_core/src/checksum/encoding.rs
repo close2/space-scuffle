@@ -659,8 +659,8 @@ fields!(CreepSourceState {
     phase,
     period_acc,
     cursor
-} unhashed { order });
-fields!(RecessionPatch { cells, cursor, acc });
+} unhashed { order, faction });
+fields!(RecessionPatch { cells, cursor, acc } unhashed { faction });
 impl Canonical for CreepField {
     fn encode(&self, encoder: &mut Encoder) {
         self.width().encode(encoder);
@@ -3017,11 +3017,13 @@ mod tests {
             period_acc: SimScalar::HALF,
             cursor: 7,
             order: vec![9, 9, 9],
+            faction: sim_types::FactionId(3),
         });
         creep.patches.push(RecessionPatch {
             cells: vec![4, 1],
             cursor: 1,
             acc: SimScalar::ONE,
+            faction: sim_types::FactionId(3),
         });
         let mut bytes = header.to_vec();
         bytes.extend(3_u32.to_le_bytes());

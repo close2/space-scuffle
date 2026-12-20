@@ -1115,6 +1115,39 @@
         "g3": Plates,
     },
 
+    // Neutral map-object stills with real transparency (plan
+    // docs/plans/2026-12-16-neutral-images-with-alpha.md, D-5 and D-6). `limits` are the still
+    // checks P-S1 to P-S5, applied when a still is recorded (`import-handin --still`,
+    // `generate-still`) and baked (`bake-sprite`); shares are parts per million. They were set
+    // from the measured g3 keyframe raw/keyframes_g3/alchemical_ossuary_idle.png of the media
+    // repository (74.5 % clear, 24.9 % opaque, 0.65 % soft) with room for a smaller subject, and
+    // change only by an amendment that cites the measured value of a still the owner accepted
+    // (stop rule S-N5).
+    // - clear_alpha_max: the highest alpha that counts as clear (P-S1, P-S2, P-S4) and that the
+    //   bake's trim drops. 15: Nano Banana 3 leaves faint traces of alpha 1 to 15 in empty
+    //   areas, and Google's transparency guide says to treat alpha < 16 as empty. Measured on 25
+    //   random g3 keyframes of the media repository (2026-12-16): every one has such traces,
+    //   up to alpha 10 within the 1 % border (alchemical_ossuary_idle: 3).
+    // - min_clear_ppm / min_opaque_ppm: P-S1, real alpha.
+    // - margin_permille: P-S2, the clear border, per mille of the short side.
+    // - min_main_component_ppm: P-S3, one subject (8-connected, alpha >= 128).
+    // - max_soft_in_box_ppm: P-S4, soft pixels in the subject's bounding box.
+    // - min_straight_edge_ppm: P-S5, edge pixels (16 <= alpha < 240) with a colour above alpha.
+    // `bake`: the sprite's canvas margin (per mille of the trimmed subject's longer side) and
+    // its side in pixels.
+    stills: (
+        limits: (
+            clear_alpha_max: 15,
+            min_clear_ppm: 300000,
+            min_opaque_ppm: 50000,
+            margin_permille: 10,
+            min_main_component_ppm: 980000,
+            max_soft_in_box_ppm: 40000,
+            min_straight_edge_ppm: 10000,
+        ),
+        bake: (margin_permille: 20, size_px: 512),
+    ),
+
     // Media of units' catalog modes (docs/plans/2026-11-09-effect-visualization.md WP13,
     // Amendment 10; owner answer Q0075). Exact catalog slug, then the catalog `mode_name`, then:
     // - look: the unit's look for these prompts, replacing its Idle `veo_prompts` entry (optional);

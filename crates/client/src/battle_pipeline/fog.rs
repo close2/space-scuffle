@@ -29,7 +29,9 @@
 //! the viewer was shown and does not see now, as it last saw them (plan `2026-12-01-minimap`
 //! Amendment 1, D-17). The fog copies them alike; they are images, not units. The view's known
 //! creep (plan `2026-12-02-creep` D-12) is copied too, for the creep coverage
-//! ([`super::creep_coverage`]): the creep the viewer last saw on each explored cell.
+//! ([`super::creep_coverage`]): the creep the viewer last saw on each explored cell, and its
+//! split by the faction whose look each cell is drawn with (plan
+//! `2026-12-16-per-faction-creep` D-4, D-5).
 //!
 //! # How it fits
 //! The simulation writes a viewer-scoped [`PlayerView`] once per tick. The HUD copies the part
@@ -53,8 +55,8 @@
 
 use bevy::prelude::*;
 use sim_types::{
-    AttackSnapshotView, BubbleRenderInstance, CombatEventVisual, Concealment, EntityId, PlayerId,
-    PlayerView, RememberedStructureView, Tick, VisibilityState,
+    AttackSnapshotView, BubbleRenderInstance, CombatEventVisual, Concealment, EntityId, FactionId,
+    PlayerId, PlayerView, RememberedStructureView, Tick, VisibilityState,
 };
 
 use super::commands::SessionGeneration;
@@ -135,8 +137,14 @@ pub struct BattleFog {
     /// The creep the viewer knows of, as the view published it (plan `2026-12-02-creep` D-12):
     /// one bit per cell, row-major, bit `i % 64` of word `i / 64`; empty when none is known.
     creep: Vec<u64>,
-    /// The view's creep revision, which moves exactly when [`Self::creep`] does.
+    /// The view's creep revision, which moves exactly when [`Self::creep`] or its split does.
     creep_revision: u64,
+    /// The factions of the view's per-faction creep, ascending (plan
+    /// `2026-12-16-per-faction-creep` D-4).
+    creep_faction_ids: Vec<FactionId>,
+    /// The view's known creep split by faction: one bitset per entry of `creep_faction_ids`, in
+    /// that order, each `creep.len()` words.
+    creep_by_faction: Vec<u64>,
     /// Session, viewer and tick this fog was written for.
     written: Option<(SessionGeneration, PlayerId, Tick)>,
     /// Session whose map seeded `node_present`.
@@ -186,6 +194,16 @@ impl BattleFog {
                 "fog.creep",
                 self.creep.as_ptr().addr(),
                 self.creep.capacity(),
+            ),
+            (
+                "fog.creep_faction_ids",
+                self.creep_faction_ids.as_ptr().addr(),
+                self.creep_faction_ids.capacity(),
+            ),
+            (
+                "fog.creep_by_faction",
+                self.creep_by_faction.as_ptr().addr(),
+                self.creep_by_faction.capacity(),
             ),
         ]
         .into_iter()
@@ -312,11 +330,28 @@ impl BattleFog {
         &self.creep
     }
 
-    /// The view's creep revision: it moves exactly when [`Self::creep`] changes, so a reader may
-    /// skip an unchanged one (creep plan AB-24). Zero before the viewer first knew of creep.
+    /// The view's creep revision: it moves exactly when [`Self::creep`] or its split by faction
+    /// changes, so a reader may skip an unchanged one (creep plan AB-24). Zero before the viewer
+    /// first knew of creep.
     #[must_use]
     pub const fn creep_revision(&self) -> u64 {
         self.creep_revision
+    }
+
+    /// The factions whose creep the viewer knows of, ascending, as the latest view published
+    /// them (plan `2026-12-16-per-faction-creep` D-4): each names the bitset at its place in
+    /// [`Self::creep_by_faction`]. Empty exactly when [`Self::creep`] is.
+    #[must_use]
+    pub fn creep_faction_ids(&self) -> &[FactionId] {
+        &self.creep_faction_ids
+    }
+
+    /// The viewer's known creep split by faction, as the latest view published it: one bitset
+    /// per entry of [`Self::creep_faction_ids`], in that order, each [`Self::creep`]'s length;
+    /// a known cell is in exactly one, the faction it had when last seen.
+    #[must_use]
+    pub fn creep_by_faction(&self) -> &[u64] {
+        &self.creep_by_faction
     }
 
     /// What the viewer knows of each cell, row-major with the map's width as stride: the view's
@@ -387,6 +422,8 @@ impl BattleFog {
         self.remembered_structures.clear();
         self.creep.clear();
         self.creep_revision = 0;
+        self.creep_faction_ids.clear();
+        self.creep_by_faction.clear();
         self.written = None;
     }
 
@@ -436,6 +473,8 @@ impl BattleFog {
             .sort_unstable_by_key(|image| image.entity);
         self.creep.clone_from(&view.creep);
         self.creep_revision = view.creep_revision;
+        self.creep_faction_ids.clone_from(&view.creep_faction_ids);
+        self.creep_by_faction.clone_from(&view.creep_by_faction);
         for node in &view.visible_nodes {
             if let Some(present) = self.node_present.get_mut(node.id.0 as usize) {
                 *present = node.remaining > 0;
