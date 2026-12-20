@@ -1068,7 +1068,7 @@ fn the_shipped_crowd_cap_plays_identically_and_a_raised_cap_extends_the_solve() 
 #[test]
 fn the_command_line_takes_a_crowd_cap() -> TestResult {
     use sim_core::catalog::MovementPipeline;
-    use sim_fixtures::harness::cli::{parse, Command};
+    use sim_fixtures::harness::cli::{parse, Command, PipelineArg};
     let args = |text: &str| text.split(' ').map(str::to_owned).collect::<Vec<_>>();
     match parse(&args(
         "--family arc --from 3 --count 2 --pipeline solver --crowd-iterations 151 --out a.csv",
@@ -1078,7 +1078,7 @@ fn the_command_line_takes_a_crowd_cap() -> TestResult {
             range,
             ..
         } => assert_eq!((crowd_iterations, range), (Some(151), (3, 2))),
-        Command::Aggregate(_) => return Err("a play command".into()),
+        Command::Aggregate(_) | Command::Cleanroom { .. } => return Err("a play command".into()),
     }
     match parse(&args("--family arc --pipeline horizon --out a.csv"))? {
         Command::Play {
@@ -1087,9 +1087,9 @@ fn the_command_line_takes_a_crowd_cap() -> TestResult {
             ..
         } => assert_eq!(
             (pipeline, crowd_iterations),
-            (Some(MovementPipeline::Horizon), None)
+            (Some(PipelineArg::Built(MovementPipeline::Horizon)), None)
         ),
-        Command::Aggregate(_) => return Err("a play command".into()),
+        Command::Aggregate(_) | Command::Cleanroom { .. } => return Err("a play command".into()),
     }
     assert!(parse(&args("--family arc --crowd-iterations many --out a.csv")).is_err());
     Ok(())

@@ -600,3 +600,72 @@ readings of the criteria were committed before any run. Frozen build `a892069b`.
   evidence records the group-field control's numbers beside the bars (proposal in Q0262 (b)/(c); the bars stay as written).
 - **Test seed:** 9,700,001 was run once with arm (a) against `full`, with no regression (evidence §P-1.4). The next
   step uses 9,700,002.
+
+## Amendment 3 (WP-C1, 2026-12-20): fixed-point kernels as built
+
+WP-C1 built the pure kernels in `crates/sim_core/src/movement/cleanroom/{fixed,arcs,places,place_count_table}.rs`
+(public, so `crates/sim_core/tests/cleanroom_kernel_tests.rs` tests them through the API). Decisions:
+
+- **A3-1. Module files.** §2.3 lists no home for the rounding helpers or the place table; they are `fixed.rs` and
+  `places.rs` (+ the data file `place_count_table.rs`), all pure. The arc kernels are `arcs.rs`, as listed.
+- **A3-2. Signed-shift rule (§4.2 item 2).** No Clippy lint forbids `>>` on signed values, so the rule is a unit test,
+  `fixed::tests::cleanroom_sources_shift_no_signed_values`: outside `fixed.rs` no clean-room source contains a binary
+  ` >> ` or ` >>= `; signed shifts go through `fixed::shr_toward_zero` (magnitude shifted, sign restored).
+- **A3-3. Pseudo-angle range.** §4.1 writes `p ∈ [0, 4)`; the kernel uses the signed form `(−2, 2]` (0 = desired
+  direction, ±1 perpendiculars, 2 behind), so that the wrap where arcs are split is behind the unit (CR-§5 hard
+  part 1) and "connected to direction 0" is a test of `lo ≤ 0 ≤ hi`. The range width is still 4.
+- **A3-4. Inside the disc (`d ≤ R`).** §4.1 says contact handles it; the prototype (D-2) also blocks the half-plane
+  towards the body (`hw = π/2`). The kernel returns `DiscView::Touching` with edges `c` turned by ∓90° and builds that
+  arc; contact still separates the bodies. Coincident centres take the neighbour's fallback direction.
+- **A3-5. Union connected to direction 0.** The prototype's two-pass scan over arcs sorted by `lo` misses a chain of
+  two or more arcs that reaches the component only from its clockwise side (example in
+  `arcs::tests::merge_follows_chains_on_both_sides_regardless_of_order`). The kernel computes the exact connected
+  component by one sweep after a sort on a key covering every field, so the result is independent of input order and
+  sort stability. As in the prototype the union does not continue across ±180°. P-0 may measure whether the
+  prototype's scan changes any scenario; the Rust rule is the component.
+- **A3-6. Place table index.** `(r + pad)/ρ` is rounded **up** to 1/1024 (`⌈1024 · (r + pad)/ρ⌉`, clamped to 1024),
+  so the table never yields more places than the float formula. Generation snaps values within 1e-9 of an integer
+  before the floor: at index 512 the f64 quotient is `5.999…9` while `π / asin(1/2) = 6` exactly. Entry 1024 is 2
+  (prototype clamps the `asin` argument to 1).
+- **A3-7. T-F1 near-ties.** A case is a near-tie when perturbing the join tolerance or direction 0 by 1e-7 changes
+  the float reference's choice; then any perturbed choice is accepted. 60,000 generated cases passed at the 2⁻²⁰ rad
+  bar during WP-C1 (512 run in the suite).
+
+## Amendment 4 (WP-C3, 2026-12-20): the field layer as built
+
+WP-C3 built `crates/sim_map/src/fields/` (`lattice`, `edt`, `wall_distance`, `belief`, `components`, `cost_field`,
+`trace`, `chain`), tested by its unit tests and `crates/sim_map/tests/fields_tests.rs` (T-F3, T-F5). Decisions:
+
+- **A4-1. Lattice points, not cell centres.** The fields live on the quarter-unit *corner* lattice, `4w + 1` by
+  `4h + 1` points (D-6's fine grid, sampled at its corners), the clearance field's half-cell lattice refined. Cliff
+  edges have no thickness, so a cell-centred grid (the prototype's) would have to wall one side of every cliff; on
+  the corner lattice an edge is a line of wall points and distances to cells, edges and the border are exact.
+- **A4-2. Signed `i16`, not `u16`.** §2.2/§4.1 say signed and CR-§5 says `u16`; the clamp needs the depth inside
+  walls, so the field is `i16` in 1/64 units: open points `⌊√(256·s)⌋`, wall points `−(⌊√(256·s′)⌋ − 16)` (a wall
+  point beside the open is 0). Floors make every stored distance an underestimate by < 1/64.
+- **A4-3. Terrain clips rasterised exactly; one EDT.** Diagonal cuts' outer triangles and convex bevels' triangles
+  are walled at every lattice point of the closed triangle (no Lemma L-3 caps needed at this resolution); beside a
+  45° wall the field overestimates by at most `1/4 − 1/(4√2)` ≈ 0.073 (< 5/64), pinned on the diagonal fixture.
+  Structures use `PlacedFootprint::meets_open_quarter_cell` (new, the half-cell predicate generalised to
+  `meets_open_square`). The Meijster transform and the terrain/footprint rasterisation moved out of
+  `pathfinding.rs` into `fields::{edt, lattice}` and the clearance field calls them (no duplicate; clearance
+  tests unchanged).
+- **A4-4. Passability.** A point is passable for a radius class when it is open (value > 0) and its value is at
+  least the class's clearance less `CLEARANCE_TOLERANCE` = 3/64 (prototype 0.05). Classes round the terrain radius
+  up to a quarter unit (D-5), so the catalog's 0.375 shares the 0.5 class; WP-C5 measures whether that costs a
+  scenario bar (risk, not a decision).
+- **A4-5. Wall cost in 1/1024.** Multiplier `1024 + 24·k₆₄`, `k₆₄ = clamp((64 − (d − c))·64/64, 0, 64)`, step
+  `step·(m_a + m_b)/2048` floored (10–35); the prototype's `>> 4` on 1/8 multipliers is the same rule, coarser.
+  Dial bucket ring of 36. Costs are order independent; `CostFieldBuilder::run(budget)` slices the build by points
+  expanded for WP-C4 (D-5).
+- **A4-6. Gradient and fallback.** Central differences of the bilinear sample 1/8 unit either side; zero → towards
+  the previous position → the caller's id direction (`SimAngle(id · 40503)`). `WallDistanceField::project_out`
+  moves along it by the remaining deficit, bounded steps; T-F5 checks 16,641 positions (every 1/64 within ±1 unit
+  of a concave corner) clear half a unit within 16 steps.
+- **A4-7. Belief.** `BeliefPassability` keeps structures by id (exact footprints) and holders sorted by id, so
+  reveal order cannot matter (T-F3 over all 24 orders); its version bumps only on a real change. WP-C4 maps
+  `update_known_structures` onto `reveal_structure`/`forget_structure`.
+- **A4-8. Snap and chain as the prototype.** `nearest_in_component` is the prototype's whole-component scan (WP-C4
+  caches it); `nearest_passable_near(pos, 2)` is its ±2-cell start search; `downhill_aim` walks `CHAIN_CELLS` = 28
+  points with a sphere trace on steps 0, 1 and every odd step, stopping at the first hidden point after a visible
+  one. The sphere trace keeps the prototype's 96 steps, 1/8-unit minimum step and 2/64 tolerance.

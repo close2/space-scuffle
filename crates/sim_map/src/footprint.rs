@@ -262,14 +262,29 @@ impl PlacedFootprint {
     }
 
     /// Whether the open half-cell whose south-west corner is the half-cell lattice point
-    /// `(hx, hy)` (world `(hx/2, hy/2)`) meets the shape's open interior. The open square and the
-    /// open outline meet exactly when an outline vertex lies strictly inside the square, an edge
-    /// passes through the square's open interior, or (the boundary missing the open square
-    /// entirely) the square's centre lies strictly inside the outline.
+    /// `(hx, hy)` (world `(hx/2, hy/2)`) meets the shape's open interior: the open square of side
+    /// 2 at lattice point `(2·hx, 2·hy)` ([`Self::meets_open_square`]).
     #[must_use]
     pub fn meets_open_half_cell(&self, hx: i64, hy: i64) -> bool {
-        // The half-cell in lattice units: [x0, x0 + 2] by [y0, y0 + 2].
-        let (x0, y0) = (2 * hx, 2 * hy);
+        self.meets_open_square(2 * hx, 2 * hy, 2)
+    }
+
+    /// Whether the open quarter cell whose south-west corner is the lattice point `(qx, qy)`
+    /// (quarter cells, world `(qx/4, qy/4)`) meets the shape's open interior: the open square of
+    /// side 1 there ([`Self::meets_open_square`]). The clean-room wall-distance field stamps
+    /// structures on this lattice (`crate::fields`).
+    #[must_use]
+    pub fn meets_open_quarter_cell(&self, qx: i64, qy: i64) -> bool {
+        self.meets_open_square(qx, qy, 1)
+    }
+
+    /// Whether the open axis-aligned square `(x0, x0 + side) × (y0, y0 + side)`, in lattice units
+    /// (quarter cells), meets the shape's open interior. The open square and the open outline
+    /// meet exactly when an outline vertex lies strictly inside the square, an edge passes
+    /// through the square's open interior, or (the boundary missing the open square entirely)
+    /// the square's centre lies strictly inside the outline. `side` is positive.
+    #[must_use]
+    pub fn meets_open_square(&self, x0: i64, y0: i64, side: i64) -> bool {
         let contour = self.contour();
         let n = contour.len();
         let edge_enters = (0..n).any(|i| {
@@ -278,10 +293,11 @@ impl PlacedFootprint {
                 (i64::from(a.x), i64::from(a.y)),
                 (i64::from(b.x), i64::from(b.y)),
                 (x0, y0),
-                (x0 + 2, y0 + 2),
+                (x0 + side, y0 + side),
             )
         });
-        edge_enters || self.contains_open_scaled(x0 + 1, y0 + 1, 1)
+        // The centre `(x0 + side/2, y0 + side/2)` doubled, so that an odd side stays exact.
+        edge_enters || self.contains_open_scaled(2 * x0 + side, 2 * y0 + side, 2)
     }
 
     /// Whether the closed segment `[a, b]` (world units, reduced to the Q16 grid) meets the

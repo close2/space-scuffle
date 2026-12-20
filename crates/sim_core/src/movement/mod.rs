@@ -8,6 +8,7 @@
 //! buffers are derived evidence: consumers must drain outcomes after each tick and
 //! surface invariant diagnostics before advancing an unhealthy match.
 
+pub mod cleanroom;
 pub mod cliff_jump;
 pub(crate) mod collision;
 pub(crate) mod concave;

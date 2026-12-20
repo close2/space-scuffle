@@ -1,0 +1,395 @@
+//! The signed wall-distance field of the clean-room pipeline (plan
+//! `2026-12-20-cleanroom-movement` §2.2, §4.1; design CR-§3.1, §3.5, §5).
+//!
+//! # Responsibility
+//! For every point of a [`FineLattice`], the signed Euclidean distance to the nearest wall of a
+//! [`WallMask`], in 1/64 world units: positive in the open, zero on a wall's boundary, negative
+//! inside (minus the depth). Layer 1 uses it for passability (a disc of radius `r` fits where the
+//! value is at least `r`), the cost field's wall term and the sphere trace; layer 5 projects
+//! bodies out of terrain along its gradient ([`WallDistanceField::project_out`]).
+//!
+//! # Integer forms (plan §4.1)
+//! - **Build:** two exact squared distance transforms ([`super::edt`]), one from the walls and
+//!   one from the open points. An open point stores `⌊√(256·s)⌋` for its squared distance `s` in
+//!   lattice steps (16 units per step); a wall point stores `−(⌊√(256·s′)⌋ − 16)` for its squared
+//!   distance `s′` to the nearest open point, so a wall point next to the open is 0. Floors make
+//!   every stored distance an underestimate by less than 1/64.
+//! - **Sample:** bilinear between the four surrounding points with weights in 1/256 of a step,
+//!   each weight rounded half up from the position's Q32.32 fraction, and the weighted sum
+//!   divided by 65 536 rounded half away from zero. Positions off the lattice clamp to its edge.
+//! - **Gradient:** central differences of the sample, [`GRADIENT_PROBE`] either side. Zero in a
+//!   corner or on a ridge of the field, where the escape direction falls back to the direction
+//!   towards the previous position and then to the caller's fixed direction (CR-§5 hard part 5).
+//!
+//! # Invariants
+//! - The field is a pure function of its mask.
+//! - Distances are exact for walls made of lattice-aligned axis segments and points (cells,
+//!   cliff edges, the border). Beside a 45° wall (a diagonal cut, a bevel or a chamfer) the
+//!   nearest wall *point* can be farther than the wall line, by at most `1/4 − 1/(4√2)` ≈ 0.073
+//!   world units (under 5/64); `fields_tests.rs` pins that bound.
+//! - Values saturate to `i16`: ±511 world units, more than any map's diagonal.
+
+use sim_types::{SimScalar, SimVec2};
+
+use super::edt::EdtScratch;
+use super::lattice::{FineLattice, WallMask};
+use super::{div_round_half_away, WALL_UNITS_PER_STEP};
+
+/// Half the central-difference baseline of the gradient: 1/8 world unit (half a lattice step),
+/// as a raw Q32.32 offset. Long enough that the 1/64 quantisation of the sample rarely zeroes a
+/// real slope, short enough to stay inside one or two lattice cells.
+pub const GRADIENT_PROBE: SimScalar = SimScalar::from_raw(1 << 29);
+
+/// Raw Q32.32 value of 1/64 world unit.
+const WALL_UNIT_RAW: i64 = 1 << 26;
+
+/// Which rule produced an escape direction ([`WallDistanceField::escape_direction`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum EscapeSource {
+    /// The field's gradient was non-zero.
+    Gradient,
+    /// The gradient was zero; the direction points towards the previous position.
+    TowardPrevious,
+    /// The gradient was zero and the previous position coincides; the caller's fixed direction
+    /// (plan §4.1: `SimAngle(id · 40503 mod 65536)`) was used.
+    Fallback,
+}
+
+/// A unit direction out of terrain and the rule that chose it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct EscapeDirection {
+    /// Unit vector, world units.
+    pub direction: SimVec2,
+    /// The rule that produced it.
+    pub source: EscapeSource,
+}
+
+/// The result of [`WallDistanceField::project_out`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Projection {
+    /// Where the body ends, world units.
+    pub position: SimVec2,
+    /// Projection steps taken.
+    pub steps: u32,
+    /// Whether the end position has at least the requested clearance.
+    pub cleared: bool,
+}
+
+/// Signed distance to the nearest wall at every lattice point, in 1/64 world units.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct WallDistanceField {
+    lattice: FineLattice,
+    values: Vec<i16>,
+}
+
+impl WallDistanceField {
+    /// Builds the field of `mask` (module documentation, "Build").
+    #[must_use]
+    pub fn build(mask: &WallMask) -> Self {
+        let lattice = mask.lattice();
+        let (columns, rows) = (lattice.width() as usize, lattice.height() as usize);
+        let mut scratch = EdtScratch::new(columns, rows);
+        let unreached = scratch.unreached_square();
+        let index = |p: usize| u32::try_from(p).unwrap_or(u32::MAX);
+        let mut to_wall = vec![0_u32; lattice.len()];
+        scratch.run(|p| mask.is_wall(index(p)), &mut to_wall);
+        let mut to_open = vec![0_u32; lattice.len()];
+        scratch.run(|p| !mask.is_wall(index(p)), &mut to_open);
+        let step = u64::from(WALL_UNITS_PER_STEP.unsigned_abs());
+        let units = |squared: u32| (u64::from(squared) * step * step).isqrt();
+        let saturate =
+            |v: i64| i16::try_from(v.clamp(i64::from(i16::MIN), i64::from(i16::MAX))).unwrap_or(0);
+        let values = (0..lattice.len())
+            .map(|p| {
+                if mask.is_wall(index(p)) {
+                    if to_open[p] >= unreached {
+                        i16::MIN
+                    } else {
+                        let depth = units(to_open[p]).saturating_sub(step);
+                        saturate(-i64::try_from(depth).unwrap_or(i64::MAX))
+                    }
+                } else if to_wall[p] >= unreached {
+                    i16::MAX
+                } else {
+                    saturate(i64::try_from(units(to_wall[p])).unwrap_or(i64::MAX))
+                }
+            })
+            .collect();
+        Self { lattice, values }
+    }
+
+    /// The lattice the field covers.
+    #[must_use]
+    pub const fn lattice(&self) -> FineLattice {
+        self.lattice
+    }
+
+    /// The stored value at point `index`, 1/64 world units; a point off the lattice reads as
+    /// deep inside a wall (`i16::MIN`).
+    #[must_use]
+    pub fn value(&self, index: u32) -> i16 {
+        self.values.get(index as usize).copied().unwrap_or(i16::MIN)
+    }
+
+    /// Bilinear signed wall distance at world position `pos`, in 1/64 world units (module
+    /// documentation, "Sample").
+    #[must_use]
+    pub fn sample(&self, pos: SimVec2) -> i32 {
+        let (x0, wx) = Self::axis(pos.x.raw(), self.lattice.width());
+        let (y0, wy) = Self::axis(pos.y.raw(), self.lattice.height());
+        let w = self.lattice.width();
+        let at = |x: u32, y: u32| i64::from(self.value(y * w + x));
+        let lower = at(x0, y0) * (256 - wx) + at(x0 + 1, y0) * wx;
+        let upper = at(x0, y0 + 1) * (256 - wx) + at(x0 + 1, y0 + 1) * wx;
+        let sum = lower * (256 - wy) + upper * wy;
+        i32::try_from(div_round_half_away(sum, 65_536)).unwrap_or(i32::MIN)
+    }
+
+    /// The cell `x0` of one axis (`0 ≤ x0 ≤ side − 2`) and the weight of `x0 + 1` in 1/256.
+    fn axis(raw: i64, side: u32) -> (u32, i64) {
+        let last = i128::from(side - 1) << 32;
+        let g = (i128::from(raw) * 4).clamp(0, last);
+        let cell = u32::try_from(g >> 32).unwrap_or(0);
+        if cell >= side - 1 {
+            return (side - 2, 256);
+        }
+        let fraction = i64::try_from(g & 0xFFFF_FFFF).unwrap_or(0);
+        (cell, (fraction + (1 << 23)) >> 24)
+    }
+
+    /// Central differences of [`Self::sample`] at `pos`, [`GRADIENT_PROBE`] either side: the
+    /// change in 1/64 world units over 1/4 world unit along x and along y. Points away from walls.
+    #[must_use]
+    pub fn gradient(&self, pos: SimVec2) -> (i32, i32) {
+        let (dx, dy) = (
+            SimVec2::new(GRADIENT_PROBE, SimScalar::ZERO),
+            SimVec2::new(SimScalar::ZERO, GRADIENT_PROBE),
+        );
+        (
+            self.sample(pos + dx) - self.sample(pos - dx),
+            self.sample(pos + dy) - self.sample(pos - dy),
+        )
+    }
+
+    /// The unit direction in which a body at `pos` leaves terrain: the gradient if non-zero,
+    /// else towards `previous` (the body's previous position) if it differs from `pos`, else
+    /// `fallback` (the id-derived direction of plan §4.1; [`SimVec2::X_AXIS`] if it is zero).
+    #[must_use]
+    pub fn escape_direction(
+        &self,
+        pos: SimVec2,
+        previous: SimVec2,
+        fallback: SimVec2,
+    ) -> EscapeDirection {
+        let (gx, gy) = self.gradient(pos);
+        if let Ok(direction) = SimVec2::from_i32(gx, gy).normalize() {
+            return EscapeDirection {
+                direction,
+                source: EscapeSource::Gradient,
+            };
+        }
+        if let Ok(direction) = (previous - pos).normalize() {
+            return EscapeDirection {
+                direction,
+                source: EscapeSource::TowardPrevious,
+            };
+        }
+        EscapeDirection {
+            direction: fallback.normalize().unwrap_or(SimVec2::X_AXIS),
+            source: EscapeSource::Fallback,
+        }
+    }
+
+    /// Projects a body at `pos` out of terrain until the sampled distance is at least
+    /// `clearance` (1/64 world units; the body's terrain radius, or 0 for "not inside"). Each
+    /// step moves along [`Self::escape_direction`] by the remaining deficit (at least 1/64), for
+    /// at most `max_steps` steps; `cleared` reports whether the end position has the clearance.
+    #[must_use]
+    pub fn project_out(
+        &self,
+        pos: SimVec2,
+        clearance: i32,
+        previous: SimVec2,
+        fallback: SimVec2,
+        max_steps: u32,
+    ) -> Projection {
+        let mut position = pos;
+        for steps in 0..max_steps {
+            let have = self.sample(position);
+            if have >= clearance {
+                return Projection {
+                    position,
+                    steps,
+                    cleared: true,
+                };
+            }
+            let escape = self.escape_direction(position, previous, fallback);
+            let deficit = i64::from(clearance - have).max(1);
+            position += escape.direction * SimScalar::from_raw(deficit * WALL_UNIT_RAW);
+        }
+        Projection {
+            position,
+            steps: max_steps,
+            cleared: self.sample(position) >= clearance,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    type TestResult = Result<(), crate::fields::FieldError>;
+
+    fn lattice(w: u32, h: u32) -> Result<FineLattice, crate::fields::FieldError> {
+        FineLattice::with_points(w, h)
+    }
+
+    fn at(x: i64, y: i64) -> SimVec2 {
+        // Lattice coordinates to world: a quarter unit per step.
+        SimVec2::new(SimScalar::from_raw(x << 30), SimScalar::from_raw(y << 30))
+    }
+
+    #[test]
+    fn open_points_store_floor_distance_and_walls_store_negative_depth() -> TestResult {
+        let lat = lattice(9, 9)?;
+        let mut mask = WallMask::open(lat);
+        for y in 0..9 {
+            mask.set(y * 9);
+        }
+        let field = WallDistanceField::build(&mask);
+        // Column 0 is the wall; column x is x steps away: 16·x units.
+        for x in 0..9 {
+            assert_eq!(field.value(4 * 9 + x), i16::try_from(16 * x).unwrap_or(0));
+        }
+        let mut thick = WallMask::open(lat);
+        for y in 0..9 {
+            for x in 0..3 {
+                thick.set(y * 9 + x);
+            }
+        }
+        let field = WallDistanceField::build(&thick);
+        assert_eq!(field.value(4 * 9 + 2), 0, "boundary wall point");
+        assert_eq!(field.value(4 * 9 + 1), -16, "one step inside");
+        assert_eq!(field.value(4 * 9), -32, "two steps inside");
+        // Diagonal: √2 steps = ⌊√512⌋ = 22.
+        let mut dot = WallMask::open(lat);
+        dot.set(4 * 9 + 4);
+        let field = WallDistanceField::build(&dot);
+        assert_eq!(field.value(5 * 9 + 5), 22);
+        Ok(())
+    }
+
+    #[test]
+    fn a_mask_without_walls_or_without_open_points_saturates() -> TestResult {
+        let lat = lattice(4, 4)?;
+        let field = WallDistanceField::build(&WallMask::open(lat));
+        assert_eq!(field.value(5), i16::MAX);
+        let mut full = WallMask::open(lat);
+        for i in 0..16 {
+            full.set(i);
+        }
+        let field = WallDistanceField::build(&full);
+        assert_eq!(field.value(5), i16::MIN);
+        assert_eq!(field.value(99), i16::MIN, "off the lattice");
+        Ok(())
+    }
+
+    #[test]
+    fn sampling_is_exact_on_points_and_interpolates_between_them() -> TestResult {
+        let lat = lattice(9, 9)?;
+        let mut mask = WallMask::open(lat);
+        for y in 0..9 {
+            mask.set(y * 9);
+        }
+        let field = WallDistanceField::build(&mask);
+        assert_eq!(field.sample(at(3, 4)), 48);
+        // Halfway between columns 3 and 4: (48 + 64) / 2.
+        let half = at(3, 4) + SimVec2::new(SimScalar::from_raw(1 << 29), SimScalar::ZERO);
+        assert_eq!(field.sample(half), 56);
+        // Off the lattice clamps to the edge.
+        assert_eq!(field.sample(at(-5, 4)), 0);
+        assert_eq!(field.sample(at(50, 4)), 128);
+        assert_eq!(
+            field.sample(at(8, 8)),
+            128,
+            "the last point uses the upper weight"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn rounding_of_the_sample_is_half_away_from_zero() -> TestResult {
+        let lat = lattice(3, 2)?;
+        let mut mask = WallMask::open(lat);
+        mask.set(0);
+        mask.set(3);
+        let field = WallDistanceField::build(&mask);
+        // Values 0, 16, 32 along x. A weight of 1/256 between 0 and 16 is 1/16 → rounds to 0;
+        // 8/256 is 0.5 → 1.
+        let p = |raw: i64| SimVec2::new(SimScalar::from_raw(raw), SimScalar::ZERO);
+        assert_eq!(field.sample(p(1 << 22)), 0);
+        assert_eq!(field.sample(p(8 << 22)), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn the_gradient_points_away_from_the_wall() -> TestResult {
+        let lat = lattice(17, 17)?;
+        let mut mask = WallMask::open(lat);
+        for y in 0..17 {
+            mask.set(y * 17);
+        }
+        let field = WallDistanceField::build(&mask);
+        let (gx, gy) = field.gradient(at(6, 8));
+        assert_eq!((gx, gy), (16, 0));
+        let escape = field.escape_direction(at(6, 8), at(6, 8), SimVec2::Y_AXIS);
+        assert_eq!(escape.source, EscapeSource::Gradient);
+        assert_eq!(escape.direction, SimVec2::X_AXIS);
+        Ok(())
+    }
+
+    #[test]
+    fn a_zero_gradient_falls_back_to_previous_then_to_the_fixed_direction() -> TestResult {
+        // Two walls at columns 0 and 8: the centre column 4 is a ridge with zero x slope, and
+        // the field is constant along y.
+        let lat = lattice(9, 9)?;
+        let mut mask = WallMask::open(lat);
+        for y in 0..9 {
+            mask.set(y * 9);
+            mask.set(y * 9 + 8);
+        }
+        let field = WallDistanceField::build(&mask);
+        let centre = at(4, 4);
+        assert_eq!(field.gradient(centre), (0, 0));
+        let toward = field.escape_direction(centre, at(4, 6), SimVec2::X_AXIS);
+        assert_eq!(toward.source, EscapeSource::TowardPrevious);
+        assert_eq!(toward.direction, SimVec2::Y_AXIS);
+        let fixed = field.escape_direction(centre, centre, -SimVec2::Y_AXIS);
+        assert_eq!(fixed.source, EscapeSource::Fallback);
+        assert_eq!(fixed.direction, -SimVec2::Y_AXIS);
+        let zero = field.escape_direction(centre, centre, SimVec2::ZERO);
+        assert_eq!(zero.direction, SimVec2::X_AXIS);
+        Ok(())
+    }
+
+    #[test]
+    fn projection_leaves_a_wall_and_reports_bounded_failure() -> TestResult {
+        let lat = lattice(17, 17)?;
+        let mut mask = WallMask::open(lat);
+        for y in 0..17 {
+            for x in 0..4 {
+                mask.set(y * 17 + x);
+            }
+        }
+        let field = WallDistanceField::build(&mask);
+        let inside = at(1, 8);
+        let out = field.project_out(inside, 32, at(10, 8), SimVec2::X_AXIS, 16);
+        assert!(out.cleared, "{out:?}");
+        assert!(field.sample(out.position) >= 32);
+        let stuck = field.project_out(inside, 32, at(10, 8), SimVec2::X_AXIS, 0);
+        assert!(!stuck.cleared);
+        assert_eq!(stuck.position, inside);
+        Ok(())
+    }
+}
