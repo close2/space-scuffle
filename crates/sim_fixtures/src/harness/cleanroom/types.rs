@@ -116,10 +116,19 @@ impl TypeTable {
                 && spec.speed > 0.0
                 && spec.life > 0.0;
             if !valid {
-                return Err(HarnessError::World(format!("types: `{}` is malformed", spec.name)));
+                return Err(HarnessError::World(format!(
+                    "types: `{}` is malformed",
+                    spec.name
+                )));
             }
-            if file.types[..index].iter().any(|other| other.name == spec.name) {
-                return Err(HarnessError::World(format!("types: `{}` repeats", spec.name)));
+            if file.types[..index]
+                .iter()
+                .any(|other| other.name == spec.name)
+            {
+                return Err(HarnessError::World(format!(
+                    "types: `{}` repeats",
+                    spec.name
+                )));
             }
         }
         Ok(Self { types: file.types })
@@ -133,7 +142,9 @@ impl TypeTable {
         self.types
             .iter()
             .find(|spec| spec.name == name)
-            .ok_or(HarnessError::Scene("a scene names a type the fixture lacks"))
+            .ok_or(HarnessError::Scene(
+                "a scene names a type the fixture lacks",
+            ))
     }
 
     /// Every type, in fixture order.

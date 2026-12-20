@@ -153,7 +153,6 @@ pub struct UnitTrack {
     side: Option<(i8, u32)>,
     /// Engaged target and whether it was in range after the last tick.
     engaged: Option<(EntityId, bool)>,
-    seen: bool,
 }
 
 impl UnitTrack {
@@ -253,7 +252,6 @@ impl CleanroomMeter {
                 track.position = sample.position;
                 track.mode = Some(sample.mode);
                 track.idle = sample.idle;
-                track.seen = true;
             }
         }
     }
@@ -270,8 +268,7 @@ impl CleanroomMeter {
             if !sample.alive {
                 continue;
             }
-            let first = !track.seen;
-            track.seen = true;
+            let first = track.mode.is_none();
             let velocity = if first {
                 (0.0, 0.0)
             } else {
@@ -282,10 +279,12 @@ impl CleanroomMeter {
             };
             let sp = velocity.0.hypot(velocity.1);
             let ps = track.speed();
-            if !first && sp > REVERSAL_SPEED && ps > REVERSAL_SPEED {
-                if velocity.0 * track.velocity.0 + velocity.1 * track.velocity.1 < 0.0 {
-                    track.rev += 1;
-                }
+            if !first
+                && sp > REVERSAL_SPEED
+                && ps > REVERSAL_SPEED
+                && velocity.0 * track.velocity.0 + velocity.1 * track.velocity.1 < 0.0
+            {
+                track.rev += 1;
             }
             let flipped = side_flip(track, sample, velocity, tick);
             track.flips += u32::from(flipped);
@@ -348,7 +347,10 @@ impl CleanroomMeter {
             }
             for two in samples[a + 1..].iter().filter(|s| s.alive) {
                 let sum = one.radius + two.radius;
-                let (dx, dy) = (one.position.0 - two.position.0, one.position.1 - two.position.1);
+                let (dx, dy) = (
+                    one.position.0 - two.position.0,
+                    one.position.1 - two.position.1,
+                );
                 if dx.abs() >= sum || dy.abs() >= sum {
                     continue;
                 }
@@ -444,8 +446,12 @@ impl Walls {
                     .iter()
                     .map(|v| (f64::from(v.x) / 4.0, f64::from(v.y) / 4.0))
                     .collect();
-                let lo = points.iter().fold((f64::MAX, f64::MAX), |a, p| (a.0.min(p.0), a.1.min(p.1)));
-                let hi = points.iter().fold((f64::MIN, f64::MIN), |a, p| (a.0.max(p.0), a.1.max(p.1)));
+                let lo = points
+                    .iter()
+                    .fold((f64::MAX, f64::MAX), |a, p| (a.0.min(p.0), a.1.min(p.1)));
+                let hi = points
+                    .iter()
+                    .fold((f64::MIN, f64::MIN), |a, p| (a.0.max(p.0), a.1.max(p.1)));
                 (points, (lo, hi))
             })
             .collect();
@@ -475,11 +481,10 @@ impl Walls {
     /// it, `reach` or more): negative inside a wall or off the map.
     #[must_use]
     pub fn distance(&self, at: Point, reach: f64) -> f64 {
-        let edge = at
-            .0
-            .min(at.1)
-            .min(f64::from(self.width) - at.0)
-            .min(f64::from(self.height) - at.1);
+        let edge =
+            at.0.min(at.1)
+                .min(f64::from(self.width) - at.0)
+                .min(f64::from(self.height) - at.1);
         let mut best = edge.min(reach);
         #[expect(
             clippy::cast_possible_truncation,
@@ -514,7 +519,10 @@ impl Walls {
             best = best.min(-free_nearest.min(reach));
         }
         for (outline, (lo, hi)) in &self.outlines {
-            if at.0 < lo.0 - reach || at.0 > hi.0 + reach || at.1 < lo.1 - reach || at.1 > hi.1 + reach
+            if at.0 < lo.0 - reach
+                || at.0 > hi.0 + reach
+                || at.1 < lo.1 - reach
+                || at.1 > hi.1 + reach
             {
                 continue;
             }
@@ -535,7 +543,12 @@ impl Walls {
 /// read as the module documentation defines them; `gave_up` lists the units that gave up their
 /// order on this tick.
 #[must_use]
-pub fn sample_world(world: &SimWorld, ids: &[EntityId], walls: &Walls, gave_up: &[EntityId]) -> Vec<Sample> {
+pub fn sample_world(
+    world: &SimWorld,
+    ids: &[EntityId],
+    walls: &Walls,
+    gave_up: &[EntityId],
+) -> Vec<Sample> {
     ids.iter()
         .map(|id| sample_unit(world, *id, walls, gave_up.contains(id)))
         .collect()
@@ -578,7 +591,12 @@ fn sample_unit(world: &SimWorld, id: EntityId, walls: &Walls, gave_up: bool) -> 
         let range = arch.weapon.as_ref().map_or(0.0, |w| to_f64(w.max_range));
         let at = super::point(other.position);
         let distance = (at.0 - position.0).hypot(at.1 - position.1);
-        Some((t, distance, range + radius + to_f64(other_arch.collision_radius), at))
+        Some((
+            t,
+            distance,
+            range + radius + to_f64(other_arch.collision_radius),
+            at,
+        ))
     });
     let idle = front.is_none();
     let hold = matches!(front, Some(UnitOrder::HoldPosition));
@@ -593,7 +611,9 @@ fn sample_unit(world: &SimWorld, id: EntityId, walls: &Walls, gave_up: bool) -> 
         Mode::Move
     };
     let goal = match front {
-        Some(UnitOrder::Move { target } | UnitOrder::AttackMove { target }) => Some(super::point(*target)),
+        Some(UnitOrder::Move { target } | UnitOrder::AttackMove { target }) => {
+            Some(super::point(*target))
+        }
         _ => target.map(|(_, _, _, at)| at),
     };
     Sample {
@@ -727,8 +747,18 @@ mod tests {
     fn standing_states_split_their_travel_and_moving_slowly_is_a_stall() {
         use Mode::{Attack, Hold, Idle, Move};
         let trace = vec![
-            vec![(0.0, 0.0, Idle), (5.0, 0.0, Attack), (9.0, 0.0, Hold), (20.0, 0.0, Move)],
-            vec![(0.1, 0.0, Idle), (5.2, 0.0, Attack), (9.0, 0.3, Hold), (20.01, 0.0, Move)],
+            vec![
+                (0.0, 0.0, Idle),
+                (5.0, 0.0, Attack),
+                (9.0, 0.0, Hold),
+                (20.0, 0.0, Move),
+            ],
+            vec![
+                (0.1, 0.0, Idle),
+                (5.2, 0.0, Attack),
+                (9.0, 0.3, Hold),
+                (20.01, 0.0, Move),
+            ],
         ];
         let row = play(&trace, |_, _| {}).finish();
         assert!((row.still_idle - 0.1).abs() < 1e-9);
@@ -754,7 +784,10 @@ mod tests {
             s.target = Some((target, d, 2.0));
         })
         .finish();
-        assert_eq!(row.pushed_out, 1, "only the tick after being in band counts");
+        assert_eq!(
+            row.pushed_out, 1,
+            "only the tick after being in band counts"
+        );
     }
 
     #[test]
@@ -776,13 +809,21 @@ mod tests {
             long.push(vec![(x, 0.1, Move)]);
         }
         long.push(vec![(1.6, 0.0, Move)]);
-        assert_eq!(play(&long, |_, s| s.goal = Some((100.0, 0.1))).finish().flips, 0);
+        assert_eq!(
+            play(&long, |_, s| s.goal = Some((100.0, 0.1)))
+                .finish()
+                .flips,
+            0
+        );
     }
 
     #[test]
     fn arrival_needs_an_order_ended_without_giving_up() {
         use Mode::{Idle, Move};
-        let trace = vec![vec![(0.0, 0.0, Move), (1.0, 0.0, Move)], vec![(0.0, 0.0, Idle), (1.0, 0.0, Idle)]];
+        let trace = vec![
+            vec![(0.0, 0.0, Move), (1.0, 0.0, Move)],
+            vec![(0.0, 0.0, Idle), (1.0, 0.0, Idle)],
+        ];
         let meter = play(&trace, |i, s| s.gave_up = i == 1 && s.mode == Idle);
         assert!(meter.track(0).is_some_and(UnitTrack::arrived));
         assert!(!meter.track(1).is_some_and(UnitTrack::arrived));

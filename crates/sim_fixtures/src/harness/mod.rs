@@ -690,6 +690,7 @@ pub mod cli {
     use super::cleanroom::{self, run as clean_run, sets};
     use super::{permutation, report, run_range, Family, HarnessError, RunOptions};
     use sim_core::catalog::MovementPipeline;
+    use std::fmt::Write as _;
     use std::path::PathBuf;
 
     /// The pipeline a run asks for.
@@ -798,18 +799,17 @@ pub mod cli {
                 other => return Err(usage(&format!("unknown argument {other}"))),
             }
         }
-        let set = match set {
-            "dev" => CleanSet::Dev,
-            "tricky" => CleanSet::Tricky,
-            "held" if cleanroom::seed_allowed(seed) => CleanSet::Held(seed),
-            "held" => {
-                return Err(usage(
+        let set =
+            match set {
+                "dev" => CleanSet::Dev,
+                "tricky" => CleanSet::Tricky,
+                "held" if cleanroom::seed_allowed(seed) => CleanSet::Held(seed),
+                "held" => return Err(usage(
                     "--seed: the test tier (9,700,001+) runs once per frozen build at WP-C8, and \
                      forbidden held-out seeds never run (plan 2026-12-20-cleanroom-movement §9.3)",
-                ))
-            }
-            _ => return Err(usage("--cleanroom dev|tricky|held")),
-        };
+                )),
+                _ => return Err(usage("--cleanroom dev|tricky|held")),
+            };
         Ok(Command::Cleanroom {
             set,
             pipeline,
@@ -839,7 +839,9 @@ pub mod cli {
             };
         }
         if args.first().map(String::as_str) == Some("--cleanroom") {
-            let set = args.get(1).ok_or_else(|| usage("--cleanroom needs a set"))?;
+            let set = args
+                .get(1)
+                .ok_or_else(|| usage("--cleanroom needs a set"))?;
             return parse_cleanroom(set, &args[2..]);
         }
         let (mut family, mut from, mut count, mut relabel, mut jobs, mut out) =
@@ -919,14 +921,14 @@ pub mod cli {
         let results = cleanroom::run_set(&cases, jobs, options)?;
         let mut text = String::new();
         for r in &results {
-            text.push_str(&format!("{:<15} {}\n    {}\n", r.name, r.params, r.line()));
+            let _ = writeln!(text, "{:<15} {}\n    {}", r.name, r.params, r.line());
         }
         text.push_str("\n## summary\n");
         for family in clean_run::summary(&results) {
             text.push_str(&family.line());
             text.push('\n');
             for note in &family.notes {
-                text.push_str(&format!("     INCOMPLETE {note}\n"));
+                let _ = writeln!(text, "     INCOMPLETE {note}");
             }
         }
         Ok(text)

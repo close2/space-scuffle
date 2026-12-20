@@ -30,6 +30,12 @@
 //! - Trigonometry (`blocked`'s `angle`) uses the platform's `f64` `sin`/`cos`; a last-bit
 //!   difference from Node.js can only move a position across a 1/4096 rounding boundary.
 
+#![expect(
+    clippy::many_single_char_names,
+    reason = "a line-by-line port of scenarios.js keeps its short names (p, n, m, b, x, y) so the \
+              two read side by side"
+)]
+
 use super::rng::Mulberry32;
 use super::types::TypeTable;
 use crate::harness::HarnessError;
@@ -655,7 +661,13 @@ fn blocked(p: &Params, types: &TypeTable) -> Result<Scene, HarnessError> {
         let (tx, ty) = (at.0 as f64 / Q, at.1 as f64 / Q);
         (tx - 9.0).hypot(ty - 15.0) - 1.475
     } else {
-        b.order(0, &[u], Command::Move { to: point(32.0, 15.0) });
+        b.order(
+            0,
+            &[u],
+            Command::Move {
+                to: point(32.0, 15.0),
+            },
+        );
         23.0
     };
     let watch = Watch::Blocked {
@@ -679,7 +691,13 @@ fn choke(p: &Params, types: &TypeTable) -> Result<Scene, HarnessError> {
     b.rect(32.0, 0.0, 32.0 + len, 16.0 - gap_w / 2.0);
     b.rect(32.0, 16.0 + gap_w / 2.0, 32.0 + len, 32.0);
     let us = b.block(kind, 0, n, (12.0, 16.0), cols, 1.1, Some(&mut rng))?;
-    b.order(0, &us, Command::Move { to: point(52.0, 16.0) });
+    b.order(
+        0,
+        &us,
+        Command::Move {
+            to: point(52.0, 16.0),
+        },
+    );
     b.scene.gap = Some((32.0, 32.0 + len));
     let watch = Watch::Through {
         units: us.clone(),
@@ -694,7 +712,8 @@ fn seed_of(p: &Params, default: u64) -> u64 {
     #[expect(
         clippy::cast_possible_truncation,
         clippy::cast_sign_loss,
-        reason = "seeds are whole numbers in 1 ..= 10^6 (`I(1, 1e6)`)"
+        clippy::cast_precision_loss,
+        reason = "seeds are whole numbers in 1 ..= 10^6 (`I(1, 1e6)`), exact in f64"
     )]
     let seed = p.number("seed", default as f64) as u64;
     seed
@@ -722,7 +741,13 @@ fn surround(p: &Params, types: &TypeTable) -> Result<Scene, HarnessError> {
         foes.push(f);
     }
     let us = b.block(kind, 0, n, (8.0, 20.0), 10, 0.9, Some(&mut rng))?;
-    b.order(0, &us, Command::AttackMove { to: point(42.0, 20.0) });
+    b.order(
+        0,
+        &us,
+        Command::AttackMove {
+            to: point(42.0, 20.0),
+        },
+    );
     let watch = Watch::Surround {
         units: us.clone(),
         foes,
@@ -745,7 +770,13 @@ fn firing(p: &Params, types: &TypeTable) -> Result<Scene, HarnessError> {
     let holder = b.add("post", 0, 30.0, 20.0)?;
     b.order(0, &[holder], Command::Hold);
     let us = b.block(kind, 0, n, (8.0, 20.0), 5, 0.9, Some(&mut rng))?;
-    b.order(0, &us, Command::AttackMove { to: point(46.0, 20.0) });
+    b.order(
+        0,
+        &us,
+        Command::AttackMove {
+            to: point(46.0, 20.0),
+        },
+    );
     let watch = Watch::Firing {
         units: us.clone(),
         holder,
@@ -775,8 +806,18 @@ fn headon(p: &Params, types: &TypeTable) -> Result<Scene, HarnessError> {
     } else {
         b.block(kind_b, 0, n, (45.0, 20.0), cols, 1.0, Some(&mut rng))?
     };
-    b.order(0, &a, Command::Move { to: point(48.0, 20.0) });
-    let goal_b = if cross { point(30.0, 36.0) } else { point(14.0, 20.0) };
+    b.order(
+        0,
+        &a,
+        Command::Move {
+            to: point(48.0, 20.0),
+        },
+    );
+    let goal_b = if cross {
+        point(30.0, 36.0)
+    } else {
+        point(14.0, 20.0)
+    };
     b.order(0, &group_b, Command::Move { to: goal_b });
     let us: Vec<usize> = a.into_iter().chain(group_b).collect();
     let watch = Watch::Arrive {
@@ -817,7 +858,13 @@ fn fog(p: &Params, types: &TypeTable) -> Result<Scene, HarnessError> {
     b.scene.sight = sight;
     b.structure((32.0, 14.0, 34.0, 17.0), 0, false);
     let us = b.block(kind, 0, n, (8.0, 15.5), n.clamp(1, 4), 1.0, Some(&mut rng))?;
-    b.order(0, &us, Command::Move { to: point(50.0, 15.5) });
+    b.order(
+        0,
+        &us,
+        Command::Move {
+            to: point(50.0, 15.5),
+        },
+    );
     let watch = Watch::Fog {
         units: us.clone(),
         reveal: true,
@@ -834,7 +881,13 @@ fn crowd400(p: &Params, types: &TypeTable) -> Result<Scene, HarnessError> {
     b.rect(48.0, 0.0, 51.0, 24.0 - gap_w / 2.0);
     b.rect(48.0, 24.0 + gap_w / 2.0, 51.0, 48.0);
     let us = b.block("runner", 0, n, (8.0, 24.0), 25, 0.95, Some(&mut rng))?;
-    b.order(0, &us, Command::Move { to: point(75.0, 24.0) });
+    b.order(
+        0,
+        &us,
+        Command::Move {
+            to: point(75.0, 24.0),
+        },
+    );
     b.scene.gap = Some((48.0, 51.0));
     let watch = Watch::Through {
         units: us.clone(),
@@ -867,7 +920,13 @@ fn t_pocket(p: &Params, types: &TypeTable) -> Result<Scene, HarnessError> {
         b.order(0, &holders, Command::Hold);
     }
     let u = b.add(kind, 0, 8.0, 15.0)?;
-    b.order(0, &[u], Command::Move { to: point(40.0, 15.0) });
+    b.order(
+        0,
+        &[u],
+        Command::Move {
+            to: point(40.0, 15.0),
+        },
+    );
     let watch = Watch::Pocket { unit: u, holders };
     Ok(b.finish(900, vec![u], watch))
 }
@@ -886,7 +945,13 @@ fn t_plug(p: &Params, types: &TypeTable) -> Result<Scene, HarnessError> {
     }
     b.order(0, &holders, Command::Hold);
     let us = b.block("runner", 0, n, (8.0, 15.0), 3, 1.0, None)?;
-    b.order(0, &us, Command::Move { to: point(42.0, 15.0) });
+    b.order(
+        0,
+        &us,
+        Command::Move {
+            to: point(42.0, 15.0),
+        },
+    );
     b.scene.gap = Some((20.0, 30.0));
     let watch = Watch::Plug { units: us.clone() };
     Ok(b.finish(900, us, watch))
@@ -903,8 +968,20 @@ fn t_corridor(p: &Params, types: &TypeTable) -> Result<Scene, HarnessError> {
     b.rect(32.0 - len / 2.0, 15.0 + w / 2.0, 32.0 + len / 2.0, 30.0);
     let a = b.block(kind, 0, n, (10.0, 15.0), 3, 1.0, None)?;
     let group_b = b.block(kind, 0, n, (50.0, 15.0), 3, 1.0, None)?;
-    b.order(0, &a, Command::Move { to: point(54.0, 15.0) });
-    b.order(0, &group_b, Command::Move { to: point(10.0, 15.0) });
+    b.order(
+        0,
+        &a,
+        Command::Move {
+            to: point(54.0, 15.0),
+        },
+    );
+    b.order(
+        0,
+        &group_b,
+        Command::Move {
+            to: point(10.0, 15.0),
+        },
+    );
     b.scene.gap = Some((32.0 - len / 2.0, 32.0 + len / 2.0));
     let us: Vec<usize> = a.into_iter().chain(group_b).collect();
     let watch = Watch::Arrive {
@@ -927,7 +1004,13 @@ fn t_sleeper(p: &Params, types: &TypeTable) -> Result<Scene, HarnessError> {
         sleepers.push(b.add("post", 0, 23.0 + as_f64(i) * 3.0, 15.0)?);
     }
     let us = b.block("runner", 0, 5, (6.0, 15.0), 1, 1.0, None)?;
-    b.order(0, &us, Command::Move { to: point(42.0, 15.0) });
+    b.order(
+        0,
+        &us,
+        Command::Move {
+            to: point(42.0, 15.0),
+        },
+    );
     b.scene.gap = Some((18.0, 32.0));
     let watch = Watch::Sleeper {
         units: us.clone(),
@@ -947,8 +1030,20 @@ fn t_chase(p: &Params, types: &TypeTable) -> Result<Scene, HarnessError> {
         foes.push(b.add("slow", 1, 30.0, 14.0 + as_f64(i) * 6.0)?);
     }
     let us = b.block("runner", 0, n, (8.0, 20.0), 8, 0.9, Some(&mut rng))?;
-    b.order(0, &foes, Command::Move { to: point(80.0, 20.0) });
-    b.order(0, &us, Command::AttackMove { to: point(80.0, 20.0) });
+    b.order(
+        0,
+        &foes,
+        Command::Move {
+            to: point(80.0, 20.0),
+        },
+    );
+    b.order(
+        0,
+        &us,
+        Command::AttackMove {
+            to: point(80.0, 20.0),
+        },
+    );
     let watch = Watch::Chase {
         units: us.clone(),
         foes,
@@ -964,7 +1059,13 @@ fn t_mixed(p: &Params, types: &TypeTable) -> Result<Scene, HarnessError> {
     let small = b.block("runner", 0, 10, (10.0, 20.0), 5, 1.0, None)?;
     let big = b.block("brute", 0, 4, (15.0, 20.0), 2, 2.2, None)?;
     let us: Vec<usize> = small.iter().chain(&big).copied().collect();
-    b.order(0, &us, Command::Move { to: point(50.0, 20.0) });
+    b.order(
+        0,
+        &us,
+        Command::Move {
+            to: point(50.0, 20.0),
+        },
+    );
     b.scene.gap = Some((30.0, 33.0));
     let watch = Watch::Mixed { small, big };
     Ok(b.finish(1200, us, watch))
@@ -978,7 +1079,13 @@ fn t_drop(p: &Params, types: &TypeTable) -> Result<Scene, HarnessError> {
     b.rect(30.0, 23.0, 33.0, 31.0);
     b.rect(30.0, 35.0, 33.0, 40.0);
     let us = b.block("runner", 0, n, (8.0, 20.0), 5, 1.0, None)?;
-    b.order(0, &us, Command::Move { to: point(52.0, 20.0) });
+    b.order(
+        0,
+        &us,
+        Command::Move {
+            to: point(52.0, 20.0),
+        },
+    );
     b.structure((30.0, 17.0, 33.0, 23.0), 95, true);
     let watch = Watch::Fog {
         units: us.clone(),
@@ -1010,8 +1117,20 @@ fn t_enemies(p: &Params, types: &TypeTable) -> Result<Scene, HarnessError> {
     let mut b = Builder::new("t_enemies", p, (60, 40), types);
     let a = b.block("post", 0, n, (12.0, 20.0), 4, 1.0, None)?;
     let group_b = b.block("post", 1, n, (45.0, 20.0), 4, 1.0, None)?;
-    b.order(0, &a, Command::Move { to: point(48.0, 20.0) });
-    b.order(0, &group_b, Command::Move { to: point(14.0, 20.0) });
+    b.order(
+        0,
+        &a,
+        Command::Move {
+            to: point(48.0, 20.0),
+        },
+    );
+    b.order(
+        0,
+        &group_b,
+        Command::Move {
+            to: point(14.0, 20.0),
+        },
+    );
     let us: Vec<usize> = a.into_iter().chain(group_b).collect();
     let watch = Watch::Arrive {
         units: us.clone(),
@@ -1031,7 +1150,13 @@ fn t_holdchoke(p: &Params, types: &TypeTable) -> Result<Scene, HarnessError> {
     let holder = b.add("post", 0, 33.0, 16.0)?;
     b.order(0, &[holder], Command::Hold);
     let us = b.block("runner", 0, n, (12.0, 16.0), 8, 1.1, None)?;
-    b.order(0, &us, Command::Move { to: point(52.0, 16.0) });
+    b.order(
+        0,
+        &us,
+        Command::Move {
+            to: point(52.0, 16.0),
+        },
+    );
     b.scene.gap = Some((32.0, 34.0));
     let watch = Watch::HoldChoke {
         units: us.clone(),
@@ -1046,7 +1171,13 @@ fn t_rockgoal(p: &Params, types: &TypeTable) -> Result<Scene, HarnessError> {
     let mut b = Builder::new("t_rockgoal", p, (60, 40), types);
     b.rect(36.0, 12.0, 48.0, 28.0);
     let us = b.block("runner", 0, n, (10.0, 20.0), 4, 1.0, None)?;
-    b.order(0, &us, Command::Move { to: point(42.0, 20.0) });
+    b.order(
+        0,
+        &us,
+        Command::Move {
+            to: point(42.0, 20.0),
+        },
+    );
     let watch = Watch::RockGoal { units: us.clone() };
     Ok(b.finish(900, us, watch))
 }
@@ -1060,7 +1191,13 @@ fn t_rock(p: &Params, types: &TypeTable) -> Result<Scene, HarnessError> {
         radius: 4.0,
     });
     let us = b.block("runner", 0, n, (8.0, 20.0), 10, 1.0, None)?;
-    b.order(0, &us, Command::Move { to: point(58.0, 20.0) });
+    b.order(
+        0,
+        &us,
+        Command::Move {
+            to: point(58.0, 20.0),
+        },
+    );
     let watch = Watch::Arrive {
         units: us.clone(),
         idle_after: 0,
@@ -1072,7 +1209,11 @@ fn t_rock(p: &Params, types: &TypeTable) -> Result<Scene, HarnessError> {
 /// Fast units behind a slow column in a corridor (`t_overtake`), or a corridor the slow units
 /// fill so that only pushing them aside would let the fast ones pass (`t_overtake_push`).
 fn t_overtake(p: &Params, types: &TypeTable, push: bool) -> Result<Scene, HarnessError> {
-    let name = if push { "t_overtake_push" } else { "t_overtake" };
+    let name = if push {
+        "t_overtake_push"
+    } else {
+        "t_overtake"
+    };
     let mut b = Builder::new(name, p, (80, 30), types);
     let (slow, fast) = if push {
         let w = p.number("w", 3.6);
@@ -1090,8 +1231,20 @@ fn t_overtake(p: &Params, types: &TypeTable, push: bool) -> Result<Scene, Harnes
         let fast = b.block("runner", 0, 12, (5.0, 15.0), 3, 1.0, None)?;
         (slow, fast)
     };
-    b.order(0, &slow, Command::Move { to: point(72.0, 15.0) });
-    b.order(0, &fast, Command::Move { to: point(72.0, 22.0) });
+    b.order(
+        0,
+        &slow,
+        Command::Move {
+            to: point(72.0, 15.0),
+        },
+    );
+    b.order(
+        0,
+        &fast,
+        Command::Move {
+            to: point(72.0, 22.0),
+        },
+    );
     b.scene.gap = Some((20.0, 60.0));
     let us: Vec<usize> = slow.iter().chain(&fast).copied().collect();
     let max = if push { 2000 } else { 1500 };
@@ -1111,8 +1264,20 @@ fn t_xcross(p: &Params, types: &TypeTable) -> Result<Scene, HarnessError> {
     let mut b = Builder::new("t_xcross", p, (60, 40), types);
     let a = b.block(kind, 0, n, (8.0, 7.0), cols, spacing(ra), None)?;
     let group_b = b.block(kind_b, 0, n, (8.0, 33.0), cols, spacing(rb), None)?;
-    b.order(0, &a, Command::Move { to: point(50.0, 33.0) });
-    b.order(0, &group_b, Command::Move { to: point(50.0, 7.0) });
+    b.order(
+        0,
+        &a,
+        Command::Move {
+            to: point(50.0, 33.0),
+        },
+    );
+    b.order(
+        0,
+        &group_b,
+        Command::Move {
+            to: point(50.0, 7.0),
+        },
+    );
     // The prototype takes `sim.units[0]`'s speed (group A's type) and B's first unit's.
     let speed = types.get(kind)?.speed.min(types.get(kind_b)?.speed);
     let straight = 42.0_f64.hypot(26.0);
@@ -1156,7 +1321,10 @@ mod tests {
             assert!(!scene.orders.is_empty(), "{name}");
             for order in &scene.orders {
                 let owners: Vec<u8> = order.units.iter().map(|&u| scene.units[u].player).collect();
-                assert!(owners.windows(2).all(|w| w[0] == w[1]), "{name}: one owner per order");
+                assert!(
+                    owners.windows(2).all(|w| w[0] == w[1]),
+                    "{name}: one owner per order"
+                );
             }
         }
         assert!(build("nope", &Params::none(), &types).is_err());
@@ -1166,8 +1334,24 @@ mod tests {
     fn rects_round_half_up_to_quarter_cells_as_the_prototype() {
         // `t_mixed`'s gap 19.3 .. 20.7 rasterises to 19.25 .. 20.75 (quarters 77 and 83).
         let scene = build("t_mixed", &Params::none(), &types()).expect("invariant: builds");
-        assert_eq!(scene.walls[0], QuarterRect { x0: 120, y0: 0, x1: 132, y1: 77 });
-        assert_eq!(scene.walls[1], QuarterRect { x0: 120, y0: 83, x1: 132, y1: 132 });
+        assert_eq!(
+            scene.walls[0],
+            QuarterRect {
+                x0: 120,
+                y0: 0,
+                x1: 132,
+                y1: 77
+            }
+        );
+        assert_eq!(
+            scene.walls[1],
+            QuarterRect {
+                x0: 120,
+                y0: 83,
+                x1: 132,
+                y1: 132
+            }
+        );
         assert!(!scene.walls[0].whole_cells());
         // `choke` with gapW 1.75: 15.125 -> quarter 60.5 -> 61; 16.875 -> 67.5 -> 68.
         let p = Params::none().num("n", 20.0).num("gapW", 1.75);
@@ -1195,7 +1379,10 @@ mod tests {
         let jx = rng.jitter();
         let jy = rng.jitter();
         let first = &scene.units[0];
-        assert_eq!(first.at, (to_q(12.0 + jx), to_q(16.0 + (0.0 - 6.5) * 1.1 + jy)));
+        assert_eq!(
+            first.at,
+            (to_q(12.0 + jx), to_q(16.0 + (0.0 - 6.5) * 1.1 + jy))
+        );
     }
 
     #[test]
@@ -1205,8 +1392,18 @@ mod tests {
         assert_eq!(ticks.first(), Some(&1));
         assert_eq!(ticks.last(), Some(&193));
         assert_eq!(ticks.len(), 25);
-        assert_eq!(scene.orders[0].command, Command::Move { to: point(40.0, 12.0) });
-        assert_eq!(scene.orders[1].command, Command::Move { to: point(40.0, 28.0) });
+        assert_eq!(
+            scene.orders[0].command,
+            Command::Move {
+                to: point(40.0, 12.0)
+            }
+        );
+        assert_eq!(
+            scene.orders[1].command,
+            Command::Move {
+                to: point(40.0, 28.0)
+            }
+        );
     }
 
     #[test]
@@ -1216,7 +1413,10 @@ mod tests {
             .num("off", 0.3)
             .text("state", "hold")
             .flag("cross", true);
-        assert_eq!(p.to_json(), r#"{"n":5,"off":0.3,"state":"hold","cross":true}"#);
+        assert_eq!(
+            p.to_json(),
+            r#"{"n":5,"off":0.3,"state":"hold","cross":true}"#
+        );
         assert_eq!(Params::none().to_json(), "{}");
         assert_eq!(p.count("n", 1), 5);
         assert_eq!(p.count("missing", 7), 7);

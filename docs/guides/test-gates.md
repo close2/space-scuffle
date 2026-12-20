@@ -18,7 +18,7 @@ behaviour through public APIs. Each crate covers at least the subjects below, in
 | `asset_baker` | Fixture flipbooks, frame validation, manifest round trip, media integrity, procedural output kept out of runtime paths, pre-matted alpha plates import, media references and their verification, interim placeholder media (install, audit, list) | `procedural_tests.rs`, `bake_integrity_tests.rs`, `manifest_tests.rs`, `media_tests.rs`, `plates_tests.rs`, `provenance_tests.rs`, `placeholder_tests.rs` |
 | `client` | Shader validation, uniform packing, camera, scene transitions, a skirmish won through input alone, the glass shadow | `gpu_validation_tests.rs`, `round2_visual_tests.rs`, `camera_drag_tests.rs`, `lab_scene_tests.rs`, `skirmish_match_tests.rs`, `glass_shadow_gpu_tests.rs` |
 | `client_diagnostics` | Capture pipeline, one-way dependency on `client`, and the showcase storyboard, cards and a reproducible take | `runtime_capture_tests.rs`, `dependency_direction_tests.rs`, `showcase_tests.rs` |
-| `sim_fixtures` | The embedded catalogs equal the shipped files; the battle sandbox is built whole | `fixture_tests.rs` |
+| `sim_fixtures` | The embedded catalogs equal the shipped files; the battle sandbox is built whole; the clean-room scenes (plan `2026-12-20-cleanroom-movement` WP-C0): the prototype's sets and draws, every scene's world, a scene played end to end, the loud `--pipeline cleanroom` refusal and the seed-tier guard | `fixture_tests.rs`, `cleanroom_tests.rs` |
 | `workspace_checks` | The charter checks of charter §9 (listed in `docs/guides/charter-checks.md`) | `charter.rs` |
 | `gate` | Selection, globs, scheduling, stamps, docs-only drift carry-over, catalog consistency | `selection_tests.rs`, `suite_catalog_tests.rs` |
 

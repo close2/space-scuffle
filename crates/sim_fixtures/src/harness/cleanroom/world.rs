@@ -131,7 +131,9 @@ pub fn rock_outline(rock: Rock, owner: u8) -> Result<Obstacle, HarnessError> {
     );
     let half_cells = (a + QUARTERS - 1).div_euclid(QUARTERS);
     if qx % 2 != 0 || qy % 2 != 0 {
-        return Err(HarnessError::Scene("a rock centre is off the half-cell lattice"));
+        return Err(HarnessError::Scene(
+            "a rock centre is off the half-cell lattice",
+        ));
     }
     // A footprint centred on the rock: whole cells either side of a whole-cell centre.
     let (cx0, cy0) = (
@@ -171,7 +173,7 @@ pub fn rock_outline(rock: Rock, owner: u8) -> Result<Obstacle, HarnessError> {
 /// # Errors
 /// As [`rect_obstacle`].
 pub fn structure_obstacle(structure: SceneStructure) -> Result<Obstacle, HarnessError> {
-    let owner = if structure.known { 0 } else { 1 };
+    let owner = u8::from(!structure.known);
     rect_obstacle(structure.rect, owner, structure.known)
 }
 
@@ -238,18 +240,16 @@ fn build_catalog(
     for unit in &scene.units {
         let spec = types.get(&unit.kind)?;
         let life = unit.life.unwrap_or(spec.life);
-        let index = match rows
+        let index = rows
             .iter()
             .position(|(k, l)| *k == unit.kind && l.to_bits() == life.to_bits())
-        {
-            Some(index) => index,
-            None => {
+            .unwrap_or_else(|| {
                 rows.push((unit.kind.clone(), life));
                 let id = u16::try_from(rows.len()).unwrap_or(u16::MAX);
-                unit_rows.push(spec.unit_ron(&format!("cleanroom_unit_{id}"), id, &faction, scene.sight, life));
+                let slug = format!("cleanroom_unit_{id}");
+                unit_rows.push(spec.unit_ron(&slug, id, &faction, scene.sight, life));
                 rows.len() - 1
-            }
-        };
+            });
         unit_types.push(UnitTypeId(u16::try_from(index + 1).unwrap_or(u16::MAX)));
     }
     let mut catalog =
@@ -261,7 +261,12 @@ fn build_catalog(
     for (k, obstacle) in obstacles.iter().enumerate() {
         let id = u16::try_from(first + k)
             .map_err(|_| HarnessError::Scene("a scene has too many catalog rows"))?;
-        structure_rows.push(structure_ron(&format!("cleanroom_obstacle_{id}"), id, &faction, obstacle.size));
+        structure_rows.push(structure_ron(
+            &format!("cleanroom_obstacle_{id}"),
+            id,
+            &faction,
+            obstacle.size,
+        ));
         obstacle_types.push(UnitTypeId(id));
     }
     if !structure_rows.is_empty() {
@@ -353,7 +358,12 @@ fn place_obstacle(
     obstacle: Obstacle,
 ) -> Result<EntityId, HarnessError> {
     let id = world
-        .spawn_structure(kind, PlayerId(obstacle.owner), obstacle.cell.0, obstacle.cell.1)
+        .spawn_structure(
+            kind,
+            PlayerId(obstacle.owner),
+            obstacle.cell.0,
+            obstacle.cell.1,
+        )
         .map_err(|e| HarnessError::World(format!("obstacle at {:?}: {e}", obstacle.cell)))?;
     if obstacle.known {
         let width = world.map.width() as usize;
@@ -367,7 +377,8 @@ fn place_obstacle(
             }
             for dy in 0..u32::from(obstacle.size.1) {
                 for dx in 0..u32::from(obstacle.size.0) {
-                    let index = (obstacle.cell.1 + dy) as usize * width + (obstacle.cell.0 + dx) as usize;
+                    let index =
+                        (obstacle.cell.1 + dy) as usize * width + (obstacle.cell.0 + dx) as usize;
                     if let Some(known) = memory.get_mut(index) {
                         *known = true;
                     }
@@ -386,7 +397,12 @@ mod tests {
     #[test]
     fn a_fractional_wall_becomes_its_hull_with_the_exact_outline() {
         // `t_mixed`'s lower wall, x 30..33, y 0..19.25 (quarters 120..132 × 0..77).
-        let rect = QuarterRect { x0: 120, y0: 0, x1: 132, y1: 77 };
+        let rect = QuarterRect {
+            x0: 120,
+            y0: 0,
+            x1: 132,
+            y1: 77,
+        };
         let obstacle = rect_obstacle(rect, 0, true).expect("invariant: fits");
         assert_eq!(obstacle.cell, (30, 0));
         assert_eq!(obstacle.size, (3, 20));
@@ -399,27 +415,33 @@ mod tests {
 
     #[test]
     fn a_round_rock_becomes_an_octagon_of_the_same_reach() {
-        let rock = Rock { centre: (35.0, 20.0), radius: 4.0 };
+        let rock = Rock {
+            centre: (35.0, 20.0),
+            radius: 4.0,
+        };
         let obstacle = rock_outline(rock, 0).expect("invariant: fits");
         assert_eq!(obstacle.cell, (31, 16));
         assert_eq!(obstacle.size, (8, 8));
         // Axis faces at 16 quarters (4.0), corners cut by 9 quarters (2.25).
         assert_eq!(obstacle.outline.vertices()[0], (16, -7));
         assert_eq!(obstacle.outline.vertices().len(), 8);
-        let off = Rock { centre: (35.5, 20.0), radius: 4.0 };
+        let off = Rock {
+            centre: (35.5, 20.0),
+            radius: 4.0,
+        };
         assert!(rock_outline(off, 0).is_err());
     }
 
     #[test]
-    fn every_default_scene_builds_a_world() {
-        let types = TypeTable::load().expect("invariant: the committed fixture parses");
+    fn every_default_scene_builds_a_world() -> Result<(), HarnessError> {
+        let types = TypeTable::load()?;
         let options = RunOptions::default();
         for name in super::super::scenes::NAMES {
-            let scene = build(name, &Params::none(), &types).expect("invariant: defaults build");
-            let built = build_world(&scene, &options)
-                .unwrap_or_else(|e| panic!("{name}: the scene world is refused: {e}"));
+            let scene = build(name, &Params::none(), &types)?;
+            let built = build_world(&scene, &options)?;
             assert_eq!(built.ids.len(), scene.units.len(), "{name}");
             assert_eq!(built.structures.len(), scene.structures.len(), "{name}");
         }
+        Ok(())
     }
 }

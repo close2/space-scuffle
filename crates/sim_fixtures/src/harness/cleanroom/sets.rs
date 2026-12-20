@@ -37,7 +37,9 @@ pub fn dev() -> Vec<Case> {
         ("blocked", Params::none().text("state", "hold")),
         (
             "blocked",
-            Params::none().text("state", "attack").text("kind", "attack"),
+            Params::none()
+                .text("state", "attack")
+                .text("kind", "attack"),
         ),
         ("blocked", Params::none().num("n", 5.0).num("off", 0.3)),
         ("blocked", Params::none().text("kind", "attack")),
@@ -45,7 +47,10 @@ pub fn dev() -> Vec<Case> {
         ("choke", Params::none().num("n", 20.0).num("gapW", 1.75)),
         (
             "choke",
-            Params::none().num("n", 50.0).num("gapW", 3.25).num("len", 6.0),
+            Params::none()
+                .num("n", 50.0)
+                .num("gapW", 3.25)
+                .num("len", 6.0),
         ),
         ("surround", Params::none()),
         ("surround", Params::none().flag("mortal", true)),
@@ -240,8 +245,9 @@ mod tests {
         for ((_, params), expected) in cases.iter().zip(HELD_20261219_ROUND_1) {
             assert_eq!(params.to_json(), expected);
         }
-        let Some(Value::Num(off)) = cases[0].1 .0.get(1).map(|(_, v)| v.clone()) else {
-            panic!("invariant: `off` is the second field");
+        let off = match cases[0].1 .0.get(1).map(|(_, v)| v.clone()) {
+            Some(Value::Num(off)) => off,
+            _ => f64::NAN,
         };
         assert_eq!(off.to_bits(), (-0.412_129_937_298_595_9_f64).to_bits());
     }

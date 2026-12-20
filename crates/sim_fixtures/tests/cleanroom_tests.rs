@@ -52,9 +52,21 @@ fn a_blocked_case_plays_under_horizon_and_reports_every_column() -> Result<(), B
     assert_eq!(first, again, "a scene plays the same twice");
     // Three posts on Hold Position and the walker: holders never move by themselves.
     assert_eq!(first.units, 4);
-    assert!(first.row.still_hold < 1e-9, "holders moved {}", first.row.still_hold);
+    assert!(
+        first.row.still_hold < 1e-9,
+        "holders moved {}",
+        first.row.still_hold
+    );
     let line = first.line();
-    for column in ["rev=", "flips=", "wallTicks=", "maxOv=", "enemyOv=", "wallPen=", "detour="] {
+    for column in [
+        "rev=",
+        "flips=",
+        "wallTicks=",
+        "maxOv=",
+        "enemyOv=",
+        "wallPen=",
+        "detour=",
+    ] {
         assert!(line.contains(column), "{column} missing from {line}");
     }
     let lines = summary(&[first]);
@@ -68,11 +80,18 @@ fn a_fractional_choke_and_a_dropped_structure_play() -> Result<(), Box<dyn Error
     let types = TypeTable::load()?;
     let options = RunOptions::default();
     // `t_drop` places its structure after tick 95, so the play must pass that tick.
-    let drop = run_scene(&build("t_drop", &Params::none().num("n", 5.0), &types)?, &options)?;
+    let drop = run_scene(
+        &build("t_drop", &Params::none().num("n", 5.0), &types)?,
+        &options,
+    )?;
     assert!(drop.ticks > 95 || !drop.timed_out);
     assert!(drop.text("arrived").is_some());
     let choke = run_scene(
-        &build("choke", &Params::none().num("n", 6.0).num("gapW", 1.75), &types)?,
+        &build(
+            "choke",
+            &Params::none().num("n", 6.0).num("gapW", 1.75),
+            &types,
+        )?,
         &options,
     )?;
     assert!(choke.text("through").is_some() && choke.text("flow").is_some());
@@ -101,7 +120,9 @@ fn the_cleanroom_pipeline_is_accepted_and_refused_loudly() -> Result<(), Box<dyn
 
 #[test]
 fn cleanroom_sets_parse_and_the_test_tier_is_refused() -> Result<(), Box<dyn Error>> {
-    match parse(&args("--cleanroom held --seed 9600001 --jobs 2 --out v.txt"))? {
+    match parse(&args(
+        "--cleanroom held --seed 9600001 --jobs 2 --out v.txt",
+    ))? {
         Command::Cleanroom { set, jobs, .. } => {
             assert_eq!((set, jobs), (CleanSet::Held(9_600_001), 2));
         }
@@ -114,6 +135,9 @@ fn cleanroom_sets_parse_and_the_test_tier_is_refused() -> Result<(), Box<dyn Err
     assert!(parse(&args("--cleanroom held --seed 9700001 --out v.txt")).is_err());
     assert!(parse(&args("--cleanroom held --seed 500003 --out v.txt")).is_err());
     assert!(parse(&args("--cleanroom nope --out v.txt")).is_err());
-    assert!(parse(&args("--cleanroom dev")).is_err(), "--out is required");
+    assert!(
+        parse(&args("--cleanroom dev")).is_err(),
+        "--out is required"
+    );
     Ok(())
 }

@@ -21,7 +21,7 @@
 use super::scenes::{Command, Scene, Watch, Q_SHIFT};
 use super::world::{build_world, place_structure};
 use crate::harness::metrics::cleanroom::{
-    sample_world, CleanroomMeter, CleanroomRow, Mode, Walls, TICKS_PER_SECOND,
+    sample_world, CleanroomMeter, CleanroomRow, Mode, UnitTrack, Walls, TICKS_PER_SECOND,
 };
 use crate::harness::{HarnessError, RunOptions};
 use sim_core::movement::RouteOutcomeKind;
@@ -30,6 +30,7 @@ use sim_types::{
     AttackOrigin, EntityId, PlayerCommand, PlayerId, SimScalar, SimVec2, Tick, TickBundle,
     UnitOrder,
 };
+use std::fmt::Write as _;
 
 /// One played scene.
 #[derive(Debug, Clone, PartialEq)]
@@ -101,9 +102,9 @@ impl SceneResult {
             r.pushed_out,
         );
         for (k, v) in &self.checks {
-            out.push_str(&format!(" {k}={v}"));
+            let _ = write!(out, " {k}={v}");
         }
-        out.push_str(&format!(" units={}", self.units));
+        let _ = write!(out, " units={}", self.units);
         out
     }
 }
@@ -145,16 +146,19 @@ impl View<'_> {
             .is_some_and(sim_core::Entity::is_alive)
     }
     fn mode(&self, u: usize) -> Mode {
-        self.meter.track(u).and_then(|t| t.mode).unwrap_or(Mode::Idle)
+        self.meter
+            .track(u)
+            .and_then(|t| t.mode)
+            .unwrap_or(Mode::Idle)
     }
     fn moving(&self, u: usize) -> bool {
         self.alive(u) && self.mode(u) == Mode::Move
     }
     fn arrived(&self, u: usize) -> bool {
-        self.meter.track(u).is_some_and(|t| t.arrived())
+        self.meter.track(u).is_some_and(UnitTrack::arrived)
     }
     fn speed(&self, u: usize) -> f64 {
-        self.meter.track(u).map_or(0.0, |t| t.speed())
+        self.meter.track(u).map_or(0.0, UnitTrack::speed)
     }
     fn travel(&self, u: usize) -> f64 {
         self.meter.track(u).map_or(0.0, |t| t.travel)
@@ -165,9 +169,11 @@ impl View<'_> {
     fn all_idle(&self, us: &[usize]) -> bool {
         us.iter().all(|&u| !self.moving(u))
     }
-    fn count(&self, us: &[usize], f: impl Fn(usize) -> bool) -> u32 {
-        u32::try_from(us.iter().filter(|&&u| f(u)).count()).unwrap_or(u32::MAX)
-    }
+}
+
+/// How many of `us` satisfy `f`.
+fn count(us: &[usize], f: impl Fn(usize) -> bool) -> u32 {
+    u32::try_from(us.iter().filter(|&&u| f(u)).count()).unwrap_or(u32::MAX)
 }
 
 /// The prototype's `done()` after `tick`: updates `state` and says whether the scene is done.
@@ -181,7 +187,7 @@ fn done(scene: &Scene, tick: u32, view: &View<'_>, state: &mut State) -> bool {
             }
         }
         Watch::Through { units, exit_x, .. } => {
-            let c = view.count(units, |u| view.pos(u).0 > *exit_x);
+            let c = count(units, |u| view.pos(u).0 > *exit_x);
             if c > 0 && state.first == 0 {
                 state.first = tick;
             }
@@ -190,16 +196,26 @@ fn done(scene: &Scene, tick: u32, view: &View<'_>, state: &mut State) -> bool {
             }
             view.all_idle(units)
         }
-        Watch::Surround { units, foes, mortal } => {
-            state.hist.push(view.count(units, |u| view.mode(u) == Mode::Attack));
+        Watch::Surround {
+            units,
+            foes,
+            mortal,
+        } => {
+            state
+                .hist
+                .push(count(units, |u| view.mode(u) == Mode::Attack));
             *mortal && foes.iter().all(|&f| !view.alive(f))
         }
         Watch::Chase { units, .. } => {
-            state.hist.push(view.count(units, |u| view.mode(u) == Mode::Attack));
+            state
+                .hist
+                .push(count(units, |u| view.mode(u) == Mode::Attack));
             false
         }
         Watch::Firing { .. } => false,
-        Watch::Arrive { units, idle_after, .. } => tick > *idle_after && view.all_idle(units),
+        Watch::Arrive {
+            units, idle_after, ..
+        } => tick > *idle_after && view.all_idle(units),
         Watch::Unreach { unit, .. } => {
             if view.mode(*unit) == Mode::Move {
                 state.rest = None;
@@ -209,7 +225,7 @@ fn done(scene: &Scene, tick: u32, view: &View<'_>, state: &mut State) -> bool {
             false
         }
         Watch::Fog { units, .. } => {
-            state.frozen += view.count(units, |u| view.moving(u) && view.speed(u) < 0.3);
+            state.frozen += count(units, |u| view.moving(u) && view.speed(u) < 0.3);
             view.all_idle(units)
         }
         Watch::Pocket { unit, .. } => view.arrived(*unit),
@@ -230,11 +246,9 @@ fn done(scene: &Scene, tick: u32, view: &View<'_>, state: &mut State) -> bool {
             false
         }
         Watch::Sleeper { units, .. } | Watch::RockGoal { units } => view.all_idle(units),
-        Watch::Mixed { small, big } => {
-            view.all_idle(small) && view.all_idle(big)
-        }
+        Watch::Mixed { small, big } => view.all_idle(small) && view.all_idle(big),
         Watch::HoldChoke { units, .. } => {
-            let c = view.count(units, |u| view.pos(u).0 > 34.0);
+            let c = count(units, |u| view.pos(u).0 > 34.0);
             if state.half == 0 && c as usize * 2 >= units.len() {
                 state.half = tick;
             }
@@ -248,10 +262,7 @@ fn done(scene: &Scene, tick: u32, view: &View<'_>, state: &mut State) -> bool {
                 state.slow_done = tick;
             }
             if *push {
-                let lead = slow
-                    .iter()
-                    .map(|&u| view.pos(u).0)
-                    .fold(f64::MIN, f64::max);
+                let lead = slow.iter().map(|&u| view.pos(u).0).fold(f64::MIN, f64::max);
                 for &u in fast {
                     if !state.passed.contains(&u) && view.pos(u).0 > lead + 0.5 && lead < 60.0 {
                         state.passed.push(u);
@@ -283,18 +294,31 @@ fn checks(scene: &Scene, view: &View<'_>, state: &State) -> Vec<(String, String)
     let dist = |a: (f64, f64), b: (f64, f64)| (a.0 - b.0).hypot(a.1 - b.1);
     let start = |u: usize| state.starts.get(u).copied().unwrap_or((0.0, 0.0));
     match &scene.watch {
-        Watch::Blocked { unit, posts, direct, .. } => {
+        Watch::Blocked {
+            unit,
+            posts,
+            direct,
+            ..
+        } => {
             out.push(("detour", round_to(view.travel(*unit) / direct, 3)));
             let moved: f64 = posts.iter().map(|&p| view.travel(p)).sum();
             out.push(("postsMoved", round_to(moved, 3)));
         }
-        Watch::Through { units, exit_x, flow } => {
+        Watch::Through {
+            units,
+            exit_x,
+            flow,
+        } => {
             let n = units.len();
-            out.push(("through", ratio(view.count(units, |u| view.pos(u).0 > *exit_x), n)));
+            out.push((
+                "through",
+                ratio(count(units, |u| view.pos(u).0 > *exit_x), n),
+            ));
             if *flow {
                 let f = if state.last > 0 {
                     #[expect(clippy::cast_precision_loss, reason = "small counts")]
-                    let k = (n as f64 - 1.0) / (f64::from(state.last - state.first) / TICKS_PER_SECOND);
+                    let k =
+                        (n as f64 - 1.0) / (f64::from(state.last - state.first) / TICKS_PER_SECOND);
                     round_to(k, 2)
                 } else {
                     "0".to_owned()
@@ -319,19 +343,35 @@ fn checks(scene: &Scene, view: &View<'_>, state: &State) -> Vec<(String, String)
             #[expect(clippy::cast_precision_loss, reason = "tick indices are small")]
             let fill = (idx(t90) - idx(first)) as f64 / TICKS_PER_SECOND;
             out.push(("fillSecs", round_to(fill, 1)));
-            out.push(("stillMoving", view.count(units, |u| view.moving(u)).to_string()));
-            out.push(("waiting", view.count(units, |u| view.alive(u) && view.mode(u) == Mode::Idle).to_string()));
-            out.push(("dead", view.count(foes, |f| !view.alive(f)).to_string()));
+            out.push(("stillMoving", count(units, |u| view.moving(u)).to_string()));
+            out.push((
+                "waiting",
+                count(units, |u| view.alive(u) && view.mode(u) == Mode::Idle).to_string(),
+            ));
+            out.push(("dead", count(foes, |f| !view.alive(f)).to_string()));
         }
         Watch::Firing { units, holder } => {
-            out.push(("attacking", ratio(view.count(units, |u| view.mode(u) == Mode::Attack), units.len())));
-            let pushed: u32 = units.iter().filter_map(|&u| view.meter.track(u)).map(|t| t.pushed_out).sum();
+            out.push((
+                "attacking",
+                ratio(count(units, |u| view.mode(u) == Mode::Attack), units.len()),
+            ));
+            let pushed: u32 = units
+                .iter()
+                .filter_map(|&u| view.meter.track(u))
+                .map(|t| t.pushed_out)
+                .sum();
             out.push(("pushedOut", pushed.to_string()));
-            out.push(("holdMoved", round_to(dist(view.pos(*holder), start(*holder)), 4)));
-            out.push(("stillMoving", view.count(units, |u| view.moving(u)).to_string()));
+            out.push((
+                "holdMoved",
+                round_to(dist(view.pos(*holder), start(*holder)), 4),
+            ));
+            out.push(("stillMoving", count(units, |u| view.moving(u)).to_string()));
         }
         Watch::Arrive { units, cross, .. } => {
-            out.push(("arrived", ratio(view.count(units, |u| view.arrived(u)), units.len())));
+            out.push((
+                "arrived",
+                ratio(count(units, |u| view.arrived(u)), units.len()),
+            ));
             if let Some((straight, free_run)) = cross {
                 out.push(("freeRunTicks", free_run.to_string()));
                 #[expect(clippy::cast_precision_loss, reason = "small counts")]
@@ -349,12 +389,18 @@ fn checks(scene: &Scene, view: &View<'_>, state: &State) -> Vec<(String, String)
             out.push(("mode", mode.to_owned()));
             let (rested, at) = state.rest.unwrap_or((0, view.pos(*unit)));
             out.push(("restedAt", rested.to_string()));
-            out.push(("distToTarget", round_to(dist(view.pos(*unit), view.pos(*target)), 2)));
+            out.push((
+                "distToTarget",
+                round_to(dist(view.pos(*unit), view.pos(*target)), 2),
+            ));
             out.push(("bestPossible", round_to(45.0 - 34.0 + 0.375, 2)));
             out.push(("driftAfterRest", round_to(dist(view.pos(*unit), at), 4)));
         }
         Watch::Fog { units, reveal } => {
-            out.push(("arrived", ratio(view.count(units, |u| view.arrived(u)), units.len())));
+            out.push((
+                "arrived",
+                ratio(count(units, |u| view.arrived(u)), units.len()),
+            ));
             if *reveal {
                 out.push(("revealTick", state.reveal.to_string()));
             }
@@ -367,51 +413,94 @@ fn checks(scene: &Scene, view: &View<'_>, state: &State) -> Vec<(String, String)
             out.push(("holdMoved", round_to(moved, 3)));
         }
         Watch::Plug { units } => {
-            out.push(("passed", view.count(units, |u| view.pos(u).0 > 30.0).to_string()));
+            out.push(("passed", count(units, |u| view.pos(u).0 > 30.0).to_string()));
             out.push(("travelAfter16s", round_to(state.late, 2)));
             out.push(("revAfter16s", state.late_rev.to_string()));
-            out.push(("waiting", ratio(view.count(units, |u| !view.moving(u)), units.len())));
+            out.push((
+                "waiting",
+                ratio(count(units, |u| !view.moving(u)), units.len()),
+            ));
         }
         Watch::Sleeper { units, sleepers } => {
-            out.push(("arrived", ratio(view.count(units, |u| view.arrived(u)), units.len())));
-            let out_n = view.count(sleepers, |s| view.pos(s).0 > 32.0 || view.pos(s).0 < 18.0);
+            out.push((
+                "arrived",
+                ratio(count(units, |u| view.arrived(u)), units.len()),
+            ));
+            let out_n = count(sleepers, |s| view.pos(s).0 > 32.0 || view.pos(s).0 < 18.0);
             out.push(("sleepersOut", ratio(out_n, sleepers.len())));
         }
         Watch::Chase { foes, .. } => {
             let tail: Vec<u32> = state.hist.iter().rev().take(250).copied().collect();
-            out.push(("attackingAvgLast10s", round_to(f64::from(tail.iter().sum::<u32>()) / 250.0, 1)));
+            out.push((
+                "attackingAvgLast10s",
+                round_to(f64::from(tail.iter().sum::<u32>()) / 250.0, 1),
+            ));
             let progress = foes.first().map_or(0.0, |&f| view.pos(f).0 - 30.0);
             out.push(("foeProgress", round_to(progress, 1)));
         }
         Watch::Mixed { small, big } => {
-            out.push(("small", ratio(view.count(small, |u| view.arrived(u)), small.len())));
-            out.push(("big", ratio(view.count(big, |u| view.arrived(u)), big.len())));
-            out.push(("bigWentAround", view.count(big, |u| view.travel(u) > 44.0).to_string()));
+            out.push((
+                "small",
+                ratio(count(small, |u| view.arrived(u)), small.len()),
+            ));
+            out.push(("big", ratio(count(big, |u| view.arrived(u)), big.len())));
+            out.push((
+                "bigWentAround",
+                count(big, |u| view.travel(u) > 44.0).to_string(),
+            ));
         }
         Watch::HoldChoke { units, holder } => {
-            out.push(("arrived", ratio(view.count(units, |u| view.arrived(u)), units.len())));
+            out.push((
+                "arrived",
+                ratio(count(units, |u| view.arrived(u)), units.len()),
+            ));
             out.push(("halfThroughTick", state.half.to_string()));
-            out.push(("holdMoved", round_to(dist(view.pos(*holder), start(*holder)), 4)));
+            out.push((
+                "holdMoved",
+                round_to(dist(view.pos(*holder), start(*holder)), 4),
+            ));
         }
         Watch::RockGoal { units } => {
-            out.push(("settled", ratio(view.count(units, |u| !view.moving(u)), units.len())));
+            out.push((
+                "settled",
+                ratio(count(units, |u| !view.moving(u)), units.len()),
+            ));
             #[expect(clippy::cast_precision_loss, reason = "small counts")]
-            let mean = units.iter().map(|&u| (36.0 - view.pos(u).0).max(0.0)).sum::<f64>()
+            let mean = units
+                .iter()
+                .map(|&u| (36.0 - view.pos(u).0).max(0.0))
+                .sum::<f64>()
                 / units.len() as f64;
             out.push(("meanDistToRock", round_to(mean, 2)));
         }
         Watch::Overtake { slow, fast, push } => {
             let all: Vec<usize> = slow.iter().chain(fast).copied().collect();
-            out.push(("arrived", ratio(view.count(&all, |u| view.arrived(u)), all.len())));
+            out.push((
+                "arrived",
+                ratio(count(&all, |u| view.arrived(u)), all.len()),
+            ));
             if *push {
-                out.push(("fastPassedInsideCorridor", ratio(u32::try_from(state.passed.len()).unwrap_or(0), fast.len())));
+                out.push((
+                    "fastPassedInsideCorridor",
+                    ratio(u32::try_from(state.passed.len()).unwrap_or(0), fast.len()),
+                ));
             }
             out.push(("fastDoneTick", state.fast_done.to_string()));
             let free = super::scenes::js_round(67.0 / 4.13 * 25.0);
-            out.push((if *push { "fastFreeRunTicks" } else { "freeRunTicks" }, free.to_string()));
+            out.push((
+                if *push {
+                    "fastFreeRunTicks"
+                } else {
+                    "freeRunTicks"
+                },
+                free.to_string(),
+            ));
             if *push {
                 out.push(("slowDoneTick", state.slow_done.to_string()));
-                out.push(("slowFreeRunTicks", super::scenes::js_round(54.0 / 2.25 * 25.0).to_string()));
+                out.push((
+                    "slowFreeRunTicks",
+                    super::scenes::js_round(54.0 / 2.25 * 25.0).to_string(),
+                ));
             }
         }
     }
@@ -445,7 +534,11 @@ fn commands_after(scene: &Scene, ids: &[EntityId], tick: u32) -> Vec<PlayerComma
             };
             Some(PlayerCommand {
                 player_id: PlayerId(scene.units.get(first)?.player),
-                entities: o.units.iter().filter_map(|&u| ids.get(u).copied()).collect(),
+                entities: o
+                    .units
+                    .iter()
+                    .filter_map(|&u| ids.get(u).copied())
+                    .collect(),
                 order,
                 queue: false,
             })
@@ -526,13 +619,21 @@ pub fn run_scene(scene: &Scene, options: &RunOptions) -> Result<SceneResult, Har
         if state.reveal == 0 && known_to_player0(&world, scene, 0) {
             state.reveal = ticks;
         }
-        let view = View { world: &world, ids: &ids, meter: &meter };
+        let view = View {
+            world: &world,
+            ids: &ids,
+            meter: &meter,
+        };
         if done(scene, ticks, &view, &mut state) {
             finished = true;
             break;
         }
     }
-    let view = View { world: &world, ids: &ids, meter: &meter };
+    let view = View {
+        world: &world,
+        ids: &ids,
+        meter: &meter,
+    };
     let (foes, mortal) = match &scene.watch {
         Watch::Surround { foes, mortal, .. } => (u32::try_from(foes.len()).unwrap_or(0), *mortal),
         _ => (0, false),
@@ -613,13 +714,16 @@ pub fn complete(result: &SceneResult) -> bool {
 pub fn summary(results: &[SceneResult]) -> Vec<FamilySummary> {
     let mut out: Vec<FamilySummary> = Vec::new();
     for r in results {
-        let index = match out.iter().position(|a| a.family == r.name) {
-            Some(i) => i,
-            None => {
-                out.push(FamilySummary { family: r.name.clone(), ..FamilySummary::default() });
+        let index = out
+            .iter()
+            .position(|a| a.family == r.name)
+            .unwrap_or_else(|| {
+                out.push(FamilySummary {
+                    family: r.name.clone(),
+                    ..FamilySummary::default()
+                });
                 out.len() - 1
-            }
-        };
+            });
         let a = &mut out[index];
         a.cases += 1;
         a.unit_ticks += f64::from(r.ticks) * f64::from(r.units);
@@ -634,7 +738,11 @@ pub fn summary(results: &[SceneResult]) -> Vec<FamilySummary> {
         a.ov_big += r.row.ov_big;
         a.enemy_ov = a.enemy_ov.max(r.row.enemy_ov);
         a.wall_pen = a.wall_pen.max(r.row.wall_pen);
-        #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "a count")]
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "a count"
+        )]
         let pushed = r.check("pushedOut").unwrap_or(0.0) as u32;
         a.pushed_out += pushed;
         a.hold_moved += r.check("holdMoved").unwrap_or(0.0);
@@ -723,7 +831,10 @@ mod tests {
             foes: 0,
             mortal: false,
         };
-        assert!(complete(&base), "a timed-out unreach that rests is complete");
+        assert!(
+            complete(&base),
+            "a timed-out unreach that rests is complete"
+        );
         let drifting = SceneResult {
             checks: vec![
                 ("restedAt".to_owned(), "120".to_owned()),
@@ -732,7 +843,10 @@ mod tests {
             ..base.clone()
         };
         assert!(!complete(&drifting));
-        let choke = SceneResult { name: "choke".to_owned(), ..base };
+        let choke = SceneResult {
+            name: "choke".to_owned(),
+            ..base
+        };
         assert!(!complete(&choke), "a timed-out choke is incomplete");
         let lines = summary(&[choke, drifting]);
         assert_eq!(lines.len(), 2);
