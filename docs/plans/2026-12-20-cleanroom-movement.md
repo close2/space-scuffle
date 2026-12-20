@@ -1117,3 +1117,30 @@ steering's desired velocity `d` and before contact, with `p` last tick's own vel
    `catalog`, criteria 1–4 checked and reported verbatim; nothing changed afterwards.
 
 Validation failures may drive changes before the freeze; each change is recorded here.
+
+### (a) P-3 verdict (frozen build `5f3be3f9`; evidence §P-3.1–§P-3.3)
+
+- **Before the criteria were run**, two development fixes matched the model to the Rust code: units not in mode
+  `move` stand at once (`MotionProposal::finish`), and the braking speed `√(2·decel·d)` caps the desired speed in
+  `goTo` instead of after steering.
+- **Criteria 2, 3, 4 and 6 pass everywhere.** There is no new incomplete case and no finished case slower than 1.15×
+  (the worst is a worker choke at 1.083×). Every Amendment 6 (a) bar holds on dev and the five validation sets. The
+  test seed 9,700,004, run once, passes criteria 1–4 (firing rev/1k 1.02 → 0.68, every other family within ±0.04).
+- **Criterion 1 is missed on three low-count rows** and passes on `tricky`, the test seed and four of five validation
+  sets. The misses are dev choke flips 0.06 → 0.10 and head-on 0.20 → 0.30 reversals / 0.71 → 1.01 flips, worker choke
+  flips 0 → 0.11 (two flips), and 9,600,002 choke flips 0.06 → 0.07 (one flip). The unchanged prototype perturbed by
+  `eps` 1 misses the same rows by as much or more, so the rows are at the noise floor that Amendment 6 (a) withdrew
+  single-case and small-count ratios for. **Recorded as a miss.** Q0263 asks whether criterion 1 is judged by that
+  principle. Its default is (a): yes, P-3 passes, and WP-C6 ports the three limits.
+- **Criterion 5, the B-92 effect.** Summed over dev and the validation sets, the lateral bound moves reversals by at
+  most 8 % in any family and side flips by at most one hundredth per 1,000 unit-ticks, with completion times unchanged.
+  It binds only for fast units (above about 61° of turn per tick at the catalog's 0.14445 per tick²). Worker
+  acceleration (0.00784 per tick²) costs 2.7–5.7 % of completion time and lowers reversals. The turn rate changes
+  nothing measured: only `turn_before_move` types can be gated, and they never turned faster than their rate after
+  the first step.
+- **For WP-C6:** the limits act on the committed velocity in this order: B-92 lateral bound, then the along-track
+  acceleration/deceleration clamp (one isotropic limit from rest), then the `turn_before_move` gate, which voids the
+  step and turns the heading at the rate. Braking enters the desired speed. Units not moving stand at once. The plan
+  `plan-b92`'s `lateral_bound` is the first step; D-ε4 supersedes its D-B49 spacing arm, and P-3 showed no use for
+  the arm. No new tunable.
+

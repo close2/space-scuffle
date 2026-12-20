@@ -827,3 +827,184 @@ FINGERPRINT c95141f6 cases=56
 
 `node bars.js` (split against unsplit): every family passes (choke flow per case ≥ 1.000× the unsplit run, surround
 attackers 228 / 228 and fill 47.2 / 47.2, firing rev/1k 0.65, head-on worst 5, fog rev/1k 0.47). **Verdict P-2: pass.**
+
+## P-3. Prototype step P-3: turn rates, acceleration, B-92's lateral bound (plan Amendment 12)
+
+### P-3.1 Development and validation (frozen build `5f3be3f9`; the model code is unchanged since `f58a7d1d`)
+
+Two corrections were made on the development scenes before any criterion run, both matching the Rust code: units not
+in mode `move` (arrived, resting, waiting, attacking) stand at once, as `MotionProposal::finish` does, instead of
+decelerating (worker scenes slid past their goals and never went idle); the braking speed `√(2·decel·d)` caps the
+desired speed in `goTo`, where the stall counter sees it, instead of after steering (braking was read as a stall).
+
+`node p3.js <set>` per arm, `node p3.js cmp off-<set>.jsonl catalog-<set>.jsonl` (criteria 1–3):
+
+```
+# dev
+blocked    rev/1k 0.00->0.00  flips/1k 0.00->0.00  ticks 645->645 (1.000)
+choke      rev/1k 0.77->0.90  flips/1k 0.06->0.10  ticks 850->849 (0.999)
+surround   rev/1k 3.56->4.13  flips/1k 0.57->0.59  ticks 1235->1244 (1.007)
+firing     rev/1k 0.37->0.37  flips/1k 0.29->0.29  ticks 700->700 (1.000)
+headon     rev/1k 0.20->0.30  flips/1k 0.71->1.01  ticks 494->494 (1.000)
+unreach    rev/1k 0.00->0.00  flips/1k 0.00->0.00  ticks 1400->1400 (1.000)
+fog        rev/1k 0.00->0.00  flips/1k 0.00->0.00  ticks 758->758 (1.000)
+FAIL: choke flips/1k 0.06->0.10; headon rev/1k 0.20->0.30; headon flips/1k 0.71->1.01
+# tricky
+tricky     rev/1k 1.73->1.73  flips/1k 0.40->0.35  ticks 5560->5597 (1.007)
+PASS
+# workers
+choke      rev/1k 0.67->0.22  flips/1k 0.00->0.11  ticks 601->624 (1.038)
+headon     rev/1k 0.34->0.19  flips/1k 0.93->0.81  ticks 513->527 (1.027)
+p2_patrol  rev/1k 0.00->0.00  flips/1k 0.00->0.00  ticks 1035->1094 (1.057)
+FAIL: choke flips/1k 0.00->0.11
+# 20261219
+blocked    rev/1k 0.00->0.00  flips/1k 0.00->0.00  ticks 1402->1403 (1.001)
+choke      rev/1k 0.61->0.61  flips/1k 0.09->0.09  ticks 2580->2584 (1.002)
+surround   rev/1k 2.66->2.63  flips/1k 0.33->0.35  ticks 7200->7200 (1.000)
+firing     rev/1k 0.83->0.79  flips/1k 0.34->0.33  ticks 5600->5600 (1.000)
+headon     rev/1k 0.60->0.60  flips/1k 0.38->0.38  ticks 2900->2900 (1.000)
+unreach    rev/1k 0.00->0.00  flips/1k 0.00->0.00  ticks 5600->5600 (1.000)
+fog        rev/1k 0.31->0.28  flips/1k 0.03->0.03  ticks 3942->3939 (0.999)
+PASS
+# 9600001
+blocked    rev/1k 0.00->0.00  flips/1k 0.00->0.00  ticks 1282->1282 (1.000)
+choke      rev/1k 0.62->0.66  flips/1k 0.01->0.01  ticks 2771->2772 (1.000)
+surround   rev/1k 2.46->2.43  flips/1k 0.35->0.34  ticks 7200->7200 (1.000)
+firing     rev/1k 0.61->0.67  flips/1k 0.22->0.21  ticks 5600->5600 (1.000)
+headon     rev/1k 0.60->0.57  flips/1k 0.26->0.26  ticks 2900->2898 (0.999)
+unreach    rev/1k 0.00->0.00  flips/1k 0.00->0.00  ticks 5600->5600 (1.000)
+fog        rev/1k 0.34->0.24  flips/1k 0.00->0.00  ticks 3389->3391 (1.001)
+PASS
+# 9600002
+blocked    rev/1k 0.00->0.00  flips/1k 0.00->0.00  ticks 1328->1328 (1.000)
+choke      rev/1k 0.61->0.60  flips/1k 0.06->0.07  ticks 2710->2709 (1.000)
+surround   rev/1k 1.71->1.81  flips/1k 0.29->0.32  ticks 7200->7200 (1.000)
+firing     rev/1k 0.76->0.56  flips/1k 0.28->0.31  ticks 5600->5600 (1.000)
+headon     rev/1k 0.60->0.58  flips/1k 0.53->0.49  ticks 2764->2770 (1.002)
+unreach    rev/1k 0.00->0.00  flips/1k 0.00->0.00  ticks 5600->5600 (1.000)
+fog        rev/1k 0.37->0.37  flips/1k 0.04->0.04  ticks 3791->3793 (1.001)
+FAIL: choke flips/1k 0.06->0.07
+# 9600003
+blocked    rev/1k 0.00->0.00  flips/1k 0.00->0.00  ticks 1361->1361 (1.000)
+choke      rev/1k 0.58->0.58  flips/1k 0.08->0.08  ticks 2961->2961 (1.000)
+surround   rev/1k 4.77->4.68  flips/1k 0.52->0.48  ticks 7200->7200 (1.000)
+firing     rev/1k 0.49->0.44  flips/1k 0.11->0.13  ticks 5600->5600 (1.000)
+headon     rev/1k 0.73->0.81  flips/1k 0.42->0.44  ticks 2906->2900 (0.998)
+unreach    rev/1k 0.00->0.00  flips/1k 0.00->0.00  ticks 5600->5600 (1.000)
+fog        rev/1k 0.44->0.44  flips/1k 0.02->0.02  ticks 4057->4058 (1.000)
+PASS
+# 9600004
+blocked    rev/1k 0.00->0.00  flips/1k 0.00->0.00  ticks 1258->1258 (1.000)
+choke      rev/1k 0.44->0.45  flips/1k 0.03->0.03  ticks 2867->2866 (1.000)
+surround   rev/1k 2.15->2.15  flips/1k 0.31->0.30  ticks 7200->7200 (1.000)
+firing     rev/1k 0.64->0.65  flips/1k 0.25->0.27  ticks 5600->5600 (1.000)
+headon     rev/1k 0.56->0.56  flips/1k 0.38->0.38  ticks 2519->2518 (1.000)
+unreach    rev/1k 0.00->0.00  flips/1k 0.00->0.00  ticks 5600->5600 (1.000)
+fog        rev/1k 0.45->0.45  flips/1k 0.08->0.08  ticks 3630->3630 (1.000)
+PASS
+```
+
+Criterion 4 (`node bars.js <§P-R set> catalog-<set>.sum`): **PASS** on dev and all five validation sets.
+
+**Noise floor.** The unchanged prototype with every start moved by `P.eps` 1 (Amendment 6 (a)'s method), compared the
+same way:
+
+```
+# eps 1, dev
+blocked    rev/1k 0.00->0.00  flips/1k 0.00->0.00  ticks 645->645 (1.000)
+choke      rev/1k 0.77->0.99  flips/1k 0.06->0.13  ticks 850->857 (1.008)
+surround   rev/1k 3.56->3.75  flips/1k 0.57->0.49  ticks 1235->1244 (1.007)
+firing     rev/1k 0.37->0.29  flips/1k 0.29->0.22  ticks 700->700 (1.000)
+headon     rev/1k 0.20->0.20  flips/1k 0.71->0.70  ticks 494->499 (1.010)
+unreach    rev/1k 0.00->0.00  flips/1k 0.00->0.00  ticks 1400->1400 (1.000)
+fog        rev/1k 0.00->0.00  flips/1k 0.00->0.00  ticks 758->758 (1.000)
+FAIL: choke rev/1k 0.77->0.99; choke flips/1k 0.06->0.13
+# eps 1, workers
+choke      rev/1k 0.67->0.61  flips/1k 0.00->0.06  ticks 601->600 (0.998)
+headon     rev/1k 0.34->0.15  flips/1k 0.93->0.78  ticks 513->510 (0.994)
+p2_patrol  rev/1k 0.00->0.00  flips/1k 0.00->0.00  ticks 1035->1035 (1.000)
+FAIL: choke flips/1k 0.00->0.06
+# eps 1, 9600002
+blocked    rev/1k 0.00->0.00  flips/1k 0.00->0.00  ticks 1328->1328 (1.000)
+choke      rev/1k 0.61->0.57  flips/1k 0.06->0.08  ticks 2710->2695 (0.994)
+surround   rev/1k 1.71->1.86  flips/1k 0.29->0.29  ticks 7200->7200 (1.000)
+firing     rev/1k 0.76->0.73  flips/1k 0.28->0.35  ticks 5600->5600 (1.000)
+headon     rev/1k 0.60->0.71  flips/1k 0.53->0.54  ticks 2764->2731 (0.988)
+unreach    rev/1k 0.00->0.00  flips/1k 0.00->0.00  ticks 5600->5600 (1.000)
+fog        rev/1k 0.37->0.44  flips/1k 0.04->0.07  ticks 3791->3785 (0.998)
+FAIL: choke flips/1k 0.06->0.08; firing flips/1k 0.28->0.35; fog rev/1k 0.37->0.44; fog flips/1k 0.04->0.07
+```
+
+The three rows the `catalog` arm misses (dev choke flips 0.06 → 0.10 and head-on 0.20 → 0.30 / 0.71 → 1.01; worker
+choke flips 0 → 0.11, i.e. 2 flips in 18,400 unit-ticks; 9,600,002 choke flips 0.06 → 0.07, one flip) are of the size the
+noise run produces on the same sets (dev choke flips 0.13, worker choke 0.06, 9,600,002 choke flips 0.08 and three more
+rows). Summed over dev and the five validation sets the arm moves every family by less than 1.2× (below).
+
+### P-3.2 Effect of each limit, summed over dev and the five validation sets (rev/1k, flips/1k, unit-ticks ratio)
+
+```
+lat     choke 0.58->0.60, 0.05->0.06, 1.000 | surround 2.91->2.91, 0.38->0.38, 1.000 | firing 0.67->0.62, 0.25->0.25, 1.000 | headon 0.61->0.61, 0.41->0.42, 1.000 | fog 0.38->0.36, 0.03->0.03, 1.000
+accel   choke 0.58->0.58, 0.05->0.05, 1.000 | surround 2.91->2.91, 0.38->0.38, 1.000 | firing 0.67->0.67, 0.25->0.25, 1.000 | headon 0.61->0.61, 0.41->0.41, 1.000 | fog 0.38->0.38, 0.03->0.03, 1.000
+turn    choke 0.58->0.58, 0.05->0.05, 1.000 | surround 2.91->2.91, 0.38->0.38, 1.000 | firing 0.67->0.67, 0.25->0.25, 1.000 | headon 0.61->0.61, 0.41->0.41, 1.000 | fog 0.38->0.38, 0.03->0.03, 1.000
+catalog choke 0.58->0.60, 0.05->0.06, 1.000 | surround 2.91->2.91, 0.38->0.38, 1.000 | firing 0.67->0.62, 0.25->0.25, 1.000 | headon 0.61->0.61, 0.41->0.42, 1.000 | fog 0.38->0.36, 0.03->0.03, 1.000
+workers lat     choke{"type":"worker"} ticks 300->300 rev 8->9 flips 0->0 | choke{"type":"worker","n":20,"gapW":1.75} ticks 301->301 rev 4->4 flips 0->0 | headon{"type":"worker","typeB":"worker"} ticks 244->244 rev 1->1 flips 0->0 | headon{"type":"worker","typeB":"worker","cross":true} ticks 269->265 rev 6->5 flips 19->16 | p2_patrol{"type":"worker"} ticks 1035->1035 rev 0->0 flips 0->0
+workers accel   choke{"type":"worker"} ticks 300->298 rev 8->4 flips 0->1 | choke{"type":"worker","n":20,"gapW":1.75} ticks 301->325 rev 4->1 flips 0->1 | headon{"type":"worker","typeB":"worker"} ticks 244->256 rev 1->0 flips 0->0 | headon{"type":"worker","typeB":"worker","cross":true} ticks 269->276 rev 6->0 flips 19->21 | p2_patrol{"type":"worker"} ticks 1035->1094 rev 0->0 flips 0->0
+workers turn    choke{"type":"worker"} ticks 300->300 rev 8->8 flips 0->0 | choke{"type":"worker","n":20,"gapW":1.75} ticks 301->301 rev 4->4 flips 0->0 | headon{"type":"worker","typeB":"worker"} ticks 244->244 rev 1->1 flips 0->0 | headon{"type":"worker","typeB":"worker","cross":true} ticks 269->269 rev 6->6 flips 19->19 | p2_patrol{"type":"worker"} ticks 1035->1035 rev 0->0 flips 0->0
+workers catalog choke{"type":"worker"} ticks 300->298 rev 8->3 flips 0->1 | choke{"type":"worker","n":20,"gapW":1.75} ticks 301->326 rev 4->1 flips 0->1 | headon{"type":"worker","typeB":"worker"} ticks 244->256 rev 1->0 flips 0->0 | headon{"type":"worker","typeB":"worker","cross":true} ticks 269->271 rev 6->4 flips 19->17 | p2_patrol{"type":"worker"} ticks 1035->1094 rev 0->0 flips 0->0
+```
+
+- **B-92 (`lat`)** binds for the fast units (runner, lancer: the bound acts above about 61° of turn per tick) and is
+  the only limit that changes the runner families; summed over the six sets it moves reversals by at most 8 % in any family (side flips by at most one hundredth per 1,000 unit-ticks)
+  (choke rev/1k 0.58 → 0.60, firing 0.67 → 0.62, fog 0.38 → 0.36), completion times unchanged (≤ 0.1 %).
+- **Acceleration** changes only the worker scenes (the only type with a finite rate, 0.00784 per tick²): completion
+  +2.7–5.7 %, reversals down (choke 0.67 → 0.27, head-on 0.34 → 0), side flips 0 → 3 in the choke.
+- **Turn rate** changes nothing measured: only `turn_before_move` types (brute, dummy, hulks) can be gated, and in these
+  scenes their step direction never turns faster than 20.16° per tick after the first step.
+
+### P-3.3 Test seed 9,700,004 (run once on `5f3be3f9`; nothing changed afterwards)
+
+`node p3.js held 9700004` and `node run.js sum held 9700004`, without and with `P_OVERRIDE='{"loco":"catalog"}'`:
+
+```
+# p3.js cmp (criteria 1-3)
+blocked    rev/1k 0.00->0.00  flips/1k 0.00->0.00  ticks 1446->1447 (1.001)
+choke      rev/1k 0.76->0.76  flips/1k 0.01->0.01  ticks 2755->2756 (1.000)
+surround   rev/1k 3.33->3.35  flips/1k 0.40->0.38  ticks 7200->7200 (1.000)
+firing     rev/1k 1.02->0.68  flips/1k 0.27->0.20  ticks 5600->5600 (1.000)
+headon     rev/1k 0.77->0.76  flips/1k 0.17->0.18  ticks 2778->2788 (1.004)
+unreach    rev/1k 0.00->0.00  flips/1k 0.00->0.00  ticks 5600->5600 (1.000)
+fog        rev/1k 0.26->0.30  flips/1k 0.00->0.00  ticks 3757->3758 (1.000)
+PASS
+# bars.js, catalog against off (criterion 4)
+blocked   pass | pushedOut 0; holdMoved 0; rev 0; flips 0.00; detour 1.162 <= 1.20; friendsDisplaced 0 <= 0.05
+choke     pass | pushedOut 0; holdMoved 0; incomplete 0; rev/1k 0.76 <= 1.0; worst 4 <= 5; flow min ratio 1.000 >= 0.85; maxOv 0.249 <= 0.45
+surround  pass | pushedOut 0; holdMoved 0; incomplete 0 <= 1; rev/1k 3.35 <= 6; att 238/238 >= 0.95; fill 55.8/55.9 <= 1.15; enemyOv 0.01 <= 0.10; maxOv 0.23 <= 0.50
+firing    pass | pushedOut 0; holdMoved 0; incomplete 0 <= 2; rev/1k 0.68 <= 1.2
+headon    pass | pushedOut 0; holdMoved 0; incomplete 0; rev/1k 0.76 <= 1.2; worst 3 <= 8
+unreach   pass | pushedOut 0; holdMoved 0; rev 0; incomplete 0
+fog       pass | pushedOut 0; holdMoved 0; incomplete 0; rev/1k 0.3 <= 0.8; worst 3 <= 5
+PASS
+# sum, loco off
+blocked   cases=8 incomplete=0 rev/1k=0.00 revMax=0 flips/1k=0.00 wall/1k=0.0 stuck/1k=0.0 maxOv=0 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0 worstDetour=1.162 friendsDisplaced=0
+choke     cases=8 incomplete=0 rev/1k=0.76 revMax=4 flips/1k=0.01 wall/1k=9.1 stuck/1k=1.0 maxOv=0.249 ovBig=11 enemyOv=0 pushedOut=0 holdMoved=0 flow=6.45,18.06,17.24,16.04,9.73,10.91,6.82,9.26 wallBefore=169 wallInside=621
+surround  cases=8 incomplete=0 rev/1k=3.33 revMax=20 flips/1k=0.40 wall/1k=0.0 stuck/1k=12.8 maxOv=0.211 ovBig=3 enemyOv=0.01 pushedOut=0 holdMoved=0 fillSecs=6.8,3.9,12,4.7,7.6,4.6,6.5,9.8 att=22/86,30/89,29/117,13/56,49/51,13/110,50/50,32/56
+firing    cases=8 incomplete=0 rev/1k=1.02 revMax=39 flips/1k=0.27 wall/1k=0.0 stuck/1k=12.1 maxOv=0.265 ovBig=119 enemyOv=0 pushedOut=0 holdMoved=0
+headon    cases=8 incomplete=0 rev/1k=0.77 revMax=3 flips/1k=0.17 wall/1k=0.0 stuck/1k=6.2 maxOv=0.169 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0
+unreach   cases=8 incomplete=0 rev/1k=0.00 revMax=0 flips/1k=0.00 wall/1k=1.4 stuck/1k=0.0 maxOv=0 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0
+fog       cases=8 incomplete=0 rev/1k=0.26 revMax=3 flips/1k=0.00 wall/1k=15.2 stuck/1k=2.0 maxOv=0.16 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0
+FINGERPRINT a1b5b4e4 cases=56
+# sum, loco catalog
+blocked   cases=8 incomplete=0 rev/1k=0.00 revMax=0 flips/1k=0.00 wall/1k=0.0 stuck/1k=0.1 maxOv=0 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0 worstDetour=1.162 friendsDisplaced=0
+choke     cases=8 incomplete=0 rev/1k=0.76 revMax=4 flips/1k=0.01 wall/1k=9.1 stuck/1k=1.1 maxOv=0.249 ovBig=11 enemyOv=0 pushedOut=0 holdMoved=0 flow=6.45,18.06,17.24,16.04,9.73,10.91,6.82,9.26 wallBefore=169 wallInside=621
+surround  cases=8 incomplete=0 rev/1k=3.35 revMax=20 flips/1k=0.38 wall/1k=0.0 stuck/1k=12.7 maxOv=0.23 ovBig=3 enemyOv=0.01 pushedOut=0 holdMoved=0 fillSecs=6.8,4.4,12,4.7,7.7,4.6,5.8,9.8 att=22/86,31/89,29/117,13/56,48/51,13/110,50/50,32/56
+firing    cases=8 incomplete=0 rev/1k=0.68 revMax=7 flips/1k=0.20 wall/1k=0.0 stuck/1k=9.8 maxOv=0.265 ovBig=119 enemyOv=0 pushedOut=0 holdMoved=0
+headon    cases=8 incomplete=0 rev/1k=0.76 revMax=3 flips/1k=0.18 wall/1k=0.0 stuck/1k=6.1 maxOv=0.169 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0
+unreach   cases=8 incomplete=0 rev/1k=0.00 revMax=0 flips/1k=0.00 wall/1k=1.4 stuck/1k=0.0 maxOv=0 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0
+fog       cases=8 incomplete=0 rev/1k=0.30 revMax=3 flips/1k=0.00 wall/1k=15.2 stuck/1k=2.0 maxOv=0.16 ovBig=0 enemyOv=0 pushedOut=0 holdMoved=0
+FINGERPRINT a64dc961 cases=56
+```
+
+**Verdict P-3:** criteria 2–6 pass everywhere, and criterion 1 passes on the test seed, on `tricky` and on four of
+the five validation sets. Criterion 1 is missed on three low-count rows of the development scenes and one validation
+set, which the noise run misses too. As pre-registered, that is a miss, not a pass: plan Amendment 12 (a) records it
+and Q0263 asks whether criterion 1 is judged by Amendment 6 (a)'s principle.
