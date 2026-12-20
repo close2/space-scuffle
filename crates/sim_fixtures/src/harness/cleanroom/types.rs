@@ -319,7 +319,10 @@ mod tests {
         .expect("invariant: every test type is a valid catalog row");
         let fixture = moving_ground_radii(&fixture_units);
         // Every moving type (the stationary `dummy` has no route class).
-        assert_eq!(fixture.len(), table.iter().filter(|t| t.speed > 0.0).count());
+        assert_eq!(
+            fixture.len(),
+            table.iter().filter(|t| t.speed > 0.0).count()
+        );
         for (source, radii) in [("shipped catalog", &shipped), ("fixture", &fixture)] {
             let rounded: Vec<&str> = radii
                 .iter()
