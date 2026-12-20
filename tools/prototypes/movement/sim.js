@@ -31,6 +31,8 @@
     // groupField is on, the reference since 2026-12-20; per destination spot with groupField false);
     // 'fullGroup' | 'mesh' | 'tile' = one field per group goal, corridor-limited (mesh, tile), from a per-tick budget
     coarse: 'full', budget: 8192, tile: 16, dil: 4, stale: false, extAttach: 4, sync: false,
+    // Amendment 9 departures ported back (P-2/P-3 round): A9-2 region-aware channel targets, A9-11 edge-joined attach walk
+    routeRegion: true, attachEdge: true,
     // P-1c: component labels from the tile graph (coarse.js CompLabels) instead of the whole-map flood (default since
     // P-1c's verdict: same partition and same fingerprints, evidence §P-1c); compCheck: compare them with the flood after
     // map load and every belief change (criterion 1; measurement only)

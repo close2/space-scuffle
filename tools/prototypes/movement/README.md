@@ -74,7 +74,7 @@ fields) is in git history. Environment variable `P_OVERRIDE='{"gapFill":false}'`
 ## Coarse route level (P-1, 2026-12-20)
 
 `P.coarse` selects the route level: `full` (default, the reference above: whole-map fields, unbudgeted), `fullGroup`, `mesh`, `tile` (the arm the plan ports, Amendment 6 (b));
-`P.budget` cells per tick (0 = unlimited). Examples:
+`P.budget` cells per tick (0 = unlimited). `P.routeRegion` and `P.attachEdge` (on) are WP-C4's channel-target and attach-walk rules (plan Amendment 9 A9-2, A9-11), ported back in the P-2/P-3 round. Examples:
 
 ```
 P_OVERRIDE='{"coarse":"tile"}' node run.js sum dev
