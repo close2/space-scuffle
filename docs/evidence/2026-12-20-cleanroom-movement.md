@@ -451,3 +451,67 @@ t_xcross {"n":12,"typeB":"brute"}
 t_overtake_push {"w":4,"n":20}
     ticks=636 timedOut=false rev=37 revMax=11 flips=79 wallTicks=43 stuckTicks=337 stillTravel=2.05 maxOv=0.149 ovAt=280:move/move ovBig=0 enemyOv=0 wallPen=0 arrived=26/26 fastPassedInsideCorridor=0/20 fastDoneTick=636 fastFreeRunTicks=406 slowDoneTick=612 slowFreeRunTicks=600 units=26
 ```
+
+## P-1c. Prototype step P-1c: component labels from the portal graph (plan Amendment 6 (d))
+
+### P-1c.1 Pre-registration (written and committed before any measurement)
+
+The criteria are Amendment 6 (d)'s, verbatim; this section fixes how each word is read in the prototype. It is committed
+before the first run and is never changed afterwards; a later doubt is written as a note next to the result.
+
+**What is built.** `coarse.js` gains `CompLabels`, one per (belief, radius class r), independent of `P.coarse` (so it
+also runs under the `full` reference). The map is cut into the tile graph's tiles (`P.tile` = 16 fine cells square).
+A cell is *passable for r* when `wd ≥ r − 0.05`, the predicate of both `Belief.comp` and the tile graph. Each tile is
+labelled by a 4-neighbour flood restricted to the tile (local labels 1…k, 0 = not passable); a 4-neighbour flood is
+used because the field's diagonal step needs both orthogonal cells passable, so 8-step and 4-step reachability are the
+same relation. Across each tile edge, every maximal run of cell pairs passable on both sides is one portal (the tile
+graph's portal definition); its two ends carry one local label each (a run is 4-connected along the edge inside each
+tile). A union–find over all tile regions unites the two ends of every portal; a cell's component is the root of its
+tile region. Every tile keeps its border cells' local labels, so the portals of an edge are found from the two tiles'
+stored borders without reading a cell of a clean tile.
+- `B.lab(r)` (new) returns the "label of cell c" function; `route` and `B.nearest` read labels only through it, by
+  equality (`!==`, truthiness) and in cell-index order. With `P.compGraph` false (the default until the verdict) it
+  reads the whole-map flood (`B.comp(r)`, unchanged); with it true, `CompLabels`. `B.comp(r)` itself stays the flood
+  (scenario setup in `bigmap.js` and the point walker in `p1.js` keep using it).
+- **Map load** = the belief's construction in `Sim.ready()`: labels are built there for every radius class of the
+  unit types (`TYPES` radii after `P.rq` rounding; 0.375, 0.5, 0.625, 1.0 at `rq` 0), and lazily at the first
+  `lab(r)` for any other class. They are built only when `P.compGraph` or `P.compCheck` is on.
+- **Belief change** = every call of `Belief.rebuild` (a structure seen, a Hold Position change), whether or not a cell
+  changed. Its dirty tiles are the tiles within `ceil((r + 0.5) / 0.25)` cells of any cell whose `b` changed (found
+  by the existing whole-map diff of the old and new belief grids, as `TileGraph` does; in production the changed
+  rectangles come with the event, so this diff is not counted). Only dirty tiles are relabelled; their edges'
+  portals are rebuilt from the stored borders; then the region numbering (one pass over the tiles), the union over
+  every portal (one pass over the portal list) and the roots (one pass over the regions) are redone.
+
+**Criterion 1 (exact).** Checker mode `P.compCheck`: after the map-load build of each class and after every belief
+change, for every class that has labels, a fresh whole-map 4-neighbour flood (not cached, not counted) is compared
+with `CompLabels`: (i) a cell is passable in one exactly when it is in the other; (ii) the map flood label →
+graph label and graph label → flood label are both functions over the passable cells (so the equivalence classes are
+equal; label values may differ). One *mismatch* = one (belief, class, check) whose comparison fails; the count must
+be 0. Cases: the development set (`DEV`, 17), `TRICKY` of `run.js` (18, with its three parameter variants), the
+validation sets `held(seed, 8)` (56 each) for seeds 20261219, 9,600,001, 9,600,002, 9,600,003, 9,600,004, all under
+the default parameters (the P-R reference, `coarse: 'full'`) with `compGraph` and `compCheck` on; and `big_fog`,
+`big_multi` (defaults) with `coarse: 'tile'` (the route form WP-C4 ports), `compGraph` and `compCheck` on. Driver
+`node p1c.js check <set>`; it prints checks, mismatches, classes, belief changes.
+
+**Criterion 2 (behaviour unchanged).** `node run.js sum dev` and `node run.js sum held <seed>` for the five
+validation seeds, each with `P_OVERRIDE='{"compGraph":true}'` and without: the whole stdout must be byte-identical,
+FINGERPRINT line included. `node run.js tricky` has no fingerprint line; its whole stdout is compared after removing
+the `msPerTick=` field (wall-clock). The run without `compGraph` must also equal §P-R's printed output (the reference
+is unchanged by the new code path).
+
+**Criterion 3 (cost).** A *cell visit* is one cell examined by the outer scan of a labelling pass (a tile's flood
+pops only cells its scan also visits, so each cell counts once per pass); a *whole-map flood* is `w × h` cell visits
+(the flood's outer scan). Map load, per class: labelling cell visits / (`w × h`) ≤ 1 (portal discovery from the stored
+borders is the "portal scan", reported beside). Belief change: over all belief changes of `big_fog` and `big_multi`
+together, the mean over (change, class) of cells relabelled / (`w × h`) ≤ 0.10; and for every (change, class), cells
+relabelled ≤ the dirty tiles' cell count, and the union pass visits each portal exactly once (portals visited = portal
+count). Tile count, region count and border cells read are reported beside, not added. Driver
+`node p1c.js check big_fog|big_multi`.
+
+**Criterion 4 (test seed).** After the build is frozen (its own commit), once: `node run.js sum held 9700002` with and
+without `P_OVERRIDE='{"compGraph":true}'` (criterion 2) and `node p1c.js check held:9700002` (criterion 1), output
+verbatim. Nothing is changed afterwards.
+
+**Verdict.** Pass = criteria 1 and 2 hold on every listed set (criterion 4 reported); criterion 3 decides only between
+"port" and "port when cheaper" (S-C7). Node.js v20.19.2.
