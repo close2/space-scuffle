@@ -879,6 +879,38 @@ prototype's output for the same cases (the harness's existing comparison tests).
 WP-C3b (exact classes); WP-C5 builds on WP-C4's route layer (its 256×256 rows need it anyway). P-2 … P-4 may run beside
 any of these (prototype only). Next test seed after P-1c: 9,700,003.
 
+## Amendment 7 (2026-12-20, prototype step P-1c): component labels from the portal graph
+
+P-1c (Amendment 6 (d)) was pre-registered in `docs/evidence/2026-12-20-cleanroom-movement.md` §P-1c.1 before any run,
+built in `tools/prototypes/movement/coarse.js` (`CompLabels`, driver `p1c.js`) and frozen at `d1d63eee`. Evidence:
+§P-1c.2–§P-1c.4.
+
+- **Verdict: pass.** Criterion 1: 0 partition mismatches in 3,432 checks (map load and every belief change, four radius
+  classes, dev, tricky, the five validation seeds, `big_fog`, `big_multi`). Criterion 2: identical fingerprints and
+  results with and without `compGraph` on all seven outputs. Criterion 3: map load is one cell visit per cell (1.000
+  flood per class, at the bound by construction); on `big_fog` a belief change relabels 1.1 % of a flood on average
+  (2.3 % at most), always within its dirty tiles, plus one pass over the portals (about 7,400), regions and tiles.
+  `big_multi` has no belief change. Criterion 4 (test seed 9,700,002): 0 mismatches in 600 checks, byte-identical
+  output. **S-C7 does not fire.** The prototype's default is now `compGraph: true`; the README baseline is unchanged.
+- **What WP-C4 ports** (in place of WP-C3's whole-map flood per belief version): per (belief, radius class), on the
+  tile graph's 16×16-cell tiles,
+  - a 4-neighbour flood inside each tile giving local region labels (4- and 8-step reachability agree because the
+    diagonal step needs both orthogonal cells), each tile keeping its four border rows of local labels;
+  - one portal per maximal run of cell pairs passable on both sides of a tile edge (the tile graph's own portal
+    definition), found from the two tiles' stored borders, so a clean tile's cells are never read;
+  - a union–find over all tile regions joining the two ends of every portal; the component of a cell is the root of
+    its tile region (`base[tile] + local − 1`), compared only for equality and scanned in cell order (the snap);
+  - at map load: every tile labelled (one visit per cell); on a belief change: the tiles within `ceil((r + 0.5) / 0.25)`
+    cells of a changed cell relabelled, their edges' portals rebuilt, then the region numbering, the union over every
+    portal and the roots redone (a `PERFORMANCE RATIONALE` block: the union pass is O(portals + regions + tiles), about
+    15,000 entries on the 256×256 map, against a 1 M-cell flood);
+  - unit tests mirroring the checker: after load and after random structure placements, the partition equals a
+    whole-map flood's (a property test), and the portal-dropped mutation is caught.
+  As prototyped, the relabel runs at once inside the belief change (not from the per-tick field budget); its cost is
+  bounded by the dirty tiles' cells plus the union pass. Moving it into the budget would need its own prototype step.
+- **Not ported:** `P.compCheck` (measurement only); the whole-map flood remains only as the test oracle.
+- **Next test seed:** 9,700,003 (Amendment 6 (g)).
+
 ## Amendment 8 (WP-C3b + WP-C0b, 2026-12-20, branch `cleanroom-wp5`): exact classes and harness follow-up as built
 
 WP-C3b and WP-C0b of Amendment 6 (c) and (f), built on branch `cleanroom-wp5` (from `cleanroom-reply`). No checksum,

@@ -80,6 +80,7 @@ Run on the frozen build `a892069b`. Full tables and the criteria are in `docs/ev
 | `stale` (keep the old version's field until the new one is ready) | `big_fog` not-ready unit-ticks 2,090 → 526 (tile), 15,840 → 6,480 (mesh); reversals and completion barely change. Not adopted (design says steer straight); a WP-C4 option |
 | `sync` (build on request, no budget; diagnostic) | same criterion-3 regressions as the budgeted runs: the cause is the group-goal field |
 | `spotNear` (own spot's field within the arrival radius) | identical numbers on three validation seeds: **deleted** |
+| `compGraph` off (P-1c; component labels from the whole-map flood instead of the tile graph) | identical fingerprints on dev and five validation seeds, identical tricky output, 0 partition mismatches in 3,432 checks: a cost switch, not a behaviour switch. On by default since P-1c (evidence §P-1c); the flood stays as `Belief.comp` and the checker's reference |
 
 ## Design author's round (2026-12-20, `REPLY-TO-SPACE-SCUFFLE.md`)
 

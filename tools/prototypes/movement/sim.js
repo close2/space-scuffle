@@ -31,6 +31,10 @@
     // groupField is on, the reference since 2026-12-20; per destination spot with groupField false);
     // 'fullGroup' | 'mesh' | 'tile' = one field per group goal, corridor-limited (mesh, tile), from a per-tick budget
     coarse: 'full', budget: 8192, tile: 16, dil: 4, stale: false, extAttach: 4, sync: false,
+    // P-1c: component labels from the tile graph (coarse.js CompLabels) instead of the whole-map flood (default since
+    // P-1c's verdict: same partition and same fingerprints, evidence §P-1c); compCheck: compare them with the flood after
+    // map load and every belief change (criterion 1; measurement only)
+    compGraph: true, compCheck: false,
   };
   const Co = typeof module !== 'undefined' ? require('./coarse.js') : root.MoveCoarse;
   const angd = (a, b) => { let d = a - b; while (d > Math.PI) d -= 2 * Math.PI; while (d <= -Math.PI) d += 2 * Math.PI; return d; };
@@ -116,12 +120,18 @@
     return dist;
   }
   class Belief { // what one player thinks the terrain is
-    constructor(grid, id) { this.g = grid.clone(); this.fields = new Map(); this.comps = new Map(); this.near = new Map(); this.version = 0; this.builds = 0; this.id = id; this.cf = new Map(); }
+    constructor(grid, id) { this.g = grid.clone(); this.fields = new Map(); this.comps = new Map(); this.near = new Map(); this.version = 0; this.builds = 0; this.id = id; this.cf = new Map();
+      this.cl = new Map(); // P-1c: component labels from the tile graph, per radius class (only with P.compGraph or P.compCheck)
+      if (P.compGraph || P.compCheck) { const rs = [...new Set(Object.values(TYPES).map(t => P.rq ? Math.ceil(t.r / P.rq - 1e-9) * P.rq : t.r))].sort((a, b) => a - b); for (const r of rs) this.labels(r); } }
     rebuild(sim, p) { // static terrain + structures this player has seen + units on Hold Position (they never make way)
       const oldG = this.g; this.g = sim.grid0.clone(); for (const s of sim.structs) if (s.seen[p]) this.g.rect(s.x0, s.y0, s.x1, s.y1, 1);
       for (const o of sim.units) { if (o.dead || !o.hold) continue; const R = o.type.r - 0.04, g = this.g; for (let y = Math.max(0, Math.floor((o.y - R) / CS)); y < Math.min(g.h, Math.ceil((o.y + R) / CS)); y++) for (let x = Math.max(0, Math.floor((o.x - R) / CS)); x < Math.min(g.w, Math.ceil((o.x + R) / CS)); x++) { const dx = (x + .5) * CS - o.x, dy = (y + .5) * CS - o.y; if (dx * dx + dy * dy < R * R) g.b[y * g.w + x] = 1; } }
-      this.g.finalize(); this.fields.clear(); this.comps.clear(); this.near.clear(); this.version++; if (sim.coarse) sim.coarse.onRebuild(this, oldG); }
-    comp(r) {
+      this.g.finalize(); this.fields.clear(); this.comps.clear(); this.near.clear(); this.version++; if (sim.coarse) sim.coarse.onRebuild(this, oldG);
+      for (const CL of this.cl.values()) { CL.rebuild(oldG); if (P.compCheck) Co.checkPartition(CL, 'change'); } }
+    labels(r) { let CL = this.cl.get(r); if (!CL) { CL = new Co.CompLabels(this, r, P.tile); this.cl.set(r, CL); if (P.compCheck) Co.checkPartition(CL, 'load'); } return CL; }
+    lab(r) { // "label of cell c" for radius class r; read only by equality and in cell order (route, nearest)
+      if (P.compGraph) return this.labels(r).at; const L = this.comp(r); return (c) => L[c]; }
+    comp(r) { // the whole-map 4-neighbour flood, per belief version
       let L = this.comps.get(r); if (L) return L;
       const g = this.g, w = g.w, n = w * g.h; L = new Int32Array(n); let id = 0; const st = [];
       for (let s = 0; s < n; s++) {
@@ -133,8 +143,8 @@
     field(goal, r) { const k = r + ':' + goal; let f = this.fields.get(k); if (!f) { f = buildField(this.g, goal, r); this.fields.set(k, f); this.builds++; } return f; }
     nearest(label, r, gx, gy) { // closest cell of a component to a point (production: bounded ring search)
       const k = r + ':' + label + ':' + this.g.cell(gx, gy); let c = this.near.get(k); if (c !== undefined) return c;
-      const L = this.comp(r), g = this.g; let best = 1e30; c = -1;
-      for (let i = 0; i < L.length; i++) if (L[i] === label) { const dx = g.cx(i) - gx, dy = g.cy(i) - gy, d = dx * dx + dy * dy; if (d < best) { best = d; c = i; } }
+      const lab = this.lab(r), g = this.g, n = g.w * g.h; let best = 1e30; c = -1;
+      for (let i = 0; i < n; i++) if (lab(i) === label) { const dx = g.cx(i) - gx, dy = g.cy(i) - gy, d = dx * dx + dy * dy; if (d < best) { best = d; c = i; } }
       this.near.set(k, c); return c;
     }
   }
@@ -197,15 +207,15 @@
     // ---- layer 1: route query -> direction + remaining distance
     route(u, gx, gy, fgx, fgy) { // (fgx, fgy): the group's goal; with P.groupField its field serves every unit of the group
       this.c.route++;
-      const B = this.beliefs[u.player], g = B.g, r = P.rq ? Math.ceil(u.type.r / P.rq - 1e-9) * P.rq : u.type.r, L = B.comp(r);
+      const B = this.beliefs[u.player], g = B.g, r = P.rq ? Math.ceil(u.type.r / P.rq - 1e-9) * P.rq : u.type.r, lab = B.lab(r), n = g.w * g.h;
       let uc = g.cell(u.x, u.y);
-      if (!L[uc]) { let best = 1e9, bc = -1; for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) { const c = uc + dy * g.w + dx; if (c >= 0 && c < L.length && L[c]) { const d = Math.hypot(g.cx(c) - u.x, g.cy(c) - u.y); if (d < best) { best = d; bc = c; } } } if (bc < 0) return { dx: 0, dy: 0, dist: 0, snapped: true, gx: u.x, gy: u.y }; uc = bc; }
+      if (!lab(uc)) { let best = 1e9, bc = -1; for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) { const c = uc + dy * g.w + dx; if (c >= 0 && c < n && lab(c)) { const d = Math.hypot(g.cx(c) - u.x, g.cy(c) - u.y); if (d < best) { best = d; bc = c; } } } if (bc < 0) return { dx: 0, dy: 0, dist: 0, snapped: true, gx: u.x, gy: u.y }; uc = bc; }
       let gc = g.cell(gx, gy), snapped = false;
-      if (L[gc] !== L[uc]) { gc = B.nearest(L[uc], r, gx, gy); snapped = true; gx = g.cx(gc); gy = g.cy(gc); }
+      if (lab(gc) !== lab(uc)) { gc = B.nearest(lab(uc), r, gx, gy); snapped = true; gx = g.cx(gc); gy = g.cy(gc); }
       const ddx = gx - u.x, ddy = gy - u.y, dd = Math.hypot(ddx, ddy);
       if (dd < 1e-9) return { dx: 0, dy: 0, dist: 0, snapped, gx, gy };
       if (g.los(u.x, u.y, gx, gy, r)) return { dx: ddx / dd, dy: ddy / dd, dist: dd, snapped, gx, gy };
-      let fc = gc; if ((P.groupField || this.coarse) && fgx !== undefined) { fc = g.cell(fgx, fgy); if (L[fc] !== L[uc]) fc = B.nearest(L[uc], r, fgx, fgy); }
+      let fc = gc; if ((P.groupField || this.coarse) && fgx !== undefined) { fc = g.cell(fgx, fgy); if (lab(fc) !== lab(uc)) fc = B.nearest(lab(uc), r, fgx, fgy); }
       let f;
       if (!this.coarse) f = B.field(fc, r);
       else { f = this.coarse.field(u, B, fc, r, uc, fgx !== undefined); if (!f) { u.notReady = (u.notReady || 0) + 1; return { dx: ddx / dd, dy: ddy / dd, dist: dd, snapped, gx, gy, notReady: true }; } f = f.dist; }
