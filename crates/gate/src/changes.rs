@@ -227,6 +227,25 @@ impl Git {
         Ok(Self::lines(&self.git(&["ls-files"])?))
     }
 
+    /// The `limit` newest commits reachable from `head` through any parent (first parents and
+    /// merged branches), newest first, as `(commit, tree)` hash pairs.
+    ///
+    /// # Errors
+    /// As [`capture`], when `head` names no commit.
+    pub fn history_with_trees(
+        &self,
+        head: &str,
+        limit: usize,
+    ) -> Result<Vec<(String, String)>, GateError> {
+        let count = format!("--max-count={limit}");
+        let text = self.git(&["log", &count, "--format=%H %T", head])?;
+        Ok(text
+            .lines()
+            .filter_map(|line| line.trim().split_once(' '))
+            .map(|(commit, tree)| (commit.to_string(), tree.to_string()))
+            .collect())
+    }
+
     /// The commits reachable from `head` but not from `exclude`, newest first.
     ///
     /// # Errors

@@ -20,7 +20,7 @@ behaviour through public APIs. Each crate covers at least the subjects below, in
 | `client_diagnostics` | Capture pipeline, one-way dependency on `client`, and the showcase storyboard, cards and a reproducible take | `runtime_capture_tests.rs`, `dependency_direction_tests.rs`, `showcase_tests.rs` |
 | `sim_fixtures` | The embedded catalogs equal the shipped files; the battle sandbox is built whole | `fixture_tests.rs` |
 | `workspace_checks` | The charter checks of charter §9 (listed in `docs/guides/charter-checks.md`) | `charter.rs` |
-| `gate` | Selection, globs, scheduling, stamps, catalog consistency | `selection_tests.rs`, `suite_catalog_tests.rs` |
+| `gate` | Selection, globs, scheduling, stamps, docs-only drift carry-over, catalog consistency | `selection_tests.rs`, `suite_catalog_tests.rs` |
 
 ## What each tier runs
 
@@ -43,6 +43,17 @@ A tier passes at once, without building or running anything, when its tree alrea
 or a stricter one; a green `package` stamp counts for `merge` and `full` when the agent merged `main` right before
 its gate and nothing landed since (the merged tree is the tested tree). Merge branches one at a time in that order,
 batch pushes to a few a day, and run at most one or two building agents at once.
+
+A green stamp also carries over across docs-only drift (owner decision Q0250 (a), 2026-12-18). When no stamp
+names the tree of a clean `HEAD`, `merge` and `full` look through the 200 newest commits of `HEAD`'s history
+(first parents and merged branches) for a tree S with a green stamp they accept, checking the stamps first and
+the drift only for a stamped tree. If the drift from S to `HEAD` selects, under the catalog's own `package`
+selection, nothing more than a docs-only change does (fmt and the `always` targets: no clippy, no catalog
+command, no other target), the tier runs only that docs-only work, prints the carried stamp and the drift's
+files, and on green writes its own stamp of the new tree naming the carried one. A drift that touches the suite
+catalog never carries, and a rename counts at both of its paths. `--no-reuse` turns the carry-over off with the
+exact reuse. The rule is pinned by the drift tests in `crates/gate/tests/selection_tests.rs` and the unit tests
+of `crates/gate/src/drift.rs`.
 
 ## The matting tool's tests
 
