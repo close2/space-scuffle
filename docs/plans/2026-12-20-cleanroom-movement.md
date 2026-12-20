@@ -9,7 +9,7 @@ design onto the existing simulation, fixes the fixed-point forms, plans a protot
 prototype did not cover (charter §6, "Prototype new algorithms first"), and orders the work packages around the
 movement work already in flight.
 
-**Numbers.** Owner question **Q0261** (§15; Q0262 released). Bugs **B-408 … B-411** (§13.2; B-412 released). Checksum schema **98,
+**Numbers.** Owner question **Q0261** (§15) and **Q0262** (P-1 arm, Amendment 2). Bugs **B-408 … B-411** (§13.2; B-412 released). Checksum schema **98,
 provisional**; it renumbers to the next free number at WP-C2, the first WP that adds hashed state. Deviations
 **D-ε1 … D-ε6** are sanctioned in the [Q0052](../questions/closed/0052-sanctioned-sc2-deviations.md) addendum of
 2026-12-20.
@@ -517,7 +517,7 @@ and unchanged. WP-C4 marks them accordingly.
 top (Q0093 (c): at most +60 % instructions over the legacy pipeline and ≥ 50 ticks/s). Options: (a) **default:**
 instructions ≤ `Horizon` + 25 % on every throughput row and ≥ 50 ticks/s on the 400-unit rows; (b) charter floor
 only (25 ticks/s); (c) a stricter bar (no more instructions than `Horizon`). Filed as
-`docs/questions/open/0261-cleanroom-cost-bar.md`. Q0262 is released.
+`docs/questions/open/0261-cleanroom-cost-bar.md`. Q0262 (P-1 arm) is open since Amendment 2.
 
 ## 16. Out of scope
 
@@ -533,7 +533,7 @@ only (25 ticks/s); (c) a stricter bar (no more instructions than `Horizon`). Fil
 
 | Kind | Used | Released |
 |---|---|---|
-| Questions | Q0260 (closed, owner decisions), Q0261 (open, cost bar) | Q0262 |
+| Questions | Q0260 (closed, owner decisions), Q0261 (open, cost bar) | Q0262 (open since Amendment 2, P-1 arm) |
 | Bugs | B-408, B-409, B-410, B-411 | B-412 (the leash's unmodelled `AcquireLeashResetRadius` and `AcquireMovementLimit` are already a recorded minor difference in B-142) |
 | Checksum schema | 98 provisional (WP-C2; renumbers then) | — |
 | Deviations | D-ε1 … D-ε6 (Q0052 addendum 2026-12-20) | — |
@@ -565,3 +565,38 @@ now have prototype rows (`look1_5`/`look6`, `margin0`/`margin0_2`, `followGap0_3
 `mfRounds1`/`mfRounds6`, `mfRanks1`/`mfRanks6`, `noMfSpill`, `noMfHard`, `noGapFill`, `noRouteOwnsHold`, `noSteering`);
 `closeUp` and `queueGap` have rows in `ABLATIONS.md` only and are removed from the prototype. Every "P-0 adds" cell is
 closed.
+
+## Amendment 2 (2026-12-20, prototype step P-1): coarse route level
+
+P-1 built both arms of D-4 in the prototype (`coarse.js`, the canyon map ×4 in `bigmap.js`, driver `p1.js`). Their
+readings of the criteria were committed before any run. Frozen build `a892069b`. Evidence:
+`docs/evidence/2026-12-20-cleanroom-movement-p1.md`, the P-1 section of this plan's evidence file; merge it into
+`docs/evidence/2026-12-20-cleanroom-movement.md` as §P-1 when that file lands from `cleanroom-wp1`.
+
+- **Result.** Arm (a), the Delaunay channel, uses 51 % of a whole-map field per order on the 400-unit canyon scene and
+  fails criterion 1. Arm (b), the 16×16-cell tile portal graph, uses 7.7 % and passes it. Both arms pass the budget and
+  route-length criteria. Both fail criterion 3 on validation seeds, by six rows each. A control with no corridor
+  (`fullGroup`) fails the same kind of rows: the cost comes from **one field per group goal**, not from either corridor.
+- **Chosen arm: (a), by the tie rule** (neither arm passes all four criteria). Owner question **Q0262** asks whether to
+  port (b) instead (recommended). WP-C4 follows the answer and, until then, the default (a). WP-C3 does not wait.
+- **What WP-C4 ports**, the parts common to both arms first:
+  - corridor-limited fields keyed (player, belief version, radius class, goal cell), one per group goal;
+  - a resumable Dijkstra driven by a per-tick budget in cells expanded (prototype 8192; the worst tick equals the
+    budget, `PERFORMANCE RATIONALE`); "not ready → steer straight";
+  - an extension that joins a stray unit's element to the corridor within 4 adjacency steps before searching again
+    (`extAttach`); equal costs settled in cell order.
+  - **Arm-specific under (a):** the existing CDT navmesh channel (TA* in `sim_map::navmesh`) gives the channel, and the
+    field covers the channel triangles' cells dilated by one world unit. Porting it as prototyped would build about
+    half a whole-map field per order on open maps, so WP-C4 needs a band limit around the channel, which needs its own
+    prototype step first (charter §6).
+  - **Arm-specific under (b):** a portal graph per radius class over 16×16 fine-cell tiles, built at map load (3.7 M
+    cells per class on the 256×256 map), with dirty tiles (changed cells + radius + wall fade) recomputed from the same
+    budget on each belief change.
+  - Component labels are still a whole-map flood per belief version in both arms. WP-C4 derives them from the coarse
+    graph (not prototyped; a sentence in WP-C4 or a prototype step).
+- **New item for WP-C3/WP-C4:** the group-field cost on validation seeds (choke flow as low as 0.847 × per case, one
+  firing case revMax 21–26 vs 4). Per-spot fields, LOS for the last metres and the own spot's field near arrival did not
+  fix it in the prototype. It needs a prototype step of its own before WP-C8 holds `Cleanroom` to §9.4. Until then the
+  evidence records the group-field control's numbers beside the bars (proposal in Q0262 (b)/(c); the bars stay as written).
+- **Test seed:** 9,700,001 was run once with arm (a) against `full`, with no regression (evidence §P-1.4). The next
+  step uses 9,700,002.

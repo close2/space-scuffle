@@ -64,3 +64,19 @@ rows above.
   but give the marginal ones a constant and a test rather than a rules field.
 - `run.js` reads `P_OVERRIDE='{"gapFill":false}'` from the environment for one-off runs of `sum` and `one`.
 - Full logs: `~/scratch/cleanroom-p0/a1-*.out` (not in the repository).
+
+## P-1 (2026-12-20): coarse route level
+
+Run on the frozen build `a892069b`. Full tables and the criteria are in `docs/evidence/2026-12-20-cleanroom-movement-p1.md`.
+`big_choke` = 400 units on the 256×256 canyon map; "ratio" = cells expanded per order ÷ one whole-map field.
+
+| Variant | Effect |
+|---|---|
+| `coarse` mesh vs tile | `big_choke` ratio 0.512 vs 0.077; not-ready unit-ticks 21,609 vs 2,473; route length 0.993 vs 0.995 of the whole-map field's; dev set identical in verdict |
+| `fullGroup` (no corridor) | ratio 1.0; with budget 8192, 42,000 not-ready unit-ticks (one full field takes 105 ticks); same criterion-3 rows as both arms |
+| `budget` 2048 / 8192 / 32768 / 0 | tile ratio 0.082 / 0.077 / 0.079 / 0.078; mesh 0.526 / 0.512 / 0.508 / 0.508; worst tick = budget (0: 42,231 tile, 435,513 mesh); 2048 raises mesh revMax 12 → 22 |
+| `extAttach` 0 (was 4) | tile ratio 0.077 → 0.128 (extensions laid parallel lanes); mesh unchanged. Kept at 4 |
+| `dil` 0 / 8 (mesh, was 4) | ratio 0.487 / 0.529; kept at 4 |
+| `stale` (keep the old version's field until the new one is ready) | `big_fog` not-ready unit-ticks 2,090 → 526 (tile), 15,840 → 6,480 (mesh); reversals and completion barely change. Not adopted (design says steer straight); a WP-C4 option |
+| `sync` (build on request, no budget; diagnostic) | same criterion-3 regressions as the budgeted runs: the cause is the group-goal field |
+| `spotNear` (own spot's field within the arrival radius) | identical numbers on three validation seeds: **deleted** |

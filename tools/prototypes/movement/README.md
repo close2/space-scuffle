@@ -20,7 +20,10 @@ design to it and uses the numbers below as its bars. Charter §6 and
 | `sim.js` | The model: grid, fields, intent, steering, contact, clamp; tunables in `P` |
 | `scenarios.js` | Scenario builders (`S`), the seeded scenario generator, the development set |
 | `run.js` | Command line: scenario sets, summaries, adversarial list, ablations, operation counts |
-| `ABLATIONS.md` | The ablation table of every tunable (P-0, 2026-12-20) and the tunables deleted |
+| `ABLATIONS.md` | The ablation table of every tunable (P-0, 2026-12-20) and the tunables deleted; P-1 rows |
+| `coarse.js` | P-1 coarse route level: arm (a) Delaunay channel (`mesh`), arm (b) 16×16-cell tile portal graph (`tile`), control `fullGroup`; corridor-limited fields from a per-tick cell budget |
+| `bigmap.js` | P-1 large map: `assets/maps/showcase_canyon.scmap.ron` scaled 4× (256×256 units) and the scenes `big_choke`, `big_fog`, `big_multi` |
+| `p1.js` | P-1 driver: per-case runs, the §9.4 check against the `full` reference, large-map runs, report table |
 | `render.js` | PNG snapshots of a scenario (Node built-ins `fs` and `zlib` only) |
 | `viewer.html` | Browser viewer for any scenario |
 
@@ -58,6 +61,21 @@ fog       cases=2 incomplete=0 rev/1k=0.00 revMax=0 flips/1k=0.00 wall/1k=13.6 s
 
 P-0 (2026-12-20) ablated every tunable and deleted `closeUp` and `queueGap`; the baseline above is unchanged (see
 [`ABLATIONS.md`](ABLATIONS.md)). Environment variable `P_OVERRIDE='{"gapFill":false}'` overrides tunables for one-off runs.
+
+## Coarse route level (P-1, 2026-12-20)
+
+`P.coarse` selects the route level: `full` (default, the reference above, unchanged), `fullGroup`, `mesh`, `tile`;
+`P.budget` cells per tick (0 = unlimited). Examples:
+
+```
+P_OVERRIDE='{"coarse":"tile"}' node run.js sum dev
+P_OVERRIDE='{"coarse":"tile"}' node p1.js cases held:20261219 /tmp/tile.json
+node p1.js check <armDir> <fullDir>               # §9.4 rows per set (files named dev.json, tricky.json, held_<seed>.json)
+P_OVERRIDE='{"coarse":"tile"}' node p1.js big big_choke /tmp/choke.json   # about 1 minute; 400 units on the 256×256 map
+node p1.js report <dirOfBigJson>
+```
+
+Results and the arm choice: `docs/evidence/2026-12-20-cleanroom-movement-p1.md`.
 
 Column meanings are in DESIGN.md §6 and §9 (`rev/1k`: reversals per 1000 moving unit-ticks; `flips`: side flips;
 `wall`: wall-contact unit-ticks; `stuck`: stalled unit-ticks; `maxOv`/`ovBig`: worst friendly overlap and pair-ticks

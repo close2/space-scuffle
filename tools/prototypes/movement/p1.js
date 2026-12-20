@@ -80,3 +80,11 @@ if (cmd === 'big') { const params = JSON.parse(a3 || '{}'), t0 = Date.now(), r =
     for (const s of sim.coarse.perGoal.values()) { const f = ref.beliefs[s.player].field(s.gc, s.r); let n = 0; for (const v of f) if (v < INF) n++; res.orders.push({ r: s.r, goal: [+(ref.grid.cx(s.gc)).toFixed(2), +(ref.grid.cy(s.gc)).toFixed(2)], versions: s.versions, ext: s.ext, cells: s.cells + s.searchCells, fullField: n, ratio: +((s.cells + s.searchCells) / n).toFixed(4), firstTick: s.firstTick, readyTick: s.readyTick, tiles0: s.tiles0, extTiles: s.extTiles, attached: s.attached }); } }
   if (a1 === 'big_choke') res.route = routeLengths(a1, params);
   fs.writeFileSync(a2, JSON.stringify(res, null, 1)); console.log(JSON.stringify(res)); }
+
+// ---------------------------------------------------------------- report: markdown table of every large-map run in a directory
+if (cmd === 'report') { const files = fs.readdirSync(a1).filter(f => f.endsWith('.json')).sort();
+  console.log('| run | ticks | done | orders: cells / full-map field (ratio) | worst tick / budget | not-ready unit-ticks | route sum arm/full (worst unit) | rev/1k, revMax | ext (attached) | abstract nodes | maint cells | load-time (tile init cells / mesh points, ms) |');
+  console.log('|---|---|---|---|---|---|---|---|---|---|---|---|');
+  for (const f of files) { const x = JSON.parse(fs.readFileSync(a1 + '/' + f)), r = x.r, c = r.coarse, o = x.orders || [];
+    const ord = o.map(q => `${q.cells}/${q.fullField} (${q.ratio})`).join('; '), worstOrd = o.length ? Math.max(...o.map(q => q.ratio)) : 0;
+    console.log(`| ${f.replace('.json', '')} | ${r.ticks}${r.timedOut ? ' (timeout)' : ''} | ${r.through || r.arrived} | ${o.length > 2 ? 'max ' + worstOrd + ' over ' + o.length + ' keys' : ord} | ${c.tickMax} / ${x.P.budget || '∞'} | ${x.notReadyUnitTicks} | ${x.route ? x.route.ratio + ' (' + x.route.worst + ')' : '—'} | ${(r.rev / (r.ticks * r.units / 1000)).toFixed(2)}, ${r.revMax} | ${c.ext} (${o.reduce((a, q) => a + (q.attached || 0), 0)}) | ${c.nodes} | ${c.maint} | ${c.initCells || c.meshPts} / ${c.meshMs} |`); } }
