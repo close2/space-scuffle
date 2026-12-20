@@ -3,7 +3,7 @@
 //! # Responsibility
 //! Compares two parsed [`SuiteCatalog`]s (the base revision's and the change's) and lists what
 //! differs in the terms the selection needs (plan 2026-11-11-faster-gates §4.2): a changed
-//! scope (`global`, `docs`, `always`), changed `targets` entries, changed rules with both
+//! scope (`global`, `docs`, `always`, the `boundary` section), changed `targets` entries, changed rules with both
 //! versions, downstream references gained, and changed commands. Comments, ordering and
 //! formatting are invisible, because only parsed values are compared.
 //!
@@ -36,8 +36,8 @@ pub struct RuleChange {
 /// What differs between two catalogs.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CatalogDiff {
-    /// The scope lists that changed (`global`, `docs`, `always`); any one selects the complete
-    /// suite.
+    /// The scope lists that changed (`global`, `docs`, `always`, `boundary`); any one selects
+    /// the complete suite.
     pub scope: Vec<&'static str>,
     /// Targets whose `targets` entry was added, removed or changed.
     pub targets: BTreeSet<TargetId>,
@@ -117,6 +117,9 @@ impl CatalogDiff {
             ("global", before.global != after.global),
             ("docs", before.docs != after.docs),
             ("always", before.always != after.always),
+            // The boundary skip decides what every simulation change prunes (plan
+            // 2026-12-19-gate-boundary-and-sim-split D-6).
+            ("boundary", before.boundary != after.boundary),
         ];
         for (name, changed) in lists {
             if changed {
@@ -272,6 +275,27 @@ mod tests {
         assert_eq!(diff(&changed)?.scope, vec!["docs", "always"]);
         let global = BASE.replace("[\"Cargo.toml\"]", "[\"Cargo.toml\", \"y\"]");
         assert_eq!(diff(&global)?.scope, vec!["global"]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_changed_boundary_section_is_a_scope_change() -> Result<(), GateError> {
+        let section = r#"boundary: Some((guarded: ["core"], pruned: ["app"],
+            digest_target: "core/digest_tests", digest_file: "crates/core/digest.ron")),
+        commands:"#;
+        let enabled = BASE.replacen("commands:", section, 1);
+        assert_eq!(diff(&enabled)?.scope, vec!["boundary"]);
+        let narrowed = enabled.replace("pruned: [\"app\"]", "pruned: []");
+        let between = CatalogDiff::between(&parse(&enabled)?, &parse(&narrowed)?);
+        assert_eq!(between.scope, vec!["boundary"]);
+        assert!(between
+            .descriptions
+            .contains(&"boundary changed: complete suite".to_string()));
+        let none = BASE.replacen("commands:", "boundary: None,\n        commands:", 1);
+        assert!(
+            diff(&none)?.is_empty(),
+            "an explicit None equals an absent section"
+        );
         Ok(())
     }
 

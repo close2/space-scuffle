@@ -23,6 +23,14 @@ thiserror.workspace = true
 # Parses Cargo.lock and member manifests for the diff-aware selection (plan 2026-11-11 §4.4).
 # Already locked through proc-macro-crate; `parse` only, so no package is added to the lockfile.
 toml_edit = { version = "0.25.17", default-features = false, features = ["parse"] }
+# The boundary verdict's public-API fingerprint (plan 2026-12-19-gate-boundary-and-sim-split D-2):
+# parses the guarded crates' sources and prints their public items' tokens, hashed with SHA-256.
+# All four are already locked (through serde_derive, thiserror and the asset pipeline), so no
+# package is added to the lockfile.
+proc-macro2 = { version = "1.0.107", default-features = false }
+quote = { version = "1.0.47", default-features = false }
+syn = { version = "2.0.119", default-features = false, features = ["full", "parsing", "printing"] }
+sha2 = "0.10.9"
 
 [dev-dependencies]
 tempfile = "3.17"

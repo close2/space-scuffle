@@ -73,6 +73,7 @@ impl Repo {
             catalog: &self.catalog,
             workspace: &self.workspace,
             sources: &self.sources,
+            boundary: None,
         };
         let changed = paths.iter().map(ToString::to_string).collect();
         select(tier, inputs, &changed)
@@ -92,6 +93,7 @@ impl Repo {
             catalog: &self.catalog,
             workspace: &self.workspace,
             sources: &self.sources,
+            boundary: None,
         };
         let change = Change {
             paths: paths.iter().map(ToString::to_string).collect(),
@@ -881,6 +883,7 @@ fn drift_carries<const N: usize>(
         catalog: &repo.catalog,
         workspace: &repo.workspace,
         sources: &repo.sources,
+        boundary: None,
     };
     let change = Change {
         paths: paths.iter().map(ToString::to_string).collect(),
@@ -1033,11 +1036,12 @@ fn green_stamp(tier: Tier, tree: &str) -> Stamp {
         reused: None,
         slice_peak_anon_mib: None,
         jobs: None,
+        gpu_lanes: None,
+        boundary_skipped: Vec::new(),
         test_wall_ms: None,
         overlapped_flakes: Vec::new(),
         resumed_targets: Vec::new(),
         resumed_steps: Vec::new(),
-        gpu_lanes: None,
     }
 }
 

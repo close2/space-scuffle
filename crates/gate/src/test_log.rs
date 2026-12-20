@@ -300,6 +300,7 @@ fn render_contradictions(targets: Vec<StampTarget>) -> String {
         resumed_targets: Vec::new(),
         resumed_steps: Vec::new(),
         gpu_lanes: None,
+        boundary_skipped: Vec::new(),
     };
     let findings = class_report(&[run]);
     let mut out = String::from(

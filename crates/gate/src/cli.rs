@@ -20,6 +20,7 @@
 //!   harness. The environment is read once, by
 //!   [`parse_args`]; [`parse_args_with`] takes it as a value, so parsing stays testable.
 
+use crate::gate_queue::Priority;
 use crate::schedule::GpuLanes;
 use crate::shard::Shard;
 use crate::tier::Tier;
@@ -43,6 +44,10 @@ usage:
   cargo gate suspects [<target>...] [--from-log <file>] [--base <rev>]
                                   the red rule's suspect list for failing targets, named or read
                                   from a `cargo test` log (a red CI run)
+  cargo gate lock [--as merge|quick|package] -- <command> [<arg>...]
+                                  run a command that is not a gate (a plain `cargo test`
+                                  measurement) under the gate lock, queued with the priority
+                                  given (default package); exits with the command's status
   cargo gate stop                 ask the gate holding the gate lock to kill its running tests,
                                   skip the rest and exit red without a stamp; never waits
 
@@ -65,6 +70,8 @@ options:
   --log-dir <dir>     logs (default ~/scratch/logs/gate/<tree-hash>/<tier>/, a resumed run's in
                       resume-<unix time>/ and the repeat of a full run's in repeat/ below it)
   --stamp-dir <dir>   stamps (default ~/scratch/gate-stamps/)
+  --no-boundary       package, merge and explain: never prune at a stable simulation boundary
+                      (also $SPACE_SCUFFLE_GATE_NO_BOUNDARY=1)
   --no-run            select and build only
   --shard <k>/<n>     full only: run shard k of n of the complete suite and write no stamp
                       (default $SPACE_SCUFFLE_GATE_SHARD; the catalog's `shard` fields assign
@@ -79,6 +86,10 @@ environment:
 
 /// The environment variable that sets the lanes when `--jobs` is absent.
 pub const JOBS_VAR: &str = "SPACE_SCUFFLE_GATE_JOBS";
+
+/// The environment variable that turns the boundary skip off as `--no-boundary` does, when set
+/// to `1`.
+pub const NO_BOUNDARY_VAR: &str = "SPACE_SCUFFLE_GATE_NO_BOUNDARY";
 
 /// The environment variable that sets the shard of `full` when `--shard` is absent.
 pub const SHARD_VAR: &str = "SPACE_SCUFFLE_GATE_SHARD";
@@ -106,6 +117,10 @@ pub const CEILING_MARGIN_MIB: u64 = 10 * 1024;
 
 /// Options shared by the commands.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent command-line switches, each turning one behaviour off or on"
+)]
 pub struct RunOptions {
     /// The revision to compare with, if given.
     pub base: Option<String>,
@@ -138,6 +153,9 @@ pub struct RunOptions {
     pub shard: Option<Shard>,
     /// How GPU jobs share the lanes, from [`GPU_DRIVER_VAR`] ([`gpu_lanes_from_env`]).
     pub gpu_lanes: GpuLanes,
+    /// Never prune at a stable simulation boundary (`--no-boundary` or [`NO_BOUNDARY_VAR`];
+    /// plan 2026-12-19-gate-boundary-and-sim-split D-7, F-1).
+    pub no_boundary: bool,
 }
 
 impl Default for RunOptions {
@@ -157,6 +175,7 @@ impl Default for RunOptions {
             stop_file: None,
             shard: None,
             gpu_lanes: GpuLanes::Shared,
+            no_boundary: false,
         }
     }
 }
@@ -205,6 +224,37 @@ pub enum Command {
     },
     /// Ask the gate that holds the gate lock to stop (plan §3.4).
     Stop,
+    /// Run a command that is not a gate under the gate lock, queued with `priority` (Q0252).
+    Lock {
+        /// The queue priority it waits with.
+        priority: Priority,
+        /// The program and its arguments; never empty.
+        command: Vec<String>,
+    },
+}
+
+/// Parses the arguments of `lock` after the word itself: `[--as <priority>] -- <command>…`.
+fn parse_lock(rest: &[String]) -> Result<Command, GateError> {
+    let usage = |message: &str| GateError::Usage(format!("lock: {message}"));
+    let separator = rest
+        .iter()
+        .position(|arg| arg == "--")
+        .ok_or_else(|| usage("put `--` before the command"))?;
+    let (flags, command) = (&rest[..separator], &rest[separator + 1..]);
+    let priority = match flags {
+        [] => Priority::Package,
+        [flag, value] if flag == "--as" => {
+            Priority::parse(value).ok_or_else(|| usage(&format!("unknown priority `{value}`")))?
+        }
+        _ => return Err(usage("the only option is `--as merge|quick|package`")),
+    };
+    if command.is_empty() {
+        return Err(usage("no command after `--`"));
+    }
+    Ok(Command::Lock {
+        priority,
+        command: command.to_vec(),
+    })
 }
 
 /// A positive number of GiB as MiB.
@@ -290,6 +340,7 @@ fn parse_flags(rest: &[String]) -> Result<Flags, GateError> {
             "--log-dir" => options.log_dir = Some(PathBuf::from(value("--log-dir")?)),
             "--stamp-dir" => options.stamp_dir = Some(PathBuf::from(value("--stamp-dir")?)),
             "--no-run" => options.no_run = true,
+            "--no-boundary" => options.no_boundary = true,
             "--shard" => options.shard = Some(Shard::parse(&value("--shard")?)?),
             "--from-log" => from_log = Some(PathBuf::from(value("--from-log")?)),
             "--tier" => {
@@ -323,6 +374,7 @@ pub fn parse_args(args: &[String]) -> Result<Command, GateError> {
     let command = parse_args_with(args, std::env::var(JOBS_VAR).ok().as_deref())?;
     let command = with_shard_var(command, std::env::var(SHARD_VAR).ok().as_deref())?;
     let command = with_gpu_driver_var(command, std::env::var(GPU_DRIVER_VAR).ok().as_deref())?;
+    let command = with_no_boundary_var(command, std::env::var(NO_BOUNDARY_VAR).ok().as_deref())?;
     with_target_memory_var(command, std::env::var(TARGET_MEMORY_VAR).ok().as_deref())
 }
 
@@ -378,6 +430,30 @@ pub fn with_target_memory_var(
     Ok(command)
 }
 
+/// Turns the boundary skip off for `explain`, `package` and `merge` when `var`, the value of
+/// [`NO_BOUNDARY_VAR`], is `1`; `0` or no value leaves `--no-boundary` to decide.
+///
+/// # Errors
+/// [`GateError::Usage`] for any other value.
+pub fn with_no_boundary_var(mut command: Command, var: Option<&str>) -> Result<Command, GateError> {
+    let off = match var.map(str::trim) {
+        None | Some("" | "0") => false,
+        Some("1") => true,
+        Some(other) => {
+            return Err(GateError::Usage(format!(
+                "{NO_BOUNDARY_VAR} must be 1 or 0, not `{other}`"
+            )))
+        }
+    };
+    if let Command::Explain { options, .. }
+    | Command::Run { options, .. }
+    | Command::Merge { options, .. } = &mut command
+    {
+        options.no_boundary |= off;
+    }
+    Ok(command)
+}
+
 /// Sets the shard of a `full` run from `shard_var`, the value of [`SHARD_VAR`], when `--shard`
 /// did not. Every other command ignores the variable, so a shell that exports it for CI's `full`
 /// still runs `package` whole.
@@ -415,6 +491,9 @@ pub fn parse_args_with(args: &[String], jobs_var: Option<&str>) -> Result<Comman
     let (word, rest) = args
         .split_first()
         .ok_or_else(|| usage("no command given".to_string()))?;
+    if word == "lock" {
+        return parse_lock(rest);
+    }
     let Flags {
         mut options,
         jobs_given,
@@ -530,6 +609,32 @@ mod tests {
     }
 
     #[test]
+    fn no_boundary_comes_from_the_flag_or_the_variable() -> Result<(), GateError> {
+        let no_boundary = |command: &Command| match command {
+            Command::Explain { options, .. }
+            | Command::Run { options, .. }
+            | Command::Merge { options, .. } => Some(options.no_boundary),
+            _ => None,
+        };
+        assert_eq!(no_boundary(&parse("package")?), Some(false));
+        assert_eq!(no_boundary(&parse("package --no-boundary")?), Some(true));
+        assert_eq!(no_boundary(&parse("explain --no-boundary")?), Some(true));
+        for (var, expected) in [(None, false), (Some("0"), false), (Some("1"), true)] {
+            let command = with_no_boundary_var(parse("merge b")?, var)?;
+            assert_eq!(no_boundary(&command), Some(expected), "{var:?}");
+        }
+        let flagged = with_no_boundary_var(parse("package --no-boundary")?, Some("0"))?;
+        assert_eq!(
+            no_boundary(&flagged),
+            Some(true),
+            "the variable never turns the flag off"
+        );
+        assert!(with_no_boundary_var(parse("package")?, Some("yes")).is_err());
+        assert!(with_no_boundary_var(Command::Stop, Some("1")).is_ok());
+        Ok(())
+    }
+
+    #[test]
     fn the_gpu_driver_variable_chooses_the_gpu_lanes_of_test_runs() -> Result<(), GateError> {
         let lanes = |line: &str, var: Option<&str>| -> Result<Option<GpuLanes>, GateError> {
             Ok(match with_gpu_driver_var(parse(line)?, var)? {
@@ -641,6 +746,34 @@ mod tests {
             matches!(parse("merge feature --resume")?, Command::Merge { options, .. } if options.resume)
         );
         assert_eq!(options_of(parse("package")).map(|o| o.resume), Some(false));
+        Ok(())
+    }
+
+    #[test]
+    fn lock_parses_a_priority_and_a_command_after_the_separator() -> Result<(), GateError> {
+        assert_eq!(
+            parse("lock -- cargo test --workspace")?,
+            Command::Lock {
+                priority: Priority::Package,
+                command: ["cargo", "test", "--workspace"].map(String::from).to_vec(),
+            }
+        );
+        assert_eq!(
+            parse("lock --as quick -- true")?,
+            Command::Lock {
+                priority: Priority::Quick,
+                command: vec!["true".to_string()],
+            }
+        );
+        for mistake in [
+            "lock",
+            "lock cargo test",
+            "lock --",
+            "lock --as urgent -- true",
+            "lock --jobs 2 -- true",
+        ] {
+            assert!(parse(mistake).is_err(), "{mistake}");
+        }
         Ok(())
     }
 
