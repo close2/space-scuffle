@@ -175,7 +175,7 @@
 //!   `assets` put back to `e657c39f`, all nineteen passed on main's values, so no smog code or
 //!   output changed. Old values: startup `0x936e_53d6_b71b_72a3`, Visual Lab
 //!   `0x18b3_9938_396d_d622`, swarm `0x5644_5a90_a555_ad85`, live battle `0x78da_b6ee_d61a_31cf`.
-//! - The BC7 GPU texture set of every identity (flipbook media memory WP1b, commit `4201ae32`; plan
+//! - The BC7 GPU texture set of every identity (flipbook media memory `WP1b`, commit `4201ae32`; plan
 //!   `2026-12-16-flipbook-media-memory`, Q0241 (a)) re-recorded the four system goldens (glibc
 //!   2.41, `x86_64`), because the production app on the real asset root binds each atlas's
 //!   `.ktx2` file when one exists, and that commit adds a `.ktx2` for every atlas. Mode hand-in v2
