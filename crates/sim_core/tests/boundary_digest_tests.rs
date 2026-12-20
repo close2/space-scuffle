@@ -33,8 +33,10 @@
 //!   `SimWorld::switch_order_admission` (each ability, both directions), `Entity::settled_mode`,
 //!   `Entity::settled_stance_orders`, `Entity::settled_attack_command`,
 //!   `SimWorld::stance_cannot_move`, `SimWorld::cargo_is_armed`, `SimWorld::cargo_takes_order`
-//!   (`Stop`), `SimWorld::is_entity_available_for_combat` (by each other player) and
-//!   `UnitCatalog::publishable_actions`;
+//!   (`Stop`) and `SimWorld::is_entity_available_for_combat` (by each other player). The
+//!   publishable-actions rule is not on the list: it moved to `asset_baker` (plan Amendment 1,
+//!   WP-P1), outside the simulation crates, and its inputs are the catalog the `catalog`
+//!   section hashes;
 //! - per player, from `battle_hud/placement.rs` and `battle_hud/catalog.rs`:
 //!   `UnitArchetype::can_raise` (which structures the player's units can build) and
 //!   `SimWorld::preview_site` for each such structure on every eighth cell in both axes.
@@ -279,15 +281,13 @@ fn admission_digest(world: &SimWorld, players: &[PlayerId]) -> Outcome<String> {
         let arch = world.catalog.get(entity.unit_type_id)?;
         writeln!(
             out,
-            "{id:?} mode={:?} stance={:?} attack={:?} pinned={} cargo_armed={} cargo_stop={} \
-             actions={:?}",
+            "{id:?} mode={:?} stance={:?} attack={:?} pinned={} cargo_armed={} cargo_stop={}",
             entity.settled_mode(arch).map(|mode| &mode.mode_name),
             entity.settled_stance_orders(arch),
             entity.settled_attack_command(arch),
             world.stance_cannot_move(entity, arch),
             world.cargo_is_armed(entity.owner, *id),
             world.cargo_takes_order(entity.owner, *id, &UnitOrder::Stop),
-            world.catalog.publishable_actions(arch),
         )?;
         for player in players.iter().filter(|player| **player != entity.owner) {
             write!(
