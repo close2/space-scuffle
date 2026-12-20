@@ -144,7 +144,7 @@ half by its path map.
   acceleration, push priority, weapon range, melee flag derived from range) and the rules section; no Rust names a
   unit (charter §3.3, C5). Tunables become catalog fields when they are product rules (overlap, slide rate, retarget
   period) and named constants with a doc comment otherwise (§5.2).
-- **D-9. Every tunable keeps an ablation row.** The prototype ablates 12 of its 27 tunables; prototype step P-0
+- **D-9. Every tunable keeps an ablation row.** The prototype ablates 10 of its 29 tunables (`P` in `sim.js`; the variants of `run.js ablate`); prototype step P-0
   adds the missing rows before any Rust WP, and a tunable whose removal changes nothing is deleted (CR-§9). In Rust,
   every rules-section field has a scenario test that flips it and shows the metric it exists for (§8.4).
 - **D-10. Stall and give-up.** The existing 10 s stall give-up (B-189, B-377) does not apply under `Cleanroom`:
@@ -244,6 +244,7 @@ exists for performance (a bound on work per tick), it carries a `// PERFORMANCE 
 | `lead` 1.0 | lead pursuit horizon (s) | const `LEAD_TICKS: 25` | `noLead` |
 | `retarget` | retarget until first shot, every 8 ticks, 0.5 nearer | `cleanroom.retarget_period_ticks: 8`, `retarget_margin: 0.5` | P-0 adds (CR-§7.5 measured it once) |
 | `mfield`, `mfEvery` 8, `mfRounds` 3, `mfRanks` 3, `mfSpill`, `mfHard` | engagement field switch, rebuild period, rounds, rows, spill, hard stamping | consts, field always on; rounds capped at one per tick (CR-§8) | P-0 adds each |
+| `steering` | layer 3 master switch (ablation only) | not switchable in Rust | P-0 adds |
 | `queueGap` 0.15, `gapFill`, `routeOwnsHold`, `closeUp` | standing-row gap, gap offers, holders in route grid, close-up (off) | consts; `closeUp` is off in the prototype and is **deleted** unless P-0 shows a use | P-0 adds |
 
 ## 6. Prototype steps before Rust
@@ -257,7 +258,7 @@ with a regression elsewhere).
 
 | Step | Covers | New algorithm? | Pre-registered criteria |
 |---|---|---|---|
-| **P-0** | Ablation rows for the 15 tunables without one (§5.2); delete tunables that change nothing | no (measurement) | each row run on dev + `held(777, 3)` as `run.js ablate`; "changes nothing" = every family metric within run-to-run identity (the prototype is deterministic, so any change counts) |
+| **P-0** | Ablation rows for the 19 tunables without one (the `steering` master switch included) (§5.2); delete tunables that change nothing | no (measurement) | each row run on dev + `held(777, 3)` as `run.js ablate`; "changes nothing" = every family metric within run-to-run identity (the prototype is deterministic, so any change counts) |
 | **P-1** | Coarse route level (D-4): arm (a) navmesh-channel corridor, arm (b) 16×16 tile portal graph; both with fields only inside the corridor, cached by (belief version, goal cell, radius class), built from a cells-expanded budget; "not ready → steer straight" | **yes** | on a 256×256 map with the canyon's features scaled and the 400-unit choke: cells expanded per order ≤ 10 % of a full-map field; worst tick ≤ budget; every existing scenario within §9.4; route length within 5 % of the full-map field's; tie → (a). Arm (a) models the navmesh as a JS port of a CDT corridor over the same obstacles (no claim beyond corridor shape) |
 | **P-2** | Unit–structure radius smaller than unit–unit radius; Follow and Patrol orders | Follow/Patrol: **no** — they compose existing layers (goal = followed unit's predicted position; patrol = alternating move goals) and port 5.0.14 rules already in the code (`follow.rs`); the radius split **yes** (route classes and clamp by terrain radius, contact by collision radius) | radius split: `t_mixed` with big units of terrain radius < collision radius pass gaps the terrain radius fits and no others; all scenarios within §9.4. Follow/Patrol get Rust scenario tests only (§8.3) |
 | **P-3** | Turn rates, non-instant acceleration (workers), B-92's lateral-acceleration friction circle | **yes** (they change steering's feasible set) | with each unit's `turn_rate`/`acceleration`/lateral limit from a sample of catalog rows: reversals and side flips per family ≤ 1.2× the baseline, no new incomplete case, no scenario's completion time worse than 1.15×; record the B-92 effect per family |
