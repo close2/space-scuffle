@@ -7,7 +7,7 @@
 (function (root) {
   const DT = 1 / 25, Q = 4096, CS = 0.25, INF = 0x3fffffff;
   const P = { // tunables (ablated in run.js)
-    retarget: true, closeUp: false, gapFill: true, routeOwnsHold: true, mfield: true, mfEvery: 8, mfRounds: 3, mfRanks: 3, mfSpill: true, mfHard: true, queueGap: 0.15, look: 3.0,          // steering look-ahead (world units)
+    retarget: true, gapFill: true, routeOwnsHold: true, mfield: true, mfEvery: 8, mfRounds: 3, mfRanks: 3, mfSpill: true, mfHard: true, look: 3.0,          // steering look-ahead (world units)
     margin: 0.06,       // extra clearance when walking around a unit
     soft: 0.12,         // overlap allowed between two *moving* friends (fraction of radius sum)
     wallK: 1.5,         // wall-proximity cost multiplier in fields
@@ -280,7 +280,7 @@
         if (!u.slot || u.slot.T !== T) { if (!this.slotReq(u, T)) { // ring full: look elsewhere, else queue calmly
             if ((u.id + this.tick) % 8 === 0 && u.order.kind !== 'attack') { const o = this.acquire(u, u.type.acq + 6, true); if (o && o !== T) { u.target = o; return this.pursue(u, o); } }
             u.noDetour = true; u.waitT = (u.waitT || 0) + 1;
-            if (P.closeUp ? (d <= reach + 0.3 || u.blocked > 4) : (d <= reach + 2 * u.type.r + 1.2 || u.blocked > 4 || (u.pm === 'wait' && d <= reach + 8))) { u.mode = 'wait'; u.want = 0; u.blocked = 0; return; }
+            if (d <= reach + 2 * u.type.r + 1.2 || u.blocked > 4 || (u.pm === 'wait' && d <= reach + 8)) { u.mode = 'wait'; u.want = 0; u.blocked = 0; return; }
           } }
         if (u.slot) { const e = u.slot.e, lead = Math.min(1, d / u.type.speed) * P.lead; gx = T.x + T.ax * lead + u.slot.rho * Math.cos(e.a); gy = T.y + T.ay * lead + u.slot.rho * Math.sin(e.a); const da = angd(e.a, Math.atan2(u.y - T.y, u.x - T.x)); u.sideHint = Math.abs(da) > 0.15 ? (da > 0 ? -1 : 1) : 0;
           for (const st of this.statics(u, T, u.slot.rho)) if (Math.abs(angd(st.a, e.a)) < st.hw + e.hw * 0.5) { u.noProg = 99; break; }
@@ -431,7 +431,7 @@
       if (u.trapUntil > this.tick) { u.mode = 'wait'; return; } // boxed in by bodies that will not move: stand calmly, retry later
       let speed = u.want; const pa = Math.atan2(u.pdy, u.pdx), ur = u.type.r, iv = [];
       const nb = this.near(u, P.look + ur + 1.3, this._nb || (this._nb = []));
-      let arriveHere = false, hitAny = false, hitHard = false, hitMin = 1e9, touch = false;
+      let arriveHere = false, hitAny = false, hitHard = false, hitMin = 1e9;
       this.c.steerU++;
       for (const o of nb) {
         this.c.steerN++; const cx = o.x - u.x, cy = o.y - u.y, d = Math.hypot(cx, cy); let R = ur + o.type.r + P.margin; if (d - R > P.look) continue; this.c.steerI++;
@@ -448,7 +448,6 @@
         if (kind === 1 && u.fg && P.mfHard) continue;
         if (o.hold && o !== u.target && P.routeOwnsHold) continue; // holders are in the route grid; steering must not second-guess the route
         const th = angd(Math.atan2(cy, cx), pa);
-        if (u.noDetour && P.closeUp && Math.abs(th) < 1.3 && d - ur - o.type.r < P.queueGap * 2 * ur + (u.pm === 'wait' ? 0.5 : 0)) touch = true;
         if (kind === 3 || !P.steering) {
           if (!P.follow) continue;
           const hw = Math.asin(Math.min(1, (ur + o.type.r) / Math.max(d, 1e-6))), gap = d - ur - o.type.r;
@@ -472,8 +471,7 @@
       }
       if (arriveHere) { this.arrive(u); return; }
       let ang = 0, blockedNow = false;
-      if (u.noDetour && P.closeUp) { if (touch || (hitAny && hitMin < 0.2)) { speed = 0; u.mode = 'wait'; } } // queued: close up in a straight line, advance only into free space
-      else if (hitAny && u.noDetour) { speed = 0; u.mode = 'wait'; } // queued unit: never wanders, just waits its turn
+      if (hitAny && u.noDetour) { speed = 0; u.mode = 'wait'; } // queued unit: never wanders, just waits its turn
       else if (hitAny) {
         iv.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
         const merged = (hardOnly) => { let lo = 1, hi = -1, fl = 0; // union of blocked arcs connected to direction 0
