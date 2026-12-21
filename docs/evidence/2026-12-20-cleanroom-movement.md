@@ -715,3 +715,34 @@ showcase_canyon.scmap.ron, Cleanroom|300|30782814823
 ```
 
 Wall distance rebuild, 1,025² lattice (throwaway example, not committed): 1 build 383,652,948 instructions; 11 builds 4,215,893,790 (383.2 M per build).
+
+## 5. WP-C5b-2: the large-map arrival gap (branch `cleanroom-wp7c`, plan Amendment 16)
+
+**Trace (tree `12c7bf39` plus temporary prints, not committed).** At the end of each run, a per-unit dump gave
+position, `ordered`, `idle` and `gave_up`. Under `Cleanroom` no unit gave up. All 160 non-arrivers (112 in
+`big_choke`, 48 in `big_fog`) had `ordered = false`: their `Move` ended on tick 1. They sit in a staircase across the
+start block, y − x ≥ 160 (for example `(45, 205)` … `(45, 216.4)`, `(48.8, 208.8)` …, `(56.4, 216.4)`). A print in
+`travel()` showed the route answer `Stopped`, `snapped`, distance 0. A print at `RouteLayer::route`'s start lookup
+showed no passable point within 2 steps, with the wall distance at the unit −64, −125, −186, −192 (1/64 units): the
+units stood inside rock. The map file's cells there are open level 2. `MapDocument` row 0 is the file's last row
+(row 0 of the decoded cells reads `2222…11####…`, the file's row 63), so the port was the prototype's scene mirrored
+in y.
+
+**After the fix** (`bigmap::file_cell`; harness `movement_harness --cleanroom big --pipeline <p> --jobs 2`,
+release). Summary lines and rows verbatim:
+
+```
+Cleanroom:
+big_choke cases=1 incomplete=0 rev/1k=0.40 revMax=13 flips/1k=1.02 wall/1k=10.8 stuck/1k=20.9 maxOv=0.728 ovBig=11135 enemyOv=0.000 wallPen=0.025 pushedOut=0 holdMoved=0.0000
+big_fog   cases=1 incomplete=0 rev/1k=0.34 revMax=5 flips/1k=0.72 wall/1k=9.0 stuck/1k=2.3 maxOv=0.315 ovBig=23 enemyOv=0.000 wallPen=0.024 pushedOut=0 holdMoved=0.0000
+    ticks=3847 timedOut=false rev=617 revMax=13 flips=1577 wallTicks=16678 wallBefore=0 wallInside=0 stuckTicks=32236 stillTravel=240.34 stillIdle=240.34 stillAnchored=0.00 stillHold=0.00 maxOv=0.728 ovBig=11135 enemyOv=0.000 wallPen=0.025 pushedOutAll=0 arrived=400/400 units=400
+    ticks=2454 timedOut=false rev=101 revMax=5 flips=213 wallTicks=2652 wallBefore=0 wallInside=0 stuckTicks=691 stillTravel=45.82 stillIdle=45.82 stillAnchored=0.00 stillHold=0.00 maxOv=0.315 ovBig=23 enemyOv=0.000 wallPen=0.024 pushedOutAll=0 arrived=120/120 revealTick=1271 frozenTicks=9 units=120
+Horizon (information only):
+big_choke cases=1 incomplete=0 rev/1k=1.84 revMax=23 flips/1k=4.38 wall/1k=30.2 stuck/1k=3.5 maxOv=0.461 ovBig=4064 enemyOv=0.000 wallPen=0.000 pushedOut=0 holdMoved=0.0000
+big_fog   cases=1 incomplete=0 rev/1k=6.32 revMax=67 flips/1k=10.25 wall/1k=63.4 stuck/1k=11.6 maxOv=0.412 ovBig=206 enemyOv=0.000 wallPen=0.000 pushedOut=0 holdMoved=0.0000
+    ticks=2152 timedOut=false rev=1584 revMax=23 flips=3771 wallTicks=25988 wallBefore=0 wallInside=0 stuckTicks=3043 stillTravel=2883.91 stillIdle=2883.91 stillAnchored=0.00 stillHold=0.00 maxOv=0.461 ovBig=4064 enemyOv=0.000 wallPen=0.000 pushedOutAll=0 arrived=400/400 units=400
+    ticks=2397 timedOut=false rev=1817 revMax=67 flips=2949 wallTicks=18237 wallBefore=0 wallInside=0 stuckTicks=3330 stillTravel=491.48 stillIdle=491.48 stillAnchored=0.00 stillHold=0.00 maxOv=0.412 ovBig=206 enemyOv=0.000 wallPen=0.000 pushedOutAll=0 arrived=120/120 revealTick=0 frozenTicks=715 units=120
+```
+
+Prototype reference (unchanged, §P-1.3 tile arm): `big_choke` 3,835 ticks, 400/400 through; `big_fog` 2,444 ticks,
+120/120 arrived. The wall-clock times were 139 s (`Cleanroom`) and 254 s (`Horizon`) at a load of about 140.

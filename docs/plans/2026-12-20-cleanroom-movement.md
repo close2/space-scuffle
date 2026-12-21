@@ -1128,7 +1128,8 @@ byte-identical harness output before and after it, and the golden replays are un
   and maxOv 0.996, and `big_fog` after 1,771 ticks with 72/120 arrived. The prototype's P-1 tile arm: `big_choke`
   3,835 ticks with 400/400 through, `big_fog` 2,444 ticks with 120/120 arrived. `Horizon` on the same port also leaves
   about 284/400 and 68/120 without arriving, which points first at the port of the scene (connectivity after the cliff
-  shift, or the split structures), then at arrival. Diagnose before the 256×256 rows are judged.
+  shift, or the split structures), then at arrival. Diagnose before the 256×256 rows are judged. **Resolved by
+  Amendment 16:** the port mirrored the canyon top to bottom; corrected, both pipelines arrive 400/400 and 120/120.
 - **A14-7. Wall distance per belief change (A9-5).** A whole rebuild on the 256×256 map (1,025² lattice) costs
   383 M user-space instructions, about 66 ms at the benchmark host's 5.8 G/s. That is a spike of more than one tick's
   real-time budget on each belief change. The incremental EDT stays out of scope (A9-5). WP-C7 measures whether the
@@ -1155,3 +1156,40 @@ byte-identical harness output before and after it, and the golden replays are un
 
   Recorded in `DESIGN.md` §5. `Cleanroom` is not the default pipeline, so CI's 25 ticks/s floor reaches it only through the
   new clean-room choke row. That row needs fewer instructions per tick than the shipped rows CI already passes.
+
+## Amendment 16 (WP-C5b-2, 2026-12-21, branch `cleanroom-wp7c`): the large-map arrival gap was the port's mirror
+
+- **A16-1. Cause (trace, evidence §5).** Every unit that did not arrive under `Cleanroom` had **never held an order**:
+  112 of 400 in `big_choke` and 48 of 120 in `big_fog`, all from the far side of the start block (y − x ≥ 160). Their
+  `Move` ended on the first tick as arrived. The route layer found no passable lattice point within
+  `START_SEARCH_REACH` (2 steps) of them (the prototype's `route()` does the same) and answered `Stopped` with distance 0.
+  The wall distance there was −1 to −3 world units: they stood **inside rock**. The canyon cells under the block are
+  open level-2 ground in the map file. `bigmap.rs` read `MapDocument::cells` by their own y, but the decoder stores the
+  file's first (north) row at `y = height − 1` (`sim_map::map_format`). The prototype reads the file's row index as y.
+  So the port was the prototype's scene mirrored top to bottom. That put the north-west rock band across the start
+  block, and the goal on the high ground next to the mirrored south-east band. `Horizon` on that port spawned the same
+  units in rock (wallPen 1.75) and timed out. Not the cliff shift, not the split structures, not arrival, not the
+  budget.
+- **A16-2. Fix (harness only).** `bigmap::file_cell` reads the decoded cells in the file's row order. In the corrected
+  scene, `big_fog`'s three structures stand whole on open ground. A14-6's "split round the rock" deviation and
+  `free_pieces` are removed: a structure on rock would now be refused loudly. Two new unit tests pin the orientation
+  (rock of the file's first and last rows; no unit, start or goal in a wall) and the whole structures. No other scene,
+  set or pipeline file changed.
+- **A16-3. Re-measured once (release, evidence §5).** `Cleanroom`: `big_choke` 3,847 ticks, 400/400 arrived, rev/1k
+  0.40, revMax 13, maxOv 0.728. `big_fog` 2,454 ticks, 120/120, rev/1k 0.34, revMax 5, reveal at tick 1,271. Prototype
+  tile arm: 3,835 ticks 400/400 through, and 2,444 ticks 120/120. `Horizon` (information only): 2,152 ticks 400/400,
+  and 2,397 ticks 120/120. Not judged here. The 256×256 rows join the WP-C7/WP-C8 verdicts with these numbers. The
+  choke's stuck/1k (20.9) and ovBig (11,135) are the next large-map figures to read.
+- **A16-4. B-419 (open, recorded, not fixed here).** Under `Cleanroom`, a `Move` whose unit has no passable point of
+  its radius class within two lattice steps ends at once and counts as **arrived**. That covers a unit standing in
+  rock of its player's belief, for example a remembered structure that is gone. No `RouteOutcome` is raised. The
+  prototype's `route()` behaves the same, so the port is faithful, but the failure is silent. Minimal fix (for the
+  route-layer owner, WP-C7, or a later round): answer that case with `RouteOutcomeKind::NoProgress`, give the order up
+  visibly, and let the clamp's projection free the unit first. A unit spawned or uncovered in rock then either walks
+  or is reported.
+- **A16-5. `big_multi` stays unported.** It is not cheap: its candidate filter (`wdAt ≥ 6.5`, radius-1 labels of the
+  prototype grid with half-unit cliff walls) would need a lattice-exact port of the prototype's wall distance to draw
+  the same scenes. Deferred as in A14-6.
+- **A16-6. Numbers.** Amendment 16 and B-419 used. Q0267 and test seeds 9,700,150+ not used (no owner decision, no test
+  seed played).
+
