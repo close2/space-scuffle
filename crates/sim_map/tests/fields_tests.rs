@@ -389,8 +389,9 @@ fn a_one_cell_gap_fits_half_unit_radii_and_closes_for_larger_ones() -> TestResul
 /// `x − y = 0` and `5`: 5/√2 steps, 0.884 world units apart, wider than a radius-0.375 body
 /// (0.75) and narrower than a radius-0.5 one (1.0). On the quarter lattice the middle lines
 /// lie √2 steps (22/64 stored) from the walls: at least 24/64 less the tolerance, below 32/64
-/// less it. An axis-aligned gap cannot separate the two classes on this lattice (its stored
-/// distances are whole steps, 16/64 or 32/64), so the channel is diagonal.
+/// less it; the crest midpoints between them hold 28/64, below 32/64 less it too. An
+/// axis-aligned gap separates the classes through its crests
+/// (`exact_fit_gaps_connect_their_class_at_every_radius`); this channel pins a diagonal one.
 fn diagonal_channel() -> Result<WallDistanceField, FieldError> {
     let lattice = FineLattice::with_points(61, 61)?;
     let mut mask = WallMask::open(lattice);
@@ -530,7 +531,8 @@ fn reference_costs(field: &WallDistanceField, radius: RadiusClass, goal: u32) ->
     let n = u32::try_from(lattice.len()).unwrap_or(0);
     let passable = |p: u32| {
         let v = i32::from(field.value(p));
-        v > 0 && v >= radius.clearance() - CLEARANCE_TOLERANCE
+        let need = radius.clearance() - CLEARANCE_TOLERANCE;
+        v > 0 && (v >= need || field.passage_value(p) >= need)
     };
     let mut cost = vec![None::<u32>; lattice.len()];
     cost[goal as usize] = Some(0);
@@ -773,5 +775,153 @@ fn a_zero_gradient_inside_a_wall_escapes_towards_the_previous_position() -> Test
     assert_eq!(fixed.source, EscapeSource::Fallback);
     let by_fallback = field.project_out(centre, 16, centre, -SimVec2::X_AXIS, 16);
     assert!(by_fallback.cleared && by_fallback.position.x < SimScalar::from_i32(5));
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------------------------
+// Crests: exact fits an odd number of quarter cells wide (B-439)
+// ---------------------------------------------------------------------------------------------
+
+/// A 41×41-point lattice split by a wall line of points at row 20, open for `gap` quarter cells:
+/// wall points up to column 16 and from column `16 + gap`.
+fn gap_line(gap: u32) -> Result<WallDistanceField, FieldError> {
+    let lattice = FineLattice::with_points(41, 41)?;
+    let mut mask = WallMask::open(lattice);
+    for x in (0..=16).chain(16 + gap..41) {
+        mask.set(20 * 41 + x);
+    }
+    Ok(WallDistanceField::build(&mask))
+}
+
+/// B-439 (plan `2026-12-20-cleanroom-movement` Amendment 24 (C8c)): at radii 0.375, 0.5, 0.625,
+/// 0.75 and 1.0 a gap exactly `2r` wide connects the class, its midline samples exactly `r` and
+/// a disc of the class traces straight through it, whether the gap is an odd or an even number
+/// of quarter cells. A gap one quarter cell narrower, and a disc larger than the class by more
+/// than [`CLEARANCE_TOLERANCE`], are refused.
+#[test]
+fn exact_fit_gaps_connect_their_class_at_every_radius() -> TestResult {
+    for eighths in [3_i64, 4, 5, 6, 8] {
+        let class = RadiusClass::from_terrain_radius(SimScalar::from_raw(eighths << 29))?;
+        let gap = u32::try_from(eighths)?;
+        let exact = gap_line(gap)?;
+        let narrower = gap_line(gap - 1)?;
+        // Column 16 is 256/64; a quarter cell is 16/64, so the midline is 8/64 per quarter on.
+        let mid = 256 + 8 * eighths;
+        let (below, above) = (sixty_fourth(mid, 128), sixty_fourth(mid, 512));
+        let label = format!("r {eighths}/8, gap {gap} quarter cells");
+        assert_eq!(ComponentLabels::build(&exact, class).count(), 1, "{label}");
+        assert_eq!(
+            exact.sample(sixty_fourth(mid, 320)),
+            class.clearance(),
+            "{label}"
+        );
+        assert_eq!(
+            sphere_trace(&exact, below, above, class.clearance()),
+            Trace::Clear,
+            "{label}"
+        );
+        assert_eq!(
+            ComponentLabels::build(&narrower, class).count(),
+            2,
+            "{label} − 1"
+        );
+        assert!(
+            matches!(
+                sphere_trace(&narrower, below, above, class.clearance()),
+                Trace::Blocked { .. }
+            ),
+            "{label} − 1"
+        );
+        let larger = RadiusClass::from_terrain_radius(SimScalar::from_raw(
+            (64 * eighths / 8 + i64::from(CLEARANCE_TOLERANCE) + 1) << 26,
+        ))?;
+        assert_eq!(
+            ComponentLabels::build(&exact, larger).count(),
+            2,
+            "{label}, larger"
+        );
+    }
+    Ok(())
+}
+
+/// The crest values against a float reference on seeded masks of random wall points: [`WallDistanceField::passage_value`]
+/// is the stored value, raised to the floored brute-force distance (to the wall points and the
+/// segments between 4-adjacent ones) of each edge midpoint between two open points that is
+/// farther from the walls than both ends; and the sample at such a midpoint is that distance.
+#[test]
+fn passage_values_match_brute_force_midpoint_distances() -> TestResult {
+    let mut crests = 0_u32;
+    for seed in 0..6_u64 {
+        // Random wall points, not cells: cell walls make only whole-cell gaps, whose midlines
+        // are lattice points; points make gaps of every width.
+        let mut mask = WallMask::open(FineLattice::with_points(33, 25)?);
+        let mut state = 0x5eed_0439_u64 + seed;
+        for p in 0..33 * 25 {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            if (state >> 58) < 5 {
+                mask.set(p);
+            }
+        }
+        let field = WallDistanceField::build(&mask);
+        let lattice = field.lattice();
+        let n = u32::try_from(lattice.len())?;
+        // Wall points and the midpoints of 4-adjacent wall pairs: at an edge midpoint these give
+        // the distance to the wall segments exactly (the field's documented rule).
+        let mut walls: Vec<(f64, f64)> = Vec::new();
+        for q in (0..n).filter(|&q| mask.is_wall(q)) {
+            let (x, y) = lattice.coords(q);
+            let (fx, fy) = (f64::from(x), f64::from(y));
+            walls.push((fx, fy));
+            for (dx, dy) in [(1_i64, 0_i64), (0, 1)] {
+                let next = lattice.index(i64::from(x) + dx, i64::from(y) + dy);
+                if next.is_some_and(|r| mask.is_wall(r)) {
+                    walls.push((fx + 0.5 * dx as f64, fy + 0.5 * dy as f64));
+                }
+            }
+        }
+        let midpoint = |x: f64, y: f64| -> i64 {
+            let d = walls
+                .iter()
+                .map(|&(wx, wy)| (x - wx).hypot(y - wy))
+                .fold(f64::INFINITY, f64::min);
+            (16.0 * d).floor() as i64
+        };
+        for p in 0..n {
+            let here = i64::from(field.value(p));
+            if here <= 0 || here == i64::from(i16::MAX) {
+                continue;
+            }
+            let (px, py) = lattice.coords(p);
+            let mut want = here;
+            for (dx, dy) in [(1_i64, 0_i64), (-1, 0), (0, 1), (0, -1)] {
+                let Some(q) = lattice.index(i64::from(px) + dx, i64::from(py) + dy) else {
+                    continue;
+                };
+                let there = i64::from(field.value(q));
+                if there <= 0 {
+                    continue;
+                }
+                let (mx, my) = (
+                    f64::from(px) + 0.5 * dx as f64,
+                    f64::from(py) + 0.5 * dy as f64,
+                );
+                let m = midpoint(mx, my);
+                if m > here.max(there) {
+                    want = want.max(m);
+                    crests += 1;
+                    let at = sixty_fourth((64.0 * mx / 4.0) as i64, (64.0 * my / 4.0) as i64);
+                    assert_eq!(i64::from(field.sample(at)), m, "crest sample, seed {seed}");
+                }
+            }
+            assert_eq!(
+                i64::from(field.passage_value(p)),
+                want,
+                "point {p}, seed {seed}"
+            );
+        }
+    }
+    assert!(crests > 100, "only {crests} crest edges checked");
     Ok(())
 }

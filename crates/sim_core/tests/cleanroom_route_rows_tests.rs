@@ -475,20 +475,15 @@ fn beside_belief(
     Ok((map, known))
 }
 
-/// Radii, in eighths, whose exact-fit passage of the constructed layout the route refuses (bug
-/// B-439): the passage is `2r` = 0.75 or 1.25 wide, an odd number of quarter cells, so its
-/// midline lies between lattice points and its best point stores `16·⌊q/2⌋`/64 (16/64 or
-/// 32/64), below the class's passable value (`64r` − 3: 21/64, 37/64). Radius 1 (a two-cell
-/// passage, midline on the lattice) passes.
-const B439_EIGHTHS: [i32; 2] = [3, 5];
-
 /// B-141 class E (a zero-room pinch), B-255 and B-258 (free vertices beside a wall, the clamp's
 /// far exit) and B-397 (an exact-fit gate split by a free vertex), on their own constructed
 /// layout: every start of `free_vertices_beside_a_wall_stay_points` (eight symmetries, radii
 /// 3/8, 5/8 and 1, unknown squares of side 2 to 4 at every row below the passage) walks through
 /// the exact-fit passage to its far end, at most 1.01 times the navmesh's route on the same
-/// believed map, except the radii of [`B439_EIGHTHS`], whose every case is refused (B-439). Under `Cleanroom` the unknown square is not part of the belief, so no free
-/// vertex exists; the passage is what the rows' routes failed at.
+/// believed map. Radii 3/8 and 5/8 make a passage an odd number of quarter cells wide (0.75,
+/// 1.25), whose midline lies between lattice points: the route passes it through its crest
+/// edges (B-439, fixed; plan Amendment 24 (C8c)). Under `Cleanroom` the unknown square is not
+/// part of the belief, so no free vertex exists; the passage is what the rows' routes failed at.
 #[test]
 fn the_exact_fit_passage_beside_a_wall_is_walked_through() -> TestResult {
     let (mut cases, mut worst) = (0_u32, 0.0_f64);
@@ -555,15 +550,65 @@ fn the_exact_fit_passage_beside_a_wall_is_walked_through() -> TestResult {
     }
     eprintln!("exact-fit passage: {cases} cases, worst {worst:.4} of the navmesh route");
     assert!(cases >= 8 * 3 * 10, "only {cases} cases fit at the start");
-    // B-439: every case of the pinned radii is refused; when the route admits them, this turns
-    // red and the list is emptied with the row.
-    assert!(
-        passed.iter().all(|e| !B439_EIGHTHS.contains(e)),
-        "B-439's radii pass now: {passed:?}"
-    );
-    assert!(
-        refused.iter().all(|e| B439_EIGHTHS.contains(e)),
-        "a radius outside B-439 is refused: {refused:?}"
-    );
+    // B-439 (fixed): no radius is refused, the odd-quarter exact fits included.
+    assert!(refused.is_empty(), "exact fits refused: {refused:?}");
+    Ok(())
+}
+
+/// Radii of B-439's regression, in eighths: 0.375, 0.5, 0.625, 0.75 and 1.0. Their exact-fit
+/// gaps are 3, 4, 5, 6 and 8 quarter cells wide, odd and even.
+const EXACT_FIT_EIGHTHS: [i32; 5] = [3, 4, 5, 6, 8];
+
+/// A 41×41-point lattice (10 world units) split by a wall line of points at row 20, open for
+/// `gap` quarter cells: wall points up to column 16 and from column `16 + gap`.
+fn gap_line(gap: u32) -> Result<WallMask, Box<dyn std::error::Error>> {
+    let lattice = sim_map::fields::FineLattice::with_points(41, 41)?;
+    let mut mask = WallMask::open(lattice);
+    for x in (0..=16).chain(16 + gap..41) {
+        mask.set(20 * 41 + x);
+    }
+    Ok(mask)
+}
+
+/// Walks a point of terrain radius `eighths`/8 from below the wall line of [`gap_line`] to the
+/// point above it on the gap's midline.
+fn walk_gap(gap: u32, eighths: i32) -> Result<Walked, Box<dyn std::error::Error>> {
+    let radius = SimScalar::from_raw(i64::from(eighths) << 29);
+    let class = RadiusClass::from_terrain_radius(radius)?;
+    let mut layer = RouteLayer::new(
+        &gap_line(gap)?,
+        RadiusClasses::from_radii([radius])?,
+        1,
+        RouteBudget::Unlimited,
+    )?;
+    // The midline, in eighths of a unit: column 16 is 4 units, a quarter cell is two eighths.
+    let mid = 32 + i64::from(gap);
+    let eighth = |v: i64| SimScalar::from_raw(v << 29);
+    let start = SimVec2::new(eighth(mid - 9), eighth(16));
+    let goal = SimVec2::new(eighth(mid), eighth(64));
+    Ok(walk(&mut layer, class, start, goal, 2000, |_| {})?)
+}
+
+/// B-439 regression (fixed; plan Amendment 24 (C8c)): at every radius of
+/// [`EXACT_FIT_EIGHTHS`], a gap exactly `2r` wide is walked through, whether its width is an
+/// odd or an even number of quarter cells; a gap one quarter cell narrower (the next narrower
+/// gap the lattice can hold) is refused: the goal snaps to the near side.
+#[test]
+fn exact_fit_gaps_pass_at_every_radius_and_a_narrower_gap_is_refused() -> TestResult {
+    for eighths in EXACT_FIT_EIGHTHS {
+        let gap = eighths.unsigned_abs();
+        let walked = walk_gap(gap, eighths)?;
+        assert!(
+            matches!(walked, Walked::Reached { .. }),
+            "r {eighths}/8: the exact-fit gap of {gap} quarter cells is not walked: {walked:?}"
+        );
+        let narrower = walk_gap(gap - 1, eighths)?;
+        assert_eq!(
+            narrower,
+            Walked::Snapped,
+            "r {eighths}/8: a gap of {} quarter cells is admitted",
+            gap - 1
+        );
+    }
     Ok(())
 }
