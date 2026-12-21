@@ -993,9 +993,7 @@ fn remembered_footprint(play: &mut Play, kind: UnitTypeId) -> Result<(), Harness
         .world
         .spawn_structure(structure_type, FOE, left, top)
         .map_err(fail)?;
-    play.world
-        .spawn_unit(kind, FOE, at(46, 2))
-        .map_err(fail)?;
+    play.world.spawn_unit(kind, FOE, at(46, 2)).map_err(fail)?;
     let scout = play.world.spawn_unit(kind, ME, at(30, 31)).map_err(fail)?;
     play.idle(4);
     if let Some(e) = play.world.entities.get_mut(&scout) {
@@ -1007,15 +1005,11 @@ fn remembered_footprint(play: &mut Play, kind: UnitTypeId) -> Result<(), Harness
     }
     play.idle(2);
     let width = side_of(&play.world);
-    let remembered = play
-        .world
-        .known_blocked_cells
-        .get(ME)
-        .is_some_and(|known| {
-            (top..top + height_cells).any(|y| {
-                (left..left + width_cells).any(|x| known.get((y * width + x) as usize) == Some(&true))
-            })
-        });
+    let remembered = play.world.known_blocked_cells.get(ME).is_some_and(|known| {
+        (top..top + height_cells).any(|y| {
+            (left..left + width_cells).any(|x| known.get((y * width + x) as usize) == Some(&true))
+        })
+    });
     let gone = !play.world.entities.contains_key(&structure);
     play.measure("belief_remembered", remembered && gone);
     let centre = SimVec2::new(
@@ -1091,7 +1085,10 @@ fn walk_outcome_with(
             let near = play
                 .position(id)
                 .is_some_and(|p| (p - goal).length() < SimScalar::from_num(2));
-            return (if near { "arrived" } else { "ended_short" }, Some(play.tick()));
+            return (
+                if near { "arrived" } else { "ended_short" },
+                Some(play.tick()),
+            );
         }
     }
     ("open", None)

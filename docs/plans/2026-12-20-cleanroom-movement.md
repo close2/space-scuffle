@@ -2813,3 +2813,31 @@ New stop rules (S-C1, S-C2, S-C4, S-C5 and S-C6 apply unchanged):
   then asserts only that every case is played.
 - Both arms: every firing case is played, and no attacker is pushed out of range (the firm rule holds at any
   look-ahead).
+
+**Results (evidence §15; raw `~/scratch/cleanroom-c8a/`).**
+
+- **A24-e1. Bar run.** `off` is byte-identical to int-5. Every Amendment 6 (a) row except surround fill holds on every
+  set in every arm. New misses (**S-C14**): 9,600,003 surround fill sum 68.0 s in `catalog` and split (bar 67.97,
+  `off` 67.8: at the edge since WP-C7b); `t_mixed {}` worst unit 7 in the split arm (cap 4; `tricky` had never been run
+  split before). Known: 9,600,004 `off` fill 56.2 (Q0269 (a)); W-5 / X-3 (Q0264 (a)). `p23` X-1 and `movers` M-1 … M-7
+  pass in all arms. `big_choke` reported (maxOv 0.870, ovBig 11,105 against `Horizon`'s 4,064).
+- **A24-e2. Cost.** One row misses C-1: 64², 12 spawner units, `Cleanroom` 18.88 M instructions per tick against
+  13.14 (1.44×) (**S-C4**). Hot spot: route-field builds for the spawned units (`portal_graph::tile_dijkstra` and
+  `cost_field::step_allowed`, 18 %) and integer square roots (22 %). Every other row is at most 1.19×; 400-unit rows
+  derive ≥ 72 ticks/s. A14-7's spike: a structure placed in an army's path costs a 71–117 ms tick on 128² and
+  230–248 ms on 256² under `Cleanroom` (Horizon 80–90 / 54–87 ms; loaded host); added to Q0261. The bench gains
+  `--structure-spike <tick>`, `--map-cells <n>` and `--units <n>` (test-support only).
+- **A24-e3. Deferred tests.** `o_transport` is compared whole; O-5 moves each lost target away and asserts the
+  pursuers' trajectories unchanged; O-6 adds the remembered-structure walker (arrives after 112 ticks); T-A3a (look 1.5
+  raises firing stalls, 4.95 → 8.39) is asserted, T-A3b (look 6: 4.95 → 2.75, the prototype rises) is recorded.
+- **A24-e4. `t_chase`.** The meter records each pushed-out count with the attacker's and target's steps. All 15 counts
+  (9 `off`, 3 `catalog`, 3 split) are an anchored attacker whose intent gives it a place in an outer row mid-cooldown and
+  walks it out of the band of a standing target, then back about three ticks later. None is a push, so S-C6 does not
+  fire, but none is a target leaving: **K-2 is not met. B-435** registered.
+  `cleanroom_family_tests::t_chase_counts_no_push` asserts no push and bounds the counts per arm.
+- **A24-e5. B-420.** The case's worst unit is 4 (`off`) / 2 (`catalog`, split) on the merged tree; WP-C8c closes it.
+- **A24-e6. Verdict: no switch.** K-1 (S-C14), K-2 (B-435) and K-3 (S-C4) are not met. Per the stop rules, the next
+  step is one amendment (25) that traces the two S-C14 misses against the prototype, fixes B-435, and makes one cost
+  round on the spawner row's named hot spot; then WP-C8a's run is repeated on that tree. WP-C8b and WP-C8c may run
+  meanwhile (measurement and rows only). Numbers: B-435 used; B-436 and Q0275 unused; seeds 9,700,800–801 unspent.
+

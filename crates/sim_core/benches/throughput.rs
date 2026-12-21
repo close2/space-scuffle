@@ -1322,7 +1322,9 @@ impl SpikeProbe {
             self.structure = Some(world.spawn_structure(kind, PlayerId(1), corner, corner)?);
         }
         if step == self.at + SPIKE_LIFETIME_TICKS {
-            let id = self.structure.ok_or("the spike structure was never placed")?;
+            let id = self
+                .structure
+                .ok_or("the spike structure was never placed")?;
             world
                 .entities
                 .get_mut(&id)
@@ -1394,6 +1396,8 @@ struct Options {
     /// The flat map side every selected row runs on (`--map-cells <n>`), applied after
     /// `--scenario` selects by the table's label.
     map_cells: Option<u32>,
+    /// Keeps only the rows of this many units (`--units <n>`), since a label names no count.
+    units: Option<u32>,
 }
 
 /// The value after `flag`, parsed, or an error naming the flag and what it needs.
@@ -1444,8 +1448,14 @@ fn options_from_args(args: impl IntoIterator<Item = String>) -> Result<Options, 
                 );
             }
             "--structure-spike" => {
-                options.structure_spike =
-                    Some(flag_value(&mut args, "--structure-spike", "a measured tick")?);
+                options.structure_spike = Some(flag_value(
+                    &mut args,
+                    "--structure-spike",
+                    "a measured tick",
+                )?);
+            }
+            "--units" => {
+                options.units = Some(flag_value(&mut args, "--units", "a unit count")?);
             }
             "--map-cells" => {
                 options.map_cells = Some(flag_value(&mut args, "--map-cells", "a map side")?);
@@ -1454,7 +1464,7 @@ fn options_from_args(args: impl IntoIterator<Item = String>) -> Result<Options, 
                 return Err(format!(
                     "unknown argument `{other}`; expected --floor <n>, --search-shadow <cap>, \
                      --scenario <label>, --ticks <n>, --repeats <n>, --pipeline <name>, \
-                     --structure-spike <tick> or --map-cells <n>"
+                     --structure-spike <tick>, --map-cells <n> or --units <n>"
                 )
                 .into())
             }
@@ -1525,6 +1535,12 @@ fn main() -> Result<(), Box<dyn Error>> {
             .retain(|scenario| scenario.label() == *label);
         if config.scenarios.is_empty() {
             return Err(format!("--scenario {label}: no row of the table has that label").into());
+        }
+    }
+    if let Some(units) = options.units {
+        config.scenarios.retain(|scenario| scenario.units == units);
+        if config.scenarios.is_empty() {
+            return Err(format!("--units {units}: no selected row has that many units").into());
         }
     }
     if let Some(side) = options.map_cells {

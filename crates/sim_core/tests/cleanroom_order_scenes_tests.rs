@@ -84,7 +84,11 @@ fn larva_stay_on_creep() -> TestResult {
 fn fog_lost_orders_end_without_reading_the_unseen_target() -> TestResult {
     passes("o_fog")?;
     let cleanroom = run_scene("o_fog", MovementPipeline::Cleanroom)?;
-    assert_eq!(cleanroom.get("relocated"), Some("2"), "both targets lost and moved");
+    assert_eq!(
+        cleanroom.get("relocated"),
+        Some("2"),
+        "both targets lost and moved"
+    );
     assert_eq!(cleanroom.get("trajectory_kept"), Some("true"));
     Ok(())
 }
@@ -108,7 +112,10 @@ fn a_transport_loads_flies_and_unloads_as_under_horizon() -> TestResult {
     passes("o_transport")?;
     let (cleanroom, horizon) = both("o_transport")?;
     for key in ["loaded1", "unload1", "loaded2", "unload2", "aboard"] {
-        assert!(cleanroom.get(key).is_some_and(|v| v != "-"), "{key} happened");
+        assert!(
+            cleanroom.get(key).is_some_and(|v| v != "-"),
+            "{key} happened"
+        );
         assert_eq!(cleanroom.get(key), horizon.get(key), "{key}");
     }
     Ok(())

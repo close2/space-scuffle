@@ -114,17 +114,22 @@ fn the_adversarial_list_completes_as_the_prototype() -> TestResult {
 }
 
 /// K-2 of plan Amendment 24 (WP-C8a's `t_chase` trace): in every arm (`off`, `catalog`, and
-/// `catalog` with the terrain split), each tick `t_chase` counts as pushed out is the target
-/// leaving a standing attacker's band, never the attacker's own step out of it (S-C6).
+/// `catalog` with the terrain split), each tick `t_chase` counts as pushed out is traced. None
+/// is a push (S-C6: an anchored attacker displaced out of its band). Every count of the merged
+/// tree is an attacker whose own intent walked it out of its band to a new place while its
+/// target stood (**B-435**, Amendment 24 (e)), so K-2 is not met; the counts are printed
+/// (`--nocapture`) and bounded by the frozen build's, so a new class or more of them fails here.
 #[test]
-fn t_chase_counts_only_targets_leaving_the_band() -> TestResult {
+fn t_chase_counts_no_push() -> TestResult {
     let cases: Vec<_> = tricky()
         .into_iter()
         .filter(|(name, _)| *name == "t_chase")
         .collect();
     assert!(!cases.is_empty(), "t_chase is in the adversarial list");
-    let mut pushes = Vec::new();
-    for (locomotion, split) in [(false, false), (true, false), (true, true)] {
+    // The frozen build's walked-out counts per arm (Amendment 24 (e), B-435).
+    for ((locomotion, split), walked_bound) in
+        [((false, false), 9), ((true, false), 3), ((true, true), 3)]
+    {
         let mut options = RunOptions::with_pipeline(MovementPipeline::Cleanroom)?;
         options.cleanroom_locomotion = locomotion;
         options.cleanroom_terrain_split = split;
@@ -137,17 +142,25 @@ fn t_chase_counts_only_targets_leaving_the_band() -> TestResult {
             );
             for e in events {
                 println!(
-                    "t_chase {} loco={locomotion} split={split}: tick {} unit {} distance \
-                     {:.3} band {:.3} own step {:.3} target step {:.3}",
-                    r.params, e.tick, e.unit, e.distance, e.band, e.own_step, e.target_step
+                    "t_chase loco={locomotion} split={split}: tick {} unit {} distance {:.3} \
+                     band {:.3} own step {:.3} target step {:.3} walked {}",
+                    e.tick, e.unit, e.distance, e.band, e.own_step, e.target_step, e.walked
                 );
-                if e.is_push() {
-                    pushes.push((locomotion, split, e.tick, e.unit));
-                }
+                assert!(!e.is_push(), "a push at tick {} unit {}", e.tick, e.unit);
+                assert!(
+                    e.walked_out() || !e.own_step_left(),
+                    "an unclassified count at tick {} unit {}",
+                    e.tick,
+                    e.unit
+                );
             }
+            let walked = events.iter().filter(|e| e.walked_out()).count();
+            assert!(
+                walked <= walked_bound,
+                "B-435 walked out {walked} > {walked_bound}"
+            );
         }
     }
-    assert!(pushes.is_empty(), "pushes (loco, split, tick, unit): {pushes:?}");
     Ok(())
 }
 

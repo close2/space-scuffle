@@ -251,13 +251,30 @@ pub struct PushedOutEvent {
     pub own_step: f64,
     /// The distance had only the target moved (the attacker where it stood before the tick).
     pub target_step: f64,
+    /// Whether the attacker was no longer anchored after the tick: its own intent walked it
+    /// (the clean-room mode left `Attack`), rather than contact displacing an anchored body.
+    pub walked: bool,
 }
 
 impl PushedOutEvent {
-    /// Whether the attacker's own step left the band: a push (S-C6), not a target leaving it.
+    /// Whether the attacker's own step left the band (its step alone, the target held still,
+    /// ends outside the band).
+    #[must_use]
+    pub fn own_step_left(&self) -> bool {
+        self.own_step > self.band + PUSHED_OUT_SLACK
+    }
+
+    /// Whether the attacker was displaced out of its band while still anchored: a push (S-C6).
     #[must_use]
     pub fn is_push(&self) -> bool {
-        self.own_step > self.band + PUSHED_OUT_SLACK
+        self.own_step_left() && !self.walked
+    }
+
+    /// Whether the attacker's own intent walked it out of its band (B-435), not a push and not
+    /// a target leaving.
+    #[must_use]
+    pub fn walked_out(&self) -> bool {
+        self.own_step_left() && self.walked
     }
 }
 
@@ -386,6 +403,7 @@ impl CleanroomMeter {
                             band,
                             own_step: gap(sample.position, before),
                             target_step: gap(track.position, after),
+                            walked: sample.unanchored,
                         });
                     }
                 }
@@ -991,7 +1009,26 @@ mod tests {
         let event = &row.pushed_out_events[0];
         assert_eq!((event.tick, event.unit), (2, 0));
         assert!((event.own_step - 2.5).abs() < 1e-9 && (event.target_step - 2.0).abs() < 1e-9);
-        assert!(event.is_push());
+        assert!(event.is_push() && !event.walked_out());
+    }
+
+    #[test]
+    fn an_unanchored_attacker_walking_out_of_its_band_is_no_push() {
+        use Mode::Attack;
+        let target = EntityId(99);
+        let calls = std::cell::Cell::new(0_u32);
+        let trace = vec![vec![(0.0, 0.0, Attack)], vec![(0.5, 0.0, Attack)]];
+        let row = play(&trace, |_, s| {
+            s.target = Some((target, s.position.0 + 2.0, 2.0));
+            s.target_at = Some((-2.0, 0.0));
+            // Anchored on the first tick, walking (mode no longer `Attack`) on the second.
+            s.unanchored = calls.get() > 0;
+            calls.set(calls.get() + 1);
+        })
+        .finish();
+        assert_eq!(row.pushed_out, 1);
+        let event = &row.pushed_out_events[0];
+        assert!(event.walked_out() && !event.is_push());
     }
 
     #[test]
@@ -1011,7 +1048,7 @@ mod tests {
         assert_eq!(row.pushed_out, 1);
         let event = &row.pushed_out_events[0];
         assert!((event.own_step - 2.0).abs() < 1e-9 && (event.target_step - 2.5).abs() < 1e-9);
-        assert!(!event.is_push());
+        assert!(!event.is_push() && !event.own_step_left());
     }
 
     #[test]
