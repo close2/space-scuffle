@@ -18,6 +18,14 @@
 //! binary and recorded in the evidence file; no test plays them whole (a debug run of 400 units
 //! for some 3,800 ticks is far beyond a test's budget).
 //!
+//! # Rows as the prototype reads them
+//! The prototype takes the map file's row index as y; [`MapDocument`] decodes the first row
+//! (north) to `y = height − 1`. [`file_cell`] reads the decoded cells back in file-row order, so
+//! the scene is the prototype's and not its top-to-bottom mirror (plan Amendment 16: the
+//! mirrored port of Amendment 14 put part of the start block inside rock and the goal beside it).
+//! `big_fog`'s three structures then stand whole on open ground, as in the prototype; a
+//! structure on rock would be refused by the simulation, loudly.
+//!
 //! # Deviations from `bigmap.js` (evidence §4)
 //! - **Cliff walls on whole cells.** The prototype rasterises each cliff wall from half a unit
 //!   before the step to half a unit after it; the harness keeps fractional walls as structure
@@ -25,9 +33,6 @@
 //!   the whole cell row or column just before the step (one unit thick, shifted half a unit
 //!   towards −x or −y), so every wall keeps its thickness and every passage between two walls
 //!   (ramps, the gaps beside them) keeps its width.
-//! - **`big_fog`'s structures split round the rock.** The simulation refuses a structure on a
-//!   blocked cell; each of the three structures becomes the rectangles of the free cells it
-//!   covers (each row's free runs, merged downward), each learnt by sight on its own.
 //! - **No `sameComp` self-check.** The prototype throws if start and goal are not connected;
 //!   here an unconnected goal shows as units that never arrive.
 //! - **`big_multi` is not ported** (Amendment 14): its spawn and goal draws filter candidate
@@ -37,10 +42,10 @@
 //! # Invariants
 //! - A scene is a function of its parameters and the shipped canyon map file.
 
-use super::scenes::{point, Builder, Command, Params, Scene, Watch, QUARTERS};
+use super::scenes::{point, Builder, Command, Params, Scene, Watch};
 use super::types::TypeTable;
 use crate::harness::HarnessError;
-use sim_map::{CellFlags, MapDocument, MapFile, RampDir};
+use sim_map::{CellFlags, MapCellSpec, MapDocument, MapFile, RampDir};
 use std::path::PathBuf;
 
 /// World units per canyon map cell (the prototype's `S`).
@@ -55,6 +60,10 @@ pub const GOAL: (f64, f64) = (215.0, 45.0);
 /// The start block's front on the south-west high ground (`START`).
 pub const START: (f64, f64) = (45.0, 205.0);
 
+/// `big_fog`'s three structures, whole cells `(x0, y0, x1, y1)` (world units).
+const FOG_STRUCTURES: [(u32, u32, u32, u32); 3] =
+    [(112, 140, 150, 146), (96, 96, 136, 102), (126, 52, 134, 76)];
+
 /// The canyon map file, under the repository's `assets/maps`.
 fn canyon_path() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/maps/showcase_canyon.scmap.ron")
@@ -65,6 +74,21 @@ fn canyon() -> Result<MapDocument, HarnessError> {
     MapFile::load(&path)
         .and_then(|file| file.decode())
         .map_err(|e| HarnessError::World(format!("{}: {e}", path.display())))
+}
+
+/// The canyon cell in column `x` of the map file's row `y` (row 0 is the file's first row), or
+/// `None` off the map.
+///
+/// The prototype reads the file's row strings with the row index as its y coordinate, so its
+/// scene has the file's first row at y = 0. [`MapDocument`] stores that row at
+/// `y = height − 1` (`sim_map::map_format`: north at row 0), so reading the decoded cells by
+/// their own y would mirror the whole scene top to bottom (plan Amendment 16).
+fn file_cell(map: &MapDocument, x: u32, y: u32) -> Option<&MapCellSpec> {
+    if x >= map.width || y >= map.height {
+        return None;
+    }
+    let decoded_y = map.height - 1 - y;
+    map.cells.get((decoded_y * map.width + x) as usize)
 }
 
 /// Whether the step between `a` and `b` (orthogonal neighbours, `along_x` when they differ in
@@ -83,17 +107,18 @@ fn ramp_along(a: Option<RampDir>, b: Option<RampDir>, along_x: bool) -> bool {
 fn stamp_canyon(b: &mut Builder<'_>) -> Result<(), HarnessError> {
     let map = canyon()?;
     let s = f64::from(SCALE);
-    let cell = |x: u32, y: u32| map.cells.get((y * map.width + x) as usize);
     for y in 0..map.height {
         for x in 0..map.width {
-            let Some(here) = cell(x, y) else { continue };
+            let Some(here) = file_cell(&map, x, y) else {
+                continue;
+            };
             let (fx, fy) = (f64::from(x), f64::from(y));
             if !here.flags.contains(CellFlags::GROUND_PATHABLE) {
                 b.rect(fx * s, fy * s, (fx + 1.0) * s, (fy + 1.0) * s);
                 continue;
             }
             for (dx, dy) in [(1, 0), (0, 1)] {
-                let Some(there) = cell(x + dx, y + dy).filter(|_| x + dx < map.width) else {
+                let Some(there) = file_cell(&map, x + dx, y + dy) else {
                     continue;
                 };
                 if !there.flags.contains(CellFlags::GROUND_PATHABLE)
@@ -115,62 +140,6 @@ fn stamp_canyon(b: &mut Builder<'_>) -> Result<(), HarnessError> {
     b.rect(152.0, 32.0, 155.0, 37.0);
     b.rect(152.0, 43.0, 155.0, 48.0);
     Ok(())
-}
-
-/// The parts of the whole-cell rectangle `(x0, y0, x1, y1)` (world units) not already walled
-/// in `scene`, as rectangles: each row's runs of free cells, a run merged with the one below it
-/// while both span the same cells. The simulation refuses a structure on a blocked cell, where
-/// the prototype's `addStruct` simply overlaps the rock (module documentation).
-fn free_pieces(scene: &Scene, (x0, y0, x1, y1): (u32, u32, u32, u32)) -> Vec<(f64, f64, f64, f64)> {
-    let walled = |x: u32, y: u32| {
-        let (qx, qy) = (i64::from(x) * QUARTERS, i64::from(y) * QUARTERS);
-        scene
-            .walls
-            .iter()
-            .any(|w| w.x0 <= qx && qx < w.x1 && w.y0 <= qy && qy < w.y1)
-    };
-    let mut open: Vec<(u32, u32, u32)> = Vec::new(); // (run start, run end, first row)
-    let mut out = Vec::new();
-    let close = |run: (u32, u32, u32), y: u32, out: &mut Vec<(f64, f64, f64, f64)>| {
-        out.push((
-            f64::from(run.0),
-            f64::from(run.2),
-            f64::from(run.1),
-            f64::from(y),
-        ));
-    };
-    for y in y0..=y1 {
-        let mut runs = Vec::new();
-        if y < y1 {
-            let mut x = x0;
-            while x < x1 {
-                if walled(x, y) {
-                    x += 1;
-                    continue;
-                }
-                let start = x;
-                while x < x1 && !walled(x, y) {
-                    x += 1;
-                }
-                runs.push((start, x));
-            }
-        }
-        let mut next = Vec::new();
-        for run in open.drain(..) {
-            if runs.contains(&(run.0, run.1)) {
-                next.push(run);
-            } else {
-                close(run, y, &mut out);
-            }
-        }
-        for (a, b) in runs {
-            if !next.iter().any(|r| (r.0, r.1) == (a, b)) {
-                next.push((a, b, y));
-            }
-        }
-        open = next;
-    }
-    out
 }
 
 /// `big_choke`: `n` (400) runners in rows of 25, 0.95 apart, ordered to [`GOAL`].
@@ -207,10 +176,12 @@ pub fn big_fog(p: &Params, types: &TypeTable) -> Result<Scene, HarnessError> {
     let n = p.count("n", 120);
     let mut b = Builder::new("big_fog", p, (SIDE, SIDE), types);
     stamp_canyon(&mut b)?;
-    for rect in [(112, 140, 150, 146), (96, 96, 136, 102), (126, 52, 134, 76)] {
-        for piece in free_pieces(&b.scene, rect) {
-            b.structure(piece, 0, false);
-        }
+    for (x0, y0, x1, y1) in FOG_STRUCTURES {
+        b.structure(
+            (f64::from(x0), f64::from(y0), f64::from(x1), f64::from(y1)),
+            0,
+            false,
+        );
     }
     let us = b.block("runner", 0, n, START, 15, 0.95, None)?;
     b.order(
@@ -230,6 +201,7 @@ pub fn big_fog(p: &Params, types: &TypeTable) -> Result<Scene, HarnessError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::harness::cleanroom::scenes::QUARTERS;
     use crate::harness::cleanroom::world::build_world;
     use crate::harness::RunOptions;
 
@@ -262,22 +234,58 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    fn a_structure_splits_into_the_free_cells_it_covers() -> Result<(), HarnessError> {
-        let types = TypeTable::load()?;
-        let mut b = Builder::new("t", &Params::none(), (16, 16), &types);
-        b.rect(4.0, 2.0, 6.0, 4.0); // walls cells x 4..6, y 2..4
-        let pieces = free_pieces(&b.scene, (2, 1, 8, 5));
-        // Row 1 and row 4 are whole; rows 2-3 split round the wall.
-        assert_eq!(
-            pieces,
-            vec![
-                (2.0, 1.0, 8.0, 2.0),
-                (2.0, 2.0, 4.0, 4.0),
-                (6.0, 2.0, 8.0, 4.0),
-                (2.0, 4.0, 8.0, 5.0),
-            ]
+    /// Whether any wall of `scene` covers the world point `(x, y)`.
+    fn walled(scene: &Scene, (x, y): (f64, f64)) -> bool {
+        let (qx, qy) = (
+            super::super::scenes::to_quarter(x),
+            super::super::scenes::to_quarter(y),
         );
+        scene
+            .walls
+            .iter()
+            .any(|w| w.x0 <= qx && qx < w.x1 && w.y0 <= qy && qy < w.y1)
+    }
+
+    #[test]
+    fn the_scene_keeps_the_map_files_rows_as_the_prototype_reads_them() -> Result<(), HarnessError>
+    {
+        let types = TypeTable::load()?;
+        let scene = big_choke(&Params::none(), &types)?;
+        // The file's first row holds rock in columns 20-23 (world x 80-96, y 0-4); its last
+        // row holds rock in columns 40-43. Mirrored, the two would swap.
+        assert!(walled(&scene, (82.0, 2.0)), "rock of the file's row 0");
+        assert!(
+            !walled(&scene, (82.0, 254.0)),
+            "row 63 is open at column 20"
+        );
+        assert!(walled(&scene, (162.0, 254.0)), "rock of the file's row 63");
+        // Start and goal stand on open high ground, and so does the whole start block.
+        assert!(!walled(&scene, START) && !walled(&scene, GOAL));
+        for unit in &scene.units {
+            let world = |v: i64| f64::from(i32::try_from(v).unwrap_or(i32::MIN)) / 4096.0;
+            let at = (world(unit.at.0), world(unit.at.1));
+            assert!(!walled(&scene, at), "unit at {at:?} stands in a wall");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn the_fog_structures_stand_whole_on_open_ground() -> Result<(), HarnessError> {
+        let types = TypeTable::load()?;
+        let scene = big_fog(&Params::none(), &types)?;
+        assert_eq!(scene.structures.len(), FOG_STRUCTURES.len());
+        for s in &scene.structures {
+            let r = s.rect;
+            for y in r.y0 / QUARTERS..r.y1 / QUARTERS {
+                for x in r.x0 / QUARTERS..r.x1 / QUARTERS {
+                    let centre = (
+                        f64::from(i32::try_from(x).unwrap_or(-1)) + 0.5,
+                        f64::from(i32::try_from(y).unwrap_or(-1)) + 0.5,
+                    );
+                    assert!(!walled(&scene, centre), "{r:?} covers a wall at {centre:?}");
+                }
+            }
+        }
         Ok(())
     }
 
