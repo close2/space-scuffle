@@ -1232,3 +1232,68 @@ firing are WP-C7's (engagement field) and are reported, never gating, as in Amen
 - **W-8. Split arm.** W-4 holds per set under split.
 - **W-9. Test seed 9,700,005, run once** on the frozen build (`--test-seed-once <commit>`), baseline and catalog:
   W-1 (that set's sums), W-2, W-3 and W-4, reported verbatim; nothing changed afterwards.
+
+### (b) Verdict and decisions as built (frozen build `bad96626`; evidence §4)
+
+**W-0, W-1, W-2, W-4, W-7, W-8 and W-9 pass; W-3 misses once, W-5 once, W-6 in two of four cases** (each traced in
+evidence §4; Q0264 asks whether they are accepted, default (a): yes). Still not the default pipeline.
+
+- **W-0:** the baseline arm reproduces the WP-C5 lines of every family byte for byte (surround and firing too).
+- **W-1** (Q0263 (a), sums over dev and the five validation sets): choke rev/1k 0.530 → 0.536, flips/1k 0.534 → 0.536;
+  head-on 0.660 → 0.649, 2.618 → 2.662; fog 0.512 → 0.546, 0.347 → 0.364; blocked and unreachable 0 → 0.
+- **W-2, W-4, W-8:** no new incomplete case; every Amendment 6 (a) bar holds per set in the catalog and the split arm
+  (choke flow per case ≥ 0.919× the prototype). **W-9** (test seed 9,700,005, run once on `bad96626`): W-1 to W-4
+  pass (choke 0.90 → 0.96, head-on 0.83 → 0.73, fog 0.32 → 0.32 rev/1k; worst tick ratio 1.005); its choke flow is
+  identical in both arms, and the prototype has no reference on test seeds.
+- **W-3 miss:** the worker choke takes 354 ticks against 303 (1.168×; the prototype paid 1.038×). Every other finished
+  case of dev and the validation sets stays within 1.042×.
+- **W-5 miss:** `t_xcross {"n":12,"typeB":"brute"}` worst unit 1 → 5 reversals (cap 4). With the brutes'
+  `turn_before_move` off the case equals the baseline (420 ticks, worst 1): the gate stands a brute to turn while the
+  crossing runners shove it. The prototype turns its first heading to the first step, the simulation keeps the spawn
+  heading; worst-unit values are noise caps under Amendment 6 (a).
+- **W-6 miss (pre-registration error and B-414):** the scene's walls lie on quarter cells, so the prototype's gaps 1.4
+  and 1.8 are 1.5 and 2.0 wide in Rust, and the route measures exact clearance (D-5′) where the prototype samples cell
+  centres (0.575, 0.775). The two "go round" cases (`hulk75` at 1.4, `brute` at 1.8) are therefore exact fits in Rust:
+  the route lets them through, and two or three of four bodies stall in the gap until the 1,200-tick limit (one case
+  per arm). **B-414.** `wallPen` is 0.02 in every scene of both arms, WP-C5's included: the clamp's 2/64 tolerance
+  (A10-5), not a W-6 effect. Clear cases pass and are pinned: `hulk50` at 1.4 and `hulk75` at 1.8 take the gap,
+  `brute` at 1.4 and `hulk75` at 1.0 go round (`cleanroom_locomotion_tests.rs`).
+- **W-7:** all six Follow / Patrol cases and the worker patrol complete in both arms; Follow rev/1k 1.76–2.99 under
+  catalog (prototype 1.75–4.98).
+
+Decisions:
+
+- **A13-1. B-92's catalog field is built here** (plan `2026-12-19-lateral-acceleration-and-separation` WP1, D-1),
+  because §12.2's call site needs it: `StanceLocomotion::lateral_acceleration: Option<SimScalar>`, read from the unit
+  row and from mode locomotion, validated finite and positive, values from that plan's census (35 rows set, 13
+  unset, the seven cocoons, eggs and larva unset until sourced, the Infestor's burrowed mode set). **Deviation from its
+  D-1:** the RON field is optional (omitted = unbounded) instead of required, because every test catalog in the
+  workspace would otherwise need the field; each shipped row carries a comment citing its source or saying "unset".
+  Its pure function `movement::math::lateral_bound` (§6.1) is built with T-3 and T-4. The Horizon and Solver call
+  site (its WP2) is **not** built: it moves the shipped pipeline's battles and goldens and stays that plan's.
+- **A13-2. The limits** (`cleanroom::locomotion::commit_velocity`, pure) act at `Cleanroom`'s commit site in the order
+  of Amendment 12 (a); acceleration or deceleration at or above the stance's speed is instant (as `MotionEntry`), and
+  a non-binding limit returns its input bit for bit (W-0). The hull turns towards the committed step at the moving
+  rate when the unit translates and at the stationary budget when a `turn_before_move` unit stands to turn
+  (`MotionProposal::commit`'s rule); the previous velocity is last tick's committed velocity (`own_velocity`, the
+  prototype's `vx`). Braking caps the want-speed with the Rust `braking_speed` (the discrete root), not the
+  prototype's continuous `√(2·a·d)`.
+- **A13-3. Follow** is the Rust follow order's rules on the clean-room layers (`tick::follow`): rest state in the
+  existing hashed `MovementMemory::follow_rest` (no schema change), touch margin `ARRIVAL_TOUCH_MARGIN` 0.15 (the
+  prototype used 0.1), join a resting follower of the same collision class via `SimWorld::resting_on`, rest at the
+  nearest reachable point, travel kind `Follow` (no arrival rule). An enemy target the follower's player does not see
+  ends the follow (the last-seen walk, D-5 / B-195, is WP-C7's with the attack order's). **Patrol** is no order of
+  the simulation; Amendment 11 (b) item 5's patrol is alternating group moves, which the travel bridge carries, and
+  the harness's `p2_patrol` plays it.
+- **A13-4. Air and cliff-crossing movers are deferred to WP-C6b** (recorded, not dropped; they stay `Unsupported`,
+  now labelled WP-C6b). §16 keeps air on its current code under every pipeline, which under `Cleanroom` needs the
+  existing movement and contact phases to run for a subset of actors with the Horizon rules (about 40 pipeline
+  reads, the own-velocity reset of `prepare_movement_snapshot`, and a contact split between the two body sets).
+  That is a design step of its own; WP-C6b writes it first.
+- **A13-5. Speed modifiers (B-415).** The clean-room snapshot reads the stance's catalog `max_speed`, so speed
+  research, buffs, creep and slows do not act under `Cleanroom` yet; WP-C7 or WP-C8 reads the effective speed as
+  `MotionEntry` does.
+- **A13-6. Harness.** `--loco catalog|off`, `--tr-split on|off`, the `p23` set and `--test-seed-once <commit>` (the only
+  way a test-tier seed runs); the type fixture gains `terrain_radius`, `split_terrain_radius`, `loco` and the types
+  `hulk50`, `hulk75`, `worker`; scenes `p2_follow`, `p2_patrol` and `t_mixed`'s `gap` / `big`. The golden
+  `golden_replay_cleanroom.ron` is re-recorded (checkpoints 0–2 unchanged). Next test seed: 9,700,006.

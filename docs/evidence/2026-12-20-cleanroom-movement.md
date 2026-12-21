@@ -1076,3 +1076,174 @@ FINGERPRINT a64dc961 cases=56
 the five validation sets. Criterion 1 is missed on three low-count rows of the development scenes and one validation
 set, which the noise run misses too. As pre-registered, that is a miss, not a pass: plan Amendment 12 (a) records it
 and Q0263 asks whether criterion 1 is judged by Amendment 6 (a)'s principle.
+
+## 4. WP-C6: locomotion under `Cleanroom` against Amendment 13 (a) (branch `cleanroom-wp8`, frozen build `bad96626`)
+
+Harness `movement_harness --cleanroom <set> --pipeline cleanroom --loco off|catalog [--tr-split on] --jobs 4`; raw
+outputs in `~/scratch/cleanroom-wp8/r1/`. Criteria scripts `~/scratch/cleanroom-wp8/tools/{compare,bars}.py`
+(surround and firing excluded, as Amendment 10). Verdict: plan Amendment 13 (b).
+
+### 4.1 W-0 identity
+
+`--loco off` on `dev`: every case line equals WP-C5's `~/scratch/cleanroom-wp7/r1/dev.txt` (`diff` empty).
+
+### 4.2 W-1, W-2, W-3 (dev and validation; per-set rows report only)
+
+```
+# dev  bars(catalog): | dev | 0.77 · 1 · 0.291 · 49.79 (11.31) · 57/448 | 1 · 6.65 · 52 · 18.0 · 0.000 · 0.287 · 23 | 0 · 0.37 · 2 | 0.20 · 1 | 0.00 · 0 | 1.107 · 0.000 |
+  blocked    rev/1k 0.00->0.00  flips/1k 0.00->0.00  (per set, report)
+  choke      rev/1k 0.77->0.77  flips/1k 0.61->0.61  (per set, report)
+  headon     rev/1k 0.25->0.20  flips/1k 2.95->3.43  (per set, report)
+  unreach    rev/1k 0.00->0.00  flips/1k 0.00->0.00  (per set, report)
+  fog        rev/1k 0.00->0.00  flips/1k 0.28->0.28  (per set, report)
+  worst tick ratio: (1.0128755364806867, 'headon', '{}')
+# held-20261219  bars(catalog): | 20261219 | 0.52 · 2 · 0.316 · 122.64 (10.05) · 82/1255 | 8 · 5.81 · 248 · 139.9 · 0.004 · 0.321 · 63 | 0 · 0.68 · 6 | 0.72 · 4 | 0.48 · 2 | 1.148 · 0.000 |
+  blocked    rev/1k 0.00->0.00  flips/1k 0.00->0.00  (per set, report)
+  choke      rev/1k 0.53->0.52  flips/1k 0.28->0.28  (per set, report)
+  headon     rev/1k 0.72->0.72  flips/1k 3.27->3.27  (per set, report)
+  unreach    rev/1k 0.00->0.00  flips/1k 0.00->0.00  (per set, report)
+  fog        rev/1k 0.56->0.48  flips/1k 0.20->0.20  (per set, report)
+  worst tick ratio: (1.009478672985782, 'blocked', '{"n":6,"off":-0.4121299372985959,"gap":0.9838361311284826,"state":"hold","type":"brute","angle":0.08785551046021278}')
+# held-9600001  bars(catalog): | 9600001 | 0.45 · 2 · 0.320 · 104.19 (9.20) · 211/2193 | 8 · 6.42 · 283 · 143.2 · 0.008 · 0.304 · 59 | 0 · 0.53 · 5 | 0.73 · 3 | 0.54 · 4 | 1.085 · 0.000 |
+  blocked    rev/1k 0.00->0.00  flips/1k 0.00->0.00  (per set, report)
+  choke      rev/1k 0.45->0.45  flips/1k 0.62->0.61  (per set, report)
+  headon     rev/1k 0.70->0.73  flips/1k 1.34->1.32  (per set, report)
+  unreach    rev/1k 0.00->0.00  flips/1k 0.00->0.00  (per set, report)
+  fog        rev/1k 0.41->0.54  flips/1k 0.24->0.30  (per set, report)
+  worst tick ratio: (1.0075566750629723, 'fog', '{"sight":4.451590675860643,"n":7,"type":"runner","seed":264653}')
+# held-9600002  bars(catalog): | 9600002 | 0.58 · 2 · 0.287 · 114.25 (7.42) · 124/1471 | 7 · 6.47 · 235 · 165.0 · 0.000 · 0.316 · 58 | 2 · 0.57 · 6 | 0.60 · 3 | 0.26 · 2 | 1.082 · 0.000 |
+  blocked    rev/1k 0.00->0.00  flips/1k 0.00->0.00  (per set, report)
+  choke      rev/1k 0.52->0.58  flips/1k 0.52->0.52  (per set, report)
+  headon     rev/1k 0.64->0.60  flips/1k 2.89->2.98  (per set, report)
+  unreach    rev/1k 0.00->0.00  flips/1k 0.00->0.00  (per set, report)
+  fog        rev/1k 0.37->0.26  flips/1k 0.30->0.37  (per set, report)
+  worst tick ratio: (1.0414012738853504, 'headon', '{"n":30,"cross":true,"cols":5,"type":"rifle","typeB":"runner","seed":218072}')
+# held-9600003  bars(catalog): | 9600003 | 0.69 · 3 · 0.323 · 79.77 (5.80) · 353/2026 | 8 · 7.26 · 242 · 147.0 · 0.099 · 0.292 · 80 | 0 · 0.46 · 4 | 0.72 · 3 | 0.66 · 2 | 1.125 · 0.000 |
+  blocked    rev/1k 0.00->0.00  flips/1k 0.00->0.00  (per set, report)
+  choke      rev/1k 0.70->0.69  flips/1k 0.72->0.74  (per set, report)
+  headon     rev/1k 0.74->0.72  flips/1k 2.80->2.85  (per set, report)
+  unreach    rev/1k 0.00->0.00  flips/1k 0.00->0.00  (per set, report)
+  fog        rev/1k 0.59->0.66  flips/1k 0.41->0.41  (per set, report)
+  worst tick ratio: (1.0064308681672025, 'headon', '{"n":28,"cross":false,"cols":6,"type":"runner","typeB":"blade","seed":902558}')
+# held-9600004  bars(catalog): | 9600004 | 0.38 · 2 · 0.317 · 104.43 (8.87) · 262/2012 | 8 · 6.58 · 235 · 147.0 · 0.153 · 0.312 · 70 | 0 · 0.62 · 16 | 0.58 · 2 | 0.75 · 4 | 1.031 · 0.000 |
+  blocked    rev/1k 0.00->0.00  flips/1k 0.00->0.00  (per set, report)
+  choke      rev/1k 0.38->0.38  flips/1k 0.46->0.46  (per set, report)
+  headon     rev/1k 0.58->0.58  flips/1k 2.70->2.70  (per set, report)
+  unreach    rev/1k 0.00->0.00  flips/1k 0.00->0.00  (per set, report)
+  fog        rev/1k 0.61->0.75  flips/1k 0.56->0.53  (per set, report)
+  worst tick ratio: (1.0169491525423728, 'choke', '{"n":44,"gapW":2.0360553858801724,"cols":16,"len":4.113594563212246,"type":"runner","seed":456672}')
+# W-1 sums over dev,held-20261219,held-9600001,held-9600002,held-9600003,held-9600004
+  blocked    rev/1k 0.000->0.000  flips/1k 0.000->0.000  pass
+  choke      rev/1k 0.530->0.536  flips/1k 0.534->0.536  pass
+  headon     rev/1k 0.660->0.649  flips/1k 2.618->2.662  pass
+  unreach    rev/1k 0.000->0.000  flips/1k 0.000->0.000  pass
+  fog        rev/1k 0.512->0.546  flips/1k 0.347->0.364  pass
+FAILS: none
+```
+
+### 4.3 W-4 and W-8 (Amendment 6 (a) bars per set; flow per case against §P-R)
+
+```
+# catalog
+dev       choke rev 0.77 worst 1 maxOv 0.291 flow min ratio 0.982 | headon 0.20/1 | fog 0.00/0 | blocked detour 1.107 | pass
+20261219  choke rev 0.52 worst 2 maxOv 0.316 flow min ratio 0.946 | headon 0.72/4 | fog 0.48/2 | blocked detour 1.148 | pass
+9600001   choke rev 0.45 worst 2 maxOv 0.320 flow min ratio 0.938 | headon 0.73/3 | fog 0.54/4 | blocked detour 1.085 | pass
+9600002   choke rev 0.58 worst 2 maxOv 0.287 flow min ratio 0.963 | headon 0.60/3 | fog 0.26/2 | blocked detour 1.082 | pass
+9600003   choke rev 0.69 worst 3 maxOv 0.323 flow min ratio 0.919 | headon 0.72/3 | fog 0.66/2 | blocked detour 1.125 | pass
+9600004   choke rev 0.38 worst 2 maxOv 0.317 flow min ratio 0.953 | headon 0.58/2 | fog 0.75/4 | blocked detour 1.031 | pass
+FAILS: none
+# split (--tr-split on)
+dev       choke rev 0.77 worst 1 maxOv 0.291 flow min ratio 0.982 | headon 0.20/1 | fog 0.00/0 | blocked detour 1.107 | pass
+20261219  choke rev 0.57 worst 2 maxOv 0.316 flow min ratio 0.946 | headon 0.72/4 | fog 0.36/2 | blocked detour 1.148 | pass
+9600001   choke rev 0.41 worst 2 maxOv 0.320 flow min ratio 0.938 | headon 0.70/3 | fog 0.54/4 | blocked detour 1.085 | pass
+9600002   choke rev 0.53 worst 2 maxOv 0.287 flow min ratio 0.963 | headon 0.59/3 | fog 0.52/2 | blocked detour 1.082 | pass
+9600003   choke rev 0.75 worst 3 maxOv 0.323 flow min ratio 0.952 | headon 0.75/3 | fog 0.57/2 | blocked detour 1.125 | pass
+9600004   choke rev 0.43 worst 2 maxOv 0.317 flow min ratio 0.953 | headon 0.58/2 | fog 0.62/3 | blocked detour 1.03 | pass
+FAILS: none
+```
+
+### 4.4 W-5 adversarial (`tricky`, catalog against baseline)
+
+```
+  t_pocket         {}                           ticks 201->201 (1.00) revMax 0->0 complete True->True ok
+  t_plug           {}                           ticks 900->900 (1.00) revMax 0->0 complete False->False ok
+  t_corridor       {}                           ticks 273->273 (1.00) revMax 2->2 complete True->True ok
+  t_sleeper        {}                           ticks 251->251 (1.00) revMax 0->0 complete True->True ok
+  t_chase          {}                           ticks 700->700 (1.00) revMax 12->8 complete False->False REPORT
+  t_mixed          {}                           ticks 453->465 (1.03) revMax 1->0 complete True->True ok
+  t_drop           {}                           ticks 399->402 (1.01) revMax 1->0 complete True->True ok
+  t_spam           {}                           ticks 250->250 (1.00) revMax 7->7 complete True->True ok
+  t_enemies        {}                           ticks 306->306 (1.00) revMax 0->0 complete True->True ok
+  t_holdchoke      {}                           ticks 267->267 (1.00) revMax 0->0 complete True->True ok
+  t_rockgoal       {}                           ticks 167->167 (1.00) revMax 2->2 complete True->True ok
+  t_rock           {}                           ticks 324->324 (1.00) revMax 0->0 complete True->True ok
+  t_overtake       {}                           ticks 606->606 (1.00) revMax 0->0 complete True->True ok
+  t_overtake_push  {}                           ticks 654->641 (0.98) revMax 37->37 complete True->True REPORT
+  t_xcross         {}                           ticks 405->396 (0.98) revMax 3->3 complete True->True ok
+  t_xcross         {"n":40,"cols":5}            ticks 388->403 (1.04) revMax 3->2 complete True->True ok
+  t_xcross         {"n":12,"typeB":"brute"}     ticks 420->437 (1.04) revMax 1->5 complete True->True FAIL revMax
+  t_overtake_push  {"w":4,"n":20}               ticks 635->635 (1.00) revMax 13->22 complete True->True REPORT
+W-5 FAILS: ['t_xcross{"n":12,"typeB":"brute"}']
+```
+
+The miss traced: with the brutes' `turn_before_move` switched off in the fixture (diagnostic run, fixture restored),
+`t_xcross {"n":12,"typeB":"brute"}` gives the baseline's 420 ticks and worst unit 1.
+
+### 4.5 W-6 and W-7 (`p23` set)
+
+```
+# off
+t_mixed {"gap":1.4,"big":"hulk50"} ticks=391 timedOut=false rev=15 revMax=4 flips=36 wallPen=0.024 small=10/10 big=4/4 bigWentAround=0 rev/1k=2.74
+t_mixed {"gap":1.8,"big":"hulk75"} ticks=428 timedOut=false rev=18 revMax=6 flips=51 wallPen=0.023 small=10/10 big=4/4 bigWentAround=0 rev/1k=3.00
+t_mixed {"gap":1.4,"big":"hulk75"} ticks=1200 timedOut=true rev=8 revMax=3 flips=25 wallPen=0.023 small=10/10 big=2/4 bigWentAround=0 rev/1k=0.48
+t_mixed {"gap":1.8,"big":"brute"} ticks=443 timedOut=false rev=9 revMax=3 flips=31 wallPen=0.022 small=10/10 big=4/4 bigWentAround=0 rev/1k=1.45
+p2_follow {} ticks=570 timedOut=false rev=16 revMax=8 flips=0 wallPen=0.018 legs=3/3 resting=6/6 farthest=2.89 rev/1k=4.01
+p2_follow {"type":"blade"} ticks=573 timedOut=false rev=12 revMax=4 flips=0 wallPen=0.013 legs=3/3 resting=6/6 farthest=3.19 rev/1k=2.99
+p2_follow {"n":12,"type":"rifle"} ticks=576 timedOut=false rev=20 revMax=5 flips=0 wallPen=0.023 legs=3/3 resting=12/12 farthest=3.79 rev/1k=2.67
+p2_patrol {} ticks=986 timedOut=false rev=0 revMax=0 flips=0 wallPen=0.009 legs=4/4 rev/1k=0.00
+p2_patrol {"type":"blade"} ticks=1332 timedOut=false rev=26 revMax=4 flips=2 wallPen=0.008 legs=4/4 rev/1k=1.63
+p2_patrol {"n":24,"type":"rifle"} ticks=1277 timedOut=false rev=0 revMax=0 flips=0 wallPen=0.010 legs=4/4 rev/1k=0.00
+choke {"type":"worker"} ticks=303 timedOut=false rev=7 revMax=2 flips=4 wallPen=0.024 through=40/40 rev/1k=0.58
+headon {"type":"worker","typeB":"worker"} ticks=248 timedOut=false rev=0 revMax=0 flips=11 wallPen=0.000 arrived=40/40 rev/1k=0.00
+p2_patrol {"type":"worker"} ticks=1034 timedOut=false rev=0 revMax=0 flips=0 wallPen=0.009 legs=4/4 rev/1k=0.00
+# catalog
+t_mixed {"gap":1.4,"big":"hulk50"} ticks=456 timedOut=false rev=18 revMax=4 flips=63 wallPen=0.021 small=10/10 big=4/4 bigWentAround=0 rev/1k=2.82
+t_mixed {"gap":1.8,"big":"hulk75"} ticks=481 timedOut=false rev=38 revMax=11 flips=82 wallPen=0.023 small=10/10 big=4/4 bigWentAround=0 rev/1k=5.64
+t_mixed {"gap":1.4,"big":"hulk75"} ticks=424 timedOut=false rev=13 revMax=7 flips=21 wallPen=0.023 small=10/10 big=4/4 bigWentAround=0 rev/1k=2.19
+t_mixed {"gap":1.8,"big":"brute"} ticks=1200 timedOut=true rev=13 revMax=4 flips=33 wallPen=0.022 small=10/10 big=1/4 bigWentAround=0 rev/1k=0.77
+p2_follow {} ticks=569 timedOut=false rev=7 revMax=3 flips=0 wallPen=0.005 legs=3/3 resting=6/6 farthest=3.04 rev/1k=1.76
+p2_follow {"type":"blade"} ticks=573 timedOut=false rev=12 revMax=4 flips=0 wallPen=0.013 legs=3/3 resting=6/6 farthest=3.19 rev/1k=2.99
+p2_follow {"n":12,"type":"rifle"} ticks=576 timedOut=false rev=20 revMax=5 flips=0 wallPen=0.023 legs=3/3 resting=12/12 farthest=3.79 rev/1k=2.67
+p2_patrol {} ticks=986 timedOut=false rev=0 revMax=0 flips=0 wallPen=0.009 legs=4/4 rev/1k=0.00
+p2_patrol {"type":"blade"} ticks=1332 timedOut=false rev=26 revMax=4 flips=2 wallPen=0.008 legs=4/4 rev/1k=1.63
+p2_patrol {"n":24,"type":"rifle"} ticks=1277 timedOut=false rev=0 revMax=0 flips=0 wallPen=0.010 legs=4/4 rev/1k=0.00
+choke {"type":"worker"} ticks=354 timedOut=false rev=14 revMax=2 flips=21 wallPen=0.023 through=40/40 rev/1k=0.99
+headon {"type":"worker","typeB":"worker"} ticks=262 timedOut=false rev=0 revMax=0 flips=1 wallPen=0.000 arrived=40/40 rev/1k=0.00
+p2_patrol {"type":"worker"} ticks=1105 timedOut=false rev=0 revMax=0 flips=8 wallPen=0.008 legs=4/4 rev/1k=0.00
+```
+
+W-6 as registered misses: the scene's walls lie on quarter cells (`to_quarter`, the prototype's own rounding), so
+the gaps 1.4 and 1.8 are 1.5 and 2.0 wide and give exact clearances 0.75 and 1.0, which `hulk75` and `brute` fit
+exactly (B-414). Worker scenes: choke 303 → 354 ticks (1.168×, W-3 miss), head-on 248 → 262 (1.056×), patrol
+1034 → 1105 (1.069×).
+
+### 4.6 W-9 test seed 9,700,005 (run once on `bad96626`, `--test-seed-once bad96626`; nothing changed afterwards)
+
+```
+# held-9700005  bars(catalog): | 9700005 | 0.96 · 3 · 0.262 · 102.58 (4.04) · 284/2479 | 8 · 6.46 · 301 · 133.0 · 0.019 · 0.284 · 69 | 0 · 0.39 · 3 | 0.73 · 3 | 0.32 · 2 | 1.129 · 0.000 |
+  blocked    rev/1k 0.00->0.00  flips/1k 0.00->0.00  (per set, report)
+  choke      rev/1k 0.90->0.96  flips/1k 1.14->1.11  (per set, report)
+  headon     rev/1k 0.83->0.73  flips/1k 3.45->3.01  (per set, report)
+  unreach    rev/1k 0.00->0.00  flips/1k 0.00->0.00  (per set, report)
+  fog        rev/1k 0.32->0.32  flips/1k 0.15->0.15  (per set, report)
+  worst tick ratio: (1.005, 'blocked', '{"n":2,"off":-0.25402289209887385,"gap":1.137205853080377,"state":"hold","type":"brute","angle":-0.14589572241529825}')
+# W-1 sums over held-9700005
+  blocked    rev/1k 0.000->0.000  flips/1k 0.000->0.000  pass
+  choke      rev/1k 0.901->0.961  flips/1k 1.140->1.114  pass
+  headon     rev/1k 0.831->0.728  flips/1k 3.452->3.011  pass
+  unreach    rev/1k 0.000->0.000  flips/1k 0.000->0.000  pass
+  fog        rev/1k 0.324->0.324  flips/1k 0.147->0.147  pass
+FAILS: none
+# bars (catalog)
+| 9700005 | 0.96 · 3 · 0.262 · 102.58 (4.04) · 284/2479 | 8 · 6.46 · 301 · 133.0 · 0.019 · 0.284 · 69 | 0 · 0.39 · 3 | 0.73 · 3 | 0.32 · 2 | 1.129 · 0.000 |
+```
