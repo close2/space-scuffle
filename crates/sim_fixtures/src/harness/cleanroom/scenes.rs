@@ -39,6 +39,7 @@
 use super::rng::Mulberry32;
 use super::types::TypeTable;
 use crate::harness::HarnessError;
+use sim_map::RampDir;
 
 /// Raw units of a 1/4096 world-unit step in a `SimScalar` (Q32.32): 2^20.
 pub const Q_SHIFT: u32 = 20;
@@ -256,6 +257,11 @@ pub enum Command {
     },
     /// Hold Position.
     Hold,
+    /// Follow the unit with this scene index (plan Amendment 11 (b) item 5).
+    Follow {
+        /// The followed unit's index in [`Scene::units`].
+        target: usize,
+    },
 }
 
 /// One group order of a scene.
@@ -361,6 +367,26 @@ pub enum Watch {
         /// The fleeing targets.
         foes: Vec<usize>,
     },
+    /// `p2_follow` (plan Amendment 11 (b) item 5): followers of a lead that walks `legs` in
+    /// turn, each leg ordered once the lead has arrived at the one before.
+    Follow {
+        /// The lead.
+        lead: usize,
+        /// The followers.
+        followers: Vec<usize>,
+        /// The lead's goals, 1/4096 world units; the first is ordered at the opening.
+        legs: Vec<(i64, i64)>,
+    },
+    /// `p2_patrol` (Amendment 11 (b) item 5): a group ordered back and forth between two ends,
+    /// the next leg once every unit stands, `legs` legs in all.
+    Patrol {
+        /// The units.
+        units: Vec<usize>,
+        /// The two ends, 1/4096 world units; the first is ordered at the opening.
+        ends: [(i64, i64); 2],
+        /// Legs walked before the scene is done.
+        legs: usize,
+    },
     /// `t_mixed`: a gap only the small units fit.
     Mixed {
         /// The small units.
@@ -380,6 +406,8 @@ pub enum Watch {
         /// The units.
         units: Vec<usize>,
     },
+    /// The `movers` set (plan Amendment 18 (f)): flyers, cliff walkers and jumpers.
+    Movers(MoverWatch),
     /// `t_overtake` and `t_overtake_push`: fast units behind slow ones in a corridor.
     Overtake {
         /// The slow units.
@@ -389,6 +417,47 @@ pub enum Watch {
         /// Whether to report overtaking inside the corridor (`t_overtake_push`).
         push: bool,
     },
+}
+
+/// What a `movers` scene watches (plan Amendment 18 (f)). Done at `until` when given (a strafe
+/// never stands), else when every unit of `units` stands.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct MoverWatch {
+    /// The units under test.
+    pub units: Vec<usize>,
+    /// The tick the scene ends at, if it ends on time rather than on standing.
+    pub until: Option<u32>,
+    /// Units whose path length is compared with the straight distance to where they end.
+    pub path: Vec<usize>,
+    /// Units that must reach `x` (the ramp's west side, world units) on their way.
+    pub ramp: Option<(Vec<usize>, f64)>,
+    /// Units that may never change cliff level by more than one between two ticks.
+    pub small_steps: Vec<usize>,
+    /// Units whose positions are digested every tick (M-4's layer independence).
+    pub digest: Vec<usize>,
+}
+
+impl MoverWatch {
+    /// A watch of `units` that ends when they all stand, with nothing else watched.
+    #[must_use]
+    pub fn standing(units: &[usize]) -> Self {
+        Self {
+            units: units.to_vec(),
+            ..Self::default()
+        }
+    }
+}
+
+/// A ramp cell of a scene (the `movers` set): its cell, its run's low level, and the direction
+/// it ascends towards.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SceneRamp {
+    /// The cell.
+    pub cell: (u32, u32),
+    /// The run's low cliff level.
+    pub low: u8,
+    /// The direction the run ascends towards.
+    pub dir: RampDir,
 }
 
 /// One scene: everything its world, its play and its measurement need.
@@ -423,19 +492,27 @@ pub struct Scene {
     /// `scenarios.js`' `choke` splits `wallBefore` / `wallInside` at its face `x = 32`
     /// (DESIGN.md §6 row 2); `None` for a scene without a gap.
     pub wall_face: Option<f64>,
+    /// Cliff levels over level-0 ground, in order: whole-cell rectangles `(x0, y0, x1, y1)`
+    /// (cells, ends exclusive) and their level (the `movers` set).
+    pub levels: Vec<((u32, u32, u32, u32), u8)>,
+    /// Ramp cells (the `movers` set).
+    pub ramps: Vec<SceneRamp>,
+    /// A shipped map under `assets/maps/` the scene plays on instead of open ground; such a scene
+    /// has no walls, rocks, levels or ramps of its own.
+    pub map_file: Option<&'static str>,
 }
 
 /// The prototype's default `sim.sight`, world units.
 pub const DEFAULT_SIGHT: f64 = 9.0;
 
 /// A scene under construction: the prototype's `Sim` calls as methods.
-struct Builder<'a> {
-    scene: Scene,
+pub(super) struct Builder<'a> {
+    pub(super) scene: Scene,
     types: &'a TypeTable,
 }
 
 impl<'a> Builder<'a> {
-    fn new(name: &str, params: &Params, size: (u32, u32), types: &'a TypeTable) -> Self {
+    pub(super) fn new(name: &str, params: &Params, size: (u32, u32), types: &'a TypeTable) -> Self {
         Self {
             scene: Scene {
                 name: name.to_owned(),
@@ -451,13 +528,21 @@ impl<'a> Builder<'a> {
                 movers: Vec::new(),
                 watch: Watch::Plug { units: Vec::new() },
                 wall_face: None,
+                levels: Vec::new(),
+                ramps: Vec::new(),
+                map_file: None,
             },
             types,
         }
     }
 
+    /// A builder that goes on with a built scene (a `movers` scene adds units to `choke`).
+    pub(super) const fn resume(scene: Scene, types: &'a TypeTable) -> Self {
+        Self { scene, types }
+    }
+
     /// The prototype's `Grid.rect`, clipped to the map; an empty rectangle is dropped.
-    fn rect(&mut self, x0: f64, y0: f64, x1: f64, y1: f64) {
+    pub(super) fn rect(&mut self, x0: f64, y0: f64, x1: f64, y1: f64) {
         if let Some(rect) = self.quarter_rect(x0, y0, x1, y1) {
             self.scene.walls.push(rect);
         }
@@ -478,7 +563,7 @@ impl<'a> Builder<'a> {
     }
 
     /// The prototype's `sim.addStruct`.
-    fn structure(&mut self, rect: (f64, f64, f64, f64), after_tick: u32, known: bool) {
+    pub(super) fn structure(&mut self, rect: (f64, f64, f64, f64), after_tick: u32, known: bool) {
         if let Some(rect) = self.quarter_rect(rect.0, rect.1, rect.2, rect.3) {
             self.scene.structures.push(SceneStructure {
                 rect,
@@ -489,7 +574,13 @@ impl<'a> Builder<'a> {
     }
 
     /// The prototype's `sim.add`: the new unit's index.
-    fn add(&mut self, kind: &str, player: u8, x: f64, y: f64) -> Result<usize, HarnessError> {
+    pub(super) fn add(
+        &mut self,
+        kind: &str,
+        player: u8,
+        x: f64,
+        y: f64,
+    ) -> Result<usize, HarnessError> {
         self.types.get(kind)?;
         self.scene.units.push(SceneUnit {
             kind: kind.to_owned(),
@@ -506,7 +597,7 @@ impl<'a> Builder<'a> {
         clippy::too_many_arguments,
         reason = "the prototype's own signature, kept for a line-by-line port"
     )]
-    fn block(
+    pub(super) fn block(
         &mut self,
         kind: &str,
         player: u8,
@@ -531,7 +622,7 @@ impl<'a> Builder<'a> {
     }
 
     /// The prototype's `sim.order(units, order)` at the opening, or after `after_tick`.
-    fn order(&mut self, after_tick: u32, units: &[usize], command: Command) {
+    pub(super) fn order(&mut self, after_tick: u32, units: &[usize], command: Command) {
         self.scene.orders.push(SceneOrder {
             after_tick,
             units: units.to_vec(),
@@ -539,7 +630,7 @@ impl<'a> Builder<'a> {
         });
     }
 
-    fn finish(mut self, max_ticks: u32, movers: Vec<usize>, watch: Watch) -> Scene {
+    pub(super) fn finish(mut self, max_ticks: u32, movers: Vec<usize>, watch: Watch) -> Scene {
         self.scene.max_ticks = max_ticks;
         self.scene.movers = movers;
         self.scene.watch = watch;
@@ -552,17 +643,17 @@ impl<'a> Builder<'a> {
     clippy::cast_precision_loss,
     reason = "scene counts are far below 2^53"
 )]
-const fn as_f64(value: usize) -> f64 {
+pub(super) const fn as_f64(value: usize) -> f64 {
     value as f64
 }
 
 /// A point in 1/4096 world units.
-fn point(x: f64, y: f64) -> (i64, i64) {
+pub(super) fn point(x: f64, y: f64) -> (i64, i64) {
     (to_q(x), to_q(y))
 }
 
 /// The names of every builder: the seven families, `crowd400` and the adversarial list.
-pub const NAMES: [&str; 23] = [
+pub const NAMES: [&str; 25] = [
     "blocked",
     "choke",
     "surround",
@@ -586,6 +677,8 @@ pub const NAMES: [&str; 23] = [
     "t_overtake",
     "t_overtake_push",
     "t_xcross",
+    "p2_follow",
+    "p2_patrol",
 ];
 
 /// The scene of builder `name` with `params`.
@@ -617,6 +710,11 @@ pub fn build(name: &str, params: &Params, types: &TypeTable) -> Result<Scene, Ha
         "t_overtake" => t_overtake(params, types, false),
         "t_overtake_push" => t_overtake(params, types, true),
         "t_xcross" => t_xcross(params, types),
+        "big_choke" => super::bigmap::big_choke(params, types),
+        "big_fog" => super::bigmap::big_fog(params, types),
+        "p2_follow" => p2_follow(params, types),
+        "p2_patrol" => p2_patrol(params, types),
+        name if super::movers::NAMES.contains(&name) => super::movers::build(name, params, types),
         _ => Err(HarnessError::Scene("unknown clean-room scene")),
     }
 }
@@ -682,7 +780,7 @@ fn blocked(p: &Params, types: &TypeTable) -> Result<Scene, HarnessError> {
 }
 
 /// 2. A wide formation into a narrow gap.
-fn choke(p: &Params, types: &TypeTable) -> Result<Scene, HarnessError> {
+pub(super) fn choke(p: &Params, types: &TypeTable) -> Result<Scene, HarnessError> {
     let n = p.count("n", 40);
     let gap_w = p.number("gapW", 2.5);
     let cols = p.count("cols", 14);
@@ -710,7 +808,7 @@ fn choke(p: &Params, types: &TypeTable) -> Result<Scene, HarnessError> {
 }
 
 /// The prototype's `seed` parameter (default `default`), as an integer seed.
-fn seed_of(p: &Params, default: u64) -> u64 {
+pub(super) fn seed_of(p: &Params, default: u64) -> u64 {
     #[expect(
         clippy::cast_possible_truncation,
         clippy::cast_sign_loss,
@@ -1055,11 +1153,15 @@ fn t_chase(p: &Params, types: &TypeTable) -> Result<Scene, HarnessError> {
 
 /// A gap that fits small units but not big ones; the big ones must take the long way.
 fn t_mixed(p: &Params, types: &TypeTable) -> Result<Scene, HarnessError> {
+    // Plan Amendment 11 (b): `gap` (default 1.4) and `big` (default `brute`, or a `hulk` type
+    // whose terrain radius is below its collision radius).
+    let gap = p.number("gap", 1.4);
+    let big_kind = p.word("big", "brute");
     let mut b = Builder::new("t_mixed", p, (64, 40), types);
-    b.rect(30.0, 0.0, 33.0, 19.3);
-    b.rect(30.0, 20.7, 33.0, 33.0);
+    b.rect(30.0, 0.0, 33.0, 20.0 - gap / 2.0);
+    b.rect(30.0, 20.0 + gap / 2.0, 33.0, 33.0);
     let small = b.block("runner", 0, 10, (10.0, 20.0), 5, 1.0, None)?;
-    let big = b.block("brute", 0, 4, (15.0, 20.0), 2, 2.2, None)?;
+    let big = b.block(big_kind, 0, 4, (15.0, 20.0), 2, 2.2, None)?;
     let us: Vec<usize> = small.iter().chain(&big).copied().collect();
     b.order(
         0,
@@ -1071,6 +1173,48 @@ fn t_mixed(p: &Params, types: &TypeTable) -> Result<Scene, HarnessError> {
     b.scene.wall_face = Some(30.0);
     let watch = Watch::Mixed { small, big };
     Ok(b.finish(1200, us, watch))
+}
+
+/// Plan Amendment 11 (b) item 5 (`scenarios.js` `p2_follow`): `n` followers of a slower lead
+/// through a three-wide gap; the lead walks three legs, each once it has arrived.
+fn p2_follow(p: &Params, types: &TypeTable) -> Result<Scene, HarnessError> {
+    let n = p.count("n", 6);
+    let kind = p.word("type", "runner");
+    let lead_kind = p.word("lead", "slow");
+    let mut b = Builder::new("p2_follow", p, (70, 40), types);
+    b.rect(30.0, 0.0, 33.0, 18.5);
+    b.rect(30.0, 21.5, 33.0, 40.0);
+    let lead = b.add(lead_kind, 0, 14.0, 20.0)?;
+    let followers = b.block(kind, 0, n, (6.0, 20.0), 3, 1.0, None)?;
+    let legs = vec![point(24.0, 26.0), point(44.0, 20.0), point(58.0, 30.0)];
+    b.order(0, &followers, Command::Follow { target: lead });
+    b.order(0, &[lead], Command::Move { to: legs[0] });
+    let watch = Watch::Follow {
+        lead,
+        followers: followers.clone(),
+        legs,
+    };
+    Ok(b.finish(2000, followers, watch))
+}
+
+/// Plan Amendment 11 (b) item 5 (`scenarios.js` `p2_patrol`): `n` units patrol between two ends
+/// across a three-wide gap, `legsWanted` legs, each ordered once the group stands.
+fn p2_patrol(p: &Params, types: &TypeTable) -> Result<Scene, HarnessError> {
+    let n = p.count("n", 12);
+    let kind = p.word("type", "runner");
+    let legs = p.count("legsWanted", 4);
+    let mut b = Builder::new("p2_patrol", p, (64, 40), types);
+    b.rect(30.0, 0.0, 33.0, 18.5);
+    b.rect(30.0, 21.5, 33.0, 40.0);
+    let us = b.block(kind, 0, n, (10.0, 20.0), 4, 1.0, None)?;
+    let ends = [point(52.0, 20.0), point(12.0, 20.0)];
+    b.order(0, &us, Command::Move { to: ends[0] });
+    let watch = Watch::Patrol {
+        units: us.clone(),
+        ends,
+        legs,
+    };
+    Ok(b.finish(3000, us, watch))
 }
 
 /// A structure dropped onto the route mid-march, seen at once.

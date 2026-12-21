@@ -89,6 +89,15 @@ impl PseudoAngle {
     }
 }
 
+impl std::ops::Neg for PseudoAngle {
+    type Output = Self;
+
+    /// The mirror direction across direction 0 (`p(−θ) = −p(θ)`); exact on `[−2, 2]`.
+    fn neg(self) -> Self {
+        Self(self.0.saturating_neg())
+    }
+}
+
 /// The steering frame of one unit: its desired direction as a unit vector.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Frame {

@@ -166,7 +166,7 @@ impl SimWorld {
     /// order is a follow, the follower rests ([`crate::MovementMemory::follow_rest`]), and the
     /// target, still followable, stands within `follow_range_slop` of the rest's anchor. A
     /// follower whose rest ends this tick is no witness, so a whole group resumes together.
-    pub(super) fn resting_on(&self, actor: &Entity) -> Option<FollowRest> {
+    pub(crate) fn resting_on(&self, actor: &Entity) -> Option<FollowRest> {
         let Some(&UnitOrder::Follow { target, .. }) = actor.order_queue.front() else {
             return None;
         };
@@ -194,7 +194,7 @@ impl SimWorld {
 
     /// Whether `actor` follows another player's `target` that its player neither shows now nor
     /// saw under the order (D-5): such a follow ends at once.
-    fn never_seen(&self, actor: &Entity, target: &Entity) -> bool {
+    pub(crate) fn never_seen(&self, actor: &Entity, target: &Entity) -> bool {
         target.owner != actor.owner
             && actor
                 .movement
@@ -204,7 +204,7 @@ impl SimWorld {
     }
 
     /// `target` when it can be followed: alive and neither carried nor housed (D-5).
-    fn followable(&self, target: EntityId) -> Option<&Entity> {
+    pub(crate) fn followable(&self, target: EntityId) -> Option<&Entity> {
         self.entities
             .get(&target)
             .filter(|entity| entity.is_alive() && !entity.is_hidden())

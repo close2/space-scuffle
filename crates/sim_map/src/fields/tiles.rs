@@ -14,6 +14,8 @@
 //! - Tile indices are row-major, `ty · columns + tx`; every point lies in exactly one tile.
 //! - Every list a function returns is in increasing tile index order.
 
+use sim_types::{SimScalar, SimVec2};
+
 use super::lattice::{FineLattice, WallMask};
 use super::FieldError;
 
@@ -191,11 +193,63 @@ impl TileGrid {
             .map(|(t, _)| u32::try_from(t).unwrap_or(u32::MAX))
             .collect())
     }
+
+    /// Adds to `tiles` (sorted, as [`Self::dirty_tiles`] returns it) every tile within `pad`
+    /// lattice steps (Chebyshev) of a point of the disc of `radius` world units at `centre`,
+    /// keeping it sorted and without repeats. A holder disc changes the wall distance near it
+    /// even where it walls no lattice point ([`super::WallDistanceField::build_with_holders`],
+    /// B-441), so the route marks each added or removed holder this way as well.
+    pub fn add_disc_tiles(
+        self,
+        tiles: &mut Vec<u32>,
+        centre: SimVec2,
+        radius: SimScalar,
+        pad: u32,
+    ) {
+        let radius = i128::from(radius.raw().max(0));
+        let span = |c: i64, points: u32| {
+            let lo = (((i128::from(c) - radius) * 4) >> 32) - i128::from(pad);
+            let hi = ((((i128::from(c) + radius) * 4) >> 32) + 1) + i128::from(pad);
+            let last = i128::from(points.saturating_sub(1));
+            let clamp = |v: i128| u32::try_from(v.clamp(0, last)).unwrap_or(0);
+            (clamp(lo) / TILE_SIDE, clamp(hi) / TILE_SIDE)
+        };
+        let (tx0, tx1) = span(centre.x.raw(), self.lattice.width());
+        let (ty0, ty1) = span(centre.y.raw(), self.lattice.height());
+        for ty in ty0..=ty1.min(self.rows - 1) {
+            for tx in tx0..=tx1.min(self.columns - 1) {
+                tiles.push(ty * self.columns + tx);
+            }
+        }
+        tiles.sort_unstable();
+        tiles.dedup();
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn disc_tiles_cover_the_disc_and_its_pad_once_each() -> Result<(), FieldError> {
+        // 65×65 points: 5×5 tiles, the last one point wide. A disc of radius 1/8 at world
+        // (4.0, 4.0) is at lattice (16, 16), the corner of tiles 0, 1, 5 and 6.
+        let grid = TileGrid::new(FineLattice::with_points(65, 65)?);
+        let centre = SimVec2::from_i32(4, 4);
+        let radius = SimScalar::from_raw(1 << 29);
+        let mut tiles = vec![6];
+        grid.add_disc_tiles(&mut tiles, centre, radius, 0);
+        assert_eq!(tiles, vec![0, 1, 5, 6]);
+        // A pad of 17 steps reaches lattice 33 at most: tile 2 (32..48) but not tile 3.
+        let mut padded = Vec::new();
+        grid.add_disc_tiles(&mut padded, centre, radius, 16);
+        assert_eq!(padded, vec![0, 1, 2, 5, 6, 7, 10, 11, 12]);
+        // Clamped at the lattice edge.
+        let mut edge = Vec::new();
+        grid.add_disc_tiles(&mut edge, SimVec2::from_i32(16, 16), radius, 0);
+        assert_eq!(edge, vec![18, 19, 23, 24]);
+        Ok(())
+    }
 
     #[test]
     fn a_quarter_lattice_leaves_a_one_point_last_tile() -> Result<(), FieldError> {

@@ -42,3 +42,23 @@ tool's geometry to well under one step, and its bytes are pinned.
 
 
 (b) Agreed (2026-12-21): the hand-in accepts the pipeline's reframed picture when it has the tool's geometry; its SHA-256 is recorded and checked by `verify-media`.
+
+## Resolution
+
+2026-12-21. Option (b) is what branch `mode-handin-wp4` built (commits `07ba5e3d0`, `5a0da9f75`; on `main` through
+`mode-handin-wp5c`'s merge `6b753254b`, batch landing `8555f74b6`), as recorded in plan
+[`2026-12-17-mode-handin-v2`](../../plans/2026-12-17-mode-handin-v2.md) §12, WP4 "Row 1's reframed picture". Checked
+against the code on `main`:
+
+- the hand-in accepts an unlogged reframed Idle picture when it has the tool's geometry
+  (`handin_media::check_reframe_origin`, which uses `framing::compare_transparent_reframe`: nothing in the margin, a
+  mean premultiplied difference of at most 250 thousandths of a step, at most 1,000 ppm of pixels with alpha off by
+  more than 32; the delivered copy measured 25 thousandths and 0 ppm, the siege keyframe 6,730 and 37,746 ppm);
+- the picture's SHA-256 is in the enter and leave clips' ledger lines (`keyframe_sha256`, `last_frame_sha256`) and in
+  the siege atlas's `ReframeRecord` (`picture_sha256` and `picture: raw/keyframes_g3/railgun_crawler-siege_mode_reframed_idle.png`),
+  which `verify-media` checks at the pinned media commit;
+- a logged tool line is still accepted as before;
+- tests `framing`'s `a_twin_of_the_transparent_reframe_compares_equal_and_a_moved_one_does_not` and `handin_tests.rs`'s
+  `an_unlogged_reframed_idle_keyframe_is_accepted_only_with_the_tools_geometry`.
+
+The siege mode atlas ships from the delivered clips; nothing is left to do. Closed.

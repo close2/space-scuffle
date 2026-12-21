@@ -27,6 +27,9 @@ pub mod solver;
 mod strafe;
 mod structure_reach;
 pub(crate) mod tuning;
+pub(crate) use locomotion::braking_speed;
+pub(crate) use locomotion::shared_gates::{SharedMotion, SharedWalk, SharedWalkKind};
+pub(crate) use locomotion::PreparedCast;
 pub use math::MovementMathError;
 
 use crate::world::stance_motion::StanceResearch;
@@ -361,7 +364,7 @@ pub(crate) struct MovementWorkspace {
     /// Whether the ring interval cache is switched off ([`SimWorld::set_ring_interval_cache`]);
     /// only the test that proves the cache exact does so.
     ring_cache_disabled: bool,
-    casts: Vec<(locomotion::MotionEntry, locomotion::PreparedCast)>,
+    casts: Vec<(locomotion::MotionEntry, PreparedCast)>,
     reach_cache: Option<locomotion::ReachCache>,
     /// Each actor's committed proposal velocity of the latest movement phase, by entity id once
     /// the phase ends (plan `2026-11-19-crowd-edge-steering` D-5). Derived output for the
@@ -384,6 +387,10 @@ pub(crate) struct MovementWorkspace {
     /// D-3), rebuilt at the start of its movement phase and retained, so steady state allocates
     /// nothing. Empty under the other pipelines. Not hashed: a function of hashed state.
     pub(crate) cleanroom_snapshot: cleanroom::snapshot::CleanroomSnapshot,
+    /// The clean-room pipeline's workspace (plan `2026-12-20-cleanroom-movement` WP-C5): the
+    /// route layer and true walls, built lazily on the first `Cleanroom` tick so other pipelines
+    /// pay nothing, and the per-tick scratch. Not hashed (`cleanroom::tick`, A9-6).
+    pub(crate) cleanroom: cleanroom::tick::CleanroomWorkspace,
 }
 
 /// An attacking unit's target and weapon band at the tick's start (`Horizon` only, plan

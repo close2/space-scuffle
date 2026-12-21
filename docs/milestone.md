@@ -1,0 +1,30 @@
+# Current Milestone
+
+Charter §8: work serves the milestone named here, or fixes something the owner reported.
+
+## Milestone 1: a skirmish against a computer opponent
+
+**Done when** the owner can start the client, pick a faction and a map, and play a full skirmish against a scripted
+computer opponent that builds an economy, produces an army and attacks, to a victory or defeat screen.
+
+- The opponent issues `PlayerCommand`s like a player; the simulation gains no special cases for it.
+- Its build orders are data under `assets/`, not Rust (charter §3.3).
+- One week, one visible step: first an opponent that mines and builds workers, then production, then attacks.
+
+**Also in scope:** finishing the cleanroom ground movement and deleting the movement code it replaces, without
+further measurement trials.
+
+**Not in scope until this is done:** searching for differences from StarCraft II, new media work, and new gate or
+process tooling.
+
+## Next: multiplayer over deterministic lockstep
+
+Two clients play the same match over a network. Not started.
+
+## Later (owner's to-do list, not now)
+
+Items the owner wants kept but not worked on during the current milestone.
+
+- **Clean-room movement cost (Q0261).** The `64²`, 12-spawner throughput row costs 1.44× `Horizon`'s instructions
+  (route-field builds for spawned units). A structure placed in an army's path costs one tick of 71–117 ms on a 128²
+  map and 230–248 ms on 256² (a 40 ms tick budget); nothing bounds such single-tick spikes yet.

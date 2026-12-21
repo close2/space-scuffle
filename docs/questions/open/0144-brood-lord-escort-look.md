@@ -28,3 +28,5 @@ Recommendation: (a) now; (b) later if the look in (a) reads wrong in a capture.
 ## Answer
 
 - **Option (b): Generate a new Veo clip of the escort creature in flight** through `asset_baker` under the usual review rules (about 4 generations, at most `$4.00` of the media budget; stay within that 4-generation cap and take the best available result rather than overspending).
+
+**Changed by the owner (2026-12-21), replacing the (b) answer above:** the escorts cannot be attacked (here they are only a count on the Brood Lord, no entity), so they are only shown. Do not draw separate escort bubbles and do not generate a separate escort clip. Instead, regenerate the Brood Lord analogue's (`spore_matriarch`) own clips (Idle, Walk, Attack) with its two escorts in them, hovering behind it at about ±150° from its facing; the Attack clip shows one being thrown and a new one forming. An escort missing for up to 9 ticks after a throw is not shown, an accepted minor difference. B-235 closes as handled by the video once the clips are installed. The clips join the next media batch (the current milestone defers new media work); their budget is set when that batch is planned.

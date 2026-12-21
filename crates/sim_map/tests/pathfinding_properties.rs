@@ -52,6 +52,7 @@ use radii::{required_clearance, LARGE_RADIUS, MEDIUM_RADIUS, SMALL_RADIUS};
 
 use proptest::collection::vec;
 use proptest::prelude::*;
+use proptest::test_runner::FileFailurePersistence;
 use sim_map::{
     CellFlags, CliffLevel, GameMap, MapCell, MapError, PathRequest, PathRequestWithVision,
     Pathfinder, Side, CORNER_SAFETY_MARGIN,
@@ -60,6 +61,19 @@ use sim_types::{SimScalar, SimVec2};
 
 const SIDE: u32 = 16;
 const CELLS: usize = (SIDE as usize) * (SIDE as usize);
+
+/// The proptest configuration of every property here: `cases` cases, failures recorded in
+/// `pathfinding_properties.proptest-regressions` beside this file. Proptest's default,
+/// `SourceParallel`, looks for the crate's `lib.rs` above the source file, which an integration
+/// test under `tests/` never has, and warns on every failure before falling back to this file.
+fn config(cases: u32) -> ProptestConfig {
+    ProptestConfig {
+        failure_persistence: Some(Box::new(FileFailurePersistence::WithSource(
+            "proptest-regressions",
+        ))),
+        ..ProptestConfig::with_cases(cases)
+    }
+}
 
 /// A blocked-cell mask with roughly one cell in `density` blocked.
 fn obstacle_mask(density: u32) -> impl Strategy<Value = Vec<bool>> {
@@ -182,7 +196,7 @@ fn oracle_clearance(walls: &[(i64, i64)], x: i64, y: i64) -> u8 {
 static WEDGED_FALLBACKS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(64))]
+    #![proptest_config(config(64))]
 
     /// The linear-time transform gives the same answer as checking every wall point.
     #[test]
@@ -495,7 +509,7 @@ fn is_no_path<T>(result: &Result<T, MapError>) -> bool {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(24))]
+    #![proptest_config(config(24))]
 
     /// The mesh finds a route exactly when the exact oracle does, its legs pass the segment
     /// predicate, it is never shorter than the legal minimum, and it is never more than
@@ -842,7 +856,7 @@ fn route_is_legal(
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(64))]
+    #![proptest_config(config(64))]
 
     /// The lane-restricted search (group-routing WP2): asked for the unrestricted route's own
     /// lane it returns exactly that route (H-4); asked for the lane of a detour through a third
@@ -936,7 +950,7 @@ fn clear_of_obstacles(known: &[bool], (x, y): (i32, i32), rho: f64) -> bool {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(64))]
+    #![proptest_config(config(64))]
 
     /// Plan `2026-11-19-partial-knowledge-funnel` D-1: under partial knowledge (half the
     /// structures unknown) every route is legal or a counted fallback, and a turn at a free
@@ -1599,6 +1613,13 @@ fn blocking_edges(blocked: &[bool]) -> Vec<Edge> {
 /// The edges here are unit cell sides, so a wall through `vertex` comes in pieces: every piece on
 /// a line through `vertex` is the corner's own wall (the mesh's one edge ending at it), which the
 /// rule leaves out.
+///
+/// `towards` is read back from the route's Q32.32 waypoints, so it is off the exact arc middle by
+/// about 10⁻¹⁰; a wall point on the half-plane's boundary line (a corner straight across a
+/// symmetric arc) would then fall on either side by chance. A point counts as ahead only when it
+/// lies more than `D_H8_TOLERANCE` in front of the line (the rule's exact direction puts such a
+/// point on the line, outside the open half-plane); a clipped edge is still clipped at the line.
+/// See [`an_open_corner_across_a_boundary_wall_corner_keeps_its_margin`].
 fn far_clearance(edges: &[Edge], vertex: Point, towards: Point) -> f64 {
     let ahead = |point: Point| (point.0 - vertex.0) * towards.0 + (point.1 - vertex.1) * towards.1;
     let mut nearest = f64::INFINITY;
@@ -1609,7 +1630,7 @@ fn far_clearance(edges: &[Edge], vertex: Point, towards: Point) -> f64 {
             continue;
         }
         let (side_from, side_to) = (ahead(from), ahead(to));
-        if side_from <= 0.0 && side_to <= 0.0 {
+        if side_from <= D_H8_TOLERANCE && side_to <= D_H8_TOLERANCE {
             continue;
         }
         let along = (to.0 - from.0, to.1 - from.1);
@@ -1617,7 +1638,7 @@ fn far_clearance(edges: &[Edge], vertex: Point, towards: Point) -> f64 {
         let share = (((vertex.0 - from.0) * along.0 + (vertex.1 - from.1) * along.1) / length_sq)
             .clamp(0.0, 1.0);
         let mut closest = (from.0 + along.0 * share, from.1 + along.1 * share);
-        if ahead(closest) <= 0.0 {
+        if ahead(closest) <= D_H8_TOLERANCE {
             let clip = side_from / (side_from - side_to);
             closest = (from.0 + along.0 * clip, from.1 + along.1 * clip);
         }
@@ -1684,7 +1705,7 @@ fn corner_reading(waypoints: &[Point], v: Point, radius: f64) -> (f64, Point, f6
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(256))]
+    #![proptest_config(config(256))]
 
     /// Plan `2026-11-28-unified-crowd-horizon` §24.9 test 8 (rule `D-H8`): on random maps under
     /// `CornerRule::Open { 500 }`, every route is legal (or a counted fallback, as under
@@ -1706,70 +1727,155 @@ proptest! {
         goal in (0..SIDE, 0..SIDE),
         tier_index in 0_u8..3,
     ) {
-        let map = build_map(&blocked)?;
-        let radius = tier(tier_index);
-        let request = mesh_request(centre(start.0, start.1), centre(goal.0, goal.1), radius);
-        let mut uniform_finder = Pathfinder::new(&map);
-        let mut open_finder = Pathfinder::new(&map);
-        open_finder.set_corner_rule(OPEN_HALF);
-        let (Ok(uniform), Ok(open)) = (
-            uniform_finder.find_route_mesh(&map, &request),
-            open_finder.find_route_mesh(&map, &request),
-        ) else {
-            return Ok(());
-        };
-        prop_assert_eq!(&open.turns, &uniform.turns);
-        prop_assert_eq!(open.fallback, uniform.fallback);
-        prop_assert!(
-            open.fallback || route_is_legal(&mut open_finder, &map, &request, &open.waypoints),
-            "illegal open route {:?}", open
-        );
-        if open.widened == 0 {
-            prop_assert_eq!(&open, &uniform);
-            return Ok(());
-        }
-        let r = exact(radius);
-        let margin = exact(CORNER_SAFETY_MARGIN);
-        let dip = exact(sim_map::navmesh::funnel::ARC_CHORD_DIP);
-        let floats = |route: &sim_map::MeshRoute| -> Vec<Point> {
-            route.waypoints.iter().map(|&w| (exact(w.x), exact(w.y))).collect()
-        };
-        let (points, base) = (floats(&open), floats(&uniform));
-        let edges = blocking_edges(&blocked);
-        let mut allowance = 0.0_f64;
-        for (index, &(vertex, _)) in open.turns.iter().enumerate() {
-            // A start inside the first circle departs from inside it (D-A3): its first legs lie
-            // nearer that vertex by construction, under either rule.
-            if index == 0 && open.departed {
-                continue;
-            }
-            let v = (f64::from(vertex.x) / 4.0, f64::from(vertex.y) / 4.0);
-            let nearest_leg = |route: &[Point]| {
-                route
-                    .windows(2)
-                    .map(|pair| segment_distance(v, pair[0], pair[1]))
-                    .fold(f64::INFINITY, f64::min)
-            };
-            // N3, never below today's: the uniform floor, or the uniform route's own distance
-            // where a wedged start already puts its first legs nearer (D-3).
-            let floor = (r + margin - dip).min(nearest_leg(&base));
-            prop_assert!(nearest_leg(&points) + D_H8_TOLERANCE >= floor, "N3 at {:?}: {}", v, nearest_leg(&points));
-            let (m, _, angle) = corner_reading(&points, v, r);
-            // The half-plane is the base emission's (§24.4): the uniform route's arc.
-            let (base_m, u, _) = corner_reading(&base, v, r);
-            prop_assert!(m + D_H8_TOLERANCE >= margin.min(base_m), "N3 at {:?}: m {}", v, m);
-            if m > margin + D_H8_TOLERANCE && m > base_m + D_H8_TOLERANCE {
-                let c = far_clearance(&edges, v, u);
-                prop_assert!(c - 2.0 * r - m + D_H8_TOLERANCE >= 2.0 * r + m, "N2 at {:?}: c {} m {}", v, c, m);
-                // The bound is the tangent-and-arc routes' (§24.4).
-                allowance += (m - base_m.max(margin)) * angle;
-            }
-            // The uniform polyline's chords fall short of its arc at every rounded vertex, and
-            // widening one vertex turns the legs at its neighbours too, so the widened
-            // polyline's chords need not match anywhere (Amendment 48, B-376).
-            allowance += chord_shortfall(&base, v, r + base_m);
-        }
-        let grown = exact(open.total_length - uniform.total_length);
-        prop_assert!(grown <= allowance + 1.0 / 65_536.0, "length grew {} over {}", grown, allowance);
+        check_open_corner_case(&blocked, start, goal, tier_index)?;
     }
+}
+
+/// The body of [`open_corner_routes_keep_the_uniform_channel_and_their_guarantees`] for one map
+/// (`blocked`, `SIDE`² cells), start and goal cell and radius tier (an index into [`tier`]).
+fn check_open_corner_case(
+    blocked: &[bool],
+    start: (u32, u32),
+    goal: (u32, u32),
+    tier_index: u8,
+) -> Result<(), TestCaseError> {
+    let map = build_map(blocked)?;
+    let radius = tier(tier_index);
+    let request = mesh_request(centre(start.0, start.1), centre(goal.0, goal.1), radius);
+    let mut uniform_finder = Pathfinder::new(&map);
+    let mut open_finder = Pathfinder::new(&map);
+    open_finder.set_corner_rule(OPEN_HALF);
+    let (Ok(uniform), Ok(open)) = (
+        uniform_finder.find_route_mesh(&map, &request),
+        open_finder.find_route_mesh(&map, &request),
+    ) else {
+        return Ok(());
+    };
+    prop_assert_eq!(&open.turns, &uniform.turns);
+    prop_assert_eq!(open.fallback, uniform.fallback);
+    prop_assert!(
+        open.fallback || route_is_legal(&mut open_finder, &map, &request, &open.waypoints),
+        "illegal open route {:?}",
+        open
+    );
+    if open.widened == 0 {
+        prop_assert_eq!(&open, &uniform);
+        return Ok(());
+    }
+    let r = exact(radius);
+    let margin = exact(CORNER_SAFETY_MARGIN);
+    let dip = exact(sim_map::navmesh::funnel::ARC_CHORD_DIP);
+    let floats = |route: &sim_map::MeshRoute| -> Vec<Point> {
+        route
+            .waypoints
+            .iter()
+            .map(|&w| (exact(w.x), exact(w.y)))
+            .collect()
+    };
+    let (points, base) = (floats(&open), floats(&uniform));
+    let edges = blocking_edges(blocked);
+    let mut allowance = 0.0_f64;
+    for (index, &(vertex, _)) in open.turns.iter().enumerate() {
+        // A start inside the first circle departs from inside it (D-A3): its first legs lie
+        // nearer that vertex by construction, under either rule.
+        if index == 0 && open.departed {
+            continue;
+        }
+        let v = (f64::from(vertex.x) / 4.0, f64::from(vertex.y) / 4.0);
+        let nearest_leg = |route: &[Point]| {
+            route
+                .windows(2)
+                .map(|pair| segment_distance(v, pair[0], pair[1]))
+                .fold(f64::INFINITY, f64::min)
+        };
+        // N3, never below today's: the uniform floor, or the uniform route's own distance
+        // where a wedged start already puts its first legs nearer (D-3).
+        let floor = (r + margin - dip).min(nearest_leg(&base));
+        prop_assert!(
+            nearest_leg(&points) + D_H8_TOLERANCE >= floor,
+            "N3 at {:?}: {}",
+            v,
+            nearest_leg(&points)
+        );
+        let (m, _, angle) = corner_reading(&points, v, r);
+        // The half-plane is the base emission's (§24.4): the uniform route's arc.
+        let (base_m, u, _) = corner_reading(&base, v, r);
+        prop_assert!(
+            m + D_H8_TOLERANCE >= margin.min(base_m),
+            "N3 at {:?}: m {}",
+            v,
+            m
+        );
+        if m > margin + D_H8_TOLERANCE && m > base_m + D_H8_TOLERANCE {
+            let far = far_clearance(&edges, v, u);
+            prop_assert!(
+                far - 2.0 * r - m + D_H8_TOLERANCE >= 2.0 * r + m,
+                "N2 at {:?}: c {} m {}",
+                v,
+                far,
+                m
+            );
+            // The bound is the tangent-and-arc routes' (§24.4).
+            allowance += (m - base_m.max(margin)) * angle;
+        }
+        // The uniform polyline's chords fall short of its arc at every rounded vertex, and
+        // widening one vertex turns the legs at its neighbours too, so the widened
+        // polyline's chords need not match anywhere (Amendment 48, B-376).
+        allowance += chord_shortfall(&base, v, r + base_m);
+    }
+    let grown = exact(open.total_length - uniform.total_length);
+    prop_assert!(
+        grown <= allowance + 1.0 / 65_536.0,
+        "length grew {} over {}",
+        grown,
+        allowance
+    );
+    Ok(())
+}
+
+/// A case of the property above that a random draw on macOS CI found (run 50843912136, seed
+/// `cc 106e48e7…` in the regression file): the medium body walks from cell (2, 8) to cell (2, 5)
+/// round the convex corner (3, 7), whose arc is symmetric, so its middle points straight along
+/// −x. The wall corner (3, 5) lies two units straight below the vertex, on the half-plane's
+/// boundary line, outside the open half-plane; the far clearance is the corner (1, 9) at 2√2 and
+/// the margin `(2√2 − 4r) / 2 ≈ 0.164`. The oracle's direction, read back from Q32.32 waypoints,
+/// was (−1, −1.7 × 10⁻¹⁰), which put (3, 5) ahead by 3.5 × 10⁻¹⁰ and measured a clearance of 2.
+#[test]
+fn an_open_corner_across_a_boundary_wall_corner_keeps_its_margin() -> Result<(), TestCaseError> {
+    const ROWS: [&str; SIDE as usize] = [
+        "################",
+        "################",
+        "################",
+        "################",
+        "...#############",
+        "....############",
+        "....############",
+        "...#############",
+        "...#############",
+        "#..#############",
+        "##.#############",
+        "################",
+        "################",
+        "################",
+        "################",
+        "################",
+    ];
+    let blocked: Vec<bool> = ROWS
+        .iter()
+        .flat_map(|row| row.bytes().map(|cell| cell == b'#'))
+        .collect();
+    let map = build_map(&blocked)?;
+    let request = mesh_request(centre(2, 8), centre(2, 5), MEDIUM_RADIUS);
+    let mut finder = Pathfinder::new(&map);
+    finder.set_corner_rule(OPEN_HALF);
+    let route = finder
+        .find_route_mesh(&map, &request)
+        .map_err(|error| TestCaseError::fail(error.to_string()))?;
+    prop_assert_eq!(
+        route.widened,
+        1,
+        "the corner (3, 7) is widened: {:?}",
+        route
+    );
+    check_open_corner_case(&blocked, (2, 8), (2, 5), 1)
 }

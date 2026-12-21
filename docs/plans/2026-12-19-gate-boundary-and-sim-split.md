@@ -221,7 +221,7 @@ two versions of the guarded crates' source files, so every row has a unit test o
 verdict is `Stable`, the gate always adds the digest target with reason `Boundary` (even where no contract would
 select it, for example a `sim_types`-only change, whose contract names `sim_core/@fast` but not a `slow` target).
 
-### D-8. The movement crate is `sim_motion`, with the pure half only (Q0257 default (a))
+### D-8. The movement crate is `sim_motion`, with the pure half only (Q0257 answered (a), owner 2026-12-21)
 
 The crate takes the movement code that uses no `SimWorld`, `Entity` or catalog: the contact solver, the Horizon
 passes and primitives, steering, contact, intent, geometry, tuning, grid, structure reach, terrain predicates and the
@@ -406,7 +406,7 @@ the same tree.
 | Visual events (`pending_events.push`) | `combat_resolution.rs` (5), `transport/lifecycle.rs` (3), `world.rs` (2), `world/snapshot.rs` (2) | — | built inside private combat code | stays: no event hook without a redesign |
 | `current_anim`, `last_hit_angle`, hit-flash counters | `sim_core/src/entity.rs:795-801` | — | hashed (`checksum/encoding.rs:472-475`); `current_anim` read by locomotion | stays: removal is a checksum schema bump, and `current_anim` is gameplay |
 | `published_actions.rs` (`ActionSet`) | `sim_core/src/published_actions.rs` | 239 | catalog data only; used by `client/src/media.rs` and `asset_baker/tests/veo_cli_tests.rs` | **moves to `asset_baker`** (WP-P1) |
-| Catalog display fields (`display_name`, `accent_srgb`, `PillarLook`/`MuzzleLook`, `silhouette`) | `sim_core/src/catalog*.rs`, `assets/catalog/*.ron` | — | not hashed; `get_by_name` matches `display_name` | stays (Q0258 default (a)) |
+| Catalog display fields (`display_name`, `accent_srgb`, `PillarLook`/`MuzzleLook`, `silhouette`) | `sim_core/src/catalog*.rs`, `assets/catalog/*.ron` | — | not hashed; `get_by_name` matches `display_name` | stays (Q0258 answered (a), owner 2026-12-21) |
 | `AIR_UNIT_ALTITUDE: f32` | `sim_core/src/world.rs:77` | 1 | used by the snapshot writer and combat's event sites | stays (C7 boundary, presentation output) |
 
 No camera, audio, flipbook-key or minimap code exists in the simulation crates.
@@ -607,7 +607,7 @@ counts are bounds (5 sure, 16 plausible, 25 at most). The first real merge gates
 | WP-B2 | Simulation digest: `boundary_digest_tests.rs`, shared golden driver as `crates/sim_core/tests/support/golden.rs` (loaded with `#[path]` by both tests), the committed `boundary_digest.ron`, the "boundary digest" path rule | M (about 500 + 150 lines; `sim_core` tests, `suites.ron`) | none (parallel with WP-B1) | Opus |
 | WP-B3 | Turn on: `boundary: Some(…)` in `suites.ron`, guide text (§4.2), C22 row, T-B5 with the delta `full` | S | WP-B1, WP-B2 | Sonnet |
 | WP-B4 | Evidence: `explain` with and without the skip on the last 60 simulation-only commits of `main` (how many would skip, which targets), the client build time saved on one warm target; numbers into §8 as an amendment (done 2026-12-20, §8.1) | S (no code) | WP-B3 | Sonnet |
-| WP-M1 | Move script and dry run: `tools/moves/sim_motion/{move.py,pathmap.tsv,README.md}`, run on a scratch branch from `main`, the new crate's integration tests and docs, all §7.3 checks on the scratch branch; **not landed** | L (script about 400 lines; about 400 test and doc lines) | Q0257 default or answer | Opus |
+| WP-M1 | Move script and dry run: `tools/moves/sim_motion/{move.py,pathmap.tsv,README.md}`, run on a scratch branch from `main`, the new crate's integration tests and docs, all §7.3 checks on the scratch branch; **not landed** | L (script about 400 lines; about 400 test and doc lines) | Q0257 answered (a) (2026-12-21); **scheduled after cleanroom WP-C8** (orchestrator's order, §10) | Opus |
 | WP-M2 | Landing: run `move.py` on the window's tip (§9.2), `cargo fmt` commit, full gate, throughput bar, land as the first commit of the next batch | M | WP-M1, the window | Opus |
 | WP-M3 | Clean-up: replay `move.py` on every branch still in flight that touches moved files; after the last replay, remove `tools/moves/sim_motion/move.py` (the README and `pathmap.tsv` stay as the record) | S | WP-M2 | Sonnet |
 | WP-P1 | `published_actions` to `asset_baker` (§6.3) | S | none (avoid batches with WP-M2) | Sonnet |
@@ -638,8 +638,20 @@ building agents at once; WP-B1 and WP-B2 first.
 
 ## 10. Decisions for the owner
 
-- **Q0257** (default (a)): `sim_motion` takes the pure half now; the world-bound half stays in `sim_core`.
-- **Q0258** (default (a)): presentation-only catalog fields stay in the catalog files.
+Both answered by the owner on 2026-12-21 and closed (`docs/questions/closed/0257-sim-motion-scope.md`,
+`0258-presentation-catalog-fields.md`; bookkeeping round `q-close-1221b`):
+
+- **Q0257 (a), decided:** `sim_motion` takes the pure half now; the world-bound half stays in `sim_core`, and its
+  redesign is planned only if a later need appears (not (b)'s separate plan). D-8 stands as written. **Order
+  (orchestrator, 2026-12-21):** WP-M1 (the move script and its dry run) is scheduled **after the clean-room plan's
+  WP-C8** (`Cleanroom` becomes the default), not before. The plan's start gate still holds: the §9.2 window opens when
+  each Horizon trial has its verdict or is stopped. The clean-room plan's §12.1 stops trials L, G″, M and O, and trial
+  O is also **cancelled** by the owner's answer to Q0255 (b) (Horizon Amendment 62's `S-H174`), so no Horizon trial
+  is left between a `PREREG` and its verdict. The clean-room plan's D-14 (new pure files go to `sim_motion` if the move landed first, otherwise the
+  path map gains them) applies unchanged.
+- **Q0258 (a), decided:** the presentation-only catalog fields (`display_name`, `accent_srgb`, `PillarLook`,
+  `MuzzleLook`, `silhouette` overrides) stay in the catalog files `assets/catalog/*.ron`; no
+  `presentation.ron` is created, and a rename or colour change stays one edit in one file (§6.1's table row).
 
 ## 11. Out of scope and recorded decisions
 

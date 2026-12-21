@@ -95,12 +95,15 @@
       const g = this.g, w = g.w, T = this.T, tg = this.tileOf(gc), x0 = (tg % this.tw) * T, y0 = (tg / this.tw | 0) * T, R = tileDijkstra(g, this.fn, x0, y0, T, gc);
       const N = this.nodes.length, dist = new Float64Array(N).fill(Infinity), pred = new Int32Array(N).fill(-1), done = new Uint8Array(N), h = new Heap();
       for (const i of this.tileNodes[tg]) { const d = R.d[R.loc(this.nodes[i].cell)]; if (d < INF) { dist[i] = d; h.push(d, i); } }
-      const byTile = new Map(); for (const c of targets) { const t = this.tileOf(c); if (t === tg) continue; if (!byTile.has(t)) byTile.set(t, []); byTile.get(t).push({ c, best: Infinity, node: -1 }); }
+      // A9-2 (P.routeRegion, plan Amendment 9): a target is reached only from its own region of its tile (the local labels of
+      // CompLabels, same belief and class), and a target in the goal's tile is skipped only when it shares the goal's region.
+      const RR = !!this.co.P.routeRegion, loc = RR ? this.B.labels(this.r).loc : null, gReg = RR ? loc[gc] : 0;
+      const byTile = new Map(); for (const c of targets) { const t = this.tileOf(c), reg = RR ? loc[c] : 0; if (t === tg && reg === gReg) continue; if (!byTile.has(t)) byTile.set(t, []); byTile.get(t).push({ c, reg, best: Infinity, node: -1 }); }
       const all = [].concat(...byTile.values()); let nodes = 0, stopKey = Infinity, unknown = all.length;
       while (h.size) { const a = h.pop(), da = h.lastKey; if (done[a] || da > dist[a]) continue;
         if (da >= stopKey) { stopKey = all.reduce((m, o) => Math.max(m, o.best), 0); if (da >= stopKey) break; }
-        done[a] = 1; nodes++; const A = this.nodes[a], L = byTile.get(A.tile);
-        if (L) for (const o of L) { const v = da + octile(w, o.c, A.cell); if (v < o.best) { if (o.best === Infinity) unknown--; o.best = v; o.node = a; } }
+        done[a] = 1; nodes++; const A = this.nodes[a], L = byTile.get(A.tile), aReg = RR ? loc[A.cell] : 0;
+        if (L) for (const o of L) { if (o.reg !== aReg) continue; const v = da + octile(w, o.c, A.cell); if (v < o.best) { if (o.best === Infinity) unknown--; o.best = v; o.node = a; } }
         if (!unknown && stopKey === Infinity) stopKey = all.reduce((m, o) => Math.max(m, o.best), 0);
         const E = A.edges; if (!E) continue; for (let k = 0; k < E.length; k += 2) { const b = E[k], nd = da + E[k + 1]; if (nd < dist[b]) { dist[b] = nd; pred[b] = a; h.push(nd, b); } } }
       const tiles = new Set([tg]), seen = new Uint8Array(N);
@@ -297,7 +300,11 @@
       const prev = new Map([[t, -1]]); let front = [t];
       for (let k = 0; k < this.P.extAttach && front.length; k++) { const nx = [];
         for (const a of front) for (const b of lv.ring(a)) { if (prev.has(b) || (lv.free && !lv.free[b])) continue; prev.set(b, a); this.stats.nodes++;
-          if (F.tiles.has(b)) { const out = []; for (let s = a; s >= 0; s = prev.get(s)) out.push(s); return out; } nx.push(b); }
+          if (F.tiles.has(b)) { const out = []; for (let s = a; s >= 0; s = prev.get(s)) out.push(s);
+            if (this.P.attachEdge && lv.tw) { // A9-11 (plan Amendment 9): every diagonal step also adds its two orthogonal tiles
+              const walk = [b, ...out], tw = lv.tw; for (let i = 0; i + 1 < walk.length; i++) { const p = walk[i], q = walk[i + 1], px = p % tw, py = p / tw | 0, qx = q % tw, qy = q / tw | 0;
+                if (px !== qx && py !== qy) for (const o of [py * tw + qx, qy * tw + px]) if (!F.tiles.has(o) && !out.includes(o)) out.push(o); } }
+            return out; } nx.push(b); }
         front = nx; }
       return null; }
     tick() { // all coarse work of one tick, in a fixed order: tile maintenance, then fields in request order

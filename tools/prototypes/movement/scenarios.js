@@ -140,10 +140,20 @@
     sim.order(foes, { kind: 'move', x: 80, y: 20, noFormation: true }); sim.order(us, { kind: 'amove', x: 80, y: 20, noFormation: true }); const hist = [];
     return { sim, max: 700, movers: us, done: () => { hist.push(us.filter(u => u.mode === 'attack').length); return false; }, check: () => ({ attackingAvgLast10s: +(hist.slice(-250).reduce((a, b) => a + b, 0) / 250).toFixed(1), foeProgress: +(foes[0].x - 30).toFixed(1) }) }; };
   // gap that fits small units but not big ones; big ones must take the long way
-  S.t_mixed = (p = {}) => { const sim = open(64, 40); sim.grid.rect(30, 0, 33, 19.3); sim.grid.rect(30, 20.7, 33, 33); sim.ready(); // gap 1.4 at y=20, open passage y 33..40
-    const sm = block(sim, 'runner', 0, 10, 10, 20, 5, 1.0), bg = block(sim, 'brute', 0, 4, 15, 20, 2, 2.2); const us = sm.concat(bg); sim.order(us, { kind: 'move', x: 50, y: 20, noFormation: true });
+  S.t_mixed = (p = {}) => { const { gap = 1.4, big = 'brute' } = p; const sim = open(64, 40); sim.grid.rect(30, 0, 33, 20 - gap / 2); sim.grid.rect(30, 20 + gap / 2, 33, 33); sim.ready(); // gap (default 1.4) at y=20, open passage y 33..40; P-2: `big` may have a terrain radius below its collision radius
+    const sm = block(sim, 'runner', 0, 10, 10, 20, 5, 1.0), bg = block(sim, big, 0, 4, 15, 20, 2, 2.2); const us = sm.concat(bg); sim.order(us, { kind: 'move', x: 50, y: 20, noFormation: true });
     return { sim, max: 1200, movers: us, done: () => allIdle(us), check: () => ({ small: sm.filter(u => u.order.arrived).length + '/10', big: bg.filter(u => u.order.arrived).length + '/4', bigWentAround: bg.filter(u => u.m.travel > 44).length }) }; };
   // structure dropped onto the route mid-march (seen immediately)
+  // P-2 (plan Amendment 11 (b) item 5): Follow and Patrol composed from existing orders (information, no new algorithm)
+  S.p2_follow = (p = {}) => { const { n = 6, type = 'runner', lead = 'slow' } = p; const sim = open(70, 40); sim.grid.rect(30, 0, 33, 18.5); sim.grid.rect(30, 21.5, 33, 40); sim.ready(); // a 3-wide gap at x 30..33
+    const L = sim.add(lead, 0, 14, 20), fs = block(sim, type, 0, n, 6, 20, 3, 1.0), legs = [[24, 26], [44, 20], [58, 30]]; let leg = 0; for (const f of fs) sim.order([f], { kind: 'follow', target: L }); sim.order([L], { kind: 'move', x: legs[0][0], y: legs[0][1] });
+    const restAll = () => fs.every(f => f.order.kind === 'follow' && f.order.rest);
+    return { sim, max: 2000, movers: fs, done: () => { if (L.order.arrived && leg < legs.length - 1) { leg++; sim.order([L], { kind: 'move', x: legs[leg][0], y: legs[leg][1] }); } return leg === legs.length - 1 && L.order.arrived && restAll(); },
+      check: () => ({ legs: leg + 1 + '/' + legs.length, resting: fs.filter(f => f.order.rest).length + '/' + n, farthest: +Math.max(...fs.map(f => Math.hypot(f.x - L.x, f.y - L.y))).toFixed(2) }) }; };
+  S.p2_patrol = (p = {}) => { const { n = 12, type = 'runner', legsWanted = 4 } = p; const sim = open(64, 40); sim.grid.rect(30, 0, 33, 18.5); sim.grid.rect(30, 21.5, 33, 40); sim.ready();
+    const us = block(sim, type, 0, n, 10, 20, 4, 1.0), ends = [[52, 20], [12, 20]]; let legs = 0; sim.order(us, { kind: 'move', x: ends[0][0], y: ends[0][1] });
+    return { sim, max: 3000, movers: us, done: () => { if (allIdle(us)) { legs++; if (legs < legsWanted) sim.order(us, { kind: 'move', x: ends[legs % 2][0], y: ends[legs % 2][1] }); } return legs >= legsWanted; },
+      check: () => ({ legs: legs + '/' + legsWanted }) }; };
   S.t_drop = (p = {}) => { const { n = 20 } = p; const sim = open(64, 40); sim.grid.rect(30, 0, 33, 17); sim.grid.rect(30, 23, 33, 31); sim.grid.rect(30, 35, 33, 40); sim.ready();
     const us = block(sim, 'runner', 0, n, 8, 20, 5, 1.0); sim.order(us, { kind: 'move', x: 52, y: 20 }); let froze = 0;
     return { sim, max: 1200, movers: us, done: () => { if (sim.tick === 95) sim.addStruct(30, 17, 33, 23, [0, 1]); for (const u of us) if (u.mode === 'move' && Math.hypot(u.ax, u.ay) < 0.3) froze++; return allIdle(us); }, check: () => ({ arrived: us.filter(u => u.order.arrived).length + '/' + n, frozenTicks: froze }) }; };

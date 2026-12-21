@@ -377,6 +377,9 @@ fn locomotion_values(
     if let Some(rate) = motion.stationary_turn_rate_deg_per_tick {
         check("stationary_turn_rate_deg_per_tick", rate, true)?;
     }
+    if let Some(lateral) = motion.lateral_acceleration {
+        check("lateral_acceleration", lateral, true)?;
+    }
     if let Some(radius) = motion.terrain_radius {
         check("terrain_radius", radius, true)?;
         if radius > collision_radius {

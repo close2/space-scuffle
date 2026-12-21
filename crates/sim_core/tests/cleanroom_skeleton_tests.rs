@@ -1,10 +1,12 @@
 //! The clean-room pipeline skeleton (plan `2026-12-20-cleanroom-movement` WP-C2, §8).
 //!
 //! # Responsibility
-//! Pins, through the public world API, what WP-C2 promises before any layer is built:
-//! - a world that selects `Cleanroom` reports `MovementInvariant::Cleanroom(LayerNotBuilt)` for
-//!   its movement and its contact phase on every tick, and no unit moves: no silent no-op, no
-//!   fallback to another pipeline;
+//! Pins, through the public world API, what the skeleton promises (WP-C2, as built on by
+//! WP-C5):
+//! - a world that selects `Cleanroom` walks its ordered units to their goals through the
+//!   clean-room layers and reports no clean-room diagnostic; an air mover, refused as
+//!   `CleanroomError::Unsupported` until WP-C6b, now flies straight to its goal on its own layer
+//!   (plan Amendment 18) and reports none either;
 //! - the previous-tick snapshot holds every colliding unit, in ascending id, with the fields
 //!   neighbours read;
 //! - every unit is created with the default clean-room memory, and the memory is part of the
@@ -13,13 +15,12 @@
 //!
 //! # How it fits
 //! The byte layout of the memory's encoding is pinned by the unit tests of
-//! `checksum/encoding.rs`; the layer stubs' errors by `movement/cleanroom/layers.rs`.
+//! `checksum/encoding.rs`.
 //!
 //! # Invariants
 //! - Orders go through `PlayerCommand` only; memory is set directly only to prove it is hashed.
 
 use sim_core::catalog::{ContactRules, MovementPipeline};
-use sim_core::movement::cleanroom::layers::CleanroomLayer;
 use sim_core::movement::cleanroom::memory::{CleanroomMemory, CleanroomMode};
 use sim_core::movement::cleanroom::snapshot::CleanroomSnapshot;
 use sim_core::movement::cleanroom::CleanroomError;
@@ -95,46 +96,80 @@ fn cleanroom_errors(world: &SimWorld) -> Vec<CleanroomError> {
 }
 
 #[test]
-fn a_cleanroom_tick_reports_its_unbuilt_layers_and_moves_no_unit() -> TestResult {
+fn a_cleanroom_tick_walks_ordered_units_to_their_goal_without_diagnostics() -> TestResult {
     let (mut world, ids) = world_under(MovementPipeline::Cleanroom)?;
-    let before: Vec<SimVec2> = ids
-        .iter()
-        .map(|id| world.entities.get(id).map(|e| e.position))
-        .collect::<Option<_>>()
-        .ok_or("spawned")?;
     let order = PlayerCommand {
         player_id: PlayerId(0),
         entities: ids[..2].to_vec(),
         order: UnitOrder::Move { target: at(20, 20) },
         queue: false,
     };
-    for t in 0..40 {
+    for t in 0..300 {
         let commands = if t == 0 {
             vec![order.clone()]
         } else {
             Vec::new()
         };
         tick(&mut world, t, commands);
-        let errors = cleanroom_errors(&world);
         assert_eq!(
-            errors,
-            vec![
-                CleanroomError::LayerNotBuilt {
-                    layer: CleanroomLayer::Intent,
-                    work_package: "WP-C7",
-                },
-                CleanroomError::LayerNotBuilt {
-                    layer: CleanroomLayer::Contact,
-                    work_package: "WP-C5",
-                },
-            ],
-            "tick {t}: one error per phase, every tick"
+            cleanroom_errors(&world),
+            Vec::<CleanroomError>::new(),
+            "tick {t}"
         );
     }
-    for (id, start) in ids.iter().zip(&before) {
+    for id in &ids[..2] {
         let entity = world.entities.get(id).ok_or("alive")?;
-        assert_eq!(entity.position, *start, "{id:?} must not move");
+        assert!(
+            entity.order_queue.is_empty(),
+            "{id:?} arrived and ended its order"
+        );
+        let left = (entity.position - at(20, 20)).length();
+        assert!(
+            left < SimScalar::from_i32(3),
+            "{id:?} stands near the goal: {left:?}"
+        );
+        assert!(entity.cleanroom.arrived);
     }
+    Ok(())
+}
+
+#[test]
+fn an_air_mover_flies_straight_to_its_goal_and_reports_nothing() -> TestResult {
+    let (mut world, _) = world_under(MovementPipeline::Cleanroom)?;
+    // An air mover: refused until WP-C6b, built on its own layer by plan Amendment 18.
+    let flyer = world
+        .catalog
+        .archetypes()
+        .filter(|a| {
+            a.default_locomotion.mover_type == MoverType::Air
+                && a.default_locomotion.max_speed > SimScalar::ZERO
+        })
+        .min_by_key(|a| a.unit_type_id)
+        .map(|a| a.unit_type_id)
+        .ok_or("a mobile air archetype")?;
+    let id = world.spawn_unit(flyer, PlayerId(0), at(16, 16))?;
+    let order = PlayerCommand {
+        player_id: PlayerId(0),
+        entities: vec![id],
+        order: UnitOrder::Move { target: at(4, 4) },
+        queue: false,
+    };
+    for t in 0..400 {
+        let commands = if t == 0 {
+            vec![order.clone()]
+        } else {
+            Vec::new()
+        };
+        tick(&mut world, t, commands);
+        assert_eq!(
+            cleanroom_errors(&world),
+            Vec::<CleanroomError>::new(),
+            "tick {t}"
+        );
+    }
+    let entity = world.entities.get(&id).ok_or("alive")?;
+    assert!(entity.order_queue.is_empty(), "the flyer arrived");
+    assert!((entity.position - at(4, 4)).length() < SimScalar::ONE);
     Ok(())
 }
 

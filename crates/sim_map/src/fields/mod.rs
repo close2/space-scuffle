@@ -58,7 +58,7 @@ pub use cost_field::{
     BuildProgress, CorridorFieldBuilder, CostField, CostFieldBuilder, DIAGONAL_STEP_COST,
     FIELD_WALL_COST_SIXTEENTHS, FIELD_WALL_FADE, STRAIGHT_STEP_COST,
 };
-pub use lattice::{FineLattice, WallMask, MAX_LATTICE_SIDE};
+pub use lattice::{CliffSeam, FineLattice, WallMask, MAX_LATTICE_SIDE};
 pub use portal_graph::{ChannelSearch, GraphWork, PortalGraph, PortalNode};
 pub use tile_components::{LabelWork, TileComponents};
 pub use tiles::{TileBounds, TileGrid, TILE_SIDE};

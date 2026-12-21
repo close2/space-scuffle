@@ -32,3 +32,19 @@ case.
 
 
 (b) Keep D-4 strict (owner, 2026-12-21). B-313 closes as a recorded minor deviation ("`Solver` over-pushes"; battle 26's winner shift is a close-matchup effect, charter §8), and guard 1 is restated at `Horizon`'s own figures. Owner's reasoning: both rules are sensible, attack as soon as possible (do not walk to the centre of the attack area) and attacking units block. The same pattern may appear with burrowed targets that a unit can stand on; it is accepted there too.
+
+## Resolution
+
+2026-12-21. Option (b), as answered. Done in the commit that closes this file (branch `q-close-1221b`):
+
+- `DESIGN.md` §4 row B-313 is a **kept minor deviation** ("`Solver` over-pushes"; battle 26's winner shift is a
+  close-matchup effect, charter §8), and it is listed in the addendum of 2026-12-21 of
+  [`0052-sanctioned-sc2-deviations`](0052-sanctioned-sc2-deviations.md).
+- Guard 1 is restated at `Horizon`'s own figures. The battle-26 floors of `horizon_guard_tests.rs`
+  (`BATTLE_26_ENGAGED_FLOOR` 0.3344, `BATTLE_26_STRIKES_FLOOR` 28.39) already are trial K′'s figures, which the trace
+  measured as 0.3345 and 28.40 on `batch-1219a` `99e5e3b7` (the test "passes by 0.0001 and 0.01", evidence
+  `2026-12-19-b313-trace` §1); raising them to the trace's rounded figures would fail the test, so the constants are
+  unchanged and their rustdoc now says the floor stays for good and the relative form does not return (Q0255 (b)).
+- Horizon plan Amendment 62 (§66) is closed: trial O (`WP115`–`WP116`, rule `D-H31`) is cancelled by `S-H174`, and the
+  plans README row says so. The gate-boundary plan's window no longer waits for it.
+- The same pattern with burrowed targets that a unit can stand on is accepted as well (the owner's note).

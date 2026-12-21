@@ -528,7 +528,7 @@ The whole mode ships at once: an atlas is baked only when every slice it needs h
   state they list is pinned (finding 2), the looping states (Idle, Walk, Cast) take the default seam repair of
   `loops.states` (`scale_lock: true, crossfade_frames: 2`) and Attack none; WP5 overrides a seam its bake refuses.
   Tests of the paid Veo path pick a mode whose entry has texts (`shipped_veo_modes` in `mode_media_tests.rs`).
-- **Row 1's reframed picture (Q0254, default (b)).** The keyframe log of media `239df1a4` has no
+- **Row 1's reframed picture (Q0254, default (b); answered (b) by the owner 2026-12-21).** The keyframe log of media `239df1a4` has no
   `reframe-mode-picture` line for `railgun_crawler-siege_mode_reframed_idle.png`: the pipeline ran the tool on the
   grey-flattened Idle picture (what Flow received) and made the transparent file itself in Python with the tool's
   geometry, because the tool refuses the transparent Idle picture (partly transparent border). A log line would

@@ -44,8 +44,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use sim_map::fields::{
     downhill_aim, sphere_trace, BeliefPassability, CorridorFieldBuilder, CostField, FieldError,
-    FineLattice, PortalGraph, RadiusClass, RadiusClasses, TileComponents, Trace, WallDistanceField,
-    WallMask, CHAIN_CELLS, FIELD_WALL_FADE, TILE_SIDE,
+    FineLattice, HolderStamp, PortalGraph, RadiusClass, RadiusClasses, TileComponents, Trace,
+    WallDistanceField, WallMask, CHAIN_CELLS, FIELD_WALL_FADE, TILE_SIDE,
 };
 use sim_types::{SimScalar, SimVec2};
 use thiserror::Error;
@@ -124,8 +124,12 @@ pub struct RouteQuery<'a> {
 /// How an answer was found.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum RouteMode {
-    /// At the goal, or no passable point near the unit: no direction.
+    /// At the goal: no direction.
     Stopped,
+    /// No passable point lies near the unit (it stands in true rock, or in a structure its
+    /// player still believes in): straight at the goal, unsnapped, so contact's terrain step can
+    /// project it out (plan Amendment 19, A19-9, B-419). Never an arrival.
+    Embedded,
     /// The segment to the goal is clear.
     Straight,
     /// Following the field.
@@ -148,6 +152,25 @@ pub struct RouteAnswer {
     pub snapped: bool,
     /// How the answer was found.
     pub mode: RouteMode,
+    /// The look-ahead point the direction aims at, world units: the farthest chain point in
+    /// sight when following the field, else the goal (the unit's own position when stopped). A
+    /// cliff jumper's jump starts toward it (plan Amendment 18, A18-5).
+    pub toward: SimVec2,
+}
+
+/// The answer to a query whose unit has no passable start (B-419): an embedded unit is no
+/// arrived unit. It heads straight for its goal, unsnapped (the "not ready" rule of CR-§3.1),
+/// and the tick counts how long it stays embedded.
+fn embedded(query: &RouteQuery<'_>) -> RouteAnswer {
+    let delta = query.goal - query.position;
+    RouteAnswer {
+        direction: delta.normalize_or_zero(),
+        remaining: delta.length(),
+        goal: query.goal,
+        snapped: false,
+        mode: RouteMode::Embedded,
+        toward: query.goal,
+    }
 }
 
 /// Why the route layer failed.
@@ -239,12 +262,14 @@ struct FieldEntry {
 
 impl FieldEntry {
     /// A field waiting for its channel search; the targets are the requesting unit's start
-    /// point and the group members' points.
-    fn new(start: u32, group: Option<GroupGoal<'_>>, lattice: FineLattice) -> Self {
+    /// point and the group members' points, in the order `members` visits them.
+    fn new(
+        start: u32,
+        members: impl FnOnce(&mut dyn FnMut(SimVec2)),
+        lattice: FineLattice,
+    ) -> Self {
         let mut targets = vec![start];
-        if let Some(group) = group {
-            targets.extend(group.members.iter().map(|&m| lattice.nearest_point(m)));
-        }
+        members(&mut |m| targets.push(lattice.nearest_point(m)));
         Self {
             state: FieldState::Search,
             targets,
@@ -451,20 +476,31 @@ impl RouteLayer {
             .players
             .get_mut(slot)
             .ok_or(RouteError::UnknownPlayer(player))?;
+        let old_holders = state.belief.holders().to_vec();
         let result = change(&mut state.belief);
         if state.belief.version() == state.built_version {
             return Ok(result);
         }
         let mask = state.belief.wall_mask();
-        let walls = WallDistanceField::build(&mask);
+        let walls = WallDistanceField::build_with_holders(
+            &mask,
+            state.belief.holders(),
+            holder_reach(&self.classes),
+        );
+        let moved = changed_holders(&old_holders, state.belief.holders());
         for routes in &mut state.classes {
             let grid = routes.components.grid();
             let clearance = routes.components.class().clearance();
-            let label_pad = pad_steps(clearance + DIRTY_SLACK);
-            let dirty = grid.dirty_tiles(&state.mask, &mask, label_pad)?;
+            let dirty_near = |pad: u32| -> Result<Vec<u32>, RouteError> {
+                let mut dirty = grid.dirty_tiles(&state.mask, &mask, pad)?;
+                for holder in &moved {
+                    grid.add_disc_tiles(&mut dirty, holder.centre, holder.radius, pad);
+                }
+                Ok(dirty)
+            };
+            let dirty = dirty_near(pad_steps(clearance + DIRTY_SLACK))?;
             self.stats.label_visits += routes.components.relabel(&walls, &dirty).point_visits;
-            let graph_pad = pad_steps(clearance + FIELD_WALL_FADE + DIRTY_SLACK);
-            let dirty = grid.dirty_tiles(&state.mask, &mask, graph_pad)?;
+            let dirty = dirty_near(pad_steps(clearance + FIELD_WALL_FADE + DIRTY_SLACK))?;
             routes.graph.repair(&walls, &dirty);
         }
         state.mask = mask;
@@ -483,6 +519,35 @@ impl RouteLayer {
     /// # Errors
     /// [`RouteError::UnknownPlayer`], [`RouteError::UnknownClass`].
     pub fn route(&mut self, player: u8, query: &RouteQuery<'_>) -> Result<RouteAnswer, RouteError> {
+        let members = query.group.map_or(&[][..], |group| group.members);
+        self.route_with_members(player, query, |push| {
+            for &member in members {
+                push(member);
+            }
+        })
+    }
+
+    /// [`Self::route`] with the group members supplied by a visitor instead of
+    /// `query.group.members` (which is not read): `members` is called, at most once, only when
+    /// this query starts a new field, and passes each member's position (world units) to the
+    /// function it is given, in order. The answer is the one [`Self::route`] gives for a query
+    /// whose members are the positions visited.
+    ///
+    /// # Errors
+    /// As [`Self::route`].
+    // PERFORMANCE RATIONALE:
+    // Why: the members are the channel search's targets, read only when a field is started
+    //      (a few times per order), but collecting them costs a lookup per group member, so
+    //      every traveller collecting them on every tick was O(units x group size) per tick:
+    //      about 9 M of the 128x128 row's 64 M instructions per tick (WP-C7c, Amendment 19 (f)).
+    // What: the caller passes a visitor, which runs only inside the new field's entry.
+    // Trade-off: a second entry point beside `route`, which stays the slice form for tests.
+    pub fn route_with_members(
+        &mut self,
+        player: u8,
+        query: &RouteQuery<'_>,
+        members: impl FnOnce(&mut dyn FnMut(SimVec2)),
+    ) -> Result<RouteAnswer, RouteError> {
         let ci = self.class_index(query.class)?;
         let slot = usize::from(player);
         let state = self
@@ -497,16 +562,19 @@ impl RouteLayer {
             goal,
             snapped,
             mode: RouteMode::Stopped,
+            toward: query.position,
         };
         let Some(start) = labels.nearest_passable_near(query.position, START_SEARCH_REACH) else {
-            return Ok(stopped(query.position, true));
+            return Ok(embedded(query));
         };
         let component = labels.component(start);
         let snaps = &mut state.snaps;
         let goal_point = snap_into(labels, snaps, component, query.goal);
         let snapped = labels.component(lattice.nearest_point(query.goal)) != component;
         let goal = if snapped {
-            lattice.position(goal_point)
+            state
+                .walls
+                .passage_position(goal_point, query.class.clearance())
         } else {
             query.goal
         };
@@ -522,6 +590,7 @@ impl RouteLayer {
             goal,
             snapped,
             mode: RouteMode::Straight,
+            toward: goal,
         };
         if sphere_trace(&state.walls, query.position, goal, clearance) == Trace::Clear {
             return Ok(straight);
@@ -540,7 +609,7 @@ impl RouteLayer {
         let entry = self.fields.entry(key).or_insert_with(|| {
             self.stats.fields_started += 1;
             self.queue.push(key);
-            FieldEntry::new(start, query.group, lattice)
+            FieldEntry::new(start, members, lattice)
         });
         if let Some(builder) = entry.ready() {
             if let Some(remaining) = builder.field().remaining(start) {
@@ -555,7 +624,7 @@ impl RouteLayer {
                 let target = if aim.visible {
                     aim.aim
                 } else {
-                    lattice.position(start)
+                    state.walls.passage_position(start, clearance)
                 };
                 return Ok(RouteAnswer {
                     direction: (target - query.position).normalize_or_zero(),
@@ -563,6 +632,7 @@ impl RouteLayer {
                     goal,
                     snapped,
                     mode: RouteMode::Field,
+                    toward: target,
                 });
             }
             if !entry.tried.contains(&start) && !entry.pending.contains(&start) {
@@ -755,6 +825,50 @@ fn snap_into(
         })
 }
 
+/// How far from a holder disc the belief field measures the disc exactly (B-441,
+/// [`WallDistanceField::build_with_holders`]), 1/64 world units: the farthest any reader of the
+/// field compares a value, which is the largest class clearance plus the cost field's wall fade,
+/// with the dirty slack on top, the same reach as the graph's dirty pad.
+fn holder_reach(classes: &RadiusClasses) -> i32 {
+    let largest = classes
+        .as_slice()
+        .iter()
+        .map(|c| c.clearance())
+        .max()
+        .unwrap_or(0);
+    largest + FIELD_WALL_FADE + DIRTY_SLACK
+}
+
+/// The holders in exactly one of `old` and `new`, both sorted as
+/// [`BeliefPassability::holders`] keeps them: a merge walk over the two lists.
+fn changed_holders(old: &[HolderStamp], new: &[HolderStamp]) -> Vec<HolderStamp> {
+    let key = |h: &HolderStamp| (h.id, h.centre.x.raw(), h.centre.y.raw(), h.radius.raw());
+    let (mut i, mut j) = (0, 0);
+    let mut out = Vec::new();
+    while i < old.len() || j < new.len() {
+        match (old.get(i), new.get(j)) {
+            (Some(a), Some(b)) if a == b => {
+                i += 1;
+                j += 1;
+            }
+            (Some(a), Some(b)) if key(a) < key(b) => {
+                out.push(*a);
+                i += 1;
+            }
+            (Some(_) | None, Some(b)) => {
+                out.push(*b);
+                j += 1;
+            }
+            (Some(a), None) => {
+                out.push(*a);
+                i += 1;
+            }
+            (None, None) => break,
+        }
+    }
+    out
+}
+
 /// Lattice steps covering `units` (1/64 world units), rounded up.
 fn pad_steps(units: i32) -> u32 {
     (units.max(0) + UNITS_PER_STEP - 1).unsigned_abs() / UNITS_PER_STEP.unsigned_abs()
@@ -794,6 +908,24 @@ mod tests {
     }
 
     #[test]
+    fn changed_holders_are_the_symmetric_difference() {
+        let holder = |id: u32, x: i32| HolderStamp {
+            id: sim_types::EntityId(id),
+            centre: SimVec2::from_i32(x, 1),
+            radius: SimScalar::HALF,
+        };
+        let old = [holder(1, 1), holder(2, 2), holder(4, 4)];
+        let new = [holder(2, 2), holder(3, 3), holder(4, 5)];
+        assert_eq!(
+            changed_holders(&old, &new),
+            vec![holder(1, 1), holder(3, 3), holder(4, 4), holder(4, 5)]
+        );
+        assert_eq!(changed_holders(&old, &old), Vec::new());
+        assert_eq!(changed_holders(&[], &old), old.to_vec());
+        assert_eq!(changed_holders(&old, &[]), old.to_vec());
+    }
+
+    #[test]
     fn pad_steps_round_up() {
         assert_eq!(pad_steps(0), 0);
         assert_eq!(pad_steps(1), 1);
@@ -816,6 +948,64 @@ mod tests {
         // The way round leads north first, and is longer than the straight 8 units.
         assert!(answer.direction.y > SimScalar::ZERO);
         assert!(answer.remaining > SimScalar::from_i32(8));
+        Ok(())
+    }
+
+    #[test]
+    fn members_visitor_runs_only_when_a_field_starts_and_matches_the_slice_form(
+    ) -> Result<(), RouteError> {
+        let c = class(24)?;
+        let members = [SimVec2::from_i32(2, 4), SimVec2::from_i32(3, 9)];
+        let group = |q: RouteQuery<'static>| RouteQuery {
+            group: Some(GroupGoal {
+                goal: q.goal,
+                members: &[],
+            }),
+            ..q
+        };
+        let mut lazy = layer(RouteBudget::Unlimited)?;
+        let mut calls = 0;
+        // A clear segment starts no field: the visitor is never called.
+        let open = group(query(c, (2, 2), (4, 4)));
+        let answer = lazy.route_with_members(0, &open, |_| calls += 1)?;
+        assert_eq!(answer.mode, RouteMode::Straight);
+        assert_eq!(calls, 0);
+        // The first query round the wall starts the field and visits the members once; the
+        // second finds the field queued and does not visit them again.
+        let around = group(query(c, (2, 2), (10, 2)));
+        for _ in 0..2 {
+            lazy.route_with_members(0, &around, |push| {
+                calls += 1;
+                for &m in &members {
+                    push(m);
+                }
+            })?;
+        }
+        assert_eq!(calls, 1);
+        // The slice form with the same members builds the same field: same answers.
+        let mut eager = layer(RouteBudget::Unlimited)?;
+        let around_slice = RouteQuery {
+            group: Some(GroupGoal {
+                goal: around.goal,
+                members: &members,
+            }),
+            ..around
+        };
+        eager.route(0, &around_slice)?;
+        assert_eq!(lazy.tick()?, eager.tick()?);
+        let from = query(c, (3, 9), (10, 2)).position;
+        let probe = RouteQuery {
+            position: from,
+            ..around_slice
+        };
+        let lazy_probe = RouteQuery {
+            position: from,
+            ..around
+        };
+        assert_eq!(
+            lazy.route_with_members(0, &lazy_probe, |_| {})?,
+            eager.route(0, &probe)?
+        );
         Ok(())
     }
 

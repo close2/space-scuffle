@@ -225,6 +225,21 @@ the Horizon plan. The bound is a physical limit applied after them, so a Horizon
   open".
 - **D-7. No new hashed state.** The bound reads `own_velocity`, which has been hashed since schema 72, and the
   archetype, which the catalog fingerprint already covers. Schema 98 is released.
+- **D-9. Unset `LateralAcceleration` is unbounded (Q0259 item 1 (a), owner 2026-12-21).** The 13 analogues of §2
+  whose 5.0.14 value is unset carry `None`, which `lateral_bound` leaves unchanged (D-2), as Q0067 read an unset
+  `Deceleration`. (b) (46.0625) and (c) (a measured value) are not taken; a value later measured in the editor or a
+  unit tester replaces `None` by a data edit and an amendment (R-1). The catalog field already exists on the
+  clean-room line as an optional RON field (`lateral_acceleration: Option<f32>` in `catalog.rs` of branch
+  `cleanroom-int`; not yet on `main`). D-1 says the field is *required* in RON (`Some(x)` or `None`, so that a
+  forgotten row fails to load); WP0 reconciles the two when the first of them lands on `main`, and records the choice
+  as an amendment (S-5), keeping one field and one loader.
+- **D-10. `SeparationRadius` is corrected, and one spacing rule is trialled (Q0259 item 2 (a), owner 2026-12-21).**
+  D-5 (the values become 5.0.14's) and D-6 (arm `D-B49`) stand as written; the arm is kept only if it meets §10's
+  bars and SP-1, otherwise it is reverted and the corrected values stay (S-4). (b) and (c) are not taken. The owner's
+  answer names `Horizon` for the trial. The clean-room plan's §12.1 stops the Horizon trials and its §12.2 would
+  measure this plan's bars under `Cleanroom` and supersede D-B49 by its D-ε4 unless prototype P-3 shows a use; WP0
+  settles with the orchestrator which pipeline carries the trial, and until then WP3 step 2 stays as written
+  (a `Horizon` arm).
 - **D-8. Plain reading, stated.** The design of D-2 and D-6 is the plain reading of the field names (§3), recorded as
   such in the code's `///` docs and in `DESIGN.md`, like WP12's acceleration rule.
 
@@ -302,6 +317,16 @@ post-move tree. The orchestrator assigns each WP's branch from the `main` of its
   - Evidence file `docs/evidence/<date>-lateral-acceleration-and-separation.md`, the README row status, the
     deviation-fixes plan's B-49 and B-92 lines (an amendment, numbered at the time), and the `DESIGN.md` §4 rows.
 
+**Next steps after Q0259's answers (2026-12-21; nothing is built by this note).** The WPs above carry them; this
+table names what each answer turns on. All are still start-gated.
+
+| Row | Step | Answer | Size and model | Depends on |
+|---|---|---|---|---|
+| WP0 (addition) | Reconcile `UnitArchetype::lateral_acceleration` with the optional field the clean-room line built (D-9); decide with the orchestrator which pipeline carries the D-B49 trial (D-10) | 1 (a), 2 (a) | S, Sonnet | start gate |
+| WP1 | Catalog field and values; the 13 unset analogues are `None` (unbounded), no reader (B-0) | 1 (a) | M, Opus | WP0 |
+| WP3 step 1 | `separation_radius` corrected to 5.0.14 for the 38 differing rows, inert (B-0); independent of the Horizon trials, may land at any time (clean-room plan §12.2) | 2 (a) | S, Opus | WP0 |
+| WP3 step 2 | Arm `D-B49`, one spacing rule, kept or reverted by S-4 | 2 (a) | M, Opus | WP3 step 1, WP2 measured |
+
 WP1 and WP3 step 1 may share one branch. WP2 and WP3 step 2 are separate branches, measured separately, each on the
 tip that holds the previous WP, so that each change's effect is attributable.
 
@@ -328,8 +353,9 @@ the new test file in the tier the guide names for movement integration tests.
 
 ## 9. Owner question Q0259
 
-Filed as `docs/questions/open/0259-lateral-acceleration-and-separation.md`. Blocking: no; the plan is start-gated
-anyway.
+Filed as `docs/questions/open/0259-lateral-acceleration-and-separation.md` (now `closed/`). Blocking: no; the plan is start-gated
+anyway. **Answered by the owner on 2026-12-21: item 1 (a) and item 2 (a), the defaults** (D-9, D-10; closed in
+`docs/questions/closed/`). The options are kept below as asked.
 
 1. **Unset `LateralAcceleration`** (13 analogues, §2): (a) **default:** unbounded, as Q0067's unset `Deceleration`;
    (b) treat unset as 46.0625, the most common value (it binds only for fast units, so it would change the Phoenix,
@@ -384,7 +410,8 @@ That is stop rule S-1.
   and narrow B-49.
 - **S-5 (moved ground):** after the crate move or a trial verdict, a function this plan names is gone or its
   semantics changed (for example `own_velocity` no longer being own motion only). Write an amendment before any code.
-- **S-6 (answers):** Q0259 is answered other than its default. Follow the answer. Item 1 (b) or (c) changes only
+- **S-6 (answers):** Q0259 was answered with its defaults (2026-12-21), so this rule does not fire. Had it been
+  answered otherwise, follow the answer. Item 1 (b) or (c) changes only
   WP1's data and re-runs WP2's measurement. Item 2 (b) removes WP3 step 2, and item 2 (c) removes WP3.
 
 ## 12. Risks

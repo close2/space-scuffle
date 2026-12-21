@@ -5,8 +5,8 @@
 //! Owns [`CleanroomMemory`], the state a unit carries from one tick to the next under
 //! `MovementPipeline::Cleanroom`: the intent layer's mode (CR-§3.2), the steering layer's
 //! commitment (side, episode origin, wall-forced flips and boxed time, CR-§3.3), the trap
-//! back-off, the latched unreachable wait, the retarget clock, the assigned melee place, and the
-//! two follow inputs the next tick's snapshot reads (intent direction and want-speed, CR-§3.3's
+//! back-off, the latched unreachable wait, the retarget clock, the assigned melee place, the
+//! stall counter, the travel goal and group, and the two follow inputs the next tick's snapshot reads (intent direction and want-speed, CR-§3.3's
 //! "Follow" row). Every field is hashed by the world checksum (schema 98), so two peers that
 //! disagree on any of it diverge at the next checkpoint.
 //!
@@ -52,32 +52,41 @@ pub enum CommitSide {
     Right,
 }
 
-/// What a commitment was made against (CR-§3.3: Bug-style for hard bodies, a short timer for
-/// soft ones).
+/// One detour episode around hard bodies (CR-§3.3, the Bug rule; prototype `ep`): the side is
+/// kept until the unit is nearer its goal than where the block began; a return to that point,
+/// two side changes, or 1.4 s boxed in traps it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CommitKind {
-    /// Hard bodies: kept until the unit is nearer its goal than where the block began.
-    Hard,
-    /// Soft bodies only: kept for a short timer.
-    Soft,
+pub struct Episode {
+    /// Where the block began, world units.
+    pub origin: SimVec2,
+    /// The remaining route distance when the block began, world units.
+    pub block_remaining: SimScalar,
+    /// Whether the unit has been more than 2.5 world units from `origin` since.
+    pub far: bool,
+    /// Side changes during this episode; two trap the unit.
+    pub flips: u8,
+    /// Ticks the unit has stood boxed in by hard bodies during this episode; more than 35
+    /// trap it.
+    pub boxed_ticks: u16,
+    /// The route ordinal of the order the episode belongs to (`Entity::active_route_ordinal`);
+    /// another order ends the episode.
+    pub ordinal: u32,
+    /// The attack target the episode belongs to, if any; another target ends it.
+    pub target: Option<EntityId>,
 }
 
-/// A steering commitment: one detour episode (CR-§3.3).
+/// The goal of a `Move` or `AttackMove` order as the group's spot assignment gave it (CR-§3.2,
+/// "group destination spots"; prototype `order()` and `spots()`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Commitment {
-    /// The side kept.
-    pub side: CommitSide,
-    /// Hard (Bug rule) or soft (timer).
-    pub kind: CommitKind,
-    /// Where the block began, world units: the Bug rule releases the side once the unit is
-    /// nearer its goal than this point was, and a return here traps it.
-    pub origin: SimVec2,
-    /// Side changes the walls forced during this episode; two trap the unit.
-    pub wall_flips: u8,
-    /// Ticks the unit has stood boxed in by hard bodies during this episode; 1.4 s traps it.
-    pub boxed_ticks: u16,
-    /// Soft commitments: ticks left on the timer; 0 for hard ones.
-    pub soft_ticks_left: u16,
+pub struct TravelGoal {
+    /// The route ordinal of the order this goal belongs to.
+    pub ordinal: u32,
+    /// The unit's own stopping point, world units (the commanded point, a formation offset of
+    /// it, or a hex-lattice spot around it).
+    pub spot: SimVec2,
+    /// The group's arrival radius, world units: a unit stalled within it of its goal counts as
+    /// arrived.
+    pub arrival: SimScalar,
 }
 
 /// The trap back-off (CR-§3.3): a trapped unit waits, and the wait doubles each time.
@@ -96,10 +105,22 @@ pub struct TrapBackoff {
 pub struct AssignedPlace {
     /// The target the place belongs to.
     pub target: EntityId,
-    /// The place's index on the target's ring, `0..K` (`places::place_count`).
+    /// The place's index in the engagement field that assigned it (attack places first, then
+    /// the standing rows; plan Amendment 15, A15-3).
     pub index: u16,
     /// The row: 0 an attack place, 1 and up a standing place behind the attackers.
     pub row: u8,
+}
+
+/// A yield in progress (plan Amendment 23, B-425): the unit waits for one friend that stands
+/// off with it, and only for that friend.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct YieldWait {
+    /// The friend with precedence the unit yields to.
+    pub friend: EntityId,
+    /// Ticks waited in this yield so far, the current one included (1 on the tick it begins);
+    /// bounded by `steer::YIELD_MAX_TICKS`.
+    pub waited: u16,
 }
 
 /// The clean-room state a unit carries between ticks; hashed (schema 98).
@@ -112,8 +133,12 @@ pub struct CleanroomMemory {
     pub intent_direction: SimVec2,
     /// The speed it wanted last tick, world units per tick: the second follow input.
     pub want_speed: SimScalar,
-    /// The steering commitment of the current detour episode, if any.
-    pub commitment: Option<Commitment>,
+    /// The side a steering detour keeps, if any (CR-§3.3).
+    pub side: Option<CommitSide>,
+    /// Ticks the side stays committed after the block clears.
+    pub side_ticks_left: u16,
+    /// The detour episode around hard bodies, if any (the Bug rule).
+    pub episode: Option<Episode>,
     /// The trap back-off.
     pub trap: TrapBackoff,
     /// Whether the unit is latched in an unreachable wait (CR-§3.2): it arrived at the nearest
@@ -124,6 +149,18 @@ pub struct CleanroomMemory {
     pub retarget_ticks: u16,
     /// The melee place assigned by the engagement field, if any.
     pub place: Option<AssignedPlace>,
+    /// The stall counter (prototype `blocked`): up by one on a tick a moving unit made less than
+    /// a quarter of its wanted speed, down by two otherwise, never below zero.
+    pub blocked: u16,
+    /// The goal of the current `Move` or `AttackMove` order, once assigned.
+    pub travel: Option<TravelGoal>,
+    /// The route group of the current or last travel order (`RouteGroupId`), 0 for none.
+    pub group: u32,
+    /// Whether the unit arrived at the goal of its last travel order and has had no order since.
+    pub arrived: bool,
+    /// The yield the unit waited in last tick, if its wait was one (plan Amendment 23): `None`
+    /// on every tick it did not yield, including a wait for its own reason.
+    pub yielding: Option<YieldWait>,
 }
 
 #[cfg(test)]
@@ -136,10 +173,17 @@ mod tests {
         assert_eq!(memory.mode, CleanroomMode::Idle);
         assert_eq!(memory.intent_direction, SimVec2::ZERO);
         assert_eq!(memory.want_speed, SimScalar::ZERO);
-        assert!(memory.commitment.is_none());
+        assert!(memory.side.is_none());
+        assert_eq!(memory.side_ticks_left, 0);
+        assert!(memory.episode.is_none());
+        assert_eq!(memory.blocked, 0);
+        assert!(memory.travel.is_none());
+        assert_eq!(memory.group, 0);
+        assert!(!memory.arrived);
         assert_eq!(memory.trap, TrapBackoff::default());
         assert!(!memory.latched_wait);
         assert_eq!(memory.retarget_ticks, 0);
         assert!(memory.place.is_none());
+        assert!(memory.yielding.is_none());
     }
 }

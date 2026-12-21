@@ -516,8 +516,14 @@ fn compute_digest() -> Outcome<BoundaryDigest> {
 }
 
 /// Renders `digest` as the committed file's text.
+///
+/// The line ending is pinned to `\n`: `ron` defaults `PrettyConfig::new_line` to `\r\n` when
+/// built for Windows, which made this text differ from the committed (LF) file there while every
+/// entry compared equal.
 fn render(digest: &BoundaryDigest) -> Outcome<String> {
-    let config = ron::ser::PrettyConfig::new().struct_names(false);
+    let config = ron::ser::PrettyConfig::new()
+        .struct_names(false)
+        .new_line("\n".to_string());
     Ok(format!("{}\n", ron::ser::to_string_pretty(digest, config)?))
 }
 
@@ -539,12 +545,34 @@ fn differing_labels(committed: &BoundaryDigest, actual: &BoundaryDigest) -> Vec<
         .collect()
 }
 
-/// D-1 (b): the digest recomputed on this tree equals the committed file.
+/// Where `committed` and `actual` first differ, as text: the 1-based line number and both lines
+/// (with line-ending characters shown escaped), or a note that the texts are identical.
+fn first_difference(committed: &str, actual: &str) -> String {
+    let mut old = committed.split('\n');
+    let mut new = actual.split('\n');
+    for line in 1.. {
+        match (old.next(), new.next()) {
+            (Some(a), Some(b)) if a == b => {}
+            (Some(a), Some(b)) => {
+                return format!("line {line}: committed {a:?}, recomputed {b:?}");
+            }
+            (Some(a), None) => return format!("line {line}: committed {a:?}, recomputed ends"),
+            (None, Some(b)) => return format!("line {line}: committed ends, recomputed {b:?}"),
+            (None, None) => break,
+        }
+    }
+    "the texts are identical".to_string()
+}
+
+/// D-1 (b): the digest recomputed on this tree equals the committed file. Line endings are
+/// not part of the digest: a checkout that converted the file to CRLF compares equal.
 #[test]
 fn the_boundary_digest_matches_the_committed_file() -> Outcome<()> {
     let actual = compute_digest()?;
     let text = render(&actual)?;
-    let committed_text = std::fs::read_to_string(committed_path()).unwrap_or_default();
+    let committed_text = std::fs::read_to_string(committed_path())
+        .unwrap_or_default()
+        .replace("\r\n", "\n");
     if committed_text == text {
         return Ok(());
     }
@@ -555,14 +583,51 @@ fn the_boundary_digest_matches_the_committed_file() -> Outcome<()> {
         Err(error) => vec![format!("the committed file does not parse: {error}")],
     };
     Err(format!(
-        "the boundary digest moved: {} entries differ: {}.\nA deliberate change to what the \
+        "the boundary digest moved: {} entries differ: {}; first difference in the text: {}.\n\
+         A deliberate change to what the \
          client reads re-records it in the commit that explains why:\n    cp {} {}",
         differing.len(),
         differing.join(", "),
+        first_difference(&committed_text, &text),
         out.display(),
         committed_path().display(),
     )
     .into())
+}
+
+/// The first difference is located by line, and CRLF text equals LF text once normalised (the
+/// Windows failure of CI run 50843912136).
+#[test]
+fn first_difference_names_the_line_and_crlf_is_normalised() {
+    assert_eq!(
+        first_difference("a\nb\nc\n", "a\nB\nc\n"),
+        "line 2: committed \"b\", recomputed \"B\""
+    );
+    assert_eq!(
+        first_difference("a\r\nb\n", "a\nb\n"),
+        "line 1: committed \"a\\r\", recomputed \"a\""
+    );
+    assert_eq!(
+        first_difference("a\n", "a\nb\n"),
+        "line 2: committed \"\", recomputed \"b\""
+    );
+    assert_eq!(first_difference("a\n", "a\n"), "the texts are identical");
+    assert_eq!("a\r\nb\r\n".replace("\r\n", "\n"), "a\nb\n");
+}
+
+/// The rendered file uses `\n` on every host, so it can equal the committed file.
+#[test]
+fn the_rendered_digest_never_contains_a_carriage_return() -> Outcome<()> {
+    let text = render(&BoundaryDigest {
+        entries: vec![DigestEntry {
+            section: "catalog".into(),
+            name: "runtime".into(),
+            tick: 0,
+            digests: BTreeMap::from([("catalog".to_string(), "00".to_string())]),
+        }],
+    })?;
+    assert!(!text.contains('\r'), "{text:?}");
+    Ok(())
 }
 
 /// §7.2: the digest is sensitive. One extra move order on tick 100 changes the scenario's

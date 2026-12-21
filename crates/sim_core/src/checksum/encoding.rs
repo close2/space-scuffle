@@ -17,7 +17,8 @@ use crate::hangar::{DockedMember, HangarLink, HangarState, LaunchChannel};
 use crate::larva::{LarvaLink, LarvaState, QueuedInject};
 use crate::match_state::MatchState;
 use crate::movement::cleanroom::memory::{
-    AssignedPlace, CleanroomMemory, CleanroomMode, CommitKind, CommitSide, Commitment, TrapBackoff,
+    AssignedPlace, CleanroomMemory, CleanroomMode, CommitSide, Episode, TrapBackoff, TravelGoal,
+    YieldWait,
 };
 use crate::movement::cliff_jump::{CliffJump, CliffJumpPhase};
 use crate::movement::groups::{GroupLane, LaneState, RouteGroup, RouteGroupId, RouteGroupKind};
@@ -563,11 +564,9 @@ fields!(Entity {
     // Plan `2026-12-16-heal-and-repair` D-4, §6 (schema 95): the healing, an option tag, then
     // its ability index, its target unit and the two raws of its running repair cost.
     healing,
-    // Plan `2026-12-20-cleanroom-movement` §2.2, WP-C2 (schema 98): the clean-room state, its
-    // mode tag, intent direction, want-speed, commitment (an option tag, then its side tag, kind
-    // tag, origin, wall flips, boxed ticks and soft ticks left), trap back-off (level, ticks
-    // left), latched-wait `bool`, retarget clock and assigned place (an option tag, then its
-    // target, index and row).
+    // Plan `2026-12-20-cleanroom-movement` §2.2, WP-C2 (schema 98), in its built shape at landing
+    // L-1 (schema 99): the clean-room state, every field of `CleanroomMemory` in declaration
+    // order (`fields!(CleanroomMemory …)` below), its last the remembered yield (Amendment 23).
     cleanroom,
 } unhashed {
     hull_turn_budget,
@@ -1244,26 +1243,40 @@ tags!(FollowKind { Move = 0, AcquireMove = 1 });
 // Plan `2026-12-20-cleanroom-movement` WP-C2 (schema 98): the clean-room per-unit state.
 tags!(CleanroomMode { Idle = 0, Move = 1, Attack = 2, Wait = 3 });
 tags!(CommitSide { Left = 0, Right = 1 });
-tags!(CommitKind { Hard = 0, Soft = 1 });
-fields!(Commitment {
-    side,
-    kind,
+fields!(Episode {
     origin,
-    wall_flips,
+    block_remaining,
+    far,
+    flips,
     boxed_ticks,
-    soft_ticks_left
+    ordinal,
+    target
+});
+fields!(TravelGoal {
+    ordinal,
+    spot,
+    arrival
 });
 fields!(TrapBackoff { level, ticks_left });
 fields!(AssignedPlace { target, index, row });
+// Plan `2026-12-20-cleanroom-movement` Amendment 23 (B-425): the yield a unit remembers.
+fields!(YieldWait { friend, waited });
 fields!(CleanroomMemory {
     mode,
     intent_direction,
     want_speed,
-    commitment,
+    side,
+    side_ticks_left,
+    episode,
     trap,
     latched_wait,
     retarget_ticks,
-    place
+    place,
+    blocked,
+    travel,
+    group,
+    arrived,
+    yielding
 });
 fields!(Cargo { kind, amount });
 fields!(UnitTask {
@@ -1601,7 +1614,7 @@ mod tests {
         // Domain length, UTF-8 domain, schema u32, u16, i32, option tags/payload,
         // then UTF-8 string byte length and its two encoded bytes.
         let bytes = [
-            4, 0, 0, 0, 0, 0, 0, 0, b't', b'e', b's', b't', 98, 0, 0, 0, 0x34, 0x12, 0xfe, 0xff,
+            4, 0, 0, 0, 0, 0, 0, 0, b't', b'e', b's', b't', 99, 0, 0, 0, 0x34, 0x12, 0xfe, 0xff,
             0xff, 0xff, 1, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0xc3, 0xa9,
         ];
         assert_eq!(encoder.finish(), xxh64(&bytes, 0));
@@ -1684,7 +1697,7 @@ mod tests {
             let mut encoder = Encoder::new("test");
             7_u32.encode(&mut encoder);
             text.as_str().encode(&mut encoder);
-            let mut bytes = vec![4, 0, 0, 0, 0, 0, 0, 0, b't', b'e', b's', b't', 98, 0, 0, 0];
+            let mut bytes = vec![4, 0, 0, 0, 0, 0, 0, 0, b't', b'e', b's', b't', 99, 0, 0, 0];
             bytes.extend([7, 0, 0, 0]);
             bytes.extend((length as u64).to_le_bytes());
             bytes.extend(text.as_bytes());
@@ -1709,7 +1722,7 @@ mod tests {
         // then the full remaining duration u32 (0x0001_0001), total, supply (its half count), the
         // started flag and payments.
         let bytes = [
-            4, 0, 0, 0, 0, 0, 0, 0, b't', b'e', b's', b't', 98, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0,
+            4, 0, 0, 0, 0, 0, 0, 0, b't', b'e', b's', b't', 99, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0,
             0x34, 0x12, 1, 0, 1, 0, 2, 0, 0, 0, 0x78, 0x56, 0x34, 0x12, 1, 3, 0, 0, 0, 4, 0, 0, 0,
         ];
         assert_eq!(digest(&queue), xxh64(&bytes, 0));
@@ -1720,7 +1733,7 @@ mod tests {
     #[test]
     fn rally_targets_encode_their_tag_and_payload() {
         use sim_types::{EntityId, RallyTarget, ResourceNodeId, SimScalar, SimVec2};
-        let header = [4, 0, 0, 0, 0, 0, 0, 0, b't', b'e', b's', b't', 98, 0, 0, 0];
+        let header = [4, 0, 0, 0, 0, 0, 0, 0, b't', b'e', b's', b't', 99, 0, 0, 0];
         let point = SimVec2::new(SimScalar::from_raw(0x0102), SimScalar::from_raw(-1));
         let mut bytes = header.to_vec();
         bytes.push(0);
@@ -1747,7 +1760,7 @@ mod tests {
     #[test]
     fn rally_routes_encode_their_count_slot_and_waypoints() {
         use sim_types::{EntityId, RallyRoute, RallyTarget, ResourceNodeId};
-        let header = [4, 0, 0, 0, 0, 0, 0, 0, b't', b'e', b's', b't', 98, 0, 0, 0];
+        let header = [4, 0, 0, 0, 0, 0, 0, 0, b't', b'e', b's', b't', 99, 0, 0, 0];
         let count = |n: u64| n.to_le_bytes();
         // No route.
         let mut bytes = header.to_vec();
@@ -1945,33 +1958,43 @@ mod tests {
 
     /// Plan `2026-12-20-cleanroom-movement` WP-C2: the clean-room state is hashed under schema
     /// 98, the step after the heal-repair schema 95 (the healing and the healer autocast key,
-    /// plan `2026-12-16-heal-and-repair` §6) and the released Horizon trial numbers 96 and 97.
+    /// plan `2026-12-16-heal-and-repair` §6) and the released Horizon trial numbers 96 and 97;
+    /// its remembered yield (Amendment 23) under 99 (landing L-1, Amendment 24 (b) B-5).
     #[test]
-    fn the_schema_is_98() {
-        assert_eq!(super::super::CHECKSUM_SCHEMA_VERSION, 98);
+    fn the_schema_is_99() {
+        assert_eq!(super::super::CHECKSUM_SCHEMA_VERSION, 99);
     }
 
     /// Plan `2026-12-20-cleanroom-movement` WP-C2, §8: the clean-room memory encodes its mode
     /// tag, intent direction, want-speed, commitment, trap back-off, latched wait, retarget clock
-    /// and assigned place, in that order, byte for byte.
+    /// and assigned place, then the stall count, travel goal, group, arrival and (Amendment 23)
+    /// the remembered yield, in that order, byte for byte.
     #[test]
     fn a_cleanroom_memory_encodes_its_fields_in_order() {
         use crate::movement::cleanroom::memory::{
-            AssignedPlace, CleanroomMemory, CleanroomMode, CommitKind, CommitSide, Commitment,
-            TrapBackoff,
+            AssignedPlace, CleanroomMemory, CleanroomMode, CommitSide, Episode, TrapBackoff,
+            TravelGoal, YieldWait,
         };
         use sim_types::{EntityId, SimScalar, SimVec2};
         let raw = |v: i64| v.to_le_bytes();
-        // The default: idle, zero vectors, no commitment, no trap, no wait, clock 0, no place.
+        // The default: idle, zero vectors, no side, no episode, no trap, no wait, clock 0, no
+        // place, not stalled, no travel goal, no group, not arrived.
         let mut bytes = header();
         bytes.push(0);
         bytes.extend(raw(0));
         bytes.extend(raw(0));
         bytes.extend(raw(0));
         bytes.push(0);
+        bytes.extend([0, 0]);
+        bytes.push(0);
         bytes.extend([0, 0, 0]);
         bytes.push(0);
         bytes.extend([0, 0]);
+        bytes.push(0);
+        bytes.extend([0, 0]);
+        bytes.push(0);
+        bytes.extend([0, 0, 0, 0]);
+        bytes.push(0);
         bytes.push(0);
         assert_eq!(digest(&CleanroomMemory::default()), xxh64(&bytes, 0));
         // Every field set.
@@ -1979,13 +2002,16 @@ mod tests {
             mode: CleanroomMode::Wait,
             intent_direction: SimVec2::new(SimScalar::from_raw(0x0102), SimScalar::from_raw(-3)),
             want_speed: SimScalar::from_raw(0x0405),
-            commitment: Some(Commitment {
-                side: CommitSide::Right,
-                kind: CommitKind::Soft,
+            side: Some(CommitSide::Right),
+            side_ticks_left: 0x0b0c,
+            episode: Some(Episode {
                 origin: SimVec2::new(SimScalar::from_raw(6), SimScalar::from_raw(7)),
-                wall_flips: 8,
+                block_remaining: SimScalar::from_raw(0x22),
+                far: true,
+                flips: 8,
                 boxed_ticks: 0x090a,
-                soft_ticks_left: 0x0b0c,
+                ordinal: 0x2324_2526,
+                target: Some(EntityId(0x2728_292a)),
             }),
             trap: TrapBackoff {
                 level: 13,
@@ -1998,20 +2024,46 @@ mod tests {
                 index: 0x1617,
                 row: 0x18,
             }),
+            blocked: 0x1920,
+            travel: Some(TravelGoal {
+                ordinal: 0x3132_3334,
+                spot: SimVec2::new(SimScalar::from_raw(0x35), SimScalar::from_raw(0x36)),
+                arrival: SimScalar::from_raw(0x37),
+            }),
+            group: 0x4142_4344,
+            arrived: true,
+            yielding: Some(YieldWait {
+                friend: EntityId(0x5152_5354),
+                waited: 0x5556,
+            }),
         };
         let mut bytes = header();
         bytes.push(3);
         bytes.extend(raw(0x0102));
         bytes.extend(raw(-3));
         bytes.extend(raw(0x0405));
-        bytes.extend([1, 1, 1]);
+        bytes.extend([1, 1]);
+        bytes.extend([0x0c, 0x0b]);
+        bytes.push(1);
         bytes.extend(raw(6));
         bytes.extend(raw(7));
-        bytes.extend([8, 0x0a, 0x09, 0x0c, 0x0b]);
+        bytes.extend(raw(0x22));
+        bytes.extend([1, 8, 0x0a, 0x09]);
+        bytes.extend([0x26, 0x25, 0x24, 0x23]);
+        bytes.extend([1, 0x2a, 0x29, 0x28, 0x27]);
         bytes.extend([13, 0x0f, 0x0e]);
         bytes.push(1);
         bytes.extend([0x11, 0x10]);
         bytes.extend([1, 0x15, 0x14, 0x13, 0x12, 0x17, 0x16, 0x18]);
+        bytes.extend([0x20, 0x19]);
+        bytes.push(1);
+        bytes.extend([0x34, 0x33, 0x32, 0x31]);
+        bytes.extend(raw(0x35));
+        bytes.extend(raw(0x36));
+        bytes.extend(raw(0x37));
+        bytes.extend([0x44, 0x43, 0x42, 0x41]);
+        bytes.push(1);
+        bytes.extend([1, 0x54, 0x53, 0x52, 0x51, 0x56, 0x55]);
         assert_eq!(digest(&memory), xxh64(&bytes, 0));
     }
 
@@ -2019,23 +2071,28 @@ mod tests {
     /// their clean-room memory digest differently, for every field; the mode tags and sides are
     /// distinct.
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "test: one variant per hashed field, listed flat"
+    )]
     fn an_entity_hashes_its_cleanroom_memory() -> Result<(), Box<dyn std::error::Error>> {
         use crate::movement::cleanroom::memory::{
-            AssignedPlace, CleanroomMemory, CleanroomMode, CommitKind, CommitSide, Commitment,
-            TrapBackoff,
+            AssignedPlace, CleanroomMemory, CleanroomMode, CommitSide, Episode, TrapBackoff,
+            TravelGoal, YieldWait,
         };
         use sim_types::{EntityId, PlayerId, SimScalar, SimVec2};
         let catalogs = crate::test_support::shipped_catalogs();
         let arch = catalogs.units.archetypes().next().ok_or("a row")?;
         let still = crate::Entity::from_archetype(EntityId(1), PlayerId(0), SimVec2::ZERO, arch);
         let base = still.cleanroom;
-        let commitment = Commitment {
-            side: CommitSide::Left,
-            kind: CommitKind::Hard,
+        let episode = Episode {
             origin: SimVec2::ZERO,
-            wall_flips: 0,
+            block_remaining: SimScalar::ZERO,
+            far: false,
+            flips: 0,
             boxed_ticks: 0,
-            soft_ticks_left: 0,
+            ordinal: 0,
+            target: None,
         };
         let variants = [
             CleanroomMemory {
@@ -2059,14 +2116,40 @@ mod tests {
                 ..base
             },
             CleanroomMemory {
-                commitment: Some(commitment),
+                side: Some(CommitSide::Left),
                 ..base
             },
             CleanroomMemory {
-                commitment: Some(Commitment {
-                    side: CommitSide::Right,
-                    ..commitment
+                side: Some(CommitSide::Right),
+                ..base
+            },
+            CleanroomMemory {
+                side_ticks_left: 1,
+                ..base
+            },
+            CleanroomMemory {
+                episode: Some(episode),
+                ..base
+            },
+            CleanroomMemory {
+                episode: Some(Episode {
+                    far: true,
+                    ..episode
                 }),
+                ..base
+            },
+            CleanroomMemory { blocked: 1, ..base },
+            CleanroomMemory {
+                travel: Some(TravelGoal {
+                    ordinal: 0,
+                    spot: SimVec2::ZERO,
+                    arrival: SimScalar::ZERO,
+                }),
+                ..base
+            },
+            CleanroomMemory { group: 1, ..base },
+            CleanroomMemory {
+                arrived: true,
                 ..base
             },
             CleanroomMemory {
@@ -2089,6 +2172,20 @@ mod tests {
                     target: EntityId(2),
                     index: 0,
                     row: 0,
+                }),
+                ..base
+            },
+            CleanroomMemory {
+                yielding: Some(YieldWait {
+                    friend: EntityId(2),
+                    waited: 1,
+                }),
+                ..base
+            },
+            CleanroomMemory {
+                yielding: Some(YieldWait {
+                    friend: EntityId(2),
+                    waited: 2,
                 }),
                 ..base
             },
@@ -2559,7 +2656,7 @@ mod tests {
     #[test]
     fn uneven_strike_gaps_encode_their_tag_count_and_ticks() {
         use sim_types::StrikeIntervals;
-        let header = [4, 0, 0, 0, 0, 0, 0, 0, b't', b'e', b's', b't', 98, 0, 0, 0];
+        let header = [4, 0, 0, 0, 0, 0, 0, 0, b't', b'e', b's', b't', 99, 0, 0, 0];
         let mut bytes = header.to_vec();
         bytes.push(0);
         assert_eq!(digest(&None::<StrikeIntervals>), xxh64(&bytes, 0));
@@ -3024,7 +3121,7 @@ mod tests {
     fn the_creep_encodes_its_cells_sources_and_patches() {
         use crate::creep::{CreepPhase, CreepSourceState, CreepWorld, RecessionPatch};
         use sim_types::{CreepSourceId, EntityId, SimScalar};
-        let header = [4, 0, 0, 0, 0, 0, 0, 0, b't', b'e', b's', b't', 98, 0, 0, 0];
+        let header = [4, 0, 0, 0, 0, 0, 0, 0, b't', b'e', b's', b't', 99, 0, 0, 0];
         let mut creep = CreepWorld::new(3, 2);
         creep.field.cells[0] = 0b101;
         creep.sources.push(CreepSourceState {
@@ -3078,7 +3175,7 @@ mod tests {
     #[test]
     fn a_bounce_chain_encodes_its_tag_radius_and_steps() {
         use sim_types::{BounceSpec, BounceStep, SimScalar};
-        let header = [4, 0, 0, 0, 0, 0, 0, 0, b't', b'e', b's', b't', 98, 0, 0, 0];
+        let header = [4, 0, 0, 0, 0, 0, 0, 0, b't', b'e', b's', b't', 99, 0, 0, 0];
         let mut bytes = header.to_vec();
         bytes.push(0);
         assert_eq!(digest(&None::<BounceSpec>), xxh64(&bytes, 0));
@@ -3103,7 +3200,7 @@ mod tests {
     #[test]
     fn a_splash_arc_encodes_its_tag_then_its_half_angle() {
         use sim_types::{SimAngle, SplashArc, SplashShape};
-        let header = [4, 0, 0, 0, 0, 0, 0, 0, b't', b'e', b's', b't', 98, 0, 0, 0];
+        let header = [4, 0, 0, 0, 0, 0, 0, 0, b't', b'e', b's', b't', 99, 0, 0, 0];
         let mut bytes = header.to_vec();
         bytes.push(0);
         assert_eq!(digest(&SplashShape::Circle), xxh64(&bytes, 0));
@@ -3123,7 +3220,7 @@ mod tests {
     fn a_throw_and_a_turn_rate_encode_their_tags_and_values() {
         use crate::entity::ThrowDraw;
         use sim_types::{AngleBand, SimAngle, SimScalar, ThrowSpec};
-        let header = [4, 0, 0, 0, 0, 0, 0, 0, b't', b'e', b's', b't', 98, 0, 0, 0];
+        let header = [4, 0, 0, 0, 0, 0, 0, 0, b't', b'e', b's', b't', 99, 0, 0, 0];
         let raw = |value: SimScalar| value.raw().to_le_bytes();
         let throw = ThrowSpec {
             yaw: SimAngle::from_raw(0x0102),
@@ -3161,7 +3258,7 @@ mod tests {
     #[test]
     fn the_pickup_encodes_its_tag_and_passenger() {
         use sim_types::{EntityId, UnitOrder};
-        let mut bytes = vec![4, 0, 0, 0, 0, 0, 0, 0, b't', b'e', b's', b't', 98, 0, 0, 0];
+        let mut bytes = vec![4, 0, 0, 0, 0, 0, 0, 0, b't', b'e', b's', b't', 99, 0, 0, 0];
         bytes.extend([23, 0x78, 0x56, 0x34, 0x12]);
         let order = UnitOrder::LoadUnit {
             passenger: EntityId(0x1234_5678),
@@ -3174,7 +3271,7 @@ mod tests {
     #[test]
     fn the_hangar_commands_encode_their_tags() {
         use sim_types::UnitOrder;
-        let header = [4, 0, 0, 0, 0, 0, 0, 0, b't', b'e', b's', b't', 98, 0, 0, 0];
+        let header = [4, 0, 0, 0, 0, 0, 0, 0, b't', b'e', b's', b't', 99, 0, 0, 0];
         for (order, tail) in [
             (UnitOrder::HangarBuild, vec![20]),
             (UnitOrder::HangarCancelLast, vec![21]),
@@ -3195,7 +3292,7 @@ mod tests {
     #[test]
     fn the_creep_generation_switch_encodes_its_tag() {
         use sim_types::UnitOrder;
-        let header = [4, 0, 0, 0, 0, 0, 0, 0, b't', b'e', b's', b't', 98, 0, 0, 0];
+        let header = [4, 0, 0, 0, 0, 0, 0, 0, b't', b'e', b's', b't', 99, 0, 0, 0];
         for (on, byte) in [(false, 0_u8), (true, 1)] {
             let mut bytes = header.to_vec();
             bytes.extend([24, byte]);
@@ -3211,7 +3308,7 @@ mod tests {
     #[test]
     fn a_hangar_state_encodes_its_switch_last() {
         use crate::hangar::HangarState;
-        let header = [4, 0, 0, 0, 0, 0, 0, 0, b't', b'e', b's', b't', 98, 0, 0, 0];
+        let header = [4, 0, 0, 0, 0, 0, 0, 0, b't', b'e', b's', b't', 99, 0, 0, 0];
         for (auto_build, byte) in [(false, 0), (true, 1)] {
             let state = HangarState {
                 docked: Vec::new(),
@@ -3235,7 +3332,7 @@ mod tests {
     #[test]
     fn a_strike_magazine_and_a_timed_life_encode_their_tags_and_counts() {
         use crate::entity::StrikeMagazineState;
-        let header = [4, 0, 0, 0, 0, 0, 0, 0, b't', b'e', b's', b't', 98, 0, 0, 0];
+        let header = [4, 0, 0, 0, 0, 0, 0, 0, b't', b'e', b's', b't', 99, 0, 0, 0];
         let mut bytes = header.to_vec();
         bytes.push(0);
         assert_eq!(digest(&None::<StrikeMagazineState>), xxh64(&bytes, 0));
@@ -3258,7 +3355,7 @@ mod tests {
     #[test]
     fn an_impact_spawn_encodes_its_unit_count_range_life_and_order() {
         use sim_types::{ImpactSpawn, SimScalar, SpawnOrder, TimedLifeSpec, UnitTypeId};
-        let header = [4, 0, 0, 0, 0, 0, 0, 0, b't', b'e', b's', b't', 98, 0, 0, 0];
+        let header = [4, 0, 0, 0, 0, 0, 0, 0, b't', b'e', b's', b't', 99, 0, 0, 0];
         let spawn = ImpactSpawn {
             unit: UnitTypeId(48),
             per_strike: 1,
@@ -3287,7 +3384,7 @@ mod tests {
     fn pending_death_spawns_encode_their_length_then_each_field() {
         use crate::world::death_spawns::PendingDeathSpawn;
         use sim_types::{PlayerId, SimAngle, SimScalar, SimVec2, UnitTypeId};
-        let header = [4, 0, 0, 0, 0, 0, 0, 0, b't', b'e', b's', b't', 98, 0, 0, 0];
+        let header = [4, 0, 0, 0, 0, 0, 0, 0, b't', b'e', b's', b't', 99, 0, 0, 0];
         let entry = PendingDeathSpawn {
             due_in: 0x0109,
             host: UnitTypeId(0x0203),
@@ -3312,7 +3409,7 @@ mod tests {
     #[test]
     fn a_phase_end_encodes_its_variant_tag_and_distance() {
         use sim_types::{PhaseEnd, SimScalar};
-        let header = [4, 0, 0, 0, 0, 0, 0, 0, b't', b'e', b's', b't', 98, 0, 0, 0];
+        let header = [4, 0, 0, 0, 0, 0, 0, 0, b't', b'e', b's', b't', 99, 0, 0, 0];
         let one = SimScalar::ONE.raw().to_le_bytes();
         for (end, tag) in [
             (PhaseEnd::Flown(SimScalar::ONE), 0),
@@ -3330,7 +3427,7 @@ mod tests {
     #[test]
     fn a_magazine_launch_encodes_its_tag_tries_and_interval() {
         use sim_types::MagazineLaunch;
-        let header = [4, 0, 0, 0, 0, 0, 0, 0, b't', b'e', b's', b't', 98, 0, 0, 0];
+        let header = [4, 0, 0, 0, 0, 0, 0, 0, b't', b'e', b's', b't', 99, 0, 0, 0];
         let mut bytes = header.to_vec();
         bytes.push(0);
         assert_eq!(digest(&None::<MagazineLaunch>), xxh64(&bytes, 0));
@@ -3348,7 +3445,7 @@ mod tests {
     #[test]
     fn a_follow_encodes_its_tag_target_and_kind() {
         use sim_types::{EntityId, FollowKind, UnitOrder};
-        let header = [4, 0, 0, 0, 0, 0, 0, 0, b't', b'e', b's', b't', 98, 0, 0, 0];
+        let header = [4, 0, 0, 0, 0, 0, 0, 0, b't', b'e', b's', b't', 99, 0, 0, 0];
         for (kind, byte) in [(FollowKind::Move, 0), (FollowKind::AcquireMove, 1)] {
             let order = UnitOrder::Follow {
                 target: EntityId(0x1234_5678),
@@ -3483,7 +3580,7 @@ mod tests {
 
     #[test]
     fn carrier_identity_has_explicit_option_tag_and_all_id_bytes() {
-        let mut bytes = vec![4, 0, 0, 0, 0, 0, 0, 0, b't', b'e', b's', b't', 98, 0, 0, 0];
+        let mut bytes = vec![4, 0, 0, 0, 0, 0, 0, 0, b't', b'e', b's', b't', 99, 0, 0, 0];
         bytes.push(0);
         assert_eq!(digest(&None::<sim_types::EntityId>), xxh64(&bytes, 0));
         bytes.pop();

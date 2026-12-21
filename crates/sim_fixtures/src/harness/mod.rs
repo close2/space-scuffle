@@ -186,14 +186,7 @@ pub enum HarnessError {
     /// The command line is malformed.
     #[error("usage: {0}")]
     Usage(String),
-    /// The run asks for something not built yet (plan `2026-12-20-cleanroom-movement`: the
-    /// `Cleanroom` pipeline before WP-C5); never answered by another pipeline.
-    #[error("{0}")]
-    NotBuilt(&'static str),
 }
-
-/// The refusal of `--pipeline cleanroom` until the pipeline exists.
-pub const CLEANROOM_NOT_BUILT: &str = "Cleanroom is not built yet; plan WP-C5";
 
 /// What a run plays under.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -204,6 +197,15 @@ pub struct RunOptions {
     /// ([`SimWorld::set_movement_order_rotation`]); 0, the shipped order, but in the permutation
     /// mode's second play.
     pub order_rotation: u32,
+    /// Clean-room scenes only (plan `2026-12-20-cleanroom-movement` WP-C6, Amendment 12): the
+    /// test types carry their catalog analogues' locomotion (turn rate, `turn_before_move`,
+    /// acceleration, deceleration, lateral rate; the fixture's `loco`) instead of instant
+    /// acceleration and the shared fast hull rate. The P-3 arm `catalog`.
+    pub cleanroom_locomotion: bool,
+    /// Clean-room scenes only (WP-C6, Amendment 11 (b) item 3): the test types take the terrain
+    /// radii of their catalog analogues (the fixture's `split_terrain_radius`). The P-2 arm
+    /// `trSplit`.
+    pub cleanroom_terrain_split: bool,
 }
 
 impl Default for RunOptions {
@@ -212,6 +214,8 @@ impl Default for RunOptions {
         Self {
             rules: shipped_rules(),
             order_rotation: 0,
+            cleanroom_locomotion: false,
+            cleanroom_terrain_split: false,
         }
     }
 }
@@ -232,7 +236,7 @@ impl RunOptions {
             .map_err(|e| HarnessError::Usage(e.to_string()))?;
         Ok(Self {
             rules,
-            order_rotation: 0,
+            ..Self::default()
         })
     }
 
@@ -674,8 +678,9 @@ pub mod cli {
     //! movement_harness --family gap --from 1 --count 1000 --pipeline solver \
     //!     --crowd-iterations 151 --out r/gap.csv
     //! movement_harness --aggregate today=<dir> [label=<dir> ...]
-    //! movement_harness --cleanroom dev|tricky|held [--seed 20261219] [--pipeline horizon] \
-    //!     [--jobs 4] --out cleanroom-dev.txt
+    //! movement_harness --cleanroom dev|tricky|big|held|p23 [--seed 20261219] [--pipeline horizon] \
+    //!     [--jobs 4] [--loco catalog|off] [--tr-split on|off] [--test-seed-once <commit>] \
+    //!     --out cleanroom-dev.txt
     //! ```
     //! The first form plays one family's range and writes its CSV; the second plays each scene
     //! twice, the second time with the processing order rotated by the offset (plan
@@ -684,8 +689,10 @@ pub mod cli {
     //! prints §5's tables of the runs in the directories and the verdicts of every run after
     //! the first against it. `--cleanroom` plays a clean-room scene set (plan
     //! `2026-12-20-cleanroom-movement` §9.3: development, adversarial, or the validation draws of
-    //! a seed) and writes each case's line and `run.js`'s family summary. `--pipeline cleanroom` is
-    //! accepted and refused when run ([`super::CLEANROOM_NOT_BUILT`]) until WP-C5 builds it.
+    //! a seed, or `p23`: the P-2 / P-3 cases) and writes each case's line and `run.js`'s family
+    //! summary. `--pipeline cleanroom` plays the clean-room pipeline (built by WP-C5); `--loco
+    //! catalog` and `--tr-split on` are the P-3 and P-2 arms (WP-C6); `--test-seed-once` admits a
+    //! pre-registered test-tier seed for its one run on the frozen commit it names.
 
     use super::cleanroom::{self, run as clean_run, sets};
     use super::{permutation, report, run_range, Family, HarnessError, RunOptions};
@@ -696,10 +703,8 @@ pub mod cli {
     /// The pipeline a run asks for.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub enum PipelineArg {
-        /// A built pipeline.
+        /// A built pipeline (`Cleanroom` since plan `2026-12-20-cleanroom-movement` WP-C5).
         Built(MovementPipeline),
-        /// The clean-room pipeline, refused until it exists.
-        Cleanroom,
     }
 
     impl PipelineArg {
@@ -712,7 +717,7 @@ pub mod cli {
                 "legacy" => Self::Built(MovementPipeline::Legacy),
                 "solver" => Self::Built(MovementPipeline::Solver),
                 "horizon" => Self::Built(MovementPipeline::Horizon),
-                "cleanroom" => Self::Cleanroom,
+                "cleanroom" => Self::Built(MovementPipeline::Cleanroom),
                 _ => {
                     return Err(HarnessError::Usage(
                         "--pipeline legacy|solver|horizon|cleanroom".to_owned(),
@@ -724,11 +729,10 @@ pub mod cli {
         /// The run options of this pipeline.
         ///
         /// # Errors
-        /// [`HarnessError::NotBuilt`] for [`Self::Cleanroom`]; the shipped rules' refusal.
+        /// The shipped rules' refusal of the pipeline ([`HarnessError::Usage`]).
         pub fn options(self) -> Result<RunOptions, HarnessError> {
             match self {
                 Self::Built(pipeline) => RunOptions::with_pipeline(pipeline),
-                Self::Cleanroom => Err(HarnessError::NotBuilt(super::CLEANROOM_NOT_BUILT)),
             }
         }
     }
@@ -740,8 +744,18 @@ pub mod cli {
         Dev,
         /// The adversarial list.
         Tricky,
+        /// The large-map scenes of P-1 (`bigmap.js`).
+        Big,
         /// `held(seed, 8)`.
         Held(u64),
+        /// The P-2 / P-3 cases ([`sets::p23`]).
+        P23,
+        /// The flyer and cliff scenes of plan Amendment 18 (f) ([`sets::movers`]), with their
+        /// spawn seed when one is given (the test seed's once-only run).
+        Movers(Option<u64>),
+        /// The ten order scenes of plan Amendment 19 (e) on the shipped catalog, each under
+        /// `Cleanroom` and `Horizon` ([`cleanroom::orders`]); `--pipeline` is not read.
+        Orders,
     }
 
     /// What the command line asks for.
@@ -779,6 +793,10 @@ pub mod cli {
             jobs: usize,
             /// Where to write the lines and summary.
             out: PathBuf,
+            /// The P-3 arm `catalog` (`--loco catalog`; plan Amendment 12).
+            locomotion: bool,
+            /// The P-2 arm `trSplit` (`--tr-split on`; plan Amendment 11 (b)).
+            terrain_split: bool,
         },
     }
 
@@ -786,35 +804,76 @@ pub mod cli {
     fn parse_cleanroom(set: &str, rest: &[String]) -> Result<Command, HarnessError> {
         let usage = |what: &str| HarnessError::Usage(what.to_owned());
         let (mut seed, mut pipeline, mut jobs, mut out) = (sets::VALIDATION_SEED, None, 1, None);
+        let mut seed_given = false;
+        let (mut locomotion, mut terrain_split, mut test_once) = (false, false, None);
         let mut iter = rest.iter();
         while let Some(flag) = iter.next() {
             let value = iter
                 .next()
                 .ok_or_else(|| usage(&format!("{flag} needs a value")))?;
             match flag.as_str() {
-                "--seed" => seed = value.parse().map_err(|_| usage("--seed takes a seed"))?,
+                "--seed" => {
+                    seed = value.parse().map_err(|_| usage("--seed takes a seed"))?;
+                    seed_given = true;
+                }
                 "--pipeline" => pipeline = Some(PipelineArg::parse(value)?),
                 "--jobs" => jobs = value.parse().map_err(|_| usage("--jobs takes a number"))?,
                 "--out" => out = Some(PathBuf::from(value)),
+                "--loco" => {
+                    locomotion = match value.as_str() {
+                        "catalog" => true,
+                        "off" => false,
+                        _ => return Err(usage("--loco catalog|off")),
+                    };
+                }
+                "--tr-split" => {
+                    terrain_split = match value.as_str() {
+                        "on" => true,
+                        "off" => false,
+                        _ => return Err(usage("--tr-split on|off")),
+                    };
+                }
+                // The once-only run of a pre-registered test seed on a frozen build (plan §9.3,
+                // Amendments 11 (b) item 4 and 12 item 6): the frozen commit is named on the
+                // command line so the log records it.
+                "--test-seed-once" => test_once = Some(value.clone()),
                 other => return Err(usage(&format!("unknown argument {other}"))),
             }
         }
+        let test_tier = test_once.is_some()
+            && cleanroom::TEST_SEEDS.contains(&seed)
+            && cleanroom::FORBIDDEN_SEEDS
+                .iter()
+                .all(|r| !r.contains(&seed));
         let set =
             match set {
                 "dev" => CleanSet::Dev,
                 "tricky" => CleanSet::Tricky,
-                "held" if cleanroom::seed_allowed(seed) => CleanSet::Held(seed),
+                "big" => CleanSet::Big,
+                "p23" => CleanSet::P23,
+                "movers" if !seed_given => CleanSet::Movers(None),
+                "movers" if cleanroom::seed_allowed(seed) || test_tier => {
+                    CleanSet::Movers(Some(seed))
+                }
+                "movers" => return Err(usage(
+                    "--seed: a test seed runs once with --test-seed-once, and forbidden held-out \
+                     seeds never run (plan 2026-12-20-cleanroom-movement §9.3)",
+                )),
+                "orders" => CleanSet::Orders,
+                "held" if cleanroom::seed_allowed(seed) || test_tier => CleanSet::Held(seed),
                 "held" => return Err(usage(
                     "--seed: the test tier (9,700,001+) runs once per frozen build at WP-C8, and \
                      forbidden held-out seeds never run (plan 2026-12-20-cleanroom-movement §9.3)",
                 )),
-                _ => return Err(usage("--cleanroom dev|tricky|held")),
+                _ => return Err(usage("--cleanroom dev|tricky|big|held|p23|movers|orders")),
             };
         Ok(Command::Cleanroom {
             set,
             pipeline,
             jobs,
             out: out.ok_or_else(|| usage("--out <file>"))?,
+            locomotion,
+            terrain_split,
         })
     }
 
@@ -915,9 +974,13 @@ pub mod cli {
         options: &RunOptions,
     ) -> Result<String, HarnessError> {
         let cases = match set {
+            CleanSet::Orders => return cleanroom::orders::report(jobs),
             CleanSet::Dev => sets::dev(),
             CleanSet::Tricky => sets::tricky(),
+            CleanSet::Big => sets::big(),
             CleanSet::Held(seed) => sets::held(seed, sets::HELD_PER_FAMILY),
+            CleanSet::P23 => sets::p23(),
+            CleanSet::Movers(seed) => return movers_report(&sets::movers(seed), jobs, options),
         };
         let results = cleanroom::run_set(&cases, jobs, options)?;
         let mut text = String::new();
@@ -936,7 +999,11 @@ pub mod cli {
         let label = match set {
             CleanSet::Dev => "dev".to_owned(),
             CleanSet::Tricky => "tricky".to_owned(),
+            CleanSet::Big => "big".to_owned(),
             CleanSet::Held(seed) => seed.to_string(),
+            CleanSet::P23 => "p23".to_owned(),
+            CleanSet::Movers(_) => "movers".to_owned(),
+            CleanSet::Orders => "orders".to_owned(),
         };
         let _ = writeln!(
             text,
@@ -944,6 +1011,39 @@ pub mod cli {
             clean_run::BAR_HEADER,
             clean_run::bar_row(&label, &families)
         );
+        Ok(text)
+    }
+
+    /// The report of the `movers` set (plan Amendment 18 (f)): each case's line under the chosen
+    /// options and under `Horizon` with the same arms (information, and M-3's reference), then
+    /// the verdict of criteria M-1 to M-7 ([`cleanroom::movers::verdict`]).
+    ///
+    /// # Errors
+    /// Any [`HarnessError`] of the set's scenes.
+    fn movers_report(
+        cases: &[sets::Case],
+        jobs: usize,
+        options: &RunOptions,
+    ) -> Result<String, HarnessError> {
+        let horizon = RunOptions {
+            cleanroom_locomotion: options.cleanroom_locomotion,
+            cleanroom_terrain_split: options.cleanroom_terrain_split,
+            ..RunOptions::with_pipeline(MovementPipeline::Horizon)?
+        };
+        let chosen = cleanroom::run_set(cases, jobs, options)?;
+        let shipped = cleanroom::run_set(cases, jobs, &horizon)?;
+        let mut text = String::new();
+        for (label, results) in [("chosen", &chosen), ("horizon", &shipped)] {
+            let _ = writeln!(text, "## {label}");
+            for r in results {
+                let _ = writeln!(text, "{:<17} {}\n    {}", r.name, r.params, r.line());
+            }
+        }
+        text.push_str("\n## verdict (plan Amendment 18 (f))\n");
+        for line in cleanroom::movers::verdict(&chosen, &shipped) {
+            text.push_str(&line);
+            text.push('\n');
+        }
         Ok(text)
     }
 
@@ -991,10 +1091,17 @@ pub mod cli {
                 pipeline,
                 jobs,
                 out,
+                locomotion,
+                terrain_split,
             } => {
                 let chosen = match pipeline {
                     Some(pipeline) => pipeline.options()?,
                     None => *options,
+                };
+                let chosen = RunOptions {
+                    cleanroom_locomotion: *locomotion,
+                    cleanroom_terrain_split: *terrain_split,
+                    ..chosen
                 };
                 let text = cleanroom_report(*set, *jobs, &chosen)?;
                 std::fs::write(out, &text)

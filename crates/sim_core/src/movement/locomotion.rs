@@ -64,12 +64,13 @@ use super::{
     MotionPolicy, MovementInvariant, MovementLayer, MovementMathError, MovementWorkspace,
     RouteOutcome, RouteOutcomeKind,
 };
-use crate::catalog::{ContactRules, MovementPipeline};
+use crate::catalog::{ContactRules, MovementPipeline, UnitArchetype};
 use crate::entity::{Entity, MovementMemory, SlotClaim};
 use crate::steering::{
     check_cluster_arrival_with, remove_blocked_velocity, steer_body, surround_side, ContactBody,
     SteeringObstacle,
 };
+use crate::world::stance_motion::StanceMotion;
 use crate::{SimWorld, WeaponPhase};
 use sim_map::{
     MapError, PathRequestWithVision, PathResult, Pathfinder, PlayerVisionMap, SimMap, TerrainClass,
@@ -82,6 +83,7 @@ use std::ops::ControlFlow;
 
 mod cast_facing;
 mod follow;
+pub(crate) mod shared_gates;
 
 /// An actor validated for this tick, with the rates it moves at.
 #[derive(Clone, Copy)]
@@ -882,6 +884,35 @@ impl SimWorld {
         Ok(start == CastStart::Halt)
     }
 
+    /// The top speed `actor` (of archetype `arch`, whose stance moves as `stance` with its
+    /// owner's research) has this tick, world units per tick: the stance's researched speed
+    /// (plan `2026-12-08-zerg-burrow` D-4) × its buffs × the creep factor where it stands (plan
+    /// `2026-12-02-creep` D-7), then its statuses' slows. The one source of effective speed
+    /// every movement pipeline reads ([`MotionEntry::speed`] and the clean-room snapshot, plan
+    /// `2026-12-20-cleanroom-movement` Amendment 17, B-415).
+    ///
+    /// # Errors
+    /// A negative buff multiplier or an unrepresentable product
+    /// ([`Entity::speed_multiplier`]).
+    pub(crate) fn effective_move_speed(
+        &self,
+        actor: &Entity,
+        arch: &UnitArchetype,
+        stance: &StanceMotion,
+    ) -> Result<SimScalar, MovementMathError> {
+        let creep = self.creep_speed_factor(arch, actor);
+        actor
+            .speed_multiplier()
+            .and_then(|multiplier| {
+                stance
+                    .max_speed
+                    .checked_mul(multiplier)
+                    .and_then(|speed| speed.checked_mul(creep))
+                    .ok_or(MovementMathError::Unrepresentable)
+            })
+            .map(|speed| actor.status_modifiers().move_speed(speed))
+    }
+
     pub(crate) fn motion_entry(&self, id: EntityId) -> Result<MotionEntry, MovementInvariant> {
         let actor = self
             .entities
@@ -912,23 +943,12 @@ impl SimWorld {
             .catalog
             .get(actor.unit_type_id)
             .map_err(|_| MovementInvariant::MissingArchetype(id))?;
-        // The stance's motion with research (plan `2026-12-08-zerg-burrow` D-4): base and
-        // upgrades × buffs × creep (plan `2026-12-02-creep` D-7), then statuses.
-        let creep = self.creep_speed_factor(arch, actor);
         let stance = self
             .stance_research()
             .entity_motion(&self.catalog, actor, arch)
             .map_err(|e| arithmetic(id, e))?;
-        let speed = actor
-            .speed_multiplier()
-            .and_then(|multiplier| {
-                stance
-                    .max_speed
-                    .checked_mul(multiplier)
-                    .and_then(|speed| speed.checked_mul(creep))
-                    .ok_or(MovementMathError::Unrepresentable)
-            })
-            .map(|speed| actor.status_modifiers().move_speed(speed))
+        let speed = self
+            .effective_move_speed(actor, arch, &stance)
             .map_err(|e| arithmetic(id, e))?;
         let motion = actor.locomotion(arch);
         let step = accelerated_speed(
@@ -1301,9 +1321,7 @@ impl SimWorld {
                 Err(error) => self.report_movement_invariant(error),
             }
         }
-        for (entry, cast) in casts.drain(..) {
-            let (_, ability, pos, target) = cast.request;
-            let switch = cast.switch;
+        for (entry, mut cast) in casts.drain(..) {
             let Some(origin) = self.entities.get(&entry.id).map(|actor| actor.position) else {
                 self.report_movement_invariant(MovementInvariant::InvalidState {
                     entity: entry.id,
@@ -1312,33 +1330,12 @@ impl SimWorld {
                 continue;
             };
             // A halting caster's turn of this tick, which brings its target within the arc
-            // (plan `2026-12-14-cast-facing` D-2), lands before the attempt.
-            if let Some(heading) = cast.turn {
-                if let Some(actor) = self.entities.get_mut(&entry.id) {
-                    actor.turn_hull_towards(heading);
-                }
-            }
-            let attempt = match switch {
-                Some(direction) => self.try_switch_prevalidated(entry.id, ability, direction, pos),
-                None => self.try_execute_ability_prevalidated(entry.id, ability, pos, target),
-            };
-            match attempt {
-                Ok(_) => {
-                    if let Some(actor) = self.entities.get_mut(&entry.id) {
-                        actor.pos_at_tick_start = origin;
-                        if entry.policy.layer == MovementLayer::Air {
-                            actor.current_funnel_waypoints.clear();
-                        }
-                        // A committed healing keeps its order (plan
-                        // `2026-12-16-heal-and-repair` D-4).
-                        actor.complete_cast_order();
-                    }
-                }
-                Err(source) => self.report_movement_invariant(source),
-            }
+            // (plan `2026-12-14-cast-facing` D-2), lands before the attempt; the attempt and its
+            // success edits are shared with the clean-room tick.
+            self.attempt_prepared_cast(&cast, origin, entry.policy.layer);
             // A caster that casts while gliding commits its glide after the attempt, through the
             // one writer of its own motion (plan `2026-12-07-ability-no-deceleration` D-3).
-            if let Some(glide) = cast.glide {
+            if let Some(glide) = cast.glide.take() {
                 self.commit_motion(entry, glide);
             }
         }
@@ -1774,7 +1771,7 @@ impl SimWorld {
         if self
             .catalog
             .get(actor.unit_type_id)
-            .is_ok_and(crate::UnitArchetype::shows_attack_while_healing)
+            .is_ok_and(UnitArchetype::shows_attack_while_healing)
         {
             proposal.anim = AnimState::Attack;
         }
@@ -3989,7 +3986,7 @@ fn accelerated_speed(
 /// tick-by-tick braking run from `v` covers. It is at least `remaining` once `remaining` is at
 /// most `deceleration`, so the unit always snaps onto its goal (the fixed-point root rounds
 /// down, so this floor is applied explicitly).
-fn braking_speed(
+pub(crate) fn braking_speed(
     remaining: SimScalar,
     deceleration: SimScalar,
 ) -> Result<SimScalar, MovementMathError> {

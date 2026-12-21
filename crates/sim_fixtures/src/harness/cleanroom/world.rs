@@ -177,10 +177,32 @@ pub fn structure_obstacle(structure: SceneStructure) -> Result<Obstacle, Harness
     rect_obstacle(structure.rect, owner, structure.known)
 }
 
-/// The scene's map: open ground with its whole-cell walls blocked.
+/// The scene's map: open ground with its whole-cell walls blocked, its cliff levels and ramps
+/// (the `movers` set) written in; or the shipped map the scene names.
 fn build_map(scene: &Scene) -> Result<GameMap, HarnessError> {
+    if let Some(file) = scene.map_file {
+        return shipped_map(file);
+    }
     let (width, height) = scene.size;
     let mut cells = vec![MapCell::default_ground(CliffLevel(0)); (width * height) as usize];
+    let index_of = |x: u32, y: u32| (x < width && y < height).then(|| (y * width + x) as usize);
+    for &((x0, y0, x1, y1), level) in &scene.levels {
+        for y in y0..y1 {
+            for x in x0..x1 {
+                if let Some(cell) = index_of(x, y).and_then(|i| cells.get_mut(i)) {
+                    cell.cliff_level = CliffLevel(level);
+                }
+            }
+        }
+    }
+    for ramp in &scene.ramps {
+        let cell = index_of(ramp.cell.0, ramp.cell.1)
+            .and_then(|i| cells.get_mut(i))
+            .ok_or(HarnessError::Scene("a ramp lies off the map"))?;
+        cell.cliff_level = CliffLevel(ramp.low);
+        cell.flags |= CellFlags::RAMP;
+        cell.ramp = Some(ramp.dir);
+    }
     for rect in scene.walls.iter().filter(|r| r.whole_cells()) {
         for y in rect.y0 / QUARTERS..rect.y1 / QUARTERS {
             for x in rect.x0 / QUARTERS..rect.x1 / QUARTERS {
@@ -194,6 +216,18 @@ fn build_map(scene: &Scene) -> Result<GameMap, HarnessError> {
     }
     GameMap::from_cells(width, height, cells, Vec::new(), Vec::new())
         .map_err(|e| HarnessError::World(e.to_string()))
+}
+
+/// The shipped map `file` under the repository's `assets/maps`, read at run time.
+fn shipped_map(file: &str) -> Result<GameMap, HarnessError> {
+    let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../assets/maps")
+        .join(file);
+    sim_map::MapFile::load(&path)
+        .and_then(|map| map.decode())
+        .map_err(|e| HarnessError::World(format!("{}: {e}", path.display())))?
+        .to_game_map()
+        .map_err(|e| HarnessError::World(format!("{}: {e}", path.display())))
 }
 
 /// A structure row of the catalog format with a full-box footprint of `size` cells; its shape is
@@ -247,7 +281,11 @@ fn build_catalog(
                 rows.push((unit.kind.clone(), life));
                 let id = u16::try_from(rows.len()).unwrap_or(u16::MAX);
                 let slug = format!("cleanroom_unit_{id}");
-                unit_rows.push(spec.unit_ron(&slug, id, &faction, scene.sight, life));
+                let arms = super::types::Arms {
+                    locomotion: options.cleanroom_locomotion,
+                    terrain_split: options.cleanroom_terrain_split,
+                };
+                unit_rows.push(spec.unit_ron_with(&slug, id, &faction, (scene.sight, life), arms));
                 rows.len() - 1
             });
         unit_types.push(UnitTypeId(u16::try_from(index + 1).unwrap_or(u16::MAX)));
@@ -393,6 +431,26 @@ fn place_obstacle(
 mod tests {
     use super::*;
     use crate::harness::cleanroom::scenes::{build, Params};
+
+    #[test]
+    fn every_movers_scene_builds_a_world_with_its_levels() -> Result<(), HarnessError> {
+        let types = TypeTable::load()?;
+        let options = RunOptions::default();
+        for name in super::super::movers::NAMES {
+            let scene = build(name, &Params::none(), &types)?;
+            let built = build_world(&scene, &options)?;
+            assert_eq!(built.ids.len(), scene.units.len(), "{name}");
+        }
+        let cliff = build("m_walk_cliff", &Params::none(), &types)?;
+        let map = build_map(&cliff)?;
+        let level = |x, y| map.cell(x, y).map(|c| c.cliff_level.0).ok();
+        assert_eq!(
+            (level(5, 5), level(5, 20), level(20, 17)),
+            (Some(0), Some(1), Some(2))
+        );
+        assert!(map.cell(30, 14).is_ok_and(|c| c.ramp.is_some()));
+        Ok(())
+    }
 
     #[test]
     fn a_fractional_wall_becomes_its_hull_with_the_exact_outline() {

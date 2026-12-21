@@ -130,3 +130,18 @@ by anyone, and enemies never push each other.
 | **D-ε4** | Friends moving the same way (intent directions within 60°, the one ahead not more than 15 % slower) *yield* and match the speed of the one ahead instead of pushing it; other moving friends push equally. | D-β (moving friends push by priority) |
 | **D-ε5** | Melee units are given explicit, distinct attack places (and standing rows behind them) by a shared engagement field; StarCraft II is believed (low confidence) to surround emergently. | D-γ's free slot on the weapon-range arc |
 | **D-ε6** | Routes are planned on what the player *believes* the terrain is (structures it has seen); StarCraft II is believed (low confidence) to path on the true map. A route found blocked on discovery is replanned. | — |
+
+## Addendum (2026-12-21): `Horizon` keeps D-4 strict beneath walk-under targets, from Q0255
+
+Accepted as a recorded minor deviation by the owner's answer to
+[Q0255](0255-b313-press-in-beneath-walk-under-targets.md), option (b), which closes B-313 in the bug register of
+`DESIGN.md` §4:
+
+- **B-313:** under `Horizon`, an attacking unit does not yield to an arriving ally of equal priority (rule D-4), also
+  when both fight targets that a unit can stand beneath, so battle 26's first wave of zerglings seals the outer face
+  of the colossus formation and later zerglings circle round it, where `Solver`'s contact solver presses engaged
+  zerglings inward ("`Solver` over-pushes"). Battle 26's winner shift (the zerglings win 5 of 24 development seeds
+  under `Horizon` against 15 under `Solver`) is a close-matchup effect (charter §8), not a stall. Guard 1's battle-26
+  bar is restated at `Horizon`'s own figures (the fixed floors of `horizon_guard_tests.rs`), and the relative form
+  does not return. The same pattern with burrowed targets that a unit can stand on is accepted too. Horizon plan
+  Amendment 62's rule D-H31 (trial O) is cancelled (S-H174).

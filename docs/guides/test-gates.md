@@ -13,8 +13,8 @@ behaviour through public APIs. Each crate covers at least the subjects below, in
 | Crate | Subject | Test files |
 |---|---|---|
 | `sim_types` | Fixed-point identities, overflow policy, trig, angle wrap, serialization; property tests | `math_identities.rs`, `overflow_policy_tests.rs`, `trig_determinism.rs`, `angle_extremes_tests.rs`, `scalar_serialization.rs`, `snapshot_serialization.rs`, `math_properties.rs` |
-| `sim_map` | High-ground line of sight, air reveal, ramps, structure wall-offs, clearance field, navigation mesh, triangle A* and radius funnel; property tests; the clean-room fields (plan `2026-12-20-cleanroom-movement` WP-C3): signed wall distance against brute force, belief reveal order (T-F3), radius classes and gaps, cost-field consistency, trace and chain round a wall, projection out of concave corners (T-F5); the route layer's coarse level (WP-C4): tile component labels equal the whole-map flood through belief changes (property), a repaired portal graph equals a fresh one, canyon corridor fields within 5 % of the whole-map field | `vision_tests.rs`, `ramp_vision_tests.rs`, `wall_off_tests.rs`, `clearance_field_tests.rs`, `navmesh_tests.rs`, `funnel_tests.rs`, `reachability_tests.rs`, `pathfinding_properties.rs`, `validation_tests.rs`, `fields_tests.rs`, `route_graph_tests.rs` |
-| `sim_core` | Weapon timing with cancelable backswing, turrets, shield and armour spillover, push priority versus Hold Position, a whole match through `PlayerCommand`, cross-target golden replay; the clean-room route layer (plan `2026-12-20-cleanroom-movement` WP-C4): same trace within a budget (T-F4), the budget never exceeded, the field cache keyed by belief version | `stutter_step_tests.rs`, `turret_tracking_tests.rs`, `damage_and_shields_tests.rs`, `push_priority_tests.rs`, `full_match_tests.rs`, `golden_replay_tests.rs`, `cleanroom_route_tests.rs` |
+| `sim_map` | High-ground line of sight, air reveal, ramps, structure wall-offs, clearance field, navigation mesh, triangle A* and radius funnel; property tests; the clean-room fields (plan `2026-12-20-cleanroom-movement` WP-C3): signed wall distance against brute force, belief reveal order (T-F3), radius classes and gaps, cost-field consistency, trace and chain round a wall, projection out of concave corners (T-F5); the route layer's coarse level (WP-C4): tile component labels equal the whole-map flood through belief changes (property), a repaired portal graph equals a fresh one, canyon corridor fields within 5 % of the whole-map field; the walls of a terrain class (WP-C6b): per step on straight, diagonal and bevelled cliffs | `vision_tests.rs`, `ramp_vision_tests.rs`, `wall_off_tests.rs`, `clearance_field_tests.rs`, `navmesh_tests.rs`, `funnel_tests.rs`, `reachability_tests.rs`, `pathfinding_properties.rs`, `validation_tests.rs`, `fields_tests.rs`, `route_graph_tests.rs`, `terrain_class_tests.rs` |
+| `sim_core` | Weapon timing with cancelable backswing, turrets, shield and armour spillover, push priority versus Hold Position, a whole match through `PlayerCommand`, cross-target golden replay; the clean-room route layer (plan `2026-12-20-cleanroom-movement` WP-C4): same trace within a budget (T-F4), the budget never exceeded, the field cache keyed by belief version; the clean-room pipeline (WP-C5): every movement family against its bars, the order bridge and its unsupported movers, the golden replay under `Cleanroom`; WP-C5b (Amendment 14): one file per movement family, contact properties on generated crowds (a holder never moves, no displacement by an enemy, terrain penetration at most 1/64 after the clamp, pair order), units pushed into a concave corner with every layer live (T-F5) and a rotated processing order, the ablation of each `cleanroom` rules field (§8.4); its locomotion (WP-C6): B-92's lateral bound on every turn and inert where it cannot bind, acceleration and braking onto a goal, the `turn_before_move` gate, big bodies through the gaps their terrain radius fits, Follow's rest, resume and end, and the prototype's Follow and Patrol cases; the clean-room intent layer (WP-C7): surround and firing against their bars, melee attackers on distinct places of their order's target, the acquired chase's leash, an explicit attack never retargeted; air and cliff-crossing movers (WP-C6b): flyers over walls and cliffs, air contact caps, ground trajectories independent of flyers, strafe passes, cliff walkers and the ramp, jumpers against `Horizon`'s jump count, every shipped stance resolved; mixed air and ground crowds (no air–ground correction, partitioned passes equal one joint pass); every order under `Cleanroom` (WP-C7b, Amendment 19): the ten `orders` scenes against `Horizon` (harvest income, builds, transport legs, casts, switches, an action lock, a wind-up, larva on creep, fog-lost orders, an embedded unit); the navmesh route rows on the clean-room route layer (WP-C8c): the partial-knowledge layout corpus walked as points against the exact oracle, and the exact-fit passage beside a wall | `stutter_step_tests.rs`, `turret_tracking_tests.rs`, `damage_and_shields_tests.rs`, `push_priority_tests.rs`, `full_match_tests.rs`, `golden_replay_tests.rs`, `cleanroom_route_tests.rs`, `cleanroom_family_tests.rs`, `cleanroom_skeleton_tests.rs`, `cleanroom_blocked_tests.rs`, `cleanroom_choke_tests.rs`, `cleanroom_headon_tests.rs`, `cleanroom_unreach_tests.rs`, `cleanroom_fog_tests.rs`, `cleanroom_property_tests.rs`, `cleanroom_live_tests.rs`, `cleanroom_ablation_tests.rs`, `cleanroom_locomotion_tests.rs`, `cleanroom_orders_tests.rs`, `cleanroom_intent_tests.rs`, `cleanroom_movers_tests.rs`, `cleanroom_order_scenes_tests.rs`, `cleanroom_route_rows_tests.rs` |
 | `asset_baker` | Fixture flipbooks, frame validation, manifest round trip, media integrity, procedural output kept out of runtime paths, pre-matted alpha plates import, media references and their verification, interim placeholder media (install, audit, list), neutral stills with real transparency (checks, import, generation, sprite bake and its re-bake), the doodad catalog, baked terrain decals and decoration sidecars, mode clip hand-in | `procedural_tests.rs`, `bake_integrity_tests.rs`, `manifest_tests.rs`, `media_tests.rs`, `plates_tests.rs`, `provenance_tests.rs`, `placeholder_tests.rs`, `sprite_bake_tests.rs`, `doodad_tests.rs`, `handin_tests.rs`, `mode_media_tests.rs` |
 | `client` | Shader validation, uniform packing, camera, scene transitions, a skirmish won through input alone, the glass shadow, terrain decals on a ramp and in the fog | `gpu_validation_tests.rs`, `round2_visual_tests.rs`, `camera_drag_tests.rs`, `lab_scene_tests.rs`, `skirmish_match_tests.rs`, `glass_shadow_gpu_tests.rs`, `terrain_decal_gpu_tests.rs` |
 | `client_diagnostics` | Capture pipeline, one-way dependency on `client`, and the showcase storyboard, cards and a reproducible take | `runtime_capture_tests.rs`, `dependency_direction_tests.rs`, `showcase_tests.rs` |
@@ -22,25 +22,32 @@ behaviour through public APIs. Each crate covers at least the subjects below, in
 | `workspace_checks` | The charter checks of charter §9 (listed in `docs/guides/charter-checks.md`) | `charter.rs` |
 | `gate` | Selection, globs, scheduling, stamps, docs-only drift carry-over, delta full runs, catalog consistency | `selection_tests.rs`, `suite_catalog_tests.rs`, `delta_full_tests.rs` |
 
+## Which tier to run
+
+Charter §4 sets the policy; the rest of this guide is the tool's reference.
+
+- **Before a push:** `cargo gate quick` on the tree you push, after merging `main`. It takes a few minutes.
+- **After the push:** CI runs the full gate below. A red CI run is fixed forward or reverted the same day by
+  whoever pushed.
+- **Not required:** `cargo gate package`, `cargo gate merge <branch>` and a local `cargo gate full`, with their
+  stamps. They remain for reproducing a CI failure and for a change so wide that waiting for CI would be slower
+  than testing it locally.
+
 ## What each tier runs
 
-- `cargo gate quick`: optional, while working: fmt, clippy on the changed crates, their fast tests.
-- `cargo gate package`: required once per package, after merging `main`, on the package's final tree. Clippy on the
+- `cargo gate quick`: the required local gate: fmt, clippy on the changed crates, their fast tests.
+- `cargo gate package`: optional. Clippy on the
   whole workspace, `workspace_checks`, every test of the changed crates (GPU and valgrind tests when the change
   touches their triggers), the tests the catalog's path rules and downstream contracts select, and the golden
-  replays in release and on `wasm32-wasip1` for simulation changes. The implementation agent hands back after
-  `quick` and the tests its change needs; a verifier agent on a cheap model then runs `package` and reports the
-  stamp, or the failing targets, which go back to the implementation agent. A target marked `full_only: true` in
+  replays in release and on `wasm32-wasip1` for simulation changes. A target marked `full_only: true` in
   `crates/gate/suites.ron` is left out of every `package` and `merge` selection, whatever selected it: today
   `crates/client/tests/sync_allocation_count_tests.rs` (valgrind, about 50 minutes) and
   `crates/sim_core/tests/horizon_guard_tests.rs` (about 40 minutes), by the owner's decision of 2026-12-19 (Q0252 item 4). They run in `cargo gate full` and on CI.
-- `cargo gate merge <branch>`: the orchestrator, for each merge to `main`.
-- `cargo gate full`: the full gate, on `main` before a push that contains a crate change, and on CI. It runs the
+- `cargo gate merge <branch>`: optional; tests a merge of a `package`-stamped branch by its delta.
+- `cargo gate full`: the full gate, run by CI. It runs the
   `full_only` targets, so a `package` stamp of the same tree no longer lets it pass at once (a stamp stands in only if
   it holds them); on a tree with a green `package` or `merge` stamp it runs as a delta run instead (see "Test a tree
-  once"), so a package-stamped tree costs only its `full_only` targets. Push only a
-  commit whose tree has a green stamp. When it is red, fix forward or revert within an hour, and add the missing
-  catalog rule.
+  once"), so a package-stamped tree costs only its `full_only` targets.
 - **The boundary skip** (`package` and `merge` only; plan `2026-12-19-gate-boundary-and-sim-split`). The
   `boundary` section of `crates/gate/suites.ron` names the guarded simulation crates, the client-side crates whose
   targets may be pruned, and the digest test with its committed file. When every changed guarded crate keeps its
@@ -90,9 +97,6 @@ on and what it still runs:
 - Only a green delta run writes the `full` stamp; it lists the targets the delta run ran and names the stamp it stood
   on in its `reused` field. A red target, a `full_only` one included, writes no stamp. A stamp of another tree, a red
   stamp or a dirty working tree is never a base, and a shard, `--no-run` or `--no-reuse` runs the whole suite.
-
-Merge branches one at a time in that order,
-batch pushes to a few a day, and run at most one or two building agents at once.
 
 A green stamp also carries over across docs-only drift (owner decision Q0250 (a), 2026-12-18). When no stamp
 names the tree of a clean `HEAD`, `merge` and `full` look through the 200 newest commits of `HEAD`'s history

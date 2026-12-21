@@ -324,9 +324,15 @@ use std::collections::BTreeMap;
 /// assigned place (an option tag, then its target id, index (a `u16`) and row (a `u8`))), after
 /// `holds` (plan `2026-12-20-cleanroom-movement` §2.2, WP-C2). Schema 95 (heal-repair) is the step
 /// before it; 96–97 are Horizon trial numbers released unused.
+/// Schema 99 hashes `Entity::cleanroom` in its built shape (plan `2026-12-20-cleanroom-movement`
+/// WP-C5 to WP-C7c, landing L-1, Amendment 24 (b) B-5): the fields of `CleanroomMemory` in
+/// declaration order (mode, intent direction, want-speed, side, side ticks left, episode, trap,
+/// latched wait, retarget clock, place, blocked, travel, group, arrived), its last the yield the
+/// unit remembers (Amendment 23, B-425): an option tag, then the friend's id and the ticks waited
+/// (a `u16`).
 /// The numbers are provisional (86 is the cloak/Thor build's, now on this branch's base) and each
 /// step renumbers to the next free number at merge.
-pub const CHECKSUM_SCHEMA_VERSION: u32 = 98;
+pub const CHECKSUM_SCHEMA_VERSION: u32 = 99;
 
 // PERFORMANCE RATIONALE:
 // Why: Serializing a complete world into a temporary byte vector allocates per checksum.

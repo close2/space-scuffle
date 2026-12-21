@@ -1,0 +1,3 @@
+# Committed text fixtures are compared against text the tests recompute; keep them LF on
+# every checkout so a Windows autocrlf setting cannot move them.
+*.ron text eol=lf

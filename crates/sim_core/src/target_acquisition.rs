@@ -1117,13 +1117,10 @@ impl SimWorld {
                 current_excluded,
             );
         };
-        if self.keeps_non_melee_chase(
-            entity,
-            arch,
-            engagement,
-            reachable_current.is_some(),
-            best.entity_id,
-        ) {
+        let in_reach = reachable_current.is_some();
+        if self.keeps_non_melee_chase(entity, arch, engagement, in_reach, best.entity_id)
+            || self.keeps_cleanroom_chase(entity, arch, engagement, in_reach, (best, scan.current))
+        {
             return None;
         }
         if current == Some(best.entity_id) {
@@ -1233,6 +1230,66 @@ impl SimWorld {
                 .entities
                 .get(&best)
                 .is_none_or(|candidate| !self.reaches_from_here(entity, arch, candidate))
+    }
+
+    /// Whether `entity`'s automatic chase keeps its held target against the scan's `best` under
+    /// `MovementPipeline::Cleanroom` (plan `2026-12-20-cleanroom-movement` WP-C7, Amendment 15;
+    /// CR-§3.2 "Retargeting until the first shot"). It applies to an [`Engagement::Acquired`]
+    /// chase whose target is alive, passes the weapon filters and is not in reach. Such a chase
+    /// switches to a candidate of a higher rank at once; otherwise a unit whose weapon against the
+    /// target is a melee weapon keeps it (its engagement field chooses its target in the movement
+    /// phase), and any other unit switches only on a tick its retarget clock is due
+    /// (`CleanroomMemory::retarget_ticks` 0) and only to a candidate whose edge is at least the
+    /// rules' `retarget_margin` nearer (centre to edge, as the prototype measures).
+    fn keeps_cleanroom_chase(
+        &self,
+        entity: &Entity,
+        arch: &UnitArchetype,
+        engagement: Engagement,
+        current_in_reach: bool,
+        (best, held): (TargetPriorityKey, Option<TargetPriorityKey>),
+    ) -> bool {
+        let Engagement::Acquired(current) = engagement else {
+            return false;
+        };
+        let rules = self.catalog.movement_rules();
+        let Some(cleanroom) = rules.cleanroom() else {
+            return false;
+        };
+        if current_in_reach || !rules.contact().pipeline.runs_cleanroom() {
+            return false;
+        }
+        let Some(target) = self.entities.get(&current) else {
+            return false;
+        };
+        if !target.is_alive()
+            || !Self::passes_weapon_filters(target, &self.map, &self.vision_maps, entity.owner)
+        {
+            return false;
+        }
+        if held.is_some_and(|h| best.rank() > h.rank()) {
+            return false;
+        }
+        let target_arch = self.catalog.get(target.unit_type_id).ok();
+        let melee = target_arch
+            .and_then(|ta| {
+                arch.weapon_in_stance(target.combat_plane(ta), entity.stance_weapons(arch))
+            })
+            .is_some_and(|weapon| weapon.melee);
+        if melee || entity.cleanroom.retarget_ticks != 0 {
+            return true;
+        }
+        let edge = |other: &Entity| {
+            let radius = self
+                .catalog
+                .get(other.unit_type_id)
+                .map_or(SimScalar::ZERO, |a| a.collision_radius);
+            (other.position - entity.position).length() - radius
+        };
+        let Some(candidate) = self.entities.get(&best.entity_id) else {
+            return true;
+        };
+        edge(candidate) + cleanroom.retarget_margin() > edge(target)
     }
 
     /// What changes for `entity` under `engagement` when its scan found no candidate, given
@@ -2480,7 +2537,11 @@ mod melee_scope_tests {
     /// Re-pinned for checksum schema 98 (plan `2026-12-20-cleanroom-movement` WP-C2, 94 -> 98 with heal-repair's healing (95) also hashed, re-pinned in batch-1220a): each
     /// entity's clean-room memory is hashed; behaviour unchanged (the probe with the memory unhashed
     /// at schema 94 reproduces the previous value).
-    const SMALL_BATTLE_27_CHECKSUM: u64 = 9_620_550_699_616_644_284;
+    /// Re-pinned for checksum schema 99 (plan `2026-12-20-cleanroom-movement` landing L-1, 98 -> 99):
+    /// the clean-room memory in its built shape (WP-C5 to WP-C7c, Amendment 23's remembered yield) is
+    /// hashed; behaviour unchanged (the default pipeline is `Horizon`; the first-difference trace of
+    /// landing L-1 moves no position, order or target).
+    const SMALL_BATTLE_27_CHECKSUM: u64 = 5_876_098_382_561_382_952;
 
     /// Ticks test 3 plays.
     const SMALL_BATTLE_27_TICKS: u32 = 200;

@@ -30,3 +30,17 @@ uses the plain reading of the field names (§3 of the plan) and has two points t
 ## Answer
 
 Item 1 (a) and item 2 (a), agreed (2026-12-21): unset `LateralAcceleration` means unbounded; correct `SeparationRadius` to 5.0.14 and trial one spacing rule under `Horizon`.
+
+## Resolution
+
+2026-12-21. Item 1 (a) and item 2 (a), as answered, recorded as D-9 and D-10 of plan
+[`2026-12-19-lateral-acceleration-and-separation`](../../plans/2026-12-19-lateral-acceleration-and-separation.md)
+with the next steps as work-package rows in its §7 (nothing is built by this round):
+
+- **Item 1 (a):** an unset `LateralAcceleration` means unbounded (`None`). The catalog field already exists on the
+  clean-room line as an optional RON field (branch `cleanroom-int`, not yet on `main`); WP0 reconciles it with the
+  plan's D-1 when the first of the two lands.
+- **Item 2 (a):** `SeparationRadius` is corrected to 5.0.14 (WP3 step 1, inert, independent of the Horizon trials)
+  and one spacing rule is trialled (WP3 step 2, arm `D-B49`, kept only if it meets §10's bars). Open for the
+  orchestrator: the clean-room plan §12.1–§12.2 stops the Horizon trials and would measure under `Cleanroom`; WP0
+  settles the pipeline.
