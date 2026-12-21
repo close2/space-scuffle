@@ -43,19 +43,22 @@ use sim_map::fields::{
     BeliefPassability, HolderStamp, RadiusClass, RadiusClasses, WallDistanceField, WallMask,
 };
 use sim_map::footprint::PlacedFootprint;
+use sim_map::TerrainClass;
 use sim_types::{
     AttackOrigin, CollisionClass, EntityId, PlayerId, SimAngle, SimScalar, SimVec2, UnitOrder,
 };
 
 use super::arcs::BlockedArc;
-use super::contact::{self, ContactBody, ContactParams};
+use super::contact::{self, ContactBody, ContactParams, ContactTerrain};
 use super::fixed::{length, milli, mul_toward_zero};
 use super::intent::{self, Engagement, SeekKey, SeekOutcome, SeekTarget, SeekUnit};
 use super::locomotion::{self as limits, Limits};
 use super::memory::{AssignedPlace, CleanroomMemory, CleanroomMode};
 use super::neighbours::NeighbourGrid;
 use super::orders::{self, Intent, ARRIVAL_SPEED_PAD, PURSUIT_STOP, TRAVEL_STOP};
-use super::route::{GroupGoal, RouteBudget, RouteLayer, RouteQuery, ROUTE_BUDGET_POINTS};
+use super::route::{
+    GroupGoal, RouteAnswer, RouteBudget, RouteLayer, RouteMode, RouteQuery, ROUTE_BUDGET_POINTS,
+};
 use super::snapshot::{CleanroomSnapshot, SnapshotBody};
 use super::steer::{self, SteerOutcome, SteerParams, SteerUnit, Terrain, TravelKind};
 use super::CleanroomError;
@@ -76,11 +79,33 @@ struct TrueWalls {
     field: WallDistanceField,
 }
 
+/// The contact terrain index of an air body: the map rectangle (plan Amendment 18, A18-2).
+const AIR_TERRAIN: u8 = 0;
+
+/// The contact terrain index of a ground body of the ground step class; a cliff walker's step
+/// class `cliff_walls[i]` is `GROUND_TERRAIN + 1 + i`.
+const GROUND_TERRAIN: u8 = 1;
+
 /// The pipeline's retained state between ticks (module documentation: not hashed).
 #[derive(Debug, Default)]
 pub(crate) struct CleanroomWorkspace {
     route: Option<RouteLayer>,
     walls: Option<TrueWalls>,
+    // PERFORMANCE RATIONALE:
+    // Why: A cliff walker or jumper routes on a terrain with fewer walls than ground's, and a
+    // walker steps and is clamped on its own walls (plan Amendment 18, A18-4, A18-8), but most
+    // matches hold no such body.
+    // What: One route layer per non-ground route class and one true-wall field per non-ground
+    // step class, each built the first tick a unit of that class exists and kept (rebuilt with
+    // the map's cells like the ground walls), in creation order.
+    // Trade-off: A match with walkers pays one more route layer and wall field per class for the
+    // rest of the match; a match without pays one catalog scan per tick (`cliff_catalog`).
+    cliff_routes: Vec<(TerrainClass, RouteLayer)>,
+    cliff_walls: Vec<(TerrainClass, TrueWalls)>,
+    /// Whether the catalog has a cliff mover at all; read once.
+    cliff_catalog: Option<bool>,
+    /// The map's width and height, world units (the air bodies' domain).
+    domain: (SimScalar, SimScalar),
     grid: NeighbourGrid,
     neighbours: Vec<SnapshotBody>,
     scratch: Vec<u32>,
@@ -160,10 +185,17 @@ fn step_with(
     snapshot: &mut CleanroomSnapshot,
     rules: CleanroomRules,
 ) -> Result<(), CleanroomError> {
+    // Cliff jumps advance in entity order before anyone decides (plan Amendment 18, A18-5,
+    // as the shipped movement phase advances them before anyone walks); an airborne jumper is
+    // no snapshot body.
+    world.advance_cliff_jumps();
     prepare(world, ws)?;
     feed_beliefs(world, ws)?;
     let route = ws.route.as_mut().ok_or(CleanroomError::MissingRules)?;
     route.tick()?;
+    for (_, layer) in &mut ws.cliff_routes {
+        layer.tick()?;
+    }
     count_down(world, rules);
     snapshot.rebuild(world)?;
     ws.grid
@@ -176,7 +208,7 @@ fn step_with(
         return Ok(());
     };
     if let Some(walls) = ws.walls.as_ref() {
-        orders::assign_travel(world, &walls.field, |w, id| clearance_of(w, &classes, id))?;
+        orders::assign_travel(world, &walls.field, |w, id| spot_clearance(w, &classes, id))?;
     }
     ws.bodies.clear();
     ws.plans.clear();
@@ -212,6 +244,7 @@ fn step_with(
             (Decision::Steer(_, base), None) => (base, None),
             (Decision::Done(plan), memory) => (plan, memory),
         };
+        let plan = begin_jump(world, plan);
         if let Some(mut memory) = memory {
             let before = world.entities.get(&plan.id).map(|e| e.cleanroom.mode);
             if before.is_some_and(|m| {
@@ -257,24 +290,54 @@ fn count_down(world: &mut SimWorld, rules: CleanroomRules) {
 /// Builds the route layer once and the true walls whenever the map's cells changed.
 fn prepare(world: &SimWorld, ws: &mut CleanroomWorkspace) -> Result<(), CleanroomError> {
     let revision = world.map.cell_revision();
+    ws.domain = (
+        SimScalar::from_num(world.map.width()),
+        SimScalar::from_num(world.map.height()),
+    );
     if ws.walls.as_ref().is_none_or(|w| w.revision != revision) {
-        let mask = WallMask::from_map(&world.map).map_err(super::route::RouteError::from)?;
-        ws.walls = Some(TrueWalls {
-            revision,
-            field: WallDistanceField::build(&mask),
-        });
+        ws.walls = Some(true_walls(world, TerrainClass::GROUND, revision)?);
     }
-    if ws.route.is_some() {
-        return Ok(());
+    for (class, walls) in &mut ws.cliff_walls {
+        if walls.revision != revision {
+            *walls = true_walls(world, *class, revision)?;
+        }
     }
-    let mut terrain = WallMask::terrain(&world.map).map_err(super::route::RouteError::from)?;
+    if ws.route.is_none() {
+        let classes = RadiusClasses::from_radii(ground_terrain_radii(world))
+            .map_err(super::route::RouteError::from)?;
+        ws.route = Some(route_layer(world, TerrainClass::GROUND, classes)?);
+    }
+    prepare_cliff_layers(world, ws, revision)
+}
+
+/// The true walls of `class` (terrain for the class, every ground-blocking structure and
+/// standing resource node) at map revision `revision`.
+fn true_walls(
+    world: &SimWorld,
+    class: TerrainClass,
+    revision: u64,
+) -> Result<TrueWalls, CleanroomError> {
+    let mask = WallMask::from_map_for(&world.map, class).map_err(super::route::RouteError::from)?;
+    Ok(TrueWalls {
+        revision,
+        field: WallDistanceField::build(&mask),
+    })
+}
+
+/// A route layer on the terrain of `class` with the map's resource nodes, for the radius
+/// classes `classes` and every player slot present.
+fn route_layer(
+    world: &SimWorld,
+    class: TerrainClass,
+    classes: RadiusClasses,
+) -> Result<RouteLayer, CleanroomError> {
+    let mut terrain =
+        WallMask::terrain_for(&world.map, class).map_err(super::route::RouteError::from)?;
     for node in world.map.resources() {
         if let Some(placed) = node.placed {
             terrain.stamp_footprint(&placed.footprint);
         }
     }
-    let classes = RadiusClasses::from_radii(ground_terrain_radii(world))
-        .map_err(super::route::RouteError::from)?;
     let players = world
         .entities
         .values()
@@ -282,7 +345,49 @@ fn prepare(world: &SimWorld, ws: &mut CleanroomWorkspace) -> Result<(), Cleanroo
         .max()
         .map_or(1, |p| p.saturating_add(1));
     let budget = RouteBudget::PointsPerTick(ROUTE_BUDGET_POINTS);
-    ws.route = Some(RouteLayer::new(&terrain, classes, players, budget)?);
+    Ok(RouteLayer::new(&terrain, classes, players, budget)?)
+}
+
+/// Builds the route layer of every non-ground route class and the walls of every non-ground
+/// step class that a living unit now has and the workspace lacks (plan Amendment 18, A18-4;
+/// the workspace field's performance rationale).
+fn prepare_cliff_layers(
+    world: &SimWorld,
+    ws: &mut CleanroomWorkspace,
+    revision: u64,
+) -> Result<(), CleanroomError> {
+    let any = *ws.cliff_catalog.get_or_insert_with(|| {
+        world
+            .catalog
+            .archetypes()
+            .any(|a| a.capabilities.cliff_traversal.is_some())
+    });
+    if !any {
+        return Ok(());
+    }
+    for entity in world.entities.values().filter(|e| e.is_alive()) {
+        let Ok(arch) = world.catalog.get(entity.unit_type_id) else {
+            continue;
+        };
+        if arch.capabilities.cliff_traversal.is_none() {
+            continue;
+        }
+        let Ok(policy) =
+            MotionPolicy::resolve(&world.catalog, &world.map, world.stance_research(), entity)
+        else {
+            continue;
+        };
+        let (route, step) = (policy.route_class, policy.step_class);
+        if !route.is_ground() && !ws.cliff_routes.iter().any(|(c, _)| *c == route) {
+            let classes = RadiusClasses::from_radii(cliff_terrain_radii(world, route))
+                .map_err(super::route::RouteError::from)?;
+            ws.cliff_routes
+                .push((route, route_layer(world, route, classes)?));
+        }
+        if !step.is_ground() && !ws.cliff_walls.iter().any(|(c, _)| *c == step) {
+            ws.cliff_walls.push((step, true_walls(world, step, revision)?));
+        }
+    }
     Ok(())
 }
 
@@ -302,18 +407,40 @@ fn ground_terrain_radii(world: &SimWorld) -> Vec<SimScalar> {
     radii
 }
 
+/// Every terrain radius a moving ground body of the catalog routes with in route class `class`:
+/// the default stances whose cliff traversal steps `class.max_cliff_step` (catalog validation
+/// puts the traversal on the default stance only; D-5′ per terrain class, plan A18-4).
+fn cliff_terrain_radii(world: &SimWorld, class: TerrainClass) -> Vec<SimScalar> {
+    world
+        .catalog
+        .archetypes()
+        .filter(|a| {
+            a.capabilities
+                .cliff_traversal
+                .is_some_and(|t| TerrainClass::with_step(t.max_level_step) == class)
+        })
+        .map(crate::UnitArchetype::default_locomotion)
+        .filter(|l| {
+            MovementLayer::from_mover(l.mover_type) == MovementLayer::Ground
+                && l.max_speed > SimScalar::ZERO
+        })
+        .map(|l| l.terrain_radius)
+        .collect()
+}
+
 /// The beliefs (module documentation, step 3): known structures per player in structure-id
 /// order, then every player's holders.
 fn feed_beliefs(world: &SimWorld, ws: &mut CleanroomWorkspace) -> Result<(), CleanroomError> {
-    let Some(route) = ws.route.as_mut() else {
-        return Ok(());
-    };
     let holders: Vec<HolderStamp> = world
         .entities
         .values()
         .filter(|e| e.is_alive() && matches!(e.order_queue.front(), Some(UnitOrder::HoldPosition)))
         .filter_map(|e| {
             let arch = world.catalog.get(e.unit_type_id).ok()?;
+            // An air holder blocks no ground route: the layers are independent (A18-2).
+            if MovementLayer::from_mover(e.locomotion(arch).mover_type) == MovementLayer::Air {
+                return None;
+            }
             Some(HolderStamp {
                 id: e.id,
                 centre: e.position,
@@ -321,6 +448,22 @@ fn feed_beliefs(world: &SimWorld, ws: &mut CleanroomWorkspace) -> Result<(), Cle
             })
         })
         .collect();
+    let layers = ws
+        .route
+        .iter_mut()
+        .chain(ws.cliff_routes.iter_mut().map(|(_, layer)| layer));
+    for route in layers {
+        feed_layer(world, route, &holders)?;
+    }
+    Ok(())
+}
+
+/// One route layer's beliefs: every player's known structures, then the holders.
+fn feed_layer(
+    world: &SimWorld,
+    route: &mut RouteLayer,
+    holders: &[HolderStamp],
+) -> Result<(), CleanroomError> {
     let width = world.map.width() as usize;
     let players = u8::try_from(world.known_blocked_cells.as_slice().len()).unwrap_or(u8::MAX);
     for player in 0..players {
@@ -385,16 +528,21 @@ fn cells_of(footprint: &PlacedFootprint) -> impl Iterator<Item = (u32, u32)> {
     (top..top + h).flat_map(move |y| (left..left + w).map(move |x| (x, y)))
 }
 
-/// A unit's body radius and terrain clearance (1/64 world units, its radius class).
-fn clearance_of(
+/// A unit's body radius and terrain clearance for its travel spot (1/64 world units, its radius
+/// class); `None` as the clearance for an air body, whose spot takes no wall test (A18-2).
+fn spot_clearance(
     world: &SimWorld,
     classes: &RadiusClasses,
     id: EntityId,
-) -> Option<(SimScalar, i32)> {
+) -> Option<(SimScalar, Option<i32>)> {
     let entity = world.entities.get(&id)?;
     let arch = world.catalog.get(entity.unit_type_id).ok()?;
-    let class = classes.class_of(entity.locomotion(arch).terrain_radius)?;
-    Some((arch.collision_radius, class.clearance()))
+    let loco = entity.locomotion(arch);
+    if MovementLayer::from_mover(loco.mover_type) == MovementLayer::Air {
+        return Some((arch.collision_radius, None));
+    }
+    let class = classes.class_of(loco.terrain_radius)?;
+    Some((arch.collision_radius, Some(class.clearance())))
 }
 
 /// One unit's decision this tick.
@@ -419,6 +567,36 @@ struct Plan {
     retarget: Option<EntityId>,
     /// The engagement field a field-guided unit steers by.
     field: Option<SeekKey>,
+    /// The contact terrain of its layer and step class ([`AIR_TERRAIN`], [`GROUND_TERRAIN`] or a
+    /// cliff walker's walls).
+    terrain: u8,
+    /// A cliff jumper that travels or pursues: the route's look-ahead point its jump may start
+    /// toward this tick (A18-5).
+    jump_toward: Option<SimVec2>,
+    /// A strafing pursuer's pass memory after this tick ([`crate::movement::strafe`]).
+    strafe: Option<StrafeMemory>,
+}
+
+/// The part of `MovementMemory` a strafe pass changes: its exit and progress measure.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct StrafeMemory {
+    exit: Option<SimVec2>,
+    progress_best: Option<SimScalar>,
+    stalled_ticks: u16,
+}
+
+/// How a unit's body moves through the layers (plan Amendment 18, A18-2).
+#[derive(Debug, Clone, Copy)]
+enum Layer {
+    /// No route, open steering, the air contact partition and the rectangle clamp.
+    Air,
+    /// A route layer (`None` = ground's, `Some(i)` = `cliff_routes[i]`) with the unit's radius
+    /// class in it, and the jump flag of a cliff jumper.
+    Ground {
+        route: Option<usize>,
+        class: RadiusClass,
+        jumps: bool,
+    },
 }
 
 /// What a follow decision does to the follower's order and rest (plan `2026-11-26-follow-order`
@@ -440,13 +618,29 @@ enum FollowEdit {
 #[derive(Debug, Clone, Copy)]
 struct Unit {
     body: SnapshotBody,
-    class: RadiusClass,
+    layer: Layer,
+    /// The contact terrain index of its layer and step class.
+    terrain: u8,
     max_speed: SimScalar,
     /// The stance's braking rate when it does not stop within one tick (world units per tick
     /// squared); `None` = it does.
     braking: Option<SimScalar>,
     memory: CleanroomMemory,
     ordinal: u32,
+}
+
+impl Unit {
+    /// Its terrain clearance, 1/64 world units (0 for an air body, which has no walls).
+    const fn clearance(&self) -> i32 {
+        match self.layer {
+            Layer::Air => 0,
+            Layer::Ground { class, .. } => class.clearance(),
+        }
+    }
+
+    const fn is_air(&self) -> bool {
+        matches!(self.layer, Layer::Air)
+    }
 }
 
 /// Layers 2, 1 and 3 for one unit; errors are recorded and the unit stands.
@@ -471,13 +665,23 @@ fn decide(
         follow: FollowEdit::Keep,
         retarget: None,
         field: None,
+        terrain: GROUND_TERRAIN,
+        jump_toward: None,
+        strafe: None,
+    };
+    let policy = world.entities.get(&body.id).and_then(|entity| {
+        MotionPolicy::resolve(&world.catalog, &world.map, world.stance_research(), entity).ok()
+    });
+    let stand = Plan {
+        terrain: policy.map_or(GROUND_TERRAIN, |p| terrain_of(ws, p)),
+        ..stand
     };
     // A body whose stance cannot move (researched speed 0: an immobile unit) only stands; it
     // needs no route class and contact never moves it (`immovable`).
     if !body.mobile {
         return (Decision::Done(stand), Some(CleanroomMemory::default()));
     }
-    let unit = match unit_of(world, classes, body) {
+    let unit = match unit_of(world, ws, classes, body, policy) {
         Ok(unit) => unit,
         Err(error) => {
             ws.errors.push(error);
@@ -485,7 +689,7 @@ fn decide(
         }
     };
     let stand = Plan {
-        clearance: unit.class.clearance(),
+        clearance: unit.clearance(),
         ..stand
     };
     let mut memory = unit.memory;
@@ -518,25 +722,17 @@ fn decide(
 /// The unit record of `body`, or an error for a mover the pipeline does not build yet.
 fn unit_of(
     world: &SimWorld,
+    ws: &CleanroomWorkspace,
     classes: &RadiusClasses,
     body: SnapshotBody,
+    policy: Option<MotionPolicy>,
 ) -> Result<Unit, CleanroomError> {
     let entity = world
         .entities
         .get(&body.id)
         .ok_or(CleanroomError::MissingArchetype(body.id))?;
-    let policy = MotionPolicy::resolve(&world.catalog, &world.map, world.stance_research(), entity)
-        .map_err(|_| CleanroomError::MissingArchetype(body.id))?;
-    if policy.layer != MovementLayer::Ground || !policy.route_class.is_ground() {
-        return Err(CleanroomError::Unsupported {
-            entity: body.id,
-            what: "air or cliff-crossing mover",
-            work_package: "WP-C6b",
-        });
-    }
-    let class = classes
-        .class_of(policy.terrain)
-        .ok_or(CleanroomError::NoRadiusClass(body.id))?;
+    let policy = policy.ok_or(CleanroomError::MissingArchetype(body.id))?;
+    let layer = layer_of(ws, classes, policy).ok_or(CleanroomError::NoRadiusClass(body.id))?;
     let arch = world
         .catalog
         .get(entity.unit_type_id)
@@ -546,7 +742,8 @@ fn unit_of(
         .entity_motion(&world.catalog, entity, arch)?;
     Ok(Unit {
         body,
-        class,
+        layer,
+        terrain: terrain_of(ws, policy),
         max_speed: body.max_speed,
         braking: (stance.deceleration < stance.stance_speed).then_some(stance.deceleration),
         memory: entity.cleanroom,
@@ -554,17 +751,80 @@ fn unit_of(
     })
 }
 
-/// A route query and the want-speed toward a stopping distance.
+/// The layer of a body with motion policy `policy` (A18-2): air, or the route layer of its
+/// route class with its radius class there; `None` when its terrain radius is in no class.
+fn layer_of(
+    ws: &CleanroomWorkspace,
+    classes: &RadiusClasses,
+    policy: MotionPolicy,
+) -> Option<Layer> {
+    if policy.layer == MovementLayer::Air {
+        return Some(Layer::Air);
+    }
+    let (route, class) = if policy.route_class.is_ground() {
+        (None, classes.class_of(policy.terrain)?)
+    } else {
+        let index = ws
+            .cliff_routes
+            .iter()
+            .position(|(c, _)| *c == policy.route_class)?;
+        let (_, layer) = ws.cliff_routes.get(index)?;
+        (Some(index), layer.classes().class_of(policy.terrain)?)
+    };
+    Some(Layer::Ground {
+        route,
+        class,
+        jumps: policy.jumps,
+    })
+}
+
+/// The contact terrain index of a body with motion policy `policy`: the rectangle for air, the
+/// walls of its step class for ground (ground's if a cliff walker's walls are not built, which
+/// [`prepare_cliff_layers`] rules out for every living unit).
+fn terrain_of(ws: &CleanroomWorkspace, policy: MotionPolicy) -> u8 {
+    if policy.layer == MovementLayer::Air {
+        return AIR_TERRAIN;
+    }
+    if policy.step_class.is_ground() {
+        return GROUND_TERRAIN;
+    }
+    ws.cliff_walls
+        .iter()
+        .position(|(c, _)| *c == policy.step_class)
+        .and_then(|i| u8::try_from(i).ok())
+        .map_or(GROUND_TERRAIN, |i| GROUND_TERRAIN.saturating_add(1 + i))
+}
+
+/// The route answer for `unit` toward `goal` (layer 1). An air body has no route (A18-2): the
+/// goal is clamped into its domain and the direction is straight at it, the remaining distance
+/// Euclidean. A ground body asks its route layer, following `group_goal`'s field if given.
 fn route_to(
     ws: &mut CleanroomWorkspace,
     unit: &Unit,
     goal: SimVec2,
     group_goal: Option<SimVec2>,
-) -> Result<super::route::RouteAnswer, CleanroomError> {
-    let route = ws.route.as_mut().ok_or(CleanroomError::MissingRules)?;
+) -> Result<RouteAnswer, CleanroomError> {
+    let (route, class) = match unit.layer {
+        Layer::Air => return Ok(air_route(ws, unit, goal)),
+        Layer::Ground { route: None, class, .. } => {
+            (ws.route.as_mut().ok_or(CleanroomError::MissingRules)?, class)
+        }
+        Layer::Ground {
+            route: Some(index),
+            class,
+            ..
+        } => (
+            &mut ws
+                .cliff_routes
+                .get_mut(index)
+                .ok_or(CleanroomError::MissingRules)?
+                .1,
+            class,
+        ),
+    };
     let query = RouteQuery {
         position: unit.body.position,
-        class: unit.class,
+        class,
         goal,
         group: group_goal.map(|goal| GroupGoal {
             goal,
@@ -572,6 +832,27 @@ fn route_to(
         }),
     };
     Ok(route.route(unit.body.owner.0, &query)?)
+}
+
+/// An air body's route: straight at the goal clamped into the map shrunk by its radius
+/// (`contact::clamp_into_rectangle`, the rule of the shared `clamp_into_domain`).
+fn air_route(ws: &CleanroomWorkspace, unit: &Unit, goal: SimVec2) -> RouteAnswer {
+    let (width, height) = ws.domain;
+    let goal = contact::clamp_into_rectangle(goal, unit.body.radius, width, height);
+    let delta = goal - unit.body.position;
+    let remaining = length(delta);
+    RouteAnswer {
+        direction: delta.normalize_or_zero(),
+        remaining,
+        goal,
+        snapped: false,
+        mode: if remaining == SimScalar::ZERO {
+            RouteMode::Stopped
+        } else {
+            RouteMode::Straight
+        },
+        toward: goal,
+    }
 }
 
 /// The speed a unit asks for `remaining` world units from its goal, which it stops `stop` short
@@ -604,7 +885,9 @@ fn travel(
     let travel = memory.travel.filter(|t| t.ordinal == unit.ordinal);
     let goal = travel.map_or(target, |t| t.spot);
     let arrival = travel.map_or(SimScalar::ONE, |t| t.arrival);
-    group_positions(world, ws, unit, memory.group);
+    if !unit.is_air() {
+        group_positions(world, ws, unit, memory.group);
+    }
     let answer = route_to(ws, unit, goal, Some(target))?;
     let base = stand_plan(unit);
     if answer.remaining <= TRAVEL_STOP {
@@ -636,13 +919,27 @@ fn travel(
     };
     memory.intent_direction = answer.direction;
     memory.want_speed = want;
-    Ok(Decision::Steer(steer_unit, base))
+    Ok(Decision::Steer(steer_unit, with_jump(base, unit, &answer)))
+}
+
+/// A travelling or pursuing cliff jumper's plan carries the route's look-ahead point, toward
+/// which its jump may begin this tick (A18-5).
+fn with_jump(plan: Plan, unit: &Unit, answer: &RouteAnswer) -> Plan {
+    let jumps = matches!(unit.layer, Layer::Ground { jumps: true, .. });
+    Plan {
+        jump_toward: (jumps && answer.mode != RouteMode::Stopped).then_some(answer.toward),
+        ..plan
+    }
 }
 
 /// The positions of the unit's route group members of its radius class (the channel search's
 /// targets), or its own position alone.
 fn group_positions(world: &SimWorld, ws: &mut CleanroomWorkspace, unit: &Unit, group: u32) {
     ws.members.clear();
+    let unit_radius = match unit.layer {
+        Layer::Ground { class, .. } => Some(class.radius()),
+        Layer::Air => None,
+    };
     let found = world
         .route_groups()
         .iter()
@@ -653,7 +950,7 @@ fn group_positions(world: &SimWorld, ws: &mut CleanroomWorkspace, unit: &Unit, g
                 let same = world
                     .catalog
                     .get(entity.unit_type_id)
-                    .is_ok_and(|a| entity.locomotion(a).terrain_radius == unit.class.radius());
+                    .is_ok_and(|a| Some(entity.locomotion(a).terrain_radius) == unit_radius);
                 if same {
                     ws.members.push(entity.position);
                 }
@@ -681,9 +978,14 @@ fn pursue(
     } else {
         orders::RANGE_SLACK_APPROACH
     };
+    if let Some(strafe) = strafe_pass(world, unit, target, position)? {
+        return strafe_run(ws, unit, memory, target, strafe);
+    }
     let in_range = length(position - unit.body.position) <= reach + slack;
     let weapon = intent::weapon_of(world, unit.body.id);
-    if weapon.is_some_and(|(_, melee)| melee) && !(in_range && anchored) {
+    // No flyer seeks a melee engagement field, whose grid is stamped from ground belief (A18-2);
+    // a melee flyer pursues directly.
+    if weapon.is_some_and(|(_, melee)| melee) && !(in_range && anchored) && !unit.is_air() {
         let range = weapon.map_or(SimScalar::ZERO, |(r, _)| r);
         return seek(world, ws, unit, memory, (target, position, reach), range);
     }
@@ -731,7 +1033,87 @@ fn approach(
     };
     memory.intent_direction = answer.direction;
     memory.want_speed = want;
-    Ok(Decision::Steer(steer_unit, Plan { no_detour, ..base }))
+    let plan = with_jump(Plan { no_detour, ..base }, unit, &answer);
+    Ok(Decision::Steer(steer_unit, plan))
+}
+
+/// The goal of a strafing pursuer this tick and its pass memory after it (the shared
+/// [`crate::movement::strafe`] rule, B-229), or `None` when the weapon against `target` has no
+/// strafe. Reads tick-start positions only; the memory is written back with the decision.
+fn strafe_pass(
+    world: &SimWorld,
+    unit: &Unit,
+    target: EntityId,
+    target_at: SimVec2,
+) -> Result<Option<(SimVec2, StrafeMemory)>, CleanroomError> {
+    let id = unit.body.id;
+    let (Some(actor), Some(other)) = (world.entities.get(&id), world.entities.get(&target)) else {
+        return Ok(None);
+    };
+    let Some((spec, target_radius)) = world
+        .strafe_against(id, actor, other)
+        .map_err(|_| CleanroomError::MissingArchetype(id))?
+    else {
+        return Ok(None);
+    };
+    let tick = crate::movement::strafe::StrafeTick {
+        position: unit.body.position,
+        heading: actor.heading,
+        radius: unit.body.radius,
+        target_at,
+        target_radius,
+        step: unit.max_speed,
+    };
+    let mut memory = actor.movement;
+    let (width, height) = (
+        SimScalar::from_num(world.map.width()),
+        SimScalar::from_num(world.map.height()),
+    );
+    let radius = unit.body.radius;
+    let goal = crate::movement::strafe::strafe_goal(spec, tick, &mut memory, |point| {
+        contact::clamp_into_rectangle(point, radius, width, height)
+    })?;
+    Ok(Some((
+        goal,
+        StrafeMemory {
+            exit: memory.strafe_exit,
+            progress_best: memory.progress_best,
+            stalled_ticks: memory.stalled_ticks,
+        },
+    )))
+}
+
+/// A strafing pursuer flies its pass's goal at top speed and never anchors (A18-2; the shared
+/// pass rule, plan `2026-12-03-movement-work-on-solver` D-S2).
+fn strafe_run(
+    ws: &mut CleanroomWorkspace,
+    unit: &Unit,
+    memory: &mut CleanroomMemory,
+    target: EntityId,
+    (goal, strafe): (SimVec2, StrafeMemory),
+) -> Result<Decision, CleanroomError> {
+    let base = Plan {
+        strafe: Some(strafe),
+        ..stand_plan(unit)
+    };
+    ws.members.clear();
+    let answer = route_to(ws, unit, goal, None)?;
+    if answer.remaining == SimScalar::ZERO {
+        return Ok(Decision::Done(base));
+    }
+    let want = unit.max_speed;
+    let steer_unit = SteerUnit {
+        direction: answer.direction,
+        want,
+        remaining: answer.remaining,
+        kind: TravelKind::Pursuit,
+        goal: answer.goal,
+        target: Some(target),
+        ..steer_unit(unit)
+    };
+    memory.intent_direction = answer.direction;
+    memory.want_speed = want;
+    Ok(Decision::Steer(steer_unit, with_jump(base, unit, &answer)))
 }
 
 /// A melee unit's decision from its engagement field ([`intent::seek`]).
@@ -976,11 +1358,14 @@ fn stand_plan(unit: &Unit) -> Plan {
         no_detour: false,
         anchor: None,
         hold: unit.body.immovable,
-        clearance: unit.class.clearance(),
+        clearance: unit.clearance(),
         arrived: false,
         follow: FollowEdit::Keep,
         retarget: None,
         field: None,
+        terrain: unit.terrain,
+        jump_toward: None,
+        strafe: None,
     }
 }
 
@@ -993,7 +1378,7 @@ fn steer_unit(unit: &Unit) -> SteerUnit {
         position: unit.body.position,
         radius: unit.body.radius,
         push_priority: unit.body.push_priority,
-        clearance: unit.class.clearance(),
+        clearance: unit.clearance(),
         max_speed: unit.max_speed,
         direction: SimVec2::X_AXIS,
         want: SimScalar::ZERO,
@@ -1028,7 +1413,17 @@ fn run_steer(
             ws.neighbours.push(body);
         }
     }
-    let walls = &ws.walls.as_ref().ok_or(CleanroomError::MissingRules)?.field;
+    let walls = match base.terrain {
+        AIR_TERRAIN => None,
+        GROUND_TERRAIN => Some(&ws.walls.as_ref().ok_or(CleanroomError::MissingRules)?.field),
+        cliff => Some(
+            &ws.cliff_walls
+                .get(usize::from(cliff - GROUND_TERRAIN - 1))
+                .ok_or(CleanroomError::MissingRules)?
+                .1
+                .field,
+        ),
+    };
     let terrain = Terrain {
         walls,
         field: base
@@ -1083,6 +1478,11 @@ fn finish_memory(world: &mut SimWorld, id: EntityId, memory: &mut CleanroomMemor
         entity.order_queue.pop_front();
     }
     apply_follow(entity, plan.follow);
+    if let Some(strafe) = plan.strafe {
+        entity.movement.strafe_exit = strafe.exit;
+        entity.movement.progress_best = strafe.progress_best;
+        entity.movement.stalled_ticks = strafe.stalled_ticks;
+    }
     if plan.arrived {
         if matches!(
             entity.order_queue.front(),
@@ -1218,6 +1618,10 @@ fn integrate(world: &mut SimWorld, ws: &mut CleanroomWorkspace, plan: &Plan) {
     let Some(entity) = world.entities.get_mut(&plan.id) else {
         return;
     };
+    // A jumper that left the ground this tick is no body until it lands (A18-5).
+    if !entity.takes_part_in_movement() {
+        return;
+    }
     let Ok(arch) = world.catalog.get(entity.unit_type_id) else {
         return;
     };
@@ -1252,7 +1656,35 @@ fn integrate(world: &mut SimWorld, ws: &mut CleanroomWorkspace, plan: &Plan) {
         no_detour: plan.no_detour,
         anchor: plan.anchor,
         wall_hit: false,
+        terrain: plan.terrain,
     });
+}
+
+/// Begins the cliff jump a travelling or pursuing jumper's plan asks for, toward its route's
+/// look-ahead point (A18-5, [`SimWorld::try_begin_cliff_jump_toward`]); a unit that jumps stands
+/// this tick and is integrated into no contact body. A fault is reported and the unit walks.
+fn begin_jump(world: &mut SimWorld, plan: Plan) -> Plan {
+    let Some(toward) = plan.jump_toward else {
+        return plan;
+    };
+    let policy = world.entities.get(&plan.id).and_then(|entity| {
+        MotionPolicy::resolve(&world.catalog, &world.map, world.stance_research(), entity).ok()
+    });
+    let Some(policy) = policy else {
+        return plan;
+    };
+    match world.try_begin_cliff_jump_toward(plan.id, policy, toward) {
+        Ok(true) => Plan {
+            velocity: SimVec2::ZERO,
+            moving: false,
+            ..plan
+        },
+        Ok(false) => plan,
+        Err(error) => {
+            world.report_movement_invariant(error);
+            plan
+        }
+    }
 }
 
 /// The contact hook: layers 4 and 5 on the bodies [`step`] recorded, then velocities and stall
@@ -1286,13 +1718,27 @@ fn contact_with(
     let Some(walls) = ws.walls.as_ref() else {
         return Ok(());
     };
-    contact::resolve(
-        &mut ws.bodies,
-        &mut ws.grid,
-        &walls.field,
-        params,
-        &mut ws.scratch,
-    )?;
+    let (width, height) = ws.domain;
+    let mut terrains = vec![
+        ContactTerrain::Rectangle { width, height },
+        ContactTerrain::Walls(&walls.field),
+    ];
+    terrains.extend(
+        ws.cliff_walls
+            .iter()
+            .map(|(_, walls)| ContactTerrain::Walls(&walls.field)),
+    );
+    // Layers 4 and 5 run once per partition, ground then air, each in ascending id: no
+    // collision class spans both layers, so this equals one joint pass (contact module docs).
+    ws.bodies
+        .sort_by_key(|body| (body.terrain == AIR_TERRAIN, body.id));
+    let split = ws
+        .bodies
+        .partition_point(|body| body.terrain != AIR_TERRAIN);
+    let (ground, air) = ws.bodies.split_at_mut(split);
+    for partition in [ground, air] {
+        contact::resolve(partition, &mut ws.grid, &terrains, params, &mut ws.scratch)?;
+    }
     for body in &ws.bodies {
         let Some(entity) = world.entities.get_mut(&body.id) else {
             continue;

@@ -43,6 +43,9 @@ pub enum CleanroomMathError {
     /// A place ring with a nonpositive radius or body width was requested.
     #[error("place ring radius and body half-width must be positive")]
     InvalidRing,
+    /// A contact body names a terrain the contact layer was not given (plan Amendment 18).
+    #[error("contact body names terrain {0}, which the contact layer was not given")]
+    UnknownTerrain(u8),
 }
 
 /// `numerator / denominator` rounded toward zero (truncation), e.g. `-7 / 2 = -3`.

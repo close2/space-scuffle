@@ -4,9 +4,9 @@
 //! Pins, through the public world API, what the skeleton promises (WP-C2, as built on by
 //! WP-C5):
 //! - a world that selects `Cleanroom` walks its ordered units to their goals through the
-//!   clean-room layers and reports no clean-room diagnostic, and a mover the pipeline does not
-//!   build yet (air, WP-C6b) is reported (`CleanroomError::Unsupported`) every tick while the
-//!   unit stands: no silent no-op, no fallback to another pipeline;
+//!   clean-room layers and reports no clean-room diagnostic; an air mover, refused as
+//!   `CleanroomError::Unsupported` until WP-C6b, now flies straight to its goal on its own layer
+//!   (plan Amendment 18) and reports none either;
 //! - the previous-tick snapshot holds every colliding unit, in ascending id, with the fields
 //!   neighbours read;
 //! - every unit is created with the default clean-room memory, and the memory is part of the
@@ -134,9 +134,9 @@ fn a_cleanroom_tick_walks_ordered_units_to_their_goal_without_diagnostics() -> T
 }
 
 #[test]
-fn a_mover_cleanroom_does_not_build_yet_is_reported_and_the_unit_stands() -> TestResult {
+fn an_air_mover_flies_straight_to_its_goal_and_reports_nothing() -> TestResult {
     let (mut world, _) = world_under(MovementPipeline::Cleanroom)?;
-    // An air mover: WP-C6 leaves air and cliff-crossing movers to WP-C6b (plan Amendment 13).
+    // An air mover: refused until WP-C6b, built on its own layer by plan Amendment 18.
     let flyer = world
         .catalog
         .archetypes()
@@ -148,31 +148,24 @@ fn a_mover_cleanroom_does_not_build_yet_is_reported_and_the_unit_stands() -> Tes
         .map(|a| a.unit_type_id)
         .ok_or("a mobile air archetype")?;
     let id = world.spawn_unit(flyer, PlayerId(0), at(16, 16))?;
-    let start = world.entities.get(&id).ok_or("spawned")?.position;
     let order = PlayerCommand {
         player_id: PlayerId(0),
         entities: vec![id],
         order: UnitOrder::Move { target: at(4, 4) },
         queue: false,
     };
-    for t in 0..10 {
+    for t in 0..400 {
         let commands = if t == 0 {
             vec![order.clone()]
         } else {
             Vec::new()
         };
         tick(&mut world, t, commands);
-        let errors = cleanroom_errors(&world);
-        assert!(
-            errors.contains(&CleanroomError::Unsupported {
-                entity: id,
-                what: "air or cliff-crossing mover",
-                work_package: "WP-C6b",
-            }),
-            "tick {t}: {errors:?}"
-        );
+        assert_eq!(cleanroom_errors(&world), Vec::<CleanroomError>::new(), "tick {t}");
     }
-    assert_eq!(world.entities.get(&id).ok_or("alive")?.position, start);
+    let entity = world.entities.get(&id).ok_or("alive")?;
+    assert!(entity.order_queue.is_empty(), "the flyer arrived");
+    assert!((entity.position - at(4, 4)).length() < SimScalar::ONE);
     Ok(())
 }
 

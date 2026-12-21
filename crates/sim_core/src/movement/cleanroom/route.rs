@@ -148,6 +148,10 @@ pub struct RouteAnswer {
     pub snapped: bool,
     /// How the answer was found.
     pub mode: RouteMode,
+    /// The look-ahead point the direction aims at, world units: the farthest chain point in
+    /// sight when following the field, else the goal (the unit's own position when stopped). A
+    /// cliff jumper's jump starts toward it (plan Amendment 18, A18-5).
+    pub toward: SimVec2,
 }
 
 /// Why the route layer failed.
@@ -497,6 +501,7 @@ impl RouteLayer {
             goal,
             snapped,
             mode: RouteMode::Stopped,
+            toward: query.position,
         };
         let Some(start) = labels.nearest_passable_near(query.position, START_SEARCH_REACH) else {
             return Ok(stopped(query.position, true));
@@ -522,6 +527,7 @@ impl RouteLayer {
             goal,
             snapped,
             mode: RouteMode::Straight,
+            toward: goal,
         };
         if sphere_trace(&state.walls, query.position, goal, clearance) == Trace::Clear {
             return Ok(straight);
@@ -563,6 +569,7 @@ impl RouteLayer {
                     goal,
                     snapped,
                     mode: RouteMode::Field,
+                    toward: target,
                 });
             }
             if !entry.tried.contains(&start) && !entry.pending.contains(&start) {

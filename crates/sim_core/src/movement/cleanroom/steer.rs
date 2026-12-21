@@ -272,12 +272,13 @@ pub struct SteerUnit {
     pub field_guided: bool,
 }
 
-/// What steering's side probes test against: the true walls and, for a field-guided unit, its
-/// engagement field's stamped cells.
+/// What steering's side probes test against: the true walls of the unit's step class and, for
+/// a field-guided unit, its engagement field's stamped cells; or open terrain for an air body
+/// (plan Amendment 18, A18-2 layer 3: every probe passes, nothing is stamped).
 #[derive(Debug, Clone, Copy)]
 pub struct Terrain<'a> {
-    /// The true walls.
-    pub walls: &'a WallDistanceField,
+    /// The true walls of the unit's step class; `None` is open terrain (an air body).
+    pub walls: Option<&'a WallDistanceField>,
     /// The engagement field of a field-guided unit.
     pub field: Option<&'a EngagementField>,
 }
@@ -286,7 +287,19 @@ impl<'a> Terrain<'a> {
     /// Walls only.
     #[must_use]
     pub const fn walls(walls: &'a WallDistanceField) -> Self {
-        Self { walls, field: None }
+        Self {
+            walls: Some(walls),
+            field: None,
+        }
+    }
+
+    /// Open terrain: no wall and no field (an air body).
+    #[must_use]
+    pub const fn open() -> Self {
+        Self {
+            walls: None,
+            field: None,
+        }
     }
 }
 
@@ -786,7 +799,10 @@ fn feasible(
             return Ok(false);
         }
     }
-    Ok(terrain.walls.sample(near) >= need && terrain.walls.sample(far) >= need)
+    let Some(walls) = terrain.walls else {
+        return Ok(true);
+    };
+    Ok(walls.sample(near) >= need && walls.sample(far) >= need)
 }
 
 /// Records the chosen side: a change counts against the episode; a union with a hard body
@@ -1177,6 +1193,28 @@ mod tests {
             SteerOutcome::Move(SimVec2::ZERO)
         );
         assert_eq!(memory.episode.map(|e| e.boxed_ticks), Some(1));
+        Ok(())
+    }
+
+    /// An air body steers on open terrain (Amendment 18, A18-2 layer 3): a side probe that a
+    /// wall refuses passes, and the widest-detour limit still holds.
+    #[test]
+    fn open_terrain_passes_every_side_probe() -> TestResult {
+        let lattice = FineLattice::with_points(4 * 40 + 1, 4 * 30 + 1)?;
+        let mut mask = WallMask::open(lattice);
+        // A wall row at y = 15.5 world units (lattice row 62), across the whole map.
+        for x in 0..lattice.width() {
+            if let Some(index) = lattice.index(i64::from(x), 62) {
+                mask.set(index);
+            }
+        }
+        let walls = WallDistanceField::build(&mask);
+        let u = unit(at(9000, 15000));
+        let up = SimVec2::Y_AXIS;
+        assert!(!feasible(&u, Terrain::walls(&walls), PseudoAngle::LEFT, up)?);
+        assert!(feasible(&u, Terrain::open(), PseudoAngle::LEFT, up)?);
+        let past = PseudoAngle::from_raw(WIDEST_DETOUR.raw() + 1);
+        assert!(!feasible(&u, Terrain::open(), past, up)?);
         Ok(())
     }
 }

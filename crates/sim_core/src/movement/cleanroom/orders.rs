@@ -144,18 +144,21 @@ struct Member {
     position: SimVec2,
     radius: SimScalar,
     clearance: i32,
+    /// An air body: its spot takes no wall test (plan Amendment 18, A18-2).
+    air: bool,
 }
 
 /// Gives every unit whose active travel order has no spot yet its spot (module
-/// documentation). `walls` are the true walls; `clearance_of` maps a unit to its terrain
-/// clearance in 1/64 world units.
+/// documentation). `walls` are the true walls; `clearance_of` maps a unit to its body radius and
+/// terrain clearance in 1/64 world units, `None` as the clearance for an air body, whose spot
+/// takes no wall test (plan Amendment 18, A18-2).
 ///
 /// # Errors
 /// A [`CleanroomMathError`] for positions beyond the map's range.
 pub fn assign_travel(
     world: &mut SimWorld,
     walls: &WallDistanceField,
-    clearance_of: impl Fn(&SimWorld, EntityId) -> Option<(SimScalar, i32)>,
+    clearance_of: impl Fn(&SimWorld, EntityId) -> Option<(SimScalar, Option<i32>)>,
 ) -> Result<(), CleanroomMathError> {
     let pending: Vec<EntityId> = world
         .entities
@@ -211,7 +214,7 @@ fn travel_target(world: &SimWorld, id: EntityId) -> Option<SimVec2> {
 fn group_members(
     world: &SimWorld,
     id: EntityId,
-    clearance_of: &impl Fn(&SimWorld, EntityId) -> Option<(SimScalar, i32)>,
+    clearance_of: &impl Fn(&SimWorld, EntityId) -> Option<(SimScalar, Option<i32>)>,
 ) -> Vec<(Member, u32)> {
     let member = |mid: EntityId, ordinal: u32| {
         let entity = world.entities.get(&mid)?;
@@ -221,7 +224,8 @@ fn group_members(
             ordinal,
             position: entity.position,
             radius,
-            clearance,
+            clearance: clearance.unwrap_or(0),
+            air: clearance.is_none(),
         })
     };
     let Some(entity) = world.entities.get(&id) else {
@@ -281,7 +285,10 @@ fn spots_for(
     if keep {
         for ((m, _), slot) in members.iter().zip(out.iter_mut()) {
             let offset = target + (m.position - centre);
-            if walls.sample(offset) > m.clearance + 6 && clear(walls, target, offset, m.clearance) {
+            let open = m.air
+                || (walls.sample(offset) > m.clearance + 6
+                    && clear(walls, target, offset, m.clearance));
+            if open {
                 slot.0 = offset;
             }
         }
@@ -317,6 +324,9 @@ fn hex_spots(
         .unwrap_or(SimScalar::ZERO);
     let clearance = members.iter().map(|(m, _)| m.clearance).max().unwrap_or(0);
     let spacing = mul_toward_zero(largest, milli(2200))?;
+    // An all-air group's spots take no wall test (A18-2); a mixed group's do, for its ground
+    // members.
+    let walls = (!members.iter().all(|(m, _)| m.air)).then_some(walls);
     let points = open_lattice_points(target, spacing, n, walls, clearance)?;
     if points.len() < n {
         return Ok(None);
@@ -360,12 +370,12 @@ fn isqrt_round(n: usize) -> usize {
 
 /// The first `n` open hex-lattice points round `target`, nearest first (ties by x, then y),
 /// each clear of walls by `clearance + 0.1` and reachable from `target` by a disc of the
-/// largest member's clearance.
+/// largest member's clearance; every point when `walls` is `None` (an all-air group).
 fn open_lattice_points(
     target: SimVec2,
     spacing: SimScalar,
     n: usize,
-    walls: &WallDistanceField,
+    walls: Option<&WallDistanceField>,
     clearance: i32,
 ) -> Result<Vec<SimVec2>, CleanroomMathError> {
     let span = i32::try_from(isqrt_ceil(n) + 3).unwrap_or(i32::MAX);
@@ -391,7 +401,9 @@ fn open_lattice_points(
             break;
         }
         let p = SimVec2::new(x, y);
-        if walls.sample(p) > clearance + 6 && clear(walls, target, p, clearance) {
+        let open = walls
+            .is_none_or(|walls| walls.sample(p) > clearance + 6 && clear(walls, target, p, clearance));
+        if open {
             out.push(p);
         }
     }

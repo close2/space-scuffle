@@ -16,6 +16,13 @@
 //!   (the layer's contract) resolves to the same positions. The fixed order makes this trivially
 //!   true today; the test guards against a future parallel pass.
 //!
+//! Mixed air and ground crowds (plan Amendment 18, A18-2, (e)): air bodies (class `AIR`,
+//! clamped to the box's rectangle) among ground bodies (the walls):
+//! - **no air–ground pair is ever corrected**: each layer resolves to the positions it reaches
+//!   alone;
+//! - **the two partitioned passes equal one joint pass**, positions bit for bit;
+//! - **an air holder never moves**, and **no flyer is displaced by a moving enemy**.
+//!
 //! The world-level guards (`T-F5` with every layer live, and the same scene under a rotated
 //! processing order) are in `cleanroom_live_tests.rs`.
 //!
@@ -23,7 +30,7 @@
 //! - Generated data only; no scene seed of the movement harness is played.
 
 use proptest::prelude::*;
-use sim_core::movement::cleanroom::contact::{self, ContactBody, ContactParams};
+use sim_core::movement::cleanroom::contact::{self, ContactBody, ContactParams, ContactTerrain};
 use sim_core::movement::cleanroom::fixed::milli;
 use sim_core::movement::cleanroom::memory::CleanroomMode;
 use sim_core::movement::cleanroom::neighbours::NeighbourGrid;
@@ -112,18 +119,89 @@ fn body(id: u32, (owner, mode, hold, x, y): Seed) -> ContactBody {
         no_detour: false,
         anchor: (mode == CleanroomMode::Attack).then(|| at(x + 64, y)),
         wall_hit: false,
+        terrain: GROUND_TERRAIN,
     }
+}
+
+/// The terrain index of an air body: the box's rectangle.
+const AIR_TERRAIN: u8 = 0;
+
+/// The terrain index of a ground body: the walls.
+const GROUND_TERRAIN: u8 = 1;
+
+/// An air body of the same seed: class `AIR`, clamped to the rectangle.
+fn flyer(id: u32, seed: Seed) -> ContactBody {
+    ContactBody {
+        class: CollisionClass::AIR,
+        terrain: AIR_TERRAIN,
+        ..body(id, seed)
+    }
+}
+
+/// The terrains of the box: its 20 × 20 rectangle for air, `walls` for ground.
+fn terrains(walls: &WallDistanceField) -> [ContactTerrain<'_>; 2] {
+    let side = SimScalar::from_i32(20);
+    [
+        ContactTerrain::Rectangle {
+            width: side,
+            height: side,
+        },
+        ContactTerrain::Walls(walls),
+    ]
 }
 
 fn resolve(bodies: &mut [ContactBody], walls: &WallDistanceField) -> Result<(), TestCaseError> {
     contact::resolve(
         bodies,
         &mut NeighbourGrid::default(),
-        walls,
+        &terrains(walls),
         PARAMS,
         &mut Vec::new(),
     )
     .map_err(|e| TestCaseError::fail(format!("{e:?}")))
+}
+
+/// The tick's form: ground bodies, then air bodies, each partition in id order and resolved on
+/// its own; returned in id order.
+fn resolve_partitioned(
+    bodies: &[ContactBody],
+    walls: &WallDistanceField,
+) -> Result<Vec<ContactBody>, TestCaseError> {
+    let mut out = bodies.to_vec();
+    out.sort_by_key(|b| (b.terrain == AIR_TERRAIN, b.id));
+    let split = out.partition_point(|b| b.terrain != AIR_TERRAIN);
+    let (ground, air) = out.split_at_mut(split);
+    resolve(ground, walls)?;
+    resolve(air, walls)?;
+    out.sort_by_key(|b| b.id);
+    Ok(out)
+}
+
+/// A mixed crowd in id order: a seed's flag makes it a flyer.
+fn mixed(seeds: &[(Seed, bool)], walls: &WallDistanceField) -> Vec<ContactBody> {
+    seeds
+        .iter()
+        .zip(1_u32..)
+        .map(|((seed, air), id)| if *air { flyer(id, *seed) } else { body(id, *seed) })
+        .filter(|b| b.terrain == AIR_TERRAIN || walls.sample(b.position) >= CLEARANCE - 16)
+        .collect()
+}
+
+/// A mixed crowd's seeds.
+fn mixed_crowd() -> impl Strategy<Value = Vec<(Seed, bool)>> {
+    prop::collection::vec(
+        (
+            (
+                0_u8..2,
+                0_u8..4,
+                prop::bool::weighted(0.2),
+                0_i64..1280,
+                0_i64..1280,
+            ),
+            prop::bool::ANY,
+        ),
+        1..28,
+    )
 }
 
 /// A crowd anywhere in the box (positions from 1 to 19 world units).
@@ -230,6 +308,79 @@ proptest! {
         resolve(&mut reference, &walls)?;
         resolve(&mut permuted, &walls)?;
         prop_assert_eq!(reference, permuted);
+    }
+
+    #[test]
+    fn no_air_ground_pair_is_ever_corrected(seeds in mixed_crowd()) {
+        let walls = walls()?;
+        let crowd = mixed(&seeds, &walls);
+        let mut joint = crowd.clone();
+        resolve(&mut joint, &walls)?;
+        for air in [false, true] {
+            let mut alone: Vec<ContactBody> = crowd
+                .iter()
+                .copied()
+                .filter(|b| (b.terrain == AIR_TERRAIN) == air)
+                .collect();
+            resolve(&mut alone, &walls)?;
+            let together: Vec<ContactBody> = joint
+                .iter()
+                .copied()
+                .filter(|b| (b.terrain == AIR_TERRAIN) == air)
+                .collect();
+            prop_assert_eq!(alone, together, "air {}", air);
+        }
+    }
+
+    #[test]
+    fn the_partitioned_passes_equal_one_joint_pass(seeds in mixed_crowd()) {
+        let walls = walls()?;
+        let crowd = mixed(&seeds, &walls);
+        let mut joint = crowd.clone();
+        resolve(&mut joint, &walls)?;
+        prop_assert_eq!(resolve_partitioned(&crowd, &walls)?, joint);
+    }
+
+    #[test]
+    fn an_air_holder_never_moves_and_stays_in_the_rectangle(seeds in mixed_crowd()) {
+        let walls = walls()?;
+        let crowd = mixed(&seeds, &walls);
+        let after = resolve_partitioned(&crowd, &walls)?;
+        let (low, high) = (milli(375), SimScalar::from_i32(20) - milli(375));
+        for (a, b) in crowd.iter().zip(&after).filter(|(a, _)| a.terrain == AIR_TERRAIN) {
+            if a.hold {
+                prop_assert_eq!(a.position, b.position, "air holder {:?} moved", a.id);
+            } else {
+                let inside = |v: SimScalar| v >= low && v <= high;
+                prop_assert!(inside(b.position.x) && inside(b.position.y), "{:?}", b);
+            }
+        }
+    }
+
+    #[test]
+    fn a_standing_flyer_is_never_displaced_by_an_enemy(
+        standing in prop::collection::vec((0_u8..4, 0_i64..6, 0_i64..6), 1..12),
+        movers in prop::collection::vec((0_u8..4, 0_i64..640, 0_i64..640), 1..20),
+    ) {
+        // As the ground test above, in the air: player 0's flyers stand 1.0 apart, player 1's
+        // move through them, some pressed against the rectangle's edge.
+        let walls = walls()?;
+        let mut crowd = Vec::new();
+        let mut seen = std::collections::BTreeSet::new();
+        for (mode, i, j) in standing {
+            if seen.insert((i, j)) {
+                let code = if mode % 2 == 0 { 0 } else { 3 };
+                crowd.push((0_u8, code, false, 128 + 64 * i, 128 + 64 * j));
+            }
+        }
+        let standing_count = crowd.len();
+        crowd.extend(movers.into_iter().map(|(_, x, y)| (1_u8, 1, false, x, y)));
+        let bodies: Vec<ContactBody> =
+            crowd.iter().zip(1_u32..).map(|(seed, id)| flyer(id, *seed)).collect();
+        let after = resolve_partitioned(&bodies, &walls)?;
+        for (a, b) in bodies.iter().zip(&after).take(standing_count) {
+            prop_assert_eq!(a.position, b.position, "standing flyer {:?} displaced", a.id);
+        }
     }
 }
 

@@ -20,10 +20,21 @@
 //!    wall's tangent.
 //! 4. **Clamp again**: terrain always wins.
 //!
+//! # Terrain per body (plan Amendment 18, A18-2)
+//! Each body names the terrain it is clamped against ([`ContactBody::terrain`], an index into
+//! the `terrains` slice [`resolve`] is given): a wall-distance field ([`ContactTerrain::Walls`]:
+//! the true walls of a ground body's step class, ground or a cliff walker's) or, for an air body,
+//! the map rectangle ([`ContactTerrain::Rectangle`]: the centre is held inside the map shrunk by
+//! the body's radius, the rule of the shared `clamp_into_domain`). The tick entry runs
+//! [`resolve`] once per movement layer (the ground partition, then the air partition); because no
+//! collision class spans both layers (`catalog/collision_classes.rs`), that equals one joint
+//! pass, which the property tests check bit for bit. Were a cross-layer touch ever modelled
+//! (B-211), the partition would have to follow the touching classes instead.
+//!
 //! # How it fits
 //! The tick entry builds one [`ContactBody`] per moving clean-room unit, in ascending id, after
 //! integrating the steering velocities, and writes the positions back. The module is **pure**:
-//! bodies, a [`NeighbourGrid`] over them and the true walls' [`WallDistanceField`].
+//! bodies, a [`NeighbourGrid`] over them and their terrains.
 //!
 //! # Units
 //! World units; mobility weights in thousandths (1000 = the prototype's 1.0); clearances and
@@ -107,6 +118,69 @@ pub struct ContactBody {
     pub anchor: Option<SimVec2>,
     /// Whether the clamp held it back this tick.
     pub wall_hit: bool,
+    /// The index of its terrain in the slice [`resolve`] is given (module documentation).
+    pub terrain: u8,
+}
+
+/// What a body is clamped against (module documentation, "Terrain per body").
+#[derive(Debug, Clone, Copy)]
+pub enum ContactTerrain<'a> {
+    /// A ground body's walls: the true walls of its step class.
+    Walls(&'a WallDistanceField),
+    /// An air body's domain: the map rectangle `[0, width] × [0, height]`, world units.
+    Rectangle {
+        /// The map's width, world units.
+        width: SimScalar,
+        /// The map's height, world units.
+        height: SimScalar,
+    },
+}
+
+impl ContactTerrain<'_> {
+    /// The direction away from the nearest terrain at `position` (the wall-distance gradient, or
+    /// the inward normal of the rectangle's nearest side), unnormalised; zero when none.
+    fn gradient(self, position: SimVec2) -> SimVec2 {
+        match self {
+            Self::Walls(walls) => {
+                let (gx, gy) = walls.gradient(position);
+                SimVec2::from_i32(gx, gy)
+            }
+            Self::Rectangle { width, height } => {
+                let sides = [
+                    (position.x, SimVec2::X_AXIS),
+                    (width - position.x, -SimVec2::X_AXIS),
+                    (position.y, SimVec2::Y_AXIS),
+                    (height - position.y, -SimVec2::Y_AXIS),
+                ];
+                sides
+                    .into_iter()
+                    .min_by_key(|&(gap, _)| gap)
+                    .map_or(SimVec2::ZERO, |(_, normal)| normal)
+            }
+        }
+    }
+}
+
+/// `point` held inside the rectangle `[0, width] × [0, height]` shrunk by `radius` on every
+/// side, world units: each coordinate is clamped to `[radius, extent − radius]`, or set to the
+/// extent's middle when the body is wider than the map (the rule of the shared
+/// `clamp_into_domain`, which an air body's goal also passes through).
+#[must_use]
+pub fn clamp_into_rectangle(
+    point: SimVec2,
+    radius: SimScalar,
+    width: SimScalar,
+    height: SimScalar,
+) -> SimVec2 {
+    let clamp = |value: SimScalar, extent: SimScalar| {
+        let high = extent.saturating_sub(radius);
+        if high < radius {
+            extent.saturating_mul(SimScalar::HALF)
+        } else {
+            value.clamp(radius, high)
+        }
+    };
+    SimVec2::new(clamp(point.x, width), clamp(point.y, height))
 }
 
 /// The rules the layer reads (the `cleanroom` rules section, plan §5.2).
@@ -141,24 +215,26 @@ pub fn mobility(u: &ContactBody, o: &ContactBody) -> i64 {
     FRIEND_MOBILITY / prio
 }
 
-/// Layers 4 and 5 over `bodies` (ascending id; module documentation). `grid` is scratch.
+/// Layers 4 and 5 over `bodies` (ascending id; module documentation), each body clamped against
+/// `terrains[body.terrain]`. `grid` is scratch.
 ///
 /// # Errors
-/// A [`CleanroomMathError`] for positions beyond the map's range.
+/// A [`CleanroomMathError`] for positions beyond the map's range, or
+/// [`CleanroomMathError::UnknownTerrain`] for a body whose terrain index is not in `terrains`.
 pub fn resolve(
     bodies: &mut [ContactBody],
     grid: &mut NeighbourGrid,
-    walls: &WallDistanceField,
+    terrains: &[ContactTerrain<'_>],
     params: ContactParams,
     scratch: &mut Vec<u32>,
 ) -> Result<(), CleanroomMathError> {
     grid.rebuild(bodies.iter().map(|b| b.position));
     for _ in 0..CONTACT_PASSES {
-        pair_pass(bodies, grid, walls, params, false, scratch)?;
+        pair_pass(bodies, grid, terrains, params, false, scratch)?;
     }
-    clamp(bodies, walls)?;
-    pair_pass(bodies, grid, walls, params, true, scratch)?;
-    clamp(bodies, walls)?;
+    clamp(bodies, terrains)?;
+    pair_pass(bodies, grid, terrains, params, true, scratch)?;
+    clamp(bodies, terrains)?;
     for body in bodies.iter_mut().filter(|b| b.hold) {
         body.position = body.previous;
     }
@@ -170,7 +246,7 @@ pub fn resolve(
 fn pair_pass(
     bodies: &mut [ContactBody],
     grid: &NeighbourGrid,
-    walls: &WallDistanceField,
+    terrains: &[ContactTerrain<'_>],
     params: ContactParams,
     pinned: bool,
     scratch: &mut Vec<u32>,
@@ -184,7 +260,7 @@ fn pair_pass(
             if b.id <= a.id || !a.class.touches(b.class) {
                 continue;
             }
-            separate(bodies, ai, bi, walls, params, pinned)?;
+            separate(bodies, ai, bi, terrains, params, pinned)?;
         }
     }
     Ok(())
@@ -195,7 +271,7 @@ fn separate(
     bodies: &mut [ContactBody],
     ai: usize,
     bi: usize,
-    walls: &WallDistanceField,
+    terrains: &[ContactTerrain<'_>],
     params: ContactParams,
     pinned: bool,
 ) -> Result<(), CleanroomMathError> {
@@ -246,7 +322,8 @@ fn separate(
             (true, false) if !b.hold && (friends || b.moving) => (ma, mb) = (0, FULL),
             (false, true) if !a.hold && (friends || a.moving) => (ma, mb) = (FULL, 0),
             (true, true) if ma + mb > 0 => {
-                return slide_along_wall(bodies, ai, bi, walls, (ma, mb), reach, delta);
+                let terrain = terrain_of(terrains, &bodies[ai])?;
+                return slide_along_wall(bodies, ai, bi, terrain, (ma, mb), reach, delta);
             }
             _ => return Ok(()),
         }
@@ -279,13 +356,12 @@ fn slide_along_wall(
     bodies: &mut [ContactBody],
     ai: usize,
     bi: usize,
-    walls: &WallDistanceField,
+    terrain: ContactTerrain<'_>,
     (ma, mb): (i64, i64),
     reach: SimScalar,
     delta: SimVec2,
 ) -> Result<(), CleanroomMathError> {
-    let (gx, gy) = walls.gradient(bodies[ai].position);
-    let Ok(gradient) = SimVec2::from_i32(gx, gy).normalize() else {
+    let Ok(gradient) = terrain.gradient(bodies[ai].position).normalize() else {
         return Ok(());
     };
     let mut tangent = SimVec2::new(-gradient.y, gradient.x);
@@ -344,32 +420,59 @@ fn shove(
     Ok(())
 }
 
-/// Layer 5: every body that is not holding and lies inside terrain is projected out along the
-/// wall-distance gradient by its deficit, at most [`CLAMP_STEPS`] times; a zero gradient ends
-/// the projection.
+/// Layer 5: every body that is not holding and lies inside its terrain is projected out: along
+/// the wall-distance gradient by its deficit, at most [`CLAMP_STEPS`] times (a zero gradient
+/// ends the projection), or into the rectangle shrunk by its radius in one step.
 ///
 /// # Errors
-/// A [`CleanroomMathError`] for positions beyond the map's range.
+/// A [`CleanroomMathError`] for positions beyond the map's range, or
+/// [`CleanroomMathError::UnknownTerrain`].
 pub fn clamp(
     bodies: &mut [ContactBody],
-    walls: &WallDistanceField,
+    terrains: &[ContactTerrain<'_>],
 ) -> Result<(), CleanroomMathError> {
     for body in bodies.iter_mut().filter(|b| !b.hold) {
-        for _ in 0..CLAMP_STEPS {
-            let have = walls.sample(body.position);
-            if have >= body.clearance {
-                break;
+        match terrain_of(terrains, body)? {
+            ContactTerrain::Walls(walls) => clamp_to_walls(body, walls)?,
+            ContactTerrain::Rectangle { width, height } => {
+                let inside = clamp_into_rectangle(body.position, body.radius, width, height);
+                if inside != body.position {
+                    body.position = inside;
+                    body.wall_hit = true;
+                }
             }
-            let (gx, gy) = walls.gradient(body.position);
-            let Ok(direction) = SimVec2::from_i32(gx, gy).normalize() else {
-                break;
-            };
-            let deficit = SimScalar::from_raw(i64::from(body.clearance - have) * WALL_UNIT_RAW);
-            body.position += scale(direction, deficit)?;
-            body.wall_hit = true;
         }
     }
     Ok(())
+}
+
+/// One body's projection out of its walls (see [`clamp`]).
+fn clamp_to_walls(body: &mut ContactBody, walls: &WallDistanceField) -> Result<(), CleanroomMathError> {
+    for _ in 0..CLAMP_STEPS {
+        let have = walls.sample(body.position);
+        if have >= body.clearance {
+            break;
+        }
+        let (gx, gy) = walls.gradient(body.position);
+        let Ok(direction) = SimVec2::from_i32(gx, gy).normalize() else {
+            break;
+        };
+        let deficit = SimScalar::from_raw(i64::from(body.clearance - have) * WALL_UNIT_RAW);
+        body.position += scale(direction, deficit)?;
+        body.wall_hit = true;
+    }
+    Ok(())
+}
+
+/// The terrain `body` is clamped against.
+fn terrain_of<'a>(
+    terrains: &[ContactTerrain<'a>],
+    body: &ContactBody,
+) -> Result<ContactTerrain<'a>, CleanroomMathError> {
+    terrains
+        .get(usize::from(body.terrain))
+        .copied()
+        .ok_or(CleanroomMathError::UnknownTerrain(body.terrain))
 }
 
 #[cfg(test)]
@@ -399,6 +502,7 @@ mod tests {
             no_detour: false,
             anchor: None,
             wall_hit: false,
+            terrain: 0,
         }
     }
 
@@ -420,7 +524,7 @@ mod tests {
         resolve(
             bodies,
             &mut NeighbourGrid::default(),
-            walls,
+            &[ContactTerrain::Walls(walls)],
             params(),
             &mut Vec::new(),
         )?;
@@ -564,13 +668,41 @@ mod tests {
         let walls = WallDistanceField::build(&mask);
         // The wall face is at x = 7/4 = 1.75; a body of clearance 24/64 at x = 1.8 is inside.
         let mut bodies = [body(1, 0, at(1800, 10_000), CleanroomMode::Move)];
-        clamp(&mut bodies, &walls)?;
+        clamp(&mut bodies, &[ContactTerrain::Walls(&walls)])?;
         assert!(
             walls.sample(bodies[0].position) >= 24 - 1,
             "{:?}",
             bodies[0].position
         );
         assert!(bodies[0].wall_hit);
+        Ok(())
+    }
+
+    /// The air partition's clamp (Amendment 18, A18-2 layer 5): the centre is held inside the
+    /// map shrunk by the radius, corners included; a body wider than the map sits at its middle,
+    /// as `clamp_into_domain` places it.
+    #[test]
+    fn the_rectangle_clamp_holds_centres_inside_the_shrunk_map() -> TestResult {
+        let (width, height) = (SimScalar::from_i32(10), SimScalar::from_i32(6));
+        let rectangle = [ContactTerrain::Rectangle { width, height }];
+        let mut bodies = [
+            body(1, 0, at(100, 200), CleanroomMode::Move),
+            body(2, 0, at(9900, 5900), CleanroomMode::Move),
+            body(3, 0, at(5000, 3000), CleanroomMode::Move),
+        ];
+        clamp(&mut bodies, &rectangle)?;
+        assert_eq!(bodies[0].position, at(375, 375), "bottom-left corner");
+        assert_eq!(bodies[1].position, at(9625, 5625), "top-right corner");
+        assert_eq!(bodies[2].position, at(5000, 3000), "inside: untouched");
+        assert!(bodies[0].wall_hit && bodies[1].wall_hit && !bodies[2].wall_hit);
+        let wide = clamp_into_rectangle(at(1000, 1000), SimScalar::from_i32(6), width, height);
+        assert_eq!(wide, SimVec2::new(SimScalar::from_i32(5), SimScalar::from_i32(3)));
+        let mut unknown = [body(4, 0, at(0, 0), CleanroomMode::Move)];
+        unknown[0].terrain = 1;
+        assert_eq!(
+            clamp(&mut unknown, &rectangle),
+            Err(CleanroomMathError::UnknownTerrain(1))
+        );
         Ok(())
     }
 }
