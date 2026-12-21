@@ -33,6 +33,7 @@
 //!   paths is docs-only: fmt and the `always` targets, no clippy.
 //! - `full` selects every test target of the workspace and every catalog command.
 
+use crate::boundary::BoundaryVerdict;
 use crate::catalog::{SuiteCatalog, TargetRef, TestClass, CATALOG_PATH};
 use crate::catalog_diff::CatalogDiff;
 use crate::lockfile::LockDiff;
@@ -67,6 +68,9 @@ pub enum Reason {
     Catalog(String),
     /// A dev-only change of the crate's manifest touched this target's `[[test]]` entry.
     Manifest(String),
+    /// The boundary digest test of a stable boundary: its run proves the committed digest still
+    /// matches the changed tree (plan 2026-12-19-gate-boundary-and-sim-split D-1, D-7).
+    Boundary,
 }
 
 impl fmt::Display for Reason {
@@ -82,6 +86,7 @@ impl fmt::Display for Reason {
             Self::OwnFile(path) => write!(f, "own file {path}"),
             Self::Catalog(what) => write!(f, "suites.ron: {what}"),
             Self::Manifest(path) => write!(f, "[[test]] entry changed in {path}"),
+            Self::Boundary => f.write_str("boundary digest of a stable boundary"),
         }
     }
 }
@@ -172,6 +177,11 @@ pub struct Selection {
     pub commands: BTreeMap<String, BTreeSet<Reason>>,
     /// The clippy run.
     pub clippy: ClippyScope,
+    /// The boundary verdict that judged this selection, when a guarded crate changed and the
+    /// runner computed one (plan 2026-12-19-gate-boundary-and-sim-split D-7).
+    pub boundary: Option<BoundaryVerdict>,
+    /// The targets a stable boundary pruned (D-4), with the reasons that had selected them.
+    pub boundary_skipped: BTreeMap<TargetId, BTreeSet<Reason>>,
 }
 
 impl Selection {
@@ -286,6 +296,9 @@ pub struct Inputs<'a> {
     pub workspace: &'a Workspace,
     /// The targets' source files.
     pub sources: &'a SourceIndex,
+    /// The boundary verdict of the change, if the runner computed one; only a
+    /// [`BoundaryVerdict::Stable`] one lets `package` and `merge` prune (D-4, D-5).
+    pub boundary: Option<&'a BoundaryVerdict>,
 }
 
 /// Adds what the rules, commands, triggers and own files covering `path` select, and records
@@ -661,13 +674,72 @@ pub fn select_change(
         } else {
             ClippyScope::Workspace
         },
+        boundary: inputs.boundary.cloned(),
+        boundary_skipped: BTreeMap::new(),
     };
     if tier == Tier::Quick {
         narrow_to_quick(&mut selection);
     } else if tier != Tier::Full {
         drop_full_only(&mut selection, inputs.catalog);
+        prune_boundary(&mut selection, inputs.catalog, inputs.workspace);
     }
     Ok(selection)
+}
+
+/// The boundary skip of plan D-4, for `package` and `merge` on a [`BoundaryVerdict::Stable`]
+/// verdict with no complete-suite cause: moves into [`Selection::boundary_skipped`] every target
+/// of a `pruned` crate whose every reason is a downstream contract (`Downstream` or `Callers`)
+/// of a guarded crate, and adds the digest target with [`Reason::Boundary`]. A target any other
+/// reason selected (its crate, its own file, a rule, a trigger, a non-guarded crate's contract)
+/// stays. `quick` and `full` never prune.
+pub fn prune_boundary(selection: &mut Selection, catalog: &SuiteCatalog, workspace: &Workspace) {
+    let Some(spec) = &catalog.boundary else {
+        return;
+    };
+    let stable = selection
+        .boundary
+        .as_ref()
+        .is_some_and(BoundaryVerdict::is_stable);
+    if !matches!(selection.tier, Tier::Package | Tier::Merge)
+        || selection.complete.is_some()
+        || !stable
+    {
+        return;
+    }
+    let guarded_contract = |reason: &Reason| match reason {
+        Reason::Downstream(krate) | Reason::Callers(krate) => spec.guarded.contains(krate),
+        _ => false,
+    };
+    let prunable: Vec<TargetId> = selection
+        .targets
+        .iter()
+        .filter(|(id, selected)| {
+            spec.pruned.contains(&id.package)
+                && !selected.reasons.is_empty()
+                && selected.reasons.iter().all(guarded_contract)
+        })
+        .map(|(id, _)| id.clone())
+        .collect();
+    for id in prunable {
+        if let Some(selected) = selection.targets.remove(&id) {
+            selection.boundary_skipped.insert(id, selected.reasons);
+        }
+    }
+    if workspace
+        .test_targets()
+        .any(|target| target.id == spec.digest_target)
+    {
+        let class = catalog.class_of(&spec.digest_target);
+        selection
+            .targets
+            .entry(spec.digest_target.clone())
+            .or_insert_with(|| Selected {
+                class,
+                reasons: BTreeSet::new(),
+            })
+            .reasons
+            .insert(Reason::Boundary);
+    }
 }
 
 /// Removes the targets the catalog marks `full_only` from a `package` or `merge` selection,
@@ -677,6 +749,45 @@ fn drop_full_only(selection: &mut Selection, catalog: &SuiteCatalog) {
     selection
         .targets
         .retain(|target, _| !catalog.full_only_of(target));
+}
+
+/// Narrows a `full` selection to a delta run on `base`, a green `package` or `merge` stamp of the
+/// same tree ([`crate::Stamp::delta_base`], Q0252 item 4), keeping only what `base` does not
+/// vouch for:
+/// - a `package` stamp stands in for the complete suite except the `full_only` targets, as it
+///   did for `full` before they existed (Q0055, "test a tree once"), and except the targets a
+///   stable boundary pruned from it ([`crate::Stamp::boundary_skipped`], plan
+///   2026-12-19-gate-boundary-and-sim-split D-5): only those of them it did not pass are kept,
+///   and no command and no clippy run;
+/// - a `merge` stamp vouches only for what it ran: the targets it passed and the catalog commands
+///   it names are dropped, everything else stays, and clippy runs on the whole workspace.
+///
+/// The selection stops being `complete`, so the runner builds only the kept targets and runs the
+/// doc tests only of the crates whose library target is kept (a `package` stamp's tree passed
+/// them, a `merge` stamp's only for the libraries it ran).
+pub fn narrow_to_delta(selection: &mut Selection, base: &crate::Stamp, catalog: &SuiteCatalog) {
+    let stands_in = base.tier == Tier::Package;
+    let passed: BTreeSet<&str> = base
+        .targets
+        .iter()
+        .filter(|target| target.passed)
+        .map(|target| target.target.as_str())
+        .collect();
+    let pruned: BTreeSet<&str> = base.boundary_skipped.iter().map(String::as_str).collect();
+    selection.targets.retain(|target, _| {
+        let name = target.to_string();
+        let vouched = stands_in && !catalog.full_only_of(target) && !pruned.contains(name.as_str());
+        !vouched && !passed.contains(name.as_str())
+    });
+    selection
+        .commands
+        .retain(|name, _| !stands_in && !base.commands.contains(name));
+    selection.clippy = if stands_in {
+        ClippyScope::Skip
+    } else {
+        ClippyScope::Workspace
+    };
+    selection.complete = None;
 }
 
 /// Keeps what `quick` runs: the `fast` targets the change selects directly (its crates, its
@@ -776,6 +887,7 @@ mod tests {
                 catalog: &self.catalog,
                 workspace: &self.workspace,
                 sources: &self.sources,
+                boundary: None,
             };
             select(tier, inputs, &changed)
         }
@@ -942,6 +1054,353 @@ mod tests {
         for id in &held {
             assert!(full.targets.contains_key(id), "full must run {id}");
         }
+        Ok(())
+    }
+
+    /// A fixture whose catalog marks `app/alloc_tests` and `app/headless_tests` `full_only`.
+    fn full_only_fixture() -> Result<Fixture, GateError> {
+        let mut fixture = Fixture::new()?;
+        let catalog = CATALOG.replace(
+            "\"app/alloc_tests\": (class: Valgrind),",
+            "\"app/alloc_tests\": (class: Valgrind, full_only: true),\n\
+             \"app/headless_tests\": (class: Slow, full_only: true),",
+        );
+        fixture.catalog = SuiteCatalog::parse(&catalog, Path::new("suites.ron"))?;
+        Ok(fixture)
+    }
+
+    /// A green stamp of `tier` that passed `targets` and ran `commands`.
+    fn base_stamp(tier: Tier, targets: &[String], commands: &[String]) -> crate::Stamp {
+        crate::Stamp {
+            tier,
+            tree: "t".into(),
+            commit: "c".into(),
+            base: None,
+            host: "vm".into(),
+            finished_unix_s: 1,
+            targets: targets
+                .iter()
+                .map(|target| crate::StampTarget {
+                    target: target.clone(),
+                    class: TestClass::Slow,
+                    wall_ms: 1,
+                    cpu_ms: None,
+                    passed: true,
+                    peak_anon_mib: None,
+                })
+                .collect(),
+            commands: commands.to_vec(),
+            flakes: Vec::new(),
+            retries: Vec::new(),
+            reused: None,
+            slice_peak_anon_mib: None,
+            jobs: None,
+            test_wall_ms: None,
+            overlapped_flakes: Vec::new(),
+            resumed_targets: Vec::new(),
+            resumed_steps: Vec::new(),
+            gpu_lanes: None,
+            boundary_skipped: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_delta_full_on_a_package_stamp_runs_only_the_full_only_targets() -> Result<(), GateError> {
+        let fixture = full_only_fixture()?;
+        let package = fixture.select(Tier::Package, &["Cargo.toml"])?;
+        assert!(package.complete.is_some());
+        let base = base_stamp(
+            Tier::Package,
+            &names(&package),
+            &package.commands.keys().cloned().collect::<Vec<_>>(),
+        );
+        let mut full = fixture.select(Tier::Full, &[])?;
+        narrow_to_delta(&mut full, &base, &fixture.catalog);
+        assert_eq!(names(&full), ["app/alloc_tests", "app/headless_tests"]);
+        assert!(
+            full.commands.is_empty(),
+            "the package stamp ran the commands"
+        );
+        assert_eq!(full.clippy, ClippyScope::Skip);
+        assert_eq!(full.complete, None, "only the kept targets are built");
+
+        // A package stamp stands in for the suite whatever it selected (Q0055); it never ran a
+        // `full_only` target, so a partial one still leaves exactly those.
+        let partial = base_stamp(Tier::Package, &["core/lib".to_string()], &[]);
+        let mut full = fixture.select(Tier::Full, &[])?;
+        narrow_to_delta(&mut full, &partial, &fixture.catalog);
+        assert_eq!(names(&full), ["app/alloc_tests", "app/headless_tests"]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_delta_full_keeps_only_the_full_only_targets_its_base_did_not_pass() -> Result<(), GateError>
+    {
+        let fixture = full_only_fixture()?;
+        let base = base_stamp(Tier::Package, &["app/headless_tests".to_string()], &[]);
+        let mut full = fixture.select(Tier::Full, &[])?;
+        narrow_to_delta(&mut full, &base, &fixture.catalog);
+        assert_eq!(names(&full), ["app/alloc_tests"]);
+        let mut failed = base_stamp(Tier::Package, &["app/headless_tests".to_string()], &[]);
+        failed.targets[0].passed = false;
+        let mut full = fixture.select(Tier::Full, &[])?;
+        narrow_to_delta(&mut full, &failed, &fixture.catalog);
+        assert_eq!(
+            names(&full),
+            ["app/alloc_tests", "app/headless_tests"],
+            "only a pass is vouched for"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_delta_full_on_a_merge_stamp_runs_everything_it_did_not() -> Result<(), GateError> {
+        let fixture = full_only_fixture()?;
+        let every = fixture.select(Tier::Full, &[])?;
+        let command = every
+            .commands
+            .keys()
+            .next()
+            .cloned()
+            .ok_or_else(|| GateError::Usage("the fixture catalog has a command".into()))?;
+        let base = base_stamp(
+            Tier::Merge,
+            &["core/lib".to_string(), "checks/charter".to_string()],
+            std::slice::from_ref(&command),
+        );
+        let mut full = every.clone();
+        narrow_to_delta(&mut full, &base, &fixture.catalog);
+        let mut expected = names(&every);
+        expected.retain(|name| name != "core/lib" && name != "checks/charter");
+        assert_eq!(names(&full), expected);
+        assert!(full
+            .targets
+            .contains_key(&TargetId::test("app", "alloc_tests")));
+        assert!(!full.commands.contains_key(&command));
+        assert_eq!(full.commands.len() + 1, every.commands.len());
+        assert_eq!(
+            full.clippy,
+            ClippyScope::Workspace,
+            "a merge stamp records no clippy scope"
+        );
+        assert_eq!(full.complete, None);
+        Ok(())
+    }
+
+    const BOUNDARY_CATALOG: &str = r#"SuiteCatalog(
+        global: ["Cargo.toml"],
+        docs: ["docs/**"],
+        always: ["checks/@fast"],
+        targets: {
+            "core/digest_tests": (class: Slow),
+            "app/headless_tests": (class: Slow, triggers: ["crates/core/src/render/**"]),
+            "app/gpu_tests": (class: Gpu),
+        },
+        rules: [(name: "crossing", paths: ["crates/core/src/mode.rs"],
+                 targets: ["app/headless_tests"])],
+        downstream: {
+            "core": ["app/headless_tests", "app/lib", "app/gpu_tests"],
+            "base": ["app/headless_tests"],
+            "tool": ["app/headless_tests"],
+        },
+        boundary: Some((guarded: ["base", "core"], pruned: ["app"],
+            digest_target: "core/digest_tests", digest_file: "crates/core/digest.ron")),
+    )"#;
+
+    /// Guarded `base` and `core`, pruned `app`, a non-guarded `tool`; `app/headless_tests` is
+    /// downstream of all three and named by a rule and a trigger; `app/gpu_tests` owns a file
+    /// under `core`.
+    fn boundary_fixture() -> Result<Fixture, GateError> {
+        let mut workspace = Workspace::default();
+        for p in [
+            package("base", &[]),
+            package("core", &["unit_tests", "digest_tests"]),
+            package("app", &["headless_tests", "gpu_tests"]),
+            package("tool", &[]),
+            package("checks", &["charter"]),
+        ] {
+            workspace.packages.insert(p.name.clone(), p);
+        }
+        let sources = SourceIndex::from_files(BTreeMap::from([(
+            TargetId::test("app", "gpu_tests"),
+            BTreeSet::from([
+                "crates/app/tests/gpu_tests.rs".to_string(),
+                "crates/core/src/shared_fixture.rs".to_string(),
+            ]),
+        )]));
+        Ok(Fixture {
+            catalog: SuiteCatalog::parse(BOUNDARY_CATALOG, Path::new("suites.ron"))?,
+            workspace,
+            sources,
+        })
+    }
+
+    fn judged(
+        fixture: &Fixture,
+        tier: Tier,
+        paths: &[&str],
+        verdict: Option<&BoundaryVerdict>,
+    ) -> Result<Selection, GateError> {
+        let change = Change::paths_only(paths.iter().map(ToString::to_string).collect());
+        let inputs = Inputs {
+            catalog: &fixture.catalog,
+            workspace: &fixture.workspace,
+            sources: &fixture.sources,
+            boundary: verdict,
+        };
+        select_change(tier, inputs, &change)
+    }
+
+    fn skipped(selection: &Selection) -> Vec<String> {
+        selection
+            .boundary_skipped
+            .keys()
+            .map(ToString::to_string)
+            .collect()
+    }
+
+    #[test]
+    fn a_stable_boundary_prunes_downstream_only_targets_and_adds_the_digest(
+    ) -> Result<(), GateError> {
+        let fixture = boundary_fixture()?;
+        let stable = BoundaryVerdict::Stable;
+        let selection = judged(
+            &fixture,
+            Tier::Package,
+            &["crates/core/src/a.rs"],
+            Some(&stable),
+        )?;
+        assert_eq!(
+            skipped(&selection),
+            ["app/lib", "app/gpu_tests", "app/headless_tests"]
+        );
+        assert_eq!(
+            selection.boundary_skipped[&TargetId::test("app", "headless_tests")],
+            BTreeSet::from([Reason::Downstream("core".into())])
+        );
+        assert!(selection.targets[&TargetId::test("core", "digest_tests")]
+            .reasons
+            .contains(&Reason::Boundary));
+        assert_eq!(selection.boundary, Some(BoundaryVerdict::Stable));
+        let merge = judged(
+            &fixture,
+            Tier::Merge,
+            &["crates/core/src/a.rs"],
+            Some(&stable),
+        )?;
+        assert_eq!(
+            skipped(&merge),
+            ["app/lib", "app/gpu_tests", "app/headless_tests"]
+        );
+
+        // A `base`-only change: no contract selects the digest target, the boundary adds it.
+        let base = judged(
+            &fixture,
+            Tier::Package,
+            &["crates/base/src/a.rs"],
+            Some(&stable),
+        )?;
+        assert_eq!(skipped(&base), ["app/headless_tests"]);
+        assert_eq!(
+            base.targets[&TargetId::test("core", "digest_tests")].reasons,
+            BTreeSet::from([Reason::Boundary])
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn an_unstable_or_missing_verdict_prunes_nothing() -> Result<(), GateError> {
+        let fixture = boundary_fixture()?;
+        let unstable = BoundaryVerdict::Unstable(vec![crate::boundary::Cause::Api {
+            krate: "core".into(),
+        }]);
+        for verdict in [Some(&unstable), None] {
+            let selection = judged(&fixture, Tier::Package, &["crates/core/src/a.rs"], verdict)?;
+            assert!(selection.boundary_skipped.is_empty());
+            assert!(names(&selection).contains(&"app/headless_tests".to_string()));
+            assert!(!selection
+                .targets
+                .values()
+                .any(|selected| selected.reasons.contains(&Reason::Boundary)));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_target_any_other_reason_selects_stays() -> Result<(), GateError> {
+        let fixture = boundary_fixture()?;
+        let stable = BoundaryVerdict::Stable;
+        let headless = "app/headless_tests";
+        let cases: [(&[&str], &str, &str); 5] = [
+            (
+                &["crates/core/src/a.rs", "crates/core/src/mode.rs"],
+                headless,
+                "rule",
+            ),
+            (&["crates/core/src/render/x.rs"], headless, "trigger"),
+            (
+                &["crates/core/src/shared_fixture.rs"],
+                "app/gpu_tests",
+                "own file",
+            ),
+            (
+                &["crates/core/src/a.rs", "crates/tool/src/lib.rs"],
+                headless,
+                "non-guarded contract",
+            ),
+            (
+                &["crates/core/src/a.rs", "crates/app/src/lib.rs"],
+                headless,
+                "its crate",
+            ),
+        ];
+        for (paths, target, why) in cases {
+            let selection = judged(&fixture, Tier::Package, paths, Some(&stable))?;
+            assert!(
+                names(&selection).contains(&target.to_string()),
+                "{why}: {:?}",
+                skipped(&selection)
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn quick_full_and_complete_selections_never_prune() -> Result<(), GateError> {
+        let fixture = boundary_fixture()?;
+        let stable = BoundaryVerdict::Stable;
+        for tier in [Tier::Quick, Tier::Full] {
+            let selection = judged(&fixture, tier, &["crates/core/src/a.rs"], Some(&stable))?;
+            assert!(selection.boundary_skipped.is_empty(), "{tier}");
+        }
+        let complete = judged(
+            &fixture,
+            Tier::Package,
+            &["crates/core/src/a.rs", "Cargo.toml"],
+            Some(&stable),
+        )?;
+        assert!(complete.complete.is_some() && complete.boundary_skipped.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn a_delta_full_on_a_package_stamp_runs_the_targets_it_pruned() -> Result<(), GateError> {
+        let fixture = boundary_fixture()?;
+        let stable = BoundaryVerdict::Stable;
+        let package = judged(
+            &fixture,
+            Tier::Package,
+            &["crates/core/src/a.rs"],
+            Some(&stable),
+        )?;
+        let mut base = base_stamp(Tier::Package, &names(&package), &[]);
+        base.boundary_skipped = skipped(&package);
+        let mut full = judged(&fixture, Tier::Full, &[], None)?;
+        narrow_to_delta(&mut full, &base, &fixture.catalog);
+        assert_eq!(
+            names(&full),
+            ["app/gpu_tests", "app/headless_tests", "app/lib"]
+        );
         Ok(())
     }
 

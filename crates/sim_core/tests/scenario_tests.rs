@@ -1026,7 +1026,7 @@ fn the_showcase_effects_battle_anchors_burrows_and_fights() {
                 | CombatEventVisual::MeleeSlashVisual { .. } => {
                     first_shot.get_or_insert(tick);
                 }
-                CombatEventVisual::SpellImpact { .. } => {}
+                CombatEventVisual::SpellImpact { .. } | CombatEventVisual::Teleport { .. } => {}
             }
         }
     }

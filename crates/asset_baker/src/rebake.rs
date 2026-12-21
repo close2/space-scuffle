@@ -9,8 +9,8 @@
 //! - [`seams_for`] derives an atlas's seam repairs from `media_style.ron` as the bakes do, and
 //!   [`slices`] lists its slices in atlas order; `matte_check` decodes keyed states with both.
 //! - [`rebake_reasons`] lists why an atlas must be re-baked: a clip's bytes, its matte (the
-//!   spec hash, which includes the matte algorithm's version), the frame budget, or a seam
-//!   repair changed. An empty list means the same inputs, so `rebake --changed-only` leaves the
+//!   spec hash, which includes the matte algorithm's version), the frame budget (only when
+//!   `rebake --frames` asks for another one, [`rebake_budget`]), or a seam repair changed. An empty list means the same inputs, so `rebake --changed-only` leaves the
 //!   atlas alone and its bytes stay (policy 2 of §8).
 //!
 //! # How it fits
@@ -24,14 +24,19 @@
 //!   repository checkout [`MediaCheckouts`] gives: its clip and plate set are read at their
 //!   recorded paths there, not from the videos directory or the plate store.
 //!
+//! - A damaged slice (plan `2026-12-16-damaged-media-state.md`, D-1) is one more slice of the
+//!   record: [`slices`] lists it, it is re-baked like a state, and its seam repair is its base
+//!   state's.
+//!
 //! # Invariants
 //! - A re-bake keeps what the record says about the clips and never invents an origin.
 //! - Nothing is written for an atlas whose re-bake fails (a refused clip keeps its old atlas).
 
 use crate::error::BakerError;
-use crate::ffmpeg_importer::{frames_per_state, FrameSpec, PlatesInputs};
+use crate::ffmpeg_importer::{FrameSpec, PlatesInputs};
+use crate::frame_budget::AtlasFrameBudget;
 use crate::loop_metrics::SeamRepair;
-use crate::manifest::SliceKey;
+use crate::manifest::{SliceKey, DAMAGED_COMPANION_SUFFIX};
 use crate::matte::{ClipMatte, MatteSpec, StateMatte};
 use crate::mode_media::{ModeAtlasId, MODE_ATLAS_SEPARATOR};
 use crate::plates::PlatesSpec;
@@ -150,10 +155,11 @@ pub enum RebakeReason {
         /// The budget now.
         now: u32,
     },
-    /// A state's seam repair differs from the recorded one.
+    /// A slice's seam repair (its base state's, for a damaged variant) differs from the
+    /// recorded one.
     SeamChanged {
-        /// The state.
-        state: AnimState,
+        /// The slice.
+        slot: SliceKey,
     },
 }
 
@@ -165,20 +171,50 @@ impl std::fmt::Display for RebakeReason {
             Self::BudgetChanged { recorded, now } => {
                 write!(f, "frame budget {recorded} is now {now}")
             }
-            Self::SeamChanged { state } => write!(f, "{state:?}: seam repair changed"),
+            Self::SeamChanged { slot } => write!(f, "{slot}: seam repair changed"),
         }
     }
 }
 
+/// The frame budget a re-bake of `prior` uses: `style`'s atlas limit and trim margin with the
+/// recorded frames per slice, so the atlas keeps its approved frame count, or `frames` per
+/// slice when `rebake --frames` raises it (plan `2026-12-16-flipbook-media-memory.md`, §10).
+/// Every other bake parameter still comes from the record.
+#[must_use]
+pub fn rebake_budget(
+    style: &AtlasFrameBudget,
+    prior: &MediaProvenance,
+    frames: Option<u32>,
+) -> AtlasFrameBudget {
+    budget_for_record(style, prior.bake.max_frames_per_state, frames)
+}
+
+/// [`rebake_budget`] of a record whose bake kept `recorded` frames per slice.
+fn budget_for_record(
+    style: &AtlasFrameBudget,
+    recorded: u32,
+    frames: Option<u32>,
+) -> AtlasFrameBudget {
+    style.with_per_slice(frames.unwrap_or(recorded))
+}
+
 /// The seam repairs `media_style.ron` asks for each state of `prior`, as the bakes derive them:
 /// the mode's `loops` for a mode atlas (`<slug>-<mode>`), the identity's `loops` otherwise. The
-/// record alone cannot tell them (a scale lock under its threshold records 0 per mille).
+/// record alone cannot tell them (a scale lock under its threshold records 0 per mille). A
+/// damaged variant uses its base state's repair (plan `2026-12-16-damaged-media-state.md`,
+/// D-1), so the states of `damaged` are looked up too, and a damaged companion (`<slug>.damaged`)
+/// takes its identity's overrides.
 #[must_use]
 pub fn seams_for(style: &MediaStyle, prior: &MediaProvenance) -> BTreeMap<AnimState, SeamRepair> {
     let mode = prior
         .name
         .split_once(MODE_ATLAS_SEPARATOR)
         .and_then(|(slug, stance)| style.modes.spec(ModeAtlasId { slug, stance }));
+    // A damaged companion (`<slug>.damaged`) takes its identity's overrides.
+    let identity = prior
+        .name
+        .strip_suffix(DAMAGED_COMPANION_SUFFIX)
+        .unwrap_or(&prior.name);
     match mode {
         Some(spec) => spec
             .loops
@@ -188,8 +224,9 @@ pub fn seams_for(style: &MediaStyle, prior: &MediaProvenance) -> BTreeMap<AnimSt
         None => prior
             .states
             .keys()
+            .chain(prior.damaged.keys())
             .filter_map(|state| {
-                let seam = style.loops.spec_for(&prior.name, *state)?.seam?;
+                let seam = style.loops.spec_for(identity, *state)?.seam?;
                 Some((*state, seam))
             })
             .collect(),
@@ -199,17 +236,7 @@ pub fn seams_for(style: &MediaStyle, prior: &MediaProvenance) -> BTreeMap<AnimSt
 /// Every slice of `prior` with its record, in atlas order (by first frame).
 #[must_use]
 pub fn slices(prior: &MediaProvenance) -> Vec<(SliceKey, &StateProvenance)> {
-    let mut ordered: Vec<(SliceKey, &StateProvenance)> = prior
-        .states
-        .iter()
-        .map(|(state, record)| (SliceKey::Action(*state), record))
-        .chain(
-            prior
-                .morphs
-                .iter()
-                .map(|(morph, record)| (SliceKey::Morph(*morph), record)),
-        )
-        .collect();
+    let mut ordered: Vec<(SliceKey, &StateProvenance)> = prior.slices().collect();
     ordered.sort_by_key(|(slot, record)| (record.start_frame, *slot));
     ordered
 }
@@ -268,7 +295,7 @@ fn seam_matches(recorded: &StateProvenance, seam: Option<&SeamRepair>) -> bool {
 pub fn rebake_reasons(
     prior: &MediaProvenance,
     videos_dir: &Path,
-    seams: &BTreeMap<AnimState, SeamRepair>,
+    (seams, budget): (&BTreeMap<AnimState, SeamRepair>, AtlasFrameBudget),
     alpha: RebakeAlpha<'_>,
 ) -> Result<Vec<RebakeReason>, ProvenanceError> {
     let mut reasons = Vec::new();
@@ -288,14 +315,13 @@ pub fn rebake_reasons(
         if !matte_matches(record.matte.as_ref(), &prior.name, &record.clip, alpha) {
             reasons.push(RebakeReason::MatteChanged { slot: *slot });
         }
-        if let SliceKey::Action(state) = slot {
-            if !seam_matches(record, seams.get(state)) {
-                reasons.push(RebakeReason::SeamChanged { state: *state });
+        if let Some(state) = slot.base_state() {
+            if !seam_matches(record, seams.get(&state)) {
+                reasons.push(RebakeReason::SeamChanged { slot: *slot });
             }
         }
     }
-    let now =
-        u32::try_from(frames_per_state(prior.bake.frame_size, ordered.len())).unwrap_or(u32::MAX);
+    let now = u32::try_from(budget.frames_per_state(ordered.len())).unwrap_or(u32::MAX);
     if now != prior.bake.max_frames_per_state {
         reasons.push(RebakeReason::BudgetChanged {
             recorded: prior.bake.max_frames_per_state,
@@ -307,7 +333,8 @@ pub fn rebake_reasons(
 
 /// Re-bakes the atlas `prior` describes from its recorded clips inside `videos_dir` into
 /// `output_dir`, keeping its frame size, rate, framing, reframe record, slice order and clip
-/// origins, with the seam repairs `seams` and matte v2 under `matte`. A slice that names its
+/// origins, with the seam repairs `seams`, the frame budget `budget` ([`rebake_budget`]) and
+/// matte v2 under `matte`. A slice that names its
 /// media is read from `alpha`'s media checkouts instead, its plate set included, and keeps a
 /// `media` reference. Writes the atlas, its manifest and a new provenance record, and returns
 /// the record.
@@ -322,7 +349,7 @@ pub fn rebake_from_provenance(
     prior: &MediaProvenance,
     videos_dir: &Path,
     output_dir: &Path,
-    seams: &BTreeMap<AnimState, SeamRepair>,
+    (seams, budget): (&BTreeMap<AnimState, SeamRepair>, AtlasFrameBudget),
     alpha: RebakeAlpha<'_>,
 ) -> Result<MediaProvenance, ProvenanceError> {
     // The videos directory is resolved only for a slice that names no media: an atlas whose
@@ -376,6 +403,7 @@ pub fn rebake_from_provenance(
         size: prior.bake.frame_size,
         fps: prior.bake.fps,
         framing: prior.bake.framing,
+        budget,
     };
     bake_named_slices(
         &prior.name,
@@ -417,4 +445,31 @@ fn plate_store_set(
         .and_then(|stem| stem.to_str())
         .unwrap_or_default();
     Ok(store.join(stem).join(plate_set_id))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::budget_for_record;
+    use crate::frame_budget::{AtlasFrameBudget, MAX_ATLAS_FRAMES};
+
+    const STYLE: AtlasFrameBudget = AtlasFrameBudget {
+        per_slice: 24,
+        max_per_atlas: MAX_ATLAS_FRAMES,
+        trim_margin_mip: 3,
+    };
+
+    #[test]
+    fn a_rebake_keeps_the_recorded_frames_unless_asked_for_more() {
+        // An approved 3-slice atlas of 10 frames each re-bakes with 10, not the style's 24.
+        let kept = budget_for_record(&STYLE, 10, None);
+        assert_eq!(kept.frames_per_state(3), 10);
+        assert_eq!(
+            (kept.max_per_atlas, kept.trim_margin_mip),
+            (MAX_ATLAS_FRAMES, 3)
+        );
+        // `rebake --frames 24` raises it; nothing else of the budget changes.
+        let raised = budget_for_record(&STYLE, 10, Some(24));
+        assert_eq!(raised, STYLE);
+        assert_eq!(raised.frames_per_state(3), 24);
+    }
 }

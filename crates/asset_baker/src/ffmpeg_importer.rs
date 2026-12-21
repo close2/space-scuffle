@@ -51,6 +51,7 @@
 use crate::canonical_decode::yuv::YuvMatrix;
 use crate::canonical_decode::{decode_clip, DecodeRecord, DecodeRequest, DecodedSource};
 use crate::error::BakerError;
+use crate::frame_budget::{AtlasFrameBudget, MAX_ATLAS_FRAMES};
 use crate::framing::{frame_to_square, keyed_to_square, BakeFraming, DecodeGeometry, FramedFrames};
 use crate::loop_metrics::{
     apply_scale_lock, crossfade_into_first, crossfade_keyed_into_first, downsample_half,
@@ -62,17 +63,13 @@ use crate::matte::{
     key_clip, ClipMatte, KeyInputs, MatteSpec, OpaqueReason, StateMatte, PER_MILLE,
 };
 use crate::plates::{bake_plated_clip, PlatedRequest, PlatesSpec};
-use crate::prompts::{atlas_loops, MAX_ATLAS_STRIP_HEIGHT};
+use crate::prompts::atlas_loops;
 use crate::provenance::{FrameSampling, SeamRecord};
 use image::RgbaImage;
 use sim_types::enums::AnimState;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-
-/// Maximum texture dimension in pixels that WebGPU guarantees: the one limit the loop policy's
-/// frame budget and the provenance record also use.
-const MAX_STRIP_HEIGHT: u32 = MAX_ATLAS_STRIP_HEIGHT;
 
 /// Default location of the `ffprobe` executable.
 pub const DEFAULT_FFPROBE_PATH: &str = "/usr/bin/ffprobe";
@@ -262,7 +259,7 @@ pub fn atlas_output_paths(
     output_dir: &Path,
     atlas_name: &str,
 ) -> Result<(PathBuf, PathBuf), BakerError> {
-    crate::media::media_paths(output_dir, atlas_name).map_err(|error| {
+    crate::media::atlas_paths(output_dir, atlas_name).map_err(|error| {
         BakerError::ValidationFailed {
             name: atlas_name.to_string(),
             reason: error.to_string(),
@@ -313,13 +310,9 @@ pub fn extract_and_pack_video(
         });
     }
 
-    // PERFORMANCE RATIONALE:
-    // Why: WebGPU and standard desktop GPU drivers enforce `max_texture_dimension_2d <= 16384` pixels.
-    // What: We keep at most `16384 / config.target_size` vertically stacked frames, sampled across
-    // the whole clip (e.g., 32 frames at 512x512 = 16384 px, or 64 frames at 256x256 = 16384 px).
-    // Trade-off: Bounds temporal resolution to the hardware texture limit while guaranteeing zero
-    // GPU texture allocation panics across Vulkan, Metal, DX12, and WebGPU.
-    let max_frames = (MAX_STRIP_HEIGHT / config.target_size.max(1)) as usize;
+    // At most one atlas's worth of array layers (plan `2026-12-16-flipbook-media-memory.md`,
+    // D-1), sampled across the whole clip at the configured rate.
+    let max_frames = MAX_ATLAS_FRAMES as usize;
     let request = DecodeRequest {
         framing: BakeFraming::CenterCrop,
         frame_size: config.target_size,
@@ -384,6 +377,7 @@ pub fn extract_and_pack_video(
         total_frames,
         layout: FlipbookLayout::VerticalStrip,
         actions,
+        damaged: BTreeMap::new(),
         morphs: BTreeMap::new(),
         alpha: crate::manifest::AtlasAlpha::Opaque,
     };
@@ -403,7 +397,7 @@ pub fn extract_and_pack_video(
 /// - `video_paths`: Ordered slice of up to four video file paths, one per action above.
 /// - `output_dir`: Directory where `<unit_name>.png` and `<unit_name>.flipbook.ron` will be created.
 /// - `frame_size`: Square frame dimensions in pixels (e.g., 256 or 512).
-/// - `fps`: Framerate for temporal downsampling.
+/// - `fps`, `budget`: Framerate for temporal downsampling, and the frames each state keeps.
 ///
 /// # Errors
 /// Returns [`BakerError::ValidationFailed`] for no paths or more than four, or [`BakerError`]
@@ -413,7 +407,7 @@ pub fn bake_multi_action_videos<P: AsRef<Path>>(
     video_paths: &[P],
     output_dir: &Path,
     frame_size: u32,
-    fps: u32,
+    (fps, budget): (u32, AtlasFrameBudget),
 ) -> Result<FlipbookAtlasMeta, BakerError> {
     const DEFAULT_STATES: [AnimState; 4] = [
         AnimState::Idle,
@@ -441,7 +435,7 @@ pub fn bake_multi_action_videos<P: AsRef<Path>>(
 
     let clips: Vec<(AnimState, &P)> = DEFAULT_STATES.into_iter().zip(video_paths).collect();
 
-    bake_multi_action_videos_with_states(unit_name, &clips, output_dir, frame_size, fps)
+    bake_multi_action_videos_with_states(unit_name, &clips, output_dir, frame_size, (fps, budget))
 }
 
 /// Bakes multiple video clips corresponding to explicit animation states into a single
@@ -456,7 +450,7 @@ pub fn bake_multi_action_videos<P: AsRef<Path>>(
 /// - `clips`: Pairs of [`AnimState`] and source video path.
 /// - `output_dir`: Directory where `<unit_name>.png` and `<unit_name>.flipbook.ron` will be created.
 /// - `frame_size`: Square frame dimensions in pixels (e.g., 256 or 512).
-/// - `fps`: Framerate for temporal downsampling.
+/// - `fps`, `budget`: Framerate for temporal downsampling, and the frames each state keeps.
 ///
 /// # Errors
 /// Returns [`BakerError`] if FFmpeg execution fails, image files cannot be read or written,
@@ -466,12 +460,13 @@ pub fn bake_multi_action_videos_with_states<P: AsRef<Path>>(
     clips: &[(AnimState, P)],
     output_dir: &Path,
     frame_size: u32,
-    fps: u32,
+    (fps, budget): (u32, AtlasFrameBudget),
 ) -> Result<FlipbookAtlasMeta, BakerError> {
     let spec = FrameSpec {
         size: frame_size,
         fps,
         framing: BakeFraming::CenterCrop,
+        budget,
     };
     bake_framed_action_videos(unit_name, clips, output_dir, spec).map(|bake| bake.meta)
 }
@@ -485,17 +480,10 @@ pub struct FrameSpec {
     pub fps: u32,
     /// How each clip frame is fitted into the square.
     pub framing: BakeFraming,
-}
-
-/// The frame budget of each state in an atlas of `frame_size`-pixel frames holding `states`
-/// states: `(MAX_ATLAS_STRIP_HEIGHT / frame_size) / states`, at least 1.
-///
-/// The bake keeps at most this many frames of each clip, and `loop-check` measures the same
-/// number, so the review judges the frames the atlas will hold.
-#[must_use]
-pub fn frames_per_state(frame_size: u32, states: usize) -> usize {
-    let total = (MAX_STRIP_HEIGHT / frame_size.max(1)) as usize;
-    (total / states.max(1)).max(1)
+    /// How many frames each slice keeps ([`AtlasFrameBudget::frames_per_state`]); the bake
+    /// keeps at most this many frames of each clip, and `loop-check` measures the same number,
+    /// so the review judges the frames the atlas will hold.
+    pub budget: AtlasFrameBudget,
 }
 
 /// The result of [`bake_framed_action_videos`] and [`bake_repaired_action_videos`].
@@ -585,12 +573,13 @@ pub fn bake_repaired_action_videos_with_matte<P: AsRef<Path>>(
     })
 }
 
-/// The entries of `map` keyed by an action, rekeyed by its state; morphs are left out.
+/// The entries of `map` keyed by an action, rekeyed by its state; damaged variants and morphs
+/// are left out.
 fn by_state<T>(map: BTreeMap<SliceKey, T>) -> BTreeMap<AnimState, T> {
     map.into_iter()
         .filter_map(|(slot, value)| match slot {
             SliceKey::Action(state) => Some((state, value)),
-            SliceKey::Morph(_) => None,
+            SliceKey::Damaged(_) | SliceKey::Morph(_) => None,
         })
         .collect()
 }
@@ -617,7 +606,7 @@ pub struct SliceBake {
 /// slice; a morph plays once and holds its last frame, and cannot have a seam repair.
 ///
 /// The clips are packed in the order given, each keeping at most
-/// [`frames_per_state`]`(spec.size, clips.len())` frames.
+/// `spec.budget.frames_per_state(clips.len())` frames.
 ///
 /// # Errors
 /// As [`bake_repaired_action_videos`], and [`BakerError::ValidationFailed`] for a slice given
@@ -701,10 +690,9 @@ pub fn bake_slices_with_plates(
         });
     }
 
-    let max_frames_per_clip = frames_per_state(spec.size, clips.len());
+    let max_frames_per_clip = spec.budget.frames_per_state(clips.len());
 
-    let mut actions = BTreeMap::new();
-    let mut morphs = BTreeMap::new();
+    let mut packed = Vec::with_capacity(clips.len());
     let mut bar_rgb = BTreeMap::new();
     let mut seam = BTreeMap::new();
     let mut decode = BTreeMap::new();
@@ -717,10 +705,11 @@ pub fn bake_slices_with_plates(
                 reason: format!("the {slot} slice is given twice"),
             });
         }
-        let repair = match slot {
-            SliceKey::Action(state) => seams.get(state).copied(),
-            SliceKey::Morph(_) => None,
-        };
+        // A damaged variant takes its base state's repair (plan
+        // `2026-12-16-damaged-media-state.md`, D-1); a morph has none.
+        let repair = slot
+            .base_state()
+            .and_then(|state| seams.get(&state).copied());
         // PERFORMANCE RATIONALE:
         // Why: WebGPU limits 2D texture dimensions to 16384 pixels.
         // What: We keep max_frames_per_clip = (16384 / frame_size) / K frames, sampled across each clip.
@@ -745,31 +734,25 @@ pub fn bake_slices_with_plates(
         matte.insert(*slot, prepared.matte);
         let start = all_frames.len() as u32;
         let count = prepared.frames.len() as u32;
-        match slot {
-            SliceKey::Action(state) => {
-                actions.insert(
-                    *state,
-                    pack_action(*state, start, count, prepared.duration_ms),
-                );
-            }
-            SliceKey::Morph(morph) => {
-                morphs.insert(*morph, pack_morph(start, count, prepared.duration_ms));
-            }
-        }
+        packed.push((*slot, pack_slot(*slot, start, count, prepared.duration_ms)));
         all_frames.extend(prepared.frames);
     }
 
-    let meta = FlipbookAtlasMeta {
+    let mut meta = FlipbookAtlasMeta {
         name: unit_name.to_string(),
         frame_width: spec.size,
         frame_height: spec.size,
         fps: spec.fps,
         total_frames: all_frames.len() as u32,
         layout: FlipbookLayout::VerticalStrip,
-        actions,
-        morphs,
+        actions: BTreeMap::new(),
+        damaged: BTreeMap::new(),
+        morphs: BTreeMap::new(),
         alpha: atlas_alpha(&matte),
     };
+    for (slot, slice) in packed {
+        meta.insert_slice(slot, slice);
+    }
     write_atlas(
         &meta,
         &all_frames,
@@ -1285,6 +1268,20 @@ fn pack_action(
     }
 }
 
+/// The slice of `slot`: an action's, or a damaged variant's with its base state's loop and hold
+/// treatment (plan `2026-12-16-damaged-media-state.md`, D-1), or a morph's.
+fn pack_slot(
+    slot: SliceKey,
+    start_frame: u32,
+    frame_count: u32,
+    duration_ms: Option<u32>,
+) -> ActionSlice {
+    match slot.base_state() {
+        Some(state) => pack_action(state, start_frame, frame_count, duration_ms),
+        None => pack_morph(start_frame, frame_count, duration_ms),
+    }
+}
+
 /// The slice of a morph: played once over the mode switch's channel, holding its last frame
 /// until the stance changes.
 fn pack_morph(start_frame: u32, frame_count: u32, duration_ms: Option<u32>) -> ActionSlice {
@@ -1300,8 +1297,9 @@ fn pack_morph(start_frame: u32, frame_count: u32, duration_ms: Option<u32>) -> A
 /// Stacks square frames of `frame_size` pixels into one vertical strip, top to bottom.
 ///
 /// # Errors
-/// Returns [`BakerError::ValidationFailed`] naming `unit_name` if the strip would be taller than
-/// the WebGPU 2D texture limit.
+/// Returns [`BakerError::ValidationFailed`] naming `unit_name` if the strip holds more frames
+/// than [`MAX_ATLAS_FRAMES`], the array-layer limit (plan `2026-12-16-flipbook-media-memory.md`,
+/// D-1).
 fn pack_strip(
     unit_name: &str,
     frames: &[RgbaImage],
@@ -1310,15 +1308,13 @@ fn pack_strip(
     let total_frames = frames.len() as u32;
     let strip_height = frame_size.saturating_mul(total_frames);
 
-    // PERFORMANCE RATIONALE:
-    // Why: Standard WebGPU hardware drivers mandate max_texture_dimension_2d <= 16384 pixels.
-    // What: We validate that the total height of the vertically stacked strip does not exceed 16384.
-    // Trade-off: Guarantees 100% portable GPU texture allocation across all platforms.
-    if strip_height > MAX_STRIP_HEIGHT {
+    // The strip is only a file: the client uploads it as a texture array, one layer per
+    // frame, so the layer limit bounds it, not the 2D texture height (D-1).
+    if total_frames > MAX_ATLAS_FRAMES {
         return Err(BakerError::ValidationFailed {
             name: unit_name.to_string(),
             reason: format!(
-                "Total strip height ({strip_height} px for {total_frames} frames at {frame_size}x{frame_size}) exceeds WebGPU 2D texture limit of {MAX_STRIP_HEIGHT} px"
+                "{total_frames} frames at {frame_size}x{frame_size} exceed the atlas limit of {MAX_ATLAS_FRAMES} frames (array layers)"
             ),
         });
     }

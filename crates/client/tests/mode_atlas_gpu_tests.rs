@@ -12,7 +12,8 @@
 //!
 //! The child records, per shot and unit, the stance its bubble shows (`FlipbookPhase::stance`) and
 //! whether its material binds the mode atlas's texture; the parent checks them and that each
-//! unit's screen patch changed between the default and the settled shot. With
+//! unit's screen patch changed between the default and the settled shot, by at least a fixed
+//! fraction of what the unit's own shipped atlas files promise (B-431). With
 //! `SPACE_SCUFFLE_MODE_EVIDENCE_DIR` set, the parent also writes the three shots and an enlarged
 //! crop of each unit's patch there, the review evidence of WP13.
 //!
@@ -50,6 +51,12 @@ mod battle_harness;
 )]
 #[path = "support/gpu_run.rs"]
 mod gpu_run;
+#[allow(
+    dead_code,
+    reason = "shared by several test binaries that each use a subset"
+)]
+#[path = "support/shipped_atlas.rs"]
+mod shipped_atlas;
 #[path = "support/shot_ready.rs"]
 mod shot_ready;
 
@@ -95,8 +102,10 @@ const VIEWER: PlayerId = PlayerId(0);
 const SETTLE_FRAMES: u32 = 3;
 /// Frames the camera's look height must hold still before the first shot.
 const STILL_CAMERA_FRAMES: u32 = 3;
-/// Distances from the camera's target, in world units, at which the units are placed.
-const SPOT_DISTANCES: [f32; 5] = [4.0, 5.0, 6.0, 7.0, 3.0];
+/// Distances from the camera's target, in world units, at which the units are placed, nearest
+/// preferred. The skirmish's viewer starts near a map corner, so half of each ring is off the map
+/// and the outer rings hold the units the inner ones cannot (one per mode, B-431).
+const SPOT_DISTANCES: [f32; 8] = [4.0, 5.0, 6.0, 7.0, 3.0, 8.0, 9.0, 10.0];
 /// Clearance around a spot, in world units, from any unit, structure or resource node.
 const SPOT_CLEARANCE: f32 = 3.0;
 /// A unit's patch is the square around its projected sphere, this many radii from its centre.
@@ -106,8 +115,35 @@ const CROP_SCALE: u32 = 3;
 
 /// A pixel counts as changed when one of its channels moves by more than this, in levels of 255.
 const CHANGE_LEVEL: u8 = 12;
-/// Share of a unit's patch its mode atlas must change between the default and the settled shot.
-const CHANGED_SHARE: f64 = 0.15;
+/// Share of the change its own atlas files promise that a unit's patch must show between the
+/// default and the settled shot. One half: the patch is a square around the sphere, the dome
+/// shading and the terrain behind a translucent atlas blur and hide part of what the flat frames
+/// differ in, and the frame shown is one of many the idle loops cycle through, so the bar leaves
+/// that margin but still fails a mode that renders nothing (zero change) or a different atlas.
+const RENDERED_OF_EXPECTED: f64 = 0.5;
+/// Smallest share of the footprint the shipped default and mode idle frames must differ in for
+/// a mode atlas to be testable at all. Below it the atlas equals its default, which is a data
+/// error of the media (a mode that looks like no mode), and the test says so instead of
+/// demanding a change the files do not contain. Half a percent is about 20 pixels of a
+/// [`COMPARE_SIZE`] frame, under the least share of the subtlest shipped mode atlas (about 1.5
+/// percent) and far above the noise of two encodings of one picture, which is zero at this size.
+const EXPECTED_SHARE_FLOOR: f64 = 0.005;
+/// Level of grey, in levels of 255, over which the atlas frames are composited before they are
+/// compared: the bubble is drawn over the terrain, so what changes is what the viewer sees of
+/// the translucent frame, not its colour under zero alpha.
+const BACKDROP_LEVEL: u8 = 128;
+/// Side, in pixels, of the square every atlas frame is resampled to before frames are compared.
+/// A mode atlas may be baked at another frame size than its default atlas, and a share of the
+/// footprint is the same share at any size. 64 is about what a unit's patch measures on screen
+/// here (40 to 76 pixels): finer comparisons count edge differences between two separately
+/// filmed clips that the screen blurs away. Measured on lavapipe at this size, the least pair of
+/// idle frames promises 2.8 percent for the high-impact atlas, which renders 2.8.
+const COMPARE_SIZE: u32 = 64;
+/// Every this-many-th frame of the default and the mode idle loops is compared with every
+/// this-many-th frame of the other, so the expectation is the least change any pair of frames
+/// the clocks could show promises (the shot's phase is not fixed) at a cost of a few dozen pair
+/// comparisons instead of the whole product of two loops.
+const FRAME_STRIDE: usize = 6;
 
 /// The three shots, in order.
 const SHOTS: [&str; 3] = ["default", "morphing", "settled"];
@@ -126,6 +162,8 @@ struct UnitShot {
 struct PoseReport {
     /// `<slug>-<mode>` of each staged unit.
     atlases: Vec<String>,
+    /// Name of each staged unit's default atlas, parallel to `atlases`.
+    default_atlases: Vec<String>,
     /// Each unit's patch in physical window pixels, `[left, top, right, bottom]` (exclusive).
     patches: Vec<[u32; 4]>,
     /// Per shot, per unit.
@@ -174,23 +212,126 @@ fn units_show_their_mode_atlas_while_they_morph_and_once_they_settle() -> TestRe
         Ok(image::open(directory.path().join(format!("{name}.png")))?.to_rgb8())
     };
     let images = [shot(SHOTS[0])?, shot(SHOTS[1])?, shot(SHOTS[2])?];
-    for (atlas, patch) in report.atlases.iter().zip(&report.patches) {
+    // Every atlas is measured, and the evidence written, before a failure is reported.
+    let textures = assets().join("textures");
+    let mut unchanged = Vec::new();
+    for ((atlas, default_atlas), patch) in report
+        .atlases
+        .iter()
+        .zip(&report.default_atlases)
+        .zip(&report.patches)
+    {
         let pixels = patch_pixels(*patch, &images[0]);
         assert!(pixels > 100, "{atlas}: the patch is on screen: {report:?}");
         let changed = changed_pixels(&images[0], &images[2], *patch);
+        let expected = expected_change_share(&textures, default_atlas, atlas)?;
         eprintln!(
-            "driver {}: {atlas} patch {patch:?} of {pixels} pixels; default vs settled: {changed} changed",
+            "driver {}: {atlas} patch {patch:?} of {pixels} pixels; default vs settled: {changed} changed, \
+             its atlas files promise {expected:.4} of the footprint",
             gpu_run::selected_driver().driver,
         );
-        assert!(
-            changed as f64 >= CHANGED_SHARE * pixels as f64,
-            "{atlas}: settling in the mode changed only {changed} of {pixels} pixels"
-        );
+        if let Err(reason) = judge(atlas, changed as f64 / pixels as f64, expected) {
+            unchanged.push(reason);
+        }
     }
     if let Some(evidence) = std::env::var_os(EVIDENCE_VAR) {
         write_evidence(Path::new(&evidence), &report, &images)?;
     }
+    assert!(unchanged.is_empty(), "{unchanged:#?}");
     Ok(())
+}
+
+/// Whether a unit's rendered change fits what its atlas files promise.
+///
+/// `rendered` is the share of the unit's screen patch that changed between the default and the
+/// settled shot, `expected` the share of the frame footprint in which its shipped default and mode
+/// idle frames differ ([`expected_change_share`]).
+///
+/// # Errors
+/// The failure text: an atlas that does not differ from its default by [`EXPECTED_SHARE_FLOOR`]
+/// (a data error of the media, whatever the render does), or a render that changed less than
+/// [`RENDERED_OF_EXPECTED`] of the expectation, zero included.
+fn judge(atlas: &str, rendered: f64, expected: f64) -> Result<(), String> {
+    if expected < EXPECTED_SHARE_FLOOR {
+        return Err(format!(
+            "{atlas}: DATA ERROR: the mode atlas differs from its default atlas in only {expected:.4} \
+             of the footprint (floor {EXPECTED_SHARE_FLOOR}), a mode that looks like no mode"
+        ));
+    }
+    if rendered < RENDERED_OF_EXPECTED * expected {
+        return Err(format!(
+            "{atlas}: settling in the mode changed {rendered:.4} of the patch, under \
+             {RENDERED_OF_EXPECTED} of the {expected:.4} its atlas files promise"
+        ));
+    }
+    Ok(())
+}
+
+/// The least share of the frame's pixels in which a default idle frame and a mode idle frame
+/// differ, over every [`FRAME_STRIDE`]-th frame of the two idle loops.
+///
+/// The frames are the shipped files' own texels ([`shipped_atlas::ShippedAtlas`], admission's
+/// path), each composited over [`BACKDROP_LEVEL`] grey, resampled to [`COMPARE_SIZE`] and compared
+/// by [`CHANGE_LEVEL`].
+///
+/// # Errors
+/// A missing file or an atlas without an idle loop.
+fn expected_change_share(
+    textures: &Path,
+    default_atlas: &str,
+    mode_atlas: &str,
+) -> TestResult<f64> {
+    let default = idle_frames(textures, default_atlas)?;
+    let mode = idle_frames(textures, mode_atlas)?;
+    let mut least = f64::INFINITY;
+    for a in &default {
+        for b in &mode {
+            least = least.min(frame_difference_share(a, b));
+        }
+    }
+    Ok(least)
+}
+
+/// Every [`FRAME_STRIDE`]-th frame of atlas `name`'s idle loop, composited over the backdrop and
+/// resampled to [`COMPARE_SIZE`].
+fn idle_frames(textures: &Path, name: &str) -> TestResult<Vec<image::RgbImage>> {
+    let atlas = shipped_atlas::ShippedAtlas::load(textures, name)?;
+    let idle = atlas
+        .metadata()
+        .actions
+        .get(&sim_types::AnimState::Idle)
+        .ok_or_else(|| format!("{name}: no idle loop"))?;
+    (idle.start_frame..idle.start_frame + idle.frame_count)
+        .step_by(FRAME_STRIDE)
+        .map(|layer| {
+            Ok(image::imageops::resize(
+                &over_backdrop(&atlas.full_frame(layer)?),
+                COMPARE_SIZE,
+                COMPARE_SIZE,
+                image::imageops::FilterType::Triangle,
+            ))
+        })
+        .collect()
+}
+
+/// `frame` composited over [`BACKDROP_LEVEL`] grey (straight alpha).
+fn over_backdrop(frame: &image::RgbaImage) -> image::RgbImage {
+    image::RgbImage::from_fn(frame.width(), frame.height(), |x, y| {
+        let [red, green, blue, alpha] = frame.get_pixel(x, y).0;
+        let blend = |channel: u8| {
+            let mixed = u32::from(channel) * u32::from(alpha)
+                + u32::from(BACKDROP_LEVEL) * (255 - u32::from(alpha));
+            // invariant: a weighted mean of two levels with weights summing to 255 is at most 255.
+            u8::try_from(mixed / 255).expect("invariant: a mean of two levels fits a level")
+        };
+        image::Rgb([blend(red), blend(green), blend(blue)])
+    })
+}
+
+/// Share of the pixels in which `a` and `b` differ by more than [`CHANGE_LEVEL`] in a channel.
+fn frame_difference_share(a: &image::RgbImage, b: &image::RgbImage) -> f64 {
+    let whole = [0, 0, a.width(), a.height()];
+    changed_pixels(a, b, whole) as f64 / f64::from(a.width() * a.height())
 }
 
 /// Writes the shots and an enlarged crop of every unit's patch in every shot to `directory`.
@@ -256,6 +397,44 @@ fn changed_pixels(a: &image::RgbImage, b: &image::RgbImage, patch: [u32; 4]) -> 
         .count()
 }
 
+#[test]
+fn a_render_is_judged_against_what_its_own_atlas_promises() {
+    assert!(
+        judge("subtle", 0.03, 0.05).is_ok(),
+        "a subtle mode that shows it passes"
+    );
+    assert!(judge("strong", 0.55, 0.60).is_ok());
+    assert!(
+        judge("dead", 0.0, 0.05).is_err(),
+        "a mode that renders nothing fails whatever it promises"
+    );
+    assert!(
+        judge("dead", 0.0, 0.60).is_err(),
+        "zero change fails for a strong atlas too"
+    );
+    assert!(
+        judge("faint", 0.01, 0.60).is_err(),
+        "a render far under its promise fails"
+    );
+    let data_error = judge("same", 0.30, EXPECTED_SHARE_FLOOR / 2.0).expect_err("a data error");
+    assert!(data_error.contains("DATA ERROR"), "{data_error}");
+}
+
+#[test]
+fn frames_are_compared_over_the_backdrop() {
+    let mut transparent = image::RgbaImage::new(4, 4);
+    // Colours under zero alpha differ but show the same backdrop.
+    transparent.put_pixel(1, 1, image::Rgba([255, 0, 0, 0]));
+    let blank = image::RgbaImage::new(4, 4);
+    let (a, b) = (over_backdrop(&transparent), over_backdrop(&blank));
+    assert!(frame_difference_share(&a, &b) < f64::EPSILON);
+    let mut opaque = blank.clone();
+    opaque.put_pixel(2, 2, image::Rgba([255, 255, 255, 255]));
+    opaque.put_pixel(3, 3, image::Rgba([0, 0, 0, 255]));
+    let share = frame_difference_share(&over_backdrop(&opaque), &b);
+    assert!((share - 2.0 / 16.0).abs() < 1e-9, "{share}");
+}
+
 // ---------------------------------------------------------------------------------------------
 // The child
 // ---------------------------------------------------------------------------------------------
@@ -286,6 +465,8 @@ struct Staged {
     mode_name: String,
     mode_index: u8,
     atlas: String,
+    /// The slug of the unit's default atlas.
+    default_atlas: String,
     id: Option<EntityId>,
 }
 
@@ -303,9 +484,14 @@ fn published_tick(session: &BattleSession) -> u32 {
     session.published().map_or(0, |published| published.tick)
 }
 
-/// One unit for every catalog mode whose atlas ships.
+/// One unit for every catalog mode name whose atlas ships: the first unit, in catalog order, of
+/// each mode (burrowed, siege, ...) whose mode ability needs no upgrade. Mode hand-in v2 shipped 27 mode atlases, more units than the
+/// open ground in sight of one camera holds apart (B-431); every atlas's files are admitted at
+/// startup (`client::media::load_registry`) and checked by `asset_baker`'s `mode_media_tests`,
+/// so the render path of each mode is what this child proves.
 fn staged_units(world: &SimWorld) -> Vec<Staged> {
     let textures = assets().join("textures");
+    let mut modes_seen = std::collections::BTreeSet::new();
     world
         .catalog
         .archetypes()
@@ -324,10 +510,21 @@ fn staged_units(world: &SimWorld) -> Vec<Staged> {
                         mode_name: mode.mode_name.clone(),
                         mode_index: u8::try_from(index).expect("few modes"),
                         atlas,
+                        default_atlas: arch.slug.clone(),
                         id: None,
                     })
             })
         })
+        // A mode ability an upgrade unlocks (the researched Burrow) is locked in a fresh
+        // skirmish; the first unit of each mode whose ability is unlocked for the viewer is staged.
+        .filter(|staged| {
+            world.catalog.get(staged.unit_type).is_ok_and(|arch| {
+                client::battle_pipeline::commands::mode_ability_index(arch, &staged.mode_name)
+                    .and_then(|index| arch.abilities.get(usize::from(index)))
+                    .is_some_and(|ability| world.is_ability_unlocked(arch, VIEWER, &ability.name))
+            })
+        })
+        .filter(|staged| modes_seen.insert(staged.mode_name.clone()))
         .collect()
 }
 
@@ -363,15 +560,26 @@ fn find_spot(world: &SimWorld, fog: &BattleFog, around: Vec2) -> Vec2 {
         });
         units && nodes
     };
-    SPOT_DISTANCES
-        .iter()
-        .flat_map(|distance| {
+    let candidates = || {
+        SPOT_DISTANCES.iter().flat_map(move |distance| {
             (0..16).map(move |step| {
                 around + Vec2::from_angle(step as f32 * std::f32::consts::TAU / 16.0) * *distance
             })
         })
+    };
+    candidates()
         .find(|point| open(world, *point) && clear(*point) && fog.sees(point.x, point.y))
-        .expect("the start area has open ground in sight")
+        .unwrap_or_else(|| {
+            let count = |test: &dyn Fn(Vec2) -> bool| candidates().filter(|p| test(*p)).count();
+            panic!(
+                "the start area has open ground in sight: around {around}, of {} candidates {} \
+                 open, {} clear, {} in sight",
+                candidates().count(),
+                count(&|p| open(world, p)),
+                count(&clear),
+                count(&|p| fog.sees(p.x, p.y)),
+            )
+        })
 }
 
 /// Spawns the staged units and holds every other unit of the viewer in place.
@@ -390,6 +598,11 @@ fn stage_units(staging: &mut Staging, session: &mut BattleSession, fog: &BattleF
         .units
         .iter()
         .map(|unit| unit.atlas.clone())
+        .collect();
+    staging.report.default_atlases = staging
+        .units
+        .iter()
+        .map(|unit| unit.default_atlas.clone())
         .collect();
     let world = session.world().expect("a ready session has a world");
     let own: Vec<EntityId> = world
@@ -415,16 +628,45 @@ fn order_modes(staging: &Staging, session: &mut BattleSession) {
     for unit in &staging.units {
         let id = unit.id.expect("staged");
         let (world, queue) = session.world_and_commands();
+        let world = world.expect("a ready session has a world");
+        // A zoned mode (the defender mode) is entered on a point: the unit's own position.
+        let zoned = world
+            .catalog
+            .get(unit.unit_type)
+            .ok()
+            .and_then(|arch| arch.modes.get(usize::from(unit.mode_index)))
+            .is_some_and(|mode| mode.zone.is_some());
+        let point = zoned
+            .then(|| world.entities.get(&id).map(|entity| entity.position))
+            .flatten();
         queue
             .submit_mode_switch(
-                world.expect("a ready session has a world"),
+                world,
                 VIEWER,
                 &[id],
                 &unit.mode_name,
-                (ModeDirection::Enter, None),
+                (ModeDirection::Enter, point),
                 false,
             )
-            .expect("the client admits the mode switch for a fresh unit of the viewer");
+            .unwrap_or_else(|error| {
+                let admission = world.catalog.get(unit.unit_type).ok().and_then(|arch| {
+                    client::battle_pipeline::commands::mode_ability_index(arch, &unit.mode_name)
+                        .map(|index| {
+                            world.switch_order_admission(
+                                id,
+                                index,
+                                ModeDirection::Enter,
+                                point,
+                                false,
+                            )
+                        })
+                });
+                panic!(
+                    "the client admits the mode switch into {} for a fresh unit of the viewer: \
+                     {error:?} (simulation admission {admission:?})",
+                    unit.atlas
+                )
+            });
     }
 }
 

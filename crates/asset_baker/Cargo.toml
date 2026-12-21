@@ -20,7 +20,7 @@ thiserror.workspace = true
 serde.workspace = true
 ron.workspace = true
 image.workspace = true
-clap = { version = "4.5", features = ["derive"] }
+clap = { version = "4.5", features = ["derive", "env"] }
 tempfile = "3.17"
 sim_types.workspace = true
 sim_map.workspace = true
@@ -31,8 +31,18 @@ serde_json = "1.0"
 base64 = "0.22"
 blake3 = "1.8.7"
 sha2 = "0.10"
+# GPU texture files (plan 2026-12-16-flipbook-media-memory, D-2): the BC7 encoder (pure Rust,
+# deterministic across SIMD levels and machines, MIT/Apache-2.0), a BC7 decoder for the bars
+# (MIT), and Zstandard supercompression (libzstd, BSD-3-Clause).
+texture-compressor = "0.2.4"
+bcdec_rs = "0.2.1"
+zstd = "0.13"
 
 [dev-dependencies]
 tempfile = "3.17"
+# The KTX2 parser and Zstandard decoder Bevy's loader uses: the round-trip tests read the
+# baker's files with them, as the client will.
+ktx2 = "0.3.0"
+ruzstd = "0.7.3"
 # The shipped catalogs, embedded for tests only; the baker loads them from disk.
 sim_fixtures.workspace = true

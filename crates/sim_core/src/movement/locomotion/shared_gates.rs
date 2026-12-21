@@ -221,15 +221,16 @@ impl SimWorld {
                     }))
             }
             Some(UnitOrder::CastAbility { .. } | UnitOrder::SwitchMode { .. }) => {
-                self.cast_motion(actor, policy)
+                self.shared_cast_motion(actor, policy)
             }
             _ => Ok(SharedMotion::Order),
         }
     }
 
-    /// A cast or switch at the front: the shipped `walking_goal` cast branch and
+    /// A cast or switch at the front: the shipped `walking_goal` cast branch (`cast_motion`, with
+    /// a committed healer's `healer_motion`, plan `2026-12-16-heal-and-repair` D-5) and
     /// `switch_motion`, their answers turned into data.
-    fn cast_motion(
+    fn shared_cast_motion(
         &self,
         actor: &Entity,
         policy: MotionPolicy,
@@ -237,6 +238,13 @@ impl SimWorld {
         let entry = self.motion_entry(actor.id)?;
         let proposal = MotionProposal::new(actor, policy);
         let flow = match actor.order_queue.front() {
+            Some(&UnitOrder::CastAbility {
+                ability_index,
+                target_pos,
+                target_entity,
+            }) if actor.heals_by_front_order() => {
+                self.healer_motion(entry, actor, ability_index, target_entity, proposal)?
+            }
             Some(&UnitOrder::CastAbility {
                 ability_index,
                 target_pos,
@@ -290,7 +298,8 @@ impl SimWorld {
     /// Runs a prepared cast with the shipped success edits (plan
     /// `2026-11-10-spellcaster-mechanics` D-7, `2026-12-14-cast-facing` D-2): a halting caster's
     /// turn lands first; on success the actor's tick-start position becomes `origin` (where it
-    /// stood before the cast), an air caster's funnel is cleared, and the order is popped. A
+    /// stood before the cast), an air caster's funnel is cleared, and the order is completed (popped, unless a committed
+    /// healing keeps it). A
     /// refused cast is reported and the order kept. `layer` is the caster's movement layer.
     pub(crate) fn attempt_prepared_cast(
         &mut self,
@@ -315,7 +324,9 @@ impl SimWorld {
                     if layer == MovementLayer::Air {
                         actor.current_funnel_waypoints.clear();
                     }
-                    actor.order_queue.pop_front();
+                    // A committed healing keeps its order (plan `2026-12-16-heal-and-repair`
+                    // D-4).
+                    actor.complete_cast_order();
                 }
             }
             Err(source) => self.report_movement_invariant(source),

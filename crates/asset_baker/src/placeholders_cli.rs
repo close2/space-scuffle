@@ -20,7 +20,9 @@
 
 use asset_baker::ledger;
 use asset_baker::media_audit::{audit_media, AuditInputs};
-use asset_baker::placeholders::{install, PlaceholderList, PLACEHOLDER_LIST_FILE};
+use asset_baker::placeholders::{
+    companion_problems, install, PlaceholderList, PLACEHOLDER_LIST_FILE,
+};
 use asset_baker::prompts::MediaStyle;
 use asset_baker::provenance::{self, MediaRepository, RequiredSet};
 use clap::{Args, Subcommand};
@@ -111,7 +113,8 @@ pub fn run(assets: Option<&Path>, command: PlaceholdersCommand) -> RunResult {
         }
         PlaceholdersCommand::Check(_) => {
             let report = audit_media(&root, catalog, &inputs);
-            let problems = report.placeholder_problems(Some(&list));
+            let mut problems = report.placeholder_problems(Some(&list));
+            problems.extend(companion_problems(&root, &list));
             let count = report.interim_placeholders().count();
             let retained = report
                 .mode_entries

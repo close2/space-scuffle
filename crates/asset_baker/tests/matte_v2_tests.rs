@@ -35,6 +35,7 @@ use asset_baker::matte_check::{
 use asset_baker::matte_reference::ReferenceFrame;
 use asset_baker::prompts::SeamRepair;
 use asset_baker::provenance::MediaProvenance;
+use asset_baker::publishable_actions;
 use asset_baker::{BakerError, MediaStyle, SliceKey};
 use sim_types::enums::AnimState;
 use std::collections::BTreeMap;
@@ -145,6 +146,7 @@ fn bake_dark_case(case: DarkCase, matte: &MatteSpec) -> Result<(), BakerError> {
         size: 128,
         fps: common::loop_clip::CLIP_FPS,
         framing: asset_baker::BakeFraming::CenterCrop,
+        budget: asset_baker::frame_budget::AtlasFrameBudget::LAYER_LIMIT_ONLY,
     };
     let out = tempfile::tempdir().expect("tempdir");
     bake_slices_with_matte(
@@ -394,6 +396,7 @@ fn a_letterboxed_keyed_clip_has_transparent_bars() {
         framing: asset_baker::BakeFraming::Letterbox {
             feather_permille: 30,
         },
+        budget: asset_baker::frame_budget::AtlasFrameBudget::LAYER_LIMIT_ONLY,
     };
     let style = shipped_style();
     let baked = bake_slices_with_matte(
@@ -1583,8 +1586,7 @@ fn letterboxed_identity(style: &MediaStyle) -> String {
     let slug = catalog
         .archetypes()
         .find(|archetype| {
-            let idle = catalog
-                .publishable_actions(archetype)
+            let idle = publishable_actions(&catalog, archetype)
                 .iter()
                 .any(|state| state == AnimState::Idle);
             let framing = style.framing.framing_for(&archetype.slug, &archetype.shape);
@@ -1848,12 +1850,13 @@ fn t12_the_cross_faded_frames_are_the_keyed_source_frames_blended() {
         size: record.bake.frame_size,
         fps: record.bake.fps,
         framing: record.bake.framing,
+        budget: asset_baker::rebake::rebake_budget(&style.frame_budget, &record, None),
     };
     let source = asset_baker::ffmpeg_importer::decode_repaired_source(
         Path::new("/usr/bin/ffmpeg"),
         &root.path().join("videos").join(&idle.clip),
         spec,
-        asset_baker::ffmpeg_importer::frames_per_state(spec.size, record.states.len()),
+        spec.budget.frames_per_state(record.states.len()),
         "t12",
         asset_baker::rebake::seams_for(&style, &record)
             .get(&AnimState::Idle)

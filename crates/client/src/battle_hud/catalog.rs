@@ -507,6 +507,9 @@ fn autocast_commands(
                             if mode_name == name)
                     })
                     .and_then(|ability| unlock_of(archetype, &ability.name, upgrades)),
+                // A healer's autocast unlocks with its cast (plan `2026-12-16-heal-and-repair`
+                // D-6).
+                AutocastSource::Ability(name) => unlock_of(archetype, name, upgrades),
                 AutocastSource::Morph(_) => archetype
                     .capabilities
                     .morphs

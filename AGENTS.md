@@ -21,6 +21,8 @@ document, test and scale a large, real-time, deterministic project in Rust.
   - `expect` is permitted only when the immediately preceding code guarantees the invariant, and its message starts
     with `invariant:` and states it. [CI: clippy, C10]
   - A fallible result is never discarded with `let _ =` in the simulation crates. [CI: C12]
+- **Never read, print or commit the .env files or the tmp directory in the repository root:** they hold real
+  credentials. [Procedure]
 
 ### 1.2 Zero Fake Assets, Procedural Stand-Ins, or Silent Workarounds
 - **Never fake media or systems in code.** When a task requires real video (e.g. Veo `.mp4` animations), real 3D
@@ -174,7 +176,7 @@ the machine also has software Vulkan (`lavapipe`). Every agent follows these rul
 driver, memory and disk details of [`docs/guides/gpu-and-disk.md`](docs/guides/gpu-and-disk.md):
 
 - **The physical GPU is for speed and GPU performance only (Q0250).** Correctness work (GPU tests, visual checks,
-  validation runs) may run on software Vulkan (`lavapipe`), which needs no lock. Use the physical GPU where it
+  validation runs) may run on software Vulkan (`lavapipe`), which needs no GPU lock (the test harness serializes its own `lavapipe` children). Use the physical GPU where it
   makes a run faster or where real GPU performance is measured (frame budgets, performance captures, tests that
   assert a GPU-time budget); such a run or test names the physical GPU and never measures `lavapipe` as if it were
   the GPU.
@@ -185,9 +187,12 @@ driver, memory and disk details of [`docs/guides/gpu-and-disk.md`](docs/guides/g
 - **GPU tests choose their driver through `crates/client/tests/support/gpu_run.rs`:** correctness children on the
   driver the guide names, physical children on the RX 580, each physical child under the GPU lock taken by the
   harness. Run `cargo test --workspace` as it is and never wrap it in `with-gpu-lock`.
-- **Run one `cargo gate` or workspace `cargo test` at a time across all worktrees.** Wrap any workspace
-  `cargo test` outside `cargo gate` in `flock ~/scratch/gate.lock`, and start other heavy runs only within the
-  memory headroom the guide names.
+- **Gates take the gate lock by priority (owner decision Q0252).** `cargo gate` queues for `~/scratch/gate.lock`
+  across all worktrees and is served landings (`merge`) first, then `quick`, then `package` and `full`. One `quick`
+  gate may run beside a `package` or `full` gate while the slice's anonymous memory stays below the guide's
+  threshold; never two `package` gates, and nothing beside a `merge` gate. Run any workspace `cargo test` outside
+  `cargo gate` as `cargo gate lock -- …` (it queues as a `package` gate), and start other heavy runs only within
+  the memory headroom the guide names.
 - **Hot build output goes on the home disk; large files go on `~/scratch`.** Every agent worktree builds into
   `CARGO_TARGET_DIR=/home/spacescuffle/cargo-target/<worktree-name>`; large logs, captures, rendered sheets,
   corpora and gate stamps belong under `~/scratch`. Remove a worktree and its target directory once its branch is

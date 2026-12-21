@@ -3,7 +3,7 @@
 //!
 //! # Responsibility
 //! For each requested identity, lists exactly the animation states the simulation can publish
-//! for it ([`sim_core::UnitCatalog::publishable_actions`]), Idle first, and decides per clip
+//! for it ([`crate::published_actions::publishable_actions`]), Idle first, and decides per clip
 //! whether to reuse an installed clip, resume a recorded operation, leave a download awaiting
 //! review, or generate (a first attempt or a regeneration). It composes each clip's prompt,
 //! resolves its start picture, decides from the loop policy whether the request also pins the
@@ -38,6 +38,7 @@ use crate::prompts::{
     build_action_prompt, check_keyframe, check_negative_prompt, check_pin, check_prompt,
     ActionSource, ComposedPrompt, KeyframeSource, MediaStyle, PromptIssue, PromptProblem,
 };
+use crate::published_actions::publishable_actions;
 use crate::veo_client::VeoParameters;
 use sim_types::enums::AnimState;
 use std::collections::BTreeMap;
@@ -317,7 +318,7 @@ pub fn published_states(
     filter: Option<&[AnimState]>,
 ) -> Result<Vec<AnimState>, BakerError> {
     let archetype = crate::veo_client::exact_catalog_archetype(slug, catalog)?;
-    let published = catalog.publishable_actions(archetype);
+    let published = publishable_actions(catalog, archetype);
     let names = || {
         published
             .iter()

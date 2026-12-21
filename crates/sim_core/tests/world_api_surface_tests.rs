@@ -31,12 +31,12 @@ use sim_core::{
     calculate_splash_damage_upgraded, check_cluster_arrival, compute_concave_arc_steering,
     compute_push_displacement, compute_unified_local_steering, compute_world_checksum,
     is_in_weapon_range, is_threat_to, is_within_firing_arc, resolve_push_interaction,
-    step_entity_weapon, ActionSet, ActiveBuff, ActiveProjectile, AttackRate, Cargo,
-    DamageResolution, Entity, InvalidAttackRate, InvalidBuffAttackRate, MovementMemory,
-    PushEntityParams, SimCoreError, SimResult, SimulationDiagnostic, SpatialHashGrid, SplashSpec,
-    SteeringObstacle, TargetPriorityKey, TechTreeValidator, UnitArchetype, UnitCatalog, UnitTask,
-    UpgradeCatalog, UpgradeDef, UpgradeId, WeaponPhase, WeaponSpec, WeaponTarget, GRID_HEIGHT,
-    GRID_WIDTH, MIN_DAMAGE_CLAMP, SPATIAL_CELL_SIZE,
+    step_entity_weapon, ActiveBuff, ActiveProjectile, AttackRate, Cargo, DamageResolution, Entity,
+    InvalidAttackRate, InvalidBuffAttackRate, MovementMemory, PushEntityParams, SimCoreError,
+    SimResult, SimulationDiagnostic, SpatialHashGrid, SplashSpec, SteeringObstacle,
+    TargetPriorityKey, TechTreeValidator, UnitArchetype, UnitCatalog, UnitTask, UpgradeCatalog,
+    UpgradeDef, UpgradeId, WeaponPhase, WeaponSpec, WeaponTarget, GRID_HEIGHT, GRID_WIDTH,
+    MIN_DAMAGE_CLAMP, SPATIAL_CELL_SIZE,
 };
 use sim_map::{Pathfinder, PlayerVisionMap, SimMap};
 use sim_types::Supply;
@@ -168,7 +168,6 @@ const _: PhantomData<UnitTask> = PhantomData;
 const _: PhantomData<WeaponPhase> = PhantomData;
 const _: PhantomData<SimCoreError> = PhantomData;
 const _: PhantomData<SimResult<()>> = PhantomData;
-const _: PhantomData<ActionSet> = PhantomData;
 const _: PhantomData<PushEntityParams> = PhantomData;
 const _: PhantomData<SpatialHashGrid> = PhantomData;
 const _: PhantomData<SteeringObstacle> = PhantomData;

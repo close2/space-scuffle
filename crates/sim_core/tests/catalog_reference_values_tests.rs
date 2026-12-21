@@ -7444,7 +7444,7 @@ fn stopping_options_follow_starcraft() {
 /// ability, `stops_without_deceleration`, `casts_while_moving`, source. The last writer of each
 /// flag along the layer chain `core → liberty → libertymulti → swarm → swarmmulti → void →
 /// voidmulti → balancemulti`.
-const SC2_CAST_STOPPING: [(&str, &str, bool, bool, &str); 11] = [
+const SC2_CAST_STOPPING: [(&str, &str, bool, bool, &str); 13] = [
     (
         "Battlecruiser",
         "Singularity Cannon",
@@ -7522,6 +7522,21 @@ const SC2_CAST_STOPPING: [(&str, &str, bool, bool, &str); 11] = [
         false,
         "QueenBuild (CAbilBuild): no flag",
     ),
+    // Plan `2026-12-16-heal-and-repair` D-8: the healers.
+    (
+        "Medivac",
+        "Heal",
+        true,
+        true,
+        "MedivacHeal: liberty AbilData:1272-1300 (NoDeceleration, AllowMovement)",
+    ),
+    (
+        "SCV",
+        "Repair",
+        false,
+        false,
+        "Repair: neither flag, liberty AbilData:1136-1164",
+    ),
 ];
 
 /// P-9 (plan `2026-12-07-ability-no-deceleration` §6): every targeted cast of a shipped unit
@@ -7575,8 +7590,10 @@ fn cast_stopping_flags_follow_starcraft() {
 /// `StarCraft` II 5.0.14's autocast abilities that have a modelled analogue (plan
 /// `2026-12-07-autocast-toggle` §2.1, §2.3): analogue, source (`None` for the attack dash, else
 /// the morph target's analogue), button name, `AutoCastOn`, source. Amendment 1 adds the
-/// Baneling's Enable Building Attack toggle, a switch of the same kind (no target; off).
-const SC2_AUTOCASTS: [(&str, Option<&str>, &str, bool, &str); 3] = [
+/// Baneling's Enable Building Attack toggle, a switch of the same kind (no target; off). Plan
+/// `2026-12-16-heal-and-repair` D-6, D-8 adds the Medivac's Heal (on) and the SCV's Repair (off),
+/// healer abilities (no target).
+const SC2_AUTOCASTS: [(&str, Option<&str>, &str, bool, &str); 5] = [
     (
         "Zealot",
         None,
@@ -7598,6 +7615,20 @@ const SC2_AUTOCASTS: [(&str, Option<&str>, &str, bool, &str); 3] = [
         false,
         "VolatileBurstBuilding: libertymulti AbilData:269-284 (Toggle :277); off at creation, \
          voidmulti UnitData:2191",
+    ),
+    (
+        "Medivac",
+        None,
+        "Heal",
+        true,
+        "MedivacHeal: liberty AbilData:1272-1300 (AutoCast, AutoCastOn)",
+    ),
+    (
+        "SCV",
+        None,
+        "Auto-Repair",
+        false,
+        "Repair: liberty AbilData:1136-1164 (AutoCast without AutoCastOn)",
     ),
 ];
 
@@ -7642,7 +7673,8 @@ fn autocasts_follow_starcraft() {
         let authored_target = match &spec.source {
             sim_types::AutocastSource::AttackDash
             | sim_types::AutocastSource::AcquireExcluded
-            | sim_types::AutocastSource::LeaveMode(_) => None,
+            | sim_types::AutocastSource::LeaveMode(_)
+            | sim_types::AutocastSource::Ability(_) => None,
             sim_types::AutocastSource::Morph(slug) => catalog.get_by_slug(slug).map(analogue),
         };
         assert_eq!(

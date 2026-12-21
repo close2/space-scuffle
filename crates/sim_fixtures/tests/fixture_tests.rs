@@ -295,11 +295,14 @@ use std::path::PathBuf;
 /// each entity's merge and cast holds, each effect context's cast point and the merge command's
 /// tag are hashed; behaviour unchanged (WP5's trace-identity probe, all of them unhashed at
 /// schema 93, reproduces the previous value).
-/// Re-pinned for checksum schema 98 (plan `2026-12-20-cleanroom-movement` WP-C2, 94 -> 98; again
-/// at WP-C5, whose memory fields add constant default bytes): each
+/// Re-pinned for checksum schema 98 (plan `2026-12-20-cleanroom-movement` WP-C2, 94 -> 98, with heal-repair's healing (95) also hashed, re-pinned in batch-1220a): each
 /// entity's clean-room memory is hashed; behaviour unchanged (the probe with the memory unhashed
 /// at schema 94 reproduces the previous value).
-const DEFAULT_SANDBOX_CHECKSUM: u64 = 12_710_435_082_390_476_852;
+/// Re-pinned for checksum schema 99 (plan `2026-12-20-cleanroom-movement` landing L-1, 98 -> 99):
+/// the clean-room memory in its built shape (WP-C5 to WP-C7c, Amendment 23's remembered yield) is
+/// hashed; behaviour unchanged (the default pipeline is `Horizon`; the first-difference trace of
+/// landing L-1 moves no position, order or target).
+const DEFAULT_SANDBOX_CHECKSUM: u64 = 4_997_495_339_606_497_837;
 
 fn shipped_catalog_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/catalog")

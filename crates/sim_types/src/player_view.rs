@@ -231,6 +231,24 @@ pub struct PlayerView {
     /// hashed; skipped when empty, so a record without one keeps its serialized bytes.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ability_preps: Vec<AbilityPrepView>,
+    /// The healings the viewer's living, uncarried units perform now, by entity ID (plan
+    /// `2026-12-16-heal-and-repair` §5, D-10): the order line names each one's target. Never
+    /// holds another player's. Presentation output, not hashed; skipped when empty, so a record
+    /// without one keeps its serialized bytes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub healings: Vec<HealingView>,
+}
+
+/// A healing one of the viewer's units performs (plan `2026-12-16-heal-and-repair` §5; 5.0.14
+/// `CEffectCreateHealer`, Heal and Repair).
+#[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct HealingView {
+    /// The healer.
+    pub entity: EntityId,
+    /// Index into its archetype's `abilities` of the healer ability.
+    pub ability_index: u8,
+    /// The unit it restores.
+    pub target: EntityId,
 }
 
 /// One of the viewer's units forming after a merge (plan `2026-12-15-hellbat-archon-battlecruiser`
@@ -345,6 +363,7 @@ impl PlayerView {
         self.channel_states.clear();
         self.forming.clear();
         self.ability_preps.clear();
+        self.healings.clear();
         self.structure_alerts.clear();
         self.salvages.clear();
         self.larva.clear();
@@ -400,6 +419,16 @@ impl PlayerView {
             .binary_search_by_key(&entity, |view| view.entity)
             .ok()
             .and_then(|index| self.ability_preps.get(index))
+    }
+
+    /// The healing the viewer's unit `entity` performs, if the view lists one (plan
+    /// `2026-12-16-heal-and-repair` §5).
+    #[must_use]
+    pub fn healing(&self, entity: EntityId) -> Option<&HealingView> {
+        self.healings
+            .binary_search_by_key(&entity, |view| view.entity)
+            .ok()
+            .and_then(|index| self.healings.get(index))
     }
 
     /// The spell channel the viewer's unit `entity` holds, if the view lists one (plan
@@ -1189,6 +1218,11 @@ mod tests {
                 remaining_ticks: 27,
                 total_ticks: 54,
             }],
+            healings: vec![HealingView {
+                entity: EntityId(43),
+                ability_index: 0,
+                target: EntityId(44),
+            }],
         }
     }
 
@@ -1209,6 +1243,12 @@ mod tests {
         );
         assert!(view.forming_of(EntityId(42)).is_none());
         assert!(view.ability_prep(EntityId(41)).is_none());
+        // Plan `2026-12-16-heal-and-repair` §5: a healing by its healer, nothing by its target.
+        assert_eq!(
+            view.healing(EntityId(43)).map(|healing| healing.target),
+            Some(EntityId(44))
+        );
+        assert!(view.healing(EntityId(44)).is_none());
     }
 
     /// A still render record of entity `id`, as an attack snapshot publishes it.

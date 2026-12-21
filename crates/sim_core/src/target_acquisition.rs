@@ -2534,13 +2534,14 @@ mod melee_scope_tests {
     /// each entity's merge and cast holds, each effect context's cast point and the merge command's
     /// tag are hashed; behaviour unchanged (WP5's trace-identity probe, all of them unhashed at
     /// schema 93, reproduces the previous value).
-    /// Re-pinned for checksum schema 98 (plan `2026-12-20-cleanroom-movement` WP-C2, 94 -> 98; again
-    /// at WP-C5, whose memory fields add constant default bytes): each
+    /// Re-pinned for checksum schema 98 (plan `2026-12-20-cleanroom-movement` WP-C2, 94 -> 98 with heal-repair's healing (95) also hashed, re-pinned in batch-1220a): each
     /// entity's clean-room memory is hashed; behaviour unchanged (the probe with the memory unhashed
-    /// at schema 94 reproduces the previous value). Re-pinned at plan Amendment 23 (B-425), whose
-    /// remembered yield adds one constant default byte per entity; behaviour unchanged (the probe
-    /// with the yield unhashed reproduces the previous value).
-    const SMALL_BATTLE_27_CHECKSUM: u64 = 5_584_264_346_855_475_876;
+    /// at schema 94 reproduces the previous value).
+    /// Re-pinned for checksum schema 99 (plan `2026-12-20-cleanroom-movement` landing L-1, 98 -> 99):
+    /// the clean-room memory in its built shape (WP-C5 to WP-C7c, Amendment 23's remembered yield) is
+    /// hashed; behaviour unchanged (the default pipeline is `Horizon`; the first-difference trace of
+    /// landing L-1 moves no position, order or target).
+    const SMALL_BATTLE_27_CHECKSUM: u64 = 9_620_550_699_616_644_284;
 
     /// Ticks test 3 plays.
     const SMALL_BATTLE_27_TICKS: u32 = 200;

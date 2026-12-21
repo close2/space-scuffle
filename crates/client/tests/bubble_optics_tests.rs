@@ -303,9 +303,9 @@ fn shipped_wgsl_uniform_member_offsets_match_rust_layout() -> Result<(), Box<dyn
         anim_mode,
         anim_offset,
         seed,
-        pad0,
-        pad1,
-        pad2
+        content_origin,
+        content_size,
+        content_frame
     ];
     assert_eq!(*span as usize, size_of::<BubbleUniformGpu>());
     assert_eq!(members.len(), expected.len());

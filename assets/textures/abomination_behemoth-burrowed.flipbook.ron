@@ -1,0 +1,41 @@
+(
+    name: "abomination_behemoth-burrowed",
+    frame_width: 512,
+    frame_height: 512,
+    fps: 15,
+    total_frames: 192,
+    layout: VerticalStrip,
+    actions: {
+        Idle: (
+            start_frame: 0,
+            frame_count: 48,
+            looping: true,
+            hold_last_frame: false,
+            duration_ms: Some(3933),
+        ),
+        Attack: (
+            start_frame: 48,
+            frame_count: 48,
+            looping: false,
+            hold_last_frame: false,
+            duration_ms: Some(4000),
+        ),
+    },
+    morphs: {
+        Enter: (
+            start_frame: 96,
+            frame_count: 48,
+            looping: false,
+            hold_last_frame: true,
+            duration_ms: Some(4000),
+        ),
+        Leave: (
+            start_frame: 144,
+            frame_count: 48,
+            looping: false,
+            hold_last_frame: true,
+            duration_ms: Some(4000),
+        ),
+    },
+    alpha: Straight,
+)

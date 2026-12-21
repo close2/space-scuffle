@@ -9,6 +9,25 @@
 //! and out of the mode ([`Morph`]) in `morphs`. A default atlas has no morphs, and the field is
 //! then neither read nor written, so every manifest baked before it keeps its bytes.
 //!
+//! A **damaged slice** (plan `2026-12-16-damaged-media-state.md`, D-1) is the damaged variant of
+//! a state's clip, which the client shows while a bubble's life is below a threshold read from
+//! data. It is a condition of a state, not a new action (the simulation publishes no "damaged"
+//! action), so it is keyed [`SliceKey::Damaged`]`(state)` and kept in its own map, `damaged`.
+//! Like `morphs`, the map is neither read nor written while empty, so every committed manifest
+//! keeps its bytes. Only a state a living bubble loops through ([`DAMAGED_STATES`]: `Idle`,
+//! `Walk`, `Attack`, `Cast`) has a damaged variant. A damaged slice lives in one of two layouts:
+//! - **packed** into the identity's own atlas (plan D-2 (a)): the base state's slice must then
+//!   be in the same manifest, since a damaged slice without its base could never be shown;
+//! - in a **companion atlas** `<slug>.damaged` (plan Amendment 1, [`damaged_companion_name`]),
+//!   whose manifest has no actions and no morphs, only damaged slices, and whose every base
+//!   state the identity's manifest holds ([`FlipbookAtlasMeta::validate_companion`]). The client
+//!   composes the two into one texture array (plan `2026-12-16-flipbook-media-memory.md`, D-4).
+//!
+//! A mode atlas (one with morphs) never holds a damaged slice.
+//!
+//! Every slice of a manifest, whatever its map, is reached through [`FlipbookAtlasMeta::slices`]
+//! and [`FlipbookAtlasMeta::slice`], so code that treats slices alike needs no per-map match.
+//!
 //! In accordance with the Space Scuffle architectural charter, all action mappings use
 //! deterministic ordered collections ([`BTreeMap`]) to guarantee reproducible serialization
 //! across runs and platform targets. Written files end every line in `\n` on every host.
@@ -102,42 +121,124 @@ impl Morph {
     }
 }
 
-/// What one slice of an atlas shows: an animation state, or a morph of a mode atlas.
+/// The states that may have a damaged variant ([`SliceKey::Damaged`]), in declaration order:
+/// those a living bubble loops through. A foundation shows its build progress instead of a
+/// damaged `Constructing`, and a death plays its own clip instead of a damaged `Die` (plan
+/// `2026-12-16-damaged-media-state.md`, D-1).
+pub const DAMAGED_STATES: [AnimState; 4] = [
+    AnimState::Idle,
+    AnimState::Walk,
+    AnimState::Attack,
+    AnimState::Cast,
+];
+
+/// Suffix of a damaged companion atlas's name ([`damaged_companion_name`]).
+pub const DAMAGED_COMPANION_SUFFIX: &str = ".damaged";
+
+/// The name of the damaged companion atlas of the identity `slug`: `<slug>.damaged` (plan
+/// `2026-12-16-damaged-media-state.md`, Amendment 1). A slug holds no dot, so the name can meet
+/// neither a slug nor a mode atlas `<slug>-<mode>`.
+#[must_use]
+pub fn damaged_companion_name(slug: &str) -> String {
+    format!("{slug}{DAMAGED_COMPANION_SUFFIX}")
+}
+
+/// What one slice of an atlas shows: an animation state, the damaged variant of one, or a morph
+/// of a mode atlas.
 ///
-/// Ordered with every action before every morph, so a bake that packs its clips in key order
-/// lays a mode atlas out as its actions, then its morphs.
+/// Ordered with every action before every damaged variant before every morph, so a bake that
+/// packs its clips in key order lays an atlas out as its actions, then its damaged slices, then
+/// its morphs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum SliceKey {
     /// An animation state the simulation publishes (or the client displays).
     Action(AnimState),
+    /// The damaged variant of a state's clip (plan `2026-12-16-damaged-media-state.md`, D-1),
+    /// shown instead of the state's clip while the bubble's life is below the threshold.
+    Damaged(AnimState),
     /// A morph into or out of the atlas's mode.
     Morph(Morph),
 }
 
 impl SliceKey {
-    /// File-name stem of the slice: the state's (`idle`, `attack`, ...) or the morph's
-    /// (`enter`, `leave`).
+    /// Every slice key, in key order: the six actions, the six damaged variants, the two morphs.
+    ///
+    /// The damaged variants of `Constructing` and `Die` are listed because they are keys (a
+    /// stem parses to them); [`FlipbookAtlasMeta::validate`] refuses them in a manifest.
+    pub const ALL: [Self; 14] = [
+        Self::Action(AnimState::Constructing),
+        Self::Action(AnimState::Idle),
+        Self::Action(AnimState::Walk),
+        Self::Action(AnimState::Attack),
+        Self::Action(AnimState::Cast),
+        Self::Action(AnimState::Die),
+        Self::Damaged(AnimState::Constructing),
+        Self::Damaged(AnimState::Idle),
+        Self::Damaged(AnimState::Walk),
+        Self::Damaged(AnimState::Attack),
+        Self::Damaged(AnimState::Cast),
+        Self::Damaged(AnimState::Die),
+        Self::Morph(Morph::Enter),
+        Self::Morph(Morph::Leave),
+    ];
+
+    /// File-name stem of the slice: the state's (`idle`, `attack`, ...), the damaged variant's
+    /// (`damaged` for `Idle`, the media repository's `<slug>_damaged.mp4`; `damaged_<state>`
+    /// for every other state), or the morph's (`enter`, `leave`).
     #[must_use]
     pub fn stem(self) -> &'static str {
         match self {
             Self::Action(state) => crate::veo_plan::state_slug(state),
+            Self::Damaged(state) => damaged_stem(state),
             Self::Morph(morph) => morph.stem(),
         }
     }
 
-    /// Parses a stem written by [`Self::stem`].
+    /// The state whose per-state data (loop treatment, seam repair) the slice uses: an action's
+    /// own state, or the base state of a damaged variant. `None` for a morph.
+    #[must_use]
+    pub const fn base_state(self) -> Option<AnimState> {
+        match self {
+            Self::Action(state) | Self::Damaged(state) => Some(state),
+            Self::Morph(_) => None,
+        }
+    }
+
+    /// Parses a stem written by [`Self::stem`]. Matching is exact: no shortening is accepted,
+    /// so `damaged` never stands for a longer `damaged_<state>`.
     ///
     /// # Errors
     /// [`UnknownSlice`] for any other text.
     pub fn parse(text: &str) -> Result<Self, UnknownSlice> {
-        Morph::ALL
+        Self::ALL
             .into_iter()
-            .find(|morph| morph.stem() == text)
-            .map(Self::Morph)
-            .or_else(|| crate::veo_plan::parse_state(text).ok().map(Self::Action))
+            .find(|slot| slot.stem() == text)
             .ok_or_else(|| UnknownSlice {
                 name: text.to_string(),
             })
+    }
+
+    /// How audit reasons name the slice: an action's state as `Idle`, a damaged variant as
+    /// `Damaged Idle`, a morph as `Enter`.
+    #[must_use]
+    pub fn label(self) -> String {
+        match self {
+            Self::Action(state) => format!("{state:?}"),
+            Self::Damaged(state) => format!("Damaged {state:?}"),
+            Self::Morph(morph) => format!("{morph:?}"),
+        }
+    }
+}
+
+/// The stem of the damaged variant of `state` ([`SliceKey::stem`]).
+const fn damaged_stem(state: AnimState) -> &'static str {
+    match state {
+        AnimState::Idle => "damaged",
+        AnimState::Walk => "damaged_walk",
+        AnimState::Attack => "damaged_attack",
+        AnimState::Constructing => "damaged_constructing",
+        AnimState::Cast => "damaged_cast",
+        AnimState::Die => "damaged_die",
     }
 }
 
@@ -149,7 +250,10 @@ impl std::fmt::Display for SliceKey {
 
 /// A text that names no slice.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error("unknown slice '{name}'; valid: idle, walk, attack, constructing, cast, die, enter, leave")]
+#[error(
+    "unknown slice '{name}'; valid: idle, walk, attack, constructing, cast, die, damaged, \
+     damaged_walk, damaged_attack, damaged_constructing, damaged_cast, damaged_die, enter, leave"
+)]
 pub struct UnknownSlice {
     /// The text given.
     pub name: String,
@@ -178,6 +282,33 @@ pub mod slice_name {
     }
 }
 
+/// Serializes a [`SliceKey`] as its [`SliceKey::label`] (`Idle`, `Damaged Idle`, `Enter`), as
+/// audit reasons write a slice: a state is written as its `Debug` name, as it was before damaged
+/// slices existed.
+pub mod slice_label {
+    use super::SliceKey;
+    use serde::Serializer;
+
+    /// Writes the slice's label.
+    ///
+    /// # Errors
+    /// Only the serializer's own errors.
+    pub fn serialize<S: Serializer>(slice: &SliceKey, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&slice.label())
+    }
+
+    /// Writes two slices as a sequence of their labels.
+    ///
+    /// # Errors
+    /// Only the serializer's own errors.
+    pub fn serialize_pair<S: Serializer>(
+        slices: &[SliceKey; 2],
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        serializer.collect_seq(slices.iter().map(|slice| slice.label()))
+    }
+}
+
 /// Authoritative flipbook atlas metadata matching `<atlas_name>.flipbook.ron`.
 ///
 /// Contains all geometric and timing parameters necessary for the client rendering
@@ -200,6 +331,14 @@ pub struct FlipbookAtlasMeta {
     /// Deterministic mapping of animation states to frame slices.
     #[serde(deserialize_with = "deserialize_unique_actions")]
     pub actions: BTreeMap<AnimState, ActionSlice>,
+    /// The damaged variants of states, keyed by their base state (see the module docs). Empty,
+    /// and then neither read nor written, for every atlas without one.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_unique_actions",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
+    pub damaged: BTreeMap<AnimState, ActionSlice>,
     /// The morphs of a mode atlas, played once over the mode switch's channel and held on their
     /// last frame (see the module docs). Empty, and then neither read nor written, for a
     /// default atlas.
@@ -243,7 +382,7 @@ where
         type Value = BTreeMap<AnimState, ActionSlice>;
 
         fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-            formatter.write_str("an animation map with each action declared exactly once")
+            formatter.write_str("a map of states to slices with each state declared exactly once")
         }
 
         fn visit_map<M: serde::de::MapAccess<'de>>(
@@ -258,7 +397,7 @@ where
                     }
                     std::collections::btree_map::Entry::Occupied(_) => {
                         return Err(serde::de::Error::custom(format!(
-                            "duplicate animation action {action:?}"
+                            "duplicate slice for the state {action:?}"
                         )));
                     }
                 }
@@ -280,6 +419,10 @@ impl FlipbookAtlasMeta {
     /// 5. Every action slice's range (`start_frame + frame_count`) must not exceed `total_frames`.
     /// 6. An action slice's `duration_ms`, when present, must be strictly positive.
     /// 7. If layout is `Grid`, `columns * rows` must be `>= total_frames`.
+    ///
+    /// Rules 4 to 6 hold for every slice (actions, damaged variants, morphs), and the damaged
+    /// slices obey the rules of the module docs (only [`DAMAGED_STATES`], none in a mode atlas,
+    /// the base state present in a packed atlas).
     ///
     /// # Errors
     /// Returns [`BakerError::ValidationFailed`] if any invariant is violated.
@@ -322,15 +465,7 @@ impl FlipbookAtlasMeta {
                 });
             }
         }
-        let actions = self
-            .actions
-            .iter()
-            .map(|(state, slice)| (SliceKey::Action(*state), slice));
-        let morphs = self
-            .morphs
-            .iter()
-            .map(|(morph, slice)| (SliceKey::Morph(*morph), slice));
-        for (state, slice) in actions.chain(morphs) {
+        for (state, slice) in self.slices() {
             if slice.frame_count == 0 {
                 return Err(BakerError::ValidationFailed {
                     name: self.name.clone(),
@@ -356,7 +491,200 @@ impl FlipbookAtlasMeta {
                 });
             }
         }
-        Ok(())
+        self.validate_damaged()
+    }
+
+    /// The damaged-slice rules of [`Self::validate`] (plan `2026-12-16-damaged-media-state.md`,
+    /// D-1 and Amendment 1): every damaged state is one of [`DAMAGED_STATES`]; a mode atlas
+    /// (one with morphs) holds no damaged slice; and an atlas with actions (the packed layout)
+    /// holds the base state of each damaged slice. An atlas without actions is a companion,
+    /// whose base states are in its identity's manifest ([`Self::validate_companion`]).
+    fn validate_damaged(&self) -> Result<(), BakerError> {
+        let refuse = |reason: String| {
+            Err(BakerError::ValidationFailed {
+                name: self.name.clone(),
+                reason,
+            })
+        };
+        if let Some(state) = self
+            .damaged
+            .keys()
+            .find(|state| !DAMAGED_STATES.contains(state))
+        {
+            return refuse(format!(
+                "Slice '{}' is refused: {state:?} has no damaged variant (only Idle, Walk, \
+                 Attack and Cast do)",
+                SliceKey::Damaged(*state)
+            ));
+        }
+        if !self.damaged.is_empty() && !self.morphs.is_empty() {
+            return refuse("A mode atlas cannot hold a damaged slice".into());
+        }
+        if self.actions.is_empty() {
+            return Ok(());
+        }
+        match self
+            .damaged
+            .keys()
+            .find(|state| !self.actions.contains_key(state))
+        {
+            Some(state) => refuse(format!(
+                "Slice '{}' has no base slice '{}' in the atlas",
+                SliceKey::Damaged(*state),
+                SliceKey::Action(*state)
+            )),
+            None => Ok(()),
+        }
+    }
+
+    /// Validates this manifest as the damaged companion atlas of `identity` (plan
+    /// `2026-12-16-damaged-media-state.md`, Amendment 1 A1.2): it passes [`Self::validate`]; its
+    /// name is [`damaged_companion_name`] of the identity's; it has no actions and no morphs and
+    /// at least one damaged slice; its frame size equals the identity's; and the identity, a
+    /// default atlas (no morphs), holds the base state of each damaged slice.
+    ///
+    /// The bake of a companion and the client's composition both call it.
+    ///
+    /// # Errors
+    /// [`BakerError::ValidationFailed`] (naming this companion) for the first rule broken.
+    pub fn validate_companion(&self, identity: &Self) -> Result<(), BakerError> {
+        self.validate()?;
+        let refuse = |reason: String| {
+            Err(BakerError::ValidationFailed {
+                name: self.name.clone(),
+                reason,
+            })
+        };
+        let expected = damaged_companion_name(&identity.name);
+        if self.name != expected {
+            return refuse(format!(
+                "A damaged companion of '{}' must be named '{expected}'",
+                identity.name
+            ));
+        }
+        if !self.actions.is_empty() || !self.morphs.is_empty() {
+            return refuse("A damaged companion holds damaged slices only".into());
+        }
+        if self.damaged.is_empty() {
+            return refuse("A damaged companion holds at least one damaged slice".into());
+        }
+        if (self.frame_width, self.frame_height) != (identity.frame_width, identity.frame_height) {
+            return refuse(format!(
+                "Frame size {}x{} differs from the identity's {}x{}",
+                self.frame_width, self.frame_height, identity.frame_width, identity.frame_height
+            ));
+        }
+        if !identity.morphs.is_empty() {
+            return refuse(format!(
+                "'{}' is a mode atlas, which has no damaged companion",
+                identity.name
+            ));
+        }
+        match self
+            .damaged
+            .keys()
+            .find(|state| !identity.actions.contains_key(state))
+        {
+            Some(state) => refuse(format!(
+                "Slice '{}' has no base slice '{}' in '{}'",
+                SliceKey::Damaged(*state),
+                SliceKey::Action(*state),
+                identity.name
+            )),
+            None => Ok(()),
+        }
+    }
+
+    /// The manifest of this identity's atlas composed with its damaged companion `companion`
+    /// into one texture array (plan `2026-12-16-flipbook-media-memory.md` D-4): this manifest
+    /// with the companion's frames appended (`total_frames` is the sum) and each companion slice
+    /// shifted by this atlas's `total_frames` into the `damaged` map. The result is the packed
+    /// form of the damaged-media plan's D-2 (a), so the client reads it as it reads a packed
+    /// atlas.
+    ///
+    /// # Errors
+    /// [`BakerError::ValidationFailed`] when `companion` fails [`Self::validate_companion`]
+    /// against this manifest, when this atlas already packs damaged slices (a damaged variant
+    /// would be shown twice), when the two differ in alpha meaning or frame rate (one array is
+    /// sampled and played as one atlas), or when the sum overflows; the composed manifest is
+    /// validated too.
+    pub fn composed_with_companion(&self, companion: &Self) -> Result<Self, BakerError> {
+        companion.validate_companion(self)?;
+        let refuse = |reason: &str| {
+            Err(BakerError::ValidationFailed {
+                name: companion.name.clone(),
+                reason: reason.into(),
+            })
+        };
+        if !self.damaged.is_empty() {
+            return refuse("its identity already packs damaged slices");
+        }
+        if self.alpha != companion.alpha {
+            return refuse("its alpha meaning differs from its identity's");
+        }
+        if self.fps != companion.fps {
+            return refuse("its frame rate differs from its identity's");
+        }
+        let Some(total_frames) = self.total_frames.checked_add(companion.total_frames) else {
+            return refuse("the composed frame count overflows");
+        };
+        let mut damaged = BTreeMap::new();
+        for (state, slice) in &companion.damaged {
+            let Some(start_frame) = slice.start_frame.checked_add(self.total_frames) else {
+                return refuse("a shifted slice overflows");
+            };
+            damaged.insert(
+                *state,
+                ActionSlice {
+                    start_frame,
+                    ..*slice
+                },
+            );
+        }
+        let composed = Self {
+            total_frames,
+            damaged,
+            ..self.clone()
+        };
+        composed.validate()?;
+        Ok(composed)
+    }
+
+    /// Every slice of the atlas with its key, in key order: the actions, then the damaged
+    /// variants, then the morphs ([`SliceKey`]'s order).
+    pub fn slices(&self) -> impl Iterator<Item = (SliceKey, &ActionSlice)> {
+        let actions = self
+            .actions
+            .iter()
+            .map(|(state, slice)| (SliceKey::Action(*state), slice));
+        let damaged = self
+            .damaged
+            .iter()
+            .map(|(state, slice)| (SliceKey::Damaged(*state), slice));
+        let morphs = self
+            .morphs
+            .iter()
+            .map(|(morph, slice)| (SliceKey::Morph(*morph), slice));
+        actions.chain(damaged).chain(morphs)
+    }
+
+    /// The slice `key` of the atlas, if it has one.
+    #[must_use]
+    pub fn slice(&self, key: SliceKey) -> Option<&ActionSlice> {
+        match key {
+            SliceKey::Action(state) => self.actions.get(&state),
+            SliceKey::Damaged(state) => self.damaged.get(&state),
+            SliceKey::Morph(morph) => self.morphs.get(&morph),
+        }
+    }
+
+    /// Stores `slice` as the slice `key` of the atlas, returning the slice it replaces, if any.
+    pub fn insert_slice(&mut self, key: SliceKey, slice: ActionSlice) -> Option<ActionSlice> {
+        match key {
+            SliceKey::Action(state) => self.actions.insert(state, slice),
+            SliceKey::Damaged(state) => self.damaged.insert(state, slice),
+            SliceKey::Morph(morph) => self.morphs.insert(morph, slice),
+        }
     }
 
     /// Serializes this metadata struct into formatted RON format and writes it to disk.
@@ -393,8 +721,12 @@ impl FlipbookAtlasMeta {
 
 #[cfg(test)]
 mod tests {
-    use super::{canonical_pretty_config, FlipbookAtlasMeta, FlipbookLayout, MANIFEST_RON_NEWLINE};
+    use super::{
+        canonical_pretty_config, FlipbookAtlasMeta, FlipbookLayout, Morph, SliceKey,
+        DAMAGED_STATES, MANIFEST_RON_NEWLINE,
+    };
     use ron::ser::PrettyConfig;
+    use sim_types::enums::AnimState;
     use std::collections::BTreeMap;
 
     /// The config `PrettyConfig::default()` returns on Windows, reproduced on any host.
@@ -413,6 +745,7 @@ mod tests {
             total_frames: 4,
             layout: FlipbookLayout::VerticalStrip,
             actions: BTreeMap::new(),
+            damaged: BTreeMap::new(),
             morphs: BTreeMap::new(),
             alpha: super::AtlasAlpha::Opaque,
         }
@@ -445,5 +778,85 @@ mod tests {
         assert!(bytes.contains(&b'\n'));
         assert!(!bytes.contains(&b'\r'));
         Ok(())
+    }
+
+    #[test]
+    fn every_slice_key_stem_parses_back_and_stems_are_unique() {
+        for slot in SliceKey::ALL {
+            assert_eq!(SliceKey::parse(slot.stem()), Ok(slot), "{slot:?}");
+            assert_eq!(slot.to_string(), slot.stem());
+        }
+        let stems: std::collections::BTreeSet<&str> =
+            SliceKey::ALL.iter().map(|slot| slot.stem()).collect();
+        assert_eq!(stems.len(), SliceKey::ALL.len());
+        assert_eq!(SliceKey::Damaged(AnimState::Idle).stem(), "damaged");
+        for state in AnimState::ALL {
+            assert!(SliceKey::ALL.contains(&SliceKey::Action(state)));
+            assert!(SliceKey::ALL.contains(&SliceKey::Damaged(state)));
+            if state != AnimState::Idle {
+                assert_eq!(
+                    SliceKey::Damaged(state).stem(),
+                    format!("damaged_{}", SliceKey::Action(state).stem())
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn damaged_is_matched_exactly_never_as_a_shortening() {
+        assert_eq!(
+            SliceKey::parse("damaged"),
+            Ok(SliceKey::Damaged(AnimState::Idle))
+        );
+        for text in [
+            "damage",
+            "dam",
+            "damaged_",
+            "damaged_idle",
+            "damaged_wal",
+            "Damaged",
+            "damaged walk",
+        ] {
+            let parsed = SliceKey::parse(text);
+            assert!(parsed.is_err(), "{text} parsed as {parsed:?}");
+            if let Err(error) = parsed {
+                assert_eq!(error.name, text);
+                assert!(error.to_string().contains("damaged_walk"), "{error}");
+            }
+        }
+    }
+
+    #[test]
+    fn keys_order_actions_then_damaged_variants_then_morphs() {
+        let mut sorted = SliceKey::ALL;
+        sorted.sort();
+        assert_eq!(sorted, SliceKey::ALL, "ALL is in key order");
+        assert!(SliceKey::Action(AnimState::Die) < SliceKey::Damaged(AnimState::Constructing));
+        assert!(SliceKey::Damaged(AnimState::Die) < SliceKey::Morph(Morph::Enter));
+    }
+
+    #[test]
+    fn a_damaged_variant_takes_its_base_state_and_is_labelled_damaged() {
+        assert_eq!(
+            SliceKey::Damaged(AnimState::Walk).base_state(),
+            Some(AnimState::Walk)
+        );
+        assert_eq!(
+            SliceKey::Action(AnimState::Walk).base_state(),
+            Some(AnimState::Walk)
+        );
+        assert_eq!(SliceKey::Morph(Morph::Leave).base_state(), None);
+        assert_eq!(SliceKey::Action(AnimState::Idle).label(), "Idle");
+        assert_eq!(SliceKey::Damaged(AnimState::Idle).label(), "Damaged Idle");
+        assert_eq!(SliceKey::Morph(Morph::Enter).label(), "Enter");
+        assert_eq!(
+            DAMAGED_STATES,
+            [
+                AnimState::Idle,
+                AnimState::Walk,
+                AnimState::Attack,
+                AnimState::Cast
+            ]
+        );
     }
 }

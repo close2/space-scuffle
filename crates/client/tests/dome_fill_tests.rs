@@ -661,6 +661,12 @@ fn windowed_dome_child() {
         directory: directory.into(),
         ..default()
     })
-    .add_systems(Update, (spawn_subjects, run_shots).chain());
+    // After the residency system, which makes the Lab's identities resident (media-memory D-4).
+    .add_systems(
+        Update,
+        (spawn_subjects, run_shots)
+            .chain()
+            .after(client::media::apply_media_residency_system),
+    );
     assert!(client::render_compatibility::run_render_app(&mut app).is_success());
 }

@@ -14,9 +14,21 @@
 //! - the clip's canonical decode equals the record's `decode.decoded_sha256` (S-1, which the
 //!   test suite cannot run for clips that are not in the bundle).
 //!
+//! A reframed mode atlas whose record names its start picture in the repository
+//! (`bake.reframe.picture`, plan `2026-12-17-mode-handin-v2.md`, D-7) must also have that
+//! picture hash as `picture_sha256` at the commit its slices name.
+//!
 //! With a re-bake ([`RebakeCheck`]) it also re-bakes each such atlas through
 //! [`rebake_from_provenance`] into a temporary directory and requires the PNG and the manifest
 //! to equal the recorded `atlas_sha256` and `manifest_sha256` byte for byte.
+//!
+//! The master part (plan `docs/plans/2026-12-16-flipbook-media-memory.md`, Amendment 2 §A2.6,
+//! WP-M1): an atlas whose record cites its PNG master (`master`, [`MasterReference`]) is
+//! selected too, even without media slices. Its master is read from
+//! `<checkouts>/<master.commit>/<master.path>` (never from the textures directory) and must
+//! hash as `atlas_sha256`; with a [`GpuCheck`] its pixels are decoded against the manifest and
+//! the committed `<atlas>.ktx2` is checked against it (`encode-gpu --check`), and with
+//! [`GpuCheck::exact`] re-encoded from it byte for byte (`encode-gpu --check --exact`).
 //!
 //! # How it fits
 //! The `verify-media` command of the baker binary calls it; the `media-verify` CI job
@@ -32,15 +44,20 @@
 //! - The baker never runs git here; the checkouts are made by the caller.
 
 use crate::canonical_decode::verify_decoded;
+use crate::gpu_texture::{
+    check_atlas, encode_atlas_bytes_match, identity_members, EncodeOptions, GpuFormatPolicy,
+};
+use crate::masters::{AtlasStore, MasterCheckout, MasterReference};
 use crate::matte::StateMatte;
-use crate::media::media_paths;
 use crate::plates::record::PLATE_RECORD_FILE;
 use crate::plates::verify_plate_set;
 use crate::prompts::MediaStyle;
 use crate::provenance::{
     file_sha256, resolve, MediaProvenance, MediaReference, ProvenanceError, StateProvenance,
 };
-use crate::rebake::{rebake_from_provenance, seams_for, slices, MediaCheckouts, RebakeAlpha};
+use crate::rebake::{
+    rebake_budget, rebake_from_provenance, seams_for, slices, MediaCheckouts, RebakeAlpha,
+};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
@@ -82,6 +99,17 @@ pub struct RebakeCheck<'a> {
     pub videos_dir: &'a Path,
 }
 
+/// The GPU-file part of [`verify_media`] for an atlas that cites its master.
+#[derive(Debug, Clone, Copy)]
+pub struct GpuCheck<'a> {
+    /// `media_style.ron`'s `gpu_format`.
+    pub policy: &'a GpuFormatPolicy,
+    /// The encode options of `encode-gpu` (the style's frame budget, the worker threads).
+    pub options: EncodeOptions,
+    /// Also re-encode from the master and compare bytes (`encode-gpu --check --exact`).
+    pub exact: bool,
+}
+
 /// What [`verify_media`] checks.
 #[derive(Debug, Clone, Copy)]
 pub struct MediaVerifyRequest<'a> {
@@ -93,6 +121,8 @@ pub struct MediaVerifyRequest<'a> {
     pub ffmpeg: &'a Path,
     /// The re-bake, if asked for.
     pub rebake: Option<RebakeCheck<'a>>,
+    /// The GPU-file check of each atlas that cites its master, if asked for.
+    pub gpu: Option<GpuCheck<'a>>,
 }
 
 /// The verdict on one atlas.
@@ -104,13 +134,15 @@ pub struct AtlasVerdict {
     pub slices: usize,
     /// Whether it was re-baked.
     pub rebaked: bool,
+    /// The master it cites, checked in its media commit.
+    pub master: Option<MasterReference>,
     /// Every failure, `<slice>: <what>`; empty when it passed.
     pub failures: Vec<String>,
 }
 
 /// Every provenance record in `textures_dir` whose atlas has at least one slice with a `media`
-/// reference and is not an interim placeholder's (whose donor's record is checked instead),
-/// sorted by name; only the `wanted` names when it is not empty.
+/// reference or cites its master, and is not an interim placeholder's (whose donor's record is
+/// checked instead), sorted by name; only the `wanted` names when it is not empty.
 ///
 /// # Errors
 /// [`MediaVerifyError::Io`] or a record that does not load;
@@ -142,11 +174,7 @@ pub fn media_records(
         // An interim placeholder's slices are its donor's (plan `2026-12-15-swarm-playable.md`
         // D-3): its donor's record is checked, and re-baking them under the placeholder's name
         // would compare the wrong manifest.
-        if named
-            && record.placeholder.is_none()
-            && slices(&record)
-                .iter()
-                .any(|(_, slice)| slice.media.is_some())
+        if named && record.placeholder.is_none() && (has_media(&record) || record.master.is_some())
         {
             records.push(record);
         }
@@ -167,21 +195,111 @@ pub fn media_records(
     Ok(records)
 }
 
-/// Every `(commit, path)` the `records` name in the media repository: each clip, and each plate
-/// set's directory, as recorded. A sparse checkout of these paths is all [`verify_media`]
-/// reads.
-#[must_use]
-pub fn referenced_paths(records: &[MediaProvenance]) -> BTreeSet<(String, String)> {
-    records
+/// Whether any slice of `record` names its media.
+fn has_media(record: &MediaProvenance) -> bool {
+    slices(record)
         .iter()
-        .flat_map(|record| slices(record).into_iter().map(|(_, slice)| slice))
-        .filter_map(|slice| slice.media.as_ref())
-        .flat_map(|media| {
-            std::iter::once(media.clip.clone())
+        .any(|(_, slice)| slice.media.is_some())
+}
+
+/// Every `(commit, path)` the `records` name in the media repository: each clip, each plate
+/// set's directory, a reframed mode's start picture, as recorded, and the cited master of each record and of every other atlas
+/// of its identity in `textures_dir` (a GPU encode reads the whole identity). A sparse checkout
+/// of these paths is all [`verify_media`] reads.
+///
+/// # Errors
+/// [`MediaVerifyError::Io`] when the directory cannot be listed, or a companion's record does
+/// not load.
+pub fn referenced_paths(
+    records: &[MediaProvenance],
+    textures_dir: &Path,
+) -> Result<BTreeSet<(String, String)>, MediaVerifyError> {
+    let mut paths = media_paths_of(records);
+    for record in records.iter().filter(|record| record.master.is_some()) {
+        let members =
+            identity_members(textures_dir, &record.name).map_err(|error| MediaVerifyError::Io {
+                path: textures_dir.to_path_buf(),
+                source: std::io::Error::other(error.to_string()),
+            })?;
+        for member in members {
+            let path = textures_dir.join(format!("{member}.provenance.ron"));
+            if !path.is_file() {
+                continue;
+            }
+            if let Some(master) = MediaProvenance::load(&path)?.master {
+                paths.insert((master.commit, master.path));
+            }
+        }
+    }
+    Ok(paths)
+}
+
+/// The clips, plate sets and reframed mode start pictures of `records` (a picture at every
+/// commit its atlas's slices name; plan `2026-12-17-mode-handin-v2.md`, D-7).
+fn media_paths_of(records: &[MediaProvenance]) -> BTreeSet<(String, String)> {
+    let mut paths = BTreeSet::new();
+    for record in records {
+        let picture = record
+            .bake
+            .reframe
+            .as_ref()
+            .and_then(|reframe| reframe.picture.clone());
+        for media in slices(record)
+            .into_iter()
+            .filter_map(|(_, slice)| slice.media.as_ref())
+        {
+            for path in std::iter::once(media.clip.clone())
                 .chain(media.plates.clone())
-                .map(|path| (media.commit.clone(), path))
-        })
+                .chain(picture.clone())
+            {
+                paths.insert((media.commit.clone(), path));
+            }
+        }
+    }
+    paths
+}
+
+/// The commits the slices of `record` name in their `media`, sorted and without repeats.
+fn media_commits(record: &MediaProvenance) -> BTreeSet<&str> {
+    slices(record)
+        .into_iter()
+        .filter_map(|(_, slice)| slice.media.as_ref().map(|media| media.commit.as_str()))
         .collect()
+}
+
+/// The reframed start picture `record` names in the media repository hashes as recorded at
+/// every commit its slices name (plan `2026-12-17-mode-handin-v2.md`, D-7); `Ok` for a record
+/// that names none. `Err` names the first commit where it is missing or differs.
+fn check_reframe_picture(record: &MediaProvenance, checkouts: &Path) -> Result<(), String> {
+    let Some(reframe) = &record.bake.reframe else {
+        return Ok(());
+    };
+    let Some(picture) = &reframe.picture else {
+        return Ok(());
+    };
+    for commit in media_commits(record) {
+        let path = resolve(checkouts, commit)
+            .filter(|root| root.is_dir())
+            .ok_or_else(|| {
+                format!(
+                    "commit '{commit}' is not checked out under '{}'",
+                    checkouts.display()
+                )
+            })
+            .and_then(|root| {
+                resolve(&root, picture).ok_or_else(|| {
+                    format!("'{picture}' is not a relative path of normal components")
+                })
+            })?;
+        let actual = file_sha256(&path).map_err(|error| error.to_string())?;
+        if actual != reframe.picture_sha256 {
+            return Err(format!(
+                "the reframed start picture '{picture}' hashes {actual} at commit {commit}, the record says {}",
+                reframe.picture_sha256
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// Checks every atlas of `records` against the media checkouts as the module docs say, and
@@ -197,8 +315,11 @@ pub fn verify_media(
     let mut verdicts = Vec::with_capacity(records.len());
     for record in records {
         let mut failures = Vec::new();
-        if let Err(message) = check_files(record, request.textures_dir) {
+        if let Err(message) = check_files(record, request) {
             failures.push(message);
+        }
+        if let Err(message) = check_reframe_picture(record, request.checkouts) {
+            failures.push(format!("reframe: {message}"));
         }
         let mut count = 0;
         for (slot, slice) in slices(record) {
@@ -210,19 +331,23 @@ pub fn verify_media(
                 failures.push(format!("{slot}: {message}"));
             }
         }
+        if record.master.is_some() {
+            failures.extend(check_master(record, request));
+        }
         let rebaked = match request.rebake {
-            Some(check) => {
+            Some(check) if has_media(record) => {
                 if let Err(message) = check_rebake(record, check, request.checkouts)? {
                     failures.push(message);
                 }
                 true
             }
-            None => false,
+            _ => false,
         };
         verdicts.push(AtlasVerdict {
             name: record.name.clone(),
             slices: count,
             rebaked,
+            master: record.master.clone(),
             failures,
         });
     }
@@ -319,11 +444,17 @@ fn check_rebake(
         media: Some(MediaCheckouts::PerCommit(checkouts)),
     };
     let seams = seams_for(check.style, record);
-    let rebaked =
-        match rebake_from_provenance(record, check.videos_dir, scratch.path(), &seams, alpha) {
-            Ok(rebaked) => rebaked,
-            Err(error) => return Ok(Err(format!("the re-bake failed: {error}"))),
-        };
+    let budget = rebake_budget(&check.style.frame_budget, record, None);
+    let rebaked = match rebake_from_provenance(
+        record,
+        check.videos_dir,
+        scratch.path(),
+        (&seams, budget),
+        alpha,
+    ) {
+        Ok(rebaked) => rebaked,
+        Err(error) => return Ok(Err(format!("the re-bake failed: {error}"))),
+    };
     let mut differs = Vec::new();
     if rebaked.atlas_sha256 != record.atlas_sha256 {
         differs.push(format!(
@@ -344,14 +475,26 @@ fn check_rebake(
     })
 }
 
-/// The committed atlas PNG and manifest of `record` in `textures_dir` hash as recorded, so
-/// that a re-bake equal to the record is equal to the shipped files.
-fn check_files(record: &MediaProvenance, textures_dir: &Path) -> Result<(), String> {
-    let (png, manifest) = media_paths(textures_dir, &record.name).map_err(|e| e.to_string())?;
-    for (path, recorded) in [
-        (png, &record.atlas_sha256),
-        (manifest, &record.manifest_sha256),
-    ] {
+/// The committed manifest of `record` hashes as recorded, and so does its atlas PNG: the cited
+/// master in its media commit for a record with `master` (and a PNG still beside the record,
+/// if any), else `<atlas>.png` of the textures directory. So a re-bake equal to the record is
+/// equal to the shipped files.
+fn check_files(record: &MediaProvenance, request: &MediaVerifyRequest<'_>) -> Result<(), String> {
+    let textures_dir = request.textures_dir;
+    let png = textures_dir.join(format!("{}.png", record.name));
+    let manifest = textures_dir.join(format!("{}.flipbook.ron", record.name));
+    let mut files = vec![(manifest, &record.manifest_sha256)];
+    if record.master.is_some() {
+        cited_store(request)
+            .master_png(&record.name)
+            .map_err(|error| error.to_string())?;
+        if png.is_file() {
+            files.push((png, &record.atlas_sha256));
+        }
+    } else {
+        files.push((png, &record.atlas_sha256));
+    }
+    for (path, recorded) in files {
         let actual = file_sha256(&path).map_err(|error| error.to_string())?;
         if actual != *recorded {
             return Err(format!(
@@ -361,4 +504,36 @@ fn check_files(record: &MediaProvenance, textures_dir: &Path) -> Result<(), Stri
         }
     }
     Ok(())
+}
+
+/// The store that reads every cited master from its commit's checkout.
+fn cited_store<'a>(request: &MediaVerifyRequest<'a>) -> AtlasStore<'a> {
+    AtlasStore {
+        textures: request.textures_dir,
+        checkout: Some(MasterCheckout::PerCommit(request.checkouts)),
+    }
+}
+
+/// The GPU-file checks of a record that cites its master (see the module docs); one failure
+/// line per check that fails.
+fn check_master(record: &MediaProvenance, request: &MediaVerifyRequest<'_>) -> Vec<String> {
+    let Some(gpu) = request.gpu else {
+        return Vec::new();
+    };
+    let store = cited_store(request);
+    let mut failures = Vec::new();
+    if let Err(error) = check_atlas(store, &record.name, gpu.policy, false) {
+        failures.push(format!("encode-gpu --check: {error}"));
+    }
+    if gpu.exact {
+        match encode_atlas_bytes_match(store, &record.name, gpu.options, gpu.policy) {
+            Ok(true) => {}
+            Ok(false) => failures.push(
+                "encode-gpu --check --exact: a fresh encode of the master differs from the KTX2"
+                    .into(),
+            ),
+            Err(error) => failures.push(format!("encode-gpu --check --exact: {error}")),
+        }
+    }
+    failures
 }

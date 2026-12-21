@@ -1541,6 +1541,11 @@ impl SimWorld {
             } else {
                 self.coast(entry, actor, &mut proposal)?;
             }
+            // A holding healer restores where it stands (plan `2026-12-16-heal-and-repair` D-10,
+            // Amendment 1).
+            if actor.heals_by_front_order() {
+                self.show_restoring(actor, &mut proposal);
+            }
             return Ok(ControlFlow::Break(MotionAction::Commit(proposal)));
         }
         match self.wind_up_motion(actor)? {
@@ -1554,7 +1559,6 @@ impl SimWorld {
                 return Ok(ControlFlow::Break(MotionAction::Commit(proposal)));
             }
         }
-        let mut brake_short = Some(SimScalar::ZERO);
         let target = match actor.order_queue.front() {
             Some(UnitOrder::Move { target } | UnitOrder::AttackMove { target }) => *target,
             Some(_) if actor.has_task_order() && actor.task.goal.is_some() => {
@@ -1580,27 +1584,12 @@ impl SimWorld {
                 target_pos,
                 target_entity,
             }) => {
-                // An effect ability out of range walks toward its target first (plan
-                // `2026-11-10-spellcaster-mechanics` D-7.1); the goal stays inside the domain. It
-                // brakes into its reach unless the ability stops without deceleration (plan
-                // `2026-12-07-ability-no-deceleration` D-2).
-                let request = (id, ability_index, target_pos, target_entity);
-                let Some(ability) = self.cast_ability(actor, ability_index) else {
-                    return Ok(ControlFlow::Break(MotionAction::Cast(PreparedCast {
-                        request,
-                        switch: None,
-                        glide: None,
-                        turn: None,
-                    })));
-                };
-                let Some((goal, reach)) =
-                    self.cast_approach_goal(actor, ability, target_pos, target_entity)
-                else {
-                    let start = cast_start(entry, ability).map_err(|e| arithmetic(id, e))?;
-                    return self.start_cast(entry, actor, (request, None), start, proposal);
-                };
-                brake_short = (!ability.stops_without_deceleration).then_some(reach);
-                clamp_into_domain(entry.policy, &self.map, goal)
+                return self.cast_motion(
+                    entry,
+                    actor,
+                    (ability_index, target_pos, target_entity),
+                    proposal,
+                );
             }
             Some(&UnitOrder::SwitchMode {
                 ability_index,
@@ -1626,7 +1615,7 @@ impl SimWorld {
             proposal,
             WalkGoal {
                 point: target,
-                brake_short,
+                brake_short: Some(SimScalar::ZERO),
             },
         )))
     }
@@ -1656,7 +1645,9 @@ impl SimWorld {
         actor: &Entity,
         proposal: &mut MotionProposal,
     ) -> Option<MotionAction> {
-        if actor.channeling_remaining_ticks > 0 {
+        // A committed healer holds; it never casts its order again (plan
+        // `2026-12-16-heal-and-repair` D-4, D-5).
+        if actor.channeling_remaining_ticks > 0 || actor.heals_by_front_order() {
             return None;
         }
         if self.front_switch_refused(actor) {
@@ -1696,6 +1687,93 @@ impl SimWorld {
             glide: None,
             turn,
         }))
+    }
+
+    /// The motion of a unit whose front order is a cast of the ability at `ability_index` aimed
+    /// at `target_pos` or `target_entity`: a committed healer keeps its target in reach rather
+    /// than casting again (plan `2026-12-16-heal-and-repair` D-5); an effect ability out of range
+    /// walks toward its target first (plan `2026-11-10-spellcaster-mechanics` D-7.1), the goal
+    /// inside the domain, braking into its reach unless the ability stops without deceleration
+    /// (plan `2026-12-07-ability-no-deceleration` D-2); a caster in range casts.
+    fn cast_motion(
+        &self,
+        entry: MotionEntry,
+        actor: &Entity,
+        (ability_index, target_pos, target_entity): (u8, Option<SimVec2>, Option<EntityId>),
+        proposal: MotionProposal,
+    ) -> Result<ControlFlow<MotionAction, (MotionProposal, WalkGoal)>, MovementInvariant> {
+        let id = entry.id;
+        let request = (id, ability_index, target_pos, target_entity);
+        if actor.heals_by_front_order() {
+            return self.healer_motion(entry, actor, ability_index, target_entity, proposal);
+        }
+        let Some(ability) = self.cast_ability(actor, ability_index) else {
+            return Ok(ControlFlow::Break(MotionAction::Cast(PreparedCast {
+                request,
+                switch: None,
+                glide: None,
+                turn: None,
+            })));
+        };
+        let Some((goal, reach)) =
+            self.cast_approach_goal(actor, ability, target_pos, target_entity)
+        else {
+            let start = cast_start(entry, ability).map_err(|e| arithmetic(id, e))?;
+            return self.start_cast(entry, actor, (request, None), start, proposal);
+        };
+        Ok(ControlFlow::Continue((
+            proposal,
+            WalkGoal {
+                point: clamp_into_domain(entry.policy, &self.map, goal),
+                brake_short: (!ability.stops_without_deceleration).then_some(reach),
+            },
+        )))
+    }
+
+    /// The motion of a committed healer (plan `2026-12-16-heal-and-repair` D-5, 5.0.14
+    /// `ReApproachable`): within the cast range of its target it coasts as an idle unit does
+    /// (gliding on, `AllowMovement`) and shows its restoring (D-10, `show_restoring`); beyond
+    /// it, it walks towards the target's position this tick, braking into its reach unless the
+    /// ability stops without deceleration. A target gone coasts too: the healing pass ends the
+    /// healing next.
+    fn healer_motion(
+        &self,
+        entry: MotionEntry,
+        actor: &Entity,
+        ability_index: u8,
+        target_entity: Option<EntityId>,
+        mut proposal: MotionProposal,
+    ) -> Result<ControlFlow<MotionAction, (MotionProposal, WalkGoal)>, MovementInvariant> {
+        let approach = self.cast_ability(actor, ability_index).and_then(|ability| {
+            self.cast_approach_goal(actor, ability, None, target_entity)
+                .map(|goal| (goal, ability.stops_without_deceleration))
+        });
+        let Some(((goal, reach), no_deceleration)) = approach else {
+            self.coast(entry, actor, &mut proposal)?;
+            self.show_restoring(actor, &mut proposal);
+            return Ok(ControlFlow::Break(MotionAction::Commit(proposal)));
+        };
+        Ok(ControlFlow::Continue((
+            proposal,
+            WalkGoal {
+                point: clamp_into_domain(entry.policy, &self.map, goal),
+                brake_short: (!no_deceleration).then_some(reach),
+            },
+        )))
+    }
+
+    /// Shows a healer restoring in reach of its target (plan `2026-12-16-heal-and-repair` D-10,
+    /// Amendment 1): its `Attack` clip (the Welder Drone's welding arc) when its archetype
+    /// publishes `Attack`, else the state of its motion, which `proposal` already holds. No beam
+    /// or shape is drawn in code (charter §1.2).
+    fn show_restoring(&self, actor: &Entity, proposal: &mut MotionProposal) {
+        if self
+            .catalog
+            .get(actor.unit_type_id)
+            .is_ok_and(crate::UnitArchetype::shows_attack_while_healing)
+        {
+            proposal.anim = AnimState::Attack;
+        }
     }
 
     /// The motion of a mobile unit whose front order is a mode switch (plan

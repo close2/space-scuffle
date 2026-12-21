@@ -123,6 +123,7 @@ mod seam {
         size: 128,
         fps: 15,
         framing: BakeFraming::CenterCrop,
+        budget: asset_baker::frame_budget::AtlasFrameBudget::LAYER_LIMIT_ONLY,
     };
 
     const REPAIR: SeamRepair = SeamRepair {

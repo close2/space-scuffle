@@ -11,9 +11,11 @@
 //! Cargo step (`crash.rs`, Amendment 1), and the report's notes: the time
 //! saved against the last `full` stamp (blueprint §8) and, for a red `full` run, the red rule's
 //! suspect list (`suspects.rs`). Before building, `merge` and `full` reuse a green stamp of the
-//! same clean tree when one exists (Amendment 3, "test a tree once"), or else carry over the
-//! green stamp of a tree in `HEAD`'s history whose drift selects only docs work, running only
-//! that docs-only selection (`drift.rs`, Q0250 (a)).
+//! same clean tree when one exists (Amendment 3, "test a tree once"); a `full` run that finds
+//! none but a green `package` or `merge` stamp of the tree runs only what that stamp does not
+//! vouch for (a delta run, Q0252 item 4); otherwise `merge` and `full` carry over the green
+//! stamp of a tree in `HEAD`'s history whose drift selects only docs work, running only that
+//! docs-only selection (`drift.rs`, Q0250 (a)).
 //! Every run on a clean tree records each step's and target's result as it arrives
 //! (`resume.rs`), and `--resume` skips what that record shows passed on the same tree,
 //! toolchain and catalog (plan 2026-11-11-faster-gates, Amendment 1; Q0082).
@@ -34,9 +36,15 @@
 //!   only ever for the exact tree that stamp recorded, on a clean working tree.
 //! - A carried run runs the docs-only selection of its drift, and only its green run writes a
 //!   stamp, which names the carried stamp; it is only ever on a clean working tree.
+//! - A delta `full` run is only ever on the exact clean tree its base stamp recorded, and only
+//!   its green run writes a `full` stamp, which names the base in [`Stamp::reused`].
 //! - A resumed run skips only recorded passes, so its stamp, like any other, means every selected
 //!   target and step passed on this tree; a flaky target has to pass in a later run first.
 
+use crate::boundary::{
+    changed_guarded, cheap_causes, verdict, BoundaryVerdict, CrateSources, GuardedSources,
+    SourceFailure, VerdictInputs,
+};
 use crate::catalog::SuiteCatalog;
 use crate::changes::{cargo_program, ChangeSpec, Git};
 use crate::cli::{Command, RunOptions};
@@ -54,7 +62,8 @@ use crate::merge::{changed_crates, choose_stamp, overlapping_crates, BranchCommi
 use crate::resume::{plan_resume, RecordedOutcome, ResultRecord, ResumeKey, ResumePlan, Resumed};
 use crate::schedule::{Job, MemoryLimits, Scheduler};
 use crate::select::{
-    is_judged_by_content, select_change, Change, ClippyScope, Inputs, Reason, Selected, Selection,
+    is_judged_by_content, narrow_to_delta, select_change, Change, ClippyScope, CompleteCause,
+    Inputs, Reason, Selected, Selection,
 };
 use crate::shard::shard_selection;
 use crate::sources::SourceIndex;
@@ -102,14 +111,126 @@ impl Context {
         })
     }
 
-    /// The inputs of [`select`].
+    /// The inputs of [`select`], with no boundary verdict.
     #[must_use]
     pub fn inputs(&self) -> Inputs<'_> {
+        self.inputs_with(None)
+    }
+
+    /// The inputs of [`select`] with the boundary verdict `boundary`.
+    #[must_use]
+    pub fn inputs_with<'a>(&'a self, boundary: Option<&'a BoundaryVerdict>) -> Inputs<'a> {
         Inputs {
             catalog: &self.catalog,
             workspace: &self.workspace,
             sources: &self.sources,
+            boundary,
         }
+    }
+
+    /// The change spec a `--base` text names, or else everything since the merge base of
+    /// `HEAD` with `main_ref`.
+    ///
+    /// # Errors
+    /// Git errors.
+    pub fn change_spec(&self, spec: Option<&str>, main_ref: &str) -> Result<ChangeSpec, GateError> {
+        Ok(match spec {
+            Some(text) => ChangeSpec::parse(text),
+            None => ChangeSpec::Since(self.git.merge_base("HEAD", main_ref)?),
+        })
+    }
+
+    /// The selection of `tier` for `change` (named by `spec`), judged by the boundary verdict
+    /// when the catalog has a `boundary` section and a guarded crate changed (plan
+    /// 2026-12-19-gate-boundary-and-sim-split §4.1): the plain selection first, then, if a
+    /// verdict applies, the selection with it, which prunes only when it is `Stable`.
+    ///
+    /// # Errors
+    /// As [`select_change`].
+    pub fn select_with_boundary(
+        &self,
+        tier: Tier,
+        change: &Change,
+        spec: &ChangeSpec,
+        opted_out: bool,
+    ) -> Result<Selection, GateError> {
+        let plain = select_change(tier, self.inputs(), change)?;
+        let Some(verdict) =
+            self.boundary_verdict(tier, change, spec, opted_out, plain.complete.as_ref())
+        else {
+            return Ok(plain);
+        };
+        select_change(tier, self.inputs_with(Some(&verdict)), change)
+    }
+
+    /// The boundary verdict of `change`, or `None` when the catalog has no `boundary` section or
+    /// no guarded crate changed. The sources are read only when no cheap cause holds.
+    #[must_use]
+    pub fn boundary_verdict(
+        &self,
+        tier: Tier,
+        change: &Change,
+        spec: &ChangeSpec,
+        opted_out: bool,
+        complete: Option<&CompleteCause>,
+    ) -> Option<BoundaryVerdict> {
+        let boundary = self.catalog.boundary.as_ref()?;
+        let guarded = changed_guarded(boundary, change, &self.workspace);
+        if guarded.is_empty() {
+            return None;
+        }
+        let mut inputs = VerdictInputs {
+            spec: Some(boundary),
+            opted_out,
+            tier,
+            change,
+            workspace: &self.workspace,
+            complete,
+            sources: None,
+        };
+        let sources;
+        if cheap_causes(&inputs).is_empty() {
+            sources = self.read_guarded(spec, &guarded, &boundary.digest_file);
+            inputs.sources = Some(&sources);
+        }
+        Some(verdict(&inputs))
+    }
+
+    /// Both versions of the `src/` files of the guarded crates `crates` and of the digest file,
+    /// as `spec` compares them: the base revision against the working tree for
+    /// [`ChangeSpec::Since`], two revisions for [`ChangeSpec::Between`].
+    fn read_guarded(
+        &self,
+        spec: &ChangeSpec,
+        crates: &BTreeSet<String>,
+        digest_file: &str,
+    ) -> Result<GuardedSources, SourceFailure> {
+        let (base, head) = match spec {
+            ChangeSpec::Since(base) => (base, None),
+            ChangeSpec::Between(from, to) => (from, Some(to)),
+        };
+        self.git
+            .commit(base)
+            .map_err(|error| SourceFailure::BaseUnreadable(error.to_string()))?;
+        let read = |error: GateError| SourceFailure::Read(error.to_string());
+        let mut sources = GuardedSources::default();
+        for krate in crates {
+            let Some(package) = self.workspace.package(krate) else {
+                continue;
+            };
+            let prefix = format!("{}/src", package.dir);
+            let files = CrateSources {
+                base: self.git.files_at(base, &prefix).map_err(read)?,
+                head: match head {
+                    Some(rev) => self.git.files_at(rev, &prefix),
+                    None => self.git.files_in_working_tree(&prefix),
+                }
+                .map_err(read)?,
+            };
+            sources.crates.insert(krate.clone(), files);
+        }
+        sources.digest = self.git.versions(spec, digest_file).map_err(read)?;
+        Ok(sources)
     }
 
     /// The change a spec names (default: everything since the merge base with `main`), with a
@@ -123,10 +244,7 @@ impl Context {
         spec: Option<&str>,
         main_ref: &str,
     ) -> Result<(Change, String), GateError> {
-        let spec = match spec {
-            Some(text) => ChangeSpec::parse(text),
-            None => ChangeSpec::Since(self.git.merge_base("HEAD", main_ref)?),
-        };
+        let spec = self.change_spec(spec, main_ref)?;
         let what = match &spec {
             ChangeSpec::Since(base) => format!("changes since {}", short(base)),
             ChangeSpec::Between(from, to) => format!("changes {from}..{to}"),
@@ -480,6 +598,31 @@ pub fn stamp_dir(options: &RunOptions) -> Result<PathBuf, GateError> {
         .map_or_else(|| scratch("gate-stamps"), Ok)
 }
 
+/// The selection of a `quick`, `package` or `full` run and a description of its change: `full`
+/// selects the complete suite, `package` is judged by the boundary verdict (plan
+/// 2026-12-19-gate-boundary-and-sim-split D-5), `quick` never is.
+///
+/// # Errors
+/// Git and selection errors.
+fn tier_selection(
+    context: &Context,
+    tier: Tier,
+    options: &RunOptions,
+) -> Result<(Selection, String), GateError> {
+    if tier == Tier::Full {
+        let selection = select_change(tier, context.inputs(), &Change::default())?;
+        return Ok((selection, "complete suite".to_string()));
+    }
+    let (change, what) = context.changes(options.base.as_deref(), &options.main_ref)?;
+    let selection = if tier == Tier::Package {
+        let spec = context.change_spec(options.base.as_deref(), &options.main_ref)?;
+        context.select_with_boundary(tier, &change, &spec, options.no_boundary)?
+    } else {
+        select_change(tier, context.inputs(), &change)?
+    };
+    Ok((selection, what))
+}
+
 /// Runs `command` (a `Run` or `Merge`) and returns its report.
 ///
 /// # Errors
@@ -502,12 +645,17 @@ pub fn run_tier(command: &Command, cwd: &Path) -> Result<RunReport, GateError> {
     }
     match command {
         Command::Run { tier, options } => {
-            let (change, what) = if *tier == Tier::Full {
-                (Change::default(), "complete suite".to_string())
-            } else {
-                context.changes(options.base.as_deref(), &options.main_ref)?
+            let (mut selection, what) = tier_selection(&context, *tier, options)?;
+            let delta = delta_base(&context, *tier, options)?;
+            let what = match &delta {
+                Some(base) => {
+                    narrow_to_delta(&mut selection, &base.stamp, &context.catalog);
+                    let message = delta_message(base, &selection);
+                    println!("{message}");
+                    format!("delta on the {} stamp of this tree", base.stamp.tier)
+                }
+                None => what,
             };
-            let mut selection = select_change(*tier, context.inputs(), &change)?;
             if let Some(shard) = options.shard {
                 let whole = selection.targets.len();
                 selection = shard_selection(selection, &context.catalog, shard)?;
@@ -560,6 +708,10 @@ pub fn run_tier(command: &Command, cwd: &Path) -> Result<RunReport, GateError> {
                     flakes.join(", ")
                 ));
             }
+            if let (Some(base), Ok(path)) = (&delta, &report.stamp) {
+                report.stamp = name_delta_base(path, base);
+                report.notes.push(delta_message(base, &selection));
+            }
             annotate(&context, &mut report, options)?;
             Ok(report)
         }
@@ -573,8 +725,9 @@ pub fn run_tier(command: &Command, cwd: &Path) -> Result<RunReport, GateError> {
         Command::Explain { .. }
         | Command::Timings { .. }
         | Command::Suspects { .. }
-        | Command::Stop => Err(GateError::Usage(
-            "explain, timings, suspects and stop run no tier".to_string(),
+        | Command::Stop
+        | Command::Lock { .. } => Err(GateError::Usage(
+            "explain, timings, suspects, stop and lock run no tier".to_string(),
         )),
     }
 }
@@ -619,7 +772,8 @@ fn reusing_tier(command: &Command) -> Option<(Tier, &RunOptions)> {
         Command::Explain { .. }
         | Command::Timings { .. }
         | Command::Suspects { .. }
-        | Command::Stop => return None,
+        | Command::Stop
+        | Command::Lock { .. } => return None,
     };
     (!options.no_run && !options.no_reuse).then_some((tier, options))
 }
@@ -637,6 +791,11 @@ fn carry_green_stamp(context: &Context, command: &Command) -> Result<Option<RunR
         return Ok(None);
     };
     if options.shard.is_some() || accepted_tiers(tier).is_empty() {
+        return Ok(None);
+    }
+    // A delta `full` run on a stamp of this very tree comes before a carry-over from an
+    // earlier tree: the carry applies only when no stamp names the tree of `HEAD`.
+    if delta_base(context, tier, options)?.is_some() {
         return Ok(None);
     }
     let head = match StampTree::of_clean_head(&context.git) {
@@ -659,6 +818,8 @@ fn carry_green_stamp(context: &Context, command: &Command) -> Result<Option<RunR
         &head.tree,
         tier,
         |tree, accepted| {
+            // A lesser stamp carries to `full` only where it could stand for `full` on its own
+            // tree: every `full_only` target passed and nothing pruned at the boundary.
             Ok(Stamp::read(&dir, tree, accepted)?
                 .filter(|stamp| stamp.covers_for(tier, &full_only))
                 .map(|stamp| (dir.join(Stamp::file_name(tree, accepted)), stamp)))
@@ -711,6 +872,54 @@ fn name_carried_stamp(path: &Path, carry: &Carry) -> Result<PathBuf, String> {
     stamp.write(dir).map_err(|error| error.to_string())
 }
 
+/// For `full` on a clean tree that no stamp lets pass whole ([`reuse_green_stamp`]): the green
+/// `package` or `merge` stamp of the same tree it runs a delta on ([`Stamp::delta_base`], Q0252
+/// item 4). `None` for every other tier, for a shard (which splits the complete suite), and with
+/// `--no-run` or `--no-reuse`.
+///
+/// # Errors
+/// Repository and stamp-directory errors.
+fn delta_base(
+    context: &Context,
+    tier: Tier,
+    options: &RunOptions,
+) -> Result<Option<Reuse>, GateError> {
+    if tier != Tier::Full || options.shard.is_some() || options.no_run || options.no_reuse {
+        return Ok(None);
+    }
+    Stamp::delta_base(&context.git, &stamp_dir(options)?)
+}
+
+/// The line a delta `full` run prints and notes: which stamp it stands on and what it still runs.
+fn delta_message(base: &Reuse, selection: &Selection) -> String {
+    let targets: Vec<String> = selection.targets.keys().map(ToString::to_string).collect();
+    format!(
+        "cargo gate full: tree {} has a green {} stamp ({}, commit {}); this delta run runs only          what it does not vouch for: {} target(s) [{}], {} catalog command(s) (Q0252 item 4)",
+        base.head.tree,
+        base.stamp.tier,
+        base.path.display(),
+        base.stamp.commit,
+        targets.len(),
+        targets.join(", "),
+        selection.commands.len()
+    )
+}
+
+/// Records in the `full` stamp at `path`, just written by a green delta run, the file name of
+/// the stamp it stood on in [`Stamp::reused`], and returns the path.
+fn name_delta_base(path: &Path, base: &Reuse) -> Result<PathBuf, String> {
+    let text = std::fs::read_to_string(path).map_err(|error| error.to_string())?;
+    let mut stamp = Stamp::from_ron(&text, path).map_err(|error| error.to_string())?;
+    stamp.reused = base
+        .path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned());
+    let dir = path
+        .parent()
+        .ok_or_else(|| format!("stamp {} has no directory", path.display()))?;
+    stamp.write(dir).map_err(|error| error.to_string())
+}
+
 /// Writes `tier`'s stamp for a run that reused `reuse`: no targets or commands, and the reused
 /// stamp's file name in [`Stamp::reused`]. When the reused stamp is this tier's own, it already
 /// is this tier's stamp of the tree and is kept as it is.
@@ -747,6 +956,7 @@ fn write_reuse_stamp(
         resumed_targets: Vec::new(),
         resumed_steps: Vec::new(),
         gpu_lanes: None,
+        boundary_skipped: Vec::new(),
     };
     stamp.write(dir).map_err(|error| error.to_string())
 }
@@ -987,8 +1197,10 @@ fn merge_selection(
     };
     let Some(stamp) = valid else {
         println!("merge: {branch} has no valid package stamp; running the package tier on the merge result");
-        let change = context.change(&ChangeSpec::Between(parent.clone(), "HEAD".into()))?;
-        let mut selection = select_change(Tier::Package, context.inputs(), &change)?;
+        let spec = ChangeSpec::Between(parent.clone(), "HEAD".into());
+        let change = context.change(&spec)?;
+        let mut selection =
+            context.select_with_boundary(Tier::Package, &change, &spec, options.no_boundary)?;
         selection.tier = Tier::Merge;
         println!(
             "{}",
@@ -1062,6 +1274,8 @@ fn restamp_selection(
         targets,
         commands: BTreeMap::new(),
         clippy: ClippyScope::Workspace,
+        boundary: None,
+        boundary_skipped: BTreeMap::new(),
     };
     println!("{}", render_selection(&selection, "a stamped branch"));
     Ok(selection)
@@ -1548,6 +1762,11 @@ fn stamp_run(
         flakes: flakes.to_vec(),
         retries: report.retried_steps(),
         reused: None,
+        boundary_skipped: selection
+            .boundary_skipped
+            .keys()
+            .map(ToString::to_string)
+            .collect(),
         slice_peak_anon_mib: report.slice_peak_anon_mib,
         jobs: Some(options.jobs),
         test_wall_ms: report.test_wall.map(millis),

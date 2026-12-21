@@ -16,6 +16,9 @@
 //!   A fixture may name such a shipped start (`start`); its world is the scenario's, built from
 //!   the embedded scenario, map and loadouts, before the fixture's own forces are added.
 //!
+//! The fixtures and the replay loop live in `support/golden.rs`, which
+//! `boundary_digest_tests.rs` shares.
+//!
 //! # How it fits
 //! This is the charter's cross-platform determinism claim made executable. CI runs this
 //! same test file on Linux, Windows, macOS ARM64 and `wasm32-wasip1`, in debug and release,
@@ -33,212 +36,25 @@
 //! - The phase-order fixture must keep containing the situation each order decides, observed
 //!   from the replay itself, so an edit to the script cannot quietly drop it.
 
-use serde::Deserialize;
+#[path = "support/golden.rs"]
+mod golden;
+
+use golden::{
+    render_checksum_list, replay_checksums, replay_with, ChecksumsOnly, GoldenReplay,
+    ReplayObserver, Replayed, COVEN_FIXTURE, FIXTURE, FIXTURES, ORDERS_FIXTURE, SWARM_FIXTURE,
+};
 use sim_core::catalog::MovementRules;
 use sim_core::checksum::CHECKSUM_SCHEMA_VERSION;
 use sim_core::{Entity, SimWorld};
-use sim_map::MapFile;
 use sim_types::{
-    EntityId, PlayerCommand, PlayerId, PlayerSlot, SimScalar, SimVec2, Tick, TickBundle, UnitOrder,
+    EntityId, PlayerId, PlayerSlot, SimScalar, SimVec2, Tick, TickBundle, UnitOrder,
     VisibilityState,
 };
 use std::collections::BTreeMap;
 use std::error::Error;
 
-const FIXTURE: &str = include_str!("fixtures/golden_replay.ron");
-const ORDERS_FIXTURE: &str = include_str!("fixtures/golden_replay_orders.ron");
-const COVEN_FIXTURE: &str = include_str!("fixtures/golden_replay_coven.ron");
-const SWARM_FIXTURE: &str = include_str!("fixtures/golden_replay_swarm.ron");
+/// The clean-room pipeline's own replay (plan `2026-12-20-cleanroom-movement` WP-C5).
 const CLEANROOM_FIXTURE: &str = include_str!("fixtures/golden_replay_cleanroom.ron");
-const MAP: &str = include_str!("../../../assets/maps/default_arena.scmap.ron");
-/// The shipped starts a fixture may name, each with its scenario and map, embedded.
-const STARTS: [(&str, &str, &str); 1] = [(
-    "swarm_skirmish",
-    include_str!("../../../assets/scenarios/swarm_skirmish.ron"),
-    include_str!("../../../assets/maps/showcase_canyon.scmap.ron"),
-)];
-
-/// Decoded replay script and its recorded checksums.
-#[derive(Debug, Deserialize)]
-struct GoldenReplay {
-    checksum_schema: u32,
-    /// The shipped start the world is built from ([`STARTS`]); `None` for the default arena,
-    /// empty.
-    #[serde(default)]
-    start: Option<String>,
-    /// The movement pipeline the replay plays under, replacing the shipped one: `"cleanroom"`
-    /// (plan `2026-12-20-cleanroom-movement` WP-C5); `None` for the shipped pipeline.
-    #[serde(default)]
-    pipeline: Option<String>,
-    seed: u64,
-    total_ticks: u32,
-    checkpoint_interval: u32,
-    squads: Vec<Squad>,
-    research: Vec<CompletedResearch>,
-    structures: Vec<StructureSpawn>,
-    orders: Vec<ScriptedOrder>,
-    checksums: Vec<u64>,
-}
-
-/// A named rectangular group of identical units.
-#[derive(Debug, Deserialize)]
-struct Squad {
-    name: String,
-    player: u8,
-    slug: String,
-    count: u32,
-    origin: (i32, i32),
-    columns: u32,
-}
-
-/// One upgrade completed before the replay starts.
-#[derive(Debug, Deserialize)]
-struct CompletedResearch {
-    player: u8,
-    upgrade: String,
-}
-
-/// One structure placed before the replay starts.
-#[derive(Debug, Deserialize)]
-struct StructureSpawn {
-    player: u8,
-    slug: String,
-    cell: (u32, u32),
-}
-
-/// Orders issued to whole squads at a fixed tick.
-#[derive(Debug, Deserialize)]
-struct ScriptedOrder {
-    tick: u32,
-    squads: Vec<String>,
-    order: ScriptedOrderKind,
-}
-
-/// The subset of `UnitOrder` the replay exercises, in whole world units.
-#[derive(Debug, Clone, Copy, Deserialize)]
-enum ScriptedOrderKind {
-    Move(i32, i32),
-    AttackMove(i32, i32),
-    HoldPosition,
-    Stop,
-    UseStim,
-    /// Each member casts its first ability that lays a structure at the point (plan
-    /// `2026-12-15-swarm-playable` WP7: the Queen analogue's Spawn Creep Tumor).
-    LayStructure(i32, i32),
-}
-
-impl ScriptedOrderKind {
-    /// The order for the squad `members` in `world`; only [`Self::LayStructure`] reads their
-    /// archetype, from the first member still in the world.
-    fn to_unit_order(
-        self,
-        world: &SimWorld,
-        members: &[EntityId],
-    ) -> Result<UnitOrder, Box<dyn Error>> {
-        let point = |x, y| SimVec2::from_i32(x, y);
-        Ok(match self {
-            Self::Move(x, y) => UnitOrder::Move {
-                target: point(x, y),
-            },
-            Self::AttackMove(x, y) => UnitOrder::AttackMove {
-                target: point(x, y),
-            },
-            Self::HoldPosition => UnitOrder::HoldPosition,
-            Self::Stop => UnitOrder::Stop,
-            Self::UseStim => UnitOrder::UseStim,
-            Self::LayStructure(x, y) => {
-                let kind = members
-                    .iter()
-                    .find_map(|id| world.entities.get(id))
-                    .map(|entity| entity.unit_type_id)
-                    .ok_or("the squad has no member left to lay a structure")?;
-                let index = world
-                    .catalog
-                    .get(kind)?
-                    .abilities
-                    .iter()
-                    .position(|ability| {
-                        matches!(
-                            ability.effect,
-                            sim_types::AbilityEffectSpec::PlaceStructure(_)
-                        )
-                    })
-                    .ok_or("the squad lays no structure")?;
-                let centre = SimVec2::new(SimScalar::HALF, SimScalar::HALF);
-                UnitOrder::CastAbility {
-                    ability_index: u8::try_from(index)?,
-                    target_pos: Some(point(x, y) + centre),
-                    target_entity: None,
-                }
-            }
-        })
-    }
-}
-
-/// Owning player and unit identities of each named squad.
-type SquadRoster = BTreeMap<String, (u8, Vec<EntityId>)>;
-
-/// Spawns the script's forces and returns the unit identities of each named squad.
-fn populate(world: &mut SimWorld, replay: &GoldenReplay) -> Result<SquadRoster, Box<dyn Error>> {
-    let half = SimScalar::HALF;
-    let mut squads = BTreeMap::new();
-    for squad in &replay.squads {
-        let unit_type = world
-            .catalog
-            .id_by_slug(&squad.slug)
-            .ok_or_else(|| format!("unknown fixture unit {}", squad.slug))?;
-        let mut members = Vec::new();
-        for index in 0..squad.count {
-            let column = i32::try_from(index % squad.columns)?;
-            let row = i32::try_from(index / squad.columns)?;
-            let spawn = SimVec2::from_i32(squad.origin.0 + column, squad.origin.1 + row);
-            let spawn = SimVec2::new(spawn.x + half, spawn.y + half);
-            members.push(world.spawn_unit(unit_type, PlayerId(squad.player), spawn)?);
-        }
-        squads.insert(squad.name.clone(), (squad.player, members));
-    }
-    for research in &replay.research {
-        world.research_upgrade(PlayerId(research.player), &research.upgrade)?;
-    }
-    for structure in &replay.structures {
-        let structure_type = world
-            .catalog
-            .id_by_slug(&structure.slug)
-            .ok_or_else(|| format!("unknown fixture structure {}", structure.slug))?;
-        world.spawn_structure(
-            structure_type,
-            PlayerId(structure.player),
-            structure.cell.0,
-            structure.cell.1,
-        )?;
-    }
-    Ok(squads)
-}
-
-/// Watches a replay tick by tick, through the public world state only.
-trait ReplayObserver {
-    /// Called once with the populated world before the first tick; nothing by default.
-    fn prepare(&mut self, _world: &mut SimWorld) -> Result<(), Box<dyn Error>> {
-        Ok(())
-    }
-    /// Called with the world as it stands before each tick is stepped.
-    fn before_step(&mut self, world: &SimWorld) -> Result<(), Box<dyn Error>>;
-    /// Called with the world after each tick, once its diagnostics are known to be empty.
-    fn after_step(&mut self, world: &SimWorld) -> Result<(), Box<dyn Error>>;
-}
-
-/// Observer for replays that only compare checksums.
-struct ChecksumsOnly;
-
-impl ReplayObserver for ChecksumsOnly {
-    fn before_step(&mut self, _world: &SimWorld) -> Result<(), Box<dyn Error>> {
-        Ok(())
-    }
-
-    fn after_step(&mut self, _world: &SimWorld) -> Result<(), Box<dyn Error>> {
-        Ok(())
-    }
-}
 
 /// One entity as it stood before a tick, as far as the phase-order evidence needs it.
 #[derive(Debug, Clone, Copy)]
@@ -351,125 +167,6 @@ impl ReplayObserver for PhaseOrderEvidence {
         }
         Ok(())
     }
-}
-
-/// What a replay left: the checksum at each checkpoint, the final world, and the entities that
-/// stood before the first tick.
-struct Replayed {
-    checksums: Vec<u64>,
-    world: SimWorld,
-    initial: Vec<EntityId>,
-}
-
-/// Runs the script, returning the checksum recorded at each checkpoint.
-fn replay_checksums(
-    replay: &GoldenReplay,
-    observer: &mut dyn ReplayObserver,
-) -> Result<Replayed, Box<dyn Error>> {
-    let rules = match replay.pipeline.as_deref() {
-        None => None,
-        Some("cleanroom") => {
-            let shipped = sim_fixtures::shipped_catalogs().units.movement_rules();
-            let contact = sim_core::catalog::ContactRules {
-                pipeline: sim_core::catalog::MovementPipeline::Cleanroom,
-                ..shipped.contact()
-            };
-            Some(shipped.with_contact(contact)?)
-        }
-        Some(other) => return Err(format!("unknown fixture pipeline {other}").into()),
-    };
-    replay_with(replay, observer, rules, false)
-}
-
-/// Runs the script with the catalog's movement rules replaced by `rules` when given, and with
-/// every squad command split into one single-unit command per member when `split` is true.
-fn replay_with(
-    replay: &GoldenReplay,
-    observer: &mut dyn ReplayObserver,
-    rules: Option<MovementRules>,
-    split: bool,
-) -> Result<Replayed, Box<dyn Error>> {
-    let mut world = match replay.start.as_deref() {
-        None => sim_fixtures::world(
-            MapFile::from_ron_str(MAP)?.decode()?.to_game_map()?,
-            replay.seed,
-        ),
-        Some(start) => {
-            let (_, scenario, map) = STARTS
-                .iter()
-                .find(|(name, ..)| *name == start)
-                .ok_or_else(|| format!("unknown fixture start {start}"))?;
-            let manifest = sim_core::scenario::ScenarioManifest::from_ron_str(scenario)?;
-            assert_eq!(
-                manifest.seed, replay.seed,
-                "{start}: the fixture plays the scenario's seed"
-            );
-            let document = MapFile::from_ron_str(map)?.decode()?;
-            sim_fixtures::scenario_world(
-                &document,
-                &sim_fixtures::shipped_loadouts(),
-                &manifest.players,
-                manifest.seed,
-            )?
-        }
-    };
-    if let Some(rules) = rules {
-        world.catalog.set_movement_rules(rules);
-    }
-    let squads = populate(&mut world, replay)?;
-    observer.prepare(&mut world)?;
-    let initial: Vec<EntityId> = world.entities.keys().copied().collect();
-
-    let mut checksums = Vec::new();
-    for tick in 0..replay.total_ticks {
-        let mut commands = Vec::new();
-        for scripted in replay.orders.iter().filter(|order| order.tick == tick) {
-            for name in &scripted.squads {
-                let (player, members) = squads
-                    .get(name)
-                    .ok_or_else(|| format!("order names unknown squad {name}"))?;
-                let selections: Vec<Vec<EntityId>> = if split {
-                    members.iter().map(|id| vec![*id]).collect()
-                } else {
-                    vec![members.clone()]
-                };
-                let order = scripted.order.to_unit_order(&world, members)?;
-                commands.extend(selections.into_iter().map(|entities| PlayerCommand {
-                    player_id: PlayerId(*player),
-                    entities,
-                    order: order.clone(),
-                    queue: false,
-                }));
-            }
-        }
-        observer.before_step(&world)?;
-        world.step(&TickBundle {
-            tick: Tick(tick),
-            commands,
-            state_checksum: None,
-        });
-        let diagnostics = world.drain_diagnostics().collect::<Vec<_>>();
-        if !diagnostics.is_empty() {
-            return Err(format!("tick {tick} diagnostics: {diagnostics:?}").into());
-        }
-        observer.after_step(&world)?;
-        if (tick + 1) % replay.checkpoint_interval == 0 {
-            checksums.push(world.last_checksum());
-        }
-    }
-    Ok(Replayed {
-        checksums,
-        world,
-        initial,
-    })
-}
-
-fn render_checksum_list(checksums: &[u64]) -> String {
-    let lines: Vec<String> = checksums
-        .iter()
-        .map(|checksum| format!("        {checksum:#018x},"))
-        .collect();
-    format!("    checksums: [\n{}\n    ],", lines.join("\n"))
 }
 
 /// Replays `source` and asserts every invariant shared by all fixtures: the schema, each
@@ -623,12 +320,7 @@ impl ReplayObserver for LiftedCapShadow {
 #[test]
 fn golden_replays_reproduce_every_checkpoint_under_the_search_shadow() -> Result<(), Box<dyn Error>>
 {
-    for (name, source) in [
-        ("golden_replay", FIXTURE),
-        ("golden_replay_orders", ORDERS_FIXTURE),
-        ("golden_replay_coven", COVEN_FIXTURE),
-        ("golden_replay_swarm", SWARM_FIXTURE),
-    ] {
+    for (name, source) in FIXTURES {
         let world = assert_reproduces(name, source, &mut LiftedCapShadow)?;
         let report = world
             .pathfinder

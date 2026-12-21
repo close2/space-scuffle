@@ -36,6 +36,19 @@ pub mod cli;
 pub mod loop_clip;
 pub mod style_text;
 
+/// The shipped frame budget, `frame_budget` of `assets/catalog/media_style.ron` (plan
+/// `2026-12-16-flipbook-media-memory.md` D-6), read at run time as the bakes read it.
+///
+/// # Panics
+/// Panics if the shipped style file cannot be loaded.
+#[must_use]
+pub fn shipped_budget() -> asset_baker::frame_budget::AtlasFrameBudget {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
+    asset_baker::prompts::MediaStyle::load(&root)
+        .expect("the shipped media_style.ron loads")
+        .frame_budget
+}
+
 /// Returns the fixture clip, resolved from `CARGO_MANIFEST_DIR` so that the result does not
 /// depend on the test working directory, after asserting that the real tools it needs exist.
 ///

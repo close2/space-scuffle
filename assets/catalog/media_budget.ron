@@ -1,0 +1,25 @@
+// assets/catalog/media_budget.ron
+// How much flipbook texture memory a session may use, and how the client steps down when the
+// match's working set does not fit (plan docs/plans/2026-12-16-flipbook-media-memory.md, D-5 as
+// amended by Amendment 2 §A2.5). Read by the client at startup; editing it needs no rebuild
+// (charter §3.3).
+(
+    format_version: 1,
+    // GPU bytes of the session's flipbook atlases (KTX2 level sizes), in MiB. The owner's target
+    // (Q0237 (a)): 48 frames with damaged clips at full resolution on a 4 GiB card. The client
+    // never queries the device's memory.
+    budget_mib: 4096,
+    // Named budgets a player (or a test) selects with `--media-budget <name>`; the default is
+    // `budget_mib`.
+    presets: [(name: "4gib", budget_mib: 4096), (name: "2gib", budget_mib: 2048)],
+    // Tiers, best first. The first whose working set fits the budget is used for the session.
+    // `first_mip`: the finest mip level uploaded (0: full 512 px, 1: half, 2: quarter).
+    // `damaged`: whether damaged companion atlases are composed in.
+    tiers: [
+        (name: "full", first_mip: 0, damaged: true),
+        (name: "full_without_damaged", first_mip: 0, damaged: false),
+        (name: "half", first_mip: 1, damaged: true),
+        (name: "half_without_damaged", first_mip: 1, damaged: false),
+        (name: "quarter_without_damaged", first_mip: 2, damaged: false),
+    ],
+)

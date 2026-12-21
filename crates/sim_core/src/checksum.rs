@@ -312,19 +312,27 @@ use std::collections::BTreeMap;
 /// option tag then the point), after `target`; and the merge command, `UnitOrder::Merge`, as tag
 /// 33 then its partner as an option (plan `2026-12-15-hellbat-archon-battlecruiser` §6, D-5, D-7,
 /// D-8).
+/// Schema 95 adds each entity's healing, `Entity::healing` (an option tag, then its ability index,
+/// its target unit and the two raws of its running repair cost), after `holds`; and the healer
+/// autocast key, `AutocastKey::Ability`, as tag 4 then its holder archetype and ability index
+/// (plan `2026-12-16-heal-and-repair` §6, D-4, D-6).
 /// Schema 98 adds each entity's clean-room state, `Entity::cleanroom` (its mode tag — 0 `Idle`,
 /// 1 `Move`, 2 `Attack`, 3 `Wait` — intent direction, want-speed (`SimScalar` raw), commitment
 /// (an option tag, then its side tag — 0 `Left`, 1 `Right` — kind tag — 0 `Hard`, 1 `Soft` —
 /// origin, wall flips (a `u8`), boxed ticks and soft ticks left (each a `u16`)), trap back-off
 /// (a `u8` level and a `u16` countdown), latched wait (a `bool`), retarget clock (a `u16`) and
 /// assigned place (an option tag, then its target id, index (a `u16`) and row (a `u8`))), after
-/// `holds` (plan `2026-12-20-cleanroom-movement` §2.2, WP-C2); its last field, the yield the
-/// unit remembers (plan Amendment 23, B-425), is an option tag, then the friend's id and the
-/// ticks waited (a `u16`). 95–97 are taken by the
-/// heal-repair and Horizon trial branches in flight.
+/// `holds` (plan `2026-12-20-cleanroom-movement` §2.2, WP-C2). Schema 95 (heal-repair) is the step
+/// before it; 96–97 are Horizon trial numbers released unused.
+/// Schema 99 hashes `Entity::cleanroom` in its built shape (plan `2026-12-20-cleanroom-movement`
+/// WP-C5 to WP-C7c, landing L-1, Amendment 24 (b) B-5): the fields of `CleanroomMemory` in
+/// declaration order (mode, intent direction, want-speed, side, side ticks left, episode, trap,
+/// latched wait, retarget clock, place, blocked, travel, group, arrived), its last the yield the
+/// unit remembers (Amendment 23, B-425): an option tag, then the friend's id and the ticks waited
+/// (a `u16`).
 /// The numbers are provisional (86 is the cloak/Thor build's, now on this branch's base) and each
 /// step renumbers to the next free number at merge.
-pub const CHECKSUM_SCHEMA_VERSION: u32 = 98;
+pub const CHECKSUM_SCHEMA_VERSION: u32 = 99;
 
 // PERFORMANCE RATIONALE:
 // Why: Serializing a complete world into a temporary byte vector allocates per checksum.

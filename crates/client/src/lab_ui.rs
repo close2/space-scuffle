@@ -1063,6 +1063,10 @@ fn render_unit_portrait(
     let source = atlas
         .as_ref()
         .and_then(|atlas| registry.atlas_source(atlas));
+    // A trimmed atlas holds only its content window: it is drawn where it lies in the frame.
+    let placement = registry
+        .content_window(atlas.as_ref())
+        .map_or([Vec2::ZERO, Vec2::ONE], crate::ContentWindow::frame_share);
     let image = portrait.image.as_deref_mut();
 
     ui.allocate_ui_with_layout(
@@ -1085,16 +1089,18 @@ fn render_unit_portrait(
             match image.show(&atlas, source, frame.layer) {
                 Ok((handle, uv)) => {
                     let tex_id = contexts.add_image(handle);
-                    ui.add(
-                        egui::Image::new(egui::load::SizedTexture::new(
-                            tex_id,
-                            egui::vec2(200.0, 200.0),
-                        ))
+                    let (frame, _) =
+                        ui.allocate_exact_size(egui::vec2(200.0, 200.0), egui::Sense::hover());
+                    let at = |share: Vec2| frame.min + egui::vec2(share.x, share.y) * frame.size();
+                    egui::Image::new(egui::load::SizedTexture::new(tex_id, frame.size()))
                         .uv(egui::Rect::from_min_max(
                             egui::pos2(0.0, 0.0),
                             egui::pos2(uv.x, uv.y),
-                        )),
-                    );
+                        ))
+                        .paint_at(
+                            ui,
+                            egui::Rect::from_min_max(at(placement[0]), at(placement[1])),
+                        );
                 }
                 Err(error) => {
                     ui.colored_label(

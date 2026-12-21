@@ -137,7 +137,8 @@ fn pending_grounds(mask: u32) -> String {
 /// Render-world system, after the frame's pipelines were queued: reports which of the lab's
 /// ground materials are not prepared ([`LabGroundPending`], when the app shares one) and counts
 /// frames in which none is and no pipeline is waiting, restarting the count otherwise. Without
-/// [`LabGroundMaterials`] (no lab stage) only the pipelines count.
+/// [`LabGroundMaterials`] (no lab stage) only the pipelines count. A frame in which a layered
+/// atlas is still queued for upload ([`crate::layered_upload::LayeredUploadQueue`]) is not idle.
 #[expect(
     clippy::needless_pass_by_value,
     reason = "Bevy passes system parameters by value"
@@ -150,6 +151,7 @@ pub fn track_render_idle(
         Option<Res<'_, LabGroundPending>>,
     ),
     prepared: Res<'_, RenderAssets<PreparedMaterial<StandardMaterial>>>,
+    uploads: Option<Res<'_, crate::layered_upload::LayeredUploadQueue>>,
 ) {
     let mask = ground.map_or(0, |ground| {
         ground
@@ -161,7 +163,9 @@ pub fn track_render_idle(
     if let Some(pending) = pending {
         pending.0.store(mask, Ordering::Release);
     }
-    if mask == 0 && cache.waiting_pipelines().next().is_none() {
+    // An atlas still queued for upload (B-431) is drawn a later frame, like a pipeline waiting.
+    let uploading = uploads.is_some_and(|queue| !queue.is_empty());
+    if mask == 0 && !uploading && cache.waiting_pipelines().next().is_none() {
         idle.0.fetch_add(1, Ordering::AcqRel);
     } else {
         idle.0.store(0, Ordering::Release);

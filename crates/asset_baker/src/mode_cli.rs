@@ -14,7 +14,12 @@
 //! The workflow follows the unit clips' (`generate-veo`, `review`, `install-clip`,
 //! `bake-unit-videos`): the prompt, pictures, price and total budget are checked before any
 //! credential is read; every paid request is in the ledger; a download is reviewed before it is
-//! installed; the bake records each clip's origin from the ledger. Contact sheets and loop
+//! installed; the bake records each clip's origin from the ledger. A g3 mode clip handed in
+//! from the media repository (`import-handin --media`, plan `2026-12-17-mode-handin-v2.md`) is
+//! baked where it lies: `--videos-dir` and `--keyframes-dir` name the checkout's
+//! `raw/videos_g3` and `raw/keyframes_g3`, its origin is its `external_mode_clip_downloaded`
+//! line, and with `--media-source` the record names the clips, plate sets and reframed start
+//! picture in the repository. Contact sheets and loop
 //! measurements come from the existing `keyframe-from-clip` and `loop-check` tools, which take
 //! a clip file.
 //!
@@ -30,6 +35,7 @@ use asset_baker::ffmpeg_importer::{FrameSpec, PlatesInputs};
 use asset_baker::framing::{DEFAULT_UNIT_FPS, DEFAULT_UNIT_FRAME_SIZE};
 use asset_baker::ledger::{
     new_run_id, read_ledger_numbered, sha256_file, Ledger, LedgerEvent, LedgerHistory,
+    NumberedRecord,
 };
 use asset_baker::mode_media::{
     build_mode_prompt, catalog_mode, check_mode_clip, plan_mode_pictures, required_mode_slices,
@@ -40,7 +46,8 @@ use asset_baker::prompts::{
     compose_negative_prompt, ComposedPrompt, DrawingKind, KeyframeSource, MEDIA_STYLE_FILE,
 };
 use asset_baker::provenance::{
-    bake_mode_with_provenance_with_matte, veo_origin_of_mode_clip, ReframeRecord, SliceClip,
+    bake_mode_with_provenance_with_matte, external_origin_of_mode_clip, mode_clip_rejection_stands,
+    veo_origin_of_mode_clip, ClipOrigin, ReframeRecord, SliceClip,
 };
 use asset_baker::veo_client::{
     VeoParameters, VeoRequestSettings, DEFAULT_VEO_MODEL, VEO_REQUEST_FILE,
@@ -65,8 +72,9 @@ pub struct SliceArgs {
     /// The catalog mode (`mode_name`).
     #[arg(long)]
     mode: String,
-    /// The slice: a state in the mode (`idle`, `attack`, ...) or a morph (`enter`, `leave`).
-    #[arg(long, value_parser = SliceKey::parse)]
+    /// The slice: a state in the mode (`idle`, `attack`, ...) or a morph (`enter`, `leave`);
+    /// never a damaged variant.
+    #[arg(long, value_parser = asset_baker::mode_media::parse_mode_slice)]
     slice: SliceKey,
 }
 
@@ -160,8 +168,9 @@ pub enum ModeCommand {
         replace: bool,
     },
     /// Writes a reframed mode's start picture, `<slug>-<mode>_reframed_idle.png`: the unit's
-    /// Idle picture shrunk by the mode's `reframe` with a margin of its own backdrop. Free: it
-    /// reads no credential and sends nothing.
+    /// Idle picture shrunk by the mode's `reframe` with a margin of its own backdrop, or a
+    /// transparent margin for a transparent (g3) Idle keyframe. Free: it reads no credential
+    /// and sends nothing.
     #[command(name = "reframe-mode-picture")]
     Reframe {
         /// Exact catalog slug.
@@ -193,10 +202,12 @@ pub enum ModeCommand {
         /// Target directory of the atlas.
         #[arg(short, long, default_value = "assets/textures")]
         output_dir: PathBuf,
-        /// The media ledger, which holds each clip's `mode_clip_downloaded` line.
+        /// The media ledger, which holds each clip's `mode_clip_downloaded` line (a paid Veo
+        /// clip) or `external_mode_clip_downloaded` line (a handed-in g3 clip).
         #[arg(long)]
         ledger: PathBuf,
-        /// Directory of keyframes, where a reframed mode's start picture is recorded from.
+        /// Directory of keyframes, where a reframed mode's start picture is recorded from (with
+        /// `--media-source`, it must be inside the checkout, e.g. `raw/keyframes_g3`).
         #[arg(long, default_value = "assets/ai_keyframes")]
         keyframes_dir: PathBuf,
         /// Square frame side in pixels.
@@ -222,7 +233,7 @@ pub enum ModeCommand {
 ///
 /// # Errors
 /// Any failure of the command; see each `run_*` function.
-pub fn run(assets: Option<&Path>, command: ModeCommand) -> RunResult {
+pub fn run(assets: Option<&Path>, media: Option<&Path>, command: ModeCommand) -> RunResult {
     match command {
         ModeCommand::Veo {
             slice,
@@ -295,7 +306,7 @@ pub fn run(assets: Option<&Path>, command: ModeCommand) -> RunResult {
             plates,
             media_source,
         } => run_bake(
-            assets,
+            (assets, media),
             ModeAtlasId {
                 slug: &unit,
                 stance: &mode,
@@ -723,12 +734,20 @@ fn run_reframe(
         reframe.scale_permille,
         reframe.picture_feather_permille,
     )?;
-    image::DynamicImage::ImageRgba8(reframed.image)
-        .to_rgb8()
-        .save(&target)?;
-    let [r, g, b] = reframed.margin_rgb;
+    // An opaque picture is saved as RGB, as every reframed picture before g3 was; a g3
+    // keyframe keeps its alpha, so its margin stays transparent (plan
+    // `2026-12-17-mode-handin-v2.md`, D-7).
+    let margin = if let Some([r, g, b]) = reframed.margin_rgb {
+        image::DynamicImage::ImageRgba8(reframed.image)
+            .to_rgb8()
+            .save(&target)?;
+        format!("a margin of ({r}, {g}, {b})")
+    } else {
+        reframed.image.save(&target)?;
+        "a transparent margin".to_string()
+    };
     println!(
-        "Wrote '{}': '{}' at {} per mille on a margin of ({r}, {g}, {b}), SHA-256 {}.",
+        "Wrote '{}': '{}' at {} per mille on {margin}, SHA-256 {}.",
         target.display(),
         default_idle.display(),
         reframe.scale_permille,
@@ -757,7 +776,10 @@ fn slice_plates(values: &[String]) -> Result<BTreeMap<SliceKey, PathBuf>, Box<dy
             .split_once('=')
             .ok_or_else(|| format!("--plates '{value}' is not SLICE=DIR"))?;
         if sets
-            .insert(SliceKey::parse(slice)?, PathBuf::from(dir))
+            .insert(
+                asset_baker::mode_media::parse_mode_slice(slice)?,
+                PathBuf::from(dir),
+            )
             .is_some()
         {
             return Err(format!("--plates names {slice} twice").into());
@@ -767,11 +789,13 @@ fn slice_plates(values: &[String]) -> Result<BTreeMap<SliceKey, PathBuf>, Box<dy
 }
 
 /// The record of a reframed mode's start picture for its provenance, or `None` for a mode
-/// without a `reframe`.
+/// without a `reframe`. With a media checkout the record names the picture's path in it (plan
+/// `2026-12-17-mode-handin-v2.md`, D-7), and a picture outside it is refused.
 fn reframe_record(
     spec: &ModeMediaSpec,
     id: ModeAtlasId<'_>,
     keyframes_dir: &Path,
+    media: Option<&asset_baker::provenance::MediaSource>,
 ) -> Result<Option<ReframeRecord>, Box<dyn Error>> {
     let Some(reframe) = spec.reframe else {
         return Ok(None);
@@ -789,12 +813,46 @@ fn reframe_record(
         scale_permille: reframe.scale_permille,
         picture_feather_permille: reframe.picture_feather_permille,
         picture_sha256: sha256_file(&picture)?,
+        picture: media.map(|media| media.picture(&picture)).transpose()?,
     }))
+}
+
+/// The origin of the installed clip `path` of slice `slot` of `id`, from `records`: a paid Veo
+/// download first, then a hand-in (plan `2026-12-17-mode-handin-v2.md`, D-3); the same bytes are
+/// never both, and a paid line keeps the record it always had. A clip whose rejection stands is
+/// refused.
+fn mode_clip_origin(
+    records: &[NumberedRecord],
+    id: ModeAtlasId<'_>,
+    slot: SliceKey,
+    path: &Path,
+) -> Result<ClipOrigin, Box<dyn Error>> {
+    let sha256 = sha256_file(path)?;
+    // A paid Veo download first, then a hand-in (plan `2026-12-17-mode-handin-v2.md`,
+    // D-3): the same bytes are never both, and a paid line keeps the record it always had.
+    let origin = veo_origin_of_mode_clip(records, id.slug, id.stance, slot, &sha256)
+        .or_else(|| external_origin_of_mode_clip(records, id.slug, id.stance, slot, &sha256))
+        .ok_or_else(|| {
+            format!(
+                "{} {slot}: '{}' has neither a `mode_clip_downloaded` nor an `external_mode_clip_downloaded` line in the ledger; its provenance is unknown",
+                id.atlas_name(),
+                path.display()
+            )
+        })?;
+    if mode_clip_rejection_stands(records, id.slug, id.stance, slot, &sha256) {
+        return Err(format!(
+            "{} {slot}: '{}' was rejected by a reviewer (`mode-reject`) and the rejection stands",
+            id.atlas_name(),
+            path.display()
+        )
+        .into());
+    }
+    Ok(origin)
 }
 
 /// `bake-mode-videos`: packs every slice the mode needs from its installed clip.
 fn run_bake(
-    assets: Option<&Path>,
+    (assets, media_checkout): (Option<&Path>, Option<&Path>),
     id: ModeAtlasId<'_>,
     dirs: &BakeDirs,
     (size, fps): (u32, u32),
@@ -821,15 +879,7 @@ fn run_bake(
             )
             .into());
         }
-        let sha256 = sha256_file(&path)?;
-        let origin = veo_origin_of_mode_clip(&records, id.slug, id.stance, slot, &sha256)
-            .ok_or_else(|| {
-                format!(
-                    "{} {slot}: '{}' has no `mode_clip_downloaded` line in the ledger; its provenance is unknown",
-                    id.atlas_name(),
-                    path.display()
-                )
-            })?;
+        let origin = mode_clip_origin(&records, id, slot, &path)?;
         clips.push(SliceClip {
             slot,
             path,
@@ -856,8 +906,16 @@ fn run_bake(
         &id.atlas_name(),
         &clips,
         (&dirs.videos_dir, &dirs.output_dir),
-        FrameSpec { size, fps, framing },
-        (&seams, reframe_record(spec, id, &dirs.keyframes_dir)?),
+        FrameSpec {
+            size,
+            fps,
+            framing,
+            budget: style.frame_budget,
+        },
+        (
+            &seams,
+            reframe_record(spec, id, &dirs.keyframes_dir, dirs.media.as_ref())?,
+        ),
         (
             Some(&style.matte),
             (!dirs.plates.is_empty()).then_some(PlatesInputs {
@@ -885,5 +943,5 @@ fn run_bake(
     for (morph, entry) in &record.morphs {
         crate::print_matte(morph.stem(), entry.matte.as_ref());
     }
-    Ok(())
+    crate::gpu_cli::write_gpu_texture(&dirs.output_dir, &record.name, &style, media_checkout)
 }

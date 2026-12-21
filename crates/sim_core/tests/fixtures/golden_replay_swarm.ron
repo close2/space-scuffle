@@ -17,10 +17,10 @@
     // trace-identity probe left every checkpoint identical at schema 93 with all of them
     // unhashed, and no unit of the three analogues, no Hellion morph and no merge is in this
     // replay (evidence §1 V-10, §4).
-    // Re-recorded for plan 2026-12-20-cleanroom-movement WP-C5 (checksum schema 98, still
-    // provisional and unlanded: the clean-room memory gained the steering side, episode, stall
-    // counter, travel goal, group and arrival fields): every checkpoint changed by the constant
-    // bytes of the default memory only; this replay does not run the clean-room pipeline.
+    // Re-recorded in batch-1220a (checksum schema 98 = cleanroom's clean-room memory, WP-C2, on top of
+    // heal-repair's healing, schema 95): every checkpoint changed by the schema only. With the healing
+    // unhashed the lists equal cleanroom-wp6's, and with the clean-room memory unhashed at schema 95
+    // they equal heal-build's, so neither branch's behaviour moved (~/scratch/batch-1220a/STATE.md).
     checksum_schema: 98,
     start: Some("swarm_skirmish"),
     seed: 2026121501,
@@ -38,25 +38,25 @@
         (tick: 460, squads: ["pack"], order: AttackMove(55, 55)),
     ],
     checksums: [
-        0x49a4b99b05636b96,
-        0x4816b87781722d63,
-        0xa04484935d4fea6e,
-        0x2ddf00acd82702a2,
-        0xf5c447d6732d24a2,
-        0x211da96b6c26dcea,
-        0x778b2f7f29c63556,
-        0xd013501265e59d29,
-        0x107d5cb29d0921cc,
-        0xb653a4f0eb4fc9c6,
-        0xcc9452a5f19c7cec,
-        0x0ba6ba99a512f59a,
-        0x1305aae77d4a263f,
-        0x9c32bbca23e41c28,
-        0x861cd722b6bad780,
-        0x55ba973a25d3ffd8,
-        0x40df667d34795ced,
-        0x869831d81329683e,
-        0x82723586a960d76c,
-        0xb2d32bad60c9c5f4,
+        0x5be2741ec77ce3d2,
+        0x36997f26d3bcc128,
+        0x78f5c62d8ca7cbb3,
+        0x1b8174ad47e1af72,
+        0xd232ec57f1176616,
+        0x2d174edd97c7bf98,
+        0x5e5b07b6dc3fa1b5,
+        0xfc77705358f69a01,
+        0x6fc0a2002fa65775,
+        0x8236a5b4efa5c307,
+        0xc5c9ea0e1c5ed237,
+        0xcf88178aa6c90fa9,
+        0x20bf21e4ba9edb22,
+        0x77a9c0752a434de9,
+        0xc033c0c40ceb3458,
+        0xbe02098d4116d0c9,
+        0x0783f25bc3fab0bb,
+        0x88ed5708dc8f9822,
+        0x9f58157faddeac8f,
+        0xdc673d700efb6578,
     ],
 )

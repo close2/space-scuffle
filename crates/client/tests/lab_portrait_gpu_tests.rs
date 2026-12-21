@@ -9,16 +9,22 @@
 //! # How it fits
 //! The parent re-executes this test binary on the test GPU through `support/gpu_run.rs` (charter
 //! §7), offscreen as `flipbook_clock_gpu_tests.rs` does. The child runs Bevy's renderer with the
-//! production `LabPortraitPlugin`. It loads the shipped `concept_video` atlas with the production
-//! loader (`asset_baker::media::load_unit_media`) and uploads it with `client::media::texture_array`
-//! (render-world only), makes a portrait larger than one frame, asks for one layer and then
-//! another, and reads the portrait back from the GPU (`bevy::render::gpu_readback`). It writes
-//! what it read; the parent compares it with the layers of the decoded PNG.
+//! production `LabPortraitPlugin`. It loads the shipped `concept_video` atlas on admission's path
+//! (`support/shipped_atlas.rs`: its GPU file when one ships, else its PNG master, with the
+//! production readers) and uploads it with the production uploader (render-world only), makes a
+//! portrait of the atlas's format larger than one frame, asks for one layer and then another,
+//! and reads the portrait back from the GPU (`bevy::render::gpu_readback`). It writes what it
+//! read; the parent compares it with the layer as the atlas stores it (plan
+//! `2026-12-16-flipbook-media-memory.md`, WP-M2).
+//!
+//! Bevy 0.15's `Readback` cannot read a block-compressed texture (its `pixel_size` panics), so
+//! the parent refuses a BC7 `concept_video` with a message naming this gap rather than skipping
+//! it; today the atlas has no provenance record and so is never a GPU file.
 //!
 //! # Invariants verified
 //! - The atlas leaves the main world's `Assets<Image>` once uploaded: no CPU copy remains.
-//! - After each request the portrait's top-left frame equals the requested layer of the PNG
-//!   byte for byte, and every texel outside it stays transparent black.
+//! - After each request the portrait's top-left frame equals the requested layer of the shipped
+//!   atlas byte for byte, and every texel outside it stays transparent black.
 
 #![allow(clippy::expect_used, clippy::panic)]
 
@@ -29,7 +35,13 @@
 #[path = "support/gpu_run.rs"]
 mod gpu_run;
 
-use asset_baker::media::load_unit_media;
+#[allow(
+    dead_code,
+    reason = "shared by several test binaries that each use a subset"
+)]
+#[path = "support/shipped_atlas.rs"]
+mod shipped_atlas;
+
 use bevy::prelude::*;
 use bevy::render::gpu_readback::{Readback, ReadbackComplete};
 use client::bubble_shader::AtlasSource;
@@ -89,8 +101,17 @@ fn the_portrait_holds_exactly_the_requested_atlas_layer() -> TestResult {
         directory.path().join(REPORT_FILE),
     )?)?;
     let root = ResolvedAssetsRoot::resolve()?;
-    let media = load_unit_media(&root.as_path().join("textures"), ATLAS, None)?;
-    let (frame_width, frame_height) = (media.metadata.frame_width, media.metadata.frame_height);
+    let atlas = shipped_atlas::ShippedAtlas::load(&root.as_path().join("textures"), ATLAS)?;
+    let format = atlas.image().texture_descriptor.format;
+    if format.block_dimensions() != (1, 1) {
+        return Err(format!(
+            "{ATLAS} ships as {format:?}: Bevy 0.15's Readback cannot read a block-compressed \
+             portrait; extend this test with a raw texture-to-buffer copy (plan \
+             2026-12-16-flipbook-media-memory.md, As built: WP-M2)"
+        )
+        .into());
+    }
+    let (frame_width, frame_height) = (atlas.metadata().frame_width, atlas.metadata().frame_height);
     assert_eq!(
         report.size,
         (frame_width + MARGIN, frame_height + MARGIN),
@@ -108,11 +129,11 @@ fn the_portrait_holds_exactly_the_requested_atlas_layer() -> TestResult {
             .collect::<Vec<_>>(),
         LAYERS
     );
-    let frame_bytes = (frame_width * frame_height * 4) as usize;
     let row = (report.size.0 * 4) as usize;
     let frame_row = (frame_width * 4) as usize;
     for read in &report.reads {
-        let layer = &media.rgba[read.layer as usize * frame_bytes..][..frame_bytes];
+        let frame = atlas.frame(read.layer)?;
+        let layer = frame.as_raw();
         let mut wrong_inside = 0_usize;
         let mut wrong_outside = 0_usize;
         for (y, texels) in read.texels.chunks_exact(row).enumerate() {
@@ -147,7 +168,7 @@ fn the_portrait_holds_exactly_the_requested_atlas_layer() -> TestResult {
         assert_eq!(
             (wrong_inside, wrong_outside),
             (0, 0),
-            "layer {}: texels differing from the PNG's layer inside the frame, and texels \
+            "layer {}: texels differing from the atlas's layer inside the frame, and texels \
              written outside it",
             read.layer
         );
@@ -192,21 +213,25 @@ struct Stage {
 /// Loads the shipped atlas with the production loader and uploader, and makes the portrait.
 fn setup_stage(mut commands: Commands<'_, '_>, mut images: ResMut<'_, Assets<Image>>) {
     let root = ResolvedAssetsRoot::resolve().expect("the assets root resolves");
-    let media = load_unit_media(&root.as_path().join("textures"), ATLAS, None)
+    let shipped = shipped_atlas::ShippedAtlas::load(&root.as_path().join("textures"), ATLAS)
         .expect("the shipped atlas loads");
-    let array = client::media::texture_array(&media.metadata, media.rgba);
+    let array = shipped.image();
     let source = AtlasSource {
-        png_digest: media.png_digest,
+        origin: shipped.origin(),
         size: array.texture_descriptor.size,
         dimension: array.texture_descriptor.dimension,
         format: array.texture_descriptor.format,
     };
     let atlas = images.add(array);
     let size = UVec2::new(
-        media.metadata.frame_width + MARGIN,
-        media.metadata.frame_height + MARGIN,
+        shipped.metadata().frame_width + MARGIN,
+        shipped.metadata().frame_height + MARGIN,
     );
-    commands.insert_resource(LabPortrait::new(&mut images, size));
+    commands.insert_resource(LabPortrait::with_formats(
+        &mut images,
+        size,
+        [source.format],
+    ));
     let directory = std::env::var_os(CHILD_OUT_VAR).expect("the parent test names the directory");
     commands.insert_resource(Stage {
         directory: Path::new(&directory).to_path_buf(),

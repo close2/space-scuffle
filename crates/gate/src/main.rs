@@ -11,14 +11,17 @@
 //!
 //! # Invariants
 //! - An error is printed and exits 2; it is never reported as a green run.
-//! - `quick`, `package`, `full` and `merge` hold the gate lock (`src/gate_lock.rs`) from before
-//!   their first step until they end; `explain`, `timings` and `suspects` never take it.
+//! - `quick`, `package`, `full`, `merge` and `lock` hold the gate lock (`src/gate_lock.rs`) from
+//!   before their first step until they end, waiting in its priority queue (merge, quick,
+//!   package; Q0252); `explain`, `timings` and `suspects` never take it.
+//! - `package`, `full` and `merge` refuse a build-cache wrapper before they queue
+//!   (`src/build_cache.rs`).
 
 use gate::{
-    class_report, current_holder, failing_targets, lock_path, parse_args, parse_test_log,
-    render_log_timings, render_selection, repeated_flakes, run_tier, select_change, stamp_dir,
-    stop_path, stop_request, suspect_report, Command, Context, GateError, GateLock, Holder, Stamp,
-    TargetId, FLAKE_LIMIT, HELD_VAR,
+    check_tier, class_report, current_holder, failing_targets, lock_path, parse_args,
+    parse_test_log, render_log_timings, render_selection, repeated_flakes, run_tier, stamp_dir,
+    stop_path, stop_request, suspect_report, BesideRule, Command, Context, GateError, GateLock,
+    Holder, Stamp, TargetId, Waiting, FLAKE_LIMIT, HELD_VAR,
 };
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -30,11 +33,13 @@ fn explain(
     cwd: &Path,
     spec: Option<&str>,
     tier: gate::Tier,
-    main_ref: &str,
+    options: &gate::RunOptions,
 ) -> Result<(), GateError> {
     let context = Context::load(cwd)?;
-    let (change, what) = context.changes(spec, main_ref)?;
-    let selection = select_change(tier, context.inputs(), &change)?;
+    let (change, what) = context.changes(spec, &options.main_ref)?;
+    let change_spec = context.change_spec(spec, &options.main_ref)?;
+    let selection =
+        context.select_with_boundary(tier, &change, &change_spec, options.no_boundary)?;
     print!("{}", render_selection(&selection, &what));
     Ok(())
 }
@@ -137,12 +142,29 @@ fn suspects(
 fn take_gate_lock(what: &str, cwd: &Path) -> Result<GateLock, GateError> {
     let path = lock_path()?;
     let marker = std::env::var_os(HELD_VAR);
-    let lock = GateLock::acquire(
+    let waiting = Waiting {
+        beside: BesideRule::from_env()?,
+        ..Waiting::default()
+    };
+    let lock = GateLock::acquire_with(
         &path,
         marker.as_deref(),
         &Holder::this_process(what, cwd),
+        &waiting,
         |message| eprintln!("{message}"),
     )?;
+    if lock.is_beside() {
+        eprintln!(
+            "cargo gate: running beside the package gate that holds {}: the slice's anon is \
+             {} MiB, below {} MiB (charter §7, Q0252)",
+            path.display(),
+            waiting
+                .beside
+                .live_anon_mib()
+                .map_or_else(|| "unknown".to_string(), |mib| mib.to_string()),
+            waiting.beside.threshold_mib
+        );
+    }
     // Set while this process is still single-threaded: the gate starts its lanes later.
     std::env::set_var(HELD_VAR, lock.path());
     Ok(lock)
@@ -179,10 +201,39 @@ enum Verdict {
     Red,
     /// Ended by `cargo gate stop`.
     Stopped,
+    /// `cargo gate lock` ran its command, which exited with this status.
+    Exited(u8),
+}
+
+/// `cargo gate lock`: runs `command` under the gate lock, queued with `priority`, and returns
+/// its exit status (128 plus the signal for a command killed by one, as shells report it).
+fn run_command_locked(
+    priority: gate::Priority,
+    command: &[String],
+    cwd: &Path,
+) -> Result<Verdict, GateError> {
+    let (program, args) = command
+        .split_first()
+        .ok_or_else(|| GateError::Usage("lock: no command after `--`".to_string()))?;
+    let what = format!("lock {}: {}", priority.name(), command.join(" "));
+    let _lock = take_gate_lock(&what, cwd)?;
+    let status = std::process::Command::new(program)
+        .args(args)
+        .status()
+        .map_err(|source| GateError::Spawn {
+            program: program.clone(),
+            source,
+        })?;
+    let code = status.code().unwrap_or_else(|| {
+        use std::os::unix::process::ExitStatusExt as _;
+        status.signal().map_or(1, |signal| 128 + signal)
+    });
+    Ok(Verdict::Exited(u8::try_from(code).unwrap_or(1)))
 }
 
 /// Runs a tier or `merge` under the gate lock and prints its report.
 fn run_locked(what: &str, command: &Command, cwd: &Path) -> Result<Verdict, GateError> {
+    check_tier(what.split(' ').next().unwrap_or(what))?;
     let lock = take_gate_lock(what, cwd)?;
     let mut command = command.clone();
     if let Command::Run { options, .. } | Command::Merge { options, .. } = &mut command {
@@ -215,7 +266,7 @@ fn run(args: &[String]) -> Result<Verdict, GateError> {
             spec,
             tier,
             options,
-        } => explain(&cwd, spec.as_deref(), *tier, &options.main_ref).map(green),
+        } => explain(&cwd, spec.as_deref(), *tier, options).map(green),
         Command::Timings { from_log, options } => {
             timings(&cwd, from_log.as_deref(), options).map(green)
         }
@@ -227,6 +278,7 @@ fn run(args: &[String]) -> Result<Verdict, GateError> {
         Command::Stop => stop().map(green),
         Command::Run { tier, .. } => run_locked(tier.name(), &command, &cwd),
         Command::Merge { branch, .. } => run_locked(&format!("merge {branch}"), &command, &cwd),
+        Command::Lock { priority, command } => run_command_locked(*priority, command, &cwd),
     }
 }
 
@@ -236,6 +288,7 @@ fn main() -> ExitCode {
         Ok(Verdict::Green) => ExitCode::SUCCESS,
         Ok(Verdict::Red) => ExitCode::from(1),
         Ok(Verdict::Stopped) => ExitCode::from(2),
+        Ok(Verdict::Exited(code)) => ExitCode::from(code),
         Err(error) => {
             eprintln!("cargo gate: {error}");
             ExitCode::from(2)

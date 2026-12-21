@@ -20,6 +20,11 @@
 //!   says whether a bubble shows its default atlas, the atlas of the mode it is in, or a morph of
 //!   a mode atlas while the simulation channels a mode switch; a morph plays once over the
 //!   channel's nominal ticks ([`ShownStance`]).
+//! - Damaged clips (plan `docs/plans/2026-12-16-damaged-media-state.md`, D-3 and D-4):
+//!   [`damaged_look`] latches a bubble on its life fraction with the hysteresis of
+//!   [`DamagedLook`], [`FlipbookPhase`] keeps the latch and whether the shown slice is the
+//!   damaged variant ([`shows_damaged`]), and [`battle_lanes`] and [`scene_lanes_shown`] play
+//!   that variant ([`shown_slice`]) or, when the atlas lacks it, the undamaged slice.
 //! - The scenes without a battle (WP6, D-9): [`scene_lanes`] packs the lanes of the Lab preview,
 //!   the inspector portrait and the swarm, on the same clock, which those scenes read as
 //!   [`elapsed_clock`] of Bevy's time.
@@ -59,6 +64,7 @@ use sim_types::{AnimState, BubbleRenderInstance, Tick};
 
 use crate::battle_pipeline::session::BattleSession;
 use crate::bubble_shader::BubbleUniformGpu;
+use crate::damaged_look::DamagedLook;
 use crate::lab_ui::{LabState, LabTab};
 use crate::player_presentation::PlayerStyle;
 
@@ -616,60 +622,179 @@ pub fn update_flipbook_clock_system(
     clock.set_if_neq(FlipbookClock { now });
 }
 
-/// The displayed action of one live battle bubble, and the presented tick at which it began.
+/// The displayed action of one live battle bubble, the presented tick at which it began, and
+/// whether the bubble is in its damaged look.
 ///
 /// Inserted with the bubble and mutated in place by `sync_live_battle_system` only (D-8). Free
 /// loops (Idle, Walk, Cast) restart from their first layer at `since` (D-5); Attack and
 /// Constructing take their timing from the record and ignore `since`.
+///
+/// `damaged` is the damaged-look latch ([`damaged_look`]; plan
+/// `2026-12-16-damaged-media-state.md`, D-4), kept whether or not the shown state has a damaged
+/// clip, so a damaged unit that stops walking shows its damaged Idle at once. `shows_damaged`
+/// says whether the shown slice is the damaged variant ([`shows_damaged`]); `since` restarts when
+/// it changes, as when the action does, and a latch change on a state without a damaged clip
+/// restarts nothing.
 // PERFORMANCE RATIONALE:
 // Why: Recomputing a loop's start from the record each frame is impossible (the record carries
 // no start), and inserting a component per change would queue a command and an archetype move.
+// The damaged latch needs the previous frame's state for its hysteresis, which the record lacks
+// too.
 // What: The phase is spawned with the bubble and overwritten in place with `set_if_neq`, so a
-// frame on which no action changes writes nothing and flags nothing as changed.
-// Trade-off: One more component on every live bubble, eight bytes of state the snapshot lacks.
+// frame on which no action, stance or latch changes writes nothing and flags nothing as changed.
+// Trade-off: One more component on every live bubble, ten bytes of state (padded to twelve) the
+// snapshot lacks.
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FlipbookPhase {
     /// What the bubble shows ([`displayed_action`]).
     pub action: AnimState,
     /// Which atlas, or which morph of a mode atlas, the bubble shows ([`shown_stance`]).
     pub stance: ShownStance,
-    /// Presented simulation tick at which `action` (in `stance`) began to show.
+    /// Presented simulation tick at which `action` (in `stance`, damaged or not) began to show.
     pub since: Tick,
+    /// The damaged-look latch of the bubble's life fraction ([`damaged_look`]).
+    pub damaged: bool,
+    /// Whether the shown slice is the damaged variant of `action` ([`shows_damaged`]).
+    pub shows_damaged: bool,
 }
 
 impl FlipbookPhase {
-    /// A phase that begins `action` of the default atlas at the presented tick `tick`.
+    /// An undamaged phase that begins `action` of the default atlas at the presented tick `tick`.
     #[must_use]
     pub const fn new(action: AnimState, tick: Tick) -> Self {
         Self::in_stance(action, ShownStance::Default, tick)
     }
 
-    /// A phase that begins `action` in `stance` at the presented tick `tick`.
+    /// An undamaged phase that begins `action` in `stance` at the presented tick `tick`.
     #[must_use]
     pub const fn in_stance(action: AnimState, stance: ShownStance, tick: Tick) -> Self {
+        Self::shown(action, stance, ShownDamage::UNDAMAGED, tick)
+    }
+
+    /// A phase that begins `action` in `stance` with the damaged look `damage` at the presented
+    /// tick `tick`.
+    #[must_use]
+    pub const fn shown(
+        action: AnimState,
+        stance: ShownStance,
+        damage: ShownDamage,
+        tick: Tick,
+    ) -> Self {
         Self {
             action,
             stance,
             since: tick,
+            damaged: damage.latched,
+            shows_damaged: damage.shown,
         }
     }
 
-    /// The phase after the bubble shows `action` of the default atlas at the presented tick
-    /// `tick`: unchanged while the action lasts, restarted at `tick` when it changes.
+    /// The undamaged phase after the bubble shows `action` of the default atlas at the
+    /// presented tick `tick`: unchanged while the action lasts, restarted at `tick` when it
+    /// changes.
     #[must_use]
     pub fn observed(self, action: AnimState, tick: Tick) -> Self {
         self.observed_in(action, ShownStance::Default, tick)
     }
 
-    /// The phase after the bubble shows `action` in `stance` at the presented tick `tick`:
-    /// unchanged while both last, restarted at `tick` when either changes.
+    /// The undamaged phase after the bubble shows `action` in `stance` at the presented tick
+    /// `tick`: unchanged while both last, restarted at `tick` when either changes.
     #[must_use]
     pub fn observed_in(self, action: AnimState, stance: ShownStance, tick: Tick) -> Self {
-        if self.action == action && self.stance == stance {
-            self
+        self.observed_shown(action, stance, ShownDamage::UNDAMAGED, tick)
+    }
+
+    /// The phase after the bubble shows `action` in `stance` with the damaged look `damage` at
+    /// the presented tick `tick`: `since` is kept while the action, the stance and the shown
+    /// slice (`damage.shown`) last, and restarts at `tick` when any of them changes; the latch
+    /// is always `damage.latched`.
+    #[must_use]
+    pub fn observed_shown(
+        self,
+        action: AnimState,
+        stance: ShownStance,
+        damage: ShownDamage,
+        tick: Tick,
+    ) -> Self {
+        if self.action == action && self.stance == stance && self.shows_damaged == damage.shown {
+            Self {
+                damaged: damage.latched,
+                ..self
+            }
         } else {
-            Self::in_stance(action, stance, tick)
+            Self::shown(action, stance, damage, tick)
         }
+    }
+}
+
+/// A bubble's damaged look on one frame: its latch and whether its shown slice is the damaged
+/// variant (plan `2026-12-16-damaged-media-state.md`, D-3 and D-4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ShownDamage {
+    /// The latch ([`damaged_look`]).
+    pub latched: bool,
+    /// Whether the shown slice is the damaged variant ([`shows_damaged`]).
+    pub shown: bool,
+}
+
+impl ShownDamage {
+    /// No damaged look: unlatched, the undamaged slice.
+    pub const UNDAMAGED: Self = Self {
+        latched: false,
+        shown: false,
+    };
+
+    /// The damaged look of a bubble showing `action` of `meta` with the latch `latched`.
+    #[must_use]
+    pub fn of(meta: Option<&FlipbookAtlasMeta>, action: AnimState, latched: bool) -> Self {
+        Self {
+            latched,
+            shown: shows_damaged(meta, action, latched),
+        }
+    }
+}
+
+/// The damaged-look latch of a bubble whose life fraction is `ratio` (plan
+/// `2026-12-16-damaged-media-state.md`, D-4), with `rule`'s hysteresis band:
+///
+/// | `previous` | result |
+/// |---|---|
+/// | `None` (a new bubble) | `ratio < enter_below` |
+/// | `Some(false)` | `ratio < enter_below` |
+/// | `Some(true)` | `ratio < leave_at` (it unlatches at `leave_at` or above) |
+///
+/// `ratio` is `BubbleRenderInstance::damage_look_ratio` (life over maximum life; on a
+/// foundation its damage only), the value the dome's crack look reads. A NaN ratio compares
+/// false: it never latches a bubble and never unlatches one.
+#[must_use]
+pub fn damaged_look(previous: Option<bool>, ratio: f32, rule: &DamagedLook) -> bool {
+    if previous == Some(true) {
+        ratio < rule.leave_at || ratio.is_nan()
+    } else {
+        ratio < rule.enter_below
+    }
+}
+
+/// Whether a bubble showing `action` of `meta` with the damaged-look latch `latched` shows the
+/// damaged variant of its slice: only when it is latched and the atlas has a damaged slice of
+/// `action` (D-3). Otherwise it shows the undamaged slice, as when no damaged clip exists.
+#[must_use]
+pub fn shows_damaged(meta: Option<&FlipbookAtlasMeta>, action: AnimState, latched: bool) -> bool {
+    latched && meta.is_some_and(|meta| meta.damaged.contains_key(&action))
+}
+
+/// The slice of `meta` a bubble showing `action` plays: its damaged variant when
+/// `shows_damaged`, else its undamaged slice; `None` when the atlas lacks it.
+#[must_use]
+pub fn shown_slice(
+    meta: &FlipbookAtlasMeta,
+    action: AnimState,
+    shows_damaged: bool,
+) -> Option<&ActionSlice> {
+    if shows_damaged {
+        meta.damaged.get(&action)
+    } else {
+        meta.actions.get(&action)
     }
 }
 
@@ -785,6 +910,10 @@ pub fn slice_period(meta: &FlipbookAtlasMeta, slice: &ActionSlice) -> u32 {
 /// | any other | the slice at its clip speed from `phase.since`: a loop, or once as the manifest says |
 /// | no atlas or no slice | layer 0 |
 ///
+/// The slice is the damaged variant of the action when `phase.shows_damaged`, else the
+/// undamaged one ([`shown_slice`]; plan `2026-12-16-damaged-media-state.md`, D-4); its timing
+/// (loop, once, hold) is its own.
+///
 /// # Errors
 /// [`FlipbookLanesError`] when the slice cannot be played by the integer clock (no frames, no
 /// period, or a period too long for its frame count).
@@ -797,9 +926,9 @@ pub fn battle_lanes(
     if let Some(morph) = phase.stance.morph() {
         return morph_lanes(meta, record, presented, morph);
     }
-    let Some((meta, slice)) =
-        meta.and_then(|meta| meta.actions.get(&phase.action).map(|slice| (meta, slice)))
-    else {
+    let Some((meta, slice)) = meta.and_then(|meta| {
+        shown_slice(meta, phase.action, phase.shows_damaged).map(|slice| (meta, slice))
+    }) else {
         return Ok(FlipbookLanes::fixed(0));
     };
     match (phase.action, record.attack_swing) {
@@ -820,7 +949,7 @@ pub fn battle_lanes(
         // B-156: no swing publishes no release tick, and the tick the client saw the action
         // begin depends on which ticks it presented. The record alone gives the scene's
         // sustained swing on the shared clock: the slice at its clip speed, looped from clock 0.
-        (AnimState::Attack, None) => scene_lanes(Some(meta), AnimState::Attack, None, 0),
+        (AnimState::Attack, None) => attack_loop_lanes(meta, slice, 0),
         (AnimState::Constructing, _) => construction_lanes(slice, record.build_or_queue_progress),
         _ => clip_lanes(meta, slice, clock_at_tick(i64::from(phase.since.0))),
     }
@@ -893,27 +1022,55 @@ pub fn scene_lanes(
     build_progress: Option<f32>,
     since: u32,
 ) -> Result<FlipbookLanes, FlipbookLanesError> {
+    scene_lanes_shown(meta, action, false, build_progress, since)
+}
+
+/// [`scene_lanes`] of the slice a scene bubble shows: the damaged variant of `action` when
+/// `shows_damaged`, else the undamaged slice ([`shown_slice`]). The Lab preview passes its
+/// actor's damaged look (plan `2026-12-16-damaged-media-state.md`, D-4); the inspector portrait
+/// and the swarm show the undamaged clip (O-3) through [`scene_lanes`].
+///
+/// # Errors
+/// [`FlipbookLanesError`] when the slice cannot be played by the integer clock.
+pub fn scene_lanes_shown(
+    meta: Option<&FlipbookAtlasMeta>,
+    action: AnimState,
+    shows_damaged: bool,
+    build_progress: Option<f32>,
+    since: u32,
+) -> Result<FlipbookLanes, FlipbookLanesError> {
     let Some((meta, slice)) =
-        meta.and_then(|meta| meta.actions.get(&action).map(|slice| (meta, slice)))
+        meta.and_then(|meta| shown_slice(meta, action, shows_damaged).map(|slice| (meta, slice)))
     else {
         return Ok(FlipbookLanes::fixed(0));
     };
     match action {
-        AnimState::Attack => {
-            let span = FlipbookSpan::new(
-                slice.start_frame,
-                slice.frame_count,
-                slice_period(meta, slice),
-            )?;
-            Ok(FlipbookLanes::looping(
-                span,
-                since,
-                LoopBlend::for_slice(slice.looping),
-            ))
-        }
+        AnimState::Attack => attack_loop_lanes(meta, slice, since),
         AnimState::Constructing => construction_lanes(slice, build_progress),
         _ => clip_lanes(meta, slice, since),
     }
+}
+
+/// Lanes that loop the Attack `slice` of `meta` at its clip speed from clock time `since`: a
+/// sustained swing (D-9, B-156).
+///
+/// # Errors
+/// As [`FlipbookSpan::new`].
+fn attack_loop_lanes(
+    meta: &FlipbookAtlasMeta,
+    slice: &ActionSlice,
+    since: u32,
+) -> Result<FlipbookLanes, FlipbookLanesError> {
+    let span = FlipbookSpan::new(
+        slice.start_frame,
+        slice.frame_count,
+        slice_period(meta, slice),
+    )?;
+    Ok(FlipbookLanes::looping(
+        span,
+        since,
+        LoopBlend::for_slice(slice.looping),
+    ))
 }
 
 /// Lanes that hold the layer of `progress` in a Constructing `slice` (D-5).
@@ -1411,6 +1568,7 @@ mod tests {
                 (AnimState::Attack, slice(20, false, false)),
                 (AnimState::Constructing, slice(30, false, true)),
             ]),
+            damaged: BTreeMap::new(),
             morphs: BTreeMap::new(),
             alpha: asset_baker::manifest::AtlasAlpha::Opaque,
         }
@@ -1436,6 +1594,7 @@ mod tests {
                 (AnimState::Idle, slice(0, true, false)),
                 (AnimState::Attack, slice(10, false, false)),
             ]),
+            damaged: BTreeMap::new(),
             morphs: BTreeMap::from([
                 (Morph::Enter, slice(20, false, true)),
                 (Morph::Leave, slice(30, false, true)),
@@ -1615,6 +1774,178 @@ mod tests {
                 .observed_in(AnimState::Idle, ShownStance::Mode(0), Tick(40))
                 .since,
             Tick(40)
+        );
+    }
+
+    /// The shipped rule's shape: damaged below 0.333, back at 0.40.
+    fn rule() -> DamagedLook {
+        DamagedLook {
+            format_version: 1,
+            enter_below: 0.333,
+            leave_at: 0.40,
+        }
+    }
+
+    /// [`atlas`] with a damaged Idle of six looping frames at layers 40..46 (a companion's
+    /// slice, composed after the identity's frames) and a damaged Attack at 46..52.
+    fn damaged_atlas() -> FlipbookAtlasMeta {
+        let mut meta = atlas();
+        let slice = |start_frame, looping| ActionSlice {
+            start_frame,
+            frame_count: 6,
+            looping,
+            hold_last_frame: false,
+            duration_ms: Some(1200),
+        };
+        meta.total_frames = 52;
+        meta.damaged = BTreeMap::from([
+            (AnimState::Idle, slice(40, true)),
+            (AnimState::Attack, slice(46, false)),
+        ]);
+        meta
+    }
+
+    #[test]
+    fn the_damaged_latch_enters_below_and_leaves_at_its_edges() {
+        let rule = rule();
+        for previous in [None, Some(false)] {
+            assert!(damaged_look(previous, 0.0, &rule), "{previous:?}");
+            assert!(damaged_look(previous, 0.332, &rule), "{previous:?}");
+            assert!(
+                !damaged_look(previous, 0.333, &rule),
+                "{previous:?}: at the edge"
+            );
+            assert!(
+                !damaged_look(previous, 0.36, &rule),
+                "{previous:?}: in the band"
+            );
+            assert!(!damaged_look(previous, 0.40, &rule), "{previous:?}");
+            assert!(!damaged_look(previous, 1.0, &rule), "{previous:?}");
+        }
+        let latched = Some(true);
+        assert!(damaged_look(latched, 0.0, &rule));
+        assert!(damaged_look(latched, 0.333, &rule), "in the band it stays");
+        assert!(damaged_look(latched, 0.399, &rule), "just below leave_at");
+        assert!(
+            !damaged_look(latched, 0.40, &rule),
+            "at leave_at it unlatches"
+        );
+        assert!(!damaged_look(latched, 1.0, &rule));
+        // NaN never changes the latch.
+        assert!(!damaged_look(None, f32::NAN, &rule));
+        assert!(!damaged_look(Some(false), f32::NAN, &rule));
+        assert!(damaged_look(Some(true), f32::NAN, &rule));
+    }
+
+    #[test]
+    fn the_damaged_slice_shows_only_when_latched_and_authored() {
+        let damaged = damaged_atlas();
+        let plain = atlas();
+        assert!(shows_damaged(Some(&damaged), AnimState::Idle, true));
+        assert!(!shows_damaged(Some(&damaged), AnimState::Idle, false));
+        assert!(
+            !shows_damaged(Some(&damaged), AnimState::Walk, true),
+            "no damaged Walk: the undamaged Walk shows"
+        );
+        assert!(!shows_damaged(Some(&plain), AnimState::Idle, true));
+        assert!(!shows_damaged(None, AnimState::Idle, true));
+        assert_eq!(
+            ShownDamage::of(Some(&damaged), AnimState::Walk, true),
+            ShownDamage {
+                latched: true,
+                shown: false
+            }
+        );
+        assert_eq!(
+            shown_slice(&damaged, AnimState::Idle, true).map(|slice| slice.start_frame),
+            Some(40)
+        );
+        assert_eq!(
+            shown_slice(&damaged, AnimState::Idle, false).map(|slice| slice.start_frame),
+            Some(0)
+        );
+    }
+
+    #[test]
+    fn since_restarts_on_a_shown_slice_change_only() {
+        let meta = damaged_atlas();
+        let walking = FlipbookPhase::new(AnimState::Walk, Tick(10));
+        // Latching while walking (no damaged Walk) restarts nothing.
+        let hurt_walk = walking.observed_shown(
+            AnimState::Walk,
+            ShownStance::Default,
+            ShownDamage::of(Some(&meta), AnimState::Walk, true),
+            Tick(20),
+        );
+        assert_eq!(hurt_walk.since, Tick(10));
+        assert!(hurt_walk.damaged && !hurt_walk.shows_damaged);
+        // Stopping while latched shows the damaged Idle at once, from that tick.
+        let hurt_idle = hurt_walk.observed_shown(
+            AnimState::Idle,
+            ShownStance::Default,
+            ShownDamage::of(Some(&meta), AnimState::Idle, true),
+            Tick(30),
+        );
+        assert_eq!(hurt_idle.since, Tick(30));
+        assert!(hurt_idle.shows_damaged);
+        // The same shown slice keeps its start.
+        let later = hurt_idle.observed_shown(
+            AnimState::Idle,
+            ShownStance::Default,
+            ShownDamage::of(Some(&meta), AnimState::Idle, true),
+            Tick(40),
+        );
+        assert_eq!(later, hurt_idle);
+        // Healing unlatches: the undamaged Idle restarts.
+        let healed = later.observed_shown(
+            AnimState::Idle,
+            ShownStance::Default,
+            ShownDamage::of(Some(&meta), AnimState::Idle, false),
+            Tick(50),
+        );
+        assert_eq!(healed, FlipbookPhase::new(AnimState::Idle, Tick(50)));
+    }
+
+    #[test]
+    fn battle_lanes_play_the_damaged_slice_when_it_shows() {
+        let meta = damaged_atlas();
+        let idle = record(AnimState::Idle, None);
+        let damage = ShownDamage::of(Some(&meta), AnimState::Idle, true);
+        let phase = FlipbookPhase::shown(AnimState::Idle, ShownStance::Default, damage, Tick(8));
+        let lanes = battle_lanes(Some(&meta), &idle, Tick(9), phase)
+            .expect("invariant: the fixture's damaged slice is playable");
+        let damaged_slice = &meta.damaged[&AnimState::Idle];
+        let expected = clip_lanes(&meta, damaged_slice, clock_at_tick(8))
+            .expect("invariant: the fixture's damaged slice is playable");
+        assert_eq!(lanes, expected);
+        assert_eq!(flipbook_layer(clock_at_tick(8), &lanes), 40);
+        // The undamaged phase plays the Idle slice.
+        let plain = battle_lanes(
+            Some(&meta),
+            &idle,
+            Tick(9),
+            FlipbookPhase::new(AnimState::Idle, Tick(8)),
+        )
+        .expect("invariant: the fixture's Idle slice is playable");
+        assert_eq!(flipbook_layer(clock_at_tick(8), &plain), 0);
+        // A damaged Attack without a swing loops its own slice from clock 0 (B-156).
+        let attack = record(AnimState::Attack, None);
+        let phase = FlipbookPhase::shown(
+            AnimState::Attack,
+            ShownStance::Default,
+            ShownDamage::of(Some(&meta), AnimState::Attack, true),
+            Tick(3),
+        );
+        let lanes = battle_lanes(Some(&meta), &attack, Tick(5), phase)
+            .expect("invariant: the fixture's damaged Attack is playable");
+        assert_eq!(flipbook_layer(0, &lanes), 46);
+        // The scene form plays the same slice.
+        let scene = scene_lanes_shown(Some(&meta), AnimState::Idle, true, None, 77)
+            .expect("invariant: the fixture's damaged slice is playable");
+        assert_eq!(flipbook_layer(77, &scene), 40);
+        assert_eq!(
+            scene_lanes(Some(&meta), AnimState::Idle, None, 77),
+            scene_lanes_shown(Some(&meta), AnimState::Idle, false, None, 77)
         );
     }
 

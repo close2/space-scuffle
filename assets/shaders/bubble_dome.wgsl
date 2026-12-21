@@ -20,6 +20,11 @@
 //   its coverage scales the disc's opacity, so where it is transparent only the glass (Fresnel
 //   rim, glare, signals) is drawn over the scene. Without the flag every value is computed as
 //   before the flag existed.
+// - Trimmed media (plan 2026-12-16-flipbook-media-memory D-3, WP5): an atlas from a trimmed GPU
+//   file holds only the content rectangle of each frame, which the uniform's content lanes name
+//   in frame pixels. `sample_media` maps the frame's UV into it and returns transparency outside
+//   it, as the untrimmed frame holds there; an atlas of whole frames (all three lanes 0) is
+//   sampled at the frame's UV exactly as before.
 
 #import bevy_pbr::mesh_view_bindings::{view, globals}
 #import bevy_pbr::forward_io::{Vertex, VertexOutput}
@@ -59,9 +64,9 @@ struct BubbleUniform {
     anim_mode: u32,              // Mode in bits 0-1 (ANIM_MODE_*), blend request in bit 2
     anim_offset: u32,            // Loop phase offset in clock units, below anim_period
     seed: u32,                   // The bubble's entity id: a stable per-bubble seed (offset 176)
-    pad0: u32,
-    pad1: u32,
-    pad2: u32,
+    content_origin: u32,         // Content rectangle's x | y << 16 in frame pixels (D-3)
+    content_size: u32,           // Its width | height << 16
+    content_frame: u32,          // The frame's width | height << 16; 0 = the atlas holds whole frames
 };
 
 // The shared flipbook clock (client/src/flipbook_clock.rs), written in place once per frame.
@@ -210,9 +215,30 @@ fn flipbook_select(
     return sample;
 }
 
-// One media sample of layer `layer`: straight colour and alpha as the atlas stores them.
+// The two 16-bit halves of a packed content lane, as floats.
+fn unpack_pair(lane: u32) -> vec2<f32> {
+    return vec2<f32>(f32(lane & 0xffffu), f32(lane >> 16u));
+}
+
+// One media sample of layer `layer` at the frame's `uv`: straight colour and alpha as the atlas
+// stores them. A trimmed atlas (content_frame != 0) holds only the content rectangle: the UV is
+// mapped into it, and a point outside it is transparent, as the untrimmed frame is there (the
+// trim keeps a transparent margin, so the texels the filter reads at its edges agree too). The
+// atlas sampler clamps to the edge, so the inside test uses the UV clamped to the frame: past a
+// side the rectangle touches, the sample is its edge texel, as the frame's would be. The sample
+// is taken unconditionally, so the texture read stays in the caller's control flow.
 fn sample_media(uv: vec2<f32>, layer: u32) -> vec4<f32> {
-    return textureSample(video_texture, video_sampler, uv, layer);
+    if (bubble.content_frame == 0u) {
+        return textureSample(video_texture, video_sampler, uv, layer);
+    }
+    let frame = unpack_pair(bubble.content_frame);
+    let origin = unpack_pair(bubble.content_origin);
+    let size = unpack_pair(bubble.content_size);
+    let sampled = textureSample(video_texture, video_sampler, (uv * frame - origin) / size, layer);
+    // In frame pixels, where the rectangle's edges are exact integers.
+    let point = clamp(uv, vec2<f32>(0.0), vec2<f32>(1.0)) * frame;
+    let inside = all(point >= origin) && all(point <= origin + size);
+    return select(vec4<f32>(0.0), sampled, inside);
 }
 
 // A media sample premultiplied by its alpha when the atlas carries alpha, else as sampled: an

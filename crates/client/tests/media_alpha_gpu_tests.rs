@@ -24,9 +24,30 @@
 //! The spherical lens warp is off for the shots, so a disc point maps to the atlas linearly and
 //! the parent can tell which screen pixels show transparent, opaque and edge texels.
 //!
+//! A second test (plan `docs/plans/2026-12-16-flipbook-media-memory.md`, WP2 and Amendment 2
+//! §A2.3) encodes a BC7 KTX2 GPU file with the baker's encoder and writer
+//! (`support/gpu_file_fixture.rs`), then runs an offscreen child that checks the adapter reports
+//! BC texture compression, uploads the file exactly as the client does
+//! (`client::media::gpu_texture_array`, Bevy's image upload, the atlas's trilinear sampler) and
+//! samples it with `textureSampleLevel` at fixed positions, layers and levels of detail. The parent
+//! compares each sample with the CPU decode of the same file sampled by the baker's CPU trilinear
+//! model (`asset_baker::gpu_texture::sampler`). The level of detail is chosen, not derived from a
+//! bubble's screen size, so every mip level is judged; the bubble shader's own `textureSample` of
+//! the atlas binding is unchanged by WP2.
+//!
+//! A third test (plan WP5, D-3 and D-7) draws one straight-alpha identity on the real renderer
+//! from two BC7 GPU files: the baker's trimmed file (`encode-gpu`, holding only the content
+//! rectangle, the uniform carrying its `ContentWindow`) and an untrimmed file of the same frames
+//! (`support/gpu_file_fixture.rs`). The same child takes `empty`, `whole` and `trimmed` shots.
+//!
 //! # Invariants verified
+//! - WP2: every GPU sample of the KTX2 equals the CPU decode within 2/255 per channel (composited
+//!   over sRGB 128; alpha in levels), on every layer and over the whole chain; an adapter without
+//!   BC fails the child loudly.
 //! - G-2: transparent texels show the ground through the glass; opaque texels show what the
 //!   opaque path shows; no edge pixel is darker than both the subject and the ground.
+//! - WP5: the trimmed and the untrimmed file draw the same disc pixels within 1/255 per
+//!   channel, and the media is visible (not trivially transparent).
 //! - G-3: the shader composes and validates with the alpha path under every shipped variant, the
 //!   fragment premultiplies through `media_term`, and the WGSL flag equals the Rust one.
 
@@ -92,6 +113,16 @@ const CHILD_FRAME_LIMIT: u64 = 100_000;
 const SETTLE_FRAMES: u32 = 8;
 /// The shots, in order.
 const SHOTS: [&str; 3] = ["empty", "alpha", "opaque"];
+/// The shots of the WP5 run: the ground, the untrimmed file and the trimmed file.
+const TRIM_SHOTS: [&str; 3] = ["empty", "whole", "trimmed"];
+/// Environment variable that makes the child take [`TRIM_SHOTS`] from WP5's GPU files.
+const CHILD_TRIM_VAR: &str = "SPACE_SCUFFLE_MEDIA_ALPHA_TRIM";
+/// WP5's fixture atlas, encoded by the baker into `<name>.ktx2` (trimmed).
+const TRIM_ATLAS: &str = "trim_fixture";
+/// The untrimmed GPU file of the same frames.
+const WHOLE_FILE: &str = "whole.ktx2";
+/// Largest channel difference, in levels, between the trimmed and the untrimmed draw (D-7).
+const TRIM_TOLERANCE: u8 = 1;
 /// Where the sphere stands and its radius: behind the Lab lineup, as `dome_fill_tests.rs`.
 const CENTRE: Vec3 = Vec3::new(-2.4, 0.85, -3.5);
 /// Shell radius in world units.
@@ -145,7 +176,11 @@ struct Stage {
         BubbleUniformGpu,
         Handle<Image>,
     )>,
-    /// Index into [`SHOTS`].
+    /// The shots this run takes: [`SHOTS`], or [`TRIM_SHOTS`] in the WP5 run.
+    shots: Vec<&'static str>,
+    /// Shots drawn with their own uniform and texture instead of the staged ones (WP5).
+    variants: BTreeMap<&'static str, (BubbleUniformGpu, Handle<Image>)>,
+    /// Index into [`Self::shots`].
     shot: usize,
     /// Ready frames rendered since the shot was staged.
     settled_frames: u32,
@@ -175,6 +210,8 @@ fn bake_fixture(dir: &Path) -> TestResult {
             size: FRAME_SIZE,
             fps: 12,
             framing: BakeFraming::CenterCrop,
+            // Every frame of the fixture clip, as before the frame budget became data.
+            budget: asset_baker::frame_budget::AtlasFrameBudget::LAYER_LIMIT_ONLY,
         },
         &BTreeMap::new(),
         (
@@ -245,10 +282,17 @@ fn spawn_subject(
     let (Some(shared), None) = (shared, stage.staged.as_ref()) else {
         return;
     };
-    let media = asset_baker::media::load_unit_media(&stage.atlas_dir, ATLAS, None)
-        .expect("the baked atlas loads");
-    let meta = media.metadata.clone();
-    let texture = images.add(client::media::texture_array(&meta, media.rgba));
+    let trim_run = std::env::var_os(CHILD_TRIM_VAR).is_some();
+    let (meta, texture, trimmed) = if trim_run {
+        let (meta, whole, trimmed) = load_trim_fixture(&stage.atlas_dir, &mut images);
+        (meta, whole, Some(trimmed))
+    } else {
+        let media = asset_baker::media::load_unit_media(&stage.atlas_dir, ATLAS, None)
+            .expect("the baked atlas loads");
+        let meta = media.metadata.clone();
+        let texture = images.add(client::media::texture_array(&meta, media.rgba));
+        (meta, texture, None)
+    };
     let archetype = catalog
         .0
         .archetypes()
@@ -261,6 +305,21 @@ fn spawn_subject(
         BubbleUniformGpu::from_instance(&instance(archetype), style, FlipbookLanes::fixed(0))
             .with_media_alpha(Some(&meta));
     uniform.feature_flags &= !FLAG_INNER_WARP;
+    stage.shots = if trim_run {
+        TRIM_SHOTS.to_vec()
+    } else {
+        SHOTS.to_vec()
+    };
+    if let Some((window, trimmed)) = trimmed {
+        stage.variants.insert(
+            "whole",
+            (uniform.with_content_window(None), texture.clone()),
+        );
+        stage.variants.insert(
+            "trimmed",
+            (uniform.with_content_window(Some(window)), trimmed),
+        );
+    }
     let material = materials.add(BubbleDomeMaterial::new(uniform, Some(texture.clone())));
     let entity = commands
         .spawn((
@@ -301,7 +360,7 @@ fn run_shots(
     if stage.capture_pending {
         return;
     }
-    let Some(&name) = SHOTS.get(stage.shot) else {
+    let Some(&name) = stage.shots.get(stage.shot) else {
         let (camera, transform) = cameras.single();
         let geometry = screen_geometry(camera, transform);
         let text = ron::to_string(&geometry).expect("invariant: geometry is plain data");
@@ -314,7 +373,11 @@ fn run_shots(
         return;
     }
     if stage.settled_frames == 0 {
-        let mut shown = uniform;
+        let (mut shown, texture) = stage
+            .variants
+            .get(name)
+            .cloned()
+            .unwrap_or((uniform, texture));
         if name == "opaque" {
             shown.feature_flags &= !FLAG_MEDIA_ALPHA;
         }
@@ -457,13 +520,17 @@ fn disc_pixels(
     classes
 }
 
-/// Runs the child on the baked atlas and returns the directory holding its shots.
-fn run_child(atlas_dir: &Path) -> TestResult<tempfile::TempDir> {
+/// Runs the child on the baked atlas (or, with `trim`, on WP5's two GPU files in `atlas_dir`)
+/// and returns the directory holding its shots.
+fn run_child(atlas_dir: &Path, trim: bool) -> TestResult<tempfile::TempDir> {
     let directory = tempfile::tempdir()?;
     let mut command = gpu_run::virtual_gpu_command(&std::env::current_exe()?);
     command.args(["--ignored", "--exact", "--nocapture", CHILD_TEST]);
     command.env(CHILD_OUT_VAR, directory.path());
     command.env(CHILD_ATLAS_VAR, atlas_dir);
+    if trim {
+        command.env(CHILD_TRIM_VAR, "1");
+    }
     let (run, report) = command.run_validated("windowed media alpha child");
     let violations = report.violations(&[MISSING_COLORSPACE_EXTENSION]);
     assert!(
@@ -482,7 +549,7 @@ fn a_matted_atlas_shows_the_ground_through_the_glass_on_the_real_renderer() -> T
     }
     let atlas_dir = tempfile::tempdir()?;
     bake_fixture(atlas_dir.path())?;
-    let shots = run_child(atlas_dir.path())?;
+    let shots = run_child(atlas_dir.path(), false)?;
     let shot = |name: &str| -> TestResult<image::RgbImage> {
         Ok(image::open(shots.path().join(format!("{name}.png")))?.to_rgb8())
     };
@@ -603,6 +670,7 @@ fn the_flag_follows_the_manifest() {
         total_frames: 1,
         layout: asset_baker::FlipbookLayout::VerticalStrip,
         actions: BTreeMap::new(),
+        damaged: BTreeMap::new(),
         morphs: BTreeMap::new(),
         alpha: AtlasAlpha::Straight,
     };
@@ -643,4 +711,607 @@ fn windowed_media_alpha_child() {
     })
     .add_systems(Update, (spawn_subject, run_shots).chain());
     assert!(client::render_compatibility::run_render_app(&mut app).is_success());
+}
+
+// ---------------------------------------------------------------------------------------------
+// WP5 of `docs/plans/2026-12-16-flipbook-media-memory.md`: a trimmed GPU file draws as the whole
+// ---------------------------------------------------------------------------------------------
+
+/// WP5's fixture frames: a soft-rimmed disc of straight-alpha colour detail off the frame's
+/// centre, transparent elsewhere, so the content rectangle is a real part of the frame (a
+/// temporary test fixture, never under `assets/`).
+fn trim_fixture_frames() -> Vec<image::RgbaImage> {
+    (0..2)
+        .map(|layer| {
+            image::RgbaImage::from_fn(FRAME_SIZE, FRAME_SIZE, |x, y| {
+                let (dx, dy) = (x as f32 + 0.5 - 150.0, y as f32 + 0.5 - 110.0);
+                let rim = (60.0 - (dx * dx + dy * dy).sqrt()).clamp(0.0, 6.0) / 6.0;
+                if rim <= 0.0 {
+                    return image::Rgba([0, 0, 0, 0]);
+                }
+                let stripe = if (x / 3 + y / 5) % 2 == 0 { 60 } else { 0 };
+                image::Rgba([
+                    (40 + x % 160 + stripe) as u8,
+                    (60 + y % 120 + layer * 30) as u8,
+                    (200 - stripe) as u8,
+                    (rim * 255.0).round() as u8,
+                ])
+            })
+        })
+        .collect()
+}
+
+/// Writes WP5's fixture into `dir`: the PNG strip and manifest of [`TRIM_ATLAS`], its trimmed
+/// GPU file encoded by the baker (`encode-gpu`, the shipped trim margin), and [`WHOLE_FILE`],
+/// the untrimmed file of the same frames. Returns the trimmed file's content rectangle.
+fn write_trim_fixture(dir: &Path) -> TestResult<asset_baker::gpu_texture::mips::ContentRect> {
+    use asset_baker::gpu_texture::{self, ktx2_file::TextureFormat, EncodeOptions};
+    let frames = trim_fixture_frames();
+    let mut strip = image::RgbaImage::new(FRAME_SIZE, FRAME_SIZE * frames.len() as u32);
+    for (top, frame) in (0_i64..).step_by(FRAME_SIZE as usize).zip(&frames) {
+        image::imageops::replace(&mut strip, frame, 0, top);
+    }
+    strip.save(dir.join(format!("{TRIM_ATLAS}.png")))?;
+    asset_baker::FlipbookAtlasMeta {
+        name: TRIM_ATLAS.into(),
+        frame_width: FRAME_SIZE,
+        frame_height: FRAME_SIZE,
+        fps: 12,
+        total_frames: frames.len() as u32,
+        layout: asset_baker::FlipbookLayout::VerticalStrip,
+        actions: BTreeMap::from([(
+            AnimState::Idle,
+            asset_baker::ActionSlice {
+                start_frame: 0,
+                frame_count: frames.len() as u32,
+                looping: true,
+                hold_last_frame: false,
+                duration_ms: None,
+            },
+        )]),
+        damaged: BTreeMap::new(),
+        morphs: BTreeMap::new(),
+        alpha: AtlasAlpha::Straight,
+    }
+    .save_to_ron(&dir.join(format!("{TRIM_ATLAS}.flipbook.ron")))?;
+    let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
+    let style = MediaStyle::load(&assets)?;
+    let threads = std::thread::available_parallelism()?;
+    let outcome = gpu_texture::encode_atlas(
+        dir,
+        TRIM_ATLAS,
+        EncodeOptions::of_budget(&style.frame_budget, threads),
+        &gpu_texture::GpuFormatPolicy::default(),
+    )?;
+    let whole = gpu_file_fixture::encode(&frames, TextureFormat::Bc7Srgb, &"0".repeat(64))?;
+    gpu_file_fixture::write(&dir.join(WHOLE_FILE), &whole)?;
+    Ok(outcome.trim)
+}
+
+/// In the child: WP5's manifest, the untrimmed texture, and the trimmed texture with its
+/// content window, both uploaded as the client uploads a GPU file.
+fn load_trim_fixture(
+    dir: &Path,
+    images: &mut Assets<Image>,
+) -> (
+    asset_baker::FlipbookAtlasMeta,
+    Handle<Image>,
+    (client::ContentWindow, Handle<Image>),
+) {
+    use asset_baker::gpu_texture::{ktx2_file, mips::ContentRect, KEY_CONTENT_RECT};
+    let meta = asset_baker::FlipbookAtlasMeta::load_from_ron(
+        &dir.join(format!("{TRIM_ATLAS}.flipbook.ron")),
+    )
+    .expect("the fixture manifest loads");
+    let read = |name: &str| {
+        let bytes = std::fs::read(dir.join(name)).expect("the fixture GPU file is readable");
+        ktx2_file::read(&bytes).expect("the fixture GPU file parses")
+    };
+    let whole = images.add(client::media::gpu_texture_array(&read(WHOLE_FILE)));
+    let trimmed = read(&format!("{TRIM_ATLAS}.ktx2"));
+    let rect = trimmed
+        .key_values
+        .get(KEY_CONTENT_RECT)
+        .and_then(|value| ContentRect::parse(value))
+        .expect("the baker writes a content rectangle");
+    let window = client::ContentWindow::new(rect, [FRAME_SIZE, FRAME_SIZE])
+        .expect("the rectangle lies in the frame")
+        .expect("the fixture is trimmed");
+    let trimmed = images.add(client::media::gpu_texture_array(&trimmed));
+    (meta, whole, (window, trimmed))
+}
+
+/// WP5 (D-3, D-7): the same identity drawn by the real bubble shader from its trimmed GPU file
+/// (the content window mapped in `sample_media`) and from an untrimmed file of the same frames is
+/// the same within 1/255 per channel over the judged disc, and the media is visible there.
+#[test]
+fn a_trimmed_gpu_file_draws_as_the_untrimmed_one_on_the_real_renderer() -> TestResult {
+    if gpu_run::gpu_tests_opted_out() {
+        return Ok(());
+    }
+    let atlas_dir = tempfile::tempdir()?;
+    let rect = write_trim_fixture(atlas_dir.path())?;
+    assert_ne!(
+        rect,
+        asset_baker::gpu_texture::mips::ContentRect::full(FRAME_SIZE),
+        "the fixture must be trimmed"
+    );
+    let shots = run_child(atlas_dir.path(), true)?;
+    let shot = |name: &str| -> TestResult<image::RgbImage> {
+        Ok(image::open(shots.path().join(format!("{name}.png")))?.to_rgb8())
+    };
+    let (empty, whole, trimmed) = (shot("empty")?, shot("whole")?, shot("trimmed")?);
+    let geometry: Geometry =
+        ron::from_str(&std::fs::read_to_string(shots.path().join(GEOMETRY_FILE))?)?;
+    let (cx, cy) = geometry.centre;
+    let reach = (geometry.radius * JUDGED_RADIUS).ceil() as i64;
+    let (mut judged, mut visible, mut worst) = (0_usize, 0_usize, (0_u8, (0, 0)));
+    for dy in -reach..=reach {
+        for dx in -reach..=reach {
+            if Vec2::new(dx as f32, dy as f32).length() > geometry.radius * JUDGED_RADIUS {
+                continue;
+            }
+            let (x, y) = ((cx as i64 + dx) as u32, (cy as i64 + dy) as u32);
+            judged += 1;
+            let difference = largest_difference(*whole.get_pixel(x, y), *trimmed.get_pixel(x, y));
+            if difference > worst.0 {
+                worst = (difference, (x, y));
+            }
+            visible += usize::from(
+                largest_difference(*whole.get_pixel(x, y), *empty.get_pixel(x, y)) > GLASS_LEVELS,
+            );
+        }
+    }
+    eprintln!(
+        "rect {rect}; {judged} judged pixels, {visible} show the media; worst difference {} \
+         levels at {:?}",
+        worst.0, worst.1
+    );
+    assert!(visible >= 500, "too little media on screen: {visible}");
+    assert!(
+        worst.0 <= TRIM_TOLERANCE,
+        "the trimmed file draws {} levels away from the untrimmed one at {:?}",
+        worst.0,
+        worst.1
+    );
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------------------------
+// WP2 of `docs/plans/2026-12-16-flipbook-media-memory.md`: a KTX2 GPU file on the GPU
+// ---------------------------------------------------------------------------------------------
+
+#[allow(
+    dead_code,
+    reason = "shared by several test binaries that each use a subset"
+)]
+#[path = "support/gpu_file_fixture.rs"]
+mod gpu_file_fixture;
+
+/// Environment variable carrying the KTX2 file the probe child uploads.
+const KTX2_FILE_VAR: &str = "SPACE_SCUFFLE_KTX2_PROBE_FILE";
+/// Environment variable carrying the probe child's output directory.
+const KTX2_OUT_VAR: &str = "SPACE_SCUFFLE_KTX2_PROBE_OUT";
+/// Name of the libtest entry the KTX2 test launches as its child.
+const KTX2_CHILD_TEST: &str = "ktx2_sampling_child";
+/// Frame side of the fixture, in texels: a chain of 64, 32, 16, 8 and 4.
+const KTX2_FRAME: u32 = 64;
+/// Layers (frames) of the fixture.
+const KTX2_LAYERS: u32 = 3;
+/// File the child writes its samples to.
+const KTX2_SAMPLES_FILE: &str = "samples.ron";
+/// Largest difference per channel, in levels of 255, between a GPU sample and the CPU model of
+/// the same file (Amendment 2 §A2.3: the filtering's rounding).
+const KTX2_TOLERANCE: f32 = 2.0;
+/// Frames the child waits for the upload before it gives up.
+const KTX2_FRAME_LIMIT: u32 = 600;
+/// The backdrop the samples are composited over for the comparison: sRGB 128 in linear light,
+/// as the bubble's media sits over the scene (straight colour under alpha 0 is not compared).
+const KTX2_BACKDROP_SRGB: u8 = 128;
+
+/// One sample the probe takes: normalised position, layer and level of detail. The layout is the
+/// probe shader's `Point` (16 bytes).
+#[derive(Debug, Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+#[repr(C)]
+struct ProbePoint {
+    /// Horizontal position, `[0, 1]` across the frame.
+    u: f32,
+    /// Vertical position, `[0, 1]` down the frame.
+    v: f32,
+    /// Array layer.
+    layer: u32,
+    /// Level of detail (0: level 0).
+    lod: f32,
+}
+
+/// The probe's samples: on every layer, positions at texel centres, between texels, on the
+/// disc's rim and at the corners, at whole and fractional levels of detail over the whole
+/// chain, so the layer order, the level order and both filter stages all show.
+fn probe_points() -> Vec<ProbePoint> {
+    let positions = [
+        (0.5, 0.5),
+        (10.3, 20.7),
+        (31.5, 32.25),
+        (32.0, 32.0),
+        (45.8, 12.1),
+        (59.4, 33.0),
+        (63.5, 63.5),
+        (5.25, 58.75),
+        (50.0, 40.0),
+    ];
+    let lods = [0.0, 0.3, 1.0, 1.5, 2.25, 3.0, 3.7, 4.0];
+    let side = KTX2_FRAME as f32;
+    let mut points = Vec::new();
+    for layer in 0..KTX2_LAYERS {
+        for lod in lods {
+            for (x, y) in positions {
+                points.push(ProbePoint {
+                    u: x / side,
+                    v: y / side,
+                    layer,
+                    lod,
+                });
+            }
+        }
+    }
+    points
+}
+
+/// The probe: for each point, the production sampler's `textureSampleLevel` of the atlas.
+const KTX2_PROBE_WGSL: &str = r"
+struct Point { uv: vec2<f32>, layer: u32, lod: f32 }
+@group(0) @binding(0) var atlas: texture_2d_array<f32>;
+@group(0) @binding(1) var atlas_sampler: sampler;
+@group(0) @binding(2) var<storage, read> points: array<Point>;
+@group(0) @binding(3) var<storage, read_write> samples: array<vec4<f32>>;
+
+@compute @workgroup_size(1)
+fn main(@builtin(global_invocation_id) id: vec3<u32>) {
+    let point = points[id.x];
+    samples[id.x] = textureSampleLevel(atlas, atlas_sampler, point.uv, point.layer, point.lod);
+}
+";
+
+/// A sample composited over [`KTX2_BACKDROP_SRGB`] and encoded to sRGB levels, with alpha in
+/// levels: what the comparison judges.
+fn composited_levels(sample: [f32; 4]) -> [f32; 4] {
+    use asset_baker::gpu_texture::sampler::{linear_to_srgb_unit, over, srgb_to_linear};
+    let [r, g, b] = over(sample, srgb_to_linear(KTX2_BACKDROP_SRGB));
+    [
+        linear_to_srgb_unit(r),
+        linear_to_srgb_unit(g),
+        linear_to_srgb_unit(b),
+        sample[3].clamp(0.0, 1.0) * 255.0,
+    ]
+}
+
+/// WP2 (Amendment 2 §A2.3): a BC7 KTX2 file uploaded by the production path
+/// (`client::media::gpu_texture_array`, Bevy's image upload, the atlas sampler) samples on the GPU
+/// as the CPU decode of the same file sampled by the baker's CPU trilinear model
+/// (`gpu_texture::sampler`), within 2/255 per channel, at every layer and over the whole mip chain;
+/// and the adapter reports BC texture compression (the child fails loudly if not). This is the
+/// check of risk R-4 (Bevy 0.15's upload of a BC7 array with mips).
+#[test]
+fn a_ktx2_atlas_samples_on_the_gpu_as_the_cpu_decode_of_the_same_file() -> TestResult {
+    use asset_baker::gpu_texture::{decode_layer, ktx2_file, sampler::LinearChain};
+
+    let fixture = tempfile::tempdir()?;
+    let file = fixture.path().join("probe.ktx2");
+    let texture = gpu_file_fixture::encode(
+        &gpu_file_fixture::frames(KTX2_FRAME, KTX2_LAYERS),
+        ktx2_file::TextureFormat::Bc7Srgb,
+        &"0".repeat(64),
+    )?;
+    gpu_file_fixture::write(&file, &texture)?;
+    // The CPU side reads the written file back, as the client does.
+    let texture = ktx2_file::read(&std::fs::read(&file)?)?;
+    let chains = (0..KTX2_LAYERS as usize)
+        .map(|layer| {
+            let levels = (0..texture.levels.len())
+                .map(|level| decode_layer(&texture, level, layer))
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(LinearChain::from_srgb(&levels))
+        })
+        .collect::<Result<Vec<_>, ktx2_file::Ktx2Error>>()?;
+
+    let out = tempfile::tempdir()?;
+    let mut command = gpu_run::offscreen_gpu_command(&std::env::current_exe()?);
+    command.args(["--ignored", "--exact", "--nocapture", KTX2_CHILD_TEST]);
+    command.env(KTX2_FILE_VAR, &file);
+    command.env(KTX2_OUT_VAR, out.path());
+    let (run, report) = command.run_validated("KTX2 sampling child");
+    let violations = report.violations(&[]);
+    assert!(
+        violations.is_empty(),
+        "{}: {violations:#?}",
+        run.context("KTX2 sampling child")
+    );
+    let samples: Vec<[f32; 4]> = ron::from_str(&std::fs::read_to_string(
+        out.path().join(KTX2_SAMPLES_FILE),
+    )?)?;
+    let points = probe_points();
+    assert_eq!(samples.len(), points.len());
+    let side = KTX2_FRAME as f32;
+    let mut worst = (0.0_f32, None);
+    for (point, gpu) in points.iter().zip(&samples) {
+        let cpu = chains[point.layer as usize].trilinear(point.u * side, point.v * side, point.lod);
+        let (gpu_levels, cpu_levels) = (composited_levels(*gpu), composited_levels(cpu));
+        let difference = gpu_levels
+            .iter()
+            .zip(&cpu_levels)
+            .map(|(a, b)| (a - b).abs())
+            .fold(0.0, f32::max);
+        if difference > worst.0 {
+            worst = (difference, Some((*point, gpu_levels, cpu_levels)));
+        }
+    }
+    assert!(
+        worst.0 <= KTX2_TOLERANCE,
+        "a GPU sample differs from the CPU decode by {:.2} levels: {:?}",
+        worst.0,
+        worst.1
+    );
+    // The fixture is not flat: the samples differ between layers and between levels.
+    let distinct = samples
+        .iter()
+        .map(|sample| sample.map(|c| (c * 255.0).round() as i32))
+        .collect::<std::collections::BTreeSet<_>>();
+    assert!(
+        distinct.len() > points.len() / 2,
+        "{} distinct samples",
+        distinct.len()
+    );
+    Ok(())
+}
+
+/// What the probe child shares between its main world and its render world.
+#[derive(Default)]
+struct ProbeShared {
+    /// The uploaded atlas, once added.
+    atlas: Option<AssetId<Image>>,
+    /// The samples, once taken, or why they could not be.
+    samples: Option<Result<Vec<[f32; 4]>, String>>,
+}
+
+/// The probe child's shared state, in both worlds.
+#[derive(Resource, Clone, Default)]
+struct Ktx2Probe(std::sync::Arc<std::sync::Mutex<ProbeShared>>);
+
+/// The atlas handle, kept alive for the run.
+#[derive(Resource)]
+struct ProbeAtlas(#[allow(dead_code, reason = "held only to keep the image alive")] Handle<Image>);
+
+/// Checks BC support, then reads the KTX2 file and adds its texture array, exactly as the
+/// client's loader does.
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "Bevy passes system parameters by value"
+)]
+fn start_ktx2_probe(
+    mut commands: Commands<'_, '_>,
+    device: Res<'_, bevy::render::renderer::RenderDevice>,
+    mut images: ResMut<'_, Assets<Image>>,
+    probe: Res<'_, Ktx2Probe>,
+) {
+    assert!(
+        device
+            .features()
+            .contains(bevy::render::render_resource::WgpuFeatures::TEXTURE_COMPRESSION_BC),
+        "the adapter reports no TEXTURE_COMPRESSION_BC: BC7 atlases cannot be sampled (plan \
+         2026-12-16-flipbook-media-memory.md S-2; the fix is the driver, never an RGBA fallback)"
+    );
+    let file = std::env::var_os(KTX2_FILE_VAR).expect("the parent names the KTX2 file");
+    let bytes = std::fs::read(file).expect("the fixture KTX2 is readable");
+    let texture = asset_baker::gpu_texture::ktx2_file::read(&bytes).expect("the fixture parses");
+    let handle = images.add(client::media::gpu_texture_array(&texture));
+    probe
+        .0
+        .lock()
+        .expect("invariant: no probe system panics while holding the lock")
+        .atlas = Some(handle.id());
+    commands.insert_resource(ProbeAtlas(handle));
+}
+
+/// Writes the samples once the render world has taken them, and ends the run.
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "Bevy passes system parameters by value"
+)]
+fn finish_ktx2_probe(
+    probe: Res<'_, Ktx2Probe>,
+    mut frames: Local<'_, u32>,
+    mut exit: EventWriter<'_, AppExit>,
+) {
+    *frames += 1;
+    let taken = probe
+        .0
+        .lock()
+        .expect("invariant: no probe system panics while holding the lock")
+        .samples
+        .take();
+    match taken {
+        Some(Ok(samples)) => {
+            let directory = std::env::var_os(KTX2_OUT_VAR).expect("the parent names the output");
+            std::fs::write(
+                Path::new(&directory).join(KTX2_SAMPLES_FILE),
+                ron::to_string(&samples).expect("samples serialise"),
+            )
+            .expect("the output directory is writable");
+            exit.send(AppExit::Success);
+        }
+        Some(Err(reason)) => panic!("the probe failed: {reason}"),
+        None if *frames > KTX2_FRAME_LIMIT => {
+            panic!("the atlas was not uploaded within {KTX2_FRAME_LIMIT} frames")
+        }
+        None => {}
+    }
+}
+
+/// In the render world, once the atlas is a `GpuImage`: samples it at [`probe_points`] with its
+/// own view and sampler (what the bubble material binds) and reads the results back.
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "Bevy passes system parameters by value"
+)]
+fn run_ktx2_probe(
+    probe: Res<'_, Ktx2Probe>,
+    gpu_images: Res<'_, bevy::render::render_asset::RenderAssets<bevy::render::texture::GpuImage>>,
+    device: Res<'_, bevy::render::renderer::RenderDevice>,
+    queue: Res<'_, bevy::render::renderer::RenderQueue>,
+    mut done: Local<'_, bool>,
+) {
+    if *done {
+        return;
+    }
+    let atlas_id = probe
+        .0
+        .lock()
+        .expect("invariant: no probe system panics while holding the lock")
+        .atlas;
+    let Some(atlas) = atlas_id.and_then(|id| gpu_images.get(id)) else {
+        return;
+    };
+    *done = true;
+    let samples = sample_atlas(&device, &queue, atlas);
+    probe
+        .0
+        .lock()
+        .expect("invariant: no probe system panics while holding the lock")
+        .samples = Some(samples);
+}
+
+/// Runs [`KTX2_PROBE_WGSL`] over [`probe_points`] on `atlas` and returns the samples.
+fn sample_atlas(
+    device: &bevy::render::renderer::RenderDevice,
+    queue: &bevy::render::renderer::RenderQueue,
+    atlas: &bevy::render::texture::GpuImage,
+) -> Result<Vec<[f32; 4]>, String> {
+    use bevy::render::render_resource::{
+        binding_types::{
+            sampler, storage_buffer_read_only_sized, storage_buffer_sized, texture_2d_array,
+        },
+        BindGroupEntries, BindGroupLayoutEntries, BufferDescriptor, BufferInitDescriptor,
+        BufferUsages, CommandEncoderDescriptor, ComputePassDescriptor, MapMode,
+        PipelineLayoutDescriptor, RawComputePipelineDescriptor, SamplerBindingType,
+        ShaderModuleDescriptor, ShaderSource, ShaderStages, TextureSampleType,
+    };
+    let points = probe_points();
+    let bytes = (points.len() * size_of::<[f32; 4]>()) as u64;
+    let layout = device.create_bind_group_layout(
+        "ktx2_probe",
+        &BindGroupLayoutEntries::sequential(
+            ShaderStages::COMPUTE,
+            (
+                texture_2d_array(TextureSampleType::Float { filterable: true }),
+                sampler(SamplerBindingType::Filtering),
+                storage_buffer_read_only_sized(false, None),
+                storage_buffer_sized(false, None),
+            ),
+        ),
+    );
+    let module = device.create_shader_module(ShaderModuleDescriptor {
+        label: Some("ktx2_probe"),
+        source: ShaderSource::Wgsl(KTX2_PROBE_WGSL.into()),
+    });
+    let pipeline_layout = device.create_pipeline_layout(&PipelineLayoutDescriptor {
+        label: Some("ktx2_probe"),
+        bind_group_layouts: &[&layout],
+        push_constant_ranges: &[],
+    });
+    let pipeline = device.create_compute_pipeline(&RawComputePipelineDescriptor {
+        label: Some("ktx2_probe"),
+        layout: Some(&pipeline_layout),
+        module: &module,
+        entry_point: Some("main"),
+        compilation_options: default(),
+        cache: None,
+    });
+    let points_buffer = device.create_buffer_with_data(&BufferInitDescriptor {
+        label: Some("ktx2_probe_points"),
+        contents: bytemuck::cast_slice(&points),
+        usage: BufferUsages::STORAGE,
+    });
+    let output = device.create_buffer(&BufferDescriptor {
+        label: Some("ktx2_probe_samples"),
+        size: bytes,
+        usage: BufferUsages::STORAGE | BufferUsages::COPY_SRC,
+        mapped_at_creation: false,
+    });
+    let readback = device.create_buffer(&BufferDescriptor {
+        label: Some("ktx2_probe_readback"),
+        size: bytes,
+        usage: BufferUsages::MAP_READ | BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    let bind_group = device.create_bind_group(
+        "ktx2_probe",
+        &layout,
+        &BindGroupEntries::sequential((
+            &atlas.texture_view,
+            &atlas.sampler,
+            points_buffer.as_entire_binding(),
+            output.as_entire_binding(),
+        )),
+    );
+    let mut encoder = device.create_command_encoder(&CommandEncoderDescriptor {
+        label: Some("ktx2_probe"),
+    });
+    {
+        let mut pass = encoder.begin_compute_pass(&ComputePassDescriptor {
+            label: Some("ktx2_probe"),
+            timestamp_writes: None,
+        });
+        pass.set_pipeline(&pipeline);
+        pass.set_bind_group(0, &*bind_group, &[]);
+        pass.dispatch_workgroups(points.len() as u32, 1, 1);
+    }
+    encoder.copy_buffer_to_buffer(&output, 0, &readback, 0, bytes);
+    queue.submit([encoder.finish()]);
+    let slice = readback.slice(..);
+    let (sender, receiver) = std::sync::mpsc::channel();
+    device.map_buffer(&slice, MapMode::Read, move |result| {
+        // The receiver waits below; a closed channel only means the probe already failed.
+        let _ = sender.send(result);
+    });
+    device.poll(bevy::render::render_resource::Maintain::Wait);
+    receiver
+        .recv()
+        .map_err(|error| error.to_string())?
+        .map_err(|error| error.to_string())?;
+    let samples = bytemuck::cast_slice::<u8, [f32; 4]>(&slice.get_mapped_range()).to_vec();
+    readback.unmap();
+    Ok(samples)
+}
+
+/// The child of [`a_ktx2_atlas_samples_on_the_gpu_as_the_cpu_decode_of_the_same_file`]: the real
+/// renderer with no window, the production upload of one KTX2 file, and the probe.
+#[test]
+#[ignore = "launched by the test above through gpu_run, offscreen"]
+fn ktx2_sampling_child() {
+    use client::offscreen::windowless_plugins;
+    use client::render_compatibility::{run_render_app, RenderCompatibilityPlugin};
+
+    let root = client::ResolvedAssetsRoot::resolve().expect("the shipped assets resolve");
+    let mut app = App::new();
+    app.add_plugins(windowless_plugins(
+        client::presentation::GamePresentationPlugins.set(AssetPlugin {
+            file_path: root
+                .bevy_file_path()
+                .expect("the assets path is UTF-8")
+                .to_owned(),
+            ..default()
+        }),
+    ));
+    let probe = Ktx2Probe::default();
+    app.add_plugins(RenderCompatibilityPlugin)
+        .insert_resource(probe.clone())
+        .add_systems(Startup, start_ktx2_probe)
+        .add_systems(Update, finish_ktx2_probe);
+    app.sub_app_mut(bevy::render::RenderApp)
+        .insert_resource(probe)
+        .add_systems(
+            bevy::render::Render,
+            run_ktx2_probe.in_set(bevy::render::RenderSet::Cleanup),
+        );
+    assert!(run_render_app(&mut app).is_success());
 }

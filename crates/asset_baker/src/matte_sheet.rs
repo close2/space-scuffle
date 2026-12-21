@@ -125,6 +125,8 @@ pub struct SheetRequest<'a> {
     pub assets_root: &'a Path,
     /// The directory of the atlases and their records.
     pub textures_dir: &'a Path,
+    /// A media checkout holding masters no longer beside their records (`--media-checkout`).
+    pub media_checkout: Option<&'a Path>,
     /// The directory of the clips.
     pub videos_dir: &'a Path,
     /// Where the sheet goes.
@@ -305,7 +307,10 @@ fn atlas_page(
 ) -> Result<(RgbaImage, Vec<StateCheck>, Vec<String>), SheetError> {
     let record_path = request.textures_dir.join(format!("{atlas}.provenance.ron"));
     let record = MediaProvenance::load(&record_path).map_err(CheckError::from)?;
-    let png = load_atlas(request.textures_dir, atlas)?;
+    let png = load_atlas(
+        crate::masters::AtlasStore::with_checkout(request.textures_dir, request.media_checkout),
+        atlas,
+    )?;
     let mut rows = Vec::new();
     let mut checks = Vec::new();
     let mut plated = Vec::new();
@@ -358,10 +363,7 @@ fn plated_state(
     record: &MediaProvenance,
     slot: SliceKey,
 ) -> Option<(&crate::provenance::StateProvenance, [u8; 3], String)> {
-    let state = match slot {
-        SliceKey::Action(state) => record.states.get(&state),
-        SliceKey::Morph(morph) => record.morphs.get(&morph),
-    }?;
+    let state = record.slice(slot)?;
     let Some(StateMatte::Plates {
         plate_set_id,
         tool,

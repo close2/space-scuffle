@@ -254,11 +254,14 @@ fn solver_is_unaffected_by_wp21() {
 /// each entity's merge and cast holds, each effect context's cast point and the merge command's
 /// tag are hashed; behaviour unchanged (WP5's trace-identity probe, all of them unhashed at
 /// schema 93, reproduces the previous value).
-/// Re-pinned for checksum schema 98 (plan `2026-12-20-cleanroom-movement` WP-C2, 94 -> 98; again
-/// at WP-C5, whose memory fields add constant default bytes): each
+/// Re-pinned for checksum schema 98 (plan `2026-12-20-cleanroom-movement` WP-C2, 94 -> 98, with heal-repair's healing (95) also hashed, re-pinned in batch-1220a): each
 /// entity's clean-room memory is hashed; behaviour unchanged (the probe with the memory unhashed
 /// at schema 94 reproduces the previous value).
-const SOLVER_STUTTER_CHECKSUM: u64 = 12_009_615_822_010_956_287;
+/// Re-pinned for checksum schema 99 (plan `2026-12-20-cleanroom-movement` landing L-1, 98 -> 99):
+/// the clean-room memory in its built shape (WP-C5 to WP-C7c, Amendment 23's remembered yield) is
+/// hashed; behaviour unchanged (the default pipeline is `Horizon`; the first-difference trace of
+/// landing L-1 moves no position, order or target).
+const SOLVER_STUTTER_CHECKSUM: u64 = 17_152_210_538_377_125_576;
 /// `Solver`'s world checksum after `corner` XD 7,013,232, before `WP21`.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 3 `WP4b` (checksum schema
 /// 73 -> 74; Amendment 4, A4.6): the map's convex bevels and the capped clearance field are
@@ -328,11 +331,14 @@ const SOLVER_STUTTER_CHECKSUM: u64 = 12_009_615_822_010_956_287;
 /// each entity's merge and cast holds, each effect context's cast point and the merge command's
 /// tag are hashed; behaviour unchanged (WP5's trace-identity probe, all of them unhashed at
 /// schema 93, reproduces the previous value).
-/// Re-pinned for checksum schema 98 (plan `2026-12-20-cleanroom-movement` WP-C2, 94 -> 98; again
-/// at WP-C5, whose memory fields add constant default bytes): each
+/// Re-pinned for checksum schema 98 (plan `2026-12-20-cleanroom-movement` WP-C2, 94 -> 98, with heal-repair's healing (95) also hashed, re-pinned in batch-1220a): each
 /// entity's clean-room memory is hashed; behaviour unchanged (the probe with the memory unhashed
 /// at schema 94 reproduces the previous value).
-const SOLVER_CORNER_CHECKSUM: u64 = 18_376_380_533_021_266_327;
+/// Re-pinned for checksum schema 99 (plan `2026-12-20-cleanroom-movement` landing L-1, 98 -> 99):
+/// the clean-room memory in its built shape (WP-C5 to WP-C7c, Amendment 23's remembered yield) is
+/// hashed; behaviour unchanged (the default pipeline is `Horizon`; the first-difference trace of
+/// landing L-1 moves no position, order or target).
+const SOLVER_CORNER_CHECKSUM: u64 = 4_907_327_123_795_628_681;
 /// `Solver`'s world checksum after `enemy-press` development seed 311, before `WP21`.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 4: the map's corner bevels
 /// re-apex the corner fans (Lemma L-6); first difference tick 447 (`Solver`) / 500 (`Horizon`):
@@ -408,11 +414,14 @@ const SOLVER_CORNER_CHECKSUM: u64 = 18_376_380_533_021_266_327;
 /// each entity's merge and cast holds, each effect context's cast point and the merge command's
 /// tag are hashed; behaviour unchanged (WP5's trace-identity probe, all of them unhashed at
 /// schema 93, reproduces the previous value).
-/// Re-pinned for checksum schema 98 (plan `2026-12-20-cleanroom-movement` WP-C2, 94 -> 98; again
-/// at WP-C5, whose memory fields add constant default bytes): each
+/// Re-pinned for checksum schema 98 (plan `2026-12-20-cleanroom-movement` WP-C2, 94 -> 98, with heal-repair's healing (95) also hashed, re-pinned in batch-1220a): each
 /// entity's clean-room memory is hashed; behaviour unchanged (the probe with the memory unhashed
 /// at schema 94 reproduces the previous value).
-const SOLVER_ENEMY_PRESS_CHECKSUM: u64 = 12_729_323_573_025_313_725;
+/// Re-pinned for checksum schema 99 (plan `2026-12-20-cleanroom-movement` landing L-1, 98 -> 99):
+/// the clean-room memory in its built shape (WP-C5 to WP-C7c, Amendment 23's remembered yield) is
+/// hashed; behaviour unchanged (the default pipeline is `Horizon`; the first-difference trace of
+/// landing L-1 moves no position, order or target).
+const SOLVER_ENEMY_PRESS_CHECKSUM: u64 = 12_701_539_765_038_959_379;
 /// `Solver`'s world checksum after `deep-queue` XD 7,002,909, before `WP21`.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 3 `WP4b` (checksum schema
 /// 73 -> 74; Amendment 4, A4.6): the map's convex bevels and the capped clearance field are
@@ -486,11 +495,14 @@ const SOLVER_ENEMY_PRESS_CHECKSUM: u64 = 12_729_323_573_025_313_725;
 /// each entity's merge and cast holds, each effect context's cast point and the merge command's
 /// tag are hashed; behaviour unchanged (WP5's trace-identity probe, all of them unhashed at
 /// schema 93, reproduces the previous value).
-/// Re-pinned for checksum schema 98 (plan `2026-12-20-cleanroom-movement` WP-C2, 94 -> 98; again
-/// at WP-C5, whose memory fields add constant default bytes): each
+/// Re-pinned for checksum schema 98 (plan `2026-12-20-cleanroom-movement` WP-C2, 94 -> 98, with heal-repair's healing (95) also hashed, re-pinned in batch-1220a): each
 /// entity's clean-room memory is hashed; behaviour unchanged (the probe with the memory unhashed
 /// at schema 94 reproduces the previous value).
-const SOLVER_DEEP_QUEUE_CHECKSUM: u64 = 15_891_635_246_938_725_353;
+/// Re-pinned for checksum schema 99 (plan `2026-12-20-cleanroom-movement` landing L-1, 98 -> 99):
+/// the clean-room memory in its built shape (WP-C5 to WP-C7c, Amendment 23's remembered yield) is
+/// hashed; behaviour unchanged (the default pipeline is `Horizon`; the first-difference trace of
+/// landing L-1 moves no position, order or target).
+const SOLVER_DEEP_QUEUE_CHECKSUM: u64 = 10_203_065_004_908_111_579;
 
 /// §14.10 test 5.8: the exact speed-up built with `D-H7j` (an uncached pair farther apart than
 /// its radius sum is rejected before the dead band is computed) changes no result. Each scene
@@ -596,11 +608,14 @@ fn the_extension_speed_up_is_bit_identical() {
 /// each entity's merge and cast holds, each effect context's cast point and the merge command's
 /// tag are hashed; behaviour unchanged (WP5's trace-identity probe, all of them unhashed at
 /// schema 93, reproduces the previous value).
-/// Re-pinned for checksum schema 98 (plan `2026-12-20-cleanroom-movement` WP-C2, 94 -> 98; again
-/// at WP-C5, whose memory fields add constant default bytes): each
+/// Re-pinned for checksum schema 98 (plan `2026-12-20-cleanroom-movement` WP-C2, 94 -> 98, with heal-repair's healing (95) also hashed, re-pinned in batch-1220a): each
 /// entity's clean-room memory is hashed; behaviour unchanged (the probe with the memory unhashed
 /// at schema 94 reproduces the previous value).
-const HORIZON_DEEP_QUEUE_CHECKSUM: u64 = 13_436_797_369_135_127_970;
+/// Re-pinned for checksum schema 99 (plan `2026-12-20-cleanroom-movement` landing L-1, 98 -> 99):
+/// the clean-room memory in its built shape (WP-C5 to WP-C7c, Amendment 23's remembered yield) is
+/// hashed; behaviour unchanged (the default pipeline is `Horizon`; the first-difference trace of
+/// landing L-1 moves no position, order or target).
+const HORIZON_DEEP_QUEUE_CHECKSUM: u64 = 10_469_846_314_670_079_966;
 /// The same after `stutter` XD 7,003,623.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 3 `WP4b` (checksum schema
 /// 73 -> 74; Amendment 4, A4.6): the map's convex bevels and the capped clearance field are
@@ -676,11 +691,14 @@ const HORIZON_DEEP_QUEUE_CHECKSUM: u64 = 13_436_797_369_135_127_970;
 /// each entity's merge and cast holds, each effect context's cast point and the merge command's
 /// tag are hashed; behaviour unchanged (WP5's trace-identity probe, all of them unhashed at
 /// schema 93, reproduces the previous value).
-/// Re-pinned for checksum schema 98 (plan `2026-12-20-cleanroom-movement` WP-C2, 94 -> 98; again
-/// at WP-C5, whose memory fields add constant default bytes): each
+/// Re-pinned for checksum schema 98 (plan `2026-12-20-cleanroom-movement` WP-C2, 94 -> 98, with heal-repair's healing (95) also hashed, re-pinned in batch-1220a): each
 /// entity's clean-room memory is hashed; behaviour unchanged (the probe with the memory unhashed
 /// at schema 94 reproduces the previous value).
-const HORIZON_STUTTER_CHECKSUM: u64 = 5_814_824_198_474_072_728;
+/// Re-pinned for checksum schema 99 (plan `2026-12-20-cleanroom-movement` landing L-1, 98 -> 99):
+/// the clean-room memory in its built shape (WP-C5 to WP-C7c, Amendment 23's remembered yield) is
+/// hashed; behaviour unchanged (the default pipeline is `Horizon`; the first-difference trace of
+/// landing L-1 moves no position, order or target).
+const HORIZON_STUTTER_CHECKSUM: u64 = 15_774_753_853_080_274_012;
 /// The same after `corner` XD 7,013,232.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 3 `WP4b` (checksum schema
 /// 73 -> 74; Amendment 4, A4.6): the map's convex bevels and the capped clearance field are
@@ -750,11 +768,14 @@ const HORIZON_STUTTER_CHECKSUM: u64 = 5_814_824_198_474_072_728;
 /// each entity's merge and cast holds, each effect context's cast point and the merge command's
 /// tag are hashed; behaviour unchanged (WP5's trace-identity probe, all of them unhashed at
 /// schema 93, reproduces the previous value).
-/// Re-pinned for checksum schema 98 (plan `2026-12-20-cleanroom-movement` WP-C2, 94 -> 98; again
-/// at WP-C5, whose memory fields add constant default bytes): each
+/// Re-pinned for checksum schema 98 (plan `2026-12-20-cleanroom-movement` WP-C2, 94 -> 98, with heal-repair's healing (95) also hashed, re-pinned in batch-1220a): each
 /// entity's clean-room memory is hashed; behaviour unchanged (the probe with the memory unhashed
 /// at schema 94 reproduces the previous value).
-const HORIZON_CORNER_CHECKSUM: u64 = 13_944_476_998_390_408_757;
+/// Re-pinned for checksum schema 99 (plan `2026-12-20-cleanroom-movement` landing L-1, 98 -> 99):
+/// the clean-room memory in its built shape (WP-C5 to WP-C7c, Amendment 23's remembered yield) is
+/// hashed; behaviour unchanged (the default pipeline is `Horizon`; the first-difference trace of
+/// landing L-1 moves no position, order or target).
+const HORIZON_CORNER_CHECKSUM: u64 = 15_658_975_998_275_751_739;
 /// The same after `enemy-press` development seed 311.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 4: the map's corner bevels
 /// re-apex the corner fans (Lemma L-6); first difference tick 447 (`Solver`) / 500 (`Horizon`):
@@ -835,8 +856,11 @@ const HORIZON_CORNER_CHECKSUM: u64 = 13_944_476_998_390_408_757;
 /// each entity's merge and cast holds, each effect context's cast point and the merge command's
 /// tag are hashed; behaviour unchanged (WP5's trace-identity probe, all of them unhashed at
 /// schema 93, reproduces the previous value).
-/// Re-pinned for checksum schema 98 (plan `2026-12-20-cleanroom-movement` WP-C2, 94 -> 98; again
-/// at WP-C5, whose memory fields add constant default bytes): each
+/// Re-pinned for checksum schema 98 (plan `2026-12-20-cleanroom-movement` WP-C2, 94 -> 98, with heal-repair's healing (95) also hashed, re-pinned in batch-1220a): each
 /// entity's clean-room memory is hashed; behaviour unchanged (the probe with the memory unhashed
 /// at schema 94 reproduces the previous value).
-const HORIZON_ENEMY_PRESS_CHECKSUM: u64 = 9_416_719_857_221_865_577;
+/// Re-pinned for checksum schema 99 (plan `2026-12-20-cleanroom-movement` landing L-1, 98 -> 99):
+/// the clean-room memory in its built shape (WP-C5 to WP-C7c, Amendment 23's remembered yield) is
+/// hashed; behaviour unchanged (the default pipeline is `Horizon`; the first-difference trace of
+/// landing L-1 moves no position, order or target).
+const HORIZON_ENEMY_PRESS_CHECKSUM: u64 = 12_927_943_494_291_566_025;

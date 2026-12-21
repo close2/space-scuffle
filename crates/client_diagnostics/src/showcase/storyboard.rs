@@ -726,13 +726,13 @@ impl Storyboard {
                         slug: slug.clone(),
                     });
                 }
-                asset_baker::media::load_unit_media(context.textures, slug, None).map_err(
-                    |error| StoryboardFault::UnitWithoutMedia {
+                client::media::check_atlas_files(context.textures, slug).map_err(|error| {
+                    StoryboardFault::UnitWithoutMedia {
                         scene: scene.name.clone(),
                         slug: slug.clone(),
                         reason: error.to_string(),
-                    },
-                )?;
+                    }
+                })?;
             }
         }
         Ok(())

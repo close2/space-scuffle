@@ -294,6 +294,15 @@ fn test_render_snapshot_full_serialization() {
             owner: PlayerId(2),
             source: SPELL,
         },
+        CombatEventVisual::Teleport {
+            from: [12.0, 13.0, 0.0],
+            to: [18.0, 13.5, 1.5],
+            radius: 0.625,
+            entity: EntityId(9),
+            owner: PlayerId(2),
+            concealment: Concealment::Cloaked,
+            source: SPELL,
+        },
     ];
 
     let original = RenderSnapshot {
@@ -425,6 +434,15 @@ fn every_event_preserves_sparse_and_neutral_owner_and_rejects_legacy_team_keys(
                 pos: [0.0; 3],
                 missile: 3,
                 owner,
+                source: SPELL,
+            },
+            CombatEventVisual::Teleport {
+                from: [0.0; 3],
+                to: [1.0, 0.0, 0.0],
+                radius: 0.5,
+                entity: EntityId(1),
+                owner,
+                concealment: Concealment::None,
                 source: SPELL,
             },
         ];

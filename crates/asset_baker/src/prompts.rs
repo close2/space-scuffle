@@ -28,7 +28,9 @@
 //! - A keyframe's format is read from its first bytes, never from its file name.
 
 use crate::error::BakerError;
-use crate::framing::{FramingPolicy, DEFAULT_UNIT_FRAME_SIZE};
+use crate::frame_budget::AtlasFrameBudget;
+use crate::framing::FramingPolicy;
+use crate::published_actions::publishable_actions;
 use serde::{Deserialize, Serialize};
 use sim_types::enums::{AnimState, ShapeKind};
 use std::collections::BTreeMap;
@@ -41,10 +43,10 @@ pub const MEDIA_STYLE_FILE: &str = "catalog/media_style.ron";
 /// Most frames a seam cross-fade may blend (D-1): more would read as a long dissolve.
 pub const MAX_CROSSFADE_FRAMES: u8 = 4;
 
-/// Tallest atlas strip the bake writes, in pixels: the WebGPU 2D texture limit. It sets the
-/// per-state frame budget, `(MAX_ATLAS_STRIP_HEIGHT / frame size) / published states`, that
-/// the loop policy's cross-fade length is checked against. The bake (`ffmpeg_importer`) and
-/// the provenance record use the same limit.
+/// Tallest effect texture strip the effect bake writes, in pixels: the WebGPU 2D texture limit
+/// (`effects::bake`). Unit, structure and mode atlases are no longer bounded by it: since B-388
+/// they are uploaded only as texture arrays, so [`crate::frame_budget::MAX_ATLAS_FRAMES`] bounds
+/// them (plan `2026-12-16-flipbook-media-memory.md`, D-1).
 pub const MAX_ATLAS_STRIP_HEIGHT: u32 = 16_384;
 
 /// Largest image the service accepts as a start or end frame, in bytes (Veo 3.1 model page:
@@ -126,15 +128,20 @@ impl LoopPolicy {
         self.spec_for(slug, state).is_some_and(|spec| spec.pin_end)
     }
 
-    /// Checks the policy loaded from `path` against `catalog`, with the frame budget of an
-    /// atlas of [`DEFAULT_UNIT_FRAME_SIZE`]-pixel frames.
+    /// Checks the policy loaded from `path` against `catalog`, with the frame budget `budget`
+    /// (the `frame_budget` section of the same file).
     ///
     /// # Errors
     /// [`BakerError::UnknownLoopOverride`] for an override whose slug the catalog does not hold
     /// exactly, or [`BakerError::DataFile`] when a looping state has no entry, a state the atlas
     /// does not loop has a `seam`, or a cross-fade is longer than [`MAX_CROSSFADE_FRAMES`] or
     /// than a quarter of the frame budget of an identity that publishes the state.
-    pub fn check(&self, catalog: &sim_core::UnitCatalog, path: &Path) -> Result<(), BakerError> {
+    pub fn check(
+        &self,
+        catalog: &sim_core::UnitCatalog,
+        budget: &AtlasFrameBudget,
+        path: &Path,
+    ) -> Result<(), BakerError> {
         let invalid = |reason: String| BakerError::DataFile {
             path: path.to_path_buf(),
             reason,
@@ -181,7 +188,7 @@ impl LoopPolicy {
                     seam.crossfade_frames
                 )));
             }
-            self.check_budget(catalog, slug, state, seam)
+            self.check_budget(catalog, budget, (slug, state), seam)
                 .map_err(|reason| invalid(format!("{place}: {reason}")))?;
         }
         Ok(())
@@ -193,11 +200,10 @@ impl LoopPolicy {
     fn check_budget(
         &self,
         catalog: &sim_core::UnitCatalog,
-        slug: Option<&str>,
-        state: AnimState,
+        budget: &AtlasFrameBudget,
+        (slug, state): (Option<&str>, AnimState),
         seam: SeamRepair,
     ) -> Result<(), String> {
-        let frames_in_atlas = MAX_ATLAS_STRIP_HEIGHT / DEFAULT_UNIT_FRAME_SIZE;
         for archetype in catalog.archetypes() {
             let applies = match slug {
                 Some(slug) => archetype.slug == slug,
@@ -206,15 +212,12 @@ impl LoopPolicy {
                     .get(&archetype.slug)
                     .is_none_or(|states| !states.contains_key(&state)),
             };
-            let published = catalog.publishable_actions(archetype);
+            let published = publishable_actions(catalog, archetype);
             if !applies || !published.contains(state) {
                 continue;
             }
-            let state_count = u32::try_from(published.iter().count())
-                .unwrap_or(u32::MAX)
-                .max(1);
-            let budget = (frames_in_atlas / state_count).max(1);
-            if u32::from(seam.crossfade_frames) * 4 > budget {
+            let budget = budget.frames_per_state(published.iter().count());
+            if usize::from(seam.crossfade_frames) * 4 > budget {
                 return Err(format!(
                     "crossfade_frames {} is more than a quarter of the {budget} frames '{}' keeps per state",
                     seam.crossfade_frames, archetype.slug
@@ -444,7 +447,7 @@ impl ActionPolicy {
                     slug: slug.clone(),
                 });
             };
-            let published = catalog.publishable_actions(archetype);
+            let published = publishable_actions(catalog, archetype);
             if let Some(state) = states.keys().find(|state| !published.contains(**state)) {
                 return Err(invalid(format!(
                     "actions.overrides {slug} {state:?}: '{slug}' does not publish {state:?}"
@@ -478,7 +481,7 @@ impl ActionPolicy {
             }
         }
         for archetype in catalog.archetypes() {
-            for state in catalog.publishable_actions(archetype).iter() {
+            for state in publishable_actions(catalog, archetype).iter() {
                 if self
                     .text_for(&archetype.slug, &archetype.shape, state)
                     .is_none()
@@ -543,6 +546,12 @@ pub struct MediaStyle {
     /// The prompt class "effect element": texts for effect texture requests (plan
     /// `2026-11-09-effect-visualization.md` §6), which name a set and an element, not a unit.
     pub effect_element: crate::effects::prompt::EffectElementStyle,
+    /// How many frames a bake keeps per slice and per atlas, and the trim margin of the GPU
+    /// files (plan `2026-12-16-flipbook-media-memory.md`, D-3 and D-6).
+    pub frame_budget: AtlasFrameBudget,
+    /// The GPU file format of flipbook atlases: the identities the owner names for RGBA8 (plan
+    /// `2026-12-16-flipbook-media-memory.md` Amendment 2 §A2.3); every other atlas is BC7.
+    pub gpu_format: crate::gpu_texture::GpuFormatPolicy,
     /// The clips of units' catalog modes and their morphs (plan
     /// `2026-11-09-effect-visualization.md` WP13): per slug and mode, the text of each slice
     /// and the loop treatment of its states. Absent means no unit has mode media.
@@ -574,8 +583,8 @@ impl MediaStyle {
         let path = assets_root.join(MEDIA_STYLE_FILE);
         style.framing.check(catalog, &path)?;
         style.actions.check(catalog, &path)?;
-        style.loops.check(catalog, &path)?;
-        style.modes.check(catalog, &path)?;
+        style.loops.check(catalog, &style.frame_budget, &path)?;
+        style.modes.check(catalog, &style.frame_budget, &path)?;
         style.matte.validate()?;
         style.plates.validate()?;
         style.check_routes(&path)?;
@@ -604,6 +613,13 @@ impl MediaStyle {
             .map_err(|reason| BakerError::DataFile {
                 path: path.clone(),
                 reason,
+            })?;
+        style
+            .frame_budget
+            .validate()
+            .map_err(|error| BakerError::DataFile {
+                path: path.clone(),
+                reason: error.to_string(),
             })?;
         Ok(style)
     }

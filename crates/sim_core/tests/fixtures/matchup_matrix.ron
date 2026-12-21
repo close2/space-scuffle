@@ -1817,5 +1817,54 @@
         ),
         expect: (blue: (1, 1), red: (0, 0), blue_lead_alive: Some(true)),
     ),
+    (
+        // Plan 2026-12-16-heal-and-repair §7.2: the shuttle starts with its 50 energy and Heal on at creation;
+        // it restores up to 151 life (50 / 0.33), more than three bots' worth, in an otherwise symmetric fight.
+        // First run (trace ~/scratch/heal-build/trace, 8 seeds): blue wins every seed with 3 to 7 of its 7 left
+        // (the matrix seeds 5, 4, 4, 3), ending between ticks 211 and 296.
+        name: "51_shuttle_heals_pulse_bots",
+        claim: "Six Marine analogues with a Medivac analogue healing them beat six Marine analogues on every seed",
+        map_cells: 64,
+        ticks: 1500,
+        blue: (
+            squads: [
+                (unit: "pulse_bot", count: 6, columns: 2, origin: (18.0, 30.0), spacing: 1.0),
+                (unit: "repair_shuttle", count: 1, columns: 1, origin: (16.0, 31.0), spacing: 1.0),
+            ],
+            order: AttackMove(46, 32),
+        ),
+        red: (
+            squads: [
+                (unit: "pulse_bot", count: 6, columns: 2, origin: (45.0, 30.0), spacing: 1.0),
+            ],
+            order: AttackMove(16, 32),
+        ),
+        expect: (blue: (3, 7), red: (0, 0)),
+    ),
+    (
+        // Plan 2026-12-16-heal-and-repair §7.2: four SCV analogues whose Auto-Repair is switched on at tick 0
+        // keep a Thor analogue on Hold Position topped up (4 x 0.3735 life per tick restored); its owner's
+        // payment and the Thor's lowest life are checked by heal_repair_tests.rs
+        // `battle_52_keeps_the_thor_above_85_percent_and_pays_per_point`.
+        // First run (8 seeds): blue wins every seed with all 5 alive, ending between ticks 97 and 101.
+        name: "52_welders_repair_thor",
+        claim: "A Thor analogue on Hold Position with four SCV analogues on Auto-Repair beats three Marine analogues attack-moving from 12 cells",
+        map_cells: 64,
+        ticks: 1000,
+        blue: (
+            squads: [
+                (unit: "colossus_mech", count: 1, columns: 1, origin: (20.0, 32.0), spacing: 1.0, order: Some(HoldPosition)),
+                (unit: "welder_drone", count: 4, columns: 2, origin: (18.0, 31.0), spacing: 1.0),
+            ],
+            autocasts: [(tick: 0, ability: "Repair")],
+        ),
+        red: (
+            squads: [
+                (unit: "pulse_bot", count: 3, columns: 1, origin: (32.0, 31.0), spacing: 1.0),
+            ],
+            order: AttackMove(20, 32),
+        ),
+        expect: (blue: (5, 5), red: (0, 0), blue_lead_hp: Some((340.0, 400.0))),
+    ),
     ],
 )

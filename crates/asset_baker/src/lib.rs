@@ -56,11 +56,15 @@
 //!   review, installation, the bake and the strict audit treat them like the pipeline's own.
 //! - [`handin_media`]: Hand-in v2: records clips of another generator (Google Flow) read from
 //!   a checkout of the media repository, which the bake cites as `ExternalClip` origins.
+//! - [`damaged_bake`]: Where `bake-unit-videos` puts damaged clips (packed after the states, or
+//!   the companion atlas `<slug>.damaged`) and with how many frames.
 //! - [`provenance`]: Provenance records written with each bake, the data-defined required set,
 //!   and the checks behind the audit's `Verified` status.
 //! - [`still`], [`still_handin`], [`neutral_still`], [`sprite_bake`]: neutral map-object stills
 //!   with real transparency, their checks (P-S1 to P-S5), their ledger lines (Flow hand-in or
 //!   image API) and their bake into billboard sprites with provenance (`bake-sprite`).
+//! - [`published_actions`]: Which animation states the simulation can publish for each
+//!   archetype, so the media contract asks only for clips a match can show.
 //! - [`rebake`]: Re-bakes an atlas from its provenance record with the current matte spec,
 //!   and says whether its inputs changed (`rebake --changed-only`).
 //! - [`media_audit`]: The read-only audit of installed media; `--strict` over the required set.
@@ -81,12 +85,16 @@ pub mod assets_root;
 pub mod budget;
 pub mod canonical_decode;
 pub mod clip_review;
+pub mod damaged_bake;
 pub mod doodads;
 pub mod effects;
 pub mod error;
 pub mod external_spend;
 pub mod ffmpeg_importer;
+pub mod frame_budget;
 pub mod framing;
+pub mod gpu_media;
+pub mod gpu_texture;
 pub mod handin;
 pub mod handin_media;
 pub mod handin_pin;
@@ -94,6 +102,7 @@ pub mod key_check;
 pub mod ledger;
 pub mod loop_metrics;
 pub mod manifest;
+pub mod masters;
 pub mod matte;
 pub mod matte_check;
 pub mod matte_reference;
@@ -110,6 +119,7 @@ pub mod plates;
 pub mod procedural_generator;
 pub mod prompts;
 pub mod provenance;
+pub mod published_actions;
 pub mod rebake;
 pub mod sprite_bake;
 pub mod still;
@@ -142,6 +152,7 @@ pub use procedural_generator::{
     generate_procedural_unit_atlas, write_procedural_atlas, ProceduralAtlasOutput,
 };
 pub use prompts::{build_action_prompt, MediaStyle};
+pub use published_actions::{can_ever_be_armed, can_ever_move, publishable_actions, ActionSet};
 pub use terrain_lattice::{
     lattice_check, LatticeAxis, LatticeLine, LatticeReport, LATTICE_CELLS_RANGE,
     LATTICE_MIN_COVERAGE, LATTICE_PEAK_RATIO, LATTICE_TOLERANCE,

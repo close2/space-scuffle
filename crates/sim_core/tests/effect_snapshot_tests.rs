@@ -447,6 +447,7 @@ const fn event_kind(event: &CombatEventVisual) -> &'static str {
         CombatEventVisual::BubbleShatter { .. } => "BubbleShatter",
         CombatEventVisual::SplashVisual { .. } => "SplashVisual",
         CombatEventVisual::SpellImpact { .. } => "SpellImpact",
+        CombatEventVisual::Teleport { .. } => "Teleport",
     }
 }
 
