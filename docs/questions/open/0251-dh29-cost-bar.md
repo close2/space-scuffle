@@ -31,3 +31,5 @@ result, which Q0162's no-fitting rule argues against.
 
 ## Answer
 
+
+(c) A successor trial that first profiles where D-H29's instructions go and tries a cheaper in-reach check, with bars pre-registered anew (2026-12-21).
