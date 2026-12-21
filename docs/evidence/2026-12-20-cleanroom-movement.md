@@ -1300,7 +1300,8 @@ reversals (cap 4), 420 → 437 ticks. The standoff yield does not reach the turn
 ### 5.4 Surround (report only) and B-420
 
 Surround moves both ways across the sets: in `dev`, rev/1k 6.65 → 6.23 and the incomplete count is unchanged.
-Across the validation sets the per-case worst units fall in 20 of 33 changed cases. The outlier is
+Across the 40 validation surround cases (catalog arm), the worst unit falls in 13, rises in 14 and is unchanged in
+13. The outlier is
 `surround {"n":44,"m":8,"sp":4.4976,"type":"runner","seed":576920}` (seed 9,600,002, catalog and split), with a
 worst unit of 42 → 218. The trace (`zz_diag_surround.rs` in the scratch directory, not committed) shows unit 13
 pursuing its attack target in `Move` mode from tick 436 to the limit. Its route direction alternates every tick
