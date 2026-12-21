@@ -14,7 +14,8 @@
 //! - `m_walk_cliff`: walkers climb the one-level cliff straight, ground units take the ramp,
 //!   nobody changes level by two at once, and no body enters its own step class's walls by
 //!   more than 0.025;
-//! - `m_jump_canyon`: every jumper arrives, its landings keep the landing rules, and it jumps as
+//! - `m_jump_canyon`: every jumper arrives (the first along row 26, past a convex corner whose
+//!   straight landing is refused: B-426), its landings keep the landing rules, and it jumps as
 //!   often as under `Horizon`;
 //! - every stance of the shipped catalog stands under `Cleanroom` with no clean-room error (no
 //!   mover is refused any more).

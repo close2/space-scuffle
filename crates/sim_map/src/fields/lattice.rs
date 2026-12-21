@@ -149,6 +149,17 @@ pub(crate) const NEIGHBOUR_OFFSETS: [(i64, i64); 8] = [
     (1, 1),
 ];
 
+/// A cliff seam: the cardinal edge between map cell `cell` and its east or north neighbour
+/// `neighbour` (grid cells), both enterable and flat, that ground walls and a terrain class with
+/// a cliff step opens ([`WallMask::terrain_for_with`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct CliffSeam {
+    /// The south or west cell of the edge.
+    pub cell: (u32, u32),
+    /// The cell across the edge: `(x + 1, y)` or `(x, y + 1)`.
+    pub neighbour: (u32, u32),
+}
+
 /// One bit per lattice point: set where the point lies on or inside a wall.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct WallMask {
@@ -192,8 +203,25 @@ impl WallMask {
     /// # Errors
     /// [`FieldError::LatticeSize`] for a map side above 1024 cells.
     pub fn terrain_for(map: &GameMap, class: TerrainClass) -> Result<Self, FieldError> {
+        Self::terrain_for_with(map, class, |_| true)
+    }
+
+    /// [`Self::terrain_for`] with a say over each cliff seam (plan
+    /// `2026-12-20-cleanroom-movement` Amendment 22 (c), B-426): a cardinal edge between two
+    /// enterable cells that ground walls but `class` opens is passed to `seam`, and stays open
+    /// only if it returns `true`; otherwise it is walled as for ground. A cliff jumper's route
+    /// layer walls the seams it could not land beyond. `terrain_for(map, class)` is
+    /// `terrain_for_with(map, class, |_| true)`.
+    ///
+    /// # Errors
+    /// [`FieldError::LatticeSize`] for a map side above 1024 cells.
+    pub fn terrain_for_with(
+        map: &GameMap,
+        class: TerrainClass,
+        seam: impl FnMut(CliffSeam) -> bool,
+    ) -> Result<Self, FieldError> {
         let mut mask = Self::open(FineLattice::for_map(map)?);
-        for_each_terrain_wall_point_in(map, class, FINE_STEPS_PER_CELL as usize, |x, y| {
+        for_each_terrain_wall_point_with(map, class, FINE_STEPS_PER_CELL as usize, seam, |x, y| {
             mask.set_xy(x, y);
         });
         mask.mark_clipped_triangles(map, class);
@@ -440,6 +468,18 @@ pub(crate) fn for_each_terrain_wall_point_in(
     map: &GameMap,
     class: TerrainClass,
     scale: usize,
+    mark: impl FnMut(usize, usize),
+) {
+    for_each_terrain_wall_point_with(map, class, scale, |_| true, mark);
+}
+
+/// As [`for_each_terrain_wall_point_in`], except that a cliff seam `class` opens (an edge ground
+/// walls) is closed too when `seam` refuses it ([`WallMask::terrain_for_with`]).
+fn for_each_terrain_wall_point_with(
+    map: &GameMap,
+    class: TerrainClass,
+    scale: usize,
+    mut seam: impl FnMut(CliffSeam) -> bool,
     mut mark: impl FnMut(usize, usize),
 ) {
     let (width, height) = (map.width() as usize, map.height() as usize);
@@ -452,6 +492,12 @@ pub(crate) fn for_each_terrain_wall_point_in(
         mark(0, y);
         mark(columns - 1, y);
     }
+    let mut walled = |cell: (u32, u32), neighbour: (u32, u32)| {
+        map.terrain_step_is_connected(neighbour, neighbour)
+            && (!map.terrain_step_is_connected_in(class, cell, neighbour)
+                || (!map.terrain_step_is_connected(cell, neighbour)
+                    && !seam(CliffSeam { cell, neighbour })))
+    };
     for y in 0..map.height() {
         for x in 0..map.width() {
             let (cx, cy) = (x as usize * scale, y as usize * scale);
@@ -464,20 +510,12 @@ pub(crate) fn for_each_terrain_wall_point_in(
                 }
                 continue;
             }
-            let east = (x + 1, y);
-            if x + 1 < map.width()
-                && map.terrain_step_is_connected(east, east)
-                && !map.terrain_step_is_connected_in(class, cell, east)
-            {
+            if x + 1 < map.width() && walled(cell, (x + 1, y)) {
                 for offset in 0..=scale {
                     mark(cx + scale, cy + offset);
                 }
             }
-            let north = (x, y + 1);
-            if y + 1 < map.height()
-                && map.terrain_step_is_connected(north, north)
-                && !map.terrain_step_is_connected_in(class, cell, north)
-            {
+            if y + 1 < map.height() && walled(cell, (x, y + 1)) {
                 for offset in 0..=scale {
                     mark(cx + offset, cy + scale);
                 }
