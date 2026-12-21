@@ -25,6 +25,7 @@
 
 pub mod bigmap;
 pub mod movers;
+pub mod orders;
 pub mod rng;
 pub mod run;
 pub mod scenes;

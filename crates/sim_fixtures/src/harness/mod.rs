@@ -753,6 +753,9 @@ pub mod cli {
         /// The flyer and cliff scenes of plan Amendment 18 (f) ([`sets::movers`]), with their
         /// spawn seed when one is given (the test seed's once-only run).
         Movers(Option<u64>),
+        /// The ten order scenes of plan Amendment 19 (e) on the shipped catalog, each under
+        /// `Cleanroom` and `Horizon` ([`cleanroom::orders`]); `--pipeline` is not read.
+        Orders,
     }
 
     /// What the command line asks for.
@@ -856,12 +859,13 @@ pub mod cli {
                     "--seed: a test seed runs once with --test-seed-once, and forbidden held-out \
                      seeds never run (plan 2026-12-20-cleanroom-movement §9.3)",
                 )),
+                "orders" => CleanSet::Orders,
                 "held" if cleanroom::seed_allowed(seed) || test_tier => CleanSet::Held(seed),
                 "held" => return Err(usage(
                     "--seed: the test tier (9,700,001+) runs once per frozen build at WP-C8, and \
                      forbidden held-out seeds never run (plan 2026-12-20-cleanroom-movement §9.3)",
                 )),
-                _ => return Err(usage("--cleanroom dev|tricky|big|held|p23|movers")),
+                _ => return Err(usage("--cleanroom dev|tricky|big|held|p23|movers|orders")),
             };
         Ok(Command::Cleanroom {
             set,
@@ -970,6 +974,7 @@ pub mod cli {
         options: &RunOptions,
     ) -> Result<String, HarnessError> {
         let cases = match set {
+            CleanSet::Orders => return cleanroom::orders::report(jobs),
             CleanSet::Dev => sets::dev(),
             CleanSet::Tricky => sets::tricky(),
             CleanSet::Big => sets::big(),
@@ -998,6 +1003,7 @@ pub mod cli {
             CleanSet::Held(seed) => seed.to_string(),
             CleanSet::P23 => "p23".to_owned(),
             CleanSet::Movers(_) => "movers".to_owned(),
+            CleanSet::Orders => "orders".to_owned(),
         };
         let _ = writeln!(
             text,

@@ -14,9 +14,11 @@
 //!   radius class, the corridor-field cache and the budgeted route work; the tick keeps one
 //!   such layer per route terrain class (ground, and a cliff walker's or jumper's step; WP-C6b),
 //!   and an air body takes no route at all;
-//! - [`orders`] (WP-C5): the order bridge — the part of layer 2 the movement families need
-//!   (travel with group spots, pursuit, hold); an order it does not cover yet is reported, never
-//!   answered by another pipeline;
+//! - [`orders`] (WP-C5, completed by WP-C7b): the order bridge — travel with group spots,
+//!   pursuit, hold, follow, task legs, casts and every order another phase acts on, classified
+//!   with no catch-all; the gates every pipeline shares (action lock, anchored casts, wind-up,
+//!   last-seen walks, cast approaches) are the movement phase's own
+//!   (`movement::locomotion::shared_gates`), never reimplemented here;
 //! - [`engagement`] (WP-C7, pure) and `intent` (WP-C7, world-bound), the rest of layer 2: the
 //!   melee engagement fields (places, rounds, standing rows) and the seek decision;
 //! - [`steer`] (WP-C5), layer 3; [`contact`] (WP-C5), layers 4 and 5; [`neighbours`], the

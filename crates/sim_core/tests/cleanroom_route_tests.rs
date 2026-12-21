@@ -347,3 +347,28 @@ fn unknown_players_and_classes_are_typed_errors() -> TestResult {
     ));
     Ok(())
 }
+
+/// B-419 (plan Amendment 19, A19-9): a unit standing in true rock, with no passable lattice
+/// point near it, is answered `Embedded` — straight at its goal, unsnapped, never a stop — so
+/// the tick can project it out or end its order with `NoProgress`, never count it as arrived.
+#[test]
+fn a_unit_in_rock_is_embedded_and_heads_for_its_goal() -> TestResult {
+    let mut routes = layer(RouteBudget::Unlimited)?;
+    let goal = at(4, 20);
+    let query = RouteQuery {
+        position: SimVec2::new(SimScalar::from_num(7.5), SimScalar::from_num(10)),
+        class: runner()?,
+        goal,
+        group: None,
+    };
+    let answer = routes.route(0, &query)?;
+    assert_eq!(answer.mode, RouteMode::Embedded);
+    assert!(!answer.snapped);
+    assert_eq!(answer.goal, goal);
+    assert!(answer.remaining > SimScalar::from_num(9));
+    assert!(
+        answer.direction.y > SimScalar::ZERO,
+        "it heads for the goal"
+    );
+    Ok(())
+}

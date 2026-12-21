@@ -19,13 +19,19 @@
 //! captures the inputs. The neighbour grid (`movement::grid::BodyGrid`) is reused over these
 //! bodies from WP-C5 on.
 //!
+//! A unit that passes through units (a harvester on its mining walk, a hidden unit, a status that
+//! suppresses collision; `Entity::passes_through_units`) is a **ghost** (A19-4, B-421 item 4): it
+//! is kept in a separate list ([`CleanroomSnapshot::ghosts`]), decided and moved like any unit,
+//! but no neighbour scan, arc or contact pair ever sees it.
+//!
 //! This file is **world-bound**: [`CleanroomSnapshot::rebuild`] reads the `SimWorld`; the body
 //! record itself is plain data.
 //!
 //! # Invariants
 //! - `bodies` is sorted by strictly ascending `id`.
 //! - A body is present exactly when its entity takes part in movement, does not pass through
-//!   units and is not a registered structure; its collision class is the one the movement layer
+//!   units and is not a registered structure; a ghost exactly when it takes part, passes through
+//!   units and is not a registered structure. `ghosts` is sorted by ascending `id` too; its collision class is the one the movement layer
 //!   resolves (`movement::collision_class_of`).
 
 use super::memory::CleanroomMode;
@@ -90,6 +96,7 @@ pub struct SnapshotBody {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CleanroomSnapshot {
     bodies: Vec<SnapshotBody>,
+    ghosts: Vec<SnapshotBody>,
 }
 
 impl CleanroomSnapshot {
@@ -97,6 +104,12 @@ impl CleanroomSnapshot {
     #[must_use]
     pub fn bodies(&self) -> &[SnapshotBody] {
         &self.bodies
+    }
+
+    /// The ghosts (module documentation), in ascending id: decided and moved, never a neighbour.
+    #[must_use]
+    pub fn ghosts(&self) -> &[SnapshotBody] {
+        &self.ghosts
     }
 
     /// The bodies, mutable: the tick entry publishes each unit's intent of this tick into its
@@ -125,9 +138,11 @@ impl CleanroomSnapshot {
     // Trade-off: The vector keeps its high-water capacity for the world's lifetime.
     pub fn rebuild(&mut self, world: &SimWorld) -> Result<(), CleanroomError> {
         self.bodies.clear();
+        self.ghosts.clear();
         let filled = self.fill(world);
         if filled.is_err() {
             self.bodies.clear();
+            self.ghosts.clear();
         }
         filled
     }
@@ -138,10 +153,7 @@ impl CleanroomSnapshot {
         for entity in world.entities.values() {
             // A registered structure is no body (plan `2026-11-18-structure-contact` D-1): units
             // meet it through its footprint, as they meet terrain.
-            if !entity.takes_part_in_movement()
-                || entity.passes_through_units()
-                || world.map.structures().contains_key(&entity.id)
-            {
+            if !entity.takes_part_in_movement() || world.map.structures().contains_key(&entity.id) {
                 continue;
             }
             let archetype = world
@@ -153,7 +165,12 @@ impl CleanroomSnapshot {
             let memory = &entity.cleanroom;
             let stance = research.entity_motion(&world.catalog, entity, archetype)?;
             let max_speed = world.effective_move_speed(entity, archetype, &stance)?;
-            self.bodies.push(SnapshotBody {
+            let list = if entity.passes_through_units() {
+                &mut self.ghosts
+            } else {
+                &mut self.bodies
+            };
+            list.push(SnapshotBody {
                 id: entity.id,
                 owner: entity.owner,
                 class,
