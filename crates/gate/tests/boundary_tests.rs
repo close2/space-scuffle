@@ -402,10 +402,12 @@ fn t_b6_on_this_repository_a_body_only_sim_core_change_prunes_only_contract_targ
             "/crates/",
         ],
     );
+    // `-B`, not `-b`: the clone already has a `main` when the source checkout is on one (CI's
+    // is), and the test needs `main` at exactly `head` whether or not it was there.
     run(
         &clone,
         "git",
-        &["checkout", "--quiet", "-b", "main", head.trim()],
+        &["checkout", "--quiet", "-B", "main", head.trim()],
     );
     let catalog_path = clone.join("crates/gate/suites.ron");
     let catalog = std::fs::read_to_string(&catalog_path).expect("invariant: the catalog exists");

@@ -36,11 +36,4 @@ round. A structure placed in an army's path (the wall-distance rebuild of A14-7)
 128² map and 230–248 ms on 256² under `Cleanroom` (`Horizon`: 80–90 ms and 54–87 ms; loaded host), against a 40 ms
 tick budget; the default (a) does not bound such single-tick spikes.
 
-## Resolution
-
-2026-12-21. Option (b), as answered: the charter floor only (25 ticks/s on every row of the throughput bench).
-Recorded in plan [`2026-12-20-cleanroom-movement`](../../plans/2026-12-20-cleanroom-movement.md) §15 (decision), §9's
-bars and stop rule S-C4. The owner's condition is kept: WP-C8 records instructions against `Horizon` and ticks/s on
-the 400-unit rows, and if either is worse than (a) would have allowed (instructions above `Horizon`'s + 25 % on any
-row, or under 50 ticks/s on a 400-unit row) it files a new question with the actual results, and `Cleanroom` does not
-become the default until that is answered. Closed.
+Deferred (owner, 2026-12-21): put it on the to-do list (`docs/milestone.md`, "Later") and do not look at it now. The open items are the 64², 12-spawner row at 1.44× `Horizon`'s instructions and the single-tick spike when a structure is placed in an army's path (71–117 ms on 128², 230–248 ms on 256², against a 40 ms tick).

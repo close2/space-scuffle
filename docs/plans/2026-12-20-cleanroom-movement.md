@@ -531,10 +531,10 @@ and unchanged. WP-C4 marks them accordingly.
 top (Q0093 (c): at most +60 % instructions over the legacy pipeline and ≥ 50 ticks/s). Options: (a) **default:**
 instructions ≤ `Horizon` + 25 % on every throughput row and ≥ 50 ticks/s on the 400-unit rows; (b) charter floor
 only (25 ticks/s); (c) a stricter bar (no more instructions than `Horizon`). Filed as
-`docs/questions/closed/0261-cleanroom-cost-bar.md` (filed in `open/`).
+`docs/questions/open/0261-cleanroom-cost-bar.md`.
 
 **Decision (owner, 2026-12-21): (b), the charter floor only** (25 ticks/s on every row of `cargo bench -p sim_core
---bench throughput`). The question is closed (`docs/questions/closed/0261-cleanroom-cost-bar.md`). Condition the owner
+--bench throughput`). The question stays open, deferred by the owner to `docs/milestone.md` "Later" (`docs/questions/open/0261-cleanroom-cost-bar.md`). Condition the owner
 attached: if the measured results are worse than (a) would have allowed (instructions above `Horizon`'s + 25 % on any
 row, or under 50 ticks/s on a 400-unit row), WP-C8 re-asks this question with the actual results before `Cleanroom`
 becomes the default; WP-C8's verdict therefore records both measurements per row. A re-ask is a new question file,

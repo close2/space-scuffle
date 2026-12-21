@@ -69,6 +69,8 @@ SuiteCatalog(
         "Cargo.toml",
         ".cargo/**",
         "rust-toolchain*",
+        // Line endings of the committed fixtures that tests compare byte for byte.
+        ".gitattributes",
         "clippy.toml",
         "crates/*/clippy.toml",
         // The runner decides how every executable runs, so a gate source change runs them all.

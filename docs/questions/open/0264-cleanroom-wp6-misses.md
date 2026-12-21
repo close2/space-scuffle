@@ -27,3 +27,5 @@ seed 9,700,005 pass. Three items miss:
   within its cap, and B-414 fixed, with fresh criteria and the next test seed (9,700,006).
 
 ## Answer
+
+(a) (owner, 2026-12-21).

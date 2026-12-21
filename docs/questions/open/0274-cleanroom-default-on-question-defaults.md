@@ -31,3 +31,5 @@ Options:
 - **(c)** Switch only after all eight are answered.
 
 ## Answer
+
+(a) (owner, 2026-12-21).

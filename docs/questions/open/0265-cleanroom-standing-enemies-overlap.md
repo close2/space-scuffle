@@ -23,3 +23,5 @@ Options:
 - **(c)** Separate them, but only the unit that arrived last moves (this needs a new per-unit field).
 
 ## Answer
+
+Owner (2026-12-21): try (c) first: the unit that arrived last backs out fully, and the unit already standing there is never moved. If (c) does not work out, (a) or (b) is acceptable; then add an item to the to-do list (`docs/milestone.md`, "Later") to investigate later.

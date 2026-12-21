@@ -32,3 +32,5 @@ Options:
 - **(c)** Revert fix 1 as well, back to the scene's earlier figures (worst 24, overlap 0.857), and leave B-425 to WP-C8.
 
 ## Answer
+
+(a) (owner, 2026-12-21).

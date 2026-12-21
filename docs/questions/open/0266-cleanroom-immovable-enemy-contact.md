@@ -23,3 +23,5 @@ Options:
   then fails and B-417 would record the overlap.
 
 ## Answer
+
+Owner (2026-12-21): a unit should not be carried into an enemy at all. Prohibit it: friends' slide (D-ε3) and their pressing stop at an enemy body, as at a wall. If prohibiting makes no scenario worse, keep it. If it makes another scenario worse, accept the default (a) (the still unit gives way alone to the immovable enemy) and add an item to the to-do list (`docs/milestone.md`, "Later") to investigate later. Do not debug or tune the algorithm for this: either the prohibition makes no scenario worse, or the default is accepted.
