@@ -79,7 +79,9 @@ nobody of the loadout's faction can make, an empty mix, a zero count or cadence.
    scripts play to a result; two runs of a match give equal checksums at every checkpoint; losses are rebuilt.
 5. Client hook. Test: a session with an opponent issues its commands and the human's notices stay empty.
 
-Cost per tick is measured on the longest match and recorded in the commit message.
+Measured 2026-12-21 (release, two opponents, 23,843 ticks, a busy server): both together take 0.06 ms a tick on average
+and 3 to 5 ms on their worst tick (a site search), beside 2.8 ms for the simulation's step and a budget of 40 ms.
+`cargo run --release -p opponent --example spar -- <loadout> <loadout|idle> [seed]` repeats it.
 
 ## 5. Out of scope
 
