@@ -22,7 +22,7 @@
 
 use asset_baker::{
     gpu_media::{has_gpu_media, read_unit_gpu_media},
-    gpu_texture::{decode_layer, ktx2_file::TextureArray},
+    gpu_texture::{decode_layer, ktx2_file::TextureArray, mips::ContentRect},
     media::{load_unit_media, read_unit_media, LoadedUnitMedia},
     FlipbookAtlasMeta,
 };
@@ -75,6 +75,8 @@ pub enum ShippedAtlas {
         metadata: FlipbookAtlasMeta,
         /// SHA-256 of the PNG master the file was encoded from.
         master_sha256: String,
+        /// The part of each frame the file holds (`ss.content_rect`); level 0 is its size.
+        content_rect: ContentRect,
         /// Every level of the file.
         texture: TextureArray,
     },
@@ -95,6 +97,7 @@ impl ShippedAtlas {
             Self::Gpu {
                 metadata,
                 master_sha256,
+                content_rect: files.content_rect,
                 texture: files.read_levels()?,
             }
         } else {
@@ -146,6 +149,27 @@ impl ShippedAtlas {
                 .ok_or_else(|| format!("{}: frame {layer} outside the strip", meta.name).into())
             }
         }
+    }
+
+    /// Frame `layer` as [`Self::frame`], placed in the whole `frame_width` by `frame_height`
+    /// frame the manifest names (transparent where a trimmed GPU file holds nothing), so frames
+    /// of one atlas, and of two atlases of one frame size, line up pixel for pixel.
+    ///
+    /// # Errors
+    /// As [`Self::frame`], or a content rectangle outside the frame.
+    pub fn full_frame(&self, layer: u32) -> AtlasResult<RgbaImage> {
+        let content = self.frame(layer)?;
+        let meta = self.metadata();
+        let (x, y) = match self {
+            Self::Gpu { content_rect, .. } => (content_rect.x, content_rect.y),
+            Self::Png(_) => (0, 0),
+        };
+        if x + content.width() > meta.frame_width || y + content.height() > meta.frame_height {
+            return Err(format!("{}: frame {layer} does not fit its frame", meta.name).into());
+        }
+        let mut whole = RgbaImage::new(meta.frame_width, meta.frame_height);
+        image::imageops::replace(&mut whole, &content, i64::from(x), i64::from(y));
+        Ok(whole)
     }
 
     /// The texture array the production uploader makes from the atlas
