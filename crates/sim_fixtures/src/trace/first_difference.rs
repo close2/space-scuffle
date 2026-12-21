@@ -450,7 +450,7 @@ mod tests {
         assert_eq!(result.checksums.len(), 30);
         assert_eq!(result.first_tick, None);
         assert_eq!(result.first_visible, None);
-        assert!(result.entities.is_empty());
+        assert_eq!(result.entities, Vec::new());
         assert!(result.markdown("t", "a", "b").contains("never differ"));
         Ok(())
     }
