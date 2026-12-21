@@ -1443,6 +1443,30 @@ W-4 passes: choke rev/1k 0.70 ≤ 1.0, worst 3 ≤ 5, maxOv 0.272 ≤ 0.45; head
 0.86, worst 4; blocked detour 1.060 with no friend displaced. Firing (0 unfinished, 0.35, worst 5) and surround are
 reported only. The prototype has no flow reference on test seeds.
 
+### 7.6 On `cleanroom-int`: WP-C7, the B-414 yield and the large-map fix together (information, not a verdict)
+
+The release harness of the merged tree (WP-C5b, WP-C6, WP-C7, Amendments 16 and 17) ran each set once in the
+baseline, catalog and split arms: development, `p23`, `tricky` and validation seeds 20261219 and 9,600,001 …
+9,600,004. The test seed was not run again (X-4 stands on `324f0343`). Nothing was tuned. Raw lines:
+`~/scratch/cleanroom-int/r2/run`.
+
+- **Amendment 6 (a) bars (WP-C5 families) and X-1, X-2:** every set passes in every arm. `p23` is byte for byte §7.1.
+  Outside `surround` and `firing`, every case line equals `cleanroom-wp10`'s except development's two `blocked` attack
+  cases (WP-C7's own change, §6.2).
+- **WP-C7 bars (§6.2):** every validation seed passes in every arm. Development passes with locomotion off. With
+  catalog locomotion (and split), development's `surround {"mortal":true}` has an enemy overlap of **0.143 > 0.10**.
+  The first `cleanroom-int` round measured 0.000 there, and so did `cleanroom-wp10` without WP-C7. This is a
+  combination effect, recorded as **B-417** and not tuned. Surround attacker and fill sums: development 64–65 and
+  9.8–10.3; 9,600,004 fill 53.5–54.5 against its bar of 55.8.
+- **X-3:** `t_xcross {"n":12,"typeB":"brute"}` is unchanged (worst unit 5 in the catalog arm, 1 with locomotion off),
+  so W-5's miss stands. `t_chase` (report only) moves: catalog rev 95 → 165, worst unit 8 → 14.
+- **B-420:** `surround {"n":44,"m":8,"sp":4.4976,"type":"runner","seed":576920}` (9,600,002) has a worst unit of
+  2 reversals in the catalog and split arms (218 on `cleanroom-wp10`) and 4 with locomotion off. No surround case of any
+  set exceeds 48. The pursuit flip does not reproduce with WP-C7's engagement field.
+- **256×256 rows (§8):** both pipelines arrive in full. `Cleanroom`: `big_choke` 3,860 ticks, 400/400, rev/1k 0.55,
+  worst unit 24, maxOv 0.857 (§8: 3,847, 13, 0.728), and `big_fog` 2,454 ticks, 120/120, as §8. With catalog
+  locomotion: 3,862 ticks, 400/400, worst unit 17, maxOv 0.614, and 2,441 ticks, 120/120. `Horizon` is identical to §8.
+
 ## 8. WP-C5b-2: the large-map arrival gap (branch `cleanroom-wp7c`, plan Amendment 16)
 
 **Trace (tree `12c7bf39` plus temporary prints, not committed).** At the end of each run, a per-unit dump gave
