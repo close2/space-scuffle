@@ -1825,3 +1825,121 @@ of the merged release harness (`--pipeline cleanroom`, locomotion off):
   (`97cd3c03`), the other four fixtures and the checksum pins come from `cleanroom-wp16` and pass unchanged.
 
 Raw files: `~/scratch/cleanroom-int/r5/`.
+
+## 15. WP-C8a on the merged tree (branch `cleanroom-c8a`, plan Amendment 24 (e), tree `cleanroom-int` `1e6db9b5`)
+
+Raw files: `~/scratch/cleanroom-c8a/` (`bars/`, `cost/`, `ta3.txt`, `tchase.txt`, `tchase-trace-u26-u33.txt`).
+Binaries: release `movement_harness` and throughput bench, built from `1e6db9b5` (harness additions of this round
+change no printed line: `off` arm byte-identical to int-5's `r5`).
+
+### 15.1 Bar run (item 1): `dev`, `tricky`, `p23`, `movers`, `orders`, the five validation seeds and `big`, arms `off`, `catalog`, `catalog` + split
+
+- `off`: every file byte-identical to int-5's `~/scratch/cleanroom-int/r5/` (dev, tricky, p23, movers, orders, big,
+  five draws).
+- Amendment 6 (a) rows (choke, head-on, fog, blocked, unreachable): **pass** on every set in every arm (choke flow min
+  ratio ≥ 0.919).
+- Surround and firing (sums against §P-R):
+
+| Arm | 9,600,003 surround fill sum (bar 67.97) | 9,600,004 surround fill sum (bar 55.78) | other sets |
+|---|---|---|---|
+| off | 67.8, unfinished 1 (cap 1): pass | **56.2: miss (known, Q0269 (a))** | pass |
+| catalog | **68.0: miss (new)** | 55.2 | pass |
+| split | **68.0: miss (new)** | 55.2 | pass |
+
+- Adversarial rows against `run.js tricky` (same completions, times ≤ 1.25×, worst ≤ max(2×, 4); `t_chase`,
+  `t_overtake_push` report only): `off` pass; `catalog` `t_xcross {"n":12,"typeB":"brute"}` worst 5 (known, W-5 / X-3,
+  Q0264 (a)); `split` the same, and **`t_mixed {}` worst unit 7 against the prototype's 0 (cap 4): miss (new; `tricky`
+  had not been run in the split arm before this round)**.
+- `p23` X-1: all four `t_mixed` cases 14 of 14, `bigWentAround` 0, in all three arms: pass.
+- `movers` M-1 … M-7: pass in all three arms (M-6 7 jumps = Horizon).
+- Firm rules: holder moved 0 and pushed out 0 in every case of every set and arm except `t_chase` (15 counts, §15.4).
+- `big_choke` (B-425, report only): `off` maxOv 0.870, ovBig 11,105, revMax 23; catalog/split 0.872 / 10,649 / 22;
+  `Horizon` 0.461 / 4,064 / 23.
+- WP-C6's W-criteria (report only here): W-1 `off`→`split` fog flips/1k 0.347 → 0.438 (above 1.2×); W-3 / W-5 as known.
+
+### 15.2 Cost C-1 (item 2): `perf stat -e instructions:u`, (300 − 100) / 200 ticks, every row under both pipelines
+
+Load average about 60–90 (instruction counts unaffected). Rows sharing a label are divided by their count; the 64²
+rows are separated with the bench's new `--units` filter. Ticks per second are derived at the benchmark host's
+5.8 G instructions/s (A14-7).
+
+| Row | Horizon M/tick | Cleanroom M/tick | ratio | Cleanroom ticks/s | C-1 |
+|---|---:|---:|---:|---:|---|
+| 64², 0 units | 2.42 | 2.36 | 0.98 | 2455 | met |
+| 64², 100 | 11.98 | 9.33 | 0.78 | 622 | met |
+| 64², 400 | 110.25 | 54.48 | 0.49 | 106 | met |
+| 128², 400 | 42.36 | 47.57 | 1.12 | 122 | met |
+| 256², 0 | 38.46 | 37.53 | 0.98 | 155 | met |
+| showcase canyon, 400 | 142.29 | 80.75 | 0.57 | 72 | met |
+| 64² choke gap 6, 400 | 104.39 | 57.81 | 0.55 | 100 | met |
+| 64², 67 casters | 43.59 | 45.01 | 1.03 | 129 | met |
+| 64², 12 hangar units | 13.28 | 12.85 | 0.97 | 451 | met |
+| **64², 12 spawner units** | 13.14 | **18.88** | **1.44** | 307 | **miss (S-C4)** |
+| 64², 12 razed structures | 29.76 | 15.45 | 0.52 | 375 | met |
+| 64², 160 squad units | 19.60 | 14.25 | 0.73 | 407 | met |
+| 64², 6 creep sources | 90.51 | 41.75 | 0.46 | 139 | met |
+| 64², 20 power fields, 30 users | 18.09 | 17.00 | 0.94 | 341 | met |
+| 64², 4 larva spawners, 30 eggs | 5.64 | 5.20 | 0.92 | 1115 | met |
+| 64², 300 squad units | 10.98 | 13.07 | 1.19 | 444 | met |
+| 64², 6-wide choke, 400 | 198.41 | 76.91 | 0.39 | 75 | met |
+
+Hot spot of the spawner row (`perf record -e instructions:u`, Cleanroom): `int_sqrt` 13.7 % + `integer_sqrt` 8.1 %,
+`cost_field::step_allowed` inside `portal_graph::tile_dijkstra` 11.0 % + `tile_dijkstra` 7.3 %, i.e. route-field
+builds for the spawned timed units; `Horizon`'s top entry is `SimAngle::atan2` 13.6 %. Setup (not per tick): the
+256² row's first 100 ticks cost 62.2 G instructions under `Cleanroom` against 4.9 G (about 10 s at 5.8 G/s), report
+only.
+
+**Structure spike (A14-7)**, bench `--structure-spike 50 --map-cells <side>` on the 400-unit battle row: a 3×3+
+structure of the second player placed in the first army's path at measured tick 50 and destroyed at tick 100;
+per-tick wall time on a loaded host (two rows per label), and the extra instructions of the run against the same run
+without the structure (per row, both events):
+
+| Map | Pipeline | median tick | tick after placing | tick after destroying | extra instructions |
+|---|---|---:|---:|---:|---:|
+| 128² | Horizon | 13 ms | 80–90 ms | 46–50 ms | 1.16 G |
+| 128² | Cleanroom | 13–17 ms | 71–117 ms | 46–88 ms | 1.82 G |
+| 256² | Horizon | 14–17 ms | 54–87 ms | 147–153 ms | 2.27 G |
+| 256² | Cleanroom | 14–15 ms | 230–248 ms | 104–157 ms | 4.24 G |
+
+Above 40 ms on maps of shipped size, so the figure is added to Q0261 (A24 (a)).
+
+### 15.3 Deferred tests (item 3)
+
+- `o_transport` compared whole (flight included): all five measures equal `Horizon`'s (`loaded1` 51, `unload1` 323,
+  `loaded2` 396, `unload2` 126, `aboard` 0).
+- O-5: `o_fog` is played a second time with each target moved to a far fogged corner on the first tick its cell is not
+  visible to the pursuers' player; both targets are lost and moved, and the pursuers' per-tick positions are identical
+  (`trajectory_kept=true`) under both pipelines.
+- O-6: `o_embedded` gains a remembered dead structure: a scout sees a 3×3 structure of the other player, leaves, the
+  structure dies unseen (still remembered: `belief_remembered=true`), and a walker placed at its footprint's centre is
+  ordered out: `belief=arrived` in 112 ticks, outside the footprint after 29 (Horizon 111 / 29).
+- T-A3 (re-registered before the run, A24 (e)): firing stuck/1k 4.95 → **8.39** at look-ahead 1.5 (T-A3a, rises:
+  asserted) and → **2.75** at 6 (T-A3b, the prototype's rise is again a fall: recorded, not asserted); pushed out 0 in
+  both arms.
+
+### 15.4 `t_chase` (item 4)
+
+The meter now records each pushed-out count with the attacker's own step and the target's step (each replays one
+side's move of the tick with the other held still) and whether the attacker was still anchored. All 15 counts (`off`
+9: units 26, 33, 40 at ticks 371–413; `catalog` and split 3 each: unit 19 at 348, 360, 372) have the target standing
+(own step = final distance 1.23–1.24 against the band 1.10 + 0.12 slack) and the attacker walking (clean-room mode
+`Move`). The per-tick trace (`tchase-trace-u26-u33.txt`): unit 33 is anchored in `Attack` with place row 0 during its
+cooldown, at tick 371 it is given place 42 in row 2 and walks at 0.165 a tick away from its standing target, and at
+tick 374 it is given place 9 in row 0 and walks back. **No count is a push (S-C6 does not fire); none is a target
+leaving the band: K-2 is not met. Registered as B-435.**
+
+### 15.5 B-420 (item 5)
+
+On the merged tree the case `surround {"n":44,"m":8,"sp":4.4976,"type":"runner","seed":576920}` (9,600,002) has a
+worst unit of 4 reversals with locomotion off and 2 in the catalog and split arms (WP-C6's line: 218). The worst
+surround unit over the development and validation sets is 51 in every arm (9,600,003; Amendment 6 (a) reports it, no
+bar). B-420 does not reproduce; it closes when `cleanroom-int` lands (WP-C8c writes the row).
+
+### 15.6 Verdicts
+
+- **K-1 not met:** two misses not on the known list, **S-C14**: 9,600,003 surround fill sum 68.0 s in `catalog` and
+  split (bar 67.97; `off` 67.8), and `t_mixed {}` worst unit 7 in the split arm (cap 4). Known misses as recorded:
+  9,600,004 `off` fill (now 56.2), W-5 / X-3.
+- **K-2 not met:** B-435 (§15.4). S-C6 does not fire.
+- **K-3 not met:** the 12-spawner row at 1.44× (**S-C4**). Every 400-unit row ≥ 72 ticks/s, every row ≥ 25.
+- No switch. WP-C8b and WP-C8c (measurement and rows) may run; WP-C8d waits for the fixes.
