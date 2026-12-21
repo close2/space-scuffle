@@ -575,9 +575,9 @@ fn auto_repair_is_off_at_creation_and_repairs_when_on() {
 }
 
 /// Plan §10, D-10 and Amendment 1: while a healer restores in reach of its target its snapshot
-/// reports the `Attack` state exactly when its archetype publishes `Attack` (the Welder Drone's
-/// welding arc); the Repair Shuttle, whose atlas has no Attack clip yet (Q0238), keeps the state
-/// of its motion. No beam is drawn in code. The view names the target either way.
+/// reports the `Attack` state exactly when its archetype publishes `Attack`: the Welder Drone's
+/// welding arc and, since Q0238 (b), the Repair Shuttle's nanite healing beam (its atlas now
+/// authors Attack). No beam is drawn in code. The view names the target either way.
 #[test]
 fn a_restoring_healer_shows_its_attack_state() {
     let mut w = world();
@@ -610,21 +610,21 @@ fn a_restoring_healer_shows_its_attack_state() {
         Some(sim_types::AnimState::Attack),
         "a welding arc"
     );
-    let shown = anim(shuttle).expect("the shuttle is drawn");
-    assert_ne!(shown, sim_types::AnimState::Attack, "no Attack clip yet");
-    // The published-actions rule moved to `asset_baker` (gate-boundary WP-P1); the gates it reads
-    // for `Idle`, `Walk` and `Attack` are `sim_core`'s own, so the shown state is checked
-    // against them.
+    assert_eq!(
+        anim(shuttle),
+        Some(sim_types::AnimState::Attack),
+        "a nanite healing beam (Q0238 (b))"
+    );
+    // The published-actions rule lives in `asset_baker` (gate-boundary WP-P1); the gate it reads
+    // for `Attack` is `sim_core`'s own, so the shown state is checked against it.
     let shuttle_archetype = w
         .catalog
         .get(w.entities[&shuttle].unit_type_id)
         .expect("registered");
-    let published = match shown {
-        sim_types::AnimState::Idle => true,
-        sim_types::AnimState::Walk => shuttle_archetype.can_ever_move(),
-        _ => false,
-    };
-    assert!(published, "{shown:?} is published for the shuttle");
+    assert!(
+        shuttle_archetype.can_ever_show_attack(),
+        "Attack is published for the shuttle"
+    );
     let mut view = sim_types::PlayerView::default();
     w.write_player_view(PlayerId(BLUE), &mut view);
     assert_eq!(
