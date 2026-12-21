@@ -18,7 +18,7 @@ use arena::{assets_root, loadouts, map_with_free_fields, AnyError, Arena};
 use opponent::{Opponent, OpponentScript, ScriptLibrary, Subject};
 use sim_types::{
     EntityId, ForceView, PlayerCommand, PlayerId, PlayerSlot, ResourceKind, SimScalar, SimVec2,
-    UnitOrder,
+    UnitOrder, UnitTypeId,
 };
 
 type TestResult = Result<(), AnyError>;
@@ -139,7 +139,7 @@ fn every_script_reaches_its_workers_and_goals() -> TestResult {
         let home = arena.world.entities[&hall].position;
         replay_with(&mut arena, stay_home)?;
         let unmet = |arena: &Arena| -> Option<String> {
-            let own = |wanted: &dyn Fn(sim_types::UnitTypeId) -> bool| {
+            let own = |wanted: &dyn Fn(UnitTypeId) -> bool| {
                 let mine = arena.world.entities.values().filter(|e| e.owner == HOME);
                 mine.filter(|e| e.is_completed && wanted(e.unit_type_id))
                     .count()
@@ -378,5 +378,193 @@ fn losses_are_made_good_and_raiders_are_met() -> TestResult {
         "had {before:?}: {}",
         arena.census(HOME)
     );
+    Ok(())
+}
+
+/// The centre of the first hall of `owner`.
+fn hall_of(arena: &Arena, owner: PlayerId) -> Result<SimVec2, AnyError> {
+    let hall = find(arena, owner, |kind| kind.capabilities.is_resource_dropoff);
+    Ok(arena.world.entities[&hall.ok_or("the hall stands")?].position)
+}
+
+/// Puts `count` units of `kind` in rows of eight around `middle`.
+fn muster(
+    arena: &mut Arena,
+    owner: PlayerId,
+    kind: UnitTypeId,
+    count: i32,
+    middle: SimVec2,
+) -> Result<Vec<EntityId>, AnyError> {
+    (0..count)
+        .map(|index| {
+            let place = middle + SimVec2::from_i32(index % 8 - 4, index / 8);
+            Ok(arena.world.spawn_unit(kind, owner, place)?)
+        })
+        .collect()
+}
+
+/// The fighters of the army of slot 0's script, slowest first.
+fn army_kinds(arena: &Arena) -> Result<Vec<UnitTypeId>, AnyError> {
+    let library = ScriptLibrary::load(&assets_root())?;
+    let entry = library.for_loadout(&arena.loadouts[0]).next();
+    let army = &entry.ok_or("the loadout has a script")?.script.army;
+    let mut kinds: Vec<_> = army
+        .iter()
+        .filter_map(|share| arena.world.catalog.get_by_slug(&share.unit))
+        .collect();
+    kinds.sort_by_key(|kind| kind.default_locomotion.max_speed);
+    Ok(kinds.into_iter().map(|kind| kind.unit_type_id).collect())
+}
+
+/// An army that leaves at once, on either side of the middle of the map.
+fn march_now(script: &mut OpponentScript) {
+    script.attack.first_wave = 10;
+    script.attack.jitter = 0;
+}
+
+/// The places of those of `units` that live.
+fn places(arena: &Arena, units: &[EntityId]) -> Vec<SimVec2> {
+    let living = units
+        .iter()
+        .filter_map(|unit| arena.world.entities.get(unit));
+    living.map(|unit| unit.position).collect()
+}
+
+/// The last structure of a beaten enemy stands where no base would: it is searched for and found.
+#[test]
+fn a_hidden_last_structure_is_found_and_the_match_ends() -> TestResult {
+    let loadout = loadouts()?.into_iter().next().ok_or("a script ships")?;
+    let mut arena = Arena::new([&loadout, &loadout], &[0], 23)?;
+    replay_with(&mut arena, march_now)?;
+    let library = ScriptLibrary::load(&assets_root())?;
+    let provider = &library.scripts()[0].script.supply_provider;
+    let kind = arena.world.catalog.get_by_slug(provider);
+    let kind = kind.ok_or("a provider")?.unit_type_id;
+    arena.world.spawn_structure(kind, AWAY, 4, 36)?;
+    let enemy_base: Vec<EntityId> = arena
+        .world
+        .entities
+        .values()
+        .filter(|unit| unit.owner == AWAY && unit.position.x > SimScalar::from_i32(20))
+        .map(|unit| unit.id)
+        .collect();
+    for id in enemy_base {
+        arena.world.entities.get_mut(&id).ok_or("listed")?.hp = SimScalar::ZERO;
+    }
+    let fighter = *army_kinds(&arena)?.first().ok_or("an army")?;
+    let home = hall_of(&arena, HOME)?;
+    muster(
+        &mut arena,
+        HOME,
+        fighter,
+        12,
+        home + SimVec2::from_i32(9, 3),
+    )?;
+    arena.play_until(6_000, |_| false)?;
+    assert_eq!(arena.winner(), Some(HOME), "{}", arena.census(AWAY));
+    Ok(())
+}
+
+/// A wave that meets a far stronger army goes home and mostly lives, and stays there while it is
+/// no match for what it met.
+#[test]
+fn an_outmatched_wave_goes_home() -> TestResult {
+    let loadout = loadouts()?.into_iter().next().ok_or("a script ships")?;
+    let mut arena = Arena::new([&loadout, &loadout], &[0], 29)?;
+    replay_with(&mut arena, |script| {
+        march_now(script);
+        script.workers = 6;
+        script.goals.clear();
+        script.attack.patience_ticks = u32::MAX;
+    })?;
+    let fighter = *army_kinds(&arena)?.first().ok_or("an army")?;
+    let (home, enemy) = (hall_of(&arena, HOME)?, hall_of(&arena, AWAY)?);
+    let wave = muster(
+        &mut arena,
+        HOME,
+        fighter,
+        12,
+        home + SimVec2::from_i32(9, 3),
+    )?;
+    muster(
+        &mut arena,
+        AWAY,
+        fighter,
+        48,
+        enemy + SimVec2::from_i32(-10, 0),
+    )?;
+    let is_out = |arena: &Arena| {
+        places(arena, &wave)
+            .iter()
+            .any(|place| place.distance(enemy) < SimScalar::from_i32(26))
+    };
+    arena.play_until(3_000, is_out)?;
+    assert!(is_out(&arena), "the wave never left");
+    let seen = arena.world.current_tick;
+    arena.play_until(seen + 1_500, |_| false)?;
+    let left = places(&arena, &wave);
+    assert!(left.len() >= 6, "only {} of 12 came back", left.len());
+    assert!(
+        left.iter()
+            .all(|place| place.distance(enemy) > SimScalar::from_i32(26)),
+        "{left:?}"
+    );
+    assert_eq!(arena.opponents[0].waves(), 1, "it left again too soon");
+    Ok(())
+}
+
+/// Fast and slow units leave together and go in together, and an enemy worker looking round the
+/// base does not call them back.
+#[test]
+fn a_wave_closes_up_before_it_goes_in_and_ignores_a_scout() -> TestResult {
+    let mut widest = None;
+    for loadout in loadouts()? {
+        let arena = Arena::new([&loadout, &loadout], &[0], 31)?;
+        let kinds = army_kinds(&arena)?;
+        let speed = |kind: Option<&UnitTypeId>| -> Result<SimScalar, AnyError> {
+            let kind = *kind.ok_or("an army")?;
+            Ok(arena.world.catalog.get(kind)?.default_locomotion.max_speed)
+        };
+        let gap = speed(kinds.last())? - speed(kinds.first())?;
+        widest = widest.max(Some((gap, loadout)));
+    }
+    let (_, loadout) = widest.ok_or("a script ships")?;
+    let mut arena = Arena::new([&loadout, &loadout], &[0], 31)?;
+    replay_with(&mut arena, march_now)?;
+    let kinds = army_kinds(&arena)?;
+    let [slow, .., fast] = kinds[..] else {
+        return Err("two kinds of fighters".into());
+    };
+    let (home, enemy) = (hall_of(&arena, HOME)?, hall_of(&arena, AWAY)?);
+    let mut wave = muster(&mut arena, HOME, slow, 8, home + SimVec2::from_i32(9, 3))?;
+    wave.extend(muster(
+        &mut arena,
+        HOME,
+        fast,
+        8,
+        home + SimVec2::from_i32(9, 0),
+    )?);
+    let out = |arena: &Arena, within: i32| {
+        places(arena, &wave)
+            .iter()
+            .any(|place| place.distance(enemy) < SimScalar::from_i32(within))
+    };
+    arena.play_until(3_000, |arena| out(arena, 40))?;
+    let scout = find(&arena, AWAY, |kind| kind.capabilities.harvester.is_some());
+    let kind = arena.world.entities[&scout.ok_or("workers")?].unit_type_id;
+    arena
+        .world
+        .spawn_unit(kind, AWAY, home + SimVec2::from_i32(4, 4))?;
+    arena.play_until(3_000, |arena| out(arena, 16))?;
+    assert!(out(&arena, 16), "the wave never arrived");
+    let away: Vec<SimScalar> = places(&arena, &wave)
+        .iter()
+        .map(|place| place.distance(enemy))
+        .collect();
+    let near = away
+        .iter()
+        .filter(|way| **way < SimScalar::from_i32(28))
+        .count();
+    assert!(near * 4 >= wave.len() * 3, "strung out: {away:?}");
     Ok(())
 }

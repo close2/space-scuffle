@@ -11,7 +11,8 @@
 //! - `sight`: the only door to the world; it shows what the player may know.
 //! - `turn`: the budget and the orders of one decision.
 //! - `ground`: what the map tells every player: connected ground and resource fields.
-//! - `economy`, `building`, `expansion`, `army`, `search`: the decisions themselves.
+//! - `forces`: units of both sides, weighed.
+//! - `economy`, `building`, `expansion`, `army`, `wave`, `search`: the decisions themselves.
 //!
 //! # Invariants
 //! - It knows only what its player may know, and changes the match only through commands. The
@@ -29,12 +30,14 @@ mod building;
 mod economy;
 mod error;
 mod expansion;
+mod forces;
 mod ground;
 mod library;
 mod script;
 mod search;
 mod sight;
 mod turn;
+mod wave;
 
 pub use brain::Opponent;
 pub use error::OpponentError;

@@ -110,7 +110,12 @@ impl Opponent {
         if !last_stand {
             economy::assign_workers(&mut turn, &self.strategy, &mut self.gas_rests);
         }
-        self.army
-            .command(&mut turn, &self.strategy, last_stand, &mut self.rng);
+        self.army.command(
+            &mut turn,
+            &self.strategy,
+            &self.ground,
+            last_stand,
+            &mut self.rng,
+        );
     }
 }

@@ -117,6 +117,13 @@ pub struct AttackPlan {
     /// A wave that has shrunk under this percentage of the supply it left with, and faces a
     /// stronger enemy, goes home.
     pub retreat_percent: u32,
+    /// A wave goes home when the armed enemies it sees near it weigh more than this percentage of
+    /// it; at least 100.
+    pub outmatched_percent: u32,
+    /// Distance from its target, in cells, at which a wave waits until most of it has come up.
+    pub stage_distance: u32,
+    /// The longest such wait, in ticks.
+    pub stage_ticks: u32,
     /// Distance from an own structure, in cells, within which an enemy unit is a threat.
     pub defend_radius: u32,
 }
@@ -205,6 +212,8 @@ pub struct Strategy {
     pub attack: AttackPlan,
     /// [`AttackPlan::defend_radius`] in world units.
     pub defend_radius: SimScalar,
+    /// [`AttackPlan::stage_distance`] in world units.
+    pub stage_distance: SimScalar,
 }
 
 impl OpponentScript {
@@ -262,12 +271,8 @@ impl OpponentScript {
             army,
             expansion: self.expansion,
             attack: self.attack,
-            defend_radius: SimScalar::from_i32(
-                i32::try_from(self.attack.defend_radius)
-                    .ok()
-                    .filter(|&radius| radius <= MAX_RADIUS)
-                    .ok_or(OpponentError::OutOfRange("attack.defend_radius"))?,
-            ),
+            defend_radius: cells("attack.defend_radius", self.attack.defend_radius)?,
+            stage_distance: cells("attack.stage_distance", self.attack.stage_distance)?,
         })
     }
 
@@ -290,6 +295,10 @@ impl OpponentScript {
             ),
             ("attack.patience_ticks", self.attack.patience_ticks > 0),
             ("attack.retreat_percent", self.attack.retreat_percent <= 100),
+            (
+                "attack.outmatched_percent",
+                self.attack.outmatched_percent >= 100,
+            ),
         ];
         fields
             .iter()
@@ -307,6 +316,15 @@ fn unsuitable(role: &'static str, slug: &str) -> OpponentError {
         role,
         slug: slug.to_owned(),
     }
+}
+
+/// An authored distance in cells as world units.
+fn cells(field: &'static str, cells: u32) -> Result<SimScalar, OpponentError> {
+    i32::try_from(cells)
+        .ok()
+        .filter(|&cells| cells <= MAX_RADIUS)
+        .map(SimScalar::from_i32)
+        .ok_or(OpponentError::OutOfRange(field))
 }
 
 fn whole_supply(field: &'static str, units: u32) -> Result<Supply, OpponentError> {
