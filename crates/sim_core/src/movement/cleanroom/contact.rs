@@ -17,7 +17,9 @@
 //! 3. **One pinned pass**: a wall-held body is immovable for a body that is not, which gives way
 //!    instead if it is a friend or itself moving (a standing unit never gives way to an enemy,
 //!    B-416; the prototype's pass ignores the owner); two wall-held bodies separate only along the
-//!    wall's tangent.
+//!    wall's tangent. A still unit overlapping an immovable enemy gives way to it alone here too
+//!    and is held like a clamped body (A15-6 as terrain, Amendment 21), so a friend shouldering
+//!    it afterwards gives way instead of pressing it back inside the enemy.
 //! 4. **Clamp again**: terrain always wins.
 //!
 //! # Terrain per body (plan Amendment 18, A18-2)
@@ -314,7 +316,16 @@ fn separate(
     if tb {
         mb = if both { FULL } else { nudge };
     }
+    let immovable_enemy = !friends && a.hold != b.hold && ma + mb <= 0;
     if pinned {
+        if immovable_enemy {
+            // An immovable enemy is terrain to a still unit in this pass too (Amendment 21):
+            // the unit gives way alone again and is held like a clamped body, so a friend
+            // that shoulders it afterwards gives way instead of pressing it back inside.
+            let held = give_way_to_immovable_enemy(bodies, ai, bi, normal, penetration, params)?;
+            bodies[held].wall_hit = true;
+            return Ok(());
+        }
         // A wall-held body is immovable for one that is not, which gives way instead (only a
         // friend or a unit that is itself moving: an enemy never shoves a standing unit, B-416);
         // two wall-held bodies separate along the wall's tangent only; other pairs wait.
@@ -332,13 +343,9 @@ fn separate(
         if friends || (a.hold && b.hold) {
             return Ok(());
         }
-        if a.hold || b.hold {
-            // A still unit overlapping an immovable enemy gives way alone, as it would to
-            // terrain; an anchored one slides round its target, keeping its range (A15-6).
-            let (mover, sign) = if a.hold { (bi, 1) } else { (ai, -1) };
-            let push = scale(scale_ratio(normal, sign, 1)?, penetration)?;
-            let anchored = bodies[mover].anchor.is_some();
-            return shove(&mut bodies[mover], push, anchored, true, params);
+        if immovable_enemy {
+            give_way_to_immovable_enemy(bodies, ai, bi, normal, penetration, params)?;
+            return Ok(());
         }
         (ma, mb) = (FULL, FULL);
     }
@@ -348,6 +355,24 @@ fn separate(
     shove(&mut bodies[ai], share_a, ta, both, params)?;
     shove(&mut bodies[bi], share_b, tb, both, params)?;
     Ok(())
+}
+
+/// A still unit overlapping an immovable enemy gives way alone, as it would to terrain; an
+/// anchored one slides round its target, keeping its range (A15-6). `normal` points from `ai`
+/// to `bi`; returns the index of the body that gave way.
+fn give_way_to_immovable_enemy(
+    bodies: &mut [ContactBody],
+    ai: usize,
+    bi: usize,
+    normal: SimVec2,
+    penetration: SimScalar,
+    params: ContactParams,
+) -> Result<usize, CleanroomMathError> {
+    let (mover, sign) = if bodies[ai].hold { (bi, 1) } else { (ai, -1) };
+    let push = scale(scale_ratio(normal, sign, 1)?, penetration)?;
+    let anchored = bodies[mover].anchor.is_some();
+    shove(&mut bodies[mover], push, anchored, true, params)?;
+    Ok(mover)
 }
 
 /// Two wall-held bodies of the pinned pass separate along the wall's tangent at `a` only
@@ -636,6 +661,28 @@ mod tests {
             "{before:?} {after:?}"
         );
         assert!(bodies[1].position != at(6000, 5100), "it slid");
+        Ok(())
+    }
+
+    #[test]
+    fn a_friend_never_presses_a_still_unit_back_into_an_immovable_enemy() -> TestResult {
+        // B-417: a waiting unit between an immovable enemy and a friend shouldering it. The
+        // friend's pair comes after the enemy's in every pass, so without the pinned pass's
+        // terrain rule the last word was the friend's and the unit stood inside the enemy.
+        let walls = open()?;
+        let mut post = body(1, 1, at(5000, 5000), CleanroomMode::Idle);
+        post.hold = true;
+        post.radius = SimScalar::ONE;
+        let mover = body(2, 0, at(6900, 5000), CleanroomMode::Move);
+        let waiter = body(3, 0, at(6300, 5000), CleanroomMode::Wait);
+        let mut bodies = [post, mover, waiter];
+        run(&mut bodies, &walls)?;
+        assert_eq!(bodies[0].position, at(5000, 5000), "the enemy stays");
+        let clear = length(bodies[2].position - at(5000, 5000));
+        assert!(
+            clear >= milli(1374),
+            "the unit is clear of the enemy: {clear:?}"
+        );
         Ok(())
     }
 

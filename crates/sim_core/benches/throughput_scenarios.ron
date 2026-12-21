@@ -119,6 +119,10 @@
                 (unit_slug: "pulse_bot", player: 1, count: 100),
             ],
         ),
+        // Cost round (plan 2026-12-20-cleanroom-movement Amendment 19 (f), WP-C7c): the 128x128
+        // battle of 400 units under the clean-room pipeline, the twin of the sparse row whose cost
+        // bar (Q0261) the round measures.
+        (map_cells: 128, units: 400, pipeline: Some(Cleanroom)),
         (map_cells: 64, units: 400, battle_choke_gap: Some(6)),
         (map_cells: 64, units: 400, battle_choke_gap: Some(6), pipeline: Some(Cleanroom)),
     ],

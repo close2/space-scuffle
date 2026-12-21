@@ -2072,3 +2072,123 @@ The order of work:
 
 Numbers: **B-421** (the generic gates and route outcomes `Cleanroom` skips, items 1–7 of (a)); B-419 is Amendment 16's.
 Test seed 9,700,301 is pre-registered for O-9; WP-C7c runs no seed. 9,700,302 onward stays unspent.
+
+### (h) As built: WP-C7c (2026-12-21, branch `cleanroom-wp11`, from `plan-cleanroom-c6b`)
+
+Built on the WP-C7 code (Amendment 15) before WP-C6b and WP-C7b, so (f)'s "after WP-C6b and WP-C7b" is not yet met:
+the round measured the rows that exist on this tree and adds the one twin it needs, the 128×128 row under `Cleanroom`
+(`throughput_scenarios.ron`); O-8's other twins stay WP-C7b's. Instruction counts with `perf stat -e
+instructions:u`, (300 − 100) / 200 ticks, as A14-8, at load average 40–80 (counts are unaffected). Per-layer shares
+come from `perf record -e instructions:u` at ticks 300 minus ticks 100, symbol by symbol (sampled; not figures of
+record). Details: `~/scratch/cleanroom-wp11/` (`layer-*.txt`, `meas-twins.txt`).
+
+- **A19-h1. The baseline reproduces A14-8.** At `bd89e8d9`: 128² `Horizon` 42.26 M per tick, `Cleanroom` 63.77 M
+  (1.51×).
+- **A19-h2. The hypotheses, in their written order.**
+  - **H1 refuted.** The route layer's build (`RouteLayer::new`: `PortalGraph::build`, `tile_dijkstra`, its heap) runs
+    on the first tick only, inside setup; `RouteLayer::tick` has no measurable share in ticks 100–300. The setup
+    plus 100 ticks is 4.7× `Horizon`'s (20.7 G against 4.4 G), which is the build, but it is not in the measured
+    window and (f) does not bar it.
+  - **H2 refuted as written, and the hot spot found beside it.** `RouteLayer::route` itself costs about 0.15 M per
+    tick (an open field: the sphere trace is clear and no chain is walked). But every travelling unit collected its
+    route group's member positions on every tick before asking (`tick::group_positions`: an entity lookup and an
+    archetype lookup per member), although the route layer reads them only when the query starts a new field
+    (`FieldEntry::new`, the channel search's targets). With two groups of 200 that is O(units × group size) per
+    tick: 9.2 M in `BTreeMap<EntityId, Entity>::get` and 1.7 M in `UnitCatalog::get` and the error value its
+    `ok_or` builds and drops, about 11 M of the 21.5 M gap.
+  - **H3 refuted.** `feed_beliefs`, the neighbour grid's rebuild and `Engagement::maintain` are inlined into
+    `tick::step`, whose whole self share after the fix is 0.7 M per tick.
+  - **H4 confirmed as the largest remaining movement share, not changed.** Steering (`steer::steer`, its
+    `integer_sqrt` per neighbour, `NeighbourGrid::query`) is about 9 M per tick against `Horizon`'s locomotion
+    (`step_toward`, `gather_neighbours`) at about 5.6 M. The bar is met without it; a later round may cull
+    neighbours beyond the look-ahead by squared distance before the root.
+- **A19-h3. The fix (one, behaviour-neutral).** `RouteLayer::route_with_members` takes the members as a visitor that
+  runs only inside the new field's entry; `RouteLayer::route` (the slice form, used by the route tests) is a wrapper
+  over it. The tick passes `group_positions` as that visitor, which visits the same members in the same order (its
+  own position alone when none). Both carry a `PERFORMANCE RATIONALE`. Decisions read tick-start state only, so
+  members visited later in the same decision pass are the same positions.
+- **A19-h4. Identity (O-0 on this tree's sets).** `movement_harness --cleanroom dev|tricky|held --pipeline cleanroom`
+  with seeds 20261219 and 9,600,001–9,600,004 (the validation draws WP-C7 used; no test seed), built before and after
+  the fix: every output byte-identical (`ident.result`). `golden_replay_cleanroom` and the other goldens pass
+  unchanged; no fixture re-recorded.
+- **A19-h5. Rows after the fix** (M instructions per tick; `Horizon` on the same binary):
+
+  | Row | Horizon | Cleanroom before | Cleanroom after | ratio after | bar (C-1) |
+  |---|---:|---:|---:|---:|---|
+  | 128², 400 units | 42.30 | 63.77 | 46.23 | 1.09 | ≤ 1.25: **met** |
+  | 64², 400 units | 124.63 | 52.19 | 47.92 | 0.38 | met |
+  | 64² choke gap 6, 400 units | 198.34 | 81.87 | 74.18 | 0.37 | met |
+  | 64² melee, 200 + 100 squad units | — | 8.75 | 8.76 | — | no `Horizon` twin |
+
+  At the benchmark host's 5.8 G/s the 400-unit `Cleanroom` rows cost 8.0–12.8 ms per tick (78–125 ticks/s), above the
+  50 ticks/s of (f). The `Horizon` choke row now costs 198 M against A14-8's 104 M on `cleanroom-wp7b`; this round
+  changed no shipped code, and the difference is between trees, not this fix (not investigated here).
+- **A19-h6. Stop rule.** S-C4 does not fire on the rows that exist. C-1 is judged again on WP-C7b's twins (O-8) and
+  after WP-C6b, whose flyers and wall fields add work; a row above the bar there needs the second round (f) allows,
+  under a new amendment. No number used (Amendment 20, Q0268, B-424 released).
+
+## Amendment 21 (B-417, 2026-12-21, branch `cleanroom-wp12`): an immovable enemy is terrain in the pinned pass too
+
+Amendment 20 belongs to the parallel branch `cleanroom-wp11` (WP-C7c).
+
+### (a) Trace (`surround {"mortal":true}`, development set, `--loco catalog`, frozen tree `ac395f0d`)
+
+The enemy overlap first passes 0.02 at tick 327 and reaches its maximum, 0.143, at tick 331, always in the same pair:
+the immobile foe 3 (`dummy`, radius 1, `cannot_be_pushed`, so `hold` in contact) and runner 89. From tick 322
+runner 89 is in mode `Wait`: B-414's yield (`steer::yields_to`, Amendment 17 (b)) makes it give way to runner 40,
+a moving friend of lower id whose straight run it blocks. Runner 40 stands behind it, on the far side from the
+foe. A waiting unit is a still body, so in contact runner 40 shoulders it at the 4 : 1 split (`mobility`: 250
+against 1000) straight towards the foe. In each of the three Gauss–Seidel passes, the pair (foe 3, runner 89)
+comes first and pushes the runner out alone (A15-6). Then the pair (runner 40, runner 89) pushes it back in. The
+pinned pass only acts on wall-held bodies, so the friend has the last word every tick and the runner stays inside
+the foe, about 0.03 deeper each tick. Before Amendment 17 the runner was in mode `Move`: two moving friends share a
+push 1 : 1 and may overlap by D-ε1, so it was pressed in less than D-ε1 and the case read 0.000. Without WP-C7 the
+runners never stood in a third row beside an immobile foe. So neither change is wrong on its own. The gap is in
+contact: A15-6 makes an immovable enemy terrain to a still unit in the three passes, but not in the pass where
+terrain beats a friend's shoulder.
+
+### (b) Fix (contact, pinned pass)
+
+In the pinned pass, a pair of enemies in which neither side is moving and exactly one side is immovable is resolved
+as in the passes before it: the still unit gives way alone, and an anchored one slides round its own target. The
+unit is then marked held, as the clamp marks a body it pushed out of a wall, so a friend that shoulders it later in
+the same pass gives way instead (the existing rule for wall-held bodies). Nothing changes for friends, for moving
+units, or for pairs with no immovable enemy. Enemies still never push: the immovable side is never moved and a
+standing unit still never gives way to a mobile enemy (B-416). The yield (Amendment 17) and the engagement field
+(Amendment 15) are unchanged. Test: `contact::a_friend_never_presses_a_still_unit_back_into_an_immovable_enemy`.
+
+### (c) Pre-registration (written before any measurement of the fix; the trace above is the diagnosis)
+
+Frozen build: the commit after this amendment that carries the fix, named in (d). Reference: `cleanroom-int` round 2
+(`ac395f0d`, lines in `~/scratch/cleanroom-int/r2/run`). Arms: off, catalog and split as Amendment 17 (c). Sets: `dev`,
+`p23`, `tricky`, the five validation seeds (20261219, 9,600,001–9,600,004), and `big` (off and catalog). Each set
+runs once per arm. No test seed is run.
+
+- **Y-1.** Every Amendment 6 (a) bar (`tools/bars.py`) and every WP-C7 bar holds for `dev` and each validation seed
+  in all three arms. In particular, `dev` surround `{"mortal":true}` has `enemyOv` ≤ 0.10 under catalog and split.
+- **Y-2 (no regression).** Every line of the families with no immovable enemy (blocked, choke, headon, unreach,
+  fog, `p23`, `tricky`, `big`) is byte-identical to the reference. In surround and firing, no case completes that
+  the reference completed late or not at all, and no case's `enemyOv` is above the reference's.
+- **Y-3.** Every golden replay passes. If `golden_replay_cleanroom` moves, it is re-recorded once on the frozen build.
+- **Stop rule.** A miss is recorded with its trace and nothing is tuned. Q0269 then asks the owner, with the default
+  to keep the fix if Y-1 holds.
+
+### (d) Verdict (frozen build `3d4c77bb`; evidence §12)
+
+**B-417 is fixed.** The development set's surround `{"mortal":true}` case goes from an enemy overlap of 0.143 to
+0.000 under catalog and split. Every Amendment 6 (a) bar holds on every set and arm, except one by 0.3 %. The stop
+rule fired on two small misses. Both were traced, nothing was tuned, and Q0269 asks the owner (default (a): keep
+the fix).
+
+- **Y-1:** one miss. Validation seed 9,600,004 in the `off` arm has a summed surround fill time of 55.9 s, against a
+  cap of 55.8 s. Catalog and split pass. In the one case whose fill time rose, the fixed build ends with one more
+  attacker than the reference (47 against 46). That moves the 90 % mark by one attacker, and from tick 475 the fixed
+  build has more attackers at every sample. It is a measurement effect, not a slowdown.
+- **Y-2:** families with no immovable enemy, `p23`, `tricky` and `big` are byte-identical. In surround, no case
+  finishes later. Enemy overlap falls or stays the same in every case but one, which rises from 0.004 to 0.007: a
+  moving unit the rule does not touch, reached by a different path. Firing does not change.
+- **Y-3:** every golden replay passes unchanged; `golden_replay_cleanroom` is not re-recorded.
+- **big_choke** (worst 24 against 13, max overlap 0.857 against 0.728 since `cleanroom-int` round 2) has a different
+  cause. With the yield switched off, the scene reproduces WP-C5b-2 exactly, so B-414's yield alone causes it. It is
+  recorded as **B-425** (open, no bar). This amendment does not touch the scene, which has no enemies.
+- Numbers: Q0269 filed; B-425 used; no test seed run (9,700,400 onward stays unspent).
