@@ -41,6 +41,8 @@ const SHIPPED: CleanroomRulesFile = CleanroomRulesFile {
     anchored_slide_mobility_permille: 300,
     anchored_slide_milli_per_tick: 40,
     look_ahead_milli: 3000,
+    retarget_period_ticks: 8,
+    retarget_margin_milli: 500,
 };
 
 /// The development set's family summaries under `Cleanroom` with `file` as the rules section,

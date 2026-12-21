@@ -42,7 +42,8 @@
 //!   `2026-12-20-cleanroom-movement` §10, Q0261: instructions against `Horizon`'s per row); a
 //!   row may also name its own pipeline (the table's clean-room choke row). A choke row
 //!   (`choke_gap`) walks every unit of one player through a gap in a wall across the map's
-//!   middle (CR-§8's densest scene).
+//!   middle (CR-§8's densest scene); a battle choke row (`battle_choke_gap`) puts the 400-unit
+//!   battle's two armies on either side of such a wall instead.
 //!
 //! Run with `cargo bench -p sim_core --bench throughput [-- --floor <ticks per second>]`.
 
@@ -139,6 +140,13 @@ struct Scenario {
     /// are data, as a spell load's `caster_slug` is.
     #[serde(default)]
     squads: Vec<SquadLoad>,
+    /// A battle choke row (plan `2026-12-20-cleanroom-movement` §10, WP-C7): a wall across the
+    /// middle of a flat map, two cells thick, with a gap of this many cells centred on the
+    /// middle row, which both armies cross while they attack-move (CR-§8's densest scene, 400
+    /// units through a 6-wide choke, as a battle); absent leaves the map open. [`Self::choke_gap`]
+    /// is the walk-only row of WP-C5b.
+    #[serde(default)]
+    battle_choke_gap: Option<u32>,
     /// Creep sources on a flat map (plan `2026-12-02-creep` §6 and WP9, the `creep` row): this
     /// many town halls of the creep faction, half for each player, each placed at setup with
     /// its creep fully grown, beside its army's corner and in the armies' path. The armies are
@@ -227,6 +235,10 @@ struct SpellLoad {
 impl Scenario {
     fn label(&self) -> String {
         let label = self.load_label();
+        let label = match self.battle_choke_gap {
+            Some(gap) => format!("{label}, {gap}-wide choke"),
+            None => label,
+        };
         match self.pipeline {
             Some(pipeline) => format!("{label}, {pipeline:?}"),
             None => label,
@@ -331,6 +343,22 @@ fn build_world(
     Ok((world, tick, red))
 }
 
+/// A flat map, with the scenario's battle choke wall when it has one: cells `x` of the middle two
+/// columns are blocked except `gap` cells centred on the middle row.
+fn flat_map(scenario: &Scenario) -> Result<GameMap, Box<dyn Error>> {
+    let size = scenario.map_cells;
+    let mut map = GameMap::new(size, size, MapCell::default_ground(CliffLevel(0)))?;
+    if let Some(gap) = scenario.battle_choke_gap {
+        let (open_from, open_to) = ((size - gap) / 2, (size - gap) / 2 + gap);
+        for x in [size / 2 - 1, size / 2] {
+            for y in (0..size).filter(|y| !(open_from..open_to).contains(y)) {
+                map.cell_mut(x, y)?.flags = CellFlags::empty();
+            }
+        }
+    }
+    Ok(map)
+}
+
 /// The scenario's world, its first tick and the second army, before any measurement setting.
 fn build_scenario_world(
     config: &BenchmarkConfig,
@@ -343,11 +371,7 @@ fn build_scenario_world(
     if scenario.choke_gap > 0 {
         return build_choke_world(config, catalogs, scenario);
     }
-    let map = GameMap::new(
-        scenario.map_cells,
-        scenario.map_cells,
-        MapCell::default_ground(CliffLevel(0)),
-    )?;
+    let map = flat_map(scenario)?;
     let mut world = SimWorld::with_catalogs(
         map,
         config.seed,

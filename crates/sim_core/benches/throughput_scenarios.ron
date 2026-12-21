@@ -102,5 +102,24 @@
         // measured ticks include about 50 wandering larva, the eggs hatching, the first injects
         // expiring and their releases.
         (map_cells: 64, units: 0, warm_ticks: 500, larva_spawners: 4, larva_eggs: 30),
+        // Clean-room movement (plan 2026-12-20-cleanroom-movement §10, WP-C7): the 400-unit battle
+        // under the clean-room pipeline (layers 1-5, ranged retargeting until the first shot); a
+        // melee battle whose first army is 200 melee units (the engagement fields: places, rounds,
+        // standing rows) against 100 of the table's unit; and CR-§8's densest scene, 400 units
+        // through a 6-wide choke, under the shipped pipeline and the clean-room pipeline. The
+        // melee slug is data, as a squad's is.
+        (map_cells: 64, units: 400, pipeline: Some(Cleanroom)),
+        (
+            map_cells: 64,
+            units: 0,
+            warm_ticks: 250,
+            pipeline: Some(Cleanroom),
+            squads: [
+                (unit_slug: "razor_mantis", player: 0, count: 200),
+                (unit_slug: "pulse_bot", player: 1, count: 100),
+            ],
+        ),
+        (map_cells: 64, units: 400, battle_choke_gap: Some(6)),
+        (map_cells: 64, units: 400, battle_choke_gap: Some(6), pipeline: Some(Cleanroom)),
     ],
 )

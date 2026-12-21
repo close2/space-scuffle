@@ -43,20 +43,24 @@ use sim_map::fields::{
     BeliefPassability, HolderStamp, RadiusClass, RadiusClasses, WallDistanceField, WallMask,
 };
 use sim_map::footprint::PlacedFootprint;
-use sim_types::{CollisionClass, EntityId, PlayerId, SimAngle, SimScalar, SimVec2, UnitOrder};
+use sim_types::{
+    AttackOrigin, CollisionClass, EntityId, PlayerId, SimAngle, SimScalar, SimVec2, UnitOrder,
+};
 
 use super::arcs::BlockedArc;
 use super::contact::{self, ContactBody, ContactParams};
 use super::fixed::{length, milli, mul_toward_zero};
+use super::intent::{self, Engagement, SeekKey, SeekOutcome, SeekTarget, SeekUnit};
 use super::locomotion::{self as limits, Limits};
-use super::memory::{CleanroomMemory, CleanroomMode};
+use super::memory::{AssignedPlace, CleanroomMemory, CleanroomMode};
 use super::neighbours::NeighbourGrid;
 use super::orders::{self, Intent, ARRIVAL_SPEED_PAD, PURSUIT_STOP, TRAVEL_STOP};
 use super::route::{GroupGoal, RouteBudget, RouteLayer, RouteQuery, ROUTE_BUDGET_POINTS};
 use super::snapshot::{CleanroomSnapshot, SnapshotBody};
-use super::steer::{self, SteerOutcome, SteerParams, SteerUnit, TravelKind};
+use super::steer::{self, SteerOutcome, SteerParams, SteerUnit, Terrain, TravelKind};
 use super::CleanroomError;
 use crate::catalog::CleanroomRules;
+use crate::movement::tuning::ABANDONED_TARGET_TICKS;
 use crate::movement::tuning::ARRIVAL_TOUCH_MARGIN;
 use crate::movement::{MotionPolicy, MovementLayer};
 use crate::world::SimWorld;
@@ -86,6 +90,18 @@ pub(crate) struct CleanroomWorkspace {
     plans: Vec<Plan>,
     pending: Vec<(Decision, Option<CleanroomMemory>)>,
     errors: Vec<CleanroomError>,
+    engagement: Engagement,
+}
+
+impl SimWorld {
+    /// Grid cells the clean-room pipeline's melee engagement fields have stamped and settled
+    /// since the match began (plan `2026-12-20-cleanroom-movement` WP-C7, CR-§8's cost measure);
+    /// 0 under every other pipeline. Diagnostics and benchmarks read it; nothing in the
+    /// simulation does.
+    #[must_use]
+    pub fn cleanroom_engagement_work(&self) -> u64 {
+        self.movement.cleanroom.engagement.work()
+    }
 }
 
 /// What phase one of a unit's decision (intent and route) left for phase two.
@@ -148,12 +164,14 @@ fn step_with(
     feed_beliefs(world, ws)?;
     let route = ws.route.as_mut().ok_or(CleanroomError::MissingRules)?;
     route.tick()?;
-    for entity in world.entities.values_mut() {
-        entity.cleanroom.trap.ticks_left = entity.cleanroom.trap.ticks_left.saturating_sub(1);
-    }
+    count_down(world, rules);
     snapshot.rebuild(world)?;
     ws.grid
         .rebuild(snapshot.bodies().iter().map(|b| b.position));
+    if let (Some(route), Some(walls)) = (ws.route.as_ref(), ws.walls.as_ref()) {
+        ws.engagement
+            .maintain(world, snapshot, route, &walls.field)?;
+    }
     let Some(classes) = ws.route.as_ref().map(|r| r.classes().clone()) else {
         return Ok(());
     };
@@ -195,6 +213,12 @@ fn step_with(
             (Decision::Done(plan), memory) => (plan, memory),
         };
         if let Some(mut memory) = memory {
+            let before = world.entities.get(&plan.id).map(|e| e.cleanroom.mode);
+            if before.is_some_and(|m| {
+                (m == CleanroomMode::Attack) != (plan.mode == CleanroomMode::Attack)
+            }) {
+                ws.engagement.mark_dirty();
+            }
             finish_memory(world, plan.id, &mut memory, &plan);
         }
         ws.plans.push(plan);
@@ -207,6 +231,27 @@ fn step_with(
     plans.clear();
     ws.plans = plans;
     Ok(())
+}
+
+/// The per-tick countdowns at the start of the tick: trap back-offs, the abandoned target's
+/// grace (as the other pipelines' movement phase counts it) and the retarget clock, which
+/// restarts at the rules' period when it reaches zero (CR-§3.2; the shared acquisition read it
+/// this tick before the movement phase).
+fn count_down(world: &mut SimWorld, rules: CleanroomRules) {
+    let period = rules.retarget_period_ticks();
+    for entity in world.entities.values_mut() {
+        let memory = &mut entity.cleanroom;
+        memory.trap.ticks_left = memory.trap.ticks_left.saturating_sub(1);
+        memory.retarget_ticks = match memory.retarget_ticks {
+            0 => period.saturating_sub(1),
+            n => n - 1,
+        };
+        let movement = &mut entity.movement;
+        movement.abandoned_ticks = movement.abandoned_ticks.saturating_sub(1);
+        if movement.abandoned_ticks == 0 {
+            movement.abandoned_target = None;
+        }
+    }
 }
 
 /// Builds the route layer once and the true walls whenever the map's cells changed.
@@ -370,6 +415,10 @@ struct Plan {
     clearance: i32,
     arrived: bool,
     follow: FollowEdit,
+    /// The target a melee unit's place belongs to: its attack order takes it (CR-§3.2).
+    retarget: Option<EntityId>,
+    /// The engagement field a field-guided unit steers by.
+    field: Option<SeekKey>,
 }
 
 /// What a follow decision does to the follower's order and rest (plan `2026-11-26-follow-order`
@@ -420,6 +469,8 @@ fn decide(
         clearance: 0,
         arrived: false,
         follow: FollowEdit::Keep,
+        retarget: None,
+        field: None,
     };
     // A body that cannot move (speed 0: an immobile unit) only stands; it needs no route class
     // and contact never moves it (`immovable`).
@@ -438,7 +489,11 @@ fn decide(
         ..stand
     };
     let mut memory = unit.memory;
-    let result = match orders::intent_of(world, body.id) {
+    let intent = orders::intent_of(world, body.id);
+    if !matches!(intent, Intent::Pursue { .. }) {
+        memory.place = None;
+    }
+    let result = match intent {
         Intent::Stand | Intent::Hold => Ok(Decision::Done(stand)),
         Intent::Unsupported(work_package) => Err(CleanroomError::Unsupported {
             entity: body.id,
@@ -450,7 +505,7 @@ fn decide(
             target,
             position,
             reach,
-        } => pursue(ws, &unit, &mut memory, target, position, reach),
+        } => pursue(world, ws, &unit, &mut memory, (target, position, reach)),
         Intent::Follow { target } => follow(world, ws, &unit, bodies, target),
     };
     let decision = result.unwrap_or_else(|error| {
@@ -610,29 +665,49 @@ fn group_positions(world: &SimWorld, ws: &mut CleanroomWorkspace, unit: &Unit, g
     }
 }
 
-/// Pursue a target to weapon range (prototype `pursue()` for a ranged unit; steering follows
-/// in phase two).
+/// Pursue a target to weapon range (prototype `pursue()`; steering follows in phase two). A
+/// melee unit that is not already anchored in range seeks a place in its engagement field.
 fn pursue(
+    world: &SimWorld,
     ws: &mut CleanroomWorkspace,
     unit: &Unit,
     memory: &mut CleanroomMemory,
-    target: EntityId,
-    position: SimVec2,
-    reach: SimScalar,
+    (target, position, reach): (EntityId, SimVec2, SimScalar),
 ) -> Result<Decision, CleanroomError> {
     let base = stand_plan(unit);
-    let slack = if memory.mode == CleanroomMode::Attack {
+    let anchored = memory.mode == CleanroomMode::Attack;
+    let slack = if anchored {
         orders::RANGE_SLACK_ANCHORED
     } else {
         orders::RANGE_SLACK_APPROACH
     };
-    if length(position - unit.body.position) <= reach + slack {
+    let in_range = length(position - unit.body.position) <= reach + slack;
+    let weapon = intent::weapon_of(world, unit.body.id);
+    if weapon.is_some_and(|(_, melee)| melee) && !(in_range && anchored) {
+        let range = weapon.map_or(SimScalar::ZERO, |(r, _)| r);
+        return seek(world, ws, unit, memory, (target, position, reach), range);
+    }
+    if in_range {
         return Ok(Decision::Done(Plan {
             mode: CleanroomMode::Attack,
             anchor: Some(position),
             ..base
         }));
     }
+    approach(ws, unit, memory, target, position, false)
+}
+
+/// Route toward `target` (a ranged pursuit, or a melee unit queueing without a place): wait
+/// latched at the nearest reachable point.
+fn approach(
+    ws: &mut CleanroomWorkspace,
+    unit: &Unit,
+    memory: &mut CleanroomMemory,
+    target: EntityId,
+    position: SimVec2,
+    no_detour: bool,
+) -> Result<Decision, CleanroomError> {
+    let base = stand_plan(unit);
     ws.members.clear();
     let answer = route_to(ws, unit, position, None)?;
     if answer.remaining <= PURSUIT_STOP {
@@ -651,11 +726,120 @@ fn pursue(
         kind: TravelKind::Pursuit,
         goal: position,
         target: Some(target),
+        no_detour,
         ..steer_unit(unit)
     };
     memory.intent_direction = answer.direction;
     memory.want_speed = want;
-    Ok(Decision::Steer(steer_unit, base))
+    Ok(Decision::Steer(steer_unit, Plan { no_detour, ..base }))
+}
+
+/// A melee unit's decision from its engagement field ([`intent::seek`]).
+fn seek(
+    world: &SimWorld,
+    ws: &mut CleanroomWorkspace,
+    unit: &Unit,
+    memory: &mut CleanroomMemory,
+    (target, position, reach): (EntityId, SimVec2, SimScalar),
+    range: SimScalar,
+) -> Result<Decision, CleanroomError> {
+    let base = stand_plan(unit);
+    let explicit = matches!(
+        world
+            .entities
+            .get(&unit.body.id)
+            .and_then(|e| e.order_queue.front()),
+        Some(UnitOrder::AttackTarget {
+            origin: AttackOrigin::Explicit,
+            ..
+        })
+    );
+    let unit_type = world
+        .entities
+        .get(&unit.body.id)
+        .map(|e| e.unit_type_id)
+        .ok_or(CleanroomError::MissingArchetype(unit.body.id))?;
+    let seek_unit = SeekUnit {
+        body: unit.body,
+        unit_type,
+        range,
+        max_speed: unit.max_speed,
+        previous: memory.mode,
+        blocked: memory.blocked,
+    };
+    let seek_target = SeekTarget {
+        id: target,
+        position,
+        radius: reach - unit.body.radius - range,
+        explicit,
+    };
+    match intent::seek(&mut ws.engagement, world, &seek_unit, &seek_target)? {
+        SeekOutcome::Anchor(place_target) => {
+            let at = world
+                .entities
+                .get(&place_target)
+                .map_or(position, |e| e.position);
+            Ok(Decision::Done(Plan {
+                mode: CleanroomMode::Attack,
+                anchor: Some(at),
+                retarget: Some(place_target),
+                ..base
+            }))
+        }
+        SeekOutcome::Wait {
+            target: place_target,
+            reset_stall,
+        } => {
+            if reset_stall {
+                memory.blocked = 0;
+            }
+            if place_target.is_none() {
+                memory.place = None;
+            }
+            Ok(Decision::Done(Plan {
+                mode: CleanroomMode::Wait,
+                retarget: place_target,
+                ..base
+            }))
+        }
+        SeekOutcome::Walk {
+            target: place_target,
+            direction,
+            remaining,
+            goal,
+            key,
+            place,
+        } => {
+            memory.place = Some(AssignedPlace {
+                target: place_target,
+                index: place.0,
+                row: place.1,
+            });
+            let want = want_speed(unit, remaining, SimScalar::ZERO)?;
+            let steer_unit = SteerUnit {
+                direction,
+                want,
+                remaining,
+                kind: TravelKind::Pursuit,
+                goal,
+                target: Some(place_target),
+                field_guided: true,
+                ..steer_unit(unit)
+            };
+            memory.intent_direction = direction;
+            memory.want_speed = want;
+            let plan = Plan {
+                retarget: Some(place_target),
+                field: Some(key),
+                ..base
+            };
+            Ok(Decision::Steer(steer_unit, plan))
+        }
+        SeekOutcome::Queue => {
+            memory.place = None;
+            approach(ws, unit, memory, target, position, true)
+        }
+    }
 }
 
 /// How far round a follower the bodies it may join the rest of are looked for, beyond its own
@@ -795,6 +979,8 @@ fn stand_plan(unit: &Unit) -> Plan {
         clearance: unit.class.clearance(),
         arrived: false,
         follow: FollowEdit::Keep,
+        retarget: None,
+        field: None,
     }
 }
 
@@ -820,6 +1006,7 @@ fn steer_unit(unit: &Unit) -> SteerUnit {
         arrival: SimScalar::ONE,
         group: 0,
         ordinal: unit.ordinal,
+        field_guided: false,
     }
 }
 
@@ -841,7 +1028,13 @@ fn run_steer(
         }
     }
     let walls = &ws.walls.as_ref().ok_or(CleanroomError::MissingRules)?.field;
-    let outcome = steer::steer(unit, memory, &ws.neighbours, walls, params, &mut ws.arcs)?;
+    let terrain = Terrain {
+        walls,
+        field: base
+            .field
+            .and_then(|key| ws.engagement.field_for(&key, unit.id)),
+    };
+    let outcome = steer::steer(unit, memory, &ws.neighbours, terrain, params, &mut ws.arcs)?;
     Ok(match outcome {
         SteerOutcome::Move(velocity) => Plan {
             velocity,
@@ -874,9 +1067,16 @@ fn finish_memory(world: &mut SimWorld, id: EntityId, memory: &mut CleanroomMemor
     if plan.mode != CleanroomMode::Wait {
         memory.latched_wait = false;
     }
+    let leash = world.catalog.movement_rules().acquire_leash_radius();
     let Some(entity) = world.entities.get_mut(&id) else {
         return;
     };
+    if let Some(target) = plan.retarget {
+        take_place_target(entity, target);
+    }
+    if end_leashed_chase(entity, leash) {
+        memory.place = None;
+    }
     // Stop ends at once: the unit stands with no order, as under the other pipelines.
     if matches!(entity.order_queue.front(), Some(UnitOrder::Stop)) {
         entity.order_queue.pop_front();
@@ -939,6 +1139,44 @@ fn apply_follow(entity: &mut crate::Entity, edit: FollowEdit) {
             entity.movement.restart();
         }
     }
+}
+
+/// A melee unit's attack order takes the target its place belongs to (CR-§3.2: "a melee unit's
+/// actual target is the one its assigned place belongs to"); the order's origin is kept.
+fn take_place_target(entity: &mut crate::Entity, target: EntityId) {
+    if let Some(UnitOrder::AttackTarget { target: held, .. }) = entity.order_queue.front_mut() {
+        if *held != target {
+            *held = target;
+            entity.weapon_target = None;
+        }
+        entity.current_target = Some(target);
+    }
+}
+
+/// Ends an acquired chase that went beyond the leash (`pursuit.acquire_leash_radius` from where
+/// it began; CR-§3.2 "Auto-acquired chases end 21 units from where they began"): the order is
+/// dropped, the target is left alone for a while, as the other pipelines' pursuit does.
+/// Returns whether it ended.
+fn end_leashed_chase(entity: &mut crate::Entity, leash: SimScalar) -> bool {
+    let Some(&UnitOrder::AttackTarget {
+        target,
+        origin: AttackOrigin::Acquired,
+    }) = entity.order_queue.front()
+    else {
+        entity.movement.leash_origin = None;
+        return false;
+    };
+    let start = *entity.movement.leash_origin.get_or_insert(entity.position);
+    if length(entity.position - start) <= leash {
+        return false;
+    }
+    entity.order_queue.pop_front();
+    entity.current_target = None;
+    entity.weapon_target = None;
+    entity.movement.leash_origin = None;
+    entity.movement.abandoned_target = Some(target);
+    entity.movement.abandoned_ticks = ABANDONED_TARGET_TICKS;
+    true
 }
 
 /// Passes the plan's velocity through the body's limits, turns the hull, integrates and records

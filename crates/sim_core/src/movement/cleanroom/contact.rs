@@ -252,8 +252,16 @@ fn separate(
         }
     }
     if ma + mb <= 0 {
-        if friends || a.hold || b.hold {
+        if friends || (a.hold && b.hold) {
             return Ok(());
+        }
+        if a.hold || b.hold {
+            // A still unit overlapping an immovable enemy gives way alone, as it would to
+            // terrain; an anchored one slides round its target, keeping its range (A15-6).
+            let (mover, sign) = if a.hold { (bi, 1) } else { (ai, -1) };
+            let push = scale(scale_ratio(normal, sign, 1)?, penetration)?;
+            let anchored = bodies[mover].anchor.is_some();
+            return shove(&mut bodies[mover], push, anchored, true, params);
         }
         (ma, mb) = (FULL, FULL);
     }
@@ -486,6 +494,41 @@ mod tests {
         run(&mut bodies, &walls)?;
         assert_eq!(bodies[0].position, at(5000, 5000), "the enemy stays");
         assert!(bodies[1].position.x > milli(5500), "the mover gives way");
+        Ok(())
+    }
+
+    #[test]
+    fn a_still_unit_gives_way_to_an_immovable_enemy_and_an_anchored_one_keeps_range() -> TestResult
+    {
+        let walls = open()?;
+        let mut post = body(1, 1, at(5000, 5000), CleanroomMode::Idle);
+        post.hold = true;
+        let mut bodies = [post, body(2, 0, at(5500, 5000), CleanroomMode::Wait)];
+        run(&mut bodies, &walls)?;
+        assert_eq!(
+            bodies[0].position,
+            at(5000, 5000),
+            "the immovable enemy stays"
+        );
+        assert!(
+            length(bodies[1].position - at(5000, 5000)) >= milli(749),
+            "the unit gives way"
+        );
+        // An anchored attacker of another target slides round that target instead.
+        let target = at(7000, 5000);
+        let mut attacker = body(2, 0, at(6000, 5100), CleanroomMode::Attack);
+        attacker.anchor = Some(target);
+        let mut post = body(1, 1, at(5500, 5300), CleanroomMode::Idle);
+        post.hold = true;
+        let before = length(attacker.position - target);
+        let mut bodies = [post, attacker];
+        run(&mut bodies, &walls)?;
+        let after = length(bodies[1].position - target);
+        assert!(
+            (after - before).abs() <= SimScalar::from_raw(1 << 12),
+            "{before:?} {after:?}"
+        );
+        assert!(bodies[1].position != at(6000, 5100), "it slid");
         Ok(())
     }
 

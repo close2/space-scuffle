@@ -46,6 +46,7 @@ use super::arcs::{
     merge_connected_to_zero, push_blocked_arc, truncated_hit, BlockedArc, Frame, MergedArc,
     PseudoAngle,
 };
+use super::engagement::EngagementField;
 use super::fixed::{length, milli, mul_toward_zero, rotate, scale, CleanroomMathError};
 use super::memory::{CleanroomMemory, CleanroomMode, CommitSide, Episode};
 use super::snapshot::SnapshotBody;
@@ -208,6 +209,10 @@ pub enum TravelKind {
 
 /// One moving unit's inputs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent inputs of one steering call, not a state machine"
+)]
 pub struct SteerUnit {
     /// The unit.
     pub id: EntityId,
@@ -247,6 +252,28 @@ pub struct SteerUnit {
     pub group: u32,
     /// The route ordinal of its order (an episode of another order is dropped).
     pub ordinal: u32,
+    /// Whether it walks down a melee engagement field (CR-§3.2): it ignores hard bodies (the
+    /// field already routes round them), keeps no Bug episode or trap, and treats the field's
+    /// stamped cells like terrain when it picks a side (prototype `fg`, `mfHard`, `mfFeas`).
+    pub field_guided: bool,
+}
+
+/// What steering's side probes test against: the true walls and, for a field-guided unit, its
+/// engagement field's stamped cells.
+#[derive(Debug, Clone, Copy)]
+pub struct Terrain<'a> {
+    /// The true walls.
+    pub walls: &'a WallDistanceField,
+    /// The engagement field of a field-guided unit.
+    pub field: Option<&'a EngagementField>,
+}
+
+impl<'a> Terrain<'a> {
+    /// Walls only.
+    #[must_use]
+    pub const fn walls(walls: &'a WallDistanceField) -> Self {
+        Self { walls, field: None }
+    }
 }
 
 /// What the layer decided.
@@ -280,10 +307,14 @@ pub fn steer(
     unit: &SteerUnit,
     memory: &mut CleanroomMemory,
     neighbours: &[SnapshotBody],
-    walls: &WallDistanceField,
+    terrain: Terrain<'_>,
     params: SteerParams,
     arcs: &mut Vec<BlockedArc>,
 ) -> Result<SteerOutcome, CleanroomMathError> {
+    if unit.field_guided {
+        memory.episode = None;
+        memory.trap.ticks_left = 0;
+    }
     if memory
         .episode
         .is_some_and(|e| e.ordinal != unit.ordinal || e.target != unit.target)
@@ -313,7 +344,7 @@ pub fn steer(
     let mut heading = frame.forward();
     let mut blocked_now = false;
     if scan.hit_any {
-        match choose_side(unit, memory, walls, arcs, scan.hit_hard)? {
+        match choose_side(unit, memory, terrain, arcs, scan.hit_hard)? {
             Choice::Side(side, edge, hard_union) => {
                 commit_side(unit, memory, side, hard_union);
                 heading = edge;
@@ -360,10 +391,15 @@ fn classify(
     distance: SimScalar,
 ) -> Option<(Kind, SimScalar, bool)> {
     let radius = unit.radius + o.radius + WALK_AROUND_MARGIN;
+    let friend = o.owner == unit.owner;
+    let hard = Some(o.id) == unit.target || !friend || o.holding || o.mode == CleanroomMode::Attack;
+    if hard && unit.field_guided {
+        // The engagement field routes round hard bodies already (prototype `mfHard`).
+        return None;
+    }
     if Some(o.id) == unit.target {
         return Some((Kind::Hard, unit.radius + o.radius - milli(10), false));
     }
-    let friend = o.owner == unit.owner;
     if !friend || o.holding || o.mode == CleanroomMode::Attack {
         // Holders are in the route grid; steering must not second-guess the route.
         if o.holding {
@@ -572,7 +608,7 @@ fn widen(frame: &Frame, m: MergedArc) -> Result<Union, CleanroomMathError> {
 fn choose_side(
     unit: &SteerUnit,
     memory: &CleanroomMemory,
-    walls: &WallDistanceField,
+    walls: Terrain<'_>,
     arcs: &mut [BlockedArc],
     hit_hard: bool,
 ) -> Result<Choice, CleanroomMathError> {
@@ -625,7 +661,7 @@ fn edge_of(union: &Union, side: CommitSide) -> SimVec2 {
 fn pick(
     unit: &SteerUnit,
     memory: &CleanroomMemory,
-    walls: &WallDistanceField,
+    walls: Terrain<'_>,
     frame: &Frame,
     union: &Union,
     limit: PseudoAngle,
@@ -684,7 +720,7 @@ fn biased_left_nearer(frame: &Frame, union: &Union) -> Result<bool, CleanroomMat
 /// walls by the unit's clearance less 2/64 (prototype `ur − 0.03`).
 fn feasible(
     unit: &SteerUnit,
-    walls: &WallDistanceField,
+    terrain: Terrain<'_>,
     detour: PseudoAngle,
     edge: SimVec2,
 ) -> Result<bool, CleanroomMathError> {
@@ -694,7 +730,12 @@ fn feasible(
     let need = unit.clearance - 2;
     let near = unit.position + scale(edge, milli(500))?;
     let far = unit.position + scale(edge, milli(1100))?;
-    Ok(walls.sample(near) >= need && walls.sample(far) >= need)
+    if let Some(field) = terrain.field.filter(|_| unit.field_guided) {
+        if field.occupied(near) || field.occupied(far) {
+            return Ok(false);
+        }
+    }
+    Ok(terrain.walls.sample(near) >= need && terrain.walls.sample(far) >= need)
 }
 
 /// Records the chosen side: a change counts against the episode; a union with a hard body
@@ -816,6 +857,7 @@ mod tests {
             arrival: SimScalar::ONE,
             group: 0,
             ordinal: 1,
+            field_guided: false,
         }
     }
 
@@ -851,7 +893,7 @@ mod tests {
             u,
             memory,
             neighbours,
-            &open_walls()?,
+            Terrain::walls(&open_walls()?),
             params(),
             &mut Vec::new(),
         )?)
@@ -999,6 +1041,20 @@ mod tests {
         assert_eq!(memory.trap.ticks_left, (TRAP_BASE_TICKS << 1) + offset);
         // While the back-off runs the unit waits.
         assert_eq!(run(&u, &mut memory, &[])?, SteerOutcome::Wait);
+        Ok(())
+    }
+
+    #[test]
+    fn a_field_guided_unit_ignores_hard_bodies_and_keeps_no_episode() -> TestResult {
+        let mut u = unit(at(9000, 15000));
+        u.field_guided = true;
+        let enemy = body(2, 1, at(10500, 15000), CleanroomMode::Idle);
+        let mut memory = CleanroomMemory::default();
+        memory.trap.ticks_left = 5;
+        let outcome = run(&u, &mut memory, &[enemy])?;
+        assert_eq!(outcome, SteerOutcome::Move(scale(SimVec2::X_AXIS, u.want)?));
+        assert!(memory.episode.is_none());
+        assert_eq!(memory.trap.ticks_left, 0, "the field clears the back-off");
         Ok(())
     }
 

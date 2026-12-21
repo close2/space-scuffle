@@ -745,6 +745,13 @@ the per-frame work, the layout and the camera's ground trapezoid, in 0.34 µs. T
 frames in three runs. The minimap uploads its textures and marks only when they change (M-S3). Its frame cost is
 therefore below what a frame-interval measurement resolves ([evidence](docs/evidence/2026-12-01-minimap.md) §6).
 
+**Clean-room movement (not the default).** Plan [`2026-12-20-cleanroom-movement`](docs/plans/2026-12-20-cleanroom-movement.md)
+§10 adds four throughput rows (WP-C7): the 400-unit battle under `Cleanroom`, a melee battle (200 melee units against
+100, the engagement fields), and 400 units through a 6-wide choke under the shipped pipeline and under `Cleanroom`. On
+a loaded host (2026-12-21, the 400-unit reference row at 35 ticks/s) `Cleanroom` ran at 55 against the shipped 35 on the
+battle and 37 against 25 on the choke; the melee row at 169. These are relative figures; WP-C8 records the figures of
+record and the Q0261 instruction bar ([evidence](docs/evidence/2026-12-20-cleanroom-movement.md) §6.4).
+
 **Fog of war.** Plan `2026-12-02-fog-of-war-presentation` WP4 bounds the fog's cost by GPU time: at most 0.3 ms per
 frame added on the RX 580. `frame_budget --fog-of-war on|off` runs the 400-unit arena under the `Player` profile (the
 HUD, minimap, hidden enemies, fog field and uploads in both arms); `off` only clears the terrain's

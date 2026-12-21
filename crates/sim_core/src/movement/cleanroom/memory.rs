@@ -105,7 +105,8 @@ pub struct TrapBackoff {
 pub struct AssignedPlace {
     /// The target the place belongs to.
     pub target: EntityId,
-    /// The place's index on the target's ring, `0..K` (`places::place_count`).
+    /// The place's index in the engagement field that assigned it (attack places first, then
+    /// the standing rows; plan Amendment 15, A15-3).
     pub index: u16,
     /// The row: 0 an attack place, 1 and up a standing place behind the attackers.
     pub row: u8,

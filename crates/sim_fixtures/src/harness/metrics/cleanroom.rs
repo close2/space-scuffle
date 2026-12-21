@@ -98,6 +98,10 @@ pub enum Mode {
 }
 
 /// One unit's state after a tick, as the meter reads it.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent facts of one sample the meter reads, not a state machine"
+)]
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Sample {
     /// Whether the unit lives.
@@ -124,6 +128,11 @@ pub struct Sample {
     pub gave_up: bool,
     /// Whether it has no order.
     pub idle: bool,
+    /// Whether the clean-room pipeline runs and has it not anchored (`CleanroomMode` other than
+    /// `Attack`): such a unit is not engaged even inside its target's range band, as `run.js`
+    /// counts a push-out only in mode `attack` (plan Amendment 15, A15-9). Always false under
+    /// the other pipelines, which the band alone decides.
+    pub unanchored: bool,
 }
 
 /// What the meter keeps per unit.
@@ -333,7 +342,7 @@ impl CleanroomMeter {
             }
             track.engaged = sample
                 .target
-                .map(|(id, distance, band)| (id, distance <= band + 1e-9));
+                .map(|(id, distance, band)| (id, distance <= band + 1e-9 && !sample.unanchored));
             track.gave_up |= sample.gave_up;
             track.ordered |= !sample.idle;
             track.idle = sample.idle;
@@ -575,6 +584,7 @@ fn sample_unit(world: &SimWorld, id: EntityId, walls: &Walls, gave_up: bool) -> 
         wall_distance: 0.0,
         gave_up,
         idle: true,
+        unanchored: false,
     };
     let Some(entity) = world.entities.get(&id).filter(|e| e.is_alive()) else {
         return dead;
@@ -643,6 +653,13 @@ fn sample_unit(world: &SimWorld, id: EntityId, walls: &Walls, gave_up: bool) -> 
         wall_distance: walls.distance(position, terrain + 1.0),
         gave_up,
         idle,
+        unanchored: world
+            .catalog
+            .movement_rules()
+            .contact()
+            .pipeline
+            .runs_cleanroom()
+            && !anchored,
     }
 }
 
@@ -664,6 +681,7 @@ mod tests {
             wall_distance: 10.0,
             gave_up: false,
             idle: mode == Mode::Idle,
+            unanchored: false,
         }
     }
 
@@ -806,6 +824,23 @@ mod tests {
         assert_eq!(
             row.pushed_out, 1,
             "only the tick after being in band counts"
+        );
+    }
+
+    #[test]
+    fn a_clean_room_unit_not_anchored_in_its_band_is_not_pushed_out() {
+        use Mode::Move;
+        let target = EntityId(99);
+        let trace = vec![vec![(0.0, 0.0, Move)], vec![(0.5, 0.0, Move)]];
+        let row = play(&trace, |_, s| {
+            let d = s.position.0 + 2.0;
+            s.target = Some((target, d, 2.0));
+            s.unanchored = true;
+        })
+        .finish();
+        assert_eq!(
+            row.pushed_out, 0,
+            "run.js counts a push-out only in mode attack"
         );
     }
 

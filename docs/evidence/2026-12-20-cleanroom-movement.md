@@ -1300,3 +1300,65 @@ FINGERPRINT a64dc961 cases=56
 the five validation sets. Criterion 1 is missed on three low-count rows of the development scenes and one validation
 set, which the noise run misses too. As pre-registered, that is a miss, not a pass: plan Amendment 12 (a) records it
 and Q0263 asks whether criterion 1 is judged by Amendment 6 (a)'s principle.
+
+## 6. WP-C7: the intent layer against the surround and firing bars (branch `cleanroom-wp9`, plan Amendment 15)
+
+Harness `movement_harness --cleanroom <set> --pipeline cleanroom` (release), sets: development, `tricky`, validation
+seeds 20261219 and 9,600,001 … 9,600,004 (never a test seed). One amendment round of S-C1 was spent, on validation
+(development passed the first build): the first build missed three surround rows (9,600,002 fill 66.4 > 62.4 and enemy
+overlap 0.175 > 0.10; 9,600,003 rev/1k 7.42 > 6; 9,600,004 fill 58.7 > 55.8). An experiment that ran every assignment
+round in one tick (build not kept) met the fill and reversal rows (55.7, 58.0, 51.3; rev/1k 5.09), so the staging's
+latency was the cause; A15-2 (a finished round's assignment is used at once; staleness is kept until the next build)
+and A15-6 (immovable enemies) are the round's changes. The rows below are the final build's.
+
+### 6.1 Bar rows (the harness's `## bars` row per set, verbatim)
+
+| Set | Choke rev/1k · worst · maxOv · flow sum (min case) · wall before/inside | Surround unfinished · rev/1k · att sum · fill sum · enemyOv · maxOv · worst | Firing unfinished · rev/1k · worst | Head-on rev/1k · worst | Fog rev/1k · worst | Blocked detour · friends displaced |
+|---|---|---|---|---|---|---|
+| dev | 0.77 · 1 · 0.291 · 49.79 (11.31) · 57/448 | 0 · 4.47 · 64 · 10.3 · 0.000 · 0.261 · 15 | 0 · 0.26 · 1 | 0.25 · 2 | 0.00 · 0 | 1.051 · 0.000 |
+| 20261219 | 0.53 · 2 · 0.316 · 122.64 (10.05) · 82/1255 | 0 · 3.18 · 293 · 52.5 · 0.009 · 0.253 · 31 | 0 · 0.50 · 4 | 0.72 · 4 | 0.56 · 3 | 1.148 · 0.000 |
+| 9600001 | 0.45 · 2 · 0.320 · 104.19 (9.20) · 211/2193 | 0 · 2.44 · 369 · 50.3 · 0.000 · 0.250 · 23 | 0 · 0.64 · 5 | 0.70 · 3 | 0.41 · 4 | 1.085 · 0.000 |
+| 9600002 | 0.52 · 2 · 0.287 · 114.25 (7.42) · 124/1471 | 0 · 2.96 · 269 · 49.9 · 0.011 · 0.394 · 21 | 2 · 0.69 · 9 | 0.64 · 3 | 0.37 · 2 | 1.082 · 0.000 |
+| 9600003 | 0.70 · 3 · 0.323 · 79.77 (5.80) · 353/2029 | 1 · 5.55 · 268 · 55.3 · 0.075 · 0.281 · 55 | 0 · 0.40 · 5 | 0.74 · 4 | 0.59 · 2 | 1.125 · 0.000 |
+| 9600004 | 0.38 · 2 · 0.317 · 104.43 (8.87) · 262/2012 | 0 · 2.60 · 283 · 55.4 · 0.013 · 0.420 · 29 | 0 · 0.49 · 5 | 0.58 · 2 | 0.61 · 4 | 1.031 · 0.000 |
+
+### 6.2 Verdict (bars of Amendment 6 (a); prototype sums of §P-R)
+
+| Row | dev | 20261219 | 9,600,001 | 9,600,002 | 9,600,003 | 9,600,004 |
+|---|---|---|---|---|---|---|
+| Surround unfinished ≤ 1 | 0 pass | 0 pass | 0 pass | 0 pass | 1 pass | 0 pass |
+| Surround rev/1k ≤ 6 | 4.47 pass | 3.18 pass | 2.44 pass | 2.96 pass | 5.55 pass | 2.60 pass |
+| Surround attackers ≥ 0.95× prototype | 64 ≥ 55.1 | 293 ≥ 278.4 | 369 ≥ 354.4 | 269 ≥ 262.2 | 268 ≥ 262.2 | 283 ≥ 275.5 |
+| Surround fill ≤ 1.15× prototype | 10.3 ≤ 10.7 | 52.5 ≤ 61.6 | 50.3 ≤ 58.5 | 49.9 ≤ 62.4 | 55.3 ≤ 68.0 | 55.4 ≤ 55.8 |
+| Surround enemy overlap ≤ 0.10, max overlap ≤ 0.50 | pass | pass | pass | pass | pass | pass |
+| Firing unfinished ≤ 2, rev/1k ≤ 1.2 | pass | pass | pass | 2 (the saturated line, B-408, as the prototype) pass | pass | pass |
+| All: pushed out 0, holder moved 0 | pass | pass | pass | pass | pass | pass |
+| WP-C5 families (blocked, unreachable, choke, head-on, fog) | pass, unchanged | unchanged | unchanged | unchanged | unchanged | unchanged |
+
+Every surround and firing row passes on development and on every validation seed. 9,600,004's fill sum is 0.4 s
+inside its bar: the closest row. The WP-C5 families' numbers are identical to §3.1 except development's worst
+blocked detour, 1.107 → 1.051 (the prototype's own): its attack case now takes its target from the intent layer.
+`pushedOutAll` (every family, the meter's count) is 0 in all 99 cases after A15-9 (the first build counted 1 in each
+development surround case: a walker crossing its target's band, which `run.js` does not count).
+
+### 6.3 Adversarial list
+
+Unchanged from §3.3 except `t_chase` (report only, B-410): rev 132 → 139, revMax 12 → 9, still timed out as in the
+prototype.
+
+### 6.4 Throughput rows (plan §10; CR-§8's estimate)
+
+`cargo bench -p sim_core --bench throughput -- --scenario <label>`, 300 measured ticks, 3 repeats, 2026-12-21, while a
+package gate ran on the same host (load from other work: the unchanged 400-unit row read 35 ticks/s against about 175
+on a quiet host, so these are relative figures, not figures of record):
+
+| Row | Units | Ticks/s |
+|---|---:|---:|
+| 64x64 (shipped pipeline, reference) | 400 | 35 |
+| 64x64, Cleanroom | 400 | 55 |
+| 64x64, 300 squad units (200 melee against 100), Cleanroom | 300 | 169 |
+| 64x64, 6-wide choke (shipped pipeline) | 400 | 25 |
+| 64x64, 6-wide choke, Cleanroom | 400 | 37 |
+
+The clean-room pipeline is faster than the shipped one on both 400-unit rows (1.57× and 1.48× in the same runs). The
+Q0261 instruction bar and the figures of record are WP-C8's (`perf stat -e instructions:u` on a quiet host).

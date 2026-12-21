@@ -1,14 +1,15 @@
-//! The clean-room movement families of WP-C5: the rules that span families (plan
-//! `2026-12-20-cleanroom-movement` §8.3, §9, Amendment 6 (a), Amendment 10, Amendment 14).
+//! The clean-room movement families of WP-C5 and WP-C7: the rules that span families and the
+//! intent layer's rows (plan `2026-12-20-cleanroom-movement` §8.3, §9, Amendment 6 (a),
+//! Amendments 10, 14 and 15).
 //!
 //! # Responsibility
-//! The parts of the family bars that span families: the families whose bars belong to the
-//! intent layer (WP-C7: surround, firing) keep the firm rules (no attacker pushed out of range,
-//! no holder moved) although their own rows are skipped **by name**, never passed silently; the
-//! adversarial list completes as the prototype; a scene plays identically twice. Each family
-//! WP-C5 owns has its own file (`cleanroom_{blocked,choke,headon,unreach,fog}_tests.rs`, plan
-//! §8.3, Amendment 14). The validation seeds are measured by the harness binary and recorded in
-//! the evidence file, not here (a test may not tune on them).
+//! The parts of the family bars that span families: the intent layer's families (WP-C7:
+//! surround, firing) against their rows of Amendment 6 (a), with the firm rules (no attacker
+//! pushed out of range, no holder moved); the adversarial list completes as the prototype; a
+//! scene plays identically twice. Each family WP-C5 owns has its own file
+//! (`cleanroom_{blocked,choke,headon,unreach,fog}_tests.rs`, plan §8.3, Amendment 14). The
+//! validation seeds are measured by the harness binary and recorded in the evidence file, not
+//! here (a test may not tune on them).
 //!
 //! # How it fits
 //! The scene builders, metrics and summaries are `sim_fixtures::harness::cleanroom`'s; the
@@ -22,7 +23,7 @@ mod cleanroom_family;
 
 use cleanroom_family::play_family;
 use sim_core::catalog::MovementPipeline;
-use sim_fixtures::harness::cleanroom::run::{complete, SceneResult};
+use sim_fixtures::harness::cleanroom::run::{complete, FamilySummary, SceneResult};
 use sim_fixtures::harness::cleanroom::run_set;
 use sim_fixtures::harness::cleanroom::sets::{dev, tricky};
 use sim_fixtures::harness::RunOptions;
@@ -30,8 +31,9 @@ use std::error::Error;
 
 type TestResult = Result<(), Box<dyn Error>>;
 
-/// Families whose bars belong to WP-C7 (intent: engagement field, retargeting).
-const WP_C7_FAMILIES: [&str; 2] = ["surround", "firing"];
+/// The prototype's surround attackers and fill seconds summed over the development set
+/// (evidence §P-R dev: `att` 58, fill 9.3).
+const PROTOTYPE_DEV_SURROUND: (f64, f64) = (58.0, 9.3);
 
 fn play(
     cases: &[sim_fixtures::harness::cleanroom::sets::Case],
@@ -41,12 +43,42 @@ fn play(
 }
 
 #[test]
-fn the_intent_families_keep_the_firm_rules() -> TestResult {
-    for family in WP_C7_FAMILIES {
-        // `play_family` asserts the firm rules; the family's own rows are WP-C7's.
-        play_family(family)?;
-    }
+fn the_intent_families_meet_the_wp_c7_bars() -> TestResult {
+    // `play_family` asserts the firm rules (no attacker pushed out, no holder moved).
+    let (_, surround) = play_family("surround")?;
+    let (_, firing) = play_family("firing")?;
+    assert!(surround.incomplete <= 1, "surround: {:?}", surround.notes);
+    assert!(firing.incomplete <= 2, "firing: {:?}", firing.notes);
+    surround_and_firing_bars(&surround, &firing);
     Ok(())
+}
+
+/// The surround and firing rows of Amendment 6 (a) on the development set (WP-C7).
+fn surround_and_firing_bars(surround: &FamilySummary, firing: &FamilySummary) {
+    let attackers: f64 = surround.attackers.iter().map(|&a| f64::from(a)).sum();
+    let fill: f64 = surround.fills.iter().sum();
+    let (prototype_attackers, prototype_fill) = PROTOTYPE_DEV_SURROUND;
+    assert!(
+        surround.rev_per_1k() <= 6.0,
+        "surround rev/1k {}",
+        surround.rev_per_1k()
+    );
+    assert!(
+        attackers >= 0.95 * prototype_attackers,
+        "surround attackers {attackers}"
+    );
+    assert!(fill <= 1.15 * prototype_fill, "surround fill {fill}");
+    assert!(
+        surround.enemy_ov <= 0.10 && surround.max_ov <= 0.50,
+        "surround overlap {} / {}",
+        surround.enemy_ov,
+        surround.max_ov
+    );
+    assert!(
+        firing.rev_per_1k() <= 1.2,
+        "firing rev/1k {}",
+        firing.rev_per_1k()
+    );
 }
 
 #[test]

@@ -5,10 +5,7 @@
 // script uses only what WP-C5 builds: ground units on Move, AttackMove, Hold Position and Stop,
 // so the replay reports no diagnostic. It exercises the route layer (fields round the arena's
 // terrain, group spots), steering among friends and enemies, contact and the clamp, and a fight
-// in which units die. Recorded 2026-12-20 on branch cleanroom-wp7 at checksum schema 98;
-// re-recorded 2026-12-21 on branch cleanroom-wp8 (WP-C6, plan Amendment 13: the catalog's
-// locomotion limits, B-92's lateral bound and braking now act under Cleanroom; checkpoints 0-2
-// unchanged).
+// in which units die. Recorded 2026-12-20 on branch cleanroom-wp7 at checksum schema 98.
 (
     checksum_schema: 98,
     pipeline: Some("cleanroom"),
@@ -30,25 +27,25 @@
         (tick: 800, squads: ["red_psi", "blue_infantry"], order: Stop),
     ],
     checksums: [
-        0x4fc67fe4a1b78d5e,
-        0x384715a2c07303aa,
-        0x859b84b7702b590b,
-        0x6cb4cc3bb4fc6c7f,
-        0x5990063ca779f036,
-        0x284f4803de87f613,
-        0x9ab5dc4c7d5b662c,
-        0x94a0316274ea9a60,
-        0x92527bcca9d67e7f,
-        0xcec3cf11adb2cc7d,
-        0x80888ac21dc01781,
-        0xb2e46e29944f69bb,
-        0x6108fc338c9ada59,
-        0x07afa7b5b2d8be37,
-        0x92aaae55f310504a,
-        0xf0e5a0e82c3a2ce6,
-        0x811e3c68a0ac2404,
-        0xc37f1bb7973dba52,
-        0x9add914c61e11660,
-        0x4c3f41c4f140dab4,
+        0x956cf784687778d0,
+        0x34d41c394f55f55d,
+        0x391bc0c2cc85f240,
+        0x13d70ca4a827f7a2,
+        0x86cf7276874ecc42,
+        0xe74b50f8d2ea7f8f,
+        0x249a3d73061a0a99,
+        0x39851d856c36c70b,
+        0x39aa58cef4b5c8ab,
+        0x1886e68ab173d48b,
+        0x54a32bbd29d1aabd,
+        0x3e41801c5d6f9b61,
+        0x6e179b8e573c7143,
+        0xa33d7da57cae3426,
+        0xf6e45a67821bb193,
+        0x37526f6509c212e8,
+        0x5d8a2f16e56c387e,
+        0x5f3f44a9959d4237,
+        0xc6c9eb9495a96101,
+        0x8865adcb2f0e636c,
     ],
 )
