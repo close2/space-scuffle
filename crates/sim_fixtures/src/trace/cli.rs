@@ -37,7 +37,8 @@ use std::path::{Path, PathBuf};
 
 /// The usage text printed on an argument error.
 pub const USAGE: &str = "usage: matchup_trace --battle <name> --out <dir> [--seed <n>]... \
-[--seeds <count>] [--catalog-dir <dir>] [--fixture <file>] [--no-unit-csv] [--reversals]
+[--seeds <count>] [--catalog-dir <dir>] [--fixture <file>] [--no-unit-csv] [--reversals] \
+[--first-difference <dir>]
        matchup_trace --all-battles --out <dir> [--seed <n>]... [--seeds <count>] \
 [--catalog-dir <dir>] [--fixture <file>] [--compare <matrix.csv>] [--jobs <n>]
        matchup_trace --clash <unit> --out <dir> [--seed <n>]... [--seeds <count>] \
@@ -58,7 +59,15 @@ pub const USAGE: &str = "usage: matchup_trace --battle <name> --out <dir> [--see
   --reversals        also write seed_<n>_reversals.csv (battle mode): what steering saw on both
                      ticks of every proposal reversal of the blocking meter
   --compare <file>   matrix.csv of an earlier --all-battles run: report the battles whose
-                     rows differ, or that nothing moved
+                     rows differ, or that nothing moved; and classify every battle whose claim
+                     breaks in this run against it (F1 range, F2 winner flip, F3 time-out) into
+                     <dir>/restate.csv and <dir>/restate.md (plan 2026-12-20-cleanroom-movement
+                     Amendment 24 (c))
+  --first-difference <dir>
+                     battle mode: also play each seed with the catalog of <dir> in lockstep with
+                     the run's own catalog and write seed_<n>_first_difference.md and
+                     seed_<n>_checksums.csv (the first tick whose checksums differ and the
+                     entities that differ there; <dir>'s play is the left one)
   --jobs <n>         battles played at once in --all-battles mode (default 4)";
 
 /// Battles played at once in whole-matrix mode when `--jobs` is not given; modest because the
@@ -150,6 +159,9 @@ pub struct TraceArgs {
     pub clash: Option<String>,
     /// Whether to write the reversal decision trace (battle mode, [`super::reversal_trace`]).
     pub reversals: bool,
+    /// The catalog directory of the left play of a first-difference trace (battle mode,
+    /// [`super::first_difference`]); the run's own catalog is the right play.
+    pub first_difference: Option<PathBuf>,
 }
 
 impl TraceArgs {
@@ -176,6 +188,7 @@ impl TraceArgs {
             jobs: DEFAULT_JOBS,
             clash: None,
             reversals: false,
+            first_difference: None,
         };
         while let Some(flag) = args.next() {
             let mut value = || {
@@ -195,6 +208,9 @@ impl TraceArgs {
                 "--fixture" => parsed.fixture = Some(PathBuf::from(value()?)),
                 "--no-unit-csv" => parsed.unit_csv = false,
                 "--reversals" => parsed.reversals = true,
+                "--first-difference" => {
+                    parsed.first_difference = Some(PathBuf::from(value()?));
+                }
                 _ => return Err(RunError::Usage(format!("unknown argument {flag}"))),
             }
         }
@@ -223,6 +239,10 @@ impl TraceArgs {
         if parsed.reversals && parsed.battle.is_none() {
             return Err(RunError::Usage("--reversals needs --battle".into()));
         }
+        if parsed.first_difference.is_some() && parsed.battle.is_none() {
+            return Err(RunError::Usage("--first-difference needs --battle".into()));
+        }
+
         if let Some(jobs) = jobs {
             parsed.jobs = usize::try_from(jobs)
                 .ok()
@@ -346,6 +366,19 @@ pub fn run(args: &TraceArgs) -> Result<RunOutput, RunError> {
                 &tracing.tracer.csv(),
             )?;
         }
+        if let Some(left_dir) = &args.first_difference {
+            let left = RuntimeCatalogs::load_from_directory(left_dir)?;
+            let trace = battle_first_difference(battle, left, catalogs.clone(), seed, jitter)?;
+            let title = format!("{} — seed {seed}: first difference", battle.name);
+            write(
+                &path_with_suffix(&stem, "_first_difference.md"),
+                &trace.markdown(&title, &left_dir.display().to_string(), &source_line(args)),
+            )?;
+            write(
+                &path_with_suffix(&stem, "_checksums.csv"),
+                &trace.checksums_csv(),
+            )?;
+        }
         results.push(SeedResult {
             seed,
             jitter,
@@ -378,6 +411,36 @@ pub fn trace_battle(
     jitter: f32,
 ) -> Result<BattleTrace, RunError> {
     trace_battle_with(battle, catalogs, seed, jitter, None)
+}
+
+/// Plays `battle` on `seed` with `jitter` twice in lockstep, with the `left` and the `right`
+/// catalogs, and returns where the plays part ([`super::first_difference`]).
+///
+/// # Errors
+/// [`RunError::Matchup`] for a setup failure, [`RunError::Diagnostics`] if either play raises a
+/// simulation diagnostic.
+pub fn battle_first_difference(
+    battle: &crate::matchup::Battle,
+    left: RuntimeCatalogs,
+    right: RuntimeCatalogs,
+    seed: u64,
+    jitter: f32,
+) -> Result<super::first_difference::FirstDifference, RunError> {
+    let mut left = BattleRun::new(battle, left, seed, jitter)?;
+    let mut right = BattleRun::new(battle, right, seed, jitter)?;
+    super::first_difference::first_difference(&mut left, &mut right, battle.ticks).map_err(
+        |error| match error {
+            super::first_difference::FirstDifferenceError::Step {
+                side,
+                ticks,
+                reason,
+            } => RunError::Diagnostics {
+                seed,
+                tick: ticks,
+                diagnostics: format!("{side:?} play: {reason}"),
+            },
+        },
+    )
 }
 
 /// A blocking meter and the reversal decision tracer that reads it (`--reversals`).
@@ -472,9 +535,10 @@ mod tests {
     fn parses_every_flag() -> Result<(), RunError> {
         let parsed = args(
             "--battle b --out o --seed 5 --seed 6 --seeds 3 --catalog-dir c --fixture f \
-             --no-unit-csv --reversals",
+             --no-unit-csv --reversals --first-difference h",
         )?;
         assert!(parsed.reversals);
+        assert_eq!(parsed.first_difference, Some(PathBuf::from("h")));
         assert_eq!(parsed.battle.as_deref(), Some("b"));
         assert!(!parsed.all_battles);
         assert_eq!(parsed.jobs, DEFAULT_JOBS);
@@ -511,6 +575,7 @@ mod tests {
             "--clash u --all-battles --out o",
             "--clash u --out o --jobs 2",
             "--all-battles --out o --reversals",
+            "--all-battles --out o --first-difference h",
         ] {
             assert!(matches!(args(bad), Err(RunError::Usage(_))), "{bad}");
         }

@@ -45,15 +45,18 @@ pub mod clash;
 pub mod cli;
 pub mod contact_checks;
 pub mod crowd;
+pub mod first_difference;
 pub mod focus;
 pub mod matrix;
 pub mod report;
+pub mod restate;
 pub mod reversal_class;
 pub mod reversal_trace;
 pub mod route;
 pub mod route_clearance;
 pub mod route_groups;
 pub mod route_overlap;
+pub mod story;
 pub mod summary;
 pub mod swing;
 
