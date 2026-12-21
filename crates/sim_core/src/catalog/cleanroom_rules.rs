@@ -45,6 +45,9 @@ pub const MAX_MOVING_OVERLAP_PERMILLE: u16 = 1000;
 /// The most a mobility may be, in permille: full mobility.
 pub const MAX_MOBILITY_PERMILLE: u16 = 1000;
 
+/// The longest accepted retarget period, ticks (10 s).
+pub const MAX_RETARGET_PERIOD_TICKS: u16 = 250;
+
 /// Thousandths of a world unit per world unit, the scale of every `_milli` field.
 const MILLI_PER_UNIT: i64 = 1000;
 
@@ -55,6 +58,8 @@ pub struct CleanroomRules {
     anchored_slide_mobility_permille: u16,
     anchored_slide_milli_per_tick: u16,
     look_ahead_milli: u16,
+    retarget_period_ticks: u16,
+    retarget_margin_milli: u16,
 }
 
 /// The section as the file writes it; widths wider than the stored ones so that an out-of-range
@@ -73,17 +78,26 @@ pub struct CleanroomRulesFile {
     pub anchored_slide_milli_per_tick: u32,
     /// CR-§3.3 (prototype `look` 3.0): the steering look-ahead, thousandths of a world unit.
     pub look_ahead_milli: u32,
+    /// CR-§3.2 (prototype `retarget`, every 8 ticks): a ranged unit that has an acquired target
+    /// but has not fired yet repeats the target choice every this many ticks. 1 to 250.
+    pub retarget_period_ticks: u32,
+    /// CR-§3.2 (prototype 0.5): it switches only to an enemy at least this much nearer,
+    /// thousandths of a world unit (edge distance). 0 to 65535.
+    pub retarget_margin_milli: u32,
 }
 
 impl CleanroomRules {
     /// The values of plan §5.2, the prototype's: overlap 120 ‰, slide mobility 300 ‰, slide cap
-    /// 0.04 world units per tick, look-ahead 3 world units. The shipped file authors the same
+    /// 0.04 world units per tick, look-ahead 3 world units, retarget every 8 ticks to an enemy
+    /// 0.5 nearer. The shipped file authors the same
     /// values; this constant exists for tests and tools that build rules in code.
     pub const PROTOTYPE: Self = Self {
         moving_overlap_permille: 120,
         anchored_slide_mobility_permille: 300,
         anchored_slide_milli_per_tick: 40,
         look_ahead_milli: 3000,
+        retarget_period_ticks: 8,
+        retarget_margin_milli: 500,
     };
 
     /// Validates the section as written.
@@ -91,7 +105,8 @@ impl CleanroomRules {
     /// # Errors
     /// [`SimCoreError::CatalogInvalidValue`] with definition `cleanroom` naming the first field
     /// out of range: an overlap of 1000 ‰ or more, a mobility above 1000 ‰, a slide cap above
-    /// [`MAX_ANCHORED_SLIDE_MILLI_PER_TICK`], or a look-ahead of 0 or above `u16::MAX`.
+    /// [`MAX_ANCHORED_SLIDE_MILLI_PER_TICK`], a look-ahead of 0 or above `u16::MAX`, a retarget
+    /// period of 0 or above [`MAX_RETARGET_PERIOD_TICKS`], or a margin above `u16::MAX`.
     pub fn from_file(file: CleanroomRulesFile) -> SimResult<Self> {
         let moving_overlap_permille = bounded(
             file.moving_overlap_permille,
@@ -121,11 +136,27 @@ impl CleanroomRules {
             "look_ahead_milli",
             "must be from 1 to 65535 thousandths of a world unit",
         )?;
+        let retarget_period_ticks = bounded(
+            file.retarget_period_ticks,
+            1,
+            MAX_RETARGET_PERIOD_TICKS,
+            "retarget_period_ticks",
+            "must be from 1 to 250 ticks",
+        )?;
+        let retarget_margin_milli = bounded(
+            file.retarget_margin_milli,
+            0,
+            u16::MAX,
+            "retarget_margin_milli",
+            "must be from 0 to 65535 thousandths of a world unit",
+        )?;
         Ok(Self {
             moving_overlap_permille,
             anchored_slide_mobility_permille,
             anchored_slide_milli_per_tick,
             look_ahead_milli,
+            retarget_period_ticks,
+            retarget_margin_milli,
         })
     }
 
@@ -151,6 +182,18 @@ impl CleanroomRules {
     #[must_use]
     pub fn look_ahead(self) -> SimScalar {
         milli_to_units(self.look_ahead_milli)
+    }
+
+    /// CR-§3.2: ticks between two retarget checks of a ranged unit that has not fired yet.
+    #[must_use]
+    pub const fn retarget_period_ticks(self) -> u16 {
+        self.retarget_period_ticks
+    }
+
+    /// CR-§3.2: how much nearer (edge distance, world units) another enemy must be to be taken.
+    #[must_use]
+    pub fn retarget_margin(self) -> SimScalar {
+        milli_to_units(self.retarget_margin_milli)
     }
 }
 
@@ -191,6 +234,8 @@ mod tests {
             anchored_slide_mobility_permille: 300,
             anchored_slide_milli_per_tick: 40,
             look_ahead_milli: 3000,
+            retarget_period_ticks: 8,
+            retarget_margin_milli: 500,
         }
     }
 
@@ -201,6 +246,8 @@ mod tests {
         assert_eq!(rules.moving_overlap_permille(), 120);
         assert_eq!(rules.anchored_slide_mobility_permille(), 300);
         assert_eq!(rules.look_ahead(), SimScalar::from_i32(3));
+        assert_eq!(rules.retarget_period_ticks(), 8);
+        assert_eq!(rules.retarget_margin(), SimScalar::HALF);
         // 0.04 rounded toward zero on the 2^-32 lattice: floor(0.04 * 2^32) = 171_798_691.
         assert_eq!(rules.anchored_slide_per_tick().raw(), 171_798_691);
         Ok(())
@@ -213,6 +260,8 @@ mod tests {
             anchored_slide_mobility_permille: 1000,
             anchored_slide_milli_per_tick: 250,
             look_ahead_milli: 65_535,
+            retarget_period_ticks: 250,
+            retarget_margin_milli: 65_535,
         };
         CleanroomRules::from_file(edges)?;
         let zeros = CleanroomRulesFile {
@@ -220,12 +269,28 @@ mod tests {
             anchored_slide_mobility_permille: 0,
             anchored_slide_milli_per_tick: 0,
             look_ahead_milli: 1,
+            retarget_period_ticks: 1,
+            retarget_margin_milli: 0,
         };
         assert_eq!(
             CleanroomRules::from_file(zeros)?.anchored_slide_per_tick(),
             SimScalar::ZERO
         );
-        let cases: [(&str, CleanroomRulesFile); 6] = [
+        let cases: [(&str, CleanroomRulesFile); 8] = [
+            (
+                "retarget_period_ticks",
+                CleanroomRulesFile {
+                    retarget_period_ticks: 0,
+                    ..file()
+                },
+            ),
+            (
+                "retarget_period_ticks",
+                CleanroomRulesFile {
+                    retarget_period_ticks: 251,
+                    ..file()
+                },
+            ),
             (
                 "moving_overlap_permille",
                 CleanroomRulesFile {

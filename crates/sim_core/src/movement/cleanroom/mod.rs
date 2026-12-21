@@ -32,7 +32,9 @@
 
 pub mod arcs;
 pub mod contact;
+pub mod engagement;
 pub mod fixed;
+pub(crate) mod intent;
 pub mod memory;
 pub mod neighbours;
 pub mod orders;
@@ -81,6 +83,9 @@ pub enum CleanroomError {
     /// classes are read from the catalog when the layer is built; plan D-5′).
     #[error("clean-room entity {0:?} has a terrain radius outside the route classes")]
     NoRadiusClass(EntityId),
+    /// The engagement field failed.
+    #[error("clean-room engagement field: {0}")]
+    Engagement(#[from] engagement::EngagementError),
     /// An entity references an archetype the catalog does not have.
     #[error("clean-room entity {0:?} references a missing archetype")]
     MissingArchetype(EntityId),

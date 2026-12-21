@@ -96,6 +96,18 @@ pub fn shr_toward_zero(value: i128, shift: u32) -> i128 {
     }
 }
 
+/// `⌊value / 2^shift⌋`, rounded toward negative infinity (a grid cell index from a Q32.32 offset:
+/// the cell left of the origin is −1, never 0). Shifts of 64 or more give 0 or −1.
+#[must_use]
+pub fn shr_floor(value: i64, shift: u32) -> i64 {
+    if shift >= 64 {
+        return if value < 0 { -1 } else { 0 };
+    }
+    // Floor division by a positive power of two; `div_euclid` rounds toward negative infinity
+    // for a positive divisor.
+    value.div_euclid(1i64 << shift)
+}
+
 /// `magnitude` with `negative` applied, as an `i128`.
 ///
 /// # Errors
@@ -369,6 +381,16 @@ mod tests {
             let length = fallback_direction(id).length().raw();
             assert!((length - (1i64 << 32)).abs() < 1 << 20, "id {id}: {length}");
         }
+    }
+
+    #[test]
+    fn floor_shifts_round_toward_negative_infinity() {
+        assert_eq!(shr_floor(5, 1), 2);
+        assert_eq!(shr_floor(-5, 1), -3);
+        assert_eq!(shr_floor(-1, 30), -1);
+        assert_eq!(shr_floor(1 << 32, 30), 4);
+        assert_eq!(shr_floor(-7, 64), -1);
+        assert_eq!(shr_floor(7, 64), 0);
     }
 
     #[test]
