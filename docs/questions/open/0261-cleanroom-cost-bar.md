@@ -21,5 +21,9 @@ Options:
 - **(b)** The charter floor only (25 ticks per second on every row).
 - **(c)** Stricter: no more instructions than `Horizon` on any row.
 
+Measurement (2026-12-21, plan Amendment 19 (h), WP-C7c): after the cost round, every throughput row meets (a); the
+128×128 battle costs 1.09× `Horizon`'s instructions (1.51× before), so (c) would fail on that row alone. The rows are
+measured again after WP-C6b and WP-C7b.
+
 ## Answer
 

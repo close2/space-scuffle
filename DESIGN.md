@@ -751,6 +751,12 @@ a loaded host (2026-12-21, the 400-unit reference row at 35 ticks/s) `Cleanroom`
 battle and 37 against 25 on the choke; the melee row at 169. These are relative figures; WP-C8 records the figures of
 record and the Q0261 instruction bar ([evidence](docs/evidence/2026-12-20-cleanroom-movement.md) §4.4).
 
+The cost round WP-C7c (Amendment 19 (h), 2026-12-21) adds the 128×128 battle under `Cleanroom` and measures
+instructions per tick with `perf stat -e instructions:u`, (300 − 100) / 200 ticks (M per tick, `Horizon` on the same
+binary): 128², 400 units: `Horizon` 42.3, `Cleanroom` 46.2 (1.09×; 63.8 before the round, 1.51×); 64², 400 units:
+124.6 against 47.9; 64² choke gap 6: 198.3 against 74.2; the melee row (no `Horizon` twin) 8.8. Every row meets
+Q0261's default bar (a), `Horizon` + 25 %, on this tree; it is judged again after WP-C6b and WP-C7b.
+
 **Fog of war.** Plan `2026-12-02-fog-of-war-presentation` WP4 bounds the fog's cost by GPU time: at most 0.3 ms per
 frame added on the RX 580. `frame_budget --fog-of-war on|off` runs the 400-unit arena under the `Player` profile (the
 HUD, minimap, hidden enemies, fog field and uploads in both arms); `off` only clears the terrain's
