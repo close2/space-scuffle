@@ -197,6 +197,15 @@ pub struct RunOptions {
     /// ([`SimWorld::set_movement_order_rotation`]); 0, the shipped order, but in the permutation
     /// mode's second play.
     pub order_rotation: u32,
+    /// Clean-room scenes only (plan `2026-12-20-cleanroom-movement` WP-C6, Amendment 12): the
+    /// test types carry their catalog analogues' locomotion (turn rate, `turn_before_move`,
+    /// acceleration, deceleration, lateral rate; the fixture's `loco`) instead of instant
+    /// acceleration and the shared fast hull rate. The P-3 arm `catalog`.
+    pub cleanroom_locomotion: bool,
+    /// Clean-room scenes only (WP-C6, Amendment 11 (b) item 3): the test types take the terrain
+    /// radii of their catalog analogues (the fixture's `split_terrain_radius`). The P-2 arm
+    /// `trSplit`.
+    pub cleanroom_terrain_split: bool,
 }
 
 impl Default for RunOptions {
@@ -205,6 +214,8 @@ impl Default for RunOptions {
         Self {
             rules: shipped_rules(),
             order_rotation: 0,
+            cleanroom_locomotion: false,
+            cleanroom_terrain_split: false,
         }
     }
 }
@@ -225,7 +236,7 @@ impl RunOptions {
             .map_err(|e| HarnessError::Usage(e.to_string()))?;
         Ok(Self {
             rules,
-            order_rotation: 0,
+            ..Self::default()
         })
     }
 

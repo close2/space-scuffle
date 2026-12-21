@@ -884,6 +884,9 @@ impl UnitArchetypeDef {
             ));
         }
         self.validate_terrain_radius()?;
+        if let Some(lateral) = self.lateral_acceleration {
+            positive(&self.slug, "lateral_acceleration", lateral)?;
+        }
         self.validate_hull_turning()?;
         self.validate_regeneration_delays()?;
         self.validate_weapons()?;

@@ -15,7 +15,9 @@
 //!   (travel with group spots, direct pursuit, hold); the full intent layer is WP-C7, and an
 //!   order it does not cover yet is reported, never answered by another pipeline;
 //! - [`steer`] (WP-C5), layer 3; [`contact`] (WP-C5), layers 4 and 5; [`neighbours`], the
-//!   bucket grid both scan with.
+//!   bucket grid both scan with;
+//! - [`locomotion`] (WP-C6): the body's limits on the committed velocity (B-92's lateral bound,
+//!   acceleration and deceleration, the `turn_before_move` gate).
 //!
 //! The pure kernels of WP-C1: [`fixed`] (division and shift rounding, Q32.32 products, the
 //! id-derived fallback direction), [`arcs`] (pseudo-angle, disc tangents, blocked arcs, the union
@@ -33,6 +35,7 @@
 pub mod arcs;
 pub mod contact;
 pub mod fixed;
+pub mod locomotion;
 pub mod memory;
 pub mod neighbours;
 pub mod orders;
@@ -81,6 +84,9 @@ pub enum CleanroomError {
     /// classes are read from the catalog when the layer is built; plan D-5′).
     #[error("clean-room entity {0:?} has a terrain radius outside the route classes")]
     NoRadiusClass(EntityId),
+    /// A locomotion limit's arithmetic failed (a velocity beyond Q32.32).
+    #[error("clean-room locomotion: {0}")]
+    Kinematics(#[from] crate::movement::math::MovementMathError),
     /// An entity references an archetype the catalog does not have.
     #[error("clean-room entity {0:?} references a missing archetype")]
     MissingArchetype(EntityId),

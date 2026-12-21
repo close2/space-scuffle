@@ -60,6 +60,45 @@ pub struct TypeSpec {
     pub life: f64,
     /// Push priority.
     pub priority: u8,
+    /// Terrain radius below the collision radius, world units (plan Amendment 11 (b): the
+    /// prototype's `tr`, the `hulk` types); `None` = the collision radius.
+    #[serde(default)]
+    pub terrain_radius: Option<f64>,
+    /// The terrain radius of the type's catalog analogue (5.0.14 `InnerRadius`), used by the
+    /// P-2 arm `trSplit` ([`Arms::terrain_split`]); `None` = unchanged.
+    #[serde(default)]
+    pub split_terrain_radius: Option<f64>,
+    /// The locomotion of the type's catalog analogue, used by the P-3 arm `catalog`
+    /// ([`Arms::locomotion`]); `None` = the arm leaves the type as it is.
+    #[serde(default)]
+    pub loco: Option<LocoSpec>,
+}
+
+/// A test type's catalog locomotion (plan Amendment 12, the prototype's `type.loco`): catalog
+/// units, per tick.
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+pub struct LocoSpec {
+    /// Hull rate, degrees per tick.
+    pub turn: f64,
+    /// Whether the hull faces a step before the unit takes it.
+    #[serde(default)]
+    pub turn_before_move: bool,
+    /// Acceleration, world units per tick².
+    pub acceleration: f64,
+    /// Deceleration, world units per tick².
+    pub deceleration: f64,
+    /// Lateral rate (B-92), world units per tick²; `None` = unset.
+    #[serde(default)]
+    pub lateral: Option<f64>,
+}
+
+/// The measurement arms a scene's types are built under (plan Amendments 11 (b), 12).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Arms {
+    /// The P-3 arm `catalog`: each type's [`LocoSpec`].
+    pub locomotion: bool,
+    /// The P-2 arm `trSplit`: each type's [`TypeSpec::split_terrain_radius`].
+    pub terrain_split: bool,
 }
 
 /// The fixture file's document.
@@ -165,8 +204,40 @@ impl TypeSpec {
     /// its hit points (the row's own unless a scene overrides it).
     #[must_use]
     pub fn unit_ron(&self, slug: &str, id: u16, faction: &str, sight: f64, life: f64) -> String {
+        self.unit_ron_with(slug, id, faction, (sight, life), Arms::default())
+    }
+
+    /// [`Self::unit_ron`] under the measurement `arms`: `(sight, life)` as there.
+    #[must_use]
+    pub fn unit_ron_with(
+        &self,
+        slug: &str,
+        id: u16,
+        faction: &str,
+        (sight, life): (f64, f64),
+        arms: Arms,
+    ) -> String {
         let speed = self.speed / TICKS_PER_SECOND;
-        let acceleration = self.acceleration * ACCELERATION_PER_PROTOTYPE_UNIT;
+        let mut acceleration = self.acceleration * ACCELERATION_PER_PROTOTYPE_UNIT;
+        let mut deceleration = acceleration;
+        let mut turn = TURN_RATE_DEG_PER_TICK;
+        let mut extra = String::new();
+        if let Some(loco) = self.loco.filter(|_| arms.locomotion) {
+            acceleration = loco.acceleration;
+            deceleration = loco.deceleration;
+            turn = loco.turn;
+            // A unit that never moves may not turn before moving (catalog validation).
+            if loco.turn_before_move && self.speed > 0.0 {
+                extra.push_str("turn_before_move: true, ");
+            }
+            if let Some(lateral) = loco.lateral {
+                extra.push_str(&format!("lateral_acceleration: Some({lateral:?}), "));
+            }
+        }
+        let split = self.split_terrain_radius.filter(|_| arms.terrain_split);
+        if let Some(terrain) = split.or(self.terrain_radius) {
+            extra.push_str(&format!("terrain_radius: Some({terrain:?}), "));
+        }
         let weapon = if self.range > 0.0 {
             self.weapon_ron()
         } else {
@@ -179,8 +250,8 @@ impl TypeSpec {
             mover_type: Ground, attributes: (bits: 1), max_hp: {life:?}, max_shields: 0.0,
             max_energy: 0.0, start_energy: 0.0, life_armor: 0.0, shield_armor: 0.0,
             hp_regen_per_tick: 0.0, shield_regen_per_tick: 0.0, energy_regen_per_tick: 0.0,
-            max_speed: {speed:?}, acceleration: {acceleration:?}, deceleration: {acceleration:?},
-            turn_rate_deg_per_tick: {TURN_RATE_DEG_PER_TICK:?}, collision_radius: {radius:?},
+            max_speed: {speed:?}, acceleration: {acceleration:?}, deceleration: {deceleration:?},
+            turn_rate_deg_per_tick: {turn:?}, {extra}collision_radius: {radius:?},
             separation_radius: {radius:?}, push_priority: {priority}, sight_radius: {sight:?},
             scan_range: {acquisition:?}, attack_target_priority: 20, primary_weapon: Either,
             acquire_tie_break: Closest, mineral_cost: 50, gas_cost: 0, supply_cost: 0,
@@ -221,7 +292,7 @@ mod tests {
         let names: Vec<&str> = table.iter().map(|t| t.name.as_str()).collect();
         assert_eq!(
             names,
-            ["runner", "blade", "rifle", "lancer", "brute", "dummy", "post", "slow"]
+            ["runner", "blade", "rifle", "lancer", "brute", "dummy", "post", "slow", "hulk50", "hulk75", "worker"]
         );
         let runner = table.get("runner").expect("invariant: listed above");
         assert!((runner.radius - 0.375).abs() < 1e-12);

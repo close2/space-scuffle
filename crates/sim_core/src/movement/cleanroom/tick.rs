@@ -15,8 +15,10 @@
 //! 4. the trap back-offs count down, the previous-tick snapshot is rebuilt, and travel orders
 //!    get their group spots ([`super::orders::assign_travel`]);
 //! 5. per unit in id order: intent ([`super::orders::intent_of`]), route, steer
-//!    ([`super::steer::steer`]); the velocity is integrated at once (instant acceleration; turn
-//!    rates and acceleration are WP-C6) and the unit becomes a [`ContactBody`].
+//!    ([`super::steer::steer`]); the desired velocity passes the body's limits
+//!    ([`super::locomotion::commit_velocity`]: B-92's lateral bound, acceleration and
+//!    deceleration, the `turn_before_move` gate; WP-C6), the hull turns towards the step at its
+//!    rate, the velocity is integrated and the unit becomes a [`ContactBody`].
 //!
 //! [`resolve_contact`] (the contact phase) runs layers 4 and 5 ([`super::contact::resolve`]) on
 //! those bodies, writes the positions back, sets each velocity to the achieved displacement and
@@ -46,6 +48,7 @@ use sim_types::{CollisionClass, EntityId, PlayerId, SimAngle, SimScalar, SimVec2
 use super::arcs::BlockedArc;
 use super::contact::{self, ContactBody, ContactParams};
 use super::fixed::{length, milli, mul_toward_zero};
+use super::locomotion::{self as limits, Limits};
 use super::memory::{CleanroomMemory, CleanroomMode};
 use super::neighbours::NeighbourGrid;
 use super::orders::{self, Intent, ARRIVAL_SPEED_PAD, PURSUIT_STOP, TRAVEL_STOP};
@@ -54,6 +57,7 @@ use super::snapshot::{CleanroomSnapshot, SnapshotBody};
 use super::steer::{self, SteerOutcome, SteerParams, SteerUnit, TravelKind};
 use super::CleanroomError;
 use crate::catalog::CleanroomRules;
+use crate::movement::tuning::ARRIVAL_TOUCH_MARGIN;
 use crate::movement::{MotionPolicy, MovementLayer};
 use crate::world::SimWorld;
 
@@ -172,7 +176,7 @@ fn step_with(
         let Some(&body) = snapshot.bodies().get(index) else {
             break;
         };
-        pending.push(decide(world, ws, &classes, body));
+        pending.push(decide(world, ws, &classes, snapshot.bodies(), body));
     }
     for (body, (decision, _)) in snapshot.bodies_mut().iter_mut().zip(&pending) {
         publish_intent(body, decision);
@@ -365,6 +369,22 @@ struct Plan {
     hold: bool,
     clearance: i32,
     arrived: bool,
+    follow: FollowEdit,
+}
+
+/// What a follow decision does to the follower's order and rest (plan `2026-11-26-follow-order`
+/// D-4, D-5), applied when the decision is written back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FollowEdit {
+    /// No follow, or nothing changes.
+    Keep,
+    /// The follower rests, anchored where the target stood (world units); with an order queued
+    /// behind the follow, the follow ends instead (D-5).
+    Rest(SimVec2),
+    /// The follower walks again: its rest ends.
+    Resume,
+    /// The target is gone or lost: the follow ends.
+    End,
 }
 
 /// What every decision reads about the unit.
@@ -373,6 +393,9 @@ struct Unit {
     body: SnapshotBody,
     class: RadiusClass,
     max_speed: SimScalar,
+    /// The stance's braking rate when it does not stop within one tick (world units per tick
+    /// squared); `None` = it does.
+    braking: Option<SimScalar>,
     memory: CleanroomMemory,
     ordinal: u32,
 }
@@ -382,6 +405,7 @@ fn decide(
     world: &SimWorld,
     ws: &mut CleanroomWorkspace,
     classes: &RadiusClasses,
+    bodies: &[SnapshotBody],
     body: SnapshotBody,
 ) -> (Decision, Option<CleanroomMemory>) {
     let stand = Plan {
@@ -395,6 +419,7 @@ fn decide(
         hold: body.immovable,
         clearance: 0,
         arrived: false,
+        follow: FollowEdit::Keep,
     };
     // A body that cannot move (speed 0: an immobile unit) only stands; it needs no route class
     // and contact never moves it (`immovable`).
@@ -426,6 +451,7 @@ fn decide(
             position,
             reach,
         } => pursue(ws, &unit, &mut memory, target, position, reach),
+        Intent::Follow { target } => follow(world, ws, &unit, bodies, target),
     };
     let decision = result.unwrap_or_else(|error| {
         ws.errors.push(error);
@@ -456,10 +482,18 @@ fn unit_of(
     let class = classes
         .class_of(policy.terrain)
         .ok_or(CleanroomError::NoRadiusClass(body.id))?;
+    let arch = world
+        .catalog
+        .get(entity.unit_type_id)
+        .map_err(|_| CleanroomError::MissingArchetype(body.id))?;
+    let stance = world
+        .stance_research()
+        .entity_motion(&world.catalog, entity, arch)?;
     Ok(Unit {
         body,
         class,
         max_speed: body.max_speed,
+        braking: (stance.deceleration < stance.stance_speed).then_some(stance.deceleration),
         memory: entity.cleanroom,
         ordinal: entity.active_route_ordinal(),
     })
@@ -485,8 +519,21 @@ fn route_to(
     Ok(route.route(unit.body.owner.0, &query)?)
 }
 
-fn want_speed(unit: &Unit, remaining: SimScalar, stop: SimScalar) -> SimScalar {
-    unit.max_speed.min(remaining - stop + ARRIVAL_SPEED_PAD)
+/// The speed a unit asks for `remaining` world units from its goal, which it stops `stop` short
+/// of: its top speed, the prototype's arrival pad, and, for a stance that does not stop within
+/// a tick, the speed its deceleration still stops from in the distance left (the Rust braking
+/// rule, `braking_speed`; plan Amendment 12 (a): braking enters the desired speed).
+fn want_speed(
+    unit: &Unit,
+    remaining: SimScalar,
+    stop: SimScalar,
+) -> Result<SimScalar, CleanroomError> {
+    let want = unit.max_speed.min(remaining - stop + ARRIVAL_SPEED_PAD);
+    let Some(deceleration) = unit.braking else {
+        return Ok(want);
+    };
+    let left = (remaining - stop).max(SimScalar::ZERO);
+    Ok(want.min(crate::movement::braking_speed(left, deceleration)?))
 }
 
 /// Travel to the unit's spot (prototype `think()` move branch and `goTo()`; steering follows in
@@ -518,7 +565,7 @@ fn travel(
             ..base
         }));
     }
-    let want = want_speed(unit, answer.remaining, TRAVEL_STOP);
+    let want = want_speed(unit, answer.remaining, TRAVEL_STOP)?;
     let steer_unit = SteerUnit {
         direction: answer.direction,
         want,
@@ -596,7 +643,7 @@ fn pursue(
         }));
     }
     memory.latched_wait = false;
-    let want = want_speed(unit, answer.remaining, PURSUIT_STOP);
+    let want = want_speed(unit, answer.remaining, PURSUIT_STOP)?;
     let steer_unit = SteerUnit {
         direction: answer.direction,
         want,
@@ -611,6 +658,130 @@ fn pursue(
     Ok(Decision::Steer(steer_unit, base))
 }
 
+/// How far round a follower the bodies it may join the rest of are looked for, beyond its own
+/// radius (prototype `r + 2.2`; it covers the largest catalog radius plus the touch margin).
+const FOLLOW_JOIN_SCAN: SimScalar = milli(2200);
+
+/// Follow `target` (WP-C6; plan Amendment 11 (b) item 5 and (c), the Rust follow order of plan
+/// `2026-11-26-follow-order` D-3 to D-5): the follow ends when the target is gone, hidden, or
+/// another player's unit the follower's player does not see; a rest is kept while the target
+/// stands within `follow_range_slop` of its anchor; the follower comes to rest when it touches
+/// the target (both radii plus `ARRIVAL_TOUCH_MARGIN`) or a follower of its collision class
+/// resting on the same target (inheriting the lowest id's anchor), or when its route reaches
+/// the nearest reachable point; otherwise it travels to the target's tick-start position, no
+/// group, no spot. Fog's last-seen walk (D-5, B-195) is WP-C7's with the attack order's.
+fn follow(
+    world: &SimWorld,
+    ws: &mut CleanroomWorkspace,
+    unit: &Unit,
+    bodies: &[SnapshotBody],
+    target: EntityId,
+) -> Result<Decision, CleanroomError> {
+    let base = stand_plan(unit);
+    let end = Decision::Done(Plan {
+        follow: FollowEdit::End,
+        ..base
+    });
+    let entity = world
+        .entities
+        .get(&unit.body.id)
+        .ok_or(CleanroomError::MissingArchetype(unit.body.id))?;
+    let Some(followed) = world.followable(target) else {
+        return Ok(end);
+    };
+    if world.never_seen(entity, followed) {
+        return Ok(end);
+    }
+    let rest = |anchor| {
+        Decision::Done(Plan {
+            follow: FollowEdit::Rest(anchor),
+            ..base
+        })
+    };
+    let target_at = followed.position;
+    if let Some(anchor) = entity.movement.follow_rest {
+        let slop = world.catalog.movement_rules().follow_range_slop();
+        if length(target_at - anchor) <= slop {
+            return Ok(rest(anchor));
+        }
+    }
+    let target_radius = world
+        .catalog
+        .get(followed.unit_type_id)
+        .map_err(|_| CleanroomError::MissingArchetype(target))?
+        .collision_radius;
+    let touch = unit.body.radius + target_radius + ARRIVAL_TOUCH_MARGIN;
+    if length(target_at - unit.body.position) <= touch {
+        return Ok(rest(target_at));
+    }
+    if let Some(anchor) = joined_rest(world, ws, unit, bodies, target) {
+        return Ok(rest(anchor));
+    }
+    ws.members.clear();
+    let answer = route_to(ws, unit, target_at, None)?;
+    if answer.remaining <= TRAVEL_STOP {
+        return Ok(rest(target_at));
+    }
+    let want = want_speed(unit, answer.remaining, TRAVEL_STOP)?;
+    let steer_unit = SteerUnit {
+        direction: answer.direction,
+        want,
+        remaining: answer.remaining,
+        kind: TravelKind::Follow,
+        goal: target_at,
+        snapped: answer.snapped,
+        ..steer_unit(unit)
+    };
+    Ok(Decision::Steer(
+        steer_unit,
+        Plan {
+            follow: FollowEdit::Resume,
+            ..base
+        },
+    ))
+}
+
+/// The anchor of the rest `unit` joins (plan `2026-11-26-follow-order` D-4 rule 2): a tick-start
+/// body of its collision class that rests on `target` ([`SimWorld::resting_on`]) and that it
+/// touches within the arrival margin; the lowest id's when several.
+fn joined_rest(
+    world: &SimWorld,
+    ws: &mut CleanroomWorkspace,
+    unit: &Unit,
+    bodies: &[SnapshotBody],
+    target: EntityId,
+) -> Option<SimVec2> {
+    ws.grid.query(
+        unit.body.position,
+        unit.body.radius + FOLLOW_JOIN_SCAN,
+        &mut ws.scratch,
+    );
+    let mut joined: Option<(EntityId, SimVec2)> = None;
+    for &index in &ws.scratch {
+        let Some(other) = bodies.get(index as usize) else {
+            continue;
+        };
+        if other.id == unit.body.id || other.class != unit.body.class {
+            continue;
+        }
+        let reach = unit.body.radius + other.radius + ARRIVAL_TOUCH_MARGIN;
+        if length(other.position - unit.body.position) > reach {
+            continue;
+        }
+        let rest = world
+            .entities
+            .get(&other.id)
+            .and_then(|e| world.resting_on(e))
+            .filter(|rest| rest.target == target);
+        if let Some(rest) = rest {
+            if joined.is_none_or(|(id, _)| other.id < id) {
+                joined = Some((other.id, rest.anchor));
+            }
+        }
+    }
+    joined.map(|(_, anchor)| anchor)
+}
+
 fn stand_plan(unit: &Unit) -> Plan {
     Plan {
         id: unit.body.id,
@@ -623,6 +794,7 @@ fn stand_plan(unit: &Unit) -> Plan {
         hold: unit.body.immovable,
         clearance: unit.class.clearance(),
         arrived: false,
+        follow: FollowEdit::Keep,
     }
 }
 
@@ -709,6 +881,7 @@ fn finish_memory(world: &mut SimWorld, id: EntityId, memory: &mut CleanroomMemor
     if matches!(entity.order_queue.front(), Some(UnitOrder::Stop)) {
         entity.order_queue.pop_front();
     }
+    apply_follow(entity, plan.follow);
     if plan.arrived {
         if matches!(
             entity.order_queue.front(),
@@ -723,8 +896,79 @@ fn finish_memory(world: &mut SimWorld, id: EntityId, memory: &mut CleanroomMemor
     entity.cleanroom = *memory;
 }
 
-/// Integrates the plan's velocity (instant acceleration) and records the contact body.
+/// The locomotion limits of `id` this tick: its stance's acceleration and deceleration with
+/// the owner's research (`None` where instant, at or above the stance's speed, as
+/// `MotionEntry` reads them), its lateral rate and hull rate.
+fn limits_of(world: &SimWorld, id: EntityId) -> Result<Limits, CleanroomError> {
+    let entity = world
+        .entities
+        .get(&id)
+        .ok_or(CleanroomError::MissingArchetype(id))?;
+    let arch = world
+        .catalog
+        .get(entity.unit_type_id)
+        .map_err(|_| CleanroomError::MissingArchetype(id))?;
+    let stance = world
+        .stance_research()
+        .entity_motion(&world.catalog, entity, arch)?;
+    let loco = entity.locomotion(arch);
+    Ok(Limits {
+        acceleration: (stance.acceleration < stance.stance_speed).then_some(stance.acceleration),
+        deceleration: (stance.deceleration < stance.stance_speed).then_some(stance.deceleration),
+        lateral: loco.lateral_acceleration,
+        turn_rate: loco.turn_rate.raw(),
+        turn_before_move: loco.turn_before_move,
+    })
+}
+
+/// Applies a follow decision to the follower's order and rest (D-4, D-5): a rest with an order
+/// queued behind the follow ends it, as an ended follow does; the movement memory starts afresh
+/// then, as the Rust follow's `end_follow`.
+fn apply_follow(entity: &mut crate::Entity, edit: FollowEdit) {
+    let follows = matches!(entity.order_queue.front(), Some(UnitOrder::Follow { .. }));
+    match edit {
+        FollowEdit::Keep => {}
+        FollowEdit::Resume => entity.movement.follow_rest = None,
+        FollowEdit::Rest(anchor) if entity.order_queue.len() <= 1 => {
+            entity.movement.follow_rest = Some(anchor);
+        }
+        FollowEdit::Rest(_) | FollowEdit::End => {
+            if follows {
+                entity.order_queue.pop_front();
+            }
+            entity.movement.restart();
+        }
+    }
+}
+
+/// Passes the plan's velocity through the body's limits, turns the hull, integrates and records
+/// the contact body. A unit not moving stands at once (its plan's velocity is zero; prototype
+/// `locomote()` and the Rust `MotionProposal::finish`).
 fn integrate(world: &mut SimWorld, ws: &mut CleanroomWorkspace, plan: &Plan) {
+    let committed = if plan.mode == CleanroomMode::Move && plan.velocity != SimVec2::ZERO {
+        let previous = world
+            .entities
+            .get(&plan.id)
+            .map_or(SimVec2::ZERO, |e| e.own_velocity);
+        let heading = world
+            .entities
+            .get(&plan.id)
+            .map_or(SimAngle::ZERO, |e| e.heading);
+        limits_of(world, plan.id)
+            .and_then(|l| Ok(limits::commit_velocity(previous, plan.velocity, heading, l)?))
+            .unwrap_or_else(|error| {
+                ws.errors.push(error);
+                limits::Committed {
+                    velocity: SimVec2::ZERO,
+                    facing: None,
+                }
+            })
+    } else {
+        limits::Committed {
+            velocity: SimVec2::ZERO,
+            facing: None,
+        }
+    };
     let Some(entity) = world.entities.get_mut(&plan.id) else {
         return;
     };
@@ -732,10 +976,16 @@ fn integrate(world: &mut SimWorld, ws: &mut CleanroomWorkspace, plan: &Plan) {
         return;
     };
     entity.pos_at_tick_start = entity.position;
-    entity.own_velocity = plan.velocity;
-    entity.position += plan.velocity;
-    if plan.velocity != SimVec2::ZERO {
-        entity.heading = SimAngle::atan2(plan.velocity.y, plan.velocity.x);
+    entity.own_velocity = committed.velocity;
+    entity.position += committed.velocity;
+    if let Some(facing) = committed.facing {
+        // A unit its own motion translates turns at its moving rate; one that stands to turn
+        // (`turn_before_move`) keeps the stationary budget the phase started with (plan
+        // `2026-11-05-turn-before-move` D-10, as `MotionProposal::commit`).
+        if committed.velocity != SimVec2::ZERO {
+            entity.hull_turn_budget = entity.locomotion(arch).turn_rate.raw();
+        }
+        entity.turn_hull_towards(facing);
     }
     let class = ws
         .route

@@ -6,7 +6,11 @@
 //! # Responsibility
 //! - [`intent_of`] reads a unit's front order: none, Stop or Idle → stand (Stop is consumed); Hold Position → stand,
 //!   immovable; `Move` / `AttackMove` → travel to the unit's spot; `AttackTarget` → pursue the
-//!   target to weapon range, anchor in range, or wait latched at the nearest reachable point.
+//!   target to weapon range, anchor in range, or wait latched at the nearest reachable point;
+//!   `Follow` → follow the target (WP-C6; the tick decides rest, resume and end by the rules of
+//!   the Rust follow order, plan `2026-11-26-follow-order` D-3 to D-5).
+//!   Patrol is no order of the simulation: the prototype's patrol (plan Amendment 11 (b) item 5)
+//!   is alternating group move orders, which the travel bridge already carries.
 //!   Every other order is not built under `Cleanroom` yet and is answered with an explicit
 //!   [`Intent::Unsupported`] (reported, never silently dropped or handled by another pipeline).
 //! - [`assign_travel`] gives each unit of a route group its stopping spot once, when the group's
@@ -15,7 +19,7 @@
 //!   point itself; and the group's arrival radius.
 //!
 //! Layer 2's full intent — target choice with retargeting until the first shot, the leash, the
-//! melee engagement field and its places, lead pursuit, Follow and Patrol — is WP-C7 / WP-C6;
+//! melee engagement field and its places, lead pursuit — is WP-C7;
 //! this bridge is the subset the movement families of WP-C5 need, and melee units pursue
 //! directly like ranged ones until the engagement field exists.
 //!
@@ -75,6 +79,11 @@ pub enum Intent {
         /// The centre distance at which the weapon reaches it (both radii and the range).
         reach: SimScalar,
     },
+    /// Follow a unit.
+    Follow {
+        /// The unit followed.
+        target: EntityId,
+    },
     /// The order is not built under `Cleanroom` yet (its work package).
     Unsupported(&'static str),
 }
@@ -97,7 +106,7 @@ pub fn intent_of(world: &SimWorld, id: EntityId) -> Intent {
             target: *target,
         },
         Some(UnitOrder::AttackTarget { target, .. }) => pursuit(world, id, *target),
-        Some(UnitOrder::Follow { .. }) => Intent::Unsupported("WP-C6"),
+        Some(UnitOrder::Follow { target, .. }) => Intent::Follow { target: *target },
         Some(_) => Intent::Unsupported("WP-C7"),
     }
 }

@@ -394,6 +394,7 @@ fn test_dual_weapon_ground_air_and_cliffwalker_selection() {
             turn_before_move: false,
             stationary_turn_rate: SimAngle::from_degrees(360),
             terrain_radius: SimScalar::from_num(0.6),
+            lateral_acceleration: None,
         },
         attributes: AttributeFlags::ARMORED,
         max_hp: SimScalar::from_num(150),

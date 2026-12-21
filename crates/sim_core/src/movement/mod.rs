@@ -28,6 +28,7 @@ mod strafe;
 mod structure_reach;
 pub(crate) mod tuning;
 pub use math::MovementMathError;
+pub(crate) use locomotion::braking_speed;
 
 use crate::world::stance_motion::StanceResearch;
 use crate::world::switch_clock::{switch_clock, SwitchClock};

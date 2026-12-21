@@ -1,0 +1,242 @@
+//! The locomotion limits of the clean-room pipeline: what a unit's body lets it commit of the
+//! velocity steering asked for (plan `2026-12-20-cleanroom-movement` WP-C6, Amendment 12 (a),
+//! §12.2; prototype `sim.js` `locomote()`).
+//!
+//! # Responsibility
+//! [`commit_velocity`] turns layer 3's desired velocity into the velocity the unit commits this
+//! tick, from last tick's committed velocity and the unit's catalog locomotion, in the order the
+//! P-3 verdict fixed:
+//! 1. B-92's friction-circle bound ([`crate::movement::math::lateral_bound`], plan
+//!    `2026-12-19-lateral-acceleration-and-separation` D-2): the change across the last
+//!    direction of motion is at most `LateralAcceleration` per tick;
+//! 2. the along-track acceleration and deceleration clamp: the change along the last direction
+//!    of motion lies in `[−deceleration, acceleration]`; from rest one isotropic limit,
+//!    `|Δ| ≤ acceleration`;
+//! 3. the `turn_before_move` gate: a unit that must face its step before taking it stands
+//!    (velocity zero) while the step's direction lies beyond one tick's moving hull turn of its
+//!    heading, and turns towards it (5.0.14 `TurnBeforeMove`; the Rust rule of
+//!    `gate_step_by_facing`, Q0050's inclusive boundary).
+//!
+//! Braking into a goal is not here: it caps the desired speed before steering (the tick's
+//! `want_speed`), so the deceleration clamp rarely binds on arrival.
+//!
+//! # How it fits
+//! Pure: it reads no `SimWorld`, `Entity` or catalog (plan §2.3). The tick entry
+//! ([`super::tick`]) gathers [`Limits`] from the catalog and the owner's research and applies the
+//! returned facing through the hull's turn budget.
+//!
+//! # Invariants
+//! - A limit that does not bind returns its input bit for bit, so a unit whose acceleration and
+//!   deceleration are instant (at or above its stance speed, 5.0.14's `1000`), whose lateral
+//!   rate is unset and which does not turn before moving commits exactly the desired velocity.
+//! - The committed velocity is never longer than the desired one (up to the rounding of a unit
+//!   direction, a few raw units) and never points away from the side the desired one lies on.
+
+use sim_types::{SimAngle, SimScalar, SimVec2};
+
+use super::fixed::{div_toward_zero, length};
+use crate::movement::math::{
+    checked_dot, checked_normalize, checked_vec_add, checked_vec_scale, checked_vec_sub,
+    lateral_bound, MovementMathError,
+};
+
+/// One unit's locomotion limits for this tick (world units per tick and per tick squared,
+/// binary angle units per tick).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Limits {
+    /// Greatest gain of speed along the last direction of motion per tick, and the radius of the
+    /// one limit from rest; `None` = instant (the stance's acceleration is at or above its
+    /// speed).
+    pub acceleration: Option<SimScalar>,
+    /// Greatest loss of speed along the last direction of motion per tick; `None` = instant.
+    pub deceleration: Option<SimScalar>,
+    /// The friction-circle bound across the last direction of motion per tick; `None` = unset.
+    pub lateral: Option<SimScalar>,
+    /// The moving hull rate, binary angle units per tick.
+    pub turn_rate: u16,
+    /// Whether the hull must face a step before the unit takes it.
+    pub turn_before_move: bool,
+}
+
+impl Limits {
+    /// No limit at all: the velocity is committed as desired.
+    pub const NONE: Self = Self {
+        acceleration: None,
+        deceleration: None,
+        lateral: None,
+        turn_rate: u16::MAX,
+        turn_before_move: false,
+    };
+}
+
+/// What a unit commits this tick.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Committed {
+    /// The velocity it moves by, world units per tick.
+    pub velocity: SimVec2,
+    /// The direction its hull turns towards (the limited step's direction, also when a
+    /// `turn_before_move` unit stands to turn), or `None` when it has no step.
+    pub facing: Option<SimAngle>,
+}
+
+/// The velocity a unit commits (module documentation, steps 1–3).
+///
+/// `previous` is last tick's committed velocity, `desired` this tick's desired one (layer 3),
+/// `heading` the hull's facing at the start of the tick.
+///
+/// # Errors
+/// [`MovementMathError::Unrepresentable`] when a product leaves Q32.32 (a velocity beyond the
+/// map's range).
+pub fn commit_velocity(
+    previous: SimVec2,
+    desired: SimVec2,
+    heading: SimAngle,
+    limits: Limits,
+) -> Result<Committed, MovementMathError> {
+    let bounded = lateral_bound(previous, desired, limits.lateral)?;
+    let velocity = accelerate(previous, bounded, limits)?;
+    if velocity == SimVec2::ZERO {
+        return Ok(Committed {
+            velocity,
+            facing: None,
+        });
+    }
+    let facing = SimAngle::atan2(velocity.y, velocity.x);
+    let gated = limits.turn_before_move && heading.diff(facing).unsigned_abs() > limits.turn_rate;
+    Ok(Committed {
+        velocity: if gated { SimVec2::ZERO } else { velocity },
+        facing: Some(facing),
+    })
+}
+
+/// Step 2: the along-track clamp, or from rest the isotropic one; `desired` bit for bit when
+/// neither binds.
+fn accelerate(
+    previous: SimVec2,
+    desired: SimVec2,
+    limits: Limits,
+) -> Result<SimVec2, MovementMathError> {
+    let delta = checked_vec_sub(desired, previous)?;
+    let along = checked_normalize(previous)?;
+    if along == SimVec2::ZERO {
+        let Some(limit) = limits.acceleration else {
+            return Ok(desired);
+        };
+        let size = length(delta);
+        if size <= limit {
+            return Ok(desired);
+        }
+        return checked_vec_add(previous, scaled(delta, limit, size)?);
+    }
+    let track = checked_dot(along, delta)?;
+    let upper = limits.acceleration.map_or(track, |a| track.min(a));
+    let clamped = limits.deceleration.map_or(upper, |d| upper.max(-d));
+    if clamped == track {
+        return Ok(desired);
+    }
+    let normal = SimVec2::new(-along.y, along.x);
+    let side = checked_dot(normal, delta)?;
+    let step = checked_vec_add(
+        checked_vec_scale(along, clamped)?,
+        checked_vec_scale(normal, side)?,
+    )?;
+    checked_vec_add(previous, step)
+}
+
+/// `v` scaled to length `to` from its length `from` (`from > 0`), each component truncated
+/// toward zero.
+fn scaled(v: SimVec2, to: SimScalar, from: SimScalar) -> Result<SimVec2, MovementMathError> {
+    let part = |c: SimScalar| {
+        let product = i128::from(c.raw()) * i128::from(to.raw());
+        div_toward_zero(product, i128::from(from.raw()))
+            .ok()
+            .and_then(|raw| i64::try_from(raw).ok())
+            .map(SimScalar::from_raw)
+            .ok_or(MovementMathError::Unrepresentable)
+    };
+    Ok(SimVec2::new(part(v.x)?, part(v.y)?))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn v(x: f64, y: f64) -> SimVec2 {
+        SimVec2::new(SimScalar::from_num(x), SimScalar::from_num(y))
+    }
+
+    fn limits() -> Limits {
+        Limits {
+            acceleration: Some(SimScalar::from_num(0.01)),
+            deceleration: Some(SimScalar::from_num(0.02)),
+            lateral: Some(SimScalar::from_num(0.05)),
+            turn_rate: 4096,
+            turn_before_move: false,
+        }
+    }
+
+    #[test]
+    fn no_limit_commits_the_desired_velocity_bit_for_bit() -> Result<(), MovementMathError> {
+        for (previous, desired) in [
+            (v(0.0, 0.0), v(0.1, 0.03)),
+            (v(0.1, 0.0), v(-0.1, 0.07)),
+            (v(0.05, 0.05), v(0.0, 0.0)),
+        ] {
+            let committed = commit_velocity(previous, desired, SimAngle::ZERO, Limits::NONE)?;
+            assert_eq!(committed.velocity, desired);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn from_rest_one_isotropic_limit() -> Result<(), MovementMathError> {
+        let committed = commit_velocity(v(0.0, 0.0), v(0.0, 0.1), SimAngle::ZERO, limits())?;
+        assert_eq!(committed.velocity, v(0.0, 0.01));
+        let small = v(0.006, 0.006);
+        let committed = commit_velocity(v(0.0, 0.0), small, SimAngle::ZERO, limits())?;
+        assert_eq!(committed.velocity, small, "within the limit: unchanged");
+        Ok(())
+    }
+
+    #[test]
+    fn along_track_gain_and_loss_are_clamped_apart() -> Result<(), MovementMathError> {
+        let previous = v(0.05, 0.0);
+        let faster = commit_velocity(previous, v(0.1, 0.0), SimAngle::ZERO, limits())?;
+        assert_eq!(faster.velocity, v(0.06, 0.0));
+        let slower = commit_velocity(previous, v(0.0, 0.0), SimAngle::ZERO, limits())?;
+        assert_eq!(slower.velocity, v(0.03, 0.0));
+        Ok(())
+    }
+
+    #[test]
+    fn lateral_bound_comes_before_the_along_track_clamp() -> Result<(), MovementMathError> {
+        // A 90° turn at 0.1: the lateral change is bounded to 0.05, the along-track loss of 0.1
+        // to the deceleration 0.02.
+        let committed = commit_velocity(v(0.1, 0.0), v(0.0, 0.1), SimAngle::ZERO, limits())?;
+        let error = committed.velocity - v(0.08, 0.05);
+        assert!(error.x.abs().raw() <= 4 && error.y.abs().raw() <= 4, "{committed:?}");
+        Ok(())
+    }
+
+    #[test]
+    fn turn_before_move_stands_while_the_step_is_beyond_one_turn() -> Result<(), MovementMathError>
+    {
+        let gate = Limits {
+            turn_before_move: true,
+            turn_rate: 8192,
+            ..Limits::NONE
+        };
+        let behind = commit_velocity(v(0.0, 0.0), v(-0.1, 0.0), SimAngle::ZERO, gate)?;
+        assert_eq!(behind.velocity, SimVec2::ZERO);
+        assert_eq!(behind.facing, Some(SimAngle::atan2(SimScalar::ZERO, -SimScalar::ONE)));
+        let ahead = commit_velocity(v(0.0, 0.0), v(0.1, 0.05), SimAngle::ZERO, gate)?;
+        assert_eq!(ahead.velocity, v(0.1, 0.05));
+        // Exactly one tick's turn still steps (inclusive boundary); one unit more stands.
+        let up = v(0.0, 0.1);
+        let edge = commit_velocity(v(0.0, 0.0), up, SimAngle::from_raw(16384 - 8192), gate)?;
+        assert_eq!(edge.velocity, up);
+        let beyond = commit_velocity(v(0.0, 0.0), up, SimAngle::from_raw(16384 - 8193), gate)?;
+        assert_eq!(beyond.velocity, SimVec2::ZERO);
+        Ok(())
+    }
+}

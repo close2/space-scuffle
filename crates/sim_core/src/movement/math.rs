@@ -162,6 +162,50 @@ pub(crate) fn checked_dot(a: SimVec2, b: SimVec2) -> Result<SimScalar, MovementM
         .map_err(|_| MovementMathError::Unrepresentable)
 }
 
+/// The own step `desired` bounded by the lateral rate `lateral` against last tick's own velocity
+/// `prev` (plan `2026-12-19-lateral-acceleration-and-separation` D-2, §6.1; 5.0.14
+/// `LateralAcceleration` read plainly as a friction circle).
+///
+/// All three are world units per tick (`lateral` per tick squared). With `u = prev / |prev|`
+/// and `n` its left normal, `Δ = desired − prev = t·u + s·n`. When `prev` is zero, `lateral` is
+/// `None`, or `|s| ≤ lateral`, `desired` is returned unchanged (bit for bit); otherwise
+/// `prev + t·u + sign(s)·lateral·n`. The along-track part `t` is untouched, so the result is
+/// never longer than `desired` (up to the fixed-point rounding of `u`) and its direction lies
+/// between `prev`'s and `desired`'s.
+///
+/// # Errors
+/// [`MovementMathError::Unrepresentable`] when a product or sum leaves Q32.32.
+pub(crate) fn lateral_bound(
+    prev: SimVec2,
+    desired: SimVec2,
+    lateral: Option<SimScalar>,
+) -> Result<SimVec2, MovementMathError> {
+    let Some(limit) = lateral else {
+        return Ok(desired);
+    };
+    let along = checked_normalize(prev)?;
+    if along == SimVec2::ZERO {
+        return Ok(desired);
+    }
+    let delta = checked_vec_sub(desired, prev)?;
+    let normal = SimVec2::new(-along.y, along.x);
+    let side = checked_dot(normal, delta)?;
+    if side.abs() <= limit {
+        return Ok(desired);
+    }
+    let track = checked_dot(along, delta)?;
+    let bounded = if side > SimScalar::ZERO {
+        limit
+    } else {
+        -limit
+    };
+    let step = checked_vec_add(
+        checked_vec_scale(along, track)?,
+        checked_vec_scale(normal, bounded)?,
+    )?;
+    checked_vec_add(prev, step)
+}
+
 // Each raw coordinate difference is at most u64::MAX. Two squared differences
 // therefore occupy at most129 bits, represented as (high limb, low limb).
 pub(crate) fn squared_distance(a: SimVec2, b: SimVec2) -> (u128, u128) {
@@ -318,4 +362,69 @@ mod tests {
         }
         Ok(())
     }
+
+    /// Plan `2026-12-19-lateral-acceleration-and-separation` T-4: exact axis cases.
+    #[test]
+    fn lateral_bound_axis_cases() -> Result<(), MovementMathError> {
+        let lateral = Some(SimScalar::from_num(0.14426));
+        let speed = SimScalar::from_num(0.238);
+        let prev = SimVec2::new(speed, SimScalar::ZERO);
+        // A 90° turn: along-track −0.238, lateral bounded to 0.14426.
+        let turned = lateral_bound(prev, SimVec2::new(SimScalar::ZERO, speed), lateral)?;
+        assert_eq!(turned, SimVec2::new(SimScalar::ZERO, SimScalar::from_num(0.14426)));
+        // A reversal is all along-track; a straight step and an unbounded type are unchanged.
+        let back = SimVec2::new(-speed, SimScalar::ZERO);
+        assert_eq!(lateral_bound(prev, back, lateral)?, back);
+        assert_eq!(lateral_bound(prev, prev, lateral)?, prev);
+        let side = SimVec2::new(SimScalar::ZERO, speed);
+        assert_eq!(lateral_bound(prev, side, None)?, side);
+        assert_eq!(lateral_bound(SimVec2::ZERO, side, lateral)?, side);
+        Ok(())
+    }
+
+    /// T-3: on random inputs (last velocity at least 0.01 per tick) the result is never longer
+    /// than the desired step (up to 64 raw units of rounding, below 2·10⁻⁸ world units), its lateral change is within the rate, and its along-track
+    /// part is the desired one's.
+    #[test]
+    fn lateral_bound_properties() -> Result<(), MovementMathError> {
+        let mut state = 0x9E37_79B9_7F4A_7C15_u64;
+        let mut next = |scale: i64| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            let raw = i64::try_from(state % (2 * scale.unsigned_abs() + 1)).unwrap_or(0) - scale;
+            SimScalar::from_raw(raw)
+        };
+        let unit = SimScalar::ONE.raw();
+        let mut bound = 0_u32;
+        for _ in 0..20_000 {
+            let prev = SimVec2::new(next(unit / 3), next(unit / 3));
+            let desired = SimVec2::new(next(unit / 3), next(unit / 3));
+            let lateral = SimScalar::from_raw(next(unit / 4).raw().abs().max(1));
+            // The unit direction of a shorter `prev` carries a larger relative rounding.
+            if prev.x.raw().abs().max(prev.y.raw().abs()) < unit / 100 {
+                continue;
+            }
+            let result = lateral_bound(prev, desired, Some(lateral))?;
+            let tolerance = 64_u128;
+            let length = |v: SimVec2| {
+                let (x, y) = (v.x.raw().unsigned_abs(), v.y.raw().unsigned_abs());
+                super::super::integer_sqrt(u128::from(x) * u128::from(x) + u128::from(y) * u128::from(y))
+            };
+            assert!(length(result) <= length(desired) + tolerance, "{prev:?} {desired:?}");
+            let along = checked_normalize(prev)?;
+            let normal = SimVec2::new(-along.y, along.x);
+            let side = checked_dot(normal, checked_vec_sub(result, prev)?)?;
+            assert!(side.abs().raw() <= lateral.raw() + 64, "{prev:?} {desired:?}");
+            let track = checked_dot(along, checked_vec_sub(result, prev)?)?;
+            let wanted = checked_dot(along, checked_vec_sub(desired, prev)?)?;
+            assert!((track - wanted).abs().raw() <= 64, "{prev:?} {desired:?}");
+            if result != desired {
+                bound += 1;
+            }
+        }
+        assert!(bound > 1_000, "the bound bound in {bound} cases");
+        Ok(())
+    }
+
 }
