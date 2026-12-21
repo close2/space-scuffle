@@ -1498,9 +1498,37 @@ big_fog   cases=1 incomplete=0 rev/1k=6.32 revMax=67 flips/1k=10.25 wall/1k=63.4
 Prototype reference (unchanged, §P-1.3 tile arm): `big_choke` 3,835 ticks, 400/400 through; `big_fog` 2,444 ticks,
 120/120 arrived. The wall-clock times were 139 s (`Cleanroom`) and 254 s (`Horizon`) at a load of about 140.
 
+## 11. WP-C7c on the merged tree: the cost fix changes no result (branch `cleanroom-int`, plan Amendment 19 (h))
+
+`cleanroom-wp11` (WP-C7c: `route_with_members`, group positions read only when a field starts) was built from
+`plan-cleanroom-c6b`, before B-414, B-415 and B-417. It meets Amendment 19 (h)'s bar on its own tree (128x128 `Cleanroom`
+63.8 to 46.2 M instructions per tick, 1.09x `Horizon`; the figures and the hot-spot trace are in (h)); this section only
+shows that the merge keeps it behaviour-neutral. `cleanroom-wp12` (6ed42441) was fast-forwarded into `cleanroom-int`,
+then `cleanroom-wp11` merged. One semantic conflict: the Follow route query still called
+`ws.members.clear()` and the old five-argument `route_to`; it now passes the empty visitor. A query without a group
+goal never read the members (`RouteLayer::route` takes `group.members` only when a group goal is set), so the cleared
+list was dead.
+
+Identity, harness `movement_harness --cleanroom <set> --pipeline cleanroom --jobs 4` (release, default locomotion arm),
+once on the tree before the merge (binary of the wp12 fast-forward) and once on the merged tree; the output files are
+compared byte for byte:
+
+| set | lines | result |
+|---|---|---|
+| dev | 48 | identical |
+| tricky | 60 | identical |
+| validation 20261219 | 126 | identical |
+| validation 9,600,001 | 126 | identical |
+| validation 9,600,002 | 128 | identical |
+| validation 9,600,003 | 126 | identical |
+| validation 9,600,004 | 126 | identical |
+
+The test seed is not run, and no figure of (h) is re-measured here (the instruction counts need a quiet host; they
+are measured at the next round that builds a harness for cost, after WP-C6b and WP-C7b, where C-1 is judged again).
+
 ## 12. B-417: an immovable enemy is terrain in the pinned pass (branch `cleanroom-wp12`, plan Amendment 21, frozen build `3d4c77bb`)
 
-Sections 9 to 11 are reserved for WP-C6b, WP-C7b and WP-C7c (parallel branches). Reference: `cleanroom-int` round 2
+Sections 9 and 10 are reserved for WP-C6b and WP-C7b (parallel branches); section 11 is WP-C7c's merge check. Reference: `cleanroom-int` round 2
 (`ac395f0d`), whose lines are in `~/scratch/cleanroom-int/r2/run`. Each set ran once per arm (release harness, `--jobs 4`).
 No test seed was run.
 
