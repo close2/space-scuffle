@@ -13,13 +13,14 @@
 //!   weapon cycles.
 
 use crate::building::produce;
+use crate::economy::base_nodes;
 use crate::script::{is_fighter, Strategy};
 use crate::search::Search;
 use crate::sight::{cell_of, Sight};
 use crate::turn::Turn;
 use rand::Rng;
 use rand_chacha::ChaCha8Rng;
-use sim_types::{EntityId, SeenUnitView, SimScalar, SimVec2, Supply, UnitOrder};
+use sim_types::{EntityId, ResourceKind, SeenUnitView, SimScalar, SimVec2, Supply, UnitOrder};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// How far from the base's centre the army gathers, world units.
@@ -106,18 +107,20 @@ impl Army {
         self.waves
     }
 
-    /// Orders every fighter for this decision. `base` is the centre of the own base.
+    /// Orders every fighter for this decision. `base` is the centre of the own base; in a
+    /// `last_stand` ([`is_last_stand`]) the workers are the army.
     pub fn command(
         &mut self,
         turn: &mut Turn<'_, '_>,
         strategy: &Strategy,
         base: SimVec2,
+        last_stand: bool,
         rng: &mut ChaCha8Rng,
     ) {
         let now = turn.sight.view.tick.0;
         self.search.look(turn.sight);
         self.deferred.retain(|_, until| *until > now);
-        let fighters = fighters(turn);
+        let fighters = fighters(turn, last_stand);
         self.wave
             .retain(|unit| fighters.iter().any(|fighter| fighter.entity == *unit));
         let wave = &self.wave;
@@ -139,7 +142,7 @@ impl Army {
             );
         }
         if threats.is_empty() {
-            self.send_wave(turn, strategy, &fighters, rally, rng);
+            self.send_wave(turn, strategy, &fighters, rally, last_stand, rng);
         }
         let home: Vec<EntityId> = fighters
             .iter()
@@ -197,6 +200,7 @@ impl Army {
         strategy: &Strategy,
         fighters: &[Fighter],
         rally: SimVec2,
+        last_stand: bool,
         rng: &mut ChaCha8Rng,
     ) {
         let gathered: Vec<&Fighter> = fighters
@@ -211,7 +215,10 @@ impl Army {
         // At the supply cap no further unit can join, so waiting gains nothing.
         let full =
             status.supply_used.halves() + 4 >= sim_core::production::STANDARD_SUPPLY_CAP.halves();
-        if supply < Supply::whole(LEAST_WAVE) || (supply < self.next_wave && patient && !full) {
+        // Nobody will join a last stand: it leaves once half of it has gathered.
+        let last = last_stand && gathered.len() * 2 >= fighters.len();
+        let enough = supply >= self.next_wave || !patient || full || last;
+        if supply < Supply::whole(LEAST_WAVE) || !enough {
             return;
         }
         self.wave_supply = supply_of(
@@ -391,34 +398,34 @@ fn wave_size(strategy: &Strategy, waves: u32, rng: &mut ChaCha8Rng) -> Supply {
     Supply::checked_whole(drawn.min(plan.largest_wave)).unwrap_or(Supply::ZERO)
 }
 
-/// The player's fighters; with nothing left to gather or to pay a fighter with, its workers.
-fn fighters(turn: &Turn<'_, '_>) -> Vec<Fighter> {
-    let list = |workers: bool| -> Vec<Fighter> {
-        turn.sight
+/// Whether only the workers are left to end the match: no fighter stands, nothing is being made
+/// after this decision's purchases, and every mineral node near a hall is spent. Call it after the
+/// purchases.
+pub(crate) fn is_last_stand(turn: &Turn<'_, '_>) -> bool {
+    !turn.is_making()
+        && !turn
+            .sight
             .own()
-            .filter(|(unit, archetype)| {
-                unit.completed
-                    && unit.commandable
-                    && (is_fighter(archetype)
-                        || workers && archetype.capabilities.harvester.is_some())
-            })
-            .map(|(unit, archetype)| Fighter {
-                entity: unit.entity,
-                position: unit.position,
-                supply: archetype.supply_cost,
-            })
-            .collect()
-    };
-    let army = list(false);
-    let hopeless = army.is_empty()
-        && turn.sight.view.jobs.is_empty()
-        && turn.sight.view.unit_morphs.is_empty()
-        && turn.sight.standing_nodes().next().is_none();
-    if hopeless {
-        list(true)
-    } else {
-        army
-    }
+            .any(|(unit, archetype)| unit.completed && is_fighter(archetype))
+        && base_nodes(turn, ResourceKind::Mineral).is_empty()
+}
+
+/// The player's fighters; in a last stand, its workers.
+fn fighters(turn: &Turn<'_, '_>, last_stand: bool) -> Vec<Fighter> {
+    turn.sight
+        .own()
+        .filter(|(unit, archetype)| {
+            unit.completed
+                && unit.commandable
+                && (is_fighter(archetype)
+                    || last_stand && archetype.capabilities.harvester.is_some())
+        })
+        .map(|(unit, archetype)| Fighter {
+            entity: unit.entity,
+            position: unit.position,
+            supply: archetype.supply_cost,
+        })
+        .collect()
 }
 
 fn supply_of<'f>(fighters: impl Iterator<Item = &'f Fighter>) -> Supply {
@@ -507,7 +514,7 @@ fn advance(turn: &mut Turn<'_, '_>, units: &[EntityId], place: SimVec2) {
         .filter_map(|&unit| turn.sight.forces.own_unit(unit))
         .filter(|unit| turn.is_free(unit))
         .filter(|unit| match &unit.order {
-            None | Some(UnitOrder::Move { .. }) => true,
+            None | Some(UnitOrder::Move { .. } | UnitOrder::Harvest { .. }) => true,
             Some(UnitOrder::AttackMove { target }) => target.distance(place) > NEAR,
             _ => false,
         })
@@ -523,7 +530,7 @@ fn gather(turn: &mut Turn<'_, '_>, units: &[EntityId], rally: SimVec2) {
         .filter_map(|&unit| turn.sight.forces.own_unit(unit))
         .filter(|unit| turn.is_free(unit) && unit.position.distance(rally) > NEAR)
         .filter(|unit| match &unit.order {
-            None => true,
+            None | Some(UnitOrder::Harvest { .. }) => true,
             Some(UnitOrder::AttackMove { target }) => *target != rally,
             _ => false,
         })

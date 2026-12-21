@@ -16,7 +16,7 @@ mod arena;
 
 use arena::{assets_root, loadouts, AnyError, Arena};
 use opponent::{Opponent, ScriptLibrary, Subject};
-use sim_types::{EntityId, PlayerCommand, PlayerId, PlayerSlot, SimScalar, SimVec2};
+use sim_types::{EntityId, PlayerCommand, PlayerId, PlayerSlot, ResourceKind, SimScalar, SimVec2};
 
 type TestResult = Result<(), AnyError>;
 
@@ -151,6 +151,23 @@ fn every_pair_of_scripts_plays_to_a_result() -> TestResult {
         );
         Ok(())
     })
+}
+
+/// With the minerals gone, no army and no money, the workers end the match.
+#[test]
+fn a_mined_out_opponent_attacks_with_its_workers() -> TestResult {
+    let loadout = loadouts()?.into_iter().next().ok_or("a script ships")?;
+    let mut arena = Arena::new([&loadout, &loadout], &[0], 17)?;
+    arena.play_until(1_000, |_| false)?;
+    for node in arena.world.map.resources_mut() {
+        if node.kind == ResourceKind::Mineral {
+            node.remaining = 0;
+        }
+    }
+    arena.world.player_resources[PlayerSlot::ALL[0]].minerals = 0;
+    arena.play_until(IDLE_LIMIT, |_| false)?;
+    assert_eq!(arena.winner(), Some(HOME), "{}", arena.census(HOME));
+    Ok(())
 }
 
 #[test]

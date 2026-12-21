@@ -117,6 +117,27 @@ impl<'a, 'c> Turn<'a, 'c> {
         unit.commandable && !self.busy.contains(&unit.entity)
     }
 
+    /// Whether anything is being made or was ordered made in this decision: a job, a morph, a
+    /// foundation or a builder on its way to one.
+    pub fn is_making(&self) -> bool {
+        let ordered = self.commands.iter().any(|command| {
+            command.player_id == self.player
+                && matches!(
+                    command.order,
+                    UnitOrder::Produce { .. } | UnitOrder::Morph { .. } | UnitOrder::Build { .. }
+                )
+        });
+        ordered
+            || !self.sight.view.jobs.is_empty()
+            || !self.sight.view.unit_morphs.is_empty()
+            || self
+                .sight
+                .forces
+                .own
+                .iter()
+                .any(|unit| !unit.completed || matches!(unit.order, Some(UnitOrder::Build { .. })))
+    }
+
     /// The option the command card offers for `subject`, locked or not; `None` when nothing the
     /// player owns could make it.
     pub fn option(&self, subject: CommandSubject) -> Option<&'a CommandOptionView> {

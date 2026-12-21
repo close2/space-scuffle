@@ -30,7 +30,7 @@ tick. The screen that picks factions and maps is another branch's.
 - **D-4, scripts are goals, not a tape.** A build order is a list of goals in priority order: "from supply N on,
   have C of X" (a structure, a unit, a morph or an upgrade). The brain works on the first unmet goal and saves for
   it. Losses are thereby rebuilt with no extra rule, and one opponent cannot stall on a step that failed.
-- **D-5, economy.** Idle workers go to the nearest visible mineral node with the fewest workers. Each finished
+- **D-5, economy.** Idle workers go to the nearest mineral node not seen spent with the fewest workers. Each finished
   extractor is kept at the script's worker count. Workers are trained up to the script's target; supply
   providers when free supply, counting those on the way, falls under the script's margin. The provider may be a
   structure or a unit: the catalog decides how a thing is made (raise, train, larva or morph).
@@ -42,6 +42,8 @@ tick. The screen that picks factions and maps is another branch's.
   when patience runs out. It attack-moves to the nearest known enemy structure, else to the places an enemy may be:
   start locations, then resource fields, then whatever ground was seen longest ago. That search always continues, so
   a match cannot end with a hidden last structure.
+- **D-7a, last stand.** With no fighter, nothing in the making and every mineral node of its bases seen spent, the
+  workers attack, so two mined-out sides still settle the match.
 - **D-8, defence.** Enemies near an own structure are met by the units at home; if they are outweighed the wave is
   recalled. A wave that has shrunk under the script's share and faces a stronger enemy goes home.
 - **D-9, cadence.** The brain decides every `decision_ticks` (script), offset by slot, so its cost is not paid every

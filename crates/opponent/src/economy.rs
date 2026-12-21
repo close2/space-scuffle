@@ -5,7 +5,7 @@
 //! script's target and free supply above its margin (plan `2026-12-21-scripted-opponent` D-5).
 //!
 //! # Invariants
-//! - Only nodes the player sees standing are gathered from.
+//! - Nodes the player has seen spent are not gathered from.
 //! - Ties are broken by distance and then by ID, so equal views give equal orders.
 
 use crate::building::Building;
@@ -93,7 +93,10 @@ fn standing(turn: &Turn<'_, '_>, strategy: &Strategy) -> usize {
 }
 
 /// The standing nodes of `kind` that belong to a base of the player.
-fn base_nodes(turn: &Turn<'_, '_>, kind: ResourceKind) -> Vec<(ResourceNodeId, SimVec2)> {
+pub(crate) fn base_nodes(
+    turn: &Turn<'_, '_>,
+    kind: ResourceKind,
+) -> Vec<(ResourceNodeId, SimVec2)> {
     let halls: Vec<_> = turn.halls().map(|(hall, _)| hall.position).collect();
     turn.sight
         .standing_nodes()

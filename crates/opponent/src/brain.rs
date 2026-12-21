@@ -99,8 +99,16 @@ impl Opponent {
         economy::run(&mut turn, &self.strategy, &mut self.building);
         self.building.pursue(&mut turn, &self.strategy);
         army::train(&mut turn, &self.strategy);
-        economy::assign_workers(&mut turn, &self.strategy, &mut self.gas_rests);
-        self.army
-            .command(&mut turn, &self.strategy, self.building.base, &mut self.rng);
+        let last_stand = army::is_last_stand(&turn);
+        if !last_stand {
+            economy::assign_workers(&mut turn, &self.strategy, &mut self.gas_rests);
+        }
+        self.army.command(
+            &mut turn,
+            &self.strategy,
+            self.building.base,
+            last_stand,
+            &mut self.rng,
+        );
     }
 }

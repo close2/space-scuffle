@@ -10,8 +10,8 @@
 //!
 //! # Invariants
 //! - The world is private: a hidden enemy cannot be reached from any method.
-//! - What a node still holds is told only while the viewer sees it, through
-//!   `PlayerView::visible_nodes`; [`Sight::nodes`] tells places and kinds, which are public.
+//! - A node counts as standing until the viewer has seen it spent (`PlayerView::visible_nodes`);
+//!   what it holds out of sight is never told. Places and kinds are public.
 
 use sim_core::{SimWorld, UnitArchetype, UnitCatalog};
 use sim_map::{CellFlags, TerrainKind};
@@ -19,10 +19,12 @@ use sim_types::{
     ForceView, OwnUnitView, PlayerId, PlayerView, ResourceKind, ResourceNodeId, ShapeKind,
     SimScalar, SimVec2, UnitTypeId, VisibilityState,
 };
+use std::collections::BTreeSet;
 
-/// The reused buffers behind a [`Sight`].
+/// The reused buffers behind a [`Sight`], and the nodes the player has seen spent.
 #[derive(Debug, Default, Clone)]
 pub(crate) struct SightBuffers {
+    spent: BTreeSet<ResourceNodeId>,
     view: PlayerView,
     forces: ForceView,
 }
@@ -32,6 +34,7 @@ pub(crate) struct SightBuffers {
 pub(crate) struct Sight<'a> {
     world: &'a SimWorld,
     player: PlayerId,
+    spent: &'a BTreeSet<ResourceNodeId>,
     /// The interface half: bank, queues, options and fog.
     pub view: &'a PlayerView,
     /// The battlefield half: own units and seen enemies.
@@ -43,9 +46,14 @@ impl<'a> Sight<'a> {
     pub fn open(world: &'a SimWorld, player: PlayerId, buffers: &'a mut SightBuffers) -> Self {
         world.write_player_view(player, &mut buffers.view);
         world.write_force_view(player, &mut buffers.forces);
+        let seen = buffers.view.visible_nodes.iter();
+        buffers
+            .spent
+            .extend(seen.filter(|node| node.remaining == 0).map(|node| node.id));
         Self {
             world,
             player,
+            spent: &buffers.spent,
             view: &buffers.view,
             forces: &buffers.forces,
         }
@@ -77,17 +85,12 @@ impl<'a> Sight<'a> {
             .map(|(index, node)| (ResourceNodeId(index), node.kind, node.pos))
     }
 
-    /// The nodes the player sees now that still hold something, with kind and centre.
+    /// The nodes the player has not seen spent, with kind and centre.
     pub fn standing_nodes(
         self,
     ) -> impl Iterator<Item = (ResourceNodeId, ResourceKind, SimVec2)> + 'a {
-        let seen = &self.view.visible_nodes;
-        self.nodes().filter(move |(id, _, _)| {
-            seen.binary_search_by_key(id, |node| node.id)
-                .ok()
-                .and_then(|index| seen.get(index))
-                .is_some_and(|node| node.remaining > 0)
-        })
+        self.nodes()
+            .filter(move |(id, _, _)| !self.spent.contains(id))
     }
 
     /// Whether the placement ghost would let the player raise `structure` with its minimum corner
