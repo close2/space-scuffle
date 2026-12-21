@@ -2332,3 +2332,27 @@ golden replays as in (d) (Z-6 is unchanged by construction: B-426's commit does 
 M-7. **Stop rule:** whatever the result, B-425 gets no third round here; a miss is recorded with its trace and Q0272
 asks the owner (default: keep the round that passes more of Z-1 to Z-5; with equal passes, keep round 2's rule since
 it is the design's literal reading; B-425 stays open while Z-1 misses).
+
+### (g) Verdict, round 2 (frozen build `5489db34`, reverted; evidence §13.3)
+
+**Round 2 is reverted; round 1 stands. B-425 stays open.** The stop rule's default applies: round 1 passes four of Z-1
+to Z-5 (Z-1 missed), round 2 three (Z-1 and Z-3 missed), so the shipped rule is (b)'s and the tree's code equals
+`a1612a03`. Q0272 asks the owner.
+
+- **Z-1 miss:** `big_choke` off 3,852 ticks and maximum overlap 0.634 pass, worst unit 24 reversals does not (bar 15);
+  catalog 3,851 / 24 / 0.689.
+- **Z-3 miss:** validation seed 9,600,003, surround `{"n":110,"m":3,"type":"blade","seed":633873}`, ends with 7 units
+  still moving (cap 2; reference 1) in every arm, and its worst unit has 53 reversals (reference 42). The family sums,
+  every other case and every tick ratio pass (worst 1.08), and every Amendment 6 (a) and WP-C7 bar holds on every set
+  and arm (round 2 even clears the reference's 9,600,004 fill miss of Amendment 21 (d)). Not traced further: the stop
+  rule allows no third round here.
+- **Z-2, Z-4, Z-5** pass (t_mixed 14/14, `bigWentAround` 0, `wallPen` ≤ 0.024; surround mortal `enemyOv` 0.000;
+  `movers` identical to round 1).
+- **Z-7′** (test seed 9,700,501, once): `held` no case newly incomplete, worst tick ratio 1.00; `movers` M-1 to M-7 pass.
+  The seed is spent.
+
+**What remains of B-425.** Two mechanisms are now traced: a queue taken for a standoff (fixed by (b)) and a yield
+renewed by friends streaming past (round 2 ends it, but the continuation then releases waiting units in the surround
+crush too early). The design question for a later round is a yield that remembers the friend it yields to, which is
+hashed state (a checksum schema step) and so needs its own plan step; recorded in Q0272. Numbers: Q0272 filed; B-430
+not used (released); test seeds 9,700,500 and 9,700,501 spent.
