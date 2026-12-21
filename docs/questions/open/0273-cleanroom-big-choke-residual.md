@@ -24,3 +24,5 @@ Options:
 - **(c)** Revert to the previous round (worst 30, overlap 0.889).
 
 ## Answer
+
+(a) (owner, 2026-12-21).
