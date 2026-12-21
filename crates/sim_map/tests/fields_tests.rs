@@ -1023,7 +1023,7 @@ fn holder_gaps_admit_exact_fits_and_refuse_narrower_ones_at_every_radius() -> Te
 #[test]
 fn no_gap_between_holders_narrower_than_the_class_is_believed_open() -> TestResult {
     let tolerance = f64::from(CLEARANCE_TOLERANCE) / 64.0;
-    let mut state = 0x0b44_1u64;
+    let mut state = 0x0000_b441_u64;
     let mut next = || {
         state = state
             .wrapping_mul(6_364_136_223_846_793_005)

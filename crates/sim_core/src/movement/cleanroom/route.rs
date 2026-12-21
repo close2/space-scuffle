@@ -855,7 +855,7 @@ fn changed_holders(old: &[HolderStamp], new: &[HolderStamp]) -> Vec<HolderStamp>
                 out.push(*a);
                 i += 1;
             }
-            (Some(_), Some(b)) | (None, Some(b)) => {
+            (Some(_) | None, Some(b)) => {
                 out.push(*b);
                 j += 1;
             }
@@ -920,7 +920,7 @@ mod tests {
             changed_holders(&old, &new),
             vec![holder(1, 1), holder(3, 3), holder(4, 4), holder(4, 5)]
         );
-        assert!(changed_holders(&old, &old).is_empty());
+        assert_eq!(changed_holders(&old, &old), Vec::new());
         assert_eq!(changed_holders(&[], &old), old.to_vec());
         assert_eq!(changed_holders(&old, &[]), old.to_vec());
     }

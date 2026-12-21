@@ -2942,7 +2942,48 @@ apart from WP-C8b's, which runs beside it. Test-support and tests only, per (d)'
       posts whose bodies leave 0.396 therefore leave a believed gap that a crest now opens to radius 0.375. This is
       **B-441** (open; proposed fix: a conservative holder stamp), not tuned here.
   - `golden_replay_cleanroom` and every other golden replay pass unchanged, so nothing was re-recorded.
-- Numbers: B-439 and Q0277 used; no seed and no schema number. A24-C8c-6 (`cleanroom-b439`) uses B-441.
+- **A24-C8c-7. B-441 fixed** (2026-12-21, branch `cleanroom-int` round int-7, on the B-439 merge `634b2b7b`;
+  orchestrator's decision: fix before the switch, recorded here, no new amendment).
+  - *Cause (trace).* The belief walled a holder's lattice points strictly inside `collision radius − 0.04` (the
+    prototype's rule) and measured distance to those points. A holder is the one belief wall that is not
+    lattice-aligned, and its stamped points can lie up to a lattice half-diagonal inside the disc. So the believed
+    gap between two holders could exceed the bodies' gap by the 0.08 shrink plus up to about 0.35 of
+    rasterisation. A scratch model of the field (two discs, 12 orientations and offsets) shows even a full-radius
+    point stamp believes a 0.396 gap open to a 0.375 class in 4 of 12 placements, and only a stamp about 0.18 wider
+    than the body refuses it, which then also refuses exact fits. Validation 20261219 `blocked` hit it once B-439's
+    crests opened the believed gap.
+  - *Fix.* `HolderStamp.radius` is the body's collision radius (`HOLDER_STAMP_SHRINK` is deleted). The mask still
+    walls the points strictly inside it, and `WallDistanceField::build_with_holders` lowers every open point and
+    every edge midpoint within a reach of a disc to `⌊64·(|p − c| − r)⌋`, the exact distance to the disc. Every
+    stored value then underestimates the true walls, holders included, as for terrain. The route passes as reach
+    the largest class clearance + `FIELD_WALL_FADE` + `DIRTY_SLACK` (the graph's dirty pad), and it marks the
+    tiles near each added or removed holder dirty (`TileGrid::add_disc_tiles`), since a small disc may wall no
+    point. No constant was tuned.
+  - *Exact-fit rule, as B-439.* Two holders whose bodies leave exactly `2r` along an axis, with the midline on the
+    eighth-unit grid, pass at radii 0.375, 0.5, 0.625, 0.75 and 1.0; a quarter narrower is refused; any gap narrower
+    than `2r` by more than twice `CLEARANCE_TOLERANCE` is refused in every direction and offset (48 random cases
+    and the 20261219 posts). Tests: `fields_tests.rs` `holder_gaps_admit_exact_fits_and_refuse_narrower_ones_at_every_radius`,
+    `no_gap_between_holders_narrower_than_the_class_is_believed_open`, `holder_discs_are_measured_exactly_within_the_reach`;
+    `cleanroom_route_tests.rs` `labels_after_holder_changes_equal_the_flood` (holders that wall no lattice point);
+    unit tests of the tile marking and the holder diff. Each new test fails without the change it pins.
+  - *Harness, once per set and arm* (`off`, `catalog`, split; raw outputs `~/scratch/cleanroom-int/r7/`: `pre/` =
+    int-6 + B-439, `bars/` = + B-441). B-439 alone (int-6 → pre) changed `tricky` (`t_holdchoke`, `t_enemies`),
+    20261219 (the `blocked` timeout; surround, head-on and fog worst-unit figures) and 9,600,003 split (one
+    `blocked` case 188 → 199 ticks, one flip). B-441 (pre → r7) changed `dev`, `tricky` and all five validation
+    seeds; `p23`, `movers`, `orders` and `big` are byte-identical. 20261219 `blocked {"n":6,"gap":1.146}`: 500
+    (timed out, stuck 435) → 146 ticks (int-6: 147); 9,600,003 split's B-439 case returns to 188 ticks, no flip;
+    `t_plug` stuck 62 → 0; the firing family (its foes hold position) moves in both directions case by case
+    (dev stuck 135 → 111).
+  - *Bars.* Every Amendment 6 (a) row on `dev` and the five seeds in all three arms: only the known misses
+    (Q0269 (a) 9,600,004 `off` fill; Q0275 (a) 9,600,003 fill in `catalog`/split), exactly as int-6. Firm rules:
+    pushed out 0, holder moved 0 everywhere. Adversarial: the known `t_xcross {"n":12,"typeB":"brute"}` (Q0264 (a))
+    and split `t_mixed` (Q0275 (a)), and **one new miss: `t_holdchoke` worst unit 7 against the cap 4** in all
+    arms (completions and time hold). Each side of the post leaves 0.875 for a 0.75 body; the old belief read 0.5
+    of clearance at the corridor's best point, the true 0.375 is read now. **T-A3a** (asserted since Amendment 24
+    (e)) no longer holds: 4.07 → 4.03 (was 4.95 → 8.39; exact measure at the old radius 4.18 → 5.24). Both are filed
+    in **Q0280** with default (a): a known K-1 miss, and T-A3a recorded like T-A3b. Nothing tuned.
+  - `golden_replay_cleanroom` and every other golden replay pass unchanged, so nothing was re-recorded.
+- Numbers: B-439 and Q0277 used; no seed and no schema number. A24-C8c-6 (`cleanroom-b439`) uses B-441. A24-C8c-7 (`cleanroom-int`) uses Q0280.
 
 ## Amendment 25 (WP-C8a round 2, 2026-12-21, branch `cleanroom-c8a2`, from `cleanroom-c8a` `e762ebf7`): the two S-C14 misses traced, B-435 fixed, one cost round
 
