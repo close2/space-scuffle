@@ -524,7 +524,7 @@ fn scan_neighbours(
             scan.hit_any = true;
             scan.hit_hard |= hard;
             scan.yield_to |=
-                kind == Kind::Soft { pushable: false } && yields_to(unit, memory, o, distance);
+                kind == Kind::Soft { pushable: false } && yields_to(unit, memory, o, distance)?;
         }
         let flags = (u8::from(pushable) * PUSHABLE)
             | (u8::from(oncoming) * ONCOMING)
@@ -539,24 +539,41 @@ fn scan_neighbours(
 /// a gap a body fits exactly (D-5′: its corridor is a single line) neither can side-step, and
 /// neither opens a Bug episode (no hard body), so neither is ever trapped. The standoff is
 /// broken by precedence: the higher push priority goes first, on a tie the lower entity id.
-/// The unit without precedence yields when both have stalled for more than
-/// [`YIELD_STALL_TICKS`] while touching, and keeps yielding (it waited last tick) as long as
-/// the friend still moves, still touches and still blocks it. A waiting unit is a pushable
-/// body, so the friend shoulders it aside and goes through first; the yielder follows once the
-/// friend no longer blocks its run.
+/// The unit without precedence begins to yield when both have stalled for more than
+/// [`YIELD_STALL_TICKS`] while touching and each blocks the other's straight run
+/// ([`blocks_run_of`], Amendment 22 (b), B-425: a follower behind a friend going the same way
+/// does not block it, so a queue is no standoff). It keeps yielding (it waited last tick) as
+/// long as the friend still moves, still touches and still blocks it. A waiting unit is a
+/// pushable body, so the friend shoulders it aside and goes through first; the yielder follows
+/// once the friend no longer blocks its run.
 fn yields_to(
     unit: &SteerUnit,
     memory: &CleanroomMemory,
     o: &SnapshotBody,
     distance: SimScalar,
-) -> bool {
+) -> Result<bool, CleanroomMathError> {
     let moving_friend = o.owner == unit.owner && o.mode == CleanroomMode::Move;
     let touching = distance < unit.radius + o.radius + YIELD_CONTACT_MARGIN;
     let precedes = (o.push_priority, std::cmp::Reverse(o.id.0))
         > (unit.push_priority, std::cmp::Reverse(unit.id.0));
-    let standoff = memory.blocked > YIELD_STALL_TICKS && o.blocked > YIELD_STALL_TICKS;
-    let yielding = memory.mode == CleanroomMode::Wait;
-    moving_friend && touching && precedes && (standoff || yielding)
+    if !(moving_friend && touching && precedes) {
+        return Ok(false);
+    }
+    if memory.mode == CleanroomMode::Wait {
+        return Ok(true);
+    }
+    let stalled = memory.blocked > YIELD_STALL_TICKS && o.blocked > YIELD_STALL_TICKS;
+    Ok(stalled && blocks_run_of(unit, o)?)
+}
+
+/// Whether `unit` lies in the straight run of the friend `o`: the truncated test of
+/// [`scan_neighbours`] from `o` along its intent, at the blocking radius [`classify`] gives a
+/// friend (both radii + [`WALK_AROUND_MARGIN`]). Touching friends only, so the run's reach does
+/// not limit it (Amendment 22 (b)).
+fn blocks_run_of(unit: &SteerUnit, o: &SnapshotBody) -> Result<bool, CleanroomMathError> {
+    let back = unit.position - o.position;
+    let radius = unit.radius + o.radius + WALK_AROUND_MARGIN;
+    Ok(truncated_hit(back, o.intent_direction, radius)?.is_some())
 }
 
 /// Speed matching behind a same-direction friend (CR-§3.3 "Follow", D-ε4).
@@ -1090,6 +1107,33 @@ mod tests {
         // Without a standoff (the friend has not stalled) and without a yield to keep, no wait.
         let mut memory = stalled_memory;
         assert_ne!(run(&u, &mut memory, &[moving])?, SteerOutcome::Wait);
+        Ok(())
+    }
+
+    /// Amendment 22 (B-425): a yield begins only when each friend blocks the other's run. A
+    /// follower behind a stalled friend of precedence going the same way does not yield (the
+    /// friend's run is free of it); a friend crossing its run, whose own run it blocks, is a
+    /// standoff and it yields.
+    #[test]
+    fn a_queue_is_no_standoff_but_a_crossing_is() -> TestResult {
+        let stalled = YIELD_STALL_TICKS + 1;
+        let stalled_memory = CleanroomMemory {
+            mode: CleanroomMode::Move,
+            blocked: stalled,
+            ..CleanroomMemory::default()
+        };
+        let mut u = unit(at(9000, 15000));
+        u.id = EntityId(3);
+        let mut ahead = body(2, 0, at(9700, 15000), CleanroomMode::Move);
+        ahead.intent_direction = SimVec2::X_AXIS;
+        ahead.blocked = stalled;
+        let mut memory = stalled_memory;
+        assert_ne!(run(&u, &mut memory, &[ahead])?, SteerOutcome::Wait);
+        let mut across = body(2, 0, at(9400, 15450), CleanroomMode::Move);
+        across.intent_direction = -SimVec2::Y_AXIS;
+        across.blocked = stalled;
+        let mut memory = stalled_memory;
+        assert_eq!(run(&u, &mut memory, &[across])?, SteerOutcome::Wait);
         Ok(())
     }
 
