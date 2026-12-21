@@ -2052,3 +2052,23 @@ runs once per arm. No test seed is run.
 - **Y-3.** Every golden replay passes. If `golden_replay_cleanroom` moves, it is re-recorded once on the frozen build.
 - **Stop rule.** A miss is recorded with its trace and nothing is tuned. Q0269 then asks the owner, with the default
   to keep the fix if Y-1 holds.
+
+### (d) Verdict (frozen build `3d4c77bb`; evidence §12)
+
+**B-417 is fixed.** The development set's surround `{"mortal":true}` case goes from an enemy overlap of 0.143 to
+0.000 under catalog and split. Every Amendment 6 (a) bar holds on every set and arm, except one by 0.3 %. The stop
+rule fired on two small misses. Both were traced, nothing was tuned, and Q0269 asks the owner (default (a): keep
+the fix).
+
+- **Y-1:** one miss. Validation seed 9,600,004 in the `off` arm has a summed surround fill time of 55.9 s, against a
+  cap of 55.8 s. Catalog and split pass. In the one case whose fill time rose, the fixed build ends with one more
+  attacker than the reference (47 against 46). That moves the 90 % mark by one attacker, and from tick 475 the fixed
+  build has more attackers at every sample. It is a measurement effect, not a slowdown.
+- **Y-2:** families with no immovable enemy, `p23`, `tricky` and `big` are byte-identical. In surround, no case
+  finishes later. Enemy overlap falls or stays the same in every case but one, which rises from 0.004 to 0.007: a
+  moving unit the rule does not touch, reached by a different path. Firing does not change.
+- **Y-3:** every golden replay passes unchanged; `golden_replay_cleanroom` is not re-recorded.
+- **big_choke** (worst 24 against 13, max overlap 0.857 against 0.728 since `cleanroom-int` round 2) has a different
+  cause. With the yield switched off, the scene reproduces WP-C5b-2 exactly, so B-414's yield alone causes it. It is
+  recorded as **B-425** (open, no bar). This amendment does not touch the scene, which has no enemies.
+- Numbers: Q0269 filed; B-425 used; no test seed run (9,700,400 onward stays unspent).

@@ -1497,3 +1497,110 @@ big_fog   cases=1 incomplete=0 rev/1k=6.32 revMax=67 flips/1k=10.25 wall/1k=63.4
 
 Prototype reference (unchanged, §P-1.3 tile arm): `big_choke` 3,835 ticks, 400/400 through; `big_fog` 2,444 ticks,
 120/120 arrived. The wall-clock times were 139 s (`Cleanroom`) and 254 s (`Horizon`) at a load of about 140.
+
+## 12. B-417: an immovable enemy is terrain in the pinned pass (branch `cleanroom-wp12`, plan Amendment 21, frozen build `3d4c77bb`)
+
+Sections 9 to 11 are reserved for WP-C6b, WP-C7b and WP-C7c (parallel branches). Reference: `cleanroom-int` round 2
+(`ac395f0d`), whose lines are in `~/scratch/cleanroom-int/r2/run`. Each set ran once per arm (release harness, `--jobs 4`).
+No test seed was run.
+
+### 12.1 Trace (before the fix)
+
+`surround {"mortal":true}` (development set, `--loco catalog`). The enemy overlap first passes 0.02 at tick 327 and peaks
+at 0.143 at tick 331. The pair is always foe 3 (`dummy`, immobile) and runner 89. Runner 89 has been in mode `Wait`
+since tick 322: it yields to runner 40, which stands behind it, Move, assigned to row 3 of another target. Its neighbours
+at tick 330: foe 3 at 1.212 (sum 1.375), runner 40 at 0.744 (sum 0.75, Move), and two anchored attackers. Runner 89 moves
+about 0.03 a tick towards the foe while waiting. This is contact displacement: it has no steering velocity of its own.
+
+### 12.2 Y-1: bars
+
+Amendment 6 (a) bars without surround and firing (`tools/bars.py` of `cleanroom-wp8`), all 18 set/arm pairs pass:
+
+```
+## off
+dev       choke rev 0.77 worst 1 maxOv 0.291 flow min ratio 0.982 | headon 0.25/2 | fog 0.00/0 | blocked detour 1.051 | pass
+20261219  choke rev 0.53 worst 2 maxOv 0.316 flow min ratio 0.946 | headon 0.72/4 | fog 0.56/3 | blocked detour 1.148 | pass
+9600001   choke rev 0.45 worst 2 maxOv 0.320 flow min ratio 0.938 | headon 0.70/3 | fog 0.41/4 | blocked detour 1.085 | pass
+9600002   choke rev 0.52 worst 2 maxOv 0.287 flow min ratio 0.963 | headon 0.64/3 | fog 0.37/2 | blocked detour 1.082 | pass
+9600003   choke rev 0.70 worst 3 maxOv 0.323 flow min ratio 0.919 | headon 0.74/4 | fog 0.59/2 | blocked detour 1.125 | pass
+9600004   choke rev 0.38 worst 2 maxOv 0.317 flow min ratio 0.953 | headon 0.58/2 | fog 0.61/4 | blocked detour 1.031 | pass
+FAILS: none
+## catalog
+dev       choke rev 0.77 worst 1 maxOv 0.291 flow min ratio 0.982 | headon 0.20/1 | fog 0.00/0 | blocked detour 1.051 | pass
+20261219  choke rev 0.52 worst 2 maxOv 0.316 flow min ratio 0.946 | headon 0.72/4 | fog 0.48/2 | blocked detour 1.148 | pass
+9600001   choke rev 0.45 worst 2 maxOv 0.320 flow min ratio 0.938 | headon 0.73/3 | fog 0.54/4 | blocked detour 1.085 | pass
+9600002   choke rev 0.58 worst 2 maxOv 0.287 flow min ratio 0.963 | headon 0.60/3 | fog 0.26/2 | blocked detour 1.082 | pass
+9600003   choke rev 0.69 worst 3 maxOv 0.323 flow min ratio 0.919 | headon 0.72/3 | fog 0.66/2 | blocked detour 1.125 | pass
+9600004   choke rev 0.38 worst 2 maxOv 0.317 flow min ratio 0.953 | headon 0.58/2 | fog 0.75/4 | blocked detour 1.031 | pass
+FAILS: none
+## split
+dev       choke rev 0.77 worst 1 maxOv 0.291 flow min ratio 0.982 | headon 0.20/1 | fog 0.00/0 | blocked detour 1.051 | pass
+20261219  choke rev 0.57 worst 2 maxOv 0.316 flow min ratio 0.946 | headon 0.72/4 | fog 0.36/2 | blocked detour 1.148 | pass
+9600001   choke rev 0.41 worst 2 maxOv 0.320 flow min ratio 0.938 | headon 0.70/3 | fog 0.54/4 | blocked detour 1.085 | pass
+9600002   choke rev 0.53 worst 2 maxOv 0.287 flow min ratio 0.963 | headon 0.59/3 | fog 0.52/2 | blocked detour 1.082 | pass
+9600003   choke rev 0.75 worst 3 maxOv 0.323 flow min ratio 0.952 | headon 0.75/3 | fog 0.57/2 | blocked detour 1.125 | pass
+9600004   choke rev 0.43 worst 2 maxOv 0.317 flow min ratio 0.953 | headon 0.58/2 | fog 0.62/3 | blocked detour 1.03 | pass
+FAILS: none
+```
+
+Surround and firing rows (arm, set; surround unfinished · rev/1k · attackers (prototype) · fill sum (prototype) · enemyOv ·
+maxOv · worst | firing unfinished · rev/1k · worst):
+
+```
+off     dev       sur 0 · 3.97 · 64 (proto 58) · 10.3 (proto 9.3) · 0.000 · 0.252 · 14 | fir 0 · 0.26 · 1 | pass
+off     20261219  sur 0 · 2.79 · 288 (proto 293) · 52.8 (proto 53.6) · 0.017 · 0.253 · 25 | fir 0 · 0.50 · 4 | pass
+off     9600001   sur 0 · 2.63 · 370 (proto 373) · 50.0 (proto 50.9) · 0.013 · 0.272 · 32 | fir 0 · 0.64 · 5 | pass
+off     9600002   sur 0 · 2.56 · 269 (proto 276) · 51.6 (proto 54.3) · 0.000 · 0.288 · 27 | fir 2 · 0.69 · 9 | pass
+off     9600003   sur 0 · 5.79 · 268 (proto 276) · 59.1 (proto 59.1) · 0.082 · 0.360 · 42 | fir 0 · 0.40 · 5 | pass
+off     9600004   sur 0 · 2.46 · 285 (proto 290) · 55.9 (proto 48.5) · 0.013 · 0.226 · 27 | fir 0 · 0.49 · 5 | FAIL fill
+catalog dev       sur 0 · 4.25 · 66 (proto 58) · 9.8 (proto 9.3) · 0.000 · 0.302 · 13 | fir 0 · 0.26 · 1 | pass
+catalog 20261219  sur 0 · 2.81 · 283 (proto 293) · 52.2 (proto 53.6) · 0.017 · 0.233 · 25 | fir 0 · 0.56 · 6 | pass
+catalog 9600001   sur 0 · 2.59 · 369 (proto 373) · 49.5 (proto 50.9) · 0.013 · 0.272 · 32 | fir 0 · 0.68 · 5 | pass
+catalog 9600002   sur 0 · 2.63 · 271 (proto 276) · 52.3 (proto 54.3) · 0.000 · 0.217 · 27 | fir 2 · 0.76 · 10 | pass
+catalog 9600003   sur 0 · 5.80 · 270 (proto 276) · 60.1 (proto 59.1) · 0.082 · 0.347 · 42 | fir 0 · 0.42 · 5 | pass
+catalog 9600004   sur 0 · 2.36 · 285 (proto 290) · 55.6 (proto 48.5) · 0.013 · 0.226 · 27 | fir 0 · 0.47 · 6 | pass
+split   dev       sur 0 · 4.25 · 66 (proto 58) · 9.8 (proto 9.3) · 0.000 · 0.302 · 13 | fir 0 · 0.26 · 1 | pass
+split   20261219  sur 0 · 2.81 · 283 (proto 293) · 52.2 (proto 53.6) · 0.017 · 0.233 · 25 | fir 0 · 0.50 · 5 | pass
+split   9600001   sur 0 · 2.59 · 369 (proto 373) · 49.5 (proto 50.9) · 0.013 · 0.272 · 32 | fir 0 · 0.69 · 6 | pass
+split   9600002   sur 0 · 2.63 · 271 (proto 276) · 52.3 (proto 54.3) · 0.000 · 0.217 · 27 | fir 2 · 0.67 · 21 | pass
+split   9600003   sur 0 · 5.80 · 270 (proto 276) · 60.1 (proto 59.1) · 0.082 · 0.347 · 42 | fir 0 · 0.45 · 5 | pass
+split   9600004   sur 0 · 2.36 · 285 (proto 290) · 55.6 (proto 48.5) · 0.013 · 0.226 · 27 | fir 0 · 0.45 · 6 | pass
+```
+
+The development surround case now passes in every arm (0.143 → 0.000 under catalog and split). **One miss:** 9,600,004
+`off`, fill 55.9 s against the cap of 55.8 s (1.15 × 48.5 s). The reference read 54.5 s.
+
+### 12.3 Y-2: no regression
+
+`dev` off, `p23`, `tricky` and `big` (off and catalog) are byte-identical to the reference. On every set, only surround
+lines differ. No case finishes later and no case stops finishing. Every case's enemy overlap is equal or lower,
+except for one case on 9,600,004 (`{"n":70,"m":4,…,"seed":285927}`, catalog and split, 0.004 → 0.007). That is a miss
+of the pre-registered rule. Per-case list: `~/scratch/cleanroom-wp12/y2.txt`.
+
+### 12.4 The two misses traced
+
+Each case was run with the fix on, and again with it switched off by a temporary switch that was never committed.
+
+- **Fill, `{"n":94,"m":6,"sp":5.47,"type":"blade","seed":154243}`, `off` (9.6 → 11.2 s).** Attackers every 25 ticks, without
+  the fix → with it: equal up to tick 300; 32/31, 37/36 and 43/42 at ticks 325, 375 and 450; then 43/46, 44/46 and 45/46 at
+  ticks 475 to 525, and 46/47 to the end. The fill time runs from first contact to 90 % of the end count. With one more
+  attacker at the end, the mark moves from 42 to 43, and 43 is reached at tick 475 instead of 42 at tick 425. Units are not
+  filling slower: from tick 475 the fixed build has more attackers at every sample. The case's enemy overlap falls from
+  0.032 to 0.005. Without the fix, its maximum is a waiting runner pressed into an immobile foe at tick 307: B-417's
+  mechanism again.
+- **Overlap, `seed 285927`, catalog (0.004 → 0.007).** The new maximum is runner 45 in mode Move against an immobile foe
+  at tick 210. A moving unit already gives way to an immovable enemy alone in every pass, and the new rule does not apply
+  to it. The run reached that state by a different path after the fix changed an earlier tick.
+
+### 12.5 Y-3 and checks
+
+`sim_core` lib: 904 pass, 2 ignored. That count includes the new
+`contact::a_friend_never_presses_a_still_unit_back_into_an_immovable_enemy`, which by hand computation leaves the unit about 0.11 deep inside the enemy without the fix.
+All 18 `cleanroom_*` test files pass, and `golden_replay_tests` 9/9 pass unchanged, so nothing was re-recorded.
+
+### 12.6 big_choke (information, B-425)
+
+`big_choke`'s figures since `cleanroom-int` round 2 are 3,860 ticks, worst 24 and maxOv 0.857; WP-C5b-2 had 3,847, 13 and 0.728.
+With the yield (`steer::yields_to`) switched off by a temporary switch, the scene gives exactly 3,847 ticks, rev 617, worst 13,
+maxOv 0.728 and 400/400. `big_fog` does not change. So the yield alone causes it. This fix does not touch the scene (no
+enemies; byte-identical), and the scene is recorded as B-425.
