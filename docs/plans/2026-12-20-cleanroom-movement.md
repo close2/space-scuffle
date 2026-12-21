@@ -552,6 +552,7 @@ only (25 ticks/s); (c) a stricter bar (no more instructions than `Horizon`). Fil
 | Deviations | D-ε1 … D-ε6 (Q0052 addendum 2026-12-20) | — |
 | Seeds | validation 20261219, 9,600,001–9,600,004; test 9,700,001 onward, two per round | — |
 | Amendments 18–19 | Q0267 (air contact rule); B-421 (generic gates, route outcomes), B-422 (flock rule, `SeparationRadius`), B-426 (WP-C6b as built: a jumper stalls where every landing is refused); test seeds 9,700,300 (WP-C6b M-8, spent), 9,700,301 (WP-C7b O-9) | B-419 is Amendment 16's; Q0270 and B-427 (pre-assigned to WP-C6b, unused); WP-C7b as built (A19 (i)) adds B-428 (lattice-rounded task-leg goals) and B-429 (attack on a dead target never ended); 9,700,301 spent |
+| Amendment 24 (WP-C8 blueprint) | Q0274 (switch on the open questions' defaults); B-433–B-434 reserved for S-C11 classes; test seeds 9,700,800–9,700,801 proposed | no schema number (renumber at landing L-1) |
 
 **Amendment numbering (2026-12-20, branch `cleanroom-reply`).** Five branches each added an "Amendment 1" or
 "Amendment 2". They are numbered in merge order: 1 = P-0, 2 = P-1, 3 = WP-C1 (its "Amendment 1", decisions A1-n →
@@ -2553,3 +2554,247 @@ the stop rule's default keeps (b): its `big_choke` figures (off) are better than
   reference; no case incomplete. The seed is spent.
 
 Numbers: Amendment 23 and Q0273 used; B-430 not used (released); test seed 9,700,600 spent.
+
+## Amendment 24 (WP-C8 blueprint, 2026-12-21, branch `plan-cleanroom-c8`): making `Cleanroom` the default
+
+Amendments 22 and 23 belong to the parallel branches `cleanroom-wp15` (B-425 round 1, B-426) and `cleanroom-wp16`
+(B-425 cause 2, Q0272 (a)). This amendment was written from `cleanroom-int` `0167f854`: WP-C5, C5b, C6, C6b, C7,
+C7b and C7c are merged there, and nothing of this amendment is built. It turns the WP-C8 row of §7 into rounds of at
+most about one agent-day each. It records what is still open, how the switch is made, how the matrix and the
+showcase are restated, and the criteria and stop rules, all fixed before any WP-C8 measurement.
+
+### (a) Readiness audit
+
+**Prerequisites of the WP-C8 row** (§7: WP-C4, C6, C6b, C7, C7b, C7c, Q0261 or its default) are built and merged
+in `cleanroom-int` (STATE round 4). Two parallel branches must merge first:
+
+- `cleanroom-wp15`, Amendment 22. B-426 is fixed. B-425 round 1 is kept and round 2 was reverted.
+- `cleanroom-wp16`, Amendment 23. It adds the hashed `CleanroomMemory::yielding` field to schema 98's shape, so
+  every golden moves by one byte per entity.
+
+WP-C8 measures on the tree with both merged. The shape of the schema must be final before the golden replays are
+recorded.
+
+**Landing.** None of the clean-room code is on `origin/main` (`555d8e03`). `cleanroom-int` is 98 commits ahead.
+
+| Item | State | Effect on WP-C8, and where it is closed |
+|---|---|---|
+| **B-414, B-415, B-416, B-417, B-419, B-421, B-428, B-429** | fixed on clean-room branches (Amendments 14, 17, 19 (i), 21) | DESIGN rows say "fixed on branch …"; reworded to the `main` commit at landing L-1 ((c)) |
+| **B-426** | fixed on `cleanroom-wp15` (A22) | as above, after the merge |
+| **B-425** | open, no bar; `cleanroom-wp16` measures A23 under Q0272 (a) | WP-C8 does not wait for Y′-1, only for the merge of the build `cleanroom-wp16` keeps. `big_choke` is reported in WP-C8a, not gated |
+| **B-420** | does not reproduce on `cleanroom-int` | closed in WP-C8c with the merged tree's line |
+| **B-422** | open on every pipeline (`SeparationRadius`, flock rule); Q0267 (a) | unchanged by the switch. Its DESIGN row gains "under the default `Cleanroom`, air contact is Q0267 (a)" |
+| **B-430** | pre-assigned to `cleanroom-wp16` | as that branch reports |
+| **B-408 … B-411** | open (§13.2) | unchanged. B-408 is WP-C9's. Reported by the bar run, not gated (Amendment 6 (a)) |
+| **B-352** | open, deferred (Q0208 U-33). `Cleanroom` keeps the ramp rule (A18 (i)) | pipeline-independent. Not a WP-C8 item; its row is untouched |
+| B-418, B-423, B-424, B-427 released; B-431 batch diagnosis; B-432 unused (int round 4) | — | — |
+| **27 rows marked "planned: cleanroom movement"** (§13.1's 18, plus the 9 route rows WP-C4 marked: B-141, B-146, B-149, B-154, B-255, B-258, B-259, B-267, B-397) | open | WP-C8c ((c)) |
+| **Q0261** cost bar, default (a) | open. C-1 is met on the tree before WP-C6b and WP-C7b (A19-h5: 128² at 1.09×). It has not been judged on the merged tree, whose flyers and WP-C7b twins add work (A19-h6; O-8 partly met) | **blocking:** WP-C8a measures; S-C4 |
+| **Q0263** (a), P-3 criterion 1 at the noise floor | open | W-1 sums read under it; nothing to do |
+| **Q0264** (a), WP-C6 misses | open. W-6 is fixed (B-414). **W-3** (worker choke 1.168×) and **W-5** (`t_xcross {"n":12,"typeB":"brute"}` worst unit 5 against the adversarial cap of 4, repeated as X-3) persist | W-5 is an Amendment 6 (a) adversarial row, so "all bars of §9" counts it as passed **only under Q0264 (a)** (K-1) |
+| **Q0265** (a), standing enemies separate evenly; **Q0266** (a), an immovable enemy is terrain; **Q0267** (a), air contact | open | in force as built |
+| **Q0269** (a), 9,600,004 `off` surround fill 55.9 s against 55.8 s | open | a known miss allowed under its default (K-1) |
+| **Q0272** (a), a yield that remembers its friend | open; `cleanroom-wp16` builds it | merge first, as above. Q0273 is that branch's, filed only if Y′-1 misses |
+| **O-0** (A19-i7), not met as written | `dev`, `tricky` and validation differ in surround and `t_chase` (the wind-up gate, B-421 item 3, and B-429) | superseded by WP-C8a's full bar run on the merged tree (K-1) |
+| **O-8**, partly met | every row has a `Cleanroom` twin, but no cost judgement on the merged tree | WP-C8a (K-3) |
+| **Surround 9,600,003** | 1 unfinished (cap ≤ 1); fill sum 67.8 s against 1.15 × 59.1 = 67.97 s | at the edge. Judged by WP-C8a's run, never tuned |
+| **`t_chase` pushed-out 9** (A19-i7) | report only, as B-410. Read as a fleeing target leaving a swinging attacker's band | a firm-rule count. WP-C8a traces the tick of each of the 9 events. **Any one that is a push is S-C6** (K-2) |
+| **Deferred tests** | O-5's "target moved after it was lost" assertion; O-6's remembered-structure unit; `cleanroom_order_scenes_tests` asserting only `o_transport`'s ground parts; §8.4 T-A3 (look-ahead ablation on firing, A14-3), which WP-C7 was to re-register and did not | WP-C8a |
+| **A14-7** wall-distance rebuild spike (383 M instructions, about 66 ms, on 256² per belief change) | not measured under Q0261 (WP-C7 did not) | WP-C8a reports the worst tick, report only. Above 40 ms on a shipped map, the figure is added to Q0261 for the owner |
+| **`big_multi`** (A14-6, A16-5) | not ported | **out of WP-C8's scope** (scope decision, charter §8). A prototype scene with no bar; it returns with a lattice-exact port of the prototype's filter |
+| **`golden_replay_cleanroom`** | in every determinism job since WP-C5; S-C2 never fired | becomes the `Horizon` golden ((b) B-3) |
+| **Test seeds** | spent: 9,700,001–9,700,005, 9,700,200, 9,700,300, 9,700,301, and those of Amendments 22–23 | WP-C8's test tier: **9,700,800 and 9,700,801** (proposed here; the orchestrator confirms the range is free) |
+
+### (b) The switch
+
+- **B-1. What flips.** One data line: `contact.pipeline: Horizon` → `Cleanroom` in
+  `assets/catalog/movement_rules.ron`, plus its comment. No Rust branch changes, because the four hooks of §2.1
+  already branch on the selector. The shipped file already carries the `cleanroom: ( … )` section. From then on,
+  everything that reads the shipped catalogs plays `Cleanroom`: the game, the client, scenarios, the matrix, the
+  showcase, every golden except an explicit override, and the throughput rows without a `pipeline` field. No
+  client, `client_diagnostics` or `asset_baker` code names a pipeline (checked: no `MovementPipeline` there).
+- **B-2. `Horizon` and `Solver` stay selectable until WP-C10.** Their enum variants, rule sections and code are
+  kept and read only when selected. Tests that select them explicitly do not change: 30 test files name `Horizon`,
+  22 `Solver` or `Legacy`. A test that reaches `Horizon` **only through the shipped default** is classified by the
+  subject its `//!` states:
+  - **(P) pinned:** its subject is `Horizon` itself. It gets an explicit `Horizon` override.
+  - **(R) restated:** its subject is product behaviour (outcomes, timings, scenario events). It gets the new figure
+    and a one-line reason.
+  - **(B) broken behaviour:** S-C11.
+
+  The census comes from WP-C8b's dry run ((c)).
+- **B-3. The retiring pipeline stays covered.** `golden_replay_cleanroom.ron` is renamed `golden_replay_horizon.ron`
+  and its override becomes `Horizon`, recorded in the same single commit as the other goldens (B-6), so every
+  determinism job keeps one `Horizon` golden until WP-C10. The throughput rows `pipeline: Some(Cleanroom)` become
+  `Some(Horizon)` twins (the plain rows now run `Cleanroom`), so CI keeps measuring Q0261's ratio. WP-C10 deletes
+  both.
+- **B-4. D-ε1 … D-ε6 take effect** for the default pipeline. The Q0052 addendum says they "replace D-α, D-β and D-δ
+  when it becomes the default". `DESIGN.md` §3 gains a *Movement* paragraph: the default pipeline, the five layers,
+  D-ε1…ε6 in force. D-α, D-β and D-δ hold only for an explicitly selected `Horizon` or `Solver`, until WP-C10. The
+  Q0052 addendum gets a dated line "in force from `<commit>`", as its earlier "D-δ retired under `Gated`" line did.
+- **B-5. Checksum schema** (verified 2026-12-21):
+  - `origin/main` `555d8e03` has `CHECKSUM_SCHEMA_VERSION = 94`. The "main is at 84" of `~/scratch/briefs/common.md`
+    is stale.
+  - The branch carries **98, provisional and unlanded**. `heal-build` carries 95, provisional.
+  - 96 and 97 were the provisional numbers of `hz-wp111` and `hz-wp113`. They never landed, and §12.1's stop
+    released them.
+  - No other local branch has a number above 94.
+
+  **Rule:** the renumber happens **once, at landing L-1** of `cleanroom-int` as a non-default pipeline ((c)). It
+  takes `main`'s next free number at that moment: 95 if `heal-build` has not landed, else 96. The switch adds no
+  hashed state and needs no schema step. If the version number enters the hashed bytes, L-1's renumber re-records
+  the goldens and checksum pins for that constant only, in the renumber commit. That is a schema step like A10-2's,
+  not WP-C8's behaviour re-record. If the orchestrator lands L-1 together with WP-C8d, the renumber is made in
+  WP-C8d instead.
+- **B-6. The golden replay re-record: once, in WP-C8d, on the tree the orchestrator names** (WP-C8d's tip after
+  `git merge origin/main`):
+  1. With the flip applied, run `golden_replay_tests`. Each failing fixture names its first differing checkpoint
+     (`golden_replay_tests.rs`, "diverged at checkpoint").
+  2. For each fixture that moved, write a **first-difference trace**: per-tick checksums of the fixture's script
+     under `Horizon` (by override) and `Cleanroom`; the first differing tick *T*; at *T*, the entities whose
+     position, velocity, order or target differ; and one sentence on the layer that decided it (for example
+     "Cleanroom: arc commitment left; Horizon: frontier aim"). The tool is a small test-support function
+     `sim_fixtures::trace::first_difference`, which WP-C8b builds unless the harness's
+     `harness::permutation` first-difference code serves as is (WP-C8b decides and records which).
+  3. Record *T*, the entities and the cause per fixture in the evidence, then re-record **every** moved fixture in
+     **one** commit that names the evidence section. The fixtures are `golden_replay`, `_orders`, `_coven`,
+     `_swarm`, and the new `_horizon`, plus every checksum pin the census lists.
+  4. After that commit WP-C8 changes no behaviour (S-C13).
+- **B-7. Throughput.** CI's throughput job now runs `Cleanroom` on the plain rows (charter floor 25 ticks/s). The
+  figures of record (WP-C8a's quiet-host instruction counts) go to `DESIGN.md` §5 in WP-C8d.
+
+### (c) Restatement, rounds and gates
+
+**Principle: measure before the flip, on one binary, with two asset arms.**
+
+- **Arm H** is a copy of `assets/` with `pipeline: Horizon`, equal to the shipped tree today.
+- **Arm C** is the same copy with `pipeline: Cleanroom`.
+
+The tools already take the catalog directory: `matchup_trace --catalog-dir` and `route_trace --assets`. After the
+flip, the identity check S-C12 requires the flipped tree's default runs to equal arm C byte for byte.
+
+**Matrix** (`crates/sim_core/tests/fixtures/matchup_matrix.ron`: 69 battles, seeds of record 3203386110, 11, 22
+and 33, so 276 runs per arm). Both arms run with
+`matchup_trace --all-battles --out … --compare <arm H matrix.csv>` (Q0190 (a)). Each battle whose `expect` breaks
+under C on any seed of record is classified:
+
+- **F1, range.** Same winner on every seed of record, survivors outside the range. The new range is the minimum to
+  maximum of arm C over the four seeds of record. The claim is unchanged.
+- **F2, winner flip** on at least one seed of record, and **F3**, a time-out where H finished. Both are traced with
+  `matchup_trace --battle <b> --seeds 16 --reversals`, both arms (the seeds of record plus 16). The trace reports:
+  - the first tick at which the per-tick checksums differ;
+  - the first tick at which the set of units dealing damage differs, and each side's first death;
+  - attackers in range over time per side;
+  - reversals per side;
+  - any clean-room diagnostic, unsupported order or route outcome.
+
+  Classes:
+  - **F2-movement:** the flipped side engages with more or fewer attackers, or a better or worse concave, and its
+    units act as 5.0.14 units would. This is a minor deviation under charter §8. The claim and range are restated
+    from the seeds of record, and the flip is recorded with its trace.
+  - **F2-broken:** a unit stands or idles with a reachable enemy, walks away, never engages, sticks on a wall,
+    times out, or raises a diagnostic. This is a bug: B-433 is the first class and B-434 a second distinct one. The
+    battle gets `known_bug` and **S-C11** applies.
+
+  The 16 extra seeds are **reported only**: each arm's winner share over 20 seeds. Ranges come from the seeds of
+  record alone (Q0162).
+- The matrix's reversal total of record per arm feeds B-103's restatement. `Horizon`'s figure is 4,983.
+
+**Showcase.**
+
+- `route_trace --scenario scenarios/showcase.ron --ticks 3000` runs under both arms on the default seed and on the
+  nine seeds of B-103's figure (evidence `2026-12-15-solver-rows-under-horizon` §3). It reports the winner, the
+  lane fight's start, end and last death, the worker deaths, the hall's fall, reversals and give-ups. A changed
+  winner on the default seed is traced as F2.
+- The `battle` take's storyboard (`assets/captures/showcase.ron`) is re-timed from arm C's default seed. Its comment
+  block gains the new tick story, as every earlier movement change did (B-285).
+- `showcase_effects.ron` is played once under arm C. Each scene must spawn its effects.
+- WP-C8d renders both takes once on `lavapipe` (Q0250), as a queued `ss-run` unit. It records the scene ticks in
+  the evidence.
+
+**Census of shipped-default consumers** (dry run, WP-C8b). Apply the flip in a scratch commit that is never pushed
+or merged. Run `cargo test --workspace` as a queued unit under `flock ~/scratch/gate.lock`, and list every failing
+test by file, classified P / R / B ((b) B-2).
+
+**Superseded rows (WP-C8c).** Each of the 27 rows is measured on its own reproduction under arm C, and its recorded
+`Horizon` figure is kept beside it.
+
+- A **local movement** row **closes** when arm C meets the row's statement of 5.0.14 behaviour. Otherwise it is
+  **restated** with arm C's figures.
+- A **route** row (navmesh channel or funnel, which the default no longer uses) closes when the tile route on the
+  row's own layout meets the row's bar (for example ≤ 1.01 of the oracle for B-149 and B-154), or when a scene of
+  that layout shows no equivalent defect. Otherwise it is restated.
+- Closed rows say "closed for the default pipeline; holds for `Horizon` until WP-C10". No row stays "planned".
+
+**Rounds** (each at most about one agent-day; long runs go into queued `ss-run-<name>` units with a done marker;
+builders run `cargo gate quick` only, through `quick-then-pkg.sh`; package gates run only on the orchestrator's
+batch tip, Q0252):
+
+| Round | Who | Scope | Output |
+|---|---|---|---|
+| **int-5** | orchestrator | Merge `cleanroom-wp15` and `cleanroom-wp16` into `cleanroom-int` (after wp16's hand-back); quick gate | merged tree, the base of WP-C8a–c |
+| **L-1** | orchestrator | Land `cleanroom-int` on `main` as a **non-default** pipeline in the next batch: the schema renumber (B-5), "fixed on branch" rows reworded. Recommended before WP-C8d so that a red full gate is never confused with the switch. It may run beside WP-C8a–c | `main` carries `Cleanroom`, default unchanged |
+| **WP-C8a** (S) | builder | (1) One full bar run on the merged tree (queued unit): `dev`, `tricky`, `p23`, the five validation seeds, `movers`, `big`, every arm, once. (2) Cost C-1 (queued unit): `perf stat -e instructions:u`, (300 − 100) / 200 ticks, on every row and its `Horizon` twin; the worst tick of a structure placed and destroyed on 128² and 256². (3) The deferred tests of (a). (4) The `t_chase` push-out trace. (5) B-420's closing line | evidence §C8a: bar table, cost table, verdicts K-1–K-3 |
+| **WP-C8b** (S–M) | builder | Matrix and showcase in both arms (queued units), F1/F2/F3 classification with traces, the `first_difference` tool, the census dry run (queued unit), the draft restated ranges and storyboard ticks, kept in STATE and evidence, **not** in the fixtures | evidence §C8b, census list |
+| **WP-C8c** (S) | builder, beside WP-C8b (only evidence §C8c and DESIGN §4 rows) | The 27 superseded rows | rows closed or restated |
+| **WP-C8d** (S–M) | builder, from `cleanroom-int` after `git merge origin/main` (after L-1) | B-1 flip; B-3 twins; census P/R edits; matrix ranges and claims from WP-C8b; the storyboard re-timing; test tier 9,700,800–801 once; B-6 goldens once; DESIGN §3, §4 and §5, the Q0052 line, `test-gates.md`, plan README; the `lavapipe` showcase render as a queued unit; quick gate | the switch branch → batch → package gate on the batch tip → full gate on `main` before the push (orchestrator) |
+| WP-C8e | only if S-C11 fires | the fix under a new amendment, then WP-C8b again for the affected battles and tests, plus the full-matrix identity check | — |
+
+After WP-C8d lands and one batch landing is green, WP-C10 may start (D-13). WP-C9 depends on P-4 only.
+
+### (d) Pre-registered acceptance criteria and stop rules
+
+`Cleanroom` becomes the default only if every criterion holds on the frozen behaviour. That is WP-C8a's merged
+tree; WP-C8d adds no behaviour, which S-C12 checks.
+
+- **K-1, bars.** Every Amendment 6 (a) row holds on `dev` and on each validation seed in all three arms, as do the
+  WP-C7 surround and firing rows, the adversarial rows, `movers` M-1 to M-7 and `p23` X-1. The only misses allowed
+  are the ones already on record, each under its question's default:
+  - W-3 and W-5 / X-3 (Q0264 (a));
+  - 9,600,004 `off` fill (Q0269 (a)).
+
+  Any other miss is S-C14.
+- **K-2, firm rules.** Pushed out 0 and holder moved 0 in every case of every set. `t_chase` passes only if WP-C8a's
+  trace shows that each of its counts is a target leaving the band. A single push is S-C6.
+- **K-3, cost.** Q0261 (a) / C-1: every row's `Cleanroom` costs at most `Horizon` + 25 % instructions, the 400-unit
+  rows run at least 50 ticks/s, and every row at least 25 ticks/s. A miss is S-C4: no switch, and one more cost
+  round only under a new amendment naming the hot spot.
+- **K-4, test tier.** Seeds 9,700,800 and 9,700,801 are run once on the frozen build, arms `off` and `catalog`, and
+  reported verbatim. A new failure class is S-C5.
+- **K-5, matrix.** No arm-C run raises a clean-room diagnostic or an unsupported order, or times out where H
+  finished, without an F-class trace. Every broken `expect` is classified with its trace. Ranges come from the
+  seeds of record only. F2-broken is S-C11.
+- **K-6, showcase.** The `battle` take ends with a winner before its last scene, and its scenes have their events (a
+  fight, a march of survivors, an assault). The `effects` take spawns every effect its scenes ask for.
+  `showcase_storyboard_tests` and `showcase_tests` pass. A changed winner on the default seed is traced as F2.
+- **K-7, identity.** After the flip, the matrix CSV and the showcase `route_trace` summary on the default seed equal
+  arm C's byte for byte (S-C12).
+- **K-8, goldens and determinism.** Every moved fixture is re-recorded once, with its first-difference trace (B-6).
+  The determinism jobs pass on every target in debug and release (S-C2).
+- **K-9, rows.** Each of the 27 superseded rows has an arm-C measurement and a verdict.
+- **K-10, census.** Every failing test is classified. No test is deleted, ignored or loosened without its P or R
+  reason. A B is S-C11.
+- **K-11, charter.** The `wasm32-unknown-unknown` build, clippy, fmt, every C-check and the quick gate are green.
+  The package gate passes on the batch tip, and the full gate on `main` before the push.
+
+New stop rules (S-C1, S-C2, S-C4, S-C5 and S-C6 apply unchanged):
+
+- **S-C11.** A broken unit behaviour in the matrix, the showcase or the census (charter §8: a stall instead of
+  engaging a reachable target, a reachable order never completed, a clean-room diagnostic) means **no switch**.
+  Register it as B-433 (a second distinct class is B-434), mark the battle `known_bug`, and write the fix as
+  WP-C8e under a new amendment.
+- **S-C12.** If the identity check K-7 differs, stop: the flip changed more than the pipeline.
+- **S-C13.** The goldens are re-recorded once. Any behaviour change after WP-C8d's re-record commit is a stop, never
+  a second WP-C8 re-record. The change gets a new amendment, and its own re-record belongs to that amendment.
+- **S-C14.** A K-1 miss not on the known list follows S-C1: trace it and compare with the prototype, at most two
+  amendment rounds, then a P-step. Nothing is tuned inside WP-C8.
+- **Scope.** WP-C8a–d change only tests, test-support tools, fixtures, the one data line, docs and the twins. Any
+  other code change needs a new amendment.
+
+**Numbers.**
+
+- Amendment 24.
+- **Q0274** is filed: the switch is made while eight clean-room questions stand on their defaults, default (a).
+- **B-433 and B-434** are reserved for S-C11 classes, and released by WP-C8d if unused.
+- Test seeds 9,700,800–9,700,801 are proposed.
+- No schema number is used: the renumber is made at L-1 (B-5).
