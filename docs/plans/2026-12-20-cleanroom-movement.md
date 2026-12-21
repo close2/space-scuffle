@@ -2854,7 +2854,8 @@ rounds WP-C8b and WP-C8c build from the same base; this amendment touches only i
   16.5 s in every arm (identical line in `off`, `catalog` and split). Without it the set sums to 51.5 s (`catalog`)
   against the prototype's 51.4 s. The `off`→`catalog` difference of the sum (67.8 → 68.0) comes from other cases and
   is far inside the prototype's own noise: `node run.js sum held 9600003` with `eps` 1, 2 and 3 gives fill sums 56.3,
-  57.4 and 54.6 s (base 57.4), a range of 2.8 s.
+  58.5 and 54.6 s (base 57.4), a range of 3.9 s (corrected after the amendment's commit: the first text gave 57.4 for
+  `eps` 2 by a summing slip; the raw lines in `proto/` are unchanged).
 - **Why the case is slow.** The meter's fill time is (t90 − first contact) / 25, where t90 is the first tick with at
   least 90 % of the case's own peak of attackers. Rust's peak is **27** attackers; the prototype's is 25 (25–27 over
   `eps`). Anchored attackers over time (arm `off`, current tree): 20 at tick 287, 23 at 342, 24 at 434, 25 at 585,
