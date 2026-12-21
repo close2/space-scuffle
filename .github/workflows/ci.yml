@@ -16,24 +16,23 @@ env:
   SPACE_SCUFFLE_GPU_TEST_DRIVER: lavapipe
 
 jobs:
-  # The complete suite runs as three shards on three runners. `cargo gate full` with
-  # SPACE_SCUFFLE_GATE_SHARD=<k>/3 runs the targets crates/gate/suites.ron assigns to shard k
-  # (`shard: Some(k)`); shard 3 runs every unassigned target, clippy, the doc tests and the golden
+  # The complete suite runs as four shards on four runners. `cargo gate full` with
+  # SPACE_SCUFFLE_GATE_SHARD=<k>/4 runs the targets crates/gate/suites.ron assigns to shard k
+  # (`shard: Some(k)`); shard 4 runs every unassigned target, clippy, the doc tests and the golden
   # replays (crates/gate/src/shard.rs). On one 4-CPU runner the suite outgrew the 150-minute limit
-  # by 2026-11-27: about 100 min of tests on a typical runner, 1.6 times that on the slower ones
-  # this job is also served, and twice that when a flake repeats the run. By 2026-11-29 the suite
-  # had grown to about 135 min of tests; each shard holds about 45 min of them on a typical runner
-  # (crates/gate/suites.ron, the comment on `shard`).
+  # by 2026-11-27. On three, shard 3 took 143 minutes on 2026-12-21 (run 50883314904: 23 of build,
+  # 105 of tests), so a fourth was added; each shard is planned at no more than about 75 minutes on
+  # the slower runners (crates/gate/suites.ron, the comment on `shard`).
   check-and-test:
     name: Format, Clippy & Workspace Tests (Headless + Virtual GPU) (shard ${{ matrix.shard }})
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        shard: ["1/3", "2/3", "3/3"]
-    # A shard's tests take about 45 min on a typical runner; with setup, build and clippy, and room
-    # for the one repeat of a shard red only by a flake, 150 does not hide a real hang: each GPU run has its own 300 s limit on lavapipe in
-    # crates/client/tests/support/gpu_run.rs.
+        shard: ["1/4", "2/4", "3/4", "4/4"]
+    # A shard takes about 75 min on a slower runner and less on a faster one; with room for the one
+    # repeat of a shard red only by a flake, 150 does not hide a real hang: each GPU run has its own
+    # 300 s limit on lavapipe in crates/client/tests/support/gpu_run.rs.
     timeout-minutes: 150
 
     steps:
@@ -135,9 +134,9 @@ jobs:
       - name: Check formatting (cargo fmt)
         run: cargo fmt --all -- --check
 
-      # Once per push: shard 3 lints, the other shards only test.
+      # Once per push: the last shard lints, the other shards only test.
       - name: Lint workspace (cargo clippy)
-        if: matrix.shard == '3/3'
+        if: matrix.shard == '4/4'
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
       - name: Disk budget before the test build
@@ -152,7 +151,7 @@ jobs:
           fi
           echo "Disk budget: ${avail_gib} GiB free, ${need_gib} GiB required"
 
-      # The complete suite across the three shards: every test executable and doc test of the
+      # The complete suite across the four shards: every test executable and doc test of the
       # workspace, each executable with its thread cap from crates/gate/suites.ron, and the golden
       # replays (charter §4.3); each job of the matrix runs one shard of it. A plain
       # `cargo test --workspace` runs every executable at one thread per CPU, and then
