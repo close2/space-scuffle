@@ -2192,3 +2192,100 @@ the fix).
   cause. With the yield switched off, the scene reproduces WP-C5b-2 exactly, so B-414's yield alone causes it. It is
   recorded as **B-425** (open, no bar). This amendment does not touch the scene, which has no enemies.
 - Numbers: Q0269 filed; B-425 used; no test seed run (9,700,400 onward stays unspent).
+
+## Amendment 22 (B-425 and B-426, 2026-12-21, branch `cleanroom-wp15`): a queue is not a standoff; a jumper routes only across a seam it can land beyond
+
+Built from `cleanroom-int` `28aa465a` (WP-C6b merged). The parallel branch `cleanroom-wp14` (WP-C7b) owns Amendment 19's
+build; this amendment touches only the yield rule of `steer` and the jumper's route layer.
+
+### (a) B-425: trace and cause
+
+**Trace** (`big_choke`, `--loco off`, tree `28aa465a`; a temporary print in `steer::yields_to`, not committed). The run
+reproduces the register's figures (3,860 ticks, worst unit 24 reversals, maximum friend overlap 0.857). Over the run a
+unit yields on 3,380 unit-ticks: 75 yields begin (the stall condition) and 3,305 ticks continue one (the unit waited
+last tick). For each yielding tick the trace records the friend's intent against the unit's (`dot`) and whether the
+unit also stands in the friend's own straight run (`mutual`: the truncated test of `scan_neighbours`, from the friend
+along its intent, at the blocking radius `classify` uses):
+
+| friend's intent | not mutual | mutual |
+|---|---|---|
+| same way (dot > 0.5) | 2,639 | 640 |
+| across | 34 | 67 |
+| head-on (dot < −0.3) | 0 | 0 |
+
+So 81 % of the yielding is a follower yielding to the friend ahead of it in a same-direction queue, a friend whose run
+the follower does not block. In a dense choke every unit stalls for more than `YIELD_STALL_TICKS` and every friend
+ahead counts as a `Soft { pushable: false }` body (`classify`: stalled more than 12 ticks), so the rule fires down
+the whole queue. Waiting turns the follower into a pushable body, the units behind it shoulder it at 4 : 1
+(`mobility`, as in Amendment 21 (a)), it is pushed back and sideways, and it walks forward again once the friend
+ahead moves off: the reversals and the deeper overlaps of B-425. Amendment 17 (b) meant the rule for a standoff,
+two friends that block each other; a queue is not one, because the friend ahead loses nothing when the follower
+presses on.
+
+### (b) B-425: fix (steer, `yields_to`)
+
+A yield **begins** only in a standoff in the literal sense: the friend with precedence blocks the unit's straight run
+(already required) **and the unit blocks the friend's**: the unit lies in the friend's straight run along the
+friend's intent at the same blocking radius (unit radius + friend radius + `WALK_AROUND_MARGIN`). Once begun, a yield
+continues as Amendment 17 (b) states (the unit waited last tick and the friend still moves, touches and blocks it),
+so the yielder is not released while the friend shoulders it aside. Nothing else changes: precedence, the stall
+count, the contact margin and the continuation. The exact fit of B-414 is a head-on pair on one line, so each lies in
+the other's run and the yield still begins there. The rule reads only the snapshot (`intent_direction` is already a
+snapshot field), so no hashed state and no schema change. Test: `steer` unit tests (a follower behind a stalled
+friend of precedence going the same way does not yield; the head-on and across standoffs still yield).
+
+### (c) B-426: design (route class)
+
+**SC2 5.0.14.** The Reaper's cliff jumping is its mover's (`PathMode Jumper`, liberty `MoverData`), and its
+`CBehaviorJump` (liberty `BehaviorData:853-871`) begins a jump once the unit is in position, with a landing check
+(`LandCheckRadius`) and land adjustments; the sc2mapster page *Data/Behaviors/Jump* (secondary) describes the same
+fields. The path is planned by the jumper mover, so it leads the unit to a place where a jump starts and lands; a
+route that only a refused landing could complete is not one the engine plans. No source gives the engine's exact
+test; the rule below is the project's, built on the shipped landing rule.
+
+**Rule.** A cliff jumper routes on its own route layer, keyed by (route class, jump spec, terrain radius), instead
+of sharing the walkers' layer of its route class. Its terrain mask is `WallMask::terrain_for` of the route class,
+except that each cardinal cliff seam (an edge between two flat cells that ground walls and the route class opens) is
+kept open only if the **canonical crossing lands both ways**: from the seam's midpoint, a unit of that terrain radius
+standing touching the face on either side (centre one terrain radius plus 1/64 from the edge, on the edge's normal)
+and jumping straight across along the normal would be given a landing by the shipped rule (`cliff_jump::plan_jump`,
+the same function the jump uses). A seam that fails either way is walled for that layer, as it is for ground. Walkers
+keep their layer unchanged (they cross by walking; no landing applies), and so does every ground body. New `sim_map`
+API: `WallMask::terrain_for_with(map, class, seam)`, `terrain_for` with a predicate over the class's open cliff
+seams; `terrain_for(map, class)` equals `terrain_for_with(map, class, |_| true)`.
+
+So a route never aims across a seam whose landing the shipped rule refuses; the jumper's route walks it along the face
+to a seam it can cross, and the jump toward the route's look-ahead (A18-5, unchanged) then begins there. The test is
+direction-blind (the route field is undirected), so a seam that lands only one way is walled both ways: a jumper may
+take a longer way, never stand. Recorded limitation: only the perpendicular crossing at the seam's midpoint is
+tested; a diagonal approach near a convex corner may land where the canonical crossing does not (the jumper then
+walks one seam further) or be refused where it lands (the jumper keeps walking along the face towards its look-ahead
+and re-tries every tick, as today).
+
+### (d) Pre-registration (committed before any measurement of either fix; the trace in (a) is the diagnosis)
+
+Frozen build: the commit after this amendment that carries both fixes and their tests, named in (e). Reference: the
+same harness built at `28aa465a`. Arms: off, catalog, split (Amendment 17 (c)). Sets, each once per arm: `dev`, `p23`,
+`tricky`, the five validation seeds (20261219, 9,600,001–9,600,004), `movers` (off, catalog, split) and `big` (off and
+catalog; `Horizon` once for the movers' and big's references).
+
+- **Z-1 (B-425).** `big_choke` under `Cleanroom`, arm off: 400 of 400 arrive, ticks ≤ 3,860, worst unit ≤ 15 reversals,
+  maximum friend overlap ≤ 0.75.
+- **Z-2 (B-414 kept, X-1).** For `p23`'s four `t_mixed` cases in off and catalog: 14 of 14 arrive, `bigWentAround` 0,
+  `wallPen` ≤ 0.025; `cleanroom_locomotion_tests.rs` (the exact fits pass, the go-rounds go round) passes.
+- **Z-3 (no regression).** For each arm against the reference: no case incomplete that the reference completed; no
+  finished case of `dev`, the validation sets or `tricky` slower than 1.15× its reference ticks; per family, rev/1k and
+  flips/1k summed over `dev` and the five validation sets at most 1.2× the reference's (at most 0.05 where that is 0),
+  read by Q0263 (a); every Amendment 6 (a) bar and every WP-C7 bar that holds in the reference holds.
+- **Z-4 (B-417 kept).** `dev` surround `{"mortal":true}`: `enemyOv` ≤ 0.10 under catalog and split.
+- **Z-5 (B-426).** `m_jump_canyon`'s first leg goes back to row 26, (23.5, 26.5) → (31.5, 26.5), the reproduction. In
+  every arm: 6 of 6 arrive, no bad landing, and the number of jumps equals `Horizon`'s in the same scene (M-6). M-1 to
+  M-7 of Amendment 18 (f) all pass on `movers` in every arm. `cleanroom_movers_tests.rs` plays the restored scene.
+- **Z-6 (separation).** Every set without a jumper changes only through the yield: with B-426's commit alone on top of
+  the reference, `dev`, `p23`, `tricky`, the validation seeds and `big` are byte-identical to the reference (arm off).
+- **Z-7 (test seed 9,700,500, run once** on the frozen build and the reference, arms off and catalog): `held(9,700,500)`
+  under Z-3's rules and `movers` with that spawn seed under M-1 to M-7, reported verbatim; nothing is changed afterwards.
+- **Golden replays** all pass; `golden_replay_cleanroom` is re-recorded once on the frozen build only if it moves.
+- **Stop rule.** A miss is recorded with its trace and nothing is tuned; Q0272 then asks the owner, default: keep the
+  fixes if Z-2, Z-4 and Z-5 hold and the miss is a measured matchup or noise effect, and keep the bug open otherwise.
+  B-430 is reserved for a defect found on the way.
