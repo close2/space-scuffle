@@ -59,7 +59,10 @@ fn keep_supply(turn: &mut Turn<'_, '_>, strategy: &Strategy, building: &mut Buil
         .checked_add(coming)
         .unwrap_or(status.supply_max)
         .saturating_sub(status.supply_used);
-    if free < strategy.supply_margin {
+    let growth =
+        u64::from(status.supply_used.halves()) * u64::from(strategy.supply_ahead_percent) / 100;
+    let margin = u64::from(strategy.supply_margin.halves()) + growth;
+    if u64::from(free.halves()) < margin {
         building.make(turn, provider);
     }
 }
@@ -82,7 +85,10 @@ fn train_workers(turn: &mut Turn<'_, '_>, strategy: &Strategy) {
         .saturating_sub(u32::try_from(standing(turn, strategy)).unwrap_or(u32::MAX));
     let mut have =
         growing.saturating_add(u32::try_from(turn.workers().count()).unwrap_or(u32::MAX));
-    let wanted = strategy.workers.min(useful);
+    let useful = u64::from(useful) * u64::from(strategy.saturation_percent) / 100;
+    let wanted = strategy
+        .workers
+        .min(u32::try_from(useful).unwrap_or(u32::MAX));
     while have < wanted && crate::building::produce(turn, strategy.worker) {
         have += 1;
     }

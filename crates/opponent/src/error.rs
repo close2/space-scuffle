@@ -31,8 +31,8 @@ pub enum OpponentError {
         #[source]
         source: Box<ron::error::SpannedError>,
     },
-    /// A script declares a schema version this build does not read.
-    #[error("unsupported opponent script version {0}")]
+    /// A script or the levels file declares a schema version this build does not read.
+    #[error("unsupported opponent file version {0}")]
     Version(u32),
     /// A script names something the catalogs do not hold.
     #[error("opponent script names unknown {role} {slug:?}")]
@@ -53,6 +53,9 @@ pub enum OpponentError {
     /// A script holds a number outside its meaning, such as a count of zero.
     #[error("opponent script field {0} is out of range")]
     OutOfRange(&'static str),
+    /// A slot, or the levels file's default, names a strength level the file does not hold.
+    #[error("unknown opponent level {0:?}")]
+    UnknownLevel(String),
     /// A computer-controlled slot is not one of the scenario's players, or is named twice.
     #[error("opponent slot {0} is not a player of the scenario, or is listed twice")]
     Slot(u8),

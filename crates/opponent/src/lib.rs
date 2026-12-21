@@ -6,6 +6,7 @@
 //!
 //! # Parts
 //! - `script`: the authored RON script and its resolved form, [`Strategy`].
+//! - `level`: strength levels, which slow any strategy down.
 //! - `library`: scripts on disk and the scenario's [`OpponentSlot`]s.
 //! - `brain`: [`Opponent`], the state of one computer player, and the order of a decision.
 //! - `sight`: the only door to the world; it shows what the player may know.
@@ -32,6 +33,7 @@ mod error;
 mod expansion;
 mod forces;
 mod ground;
+mod level;
 mod library;
 mod script;
 mod search;
@@ -41,6 +43,7 @@ mod wave;
 
 pub use brain::Opponent;
 pub use error::OpponentError;
+pub use level::{Level, LevelSet, LEVELS_FILE, LEVELS_FORMAT_VERSION};
 pub use library::{
     load_opponents, LoadedOpponent, OpponentSlot, ScriptEntry, ScriptLibrary, SCRIPTS_DIRECTORY,
 };

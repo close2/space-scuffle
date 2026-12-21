@@ -44,6 +44,10 @@ pub struct OpponentScript {
     pub supply_provider: String,
     /// Free supply, in whole units, under which another provider is made.
     pub supply_margin: u32,
+    /// How much that margin grows with the used supply, in per cent of it, because a larger force
+    /// uses it up faster.
+    #[serde(default)]
+    pub supply_ahead_percent: u32,
     /// The structure that makes a gas node usable.
     pub extractor: String,
     /// Workers to keep at each finished extractor.
@@ -65,7 +69,8 @@ pub struct OpponentScript {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ScriptGoal {
-    /// Used supply, whole units, from which the goal counts. 0 is from the start.
+    /// Used supply, whole units, from which the goal is saved for. 0 is from the start. Goals are
+    /// listed in the order of their supply; one is taken earlier when the bank covers it twice.
     #[serde(default)]
     pub from_supply: u32,
     /// Slug of a structure, unit or upgrade.
@@ -188,14 +193,20 @@ pub struct Share {
 pub struct Strategy {
     /// Ticks between two decisions; at least 1.
     pub decision_ticks: u32,
+    /// Ticks an enemy must have been in sight before the army answers it.
+    pub reaction_ticks: u32,
     /// The unit that gathers and builds.
     pub worker: UnitTypeId,
     /// Workers to keep.
     pub workers: u32,
+    /// Share of the workers its bases could employ that it keeps at most, in per cent.
+    pub saturation_percent: u32,
     /// What is made when supply runs short.
     pub provider: Goal,
     /// Free supply under which another provider is made.
     pub supply_margin: Supply,
+    /// Growth of that margin with the used supply, in per cent.
+    pub supply_ahead_percent: u32,
     /// The structure that makes a gas node usable.
     pub extractor: UnitTypeId,
     /// Workers to keep at each finished extractor.
@@ -208,6 +219,10 @@ pub struct Strategy {
     pub army: Vec<Share>,
     /// What to do about bases that are lost.
     pub expansion: ExpansionPlan,
+    /// The most army supply to train.
+    pub army_supply: Supply,
+    /// The tick before which no wave leaves.
+    pub first_wave_tick: u32,
     /// When and how to fight.
     pub attack: AttackPlan,
     /// [`AttackPlan::defend_radius`] in world units.
@@ -217,7 +232,8 @@ pub struct Strategy {
 }
 
 impl OpponentScript {
-    /// Resolves and checks the script against `catalogs`.
+    /// Resolves and checks the script against `catalogs`, at full strength: `level` slows it
+    /// down.
     ///
     /// # Errors
     /// [`OpponentError::Version`], [`OpponentError::UnknownIdentity`],
@@ -260,16 +276,21 @@ impl OpponentScript {
             .collect::<Result<Vec<_>, _>>()?;
         Ok(Strategy {
             decision_ticks: self.decision_ticks,
+            reaction_ticks: 0,
             worker: worker.unit_type_id,
             workers: self.workers,
+            saturation_percent: 100,
             provider: type_goal(units, worker, "supply_provider", provider, 0, 1)?,
             supply_margin: whole_supply("supply_margin", self.supply_margin)?,
+            supply_ahead_percent: self.supply_ahead_percent,
             extractor: extractor.unit_type_id,
             gas_workers: self.gas_workers,
             gas_reserve: self.gas_reserve,
             goals,
             army,
             expansion: self.expansion,
+            army_supply: Supply::MAX,
+            first_wave_tick: 0,
             attack: self.attack,
             defend_radius: cells("attack.defend_radius", self.attack.defend_radius)?,
             stage_distance: cells("attack.stage_distance", self.attack.stage_distance)?,

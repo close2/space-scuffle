@@ -98,8 +98,9 @@ impl Building {
         resume_foundations(turn);
     }
 
-    /// Works through the goals in order. No new base is begun while the player is `pressed` by
-    /// enemies at home.
+    /// Works through the goals in order. The first unmet goal whose supply is not reached yet is
+    /// taken early once the bank covers it twice, so money never lies idle for want of supply. No
+    /// new base is begun while the player is `pressed` by enemies at home.
     pub fn pursue(
         &mut self,
         turn: &mut Turn<'_, '_>,
@@ -108,21 +109,39 @@ impl Building {
         pressed: bool,
     ) {
         let used = turn.sight.view.status.supply_used;
+        let mut early = false;
         for goal in &strategy.goals {
-            if goal.from_supply > used || (goal.new_base && pressed) {
+            if goal.new_base && pressed {
                 continue;
             }
             let have = progress(turn, ground, &self.expansion, goal);
+            if goal.from_supply > used {
+                // One that cannot be had for another reason than money lets the next one try.
+                if let Some(spare) = can_spare(turn, goal).filter(|_| have < goal.count && !early) {
+                    early = !spare || self.advance_goal(turn, strategy, ground, goal);
+                }
+                continue;
+            }
             for _ in have..goal.count {
-                let ordered = if goal.new_base {
-                    self.expand(turn, strategy, ground, goal)
-                } else {
-                    self.make(turn, goal)
-                };
-                if !ordered {
+                if !self.advance_goal(turn, strategy, ground, goal) {
                     break;
                 }
             }
+        }
+    }
+
+    /// Orders one more of what `goal` asks for, or saves for it. Returns whether it was ordered.
+    fn advance_goal(
+        &mut self,
+        turn: &mut Turn<'_, '_>,
+        strategy: &Strategy,
+        ground: &Ground,
+        goal: &Goal,
+    ) -> bool {
+        if goal.new_base {
+            self.expand(turn, strategy, ground, goal)
+        } else {
+            self.make(turn, goal)
         }
     }
 
@@ -392,6 +411,22 @@ fn price_of(turn: &Turn<'_, '_>, subject: CommandSubject) -> Option<Price> {
     turn.option(subject)
         .filter(|option| option.lock.is_none())
         .map(Price::from)
+}
+
+/// Whether what is left of the budget covers `goal`'s subject twice; `None` if it is locked or
+/// done.
+fn can_spare(turn: &Turn<'_, '_>, goal: &Goal) -> Option<bool> {
+    let subject = match (goal.subject, goal.recipe) {
+        (Subject::Type(kind), Recipe::Raise) => CommandSubject::Raise(kind),
+        (Subject::Type(kind), Recipe::Produce) => CommandSubject::Train(kind),
+        (Subject::Type(kind), _) => CommandSubject::Morph(kind),
+        (Subject::Upgrade(upgrade), _) => CommandSubject::Research(upgrade),
+    };
+    price_of(turn, subject).map(|price| {
+        let mut left = turn.budget;
+        left.take(price);
+        turn.budget.covers(price) && left.covers(price)
+    })
 }
 
 /// Whether `unit` could start a job now: finished, powered, and nothing in its queue.

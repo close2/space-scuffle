@@ -14,8 +14,8 @@
 #[path = "support/arena.rs"]
 mod arena;
 
-use arena::{assets_root, loadouts, map_with_free_fields, AnyError, Arena};
-use opponent::{Opponent, OpponentScript, ScriptLibrary, Subject};
+use arena::{assets_root, loadouts, map_with_free_fields, shipped_map, AnyError, Arena};
+use opponent::{LevelSet, Opponent, OpponentScript, ScriptLibrary, Subject};
 use sim_types::{
     EntityId, ForceView, PlayerCommand, PlayerId, PlayerSlot, ResourceKind, SimScalar, SimVec2,
     UnitOrder, UnitTypeId,
@@ -566,5 +566,26 @@ fn a_wave_closes_up_before_it_goes_in_and_ignores_a_scout() -> TestResult {
         .filter(|way| **way < SimScalar::from_i32(28))
         .count();
     assert!(near * 4 >= wave.len() * 3, "strung out: {away:?}");
+    Ok(())
+}
+
+/// The strongest level beats the weakest from the worse slot, with the same script on both sides.
+#[test]
+fn a_stronger_level_beats_a_weaker_one() -> TestResult {
+    let levels = LevelSet::load(&assets_root())?;
+    let [weakest, .., strongest] = levels.levels() else {
+        return Err("two levels ship".into());
+    };
+    let loadout = loadouts()?.into_iter().next().ok_or("a script ships")?;
+    let mut arena = Arena::at_levels(
+        &shipped_map()?,
+        [&loadout, &loadout],
+        &[0, 1],
+        [&weakest.slug, &strongest.slug],
+        37,
+    )?;
+    arena.play_until(IDLE_LIMIT, |_| false)?;
+    assert_eq!(arena.winner(), Some(AWAY), "{}", arena.census(HOME));
+    assert_eq!(arena.refusals, Vec::<String>::new());
     Ok(())
 }

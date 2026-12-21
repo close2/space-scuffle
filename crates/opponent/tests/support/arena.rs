@@ -107,7 +107,7 @@ pub struct Arena {
 
 impl Arena {
     /// A match of `loadouts` (slot 0 and slot 1) on the shipped map, where the slots in `played`
-    /// are played by their loadout's first script and the others stand idle.
+    /// are played by their loadout's first script at full strength and the others stand idle.
     pub fn new(loadouts: [&str; 2], played: &[u8], seed: u64) -> Result<Self, AnyError> {
         Self::on(&shipped_map()?, loadouts, played, seed)
     }
@@ -117,6 +117,17 @@ impl Arena {
         map: &MapDocument,
         loadouts: [&str; 2],
         played: &[u8],
+        seed: u64,
+    ) -> Result<Self, AnyError> {
+        Self::at_levels(map, loadouts, played, ["hard", "hard"], seed)
+    }
+
+    /// [`Self::on`] with slot 0 and slot 1 at `levels`.
+    pub fn at_levels(
+        map: &MapDocument,
+        loadouts: [&str; 2],
+        played: &[u8],
+        levels: [&str; 2],
         seed: u64,
     ) -> Result<Self, AnyError> {
         let root = assets_root();
@@ -141,6 +152,7 @@ impl Arena {
                 Ok(OpponentSlot {
                     player_slot,
                     script: entry.path.clone(),
+                    level: Some(levels[usize::from(player_slot)].to_owned()),
                 })
             })
             .collect::<Result<Vec<_>, AnyError>>()?;

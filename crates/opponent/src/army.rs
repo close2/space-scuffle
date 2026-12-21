@@ -25,7 +25,7 @@ use crate::wave::{Wave, NEAR};
 use rand::Rng;
 use rand_chacha::ChaCha8Rng;
 use sim_types::{EntityId, ResourceKind, SeenUnitView, SimScalar, SimVec2, Supply, UnitOrder};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// How far from a base's centre the army gathers, world units.
 const GATHER_DISTANCE: SimScalar = SimScalar::from_i32(9);
@@ -59,6 +59,10 @@ pub(crate) struct Army {
     post: SimVec2,
     /// Whether armed enemies were near an own structure at the last decision.
     pressed: bool,
+    /// The threats in sight, each with the tick it was first seen.
+    noticed: BTreeMap<EntityId, u32>,
+    /// The tick since which the wave has faced too much.
+    outmatched_since: Option<u32>,
 }
 
 impl Army {
@@ -79,6 +83,8 @@ impl Army {
             search: Search::new(starts),
             post: home,
             pressed: false,
+            noticed: BTreeMap::new(),
+            outmatched_since: None,
         }
     }
 
@@ -109,7 +115,7 @@ impl Army {
         let foremost = halls.min_by_key(|hall| (self.search.start_distance(*hall), hall.x, hall.y));
         self.post = foremost.unwrap_or(self.post);
         let rally = self.rally(turn.sight, self.post);
-        let threats = threats(turn.sight, strategy);
+        let threats = self.notice(turn.sight, strategy);
         self.pressed = !seen_strength(turn.sight, &threats).is_zero();
 
         self.recall(turn, &fighters, &threats);
@@ -130,6 +136,22 @@ impl Army {
         }
         self.wave
             .lead(turn, strategy, ground, &mut self.search, &fighters);
+    }
+
+    /// The threats that have been in sight for the script's `reaction_ticks`.
+    fn notice(&mut self, sight: Sight<'_>, strategy: &Strategy) -> Vec<SeenUnitView> {
+        let now = sight.view.tick.0;
+        let mut threats = threats(sight, strategy);
+        let first_seen = |unit: &SeenUnitView| self.noticed.get(&unit.entity).copied();
+        self.noticed = threats
+            .iter()
+            .map(|unit| (unit.entity, first_seen(unit).unwrap_or(now)))
+            .collect();
+        threats.retain(|unit| {
+            let since = self.noticed.get(&unit.entity).copied().unwrap_or(now);
+            now.saturating_sub(since) >= strategy.reaction_ticks
+        });
+        threats
     }
 
     /// The fighters that are not out with the wave.
@@ -172,11 +194,18 @@ impl Army {
         rally: SimVec2,
     ) {
         let Some(facing) = self.wave.outmatched_by(turn.sight, strategy, fighters) else {
+            self.outmatched_since = None;
             return;
         };
+        let now = turn.sight.view.tick.0;
+        let since = *self.outmatched_since.get_or_insert(now);
+        if now.saturating_sub(since) < strategy.reaction_ticks {
+            return;
+        }
+        self.outmatched_since = None;
         let halves = u64::from(facing.halves()) * u64::from(ENOUGH_PERCENT) / 100;
         self.feared = Supply::from_halves(u32::try_from(halves).unwrap_or(u32::MAX));
-        self.departed = turn.sight.view.tick.0;
+        self.departed = now;
         let units = self.wave.disband();
         turn.order(units, UnitOrder::Move { target: rally });
     }
@@ -234,7 +263,8 @@ impl Army {
             .next_wave
             .max(self.feared.min(Supply::whole(strategy.attack.largest_wave)));
         let enough = strength >= needed || !patient || full || last;
-        if strength < Supply::whole(LEAST_WAVE) || !enough {
+        let early = now < strategy.first_wave_tick;
+        if strength < Supply::whole(LEAST_WAVE) || !enough || early {
             return;
         }
         self.wave.join(&gathered, fighters);
@@ -245,15 +275,29 @@ impl Army {
     }
 }
 
-/// Trains the unit furthest below its share, as long as producers and money last.
+/// Trains the unit furthest below its share, as long as producers, money and the strategy's
+/// `army_supply` last.
 pub(crate) fn train(turn: &mut Turn<'_, '_>, strategy: &Strategy) {
     let mut have: Vec<u32> = strategy
         .army
         .iter()
         .map(|share| turn.count(&BTreeSet::from([share.unit])))
         .collect();
+    let supply_of = |unit| {
+        let archetype = turn.sight.archetype(unit);
+        archetype.map_or(0, |archetype| archetype.supply_cost.halves())
+    };
+    let each: Vec<u32> = strategy
+        .army
+        .iter()
+        .map(|share| supply_of(share.unit))
+        .collect();
     // Each round either orders one unit or ends, and orders are bounded by the money.
     loop {
+        let supply = have.iter().zip(&each).map(|(have, each)| have * each);
+        if supply.fold(0, u32::saturating_add) >= strategy.army_supply.halves() {
+            return;
+        }
         let mut wanted: Vec<usize> = (0..strategy.army.len()).collect();
         wanted.sort_by_key(|&index| {
             // The head count scaled so that equal keys mean equal shares.

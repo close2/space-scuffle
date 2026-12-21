@@ -14,6 +14,7 @@
     workers: 36,
     supply_provider: "amber_pollen_dome",
     supply_margin: 4,
+    supply_ahead_percent: 15,
     extractor: "spore_vent_dome",
     gas_workers: 3,
     gas_reserve: 300,
