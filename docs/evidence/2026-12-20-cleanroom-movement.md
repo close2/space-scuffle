@@ -1497,3 +1497,64 @@ big_fog   cases=1 incomplete=0 rev/1k=6.32 revMax=67 flips/1k=10.25 wall/1k=63.4
 
 Prototype reference (unchanged, §P-1.3 tile arm): `big_choke` 3,835 ticks, 400/400 through; `big_fog` 2,444 ticks,
 120/120 arrived. The wall-clock times were 139 s (`Cleanroom`) and 254 s (`Horizon`) at a load of about 140.
+
+## 9. WP-C6b: air and cliff-crossing movers against Amendment 18 (f) (branch `cleanroom-wp13`, frozen build `5ecee217`)
+
+Plan Amendment 18 (i) records what was built and why. Every run below is of the frozen build, release harness
+(`cargo build --release -p sim_core --example movement_harness`), `--pipeline cleanroom`, once per arm (off,
+`--loco catalog`, `--loco catalog --tr-split on`); the `movers` report plays each case under `Horizon` with the same
+arms too. Raw outputs: `~/scratch/cleanroom-wp13/run/` and `~/scratch/cleanroom-wp13/testseed/`.
+
+### 9.1 M-0: every set but `movers` is byte-identical
+
+dev, p23 and tricky (arms off and catalog), the five validation seeds 20261219, 9,600,001–9,600,004 (arms off,
+catalog and split) and `big` are byte-identical to `cleanroom-int`'s round-2 outputs (`ac395f0d`, the previous
+integrated build): 23 files compared with `cmp`, no difference. Ground scenes reach no new code.
+
+### 9.2 The `movers` set (arm off; `Cleanroom` / `Horizon`)
+
+| Case | Ticks | Arrived | revMax | maxOv | wallPen | Scene columns (`Cleanroom`) |
+|---|---|---|---|---|---|---|
+| `m_air_wall` | 274 / 272 | 12/12 / 12/12 | 0 / 1 | 0.000 / 0.040 | 0.000 / 0.000 | pathMax 1.000 |
+| `m_air_headon` | 171 / 161 | 24/24 / 24/24 | 0 / 2 | 0.134 / 0.040 | 0.000 / 0.000 | |
+| `m_air_over_crowd` | 290 / 267 | 52/52 / 52/52 | 1 / 5 | 0.255 / 0.040 | 0.024 / 0.000 | ground digest `97a2336cbf0833c7` |
+| `m_air_over_crowd {"flyers":false}` | 290 / 267 | 40/40 / 40/40 | 1 / 5 | 0.255 / 0.040 | 0.024 / 0.000 | ground digest `97a2336cbf0833c7` |
+| `m_air_anchor` | 127 / 132 | (attack-move, anchored) | 0 / 0 | 0.132 / 0.010 | 0.000 / 0.000 | pushedOut 0 |
+| `m_strafe` | 500 / 500 (on time) | — | 18 / 19 | 0.172 / 0.040 | 0.000 / 0.000 | fewest passes 16 |
+| `m_walk_cliff` | 398 / 368 | 8/8 / 8/8 | 1 / 1 | 0.121 / 0.010 | 0.021 / 0.000 | pathMax 1.000, rampTaken 4/4, bigSteps 0 |
+| `m_jump_canyon` | 43 / 77 | 6/6 / 6/6 | 0 / 2 | 0.000 / 0.207 | 0.367 / 0.367 | jumps 7 (`Horizon` 7), badLandings 0 |
+
+Verdict lines of the report: M-1 … M-7 **pass** under every arm (the catalog and split arms change only the ground
+units' locomotion; the M-4 digest becomes `f5452d4ed4712a93` with and without the flyers alike). Read with them:
+
+- `Horizon`'s maxOv of 0.040 in every scene is its own contact allowance; `Cleanroom`'s figures are D-ε1's 12 %
+  between moving friends (Q0267 default (a)).
+- `m_air_over_crowd`'s 290 / 267 ticks are the ground choke's (the same with the flyers removed), the one M-3 ratio
+  above 1.06 (1.09).
+- `m_jump_canyon`'s wallPen 0.367 under both pipelines is the meter, not the bodies: a jumper in flight crosses the
+  cliff edges its step (ground) does not, and the meter counts them as walls; M-6 reads jumps and landings only.
+
+### 9.3 The development run (before the frozen build)
+
+Three findings of the first `movers` run changed the build or the scene before it was frozen (Amendment 18 (i)
+items 2 and 6):
+
+- All flyers and walkers aimed at the bare commanded point (the shared route groups leave them out): `m_air_wall`
+  path ratio 1.038 (M-1 miss), `m_air_headon` 1.22× `Horizon`'s ticks, `m_walk_cliff` path 1.059 (M-5 miss).
+  Shared spot assignment for bodies routing alone fixed all three (1.000, 1.06×, 1.000).
+- `m_jump_canyon`'s first leg on row 26 met the plateau's bevelled convex corner; the clean-room jumper stood at the
+  face for 900 ticks (5/6 arrived, M-6 miss; `Horizon` walked along the cliff and jumped later). **B-426**; the leg
+  moved to row 27.
+
+### 9.4 M-8: test seed 9,700,300, run once
+
+`--test-seed-once 5ecee217` (and `ac395f0d` for the previous build):
+
+- `held(9,700,300)`, arm off: the frozen build's output is byte-identical to `cleanroom-int`'s (M-0).
+- `movers` with spawn seed 9,700,300 (`Cleanroom` / `Horizon` ticks): `m_air_wall` 274 / 270, `m_air_headon` 172 /
+  163, `m_air_over_crowd` 290 / 267 (both variants), `m_air_anchor` 127 / 147, `m_strafe` 500 / 500, `m_walk_cliff`
+  398 / 368, `m_jump_canyon` 43 / 77. M-2: head-on maxOv 0.143, ovBig 0, enemyOv 0, pushedOut 0, holder 0; anchor
+  maxOv 0.132, ovBig 0, enemyOv 0, pushedOut 0, holder 0. M-7: pushedOut 0 and no holder moved in every scene. (Every
+  other criterion also passed: M-1 path 1.000, M-4 digests equal, M-5 wallPen 0.023, M-6 7 jumps against 7.)
+
+Nothing was changed after this run.

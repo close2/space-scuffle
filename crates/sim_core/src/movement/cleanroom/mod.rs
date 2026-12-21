@@ -1,5 +1,6 @@
-//! The clean-room ground movement pipeline (plan `2026-12-20-cleanroom-movement`, design
-//! `docs/research/movement-cleanroom/DESIGN.md`).
+//! The clean-room movement pipeline (plan `2026-12-20-cleanroom-movement`, design
+//! `docs/research/movement-cleanroom/DESIGN.md`): ground bodies, and since WP-C6b (Amendment 18)
+//! air bodies and cliff walkers and jumpers on their own layers.
 //!
 //! # Responsibility
 //! Owns the five-layer `MovementPipeline::Cleanroom` (route fields, intent, steering, contact,
@@ -10,7 +11,9 @@
 //! - [`memory`] (WP-C2, reshaped by WP-C5): the hashed per-unit state, `Entity::cleanroom`
 //!   (checksum schema 98);
 //! - [`route`] (WP-C4), layer 1: the per-player belief, component labels and portal graph per
-//!   radius class, the corridor-field cache and the budgeted route work;
+//!   radius class, the corridor-field cache and the budgeted route work; the tick keeps one
+//!   such layer per route terrain class (ground, and a cliff walker's or jumper's step; WP-C6b),
+//!   and an air body takes no route at all;
 //! - [`orders`] (WP-C5): the order bridge — the part of layer 2 the movement families need
 //!   (travel with group spots, pursuit, hold); an order it does not cover yet is reported, never
 //!   answered by another pipeline;
@@ -59,8 +62,8 @@ use thiserror::Error;
 /// (`MovementInvariant::Cleanroom`); the phase it ends moves no unit.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum CleanroomError {
-    /// A unit's order or mover is not built under `Cleanroom` yet (plan
-    /// `2026-12-20-cleanroom-movement` §7); the unit stands this tick, and no other pipeline
+    /// A unit's order is not built under `Cleanroom` yet (plan `2026-12-20-cleanroom-movement`
+    /// §7; every mover is built since WP-C6b); the unit stands this tick, and no other pipeline
     /// answers.
     #[error(
         "clean-room {what} of {entity:?} is not built yet (plan 2026-12-20-cleanroom-movement \

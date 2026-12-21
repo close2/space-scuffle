@@ -288,7 +288,7 @@ stated.
 | **WP-C5** | Steer + contact + clamp (layers 3–5) and integration with instant acceleration, on full-map fields: families blocked, choke, head-on, unreachable, fog, and the adversarial list's movement-only cases pass their bars (§9.4); `Cleanroom` golden replay added to the determinism jobs | L | WP-C2, WP-C3 (WP-C4 for the 256×256 rows) |
 | **WP-C6** | Locomotion of P-2/P-3: terrain vs collision radius split, turn rates, acceleration/deceleration, B-92's friction circle at the commit site (§12.2), Follow and Patrol under `Cleanroom` | M | P-2, P-3, WP-C5 |
 | **WP-C7** | Intent: target choice with retargeting until the first shot, leash, group destination spots, fallback arrival, latched unreachable wait, lead pursuit, the melee engagement field (local grid, multi-source Dijkstra, assignment ≤ 1 round per tick, window cap, standing rows); families surround and firing pass | L | WP-C5 |
-| **WP-C6b** | Air and cliff-crossing movers under `Cleanroom` (Amendment 18): route-free air layers with partitioned contact and a rectangle clamp, route classes keyed by terrain class for walkers and jumpers, the jump begun from the route's look-ahead; Q0267, B-422 | M | WP-C6, WP-C7 |
+| **WP-C6b** | Air and cliff-crossing movers under `Cleanroom` (Amendment 18): route-free air layers with partitioned contact and a rectangle clamp, route classes keyed by terrain class for walkers and jumpers, the jump begun from the route's look-ahead; Q0267, B-422. **Built** (Amendment 18 (i), `5ecee217`); B-426 | M | WP-C6, WP-C7 |
 | **WP-C7b** | Order coverage (Amendment 19 (a)–(e)): exhaustive order classification, the movement phase's generic gates, task legs, casts and mode switches, ghosts, creep hold, last-seen walks, route outcomes and B-419; B-421 | L | WP-C7, WP-C6b |
 | **WP-C7c** | Cost round (Amendment 19 (f)): per-layer profile of every throughput row's `Cleanroom` twin, behaviour-neutral fixes of confirmed hot spots, the 128×128 row to Q0261's bar | M | WP-C6b, WP-C7b |
 | **WP-C8** | Make `Cleanroom` the default: all bars of §9 and §10, matrix and showcase restated with traces (Q0190 (a)), golden replays re-recorded **once**, D-ε1…D-ε6 take effect, DESIGN.md §3/§4/§5 updated, superseded bug rows (§13.1) closed or restated with evidence | M | WP-C4, WP-C6, WP-C6b, WP-C7, WP-C7b, WP-C7c, Q0261 or its default |
@@ -551,7 +551,7 @@ only (25 ticks/s); (c) a stricter bar (no more instructions than `Horizon`). Fil
 | Checksum schema | 98 provisional (WP-C2; renumbers then) | — |
 | Deviations | D-ε1 … D-ε6 (Q0052 addendum 2026-12-20) | — |
 | Seeds | validation 20261219, 9,600,001–9,600,004; test 9,700,001 onward, two per round | — |
-| Amendments 18–19 | Q0267 (air contact rule); B-421 (generic gates, route outcomes), B-422 (flock rule, `SeparationRadius`); test seeds 9,700,300 (WP-C6b M-8), 9,700,301 (WP-C7b O-9) | B-419 is Amendment 16's |
+| Amendments 18–19 | Q0267 (air contact rule); B-421 (generic gates, route outcomes), B-422 (flock rule, `SeparationRadius`), B-426 (WP-C6b as built: a jumper stalls where every landing is refused); test seeds 9,700,300 (WP-C6b M-8, spent), 9,700,301 (WP-C7b O-9) | B-419 is Amendment 16's; Q0270 and B-427 (pre-assigned to WP-C6b, unused) |
 
 **Amendment numbering (2026-12-20, branch `cleanroom-reply`).** Five branches each added an "Amendment 1" or
 "Amendment 2". They are numbered in merge order: 1 = P-0, 2 = P-1, 3 = WP-C1 (its "Amendment 1", decisions A1-n →
@@ -1766,6 +1766,72 @@ Criteria:
 
 **Q0267** (air contact rule, default (a)) and **B-422** (`SeparationRadius` and the flock rule unmodelled, every
 pipeline). Test seed 9,700,300 is pre-registered for M-8. No schema change.
+
+### (i) As built (WP-C6b, 2026-12-21, branch `cleanroom-wp13`, frozen build `5ecee217`)
+
+Built from `cleanroom-int` (`ac395f0d`) in two commits: `3a3ea536` (the layers) and `5ecee217` (the `movers` set,
+the spot rule below and the tests). Evidence: `docs/evidence/2026-12-20-cleanroom-movement.md` §9.
+
+**As planned.** Air bodies take no route (straight at the goal clamped into the map shrunk by the radius,
+`contact::clamp_into_rectangle`, the rule of `clamp_into_domain`), steer on open terrain (`Terrain::open`), seek no
+melee field, and their travel spots take no wall test; a strafing pursuer flies the shared `strafe_goal` pass at top
+speed and never anchors (its pass memory is written back with the decision, as tick-start data only). Contact runs
+once per layer (ground, then air), each in id order; `ContactBody::terrain` names a body's terrain (the rectangle,
+or the true walls of its step class), and the property tests check that the partitioned passes equal one joint pass
+bit for bit and that no air–ground pair is corrected (S-C8). `sim_map::fields::WallMask::terrain_for` and
+`from_map_for` give the walls of a terrain class (per-step tests on the class fixture, the diagonal and bevel
+fixtures and both shipped maps). `try_begin_cliff_jump` became a wrapper of `try_begin_cliff_jump_toward`; every
+golden replay is byte-identical, `golden_replay_cleanroom` included (not re-recorded: no flyer of its armies moved
+differently). No hashed state was added; schema 98 stays provisional.
+
+**Deviations from (c)–(d), each needed and recorded.**
+
+1. **The class table is one route layer per terrain class** (A18-4 asked for one table keyed by (clearance, terrain
+   class)). The tick keeps the ground `RouteLayer` and, the first tick a cliff walker or jumper lives, a `RouteLayer`
+   for its route class on `terrain_for(class)` with that class's radii from the catalog (`cliff_terrain_radii`), and
+   the true walls of a non-ground step class; each layer keeps its own budget of `ROUTE_BUDGET_POINTS`. Equivalent
+   keys, no change to the route module; the price is one budget per class present (PERFORMANCE RATIONALE on the
+   workspace field).
+2. **Bodies the shared route groups leave out share spot assignment.** `movement::groups` admits only ground bodies
+   of the ground route class (hashed, shared with `Horizon`), so every flyer and cliff mover travelled alone to the
+   bare commanded point. On the development run all twelve flyers of `m_air_wall` aimed at one spot and crowded
+   it for 60 ticks (path ratio 1.038, M-1 missed; head-on 1.22× `Horizon`'s ticks). `orders::group_members` now
+   assigns such bodies together with every body of their owner whose identical front order waits for a spot on the
+   same tick (a group as the prototype's `order()` forms it). Ground bodies are untouched (every ground set is
+   byte-identical, M-0).
+3. **An air holder is stamped into no ground belief** (the layers are independent; M-4 needs it).
+4. **The jump begins after the decisions**, in id order as each plan is written back (decisions read the tick-start
+   snapshot; a jump changes only its own unit); a unit that jumps stands that tick and is no contact body.
+5. **Harness.** The `movers` scenes choose their bodies by capability from four new fixture types (`wing`,
+   `striker`, `strider`, `hopper`; the jumper carries the catalog jumper's numbers). The meter pairs only bodies of
+   one layer, measures an air body's wall distance to the map edge, and a ground body's against the cardinal cliff
+   edges its step does not cross (a ramp side is a wall for every class). `m_air_over_crowd` is played twice (with
+   and without its flyers, which are added last so the ground ids do not move). M-2 reads the surround family's
+   caps (maxOv ≤ 0.50, enemyOv ≤ 0.10); M-8's "that set" is `held(9,700,300)` against the previous build and the
+   `movers` set with that spawn seed for M-2 and M-7.
+6. **`m_jump_canyon`'s first leg runs along row 27, not row 26** (scene placement, before the frozen run): on row 26
+   the leg meets the level-2 block's south-west convex corner, whose bevel the ground landing footprint may not touch,
+   so every jump there is refused; the clean-room jumper, routed straight across the seam, stood at the face for the
+   whole play, while `Horizon`'s funnel walked along the cliff and jumped further on. Recorded as **B-426** with that
+   leg as its reproduction; the fix is a route-class design question (S-C9's rule for M-6), not a Rust tuning.
+
+**Results** (frozen build `5ecee217`, arms off / catalog / split; evidence §9):
+
+| Criterion | Result |
+|---|---|
+| M-0 | pass: dev, p23, tricky, the five validation seeds (every arm) and `big` (Cleanroom) byte-identical to `cleanroom-int` |
+| M-1 | pass: 12/12 arrive, worst path ratio 1.000 (`Horizon` 1.002) |
+| M-2 | pass: head-on maxOv 0.134, anchor 0.132, ovBig 0, enemyOv 0, pushedOut 0, holder 0 |
+| M-3 | pass: every case complete; worst tick ratio 1.09 (`m_air_over_crowd`, its ground choke) |
+| M-4 | pass: ground digest equal with and without the flyers (every arm) |
+| M-5 | pass: walkers' worst path 1.000, ground units 4/4 by the ramp, no two-level step, wallPen 0.021 |
+| M-6 | pass: 6/6 arrive, 7 jumps (`Horizon` 7), no bad landing |
+| M-7 | pass: pushedOut 0, holders 0 in every scene of every set |
+| M-8 | pass: seed 9,700,300 run once; `held` byte-identical to the previous build, M-2 (maxOv 0.143 / 0.132) and M-7 hold |
+
+**B-352 is not fixed.** `terrain_for` keeps `cardinal_edge_is_connected`'s ramp rule for every class, as the shipped
+navigation meshes do, so a ramp's side stays a wall for clean-room walkers and jumpers too. **Q0267** keeps its
+default (a), now measured (M-2); **Q0270** and **B-427** were not needed and are released.
 
 ## Amendment 19 (WP-C7b and WP-C7c, 2026-12-21, branch `plan-cleanroom-c6b`): every order under `Cleanroom`, B-419, and the cost round before WP-C8
 

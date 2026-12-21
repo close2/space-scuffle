@@ -4,11 +4,14 @@
 //!
 //! # Responsibility
 //! [`step`] (the movement phase) runs, in this order:
-//! 1. route-group upkeep (the groups formed at admission, `movement::groups`);
-//! 2. the workspace's lazy build: the [`RouteLayer`] (each player's belief on the map's terrain
-//!    and resource nodes, labels and portal graphs per radius class) and the true walls' wall
-//!    distance (terrain, nodes and every ground-blocking structure), rebuilt when the map's cells
-//!    change;
+//! 1. route-group upkeep (the groups formed at admission, `movement::groups`), and every cliff
+//!    jump advanced in entity order (`SimWorld::advance_cliff_jumps`, plan Amendment 18, A18-5);
+//! 2. the workspace's lazy build: the ground [`RouteLayer`] (each player's belief on the map's
+//!    terrain and resource nodes, labels and portal graphs per radius class) and the true walls'
+//!    wall distance (terrain, nodes and every ground-blocking structure), rebuilt when the map's
+//!    cells change; and, the first tick a cliff walker or jumper lives, the route layer of its
+//!    route terrain class (`WallMask::terrain_for`) and the true walls of its step class
+//!    (A18-4);
 //! 3. the beliefs: every player's known structures from `known_blocked_cells`, in (player,
 //!    structure id) order, and the Hold Position bodies, so a reveal is applied before any unit
 //!    thinks (plan §4.2 hard part 3); then the route layer's budgeted work ([`RouteLayer::tick`]);
@@ -21,8 +24,18 @@
 //!    rate, the velocity is integrated and the unit becomes a [`ContactBody`].
 //!
 //! [`resolve_contact`] (the contact phase) runs layers 4 and 5 ([`super::contact::resolve`]) on
-//! those bodies, writes the positions back, sets each velocity to the achieved displacement and
-//! counts the stall counters.
+//! those bodies, once per movement layer (the ground partition with each body's step-class walls,
+//! then the air partition in the map rectangle; A18-2), writes the positions back, sets each
+//! velocity to the achieved displacement and counts the stall counters.
+//!
+//! # Air and cliff-crossing bodies (plan Amendment 18)
+//! An air body takes no route (straight at its goal clamped into the map shrunk by its radius),
+//! steers on open terrain, seeks no melee engagement field, and its travel spot takes no wall
+//! test; a strafing pursuer flies the shared strafe pass and never anchors. A cliff walker routes
+//! and steps in its step class; a jumper routes in its step class, steps as ground, and a
+//! travelling or pursuing jumper asks `SimWorld::try_begin_cliff_jump_toward` with its route's
+//! look-ahead point after the decisions; one that leaves the ground is no contact body until it
+//! lands. The class of every rule is read from `MotionPolicy`, never from a unit identity.
 //!
 //! # The workspace is not hashed (A9-6)
 //! The route layer and the true walls are a cache of hashed state (map, known cells, holders,
@@ -36,8 +49,9 @@
 //! # Invariants
 //! - Units decide in ascending id from the previous tick's snapshot; contact and clamp run in
 //!   ascending id. No float, no clock, no randomness.
-//! - An order or mover the pipeline does not build yet is reported
-//!   ([`CleanroomError::Unsupported`]) every tick and the unit stands; no other pipeline answers.
+//! - An order the pipeline does not build yet is reported ([`CleanroomError::Unsupported`])
+//!   every tick and the unit stands; no other pipeline answers.
+//! - No air–ground pair is ever corrected: no collision class spans both layers.
 
 use sim_map::fields::{
     BeliefPassability, HolderStamp, RadiusClass, RadiusClasses, WallDistanceField, WallMask,

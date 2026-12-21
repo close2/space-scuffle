@@ -16,7 +16,10 @@
 //! - [`assign_travel`] gives each unit of a route group its stopping spot once, when the group's
 //!   order first becomes active: the commanded point plus the unit's formation offset when the
 //!   group is compact, else a hex-lattice spot round the point (far side filled first), else the
-//!   point itself; and the group's arrival radius.
+//!   point itself; and the group's arrival radius. Air bodies and cliff walkers and jumpers,
+//!   which the shared route groups leave out, are assigned together with every body of their
+//!   owner given the same order on the same tick; an air body's spot takes no wall test (plan
+//!   Amendment 18).
 //!
 //! The rest of layer 2 — retargeting until the first shot, the leash, the melee engagement field
 //! and its places, lead pursuit — is `super::intent` (WP-C7): a melee pursuit is turned into a
