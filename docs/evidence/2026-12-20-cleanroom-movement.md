@@ -2033,3 +2033,49 @@ M-1 … M-7 reads exactly as §15.1; the adversarial check gives W-5 / X-3 (`cat
 | R-2 | **met**: only `t_chase` (a scene with leash abandonments) moves |
 | R-3 / K-3 | **met**: identity proven; worst row 1.12×; 400-unit rows ≥ 72 ticks/s; every row ≥ 25 |
 | K-1 | **met under Q0275 (a)**: the misses are W-3, W-5 / X-3 (Q0264 (a)), 9,600,004 `off` fill (Q0269 (a)), 9,600,003 surround fill in `catalog` and split and `t_mixed {}` split (Q0275 (a)) |
+
+## 17. WP-C8b tooling and the restatement runs (branch `cleanroom-c8b`, plan Amendment 24 (f), from `cleanroom-c8a` `e762ebf7`)
+
+Raw files: `~/scratch/cleanroom-c8b/` (`RUN.sh`, `run-<sha>/`, `golden-fd.txt`, `smoke/`). Every figure below that
+depends on `Cleanroom` behaviour is **provisional**: Amendment 25 (`cleanroom-c8a2`) changes that behaviour, and the
+runs are repeated on its tree (`SRC=<tree> RUN.sh`, see Amendment 24 (f)).
+
+### 17.1 Tools (test-support only)
+
+- `sim_fixtures::trace::first_difference`: two plays of one script in lockstep (`Lockstep`: `BattleRun`, and the
+  golden fixture script `ScriptPlay` of `golden_replay_tests.rs`). It records both checksums after every tick, the
+  first tick whose checksums differ, and the **first visible difference**: the first tick on which some entity's
+  life, position, velocity, front order or target differs, with every such entity in both plays.
+- `matchup_trace --battle <b> --first-difference <arm H catalog>`: per seed `seed_<n>_first_difference.md` and
+  `seed_<n>_checksums.csv`.
+- `matchup_trace --all-battles --compare <arm H matrix.csv>` also writes `restate.csv` and `restate.md`
+  (`trace::restate`): each battle whose claim breaks on a seed of record in the played arm, classed F3 (time-out
+  where H finished), F2 (winner flip), F1 (same winners, figures out of range) or `mended`, with the restated ranges
+  from the seeds of record and each arm's winner share over all seeds.
+- `route_trace` also writes `story.md` and `deaths.csv` (`trace::story`): first damage tick, and every death as army
+  unit, worker (harvesting capability) or structure (immobile), by owner and tick.
+
+### 17.2 Golden fixtures, Horizon against Cleanroom (provisional; tree `ea909f71`)
+
+`golden_fixtures_first_difference_horizon_against_cleanroom` (release, `--nocapture`). The checksums of every fixture
+part on **tick 1** under any pair of pipelines, because `CleanroomMemory` is hashed from the first tick; the first
+visible difference is the tick B-6 step 2 asks for.
+
+| Fixture | Checksums differ | First visible difference | Entities there | Note for the reader's sentence |
+|---|---|---|---|---|
+| `golden_replay` | 1 (1,000 of 1,000 ticks) | **1** | 2 (33, 34) | two idle overlapping spawns of player 1 separate differently: contact layer |
+| `golden_replay_orders` | 1 (599 of 600) | **11** | 1 (7) | sub-raw step difference of a `Move` walker (route/steer rounding) |
+| `golden_replay_coven` | 1 (600 of 600) | **1** | 10 | idle spawned rows separate differently: contact layer |
+| `golden_replay_swarm` | 1 (1,000 of 1,000) | **6** | 1 (16) | the Queen analogue walking to its cast point (steer) |
+| `golden_replay_cleanroom` | 1 (1,000 of 1,000) | **6** | 15 | the attack-moving squad's first steps (steer/route) |
+
+Each traced play under the fixture's own pipeline reproduces its recorded checkpoints, so the traced plays are the
+golden plays. WP-C8d repeats the test on its tree and writes the sentence per fixture.
+
+### 17.3 Matrix, showcase and census (queued `ss-run-cleanroom-c8b`)
+
+Queued, not yet read: see `~/scratch/cleanroom-c8b/STATE.md`. Stages: arms H and C (copies of `catalog/`, `maps/`,
+`scenarios/` differing only in the pipeline line, checked by `diff`), matrix H, matrix C with restate, traces of every
+F2/F3 battle (seeds of record + 16, reversals, first difference), the showcase on the default seed and seeds 1–8 in
+both arms with `story.md` tables, the census dry run (flip in a scratch commit, `cargo test --workspace
+--no-fail-fast` under the gate lock, then each failing binary without the flip as the baseline).

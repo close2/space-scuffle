@@ -34,9 +34,10 @@
 //!   from the replay itself, so an edit to the script cannot quietly drop it.
 
 use serde::Deserialize;
-use sim_core::catalog::MovementRules;
+use sim_core::catalog::{MovementPipeline, MovementRules};
 use sim_core::checksum::CHECKSUM_SCHEMA_VERSION;
 use sim_core::{Entity, SimWorld};
+use sim_fixtures::trace::first_difference::{first_difference, Lockstep};
 use sim_map::MapFile;
 use sim_types::{
     EntityId, PlayerCommand, PlayerId, PlayerSlot, SimScalar, SimVec2, Tick, TickBundle, UnitOrder,
@@ -368,27 +369,28 @@ fn replay_checksums(
 ) -> Result<Replayed, Box<dyn Error>> {
     let rules = match replay.pipeline.as_deref() {
         None => None,
-        Some("cleanroom") => {
-            let shipped = sim_fixtures::shipped_catalogs().units.movement_rules();
-            let contact = sim_core::catalog::ContactRules {
-                pipeline: sim_core::catalog::MovementPipeline::Cleanroom,
-                ..shipped.contact()
-            };
-            Some(shipped.with_contact(contact)?)
-        }
+        Some("cleanroom") => Some(rules_for(MovementPipeline::Cleanroom)?),
         Some(other) => return Err(format!("unknown fixture pipeline {other}").into()),
     };
     replay_with(replay, observer, rules, false)
 }
 
-/// Runs the script with the catalog's movement rules replaced by `rules` when given, and with
-/// every squad command split into one single-unit command per member when `split` is true.
-fn replay_with(
+/// The shipped movement rules with `pipeline` in place of the shipped pipeline.
+fn rules_for(pipeline: MovementPipeline) -> Result<MovementRules, Box<dyn Error>> {
+    let shipped = sim_fixtures::shipped_catalogs().units.movement_rules();
+    let contact = sim_core::catalog::ContactRules {
+        pipeline,
+        ..shipped.contact()
+    };
+    Ok(shipped.with_contact(contact)?)
+}
+
+/// The script's world before its first tick, with the catalog's movement rules replaced by
+/// `rules` when given, and the unit identities of each named squad.
+fn build(
     replay: &GoldenReplay,
-    observer: &mut dyn ReplayObserver,
     rules: Option<MovementRules>,
-    split: bool,
-) -> Result<Replayed, Box<dyn Error>> {
+) -> Result<(SimWorld, SquadRoster), Box<dyn Error>> {
     let mut world = match replay.start.as_deref() {
         None => sim_fixtures::world(
             MapFile::from_ron_str(MAP)?.decode()?.to_game_map()?,
@@ -417,31 +419,56 @@ fn replay_with(
         world.catalog.set_movement_rules(rules);
     }
     let squads = populate(&mut world, replay)?;
+    Ok((world, squads))
+}
+
+/// The commands the script gives on `tick`, every squad command split into one single-unit
+/// command per member when `split` is true.
+fn commands_at(
+    replay: &GoldenReplay,
+    squads: &SquadRoster,
+    world: &SimWorld,
+    tick: u32,
+    split: bool,
+) -> Result<Vec<PlayerCommand>, Box<dyn Error>> {
+    let mut commands = Vec::new();
+    for scripted in replay.orders.iter().filter(|order| order.tick == tick) {
+        for name in &scripted.squads {
+            let (player, members) = squads
+                .get(name)
+                .ok_or_else(|| format!("order names unknown squad {name}"))?;
+            let selections: Vec<Vec<EntityId>> = if split {
+                members.iter().map(|id| vec![*id]).collect()
+            } else {
+                vec![members.clone()]
+            };
+            let order = scripted.order.to_unit_order(world, members)?;
+            commands.extend(selections.into_iter().map(|entities| PlayerCommand {
+                player_id: PlayerId(*player),
+                entities,
+                order: order.clone(),
+                queue: false,
+            }));
+        }
+    }
+    Ok(commands)
+}
+
+/// Runs the script with the catalog's movement rules replaced by `rules` when given, and with
+/// every squad command split into one single-unit command per member when `split` is true.
+fn replay_with(
+    replay: &GoldenReplay,
+    observer: &mut dyn ReplayObserver,
+    rules: Option<MovementRules>,
+    split: bool,
+) -> Result<Replayed, Box<dyn Error>> {
+    let (mut world, squads) = build(replay, rules)?;
     observer.prepare(&mut world)?;
     let initial: Vec<EntityId> = world.entities.keys().copied().collect();
 
     let mut checksums = Vec::new();
     for tick in 0..replay.total_ticks {
-        let mut commands = Vec::new();
-        for scripted in replay.orders.iter().filter(|order| order.tick == tick) {
-            for name in &scripted.squads {
-                let (player, members) = squads
-                    .get(name)
-                    .ok_or_else(|| format!("order names unknown squad {name}"))?;
-                let selections: Vec<Vec<EntityId>> = if split {
-                    members.iter().map(|id| vec![*id]).collect()
-                } else {
-                    vec![members.clone()]
-                };
-                let order = scripted.order.to_unit_order(&world, members)?;
-                commands.extend(selections.into_iter().map(|entities| PlayerCommand {
-                    player_id: PlayerId(*player),
-                    entities,
-                    order: order.clone(),
-                    queue: false,
-                }));
-            }
-        }
+        let commands = commands_at(replay, &squads, &world, tick, split)?;
         observer.before_step(&world)?;
         world.step(&TickBundle {
             tick: Tick(tick),
@@ -748,5 +775,114 @@ fn creep_attribution_is_identical_on_every_target() -> Result<(), Box<dyn Error>
         digests, CHECKPOINTS,
         "the attribution digests at P-4's checkpoints"
     );
+    Ok(())
+}
+
+/// A fixture script played one tick at a time, for the first-difference trace.
+struct ScriptPlay<'a> {
+    replay: &'a GoldenReplay,
+    world: SimWorld,
+    squads: SquadRoster,
+    tick: u32,
+}
+
+impl<'a> ScriptPlay<'a> {
+    /// The script of `replay` under `pipeline`, before its first tick.
+    fn new(replay: &'a GoldenReplay, pipeline: MovementPipeline) -> Result<Self, Box<dyn Error>> {
+        let (world, squads) = build(replay, Some(rules_for(pipeline)?))?;
+        Ok(Self {
+            replay,
+            world,
+            squads,
+            tick: 0,
+        })
+    }
+}
+
+impl Lockstep for ScriptPlay<'_> {
+    fn world(&self) -> &SimWorld {
+        &self.world
+    }
+
+    fn advance(&mut self) -> Result<bool, String> {
+        if self.tick >= self.replay.total_ticks {
+            return Ok(false);
+        }
+        let commands = commands_at(self.replay, &self.squads, &self.world, self.tick, false)
+            .map_err(|error| error.to_string())?;
+        self.world.step(&TickBundle {
+            tick: Tick(self.tick),
+            commands,
+            state_checksum: None,
+        });
+        let diagnostics = self.world.drain_diagnostics().collect::<Vec<_>>();
+        if !diagnostics.is_empty() {
+            return Err(format!("tick {}: diagnostics {diagnostics:?}", self.tick));
+        }
+        self.tick += 1;
+        Ok(true)
+    }
+}
+
+/// Plan `2026-12-20-cleanroom-movement` Amendment 24 (b) B-6: the first-difference trace of every
+/// fixture between the retiring pipeline (`Horizon`, left) and the new default (`Cleanroom`,
+/// right), both selected explicitly so the trace reads the same before and after the switch.
+/// Each trace is printed (run with `--nocapture`; WP-C8d copies it into the evidence with the
+/// deciding layer) before it is checked: the play under the fixture's own pipeline (its
+/// `pipeline` override, else the shipped one) reproduces the recorded checkpoints, so the traced
+/// plays are the golden plays; and the fixtures differ between the pipelines, each from a named
+/// tick. Not run on `wasm32`: it measures two pipelines, not the cross-target claim.
+#[cfg(not(target_family = "wasm"))]
+#[test]
+fn golden_fixtures_first_difference_horizon_against_cleanroom() -> Result<(), Box<dyn Error>> {
+    let shipped = sim_fixtures::shipped_catalogs()
+        .units
+        .movement_rules()
+        .contact()
+        .pipeline;
+    for (name, source) in [
+        ("golden_replay", FIXTURE),
+        ("golden_replay_orders", ORDERS_FIXTURE),
+        ("golden_replay_coven", COVEN_FIXTURE),
+        ("golden_replay_swarm", SWARM_FIXTURE),
+        ("golden_replay_cleanroom", CLEANROOM_FIXTURE),
+    ] {
+        let replay: GoldenReplay = ron::from_str(source)?;
+        let mut horizon = ScriptPlay::new(&replay, MovementPipeline::Horizon)?;
+        let mut cleanroom = ScriptPlay::new(&replay, MovementPipeline::Cleanroom)?;
+        let trace = first_difference(&mut horizon, &mut cleanroom, replay.total_ticks)?;
+        eprintln!(
+            "=== first difference: {name} ===\n{}=== end {name} ===",
+            trace.markdown(name, "Horizon", "Cleanroom")
+        );
+        let own = match replay.pipeline.as_deref() {
+            Some("cleanroom") => MovementPipeline::Cleanroom,
+            _ => shipped,
+        };
+        let interval = usize::try_from(replay.checkpoint_interval)?;
+        let checkpoints: Vec<Option<u64>> = trace
+            .checksums
+            .iter()
+            .skip(interval - 1)
+            .step_by(interval)
+            .map(|&(left, right)| {
+                if own == MovementPipeline::Cleanroom {
+                    right
+                } else {
+                    left
+                }
+            })
+            .collect();
+        let recorded: Vec<Option<u64>> = replay.checksums.iter().copied().map(Some).collect();
+        assert_eq!(
+            checkpoints, recorded,
+            "{name}: the {own:?} play of the trace is the golden play"
+        );
+        assert_eq!(trace.checksums.len(), usize::try_from(replay.total_ticks)?);
+        assert!(
+            trace.first_tick.is_some(),
+            "{name}: Horizon and Cleanroom play the fixture identically"
+        );
+    }
     Ok(())
 }
