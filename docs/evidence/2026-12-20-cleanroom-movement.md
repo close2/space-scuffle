@@ -1805,3 +1805,23 @@ Every continuation in the case is a hold of a wait the unit began for its own re
 Trace of Y′-1 (temporary prints): 117 yielding unit-ticks in 55 yields (longest 12, none at the bound, no hold);
 the worst unit, entity 4, has 23 reversals over ticks 1,160–3,489 and 12 yield ticks, one reversal within two ticks
 of a yield.
+
+### 14.3 On `cleanroom-int` with WP-C7b (round int-5, merges `33945fb7`, `23c52d60`)
+
+After merging `cleanroom-wp16` (with `cleanroom-wp15`) into `cleanroom-int` `0167f854` (WP-C6b + WP-C7b), one run each
+of the merged release harness (`--pipeline cleanroom`, locomotion off):
+
+- `movers`: byte-identical to `cleanroom-wp16`'s output (M-1 … M-7 pass, M-6 7 jumps as `Horizon`); against
+  round 4 only `m_jump_canyon` moves (B-426's leg on row 26, §13).
+- `orders`: byte-identical to round 4, all ten verdicts pass.
+- dev, tricky and validation seeds 20261219, 9600001, 9600003, 9600004: byte-identical to round 4 (wp15/wp16 moved
+  none of them either).
+- p23 and `big`: round 4 plus exactly the two lines each that §13–§14 move (`big_choke` 3,861 / 23 / 0.870, as §14.2).
+- `held(9600002)`: one surround line moves as in §14 (flips 94 → 95); the second line §14 moves (rev 40 → 42) does not
+  move here: WP-C7b had already changed that case (round 4 differs from WP-C6b's run on that line), and the remembered
+  yield does not alter the WP-C7b run. A combination effect, recorded, not tuned.
+- Goldens: with `CleanroomMemory::yielding` left out of the hash, all five golden fixtures equal round 4's checkpoint
+  for checkpoint, so the hashed field is the only difference; `golden_replay_cleanroom` re-recorded on the merged tip
+  (`97cd3c03`), the other four fixtures and the checksum pins come from `cleanroom-wp16` and pass unchanged.
+
+Raw files: `~/scratch/cleanroom-int/r5/`.
