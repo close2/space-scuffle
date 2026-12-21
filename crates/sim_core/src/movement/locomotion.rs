@@ -83,6 +83,7 @@ use std::ops::ControlFlow;
 
 mod cast_facing;
 mod follow;
+pub(crate) mod shared_gates;
 
 /// An actor validated for this tick, with the rates it moves at.
 #[derive(Clone, Copy)]
@@ -1320,9 +1321,7 @@ impl SimWorld {
                 Err(error) => self.report_movement_invariant(error),
             }
         }
-        for (entry, cast) in casts.drain(..) {
-            let (_, ability, pos, target) = cast.request;
-            let switch = cast.switch;
+        for (entry, mut cast) in casts.drain(..) {
             let Some(origin) = self.entities.get(&entry.id).map(|actor| actor.position) else {
                 self.report_movement_invariant(MovementInvariant::InvalidState {
                     entity: entry.id,
@@ -1331,31 +1330,12 @@ impl SimWorld {
                 continue;
             };
             // A halting caster's turn of this tick, which brings its target within the arc
-            // (plan `2026-12-14-cast-facing` D-2), lands before the attempt.
-            if let Some(heading) = cast.turn {
-                if let Some(actor) = self.entities.get_mut(&entry.id) {
-                    actor.turn_hull_towards(heading);
-                }
-            }
-            let attempt = match switch {
-                Some(direction) => self.try_switch_prevalidated(entry.id, ability, direction, pos),
-                None => self.try_execute_ability_prevalidated(entry.id, ability, pos, target),
-            };
-            match attempt {
-                Ok(_) => {
-                    if let Some(actor) = self.entities.get_mut(&entry.id) {
-                        actor.pos_at_tick_start = origin;
-                        if entry.policy.layer == MovementLayer::Air {
-                            actor.current_funnel_waypoints.clear();
-                        }
-                        actor.order_queue.pop_front();
-                    }
-                }
-                Err(source) => self.report_movement_invariant(source),
-            }
+            // (plan `2026-12-14-cast-facing` D-2), lands before the attempt; the attempt and its
+            // success edits are shared with the clean-room tick.
+            self.attempt_prepared_cast(&cast, origin, entry.policy.layer);
             // A caster that casts while gliding commits its glide after the attempt, through the
             // one writer of its own motion (plan `2026-12-07-ability-no-deceleration` D-3).
-            if let Some(glide) = cast.glide {
+            if let Some(glide) = cast.glide.take() {
                 self.commit_motion(entry, glide);
             }
         }

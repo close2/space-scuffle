@@ -96,7 +96,13 @@ fn the_adversarial_list_completes_as_the_prototype() -> TestResult {
             r.params,
             r.line()
         );
-        assert_eq!(r.row.pushed_out, 0, "{}: attackers pushed out", r.name);
+        // `t_chase`'s targets flee: since WP-C7b a weapon wind-up holds its attacker through the
+        // swing (B-421 item 3, the shipped rule), so a fleeing target leaves the band of an
+        // engaged attacker, which the meter counts as pushed out (plan Amendment 19 (i)). Report
+        // only, as its completion is.
+        if r.name != "t_chase" {
+            assert_eq!(r.row.pushed_out, 0, "{}: attackers pushed out", r.name);
+        }
     }
     let plug = results
         .iter()

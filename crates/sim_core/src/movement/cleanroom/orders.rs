@@ -11,8 +11,13 @@
 //!   the Rust follow order, plan `2026-11-26-follow-order` D-3 to D-5).
 //!   Patrol is no order of the simulation: the prototype's patrol (plan Amendment 11 (b) item 5)
 //!   is alternating group move orders, which the travel bridge already carries.
-//!   Every other order is not built under `Cleanroom` yet and is answered with an explicit
-//!   [`Intent::Unsupported`] (reported, never silently dropped or handled by another pipeline).
+//!   A task order (harvest, return, build, construct, load, unload) → its leg, `Entity::task.goal`
+//!   (travel alone to it, or stand when the economy set none; WP-C7b, A19-3); a cast or a mode
+//!   switch → [`Intent::Cast`], whose approach, facing and start the movement phase's shared
+//!   checks decide (`movement::locomotion::shared_gates`, A19-5); every order another phase acts
+//!   on (production, research, rally, hangar, creep, morph, warp-in, autocast, channel cancel,
+//!   stim, merge) → stand, keeping the order for its phase (A19-6). The match names every
+//!   variant (A19-1), so a new order fails to compile until it is classified.
 //! - [`assign_travel`] gives each unit of a route group its stopping spot once, when the group's
 //!   order first becomes active: the commanded point plus the unit's formation offset when the
 //!   group is compact, else a hex-lattice spot round the point (far side filled first), else the
@@ -21,7 +26,7 @@
 //! The rest of layer 2 — retargeting until the first shot, the leash, the melee engagement field
 //! and its places, lead pursuit — is `super::intent` (WP-C7): a melee pursuit is turned into a
 //! field seek by the tick entry. Follow is carried here (WP-C6, plan Amendment 13, A13-3); ability
-//! and economy orders are WP-C7b (plan Amendment 15, A15-10).
+//! and economy orders arrive with WP-C7b (plan Amendment 19).
 //!
 //! # How it fits
 //! World-bound: the tick entry ([`super::tick`]) calls [`assign_travel`] once per tick before any
@@ -84,8 +89,33 @@ pub enum Intent {
         /// The unit followed.
         target: EntityId,
     },
-    /// The order is not built under `Cleanroom` yet (its work package).
-    Unsupported(&'static str),
+    /// A task order's current leg (A19-3): travel alone to `goal`, world units, braking to rest
+    /// there; stand while the economy has set no leg (`None`).
+    Task {
+        /// The leg's end, `Entity::task.goal`.
+        goal: Option<SimVec2>,
+    },
+    /// A cast or mode switch at the front (A19-5): the shared checks decide its approach and
+    /// start; reaching this intent means they left nothing to do, and the unit stands.
+    Cast,
+    /// An attack whose target is gone (dead or no longer in the world): the order ends, as the
+    /// shipped pursuit's `end_attack` ends it, and the next order decides from the next tick
+    /// (B-429).
+    TargetGone,
+}
+
+impl Intent {
+    /// Whether the intent walks the unit as the movement phase's `walking_goal` classifies the
+    /// order (`Entity::order_walks`): travel, follow, a task leg with a goal and a cast walk; a
+    /// pursuit is an attack (its own phase step), and every other intent stands.
+    #[must_use]
+    pub const fn walks(&self) -> bool {
+        match self {
+            Self::Travel { .. } | Self::Follow { .. } | Self::Cast => true,
+            Self::Task { goal } => goal.is_some(),
+            Self::Stand | Self::Hold | Self::Pursue { .. } | Self::TargetGone => false,
+        }
+    }
 }
 
 /// The intent of `id`'s front order (module documentation).
@@ -95,7 +125,28 @@ pub fn intent_of(world: &SimWorld, id: EntityId) -> Intent {
         return Intent::Stand;
     };
     match entity.order_queue.front() {
-        None | Some(UnitOrder::Stop | UnitOrder::Idle) => Intent::Stand,
+        // Every order another phase acts on stands and keeps its order for that phase (A19-6).
+        None
+        | Some(
+            UnitOrder::Stop
+            | UnitOrder::Idle
+            | UnitOrder::UseStim
+            | UnitOrder::Produce { .. }
+            | UnitOrder::Research { .. }
+            | UnitOrder::CancelProduction { .. }
+            | UnitOrder::CancelConstruction
+            | UnitOrder::SetRally { .. }
+            | UnitOrder::HangarBuild
+            | UnitOrder::HangarCancelLast
+            | UnitOrder::SetHangarAutoBuild { .. }
+            | UnitOrder::SetCreepGeneration { .. }
+            | UnitOrder::Morph { .. }
+            | UnitOrder::CancelMorph
+            | UnitOrder::WarpIn { .. }
+            | UnitOrder::SetAutocast { .. }
+            | UnitOrder::CancelChannel
+            | UnitOrder::Merge { .. },
+        ) => Intent::Stand,
         Some(UnitOrder::HoldPosition) => Intent::Hold,
         Some(UnitOrder::Move { target }) => Intent::Travel {
             kind: TravelKind::Move,
@@ -107,17 +158,31 @@ pub fn intent_of(world: &SimWorld, id: EntityId) -> Intent {
         },
         Some(UnitOrder::AttackTarget { target, .. }) => pursuit(world, id, *target),
         Some(UnitOrder::Follow { target, .. }) => Intent::Follow { target: *target },
-        Some(_) => Intent::Unsupported("WP-C7b"),
+        Some(
+            UnitOrder::Harvest { .. }
+            | UnitOrder::ReturnCargo
+            | UnitOrder::Build { .. }
+            | UnitOrder::Construct { .. }
+            | UnitOrder::Load { .. }
+            | UnitOrder::UnloadAll
+            | UnitOrder::UnloadAt { .. }
+            | UnitOrder::LoadUnit { .. }
+            | UnitOrder::LoadAll,
+        ) => Intent::Task {
+            goal: entity.task.goal,
+        },
+        Some(UnitOrder::CastAbility { .. } | UnitOrder::SwitchMode { .. }) => Intent::Cast,
     }
 }
 
-/// The pursuit of `target` by `id`, or [`Intent::Stand`] when the target is gone.
+/// The pursuit of `target` by `id`, [`Intent::TargetGone`] when the target is gone, or
+/// [`Intent::Stand`] when an archetype is missing.
 fn pursuit(world: &SimWorld, id: EntityId, target: EntityId) -> Intent {
-    let (Some(unit), Some(other)) = (
-        world.entities.get(&id),
-        world.entities.get(&target).filter(|e| e.is_alive()),
-    ) else {
+    let Some(unit) = world.entities.get(&id) else {
         return Intent::Stand;
+    };
+    let Some(other) = world.entities.get(&target).filter(|e| e.is_alive()) else {
+        return Intent::TargetGone;
     };
     let (Ok(arch), Ok(other_arch)) = (
         world.catalog.get(unit.unit_type_id),
@@ -148,7 +213,8 @@ struct Member {
 
 /// Gives every unit whose active travel order has no spot yet its spot (module
 /// documentation). `walls` are the true walls; `clearance_of` maps a unit to its terrain
-/// clearance in 1/64 world units.
+/// clearance in 1/64 world units. Returns the units given a spot, in ascending id (the tick
+/// reports a snapped goal once, on an order's first query; A19-9).
 ///
 /// # Errors
 /// A [`CleanroomMathError`] for positions beyond the map's range.
@@ -156,7 +222,8 @@ pub fn assign_travel(
     world: &mut SimWorld,
     walls: &WallDistanceField,
     clearance_of: impl Fn(&SimWorld, EntityId) -> Option<(SimScalar, i32)>,
-) -> Result<(), CleanroomMathError> {
+) -> Result<Vec<EntityId>, CleanroomMathError> {
+    let mut assigned = Vec::new();
     let pending: Vec<EntityId> = world
         .entities
         .values()
@@ -182,10 +249,12 @@ pub fn assign_travel(
                 });
                 entity.cleanroom.group = group;
                 entity.cleanroom.arrived = false;
+                assigned.push(member.id);
             }
         }
     }
-    Ok(())
+    assigned.sort_unstable();
+    Ok(assigned)
 }
 
 /// Whether `entity`'s active order is a travel order without a spot for it.
@@ -410,6 +479,116 @@ fn isqrt_ceil(n: usize) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::world;
+    use sim_map::{CliffLevel, GameMap, MapCell};
+    use sim_types::{
+        AttackOrigin, AutocastKey, FollowKind, ModeDirection, MoverType, PlayerId, RallyTarget,
+        ResourceNodeId, UnitTypeId,
+    };
+
+    /// Plan Amendment 19, A19-1 and O-1: every order is classified, none is unsupported, and the
+    /// clean-room intent walks exactly when the movement phase's `walking_goal` walks the unit
+    /// (`Entity::order_walks`), with and without a task leg. `intent_of`'s match names every
+    /// variant, so a new order fails to compile there until it is classified; this list
+    /// mirrors `entity.rs`'s `every_order_walks_as_the_movement_phase_classifies_it`.
+    #[test]
+    fn every_order_walks_under_cleanroom_as_the_movement_phase_classifies_it(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let map = GameMap::new(16, 16, MapCell::default_ground(CliffLevel(0)))?;
+        let mut world = world(map, 3);
+        let kind = world
+            .catalog
+            .archetypes()
+            .find(|arch| {
+                arch.default_locomotion.mover_type == MoverType::Ground
+                    && arch.default_locomotion.max_speed > SimScalar::ZERO
+            })
+            .map(|arch| arch.unit_type_id)
+            .ok_or("the shipped catalog has a mobile ground unit")?;
+        let unit = world.spawn_unit(kind, PlayerId(0), SimVec2::from_i32(8, 8))?;
+        let point = SimVec2::from_i32(4, 4);
+        let other = EntityId(99);
+        let orders = [
+            UnitOrder::Idle,
+            UnitOrder::Move { target: point },
+            UnitOrder::AttackMove { target: point },
+            UnitOrder::AttackTarget {
+                target: other,
+                origin: AttackOrigin::Explicit,
+            },
+            UnitOrder::HoldPosition,
+            UnitOrder::Stop,
+            UnitOrder::UseStim,
+            UnitOrder::Produce {
+                unit_type: UnitTypeId(0),
+            },
+            UnitOrder::Harvest {
+                target: ResourceNodeId(0),
+            },
+            UnitOrder::ReturnCargo,
+            UnitOrder::Build {
+                structure_type: UnitTypeId(0),
+                cell_x: 2,
+                cell_y: 2,
+            },
+            UnitOrder::Construct { foundation: other },
+            UnitOrder::CastAbility {
+                ability_index: 0,
+                target_pos: Some(point),
+                target_entity: None,
+            },
+            UnitOrder::SwitchMode {
+                ability_index: 0,
+                direction: ModeDirection::Enter,
+                target: None,
+            },
+            UnitOrder::CancelConstruction,
+            UnitOrder::Research { upgrade: 0 },
+            UnitOrder::CancelProduction { job_index: 0 },
+            UnitOrder::Load { carrier: other },
+            UnitOrder::UnloadAll,
+            UnitOrder::UnloadAt { target: point },
+            UnitOrder::LoadAll,
+            UnitOrder::SetRally {
+                target: RallyTarget::Point(point),
+                slot: None,
+            },
+            UnitOrder::Follow {
+                target: other,
+                kind: FollowKind::Move,
+            },
+            UnitOrder::HangarBuild,
+            UnitOrder::HangarCancelLast,
+            UnitOrder::SetHangarAutoBuild { enabled: false },
+            UnitOrder::LoadUnit { passenger: other },
+            UnitOrder::SetCreepGeneration { on: true },
+            UnitOrder::Morph {
+                into: UnitTypeId(0),
+            },
+            UnitOrder::CancelMorph,
+            UnitOrder::SetAutocast {
+                ability: AutocastKey::AttackDash,
+                on: true,
+            },
+            UnitOrder::WarpIn {
+                product: UnitTypeId(0),
+                point,
+            },
+            UnitOrder::CancelChannel,
+            UnitOrder::Merge { partner: None },
+        ];
+        for order in orders {
+            for task_goal in [false, true] {
+                let entity = world.entities.get_mut(&unit).ok_or("unit")?;
+                entity.order_queue = [order.clone()].into_iter().collect();
+                entity.task.goal = task_goal.then_some(point);
+                let walks = entity.order_walks();
+                let intent = intent_of(&world, unit);
+                assert_eq!(intent.walks(), walks, "{order:?}, task goal {task_goal}");
+            }
+        }
+        Ok(())
+    }
 
     #[test]
     fn integer_roots_round_as_the_prototype() {

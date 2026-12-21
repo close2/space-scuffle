@@ -28,6 +28,8 @@ mod strafe;
 mod structure_reach;
 pub(crate) mod tuning;
 pub(crate) use locomotion::braking_speed;
+pub(crate) use locomotion::shared_gates::{SharedMotion, SharedWalk, SharedWalkKind};
+pub(crate) use locomotion::PreparedCast;
 pub use math::MovementMathError;
 
 use crate::world::stance_motion::StanceResearch;
@@ -362,7 +364,7 @@ pub(crate) struct MovementWorkspace {
     /// Whether the ring interval cache is switched off ([`SimWorld::set_ring_interval_cache`]);
     /// only the test that proves the cache exact does so.
     ring_cache_disabled: bool,
-    casts: Vec<(locomotion::MotionEntry, locomotion::PreparedCast)>,
+    casts: Vec<(locomotion::MotionEntry, PreparedCast)>,
     reach_cache: Option<locomotion::ReachCache>,
     /// Each actor's committed proposal velocity of the latest movement phase, by entity id once
     /// the phase ends (plan `2026-11-19-crowd-edge-steering` D-5). Derived output for the

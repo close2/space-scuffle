@@ -124,8 +124,12 @@ pub struct RouteQuery<'a> {
 /// How an answer was found.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum RouteMode {
-    /// At the goal, or no passable point near the unit: no direction.
+    /// At the goal: no direction.
     Stopped,
+    /// No passable point lies near the unit (it stands in true rock, or in a structure its
+    /// player still believes in): straight at the goal, unsnapped, so contact's terrain step can
+    /// project it out (plan Amendment 19, A19-9, B-419). Never an arrival.
+    Embedded,
     /// The segment to the goal is clear.
     Straight,
     /// Following the field.
@@ -148,6 +152,20 @@ pub struct RouteAnswer {
     pub snapped: bool,
     /// How the answer was found.
     pub mode: RouteMode,
+}
+
+/// The answer to a query whose unit has no passable start (B-419): an embedded unit is no
+/// arrived unit. It heads straight for its goal, unsnapped (the "not ready" rule of CR-§3.1),
+/// and the tick counts how long it stays embedded.
+fn embedded(query: &RouteQuery<'_>) -> RouteAnswer {
+    let delta = query.goal - query.position;
+    RouteAnswer {
+        direction: delta.normalize_or_zero(),
+        remaining: delta.length(),
+        goal: query.goal,
+        snapped: false,
+        mode: RouteMode::Embedded,
+    }
 }
 
 /// Why the route layer failed.
@@ -530,7 +548,7 @@ impl RouteLayer {
             mode: RouteMode::Stopped,
         };
         let Some(start) = labels.nearest_passable_near(query.position, START_SEARCH_REACH) else {
-            return Ok(stopped(query.position, true));
+            return Ok(embedded(query));
         };
         let component = labels.component(start);
         let snaps = &mut state.snaps;
