@@ -258,7 +258,7 @@ fn solver_is_unaffected_by_wp21() {
 /// at WP-C5, whose memory fields add constant default bytes): each
 /// entity's clean-room memory is hashed; behaviour unchanged (the probe with the memory unhashed
 /// at schema 94 reproduces the previous value).
-const SOLVER_STUTTER_CHECKSUM: u64 = 17_832_773_392_572_564_082;
+const SOLVER_STUTTER_CHECKSUM: u64 = 12_009_615_822_010_956_287;
 /// `Solver`'s world checksum after `corner` XD 7,013,232, before `WP21`.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 3 `WP4b` (checksum schema
 /// 73 -> 74; Amendment 4, A4.6): the map's convex bevels and the capped clearance field are
@@ -332,7 +332,7 @@ const SOLVER_STUTTER_CHECKSUM: u64 = 17_832_773_392_572_564_082;
 /// at WP-C5, whose memory fields add constant default bytes): each
 /// entity's clean-room memory is hashed; behaviour unchanged (the probe with the memory unhashed
 /// at schema 94 reproduces the previous value).
-const SOLVER_CORNER_CHECKSUM: u64 = 14_469_351_432_482_948_072;
+const SOLVER_CORNER_CHECKSUM: u64 = 18_376_380_533_021_266_327;
 /// `Solver`'s world checksum after `enemy-press` development seed 311, before `WP21`.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 4: the map's corner bevels
 /// re-apex the corner fans (Lemma L-6); first difference tick 447 (`Solver`) / 500 (`Horizon`):
@@ -412,7 +412,7 @@ const SOLVER_CORNER_CHECKSUM: u64 = 14_469_351_432_482_948_072;
 /// at WP-C5, whose memory fields add constant default bytes): each
 /// entity's clean-room memory is hashed; behaviour unchanged (the probe with the memory unhashed
 /// at schema 94 reproduces the previous value).
-const SOLVER_ENEMY_PRESS_CHECKSUM: u64 = 7_594_956_562_892_558_436;
+const SOLVER_ENEMY_PRESS_CHECKSUM: u64 = 12_729_323_573_025_313_725;
 /// `Solver`'s world checksum after `deep-queue` XD 7,002,909, before `WP21`.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 3 `WP4b` (checksum schema
 /// 73 -> 74; Amendment 4, A4.6): the map's convex bevels and the capped clearance field are
@@ -490,7 +490,7 @@ const SOLVER_ENEMY_PRESS_CHECKSUM: u64 = 7_594_956_562_892_558_436;
 /// at WP-C5, whose memory fields add constant default bytes): each
 /// entity's clean-room memory is hashed; behaviour unchanged (the probe with the memory unhashed
 /// at schema 94 reproduces the previous value).
-const SOLVER_DEEP_QUEUE_CHECKSUM: u64 = 16_712_012_169_279_008_388;
+const SOLVER_DEEP_QUEUE_CHECKSUM: u64 = 15_891_635_246_938_725_353;
 
 /// §14.10 test 5.8: the exact speed-up built with `D-H7j` (an uncached pair farther apart than
 /// its radius sum is rejected before the dead band is computed) changes no result. Each scene
@@ -600,7 +600,7 @@ fn the_extension_speed_up_is_bit_identical() {
 /// at WP-C5, whose memory fields add constant default bytes): each
 /// entity's clean-room memory is hashed; behaviour unchanged (the probe with the memory unhashed
 /// at schema 94 reproduces the previous value).
-const HORIZON_DEEP_QUEUE_CHECKSUM: u64 = 13_585_650_891_663_289_693;
+const HORIZON_DEEP_QUEUE_CHECKSUM: u64 = 13_436_797_369_135_127_970;
 /// The same after `stutter` XD 7,003,623.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 3 `WP4b` (checksum schema
 /// 73 -> 74; Amendment 4, A4.6): the map's convex bevels and the capped clearance field are
@@ -680,7 +680,7 @@ const HORIZON_DEEP_QUEUE_CHECKSUM: u64 = 13_585_650_891_663_289_693;
 /// at WP-C5, whose memory fields add constant default bytes): each
 /// entity's clean-room memory is hashed; behaviour unchanged (the probe with the memory unhashed
 /// at schema 94 reproduces the previous value).
-const HORIZON_STUTTER_CHECKSUM: u64 = 555_462_078_351_811_376;
+const HORIZON_STUTTER_CHECKSUM: u64 = 5_814_824_198_474_072_728;
 /// The same after `corner` XD 7,013,232.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 3 `WP4b` (checksum schema
 /// 73 -> 74; Amendment 4, A4.6): the map's convex bevels and the capped clearance field are
@@ -754,7 +754,7 @@ const HORIZON_STUTTER_CHECKSUM: u64 = 555_462_078_351_811_376;
 /// at WP-C5, whose memory fields add constant default bytes): each
 /// entity's clean-room memory is hashed; behaviour unchanged (the probe with the memory unhashed
 /// at schema 94 reproduces the previous value).
-const HORIZON_CORNER_CHECKSUM: u64 = 18_096_139_359_753_039_736;
+const HORIZON_CORNER_CHECKSUM: u64 = 13_944_476_998_390_408_757;
 /// The same after `enemy-press` development seed 311.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 4: the map's corner bevels
 /// re-apex the corner fans (Lemma L-6); first difference tick 447 (`Solver`) / 500 (`Horizon`):
@@ -839,4 +839,4 @@ const HORIZON_CORNER_CHECKSUM: u64 = 18_096_139_359_753_039_736;
 /// at WP-C5, whose memory fields add constant default bytes): each
 /// entity's clean-room memory is hashed; behaviour unchanged (the probe with the memory unhashed
 /// at schema 94 reproduces the previous value).
-const HORIZON_ENEMY_PRESS_CHECKSUM: u64 = 1_039_017_188_380_866_511;
+const HORIZON_ENEMY_PRESS_CHECKSUM: u64 = 9_416_719_857_221_865_577;
