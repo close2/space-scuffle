@@ -36,12 +36,16 @@ analogue), `nocturne_coven` (a fourth faction derived from the Swarm rows).
 automaton_directorate) and `rhino_beetle` (Bombardier Rhino-Beetle, sylvan_swarm, the Zerg analogue). The owner saw
 two faults in it:
 
-- the beetle's **walk** is too slow and barely visible. Wanted: several differently made walk clips to compare, so that
-  the owner can give better instructions for later clips. **Not** wanted yet: replacing walk clips;
-- both units seem to **fire into the ground**. Wanted: new attack clips for both.
+- the beetle's **walk** is far too slow and barely visible. After watching the clips the owner said it should rather be a
+  **run**, and that a Zergling (`razor_mantis`), for instance, never walks. Wanted: several differently made clips to
+  compare, so that the owner can give better instructions for later clips. **Not** wanted yet: replacing walk clips;
+- both units seem to **fire into the ground**. The owner's main reason: the weapons point down. Wanted: new attack clips
+  for both, with level aim above all.
+
+`walk` stays the name of the state and of the files; what it shows is a run.
 
 **Use Google Flow with the owner's free credits only.** Do not use the Vertex or Gemini API for this request: it costs
-money. The request is 18 clips and 3 keyframes, about 216 Flow credits at the 12 credits per 4 s clip that the g3 log
+money. The request is 22 clips and 3 keyframes, about 264 Flow credits at the 12 credits per 4 s clip that the g3 log
 records; make the keyframes in Flow too (Nano Banana, as for g3). If credits run out, do §0.3 first, then §0.2 in the order listed.
 
 ### 0.1 What is wrong with today's clips
@@ -56,41 +60,51 @@ Checked on the clips in the media repository at `239df1a4`.
 
 The attack prompts say "fires toward the lower right", which the generator reads as firing downward.
 
-### 0.2 Walk comparison: `rhino_beetle`, 5 variants, 2 takes each
+### 0.2 Run comparison: `rhino_beetle` (5 variants) and `razor_mantis` (2 variants), 2 takes each
 
-Change one thing at a time, so that the owner sees what each change does. Today's clip is variant A; do not remake it.
+Every variant is a run. Change one thing at a time, so that the owner sees what each change does. Today's clip is
+variant A; do not remake it. A *stride* below is one full cycle, in which every leg has moved once.
 
-| Variant | Mode and pictures | Prompt |
-|---|---|---|
-| A | (today's `rhino_beetle_walk`) | (today's) |
-| B: counted steps | Frames, `rhino_beetle_walk` keyframe start+end | W1 |
-| C: free end | Frames, `rhino_beetle_walk` keyframe as start only, no end picture | W1 |
-| D: mid-stride picture | Frames, new keyframe K1 start+end | W1 |
-| E: fast run | Frames, `rhino_beetle_walk` keyframe start+end | W2 |
-| F: animate command | Flow's `/animate` command on the `rhino_beetle_walk` keyframe | W1 |
+| Variant | Units | Mode and pictures | Prompt |
+|---|---|---|---|
+| A | both | (today's `<slug>_walk`) | (today's) |
+| B: run, 2 strides a second | both | Frames, `<slug>_walk` keyframe start+end | R1 |
+| C: free end | `rhino_beetle` | Frames, `rhino_beetle_walk` keyframe as start only, no end picture | R1 |
+| D: mid-stride picture | `rhino_beetle` | Frames, new keyframe K1 start+end | R1 |
+| E: sprint, 3 strides a second | both | Frames, `<slug>_walk` keyframe start+end | R2 |
+| F: animate command | `rhino_beetle` | Flow's `/animate` command on the `rhino_beetle_walk` keyframe | R1 |
 
-C may not loop. That is fine: it shows whether the pinned end picture is what holds the legs still.
+C may not loop. That is fine: it shows whether the pinned end picture is what holds the legs still. Do not go above 3
+strides a second: the game keeps at most 12 pictures of each second, and faster legs would only flicker.
 
 **K1** (new keyframe, made from `raw/keyframes_g3/rhino_beetle_walk.png` as the reference): "The same beetle, same
 design, size, position and 3/4 view, caught in the middle of a fast stride: the front and rear legs on its near side and
 the middle leg on its far side are lifted high off the ground and reach forward; the other three legs push back,
 stretched." Transparent background, as every g3 keyframe.
 
-**W1:**
+**R1** for `rhino_beetle`:
 
-> The Bombardier Rhino-Beetle walks briskly on the spot, as if on a treadmill, toward the lower right. It takes eight
-> full steps in the clip, two every second, at an even pace from the first frame to the last. Its six legs move in two
-> groups of three: while one group lifts high off the ground and swings far forward, the other group pushes back.
-> Every step is large and clearly visible from far away, and the heavy shell rocks with it. Almost no dust. It never
-> fires. Static locked-off camera, no camera movement, no zoom, no cuts. The background stays a perfectly flat uniform
-> neutral mid-grey (#808080) throughout: no floor, no shadows, no gradient, no lighting changes. The subject stays in
-> place, keeps its size and its 3/4 view toward the lower right. Stylized hand-painted game art exactly like the start
-> frame. Seamless loop: the last frame matches the first.
+> The Bombardier Rhino-Beetle runs at full charge on the spot, as if on a fast treadmill, toward the lower right. This
+> is a run, never a walk: eight full strides in the clip, two every second, at an even pace from the first frame to
+> the last. Its six legs move in two groups of three: while one group lifts high off the ground and swings far
+> forward, the other group kicks back hard. Every stride is large and clearly visible from far away, and the heavy
+> shell bounces with it. Almost no dust. It never fires. Static locked-off camera, no camera movement, no zoom, no
+> cuts. The background stays a perfectly flat uniform neutral mid-grey (#808080) throughout: no floor, no shadows, no
+> gradient, no lighting changes. The subject stays in place, keeps its size and its 3/4 view toward the lower right.
+> Stylized hand-painted game art exactly like the start frame. Seamless loop: the last frame matches the first.
 
-**W2:** as W1, with its first two sentences replaced by:
+**R1** for `razor_mantis`: the same text, with its first and third sentences replaced by:
 
-> The Bombardier Rhino-Beetle runs at full speed on the spot, as if on a treadmill, toward the lower right. It takes
-> sixteen fast steps in the clip, four every second, its legs a rapid scuttle, its shell bouncing.
+> The mantis dashes at full speed on the spot, as if on a fast treadmill, toward the lower right, its body low and
+> stretched forward.
+>
+> Its running legs gallop: they reach far forward, hit the ground and kick back hard, while its blade arms stay
+> folded, ready to strike.
+
+and "the heavy shell bounces" by "the slender body bounces".
+
+**R2:** as R1, with "eight full strides in the clip, two every second" replaced by "twelve full strides in the clip, three
+every second, a frantic sprint".
 
 ### 0.3 New attack clips: `pulse_bot` and `rhino_beetle`, 2 versions each, 2 takes each
 
@@ -152,11 +166,11 @@ its head." Transparent backgrounds.
 **First, everything for the owner to look at.** Put it in the media repository under `compare/2026-12-21-demo/`, not under
 `raw/videos_g3/`, so that nothing is taken in by mistake. No matting yet.
 
-- `clips/rhino_beetle_walk_<B..F>_take<1|2>.mp4`, `clips/<slug>_attack_<V1|V2>_take<1|2>.mp4`, and `keyframes/` with
+- `clips/<slug>_walk_<B..F>_take<1|2>.mp4`, `clips/<slug>_attack_<V1|V2>_take<1|2>.mp4`, and `keyframes/` with
   K1 to K3. Same clip format as §1. Keep failed and ugly takes: they are part of the comparison.
 - `log.md` with one line per clip in §1's log format, and the exact prompt of each clip.
-- `walk_compare.mp4`: variants A to F side by side, labelled, looped three times, once at normal size and once with the
-  beetle about 90 pixels high (our estimate of its size in battle). `attack_compare.mp4`: old and new attacks side by side,
+- `walk_compare_<slug>.mp4`: that unit's variants side by side, labelled, looped three times, once at normal size and once with the
+  unit about 90 pixels high (our estimate of its size in battle). `attack_compare.mp4`: old and new attacks side by side,
   labelled, at filmed speed and again at game speed (`pulse_bot` 6.7 times, `rhino_beetle` 2.8 times faster).
 
 Send the commit hash, then wait for the owner's choice.
@@ -170,8 +184,6 @@ The walk clips stay in `compare/` until the owner asks for a replacement.
 
 - Bake the new attacks in, and bake `rhino_beetle` and `pulse_bot` with 48 pictures per state. Their atlases still hold 10,
   so a 4 s walk shows 2.5 pictures a second; this makes the walk look worse than the clip.
-- The game only mirrors a unit left or right. A unit firing at a target above it on the screen still shows a shot to the
-  side, which no clip can fix.
 
 ---
 
@@ -446,7 +458,7 @@ What remains:
 
 | Item | Who | State |
 |---|---|---|
-| Demo units: 10 `rhino_beetle` walk clips to compare, 8 new attack clips (§0) | media pipeline, Flow credits only | **open, do this first** |
+| Demo units: 14 run clips to compare (`rhino_beetle`, `razor_mantis`), 8 new attack clips (§0) | media pipeline, Flow credits only | **open, do this first** |
 | Cloaked mode clips, rows 28 and 29 (§2) | media pipeline | **only on the owner's request**; not made |
 | Mode clips of rows 1 to 27 (§2) | this project | delivered (`01de620a` … `64dbb86d`, keyframes `ab0125b0`); rows 1 and 2 shipped by the **mode hand-in v2**'s WP4 (the two retained mode atlases retired); rows 3 to 27 are taken in by its WP5 batches |
 | 150 damaged clips and plate sets (§3) | this project | delivered (last plate sets `aa67ea03`); waiting for the damaged plan's WP1 and WP2 |
