@@ -489,7 +489,7 @@ damaged-media plan's WPs interleave as §11 says.
 
 ### WP4: cross-fade every slice (S; `client`, shader)
 
-D-8; tests marked 4.
+D-8; tests marked 4. **Built** (branch `media-memory-wp4`, `a03cc0e8`; see "As built: WP4" at the end of this plan).
 
 ### WP5: trim (M; `asset_baker`, `client` shader)
 
@@ -567,6 +567,9 @@ default text (c) updated. Summary:
   needs `unsafe` `as_hal` code per backend and makes the tier machine-dependent; not done.
 - **O-6. Mip streaming within a session.** The tiers' `first_mip` per session is enough at this scale.
 - **O-7. Per-state frame budgets.** A data change later (D-6).
+- **O-8. Cross-fade of construction animations.** WP4 leaves `Constructing` stepped by build progress (decision WP4-1,
+  "As built: WP4"). Blending it needs construction lanes on the flipbook clock: play the slice once over the remaining
+  build time and re-time it whenever the build rate changes. That is a future amendment, not scheduled.
 
 ## 14. Risks and stop rules
 
@@ -1106,3 +1109,49 @@ records; audited `InterimPlaceholder`, labelled in the client).
   at 48 frames, and masters in the media repository.
 - **§12.** Q0237 is answered as above. Q0240 is closed by it, and Q0241 is open.
 - **§13 O-5** (reading the device's memory) is reopened as Q0241 (c) and stays out of scope by default.
+
+## As built: WP4 (branch `media-memory-wp4`, commit a03cc0e8, landed via batch-1218a)
+
+WP4 is D-8 built: every flipbook slice cross-fades, not only loops. The commit touches the client and one shader
+(`bubble_dome.wgsl`, `bubble_shader.rs`, `flipbook_clock.rs`, `battle_hud/attack_snapshots.rs`, and the tests
+`flipbook_clock_gpu_tests.rs` and `headless_tests.rs`). No simulation crate, checksum or golden replay changed, and it
+works with today's PNG atlases (no KTX2 read).
+
+### What was built
+
+- **Once and hold slices blend toward the next frame.** `flipbook_select` in `bubble_dome.wgsl` gained the `ONCE` and
+  `ONCE_HOLD` blend branches: while a pass runs, the layer mixes toward the next layer by the sub-frame time. The last
+  layer of a pass, a finished once-only slice and a hold show their frame unblended, so a blend never goes past the last
+  frame. Blending lanes always carry the period as the weight's denominator (numerator 0 means no mix), so the weight
+  is never 0/0. The fragment's blend condition is now "mode is not fixed, the blend bit is set and `FLAG_FRAME_BLEND`
+  is on" (it was "mode is loop").
+- **A loop that must not wrap.** `ANIM_NO_WRAP_BIT` (bit 3) marks a blending loop whose last layer does not blend into
+  its first. A one-shot attack clip replayed as a sustained swing loop uses it, so it blends toward the next frame but
+  not from the last into the first (decision WP4-2).
+- **Integer Rust mirror.** `client::flipbook_clock` restructures `flipbook_sample` to the same integer operations as the
+  shader, so CPU and GPU pick the same layers and weights. `LoopBlend { Off, Wrap, ToLast }` (with `for_slice(looping)`)
+  replaces the old `blend: bool` of `looping`, and `FlipbookLanes::once(span, start, hold_last, blend)` takes the blend
+  flag. Clip lanes (once) and morph lanes (including hold) blend; battle and scene attack loops use
+  `LoopBlend::for_slice(slice.looping)`; the one-frame attack snapshot does not blend.
+- **Lab toggle.** The existing frame-blend checkbox (`opt_frame_blend`, `FLAG_FRAME_BLEND`) now gates every slice.
+
+### Tests (marked 4 in §7)
+
+- `flipbook_clock.rs` unit tests: once and hold blending equals an exact rational reference at every clock value of a
+  pass; no blend past the last layer; a finished pass is unblended, including across a clock wrap; a `ToLast` loop equals
+  a `Wrap` loop except at the last layer; fixed lanes with a stray blend bit do not blend.
+- `flipbook_clock_gpu_tests.rs`: the stage draws five bubbles (plain loop, wrapping loop, to-last loop, once, hold), and
+  each blending bubble's centre pixel equals the mirror's mix within 2/255 at all 64 clock values; a CPU-only test
+  checks that the shots cover every blend branch; the WGSL constant `ANIM_NO_WRAP_BIT` is checked against the Rust one.
+
+### Decisions (scoping, charter §8)
+
+- **WP4-1. Construction animations keep stepping by build progress and do not cross-fade.** The `Constructing` layer is
+  a fixed lane taken from the published build progress. A blend weight that follows progress would change per tick,
+  and with it the material, which D-5 forbids in steady state (the `battle_uniform` PERFORMANCE RATIONALE). A construction
+  cross-fade needs construction lanes on the flipbook clock: play the slice once over the remaining build time and
+  re-time it when the build rate changes. That is recorded as out of scope in §13 (O-8) and as a future amendment.
+- **WP4-2. A one-shot attack clip replayed as a sustained loop blends but does not wrap** (`ANIM_NO_WRAP_BIT`), as D-8
+  says "never past the last frame".
+
+No new numbers were taken: no question, bug or schema number.
