@@ -40,3 +40,5 @@ tool's geometry to well under one step, and its bytes are pinned.
 
 ## Answer
 
+
+(b) Agreed (2026-12-21): the hand-in accepts the pipeline's reframed picture when it has the tool's geometry; its SHA-256 is recorded and checked by `verify-media`.

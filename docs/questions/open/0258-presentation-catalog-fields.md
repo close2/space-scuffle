@@ -22,3 +22,5 @@ only the client reads, next to the game data (unit and upgrade `display_name`, f
 
 ## Answer
 
+
+(a) Agreed (2026-12-21): the presentation fields stay in the catalog files.

@@ -20,3 +20,5 @@ keeps its hover (Idle) or flight (Walk) look while it heals; the HUD's order lin
 **Recommendation:** (a): the heal already works and shows in the HUD; one clip is cheapest in a batch.
 
 ## Answer
+
+(b) Generate now: a small media package generates and bakes the one clip before anything else (owner, 2026-12-21).

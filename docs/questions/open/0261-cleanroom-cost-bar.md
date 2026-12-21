@@ -23,3 +23,5 @@ Options:
 
 ## Answer
 
+
+(b) The charter floor only (25 ticks per second on every row) (owner, 2026-12-21). If the measured results are worse than (a) would have allowed (instructions above `Horizon`'s + 25 % on any row, or under 50 ticks per second on a 400-unit row), re-ask this question with the actual results before `Cleanroom` becomes the default.

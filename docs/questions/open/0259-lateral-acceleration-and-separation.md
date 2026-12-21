@@ -28,3 +28,5 @@ uses the plain reading of the field names (§3 of the plan) and has two points t
    - (c) no change.
 
 ## Answer
+
+Item 1 (a) and item 2 (a), agreed (2026-12-21): unset `LateralAcceleration` means unbounded; correct `SeparationRadius` to 5.0.14 and trial one spacing rule under `Horizon`.
