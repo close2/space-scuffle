@@ -31,3 +31,5 @@ Options:
 
 ## Answer
 
+
+(a) Land now; no quiet-host re-measure of T-4 necessary (accepted 2026-12-21).

@@ -37,3 +37,8 @@ reject any look; that removes it from the catalog without code changes.
 
 ## Answer
 
+
+1. Media repository only; the game repository holds only the assets the game actually uses (the baked or installed ones). The source images stay in the media repository and can be added to the game repository later if they are needed. Agreed (2026-12-21).
+2. No difference-matte pair route.
+3. No PNG re-roll of the 8 opaque textures.
+4. Yes: the media repository's `map-look` branch may be pushed.
