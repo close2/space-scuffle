@@ -1943,3 +1943,121 @@ bar). B-420 does not reproduce; it closes when `cleanroom-int` lands (WP-C8c wri
 - **K-2 not met:** B-435 (§15.4). S-C6 does not fire.
 - **K-3 not met:** the 12-spawner row at 1.44× (**S-C4**). Every 400-unit row ≥ 72 ticks/s, every row ≥ 25.
 - No switch. WP-C8b and WP-C8c (measurement and rows) may run; WP-C8d waits for the fixes.
+
+## C8c. WP-C8c: the 27 superseded rows under arm C (branch `cleanroom-c8c`, plan Amendment 24 (C8c), tree `cleanroom-c8a` `e762ebf7`)
+
+Rows marked "planned: cleanroom movement" in `DESIGN.md` §4. Each is measured on its own reproduction under arm C
+(`Cleanroom`), with the recorded `Horizon` figure kept beside it. Raw outputs: `~/scratch/cleanroom-c8c/`. The tree
+is WP-C8a's merged tree, which Amendment 25 will change. Results that depend on `Cleanroom`'s local movement are
+therefore **provisional** until they are re-run on Amendment 25's tree (`RUN.sh <tree>`, below). The route rows read
+layer 1 only, which Amendment 25's named work (B-435, the S-C14 traces, the spawner row's cost) does not touch; a
+re-run of `cleanroom_route_rows_tests` confirms them.
+
+### C8c.1 The nine navmesh route rows (B-141, B-146, B-149, B-154, B-255, B-258, B-259, B-267, B-397)
+
+**Instrument** (`crates/sim_core/tests/cleanroom_route_rows_tests.rs`, release). A point is driven only by
+`RouteLayer` answers, as layer 1 drives a `Cleanroom` unit. It moves one eighth of a unit per tick along the answer's
+direction, with an unlimited budget and a layer per radius. Its walked length is compared with the exact shortest
+route of the disc (`sim_map/tests/support/oracle.rs`, at `r − 10⁻⁵`) on the believed map. The requests are the rows'
+own:
+
+- the partial-knowledge layout corpus (`sim_map/tests/support/layouts.rs`), layouts 0–39, whole squares and whole
+  5.0.14 contours;
+- knowledge: the layout's known structures, or every structure known;
+- a request counts when the disc fits at both ends under the layout's knowledge (`segment_is_passable`, as
+  `partial_knowledge_routes_agree_with_the_oracle` counts).
+
+A belief holds whole structures (`BeliefPassability`), so the corpus's per-cell kinds have no `Cleanroom`
+counterpart. The oracle reads structures as full cells, so ratios are compared on squares only.
+
+| Corpus | Fitting | Reached | Snapped / lost | ≤ 1.01 of oracle | ≤ 1.05 | Worst | Mean |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| squares, partial knowledge | 489 | 489 | 0 / 0 | **467** (95.5 %) | 486 | 1.0765 (38 q 12) | 1.0022 |
+| squares, all known | 461 | 461 | 0 / 0 | **431** (93.5 %) | 458 | 1.0765 (38 q 12) | 1.0025 |
+| contours, partial knowledge | 489 | 489 | 0 / 0 | — | — | — | — |
+| contours, all known | 461 | 461 | 0 / 0 | — | — | — | — |
+
+- **Clearance.** The deepest walked point is 0.0646 inside the disc's clearance from a believed wall. This is
+  within the route's own slack: the class tolerance `CLEARANCE_TOLERANCE` (3/64) plus the sphere trace's
+  `TRACE_TOLERANCE` (2/64), 0.078. Layer 5's clamp holds the body at its radius. The test asserts the slack.
+- **The worst case**, layout 38 q 12 (r 0.875, (43.5, 43.5) → (7.5, 28.5)): oracle 42.60, navmesh 42.68, walk 45.86.
+  The walk follows the field about 5 units into the open (y ≈ 24), where the oracle and the navmesh hug the obstacle
+  row (y ≈ 29). The cause is the corridor field's wall-proximity cost (CR-§3.1) and the bounded chain
+  (`CHAIN_CELLS` 28, 7 world units). Every route above 1.01 is of this kind: there is no channel choice to get
+  wrong, and the all-known figures are the same.
+- **Constructed layout** of `free_vertices_beside_a_wall_stay_points`: eight symmetries, radii 3/8, 5/8 and 1, and
+  every start, 504 in all. The belief holds no unknown structure, so no free vertex exists. **Radius 1: 168 of 168
+  walk the exact-fit passage, at most 1.0042 times the navmesh's route on the same map. Radii 3/8 and 5/8: 168 of 168
+  each refused** (the goal is snapped). That is **B-439** (C8c.2).
+
+| Row | Defect as recorded | Arm C | Verdict |
+|---|---|---|---|
+| B-141 | funnel falls back between fitting endpoints (class E zero-room pinch, class M) | no funnel; 1,900 of 1,900 fitting requests reached; whole-cell exact pinches pass | **closes** for the default |
+| B-146 | free vertices rounded under partial knowledge | no free vertex in a belief; partial is as close to the oracle as all-known | **closes** |
+| B-149 | TA* settles on a channel round an unknown footprint (worst 1.134; fixed to 1.0193) | no TA*; 467 / 489 ≤ 1.01, worst 1.0765, from the field's wall cost | **restated** (bar ≤ 1.01 not met) |
+| B-154 | the visit cap discards a better channel | no cap; 431 / 461 ≤ 1.01 all known, same cause as B-149 | **restated** |
+| B-255 | a phantom corner from a free vertex beside a wall point | no free vertex; constructed layout r 1 ≤ 1.0042 | **closes** (odd-quarter exact fits: B-439) |
+| B-258 | the clamp takes a far exit | no clamp; the three cases are in the 504 | **closes** (B-439 as above) |
+| B-259 | a one-triangle straight leg without the predicate | every straight leg is sphere-traced; deepest aim within the 0.078 slack | **closes** |
+| B-267 | later legs refused by the route check | no legs, no route check; corpus all reached | **closes** |
+| B-397 | an exact gate split by a free vertex (+1.56 %) | the row's case (r 1) ≤ 1.0042; r 3/8, 5/8 refused (B-439) | **closes** |
+
+"Closes" means "closes for the default pipeline at the switch (WP-C8d); holds for `Horizon` until WP-C10", as
+Amendment 24 (c) words it. The rows are written that way in `DESIGN.md`.
+
+### C8c.2 B-439 (new): odd-quarter exact fits are refused
+
+The wall distance is stored on the quarter-cell lattice (A8-2). An axis-aligned gap `q` quarter cells wide stores at
+best `16·⌊q/2⌋`/64 at its midline points, and a class is passable from `64r − 3`. For every shipped terrain radius
+whose diameter is not a multiple of half a cell (0.3125, 0.375, 0.5625, 0.625, 0.875), the narrowest quarter-cell gap
+that admits the disc (0.75, 0.75, 1.25, 1.25, 1.75) is therefore closed: 16 < 17 and 16 < 21; 32 < 33 and 32 < 37;
+48 < 53. This contradicts "exact fits pass" (Amendment 17 (b), every pipeline). Only structure contours, with their
+quarter-cell faces, make such gaps. Pinned by `B439_EIGHTHS`. Proposed in Q0277 (a): fix it before the switch. That is
+the orchestrator's call, with Amendment 25 or a WP-C8e.
+
+### C8c.3 B-420
+
+Closed on WP-C8a's run of the merged tree (§15.5): the case's worst unit has 4 / 2 / 2 reversals, against 218
+recorded. The row leaves the open list now; its code lands with `cleanroom-int` (L-1).
+
+### C8c.4 B-400 (the frozen leashed chase)
+
+`crates/sim_core/tests/cleanroom_frozen_chase_tests.rs` plays the first 200 idle `enemy-press` development scenes.
+A frozen chase is a unit that, for at least 55 consecutive ticks:
+
+- has an acquired `AttackTarget` at the front of its queue;
+- does not fire;
+- has its target, or itself, beyond the 21-unit leash from where the chase began;
+- does not move.
+
+The control is `Horizon`. Figures: see C8c.6 (written once the measurement ends).
+
+### C8c.5 The local-movement rows: the queued run (provisional)
+
+`~/scratch/cleanroom-c8c/RUN.sh` builds the tree's release examples and makes arms H and C. Their catalogs differ
+only in `pipeline`. It then plays each row's reproduction:
+
+| Row | Reproduction (both arms / pipelines) | Read from `run/` |
+|---|---|---|
+| B-103 | showcase nine seeds; matrix seeds of record | reversals: `showcase-*/s-*/summary.md`, `matrix-*/matrix.csv` (`reversals`, `proposal_reversals`, `contact_reversals`; record rows only) |
+| B-144 | the same | R-E class: `showcase-*/s-*/reversals.csv` last column, `matrix-*/reversal_classes.csv` |
+| B-189 | harness `gap`, `cross`, `corner` 1–1,000 | `giveups`, `done` per family (`aggregate.txt`, CSVs) |
+| B-193 | matrix 20 runs; harness `enemy-press`, `surround-moving`, `wedge` | `blue_shove_e` + `red_shove_e` (matrix), `shove_e` per scene (harness); battle 28 seed 1 |
+| B-241 | showcase nine seeds, clearance meter on | `clearance_summary.md` (M-1 touching, M-3, M-4, M-5b held cutting legs), rhino beetle 13 at ramp W |
+| B-272 | harness `corner` (`w=3; r=1` scenes) and named 7,010,061, 7,013,232 | `giveups` |
+| B-275 | harness `gap` `w=1; mixed=0` scenes; named 7,071,755 | `fo_move_max` / `fo_rest_max` > 0.15 |
+| B-294 | showcase nine seeds | pursuers' detours behind their own line: `units.csv` and `reversals.csv`, the skirmish |
+| B-300 | showcase nine seeds | wall reversals while rounding a corner (`clearance_episodes.csv`) |
+| B-310 | harness `arc`, `deep-queue`, `enemy-press` | `stuck_with_room`, `done`, answers; `fo_move_max` (`enemy-press`) |
+| B-311 | harness `enemy-press` | scenes with `fo_move_max` > 0.3; seed 907 |
+| B-312 | showcase (the skirmish) | P0 #7 rocking and `NoProgress` give-up (`units.csv`) |
+| B-313 | battle 26, 24 seeds (`b26-*`) | engaged share (`*_engaged_ticks` over live unit-ticks) |
+| B-318 | harness `corridor` 314 and 96 | `stuck_with_room`, `giveups` |
+| B-328 | harness `enemy-press` 560 | `fo_move_max` |
+| B-359 | harness `deep-queue` 601 | `done`, `stuck_with_room` |
+| B-377 | harness `cross`, `gap` | give-ups: `Cleanroom` has no best-distance stall count (it never calls `check_progress`) |
+| B-400 | `b400.log` (C8c.4) | frozen chases per pipeline |
+
+The reading round fills C8c.6 from these outputs and rewrites the 18 rows' "planned" clauses as C8c.1 did. Each row
+**closes** when arm C meets the row's statement of 5.0.14 behaviour, and is **restated** with arm C's figures
+otherwise. Each verdict is marked provisional until Amendment 25's tree is re-run.

@@ -97,6 +97,10 @@ SuiteCatalog(
         // The clean-room ablation tests (plan 2026-12-20-cleanroom-movement §8.4, Amendment 14):
         // the development set's families played under two to three rules arms each.
         "sim_core/cleanroom_ablation_tests": (class: Slow),
+        // The navmesh route rows walked on the clean-room route layer (plan
+        // 2026-12-20-cleanroom-movement Amendment 24, WP-C8c): 160 layouts of 16 requests each
+        // walked as points and compared with the exact oracle (about 80 s in release).
+        "sim_core/cleanroom_route_rows_tests": (class: Slow),
         "client/battle_card_tests": (class: Slow, test_threads: Some(2)),
         // The Swarm start's cards played live (plan 2026-12-15-swarm-playable WP6): two whole
         // clients with the shipped atlases, capped as the card tests are.
