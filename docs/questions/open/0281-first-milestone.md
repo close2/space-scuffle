@@ -1,4 +1,4 @@
-# Q0264: Which milestone comes first, a computer opponent or multiplayer?
+# Q0281: Which milestone comes first, a computer opponent or multiplayer?
 
 - **Asked:** 2026-12-21
 - **Blocking:** no
