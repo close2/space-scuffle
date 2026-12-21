@@ -30,3 +30,10 @@ Options:
 
 
 (a) Agreed (2026-12-21): move the pure half into `sim_motion`; the world-bound half stays in `sim_core`.
+
+## Resolution
+
+2026-12-21. Option (a), as answered: `sim_motion` takes the pure half of the movement code; the world-bound half stays
+in `sim_core`. Recorded in plan [`2026-12-19-gate-boundary-and-sim-split`](../../plans/2026-12-19-gate-boundary-and-sim-split.md)
+D-8 and §10. By the orchestrator's order, WP-M1 (the move script and dry run) is scheduled **after the clean-room
+plan's WP-C8**. Closed.

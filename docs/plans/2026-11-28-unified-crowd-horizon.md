@@ -16890,8 +16890,18 @@ evidence. **Untouched:** `movement/solver/`, `contact.rs`, `movement/concave.rs`
 
 ### 66.11 Records, decisions and out of scope
 
-- **`DESIGN.md` B-313:** planned (this amendment, trial O). When `WP116` lands: fixed with the measured figures and
-  guard 1 relative again, or open with the stop recorded.
+- **Owner answer (Q0255 (b), 2026-12-21; recorded by the orchestrator's bookkeeping round `q-close-1221b`).** The
+  owner keeps D-4 strict. **Trial O is cancelled by S-H174: `WP115` and `WP116` are not started, rule `D-H31` is not
+  built, and no `PREREG` is hashed for it.** B-313 closes as a recorded minor deviation ("`Solver` over-pushes";
+  battle 26's winner shift is a close-matchup effect, charter §8), listed in the addendum of 2026-12-21 of
+  `docs/questions/closed/0052-sanctioned-sc2-deviations.md`. Guard 1 is restated at `Horizon`'s own figures: its
+  battle-26 floors (0.3344 and 28.39, the figures of trial K′ and of the trace's 0.3345 and 28.40 to the guard's
+  precision) stay for good and the relative form of §66.9 does not return; `horizon_guard_tests.rs` says so in its
+  rustdoc. The same pattern with burrowed targets that a unit can stand on is accepted as well. The window of plan
+  `2026-12-19-gate-boundary-and-sim-split` §9.2 no longer waits for trial O. Numbers: `WP115`, `WP116`, `D-H31` and
+  evidence §10.77 stay unused; the next planning round may take them.
+- **`DESIGN.md` B-313:** ~~planned (this amendment, trial O). When `WP116` lands: fixed with the measured figures and
+  guard 1 relative again, or open with the stop recorded.~~ Kept minor deviation (Q0255 (b), above).
 - **Decided (agent's call, charter §8).**
   1. The rule follows evidence §5's text, with two precisions: a structure target never counts as walk-under (a
      footprint cannot be stood beneath; the inner-ring condition alone would not exclude it), and the predicate is

@@ -24,3 +24,9 @@ only the client reads, next to the game data (unit and upgrade `display_name`, f
 
 
 (a) Agreed (2026-12-21): the presentation fields stay in the catalog files.
+
+## Resolution
+
+2026-12-21. Option (a), as answered: the presentation fields (`display_name`, `accent_srgb`, `PillarLook`,
+`MuzzleLook`, `silhouette`) stay in the catalog files `assets/catalog/*.ron`; no `presentation.ron`. Recorded in plan
+[`2026-12-19-gate-boundary-and-sim-split`](../../plans/2026-12-19-gate-boundary-and-sim-split.md) §10 and the §6.1 table row. Closed.

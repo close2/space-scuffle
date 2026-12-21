@@ -6,12 +6,14 @@
 //! positive integers that are not, as `matchup_trace --seeds 20` plays them) and asserts:
 //! 1. **Zergling engagement.** Battle 26's zerglings under `Horizon` keep the restated
 //!    no-regression floor of Amendment 30 (§34): after B-18 (the Colossus' second sweep strike)
-//!    `Horizon` engages less than `Solver` there, a shortfall filed as B-313, so the relative bar
-//!    (`Solver`'s per-seed mean less its 95 % bootstrap half-width) is suspended until B-313 is
-//!    fixed. The floor was restated to trial K′'s figures when rule `D-H11′` landed (owner's
-//!    answer Q0200 (a), §34 item 5). The test still plays `Solver` and prints both pipelines'
-//!    means and `Solver`'s lower bound, so the gap stays visible. Battle 27's zerglings keep the restated no-regression
-//!    floor (§11.13 (1)).
+//!    `Horizon` engages less than `Solver` there, a shortfall filed as B-313. The owner's answer
+//!    Q0255 (b) (2026-12-21) keeps rule D-4 strict and records B-313 as a minor deviation
+//!    (`Solver` over-pushes; `DESIGN.md` §4), so the relative bar (`Solver`'s per-seed mean less
+//!    its 95 % bootstrap half-width) does not return and the floor stays for good, at
+//!    `Horizon`'s own figures. The floor was restated to trial K′'s figures when rule `D-H11′`
+//!    landed (owner's answer Q0200 (a), §34 item 5). The test still plays `Solver` and prints
+//!    both pipelines' means and `Solver`'s lower bound, so the gap stays visible. Battle 27's
+//!    zerglings keep the restated no-regression floor (§11.13 (1)).
 //! 2. **Target switches.** Zergling switches per run stay within the restated caps of battles 26
 //!    to 29 (§11.13 (2)), and every switch of a zergling to an enemy other than the nearest living
 //!    one is one the two sanctioned mechanisms make: a full-ring spill (B-192) or a re-pick by
@@ -56,7 +58,8 @@ use std::path::PathBuf;
 /// 5.0.14 does, and the trace (seed 3,203,386,110, tick 20) shows a colossus keeping a zergling
 /// it chases out of reach where it used to re-sort to the nearest, not a zergling stall. B-18's
 /// second sweep strike leaves `Horizon` below `Solver`'s bootstrap lower bound on this battle;
-/// that shortfall is B-313, and when it is fixed the relative bar returns.
+/// that shortfall is B-313, kept as a minor deviation by the owner's answer Q0255 (b)
+/// (2026-12-21): `Horizon`'s own figure is the bar for good, and the relative bar does not return.
 const BATTLE_26_ENGAGED_FLOOR: f64 = 0.3344;
 
 /// Battle 26's zergling strikes per 1,000 live unit-ticks floor under `Horizon`: set by
@@ -64,7 +67,8 @@ const BATTLE_26_ENGAGED_FLOOR: f64 = 0.3344;
 /// owner's answer Q0200 (a) (plan `2026-11-28-unified-crowd-horizon` §34 item 5, evidence
 /// §10.47) to trial K′'s figure, 28.3964, to two places, when rule `D-H11′` landed (the colossi
 /// keep out-of-reach chases as 5.0.14 does; see [`BATTLE_26_ENGAGED_FLOOR`]); the gap to
-/// `Solver` is B-313.
+/// `Solver` is B-313, a minor deviation kept by the owner's answer Q0255 (b) (2026-12-21), so
+/// this is `Horizon`'s own figure and the bar for good.
 const BATTLE_26_STRIKES_FLOOR: f64 = 28.39;
 
 /// Battle 27's zergling engaged share floor: H14e's development figure, 0.176811, to four

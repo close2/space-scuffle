@@ -401,8 +401,9 @@ next round (never fixed in the same round).
 - **Matrix and showcase** restated with traces under `Cleanroom` (owner Q0190 (a): good movement may flip close
   battles); every flipped winner is recorded with its first difference, never held.
 - **Throughput** (charter §3.1): every scenario of `cargo bench -p sim_core --bench throughput` ≥ 25 ticks/s in
-  release; plus the cost bar of **Q0261** (default: instructions ≤ `Horizon`'s + 25 % on each row and ≥ 50 ticks/s
-  on the 400-unit rows, as the owner's earlier solver bar Q0093 (c) set a floor). A new row: 400 units through a
+  release; **no further cost bar**: the owner answered Q0261 (b) on 2026-12-21, the charter floor only (§15). The
+  instruction and 400-unit measurements of option (a) (instructions ≤ `Horizon`'s + 25 % on each row, ≥ 50 ticks/s on
+  the 400-unit rows) are still taken and recorded in WP-C8's verdict, because §15's re-ask depends on them. A new row: 400 units through a
   6-wide choke (CR-§8). CR-§8 estimates 1.6–2.8 ms per tick at 400 units plus 0.2–0.4 ms for the engagement field;
   WP-C5 and WP-C7 measure against that estimate and record the result in DESIGN.md §5.
 - **wasm** build (`wasm32-unknown-unknown`) and the **determinism jobs** with a `Cleanroom` golden replay from WP-C5.
@@ -416,8 +417,10 @@ next round (never fixed in the same round).
 - **S-C2** (WP-C5): any determinism job differs across targets → stop all `Cleanroom` WPs until fixed.
 - **S-C3** (P-1): neither arm meets its criteria → stop WP-C4; WP-C8 proceeds only on maps whose full-map field
   fits the budget, and an owner question is filed with the measurement.
-- **S-C4** (WP-C8): throughput below 25 ticks/s on any row, or the Q0261 bar missed → no default switch; profile and
-  amend.
+- **S-C4** (WP-C8): throughput below 25 ticks/s on any row → no default switch; profile and amend. Q0261 (b): a
+  result worse than option (a) would have allowed (instructions above `Horizon`'s + 25 % on any row, or under 50
+  ticks/s on a 400-unit row) is not a stop but **re-asks Q0261 with the actual results before `Cleanroom` becomes the
+  default** (§15).
 - **S-C5** (WP-C8): the test tier shows a new failure class not seen in development or validation → report, do not
   switch the default in that round; the next round may.
 - **S-C7** (P-1c, Amendment 6 (d)): component labels from the portal graph differ from the flood's partition or change
@@ -525,7 +528,14 @@ and unchanged. WP-C4 marks them accordingly.
 top (Q0093 (c): at most +60 % instructions over the legacy pipeline and ≥ 50 ticks/s). Options: (a) **default:**
 instructions ≤ `Horizon` + 25 % on every throughput row and ≥ 50 ticks/s on the 400-unit rows; (b) charter floor
 only (25 ticks/s); (c) a stricter bar (no more instructions than `Horizon`). Filed as
-`docs/questions/open/0261-cleanroom-cost-bar.md`. Q0262 (P-1 arm) was asked in Amendment 2 and closed (b) in Amendment 6.
+`docs/questions/closed/0261-cleanroom-cost-bar.md` (filed in `open/`).
+
+**Decision (owner, 2026-12-21): (b), the charter floor only** (25 ticks/s on every row of `cargo bench -p sim_core
+--bench throughput`). The question is closed (`docs/questions/closed/0261-cleanroom-cost-bar.md`). Condition the owner
+attached: if the measured results are worse than (a) would have allowed (instructions above `Horizon`'s + 25 % on any
+row, or under 50 ticks/s on a 400-unit row), WP-C8 re-asks this question with the actual results before `Cleanroom`
+becomes the default; WP-C8's verdict therefore records both measurements per row. A re-ask is a new question file,
+and WP-C8's default switch waits for its answer. Q0262 (P-1 arm) was asked in Amendment 2 and closed (b) in Amendment 6.
 
 ## 16. Out of scope
 
