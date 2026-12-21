@@ -26,6 +26,10 @@ use std::collections::{BTreeMap, BTreeSet};
 /// How far from the base's centre the army gathers, world units.
 const GATHER_DISTANCE: SimScalar = SimScalar::from_i32(9);
 
+/// How far the gathering point keeps from resource nodes, world units: an army standing on a gas
+/// node keeps the extractor from being raised.
+const CLEAR_OF_NODES: SimScalar = SimScalar::from_i32(8);
+
 /// How near the gathering point, or an ordered place, counts as there, world units.
 const NEAR: SimScalar = SimScalar::from_i32(6);
 
@@ -75,6 +79,10 @@ pub(crate) struct Army {
     /// Structures the wave could not reach, with the tick from which they count again.
     deferred: BTreeMap<EntityId, u32>,
     search: Search,
+    /// The hall the army stands before, world units: the one nearest an enemy start.
+    post: SimVec2,
+    /// Whether armed enemies were near an own structure at the last decision.
+    pressed: bool,
 }
 
 /// A fighter, reduced to what the decisions here read.
@@ -86,9 +94,14 @@ struct Fighter {
 }
 
 impl Army {
-    /// No army yet; the first wave's size is drawn from `rng`. `starts` are the start locations
-    /// of the other players, world units.
-    pub fn new(strategy: &Strategy, starts: Vec<SimVec2>, rng: &mut ChaCha8Rng) -> Self {
+    /// No army yet; the first wave's size is drawn from `rng`. `home` is the own start location
+    /// and `starts` are those of the other players, world units.
+    pub fn new(
+        strategy: &Strategy,
+        home: SimVec2,
+        starts: Vec<SimVec2>,
+        rng: &mut ChaCha8Rng,
+    ) -> Self {
         Self {
             wave: BTreeSet::new(),
             wave_supply: Supply::ZERO,
@@ -99,7 +112,14 @@ impl Army {
             sent: BTreeMap::new(),
             deferred: BTreeMap::new(),
             search: Search::new(starts),
+            post: home,
+            pressed: false,
         }
+    }
+
+    /// Whether armed enemies were near an own structure at the last decision.
+    pub fn is_pressed(&self) -> bool {
+        self.pressed
     }
 
     /// The number of waves sent so far.
@@ -107,13 +127,11 @@ impl Army {
         self.waves
     }
 
-    /// Orders every fighter for this decision. `base` is the centre of the own base; in a
-    /// `last_stand` ([`is_last_stand`]) the workers are the army.
+    /// Orders every fighter for this decision. In a `last_stand` ([`is_last_stand`]) the workers are the army.
     pub fn command(
         &mut self,
         turn: &mut Turn<'_, '_>,
         strategy: &Strategy,
-        base: SimVec2,
         last_stand: bool,
         rng: &mut ChaCha8Rng,
     ) {
@@ -125,12 +143,19 @@ impl Army {
             .retain(|unit| fighters.iter().any(|fighter| fighter.entity == *unit));
         let wave = &self.wave;
         self.sent.retain(|unit, _| wave.contains(unit));
-        let rally = self.rally(turn.sight, base);
+        let halls = turn.halls().map(|(hall, _)| hall.position);
+        if let Some(post) =
+            halls.min_by_key(|hall| (self.search.start_distance(*hall), hall.x, hall.y))
+        {
+            self.post = post;
+        }
+        let rally = self.rally(turn.sight, self.post);
         let threats = threats(turn.sight, strategy);
         let away = |army: &Self, fighter: &Fighter| army.wave.contains(&fighter.entity);
 
         let at_home = supply_of(fighters.iter().filter(|fighter| !away(self, fighter)));
         let threat = seen_supply(turn.sight, &threats);
+        self.pressed = threats.iter().any(|unit| is_armed(turn.sight, unit));
         let outweighed = threat > at_home;
         if !self.wave.is_empty() && (outweighed || self.is_beaten(turn.sight, strategy, &fighters))
         {
@@ -149,7 +174,7 @@ impl Army {
             .filter(|fighter| !away(self, fighter))
             .map(|fighter| fighter.entity)
             .collect();
-        match nearest(&threats, base) {
+        match nearest(&threats, self.post) {
             Some(enemy) => advance(turn, &home, enemy.position),
             None => gather(turn, &home, rally),
         }
@@ -157,19 +182,30 @@ impl Army {
     }
 
     /// The gathering point: ground of the base's level, [`GATHER_DISTANCE`] from its centre at
-    /// most, nearest the closest enemy start.
+    /// most and off its resource nodes, nearest the closest enemy start.
     fn rally(&self, sight: Sight<'_>, base: SimVec2) -> SimVec2 {
         let Some(enemy) = self.search.nearest_start(base) else {
             return base;
         };
         let reach = GATHER_DISTANCE.saturating_to_u32();
         let (x, y) = cell_of(base);
-        (y.saturating_sub(reach)..=y + reach)
+        let is_clear = |place: &SimVec2| {
+            let mut nodes = sight.standing_nodes();
+            nodes.all(|(_, _, node)| node.distance(*place) > CLEAR_OF_NODES)
+        };
+        let places: Vec<SimVec2> = (y.saturating_sub(reach)..=y + reach)
             .flat_map(|y| (x.saturating_sub(reach)..=x + reach).map(move |x| (x, y)))
             .filter(|&cell| sight.is_ground(cell) && sight.same_level(cell, (x, y)))
             .map(|cell| crate::sight::centre_of(cell, (1, 1)))
             .filter(|place| place.distance(base) <= GATHER_DISTANCE)
-            .min_by_key(|place| (place.distance_sq(enemy), place.x, place.y))
+            .collect();
+        let foremost = |clear: bool| {
+            let open = places.iter().filter(|place| !clear || is_clear(place));
+            open.min_by_key(|place| (place.distance_sq(enemy), place.x, place.y))
+        };
+        foremost(true)
+            .or_else(|| foremost(false))
+            .copied()
             .unwrap_or(base)
     }
 
@@ -462,7 +498,11 @@ fn armed_enemies(sight: Sight<'_>) -> impl Iterator<Item = &SeenUnitView> {
         .forces
         .others
         .iter()
-        .filter(move |unit| sight.archetype(unit.unit_type).is_some_and(is_fighter))
+        .filter(move |unit| is_armed(sight, unit))
+}
+
+fn is_armed(sight: Sight<'_>, unit: &SeenUnitView) -> bool {
+    sight.archetype(unit.unit_type).is_some_and(is_fighter)
 }
 
 /// The enemy units, armed or not, within the script's defended distance of an own structure.

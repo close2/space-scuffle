@@ -112,6 +112,17 @@ fn a_broken_script_is_refused_by_the_field_at_fault() -> TestResult {
         OpponentError::Unsuitable { role: "worker", .. }
     ));
     assert!(matches!(
+        refusal(&|script| script.goals[1].new_base = true)?,
+        OpponentError::Unsuitable {
+            role: "new_base",
+            ..
+        }
+    ));
+    assert!(matches!(
+        refusal(&|script| script.expansion.attempts = 0)?,
+        OpponentError::OutOfRange("expansion.attempts")
+    ));
+    assert!(matches!(
         refusal(&|script| script.supply_provider = script.extractor.clone())?,
         OpponentError::Unsuitable {
             role: "supply_provider",

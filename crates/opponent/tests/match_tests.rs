@@ -14,9 +14,12 @@
 #[path = "support/arena.rs"]
 mod arena;
 
-use arena::{assets_root, loadouts, AnyError, Arena};
-use opponent::{Opponent, ScriptLibrary, Subject};
-use sim_types::{EntityId, PlayerCommand, PlayerId, PlayerSlot, ResourceKind, SimScalar, SimVec2};
+use arena::{assets_root, loadouts, map_with_free_fields, AnyError, Arena};
+use opponent::{Opponent, OpponentScript, ScriptLibrary, Subject};
+use sim_types::{
+    EntityId, ForceView, PlayerCommand, PlayerId, PlayerSlot, ResourceKind, SimScalar, SimVec2,
+    UnitOrder,
+};
 
 type TestResult = Result<(), AnyError>;
 
@@ -78,23 +81,63 @@ fn every_script_beats_an_idle_player() -> TestResult {
     })
 }
 
-/// Without attacking, every script reaches its worker count and meets every goal it has.
+/// Makes slot 0 of `arena` play its loadout's first script as `change` rewrites it.
+fn replay_with(arena: &mut Arena, change: impl Fn(&mut OpponentScript)) -> TestResult {
+    let library = ScriptLibrary::load(&assets_root())?;
+    let mut script = library
+        .for_loadout(&arena.loadouts[0])
+        .next()
+        .ok_or("the loadout has a script")?
+        .script
+        .clone();
+    change(&mut script);
+    let strategy = script.resolve_against(&arena.world.catalog, &arena.world.upgrade_catalog)?;
+    let place = |arena: &Arena, player| -> Result<SimVec2, AnyError> {
+        let hall = find(arena, player, |kind| kind.capabilities.is_resource_dropoff);
+        Ok(arena.world.entities[&hall.ok_or("a start has a hall")?].position)
+    };
+    let (home, enemy) = (place(arena, HOME)?, place(arena, AWAY)?);
+    arena.opponents = vec![Opponent::new(HOME, strategy, home, vec![enemy], 5)];
+    Ok(())
+}
+
+/// Never attacks.
+fn stay_home(script: &mut OpponentScript) {
+    script.attack.first_wave = 200;
+    script.attack.largest_wave = 200;
+    script.attack.patience_ticks = u32::MAX;
+}
+
+/// The finished halls of slot 0 farther from `home` than any structure of the first base.
+fn far_halls(arena: &Arena, home: SimVec2) -> Vec<EntityId> {
+    let world = &arena.world;
+    let halls = world.entities.values().filter(|entity| {
+        entity.owner == HOME
+            && entity.is_alive()
+            && entity.position.distance(home) > SimScalar::from_i32(22)
+            && world
+                .catalog
+                .get(entity.unit_type_id)
+                .is_ok_and(|kind| kind.capabilities.is_resource_dropoff)
+    });
+    halls.map(|hall| hall.id).collect()
+}
+
+/// Without attacking, every script reaches its worker count and meets every goal it has, a second
+/// base among them.
 #[test]
 fn every_script_reaches_its_workers_and_goals() -> TestResult {
     all(&loadouts()?, |loadout| {
-        let mut arena = Arena::new([loadout, loadout], &[0], 5)?;
+        let mut arena = Arena::on(&map_with_free_fields()?, [loadout, loadout], &[0], 5)?;
         let library = ScriptLibrary::load(&assets_root())?;
         let entry = library.for_loadout(loadout).next().ok_or("listed above")?;
-        let mut script = entry.script.clone();
-        script.attack.first_wave = 200;
-        script.attack.largest_wave = 200;
-        script.attack.patience_ticks = u32::MAX;
+        let script = &entry.script;
         let strategy =
             script.resolve_against(&arena.world.catalog, &arena.world.upgrade_catalog)?;
         let hall = find(&arena, HOME, |kind| kind.capabilities.is_resource_dropoff)
             .ok_or("a start has a hall")?;
         let home = arena.world.entities[&hall].position;
-        arena.opponents = vec![Opponent::new(HOME, strategy.clone(), home, vec![], 5)];
+        replay_with(&mut arena, stay_home)?;
         let unmet = |arena: &Arena| -> Option<String> {
             let own = |wanted: &dyn Fn(sim_types::UnitTypeId) -> bool| {
                 let mine = arena.world.entities.values().filter(|e| e.owner == HOME);
@@ -107,6 +150,7 @@ fn every_script_reaches_its_workers_and_goals() -> TestResult {
             let done = &arena.world.player_upgrades[PlayerSlot::ALL[0]].completed_upgrade_slugs;
             strategy.goals.iter().find_map(|goal| {
                 let met = match goal.subject {
+                    Subject::Type(_) if goal.new_base => !far_halls(arena, home).is_empty(),
                     Subject::Type(_) => {
                         own(&|kind| goal.counts.contains(&kind)) >= goal.count as usize
                     }
@@ -125,6 +169,13 @@ fn every_script_reaches_its_workers_and_goals() -> TestResult {
         assert_eq!(unmet(&arena), None, "{loadout}: {}", arena.census(HOME));
         let bank = &arena.world.player_resources[PlayerSlot::ALL[0]];
         assert!(bank.gas > 0, "{loadout} mines gas");
+        let mut forces = ForceView::default();
+        arena.world.write_force_view(HOME, &mut forces);
+        let miners = forces.own.iter().filter(|unit| {
+            unit.position.distance(home) > SimScalar::from_i32(22)
+                && matches!(unit.order, Some(UnitOrder::Harvest { .. }))
+        });
+        assert!(miners.count() >= 8, "{loadout} staffs its second base");
         Ok(())
     })
 }
@@ -151,6 +202,54 @@ fn every_pair_of_scripts_plays_to_a_result() -> TestResult {
         );
         Ok(())
     })
+}
+
+/// A base that is lost is taken again after the script's wait, and given up after its attempts for
+/// another field.
+#[test]
+fn a_lost_base_is_retaken_and_at_last_given_up() -> TestResult {
+    const RETAKE: u32 = 600;
+    const NEIGHBOUR: SimScalar = SimScalar::from_i32(15);
+    let loadout = loadouts()?.into_iter().next().ok_or("a script ships")?;
+    let mut arena = Arena::on(&map_with_free_fields()?, [&loadout, &loadout], &[0], 19)?;
+    let hall = find(&arena, HOME, |kind| kind.capabilities.is_resource_dropoff);
+    let home = arena.world.entities[&hall.ok_or("a start has a hall")?].position;
+    replay_with(&mut arena, |script| {
+        stay_home(script);
+        script.goals.retain(|goal| goal.new_base);
+        script.goals[0].from_supply = 0;
+        script.expansion.retake_ticks = RETAKE;
+        script.expansion.attempts = 2;
+    })?;
+    let mut lost_at = 0;
+    let mut field = SimVec2::default();
+    for attempt in 0..2 {
+        arena.play_until(lost_at + 6_000, |arena| !far_halls(arena, home).is_empty())?;
+        let [hall] = far_halls(&arena, home)[..] else {
+            return Err(format!("attempt {attempt}: {}", arena.census(HOME)).into());
+        };
+        let tick = arena.world.current_tick;
+        assert!(attempt == 0 || tick > lost_at + RETAKE, "too soon: {tick}");
+        arena.play_until(tick + 50, |_| false)?;
+        let hall = arena.world.entities.get_mut(&hall).ok_or("found above")?;
+        field = hall.position;
+        hall.hp = SimScalar::ZERO;
+        lost_at = arena.world.current_tick;
+    }
+    // It then takes the other free field, near the enemy, and leaves this one.
+    let taken = |arena: &Arena| {
+        let halls = far_halls(arena, home).into_iter();
+        let places = halls.map(|hall| arena.world.entities[&hall].position);
+        places.collect::<Vec<_>>()
+    };
+    arena.play_until(lost_at + 6_000, |arena| !taken(arena).is_empty())?;
+    let places = taken(&arena);
+    assert!(
+        !places.is_empty() && places.iter().all(|place| place.distance(field) > NEIGHBOUR),
+        "{field:?} was given up, yet {places:?}: {}",
+        arena.census(HOME)
+    );
+    Ok(())
 }
 
 /// With the minerals gone, no army and no money, the workers end the match.

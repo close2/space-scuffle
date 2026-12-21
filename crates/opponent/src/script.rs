@@ -54,6 +54,8 @@ pub struct OpponentScript {
     pub goals: Vec<ScriptGoal>,
     /// The army's mix.
     pub army: Vec<ScriptShare>,
+    /// What to do about bases that are lost.
+    pub expansion: ExpansionPlan,
     /// When and how to fight.
     pub attack: AttackPlan,
 }
@@ -71,6 +73,10 @@ pub struct ScriptGoal {
     /// How many; 1 when left out, and always 1 for an upgrade.
     #[serde(default = "one")]
     pub count: u32,
+    /// Only for a hall: each of the `count` stands at a resource field of its own, and one whose
+    /// minerals are spent no longer counts. Without a free field the goal is passed over.
+    #[serde(default)]
+    pub new_base: bool,
 }
 
 /// A unit of the army's mix and its share of it, by head.
@@ -81,6 +87,16 @@ pub struct ScriptShare {
     pub unit: String,
     /// Its weight against the other entries.
     pub share: u32,
+}
+
+/// How the opponent holds on to bases beyond its first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExpansionPlan {
+    /// Ticks a resource field is left alone after the base or its builder there was lost.
+    pub retake_ticks: u32,
+    /// Losses after which a field is given up for the rest of the match; at least 1.
+    pub attempts: u32,
 }
 
 /// When waves leave, when they turn back, and how far the base is defended.
@@ -145,6 +161,8 @@ pub struct Goal {
     /// The types that count: the subject and, for a structure, everything it can turn into, so an
     /// upgraded hall is still a hall. Empty for an upgrade.
     pub counts: BTreeSet<UnitTypeId>,
+    /// Whether each must hold a resource field of its own ([`ScriptGoal::new_base`]).
+    pub new_base: bool,
 }
 
 /// A resolved [`ScriptShare`].
@@ -181,6 +199,8 @@ pub struct Strategy {
     pub goals: Vec<Goal>,
     /// The army's mix.
     pub army: Vec<Share>,
+    /// What to do about bases that are lost.
+    pub expansion: ExpansionPlan,
     /// When and how to fight.
     pub attack: AttackPlan,
     /// [`AttackPlan::defend_radius`] in world units.
@@ -240,6 +260,7 @@ impl OpponentScript {
             gas_reserve: self.gas_reserve,
             goals,
             army,
+            expansion: self.expansion,
             attack: self.attack,
             defend_radius: SimScalar::from_i32(
                 i32::try_from(self.attack.defend_radius)
@@ -261,6 +282,7 @@ impl OpponentScript {
             ("goals.count", self.goals.iter().all(|goal| goal.count > 0)),
             ("army", !self.army.is_empty()),
             ("army.share", self.army.iter().all(|entry| entry.share > 0)),
+            ("expansion.attempts", self.expansion.attempts > 0),
             ("attack.first_wave", self.attack.first_wave > 0),
             (
                 "attack.largest_wave",
@@ -384,6 +406,7 @@ fn type_goal(
         recipe: recipe_of(units, worker, target).ok_or_else(|| unsuitable(role, &target.slug))?,
         count,
         counts: descendants(units, target),
+        new_base: false,
     })
 }
 
@@ -394,7 +417,14 @@ fn resolve_goal(
     goal: &ScriptGoal,
 ) -> Result<Goal, OpponentError> {
     if let Some(target) = units.get_by_slug(&goal.have) {
-        return type_goal(units, worker, "goal", target, goal.from_supply, goal.count);
+        let is_base = target.capabilities.is_resource_dropoff && worker.can_raise(target);
+        if goal.new_base && !is_base {
+            return Err(unsuitable("new_base", &goal.have));
+        }
+        return Ok(Goal {
+            new_base: goal.new_base,
+            ..type_goal(units, worker, "goal", target, goal.from_supply, goal.count)?
+        });
     }
     let upgrade =
         upgrades
@@ -406,7 +436,7 @@ fn resolve_goal(
     let researched = units.archetypes().any(|structure| {
         structure.faction == worker.faction && structure.researches_upgrades.contains(&goal.have)
     });
-    if !researched {
+    if !researched || goal.new_base {
         return Err(unsuitable("goal", &goal.have));
     }
     Ok(Goal {
@@ -415,6 +445,7 @@ fn resolve_goal(
         recipe: Recipe::Research,
         count: 1,
         counts: BTreeSet::new(),
+        new_base: false,
     })
 }
 

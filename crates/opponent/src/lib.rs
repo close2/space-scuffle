@@ -10,7 +10,8 @@
 //! - `brain`: [`Opponent`], the state of one computer player, and the order of a decision.
 //! - `sight`: the only door to the world; it shows what the player may know.
 //! - `turn`: the budget and the orders of one decision.
-//! - `economy`, `building`, `army`, `search`: the decisions themselves.
+//! - `ground`: what the map tells every player: connected ground and resource fields.
+//! - `economy`, `building`, `expansion`, `army`, `search`: the decisions themselves.
 //!
 //! # Invariants
 //! - It knows only what its player may know, and changes the match only through commands. The
@@ -27,6 +28,8 @@ mod brain;
 mod building;
 mod economy;
 mod error;
+mod expansion;
+mod ground;
 mod library;
 mod script;
 mod search;
@@ -39,6 +42,6 @@ pub use library::{
     load_opponents, LoadedOpponent, OpponentSlot, ScriptEntry, ScriptLibrary, SCRIPTS_DIRECTORY,
 };
 pub use script::{
-    AttackPlan, Goal, OpponentScript, Recipe, ScriptGoal, ScriptShare, Share, Strategy, Subject,
-    SCRIPT_FORMAT_VERSION,
+    AttackPlan, ExpansionPlan, Goal, OpponentScript, Recipe, ScriptGoal, ScriptShare, Share,
+    Strategy, Subject, SCRIPT_FORMAT_VERSION,
 };

@@ -20,7 +20,7 @@ use sim_core::scenario::{
     build_world_with_catalogs, PlayerSetup, ScenarioManifest, StartLoadoutCatalog,
 };
 use sim_core::SimWorld;
-use sim_map::MapFile;
+use sim_map::{MapDocument, MapEntityId, MapFile, MapResource, ResourceKind};
 use sim_types::{MatchResult, PlayerCommand, PlayerId, RenderSnapshot, Tick, TickBundle};
 use std::error::Error;
 use std::path::PathBuf;
@@ -47,6 +47,50 @@ pub fn loadouts() -> Result<Vec<String>, AnyError> {
         .collect())
 }
 
+/// The map of [`SCENARIO`]: one resource field for each player.
+pub fn shipped_map() -> Result<MapDocument, AnyError> {
+    let root = assets_root();
+    let manifest = ScenarioManifest::from_ron_str(&std::fs::read_to_string(root.join(SCENARIO))?)?;
+    Ok(MapFile::load(&root.join(&manifest.map))?.decode()?)
+}
+
+/// Cells of the free field below slot 0's ramp, a hall's place at `(36, 12)` between them.
+const FREE_FIELD: [(ResourceKind, (u32, u32)); 10] = [
+    (ResourceKind::Mineral, (42, 7)),
+    (ResourceKind::Mineral, (43, 8)),
+    (ResourceKind::Mineral, (42, 9)),
+    (ResourceKind::Mineral, (43, 11)),
+    (ResourceKind::Mineral, (43, 13)),
+    (ResourceKind::Mineral, (42, 15)),
+    (ResourceKind::Mineral, (43, 16)),
+    (ResourceKind::Mineral, (42, 17)),
+    (ResourceKind::Gas, (36, 5)),
+    (ResourceKind::Gas, (36, 19)),
+];
+
+/// The shipped map with one more field outside each player's ramp, the second one the first
+/// turned by half a turn. No shipped map has a field beyond the starts'.
+pub fn map_with_free_fields() -> Result<MapDocument, AnyError> {
+    let mut map = shipped_map()?;
+    let turned = FREE_FIELD.map(|(kind, (x, y))| {
+        // A mineral node is two cells wide and named by the western one.
+        let east = u32::from(kind == ResourceKind::Mineral);
+        (kind, (map.width - 1 - x - east, map.height - 1 - y))
+    });
+    for (id, (kind, cell)) in (1_000..).zip(FREE_FIELD.into_iter().chain(turned)) {
+        map.resources.push(MapResource {
+            id: MapEntityId(id),
+            kind,
+            cell,
+            amount: match kind {
+                ResourceKind::Mineral => 1_500,
+                ResourceKind::Gas => 2_500,
+            },
+        });
+    }
+    Ok(map)
+}
+
 /// One running match.
 pub struct Arena {
     pub world: SimWorld,
@@ -55,18 +99,27 @@ pub struct Arena {
     /// Refused commands as `tick player reason`.
     pub refusals: Vec<String>,
     pub commands: u64,
+    /// The start loadouts of slot 0 and slot 1.
+    pub loadouts: [String; 2],
     bundle: TickBundle,
     snapshot: RenderSnapshot,
 }
 
 impl Arena {
-    /// A match of `loadouts` (slot 0 and slot 1), where the slots in `played` are played by their
-    /// loadout's first script and the others stand idle.
+    /// A match of `loadouts` (slot 0 and slot 1) on the shipped map, where the slots in `played`
+    /// are played by their loadout's first script and the others stand idle.
     pub fn new(loadouts: [&str; 2], played: &[u8], seed: u64) -> Result<Self, AnyError> {
+        Self::on(&shipped_map()?, loadouts, played, seed)
+    }
+
+    /// [`Self::new`] on `map`.
+    pub fn on(
+        map: &MapDocument,
+        loadouts: [&str; 2],
+        played: &[u8],
+        seed: u64,
+    ) -> Result<Self, AnyError> {
         let root = assets_root();
-        let manifest =
-            ScenarioManifest::from_ron_str(&std::fs::read_to_string(root.join(SCENARIO))?)?;
-        let map = MapFile::load(&root.join(&manifest.map))?.decode()?;
         let starts = StartLoadoutCatalog::load(root.join("catalog/start_loadouts.ron"))?;
         let catalogs = RuntimeCatalogs::load_from_directory(root.join("catalog"))?;
         let players: Vec<PlayerSetup> = (0_u8..)
@@ -93,10 +146,10 @@ impl Arena {
             .collect::<Result<Vec<_>, AnyError>>()?;
         let opponents = load_opponents(&root, &slots, &players, &catalogs)?
             .iter()
-            .map(|loaded| loaded.start(&map, seed))
+            .map(|loaded| loaded.start(map, seed))
             .collect();
         let world = build_world_with_catalogs(
-            &map,
+            map,
             &starts,
             &players,
             seed,
@@ -109,6 +162,7 @@ impl Arena {
             checksums: Vec::new(),
             refusals: Vec::new(),
             commands: 0,
+            loadouts: loadouts.map(str::to_owned),
             bundle: TickBundle {
                 tick: Tick(0),
                 commands: Vec::new(),

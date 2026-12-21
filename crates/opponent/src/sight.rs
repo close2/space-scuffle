@@ -93,6 +93,11 @@ impl<'a> Sight<'a> {
             .filter(move |(id, _, _)| !self.spent.contains(id))
     }
 
+    /// Whether the player has not seen `node` spent.
+    pub fn stands(self, node: ResourceNodeId) -> bool {
+        !self.spent.contains(&node)
+    }
+
     /// Whether the placement ghost would let the player raise `structure` with its minimum corner
     /// at this cell.
     pub fn site_is_free(self, structure: UnitTypeId, corner: (u32, u32)) -> bool {
@@ -108,6 +113,12 @@ impl<'a> Sight<'a> {
             terrain.terrain_kind != TerrainKind::Abyss
                 && !terrain.flags.contains(CellFlags::UNPASSABLE_CLIFF)
         })
+    }
+
+    /// Whether a walker could step from `from` to a cell beside it, by the terrain alone; of a cell
+    /// with itself, whether it is ground at all.
+    pub fn is_joined(self, from: (u32, u32), to: (u32, u32)) -> bool {
+        self.world.map.terrain_step_is_connected(from, to)
     }
 
     /// Whether two cells lie on the same cliff level.

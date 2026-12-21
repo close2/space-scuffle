@@ -44,6 +44,12 @@ impl Search {
             .min_by_key(|start| (start.distance_sq(from), start.x, start.y))
     }
 
+    /// How far `place` is from the nearest of those starts; zero without any.
+    pub fn start_distance(&self, place: SimVec2) -> SimScalar {
+        let ways = self.starts.iter().map(|start| start.distance(place));
+        ways.min().unwrap_or(SimScalar::ZERO)
+    }
+
     /// Notes what `sight` shows now.
     pub fn look(&mut self, sight: Sight<'_>) {
         let (width, height) = sight.map_size();

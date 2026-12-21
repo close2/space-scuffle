@@ -3,7 +3,8 @@
 //! # Responsibility
 //! The tool for writing and judging scripts: `cargo run --release -p opponent --example spar --
 //! <loadout> <loadout|idle> [seed] [tick limit] [report period]`. With `idle` as the second word the
-//! other side has the first side's loadout and gives no orders.
+//! other side has the first side's loadout and gives no orders. A sixth word `fields` adds a free
+//! resource field for each side to the map.
 //!
 //! # How it fits
 //! Uses the integration tests' `support/arena.rs`, so it plays exactly the matches they judge.
@@ -11,7 +12,7 @@
 #[path = "../tests/support/arena.rs"]
 mod arena;
 
-use arena::{AnyError, Arena};
+use arena::{map_with_free_fields, shipped_map, AnyError, Arena};
 use sim_types::PlayerId;
 use std::time::Duration;
 
@@ -22,16 +23,23 @@ use std::time::Duration;
 fn main() -> Result<(), AnyError> {
     let words: Vec<String> = std::env::args().skip(1).collect();
     let [first, second, rest @ ..] = words.as_slice() else {
-        return Err("usage: spar <loadout> <loadout|idle> [seed] [tick limit] [period]".into());
+        return Err(
+            "usage: spar <loadout> <loadout|idle> [seed] [tick limit] [period] [fields]".into(),
+        );
     };
     let number = |index: usize, default: u32| -> Result<u32, AnyError> {
         Ok(rest.get(index).map_or(Ok(default), |word| word.parse())?)
     };
     let (seed, limit, period) = (number(0, 1)?, number(1, 60_000)?, number(2, 2_500)?);
+    let map = match rest.get(3).map(String::as_str) {
+        None => shipped_map()?,
+        Some("fields") => map_with_free_fields()?,
+        Some(word) => return Err(format!("unknown map {word:?}").into()),
+    };
     let mut arena = if second == "idle" {
-        Arena::new([first, first], &[0], u64::from(seed))?
+        Arena::on(&map, [first, first], &[0], u64::from(seed))?
     } else {
-        Arena::new([first, second], &[0, 1], u64::from(seed))?
+        Arena::on(&map, [first, second], &[0, 1], u64::from(seed))?
     };
     let (mut thinking, mut worst, mut stepping) = (Duration::ZERO, Duration::ZERO, Duration::ZERO);
     while !arena.is_over() && arena.world.current_tick < limit {
