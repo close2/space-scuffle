@@ -50,7 +50,8 @@ use sim_map::fields::WallDistanceField;
 use sim_types::{EntityId, SimAngle, SimScalar, SimVec2};
 
 use super::fixed::{
-    length, milli, mul_toward_zero, normalize_or_fallback, shr_floor, CleanroomMathError,
+    length, milli, mul_toward_zero, normalize_or_fallback, shorter_than, shr_floor,
+    CleanroomMathError,
 };
 use super::places::place_position;
 
@@ -813,7 +814,7 @@ impl EngagementField {
                 }
                 let crowded = self.places[first..]
                     .iter()
-                    .any(|q| length(q.position - position) < spacing);
+                    .any(|q| shorter_than(q.position - position, spacing));
                 if crowded {
                     continue;
                 }
@@ -989,17 +990,36 @@ fn static_arcs(
     arcs: &mut Vec<(i32, i32)>,
 ) -> Result<(), CleanroomMathError> {
     let half = i32::try_from(65_536 / (2 * STATIC_SAMPLES)).unwrap_or(0);
+    // PERFORMANCE RATIONALE:
+    // Why: every target's 32 ring samples were tested against every hard body of the field,
+    // one root each, the largest cost of a field build on crowded maps (Amendment 25 (d)).
+    // What: a sample lies within `ring_radius` of the target on each axis (`place_position`
+    // scales a sine and cosine of magnitude ≤ 1 toward zero), so a body closer to a sample than
+    // its bound `b` is within `b + ring_radius` of the target on each axis. Bodies outside that
+    // box are dropped once per target, and the remaining tests compare squares
+    // ([`shorter_than`]). The set of blocked samples is unchanged by construction (A25-5).
+    // Trade-off: one short per-target list allocated per call, and the box argument above must
+    // stay true if `place_position` ever changes.
+    let near: Vec<(SimVec2, SimScalar)> = input
+        .hard
+        .iter()
+        .filter(|o| o.id != target.id && o.attacking != Some(target.id))
+        .map(|o| (o.position, o.radius + input.radius - milli(50)))
+        .filter(|&(position, bound)| {
+            let reach = bound.saturating_add(ring_radius);
+            let offset = position - target.position;
+            bound > SimScalar::ZERO && offset.x.abs() < reach && offset.y.abs() < reach
+        })
+        .collect();
     for i in 0..STATIC_SAMPLES {
         let raw = (32_768 + (2 * i + 1) * (65_536 / (2 * STATIC_SAMPLES))) % 65_536;
         let angle = SimAngle::from_raw(u16::try_from(raw).unwrap_or(0));
         let point = place_position(target.position, ring_radius, angle)?;
         let mut bad = input.walls.sample(point) < input.clearance - 1;
         if !bad {
-            bad = input.hard.iter().any(|o| {
-                o.id != target.id
-                    && o.attacking != Some(target.id)
-                    && length(o.position - point) < o.radius + input.radius - milli(50)
-            });
+            bad = near
+                .iter()
+                .any(|&(position, bound)| shorter_than(position - point, bound));
         }
         if bad {
             arcs.push((i32::from(angle.raw()), half));

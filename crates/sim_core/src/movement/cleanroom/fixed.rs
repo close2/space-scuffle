@@ -232,10 +232,62 @@ pub fn length(v: SimVec2) -> SimScalar {
     SimScalar::from_raw(i64::try_from(root).unwrap_or(i64::MAX))
 }
 
+/// Whether `length(v) < r`, decided without a root (plan Amendment 25, A25-4).
+///
+/// `v` and `r` are in world units. For `r ≤ 0` no length is below it. For an integer
+/// `r > 0` (every raw scalar is one), `⌊√s⌋ < r` holds exactly when `s < r²`, so the answer
+/// equals `length(v) < r` for every input.
+// PERFORMANCE RATIONALE:
+// Why: the engagement field compares body-to-point distances against a radius for every ring
+// sample, body and target, and every pair of standing places; one integer root per comparison
+// was the largest single cost of the 64², 12-spawner row (Amendment 25 (d)).
+// What: compare the exact 128-bit square of the length with the square of the bound.
+// Trade-off: a second spelling of "closer than"; the equivalence is unit-tested against
+// `length` so the two cannot drift.
+#[must_use]
+pub fn shorter_than(v: SimVec2, r: SimScalar) -> bool {
+    let Ok(bound) = u128::try_from(r.raw()) else {
+        return false;
+    };
+    let x = u128::from(v.x.raw().unsigned_abs());
+    let y = u128::from(v.y.raw().unsigned_abs());
+    x * x + y * y < bound * bound
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::path::Path;
+
+    #[test]
+    fn shorter_than_equals_the_rooted_comparison() {
+        let raws: [i64; 12] = [
+            0,
+            1,
+            2,
+            3,
+            (1 << 32) - 1,
+            1 << 32,
+            (1 << 32) + 1,
+            3 << 31,
+            5 << 32,
+            (7 << 32) + 12_345,
+            (40 << 32) - 7,
+            123_456_789_012,
+        ];
+        for &x in &raws {
+            for &y in &raws {
+                for sx in [1, -1] {
+                    let v = SimVec2::new(SimScalar::from_raw(sx * x), SimScalar::from_raw(y));
+                    let l = length(v).raw();
+                    for r in [l - 1, l, l + 1, 0, -5, 1, x, y, x + y] {
+                        let r = SimScalar::from_raw(r);
+                        assert_eq!(shorter_than(v, r), length(v) < r, "{v:?} {r:?}");
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn milli_rotate_scale_and_length_round_toward_zero() -> Result<(), CleanroomMathError> {
