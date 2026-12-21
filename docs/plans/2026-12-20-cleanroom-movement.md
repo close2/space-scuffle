@@ -2006,3 +2006,49 @@ The order of work:
 
 Numbers: **B-421** (the generic gates and route outcomes `Cleanroom` skips, items 1–7 of (a)); B-419 is Amendment 16's.
 Test seed 9,700,301 is pre-registered for O-9; WP-C7c runs no seed. 9,700,302 onward stays unspent.
+
+## Amendment 21 (B-417, 2026-12-21, branch `cleanroom-wp12`): an immovable enemy is terrain in the pinned pass too
+
+Amendment 20 belongs to the parallel branch `cleanroom-wp11` (WP-C7c).
+
+### (a) Trace (`surround {"mortal":true}`, development set, `--loco catalog`, frozen tree `ac395f0d`)
+
+The enemy overlap first passes 0.02 at tick 327 and reaches its maximum, 0.143, at tick 331, always in the same pair:
+the immobile foe 3 (`dummy`, radius 1, `cannot_be_pushed`, so `hold` in contact) and runner 89. From tick 322
+runner 89 is in mode `Wait`: B-414's yield (`steer::yields_to`, Amendment 17 (b)) makes it give way to runner 40,
+a moving friend of lower id whose straight run it blocks. Runner 40 stands behind it, on the far side from the
+foe. A waiting unit is a still body, so in contact runner 40 shoulders it at the 4 : 1 split (`mobility`: 250
+against 1000) straight towards the foe. In each of the three Gauss–Seidel passes, the pair (foe 3, runner 89)
+comes first and pushes the runner out alone (A15-6). Then the pair (runner 40, runner 89) pushes it back in. The
+pinned pass only acts on wall-held bodies, so the friend has the last word every tick and the runner stays inside
+the foe, about 0.03 deeper each tick. Before Amendment 17 the runner was in mode `Move`: two moving friends share a
+push 1 : 1 and may overlap by D-ε1, so it was pressed in less than D-ε1 and the case read 0.000. Without WP-C7 the
+runners never stood in a third row beside an immobile foe. So neither change is wrong on its own. The gap is in
+contact: A15-6 makes an immovable enemy terrain to a still unit in the three passes, but not in the pass where
+terrain beats a friend's shoulder.
+
+### (b) Fix (contact, pinned pass)
+
+In the pinned pass, a pair of enemies in which neither side is moving and exactly one side is immovable is resolved
+as in the passes before it: the still unit gives way alone, and an anchored one slides round its own target. The
+unit is then marked held, as the clamp marks a body it pushed out of a wall, so a friend that shoulders it later in
+the same pass gives way instead (the existing rule for wall-held bodies). Nothing changes for friends, for moving
+units, or for pairs with no immovable enemy. Enemies still never push: the immovable side is never moved and a
+standing unit still never gives way to a mobile enemy (B-416). The yield (Amendment 17) and the engagement field
+(Amendment 15) are unchanged. Test: `contact::a_friend_never_presses_a_still_unit_back_into_an_immovable_enemy`.
+
+### (c) Pre-registration (written before any measurement of the fix; the trace above is the diagnosis)
+
+Frozen build: the commit after this amendment that carries the fix, named in (d). Reference: `cleanroom-int` round 2
+(`ac395f0d`, lines in `~/scratch/cleanroom-int/r2/run`). Arms: off, catalog and split as Amendment 17 (c). Sets: `dev`,
+`p23`, `tricky`, the five validation seeds (20261219, 9,600,001–9,600,004), and `big` (off and catalog). Each set
+runs once per arm. No test seed is run.
+
+- **Y-1.** Every Amendment 6 (a) bar (`tools/bars.py`) and every WP-C7 bar holds for `dev` and each validation seed
+  in all three arms. In particular, `dev` surround `{"mortal":true}` has `enemyOv` ≤ 0.10 under catalog and split.
+- **Y-2 (no regression).** Every line of the families with no immovable enemy (blocked, choke, headon, unreach,
+  fog, `p23`, `tricky`, `big`) is byte-identical to the reference. In surround and firing, no case completes that
+  the reference completed late or not at all, and no case's `enemyOv` is above the reference's.
+- **Y-3.** Every golden replay passes. If `golden_replay_cleanroom` moves, it is re-recorded once on the frozen build.
+- **Stop rule.** A miss is recorded with its trace and nothing is tuned. Q0269 then asks the owner, with the default
+  to keep the fix if Y-1 holds.
