@@ -20,7 +20,7 @@
 //! | `Idle` | `Entity::from_archetype`, every task end, arrival | none: every entity starts idle |
 //! | `Constructing` | `production::construction`, when a foundation is placed | a `Build` order, admitted only for a builder that [`UnitArchetype::can_raise`] the structure, or a `PlaceStructure` cast for a structure `placed_by_ability` (plan `2026-12-02-creep` D-10) |
 //! | `Walk` | `movement::locomotion::step_toward` | the actor is not `is_immobile` on that tick |
-//! | `Attack` | `movement::locomotion`, in range during a weapon windup or backswing, or a committed healer in reach of its target (plan `2026-12-16-heal-and-repair` D-10, Amendment 1) | the actor is not immobile and has a weapon; a healer with no weapon keeps the state of its motion |
+//! | `Attack` | `movement::locomotion`, in range during a weapon windup or backswing, or a committed healer in reach of its target (plan `2026-12-16-heal-and-repair` D-10, Amendment 1) | the actor is not immobile and has a weapon or a healer ability ([`UnitArchetype::can_ever_show_attack`]; Q0238 (b): a healer's Attack clip shows its heal) |
 //! | `Cast` | `economy::harvest` at a node, `production::construction` at a foundation | `capabilities.harvester` or `capabilities.can_construct()` |
 //! | `Die` | none | a dying entity leaves the snapshot; its shatter is a combat event |
 //!
@@ -119,7 +119,7 @@ pub fn publishable_actions(catalog: &UnitCatalog, archetype: &UnitArchetype) -> 
         .with(AnimState::Idle)
         .with_if(AnimState::Constructing, raised)
         .with_if(AnimState::Walk, mobile)
-        .with_if(AnimState::Attack, mobile && can_ever_be_armed(archetype))
+        .with_if(AnimState::Attack, archetype.can_ever_show_attack())
         .with_if(AnimState::Cast, casts)
 }
 
@@ -165,6 +165,28 @@ mod tests {
             assert!(set.contains(AnimState::Idle), "{}", archetype.slug);
             assert!(!set.contains(AnimState::Die), "{}", archetype.slug);
         }
+    }
+
+    #[test]
+    fn every_mobile_healer_publishes_attack_even_without_a_weapon() {
+        let catalog = shipped();
+        let mut unarmed = 0;
+        for healer in catalog.archetypes().filter(|a| a.can_ever_heal()) {
+            let set = publishable_actions(&catalog, healer);
+            assert_eq!(
+                set.contains(AnimState::Attack),
+                can_ever_move(healer),
+                "{}",
+                healer.slug
+            );
+            if !can_ever_be_armed(healer) {
+                unarmed += 1;
+            }
+        }
+        assert!(
+            unarmed > 0,
+            "the shipped catalog has an unarmed healer (Q0238 (b))"
+        );
     }
 
     #[test]
