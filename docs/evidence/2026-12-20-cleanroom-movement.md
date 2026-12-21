@@ -1498,6 +1498,29 @@ big_fog   cases=1 incomplete=0 rev/1k=6.32 revMax=67 flips/1k=10.25 wall/1k=63.4
 Prototype reference (unchanged, §P-1.3 tile arm): `big_choke` 3,835 ticks, 400/400 through; `big_fog` 2,444 ticks,
 120/120 arrived. The wall-clock times were 139 s (`Cleanroom`) and 254 s (`Horizon`) at a load of about 140.
 
+## 10. WP-C7b: every order under `Cleanroom` (branch `cleanroom-wp14`, plan Amendment 19 (i), frozen build `6df8d112`)
+
+The `orders` set (`movement_harness --cleanroom orders`, both pipelines, shipped catalog), frozen build:
+
+```
+o_harvest    cleanroom minerals=925 gas=276 unreachable=0
+o_harvest    horizon   minerals=915 gas=280 unreachable=0
+o_build      both      begun0=54 begun1=191 begun2=311 begun3=501
+o_transport  cleanroom loaded1=51 unload1=- unload2=126   (flight: air mover, WP-C6b)
+o_transport  horizon   loaded1=51 unload1=323 unload2=126
+o_cast       both      cast0=1 spent0=false cast1=2 spent1=false cast2=78 spent2=true cast3=79 spent3=false
+o_switch     both      foe_gone=214 entered=291 left=359 refused_dropped=true
+o_stun       both      locked_moved_milli=0 order_kept=true arrived=308
+o_windup     both      swing_ticks=7 swing_moved_milli=0
+o_larva      both      larva=3 alive=3
+o_fog        cleanroom ended=73 hunter_at=18892,30435 follower_at=18886,60596
+o_fog        horizon   ended=74 hunter_at=18971,30434 follower_at=18965,60597
+o_embedded   cleanroom rock=arrived rock_tick=195   (horizon: the unit stays, 201 domain diagnostics)
+```
+
+Before the two port fixes of this round: `o_harvest` 135 minerals, 0 gas, 10 `Unreachable` (B-428); `o_switch` never
+entered its mode (B-429). Identity, O-9 and the bench are in the plan's A19-i7; raw files in `~/scratch/cleanroom-wp14/`.
+
 ## 11. WP-C7c on the merged tree: the cost fix changes no result (branch `cleanroom-int`, plan Amendment 19 (h))
 
 `cleanroom-wp11` (WP-C7c: `route_with_members`, group positions read only when a field starts) was built from

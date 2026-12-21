@@ -551,7 +551,7 @@ only (25 ticks/s); (c) a stricter bar (no more instructions than `Horizon`). Fil
 | Checksum schema | 98 provisional (WP-C2; renumbers then) | — |
 | Deviations | D-ε1 … D-ε6 (Q0052 addendum 2026-12-20) | — |
 | Seeds | validation 20261219, 9,600,001–9,600,004; test 9,700,001 onward, two per round | — |
-| Amendments 18–19 | Q0267 (air contact rule); B-421 (generic gates, route outcomes), B-422 (flock rule, `SeparationRadius`); test seeds 9,700,300 (WP-C6b M-8), 9,700,301 (WP-C7b O-9) | B-419 is Amendment 16's |
+| Amendments 18–19 | Q0267 (air contact rule); B-421 (generic gates, route outcomes), B-422 (flock rule, `SeparationRadius`); test seeds 9,700,300 (WP-C6b M-8), 9,700,301 (WP-C7b O-9) | B-419 is Amendment 16's; WP-C7b as built (A19 (i)) adds B-428 (lattice-rounded task-leg goals) and B-429 (attack on a dead target never ended); 9,700,301 spent |
 
 **Amendment numbering (2026-12-20, branch `cleanroom-reply`).** Five branches each added an "Amendment 1" or
 "Amendment 2". They are numbered in merge order: 1 = P-0, 2 = P-1, 3 = WP-C1 (its "Amendment 1", decisions A1-n →
@@ -2076,8 +2076,9 @@ outputs: `~/scratch/cleanroom-wp14/` (`id/`, `orders-*.txt`, `o8-bench.txt`, `o9
   same pop-and-decide-again as the shipped `DropSwitch` loop.
 - **A19-i2. Where the port reads a gate differently from A19-2, and why.**
   - A wind-up stops only a walk: the order still decides (an attacker anchored in range keeps its anchor and mode),
-    then a `Steer` decision becomes the hold or the glide. Replacing the whole decision would have turned anchored
-    attackers into idle soft bodies through every swing.
+    then a `Steer` decision becomes the hold or the glide, as an attacker anchored on the swing's target (mode
+    `Attack`, a hard body). Replacing the whole decision, or holding as an idle body, turned swinging attackers into
+    soft bodies their friends pushed (`t_chase` pushed-out 11 with an idle hold, 9 with the anchored one).
   - An anchored unit that does not cast stands at once, as every clean-room stand does (the shipped phase lets a unit
     merely holding coast).
   - An action-locked unit keeps its clean-room memory untouched (no `finish_memory`), as A19-2 item 1 asks.
@@ -2101,13 +2102,22 @@ outputs: `~/scratch/cleanroom-wp14/` (`id/`, `orders-*.txt`, `o8-bench.txt`, `o9
   a travel order; an explicit attack's latched wait) and `NoProgress` are pushed.
 - **A19-i7. Results.**
   - **O-0 not met as written.** `p23` and `big` are byte-identical to the `cleanroom-int` build. `dev`, `tricky` and
-    the five validation draws (20261219, 9,600,001–9,600,004) differ only in the `surround` and `t_chase` cases. A
-    probe build without the wind-up gate (everything else as built) gives `dev`, `tricky` and all five draws byte for
-    byte (`id/nw-*`), so every difference is B-421 item 3 working (the prototype types' weapons are `Stopped`, and a
+    the five validation draws (20261219, 9,600,001–9,600,004) differ only in `surround` cases and `t_chase`. A probe
+    build without the wind-up gate (everything else as built at the time) gave `dev`, `tricky` and all five draws byte
+    for byte (`id/nw-*`), so the differences are B-421 item 3 working (the prototype types' weapons are `Stopped`; a
     melee attacker walking to its place while it swings now holds, as under every shipped pipeline), plus B-429 in
-    `dev`'s mortal surround. The premise "their orders take no new branch" was wrong for any scene with wind-ups. The
-    family bars are not re-judged here (the surround rows move by small amounts both ways: validation 20261219
-    surround rev/1k 2.89 against 2.79, attackers 291 against 288).
+    `dev`'s mortal surround. The premise "their orders take no new branch" was wrong for any scene with wind-ups.
+    Surround rows (unfinished · rev/1k · attackers · fill sum · enemyOv · maxOv · worst), frozen build against
+    `cleanroom-int`: dev 0·4.13·63·9.6·0.000·0.241·13 against 0·3.97·64·10.3·0.000·0.252·14; 20261219
+    0·2.69·288·51.6·0.009·0.289·27 against 0·2.79·288·52.8·0.017·0.253·25; 9,600,001 0·2.42·373·50.1·0.000·0.251·32
+    against 0·2.63·370·50.0·0.013·0.272·32; 9,600,002 0·2.66·273·50.4·0.000·0.288·22 against
+    0·2.56·269·51.6·0.000·0.288·27; 9,600,003 **1**·5.73·271·67.8·0.077·0.360·51 against
+    0·5.79·268·59.1·0.082·0.360·42; 9,600,004 0·2.38·285·56.2·0.013·0.236·25 against 0·2.46·285·55.9·0.013·0.226·27.
+    The unfinished case (9,600,003, `{"n":110,"m":3,"type":"blade","seed":633873}`) times out with 3 units still
+    moving (1 before) and fills in 16.5 s (10.5 s): the swing hold slows a large melee fill. Recorded, not tuned; the
+    family bars are judged again at WP-C8 on the merged tree. `t_chase`'s pushed-out count (0 → 9) is a fleeing
+    target leaving a holding attacker's band; the family test now reports it only, as it reports `t_chase`'s
+    completion (B-410).
   - **O-1 met**: the classification test passes; no scene of any set reports an unsupported order. The transport's
     carrier is an air mover, reported unsupported until WP-C6b (a mover, not an order).
   - **O-2 met for harvest and build**: minerals 925 against 915 (+1.1 %), gas 276 against 280 (−1.4 %), no
@@ -2123,9 +2133,17 @@ outputs: `~/scratch/cleanroom-wp14/` (`id/`, `orders-*.txt`, `o8-bench.txt`, `o9
     assertion of (e) is not built; the decision reads `MovementMemory::last_seen` only, by construction.
   - **O-6**: the rock unit is projected free and arrives (tick 195). The remembered-structure unit of (e) is not
     built (it needs a scripted loss of vision); recorded as open in STATE.
-  - **O-7**: `golden_replay_cleanroom` RESULT_GOLDEN; every other golden byte-identical (RESULT_GOLDEN_OTHERS).
-  - **O-8**: RESULT_O8.
-  - **O-9**: RESULT_O9.
+  - **O-7 met**: `golden_replay_cleanroom` re-recorded once on the frozen build (checkpoints 0–3 unchanged; it
+    diverges by tick 250, wind-up holds and B-429); every other golden passes unchanged (`golden_replay_tests` 9/9).
+  - **O-8 partly met**: every one of the 22 rows of `throughput_scenarios.ron` runs 300 ticks under `Cleanroom`
+    (`throughput --pipeline Cleanroom --repeats 1`, all above 25 ticks/s at a load of a running gate; not figures of
+    record). The bench counts no diagnostics; rows with flyers (the squads rows) stand their flyers until WP-C6b.
+    WP-C7c's cost judgement (C-1) waits for the merged tree.
+  - **O-9** (test seed 9,700,301, once, frozen build `6df8d112` against `cleanroom-int` `31e19210`, verbatim): bar
+    row `| 9700301 | 0.38 · 2 · 0.276 · 142.25 (14.53) · 75/1508 | 0 · 2.31 · 384 · 46.3 · 0.005 · 0.283 · 14 | 0 ·
+    0.38 · 4 | 0.59 · 3 | 0.49 · 2 | 1.063 · 0.000 |` against `| 9700301 | … | 0 · 2.40 · 384 · 47.6 · 0.005 · 0.360 ·
+    17 | … |` (every other column identical); only the surround family differs. Firm rules (S-C6): holder moved 0 and
+    attackers pushed out 0 in every case of both runs.
 - **A19-i8. Numbers.** B-428, B-429 used; Q0271 unused. Stop rule S-C10 fired twice (o_harvest, o_switch); both
   traced against the shipped pipeline and fixed as port bugs in this round.
 
