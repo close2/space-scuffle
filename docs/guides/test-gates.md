@@ -22,25 +22,32 @@ behaviour through public APIs. Each crate covers at least the subjects below, in
 | `workspace_checks` | The charter checks of charter §9 (listed in `docs/guides/charter-checks.md`) | `charter.rs` |
 | `gate` | Selection, globs, scheduling, stamps, docs-only drift carry-over, delta full runs, catalog consistency | `selection_tests.rs`, `suite_catalog_tests.rs`, `delta_full_tests.rs` |
 
+## Which tier to run
+
+Charter §4 sets the policy; the rest of this guide is the tool's reference.
+
+- **Before a push:** `cargo gate quick` on the tree you push, after merging `main`. It takes a few minutes.
+- **After the push:** CI runs the full gate below. A red CI run is fixed forward or reverted the same day by
+  whoever pushed.
+- **Not required:** `cargo gate package`, `cargo gate merge <branch>` and a local `cargo gate full`, with their
+  stamps. They remain for reproducing a CI failure and for a change so wide that waiting for CI would be slower
+  than testing it locally.
+
 ## What each tier runs
 
-- `cargo gate quick`: optional, while working: fmt, clippy on the changed crates, their fast tests.
-- `cargo gate package`: required once per package, after merging `main`, on the package's final tree. Clippy on the
+- `cargo gate quick`: the required local gate: fmt, clippy on the changed crates, their fast tests.
+- `cargo gate package`: optional. Clippy on the
   whole workspace, `workspace_checks`, every test of the changed crates (GPU and valgrind tests when the change
   touches their triggers), the tests the catalog's path rules and downstream contracts select, and the golden
-  replays in release and on `wasm32-wasip1` for simulation changes. The implementation agent hands back after
-  `quick` and the tests its change needs; a verifier agent on a cheap model then runs `package` and reports the
-  stamp, or the failing targets, which go back to the implementation agent. A target marked `full_only: true` in
+  replays in release and on `wasm32-wasip1` for simulation changes. A target marked `full_only: true` in
   `crates/gate/suites.ron` is left out of every `package` and `merge` selection, whatever selected it: today
   `crates/client/tests/sync_allocation_count_tests.rs` (valgrind, about 50 minutes) and
   `crates/sim_core/tests/horizon_guard_tests.rs` (about 40 minutes), by the owner's decision of 2026-12-19 (Q0252 item 4). They run in `cargo gate full` and on CI.
-- `cargo gate merge <branch>`: the orchestrator, for each merge to `main`.
-- `cargo gate full`: the full gate, on `main` before a push that contains a crate change, and on CI. It runs the
+- `cargo gate merge <branch>`: optional; tests a merge of a `package`-stamped branch by its delta.
+- `cargo gate full`: the full gate, run by CI. It runs the
   `full_only` targets, so a `package` stamp of the same tree no longer lets it pass at once (a stamp stands in only if
   it holds them); on a tree with a green `package` or `merge` stamp it runs as a delta run instead (see "Test a tree
-  once"), so a package-stamped tree costs only its `full_only` targets. Push only a
-  commit whose tree has a green stamp. When it is red, fix forward or revert within an hour, and add the missing
-  catalog rule.
+  once"), so a package-stamped tree costs only its `full_only` targets.
 - **The boundary skip** (`package` and `merge` only; plan `2026-12-19-gate-boundary-and-sim-split`). The
   `boundary` section of `crates/gate/suites.ron` names the guarded simulation crates, the client-side crates whose
   targets may be pruned, and the digest test with its committed file. When every changed guarded crate keeps its
@@ -90,9 +97,6 @@ on and what it still runs:
 - Only a green delta run writes the `full` stamp; it lists the targets the delta run ran and names the stamp it stood
   on in its `reused` field. A red target, a `full_only` one included, writes no stamp. A stamp of another tree, a red
   stamp or a dirty working tree is never a base, and a shard, `--no-run` or `--no-reuse` runs the whole suite.
-
-Merge branches one at a time in that order,
-batch pushes to a few a day, and run at most one or two building agents at once.
 
 A green stamp also carries over across docs-only drift (owner decision Q0250 (a), 2026-12-18). When no stamp
 names the tree of a clean `HEAD`, `merge` and `full` look through the 200 newest commits of `HEAD`'s history
