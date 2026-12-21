@@ -35,3 +35,5 @@ except 64², 12 spawner units (1.44×), whose hot spot is route-field builds for
 round. A structure placed in an army's path (the wall-distance rebuild of A14-7) costs one tick of 71–117 ms on a
 128² map and 230–248 ms on 256² under `Cleanroom` (`Horizon`: 80–90 ms and 54–87 ms; loaded host), against a 40 ms
 tick budget; the default (a) does not bound such single-tick spikes.
+
+Deferred (owner, 2026-12-21): put it on the to-do list (`docs/milestone.md`, "Later") and do not look at it now. The open items are the 64², 12-spawner row at 1.44× `Horizon`'s instructions and the single-tick spike when a structure is placed in an army's path (71–117 ms on 128², 230–248 ms on 256², against a 40 ms tick).

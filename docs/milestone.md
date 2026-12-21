@@ -20,3 +20,11 @@ process tooling.
 ## Next: multiplayer over deterministic lockstep
 
 Two clients play the same match over a network. Not started.
+
+## Later (owner's to-do list, not now)
+
+Items the owner wants kept but not worked on during the current milestone.
+
+- **Clean-room movement cost (Q0261).** The `64²`, 12-spawner throughput row costs 1.44× `Horizon`'s instructions
+  (route-field builds for spawned units). A structure placed in an army's path costs one tick of 71–117 ms on a 128²
+  map and 230–248 ms on 256² (a 40 ms tick budget); nothing bounds such single-tick spikes yet.

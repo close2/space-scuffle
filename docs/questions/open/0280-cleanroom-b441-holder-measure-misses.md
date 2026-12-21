@@ -31,3 +31,5 @@ Options:
   their body radius (a new prototype step), and re-register T-A3 on that build.
 
 ## Answer
+
+(a) (owner, 2026-12-21).

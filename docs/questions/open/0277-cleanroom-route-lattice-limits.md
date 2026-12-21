@@ -35,3 +35,5 @@ Options:
   not have: a new prototype step.
 
 ## Answer
+
+(a) (owner, 2026-12-21).
