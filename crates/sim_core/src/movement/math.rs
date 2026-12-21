@@ -371,7 +371,10 @@ mod tests {
         let prev = SimVec2::new(speed, SimScalar::ZERO);
         // A 90° turn: along-track −0.238, lateral bounded to 0.14426.
         let turned = lateral_bound(prev, SimVec2::new(SimScalar::ZERO, speed), lateral)?;
-        assert_eq!(turned, SimVec2::new(SimScalar::ZERO, SimScalar::from_num(0.14426)));
+        assert_eq!(
+            turned,
+            SimVec2::new(SimScalar::ZERO, SimScalar::from_num(0.14426))
+        );
         // A reversal is all along-track; a straight step and an unbounded type are unchanged.
         let back = SimVec2::new(-speed, SimScalar::ZERO);
         assert_eq!(lateral_bound(prev, back, lateral)?, back);
@@ -409,13 +412,21 @@ mod tests {
             let tolerance = 64_u128;
             let length = |v: SimVec2| {
                 let (x, y) = (v.x.raw().unsigned_abs(), v.y.raw().unsigned_abs());
-                super::super::integer_sqrt(u128::from(x) * u128::from(x) + u128::from(y) * u128::from(y))
+                super::super::integer_sqrt(
+                    u128::from(x) * u128::from(x) + u128::from(y) * u128::from(y),
+                )
             };
-            assert!(length(result) <= length(desired) + tolerance, "{prev:?} {desired:?}");
+            assert!(
+                length(result) <= length(desired) + tolerance,
+                "{prev:?} {desired:?}"
+            );
             let along = checked_normalize(prev)?;
             let normal = SimVec2::new(-along.y, along.x);
             let side = checked_dot(normal, checked_vec_sub(result, prev)?)?;
-            assert!(side.abs().raw() <= lateral.raw() + 64, "{prev:?} {desired:?}");
+            assert!(
+                side.abs().raw() <= lateral.raw() + 64,
+                "{prev:?} {desired:?}"
+            );
             let track = checked_dot(along, checked_vec_sub(result, prev)?)?;
             let wanted = checked_dot(along, checked_vec_sub(desired, prev)?)?;
             assert!((track - wanted).abs().raw() <= 64, "{prev:?} {desired:?}");
@@ -426,5 +437,4 @@ mod tests {
         assert!(bound > 1_000, "the bound bound in {bound} cases");
         Ok(())
     }
-
 }

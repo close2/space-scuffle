@@ -194,18 +194,41 @@ fn held_fog(r: &mut Mulberry32) -> Params {
 #[must_use]
 pub fn p23() -> Vec<Case> {
     vec![
-        ("t_mixed", Params::none().num("gap", 1.4).text("big", "hulk50")),
-        ("t_mixed", Params::none().num("gap", 1.8).text("big", "hulk75")),
-        ("t_mixed", Params::none().num("gap", 1.4).text("big", "hulk75")),
-        ("t_mixed", Params::none().num("gap", 1.8).text("big", "brute")),
+        (
+            "t_mixed",
+            Params::none().num("gap", 1.4).text("big", "hulk50"),
+        ),
+        (
+            "t_mixed",
+            Params::none().num("gap", 1.8).text("big", "hulk75"),
+        ),
+        (
+            "t_mixed",
+            Params::none().num("gap", 1.4).text("big", "hulk75"),
+        ),
+        (
+            "t_mixed",
+            Params::none().num("gap", 1.8).text("big", "brute"),
+        ),
         ("p2_follow", Params::none()),
         ("p2_follow", Params::none().text("type", "blade")),
-        ("p2_follow", Params::none().num("n", 12.0).text("type", "rifle")),
+        (
+            "p2_follow",
+            Params::none().num("n", 12.0).text("type", "rifle"),
+        ),
         ("p2_patrol", Params::none()),
         ("p2_patrol", Params::none().text("type", "blade")),
-        ("p2_patrol", Params::none().num("n", 24.0).text("type", "rifle")),
+        (
+            "p2_patrol",
+            Params::none().num("n", 24.0).text("type", "rifle"),
+        ),
         ("choke", Params::none().text("type", "worker")),
-        ("headon", Params::none().text("type", "worker").text("typeB", "worker")),
+        (
+            "headon",
+            Params::none()
+                .text("type", "worker")
+                .text("typeB", "worker"),
+        ),
         ("p2_patrol", Params::none().text("type", "worker")),
     ]
 }

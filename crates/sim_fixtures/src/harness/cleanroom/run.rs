@@ -190,6 +190,39 @@ fn count(us: &[usize], f: impl Fn(usize) -> bool) -> u32 {
     u32::try_from(us.iter().filter(|&&u| f(u)).count()).unwrap_or(u32::MAX)
 }
 
+/// `done()` of the scenes whose watch gives orders during the play (`p2_follow`, `p2_patrol`):
+/// the next leg is queued in `state.pending` once the previous one has ended.
+fn scripted_done(watch: &Watch, view: &View<'_>, state: &mut State) -> bool {
+    match watch {
+        Watch::Follow {
+            lead,
+            followers,
+            legs,
+        } => {
+            let last = legs.len().saturating_sub(1);
+            if !view.moving(*lead) && state.legs < last {
+                state.legs += 1;
+                if let Some(&to) = legs.get(state.legs) {
+                    state.pending.push((vec![*lead], Command::Move { to }));
+                }
+                return false;
+            }
+            state.legs == last && !view.moving(*lead) && followers.iter().all(|&u| view.resting(u))
+        }
+        Watch::Patrol { units, ends, legs } => {
+            if view.all_idle(units) {
+                state.legs += 1;
+                if state.legs < *legs {
+                    let to = ends[state.legs % 2];
+                    state.pending.push((units.clone(), Command::Move { to }));
+                }
+            }
+            state.legs >= *legs
+        }
+        _ => false,
+    }
+}
+
 /// The prototype's `done()` after `tick`: updates `state` and says whether the scene is done.
 fn done(scene: &Scene, tick: u32, view: &View<'_>, state: &mut State) -> bool {
     match &scene.watch {
@@ -261,31 +294,7 @@ fn done(scene: &Scene, tick: u32, view: &View<'_>, state: &mut State) -> bool {
         }
         Watch::Sleeper { units, .. } | Watch::RockGoal { units } => view.all_idle(units),
         Watch::Mixed { small, big } => view.all_idle(small) && view.all_idle(big),
-        Watch::Follow {
-            lead,
-            followers,
-            legs,
-        } => {
-            let last = legs.len().saturating_sub(1);
-            if !view.moving(*lead) && state.legs < last {
-                state.legs += 1;
-                if let Some(&to) = legs.get(state.legs) {
-                    state.pending.push((vec![*lead], Command::Move { to }));
-                }
-                return false;
-            }
-            state.legs == last && !view.moving(*lead) && followers.iter().all(|&u| view.resting(u))
-        }
-        Watch::Patrol { units, ends, legs } => {
-            if view.all_idle(units) {
-                state.legs += 1;
-                if state.legs < *legs {
-                    let to = ends[state.legs % 2];
-                    state.pending.push((units.clone(), Command::Move { to }));
-                }
-            }
-            state.legs >= *legs
-        }
+        Watch::Follow { .. } | Watch::Patrol { .. } => scripted_done(&scene.watch, view, state),
         Watch::HoldChoke { units, .. } => {
             let c = count(units, |u| view.pos(u).0 > 34.0);
             if state.half == 0 && c as usize * 2 >= units.len() {

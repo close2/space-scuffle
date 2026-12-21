@@ -214,7 +214,10 @@ mod tests {
         // to the deceleration 0.02.
         let committed = commit_velocity(v(0.1, 0.0), v(0.0, 0.1), SimAngle::ZERO, limits())?;
         let error = committed.velocity - v(0.08, 0.05);
-        assert!(error.x.abs().raw() <= 4 && error.y.abs().raw() <= 4, "{committed:?}");
+        assert!(
+            error.x.abs().raw() <= 4 && error.y.abs().raw() <= 4,
+            "{committed:?}"
+        );
         Ok(())
     }
 
@@ -228,7 +231,10 @@ mod tests {
         };
         let behind = commit_velocity(v(0.0, 0.0), v(-0.1, 0.0), SimAngle::ZERO, gate)?;
         assert_eq!(behind.velocity, SimVec2::ZERO);
-        assert_eq!(behind.facing, Some(SimAngle::atan2(SimScalar::ZERO, -SimScalar::ONE)));
+        assert_eq!(
+            behind.facing,
+            Some(SimAngle::atan2(SimScalar::ZERO, -SimScalar::ONE))
+        );
         let ahead = commit_velocity(v(0.0, 0.0), v(0.1, 0.05), SimAngle::ZERO, gate)?;
         assert_eq!(ahead.velocity, v(0.1, 0.05));
         // Exactly one tick's turn still steps (inclusive boundary); one unit more stands.

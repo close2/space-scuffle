@@ -160,13 +160,24 @@ fn followers_rest_by_their_target_and_walk_again_when_it_moves_on() -> TestResul
     }
     // The lead walks on: every follower walks again and rests by it at its new place.
     t += 1;
-    step(&mut world, t, vec![order(&[lead], UnitOrder::Move { target: at(38, 34) }, false)])?;
+    step(
+        &mut world,
+        t,
+        vec![order(
+            &[lead],
+            UnitOrder::Move { target: at(38, 34) },
+            false,
+        )],
+    )?;
     let mut resumed = false;
     for _ in 0..600 {
         t += 1;
         step(&mut world, t, Vec::new())?;
         resumed |= followers.iter().all(|&f| !resting(&world, f));
-        let lead_stands = world.entities.get(&lead).is_some_and(|e| e.order_queue.is_empty());
+        let lead_stands = world
+            .entities
+            .get(&lead)
+            .is_some_and(|e| e.order_queue.is_empty());
         if resumed && lead_stands && followers.iter().all(|&f| resting(&world, f)) {
             break;
         }
@@ -199,19 +210,31 @@ fn a_follow_ends_with_its_target_or_at_rest_before_a_queued_order() -> TestResul
         t += 1;
         assert!(t < 400, "the queued follower reaches the lead");
         step(&mut world, t, Vec::new())?;
-        let front = world.entities.get(&queued).and_then(|e| e.order_queue.front().cloned());
+        let front = world
+            .entities
+            .get(&queued)
+            .and_then(|e| e.order_queue.front().cloned());
         if matches!(front, Some(UnitOrder::Move { .. })) {
             break;
         }
     }
-    assert!(resting(&world, plain) || !world.entities.get(&plain).is_some_and(|e| e.order_queue.is_empty()));
+    assert!(
+        resting(&world, plain)
+            || !world
+                .entities
+                .get(&plain)
+                .is_some_and(|e| e.order_queue.is_empty())
+    );
     world.entities.remove(&lead);
     for _ in 0..3 {
         t += 1;
         step(&mut world, t, Vec::new())?;
     }
     let entity = world.entities.get(&plain).ok_or("alive")?;
-    assert!(entity.order_queue.is_empty(), "the follow ended with its target");
+    assert!(
+        entity.order_queue.is_empty(),
+        "the follow ended with its target"
+    );
     assert_eq!(entity.movement.follow_rest, None);
     Ok(())
 }

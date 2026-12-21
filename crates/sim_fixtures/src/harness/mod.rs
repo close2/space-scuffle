@@ -830,7 +830,9 @@ pub mod cli {
         }
         let test_tier = test_once.is_some()
             && cleanroom::TEST_SEEDS.contains(&seed)
-            && cleanroom::FORBIDDEN_SEEDS.iter().all(|r| !r.contains(&seed));
+            && cleanroom::FORBIDDEN_SEEDS
+                .iter()
+                .all(|r| !r.contains(&seed));
         let set =
             match set {
                 "dev" => CleanSet::Dev,

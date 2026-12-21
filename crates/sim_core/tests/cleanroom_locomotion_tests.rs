@@ -133,7 +133,10 @@ fn the_lateral_rate_bounds_every_turn_and_the_walker_still_arrives() -> TestResu
         &world,
         |a| a.default_locomotion.lateral_acceleration.is_some(),
         |a| {
-            let lateral = a.default_locomotion.lateral_acceleration.unwrap_or(SimScalar::MAX);
+            let lateral = a
+                .default_locomotion
+                .lateral_acceleration
+                .unwrap_or(SimScalar::MAX);
             lateral
                 .checked_div(a.default_locomotion.max_speed)
                 .unwrap_or(SimScalar::MAX)

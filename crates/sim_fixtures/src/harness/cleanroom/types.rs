@@ -221,22 +221,22 @@ impl TypeSpec {
         let mut acceleration = self.acceleration * ACCELERATION_PER_PROTOTYPE_UNIT;
         let mut deceleration = acceleration;
         let mut turn = TURN_RATE_DEG_PER_TICK;
-        let mut extra = String::new();
+        let mut extra: Vec<String> = Vec::new();
         if let Some(loco) = self.loco.filter(|_| arms.locomotion) {
             acceleration = loco.acceleration;
             deceleration = loco.deceleration;
             turn = loco.turn;
             // A unit that never moves may not turn before moving (catalog validation).
             if loco.turn_before_move && self.speed > 0.0 {
-                extra.push_str("turn_before_move: true, ");
+                extra.push("turn_before_move: true, ".to_owned());
             }
             if let Some(lateral) = loco.lateral {
-                extra.push_str(&format!("lateral_acceleration: Some({lateral:?}), "));
+                extra.push(format!("lateral_acceleration: Some({lateral:?}), "));
             }
         }
         let split = self.split_terrain_radius.filter(|_| arms.terrain_split);
         if let Some(terrain) = split.or(self.terrain_radius) {
-            extra.push_str(&format!("terrain_radius: Some({terrain:?}), "));
+            extra.push(format!("terrain_radius: Some({terrain:?}), "));
         }
         let weapon = if self.range > 0.0 {
             self.weapon_ron()
@@ -259,6 +259,7 @@ impl TypeSpec {
             radius = self.radius,
             priority = self.priority,
             acquisition = self.acquisition,
+            extra = extra.concat(),
         )
     }
 
@@ -292,7 +293,10 @@ mod tests {
         let names: Vec<&str> = table.iter().map(|t| t.name.as_str()).collect();
         assert_eq!(
             names,
-            ["runner", "blade", "rifle", "lancer", "brute", "dummy", "post", "slow", "hulk50", "hulk75", "worker"]
+            [
+                "runner", "blade", "rifle", "lancer", "brute", "dummy", "post", "slow", "hulk50",
+                "hulk75", "worker"
+            ]
         );
         let runner = table.get("runner").expect("invariant: listed above");
         assert!((runner.radius - 0.375).abs() < 1e-12);

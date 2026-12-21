@@ -955,7 +955,14 @@ fn integrate(world: &mut SimWorld, ws: &mut CleanroomWorkspace, plan: &Plan) {
             .get(&plan.id)
             .map_or(SimAngle::ZERO, |e| e.heading);
         limits_of(world, plan.id)
-            .and_then(|l| Ok(limits::commit_velocity(previous, plan.velocity, heading, l)?))
+            .and_then(|l| {
+                Ok(limits::commit_velocity(
+                    previous,
+                    plan.velocity,
+                    heading,
+                    l,
+                )?)
+            })
             .unwrap_or_else(|error| {
                 ws.errors.push(error);
                 limits::Committed {
