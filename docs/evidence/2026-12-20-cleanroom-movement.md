@@ -1589,6 +1589,15 @@ o_embedded   cleanroom rock=arrived rock_tick=195   (horizon: the unit stays, 20
 Before the two port fixes of this round: `o_harvest` 135 minerals, 0 gas, 10 `Unreachable` (B-428); `o_switch` never
 entered its mode (B-429). Identity, O-9 and the bench are in the plan's A19-i7; raw files in `~/scratch/cleanroom-wp14/`.
 
+### 10.1 On `cleanroom-int` with WP-C6b (merge `6d97261a`)
+
+After merging `cleanroom-wp14` into `cleanroom-int` `28aa465a` (WP-C6b), one run each of the merged release harness:
+`orders` meets every verdict, `o_transport` included: its carrier now flies under `Cleanroom` (WP-C6b's air movers),
+and its line equals `Horizon`'s (loaded1 51, unload1 323, loaded2 396, unload2 126, unsupported 0). `movers` is
+byte-identical to WP-C6b's merged output (§9.5; M-1 … M-7 pass). dev, tricky, p23, `big` and the five validation
+seeds are byte-identical to WP-C7b's frozen-build outputs. The golden replays, `golden_replay_cleanroom` included,
+did not move. Combining the two work packages changed no result. Raw files: `~/scratch/cleanroom-int/r4/`.
+
 ## 11. WP-C7c on the merged tree: the cost fix changes no result (branch `cleanroom-int`, plan Amendment 19 (h))
 
 `cleanroom-wp11` (WP-C7c: `route_with_members`, group positions read only when a field starts) was built from
