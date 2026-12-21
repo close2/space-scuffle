@@ -13,7 +13,8 @@
 // InnerRadius, read by the P-2 arm `trSplit`; `loco` is the catalog analogue's locomotion in
 // catalog units per tick (turn rate in degrees, acceleration, deceleration and lateral rate per
 // tick²), read by the P-3 arm `catalog`: runner Zergling, rifle and post Marine, blade Zealot,
-// lancer Stalker, brute and the hulks Ultralisk, dummy Thor, slow Hellbat, worker SCV
+// lancer Stalker, brute and the hulks Ultralisk, dummy Thor, slow Hellbat, worker SCV (no weapon:
+// the prototype's worker has damage 0 and no scene orders it to attack)
 // (`census.txt` of plan 2026-12-19-lateral-acceleration-and-separation).
 (
     types: [
@@ -27,6 +28,6 @@
         (name: "slow", radius: 0.625, speed: 2.25, acceleration: 1000.0, range: 0.0, acquisition: 0.0, damage: 0.0, cooldown: 0, life: 1000000000.0, priority: 10, split_terrain_radius: Some(0.5), loco: Some((turn: 40.32, acceleration: 3.136, deceleration: 3.136, lateral: Some(0.14426)))),
         (name: "hulk50", radius: 1.0, speed: 2.95, acceleration: 1000.0, range: 1.0, acquisition: 6.0, damage: 35.0, cooldown: 21, life: 500.0, priority: 10, terrain_radius: Some(0.5), loco: Some((turn: 20.16, turn_before_move: true, acceleration: 3.136, deceleration: 3.136, lateral: Some(0.14445)))),
         (name: "hulk75", radius: 1.0, speed: 2.95, acceleration: 1000.0, range: 1.0, acquisition: 6.0, damage: 35.0, cooldown: 21, life: 500.0, priority: 10, terrain_radius: Some(0.75), loco: Some((turn: 20.16, turn_before_move: true, acceleration: 3.136, deceleration: 3.136, lateral: Some(0.14445)))),
-        (name: "worker", radius: 0.375, speed: 3.9375, acceleration: 1000.0, range: 0.1, acquisition: 0.0, damage: 0.0, cooldown: 0, life: 45.0, priority: 10, loco: Some((turn: 55.99, acceleration: 0.00784, deceleration: 0.00784, lateral: Some(0.14445)))),
+        (name: "worker", radius: 0.375, speed: 3.9375, acceleration: 1000.0, range: 0.0, acquisition: 0.0, damage: 0.0, cooldown: 0, life: 45.0, priority: 10, loco: Some((turn: 55.99, acceleration: 0.00784, deceleration: 0.00784, lateral: Some(0.14445)))),
     ],
 )
