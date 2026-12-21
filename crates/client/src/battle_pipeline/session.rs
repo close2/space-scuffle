@@ -168,6 +168,9 @@ pub struct BattleSession {
     pub(super) glide_walkers: crate::raised::GlideWalkers,
     /// Each cliff walker's drawn height, advanced once per tick.
     pub(super) cliff_glides: crate::raised::CliffGlides,
+    /// The computer-controlled players of this battle, asked for commands before every tick (plan
+    /// `2026-12-21-scripted-opponent` D-11).
+    pub(super) opponents: Vec<opponent::Opponent>,
     pub(super) input: TickBundle,
     pub(super) sequences: Vec<SubmissionSequence>,
     pub(super) ready: bool,
@@ -199,6 +202,7 @@ impl Default for BattleSession {
             lift_tracks: crate::raised::LiftTracks::default(),
             glide_walkers: crate::raised::GlideWalkers::default(),
             cliff_glides: crate::raised::CliffGlides::default(),
+            opponents: Vec::new(),
             input: TickBundle {
                 tick: Tick(0),
                 commands: Vec::new(),
@@ -257,6 +261,13 @@ impl BattleSession {
         );
         session.frames.finish_initialization()?;
         Ok(session)
+    }
+
+    /// Gives this battle its computer-controlled players, at the start of their match.
+    #[must_use]
+    pub fn with_opponents(mut self, opponents: Vec<opponent::Opponent>) -> Self {
+        self.opponents = opponents;
+        self
     }
 
     /// Hands the candidate world to this session and publishes its first presentation state.

@@ -50,6 +50,10 @@ pub struct BattleScenarioFile {
     pub players: Vec<PlayerSetup>,
     /// Initial commands applied only after all authored entities are placed.
     pub initial_orders: Vec<BattleInitialOrder>,
+    /// The player slots the computer controls, each with the script it plays; a file without the
+    /// field has none (plan `2026-12-21-scripted-opponent` D-10).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub opponents: Vec<opponent::OpponentSlot>,
 }
 
 /// Capability-driven starting orders with map-relative destinations, shared with the simulation's
@@ -69,6 +73,8 @@ pub struct BattleDefinition {
     pub catalogs: RuntimeCatalogs,
     /// Starting formations loaded from the external loadout catalog.
     pub loadouts: StartLoadoutCatalog,
+    /// The computer-controlled players with their resolved scripts, in the scenario's order.
+    pub opponents: Vec<opponent::LoadedOpponent>,
     /// Terrain theme selected by the map metadata.
     pub theme: TerrainTheme,
     /// The map's terrain decals from its decoration sidecar, validated at load; `None` when it
@@ -159,6 +165,9 @@ pub enum BattleLoadError {
     /// Map validation or deterministic starting placement failed.
     #[error(transparent)]
     Scenario(#[from] ScenarioError),
+    /// A computer opponent's slot or script is invalid.
+    #[error(transparent)]
+    Opponent(#[from] opponent::OpponentError),
     /// Real terrain theme loading failed.
     #[error(transparent)]
     Terrain(#[from] TerrainThemeError),
@@ -188,6 +197,12 @@ impl BattleDefinition {
         let document = MapFile::load(&assets_root.join(&scenario.map))?.decode()?;
         let catalogs = RuntimeCatalogs::load_from_directory(assets_root.join("catalog"))?;
         let loadouts = StartLoadoutCatalog::load(assets_root.join("catalog/start_loadouts.ron"))?;
+        let opponents = opponent::load_opponents(
+            assets_root,
+            &scenario.opponents,
+            &scenario.players,
+            &catalogs,
+        )?;
         let themes = TerrainThemeCatalog::load(&assets_root.join("catalog/terrain_themes.ron"))?;
         let theme = themes
             .get(&document.metadata.theme)
@@ -235,6 +250,7 @@ impl BattleDefinition {
             document,
             catalogs,
             loadouts,
+            opponents,
             theme,
             decals,
             doodads,
@@ -268,6 +284,16 @@ impl BattleDefinition {
         )
         .map_err(BattleLoadError::from_order_error)?;
         Ok(world)
+    }
+
+    /// The computer opponents at the start of a match of this definition. Each call gives equal
+    /// ones, so a restarted match is played the same way against the same commands.
+    #[must_use]
+    pub fn start_opponents(&self) -> Vec<opponent::Opponent> {
+        self.opponents
+            .iter()
+            .map(|loaded| loaded.start(&self.document, self.scenario.seed))
+            .collect()
     }
 
     /// Legal map-relative base approach positions for runtime commands and camera focus

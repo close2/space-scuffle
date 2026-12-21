@@ -1,7 +1,8 @@
 //! Verifies real versioned battle startup, deterministic reset and map-relative
 //! combat orders through the production loader, with explicit failure diagnostics.
 
-use client::battle_pipeline::session::BattleSession;
+use client::battle_pipeline::commands::SessionGeneration;
+use client::battle_pipeline::session::{BattleSession, CommittedBattleMetadata};
 use client::battle_presentation::BattleProfile;
 use client::runtime_battle::{
     BattleDefinition, BattleInitialOrder, BattleLoadError, DEFAULT_BATTLE_SCENARIO,
@@ -24,6 +25,9 @@ mod battle_harness;
 )]
 #[path = "support/gpu_run.rs"]
 mod gpu_run;
+
+/// The shipped skirmish against a computer opponent.
+const COMPUTER_SKIRMISH: &str = "scenarios/computer_skirmish.ron";
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -70,6 +74,49 @@ fn skirmish_scenario_loads_through_the_client_loader() -> TestResult {
             assert!(unit.order_queue.is_empty(), "nothing moves until ordered");
         }
     }
+    Ok(())
+}
+
+/// Plan `2026-12-21-scripted-opponent` D-10, D-11: the shipped scenario with a computer player
+/// loads, its opponent plays through the session's own tick, the local player hears nothing of
+/// its commands, and a restart plays the same match. A script for another start is refused.
+#[test]
+fn a_computer_opponent_plays_through_the_session() -> TestResult {
+    let definition = BattleDefinition::load(&assets(), COMPUTER_SKIRMISH.as_ref())?;
+    let slot = definition.scenario.opponents.first().ok_or("one is set")?;
+    let player = PlayerId(slot.player_slot);
+    let play = || -> Result<(u64, usize), Box<dyn std::error::Error>> {
+        let mut world = definition.instantiate()?;
+        let mut session = BattleSession::prepare(
+            SessionGeneration::FIRST,
+            &mut world,
+            CommittedBattleMetadata::from_definition(&definition)?,
+        )?
+        .with_opponents(definition.start_opponents());
+        while world.current_tick < 1_500 {
+            let frame = std::time::Duration::from_millis(40);
+            session.advance(&mut world, frame, true, false, 1, |_| Ok(()))?;
+            assert!(session.notices.is_empty() && session.rejected.is_empty());
+        }
+        let units = world.entities.values();
+        let owned = units.filter(|unit| unit.owner == player).count();
+        Ok((world.compute_checksum(), owned))
+    };
+    let start = definition.instantiate()?;
+    let before = start.entities.values().filter(|unit| unit.owner == player);
+    let first = play()?;
+    assert!(first.1 > before.count(), "the opponent has grown");
+    assert_eq!(first, play()?);
+
+    let root = tempfile::tempdir()?;
+    let mut wrong = definition.scenario.clone();
+    wrong.players[usize::from(slot.player_slot)].loadout_slug = "another".to_owned();
+    let path = root.path().join("wrong.ron");
+    std::fs::write(&path, ron::to_string(&wrong)?)?;
+    assert!(matches!(
+        BattleDefinition::load(&assets(), &path),
+        Err(BattleLoadError::Opponent(_))
+    ));
     Ok(())
 }
 

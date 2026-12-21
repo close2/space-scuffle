@@ -156,6 +156,7 @@ fn prepare_session(
     let metadata =
         crate::battle_pipeline::session::CommittedBattleMetadata::from_definition(definition)?;
     crate::battle_pipeline::session::BattleSession::prepare(generation, world, metadata)
+        .map(|session| session.with_opponents(definition.start_opponents()))
 }
 
 /// Spawns one billboard per resource node, then one per watchtower, under `root`, and returns

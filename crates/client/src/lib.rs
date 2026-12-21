@@ -1024,7 +1024,11 @@ fn insert_headless_battle(app: &mut App, root: ResolvedAssetsRoot) -> Result<(),
             .map_err(|error| error.to_string())?,
     )
     .map_err(|error| error.to_string())?;
-    app.insert_resource(session.with_world(world));
+    app.insert_resource(
+        session
+            .with_opponents(definition.start_opponents())
+            .with_world(world),
+    );
     app.insert_resource(LabState {
         current_tab: LabTab::LiveBattle,
         ..default()
