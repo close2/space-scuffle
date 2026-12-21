@@ -87,11 +87,16 @@ pub enum AutocastSource {
     /// is on leaves it by itself by the mode's [`crate::UnitModeSpec::auto_leave`] rule (plan
     /// `2026-12-12-sc2-mechanic-gaps` D-4).
     LeaveMode(String),
+    /// The archetype's healer ability with this name (5.0.14 `MedivacHeal`'s and `Repair`'s
+    /// `Flags AutoCast`): while the switch is on, the unit starts the ability by itself on a
+    /// target its [`crate::HealerAutocast`] finds (plan `2026-12-16-heal-and-repair` D-6).
+    Ability(String),
 }
 
 impl AutocastSource {
     /// Whether `self` and `other` gate the same capability: both the attack dash, both the
-    /// acquisition exclusions, leaves of the same mode name, or morphs into
+    /// acquisition exclusions, leaves of the same mode name, abilities of the same name, or
+    /// morphs into
     /// the same slug under the catalog's lookup semantics (ASCII case ignored). On a loaded
     /// catalog this is exactly "they resolve to the same [`AutocastKey`]", so an archetype switch
     /// can compare two archetypes' lists without the catalog.
@@ -101,7 +106,8 @@ impl AutocastSource {
             (Self::AttackDash, Self::AttackDash)
             | (Self::AcquireExcluded, Self::AcquireExcluded) => true,
             (Self::Morph(left), Self::Morph(right)) => left.eq_ignore_ascii_case(right),
-            (Self::LeaveMode(left), Self::LeaveMode(right)) => left == right,
+            (Self::LeaveMode(left), Self::LeaveMode(right))
+            | (Self::Ability(left), Self::Ability(right)) => left == right,
             _ => false,
         }
     }
@@ -131,6 +137,16 @@ pub enum AutocastKey {
     LeaveMode {
         /// Index of the left mode in the archetype's `modes`.
         mode: u8,
+    },
+    /// A healer ability started by itself ([`AutocastSource::Ability`], resolved): the ability
+    /// at `index` of the archetype `holder` (plan `2026-12-16-heal-and-repair` D-6, as built: the
+    /// holder makes the key unambiguous in a selection of several healers, whose abilities may
+    /// share an index).
+    Ability {
+        /// The archetype that declares the ability.
+        holder: UnitTypeId,
+        /// Index of the ability in the holder's `abilities`.
+        index: u8,
     },
 }
 
@@ -329,6 +345,10 @@ mod tests {
         assert!(!AutocastSource::AcquireExcluded.is_morph_into("gate"));
         assert!(morph("Gate").is_morph_into("GATE"));
         assert!(!AutocastSource::AttackDash.is_morph_into("gate"));
+        let heal = AutocastSource::Ability("Heal".to_owned());
+        assert!(heal.same_capability(&AutocastSource::Ability("Heal".to_owned())));
+        assert!(!heal.same_capability(&AutocastSource::Ability("Repair".to_owned())));
+        assert!(!heal.same_capability(&AutocastSource::LeaveMode("Heal".to_owned())));
     }
 
     /// The authored form reads as the plan writes it, refuses unknown fields, and a mask

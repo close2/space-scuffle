@@ -80,6 +80,17 @@ pub(crate) struct EffectScratch {
     /// The launched hangar members of a unit changing hands (plan `2026-12-08-control-spells`
     /// D-7).
     pub(crate) members: Vec<EntityId>,
+    /// The healers of the current healing pass, in id order (plan `2026-12-16-heal-and-repair`
+    /// D-4).
+    pub(crate) healers: Vec<EntityId>,
+    /// The healings that ended in the current tick (unhashed record; cleared at the pass's
+    /// start).
+    pub(crate) heal_ends: Vec<crate::world::healing::HealEndRecord>,
+    /// The healer autocast candidates noted this tick, with their ability index (plan
+    /// `2026-12-16-heal-and-repair` D-6).
+    pub(crate) heal_scans: Vec<(EntityId, u8)>,
+    /// The neighbours of the one active healer autocast search.
+    pub(crate) heal_neighbors: Vec<EntityId>,
 }
 
 impl Default for EffectScratch {
@@ -94,6 +105,10 @@ impl Default for EffectScratch {
             bearers: Vec::new(),
             channel_ends: Vec::new(),
             members: Vec::new(),
+            healers: Vec::new(),
+            heal_ends: Vec::new(),
+            heal_scans: Vec::new(),
+            heal_neighbors: Vec::new(),
         }
     }
 }

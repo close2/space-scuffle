@@ -1,0 +1,11 @@
+// When a bubble shows the damaged variant of its clip (plan docs/plans/2026-12-16-damaged-media-state.md, D-4).
+// Read by the client at startup; editing it needs no rebuild (charter §3.3).
+(
+    format_version: 1,
+    // Life fraction (0..1, life over maximum life; on a foundation, its damage only) below which a bubble turns
+    // damaged: StarCraft II 5.0.14's fire stage, `LifeLTOneThird` (D-6).
+    enter_below: 0.333,
+    // Life fraction at or above which a damaged bubble turns undamaged again; above `enter_below`, so a unit healed
+    // and hit around the threshold does not flicker (hysteresis, a recorded minor deviation, B-391).
+    leave_at: 0.40,
+)

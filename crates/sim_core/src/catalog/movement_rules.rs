@@ -11,7 +11,10 @@
 //! rule's horizon factor, the D-β switch, the crowd extension C-3′ of plan
 //! `2026-11-26-friend-crowd-overlap` (`crowd_iterations`, `crowd_depth`), and rule `D-H8`'s
 //! open-corner route margin of plan `2026-11-28-unified-crowd-horizon` §24.5
-//! (`open_corner_margin_permille`, honoured under the Horizon pipeline only). It is parsed into
+//! (`open_corner_margin_permille`, honoured under the Horizon pipeline only), and the optional
+//! `cleanroom` section of plan `2026-12-20-cleanroom-movement` §5.2
+//! ([`CleanroomRules`](super::CleanroomRules), required under the `Cleanroom` pipeline). It is
+//! parsed into
 //! [`MovementRules`], validated, and carried by the [`UnitCatalog`](super::UnitCatalog) the
 //! world is built with. Like every catalog it is not hashed; lockstep peers must load equal files.
 //!
@@ -21,8 +24,9 @@
 //! [`ContactRules`] with at least one iteration,
 //! `0 < dead_band_permille < moving_overlap_permille < 1000`, a horizon factor of at least 1,
 //! `iterations ≤ crowd_iterations ≤ 1000`, a crowd depth of at least 1 and an open-corner margin
-//! of at most 1000 permille.
+//! of at most 1000 permille; and its pipeline is `Cleanroom` only if it carries clean-room rules.
 
+use super::cleanroom_rules::{CleanroomRules, CleanroomRulesFile};
 use crate::error::{SimCoreError, SimResult};
 use serde::{Deserialize, Serialize};
 use sim_map::CornerRule;
@@ -73,6 +77,12 @@ pub enum MovementPipeline {
     /// retargeting, analytical 1D polar horizon steering, immediate choke-shoulder funnel unwrap,
     /// and hierarchical push-priority Jacobi relaxation with unilateral non-tunneling hard clamp.
     Horizon,
+    /// Plan `2026-12-20-cleanroom-movement` (D-1): the five-layer clean-room pipeline (route
+    /// fields, intent, steering, contact, terrain clamp). Its rules are the file's `cleanroom`
+    /// section, required when this pipeline is selected. Until WP-C5 builds its layers, a tick
+    /// under it reports `CleanroomError::LayerNotBuilt` as a movement diagnostic and moves no
+    /// unit; it never falls back to another pipeline.
+    Cleanroom,
 }
 
 impl MovementPipeline {
@@ -88,6 +98,13 @@ impl MovementPipeline {
     #[must_use]
     pub const fn runs_horizon(self) -> bool {
         matches!(self, Self::Horizon)
+    }
+
+    /// Whether the tick runs the clean-room pipeline ([`Self::Cleanroom`]), which replaces the
+    /// movement and contact phases of the other three as a whole.
+    #[must_use]
+    pub const fn runs_cleanroom(self) -> bool {
+        matches!(self, Self::Cleanroom)
     }
 }
 
@@ -275,6 +292,7 @@ pub struct MovementRules {
     follow_range_slop: u16,
     follow_acquire_range: u16,
     contact: ContactRules,
+    cleanroom: Option<CleanroomRules>,
 }
 
 #[derive(Deserialize)]
@@ -283,6 +301,16 @@ struct MovementRulesFile {
     group_routing: GroupRoutingFile,
     pursuit: PursuitFile,
     contact: ContactRules,
+    #[serde(default, deserialize_with = "present_section")]
+    cleanroom: Option<CleanroomRulesFile>,
+}
+
+/// The `cleanroom` section, written as a plain section; `None` only when it is absent
+/// (`serde(default)`).
+fn present_section<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<CleanroomRulesFile>, D::Error> {
+    CleanroomRulesFile::deserialize(deserializer).map(Some)
 }
 
 #[derive(Deserialize)]
@@ -310,6 +338,7 @@ impl MovementRules {
         follow_range_slop: STARCRAFT_FOLLOW_RANGE_SLOP,
         follow_acquire_range: STARCRAFT_FOLLOW_ACQUIRE_RANGE,
         contact: ContactRules::LEGACY,
+        cleanroom: None,
     };
 
     /// Rules with the given group-routing tolerance, in permille of the member's own route length.
@@ -332,6 +361,7 @@ impl MovementRules {
             follow_range_slop: STARCRAFT_FOLLOW_RANGE_SLOP,
             follow_acquire_range: STARCRAFT_FOLLOW_ACQUIRE_RANGE,
             contact: ContactRules::LEGACY,
+            cleanroom: None,
         })
     }
 
@@ -394,28 +424,56 @@ impl MovementRules {
     ///
     /// # Errors
     /// [`SimCoreError::CatalogInvalidValue`] when `contact` is out of range
-    /// ([`ContactRules::validated`]).
+    /// ([`ContactRules::validated`]), or when it selects [`MovementPipeline::Cleanroom`] and
+    /// these rules have no `cleanroom` section ([`Self::with_cleanroom`] first).
     pub fn with_contact(self, contact: ContactRules) -> SimResult<Self> {
-        Ok(Self {
-            contact: contact.validated()?,
+        let contact = contact.validated()?;
+        if contact.pipeline.runs_cleanroom() && self.cleanroom.is_none() {
+            return Err(SimCoreError::CatalogInvalidValue {
+                definition: "contact".to_owned(),
+                field: "pipeline".to_owned(),
+                reason: "Cleanroom needs the cleanroom section",
+            });
+        }
+        Ok(Self { contact, ..self })
+    }
+
+    /// These rules with the clean-room section `cleanroom` (plan `2026-12-20-cleanroom-movement`
+    /// §5.2), already validated by [`CleanroomRules::from_file`]. The section is read only under
+    /// [`MovementPipeline::Cleanroom`].
+    #[must_use]
+    pub const fn with_cleanroom(self, cleanroom: CleanroomRules) -> Self {
+        Self {
+            cleanroom: Some(cleanroom),
             ..self
-        })
+        }
     }
 
     /// Parses and validates the text of `movement_rules.ron`.
     ///
     /// # Errors
     /// [`SimCoreError::RonDeserializationError`] for malformed RON or unknown or missing fields,
-    /// and [`SimCoreError::CatalogInvalidValue`] for a tolerance above 1000 permille or contact
-    /// rules out of range.
+    /// and [`SimCoreError::CatalogInvalidValue`] for a tolerance above 1000 permille, contact
+    /// rules out of range, a `cleanroom` section out of range, or the `Cleanroom` pipeline
+    /// without that section.
     pub fn from_ron_str(ron_data: &str) -> SimResult<Self> {
         let file: MovementRulesFile = ron::from_str(ron_data)
             .map_err(|e| SimCoreError::RonDeserializationError(e.to_string()))?;
-        Self::with_lane_tolerance(file.group_routing.lane_tolerance_permille)?
+        let mut rules = Self::with_lane_tolerance(file.group_routing.lane_tolerance_permille)?
             .with_acquire_leash_radius(file.pursuit.acquire_leash_radius)?
             .with_follow_range_slop(file.pursuit.follow_range_slop)?
-            .with_follow_acquire_range(file.pursuit.follow_acquire_range)?
-            .with_contact(file.contact)
+            .with_follow_acquire_range(file.pursuit.follow_acquire_range)?;
+        if let Some(section) = file.cleanroom {
+            rules = rules.with_cleanroom(CleanroomRules::from_file(section)?);
+        }
+        rules.with_contact(file.contact)
+    }
+
+    /// The clean-room rules (plan `2026-12-20-cleanroom-movement` §5.2), if the file has the
+    /// section; always `Some` when the pipeline is [`MovementPipeline::Cleanroom`].
+    #[must_use]
+    pub const fn cleanroom(self) -> Option<CleanroomRules> {
+        self.cleanroom
     }
 
     /// The contact rules (plan `2026-11-20-contact-solver` §3.6).

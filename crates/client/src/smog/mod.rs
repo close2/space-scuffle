@@ -232,7 +232,11 @@ impl Plugin for SmogPlugin {
             )
             .add_systems(
                 Update,
-                (sync_bouncing_smog_bubbles_system, update_smog_field_system)
+                (
+                    sync_bouncing_smog_bubbles_system,
+                    bind_smog_bubble_media_system,
+                    update_smog_field_system,
+                )
                     .chain()
                     .in_set(BattleSet::Present)
                     .after(crate::camera::camera_control_system),
@@ -271,7 +275,7 @@ pub fn setup_smog_volume_system(
     mut lab_state: ResMut<'_, crate::LabState>,
     mut exit: EventWriter<'_, AppExit>,
 ) {
-    let admission = admitted_smog_actors(&catalog, &registry, &media_status)
+    let admission = admitted_smog_actors(&catalog, &media_status)
         .and_then(|actors| Ok((prewarm_smog_field(&mut grid, &config)?, actors)));
     let (initial_states, mobile_archetypes) = match admission {
         Ok(admitted) => admitted,
@@ -331,15 +335,8 @@ pub fn setup_smog_volume_system(
         }
         let unit_type_id = mobile_archetypes[i % mobile_archetypes.len()];
         let texture = registry.get_texture(unit_type_id);
-        let meta = registry.get_meta(unit_type_id);
-
         let render_instance = showcase_render_instance(i, state, owner, unit_type_id);
-        let bubble_uniform = BubbleUniformGpu::from_instance(
-            &render_instance,
-            showcase_style(i),
-            crate::bubble_shader::still_frame_lanes(meta, render_instance.anim_state),
-        )
-        .with_media_alpha(meta);
+        let bubble_uniform = showcase_bubble_uniform(i, &render_instance, &registry);
         let bubble_mat = bubble_materials.add(BubbleDomeMaterial::new(bubble_uniform, texture));
 
         commands.spawn((
@@ -356,6 +353,73 @@ pub fn setup_smog_volume_system(
             Transform::from_translation(state.position).with_scale(Vec3::splat(state.radius)),
             Visibility::default(),
         ));
+    }
+    let shown = initial_states.len().min(mobile_archetypes.len());
+    commands.insert_resource(SmogShowcaseActors(mobile_archetypes[..shown].to_vec()));
+}
+
+/// The catalog identities the smog showcase's bubbles show, in bubble order modulo their count.
+/// The media residency adds them to the Visual Lab's working set while the showcase runs
+/// ([`crate::media::apply_media_residency_system`]), since startup uploads no GPU atlas (plan
+/// `2026-12-16-flipbook-media-memory.md` D-4, work package 1b).
+#[derive(Resource, Debug, Clone, PartialEq, Eq, Default)]
+pub struct SmogShowcaseActors(pub Vec<UnitTypeId>);
+
+/// The bubble uniform of showcase bubble `index` drawing `instance` from the registry's current
+/// texture of its identity (none before it is resident): the showcase style, the walk's still
+/// frame, the media's alpha meaning and content window.
+fn showcase_bubble_uniform(
+    index: usize,
+    instance: &BubbleRenderInstance,
+    registry: &FlipbookRegistry,
+) -> BubbleUniformGpu {
+    let meta = registry.get_meta(instance.unit_type);
+    let texture = registry.get_texture(instance.unit_type);
+    BubbleUniformGpu::from_instance(
+        instance,
+        showcase_style(index),
+        crate::bubble_shader::still_frame_lanes(meta, instance.anim_state),
+    )
+    .with_media_alpha(meta)
+    .with_content_window(registry.content_window(texture.as_ref()))
+}
+
+/// Binds each showcase bubble's material to its identity's current atlas once the residency
+/// has uploaded it (or a tier change has replaced it), rebuilding its uniform for that atlas.
+/// A material whose texture is already the registry's is not touched, so the steady state
+/// writes nothing and allocates nothing.
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "Bevy passes system parameters by value"
+)]
+pub fn bind_smog_bubble_media_system(
+    registry: Option<Res<'_, FlipbookRegistry>>,
+    mut materials: ResMut<'_, Assets<BubbleDomeMaterial>>,
+    bubbles: Query<
+        '_,
+        '_,
+        (
+            &BouncingSmogBubble,
+            &BubbleInstance,
+            &MeshMaterial3d<BubbleDomeMaterial>,
+        ),
+    >,
+) {
+    let Some(registry) = registry else {
+        return;
+    };
+    for (bubble, instance, material) in &bubbles {
+        let texture = registry.get_texture(instance.0.unit_type);
+        let stale = materials
+            .get(&material.0)
+            .is_some_and(|bound| bound.video_texture != texture);
+        if !stale {
+            continue;
+        }
+        if let Some(bound) = materials.get_mut(&material.0) {
+            bound.uniform = showcase_bubble_uniform(bubble.index, &instance.0, &registry);
+            bound.video_texture = texture;
+        }
     }
 }
 
@@ -586,13 +650,14 @@ fn showcase_render_instance(
 /// Lists the mobile catalog identities that can present smog actors, in catalog order.
 ///
 /// An actor walks, so its own media must admit the walk action. Known copies of the concept video
-/// are excluded because they would show the same art under several identities.
+/// are excluded because they would show the same art under several identities. Admission, not
+/// residency, decides: a GPU atlas is uploaded only once the Visual Lab's working set takes the
+/// actors in ([`SmogShowcaseActors`], [`bind_smog_bubble_media_system`]).
 ///
 /// # Errors
 /// Returns [`SmogError::NoAdmittedActor`] when no identity qualifies. Nothing is substituted.
 fn admitted_smog_actors(
     catalog: &CatalogResource,
-    registry: &FlipbookRegistry,
     media: &crate::media::ClientMediaStatus,
 ) -> Result<Vec<UnitTypeId>, SmogError> {
     let actors: Vec<UnitTypeId> = catalog
@@ -600,7 +665,7 @@ fn admitted_smog_actors(
         .filter(|archetype| !matches!(archetype.shape, ShapeKind::BuildingDome { .. }))
         .map(|archetype| archetype.unit_type_id)
         .filter(|&unit_type| {
-            media.require(registry, unit_type, AnimState::Walk).is_ok()
+            media.admits(unit_type, AnimState::Walk).is_ok()
                 && media.audit(unit_type).is_none_or(|audit| {
                     audit.status
                         != asset_baker::media_audit::MediaAuditStatus::KnownConceptDuplicate

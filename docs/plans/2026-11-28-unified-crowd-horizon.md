@@ -16583,3 +16583,327 @@ catalog, `client`.
   changing side there is arguably correct, evidence §6); an HRVO-style side lock that keeps a closed side while any
   admissible end remains (not before `D-H30` is measured); the chosen-bearing reference in the settle and the boxed
   wait (decision 1); `Solver`'s `horizon_band` continuity.
+
+## 66. Amendment 62 (planning agent for the orchestrator, 2026-12-19) — B-313 Under `Horizon`: Rule `D-H31`, an Attacking Friend Yields to an Equal-Priority Melee Arrival When Both Fight Targets They Can Stand Beneath (Within Its Weapon Band); One Pre-registered Trial, Trial O (`WP115`–`WP116`), Sequential After Trials L, G″ and M
+
+- **Author:** a planning agent for the orchestrator. Charter §6, full plan: the rule moves battle outcomes (battle 26
+  by design) and may move goldens and the showcase. **Planning base:** branch `b313-trace` `92d6e55f` (evidence
+  `2026-12-19-b313-trace`, Q0255, `DESIGN.md` B-313 traced), which sits on `batch-1219a` `99e5e3b7` and so already
+  holds Amendments 60 and 61 (§64, §65); `main` at checksum schema 94. **Branch:** `hz-plan62`. Docs only; nothing
+  was built or measured.
+- **Inputs:** evidence [`2026-12-19-b313-trace`](../evidence/2026-12-19-b313-trace.md) §1 (figures), §2 (first
+  difference), §3 (who stalls and why), §4 (survey), §5 (proposal `D-H31`, bars B1–B3, stop rule S-H171, adopted
+  here with the base made relative, §66.7); Q0255 (open, default (a): plan the trial); `DESIGN.md` B-313; §34 (guard
+  1's fixed floor, restated by Q0200 (a)); §63–§65 (trials L, G″, M and their base checks §64.3, §65.8); §31.10 (the
+  common bars as A37.2 reads them); code: `movement/frontier.rs` (`is_unpushable_by_obstacle` = `D-4`,
+  `obstacle_holds_ground`, `CachedRingBody::shadow_for`, `push_body_ring_shadow`'s ally branch,
+  `compute_ally_ring_interval`, `packs_melee_chord`, `seal_tag`, the `TargetSpec::inner_ring` condition and the
+  inner-ring evaluation in `frontier_aim`), `movement/horizon.rs` (`HorizonInput`, the body scan's lower-priority
+  parting branch with `parting_throttle`, the hard-shadow branch with `record_hard`, `D-δ`'s `nudges_same_target`),
+  `movement/locomotion.rs` (`attacking_at_start`, `attack_band`), `movement/mod.rs` (`AttackBand`),
+  `movement/solver/horizon_band.rs` (`keep_horizon_rings`) and `solver/horizon_primitives.rs` (`keep_bands`); owner
+  rules Q0162, Q0164 (a) (allies nudge attackers only within their weapon band; Hold Position never moves; enemies
+  never push), Q0190 (a).
+- **Evidence** (planning only; evidence §10.77): no run. **No held-out set was played, traced, replayed or read**
+  (HZ-A, HZ-H, HZ-B2, HZ-C2, HC, HF, HE, 500,001–500,016); XD was not played.
+- **Trial letter.** Trial O: the next letter after M that this plan has not used (N, P, Q, R, S, U, V, W, Y, Z and
+  their primes are taken). Its arms are named `BASE`, `BO` and `BOd` and its bars P0 and B1–B6, so no label reads as
+  a zero.
+
+### 66.1 The defect (B-313, evidence §2–§3)
+
+Over the guard's 24 development seeds on `99e5e3b7`, `Horizon`'s battle-26 zerglings engage 0.3345 of live ticks and
+strike 28.40 times per 1,000 unit-ticks, against `Solver`'s 0.3540 and 30.21 (bootstrap lower bounds 0.3458 and
+29.59); they win 5 seeds against 15. The deficit is about 20 strikes in seconds 2–4, when the first wave reaches the
+front colossi; it compounds because the first colossus dies 15 ticks later. The mechanism (evidence §3):
+
+1. The colossus collides only with colossi, structures and air units, so a zergling can stand anywhere beneath it:
+   its melee band is a disc, and `Horizon` already adds an inner ring for such a target (`TargetSpec::inner_ring`:
+   melee, a class the pursuer does not touch, no minimum range).
+2. Under `D-4` an anchored (attacking) friend never yields to an arriving friend of equal push priority. Zerglings
+   share one priority, so every engaged zergling is a fixed body for every arriving one: in the frontier it casts its
+   disc's exact shadow and a pocket seal tag on the target's rings (the packing chord, which assumes arrivals press in
+   beside a friend, applies only to rings without an inner ring, `packs_melee_chord`); in the steering step it casts a
+   hard shadow (`record_hard`).
+3. Nothing presses the first wave. It seals the formation's outer face (inside-hull engaged share at tick 125: 0.10
+   against `Solver`'s 0.21), and arrivals flank round it (25.7 flanking ticks per zergling against 16.0; 15 % of them
+   spilled to a non-nearest colossus). In 69 % of `Horizon`'s near-band flanking samples no free band point is
+   reachable: the face is sealed while its members are unpushable.
+
+**Source.** Evidence §4: every surveyed method that fills a contact region larger than the target's body
+(social-force pressure, continuum crowds with a density cap, flow-field goals, slot systems with inner slots and
+promotion) lets the crowd press members within the region or promotes waiting units into freed inner slots; methods
+that treat engaged agents as static obstacles (RVO/ORCA with responsibility-free agents) produce perimeter circling,
+which is battle 26's pattern. StarCraft II 5.0.14's data give the walk-under geometry (the Colossus's collision
+flags) but no push rule between attacking and moving zerglings; behaviour is the reference, and zerglings that circle
+a colossus formation while space beneath it stands empty are not 5.0.14's behaviour (B-313 as registered).
+
+### 66.2 Rule `D-H31` (`Horizon` only)
+
+**Definitions** (all read from tick-start state; no identity, archetype flag or catalog field, charter §3.3):
+
+- **Walk-under pursuit.** A pursuer's frontier target spec satisfies the existing inner-ring condition (melee reach
+  `<= FRONTIER_MELEE_REACH_CUTOFF`, the pursuer's collision class does not touch the target's, the band has no
+  minimum) **and** the target is not a registered structure (`!spec.foundation`; a footprint can never be stood
+  beneath).
+- **Beneath attacker.** A body in `attacking_at_start` whose own band satisfies the same three conditions against its
+  own attack target and whose target is not a registered structure. `AttackBand` gains `beneath: bool`, computed in
+  `attack_band` from the attacker's motion entry and its target's (the placeholder bands with no target or no pursuit
+  band have `beneath == false`). `AttackBand` is rebuilt every tick and is not hashed.
+
+**Statement.** A friendly body `F` **yields beneath** to a pursuer `P` when all hold:
+
+1. `P` is in a walk-under pursuit (the predicate is carried from the outer spec to the inner-ring evaluation, so
+   both rings of the pursuit read it);
+2. `F` has `P`'s owner and **equal** push priority;
+3. `F` is in `attacking_at_start` and does not hold ground (`obstacle_holds_ground(F)` false: not Hold Position, not
+   immobile, not `unpushable`);
+4. `F` is a beneath attacker.
+
+A friend that yields beneath:
+
+- **(frontier)** casts, on both rings of `P`'s pursuit, the melee packing chord (`compute_ally_ring_interval`'s
+  `packs_melee_chord` branch, with that branch's existing `FRONTIER_MELEE_PACK_FACTOR`/slide-ratio choice) wherever
+  it would cast its disc's shadow today, and **no seal tag** (`seal_tag` returns `None` for it). The inner-ring
+  evaluation already builds its spec with `inner_ring: None`, so `packs_melee_chord` may already hold there; `WP115`
+  records in the evidence which shadow the inner ring casts on `BASE` (test 2), and the rule's result on both rings
+  is "chord, no seal" either way;
+- **(steering)** casts **no shadow** in `horizon_step`'s body scan and sets the existing `parting_throttle` when it is
+  ahead within `HORIZON_HEAVY_SHELL_FACTOR` of the radius sum: exactly the branch a higher-priority walker takes
+  today for a lower-priority friend that does not hold ground. The check comes before `is_unpushable_by_obstacle` and
+  before `D-δ`'s `nudges_same_target`, so neither is reached for such a pair.
+
+**Unchanged.** The contact stage: how far a pressed attacker moves is decided by `keep_horizon_rings` and `keep_bands`
+as today (a friendly correction of a disjoint-class attacker is applied while its end stays in its band; Q0164 (a)).
+`D-4` itself and every other pair (a friend of higher priority, a holding friend, a friend fighting a target it
+touches, an enemy, a non-walk-under pursuit). The legacy steering, `Solver` and `Legacy` (under them
+`attacking_at_start` is not tracked, so the rule cannot fire). Every constant: **no new constant** (the chord, the
+parting shell and throttle and the melee cutoff are reused).
+
+**Pipeline paths touched.** `movement/mod.rs` (`AttackBand::beneath`, rustdoc citing §66.2);
+`movement/locomotion.rs` (`attack_band` fills it; the pursuit path that builds `HorizonInput` sets the new
+`walk_under_pursuit` flag from the pursuit's spec); `movement/horizon.rs` (`HorizonInput::walk_under_pursuit`; the
+body scan's yield branch, one `attacking_at_start` binary search per equal-priority friend in reach);
+`movement/frontier.rs` (one predicate `yields_beneath` beside `is_unpushable_by_obstacle`; `CachedRingBody::Ally`
+gains `beneath: bool` and the chord interval it would cast, `beneath_chord: Option<ArcInterval>`, filled only when the
+ring belongs to a walk-under pursuit; `FrontierRingKey` gains `walk_under: bool` so the cache stays exact; the
+per-chaser filter in `shadow_for` and the uncached ally branch apply the rule; module doc's rule list gains `D-H31`).
+**Not touched:** `movement/solver/` and `contact.rs` (the band rule is reused as is), `movement/concave.rs`,
+`target_acquisition.rs`, `entity.rs`, `checksum.rs`, `sim_map`, `sim_types`, the catalog, `client`.
+
+**Orders.** Hold Position and stand-fast bodies hold ground and stay hard (item 3); enemies never push (the contact
+stage is unchanged, and item 2 requires the same owner); allies nudge an attacker only within its band (the contact
+stage decides the move, unchanged). The rule changes only which friends an arrival treats as fixed.
+
+**Interaction with `D-H27` (trial L), `D-H25`/`D-H12` (trial G″) and `D-H30` (trial M).** `D-H27` and `D-H25` decide a
+chase's target or release; `D-H30` decides the free-arc search's continuity reference; `D-H31` decides which friends
+shadow a walk-under pursuit. No predicate is shared. They meet in text only: `frontier.rs` (different functions),
+`horizon.rs` (`HorizonInput` gains one field each for M and O), `locomotion.rs` (different functions); a build on a
+`main` holding any of them merges by text, not meaning.
+
+### 66.3 Determinism, checksum and goldens
+
+- **Determinism.** Integer and `SimScalar`/`SimAngle` only; every input is tick-start state; the band lookup is a
+  binary search over the id-sorted `attacking_at_start`; the cached chord depends only on the ring key and the body,
+  so permutation invariance holds (`PermDiff == 0`). No allocation in the hot path (the chord is one more
+  `Option<ArcInterval>` in an existing cache entry), no `HashMap`/`HashSet`, no clock, no randomness.
+- **Checksum.** No new persistent state (`AttackBand` is per-tick scratch), so **no schema step**: schema 98 is not
+  taken and stays free. If `WP115` finds it must add state, it stops and the orchestrator assigns the number then
+  (S-H174).
+- **Goldens.** Only golden fixtures with a melee attacker of a walk-under target can move. `WP115` re-records goldens
+  **once** on its final tree only if they moved, with each moved fixture's first differing checkpoint traced to a
+  `D31` line (§66.7).
+
+### 66.4 Throughput
+
+Per walk-under pursuit: one binary search per equal-priority friend in the scan's reach, and one chord per beneath
+body on a cached ring (computed once per ring per tick). **Bar:** every C-0 callgrind row at most **+2 %** M
+instructions per tick against `BASE`'s same row and at least 54 projected ticks per second; every release bench
+scenario at least 25 ticks per second (charter §3.1). A miss stops (S-H171).
+
+### 66.5 Predicted moves (information; the bars are §66.7)
+
+- **Battle 26** (and every matrix, clash or harness run in which melee bodies attack a body they do not touch):
+  arrivals press the first wave beneath and between the colossi; flanking falls and the inside-hull share rises
+  toward `Solver`'s (evidence §3).
+- **Battles 27–29** (ultralisks, immortals, stalkers touch zerglings): no walk-under pursuit, so predicted
+  byte-identical; a move there is a scope breach read by B5.
+- **Every other `Horizon` run** without a melee attacker of a walk-under target: byte-identical. `Solver` and `Legacy`:
+  byte-identical (no schema change, so fully identical).
+
+### 66.6 Tests (`WP115`; red where marked; scenes chosen by properties, no identity, C5)
+
+Unit tests in `movement/frontier.rs`, `movement/horizon.rs` and `movement/locomotion.rs`; new integration file
+`crates/sim_core/tests/horizon_press_beneath_tests.rs`. A walk-under target is found by property (a catalog row whose
+ground body's class does not touch a melee row's class), never by name.
+
+1. **Unit, frontier, the cause (red).** A walk-under pursuit, an equal-priority anchored friend in
+   `attacking_at_start` whose band is `beneath`, on the outer ring: the shadow is the packing chord and the tag is
+   `None`. On `BASE` it is the disc's shadow with a seal tag.
+2. **Unit, frontier, unchanged pairs (green before and after).** The same scene with the friend holding ground, with
+   a higher-priority friend, with a friend whose band is not `beneath`, with an enemy, with a non-walk-under pursuit
+   (target touching the pursuer, a ranged pursuer, a minimum range, a structure target): every shadow and tag equals
+   `BASE`'s. The inner-ring evaluation of test 1's scene is recorded (chord or disc on `BASE`) and is chord, no tag,
+   on `BO`.
+3. **Unit, horizon, the cause (red).** A walker with `walk_under_pursuit`, an equal-priority `beneath` friend ahead
+   within the heavy shell: no shadow interval, `parting_throttle` set, no hard shadow recorded. On `BASE` a hard
+   shadow.
+4. **Unit, horizon, unchanged (green before and after).** Holding friend, enemy, `walk_under_pursuit == false`
+   (including `D-δ`'s same-target nudge scene): the step equals `BASE`'s bit for bit.
+5. **Unit, `AttackBand::beneath`.** True for a melee band with no minimum against a non-structure target of a class the
+   attacker does not touch; false when any one condition fails and for the placeholder bands.
+6. **Integration, the press (red).** A played scene with the trace's properties: one walk-under ground target, a ring
+   of equal-priority melee friends attacking it from one side, and arrivals behind them: by a tick fixed in the test
+   (written from `BASE`'s run of the scene before the rule), at least one arrival is inside its band on `BO`, where on
+   `BASE` every arrival is still outside it.
+7. **Integration, the owner's rules (red where new).** In test 6's scene and a variant with one ring member on Hold
+   Position: no attacker leaves its band on a tick on which only friendly contact moved it; the Hold Position member
+   never moves; enemy pushes are zero.
+8. **Permutation.** Test 6's scene with entity ids permuted gives identical positions and outcomes;
+   `solve_horizon_is_bit_identical_across_body_permutations` green.
+9. **Pipelines.** Test 6's scene under `Solver` and `Legacy`: byte-identical before and after.
+10. **Guards.** `horizon_guard_tests` (guard 1 at its fixed floors until `WP116`'s restatement, the switch caps, Hold
+    never moves, enemies never push), the Horizon scene suite and the golden replay tests green on the final tree.
+
+### 66.7 Trial O: bars (registered now, before any build; development seeds and XD only)
+
+- **Arms.** **`BASE`** = `M.ok` (§66.8), re-measured first. **`BO`** = `BASE` + `D-H31` as built in `WP115`. **`BOd`** =
+  `BO` + an env-gated print (scratch diff, never committed) `D31 <tick> <pursuer> <friend> <frontier|steer>` on every
+  shadow the rule changes; with the env unset `BOd` is byte-identical to `BO` (print-arm identity).
+  `~/scratch/hz-wp115/PREREG.md` holds §66.2, this section and §66.9 verbatim with `BASE <sha> D-H27 <on|off> D-H25
+  <on|off> D-H30 <on|off>`, and is hashed with every script (including the copies of the trace scripts
+  `~/scratch/b313-trace/geom.py` and `flank.py` that B2 reads) and `RUN.sh` before any `BO` run. One run each; nothing
+  tuned (Q0162).
+- **Seed sets.** Battle 26's 24 development seeds (the guard's: seeds of record 3,203,386,110, 11, 22, 33 and 1–10,
+  12–21; `matchup_trace --battle 26_100_lings_vs_6_colossi --seeds 20`, `Horizon` and the `Solver` scratch catalog,
+  as the evidence's tooling note); the matrix's development seeds on the tree's fixture (both pipelines, 1,464 runs) and the seeds of
+  record; clashes 1–4 and 7; the showcase's nine seeds (`route_trace --scenario scenarios/showcase.ron`, seeds default
+  and 1–8, 3,000 ticks); the 13 harness families and the mirror at development seeds 1–1,000; XD
+  7,000,001–7,010,000 **only on `BO`**. Forbidden: HZ-A, HZ-H, HZ-B2, HZ-C2, HC, HF, HE, seeds 500,001–500,016.
+- **Relative form.** Evidence §5's bars were written against `99e5e3b7`. `Solver`'s figures are read on `BASE` as
+  measured (the rule does not touch `Solver`); B2's absolute thresholds stand and must also beat `BASE`.
+
+**P0 (premise).** On `BASE`, `Horizon`'s battle-26 mean engaged share is below `Solver`'s bootstrap lower bound and the
+inside-hull engaged share at tick 125 is at most 0.12; otherwise the cause is gone or moved and the trial stops
+(S-H172).
+
+**B1 (B-313 closed; guard 1 restated; evidence §5 B1).** On `BO`, over the 24 development seeds, `Horizon`'s battle-26
+mean engaged share is at least `Solver`'s bootstrap lower bound and its mean strikes per 1,000 live unit-ticks at
+least `Solver`'s strikes bound (0.3458 and 29.59 on a `BASE` that reproduces `99e5e3b7`), with no time-out. On a pass,
+guard 1 returns to its relative form (§66.9).
+
+**B2 (mechanism; diagnosis only; evidence §5 B2).** On `BO`: inside-hull engaged share at tick 125 at least 0.15 and
+above `BASE`'s; flanking zergling-ticks per zergling at most 21 and below `BASE`'s. B1 passing with B2 failing means the
+gain came from another cause: stop (S-H171).
+
+**B3 (no regression; evidence §5 B3).** Guard 1's battle-27 floors (0.1768, 17.54); the switch caps of battles 26–29;
+guard 3 (no time-out where `Solver` resolves, beyond the listed runs); S-3 flags no stall on battle 26; the
+owner-rule counters equal `BASE`'s or better (no attacker out of band through a friend's press: 0; Hold Position
+moves: 0; enemy pushes: equal).
+
+**B4 (the standing Horizon bars).** §31.10's common bars as A37.2 reads them, each against `BASE`: (i) matrix and
+clashes: no classifier flag (`R`/`T`); no stall end where `BASE` is decisive; battle 41 all six alive and #4's longest
+out-of-reach stand ≤ 25 ticks per seed; battle 39a no roach wipe; battle 31 every run decisive; every new clock end
+traced to units still fighting; (ii) harness: `rows.py` not worse in any family (with `path` and `mean_done_tick`);
+deadlocks plus give-ups in `gap`, `lanes`, `corner`, `hallway`, `corridor`, `deep-queue` not above `BASE` in total and
+inside each family's 95 % interval; families without a walk-under melee pursuit byte-identical (§66.5); `--permute 7`
+H-3 0 of 14,000; XD 7,000,001–7,010,000 on `BO`, `rows.py` not worse than `BASE`'s development reading in any family;
+enemy pushes and `hold_moved_clean_ticks` equal to `BASE`'s; (iii) showcase: run clause none, walk-away clause none
+over, pursuits out of reach reported; (vi) goldens once (§66.3); clippy, C3, C8, C10–C14.
+
+**B5 (outcomes, attribution and scope).** Development matrix (both pipelines) and matrix of record: expectation misses
+not above `BASE`'s except restatements under Q0190 (a) with a trace (§66.9); every flipped battle named (battle 26's
+seed wins are reported, and a rise is the intended move). Showcase: the winner of every one of the nine seeds
+unchanged (a lane-fight change also goes to the owner with the take, S-H51). Every moved `Horizon` battle, family,
+showcase run, clash and golden has a `D31` line at or before its first differing tick (on `BOd`). Every `Solver` and
+`Legacy` run byte-identical to `BASE`.
+
+**B6 (throughput).** §66.4; determinism on every target (CI's jobs on `WP116`'s tree).
+
+### 66.8 The base, and how a builder re-checks it
+
+**Sequencing (decided): trial L, then G″, then M, then O; never one run.** Each trial's attribution bar needs every
+move to carry its own rule's print (`D27`, `GSW`/`HOLD`, `D30`, `D31`), and a shared arm would make them unreadable;
+one stop would revert all. Trial O moves few runs (§66.5), but its battle-26 bars read guard 1, which `D-H30` may move
+(battle 26 is crowded), so it measures last.
+
+1. **Prerequisites on `origin/main` before any measurement:** (a) Amendments 60–62 (landing `hz-plan62` lands this
+   amendment; 60–61 arrive with `batch-1219a` or `hz-plan61`); (b) branch `b313-trace` (the evidence, Q0255, the
+   B-313 row); (c) trial M's verdict (`WP114`'s evidence block in §10.76's second part and §65's "as built" note, or
+   its revert commit; `hz-wp113` merged or recorded as stopped), which by §65.8 comes after trial G″'s and trial L's;
+   (d) Q0255 not answered (b) (an answer (b) cancels the trial: S-H174).
+2. **The builder's check, before PREREG is hashed:** `git fetch`; confirm (a)–(d) on `origin/main`;
+   `git merge origin/main` into `hz-wp115`; then `git -C /home/spacescuffle/space-scuffle rev-parse origin/main >
+   ~/scratch/hz-wp115/M.ok`; record `git log --oneline -1`, whether `D-H27`, `D-H25` and `D-H30` are on (`BASE` line),
+   and `git diff --stat $(cat M.ok) -- crates/sim_types crates/sim_map crates/sim_core/src` (empty by construction).
+   Only then are the arms built from `M.ok` (`BASE`) and from `hz-wp115`'s HEAD on top of it (`BO`).
+3. **`BASE` is always re-measured** (S-H172): no earlier trial runs B2's scripts. Trial M's final-arm development
+   matrix and harness outputs may stand in for `BASE`'s columns of B4 only if their tree's simulation crates and
+   fixture equal `M.ok`'s and one matrix seed of battle 26 re-runs byte-identical.
+4. **`main` moving after the measurement:** before `WP116` lands the rule, if `git diff --stat <M.ok> origin/main`
+   over the three simulation paths or `crates/sim_core/tests/fixtures/` is non-empty, `BASE` and `BO` are re-measured
+   on the new `main` and every bar is read again (S-H175).
+
+`WP115`'s code and tests may be written at once from `origin/main` (then merged); its measurement never starts before
+item 1 holds.
+
+### 66.9 Stop rules (fixed in advance) and the restatement procedure
+
+- **S-H171 (one reading; evidence §5's stop rule).** The bars are read once in PREREG's order. If any of B1–B6 fails,
+  the trial stops with no tuning: the rule is reverted (tests kept at a tag), the failure is traced and recorded,
+  B-313 stays open with guard 1 at its fixed floors. A partial pass is not adopted; no other scope (another priority
+  relation, another class test, a press across holding friends), shell or chord is tried inside this trial.
+- **S-H172 (base and premise).** No measurement before §66.8 item 1 holds and `M.ok` is recorded; `BASE` re-measured
+  first; P0 failing stops the trial (nothing is restated; B-313 re-read on the new tree).
+- **S-H173 (print arm and attribution).** `BOd` differing from `BO` with the env unset stops measurement until the
+  print diff is fixed (the diff only). A moved run without B5's `D31` line, a move in battles 27–29, or a `Solver` or
+  `Legacy` move stops measurement until traced; if the trace shows the rule reaching beyond §66.2, S-H171.
+- **S-H174 (owner's rules and scope).** A `WP` that needs a friend pressed beyond its band (Q0164 (a)), a Hold Position
+  unit moved, an enemy push changed, new hashed state, or an answer (b) to Q0255 stops.
+- **S-H175 (order and `main`).** One heavy measurement at a time, queued under the gate lock; one building agent for
+  `D-H31`; no other Horizon trial measures on the same `main` while `WP115`'s `RUN.sh` runs; `main` moving after the
+  measurement: §66.8 item 4.
+- **S-H51 and S-H57 carry.**
+- **Guard 1 restated (only if P0 and B1–B6 pass).** In `WP116`'s commit `horizon_guard_tests`'s battle-26 test
+  asserts `Horizon`'s means against `Solver`'s bootstrap lower bounds computed in the test (the relative form §34
+  suspended), and the two fixed floors and their rustdoc are removed, citing §66 and evidence §10.77.
+- **Q0190 (a) restatement (only if P0 and B1–B6 pass).** Each other moved battle whose expectation, guard floor or
+  claim no longer holds is restated in `WP116`'s commit at `BO`'s measured value (ratio of sums over the development
+  runs, rounded down at the guard's precision), with (i) the first moved seed's trace (tick, pursuer, friend, the
+  `D31` line and the fight's outcome on `BASE` and `BO`) and (ii) one sentence of reason (§66.1's source). A winner
+  flip is named in the hand-back.
+
+### 66.10 Work packages
+
+| WP | Scope | Size | Depends on | Done when |
+|---|---|---|---|---|
+| `WP115` | **Build and trial (an Opus build agent).** Branch `hz-wp115` from `origin/main`; code and tests may start at once; measurement only after §66.8 item 1. Build `D-H31` as §66.2 (`AttackBand::beneath`, `walk_under_pursuit`, `yields_beneath`, the ring-cache fields and key bit, the steering yield branch; rustdoc citing §66.2 and evidence `2026-12-19-b313-trace` §4); tests 1–10 red/green as marked; no schema step. Merge `main` after the prerequisites; §66.8's check (`M.ok`); goldens re-recorded once only if moved (§66.3); clippy, fmt. `PREREG.md` and `PREREG.sha256`; arms `BASE`, `BO`, `BOd` (release; touch every `.rs` between arms built into one target); a smoke on seeds 1–3 of every part; `RUN.sh` (P0 first, then every bar of §66.7 including XD on `BO`, C-0 and the bench; log, `RUN.done` "done" or "FAIL <why>", holding the gate lock throughout) written, hashed and handed to the orchestrator as unit `ss-run-hz-wp115`. | S–M (rule ≈ 80 lines, tests ≈ 350; run ≈ 3 h under the lock) | this amendment and Amendments 60–61 on `main`; `b313-trace` and trial M's verdict on `main` (measurement only) | branch committed with the rule and tests; `RUN.sh` queued |
+| `WP116` | **Read, then land or revert.** (a) A Sonnet reader: `sha256sum -c PREREG.sha256`; `grep '^FAIL' logs/RUN.log` empty; print-arm identity; P0, then B1–B6 once in PREREG's order; the verdict in evidence §10.77's second part and this section's "as built" note. (b) On a pass, an Opus build agent: guard 1 restated and §66.9's restatements, `DESIGN.md` B-313 fixed with the measured figures, Q0255 closed as decided by the result, the showcase take if the lane fight moved (S-H51), §66.8 item 4's re-check, `cargo gate quick`. On any miss: S-H171. | S | `WP115`, `RUN.done` | verdict recorded; branch landed through the orchestrator's batch, or reverted with the stop recorded |
+
+**File ownership (`WP115`).** `crates/sim_core/src/movement/mod.rs` (`AttackBand`), `movement/locomotion.rs`
+(`attack_band`, the `HorizonInput` construction), `movement/horizon.rs` (one field, the yield branch),
+`movement/frontier.rs` (the predicate, the ring cache's fields and key bit, the per-chaser filter, the uncached
+branch, module doc), the new test file, the goldens and pins if moved, `horizon_guard_tests.rs` (guard 1, `WP116` (b)
+only), the fixture (restatements only, `WP116` (b)), `DESIGN.md` (B-313), this plan's "as built" note and the
+evidence. **Untouched:** `movement/solver/`, `contact.rs`, `movement/concave.rs`, `target_acquisition.rs`,
+`entity.rs`, `checksum.rs` and `checksum/encoding.rs`, `sim_map`, `sim_types`, the catalog, `client`.
+
+### 66.11 Records, decisions and out of scope
+
+- **`DESIGN.md` B-313:** planned (this amendment, trial O). When `WP116` lands: fixed with the measured figures and
+  guard 1 relative again, or open with the stop recorded.
+- **Decided (agent's call, charter §8).**
+  1. The rule follows evidence §5's text, with two precisions: a structure target never counts as walk-under (a
+     footprint cannot be stood beneath; the inner-ring condition alone would not exclude it), and the predicate is
+     carried to the inner-ring evaluation, whose spec has no inner ring of its own.
+  2. No schema step: `AttackBand` is per-tick scratch. Schema 98 (pre-assigned provisionally) is not used.
+  3. Evidence §5's B1 reads `Solver`'s bounds on `BASE` as measured; B2's absolute thresholds stand and must also beat
+     `BASE`; a premise P0 is added so a moved cause stops the trial before `BO` runs.
+  4. Trials L, G″, M and O sequential (§66.8); trial O uses XD only on `BO`.
+  5. Q0255's default (a) is followed; an answer (b) cancels the trial (S-H174). No new owner question: the rule's scope
+     is the one Q0255 asks about, and every bar follows from evidence §5 and the sequencing.
+- **Numbers.** Amendment 62 / §66; trial O; rule `D-H31`; `WP115`–`WP116`; stop rules S-H171–S-H175; evidence §10.77.
+  No schema number, no new bug, no question.
+- **Out of scope:** pressing an attacker of a target it touches (D-4 unchanged; the ring there is a ring, and the
+  packing chord already applies); a slot-promotion scheme (evidence §4's alternative, not needed if pressing works);
+  why B-18 flipped the order (evidence §3, not traced); `Solver`'s contact strength.

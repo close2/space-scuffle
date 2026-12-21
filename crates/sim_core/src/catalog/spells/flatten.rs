@@ -430,6 +430,8 @@ impl Builder {
             structures: filter.structures,
             without_statuses: self.statuses(&filter.without_statuses, label)?,
             without_attributes: super::attribute_flags(&filter.without_attributes),
+            with_attributes: super::attribute_flags(&filter.with_attributes),
+            completed_only: filter.completed_only,
             spawns_larva: filter.spawns_larva,
             without_cargo: filter.without_cargo,
             not_warping: filter.not_warping,

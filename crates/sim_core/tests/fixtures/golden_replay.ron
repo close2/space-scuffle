@@ -760,7 +760,11 @@
     // trace-identity probe left every checkpoint identical at schema 93 with all of them
     // unhashed, and no unit of the three analogues, no Hellion morph and no merge is in this
     // replay (evidence §1 V-10, §4).
-    checksum_schema: 94,
+    // Re-recorded in batch-1220a (checksum schema 98 = cleanroom's clean-room memory, WP-C2, on top of
+    // heal-repair's healing, schema 95): every checkpoint changed by the schema only. With the healing
+    // unhashed the lists equal cleanroom-wp6's, and with the clean-room memory unhashed at schema 95
+    // they equal heal-build's, so neither branch's behaviour moved (~/scratch/batch-1220a/STATE.md).
+    checksum_schema: 98,
     seed: 0x5EED_0F_5CAFF1E,
     total_ticks: 1000,
     checkpoint_interval: 50,
@@ -786,25 +790,25 @@
         (tick: 760, squads: ["red_psi", "red_siege"], order: Stop),
     ],
     checksums: [
-        0x445bf3599cc470da,
-        0x0316b1e4372c15bc,
-        0x9d3338646641317c,
-        0xad43b86625ab6762,
-        0x97c68782af4e6b11,
-        0x054cf55e976f2594,
-        0xf22c212a20f85452,
-        0x70624af48d73cb76,
-        0xfce98b455613c3e0,
-        0x0998fd9fc607496d,
-        0xe82f49fac29b9228,
-        0x7b9bc01be84cd943,
-        0x431516db65c91702,
-        0x7812f92d167751ad,
-        0x6c08c5f282f188f8,
-        0xa08df0106e11b8e7,
-        0xd54b69ef29720018,
-        0x9a8f512a271d00dd,
-        0x6d1fc4f04f4ff9a5,
-        0x890610d1d9c8b649,
+        0x77ac9cc4d4928634,
+        0xcfb00fd6750ad4bc,
+        0x67e696c60195f86d,
+        0xe4940149757bb962,
+        0x8097e432f5950de9,
+        0x5714d676c4e03669,
+        0x33a43afcaa9479e2,
+        0x724903ec5fc0586d,
+        0x2dc47e90eb50c4ed,
+        0x2fd5a3d6e608fdd6,
+        0x6d6ac73a27a5f689,
+        0x08c240b0b8019112,
+        0x838ef7452ce06e22,
+        0x20ddd501faea10b2,
+        0x55e91309bac322eb,
+        0x654e0e93d107143c,
+        0xf988310979c222e8,
+        0x37af010f2bf29406,
+        0xf8dd7ffdc66c9e04,
+        0xe5ef3b9d7b807286,
     ],
 )

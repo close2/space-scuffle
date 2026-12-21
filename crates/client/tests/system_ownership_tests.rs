@@ -147,6 +147,8 @@ const CONCERNS: &[Concern] = &[
             "PreUpdate: bevy_asset::assets::Assets<client::bubble_shader::BubbleDomeMaterial>::track_assets",
             // Spawn path: the smog's bouncing bubbles get their materials at startup.
             "Startup: client::smog::setup_smog_volume_system",
+            // ...and are bound to their atlas once the residency makes it resident (D-4).
+            "Update: client::smog::bind_smog_bubble_media_system",
             // The still images of attackers that struck the viewer unseen (plan
             // 2026-11-24-attacker-snapshot D-5): their own pooled materials only.
             "Update: client::battle_hud::attack_snapshots::sync_attack_snapshots",

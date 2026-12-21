@@ -23,30 +23,15 @@
 // retained mode atlases below remain.
 //
 // Retained mode atlases (`mode_atlases`, owner decision of 2026-12-16 removing assets/videos/ from
-// main; charter §1.2, Q0223 (b)): the burrowed and siege-mode atlases were baked from clips that
-// lived only in assets/videos/, which the owner removed and will re-create. Each keeps its own
-// committed bake, PNG and manifest byte for byte, as its placeholder image; it has no donor. The
-// audit checks everything but the absent clips' bytes, names those clips as unchecked and grades
-// the atlas InterimPlaceholder; the client labels the unit. Remove an entry in the commit that
-// installs the mode atlas re-baked from the re-created clips.
+// main; charter §1.2, Q0223 (b)): a mode atlas baked from clips that are in neither the bundle nor
+// the media repository keeps its committed bake, PNG and manifest byte for byte as its placeholder
+// image; it has no donor. The audit checks everything but the absent clips' bytes, names those
+// clips as unchecked and grades the atlas InterimPlaceholder; the client labels the unit. Remove an
+// entry in the commit that installs the mode atlas re-baked from re-created clips. The burrowed and
+// siege-mode atlases were re-baked from the media pipeline's g3 clips (plan
+// docs/plans/2026-12-17-mode-handin-v2.md WP4, media commit 239df1a4) and left this list with
+// their grants, so the list is empty.
 (
     format_version: 2,
-    grants: [
-        (
-            authority: "owner 2026-12-16 (assets/videos removed), Q0223 (b)",
-            faction: "automaton_directorate",
-            placeholders: [],
-            mode_atlases: [
-                (slug: "railgun_crawler", mode: "siege_mode"),
-            ],
-        ),
-        (
-            authority: "owner 2026-12-16 (assets/videos removed), Q0223 (b)",
-            faction: "sylvan_swarm",
-            placeholders: [],
-            mode_atlases: [
-                (slug: "burrow_scorpion", mode: "burrowed"),
-            ],
-        ),
-    ],
+    grants: [],
 )

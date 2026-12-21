@@ -45,6 +45,7 @@ use asset_baker::provenance::{
     provenance_path, MediaProvenance, MediaRepository, RequiredIdentity, RequiredSet, Tier,
     UnverifiedReason, PLACEHOLDER_PROVENANCE_FORMAT_VERSION, REQUIRED_SET_FILE,
 };
+use asset_baker::publishable_actions;
 use asset_baker::{FlipbookAtlasMeta, MediaStyle};
 use sim_core::catalog::RuntimeCatalogs;
 use sim_core::UnitCatalog;
@@ -67,16 +68,8 @@ fn catalog() -> Result<UnitCatalog, Box<dyn std::error::Error>> {
     Ok(RuntimeCatalogs::load_from_directory(shipped().join("catalog"))?.units)
 }
 
-/// The shipped list's grants as (authority, faction), read from the list itself.
-fn shipped_grants() -> Result<Vec<(String, String)>, Box<dyn std::error::Error>> {
-    let text = std::fs::read_to_string(shipped().join(PLACEHOLDER_LIST_FILE))?;
-    let list: PlaceholderList = ron::from_str(&text)?;
-    Ok(list
-        .grants
-        .into_iter()
-        .map(|grant| (grant.authority, grant.faction))
-        .collect())
-}
+/// The authority of the tests' grants, named as the owner's answers name the shipped ones.
+const TEST_AUTHORITY: &str = "owner, Q0223 (b) (test grant)";
 
 /// The faction of the tests' list: the first faction, in catalog order, with a structure and a
 /// worker placeholder candidate whose donors are both of other factions (so a donor listed as a
@@ -159,7 +152,7 @@ fn placeholder_candidate(
                 .any(|identity| identity.slug == arch.slug)
         })
         .filter(|arch| {
-            let published = catalog.publishable_actions(arch);
+            let published = publishable_actions(catalog, arch);
             published.iter().any(|state| state == AnimState::Cast) == cast
                 && (cast
                     || published
@@ -184,10 +177,10 @@ fn donor_for(
     exclude: &[&str],
 ) -> Result<String, Box<dyn std::error::Error>> {
     let required = shipped_required(catalog)?;
-    let wanted: Vec<AnimState> = catalog
-        .publishable_actions(catalog.get_by_slug(slug).ok_or("the slug")?)
-        .iter()
-        .collect();
+    let wanted: Vec<AnimState> =
+        publishable_actions(catalog, catalog.get_by_slug(slug).ok_or("the slug")?)
+            .iter()
+            .collect();
     let mut donors: Vec<&str> = required
         .identities
         .iter()
@@ -273,14 +266,10 @@ impl Bundle {
         Ok(())
     }
 
-    /// Writes the list with `entries` in one grant of the shipped first grant's authority and
-    /// the tests' faction ([`listed_faction`]).
+    /// Writes the list with `entries` in one grant of [`TEST_AUTHORITY`] and the tests'
+    /// faction ([`listed_faction`]). The shipped list has no grant since mode hand-in v2 WP4.
     fn write_list(&self, entries: &[(&str, &str)]) -> TestResult {
-        let (authority, _) = shipped_grants()?
-            .into_iter()
-            .next()
-            .ok_or("the shipped list has a grant")?;
-        self.write_grants(&[(&authority, &listed_faction()?, entries)])
+        self.write_grants(&[(TEST_AUTHORITY, &listed_faction()?, entries)])
     }
 
     /// Writes the list with one grant per `(authority, faction, entries)`.
@@ -952,23 +941,32 @@ fn every_record_round_trips_byte_for_byte() -> TestResult {
     check(&provenance_path(&bundle.textures(), &pair.structure)?)
 }
 
-/// One retained mode atlas of the shipped list: `(slug, mode, faction)`.
-type RetainedMode = (String, String, String);
+/// One shipped mode atlas: `(slug, mode, faction)`.
+type ShippedMode = (String, String, String);
 
-/// The shipped list's retained mode atlases, read from the list.
-fn shipped_mode_atlases() -> Result<Vec<RetainedMode>, Box<dyn std::error::Error>> {
-    let text = std::fs::read_to_string(shipped().join(PLACEHOLDER_LIST_FILE))?;
-    let list: PlaceholderList = ron::from_str(&text)?;
-    Ok(list
-        .mode_entries()
-        .map(|(grant, entry)| {
-            (
-                entry.slug.clone(),
-                entry.mode.clone(),
-                grant.faction.clone(),
-            )
+/// The first catalog mode whose atlas the shipped bundle holds, with its identity's faction,
+/// found at run time (never named here). Since mode hand-in v2 WP4 the shipped placeholder list
+/// retains no mode atlas, so the retained-atlas tests list a shipped one in a temporary bundle.
+fn shipped_mode_atlas(catalog: &UnitCatalog) -> Result<ShippedMode, Box<dyn std::error::Error>> {
+    catalog
+        .archetypes()
+        .flat_map(|archetype| {
+            archetype
+                .modes
+                .iter()
+                .map(move |mode| (archetype, mode.mode_name.clone()))
         })
-        .collect())
+        .find(|(archetype, mode)| {
+            shipped()
+                .join("textures")
+                .join(format!("{}-{mode}.provenance.ron", archetype.slug))
+                .is_file()
+        })
+        .and_then(|(archetype, mode)| {
+            let faction = catalog.factions().faction(archetype.faction)?.slug.clone();
+            Some((archetype.slug.clone(), mode, faction))
+        })
+        .ok_or_else(|| "the bundle ships a mode atlas".into())
 }
 
 /// A list text with one grant of `faction` that retains `modes` (`(slug, mode)`) and lists no
@@ -987,16 +985,13 @@ fn mode_list_text(faction: &str, modes: &[(&str, &str)]) -> String {
 
 /// Retained mode atlases (owner decision of 2026-12-16, `assets/videos/` removed): the list
 /// accepts a catalog mode of an identity of the grant's faction and refuses an unknown slug, an
-/// unknown mode, an identity of another faction and a mode atlas listed twice. The shipped list
-/// retains at least one. The identities are read from the shipped list, never named here.
+/// unknown mode, an identity of another faction and a mode atlas listed twice. The identity is a
+/// shipped mode atlas's, found at run time, never named here.
 #[test]
 fn the_list_checks_each_retained_mode_atlas() -> TestResult {
     let catalog = catalog()?;
     let required = shipped_required(&catalog)?;
-    let retained = shipped_mode_atlases()?;
-    let (slug, mode, faction) = retained
-        .first()
-        .ok_or("the shipped list retains a mode atlas")?;
+    let (slug, mode, faction) = &shipped_mode_atlas(&catalog)?;
     let other = catalog
         .factions()
         .factions()
@@ -1042,18 +1037,23 @@ fn the_list_checks_each_retained_mode_atlas() -> TestResult {
 /// Retained mode atlases in the audit: a shipped mode atlas whose clips are not in the bundle
 /// is `InterimPlaceholder` when listed (no reason stands, its absent clips are named as
 /// unchecked, and the report says what it did not check), and fails, never passes, when not
-/// listed; a listed mode atlas the bundle does not ship is a placeholder problem. The atlases
-/// are the real shipped ones, copied byte for byte.
+/// listed; a listed mode atlas the bundle does not ship is a placeholder problem. The atlas is
+/// a real shipped one, copied byte for byte, whose record drops its media references.
 #[test]
 fn a_retained_mode_atlas_audits_as_interim_only_while_listed() -> TestResult {
     let catalog = catalog()?;
     let required = RequiredSet::new(Vec::new());
-    let retained = shipped_mode_atlases()?;
-    let (slug, mode, faction) = retained
-        .first()
-        .ok_or("the shipped list retains a mode atlas")?;
+    let (slug, mode, faction) = &shipped_mode_atlas(&catalog)?;
     let atlas = format!("{slug}-{mode}");
     let bundle = Bundle::new(&[slug.as_str(), atlas.as_str()])?;
+    // A retained atlas's clips are in no bundle and no media repository: the copy's slices drop
+    // their media references, as the atlases retained before g3 had none.
+    let record_path = provenance_path(&bundle.textures(), &atlas)?;
+    let mut record = MediaProvenance::load(&record_path)?;
+    for slice in record.states.values_mut().chain(record.morphs.values_mut()) {
+        slice.media = None;
+    }
+    record.save(&record_path)?;
     std::fs::write(
         bundle.root().join(PLACEHOLDER_LIST_FILE),
         mode_list_text(faction, &[(slug, mode)]),
@@ -1122,6 +1122,240 @@ fn a_retained_mode_atlas_audits_as_interim_only_while_listed() -> TestResult {
             .any(|problem| problem.contains(&atlas) && problem.contains("not shipped")),
         "{:?}",
         report.placeholder_problems
+    );
+    Ok(())
+}
+
+/// T-MH11 (plan `2026-12-17-mode-handin-v2.md`, WP4): a mode atlas re-baked from g3 media
+/// names its media in every slice, so a list that still retains it is a placeholder problem
+/// ("every slice names its media; remove its entry") and the strict audit refuses the bundle;
+/// without the entry the atlas is `Verified`. The atlas is a shipped one, found at run time.
+#[test]
+fn a_list_that_still_retains_a_g3_mode_atlas_is_reported() -> TestResult {
+    let catalog = catalog()?;
+    let required = RequiredSet::new(Vec::new());
+    let (slug, mode, faction) = &shipped_mode_atlas(&catalog)?;
+    let atlas = format!("{slug}-{mode}");
+    let bundle = Bundle::new(&[slug.as_str(), atlas.as_str()])?;
+    std::fs::write(
+        bundle.root().join(PLACEHOLDER_LIST_FILE),
+        mode_list_text(faction, &[(slug, mode)]),
+    )?;
+    let list = bundle.list(&catalog, &required)?;
+    let report = bundle.audit(&catalog, &required, Some(&list))?;
+    assert!(
+        report.placeholder_problems.iter().any(|problem| problem
+            == &format!(
+                "{atlas}: listed as a retained mode atlas, but every slice names its media; \
+                 remove its entry"
+            )),
+        "{:?}",
+        report.placeholder_problems
+    );
+    assert!(!report.strict_accepted);
+    let unlisted = bundle.audit(&catalog, &required, None)?;
+    let entry = unlisted
+        .mode_entries
+        .iter()
+        .find(|entry| entry.atlas == atlas)
+        .ok_or("the mode atlas is audited")?;
+    assert_eq!(entry.status, MediaAuditStatus::Verified, "{entry:?}");
+    Ok(())
+}
+
+/// A placeholder gets its donor's GPU texture byte for byte when the donor has one (plan
+/// `2026-12-16-flipbook-media-memory.md` WP1), which then checks against the placeholder's own
+/// PNG; a placeholder whose donor has none keeps none.
+#[test]
+fn install_copies_the_donors_gpu_texture_when_it_has_one() -> TestResult {
+    use asset_baker::gpu_texture::{self, gpu_texture_path, EncodeOptions};
+    let catalog = catalog()?;
+    let pair = pair(&catalog)?;
+    let bundle = Bundle::new(&[&pair.structure_donor, &pair.worker_donor])?;
+    bundle.write_list(&[
+        (&pair.structure, &pair.structure_donor),
+        (&pair.worker, &pair.worker_donor),
+    ])?;
+    let style = MediaStyle::load(bundle.root())?;
+    let options =
+        EncodeOptions::of_budget(&style.frame_budget, std::thread::available_parallelism()?);
+    gpu_texture::encode_atlas(
+        &bundle.textures(),
+        &pair.structure_donor,
+        options,
+        &style.gpu_format,
+    )?;
+    let required = donors_required(&pair);
+    let list = bundle.list(&catalog, &required)?;
+    bundle.install(&catalog, &required, &list, &[])?;
+    assert_eq!(
+        bundle.file(&format!("{}.ktx2", pair.structure))?,
+        bundle.file(&format!("{}.ktx2", pair.structure_donor))?,
+        "a byte copy of the donor's GPU texture"
+    );
+    gpu_texture::check_atlas(
+        &bundle.textures(),
+        &pair.structure,
+        &style.gpu_format,
+        false,
+    )?;
+    assert!(
+        !gpu_texture_path(&bundle.textures(), &pair.worker).exists(),
+        "no GPU texture without the donor's"
+    );
+    let report = bundle.audit(&catalog, &required, Some(&list))?;
+    assert_eq!(report.placeholder_problems, Vec::<String>::new());
+    Ok(())
+}
+
+/// Writes a damaged companion `<donor>.damaged` for the real atlas `donor` of `bundle`: the
+/// donor's own PNG and frames, with its Idle slice as the companion's damaged Idle slice and
+/// its Idle record as the damaged record. It is a temporary test fixture of real bytes, never
+/// shipped (charter §1.2). Its damaged slice cites the Idle clip's ledger line, which records
+/// the state and not its damaged variant, so the audit reports it unverified.
+fn write_donor_companion(bundle: &Bundle, donor: &str) -> TestResult {
+    let textures = bundle.textures();
+    let name = asset_baker::manifest::damaged_companion_name(donor);
+    let mut meta =
+        FlipbookAtlasMeta::load_from_ron(&textures.join(format!("{donor}.flipbook.ron")))?;
+    let idle = *meta
+        .actions
+        .get(&AnimState::Idle)
+        .ok_or("the donor has Idle")?;
+    meta.name.clone_from(&name);
+    meta.actions.clear();
+    meta.damaged.insert(AnimState::Idle, idle);
+    meta.save_to_ron(&textures.join(format!("{name}.flipbook.ron")))?;
+    std::fs::copy(
+        textures.join(format!("{donor}.png")),
+        textures.join(format!("{name}.png")),
+    )?;
+    let mut record = MediaProvenance::load(&provenance_path(&textures, donor)?)?;
+    let idle_record = record
+        .states
+        .remove(&AnimState::Idle)
+        .ok_or("the donor records Idle")?;
+    record.name.clone_from(&name);
+    record.states.clear();
+    record.damaged.insert(AnimState::Idle, idle_record);
+    record.manifest_sha256 = sha256_hex(&std::fs::read(
+        textures.join(format!("{name}.flipbook.ron")),
+    )?);
+    record.save(&provenance_path(&textures, &name)?)?;
+    Ok(())
+}
+
+/// WP2 (plan `2026-12-16-damaged-media-state.md` §6, Amendment 1 A1.4): `install` copies a
+/// donor's damaged companion as the placeholder's companion (PNG byte for byte, the manifest
+/// but for its name, a placeholder record); `check`'s companion problems are empty and the
+/// placeholder's label is unchanged; a changed copy is reported, and a donor that loses its
+/// companion takes the placeholder's with it.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn install_carries_the_donors_damaged_companion() -> TestResult {
+    use asset_baker::manifest::damaged_companion_name;
+    use asset_baker::placeholders::companion_problems;
+    let catalog = catalog()?;
+    let pair = pair(&catalog)?;
+    let bundle = Bundle::new(&[&pair.structure_donor, &pair.worker_donor])?;
+    bundle.write_list(&[
+        (&pair.structure, &pair.structure_donor),
+        (&pair.worker, &pair.worker_donor),
+    ])?;
+    let (slug, donor) = (&pair.worker, &pair.worker_donor);
+    write_donor_companion(&bundle, donor)?;
+    let required = donors_required(&pair);
+    let list = bundle.list(&catalog, &required)?;
+    bundle.install(&catalog, &required, &list, &[])?;
+    let (companion, donor_companion) =
+        (damaged_companion_name(slug), damaged_companion_name(donor));
+    assert_eq!(
+        bundle.file(&format!("{companion}.png"))?,
+        bundle.file(&format!("{donor_companion}.png"))?
+    );
+    let own = FlipbookAtlasMeta::load_from_ron(
+        &bundle.textures().join(format!("{companion}.flipbook.ron")),
+    )?;
+    let identity =
+        FlipbookAtlasMeta::load_from_ron(&bundle.textures().join(format!("{slug}.flipbook.ron")))?;
+    own.validate_companion(&identity)?;
+    let record = MediaProvenance::load(&provenance_path(&bundle.textures(), &companion)?)?;
+    assert_eq!(record.name, companion);
+    assert!(record.damaged.contains_key(&AnimState::Idle));
+    assert_eq!(
+        record.placeholder.ok_or("a placeholder record")?.donor,
+        donor_companion
+    );
+    assert!(
+        !bundle
+            .textures()
+            .join(format!("{}.damaged.png", pair.structure))
+            .exists(),
+        "a donor without a companion gives none"
+    );
+    assert_eq!(
+        companion_problems(bundle.root(), &list),
+        Vec::<String>::new()
+    );
+    let report = bundle.audit(&catalog, &required, Some(&list))?;
+    assert_eq!(
+        status_of(&report, slug),
+        Some(&MediaAuditStatus::InterimPlaceholder),
+        "the label is unchanged"
+    );
+    // WP2b: the audit reads both companions. The fixture's damaged slice cites the Idle clip's
+    // ledger line, so the donor's companion is unverified and the copy is reported, not hidden.
+    let donor_entry = report
+        .companion_entries
+        .iter()
+        .find(|entry| entry.atlas == donor_companion)
+        .ok_or("the donor's companion is audited")?;
+    assert_eq!(donor_entry.status, MediaAuditStatus::LegacyUnverified);
+    assert_eq!(
+        report.placeholder_problems.len(),
+        1,
+        "{:?}",
+        report.placeholder_problems
+    );
+    assert!(
+        report.placeholder_problems[0].starts_with(&format!("{companion}: "))
+            && report.placeholder_problems[0].contains("the donor is not verified"),
+        "{:?}",
+        report.placeholder_problems
+    );
+    let again = bundle.install(&catalog, &required, &list, &[])?;
+    assert!(again.iter().all(|entry| !entry.changed), "{again:?}");
+
+    std::fs::write(
+        bundle.textures().join(format!("{companion}.png")),
+        b"edited",
+    )?;
+    let problems = companion_problems(bundle.root(), &list);
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert!(
+        problems[0].contains("its PNG is not a copy of"),
+        "{problems:?}"
+    );
+
+    for suffix in ["png", "flipbook.ron", "provenance.ron"] {
+        std::fs::remove_file(
+            bundle
+                .textures()
+                .join(format!("{donor_companion}.{suffix}")),
+        )?;
+    }
+    let problems = companion_problems(bundle.root(), &list);
+    assert!(
+        problems
+            .iter()
+            .any(|problem| problem.contains("has no damaged companion")),
+        "{problems:?}"
+    );
+    bundle.install(&catalog, &required, &list, &[])?;
+    assert!(!bundle.textures().join(format!("{companion}.png")).exists());
+    assert_eq!(
+        companion_problems(bundle.root(), &list),
+        Vec::<String>::new()
     );
     Ok(())
 }

@@ -11,8 +11,9 @@
 use std::path::PathBuf;
 
 use clap::Parser;
+use client::media_budget::BudgetSelection;
 use client::runtime_battle::{DEFAULT_BATTLE_SCENARIO, SKIRMISH_SCENARIO};
-use client::{run_app_with_options, ClientMode};
+use client::{run_app_with_media_budget, ClientMode};
 
 /// Command-line arguments configuring the client launch mode.
 #[derive(Parser, Debug)]
@@ -56,6 +57,18 @@ pub struct CliArgs {
     /// Optional output file path for capturing a full-resolution PNG screenshot on `max_frames`.
     #[arg(long)]
     pub screenshot_out: Option<PathBuf>,
+
+    /// Flipbook texture budget: a preset of `catalog/media_budget.ron` (e.g. `2gib`).
+    #[arg(long)]
+    pub media_budget: Option<String>,
+
+    /// Flipbook texture budget in MiB, instead of a preset.
+    #[arg(long)]
+    pub media_budget_mib: Option<u32>,
+
+    /// Forces a tier of `catalog/media_budget.ron`'s ladder for every session.
+    #[arg(long)]
+    pub media_tier: Option<String>,
 }
 
 impl CliArgs {
@@ -71,6 +84,16 @@ impl CliArgs {
             ClientMode::SwarmStressTest
         } else {
             ClientMode::VisualLab
+        }
+    }
+
+    /// The flipbook texture budget these flags select; names are checked against the data file
+    /// at startup.
+    fn media_budget(&self) -> BudgetSelection {
+        BudgetSelection {
+            preset: self.media_budget.clone(),
+            mib: self.media_budget_mib,
+            tier: self.media_tier.clone(),
         }
     }
 
@@ -90,7 +113,14 @@ fn main() -> bevy::app::AppExit {
     let args = CliArgs::parse();
     let mode = args.mode();
     let scenario = args.scenario_path();
-    run_app_with_options(mode, args.max_frames, &scenario, args.screenshot_out)
+    let media_budget = args.media_budget();
+    run_app_with_media_budget(
+        mode,
+        args.max_frames,
+        &scenario,
+        args.screenshot_out,
+        &media_budget,
+    )
 }
 
 #[cfg(test)]
@@ -136,6 +166,26 @@ mod tests {
         ] {
             assert_eq!(parse(&flags)?.scenario_path(), PathBuf::from(chosen));
         }
+        Ok(())
+    }
+
+    #[test]
+    fn the_media_flags_select_a_budget_and_a_tier() -> TestResult {
+        assert_eq!(parse(&[])?.media_budget(), BudgetSelection::default());
+        let args = parse(&["--media-budget", "2gib", "--media-tier", "half"])?;
+        assert_eq!(
+            args.media_budget(),
+            BudgetSelection {
+                preset: Some("2gib".into()),
+                mib: None,
+                tier: Some("half".into()),
+            }
+        );
+        assert_eq!(
+            parse(&["--media-budget-mib", "1536"])?.media_budget().mib,
+            Some(1536)
+        );
+        assert!(parse(&["--media-budget-mib", "lots"]).is_err());
         Ok(())
     }
 

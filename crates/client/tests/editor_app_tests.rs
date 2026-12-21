@@ -935,9 +935,49 @@ fn refused_playtest_stays_in_editing_and_explains_why() {
     assert_eq!(harness.bubble_count(), 0);
 }
 
+/// Applies the working set of every catalog faction under the shipped default budget, as a
+/// session showing every faction does, so every identity's atlas is resident and bound.
+fn make_catalog_resident(harness: &mut EditorHarness) {
+    let world = harness.app.world_mut();
+    let catalog = &world.resource::<client::CatalogResource>().0;
+    let factions = catalog
+        .archetypes()
+        .map(|archetype| archetype.faction)
+        .collect();
+    let set = client::media_working_set::WorkingSet::of_factions(catalog, &factions);
+    let root = world
+        .resource::<client::ResolvedAssetsRoot>()
+        .as_path()
+        .to_owned();
+    let budget = client::media_budget::MediaBudget::load(
+        &root,
+        &client::media_budget::BudgetSelection::default(),
+    )
+    .expect("the shipped media budget loads");
+    let mut status = world
+        .remove_resource::<client::media::ClientMediaStatus>()
+        .expect("the editor admits media at startup");
+    let mut registry = world
+        .remove_resource::<FlipbookRegistry>()
+        .expect("the editor keeps a flipbook registry");
+    status
+        .apply_working_set(
+            &set,
+            &budget,
+            &mut registry,
+            &mut world.resource_mut::<Assets<Image>>(),
+        )
+        .expect("every identity fits the default budget");
+    world.insert_resource(status);
+    world.insert_resource(registry);
+}
+
 #[test]
 fn missing_media_refuses_entry_without_poisoning_later_playtests() {
     let mut harness = EditorHarness::new();
+    // The entry check reads the binding of a resident atlas (flipbook-media-memory D-4); an
+    // atlas outside every applied working set is only requested once a session shows it (B-431).
+    make_catalog_resident(&mut harness);
     // Break the real registry binding for every unit type.
     let world = harness.app.world_mut();
     let saved = world.resource::<FlipbookRegistry>().textures_by_id.clone();

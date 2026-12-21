@@ -1,6 +1,7 @@
 //! Mode media (plan `docs/plans/2026-11-09-effect-visualization.md` WP13): the `modes` section
 //! of `media_style.ron`, the prompts and pictures of mode clips, their ledger events and the mode
-//! atlas bake.
+//! atlas bake; and (plan `docs/plans/2026-12-17-mode-handin-v2.md`, WP2, T-MH6 and T-MH10) the
+//! bake of handed-in g3 mode clips and bake-only `modes` entries.
 //!
 //! The tests discover every mode the shipped style names from the data; none names a unit or a
 //! mode, so they keep covering the shipped modes when the data changes.
@@ -14,7 +15,7 @@ use asset_baker::ledger::{
 };
 use asset_baker::mode_media::{
     build_mode_prompt, catalog_mode, check_mode_clip, plan_mode_pictures, required_mode_slices,
-    ModeAtlasId, Reframe,
+    ModeAtlasId, ModeMediaSpec, Reframe,
 };
 use asset_baker::prompts::{check_prompt, MediaStyle, MEDIA_STYLE_FILE};
 use asset_baker::provenance::{
@@ -56,6 +57,27 @@ fn shipped_modes() -> Vec<(String, String, Vec<SliceKey>)> {
     modes
 }
 
+/// The shipped modes whose `modes` entry is a full Veo entry with its prompt texts, as
+/// [`shipped_modes`] (plan `2026-12-17-mode-handin-v2.md`, D-8: a bake-only entry has none, and
+/// the paid Veo path refuses its slices).
+fn shipped_veo_modes() -> Vec<(String, String, Vec<SliceKey>)> {
+    let style = shipped_style();
+    let modes: Vec<_> = shipped_modes()
+        .into_iter()
+        .filter(|(slug, stance, _)| {
+            style
+                .modes
+                .spec(ModeAtlasId { slug, stance })
+                .is_some_and(ModeMediaSpec::has_texts)
+        })
+        .collect();
+    assert!(
+        !modes.is_empty(),
+        "the shipped style names a Veo mode entry"
+    );
+    modes
+}
+
 /// A copy of the shipped catalog and media data with `media_style.ron` edited.
 fn bundle_with_style(edit: impl Fn(String) -> String) -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
@@ -82,7 +104,7 @@ fn style_error(edit: impl Fn(String) -> String) -> String {
 
 /// The first shipped mode entry's opening line, `"<mode>": (`, and its slug.
 fn first_mode_entry() -> (String, String) {
-    let (slug, stance, _) = shipped_modes().remove(0);
+    let (slug, stance, _) = shipped_veo_modes().remove(0);
     (slug, format!("\"{stance}\": ("))
 }
 
@@ -118,7 +140,7 @@ fn every_shipped_mode_prompt_passes_the_prompt_rules() {
     let catalog = shipped_catalog();
     let style = shipped_style();
     let style_path = shipped_assets().join(MEDIA_STYLE_FILE);
-    for (slug, stance, required) in shipped_modes() {
+    for (slug, stance, required) in shipped_veo_modes() {
         let id = ModeAtlasId {
             slug: &slug,
             stance: &stance,
@@ -212,7 +234,13 @@ fn a_cross_fade_beyond_a_quarter_of_the_mode_budget_is_refused() {
             idle..end,
             "Idle: (pin_end: true, seam: Some((scale_lock: true, crossfade_frames: 4))),",
         );
-        text
+        // 12 frames per slice: a quarter is 3, below the 4-frame cross-fade (the shipped 48
+        // would allow it, plan 2026-12-16-flipbook-media-memory D-6).
+        text.replacen(
+            "frame_budget: (per_slice: 48,",
+            "frame_budget: (per_slice: 12,",
+            1,
+        )
     });
     assert!(error.contains("cross-fades 4 frames"), "{error}");
 }
@@ -221,7 +249,7 @@ fn a_cross_fade_beyond_a_quarter_of_the_mode_budget_is_refused() {
 fn pictures_chain_the_morphs_through_the_mode_picture() {
     let dir = tempfile::tempdir().unwrap();
     let style = shipped_style();
-    let (slug, stance, _) = shipped_modes().remove(0);
+    let (slug, stance, _) = shipped_veo_modes().remove(0);
     let id = ModeAtlasId {
         slug: &slug,
         stance: &stance,
@@ -284,7 +312,7 @@ fn pictures_chain_the_morphs_through_the_mode_picture() {
 fn a_reframed_mode_chains_its_morphs_through_the_reframed_idle_picture() {
     let dir = tempfile::tempdir().unwrap();
     let style = shipped_style();
-    let (slug, stance, _) = shipped_modes().remove(0);
+    let (slug, stance, _) = shipped_veo_modes().remove(0);
     let id = ModeAtlasId {
         slug: &slug,
         stance: &stance,
@@ -335,7 +363,7 @@ fn a_reframed_mode_chains_its_morphs_through_the_reframed_idle_picture() {
 fn a_reframed_mode_bakes_with_the_reframed_letterbox_of_its_unit() {
     let style = shipped_style();
     let path = shipped_assets().join(MEDIA_STYLE_FILE);
-    let (slug, stance, _) = shipped_modes().remove(0);
+    let (slug, stance, _) = shipped_veo_modes().remove(0);
     let id = ModeAtlasId {
         slug: &slug,
         stance: &stance,
@@ -395,7 +423,7 @@ fn a_reframe_out_of_range_is_refused() {
 
 #[test]
 fn a_reframe_of_a_centre_cropped_unit_is_refused_before_any_spend() {
-    let (slug, stance, _) = shipped_modes().remove(0);
+    let (slug, stance, _) = shipped_veo_modes().remove(0);
     let bundle = bundle_with_style(|text| {
         let text = text.replace(&format!("\"{slug}\": Letterbox(feather_permille: 30),"), "");
         with_first_mode_reframe(text, "(scale_permille: 700, picture_feather_permille: 60)")
@@ -433,12 +461,23 @@ fn every_shipped_mode_atlas_records_its_reframe() {
             continue;
         }
         let record = asset_baker::provenance::MediaProvenance::load(&path).unwrap();
+        // A picture in the media repository (plan `2026-12-17-mode-handin-v2.md`, D-7) is
+        // hashed there by `verify-media`; one in the bundle is hashed here.
+        let in_media = record
+            .bake
+            .reframe
+            .as_ref()
+            .and_then(|reframe| reframe.picture.clone());
         let wanted = spec
             .reframe
             .map(|reframe| asset_baker::provenance::ReframeRecord {
                 scale_permille: reframe.scale_permille,
                 picture_feather_permille: reframe.picture_feather_permille,
-                picture_sha256: sha256_file(&id.reframed_idle_picture(&keyframes)).unwrap(),
+                picture_sha256: match &in_media {
+                    Some(_) => record.bake.reframe.as_ref().unwrap().picture_sha256.clone(),
+                    None => sha256_file(&id.reframed_idle_picture(&keyframes)).unwrap(),
+                },
+                picture: in_media.clone(),
             });
         assert_eq!(record.bake.reframe, wanted, "{}", id.atlas_name());
         let shape = shipped_catalog().get_by_slug(id.slug).unwrap().shape;
@@ -453,11 +492,21 @@ fn every_shipped_mode_atlas_records_its_reframe() {
             id.atlas_name()
         );
         if spec.reframe.is_some() {
-            // The Enter morph started on exactly that picture.
+            // The Enter morph started on exactly that picture, a paid Veo clip or a handed-in
+            // g3 clip (plan `2026-12-17-mode-handin-v2.md`, D-3).
             let enter = &record.morphs[&Morph::Enter].origin;
-            assert!(
-                matches!(enter, asset_baker::provenance::ClipOrigin::Veo { keyframe_sha256, .. }
-                    if keyframe_sha256.as_deref() == wanted.as_ref().map(|w| w.picture_sha256.as_str())),
+            let start = match enter {
+                asset_baker::provenance::ClipOrigin::Veo {
+                    keyframe_sha256, ..
+                }
+                | asset_baker::provenance::ClipOrigin::ExternalClip {
+                    keyframe_sha256, ..
+                } => keyframe_sha256.as_deref(),
+                _ => None,
+            };
+            assert_eq!(
+                start,
+                wanted.as_ref().map(|w| w.picture_sha256.as_str()),
                 "{enter:?}"
             );
         }
@@ -470,10 +519,22 @@ fn every_shipped_mode_atlas_records_its_reframe() {
 fn every_shipped_reframed_picture_is_what_reframe_mode_picture_writes() {
     let style = shipped_style();
     let keyframes = shipped_assets().join("ai_keyframes");
+    let textures = shipped_assets().join("textures");
+    // A record whose reframed picture is in the media repository (plan
+    // `2026-12-17-mode-handin-v2.md`, D-7) is covered by `verify-media` instead.
+    let picture_in_media = |atlas: &str| {
+        let path = asset_baker::provenance::provenance_path(&textures, atlas).unwrap();
+        path.is_file()
+            && asset_baker::provenance::MediaProvenance::load(&path)
+                .unwrap()
+                .bake
+                .reframe
+                .is_some_and(|reframe| reframe.picture.is_some())
+    };
     for (id, _) in style
         .modes
         .modes()
-        .filter(|(_, spec)| spec.reframe.is_some())
+        .filter(|(id, spec)| spec.reframe.is_some() && !picture_in_media(&id.atlas_name()))
     {
         let dir = tempfile::tempdir().unwrap();
         let idle = format!("{}_idle.png", id.slug);
@@ -755,7 +816,7 @@ fn the_shipped_ledger_prices_every_mode_start() {
 
 #[test]
 fn a_mode_dry_run_prints_the_request_and_refuses_a_slice_the_mode_never_shows() {
-    let (slug, stance, required) = shipped_modes().remove(0);
+    let (slug, stance, required) = shipped_veo_modes().remove(0);
     let dir = tempfile::tempdir().unwrap();
     let ledger = dir.path().join("ledger.jsonl");
     let run = |slice: &str| {
@@ -869,6 +930,7 @@ fn bake_fixture_atlas(dir: &Path) -> FixtureAtlas {
         size: 32,
         fps: 5,
         framing: BakeFraming::CenterCrop,
+        budget: asset_baker::frame_budget::AtlasFrameBudget::LAYER_LIMIT_ONLY,
     };
     let record = bake_mode_with_provenance(
         &id.atlas_name(),
@@ -950,6 +1012,7 @@ fn a_shipped_mode_clip_with_a_standing_rejection_fails_the_audit_until_withdrawn
                 ledger: Some(&ledger),
                 styles: None,
                 media_repository: None,
+                routes: None,
                 clips_retained: false,
             },
         )
@@ -986,6 +1049,7 @@ fn a_shipped_mode_clip_with_a_standing_rejection_fails_the_audit_until_withdrawn
             ledger: None,
             styles: None,
             media_repository: None,
+            routes: None,
             clips_retained: false,
         },
     );
@@ -1018,6 +1082,7 @@ fn a_retained_mode_atlas_verifies_without_its_clips_but_keeps_every_other_check(
                 ledger,
                 styles: None,
                 media_repository: None,
+                routes: None,
                 clips_retained,
             },
         )
@@ -1057,7 +1122,7 @@ fn a_retained_mode_atlas_verifies_without_its_clips_but_keeps_every_other_check(
 
 #[test]
 fn a_rejection_is_withdrawn_only_where_one_stands() {
-    let (slug, stance, _) = shipped_modes().remove(0);
+    let (slug, stance, _) = shipped_veo_modes().remove(0);
     let dir = tempfile::tempdir().unwrap();
     let clip = dir.path().join("clip.mp4");
     std::fs::write(&clip, b"clip bytes").unwrap();
@@ -1145,6 +1210,7 @@ fn a_mode_clip_outside_the_videos_directory_is_refused() {
             size: 32,
             fps: 5,
             framing: BakeFraming::CenterCrop,
+            budget: asset_baker::frame_budget::AtlasFrameBudget::LAYER_LIMIT_ONLY,
         },
         &BTreeMap::new(),
         None,
@@ -1153,4 +1219,359 @@ fn a_mode_clip_outside_the_videos_directory_is_refused() {
         result,
         Err(asset_baker::provenance::ProvenanceError::SliceOutsideVideos { .. })
     ));
+}
+
+// --- Mode hand-in v2, WP2 (plan `docs/plans/2026-12-17-mode-handin-v2.md`): T-MH6, T-MH10 ----
+
+/// The byte range of the value of mode `stance` of unit `slug` in the `modes` section of the
+/// style text: the parenthesised entry after `"<stance>": `, found with a scan that skips
+/// quoted strings and `//` comments (whose texts may hold parentheses).
+fn mode_entry_value(text: &str, slug: &str, stance: &str) -> std::ops::Range<usize> {
+    let modes = text
+        .find("modes: {")
+        .expect("the style has a modes section");
+    let unit = modes
+        + text[modes..]
+            .find(&format!("\"{slug}\": {{"))
+            .expect("the unit's modes entry");
+    let key = format!("\"{stance}\": (");
+    let open = unit + text[unit..].find(&key).expect("the mode's entry") + key.len() - 1;
+    let bytes = text.as_bytes();
+    let (mut at, mut depth) = (open, 0_usize);
+    while at < bytes.len() {
+        match bytes[at] {
+            b'"' => {
+                at += 1;
+                while bytes[at] != b'"' {
+                    at += if bytes[at] == b'\\' { 2 } else { 1 };
+                }
+            }
+            b'/' if bytes.get(at + 1) == Some(&b'/') => {
+                while bytes[at] != b'\n' {
+                    at += 1;
+                }
+            }
+            b'(' => depth += 1,
+            b')' => {
+                depth -= 1;
+                if depth == 0 {
+                    return open..at + 1;
+                }
+            }
+            _ => {}
+        }
+        at += 1;
+    }
+    panic!("the mode's entry is not closed");
+}
+
+/// The first styled Veo mode (an entry with texts) without a reframe, `(slug, stance, required
+/// slices)`, picked at run time from the shipped data.
+fn unreframed_mode() -> (String, String, Vec<SliceKey>) {
+    let style = shipped_style();
+    shipped_veo_modes()
+        .into_iter()
+        .find(|(slug, stance, _)| {
+            style
+                .modes
+                .spec(ModeAtlasId { slug, stance })
+                .is_some_and(|spec| spec.reframe.is_none())
+        })
+        .expect("the shipped style names a mode without a reframe")
+}
+
+/// A copy of the shipped data whose `modes` entry for `slug`/`stance` is the bake-only
+/// `(loops: {})` (D-8) and whose matte bakes that atlas opaque, as the fixture clip has no
+/// keyable backdrop.
+fn bake_only_bundle(slug: &str, stance: &str) -> tempfile::TempDir {
+    let atlas = ModeAtlasId { slug, stance }.atlas_name();
+    bundle_with_style(|text| {
+        let range = mode_entry_value(&text, slug, stance);
+        let mut text = text;
+        text.replace_range(range, "(loops: {})");
+        assert!(
+            text.contains("per_clip: {"),
+            "the matte has per-clip treatments"
+        );
+        if text.contains(&format!("\"{atlas}\": Opaque,")) {
+            return text;
+        }
+        text.replacen(
+            "per_clip: {",
+            &format!("per_clip: {{\n            \"{atlas}\": Opaque,"),
+            1,
+        )
+    })
+}
+
+/// A hand-in line of the fixture clip for `slot` of `slug`/`stance`, as `import-handin --media`
+/// writes it (plan D-2), on the shipped current style generation.
+fn handin_line(slug: &str, stance: &str, slot: SliceKey, clip: &Path) -> LedgerEvent {
+    let id = ModeAtlasId { slug, stance };
+    let path = format!("raw/videos_g3/{}", id.clip_file(slot));
+    let style = shipped_style();
+    let generation = style.style.current();
+    let prompt = format!("The unit changes its stance. {}", generation.text());
+    LedgerEvent::ExternalModeClipDownloaded {
+        slug: slug.into(),
+        stance: stance.into(),
+        slot,
+        model: "Omni 1.2 Flash".into(),
+        generator_environment: "Flow, Frames, 720p, 4s, x1".into(),
+        generator_agent: "a test".into(),
+        generated_utc: "unrecorded".into(),
+        prompt_sha256: asset_baker::ledger::sha256_hex(prompt.as_bytes()),
+        prompt,
+        style_version: generation.id.to_string(),
+        keyframe_sha256: "a".repeat(64),
+        last_frame_sha256: Some("b".repeat(64)),
+        cost_usd_cents: 0,
+        bytes: std::fs::metadata(clip).unwrap().len(),
+        sha256: sha256_file(clip).unwrap(),
+        duration_seconds: 4.0,
+        frames: 96,
+        width: 1280,
+        height: 720,
+        media: asset_baker::ledger::MediaHandin {
+            clip: path.clone(),
+            keyframe: Some(format!("raw/keyframes_g3/{slug}_idle.png")),
+            keyframe_size: Some((2720, 1530)),
+            prompts: "prompts/clips_g3.json".into(),
+            prompts_sha256: "c".repeat(64),
+            log_entry: format!(
+                "{} | Omni 1.2 Flash (Flow, Frames, 720p, 4s, x1) | text | 61s | test",
+                id.clip_file(slot)
+            ),
+            end_keyframe: None,
+        },
+        path,
+    }
+}
+
+/// Appends `events` to the ledger at `path`.
+fn append_events(path: &Path, events: impl IntoIterator<Item = LedgerEvent>) {
+    let mut text = std::fs::read_to_string(path).unwrap_or_default();
+    for event in events {
+        text.push_str(&serde_json::to_string(&record(event)).unwrap());
+        text.push('\n');
+    }
+    std::fs::write(path, text).unwrap();
+}
+
+/// The media commit the temporary checkouts of T-MH6 are said to hold.
+const HANDIN_COMMIT: &str = "89abcdef0123456789abcdef0123456789abcdef";
+
+/// T-MH6: `bake-mode-videos` of a mode whose clips lie in a temporary media checkout and were
+/// handed in (`external_mode_clip_downloaded` lines, no `mode_clip_downloaded`) writes
+/// `ExternalClip` origins citing those lines and `media` references; the strict mode audit
+/// verifies it. The same atlas whose last line is removed, whose origin cites no line, or
+/// whose clip has a standing rejection is refused with that reason, and the bake itself
+/// refuses a rejected clip and a clip with no line.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn t_mh6_a_handed_in_mode_bakes_with_external_origins_and_passes_the_mode_audit() {
+    let (slug, stance, required) = unreframed_mode();
+    let id = ModeAtlasId {
+        slug: &slug,
+        stance: &stance,
+    };
+    let bundle = bake_only_bundle(&slug, &stance);
+    let checkout = tempfile::tempdir().unwrap();
+    let videos = checkout.path().join("raw/videos_g3");
+    let clips = install_fixture_clips(&videos, id, &required);
+    let ledger_path = bundle.path().join("ledger.jsonl");
+    let textures = bundle.path().join("textures");
+    let bake = || {
+        baker_with_assets(bundle.path())
+            .args(["bake-mode-videos", "--unit", &slug, "--mode", &stance])
+            .arg("--videos-dir")
+            .arg(&videos)
+            .arg("--output-dir")
+            .arg(&textures)
+            .arg("--ledger")
+            .arg(&ledger_path)
+            .arg("--keyframes-dir")
+            .arg(checkout.path().join("raw/keyframes_g3"))
+            .arg("--media-source")
+            .arg(format!("{}={HANDIN_COMMIT}", checkout.path().display()))
+            .args(["--size", "32", "--fps", "5"])
+            .output()
+            .unwrap()
+    };
+    std::fs::write(&ledger_path, "").unwrap();
+    let unknown = bake();
+    assert!(!unknown.status.success());
+    assert!(
+        text(&unknown).contains(
+            "neither a `mode_clip_downloaded` nor an `external_mode_clip_downloaded` line"
+        ),
+        "{}",
+        text(&unknown)
+    );
+
+    append_events(
+        &ledger_path,
+        required
+            .iter()
+            .zip(&clips)
+            .map(|(slot, clip)| handin_line(&slug, &stance, *slot, clip)),
+    );
+    let baked = bake();
+    assert!(baked.status.success(), "{}", text(&baked));
+    let path = asset_baker::provenance::provenance_path(&textures, &id.atlas_name()).unwrap();
+    let record = asset_baker::provenance::MediaProvenance::load(&path).unwrap();
+    assert_eq!(record.slices().count(), required.len());
+    for (line, slot) in (1..).zip(&required) {
+        let slice = record.slice(*slot).expect("every required slice is baked");
+        assert!(
+            matches!(&slice.origin, asset_baker::provenance::ClipOrigin::ExternalClip {
+                ledger_line: Some(cited), style_version: Some(generation), ..
+            } if *cited == line && generation == shipped_style().style.current().id),
+            "{slot}: {:?}",
+            slice.origin
+        );
+        let media = slice.media.as_ref().expect("a media reference");
+        assert_eq!(media.commit, HANDIN_COMMIT);
+        assert_eq!(media.clip, format!("raw/videos_g3/{}", id.clip_file(*slot)));
+    }
+    assert_eq!(record.bake.reframe, None);
+
+    let repository = asset_baker::provenance::MediaRepository::load(bundle.path()).unwrap();
+    let style = MediaStyle::load_for_catalog(bundle.path(), &shipped_catalog()).unwrap();
+    let audit = || {
+        let ledger = read_ledger_numbered(&ledger_path).unwrap();
+        verify_mode_provenance(
+            &slug,
+            &stance,
+            &ModeVerifyContext {
+                textures_dir: &textures,
+                videos_dir: &bundle.path().join("videos"),
+                ledger: Some(&ledger),
+                styles: Some(&style.style),
+                media_repository: Some(&repository),
+                routes: None,
+                clips_retained: false,
+            },
+        )
+    };
+    assert_eq!(audit(), Vec::new(), "the hand-in bake verifies");
+
+    // The last slice's line removed: that slice no longer cites its line.
+    let full = std::fs::read_to_string(&ledger_path).unwrap();
+    let last = *required.last().unwrap();
+    let mut lines: Vec<&str> = full.lines().collect();
+    lines.pop();
+    std::fs::write(&ledger_path, lines.join("\n") + "\n").unwrap();
+    let removed = audit();
+    assert!(
+        removed.iter().any(|reason| matches!(reason,
+            UnverifiedReason::ModeClipMismatch { slot, message }
+                if *slot == last && message.contains("external_mode_clip_downloaded line"))),
+        "{removed:?}"
+    );
+    std::fs::write(&ledger_path, &full).unwrap();
+    assert_eq!(audit(), Vec::new());
+
+    // An origin that cites no line (a scratch bake) cannot ship.
+    let enter = SliceKey::Morph(Morph::Enter);
+    let mut scratch = record.clone();
+    if let asset_baker::provenance::ClipOrigin::ExternalClip { ledger_line, .. } =
+        &mut scratch.morphs.get_mut(&Morph::Enter).unwrap().origin
+    {
+        *ledger_line = None;
+    }
+    scratch.save(&path).unwrap();
+    let uncited = audit();
+    assert!(
+        uncited.iter().any(|reason| matches!(reason,
+            UnverifiedReason::ModeClipMismatch { slot, message }
+                if *slot == enter && message.contains("must cite"))),
+        "{uncited:?}"
+    );
+    record.save(&path).unwrap();
+
+    // A standing rejection of the enter clip: the audit and a new bake refuse it.
+    append_events(
+        &ledger_path,
+        [LedgerEvent::ModeClipRejected {
+            slug: slug.clone(),
+            stance: stance.clone(),
+            slot: enter,
+            sha256: record.morphs[&Morph::Enter].clip_sha256.clone(),
+            reason: "the burrow cuts the tail".into(),
+        }],
+    );
+    assert!(audit().contains(&UnverifiedReason::ModeClipRejected { slot: enter }));
+    let rejected = bake();
+    assert!(!rejected.status.success());
+    assert!(
+        text(&rejected).contains("rejection stands"),
+        "{}",
+        text(&rejected)
+    );
+}
+
+/// T-MH10 (D-8): a bake-only `modes` entry (`loops` only) loads (T-MH6 bakes one); an entry
+/// with a partial text set (`enter` without `leave`) is refused; `mode-veo` of a slice of a
+/// bake-only entry is refused for its missing text before any credential is read, dry run or
+/// not, and writes no ledger line.
+#[test]
+fn t_mh10_a_bake_only_mode_entry_loads_and_mode_veo_refuses_its_slices() {
+    let (slug, stance, _) = unreframed_mode();
+    let bundle = bake_only_bundle(&slug, &stance);
+    let style = MediaStyle::load_for_catalog(bundle.path(), &shipped_catalog())
+        .expect("a bake-only entry loads");
+    let spec = style
+        .modes
+        .spec(ModeAtlasId {
+            slug: &slug,
+            stance: &stance,
+        })
+        .unwrap();
+    assert!(!spec.has_texts());
+    assert_eq!(spec.slot_texts().count(), 0);
+
+    let error = style_error(|text| {
+        let range = mode_entry_value(&text, &slug, &stance);
+        let entry = text[range.clone()].to_string();
+        let leave = entry
+            .find("leave: \"")
+            .expect("the shipped entry has a leave text");
+        let end = leave + entry[leave..].find("\",").expect("the leave text ends") + 2;
+        let mut partial = entry.clone();
+        partial.replace_range(leave..end, "");
+        text.replacen(&entry, &partial, 1)
+    });
+    assert!(error.contains("has no text for it"), "{error}");
+
+    let dir = tempfile::tempdir().unwrap();
+    let ledger = dir.path().join("ledger.jsonl");
+    for dry_run in [true, false] {
+        let mut command = baker_with_assets(bundle.path());
+        command
+            .current_dir(dir.path())
+            .args([
+                "mode-veo", "--unit", &slug, "--mode", &stance, "--slice", "enter",
+            ])
+            .arg("--keyframes-dir")
+            .arg(shipped_assets().join("ai_keyframes"))
+            .arg("--ledger")
+            .arg(&ledger)
+            .arg("--out-dir")
+            .arg(dir.path().join("clips"))
+            .arg("--credentials-dir")
+            .arg(dir.path())
+            .args(["--max-generations", "1"]);
+        if dry_run {
+            command.arg("--dry-run");
+        }
+        let output = command.output().unwrap();
+        assert!(!output.status.success());
+        assert!(
+            text(&output).contains("has no text for enter"),
+            "{}",
+            text(&output)
+        );
+        assert!(!ledger.exists(), "a refused request writes no ledger line");
+    }
 }

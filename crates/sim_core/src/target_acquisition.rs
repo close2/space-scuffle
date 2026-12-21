@@ -2477,7 +2477,10 @@ mod melee_scope_tests {
     /// each entity's merge and cast holds, each effect context's cast point and the merge command's
     /// tag are hashed; behaviour unchanged (WP5's trace-identity probe, all of them unhashed at
     /// schema 93, reproduces the previous value).
-    const SMALL_BATTLE_27_CHECKSUM: u64 = 16_237_368_942_878_357_776;
+    /// Re-pinned for checksum schema 98 (plan `2026-12-20-cleanroom-movement` WP-C2, 94 -> 98 with heal-repair's healing (95) also hashed, re-pinned in batch-1220a): each
+    /// entity's clean-room memory is hashed; behaviour unchanged (the probe with the memory unhashed
+    /// at schema 94 reproduces the previous value).
+    const SMALL_BATTLE_27_CHECKSUM: u64 = 9_620_550_699_616_644_284;
 
     /// Ticks test 3 plays.
     const SMALL_BATTLE_27_TICKS: u32 = 200;

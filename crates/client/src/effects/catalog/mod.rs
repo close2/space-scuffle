@@ -591,6 +591,18 @@ pub struct Defaults {
     /// The look of an attack snapshot: an effect of exactly one held `Shell` layer, validated
     /// at load (plan `2026-11-24-attacker-snapshot` D-5).
     pub snapshot: Option<EffectId>,
+    /// The looks of a teleport, `Teleport` effects validated at load (plan
+    /// `2026-11-05-sc2-deviation-fixes` Amendment 32, N-32-2).
+    pub teleport: TeleportDefaults,
+}
+
+/// The looks of a teleport, resolved (see [`schema::TeleportDefaultsDef`]).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct TeleportDefaults {
+    /// Laid where the unit stood.
+    pub depart: Option<EffectId>,
+    /// Laid where the unit landed.
+    pub arrive: Option<EffectId>,
 }
 
 /// The looks of concealment, resolved (see [`schema::ConcealmentDefaultsDef`]).

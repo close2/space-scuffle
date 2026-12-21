@@ -17,7 +17,11 @@
     // trace-identity probe left every checkpoint identical at schema 93 with all of them
     // unhashed, and no unit of the three analogues, no Hellion morph and no merge is in this
     // replay (evidence §1 V-10, §4).
-    checksum_schema: 94,
+    // Re-recorded in batch-1220a (checksum schema 98 = cleanroom's clean-room memory, WP-C2, on top of
+    // heal-repair's healing, schema 95): every checkpoint changed by the schema only. With the healing
+    // unhashed the lists equal cleanroom-wp6's, and with the clean-room memory unhashed at schema 95
+    // they equal heal-build's, so neither branch's behaviour moved (~/scratch/batch-1220a/STATE.md).
+    checksum_schema: 98,
     start: Some("swarm_skirmish"),
     seed: 2026121501,
     total_ticks: 1000,
@@ -34,25 +38,25 @@
         (tick: 460, squads: ["pack"], order: AttackMove(55, 55)),
     ],
     checksums: [
-        0xd3dfe7a1c9fdc12a,
-        0xf2b3d088e6911db8,
-        0x325972a715844a05,
-        0x35d34b7d2186c82d,
-        0x7b52ab1d582026f9,
-        0x3bf46f0aba2b1ac9,
-        0x1289430c228ecb53,
-        0xfe100633cae691e8,
-        0x908942dd59040c6c,
-        0x5f081b66d8eaa747,
-        0x26021938998ae4cc,
-        0xfab437b452e8cf94,
-        0x013c4d02496e61f4,
-        0x7619bee17ecb19b8,
-        0xb5cafb6a197e4975,
-        0x90bc9b9106b83cb1,
-        0x9a357870ac2acf75,
-        0x5db6e74026823209,
-        0xc1217aa3d3f04273,
-        0x42ee9831239611b9,
+        0x5be2741ec77ce3d2,
+        0x36997f26d3bcc128,
+        0x78f5c62d8ca7cbb3,
+        0x1b8174ad47e1af72,
+        0xd232ec57f1176616,
+        0x2d174edd97c7bf98,
+        0x5e5b07b6dc3fa1b5,
+        0xfc77705358f69a01,
+        0x6fc0a2002fa65775,
+        0x8236a5b4efa5c307,
+        0xc5c9ea0e1c5ed237,
+        0xcf88178aa6c90fa9,
+        0x20bf21e4ba9edb22,
+        0x77a9c0752a434de9,
+        0xc033c0c40ceb3458,
+        0xbe02098d4116d0c9,
+        0x0783f25bc3fab0bb,
+        0x88ed5708dc8f9822,
+        0x9f58157faddeac8f,
+        0xdc673d700efb6578,
     ],
 )

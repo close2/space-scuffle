@@ -56,9 +56,11 @@
 
 use asset_baker::budget::{check_spend, format_usd, BudgetConfig, SpendRequest, BUDGET_FILE};
 use asset_baker::clip_review::{self, DEFAULT_FFMPEG_PATH};
-use asset_baker::ffmpeg_importer::{frames_per_state, FrameSpec, DEFAULT_FFPROBE_PATH};
+use asset_baker::damaged_bake;
+use asset_baker::ffmpeg_importer::{FrameSpec, DEFAULT_FFPROBE_PATH};
 use asset_baker::framing::{BakeFraming, DEFAULT_UNIT_FPS, DEFAULT_UNIT_FRAME_SIZE};
 use asset_baker::ledger::{self, Ledger, LedgerHistory};
+use asset_baker::manifest::SliceKey;
 use asset_baker::matte_sheet;
 use asset_baker::media_audit::MediaAuditStatus;
 use asset_baker::prompts::{atlas_loops, check_pin, SeamRepair};
@@ -76,8 +78,11 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 mod effect_cli;
+mod gpu_cli;
+mod gpu_sheet;
 mod handin_cli;
 mod map_art_cli;
+mod masters_cli;
 mod media_verify_cli;
 mod mode_cli;
 mod pin_cli;
@@ -96,6 +101,14 @@ struct Cli {
     /// the nearest `assets` directory above the crate or the current directory).
     #[arg(long, global = true)]
     assets: Option<PathBuf>,
+
+    /// A checkout of the media repository (plan `2026-12-16-flipbook-media-memory.md` Amendment
+    /// 2 §A2.6), such as `~/scratch/media-pipeline`. The bakes and `rebake` move each new PNG
+    /// master into its `masters/textures/`; `encode-gpu`, `matte-sheet` and the bakes' GPU
+    /// encode read a master cited in a provenance record (or no longer beside it) from here,
+    /// checked against the record's `atlas_sha256`; `masters pin` cites the masters it holds.
+    #[arg(long, global = true, env = asset_baker::masters::MEDIA_CHECKOUT_ENV)]
+    media_checkout: Option<PathBuf>,
 
     #[command(subcommand)]
     command: Commands,
@@ -306,76 +319,7 @@ enum Commands {
     /// Bakes an identity's action clips into one atlas; only states it publishes are accepted.
     /// Looping states get the seam repair `media_style.ron`'s `loops` section gives them.
     #[command(name = "bake-unit-videos")]
-    BakeUnitVideos {
-        /// Exact catalog slug.
-        #[arg(short, long)]
-        unit: String,
-
-        /// Idle clip.
-        #[arg(long)]
-        idle: Option<PathBuf>,
-
-        /// Walk clip.
-        #[arg(long)]
-        walk: Option<PathBuf>,
-
-        /// Attack clip.
-        #[arg(long)]
-        attack: Option<PathBuf>,
-
-        /// Constructing clip.
-        #[arg(long)]
-        constructing: Option<PathBuf>,
-
-        /// Cast clip.
-        #[arg(long)]
-        cast: Option<PathBuf>,
-
-        /// Target output directory for generated assets.
-        #[arg(short, long, default_value = "assets/textures")]
-        output_dir: PathBuf,
-
-        /// Directory of installed clips; every clip must be a file directly inside it, because
-        /// the provenance record names clips by file name.
-        #[arg(long, default_value = "assets/videos")]
-        videos_dir: PathBuf,
-
-        /// Ledger in which to find the `downloaded` line of each clip this pipeline generated.
-        #[arg(long)]
-        ledger: Option<PathBuf>,
-
-        /// `STATE=COMMIT`: the state's clip was committed by the original Veo work in COMMIT and
-        /// has no ledger record (provenance origin `LegacyVeo`). Repeat per state.
-        #[arg(long = "legacy-veo", value_name = "STATE=COMMIT")]
-        legacy_veo: Vec<String>,
-
-        /// `STATE=FILE`: the state's clip was made outside this pipeline (for example in
-        /// Google Flow); FILE is a RON `ClipOrigin::ExternalClip(...)` record of it. Repeat per
-        /// state (plan `2026-12-09-grey-backdrop-ml-matting.md`, D-9).
-        #[arg(long = "external-origin", value_name = "STATE=FILE")]
-        external_origin: Vec<String>,
-
-        /// `STATE=DIR`: bake the state from the pre-matted alpha plate set in DIR instead of
-        /// keying it; the plates are checked (P-1 to P-7) and the colour unmixed by the baker.
-        /// Repeat per state (plan `2026-12-09-grey-backdrop-ml-matting.md`, D-4).
-        #[arg(long = "plates", value_name = "STATE=DIR")]
-        plates: Vec<String>,
-
-        /// `ROOT=COMMIT`: ROOT is a checkout of the media repository at COMMIT (plan
-        /// `2026-12-09-grey-backdrop-ml-matting.md`, Amendment 7 §A7.4); every state's record
-        /// names where its clip and plate set are in it, and a clip or plate set outside ROOT
-        /// is refused. COMMIT is recorded as given; `verify-media` checks what it holds.
-        #[arg(long = "media-source", value_name = "ROOT=COMMIT")]
-        media_source: Option<String>,
-
-        /// Target square frame dimension in pixels.
-        #[arg(short, long, default_value_t = DEFAULT_UNIT_FRAME_SIZE)]
-        size: u32,
-
-        /// Playback framerate.
-        #[arg(short, long, default_value_t = DEFAULT_UNIT_FPS)]
-        fps: u32,
-    },
+    BakeUnitVideos(BakeUnitVideosArgs),
 
     /// Bakes a single video file into a flipbook atlas using FFmpeg (centre crop).
     BakeVideo {
@@ -467,6 +411,10 @@ enum Commands {
     /// `2026-11-30-unit-matte-v2-and-glass-landing.md` D-10); `--changed-only` skips atlases
     /// whose inputs are unchanged.
     Rebake(rebake_cli::RebakeArgs),
+    /// Writes or checks the KTX2 GPU textures (BC7 sRGB, mips) of atlases (plan
+    /// `2026-12-16-flipbook-media-memory.md` D-2, D-7); `--check` measures them against the
+    /// PNG masters.
+    EncodeGpu(gpu_cli::EncodeGpuArgs),
 
     /// Checks the clips and plate sets that atlas records name in the media repository against
     /// checkouts of the pinned commits, and with `--rebake` re-bakes those atlases from them
@@ -493,6 +441,10 @@ enum Commands {
     /// bundle, with the numbers of tests T-2 to T-7 and the list of states that are not keyed
     /// (plan `2026-11-30-unit-matte-v2-and-glass-landing.md` §6, stop rule S-4).
     MatteSheet(MatteSheetArgs),
+    /// PNG masters in the media repository (plan `2026-12-16-flipbook-media-memory.md`
+    /// Amendment 2 §A2.6): `masters pin --commit <sha>` cites them in the provenance records.
+    #[command(subcommand)]
+    Masters(masters_cli::MastersCommand),
 }
 
 /// Arguments of `review`.
@@ -604,6 +556,7 @@ fn of_effect(effect: &asset_baker::effects::EffectError) -> Option<&BakerError> 
 
 fn run(cli: Cli) -> RunResult {
     let assets = cli.assets.as_deref();
+    let media = cli.media_checkout.as_deref();
     match cli.command {
         Commands::AuditMedia(args) => run_audit_media(assets, args),
         Commands::GenerateDefaults { .. } => Err(BakerError::ExplicitSourcesRequired.into()),
@@ -632,43 +585,7 @@ fn run(cli: Cli) -> RunResult {
             videos_dir,
             replace,
         } => run_install_clip(assets, (&unit, state), &clip, &ledger, videos_dir, replace),
-        Commands::BakeUnitVideos {
-            unit,
-            idle,
-            walk,
-            attack,
-            constructing,
-            cast,
-            output_dir,
-            videos_dir,
-            ledger,
-            legacy_veo,
-            external_origin,
-            plates,
-            media_source,
-            size,
-            fps,
-        } => {
-            let clips = [
-                (AnimState::Idle, idle),
-                (AnimState::Constructing, constructing),
-                (AnimState::Walk, walk),
-                (AnimState::Attack, attack),
-                (AnimState::Cast, cast),
-            ];
-            let target = BakeTarget {
-                output_dir,
-                videos_dir,
-                ledger,
-                legacy_veo,
-                external_origin,
-                plates,
-                media_source,
-                size,
-                fps,
-            };
-            run_bake_unit_videos(assets, &unit, clips, &target)
-        }
+        Commands::BakeUnitVideos(args) => run_bake_unit_videos(assets, args, media),
         Commands::BakeVideo {
             input,
             output_dir,
@@ -686,18 +603,19 @@ fn run(cli: Cli) -> RunResult {
             run_bake_terrain_theme(assets, &theme, catalog)
         }
         Commands::Effects(command) => effect_cli::run(assets, command),
-        Commands::Modes(command) => mode_cli::run(assets, command),
+        Commands::Modes(command) => mode_cli::run(assets, media, command),
         Commands::Handins(command) => handin_cli::run(assets, command),
         Commands::Pins(command) => pin_cli::run(assets, command),
         Commands::MapArt(command) => map_art_cli::run(assets, command),
-
         Commands::Stills(command) => still_cli::run(assets, command),
-        Commands::Rebake(args) => rebake_cli::run(assets, &args),
+        Commands::Rebake(args) => rebake_cli::run(assets, media, &args),
+        Commands::EncodeGpu(args) => gpu_cli::run(assets, media, &args),
         Commands::VerifyMedia(args) => media_verify_cli::run(assets, &args),
         Commands::DecodeFrames(args) => plates_cli::run_decode_frames(&args),
         Commands::Plates(command) => plates_cli::run(assets, command),
         Commands::Placeholders(command) => placeholders_cli::run(assets, command),
-        Commands::MatteSheet(args) => run_matte_sheet(assets, &args),
+        Commands::MatteSheet(args) => run_matte_sheet(assets, media, &args),
+        Commands::Masters(command) => masters_cli::run(assets, media, &command),
     }
 }
 
@@ -798,7 +716,7 @@ fn run_one_loop_check(
     let request = clip_review::LoopCheckRequest {
         clip: target.clip,
         spec: target.spec,
-        budget: frames_per_state(target.spec.size, states.len()),
+        budget: target.spec.budget.frames_per_state(states.len()),
         seam: target
             .style
             .loops
@@ -844,6 +762,7 @@ fn run_loop_check(assets: Option<&Path>, args: &LoopCheckArgs) -> RunResult {
             size: args.size,
             fps: args.fps,
             framing,
+            budget: style.frame_budget,
         },
     };
     let check = run_one_loop_check(&target, &pin)?;
@@ -945,6 +864,15 @@ fn run_audit_media(assets: Option<&Path>, args: AuditArgs) -> RunResult {
                 entry.unchecked.len()
             ),
             _ => println!("{} (mode atlas, unverified)", entry.summary()),
+        }
+    }
+    for entry in &audit.companion_entries {
+        match entry.status {
+            MediaAuditStatus::Verified => println!("{} (damaged companion, Verified)", entry.atlas),
+            MediaAuditStatus::InterimPlaceholder => {
+                println!("{} (damaged companion, InterimPlaceholder)", entry.atlas);
+            }
+            _ => println!("{} (damaged companion, unverified)", entry.summary()),
         }
     }
     let verified = audit
@@ -1390,6 +1318,7 @@ fn run_review(
         size: DEFAULT_UNIT_FRAME_SIZE,
         fps: DEFAULT_UNIT_FPS,
         framing,
+        budget: style.frame_budget,
     };
     let keyframes = asset_baker::resolve_assets_root(assets)?.join("ai_keyframes");
     let records = ledger::read_ledger(target.ledger)?;
@@ -1580,6 +1509,106 @@ fn run_install_clip(
     Ok(())
 }
 
+/// The arguments of `bake-unit-videos`.
+#[derive(Args, Debug)]
+struct BakeUnitVideosArgs {
+    /// Exact catalog slug.
+    #[arg(short, long)]
+    unit: String,
+
+    /// Idle clip.
+    #[arg(long)]
+    idle: Option<PathBuf>,
+
+    /// Walk clip.
+    #[arg(long)]
+    walk: Option<PathBuf>,
+
+    /// Attack clip.
+    #[arg(long)]
+    attack: Option<PathBuf>,
+
+    /// Constructing clip.
+    #[arg(long)]
+    constructing: Option<PathBuf>,
+
+    /// Cast clip.
+    #[arg(long)]
+    cast: Option<PathBuf>,
+
+    /// The damaged clip: the damaged variant of Idle, `<slug>_damaged.mp4` (plan
+    /// `2026-12-16-damaged-media-state.md`). Packed after the states, or alone into the
+    /// companion atlas with `--companion damaged`.
+    #[arg(long)]
+    damaged: Option<PathBuf>,
+
+    /// `STATE=CLIP`: the damaged variant of another state (`walk`, `attack`, `cast`;
+    /// `<slug>_damaged_<state>.mp4`). Repeat per state.
+    #[arg(long = "damaged-variant", value_name = "STATE=CLIP")]
+    damaged_variant: Vec<String>,
+
+    /// `damaged`: bake only the damaged clips, into the identity's companion atlas
+    /// `<slug>.damaged`, leaving its own atlas (which must be in the output directory) as
+    /// it is (plan `2026-12-16-damaged-media-state.md`, Amendment 1).
+    #[arg(long, value_enum)]
+    companion: Option<Companion>,
+
+    /// Target output directory for generated assets.
+    #[arg(short, long, default_value = "assets/textures")]
+    output_dir: PathBuf,
+
+    /// Directory of installed clips; every clip must be a file directly inside it, because
+    /// the provenance record names clips by file name.
+    #[arg(long, default_value = "assets/videos")]
+    videos_dir: PathBuf,
+
+    /// Ledger in which to find the `downloaded` line of each clip this pipeline generated.
+    #[arg(long)]
+    ledger: Option<PathBuf>,
+
+    /// `STATE=COMMIT`: the state's clip was committed by the original Veo work in COMMIT and
+    /// has no ledger record (provenance origin `LegacyVeo`). Repeat per state.
+    #[arg(long = "legacy-veo", value_name = "STATE=COMMIT")]
+    legacy_veo: Vec<String>,
+
+    /// `SLICE=FILE`: the slice's clip was made outside this pipeline (for example in
+    /// Google Flow); FILE is a RON `ClipOrigin::ExternalClip(...)` record of it. SLICE is
+    /// a state (`idle`, ...) or a damaged variant (`damaged`, `damaged_<state>`). Repeat
+    /// per slice (plan `2026-12-09-grey-backdrop-ml-matting.md`, D-9).
+    #[arg(long = "external-origin", value_name = "SLICE=FILE")]
+    external_origin: Vec<String>,
+
+    /// `SLICE=DIR`: bake the slice from the pre-matted alpha plate set in DIR instead of
+    /// keying it; the plates are checked (P-1 to P-7) and the colour unmixed by the baker.
+    /// SLICE is a state or a damaged variant, as for `--external-origin`. Repeat per slice
+    /// (plan `2026-12-09-grey-backdrop-ml-matting.md`, D-4).
+    #[arg(long = "plates", value_name = "SLICE=DIR")]
+    plates: Vec<String>,
+
+    /// `ROOT=COMMIT`: ROOT is a checkout of the media repository at COMMIT (plan
+    /// `2026-12-09-grey-backdrop-ml-matting.md`, Amendment 7 §A7.4); every state's record
+    /// names where its clip and plate set are in it, and a clip or plate set outside ROOT
+    /// is refused. COMMIT is recorded as given; `verify-media` checks what it holds.
+    #[arg(long = "media-source", value_name = "ROOT=COMMIT")]
+    media_source: Option<String>,
+
+    /// Target square frame dimension in pixels.
+    #[arg(short, long, default_value_t = DEFAULT_UNIT_FRAME_SIZE)]
+    size: u32,
+
+    /// Playback framerate.
+    #[arg(short, long, default_value_t = DEFAULT_UNIT_FPS)]
+    fps: u32,
+}
+
+/// Which companion atlas `bake-unit-videos --companion` writes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+enum Companion {
+    /// The damaged companion `<slug>.damaged` (plan `2026-12-16-damaged-media-state.md`,
+    /// Amendment 1).
+    Damaged,
+}
+
 /// Where and how `bake-unit-videos` bakes, and how it learns each clip's origin.
 struct BakeTarget {
     output_dir: PathBuf,
@@ -1591,63 +1620,152 @@ struct BakeTarget {
     media_source: Option<String>,
     size: u32,
     fps: u32,
+    companion: Option<Companion>,
+}
+
+/// The clips of one `bake-unit-videos` run as slices, in the order they are packed: the
+/// states in the command's order (Idle, Constructing, Walk, Attack, Cast, as every atlas
+/// baked so far), then the damaged variants in state order (`--damaged` for Idle, then
+/// `--damaged-variant STATE=CLIP`).
+fn unit_clips(
+    states: [(AnimState, Option<PathBuf>); 5],
+    damaged: Option<PathBuf>,
+    variants: &[String],
+) -> Result<Vec<(SliceKey, PathBuf)>, Box<dyn Error>> {
+    let mut damaged_clips: BTreeMap<AnimState, PathBuf> =
+        state_values(variants, "--damaged-variant")?
+            .into_iter()
+            .map(|(state, clip)| (state, PathBuf::from(clip)))
+            .collect();
+    if let Some(clip) = damaged {
+        if damaged_clips.insert(AnimState::Idle, clip).is_some() {
+            return Err(
+                "--damaged is the damaged Idle clip; --damaged-variant names idle too".into(),
+            );
+        }
+    }
+    let ordered: Vec<(SliceKey, PathBuf)> = states
+        .into_iter()
+        .filter_map(|(state, path)| path.map(|p| (SliceKey::Action(state), p)))
+        .chain(
+            asset_baker::manifest::DAMAGED_STATES
+                .into_iter()
+                .filter_map(|state| {
+                    damaged_clips
+                        .remove(&state)
+                        .map(|p| (SliceKey::Damaged(state), p))
+                }),
+        )
+        .collect();
+    if let Some(state) = damaged_clips.keys().next() {
+        return Err(format!(
+            "{state:?} has no damaged variant (only Idle, Walk, Attack and Cast have one)"
+        )
+        .into());
+    }
+    Ok(ordered)
+}
+
+/// The atlas a bake writes and its frame budget ([`damaged_bake::plan_unit_bake`]); a
+/// companion bake reads its identity's manifest from the output directory.
+fn plan_bake<'a>(
+    unit: &'a str,
+    slots: &[SliceKey],
+    style: &MediaStyle,
+    target: &BakeTarget,
+) -> Result<damaged_bake::UnitBakePlan<'a>, Box<dyn Error>> {
+    let identity = match target.companion {
+        Some(Companion::Damaged) => {
+            let path = target.output_dir.join(format!("{unit}.flipbook.ron"));
+            // `Some(None)`: a companion bake whose identity has no atlas yet, which the plan refuses.
+            Some(
+                path.is_file()
+                    .then(|| asset_baker::manifest::FlipbookAtlasMeta::load_from_ron(&path))
+                    .transpose()?,
+            )
+        }
+        None => None,
+    };
+    let companion = identity
+        .as_ref()
+        .map(|identity| damaged_bake::CompanionTarget {
+            identity: identity.as_ref(),
+            frame_size: target.size,
+        });
+    Ok(damaged_bake::plan_unit_bake(
+        unit,
+        slots,
+        style.frame_budget,
+        companion,
+    )?)
 }
 
 /// `bake-unit-videos`: packs the given clips into one atlas with its provenance record,
 /// refusing states the identity does not publish and naming the published states that are
-/// missing.
+/// missing; with `--companion damaged`, bakes the damaged clips alone into the identity's
+/// companion atlas.
 fn run_bake_unit_videos(
     assets: Option<&Path>,
-    unit: &str,
-    clips: [(AnimState, Option<PathBuf>); 5],
-    target: &BakeTarget,
+    args: BakeUnitVideosArgs,
+    media_checkout: Option<&Path>,
 ) -> RunResult {
-    let clips: Vec<(AnimState, PathBuf)> = clips
-        .into_iter()
-        .filter_map(|(state, path)| path.map(|p| (state, p)))
-        .collect();
-    if clips.is_empty() {
-        return Err(
-            "at least one clip (--idle, --walk, --attack, --constructing, --cast) is needed".into(),
-        );
-    }
+    let states = [
+        (AnimState::Idle, args.idle),
+        (AnimState::Constructing, args.constructing),
+        (AnimState::Walk, args.walk),
+        (AnimState::Attack, args.attack),
+        (AnimState::Cast, args.cast),
+    ];
+    let clips = unit_clips(states, args.damaged, &args.damaged_variant)?;
+    let target = &BakeTarget {
+        output_dir: args.output_dir,
+        videos_dir: args.videos_dir,
+        ledger: args.ledger,
+        legacy_veo: args.legacy_veo,
+        external_origin: args.external_origin,
+        plates: args.plates,
+        media_source: args.media_source,
+        size: args.size,
+        fps: args.fps,
+        companion: args.companion,
+    };
+    bake_unit_clips(assets, &args.unit, clips, (target, media_checkout))
+}
+
+/// The bake of [`run_bake_unit_videos`], from its clips as slices.
+fn bake_unit_clips(
+    assets: Option<&Path>,
+    unit: &str,
+    clips: Vec<(SliceKey, PathBuf)>,
+    (target, media_checkout): (&BakeTarget, Option<&Path>),
+) -> RunResult {
     let (catalog, style) = identity_style(assets, unit)?;
     let framing = framing_of(&catalog, &style, unit)?;
-    let given: Vec<AnimState> = clips.iter().map(|(state, _)| *state).collect();
-    let seams = seam_repairs(&style, unit, &given);
-    published_states(&catalog, unit, Some(&given))?;
-    let missing: Vec<&str> = published_states(&catalog, unit, None)?
-        .into_iter()
-        .filter(|state| !given.contains(state))
-        .map(state_slug)
-        .collect();
-    if !missing.is_empty() {
-        eprintln!(
-            "Warning: '{unit}' also publishes {missing:?}; the game shows \"No approved media\" until they are baked."
-        );
+    let slots: Vec<SliceKey> = clips.iter().map(|(slot, _)| *slot).collect();
+    let plan = plan_bake(unit, &slots, &style, target)?;
+    let bases: Vec<AnimState> = slots.iter().filter_map(|slot| slot.base_state()).collect();
+    published_states(&catalog, unit, Some(&bases))?;
+    let seams = seam_repairs(&style, unit, &bases);
+    if plan.layout == damaged_bake::DamagedLayout::Packed {
+        warn_missing_states(&catalog, unit, &bases)?;
     }
     let clips = clip_origins(unit, clips, target)?;
+    let atlas = plan.atlas_name();
     println!(
-        "==> Baking {} action video clips for unit '{}' into {:?} ({framing})...",
+        "==> Baking {} video clips for unit '{unit}' into '{atlas}' in {:?} ({framing})...",
         clips.len(),
-        unit,
         target.output_dir
     );
     let spec = FrameSpec {
         size: target.size,
         fps: target.fps,
         framing,
+        budget: plan.budget,
     };
-    let plate_sets: BTreeMap<asset_baker::manifest::SliceKey, PathBuf> =
-        state_values(&target.plates, "--plates")?
-            .into_iter()
-            .map(|(state, dir)| {
-                (
-                    asset_baker::manifest::SliceKey::Action(state),
-                    PathBuf::from(dir),
-                )
-            })
-            .collect();
+    let plate_sets: BTreeMap<SliceKey, PathBuf> = slot_values(&target.plates, "--plates")?
+        .into_iter()
+        .map(|(slot, dir)| (slot, PathBuf::from(dir)))
+        .collect();
     let plates = (!plate_sets.is_empty()).then_some(asset_baker::ffmpeg_importer::PlatesInputs {
         spec: &style.plates,
         sets: &plate_sets,
@@ -1657,39 +1775,63 @@ fn run_bake_unit_videos(
         .as_deref()
         .map(provenance::MediaSource::parse)
         .transpose()?;
-    let record = provenance::bake_with_provenance_with_plates(
-        unit,
+    let record = provenance::bake_slices_with_provenance(
+        &atlas,
         &clips,
         (&target.videos_dir, &target.output_dir),
         spec,
-        &seams,
+        (&seams, None),
         (Some(&style.matte), plates),
         media.as_ref(),
     )?;
+    print_bake(&record);
+    gpu_cli::write_gpu_texture(&target.output_dir, &record.name, &style, media_checkout)
+}
+
+/// Warns about the states `unit` publishes that a bake of its atlas leaves out.
+fn warn_missing_states(
+    catalog: &UnitCatalog,
+    unit: &str,
+    given: &[AnimState],
+) -> Result<(), Box<dyn Error>> {
+    let missing: Vec<&str> = published_states(catalog, unit, None)?
+        .into_iter()
+        .filter(|state| !given.contains(state))
+        .map(state_slug)
+        .collect();
+    if !missing.is_empty() {
+        eprintln!(
+            "Warning: '{unit}' also publishes {missing:?}; the game shows \"No approved media\" until they are baked."
+        );
+    }
+    Ok(())
+}
+
+/// Prints what a bake wrote: the atlas, and per slice its seam repair, bars and matte.
+fn print_bake(record: &provenance::MediaProvenance) {
     println!(
-        "    Successfully generated multi-action atlas '{}' ({} states at {}x{} @ {} fps) with its provenance record.",
+        "    Successfully generated multi-action atlas '{}' ({} slices at {}x{} @ {} fps, {} frames per slice at most) with its provenance record.",
         record.name,
-        record.states.len(),
+        record.slices().count(),
         record.bake.frame_size,
         record.bake.frame_size,
-        record.bake.fps
+        record.bake.fps,
+        record.bake.max_frames_per_state
     );
-    for (state, entry) in &record.states {
+    for (slot, entry) in record.slices() {
+        let label = slot.stem();
         if let Some(seam) = entry.seam {
             println!(
-                "    {}: seam repair, loop sampling, scale lock {} per mille, cross-fade {} frames",
-                state_slug(*state),
-                seam.scale_permille,
-                seam.crossfade_frames
+                "    {label}: seam repair, loop sampling, scale lock {} per mille, cross-fade {} frames",
+                seam.scale_permille, seam.crossfade_frames
             );
         }
         if let Some(bar) = entry.bar_rgb {
             let [r, g, b] = bar;
-            println!("    {}: bars #{r:02x}{g:02x}{b:02x}", state_slug(*state));
+            println!("    {label}: bars #{r:02x}{g:02x}{b:02x}");
         }
-        print_matte(state_slug(*state), entry.matte.as_ref());
+        print_matte(label, entry.matte.as_ref());
     }
-    Ok(())
 }
 
 /// Prints what matte v2 did to one slice (plan `2026-11-30-unit-matte-v2-and-glass-landing.md`
@@ -1727,7 +1869,11 @@ fn print_matte(label: &str, matte: Option<&provenance::StateMatte>) {
 }
 
 /// `matte-sheet`: writes the contact sheet and prints its summary.
-fn run_matte_sheet(assets: Option<&Path>, args: &MatteSheetArgs) -> RunResult {
+fn run_matte_sheet(
+    assets: Option<&Path>,
+    media: Option<&Path>,
+    args: &MatteSheetArgs,
+) -> RunResult {
     let root = asset_baker::resolve_assets_root(assets)?;
     let catalog = asset_baker::load_catalogs(&root)?.units;
     let style = MediaStyle::load_for_catalog(&root, &catalog)?;
@@ -1738,6 +1884,7 @@ fn run_matte_sheet(assets: Option<&Path>, args: &MatteSheetArgs) -> RunResult {
     let summary = matte_sheet::write_contact_sheet(matte_sheet::SheetRequest {
         assets_root: &root,
         textures_dir: &textures_dir,
+        media_checkout: media,
         videos_dir: &videos_dir,
         out_dir: &args.out,
         atlases: &args.atlases,
@@ -1793,13 +1940,37 @@ fn state_values(
     Ok(parsed)
 }
 
+/// The `SLICE=VALUE` entries of the repeatable option `option` of `bake-unit-videos`, each
+/// slice at most once: a state (`idle`, ...) or a damaged variant (`damaged`,
+/// `damaged_<state>`; plan `2026-12-16-damaged-media-state.md` §5.4). A morph is refused: it
+/// belongs to a mode atlas.
+fn slot_values(
+    values: &[String],
+    option: &str,
+) -> Result<BTreeMap<SliceKey, String>, Box<dyn Error>> {
+    let mut parsed = BTreeMap::new();
+    for entry in values {
+        let (slice, value) = entry
+            .split_once('=')
+            .ok_or_else(|| format!("{option} '{entry}' is not SLICE=VALUE"))?;
+        let slot = SliceKey::parse(slice)?;
+        if slot.base_state().is_none() {
+            return Err(format!("{option} names {slice}, a slice of a mode atlas").into());
+        }
+        if parsed.insert(slot, value.to_string()).is_some() {
+            return Err(format!("{option} names {slice} twice").into());
+        }
+    }
+    Ok(parsed)
+}
+
 /// The `--external-origin` records: each file holds one RON `ClipOrigin`, which must be an
 /// `ExternalClip`.
 fn external_origins(
     values: &[String],
-) -> Result<BTreeMap<AnimState, provenance::ClipOrigin>, Box<dyn Error>> {
+) -> Result<BTreeMap<SliceKey, provenance::ClipOrigin>, Box<dyn Error>> {
     let mut origins = BTreeMap::new();
-    for (state, file) in state_values(values, "--external-origin")? {
+    for (slot, file) in slot_values(values, "--external-origin")? {
         let text = std::fs::read_to_string(&file)
             .map_err(|error| format!("cannot read '{file}': {error}"))?;
         let origin: provenance::ClipOrigin =
@@ -1807,18 +1978,20 @@ fn external_origins(
         if !matches!(origin, provenance::ClipOrigin::ExternalClip { .. }) {
             return Err(format!("'{file}' is not an ExternalClip origin").into());
         }
-        origins.insert(state, origin);
+        origins.insert(slot, origin);
     }
     Ok(origins)
 }
 
-/// The origin of each clip: `--legacy-veo` for the states it names, otherwise the ledger's
-/// `downloaded` line of the clip's bytes. A clip with neither is refused before baking.
+/// The origin of each clip: `--legacy-veo` for the states it names, `--external-origin` for
+/// the slices it names, otherwise the ledger's `downloaded` or `external_downloaded` line of
+/// the clip's bytes for its slice (a damaged clip's is its hand-in's line). A clip with none
+/// is refused before baking.
 fn clip_origins(
     unit: &str,
-    clips: Vec<(AnimState, PathBuf)>,
+    clips: Vec<(SliceKey, PathBuf)>,
     target: &BakeTarget,
-) -> Result<Vec<provenance::BakeClip>, Box<dyn Error>> {
+) -> Result<Vec<provenance::SliceClip>, Box<dyn Error>> {
     let mut legacy = legacy_origins(&target.legacy_veo)?;
     let mut external = external_origins(&target.external_origin)?;
     let records = match &target.ledger {
@@ -1826,31 +1999,40 @@ fn clip_origins(
         None => Vec::new(),
     };
     let mut baked = Vec::with_capacity(clips.len());
-    for (state, path) in clips {
-        let origin = if let Some(commit) = legacy.remove(&state) {
+    for (slot, path) in clips {
+        let legacy_commit = match slot {
+            SliceKey::Action(state) => legacy.remove(&state),
+            SliceKey::Damaged(_) | SliceKey::Morph(_) => None,
+        };
+        let origin = if let Some(commit) = legacy_commit {
             provenance::ClipOrigin::LegacyVeo { commit }
-        } else if let Some(origin) = external.remove(&state) {
+        } else if let Some(origin) = external.remove(&slot) {
             origin
         } else {
             let sha256 = ledger::sha256_file(&path)?;
-            provenance::veo_origin_from_ledger(&records, unit, state, &sha256).ok_or_else(|| {
+            provenance::slice_origin_from_ledger(&records, unit, slot, &sha256).ok_or_else(|| {
                 format!(
-                    "{unit} {}: '{}' has no `downloaded` or `external_downloaded` line in the ledger and no --legacy-veo origin; its provenance is unknown",
-                    state_slug(state),
+                    "{unit} {}: '{}' has no `downloaded` or `external_downloaded` line in the ledger and no --legacy-veo or --external-origin origin; its provenance is unknown",
+                    slot.stem(),
                     path.display()
                 )
             })?
         };
-        baked.push(provenance::BakeClip {
-            state,
+        baked.push(provenance::SliceClip {
+            slot,
             path,
             origin,
+            media: None,
         });
     }
-    if let Some(state) = legacy.keys().chain(external.keys()).next() {
+    let unused = legacy
+        .keys()
+        .map(|state| state_slug(*state))
+        .chain(external.keys().map(|slot| slot.stem()))
+        .next();
+    if let Some(slice) = unused {
         return Err(format!(
-            "--legacy-veo or --external-origin names {}, for which no clip was given",
-            state_slug(*state)
+            "--legacy-veo or --external-origin names {slice}, for which no clip was given"
         )
         .into());
     }

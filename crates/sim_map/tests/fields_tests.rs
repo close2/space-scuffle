@@ -1,0 +1,777 @@
+//! The clean-room field layer through its public API (plan `2026-12-20-cleanroom-movement`
+//! WP-C3, §8.1–§8.3; tests T-F3 and T-F5).
+//!
+//! # Responsibility
+//! Pins, on real `GameMap`s, that the wall mask rasterises terrain and structures as documented,
+//! that the signed wall-distance field equals a brute-force float reference, that radius classes
+//! open and close gaps, that the cost-to-go field is a consistent shortest-walk field, and that
+//! the route primitives (snap, sphere trace, downhill chain) reach a goal round walls. T-F3:
+//! the order in which a player learns of structures cannot change their belief or any field
+//! built from it. T-F5: a body pushed into a concave corner at every 1/64 offset leaves terrain
+//! along the gradient or its fallback.
+//!
+//! # How it fits
+//! `sim_core`'s clean-room route and clamp layers (WP-C4, WP-C5) build on exactly these calls;
+//! a regression here shows up there as units that cut corners, stall in gaps or end in walls.
+//!
+//! # Invariants
+//! Float references (`f64`) live in this test file only; the production code is integer.
+
+#![allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_precision_loss,
+    clippy::many_single_char_names,
+    reason = "float references: small lattice coordinates and distances convert exactly"
+)]
+
+#[path = "support/diagonal.rs"]
+mod diagonal;
+
+use proptest::prelude::*;
+use sim_map::fields::{
+    downhill_aim, sphere_trace, BeliefPassability, ComponentLabels, CostField, EscapeSource,
+    FieldError, FineLattice, HolderStamp, RadiusClass, Trace, WallDistanceField, WallMask,
+    CHAIN_CELLS, CLEARANCE_TOLERANCE, DIAGONAL_STEP_COST, FIELD_WALL_COST_SIXTEENTHS,
+    FIELD_WALL_FADE, STRAIGHT_STEP_COST,
+};
+use sim_map::{CellFlags, CliffLevel, GameMap, MapCell, PlacedFootprint, StructureFootprint};
+use sim_types::{EntityId, SimAngle, SimScalar, SimVec2};
+
+type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+fn open_map(w: u32, h: u32) -> Result<GameMap, Box<dyn std::error::Error>> {
+    Ok(GameMap::new(w, h, MapCell::default_ground(CliffLevel(1)))?)
+}
+
+fn block(map: &mut GameMap, x: u32, y: u32) -> sim_map::Result<()> {
+    map.cell_mut(x, y)?.flags = CellFlags::empty();
+    Ok(())
+}
+
+/// World position of lattice coordinates `(qx, qy)` (quarter units).
+fn quarter(qx: i64, qy: i64) -> SimVec2 {
+    SimVec2::new(SimScalar::from_raw(qx << 30), SimScalar::from_raw(qy << 30))
+}
+
+/// World position at `(x, y)` in 1/64 world units.
+fn sixty_fourth(x: i64, y: i64) -> SimVec2 {
+    SimVec2::new(SimScalar::from_raw(x << 26), SimScalar::from_raw(y << 26))
+}
+
+fn class(quarters: i64) -> Result<RadiusClass, FieldError> {
+    RadiusClass::from_terrain_radius(SimScalar::from_raw(quarters << 30))
+}
+
+/// Brute-force signed distance reference in 1/64 units, by the field's documented rule.
+fn brute_signed(mask: &WallMask) -> Vec<i64> {
+    let lattice = mask.lattice();
+    let n = u32::try_from(lattice.len()).unwrap_or(0);
+    let nearest = |p: u32, want_wall: bool| -> Option<f64> {
+        let (px, py) = lattice.coords(p);
+        (0..n)
+            .filter(|&q| mask.is_wall(q) == want_wall)
+            .map(|q| {
+                let (qx, qy) = lattice.coords(q);
+                (f64::from(px) - f64::from(qx)).hypot(f64::from(py) - f64::from(qy))
+            })
+            .min_by(f64::total_cmp)
+    };
+    (0..n)
+        .map(|p| {
+            if mask.is_wall(p) {
+                nearest(p, false).map_or(i64::from(i16::MIN), |d| {
+                    -((16.0 * d).floor() as i64 - 16).max(0)
+                })
+            } else {
+                nearest(p, true).map_or(i64::from(i16::MAX), |d| (16.0 * d).floor() as i64)
+            }
+        })
+        .collect()
+}
+
+// ---------------------------------------------------------------------------------------------
+// Wall mask and wall distance
+// ---------------------------------------------------------------------------------------------
+
+#[test]
+fn the_terrain_mask_walls_the_border_blocked_cells_and_cliff_edges() -> TestResult {
+    let mut map = open_map(6, 5)?;
+    block(&mut map, 2, 2)?;
+    // A higher plateau at column 5 makes a cliff edge at x = 5 between rows 0..5.
+    for y in 0..5 {
+        map.cell_mut(5, y)?.cliff_level = CliffLevel(2);
+    }
+    let mask = WallMask::terrain(&map)?;
+    let lattice = mask.lattice();
+    assert_eq!((lattice.width(), lattice.height()), (25, 21));
+    let wall = |qx: i64, qy: i64| lattice.index(qx, qy).is_some_and(|i| mask.is_wall(i));
+    // Border.
+    assert!(wall(0, 7) && wall(24, 7) && wall(9, 0) && wall(9, 20));
+    // The blocked cell is closed: all 25 points.
+    for qy in 8..=12 {
+        for qx in 8..=12 {
+            assert!(wall(qx, qy), "({qx}, {qy})");
+        }
+    }
+    assert!(!wall(7, 10) && !wall(13, 10));
+    // The cliff edge x = 5 (qx = 20) is a line.
+    assert!(wall(20, 3) && !wall(19, 3) && !wall(21, 3));
+    // The field is 0 on the edge and one step's 16 units beside it.
+    let field = WallDistanceField::build(&mask);
+    let at = |qx, qy| lattice.index(qx, qy).map(|i| field.value(i));
+    assert_eq!(at(20, 10), Some(0));
+    assert_eq!(at(19, 10), Some(16));
+    assert_eq!(
+        at(10, 10),
+        Some(-32),
+        "the blocked cell's centre is half a unit deep"
+    );
+    Ok(())
+}
+
+#[test]
+fn the_true_mask_adds_structures_and_matches_stamping() -> TestResult {
+    let mut map = open_map(12, 12)?;
+    let terrain = WallMask::terrain(&map)?;
+    let footprint = StructureFootprint::square(2, 2);
+    map.place_structure(EntityId(9), (4, 4), footprint)?;
+    let truth = WallMask::from_map(&map)?;
+    let mut stamped = terrain.clone();
+    stamped.stamp_footprint(&PlacedFootprint::new((4, 4), footprint));
+    assert_eq!(truth, stamped);
+    // A full 2x2 box marks its closed 9x9 points.
+    assert_eq!(truth.wall_count(), terrain.wall_count() + 81);
+    Ok(())
+}
+
+#[test]
+fn diagonal_walls_overestimate_by_less_than_five_sixty_fourths() -> TestResult {
+    let map = diagonal::diagonal_fixture();
+    let field = WallDistanceField::build(&WallMask::terrain(&map)?);
+    let lattice = field.lattice();
+    let mut checked = 0_u32;
+    let mut cuts_seen = 0_u32;
+    for cut in diagonal::independent_cuts(&map) {
+        cuts_seen += 1;
+        let (cx, cy) = cut.cell;
+        let mut walls = diagonal::walls_after_clip(&map, cx, cy, 3);
+        // The bevel toes nearby are walls too (`B = C − (dx/2, 0)`, `L = C − (0, dy/2)`).
+        for y in cy.saturating_sub(3)..=(cy + 3).min(map.height() - 1) {
+            for x in cx.saturating_sub(3)..=(cx + 3).min(map.width() - 1) {
+                for bevel in map.convex_bevels(x, y).bevels((x, y)) {
+                    let (bx, by) = bevel.corner();
+                    let (fx, fy) = (bx as f64, by as f64);
+                    let (dx, dy) = (f64::from(bevel.dir.0), f64::from(bevel.dir.1));
+                    walls.push(((fx - dx / 2.0, fy), (fx, fy - dy / 2.0)));
+                }
+            }
+        }
+        for qy in 4 * i64::from(cy) - 4..=4 * i64::from(cy) + 8 {
+            for qx in 4 * i64::from(cx) - 4..=4 * i64::from(cx) + 8 {
+                let Some(index) = lattice.index(qx, qy) else {
+                    continue;
+                };
+                let value = i64::from(field.value(index));
+                if value <= 0 {
+                    continue;
+                }
+                let p = (qx as f64 / 4.0, qy as f64 / 4.0);
+                let truth = walls
+                    .iter()
+                    .map(|&s| diagonal::segment_distance(p, s))
+                    .fold(f64::INFINITY, f64::min);
+                if truth > 2.0 {
+                    continue;
+                }
+                let truth64 = truth * 64.0;
+                assert!(
+                    (value as f64) <= truth64 + 5.0,
+                    "({qx}, {qy}): field {value} vs true {truth64:.2}"
+                );
+                assert!(
+                    (value as f64) >= truth64 - 1.0,
+                    "({qx}, {qy}): field {value} below true {truth64:.2}"
+                );
+                checked += 1;
+            }
+        }
+    }
+    assert!(
+        cuts_seen > 10 && checked > 500,
+        "{cuts_seen} cuts, {checked} points"
+    );
+    Ok(())
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(96))]
+
+    /// The signed field equals the brute-force float reference on random small masks.
+    #[test]
+    fn the_signed_field_matches_brute_force(
+        w in 2_u32..14,
+        h in 2_u32..14,
+        density in 0_u32..100,
+        seed in any::<u64>(),
+    ) {
+        let lattice = FineLattice::with_points(w, h)?;
+        let mut mask = WallMask::open(lattice);
+        let mut state = seed | 1;
+        for i in 0..u32::try_from(lattice.len()).unwrap_or(0) {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            if state % 100 < u64::from(density) {
+                mask.set(i);
+            }
+        }
+        let field = WallDistanceField::build(&mask);
+        for (i, want) in brute_signed(&mask).into_iter().enumerate() {
+            let i = u32::try_from(i).unwrap_or(0);
+            prop_assert_eq!(i64::from(field.value(i)), want, "point {}", i);
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Belief (T-F3)
+// ---------------------------------------------------------------------------------------------
+
+fn structures() -> Vec<(EntityId, PlacedFootprint)> {
+    vec![
+        (
+            EntityId(4),
+            PlacedFootprint::new((2, 2), StructureFootprint::square(2, 2)),
+        ),
+        (
+            EntityId(11),
+            PlacedFootprint::new((8, 3), StructureFootprint::square(3, 3)),
+        ),
+        (
+            EntityId(7),
+            PlacedFootprint::new((5, 9), StructureFootprint::square(1, 2)),
+        ),
+        (
+            EntityId(2),
+            PlacedFootprint::new((3, 6), StructureFootprint::square(2, 1)),
+        ),
+    ]
+}
+
+#[test]
+fn reveal_order_does_not_change_the_belief_or_its_fields() -> TestResult {
+    // T-F3: every permutation of four reveals and two holders gives the same mask, field and
+    // components, and the same version.
+    let map = open_map(14, 14)?;
+    let terrain = WallMask::terrain(&map)?;
+    let holders = [
+        HolderStamp {
+            id: EntityId(30),
+            centre: SimVec2::from_i32(11, 11),
+            radius: SimScalar::HALF,
+        },
+        HolderStamp {
+            id: EntityId(31),
+            centre: SimVec2::from_i32(12, 8),
+            radius: SimScalar::HALF,
+        },
+    ];
+    let base = structures();
+    let mut reference: Option<(WallMask, WallDistanceField, ComponentLabels, u64)> = None;
+    let mut order = [0_usize, 1, 2, 3];
+    // Heap's algorithm: all 24 orders.
+    let mut c = [0_usize; 4];
+    let mut i = 0;
+    let mut orders = vec![order];
+    while i < 4 {
+        if c[i] < i {
+            if i % 2 == 0 {
+                order.swap(0, i);
+            } else {
+                order.swap(c[i], i);
+            }
+            orders.push(order);
+            c[i] += 1;
+            i = 0;
+        } else {
+            c[i] = 0;
+            i += 1;
+        }
+    }
+    assert_eq!(orders.len(), 24);
+    for (n, order) in orders.iter().enumerate() {
+        let mut belief = BeliefPassability::new(terrain.clone());
+        if n % 2 == 1 {
+            belief.set_holders(holders.iter().rev().copied());
+        }
+        for &k in order {
+            belief.reveal_structure(base[k].0, base[k].1);
+        }
+        if n % 2 == 0 {
+            belief.set_holders(holders);
+        }
+        let mask = belief.wall_mask();
+        let field = WallDistanceField::build(&mask);
+        let labels = ComponentLabels::build(&field, class(2)?);
+        match &reference {
+            None => reference = Some((mask, field, labels, belief.version())),
+            Some((m, f, l, v)) => {
+                assert_eq!(&mask, m, "order {order:?}");
+                assert_eq!(&field, f);
+                assert_eq!(&labels, l);
+                assert_eq!(belief.version(), *v);
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_holder_closes_a_corridor_in_the_belief_only() -> TestResult {
+    // A one-cell corridor at row 5 through a wall of blocked cells at column 6.
+    let mut map = open_map(12, 11)?;
+    for y in 0..11 {
+        if y != 5 {
+            block(&mut map, 6, y)?;
+        }
+    }
+    let terrain = WallMask::terrain(&map)?;
+    let mut belief = BeliefPassability::new(terrain);
+    let small = class(1)?;
+    let open = ComponentLabels::build(&WallDistanceField::build(&belief.wall_mask()), small);
+    assert_eq!(open.count(), 1);
+    let before = belief.version();
+    belief.set_holders([HolderStamp {
+        id: EntityId(1),
+        centre: SimVec2::new(SimScalar::from_raw(13 << 31), SimScalar::from_raw(11 << 31)),
+        radius: SimScalar::from_raw(15 << 28),
+    }]);
+    assert_eq!(belief.version(), before + 1);
+    let closed = ComponentLabels::build(&WallDistanceField::build(&belief.wall_mask()), small);
+    assert_eq!(closed.count(), 2, "the holder plugs the corridor");
+    // The true walls never contain the holder.
+    assert_eq!(WallMask::from_map(&map)?, WallMask::terrain(&map)?);
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------------------------
+// Radius classes, components, snap
+// ---------------------------------------------------------------------------------------------
+
+/// A 16x9 map split by a wall of blocked cells at column 8, with a gap of `gap` cells from row 4.
+fn gap_map(gap: u32) -> Result<GameMap, Box<dyn std::error::Error>> {
+    let mut map = open_map(16, 9)?;
+    for y in 0..9 {
+        if !(4..4 + gap).contains(&y) {
+            block(&mut map, 8, y)?;
+        }
+    }
+    Ok(map)
+}
+
+#[test]
+fn a_one_cell_gap_fits_half_unit_radii_and_closes_for_larger_ones() -> TestResult {
+    let field = WallDistanceField::build(&WallMask::terrain(&gap_map(1)?)?);
+    let half = ComponentLabels::build(&field, class(2)?);
+    let larger = ComponentLabels::build(&field, class(3)?);
+    assert_eq!(half.count(), 1, "radius 0.5 fits a 1-unit gap exactly");
+    assert_eq!(larger.count(), 2, "radius 0.75 does not");
+    // Three-eighths is its own class (plan D-5′, Amendment 6 (c)) and fits too.
+    let three_eighths = RadiusClass::from_terrain_radius(SimScalar::from_raw(3 << 29))?;
+    assert_ne!(three_eighths, class(2)?);
+    assert_eq!(three_eighths.clearance(), 24);
+    assert_eq!(ComponentLabels::build(&field, three_eighths).count(), 1);
+    Ok(())
+}
+
+/// A 61x61-point lattice (a 15x15 map's) whose band `24 ≤ x + y ≤ 96` is wall except a 45°
+/// channel, the lines `1 ≤ x − y ≤ 4`, between two open rooms. The channel's walls are the lines
+/// `x − y = 0` and `5`: 5/√2 steps, 0.884 world units apart, wider than a radius-0.375 body
+/// (0.75) and narrower than a radius-0.5 one (1.0). On the quarter lattice the middle lines
+/// lie √2 steps (22/64 stored) from the walls: at least 24/64 less the tolerance, below 32/64
+/// less it. An axis-aligned gap cannot separate the two classes on this lattice (its stored
+/// distances are whole steps, 16/64 or 32/64), so the channel is diagonal.
+fn diagonal_channel() -> Result<WallDistanceField, FieldError> {
+    let lattice = FineLattice::with_points(61, 61)?;
+    let mut mask = WallMask::open(lattice);
+    for y in 0..61_u32 {
+        for x in 0..61_u32 {
+            let (sum, diff) = (i64::from(x + y), i64::from(x) - i64::from(y));
+            if (24..=96).contains(&sum) && !(1..=4).contains(&diff) {
+                mask.set(y * 61 + x);
+            }
+        }
+    }
+    Ok(WallDistanceField::build(&mask))
+}
+
+#[test]
+fn a_gap_that_fits_three_eighths_but_not_one_half_connects_only_the_smaller_class() -> TestResult {
+    let field = diagonal_channel()?;
+    let three_eighths = RadiusClass::from_terrain_radius(SimScalar::from_raw(3 << 29))?;
+    let half = class(2)?;
+    let lattice = field.lattice();
+    let start = lattice.index(4, 4).ok_or("on the lattice")?;
+    let goal = lattice.index(56, 56).ok_or("on the lattice")?;
+    // Components.
+    let small = ComponentLabels::build(&field, three_eighths);
+    assert_eq!(small.count(), 1);
+    assert_eq!(small.label(start), small.label(goal));
+    let large = ComponentLabels::build(&field, half);
+    assert_eq!(large.count(), 2);
+    assert!(large.label(start) != 0 && large.label(goal) != 0);
+    assert_ne!(large.label(start), large.label(goal));
+    // Cost field: the route goes through the channel for 0.375 and not for 0.5.
+    let small_costs = CostField::build(&field, three_eighths, goal)?;
+    let through = lattice.index(32, 30).ok_or("on the lattice")?;
+    assert!(three_eighths.passable(&field, through));
+    assert!(!half.passable(&field, through));
+    assert!(small_costs.cost(through).is_some());
+    assert!(small_costs.cost(start).is_some());
+    let large_costs = CostField::build(&field, half, goal)?;
+    assert_eq!(large_costs.cost(through), None);
+    assert_eq!(large_costs.cost(start), None);
+    Ok(())
+}
+
+#[test]
+fn an_unreachable_goal_component_snaps_to_the_nearest_reachable_point() -> TestResult {
+    let field = WallDistanceField::build(&WallMask::terrain(&gap_map(1)?)?);
+    let big = class(3)?;
+    let labels = ComponentLabels::build(&field, big);
+    let lattice = field.lattice();
+    let start = lattice.nearest_point(SimVec2::from_i32(3, 4));
+    let goal = lattice.nearest_point(SimVec2::from_i32(13, 4));
+    assert_ne!(labels.label(start), labels.label(goal));
+    // A field towards the goal never reaches the start.
+    let towards_goal = CostField::build(&field, big, goal)?;
+    assert_eq!(towards_goal.cost(start), None);
+    // The snap is the start component's point nearest to the goal.
+    let snapped = labels
+        .nearest_in_component(labels.label(start), lattice.position(goal))
+        .ok_or("the start component exists")?;
+    // The nearest such point is in the gap's mouth, (7.5, 4.5): 0.71 from the gap's two
+    // corners, just enough for the class's 0.75 less the tolerance.
+    assert_eq!(lattice.coords(snapped), (30, 18));
+    let towards_snap = CostField::build(&field, big, snapped)?;
+    assert!(towards_snap.cost(start).is_some());
+    // Goals inside rock snap too.
+    let in_rock = lattice.position(lattice.nearest_point(SimVec2::from_i32(8, 1)));
+    assert!(labels
+        .nearest_in_component(labels.label(start), in_rock)
+        .is_some());
+    Ok(())
+}
+
+#[test]
+fn the_map_border_is_never_passable() -> TestResult {
+    let field = WallDistanceField::build(&WallMask::terrain(&open_map(5, 5)?)?);
+    let labels = ComponentLabels::build(&field, RadiusClass::ZERO);
+    let lattice = field.lattice();
+    for q in 0..21 {
+        for index in [
+            lattice.index(q, 0),
+            lattice.index(q, 20),
+            lattice.index(0, q),
+            lattice.index(20, q),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            // 0 on the border line; below 0 at the map's corners, which the bevel rule clips
+            // (the off-map void is lower than both neighbours of a corner cell).
+            assert!(field.value(index) <= 0, "{:?}", lattice.coords(index));
+            assert_eq!(labels.label(index), 0);
+        }
+    }
+    assert_eq!(labels.count(), 1);
+    // Sampling beyond the map clamps to the border.
+    assert_eq!(field.sample(SimVec2::from_i32(-3, 2)), 0);
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------------------------
+// Cost field
+// ---------------------------------------------------------------------------------------------
+
+/// A random map of `w × h` cells with blocked cells at `density` percent.
+fn random_map(
+    w: u32,
+    h: u32,
+    density: u32,
+    seed: u64,
+) -> Result<GameMap, Box<dyn std::error::Error>> {
+    let mut map = open_map(w, h)?;
+    let mut state = seed | 1;
+    for y in 0..h {
+        for x in 0..w {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            if state % 100 < u64::from(density) {
+                block(&mut map, x, y)?;
+            }
+        }
+    }
+    Ok(map)
+}
+
+/// The documented wall multiplier in 1/1024, restated from the module documentation.
+fn reference_multiplier(field: &WallDistanceField, radius: RadiusClass, p: u32) -> u32 {
+    let excess = i32::from(field.value(p)) - radius.clearance();
+    let k = ((FIELD_WALL_FADE - excess).clamp(0, FIELD_WALL_FADE) * 64) / FIELD_WALL_FADE;
+    1024 + FIELD_WALL_COST_SIXTEENTHS * k.unsigned_abs()
+}
+
+/// Shortest-walk costs by repeated relaxation (Bellman–Ford), with the documented passability,
+/// corner rule and step cost: an implementation independent of the bucket queue.
+fn reference_costs(field: &WallDistanceField, radius: RadiusClass, goal: u32) -> Vec<Option<u32>> {
+    let lattice = field.lattice();
+    let n = u32::try_from(lattice.len()).unwrap_or(0);
+    let passable = |p: u32| {
+        let v = i32::from(field.value(p));
+        v > 0 && v >= radius.clearance() - CLEARANCE_TOLERANCE
+    };
+    let mut cost = vec![None::<u32>; lattice.len()];
+    cost[goal as usize] = Some(0);
+    loop {
+        let mut changed = false;
+        for p in 0..n {
+            let Some(here) = cost[p as usize] else {
+                continue;
+            };
+            let (px, py) = lattice.coords(p);
+            for (q, diagonal) in lattice.neighbours(p) {
+                if !passable(q) {
+                    continue;
+                }
+                let (qx, qy) = lattice.coords(q);
+                if diagonal {
+                    let a = lattice.index(i64::from(qx), i64::from(py));
+                    let b = lattice.index(i64::from(px), i64::from(qy));
+                    if !(a.is_some_and(passable) && b.is_some_and(passable)) {
+                        continue;
+                    }
+                }
+                let step = if diagonal {
+                    DIAGONAL_STEP_COST
+                } else {
+                    STRAIGHT_STEP_COST
+                };
+                let total = here
+                    + step
+                        * (reference_multiplier(field, radius, p)
+                            + reference_multiplier(field, radius, q))
+                        / 2048;
+                if cost[q as usize].is_none_or(|c| total < c) {
+                    cost[q as usize] = Some(total);
+                    changed = true;
+                }
+            }
+        }
+        if !changed {
+            return cost;
+        }
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(48))]
+
+    /// The field is consistent and monotone: the goal alone has cost 0, every reached point
+    /// other than the goal has a strictly lower neighbour, no allowed step can shorten a cost,
+    /// exactly the goal's component is reached, and the downhill walk arrives at the goal.
+    #[test]
+    fn the_cost_field_is_consistent_and_monotone(
+        w in 3_u32..9,
+        h in 3_u32..9,
+        density in 0_u32..35,
+        seed in any::<u64>(),
+        quarters in 0_i64..4,
+    ) {
+        let map = random_map(w, h, density, seed).map_err(|e| TestCaseError::fail(e.to_string()))?;
+        let field = WallDistanceField::build(&WallMask::terrain(&map)?);
+        let radius = class(quarters)?;
+        let labels = ComponentLabels::build(&field, radius);
+        let lattice = field.lattice();
+        let n = u32::try_from(lattice.len()).unwrap_or(0);
+        let Some(goal) = (0..n).find(|&p| labels.label(p) != 0) else {
+            return Ok(());
+        };
+        let costs = CostField::build(&field, radius, goal)?;
+        for p in 0..n {
+            let reached = costs.cost(p).is_some();
+            prop_assert_eq!(reached, labels.label(p) == labels.label(goal) && labels.label(p) != 0);
+            let Some(cost) = costs.cost(p) else { continue };
+            prop_assert_eq!(cost == 0, p == goal);
+            if p != goal {
+                let next = costs.downhill(p);
+                prop_assert!(next.is_some(), "point {} has no downhill neighbour", p);
+            }
+            for (q, diagonal) in lattice.neighbours(p) {
+                let Some(other) = costs.cost(q) else { continue };
+                if !diagonal {
+                    // An orthogonal step costs 10 to 25.
+                    prop_assert!(cost.abs_diff(other) <= 25, "{} vs {}", cost, other);
+                }
+            }
+        }
+        // The costs equal an independent label-correcting reference built from the documented
+        // step rule.
+        prop_assert_eq!(reference_costs(&field, radius, goal), (0..n).map(|p| costs.cost(p)).collect::<Vec<_>>());
+        // The downhill walk from the farthest reached point arrives at the goal.
+        let far = (0..n).filter(|&p| costs.cost(p).is_some()).max_by_key(|&p| costs.cost(p)).unwrap_or(goal);
+        let mut at = far;
+        for _ in 0..n {
+            match costs.downhill(at) {
+                Some(next) => at = next,
+                None => break,
+            }
+        }
+        prop_assert_eq!(at, goal);
+    }
+}
+
+#[test]
+fn ties_resolve_to_the_lowest_index_and_routes_keep_off_walls() -> TestResult {
+    // In an open room the downhill step from a point level with the goal is the straight one;
+    // beside a wall the cheaper walk keeps a unit off it.
+    let field = WallDistanceField::build(&WallMask::terrain(&open_map(8, 8)?)?);
+    let lattice = field.lattice();
+    let goal = lattice.index(16, 16).ok_or("on the lattice")?;
+    let costs = CostField::build(&field, RadiusClass::ZERO, goal)?;
+    let from = lattice.index(10, 16).ok_or("on the lattice")?;
+    assert_eq!(costs.downhill(from), lattice.index(11, 16));
+    // Symmetric diagonal ties: from (16, 10) straight up, never sideways.
+    let below = lattice.index(16, 10).ok_or("on the lattice")?;
+    assert_eq!(costs.downhill(below), lattice.index(16, 11));
+    // Along the border the wall term makes a step dearer than in the open.
+    let edge = (
+        costs.cost(lattice.index(1, 16).ok_or("on")?),
+        costs.cost(lattice.index(16, 1).ok_or("on")?),
+    );
+    assert_eq!(edge.0, edge.1, "mirror-symmetric");
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------------------------
+// Sphere trace and chain: a route round a wall
+// ---------------------------------------------------------------------------------------------
+
+#[test]
+fn trace_and_chain_lead_round_a_wall_without_entering_it() -> TestResult {
+    // A 20x12 map with a wall of blocked cells at column 10 from row 0 to row 8; start west,
+    // goal east, both near the south edge.
+    let mut map = open_map(20, 12)?;
+    for y in 0..9 {
+        block(&mut map, 10, y)?;
+    }
+    let field = WallDistanceField::build(&WallMask::terrain(&map)?);
+    let lattice = field.lattice();
+    let radius = class(2)?;
+    let labels = ComponentLabels::build(&field, radius);
+    let goal_pos = SimVec2::from_i32(16, 2);
+    let goal = lattice.nearest_point(goal_pos);
+    let costs = CostField::build(&field, radius, goal)?;
+    let mut pos = SimVec2::from_i32(4, 2);
+    assert!(matches!(
+        sphere_trace(&field, pos, goal_pos, radius.clearance()),
+        Trace::Blocked { .. }
+    ));
+    let mut legs = 0;
+    while pos != goal_pos {
+        legs += 1;
+        assert!(legs <= 12, "the route arrives in a few legs");
+        let target = if sphere_trace(&field, pos, goal_pos, radius.clearance()) == Trace::Clear {
+            goal_pos
+        } else {
+            let start = labels
+                .nearest_passable_near(pos, 2)
+                .ok_or("the unit stands in its component")?;
+            let aim = downhill_aim(&costs, &field, start, pos, radius.clearance(), CHAIN_CELLS);
+            assert!(aim.visible, "leg {legs}: a visible aim");
+            aim.aim
+        };
+        // Every leg keeps the disc out of the wall (within the trace tolerance).
+        for k in 0..=64 {
+            let p = pos + (target - pos) * SimScalar::from_raw((k << 32) / 64);
+            assert!(
+                field.sample(p) >= radius.clearance() - 3,
+                "leg {legs} at {p:?}"
+            );
+        }
+        pos = target;
+    }
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------------------------
+// T-F5: projection out of concave corners
+// ---------------------------------------------------------------------------------------------
+
+#[test]
+fn bodies_in_concave_corners_leave_terrain_at_every_sixty_fourth_offset() -> TestResult {
+    // T-F5. Blocked cells fill x < 3 and y < 3: the open quadrant's corner at (3, 3) is concave.
+    // Every position within ±1 unit of the corner, at every 1/64 offset, projects out to a
+    // clearance of half a unit within 16 steps, with the previous position on the position
+    // itself (no help) and an id-derived fallback direction.
+    let mut map = open_map(10, 10)?;
+    for y in 0..10 {
+        for x in 0..10 {
+            if x < 3 || y < 3 {
+                block(&mut map, x, y)?;
+            }
+        }
+    }
+    let field = WallDistanceField::build(&WallMask::terrain(&map)?);
+    let mut sources = [0_u32; 3];
+    let mut id = 0_u32;
+    for y in 128..=256 {
+        for x in 128..=256 {
+            id += 1;
+            let pos = sixty_fourth(x, y);
+            let fallback = SimVec2::X_AXIS.rotate_by(SimAngle::from_raw(
+                (id.wrapping_mul(40_503) & 0xFFFF) as u16,
+            ));
+            let escape = field.escape_direction(pos, pos, fallback);
+            sources[match escape.source {
+                EscapeSource::Gradient => 0,
+                EscapeSource::TowardPrevious => 1,
+                EscapeSource::Fallback => 2,
+            }] += 1;
+            let out = field.project_out(pos, 32, pos, fallback, 16);
+            assert!(out.cleared, "({x}, {y}) → {out:?}");
+            assert!(field.sample(out.position) >= 32);
+            // In the open quadrant at least half a unit from both walls (to the 1/64 grid).
+            let min = SimScalar::from_raw((7 << 31) - (1 << 26));
+            assert!(
+                out.position.x >= min && out.position.y >= min,
+                "({x}, {y}) → {out:?}"
+            );
+        }
+    }
+    assert!(sources[0] > 0, "{sources:?}");
+    Ok(())
+}
+
+#[test]
+fn a_zero_gradient_inside_a_wall_escapes_towards_the_previous_position() -> TestResult {
+    // A wall of blocked cells at column 5: its centre line x = 5.5 is equidistant from both
+    // open sides, so the gradient is zero there and the previous position decides the side.
+    let mut map = open_map(11, 6)?;
+    for y in 0..6 {
+        block(&mut map, 5, y)?;
+    }
+    let field = WallDistanceField::build(&WallMask::terrain(&map)?);
+    let centre = quarter(22, 12);
+    assert_eq!(field.gradient(centre), (0, 0));
+    let west = field.project_out(centre, 16, quarter(16, 12), SimVec2::X_AXIS, 16);
+    assert!(west.cleared && west.position.x < SimScalar::from_i32(5));
+    let east = field.project_out(centre, 16, quarter(28, 12), -SimVec2::X_AXIS, 16);
+    assert!(east.cleared && east.position.x > SimScalar::from_i32(6));
+    let fixed = field.escape_direction(centre, centre, -SimVec2::X_AXIS);
+    assert_eq!(fixed.source, EscapeSource::Fallback);
+    let by_fallback = field.project_out(centre, 16, centre, -SimVec2::X_AXIS, 16);
+    assert!(by_fallback.cleared && by_fallback.position.x < SimScalar::from_i32(5));
+    Ok(())
+}

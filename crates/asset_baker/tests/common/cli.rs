@@ -13,6 +13,7 @@
 //!   looping state. [`RunDirs::gemini`] selects the Gemini API.
 
 use super::{CurlShim, FakeServer, Reply};
+use asset_baker::publishable_actions;
 use sim_types::enums::AnimState;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -48,8 +49,9 @@ pub fn baker() -> Command {
 }
 
 /// The baker binary with the key and authentication variables removed (so that a developer's
-/// `GOOGLE_AUTH_MODE` cannot make a test run their real gcloud) and `--assets` set to
-/// `bundle`.
+/// `GOOGLE_AUTH_MODE` cannot make a test run their real gcloud, and their
+/// `SPACE_SCUFFLE_MEDIA` cannot make a test bake move a master into their media checkout) and
+/// `--assets` set to `bundle`.
 #[must_use]
 pub fn baker_with_assets(bundle: &Path) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_asset_baker"));
@@ -59,6 +61,7 @@ pub fn baker_with_assets(bundle: &Path) -> Command {
         .env_remove("GOOGLE_CLOUD_PROJECT")
         .env_remove("GOOGLE_AUTH_MODE")
         .env_remove("GCLOUD")
+        .env_remove(asset_baker::masters::MEDIA_CHECKOUT_ENV)
         .arg("--assets")
         .arg(bundle);
     command
@@ -184,7 +187,8 @@ pub fn identity_with_actions(
     catalog
         .archetypes()
         .find(|archetype| {
-            let published: Vec<AnimState> = catalog.publishable_actions(archetype).iter().collect();
+            let published: Vec<AnimState> =
+                publishable_actions(catalog, archetype).iter().collect();
             published.len() == wanted.len()
                 && wanted.iter().all(|state| published.contains(state))
                 && (!authored || wanted.iter().all(|s| archetype.veo_prompt(*s).is_some()))

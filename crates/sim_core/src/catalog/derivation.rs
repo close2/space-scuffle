@@ -1833,9 +1833,12 @@ impl References for AutocastSpec {
         match source {
             AutocastSource::Morph(into) => visitor.archetype("autocasts.source", into),
             // A mode name is a key of the row itself, inherited by the twin.
+            // An ability name is a key of the row itself too (plan `2026-12-16-heal-and-repair`
+            // D-6).
             AutocastSource::AttackDash
             | AutocastSource::AcquireExcluded
-            | AutocastSource::LeaveMode(_) => Ok(()),
+            | AutocastSource::LeaveMode(_)
+            | AutocastSource::Ability(_) => Ok(()),
         }
     }
 }
@@ -1899,7 +1902,10 @@ impl References for AbilityEffectSpec {
             | Self::SwitchMode { .. }
             | Self::Effect(_)
             | Self::Detonate
-            | Self::Salvage(_) => Ok(()),
+            | Self::Salvage(_)
+            // A healer holds numbers and sorts, never a reference (plan
+            // `2026-12-16-heal-and-repair` D-1).
+            | Self::Healer(_) => Ok(()),
         }
     }
 }

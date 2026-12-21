@@ -8,6 +8,7 @@
 //! buffers are derived evidence: consumers must drain outcomes after each tick and
 //! surface invariant diagnostics before advancing an unhealthy match.
 
+pub mod cleanroom;
 pub mod cliff_jump;
 pub(crate) mod collision;
 pub(crate) mod concave;
@@ -66,6 +67,10 @@ pub enum MovementInvariant {
     /// A malformed carrier relation invalidates independently requested world operations.
     #[error(transparent)]
     Transport(crate::transport::TransportInvariant),
+    /// The clean-room pipeline (plan `2026-12-20-cleanroom-movement`) failed or reached a layer
+    /// not built yet; the phase moved no unit.
+    #[error(transparent)]
+    Cleanroom(#[from] cleanroom::CleanroomError),
     /// Malformed buff/payment admission suppressed the operation before commit.
     #[error("entity {entity:?} admission: {source}")]
     Admission {
@@ -375,6 +380,10 @@ pub(crate) struct MovementWorkspace {
     /// sorted by id; built once per tick by the movement phase before any body moves. Each carries
     /// its target and weapon band ([`AttackBand`]), by which the contact solver keeps it in band.
     attacking_at_start: Vec<(EntityId, AttackBand)>,
+    /// The clean-room pipeline's previous-tick snapshot (plan `2026-12-20-cleanroom-movement`
+    /// D-3), rebuilt at the start of its movement phase and retained, so steady state allocates
+    /// nothing. Empty under the other pipelines. Not hashed: a function of hashed state.
+    pub(crate) cleanroom_snapshot: cleanroom::snapshot::CleanroomSnapshot,
 }
 
 /// An attacking unit's target and weapon band at the tick's start (`Horizon` only, plan

@@ -42,6 +42,7 @@ mod gpu_run;
 #[path = "support/shader_ir.rs"]
 mod shader_ir;
 
+use asset_baker::publishable_actions;
 use asset_baker::FlipbookAtlasMeta;
 use bevy::prelude::*;
 use client::bubble_shader::{
@@ -451,25 +452,69 @@ fn test_flipbook_textures_512_invariants() {
     }
 
     for name in &on_disk {
-        let png_path = textures_dir.join(format!("{name}.png"));
         let ron_path = textures_dir.join(format!("{name}.flipbook.ron"));
-        let img = image::open(&png_path)
-            .unwrap_or_else(|error| panic!("{name}: flipbook PNG must open: {error}"));
         let meta = FlipbookAtlasMeta::load_from_ron(&ron_path)
             .unwrap_or_else(|error| panic!("{name}: manifest must load: {error}"));
-        assert_eq!(img.width(), 512, "{name} width must be exactly 512");
-        assert_eq!(
-            img.height(),
-            meta.total_frames * 512,
-            "{name} height must hold every manifest frame"
-        );
-        // Strict WebGPU max_texture_dimension_2d hardware invariant:
-        assert!(
-            img.height() <= 16384,
-            "{name} height {} exceeds wgpu limit 16384!",
-            img.height()
-        );
+        assert_atlas_shape(&textures_dir, name, &meta);
     }
+}
+
+/// WebGPU's default `max_texture_dimension_2d`: a PNG master's whole strip must fit it.
+const WEBGPU_MAX_DIMENSION_2D: u32 = 16_384;
+/// WebGPU's default `max_texture_array_layers`: a GPU file's layers must fit it.
+const WEBGPU_MAX_ARRAY_LAYERS: u32 = 256;
+
+/// Asserts that atlas `name` holds every frame of `meta` at 512 × 512 within WebGPU's default
+/// limits, read on admission's path without decoding a texel (plan
+/// `2026-12-16-flipbook-media-memory.md`, WP-M2): a GPU file's header (one layer per frame, the
+/// frame's content rectangle, WP5) when `<name>.ktx2` ships, else the PNG master's header (a vertical strip).
+fn assert_atlas_shape(textures_dir: &std::path::Path, name: &str, meta: &FlipbookAtlasMeta) {
+    let gpu = asset_baker::gpu_media::has_gpu_media(textures_dir, name)
+        .unwrap_or_else(|error| panic!("{name}: atlas name: {error}"));
+    if gpu {
+        let files = asset_baker::gpu_media::read_unit_gpu_media(textures_dir, name, None)
+            .unwrap_or_else(|error| panic!("{name}: GPU file must be admitted: {error}"));
+        let header = &files.header;
+        assert_eq!(
+            (meta.frame_width, meta.frame_height),
+            (512, 512),
+            "{name} frames must be exactly 512 × 512"
+        );
+        // A trimmed file's layer is its content rectangle inside the 512-px frame (WP5, D-3).
+        let rect = files.content_rect;
+        assert_eq!(
+            (header.width, header.height),
+            (rect.width, rect.height),
+            "{name} layers must be its content rectangle"
+        );
+        assert!(
+            rect.fits(meta.frame_width, meta.frame_height),
+            "{name}: content rectangle {rect:?} lies inside the frame"
+        );
+        assert_eq!(
+            header.layers, meta.total_frames,
+            "{name} must hold every manifest frame"
+        );
+        assert!(
+            header.layers <= WEBGPU_MAX_ARRAY_LAYERS,
+            "{name}: {} layers exceed the WebGPU limit {WEBGPU_MAX_ARRAY_LAYERS}",
+            header.layers
+        );
+        return;
+    }
+    let png_path = textures_dir.join(format!("{name}.png"));
+    let (width, height) = image::image_dimensions(&png_path)
+        .unwrap_or_else(|error| panic!("{name}: flipbook PNG must open: {error}"));
+    assert_eq!(width, 512, "{name} width must be exactly 512");
+    assert_eq!(
+        height,
+        meta.total_frames * 512,
+        "{name} height must hold every manifest frame"
+    );
+    assert!(
+        height <= WEBGPU_MAX_DIMENSION_2D,
+        "{name} height {height} exceeds the WebGPU limit {WEBGPU_MAX_DIMENSION_2D}"
+    );
 }
 
 #[test]
@@ -481,10 +526,8 @@ fn test_starter_manifests_multi_action_offsets_and_bounds() {
 
     for arch in starters {
         let name = &arch.slug;
-        let png_path = textures_dir.join(format!("{name}.png"));
         let ron_path = textures_dir.join(format!("{name}.flipbook.ron"));
 
-        assert!(png_path.exists(), "PNG file must exist for starter {name}");
         assert!(
             ron_path.exists(),
             "RON manifest must exist for starter {name}"
@@ -496,19 +539,12 @@ fn test_starter_manifests_multi_action_offsets_and_bounds() {
         assert_eq!(meta.frame_width, 512, "{name} frame_width must be 512");
         assert_eq!(meta.frame_height, 512, "{name} frame_height must be 512");
 
-        let img = image::open(&png_path).expect("failed to open flipbook image");
-        assert_eq!(img.width(), 512, "{name} width must be 512");
-        assert!(
-            img.height() <= 16384,
-            "{name} height {} exceeds wgpu limit 16384!",
-            img.height()
-        );
-        assert_eq!(img.height(), meta.total_frames * 512);
+        assert_atlas_shape(&textures_dir, name, &meta);
 
         // Every action the simulation can publish for the starter has its own slice. Actions it
         // never publishes need none: a fallback mapping onto another action's frames is what the
         // provenance audit refuses (plan 2026-11-04-phase-8-5-veo-media.md, D-6).
-        let published = catalog.publishable_actions(arch);
+        let published = publishable_actions(&catalog, arch);
         for state in published.iter() {
             let slice = meta
                 .actions

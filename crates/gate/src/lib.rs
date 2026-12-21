@@ -22,6 +22,8 @@
 //! - Every traversal and every report is ordered (`BTreeMap`, sorted vectors), so two runs on the
 //!   same inputs print the same text.
 
+mod boundary;
+mod build_cache;
 mod catalog;
 mod catalog_diff;
 mod changes;
@@ -31,6 +33,7 @@ mod drift;
 mod execute;
 mod explain;
 mod gate_lock;
+mod gate_queue;
 mod glob;
 mod gpu_ledger;
 mod lockfile;
@@ -50,15 +53,23 @@ mod tier;
 mod timings;
 mod workspace;
 
+pub use boundary::{
+    api_entries, api_fingerprint, changed_guarded, cheap_causes, verdict, BoundaryError,
+    BoundaryVerdict, Cause, CrateSources, Fingerprint, GuardedSources, SourceFailure,
+    VerdictInputs,
+};
+pub use build_cache::{build_wrapper, check_tier, is_wrapper, resolve_program};
 pub use catalog::{
-    CommandStep, PathRule, SuiteCatalog, TargetEntry, TargetRef, TestClass, CALLERS, CATALOG_PATH,
+    BoundarySpec, CommandStep, PathRule, SuiteCatalog, TargetEntry, TargetRef, TestClass, CALLERS,
+    CATALOG_PATH,
 };
 pub use catalog_diff::{CatalogDiff, RuleChange};
 pub use changes::{capture, ChangeSpec, Git};
 pub use cli::{
-    gpu_lanes_from_env, parse_args, parse_args_with, with_gpu_driver_var, with_shard_var,
-    with_target_memory_var, Command, RunOptions, CEILING_MARGIN_MIB, DEFAULT_JOBS,
-    DEFAULT_MEMORY_BUDGET_MIB, GPU_DRIVER_VAR, JOBS_VAR, SHARD_VAR, TARGET_MEMORY_VAR, USAGE,
+    gpu_lanes_from_env, parse_args, parse_args_with, with_gpu_driver_var, with_no_boundary_var,
+    with_shard_var, with_target_memory_var, Command, RunOptions, CEILING_MARGIN_MIB, DEFAULT_JOBS,
+    DEFAULT_MEMORY_BUDGET_MIB, GPU_DRIVER_VAR, JOBS_VAR, NO_BOUNDARY_VAR, SHARD_VAR,
+    TARGET_MEMORY_VAR, USAGE,
 };
 pub use crash::{
     compiler_crashed, crash_log, incremental_dirs, run_with_crash_retry, StepRun, COMPILER_PANIC,
@@ -71,8 +82,13 @@ pub use execute::{
 };
 pub use explain::render_selection;
 pub use gate_lock::{
-    current_holder, lock_path, stale_group_warning, waiting_message, GateLock, Holder, HELD_VAR,
-    LOCK_PATH_VAR,
+    current_holder, lock_path, side_path, stale_group_warning, waiting_message, GateLock, Holder,
+    Waiting, HELD_VAR, LOCK_PATH_VAR,
+};
+pub use gate_queue::{
+    is_stale, liveness_of_stat, may_run_beside, position, read_liveness, threshold_from_var,
+    BesideRule, Liveness, Priority, Queue, Ticket, TicketGuard, ANON_STAT_VAR, BESIDE_GIB_VAR,
+    DEFAULT_BESIDE_GIB,
 };
 pub use glob::Glob;
 pub use gpu_ledger::{
@@ -93,8 +109,9 @@ pub use resume::{
 pub use runner::{check_target_dir, run_tier, stamp_dir, Context, RunReport, StepResult};
 pub use schedule::{GpuLanes, Job, Lane, MemoryLimits, Scheduler};
 pub use select::{
-    is_judged_by_content, select, select_change, Change, ClippyScope, CompleteCause, FileVersions,
-    Inputs, PathMatch, Reason, Selected, Selection, LOCKFILE_PATH,
+    is_judged_by_content, narrow_to_delta, prune_boundary, select, select_change, Change,
+    ClippyScope, CompleteCause, FileVersions, Inputs, PathMatch, Reason, Selected, Selection,
+    LOCKFILE_PATH,
 };
 pub use shard::{shard_selection, Shard};
 pub use sources::{
@@ -102,7 +119,8 @@ pub use sources::{
     SourceIndex,
 };
 pub use stamp::{
-    accepted_tiers, peak_estimates, Reuse, Stamp, StampTarget, StampTree, ESTIMATE_RUNS,
+    accepted_tiers, peak_estimates, Reuse, Stamp, StampTarget, StampTree, DELTA_BASE_TIERS,
+    ESTIMATE_RUNS,
 };
 pub use suspects::{
     changes_since, last_green_full, render_suspects, suspect_report, suspects_for, MainCommit,
@@ -157,6 +175,14 @@ pub enum GateError {
     /// Cargo printed JSON this crate could not parse.
     #[error("invalid JSON from Cargo: {0}")]
     Json(#[from] serde_json::Error),
+    /// A Git command succeeded but printed output of an unexpected shape.
+    #[error("`{command}` printed unexpected output: {what}")]
+    GitOutput {
+        /// The command line, for the report.
+        command: String,
+        /// What was wrong with the output.
+        what: String,
+    },
     /// `cargo metadata` output lacks a field the gate relies on.
     #[error("`cargo metadata` output lacks {0}")]
     MetadataShape(&'static str),
@@ -204,6 +230,18 @@ pub enum GateError {
          CARGO_TARGET_DIR=/home/spacescuffle/cargo-target/<worktree-name> first (charter §7)"
     )]
     TargetDirRequired(PathBuf),
+    /// A stamp tier was started through a build-cache wrapper (Q0252 item 3).
+    #[error(
+        "`{tier}` writes the stamp authority and builds with plain Cargo only, but the gate's \
+         Cargo is the build-cache wrapper {wrapper}; run it as `cargo gate {tier}` without \
+         CARGO or RUSTC_WRAPPER set to a cache (owner decision Q0252, item 3)"
+    )]
+    BuildCacheRefused {
+        /// The refused tier.
+        tier: String,
+        /// The wrapper found.
+        wrapper: PathBuf,
+    },
     /// The command line could not be understood.
     #[error("{0}\n\n{USAGE}")]
     Usage(String),

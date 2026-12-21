@@ -161,7 +161,10 @@ fn solver_is_unaffected_by_wp23() {
 /// each entity's merge and cast holds, each effect context's cast point and the merge command's
 /// tag are hashed; behaviour unchanged (WP5's trace-identity probe, all of them unhashed at
 /// schema 93, reproduces the previous value).
-const SOLVER_GAP_A_CHECKSUM: u64 = 5_590_023_111_248_973_528;
+/// Re-pinned for checksum schema 98 (plan `2026-12-20-cleanroom-movement` WP-C2, 94 -> 98, with heal-repair's healing (95) also hashed, re-pinned in batch-1220a): each
+/// entity's clean-room memory is hashed; behaviour unchanged (the probe with the memory unhashed
+/// at schema 94 reproduces the previous value).
+const SOLVER_GAP_A_CHECKSUM: u64 = 7_012_736_848_950_818_659;
 /// `Solver`'s world checksum after `gap` XD 7,065,557, before `WP23`.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 3 `WP4b` (checksum schema
 /// 73 -> 74; Amendment 4, A4.6): the map's convex bevels and the capped clearance field are
@@ -237,7 +240,10 @@ const SOLVER_GAP_A_CHECKSUM: u64 = 5_590_023_111_248_973_528;
 /// pull reached the refinement's round bound in a cycle: from (11.25, 23) twice, 29.405 -> 29.443;
 /// (9.75, 24.5) 30.694 -> 30.733; (11.25, 26) 29.169 -> 29.206; (12.75, 24.5) 27.704 -> 27.742.
 /// Every later change follows from those, from tick 0 on.
-const SOLVER_GAP_B_CHECKSUM: u64 = 50_044_502_843_295_941;
+/// Re-pinned for checksum schema 98 (plan `2026-12-20-cleanroom-movement` WP-C2, 94 -> 98, with heal-repair's healing (95) also hashed, re-pinned in batch-1220a): each
+/// entity's clean-room memory is hashed; behaviour unchanged (the probe with the memory unhashed
+/// at schema 94 reproduces the previous value).
+const SOLVER_GAP_B_CHECKSUM: u64 = 11_411_611_244_047_349_195;
 /// `Solver`'s world checksum after `gap` development seed 759, before `WP23`.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 3 `WP4b` (checksum schema
 /// 73 -> 74; Amendment 4, A4.6): the map's convex bevels and the capped clearance field are
@@ -307,7 +313,10 @@ const SOLVER_GAP_B_CHECKSUM: u64 = 50_044_502_843_295_941;
 /// each entity's merge and cast holds, each effect context's cast point and the merge command's
 /// tag are hashed; behaviour unchanged (WP5's trace-identity probe, all of them unhashed at
 /// schema 93, reproduces the previous value).
-const SOLVER_GAP_DEV_CHECKSUM: u64 = 3_245_180_227_934_832_264;
+/// Re-pinned for checksum schema 98 (plan `2026-12-20-cleanroom-movement` WP-C2, 94 -> 98, with heal-repair's healing (95) also hashed, re-pinned in batch-1220a): each
+/// entity's clean-room memory is hashed; behaviour unchanged (the probe with the memory unhashed
+/// at schema 94 reproduces the previous value).
+const SOLVER_GAP_DEV_CHECKSUM: u64 = 3_891_405_289_714_646_708;
 /// `Solver`'s world checksum after `cross` development seed 1, before `WP23`.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 3 `WP4b` (checksum schema
 /// 73 -> 74; Amendment 4, A4.6): the map's convex bevels and the capped clearance field are
@@ -377,7 +386,10 @@ const SOLVER_GAP_DEV_CHECKSUM: u64 = 3_245_180_227_934_832_264;
 /// each entity's merge and cast holds, each effect context's cast point and the merge command's
 /// tag are hashed; behaviour unchanged (WP5's trace-identity probe, all of them unhashed at
 /// schema 93, reproduces the previous value).
-const SOLVER_CROSS_CHECKSUM: u64 = 6_111_108_218_419_995_879;
+/// Re-pinned for checksum schema 98 (plan `2026-12-20-cleanroom-movement` WP-C2, 94 -> 98, with heal-repair's healing (95) also hashed, re-pinned in batch-1220a): each
+/// entity's clean-room memory is hashed; behaviour unchanged (the probe with the memory unhashed
+/// at schema 94 reproduces the previous value).
+const SOLVER_CROSS_CHECKSUM: u64 = 12_248_038_592_520_536_614;
 /// `Solver`'s world checksum after `enemy-press` development seed 311, before `WP23`.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 4: the map's corner bevels
 /// re-apex the corner fans (Lemma L-6); first difference tick 447 (`Solver`) / 500 (`Horizon`):
@@ -453,4 +465,7 @@ const SOLVER_CROSS_CHECKSUM: u64 = 6_111_108_218_419_995_879;
 /// each entity's merge and cast holds, each effect context's cast point and the merge command's
 /// tag are hashed; behaviour unchanged (WP5's trace-identity probe, all of them unhashed at
 /// schema 93, reproduces the previous value).
-const SOLVER_ENEMY_PRESS_CHECKSUM: u64 = 15_223_193_489_116_969_073;
+/// Re-pinned for checksum schema 98 (plan `2026-12-20-cleanroom-movement` WP-C2, 94 -> 98, with heal-repair's healing (95) also hashed, re-pinned in batch-1220a): each
+/// entity's clean-room memory is hashed; behaviour unchanged (the probe with the memory unhashed
+/// at schema 94 reproduces the previous value).
+const SOLVER_ENEMY_PRESS_CHECKSUM: u64 = 12_701_539_765_038_959_379;

@@ -12,7 +12,7 @@
 //! cache and ownership history.
 
 use super::super::{
-    artifacts::Record,
+    artifacts::{DiameterStats, Record},
     config::{CaptureError, Goal},
     pipelines::PipelineEvidence,
 };
@@ -44,6 +44,8 @@ struct VisibleBubbles {
     source_pixel: Option<[f32; 2]>,
     /// Owners of the bubbles inside the gameplay region.
     owners: BTreeSet<u8>,
+    /// On-screen diameter in physical pixels of every bubble inside the gameplay region.
+    diameters_px: Vec<f32>,
 }
 
 /// Everything measured about an accepted frame that its record stores.
@@ -372,6 +374,7 @@ fn verify_visible_bubbles(
         subject_pixel: None,
         source_pixel: None,
         owners: BTreeSet::new(),
+        diameters_px: Vec::new(),
     };
     let mut bubble_query = world.query::<(
         &BubbleInstance,
@@ -420,6 +423,9 @@ fn verify_visible_bubbles(
         {
             bubbles.visible += 1;
             bubbles.owners.insert(bubble.0.owner.0);
+            if let Some(diameter) = projected_diameter_px(view, view_transform, global, bubble) {
+                bubbles.diameters_px.push(diameter);
+            }
             if battle.is_some_and(|b| Some(b.entity_id) == session.subject) {
                 bubbles.subject_pixel = Some(pixel.to_array());
             }
@@ -429,6 +435,29 @@ fn verify_visible_bubbles(
         }
     }
     Ok(bubbles)
+}
+
+/// The on-screen diameter of one bubble in physical pixels: twice the distance between the
+/// projected centre and the projected point one radius to the camera's right of it.
+///
+/// This is the width the bubble's media is drawn at, the quantity that sets how many texels land
+/// on a pixel (plan `2026-12-16-flipbook-media-memory` WP0). A perspective sphere's silhouette is
+/// slightly wider than this away from the view centre, by under one percent at the zoom range.
+/// Returns `None` when either point cannot be projected.
+fn projected_diameter_px(
+    view: &Camera,
+    view_transform: &GlobalTransform,
+    global: &GlobalTransform,
+    bubble: &BubbleInstance,
+) -> Option<f32> {
+    let coordinates = client::input_policy::ViewportCoordinates::from_camera(view)?;
+    let centre = global.translation();
+    let edge = centre + view_transform.right().as_vec3() * bubble.0.radius;
+    let project = |point: Vec3| {
+        client::input_policy::world_to_window(view, view_transform, point)
+            .map(|window| coordinates.physical_from_window(window))
+    };
+    Some(2.0 * project(centre)?.distance(project(edge)?))
 }
 
 /// A visible bubble must show the real flipbook registered for its archetype, through its own
@@ -606,6 +635,7 @@ fn record(world: &World, session: &Session, facts: FrameFacts) -> Result<Record,
         lights: facts.lights,
         combat_effects: facts.effects,
         source_pixel: facts.bubbles.source_pixel,
+        bubble_diameter_px: DiameterStats::of(&facts.bubbles.diameters_px),
         visible_units: facts.bubbles.visible,
         scene_roots: facts.roots,
         terrain_chunks: world

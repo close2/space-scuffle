@@ -1,0 +1,138 @@
+//! The previous-tick snapshot the clean-room layers 1–3 read (plan
+//! `2026-12-20-cleanroom-movement` D-3, §2.2 "Neighbour scan", WP-C2).
+//!
+//! # Responsibility
+//! Owns [`CleanroomSnapshot`]: one [`SnapshotBody`] per unit that takes part in movement and
+//! collides, in ascending entity id, holding what a neighbour may know about it — position,
+//! velocity, body radius, push priority, whether contact may move it at all, and the follow
+//! inputs of CR-§3.3 (mode, intent direction, want-speed) its [`CleanroomMemory`] carried out of
+//! the previous tick. Layers 1–3 read only this snapshot and the unit's own state, so per-unit
+//! decisions do not depend on the order units are visited in (CR-§3).
+//!
+//! # How it fits
+//! The tick entry ([`super::step`]) rebuilds the snapshot at the start of the clean-room movement
+//! phase, before any unit moves; it lives in the world's movement workspace and is not hashed
+//! (it is a pure function of hashed entity state and the catalog). The state class of CR-§3.3
+//! (hard, soft, follow) is derived from these fields by the steering layer (WP-C5); WP-C2 only
+//! captures the inputs. The neighbour grid (`movement::grid::BodyGrid`) is reused over these
+//! bodies from WP-C5 on.
+//!
+//! This file is **world-bound**: [`CleanroomSnapshot::rebuild`] reads the `SimWorld`; the body
+//! record itself is plain data.
+//!
+//! # Invariants
+//! - `bodies` is sorted by strictly ascending `id`.
+//! - A body is present exactly when its entity takes part in movement, does not pass through
+//!   units and is not a registered structure; its collision class is the one the movement layer
+//!   resolves (`movement::collision_class_of`).
+
+use super::memory::CleanroomMode;
+use super::CleanroomError;
+use crate::movement::{collision_class_of, MovementLayer};
+use crate::world::SimWorld;
+use sim_types::{CollisionClass, EntityId, PlayerId, SimScalar, SimVec2};
+
+/// One unit as its neighbours see it at the start of the tick.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SnapshotBody {
+    /// The unit.
+    pub id: EntityId,
+    /// Its owner: friend or enemy is decided by comparing owners.
+    pub owner: PlayerId,
+    /// Its collision class as the movement layer resolves it; only bodies of one class meet.
+    pub class: CollisionClass,
+    /// Its position at the start of the tick, world units.
+    pub position: SimVec2,
+    /// Its velocity at the start of the tick, world units per tick.
+    pub velocity: SimVec2,
+    /// Its body radius against other units, world units (`UnitArchetype::collision_radius`).
+    pub radius: SimScalar,
+    /// Its push priority between equal states (D-ε2, `UnitArchetype::push_priority`).
+    pub push_priority: u8,
+    /// Whether contact may never move it (Hold Position, immobile or unpushable,
+    /// `Entity::cannot_be_pushed`): mobility 0 in CR-§3.4.
+    pub immovable: bool,
+    /// Its mode out of the previous tick.
+    pub mode: CleanroomMode,
+    /// The direction it wanted to move last tick, a unit vector or zero.
+    pub intent_direction: SimVec2,
+    /// The speed it wanted last tick, world units per tick.
+    pub want_speed: SimScalar,
+}
+
+/// The previous-tick snapshot of every colliding unit, sorted by id.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CleanroomSnapshot {
+    bodies: Vec<SnapshotBody>,
+}
+
+impl CleanroomSnapshot {
+    /// The bodies, in ascending id.
+    #[must_use]
+    pub fn bodies(&self) -> &[SnapshotBody] {
+        &self.bodies
+    }
+
+    /// The body of `id`, if it is in the snapshot.
+    #[must_use]
+    pub fn body(&self, id: EntityId) -> Option<&SnapshotBody> {
+        self.bodies
+            .binary_search_by_key(&id, |body| body.id)
+            .ok()
+            .and_then(|index| self.bodies.get(index))
+    }
+
+    /// Replaces the snapshot with the colliding units of `world`.
+    ///
+    /// # Errors
+    /// [`CleanroomError::MissingArchetype`] for an entity whose archetype the catalog lacks. On an
+    /// error the snapshot is left empty, never partly filled.
+    // PERFORMANCE RATIONALE:
+    // Why: The snapshot is rebuilt every tick for every colliding unit.
+    // What: Clear and refill one retained vector instead of allocating a new one.
+    // Trade-off: The vector keeps its high-water capacity for the world's lifetime.
+    pub fn rebuild(&mut self, world: &SimWorld) -> Result<(), CleanroomError> {
+        self.bodies.clear();
+        let filled = self.fill(world);
+        if filled.is_err() {
+            self.bodies.clear();
+        }
+        filled
+    }
+
+    fn fill(&mut self, world: &SimWorld) -> Result<(), CleanroomError> {
+        let research = world.stance_research();
+        // The entity map iterates in ascending id, which is the snapshot's order.
+        for entity in world.entities.values() {
+            // A registered structure is no body (plan `2026-11-18-structure-contact` D-1): units
+            // meet it through its footprint, as they meet terrain.
+            if !entity.takes_part_in_movement()
+                || entity.passes_through_units()
+                || world.map.structures().contains_key(&entity.id)
+            {
+                continue;
+            }
+            let archetype = world
+                .catalog
+                .get(entity.unit_type_id)
+                .map_err(|_| CleanroomError::MissingArchetype(entity.id))?;
+            let layer = MovementLayer::from_mover(entity.locomotion(archetype).mover_type);
+            let class = collision_class_of((&world.catalog, research), entity, archetype, layer);
+            let memory = &entity.cleanroom;
+            self.bodies.push(SnapshotBody {
+                id: entity.id,
+                owner: entity.owner,
+                class,
+                position: entity.position,
+                velocity: entity.velocity,
+                radius: archetype.collision_radius,
+                push_priority: archetype.push_priority,
+                immovable: entity.cannot_be_pushed(),
+                mode: memory.mode,
+                intent_direction: memory.intent_direction,
+                want_speed: memory.want_speed,
+            });
+        }
+        Ok(())
+    }
+}

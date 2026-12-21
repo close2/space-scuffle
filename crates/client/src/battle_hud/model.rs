@@ -259,6 +259,7 @@ impl HudModel {
             buffer!("hud.view.warp_gates", view.warp_gates),
             buffer!("hud.view.forming", view.forming),
             buffer!("hud.view.ability_preps", view.ability_preps),
+            buffer!("hud.view.healings", view.healings),
             buffer!("hud.last_selection", self.last_selection),
             buffer!("hud.groups", self.groups),
             buffer!("hud.selected_types", self.selected_types),

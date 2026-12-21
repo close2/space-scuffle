@@ -290,7 +290,8 @@ pub const fn strike_ends(event: &CombatEventVisual) -> Option<StrikeEnds> {
         | CombatEventVisual::ProjectileVisual { ends, .. } => *ends,
         CombatEventVisual::BubbleShatter { .. }
         | CombatEventVisual::SplashVisual { .. }
-        | CombatEventVisual::SpellImpact { .. } => None,
+        | CombatEventVisual::SpellImpact { .. }
+        | CombatEventVisual::Teleport { .. } => None,
     }
 }
 
@@ -503,7 +504,8 @@ pub fn at_struck_surface_on_plane(
         }
         CombatEventVisual::BubbleShatter { .. }
         | CombatEventVisual::SplashVisual { .. }
-        | CombatEventVisual::SpellImpact { .. } => return (moved, None),
+        | CombatEventVisual::SpellImpact { .. }
+        | CombatEventVisual::Teleport { .. } => return (moved, None),
     }
     (
         moved,
@@ -700,7 +702,8 @@ pub fn hit_facing(event: &CombatEventVisual) -> Option<f32> {
         CombatEventVisual::ProjectileVisual { vel, .. } => Some((-vel[1]).atan2(-vel[0])),
         CombatEventVisual::BubbleShatter { .. }
         | CombatEventVisual::SplashVisual { .. }
-        | CombatEventVisual::SpellImpact { .. } => None,
+        | CombatEventVisual::SpellImpact { .. }
+        | CombatEventVisual::Teleport { .. } => None,
     }
 }
 

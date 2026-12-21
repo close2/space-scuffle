@@ -43,6 +43,7 @@ pub use sim_types::{SplashSpec, SplashZone, WeaponSpec};
 mod autocasts;
 mod bounce_validation;
 mod builders;
+mod cleanroom_rules;
 mod cliff_validation;
 mod collision_classes;
 mod creep_rules;
@@ -52,6 +53,7 @@ mod effects;
 mod factions;
 mod foundation;
 mod hangar_validation;
+mod healer_validation;
 mod holds;
 mod larva;
 mod merges;
@@ -74,6 +76,10 @@ mod validation;
 mod warp;
 
 pub use autocasts::AutocastRefusal;
+pub use cleanroom_rules::{
+    CleanroomRules, CleanroomRulesFile, MAX_ANCHORED_SLIDE_MILLI_PER_TICK, MAX_MOBILITY_PERMILLE,
+    MAX_MOVING_OVERLAP_PERMILLE,
+};
 pub use cliff_validation::CliffTraversalRefusal;
 pub use creep_rules::{CreepDecay, CreepMask, CreepRules, CreepSourceRule, MAX_CREEP_MASK_SIDE};
 pub use derivation::FactionDerivationError;
@@ -1309,6 +1315,7 @@ impl UnitCatalog {
         self.validate_death_spawns()?;
         self.validate_detonations()?;
         self.validate_salvages()?;
+        self.validate_healers()?;
         self.validate_morphs()?;
         self.validate_merges()?;
         self.validate_autocasts()?;

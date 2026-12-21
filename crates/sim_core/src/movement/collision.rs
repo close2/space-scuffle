@@ -395,10 +395,28 @@ impl SimWorld {
         }
     }
 
+    /// Plan `2026-12-20-cleanroom-movement` §2.1: under `Cleanroom` its layers 4 and 5 replace
+    /// the collision phase. Runs them and returns `true` under that pipeline, reporting a failure
+    /// (every layer before WP-C5) as a movement diagnostic, never answered by another pipeline's
+    /// contact; returns `false` under every other pipeline, which then runs its own.
+    fn resolved_cleanroom_contact(&mut self) -> bool {
+        let rules = self.catalog.movement_rules();
+        if !rules.contact().pipeline.runs_cleanroom() {
+            return false;
+        }
+        if let Err(error) = super::cleanroom::resolve_contact(self) {
+            self.report_movement_invariant(error.into());
+        }
+        true
+    }
+
     /// Phase 6: Resolve circle-circle collisions, engagement anchoring, and push priority.
     /// Direct phase callers must establish `validate_transport_links` beforehand;
     /// normal `step_into` establishes this precondition once for its phase sequence.
     pub fn resolve_collisions_and_push(&mut self) {
+        if self.resolved_cleanroom_contact() {
+            return;
+        }
         // PERFORMANCE RATIONALE:
         // Why: Map lookups by entity ID inside a pair loop are the slowest thing it could do,
         // and every pair of a 400-unit crowd passes through it each tick.
@@ -790,6 +808,8 @@ mod tests {
                     .iter()
                     .map(|body| body.id)
                     .collect(),
+                // Not in this test's list: its contact layer is a stub until WP-C5.
+                MovementPipeline::Cleanroom => return Err("Cleanroom has no body list yet".into()),
             };
             assert_eq!(ids.len(), 2, "{pipeline:?}, the two units: {ids:?}");
             assert!(!ids.contains(&structure), "{pipeline:?}: {ids:?}");

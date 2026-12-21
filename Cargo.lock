@@ -347,12 +347,15 @@ name = "asset_baker"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "bcdec_rs",
  "blake3",
  "clap",
  "image",
+ "ktx2",
  "rand 0.8.8",
  "rand_chacha 0.3.1",
  "ron",
+ "ruzstd",
  "serde",
  "serde_json",
  "sha2",
@@ -361,7 +364,9 @@ dependencies = [
  "sim_map",
  "sim_types",
  "tempfile",
+ "texture-compressor",
  "thiserror 2.0.21",
+ "zstd",
 ]
 
 [[package]]
@@ -510,6 +515,12 @@ name = "base64"
 version = "0.22.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "72b3254f16251a8381aa12e40e3c4d2f0199f8c6508fbecb9d91f575e0fbb8c6"
+
+[[package]]
+name = "bcdec_rs"
+version = "0.2.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8d521509f38a9ab0fce76656a0416161ee5d42c1eab6672b958391e2ac7a0e31"
 
 [[package]]
 name = "bevy"
@@ -2706,9 +2717,13 @@ dependencies = [
 name = "gate"
 version = "0.1.0"
 dependencies = [
+ "proc-macro2",
+ "quote",
  "ron",
  "serde",
  "serde_json",
+ "sha2",
+ "syn 2.0.119",
  "tempfile",
  "thiserror 2.0.21",
  "toml_edit 0.25.17+spec-1.1.0",
@@ -5084,6 +5099,7 @@ dependencies = [
  "rand_chacha 0.3.1",
  "ron",
  "serde",
+ "sha2",
  "sim_fixtures",
  "sim_map",
  "sim_types",
@@ -5377,6 +5393,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "06794f8f6c5c898b3275aebefa6b8a1cb24cd2c6c79397ab15774837a0bc5755"
 dependencies = [
  "winapi-util",
+]
+
+[[package]]
+name = "texture-compressor"
+version = "0.2.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bd995ac5e81d8ccf08cc8ac9fe0982f7c603b1619d732ab37fbf594a1ec67653"
+dependencies = [
+ "libm",
 ]
 
 [[package]]
@@ -6870,6 +6895,34 @@ name = "zmij"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
+
+[[package]]
+name = "zstd"
+version = "0.13.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b04655dc7bf4abd8ebe23dac6bef20fceea52a29ad19e37a4101b3951d7e8b45"
+dependencies = [
+ "zstd-safe",
+]
+
+[[package]]
+name = "zstd-safe"
+version = "7.4.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "df2575690b2a3eccad509fe7898cdde32a5afca06a06449ff4dcfb318c7b7281"
+dependencies = [
+ "zstd-sys",
+]
+
+[[package]]
+name = "zstd-sys"
+version = "2.2.0+zstd.1.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c3f4089cda6dda4dc43c43dd9f8964140064fd2f752f3da46c3a483c3c175160"
+dependencies = [
+ "cc",
+ "pkg-config",
+]
 
 [[package]]
 name = "zune-core"

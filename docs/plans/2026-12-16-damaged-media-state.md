@@ -460,6 +460,19 @@ is `assets/catalog/damaged_look.ron`, editable without a rebuild.
 - **O-6. Several damage stages** (light smoke, heavy smoke, fire). One clip exists; the `damaged` map could grow a
   stage key in a later format.
 - **O-7. A blend or cross-fade between undamaged and damaged clips.** Hard cut, as between states.
+- **O-8. WP1 builder (2026-12-17): the ledger still names states.** The `external_downloaded`, `downloaded` and
+  review lines keep their `state` field in WP1. The audit checks a damaged slice exactly as a state, so a damaged
+  slice whose origin cites a ledger line is reported `LedgerLineMismatch` ("it recorded another clip") until WP2's
+  hand-in writes the slot `damaged` there (§5.3). Until then a rejection of a damaged clip cannot be recorded, and
+  none is looked up. WP2 moves these lines to a `SliceKey` slot. Existing lines keep their bytes because a state's
+  stem is its slot's stem.
+- **O-9. WP1 builder (2026-12-17): audit reasons name a slice.** The per-slice `UnverifiedReason` variants carry
+  `slot: SliceKey` instead of `state: AnimState`. They print and serialise a state exactly as before (`Idle`) and a
+  damaged variant as `Damaged Idle` (`SliceKey::label`). `PublishedActionMissing` keeps its state.
+- **O-10. WP1 builder (2026-12-17): the companion's file handling is WP2's.** WP1 defines the companion's name
+  (`damaged_companion_name`, `<slug>.damaged`) and its validation (`FlipbookAtlasMeta::validate_companion`). Baking,
+  auditing and verifying a companion's files (paths with a dot) are WP2's, as are the memory plan's WP3
+  composition and its call to `validate_companion`.
 
 ## 12. Risks and stop rules
 
@@ -545,3 +558,151 @@ Smaller matches may keep them under both budgets. WP4 here reports the tier per 
 
 **A2.4 Order.** This plan's WP1 → the memory plan's WP1, WP-M1, WP2, WP1b, WP3 → this plan's WP2, WP3 → the memory
 plan's WP5 and WP-M3 → WP-O → WP4. The memory plan's §A2.8 has the full table.
+
+## As built: WP2 (branch `damaged-media-wp2`, 2026-12-17)
+
+Built on `damaged-media-wp1` (`7f71beaf`) with `media-memory-wp5` (`ac25a99b`; memory WP1, WP-M1, WP2, WP3, WP5)
+merged; the merge was a fast-forward (memory WP5 already held this plan's WP1). No sim file, catalog or shipped media
+changes; no paid call.
+
+- **Ledger (§5.3).** `LedgerEvent::ExternalDownloaded` carries `slot: SliceKey`, written under the key `state` as its
+  stem, so every existing line keeps its bytes and a damaged hand-in writes `"state":"damaged"` (`damaged_walk`, ...).
+  `LedgerEvent::damaged_clip`, `LedgerHistory::slice_clip` (damaged hand-ins folded per slug and base state);
+  `clip()` stays the state's clip only. `provenance::slice_origin_from_ledger` finds a slice's origin
+  (`veo_origin_from_ledger` is its state form); the strict audit compares the line's slot with the slice, so O-8's
+  interim `LedgerLineMismatch` for a handed-in damaged slice is gone. Review lines still name a state (O-8 stands for
+  rejections of damaged clips).
+- **Hand-in (§5.4).** `handin_media::clip_identity` returns `(slug, word, SliceKey)`: `<slug>_damaged` → `Damaged(Idle)`,
+  `<slug>_damaged_<word>` → `Damaged(state)` when `<slug>_damaged` is no catalog slug, else the old rule; a state
+  without a damaged variant, an unknown slug and an unpublished base state are refused; `damaged` is never
+  shortened. The keyframe rule accepts the clip's own word (`<slug>_damaged.png`) or Idle. `HandinKind::Damaged`.
+- **Bake.** `bake-unit-videos --damaged <clip>`, `--damaged-variant STATE=CLIP`, `--companion damaged`;
+  `--plates` and `--external-origin` take `SLICE=` keys (`damaged`, `damaged_<state>`; a morph is refused). The
+  new library module `damaged_bake` plans a bake with typed errors (`DamagedBakeError`): packed (every damaged base
+  state baked in the same run; the budget is `media_style.ron`'s, so `frames_per_state` counts every slice) or
+  companion (no state clips; the identity's manifest in the output directory with each base state, no packed
+  damaged slices and the same frame size; `per_slice` lowered to `composed_frames_per_state(identity slices,
+  companion slices)`, which the record keeps as `max_frames_per_state`, so `rebake` reproduces it). Slices are packed
+  states first in the command's old order (Idle, Constructing, Walk, Attack, Cast), then damaged variants.
+  `provenance::bake_slices_with_provenance` is the shared slice bake (the mode bake now calls it). `media::atlas_paths`
+  resolves `<slug>.damaged` for the bake, `provenance_path` and the placeholder installer; `media_paths` (catalog
+  identities, the client's loader) still refuses a dot. A slug's `per_clip` matte entry also covers its companion.
+- **Mode bakes** refuse a damaged slice: `mode_media::parse_mode_slice` (`ModeSliceError::Damaged`) parses `--slice`
+  and `--plates` of every mode command.
+- **Placeholders.** A packed damaged slice was already copied (manifest and record verbatim). `install` now also
+  copies a donor's companion `<donor>.damaged` as `<slug>.damaged` (PNG and KTX2 byte for byte, the manifest but for
+  its name, a placeholder record naming `<donor>.damaged`), checked with `validate_companion` against the donor's
+  manifest, never over a real companion, and removes a placeholder companion whose donor has none.
+  `placeholders::companion_problems` (run by `placeholders check`) reports a companion that is not such a copy.
+- **Re-bake** prints every slice (`MediaProvenance::slices`); WP1 had made its seams and frames companion-aware.
+- **Docs.** `docs/media/README.md` §7 "Damaged clips": names, the six steps of §9 as amended (companion bake), the
+  packed form, and what is not yet checked.
+- **Tests.** Unit: `damaged_bake` (packed budget, base and state rules, morph and Constructing/Die refused, the
+  companion's composed share, every companion refusal), `mode_media` (`parse_mode_slice`), `matte::spec` (companion
+  takes its identity's `per_clip`). `bake_integrity_tests`: a packed `--damaged` bake (layout, budget, provenance,
+  `rebake` byte-identical), a companion bake (identity untouched, `validate_companion`, composed frames, both KTX2s
+  with one content rectangle), refusals writing nothing. `handin_tests`: `<slug>_damaged` recorded with slot
+  `damaged` on its own keyframe, `<slug>_damaged_walk`, refusals (`damaged_construct`, unknown slug, `damage`,
+  `dam`), and the slot's own history. `placeholder_tests`: install carries a donor's companion, `check` clean, label
+  unchanged, idempotent, an edited copy reported, a removed donor companion removes the copy. `plates_tests` T-D1:
+  the fixture handed in as Idle and its time-reversed copy (a distinct clip with its own re-hashed plate set; the
+  strict audit rightly refuses two slices from one clip) as `<slug>_damaged`, baked packed with `--plates damaged=`,
+  the damaged origin citing its own line, `audit-media --strict` passing, and failing on a wrong damaged clip hash
+  (§6's media-audit subject, placed beside T-V1, whose bundle and hand-in it reuses).
+
+**Decisions (scope, recorded per charter §8):**
+- **The companion is the bake's default form for the owner (Amendment 1); the packed form stays.** Both are built;
+  `docs/media/README.md` §7 leads with the companion.
+- **Deferred to a follow-up package (WP2b, before the owner ships a companion):** `audit-media` and `verify-media`
+  do not yet read a companion's files (they audit catalog identities by `media_paths`; a companion needs its own
+  audit entry, the `validate_companion` check against its identity and its media references verified). `masters pin`
+  does not yet
+  refresh a placeholder companion's `donor_provenance_sha256` (re-run `placeholders install` after a pin).
+- **Companion composition (memory plan D-4) is not built here.** The baker side is ready: `encode-gpu`'s
+  `identity_members` takes `<slug>` and `<slug>.damaged` together, refuses different frame sizes, writes one
+  content rectangle for both (WP5) and enforces the composed-layer cap; `UploadFootprint::companion` and the tiers'
+  `damaged` flag exist in the client. What the client still needs: admission of `<slug>.damaged.*` (its own
+  manifest, provenance digest and KTX2 header, `validate_companion` against the identity), the composed array
+  (levels concatenated per mip, layers `N..N+M`), the composed manifest with the companion's slices shifted by `N`
+  into `damaged`, and the residency's per-tier choice of whether to read it. That is the memory plan's companion
+  follow-up and this plan's WP3 reads its result.
+
+## As built: WP2b (branch `damaged-companion`, 2026-12-17)
+
+Built on `damaged-media-wp2` (`188b488e`) together with the memory plan's companion composition (that plan's "As
+built: companion composition"). No sim file, catalog or shipped media changes; no KTX2 or companion under `assets/`
+(Q0241 (a) pending); no paid call.
+
+- **`audit-media` reads a companion's own files.** `media::read_companion_manifest` / `read_companion_media` /
+  `load_companion_media` read `<slug>.damaged` (named by `atlas_paths`; the manifest must name the companion and hold
+  damaged slices only, at least one); `media::has_companion` says whether any of its files exists.
+  `provenance::verify_companion_verdict` checks a companion as an identity is checked (record identity and format,
+  master citation, PNG and manifest hashes, slices against the manifest, no shared clips, no concept frames, and each
+  damaged slice's clip or media reference, ledger line under the identity's slug, plates, route and style generation)
+  plus `validate_companion` against the identity's manifest (`UnverifiedReason::CompanionInvalid`). A placeholder's
+  companion is checked against its donor's companion and listed by its identity's entry (`check_placeholder` now
+  resolves atlases with `atlas_paths`). The report (format 5) has `companion_entries`; `--strict` fails on a
+  companion with any reason, a placeholder companion is `InterimPlaceholder` only while its donor's companion is
+  `Verified`, and `placeholder_problems` (so `placeholders check`) reports a placeholder companion that is not. The
+  CLI prints one line per companion.
+- **`verify-media`** already selected every record in the textures directory, the companion's included, and its
+  re-bake reproduces a companion from its record; T-D2 now proves it (two atlases with media, both re-baked byte for
+  byte).
+- **`masters pin`** already refreshed every placeholder whose donor record it rewrote, by name, and a placeholder
+  companion's donor is `<donor>.damaged`: pinning the donor's companion refreshes the placeholder's companion and
+  leaves the placeholder's own record as it was (unit test `pinning_a_donor_companion_refreshes_the_placeholder_companion`).
+  The deferral note of WP2 was too cautious; no code change was needed.
+- **Tests.** `plates_tests` **T-D2**: the hand-in of T-D1 (now the shared helper `hand_in_idle_and_damaged`) baked as
+  the identity and `--companion damaged`, both with `--media-source`; the strict audit passes with the companion
+  `Verified`, the report lists it; `verify-media --rebake` passes for both atlases; a wrong companion clip hash and an
+  identity manifest without the base state each fail the strict audit naming the companion. `media` unit test (the
+  companion manifest rules), `masters` unit test above. `placeholder_tests::install_carries_the_donors_damaged_companion`:
+  its donor-companion fixture cites the Idle clip's ledger line for a damaged slice, which the audit now rightly
+  reports unverified, so the test asserts that the placeholder companion is reported (and the identity's label stays).
+- **Docs.** `docs/media/README.md` §7 "What checks a companion" replaces the "Not yet" paragraph.
+
+The client switch (WP3: `damaged_look.ron`, the latch, the lanes) is not built; it reads the composed manifest's
+`damaged` map that the memory plan's companion composition now binds.
+
+## As built: WP3 (branch `damaged-media-wp3`, 2026-12-17)
+
+Built on `damaged-companion` (`f72fa3b4`: this plan's WP1, WP2, WP2b and the memory plan's WP1–WP5 with companion
+composition). Presentation only: no sim crate, snapshot, checksum or golden changes; no media, KTX2 or companion
+under `assets/` (no shipped identity has a damaged clip yet, so the shipped game looks unchanged until WP-O).
+
+- **Data (D-5).** `assets/catalog/damaged_look.ron` as §D-5 (`enter_below: 0.333`, `leave_at: 0.40`, format 1).
+  `client::damaged_look` holds `DamagedLook` (a `Resource`), its typed `DamagedLookError` (read, parse, version,
+  non-finite, order) and `DamagedLookPlugin`, a startup loader on the `bubble_optics.ron` pattern (a failure is logged
+  and ends the app with an error; no default). `ClientAppPlugin` installs it.
+- **Latch and shown slice (D-3, D-4).** `flipbook_clock::damaged_look(previous, ratio, rule)` is the latch
+  (`None`/`false`: `ratio < enter_below`; `true`: stays until `ratio >= leave_at`; NaN never changes it);
+  `shows_damaged`, `shown_slice` and `ShownDamage` (latch + shown) pick the damaged variant only when the atlas has
+  it. `FlipbookPhase` gains `damaged` and `shows_damaged`; `observed_shown` keeps `since` while action, stance and
+  shown slice last, so a latch change on a state without a damaged clip restarts nothing. `battle_lanes` plays
+  `shown_slice` (the Attack-without-swing loop now plays the shown slice too, `attack_loop_lanes`);
+  `scene_lanes_shown` is `scene_lanes` with the choice (the portrait, swarm and attack snapshots keep `scene_lanes`,
+  O-3).
+- **Where.** `LiveBubbleFrame::new` latches every live record from `damage_look_ratio()`, so remembered structures
+  (records of the presented snapshot) follow their record's ratio; a new, reused or rebound bubble starts from no
+  previous latch. The Lab preview's `PreviewPhase` gains the same two fields; `PreviewFrame::actor` latches each
+  actor from its preview record (the `hp_ratio` slider acts on the selected actor). Both systems read
+  `Option<Res<DamagedLook>>`: an app without the plugin (test harnesses that do not install it) has no rule and never
+  latches; the client app always has it or has exited.
+- **Mode atlases (O-2).** No client code was needed: every mode atlas must hold both morphs
+  (`required_mode_slices`), and `FlipbookAtlasMeta::validate` (WP1) refuses a damaged slice beside morphs, so
+  admission refuses such an identity with `MediaLoadError::Metadata`; a test proves it.
+- **DESIGN.md.** §4 "Bubble and dome rendering" row names the damaged clip (DESIGN.md §3 has no presentation row;
+  the §4 presentation row is meant); bug register row B-391, status "Deviation, recorded", lists D-6's five minor
+  deviations.
+- **Tests.** Unit: `flipbook_clock` (latch at, below and above both edges from new and existing phases, NaN;
+  `shows_damaged` only with a damaged slice; `since` restarts on a shown-slice change only; `battle_lanes` and
+  `scene_lanes_shown` play the damaged slice), `damaged_look` (shipped file from the runtime path; missing file, bad
+  syntax and unknown field, version, order and range, non-finite). `runtime_media_tests`: a temp bundle with a packed
+  damaged Idle is admitted with the slice registered, and no shipped manifest has one; a mode atlas with a damaged
+  slice refuses its identity. `battle_flipbook_tests::a_hit_unit_shows_its_damaged_idle_and_turns_back_when_healed`
+  (skirmish from a fixture root whose harvesters' manifests carry a damaged Idle copied from their Walk slice,
+  `support/fixture_root.rs::root_with_damaged_idle`; life set through `world_mut`): damaged Idle below the threshold,
+  kept in the band, undamaged Walk while walking damaged, undamaged at `leave_at`; a structure without a damaged
+  slice latches but keeps its slice. `lab_scene_tests::the_life_slider_below_the_threshold_shows_the_damaged_slice`.
+  `sync_steady_state_tests` and `sync_allocation_count_tests` are unchanged (the latch adds two `bool`s written with
+  `set_if_neq`; no allocation).

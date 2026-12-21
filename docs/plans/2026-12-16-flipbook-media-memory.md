@@ -581,6 +581,38 @@ default text (c) updated. Summary:
 - **R-4. Bevy 0.15's compressed-array support** (data order, mip upload of BC arrays): WP2's GPU test is the check; if
   Bevy cannot upload a BC7 array with mips, stop and report with the error.
 
+## As built: WP1 (branch `media-memory-wp1`, 2026-12-17), stopped at S-1
+
+WP1's code is built; its conversion of the shipped atlases is **stopped by S-1**: 150 of 153 atlases miss D-7's
+bars (evidence `docs/evidence/2026-12-16-flipbook-media-memory.md` §4). No KTX2 is committed under `assets/`, and the
+shipped-set test of §7 (`media_tests.rs`) is not added; both wait for the amendment that answers the stop. Composes
+with the damaged-media format (`damaged-media-wp1`, `7f71beaf`, merged here): a companion `<slug>.damaged` is an atlas
+like any other to `encode-gpu`, and its layer count is its manifest's `total_frames`.
+
+- **D-1, D-6:** `asset_baker::frame_budget` (`AtlasFrameBudget`, `MAX_ATLAS_FRAMES` = 256): `media_style.ron` gains
+  `frame_budget: (per_slice: 24, max_per_atlas: 256, trim_margin_mip: 3)`, validated on load; `FrameSpec` carries the
+  budget; `frames_per_state` is `min(per_slice, max_per_atlas / slices)`; the strip-height check became a layer check;
+  provenance records the budget used. `MAX_ATLAS_STRIP_HEIGHT` now bounds only effect textures. The loop and mode
+  cross-fade checks use the budget. **verify** (D-1): a 512 × 49,152 px strip of 96 frames bakes and `image` 0.25
+  decodes it within its default limits (`a_96_frame_strip_bakes_within_the_layer_limit`).
+- **§10 verify:** `rebake` could not take a frame override; WP1 adds `rebake --frames N`. Without it a re-bake keeps
+  the record's own `max_frames_per_state` (`rebake::rebake_budget`), so approved atlases keep their frames and
+  `--changed-only` does not see a budget change.
+- **D-2:** `asset_baker::gpu_texture` (`ktx2_file` writer and strict reader, `mips` premultiplied-linear box chain
+  to 4×4 and the D-3 rectangle, `bars` BC7 decode and D-7 measures); `encode-gpu --unit <atlas> | --all [--check
+  [--exact] [--report] [--sheet]]`; `bake-unit-videos`, `rebake` and `bake-mode-videos` write the KTX2;
+  `placeholders install` copies the donor's (or removes a stale one). `ss.content_rect` holds the whole frame until WP5.
+  **Encoder:** `texture-compressor` 0.2.4 (MIT OR Apache-2.0), BC7 `Quality`, colour under alpha 0 not scored;
+  `intel_tex_2` was dropped because its prebuilt kernels need the C++ runtime at link time (evidence §4). The crate is
+  deterministic across machines, so `--check --exact` compares bytes anywhere (**verify** of D-2: two full encodes on
+  one machine gave identical level data). **Zstandard:** 79.0 % saved, so on (libzstd level 19); the `ktx2` crate and
+  `ruzstd`, which Bevy's loader uses, read the files in a test. Data format descriptor: `KHR_DF_MODEL_BC7` (134), sRGB.
+- **D-7 measurement:** run once over all 153 atlases, bars judged per atlas over all frames pooled. 150 miss; the
+  median atlas has colour 39.0 dB, alpha 37.3 dB and a largest alpha error of 86. BC7 from a second encoder
+  (`intel_tex_2 alpha_slow`) is no better, and even BC4 alpha alone misses the alpha bars on the probe atlas
+  (43.4 dB, 26), so the bars, not the encoder, decide: the amendment must change the bars or the format (open
+  question in the hand-back of this WP).
+
 ---
 
 ## Amendment 1 (orchestrator, 2026-12-17): S-1 answered: play-scale perceptual bars for BC7, a per-identity RGBA8 fallback, run once
@@ -724,6 +756,32 @@ header as before. `NoBlockCompression` still stops presentation when any admitte
    the verifier. If it fires, commit code and evidence only and hand back with the report.
 
 Q0237 (d) still stands: the owner looks at both sheets before WP2 merges.
+
+### A1.6 As built (branch `media-memory-wp1`, `b2d5558b`, 2026-12-17): S-1′ fired
+
+- **Code (§A1.5 step 2):** `gpu_texture::perceptual` (CIEDE2000, CIELAB, footprint, P1 histograms, P2 box maxima,
+  P3 shimmer, `D7_PRIME_BARS`, misses in a fixed order), `gpu_texture::sampler` (the CPU trilinear sampler),
+  `ktx2_file::TextureFormat` (BC7 sRGB or RGBA8 sRGB, with the RGBSDA descriptor), `gpu_texture::encode_identity`
+  (an identity is `<slug>` and its `<slug>.<kind>` companions; all BC7, or all RGBA8 with `ss.fallback` = the first
+  missed bar, prefixed `<atlas>: ` on the other members), `check_atlas` with the format rule, identity uniformity and
+  D-7′ (RGBA8 must equal the master's chain), `encode-gpu --report` in both modes and `--play-sheet`.
+- **Tests (step 3):** unit tests for the 34 Sharma pairs, the hand-computed 4×4 trilinear case, histogram
+  percentiles and order-independent merging, halos, and the RGBA8 container; `bake_integrity_tests.rs`: a hard alpha
+  edge over saturated stripes passes or falls back consistently, an identity whose companion misses falls back as a
+  whole (a mode atlas is untouched; `--exact` re-derives the decision), mixed identities and an RGBA8 file without
+  `ss.fallback` (or BC7 with it) are refused. The shipped-set test is not added (S-1′).
+- **Run (step 4):** all 153 atlases miss D-7′ (P1 and P2 everywhere, P3 nowhere), so all 153 would fall back,
+  including the three opaque atlases. S-1′ fired: nothing under `assets/` is committed. Evidence §5; the owner's
+  play-scale sheet and animations are in `~/scratch/media-memory-wp1/run3/play-sheet/`. With every atlas falling back,
+  option (c) is option (d), so the owner's choice (Q0240) is between (d) and a change of the bars or the format.
+
+**Diagnosis after S-1′ (2026-12-17; evidence §6).** The BC7 pipeline has no bug: `texture-compressor` 0.2.4 at Quality
+matches `bc7enc_rdo` and `bc7e` at their highest levels (opaque 45 dB, alpha about 38 dB), and all three miss P1 and P2
+by the same margins. The D-7′ bars are stricter than any BC7 encoder reaches, particularly at mips 1–5. Three ways
+forward, for the owner via Q0240: RGBA8 (S-1′ as fired); new bars registered before any new measurement and calibrated
+on frames outside the shipped set; BC7 for mips 0–1 with RGBA8 below (about 94 % of the texels compressed). One doc
+error found and fixed: `gpu_texture::ENCODER` claimed every texel's colour is scored, but transparent texels are not
+(`IgnoreTransparentColour`) and decode black; no behaviour changed.
 
 ---
 
@@ -892,7 +950,7 @@ Columns of each row:
 The sheet also carries 2-second side-by-side animations (24 fps, D-8 blending) of the 8 most-changed rows. Its index
 lists the reported D-7 and D-7′ numbers of each row.
 
-**Acceptance.** The owner answers [Q0241](../questions/open/0241-bc7-sheet-history-and-small-gpus.md) (a). Until then
+**Acceptance.** The owner answers [Q0241](../questions/closed/0241-bc7-sheet-history-and-small-gpus.md) (a). Until then
 the game does not switch: no KTX2 is committed under `assets/`, and WP2 does not merge to `main`. The code of WP2,
 WP3, WP-M1 and WP4 may be built and merged meanwhile, on fixtures, as long as it does not make the client read
 shipped KTX2s.
@@ -1039,7 +1097,7 @@ records; audited `InterimPlaceholder`, labelled in the client).
 - **Q0240** moves to `closed/`. Its resolution: answered by the owner's Q0237 (b) and (d) (2026-12-17). The answer is
   option (e): BC7 everywhere; D-7 and D-7′ are reported only; the owner's look at the sheet is the acceptance; the
   RGBA8 fallback applies only to identities the owner names. This is Amendment 2 §A2.3.
-- **[Q0241](../questions/open/0241-bc7-sheet-history-and-small-gpus.md)** asks three things:
+- **[Q0241](../questions/closed/0241-bc7-sheet-history-and-small-gpus.md)** asks three things:
   - (a) the owner's look at the sheet (accept, accept except named identities, or reject). Default: nothing switches
     until answered.
   - (b) rewrite the game repository's history to drop the old PNG blobs. Default: no.
@@ -1106,3 +1164,519 @@ records; audited `InterimPlaceholder`, labelled in the client).
   at 48 frames, and masters in the media repository.
 - **§12.** Q0237 is answered as above. Q0240 is closed by it, and Q0241 is open.
 - **§13 O-5** (reading the device's memory) is reopened as Q0241 (c) and stays out of scope by default.
+
+### A2.11 As built (branch `media-memory-wp1`, 2026-12-17): §A2.9 steps 1–5
+
+- **Merge (step 1):** `plan-media-memory-a2` merged with the three expected conflicts resolved as §A2.9 says (§A1.6
+  kept before Amendment 2; this branch's README row with WP1's as-built words appended; Q0240's open file deleted).
+- **Code (step 2):**
+  - `gpu_texture::GpuFormatPolicy` reads `media_style.ron`'s new `gpu_format: (rgba8: [])`; `encode_identity` writes an
+    identity RGBA8 with `ss.fallback = "owner"` exactly when the list names its own atlas or a companion, otherwise
+    BC7, whatever D-7′ says. `check_atlas(dir, atlas, policy, measure)` refuses an RGBA8 file the owner did not name,
+    a BC7 file of a named identity, and any `ss.fallback` other than `owner`; it no longer fails on D-7 or D-7′
+    (`GpuTextureError::Bars` is gone). An `--all` run refuses a list naming an atlas the directory does not hold.
+  - `ss.source_png_blake3` became `ss.source_png_sha256` (the provenance's `atlas_sha256`).
+  - `frame_budget.per_slice` is 48. `AtlasFrameBudget::composed_frames_per_state(slices, companion_slices)` and
+    `composed_layers(&[layers])` implement §A2.1; `encode_identity` refuses an identity whose atlases hold more than
+    `max_per_atlas` layers together (`GpuTextureError::Budget` with `FrameBudgetError::ComposedLayers`). The bakes keep
+    calling `frames_per_state(slices)` (no companion exists yet); the damaged-media bake (its WP2) passes its companion
+    slices to `composed_frames_per_state`. **Decision (scope):** the cap is enforced at the GPU encode every bake runs,
+    not inside the PNG bake, so a companion baked later than its identity is refused at the same step.
+  - `perceptual::AtlasSums` records each frame's change (the exact 99th percentile of ΔE₀₀ over the mip-0 footprint
+    over sRGB 128; `PerceptualReport::changes`), and `perceptual::most_changed` ranks frames, one per atlas, ties by
+    atlas name then frame. `--report` appends the full per-frame ranking.
+  - `encode-gpu --owner-sheet <dir>` (`gpu_sheet::write_owner_sheet`) renders §A2.3's sheet from the written KTX2s:
+    8 seeded identities (seed 237, two per faction, middle frame) and the 8 most-changed frames, each with columns
+    (1) checkerboard pair at 512 px, (2) mid-grey pair, (3) the play-scale pair at 262/58/19 px with 4× magnification,
+    (4) a ΔE₀₀ heat map on a fixed 0–10 scale with its legend; animations of the most-changed rows; `sheet.md`.
+    **Decision:** "the terrain's mid tone" is sRGB 128, as in run3's play-scale sheet.
+  - `encode-gpu --check --exact` re-encodes without measuring (`EncodeOptions::measure = false`).
+- **Tests (step 3):** `bake_integrity_tests.rs`: the shipped 48-frame default and the cap with a companion; the
+  SHA-256 key equal to the master's digest; a stale digest refused by the key's name; an unlisted noise atlas stays BC7
+  and its check reports the retired misses without failing; an owner-named companion makes its identity RGBA8 as a
+  whole (a mode atlas untouched), and unlisting, a named BC7 file, a bare or foreign `ss.fallback` and a mixed identity
+  are refused; 4 slices + companion = 240 layers accepted, 264 refused. Unit tests: the cap, the exact percentile, the
+  ranking's one-per-atlas and tie order, the per-frame change, the heat map's scale and footprint. The S-1′ tests
+  (fallback on a missed bar) are removed. `plates_tests`' fixture atlas pin is re-recorded: the fixture bake now keeps
+  48 frames per slice.
+- **Run (step 4) and evidence (step 5):** evidence §7. Run once on `72aeaf82`, nothing tuned: all 153 atlases BC7
+  (335.9 MiB on disk, 1599.3 MiB of levels), `check --exact` passes 153, owner sheet for Q0241 (a) written.
+
+
+## As built: WP2 (branch `media-memory-wp2`, 2026-12-17)
+
+WP2 as amended by Amendment 2 (§A2.3 GPU reference, §A2.4 admission by `ss.source_png_sha256`). No shipped KTX2
+exists yet, so every test encodes a temporary file with WP1's encoder and writer
+(`crates/client/tests/support/gpu_file_fixture.rs`); nothing is written under `assets/`. Per §A2.3 the branch does
+not merge to `main` before WP1b.
+
+- **Admission** (`asset_baker::gpu_media`, new): `read_unit_gpu_media` reads the manifest (`media::read_unit_manifest`,
+  split out of `read_unit_media`), the provenance record and the KTX2 header only, and `check_header` refuses, in
+  order: a missing key, `ss.format` ≠ 1, `ss.source_png_sha256` ≠ the record's `atlas_sha256` (string compare; the
+  PNG is neither read nor hashed), a layer count ≠ `total_frames`, the fallback rule (RGBA8 only with
+  `ss.fallback`), a content rectangle or level-0 size other than the whole frame, a chain other than the full one,
+  and device limits. Each is a `GpuMediaError` inside the new `MediaLoadError::GpuTexture` (boxed).
+- **Client** (`client::media`): an atlas (identity or mode atlas) with `<name>.ktx2` is admitted from it alone and
+  never from its PNG; one without keeps the PNG path until WP1b (the summary line counts both: "Atlases: N from GPU
+  files, M decoded from PNG masters"). `gpu_texture_array` builds a render-world-only `Bc7RgbaUnormSrgb` (or RGBA8
+  fallback) array with every level, interleaving the file's level-major data into the layer-major order Bevy 0.15
+  uploads, with a trilinear sampler (`atlas_sampler`). Copies of one master share one upload (`SharedAtlases` keyed
+  by master SHA-256 and frame split). `MediaDevice` carries limits and `TEXTURE_COMPRESSION_BC`; a BC7 file on an
+  adapter without BC uploads nothing and records `ClientMediaError::NoBlockCompression`. `load_registry` is public
+  so the device rule is tested. `AtlasSource.png_digest` became `origin: AtlasOrigin` (`Png { blake3 }` or
+  `Ktx2 { master_sha256 }`); the audit record gains `master_sha256` (omitted from JSON when absent).
+- **Lab portrait:** a copy needs equal formats, so the portrait holds one image per atlas format in use
+  (`LabPortrait::with_formats`; a BC7 portrait is whole zero blocks).
+- **CPU readers** (`client_diagnostics` runtime capture, shell-order audit) still read the PNG and accept a `Ktx2`
+  origin by the PNG's SHA-256 (WP-M2 moves them off the PNG).
+- **Tests:** `gpu_media` unit tests (each refusal; trimmed rectangle refused); `client::media` unit test of the
+  layer-major layout; `lab_portrait` per-format test; `runtime_media_tests.rs`: admission without a PNG as BC7 with
+  its chain, stale master / layer count / fallback rule as typed failures with the PNG present and unused, and no BC
+  ⇒ `NoBlockCompression` with nothing uploaded; `media_alpha_gpu_tests.rs`: an offscreen child uploads a 64-texel,
+  3-layer BC7 file through the production path and samples it with `textureSampleLevel` at 216 points over every
+  layer and level; every sample equals the CPU decode under `gpu_texture::sampler` within 2/255 (composited over
+  sRGB 128). Green on radv (RX 580) and lavapipe; a deliberate level-major upload fails it by 255 levels. R-4 is
+  thereby answered: Bevy 0.15 uploads BC7 arrays with mips.
+
+**Decisions (scope, recorded per charter §8):**
+- The shader's rectangle mapping moves to WP5, with the trim that needs it; until then admission refuses any
+  rectangle other than the whole frame (`GpuMediaError::ContentRect`), so nothing is drawn wrongly.
+- The RGBA upload path from PNG masters stays for atlases without a GPU file until WP1b commits the converted set
+  (removing it now would leave every shipped identity without media); a GPU file present always wins, with no
+  fallback to its PNG.
+- The client uses the baker's strict reader (`ktx2_file::read`, libzstd) rather than a second `ktx2` + `ruzstd`
+  reader: one implementation of the format, already cross-checked against the `ktx2` crate in the baker's tests.
+- The GPU check samples at chosen levels of detail instead of reading a drawn bubble, whose level is set by its
+  screen size; the bubble shader's `textureSample` of the atlas binding is unchanged.
+- Audit records of GPU files report no alpha range (no CPU decode at startup).
+
+## As built: WP3 part 1 (branch `media-memory-wp3`, 2026-12-17): budget, tiers, working-set rule
+
+WP3 as amended by Amendment 2 (§A2.5 ladder, §A2.2 table), built on `media-memory-wp2`. Like WP2 it does not merge to
+`main` before WP1b (§A2.3); nothing reads a shipped KTX2 (none exists), and every test uses fixtures.
+
+- **`assets/catalog/media_budget.ron`** exactly as §A2.5 (4096 MiB default, presets `4gib` and `2gib`, the five
+  tiers). **`client::media_budget`**: the strict loader (`MediaBudgetFile::load`/`parse`: unreadable file, parse
+  error, unknown field, `format_version` ≠ 1, a zero budget or preset, an empty ladder, a duplicate tier or preset
+  name are each a `MediaBudgetError`); `MediaBudget::resolve` against the command line (`BudgetSelection`: an unknown
+  preset or tier, both `--media-budget` and `--media-budget-mib`, or `--media-budget-mib 0` are typed errors);
+  `MediaBudget::choose` sums each tier's bytes from `AtlasFootprint`s (KTX2 level sizes from `first_mip` down,
+  `ktx2_file::level_bytes`; a companion only under a `damaged` tier) and takes the forced tier, else the first that
+  fits, else the last (`TierChoice::fits == false`); a tier starting beyond a GPU file's chain is
+  `FirstMipBeyondChain`; `MediaBudget::summary` is the media summary line ("Media tier full_without_damaged (from mip
+  0, no damaged clips): 3.24 of 4.00 GiB (4gib).", with "; no tier fits, the driver pages" or "(forced by
+  --media-tier)").
+- **Command line:** `client --media-budget <preset> | --media-budget-mib <n> [--media-tier <name>]`
+  (`run_app_with_media_budget`); the graphical app loads and resolves the file at startup, so a bad file or name stops
+  startup with `ClientStartupError::MediaBudget`, and inserts `MediaBudget` as a resource.
+- **`client::media_working_set`**: `WorkingSet::of_factions` (every archetype of the factions, closed under
+  `created_units`), `loadout_factions` (a loadout's town hall and units resolved through the catalog; an unknown slug
+  is `UnknownLoadoutIdentity`), `WorkingSet::catalog_by_faction` (§A2.2's faction-by-faction walk).
+  `CommittedBattleMetadata::factions` holds a session's factions (`from_definition`, and `playtest_metadata`, which
+  now takes the unit catalog).
+- **Footprints at admission:** each admitted atlas (identity, mode atlas, concept) records its upload key (origin
+  digest and frame split, as `SharedAtlases` shares uploads) and footprint, from the KTX2 header or, for an atlas still
+  decoded from its PNG master, one RGBA8 level with no chain (it costs that level in every tier).
+  `ClientMediaStatus::working_set_uploads(set)` counts each shared upload once, with the concept control;
+  `working_set_tier(set, budget)` is the tier.
+- **Tests:** `media_budget` unit tests (the shipped file; each bad file; the command line; §A2.2's table on synthetic
+  headers: the largest match at 48 frames, 9,952 default layers and 86 companions of 48, untrimmed 512 px and
+  trimmed 360 px, picks `full`/`full_without_damaged` under `4gib` and `full_without_damaged`/`half` under `2gib`,
+  each within 0.02 GiB of the table; at, one byte below and far below the budget; forcing; repeatability; a chain too
+  short; a PNG atlas); `media_working_set` unit tests on the shipped catalog; `main.rs`'s flag test;
+  `runtime_media_tests::a_working_set_tier_is_chosen_from_the_gpu_file_headers` (a 16-texel BC7 fixture: 21, 5 and 1
+  blocks a layer at mips 0, 1 and 2).
+
+**Not built yet (WP3 part 2; scope decisions recorded per charter §8):**
+- **Residency** (startup uploads nothing; the session's working set is uploaded at its tier when it starts and
+  released when it ends; the Lab's working set). Design and the Bevy constraint it must respect are in the finisher's
+  notes (`~/scratch/media-memory-wp3/STATE.md`): an atlas image is `RENDER_WORLD`-only, so it leaves the main world's
+  `Assets<Image>` once uploaded and `Assets::remove` cannot free it; the GPU texture is freed only when every strong
+  handle is dropped. Until part 2, every admitted atlas is still uploaded at startup, and the tier is computed but
+  not applied, so no summary line claims one.
+- **Companion composition** (D-4): needs the damaged-media plan's WP1 format (`SliceKey::Damaged`, the `damaged`
+  maps), which is on branch `damaged-media-wp1` and not on `main` or this branch. `UploadFootprint::companion` and
+  the `damaged` tier flag are in place; admission of `<slug>.damaged` files, the composed array and the shifted
+  manifest follow once that format is merged.
+- **Catalog-cycling tests** walking faction by faction with an upload-bytes assertion (§A2.2), and `DESIGN.md`'s
+  presentation row: with residency, since only then does a test hold one working set at a time.
+- **Neutrals:** every archetype has a faction (`UnitArchetype::faction` is not optional), so "identities without a
+  faction" is the empty set today; `derived_from` needs no rule of its own, since a derived faction's identities are
+  its own archetypes and copies of one master already share one upload.
+
+## As built: WP3 part 2 (branch `media-memory-wp3`, 2026-12-17): residency
+
+Built on part 1 to the finisher's design (`~/scratch/media-memory-wp3/STATE.md`). Like WP2 and part 1 it does not
+merge to `main` before WP1b (§A2.3); every test uses fixtures, and on a bundle without GPU files (today's `main`)
+nothing changes: PNG atlases are uploaded at startup as before and residency has nothing to do.
+
+- **Admission uploads no GPU file** (D-4). `load_registry` reads and checks each GPU file's manifest, provenance
+  record and header and records its upload key and footprint; the registry holds its manifest but no texture.
+  `Admitted` keeps the upload key instead of a handle; `ClientMediaStatus::require` answers an admitted identity
+  whose upload is not resident with the new `ClientMediaError::NotResident { slug }`, so a context that shows an
+  identity outside its working set fails loudly. PNG atlases are uploaded at admission and are resident for the
+  app's lifetime (the interim path until WP1b).
+- **`client::media::residency`** (new child module of `media`). `ClientMediaStatus::apply_working_set(set, budget,
+  registry, images)` chooses the tier (`working_set_tier`), releases every resident GPU upload the set does not
+  need (all of them when the tier changed), and uploads the missing ones: the file is read and checked again, its
+  master compared with the admitted one (`BindingChanged` otherwise), the levels finer than the tier's `first_mip`
+  dropped (width and height halved per level), and the array bound in every registry slot that shares the upload
+  (identity, concept and mode-atlas slots; `atlas_sources`). Releasing drops every handle the status and the
+  registry hold. The tier's line (`MediaBudget::summary`) is appended to the admission summary. A failure is
+  `ClientMediaError::Budget` (new, `FirstMipBeyondChain`) or the file's `Unavailable`.
+- **`apply_media_residency_system`** derives the requested factions each frame: the `BattleSession`'s
+  `metadata.factions`, the factions of the Lab lineup's shown identities (`LAB_LINEUP_SLOTS`, new constant) while
+  the Visual Lab tab is open, and the swarm stress test's identity (`swarm_archetype`, now shared with
+  `sync_swarm_stress_system`) while it runs. They are gathered into a retained vector, sorted and compared with the
+  applied ones, so steady state allocates nothing; a working set is built and applied only when they or the budget
+  change. It runs after `BattleSet::CommitSession` and before `BattleSet::AdvanceTicks` in the game, before the
+  tick driver and the Lab and swarm systems in the headless check, and before `AdvanceTicks` in the editor's
+  playtest. Reading the session resource instead of hooking `commit_battle`, the playtest start and the Lab keeps
+  every start path covered without touching them, and test harnesses without the system are unaffected on PNG
+  bundles.
+- **Budget in every app:** `setup_bubble_assets_system` loads the shipped `media_budget.ron` (default selection)
+  when the bundle has GPU files and no `MediaBudget` was inserted (headless check, editor, tests); a bad file is
+  the status's failure.
+- **Lab portrait:** sized and formatted from the admitted footprints (`largest_admitted_frame`,
+  `admitted_formats`), since GPU atlases are not resident at startup; a tier from mip 1 copies a smaller frame
+  into the same portrait.
+- **Bevy constraint verified:** `a_tier_from_mip_one_…` and the catalog walk run Bevy's asset tracking
+  (`AssetPlugin`, `init_asset::<Image>`) and assert that a released atlas leaves `Assets<Image>` on the next update;
+  in the client the render world then drops its `GpuImage`. A material that still binds a released atlas keeps it
+  until its bubble is despawned.
+- **Tests** (`runtime_media_tests.rs`): `cycling_the_catalog_faction_by_faction_keeps_one_working_set_resident`
+  (every shipped identity as a 16-texel BC7 fixture naming its own master; startup uploads none; for each faction
+  of `WorkingSet::catalog_by_faction` every identity is presentable, one upload per distinct atlas is resident,
+  the uploaded bytes equal the tier's count and are within the budget, the previous faction's unshared uploads are
+  freed, and identities outside the set that share no upload are `NotResident`);
+  `a_tier_from_mip_one_uploads_from_the_second_level_and_a_tier_change_re_uploads` (8 texels, 2 levels, summary
+  "Media tier half (from mip 1 …) (forced by --media-tier)"; the same set and tier upload nothing; a tier change
+  re-uploads and frees the old array); `the_residency_system_follows_the_lab_tab_and_is_idle_in_steady_state`; the
+  WP2 admission test now checks that startup uploads nothing and the upload follows the working set.
+  `sync_steady_state_tests`, `system_ownership_tests` and the client's library tests are unchanged and green.
+
+**Decisions (scope, recorded per charter §8):**
+- **Companion composition (D-4) is deferred.** It needs the damaged-media plan's WP1 format (`SliceKey::Damaged`
+  and the `damaged` maps, branch `damaged-media-wp1`), which is on neither `main` nor this branch.
+  `UploadFootprint::companion`, the tiers' `damaged` flag and the residency's per-key upload are in place; admission
+  of `<slug>.damaged` files, the composed array (levels concatenated layer-major as `gpu_texture_array` lays them
+  out, companion slices shifted by N into the manifest's `damaged` map, composed layers checked against
+  `max_texture_array_layers`) follow in a later package once that format is merged.
+- **The catalog-cycling tests run on the CPU** over the whole shipped catalog with fixture GPU files, not inside
+  the GPU cycling captures (`attack_snapshot_gpu_tests`, the Lab cycle, `unit_cycling`): on `main` those use PNG
+  atlases, which residency never releases, so a byte assertion there would check nothing until WP1b. The GPU side
+  of an upload (BC7 with its chain) is covered by `media_alpha_gpu_tests.rs`.
+- **The concept control is in every working set** (D-4), so with GPU files it becomes resident on the first frame
+  the residency system runs, not at admission.
+- **Releasing on a tab change:** leaving the Visual Lab or the swarm stress test releases their factions' atlases
+  unless the battle session's working set holds them; returning uploads them again (an event, not steady state).
+
+## As built: WP-M1 (branch `media-memory-wpm1`, 2026-12-17): masters in the media repository, tool side
+
+Built from `media-memory-wp1` (`72aeaf82`) as §A2.8 row 2 says. No PNG left `assets/`, nothing was pushed to the
+media repository and no paid call was made.
+
+- **Citation.** `MediaProvenance::master: Option<MasterReference { commit, path }>` (module `asset_baker::masters`),
+  absent and then not written, so every record keeps its bytes. `masters::master_problem` is the form check: 40
+  lowercase hex digits, the path exactly `masters/textures/<atlas>.png`, and none on an interim placeholder's record.
+  The offline audit runs it in `check_identity` (default and mode atlases alike) as
+  `UnverifiedReason::MasterCitationInvalid`.
+- **Finding masters (`masters::AtlasStore`).** One resolver serves `encode-gpu`, the bakes' GPU encode, `matte-sheet`
+  (`matte_check::load_atlas`) and `verify-media`. `<textures>/<atlas>.png` when present; else a cited master at
+  `<checkout>/<path>`, or an uncited one at `<checkout>/masters/textures/<atlas>.png` (baked, not yet pinned). A master
+  read from a checkout must hash as `atlas_sha256`. Without a checkout, a cited master is
+  `MasterError::CheckoutRequired`, which names the commit and path; a missing file or another digest is also typed.
+  `verify-media` uses `MasterCheckout::PerCommit`, which always reads a cited master at `<checkouts>/<commit>/`, even
+  when a PNG is still in `assets/`.
+- **`--media-checkout <dir>`** is a global option (clap `env` feature: default `$SPACE_SCUFFLE_MEDIA`). After the
+  GPU encode, `bake-unit-videos`, `modes bake-mode-videos` and `rebake` move the new PNG into
+  `<dir>/masters/textures/`: copied beside, renamed, then removed from `assets/textures/`, after a digest check
+  against the new record. Without the option, bakes write the PNG into `assets/textures/` as before.
+  - **Decision:** making the option required belongs to WP-M3, once no master is left in this repository.
+  - **Decision:** a re-bake that reproduces the cited master byte for byte keeps its citation. One that changes it
+    leaves the record unpinned, for `masters pin` after the push.
+  - The test harness (`tests/common/cli.rs`) removes `SPACE_SCUFFLE_MEDIA`, so a developer's variable can never make
+    a test bake write into their media checkout.
+- **`masters pin --commit <sha> [--atlas …] [--textures-dir …]`** pins every record that has no citation, or exactly
+  the `--atlas` names, and cites `<checkout>/masters/textures/<atlas>.png` with the recorded digest. It is all or
+  nothing: one missing or different master refuses the command and nothing is written.
+  - **Decision:** the baker never runs git, so the checkout is taken to hold `--commit`. `verify-media` checks out
+    each cited commit itself and proves it, including that the commit is an ancestor of `main`.
+  - **Decision:** interim placeholders are never pinned, since their master is their donor's. Pinning a donor
+    rewrites its record, so pin refreshes each such placeholder's `donor_provenance_sha256`; otherwise D-3's donor
+    check would fail.
+  - `concept_video` has no provenance record and so cannot be pinned. WP-M3 decides how its master moves.
+- **`verify-media` (the master part of the audit, §A2.6 table).** It selects records with media slices **or** a
+  citation. `--print paths` adds each selected record's master, and the masters of its identity's companions (the
+  GPU encode reads the whole identity, and a shard boundary may split an identity). For a cited record:
+  - the master's SHA-256 at its commit (`check_files`; a PNG still in `assets/` must hash the same);
+  - `encode-gpu --check` against it: decode, strip size against the manifest, and the KTX2 header with
+    `ss.source_png_sha256`;
+  - with the new `--gpu-exact`, the KTX2 re-encoded byte for byte (`encode-gpu --check --exact`);
+  - the re-bake, as before, but only for a record that has media slices (one without has nothing to re-bake from).
+- **`tools/media_verify/run`:** runs `--rebake --gpu-exact` over the atlases it re-bakes (the same diff rule). A
+  touched `.ktx2` counts as a touched atlas. The checkouts include the masters through `--print paths`. In
+  `.github/workflows/ci.yml` the `media-verify` job is unchanged apart from its comments: the cache key already
+  hashes the records, which now name the master paths.
+- **Out of scope, recorded:** the PNG-free offline audit is WP-M3's. Reading a pinned record's KTX2 header in place
+  of a PNG that is no longer in `assets/` needs WP-M2's readers, and before WP-M3 every PNG is still in `assets/`.
+  `placeholders install` copying KTX2s is WP-M3's.
+- **Tests:**
+  - `masters` unit tests: the path, the citation form, the resolver's order and per-commit rule, the
+    checkout-required, missing and digest errors, the move and its refusal, and all-or-nothing pinning with the
+    placeholder refresh.
+  - `provenance` round trip: a record without a citation writes no `master`; a pinned one round-trips; a wrong path
+    is refused.
+  - `plates_tests` **T-M3** on the committed fixture laid out as a media checkout (the T-M1/T-M2 pattern):
+    1. bake with `--media-checkout`; the master moves, and the KTX2 and records stay;
+    2. `encode-gpu --check --exact` fails without the checkout and passes with it;
+    3. pin refuses a bad commit, then pins, and a second pin pins nothing;
+    4. `--print paths` lists the master;
+    5. `verify-media --rebake --gpu-exact` passes;
+    6. a flipped master byte fails, naming the commit and path; a flipped KTX2 byte fails `encode-gpu --check`;
+    7. `rebake --media-checkout` keeps the citation and moves the reproduced master.
+
+## As built: WP5 (branch `media-memory-wp5`, 2026-12-17): trim
+
+Built on `media-memory-wp3` (WP1–WP3) with `media-memory-wpm1` merged. Like WP2 and WP3 it does not merge to `main`
+before WP1b (§A2.3); no KTX2 is written under `assets/` (Q0241 (a)).
+
+- **Encoder (`gpu_texture`, `mips`).** `encode-gpu` trims each identity to D-3's rectangle: the union of every
+  member's visible texels (`<slug>` and its companions, so a composed companion has the same size; members of
+  different frame sizes are refused), grown by `2^trim_margin_mip` texels and rounded out to the **trim granule
+  `4 · 2^m`** (32 px at the shipped m = 3; `mips::trim_granule`), clamped to the frame. Every level of the file holds
+  only the rectangle, level 0 is its size, the chain runs to 4 texels on its longer side, and `ss.content_rect`
+  records it in frame pixels. RGBA8 (owner-named) files are trimmed alike.
+- **Checks.** `check_atlas` accepts a rectangle of whole 4-texel blocks inside the frame that drops no visible texel
+  of the master ("drops the visible texel (x, y) of frame n" otherwise), with level 0 its size; the D-7/D-7′
+  measures compare against the master's trimmed chain; the owner sheet and `frame_pair` place trimmed levels back
+  into the frame (`ContentRect::untrim`).
+- **Admission (`gpu_media::check_header`)** accepts any such rectangle (the WP2 refusal is lifted) and returns it
+  (`UnitGpuMediaFiles::content_rect`); a frame side above 65,535 px is refused (16-bit shader lanes).
+- **Client.** `ContentWindow` (`bubble_shader`): the rectangle and frame as 16-bit pairs, `None` for a whole frame.
+  The uniform's three padding lanes became `content_origin`, `content_size`, `content_frame` (still 192 bytes; all 0
+  = whole frame, sampled exactly as before). Residency records each resident trimmed upload's window in
+  `FlipbookRegistry::content_windows` and drops it on release; every bubble uniform built from a texture
+  (battle, Lab preview, swarm, showcase, attack snapshots) takes `.with_content_window(registry.content_window(..))`.
+  `bubble_dome.wgsl`'s `sample_media` maps `(uv · frame − origin) / size` and returns transparency where the
+  frame-clamped UV is outside the rectangle (in frame pixels, so a rectangle touching an edge keeps clamp-to-edge
+  behaviour). The Lab portrait draws a trimmed frame at its place in the 200 px square (`ContentWindow::frame_share`).
+  A tier whose first level of a BC7 file is not whole 4×4 blocks is the typed `MediaBudgetError::PartialBlocks`.
+- **Tests.** `mips` unit tests (granule, parse/fits/crop/untrim/visible_outside, a trimmed chain equals the cropped
+  untrimmed chain down to the margin level); `gpu_media` (a trimmed header admitted with its rectangle; malformed,
+  outside, unaligned or wrong-size rectangles refused); `bake_integrity_tests::encode_gpu_trims_an_identity_to_its_content_rectangle`
+  (union over a companion, `0 32 96 64` in a 128 px frame, 6 levels, check passes, levels 0–3 decode **identically**
+  to the in-memory BC7 of the untrimmed chain, a rectangle dropping a visible texel or not whole blocks refused);
+  `bubble_shader` unit tests (packing, whole frame, refusals, registry lookup);
+  `runtime_media_tests::a_trimmed_gpu_file_is_resident_with_its_content_window` (12×8 upload, window and uniform
+  lanes, released with the upload, `half` tier → `PartialBlocks`);
+  `media_alpha_gpu_tests::a_trimmed_gpu_file_draws_as_the_untrimmed_one_on_the_real_renderer` (D-7's trim check:
+  the real bubble shader draws the baker's trimmed BC7 file and an untrimmed file of the same frames within 1/255
+  per channel over the judged disc, with the media visible).
+
+**Decisions (scope, recorded per charter §8):**
+- **The granule is `4 · 2^m`, not 4 texels** (D-3 said "4-texel blocks"). Only with edges on blocks of level m does
+  each level j ≤ m start on a whole texel and BC7 block, so the trimmed file holds exactly the untrimmed file's
+  blocks at those levels (the 1/255 bar holds by construction, and the owner's sheet for Q0241 (a) is unchanged at
+  levels 0–3) and a tier from mip ≤ m uploads whole blocks. Cost: rectangles grow by up to 31 px a side at 512 px
+  over §A2.2's 4-texel estimate; measured in the evidence of the encode run below.
+- Levels coarser than m differ from the untrimmed file's (different block alignment, the shader's transparent
+  outside); a bubble is drawn there only when smaller than 1/8 of the frame on screen.
+- **Run (`encode-gpu --all`, then `--check --exact`), once, into `~/scratch/media-memory-wp5/encode/` only** (a
+  scratch copy of `assets/textures/`; no KTX2 under `assets/` before WP1b, Q0241 (a)): 153 atlases BC7, 0 RGBA8;
+  334.7 MiB on disk (WP1: 335.9), **920.3 MiB of levels on the GPU (WP1 untrimmed: 1,599.3 MiB, −42.5 %)**; content
+  area per atlas min 23.4 %, median 50.7 %, mean 57.8 %, 27 atlases whole (opaque or full-frame content);
+  `--check --exact` passes 153 (byte-reproducible). Encode 734 s, check 621 s on 14 jobs. Report:
+  `encode-report.md` there.
+- **GPU check (radv, RX 580):** the trimmed-against-untrimmed draw differs by at most 1 level of 255 (fixture
+  rectangle `64 32 160 160` in 256 px frames, 3,577 judged pixels, 1,394 showing media). An earlier run of both
+  windowed tests timed out at the child's 120 s limit while the encode ran at load average ~280; unrelated to WP5
+  (the pre-existing G-2 test timed out alike), green when re-run.
+
+## As built: companion composition (branch `damaged-companion`, 2026-12-17)
+
+The D-4 companion piece deferred by WP3 part 2, built on `damaged-media-wp2` (the damaged-media plan's WP1 format and
+WP2 bake; this plan's WP1–WP3, WP-M1, WP5). Like WP2/WP3 it does not merge to `main` before WP1b; every test uses
+fixtures, and on `main` (no GPU file, no companion) nothing changes.
+
+- **Baker side (`asset_baker`).** `gpu_media::read_companion_gpu_media` reads `<slug>.damaged`'s manifest, record
+  digest and KTX2 header as `read_unit_gpu_media` reads an identity. `gpu_media::check_companion` checks that it
+  composes: `validate_companion` of the manifests, equal format, level-0 size, content rectangle and level count, and
+  the composed layers at most the cap (typed `GpuMediaError::Companion`, `GpuMediaError::ComposedLayers`).
+  `gpu_media::compose_companion` concatenates each level (identity's layers, then the companion's; both files are
+  level-major). `FlipbookAtlasMeta::composed_with_companion` is the identity's manifest with `total_frames` summed and
+  the companion's slices shifted by N into `damaged`; it also refuses an identity that already packs damaged slices
+  and a companion of another alpha meaning or frame rate (one array is sampled and played as one atlas).
+- **Client (`client::media::companion`, new).** Admission of a GPU-file identity reads its companion when any of its
+  files exists (`admit_companion`), CPU-only; a companion that does not compose makes the identity unavailable with
+  the reason. The layer cap is `min(device max_texture_array_layers, MAX_ATLAS_FRAMES = 256)`. The composed array is
+  its own upload (`UploadKey` with both masters joined by `+` and the composed frame count), registered in the
+  residency as `Slot::Composed`, which binds the texture and the composed manifest and, when released, puts the
+  plain manifest back. `working_set_uploads` gives the identity's own upload its companion's footprint, so
+  `MediaBudget::choose` counts it only under a `damaged` tier; `apply_working_set` asks for the composed key under a
+  `damaged` tier and the plain key otherwise, so a tier change swaps one for the other and frees the old array. The
+  upload reads both files again, re-checks both masters against the key and the composition, and composes before the
+  tier's levels are dropped. `ClientMediaStatus::presentable` accepts an identity resident either way and requires the
+  registry to bind the matching manifest (composed or plain) with the resident texture.
+- **Decision (scope, charter §8): no composition on the PNG path.** An identity still decoded from its PNG master that
+  ships a companion is refused at admission (`GpuMediaError::Companion`, "composes only with a GPU file"), never shown
+  without it. Companions are made with `encode-gpu`'s identity members, so a shipped companion comes with its
+  identity's GPU file; none ships today.
+- **Decision: residency stays per identity's own atlas only.** Mode atlases have no companion (the bake refuses one).
+- **Tests.** `gpu_media` unit tests (a companion composes only when it matches; composing appends the companion's
+  layers at every level; the composed manifest shifts the companion into `damaged` and refuses alpha, fps, base state
+  and an already packed identity); `client::media::companion` unit tests (layer cap, key);
+  `runtime_media_tests::a_damaged_companion_is_composed_into_its_identitys_array_only_under_a_damaged_tier` (fixture
+  BC7 identity and 2-frame companion: the working set's upload carries the companion footprint; tier `full` makes an
+  N+2-layer array resident with damaged Idle at frames N..N+2 in the registry's manifest; `full_without_damaged` binds
+  the plain N-layer array and manifest with no `damaged` map and frees the composed array; a companion of 8-texel
+  frames makes its identity unavailable).
+- **Not built here:** the damaged-media plan's WP3 (the switch a bubble makes to its damaged clip).
+
+## As built: WP-M2 (branch `media-memory-wpm2`, 2026-12-17): game-side readers off the PNG
+
+Built on `media-memory-wp3` (WP1, WP2, WP3 parts 1 and 2) to §A2.6's `client`/`client_diagnostics` rows. Like WP2
+and WP3 it does not merge to `main` before WP1b (§A2.3); nothing reads a shipped KTX2 (none exists), the KTX2 paths
+are tested on fixtures, and on today's PNG-only bundle every reader behaves as before.
+
+**Rule:** no `client` or `client_diagnostics` code or test opens a shipped `<atlas>.png` directly any more. Each reads
+an atlas on admission's path: the GPU file (manifest, provenance record, KTX2 header; levels only where texels are
+compared) when `<atlas>.ktx2` ships, else the PNG master, the path WP1b and WP-M3 remove.
+
+| Reader | Before | After |
+|---|---|---|
+| `client::media` | – | `check_atlas_files(dir, name)` (new, public): admission's file checks without an upload or a device; a GPU file wins even when a PNG sits beside it |
+| `client_diagnostics` `showcase/storyboard.rs` ("has media") | `load_unit_media` (PNG decode) | `check_atlas_files` (KTX2 header, or the PNG) |
+| `client_diagnostics` `runtime_capture/media.rs` (capture binding evidence, also the shell-order audit's) | read and decode the PNG; a `Ktx2` origin compared with the PNG's SHA-256 | `AtlasOrigin::Ktx2`: `read_unit_gpu_media` (admission's header checks), the recorded master equals the file's `ss.source_png_sha256`, format, layers, and a size equal to one level of the chain (a tier from mip 1 uploads level 1); the PNG is not read. `AtlasOrigin::Png`: as before, and refused while a GPU file ships. New `CaptureError::MediaGpuFile` |
+| `client_diagnostics` `frame_budget/fixture.rs` | hard-links `textures/` | unchanged (links KTX2s too) |
+| client tests | `read_unit_media` digest, `image::open` of shipped PNGs, copies of `<slug>.png` | `tests/support/shipped_atlas.rs` (new): `origin` (master SHA-256 or BLAKE3, no decode), `files` (what admission reads: manifest + KTX2 + provenance, or manifest + PNG), `ShippedAtlas::load` / `frame` (level 0 as RGBA8; BC7 decoded on the CPU) / `image` (the production uploader's array) |
+| `runtime_media_tests` | b388 origin from the PNG digest; c4 alpha from the PNG; `copy_media` copies PNGs; "ships" = PNG exists | origin from `shipped_atlas::origin`; c4 compares a GPU upload with the file's levels byte for byte and counts transparency on the CPU decode; the Lab portrait checked per format; `copy_media` copies admission's files; "ships" = manifest exists; `shipped_media()` makes the whole catalog resident at the first tier when the bundle has GPU files (startup uploads none since WP3 part 2) |
+| `lab_portrait_gpu_tests` | `load_unit_media` + `texture_array`, RGBA8 portrait | `ShippedAtlas` + production uploader, a portrait of the atlas's format |
+| `round2_visual_tests` | `image::open` of every shipped PNG (512 wide, strip height) | KTX2 header (512 × 512 layers, one per frame, ≤ 256 layers) or the PNG header (`image::image_dimensions`, no decode) |
+| `support/fixture_root.rs` (opaque and Constructing fixtures) | `image::open` of the shipped PNG; links the PNG | frames from `ShippedAtlas`; the mirror also withholds `<slug>.ktx2`; links admission's files |
+| `client_diagnostics` `showcase_storyboard_tests` | "has media" = PNG exists; `load_unit_media` | manifest exists; `check_atlas_files`; the withheld identity's `.ktx2` withheld too |
+| `runtime_media_tests` stale-file cases ("a PNG master is present, and still not used") | copied the shipped PNG | write a decodable fixture PNG of the manifest's strip |
+
+**CPU decode:** `bcdec_rs` is not added as a `client` dev-dependency. The tests use the baker's public decoder
+(`asset_baker::gpu_texture::decode_layer`, which calls `bcdec_rs`), so there is one BC7 decode in the workspace, the
+same one `encode-gpu --report` and the WP2 GPU check use. Recorded as a deviation from row 6's wording, not its
+intent.
+
+**Re-recorded shots: none.** No committed golden reads unit atlas pixels: the only committed stills are the effect
+goldens of `effect_slice_gpu_tests` (`tests/data/effects/<driver>/`), drawn on bare ground without unit bubbles; the
+showcase's BLAKE3 frame hashes compare two runs of one tree, not a stored file. GPU captures of bubbles measure
+properties (changed pixels, alpha classes, sectors), not stored images, so BC7's pixel changes at WP1b re-record
+nothing; the opaque fixture of `stance_gpu_tests` and `cliff_contact_gpu_tests` then flattens the BC7 decode.
+
+**Left for WP1b (recorded, charter §8):**
+- `concept_video` has no provenance record (the other 152 atlases have one), so it can never pass admission as a GPU
+  file; WP1b must give it one (or keep it a PNG and say so) before converting it.
+- `lab_portrait_gpu_tests` reads the portrait back with Bevy 0.15's `Readback`, which panics on a block-compressed
+  texture (`pixel_size`). With today's PNG `concept_video` (and an RGBA8 owner fallback) it is unchanged; a BC7
+  `concept_video` makes the test fail with a message naming this section, never a skip. WP1b then adds a raw
+  texture-to-buffer copy of the BC7 portrait and compares blocks with the file's layer.
+- `b388_…` and `c4_…` on a bundle with GPU files depend on `shipped_media()` applying the whole-catalog working set; at
+  48 frames (WP-O) the whole catalog at mip 0 may exceed a CI process's memory (§A2.2), and those tests should then
+  walk faction by faction as the WP3 cycling test does.
+
+## As built: WP1b (branch `media-memory-wp1b`, 2026-12-19): the converted set
+
+The owner answered [Q0241](../questions/closed/0241-bc7-sheet-history-and-small-gpus.md) (a) "accept" for all units,
+with no `accept except` list (`732139d9`). WP1b commits the converted set on one integration tip that holds the whole
+unlanded stack, so that it can be gated and landed at once.
+
+- **The stack.** `media-memory-wp1b` = `damaged-media-wp3` (`5e8beaf7`: this plan's WP1, WP2, WP3, WP5, WP-M1, the
+  damaged-media plan's WP1–WP3 and companion composition) + `media-memory-wpm2` (`f22e7b1c`; the plan's two
+  appended As-built sections both kept) + `origin/main` (`444060c3`). §A2.8 and the damaged-media plan's A2.4 allow all
+  of it once WP1b is in; WP-M3 (the PNG move) and WP4 (already in another batch) are not part of it.
+  - **Decision (merge, charter §8):** `main`'s B-399 (a renderer-less app keeps no atlas bytes) and B-401 (PNG reads
+    and decodes on a worker pool) were written against the PNG-only loader. Both are kept inside the residency loader:
+    `PreparedMedia::Gpu` admits an identity with a GPU file from it with nothing decoded ahead, the PNG path keeps the
+    worker pool, and `AtlasPixels::apply` drops the bytes of **every** array a renderer-less app adds, PNG-decoded or a
+    resident GPU file (`Residency` carries the `AtlasPixels`), since a headless test client making a working set
+    resident would otherwise hold its levels exactly as B-399 describes.
+  - **Decision:** `ClientMediaStatus::require` reports a missing action before residency (a fact of the admitted
+    manifest, whatever is resident).
+- **The encode, once, nothing tuned** (`~/scratch/media-memory-wp1b/run/run.sh`, binary from `444060c3`):
+  `encode-gpu --all --jobs 12 --report` over a scratch copy of `assets/textures/`, then `--check --exact`. 153 atlases
+  BC7_SRGB, 0 RGBA8 (`gpu_format: (rgba8: [])`, the answer's empty list, unchanged), 336.4 MiB on disk, 922.5 MiB of
+  levels; encode 1,289 s. Evidence §8.
+- **"Byte-identical to the sheet's encode", as checked.** The sheet's files (`run4`, WP1 code `72aeaf82`) are
+  untrimmed; this tree holds WP5, whose files keep only the content rectangle, so whole files cannot be byte-equal.
+  What the owner judged is preserved exactly and is checked by a scratch comparator
+  (`~/scratch/media-memory-wp1b/compare/`): **152 of 153 files hold, at levels 0–3 inside their rectangle, exactly
+  run4's BC7 blocks** (validated first: WP5's scratch encode against run4 153 of 153; a flipped byte is caught), and
+  the same 152 are byte-equal to WP5's scratch encode. Levels 4 and up differ by WP5's block alignment, as its As built
+  records. The 153rd, `twin_soul_avatar`, has a new master: `main` replaced its interim placeholder with g3 media on
+  2026-12-18, after the sheet; it is encoded by the same code, and the owner's answer covers all units. `--check
+  --exact` on this tree reproduces every file byte for byte.
+- **Committed:** 152 KTX2s under `assets/textures/` (329.2 MiB), every atlas with a provenance record.
+  - **Decision (charter §8): `concept_video` stays on its PNG master.** It is not a unit and has no provenance record,
+    and a GPU file is admitted by the record's digest (§A2.4), so it could never be admitted; WP-M2's note left the
+    choice to WP1b. Its KTX2 (7.2 MiB) is not shipped, and the Lab portrait readback of `lab_portrait_gpu_tests`, which
+    reads the concept atlas, stays RGBA8 (WP-M2's raw-copy BC7 readback is not needed). WP-M3 decides its record and
+    move with the other masters.
+- **The shipped-set check** (`media_tests::every_shipped_atlas_ships_a_gpu_file_its_check_and_admission_accept`): every
+  atlas with a record ships `<name>.ktx2`, `check_atlas` (no measuring) accepts it against master, manifest and
+  `gpu_format`, the client's `read_unit_gpu_media` admits it; no KTX2 without a record or manifest; `gpu_format.rgba8`
+  names only shipped atlases.
+- **Tests changed with the shipped set:** `runtime_media_tests` boots on the shipped bundle now make the catalog's
+  atlases resident (`update_resident`, `make_catalog_resident`; startup uploads no GPU file, D-4); C-4 and the BC7
+  admission and cycling tests check a GPU array's descriptor and count its bytes from the descriptor
+  (`array_bytes`), since the renderer-less test app keeps none.
+- **Gap found by shipping, fixed here (WP3 D-4): the smog showcase.** It chose its actors at startup by
+  `require` (resident and bound), which no GPU atlas is at startup, so every client stopped with "no admitted mobile
+  unit has its own media for the smog showcase". It now chooses by admission (`ClientMediaStatus::admits`: admitted and
+  authors Walk), records them (`smog::SmogShowcaseActors`), the residency adds their factions to the Visual Lab's
+  working set while the showcase runs, and `smog::bind_smog_bubble_media_system` rebinds a showcase bubble's material
+  (texture and uniform) when its identity's resident atlas changes; it writes nothing in steady state.
+- **Left open at hand-back (next round, recorded in `~/scratch/media-memory-wp1b/STATE.md`):**
+  - **The live battle's working set is only the loadouts' factions** (`CommittedBattleMetadata::factions`). A unit of
+    another faction in the world (the tests spawn catalog-chosen units such as `psi_grey`, `mothership_carrier`,
+    `flying_saucer` directly; a map placement could do the same) stops the match: "the atlas of … is not resident: no
+    session's media working set includes it". Proposed: the residency also takes the factions of the identities in
+    the session's published snapshot, and a bubble whose atlas is not yet resident waits a frame rather than failing.
+    This changes D-4's behaviour, so it needs a short amendment before it is built. Targets: `render_pool_tests`
+    (8), `sync_steady_state_tests` (5), `battle_card_tests` (2), `runtime_battle_tests` (1).
+  - Two radv GPU children time out at 240 s with the shipped set (`round2_visual_tests::test_real_gpu_startup_and_frame_limit_30`
+    `client --lab --max-frames 30`, `runtime_battle_tests::production_plugin_schedule_initializes_terrain_and_restores_tab_camera`);
+    not yet diagnosed (load average about 100 during the run; may be the Lab working set's first upload or a wait on
+    residency).
+- **Register:** B-392 fixed (shipped atlases carry their mip chain); B-401's cause is gone (no shipped unit atlas is
+  decoded at startup) and its radv limit stays at 240 s until WP6 measures the children.
+
+## Amendment 3 (orchestrator, 2026-12-19): D-4 working set covers the session's identities
+
+Short note (charter §6), answering WP1b's "Left open" item on the live battle's working set. D-4 is amended:
+
+- **Working set of a live battle.** It is the union of (a) the factions of the session's start loadouts and (b) the
+  factions of every identity present in the session's world (read from the `RenderSnapshot` / `PlayerView` the client
+  already reads), recomputed when a new faction first appears.
+- **Admission latency, not a substitute look.** An atlas that becomes needed and is not yet resident is requested at
+  once and uploaded through the existing residency path. Until it is resident the unit is drawn with no flipbook frame
+  for at most the frames the upload takes, and the client never stops the match for it. No placeholder art is drawn in
+  its place (charter §1.2).
+- **Steady state.** Once every needed atlas is resident, sync allocates nothing (`sync_steady_state_tests`,
+  `sync_allocation_count_tests`).
+- **Tested by** a unit of a non-loadout faction appearing mid-match (the WP1b failures of `render_pool_tests`,
+  `sync_steady_state_tests`, `battle_card_tests` and `runtime_battle_tests` are the targets).
+
+### A3.1 As built (branch `media-memory-wp1b`, 2026-12-19)
+
+- **Working set.** `apply_media_residency_system` now also scans the session's current `RenderSnapshot` bubbles
+  (`ResidencyRequests::observe_world`) into a retained list of the factions seen. The list only grows within a
+  session generation and starts afresh with a new one, so an atlas stays resident once its faction has appeared.
+  It allocates only when a faction is seen for the first time, and a working set is rebuilt only when the
+  requested factions change.
+- **Latency, not failure.** The tick validates each record with `ClientMediaStatus::require_live`. It returns
+  `Ok(false)` for an admitted identity that is not resident because the working set applied last
+  (`Residency::applied`) does not include it. That identity is uploaded by the next frame's residency, and sync
+  draws it with no flipbook texture until then (`LiveBubbleFrame` already takes an absent atlas). An identity
+  that the applied set does include but that is not resident (its upload failed) still stops the match.
+  - **Decision:** in the headless harness (one tick per frame) the wait is at most one frame.
+- **Tests.** `battle_flipbook_tests::a_unit_of_a_faction_new_to_the_session_is_made_resident_and_drawn_with_its_atlas`
+  spawns a mobile unit of a faction no start loadout names, mid-match. The battle keeps running, the unit is
+  drawn with its own resident atlas, and it waits at most one frame. The WP1b targets are green: `render_pool_tests` 13,
+  `sync_steady_state_tests` 25, `battle_card_tests` 39, `battle_flipbook_tests` 11.
+- **The two GPU child timeouts were not load (B-403).** Bevy's one queue write per (layer, mip) under the
+  validation layer caused them. `client::layered_upload` now writes one level of all layers per call; details are in `DESIGN.md` §4 B-403.

@@ -38,6 +38,16 @@
 // `merge` leave it out of every selection, whatever selected it, and a `package` stamp stands in for
 // `full` only if it holds the target (crates/gate/src/stamp.rs). Q0252 item 4 (owner, 2026-12-19).
 //
+// The `boundary` section, when set, lets `package` and `merge` skip the client-side suites of a
+// simulation change that leaves the simulation's boundary as it was (crates/gate/src/boundary.rs,
+// plan 2026-12-19-gate-boundary-and-sim-split D-1 to D-7): when every changed `guarded` crate
+// keeps its public API token for token and `digest_file` is unchanged, a target of a `pruned`
+// crate that only a `guarded` crate's downstream contract selected is pruned, and `digest_target`
+// runs to prove the outputs unchanged. A target any other reason selects (its crate, its own
+// file, a rule, a trigger, another crate's contract) stays; `quick` and `full` never prune; a
+// `package` stamp that pruned never stands for `full`; `--no-boundary` or
+// SPACE_SCUFFLE_GATE_NO_BOUNDARY=1 turns it off; a change to the section selects the complete suite.
+//
 // A `targets` entry may set `shard: Some(k)`: CI's job for shard k of its matrix runs it
 // (`cargo gate full` with SPACE_SCUFFLE_GATE_SHARD=k/n, crates/gate/src/shard.rs); the last shard
 // runs every target with no `shard`, clippy, the doc tests and the commands. Shards 1 and 2 hold
@@ -125,6 +135,10 @@ SuiteCatalog(
         // I-1): one test plays the shipped skirmish headless.
         "client/air_indicator_tests": (class: Slow, test_threads: Some(2)),
         "sim_core/sc2_who_wins_matchup_matrix_tests": (class: Slow),
+        // The boundary digest (plan 2026-12-19-gate-boundary-and-sim-split D-3, WP-B2) replays the
+        // four golden fixtures and plays every shipped scenario to tick 2000 on 11 threads: 16 to
+        // 91 s in debug on the development server, depending on the load of a running gate.
+        "sim_core/boundary_digest_tests": (class: Slow),
         "sim_core/horizon_battle_checks_tests": (class: Slow),
         // Full tier only (owner, Q0252 item 4, 2026-12-19): about 40 minutes, run by `cargo gate full` on
         // `main` and by CI, not by `package` or `merge`.
@@ -138,6 +152,9 @@ SuiteCatalog(
         "asset_baker/procedural_tests": (class: Slow),
         "asset_baker/loop_check_tests": (class: Slow),
         "asset_baker/veo_cli_tests": (class: Slow),
+        // Plays the scripted skirmish for two seeds (plan 2026-12-19-gate-boundary-and-sim-split
+        // Amendment 1): about 80 s in debug under load.
+        "asset_baker/published_actions_match_tests": (class: Slow),
         // Matte v2's T-1 (plan 2026-11-30-unit-matte-v2-and-glass-landing §6): decodes the 23
         // real clips of the review's hard units twice, about 100 s.
         "asset_baker/matte_v2_tests": (class: Slow),
@@ -406,6 +423,14 @@ SuiteCatalog(
             targets: ["asset_baker/plates_tests"],
         ),
         (
+            // The movement prototype (plan 2026-12-20-cleanroom-movement, owner Q0260): a Node.js
+            // script that no build or test runs; it is not authoritative. The charter checks
+            // (`always`) read its README.
+            name: "movement prototype",
+            paths: ["tools/prototypes/**"],
+            targets: ["workspace_checks/@fast"],
+        ),
+        (
             // The media verification script (plan 2026-12-09-grey-backdrop-ml-matting, Amendment 7
             // §A7.5): it clones the media repository and runs `asset_baker verify-media`, in CI's
             // `media-verify` job and locally, never in `cargo gate`, which stays offline. The
@@ -473,6 +498,17 @@ SuiteCatalog(
             name: "bevel and cut test support",
             paths: ["crates/sim_map/tests/support/{bevel.rs,diagonal.rs}"],
             targets: ["client/diagonal_cliff_tests"],
+        ),
+        (
+            // `asset_baker`'s publishable-actions tests load `sim_core`'s scripted-match driver and
+            // twin map by `#[path]` (plan 2026-12-19-gate-boundary-and-sim-split Amendment 1), so a
+            // change to either is a change to those targets.
+            name: "full-match and twin-map test support",
+            paths: ["crates/sim_core/tests/support/{full_match.rs,twin_map.rs}"],
+            targets: [
+                "asset_baker/published_actions_tests",
+                "asset_baker/published_actions_match_tests",
+            ],
         ),
         (
             name: "HUD windows",
@@ -965,6 +1001,14 @@ SuiteCatalog(
             ],
         ),
         (
+            // The boundary digest (plan 2026-12-19-gate-boundary-and-sim-split D-3, §4.2) hashes
+            // the shipped catalog, maps and scenarios, so a data change that moves it is caught in
+            // the same gate, not by the next simulation change.
+            name: "boundary digest",
+            paths: ["assets/catalog/**", "assets/maps/**", "assets/scenarios/**"],
+            targets: ["sim_core/boundary_digest_tests"],
+        ),
+        (
             name: "maps and scenarios",
             paths: ["assets/maps/**", "assets/scenarios/**"],
             crates: ["sim_map", "sim_core", "sim_fixtures"],
@@ -1174,4 +1218,15 @@ SuiteCatalog(
             args: ["check", "-p", "sim_types", "-p", "sim_map", "-p", "sim_core", "--target", "wasm32-unknown-unknown", "--locked"],
         ),
     ],
+    // The boundary-stable skip (plan 2026-12-19-gate-boundary-and-sim-split D-6; on since WP-B3).
+    // `guarded` is the simulation crates (C22 checks it against SIMULATION_CRATES), `pruned` the
+    // client-side crates whose targets a guarded crate's downstream contract alone may select.
+    // `digest_target` proves the simulation's outputs unchanged against `digest_file`, the
+    // committed output digest; re-record it as the failing test prints (docs/guides/test-gates.md).
+    boundary: Some((
+        guarded: ["sim_types", "sim_map", "sim_core"],
+        pruned: ["client", "asset_baker", "client_diagnostics"],
+        digest_target: "sim_core/boundary_digest_tests",
+        digest_file: "crates/sim_core/tests/fixtures/boundary_digest.ron",
+    )),
 )

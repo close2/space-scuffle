@@ -18,6 +18,7 @@
 #![warn(missing_docs)]
 #![deny(clippy::unreachable)]
 
+pub(crate) mod archetype_gates;
 pub mod catalog;
 pub mod checksum;
 pub mod combat;
@@ -34,7 +35,6 @@ pub mod movement;
 pub mod player_view;
 pub mod power;
 pub mod production;
-pub mod published_actions;
 pub mod scenario;
 pub mod steering;
 pub(crate) mod target_acquisition;
@@ -58,7 +58,6 @@ pub use entity::{
     ThrowDraw, UnitTask, UnloadHere, WeaponPhase,
 };
 pub use error::{CollisionClassLayersFault, CollisionClassNameFault, SimCoreError, SimResult};
-pub use published_actions::ActionSet;
 pub use steering::{
     check_cluster_arrival, compute_concave_arc_steering, compute_push_displacement,
     compute_unified_local_steering, resolve_push_interaction, FollowRest, PushEntityParams,

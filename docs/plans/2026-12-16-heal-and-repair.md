@@ -1,6 +1,6 @@
 # Blueprint: heal and repair (B-382) — one healer capability for the Medivac's Heal and the SCV's Repair, with autocast
 
-**Status:** Proposed (owner-free; Q0232 non-blocking, defaults stated). **Branch:** `plan-heal-repair` from
+**Status:** Built on `heal-build` (2026-12-16; `## As built`); owner-free, Q0232 non-blocking, its defaults built. **Branch:** `plan-heal-repair` from
 `origin/main` `a86c5f97`. **Bug:** closes [B-382](../../DESIGN.md) (registered by plan
 [`2026-12-15-hellbat-archon-battlecruiser`](2026-12-15-hellbat-archon-battlecruiser.md) P-5, Q0224 (b)).
 **Schema:** one step, 95 provisional. **Batch:** one build batch, one re-record, one package gate.
@@ -371,6 +371,7 @@ autocast on, except Heal on any Repair Shuttle they hold (none on `main`, WP0 co
 - **S-2.** If a matrix battle 1–50 changes winner or survivors, stop and trace before any re-record.
 - **S-3.** If battle 51 or 52 breaks its claim, report it with a trace; do not tune values (they are 5.0.14's).
 - **S-4.** If the throughput benchmark loses more than 2 % on any scenario, stop and profile the autocast scan.
+  *Restated 2026-12-20 (owner, Q0253; Amendment 2): the loss is measured in instructions per tick, callgrind `Ir` more than 2 % above base on any scenario; the wall-clock run only checks the charter floor (25 ticks/s).*
 
 ---
 
@@ -487,3 +488,107 @@ state, each one rule with its own test:
 - Order tags: none new (Heal and Repair are `CastAbility`; switching is `SetAutocast`).
 - Matrix battles: **51–52**.
 - Unit types and upgrades: none new.
+
+---
+
+## As built (WP0–WP9, branch `heal-build`, 2026-12-16)
+
+Built in one round on `heal-build` from `origin/main` `27a14f66`; evidence
+[`2026-12-16-heal-and-repair`](../evidence/2026-12-16-heal-and-repair.md) §1 (WP0) and §2 (WP5–WP8). Numbers: schema
+**95** (no other branch claims it); **B-382** fixed, **B-385** and **B-386** registered (V-6: Caduceus Reactor is
+offered in 5.0.14), B-387 unused; matrix battles **51–52**; Q0232's defaults are built; Q0238 (the Repair Shuttle's Attack clip) is
+Amendment 1's. The
+Nocturne Coven rows gain nothing (no Swarm row changes, D-11); `coven_*` tests unchanged.
+
+Departures from the blueprint, each kept to one rule:
+
+1. **Autocast key (D-6, §6).** `AutocastKey::Ability { holder, index }`, not `{ index }`: the Repair Shuttle's Heal and
+   the Welder Drone's Repair are both ability 0 of their rows, so an index alone would let a mixed selection's switch
+   of one also switch the other. The key encodes as tag 4, then the holder archetype, then the index.
+2. **Files (§12).** The capability's types are their own module, `sim_types/src/healer.rs`, and the autocast scan is
+   `sim_core/src/world/heal_autocast.rs` (beside `world/healing.rs`), not `world/autocast.rs`, which keeps the
+   switch command. The scan runs right after acquisition, whose phase rebuilds the spatial grid from this tick's
+   positions, rather than inside the upkeep.
+3. **Ends (D-3, D-4, test 2).** A heal ends `OutOfEnergy` on the tick the caster's energy limits the restore below
+   the rate (it restores what the energy pays, then ends); energy regenerated during the heal is spent too, so test 2
+   bounds the restore between 5 ÷ 0.33 and that plus the regeneration of the ticks it lasted.
+4. **Test 8's bound.** With 2 minerals a repair restores at most (2 + 1) ÷ 0.1875 points, not 2 ÷ 0.1875 + one tick:
+   the running cost under one mineral that U-69 (a) drops at the end is restored but never paid.
+5. **Hold Position (U-70 (a); owner rule: Hold Position never moves).** A unit holding position looks for a target
+   within its ability's cast range, not the autocast range, restores where it stands, and never follows: its
+   healing ends with a new end, `HealEnd::OutOfReach`, when the target leaves `cast_range + range_slop` (a unit not
+   holding pauses and re-approaches, D-5). Test `a_holding_healer_heals_in_place_and_never_follows`.
+6. **Facing (D-5).** The cast's `Arc` gates the commit only; a committed healer restores whatever its heading.
+7. **Client (D-10).** The command card is positional (a slot's key is its position, D-6 of the card plan), so Heal
+   and Repair take cast-entry positions, not 5.0.14's `Row 2 Column 0` and `Row 2 Column 2`; each carries its
+   autocast switch on its right click (the "(auto)" look), and no separate autocast entry is shown. The smart heal
+   rows come first among a friend's rows (5.0.14 lists `MedivacHeal` before `MedivacTransport`, and `Repair` before
+   `SCVHarvest` and `TerranBuild`); a friend at full life refuses them (V-3) and the next row takes the click: for
+   the Repair Shuttle on its own walker that is the transport's pickup (`LoadUnit`), not Follow.
+8. **Tests 10 and 11.** Test 10's busy drone carries a Move, not a harvest (the same rule: a unit carrying out an
+   order of its own does not acquire); test 11 checks that the scan's and the pass's retained scratch keep their
+   capacity over 200 steady ticks with ten shuttles healing (no valgrind child).
+
+**Battles.** 51: the healed side wins every one of 8 traced seeds with 3 to 7 of 7 left; the shuttle restores 58 to
+90 life before the fight ends. 52: the Thor analogue wins every seed with all five units alive; the drones restore
+0 to 19 life in a fight of about 100 ticks, and `battle_52_keeps_the_thor_above_85_percent_and_pays_per_point`
+checks the floor and the price per point.
+
+## Amendment 1 (2026-12-16, the build's quick gate): the restoring look waits for the shuttle's clip
+
+**What changed.** D-10's *Looks* bullet rested on a premise the shipped media do not hold: the Repair Shuttle's
+atlas (`assets/textures/repair_shuttle.flipbook.ron`, g3) authors only Idle and Walk. Its catalog row has carried an
+Attack prompt ("a concentrated emerald nanite healing beam") since the media plans, but no clip was ever generated,
+and the media repository holds none. Publishing `Attack` for every healer therefore made the shuttle unpresentable
+(`client/runtime_media_tests`: "repair_shuttle ... has no authored Attack action"), asked a new prompt of the media
+audit (`asset_baker/prompt_tests`) and failed the strict audit (`asset_baker/media_tests`). Charter §1.2 forbids a
+stand-in, and an interim placeholder needs the owner's grant, so the scope narrows instead (charter §8):
+
+- A committed healer in reach shows `Attack` exactly when its archetype already publishes `Attack`
+  (`UnitArchetype::shows_attack_while_healing`: mobile and armed). The Welder Drone, armed and with a real Attack
+  clip, shows its welding arc while it repairs; the Repair Shuttle keeps the state of its motion (Idle while it
+  hovers in reach, Walk while it re-approaches).
+- Healing never widens the published set (`UnitCatalog::publishable_actions` is as on `main`), so no new prompt,
+  audit entry or atlas state is asked for.
+- The player view still names each healer's target (the order line), so the heal is visible in the HUD.
+
+**Owner question.** [Q0238](../questions/open/0238-repair-shuttle-attack-clip.md), non-blocking: generate the
+shuttle's Attack clip from its existing prompt; once its atlas authors Attack, a follow-up adds healers to the
+`Attack` row of the published set. Default (a): wait for the media pipeline's next batch.
+
+**Tests.** `heal_repair_tests::a_restoring_healer_shows_its_attack_state` now checks both rows: the repairing drone
+reports `Attack`, the healing shuttle a published state that is not `Attack`, and the view names both targets.
+`current_anim` is hashed, but no golden replay or matrix fixture records a restoring healer's checksum, and no
+behaviour reads the state (`golden_replay_tests` and battles 51–52 unchanged).
+
+**Two test fixtures restated (the shuttle is no longer inert).** `fungal_growth_tests::the_search_takes_enemies_...`
+used the unarmed shuttle as an air target "that nothing but the spell touches"; its Heal (on at creation) now heals
+the struck Infestor analogue beside it, so its owner switches Heal off by command before the cast.
+`player_view_tests::cast_states_report_...` picks the first shipped unarmed unit, now the shuttle with Heal, a cast
+command that the view rightly lists; the test keeps that unit's non-cast abilities and drops its casts and
+autocasts before adding its scratch cast (on `main` the unit had none, so the test's meaning is unchanged).
+
+**S-4 (throughput), recorded 2026-12-19 ([evidence](../evidence/2026-12-16-heal-and-repair.md) §3, §3.1, §3.2).** The pre-registered wall-clock
+bar FAILED on every re-run on a loaded host (BENCH2: 4 of 14 scenarios; BENCH3: 9 of 14, including rows with nothing to scan), applied
+unchanged and not tuned. The profile the bar calls for (callgrind) shows +0.07 % to +0.13 % instructions per tick, no O(N²) work and no
+allocation, so no code changed. The charter floor (25 ticks/s) holds. S-4 was then restated as an instruction-count bar
+by the owner (Q0253, answered 2026-12-20): see Amendment 2.
+
+## Amendment 2 (2026-12-20, Q0253): S-4 is an instruction-count bar
+
+**Owner decision (Q0253, option 2, 2026-12-20).** Restate S-4 as an instruction-count bar for this plan and later ones: per tick,
+callgrind `Ir` of the branch no more than 2 % above base on the scenarios, with the wall-clock run kept as the charter-floor
+(25 ticks/s) check. The reason is the one the three wall-clock runs showed: on the shared VM (load 18 to 189) the wall-clock bar
+cannot tell a 0.1 % cost from noise of ±20 %, while `Ir` is exact and independent of load.
+
+**The bar, stated.** S-4 stops the build only if, on any of the 14 scenarios of `throughput_scenarios.ron`, (Ir at 300 measured ticks
+− Ir at 0) / 300 of the branch exceeds base's by more than 2 %; the wall-clock bench still runs and stops the build if any scenario's
+median falls below 25 ticks/s. Everything else of S-4 is unchanged (the action on a hit: profile the autocast scan).
+
+**Verdict (evidence §3.3): S-4 PASS.** All 14 scenarios have an `Ir` figure; the worst change is +0.21 % (larva row), the rest +0.00 %
+to +0.13 %; the lowest branch median of BENCH3 is 43 ticks/s (canyon), above the floor. The earlier wall-clock FAILs (§3, §3.2) stay on
+record as host noise and no longer stop the build. No code changed.
+
+**For later plans.** A speed bar of the S-4 kind ("the throughput benchmark loses more than N %") is, from this decision on, an `Ir`-per-tick
+bar measured by callgrind on the scenarios the plan names, plus the 25 ticks/s floor check on the wall-clock run; a plan states its bar that
+way. The method (driver, per-tick differencing, scripts) is in evidence §3.3 and `~/scratch/heal-build/cg/`.

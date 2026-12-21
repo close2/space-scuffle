@@ -12,20 +12,35 @@
 //!   that measure the pixels a filled bubble changes (`stance_gpu_tests.rs`,
 //!   `cliff_contact_gpu_tests.rs`);
 //! - [`root_with_constructing_alias`]: the real manifest with a Constructing slice over the Idle
-//!   frames, for `lab_scene_tests.rs`' construction slider on a sphere.
+//!   frames, for `lab_scene_tests.rs`' construction slider on a sphere;
+//! - [`root_with_damaged_idle`]: the real manifests of several units with a damaged Idle slice
+//!   over the frames of another of their slices (plan `2026-12-16-damaged-media-state.md`, WP3),
+//!   for the damaged-look switch of `battle_flipbook_tests.rs` and `lab_scene_tests.rs`; no
+//!   shipped identity has a damaged clip yet.
 //!
 //! # Invariants
 //! - A fixture is a temporary test fixture (charter §1.2): it lives only in the returned
 //!   temporary directory, never under `assets/`, and is removed with it.
 //! - Every other file is a symbolic link to the shipped one, so the client loads the shipped
 //!   catalog, scenarios, shaders and media through the production runtime path.
-//! - A fixture keeps the unit's real frames and frame size. It has no provenance record, as the
-//!   legacy slate atlases had none; the client presents media by its manifest.
+//! - A fixture keeps the unit's real frames and frame size, read on admission's path
+//!   (`shipped_atlas.rs`): the GPU file's level 0 decoded when one ships (plan
+//!   `2026-12-16-flipbook-media-memory.md`, WP-M2), else the PNG master; the shipped PNG is never
+//!   opened directly. An opaque fixture is written as a PNG strip with no GPU file and no
+//!   provenance record, as the legacy slate atlases had none; the client presents media by its
+//!   manifest.
 //! - Unix only: the mirror is made of symbolic links.
 
 #![allow(clippy::expect_used)]
 
 use std::path::Path;
+
+#[allow(
+    dead_code,
+    reason = "shared by several test binaries that each use a subset"
+)]
+#[path = "shipped_atlas.rs"]
+mod shipped_atlas;
 
 use asset_baker::manifest::{AtlasAlpha, FlipbookAtlasMeta};
 use sim_types::AnimState;
@@ -35,12 +50,14 @@ use sim_types::AnimState;
 /// main `1429c811`).
 pub const SLATE_SRGB: [u8; 3] = [40, 42, 61];
 
-/// The shipped root's files of `slug`: its atlas, its manifest and its provenance record.
-fn media_files(slug: &str) -> [String; 3] {
+/// The shipped root's files of `slug`: its PNG master, its manifest, its provenance record and
+/// its GPU file.
+fn media_files(slug: &str) -> [String; 4] {
     [
         format!("{slug}.png"),
         format!("{slug}.flipbook.ron"),
         format!("{slug}.provenance.ron"),
+        format!("{slug}.ktx2"),
     ]
 }
 
@@ -89,15 +106,18 @@ fn write_manifest(root: &Path, slug: &str, meta: &FlipbookAtlasMeta) {
     .expect("the fixture manifest is written");
 }
 
-/// Links `slug`'s shipped atlas into `root`.
+/// Links `slug`'s shipped atlas into `root`: its GPU file and provenance record when one ships,
+/// else its PNG master (the files admission reads, but the manifest).
 #[cfg(unix)]
 fn link_atlas(shipped: &Path, root: &Path, slug: &str) {
-    let atlas = &media_files(slug)[0];
-    std::os::unix::fs::symlink(
-        shipped.join("textures").join(atlas),
-        root.join("textures").join(atlas),
-    )
-    .expect("link to the unit's shipped atlas");
+    let textures = shipped.join("textures");
+    let manifest = &media_files(slug)[1];
+    for file in shipped_atlas::files(&textures, slug).expect("the unit's atlas files") {
+        if &file != manifest {
+            std::os::unix::fs::symlink(textures.join(&file), root.join("textures").join(&file))
+                .expect("link to the unit's shipped atlas");
+        }
+    }
 }
 
 /// A temporary assets root mirroring `shipped`, in which the atlas of unit `slug` is opaque: its
@@ -111,9 +131,21 @@ fn link_atlas(shipped: &Path, root: &Path, slug: &str) {
 pub fn root_with_opaque_atlas(shipped: &Path, slug: &str) -> tempfile::TempDir {
     let directory = mirror_without(shipped, slug);
     let atlas_file = &media_files(slug)[0];
-    let mut atlas = image::open(shipped.join("textures").join(atlas_file))
-        .expect("the unit's shipped atlas")
-        .to_rgba8();
+    let shipped_atlas = shipped_atlas::ShippedAtlas::load(&shipped.join("textures"), slug)
+        .expect("the unit's shipped atlas");
+    let frames = shipped_atlas.metadata().total_frames;
+    let mut strip = Vec::new();
+    for layer in 0..frames {
+        strip.extend(
+            shipped_atlas
+                .frame(layer)
+                .expect("the unit's shipped frame")
+                .into_raw(),
+        );
+    }
+    let meta = shipped_atlas.metadata();
+    let mut atlas = image::RgbaImage::from_raw(meta.frame_width, meta.frame_height * frames, strip)
+        .expect("invariant: the strip holds every frame of the manifest's size");
     for pixel in atlas.pixels_mut() {
         let alpha = u32::from(pixel[3]);
         for (channel, slate) in SLATE_SRGB.iter().enumerate() {
@@ -134,7 +166,8 @@ pub fn root_with_opaque_atlas(shipped: &Path, slug: &str) -> tempfile::TempDir {
 
 /// A temporary assets root mirroring `shipped`, in which the manifest of unit `slug` also has a
 /// Constructing slice: its Idle slice, held on its last frame, as the legacy slate manifests had.
-/// The atlas is the shipped one; the provenance record is left out. The directory must outlive
+/// The atlas is the shipped one; the provenance record is left out, unless the atlas is a GPU
+/// file, which is admitted by the master its record names. The directory must outlive
 /// every app booted from it.
 ///
 /// # Panics
@@ -154,5 +187,55 @@ pub fn root_with_constructing_alias(shipped: &Path, slug: &str) -> tempfile::Tem
     constructing.hold_last_frame = true;
     meta.actions.insert(AnimState::Constructing, constructing);
     write_manifest(directory.path(), slug, &meta);
+    directory
+}
+
+/// A temporary assets root mirroring `shipped`, in which the manifest of each unit of `slugs`
+/// also has a damaged Idle slice (plan `2026-12-16-damaged-media-state.md`, D-1): a copy of its
+/// `from` slice, so the damaged clip shows layers the undamaged Idle never shows. The atlases
+/// are the shipped ones; the edited units' provenance records are left out. The directory must
+/// outlive every app booted from it.
+///
+/// # Panics
+/// If the shipped root or a manifest cannot be read, a unit's manifest has no `from` slice, or
+/// the temporary root cannot be written.
+#[cfg(unix)]
+pub fn root_with_damaged_idle(
+    shipped: &Path,
+    slugs: &[&str],
+    from: AnimState,
+) -> tempfile::TempDir {
+    let directory = tempfile::tempdir().expect("temporary root");
+    for entry in std::fs::read_dir(shipped).expect("shipped root") {
+        let entry = entry.expect("shipped root entry");
+        if entry.file_name() != "textures" {
+            std::os::unix::fs::symlink(entry.path(), directory.path().join(entry.file_name()))
+                .expect("link to a shipped entry");
+        }
+    }
+    let textures = directory.path().join("textures");
+    std::fs::create_dir(&textures).expect("temporary textures directory");
+    let edited: Vec<[String; 4]> = slugs.iter().map(|slug| media_files(slug)).collect();
+    for entry in std::fs::read_dir(shipped.join("textures")).expect("shipped textures") {
+        let entry = entry.expect("shipped texture");
+        let name = entry.file_name();
+        let skipped = edited
+            .iter()
+            .any(|files| files[1..].iter().any(|file| name == file.as_str()));
+        if !skipped {
+            std::os::unix::fs::symlink(entry.path(), textures.join(&name))
+                .expect("link to a shipped texture");
+        }
+    }
+    for slug in slugs {
+        let mut meta = shipped_manifest(shipped, slug);
+        let slice = meta
+            .actions
+            .get(&from)
+            .copied()
+            .expect("the unit's manifest has the slice its damaged Idle copies");
+        meta.damaged.insert(AnimState::Idle, slice);
+        write_manifest(directory.path(), slug, &meta);
+    }
     directory
 }

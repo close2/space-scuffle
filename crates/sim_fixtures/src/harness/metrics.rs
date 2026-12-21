@@ -28,6 +28,7 @@
 //! - A unit's first observed tick has no previous step, so it never counts a reversal.
 //! - Every count only grows; maxima only rise.
 
+pub mod cleanroom;
 pub mod known;
 
 use super::answers::KnownAnswer;

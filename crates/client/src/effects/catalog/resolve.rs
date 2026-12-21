@@ -89,6 +89,7 @@ pub(super) fn resolve(
         MIN_FOG_CUT_FEATHER,
     )?;
     check_snapshot_look(path, &effects, defaults.snapshot)?;
+    check_teleport_looks(path, &effects, defaults.teleport)?;
     let effect_names = resolver
         .effect_ids
         .iter()
@@ -126,6 +127,29 @@ fn check_snapshot_look(
             effect: effect.name.clone(),
         }),
     }
+}
+
+/// Checks that each teleport look, if named, is made for `Teleport` events (plan
+/// `2026-11-05-sc2-deviation-fixes` Amendment 32, N-32-2): it binds what a teleport publishes.
+fn check_teleport_looks(
+    path: &Path,
+    effects: &[Effect],
+    teleport: super::TeleportDefaults,
+) -> Result<(), EffectCatalogError> {
+    for (slot, look) in [("depart", teleport.depart), ("arrive", teleport.arrive)] {
+        let Some(effect) = look.and_then(|id| effects.get(usize::from(id.0))) else {
+            continue;
+        };
+        if effect.event != EventKind::Teleport {
+            return Err(EffectCatalogError::TeleportLookWrongKind {
+                path: path.to_path_buf(),
+                slot,
+                effect: effect.name.clone(),
+                found: effect.event,
+            });
+        }
+    }
+    Ok(())
 }
 
 /// Checks that every effect a `Status` effect lays or spawns on a hit is itself a `Status`
@@ -1923,6 +1947,10 @@ impl Resolver<'_> {
             anchor_transition: one(file.defaults.mode.transition.as_ref())?,
             anchored: one(file.defaults.mode.anchored.as_ref())?,
             snapshot: one(file.defaults.snapshot.as_ref())?,
+            teleport: super::TeleportDefaults {
+                depart: one(file.defaults.teleport.depart.as_ref())?,
+                arrive: one(file.defaults.teleport.arrive.as_ref())?,
+            },
         })
     }
 }
