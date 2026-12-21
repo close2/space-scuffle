@@ -9,6 +9,8 @@
 //!   assigned place belongs to, and no two anchored attackers stand inside each other;
 //! - an acquired chase ends at the leash (`pursuit.acquire_leash_radius` from where it began) and
 //!   leaves the target alone for a while;
+//! - a melee chaser never takes back a target its leash abandoned while the abandonment lasts
+//!   (B-435, Amendment 25);
 //! - an explicit attack is never retargeted, even with an enemy much nearer;
 //! - the engagement fields do work (their cost counter moves) and raise no clean-room
 //!   diagnostic.
@@ -205,6 +207,54 @@ fn an_acquired_chase_ends_at_the_leash_and_leaves_the_target_alone() -> TestResu
     }
     assert!(chased, "the rifle acquired the runner");
     assert!(abandoned, "the chase ended at the leash");
+    assert_eq!(cleanroom_errors(&world), 0);
+    Ok(())
+}
+
+/// B-435 (plan Amendment 25, A25-3): in `t_chase` the leash abandons targets while the melee
+/// chasers' acquired field still offers places round them. While a unit's abandonment lasts,
+/// its order never names the abandoned target (before the fix the field's place wrote it back
+/// and the acquisition pulled the unit away again, every tick).
+#[test]
+fn a_melee_chaser_never_takes_back_the_target_its_leash_abandoned() -> TestResult {
+    let scene = build("t_chase", &Params::none(), &TypeTable::load()?)?;
+    let options = RunOptions::with_pipeline(MovementPipeline::Cleanroom)?;
+    let built = build_world(&scene, &options)?;
+    let (mut world, ids) = (built.world, built.ids);
+    let foes: Vec<EntityId> = ids.iter().take(3).copied().collect();
+    let chasers: Vec<EntityId> = ids.iter().skip(3).copied().collect();
+    step(
+        &mut world,
+        1,
+        vec![
+            order(1, foes, UnitOrder::Move { target: at(80, 20) }),
+            order(
+                0,
+                chasers.clone(),
+                UnitOrder::AttackMove { target: at(80, 20) },
+            ),
+        ],
+    );
+    let mut abandoning_ticks = 0;
+    for t in 2..=700 {
+        step(&mut world, t, Vec::new());
+        for &id in &chasers {
+            let Some(entity) = world.entities.get(&id) else {
+                continue;
+            };
+            let Some(abandoned) = entity.movement.abandoned_target else {
+                continue;
+            };
+            abandoning_ticks += 1;
+            if let Some((target, _)) = attack_target(&world, id) {
+                assert_ne!(
+                    target, abandoned,
+                    "tick {t}: {id:?} took back {abandoned:?}"
+                );
+            }
+        }
+    }
+    assert!(abandoning_ticks > 0, "the leash abandoned a target");
     assert_eq!(cleanroom_errors(&world), 0);
     Ok(())
 }

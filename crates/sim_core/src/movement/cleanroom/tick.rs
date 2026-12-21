@@ -99,10 +99,6 @@ use crate::movement::{
 };
 use crate::world::SimWorld;
 
-/// A holder is stamped into the beliefs this much smaller than its body, so it never closes a
-/// gap its own radius leaves open (prototype `r − 0.04`).
-pub const HOLDER_STAMP_SHRINK: SimScalar = milli(40);
-
 /// A task leg ends this near its goal (plan Amendment 19, A19-3): one Q16-free step of 1/64
 /// world unit, the economy's own contact tolerance.
 pub const TASK_LEG_END: SimScalar = SimScalar::from_raw(1 << 26);
@@ -665,7 +661,8 @@ fn feed_beliefs(world: &SimWorld, ws: &mut CleanroomWorkspace) -> Result<(), Cle
             Some(HolderStamp {
                 id: e.id,
                 centre: e.position,
-                radius: (arch.collision_radius - HOLDER_STAMP_SHRINK).max(SimScalar::ZERO),
+                // The body itself (B-441): the route measures the exact distance to it.
+                radius: arch.collision_radius.max(SimScalar::ZERO),
             })
         })
         .collect();
@@ -1659,16 +1656,17 @@ fn seek(
     range: SimScalar,
 ) -> Result<Decision, CleanroomError> {
     let base = stand_plan(unit);
+    let entity = world.entities.get(&unit.body.id);
     let explicit = matches!(
-        world
-            .entities
-            .get(&unit.body.id)
-            .and_then(|e| e.order_queue.front()),
+        entity.and_then(|e| e.order_queue.front()),
         Some(UnitOrder::AttackTarget {
             origin: AttackOrigin::Explicit,
             ..
         })
     );
+    // A25-3 (B-435): while the leash's abandonment of a target lasts, the unit seeks round its
+    // own target only, so no field hands it a place on the target it gave up.
+    let abandoning = entity.is_some_and(|e| e.movement.abandoned_target.is_some());
     let unit_type = world
         .entities
         .get(&unit.body.id)
@@ -1686,7 +1684,7 @@ fn seek(
         id: target,
         position,
         radius: reach - unit.body.radius - range,
-        explicit,
+        own_field: explicit || abandoning,
     };
     match intent::seek(&mut ws.engagement, world, &seek_unit, &seek_target)? {
         SeekOutcome::Anchor(place_target) => {

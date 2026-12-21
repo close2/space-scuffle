@@ -27,3 +27,9 @@ measured again after WP-C6b and WP-C7b.
 
 ## Answer
 
+
+Measurement (2026-12-21, plan Amendment 24 (e), WP-C8a, merged tree `1e6db9b5`; evidence §15.2): every row meets (a)
+except 64², 12 spawner units (1.44×), whose hot spot is route-field builds for spawned units; it gets one more cost
+round. A structure placed in an army's path (the wall-distance rebuild of A14-7) costs one tick of 71–117 ms on a
+128² map and 230–248 ms on 256² under `Cleanroom` (`Horizon`: 80–90 ms and 54–87 ms; loaded host), against a 40 ms
+tick budget; the default (a) does not bound such single-tick spikes.

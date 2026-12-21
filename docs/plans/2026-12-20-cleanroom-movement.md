@@ -2799,6 +2799,192 @@ New stop rules (S-C1, S-C2, S-C4, S-C5 and S-C6 apply unchanged):
 - Test seeds 9,700,800–9,700,801 are proposed.
 - No schema number is used: the renumber is made at L-1 (B-5).
 
+### (e) As built: WP-C8a (2026-12-21, branch `cleanroom-c8a`, from `cleanroom-int` `1e6db9b5`)
+
+**T-A3 re-registered (written and committed before the first run of this round; nothing is tuned).** The intent layer
+(WP-C7) now owns the firing family. The test plays the development set's `firing` family under `Cleanroom` with
+`look_ahead_milli` 3000 (shipped), 1500 and 6000, once. Pre-registered directions, from the prototype's `look1_5` /
+`look6` rows (firing stuck/1k 6.0 → 11.5 / 7.9):
+
+- **T-A3a** (asserted): at 1500, firing stalled unit-ticks per 1000 **rise** above the shipped value (prototype and
+  WP-C5 agree).
+- **T-A3b**: at 6000, they **rise** (the prototype's direction). WP-C5 measured a fall (A14-3). If the run shows a
+  fall again, the arm is recorded as a measured difference from the prototype, not asserted, and not tuned; the test
+  then asserts only that every case is played.
+- Both arms: every firing case is played, and no attacker is pushed out of range (the firm rule holds at any
+  look-ahead).
+
+**Results (evidence §15; raw `~/scratch/cleanroom-c8a/`).**
+
+- **A24-e1. Bar run.** `off` is byte-identical to int-5. Every Amendment 6 (a) row except surround fill holds on every
+  set in every arm. New misses (**S-C14**): 9,600,003 surround fill sum 68.0 s in `catalog` and split (bar 67.97,
+  `off` 67.8: at the edge since WP-C7b); `t_mixed {}` worst unit 7 in the split arm (cap 4; `tricky` had never been run
+  split before). Known: 9,600,004 `off` fill 56.2 (Q0269 (a)); W-5 / X-3 (Q0264 (a)). `p23` X-1 and `movers` M-1 … M-7
+  pass in all arms. `big_choke` reported (maxOv 0.870, ovBig 11,105 against `Horizon`'s 4,064).
+- **A24-e2. Cost.** One row misses C-1: 64², 12 spawner units, `Cleanroom` 18.88 M instructions per tick against
+  13.14 (1.44×) (**S-C4**). Hot spot: route-field builds for the spawned units (`portal_graph::tile_dijkstra` and
+  `cost_field::step_allowed`, 18 %) and integer square roots (22 %). Every other row is at most 1.19×; 400-unit rows
+  derive ≥ 72 ticks/s. A14-7's spike: a structure placed in an army's path costs a 71–117 ms tick on 128² and
+  230–248 ms on 256² under `Cleanroom` (Horizon 80–90 / 54–87 ms; loaded host); added to Q0261. The bench gains
+  `--structure-spike <tick>`, `--map-cells <n>` and `--units <n>` (test-support only).
+- **A24-e3. Deferred tests.** `o_transport` is compared whole; O-5 moves each lost target away and asserts the
+  pursuers' trajectories unchanged; O-6 adds the remembered-structure walker (arrives after 112 ticks); T-A3a (look 1.5
+  raises firing stalls, 4.95 → 8.39) is asserted, T-A3b (look 6: 4.95 → 2.75, the prototype rises) is recorded.
+- **A24-e4. `t_chase`.** The meter records each pushed-out count with the attacker's and target's steps. All 15 counts
+  (9 `off`, 3 `catalog`, 3 split) are an anchored attacker whose intent gives it a place in an outer row mid-cooldown and
+  walks it out of the band of a standing target, then back about three ticks later. None is a push, so S-C6 does not
+  fire, but none is a target leaving: **K-2 is not met. B-435** registered.
+  `cleanroom_family_tests::t_chase_counts_no_push` asserts no push and bounds the counts per arm.
+- **A24-e5. B-420.** The case's worst unit is 4 (`off`) / 2 (`catalog`, split) on the merged tree; WP-C8c closes it.
+- **A24-e6. Verdict: no switch.** K-1 (S-C14), K-2 (B-435) and K-3 (S-C4) are not met. Per the stop rules, the next
+  step is one amendment (25) that traces the two S-C14 misses against the prototype, fixes B-435, and makes one cost
+  round on the spawner row's named hot spot; then WP-C8a's run is repeated on that tree. WP-C8b and WP-C8c may run
+  meanwhile (measurement and rows only). Numbers: B-435 used; B-436 and Q0275 unused; seeds 9,700,800–801 unspent.
+
+### (f) As built: WP-C8b (2026-12-21, branch `cleanroom-c8b`, from `cleanroom-c8a` `e762ebf7`)
+
+**Decisions (scope rule of (d): tests, test-support tools and docs only).**
+
+- **F-1. `first_difference` is built new**, as `sim_fixtures::trace::first_difference`: the harness's
+  `harness::permutation` compares positions only, on harness scenes, and cannot replay a fixture script (B-6 step 2
+  left the choice to this round). Plays are anything implementing its `Lockstep` trait: `BattleRun`, and the golden
+  fixture script (`golden_replay_tests.rs`, now split into `build`, `commands_at` and `replay_with`, behaviour
+  unchanged).
+- **F-2. T is the first *visible* difference.** Under any pair of pipelines the checksums part on tick 1, because the
+  hashed `CleanroomMemory` holds state from the first tick; B-6 step 2's *T* is therefore the first tick on which an
+  entity's life, position, velocity, front order or target differs. The trace reports both ticks.
+- **F-3. Matrix classes are computed, not judged.** `matchup_trace --all-battles --compare` writes `restate.csv` /
+  `restate.md` (F3 before F2 before F1; ranges from the seeds of record only, Q0162). F2-movement against F2-broken
+  stays the reader's verdict from the traces.
+- **F-4. The showcase story is printed** (`route_trace`'s `story.md`, `deaths.csv`): first damage, army, worker and
+  structure deaths per owner. The lane fight's start and end and the hall's fall are read from it.
+- **F-5. The census baseline.** Every binary that fails with the flip is run again without it, so failures already
+  present on the unflipped tree are not counted as the switch's.
+- **F-6. Repeatable runs.** `~/scratch/cleanroom-c8b/RUN.sh` runs every stage with a done marker per stage in
+  `run-<sha>/`; a new tree (`SRC=…`) gets its own directory. A matrix run stops at the first simulation diagnostic
+  (as the matrix test does); under arm C that is K-5 / S-C11 by itself, read from `run.log`.
+- `golden_fixtures_first_difference_horizon_against_cleanroom` (not on `wasm32`) prints every fixture's trace and
+  checks that the play under the fixture's own pipeline reproduces its recorded checkpoints.
+
+**Results.** Golden traces: evidence §17.2 (provisional: Amendment 25 changes `Cleanroom`). Matrix, showcase and
+census: queued unit `ss-run-cleanroom-c8b`, read by the next round (evidence §17.3); every arm-C figure is
+provisional until repeated on Amendment 25's tree. Numbers: B-438 and Q0276 unused (released).
+
+### (C8c) As built: WP-C8c (2026-12-21, branch `cleanroom-c8c`, from `cleanroom-c8a` `e762ebf7`)
+
+The 27 superseded rows ((a), (c) "Superseded rows"); evidence §C8c. The section letter is the round's name, kept
+apart from WP-C8b's, which runs beside it. Test-support and tests only, per (d)'s scope rule; no behaviour change.
+
+- **A24-C8c-1. Route rows, measured.** `cleanroom_route_rows_tests.rs` walks the rows' own requests with a point
+  driven by `RouteLayer` answers and compares each walk with the exact oracle. The requests are the
+  partial-knowledge layout corpus (40 layouts; squares and contours; partial and full knowledge) and the constructed
+  exact-fit layout of `free_vertices_beside_a_wall_stay_points`. Every fitting corpus request is reached, 1,900 of
+  1,900. Squares are within 1.01 of the oracle in 467 of 489 requests (partial knowledge) and 431 of 461 (all
+  known); the worst is 1.0765, from the field's wall cost and the bounded chain. Verdicts:
+  - B-141, B-146, B-255, B-258, B-259, B-267 and B-397 **close** for the default at the switch, and hold for
+    `Horizon` until WP-C10;
+  - B-149 and B-154 are **restated** (bar ≤ 1.01 not met; the cause is no longer a search cap).
+
+  The test is in the gate catalog as `Slow`.
+- **A24-C8c-2. B-439 registered:** odd-quarter exact fits are refused (A8-2's lattice against Amendment 17 (b)'s
+  "exact fits pass"). Radii 3/8 and 5/8 are refused in every case of the constructed layout; radius 1 passes.
+  Pinned by `B439_EIGHTHS` (removed by A24-C8c-6, which fixes it). It is a defect of the pipeline the switch makes the default. **Q0277** is filed:
+  default (a), fix it before the switch (Amendment 25 or WP-C8e), and record the route-length excess of B-149 and
+  B-154 as a minor deviation of the accepted design.
+- **A24-C8c-3. B-420 closed** on WP-C8a's measurement (§15.5).
+- **A24-C8c-4. B-400** has its own reproduction, `cleanroom_frozen_chase_tests.rs`: the first 200 idle
+  `enemy-press` scenes, with `Horizon` as the control (C8c.4). It finds 3 standing chases in 3 of 200 scenes under `Cleanroom`, against 218 in 69 under `Horizon`. The meter is broader than the row's classifier, so the row waits for a trace of the three scenes (the reading round).
+- **A24-C8c-5. The other 17 local-movement rows** need long runs: the harness 1–1,000 under both pipelines, the
+  showcase's nine seeds and the 20-run matrix in arms H and C. These are queued as `ss-run-cleanroom-c8c`
+  (`~/scratch/cleanroom-c8c/RUN.sh`, resumable per step, done marker `run/done`). The reading round writes their
+  verdicts from the table of evidence C8c.5. Every such verdict is **provisional** until the run is repeated on
+  Amendment 25's tree (`RUN.sh <tree>`).
+- **A24-C8c-6. B-439 fixed** (2026-12-21, branch `cleanroom-b439` from `cleanroom-c8c` `b0a71184`, on Q0277's default
+  (a); the route's clearance design of Amendments 9 and 17 (b) otherwise unchanged).
+  - *Cause (trace).* A gap of `q` quarter cells between axis walls stores `16·⌊q/2⌋` at its best lattice point, so a
+    gap of `2k` and one of `2k + 1` both store `16k`. No threshold on point values (A8-2's `64r − 3`) passes the odd
+    exact fit without passing the even gap one quarter narrower. On the constructed layout the labels split at the
+    passage and the goal snapped short (168 of 168 starts at radii 3/8 and 5/8). A first build that fixed only
+    passability left the walker oscillating at the passage. The route aimed at lattice points an eighth beside the
+    midline, where the bilinear sample is short of the clearance, so no sphere trace cleared.
+  - *Fix (field and route only).*
+    - `EdtScratch::run_midpoints`: the exact squared distance at every lattice edge's midpoint. It reuses `run`'s
+      column pass, adds one more 1-D pass for horizontal wall pairs, and runs a row pass over the doubled lattice.
+      The segment between two 4-adjacent wall points counts as wall. Without the segments a midpoint beside a
+      straight wall reads about 1/64 farther than its ends, and every wall would sprout a false crest.
+    - `WallDistanceField` keeps, per edge, the **crest** excess. An edge between open points is a crest when its
+      midpoint is farther from the walls than both ends. The excess is at most 9/64, so two edges share one byte.
+    - `RadiusClass::passable` admits a point whose value, or a crest midpoint ending there
+      (`passage_value`), reaches `64r − 3`. Both points that flank an odd gap's midline stand for it.
+    - `sample` interpolates each cell edge through its crest midpoint and takes the larger of the x and y blends.
+      Where no crest touches a cell, the result is the bilinear value bit for bit. The midline of an axis gap now
+      samples its exact half width, so the clamp and the sphere trace agree with the route.
+    - `downhill_aim` and the route's fallback and snapped-goal targets use `passage_position`. A point short of the
+      clearance beside a crest stands for the crest midpoint.
+    - No new tolerance, and no constant was tuned.
+  - *Tests.*
+    - `edt.rs`: the midpoints against brute force on generated lattices.
+    - `wall_distance.rs`: an odd gap's crest, tent sample and passage position, and an even gap with none.
+    - `fields_tests.rs`: `exact_fit_gaps_connect_their_class_at_every_radius` at radii 0.375, 0.5, 0.625, 0.75 and 1.0.
+      The exact fit connects, samples exactly `r` on its midline and traces clear. A gap one quarter narrower, and a
+      disc larger than the class by `CLEARANCE_TOLERANCE + 1/64`, are refused. Also
+      `passage_values_match_brute_force_midpoint_distances`, on random point masks with over 100 crests.
+    - `cleanroom_route_rows_tests.rs`: `exact_fit_gaps_pass_at_every_radius_and_a_narrower_gap_is_refused` walks the
+      same five radii through `RouteLayer`. `the_exact_fit_passage_beside_a_wall_is_walked_through` now requires
+      every case: 504 of 504 starts at radii 3/8, 5/8 and 1, worst 1.0042 of the navmesh route.
+    - The corpus rows are unchanged: 1,900 of 1,900 reached; squares 467/489 and 431/461 within 1.01; worst 1.0765.
+  - *Harness, once* (`--cleanroom <set> --pipeline cleanroom --loco catalog`, base `b0a71184` against the fix).
+    - Identical: `dev`, `p23`, `movers`, `orders`, `big`, and validation seeds 9,600,001–9,600,004.
+    - `tricky` `t_holdchoke` moves: flips 5 → 4, `wallPen` 0.023 → 0.019, arrivals and ticks unchanged. Its choke
+      has a crest.
+    - Validation seed 20261219, `blocked` (six holding posts 1.146 apart, runner): 147 ticks → timed out at 500.
+      Traced: a holder's belief stamp walls only the lattice points strictly inside `collision radius − 0.04`. Two
+      posts whose bodies leave 0.396 therefore leave a believed gap that a crest now opens to radius 0.375. This is
+      **B-441** (open; proposed fix: a conservative holder stamp), not tuned here.
+  - `golden_replay_cleanroom` and every other golden replay pass unchanged, so nothing was re-recorded.
+- **A24-C8c-7. B-441 fixed** (2026-12-21, branch `cleanroom-int` round int-7, on the B-439 merge `634b2b7b`;
+  orchestrator's decision: fix before the switch, recorded here, no new amendment).
+  - *Cause (trace).* The belief walled a holder's lattice points strictly inside `collision radius − 0.04` (the
+    prototype's rule) and measured distance to those points. A holder is the one belief wall that is not
+    lattice-aligned, and its stamped points can lie up to a lattice half-diagonal inside the disc. So the believed
+    gap between two holders could exceed the bodies' gap by the 0.08 shrink plus up to about 0.35 of
+    rasterisation. A scratch model of the field (two discs, 12 orientations and offsets) shows even a full-radius
+    point stamp believes a 0.396 gap open to a 0.375 class in 4 of 12 placements, and only a stamp about 0.18 wider
+    than the body refuses it, which then also refuses exact fits. Validation 20261219 `blocked` hit it once B-439's
+    crests opened the believed gap.
+  - *Fix.* `HolderStamp.radius` is the body's collision radius (`HOLDER_STAMP_SHRINK` is deleted). The mask still
+    walls the points strictly inside it, and `WallDistanceField::build_with_holders` lowers every open point and
+    every edge midpoint within a reach of a disc to `⌊64·(|p − c| − r)⌋`, the exact distance to the disc. Every
+    stored value then underestimates the true walls, holders included, as for terrain. The route passes as reach
+    the largest class clearance + `FIELD_WALL_FADE` + `DIRTY_SLACK` (the graph's dirty pad), and it marks the
+    tiles near each added or removed holder dirty (`TileGrid::add_disc_tiles`), since a small disc may wall no
+    point. No constant was tuned.
+  - *Exact-fit rule, as B-439.* Two holders whose bodies leave exactly `2r` along an axis, with the midline on the
+    eighth-unit grid, pass at radii 0.375, 0.5, 0.625, 0.75 and 1.0; a quarter narrower is refused; any gap narrower
+    than `2r` by more than twice `CLEARANCE_TOLERANCE` is refused in every direction and offset (48 random cases
+    and the 20261219 posts). Tests: `fields_tests.rs` `holder_gaps_admit_exact_fits_and_refuse_narrower_ones_at_every_radius`,
+    `no_gap_between_holders_narrower_than_the_class_is_believed_open`, `holder_discs_are_measured_exactly_within_the_reach`;
+    `cleanroom_route_tests.rs` `labels_after_holder_changes_equal_the_flood` (holders that wall no lattice point);
+    unit tests of the tile marking and the holder diff. Each new test fails without the change it pins.
+  - *Harness, once per set and arm* (`off`, `catalog`, split; raw outputs `~/scratch/cleanroom-int/r7/`: `pre/` =
+    int-6 + B-439, `bars/` = + B-441). B-439 alone (int-6 → pre) changed `tricky` (`t_holdchoke`, `t_enemies`),
+    20261219 (the `blocked` timeout; surround, head-on and fog worst-unit figures) and 9,600,003 split (one
+    `blocked` case 188 → 199 ticks, one flip). B-441 (pre → r7) changed `dev`, `tricky` and all five validation
+    seeds; `p23`, `movers`, `orders` and `big` are byte-identical. 20261219 `blocked {"n":6,"gap":1.146}`: 500
+    (timed out, stuck 435) → 146 ticks (int-6: 147); 9,600,003 split's B-439 case returns to 188 ticks, no flip;
+    `t_plug` stuck 62 → 0; the firing family (its foes hold position) moves in both directions case by case
+    (dev stuck 135 → 111).
+  - *Bars.* Every Amendment 6 (a) row on `dev` and the five seeds in all three arms: only the known misses
+    (Q0269 (a) 9,600,004 `off` fill; Q0275 (a) 9,600,003 fill in `catalog`/split), exactly as int-6. Firm rules:
+    pushed out 0, holder moved 0 everywhere. Adversarial: the known `t_xcross {"n":12,"typeB":"brute"}` (Q0264 (a))
+    and split `t_mixed` (Q0275 (a)), and **one new miss: `t_holdchoke` worst unit 7 against the cap 4** in all
+    arms (completions and time hold). Each side of the post leaves 0.875 for a 0.75 body; the old belief read 0.5
+    of clearance at the corridor's best point, the true 0.375 is read now. **T-A3a** (asserted since Amendment 24
+    (e)) no longer holds: 4.07 → 4.03 (was 4.95 → 8.39; exact measure at the old radius 4.18 → 5.24). Both are filed
+    in **Q0280** with default (a): a known K-1 miss, and T-A3a recorded like T-A3b. Nothing tuned.
+  - `golden_replay_cleanroom` and every other golden replay pass unchanged, so nothing was re-recorded.
+- Numbers: B-439 and Q0277 used; no seed and no schema number. A24-C8c-6 (`cleanroom-b439`) uses B-441. A24-C8c-7 (`cleanroom-int`) uses Q0280.
+
 ### Landing L-1 note (2026-12-21, branch `cleanroom-l1`)
 
 A note to (b) B-5 and the L-1 row of (c), recorded by the landing round; no new amendment number.
@@ -2822,3 +3008,125 @@ A note to (b) B-5 and the L-1 row of (c), recorded by the landing round; no new 
   tick writes no `AnimState`. Registered as **B-440**, for WP-C8d (it matters once `Cleanroom` is the default).
 - **DESIGN §4.** B-414, B-415, B-416, B-417, B-419, B-421, B-426, B-428 and B-429 now read "landed on `main` with
   landing L-1"; B-420 is closed in WP-C8c as (a) says.
+
+## Amendment 25 (WP-C8a round 2, 2026-12-21, branch `cleanroom-c8a2`, from `cleanroom-c8a` `e762ebf7`): the two S-C14 misses traced, B-435 fixed, one cost round
+
+Written and committed before any build or measurement of this amendment. The traces in (a)–(c) are the diagnosis
+(temporary prints, never committed; raw files in `~/scratch/cleanroom-c8a2/`: `proto/`, `dbg/`, `cost/`). Parallel
+rounds WP-C8b and WP-C8c build from the same base; this amendment touches only its own items.
+
+### (a) S-C14 miss 1: 9,600,003 surround fill sum 68.0 s (bar 1.15 × 59.1 = 67.97 s)
+
+- **Where it comes from.** One case decides the sum: `surround {"n":110,"m":3,"type":"blade","seed":633873}` fills in
+  16.5 s in every arm (identical line in `off`, `catalog` and split). Without it the set sums to 51.5 s (`catalog`)
+  against the prototype's 51.4 s. The `off`→`catalog` difference of the sum (67.8 → 68.0) comes from other cases and
+  is far inside the prototype's own noise: `node run.js sum held 9600003` with `eps` 1, 2 and 3 gives fill sums 56.3,
+  58.5 and 54.6 s (base 57.4), a range of 3.9 s (corrected after the amendment's commit: the first text gave 57.4 for
+  `eps` 2 by a summing slip; the raw lines in `proto/` are unchanged).
+- **Why the case is slow.** The meter's fill time is (t90 − first contact) / 25, where t90 is the first tick with at
+  least 90 % of the case's own peak of attackers. Rust's peak is **27** attackers; the prototype's is 25 (25–27 over
+  `eps`). Anchored attackers over time (arm `off`, current tree): 20 at tick 287, 23 at 342, 24 at 434, 25 at 585,
+  26 at 609, 27 at 866; first contact 170. With the prototype's peak (threshold 23), the case fills in **6.9 s**,
+  inside the prototype's `eps` range for the case (6.0–8.1 s). With its own peak of 27, the threshold is 25, reached
+  at tick 582: 16.5 s. The two extra attackers join late from the standing rows as gap places open. WP-C7b's probe
+  build without the wind-up gate (`~/scratch/cleanroom-wp14/id/`) gave 10.5 s for the case (peak and threshold
+  move with the run); the case has three wind-up holds and no leash abandonment (below), so neither B-421 item 3 nor
+  B-435 explains it.
+- **Classification: not a defect, not noise.** The surround is filled as fast as the prototype's; the sum misses
+  because a peak-normalised threshold rewards a smaller final ring. With the case at the prototype's threshold the
+  set's sum is 68.0 − 16.5 + 6.9 = 58.4 s (bar 67.97). Nothing is tuned and the bar is not changed. **A25-1:** the
+  miss is filed for the owner in **Q0275** with default (a): accept it as a known K-1 miss, like Q0269 (a).
+
+### (b) S-C14 miss 2: `tricky` `t_mixed {}` worst unit 7 in the split arm (cap max(2 × 0, 4) = 4)
+
+- **Same run as a case X-1 already judges.** Under `--tr-split on` the `brute` takes its terrain radius 0.75 (the
+  prototype's `trSplit`). The gap 1.4 rasterises to 1.5 on the quarter lattice in both implementations, so the brute
+  meets an **exact fit**. The project's rule (Amendment 17 (b), D-5′) admits exact fits; the prototype refuses them.
+  The Rust line equals `p23`'s `t_mixed {"gap":1.4,"big":"hulk75"}` in the `catalog` arm (ticks 424, revMax 7,
+  `bigWentAround` 0), the case X-1 lists as an exact fit that must pass. The prototype goes round
+  (`bigWentAround` 4) in every `eps` run, so its worst unit (0 or 1 over 30 `eps` runs of the split arm) measures a
+  different route. The seven reversals are the four brutes taking the single-line corridor one by one at the wall's
+  mouth (ticks 126–159, units 10–13, all in mode `Move`); all 14 arrive.
+- **Classification: not noise (the prototype's floor is ≤ 1), not a defect:** a consequence of a sanctioned rule
+  that the adversarial reference cannot measure. **A25-2:** judged by X-1 (arrive 14/14, `bigWentAround` 0, `wallPen`
+  ≤ 0.025) in the split arm as in the others; filed in **Q0275** with default (a): accept it as a known K-1 miss.
+
+### (c) B-435: cause and fix
+
+- **Trace** (`tricky`, arm `off`, current tree). Every one of the 9 counts (units 26, 33, 40; ticks 371–413) is the
+  same loop. The leash (A15-5) ends unit 26's acquired chase of target 1 and sets `abandoned_target = 1` for
+  `ABANDONED_TARGET_TICKS`. The attack-move re-acquires; the shared acquisition skips the abandoned target, so its
+  scan returns no rank for it. The melee seek of the acquired field (key "any") then gives unit 26 a place on
+  target 1, and `take_place_target` writes target 1 back into the order. The unit anchors on 1 at tick 379. At tick
+  380 the acquisition sees a current target with no scan rank (`held = None`), so any candidate outranks it, and it
+  engages target 3 (5.2 away). The pursuit of 3 is out of range, so the anchored unit releases and seeks, the field
+  hands it target 1 again, and so on: 219 such ticks in the scene, all with `abandoned_target` set. The swing's
+  hold makes the unit look anchored while its order names target 3; the meter counts it out of band.
+- **Rule (A25-3, intent layer).** A field must not give a unit a place on a target the unit has just given up. A
+  melee seeker whose `MovementMemory::abandoned_target` is set seeks in the **single-target field of its current
+  target** (the key an explicit attack uses: `SeekKey::target = Some(current)`), not in its player's acquired field,
+  until the abandonment ends. It then has places, rows and anchoring as before, but only round its own target, and
+  its order is never rewritten to the abandoned one. The acquired field does not see it, so no ticket is wasted. The
+  rule reads hashed state only (`abandoned_target`), so the checksum schema does not change. The prototype has no
+  abandonment (its leash only drops the target, and the next acquisition may take it again), so this is a port rule,
+  recorded as such; it changes only scenes with a leash abandonment.
+- **Alternatives rejected.** Excluding the target per seeker inside the assignment does not fit the field (a
+  multi-source Dijkstra whose labels are shared by all seekers); answering such a seeker with "no place" (queue) wastes
+  its ticket and leaves it idle near its target for up to 2 s.
+
+### (d) Cost round (S-C4: 64², 12 spawner units, 1.44 × `Horizon`)
+
+Per measured tick (`perf record -e instructions:u` of 100- and 300-tick runs, scaled by `perf stat`; the
+WP-C8a reading included setup): `Cleanroom` 18.88 M against `Horizon` 13.14 M (bar 16.43 M). Integer square roots
+5.4 M (about half inside `EngagementField::start`), `scan_candidates` 2.1 M, `tile_dijkstra` 0.9 M, field `start`
+itself 0.7 M. The field build's roots come from `static_arcs` (32 ring samples × every hard body × every target,
+one root per pair) and the standing rows' crowding test (one root per pair of places).
+
+- **A25-4. Exact comparisons without roots.** `length(v) < r` becomes `fixed::shorter_than(v, r)`: false for
+  r ≤ 0, else `x² + y² < r²` in `u128`. For integer `r > 0`, `⌊√s⌋ < r ⇔ s < r²`, so every result is identical
+  (unit-tested against `length` over a grid of values and edges).
+- **A25-5. A per-target pre-filter in `static_arcs`.** A ring sample lies within `ring_radius` of the target on each
+  axis (`place_position` multiplies toward zero by a cosine and sine of magnitude ≤ 1), so a body that blocks a
+  sample is within `r + ring_radius` of the target on each axis. The bodies failing that box test are dropped once
+  per target, before the 32 samples. Same result by construction.
+- Both carry a `PERFORMANCE RATIONALE`. If the row still misses, the remaining hot spots are named in the verdict and
+  S-C4 stands; no second cost change is made in this round.
+
+### (e) Pre-registration
+
+Frozen build: the commit after this amendment that carries (c) and (d) and their tests, named in (f). Reference:
+WP-C8a's lines (`~/scratch/cleanroom-c8a/bars/`, `cost/`). The run repeats WP-C8a's: `bars.sh`, `cost.sh`,
+`cost64.sh` and the `t_chase` test, on the frozen build.
+
+- **R-1 (B-435).** `t_chase` pushed out 0 in `off`, `catalog` and split; `cleanroom_family_tests::t_chase_counts_no_push`
+  asserts 0 walked-out counts per arm (was bounded 9/3/3). Pushed out 0 and holder moved 0 in every case of every set.
+- **R-2 (no regression).** Every Amendment 6 (a) row, surround and firing row, adversarial row, `movers` M-1 … M-7
+  and `p23` X-1 holds as in WP-C8a. Lines may change only in scenes where a leash abandonment occurs; any other
+  changed line is reported and traced.
+- **R-3 (cost, behaviour-neutral).** (d) changes no output: a build with (d) alone gives `dev`, `tricky`, `p23`, the
+  five validation seeds, `movers`, `orders` and `big` byte-identical to the build without it, and every golden replay
+  and checksum pin passes unchanged. The spawner row ≤ 1.25 × `Horizon`; every other row of C-1 stays met.
+- **R-4 (verdict).** K-1 with Q0275 (a)'s two additions to the known list; K-2 by R-1; K-3 by R-3. All three met: the
+  WP-C8 rounds may continue to WP-C8d. Any one missed: no switch, the miss is recorded.
+
+### (f) Stop rules and numbers
+
+- R-1 missed: B-435 stays open with the new trace; no second fix in this round.
+- R-3's identity fails: the cost change is reverted.
+- A changed line outside an abandonment scene (R-2) is traced before the verdict; if it is a defect it is B-436.
+- **Numbers.** Amendment 25; Q0275 filed (two K-1 misses, default (a)); B-436–B-437 reserved, used only by these
+  stop rules; no test seed is run (9,700,800–801 stay WP-C8d's).
+
+### (g) Verdict (frozen build `83f0681d`; evidence §16)
+
+- **A25-6. R-1 met.** B-435 is fixed: `t_chase` counts 0 in `off`, `catalog` and split (WP-C8a 9 / 3 / 3); pushed
+  out 0 and holder moved 0 everywhere. The family test asserts 0, and a new intent test pins the rule; both fail
+  without it.
+- **A25-7. R-2 met.** Only the `t_chase` lines move (it is the one scene with leash abandonments); every other file of
+  the bar run equals WP-C8a's.
+- **A25-8. R-3 met.** The cost change alone reproduces every harness output, golden replay and checksum pin; the
+  spawner row costs 13.59 M per tick against `Horizon`'s 13.14 M (**1.03×**, was 1.44×), the 300-squad row 1.02×
+  (was 1.19×); the worst row is now 128² at 1.12×. K-3 is met.
+- **A25-9. Verdict.** K-2 and K-3 are met; K-1 is met under Q0275 (a) (two traced misses added to the known list,
+  bars unchanged). The WP-C8 rounds may continue: WP-C8b and WP-C8c as planned, then WP-C8d on the tree that merges
+  this branch. B-436 and B-437 were not needed and are released; seeds 9,700,800–801 stay unspent.

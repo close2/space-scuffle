@@ -98,8 +98,8 @@ fn the_adversarial_list_completes_as_the_prototype() -> TestResult {
         );
         // `t_chase`'s targets flee: since WP-C7b a weapon wind-up holds its attacker through the
         // swing (B-421 item 3, the shipped rule), so a fleeing target leaves the band of an
-        // engaged attacker, which the meter counts as pushed out (plan Amendment 19 (i)). Report
-        // only, as its completion is.
+        // engaged attacker, which the meter counts as pushed out (plan Amendment 19 (i)).
+        // `t_chase_counts_only_targets_leaving_the_band` checks that no count is a push.
         if r.name != "t_chase" {
             assert_eq!(r.row.pushed_out, 0, "{}: attackers pushed out", r.name);
         }
@@ -110,6 +110,48 @@ fn the_adversarial_list_completes_as_the_prototype() -> TestResult {
         .ok_or("t_plug is in the list")?;
     assert_eq!(plug.text("waiting"), Some("6/6"), "{}", plug.line());
     assert_eq!(plug.check("travelAfter16s"), Some(0.0), "{}", plug.line());
+    Ok(())
+}
+
+/// K-2 of plan Amendment 24 and R-1 of Amendment 25: in every arm (`off`, `catalog`, and
+/// `catalog` with the terrain split), `t_chase` counts no attacker out of its band. WP-C8a's
+/// counts (9 / 3 / 3) were all **B-435**: a unit whose leash had abandoned a target was handed a
+/// place on it by its player's acquired field, while the acquisition pulled it to another
+/// target each tick. Since A25-3 such a unit seeks round its own target only. Any count left is
+/// printed (`--nocapture`) and fails here, a push first (S-C6).
+#[test]
+fn t_chase_counts_no_push() -> TestResult {
+    let cases: Vec<_> = tricky()
+        .into_iter()
+        .filter(|(name, _)| *name == "t_chase")
+        .collect();
+    assert!(!cases.is_empty(), "t_chase is in the adversarial list");
+    for (locomotion, split) in [(false, false), (true, false), (true, true)] {
+        let mut options = RunOptions::with_pipeline(MovementPipeline::Cleanroom)?;
+        options.cleanroom_locomotion = locomotion;
+        options.cleanroom_terrain_split = split;
+        for r in run_set(&cases, 4, &options)? {
+            let events = &r.row.pushed_out_events;
+            assert_eq!(
+                usize::try_from(r.row.pushed_out)?,
+                events.len(),
+                "every count is traced"
+            );
+            for e in events {
+                println!(
+                    "t_chase loco={locomotion} split={split}: tick {} unit {} distance {:.3} \
+                     band {:.3} own step {:.3} target step {:.3} walked {}",
+                    e.tick, e.unit, e.distance, e.band, e.own_step, e.target_step, e.walked
+                );
+                assert!(!e.is_push(), "a push at tick {} unit {}", e.tick, e.unit);
+            }
+            assert!(
+                events.is_empty(),
+                "B-435: {} counts out of band (loco={locomotion} split={split})",
+                events.len()
+            );
+        }
+    }
     Ok(())
 }
 

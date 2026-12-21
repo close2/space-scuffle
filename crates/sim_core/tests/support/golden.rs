@@ -27,7 +27,7 @@
 #![allow(dead_code)]
 
 use serde::Deserialize;
-use sim_core::catalog::MovementRules;
+use sim_core::catalog::{MovementPipeline, MovementRules};
 use sim_core::SimWorld;
 use sim_map::MapFile;
 use sim_types::{
@@ -285,27 +285,28 @@ pub fn replay_checksums(
 ) -> Result<Replayed, Box<dyn Error>> {
     let rules = match replay.pipeline.as_deref() {
         None => None,
-        Some("cleanroom") => {
-            let shipped = sim_fixtures::shipped_catalogs().units.movement_rules();
-            let contact = sim_core::catalog::ContactRules {
-                pipeline: sim_core::catalog::MovementPipeline::Cleanroom,
-                ..shipped.contact()
-            };
-            Some(shipped.with_contact(contact)?)
-        }
+        Some("cleanroom") => Some(rules_for(MovementPipeline::Cleanroom)?),
         Some(other) => return Err(format!("unknown fixture pipeline {other}").into()),
     };
     replay_with(replay, observer, rules, false)
 }
 
-/// Runs the script with the catalog's movement rules replaced by `rules` when given, and with
-/// every squad command split into one single-unit command per member when `split` is true.
-pub fn replay_with(
+/// The shipped movement rules with `pipeline` in place of the shipped pipeline.
+pub fn rules_for(pipeline: MovementPipeline) -> Result<MovementRules, Box<dyn Error>> {
+    let shipped = sim_fixtures::shipped_catalogs().units.movement_rules();
+    let contact = sim_core::catalog::ContactRules {
+        pipeline,
+        ..shipped.contact()
+    };
+    Ok(shipped.with_contact(contact)?)
+}
+
+/// The script's world before its first tick, with the catalog's movement rules replaced by
+/// `rules` when given, and the unit identities of each named squad.
+pub fn build(
     replay: &GoldenReplay,
-    observer: &mut dyn ReplayObserver,
     rules: Option<MovementRules>,
-    split: bool,
-) -> Result<Replayed, Box<dyn Error>> {
+) -> Result<(SimWorld, SquadRoster), Box<dyn Error>> {
     let mut world = match replay.start.as_deref() {
         None => sim_fixtures::world(
             MapFile::from_ron_str(MAP)?.decode()?.to_game_map()?,
@@ -334,31 +335,56 @@ pub fn replay_with(
         world.catalog.set_movement_rules(rules);
     }
     let squads = populate(&mut world, replay)?;
+    Ok((world, squads))
+}
+
+/// The commands the script gives on `tick`, every squad command split into one single-unit
+/// command per member when `split` is true.
+pub fn commands_at(
+    replay: &GoldenReplay,
+    squads: &SquadRoster,
+    world: &SimWorld,
+    tick: u32,
+    split: bool,
+) -> Result<Vec<PlayerCommand>, Box<dyn Error>> {
+    let mut commands = Vec::new();
+    for scripted in replay.orders.iter().filter(|order| order.tick == tick) {
+        for name in &scripted.squads {
+            let (player, members) = squads
+                .get(name)
+                .ok_or_else(|| format!("order names unknown squad {name}"))?;
+            let selections: Vec<Vec<EntityId>> = if split {
+                members.iter().map(|id| vec![*id]).collect()
+            } else {
+                vec![members.clone()]
+            };
+            let order = scripted.order.to_unit_order(world, members)?;
+            commands.extend(selections.into_iter().map(|entities| PlayerCommand {
+                player_id: PlayerId(*player),
+                entities,
+                order: order.clone(),
+                queue: false,
+            }));
+        }
+    }
+    Ok(commands)
+}
+
+/// Runs the script with the catalog's movement rules replaced by `rules` when given, and with
+/// every squad command split into one single-unit command per member when `split` is true.
+pub fn replay_with(
+    replay: &GoldenReplay,
+    observer: &mut dyn ReplayObserver,
+    rules: Option<MovementRules>,
+    split: bool,
+) -> Result<Replayed, Box<dyn Error>> {
+    let (mut world, squads) = build(replay, rules)?;
     observer.prepare(&mut world)?;
     let initial: Vec<EntityId> = world.entities.keys().copied().collect();
 
     let mut checksums = Vec::new();
     for tick in 0..replay.total_ticks {
-        let mut commands = Vec::new();
-        for scripted in replay.orders.iter().filter(|order| order.tick == tick) {
-            for name in &scripted.squads {
-                let (player, members) = squads
-                    .get(name)
-                    .ok_or_else(|| format!("order names unknown squad {name}"))?;
-                let selections: Vec<Vec<EntityId>> = if split {
-                    members.iter().map(|id| vec![*id]).collect()
-                } else {
-                    vec![members.clone()]
-                };
-                let order = scripted.order.to_unit_order(&world, members)?;
-                commands.extend(selections.into_iter().map(|entities| PlayerCommand {
-                    player_id: PlayerId(*player),
-                    entities,
-                    order: order.clone(),
-                    queue: false,
-                }));
-            }
-        }
+        let commands = commands_at(replay, &squads, &world, tick, split)?;
         observer.before_step(&world)?;
         let snapshot = world.step(&TickBundle {
             tick: Tick(tick),

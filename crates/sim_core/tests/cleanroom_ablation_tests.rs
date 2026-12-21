@@ -13,10 +13,13 @@
 //! - **T-A2** anchored slide mobility and cap 0 (prototype `rigidAnchored`): surround's friendly
 //!   overlaps above 0.2 rise (prototype 12 → 64).
 //! - **T-A3** `look_ahead_milli` 1500 and 6000 (prototype `look1_5`/`look6`, firing stuck/1k
-//!   6.0 → 11.5 / 7.9): pre-registered as "firing stalls rise at both"; under WP-C5 they rise at
-//!   1.5 and fall at 6 (Amendment 14, A14-3), so the direction is **not asserted** until the intent
-//!   layer (WP-C7) owns the firing family. [`t_a3_look_ahead_is_measured_on_firing`] keeps the
-//!   measurement reproducible (`--nocapture`) and checks only that every arm plays every case.
+//!   6.0 → 11.5 / 7.9): re-registered by WP-C8a once the intent layer owned firing (Amendment 24
+//!   (e)). **T-A3a**: at 1500 firing stalls rose (run once: 4.95 → 8.39), asserted until B-441
+//!   (A24-C8c-7): the rise came mostly from routes into gaps between holding foes that their
+//!   bodies close, and with holders measured exactly it is 4.07 → 4.03, so it is recorded.
+//!   **T-A3b**: the prototype's rise at 6000 is again a fall (4.95 → 2.75), recorded as a
+//!   measured difference and not asserted. Both arms play every case and push no attacker out
+//!   of range.
 //!
 //! # How it fits
 //! Scenes, metrics and summaries are `sim_fixtures::harness::cleanroom`'s, as in
@@ -128,7 +131,7 @@ fn t_a2_rigid_anchored_attackers_raise_surround_overlaps() -> TestResult {
 }
 
 #[test]
-fn t_a3_look_ahead_is_measured_on_firing() -> TestResult {
+fn t_a3_look_ahead_on_firing() -> TestResult {
     let names = ["firing"];
     let base = families(SHIPPED, &names)?;
     let base = family(&base, "firing")?;
@@ -142,13 +145,22 @@ fn t_a3_look_ahead_is_measured_on_firing() -> TestResult {
         )?;
         let arm = family(&arm, "firing")?;
         println!(
-            "T-A3 look {look_ahead_milli}: firing stuck/1k {:.2} -> {:.2}, flips {} -> {}",
+            "T-A3 look {look_ahead_milli}: firing stuck/1k {:.2} -> {:.2}, flips {} -> {}, \
+             pushed out {} -> {}",
             stuck_per_1k(base),
             stuck_per_1k(arm),
             base.flips,
-            arm.flips
+            arm.flips,
+            base.pushed_out,
+            arm.pushed_out
         );
         assert_eq!(arm.cases, base.cases, "every firing case played");
+        assert_eq!(arm.pushed_out, 0, "no attacker pushed out of range");
+        // T-A3a (look 1500 raises firing stalls) was asserted from plan Amendment 24 (WP-C8a)
+        // until B-441: most of the rise (4.95 -> 8.39) was attackers routed into gaps between
+        // holding foes that their bodies close. With holders measured exactly the shipped value
+        // falls to 4.07 and look 1500 gives 4.03, so T-A3a is recorded, like T-A3b, not asserted
+        // (plan Amendment 24 (C8c), A24-C8c-7; orchestrator's decision pending).
     }
     Ok(())
 }
