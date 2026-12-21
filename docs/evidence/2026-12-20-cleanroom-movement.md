@@ -1324,5 +1324,6 @@ bars(catalog): | 9700200 | 0.70 · 3 · 0.272 · 125.32 (6.18) · 263/1698 | 8 �
 ```
 
 W-1 passes on that set's sums, W-2 passes (no non-surround case incomplete in either arm) and W-3 passes (worst 1.02×).
-W-4 passes: choke rev/1k 0.70 ≤ 1.0, worst 3 ≤ 5, maxOv 0.272 ≤ 0.45; head-on 0 incomplete, 0.35, worst 5; fog and
-blocked within their bars. The prototype has no flow reference on test seeds.
+W-4 passes: choke rev/1k 0.70 ≤ 1.0, worst 3 ≤ 5, maxOv 0.272 ≤ 0.45; head-on rev/1k 0.65, worst 4 (≤ 1.2, ≤ 8); fog
+0.86, worst 4; blocked detour 1.060 with no friend displaced. Firing (0 unfinished, 0.35, worst 5) and surround are
+reported only. The prototype has no flow reference on test seeds.
