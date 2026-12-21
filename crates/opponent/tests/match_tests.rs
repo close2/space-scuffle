@@ -1,0 +1,266 @@
+//! Whole headless matches: the opponent mines, builds, trains, attacks and wins.
+//!
+//! # Responsibility
+//! The proof of plan `2026-12-21-scripted-opponent` §4 on the shipped map, catalogs and scripts:
+//! each script reaches its goals, beats an idle player, plays every other to a result, makes good
+//! its losses, meets raiders, knows nothing hidden, and plays the same match twice.
+//!
+//! # How it fits
+//! Drives `support/arena.rs`. These are long; `crates/gate/suites.ron` classes them as slow.
+//!
+//! # Invariants
+//! - No command an opponent gives is refused in these matches, unless a test says why.
+
+#[path = "support/arena.rs"]
+mod arena;
+
+use arena::{assets_root, loadouts, AnyError, Arena};
+use opponent::{Opponent, ScriptLibrary, Subject};
+use sim_types::{EntityId, PlayerCommand, PlayerId, PlayerSlot, SimScalar, SimVec2};
+
+type TestResult = Result<(), AnyError>;
+
+const HOME: PlayerId = PlayerId(0);
+const AWAY: PlayerId = PlayerId(1);
+
+/// Ticks by which a script must have beaten an idle player: 10 minutes at 25 a second.
+const IDLE_LIMIT: u32 = 15_000;
+
+/// Ticks by which two scripts must have settled their match: 40 minutes.
+const DUEL_LIMIT: u32 = 60_000;
+
+/// Runs `play` on every item at once and returns the first failure.
+fn all<T: Sync>(items: &[T], play: impl Fn(&T) -> TestResult + Sync) -> TestResult {
+    std::thread::scope(|scope| {
+        let runs: Vec<_> = items
+            .iter()
+            .map(|item| {
+                let play = &play;
+                scope.spawn(move || play(item))
+            })
+            .collect();
+        runs.into_iter()
+            .try_for_each(|run| run.join().map_err(|_| "a match thread panicked")?)
+    })
+}
+
+/// The lowest-ID living entity of `owner` for which `wanted` holds of its archetype.
+fn find(
+    arena: &Arena,
+    owner: PlayerId,
+    wanted: impl Fn(&sim_core::UnitArchetype) -> bool,
+) -> Option<EntityId> {
+    let world = &arena.world;
+    let mut entities = world.entities.values();
+    entities
+        .find(|entity| {
+            entity.owner == owner
+                && entity.is_alive()
+                && world.catalog.get(entity.unit_type_id).is_ok_and(&wanted)
+        })
+        .map(|entity| entity.id)
+}
+
+#[test]
+fn every_script_beats_an_idle_player() -> TestResult {
+    all(&loadouts()?, |loadout| {
+        let mut arena = Arena::new([loadout, loadout], &[0], 11)?;
+        arena.play_until(IDLE_LIMIT, |_| false)?;
+        assert_eq!(
+            arena.winner(),
+            Some(HOME),
+            "{loadout}: {}",
+            arena.census(HOME)
+        );
+        assert!(arena.opponents[0].waves() >= 1);
+        assert_eq!(arena.refusals, Vec::<String>::new(), "{loadout}");
+        Ok(())
+    })
+}
+
+/// Without attacking, every script reaches its worker count and meets every goal it has.
+#[test]
+fn every_script_reaches_its_workers_and_goals() -> TestResult {
+    all(&loadouts()?, |loadout| {
+        let mut arena = Arena::new([loadout, loadout], &[0], 5)?;
+        let library = ScriptLibrary::load(&assets_root())?;
+        let entry = library.for_loadout(loadout).next().ok_or("listed above")?;
+        let mut script = entry.script.clone();
+        script.attack.first_wave = 200;
+        script.attack.largest_wave = 200;
+        script.attack.patience_ticks = u32::MAX;
+        let strategy =
+            script.resolve_against(&arena.world.catalog, &arena.world.upgrade_catalog)?;
+        let hall = find(&arena, HOME, |kind| kind.capabilities.is_resource_dropoff)
+            .ok_or("a start has a hall")?;
+        let home = arena.world.entities[&hall].position;
+        arena.opponents = vec![Opponent::new(HOME, strategy.clone(), home, vec![], 5)];
+        let unmet = |arena: &Arena| -> Option<String> {
+            let own = |wanted: &dyn Fn(sim_types::UnitTypeId) -> bool| {
+                let mine = arena.world.entities.values().filter(|e| e.owner == HOME);
+                mine.filter(|e| e.is_completed && wanted(e.unit_type_id))
+                    .count()
+            };
+            if own(&|kind| kind == strategy.worker) < strategy.workers as usize {
+                return Some("workers".to_owned());
+            }
+            let done = &arena.world.player_upgrades[PlayerSlot::ALL[0]].completed_upgrade_slugs;
+            strategy.goals.iter().find_map(|goal| {
+                let met = match goal.subject {
+                    Subject::Type(_) => {
+                        own(&|kind| goal.counts.contains(&kind)) >= goal.count as usize
+                    }
+                    Subject::Upgrade(id) => arena
+                        .world
+                        .upgrade_catalog
+                        .get_by_id(id)
+                        .is_some_and(|upgrade| done.contains(&upgrade.slug)),
+                };
+                (!met).then(|| format!("{goal:?}"))
+            })
+        };
+        arena.play_until(20_000, |arena| {
+            arena.world.current_tick % 100 == 0 && unmet(arena).is_none()
+        })?;
+        assert_eq!(unmet(&arena), None, "{loadout}: {}", arena.census(HOME));
+        let bank = &arena.world.player_resources[PlayerSlot::ALL[0]];
+        assert!(bank.gas > 0, "{loadout} mines gas");
+        Ok(())
+    })
+}
+
+#[test]
+fn every_pair_of_scripts_plays_to_a_result() -> TestResult {
+    let loadouts = loadouts()?;
+    let pairs: Vec<(String, String)> = loadouts
+        .iter()
+        .enumerate()
+        .map(|(index, first)| {
+            let second = &loadouts[(index + 1) % loadouts.len()];
+            (first.clone(), second.clone())
+        })
+        .collect();
+    all(&pairs, |(first, second)| {
+        let mut arena = Arena::new([first, second], &[0, 1], 3)?;
+        arena.play_until(DUEL_LIMIT, |_| false)?;
+        assert!(
+            arena.is_over(),
+            "{first} against {second} stalled:\n{}\n{}",
+            arena.census(HOME),
+            arena.census(AWAY)
+        );
+        Ok(())
+    })
+}
+
+#[test]
+fn the_same_match_twice_gives_the_same_checksums() -> TestResult {
+    let loadouts = loadouts()?;
+    let [first, .., last] = loadouts.as_slice() else {
+        return Err("two scripts ship".into());
+    };
+    let play = || -> Result<(Vec<u64>, u64), AnyError> {
+        let mut arena = Arena::new([first, last], &[0, 1], 7)?;
+        arena.play_until(12_000, |_| false)?;
+        Ok((arena.checksums, arena.commands))
+    };
+    let (one, two) = std::thread::scope(|scope| {
+        let other = scope.spawn(play);
+        (play(), other.join())
+    });
+    let (one, two) = (one?, two.map_err(|_| "a match thread panicked")??);
+    assert!(one.0.len() >= 10 && one.1 > 100, "a real match was played");
+    assert_eq!(one, two);
+    Ok(())
+}
+
+/// Two worlds that differ only in what the enemy hides give the same commands.
+#[test]
+fn hidden_enemies_change_no_command() -> TestResult {
+    let loadout = loadouts()?.into_iter().next().ok_or("a script ships")?;
+    let play = |offset: i32| -> Result<Vec<PlayerCommand>, AnyError> {
+        let mut arena = Arena::new([&loadout, &loadout], &[0], 9)?;
+        let hall = find(&arena, AWAY, |kind| kind.capabilities.is_resource_dropoff)
+            .ok_or("a start has a hall")?;
+        let place = arena.world.entities[&hall].position + SimVec2::from_i32(offset, 5);
+        let fighter = find(&arena, AWAY, |kind| kind.capabilities.harvester.is_some())
+            .ok_or("a start has workers")?;
+        let kind = arena.world.entities[&fighter].unit_type_id;
+        arena.world.spawn_unit(kind, AWAY, place)?;
+        let mut commands = Vec::new();
+        while arena.world.current_tick < 3_000 {
+            arena.decide();
+            commands.extend(arena.ordered().iter().cloned());
+            arena.step()?;
+        }
+        Ok(commands)
+    };
+    let (near, far) = (play(-4)?, play(4)?);
+    assert!(near.len() > 20);
+    assert_eq!(near, far);
+    Ok(())
+}
+
+/// A lost producer and lost workers are made again, and raiders at the base are met.
+#[test]
+fn losses_are_made_good_and_raiders_are_met() -> TestResult {
+    let loadout = loadouts()?.into_iter().next().ok_or("a script ships")?;
+    let mut arena = Arena::new([&loadout, &loadout], &[0], 13)?;
+    arena.play_until(5_500, |_| false)?;
+    let trains = |kind: &sim_core::UnitArchetype| {
+        !kind.trains_units.is_empty() && !kind.capabilities.is_resource_dropoff
+    };
+    let gathers = |kind: &sim_core::UnitArchetype| kind.capabilities.harvester.is_some();
+    let count = |arena: &Arena, wanted: &dyn Fn(&sim_core::UnitArchetype) -> bool| {
+        let world = &arena.world;
+        let own = world.entities.values().filter(|e| e.owner == HOME);
+        own.filter(|e| e.is_completed && world.catalog.get(e.unit_type_id).is_ok_and(wanted))
+            .count()
+    };
+    let before = (count(&arena, &trains), count(&arena, &gathers));
+    let producer = find(&arena, HOME, trains).ok_or("a producer stands by now")?;
+    let mut lost = vec![producer];
+    let workers = arena.world.entities.values().filter(|entity| {
+        entity.owner == HOME
+            && arena
+                .world
+                .catalog
+                .get(entity.unit_type_id)
+                .is_ok_and(gathers)
+    });
+    lost.extend(workers.take(6).map(|worker| worker.id));
+    for id in lost {
+        let entity = arena.world.entities.get_mut(&id).ok_or("found above")?;
+        entity.hp = SimScalar::ZERO;
+    }
+    // A raider of the enemy's own workers, beside the hall.
+    let hall = find(&arena, HOME, |kind| kind.capabilities.is_resource_dropoff)
+        .ok_or("the hall stands")?;
+    // Where its own workers are born: ground beside the hall, whatever the site looks like.
+    let place = arena
+        .world
+        .entities
+        .values()
+        .filter(|e| e.owner == HOME && !e.is_immobile && e.is_alive() && !e.is_hidden())
+        .map(|e| e.position)
+        .min_by_key(|place| place.distance_sq(arena.world.entities[&hall].position))
+        .ok_or("the base has units")?;
+    let worker = find(&arena, AWAY, gathers).ok_or("the idle side has workers")?;
+    let kind = arena.world.entities[&worker].unit_type_id;
+    let raider = arena.world.spawn_unit(kind, AWAY, place)?;
+    arena.play_until(6_500, |_| false)?;
+    assert!(
+        !arena.world.entities.contains_key(&raider),
+        "the raider still stands in the base"
+    );
+    arena.play_until(9_000, |arena| {
+        (count(arena, &trains), count(arena, &gathers)) >= before
+            && count(arena, &gathers) >= before.1
+    })?;
+    assert!(
+        count(&arena, &trains) >= before.0 && count(&arena, &gathers) >= before.1,
+        "had {before:?}: {}",
+        arena.census(HOME)
+    );
+    Ok(())
+}

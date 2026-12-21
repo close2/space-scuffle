@@ -31,7 +31,13 @@ use crate::{code_text, rust_files, CheckError, Finding, Scope};
 use std::path::Path;
 
 /// Crates whose every Rust file is judged: the simulation crates and their test fixtures.
-pub const DRAW_CHECKED_CRATES: [&str; 4] = ["sim_types", "sim_map", "sim_core", "sim_fixtures"];
+pub const DRAW_CHECKED_CRATES: [&str; 5] = [
+    "sim_types",
+    "sim_map",
+    "sim_core",
+    "opponent",
+    "sim_fixtures",
+];
 
 /// `rand::Rng` methods whose sampled type is their first type parameter.
 pub const DRAW_METHODS: [&str; 2] = ["gen_range", "gen"];

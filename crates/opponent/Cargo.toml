@@ -1,0 +1,22 @@
+[package]
+name = "opponent"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "Scripted computer opponent that plays Space Scuffle through player commands"
+
+[lints]
+workspace = true
+
+[dependencies]
+sim_types.workspace = true
+sim_map.workspace = true
+sim_core.workspace = true
+thiserror.workspace = true
+serde.workspace = true
+ron.workspace = true
+rand.workspace = true
+rand_chacha.workspace = true

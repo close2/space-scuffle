@@ -1,0 +1,44 @@
+//! # Opponent: a scripted computer player
+//!
+//! Plays one slot of a match the way a person does: it looks at what its player may see and
+//! answers with `PlayerCommand`s. It mines, builds, trains an army and attacks until the match ends
+//! (plan `2026-12-21-scripted-opponent`).
+//!
+//! # Parts
+//! - `script`: the authored RON script and its resolved form, [`Strategy`].
+//! - `library`: scripts on disk and the scenario's [`OpponentSlot`]s.
+//! - `brain`: [`Opponent`], the state of one computer player, and the order of a decision.
+//! - `sight`: the only door to the world; it shows what the player may know.
+//! - `turn`: the budget and the orders of one decision.
+//! - `economy`, `building`, `army`, `search`: the decisions themselves.
+//!
+//! # Invariants
+//! - It knows only what its player may know, and changes the match only through commands. The
+//!   simulation has no code for it.
+//! - Deterministic on every platform: fixed point, sorted collections and one seeded generator.
+//!   `clippy.toml` bans floats, hashed collections and clocks in this crate.
+//! - No unit, structure or faction is named here (charter §3.3).
+
+#![forbid(unsafe_code)]
+#![warn(missing_docs)]
+
+mod army;
+mod brain;
+mod building;
+mod economy;
+mod error;
+mod library;
+mod script;
+mod search;
+mod sight;
+mod turn;
+
+pub use brain::Opponent;
+pub use error::OpponentError;
+pub use library::{
+    load_opponents, LoadedOpponent, OpponentSlot, ScriptEntry, ScriptLibrary, SCRIPTS_DIRECTORY,
+};
+pub use script::{
+    AttackPlan, Goal, OpponentScript, Recipe, ScriptGoal, ScriptShare, Share, Strategy, Subject,
+    SCRIPT_FORMAT_VERSION,
+};

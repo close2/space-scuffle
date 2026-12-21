@@ -5,6 +5,7 @@ members = [
     "crates/sim_types",
     "crates/sim_map",
     "crates/sim_core",
+    "crates/opponent",
     "crates/asset_baker",
     "crates/client",
     "crates/client_diagnostics",
@@ -85,6 +86,7 @@ bevy_egui = "0.33.0"
 sim_types = { path = "crates/sim_types" }
 sim_map = { path = "crates/sim_map" }
 sim_core = { path = "crates/sim_core" }
+opponent = { path = "crates/opponent" }
 asset_baker = { path = "crates/asset_baker" }
 client = { path = "crates/client" }
 # Test-only: worlds and catalogs from the shipped data, embedded. Never a normal dependency.

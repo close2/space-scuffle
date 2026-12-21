@@ -1,0 +1,454 @@
+//! Meeting goals: raising structures, training units, morphs and research, and where to build.
+//!
+//! # Responsibility
+//! [`Building::pursue`] works through the script's goals in order; [`Building::make`] makes one
+//! thing by its [`Recipe`]; the site search finds room for structures (plan
+//! `2026-12-21-scripted-opponent` D-4, D-6).
+//!
+//! # How it fits
+//! The economy asks for supply providers here, the army for its units, so every purchase takes the
+//! same path through the turn's budget.
+//!
+//! # Invariants
+//! - A goal whose price is not there yet is saved for: less important purchases of the same
+//!   decision get only what is left beyond it. A goal that is locked, or has no idle producer or
+//!   site, is passed over and saves nothing, so it can never stall the rest.
+//! - A site is ordered only where the placement ghost accepts it. A site whose builder gave up is
+//!   left alone for [`SITE_RETRY_TICKS`].
+
+use crate::economy::BASE_RADIUS;
+use crate::script::{hatches, Goal, Recipe, Strategy, Subject};
+use crate::sight::{centre_of, corner_of, footprint};
+use crate::turn::{Price, Turn};
+use sim_core::UnitArchetype;
+use sim_types::{
+    CommandSubject, EntityId, OwnUnitView, ResourceKind, SimVec2, UnitOrder, UnitTypeId,
+};
+use std::collections::{BTreeMap, BTreeSet};
+
+/// Ticks a site is left alone after a builder could not raise anything on it.
+const SITE_RETRY_TICKS: u32 = 750;
+
+/// Farthest cell from the base's centre, along either axis, the site search looks at.
+const SITE_SEARCH_CELLS: u32 = 18;
+
+/// Points sampled on the lane from a hall to a node to keep it clear.
+const LANE_SAMPLES: i32 = 32;
+
+/// A structure type at a minimum-corner cell.
+type Site = (UnitTypeId, (u32, u32));
+
+/// What the opponent remembers of its construction work.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Building {
+    /// The sites builders are walking to, by builder.
+    walking: BTreeMap<EntityId, Site>,
+    /// Sites that failed, with the tick from which they may be tried again.
+    refused: BTreeMap<Site, u32>,
+    /// The centre of the base structures are raised around, world units.
+    pub base: SimVec2,
+}
+
+impl Building {
+    /// Construction around the start location `base`, world units.
+    pub fn new(base: SimVec2) -> Self {
+        Self {
+            base,
+            ..Self::default()
+        }
+    }
+
+    /// Learns what became of the walking builders, follows the first standing hall, and sends
+    /// workers to foundations nobody works on.
+    pub fn review(&mut self, turn: &mut Turn<'_, '_>) {
+        let now = turn.sight.view.tick.0;
+        self.refused.retain(|_, until| *until > now);
+        if let Some((hall, _)) = turn.halls().next() {
+            self.base = hall.position;
+        }
+        let forces = turn.sight.forces;
+        let refused = &mut self.refused;
+        self.walking.retain(|builder, (structure, corner)| {
+            let walking = forces.own_unit(*builder).is_some_and(|unit| {
+                matches!(unit.order, Some(UnitOrder::Build { structure_type, cell_x, cell_y })
+                    if structure_type == *structure && (cell_x, cell_y) == *corner)
+            });
+            let laid = || {
+                let size = turn.sight.archetype(*structure).and_then(footprint);
+                size.is_some_and(|size| {
+                    forces.own.iter().any(|unit| {
+                        unit.unit_type == *structure && unit.position == centre_of(*corner, size)
+                    })
+                })
+            };
+            if !walking && !laid() {
+                refused.insert((*structure, *corner), now.saturating_add(SITE_RETRY_TICKS));
+            }
+            walking
+        });
+        resume_foundations(turn);
+    }
+
+    /// Works through the goals in order.
+    pub fn pursue(&mut self, turn: &mut Turn<'_, '_>, strategy: &Strategy) {
+        let used = turn.sight.view.status.supply_used;
+        for goal in &strategy.goals {
+            if goal.from_supply > used {
+                continue;
+            }
+            let have = turn.count(&goal.counts);
+            for _ in have..goal.count {
+                if !self.make(turn, goal) {
+                    break;
+                }
+            }
+        }
+    }
+
+    /// Orders one more of `goal`'s subject if it can be had now, and saves for it if only money
+    /// is missing. Returns whether something was ordered.
+    pub fn make(&mut self, turn: &mut Turn<'_, '_>, goal: &Goal) -> bool {
+        match (goal.subject, goal.recipe) {
+            (Subject::Type(structure), Recipe::Raise) => self.raise(turn, structure),
+            (Subject::Type(unit), Recipe::Produce) => produce(turn, unit),
+            (Subject::Type(into), _) => morph(turn, into),
+            (Subject::Upgrade(upgrade), _) => research(turn, upgrade),
+        }
+    }
+
+    /// Sends the nearest worker to raise `structure` at the best site.
+    fn raise(&mut self, turn: &mut Turn<'_, '_>, structure: UnitTypeId) -> bool {
+        let Some(price) = price_of(turn, CommandSubject::Raise(structure)) else {
+            return false;
+        };
+        let Some(archetype) = turn.sight.archetype(structure) else {
+            return false;
+        };
+        let Some(size) = footprint(archetype) else {
+            return false;
+        };
+        if !turn.budget.covers(price) {
+            turn.budget.take(price);
+            return false;
+        }
+        let site = if archetype.capabilities.is_gas_extractor {
+            self.gas_site(turn, structure, size)
+        } else {
+            self.open_site(turn, structure, size)
+        };
+        let Some(corner) = site else {
+            return false;
+        };
+        let centre = centre_of(corner, size);
+        let laden = &turn.sight.view.laden;
+        let builder = turn
+            .workers()
+            .filter(|worker| {
+                turn.is_free(worker)
+                    && !matches!(
+                        worker.order,
+                        Some(UnitOrder::Build { .. } | UnitOrder::Construct { .. })
+                    )
+                    && turn
+                        .sight
+                        .archetype(worker.unit_type)
+                        .is_some_and(|kind| kind.can_raise(archetype))
+            })
+            .min_by_key(|worker| {
+                (
+                    laden.binary_search(&worker.entity).is_ok(),
+                    worker.position.distance_sq(centre),
+                    worker.entity,
+                )
+            })
+            .map(|worker| worker.entity);
+        let Some(builder) = builder else {
+            return false;
+        };
+        turn.budget.take(price);
+        self.walking.insert(builder, (structure, corner));
+        turn.order(
+            vec![builder],
+            UnitOrder::Build {
+                structure_type: structure,
+                cell_x: corner.0,
+                cell_y: corner.1,
+            },
+        );
+        true
+    }
+
+    /// Whether `site` may be tried: it did not fail lately and no builder is on the way to it.
+    fn is_open(&self, site: Site) -> bool {
+        !self.refused.contains_key(&site) && !self.walking.values().any(|taken| *taken == site)
+    }
+
+    /// The free gas node nearest the base that takes `extractor`.
+    fn gas_site(
+        &self,
+        turn: &Turn<'_, '_>,
+        extractor: UnitTypeId,
+        size: (u32, u32),
+    ) -> Option<(u32, u32)> {
+        let mut nodes: Vec<_> = turn
+            .sight
+            .standing_nodes()
+            .filter(|(_, kind, place)| {
+                *kind == ResourceKind::Gas && place.distance(self.base) <= BASE_RADIUS
+            })
+            .map(|(id, _, place)| (place.distance_sq(self.base), id, place))
+            .collect();
+        nodes.sort_unstable_by_key(|(distance, id, _)| (*distance, *id));
+        nodes
+            .into_iter()
+            .filter_map(|(_, _, place)| corner_of(place, size))
+            .find(|&corner| {
+                self.is_open((extractor, corner)) && turn.sight.site_is_free(extractor, corner)
+            })
+    }
+
+    /// The accepted site nearest the base that leaves a cell free around other structures and
+    /// keeps the mining lanes clear; without one, the nearest that only keeps the lanes clear.
+    fn open_site(
+        &self,
+        turn: &Turn<'_, '_>,
+        structure: UnitTypeId,
+        size: (u32, u32),
+    ) -> Option<(u32, u32)> {
+        let lanes = self.mining_lanes(turn);
+        let blocks = self.occupied(turn);
+        let sites = self.sites_by_distance(turn, size);
+        let fits = |corner: (u32, u32), gap: u32| {
+            let cells = Block { corner, size };
+            self.is_open((structure, corner))
+                && !cells.cells().any(|cell| lanes.contains(&cell))
+                && !blocks.iter().any(|block| block.is_within(cells, gap))
+                && turn.sight.site_is_free(structure, corner)
+        };
+        sites
+            .iter()
+            .copied()
+            .find(|&corner| fits(corner, 1))
+            .or_else(|| sites.iter().copied().find(|&corner| fits(corner, 0)))
+    }
+
+    /// Every minimum corner of the search square, nearest its centre to the base first.
+    fn sites_by_distance(&self, turn: &Turn<'_, '_>, size: (u32, u32)) -> Vec<(u32, u32)> {
+        let (width, height) = turn.sight.map_size();
+        let (x, y) = crate::sight::cell_of(self.base);
+        let span = |middle: u32, limit: u32| {
+            middle.saturating_sub(SITE_SEARCH_CELLS)
+                ..middle.saturating_add(SITE_SEARCH_CELLS).min(limit)
+        };
+        let mut sites: Vec<_> = span(y, height)
+            .flat_map(|y| span(x, width).map(move |x| (x, y)))
+            .map(|corner| (centre_of(corner, size).distance_sq(self.base), corner))
+            .collect();
+        sites.sort_unstable();
+        sites.into_iter().map(|(_, corner)| corner).collect()
+    }
+
+    /// The cells workers cross between the halls and the nodes of their bases.
+    fn mining_lanes(&self, turn: &Turn<'_, '_>) -> BTreeSet<(u32, u32)> {
+        let mut halls: Vec<_> = turn.halls().map(|(hall, _)| hall.position).collect();
+        if halls.is_empty() {
+            halls.push(self.base);
+        }
+        let mut lanes = BTreeSet::new();
+        for hall in halls {
+            for (_, _, node) in turn.sight.nodes() {
+                if hall.distance(node) > BASE_RADIUS {
+                    continue;
+                }
+                let step = (node - hall) / LANE_SAMPLES;
+                let mut point = hall;
+                for _ in 0..=LANE_SAMPLES {
+                    lanes.insert(crate::sight::cell_of(point));
+                    point += step;
+                }
+            }
+        }
+        lanes
+    }
+
+    /// The ground of the player's structures, and of those builders are walking to.
+    fn occupied(&self, turn: &Turn<'_, '_>) -> Vec<Block> {
+        let standing = turn.sight.own().filter_map(|(unit, archetype)| {
+            let size = footprint(archetype)?;
+            Some(Block {
+                corner: corner_of(unit.position, size)?,
+                size,
+            })
+        });
+        let promised = self.walking.values().filter_map(|&(structure, corner)| {
+            let size = footprint(turn.sight.archetype(structure)?)?;
+            Some(Block { corner, size })
+        });
+        standing.chain(promised).collect()
+    }
+}
+
+/// A rectangle of cells.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Block {
+    corner: (u32, u32),
+    size: (u32, u32),
+}
+
+impl Block {
+    fn cells(self) -> impl Iterator<Item = (u32, u32)> {
+        let ((x, y), (width, height)) = (self.corner, self.size);
+        (y..y + height).flat_map(move |y| (x..x + width).map(move |x| (x, y)))
+    }
+
+    /// Whether fewer than `gap` free cells separate the two, or they overlap.
+    fn is_within(self, other: Self, gap: u32) -> bool {
+        let near =
+            |a: u32, a_size: u32, b: u32, b_size: u32| a < b + b_size + gap && b < a + a_size + gap;
+        near(self.corner.0, self.size.0, other.corner.0, other.size.0)
+            && near(self.corner.1, self.size.1, other.corner.1, other.size.1)
+    }
+}
+
+/// The price of `subject` if nothing but money or supply could refuse it.
+fn price_of(turn: &Turn<'_, '_>, subject: CommandSubject) -> Option<Price> {
+    turn.option(subject)
+        .filter(|option| option.lock.is_none())
+        .map(Price::from)
+}
+
+/// Whether `unit` could start a job now: finished, powered, and nothing in its queue.
+fn is_idle_producer(turn: &Turn<'_, '_>, unit: &OwnUnitView) -> bool {
+    unit.completed
+        && !unit.unpowered
+        && turn.is_free(unit)
+        && turn.sight.view.queue_of(unit.entity).is_none()
+}
+
+/// Pays `price` with one order to `producer`, or saves for it. Returns whether it was ordered.
+fn buy(turn: &mut Turn<'_, '_>, producer: EntityId, price: Price, order: UnitOrder) -> bool {
+    if turn.budget.free_supply < price.supply {
+        // The economy's provider ends this wait; saving money would only delay it.
+        return false;
+    }
+    let paid = turn.budget.covers(price);
+    turn.budget.take(price);
+    if paid {
+        turn.order(vec![producer], order);
+    }
+    paid
+}
+
+/// Trains one `unit` at an idle producer, or from a larva of a spawner that has one left. Returns
+/// whether it was ordered; saves for it if a producer waits and only money is missing.
+pub(crate) fn produce(turn: &mut Turn<'_, '_>, unit: UnitTypeId) -> bool {
+    let Some(target) = turn.sight.archetype(unit) else {
+        return false;
+    };
+    let order = UnitOrder::Produce { unit_type: unit };
+    if let Some(price) = price_of(turn, CommandSubject::Train(unit)) {
+        let producer = turn
+            .sight
+            .own()
+            .find(|(structure, archetype)| {
+                archetype.trains_units.contains(&target.slug) && is_idle_producer(turn, structure)
+            })
+            .map(|(structure, _)| structure.entity);
+        if let Some(producer) = producer {
+            return buy(turn, producer, price, order);
+        }
+    }
+    let Some(price) = price_of(turn, CommandSubject::Morph(unit)) else {
+        return false;
+    };
+    // The larva itself is ordered, so that two orders of one decision take two larvae.
+    let larva = turn
+        .sight
+        .view
+        .larva
+        .iter()
+        .filter(|larva| {
+            turn.sight
+                .forces
+                .own_unit(larva.larva_of)
+                .and_then(|spawner| turn.sight.archetype(spawner.unit_type))
+                .is_some_and(|spawner| hatches(turn.sight.catalog(), spawner, target))
+        })
+        .find(|larva| {
+            turn.sight
+                .forces
+                .own_unit(larva.entity)
+                .is_some_and(|unit| turn.is_free(unit))
+        })
+        .map(|larva| larva.entity);
+    larva.is_some_and(|larva| buy(turn, larva, price, UnitOrder::Morph { into: unit }))
+}
+
+/// Turns one standing unit or idle structure into `into`.
+fn morph(turn: &mut Turn<'_, '_>, into: UnitTypeId) -> bool {
+    let Some(price) = price_of(turn, CommandSubject::Morph(into)) else {
+        return false;
+    };
+    let source = turn
+        .sight
+        .own()
+        .find(|(unit, archetype)| {
+            is_idle_producer(turn, unit)
+                && turn.sight.catalog().morph_spec(archetype, into).is_some()
+        })
+        .map(|(unit, _)| unit.entity);
+    source.is_some_and(|source| buy(turn, source, price, UnitOrder::Morph { into }))
+}
+
+/// Researches `upgrade` at an idle structure, unless it is researched or on the way.
+fn research(turn: &mut Turn<'_, '_>, upgrade: u32) -> bool {
+    let subject = CommandSubject::Research(upgrade);
+    let Some(price) = price_of(turn, subject) else {
+        return false;
+    };
+    let Some(slug) = turn.sight.upgrade_slug(upgrade) else {
+        return false;
+    };
+    let researches =
+        |archetype: &UnitArchetype| archetype.researches_upgrades.iter().any(|own| own == slug);
+    let structure = turn
+        .sight
+        .own()
+        .find(|(unit, archetype)| researches(archetype) && is_idle_producer(turn, unit))
+        .map(|(unit, _)| unit.entity);
+    structure.is_some_and(|structure| buy(turn, structure, price, UnitOrder::Research { upgrade }))
+}
+
+/// Sends the nearest worker to every foundation that needs a builder and has none.
+fn resume_foundations(turn: &mut Turn<'_, '_>) {
+    let abandoned: Vec<(EntityId, SimVec2)> = turn
+        .sight
+        .forces
+        .own
+        .iter()
+        .filter(|unit| unit.needs_builder)
+        .filter(|foundation| {
+            !turn.workers().any(|worker| {
+                matches!(worker.order, Some(UnitOrder::Construct { foundation: target })
+                    if target == foundation.entity)
+            })
+        })
+        .map(|unit| (unit.entity, unit.position))
+        .collect();
+    for (foundation, place) in abandoned {
+        let builder = turn
+            .workers()
+            .filter(|worker| {
+                turn.is_free(worker)
+                    && !matches!(
+                        worker.order,
+                        Some(UnitOrder::Build { .. } | UnitOrder::Construct { .. })
+                    )
+            })
+            .map(|worker| (worker.position.distance_sq(place), worker.entity))
+            .min();
+        if let Some((_, builder)) = builder {
+            turn.order(vec![builder], UnitOrder::Construct { foundation });
+        }
+    }
+}

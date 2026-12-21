@@ -37,7 +37,7 @@ for third-party bots running headless matches. Nothing of these exists beyond th
 
 ## 2. Architecture
 
-The workspace has nine crates. Charter §5 states the layering rule; the graph below draws every
+The workspace has ten crates. Charter §5 states the layering rule; the graph below draws every
 workspace-internal dependency, and check C1 keeps the drawing equal to Cargo's and Cargo's edges within the rule. An
 arrow points from a dependency to its dependent; a dashed arrow is a dev-dependency.
 
@@ -46,6 +46,7 @@ flowchart TD
     ST["crates/sim_types<br/>(fixed-point math, IDs, commands, RenderSnapshot, PlayerView)"]
     SM["crates/sim_map<br/>(cliffs, ramps, vision, clearance field, navigation mesh, triangle A* + radius funnel, map format)"]
     SC["crates/sim_core<br/>(deterministic tick, combat, movement, economy, catalogs)"]
+    OP["crates/opponent<br/>(scripted computer opponent: economy, build orders, attacks)"]
     AB["crates/asset_baker<br/>(Veo and ffmpeg flipbook baking, terrain textures, doodad catalog and decals)"]
     CL["crates/client<br/>(Bevy renderer, HUD, input, map editor)"]
     CD["crates/client_diagnostics<br/>(capture, audit and probe tools)"]
@@ -56,6 +57,9 @@ flowchart TD
     ST --> SM
     ST --> SC
     SM --> SC
+    ST --> OP
+    SM --> OP
+    SC --> OP
     ST --> AB
     SM --> AB
     SC --> AB
@@ -63,6 +67,7 @@ flowchart TD
     SM --> CL
     SC --> CL
     AB --> CL
+    OP --> CL
     ST --> CD
     SM --> CD
     SC --> CD
@@ -94,6 +99,9 @@ cannot break the tool that selects its tests.
 - **`sim_core`** — the deterministic tick (`SimWorld`): commands, economy, production and research,
   construction, transport, abilities, vision, targeting, movement, collision and push, weapons, the match result,
   the checksum and the catalogs.
+- **`opponent`** — a computer-controlled player. It reads one player's `PlayerView` and `ForceView`, never hidden
+  state, and answers with `PlayerCommand`s, so `sim_core` has no code for it. Its scripts (goals, army mix, wave
+  sizes) are `assets/opponents/*.ron`; a scenario's optional `opponents` field says which slots play which.
 - **`asset_baker`** — generates Veo clips within a total-spend budget, turns them into flipbook atlases (ffmpeg only
   decodes; colour conversion, frame selection, crop and scale are integer Rust, the same bytes on every host), bakes
   terrain textures, and audits media. It reads the unit catalog from `sim_core` to know which archetypes
@@ -211,6 +219,7 @@ Status is `Working` (built, tested, in the shipped game), `Partial` (built but l
 | Terrain anisotropy on old lavapipe | Partial | Terrain sampling validated on `radv`; a test override for old lavapipe | `crates/client/tests/gpu_validation_tests.rs` | Override kept until this server's Mesa is 25.1 or later (Debian 13 ships 25.0.7), then deleted (Q0009) |
 | Networking | Not built | Nothing; intent is deterministic lockstep | none | all |
 | Replays | Partial | The three golden replay fixtures only | `crates/sim_core/tests/golden_replay_tests.rs` | No recording of real matches |
+| Computer opponent | Working | The `opponent` crate plays any slot a scenario's `opponents` field names: mining, gas, supply, a build order of goals, an army mix, waves, defence, retreat and a search for the last structure, from viewer-scoped views only (plan [`2026-12-21-scripted-opponent`](docs/plans/2026-12-21-scripted-opponent.md)); one script per start loadout under `assets/opponents/`; `scenarios/computer_skirmish.ron` starts one | `crates/opponent/tests/match_tests.rs`, `crates/opponent/tests/script_tests.rs`, `crates/client/tests/runtime_battle_tests.rs` | No expansion to a second base, no spells or stances, no scouting before the first wave, one script per faction |
 | Bot API | Not built | Nothing | none | all |
 | Showcase video | Working | The `showcase` tool (`crates/client_diagnostics`) renders a storyboarded tour of a real skirmish through the production client at one tick per frame, in two takes: `battle` (the skirmish) and `effects` (`assets/scenarios/showcase_effects.ron`: a siege line anchors and burrows and raiders attack into it, its scenes failing when an effect they ask for is not spawned; plan [`2026-11-09-effect-visualization`](docs/plans/2026-11-09-effect-visualization.md) WP14); `.github/workflows/showcase.yml` renders it on `lavapipe` after green CI on `main` and publishes it to GitHub Pages for [`README.md`](README.md) (Q0056) | `crates/client_diagnostics/tests/showcase_tests.rs`, `crates/client_diagnostics/tests/showcase_storyboard_tests.rs`, `crates/client_diagnostics/tests/showcase_encode_tests.rs` | The CI video is `lavapipe` output, without terrain anisotropy on Mesa before 25.1 (Q0009); the battle take, under the `Player` profile, shades the ground by the viewer's fog of war (B-279) besides hiding enemies: the map outside the viewer's sight is drawn fogged from the title on, and the fights stand in soft-edged sight (checked on a radv render by plan `2026-12-02-fog-of-war-presentation` WP4, [evidence](docs/evidence/2026-12-03-fog-of-war.md) §4); since Horizon (`8e541a4a`) the viewer wins the battle's lane fight, so its later scenes follow the viewer's survivors to the enemy base and its siege of the enemy hall (B-285, re-timed in fog plan WP4); the take leaves out the empty command panel ([evidence](docs/evidence/2026-11-05-showcase-video.md)); the CI render with both takes is estimated at about 35 min, not yet measured on CI (how to read it: [effect evidence](docs/evidence/2026-11-09-effect-visualization.md), WP14); the Baneling beat waits for the Baneling analogue's media |
 

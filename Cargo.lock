@@ -1854,6 +1854,7 @@ dependencies = [
  "libm",
  "naga",
  "naga_oil",
+ "opponent",
  "ron",
  "serde",
  "sim_core",
@@ -4228,6 +4229,20 @@ name = "once_cell_polyfill"
 version = "1.70.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "384b8ab6d37215f3c5301a95a4accb5d64aa607f1fcb26a11b5303878451b4fe"
+
+[[package]]
+name = "opponent"
+version = "0.1.0"
+dependencies = [
+ "rand 0.8.8",
+ "rand_chacha 0.3.1",
+ "ron",
+ "serde",
+ "sim_core",
+ "sim_map",
+ "sim_types",
+ "thiserror 2.0.21",
+]
 
 [[package]]
 name = "orbclient"
