@@ -2798,3 +2798,27 @@ New stop rules (S-C1, S-C2, S-C4, S-C5 and S-C6 apply unchanged):
 - **B-433 and B-434** are reserved for S-C11 classes, and released by WP-C8d if unused.
 - Test seeds 9,700,800–9,700,801 are proposed.
 - No schema number is used: the renumber is made at L-1 (B-5).
+
+### Landing L-1 note (2026-12-21, branch `cleanroom-l1`)
+
+A note to (b) B-5 and the L-1 row of (c), recorded by the landing round; no new amendment number.
+
+- **Schema 99, not 95 or 96.** `batch-1220a` lands heal-build's 95 and `cleanroom-wp6`'s clean-room memory together
+  under **98** (hashing `healing`, then `cleanroom` in WP-C2's shape). `cleanroom-int` hashes the memory in its built
+  shape (WP-C5 to WP-C7c: side, episode, blocked, travel, group, arrived, and Amendment 23's `yielding`), a different
+  encoding under the same number, so L-1 steps to **99** (unused on every local and remote branch, checked by
+  `git log --all -S`). `checksum.rs` documents it; the header byte tests read 99.
+- **First-difference trace: no behaviour moved.** Probe A (the merged tree with the memory encoded as `batch-1220a`'s
+  98, schema 98): `golden_replay`, `_orders`, `_coven`, `_swarm`, the search-shadow replay, `horizon_pocket`,
+  `horizon_wp21` (8 pins), `horizon_wp23` (5), `SMALL_BATTLE_27` and `DEFAULT_SANDBOX_CHECKSUM` reproduce
+  `batch-1220a`'s committed values at every checkpoint, and the boundary digest differs only in `catalog/runtime@0`
+  (the clean-room catalog sections). Probe B (the built encoding at 98 with `healing` unhashed):
+  `golden_replay_cleanroom` reproduces `cleanroom-int`'s fixture at every checkpoint. All of them were then
+  re-recorded once at 99, with the boundary digest.
+- **Composition with heal-and-repair.** The shared gates (`movement/locomotion/shared_gates.rs`) take heal-build's
+  rules: a committed healer's cast approach is the shipped `healer_motion`, and `attempt_prepared_cast` completes the
+  order with `complete_cast_order` (a committed healing keeps it), so both pipelines run the same rule. The healer's
+  `Attack` clip while restoring (heal plan D-10, `show_restoring`) is set by the shipped phase only; the clean-room
+  tick writes no `AnimState`. Registered as **B-440**, for WP-C8d (it matters once `Cleanroom` is the default).
+- **DESIGN §4.** B-414, B-415, B-416, B-417, B-419, B-421, B-426, B-428 and B-429 now read "landed on `main` with
+  landing L-1"; B-420 is closed in WP-C8c as (a) says.

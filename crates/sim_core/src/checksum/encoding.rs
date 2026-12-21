@@ -564,11 +564,9 @@ fields!(Entity {
     // Plan `2026-12-16-heal-and-repair` D-4, §6 (schema 95): the healing, an option tag, then
     // its ability index, its target unit and the two raws of its running repair cost.
     healing,
-    // Plan `2026-12-20-cleanroom-movement` §2.2, WP-C2 (schema 98): the clean-room state, its
-    // mode tag, intent direction, want-speed, commitment (an option tag, then its side tag, kind
-    // tag, origin, wall flips, boxed ticks and soft ticks left), trap back-off (level, ticks
-    // left), latched-wait `bool`, retarget clock and assigned place (an option tag, then its
-    // target, index and row).
+    // Plan `2026-12-20-cleanroom-movement` §2.2, WP-C2 (schema 98), in its built shape at landing
+    // L-1 (schema 99): the clean-room state, every field of `CleanroomMemory` in declaration
+    // order (`fields!(CleanroomMemory …)` below), its last the remembered yield (Amendment 23).
     cleanroom,
 } unhashed {
     hull_turn_budget,
