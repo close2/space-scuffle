@@ -14,10 +14,10 @@
 //!   group is compact, else a hex-lattice spot round the point (far side filled first), else the
 //!   point itself; and the group's arrival radius.
 //!
-//! Layer 2's full intent — target choice with retargeting until the first shot, the leash, the
-//! melee engagement field and its places, lead pursuit, Follow and Patrol — is WP-C7 / WP-C6;
-//! this bridge is the subset the movement families of WP-C5 need, and melee units pursue
-//! directly like ranged ones until the engagement field exists.
+//! The rest of layer 2 — retargeting until the first shot, the leash, the melee engagement field
+//! and its places, lead pursuit — is `super::intent` (WP-C7): a melee pursuit is turned into a
+//! field seek by the tick entry. Follow and Patrol are WP-C6; ability and economy orders WP-C7b
+//! (plan Amendment 15, A15-10).
 //!
 //! # How it fits
 //! World-bound: the tick entry ([`super::tick`]) calls [`assign_travel`] once per tick before any
@@ -98,7 +98,7 @@ pub fn intent_of(world: &SimWorld, id: EntityId) -> Intent {
         },
         Some(UnitOrder::AttackTarget { target, .. }) => pursuit(world, id, *target),
         Some(UnitOrder::Follow { .. }) => Intent::Unsupported("WP-C6"),
-        Some(_) => Intent::Unsupported("WP-C7"),
+        Some(_) => Intent::Unsupported("WP-C7b"),
     }
 }
 

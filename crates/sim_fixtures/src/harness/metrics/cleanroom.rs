@@ -98,6 +98,10 @@ pub enum Mode {
 }
 
 /// One unit's state after a tick, as the meter reads it.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent facts of one sample the meter reads, not a state machine"
+)]
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Sample {
     /// Whether the unit lives.
@@ -834,7 +838,10 @@ mod tests {
             s.unanchored = true;
         })
         .finish();
-        assert_eq!(row.pushed_out, 0, "run.js counts a push-out only in mode attack");
+        assert_eq!(
+            row.pushed_out, 0,
+            "run.js counts a push-out only in mode attack"
+        );
     }
 
     #[test]

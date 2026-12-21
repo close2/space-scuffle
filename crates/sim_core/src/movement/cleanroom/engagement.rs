@@ -467,7 +467,10 @@ impl EngagementField {
         id: EntityId,
         position: SimVec2,
     ) -> Result<Option<FieldAnswer>, EngagementError> {
-        let Some(round) = self.ticket(id).and_then(|r| self.rounds.get(usize::from(r))) else {
+        let Some(round) = self
+            .ticket(id)
+            .and_then(|r| self.rounds.get(usize::from(r)))
+        else {
             return Ok(None);
         };
         let Some((mut k, d0)) = self.settled_cell(round, position) else {
@@ -792,10 +795,7 @@ impl EngagementField {
         let first = self.places.len();
         let diameter = self.radius + self.radius;
         let spacing = diameter - milli(20);
-        let behind = mul_toward_zero(
-            SimScalar::from_i32(i32::from(row) - 1),
-            diameter + ROW_GAP,
-        )?;
+        let behind = mul_toward_zero(SimScalar::from_i32(i32::from(row) - 1), diameter + ROW_GAP)?;
         for r in 0..self.rings.len() {
             let ring = self.rings[r];
             let ring_radius = ring.radius + behind;
@@ -905,7 +905,10 @@ pub fn ring_radius(target_radius: SimScalar, radius: SimScalar, range: SimScalar
 ///
 /// # Errors
 /// [`CleanroomMathError::InvalidRing`] for a ring radius that is not positive.
-pub fn half_width(radius: SimScalar, ring_radius: SimScalar) -> Result<SimAngle, CleanroomMathError> {
+pub fn half_width(
+    radius: SimScalar,
+    ring_radius: SimScalar,
+) -> Result<SimAngle, CleanroomMathError> {
     if ring_radius <= SimScalar::ZERO {
         return Err(CleanroomMathError::InvalidRing);
     }
@@ -1026,15 +1029,24 @@ fn window_of(input: &FieldInput<'_>) -> Window {
                 f + 1
             }
         };
-        let lo_all = all.iter().map(|&p| pick(p)).min().unwrap_or(SimScalar::ZERO);
-        let hi_all = all.iter().map(|&p| pick(p)).max().unwrap_or(SimScalar::ZERO);
+        let lo_all = all
+            .iter()
+            .map(|&p| pick(p))
+            .min()
+            .unwrap_or(SimScalar::ZERO);
+        let hi_all = all
+            .iter()
+            .map(|&p| pick(p))
+            .max()
+            .unwrap_or(SimScalar::ZERO);
         let mut lo = (floor(lo_all) - WINDOW_MARGIN).max(0);
         let mut hi = (ceil(hi_all) + WINDOW_MARGIN).min(size);
         if hi - lo > MAX_WINDOW_SIDE {
             let t_lo = input.targets.iter().map(|t| pick(t.position)).min();
             let t_hi = input.targets.iter().map(|t| pick(t.position)).max();
             let mean = |it: &mut dyn Iterator<Item = SimScalar>| {
-                let (sum, n) = it.fold((0i128, 0i128), |(s, n), v| (s + i128::from(v.raw()), n + 1));
+                let (sum, n) =
+                    it.fold((0i128, 0i128), |(s, n), v| (s + i128::from(v.raw()), n + 1));
                 sum / n.max(1)
             };
             let s_mean = mean(&mut input.seekers.iter().map(|s| pick(s.position)));
@@ -1118,7 +1130,10 @@ mod tests {
             let half = half_width(milli(r), milli(rho))?;
             let ratio = ((f64::from(r) + 30.0) / f64::from(rho)).min(1.0);
             let float = ratio.asin() / std::f64::consts::TAU * 65_536.0;
-            assert!((f64::from(half.raw()) - float).abs() < 3.0, "{r}/{rho}: {half:?} vs {float}");
+            assert!(
+                (f64::from(half.raw()) - float).abs() < 3.0,
+                "{r}/{rho}: {half:?} vs {float}"
+            );
         }
         Ok(())
     }
@@ -1175,7 +1190,8 @@ mod tests {
             .map(|i| AnchoredArc {
                 target: EntityId(9),
                 angle: SimAngle::from_raw(
-                    u16::try_from(u32::from(i) * 65_536 / u32::from(count)).unwrap_or(0)
+                    u16::try_from(u32::from(i) * 65_536 / u32::from(count))
+                        .unwrap_or(0)
                         .wrapping_add(half.raw() / 2),
                 ),
                 half_width: half,
@@ -1215,9 +1231,17 @@ mod tests {
             attacking: None,
         }];
         // Enemy posts round the ring except on the west side.
-        for (k, (x, y)) in [(32, 20), (31, 22), (31, 18), (30, 22), (30, 18), (29, 22), (29, 18)]
-            .into_iter()
-            .enumerate()
+        for (k, (x, y)) in [
+            (32, 20),
+            (31, 22),
+            (31, 18),
+            (30, 22),
+            (30, 18),
+            (29, 22),
+            (29, 18),
+        ]
+        .into_iter()
+        .enumerate()
         {
             hard.push(HardBody {
                 id: EntityId(100 + u32::try_from(k)?),
@@ -1230,8 +1254,12 @@ mod tests {
         let attack_places = field.places().iter().filter(|p| p.row == 0).count();
         run(&mut field)?;
         assert!(field.is_done());
-        let a = field.query(EntityId(1), at(20, 20))?.ok_or("no answer for 1")?;
-        let b = field.query(EntityId(2), at(18, 20))?.ok_or("no answer for 2")?;
+        let a = field
+            .query(EntityId(1), at(20, 20))?
+            .ok_or("no answer for 1")?;
+        let b = field
+            .query(EntityId(2), at(18, 20))?
+            .ok_or("no answer for 2")?;
         if attack_places == 1 {
             assert_eq!(a.place.row, 0, "the nearer walker attacks");
             assert!(b.place.row >= 2, "the other stands behind");
@@ -1304,7 +1332,12 @@ mod tests {
             })
             .collect();
         let targets: Vec<FieldTarget> = (0..8)
-            .map(|i: i32| target(1000 + i.unsigned_abs(), at(40 + 2 * (i % 4), 40 + 4 * (i / 4))))
+            .map(|i: i32| {
+                target(
+                    1000 + i.unsigned_abs(),
+                    at(40 + 2 * (i % 4), 40 + 4 * (i / 4)),
+                )
+            })
             .collect();
         let hard: Vec<HardBody> = targets
             .iter()

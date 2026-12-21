@@ -210,7 +210,9 @@ fn step_with(
         };
         if let Some(mut memory) = memory {
             let before = world.entities.get(&plan.id).map(|e| e.cleanroom.mode);
-            if before.is_some_and(|m| (m == CleanroomMode::Attack) != (plan.mode == CleanroomMode::Attack)) {
+            if before.is_some_and(|m| {
+                (m == CleanroomMode::Attack) != (plan.mode == CleanroomMode::Attack)
+            }) {
                 ws.engagement.mark_dirty();
             }
             finish_memory(world, plan.id, &mut memory, &plan);
@@ -696,7 +698,10 @@ fn seek(
 ) -> Result<Decision, CleanroomError> {
     let base = stand_plan(unit);
     let explicit = matches!(
-        world.entities.get(&unit.body.id).and_then(|e| e.order_queue.front()),
+        world
+            .entities
+            .get(&unit.body.id)
+            .and_then(|e| e.order_queue.front()),
         Some(UnitOrder::AttackTarget {
             origin: AttackOrigin::Explicit,
             ..
@@ -723,7 +728,10 @@ fn seek(
     };
     match intent::seek(&mut ws.engagement, world, &seek_unit, &seek_target)? {
         SeekOutcome::Anchor(place_target) => {
-            let at = world.entities.get(&place_target).map_or(position, |e| e.position);
+            let at = world
+                .entities
+                .get(&place_target)
+                .map_or(position, |e| e.position);
             Ok(Decision::Done(Plan {
                 mode: CleanroomMode::Attack,
                 anchor: Some(at),

@@ -1,13 +1,12 @@
-//! The clean-room movement families of WP-C5 against their bars (plan
-//! `2026-12-20-cleanroom-movement` §8.3, §9, Amendment 6 (a), Amendment 10).
+//! The clean-room movement families of WP-C5 and WP-C7 against their bars (plan
+//! `2026-12-20-cleanroom-movement` §8.3, §9, Amendment 6 (a), Amendments 10 and 15).
 //!
 //! # Responsibility
 //! Plays the development set (`run.js` `DEV`) and the adversarial list under
 //! `MovementPipeline::Cleanroom` through the movement harness and asserts, per family, the rows
-//! of Amendment 6 (a) that WP-C5 owns: blocked, choke, head-on, unreachable and fog, plus the
-//! firm rules (no attacker pushed out of range, no holder moved) in every family, and the
-//! adversarial completions. Surround and firing depend on the intent layer (WP-C7) and are
-//! skipped **by name** ([`WP_C7_FAMILIES`]), never passed silently. The validation seeds are
+//! of Amendment 6 (a): blocked, choke, head-on, unreachable and fog (WP-C5), surround and
+//! firing (WP-C7, the intent layer), plus the firm rules (no attacker pushed out of range, no
+//! holder moved) in every family, and the adversarial completions. The validation seeds are
 //! measured by the harness binary and recorded in the evidence file, not here (a test may not
 //! tune on them).
 //!
@@ -27,8 +26,9 @@ use std::error::Error;
 
 type TestResult = Result<(), Box<dyn Error>>;
 
-/// Families whose bars belong to WP-C7 (intent: engagement field, retargeting).
-const WP_C7_FAMILIES: [&str; 2] = ["surround", "firing"];
+/// The prototype's surround attackers and fill seconds summed over the development set
+/// (evidence §P-R dev: `att` 58, fill 9.3).
+const PROTOTYPE_DEV_SURROUND: (f64, f64) = (58.0, 9.3);
 
 /// The prototype's choke flow per development case (evidence §P-R dev: `flow=18.4,11.31,20.42`).
 const PROTOTYPE_DEV_FLOWS: [f64; 3] = [18.4, 11.31, 20.42];
@@ -51,9 +51,17 @@ fn family<'a>(
 }
 
 #[test]
-fn the_development_set_meets_the_wp_c5_bars() -> TestResult {
+fn the_development_set_meets_the_wp_c5_and_wp_c7_bars() -> TestResult {
     let results = play(&dev())?;
     let families = summary(&results);
+    for r in &results {
+        assert_eq!(
+            r.row.pushed_out,
+            0,
+            "attacker pushed out of range: {}",
+            r.line()
+        );
+    }
     for f in &families {
         assert_eq!(
             f.pushed_out, 0,
@@ -61,11 +69,14 @@ fn the_development_set_meets_the_wp_c5_bars() -> TestResult {
             f.family
         );
         assert!(f.hold_moved == 0.0, "{}: a holder moved", f.family);
-        if WP_C7_FAMILIES.contains(&f.family.as_str()) {
-            continue;
-        }
-        assert_eq!(f.incomplete, 0, "{}: {:?}", f.family, f.notes);
+        let allowed = match f.family.as_str() {
+            "surround" => 1,
+            "firing" => 2,
+            _ => 0,
+        };
+        assert!(f.incomplete <= allowed, "{}: {:?}", f.family, f.notes);
     }
+    surround_and_firing_bars(&families)?;
     let blocked = family(&families, "blocked")?;
     assert_eq!(
         (blocked.rev, blocked.flips),
@@ -112,6 +123,37 @@ fn the_development_set_meets_the_wp_c5_bars() -> TestResult {
     }
     let fog = family(&families, "fog")?;
     assert!(fog.rev_per_1k() <= 0.8 && fog.rev_max <= 5, "fog {fog:?}");
+    Ok(())
+}
+
+/// The surround and firing rows of Amendment 6 (a) on the development set (WP-C7).
+fn surround_and_firing_bars(families: &[FamilySummary]) -> TestResult {
+    let surround = family(families, "surround")?;
+    let attackers: f64 = surround.attackers.iter().map(|&a| f64::from(a)).sum();
+    let fill: f64 = surround.fills.iter().sum();
+    let (prototype_attackers, prototype_fill) = PROTOTYPE_DEV_SURROUND;
+    assert!(
+        surround.rev_per_1k() <= 6.0,
+        "surround rev/1k {}",
+        surround.rev_per_1k()
+    );
+    assert!(
+        attackers >= 0.95 * prototype_attackers,
+        "surround attackers {attackers}"
+    );
+    assert!(fill <= 1.15 * prototype_fill, "surround fill {fill}");
+    assert!(
+        surround.enemy_ov <= 0.10 && surround.max_ov <= 0.50,
+        "surround overlap {} / {}",
+        surround.enemy_ov,
+        surround.max_ov
+    );
+    let firing = family(families, "firing")?;
+    assert!(
+        firing.rev_per_1k() <= 1.2,
+        "firing rev/1k {}",
+        firing.rev_per_1k()
+    );
     Ok(())
 }
 

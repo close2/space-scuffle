@@ -12,8 +12,10 @@
 //! - [`route`] (WP-C4), layer 1: the per-player belief, component labels and portal graph per
 //!   radius class, the corridor-field cache and the budgeted route work;
 //! - [`orders`] (WP-C5): the order bridge — the part of layer 2 the movement families need
-//!   (travel with group spots, direct pursuit, hold); the full intent layer is WP-C7, and an
-//!   order it does not cover yet is reported, never answered by another pipeline;
+//!   (travel with group spots, pursuit, hold); an order it does not cover yet is reported, never
+//!   answered by another pipeline;
+//! - [`engagement`] (WP-C7, pure) and `intent` (WP-C7, world-bound), the rest of layer 2: the
+//!   melee engagement fields (places, rounds, standing rows) and the seek decision;
 //! - [`steer`] (WP-C5), layer 3; [`contact`] (WP-C5), layers 4 and 5; [`neighbours`], the
 //!   bucket grid both scan with.
 //!

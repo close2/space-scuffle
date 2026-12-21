@@ -1072,3 +1072,69 @@ WP-C7 and skipped by name. Still not the default pipeline. Decisions:
   (contact never moves a holder, no enemy displacement, pair-order permutation); one integration file per family (§8.3 —
   WP-C5 has `cleanroom_family_tests.rs` with one test per family and `cleanroom_skeleton_tests.rs`); `test-gates.md`
   subjects; the throughput rows (§10 asks for them at WP-C5 and WP-C7 against CR-§8's estimate).
+
+## Amendment 15 (WP-C7, 2026-12-21, branch `cleanroom-wp9`): the intent layer as built
+
+WP-C7 built layer 2's remaining parts: `cleanroom::engagement` (pure: places, stamped grid, multi-source Dijkstra,
+assignment rounds, standing rows, query), `cleanroom::intent` (world-bound: one field per seek key, upkeep, the melee
+seek decision), the `Cleanroom` rule of the shared acquisition and the leash in the tick. Evidence §4: **surround and
+firing meet every Amendment 6 (a) row on development and on validation seeds 20261219 and 9,600,001 … 9,600,004**;
+the WP-C5 families are unchanged; one amendment round (on validation) was spent. Still not the default. Decisions:
+
+- **A15-1. The field as built.** Places, rounds and rows exactly as `buildMF` (K from `asin((r + 0.03) / ρ)` by a
+  binary search on the shared sine table, phase fixed per target at first use, gap places packed against anchored arcs,
+  3 attack rounds, rows 2 and 3 with 2 rounds each, 10/14 steps, heap ties by cell index, assignment ties by unit id).
+  The grid is stamped from the player's belief walls; the static test of the places reads the true walls. Statics are
+  recomputed at every build (the prototype caches them 16 ticks per target, a speed-up only).
+- **A15-2. One assignment round per tick, the window capped (CR-§8).** A build stamps on its first tick and runs one
+  round per tick after; the previous field stays in use until it is done. A unit already assigned by a finished round of
+  the build in progress uses that build at once (its assignment is final), and a slot's staleness (someone anchored,
+  released or died) is kept until the next build starts, so a multi-tick build loses no event. The window is at most 64
+  × 64 world units (256 × 256 cells; `PERFORMANCE RATIONALE` in `engagement.rs`), kept on the targets' side; a unit
+  outside it queues toward its target until a later build. Test `the_worst_tick_of_a_build_is_bounded_by_the_window_cap`
+  (no tick stamps or settles more than 65,536 cells for one field). The first build of the amendment round, without the
+  two latency rules, missed three surround rows on validation (evidence §4).
+- **A15-3. Not hashed, as the route layer (A10-3).** Fields, ring phases and tickets live in the workspace, a function of
+  the hashed history; the hashed memory records each walker's place (`CleanroomMemory::place`: target, the place's index
+  in its field, row). `CleanroomMemory`'s shape is unchanged (schema 98 stays provisional and unlanded).
+- **A15-4. Target choice reuses the shared acquisition** (scan range, priorities, weapon filters, fog, call for help).
+  Its `Cleanroom` rule (`keeps_cleanroom_chase`): an acquired chase whose target is valid but out of reach switches at
+  once to a candidate of higher rank; a melee unit keeps its target (its field picks the place, and the place's target
+  becomes its order's, `take_place_target`); any other unit switches only when its retarget clock is due
+  (`CleanroomMemory::retarget_ticks`, counted down by the clean-room tick from the new rules field
+  `retarget_period_ticks: 8`) and only to an enemy whose edge is `retarget_margin_milli: 500` nearer. Explicit attacks
+  never switch. Acquisition runs every tick (5.0.14), not the prototype's every fourth; the prototype's melee "prefer a
+  target with ring capacity" is not ported (the field decides).
+- **A15-5. Leash and grace.** An acquired chase ends 21 units (`pursuit.acquire_leash_radius`) from where it began
+  (`MovementMemory::leash_origin`), applied when the tick writes the decision back; the target is then left alone for
+  `ABANDONED_TARGET_TICKS`, which the clean-room tick counts down as the other pipelines' movement phase does. Fog ends
+  a chase first when the target leaves sight (B-195, shared).
+- **A15-6. An immovable enemy is terrain to a still unit** (contact, CR-§3.4 table): in a pair of enemies where both
+  mobilities are 0 and one side is immovable, the other side gives way alone, an anchored one by sliding round its own
+  target (range kept exactly). Without it an attacker slid by friends into a neighbouring immobile enemy stayed inside
+  it (enemy overlap 0.175 on 9,600,002 against the bar of 0.10). Owner question **Q0266**, default (a) keep.
+- **A15-7. Field-guided steering** (`SteerUnit::field_guided`): a walker of an engagement field ignores hard bodies (the
+  field routes round them, prototype `mfHard`), keeps no Bug episode or trap back-off, and treats the field's stamped
+  cells like terrain at its side probes (`mfFeas`, Amendment 6 (e)).
+- **A15-8. Lead pursuit.** On a clear line the walker aims at its place plus the target's velocity times
+  `min(25 ticks, distance / own speed)` (`LEAD_TICKS`).
+- **A15-9. Harness: push-outs as `run.js`.** The meter counted a unit inside its target's band as engaged by geometry
+  alone; under `Cleanroom` it now needs the clean-room mode `attack` (`Sample::unanchored`), as `run.js` counts a
+  push-out only in mode `attack`. The first build's two counts were walkers crossing their target's band.
+- **A15-10. Orders.** Follow and Patrol stay WP-C6 (branch `cleanroom-wp8`, Amendment 13). The ability and economy
+  orders (harvest, build, cast, load and unload, the rest of A10-1's list) stay `CleanroomError::Unsupported`: their
+  movement is "walk into a range, then act", which the travel and pursuit intents can carry, but each order's arrival
+  rules are their own; **deferred to a new WP-C7b (order coverage, M, before WP-C8)**, scope narrowed by this round
+  (charter §8).
+- **A15-11. Throughput (§10).** Four rows (evidence §4.4): `Cleanroom` faster than the shipped pipeline on both
+  400-unit rows in the same runs (1.57× battle, 1.48× choke); figures of record and Q0261 at WP-C8. The bench gains the
+  row fields `pipeline` and `choke_gap`.
+- **A15-12. Golden replay.** `golden_replay_cleanroom.ron` re-recorded (the retarget clock and the intent layer change
+  it from the first checkpoint); no other golden or pin moves.
+- **A15-13. Tests.** `engagement.rs` units (half-width against `asin`, places and gaps, rounds and rows, window cap and
+  worst tick, staleness, descent), `cleanroom_rules` (new fields), `steer` (field-guided), `contact` (immovable enemy),
+  `fixed::shr_floor`, the harness meter, `cleanroom_family_tests` (surround and firing now asserted, no family skipped),
+  `cleanroom_intent_tests` (distinct places, leash, explicit attack never retargeted).
+- **A15-14. Numbers.** Q0266 filed; B-417 and B-418 not used (released); no test seed was run (the 9,700,100+ range
+  stays pre-registered and unspent).
+

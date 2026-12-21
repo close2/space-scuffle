@@ -40,7 +40,7 @@
 //! Run with `cargo bench -p sim_core --bench throughput [-- --floor <ticks per second>]`.
 
 use serde::Deserialize;
-use sim_core::catalog::RuntimeCatalogs;
+use sim_core::catalog::{ContactRules, MovementPipeline, RuntimeCatalogs};
 use sim_core::SimWorld;
 use sim_map::{CliffLevel, GameMap, MapCell, MapFile, SearchShadow, ShadowReport};
 use sim_types::{
@@ -132,6 +132,16 @@ struct Scenario {
     /// are data, as a spell load's `caster_slug` is.
     #[serde(default)]
     squads: Vec<SquadLoad>,
+    /// The movement pipeline the row runs under (plan `2026-12-20-cleanroom-movement` §10,
+    /// WP-C7): absent runs the shipped `movement_rules.ron` pipeline; `Some(Cleanroom)` runs the
+    /// clean-room pipeline with the shipped file's `cleanroom` section.
+    #[serde(default)]
+    pipeline: Option<MovementPipeline>,
+    /// A wall across the middle of a flat map, two cells thick, with a gap of this many cells
+    /// centred on the armies' diagonal path (plan `2026-12-20-cleanroom-movement` §10, CR-§8's
+    /// densest scene: 400 units through a 6-wide choke); absent leaves the map open.
+    #[serde(default)]
+    choke_gap: Option<u32>,
     /// Creep sources on a flat map (plan `2026-12-02-creep` §6 and WP9, the `creep` row): this
     /// many town halls of the creep faction, half for each player, each placed at setup with
     /// its creep fully grown, beside its army's corner and in the armies' path. The armies are
@@ -209,6 +219,18 @@ struct SpellLoad {
 
 impl Scenario {
     fn label(&self) -> String {
+        let label = self.load_label();
+        let label = match self.choke_gap {
+            Some(gap) => format!("{label}, {gap}-wide choke"),
+            None => label,
+        };
+        match self.pipeline {
+            Some(pipeline) => format!("{label}, {pipeline:?}"),
+            None => label,
+        }
+    }
+
+    fn load_label(&self) -> String {
         let map = self
             .map_file
             .clone()
@@ -290,6 +312,36 @@ fn build_world(
     Ok((world, tick, red))
 }
 
+/// A flat map, with the scenario's choke wall when it has one: cells `x` of the middle two
+/// columns are blocked except `gap` cells centred on the middle row.
+fn flat_map(scenario: &Scenario) -> Result<GameMap, Box<dyn Error>> {
+    let size = scenario.map_cells;
+    let mut map = GameMap::new(size, size, MapCell::default_ground(CliffLevel(0)))?;
+    if let Some(gap) = scenario.choke_gap {
+        let (open_from, open_to) = ((size - gap) / 2, (size - gap) / 2 + gap);
+        for x in [size / 2 - 1, size / 2] {
+            for y in (0..size).filter(|y| !(open_from..open_to).contains(y)) {
+                map.cell_mut(x, y)?.flags = sim_map::CellFlags::empty();
+            }
+        }
+    }
+    Ok(map)
+}
+
+/// Selects the scenario's movement pipeline, if it names one.
+fn select_pipeline(world: &mut SimWorld, scenario: &Scenario) -> Result<(), Box<dyn Error>> {
+    if let Some(pipeline) = scenario.pipeline {
+        let rules = world.catalog.movement_rules();
+        world
+            .catalog
+            .set_movement_rules(rules.with_contact(ContactRules {
+                pipeline,
+                ..rules.contact()
+            })?);
+    }
+    Ok(())
+}
+
 /// The scenario's world, its first tick and the second army, before any measurement setting.
 fn build_scenario_world(
     config: &BenchmarkConfig,
@@ -299,17 +351,14 @@ fn build_scenario_world(
     if let Some(file) = &scenario.map_file {
         return build_terrain_world(config, catalogs, file, scenario.units);
     }
-    let map = GameMap::new(
-        scenario.map_cells,
-        scenario.map_cells,
-        MapCell::default_ground(CliffLevel(0)),
-    )?;
+    let map = flat_map(scenario)?;
     let mut world = SimWorld::with_catalogs(
         map,
         config.seed,
         catalogs.units.clone(),
         catalogs.upgrades.clone(),
     )?;
+    select_pipeline(&mut world, scenario)?;
     let unit_type = if scenario.creep_sources > 0 {
         spawn_creep_sources(&mut world, scenario)?
     } else {

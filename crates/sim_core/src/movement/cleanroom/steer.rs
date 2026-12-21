@@ -1042,6 +1042,20 @@ mod tests {
     }
 
     #[test]
+    fn a_field_guided_unit_ignores_hard_bodies_and_keeps_no_episode() -> TestResult {
+        let mut u = unit(at(9000, 15000));
+        u.field_guided = true;
+        let enemy = body(2, 1, at(10500, 15000), CleanroomMode::Idle);
+        let mut memory = CleanroomMemory::default();
+        memory.trap.ticks_left = 5;
+        let outcome = run(&u, &mut memory, &[enemy])?;
+        assert_eq!(outcome, SteerOutcome::Move(scale(SimVec2::X_AXIS, u.want)?));
+        assert!(memory.episode.is_none());
+        assert_eq!(memory.trap.ticks_left, 0, "the field clears the back-off");
+        Ok(())
+    }
+
+    #[test]
     fn boxed_in_by_hard_bodies_stops_and_counts() -> TestResult {
         let u = unit(at(9000, 15000));
         let walls_of = [

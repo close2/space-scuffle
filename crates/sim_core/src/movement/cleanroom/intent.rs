@@ -32,8 +32,7 @@ use std::collections::BTreeMap;
 
 use sim_map::fields::WallDistanceField;
 use sim_types::{
-    CollisionClass, EntityId, PlayerId, SimAngle, SimScalar, SimVec2, UnitOrder,
-    UnitTypeId,
+    CollisionClass, EntityId, PlayerId, SimAngle, SimScalar, SimVec2, UnitOrder, UnitTypeId,
 };
 
 use super::engagement::{
@@ -212,7 +211,12 @@ impl Engagement {
         }
         seekers.clear();
         self.seekers = seekers;
-        let alive = |id: &EntityId| world.entities.get(id).is_some_and(crate::entity::Entity::is_alive);
+        let alive = |id: &EntityId| {
+            world
+                .entities
+                .get(id)
+                .is_some_and(crate::entity::Entity::is_alive)
+        };
         self.phases.retain(|id, _| alive(id));
         self.dirty = false;
         Ok(())
@@ -288,7 +292,10 @@ fn start_field(
             i32::try_from(world.map.height()).unwrap_or(i32::MAX),
         ),
     };
-    Ok(EngagementField::start(&input, u64::from(world.current_tick))?)
+    Ok(EngagementField::start(
+        &input,
+        u64::from(world.current_tick),
+    )?)
 }
 
 /// The body radius, weapon range and acquisition scan range of a unit type.
@@ -489,7 +496,9 @@ pub(crate) fn seek(
     };
     let placed = answer.and_then(|a| {
         let entity = world.entities.get(&a.place.target)?;
-        entity.is_alive().then_some((a, entity.position, entity.velocity))
+        entity
+            .is_alive()
+            .then_some((a, entity.position, entity.velocity))
     });
     let Some((answer, at, velocity)) = placed else {
         return Ok(queue(unit, target));
