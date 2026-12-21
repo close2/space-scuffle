@@ -30,3 +30,5 @@ case.
 
 ## Answer
 
+
+(b) Keep D-4 strict (owner, 2026-12-21). B-313 closes as a recorded minor deviation ("`Solver` over-pushes"; battle 26's winner shift is a close-matchup effect, charter §8), and guard 1 is restated at `Horizon`'s own figures. Owner's reasoning: both rules are sensible, attack as soon as possible (do not walk to the centre of the attack area) and attacking units block. The same pattern may appear with burrowed targets that a unit can stand on; it is accepted there too.
