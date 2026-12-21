@@ -27,6 +27,7 @@ pub mod effects;
 pub mod enums;
 pub mod errors;
 pub mod footprint;
+pub mod force_view;
 pub mod healer;
 pub mod ids;
 pub mod larva;
@@ -79,6 +80,7 @@ pub use errors::MathError;
 pub use footprint::{
     FootprintShape, QuarterOutline, FOOTPRINT_QUARTERS_PER_CELL, QUARTER_OUTLINE_CAPACITY,
 };
+pub use force_view::{ForceView, OwnUnitView, SeenUnitView};
 pub use healer::{
     restored_this_tick, HealDrain, HealRate, HealSort, HealedVital, HealerAutocast, HealerSpec,
 };

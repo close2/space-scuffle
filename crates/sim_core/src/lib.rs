@@ -28,6 +28,7 @@ pub mod economy;
 pub mod effects;
 pub mod entity;
 pub mod error;
+pub mod force_view;
 pub mod hangar;
 pub mod larva;
 pub mod match_state;

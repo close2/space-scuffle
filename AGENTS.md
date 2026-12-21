@@ -62,7 +62,7 @@ under `docs/guides/` only when the task touches its subject.
 
 The crate graph is acyclic, and every crate is in exactly one of three lists: [CI: C1]
 
-- **Layers:** `sim_types` → `sim_map` → `sim_core` → `asset_baker` → `client` → `client_diagnostics`.
+- **Layers:** `sim_types` → `sim_map` → `sim_core` → `opponent` → `asset_baker` → `client` → `client_diagnostics`.
   A crate depends, normally or for tests, only on crates before it.
 - **Test support:** `sim_fixtures` and `workspace_checks` are never a normal dependency of another crate.
 - **Standalone:** `gate` has no workspace dependency in either direction.

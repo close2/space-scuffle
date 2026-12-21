@@ -23,10 +23,10 @@ use sim_core::scenario::{build_world_with_catalogs, ScenarioManifest, StartLoado
 use sim_core::{SimWorld, UnitArchetype, UnitCatalog, UpgradeCatalog};
 use sim_map::{CliffLevel, GameMap, MapCell, MapFile, PlacementFailureReason, ResourceNode};
 use sim_types::{
-    AbilityLockView, CommandOptionView, CommandSubject, EntityId, OptionLock, OrderPathKind,
-    PlayerCommand, PlayerId, PlayerSlot, PlayerView, QueuedItem, ResourceKind, ResourceNodeId,
-    ShapeKind, SimScalar, SimVec2, SiteRefusal, Tick, TickBundle, UnitOrder, UnitTypeId,
-    VisibilityState,
+    AbilityLockView, CommandOptionView, CommandSubject, EntityId, ForceView, OptionLock,
+    OrderPathKind, PlayerCommand, PlayerId, PlayerSlot, PlayerView, QueuedItem, ResourceKind,
+    ResourceNodeId, ShapeKind, SimScalar, SimVec2, SiteRefusal, Tick, TickBundle, UnitOrder,
+    UnitTypeId, VisibilityState,
 };
 use std::error::Error;
 
@@ -933,6 +933,54 @@ fn glimpse_enemy_base(world: &mut SimWorld) -> Result<(u32, u32), Box<dyn Error>
         VisibilityState::Fogged
     );
     Ok(corner)
+}
+
+/// The force view lists every own unit with its order, an enemy only while it is seen, and an
+/// enemy structure seen once as remembered at the place it was seen.
+#[test]
+fn the_force_view_shows_own_units_and_only_the_enemies_seen() -> TestResult {
+    let mut world = skirmish()?;
+    let crew = builders(&world, HOME);
+    let target = nodes_of_side(&world, true, ResourceKind::Mineral)[0];
+    step(
+        &mut world,
+        vec![command(HOME, crew.clone(), UnitOrder::Harvest { target })],
+    );
+    let mut forces = ForceView::default();
+    let checksum = world.compute_checksum();
+    world.write_force_view(HOME, &mut forces);
+    assert_eq!(world.compute_checksum(), checksum);
+    let owned = world.entities.values().filter(|e| e.owner == HOME);
+    assert_eq!(forces.own.len(), owned.count());
+    for worker in &crew {
+        let unit = forces.own_unit(*worker).ok_or("an own worker is listed")?;
+        assert_eq!(unit.order, Some(UnitOrder::Harvest { target }));
+        assert!(unit.completed && unit.commandable && !unit.needs_builder);
+    }
+    assert_eq!((forces.others.len(), forces.remembered.len()), (0, 0));
+
+    let (base, _) = base_of(&world, AWAY)?;
+    glimpse_enemy_base(&mut world)?;
+    world.write_force_view(HOME, &mut forces);
+    assert!(forces.others.is_empty(), "the base is in fog again");
+    let [remembered] = forces.remembered.as_slice() else {
+        return Err(format!("one structure was seen: {:?}", forces.remembered).into());
+    };
+    assert_eq!((remembered.entity, remembered.owner), (base, AWAY));
+    assert_eq!(remembered.position, world.entities[&base].position);
+
+    let spot = world.entities[&base].position + SimVec2::from_i32(0, -4);
+    let scout_type = world.entities[&crew[0]].unit_type_id;
+    world.spawn_unit(scout_type, HOME, spot)?;
+    idle(&mut world, 3);
+    world.write_force_view(HOME, &mut forces);
+    assert!(forces.others.iter().any(|unit| unit.entity == base));
+    assert!(forces.others.iter().all(|unit| unit.owner == AWAY));
+    assert!(forces.remembered.is_empty(), "seen now, so not remembered");
+
+    world.write_force_view(PlayerId(8), &mut forces);
+    assert!(forces.own.is_empty() && forces.others.is_empty());
+    Ok(())
 }
 
 #[test]

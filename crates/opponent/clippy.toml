@@ -1,0 +1,18 @@
+# Clippy configuration for the computer opponent (plan 2026-12-21-scripted-opponent D-1).
+#
+# Clippy reads only the nearest clippy.toml, so this file replaces the workspace
+# root's: it repeats the root threshold, which must stay identical everywhere.
+too-many-lines-threshold = 100
+
+# The opponent's commands are input to a lockstep simulation, so equal matches must give equal
+# commands on every platform: no per-process iteration order, no clocks and no floats.
+disallowed-types = [
+    { path = "std::collections::HashMap", reason = "iteration order is randomised per process; use BTreeMap or a sorted Vec (charter §3.1)" },
+    { path = "std::collections::HashSet", reason = "iteration order is randomised per process; use BTreeSet or a sorted Vec (charter §3.1)" },
+    { path = "f32", reason = "the opponent decides in fixed point (charter §3.1)" },
+    { path = "f64", reason = "the opponent decides in fixed point (charter §3.1)" },
+]
+disallowed-methods = [
+    { path = "std::time::Instant::now", reason = "the opponent decides by ticks, never by wall-clock time (charter §3.1)" },
+    { path = "std::time::SystemTime::now", reason = "the opponent decides by ticks, never by wall-clock time (charter §3.1)" },
+]

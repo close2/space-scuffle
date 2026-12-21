@@ -149,6 +149,10 @@ impl BattleSession {
                 &mut self.sequences,
                 &mut self.rejected,
             )?;
+            // Behind the local player's commands, so `sequences` still names those by index.
+            for opponent in &mut self.opponents {
+                opponent.decide(world, &mut self.input.commands);
+            }
             let snapshot = self.frames.begin_tick()?;
             world.step_into(&self.input, snapshot);
             crate::raised::lift_raised_records(
@@ -212,6 +216,18 @@ impl BattleSession {
         outcome: AdmissionOutcome,
     ) -> Result<(), PipelineError> {
         let (tick, index, player) = outcome.identity();
+        // A computer opponent's command has no local submission to answer; it is only checked
+        // against the bundle, like any other.
+        let is_opponents = index >= self.sequences.len()
+            && self
+                .input
+                .commands
+                .get(index)
+                .is_some_and(|command| command.player_id == player)
+            && tick == self.frames.current().tick;
+        if is_opponents {
+            return Ok(());
+        }
         let matched = self.sequences.get(index).copied().filter(|_| {
             self.input
                 .commands

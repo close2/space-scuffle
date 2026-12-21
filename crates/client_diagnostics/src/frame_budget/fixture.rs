@@ -343,6 +343,7 @@ fn write_scenarios(spec: &FrameBudgetSpec, root: &Path) -> Result<(), FixtureErr
             seed: spec.seed,
             players,
             initial_orders,
+            opponents: Vec::new(),
         };
         write_ron(&root.join(scenario_path(&scenario.name)), &file)?;
     }

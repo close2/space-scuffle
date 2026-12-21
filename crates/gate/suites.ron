@@ -106,6 +106,8 @@ SuiteCatalog(
         // The movement harness plays five seeds of every family twice (about 65 s; plan
         // 2026-11-20-contact-solver Amendment 1).
         "sim_fixtures/harness_tests": (class: Slow),
+        // Whole matches between scripted opponents (plan 2026-12-21-scripted-opponent).
+        "opponent/match_tests": (class: Slow),
         // The clean-room ablation tests (plan 2026-12-20-cleanroom-movement §8.4, Amendment 14):
         // the development set's families played under two to three rules arms each.
         "sim_core/cleanroom_ablation_tests": (class: Slow),
@@ -1023,6 +1025,14 @@ SuiteCatalog(
             targets: ["sim_core/boundary_digest_tests"],
         ),
         (
+            // The scripts are data of the opponent crate, and the client loads one with the
+            // shipped scenario that names it (plan 2026-12-21-scripted-opponent).
+            name: "opponent scripts",
+            paths: ["assets/opponents/**", "assets/scenarios/**", "assets/catalog/**", "assets/maps/**"],
+            crates: ["opponent"],
+            targets: ["client/runtime_battle_tests"],
+        ),
+        (
             name: "maps and scenarios",
             paths: ["assets/maps/**", "assets/scenarios/**"],
             crates: ["sim_map", "sim_core", "sim_fixtures"],
@@ -1145,6 +1155,7 @@ SuiteCatalog(
         "sim_types": [
             "sim_map/@fast",
             "sim_core/@fast",
+            "opponent/@fast",
             "sim_fixtures/@fast",
             "client/headless_tests",
             "client/pipeline_presentation_tests",
@@ -1165,6 +1176,9 @@ SuiteCatalog(
         // changes are what it exists to catch.
         "sim_core": [
             "sim_fixtures/@fast",
+            // The opponent plays whole matches through the public views and commands.
+            "opponent/@fast",
+            "opponent/@slow",
             "asset_baker/runtime_catalog_tests",
             "client/pipeline_presentation_tests",
             "client/player_presentation_tests",
@@ -1182,6 +1196,9 @@ SuiteCatalog(
         // support file it loads), computed from the sources by the gate (`@callers`); the catalog
         // test checks the computation against an independent scan.
         "sim_fixtures": ["@callers"],
+        "opponent": [
+            "client/runtime_battle_tests",
+        ],
         "asset_baker": [
             "client/runtime_media_tests",
             "client/runtime_assets_tests",

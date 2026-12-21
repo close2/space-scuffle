@@ -1,0 +1,442 @@
+//! The authored script of an opponent, and its validated form.
+//!
+//! # Responsibility
+//! [`OpponentScript`] is the RON schema of `assets/opponents/*.ron`: what to build, what to train
+//! and when to attack, all by catalog slug. [`Strategy`] is the same script with every slug
+//! resolved and every number checked, which is what the brain reads.
+//!
+//! # How it fits
+//! `library` reads the files; `brain` runs a [`Strategy`]. No unit, structure or faction is named in
+//! Rust (charter §3.3): a script names them, and the catalog says how each is made
+//! ([`Recipe`]).
+//!
+//! # Invariants
+//! - A [`Strategy`] names only identities of the catalogs it was resolved against, each fit for its
+//!   role, and holds no zero where a zero would stall the brain.
+
+use crate::error::OpponentError;
+use serde::{Deserialize, Serialize};
+use sim_core::catalog::RuntimeCatalogs;
+use sim_core::{UnitArchetype, UnitCatalog, UpgradeCatalog};
+use sim_types::{ShapeKind, SimScalar, Supply, UnitTypeId};
+use std::collections::BTreeSet;
+
+/// The script schema version this build reads.
+pub const SCRIPT_FORMAT_VERSION: u32 = 1;
+
+/// One authored opponent: a file of `assets/opponents/`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OpponentScript {
+    /// Schema version.
+    pub format_version: u32,
+    /// Slug of the start loadout this script plays.
+    pub loadout: String,
+    /// Name shown to a player choosing an opponent.
+    pub display_name: String,
+    /// Simulation ticks (25 per second) between two decisions; at least 1.
+    pub decision_ticks: u32,
+    /// The unit that gathers and builds.
+    pub worker: String,
+    /// Workers to keep, those in training included.
+    pub workers: u32,
+    /// The unit or structure made when supply runs short.
+    pub supply_provider: String,
+    /// Free supply, in whole units, under which another provider is made.
+    pub supply_margin: u32,
+    /// The structure that makes a gas node usable.
+    pub extractor: String,
+    /// Workers to keep at each finished extractor.
+    pub gas_workers: u32,
+    /// Banked gas at which the extractor crews mine minerals instead, until half of it is spent.
+    pub gas_reserve: u32,
+    /// What to have, most important first.
+    pub goals: Vec<ScriptGoal>,
+    /// The army's mix.
+    pub army: Vec<ScriptShare>,
+    /// When and how to fight.
+    pub attack: AttackPlan,
+}
+
+/// One goal: from `from_supply` used supply on, have `count` of `have`. A goal is met while they
+/// stand or are on the way, so what is lost is made again.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ScriptGoal {
+    /// Used supply, whole units, from which the goal counts. 0 is from the start.
+    #[serde(default)]
+    pub from_supply: u32,
+    /// Slug of a structure, unit or upgrade.
+    pub have: String,
+    /// How many; 1 when left out, and always 1 for an upgrade.
+    #[serde(default = "one")]
+    pub count: u32,
+}
+
+/// A unit of the army's mix and its share of it, by head.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ScriptShare {
+    /// Slug of the unit.
+    pub unit: String,
+    /// Its weight against the other entries.
+    pub share: u32,
+}
+
+/// When waves leave, when they turn back, and how far the base is defended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AttackPlan {
+    /// Army supply, whole units, gathered at home that sends the first wave.
+    pub first_wave: u32,
+    /// Army supply each later wave needs beyond the one before.
+    pub wave_growth: u32,
+    /// The most army supply any wave waits for.
+    pub largest_wave: u32,
+    /// Each wave's size is drawn up to this much above its nominal size, from the match seed.
+    #[serde(default)]
+    pub jitter: u32,
+    /// Ticks since the last wave after which whatever stands at home leaves.
+    pub patience_ticks: u32,
+    /// A wave that has shrunk under this percentage of the supply it left with, and faces a
+    /// stronger enemy, goes home.
+    pub retreat_percent: u32,
+    /// Distance from an own structure, in cells, within which an enemy unit is a threat.
+    pub defend_radius: u32,
+}
+
+const fn one() -> u32 {
+    1
+}
+
+/// How the game makes something.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Recipe {
+    /// A worker raises it at a site.
+    Raise,
+    /// A structure trains it, or a spawner's larva hatches into it.
+    Produce,
+    /// A standing unit or structure turns into it.
+    Morph,
+    /// A structure researches it.
+    Research,
+}
+
+/// What a goal asks for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Subject {
+    /// A unit or structure.
+    Type(UnitTypeId),
+    /// An upgrade, by catalog ID.
+    Upgrade(u32),
+}
+
+/// A resolved [`ScriptGoal`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Goal {
+    /// Used supply from which the goal counts.
+    pub from_supply: Supply,
+    /// What to have.
+    pub subject: Subject,
+    /// How it is made.
+    pub recipe: Recipe,
+    /// How many.
+    pub count: u32,
+    /// The types that count: the subject and, for a structure, everything it can turn into, so an
+    /// upgraded hall is still a hall. Empty for an upgrade.
+    pub counts: BTreeSet<UnitTypeId>,
+}
+
+/// A resolved [`ScriptShare`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Share {
+    /// The unit.
+    pub unit: UnitTypeId,
+    /// How it is made.
+    pub recipe: Recipe,
+    /// Its weight; at least 1.
+    pub weight: u32,
+}
+
+/// A script resolved against the catalogs of a match.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Strategy {
+    /// Ticks between two decisions; at least 1.
+    pub decision_ticks: u32,
+    /// The unit that gathers and builds.
+    pub worker: UnitTypeId,
+    /// Workers to keep.
+    pub workers: u32,
+    /// What is made when supply runs short.
+    pub provider: Goal,
+    /// Free supply under which another provider is made.
+    pub supply_margin: Supply,
+    /// The structure that makes a gas node usable.
+    pub extractor: UnitTypeId,
+    /// Workers to keep at each finished extractor.
+    pub gas_workers: u32,
+    /// Banked gas at which the extractor crews mine minerals instead, until half of it is spent.
+    pub gas_reserve: u32,
+    /// What to have, most important first.
+    pub goals: Vec<Goal>,
+    /// The army's mix.
+    pub army: Vec<Share>,
+    /// When and how to fight.
+    pub attack: AttackPlan,
+    /// [`AttackPlan::defend_radius`] in world units.
+    pub defend_radius: SimScalar,
+}
+
+impl OpponentScript {
+    /// Resolves and checks the script against `catalogs`.
+    ///
+    /// # Errors
+    /// [`OpponentError::Version`], [`OpponentError::UnknownIdentity`],
+    /// [`OpponentError::Unsuitable`] or [`OpponentError::OutOfRange`], naming the field at fault.
+    pub fn resolve(&self, catalogs: &RuntimeCatalogs) -> Result<Strategy, OpponentError> {
+        self.resolve_against(&catalogs.units, &catalogs.upgrades)
+    }
+
+    /// [`Self::resolve`] for the two catalogs a running world holds.
+    ///
+    /// # Errors
+    /// As [`Self::resolve`].
+    pub fn resolve_against(
+        &self,
+        units: &UnitCatalog,
+        upgrades: &UpgradeCatalog,
+    ) -> Result<Strategy, OpponentError> {
+        self.check_numbers()?;
+        let worker = archetype(units, "worker", &self.worker)?;
+        if worker.capabilities.harvester.is_none() || !worker.capabilities.can_construct() {
+            return Err(unsuitable("worker", &self.worker));
+        }
+        let extractor = archetype(units, "extractor", &self.extractor)?;
+        if !extractor.capabilities.is_gas_extractor || !worker.can_raise(extractor) {
+            return Err(unsuitable("extractor", &self.extractor));
+        }
+        let provider = archetype(units, "supply_provider", &self.supply_provider)?;
+        if provider.supply_provided.is_zero() {
+            return Err(unsuitable("supply_provider", &self.supply_provider));
+        }
+        let goals = self
+            .goals
+            .iter()
+            .map(|goal| resolve_goal(units, upgrades, worker, goal))
+            .collect::<Result<Vec<_>, _>>()?;
+        let army = self
+            .army
+            .iter()
+            .map(|entry| resolve_share(units, worker, entry))
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(Strategy {
+            decision_ticks: self.decision_ticks,
+            worker: worker.unit_type_id,
+            workers: self.workers,
+            provider: type_goal(units, worker, "supply_provider", provider, 0, 1)?,
+            supply_margin: whole_supply("supply_margin", self.supply_margin)?,
+            extractor: extractor.unit_type_id,
+            gas_workers: self.gas_workers,
+            gas_reserve: self.gas_reserve,
+            goals,
+            army,
+            attack: self.attack,
+            defend_radius: SimScalar::from_i32(
+                i32::try_from(self.attack.defend_radius)
+                    .ok()
+                    .filter(|&radius| radius <= MAX_RADIUS)
+                    .ok_or(OpponentError::OutOfRange("attack.defend_radius"))?,
+            ),
+        })
+    }
+
+    /// Refuses the numbers that would stall the brain or mean nothing.
+    fn check_numbers(&self) -> Result<(), OpponentError> {
+        if self.format_version != SCRIPT_FORMAT_VERSION {
+            return Err(OpponentError::Version(self.format_version));
+        }
+        let fields = [
+            ("decision_ticks", self.decision_ticks > 0),
+            ("workers", self.workers > 0),
+            ("goals.count", self.goals.iter().all(|goal| goal.count > 0)),
+            ("army", !self.army.is_empty()),
+            ("army.share", self.army.iter().all(|entry| entry.share > 0)),
+            ("attack.first_wave", self.attack.first_wave > 0),
+            (
+                "attack.largest_wave",
+                self.attack.largest_wave >= self.attack.first_wave,
+            ),
+            ("attack.patience_ticks", self.attack.patience_ticks > 0),
+            ("attack.retreat_percent", self.attack.retreat_percent <= 100),
+        ];
+        fields
+            .iter()
+            .find(|(_, valid)| !valid)
+            .map_or(Ok(()), |(field, _)| Err(OpponentError::OutOfRange(field)))
+    }
+}
+
+/// The largest authored radius, in cells: the longest side a map may have is far below it, and
+/// its square fits the fixed-point range.
+const MAX_RADIUS: i32 = 1_000;
+
+fn unsuitable(role: &'static str, slug: &str) -> OpponentError {
+    OpponentError::Unsuitable {
+        role,
+        slug: slug.to_owned(),
+    }
+}
+
+fn whole_supply(field: &'static str, units: u32) -> Result<Supply, OpponentError> {
+    Supply::checked_whole(units).ok_or(OpponentError::OutOfRange(field))
+}
+
+fn archetype<'a>(
+    units: &'a UnitCatalog,
+    role: &'static str,
+    slug: &str,
+) -> Result<&'a UnitArchetype, OpponentError> {
+    units
+        .get_by_slug(slug)
+        .ok_or_else(|| OpponentError::UnknownIdentity {
+            role,
+            slug: slug.to_owned(),
+        })
+}
+
+fn is_structure(archetype: &UnitArchetype) -> bool {
+    matches!(archetype.shape, ShapeKind::BuildingDome { .. })
+}
+
+/// How a player whose worker is `worker` makes `target`, or `None` when they cannot.
+fn recipe_of(
+    units: &UnitCatalog,
+    worker: &UnitArchetype,
+    target: &UnitArchetype,
+) -> Option<Recipe> {
+    if !target.morph_only && worker.can_raise(target) {
+        return Some(Recipe::Raise);
+    }
+    if target.faction != worker.faction {
+        return None;
+    }
+    let trained = units.archetypes().any(|producer| {
+        producer.faction == worker.faction
+            && (producer.trains_units.contains(&target.slug) || hatches(units, producer, target))
+    });
+    if trained && !is_structure(target) {
+        return Some(Recipe::Produce);
+    }
+    units
+        .archetypes()
+        .any(|source| {
+            source.faction == worker.faction
+                && units.morph_spec(source, target.unit_type_id).is_some()
+        })
+        .then_some(Recipe::Morph)
+}
+
+/// Whether `spawner`'s larva hatch into `target`.
+pub(crate) fn hatches(
+    units: &UnitCatalog,
+    spawner: &UnitArchetype,
+    target: &UnitArchetype,
+) -> bool {
+    spawner
+        .capabilities
+        .larva
+        .as_ref()
+        .and_then(|spec| units.get(spec.larva).ok())
+        .and_then(|larva| units.morph_spec(larva, target.unit_type_id))
+        .is_some_and(|morph| morph.hatch_range.is_some())
+}
+
+/// `target` and, for a structure, every type it can turn into, step by step.
+fn descendants(units: &UnitCatalog, target: &UnitArchetype) -> BTreeSet<UnitTypeId> {
+    let mut found = BTreeSet::from([target.unit_type_id]);
+    if !is_structure(target) {
+        return found;
+    }
+    let mut open = vec![target];
+    while let Some(source) = open.pop() {
+        for morph in &source.capabilities.morphs {
+            if let Some(next) = units.get_by_slug(&morph.into) {
+                if found.insert(next.unit_type_id) {
+                    open.push(next);
+                }
+            }
+        }
+    }
+    found
+}
+
+fn type_goal(
+    units: &UnitCatalog,
+    worker: &UnitArchetype,
+    role: &'static str,
+    target: &UnitArchetype,
+    from_supply: u32,
+    count: u32,
+) -> Result<Goal, OpponentError> {
+    Ok(Goal {
+        from_supply: whole_supply("goals.from_supply", from_supply)?,
+        subject: Subject::Type(target.unit_type_id),
+        recipe: recipe_of(units, worker, target).ok_or_else(|| unsuitable(role, &target.slug))?,
+        count,
+        counts: descendants(units, target),
+    })
+}
+
+fn resolve_goal(
+    units: &UnitCatalog,
+    upgrades: &UpgradeCatalog,
+    worker: &UnitArchetype,
+    goal: &ScriptGoal,
+) -> Result<Goal, OpponentError> {
+    if let Some(target) = units.get_by_slug(&goal.have) {
+        return type_goal(units, worker, "goal", target, goal.from_supply, goal.count);
+    }
+    let upgrade =
+        upgrades
+            .get_by_slug(&goal.have)
+            .ok_or_else(|| OpponentError::UnknownIdentity {
+                role: "goal",
+                slug: goal.have.clone(),
+            })?;
+    let researched = units.archetypes().any(|structure| {
+        structure.faction == worker.faction && structure.researches_upgrades.contains(&goal.have)
+    });
+    if !researched {
+        return Err(unsuitable("goal", &goal.have));
+    }
+    Ok(Goal {
+        from_supply: whole_supply("goals.from_supply", goal.from_supply)?,
+        subject: Subject::Upgrade(upgrade.upgrade_id),
+        recipe: Recipe::Research,
+        count: 1,
+        counts: BTreeSet::new(),
+    })
+}
+
+fn resolve_share(
+    units: &UnitCatalog,
+    worker: &UnitArchetype,
+    entry: &ScriptShare,
+) -> Result<Share, OpponentError> {
+    let unit = archetype(units, "army", &entry.unit)?;
+    let recipe = recipe_of(units, worker, unit)
+        .filter(|_| !is_structure(unit) && is_fighter(unit))
+        .ok_or_else(|| unsuitable("army", &entry.unit))?;
+    Ok(Share {
+        unit: unit.unit_type_id,
+        recipe,
+        weight: entry.share,
+    })
+}
+
+/// Whether units of `archetype` belong to an army: mobile, armed and no gatherer.
+pub(crate) fn is_fighter(archetype: &UnitArchetype) -> bool {
+    !is_structure(archetype)
+        && archetype.capabilities.harvester.is_none()
+        && archetype.stance_armed(None)
+}

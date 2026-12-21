@@ -46,6 +46,7 @@ bevy_egui.workspace = true
 sim_types.workspace = true
 sim_map.workspace = true
 sim_core.workspace = true
+opponent.workspace = true
 asset_baker.workspace = true
 clap = { version = "4.5", features = ["derive"] }
 ron.workspace = true
