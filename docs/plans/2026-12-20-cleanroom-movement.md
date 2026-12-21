@@ -2948,3 +2948,17 @@ WP-C8a's lines (`~/scratch/cleanroom-c8a/bars/`, `cost/`). The run repeats WP-C8
 - A changed line outside an abandonment scene (R-2) is traced before the verdict; if it is a defect it is B-436.
 - **Numbers.** Amendment 25; Q0275 filed (two K-1 misses, default (a)); B-436–B-437 reserved, used only by these
   stop rules; no test seed is run (9,700,800–801 stay WP-C8d's).
+
+### (g) Verdict (frozen build `83f0681d`; evidence §16)
+
+- **A25-6. R-1 met.** B-435 is fixed: `t_chase` counts 0 in `off`, `catalog` and split (WP-C8a 9 / 3 / 3); pushed
+  out 0 and holder moved 0 everywhere. The family test asserts 0, and a new intent test pins the rule; both fail
+  without it.
+- **A25-7. R-2 met.** Only the `t_chase` lines move (it is the one scene with leash abandonments); every other file of
+  the bar run equals WP-C8a's.
+- **A25-8. R-3 met.** The cost change alone reproduces every harness output, golden replay and checksum pin; the
+  spawner row costs 13.59 M per tick against `Horizon`'s 13.14 M (**1.03×**, was 1.44×), the 300-squad row 1.02×
+  (was 1.19×); the worst row is now 128² at 1.12×. K-3 is met.
+- **A25-9. Verdict.** K-2 and K-3 are met; K-1 is met under Q0275 (a) (two traced misses added to the known list,
+  bars unchanged). The WP-C8 rounds may continue: WP-C8b and WP-C8c as planned, then WP-C8d on the tree that merges
+  this branch. B-436 and B-437 were not needed and are released; seeds 9,700,800–801 stay unspent.
