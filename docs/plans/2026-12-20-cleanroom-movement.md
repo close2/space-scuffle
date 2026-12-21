@@ -2289,3 +2289,46 @@ catalog; `Horizon` once for the movers' and big's references).
 - **Stop rule.** A miss is recorded with its trace and nothing is tuned; Q0272 then asks the owner, default: keep the
   fixes if Z-2, Z-4 and Z-5 hold and the miss is a measured matchup or noise effect, and keep the bug open otherwise.
   B-430 is reserved for a defect found on the way.
+
+### (e) Verdict, round 1 (frozen build `a1612a03`; evidence §13)
+
+**B-426 is fixed; B-425 is not.** Z-2 to Z-7 pass, Z-1 misses.
+
+- **Z-1 miss.** `big_choke` (off): 400/400, 3,862 ticks (bar 3,860), worst unit 30 reversals (bar 15), maximum overlap
+  0.889 (bar 0.75); catalog arm 16 reversals and 0.850. Yield ticks fall from 3,380 to 746 and yield starts from 75
+  to 21, so the queue rule of (b) works as designed, but the remaining yields still hurt. **Trace** (temporary prints,
+  not committed): the worst unit (entity 152) begins one yield, to entity 106 crossing its run (a true standoff,
+  intents 82° apart), and then waits for 78 ticks. Its wait never ends because the continuation of Amendment 17 (b)
+  accepts *any* touching moving friend of precedence that blocks its run, not the friend it yielded to: as the queue
+  streams past, eleven different friends (130, 108, 151, 129, 105, 127, 79, 84, 60, 77 and 106) each renew it. 28 of
+  its 30 reversals fall inside that wait: a waiting body in the crush is pushed back and forth at 4 : 1. A second
+  cause, then: a yield chain through the continuation.
+- **Z-2, Z-4, Z-3:** every line of `dev`, `p23`, `tricky` and the five validation seeds is byte-identical to the
+  reference in all three arms (no such scene meets the new condition), so X-1, B-417's case and every bar hold as in
+  the reference.
+- **Z-5:** with the first leg back on row 26, `m_jump_canyon` has 6/6 arrive, 7 jumps (`Horizon` 7) and no bad
+  landing in every arm; M-1 to M-7 pass in every arm. Only that scene's line moves (45 ticks against 43 on the old
+  leg).
+- **Z-6:** with B-426's commit alone, `dev`, `p23`, `tricky`, the validation seeds and `big` (off) are byte-identical
+  to the reference.
+- **Z-7** (test seed 9,700,500, once): `held` byte-identical to the reference in both arms; `movers` M-1 to M-7 pass
+  in both arms. The seed is spent.
+- **Golden replays** pass unchanged; `golden_replay_cleanroom` is not re-recorded.
+
+### (f) Round 2 for B-425 (pre-registered before its build; the last round)
+
+The miss is a second mechanism with a trace, not a figure to tune, so one more round is allowed, and only one.
+**Rule:** the continuation needs the standoff too. A unit yields to a touching moving friend of precedence only while
+each blocks the other's run (`blocks_run_of`); the stall count (both above `YIELD_STALL_TICKS`) is needed to begin,
+not to continue. A yield therefore lasts while the standoff it began with lasts, and a friend streaming past from
+behind or ahead, whose run the waiting unit does not block, does not renew it. The B-414 exact fit is a head-on pair
+on one line: the yielder pushed back along the corridor stays in the friend's run, so its yield lasts until the
+friend has passed. No hashed state, no schema change. Test: the `steer` unit test of (b) gains a waiting unit that
+stops yielding to a friend whose run it does not block.
+
+Frozen build: the commit after this section; the reference and the arms are those of (d). Bars: Z-1 to Z-5 and the
+golden replays as in (d) (Z-6 is unchanged by construction: B-426's commit does not change). **Z-7′:** test seed
+9,700,501, run once on the round-2 frozen build and the reference, `held` under Z-3's rules and `movers` under M-1 to
+M-7. **Stop rule:** whatever the result, B-425 gets no third round here; a miss is recorded with its trace and Q0272
+asks the owner (default: keep the round that passes more of Z-1 to Z-5; with equal passes, keep round 2's rule since
+it is the design's literal reading; B-425 stays open while Z-1 misses).
