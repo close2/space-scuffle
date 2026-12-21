@@ -1446,3 +1446,109 @@ the WP-C5 families are unchanged; one amendment round (on validation) was spent.
 - **A15-14. Numbers.** Q0266 filed; B-417 and B-418 not used (released); no test seed was run (the 9,700,100+ range
   stays pre-registered and unspent).
 
+## Amendment 17 (B-414 and B-415, 2026-12-21, branch `cleanroom-wp10`): effective speed and the exact-fit standoff
+
+Amendments 14–16 belong to the parallel branches `cleanroom-wp7b`, `cleanroom-wp9` and `cleanroom-wp7c`.
+
+### (a) B-415 as built: the clean-room snapshot reads the effective speed
+
+`SimWorld::effective_move_speed` (in `movement/locomotion.rs`) is the one rule for a unit's top speed this tick. It
+takes the stance's researched speed (`StanceMotion::max_speed`) × its buffs (`Entity::speed_multiplier`) × the creep
+factor where it stands (`creep_speed_factor`), then applies its statuses' slows (`StatusModifiers::move_speed`).
+`MotionEntry::speed` and the clean-room snapshot's `SnapshotBody::max_speed` both call it, so the want-speed,
+braking cap, follow creep and "15 % slower" test of `Cleanroom` see research, buffs, creep and slows.
+Acceleration and deceleration already came from the researched `StanceMotion`, as `MotionEntry` reads them; no
+buff or status changes them in either pipeline. A body stands as immobile only when its stance's researched speed
+is zero (`SnapshotBody::mobile`). So a slow that quantizes the speed to zero no longer wipes the unit's clean-room
+memory, and a stance whose speed only research gives now moves under `Cleanroom`, as under `Horizon`.
+Test: `cleanroom_speed_tests.rs`. An upgrade (`ModifyUnitStat` speed delta), a buff, creep and a slowing status,
+each chosen by data, each change a walker's top speed, and the speed under `Cleanroom` equals the speed under
+`Horizon` within 1e-5 before and after. The harness's test types carry no modifier, so no harness line moves.
+
+### (b) B-414: cause and fix
+
+**Trace** (`t_mixed {"gap":1.4,"big":"hulk75"}`, `--loco off`, before the fix). The gap is 1.5 wide on the quarter
+lattice (19.25–20.75) and `hulk75`'s terrain radius is 0.75, so the configuration-space corridor through the wall
+is the single line y = 20. Two big bodies (collision radius 1.0) reach the wall face pinned at x = 29.25, at
+y = 19.26 and y = 21.02, overlapping by 0.24. Each route direction is correct: (0, +1) and (0, −1), sliding along
+the face to the corridor's mouth (29.25, 20). They point straight at each other. Each classifies the other as a
+moving friend head-on (`Soft { pushable: false }`). No side passes the probes (the wall on one side, the detour
+limit on the other), so both are **shouldered through** (`Choice::Shoulder`), and contact cancels the two equal
+pushes. With no hard body there is no Bug episode, so `boxed_ticks` never runs and the trap back-off never fires.
+They stand from tick ≈ 205 to the 1,200-tick limit, `blocked` counting to 987. With slack in the gap the corridor
+has width, the two approach directions are not exactly opposite, and the bodies slip past each other. That is why
+only exact fits stall.
+
+**Fix (steer, `yields_to`).** A standoff between two moving friends is broken by precedence: the higher push
+priority goes first, and on a tie the lower entity id goes first. A unit yields (`SteerOutcome::Wait`) to a moving
+friend that blocks its straight run when:
+- the friend is touching (centre distance below the radius sum + `YIELD_CONTACT_MARGIN` 0.1);
+- the friend has precedence;
+- either both have stalled for more than `YIELD_STALL_TICKS` (25, the stall count after which `tick::travel`
+  already treats a unit as stuck), or the unit waited last tick.
+
+A waiting unit is a pushable body, so the friend shoulders it aside and enters first. The yielder resumes once the
+friend no longer blocks its run. The rule reads only the snapshot and the unit's own hashed memory (`mode`,
+`blocked`), so the checksum schema does not change. It acts only between two stalled moving friends, so it cannot
+change a case where no such standoff occurs.
+
+**Exact fits pass.** This is the project's one rule for every pipeline (plan `2026-11-19-funnel-fallbacks` D-1: a
+disc may touch an obstacle, a pinch of width exactly 2r is admitted; plan `2026-11-09-sc2-pathfinding` §tests: "a
+gap of exactly 2r passes"). Under `Cleanroom` it is D-5′: route radius = clamp radius, exact clearance. No primary
+source says how the 5.0.14 engine treats a pinch of exactly 2r (funnel-fallbacks §2 marks it **verify**). The
+rule rests on the 5.0.14 data: unit radii and footprints are exact, and nothing refuses a touching disc. This
+amendment keeps the rule and removes the stall; it does not change the route's clearance test.
+
+### (c) Pre-registration (committed before any measurement of this amendment; the one trace above is the diagnosis)
+
+Frozen build: the commit after this amendment that carries the fix and its tests, named in (d). Reference: WP-C6's
+frozen build `bad96626`, whose lines are in `~/scratch/cleanroom-wp8/r1`. Arms as in Amendment 13 (a): baseline
+`--loco off`, catalog `--loco catalog`, and split `--loco catalog --tr-split on`. Sets: `dev`, the five validation
+seeds (20261219, 9,600,001–9,600,004), `tricky` and `p23`. Each set runs once per arm.
+
+- **X-1 (W-6 with a correctly registered scene).** The scene's gaps are judged at their rasterised widths: 1.4 → 1.5
+  and 1.8 → 2.0. A big body whose terrain radius is at most half the width takes the gap (exact fit included);
+  one whose terrain radius is larger goes round. For `p23`'s four `t_mixed` cases in the baseline and the catalog
+  arm:
+  - all 14 units arrive;
+  - `bigWentAround` is 0 for every case: `hulk50` at 1.4 (0.5 ≤ 0.75), `hulk75` at 1.8 (0.75 ≤ 1.0), `hulk75` at 1.4
+    (0.75 = 0.75, exact) and `brute` at 1.8 (1.0 = 1.0, exact; `--tr-split off` gives the brute its collision
+    radius as terrain radius);
+  - `wallPen` ≤ 0.025 (the clamp's 2/64 tolerance, A10-5).
+
+  The two go-round cases (`brute` at 1.4, `hulk75` at 1.0) are pinned by `cleanroom_locomotion_tests.rs`, as
+  before.
+- **X-2 (no regression against WP-C6).** For each arm (baseline, catalog) against the same arm at `bad96626`:
+  - no case incomplete that `bad96626` completed;
+  - no finished case of `dev` or the validation sets slower than 1.15× its `bad96626` ticks;
+  - per family, rev/1k and flips/1k summed over `dev` and the five validation sets at most 1.2× `bad96626`'s (at
+    most 0.05 where that is 0), read by Q0263 (a).
+
+  Every Amendment 6 (a) bar holds per set under catalog and under split (the harness's `## bars` row), as W-4 and
+  W-8.
+- **X-3 (W-5 re-judged).** `tricky` under catalog against baseline, by W-5's rule: same completions, times ≤ 1.25×,
+  revMax ≤ max(2×, 4); `t_chase` and `t_overtake_push` report only. It is reported whether or not the fix reaches
+  `t_xcross`. B-414's fix does not target W-5's turn-before-move cause (Amendment 13 (b)).
+- **X-4 (test seed 9,700,200, run once** on the frozen build with `--test-seed-once <commit>`, baseline and catalog).
+  W-1 (that set's sums), W-2, W-3 and W-4 of Amendment 13 (a), each catalog against baseline, reported verbatim;
+  nothing is changed afterwards.
+- **Stop rule.** A miss of X-1 or X-2 is recorded with its trace, nothing is tuned, and Q0268 asks the owner. Its
+  default is to accept a miss that is a measured matchup or noise effect, and to keep B-414 open for a stall.
+
+### (d) Verdict (frozen build `324f0343`; evidence §7)
+
+**X-1, X-2 and X-4 pass; X-3 repeats W-5's one miss**, which this fix does not target. B-414 and B-415 are fixed.
+`Cleanroom` is still not the default.
+
+- **X-1:** all four `t_mixed` cases arrive 14 of 14 in both arms with `bigWentAround` 0, the two exact fits included.
+  `wallPen` is ≤ 0.024. The go-round cases stay pinned, and `cleanroom_locomotion_tests.rs` now also pins the two
+  exact fits as passing.
+- **X-2:** outside surround, every line of `dev`, the validation sets and `tricky` equals WP-C6's in all three arms.
+  The sums equal Amendment 13 (b)'s and every Amendment 6 (a) bar holds.
+- **X-3:** `t_xcross {"n":12,"typeB":"brute"}` worst unit 5 (cap 4), as in Amendment 13 (b). Q0264 (a) still
+  covers it.
+- **X-4** (test seed 9,700,200, once): W-1 to W-4 pass, worst tick ratio 1.02.
+- **Surround** (report only) moves both ways. One case's worst unit rises 42 → 218: a pursuit route that flips
+  direction every tick, not a yield. Recorded as **B-420** for WP-C7.
+- `golden_replay_cleanroom` does not move (every golden replay passes unchanged). No question is needed: the stop
+  rule did not fire, so Q0268 stays unused. Next test seed: 9,700,201.

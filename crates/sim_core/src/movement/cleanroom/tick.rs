@@ -472,9 +472,9 @@ fn decide(
         retarget: None,
         field: None,
     };
-    // A body that cannot move (speed 0: an immobile unit) only stands; it needs no route class
-    // and contact never moves it (`immovable`).
-    if body.max_speed <= SimScalar::ZERO {
+    // A body whose stance cannot move (researched speed 0: an immobile unit) only stands; it
+    // needs no route class and contact never moves it (`immovable`).
+    if !body.mobile {
         return (Decision::Done(stand), Some(CleanroomMemory::default()));
     }
     let unit = match unit_of(world, classes, body) {
@@ -992,6 +992,7 @@ fn steer_unit(unit: &Unit) -> SteerUnit {
         class: unit.body.class,
         position: unit.body.position,
         radius: unit.body.radius,
+        push_priority: unit.body.push_priority,
         clearance: unit.class.clearance(),
         max_speed: unit.max_speed,
         direction: SimVec2::X_AXIS,
