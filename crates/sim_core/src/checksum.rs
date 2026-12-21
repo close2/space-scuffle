@@ -318,7 +318,9 @@ use std::collections::BTreeMap;
 /// origin, wall flips (a `u8`), boxed ticks and soft ticks left (each a `u16`)), trap back-off
 /// (a `u8` level and a `u16` countdown), latched wait (a `bool`), retarget clock (a `u16`) and
 /// assigned place (an option tag, then its target id, index (a `u16`) and row (a `u8`))), after
-/// `holds` (plan `2026-12-20-cleanroom-movement` §2.2, WP-C2). 95–97 are taken by the
+/// `holds` (plan `2026-12-20-cleanroom-movement` §2.2, WP-C2); its last field, the yield the
+/// unit remembers (plan Amendment 23, B-425), is an option tag, then the friend's id and the
+/// ticks waited (a `u16`). 95–97 are taken by the
 /// heal-repair and Horizon trial branches in flight.
 /// The numbers are provisional (86 is the cloak/Thor build's, now on this branch's base) and each
 /// step renumbers to the next free number at merge.

@@ -18,6 +18,7 @@ use crate::larva::{LarvaLink, LarvaState, QueuedInject};
 use crate::match_state::MatchState;
 use crate::movement::cleanroom::memory::{
     AssignedPlace, CleanroomMemory, CleanroomMode, CommitSide, Episode, TrapBackoff, TravelGoal,
+    YieldWait,
 };
 use crate::movement::cliff_jump::{CliffJump, CliffJumpPhase};
 use crate::movement::groups::{GroupLane, LaneState, RouteGroup, RouteGroupId, RouteGroupKind};
@@ -1244,6 +1245,8 @@ fields!(TravelGoal {
 });
 fields!(TrapBackoff { level, ticks_left });
 fields!(AssignedPlace { target, index, row });
+// Plan `2026-12-20-cleanroom-movement` Amendment 23 (B-425): the yield a unit remembers.
+fields!(YieldWait { friend, waited });
 fields!(CleanroomMemory {
     mode,
     intent_direction,
@@ -1258,7 +1261,8 @@ fields!(CleanroomMemory {
     blocked,
     travel,
     group,
-    arrived
+    arrived,
+    yielding
 });
 fields!(Cargo { kind, amount });
 fields!(UnitTask {
@@ -1947,12 +1951,13 @@ mod tests {
 
     /// Plan `2026-12-20-cleanroom-movement` WP-C2, §8: the clean-room memory encodes its mode
     /// tag, intent direction, want-speed, commitment, trap back-off, latched wait, retarget clock
-    /// and assigned place, in that order, byte for byte.
+    /// and assigned place, then the stall count, travel goal, group, arrival and (Amendment 23)
+    /// the remembered yield, in that order, byte for byte.
     #[test]
     fn a_cleanroom_memory_encodes_its_fields_in_order() {
         use crate::movement::cleanroom::memory::{
             AssignedPlace, CleanroomMemory, CleanroomMode, CommitSide, Episode, TrapBackoff,
-            TravelGoal,
+            TravelGoal, YieldWait,
         };
         use sim_types::{EntityId, SimScalar, SimVec2};
         let raw = |v: i64| v.to_le_bytes();
@@ -1973,6 +1978,7 @@ mod tests {
         bytes.extend([0, 0]);
         bytes.push(0);
         bytes.extend([0, 0, 0, 0]);
+        bytes.push(0);
         bytes.push(0);
         assert_eq!(digest(&CleanroomMemory::default()), xxh64(&bytes, 0));
         // Every field set.
@@ -2010,6 +2016,10 @@ mod tests {
             }),
             group: 0x4142_4344,
             arrived: true,
+            yielding: Some(YieldWait {
+                friend: EntityId(0x5152_5354),
+                waited: 0x5556,
+            }),
         };
         let mut bytes = header();
         bytes.push(3);
@@ -2037,6 +2047,7 @@ mod tests {
         bytes.extend(raw(0x37));
         bytes.extend([0x44, 0x43, 0x42, 0x41]);
         bytes.push(1);
+        bytes.extend([1, 0x54, 0x53, 0x52, 0x51, 0x56, 0x55]);
         assert_eq!(digest(&memory), xxh64(&bytes, 0));
     }
 
@@ -2051,7 +2062,7 @@ mod tests {
     fn an_entity_hashes_its_cleanroom_memory() -> Result<(), Box<dyn std::error::Error>> {
         use crate::movement::cleanroom::memory::{
             AssignedPlace, CleanroomMemory, CleanroomMode, CommitSide, Episode, TrapBackoff,
-            TravelGoal,
+            TravelGoal, YieldWait,
         };
         use sim_types::{EntityId, PlayerId, SimScalar, SimVec2};
         let catalogs = crate::test_support::shipped_catalogs();
@@ -2145,6 +2156,20 @@ mod tests {
                     target: EntityId(2),
                     index: 0,
                     row: 0,
+                }),
+                ..base
+            },
+            CleanroomMemory {
+                yielding: Some(YieldWait {
+                    friend: EntityId(2),
+                    waited: 1,
+                }),
+                ..base
+            },
+            CleanroomMemory {
+                yielding: Some(YieldWait {
+                    friend: EntityId(2),
+                    waited: 2,
                 }),
                 ..base
             },

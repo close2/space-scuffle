@@ -112,6 +112,17 @@ pub struct AssignedPlace {
     pub row: u8,
 }
 
+/// A yield in progress (plan Amendment 23, B-425): the unit waits for one friend that stands
+/// off with it, and only for that friend.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct YieldWait {
+    /// The friend with precedence the unit yields to.
+    pub friend: EntityId,
+    /// Ticks waited in this yield so far, the current one included (1 on the tick it begins);
+    /// bounded by `steer::YIELD_MAX_TICKS`.
+    pub waited: u16,
+}
+
 /// The clean-room state a unit carries between ticks; hashed (schema 98).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct CleanroomMemory {
@@ -147,6 +158,9 @@ pub struct CleanroomMemory {
     pub group: u32,
     /// Whether the unit arrived at the goal of its last travel order and has had no order since.
     pub arrived: bool,
+    /// The yield the unit waited in last tick, if its wait was one (plan Amendment 23): `None`
+    /// on every tick it did not yield, including a wait for its own reason.
+    pub yielding: Option<YieldWait>,
 }
 
 #[cfg(test)]
@@ -170,5 +184,6 @@ mod tests {
         assert!(!memory.latched_wait);
         assert_eq!(memory.retarget_ticks, 0);
         assert!(memory.place.is_none());
+        assert!(memory.yielding.is_none());
     }
 }

@@ -290,7 +290,14 @@ fn step_with(
                 (plan, Some(memory))
             }
             (Decision::Steer(_, base), None) => (base, None),
-            (Decision::Done(plan), memory) => (plan, memory),
+            // A decision that does not steer yields to nobody (plan Amendment 23 (b)).
+            (Decision::Done(plan), memory) => (
+                plan,
+                memory.map(|memory| CleanroomMemory {
+                    yielding: None,
+                    ..memory
+                }),
+            ),
         };
         let plan = begin_jump(world, plan);
         if let Some(mut memory) = memory {
