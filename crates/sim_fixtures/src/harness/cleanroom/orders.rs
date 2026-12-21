@@ -981,7 +981,7 @@ fn remembered_footprint(play: &mut Play, kind: UnitTypeId) -> Result<(), Harness
         .map(|(_, id)| id)
         .min()
         .ok_or_else(|| fail("no structure with a 3x3 footprint"))?;
-    let (w, h) = play
+    let (width_cells, height_cells) = play
         .world
         .catalog
         .get(structure_type)
@@ -1012,15 +1012,15 @@ fn remembered_footprint(play: &mut Play, kind: UnitTypeId) -> Result<(), Harness
         .known_blocked_cells
         .get(ME)
         .is_some_and(|known| {
-            (top..top + h).any(|y| {
-                (left..left + w).any(|x| known.get((y * width + x) as usize) == Some(&true))
+            (top..top + height_cells).any(|y| {
+                (left..left + width_cells).any(|x| known.get((y * width + x) as usize) == Some(&true))
             })
         });
     let gone = !play.world.entities.contains_key(&structure);
     play.measure("belief_remembered", remembered && gone);
     let centre = SimVec2::new(
-        SimScalar::from_num(left) + SimScalar::from_num(w) * SimScalar::HALF,
-        SimScalar::from_num(top) + SimScalar::from_num(h) * SimScalar::HALF,
+        SimScalar::from_num(left) + SimScalar::from_num(width_cells) * SimScalar::HALF,
+        SimScalar::from_num(top) + SimScalar::from_num(height_cells) * SimScalar::HALF,
     );
     let walker = play.world.spawn_unit(kind, ME, at(2, 46)).map_err(fail)?;
     if let Some(e) = play.world.entities.get_mut(&walker) {
@@ -1029,12 +1029,12 @@ fn remembered_footprint(play: &mut Play, kind: UnitTypeId) -> Result<(), Harness
     let goal = at(44, 44);
     let start = play.tick();
     play.order(ME, &[walker], UnitOrder::Move { target: goal }, false);
-    let inside = |p: SimVec2| {
-        let (x, y) = (whole(p.x), whole(p.y));
-        let (l, t) = (i32::try_from(left).unwrap_or(0), i32::try_from(top).unwrap_or(0));
-        let (r, b) = (l + i32::try_from(w).unwrap_or(0), t + i32::try_from(h).unwrap_or(0));
-        (l..r).contains(&x) && (t..b).contains(&y)
+    let span = |start: u32, len: u32| {
+        let from = i32::try_from(start).unwrap_or(0);
+        from..from + i32::try_from(len).unwrap_or(0)
     };
+    let (columns, rows) = (span(left, width_cells), span(top, height_cells));
+    let inside = |p: SimVec2| columns.contains(&whole(p.x)) && rows.contains(&whole(p.y));
     let mut left_at = None;
     let (outcome, tick) = walk_outcome_with(play, walker, goal, 200, |p, tick| {
         if left_at.is_none() && p.is_some_and(|p| !inside(p)) {

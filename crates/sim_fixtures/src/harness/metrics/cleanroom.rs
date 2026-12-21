@@ -122,6 +122,8 @@ pub struct Sample {
     pub goal: Option<Point>,
     /// Its engaged target: id, centre distance and the band (range plus both radii).
     pub target: Option<(EntityId, f64, f64)>,
+    /// Its engaged target's centre, world units (with [`Self::target`]).
+    pub target_at: Option<Point>,
     /// Signed distance from its centre to the nearest wall, world units (negative inside).
     pub wall_distance: f64,
     /// Whether it gave up its order on this tick.
@@ -171,6 +173,8 @@ pub struct UnitTrack {
     side: Option<(i8, u32)>,
     /// Engaged target and whether it was in range after the last tick.
     engaged: Option<(EntityId, bool)>,
+    /// The engaged target's centre after the last tick.
+    engaged_at: Option<Point>,
 }
 
 impl UnitTrack {
@@ -225,6 +229,36 @@ pub struct CleanroomRow {
     pub wall_pen: f64,
     /// Attackers pushed out of range, unit-ticks over the units under test.
     pub pushed_out: u32,
+    /// Each count of [`Self::pushed_out`] with what moved it out of the band (plan Amendment 24,
+    /// WP-C8a's `t_chase` trace), in tick order.
+    pub pushed_out_events: Vec<PushedOutEvent>,
+}
+
+/// One tick at which an anchored attacker under test ended outside its band on the same target
+/// (one count of [`CleanroomRow::pushed_out`]), split into the attacker's own step and the
+/// target's: each distance replays one side's move of the tick with the other side held still.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PushedOutEvent {
+    /// The tick, counted from 1.
+    pub tick: u32,
+    /// The attacker's index among the scene's units.
+    pub unit: usize,
+    /// Centre distance after the tick, world units.
+    pub distance: f64,
+    /// The band (range plus both radii), world units.
+    pub band: f64,
+    /// The distance had only the attacker moved (the target where it stood before the tick).
+    pub own_step: f64,
+    /// The distance had only the target moved (the attacker where it stood before the tick).
+    pub target_step: f64,
+}
+
+impl PushedOutEvent {
+    /// Whether the attacker's own step left the band: a push (S-C6), not a target leaving it.
+    #[must_use]
+    pub fn is_push(&self) -> bool {
+        self.own_step > self.band + PUSHED_OUT_SLACK
+    }
 }
 
 /// The CR-§9 meter of one scene.
@@ -341,11 +375,25 @@ impl CleanroomMeter {
             {
                 if was == now && distance > band + PUSHED_OUT_SLACK {
                     track.pushed_out += 1;
+                    if let (true, Some(before), Some(after)) =
+                        (mover, track.engaged_at, sample.target_at)
+                    {
+                        let gap = |a: Point, b: Point| (a.0 - b.0).hypot(a.1 - b.1);
+                        self.row.pushed_out_events.push(PushedOutEvent {
+                            tick,
+                            unit: index,
+                            distance,
+                            band,
+                            own_step: gap(sample.position, before),
+                            target_step: gap(track.position, after),
+                        });
+                    }
                 }
             }
             track.engaged = sample
                 .target
                 .map(|(id, distance, band)| (id, distance <= band + 1e-9 && !sample.unanchored));
+            track.engaged_at = sample.target_at;
             track.gave_up |= sample.gave_up;
             track.ordered |= !sample.idle;
             track.idle = sample.idle;
@@ -665,6 +713,7 @@ fn sample_unit(world: &SimWorld, id: EntityId, walls: &Walls, gave_up: bool) -> 
         mode: Mode::Idle,
         goal: None,
         target: None,
+        target_at: None,
         wall_distance: 0.0,
         gave_up,
         idle: true,
@@ -742,6 +791,7 @@ fn sample_unit(world: &SimWorld, id: EntityId, walls: &Walls, gave_up: bool) -> 
         mode,
         goal,
         target: target.map(|(t, d, band, _)| (t, d, band)),
+        target_at: target.map(|(_, _, _, at)| at),
         wall_distance: if air {
             walls.edge_distance(position)
         } else {
@@ -775,6 +825,7 @@ mod tests {
             mode,
             goal: None,
             target: None,
+            target_at: None,
             wall_distance: 10.0,
             gave_up: false,
             idle: mode == Mode::Idle,
@@ -923,6 +974,44 @@ mod tests {
             row.pushed_out, 1,
             "only the tick after being in band counts"
         );
+    }
+
+    #[test]
+    fn an_attacker_stepping_out_of_its_band_is_a_push() {
+        use Mode::Attack;
+        let target = EntityId(99);
+        // The target stands at x = -2; the attacker steps from 0.0 to 0.5 (band 2.0, past 2.12).
+        let trace = vec![vec![(0.0, 0.0, Attack)], vec![(0.5, 0.0, Attack)]];
+        let row = play(&trace, |_, s| {
+            s.target = Some((target, s.position.0 + 2.0, 2.0));
+            s.target_at = Some((-2.0, 0.0));
+        })
+        .finish();
+        assert_eq!(row.pushed_out, 1);
+        let event = &row.pushed_out_events[0];
+        assert_eq!((event.tick, event.unit), (2, 0));
+        assert!((event.own_step - 2.5).abs() < 1e-9 && (event.target_step - 2.0).abs() < 1e-9);
+        assert!(event.is_push());
+    }
+
+    #[test]
+    fn a_target_walking_out_of_a_standing_attackers_band_is_no_push() {
+        use Mode::Attack;
+        let target = EntityId(99);
+        // The attacker stands at 0.0; the target walks from x = -2 to x = -2.5.
+        let trace = vec![vec![(0.0, 0.0, Attack)], vec![(0.0, 0.0, Attack)]];
+        let calls = std::cell::Cell::new(0_u32);
+        let row = play(&trace, |_, s| {
+            let at = if calls.get() == 0 { -2.0 } else { -2.5 };
+            calls.set(calls.get() + 1);
+            s.target = Some((target, s.position.0 - at, 2.0));
+            s.target_at = Some((at, 0.0));
+        })
+        .finish();
+        assert_eq!(row.pushed_out, 1);
+        let event = &row.pushed_out_events[0];
+        assert!((event.own_step - 2.0).abs() < 1e-9 && (event.target_step - 2.5).abs() < 1e-9);
+        assert!(!event.is_push());
     }
 
     #[test]

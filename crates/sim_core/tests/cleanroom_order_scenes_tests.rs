@@ -7,9 +7,10 @@
 //! economy parity — resources within ±3 %, no unreachable task, structures begun and unloads
 //! ended within 1.15× Horizon's tick (O-2); casts and switches in time, a refused switch dropped
 //! (O-3); a locked walker still, a swing held, larva kept on creep (O-4); fog-lost orders ended
-//! (O-5); an embedded unit walked free or reported (O-6, B-419). The transport's flight needs
-//! the air movers of WP-C6b (Amendment 18); until both packages are merged, only its ground
-//! parts (passengers walking aboard, the standing carrier's unload) are compared here.
+//! (O-5), with each lost target moved far away leaving the pursuers' trajectories unchanged; an
+//! embedded unit walked free or reported, and a unit in a remembered dead structure's footprint
+//! walked out once its belief updated (O-6, B-419). The transport is compared whole, flight
+//! included (WP-C8a, Amendment 24 (e)).
 //!
 //! # How it fits
 //! The harness's `--cleanroom orders` prints the same scenes with their measures; this file
@@ -77,22 +78,37 @@ fn larva_stay_on_creep() -> TestResult {
     passes("o_larva")
 }
 
+/// O-5: both orders end, and moving each target far away on the tick it is lost leaves the
+/// pursuers' trajectories unchanged (no decision reads an unseen target's position).
 #[test]
-fn fog_lost_orders_walk_to_the_last_seen_point_and_end() -> TestResult {
-    passes("o_fog")
+fn fog_lost_orders_end_without_reading_the_unseen_target() -> TestResult {
+    passes("o_fog")?;
+    let cleanroom = run_scene("o_fog", MovementPipeline::Cleanroom)?;
+    assert_eq!(cleanroom.get("relocated"), Some("2"), "both targets lost and moved");
+    assert_eq!(cleanroom.get("trajectory_kept"), Some("true"));
+    Ok(())
 }
 
+/// O-6 (B-419): the rock unit walks free or reports, and the unit inside a remembered dead
+/// structure's footprint walks out and arrives once its own sight clears the memory.
 #[test]
 fn an_embedded_unit_walks_free_or_is_reported() -> TestResult {
-    passes("o_embedded")
+    passes("o_embedded")?;
+    let cleanroom = run_scene("o_embedded", MovementPipeline::Cleanroom)?;
+    assert_eq!(cleanroom.get("belief_remembered"), Some("true"));
+    assert_eq!(cleanroom.get("belief"), Some("arrived"));
+    Ok(())
 }
 
-/// The ground parts of `o_transport`: passengers walk aboard (task legs) and the standing
-/// carrier unloads all, in the same ticks as under `Horizon`. Its flight is WP-C6b's.
+/// `o_transport` whole (WP-C8a, now that the air movers of WP-C6b are merged): passengers walk
+/// aboard, the carrier flies and unloads at a point within 1.15× Horizon's tick, and the standing
+/// carrier unloads all; the load and unload ticks equal Horizon's.
 #[test]
-fn passengers_walk_aboard_and_unload_as_under_horizon() -> TestResult {
+fn a_transport_loads_flies_and_unloads_as_under_horizon() -> TestResult {
+    passes("o_transport")?;
     let (cleanroom, horizon) = both("o_transport")?;
-    for key in ["loaded1", "unload2", "aboard"] {
+    for key in ["loaded1", "unload1", "loaded2", "unload2", "aboard"] {
+        assert!(cleanroom.get(key).is_some_and(|v| v != "-"), "{key} happened");
         assert_eq!(cleanroom.get(key), horizon.get(key), "{key}");
     }
     Ok(())

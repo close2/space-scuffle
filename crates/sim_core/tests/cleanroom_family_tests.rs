@@ -98,8 +98,8 @@ fn the_adversarial_list_completes_as_the_prototype() -> TestResult {
         );
         // `t_chase`'s targets flee: since WP-C7b a weapon wind-up holds its attacker through the
         // swing (B-421 item 3, the shipped rule), so a fleeing target leaves the band of an
-        // engaged attacker, which the meter counts as pushed out (plan Amendment 19 (i)). Report
-        // only, as its completion is.
+        // engaged attacker, which the meter counts as pushed out (plan Amendment 19 (i)).
+        // `t_chase_counts_only_targets_leaving_the_band` checks that no count is a push.
         if r.name != "t_chase" {
             assert_eq!(r.row.pushed_out, 0, "{}: attackers pushed out", r.name);
         }
@@ -110,6 +110,44 @@ fn the_adversarial_list_completes_as_the_prototype() -> TestResult {
         .ok_or("t_plug is in the list")?;
     assert_eq!(plug.text("waiting"), Some("6/6"), "{}", plug.line());
     assert_eq!(plug.check("travelAfter16s"), Some(0.0), "{}", plug.line());
+    Ok(())
+}
+
+/// K-2 of plan Amendment 24 (WP-C8a's `t_chase` trace): in every arm (`off`, `catalog`, and
+/// `catalog` with the terrain split), each tick `t_chase` counts as pushed out is the target
+/// leaving a standing attacker's band, never the attacker's own step out of it (S-C6).
+#[test]
+fn t_chase_counts_only_targets_leaving_the_band() -> TestResult {
+    let cases: Vec<_> = tricky()
+        .into_iter()
+        .filter(|(name, _)| *name == "t_chase")
+        .collect();
+    assert!(!cases.is_empty(), "t_chase is in the adversarial list");
+    let mut pushes = Vec::new();
+    for (locomotion, split) in [(false, false), (true, false), (true, true)] {
+        let mut options = RunOptions::with_pipeline(MovementPipeline::Cleanroom)?;
+        options.cleanroom_locomotion = locomotion;
+        options.cleanroom_terrain_split = split;
+        for r in run_set(&cases, 4, &options)? {
+            let events = &r.row.pushed_out_events;
+            assert_eq!(
+                usize::try_from(r.row.pushed_out)?,
+                events.len(),
+                "every count is traced"
+            );
+            for e in events {
+                println!(
+                    "t_chase {} loco={locomotion} split={split}: tick {} unit {} distance \
+                     {:.3} band {:.3} own step {:.3} target step {:.3}",
+                    r.params, e.tick, e.unit, e.distance, e.band, e.own_step, e.target_step
+                );
+                if e.is_push() {
+                    pushes.push((locomotion, split, e.tick, e.unit));
+                }
+            }
+        }
+    }
+    assert!(pushes.is_empty(), "pushes (loco, split, tick, unit): {pushes:?}");
     Ok(())
 }
 
