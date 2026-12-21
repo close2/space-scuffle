@@ -1560,6 +1560,12 @@ items 2 and 6):
 
 Nothing was changed after this run.
 
+### 9.5 On `cleanroom-int` `31e19210` (merge `e2cf65da`)
+
+After merging `cleanroom-int` (B-417's fix, WP-C7c's members visitor) into `cleanroom-wp13`: dev, tricky and the five
+validation seeds (arm off) are byte-identical to `cleanroom-int`'s round-3 outputs (§11's `id-after-*`), and the
+`movers` report is byte-identical to the frozen build's (§9.2). The test seed was not run again.
+
 ## 11. WP-C7c on the merged tree: the cost fix changes no result (branch `cleanroom-int`, plan Amendment 19 (h))
 
 `cleanroom-wp11` (WP-C7c: `route_with_members`, group positions read only when a field starts) was built from
