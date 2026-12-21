@@ -1,0 +1,418 @@
+//! The client flow around a skirmish: setup screen, start, rematch and the way back.
+//!
+//! # Responsibility
+//! Owns [`SkirmishSetup`], which says whether the setup screen or a match is on, and the systems
+//! that move between the two. [`content`] finds what can be chosen, [`match_up`] turns the
+//! choices into a match definition and [`screen`] draws. The match itself is the ordinary battle:
+//! starting one inserts a [`BattleDefinition`], and
+//! [`manage_battle_scene`] commits it as it commits a scenario file's.
+//!
+//! # How it fits
+//! ```text
+//! CollectIntent  skirmish_setup_screen and match_menu_system draw and record requests
+//!                hold_world_back, after lab_ui_system: no camera and no world input behind
+//!                the screen
+//! CommitSession  open_setup, start_match, reseed_rematch, before manage_battle_scene
+//! ```
+//! Every phase change happens in `CommitSession`, so a frame is wholly one or the other for the
+//! systems after it.
+//!
+//! # Invariants
+//! - While the screen is open there is no [`BattleDefinition`] and no world, so nothing can start,
+//!   tick or take an order. The session keeps its generation ([`BattleSession::end`]), so
+//!   whatever is cached per match is rebuilt for the next one.
+//! - A match started here gets a new seed, and so does every rematch of it. A match loaded from a
+//!   scenario file keeps the file's seed.
+//! - A start that fails leaves the screen open with the reason on it.
+//! - The systems run only under [`BattleProfile::Player`].
+
+pub mod content;
+pub mod match_up;
+pub mod screen;
+
+use std::path::PathBuf;
+
+use bevy::prelude::*;
+use sim_core::catalog::RuntimeCatalogs;
+
+use crate::battle_pipeline::session::BattleSession;
+use crate::battle_pipeline::BattleSet;
+use crate::battle_presentation::BattleProfile;
+use crate::input_policy::{self, UiGeometry};
+use crate::runtime_battle::{
+    self, manage_battle_scene, BattleDefinition, BattleLoadError, BattleScenarioFile,
+    RetiringBattle,
+};
+use crate::{CatalogResource, LabState, ResolvedAssetsRoot};
+use content::SkirmishContent;
+use match_up::{fresh_seed, replay_text, MatchUp};
+
+/// The unit and upgrade rules every match of this client run is played under.
+///
+/// Read once, because the media and the looks loaded at startup belong to them.
+#[derive(Resource, Debug, Clone)]
+pub struct SkirmishRules(pub RuntimeCatalogs);
+
+/// Whether the setup screen or a match is on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SetupPhase {
+    /// A match is on, or the client shows no skirmish at all.
+    #[default]
+    Closed,
+    /// The screen was asked for; this frame's `CommitSession` ends the match and opens it.
+    Opening,
+    /// The screen is open.
+    Open,
+    /// `Start` was pressed; this frame's `CommitSession` starts the match.
+    Starting,
+}
+
+/// What is picked on the screen. Kept between matches, by name, because the lists are read anew
+/// each time the screen opens.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Choices {
+    /// Start loadout of the player.
+    pub own: Option<String>,
+    /// Start loadout of the opponent.
+    pub opponent: Option<String>,
+    /// Map path relative to the assets root.
+    pub map: Option<PathBuf>,
+}
+
+impl Choices {
+    /// Replaces every choice `content` does not offer: the player's by the catalog's default
+    /// loadout, the opponent's by the first other faction, the map by the first one.
+    fn settle(&mut self, content: &SkirmishContent) {
+        let offers = |slug: &String| content.factions.iter().any(|f| &f.loadout_slug == slug);
+        if !self.own.as_ref().is_some_and(offers) {
+            let first = content.factions.first().map(|f| f.loadout_slug.clone());
+            self.own = content.default_loadout.clone().or(first);
+        }
+        if !self.opponent.as_ref().is_some_and(offers) {
+            let mut slugs = content.factions.iter().map(|f| &f.loadout_slug);
+            let other = slugs.find(|slug| Some(*slug) != self.own.as_ref()).cloned();
+            self.opponent = other.or_else(|| self.own.clone());
+        }
+        let listed = |path: &PathBuf| content.maps.iter().any(|map| &map.path == path);
+        if !self.map.as_ref().is_some_and(listed) {
+            self.map = content.maps.first().map(|map| map.path.clone());
+        }
+    }
+
+    /// The match these choices make, or `None` while one is missing.
+    #[must_use]
+    pub fn match_up(&self, content: &SkirmishContent) -> Option<MatchUp> {
+        let path = self.map.as_ref()?;
+        let map = content.maps.iter().find(|map| &map.path == path)?;
+        MatchUp::new(map, self.own.as_ref()?, self.opponent.as_ref()?)
+    }
+}
+
+/// State of the flow around a skirmish.
+#[derive(Resource, Debug, Default)]
+pub struct SkirmishSetup {
+    phase: SetupPhase,
+    /// What the screen offers, read when it opened.
+    pub content: SkirmishContent,
+    /// What is picked.
+    pub choices: Choices,
+    /// Why the last start failed; shown until the next one.
+    pub failure: Option<String>,
+    /// Whether the menu of a running match is open.
+    pub menu_open: bool,
+    /// Map and seed of the running match, as the menu shows them.
+    pub match_line: String,
+    /// Whether the running match was started from the screen, so a rematch gets a new seed.
+    from_screen: bool,
+}
+
+impl SkirmishSetup {
+    /// The state of a client that boots into the setup screen.
+    #[must_use]
+    pub fn opening() -> Self {
+        Self {
+            phase: SetupPhase::Opening,
+            ..Self::default()
+        }
+    }
+
+    /// Whether the screen or a match is on.
+    #[must_use]
+    pub const fn phase(&self) -> SetupPhase {
+        self.phase
+    }
+
+    /// Whether the setup screen covers the window.
+    #[must_use]
+    pub fn covers_window(&self) -> bool {
+        self.phase != SetupPhase::Closed
+    }
+
+    /// Asks for the setup screen, which ends the running match.
+    pub fn request_open(&mut self) {
+        if self.phase == SetupPhase::Closed {
+            self.phase = SetupPhase::Opening;
+            self.menu_open = false;
+        }
+    }
+
+    /// Asks for a match of the current choices.
+    pub fn request_start(&mut self) {
+        if self.phase == SetupPhase::Open {
+            self.phase = SetupPhase::Starting;
+        }
+    }
+
+    /// Names the committed match in [`Self::match_line`] and logs how to play it again.
+    fn announce(&mut self, title: &str, scenario: &BattleScenarioFile) {
+        self.match_line = format!("{title} · seed {}", scenario.seed);
+        match replay_text(scenario) {
+            Ok(text) => info!(
+                "Skirmish on {title}, seed {}. To start it again, save this line as a file and pass \
+                 its path to --skirmish --scenario: {text}",
+                scenario.seed
+            ),
+            Err(error) => error!("The skirmish's scenario cannot be written out: {error}"),
+        }
+    }
+}
+
+/// Registers the flow. Added by [`ClientAppPlugin`](crate::ClientAppPlugin).
+pub struct SkirmishPlugin;
+
+impl Plugin for SkirmishPlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<SkirmishSetup>()
+            .init_resource::<screen::SetupGeometry>()
+            .add_systems(
+                Update,
+                (
+                    (screen::skirmish_setup_screen, screen::match_menu_system)
+                        .chain()
+                        .after(crate::battle_hud::result::battle_result_system)
+                        .before(crate::lab_ui_system)
+                        .in_set(BattleSet::CollectIntent),
+                    hold_world_back
+                        .after(crate::lab_ui_system)
+                        .before(input_policy::sample_input_ownership)
+                        .before(input_policy::apply_world_viewport)
+                        .in_set(BattleSet::CollectIntent),
+                    (open_setup, start_match, reseed_rematch)
+                        .chain()
+                        .before(manage_battle_scene)
+                        .in_set(BattleSet::CommitSession),
+                )
+                    .run_if(resource_equals(BattleProfile::Player)),
+            );
+    }
+}
+
+/// Gives `app` what the setup screen needs instead of a loaded battle: the rules, the unit
+/// catalog and the ownership palette, all read beneath `root`.
+///
+/// # Errors
+/// Returns the typed failure of the first file that cannot be used.
+pub fn insert_rules(app: &mut App, root: &ResolvedAssetsRoot) -> Result<(), BattleLoadError> {
+    let catalogs = RuntimeCatalogs::load_from_directory(root.as_path().join("catalog"))?;
+    let palette = runtime_battle::load_palette(root.as_path(), &catalogs)?;
+    app.insert_resource(CatalogResource(catalogs.units.clone()))
+        .insert_resource(palette)
+        .insert_resource(SkirmishRules(catalogs));
+    Ok(())
+}
+
+/// Takes the world away from the camera and the pointer while the screen covers it.
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "Bevy passes system parameters by value"
+)]
+fn hold_world_back(setup: Res<'_, SkirmishSetup>, mut geometry: ResMut<'_, UiGeometry>) {
+    if setup.covers_window() {
+        geometry.world = None;
+    }
+}
+
+/// Ends the running match, if any, and opens the screen on freshly read content.
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "Bevy passes system parameters by value"
+)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "each Bevy system parameter is a separate declared data dependency"
+)]
+fn open_setup(
+    mut commands: Commands<'_, '_>,
+    mut setup: ResMut<'_, SkirmishSetup>,
+    definition: Option<Res<'_, BattleDefinition>>,
+    catalog: Res<'_, CatalogResource>,
+    assets_root: Res<'_, ResolvedAssetsRoot>,
+    mut session: ResMut<'_, BattleSession>,
+    mut lab: ResMut<'_, LabState>,
+    mut battle: RetiringBattle<'_, '_>,
+) {
+    if setup.phase != SetupPhase::Opening {
+        return;
+    }
+    if let Some(definition) = definition {
+        // A client booted on a scenario file has no rules of its own yet.
+        commands.insert_resource(SkirmishRules(definition.catalogs.clone()));
+        commands.remove_resource::<BattleDefinition>();
+        battle.retire(&mut commands);
+        if let Err(error) = session.end() {
+            error!("The finished match could not be ended: {error}");
+            setup.failure = Some(error.to_string());
+        }
+    }
+    lab.battle_reset_requested = false;
+    lab.battle_failure = None;
+    lab.battle_start_positions.clear();
+    let setup = &mut *setup;
+    setup.from_screen = false;
+    setup.content = SkirmishContent::discover(assets_root.as_path(), &catalog.0);
+    for problem in &setup.content.problems {
+        warn!("Not offered for a skirmish: {problem}");
+    }
+    setup.choices.settle(&setup.content);
+    setup.phase = SetupPhase::Open;
+}
+
+/// Builds the chosen match and hands it to the battle path, or reopens the screen with the
+/// reason it cannot be played.
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "Bevy passes system parameters by value"
+)]
+fn start_match(
+    mut commands: Commands<'_, '_>,
+    mut setup: ResMut<'_, SkirmishSetup>,
+    rules: Option<Res<'_, SkirmishRules>>,
+    assets_root: Res<'_, ResolvedAssetsRoot>,
+) {
+    if setup.phase != SetupPhase::Starting {
+        return;
+    }
+    let setup = &mut *setup;
+    setup.phase = SetupPhase::Open;
+    let (Some(rules), Some(match_up)) = (rules, setup.choices.match_up(&setup.content)) else {
+        setup.failure = Some("Pick a faction for each side and a map first.".into());
+        return;
+    };
+    let scenario = match_up.scenario(fresh_seed());
+    let source = assets_root.as_path().join(&match_up.map);
+    match BattleDefinition::from_scenario(assets_root.as_path(), source, scenario, rules.0.clone())
+    {
+        Ok(definition) => {
+            setup.announce(&definition.document.metadata.title, &definition.scenario);
+            setup.failure = None;
+            setup.from_screen = true;
+            setup.phase = SetupPhase::Closed;
+            commands.insert_resource(definition);
+        }
+        Err(error) => {
+            error!("The skirmish could not start: {error}");
+            setup.failure = Some(format!("The match could not start: {error}"));
+        }
+    }
+}
+
+/// Gives a rematch of a match started from the screen its own seed, before
+/// [`manage_battle_scene`] builds it. The sides and the map stay.
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "Bevy passes system parameters by value"
+)]
+fn reseed_rematch(
+    mut setup: ResMut<'_, SkirmishSetup>,
+    lab: Res<'_, LabState>,
+    definition: Option<ResMut<'_, BattleDefinition>>,
+) {
+    if !lab.battle_reset_requested || !setup.from_screen {
+        return;
+    }
+    if let Some(mut definition) = definition {
+        definition.scenario.seed = fresh_seed();
+        setup.announce(&definition.document.metadata.title, &definition.scenario);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::content::{FactionChoice, MapChoice};
+    use super::*;
+
+    fn content(loadouts: &[&str], maps: &[&str], default: Option<&str>) -> SkirmishContent {
+        SkirmishContent {
+            factions: loadouts
+                .iter()
+                .map(|slug| FactionChoice {
+                    loadout_slug: (*slug).into(),
+                    label: (*slug).into(),
+                })
+                .collect(),
+            maps: maps
+                .iter()
+                .map(|path| MapChoice {
+                    path: path.into(),
+                    title: (*path).into(),
+                    description: String::new(),
+                    size: (64, 64),
+                    start_slots: vec![0, 1],
+                })
+                .collect(),
+            problems: Vec::new(),
+            default_loadout: default.map(Into::into),
+        }
+    }
+
+    #[test]
+    fn the_first_choices_are_the_default_loadout_another_faction_and_the_first_map() {
+        let offered = content(&["a", "b", "c"], &["m", "n"], Some("b"));
+        let mut choices = Choices::default();
+        choices.settle(&offered);
+        assert_eq!(choices.own.as_deref(), Some("b"));
+        assert_eq!(choices.opponent.as_deref(), Some("a"));
+        assert_eq!(choices.map, Some("m".into()));
+        assert!(choices.match_up(&offered).is_some());
+    }
+
+    #[test]
+    fn choices_still_offered_are_kept_and_vanished_ones_replaced() {
+        let mut choices = Choices {
+            own: Some("c".into()),
+            opponent: Some("gone".into()),
+            map: Some("n".into()),
+        };
+        choices.settle(&content(&["a", "c"], &["m", "n"], Some("a")));
+        assert_eq!(choices.own.as_deref(), Some("c"));
+        assert_eq!(choices.opponent.as_deref(), Some("a"));
+        assert_eq!(choices.map, Some("n".into()));
+    }
+
+    #[test]
+    fn one_faction_plays_itself_and_no_content_makes_no_match() {
+        let mut choices = Choices::default();
+        choices.settle(&content(&["a"], &["m"], None));
+        assert_eq!(choices.own, choices.opponent);
+        let nothing = SkirmishContent::default();
+        choices.settle(&nothing);
+        assert_eq!(choices, Choices::default());
+        assert_eq!(choices.match_up(&nothing), None);
+    }
+
+    #[test]
+    fn requests_only_leave_the_phase_they_belong_to() {
+        let mut setup = SkirmishSetup::default();
+        setup.request_start();
+        assert_eq!(setup.phase(), SetupPhase::Closed);
+        setup.request_open();
+        assert_eq!(setup.phase(), SetupPhase::Opening);
+        setup.request_start();
+        assert_eq!(setup.phase(), SetupPhase::Opening);
+        setup.phase = SetupPhase::Open;
+        setup.request_open();
+        assert_eq!(setup.phase(), SetupPhase::Open);
+        setup.request_start();
+        assert_eq!(setup.phase(), SetupPhase::Starting);
+    }
+}

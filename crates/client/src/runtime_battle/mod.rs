@@ -10,9 +10,10 @@ mod verification;
 
 pub use environment::SceneEnvironmentPlugin;
 
+pub(crate) use scene::RetiringBattle;
 pub use scene::{
-    manage_battle_scene, sync_scene_camera, update_map_presentation, BattleSceneRoot, MapObject,
-    MapObjectSnapshot, MapPresentation,
+    clear_effects_of_replaced_battle, manage_battle_scene, sync_scene_camera,
+    update_map_presentation, BattleSceneRoot, MapObject, MapObjectSnapshot, MapPresentation,
 };
 pub use verification::{BattleRenderStatus, BattleRenderVerificationPlugin};
 
@@ -59,7 +60,8 @@ pub use sim_core::scenario::InitialOrder as BattleInitialOrder;
 /// A fully loaded immutable battle definition and its external rule snapshot.
 #[derive(Resource)]
 pub struct BattleDefinition {
-    /// Absolute source path reported by diagnostics and render verification.
+    /// Absolute source path reported by diagnostics and render verification: the scenario file,
+    /// or the map of a match built in memory ([`crate::skirmish`]).
     pub source: PathBuf,
     /// Versioned, validated runtime configuration.
     pub scenario: BattleScenarioFile,
@@ -176,6 +178,24 @@ impl BattleDefinition {
     pub fn load(assets_root: &Path, scenario_path: &Path) -> Result<Self, BattleLoadError> {
         let source = assets_root.join(scenario_path);
         let scenario: BattleScenarioFile = read_ron(&source)?;
+        let catalogs = RuntimeCatalogs::load_from_directory(assets_root.join("catalog"))?;
+        Self::from_scenario(assets_root, source, scenario, catalogs)
+    }
+
+    /// Prepares a session from a `scenario` already in memory, under the rules `catalogs`.
+    /// `source` is the path [`Self::source`] reports.
+    ///
+    /// The map, loadouts, theme, decorations and visuals are read beneath `assets_root`, and the
+    /// scenario is held to the same rules as one read from a file.
+    ///
+    /// # Errors
+    /// Returns a typed path, map, visual or scenario validation failure.
+    pub fn from_scenario(
+        assets_root: &Path,
+        source: PathBuf,
+        scenario: BattleScenarioFile,
+        catalogs: RuntimeCatalogs,
+    ) -> Result<Self, BattleLoadError> {
         if scenario.format_version != 1 {
             return Err(BattleLoadError::Version(scenario.format_version));
         }
@@ -186,7 +206,6 @@ impl BattleDefinition {
             }
         }
         let document = MapFile::load(&assets_root.join(&scenario.map))?.decode()?;
-        let catalogs = RuntimeCatalogs::load_from_directory(assets_root.join("catalog"))?;
         let loadouts = StartLoadoutCatalog::load(assets_root.join("catalog/start_loadouts.ron"))?;
         let themes = TerrainThemeCatalog::load(&assets_root.join("catalog/terrain_themes.ron"))?;
         let theme = themes
@@ -208,14 +227,7 @@ impl BattleDefinition {
         )?;
         let visuals: MapVisualCatalog =
             read_ron(&assets_root.join("catalog/map_entity_visuals.ron"))?;
-        let palette = crate::player_presentation::PlayerPalette::load(
-            assets_root,
-            catalogs
-                .units
-                .archetypes()
-                .filter(|a| a.showcase_hero)
-                .count(),
-        )?;
+        let palette = load_palette(assets_root, &catalogs)?;
         for visual in [&visuals.mineral, &visuals.gas, &visuals.watchtower] {
             let path = assets_root.join(&visual.sprite);
             if !visual.size.is_finite() || visual.size <= 0.0 {
@@ -294,6 +306,21 @@ impl BattleLoadError {
             other => Self::Scenario(other),
         }
     }
+}
+
+/// Loads the ownership palette, whose showcase overrides index the showcase heroes of `catalogs`.
+///
+/// # Errors
+/// Returns [`BattleLoadError::Presentation`] when the authored palette is missing or invalid.
+pub fn load_palette(
+    assets_root: &Path,
+    catalogs: &RuntimeCatalogs,
+) -> Result<crate::player_presentation::PlayerPalette, BattleLoadError> {
+    let heroes = catalogs.units.archetypes().filter(|a| a.showcase_hero);
+    Ok(crate::player_presentation::PlayerPalette::load(
+        assets_root,
+        heroes.count(),
+    )?)
 }
 
 fn read_ron<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T, BattleLoadError> {

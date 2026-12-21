@@ -99,8 +99,27 @@ impl Harness {
         let mut app = App::new();
         app.insert_resource(client::CatalogResource(definition.catalogs.units.clone()))
             .insert_resource(definition.palette.clone())
-            .insert_resource(definition)
-            .insert_resource(root.clone())
+            .insert_resource(definition);
+        Self::boot_app(app, &root, mode, configure)
+    }
+
+    /// Boots the production client into the setup screen on the assets root `directory`, as
+    /// `--play` does.
+    pub fn boot_setup(directory: &Path) -> Self {
+        let root = ResolvedAssetsRoot::from_directory(directory).expect("assets root");
+        let mut app = App::new();
+        client::skirmish::insert_rules(&mut app, &root).expect("rules and palette");
+        Self::boot_app(app, &root, client::ClientMode::SkirmishSetup, |_| {})
+    }
+
+    /// Finishes booting `app`, which holds what its mode starts from: a battle or the rules.
+    fn boot_app(
+        mut app: App,
+        root: &ResolvedAssetsRoot,
+        mode: client::ClientMode,
+        configure: impl FnOnce(&mut App),
+    ) -> Self {
+        app.insert_resource(root.clone())
             .add_plugins(
                 client::presentation::GamePresentationPlugins
                     .set(RenderPlugin {

@@ -33,7 +33,12 @@ pub struct CliArgs {
     #[arg(long, default_value_t = false)]
     pub battle: bool,
 
-    /// Play the skirmish as one side. Takes precedence over `--battle`.
+    /// Open the skirmish setup screen: pick the factions and the map, then play. Takes precedence
+    /// over `--skirmish` and `--battle`.
+    #[arg(long, default_value_t = false, conflicts_with = "scenario")]
+    pub play: bool,
+
+    /// Play the skirmish scenario as one side, without the setup screen. Takes precedence over `--battle`.
     #[arg(long, default_value_t = false)]
     pub skirmish: bool,
 
@@ -76,6 +81,8 @@ impl CliArgs {
     fn mode(&self) -> ClientMode {
         if self.headless_check {
             ClientMode::HeadlessCheck
+        } else if self.play {
+            ClientMode::SkirmishSetup
         } else if self.skirmish {
             ClientMode::Skirmish
         } else if self.battle {
@@ -146,6 +153,15 @@ mod tests {
         let args = parse(&["--battle", "--skirmish"])?;
         assert_eq!(args.mode(), ClientMode::Skirmish);
         assert_eq!(args.scenario_path(), PathBuf::from(SKIRMISH_SCENARIO));
+        Ok(())
+    }
+
+    #[test]
+    fn play_opens_the_setup_screen_and_takes_no_scenario() -> TestResult {
+        for flags in [&["--play"][..], &["--play", "--skirmish"]] {
+            assert_eq!(parse(flags)?.mode(), ClientMode::SkirmishSetup);
+        }
+        assert!(parse(&["--play", "--scenario", "scenarios/chosen.ron"]).is_err());
         Ok(())
     }
 

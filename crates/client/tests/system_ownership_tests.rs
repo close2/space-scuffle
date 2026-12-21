@@ -119,6 +119,8 @@ const CONCERNS: &[Concern] = &[
             "Update: client::battle_input::minimap_orders::collect_minimap_orders",
             // The inspector's battle controls (restart, step) act on the session.
             "Update: client::lab_ui::lab_ui_system",
+            // Ends the match when the player returns to the setup screen.
+            "Update: client::skirmish::open_setup",
         ],
     },
     Concern {

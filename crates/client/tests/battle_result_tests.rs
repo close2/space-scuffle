@@ -192,7 +192,7 @@ fn ground_beside_window(harness: &mut Harness, worker: EntityId) -> Vec2 {
 /// Whether window position `at` lies on the window, on a button of it.
 fn on_a_button(harness: &Harness, at: Vec2) -> bool {
     let geometry = hud(harness);
-    [geometry.play_again, geometry.exit]
+    [geometry.play_again, geometry.setup, geometry.exit]
         .into_iter()
         .flatten()
         .any(|button| button.expand(4.0).contains(egui::pos2(at.x, at.y)))
@@ -219,13 +219,13 @@ fn view_beside_window(harness: &mut Harness, units: &[EntityId]) {
 
 // --- Each ending ---------------------------------------------------------------------------------
 
-/// Asserts that the window is up with both buttons, says `verdict`, and shows the final tick.
+/// Asserts that the window is up with its buttons, says `verdict`, and shows the final tick.
 fn assert_shows(harness: &Harness, verdict: ViewerResult) {
     assert_eq!(screen(harness).verdict(), Some(verdict));
     let geometry = hud(harness);
     let window = geometry.result.expect("the window must be drawn");
-    for button in [geometry.play_again, geometry.exit] {
-        let button = button.expect("both buttons must be drawn");
+    for button in [geometry.play_again, geometry.setup, geometry.exit] {
+        let button = button.expect("every button must be drawn");
         assert!(window.contains_rect(button), "{button:?} in {window:?}");
     }
     let (MatchResult::Victory { tick, .. } | MatchResult::Draw { tick }) =

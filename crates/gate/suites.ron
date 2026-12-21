@@ -139,6 +139,11 @@ SuiteCatalog(
         "client/render_pool_tests": (class: Slow, test_threads: Some(2)),
         "client/battle_input_tests": (class: Slow, test_threads: Some(2)),
         "client/battle_result_tests": (class: Slow, test_threads: Some(2)),
+        "client/skirmish_setup_tests": (class: Slow, test_threads: Some(2), triggers: [
+            "crates/client/src/{skirmish/**,runtime_battle/**,battle_hud/result.rs,battle_hud/panels.rs}",
+            "assets/{maps,scenarios}/**",
+            "assets/catalog/start_loadouts.ron",
+        ]),
         "client/sync_steady_state_tests": (class: Slow, test_threads: Some(2)),
         // The air indicators follow the ground (plan 2026-11-30-terrain-and-air-indicators U-2,
         // I-1): one test plays the shipped skirmish headless.

@@ -317,6 +317,21 @@ impl BattleSession {
         self.published = None;
     }
 
+    /// Ends this battle without starting another: drops the world, its commands and everything
+    /// presented from it. Only the generation is kept, so the next battle still gets a newer
+    /// identity and every cache keyed by it is rebuilt.
+    ///
+    /// # Errors
+    /// Propagates a refused identity, which leaves the session as it was.
+    pub fn end(&mut self) -> Result<(), PipelineError> {
+        let mut ended = Self::default();
+        if let Some(generation) = self.commands.generation() {
+            ended.commands.activate(generation)?;
+        }
+        *self = ended;
+        Ok(())
+    }
+
     /// Authoritative world of this generation, if one is committed.
     #[must_use]
     pub fn world(&self) -> Option<&SimWorld> {
