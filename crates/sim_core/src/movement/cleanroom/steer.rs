@@ -833,6 +833,7 @@ mod tests {
             intent_direction: SimVec2::ZERO,
             want_speed: SimScalar::ZERO,
             max_speed: s(165),
+            mobile: true,
             holding: false,
             blocked: 0,
             trapped: false,

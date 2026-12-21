@@ -64,9 +64,14 @@ pub struct SnapshotBody {
     pub intent_direction: SimVec2,
     /// The speed it wanted last tick, world units per tick.
     pub want_speed: SimScalar,
-    /// Its greatest speed in its current stance, world units per tick (CR-§3.3: a friend 15 %
-    /// slower is passed, not followed).
+    /// Its top speed this tick, world units per tick: the effective speed every movement
+    /// pipeline reads (`SimWorld::effective_move_speed`: research, buffs, creep and slows;
+    /// Amendment 17, B-415). CR-§3.3: a friend 15 % slower is passed, not followed.
     pub max_speed: SimScalar,
+    /// Whether its stance can move at all: the stance's researched speed is positive (before
+    /// buffs, creep and slows, so a slow that quantizes the speed to zero does not make it an
+    /// immobile body).
+    pub mobile: bool,
     /// Whether its current order is Hold Position (a hard body the route already avoids).
     pub holding: bool,
     /// Its stall counter out of the previous tick (`CleanroomMemory::blocked`).
@@ -146,6 +151,8 @@ impl CleanroomSnapshot {
             let layer = MovementLayer::from_mover(entity.locomotion(archetype).mover_type);
             let class = collision_class_of((&world.catalog, research), entity, archetype, layer);
             let memory = &entity.cleanroom;
+            let stance = research.entity_motion(&world.catalog, entity, archetype)?;
+            let max_speed = world.effective_move_speed(entity, archetype, &stance)?;
             self.bodies.push(SnapshotBody {
                 id: entity.id,
                 owner: entity.owner,
@@ -158,7 +165,8 @@ impl CleanroomSnapshot {
                 mode: memory.mode,
                 intent_direction: memory.intent_direction,
                 want_speed: memory.want_speed,
-                max_speed: entity.locomotion(archetype).max_speed,
+                max_speed,
+                mobile: stance.max_speed > SimScalar::ZERO,
                 holding: matches!(entity.order_queue.front(), Some(UnitOrder::HoldPosition)),
                 blocked: memory.blocked,
                 trapped: memory.trap.ticks_left > 0,

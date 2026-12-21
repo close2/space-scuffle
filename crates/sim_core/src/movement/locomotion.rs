@@ -64,12 +64,13 @@ use super::{
     MotionPolicy, MovementInvariant, MovementLayer, MovementMathError, MovementWorkspace,
     RouteOutcome, RouteOutcomeKind,
 };
-use crate::catalog::{ContactRules, MovementPipeline};
+use crate::catalog::{ContactRules, MovementPipeline, UnitArchetype};
 use crate::entity::{Entity, MovementMemory, SlotClaim};
 use crate::steering::{
     check_cluster_arrival_with, remove_blocked_velocity, steer_body, surround_side, ContactBody,
     SteeringObstacle,
 };
+use crate::world::stance_motion::StanceMotion;
 use crate::{SimWorld, WeaponPhase};
 use sim_map::{
     MapError, PathRequestWithVision, PathResult, Pathfinder, PlayerVisionMap, SimMap, TerrainClass,
@@ -882,6 +883,35 @@ impl SimWorld {
         Ok(start == CastStart::Halt)
     }
 
+    /// The top speed `actor` (of archetype `arch`, whose stance moves as `stance` with its
+    /// owner's research) has this tick, world units per tick: the stance's researched speed
+    /// (plan `2026-12-08-zerg-burrow` D-4) × its buffs × the creep factor where it stands (plan
+    /// `2026-12-02-creep` D-7), then its statuses' slows. The one source of effective speed
+    /// every movement pipeline reads ([`MotionEntry::speed`] and the clean-room snapshot, plan
+    /// `2026-12-20-cleanroom-movement` Amendment 17, B-415).
+    ///
+    /// # Errors
+    /// A negative buff multiplier or an unrepresentable product
+    /// ([`Entity::speed_multiplier`]).
+    pub(crate) fn effective_move_speed(
+        &self,
+        actor: &Entity,
+        arch: &UnitArchetype,
+        stance: &StanceMotion,
+    ) -> Result<SimScalar, MovementMathError> {
+        let creep = self.creep_speed_factor(arch, actor);
+        actor
+            .speed_multiplier()
+            .and_then(|multiplier| {
+                stance
+                    .max_speed
+                    .checked_mul(multiplier)
+                    .and_then(|speed| speed.checked_mul(creep))
+                    .ok_or(MovementMathError::Unrepresentable)
+            })
+            .map(|speed| actor.status_modifiers().move_speed(speed))
+    }
+
     pub(crate) fn motion_entry(&self, id: EntityId) -> Result<MotionEntry, MovementInvariant> {
         let actor = self
             .entities
@@ -912,23 +942,12 @@ impl SimWorld {
             .catalog
             .get(actor.unit_type_id)
             .map_err(|_| MovementInvariant::MissingArchetype(id))?;
-        // The stance's motion with research (plan `2026-12-08-zerg-burrow` D-4): base and
-        // upgrades × buffs × creep (plan `2026-12-02-creep` D-7), then statuses.
-        let creep = self.creep_speed_factor(arch, actor);
         let stance = self
             .stance_research()
             .entity_motion(&self.catalog, actor, arch)
             .map_err(|e| arithmetic(id, e))?;
-        let speed = actor
-            .speed_multiplier()
-            .and_then(|multiplier| {
-                stance
-                    .max_speed
-                    .checked_mul(multiplier)
-                    .and_then(|speed| speed.checked_mul(creep))
-                    .ok_or(MovementMathError::Unrepresentable)
-            })
-            .map(|speed| actor.status_modifiers().move_speed(speed))
+        let speed = self
+            .effective_move_speed(actor, arch, &stance)
             .map_err(|e| arithmetic(id, e))?;
         let motion = actor.locomotion(arch);
         let step = accelerated_speed(
