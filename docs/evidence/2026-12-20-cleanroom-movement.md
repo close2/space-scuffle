@@ -1943,3 +1943,93 @@ bar). B-420 does not reproduce; it closes when `cleanroom-int` lands (WP-C8c wri
 - **K-2 not met:** B-435 (§15.4). S-C6 does not fire.
 - **K-3 not met:** the 12-spawner row at 1.44× (**S-C4**). Every 400-unit row ≥ 72 ticks/s, every row ≥ 25.
 - No switch. WP-C8b and WP-C8c (measurement and rows) may run; WP-C8d waits for the fixes.
+
+## 16. WP-C8a round 2 (branch `cleanroom-c8a2`, plan Amendment 25, frozen build `83f0681d`)
+
+Raw files: `~/scratch/cleanroom-c8a2/` (`proto/` prototype runs, `dbg/` temporary traces, `ident/` the cost change
+alone, `bars/` and `costrun/` the repeated WP-C8a run, `t-core.txt`). Debug prints used for the traces are kept as
+`debug.patch` there and were never committed.
+
+### 16.1 The two S-C14 misses (Amendment 25 (a), (b))
+
+Prototype, `node run.js sum held 9600003` (Node.js v20.19.2), surround fill seconds per case:
+
+| Run | 8 cases | sum |
+|---|---|---:|
+| base | 8.3, 6.1, 4.6, 6.0, 8.7, 7.7, 5.7, 10.3 | 57.4 |
+| `eps` 1 | 8.0, 6.1, 5.2, 7.5, 8.0, 6.8, 5.5, 9.2 | 56.3 |
+| `eps` 2 | 8.0, 6.2, 4.5, 8.1, 8.7, 7.3, 5.6, 10.1 | 58.5 |
+| `eps` 3 | 7.3, 6.2, 4.6, 6.4, 8.2, 5.8, 5.5, 10.6 | 54.6 |
+| `loco catalog` | 8.3, 6.1, 4.7, 6.0, 8.7, 7.7, 5.4, 10.3 | 57.2 |
+| Rust, `catalog` (WP-C8a) | 7.8, 6.9, 4.2, **16.5**, 9.1, 6.4, 5.5, 11.6 | 68.0 |
+
+The fourth case is `{"n":110,"m":3,"type":"blade","seed":633873}`. Rust, arm `off`, anchored attackers first reaching
+20 / 21 / 22 / 23 / 24 / 25 / 26 / 27 at ticks 287 / 328 / 330 / 342 / 434 / 585 / 609 / 866 (first contact 170).
+Prototype peak 25 (threshold 23, Rust at 6.9 s); Rust peak 27 (threshold 25, 16.5 s). In the case: 0 ticks with a
+leash abandonment, 3 swing holds of a walking unit.
+
+`t_mixed {}` split arm: the Rust line equals `p23` `t_mixed {"gap":1.4,"big":"hulk75"}` in `catalog` (ticks 424,
+revMax 7, `bigWentAround` 0). Its reversals: units 10–13 (the brutes) at ticks 126–159, x 26.5–29.0, y 18.0–21.0,
+mode `Move`. Prototype, split arm, 30 `eps` runs: revMax 0 (9 runs) or 1 (21), `bigWentAround` 4 in each; the
+prototype on `{"gap":1.4,"big":"hulk75"}`: revMax 0 (`off`) and 1 (`catalog`), `bigWentAround` 4.
+
+### 16.2 B-435 (Amendment 25 (c))
+
+`tricky`, arm `off`, tree `e762ebf7` with temporary prints: unit 26 anchors on target 1 at tick 379 with
+`abandoned_target = 1`; from tick 380 the acquisition engages target 3 every tick (`held = None`: the abandoned target
+has no scan rank) and the field's place writes target 1 back (`retarget 1`). 219 acquisition ticks of anchored units
+have `held = None`, all with `abandoned_target` set. After A25-3, `t_chase`'s pushed-out count is 0 in every arm:
+
+| Arm | pushed out (WP-C8a → now) | rev | revMax | flips | attackingAvgLast10s |
+|---|---|---:|---:|---:|---:|
+| off | 9 → **0** | 128 → 157 | 17 → 12 | 178 → 276 | 20 → 19.2 |
+| catalog | 3 → **0** | 191 → 149 | 14 → 12 | 219 → 229 | 17.7 → 19.2 |
+| split | 3 → **0** | 191 → 149 | 14 → 12 | 219 → 229 | 17.7 → 19.2 |
+
+Both new assertions (`t_chase_counts_no_push` at 0, `a_melee_chaser_never_takes_back_the_target_its_leash_abandoned`)
+fail without the rule (9 counts; entity 41 takes back entity 3 at tick 324) and pass with it.
+
+### 16.3 Cost (Amendment 25 (d)) and identity
+
+- **Identity (R-3).** The cost change alone (`733a5406`): `dev`, `p23`, `tricky`, `movers`, `big` and the five
+  validation seeds in `off`, `catalog` and split are byte-identical to WP-C8a's files; `orders` (all arms) equal
+  WP-C8a's `orders-new.txt`, the same harness revision (the bar run's `orders` files predate its O-5/O-6 fields).
+  The frozen build passes all 27 golden replay tests and 9 checksum-state tests unchanged.
+- **C-1 on the frozen build** (`perf stat -e instructions:u`, (300 − 100) / 200 ticks, M per tick; load average
+  ≈ 100, instruction counts unaffected):
+
+| Row | Horizon | Cleanroom | ratio | Cleanroom ticks/s |
+|---|---:|---:|---:|---:|
+| 64², 0 units | 2.42 | 2.36 | 0.98 | 2455 |
+| 64², 100 | 11.98 | 9.32 | 0.78 | 622 |
+| 64², 400 | 110.28 | 54.39 | 0.49 | 107 |
+| 128², 400 | 42.37 | 47.49 | 1.12 | 122 |
+| 256², 0 | 38.46 | 37.53 | 0.98 | 155 |
+| showcase canyon, 400 | 142.29 | 80.58 | 0.57 | 72 |
+| 64² choke gap 6, 400 | 104.39 | 57.61 | 0.55 | 101 |
+| 64², 67 casters | 43.61 | 44.98 | 1.03 | 129 |
+| 64², 12 hangar units | 13.29 | 12.85 | 0.97 | 451 |
+| **64², 12 spawner units** | 13.14 | **13.59** | **1.03** (was 1.44) | 427 |
+| 64², 12 razed structures | 29.79 | 14.15 | 0.47 | 410 |
+| 64², 160 squad units | 19.60 | 11.74 | 0.60 | 494 |
+| 64², 6 creep sources | 90.54 | 41.71 | 0.46 | 139 |
+| 64², 20 power fields, 30 users | 18.10 | 17.00 | 0.94 | 341 |
+| 64², 4 larva spawners, 30 eggs | 5.64 | 5.20 | 0.92 | 1115 |
+| 64², 300 squad units | 10.99 | 11.17 | 1.02 (was 1.19) | 519 |
+| 64², 6-wide choke, 400 | 198.46 | 76.77 | 0.39 | 76 |
+
+The structure spike (A14-7) is unchanged: extra instructions of both events 3.64 G (128²) and 8.47 G (256²) under
+`Cleanroom`, 2.31 G and 4.53 G under `Horizon`.
+
+### 16.4 The repeated WP-C8a run (Amendment 25 (e))
+
+Every file of `bars.sh` equals WP-C8a's except `tricky` (the `t_chase` line and its family summary, §16.2) and
+`orders` (harness revision, §16.3). So every Amendment 6 (a) row, surround and firing row, `p23` X-1 and `movers`
+M-1 … M-7 reads exactly as §15.1; the adversarial check gives W-5 / X-3 (`catalog`, split) and `t_mixed {}` (split).
+
+| Criterion | Result |
+|---|---|
+| R-1 / K-2 | **met**: pushed out 0 and holder moved 0 in every case of every set and arm |
+| R-2 | **met**: only `t_chase` (a scene with leash abandonments) moves |
+| R-3 / K-3 | **met**: identity proven; worst row 1.12×; 400-unit rows ≥ 72 ticks/s; every row ≥ 25 |
+| K-1 | **met under Q0275 (a)**: the misses are W-3, W-5 / X-3 (Q0264 (a)), 9,600,004 `off` fill (Q0269 (a)), 9,600,003 surround fill in `catalog` and split and `t_mixed {}` split (Q0275 (a)) |
