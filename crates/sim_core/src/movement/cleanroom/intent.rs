@@ -3,7 +3,8 @@
 //!
 //! # Responsibility
 //! - [`Engagement`] keeps the melee engagement fields ([`super::engagement`]) between ticks, one
-//!   per **seek key** (player, unit type, and the target of an explicit attack or "any" for an
+//!   per **seek key** (player, unit type, and the target of an explicit attack, or of a chase
+//!   whose unit has just abandoned another target by its leash (A25-3), or "any" for an
 //!   acquired one), rebuilt every [`FIELD_PERIOD_TICKS`] or after [`FIELD_STALE_TICKS`] when
 //!   someone anchored, released or died, or a target moved. A rebuild runs one assignment round
 //!   per tick while the previous field stays in use ([`Engagement::maintain`]).
@@ -86,7 +87,8 @@ pub struct SeekKey {
     pub owner: PlayerId,
     /// Their unit type.
     pub unit_type: UnitTypeId,
-    /// The target of an explicit attack; `None` for acquired chases (every enemy near).
+    /// The target of an explicit attack, or of an acquired chase while its unit's leash
+    /// abandonment lasts (A25-3); `None` for other acquired chases (every enemy near).
     pub target: Option<EntityId>,
 }
 
@@ -433,8 +435,10 @@ pub(crate) struct SeekTarget {
     pub position: SimVec2,
     /// Its body radius.
     pub radius: SimScalar,
-    /// Whether the attack is explicit (a field of its own with only this target).
-    pub explicit: bool,
+    /// Whether the seeker uses a field of its own with only this target: an explicit attack,
+    /// or an acquired chase while the unit's leash abandonment of another target lasts
+    /// (plan Amendment 25, A25-3: no field may hand it a place on the abandoned target).
+    pub own_field: bool,
 }
 
 /// What [`seek`] decided.
@@ -481,7 +485,7 @@ pub(crate) fn seek(
     let key = SeekKey {
         owner: unit.body.owner,
         unit_type: unit.unit_type,
-        target: target.explicit.then_some(target.id),
+        target: target.own_field.then_some(target.id),
     };
     engagement.record(
         key,

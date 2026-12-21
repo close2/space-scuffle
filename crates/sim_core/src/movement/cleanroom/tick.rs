@@ -1659,16 +1659,17 @@ fn seek(
     range: SimScalar,
 ) -> Result<Decision, CleanroomError> {
     let base = stand_plan(unit);
+    let entity = world.entities.get(&unit.body.id);
     let explicit = matches!(
-        world
-            .entities
-            .get(&unit.body.id)
-            .and_then(|e| e.order_queue.front()),
+        entity.and_then(|e| e.order_queue.front()),
         Some(UnitOrder::AttackTarget {
             origin: AttackOrigin::Explicit,
             ..
         })
     );
+    // A25-3 (B-435): while the leash's abandonment of a target lasts, the unit seeks round its
+    // own target only, so no field hands it a place on the target it gave up.
+    let abandoning = entity.is_some_and(|e| e.movement.abandoned_target.is_some());
     let unit_type = world
         .entities
         .get(&unit.body.id)
@@ -1686,7 +1687,7 @@ fn seek(
         id: target,
         position,
         radius: reach - unit.body.radius - range,
-        explicit,
+        own_field: explicit || abandoning,
     };
     match intent::seek(&mut ws.engagement, world, &seek_unit, &seek_target)? {
         SeekOutcome::Anchor(place_target) => {

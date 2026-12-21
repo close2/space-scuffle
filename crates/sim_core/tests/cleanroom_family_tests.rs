@@ -113,12 +113,12 @@ fn the_adversarial_list_completes_as_the_prototype() -> TestResult {
     Ok(())
 }
 
-/// K-2 of plan Amendment 24 (WP-C8a's `t_chase` trace): in every arm (`off`, `catalog`, and
-/// `catalog` with the terrain split), each tick `t_chase` counts as pushed out is traced. None
-/// is a push (S-C6: an anchored attacker displaced out of its band). Every count of the merged
-/// tree is an attacker whose own intent walked it out of its band to a new place while its
-/// target stood (**B-435**, Amendment 24 (e)), so K-2 is not met; the counts are printed
-/// (`--nocapture`) and bounded by the frozen build's, so a new class or more of them fails here.
+/// K-2 of plan Amendment 24 and R-1 of Amendment 25: in every arm (`off`, `catalog`, and
+/// `catalog` with the terrain split), `t_chase` counts no attacker out of its band. WP-C8a's
+/// counts (9 / 3 / 3) were all **B-435**: a unit whose leash had abandoned a target was handed a
+/// place on it by its player's acquired field, while the acquisition pulled it to another
+/// target each tick. Since A25-3 such a unit seeks round its own target only. Any count left is
+/// printed (`--nocapture`) and fails here, a push first (S-C6).
 #[test]
 fn t_chase_counts_no_push() -> TestResult {
     let cases: Vec<_> = tricky()
@@ -126,10 +126,7 @@ fn t_chase_counts_no_push() -> TestResult {
         .filter(|(name, _)| *name == "t_chase")
         .collect();
     assert!(!cases.is_empty(), "t_chase is in the adversarial list");
-    // The frozen build's walked-out counts per arm (Amendment 24 (e), B-435).
-    for ((locomotion, split), walked_bound) in
-        [((false, false), 9), ((true, false), 3), ((true, true), 3)]
-    {
+    for (locomotion, split) in [(false, false), (true, false), (true, true)] {
         let mut options = RunOptions::with_pipeline(MovementPipeline::Cleanroom)?;
         options.cleanroom_locomotion = locomotion;
         options.cleanroom_terrain_split = split;
@@ -147,17 +144,11 @@ fn t_chase_counts_no_push() -> TestResult {
                     e.tick, e.unit, e.distance, e.band, e.own_step, e.target_step, e.walked
                 );
                 assert!(!e.is_push(), "a push at tick {} unit {}", e.tick, e.unit);
-                assert!(
-                    e.walked_out() || !e.own_step_left(),
-                    "an unclassified count at tick {} unit {}",
-                    e.tick,
-                    e.unit
-                );
             }
-            let walked = events.iter().filter(|e| e.walked_out()).count();
             assert!(
-                walked <= walked_bound,
-                "B-435 walked out {walked} > {walked_bound}"
+                events.is_empty(),
+                "B-435: {} counts out of band (loco={locomotion} split={split})",
+                events.len()
             );
         }
     }
