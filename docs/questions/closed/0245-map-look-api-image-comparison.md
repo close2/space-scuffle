@@ -42,3 +42,17 @@ reject any look; that removes it from the catalog without code changes.
 2. No difference-matte pair route.
 3. No PNG re-roll of the 8 opaque textures.
 4. Yes: the media repository's `map-look` branch may be pushed.
+
+## Resolution
+
+Closed 2026-12-21, all four answers carried out:
+
+1. **Sources stay in the media repository.** The 25 alpha sources are not copied into the game repository, which holds only the baked
+   or installed assets it uses. Recorded in the decisions of [`2026-12-16-map-look`](../../plans/2026-12-16-map-look.md) §12;
+   the catalog's `origin` pins (commit `be75e57eb61ca89be26bf9ed15e11beb5323211c`) are unchanged and now resolve on the remote.
+2. **No difference-matte pair route** (plan §12, decisions of 2026-12-21).
+3. **No PNG re-roll of the 8 opaque textures**; they stay the installed `.jpg` files (plan §12).
+4. **Pushed.** The media repository's `map-look` branch was pushed on 2026-12-21 (`git push` of branch `map-look` only; `main`
+   there untouched): <https://github.com/close2/space-scuffle-media-pipeline/tree/map-look>, head `be75e57e`
+   (verified with `git ls-remote`). The plan's "unpushed" notes (§13 item 10, §14 item 3, §17 item 6, As built) now say pushed.
+
