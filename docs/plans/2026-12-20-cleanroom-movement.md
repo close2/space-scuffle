@@ -1201,3 +1201,34 @@ Validation failures may drive changes before the freeze; each change is recorded
   `plan-b92`'s `lateral_bound` is the first step; P-3 measured no spacing arm, so its D-B49 arm stays superseded by
   D-ε4 (§12.2). No new tunable.
 
+
+## Amendment 13 (WP-C6, 2026-12-21, branch `cleanroom-wp8`): locomotion of P-2 / P-3 under `Cleanroom`
+
+### (a) Pre-registration (committed before any WP-C6 result was read)
+
+Arms of the harness (`movement_harness --cleanroom <set> --pipeline cleanroom`): **baseline** `--loco off` (the test
+types as WP-C5 had them: instant acceleration, the shared 55.99° hull rate, no lateral rate, no `turn_before_move`)
+and **catalog** `--loco catalog` (each type's catalog analogue, `cleanroom_types.ron` `loco`, Amendment 12's sample).
+**Split** is `--loco catalog --tr-split on` (Amendment 11 (b) item 3's analogue terrain radii). Sets: `dev`, the
+validation seeds 20261219 and 9,600,001 … 9,600,004, `tricky`, and the new `p23` set (t_mixed at both gaps with the
+`hulk` types, the six Follow / Patrol cases of evidence §P-2.3, the three worker scenes of §P-3.1). Surround and
+firing are WP-C7's (engagement field) and are reported, never gating, as in Amendment 10.
+
+- **W-0. Identity.** `--loco off` on `dev` gives the WP-C5 lines (`~/scratch/cleanroom-wp7`, Amendment 10) for every
+  family but surround and firing, byte for byte: a non-binding limit returns its input unchanged.
+- **W-1. Reversals and side flips (P-3 criterion 1, read by Q0263's default (a)).** Per family, rev/1k and flips/1k of
+  the catalog arm from the family's counts **summed over dev and the five validation sets** are at most 1.2× the
+  baseline's (at most 0.05 where the baseline is 0). Per-set ratios are reported, not gating: the Rust harness has no
+  `eps` run, and Amendment 6 (a) withdrew single-set small-count ratios (Q0263 (a)).
+- **W-2.** No case incomplete under catalog that the baseline completes.
+- **W-3.** No finished case slower than 1.15× its baseline ticks.
+- **W-4.** Every Amendment 6 (a) bar holds per set under catalog (the harness's `## bars` row).
+- **W-5. Adversarial.** `tricky` under catalog against baseline: same completions, times ≤ 1.25×, revMax ≤ max(2×, 4);
+  `t_chase` and `t_overtake_push` report only.
+- **W-6. Radius split (P-2 criterion 1 in Rust).** `p23`'s four `t_mixed` cases: all 14 arrive, `wallPen` 0,
+  `bigWentAround` 0 (`hulk50` at gap 1.4, `hulk75` at 1.8) and 4 (`hulk75` at 1.4, `brute` at 1.8), in both arms.
+- **W-7. Follow and Patrol (information, as P-2 item 5).** Every `p2_follow` and `p2_patrol` case completes in both
+  arms; rev/1k reported. Worker scenes: W-2 and W-3 apply.
+- **W-8. Split arm.** W-4 holds per set under split.
+- **W-9. Test seed 9,700,005, run once** on the frozen build (`--test-seed-once <commit>`), baseline and catalog:
+  W-1 (that set's sums), W-2, W-3 and W-4, reported verbatim; nothing changed afterwards.
