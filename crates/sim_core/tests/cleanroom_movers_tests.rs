@@ -6,11 +6,13 @@
 //! clean-room pipeline and asserts its firm rules:
 //! - `m_air_wall`: every flyer arrives across a full-height wall and a two-level cliff band, on
 //!   a path at most 1.02 times its straight distance, and never touches a wall (it has none);
-//! - `m_air_headon`, `m_air_anchor`: air contact holds the surround family's caps (max overlap
-//!   0.50, enemy overlap 0.10), no anchored attacker is pushed out of range;
+//! - `m_air_headon`, `m_air_anchor`: flyers pass through each other (owner answer Q0267: a
+//!   moving flyer has no contact rules, so the surround family's overlap caps no longer apply to
+//!   the air layer), every head-on flyer arrives, and no anchored attacker is pushed out of range;
 //! - `m_air_over_crowd`: every ground unit's trajectory is bit for bit the one it has with the
 //!   flyers removed (the layers are independent, S-C8);
-//! - `m_strafe`: strafing flyers keep flying passes through their target and never stand;
+//! - `m_strafe`: strafing flyers keep flying passes through their target and never stand (they
+//!   overlap freely while they fly, Q0267);
 //! - `m_walk_cliff`: walkers climb the one-level cliff straight, ground units take the ramp,
 //!   nobody changes level by two at once, and no body enters its own step class's walls by
 //!   more than 0.025;
@@ -27,9 +29,7 @@
 use sim_core::catalog::{ContactRules, MovementPipeline};
 use sim_core::movement::MovementInvariant;
 use sim_core::{SimWorld, SimulationDiagnostic};
-use sim_fixtures::harness::cleanroom::movers::{
-    AIR_PATH_RATIO, MAX_ENEMY_OVERLAP, MAX_OVERLAP, WALK_PATH_RATIO, WALK_WALL_PEN,
-};
+use sim_fixtures::harness::cleanroom::movers::{AIR_PATH_RATIO, WALK_PATH_RATIO, WALK_WALL_PEN};
 use sim_fixtures::harness::cleanroom::run::{run_scene, SceneResult};
 use sim_fixtures::harness::cleanroom::scenes::{build, Params};
 use sim_fixtures::harness::cleanroom::types::TypeTable;
@@ -85,14 +85,20 @@ fn m1_flyers_ignore_walls_and_cliffs() -> TestResult {
 }
 
 #[test]
-fn m2_air_contact_meets_the_ground_bars() -> TestResult {
-    for name in ["m_air_headon", "m_air_anchor"] {
-        let r = cleanroom(name)?;
-        assert!(!r.timed_out, "{name}: {}", r.line());
-        assert!(r.row.max_ov <= MAX_OVERLAP, "{name}: {}", r.line());
-        assert!(r.row.enemy_ov <= MAX_ENEMY_OVERLAP, "{name}: {}", r.line());
-        assert_firm(&r);
-    }
+fn m2_flyers_pass_through_each_other_and_keep_the_firm_rules() -> TestResult {
+    // Owner answer Q0267 replaced the air layer's overlap caps (plan Amendment 18, M-2): moving
+    // flyers overlap freely, so `max_ov` and `enemy_ov` are no bar here; the contact unit and
+    // property tests pin the spread of idle flyers.
+    let headon = cleanroom("m_air_headon")?;
+    assert!(
+        !headon.timed_out && all(&headon, "arrived"),
+        "{}",
+        headon.line()
+    );
+    assert_firm(&headon);
+    let anchor = cleanroom("m_air_anchor")?;
+    assert!(!anchor.timed_out, "{}", anchor.line());
+    assert_firm(&anchor);
     Ok(())
 }
 
@@ -121,7 +127,6 @@ fn strafing_flyers_keep_making_passes() -> TestResult {
         "{}",
         r.line()
     );
-    assert!(r.row.max_ov <= MAX_OVERLAP, "{}", r.line());
     assert_firm(&r);
     Ok(())
 }
