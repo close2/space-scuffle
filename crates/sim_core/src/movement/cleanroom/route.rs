@@ -239,12 +239,14 @@ struct FieldEntry {
 
 impl FieldEntry {
     /// A field waiting for its channel search; the targets are the requesting unit's start
-    /// point and the group members' points.
-    fn new(start: u32, group: Option<GroupGoal<'_>>, lattice: FineLattice) -> Self {
+    /// point and the group members' points, in the order `members` visits them.
+    fn new(
+        start: u32,
+        members: impl FnOnce(&mut dyn FnMut(SimVec2)),
+        lattice: FineLattice,
+    ) -> Self {
         let mut targets = vec![start];
-        if let Some(group) = group {
-            targets.extend(group.members.iter().map(|&m| lattice.nearest_point(m)));
-        }
+        members(&mut |m| targets.push(lattice.nearest_point(m)));
         Self {
             state: FieldState::Search,
             targets,
@@ -483,6 +485,35 @@ impl RouteLayer {
     /// # Errors
     /// [`RouteError::UnknownPlayer`], [`RouteError::UnknownClass`].
     pub fn route(&mut self, player: u8, query: &RouteQuery<'_>) -> Result<RouteAnswer, RouteError> {
+        let members = query.group.map_or(&[][..], |group| group.members);
+        self.route_with_members(player, query, |push| {
+            for &member in members {
+                push(member);
+            }
+        })
+    }
+
+    /// [`Self::route`] with the group members supplied by a visitor instead of
+    /// `query.group.members` (which is not read): `members` is called, at most once, only when
+    /// this query starts a new field, and passes each member's position (world units) to the
+    /// function it is given, in order. The answer is the one [`Self::route`] gives for a query
+    /// whose members are the positions visited.
+    ///
+    /// # Errors
+    /// As [`Self::route`].
+    // PERFORMANCE RATIONALE:
+    // Why: the members are the channel search's targets, read only when a field is started
+    //      (a few times per order), but collecting them costs a lookup per group member, so
+    //      every traveller collecting them on every tick was O(units x group size) per tick:
+    //      about 9 M of the 128x128 row's 64 M instructions per tick (WP-C7c, Amendment 19 (f)).
+    // What: the caller passes a visitor, which runs only inside the new field's entry.
+    // Trade-off: a second entry point beside `route`, which stays the slice form for tests.
+    pub fn route_with_members(
+        &mut self,
+        player: u8,
+        query: &RouteQuery<'_>,
+        members: impl FnOnce(&mut dyn FnMut(SimVec2)),
+    ) -> Result<RouteAnswer, RouteError> {
         let ci = self.class_index(query.class)?;
         let slot = usize::from(player);
         let state = self
@@ -540,7 +571,7 @@ impl RouteLayer {
         let entry = self.fields.entry(key).or_insert_with(|| {
             self.stats.fields_started += 1;
             self.queue.push(key);
-            FieldEntry::new(start, query.group, lattice)
+            FieldEntry::new(start, members, lattice)
         });
         if let Some(builder) = entry.ready() {
             if let Some(remaining) = builder.field().remaining(start) {
@@ -816,6 +847,64 @@ mod tests {
         // The way round leads north first, and is longer than the straight 8 units.
         assert!(answer.direction.y > SimScalar::ZERO);
         assert!(answer.remaining > SimScalar::from_i32(8));
+        Ok(())
+    }
+
+    #[test]
+    fn members_visitor_runs_only_when_a_field_starts_and_matches_the_slice_form(
+    ) -> Result<(), RouteError> {
+        let c = class(24)?;
+        let members = [SimVec2::from_i32(2, 4), SimVec2::from_i32(3, 9)];
+        let group = |q: RouteQuery<'static>| RouteQuery {
+            group: Some(GroupGoal {
+                goal: q.goal,
+                members: &[],
+            }),
+            ..q
+        };
+        let mut lazy = layer(RouteBudget::Unlimited)?;
+        let mut calls = 0;
+        // A clear segment starts no field: the visitor is never called.
+        let open = group(query(c, (2, 2), (4, 4)));
+        let answer = lazy.route_with_members(0, &open, |_| calls += 1)?;
+        assert_eq!(answer.mode, RouteMode::Straight);
+        assert_eq!(calls, 0);
+        // The first query round the wall starts the field and visits the members once; the
+        // second finds the field queued and does not visit them again.
+        let around = group(query(c, (2, 2), (10, 2)));
+        for _ in 0..2 {
+            lazy.route_with_members(0, &around, |push| {
+                calls += 1;
+                for &m in &members {
+                    push(m);
+                }
+            })?;
+        }
+        assert_eq!(calls, 1);
+        // The slice form with the same members builds the same field: same answers.
+        let mut eager = layer(RouteBudget::Unlimited)?;
+        let around_slice = RouteQuery {
+            group: Some(GroupGoal {
+                goal: around.goal,
+                members: &members,
+            }),
+            ..around
+        };
+        eager.route(0, &around_slice)?;
+        assert_eq!(lazy.tick()?, eager.tick()?);
+        let from = query(c, (3, 9), (10, 2)).position;
+        let probe = RouteQuery {
+            position: from,
+            ..around_slice
+        };
+        let lazy_probe = RouteQuery {
+            position: from,
+            ..around
+        };
+        assert_eq!(
+            lazy.route_with_members(0, &lazy_probe, |_| {})?,
+            eager.route(0, &probe)?
+        );
         Ok(())
     }
 

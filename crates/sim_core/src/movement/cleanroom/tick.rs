@@ -86,7 +86,6 @@ pub(crate) struct CleanroomWorkspace {
     scratch: Vec<u32>,
     arcs: Vec<BlockedArc>,
     bodies: Vec<ContactBody>,
-    members: Vec<SimVec2>,
     plans: Vec<Plan>,
     pending: Vec<(Decision, Option<CleanroomMemory>)>,
     errors: Vec<CleanroomError>,
@@ -554,24 +553,23 @@ fn unit_of(
     })
 }
 
-/// A route query and the want-speed toward a stopping distance.
+/// A route query; `members` visits the group members' positions if the query starts a field
+/// ([`RouteLayer::route_with_members`]).
 fn route_to(
     ws: &mut CleanroomWorkspace,
     unit: &Unit,
     goal: SimVec2,
     group_goal: Option<SimVec2>,
+    members: impl FnOnce(&mut dyn FnMut(SimVec2)),
 ) -> Result<super::route::RouteAnswer, CleanroomError> {
     let route = ws.route.as_mut().ok_or(CleanroomError::MissingRules)?;
     let query = RouteQuery {
         position: unit.body.position,
         class: unit.class,
         goal,
-        group: group_goal.map(|goal| GroupGoal {
-            goal,
-            members: ws.members.as_slice(),
-        }),
+        group: group_goal.map(|goal| GroupGoal { goal, members: &[] }),
     };
-    Ok(route.route(unit.body.owner.0, &query)?)
+    Ok(route.route_with_members(unit.body.owner.0, &query, members)?)
 }
 
 /// The speed a unit asks for `remaining` world units from its goal, which it stops `stop` short
@@ -604,8 +602,10 @@ fn travel(
     let travel = memory.travel.filter(|t| t.ordinal == unit.ordinal);
     let goal = travel.map_or(target, |t| t.spot);
     let arrival = travel.map_or(SimScalar::ONE, |t| t.arrival);
-    group_positions(world, ws, unit, memory.group);
-    let answer = route_to(ws, unit, goal, Some(target))?;
+    let group = memory.group;
+    let answer = route_to(ws, unit, goal, Some(target), |push| {
+        group_positions(world, unit, group, push);
+    })?;
     let base = stand_plan(unit);
     if answer.remaining <= TRAVEL_STOP {
         return Ok(Decision::Done(Plan {
@@ -639,10 +639,10 @@ fn travel(
     Ok(Decision::Steer(steer_unit, base))
 }
 
-/// The positions of the unit's route group members of its radius class (the channel search's
-/// targets), or its own position alone.
-fn group_positions(world: &SimWorld, ws: &mut CleanroomWorkspace, unit: &Unit, group: u32) {
-    ws.members.clear();
+/// Visits the positions of the unit's route group members of its radius class (the channel
+/// search's targets) in member order, or its own position alone if there are none.
+fn group_positions(world: &SimWorld, unit: &Unit, group: u32, push: &mut dyn FnMut(SimVec2)) {
+    let mut any = false;
     let found = world
         .route_groups()
         .iter()
@@ -655,13 +655,14 @@ fn group_positions(world: &SimWorld, ws: &mut CleanroomWorkspace, unit: &Unit, g
                     .get(entity.unit_type_id)
                     .is_ok_and(|a| entity.locomotion(a).terrain_radius == unit.class.radius());
                 if same {
-                    ws.members.push(entity.position);
+                    push(entity.position);
+                    any = true;
                 }
             }
         }
     }
-    if ws.members.is_empty() {
-        ws.members.push(unit.body.position);
+    if !any {
+        push(unit.body.position);
     }
 }
 
@@ -708,8 +709,7 @@ fn approach(
     no_detour: bool,
 ) -> Result<Decision, CleanroomError> {
     let base = stand_plan(unit);
-    ws.members.clear();
-    let answer = route_to(ws, unit, position, None)?;
+    let answer = route_to(ws, unit, position, None, |_| {})?;
     if answer.remaining <= PURSUIT_STOP {
         memory.latched_wait = true;
         return Ok(Decision::Done(Plan {

@@ -2007,6 +2007,60 @@ The order of work:
 Numbers: **B-421** (the generic gates and route outcomes `Cleanroom` skips, items 1–7 of (a)); B-419 is Amendment 16's.
 Test seed 9,700,301 is pre-registered for O-9; WP-C7c runs no seed. 9,700,302 onward stays unspent.
 
+### (h) As built: WP-C7c (2026-12-21, branch `cleanroom-wp11`, from `plan-cleanroom-c6b`)
+
+Built on the WP-C7 code (Amendment 15) before WP-C6b and WP-C7b, so (f)'s "after WP-C6b and WP-C7b" is not yet met:
+the round measured the rows that exist on this tree and adds the one twin it needs, the 128×128 row under `Cleanroom`
+(`throughput_scenarios.ron`); O-8's other twins stay WP-C7b's. Instruction counts with `perf stat -e
+instructions:u`, (300 − 100) / 200 ticks, as A14-8, at load average 40–80 (counts are unaffected). Per-layer shares
+come from `perf record -e instructions:u` at ticks 300 minus ticks 100, symbol by symbol (sampled; not figures of
+record). Details: `~/scratch/cleanroom-wp11/` (`layer-*.txt`, `meas-twins.txt`).
+
+- **A19-h1. The baseline reproduces A14-8.** At `bd89e8d9`: 128² `Horizon` 42.26 M per tick, `Cleanroom` 63.77 M
+  (1.51×).
+- **A19-h2. The hypotheses, in their written order.**
+  - **H1 refuted.** The route layer's build (`RouteLayer::new`: `PortalGraph::build`, `tile_dijkstra`, its heap) runs
+    on the first tick only, inside setup; `RouteLayer::tick` has no measurable share in ticks 100–300. The setup
+    plus 100 ticks is 4.7× `Horizon`'s (20.7 G against 4.4 G), which is the build, but it is not in the measured
+    window and (f) does not bar it.
+  - **H2 refuted as written, and the hot spot found beside it.** `RouteLayer::route` itself costs about 0.15 M per
+    tick (an open field: the sphere trace is clear and no chain is walked). But every travelling unit collected its
+    route group's member positions on every tick before asking (`tick::group_positions`: an entity lookup and an
+    archetype lookup per member), although the route layer reads them only when the query starts a new field
+    (`FieldEntry::new`, the channel search's targets). With two groups of 200 that is O(units × group size) per
+    tick: 9.2 M in `BTreeMap<EntityId, Entity>::get` and 1.7 M in `UnitCatalog::get` and the error value its
+    `ok_or` builds and drops, about 11 M of the 21.5 M gap.
+  - **H3 refuted.** `feed_beliefs`, the neighbour grid's rebuild and `Engagement::maintain` are inlined into
+    `tick::step`, whose whole self share after the fix is 0.7 M per tick.
+  - **H4 confirmed as the largest remaining movement share, not changed.** Steering (`steer::steer`, its
+    `integer_sqrt` per neighbour, `NeighbourGrid::query`) is about 9 M per tick against `Horizon`'s locomotion
+    (`step_toward`, `gather_neighbours`) at about 5.6 M. The bar is met without it; a later round may cull
+    neighbours beyond the look-ahead by squared distance before the root.
+- **A19-h3. The fix (one, behaviour-neutral).** `RouteLayer::route_with_members` takes the members as a visitor that
+  runs only inside the new field's entry; `RouteLayer::route` (the slice form, used by the route tests) is a wrapper
+  over it. The tick passes `group_positions` as that visitor, which visits the same members in the same order (its
+  own position alone when none). Both carry a `PERFORMANCE RATIONALE`. Decisions read tick-start state only, so
+  members visited later in the same decision pass are the same positions.
+- **A19-h4. Identity (O-0 on this tree's sets).** `movement_harness --cleanroom dev|tricky|held --pipeline cleanroom`
+  with seeds 20261219 and 9,600,001–9,600,004 (the validation draws WP-C7 used; no test seed), built before and after
+  the fix: every output byte-identical (`ident.result`). `golden_replay_cleanroom` and the other goldens pass
+  unchanged; no fixture re-recorded.
+- **A19-h5. Rows after the fix** (M instructions per tick; `Horizon` on the same binary):
+
+  | Row | Horizon | Cleanroom before | Cleanroom after | ratio after | bar (C-1) |
+  |---|---:|---:|---:|---:|---|
+  | 128², 400 units | 42.30 | 63.77 | 46.23 | 1.09 | ≤ 1.25: **met** |
+  | 64², 400 units | 124.63 | 52.19 | 47.92 | 0.38 | met |
+  | 64² choke gap 6, 400 units | 198.34 | 81.87 | 74.18 | 0.37 | met |
+  | 64² melee, 200 + 100 squad units | — | 8.75 | 8.76 | — | no `Horizon` twin |
+
+  At the benchmark host's 5.8 G/s the 400-unit `Cleanroom` rows cost 8.0–12.8 ms per tick (78–125 ticks/s), above the
+  50 ticks/s of (f). The `Horizon` choke row now costs 198 M against A14-8's 104 M on `cleanroom-wp7b`; this round
+  changed no shipped code, and the difference is between trees, not this fix (not investigated here).
+- **A19-h6. Stop rule.** S-C4 does not fire on the rows that exist. C-1 is judged again on WP-C7b's twins (O-8) and
+  after WP-C6b, whose flyers and wall fields add work; a row above the bar there needs the second round (f) allows,
+  under a new amendment. No number used (Amendment 20, Q0268, B-424 released).
+
 ## Amendment 21 (B-417, 2026-12-21, branch `cleanroom-wp12`): an immovable enemy is terrain in the pinned pass too
 
 Amendment 20 belongs to the parallel branch `cleanroom-wp11` (WP-C7c).
