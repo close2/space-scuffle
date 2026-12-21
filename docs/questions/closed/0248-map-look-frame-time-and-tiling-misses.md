@@ -33,3 +33,13 @@ Options:
 
 
 (a) Land now; no quiet-host re-measure of T-4 necessary (accepted 2026-12-21).
+
+## Resolution
+
+Closed 2026-12-21 on option (a). Every map-look branch was already on `main` before the answer: WP0–WP1 (`map-look-build`) and WP2
+(`map-look-wp2`, `c8dd9fe2`), WP3 (`439c28eb`, merged by `baa8f5a3`), WP4 (`53c6d478`), WP5 (`c1264e06`, `e28e3ea5`, `f608adf1`),
+WP6 (`e53d1060`, `0477f278`) and WP7 (`f8418c72`, `cd55bacb`, merged into `batch-1218a` by `ce4102f1`), landed with the
+batch merge `555d8e03` (batch-1219a, package stamp `193c285e`). Nothing remains to land and no quiet-host re-measure of T-4 is
+scheduled. The tiling and ground-variation misses (T-1, T-2 on `showcase_canyon`) and the T-4 reading stay recorded under Q0162
+in the plan ([`2026-12-16-map-look`](../../plans/2026-12-16-map-look.md) §17 item 4 and §12) and evidence §7.3–§7.4; the plan,
+`DESIGN.md` §5 (map look) and the plans README row now say the look is final.
