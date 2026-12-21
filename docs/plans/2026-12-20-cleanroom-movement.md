@@ -288,7 +288,10 @@ stated.
 | **WP-C5** | Steer + contact + clamp (layers 3–5) and integration with instant acceleration, on full-map fields: families blocked, choke, head-on, unreachable, fog, and the adversarial list's movement-only cases pass their bars (§9.4); `Cleanroom` golden replay added to the determinism jobs | L | WP-C2, WP-C3 (WP-C4 for the 256×256 rows) |
 | **WP-C6** | Locomotion of P-2/P-3: terrain vs collision radius split, turn rates, acceleration/deceleration, B-92's friction circle at the commit site (§12.2), Follow and Patrol under `Cleanroom` | M | P-2, P-3, WP-C5 |
 | **WP-C7** | Intent: target choice with retargeting until the first shot, leash, group destination spots, fallback arrival, latched unreachable wait, lead pursuit, the melee engagement field (local grid, multi-source Dijkstra, assignment ≤ 1 round per tick, window cap, standing rows); families surround and firing pass | L | WP-C5 |
-| **WP-C8** | Make `Cleanroom` the default: all bars of §9 and §10, matrix and showcase restated with traces (Q0190 (a)), golden replays re-recorded **once**, D-ε1…D-ε6 take effect, DESIGN.md §3/§4/§5 updated, superseded bug rows (§13.1) closed or restated with evidence | M | WP-C4, WP-C6, WP-C7, Q0261 or its default |
+| **WP-C6b** | Air and cliff-crossing movers under `Cleanroom` (Amendment 18): route-free air layers with partitioned contact and a rectangle clamp, route classes keyed by terrain class for walkers and jumpers, the jump begun from the route's look-ahead; Q0267, B-422 | M | WP-C6, WP-C7 |
+| **WP-C7b** | Order coverage (Amendment 19 (a)–(e)): exhaustive order classification, the movement phase's generic gates, task legs, casts and mode switches, ghosts, creep hold, last-seen walks, route outcomes and B-419; B-421 | L | WP-C7, WP-C6b |
+| **WP-C7c** | Cost round (Amendment 19 (f)): per-layer profile of every throughput row's `Cleanroom` twin, behaviour-neutral fixes of confirmed hot spots, the 128×128 row to Q0261's bar | M | WP-C6b, WP-C7b |
+| **WP-C8** | Make `Cleanroom` the default: all bars of §9 and §10, matrix and showcase restated with traces (Q0190 (a)), golden replays re-recorded **once**, D-ε1…D-ε6 take effect, DESIGN.md §3/§4/§5 updated, superseded bug rows (§13.1) closed or restated with evidence | M | WP-C4, WP-C6, WP-C6b, WP-C7, WP-C7b, WP-C7c, Q0261 or its default |
 | **WP-C9** | Ranged engagement field, if P-4 met its bars (D-12); B-408 | M | P-4, WP-C8 |
 | **WP-C10** | Retire `Horizon` and `Solver` (D-13): delete their exclusive code, tests and rules fields; port or list the tests that pin `Legacy`; DESIGN.md §2 | M | WP-C8 + one green batch landing |
 
@@ -529,9 +532,11 @@ only (25 ticks/s); (c) a stricter bar (no more instructions than `Horizon`). Fil
 
 ## 16. Out of scope
 
-- Air movement (the design covers ground units; Air keeps its current code under every pipeline).
+- Air movement (the design covers ground units; Air keeps its current code under every pipeline). *Superseded by
+  Amendment 18: air and cliff movers are ported to the clean-room layers in WP-C6b.*
 - Cliff jumpers and walkers' special traversal (`cliff_jump.rs`) — reused unchanged; their interaction with the
-  field layer is a WP-C6 check, not a redesign.
+  field layer is a WP-C6 check, not a redesign. *Superseded by Amendment 18 (A18-4, A18-5): their route classes and
+  the jump's start are redesigned in WP-C6b.*
 - Transport loading, burrow movement, Nydus exits: reused through `commit_motion`'s generic half.
 - A believed-world navmesh (Q0242) — independent; only relevant if P-1 chooses arm (a).
 - Client presentation changes (the client already presents positions and states; a `wait` mode is shown as idle).
@@ -546,6 +551,7 @@ only (25 ticks/s); (c) a stricter bar (no more instructions than `Horizon`). Fil
 | Checksum schema | 98 provisional (WP-C2; renumbers then) | — |
 | Deviations | D-ε1 … D-ε6 (Q0052 addendum 2026-12-20) | — |
 | Seeds | validation 20261219, 9,600,001–9,600,004; test 9,700,001 onward, two per round | — |
+| Amendments 18–19 | Q0267 (air contact rule); B-421 (generic gates, route outcomes), B-422 (flock rule, `SeparationRadius`); test seeds 9,700,300 (WP-C6b M-8), 9,700,301 (WP-C7b O-9) | B-419 is Amendment 16's |
 
 **Amendment numbering (2026-12-20, branch `cleanroom-reply`).** Five branches each added an "Amendment 1" or
 "Amendment 2". They are numbered in merge order: 1 = P-0, 2 = P-1, 3 = WP-C1 (its "Amendment 1", decisions A1-n →
@@ -1138,3 +1144,414 @@ the WP-C5 families are unchanged; one amendment round (on validation) was spent.
 - **A15-14. Numbers.** Q0266 filed; B-417 and B-418 not used (released); no test seed was run (the 9,700,100+ range
   stays pre-registered and unspent).
 
+
+## Amendment 18 (WP-C6b, 2026-12-21, branch `plan-cleanroom-c6b`): air movers and cliff-crossing movers under `Cleanroom`
+
+A13-4 deferred every body that is not a plain ground walker to a design step of its own. This amendment is that step. It
+replaces §16's first two bullets: air and cliff movers are ported to the clean-room layers in **WP-C6b**, before WP-C8.
+Nothing here is built yet.
+
+### (a) Survey: how the shipped pipelines move these bodies, and what `Cleanroom` does today
+
+| Concern | Shipped pipelines (`Legacy`, `Solver`, `Horizon`) | `Cleanroom` today |
+|---|---|---|
+| Who is air or a cliff mover | `MovementLayer::from_mover` (`movement/mod.rs`: `Air` for `MoverType::Air`, `Ground` for the rest). `MotionPolicy::resolve` derives `route_class` and `step_class` from the catalog capability `CliffTraversalSpec` (`sim_types/src/cliff.rs`) through `terrain_classes_for` (`movement/mod.rs`): a walker routes and steps in `TerrainClass::with_step(max_level_step)`, a jumper routes in that class, steps as `GROUND` and has `jumps` set | The same `MotionPolicy` is resolved in `tick::unit_of`, which refuses `layer != Ground` or a route class that is not ground with `CleanroomError::Unsupported { work_package: "WP-C6b" }`. The unit stands, every tick |
+| Air route | None. `MotionProposal::new` clears the funnel for an air body (`locomotion.rs`, `clear_route: policy.layer == MovementLayer::Air`); the goal is clamped into the body's domain by `clamp_into_domain` (`locomotion.rs`); `MotionPolicy::contains` is the map rectangle shrunk by the terrain radius, which `resolve` forces equal to the collision radius for air (plan `2026-11-25-collision-classes` D-2) | Not reached |
+| Air neighbours and steering | An air body admits every body of a touching class as a neighbour, with no ground-connectivity test (`locomotion.rs` `admits` and `gather_neighbours`, the `MovementLayer::Air` short-circuits); it steers with the same `step_toward` | Not reached. The snapshot already holds air bodies (`snapshot.rs` `fill`), so ground units see them, but classes never touch across layers |
+| Air contact | `collision.rs`: bodies whose collision classes do not touch are never in contact (module invariant); two air bodies meet at their collision radii with the same friendly cap and hostile rule as ground; terrain is the domain rectangle | Not reached |
+| `SeparationRadius` | Read by no movement code: `UnitArchetype::separation_radius` is parsed and validated (`catalog.rs`, `catalog/validation.rs`) and used nowhere else | Same |
+| Strafe | A pursuer whose weapon carries a strafe flies through its target and back (`strafe.rs` `strafe_goal`, B-229) | Not reached; an interceptor pursues as any ranged unit would, if it were not refused first |
+| Cliff walker route and step | The pathfinder builds one navmesh per terrain class (`sim_map::traversal`, `TerrainClass`); steps are clamped in the walker's step class; neighbours across a cliff count only when connected in the larger of the two step classes (`on_connected_ground`) | The route layer's classes are the terrain radii of ground stances only (A10-3), and its walls `WallMask::terrain` treat **every** cliff edge as a wall (`sim_map/src/fields/lattice.rs`), so no class could cross a cliff |
+| Cliff jumper | `advance_cliff_jumps` runs before anyone walks; each jumper not in a jump asks `try_begin_cliff_jump`, which reads the end of its current funnel leg (`cliff_jump.rs` `leg_end`), finds the cliff within the initiate range (`plan_jump`) and starts the jump; an airborne jumper is neither a mover nor a contact body (`Entity::takes_part_in_movement`, `passes_through_units`) and is action-locked | `step_movement_and_steering` returns right after `cleanroom::step` (`world.rs`), so `advance_cliff_jumps` never runs and `try_begin_cliff_jump` is never asked. The clean-room tick keeps no funnel, so `leg_end` has nothing to read |
+
+### (b) What StarCraft II 5.0.14 does
+
+Data: the 5.0.14.94342 copy in `~/scratch/combat_wp3_data/`, cited as in plan `2026-12-10-cliff-walkers-and-jumpers`
+§2.1 (`layer X:N` is line N of that layer's file). The SC2 wiki mirror was not needed and is not quoted.
+
+| # | Source | What it says |
+|---|---|---|
+| A1 | `liberty` MoverData:238–241 | The flying mover is `CMoverFlock id="Fly"`, `HeightMap Air`, `PathMode Flying`. The ground mover is a different class, `CMoverAvoid id="Ground"` (`core` MoverData:8–12) |
+| A2 | `liberty` UnitData:7791, :7804–7805 (Mutalisk) | A flyer has `Mover Fly`, `PlaneArray Air`, `Collide Flying`: it touches only bodies whose collide flags include `Flying` (the Colossus is one, B-211) |
+| A3 | `core` UnitData:42; Carrier `liberty` UnitData:3491–3492; Interceptor `liberty` UnitData:3565–3566 (plan `2026-11-28-carrier-interceptors` S10, S14) | Every unit has a `SeparationRadius` (default 0.5). For the flyers checked it equals `Radius` |
+| A4 | Plan `2026-12-10-cliff-walkers-and-jumpers` §2.1 C2–C7 | Walker: `PathMode Scaler` on the ground mover; jumper: `PathMode Jumper` with `CBehaviorJump ReaperJump`, its ranges, span, speed and pauses. Already in the catalog as `CliffTraversalSpec` |
+
+**What no source gives.** No primary field states how `CMoverFlock` separates flyers: how strong the separation is,
+whether moving friendly flyers may overlap, or whether `SeparationRadius` or `Radius` is the contact distance. Every
+shipped pipeline treats flyers as hard discs at `Radius` (survey above). This plan keeps that, puts the clean-room
+contact rules on the air class (A18-3), and records the open point as **B-422** with owner question **Q0267**.
+
+### (c) Decisions
+
+- **A18-1. Native layers, not delegation.** A13-4 sketched running `Horizon`'s movement and contact phases for the
+  air and cliff subset. That is rejected for three reasons. WP-C10 deletes `Horizon` and `Solver` (D-13), so
+  delegation would keep their code alive for flyers only. Two contact solvers per tick on disjoint body sets would
+  pay both fixed costs. And the clean-room layers need only one change to serve air: terrain becomes optional. `Legacy`
+  keeps its own air code until WP-C10 lists its tests (D-13).
+- **A18-2. Which layers apply to which body.**
+
+  | Layer | Ground walker (as built) | Air body | Cliff walker | Cliff jumper |
+  |---|---|---|---|---|
+  | 1 Route | Belief field per radius class | **None.** Direction straight to the goal, remaining distance Euclidean; the goal is clamped into the body's domain (the shared `clamp_into_domain`). No belief, no field, no radius class, no "not ready" state | Belief field of class (terrain radius, `with_step(k)`) (A18-4) | Belief field of class (terrain radius, `with_step(k)`); crosses jumpable cliffs (A18-5) |
+  | 2 Intent | Travel, pursue, anchor, retarget, leash, follow, melee field | The same, with three differences: travel spots skip the wall test (no walls); a strafing pursuer takes `strafe_goal` as its goal and never anchors; no flyer seeks a melee engagement field, whose grid is stamped from ground belief (a melee flyer pursues directly, as WP-C5's melee did; the catalog has none today, and a test enumerates that) | As ground | As ground |
+  | 3 Steer | Arcs against touching bodies; side probes against the true walls | Arcs against touching bodies; **open terrain**: every side probe passes, no field stamps | Probes against the walls of its step class | Probes against ground walls (its step class) |
+  | 4 Contact | Gauss–Seidel passes on all bodies | The same passes on the **air partition** | Ground partition | Ground partition; not a body while airborne |
+  | 5 Clamp | Wall-distance projection, true walls | **Domain rectangle**: the centre is clamped into the map shrunk by the collision radius | Projection on the wall distance of its step class | Ground walls |
+
+  Layers 4–5 run twice per tick, once per partition: ground bodies with their wall fields, air bodies with the
+  rectangle. This equals one joint pass because no collision class spans both layers (`catalog/collision_classes.rs`
+  invariant), so no pair crosses partitions. Each partition keeps the (id, id) order. B-211 (a Colossus–flyer touch,
+  modelled by no pipeline) stays open; the partition would have to be by touching class, not by layer, the day B-211 is
+  fixed, and the module invariant says so.
+- **A18-3. Air contact rules.** The air partition uses the clean-room rules unchanged: D-ε1's 12 % overlap between
+  moving friends, D-ε2's state order, D-ε3's anchored slide, Hold Position never moves, enemies never push. The contact
+  distance is the collision radius, as every shipped pipeline uses. `separation_radius` stays unread (**B-422**).
+  **Q0267** asks the owner whether flyers should flock more softly; default (a) is this rule.
+- **A18-4. Cliff walkers: the class key gains a terrain class.** The route layer's `RadiusClasses` becomes a class
+  table keyed by (clearance, route `TerrainClass`): the distinct pairs of the moving ground stances present. A class's
+  belief passability is built on a new `sim_map` mask, `WallMask::terrain_for(map, class)`. It is `WallMask::terrain`
+  except that a cliff edge between two flat cells whose levels differ by at most `class.max_cliff_step` is not a wall,
+  which is the rule the per-class navmesh already applies (`sim_map::traversal`). Steering and the clamp read a
+  `WallDistanceField` per distinct **step class** present: ground always, `with_step(k)` only once a walker of step
+  k exists. Each is built lazily and rebuilt on `GameMap::cell_revision`, as A10-3 rebuilds the ground one. A walker's
+  route class and step class are both `with_step(k)`.
+- **A18-5. Cliff jumpers: route across, step as ground, jump at the edge.** A jumper's class is (terrain radius,
+  `with_step(k)`), so its field leads straight across a cliff it can jump. Its steering and clamp use the ground walls,
+  so it walks up to the cliff face and stops there. The crossing adds no extra route cost, matching the shipped
+  per-class navmesh (cliff plan V-5 is still open). The clean-room tick then:
+  1. calls `advance_cliff_jumps` at its start, before the snapshot, as the shipped movement phase does before anyone
+     walks;
+  2. for each jumper whose decision is a travel or a pursuit, asks a new `try_begin_cliff_jump_toward(id, toward)`.
+     `toward` is the route query's look-ahead point, the chain walk's end. `try_begin_cliff_jump` becomes a wrapper
+     that passes `leg_end`, so the shipped behaviour does not change: the `Horizon` goldens must stay byte-identical;
+  3. leaves a jumper that left the ground out of the integration and the contact bodies. The snapshot already excludes
+     an airborne jumper. Its `CleanroomMemory` is kept, and its route resumes after the post-land pause.
+- **A18-6. Data only.** Every rule reads `MotionPolicy` (`layer`, `route_class`, `step_class`, `jumps`) and the
+  catalog's `CliffTraversalSpec`. No rule names a unit, and no code matches on `MoverType` beyond
+  `MovementLayer::from_mover` (charter §3.3, C5).
+- **A18-7. No hashed state is added.** `CleanroomMemory` serves flyers and cliff movers unchanged; a jump is already
+  hashed (`Entity::cliff_jump`). The new class tables and wall fields live in the unhashed workspace, under A10-3's
+  argument. Schema 98 stays provisional.
+- **A18-8. Cost.** A flyer costs no field: its route is a subtraction. A walker class costs one more route class and
+  one more wall field, built only when such a body exists. Both carry a `PERFORMANCE RATIONALE`. The throughput rows
+  that hold flyers (spells, hangars, salvo) become playable under `Cleanroom` here and are measured in WP-C7c
+  (Amendment 19 (f)).
+
+### (d) Work items
+
+1. `orders.rs` / `tick.rs`: an air branch of `decide` (route-free travel, pursuit, follow and strafe goal). `unit_of`
+   accepts every layer and class; the `Unsupported("WP-C6b")` label is removed.
+2. `steer.rs`: a `Terrain::Open` variant (no walls, no stamps).
+3. `contact.rs` / `tick.rs`: partitioned layers 4–5, and a rectangle clamp for the air partition.
+4. `sim_map::fields`: `WallMask::terrain_for`, with unit tests per cliff step (0, 1, 2) on the straight and diagonal
+   cliff shapes of plans `2026-12-01-straight-diagonal-cliffs` and `2026-12-02-diagonal-cliff-walkability`.
+5. `route.rs`: a class table keyed by (clearance, terrain class), and wall fields per step class.
+6. `cliff_jump.rs`: `try_begin_cliff_jump_toward`. The clean-room tick calls `advance_cliff_jumps` and the jump begin.
+7. Harness (`sim_fixtures::harness::cleanroom`): a set `movers` with the scenes of (f), its test types in
+   `cleanroom_types.ron` (a flyer, a walker of step 1, a jumper with the catalog jumper's spec numbers, each chosen
+   by its capability), and `--pipeline horizon` for every scene, for comparison.
+8. Docs: the module docs, §16 (superseded), the evidence file's §6, and `test-gates.md` subjects.
+
+### (e) Tests
+
+- Unit tests: the rectangle clamp (corners, a radius larger than half the map refused, as `resolve`); `Terrain::Open`
+  probes; `terrain_for` per step; class-table keys; `try_begin_cliff_jump_toward` against `try_begin_cliff_jump` on a
+  funnel leg with the same end (identical jump).
+- Property tests (`cleanroom_property_tests.rs`, 256 generated mixed crowds): no air–ground pair is ever corrected; the
+  two partitioned passes equal one joint pass (positions bit for bit); an air holder never moves; no flyer is displaced
+  by a moving enemy.
+- Integration (`crates/sim_core/tests/cleanroom_movers_tests.rs`): one test per scene of (f), with its firm rules;
+  `cleanroom_skeleton_tests.rs` stops pinning the air mover as `Unsupported`; an order-free shipped-catalog check that
+  every stance resolves to a decision kind under `Cleanroom` (no `Unsupported` mover left).
+- Golden: `golden_replay_cleanroom.ron` may be re-recorded (any flyer in its armies now moves). Every other golden and
+  pin is byte-identical: that is the gate on the A18-5 wrapper.
+
+### (f) Pre-registration (binding on the WP-C6b round; committed before any build)
+
+Frozen build: the WP-C6b commit that carries the code and tests, named in the round's amendment. Sets: `dev`, the five
+validation seeds (20261219, 9,600,001–9,600,004), `tricky`, `p23`, `big`, and the new `movers` set. Each runs once per
+arm, under `--pipeline cleanroom` and, for `movers`, also under `--pipeline horizon` (information only, except M-3).
+New scenes (generators seeded as the other sets, ≤ 90×40 but `m_jump_canyon`):
+
+- `m_air_wall`: 12 flyers cross a map split by a full-height wall and a two-level cliff band.
+- `m_air_headon`: two groups of 12 flyers, head on.
+- `m_air_over_crowd`: 12 flyers cross over a 40-unit ground choke in progress.
+- `m_air_anchor`: 8 ranged flyers attack a standing enemy group.
+- `m_strafe`: 8 strafing flyers attack one target.
+- `m_walk_cliff`: 4 walkers (step 1) and 4 ground units go to a goal one level up; the ramp is a 30-unit detour, and
+  a two-level cliff sits beside it.
+- `m_jump_canyon`: 6 jumpers cross one-level and two-level cliffs, up and down, on the showcase canyon map.
+
+Criteria:
+
+- **M-0. Identity.** Every set but `movers` gives the WP-C6 (or later integrated) lines byte for byte. Ground scenes
+  reach no new code.
+- **M-1. Air ignores terrain.** In `m_air_wall`, all 12 arrive. Each flyer's path length is at most 1.02× the straight
+  distance from its start to its spot, and its ground wall penetration is unmeasured (it has none).
+- **M-2. Air contact meets the ground bars.** In `m_air_headon` and `m_air_anchor`, every Amendment 6 (a) contact bar
+  of the head-on and surround families holds: maxOv, ovBig per moving pair, enemyOv ≤ 0.10, holdMoved 0, pushedOut 0.
+- **M-3. Against the shipped pipeline.** No `movers` case is incomplete under `Cleanroom` that `Horizon` completes, and
+  no finished case is slower than 1.15× `Horizon`'s ticks.
+- **M-4. Layers are independent.** In `m_air_over_crowd`, every ground unit's trajectory equals, bit for bit, the same
+  scene's with the flyers removed.
+- **M-5. Walkers.** In `m_walk_cliff`, every walker climbs the one-level cliff (path ≤ 1.05× the straight distance to its
+  spot), none crosses the two-level cliff, the ground units take the ramp, and wallPen against each body's own
+  step-class walls is ≤ 0.025 (A14-4's lattice figure).
+- **M-6. Jumpers.** In `m_jump_canyon`, all 6 arrive. Each jumper's number of jumps equals its number under `Horizon`
+  in the same scene, and every landing point passes the shipped landing rules (`plan_jump`).
+- **M-7. Firm rules** (S-C6): holder displacement 0 and enemy push 0 in every scene of every set.
+- **M-8. Test seed 9,700,300, run once** on the frozen build: M-0 (that set against the previous build), M-2 and M-7,
+  reported verbatim. Nothing is changed afterwards.
+
+### (g) Stop rules
+
+- **S-C8.** Any correction of an air–ground pair, or any difference in M-4, means stop. It is a partition bug, never a
+  tolerance.
+- **S-C9.** A miss of M-2, M-3, M-5 or M-6 on `movers` after one amendment round means stop: write the trace and the
+  `Horizon` comparison. For M-2, Q0267 is updated with the measurement for the owner. For M-5 and M-6, the
+  route-class change returns to design. No Rust tuning past that round.
+
+### (h) Numbers
+
+**Q0267** (air contact rule, default (a)) and **B-422** (`SeparationRadius` and the flock rule unmodelled, every
+pipeline). Test seed 9,700,300 is pre-registered for M-8. No schema change.
+
+## Amendment 19 (WP-C7b and WP-C7c, 2026-12-21, branch `plan-cleanroom-c6b`): every order under `Cleanroom`, B-419, and the cost round before WP-C8
+
+A10-1 bridged only the orders WP-C5's families needed, and A15-10 deferred the rest to a new **WP-C7b**. This amendment
+designs WP-C7b. It also plans **WP-C7c**, a cost round that must bring the 128×128 throughput row to the cost bar
+before WP-C8 (A14-8, Q0261). Nothing here is built yet.
+
+### (a) Survey: who acts on each order today
+
+The movement phase of the shipped pipelines is `SimWorld::advance_checked_movement` (`movement/locomotion.rs`). Per
+actor, it runs `try_begin_cliff_jump`, then `prepare_actor_motion` → `walking_goal`. Casts are executed after every
+walker, then pursuits. The exhaustive classification `walks` in `entity.rs` (its test
+`every_order_walks_as_the_movement_phase_classifies_it`) is the existing answer to "does this order move the unit".
+Task orders are driven by the economy phase, `SimWorld::update_unit_tasks` (`economy/mod.rs`). The economy sets
+`Entity::task.goal` for a leg (`set_task_goal`, `approach_shape`, `approach_footprint`); movement walks the leg and
+ends it by clearing `task.goal` (`MotionProposal::commit`, `pop_order`: "movement ends a task's leg, never the task");
+after `MAX_TASK_LEGS` (3) legs end out of reach, the economy ends the task with `TaskEventKind::Unreachable`.
+
+| Order | Acted on by | Movement under `Horizon` | `Cleanroom` today (`orders.rs` `intent_of`) |
+|---|---|---|---|
+| `Idle`, `Stop`, `HoldPosition` | movement | stand; Hold is immovable | built (A10-1) |
+| `Move`, `AttackMove`, `AttackTarget` | movement, acquisition | walk / pursue; a target lost to fog → walk to its last seen point (`last_seen_goal`, B-195) | built (A10-1, Amendment 15). **No last-seen walk**: the pursuit reads the target's true position whatever the fog (B-421 item 6) |
+| `Follow` | movement | follow rules; enemy lost to fog → last seen point (`follow_lost_goal`) | built (WP-C6, A13-3), with no last-seen walk (A13-3 deferred it) |
+| `Harvest`, `ReturnCargo`, `Build`, `Construct`, `Load`, `UnloadAll`, `UnloadAt`, `LoadUnit`, `LoadAll` | economy / transport (`update_unit_tasks`) | walk the leg to `task.goal`; brake to 0; end the leg on arrival or no progress | `Unsupported("WP-C7b")` |
+| `CastAbility` | movement (`walking_goal` → `cast_approach_goal` in `world/casts.rs`, `start_cast`, cast facing `locomotion/cast_facing.rs`, glide, `stops_without_deceleration`); executed after walkers (`try_execute_ability_prevalidated`) | approach to reach, face, cast | `Unsupported` |
+| `SwitchMode` | movement (`switch_motion`, `try_switch_prevalidated`; `front_switch_refused` → drop) | approach / stand / glide, then switch | `Unsupported` |
+| `Merge` | `world/merge.rs` | never at the front while walking: `begin_merge_half` gives each half a `Follow` | `Unsupported` (unreached in practice; must be classified) |
+| `UseStim`, `Produce`, `Research`, `CancelProduction`, `CancelConstruction`, `SetRally`, `HangarBuild`, `HangarCancelLast`, `SetHangarAutoBuild`, `SetCreepGeneration`, `Morph`, `CancelMorph`, `WarpIn`, `SetAutocast`, `CancelChannel` | their own phases (`world/commands.rs`, `economy/mod.rs` admission, `production/`, `hangar/`, `creep/`, `world/autocast.rs`, `world/channels.rs`) | stand (`walks` = false) | `Unsupported` |
+
+**The generic gates.** Beyond the orders, `walking_goal` applies gates before it reads any order. The clean-room tick
+skips all of them, and so does the rest of the shipped movement phase, because `step_movement_and_steering` returns
+after `cleanroom::step` (`world.rs`). Surveyed on `cleanroom-int` `4fb0f32f`. This is **B-421**:
+
+1. **Action lock** (`Entity::is_action_locked`: stun, `suppress_moving`, a cast's finish hold, cast lock, displacement,
+   channel, airborne jump). Shipped: the unit stands and keeps its orders. `Cleanroom`: a stunned unit keeps walking.
+2. **Hold, immobile or channelling with a cast or switch at the front** (`anchored_front_cast`, `stands_anchored`,
+   `front_switch_refused` → `DropSwitch`). Shipped: the cast runs once the channel ends. `Cleanroom`: never.
+3. **Weapon wind-up** (`wind_up_motion`: `Hold` or `Glide`). Shipped: a unit whose weapon does not fire while moving
+   holds through its swing. `Cleanroom`: it walks through the swing.
+4. **Ghosts.** A unit that `passes_through_units` (a harvester's mineral walk, a hidden unit, a collision-suppressing
+   status) is left out of the clean-room snapshot (`snapshot.rs` `fill`). Decisions iterate the snapshot, so such a
+   unit is never decided and never moves. Shipped: it moves and is no obstacle.
+5. **Creep-bound bodies** (`MotionPolicy::creep_reach`, larva). Shipped: every contact correction ends with creep in
+   reach (`collision.rs` `held_on_creep`, module invariant). `Cleanroom` contact ignores it.
+6. **Last-seen walks** (item in the table above).
+7. **Route outcomes.** `Cleanroom` pushes no `RouteOutcome` (`SimWorld::route_outcomes`, derived output the client
+   reads). A move to an unreachable point therefore tells the player nothing (`Retargeted`, `Unreachable`), and B-419
+   is silent.
+
+**B-419** (Amendment 16, branch `cleanroom-wp7c`) is a special case of item 7 in `route.rs`: when
+`nearest_passable_near(position, START_SEARCH_REACH)` finds no passable start, the query answers `Stopped` with
+distance 0, and the travel intent counts that as arrived.
+
+### (b) What StarCraft II 5.0.14 does
+
+The rules are already the shipped pipelines' rules, each with its own plan and 5.0.14 sources:
+
+- task legs and harvest: plans `2026-11-22-harvest-timing`, `2026-11-23-harvest-occupancy`,
+  `2026-11-24-hidden-harvesters`, `2026-12-03-harvest-yields-to-queued-orders`;
+- casts and facing: `2026-11-10-spellcaster-mechanics` D-7, `2026-12-14-cast-facing`, `2026-12-07-ability-no-deceleration`;
+- mode switches: `2026-11-09-client-mode-commands`, `2026-12-14-morph-sections`;
+- wind-up: `2026-11-23-turret-wind-up`, `2026-11-25-wind-up-and-hold-facing`;
+- transport: `2026-12-07-transport-unload-cadence`;
+- merge: the merge plan cited in `world/merge.rs`;
+- creep-bound larva: `2026-12-15-swarm-playable` D-9;
+- last-seen walks: B-195;
+- unreachable moves: `2026-12-11-unreachable-attack-target`.
+
+WP-C7b ports **behaviour, not new rules**. Every difference from the shipped pipeline that a WP-C7b test finds is a
+bug against these plans, unless an amendment names it.
+
+### (c) Decisions
+
+- **A19-1. One exhaustive classification.** `intent_of` matches every `UnitOrder` variant by name, with no `_` arm, as
+  `entity.rs` `walks` does, so a new order fails to compile until it is classified. A test mirrors
+  `every_order_walks_as_the_movement_phase_classifies_it`: for each variant, the clean-room intent and the shipped
+  `walks` agree on "moves / stands", and no variant answers `Unsupported`. `Intent::Unsupported` is then deleted. The
+  error variant stays for a mover the catalog could add later.
+- **A19-2. The gates, in the shipped order, before the intent.** `decide` asks, in the order of `walking_goal`:
+  1. action-locked → stand, keep the orders, keep the memory;
+  2. on hold, immobile or channelling → `anchored_front_cast` (the shared function), giving a cast, a dropped switch
+     (popped, then decide again, as the `DropSwitch` loop does) or stand;
+  3. wind-up → `Hold` stands, `Glide` travels at the glide's velocity with no route;
+  4. only then the order.
+
+  The shared functions are called as they are; `walking_goal` itself is not refactored.
+- **A19-3. Task legs.** `Intent::Task { goal: Option<SimVec2> }`. With no goal (gathering, waiting, unloading), the
+  unit stands. With a goal, it travels alone to that point. A task order is no route order, so it has no group spot
+  and no arrival area. It brakes to distance 0 (the shipped `brake_short` 0). The leg ends, by clearing `task.goal`
+  through the same edit as the shipped `pop_order` for tasks, in three cases:
+  - the remaining distance is at most 1/64 world unit;
+  - the route answers that the point cannot be reached (the snap moved the goal, then the unit stands at the snapped
+    point);
+  - the unit has stalled for `YIELD_STALL_TICKS` (Amendment 17, 25 ticks).
+
+  The economy then decides as today (another leg, `Arrived`, or `Unreachable` after three legs). Movement never ends
+  the task. The 1/64 tolerance is the risk: `contact_goal` puts the goal one Q16 step beyond the terrain radius, and
+  the clean-room clamp's 2/64 tolerance (A10-5) could leave a worker short of "touching". O-2 measures exactly that.
+- **A19-4. Ghosts decide.** The snapshot keeps every unit that `takes_part_in_movement`, with a new pipeline-local flag
+  `passes_through`. A ghost is decided, steered with no neighbours, integrated and clamped against terrain. It is in no
+  neighbour grid, no arc and no contact pair. An airborne jumper is still excluded (not a mover).
+- **A19-5. Casts and switches.** `Intent::Cast { goal, reach, brake, request, switch }` is built from
+  `cast_approach_goal` (`world/casts.rs`), or from `switch_motion`'s target. Out of reach, it travels alone and stops
+  at `reach`, braking unless `stops_without_deceleration`. In reach, the cast-facing gate (`cast_facing`, the hull's
+  remaining budget) either turns the unit, or puts a `PreparedCast` on the workspace's cast list.
+  - **Execution.** After the decision loop and before integration, in ascending id, from the tick-start position, the
+    list runs `try_execute_ability_prevalidated` or `try_switch_prevalidated`. This is the shipped order (casts after
+    every walker's decision), and the shipped success edits follow: `pos_at_tick_start`, pop the order. A glide cast's
+    glide is its plan's velocity.
+  - **`switch_motion`'s data.** Its decision (approach, stand, glide, switch) is extracted into a function that returns
+    data and is shared by both pipelines. The bar on that extraction is that every `Horizon` golden and pin stays byte
+    for byte.
+- **A19-6. Orders acted on elsewhere** (the last table row, and `Merge`) stand and keep the order. Their phases consume
+  them, as under every pipeline. A unit that morphs into a cocoon has speed 0 and takes the immobile path.
+- **A19-7. Creep-bound bodies.** Layer 5's end position of a body with `creep_reach` passes through the shared
+  `hold_to_creep`, as `collision.rs` `apply_correction` and `solve_contacts`' terrain step do.
+- **A19-8. Last-seen walks.** A pursuit or follow whose enemy target its player does not see travels, as a single
+  move, to `MovementMemory::last_seen`'s point (the shared bookkeeping `last_seen_goal` / `follow_lost_goal` maintain),
+  and ends there as the shipped walk does (B-195). This closes the information leak of item 6.
+- **A19-9. Route outcomes, and B-419.** The clean-room tick pushes `RouteOutcome`s with the shipped meanings:
+  - `Retargeted { requested, reachable }` once per order: when the component snap moves a travel goal, or when an
+    explicit attack starts its latched wait at the nearest reachable point (`requested` is then the target's
+    position, as plan `2026-12-11-unreachable-attack-target` D-1). The latch itself stays (D-10);
+  - **B-419's fix: `NoProgress`.** `RouteLayer::query` answers the no-start case with a new `RouteMode::Embedded`,
+    never `Stopped`. The unit then steers straight at its goal (CR-§3.1's "not ready" rule), and layer 5 projects it
+    out of true rock. A belief-only wall (a remembered structure that is gone) clears when the belief updates. If the
+    unit is still embedded after `EMBEDDED_PATIENCE_TICKS` (25, the stall count used elsewhere), its route order ends
+    with `RouteOutcomeKind::NoProgress`, never as arrived. A unit spawned in rock thus either walks or is reported.
+    This is Amendment 16's A16-4 as proposed, plus the patience, which lets a stale belief clear before the order is
+    dropped.
+
+### (d) Work items (WP-C7b)
+
+1. `orders.rs`: the exhaustive `intent_of`, `Intent::{Task, Cast}`, and the classification test.
+2. `tick.rs`: the gates (A19-2), task legs (A19-3), the cast list (A19-5), last-seen walks (A19-8) and route outcomes
+   (A19-9).
+3. `snapshot.rs` / `neighbours.rs` / `contact.rs`: ghosts (A19-4) and the creep hold (A19-7).
+4. `route.rs`: `RouteMode::Embedded` (B-419).
+5. `locomotion.rs`: `switch_motion`'s shared decision (A19-5), golden-neutral.
+6. Harness: a set `orders` with the scenes of (e), on the shipped catalog. Each scene picks its units **by
+   capability** (a harvester, a builder, a transport, a caster of each `cast_approach_goal` kind, a mode switcher, a
+   wind-up weapon, a creep-bound body), never by slug, and each runs under both pipelines.
+7. Docs: module docs, B-419 and B-421 closed in `DESIGN.md` §4 with the test names, the evidence file's §7, and
+   `test-gates.md`.
+
+### (e) Tests and pre-registration (binding on the WP-C7b round)
+
+Scenes of the `orders` set, each on the shipped catalog and arena, under `Cleanroom` and `Horizon`:
+
+- `o_harvest`: one base, 12 workers, 8 mineral nodes and one gas, 3,000 ticks.
+- `o_build`: one worker builds 4 structures in turn.
+- `o_transport`: load 8, fly 30 units, unload at a point, then `UnloadAll` from a standing carrier.
+- `o_cast`: each caster kind casts at a target 10 units out of range.
+- `o_switch`: siege and unsiege queued behind an attack; a refused switch.
+- `o_stun`: a walker is stunned mid-walk.
+- `o_windup`: a wind-up weapon attacks while ordered to move.
+- `o_larva`: larva wander under contact pressure.
+- `o_fog`: an explicit attack and a follow lose their target to fog.
+- `o_embedded`: one unit spawned inside true rock, and one inside the footprint of a remembered structure that has
+  died (B-419).
+
+Criteria:
+
+- **O-0. Identity.** `dev`, the validation sets, `tricky`, `p23`, `big` and `movers` give the WP-C6b lines byte for
+  byte. Their orders take no new branch.
+- **O-1. Coverage.** The classification test passes. No `Unsupported` diagnostic appears in any scene of any set.
+- **O-2. Economy parity.** In `o_harvest`, minerals and gas delivered under `Cleanroom` are within ±3 % of `Horizon`'s,
+  with zero `TaskEventKind::Unreachable` in both. In `o_build`, all 4 structures are begun in both pipelines, each
+  within 1.15× `Horizon`'s tick. In `o_transport`, the same passengers are loaded and unloaded, and the unload ends
+  within 1.15× `Horizon`'s tick.
+- **O-3. Casts.** In `o_cast` and `o_switch`, every cast and switch happens in both pipelines, each within 1.15× the
+  `Horizon` tick, and with the same facing-gate outcome (a cast never fires outside its arc). The refused switch is
+  dropped in both.
+- **O-4. Gates.** In `o_stun`, displacement is 0 while stunned and the order is kept. In `o_windup`, the unit holds
+  through each swing as under `Horizon`. In `o_larva`, every contact end keeps creep within reach.
+- **O-5. Fog.** In `o_fog`, both orders walk to the last seen point and end there. No clean-room decision reads the
+  unseen target's position (asserted by moving the target after it is lost: the trajectory does not change).
+- **O-6. B-419.** In `o_embedded`, the rock unit is projected free and walks, or reports `NoProgress` within 25 ticks.
+  The belief unit walks once its belief updates. Neither order ends as arrived while embedded.
+- **O-7. Goldens.** `golden_replay_cleanroom.ron` may be re-recorded. Every other golden and pin is byte-identical.
+- **O-8. Throughput twins.** Every row of `throughput_scenarios.ron` runs under `Cleanroom` for 300 ticks with no
+  movement diagnostic (input to WP-C7c).
+- **O-9. Test seed 9,700,301, run once** on the frozen build: O-0 against the previous build, and the firm rules
+  (S-C6), reported verbatim.
+
+Stop rule **S-C10.** A miss of O-2 or O-3 after one amendment round means stop and trace it against the shipped
+pipeline. The difference is a port bug (A19's "behaviour, not new rules"), recorded and fixed before WP-C8, never
+accepted as a tolerance.
+
+### (f) WP-C7c: the cost round before WP-C8 (the 128×128 row)
+
+**The finding** (A14-8). The 128² 400-unit row costs 63.7 M instructions per tick under `Cleanroom` against 42.2 M
+under `Horizon`, +51 % against Q0261's default (a) of +25 %. Every other measured row is cheaper under `Cleanroom`.
+The row is the sparse one: two armies attack-move across a map four times the area, so most ticks are open-field
+walking, where `Horizon`'s funnel is a straight line and costs almost nothing per unit. Nobody has split the
+clean-room tick by layer yet (A14-8 deferred it to WP-C7, which did not profile).
+
+**Pre-registered hypotheses** for where the extra 21.5 M per tick goes, written before any profile:
+
+- **H1.** The route layer's per-tick budget (`RouteLayer::tick`, `ROUTE_BUDGET_POINTS`) and the lazy builds on four
+  times the lattice (tile graphs per class) still run inside the measured window, ticks 100–300.
+- **H2.** Per-unit route queries walk the chain (look-ahead) every tick, even when the field cell has not changed.
+- **H3.** Per-tick rebuilds sized by the map, not by the bodies: the neighbour grid's clear, the belief feed's scan of
+  `known_blocked_cells` per structure (`feed_beliefs`), the engagement upkeep (`maintain`) with no melee unit.
+- **H4.** Steering's arc build over neighbours in an open field (cheap per unit; listed so that it is measured, not
+  assumed).
+
+**Method.** First, WP-C7b's twins (O-8) make every row measurable. Then each row is measured on a quiet host with
+`perf stat -e instructions:u`, (300 − 100) / 200 ticks, as A14-8. The clean-room tick is split by layer with
+`perf record` symbol shares (a profile is never a figure of record). Each hypothesis is confirmed or refuted by its
+share. Only confirmed hot spots are changed, each with a `PERFORMANCE RATIONALE`. The candidate fixes, per hypothesis:
+
+- **H1:** amortize the build before the battle (setup ticks), or bound the budget by the work queued.
+- **H2:** cache a unit's route answer by (field, fine cell, version) and walk the chain only when one of them changes.
+- **H3:** size per-tick work by occupied cells, and feed beliefs only on a version bump.
+
+No fix may change a harness line or a golden: every change is behaviour-neutral, checked by O-0's sets byte for byte.
+
+**Bar (C-1).** After WP-C6b and WP-C7b, every throughput row's `Cleanroom` twin costs at most `Horizon` + 25 %
+instructions (Q0261 (a), or the owner's answer if it differs), and the 400-unit rows run at least 50 ticks per second.
+Figures of record go to `DESIGN.md` §5.
+
+**Stop rule (S-C4, sharpened).** If one cost round leaves any row above the bar, WP-C8 does not switch the default.
+The per-layer profile and the remaining gap are added to Q0261 for the owner (its options already include (b), the
+charter floor). A second cost round needs a new amendment naming the hot spot. The bar is never re-read to fit the
+figure.
+
+### (g) Order of work and numbers
+
+The order of work:
+
+1. **WP-C6b** (Amendment 18) and **WP-C7b** run one after the other, both from `cleanroom-int`. They edit the same
+   files (`tick.rs`, `orders.rs`, `snapshot.rs`, `contact.rs`), and WP-C7b's transports and casters include flyers.
+   B-414 and B-415 (Amendment 17, branch `cleanroom-wp10`) land in `cleanroom-int` first, because they also edit
+   `steer.rs` and `tick.rs`.
+2. **WP-C7c** follows.
+3. **WP-C8** depends on all three.
+
+Numbers: **B-421** (the generic gates and route outcomes `Cleanroom` skips, items 1–7 of (a)); B-419 is Amendment 16's.
+Test seed 9,700,301 is pre-registered for O-9; WP-C7c runs no seed. 9,700,302 onward stays unspent.
