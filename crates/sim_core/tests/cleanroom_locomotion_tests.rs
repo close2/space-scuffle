@@ -51,8 +51,9 @@ fn world() -> TestResult<SimWorld> {
     Ok(world)
 }
 
-/// The moving ground archetypes of the catalog that satisfy `keep`, the one with the smallest
-/// `key` first (lowest identity on a tie).
+/// The ground archetype of the catalog that walks at least 0.1 per tick (no larva-slow body) and
+/// satisfies `keep`, with the smallest `key` (lowest identity on a tie). Units spawn in their
+/// default stance.
 fn ground_walker(
     world: &SimWorld,
     keep: impl Fn(&UnitArchetype) -> bool,
@@ -63,8 +64,7 @@ fn ground_walker(
         .archetypes()
         .filter(|a| {
             a.default_locomotion.mover_type == MoverType::Ground
-                && a.default_locomotion.max_speed > SimScalar::ZERO
-                && a.modes.is_empty()
+                && a.default_locomotion.max_speed >= SimScalar::from_num(0.1)
                 && keep(a)
         })
         .min_by_key(|a| (key(a), a.unit_type_id))

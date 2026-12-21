@@ -476,7 +476,7 @@ fn unit_of(
         return Err(CleanroomError::Unsupported {
             entity: body.id,
             what: "air or cliff-crossing mover",
-            work_package: "WP-C6",
+            work_package: "WP-C6b",
         });
     }
     let class = classes

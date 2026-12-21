@@ -34,16 +34,16 @@ fn at(x: i32, y: i32) -> SimVec2 {
     SimVec2::new(SimScalar::from_i32(x), SimScalar::from_i32(y))
 }
 
-/// The moving ground archetype with the smallest collision radius (lowest identity on a tie).
+/// The ground archetype with instant acceleration that walks at least 0.1 per tick, with the
+/// smallest collision radius (lowest identity on a tie).
 fn walker(world: &SimWorld) -> TestResult<UnitArchetype> {
     Ok(world
         .catalog
         .archetypes()
         .filter(|a| {
             a.default_locomotion.mover_type == MoverType::Ground
-                && a.default_locomotion.max_speed > SimScalar::ZERO
+                && a.default_locomotion.max_speed >= SimScalar::from_num(0.1)
                 && a.default_locomotion.acceleration >= a.default_locomotion.max_speed
-                && a.modes.is_empty()
         })
         .min_by_key(|a| (a.collision_radius, a.unit_type_id))
         .cloned()
