@@ -1509,7 +1509,8 @@ arms too. Raw outputs: `~/scratch/cleanroom-wp13/run/` and `~/scratch/cleanroom-
 
 dev, p23 and tricky (arms off and catalog), the five validation seeds 20261219, 9,600,001–9,600,004 (arms off,
 catalog and split) and `big` are byte-identical to `cleanroom-int`'s round-2 outputs (`ac395f0d`, the previous
-integrated build): 23 files compared with `cmp`, no difference. Ground scenes reach no new code.
+integrated build): 25 files compared with `cmp` (`big` under `Horizon` and under the catalog arm included), no
+difference. Ground scenes reach no new code.
 
 ### 9.2 The `movers` set (arm off; `Cleanroom` / `Horizon`)
 
