@@ -2278,3 +2278,278 @@ the fix).
   cause. With the yield switched off, the scene reproduces WP-C5b-2 exactly, so B-414's yield alone causes it. It is
   recorded as **B-425** (open, no bar). This amendment does not touch the scene, which has no enemies.
 - Numbers: Q0269 filed; B-425 used; no test seed run (9,700,400 onward stays unspent).
+
+## Amendment 22 (B-425 and B-426, 2026-12-21, branch `cleanroom-wp15`): a queue is not a standoff; a jumper routes only across a seam it can land beyond
+
+Built from `cleanroom-int` `28aa465a` (WP-C6b merged). The parallel branch `cleanroom-wp14` (WP-C7b) owns Amendment 19's
+build; this amendment touches only the yield rule of `steer` and the jumper's route layer.
+
+### (a) B-425: trace and cause
+
+**Trace** (`big_choke`, `--loco off`, tree `28aa465a`; a temporary print in `steer::yields_to`, not committed). The run
+reproduces the register's figures (3,860 ticks, worst unit 24 reversals, maximum friend overlap 0.857). Over the run a
+unit yields on 3,380 unit-ticks: 75 yields begin (the stall condition) and 3,305 ticks continue one (the unit waited
+last tick). For each yielding tick the trace records the friend's intent against the unit's (`dot`) and whether the
+unit also stands in the friend's own straight run (`mutual`: the truncated test of `scan_neighbours`, from the friend
+along its intent, at the blocking radius `classify` uses):
+
+| friend's intent | not mutual | mutual |
+|---|---|---|
+| same way (dot > 0.5) | 2,639 | 640 |
+| across | 34 | 67 |
+| head-on (dot < −0.3) | 0 | 0 |
+
+So 81 % of the yielding is a follower yielding to the friend ahead of it in a same-direction queue, a friend whose run
+the follower does not block. In a dense choke every unit stalls for more than `YIELD_STALL_TICKS` and every friend
+ahead counts as a `Soft { pushable: false }` body (`classify`: stalled more than 12 ticks), so the rule fires down
+the whole queue. Waiting turns the follower into a pushable body, the units behind it shoulder it at 4 : 1
+(`mobility`, as in Amendment 21 (a)), it is pushed back and sideways, and it walks forward again once the friend
+ahead moves off: the reversals and the deeper overlaps of B-425. Amendment 17 (b) meant the rule for a standoff,
+two friends that block each other; a queue is not one, because the friend ahead loses nothing when the follower
+presses on.
+
+### (b) B-425: fix (steer, `yields_to`)
+
+A yield **begins** only in a standoff in the literal sense: the friend with precedence blocks the unit's straight run
+(already required) **and the unit blocks the friend's**: the unit lies in the friend's straight run along the
+friend's intent at the same blocking radius (unit radius + friend radius + `WALK_AROUND_MARGIN`). Once begun, a yield
+continues as Amendment 17 (b) states (the unit waited last tick and the friend still moves, touches and blocks it),
+so the yielder is not released while the friend shoulders it aside. Nothing else changes: precedence, the stall
+count, the contact margin and the continuation. The exact fit of B-414 is a head-on pair on one line, so each lies in
+the other's run and the yield still begins there. The rule reads only the snapshot (`intent_direction` is already a
+snapshot field), so no hashed state and no schema change. Test: `steer` unit tests (a follower behind a stalled
+friend of precedence going the same way does not yield; the head-on and across standoffs still yield).
+
+### (c) B-426: design (route class)
+
+**SC2 5.0.14.** The Reaper's cliff jumping is its mover's (`PathMode Jumper`, liberty `MoverData`), and its
+`CBehaviorJump` (liberty `BehaviorData:853-871`) begins a jump once the unit is in position, with a landing check
+(`LandCheckRadius`) and land adjustments; the sc2mapster page *Data/Behaviors/Jump* (secondary) describes the same
+fields. The path is planned by the jumper mover, so it leads the unit to a place where a jump starts and lands; a
+route that only a refused landing could complete is not one the engine plans. No source gives the engine's exact
+test; the rule below is the project's, built on the shipped landing rule.
+
+**Rule.** A cliff jumper routes on its own route layer, keyed by (route class, jump spec, terrain radius), instead
+of sharing the walkers' layer of its route class. Its terrain mask is `WallMask::terrain_for` of the route class,
+except that each cardinal cliff seam (an edge between two flat cells that ground walls and the route class opens) is
+kept open only if the **canonical crossing lands both ways**: from the seam's midpoint, a unit of that terrain radius
+standing touching the face on either side (centre one terrain radius plus 1/64 from the edge, on the edge's normal)
+and jumping straight across along the normal would be given a landing by the shipped rule (`cliff_jump::plan_jump`,
+the same function the jump uses). A seam that fails either way is walled for that layer, as it is for ground. Walkers
+keep their layer unchanged (they cross by walking; no landing applies), and so does every ground body. New `sim_map`
+API: `WallMask::terrain_for_with(map, class, seam)`, `terrain_for` with a predicate over the class's open cliff
+seams; `terrain_for(map, class)` equals `terrain_for_with(map, class, |_| true)`.
+
+So a route never aims across a seam whose landing the shipped rule refuses; the jumper's route walks it along the face
+to a seam it can cross, and the jump toward the route's look-ahead (A18-5, unchanged) then begins there. The test is
+direction-blind (the route field is undirected), so a seam that lands only one way is walled both ways: a jumper may
+take a longer way, never stand. Recorded limitation: only the perpendicular crossing at the seam's midpoint is
+tested; a diagonal approach near a convex corner may land where the canonical crossing does not (the jumper then
+walks one seam further) or be refused where it lands (the jumper keeps walking along the face towards its look-ahead
+and re-tries every tick, as today).
+
+### (d) Pre-registration (committed before any measurement of either fix; the trace in (a) is the diagnosis)
+
+Frozen build: the commit after this amendment that carries both fixes and their tests, named in (e). Reference: the
+same harness built at `28aa465a`. Arms: off, catalog, split (Amendment 17 (c)). Sets, each once per arm: `dev`, `p23`,
+`tricky`, the five validation seeds (20261219, 9,600,001–9,600,004), `movers` (off, catalog, split) and `big` (off and
+catalog; `Horizon` once for the movers' and big's references).
+
+- **Z-1 (B-425).** `big_choke` under `Cleanroom`, arm off: 400 of 400 arrive, ticks ≤ 3,860, worst unit ≤ 15 reversals,
+  maximum friend overlap ≤ 0.75.
+- **Z-2 (B-414 kept, X-1).** For `p23`'s four `t_mixed` cases in off and catalog: 14 of 14 arrive, `bigWentAround` 0,
+  `wallPen` ≤ 0.025; `cleanroom_locomotion_tests.rs` (the exact fits pass, the go-rounds go round) passes.
+- **Z-3 (no regression).** For each arm against the reference: no case incomplete that the reference completed; no
+  finished case of `dev`, the validation sets or `tricky` slower than 1.15× its reference ticks; per family, rev/1k and
+  flips/1k summed over `dev` and the five validation sets at most 1.2× the reference's (at most 0.05 where that is 0),
+  read by Q0263 (a); every Amendment 6 (a) bar and every WP-C7 bar that holds in the reference holds.
+- **Z-4 (B-417 kept).** `dev` surround `{"mortal":true}`: `enemyOv` ≤ 0.10 under catalog and split.
+- **Z-5 (B-426).** `m_jump_canyon`'s first leg goes back to row 26, (23.5, 26.5) → (31.5, 26.5), the reproduction. In
+  every arm: 6 of 6 arrive, no bad landing, and the number of jumps equals `Horizon`'s in the same scene (M-6). M-1 to
+  M-7 of Amendment 18 (f) all pass on `movers` in every arm. `cleanroom_movers_tests.rs` plays the restored scene.
+- **Z-6 (separation).** Every set without a jumper changes only through the yield: with B-426's commit alone on top of
+  the reference, `dev`, `p23`, `tricky`, the validation seeds and `big` are byte-identical to the reference (arm off).
+- **Z-7 (test seed 9,700,500, run once** on the frozen build and the reference, arms off and catalog): `held(9,700,500)`
+  under Z-3's rules and `movers` with that spawn seed under M-1 to M-7, reported verbatim; nothing is changed afterwards.
+- **Golden replays** all pass; `golden_replay_cleanroom` is re-recorded once on the frozen build only if it moves.
+- **Stop rule.** A miss is recorded with its trace and nothing is tuned; Q0272 then asks the owner, default: keep the
+  fixes if Z-2, Z-4 and Z-5 hold and the miss is a measured matchup or noise effect, and keep the bug open otherwise.
+  B-430 is reserved for a defect found on the way.
+
+### (e) Verdict, round 1 (frozen build `a1612a03`; evidence §13)
+
+**B-426 is fixed; B-425 is not.** Z-2 to Z-7 pass, Z-1 misses.
+
+- **Z-1 miss.** `big_choke` (off): 400/400, 3,862 ticks (bar 3,860), worst unit 30 reversals (bar 15), maximum overlap
+  0.889 (bar 0.75); catalog arm 16 reversals and 0.850. Yield ticks fall from 3,380 to 746 and yield starts from 75
+  to 21, so the queue rule of (b) works as designed, but the remaining yields still hurt. **Trace** (temporary prints,
+  not committed): the worst unit (entity 152) begins one yield, to entity 106 crossing its run (a true standoff,
+  intents 82° apart), and then waits for 78 ticks. Its wait never ends because the continuation of Amendment 17 (b)
+  accepts *any* touching moving friend of precedence that blocks its run, not the friend it yielded to: as the queue
+  streams past, eleven different friends (130, 108, 151, 129, 105, 127, 79, 84, 60, 77 and 106) each renew it. 28 of
+  its 30 reversals fall inside that wait: a waiting body in the crush is pushed back and forth at 4 : 1. A second
+  cause, then: a yield chain through the continuation.
+- **Z-2, Z-4, Z-3:** every line of `dev`, `p23`, `tricky` and the five validation seeds is byte-identical to the
+  reference in all three arms (no such scene meets the new condition), so X-1, B-417's case and every bar hold as in
+  the reference.
+- **Z-5:** with the first leg back on row 26, `m_jump_canyon` has 6/6 arrive, 7 jumps (`Horizon` 7) and no bad
+  landing in every arm; M-1 to M-7 pass in every arm. Only that scene's line moves (45 ticks against 43 on the old
+  leg).
+- **Z-6:** with B-426's commit alone, `dev`, `p23`, `tricky`, the validation seeds and `big` (off) are byte-identical
+  to the reference.
+- **Z-7** (test seed 9,700,500, once): `held` byte-identical to the reference in both arms; `movers` M-1 to M-7 pass
+  in both arms. The seed is spent.
+- **Golden replays** pass unchanged; `golden_replay_cleanroom` is not re-recorded.
+
+### (f) Round 2 for B-425 (pre-registered before its build; the last round)
+
+The miss is a second mechanism with a trace, not a figure to tune, so one more round is allowed, and only one.
+**Rule:** the continuation needs the standoff too. A unit yields to a touching moving friend of precedence only while
+each blocks the other's run (`blocks_run_of`); the stall count (both above `YIELD_STALL_TICKS`) is needed to begin,
+not to continue. A yield therefore lasts while the standoff it began with lasts, and a friend streaming past from
+behind or ahead, whose run the waiting unit does not block, does not renew it. The B-414 exact fit is a head-on pair
+on one line: the yielder pushed back along the corridor stays in the friend's run, so its yield lasts until the
+friend has passed. No hashed state, no schema change. Test: the `steer` unit test of (b) gains a waiting unit that
+stops yielding to a friend whose run it does not block.
+
+Frozen build: the commit after this section; the reference and the arms are those of (d). Bars: Z-1 to Z-5 and the
+golden replays as in (d) (Z-6 is unchanged by construction: B-426's commit does not change). **Z-7′:** test seed
+9,700,501, run once on the round-2 frozen build and the reference, `held` under Z-3's rules and `movers` under M-1 to
+M-7. **Stop rule:** whatever the result, B-425 gets no third round here; a miss is recorded with its trace and Q0272
+asks the owner (default: keep the round that passes more of Z-1 to Z-5; with equal passes, keep round 2's rule since
+it is the design's literal reading; B-425 stays open while Z-1 misses).
+
+### (g) Verdict, round 2 (frozen build `5489db34`, reverted; evidence §13.3)
+
+**Round 2 is reverted; round 1 stands. B-425 stays open.** The stop rule's default applies: round 1 passes four of Z-1
+to Z-5 (Z-1 missed), round 2 three (Z-1 and Z-3 missed), so the shipped rule is (b)'s and the tree's code equals
+`a1612a03`. Q0272 asks the owner.
+
+- **Z-1 miss:** `big_choke` off 3,852 ticks and maximum overlap 0.634 pass, worst unit 24 reversals does not (bar 15);
+  catalog 3,851 / 24 / 0.689.
+- **Z-3 miss:** validation seed 9,600,003, surround `{"n":110,"m":3,"type":"blade","seed":633873}`, ends with 7 units
+  still moving (cap 2; reference 1) in every arm, and its worst unit has 53 reversals (reference 42). The family sums,
+  every other case and every tick ratio pass (worst 1.08), and every Amendment 6 (a) and WP-C7 bar holds on every set
+  and arm (round 2 even clears the reference's 9,600,004 fill miss of Amendment 21 (d)). Not traced further: the stop
+  rule allows no third round here.
+- **Z-2, Z-4, Z-5** pass (t_mixed 14/14, `bigWentAround` 0, `wallPen` ≤ 0.024; surround mortal `enemyOv` 0.000;
+  `movers` identical to round 1).
+- **Z-7′** (test seed 9,700,501, once): `held` no case newly incomplete, worst tick ratio 1.00; `movers` M-1 to M-7 pass.
+  The seed is spent.
+
+**What remains of B-425.** Two mechanisms are now traced: a queue taken for a standoff (fixed by (b)) and a yield
+renewed by friends streaming past (round 2 ends it, but the continuation then releases waiting units in the surround
+crush too early). The design question for a later round is a yield that remembers the friend it yields to, which is
+hashed state (a checksum schema step) and so needs its own plan step; recorded in Q0272. Numbers: Q0272 filed; B-430
+not used (released); test seeds 9,700,500 and 9,700,501 spent.
+
+## Amendment 23 (B-425 cause 2, 2026-12-21, branch `cleanroom-wp16`): a yield remembers the friend it yields to
+
+Built from `cleanroom-wp15` `dee4cf8e` (code equal to Amendment 22's round-1 build `a1612a03`), under Q0272's default
+(a). The parallel `cleanroom-int` round 4 merges WP-C7b; this amendment touches only the yield of `steer`, the
+clean-room memory that carries it and its checksum encoding.
+
+### (a) Why round 2 broke the surround case (trace, before any build of this amendment)
+
+Temporary prints on the round-1 tree (not committed; `~/scratch/cleanroom-wp16/t1/`), validation seed 9,600,003,
+surround `{"n":110,"m":3,"type":"blade","seed":633873}`, arm off. The run equals round 1's line (`stillMoving` 1).
+`yields_to` returns true on 380 unit-ticks in this case, and **no yield ever begins there** (no unit meets the
+stall-and-standoff condition). Every one of the 380 is the continuation of Amendment 17 (b), `memory.mode == Wait`:
+116 of them follow a tick on which the unit waited **for its own reason** (a melee unit queueing for a place, a
+standing row, a latched approach, a trap), 264 continue such a hold. 327 of the 380 are mutual (the unit also blocks
+the friend's run), 53 are not.
+
+So the continuation does two jobs. Besides keeping a yielder yielding, it is a **hold**: a unit that already waits for
+its own reason stays a waiting, pushable body while a moving friend of precedence shoulders through it, instead of
+starting to walk into that friend. Round 2 required the standoff for every continuation, so it also cut the 53
+non-mutual holds; the released units walked into the friends streaming round the target and were still moving when
+the case timed out (7, cap 2). Round 2's failure is therefore not a property of ending a yield early; it is the loss
+of the hold. In `big_choke` the picture is the reverse: all 21 waits of round 1 begin as yields (none is a hold), and
+their length comes from friends other than the one yielded to (250 of 456 yield ticks) and from friends no longer in
+a standoff with the unit (256 of 456); the worst unit waits 78 ticks behind 10 friends.
+
+### (b) Rule (steer, `yields_to`; memory `CleanroomMemory::yielding`)
+
+The two jobs are told apart by memory, not by a figure:
+
+1. **A yield** begins exactly as in Amendment 22 (b) (touching moving friend of precedence, both stalled more than
+   `YIELD_STALL_TICKS`, each in the other's run). The unit stores the friend: `yielding = Some(YieldWait { friend,
+   waited: 1 })`.
+2. **It continues** on the next tick only toward **that** friend, and only while the standoff lasts: the friend is a
+   touching moving friend of precedence that blocks the unit's run (the existing scan test) **and** the unit lies in
+   the friend's run (`blocks_run_of`), and fewer than `YIELD_MAX_TICKS` ticks have been waited. Each continued tick
+   adds one to `waited`. A friend streaming past from behind or ahead never renews it (cause 2), and the yield ends
+   once the friend has passed (it no longer touches or blocks the unit) or the standoff ends (the unit is out of the
+   friend's run).
+3. **A hold** is the continuation of a wait the unit began for its own reason (`mode == Wait` and no yield stored):
+   it is kept exactly as before (any touching moving friend of precedence that blocks the unit's run holds it), and it
+   stores nothing, so it never turns into a remembered yield and the surround cases are unchanged by construction.
+   A unit whose yield has just ended is not held: its last wait was a yield.
+4. **Bound.** `YIELD_MAX_TICKS = 2 × YIELD_STALL_TICKS` (two seconds): a yield never lasts longer than twice the
+   stall that began it. While a unit waits its stall count falls by two per tick, so after a bounded yield it starts
+   again from zero and must stall a full `YIELD_STALL_TICKS` before it can yield again: a unit yields at most about
+   two thirds of the time even in a standoff that never resolves. The bound is a backstop, not the mechanism: the
+   B-414 exact fit's yields last 1 and 13 ticks (trace, `p23` arm off). A new standoff with another friend may begin
+   a new yield on the tick the old one ends, under rule 1's full condition (both stalled), which the falling stall
+   count makes rare.
+
+The yield is cleared on every tick the unit does not yield (any other steering outcome, or a decision that does not
+steer). `yielding` is hashed with the rest of the clean-room memory (schema 98, unlanded, appended after `arrived`:
+an option tag, then the friend's id and `waited`, a `u16`); no new schema number. Every pipeline hashes the default
+`None` tag, so all golden replays change by that one byte per entity.
+
+Tests: `steer` unit tests (a remembered yield is renewed by its friend in a standoff and by no other passing friend;
+it ends when the friend no longer stands off and after `YIELD_MAX_TICKS`; a hold without a stored yield is kept as
+before); the encoding tests gain the field.
+
+### (c) Pre-registration (committed before the build of (b) is measured)
+
+Frozen build: the commit after this amendment that carries (b) and its tests, named in (d). Reference: Amendment 22's
+round-1 lines (`~/scratch/cleanroom-wp15/after/`, harness built at `a1612a03`, whose code this branch starts from),
+and that binary for the test seed. Arms and sets as Amendment 22 (d): `dev`, `p23`, `tricky`, the five validation
+seeds, `movers` (off, catalog, split), `big` (off, catalog), each once per arm.
+
+- **Y′-1 (B-425).** `big_choke` under `Cleanroom`, arm off: 400 of 400 arrive, ticks ≤ 3,860, worst unit ≤ 15
+  reversals, maximum friend overlap ≤ 0.75.
+- **Y′-2 (X-1, B-414 kept).** `p23`'s four `t_mixed` cases in off and catalog: 14 of 14 arrive, `bigWentAround` 0,
+  `wallPen` ≤ 0.025; `cleanroom_locomotion_tests.rs` passes.
+- **Y′-3 (no regression).** Every other line of every set and arm is byte-identical to the reference, or, where it
+  moves, meets Amendment 22 (d) Z-3's rules (no case newly incomplete, tick ratio ≤ 1.15, family rev/1k and flips/1k
+  ≤ 1.2×, every Amendment 6 (a) and WP-C7 bar that holds in the reference holds), Z-4 (`enemyOv` ≤ 0.10 for `dev`
+  surround mortal under catalog and split) and M-1 to M-7 on `movers` in every arm.
+- **Y′-4 (golden replays).** With (b)'s behaviour built but the new field not yet encoded, the four golden replays
+  other than `golden_replay_cleanroom` pass unchanged (the field changes no other pipeline's play). With the
+  encoding, every fixture is re-recorded once, in the frozen commit.
+- **Y′-5 (test seed 9,700,600, run once** on the frozen build and the reference, arms off and catalog): `held` under
+  Y′-3's rules and `movers` with that spawn seed under M-1 to M-7, reported verbatim; nothing is changed afterwards.
+- **Stop rule.** One round. A miss is recorded with its trace and nothing is tuned. If Y′-1 misses, Q0273 asks the
+  owner, default: keep (b) if Y′-2 to Y′-5 hold and Y′-1's figures are no worse than round 1's (3,862 / 30 / 0.889),
+  keep B-425 open; otherwise revert to round 1. B-430 is reserved for a defect found on the way.
+
+### (d) Verdict (frozen build `63c2d55d`, checksum pins `18e2f0e9`; evidence §14)
+
+**Cause 2 of B-425 is fixed; Y′-1 still misses, so B-425 stays open and Q0273 asks the owner.** Y′-2 to Y′-5 pass;
+the stop rule's default keeps (b): its `big_choke` figures (off) are better than round 1's on all three counts.
+
+- **Y′-1 miss.** `big_choke` (off): 400/400, 3,861 ticks (bar 3,860; round 1 3,862), worst unit 23 reversals (bar 15;
+  round 1 30), maximum overlap 0.870 (bar 0.75; round 1 0.889); catalog arm 3,849 / 22 / 0.872 (round 1 16 / 0.850).
+  **Trace** (temporary prints, not committed): yielding falls to 117 unit-ticks (round 1 456, before Amendment 22
+  3,380) in 55 yields, the longest 12 ticks, none at `YIELD_MAX_TICKS`; no hold occurs in the scene. The worst unit
+  (entity 4) reverses 23 times between ticks 1,160 and 3,489 and yields on 12 ticks; only one of its reversals falls
+  within two ticks of a yield. The remaining reversals and the overlap are the crush itself (moving bodies pushed
+  in contact), not the yield: which unit is worst changes with any change of the play (round 1: entity 152, round 2
+  another). The yield no longer explains the gap to the yield-off figures of Amendment 21 (d) (13 / 0.728).
+- **Y′-2 pass.** `t_mixed` 14/14 in off and catalog (small 10/10, big 4/4 each), `bigWentAround` 0, `wallPen` ≤
+  0.024; `cleanroom_locomotion_tests.rs` passes.
+- **Y′-3 pass.** `dev`, `tricky`, `movers` and four of five validation seeds are byte-identical to the reference in
+  every arm, and so is the surround case of (a) (the hold is unchanged by construction). Only `p23` (`t_mixed` lines)
+  and two `held(9,600,002)` surround lines move (off: rev 40 → 42, worst 4 → 5; ticks equal); no case newly
+  incomplete, worst tick ratio 1.000, every family sum and every Amendment 6 (a) and WP-C7 bar as in the reference
+  (the reference's 9,600,004 fill miss of Amendment 21 (d) is unchanged).
+- **Y′-4 pass.** With the field unhashed, all nine golden tests and every checksum pin (`SMALL_BATTLE_27`,
+  `horizon_pocket`, `horizon_wp21` (two), `horizon_wp23`, the default sandbox) pass unchanged; with the encoding the
+  five fixtures and the pins are re-recorded once.
+- **Y′-5 pass** (test seed 9,700,600, once): `held` and `movers`, arms off and catalog, byte-identical to the
+  reference; no case incomplete. The seed is spent.
+
+Numbers: Amendment 23 and Q0273 used; B-430 not used (released); test seed 9,700,600 spent.

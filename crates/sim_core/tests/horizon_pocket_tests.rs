@@ -124,7 +124,7 @@ const POCKET_TOLERANCE: f64 = 0.1;
 /// at WP-C5, whose memory fields add constant default bytes): each
 /// entity's clean-room memory is hashed; behaviour unchanged (the probe with the memory unhashed
 /// at schema 94 reproduces the previous value).
-const SOLVER_CHECKSUM: u64 = 17_013_116_573_128_164_862;
+const SOLVER_CHECKSUM: u64 = 16_542_273_373_544_187_045;
 
 /// The attacker of the scene: radius 0.375, speed 0.1875, range 0.75, push priority 10.
 const ATTACKER: ScratchArchetype = ScratchArchetype {

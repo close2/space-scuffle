@@ -71,7 +71,8 @@ use sim_map::fields::{
 use sim_map::footprint::PlacedFootprint;
 use sim_map::TerrainClass;
 use sim_types::{
-    AttackOrigin, CollisionClass, EntityId, PlayerId, SimAngle, SimScalar, SimVec2, Tick, UnitOrder,
+    AttackOrigin, CliffJumpSpec, CollisionClass, EntityId, PlayerId, SimAngle, SimScalar, SimVec2,
+    Tick, UnitOrder,
 };
 use std::collections::BTreeMap;
 
@@ -93,8 +94,8 @@ use crate::catalog::CleanroomRules;
 use crate::movement::tuning::ABANDONED_TARGET_TICKS;
 use crate::movement::tuning::ARRIVAL_TOUCH_MARGIN;
 use crate::movement::{
-    MotionPolicy, MovementInvariant, MovementLayer, PreparedCast, RouteOutcome, RouteOutcomeKind,
-    SharedMotion, SharedWalk, SharedWalkKind,
+    cliff_jump, MotionPolicy, MovementInvariant, MovementLayer, PreparedCast, RouteOutcome,
+    RouteOutcomeKind, SharedMotion, SharedWalk, SharedWalkKind,
 };
 use crate::world::SimWorld;
 
@@ -152,6 +153,38 @@ const AIR_TERRAIN: u8 = 0;
 /// class `cliff_walls[i]` is `GROUND_TERRAIN + 1 + i`.
 const GROUND_TERRAIN: u8 = 1;
 
+/// What a non-ground route layer is built for (plan Amendment 18, A18-4; Amendment 22 (c)): a
+/// route class, and for a cliff jumper its landing, since its layer walls the cliff seams it
+/// could not land beyond ([`crate::movement::cliff_jump::seam_lands_both_ways`]). A walker's
+/// layer has no landing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct RouteKey {
+    class: TerrainClass,
+    landing: Option<LandingKey>,
+}
+
+/// A cliff jumper's landing: its jump spec and its terrain radius (world units), which decide
+/// where the shipped landing rule admits it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct LandingKey {
+    spec: CliffJumpSpec,
+    terrain_radius: SimScalar,
+}
+
+impl RouteKey {
+    /// The key of a ground body with motion policy `policy` whose archetype's jump spec is
+    /// `jump`: a landing only while the body jumps ([`MotionPolicy::jumps`]).
+    fn of(policy: MotionPolicy, jump: Option<CliffJumpSpec>) -> Self {
+        Self {
+            class: policy.route_class,
+            landing: jump.filter(|_| policy.jumps).map(|spec| LandingKey {
+                spec,
+                terrain_radius: policy.terrain_radius(),
+            }),
+        }
+    }
+}
+
 /// The pipeline's retained state between ticks (module documentation: not hashed).
 #[derive(Debug, Default)]
 pub(crate) struct CleanroomWorkspace {
@@ -166,7 +199,9 @@ pub(crate) struct CleanroomWorkspace {
     // the map's cells like the ground walls), in creation order.
     // Trade-off: A match with walkers pays one more route layer and wall field per class for the
     // rest of the match; a match without pays one catalog scan per tick (`cliff_catalog`).
-    cliff_routes: Vec<(TerrainClass, RouteLayer)>,
+    // A cliff jumper's layer is keyed by its landing too (`RouteKey`, Amendment 22 (c)): one
+    // more layer per distinct jumper (jump spec, terrain radius) present.
+    cliff_routes: Vec<(RouteKey, RouteLayer)>,
     cliff_walls: Vec<(TerrainClass, TrueWalls)>,
     /// Whether the catalog has a cliff mover at all; read once.
     cliff_catalog: Option<bool>,
@@ -344,7 +379,14 @@ fn step_with(
                 (plan, Some(memory))
             }
             (Decision::Steer(_, base), None) => (base, None),
-            (Decision::Done(plan), memory) => (plan, memory),
+            // A decision that does not steer yields to nobody (plan Amendment 23 (b)).
+            (Decision::Done(plan), memory) => (
+                plan,
+                memory.map(|memory| CleanroomMemory {
+                    yielding: None,
+                    ..memory
+                }),
+            ),
         };
         let plan = begin_jump(world, plan);
         if let Some(mut memory) = memory {
@@ -447,7 +489,8 @@ fn prepare(world: &SimWorld, ws: &mut CleanroomWorkspace) -> Result<(), Cleanroo
     if ws.route.is_none() {
         let classes = RadiusClasses::from_radii(ground_terrain_radii(world))
             .map_err(super::route::RouteError::from)?;
-        ws.route = Some(route_layer(world, TerrainClass::GROUND, classes)?);
+        let terrain = WallMask::terrain(&world.map).map_err(super::route::RouteError::from)?;
+        ws.route = Some(route_layer(world, terrain, classes)?);
     }
     prepare_cliff_layers(world, ws, revision)
 }
@@ -466,15 +509,13 @@ fn true_walls(
     })
 }
 
-/// A route layer on the terrain of `class` with the map's resource nodes, for the radius
+/// A route layer on the terrain walls `terrain` with the map's resource nodes, for the radius
 /// classes `classes` and every player slot present.
 fn route_layer(
     world: &SimWorld,
-    class: TerrainClass,
+    mut terrain: WallMask,
     classes: RadiusClasses,
 ) -> Result<RouteLayer, CleanroomError> {
-    let mut terrain =
-        WallMask::terrain_for(&world.map, class).map_err(super::route::RouteError::from)?;
     for node in world.map.resources() {
         if let Some(placed) = node.placed {
             terrain.stamp_footprint(&placed.footprint);
@@ -520,11 +561,13 @@ fn prepare_cliff_layers(
             continue;
         };
         let (route, step) = (policy.route_class, policy.step_class);
-        if !route.is_ground() && !ws.cliff_routes.iter().any(|(c, _)| *c == route) {
-            let classes = RadiusClasses::from_radii(cliff_terrain_radii(world, route))
-                .map_err(super::route::RouteError::from)?;
+        let key = RouteKey::of(
+            policy,
+            arch.capabilities.cliff_traversal.and_then(|t| t.jump),
+        );
+        if !route.is_ground() && !ws.cliff_routes.iter().any(|(k, _)| *k == key) {
             ws.cliff_routes
-                .push((route, route_layer(world, route, classes)?));
+                .push((key, cliff_route_layer(world, policy, key)?));
         }
         if !step.is_ground() && !ws.cliff_walls.iter().any(|(c, _)| *c == step) {
             ws.cliff_walls
@@ -532,6 +575,41 @@ fn prepare_cliff_layers(
         }
     }
     Ok(())
+}
+
+/// The route layer of the non-ground route key `key`, first built for a body of motion policy
+/// `policy`. A walker's layer routes on the class's terrain with the radii of every cliff mover
+/// of the class (A18-4). A jumper's layer has its one terrain radius, and walls each cliff seam
+/// whose canonical crossing the shipped landing rule refuses either way (Amendment 22 (c),
+/// B-426).
+fn cliff_route_layer(
+    world: &SimWorld,
+    policy: MotionPolicy,
+    key: RouteKey,
+) -> Result<RouteLayer, CleanroomError> {
+    let map_error = |e| CleanroomError::from(super::route::RouteError::from(e));
+    let Some(landing) = key.landing else {
+        let classes = RadiusClasses::from_radii(cliff_terrain_radii(world, key.class))
+            .map_err(super::route::RouteError::from)?;
+        let terrain = WallMask::terrain_for(&world.map, key.class).map_err(map_error)?;
+        return route_layer(world, terrain, classes);
+    };
+    let mut fault = None;
+    let terrain = WallMask::terrain_for_with(&world.map, key.class, |seam| {
+        cliff_jump::seam_lands_both_ways(&world.map, policy, &landing.spec, seam).unwrap_or_else(
+            |error| {
+                fault.get_or_insert(error);
+                false
+            },
+        )
+    })
+    .map_err(map_error)?;
+    if let Some(error) = fault {
+        return Err(error.into());
+    }
+    let classes = RadiusClasses::from_radii(vec![landing.terrain_radius])
+        .map_err(super::route::RouteError::from)?;
+    route_layer(world, terrain, classes)
 }
 
 /// Every terrain radius a moving ground body of the catalog can have, in every stance (D-5′).
@@ -1138,11 +1216,13 @@ fn unit_of(
         .get(&body.id)
         .ok_or(CleanroomError::MissingArchetype(body.id))?;
     let policy = policy.ok_or(CleanroomError::MissingArchetype(body.id))?;
-    let layer = layer_of(ws, classes, policy).ok_or(CleanroomError::NoRadiusClass(body.id))?;
     let arch = world
         .catalog
         .get(entity.unit_type_id)
         .map_err(|_| CleanroomError::MissingArchetype(body.id))?;
+    let jump = arch.capabilities.cliff_traversal.and_then(|t| t.jump);
+    let layer =
+        layer_of(ws, classes, policy, jump).ok_or(CleanroomError::NoRadiusClass(body.id))?;
     let stance = world
         .stance_research()
         .entity_motion(&world.catalog, entity, arch)?;
@@ -1171,6 +1251,7 @@ fn layer_of(
     ws: &CleanroomWorkspace,
     classes: &RadiusClasses,
     policy: MotionPolicy,
+    jump: Option<CliffJumpSpec>,
 ) -> Option<Layer> {
     if policy.layer == MovementLayer::Air {
         return Some(Layer::Air);
@@ -1178,10 +1259,8 @@ fn layer_of(
     let (route, class) = if policy.route_class.is_ground() {
         (None, classes.class_of(policy.terrain)?)
     } else {
-        let index = ws
-            .cliff_routes
-            .iter()
-            .position(|(c, _)| *c == policy.route_class)?;
+        let key = RouteKey::of(policy, jump);
+        let index = ws.cliff_routes.iter().position(|(k, _)| *k == key)?;
         let (_, layer) = ws.cliff_routes.get(index)?;
         (Some(index), layer.classes().class_of(policy.terrain)?)
     };

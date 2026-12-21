@@ -2537,8 +2537,10 @@ mod melee_scope_tests {
     /// Re-pinned for checksum schema 98 (plan `2026-12-20-cleanroom-movement` WP-C2, 94 -> 98; again
     /// at WP-C5, whose memory fields add constant default bytes): each
     /// entity's clean-room memory is hashed; behaviour unchanged (the probe with the memory unhashed
-    /// at schema 94 reproduces the previous value).
-    const SMALL_BATTLE_27_CHECKSUM: u64 = 15_524_967_297_091_171_050;
+    /// at schema 94 reproduces the previous value). Re-pinned at plan Amendment 23 (B-425), whose
+    /// remembered yield adds one constant default byte per entity; behaviour unchanged (the probe
+    /// with the yield unhashed reproduces the previous value).
+    const SMALL_BATTLE_27_CHECKSUM: u64 = 5_584_264_346_855_475_876;
 
     /// Ticks test 3 plays.
     const SMALL_BATTLE_27_TICKS: u32 = 200;

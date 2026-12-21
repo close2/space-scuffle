@@ -299,7 +299,7 @@ use std::path::PathBuf;
 /// at WP-C5, whose memory fields add constant default bytes): each
 /// entity's clean-room memory is hashed; behaviour unchanged (the probe with the memory unhashed
 /// at schema 94 reproduces the previous value).
-const DEFAULT_SANDBOX_CHECKSUM: u64 = 15_000_267_115_629_173_621;
+const DEFAULT_SANDBOX_CHECKSUM: u64 = 12_710_435_082_390_476_852;
 
 fn shipped_catalog_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/catalog")

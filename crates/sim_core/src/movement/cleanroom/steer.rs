@@ -48,7 +48,7 @@ use super::arcs::{
 };
 use super::engagement::EngagementField;
 use super::fixed::{length, milli, mul_toward_zero, rotate, scale, CleanroomMathError};
-use super::memory::{CleanroomMemory, CleanroomMode, CommitSide, Episode};
+use super::memory::{CleanroomMemory, CleanroomMode, CommitSide, Episode, YieldWait};
 use super::snapshot::SnapshotBody;
 
 /// Extra clearance when walking round a unit (prototype `margin` 0.06).
@@ -59,6 +59,11 @@ pub const WALK_AROUND_MARGIN: SimScalar = milli(60);
 /// `2026-12-20-cleanroom-movement` Amendment 17, B-414): one second, the stall count after
 /// which the travel layer already treats a unit as stuck at its goal (`tick::travel`).
 pub const YIELD_STALL_TICKS: u16 = 25;
+
+/// The longest a yield lasts, ticks (plan Amendment 23 (b) 4, B-425): twice the stall that
+/// begins one. A yield that reaches it ends and the unit's stall count restarts from zero, so
+/// it must stall a full [`YIELD_STALL_TICKS`] again before it can yield again.
+pub const YIELD_MAX_TICKS: u16 = 2 * YIELD_STALL_TICKS;
 
 /// How far apart, beyond touching (radius sum), a friend still holds a yielding unit
 /// back, world units: the margin a walk-round keeps ([`WALK_AROUND_MARGIN`]) and the clamp's
@@ -316,10 +321,6 @@ pub enum SteerOutcome {
 }
 
 /// What the neighbour scan found.
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "independent findings of one neighbour pass that steer reads in turn, not a state machine"
-)]
 #[derive(Debug, Default)]
 struct Scan {
     speed: SimScalar,
@@ -327,8 +328,30 @@ struct Scan {
     hit_hard: bool,
     arrive: bool,
     adopt_trap: Option<u16>,
-    /// A friend with precedence holds the unit in a standoff ([`yields_to`]).
-    yield_to: bool,
+    /// A friend with precedence holds the unit back ([`yields_to`]): a yield to remember, or a
+    /// hold of a wait the unit began for its own reason.
+    yield_to: Option<Held>,
+}
+
+/// Why a waiting unit waited last tick, as [`yields_to`] reads it (Amendment 23 (b)).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LastWait {
+    /// It did not wait, or its yield reached [`YIELD_MAX_TICKS`]: only a new standoff holds it.
+    Free,
+    /// It waited for its own reason: any touching moving friend of precedence in its run holds
+    /// it (Amendment 17 (b)'s continuation, kept as a hold).
+    Own,
+    /// It yielded to this friend: only that friend renews the yield, while they stand off.
+    Yielded(YieldWait),
+}
+
+/// What holds a unit back this tick.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Held {
+    /// A hold of the unit's own wait; nothing is remembered.
+    Hold,
+    /// A yield, begun or continued, to remember.
+    Yield(YieldWait),
 }
 
 /// Layer 3 for one moving unit (module documentation). `neighbours` are the snapshot bodies
@@ -344,6 +367,7 @@ pub fn steer(
     params: SteerParams,
     arcs: &mut Vec<BlockedArc>,
 ) -> Result<SteerOutcome, CleanroomMathError> {
+    let last = last_wait(memory);
     if unit.field_guided {
         memory.episode = None;
         memory.trap.ticks_left = 0;
@@ -361,7 +385,8 @@ pub fn steer(
     }
     let frame = Frame::new(unit.direction, unit.id.0);
     arcs.clear();
-    let scan = scan_neighbours(unit, memory, neighbours, &frame, params, arcs)?;
+    let stalled = memory.blocked > YIELD_STALL_TICKS;
+    let scan = scan_neighbours(unit, (last, stalled), neighbours, &frame, params, arcs)?;
     if let Some(ticks) = scan.adopt_trap {
         memory.trap.ticks_left = ticks;
         memory.episode = None;
@@ -370,7 +395,11 @@ pub fn steer(
     if scan.arrive {
         return Ok(SteerOutcome::Arrive);
     }
-    if scan.yield_to {
+    if let Some(held) = scan.yield_to {
+        memory.yielding = match held {
+            Held::Hold => None,
+            Held::Yield(wait) => Some(wait),
+        };
         return Ok(SteerOutcome::Wait);
     }
     if scan.hit_any && unit.no_detour {
@@ -465,10 +494,12 @@ fn classify(
     Some((Kind::Soft { pushable: false }, radius, oncoming))
 }
 
-/// The neighbour pass: follow caps, truncated tests, arrival and trap adoption, and the arcs.
+/// The neighbour pass: follow caps, truncated tests, arrival and trap adoption, the yield and
+/// the arcs. `last` is how the unit waited last tick ([`last_wait`]) and `stalled` whether its
+/// stall count exceeds [`YIELD_STALL_TICKS`].
 fn scan_neighbours(
     unit: &SteerUnit,
-    memory: &CleanroomMemory,
+    (last, stalled): (LastWait, bool),
     neighbours: &[SnapshotBody],
     frame: &Frame,
     params: SteerParams,
@@ -523,8 +554,13 @@ fn scan_neighbours(
         if hit {
             scan.hit_any = true;
             scan.hit_hard |= hard;
-            scan.yield_to |=
-                kind == Kind::Soft { pushable: false } && yields_to(unit, memory, o, distance);
+            if matches!(kind, Kind::Soft { pushable: false }) {
+                scan.yield_to = first_hold(
+                    scan.yield_to,
+                    yields_to(unit, (last, stalled), o, distance)?,
+                    last,
+                );
+            }
         }
         let flags = (u8::from(pushable) * PUSHABLE)
             | (u8::from(oncoming) * ONCOMING)
@@ -534,29 +570,92 @@ fn scan_neighbours(
     Ok(scan)
 }
 
-/// Whether `unit` yields to the moving friend `o` that blocks its straight run (Amendment 17,
-/// B-414). Two moving friends that shoulder each other head-on or across cancel in contact; in
-/// a gap a body fits exactly (D-5′: its corridor is a single line) neither can side-step, and
-/// neither opens a Bug episode (no hard body), so neither is ever trapped. The standoff is
-/// broken by precedence: the higher push priority goes first, on a tie the lower entity id.
-/// The unit without precedence yields when both have stalled for more than
-/// [`YIELD_STALL_TICKS`] while touching, and keeps yielding (it waited last tick) as long as
-/// the friend still moves, still touches and still blocks it. A waiting unit is a pushable
-/// body, so the friend shoulders it aside and goes through first; the yielder follows once the
-/// friend no longer blocks its run.
+/// Reads and clears the yield the unit waited in last tick (Amendment 23 (b)): a yield is kept
+/// only across consecutive yielding ticks, so [`steer`] stores it again only if it continues. A
+/// yield that reached [`YIELD_MAX_TICKS`] ends here, and the stall count restarts from zero.
+fn last_wait(memory: &mut CleanroomMemory) -> LastWait {
+    let yielding = memory.yielding.take();
+    if memory.mode != CleanroomMode::Wait {
+        return LastWait::Free;
+    }
+    match yielding {
+        None => LastWait::Own,
+        Some(wait) if wait.waited >= YIELD_MAX_TICKS => {
+            memory.blocked = 0;
+            LastWait::Free
+        }
+        Some(wait) => LastWait::Yielded(wait),
+    }
+}
+
+/// The hold kept when several neighbours hold the unit: the first in scan order, except that
+/// the continued yield to the remembered friend wins over a new one (Amendment 23 (b) 2).
+fn first_hold(found: Option<Held>, next: Option<Held>, last: LastWait) -> Option<Held> {
+    let continued = |held: Option<Held>| match (held, last) {
+        (Some(Held::Yield(wait)), LastWait::Yielded(was)) => wait.friend == was.friend,
+        _ => false,
+    };
+    if found.is_none() || (continued(next) && !continued(found)) {
+        next
+    } else {
+        found
+    }
+}
+
+/// Whether the moving friend `o` that blocks `unit`'s straight run holds it back (Amendment 17,
+/// B-414; Amendments 22 and 23, B-425). Two moving friends that shoulder each other head-on or
+/// across cancel in contact; in a gap a body fits exactly (D-5′: its corridor is a single line)
+/// neither can side-step, and neither opens a Bug episode (no hard body), so neither is ever
+/// trapped. The standoff is broken by precedence: the higher push priority goes first, on a
+/// tie the lower entity id. Only a touching moving friend of precedence holds a unit, then:
+/// - **a yield begins** when both have stalled for more than [`YIELD_STALL_TICKS`] and each
+///   blocks the other's straight run ([`blocks_run_of`]; a follower behind a friend going the
+///   same way does not block it, so a queue is no standoff); the unit remembers the friend;
+/// - **it continues** only toward the remembered friend, while the standoff lasts (each still
+///   in the other's run) and for at most [`YIELD_MAX_TICKS`]: a friend streaming past never
+///   renews it, and it ends once the friend has passed;
+/// - **a hold**: a unit that waited last tick for its own reason (queued, standing, latched,
+///   trapped) stays waiting, remembering nothing.
+///
+/// A waiting unit is a pushable body, so the friend shoulders it aside and goes through first;
+/// the yielder follows once the friend no longer holds it.
 fn yields_to(
     unit: &SteerUnit,
-    memory: &CleanroomMemory,
+    (last, stalled): (LastWait, bool),
     o: &SnapshotBody,
     distance: SimScalar,
-) -> bool {
+) -> Result<Option<Held>, CleanroomMathError> {
     let moving_friend = o.owner == unit.owner && o.mode == CleanroomMode::Move;
     let touching = distance < unit.radius + o.radius + YIELD_CONTACT_MARGIN;
     let precedes = (o.push_priority, std::cmp::Reverse(o.id.0))
         > (unit.push_priority, std::cmp::Reverse(unit.id.0));
-    let standoff = memory.blocked > YIELD_STALL_TICKS && o.blocked > YIELD_STALL_TICKS;
-    let yielding = memory.mode == CleanroomMode::Wait;
-    moving_friend && touching && precedes && (standoff || yielding)
+    if !(moving_friend && touching && precedes) {
+        return Ok(None);
+    }
+    let waited = match last {
+        LastWait::Own => return Ok(Some(Held::Hold)),
+        LastWait::Yielded(wait) if wait.friend == o.id => wait.waited.saturating_add(1),
+        LastWait::Yielded(_) | LastWait::Free => {
+            if !(stalled && o.blocked > YIELD_STALL_TICKS) {
+                return Ok(None);
+            }
+            1
+        }
+    };
+    Ok(blocks_run_of(unit, o)?.then_some(Held::Yield(YieldWait {
+        friend: o.id,
+        waited,
+    })))
+}
+
+/// Whether `unit` lies in the straight run of the friend `o`: the truncated test of
+/// [`scan_neighbours`] from `o` along its intent, at the blocking radius [`classify`] gives a
+/// friend (both radii + [`WALK_AROUND_MARGIN`]). Touching friends only, so the run's reach does
+/// not limit it (Amendment 22 (b)).
+fn blocks_run_of(unit: &SteerUnit, o: &SnapshotBody) -> Result<bool, CleanroomMathError> {
+    let back = unit.position - o.position;
+    let radius = unit.radius + o.radius + WALK_AROUND_MARGIN;
+    Ok(truncated_hit(back, o.intent_direction, radius)?.is_some())
 }
 
 /// Speed matching behind a same-direction friend (CR-§3.3 "Follow", D-ε4).
@@ -1090,6 +1189,104 @@ mod tests {
         // Without a standoff (the friend has not stalled) and without a yield to keep, no wait.
         let mut memory = stalled_memory;
         assert_ne!(run(&u, &mut memory, &[moving])?, SteerOutcome::Wait);
+        Ok(())
+    }
+
+    /// Amendment 22 (B-425): a yield begins only when each friend blocks the other's run. A
+    /// follower behind a stalled friend of precedence going the same way does not yield (the
+    /// friend's run is free of it); a friend crossing its run, whose own run it blocks, is a
+    /// standoff and it yields.
+    #[test]
+    fn a_queue_is_no_standoff_but_a_crossing_is() -> TestResult {
+        let stalled = YIELD_STALL_TICKS + 1;
+        let stalled_memory = CleanroomMemory {
+            mode: CleanroomMode::Move,
+            blocked: stalled,
+            ..CleanroomMemory::default()
+        };
+        let mut u = unit(at(9000, 15000));
+        u.id = EntityId(3);
+        let mut ahead = body(2, 0, at(9700, 15000), CleanroomMode::Move);
+        ahead.intent_direction = SimVec2::X_AXIS;
+        ahead.blocked = stalled;
+        let mut memory = stalled_memory;
+        assert_ne!(run(&u, &mut memory, &[ahead])?, SteerOutcome::Wait);
+        let mut across = body(2, 0, at(9400, 15450), CleanroomMode::Move);
+        across.intent_direction = -SimVec2::Y_AXIS;
+        across.blocked = stalled;
+        let mut memory = stalled_memory;
+        assert_eq!(run(&u, &mut memory, &[across])?, SteerOutcome::Wait);
+        Ok(())
+    }
+
+    /// Amendment 23 (B-425): a yield remembers its friend. It begins in a standoff and stores the
+    /// friend; only that friend renews it, while the standoff lasts and for at most
+    /// [`YIELD_MAX_TICKS`]; a friend streaming past does not; a wait the unit began for its own
+    /// reason is still held by any friend of precedence in its run, remembering nothing.
+    #[test]
+    fn a_yield_remembers_its_friend() -> TestResult {
+        let stalled = YIELD_STALL_TICKS + 1;
+        let mut u = unit(at(9000, 15000));
+        u.id = EntityId(3);
+        let oncoming = |id: u32, blocked: u16| {
+            let mut friend = body(id, 0, at(9700, 15000), CleanroomMode::Move);
+            friend.intent_direction = -SimVec2::X_AXIS;
+            friend.blocked = blocked;
+            friend
+        };
+        let mut ahead = body(2, 0, at(9700, 15000), CleanroomMode::Move);
+        ahead.intent_direction = SimVec2::X_AXIS;
+        ahead.blocked = stalled;
+        let yielding = |friend: u32, waited: u16| CleanroomMemory {
+            mode: CleanroomMode::Wait,
+            yielding: Some(YieldWait {
+                friend: EntityId(friend),
+                waited,
+            }),
+            ..CleanroomMemory::default()
+        };
+        // It begins in a standoff and stores the friend.
+        let mut memory = CleanroomMemory {
+            mode: CleanroomMode::Move,
+            blocked: stalled,
+            ..CleanroomMemory::default()
+        };
+        assert_eq!(
+            run(&u, &mut memory, &[oncoming(2, stalled)])?,
+            SteerOutcome::Wait
+        );
+        assert_eq!(memory.yielding, yielding(2, 1).yielding);
+        // The remembered friend renews it, stalled or not, and the count goes up.
+        let mut memory = yielding(2, 1);
+        assert_eq!(run(&u, &mut memory, &[oncoming(2, 0)])?, SteerOutcome::Wait);
+        assert_eq!(memory.yielding, yielding(2, 2).yielding);
+        // Another friend of precedence in a standoff with it, not stalled, does not.
+        let mut other = oncoming(7, 0);
+        other.push_priority = u.push_priority + 1;
+        let mut memory = yielding(2, 3);
+        assert_ne!(run(&u, &mut memory, &[other])?, SteerOutcome::Wait);
+        assert_eq!(memory.yielding, None);
+        // The remembered friend no longer stands off (the unit is out of its run): it ends.
+        let mut memory = yielding(2, 3);
+        assert_ne!(run(&u, &mut memory, &[ahead])?, SteerOutcome::Wait);
+        assert_eq!(memory.yielding, None);
+        // At the bound it ends, and the stall count restarts, so no new yield begins at once.
+        let mut memory = CleanroomMemory {
+            blocked: stalled,
+            ..yielding(2, YIELD_MAX_TICKS)
+        };
+        assert_ne!(
+            run(&u, &mut memory, &[oncoming(2, stalled)])?,
+            SteerOutcome::Wait
+        );
+        assert_eq!((memory.yielding, memory.blocked), (None, 0));
+        // A wait of the unit's own is held by a friend ahead in its run, remembering nothing.
+        let mut memory = CleanroomMemory {
+            mode: CleanroomMode::Wait,
+            ..CleanroomMemory::default()
+        };
+        assert_eq!(run(&u, &mut memory, &[ahead])?, SteerOutcome::Wait);
+        assert_eq!(memory.yielding, None);
         Ok(())
     }
 

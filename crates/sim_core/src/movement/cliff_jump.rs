@@ -194,6 +194,48 @@ pub(crate) fn plan_jump(
     Ok(lands.then_some(land))
 }
 
+/// How far from a cliff seam's edge the canonical crossing starts beyond the terrain radius,
+/// world units (1/64): a body the ground step stops at the face touches it, within the clamp's
+/// tolerance.
+const SEAM_STANDOFF: SimScalar = SimScalar::from_raw(1 << 26);
+
+/// Whether the cliff seam `seam` (map cells) lands both ways for a jumper of motion policy
+/// `policy` and jump spec `spec` (plan `2026-12-20-cleanroom-movement` Amendment 22 (c),
+/// B-426): from the seam's midpoint, a body standing on either side on the edge's normal, its
+/// centre one terrain radius plus [`SEAM_STANDOFF`] from the edge, jumping straight across
+/// along the normal, is given a landing by [`plan_jump`], the rule the jump itself uses. The
+/// clean-room jumper's route layer walls a seam that fails either way, so its route never aims
+/// across a cliff it could not land beyond.
+///
+/// # Errors
+/// An unrepresentable vector operation.
+pub(crate) fn seam_lands_both_ways(
+    map: &SimMap,
+    policy: MotionPolicy,
+    spec: &CliffJumpSpec,
+    seam: sim_map::fields::CliffSeam,
+) -> Result<bool, MovementMathError> {
+    let (x, y) = (
+        SimScalar::from_num(seam.cell.0),
+        SimScalar::from_num(seam.cell.1),
+    );
+    let half = SimScalar::HALF;
+    let (mid, normal) = if seam.neighbour.0 > seam.cell.0 {
+        (SimVec2::new(x + SimScalar::ONE, y + half), SimVec2::X_AXIS)
+    } else {
+        (SimVec2::new(x + half, y + SimScalar::ONE), SimVec2::Y_AXIS)
+    };
+    let back = policy.terrain_radius().saturating_add(SEAM_STANDOFF);
+    for side in [normal, -normal] {
+        let from = checked_vec_add(mid, checked_vec_scale(side, -back)?)?;
+        let toward = checked_vec_add(from, checked_vec_scale(side, spec.max_span)?)?;
+        if plan_jump(map, policy, spec, from, toward)?.is_none() {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 /// Advances `jump` of `entity` by one tick with `spec` (D-6): holds still in the pauses, flies
 /// `flight_speed` toward the landing point (the last flight tick lands exactly), counts the
 /// move-out down; then moves to the next phase when the current one ends. Returns the jump to
@@ -640,6 +682,45 @@ mod tests {
             None,
             "into a structure"
         );
+        Ok(())
+    }
+
+    /// Amendment 22 (c) of plan `2026-12-20-cleanroom-movement` (B-426): a straight one-level
+    /// seam lands both ways (up and down); a seam whose upper landing a structure covers does
+    /// not, and one away from it still does.
+    #[test]
+    fn a_seam_lands_both_ways_unless_a_landing_is_refused() -> TestResult {
+        use sim_map::fields::CliffSeam;
+        let mut world = crate::test_support::world(cliff(1)?, 1);
+        let (kind, spec) = jumper(&world)?;
+        let id = world.spawn_unit(kind, PlayerId(0), at(5.5, 10.6))?;
+        let policy = policy_of(&world, id)?;
+        let seam = |x: u32| CliffSeam {
+            cell: (x, 11),
+            neighbour: (x, 12),
+        };
+        assert!(seam_lands_both_ways(&world.map, policy, &spec, seam(5))?);
+        let structure = world
+            .catalog
+            .archetypes()
+            .find(|a| {
+                matches!(
+                    a.shape,
+                    ShapeKind::BuildingDome {
+                        footprint_w: 2,
+                        footprint_h: 2,
+                        ..
+                    }
+                )
+            })
+            .map(|a| a.unit_type_id)
+            .ok_or("a 2 × 2 structure")?;
+        world.spawn_structure(structure, PlayerId(1), 5, 12)?;
+        assert!(
+            !seam_lands_both_ways(&world.map, policy, &spec, seam(5))?,
+            "the upper landing is under a structure"
+        );
+        assert!(seam_lands_both_ways(&world.map, policy, &spec, seam(12))?);
         Ok(())
     }
 

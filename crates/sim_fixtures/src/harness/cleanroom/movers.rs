@@ -266,11 +266,12 @@ fn walk_cliff(p: &Params, types: &TypeTable) -> Result<Scene, HarnessError> {
 
 /// The jumpers' starts and goals on the canyon (world units, the decoded map's y): up one level
 /// (1 → 2), down one (2 → 1), up two (1 → 3), down two (3 → 1), up one (2 → 3), and down one
-/// twice (3 → 2 → 1). The first leg runs along row 27, not row 26: row 26 meets the level-2
-/// block's south-west convex corner, whose bevel refuses every landing, and a clean-room jumper
-/// routed straight at it stands at the face (B-426, recorded with that leg as its reproduction).
+/// twice (3 → 2 → 1). The first leg runs along row 26, where it meets the level-2 block's
+/// south-west convex corner, whose bevel refuses every landing straight ahead: the regression of
+/// B-426 (plan `2026-12-20-cleanroom-movement` Amendment 22 (c)), where the jumper's route must
+/// lead it along the face to a seam it can land beyond.
 const CANYON_LEGS: [((f64, f64), (f64, f64)); 6] = [
-    ((23.5, 27.5), (31.5, 27.5)),
+    ((23.5, 26.5), (31.5, 26.5)),
     ((33.5, 27.5), (42.5, 27.5)),
     ((26.5, 35.5), (31.5, 35.5)),
     ((31.5, 37.5), (40.5, 37.5)),

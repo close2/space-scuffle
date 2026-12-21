@@ -615,3 +615,76 @@ fn terrain_for_walls_follow_the_class_step() {
         "cliff edges and clips were checked: {checked:?}"
     );
 }
+
+/// A cliff jumper's route walls (plan `2026-12-20-cleanroom-movement` Amendment 22 (c), B-426):
+/// `WallMask::terrain_for_with` passes the predicate exactly the cardinal edges that ground
+/// walls and the class opens (each once); accepting every seam gives `terrain_for`, refusing
+/// every seam walls every straight edge ground walls, and refusing one seam walls that edge's
+/// points and no point the class's own walls leave open elsewhere.
+#[test]
+fn terrain_for_with_walls_exactly_the_refused_seams() {
+    use sim_map::fields::{CliffSeam, WallMask};
+    let steps = i64::from(sim_map::fields::FINE_STEPS_PER_CELL);
+    let mut refused_any = false;
+    for (name, map) in maps() {
+        for class in CLASSES.into_iter().filter(|c| !c.is_ground()) {
+            let open = WallMask::terrain_for(&map, class).expect("invariant: the lattice fits");
+            let mut seen = Vec::new();
+            let all = WallMask::terrain_for_with(&map, class, |seam| {
+                seen.push(seam);
+                true
+            })
+            .expect("invariant: the lattice fits");
+            assert_eq!(all, open, "{name}: {class:?} accepting every seam");
+            let mut expected = Vec::new();
+            for y in 0..map.height() {
+                for x in 0..map.width() {
+                    let cell = (x, y);
+                    if !map.terrain_step_is_connected(cell, cell) {
+                        continue;
+                    }
+                    for neighbour in [(x + 1, y), (x, y + 1)] {
+                        if neighbour.0 < map.width()
+                            && neighbour.1 < map.height()
+                            && map.terrain_step_is_connected(neighbour, neighbour)
+                            && map.terrain_step_is_connected_in(class, cell, neighbour)
+                            && !map.terrain_step_is_connected(cell, neighbour)
+                        {
+                            expected.push(CliffSeam { cell, neighbour });
+                        }
+                    }
+                }
+            }
+            seen.sort_by_key(|s| (s.cell.1, s.cell.0, s.neighbour.1, s.neighbour.0));
+            expected.sort_by_key(|s| (s.cell.1, s.cell.0, s.neighbour.1, s.neighbour.0));
+            assert_eq!(seen, expected, "{name}: {class:?} seams offered");
+            let Some(&victim) = expected.first() else {
+                continue;
+            };
+            let one = WallMask::terrain_for_with(&map, class, |seam| seam != victim)
+                .expect("invariant: the lattice fits");
+            let lattice = one.lattice();
+            let (cx, cy) = (i64::from(victim.cell.0), i64::from(victim.cell.1));
+            let on_edge = |qx: i64, qy: i64| {
+                if victim.neighbour.0 > victim.cell.0 {
+                    qx == (cx + 1) * steps && (cy * steps..=(cy + 1) * steps).contains(&qy)
+                } else {
+                    qy == (cy + 1) * steps && (cx * steps..=(cx + 1) * steps).contains(&qx)
+                }
+            };
+            for qy in 0..i64::from(lattice.height()) {
+                for qx in 0..i64::from(lattice.width()) {
+                    let index = lattice.index(qx, qy).expect("invariant: on the lattice");
+                    let expect = open.is_wall(index) || on_edge(qx, qy);
+                    assert_eq!(
+                        one.is_wall(index),
+                        expect,
+                        "{name}: {class:?} point ({qx}, {qy})"
+                    );
+                }
+            }
+            refused_any = true;
+        }
+    }
+    assert!(refused_any, "some fixture offers a cliff seam");
+}

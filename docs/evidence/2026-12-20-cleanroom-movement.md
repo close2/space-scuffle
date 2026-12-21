@@ -1732,3 +1732,76 @@ All 18 `cleanroom_*` test files pass, and `golden_replay_tests` 9/9 pass unchang
 With the yield (`steer::yields_to`) switched off by a temporary switch, the scene gives exactly 3,847 ticks, rev 617, worst 13,
 maxOv 0.728 and 400/400. `big_fog` does not change. So the yield alone causes it. This fix does not touch the scene (no
 enemies; byte-identical), and the scene is recorded as B-425.
+
+## 13. B-425 and B-426 (branch `cleanroom-wp15`, plan Amendment 22)
+
+Reference: the release harness built at `cleanroom-int` `28aa465a`. Each set ran once per arm (`--jobs 4`); raw lines in
+`~/scratch/cleanroom-wp15/` (`base/`, `after/` round 1, `after2/` round 2, `b426/` Z-6, `seed-*` and `seed2-*` the test
+seeds, `trace*/` the temporary traces).
+
+### 13.1 Trace before the fix (B-425)
+
+`big_choke`, arm off, temporary print in `steer::yields_to`: 3,860 ticks, worst 24, maxOv 0.857 (the register's
+figures). 3,380 yielding unit-ticks, 75 starts. By the friend's intent against the unit's and whether the unit blocks
+the friend's own run: same way, not mutual 2,639; same way, mutual 640; across, not mutual 34; across, mutual 67;
+head-on 0. Most of the yielding is a follower behind a friend ahead in the queue.
+
+### 13.2 Round 1 (frozen build `a1612a03`)
+
+| Check | Result |
+|---|---|
+| Z-1 | **miss**: `big_choke` off 3,862 ticks, worst 30, maxOv 0.889, 400/400 (catalog: worst 16, maxOv 0.850; reference 17 / 0.614) |
+| Z-2, Z-3, Z-4 | pass: `dev`, `p23`, `tricky` and the five validation seeds byte-identical to the reference in off, catalog and split |
+| Z-5 | pass: `m_jump_canyon` with the row-26 leg 6/6 arrive, 7 jumps (`Horizon` 7), 0 bad landings, 45 ticks; M-1 to M-7 pass in every arm; no other `movers` line moves |
+| Z-6 | pass: B-426 alone, arm off: `dev`, `p23`, `tricky`, five validation seeds and `big` byte-identical |
+| Z-7 | seed 9,700,500 once: `held` byte-identical (off, catalog); `movers` M-1 to M-7 pass |
+| goldens | all pass unchanged |
+
+Trace of the miss (temporary prints of yields, waits and per-unit reversals): yielding falls to 746 unit-ticks with 21
+starts. The worst unit, entity 152, begins one yield to entity 106 (dot 0.14, a crossing) at tick 1,112 and waits 78
+ticks, its wait renewed by eleven different friends streaming past; 28 of its 30 reversals (ticks 1,123–1,187) fall
+inside the wait.
+
+### 13.3 Round 2 (frozen build `5489db34`, reverted)
+
+| Check | Result |
+|---|---|
+| Z-1 | **miss**: `big_choke` off 3,852 ticks, worst 24, maxOv 0.634; catalog 3,851 / 24 / 0.689 |
+| Z-2 | pass: four `t_mixed` cases 14/14, `bigWentAround` 0, `wallPen` ≤ 0.024 (off, catalog) |
+| Z-3 | **miss**: `held(9600003)` surround seed 633873 ends with `stillMoving` 7 (cap 2; reference 1) in off, catalog and split; worst 53 (reference 42). Family sums pass, worst tick ratio 1.080 (`dev` surround mortal, off). Bars (`bars.py`, `c7bars.py`) all pass on every set and arm |
+| Z-4 | pass: `enemyOv` 0.000 (catalog, split) |
+| Z-5 | pass: `movers` byte-identical to round 1 |
+| Z-7′ | seed 9,700,501 once: `held` no case newly incomplete, worst ratio 1.00; `movers` M-1 to M-7 pass (off, catalog) |
+
+Round 1 is kept (plan Amendment 22 (g)).
+
+## 14. B-425 cause 2: the yield remembers its friend (branch `cleanroom-wp16`, plan Amendment 23)
+
+Reference: Amendment 22's round-1 lines (`~/scratch/cleanroom-wp15/after/`, harness at `a1612a03`). Frozen build
+`63c2d55d`; each set once per arm (`--jobs 4`); raw lines in `~/scratch/cleanroom-wp16/` (`after/`, `seed-*`,
+`t1/` and `t2/` the temporary traces, `bars.txt`).
+
+### 14.1 Why round 2 broke `held(9,600,003)` surround seed 633,873 (round-1 tree, arm off)
+
+| `yields_to` true | mutual | not mutual |
+|---|---|---|
+| after a wait of the unit's own (hold starts) | 107 | 9 |
+| continuing such a hold | 220 | 44 |
+| a yield begun in the case | 0 | 0 |
+
+Every continuation in the case is a hold of a wait the unit began for its own reason; round 2's standoff test cut the
+53 non-mutual ones.
+
+### 14.2 Frozen build
+
+| Check | Result |
+|---|---|
+| Y′-1 | **miss**: `big_choke` off 3,861 ticks, worst 23, maxOv 0.870, 400/400 (catalog 3,849 / 22 / 0.872) |
+| Y′-2 | pass: four `t_mixed` cases 14/14, `bigWentAround` 0, `wallPen` ≤ 0.024 (off, catalog) |
+| Y′-3 | pass: only `p23` and two `held(9600002)` surround lines move; worst tick ratio 1.000; family sums and bars as the reference |
+| Y′-4 | pass: goldens and pins unchanged with the field unhashed; re-recorded with it |
+| Y′-5 | seed 9,700,600 once: `held` and `movers` (off, catalog) byte-identical to the reference |
+
+Trace of Y′-1 (temporary prints): 117 yielding unit-ticks in 55 yields (longest 12, none at the bound, no hold);
+the worst unit, entity 4, has 23 reversals over ticks 1,160–3,489 and 12 yield ticks, one reversal within two ticks
+of a yield.
