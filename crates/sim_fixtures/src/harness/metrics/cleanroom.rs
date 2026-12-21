@@ -719,6 +719,27 @@ pub fn sample_world(
         .collect()
 }
 
+/// The `run.js` mode of a sampled unit: attacking when in its band or anchored, then holding
+/// (front order `HoldPosition`), idle (no order), waiting (only the clean-room pipeline writes
+/// its wait mode; other pipelines leave it idle) or moving.
+fn mode_of(
+    attacking: bool,
+    front: Option<&UnitOrder>,
+    cleanroom: sim_core::movement::cleanroom::memory::CleanroomMode,
+) -> Mode {
+    if attacking {
+        Mode::Attack
+    } else if matches!(front, Some(UnitOrder::HoldPosition)) {
+        Mode::Hold
+    } else if front.is_none() {
+        Mode::Idle
+    } else if cleanroom == sim_core::movement::cleanroom::memory::CleanroomMode::Wait {
+        Mode::Wait
+    } else {
+        Mode::Move
+    }
+}
+
 fn sample_unit(world: &SimWorld, id: EntityId, walls: &Walls, gave_up: bool) -> Sample {
     let to_f64 = super::to_f64;
     let dead = Sample {
@@ -774,25 +795,13 @@ fn sample_unit(world: &SimWorld, id: EntityId, walls: &Walls, gave_up: bool) -> 
         ))
     });
     let idle = front.is_none();
-    let hold = matches!(front, Some(UnitOrder::HoldPosition));
     let in_range = target.is_some_and(|(_, d, band, _)| d <= band + 1e-9);
     // The clean-room pipeline anchors with the prototype's 0.02 slack beyond the band
     // (`pursue()`); its own mode decides, as `run.js` reads `u.mode`. Other pipelines leave the
     // clean-room mode idle.
     let anchored =
         entity.cleanroom.mode == sim_core::movement::cleanroom::memory::CleanroomMode::Attack;
-    let mode = if in_range || anchored {
-        Mode::Attack
-    } else if hold {
-        Mode::Hold
-    } else if idle {
-        Mode::Idle
-    } else if entity.cleanroom.mode == sim_core::movement::cleanroom::memory::CleanroomMode::Wait {
-        // Only the clean-room pipeline writes this mode; other pipelines leave it idle.
-        Mode::Wait
-    } else {
-        Mode::Move
-    };
+    let mode = mode_of(in_range || anchored, front, entity.cleanroom.mode);
     let goal = match front {
         Some(UnitOrder::Move { target } | UnitOrder::AttackMove { target }) => {
             Some(super::point(*target))
