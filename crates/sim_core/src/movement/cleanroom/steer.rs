@@ -276,6 +276,10 @@ pub enum SteerOutcome {
 }
 
 /// What the neighbour scan found.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent findings of one neighbour pass that steer reads in turn, not a state machine"
+)]
 #[derive(Debug, Default)]
 struct Scan {
     speed: SimScalar,
