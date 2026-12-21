@@ -22,3 +22,13 @@ keeps its hover (Idle) or flight (Walk) look while it heals; the HUD's order lin
 ## Answer
 
 (b) Generate now: a small media package generates and bakes the one clip before anything else (owner, 2026-12-21).
+
+## Resolution
+
+2026-12-21, branch `media-q0238`, plan [`2026-12-16-heal-and-repair`](../../plans/2026-12-16-heal-and-repair.md)
+**Amendment 3**: built as answered, at no cost. The media pipeline had already delivered the clip and its plate set
+(media commit `81b17f12`, one subject, the beam at range), so no paid generation ran. `import-handin` recorded it in
+`docs/evidence/veo/ledger.jsonl`; the shuttle's atlas was re-baked whole from media commit `239df1a4` at its recorded
+16 frames per state (Idle and Walk pixel-identical) and now authors Attack; `audit-media --strict` and
+`verify-media --rebake --gpu-exact` pass. Every mobile healer now publishes and shows Attack while it restores
+(`UnitArchetype::can_ever_show_attack`). No interim placeholder stood for the clip.

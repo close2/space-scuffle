@@ -552,7 +552,7 @@ stand-in, and an interim placeholder needs the owner's grant, so the scope narro
   audit entry or atlas state is asked for.
 - The player view still names each healer's target (the order line), so the heal is visible in the HUD.
 
-**Owner question.** [Q0238](../questions/open/0238-repair-shuttle-attack-clip.md), non-blocking: generate the
+**Owner question.** [Q0238](../questions/closed/0238-repair-shuttle-attack-clip.md), non-blocking: generate the
 shuttle's Attack clip from its existing prompt; once its atlas authors Attack, a follow-up adds healers to the
 `Attack` row of the published set. Default (a): wait for the media pipeline's next batch.
 
@@ -592,3 +592,30 @@ record as host noise and no longer stop the build. No code changed.
 **For later plans.** A speed bar of the S-4 kind ("the throughput benchmark loses more than N %") is, from this decision on, an `Ir`-per-tick
 bar measured by callgrind on the scenarios the plan names, plus the 25 ticks/s floor check on the wall-clock run; a plan states its bar that
 way. The method (driver, per-tick differencing, scripts) is in evidence §3.3 and `~/scratch/heal-build/cg/`.
+
+## Amendment 3 (2026-12-21, Q0238 (b)): the Repair Shuttle shows its heal
+
+**Owner decision (Q0238 (b), 2026-12-21).** Generate and bake the shuttle's Attack clip now, before anything else, and
+let every healer show Attack while it restores (the follow-up Amendment 1 deferred).
+
+**The clip.** Nothing new was generated or paid for: the media pipeline had already delivered the clip and its plate set
+in media commit `81b17f12` (`raw/videos_g3/repair_shuttle_attack.mp4`, Flow `/animate`, Omni 1.2 Flash, 720p, 4 s, the
+grey `repair_shuttle_idle` keyframe as start and end; one subject, the upper emitter's emerald beam at range; the first
+attempt was rejected there because a beam ran to the bottom edge). `import-handin` recorded it (one
+`external_downloaded` line, cost 0), and `bake-unit-videos` baked the identity whole from media commit `239df1a4` with
+plate sets `fc95fd4254d1c814` (Idle), `64ca3956e611260d` (Walk) and `379f8f71dfc0e1a3` (Attack).
+
+**Frames.** The atlas keeps its recorded budget of 16 frames per state (flipbook-media-memory plan A2.1: agents re-bake
+no atlas to 48 frames; the owner does). Idle and Walk are pixel-identical to the shipped atlas; Attack adds 16 frames
+(48 layers, BC7 KTX2 10.0 MiB on the GPU). `verify-media --rebake --gpu-exact` re-bakes it byte for byte.
+
+**The rule.** `UnitArchetype::can_ever_heal` (an ability whose effect is a healer) joins the gates of
+`sim_core::archetype_gates`; `can_ever_show_attack` = can ever move and (can ever be armed or can ever heal). The
+baker's `publishable_actions` publishes `Attack` by it, and `shows_attack_while_healing` is it, so both layers still
+answer from one definition and every mobile healer (the Welder Drone, the Repair Shuttle) shows its Attack clip while it
+restores in reach. `RenderSnapshot` is not part of the checksum: no battle outcome, golden or schema changes. No beam
+is drawn in code (charter §1.2).
+
+**Tests.** `heal_repair_tests::a_restoring_healer_shows_its_attack_state` now expects `Attack` for both healers;
+`archetype_gates` unit tests cover an unarmed healer and stripping its healer ability; `published_actions` checks
+that every mobile healer publishes `Attack`.
