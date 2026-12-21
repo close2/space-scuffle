@@ -60,6 +60,91 @@ pub struct TypeSpec {
     pub life: f64,
     /// Push priority.
     pub priority: u8,
+    /// Terrain radius below the collision radius, world units (plan Amendment 11 (b): the
+    /// prototype's `tr`, the `hulk` types); `None` = the collision radius.
+    #[serde(default)]
+    pub terrain_radius: Option<f64>,
+    /// The terrain radius of the type's catalog analogue (5.0.14 `InnerRadius`), used by the
+    /// P-2 arm `trSplit` ([`Arms::terrain_split`]); `None` = unchanged.
+    #[serde(default)]
+    pub split_terrain_radius: Option<f64>,
+    /// The locomotion of the type's catalog analogue, used by the P-3 arm `catalog`
+    /// ([`Arms::locomotion`]); `None` = the arm leaves the type as it is.
+    #[serde(default)]
+    pub loco: Option<LocoSpec>,
+    /// Whether the type flies (catalog `mover_type: Air`; plan Amendment 18, the `movers` set).
+    #[serde(default)]
+    pub air: bool,
+    /// The type's cliff traversal (catalog capability `cliff_traversal`); `None` = none.
+    #[serde(default)]
+    pub cliff: Option<CliffSpec>,
+    /// The type's weapon strafe `(loiter_radius, loiter_inner_radius)`, world units edge to edge
+    /// (catalog weapon field `strafe`); `None` = none.
+    #[serde(default)]
+    pub strafe: Option<(f64, f64)>,
+}
+
+/// A test type's cliff traversal: the catalog capability's numbers (plan
+/// `2026-12-10-cliff-walkers-and-jumpers` D-1), the jump in catalog units.
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+pub struct CliffSpec {
+    /// The largest cliff-level step crossed.
+    pub step: u8,
+    /// The jump of a jumper; `None` = a walker.
+    #[serde(default)]
+    pub jump: Option<JumpSpec>,
+}
+
+/// A jumper's jump, catalog units (world units, world units per tick, ticks).
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+pub struct JumpSpec {
+    /// Initiate range up.
+    pub initiate_range_up: f64,
+    /// Initiate range down.
+    pub initiate_range_down: f64,
+    /// Largest span.
+    pub max_span: f64,
+    /// Land adjustment up.
+    pub land_adjustment_up: f64,
+    /// Land adjustment down.
+    pub land_adjustment_down: f64,
+    /// Flight speed, world units per tick.
+    pub flight_speed: f64,
+    /// Pre-launch pause, ticks.
+    pub pre_launch_ticks: u32,
+    /// Post-land pause, ticks.
+    pub post_land_ticks: u32,
+    /// Move-out, ticks.
+    pub move_out_ticks: u32,
+    /// Apex clearance, world units.
+    pub apex_clearance: f64,
+}
+
+/// A test type's catalog locomotion (plan Amendment 12, the prototype's `type.loco`): catalog
+/// units, per tick.
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+pub struct LocoSpec {
+    /// Hull rate, degrees per tick.
+    pub turn: f64,
+    /// Whether the hull faces a step before the unit takes it.
+    #[serde(default)]
+    pub turn_before_move: bool,
+    /// Acceleration, world units per tick².
+    pub acceleration: f64,
+    /// Deceleration, world units per tick².
+    pub deceleration: f64,
+    /// Lateral rate (B-92), world units per tick²; `None` = unset.
+    #[serde(default)]
+    pub lateral: Option<f64>,
+}
+
+/// The measurement arms a scene's types are built under (plan Amendments 11 (b), 12).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Arms {
+    /// The P-3 arm `catalog`: each type's [`LocoSpec`].
+    pub locomotion: bool,
+    /// The P-2 arm `trSplit`: each type's [`TypeSpec::split_terrain_radius`].
+    pub terrain_split: bool,
 }
 
 /// The fixture file's document.
@@ -97,7 +182,8 @@ impl TypeTable {
     ///
     /// # Errors
     /// [`HarnessError::World`] when it does not parse, a name repeats, or a value is not finite or
-    /// out of range (radius and speed positive, the others not negative).
+    /// out of range (radius positive, the others not negative; speed 0 is a target that never
+    /// moves).
     pub fn from_ron_str(text: &str) -> Result<Self, HarnessError> {
         let file: TypeFile =
             ron::from_str(text).map_err(|e| HarnessError::World(format!("types: {e}")))?;
@@ -113,7 +199,6 @@ impl TypeTable {
             ];
             let valid = values.iter().all(|v| v.is_finite() && *v >= 0.0)
                 && spec.radius > 0.0
-                && spec.speed > 0.0
                 && spec.life > 0.0;
             if !valid {
                 return Err(HarnessError::World(format!(
@@ -151,6 +236,22 @@ impl TypeTable {
     pub fn iter(&self) -> impl Iterator<Item = &TypeSpec> {
         self.types.iter()
     }
+
+    /// The name of the first type, in fixture order, that `capable` accepts: scenes choose
+    /// their flyers, walkers and jumpers by capability, never by name (plan Amendment 18 (d)
+    /// item 7).
+    ///
+    /// # Errors
+    /// [`HarnessError::Scene`] when no type has the capability.
+    pub fn first_with(&self, capable: impl Fn(&TypeSpec) -> bool) -> Result<&str, HarnessError> {
+        self.types
+            .iter()
+            .find(|spec| capable(spec))
+            .map(|spec| spec.name.as_str())
+            .ok_or(HarnessError::Scene(
+                "the type fixture has no type with a capability a scene needs",
+            ))
+    }
 }
 
 impl TypeSpec {
@@ -165,22 +266,58 @@ impl TypeSpec {
     /// its hit points (the row's own unless a scene overrides it).
     #[must_use]
     pub fn unit_ron(&self, slug: &str, id: u16, faction: &str, sight: f64, life: f64) -> String {
+        self.unit_ron_with(slug, id, faction, (sight, life), Arms::default())
+    }
+
+    /// [`Self::unit_ron`] under the measurement `arms`: `(sight, life)` as there.
+    #[must_use]
+    pub fn unit_ron_with(
+        &self,
+        slug: &str,
+        id: u16,
+        faction: &str,
+        (sight, life): (f64, f64),
+        arms: Arms,
+    ) -> String {
         let speed = self.speed / TICKS_PER_SECOND;
-        let acceleration = self.acceleration * ACCELERATION_PER_PROTOTYPE_UNIT;
+        let mut acceleration = self.acceleration * ACCELERATION_PER_PROTOTYPE_UNIT;
+        let mut deceleration = acceleration;
+        let mut turn = TURN_RATE_DEG_PER_TICK;
+        let mut extra: Vec<String> = Vec::new();
+        if let Some(loco) = self.loco.filter(|_| arms.locomotion) {
+            acceleration = loco.acceleration;
+            deceleration = loco.deceleration;
+            turn = loco.turn;
+            // A unit that never moves may not turn before moving (catalog validation).
+            if loco.turn_before_move && self.speed > 0.0 {
+                extra.push("turn_before_move: true, ".to_owned());
+            }
+            if let Some(lateral) = loco.lateral {
+                extra.push(format!("lateral_acceleration: Some({lateral:?}), "));
+            }
+        }
+        let split = self.split_terrain_radius.filter(|_| arms.terrain_split);
+        if let Some(terrain) = split.or(self.terrain_radius) {
+            extra.push(format!("terrain_radius: Some({terrain:?}), "));
+        }
         let weapon = if self.range > 0.0 {
             self.weapon_ron()
         } else {
             "None".to_owned()
         };
+        let mover = if self.air { "Air" } else { "Ground" };
+        if let Some(cliff) = self.cliff {
+            extra.push(format!("capabilities: {}, ", cliff.capabilities_ron()));
+        }
         format!(
             r#"(slug: "{slug}", unit_type_id: {id}, faction: "{faction}", display_name: "{slug}",
             lore: "Test type of the clean-room scenes.", sc2_analogue: "None",
             showcase_hero: false, showcase_order: None, shape: UnitSphere, silhouette: LightProngs,
-            mover_type: Ground, attributes: (bits: 1), max_hp: {life:?}, max_shields: 0.0,
+            mover_type: {mover}, attributes: (bits: 1), max_hp: {life:?}, max_shields: 0.0,
             max_energy: 0.0, start_energy: 0.0, life_armor: 0.0, shield_armor: 0.0,
             hp_regen_per_tick: 0.0, shield_regen_per_tick: 0.0, energy_regen_per_tick: 0.0,
-            max_speed: {speed:?}, acceleration: {acceleration:?}, deceleration: {acceleration:?},
-            turn_rate_deg_per_tick: {TURN_RATE_DEG_PER_TICK:?}, collision_radius: {radius:?},
+            max_speed: {speed:?}, acceleration: {acceleration:?}, deceleration: {deceleration:?},
+            turn_rate_deg_per_tick: {turn:?}, {extra}collision_radius: {radius:?},
             separation_radius: {radius:?}, push_priority: {priority}, sight_radius: {sight:?},
             scan_range: {acquisition:?}, attack_target_priority: 20, primary_weapon: Either,
             acquire_tie_break: Closest, mineral_cost: 50, gas_cost: 0, supply_cost: 0,
@@ -188,6 +325,7 @@ impl TypeSpec {
             radius = self.radius,
             priority = self.priority,
             acquisition = self.acquisition,
+            extra = extra.concat(),
         )
     }
 
@@ -202,11 +340,75 @@ impl TypeSpec {
             strike_interval_ticks: 0, period_ticks: {period}, damage_point_ticks: 1,
             backswing_ticks: 0, random_delay_ticks: (0.0, 0.0), splash: None,
             projectile_speed: None, weapon_class: None, upgrade_bonus_per_level: 0.0,
-            bonus_upgrade_per_level: 0.0, melee: {melee}))"#,
+            bonus_upgrade_per_level: 0.0, melee: {melee}{strafe}))"#,
             range = self.range,
             damage = self.damage,
             period = self.cooldown.max(1),
             melee = self.melee(),
+            strafe = self
+                .strafe
+                .map_or_else(String::new, |(outer, inner)| format!(
+                    ", allowed_movement: Moving, strafe: Some((loiter_radius: {outer:?}, \
+                 loiter_inner_radius: {inner:?}))"
+                )),
+        )
+    }
+
+    /// Whether the type flies and has a ranged weapon without a strafe (the `movers` set's
+    /// flyer, chosen by capability).
+    #[must_use]
+    pub fn is_ranged_flyer(&self) -> bool {
+        self.air && self.strafe.is_none() && self.range > 0.0 && !self.melee()
+    }
+
+    /// Whether the type's weapon strafes.
+    #[must_use]
+    pub const fn is_strafer(&self) -> bool {
+        self.strafe.is_some()
+    }
+
+    /// Whether the type walks over cliffs of `step` levels (a walker, no jump).
+    #[must_use]
+    pub fn is_walker_of(&self, step: u8) -> bool {
+        self.cliff
+            .is_some_and(|c| c.step == step && c.jump.is_none())
+    }
+
+    /// Whether the type jumps cliffs.
+    #[must_use]
+    pub fn is_jumper(&self) -> bool {
+        self.cliff.is_some_and(|c| c.jump.is_some())
+    }
+}
+
+impl CliffSpec {
+    /// The archetype capabilities row carrying this traversal.
+    fn capabilities_ron(self) -> String {
+        let jump = self.jump.map_or_else(
+            || "None".to_owned(),
+            |j| {
+                format!(
+                    "Some((initiate_range_up: {:?}, initiate_range_down: {:?}, max_span: {:?}, \
+                     land_adjustment_up: {:?}, land_adjustment_down: {:?}, flight_speed: {:?}, \
+                     pre_launch_ticks: {}, post_land_ticks: {}, move_out_ticks: {}, \
+                     apex_clearance: {:?}))",
+                    j.initiate_range_up,
+                    j.initiate_range_down,
+                    j.max_span,
+                    j.land_adjustment_up,
+                    j.land_adjustment_down,
+                    j.flight_speed,
+                    j.pre_launch_ticks,
+                    j.post_land_ticks,
+                    j.move_out_ticks,
+                    j.apex_clearance,
+                )
+            },
+        );
+        format!(
+            "(overclock: None, harvester: None, is_resource_dropoff: false, \
+             cliff_traversal: Some((max_level_step: {}, jump: {jump})))",
+            self.step
         )
     }
 }
@@ -221,7 +423,10 @@ mod tests {
         let names: Vec<&str> = table.iter().map(|t| t.name.as_str()).collect();
         assert_eq!(
             names,
-            ["runner", "blade", "rifle", "lancer", "brute", "dummy", "post", "slow"]
+            [
+                "runner", "blade", "rifle", "lancer", "brute", "dummy", "post", "slow", "hulk50",
+                "hulk75", "worker", "wing", "striker", "strider", "hopper"
+            ]
         );
         let runner = table.get("runner").expect("invariant: listed above");
         assert!((runner.radius - 0.375).abs() < 1e-12);
@@ -318,7 +523,11 @@ mod tests {
         )
         .expect("invariant: every test type is a valid catalog row");
         let fixture = moving_ground_radii(&fixture_units);
-        assert_eq!(fixture.len(), table.iter().count());
+        // Every moving ground type (the stationary `dummy` and the flyers have no route class).
+        assert_eq!(
+            fixture.len(),
+            table.iter().filter(|t| t.speed > 0.0 && !t.air).count()
+        );
         for (source, radii) in [("shipped catalog", &shipped), ("fixture", &fixture)] {
             let rounded: Vec<&str> = radii
                 .iter()

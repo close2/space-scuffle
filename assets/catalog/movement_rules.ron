@@ -75,8 +75,9 @@
 //   unit, and the largest round fraction whose full margin needs no more than 5r of far clearance.
 //   Honoured under the Horizon pipeline only; absent reads 0 (the uniform margin).
 // - `pipeline: Cleanroom` (plan `docs/plans/2026-12-20-cleanroom-movement.md` D-1): the five-layer
-//   clean-room pipeline; it needs the `cleanroom` section below. Until its work package WP-C5
-//   builds the layers, a tick under it reports a movement diagnostic and moves no unit.
+//   clean-room pipeline; it needs the `cleanroom` section below. Built for ground units on
+//   Move, AttackMove, AttackTarget, Hold and Stop (WP-C5); other orders and air units are
+//   reported as movement diagnostics and stand until WP-C6/WP-C7. Not the default.
 //
 // `cleanroom` (optional; required when `pipeline` is Cleanroom): the product rules of the
 // clean-room pipeline (plan `docs/plans/2026-12-20-cleanroom-movement.md` §5.2, sanctioned
@@ -92,6 +93,10 @@
 //   (one cell of the quarter-unit fine grid).
 // - `look_ahead_milli` (prototype `look` 3.0): the distance within which steering considers
 //   neighbours, in thousandths of a world unit. 1 to 65535.
+// - `retarget_period_ticks` (prototype `retarget`, 8): a ranged unit with an acquired target that
+//   has not fired yet repeats its target choice every this many ticks. 1 to 250.
+// - `retarget_margin_milli` (prototype 0.5): it switches only to an enemy at least this much nearer
+//   (edge distance), in thousandths of a world unit. 0 to 65535.
 // Validated at load: iterations >= 1, 0 < dead_band_permille < moving_overlap_permille < 1000,
 // side_horizon_factor >= 1, iterations <= crowd_iterations <= 1000, crowd_depth >= 1 and
 // open_corner_margin_permille <= 1000.
@@ -121,5 +126,7 @@
         anchored_slide_mobility_permille: 300,
         anchored_slide_milli_per_tick: 40,
         look_ahead_milli: 3000,
+        retarget_period_ticks: 8,
+        retarget_margin_milli: 500,
     ),
 )

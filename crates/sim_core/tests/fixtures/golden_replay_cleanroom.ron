@@ -1,0 +1,51 @@
+// Golden lockstep replay under the clean-room movement pipeline (plan
+// 2026-12-20-cleanroom-movement WP-C5, §4.2, §10: "the determinism jobs run a golden replay with
+// `Cleanroom` from WP-C5 on"). The world is the default arena with the shipped catalog; only the
+// movement rules' `contact.pipeline` is replaced by `Cleanroom` (`pipeline: "cleanroom"`). The
+// script uses only what WP-C5 builds: ground units on Move, AttackMove, Hold Position and Stop,
+// so the replay reports no diagnostic. It exercises the route layer (fields round the arena's
+// terrain, group spots), steering among friends and enemies, contact and the clamp, and a fight
+// in which units die. Recorded 2026-12-20 on branch cleanroom-wp7 at checksum schema 98.
+(
+    checksum_schema: 99,
+    pipeline: Some("cleanroom"),
+    seed: 0xC1EA_2005,
+    total_ticks: 1000,
+    checkpoint_interval: 50,
+    squads: [
+        (name: "blue_infantry", player: 0, slug: "pulse_bot", count: 12, origin: (18, 10), columns: 6),
+        (name: "blue_armor", player: 0, slug: "rhino_beetle", count: 3, origin: (24, 6), columns: 3),
+        (name: "red_psi", player: 1, slug: "psi_grey", count: 10, origin: (40, 48), columns: 5),
+    ],
+    research: [],
+    structures: [],
+    orders: [
+        (tick: 5, squads: ["blue_infantry", "blue_armor"], order: AttackMove(32, 46)),
+        (tick: 40, squads: ["red_psi"], order: AttackMove(32, 20)),
+        (tick: 400, squads: ["blue_armor"], order: Move(20, 12)),
+        (tick: 600, squads: ["red_psi"], order: HoldPosition),
+        (tick: 800, squads: ["red_psi", "blue_infantry"], order: Stop),
+    ],
+    checksums: [
+        0x5af10396d986fb06,
+        0xe76af2e831ea84c3,
+        0x7c64605804ced4a4,
+        0xdfcd807edea9e3d4,
+        0xded0b01e3fba9bad,
+        0xfa322f891dde05bf,
+        0x7d9c98b7d1e81f10,
+        0x0dcfaee42645b8d1,
+        0xa5ed0fe8c9b67977,
+        0x920d48bb6b475235,
+        0xa0e7254ea3aba298,
+        0x701c346bb4a40d93,
+        0x808a20eb5e3ffa9e,
+        0x9a483948ec9ee100,
+        0xf6b7118a7f253c08,
+        0x059d5da08dae3f96,
+        0xd44e500ba86f8851,
+        0x5f3178fd85fd00d4,
+        0xa41de816585598b7,
+        0x2ba6f8821201c63f,
+    ],
+)

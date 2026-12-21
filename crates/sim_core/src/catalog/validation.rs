@@ -884,6 +884,9 @@ impl UnitArchetypeDef {
             ));
         }
         self.validate_terrain_radius()?;
+        if let Some(lateral) = self.lateral_acceleration {
+            positive(&self.slug, "lateral_acceleration", lateral)?;
+        }
         self.validate_hull_turning()?;
         self.validate_regeneration_delays()?;
         self.validate_weapons()?;
@@ -3889,6 +3892,55 @@ mod tests {
             }
         }
         assert!(others > 0);
+        Ok(())
+    }
+
+    /// Plan `2026-12-19-lateral-acceleration-and-separation` T-1: the shipped lateral rates load,
+    /// a row without one reads unbounded, and a zero, negative or non-finite rate is refused.
+    #[test]
+    fn a_lateral_acceleration_is_read_and_must_be_positive(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        use sim_types::SimScalar;
+        let text = include_str!("../../../../assets/catalog/units.ron");
+        let shipped = load_units(text)?;
+        let bounded = shipped
+            .archetypes()
+            .filter(|u| u.default_locomotion.lateral_acceleration.is_some())
+            .count();
+        assert!(bounded > 0, "the shipped catalog sets lateral rates");
+        assert!(shipped
+            .archetypes()
+            .filter_map(|u| u.default_locomotion.lateral_acceleration)
+            .all(|rate| rate > SimScalar::ZERO));
+        let first = text
+            .lines()
+            .find(|l| l.trim_start().starts_with("lateral_acceleration: Some("))
+            .ok_or("a shipped lateral rate")?;
+        let without = text.replacen(first, "", 1);
+        let loaded = load_units(&without)?;
+        let unbounded = loaded
+            .archetypes()
+            .filter(|u| u.default_locomotion.lateral_acceleration.is_none())
+            .count();
+        let shipped_unbounded = shipped.archetypes().count() - bounded;
+        assert_eq!(
+            unbounded,
+            shipped_unbounded + 1,
+            "omitted reads as unbounded"
+        );
+        let indent = &first[..first.len() - first.trim_start().len()];
+        for value in ["0.0", "-0.1", "NaN", "inf", "1e-30"] {
+            let edited = text.replacen(
+                first,
+                &format!("{indent}lateral_acceleration: Some({value}),"),
+                1,
+            );
+            assert_eq!(
+                rejected_load_field(load_units(&edited)),
+                "lateral_acceleration",
+                "{value}"
+            );
+        }
         Ok(())
     }
 

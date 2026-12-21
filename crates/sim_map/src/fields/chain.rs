@@ -47,7 +47,9 @@ pub struct ChainAim {
 
 /// Walks `costs` downhill from point `start` for at most `max_cells` steps and returns the
 /// farthest point of the first visible run, seen from world position `from` by a disc of
-/// `clearance` (1/64 world units) on `walls` (module invariants).
+/// `clearance` (1/64 world units) on `walls` (module invariants). A chain point that lacks the
+/// clearance beside a crest is traced to, and aimed at, its crest midpoint
+/// ([`WallDistanceField::passage_position`]).
 #[must_use]
 pub fn downhill_aim(
     costs: &CostField,
@@ -57,11 +59,10 @@ pub fn downhill_aim(
     clearance: i32,
     max_cells: u32,
 ) -> ChainAim {
-    let lattice = costs.lattice();
     let mut point = start;
     let mut aim = ChainAim {
         point: start,
-        aim: lattice.position(start),
+        aim: walls.passage_position(start, clearance),
         visible: false,
         walked: 0,
     };
@@ -72,7 +73,7 @@ pub fn downhill_aim(
         point = next;
         aim.walked = step + 1;
         if step % 2 == 1 || step < 2 {
-            let target = lattice.position(point);
+            let target = walls.passage_position(point, clearance);
             if sphere_trace(walls, from, target, clearance) == Trace::Clear {
                 aim.point = point;
                 aim.aim = target;

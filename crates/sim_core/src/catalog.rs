@@ -2379,6 +2379,9 @@ pub(crate) struct StanceLocomotionDef {
     /// Radius against terrain; omitted, the archetype's collision radius.
     #[serde(default)]
     terrain_radius: Option<f32>,
+    /// Lateral rate per tick squared (5.0.14 `LateralAcceleration`); omitted, unbounded.
+    #[serde(default)]
+    lateral_acceleration: Option<f32>,
 }
 
 /// A mode's landing as authored in RON (D-6): world units and channel ticks.
@@ -2478,6 +2481,9 @@ impl UnitModeSpecDef {
                     terrain_radius: SimScalar::from_f32_lossy(
                         motion.terrain_radius.unwrap_or(collision_radius),
                     ),
+                    lateral_acceleration: motion
+                        .lateral_acceleration
+                        .map(SimScalar::from_f32_lossy),
                 }
             }),
             landing: self.landing.map(|landing| LandingSpec {
@@ -3212,6 +3218,12 @@ struct UnitArchetypeDef {
     /// `collision_radius` and on a ground mover (plan `2026-11-18-inner-radius` D-1, D-2).
     #[serde(default)]
     terrain_radius: Option<f32>,
+    /// The friction-circle bound of the unit's own motion, world units per tick squared
+    /// (5.0.14 `LateralAcceleration`; plan `2026-12-19-lateral-acceleration-and-separation`
+    /// D-1, D-2); omitted means unbounded (5.0.14 leaves it unset). Validation requires it
+    /// finite and strictly positive when present.
+    #[serde(default)]
+    lateral_acceleration: Option<f32>,
     separation_radius: f32,
     push_priority: u8,
     sight_radius: f32,
@@ -3620,6 +3632,7 @@ impl UnitArchetypeDef {
             terrain_radius: SimScalar::from_f32_lossy(
                 self.terrain_radius.unwrap_or(self.collision_radius),
             ),
+            lateral_acceleration: self.lateral_acceleration.map(SimScalar::from_f32_lossy),
         }
     }
 
@@ -4056,6 +4069,7 @@ fn structure_locomotion(terrain_radius: SimScalar) -> StanceLocomotion {
         stationary_turn_rate: SimAngle::ZERO,
         turn_before_move: false,
         terrain_radius,
+        lateral_acceleration: None,
     }
 }
 impl StructureArchetypeDef {

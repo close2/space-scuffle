@@ -89,6 +89,8 @@
             collision_radius: 0.375,
             // Terrain radius, StarCraft II min(InnerRadius, Radius): 5.0.14 InnerRadius 0.3125 (voidmulti UnitData:1528; liberty:4745 0.375); Radius 0.375. Blizzard 5.0.13 patch notes: worker inner radius 0.375 to 0.3125.
             terrain_radius: Some(0.3125),
+            // 5.0.14 SCV LateralAcceleration 46 (liberty:4733) × 0.003136 per tick² (plan 2026-12-19-lateral-acceleration-and-separation §2).
+            lateral_acceleration: Some(0.14426),
             separation_radius: 0.45,
             // 5.0.14 UnitData: PushPriority 10 (CUnit default, core:59; not overridden).
             push_priority: 10,
@@ -229,6 +231,8 @@
             turn_rate_deg_per_tick: 55.99,
             collision_radius: 0.375,
             // No terrain_radius: 5.0.14 InnerRadius 0.375 (liberty UnitData:4839) equals Radius (plan 2026-11-18-inner-radius §2.2).
+            // 5.0.14 Marine LateralAcceleration 46.0625 (liberty:4823) × 0.003136 per tick² (plan 2026-12-19-lateral-acceleration-and-separation §2).
+            lateral_acceleration: Some(0.14445),
             separation_radius: 0.45,
             // 5.0.14 UnitData: PushPriority 10 (CUnit default, core:59; not overridden).
             push_priority: 10,
@@ -349,6 +353,8 @@
             turn_rate_deg_per_tick: 55.99,
             collision_radius: 0.5,
             // No terrain_radius: 5.0.14 InnerRadius 0.625 (liberty UnitData:7197) is above Radius 0.5, so it has no effect (plan 2026-11-18-inner-radius §2.2).
+            // 5.0.14 Roach LateralAcceleration 46.0625 (liberty:7189) × 0.003136 per tick² (plan 2026-12-19-lateral-acceleration-and-separation §2).
+            lateral_acceleration: Some(0.14445),
             separation_radius: 0.65,
             // 5.0.14 UnitData: PushPriority 10 (CUnit default, core:59; not overridden).
             push_priority: 10,
@@ -508,6 +514,8 @@
             collision_radius: 0.5,
             // Terrain radius, StarCraft II min(InnerRadius, Radius): 5.0.14 InnerRadius 0.375 (liberty UnitData:3186); Radius 0.5 (class default).
             terrain_radius: Some(0.375),
+            // 5.0.14 Zealot LateralAcceleration 46.0625 (liberty:3180) × 0.003136 per tick² (plan 2026-12-19-lateral-acceleration-and-separation §2).
+            lateral_acceleration: Some(0.14445),
             separation_radius: 0.6,
             // 5.0.14 UnitData: PushPriority 10 (CUnit default, core:59; not overridden).
             push_priority: 10,
@@ -617,6 +625,8 @@
             stationary_turn_rate_deg_per_tick: Some(40.32),
             collision_radius: 0.875,
             // No terrain_radius: 5.0.14 InnerRadius 0.875 (liberty UnitData:5096) equals Radius (plan 2026-11-18-inner-radius §2.2).
+            // 5.0.14 SiegeTank LateralAcceleration 64 (liberty:5078) × 0.003136 per tick² (plan 2026-12-19-lateral-acceleration-and-separation §2).
+            lateral_acceleration: Some(0.20070),
             separation_radius: 0.85,
             // 5.0.14 UnitData: PushPriority 10 (CUnit default, core:59; not overridden).
             push_priority: 10,
@@ -790,6 +800,7 @@
             deceleration: 0.010192,
             turn_rate_deg_per_tick: 84.0,
             collision_radius: 0.625,
+            // lateral_acceleration unset: 5.0.14 Phoenix sets no LateralAcceleration (plan 2026-12-19-lateral-acceleration-and-separation §2).
             separation_radius: 0.7,
             // 5.0.14 UnitData: PushPriority 10 (CUnit default, core:59; not overridden).
             push_priority: 10,
@@ -962,6 +973,8 @@
             collision_radius: 0.5625,
             // Terrain radius, StarCraft II min(InnerRadius, Radius): 5.0.14 InnerRadius 0.375 (liberty UnitData:11016); Radius 0.5625.
             terrain_radius: Some(0.375),
+            // 5.0.14 Marauder LateralAcceleration 69.125 (liberty:10970) × 0.003136 per tick² (plan 2026-12-19-lateral-acceleration-and-separation §2).
+            lateral_acceleration: Some(0.21678),
             separation_radius: 0.6,
             // 5.0.14 UnitData: PushPriority 10 (CUnit default, core:59; not overridden).
             push_priority: 10,
@@ -1053,6 +1066,8 @@
             turn_rate_deg_per_tick: 55.99,
             collision_radius: 0.375,
             // No terrain_radius: 5.0.14 InnerRadius 0.375 (liberty UnitData:4912) equals Radius (plan 2026-11-18-inner-radius §2.2).
+            // 5.0.14 Reaper LateralAcceleration 46.0625 (liberty:4893) × 0.003136 per tick² (plan 2026-12-19-lateral-acceleration-and-separation §2).
+            lateral_acceleration: Some(0.14445),
             separation_radius: 0.45,
             // 5.0.14 UnitData: PushPriority 10 (CUnit default, core:59; not overridden).
             push_priority: 10,
@@ -1163,6 +1178,8 @@
             turn_rate_deg_per_tick: 55.99,
             collision_radius: 0.375,
             // No terrain_radius: 5.0.14 InnerRadius 0.375 (liberty UnitData:5007) equals Radius (plan 2026-11-18-inner-radius §2.2).
+            // 5.0.14 Ghost LateralAcceleration 46.0625 (liberty:4992) × 0.003136 per tick² (plan 2026-12-19-lateral-acceleration-and-separation §2).
+            lateral_acceleration: Some(0.14445),
             separation_radius: 0.45,
             // 5.0.14 UnitData: PushPriority 10 (CUnit default, core:59; not overridden).
             push_priority: 10,
@@ -1280,6 +1297,8 @@
             collision_radius: 0.625,
             // Terrain radius, StarCraft II min(InnerRadius, Radius): 5.0.14 InnerRadius 0.5 (liberty UnitData:11570); Radius 0.625.
             terrain_radius: Some(0.5),
+            // 5.0.14 Hellion LateralAcceleration 46 (liberty:11553) × 0.003136 per tick² (plan 2026-12-19-lateral-acceleration-and-separation §2).
+            lateral_acceleration: Some(0.14426),
             separation_radius: 0.6,
             // 5.0.14 UnitData: PushPriority 10 (CUnit default, core:59; not overridden).
             push_priority: 10,
@@ -1392,6 +1411,8 @@
             stationary_turn_rate_deg_per_tick: Some(40.32),
             collision_radius: 1.0,
             // No terrain_radius: 5.0.14 InnerRadius 1.0 (void UnitData:1406) equals Radius (plan 2026-11-18-inner-radius §2.2).
+            // 5.0.14 Thor LateralAcceleration 46.0625 (liberty:5212) × 0.003136 per tick² (plan 2026-12-19-lateral-acceleration-and-separation §2).
+            lateral_acceleration: Some(0.14445),
             separation_radius: 1.0,
             // 5.0.14 UnitData: PushPriority 10 (CUnit default, core:59; not overridden).
             push_priority: 10,
@@ -1633,6 +1654,7 @@
             deceleration: 0.008232,
             turn_rate_deg_per_tick: 55.99,
             collision_radius: 0.75,
+            // lateral_acceleration unset: 5.0.14 VikingFighter sets no LateralAcceleration (plan 2026-12-19-lateral-acceleration-and-separation §2).
             separation_radius: 0.7,
             // 5.0.14 UnitData: PushPriority 10 (CUnit default, core:59; not overridden).
             push_priority: 10,
@@ -1736,6 +1758,8 @@
                         turn_rate_deg_per_tick: 40.32,
                         stationary_turn_rate_deg_per_tick: Some(55.99),
                         terrain_radius: Some(0.375),
+                        // lateral_acceleration unset: 5.0.14 VikingAssault sets no LateralAcceleration
+                        // (plan 2026-12-19-lateral-acceleration-and-separation §2, Q0259 item 1).
                     )),
                     // AssaultMode IgnorePlacement 0 within CollideRange 3.75; the Mover section's Delay 0.533
                     // and Duration 1.2 s: the glide from 9.518 to 30.946 ticks (liberty AbilData:1410-1430).
@@ -1847,6 +1871,8 @@
             deceleration: 0.007056,
             turn_rate_deg_per_tick: 55.99,
             collision_radius: 0.75,
+            // 5.0.14 Medivac LateralAcceleration 1000 (void:1489) × 0.003136 per tick² (plan 2026-12-19-lateral-acceleration-and-separation §2).
+            lateral_acceleration: Some(3.13600),
             separation_radius: 0.7,
             // 5.0.14 UnitData: PushPriority 10 (CUnit default, core:59; not overridden).
             push_priority: 10,
@@ -1974,6 +2000,7 @@
             deceleration: 0.010976,
             turn_rate_deg_per_tick: 84.0,
             collision_radius: 0.75,
+            // lateral_acceleration unset: 5.0.14 Liberator sets no LateralAcceleration (plan 2026-12-19-lateral-acceleration-and-separation §2).
             separation_radius: 0.7,
             // 5.0.14 UnitData: PushPriority 10 (CUnit default, core:59; not overridden).
             push_priority: 10,
@@ -2216,6 +2243,7 @@
             deceleration: 0.010192,
             turn_rate_deg_per_tick: 84.0,
             collision_radius: 0.75,
+            // lateral_acceleration unset: 5.0.14 Banshee sets no LateralAcceleration (plan 2026-12-19-lateral-acceleration-and-separation §2).
             separation_radius: 0.7,
             // 5.0.14 UnitData: PushPriority 10 (CUnit default, core:59; not overridden).
             push_priority: 10,
@@ -2356,6 +2384,7 @@
             deceleration: 0.006272,
             turn_rate_deg_per_tick: 55.99,
             collision_radius: 0.625,
+            // lateral_acceleration unset: 5.0.14 Raven sets no LateralAcceleration (plan 2026-12-19-lateral-acceleration-and-separation §2).
             separation_radius: 0.7,
             // 5.0.14 UnitData: PushPriority 10 (CUnit default, core:59; not overridden).
             push_priority: 10,
@@ -2417,6 +2446,8 @@
             collision_radius: 0.375,
             // Terrain radius, StarCraft II min(InnerRadius, Radius): 5.0.14 InnerRadius 0.3125 (voidmulti UnitData:1287; liberty:3085 0.375); Radius 0.375. Blizzard 5.0.13 patch notes: worker inner radius 0.375 to 0.3125.
             terrain_radius: Some(0.3125),
+            // 5.0.14 Probe LateralAcceleration 46 (liberty:3076) × 0.003136 per tick² (plan 2026-12-19-lateral-acceleration-and-separation §2).
+            lateral_acceleration: Some(0.14426),
             separation_radius: 0.45,
             // 5.0.14 UnitData: PushPriority 10 (CUnit default, core:59; not overridden).
             push_priority: 10,
@@ -2522,6 +2553,8 @@
             collision_radius: 0.625,
             // Terrain radius, StarCraft II min(InnerRadius, Radius): 5.0.14 InnerRadius 0.5 (liberty UnitData:3975); Radius 0.625.
             terrain_radius: Some(0.5),
+            // 5.0.14 Stalker LateralAcceleration 46 (liberty:3965) × 0.003136 per tick² (plan 2026-12-19-lateral-acceleration-and-separation §2).
+            lateral_acceleration: Some(0.14426),
             separation_radius: 0.6,
             // 5.0.14 UnitData: PushPriority 10 (CUnit default, core:59; not overridden).
             push_priority: 10,
@@ -2657,6 +2690,8 @@
             collision_radius: 0.5,
             // Terrain radius, StarCraft II min(InnerRadius, Radius): 5.0.14 InnerRadius 0.375 (liberty UnitData:11395); Radius 0.5 (class default).
             terrain_radius: Some(0.375),
+            // 5.0.14 Sentry LateralAcceleration 46 (liberty:11305) × 0.003136 per tick² (plan 2026-12-19-lateral-acceleration-and-separation §2).
+            lateral_acceleration: Some(0.14426),
             separation_radius: 0.45,
             // 5.0.14 UnitData: PushPriority 10 (CUnit default, core:59; not overridden).
             push_priority: 10,
@@ -2746,6 +2781,8 @@
             collision_radius: 0.5,
             // Terrain radius, StarCraft II min(InnerRadius, Radius): 5.0.14 InnerRadius 0.375 (void UnitData:3233); Radius 0.5 (class default).
             terrain_radius: Some(0.375),
+            // 5.0.14 Adept LateralAcceleration 46.0625 (void:3202) × 0.003136 per tick² (plan 2026-12-19-lateral-acceleration-and-separation §2).
+            lateral_acceleration: Some(0.14445),
             separation_radius: 0.45,
             // 5.0.14 UnitData: PushPriority 10 (CUnit default, core:59; not overridden).
             push_priority: 10,
@@ -2834,6 +2871,8 @@
             turn_rate_deg_per_tick: 55.99,
             collision_radius: 0.375,
             // No terrain_radius: 5.0.14 InnerRadius 0.375 (liberty UnitData:3268) equals Radius (plan 2026-11-18-inner-radius §2.2).
+            // 5.0.14 HighTemplar LateralAcceleration 46 (liberty:3260) × 0.003136 per tick² (plan 2026-12-19-lateral-acceleration-and-separation §2).
+            lateral_acceleration: Some(0.14426),
             separation_radius: 0.45,
             // 5.0.14 UnitData: PushPriority 10 (CUnit default, core:59; not overridden).
             push_priority: 10,
@@ -2956,6 +2995,8 @@
             turn_rate_deg_per_tick: 55.99,
             collision_radius: 0.375,
             // No terrain_radius: 5.0.14 InnerRadius 0.375 (liberty UnitData:3362) equals Radius (plan 2026-11-18-inner-radius §2.2).
+            // 5.0.14 DarkTemplar LateralAcceleration 46.0625 (liberty:3355) × 0.003136 per tick² (plan 2026-12-19-lateral-acceleration-and-separation §2).
+            lateral_acceleration: Some(0.14445),
             separation_radius: 0.45,
             // 5.0.14 UnitData: PushPriority 10 (CUnit default, core:59; not overridden).
             push_priority: 10,
@@ -3081,6 +3122,7 @@
             collision_radius: 0.75,
             // Terrain radius, StarCraft II min(InnerRadius, Radius): 5.0.14 InnerRadius 0.5 (liberty UnitData:10746); Radius 0.75.
             terrain_radius: Some(0.5),
+            // lateral_acceleration unset: 5.0.14 Immortal sets no LateralAcceleration (plan 2026-12-19-lateral-acceleration-and-separation §2).
             separation_radius: 0.7,
             // 5.0.14 UnitData: PushPriority 10 (CUnit default, core:59; not overridden).
             push_priority: 10,
@@ -3193,6 +3235,8 @@
             collision_radius: 1.0,
             // Terrain radius, StarCraft II min(InnerRadius, Radius): 5.0.14 InnerRadius 0.5625 (liberty UnitData:4053); Radius 1.0.
             terrain_radius: Some(0.5625),
+            // 5.0.14 Colossus LateralAcceleration 46.0625 (liberty:4044) × 0.003136 per tick² (plan 2026-12-19-lateral-acceleration-and-separation §2).
+            lateral_acceleration: Some(0.14445),
             separation_radius: 1.0,
             // 5.0.14 UnitData: PushPriority 10 (CUnit default, core:59; not overridden).
             push_priority: 10,
@@ -3313,6 +3357,7 @@
             deceleration: 0.006664,
             turn_rate_deg_per_tick: 40.32,
             collision_radius: 0.5,
+            // lateral_acceleration unset: 5.0.14 Observer sets no LateralAcceleration (plan 2026-12-19-lateral-acceleration-and-separation §2).
             separation_radius: 0.45,
             // 5.0.14 UnitData: PushPriority 10 (CUnit default, core:59; not overridden).
             push_priority: 10,
@@ -3415,6 +3460,8 @@
             deceleration: 0.008232,
             turn_rate_deg_per_tick: 40.32,
             collision_radius: 0.875,
+            // 5.0.14 WarpPrism LateralAcceleration 57 (liberty:3826) × 0.003136 per tick² (plan 2026-12-19-lateral-acceleration-and-separation §2).
+            lateral_acceleration: Some(0.17875),
             separation_radius: 0.7,
             // 5.0.14 UnitData: PushPriority 10 (CUnit default, core:59; not overridden).
             push_priority: 10,
@@ -3501,6 +3548,7 @@
             deceleration: 0.006272,
             turn_rate_deg_per_tick: 55.99,
             collision_radius: 1.0,
+            // lateral_acceleration unset: 5.0.14 VoidRay sets no LateralAcceleration (plan 2026-12-19-lateral-acceleration-and-separation §2).
             separation_radius: 0.7,
             // 5.0.14 UnitData: PushPriority 10 (CUnit default, core:59; not overridden).
             push_priority: 10,
@@ -3636,6 +3684,8 @@
             // 5.0.14 Carrier Radius 1.25, SeparationRadius 1.25 (liberty UnitData:3491-3492); plan
             // 2026-11-28-carrier-interceptors D-1.
             collision_radius: 1.25,
+            // 5.0.14 Carrier LateralAcceleration 46.0625 (liberty:3484) × 0.003136 per tick² (plan 2026-12-19-lateral-acceleration-and-separation §2).
+            lateral_acceleration: Some(0.14445),
             separation_radius: 1.25,
             // 5.0.14 UnitData: PushPriority 10 (CUnit default, core:59; not overridden).
             push_priority: 10,
@@ -3799,6 +3849,7 @@
             turn_rate_deg_per_tick: 55.99,
             // Radius 0.25, SeparationRadius 0.25 (:3565-3566).
             collision_radius: 0.25,
+            // lateral_acceleration unset: 5.0.14 Interceptor sets no LateralAcceleration (plan 2026-12-19-lateral-acceleration-and-separation §2).
             separation_radius: 0.25,
             push_priority: 10,
             // Sight 7 (:3581).
@@ -3963,6 +4014,8 @@
             collision_radius: 0.375,
             // Terrain radius, StarCraft II min(InnerRadius, Radius): 5.0.14 InnerRadius 0.3125 (voidmulti UnitData:523; liberty:7050 0.375); Radius 0.375. Blizzard 5.0.13 patch notes: worker inner radius 0.375 to 0.3125.
             terrain_radius: Some(0.3125),
+            // 5.0.14 Drone LateralAcceleration 46.0625 (liberty:7042) × 0.003136 per tick² (plan 2026-12-19-lateral-acceleration-and-separation §2).
+            lateral_acceleration: Some(0.14445),
             separation_radius: 0.45,
             // 5.0.14 UnitData: PushPriority 10 (CUnit default, core:59; not overridden).
             push_priority: 10,
@@ -4111,6 +4164,8 @@
             turn_rate_deg_per_tick: 55.99,
             collision_radius: 0.375,
             // No terrain_radius: 5.0.14 InnerRadius is unset (liberty UnitData:7563); read as Radius until Q0087 is answered (plan D-4) (plan 2026-11-18-inner-radius §2.2).
+            // 5.0.14 Zergling LateralAcceleration 46.0625 (liberty:7555) × 0.003136 per tick² (plan 2026-12-19-lateral-acceleration-and-separation §2).
+            lateral_acceleration: Some(0.14445),
             separation_radius: 0.45,
             // 5.0.14 UnitData: PushPriority 10 (CUnit default, core:59; not overridden).
             push_priority: 10,
@@ -4271,6 +4326,8 @@
             turn_rate_deg_per_tick: 55.99,
             collision_radius: 0.375,
             // No terrain_radius: 5.0.14 InnerRadius 0.375 (liberty UnitData:9322) equals Radius (plan 2026-11-18-inner-radius §2.2).
+            // 5.0.14 Baneling LateralAcceleration 46.0625 (liberty:9312) × 0.003136 per tick² (plan 2026-12-19-lateral-acceleration-and-separation §2).
+            lateral_acceleration: Some(0.14445),
             separation_radius: 0.45,
             // 5.0.14 UnitData: PushPriority 10 (CUnit default, core:59; not overridden).
             push_priority: 10,
@@ -4479,6 +4536,8 @@
             collision_radius: 0.75,
             // Terrain radius, StarCraft II min(InnerRadius, Radius): 5.0.14 InnerRadius 0.5 (liberty UnitData:1019); Radius 0.75.
             terrain_radius: Some(0.5),
+            // 5.0.14 Ravager LateralAcceleration 46.0625 (liberty:996) × 0.003136 per tick² (plan 2026-12-19-lateral-acceleration-and-separation §2).
+            lateral_acceleration: Some(0.14445),
             separation_radius: 0.6,
             // 5.0.14 UnitData: PushPriority 10 (CUnit default, core:59; not overridden).
             push_priority: 10,
@@ -4625,6 +4684,8 @@
             collision_radius: 0.625,
             // Terrain radius, StarCraft II min(InnerRadius, Radius): 5.0.14 InnerRadius 0.375 (liberty UnitData:7685); Radius 0.625.
             terrain_radius: Some(0.375),
+            // 5.0.14 Hydralisk LateralAcceleration 46 (liberty:7677) × 0.003136 per tick² (plan 2026-12-19-lateral-acceleration-and-separation §2).
+            lateral_acceleration: Some(0.14426),
             separation_radius: 0.6,
             // 5.0.14 UnitData: PushPriority 10 (CUnit default, core:59; not overridden).
             push_priority: 10,
@@ -4824,6 +4885,8 @@
             collision_radius: 0.9375,
             // Terrain radius, StarCraft II min(InnerRadius, Radius): 5.0.14 InnerRadius 0.5 (void UnitData:755; liberty:741 was 0.375); Radius 0.9375.
             terrain_radius: Some(0.5),
+            // 5.0.14 LurkerMP LateralAcceleration 46.0625 (liberty:715) × 0.003136 per tick² (plan 2026-12-19-lateral-acceleration-and-separation §2).
+            lateral_acceleration: Some(0.14445),
             separation_radius: 0.7,
             // 5.0.14 UnitData: PushPriority 10 (CUnit default, core:59; not overridden).
             push_priority: 10,
@@ -4986,6 +5049,7 @@
             deceleration: 0.010976,
             turn_rate_deg_per_tick: 84.0,
             collision_radius: 0.5,
+            // lateral_acceleration unset: 5.0.14 Mutalisk sets no LateralAcceleration (plan 2026-12-19-lateral-acceleration-and-separation §2).
             separation_radius: 0.6,
             // 5.0.14 UnitData: PushPriority 10 (CUnit default, core:59; not overridden).
             push_priority: 10,
@@ -5143,6 +5207,7 @@
             deceleration: 0.009408,
             turn_rate_deg_per_tick: 55.99,
             collision_radius: 0.625,
+            // lateral_acceleration unset: 5.0.14 Corruptor sets no LateralAcceleration (plan 2026-12-19-lateral-acceleration-and-separation §2).
             separation_radius: 0.7,
             // 5.0.14 UnitData: PushPriority 10 (CUnit default, core:59; not overridden).
             push_priority: 10,
@@ -5250,6 +5315,7 @@
             deceleration: 0.003332,
             turn_rate_deg_per_tick: 40.32,
             collision_radius: 1.0,
+            // lateral_acceleration unset: 5.0.14 BroodLord sets no LateralAcceleration (plan 2026-12-19-lateral-acceleration-and-separation §2).
             separation_radius: 1.0,
             // 5.0.14 UnitData: PushPriority 10 (CUnit default, core:59; not overridden).
             push_priority: 10,
@@ -5446,6 +5512,8 @@
             collision_radius: 1.0,
             // Terrain radius, StarCraft II min(InnerRadius, Radius): 5.0.14 InnerRadius 0.75 (liberty UnitData:8024); Radius 1.0.
             terrain_radius: Some(0.75),
+            // 5.0.14 Ultralisk LateralAcceleration 46.0625 (liberty:8016) × 0.003136 per tick² (plan 2026-12-19-lateral-acceleration-and-separation §2).
+            lateral_acceleration: Some(0.14445),
             separation_radius: 1.0,
             // 5.0.14 UnitData: PushPriority 10 (CUnit default, core:59) plus AlliedPushPriority 1
             // (voidmulti:1943; 5.0.14 patch notes: "now pushes allied units out of the way when
@@ -5603,6 +5671,8 @@
             collision_radius: 0.875,
             // Terrain radius, StarCraft II min(InnerRadius, Radius): 5.0.14 InnerRadius 0.5 (liberty UnitData:11417); Radius 0.875.
             terrain_radius: Some(0.5),
+            // 5.0.14 Queen LateralAcceleration 46 (liberty:11421) × 0.003136 per tick² (plan 2026-12-19-lateral-acceleration-and-separation §2).
+            lateral_acceleration: Some(0.14426),
             separation_radius: 0.7,
             // 5.0.14 UnitData: PushPriority 10 (CUnit default, core:59; not overridden).
             push_priority: 10,
@@ -5837,6 +5907,8 @@
             collision_radius: 0.625,
             // Terrain radius, StarCraft II min(InnerRadius, Radius): 5.0.14 InnerRadius 0.5 (liberty UnitData:10071); Radius 0.625 (voidmulti:830).
             terrain_radius: Some(0.5),
+            // 5.0.14 Infestor LateralAcceleration 46 (liberty:10063) × 0.003136 per tick² (plan 2026-12-19-lateral-acceleration-and-separation §2).
+            lateral_acceleration: Some(0.14426),
             separation_radius: 0.6,
             // 5.0.14 UnitData: PushPriority 10 (CUnit default, core:59; not overridden).
             push_priority: 10,
@@ -5959,7 +6031,8 @@
                     is_cloaked: true,
                     burrowed: true,
                     collision_class: Some("burrow_mover"),
-                    locomotion: Some((mover_type: Ground, max_speed: 0.112, acceleration: 3.136, deceleration: 3.136, turn_rate_deg_per_tick: 55.99, terrain_radius: Some(0.5))),
+                    // 5.0.14 InfestorBurrowed LateralAcceleration 46 (liberty:10150) × 0.003136 per tick².
+                    locomotion: Some((mover_type: Ground, max_speed: 0.112, acceleration: 3.136, deceleration: 3.136, turn_rate_deg_per_tick: 55.99, terrain_radius: Some(0.5), lateral_acceleration: Some(0.14426))),
                     // Both directions place the body clear of what its new class touches (plan Amendment 3):
                     // footprint radius plus one ring of 0.5; the glide ends one tick before the shorter channel's
                     // last tick (A4.1).
@@ -6020,6 +6093,8 @@
             deceleration: 0.009408,
             turn_rate_deg_per_tick: 55.99,
             collision_radius: 1.0,
+            // 5.0.14 Viper LateralAcceleration 46.0625 (swarm:2340) × 0.003136 per tick² (plan 2026-12-19-lateral-acceleration-and-separation §2).
+            lateral_acceleration: Some(0.14445),
             separation_radius: 0.7,
             // 5.0.14 UnitData: PushPriority 10 (CUnit default, core:59; not overridden).
             push_priority: 10,
@@ -6137,6 +6212,8 @@
             deceleration: 0.005096,
             turn_rate_deg_per_tick: 55.99,
             collision_radius: 1.0,
+            // 5.0.14 Overlord LateralAcceleration 46.0625 (liberty:7367) × 0.003136 per tick² (plan 2026-12-19-lateral-acceleration-and-separation §2).
+            lateral_acceleration: Some(0.14445),
             separation_radius: 0.7,
             // 5.0.14 UnitData: PushPriority 10 (CUnit default, core:59; not overridden).
             push_priority: 10,
@@ -6222,6 +6299,8 @@
             turn_rate_deg_per_tick: 55.99,
             // Radius and SeparationRadius 0.375 (BroodlingDefault).
             collision_radius: 0.375,
+            // 5.0.14 Broodling LateralAcceleration 46.0625 (liberty:11174) × 0.003136 per tick² (plan 2026-12-19-lateral-acceleration-and-separation §2).
+            lateral_acceleration: Some(0.14445),
             separation_radius: 0.375,
             // 5.0.14 UnitData: PushPriority 10 (CUnit default, core:59; not overridden).
             push_priority: 10,
@@ -6328,6 +6407,7 @@
             // CUnit default).
             collision_radius: 0.75,
             terrain_radius: Some(0.5),
+            // lateral_acceleration unset: not in the census of plan 2026-12-19-lateral-acceleration-and-separation §2 (a morph cocoon, egg or larva); unbounded until sourced.
             separation_radius: 0.5,
             // 5.0.14 UnitData: PushPriority 10 (CUnit default, core:59; not overridden).
             push_priority: 10,
@@ -6390,6 +6470,7 @@
             turn_rate_deg_per_tick: 40.29,
             // No Radius or SeparationRadius authored: the core CUnit defaults, 0.5 each.
             collision_radius: 0.5,
+            // lateral_acceleration unset: not in the census of plan 2026-12-19-lateral-acceleration-and-separation §2 (a morph cocoon, egg or larva); unbounded until sourced.
             separation_radius: 0.5,
             // 5.0.14 UnitData: PushPriority 10 (CUnit default, core:59; not overridden).
             push_priority: 10,
@@ -6451,6 +6532,7 @@
             turn_rate_deg_per_tick: 40.29,
             // Radius and SeparationRadius 0.625 (liberty UnitData:7973-7974).
             collision_radius: 0.625,
+            // lateral_acceleration unset: not in the census of plan 2026-12-19-lateral-acceleration-and-separation §2 (a morph cocoon, egg or larva); unbounded until sourced.
             separation_radius: 0.625,
             // 5.0.14 UnitData: PushPriority 10 (CUnit default, core:59; not overridden).
             push_priority: 10,
@@ -6516,6 +6598,7 @@
             // Radius, SeparationRadius and InnerRadius 0.375 (liberty UnitData:7327-7329); no
             // terrain_radius: the inner radius equals the radius.
             collision_radius: 0.375,
+            // lateral_acceleration unset: not in the census of plan 2026-12-19-lateral-acceleration-and-separation §2 (a morph cocoon, egg or larva); unbounded until sourced.
             separation_radius: 0.375,
             // 5.0.14 UnitData: PushPriority 10 (CUnit default, core:59; not overridden).
             push_priority: 10,
@@ -6578,6 +6661,8 @@
             turn_rate_deg_per_tick: 55.99,
             // Radius 1, SeparationRadius 0.75 (liberty UnitData:906-972).
             collision_radius: 1.0,
+            // 5.0.14 OverlordTransport LateralAcceleration 46.0625 (liberty:927) × 0.003136 per tick² (plan 2026-12-19-lateral-acceleration-and-separation §2).
+            lateral_acceleration: Some(0.14445),
             separation_radius: 0.75,
             // 5.0.14 UnitData: PushPriority 10 (CUnit default, core:59; not overridden).
             push_priority: 10,
@@ -6670,6 +6755,7 @@
             turn_rate_deg_per_tick: 40.29,
             // Radius and SeparationRadius 0.625 (liberty UnitData:1734-1735).
             collision_radius: 0.625,
+            // lateral_acceleration unset: not in the census of plan 2026-12-19-lateral-acceleration-and-separation §2 (a morph cocoon, egg or larva); unbounded until sourced.
             separation_radius: 0.625,
             // 5.0.14 UnitData: PushPriority 10 (CUnit default, core:59; not overridden).
             push_priority: 10,
@@ -6736,6 +6822,7 @@
             turn_rate_deg_per_tick: 40.32,
             // Radius 0.125, SeparationRadius 0 (liberty UnitData:6946-6947).
             collision_radius: 0.125,
+            // lateral_acceleration unset: not in the census of plan 2026-12-19-lateral-acceleration-and-separation §2 (a morph cocoon, egg or larva); unbounded until sourced.
             separation_radius: 0.0,
             // 5.0.14 UnitData: PushPriority 10 (CUnit default, core:59; not overridden).
             push_priority: 10,
@@ -6915,6 +7002,7 @@
             turn_rate_deg_per_tick: 40.29,
             // Radius 0.125 (voidmulti UnitData:528); SeparationRadius 0.5 (core CUnit default).
             collision_radius: 0.125,
+            // lateral_acceleration unset: not in the census of plan 2026-12-19-lateral-acceleration-and-separation §2 (a morph cocoon, egg or larva); unbounded until sourced.
             separation_radius: 0.5,
             // 5.0.14 UnitData: PushPriority 10 (CUnit default, core:59; not overridden).
             push_priority: 10,
@@ -6983,6 +7071,8 @@
             // Radius 0.625, InnerRadius 0.5, SeparationRadius 0.75 (swarm UnitData:953-955).
             collision_radius: 0.625,
             terrain_radius: Some(0.5),
+            // 5.0.14 HellionTank LateralAcceleration 46 (swarm:939) × 0.003136 per tick² (plan 2026-12-19-lateral-acceleration-and-separation §2).
+            lateral_acceleration: Some(0.14426),
             separation_radius: 0.75,
             // 5.0.14 UnitData: PushPriority 10 (CUnit default, core:59; not overridden).
             push_priority: 10,
@@ -7114,6 +7204,8 @@
             // Radius 1, InnerRadius 0.5625, SeparationRadius 0.75 (A1).
             collision_radius: 1.0,
             terrain_radius: Some(0.5625),
+            // 5.0.14 Archon LateralAcceleration 46 (liberty:3619) × 0.003136 per tick² (plan 2026-12-19-lateral-acceleration-and-separation §2).
+            lateral_acceleration: Some(0.14426),
             separation_radius: 0.75,
             // 5.0.14 UnitData: PushPriority 10 (CUnit default, core:59; not overridden).
             push_priority: 10,
@@ -7260,6 +7352,7 @@
             turn_rate_deg_per_tick: 40.32,
             // Radius 1.25, SeparationRadius 1.25 (liberty UnitData:5526-5527).
             collision_radius: 1.25,
+            // lateral_acceleration unset: 5.0.14 Battlecruiser sets no LateralAcceleration (plan 2026-12-19-lateral-acceleration-and-separation §2).
             separation_radius: 1.25,
             // 5.0.14 UnitData: PushPriority 10 (CUnit default, core:59; not overridden).
             push_priority: 10,

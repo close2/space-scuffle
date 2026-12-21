@@ -43,6 +43,9 @@ pub enum CleanroomMathError {
     /// A place ring with a nonpositive radius or body width was requested.
     #[error("place ring radius and body half-width must be positive")]
     InvalidRing,
+    /// A contact body names a terrain the contact layer was not given (plan Amendment 18).
+    #[error("contact body names terrain {0}, which the contact layer was not given")]
+    UnknownTerrain(u8),
 }
 
 /// `numerator / denominator` rounded toward zero (truncation), e.g. `-7 / 2 = -3`.
@@ -94,6 +97,18 @@ pub fn shr_toward_zero(value: i128, shift: u32) -> i128 {
         Ok(m) => m,
         Err(_) => value,
     }
+}
+
+/// `⌊value / 2^shift⌋`, rounded toward negative infinity (a grid cell index from a Q32.32 offset:
+/// the cell left of the origin is −1, never 0). Shifts of 64 or more give 0 or −1.
+#[must_use]
+pub fn shr_floor(value: i64, shift: u32) -> i64 {
+    if shift >= 64 {
+        return if value < 0 { -1 } else { 0 };
+    }
+    // Floor division by a positive power of two; `div_euclid` rounds toward negative infinity
+    // for a positive divisor.
+    value.div_euclid(1i64 << shift)
 }
 
 /// `magnitude` with `negative` applied, as an `i128`.
@@ -156,10 +171,152 @@ pub fn normalize_or_fallback(v: SimVec2, id: u32) -> SimVec2 {
     v.normalize().unwrap_or_else(|_| fallback_direction(id))
 }
 
+/// `thousandths / 1000` world units as a Q32.32 scalar, truncated toward zero (constants of
+/// the design stated in thousandths, so that no float is written).
+#[must_use]
+pub const fn milli(thousandths: u32) -> SimScalar {
+    // Positive operands only: the division truncates toward zero.
+    SimScalar::from_raw(((thousandths as i64) << FRACTION_BITS) / 1000)
+}
+
+/// `v` rotated counter-clockwise by the angle whose cosine and sine are `cos_raw` and `sin_raw`
+/// (Q32.32 raw values), each component truncated toward zero.
+///
+/// # Errors
+/// [`CleanroomMathError::Overflow`] when a component leaves Q32.32.
+pub fn rotate(vector: SimVec2, cos_raw: i64, sin_raw: i64) -> Result<SimVec2, CleanroomMathError> {
+    let (vx, vy) = (i128::from(vector.x.raw()), i128::from(vector.y.raw()));
+    let (cos, sin) = (i128::from(cos_raw), i128::from(sin_raw));
+    Ok(SimVec2::new(
+        narrow(shr_toward_zero(vx * cos - vy * sin, FRACTION_BITS))?,
+        narrow(shr_toward_zero(vx * sin + vy * cos, FRACTION_BITS))?,
+    ))
+}
+
+/// `v · k` component-wise, each product truncated toward zero.
+///
+/// # Errors
+/// [`CleanroomMathError::Overflow`] when a component leaves Q32.32.
+pub fn scale(v: SimVec2, k: SimScalar) -> Result<SimVec2, CleanroomMathError> {
+    Ok(SimVec2::new(
+        mul_toward_zero(v.x, k)?,
+        mul_toward_zero(v.y, k)?,
+    ))
+}
+
+/// `v · numerator / denominator` component-wise, truncated toward zero (integer ratios of the
+/// contact layer's mobility weights).
+///
+/// # Errors
+/// [`CleanroomMathError::DivisionByZero`] for a zero denominator.
+pub fn scale_ratio(
+    v: SimVec2,
+    numerator: i64,
+    denominator: i64,
+) -> Result<SimVec2, CleanroomMathError> {
+    let part = |c: SimScalar| {
+        narrow(div_toward_zero(
+            i128::from(c.raw()) * i128::from(numerator),
+            i128::from(denominator),
+        )?)
+    };
+    Ok(SimVec2::new(part(v.x)?, part(v.y)?))
+}
+
+/// The length of `v`, world units: floor root of the exact raw square.
+#[must_use]
+pub fn length(v: SimVec2) -> SimScalar {
+    let x = u128::from(v.x.raw().unsigned_abs());
+    let y = u128::from(v.y.raw().unsigned_abs());
+    let root = crate::movement::integer_sqrt(x * x + y * y);
+    SimScalar::from_raw(i64::try_from(root).unwrap_or(i64::MAX))
+}
+
+/// Whether `length(v) < r`, decided without a root (plan Amendment 25, A25-4).
+///
+/// `v` and `r` are in world units. For `r ≤ 0` no length is below it. For an integer
+/// `r > 0` (every raw scalar is one), `⌊√s⌋ < r` holds exactly when `s < r²`, so the answer
+/// equals `length(v) < r` for every input.
+// PERFORMANCE RATIONALE:
+// Why: the engagement field compares body-to-point distances against a radius for every ring
+// sample, body and target, and every pair of standing places; one integer root per comparison
+// was the largest single cost of the 64², 12-spawner row (Amendment 25 (d)).
+// What: compare the exact 128-bit square of the length with the square of the bound.
+// Trade-off: a second spelling of "closer than"; the equivalence is unit-tested against
+// `length` so the two cannot drift.
+#[must_use]
+pub fn shorter_than(v: SimVec2, r: SimScalar) -> bool {
+    let Ok(bound) = u128::try_from(r.raw()) else {
+        return false;
+    };
+    let x = u128::from(v.x.raw().unsigned_abs());
+    let y = u128::from(v.y.raw().unsigned_abs());
+    x * x + y * y < bound * bound
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::path::Path;
+
+    #[test]
+    fn shorter_than_equals_the_rooted_comparison() {
+        let raws: [i64; 12] = [
+            0,
+            1,
+            2,
+            3,
+            (1 << 32) - 1,
+            1 << 32,
+            (1 << 32) + 1,
+            3 << 31,
+            5 << 32,
+            (7 << 32) + 12_345,
+            (40 << 32) - 7,
+            123_456_789_012,
+        ];
+        for &x in &raws {
+            for &y in &raws {
+                for sx in [1, -1] {
+                    let v = SimVec2::new(SimScalar::from_raw(sx * x), SimScalar::from_raw(y));
+                    let l = length(v).raw();
+                    for r in [l - 1, l, l + 1, 0, -5, 1, x, y, x + y] {
+                        let r = SimScalar::from_raw(r);
+                        assert_eq!(shorter_than(v, r), length(v) < r, "{v:?} {r:?}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn milli_rotate_scale_and_length_round_toward_zero() -> Result<(), CleanroomMathError> {
+        assert_eq!(milli(1000), SimScalar::ONE);
+        assert_eq!(milli(500), SimScalar::HALF);
+        assert_eq!(milli(1).raw(), 4_294_967);
+        // A quarter turn (cos 0, sin 1) maps x to y and y to −x exactly.
+        let q = 1i64 << FRACTION_BITS;
+        let v = SimVec2::from_i32(3, -2);
+        assert_eq!(rotate(v, 0, q)?, SimVec2::from_i32(2, 3));
+        assert_eq!(
+            scale(v, SimScalar::HALF)?,
+            SimVec2::new(milli(1500), SimScalar::from_i32(-1))
+        );
+        assert_eq!(
+            scale_ratio(
+                SimVec2::new(SimScalar::from_raw(-7), SimScalar::from_raw(7)),
+                1,
+                2
+            )?,
+            SimVec2::new(SimScalar::from_raw(-3), SimScalar::from_raw(3))
+        );
+        assert_eq!(
+            scale_ratio(v, 1, 0),
+            Err(CleanroomMathError::DivisionByZero)
+        );
+        assert_eq!(length(SimVec2::from_i32(3, -4)), SimScalar::from_i32(5));
+        Ok(())
+    }
 
     #[test]
     fn div_toward_zero_truncates_every_sign_combination() -> Result<(), CleanroomMathError> {
@@ -279,6 +436,16 @@ mod tests {
             let length = fallback_direction(id).length().raw();
             assert!((length - (1i64 << 32)).abs() < 1 << 20, "id {id}: {length}");
         }
+    }
+
+    #[test]
+    fn floor_shifts_round_toward_negative_infinity() {
+        assert_eq!(shr_floor(5, 1), 2);
+        assert_eq!(shr_floor(-5, 1), -3);
+        assert_eq!(shr_floor(-1, 30), -1);
+        assert_eq!(shr_floor(1 << 32, 30), 4);
+        assert_eq!(shr_floor(-7, 64), -1);
+        assert_eq!(shr_floor(7, 64), 0);
     }
 
     #[test]

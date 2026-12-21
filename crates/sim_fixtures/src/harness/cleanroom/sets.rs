@@ -64,6 +64,40 @@ pub fn dev() -> Vec<Case> {
     ]
 }
 
+/// The large-map scenes of P-1 (`bigmap.js`; [`super::bigmap`]): `big_choke` and `big_fog` with
+/// their defaults (400 and 120 runners on the 256 × 256 canyon).
+#[must_use]
+pub fn big() -> Vec<Case> {
+    vec![("big_choke", Params::none()), ("big_fog", Params::none())]
+}
+
+/// The flyer and cliff scenes of plan Amendment 18 (f) ([`super::movers`]) with their defaults,
+/// and `m_air_over_crowd` once more without its flyers (M-4). With `seed`, every scene draws its
+/// spawn jitter from it (the pre-registered test seed's once-only run, M-8).
+#[must_use]
+pub fn movers(seed: Option<u64>) -> Vec<Case> {
+    let base = |p: Params| match seed {
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "seeds are below 10^7, exact in f64"
+        )]
+        Some(s) => p.num("seed", s as f64),
+        None => p,
+    };
+    let mut out: Vec<Case> = super::movers::NAMES
+        .iter()
+        .map(|&name| (name, base(Params::none())))
+        .collect();
+    out.insert(
+        3,
+        (
+            "m_air_over_crowd",
+            base(Params::none().flag("flyers", false)),
+        ),
+    );
+    out
+}
+
 /// `run.js`'s `held(seed, k)`: `k` rounds of one drawn case per family, in family order.
 #[must_use]
 pub fn held(seed: u64, k: usize) -> Vec<Case> {
@@ -185,6 +219,52 @@ fn held_fog(r: &mut Mulberry32) -> Params {
         .num("n", n)
         .text("type", kind)
         .num("seed", seed)
+}
+
+/// The cases of plan Amendments 11 (b) and 12 that `dev`, `tricky` and `held` lack
+/// (`scenarios.js` with P-2's and P-3's parameters, `p3.js`'s worker scenes): `t_mixed` at both
+/// gaps with the `hulk` types, `p2_follow` and `p2_patrol` (the prototype's six information
+/// cases), and the three worker scenes.
+#[must_use]
+pub fn p23() -> Vec<Case> {
+    vec![
+        (
+            "t_mixed",
+            Params::none().num("gap", 1.4).text("big", "hulk50"),
+        ),
+        (
+            "t_mixed",
+            Params::none().num("gap", 1.8).text("big", "hulk75"),
+        ),
+        (
+            "t_mixed",
+            Params::none().num("gap", 1.4).text("big", "hulk75"),
+        ),
+        (
+            "t_mixed",
+            Params::none().num("gap", 1.8).text("big", "brute"),
+        ),
+        ("p2_follow", Params::none()),
+        ("p2_follow", Params::none().text("type", "blade")),
+        (
+            "p2_follow",
+            Params::none().num("n", 12.0).text("type", "rifle"),
+        ),
+        ("p2_patrol", Params::none()),
+        ("p2_patrol", Params::none().text("type", "blade")),
+        (
+            "p2_patrol",
+            Params::none().num("n", 24.0).text("type", "rifle"),
+        ),
+        ("choke", Params::none().text("type", "worker")),
+        (
+            "headon",
+            Params::none()
+                .text("type", "worker")
+                .text("typeB", "worker"),
+        ),
+        ("p2_patrol", Params::none().text("type", "worker")),
+    ]
 }
 
 /// The adversarial list: `run.js`'s `TRICKY` (every `t_*` builder with its defaults, in

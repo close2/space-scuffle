@@ -62,6 +62,7 @@ fn dummy_target_archetype(
             turn_before_move: false,
             stationary_turn_rate: SimAngle::ZERO,
             terrain_radius: SimScalar::HALF,
+            lateral_acceleration: None,
         },
         attributes,
         max_hp: SimScalar::from_num(100),

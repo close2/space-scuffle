@@ -40,4 +40,10 @@ pub struct StanceLocomotion {
     pub turn_before_move: bool,
     /// The radius the unit keeps from terrain, world units (5.0.14 `InnerRadius`).
     pub terrain_radius: SimScalar,
+    /// The largest change of the unit's own velocity across its last direction of motion per
+    /// tick, world units per tick per tick (5.0.14 `LateralAcceleration`, read plainly as a
+    /// friction-circle bound: plan `2026-12-19-lateral-acceleration-and-separation` D-2);
+    /// `None` = unbounded (5.0.14 leaves it unset).
+    #[serde(default)]
+    pub lateral_acceleration: Option<SimScalar>,
 }

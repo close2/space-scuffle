@@ -37,7 +37,8 @@ fn text(pipeline: &str, cleanroom: Option<&str>) -> String {
 }
 
 const PROTOTYPE: &str = "moving_overlap_permille: 120, anchored_slide_mobility_permille: 300, \
-                         anchored_slide_milli_per_tick: 40, look_ahead_milli: 3000";
+                         anchored_slide_milli_per_tick: 40, look_ahead_milli: 3000, \
+                         retarget_period_ticks: 8, retarget_margin_milli: 500";
 
 #[test]
 fn the_shipped_file_carries_the_section_at_the_plan_values_and_keeps_horizon() -> TestResult {
@@ -140,6 +141,9 @@ fn out_of_range_section_fields_are_refused_by_name() {
         ),
         ("look_ahead_milli", "look_ahead_milli: 0"),
         ("look_ahead_milli", "look_ahead_milli: 65536"),
+        ("retarget_period_ticks", "retarget_period_ticks: 0"),
+        ("retarget_period_ticks", "retarget_period_ticks: 251"),
+        ("retarget_margin_milli", "retarget_margin_milli: 65536"),
     ];
     for (named, replacement) in cases {
         let original = PROTOTYPE
@@ -168,7 +172,7 @@ fn unknown_missing_and_malformed_section_fields_are_refused() {
         format!("{PROTOTYPE}, queue_gap_milli: 150"),
         format!("{PROTOTYPE}, close_up: false"),
         // Missing field.
-        PROTOTYPE.replace(", look_ahead_milli: 3000", ""),
+        PROTOTYPE.replace(", retarget_margin_milli: 500", ""),
         // A float where a whole number is required (charter §3.1: no floats read).
         PROTOTYPE.replace("look_ahead_milli: 3000", "look_ahead_milli: 3.0"),
         // A negative value.

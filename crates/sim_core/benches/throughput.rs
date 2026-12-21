@@ -37,12 +37,20 @@
 //!   override the table's measured ticks and repeats, so two runs at different `--ticks`
 //!   separate the measured ticks from building and warming the world.
 //!
+//! - `--pipeline <name>` (`Horizon`, `Cleanroom`, …) runs every row under that local movement
+//!   pipeline instead of the shipped one, for the clean-room cost bar (plan
+//!   `2026-12-20-cleanroom-movement` §10, Q0261: instructions against `Horizon`'s per row); a
+//!   row may also name its own pipeline (the table's clean-room choke row). A choke row
+//!   (`choke_gap`) walks every unit of one player through a gap in a wall across the map's
+//!   middle (CR-§8's densest scene); a battle choke row (`battle_choke_gap`) puts the 400-unit
+//!   battle's two armies on either side of such a wall instead.
+//!
 //! Run with `cargo bench -p sim_core --bench throughput [-- --floor <ticks per second>]`.
 
 use serde::Deserialize;
-use sim_core::catalog::RuntimeCatalogs;
+use sim_core::catalog::{ContactRules, MovementPipeline, RuntimeCatalogs};
 use sim_core::SimWorld;
-use sim_map::{CliffLevel, GameMap, MapCell, MapFile, SearchShadow, ShadowReport};
+use sim_map::{CellFlags, CliffLevel, GameMap, MapCell, MapFile, SearchShadow, ShadowReport};
 use sim_types::{
     EntityId, PlayerCommand, PlayerId, SimScalar, SimVec2, Tick, TickBundle, UnitOrder,
 };
@@ -78,6 +86,12 @@ struct BenchmarkConfig {
     /// The shadow search every world runs under (`--search-shadow`), not read from the table.
     #[serde(skip)]
     search_shadow: Option<SearchShadow>,
+    /// The measured tick at which a structure is placed in the first army's path, and
+    /// [`SPIKE_LIFETIME_TICKS`] later destroyed (`--structure-spike <tick>`, plan
+    /// `2026-12-20-cleanroom-movement` Amendment 24, WP-C8a: A14-7's belief-change spike); not
+    /// read from the table.
+    #[serde(skip)]
+    structure_spike: Option<u32>,
 }
 
 /// One repeat's result: ticks per second, the row's load means if it counts one, and the
@@ -132,6 +146,13 @@ struct Scenario {
     /// are data, as a spell load's `caster_slug` is.
     #[serde(default)]
     squads: Vec<SquadLoad>,
+    /// A battle choke row (plan `2026-12-20-cleanroom-movement` §10, WP-C7): a wall across the
+    /// middle of a flat map, two cells thick, with a gap of this many cells centred on the
+    /// middle row, which both armies cross while they attack-move (CR-§8's densest scene, 400
+    /// units through a 6-wide choke, as a battle); absent leaves the map open. [`Self::choke_gap`]
+    /// is the walk-only row of WP-C5b.
+    #[serde(default)]
+    battle_choke_gap: Option<u32>,
     /// Creep sources on a flat map (plan `2026-12-02-creep` §6 and WP9, the `creep` row): this
     /// many town halls of the creep faction, half for each player, each placed at setup with
     /// its creep fully grown, beside its army's corner and in the armies' path. The armies are
@@ -169,6 +190,16 @@ struct Scenario {
     /// Eggs ordered in a `swarm_macro` row (see [`Self::larva_spawners`]).
     #[serde(default)]
     larva_eggs: u32,
+    /// A choke row (plan `2026-12-20-cleanroom-movement` §10, CR-§8's densest scene): when
+    /// non-zero, a wall [`CHOKE_WALL_CELLS`] thick crosses the flat map's middle with a gap of
+    /// this many cells centred on it, and every unit belongs to the first player and walks
+    /// (plain Move) from the west through the gap to the east side. No second army.
+    #[serde(default)]
+    choke_gap: u32,
+    /// The local movement pipeline this row runs under, replacing the shipped rules' (the
+    /// clean-room rows of plan `2026-12-20-cleanroom-movement` §10); `--pipeline` overrides it.
+    #[serde(default)]
+    pipeline: Option<MovementPipeline>,
 }
 
 /// One squad of a squad scenario: `count` units of `unit_slug` for player `player` (0 or 1),
@@ -209,11 +240,25 @@ struct SpellLoad {
 
 impl Scenario {
     fn label(&self) -> String {
+        let label = self.load_label();
+        let label = match self.battle_choke_gap {
+            Some(gap) => format!("{label}, {gap}-wide choke"),
+            None => label,
+        };
+        match self.pipeline {
+            Some(pipeline) => format!("{label}, {pipeline:?}"),
+            None => label,
+        }
+    }
+
+    fn load_label(&self) -> String {
         let map = self
             .map_file
             .clone()
             .unwrap_or_else(|| format!("{0}x{0}", self.map_cells));
-        if self.hangar_units > 0 {
+        if self.choke_gap > 0 {
+            format!("{map}, choke gap {}", self.choke_gap)
+        } else if self.hangar_units > 0 {
             format!("{map}, {} hangar units", self.hangar_units)
         } else if self.spawner_units > 0 {
             format!("{map}, {} spawner units", self.spawner_units)
@@ -285,9 +330,39 @@ fn build_world(
     catalogs: &RuntimeCatalogs,
     scenario: &Scenario,
 ) -> Result<(SimWorld, u32, Vec<EntityId>), Box<dyn Error>> {
-    let (mut world, tick, red) = build_scenario_world(config, catalogs, scenario)?;
+    let (mut world, tick, red) = match scenario.pipeline {
+        None => build_scenario_world(config, catalogs, scenario)?,
+        Some(pipeline) => {
+            let mut chosen = catalogs.clone();
+            let rules = chosen.units.movement_rules();
+            let contact = ContactRules {
+                pipeline,
+                ..rules.contact()
+            };
+            chosen
+                .units
+                .set_movement_rules(rules.with_contact(contact)?);
+            build_scenario_world(config, &chosen, scenario)?
+        }
+    };
     world.pathfinder.set_search_shadow(config.search_shadow);
     Ok((world, tick, red))
+}
+
+/// A flat map, with the scenario's battle choke wall when it has one: cells `x` of the middle two
+/// columns are blocked except `gap` cells centred on the middle row.
+fn flat_map(scenario: &Scenario) -> Result<GameMap, Box<dyn Error>> {
+    let size = scenario.map_cells;
+    let mut map = GameMap::new(size, size, MapCell::default_ground(CliffLevel(0)))?;
+    if let Some(gap) = scenario.battle_choke_gap {
+        let (open_from, open_to) = ((size - gap) / 2, (size - gap) / 2 + gap);
+        for x in [size / 2 - 1, size / 2] {
+            for y in (0..size).filter(|y| !(open_from..open_to).contains(y)) {
+                map.cell_mut(x, y)?.flags = CellFlags::empty();
+            }
+        }
+    }
+    Ok(map)
 }
 
 /// The scenario's world, its first tick and the second army, before any measurement setting.
@@ -299,11 +374,10 @@ fn build_scenario_world(
     if let Some(file) = &scenario.map_file {
         return build_terrain_world(config, catalogs, file, scenario.units);
     }
-    let map = GameMap::new(
-        scenario.map_cells,
-        scenario.map_cells,
-        MapCell::default_ground(CliffLevel(0)),
-    )?;
+    if scenario.choke_gap > 0 {
+        return build_choke_world(config, catalogs, scenario);
+    }
+    let map = flat_map(scenario)?;
     let mut world = SimWorld::with_catalogs(
         map,
         config.seed,
@@ -354,6 +428,61 @@ fn build_scenario_world(
         )],
     );
     Ok((world, tick, red))
+}
+
+/// Thickness in cells of a choke row's wall (CR-§8's scene: a 3-unit wall).
+const CHOKE_WALL_CELLS: u32 = 3;
+
+/// A choke row's world (see [`Scenario::choke_gap`]): the flat map with its wall, every unit
+/// of the first player in [`FORMATION_COLUMNS`] west of it, ordered on the first tick to walk to
+/// the east side's middle. Returns no second army.
+fn build_choke_world(
+    config: &BenchmarkConfig,
+    catalogs: &RuntimeCatalogs,
+    scenario: &Scenario,
+) -> Result<(SimWorld, u32, Vec<EntityId>), Box<dyn Error>> {
+    let side = scenario.map_cells;
+    let (wall_x, mid) = (side / 2, side / 2);
+    let gap = mid - scenario.choke_gap / 2..mid - scenario.choke_gap / 2 + scenario.choke_gap;
+    let mut cells = vec![MapCell::default_ground(CliffLevel(0)); (side * side) as usize];
+    for y in (0..side).filter(|y| !gap.contains(y)) {
+        for x in wall_x..wall_x + CHOKE_WALL_CELLS {
+            if let Some(cell) = cells.get_mut((y * side + x) as usize) {
+                cell.flags = CellFlags::empty();
+            }
+        }
+    }
+    let map = GameMap::from_cells(side, side, cells, Vec::new(), Vec::new())?;
+    let mut world = SimWorld::with_catalogs(
+        map,
+        config.seed,
+        catalogs.units.clone(),
+        catalogs.upgrades.clone(),
+    )?;
+    let unit_type = world
+        .catalog
+        .id_by_slug(&config.unit_slug)
+        .ok_or("scenario unit_slug is not in the catalog")?;
+    let top = mid - FORMATION_COLUMNS / 2;
+    let mut walkers = Vec::new();
+    for index in 0..scenario.units {
+        let spawn = position(
+            FORMATION_MARGIN + index / FORMATION_COLUMNS,
+            top + index % FORMATION_COLUMNS,
+        )?;
+        walkers.push(world.spawn_unit(unit_type, PlayerId(0), spawn)?);
+    }
+    let mut tick = 0;
+    let order = PlayerCommand {
+        player_id: PlayerId(0),
+        entities: walkers,
+        order: UnitOrder::Move {
+            target: position(side - ORDER_MARGIN, mid)?,
+        },
+        queue: false,
+    };
+    step_with(&mut world, &mut tick, vec![order]);
+    Ok((world, tick, Vec::new()))
 }
 
 /// Cells between two hangar units in their row below the first army.
@@ -1081,9 +1210,16 @@ fn measure(
             step_with(&mut world, &mut tick, Vec::new());
         }
         let mut members = 0;
+        let mut spike = config.structure_spike.map(SpikeProbe::new);
         let started = Instant::now();
-        for _ in 0..config.ticks {
+        for step in 0..config.ticks {
+            if let Some(probe) = spike.as_mut() {
+                probe.before(&mut world, step)?;
+            }
             step_with(&mut world, &mut tick, Vec::new());
+            if let Some(probe) = spike.as_mut() {
+                probe.after();
+            }
             if scenario.hangar_units > 0 {
                 members += launched_members(&world);
             }
@@ -1098,6 +1234,9 @@ fn measure(
             }
         }
         let rate = f64::from(config.ticks) / started.elapsed().as_secs_f64();
+        if let Some(probe) = spike {
+            println!("{}", probe.line(&scenario.label()));
+        }
         let counted = scenario.hangar_units > 0
             || scenario.spawner_units > 0
             || scenario.razed_structures > 0
@@ -1127,6 +1266,111 @@ fn measure(
     Ok((rate, Some(driver.means()), shadow_report(&world)))
 }
 
+/// Measured ticks between placing the spike structure and destroying it.
+const SPIKE_LIFETIME_TICKS: u32 = 50;
+
+/// Cells past the first army's formation corner, on its diagonal path, where the spike
+/// structure's minimum corner goes: in sight of the army's front within the first measured ticks.
+const SPIKE_LEAD_CELLS: u32 = 6;
+
+/// A `--structure-spike` probe: places a structure of the second player in the first army's
+/// path at its tick, destroys it [`SPIKE_LIFETIME_TICKS`] later, and times every measured tick,
+/// so the row reports its worst tick and the ticks around both belief changes (A14-7).
+#[derive(Debug)]
+struct SpikeProbe {
+    /// The measured tick of the placement.
+    at: u32,
+    /// The structure, once placed.
+    structure: Option<EntityId>,
+    /// When the current tick started.
+    started: Option<Instant>,
+    /// Every measured tick's wall time in milliseconds, in order.
+    millis: Vec<f64>,
+}
+
+impl SpikeProbe {
+    fn new(at: u32) -> Self {
+        Self {
+            at,
+            structure: None,
+            started: None,
+            millis: Vec::new(),
+        }
+    }
+
+    /// Places or destroys the structure before measured tick `step`, then starts its clock.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the benchmark times the simulation from outside; the clock never enters simulation state"
+    )]
+    fn before(&mut self, world: &mut SimWorld, step: u32) -> Result<(), Box<dyn Error>> {
+        if step == self.at {
+            let kind = world
+                .catalog
+                .archetypes()
+                .filter_map(|arch| match arch.shape {
+                    sim_types::ShapeKind::BuildingDome {
+                        footprint_w,
+                        footprint_h,
+                        ..
+                    } if footprint_w >= 3 && footprint_h >= 3 => Some(arch.unit_type_id),
+                    _ => None,
+                })
+                .min()
+                .ok_or("a structure spike needs a structure of at least 3x3 cells")?;
+            let corner = FORMATION_MARGIN + FORMATION_COLUMNS + SPIKE_LEAD_CELLS;
+            self.structure = Some(world.spawn_structure(kind, PlayerId(1), corner, corner)?);
+        }
+        if step == self.at + SPIKE_LIFETIME_TICKS {
+            let id = self
+                .structure
+                .ok_or("the spike structure was never placed")?;
+            world
+                .entities
+                .get_mut(&id)
+                .ok_or("the spike structure died before its time")?
+                .hp = SimScalar::ZERO;
+        }
+        self.started = Some(Instant::now());
+        Ok(())
+    }
+
+    /// Stops the current measured tick's clock.
+    fn after(&mut self) {
+        if let Some(started) = self.started.take() {
+            self.millis.push(started.elapsed().as_secs_f64() * 1000.0);
+        }
+    }
+
+    /// The row's line: the median tick, the worst tick and when, and the worst tick within
+    /// [`SPIKE_LIFETIME_TICKS`] after each event.
+    fn line(&self, label: &str) -> String {
+        let worst_in = |from: u32, len: usize| {
+            self.millis
+                .iter()
+                .enumerate()
+                .skip(from as usize)
+                .take(len)
+                .max_by(|a, b| a.1.total_cmp(b.1))
+                .map_or((0, 0.0), |(i, ms)| (i, *ms))
+        };
+        let worst_from = |from: u32| worst_in(from, SPIKE_LIFETIME_TICKS as usize);
+        let mut sorted = self.millis.clone();
+        sorted.sort_by(f64::total_cmp);
+        let median = sorted.get(sorted.len() / 2).copied().unwrap_or(0.0);
+        let (worst_at, worst) = worst_in(0, self.millis.len());
+        let (placed_at, placed) = worst_from(self.at);
+        let (razed_at, razed) = worst_from(self.at + SPIKE_LIFETIME_TICKS);
+        format!(
+            "{label}: structure spike: median tick {median:.2} ms; worst {worst:.2} ms at measured \
+             tick {worst_at}; after placing (tick {}) {placed:.2} ms at {placed_at}; after \
+             destroying (tick {}) {razed:.2} ms at {razed_at}",
+            self.at,
+            self.at + SPIKE_LIFETIME_TICKS
+        )
+    }
+}
+
 /// The shadow search's tally of `world`'s pathfinder, if a shadow is set.
 fn shadow_report(world: &SimWorld) -> Option<ShadowReport> {
     world.pathfinder.search_shadow_report().copied()
@@ -1145,6 +1389,15 @@ struct Options {
     ticks: Option<u32>,
     /// Repeats per row (`--repeats <n>`), overriding the table's.
     repeats: Option<usize>,
+    /// The pipeline every row runs under (`--pipeline <name>`), overriding the table's.
+    pipeline: Option<MovementPipeline>,
+    /// The measured tick of a structure spike (`--structure-spike <tick>`), if given.
+    structure_spike: Option<u32>,
+    /// The flat map side every selected row runs on (`--map-cells <n>`), applied after
+    /// `--scenario` selects by the table's label.
+    map_cells: Option<u32>,
+    /// Keeps only the rows of this many units (`--units <n>`), since a label names no count.
+    units: Option<u32>,
 }
 
 /// The value after `flag`, parsed, or an error naming the flag and what it needs.
@@ -1187,10 +1440,31 @@ fn options_from_args(args: impl IntoIterator<Item = String>) -> Result<Options, 
             "--repeats" => {
                 options.repeats = Some(flag_value(&mut args, "--repeats", "a number of repeats")?);
             }
+            "--pipeline" => {
+                let name = args.next().ok_or("--pipeline needs a pipeline name")?;
+                options.pipeline = Some(
+                    ron::from_str(&name)
+                        .map_err(|_| format!("--pipeline {name}: not a movement pipeline"))?,
+                );
+            }
+            "--structure-spike" => {
+                options.structure_spike = Some(flag_value(
+                    &mut args,
+                    "--structure-spike",
+                    "a measured tick",
+                )?);
+            }
+            "--units" => {
+                options.units = Some(flag_value(&mut args, "--units", "a unit count")?);
+            }
+            "--map-cells" => {
+                options.map_cells = Some(flag_value(&mut args, "--map-cells", "a map side")?);
+            }
             other => {
                 return Err(format!(
                     "unknown argument `{other}`; expected --floor <n>, --search-shadow <cap>, \
-                     --scenario <label>, --ticks <n> or --repeats <n>"
+                     --scenario <label>, --ticks <n>, --repeats <n>, --pipeline <name>, \
+                     --structure-spike <tick>, --map-cells <n> or --units <n>"
                 )
                 .into())
             }
@@ -1250,6 +1524,11 @@ fn main() -> Result<(), Box<dyn Error>> {
     config.search_shadow = options.search_shadow;
     config.ticks = options.ticks.unwrap_or(config.ticks);
     config.repeats = options.repeats.unwrap_or(config.repeats);
+    if let Some(pipeline) = options.pipeline {
+        for scenario in &mut config.scenarios {
+            scenario.pipeline = Some(pipeline);
+        }
+    }
     if let Some(label) = &options.scenario {
         config
             .scenarios
@@ -1258,6 +1537,18 @@ fn main() -> Result<(), Box<dyn Error>> {
             return Err(format!("--scenario {label}: no row of the table has that label").into());
         }
     }
+    if let Some(units) = options.units {
+        config.scenarios.retain(|scenario| scenario.units == units);
+        if config.scenarios.is_empty() {
+            return Err(format!("--units {units}: no selected row has that many units").into());
+        }
+    }
+    if let Some(side) = options.map_cells {
+        for scenario in &mut config.scenarios {
+            scenario.map_cells = side;
+        }
+    }
+    config.structure_spike = options.structure_spike;
     let catalogs = RuntimeCatalogs::load_from_directory(catalog_directory())?;
     println!("| Map | Units | Ticks/s (median of {}) |", config.repeats);
     println!("|---|---:|---:|");

@@ -28,7 +28,7 @@ use sim_types::{SimScalar, SimVec2};
 
 use super::lattice::FineLattice;
 use super::wall_distance::WallDistanceField;
-use super::{FieldError, WALL_UNITS_PER_WORLD};
+use super::{FieldError, WALL_UNITS_PER_STEP, WALL_UNITS_PER_WORLD};
 
 /// The most radius classes a catalog may need (plan D-5′, Amendment 6 (c)).
 pub const MAX_RADIUS_CLASSES: usize = 8;
@@ -37,6 +37,12 @@ pub const MAX_RADIUS_CLASSES: usize = 8;
 /// (the prototype's 0.05). It absorbs the floor of the stored distance and the 1/64
 /// quantisation, so a disc exactly as wide as a gap still fits it.
 pub const CLEARANCE_TOLERANCE: i32 = 3;
+
+/// The most a crest edge's midpoint exceeds the stored value of either end, 1/64 world units: half
+/// a lattice step (the distance is 1-Lipschitz) plus one for the floors. A point stored further
+/// below a clearance cannot reach it through a crest, so [`RadiusClass::passable`] skips the
+/// crest lookup.
+const CREST_LIFT_MAX: i32 = WALL_UNITS_PER_STEP / 2 + 1;
 
 /// The largest terrain radius accepted, in 1/64 world units (64 world units).
 const MAX_RADIUS_SIXTY_FOURTHS: i64 = 64 * 64;
@@ -101,12 +107,18 @@ impl RadiusClass {
     }
 
     /// Whether point `index` of `field` is passable for this class: an open point (positive
-    /// distance; a wall point stores 0 or less) whose distance is at least the clearance less
-    /// [`CLEARANCE_TOLERANCE`].
+    /// distance; a wall point stores 0 or less) whose distance, or the midpoint distance of a
+    /// crest edge ending there ([`WallDistanceField::passage_value`]), is at least the clearance
+    /// less [`CLEARANCE_TOLERANCE`]. The crest admits a passage exactly as wide as the disc when
+    /// its midline lies between lattice points (B-439); the two points that flank the midline
+    /// both stand for it.
     #[must_use]
     pub fn passable(self, field: &WallDistanceField, index: u32) -> bool {
         let value = i32::from(field.value(index));
-        value > 0 && value >= self.clearance - CLEARANCE_TOLERANCE
+        let need = self.clearance - CLEARANCE_TOLERANCE;
+        value > 0
+            && (value >= need
+                || (value + CREST_LIFT_MAX >= need && field.passage_value(index) >= need))
     }
 }
 

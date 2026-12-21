@@ -23,6 +23,8 @@ pub(crate) struct EdtScratch {
     rows: usize,
     /// One-dimensional distance to the nearest source along each column, capped.
     column_distance: Vec<u32>,
+    /// The same for horizontal source pairs ([`Self::run_midpoints`]); empty until first used.
+    pair_distance: Vec<u32>,
     /// Column index of each parabola in the row's lower envelope.
     envelope_column: Vec<usize>,
     /// First row position at which each parabola is the minimum.
@@ -36,6 +38,7 @@ impl EdtScratch {
             columns,
             rows,
             column_distance: vec![0; columns * rows],
+            pair_distance: Vec::new(),
             envelope_column: vec![0; columns],
             envelope_start: vec![0; columns],
         }
@@ -73,24 +76,7 @@ impl EdtScratch {
     pub(crate) fn run(&mut self, is_source: impl Fn(usize) -> bool, out: &mut [u32]) {
         let (columns, rows) = (self.columns, self.rows);
         let cap = self.cap();
-        for x in 0..columns {
-            let mut distance = cap;
-            for y in 0..rows {
-                distance = if is_source(y * columns + x) {
-                    0
-                } else {
-                    distance.saturating_add(1).min(cap)
-                };
-                self.column_distance[y * columns + x] = distance;
-            }
-            for y in (0..rows.saturating_sub(1)).rev() {
-                let above = self.column_distance[(y + 1) * columns + x]
-                    .saturating_add(1)
-                    .min(cap);
-                let here = &mut self.column_distance[y * columns + x];
-                *here = (*here).min(above);
-            }
-        }
+        column_pass(columns, rows, cap, &is_source, &mut self.column_distance);
 
         for y in 0..rows {
             let row = y * columns;
@@ -135,6 +121,199 @@ impl EdtScratch {
                 }
             }
         }
+    }
+    /// After [`Self::run`] with the same `is_source`, writes the exact squared distance, in
+    /// squared **half** lattice steps, from the midpoint of every lattice edge to the nearest
+    /// source **or source segment**: the closed segment between two 4-adjacent sources counts as
+    /// a source, as a wall line through them does. `east[y · columns + x]` is the edge from
+    /// `(x, y)` to `(x + 1, y)` and `north[y · columns + x]` the edge from `(x, y)` to
+    /// `(x, y + 1)`; the entries of the last column (`east`) and of the last row (`north`) have
+    /// no edge and are left unchanged. An edge with nothing on the lattice gets at least
+    /// [`Self::unreached_half_square`]. (At a lattice point the nearest point of a segment is a
+    /// source, so [`Self::run`]'s values need no segments.)
+    ///
+    /// On the doubled lattice (half steps) the sources are the even points, the midpoints of
+    /// horizontal source pairs (odd column, even row) and of vertical pairs (even column, odd
+    /// row). Every query lies on that lattice, and the foot of a query on an axis segment does
+    /// too, so these points give the segment distances exactly. Along a doubled column, the
+    /// distance from an even row is that of [`Self::run`]'s column pass (doubled) in an even
+    /// column, and of a second column pass over the horizontal pairs in an odd one; from an odd
+    /// row `2y + 1` it is 0 on a vertical pair, else one more than the nearer of rows `2y` and
+    /// `2y + 2`. The row pass takes the lower envelope over the doubled row, as [`Self::run`]
+    /// does over a row, and reads it at the odd columns of even rows (`east`) and the even
+    /// columns of odd rows (`north`).
+    // PERFORMANCE RATIONALE:
+    // Why: A wall-distance field needs the exact distance at edge midpoints (plan
+    // `2026-12-20-cleanroom-movement` Amendment 24 (C8c), B-439) on every belief change, for
+    // the whole lattice.
+    // What: The column pass of the last `run` is reused and one more 1-D pass covers the
+    // horizontal pairs; the doubled lattice's column distances are derived from them, never
+    // stored, so only the row passes run on the doubled rows.
+    // Trade-off: A call order (`run` first, same sources) the caller must keep, and a second
+    // envelope routine with a query stride beside `run`'s.
+    pub(crate) fn run_midpoints(
+        &mut self,
+        is_source: impl Fn(usize) -> bool,
+        east: &mut [u32],
+        north: &mut [u32],
+    ) {
+        let (columns, rows) = (self.columns, self.rows);
+        let cap = self.cap();
+        let doubled = 2 * columns - 1;
+        self.pair_distance.resize(columns * rows, 0);
+        self.envelope_column.resize(doubled, 0);
+        self.envelope_start.resize(doubled, 0);
+        let pair = |p: usize| p % columns + 1 < columns && is_source(p) && is_source(p + 1);
+        column_pass(columns, rows, cap, pair, &mut self.pair_distance);
+        let Self {
+            column_distance,
+            pair_distance,
+            envelope_column,
+            envelope_start,
+            ..
+        } = self;
+        let even_row = |y: usize, j: usize| {
+            let p = y * columns + j / 2;
+            2 * i64::from(if j.is_multiple_of(2) {
+                column_distance[p]
+            } else {
+                pair_distance[p]
+            })
+        };
+        for y in 0..rows {
+            let height = |j: usize| even_row(y, j);
+            envelope(
+                doubled,
+                height,
+                envelope_column,
+                envelope_start,
+                1,
+                |j, s| {
+                    east[y * columns + j / 2] = s;
+                },
+            );
+        }
+        for y in 0..rows.saturating_sub(1) {
+            let height = |j: usize| {
+                let p = y * columns + j / 2;
+                if j.is_multiple_of(2) && is_source(p) && is_source(p + columns) {
+                    0
+                } else {
+                    even_row(y, j).min(even_row(y + 1, j)) + 1
+                }
+            };
+            envelope(
+                doubled,
+                height,
+                envelope_column,
+                envelope_start,
+                0,
+                |j, s| {
+                    north[y * columns + j / 2] = s;
+                },
+            );
+        }
+    }
+
+    /// The smallest squared half-step distance an edge midpoint with nothing on the lattice
+    /// can report ([`Self::run_midpoints`]): every reached midpoint's value is below it.
+    pub(crate) fn unreached_half_square(&self) -> u32 {
+        self.unreached_square().saturating_mul(4)
+    }
+}
+
+/// The 1-D distance along each column to the nearest point for which `is_source` holds, capped
+/// at `cap`, into `out` (row-major).
+fn column_pass(
+    columns: usize,
+    rows: usize,
+    cap: u32,
+    is_source: impl Fn(usize) -> bool,
+    out: &mut [u32],
+) {
+    for x in 0..columns {
+        let mut distance = cap;
+        for y in 0..rows {
+            distance = if is_source(y * columns + x) {
+                0
+            } else {
+                distance.saturating_add(1).min(cap)
+            };
+            out[y * columns + x] = distance;
+        }
+        for y in (0..rows.saturating_sub(1)).rev() {
+            let above = out[(y + 1) * columns + x].saturating_add(1).min(cap);
+            let here = &mut out[y * columns + x];
+            *here = (*here).min(above);
+        }
+    }
+}
+
+/// One doubled row of [`EdtScratch::run_midpoints`]: the lower envelope of the parabolas of the
+/// `count` sites at positions `0..count` with heights `height(j)`, read at the positions
+/// `first, first + 2, …` below `count`. `emit(j, squared)` receives each, in decreasing `j`.
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    clippy::cast_sign_loss,
+    reason = "doubled lattice coordinates are at most a few thousand, far below i64::MAX, and \
+              `first` is past a valid start and below `count` where it is converted"
+)]
+fn envelope(
+    count: usize,
+    height: impl Fn(usize) -> i64,
+    envelope_column: &mut [usize],
+    envelope_start: &mut [usize],
+    first: usize,
+    mut emit: impl FnMut(usize, u32),
+) {
+    let parabola = |at: usize, j: usize| {
+        let across = at as i64 - j as i64;
+        across * across + height(j) * height(j)
+    };
+    let mut top = 0_usize;
+    envelope_column[0] = 0;
+    envelope_start[0] = 0;
+    for j in 1..count {
+        loop {
+            let start = envelope_start[top];
+            let left = envelope_column[top];
+            if parabola(start, left) <= parabola(start, j) {
+                let (l, r) = (left as i64, j as i64);
+                let crossing = (r * r - l * l + height(j) * height(j)
+                    - height(left) * height(left))
+                .div_euclid(2 * (r - l))
+                    + 1;
+                if crossing < count as i64 {
+                    top += 1;
+                    envelope_column[top] = j;
+                    envelope_start[top] = crossing as usize;
+                }
+                break;
+            }
+            if top == 0 {
+                envelope_column[0] = j;
+                break;
+            }
+            top -= 1;
+        }
+    }
+    if first >= count {
+        return;
+    }
+    let mut at = first + 2 * ((count - 1 - first) / 2);
+    loop {
+        while top > 0 && envelope_start[top] > at {
+            top -= 1;
+        }
+        emit(
+            at,
+            u32::try_from(parabola(at, envelope_column[top])).unwrap_or(u32::MAX),
+        );
+        if at < first + 2 {
+            break;
+        }
+        at -= 2;
     }
 }
 
@@ -193,6 +372,77 @@ mod tests {
                 })
                 .collect();
             check(columns, rows, &sources);
+        }
+    }
+
+    /// Brute-force midpoint reference, squared half steps: `(dx, dy)` is the edge direction.
+    /// The sources are every source point and the midpoint of every 4-adjacent source pair, on
+    /// the doubled lattice (where they give the segment distances exactly).
+    fn brute_midpoint(
+        columns: usize,
+        sources: &[bool],
+        p: usize,
+        (dx, dy): (i64, i64),
+    ) -> Option<u32> {
+        let at = |q: usize| {
+            (
+                i64::try_from(q % columns).unwrap_or(0),
+                i64::try_from(q / columns).unwrap_or(0),
+            )
+        };
+        let (px, py) = at(p);
+        let (px, py) = (2 * px + dx, 2 * py + dy);
+        let mut doubled = Vec::new();
+        for (q, _) in sources.iter().enumerate().filter(|(_, &s)| s) {
+            let (qx, qy) = at(q);
+            doubled.push((2 * qx, 2 * qy));
+            if q % columns + 1 < columns && sources[q + 1] {
+                doubled.push((2 * qx + 1, 2 * qy));
+            }
+            if q + columns < sources.len() && sources[q + columns] {
+                doubled.push((2 * qx, 2 * qy + 1));
+            }
+        }
+        doubled
+            .iter()
+            .map(|&(qx, qy)| u32::try_from((px - qx).pow(2) + (py - qy).pow(2)).unwrap_or(0))
+            .min()
+    }
+
+    #[test]
+    fn midpoints_match_brute_force_on_generated_small_lattices() {
+        let mut state = 0x9e37_79b9_u64;
+        for case in 0..400 {
+            let (columns, rows) = (1 + case % 9, 1 + (case / 9) % 7);
+            let sources: Vec<bool> = (0..columns * rows)
+                .map(|_| {
+                    state = state
+                        .wrapping_mul(6_364_136_223_846_793_005)
+                        .wrapping_add(1_442_695_040_888_963_407);
+                    (state >> 59) < 3
+                })
+                .collect();
+            let mut scratch = EdtScratch::new(columns, rows);
+            let mut out = vec![0; columns * rows];
+            scratch.run(|i| sources[i], &mut out);
+            let (mut east, mut north) = (vec![0; columns * rows], vec![0; columns * rows]);
+            scratch.run_midpoints(|i| sources[i], &mut east, &mut north);
+            for p in 0..columns * rows {
+                for (edges, has, step) in [
+                    (&east, p % columns + 1 < columns, (1, 0)),
+                    (&north, p / columns + 1 < rows, (0, 1)),
+                ] {
+                    if !has {
+                        continue;
+                    }
+                    match brute_midpoint(columns, &sources, p, step) {
+                        Some(want) => {
+                            assert_eq!(edges[p], want, "edge {step:?} of {p}, {columns}x{rows}");
+                        }
+                        None => assert!(edges[p] >= scratch.unreached_half_square(), "{p}"),
+                    }
+                }
+            }
         }
     }
 

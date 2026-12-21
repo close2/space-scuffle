@@ -18,7 +18,7 @@
 //!   counts are 0-based like the prototype's array indices.
 //! - A scene whose world cannot be built is an error, never a skipped case.
 
-use super::scenes::{Command, Scene, Watch, Q_SHIFT};
+use super::scenes::{Command, MoverWatch, Scene, Watch, Q_SHIFT};
 use super::world::{build_world, place_structure};
 use crate::harness::metrics::cleanroom::{
     sample_world, CleanroomMeter, CleanroomRow, Mode, UnitTrack, Walls, TICKS_PER_SECOND,
@@ -126,6 +126,137 @@ struct State {
     passed: Vec<usize>,
     reveal: u32,
     starts: Vec<(f64, f64)>,
+    /// `p2_follow` / `p2_patrol`: legs ordered so far.
+    legs: usize,
+    /// Orders a scene's watch gives during the play, sent with the next tick's commands.
+    pending: Vec<(Vec<usize>, Command)>,
+    /// The `movers` set's observations.
+    movers: MoverState,
+}
+
+/// What a `movers` scene observes every tick ([`observe_movers`]).
+#[derive(Debug, Clone, Default)]
+struct MoverState {
+    /// Per unit: the largest x reached, world units.
+    max_x: Vec<f64>,
+    /// Per unit: the cliff level of its cell after the last tick.
+    level: Vec<Option<u8>>,
+    /// Level changes of more than one between two ticks, summed over `small_steps`.
+    big_steps: u32,
+    /// Per unit: whether it was in a cliff jump after the last tick.
+    in_jump: Vec<bool>,
+    /// Jumps begun, summed over the units.
+    jumps: u32,
+    /// Landing points that break the landing rules (module `run_scene` docs).
+    bad_landings: u32,
+    /// Per unit: whether a strafe exit was set after the last tick.
+    in_pass: Vec<bool>,
+    /// Per unit: strafe passes begun.
+    passes: Vec<u32>,
+    /// FNV-1a digest of the `digest` units' raw positions, tick by tick.
+    digest: u64,
+}
+
+/// FNV-1a's offset basis and prime (64 bits).
+const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
+const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
+
+/// One tick of a `movers` scene's observations (plan Amendment 18 (f)): the largest x of every
+/// unit, cliff-level changes of more than one level (`small_steps`), each jump begun and whether
+/// its landing keeps the shipped landing rules (a pathable cell on another level, at most the
+/// jumper's step away in levels and its span away in distance, inside the map), each strafe pass
+/// begun, and the digest of the `digest` units' raw positions.
+fn observe_movers(world: &SimWorld, ids: &[EntityId], watch: &MoverWatch, state: &mut MoverState) {
+    let n = ids.len();
+    if state.max_x.len() != n {
+        state.max_x = vec![f64::MIN; n];
+        state.level = vec![None; n];
+        state.in_jump = vec![false; n];
+        state.in_pass = vec![false; n];
+        state.passes = vec![0; n];
+        state.digest = FNV_OFFSET;
+    }
+    let level_at = |p: SimVec2| {
+        world
+            .map
+            .world_to_cell(p)
+            .ok()
+            .and_then(|(x, y)| world.map.cell(x, y).ok())
+            .map(|c| c.cliff_level.0)
+    };
+    for (u, id) in ids.iter().enumerate() {
+        let Some(entity) = world.entities.get(id).filter(|e| e.is_alive()) else {
+            continue;
+        };
+        let at = crate::harness::metrics::point(entity.position);
+        state.max_x[u] = state.max_x[u].max(at.0);
+        let level = level_at(entity.position);
+        if watch.small_steps.contains(&u) {
+            if let (Some(was), Some(now)) = (state.level[u], level) {
+                state.big_steps += u32::from(was.abs_diff(now) > 1);
+            }
+        }
+        state.level[u] = level;
+        let jump = entity.cliff_jump;
+        if jump.is_some() && !state.in_jump[u] {
+            state.jumps += 1;
+            state.bad_landings += u32::from(!landing_keeps_the_rules(world, entity, jump));
+        }
+        state.in_jump[u] = jump.is_some();
+        let pass = entity.movement.strafe_exit.is_some();
+        if pass && !state.in_pass[u] {
+            state.passes[u] += 1;
+        }
+        state.in_pass[u] = pass;
+    }
+    for &u in &watch.digest {
+        let Some(entity) = ids.get(u).and_then(|id| world.entities.get(id)) else {
+            continue;
+        };
+        for raw in [entity.position.x.raw(), entity.position.y.raw()] {
+            for byte in raw.to_le_bytes() {
+                state.digest = (state.digest ^ u64::from(byte)).wrapping_mul(FNV_PRIME);
+            }
+        }
+    }
+}
+
+/// Whether a jump's landing keeps the shipped landing rules the harness can read from outside
+/// the simulation: a pathable cell inside the map, on a level other than the launch's and at most
+/// the jumper's step from it, within the jump's span.
+fn landing_keeps_the_rules(
+    world: &SimWorld,
+    entity: &sim_core::Entity,
+    jump: Option<sim_core::movement::cliff_jump::CliffJump>,
+) -> bool {
+    let Some(jump) = jump else {
+        return false;
+    };
+    let Some(traversal) = world
+        .catalog
+        .get(entity.unit_type_id)
+        .ok()
+        .and_then(|a| a.capabilities.cliff_traversal)
+    else {
+        return false;
+    };
+    let Some(spec) = traversal.jump else {
+        return false;
+    };
+    let cell = |p: SimVec2| {
+        world
+            .map
+            .world_to_cell(p)
+            .ok()
+            .and_then(|(x, y)| world.map.cell(x, y).ok())
+    };
+    let (Some(from), Some(to)) = (cell(jump.launch), cell(jump.land)) else {
+        return false;
+    };
+    let rise = from.cliff_level.0.abs_diff(to.cliff_level.0);
+    to.flags.contains(sim_map::CellFlags::GROUND_PATHABLE)
+        && (1..=traversal.max_level_step).contains(&rise)
+        && (jump.land - jump.launch).length() <= spec.max_span
 }
 
 /// One tick of `world`'s positions of scene units.
@@ -169,11 +300,54 @@ impl View<'_> {
     fn all_idle(&self, us: &[usize]) -> bool {
         us.iter().all(|&u| !self.moving(u))
     }
+    /// Whether `u` follows and rests by its target (the follow order's rest anchor is set).
+    fn resting(&self, u: usize) -> bool {
+        self.ids
+            .get(u)
+            .and_then(|id| self.world.entities.get(id))
+            .is_some_and(|e| {
+                matches!(e.order_queue.front(), Some(UnitOrder::Follow { .. }))
+                    && e.movement.follow_rest.is_some()
+            })
+    }
 }
 
 /// How many of `us` satisfy `f`.
 fn count(us: &[usize], f: impl Fn(usize) -> bool) -> u32 {
     u32::try_from(us.iter().filter(|&&u| f(u)).count()).unwrap_or(u32::MAX)
+}
+
+/// `done()` of the scenes whose watch gives orders during the play (`p2_follow`, `p2_patrol`):
+/// the next leg is queued in `state.pending` once the previous one has ended.
+fn scripted_done(watch: &Watch, view: &View<'_>, state: &mut State) -> bool {
+    match watch {
+        Watch::Follow {
+            lead,
+            followers,
+            legs,
+        } => {
+            let last = legs.len().saturating_sub(1);
+            if !view.moving(*lead) && state.legs < last {
+                state.legs += 1;
+                if let Some(&to) = legs.get(state.legs) {
+                    state.pending.push((vec![*lead], Command::Move { to }));
+                }
+                return false;
+            }
+            state.legs == last && !view.moving(*lead) && followers.iter().all(|&u| view.resting(u))
+        }
+        Watch::Patrol { units, ends, legs } => {
+            if view.all_idle(units) {
+                state.legs += 1;
+                if state.legs < *legs {
+                    let to = ends[state.legs % 2];
+                    state.pending.push((units.clone(), Command::Move { to }));
+                }
+            }
+            state.legs >= *legs
+        }
+        _ => false,
+    }
 }
 
 /// The prototype's `done()` after `tick`: updates `state` and says whether the scene is done.
@@ -247,6 +421,11 @@ fn done(scene: &Scene, tick: u32, view: &View<'_>, state: &mut State) -> bool {
         }
         Watch::Sleeper { units, .. } | Watch::RockGoal { units } => view.all_idle(units),
         Watch::Mixed { small, big } => view.all_idle(small) && view.all_idle(big),
+        Watch::Follow { .. } | Watch::Patrol { .. } => scripted_done(&scene.watch, view, state),
+        Watch::Movers(watch) => match watch.until {
+            Some(until) => tick >= until,
+            None => view.all_idle(&watch.units),
+        },
         Watch::HoldChoke { units, .. } => {
             let c = count(units, |u| view.pos(u).0 > 34.0);
             if state.half == 0 && c as usize * 2 >= units.len() {
@@ -384,6 +563,7 @@ fn checks(scene: &Scene, view: &View<'_>, state: &State) -> Vec<(String, String)
                 Mode::Move => "move",
                 Mode::Attack => "attack",
                 Mode::Hold => "hold",
+                Mode::Wait => "wait",
                 Mode::Idle => "idle",
             };
             out.push(("mode", mode.to_owned()));
@@ -437,6 +617,30 @@ fn checks(scene: &Scene, view: &View<'_>, state: &State) -> Vec<(String, String)
             ));
             let progress = foes.first().map_or(0.0, |&f| view.pos(f).0 - 30.0);
             out.push(("foeProgress", round_to(progress, 1)));
+        }
+        Watch::Follow {
+            lead,
+            followers,
+            legs,
+        } => {
+            out.push(("legs", format!("{}/{}", state.legs + 1, legs.len())));
+            out.push((
+                "resting",
+                ratio(count(followers, |u| view.resting(u)), followers.len()),
+            ));
+            let farthest = followers
+                .iter()
+                .map(|&u| dist(view.pos(u), view.pos(*lead)))
+                .fold(0.0, f64::max);
+            out.push(("farthest", round_to(farthest, 2)));
+        }
+        Watch::Patrol { legs, .. } => {
+            out.push(("legs", format!("{}/{legs}", state.legs.min(*legs))));
+        }
+        Watch::Movers(watch) => {
+            for (k, v) in mover_checks(watch, view, state) {
+                out.push((k, v));
+            }
         }
         Watch::Mixed { small, big } => {
             out.push((
@@ -507,6 +711,50 @@ fn checks(scene: &Scene, view: &View<'_>, state: &State) -> Vec<(String, String)
     out.into_iter().map(|(k, v)| (k.to_owned(), v)).collect()
 }
 
+/// The `movers` scene's own columns: arrivals, the worst path ratio, ramp use, level changes of
+/// more than one, jumps and bad landings, the fewest strafe passes, and the position digest.
+fn mover_checks(watch: &MoverWatch, view: &View<'_>, state: &State) -> Vec<(&'static str, String)> {
+    let m = &state.movers;
+    let start = |u: usize| state.starts.get(u).copied().unwrap_or((0.0, 0.0));
+    let mut out = vec![(
+        "arrived",
+        ratio(count(&watch.units, |u| view.arrived(u)), watch.units.len()),
+    )];
+    if !watch.path.is_empty() {
+        let worst = watch
+            .path
+            .iter()
+            .map(|&u| {
+                let (a, b) = (start(u), view.pos(u));
+                view.travel(u) / (a.0 - b.0).hypot(a.1 - b.1).max(1e-9)
+            })
+            .fold(0.0, f64::max);
+        out.push(("pathMax", round_to(worst, 3)));
+    }
+    if let Some((units, x)) = &watch.ramp {
+        let took = count(units, |u| m.max_x.get(u).is_some_and(|&mx| mx >= *x));
+        out.push(("rampTaken", ratio(took, units.len())));
+    }
+    if !watch.small_steps.is_empty() {
+        out.push(("bigSteps", m.big_steps.to_string()));
+    }
+    out.push(("jumps", m.jumps.to_string()));
+    out.push(("badLandings", m.bad_landings.to_string()));
+    if watch.until.is_some() {
+        let fewest = watch
+            .units
+            .iter()
+            .map(|&u| m.passes.get(u).copied().unwrap_or(0))
+            .min()
+            .unwrap_or(0);
+        out.push(("passesMin", fewest.to_string()));
+    }
+    if !watch.digest.is_empty() {
+        out.push(("groundDigest", format!("{:016x}", m.digest)));
+    }
+    out
+}
+
 /// A point of 1/4096 world units as a world vector.
 fn vector(at: (i64, i64)) -> SimVec2 {
     SimVec2::new(
@@ -521,29 +769,37 @@ fn commands_after(scene: &Scene, ids: &[EntityId], tick: u32) -> Vec<PlayerComma
         .orders
         .iter()
         .filter(|o| o.after_tick == tick)
-        .filter_map(|o| {
-            let first = *o.units.first()?;
-            let order = match o.command {
-                Command::Move { to } => UnitOrder::Move { target: vector(to) },
-                Command::AttackMove { to } => UnitOrder::AttackMove { target: vector(to) },
-                Command::Attack { target } => UnitOrder::AttackTarget {
-                    target: *ids.get(target)?,
-                    origin: AttackOrigin::Explicit,
-                },
-                Command::Hold => UnitOrder::HoldPosition,
-            };
-            Some(PlayerCommand {
-                player_id: PlayerId(scene.units.get(first)?.player),
-                entities: o
-                    .units
-                    .iter()
-                    .filter_map(|&u| ids.get(u).copied())
-                    .collect(),
-                order,
-                queue: false,
-            })
-        })
+        .filter_map(|o| command_of(scene, ids, &o.units, o.command))
         .collect()
+}
+
+/// The player command that gives `command` to the scene units `units` (all of one owner).
+fn command_of(
+    scene: &Scene,
+    ids: &[EntityId],
+    units: &[usize],
+    command: Command,
+) -> Option<PlayerCommand> {
+    let first = *units.first()?;
+    let order = match command {
+        Command::Move { to } => UnitOrder::Move { target: vector(to) },
+        Command::AttackMove { to } => UnitOrder::AttackMove { target: vector(to) },
+        Command::Attack { target } => UnitOrder::AttackTarget {
+            target: *ids.get(target)?,
+            origin: AttackOrigin::Explicit,
+        },
+        Command::Hold => UnitOrder::HoldPosition,
+        Command::Follow { target } => UnitOrder::Follow {
+            target: *ids.get(target)?,
+            kind: sim_types::FollowKind::Move,
+        },
+    };
+    Some(PlayerCommand {
+        player_id: PlayerId(scene.units.get(first)?.player),
+        entities: units.iter().filter_map(|&u| ids.get(u).copied()).collect(),
+        order,
+        queue: false,
+    })
 }
 
 /// Whether player 0 knows any cell of the structure `index` of `scene` (`fog`'s reveal).
@@ -586,7 +842,10 @@ pub fn run_scene(scene: &Scene, options: &RunOptions) -> Result<SceneResult, Har
     let mut ticks = 0;
     let mut finished = false;
     while ticks < scene.max_ticks {
-        let commands = commands_after(scene, &ids, ticks);
+        let mut commands = commands_after(scene, &ids, ticks);
+        for (units, command) in state.pending.drain(..) {
+            commands.extend(command_of(scene, &ids, &units, command));
+        }
         for (index, structure) in scene.structures.iter().enumerate() {
             if structure.after_tick == ticks && ticks > 0 {
                 if let Some(&entry) = structures.get(index) {
@@ -614,8 +873,25 @@ pub fn run_scene(scene: &Scene, options: &RunOptions) -> Result<SceneResult, Har
             })
             .map(|o| o.entity)
             .collect();
-        world.drain_diagnostics().for_each(drop);
+        // A clean-room failure (an unsupported order or mover, a route error) ends the scene
+        // loudly: a scene that measured a unit standing for that reason would be a false number.
+        let failure = world.drain_diagnostics().find_map(|d| match d {
+            sim_core::SimulationDiagnostic::MovementInvariant {
+                source: sim_core::movement::MovementInvariant::Cleanroom(error),
+                ..
+            } => Some(error),
+            _ => None,
+        });
+        if let Some(error) = failure {
+            return Err(HarnessError::World(format!(
+                "{} tick {ticks}: {error}",
+                scene.name
+            )));
+        }
         meter.observe_samples(&sample_world(&world, &ids, &walls, &gave_up));
+        if let Watch::Movers(watch) = &scene.watch {
+            observe_movers(&world, &ids, watch, &mut state.movers);
+        }
         if state.reveal == 0 && known_to_player0(&world, scene, 0) {
             state.reveal = ticks;
         }
