@@ -1766,9 +1766,10 @@ impl SimWorld {
     }
 
     /// Shows a healer restoring in reach of its target (plan `2026-12-16-heal-and-repair` D-10,
-    /// Amendment 1): its `Attack` clip (the Welder Drone's welding arc) when its archetype
-    /// publishes `Attack`, else the state of its motion, which `proposal` already holds. No beam
-    /// or shape is drawn in code (charter §1.2).
+    /// Amendment 1, Q0238 (b)): its `Attack` clip (the Welder Drone's welding arc, the Repair
+    /// Shuttle's nanite beam) when its archetype publishes `Attack`, which every mobile healer
+    /// does, else the state of its motion, which `proposal` already holds. No beam or shape is
+    /// drawn in code (charter §1.2).
     fn show_restoring(&self, actor: &Entity, proposal: &mut MotionProposal) {
         if self
             .catalog
