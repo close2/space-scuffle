@@ -1742,3 +1742,34 @@ inside the wait.
 | Z-7′ | seed 9,700,501 once: `held` no case newly incomplete, worst ratio 1.00; `movers` M-1 to M-7 pass (off, catalog) |
 
 Round 1 is kept (plan Amendment 22 (g)).
+
+## 14. B-425 cause 2: the yield remembers its friend (branch `cleanroom-wp16`, plan Amendment 23)
+
+Reference: Amendment 22's round-1 lines (`~/scratch/cleanroom-wp15/after/`, harness at `a1612a03`). Frozen build
+`63c2d55d`; each set once per arm (`--jobs 4`); raw lines in `~/scratch/cleanroom-wp16/` (`after/`, `seed-*`,
+`t1/` and `t2/` the temporary traces, `bars.txt`).
+
+### 14.1 Why round 2 broke `held(9,600,003)` surround seed 633,873 (round-1 tree, arm off)
+
+| `yields_to` true | mutual | not mutual |
+|---|---|---|
+| after a wait of the unit's own (hold starts) | 107 | 9 |
+| continuing such a hold | 220 | 44 |
+| a yield begun in the case | 0 | 0 |
+
+Every continuation in the case is a hold of a wait the unit began for its own reason; round 2's standoff test cut the
+53 non-mutual ones.
+
+### 14.2 Frozen build
+
+| Check | Result |
+|---|---|
+| Y′-1 | **miss**: `big_choke` off 3,861 ticks, worst 23, maxOv 0.870, 400/400 (catalog 3,849 / 22 / 0.872) |
+| Y′-2 | pass: four `t_mixed` cases 14/14, `bigWentAround` 0, `wallPen` ≤ 0.024 (off, catalog) |
+| Y′-3 | pass: only `p23` and two `held(9600002)` surround lines move; worst tick ratio 1.000; family sums and bars as the reference |
+| Y′-4 | pass: goldens and pins unchanged with the field unhashed; re-recorded with it |
+| Y′-5 | seed 9,700,600 once: `held` and `movers` (off, catalog) byte-identical to the reference |
+
+Trace of Y′-1 (temporary prints): 117 yielding unit-ticks in 55 yields (longest 12, none at the bound, no hold);
+the worst unit, entity 4, has 23 reversals over ticks 1,160–3,489 and 12 yield ticks, one reversal within two ticks
+of a yield.

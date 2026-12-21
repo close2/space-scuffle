@@ -2439,3 +2439,31 @@ seeds, `movers` (off, catalog, split), `big` (off, catalog), each once per arm.
 - **Stop rule.** One round. A miss is recorded with its trace and nothing is tuned. If Y′-1 misses, Q0273 asks the
   owner, default: keep (b) if Y′-2 to Y′-5 hold and Y′-1's figures are no worse than round 1's (3,862 / 30 / 0.889),
   keep B-425 open; otherwise revert to round 1. B-430 is reserved for a defect found on the way.
+
+### (d) Verdict (frozen build `63c2d55d`, checksum pins `18e2f0e9`; evidence §14)
+
+**Cause 2 of B-425 is fixed; Y′-1 still misses, so B-425 stays open and Q0273 asks the owner.** Y′-2 to Y′-5 pass;
+the stop rule's default keeps (b): its `big_choke` figures (off) are better than round 1's on all three counts.
+
+- **Y′-1 miss.** `big_choke` (off): 400/400, 3,861 ticks (bar 3,860; round 1 3,862), worst unit 23 reversals (bar 15;
+  round 1 30), maximum overlap 0.870 (bar 0.75; round 1 0.889); catalog arm 3,849 / 22 / 0.872 (round 1 16 / 0.850).
+  **Trace** (temporary prints, not committed): yielding falls to 117 unit-ticks (round 1 456, before Amendment 22
+  3,380) in 55 yields, the longest 12 ticks, none at `YIELD_MAX_TICKS`; no hold occurs in the scene. The worst unit
+  (entity 4) reverses 23 times between ticks 1,160 and 3,489 and yields on 12 ticks; only one of its reversals falls
+  within two ticks of a yield. The remaining reversals and the overlap are the crush itself (moving bodies pushed
+  in contact), not the yield: which unit is worst changes with any change of the play (round 1: entity 152, round 2
+  another). The yield no longer explains the gap to the yield-off figures of Amendment 21 (d) (13 / 0.728).
+- **Y′-2 pass.** `t_mixed` 14/14 in off and catalog (small 10/10, big 4/4 each), `bigWentAround` 0, `wallPen` ≤
+  0.024; `cleanroom_locomotion_tests.rs` passes.
+- **Y′-3 pass.** `dev`, `tricky`, `movers` and four of five validation seeds are byte-identical to the reference in
+  every arm, and so is the surround case of (a) (the hold is unchanged by construction). Only `p23` (`t_mixed` lines)
+  and two `held(9,600,002)` surround lines move (off: rev 40 → 42, worst 4 → 5; ticks equal); no case newly
+  incomplete, worst tick ratio 1.000, every family sum and every Amendment 6 (a) and WP-C7 bar as in the reference
+  (the reference's 9,600,004 fill miss of Amendment 21 (d) is unchanged).
+- **Y′-4 pass.** With the field unhashed, all nine golden tests and every checksum pin (`SMALL_BATTLE_27`,
+  `horizon_pocket`, `horizon_wp21` (two), `horizon_wp23`, the default sandbox) pass unchanged; with the encoding the
+  five fixtures and the pins are re-recorded once.
+- **Y′-5 pass** (test seed 9,700,600, once): `held` and `movers`, arms off and catalog, byte-identical to the
+  reference; no case incomplete. The seed is spent.
+
+Numbers: Amendment 23 and Q0273 used; B-430 not used (released); test seed 9,700,600 spent.
