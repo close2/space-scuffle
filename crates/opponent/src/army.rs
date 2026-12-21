@@ -11,13 +11,14 @@
 //! - Every fighter is either in the wave or at home. The wave attacks; those at home gather and
 //!   defend.
 //! - A wave that turned back from a stronger enemy does not leave again before it outweighs what
-//!   it met, or the script's patience is out.
+//!   it met, or the script's patience is out. A mined-out player's army leaves at once and does not
+//!   turn back, so two of them never wait for each other.
 
-use crate::building::produce;
+use crate::building::{morph, produce};
 use crate::economy::base_nodes;
 use crate::forces::{fighters, seen_strength, strength_of, threats, Fighter};
 use crate::ground::Ground;
-use crate::script::{is_fighter, Strategy};
+use crate::script::{is_fighter, Recipe, Strategy};
 use crate::search::Search;
 use crate::sight::{cell_of, Sight};
 use crate::turn::Turn;
@@ -119,11 +120,12 @@ impl Army {
         self.pressed = !seen_strength(turn.sight, &threats).is_zero();
 
         self.recall(turn, &fighters, &threats);
-        if !last_stand {
+        let is_final = is_mined_out(turn);
+        if !is_final {
             self.turn_back(turn, strategy, &fighters, rally);
         }
         if !self.pressed {
-            self.send_wave(turn, strategy, &fighters, rally, last_stand, rng);
+            self.send_wave(turn, strategy, &fighters, rally, is_final, rng);
         }
         let home: Vec<EntityId> = self
             .at_home(&fighters)
@@ -238,14 +240,15 @@ impl Army {
             .unwrap_or(base)
     }
 
-    /// Adds the units gathered at home to the wave once they are enough, or patience is out.
+    /// Adds the units gathered at home to the wave once they are enough, or patience is out, or
+    /// the army `is_final`.
     fn send_wave(
         &mut self,
         turn: &Turn<'_, '_>,
         strategy: &Strategy,
         fighters: &[Fighter],
         rally: SimVec2,
-        last_stand: bool,
+        is_final: bool,
         rng: &mut ChaCha8Rng,
     ) {
         let mut gathered = self.at_home(fighters);
@@ -257,8 +260,8 @@ impl Army {
         // At the supply cap no further unit can join, so waiting gains nothing.
         let full =
             status.supply_used.halves() + 4 >= sim_core::production::STANDARD_SUPPLY_CAP.halves();
-        // Nobody will join a last stand: it leaves once half of it has gathered.
-        let last = last_stand && gathered.len() * 2 >= fighters.len();
+        // Nobody will join a final wave: it leaves once half of it has gathered.
+        let last = is_final && gathered.len() * 2 >= fighters.len();
         let needed = self
             .next_wave
             .max(self.feared.min(Supply::whole(strategy.attack.largest_wave)));
@@ -309,7 +312,10 @@ pub(crate) fn train(turn: &mut Turn<'_, '_>, strategy: &Strategy) {
         });
         let ordered = wanted
             .into_iter()
-            .find(|&index| produce(turn, strategy.army[index].unit));
+            .find(|&index| match strategy.army[index].recipe {
+                Recipe::Morph => morph(turn, strategy.army[index].unit),
+                _ => produce(turn, strategy.army[index].unit),
+            });
         match ordered {
             Some(index) => have[index] = have[index].saturating_add(1),
             None => return,
@@ -334,12 +340,17 @@ fn wave_size(strategy: &Strategy, waves: u32, rng: &mut ChaCha8Rng) -> Supply {
 /// after this decision's purchases, and every mineral node near a hall is spent. Call it after the
 /// purchases.
 pub(crate) fn is_last_stand(turn: &Turn<'_, '_>) -> bool {
-    !turn.is_making()
+    is_mined_out(turn)
         && !turn
             .sight
             .own()
             .any(|(unit, archetype)| unit.completed && is_fighter(archetype))
-        && base_nodes(turn, ResourceKind::Mineral).is_empty()
+}
+
+/// Whether the army can grow no further: nothing is being made after this decision's purchases and
+/// every mineral node near a hall is spent. Waiting and turning back gain nothing then.
+fn is_mined_out(turn: &Turn<'_, '_>) -> bool {
+    !turn.is_making() && base_nodes(turn, ResourceKind::Mineral).is_empty()
 }
 
 fn nearest(units: &[SeenUnitView], from: SimVec2) -> Option<&SeenUnitView> {

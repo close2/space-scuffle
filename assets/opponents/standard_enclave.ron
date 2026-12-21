@@ -36,8 +36,8 @@
         (from_supply: 64, have: "rift_siphon_dome", count: 4),
     ],
     army: [
-        (unit: "psi_grey", share: 3),
-        (unit: "warp_strider", share: 3),
+        (unit: "psi_grey", share: 4),
+        (unit: "warp_strider", share: 1),
         (unit: "void_goliath", share: 1),
     ],
     expansion: (

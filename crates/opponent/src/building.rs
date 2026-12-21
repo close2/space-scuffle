@@ -497,7 +497,7 @@ pub(crate) fn produce(turn: &mut Turn<'_, '_>, unit: UnitTypeId) -> bool {
 }
 
 /// Turns one standing unit or idle structure into `into`.
-fn morph(turn: &mut Turn<'_, '_>, into: UnitTypeId) -> bool {
+pub(crate) fn morph(turn: &mut Turn<'_, '_>, into: UnitTypeId) -> bool {
     let Some(price) = price_of(turn, CommandSubject::Morph(into)) else {
         return false;
     };

@@ -15,7 +15,9 @@
 mod arena;
 
 use arena::{assets_root, loadouts, map_with_free_fields, shipped_map, AnyError, Arena};
-use opponent::{LevelSet, Opponent, OpponentScript, ScriptLibrary, Subject};
+use opponent::{
+    LevelSet, Opponent, OpponentScript, ScriptGoal, ScriptLibrary, ScriptShare, Subject,
+};
 use sim_types::{
     EntityId, ForceView, PlayerCommand, PlayerId, PlayerSlot, ResourceKind, SimScalar, SimVec2,
     UnitOrder, UnitTypeId,
@@ -587,5 +589,75 @@ fn a_stronger_level_beats_a_weaker_one() -> TestResult {
     arena.play_until(IDLE_LIMIT, |_| false)?;
     assert_eq!(arena.winner(), Some(AWAY), "{}", arena.census(HOME));
     assert_eq!(arena.refusals, Vec::<String>::new());
+    Ok(())
+}
+
+/// An army unit that another turns into is made that way, not only those that are trained.
+#[test]
+fn an_army_unit_made_by_a_morph_is_made() -> TestResult {
+    let library = ScriptLibrary::load(&assets_root())?;
+    let arena = |loadout: &str| Arena::new([loadout, loadout], &[0], 41);
+    let mut found = None;
+    for entry in library.scripts() {
+        let loadout = &entry.script.loadout;
+        let world = arena(loadout)?.world;
+        let units = entry.script.army.iter();
+        found = found.or_else(|| {
+            units
+                .filter_map(|share| world.catalog.get_by_slug(&share.unit))
+                .flat_map(|unit| unit.capabilities.morphs.iter().map(move |m| (unit, m)))
+                .map(|(unit, morph)| (loadout.clone(), unit.slug.clone(), morph.clone()))
+                .next()
+        });
+    }
+    let (loadout, from, morph) = found.ok_or("some army unit turns into another")?;
+    let mut arena = arena(&loadout)?;
+    replay_with(&mut arena, |script| {
+        stay_home(script);
+        let (goal, share) = (script.goals[0].clone(), script.army[0].clone());
+        let needed = morph.requires_structures.iter().map(|slug| ScriptGoal {
+            from_supply: 14,
+            have: slug.clone(),
+            ..goal.clone()
+        });
+        script.goals.truncate(4);
+        script.goals.extend(needed);
+        script.army = [&from, &morph.into]
+            .map(|unit| ScriptShare {
+                unit: unit.clone(),
+                ..share.clone()
+            })
+            .to_vec();
+    })?;
+    let has = |arena: &Arena| find(arena, HOME, |kind| kind.slug == morph.into).is_some();
+    arena.play_until(IDLE_LIMIT, has)?;
+    assert!(has(&arena), "{}: {}", morph.into, arena.census(HOME));
+    Ok(())
+}
+
+/// With nothing left to mine or make, the army leaves although its wave is far from full: two such
+/// players would otherwise wait for each other.
+#[test]
+fn a_mined_out_army_does_not_wait() -> TestResult {
+    let loadout = loadouts()?.into_iter().next().ok_or("a script ships")?;
+    let mut arena = Arena::new([&loadout, &loadout], &[0], 43)?;
+    replay_with(&mut arena, stay_home)?;
+    for node in arena.world.map.resources_mut() {
+        if node.kind == ResourceKind::Mineral {
+            node.remaining = 0;
+        }
+    }
+    arena.world.player_resources[PlayerSlot::ALL[0]].minerals = 0;
+    let fighter = *army_kinds(&arena)?.first().ok_or("an army")?;
+    let home = hall_of(&arena, HOME)?;
+    muster(
+        &mut arena,
+        HOME,
+        fighter,
+        12,
+        home + SimVec2::from_i32(9, 3),
+    )?;
+    arena.play_until(6_000, |_| false)?;
+    assert_eq!(arena.winner(), Some(HOME), "{}", arena.census(HOME));
     Ok(())
 }
