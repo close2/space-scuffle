@@ -194,6 +194,52 @@ fn held_fog(r: &mut Mulberry32) -> Params {
         .num("seed", seed)
 }
 
+/// The cases of plan Amendments 11 (b) and 12 that `dev`, `tricky` and `held` lack
+/// (`scenarios.js` with P-2's and P-3's parameters, `p3.js`'s worker scenes): `t_mixed` at both
+/// gaps with the `hulk` types, `p2_follow` and `p2_patrol` (the prototype's six information
+/// cases), and the three worker scenes.
+#[must_use]
+pub fn p23() -> Vec<Case> {
+    vec![
+        (
+            "t_mixed",
+            Params::none().num("gap", 1.4).text("big", "hulk50"),
+        ),
+        (
+            "t_mixed",
+            Params::none().num("gap", 1.8).text("big", "hulk75"),
+        ),
+        (
+            "t_mixed",
+            Params::none().num("gap", 1.4).text("big", "hulk75"),
+        ),
+        (
+            "t_mixed",
+            Params::none().num("gap", 1.8).text("big", "brute"),
+        ),
+        ("p2_follow", Params::none()),
+        ("p2_follow", Params::none().text("type", "blade")),
+        (
+            "p2_follow",
+            Params::none().num("n", 12.0).text("type", "rifle"),
+        ),
+        ("p2_patrol", Params::none()),
+        ("p2_patrol", Params::none().text("type", "blade")),
+        (
+            "p2_patrol",
+            Params::none().num("n", 24.0).text("type", "rifle"),
+        ),
+        ("choke", Params::none().text("type", "worker")),
+        (
+            "headon",
+            Params::none()
+                .text("type", "worker")
+                .text("typeB", "worker"),
+        ),
+        ("p2_patrol", Params::none().text("type", "worker")),
+    ]
+}
+
 /// The adversarial list: `run.js`'s `TRICKY` (every `t_*` builder with its defaults, in
 /// `scenarios.js` order), then its three parameter variants (plan Amendment 6 (a), (f)):
 /// `t_xcross {"n":40,"cols":5}`, `t_xcross {"n":12,"typeB":"brute"}` and

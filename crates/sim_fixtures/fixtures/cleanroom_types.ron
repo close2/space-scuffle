@@ -8,15 +8,26 @@
 // the simulation sends a struck weaponless unit that may move away from its attacker (the
 // helpless flee), which the prototype does not model, so a mobile dummy would walk off
 // (plan 2026-12-20-cleanroom-movement Amendment 10).
+// WP-C6 (Amendments 11, 12): `terrain_radius` is the prototype's `tr` (the `hulk` types: `brute`
+// with a smaller terrain radius); `split_terrain_radius` is the catalog analogue's 5.0.14
+// InnerRadius, read by the P-2 arm `trSplit`; `loco` is the catalog analogue's locomotion in
+// catalog units per tick (turn rate in degrees, acceleration, deceleration and lateral rate per
+// tick²), read by the P-3 arm `catalog`: runner Zergling, rifle and post Marine, blade Zealot,
+// lancer Stalker, brute and the hulks Ultralisk, dummy Thor, slow Hellbat, worker SCV (no weapon:
+// the prototype's worker has damage 0 and no scene orders it to attack)
+// (`census.txt` of plan 2026-12-19-lateral-acceleration-and-separation).
 (
     types: [
-        (name: "runner", radius: 0.375, speed: 4.13, acceleration: 1000.0, range: 0.1, acquisition: 6.0, damage: 5.0, cooldown: 12, life: 35.0, priority: 10),
-        (name: "blade", radius: 0.5, speed: 3.15, acceleration: 1000.0, range: 0.1, acquisition: 6.0, damage: 8.0, cooldown: 21, life: 150.0, priority: 10),
-        (name: "rifle", radius: 0.375, speed: 3.15, acceleration: 1000.0, range: 5.0, acquisition: 7.0, damage: 6.0, cooldown: 15, life: 45.0, priority: 10),
-        (name: "lancer", radius: 0.625, speed: 4.13, acceleration: 1000.0, range: 6.0, acquisition: 8.0, damage: 13.0, cooldown: 33, life: 160.0, priority: 10),
-        (name: "brute", radius: 1.0, speed: 2.95, acceleration: 1000.0, range: 1.0, acquisition: 6.0, damage: 35.0, cooldown: 21, life: 500.0, priority: 10),
-        (name: "dummy", radius: 1.0, speed: 0.0, acceleration: 1000.0, range: 0.0, acquisition: 0.0, damage: 0.0, cooldown: 0, life: 1000000000.0, priority: 10),
-        (name: "post", radius: 0.375, speed: 3.0, acceleration: 1000.0, range: 0.0, acquisition: 0.0, damage: 0.0, cooldown: 0, life: 1000000000.0, priority: 10),
-        (name: "slow", radius: 0.625, speed: 2.25, acceleration: 1000.0, range: 0.0, acquisition: 0.0, damage: 0.0, cooldown: 0, life: 1000000000.0, priority: 10),
+        (name: "runner", radius: 0.375, speed: 4.13, acceleration: 1000.0, range: 0.1, acquisition: 6.0, damage: 5.0, cooldown: 12, life: 35.0, priority: 10, loco: Some((turn: 55.99, acceleration: 3.136, deceleration: 3.136, lateral: Some(0.14445)))),
+        (name: "blade", radius: 0.5, speed: 3.15, acceleration: 1000.0, range: 0.1, acquisition: 6.0, damage: 8.0, cooldown: 21, life: 150.0, priority: 10, split_terrain_radius: Some(0.375), loco: Some((turn: 55.99, acceleration: 3.136, deceleration: 3.136, lateral: Some(0.14445)))),
+        (name: "rifle", radius: 0.375, speed: 3.15, acceleration: 1000.0, range: 5.0, acquisition: 7.0, damage: 6.0, cooldown: 15, life: 45.0, priority: 10, loco: Some((turn: 55.99, acceleration: 3.136, deceleration: 3.136, lateral: Some(0.14445)))),
+        (name: "lancer", radius: 0.625, speed: 4.13, acceleration: 1000.0, range: 6.0, acquisition: 8.0, damage: 13.0, cooldown: 33, life: 160.0, priority: 10, split_terrain_radius: Some(0.5), loco: Some((turn: 55.99, acceleration: 3.136, deceleration: 3.136, lateral: Some(0.14445)))),
+        (name: "brute", radius: 1.0, speed: 2.95, acceleration: 1000.0, range: 1.0, acquisition: 6.0, damage: 35.0, cooldown: 21, life: 500.0, priority: 10, split_terrain_radius: Some(0.75), loco: Some((turn: 20.16, turn_before_move: true, acceleration: 3.136, deceleration: 3.136, lateral: Some(0.14445)))),
+        (name: "dummy", radius: 1.0, speed: 0.0, acceleration: 1000.0, range: 0.0, acquisition: 0.0, damage: 0.0, cooldown: 0, life: 1000000000.0, priority: 10, loco: Some((turn: 20.16, turn_before_move: true, acceleration: 3.136, deceleration: 3.136))),
+        (name: "post", radius: 0.375, speed: 3.0, acceleration: 1000.0, range: 0.0, acquisition: 0.0, damage: 0.0, cooldown: 0, life: 1000000000.0, priority: 10, loco: Some((turn: 55.99, acceleration: 3.136, deceleration: 3.136, lateral: Some(0.14445)))),
+        (name: "slow", radius: 0.625, speed: 2.25, acceleration: 1000.0, range: 0.0, acquisition: 0.0, damage: 0.0, cooldown: 0, life: 1000000000.0, priority: 10, split_terrain_radius: Some(0.5), loco: Some((turn: 40.32, acceleration: 3.136, deceleration: 3.136, lateral: Some(0.14426)))),
+        (name: "hulk50", radius: 1.0, speed: 2.95, acceleration: 1000.0, range: 1.0, acquisition: 6.0, damage: 35.0, cooldown: 21, life: 500.0, priority: 10, terrain_radius: Some(0.5), loco: Some((turn: 20.16, turn_before_move: true, acceleration: 3.136, deceleration: 3.136, lateral: Some(0.14445)))),
+        (name: "hulk75", radius: 1.0, speed: 2.95, acceleration: 1000.0, range: 1.0, acquisition: 6.0, damage: 35.0, cooldown: 21, life: 500.0, priority: 10, terrain_radius: Some(0.75), loco: Some((turn: 20.16, turn_before_move: true, acceleration: 3.136, deceleration: 3.136, lateral: Some(0.14445)))),
+        (name: "worker", radius: 0.375, speed: 3.9375, acceleration: 1000.0, range: 0.0, acquisition: 0.0, damage: 0.0, cooldown: 0, life: 45.0, priority: 10, loco: Some((turn: 55.99, acceleration: 0.00784, deceleration: 0.00784, lateral: Some(0.14445)))),
     ],
 )

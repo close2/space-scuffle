@@ -201,6 +201,9 @@ pub enum TravelKind {
     AttackMove,
     /// Pursuing an attack target.
     Pursuit,
+    /// Following a unit (WP-C6): no arrival rule of a travel order; the followed unit is an
+    /// ordinary body.
+    Follow,
 }
 
 /// One moving unit's inputs.

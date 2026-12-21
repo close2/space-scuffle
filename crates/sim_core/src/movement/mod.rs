@@ -27,6 +27,7 @@ pub mod solver;
 mod strafe;
 mod structure_reach;
 pub(crate) mod tuning;
+pub(crate) use locomotion::braking_speed;
 pub use math::MovementMathError;
 
 use crate::world::stance_motion::StanceResearch;

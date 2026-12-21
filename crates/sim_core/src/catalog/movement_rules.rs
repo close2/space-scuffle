@@ -80,8 +80,10 @@ pub enum MovementPipeline {
     /// Plan `2026-12-20-cleanroom-movement` (D-1): the five-layer clean-room pipeline (route
     /// fields, intent, steering, contact, terrain clamp). Its rules are the file's `cleanroom`
     /// section, required when this pipeline is selected. WP-C5 builds it for ground units on
-    /// `Move`, `AttackMove`, `AttackTarget`, Hold Position and Stop; any other order or mover is
-    /// reported as `CleanroomError::Unsupported` and stands, never handled by another pipeline.
+    /// `Move`, `AttackMove`, `AttackTarget`, Hold Position and Stop, WP-C6 adds `Follow` and the
+    /// catalog's locomotion limits; any other order, and air and cliff-crossing movers (WP-C6b),
+    /// are reported as `CleanroomError::Unsupported` and stand, never handled by another
+    /// pipeline.
     Cleanroom,
 }
 

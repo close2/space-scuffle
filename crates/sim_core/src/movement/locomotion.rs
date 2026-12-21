@@ -3908,7 +3908,7 @@ fn accelerated_speed(
 /// tick-by-tick braking run from `v` covers. It is at least `remaining` once `remaining` is at
 /// most `deceleration`, so the unit always snaps onto its goal (the fixed-point root rounds
 /// down, so this floor is applied explicitly).
-fn braking_speed(
+pub(crate) fn braking_speed(
     remaining: SimScalar,
     deceleration: SimScalar,
 ) -> Result<SimScalar, MovementMathError> {

@@ -5,7 +5,10 @@
 // script uses only what WP-C5 builds: ground units on Move, AttackMove, Hold Position and Stop,
 // so the replay reports no diagnostic. It exercises the route layer (fields round the arena's
 // terrain, group spots), steering among friends and enemies, contact and the clamp, and a fight
-// in which units die. Recorded 2026-12-20 on branch cleanroom-wp7 at checksum schema 98.
+// in which units die. Recorded 2026-12-20 on branch cleanroom-wp7 at checksum schema 98;
+// re-recorded 2026-12-21 on branch cleanroom-wp8 (WP-C6, plan Amendment 13: the catalog's
+// locomotion limits, B-92's lateral bound and braking now act under Cleanroom; checkpoints 0-2
+// unchanged).
 (
     checksum_schema: 98,
     pipeline: Some("cleanroom"),
@@ -30,22 +33,22 @@
         0x4fc67fe4a1b78d5e,
         0x384715a2c07303aa,
         0x859b84b7702b590b,
-        0x5ebeed63ddc527bf,
-        0xa68020c84608f5cd,
-        0x952c6144196c0377,
-        0x52c4ccff63e18a5e,
-        0x79705662f0720a81,
-        0x79e9813d12e072e4,
-        0x8e0310022b096d16,
-        0xa2c63b06723f98ea,
-        0x55287014e27ecfb0,
-        0xbac990a5e922b041,
-        0xb9ab489a7ea17452,
-        0x74277cd159460db5,
-        0x6d12b8d6b860267b,
-        0xb04b893a44378848,
-        0xb9c4e6aa5a0c4fd9,
-        0x213c33ac9c3b8168,
-        0x06149e62a3902fdb,
+        0x6cb4cc3bb4fc6c7f,
+        0x5990063ca779f036,
+        0x284f4803de87f613,
+        0x9ab5dc4c7d5b662c,
+        0x94a0316274ea9a60,
+        0x92527bcca9d67e7f,
+        0xcec3cf11adb2cc7d,
+        0x80888ac21dc01781,
+        0xb2e46e29944f69bb,
+        0x6108fc338c9ada59,
+        0x07afa7b5b2d8be37,
+        0x92aaae55f310504a,
+        0xf0e5a0e82c3a2ce6,
+        0x811e3c68a0ac2404,
+        0xc37f1bb7973dba52,
+        0x9add914c61e11660,
+        0x4c3f41c4f140dab4,
     ],
 )

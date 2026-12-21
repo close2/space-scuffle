@@ -197,6 +197,15 @@ pub struct RunOptions {
     /// ([`SimWorld::set_movement_order_rotation`]); 0, the shipped order, but in the permutation
     /// mode's second play.
     pub order_rotation: u32,
+    /// Clean-room scenes only (plan `2026-12-20-cleanroom-movement` WP-C6, Amendment 12): the
+    /// test types carry their catalog analogues' locomotion (turn rate, `turn_before_move`,
+    /// acceleration, deceleration, lateral rate; the fixture's `loco`) instead of instant
+    /// acceleration and the shared fast hull rate. The P-3 arm `catalog`.
+    pub cleanroom_locomotion: bool,
+    /// Clean-room scenes only (WP-C6, Amendment 11 (b) item 3): the test types take the terrain
+    /// radii of their catalog analogues (the fixture's `split_terrain_radius`). The P-2 arm
+    /// `trSplit`.
+    pub cleanroom_terrain_split: bool,
 }
 
 impl Default for RunOptions {
@@ -205,6 +214,8 @@ impl Default for RunOptions {
         Self {
             rules: shipped_rules(),
             order_rotation: 0,
+            cleanroom_locomotion: false,
+            cleanroom_terrain_split: false,
         }
     }
 }
@@ -225,7 +236,7 @@ impl RunOptions {
             .map_err(|e| HarnessError::Usage(e.to_string()))?;
         Ok(Self {
             rules,
-            order_rotation: 0,
+            ..Self::default()
         })
     }
 
@@ -667,8 +678,9 @@ pub mod cli {
     //! movement_harness --family gap --from 1 --count 1000 --pipeline solver \
     //!     --crowd-iterations 151 --out r/gap.csv
     //! movement_harness --aggregate today=<dir> [label=<dir> ...]
-    //! movement_harness --cleanroom dev|tricky|big|held [--seed 20261219] [--pipeline horizon] \
-    //!     [--jobs 4] --out cleanroom-dev.txt
+    //! movement_harness --cleanroom dev|tricky|big|held|p23 [--seed 20261219] [--pipeline horizon] \
+    //!     [--jobs 4] [--loco catalog|off] [--tr-split on|off] [--test-seed-once <commit>] \
+    //!     --out cleanroom-dev.txt
     //! ```
     //! The first form plays one family's range and writes its CSV; the second plays each scene
     //! twice, the second time with the processing order rotated by the offset (plan
@@ -677,8 +689,10 @@ pub mod cli {
     //! prints §5's tables of the runs in the directories and the verdicts of every run after
     //! the first against it. `--cleanroom` plays a clean-room scene set (plan
     //! `2026-12-20-cleanroom-movement` §9.3: development, adversarial, or the validation draws of
-    //! a seed) and writes each case's line and `run.js`'s family summary. `--pipeline cleanroom` plays
-    //! the clean-room pipeline (built by WP-C5).
+    //! a seed, or `p23`: the P-2 / P-3 cases) and writes each case's line and `run.js`'s family
+    //! summary. `--pipeline cleanroom` plays the clean-room pipeline (built by WP-C5); `--loco
+    //! catalog` and `--tr-split on` are the P-3 and P-2 arms (WP-C6); `--test-seed-once` admits a
+    //! pre-registered test-tier seed for its one run on the frozen commit it names.
 
     use super::cleanroom::{self, run as clean_run, sets};
     use super::{permutation, report, run_range, Family, HarnessError, RunOptions};
@@ -734,6 +748,8 @@ pub mod cli {
         Big,
         /// `held(seed, 8)`.
         Held(u64),
+        /// The P-2 / P-3 cases ([`sets::p23`]).
+        P23,
     }
 
     /// What the command line asks for.
@@ -771,6 +787,10 @@ pub mod cli {
             jobs: usize,
             /// Where to write the lines and summary.
             out: PathBuf,
+            /// The P-3 arm `catalog` (`--loco catalog`; plan Amendment 12).
+            locomotion: bool,
+            /// The P-2 arm `trSplit` (`--tr-split on`; plan Amendment 11 (b)).
+            terrain_split: bool,
         },
     }
 
@@ -778,6 +798,7 @@ pub mod cli {
     fn parse_cleanroom(set: &str, rest: &[String]) -> Result<Command, HarnessError> {
         let usage = |what: &str| HarnessError::Usage(what.to_owned());
         let (mut seed, mut pipeline, mut jobs, mut out) = (sets::VALIDATION_SEED, None, 1, None);
+        let (mut locomotion, mut terrain_split, mut test_once) = (false, false, None);
         let mut iter = rest.iter();
         while let Some(flag) = iter.next() {
             let value = iter
@@ -788,26 +809,52 @@ pub mod cli {
                 "--pipeline" => pipeline = Some(PipelineArg::parse(value)?),
                 "--jobs" => jobs = value.parse().map_err(|_| usage("--jobs takes a number"))?,
                 "--out" => out = Some(PathBuf::from(value)),
+                "--loco" => {
+                    locomotion = match value.as_str() {
+                        "catalog" => true,
+                        "off" => false,
+                        _ => return Err(usage("--loco catalog|off")),
+                    };
+                }
+                "--tr-split" => {
+                    terrain_split = match value.as_str() {
+                        "on" => true,
+                        "off" => false,
+                        _ => return Err(usage("--tr-split on|off")),
+                    };
+                }
+                // The once-only run of a pre-registered test seed on a frozen build (plan §9.3,
+                // Amendments 11 (b) item 4 and 12 item 6): the frozen commit is named on the
+                // command line so the log records it.
+                "--test-seed-once" => test_once = Some(value.clone()),
                 other => return Err(usage(&format!("unknown argument {other}"))),
             }
         }
+        let test_tier = test_once.is_some()
+            && cleanroom::TEST_SEEDS.contains(&seed)
+            && cleanroom::FORBIDDEN_SEEDS
+                .iter()
+                .all(|r| !r.contains(&seed));
         let set =
             match set {
                 "dev" => CleanSet::Dev,
                 "tricky" => CleanSet::Tricky,
                 "big" => CleanSet::Big,
-                "held" if cleanroom::seed_allowed(seed) => CleanSet::Held(seed),
+                "p23" => CleanSet::P23,
+                "held" if cleanroom::seed_allowed(seed) || test_tier => CleanSet::Held(seed),
                 "held" => return Err(usage(
                     "--seed: the test tier (9,700,001+) runs once per frozen build at WP-C8, and \
                      forbidden held-out seeds never run (plan 2026-12-20-cleanroom-movement §9.3)",
                 )),
-                _ => return Err(usage("--cleanroom dev|tricky|big|held")),
+                _ => return Err(usage("--cleanroom dev|tricky|big|held|p23")),
             };
         Ok(Command::Cleanroom {
             set,
             pipeline,
             jobs,
             out: out.ok_or_else(|| usage("--out <file>"))?,
+            locomotion,
+            terrain_split,
         })
     }
 
@@ -912,6 +959,7 @@ pub mod cli {
             CleanSet::Tricky => sets::tricky(),
             CleanSet::Big => sets::big(),
             CleanSet::Held(seed) => sets::held(seed, sets::HELD_PER_FAMILY),
+            CleanSet::P23 => sets::p23(),
         };
         let results = cleanroom::run_set(&cases, jobs, options)?;
         let mut text = String::new();
@@ -932,6 +980,7 @@ pub mod cli {
             CleanSet::Tricky => "tricky".to_owned(),
             CleanSet::Big => "big".to_owned(),
             CleanSet::Held(seed) => seed.to_string(),
+            CleanSet::P23 => "p23".to_owned(),
         };
         let _ = writeln!(
             text,
@@ -986,10 +1035,17 @@ pub mod cli {
                 pipeline,
                 jobs,
                 out,
+                locomotion,
+                terrain_split,
             } => {
                 let chosen = match pipeline {
                     Some(pipeline) => pipeline.options()?,
                     None => *options,
+                };
+                let chosen = RunOptions {
+                    cleanroom_locomotion: *locomotion,
+                    cleanroom_terrain_split: *terrain_split,
+                    ..chosen
                 };
                 let text = cleanroom_report(*set, *jobs, &chosen)?;
                 std::fs::write(out, &text)

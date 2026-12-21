@@ -126,6 +126,10 @@ struct State {
     passed: Vec<usize>,
     reveal: u32,
     starts: Vec<(f64, f64)>,
+    /// `p2_follow` / `p2_patrol`: legs ordered so far.
+    legs: usize,
+    /// Orders a scene's watch gives during the play, sent with the next tick's commands.
+    pending: Vec<(Vec<usize>, Command)>,
 }
 
 /// One tick of `world`'s positions of scene units.
@@ -169,11 +173,54 @@ impl View<'_> {
     fn all_idle(&self, us: &[usize]) -> bool {
         us.iter().all(|&u| !self.moving(u))
     }
+    /// Whether `u` follows and rests by its target (the follow order's rest anchor is set).
+    fn resting(&self, u: usize) -> bool {
+        self.ids
+            .get(u)
+            .and_then(|id| self.world.entities.get(id))
+            .is_some_and(|e| {
+                matches!(e.order_queue.front(), Some(UnitOrder::Follow { .. }))
+                    && e.movement.follow_rest.is_some()
+            })
+    }
 }
 
 /// How many of `us` satisfy `f`.
 fn count(us: &[usize], f: impl Fn(usize) -> bool) -> u32 {
     u32::try_from(us.iter().filter(|&&u| f(u)).count()).unwrap_or(u32::MAX)
+}
+
+/// `done()` of the scenes whose watch gives orders during the play (`p2_follow`, `p2_patrol`):
+/// the next leg is queued in `state.pending` once the previous one has ended.
+fn scripted_done(watch: &Watch, view: &View<'_>, state: &mut State) -> bool {
+    match watch {
+        Watch::Follow {
+            lead,
+            followers,
+            legs,
+        } => {
+            let last = legs.len().saturating_sub(1);
+            if !view.moving(*lead) && state.legs < last {
+                state.legs += 1;
+                if let Some(&to) = legs.get(state.legs) {
+                    state.pending.push((vec![*lead], Command::Move { to }));
+                }
+                return false;
+            }
+            state.legs == last && !view.moving(*lead) && followers.iter().all(|&u| view.resting(u))
+        }
+        Watch::Patrol { units, ends, legs } => {
+            if view.all_idle(units) {
+                state.legs += 1;
+                if state.legs < *legs {
+                    let to = ends[state.legs % 2];
+                    state.pending.push((units.clone(), Command::Move { to }));
+                }
+            }
+            state.legs >= *legs
+        }
+        _ => false,
+    }
 }
 
 /// The prototype's `done()` after `tick`: updates `state` and says whether the scene is done.
@@ -247,6 +294,7 @@ fn done(scene: &Scene, tick: u32, view: &View<'_>, state: &mut State) -> bool {
         }
         Watch::Sleeper { units, .. } | Watch::RockGoal { units } => view.all_idle(units),
         Watch::Mixed { small, big } => view.all_idle(small) && view.all_idle(big),
+        Watch::Follow { .. } | Watch::Patrol { .. } => scripted_done(&scene.watch, view, state),
         Watch::HoldChoke { units, .. } => {
             let c = count(units, |u| view.pos(u).0 > 34.0);
             if state.half == 0 && c as usize * 2 >= units.len() {
@@ -439,6 +487,25 @@ fn checks(scene: &Scene, view: &View<'_>, state: &State) -> Vec<(String, String)
             let progress = foes.first().map_or(0.0, |&f| view.pos(f).0 - 30.0);
             out.push(("foeProgress", round_to(progress, 1)));
         }
+        Watch::Follow {
+            lead,
+            followers,
+            legs,
+        } => {
+            out.push(("legs", format!("{}/{}", state.legs + 1, legs.len())));
+            out.push((
+                "resting",
+                ratio(count(followers, |u| view.resting(u)), followers.len()),
+            ));
+            let farthest = followers
+                .iter()
+                .map(|&u| dist(view.pos(u), view.pos(*lead)))
+                .fold(0.0, f64::max);
+            out.push(("farthest", round_to(farthest, 2)));
+        }
+        Watch::Patrol { legs, .. } => {
+            out.push(("legs", format!("{}/{legs}", state.legs.min(*legs))));
+        }
         Watch::Mixed { small, big } => {
             out.push((
                 "small",
@@ -522,29 +589,37 @@ fn commands_after(scene: &Scene, ids: &[EntityId], tick: u32) -> Vec<PlayerComma
         .orders
         .iter()
         .filter(|o| o.after_tick == tick)
-        .filter_map(|o| {
-            let first = *o.units.first()?;
-            let order = match o.command {
-                Command::Move { to } => UnitOrder::Move { target: vector(to) },
-                Command::AttackMove { to } => UnitOrder::AttackMove { target: vector(to) },
-                Command::Attack { target } => UnitOrder::AttackTarget {
-                    target: *ids.get(target)?,
-                    origin: AttackOrigin::Explicit,
-                },
-                Command::Hold => UnitOrder::HoldPosition,
-            };
-            Some(PlayerCommand {
-                player_id: PlayerId(scene.units.get(first)?.player),
-                entities: o
-                    .units
-                    .iter()
-                    .filter_map(|&u| ids.get(u).copied())
-                    .collect(),
-                order,
-                queue: false,
-            })
-        })
+        .filter_map(|o| command_of(scene, ids, &o.units, o.command))
         .collect()
+}
+
+/// The player command that gives `command` to the scene units `units` (all of one owner).
+fn command_of(
+    scene: &Scene,
+    ids: &[EntityId],
+    units: &[usize],
+    command: Command,
+) -> Option<PlayerCommand> {
+    let first = *units.first()?;
+    let order = match command {
+        Command::Move { to } => UnitOrder::Move { target: vector(to) },
+        Command::AttackMove { to } => UnitOrder::AttackMove { target: vector(to) },
+        Command::Attack { target } => UnitOrder::AttackTarget {
+            target: *ids.get(target)?,
+            origin: AttackOrigin::Explicit,
+        },
+        Command::Hold => UnitOrder::HoldPosition,
+        Command::Follow { target } => UnitOrder::Follow {
+            target: *ids.get(target)?,
+            kind: sim_types::FollowKind::Move,
+        },
+    };
+    Some(PlayerCommand {
+        player_id: PlayerId(scene.units.get(first)?.player),
+        entities: units.iter().filter_map(|&u| ids.get(u).copied()).collect(),
+        order,
+        queue: false,
+    })
 }
 
 /// Whether player 0 knows any cell of the structure `index` of `scene` (`fog`'s reveal).
@@ -587,7 +662,10 @@ pub fn run_scene(scene: &Scene, options: &RunOptions) -> Result<SceneResult, Har
     let mut ticks = 0;
     let mut finished = false;
     while ticks < scene.max_ticks {
-        let commands = commands_after(scene, &ids, ticks);
+        let mut commands = commands_after(scene, &ids, ticks);
+        for (units, command) in state.pending.drain(..) {
+            commands.extend(command_of(scene, &ids, &units, command));
+        }
         for (index, structure) in scene.structures.iter().enumerate() {
             if structure.after_tick == ticks && ticks > 0 {
                 if let Some(&entry) = structures.get(index) {

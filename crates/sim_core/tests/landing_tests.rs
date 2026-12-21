@@ -119,6 +119,7 @@ fn grant_landing(map: GameMap, seed: u64) -> Result<(SimWorld, UnitTypeId), Box<
             stationary_turn_rate: SimAngle::from_degrees(56),
             turn_before_move: false,
             terrain_radius: SimScalar::from_num(0.375),
+            lateral_acceleration: None,
         }),
         landing: Some(LandingSpec {
             search_range: SimScalar::from_num(3.75),

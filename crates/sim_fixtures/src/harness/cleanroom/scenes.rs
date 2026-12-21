@@ -256,6 +256,11 @@ pub enum Command {
     },
     /// Hold Position.
     Hold,
+    /// Follow the unit with this scene index (plan Amendment 11 (b) item 5).
+    Follow {
+        /// The followed unit's index in [`Scene::units`].
+        target: usize,
+    },
 }
 
 /// One group order of a scene.
@@ -360,6 +365,26 @@ pub enum Watch {
         units: Vec<usize>,
         /// The fleeing targets.
         foes: Vec<usize>,
+    },
+    /// `p2_follow` (plan Amendment 11 (b) item 5): followers of a lead that walks `legs` in
+    /// turn, each leg ordered once the lead has arrived at the one before.
+    Follow {
+        /// The lead.
+        lead: usize,
+        /// The followers.
+        followers: Vec<usize>,
+        /// The lead's goals, 1/4096 world units; the first is ordered at the opening.
+        legs: Vec<(i64, i64)>,
+    },
+    /// `p2_patrol` (Amendment 11 (b) item 5): a group ordered back and forth between two ends,
+    /// the next leg once every unit stands, `legs` legs in all.
+    Patrol {
+        /// The units.
+        units: Vec<usize>,
+        /// The two ends, 1/4096 world units; the first is ordered at the opening.
+        ends: [(i64, i64); 2],
+        /// Legs walked before the scene is done.
+        legs: usize,
     },
     /// `t_mixed`: a gap only the small units fit.
     Mixed {
@@ -568,7 +593,7 @@ pub(super) fn point(x: f64, y: f64) -> (i64, i64) {
 }
 
 /// The names of every builder: the seven families, `crowd400` and the adversarial list.
-pub const NAMES: [&str; 23] = [
+pub const NAMES: [&str; 25] = [
     "blocked",
     "choke",
     "surround",
@@ -592,6 +617,8 @@ pub const NAMES: [&str; 23] = [
     "t_overtake",
     "t_overtake_push",
     "t_xcross",
+    "p2_follow",
+    "p2_patrol",
 ];
 
 /// The scene of builder `name` with `params`.
@@ -625,6 +652,8 @@ pub fn build(name: &str, params: &Params, types: &TypeTable) -> Result<Scene, Ha
         "t_xcross" => t_xcross(params, types),
         "big_choke" => super::bigmap::big_choke(params, types),
         "big_fog" => super::bigmap::big_fog(params, types),
+        "p2_follow" => p2_follow(params, types),
+        "p2_patrol" => p2_patrol(params, types),
         _ => Err(HarnessError::Scene("unknown clean-room scene")),
     }
 }
@@ -1063,11 +1092,15 @@ fn t_chase(p: &Params, types: &TypeTable) -> Result<Scene, HarnessError> {
 
 /// A gap that fits small units but not big ones; the big ones must take the long way.
 fn t_mixed(p: &Params, types: &TypeTable) -> Result<Scene, HarnessError> {
+    // Plan Amendment 11 (b): `gap` (default 1.4) and `big` (default `brute`, or a `hulk` type
+    // whose terrain radius is below its collision radius).
+    let gap = p.number("gap", 1.4);
+    let big_kind = p.word("big", "brute");
     let mut b = Builder::new("t_mixed", p, (64, 40), types);
-    b.rect(30.0, 0.0, 33.0, 19.3);
-    b.rect(30.0, 20.7, 33.0, 33.0);
+    b.rect(30.0, 0.0, 33.0, 20.0 - gap / 2.0);
+    b.rect(30.0, 20.0 + gap / 2.0, 33.0, 33.0);
     let small = b.block("runner", 0, 10, (10.0, 20.0), 5, 1.0, None)?;
-    let big = b.block("brute", 0, 4, (15.0, 20.0), 2, 2.2, None)?;
+    let big = b.block(big_kind, 0, 4, (15.0, 20.0), 2, 2.2, None)?;
     let us: Vec<usize> = small.iter().chain(&big).copied().collect();
     b.order(
         0,
@@ -1079,6 +1112,48 @@ fn t_mixed(p: &Params, types: &TypeTable) -> Result<Scene, HarnessError> {
     b.scene.wall_face = Some(30.0);
     let watch = Watch::Mixed { small, big };
     Ok(b.finish(1200, us, watch))
+}
+
+/// Plan Amendment 11 (b) item 5 (`scenarios.js` `p2_follow`): `n` followers of a slower lead
+/// through a three-wide gap; the lead walks three legs, each once it has arrived.
+fn p2_follow(p: &Params, types: &TypeTable) -> Result<Scene, HarnessError> {
+    let n = p.count("n", 6);
+    let kind = p.word("type", "runner");
+    let lead_kind = p.word("lead", "slow");
+    let mut b = Builder::new("p2_follow", p, (70, 40), types);
+    b.rect(30.0, 0.0, 33.0, 18.5);
+    b.rect(30.0, 21.5, 33.0, 40.0);
+    let lead = b.add(lead_kind, 0, 14.0, 20.0)?;
+    let followers = b.block(kind, 0, n, (6.0, 20.0), 3, 1.0, None)?;
+    let legs = vec![point(24.0, 26.0), point(44.0, 20.0), point(58.0, 30.0)];
+    b.order(0, &followers, Command::Follow { target: lead });
+    b.order(0, &[lead], Command::Move { to: legs[0] });
+    let watch = Watch::Follow {
+        lead,
+        followers: followers.clone(),
+        legs,
+    };
+    Ok(b.finish(2000, followers, watch))
+}
+
+/// Plan Amendment 11 (b) item 5 (`scenarios.js` `p2_patrol`): `n` units patrol between two ends
+/// across a three-wide gap, `legsWanted` legs, each ordered once the group stands.
+fn p2_patrol(p: &Params, types: &TypeTable) -> Result<Scene, HarnessError> {
+    let n = p.count("n", 12);
+    let kind = p.word("type", "runner");
+    let legs = p.count("legsWanted", 4);
+    let mut b = Builder::new("p2_patrol", p, (64, 40), types);
+    b.rect(30.0, 0.0, 33.0, 18.5);
+    b.rect(30.0, 21.5, 33.0, 40.0);
+    let us = b.block(kind, 0, n, (10.0, 20.0), 4, 1.0, None)?;
+    let ends = [point(52.0, 20.0), point(12.0, 20.0)];
+    b.order(0, &us, Command::Move { to: ends[0] });
+    let watch = Watch::Patrol {
+        units: us.clone(),
+        ends,
+        legs,
+    };
+    Ok(b.finish(3000, us, watch))
 }
 
 /// A structure dropped onto the route mid-march, seen at once.

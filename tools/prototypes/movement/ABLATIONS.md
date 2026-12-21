@@ -98,3 +98,13 @@ numbers are the author's (pooled over three perturbed runs of 16 seed sets, abou
 | `quarterRadiusClassesClamp` (`rq: 0.25, rqClamp: true`) | calm (choke rev/1k 0.64) but flow 0.95× and gaps 0.75–1.0 close for radius-0.375 units (`t_sleeper`, `t_holdchoke` stop). Rejected unless the owner wants fewer classes |
 
 `eps`, `rq` and `rqClamp` are measurement switches and are not ported.
+
+## Amendment 9 departures ported back (P-2/P-3 round, 2026-12-20)
+
+WP-C4's two route departures (plan Amendment 9 A9-2, A9-11) are now in `coarse.js` as `P.routeRegion` and `P.attachEdge`
+(both on). They act only under `coarse: 'tile'`, so the `full` reference is unchanged (`sum dev` FINGERPRINT `af45a318`,
+the README baseline). Logs `~/scratch/cleanroom-p23/a0*`.
+
+| Variant (both off = the P-1 tile arm) | Effect |
+|---|---|
+| `routeRegion` + `attachEdge` off vs on, `coarse: 'tile'` | dev, `tricky` and `held 20261219`: byte-identical output. `big_choke`: revMax 21 → 8, extensions 71 (68 attached) → 66 (62), ticks 3,812 → 3,789, cells per order 0.0784 → 0.0792 of a field. `big_fog`: extensions 46 (38) → 42 (35), not-ready unit-ticks 2,090 → 2,085 |

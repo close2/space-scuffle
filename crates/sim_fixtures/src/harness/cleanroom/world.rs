@@ -247,7 +247,11 @@ fn build_catalog(
                 rows.push((unit.kind.clone(), life));
                 let id = u16::try_from(rows.len()).unwrap_or(u16::MAX);
                 let slug = format!("cleanroom_unit_{id}");
-                unit_rows.push(spec.unit_ron(&slug, id, &faction, scene.sight, life));
+                let arms = super::types::Arms {
+                    locomotion: options.cleanroom_locomotion,
+                    terrain_split: options.cleanroom_terrain_split,
+                };
+                unit_rows.push(spec.unit_ron_with(&slug, id, &faction, (scene.sight, life), arms));
                 rows.len() - 1
             });
         unit_types.push(UnitTypeId(u16::try_from(index + 1).unwrap_or(u16::MAX)));
