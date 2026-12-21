@@ -23,6 +23,15 @@
 //!   each crest's excess over its higher end (at most 9 units, as the distance is 1-Lipschitz
 //!   and floored). A gap of `2k` and one of `2k + 1` quarter cells both store `16k` at their
 //!   best point; only the crest tells the wider one apart, whose midline holds `16k + 8`.
+//! - **Holder discs (B-441, plan Amendment 24 (C8c)):** a body on Hold Position is a disc,
+//!   the one wall of a belief that is not lattice-aligned. Its interior points are walls of
+//!   the mask, but the distance to those points overstates the distance to the disc by up to
+//!   a lattice half-diagonal, so a believed gap between two holders could exceed the gap their
+//!   bodies leave. [`WallDistanceField::build_with_holders`] therefore lowers every open
+//!   point's value, and every edge midpoint's distance, within a reach of the disc to
+//!   `⌊64·(|p − c| − r)⌋`, the exact floored distance to the disc (0 on its boundary). Every
+//!   stored distance is then still an underestimate of the distance to the true walls, holders
+//!   included, so a disc fits wherever the route believes it does, less the class tolerance.
 //! - **Sample:** along each axis, the value on a cell edge is the linear interpolation of its two
 //!   ends, or on a crest edge the piecewise-linear one through the ends and the midpoint; the
 //!   two edges of the axis are then blended linearly across the cell, and the sample is the
@@ -35,7 +44,8 @@
 //!   towards the previous position and then to the caller's fixed direction (CR-§5 hard part 5).
 //!
 //! # Invariants
-//! - The field is a pure function of its mask.
+//! - The field is a pure function of its mask and its holder discs (in any order: each disc
+//!   only lowers values to a minimum).
 //! - Distances are exact for walls made of lattice-aligned axis segments and points (cells,
 //!   cliff edges, the border). Beside a 45° wall (a diagonal cut, a bevel or a chamfer) the
 //!   nearest wall *point* can be farther than the wall line, by at most `1/4 − 1/(4√2)` ≈ 0.073
@@ -46,6 +56,7 @@
 
 use sim_types::{SimScalar, SimVec2};
 
+use super::belief::HolderStamp;
 use super::edt::EdtScratch;
 use super::lattice::{FineLattice, WallMask};
 use super::{div_round_half_away, WALL_UNITS_PER_STEP};
@@ -113,10 +124,28 @@ pub struct WallDistanceField {
 /// The largest crest excess a nibble stores, 1/64 world units.
 const CREST_NIBBLE_MAX: i64 = 15;
 
+/// The arrays a holder disc lowers while the field is built ([`WallDistanceField::apply_holder`]).
+struct HolderOutputs<'a> {
+    values: &'a mut [i16],
+    east: &'a mut [u32],
+    north: &'a mut [u32],
+}
+
 impl WallDistanceField {
     /// Builds the field of `mask` (module documentation, "Build").
     #[must_use]
     pub fn build(mask: &WallMask) -> Self {
+        Self::build_with_holders(mask, &[], 0)
+    }
+
+    /// Builds the field of `mask` with the exact distance to each holder's disc (module
+    /// documentation, "Holder discs", B-441) at every point and edge midpoint within `reach`
+    /// (1/64 world units) of the disc. `mask` must already wall each holder's interior
+    /// ([`WallMask::stamp_disc`] with the same radius), as [`super::BeliefPassability`]
+    /// composes it. Pass as `reach` the largest distance any reader of the field compares a
+    /// value with; beyond it the lattice distance to the stamped points stays.
+    #[must_use]
+    pub fn build_with_holders(mask: &WallMask, holders: &[HolderStamp], reach: i32) -> Self {
         let lattice = mask.lattice();
         let (columns, rows) = (lattice.width() as usize, lattice.height() as usize);
         let mut scratch = EdtScratch::new(columns, rows);
@@ -133,7 +162,7 @@ impl WallDistanceField {
         let units = |squared: u32| (u64::from(squared) * step * step).isqrt();
         let saturate =
             |v: i64| i16::try_from(v.clamp(i64::from(i16::MIN), i64::from(i16::MAX))).unwrap_or(0);
-        let values: Vec<i16> = (0..lattice.len())
+        let mut values: Vec<i16> = (0..lattice.len())
             .map(|p| {
                 if mask.is_wall(index(p)) {
                     if to_open[p] >= unreached {
@@ -149,7 +178,24 @@ impl WallDistanceField {
                 }
             })
             .collect();
-        let crests = Self::crests(lattice, &values, &east, &north, unreached_midpoint);
+        let half = u64::from((WALL_UNITS_PER_STEP / 2).unsigned_abs());
+        for squared in east.iter_mut().chain(north.iter_mut()) {
+            *squared = if *squared >= unreached_midpoint {
+                u32::MAX
+            } else {
+                u32::try_from((u64::from(*squared) * half * half).isqrt()).unwrap_or(u32::MAX)
+            };
+        }
+        let (mut east_units, mut north_units) = (east, north);
+        for holder in holders {
+            let mut out = HolderOutputs {
+                values: &mut values,
+                east: &mut east_units,
+                north: &mut north_units,
+            };
+            Self::apply_holder(mask, holder, reach, &mut out);
+        }
+        let crests = Self::crests(lattice, &values, &east_units, &north_units);
         Self {
             lattice,
             values,
@@ -157,24 +203,70 @@ impl WallDistanceField {
         }
     }
 
+    /// Lowers the values and midpoint distances within `reach` of `holder`'s disc to the exact
+    /// distance to the disc (module documentation, "Holder discs"). Wall points of `mask` keep
+    /// their depth.
+    fn apply_holder(
+        mask: &WallMask,
+        holder: &HolderStamp,
+        reach: i32,
+        out: &mut HolderOutputs<'_>,
+    ) {
+        let lattice = mask.lattice();
+        let (width, height) = (i128::from(lattice.width()), i128::from(lattice.height()));
+        let radius = i128::from(holder.radius.raw().max(0));
+        let reach_raw = i128::from(reach.max(0)) << 26;
+        // Half-step coordinates: point (x, y) is (2x, 2y), the east edge's midpoint (2x + 1, 2y).
+        let span = |c: i64, points: i128| {
+            let lo = ((i128::from(c) - radius - reach_raw) * 8) >> 32;
+            let hi = (((i128::from(c) + radius + reach_raw) * 8) >> 32) + 1;
+            (lo.max(0), hi.min(2 * (points - 1)))
+        };
+        let (cx, cy) = (holder.centre.x.raw(), holder.centre.y.raw());
+        let ((x0, x1), (y0, y1)) = (span(cx, width), span(cy, height));
+        for hy in y0..=y1 {
+            for hx in x0..=x1 {
+                if hx % 2 == 1 && hy % 2 == 1 {
+                    continue;
+                }
+                let (dx, dy) = ((hx << 29) - i128::from(cx), (hy << 29) - i128::from(cy));
+                let squared = u128::try_from(dx * dx + dy * dy).unwrap_or(u128::MAX);
+                let distance = i128::try_from(squared.isqrt()).unwrap_or(i128::MAX);
+                let units = (distance - radius) >> 26;
+                if units > i128::from(reach) {
+                    continue;
+                }
+                let units = units.max(0);
+                let (x, y) = (hx / 2, hy / 2);
+                let Ok(p) = usize::try_from(y * width + x) else {
+                    continue;
+                };
+                match (hx % 2, hy % 2) {
+                    (0, 0) => {
+                        if !mask.is_wall(u32::try_from(p).unwrap_or(u32::MAX)) {
+                            let lowered = i16::try_from(units).unwrap_or(i16::MAX);
+                            out.values[p] = out.values[p].min(lowered);
+                        }
+                    }
+                    (1, _) => out.east[p] = out.east[p].min(u32::try_from(units).unwrap_or(0)),
+                    _ => out.north[p] = out.north[p].min(u32::try_from(units).unwrap_or(0)),
+                }
+            }
+        }
+    }
+
     /// The crest byte of every point (module documentation, "Crests") from the stored values
-    /// and the squared half-step midpoint distances of [`super::edt::EdtScratch::run_midpoints`].
-    fn crests(
-        lattice: FineLattice,
-        values: &[i16],
-        east: &[u32],
-        north: &[u32],
-        unreached: u32,
-    ) -> Vec<u8> {
+    /// and the floored midpoint distances (1/64 world units, `u32::MAX` where no wall is
+    /// reached) of every point's east and north edge.
+    fn crests(lattice: FineLattice, values: &[i16], east: &[u32], north: &[u32]) -> Vec<u8> {
         let (width, height) = (lattice.width() as usize, lattice.height() as usize);
-        let half = u64::from((WALL_UNITS_PER_STEP / 2).unsigned_abs());
-        let excess = |p: usize, q: usize, squared: u32| -> u8 {
+        let excess = |p: usize, q: usize, midpoint: u32| -> u8 {
             let (a, b) = (i64::from(values[p]), i64::from(values[q]));
             let open = |v: i64| v > 0 && v < i64::from(i16::MAX);
-            if !open(a) || !open(b) || squared >= unreached {
+            if !open(a) || !open(b) || midpoint == u32::MAX {
                 return 0;
             }
-            let midpoint = i64::try_from((u64::from(squared) * half * half).isqrt()).unwrap_or(0);
+            let midpoint = i64::from(midpoint);
             u8::try_from((midpoint - a.max(b)).clamp(0, CREST_NIBBLE_MAX)).unwrap_or(0)
         };
         (0..values.len())

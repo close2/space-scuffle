@@ -925,3 +925,187 @@ fn passage_values_match_brute_force_midpoint_distances() -> TestResult {
     assert!(crests > 100, "only {crests} crest edges checked");
     Ok(())
 }
+
+/// The reach the holder tests measure discs to: well past every clearance they read.
+const HOLDER_REACH: i32 = 256;
+
+/// World position from float world units, rounded to the raw Q32.32 grid (test placement only).
+fn world(x: f64, y: f64) -> SimVec2 {
+    let raw = |v: f64| SimScalar::from_raw((v * 4_294_967_296.0).round() as i64);
+    SimVec2::new(raw(x), raw(y))
+}
+
+/// The belief field of a straight row of holders of body radius `body` through `centre` along
+/// the unit direction `(ux, uy)`, on a 61×61-point open lattice (15 × 15 world units): two
+/// holders leave a gap `gap` wide between their bodies at `centre`, and beyond each, holders
+/// every `body` along the row overlap out past the lattice edge, so the gap is the only way
+/// between the row's sides. Returns the field and the two probe points three units either side.
+fn holder_row(
+    centre: (f64, f64),
+    (ux, uy): (f64, f64),
+    body: f64,
+    gap: f64,
+) -> Result<(WallDistanceField, u32, u32), FieldError> {
+    let lattice = FineLattice::with_points(61, 61)?;
+    let mut holders = Vec::new();
+    for side in [-1.0, 1.0] {
+        let mut along = body + gap / 2.0;
+        while along < 30.0 {
+            let id = u32::try_from(holders.len()).unwrap_or(0);
+            holders.push(HolderStamp {
+                id: EntityId(id),
+                centre: world(centre.0 + side * along * ux, centre.1 + side * along * uy),
+                radius: world(body, 0.0).x,
+            });
+            along += body;
+        }
+    }
+    let mut belief = BeliefPassability::new(WallMask::open(lattice));
+    belief.set_holders(holders);
+    let field =
+        WallDistanceField::build_with_holders(&belief.wall_mask(), belief.holders(), HOLDER_REACH);
+    let probe =
+        |s: f64| lattice.nearest_point(world(centre.0 - s * 3.0 * uy, centre.1 + s * 3.0 * ux));
+    Ok((field, probe(1.0), probe(-1.0)))
+}
+
+/// Whether the two probes of [`holder_row`] are in one component of `class`.
+fn crosses(field: &WallDistanceField, a: u32, b: u32, class: RadiusClass) -> bool {
+    let labels = ComponentLabels::build(field, class);
+    assert_ne!(labels.label(a), 0, "the probe is passable");
+    labels.label(a) == labels.label(b)
+}
+
+/// B-441 (plan `2026-12-20-cleanroom-movement` Amendment 24 (C8c)): between two holders whose
+/// bodies leave a gap exactly `2r` wide, along a lattice axis with the midline on a lattice line
+/// or between two (an eighth of a unit apart), a class of radius `r` passes at radii 0.375,
+/// 0.5, 0.625, 0.75 and 1.0, as between terrain walls (B-439). A gap one quarter narrower is
+/// refused, and so is a gap narrower than `2r` by more than twice [`CLEARANCE_TOLERANCE`].
+#[test]
+fn holder_gaps_admit_exact_fits_and_refuse_narrower_ones_at_every_radius() -> TestResult {
+    let tolerance = f64::from(CLEARANCE_TOLERANCE) / 64.0;
+    for eighths in [3_i64, 4, 5, 6, 8] {
+        let class = RadiusClass::from_terrain_radius(SimScalar::from_raw(eighths << 29))?;
+        let r = eighths as f64 / 8.0;
+        for body in [0.375, 0.5, 1.0] {
+            for (offset, across) in [(0.0, 0.0), (0.125, 0.3), (0.25, 0.71)] {
+                let label = format!("r {r}, body {body}, midline +{offset}");
+                for axis in [(1.0, 0.0), (0.0, 1.0)] {
+                    let centre = (
+                        7.5 + offset * axis.0 + across * axis.1,
+                        7.5 + offset * axis.1 + across * axis.0,
+                    );
+                    let (exact, a, b) = holder_row(centre, axis, body, 2.0 * r)?;
+                    assert!(crosses(&exact, a, b, class), "{label}, exact");
+                    let (quarter, a, b) = holder_row(centre, axis, body, 2.0 * r - 0.25)?;
+                    assert!(
+                        !crosses(&quarter, a, b, class),
+                        "{label}, a quarter narrower"
+                    );
+                    let narrow = 2.0 * r - 2.0 * tolerance - 2.0 / 64.0;
+                    let (narrow, a, b) = holder_row(centre, axis, body, narrow)?;
+                    assert!(
+                        !crosses(&narrow, a, b, class),
+                        "{label}, beyond the tolerance"
+                    );
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// B-441: in any direction and at any offset from the lattice, the belief never opens a gap
+/// between holders narrower than its class by more than twice [`CLEARANCE_TOLERANCE`]: every
+/// stored distance underestimates the distance to the discs. Validation seed 20261219's
+/// `blocked` posts (bodies 0.375, centres 1.146 apart, so 0.396 between bodies) are among the
+/// cases, and a runner (0.375) is refused there.
+#[test]
+fn no_gap_between_holders_narrower_than_the_class_is_believed_open() -> TestResult {
+    let tolerance = f64::from(CLEARANCE_TOLERANCE) / 64.0;
+    let mut state = 0x0b44_1u64;
+    let mut next = || {
+        state = state
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        (state >> 11) as f64 / (1_u64 << 53) as f64
+    };
+    for case in 0..48 {
+        let eighths = [3_i64, 4, 5, 6, 8][case % 5];
+        let class = RadiusClass::from_terrain_radius(SimScalar::from_raw(eighths << 29))?;
+        let r = eighths as f64 / 8.0;
+        let body = [0.375, 0.5, 0.625, 1.0][case % 4];
+        let angle = next() * std::f64::consts::FRAC_PI_2;
+        let centre = (7.5 + next() * 0.25, 7.5 + next() * 0.25);
+        let gap = 2.0 * r - 2.0 * tolerance - (1.0 + next() * 8.0) / 64.0;
+        let (field, a, b) = holder_row(centre, (angle.cos(), angle.sin()), body, gap)?;
+        assert!(
+            !crosses(&field, a, b, class),
+            "case {case}: r {r}, body {body}, gap {gap}"
+        );
+    }
+    let runner = RadiusClass::from_terrain_radius(SimScalar::from_raw(3 << 29))?;
+    for angle in [0.0_f64, 0.3, 0.6, 0.785] {
+        let (field, a, b) = holder_row((7.53, 7.41), (angle.cos(), angle.sin()), 0.375, 0.396)?;
+        assert!(
+            !crosses(&field, a, b, runner),
+            "blocked posts at angle {angle}"
+        );
+    }
+    Ok(())
+}
+
+/// B-441: a holder's disc is measured exactly. Within the reach every open point stores
+/// `⌊64·(|p − c| − r)⌋` when the disc is the nearest wall, never more than the true distance to
+/// the disc, and the lattice distance stays beyond the reach.
+#[test]
+fn holder_discs_are_measured_exactly_within_the_reach() -> TestResult {
+    let lattice = FineLattice::with_points(41, 41)?;
+    let (cx, cy, body) = (5.07_f64, 4.93_f64, 0.4375_f64);
+    let holder = HolderStamp {
+        id: EntityId(1),
+        centre: world(cx, cy),
+        radius: world(body, 0.0).x,
+    };
+    let mut belief = BeliefPassability::new(WallMask::open(lattice));
+    belief.set_holders([holder]);
+    let mask = belief.wall_mask();
+    let reach = 64;
+    let field = WallDistanceField::build_with_holders(&mask, belief.holders(), reach);
+    let points_only = WallDistanceField::build(&mask);
+    let n = u32::try_from(lattice.len())?;
+    let (hx, hy) = (
+        holder.centre.x.raw() as f64 / 4_294_967_296.0,
+        holder.centre.y.raw() as f64 / 4_294_967_296.0,
+    );
+    let mut lowered = 0;
+    for p in (0..n).filter(|&p| !mask.is_wall(p)) {
+        let (x, y) = lattice.coords(p);
+        let d = (f64::from(x) / 4.0 - hx).hypot(f64::from(y) / 4.0 - hy) - body;
+        let value = i64::from(field.value(p));
+        if d * 64.0 <= f64::from(reach) {
+            assert!(
+                (value - (d * 64.0).floor() as i64).abs() <= 1,
+                "point {p}: {value} vs {d}"
+            );
+            assert!(
+                value as f64 <= d * 64.0 + 1e-9,
+                "point {p} overstates the disc"
+            );
+            if value < i64::from(points_only.value(p)) {
+                lowered += 1;
+            }
+        } else if d * 64.0 > f64::from(reach) + 1.0 {
+            assert_eq!(
+                field.value(p),
+                points_only.value(p),
+                "point {p} beyond the reach"
+            );
+        }
+    }
+    assert!(
+        lowered > 0,
+        "the points-only distance overstated the disc somewhere"
+    );
+    Ok(())
+}

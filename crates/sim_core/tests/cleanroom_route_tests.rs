@@ -24,7 +24,7 @@
 use sim_core::movement::cleanroom::route::{
     GroupGoal, RouteBudget, RouteError, RouteLayer, RouteMode, RouteQuery, ROUTE_BUDGET_POINTS,
 };
-use sim_map::fields::{ComponentLabels, RadiusClass, RadiusClasses, WallMask};
+use sim_map::fields::{ComponentLabels, HolderStamp, RadiusClass, RadiusClasses, WallMask};
 use sim_map::{CellFlags, CliffLevel, GameMap, MapCell, PlacedFootprint, StructureFootprint};
 use sim_types::{EntityId, SimScalar, SimVec2};
 
@@ -370,5 +370,70 @@ fn a_unit_in_rock_is_embedded_and_heads_for_its_goal() -> TestResult {
         answer.direction.y > SimScalar::ZERO,
         "it heads for the goal"
     );
+    Ok(())
+}
+
+/// B-441: a holder changes the belief field near it even where it walls no lattice point, and
+/// the relabel must cover that. Seven holders of radius 1/8, centred where no lattice point lies
+/// strictly inside them, close the 6-cell gap to a runner (each opening 34/64, under the 42/64
+/// the class needs with its tolerance); removing one opens it again, and moving one closes it. After every change the tiled labels equal the
+/// flood of the layer's own walls.
+#[test]
+fn labels_after_holder_changes_equal_the_flood() -> TestResult {
+    let mut routes = layer(RouteBudget::Unlimited)?;
+    let class = runner()?;
+    let sixty_fourths =
+        |x: i64, y: i64| SimVec2::new(SimScalar::from_raw(x << 26), SimScalar::from_raw(y << 26));
+    let holder = |k: i64, y: i64| HolderStamp {
+        id: EntityId(u32::try_from(k).unwrap_or(0)),
+        centre: sixty_fourths(1064, y),
+        radius: SimScalar::from_raw(8 << 26),
+    };
+    let row: Vec<HolderStamp> = (0..7).map(|k| holder(k, 1194 + 50 * k)).collect();
+    let without_two: Vec<HolderStamp> = row
+        .iter()
+        .copied()
+        .filter(|h| h.id != EntityId(2))
+        .collect();
+    let mut moved = row.clone();
+    moved[2] = holder(2, 1194 + 50 * 2 + 2);
+    let steps = [
+        (&row, false),
+        (&without_two, true),
+        (&moved, false),
+        (&Vec::new(), true),
+    ];
+    for (step, (holders, open)) in steps.into_iter().enumerate() {
+        assert!(routes.update_belief(1, |b| b.set_holders(holders.iter().copied()))?);
+        let walls = routes.walls(1)?;
+        let lattice = walls.lattice();
+        assert_eq!(
+            routes.belief(1)?.wall_mask(),
+            WallMask::terrain(&wall_map()?)?,
+            "no holder walls a lattice point"
+        );
+        let oracle = ComponentLabels::build(walls, class);
+        let labels = routes.components(1, class)?;
+        let n = u32::try_from(lattice.len())?;
+        for a in (0..n).step_by(7) {
+            for b in [0, n / 3, n / 2, n - 1] {
+                let same_oracle = oracle.label(a) != 0 && oracle.label(a) == oracle.label(b);
+                let same_tiles =
+                    labels.component(a) != 0 && labels.component(a) == labels.component(b);
+                assert_eq!(same_oracle, same_tiles, "points {a}, {b} after step {step}");
+            }
+            assert_eq!(oracle.label(a) == 0, labels.component(a) == 0);
+        }
+        let (west, east) = (
+            lattice.nearest_point(at(3, 22)),
+            lattice.nearest_point(at(26, 22)),
+        );
+        assert_ne!(labels.component(west), 0);
+        assert_eq!(
+            labels.component(west) == labels.component(east),
+            open,
+            "step {step}: the gap is open only without the full row"
+        );
+    }
     Ok(())
 }

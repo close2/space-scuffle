@@ -44,8 +44,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use sim_map::fields::{
     downhill_aim, sphere_trace, BeliefPassability, CorridorFieldBuilder, CostField, FieldError,
-    FineLattice, PortalGraph, RadiusClass, RadiusClasses, TileComponents, Trace, WallDistanceField,
-    WallMask, CHAIN_CELLS, FIELD_WALL_FADE, TILE_SIDE,
+    FineLattice, HolderStamp, PortalGraph, RadiusClass, RadiusClasses, TileComponents, Trace,
+    WallDistanceField, WallMask, CHAIN_CELLS, FIELD_WALL_FADE, TILE_SIDE,
 };
 use sim_types::{SimScalar, SimVec2};
 use thiserror::Error;
@@ -476,20 +476,31 @@ impl RouteLayer {
             .players
             .get_mut(slot)
             .ok_or(RouteError::UnknownPlayer(player))?;
+        let old_holders = state.belief.holders().to_vec();
         let result = change(&mut state.belief);
         if state.belief.version() == state.built_version {
             return Ok(result);
         }
         let mask = state.belief.wall_mask();
-        let walls = WallDistanceField::build(&mask);
+        let walls = WallDistanceField::build_with_holders(
+            &mask,
+            state.belief.holders(),
+            holder_reach(&self.classes),
+        );
+        let moved = changed_holders(&old_holders, state.belief.holders());
         for routes in &mut state.classes {
             let grid = routes.components.grid();
             let clearance = routes.components.class().clearance();
-            let label_pad = pad_steps(clearance + DIRTY_SLACK);
-            let dirty = grid.dirty_tiles(&state.mask, &mask, label_pad)?;
+            let dirty_near = |pad: u32| -> Result<Vec<u32>, RouteError> {
+                let mut dirty = grid.dirty_tiles(&state.mask, &mask, pad)?;
+                for holder in &moved {
+                    grid.add_disc_tiles(&mut dirty, holder.centre, holder.radius, pad);
+                }
+                Ok(dirty)
+            };
+            let dirty = dirty_near(pad_steps(clearance + DIRTY_SLACK))?;
             self.stats.label_visits += routes.components.relabel(&walls, &dirty).point_visits;
-            let graph_pad = pad_steps(clearance + FIELD_WALL_FADE + DIRTY_SLACK);
-            let dirty = grid.dirty_tiles(&state.mask, &mask, graph_pad)?;
+            let dirty = dirty_near(pad_steps(clearance + FIELD_WALL_FADE + DIRTY_SLACK))?;
             routes.graph.repair(&walls, &dirty);
         }
         state.mask = mask;
@@ -814,6 +825,50 @@ fn snap_into(
         })
 }
 
+/// How far from a holder disc the belief field measures the disc exactly (B-441,
+/// [`WallDistanceField::build_with_holders`]), 1/64 world units: the farthest any reader of the
+/// field compares a value, which is the largest class clearance plus the cost field's wall fade,
+/// with the dirty slack on top, the same reach as the graph's dirty pad.
+fn holder_reach(classes: &RadiusClasses) -> i32 {
+    let largest = classes
+        .as_slice()
+        .iter()
+        .map(|c| c.clearance())
+        .max()
+        .unwrap_or(0);
+    largest + FIELD_WALL_FADE + DIRTY_SLACK
+}
+
+/// The holders in exactly one of `old` and `new`, both sorted as
+/// [`BeliefPassability::holders`] keeps them: a merge walk over the two lists.
+fn changed_holders(old: &[HolderStamp], new: &[HolderStamp]) -> Vec<HolderStamp> {
+    let key = |h: &HolderStamp| (h.id, h.centre.x.raw(), h.centre.y.raw(), h.radius.raw());
+    let (mut i, mut j) = (0, 0);
+    let mut out = Vec::new();
+    while i < old.len() || j < new.len() {
+        match (old.get(i), new.get(j)) {
+            (Some(a), Some(b)) if a == b => {
+                i += 1;
+                j += 1;
+            }
+            (Some(a), Some(b)) if key(a) < key(b) => {
+                out.push(*a);
+                i += 1;
+            }
+            (Some(_), Some(b)) | (None, Some(b)) => {
+                out.push(*b);
+                j += 1;
+            }
+            (Some(a), None) => {
+                out.push(*a);
+                i += 1;
+            }
+            (None, None) => break,
+        }
+    }
+    out
+}
+
 /// Lattice steps covering `units` (1/64 world units), rounded up.
 fn pad_steps(units: i32) -> u32 {
     (units.max(0) + UNITS_PER_STEP - 1).unsigned_abs() / UNITS_PER_STEP.unsigned_abs()
@@ -850,6 +905,24 @@ mod tests {
             goal: SimVec2::from_i32(to.0, to.1),
             group: None,
         }
+    }
+
+    #[test]
+    fn changed_holders_are_the_symmetric_difference() {
+        let holder = |id: u32, x: i32| HolderStamp {
+            id: sim_types::EntityId(id),
+            centre: SimVec2::from_i32(x, 1),
+            radius: SimScalar::HALF,
+        };
+        let old = [holder(1, 1), holder(2, 2), holder(4, 4)];
+        let new = [holder(2, 2), holder(3, 3), holder(4, 5)];
+        assert_eq!(
+            changed_holders(&old, &new),
+            vec![holder(1, 1), holder(3, 3), holder(4, 4), holder(4, 5)]
+        );
+        assert!(changed_holders(&old, &old).is_empty());
+        assert_eq!(changed_holders(&[], &old), old.to_vec());
+        assert_eq!(changed_holders(&old, &[]), old.to_vec());
     }
 
     #[test]

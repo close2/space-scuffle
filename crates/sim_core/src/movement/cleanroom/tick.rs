@@ -99,10 +99,6 @@ use crate::movement::{
 };
 use crate::world::SimWorld;
 
-/// A holder is stamped into the beliefs this much smaller than its body, so it never closes a
-/// gap its own radius leaves open (prototype `r − 0.04`).
-pub const HOLDER_STAMP_SHRINK: SimScalar = milli(40);
-
 /// A task leg ends this near its goal (plan Amendment 19, A19-3): one Q16-free step of 1/64
 /// world unit, the economy's own contact tolerance.
 pub const TASK_LEG_END: SimScalar = SimScalar::from_raw(1 << 26);
@@ -665,7 +661,8 @@ fn feed_beliefs(world: &SimWorld, ws: &mut CleanroomWorkspace) -> Result<(), Cle
             Some(HolderStamp {
                 id: e.id,
                 centre: e.position,
-                radius: (arch.collision_radius - HOLDER_STAMP_SHRINK).max(SimScalar::ZERO),
+                // The body itself (B-441): the route measures the exact distance to it.
+                radius: arch.collision_radius.max(SimScalar::ZERO),
             })
         })
         .collect();
