@@ -33,3 +33,5 @@ after seeing the result is what owner rule Q0162 forbids.
 
 ## Answer
 
+
+(b) Not a stop. The owner accepts rule D-H23 (2026-12-21): the XD `gap` family's one lost answer (9,328 → 9,327) is within the baseline's spread, and `corridor` and `deep-queue` answer more. Z″5 ("no family worse") is read as written. An orchestrator note restores D-H23 from `hz-wp99` (before the revert commits `622bd57e` and `cb613d3f`) and B-359 closes as fixed; B-310 and B-318 are no longer deferred behind it. Recorded as an owner-sanctioned reading of Z″3 for this case.
