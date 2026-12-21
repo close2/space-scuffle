@@ -383,7 +383,7 @@ fn full_selects_every_test_target_cargo_lists() -> Result<(), GateError> {
 }
 
 /// The shards of the `shard:` matrix line of the CI workflow `text`, such as
-/// `shard: ["1/3", "2/3", "3/3"]`.
+/// `shard: ["1/4", "2/4", "3/4", "4/4"]`.
 fn ci_matrix_shards(text: &str) -> Result<Vec<Shard>, GateError> {
     let line = text
         .lines()
@@ -413,6 +413,12 @@ fn the_ci_shards_run_every_test_target_exactly_once() -> Result<(), GateError> {
         "the matrix lists 1/n to n/n"
     );
     assert!(shards.iter().all(|shard| shard.count() == count));
+    // The workflow's own lint step runs in the last shard, as the gate's clippy step does.
+    let lint_condition = format!("if: matrix.shard == '{count}/{count}'");
+    assert!(
+        text.lines().any(|line| line.trim() == lint_condition),
+        "ci.yml lints in the last shard: `{lint_condition}`"
+    );
     let full = select(Tier::Full, repo.inputs(), &BTreeSet::new())?;
     let mut runs: BTreeMap<TargetId, Vec<u32>> = BTreeMap::new();
     for shard in &shards {

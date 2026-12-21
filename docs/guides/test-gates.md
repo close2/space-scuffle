@@ -134,11 +134,12 @@ or the atlases. Offline, `plates_tests.rs` (T-M1, T-M2) proves the same path on 
   - `cargo clippy --workspace --all-targets --locked -- -D warnings`
   - `cargo gate full`: every test executable and doc test of the workspace, each executable with its thread cap
     from `crates/gate/suites.ron` so that the run fits the runner's memory, and the golden replays.
-- **Shards on CI.** CI runs the full gate as three parallel jobs, each `cargo gate full` with
-  `SPACE_SCUFFLE_GATE_SHARD=<k>/3`. A target's `shard: Some(k)` in `crates/gate/suites.ron` assigns it to shard
+- **Shards on CI.** CI runs the full gate as four parallel jobs, each `cargo gate full` with
+  `SPACE_SCUFFLE_GATE_SHARD=<k>/4`. A target's `shard: Some(k)` in `crates/gate/suites.ron` assigns it to shard
   `k`; the last shard runs every unassigned target, clippy, the doc tests and the golden replays, so the shards
-  together run the complete suite, each target once. A shard writes no stamp. Assign a long GPU or valgrind target
-  to the lighter shard when it would push a shard past about 45 minutes of tests on CI.
+  together run the complete suite, each target once. A shard writes no stamp. Assign a long target to the lightest
+  of shards 1 to 3 when it would push a shard past about 60 minutes of tests on CI's slower runners, or the last
+  shard (which also lints and builds nearly everything) past about 35.
 - **Memory on CI.** CI's runner has 16 GB. The full gate there runs one executable at a time with
   `SPACE_SCUFFLE_GATE_TARGET_MEMORY_GIB` set: the gate kills a test executable whose process tree passes that many
   GiB of anonymous plus shared memory and fails it with the advice to lower its `test_threads`, instead of losing
