@@ -2870,6 +2870,37 @@ New stop rules (S-C1, S-C2, S-C4, S-C5 and S-C6 apply unchanged):
 census: queued unit `ss-run-cleanroom-c8b`, read by the next round (evidence §17.3); every arm-C figure is
 provisional until repeated on Amendment 25's tree. Numbers: B-438 and Q0276 unused (released).
 
+### (C8c) As built: WP-C8c (2026-12-21, branch `cleanroom-c8c`, from `cleanroom-c8a` `e762ebf7`)
+
+The 27 superseded rows ((a), (c) "Superseded rows"); evidence §C8c. The section letter is the round's name, kept
+apart from WP-C8b's, which runs beside it. Test-support and tests only, per (d)'s scope rule; no behaviour change.
+
+- **A24-C8c-1. Route rows, measured.** `cleanroom_route_rows_tests.rs` walks the rows' own requests with a point
+  driven by `RouteLayer` answers and compares each walk with the exact oracle. The requests are the
+  partial-knowledge layout corpus (40 layouts; squares and contours; partial and full knowledge) and the constructed
+  exact-fit layout of `free_vertices_beside_a_wall_stay_points`. Every fitting corpus request is reached, 1,900 of
+  1,900. Squares are within 1.01 of the oracle in 467 of 489 requests (partial knowledge) and 431 of 461 (all
+  known); the worst is 1.0765, from the field's wall cost and the bounded chain. Verdicts:
+  - B-141, B-146, B-255, B-258, B-259, B-267 and B-397 **close** for the default at the switch, and hold for
+    `Horizon` until WP-C10;
+  - B-149 and B-154 are **restated** (bar ≤ 1.01 not met; the cause is no longer a search cap).
+
+  The test is in the gate catalog as `Slow`.
+- **A24-C8c-2. B-439 registered:** odd-quarter exact fits are refused (A8-2's lattice against Amendment 17 (b)'s
+  "exact fits pass"). Radii 3/8 and 5/8 are refused in every case of the constructed layout; radius 1 passes.
+  Pinned by `B439_EIGHTHS`. It is a defect of the pipeline the switch makes the default. **Q0277** is filed:
+  default (a), fix it before the switch (Amendment 25 or WP-C8e), and record the route-length excess of B-149 and
+  B-154 as a minor deviation of the accepted design.
+- **A24-C8c-3. B-420 closed** on WP-C8a's measurement (§15.5).
+- **A24-C8c-4. B-400** has its own reproduction, `cleanroom_frozen_chase_tests.rs`: the first 200 idle
+  `enemy-press` scenes, with `Horizon` as the control (C8c.4). It finds 3 standing chases in 3 of 200 scenes under `Cleanroom`, against 218 in 69 under `Horizon`. The meter is broader than the row's classifier, so the row waits for a trace of the three scenes (the reading round).
+- **A24-C8c-5. The other 17 local-movement rows** need long runs: the harness 1–1,000 under both pipelines, the
+  showcase's nine seeds and the 20-run matrix in arms H and C. These are queued as `ss-run-cleanroom-c8c`
+  (`~/scratch/cleanroom-c8c/RUN.sh`, resumable per step, done marker `run/done`). The reading round writes their
+  verdicts from the table of evidence C8c.5. Every such verdict is **provisional** until the run is repeated on
+  Amendment 25's tree (`RUN.sh <tree>`).
+- Numbers: B-439 and Q0277 used; no seed and no schema number.
+
 ## Amendment 25 (WP-C8a round 2, 2026-12-21, branch `cleanroom-c8a2`, from `cleanroom-c8a` `e762ebf7`): the two S-C14 misses traced, B-435 fixed, one cost round
 
 Written and committed before any build or measurement of this amendment. The traces in (a)–(c) are the diagnosis
