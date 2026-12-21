@@ -2841,3 +2841,32 @@ New stop rules (S-C1, S-C2, S-C4, S-C5 and S-C6 apply unchanged):
   round on the spawner row's named hot spot; then WP-C8a's run is repeated on that tree. WP-C8b and WP-C8c may run
   meanwhile (measurement and rows only). Numbers: B-435 used; B-436 and Q0275 unused; seeds 9,700,800–801 unspent.
 
+### (f) As built: WP-C8b (2026-12-21, branch `cleanroom-c8b`, from `cleanroom-c8a` `e762ebf7`)
+
+**Decisions (scope rule of (d): tests, test-support tools and docs only).**
+
+- **F-1. `first_difference` is built new**, as `sim_fixtures::trace::first_difference`: the harness's
+  `harness::permutation` compares positions only, on harness scenes, and cannot replay a fixture script (B-6 step 2
+  left the choice to this round). Plays are anything implementing its `Lockstep` trait: `BattleRun`, and the golden
+  fixture script (`golden_replay_tests.rs`, now split into `build`, `commands_at` and `replay_with`, behaviour
+  unchanged).
+- **F-2. T is the first *visible* difference.** Under any pair of pipelines the checksums part on tick 1, because the
+  hashed `CleanroomMemory` holds state from the first tick; B-6 step 2's *T* is therefore the first tick on which an
+  entity's life, position, velocity, front order or target differs. The trace reports both ticks.
+- **F-3. Matrix classes are computed, not judged.** `matchup_trace --all-battles --compare` writes `restate.csv` /
+  `restate.md` (F3 before F2 before F1; ranges from the seeds of record only, Q0162). F2-movement against F2-broken
+  stays the reader's verdict from the traces.
+- **F-4. The showcase story is printed** (`route_trace`'s `story.md`, `deaths.csv`): first damage, army, worker and
+  structure deaths per owner. The lane fight's start and end and the hall's fall are read from it.
+- **F-5. The census baseline.** Every binary that fails with the flip is run again without it, so failures already
+  present on the unflipped tree are not counted as the switch's.
+- **F-6. Repeatable runs.** `~/scratch/cleanroom-c8b/RUN.sh` runs every stage with a done marker per stage in
+  `run-<sha>/`; a new tree (`SRC=…`) gets its own directory. A matrix run stops at the first simulation diagnostic
+  (as the matrix test does); under arm C that is K-5 / S-C11 by itself, read from `run.log`.
+- `golden_fixtures_first_difference_horizon_against_cleanroom` (not on `wasm32`) prints every fixture's trace and
+  checks that the play under the fixture's own pipeline reproduces its recorded checkpoints.
+
+**Results.** Golden traces: evidence §16.2 (provisional: Amendment 25 changes `Cleanroom`). Matrix, showcase and
+census: queued unit `ss-run-cleanroom-c8b`, read by the next round (evidence §16.3); every arm-C figure is
+provisional until repeated on Amendment 25's tree. Numbers: B-438 and Q0276 unused (released).
+

@@ -372,7 +372,14 @@ pub fn run(args: &TraceArgs) -> Result<RunOutput, RunError> {
             let title = format!("{} — seed {seed}: first difference", battle.name);
             write(
                 &path_with_suffix(&stem, "_first_difference.md"),
-                &trace.markdown(&title, &left_dir.display().to_string(), &source_line(args)),
+                &trace.markdown(
+                    &title,
+                    &left_dir.display().to_string(),
+                    &args.catalog_dir.as_ref().map_or_else(
+                        || "shipped catalog".to_owned(),
+                        |dir| dir.display().to_string(),
+                    ),
+                ),
             )?;
             write(
                 &path_with_suffix(&stem, "_checksums.csv"),
