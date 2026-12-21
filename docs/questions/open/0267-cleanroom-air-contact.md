@@ -25,3 +25,5 @@ Options:
 
 ## Answer
 
+
+Flying units have no contact rules while they move: moving flyers may overlap freely. They spread out when they are idle (StarCraft II players use this, for example the "magic box" against splash damage). This is the owner's answer (2026-12-21), close to option (b); the separation when idle is to follow StarCraft II 5.0.14 (`SeparationRadius`) as closely as the data allows.

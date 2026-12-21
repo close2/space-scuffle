@@ -16,3 +16,5 @@ lockstep. The answer did not say which comes first.
 
 ## Answer
 
+
+(a) (owner, 2026-12-21).
