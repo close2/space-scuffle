@@ -539,13 +539,14 @@ fn scan_neighbours(
 /// a gap a body fits exactly (D-5′: its corridor is a single line) neither can side-step, and
 /// neither opens a Bug episode (no hard body), so neither is ever trapped. The standoff is
 /// broken by precedence: the higher push priority goes first, on a tie the lower entity id.
-/// The unit without precedence begins to yield when both have stalled for more than
-/// [`YIELD_STALL_TICKS`] while touching and each blocks the other's straight run
-/// ([`blocks_run_of`], Amendment 22 (b), B-425: a follower behind a friend going the same way
-/// does not block it, so a queue is no standoff). It keeps yielding (it waited last tick) as
-/// long as the friend still moves, still touches and still blocks it. A waiting unit is a
-/// pushable body, so the friend shoulders it aside and goes through first; the yielder follows
-/// once the friend no longer blocks its run.
+/// The unit without precedence yields only while the two are in a standoff: touching, and each
+/// blocking the other's straight run ([`blocks_run_of`]; Amendment 22 (b), B-425: a follower
+/// behind a friend going the same way does not block it, so a queue is no standoff). It begins
+/// when both have stalled for more than [`YIELD_STALL_TICKS`]; once it waited last tick, the
+/// stall is not needed, but the standoff is (Amendment 22 (f): a friend streaming past whose
+/// run the waiting unit does not block never renews the wait). A waiting unit is a pushable
+/// body, so the friend shoulders it aside and goes through first; the yielder follows once the
+/// standoff ends.
 fn yields_to(
     unit: &SteerUnit,
     memory: &CleanroomMemory,
@@ -559,11 +560,9 @@ fn yields_to(
     if !(moving_friend && touching && precedes) {
         return Ok(false);
     }
-    if memory.mode == CleanroomMode::Wait {
-        return Ok(true);
-    }
+    let yielding = memory.mode == CleanroomMode::Wait;
     let stalled = memory.blocked > YIELD_STALL_TICKS && o.blocked > YIELD_STALL_TICKS;
-    Ok(stalled && blocks_run_of(unit, o)?)
+    Ok((yielding || stalled) && blocks_run_of(unit, o)?)
 }
 
 /// Whether `unit` lies in the straight run of the friend `o`: the truncated test of
@@ -1110,7 +1109,7 @@ mod tests {
         Ok(())
     }
 
-    /// Amendment 22 (B-425): a yield begins only when each friend blocks the other's run. A
+    /// Amendment 22 (B-425): a yield needs each friend to block the other's run. A
     /// follower behind a stalled friend of precedence going the same way does not yield (the
     /// friend's run is free of it); a friend crossing its run, whose own run it blocks, is a
     /// standoff and it yields.
@@ -1133,6 +1132,16 @@ mod tests {
         across.intent_direction = -SimVec2::Y_AXIS;
         across.blocked = stalled;
         let mut memory = stalled_memory;
+        assert_eq!(run(&u, &mut memory, &[across])?, SteerOutcome::Wait);
+        // Amendment 22 (f): a waiting unit keeps no wait for a friend whose run it does not
+        // block (the friend ahead streams on), but keeps it while the standoff lasts.
+        let waiting = CleanroomMemory {
+            mode: CleanroomMode::Wait,
+            ..CleanroomMemory::default()
+        };
+        let mut memory = waiting;
+        assert_ne!(run(&u, &mut memory, &[ahead])?, SteerOutcome::Wait);
+        let mut memory = waiting;
         assert_eq!(run(&u, &mut memory, &[across])?, SteerOutcome::Wait);
         Ok(())
     }
