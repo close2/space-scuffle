@@ -240,7 +240,7 @@ impl SimWorld {
         let flow = match actor.order_queue.front() {
             Some(&UnitOrder::CastAbility {
                 ability_index,
-                target_pos,
+                target_pos: _,
                 target_entity,
             }) if actor.heals_by_front_order() => {
                 self.healer_motion(entry, actor, ability_index, target_entity, proposal)?

@@ -1770,7 +1770,7 @@ impl SimWorld {
         if self
             .catalog
             .get(actor.unit_type_id)
-            .is_ok_and(crate::UnitArchetype::shows_attack_while_healing)
+            .is_ok_and(UnitArchetype::shows_attack_while_healing)
         {
             proposal.anim = AnimState::Attack;
         }
