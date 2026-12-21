@@ -2798,3 +2798,18 @@ New stop rules (S-C1, S-C2, S-C4, S-C5 and S-C6 apply unchanged):
 - **B-433 and B-434** are reserved for S-C11 classes, and released by WP-C8d if unused.
 - Test seeds 9,700,800–9,700,801 are proposed.
 - No schema number is used: the renumber is made at L-1 (B-5).
+
+### (e) As built: WP-C8a (2026-12-21, branch `cleanroom-c8a`, from `cleanroom-int` `1e6db9b5`)
+
+**T-A3 re-registered (written and committed before the first run of this round; nothing is tuned).** The intent layer
+(WP-C7) now owns the firing family. The test plays the development set's `firing` family under `Cleanroom` with
+`look_ahead_milli` 3000 (shipped), 1500 and 6000, once. Pre-registered directions, from the prototype's `look1_5` /
+`look6` rows (firing stuck/1k 6.0 → 11.5 / 7.9):
+
+- **T-A3a** (asserted): at 1500, firing stalled unit-ticks per 1000 **rise** above the shipped value (prototype and
+  WP-C5 agree).
+- **T-A3b**: at 6000, they **rise** (the prototype's direction). WP-C5 measured a fall (A14-3). If the run shows a
+  fall again, the arm is recorded as a measured difference from the prototype, not asserted, and not tuned; the test
+  then asserts only that every case is played.
+- Both arms: every firing case is played, and no attacker is pushed out of range (the firm rule holds at any
+  look-ahead).

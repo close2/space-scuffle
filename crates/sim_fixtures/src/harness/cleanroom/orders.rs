@@ -33,7 +33,7 @@ use sim_map::{CellFlags, CliffLevel, GameMap, MapCell, ResourceKind, ResourceNod
 use sim_types::{
     AbilityEffectSpec, AbilityTargetKind, AllowedMovement, AttackOrigin, EntityId, FollowKind,
     ModeDirection, MoverType, PeonRule, PlayerCommand, PlayerId, PlayerSlot, ShapeKind, SimScalar,
-    SimVec2, Tick, TickBundle, UnitOrder, UnitTypeId,
+    SimVec2, Tick, TickBundle, UnitOrder, UnitTypeId, VisibilityState,
 };
 use std::fmt::Write as _;
 
@@ -793,9 +793,37 @@ fn larva(pipeline: MovementPipeline) -> Result<Play, HarnessError> {
 }
 
 /// `o_fog`: an explicit attack and a follow lose their enemy target to fog when it walks away
-/// fast; then the target is moved far. Measures where each order ends (its distance in 1/10
-/// world units from the target's last seen point) and whether it ended.
+/// fast. Measures where each order ends (its position in 1/1000 world units) and when, then
+/// plays the scene again with each target moved far away on the first tick it is out of sight
+/// and measures whether the pursuers' trajectories stayed the same (O-5: no decision reads an
+/// unseen target's position).
 fn fog(pipeline: MovementPipeline) -> Result<Play, HarnessError> {
+    let (mut play, still) = fog_play(pipeline, false)?;
+    let (moved_play, moved) = fog_play(pipeline, true)?;
+    play.measure("lost", still.lost);
+    play.measure("relocated", moved.relocated);
+    play.measure(
+        "trajectory_kept",
+        moved.relocated > 0 && moved.track == still.track,
+    );
+    play.unsupported += moved_play.unsupported;
+    play.diagnostics += moved_play.diagnostics;
+    Ok(play)
+}
+
+/// What one play of `o_fog` records beside its measures.
+struct FogTrack {
+    /// The pursuers' positions after every tick.
+    track: Vec<(SimVec2, SimVec2)>,
+    /// Targets that left the pursuers' player's sight.
+    lost: u32,
+    /// Targets moved far away on the tick they were lost.
+    relocated: u32,
+}
+
+/// One play of `o_fog`; with `relocate`, each target is moved to a far fogged corner on the first
+/// tick its cell is not visible to the pursuers' player.
+fn fog_play(pipeline: MovementPipeline, relocate: bool) -> Result<(Play, FogTrack), HarnessError> {
     let mut play = Play::new(96, Vec::new(), pipeline)?;
     let slow = pick(&play.world, "pursuer", |a| {
         mobile_ground(a) && a.weapon.is_some()
@@ -847,11 +875,42 @@ fn fog(pipeline: MovementPipeline) -> Result<Play, HarnessError> {
         UnitOrder::Move { target: at(90, 75) },
         false,
     );
-    let ended = wait_until(&mut play, 1_200, |w| {
+    let mut record = FogTrack {
+        track: Vec::new(),
+        lost: 0,
+        relocated: 0,
+    };
+    let preys = [(prey_a, at(93, 2)), (prey_b, at(93, 93))];
+    let mut out_of_sight = [false; 2];
+    let done = |w: &SimWorld| {
         [hunter, follower]
             .iter()
             .all(|id| w.entities.get(id).is_none_or(|e| e.order_queue.is_empty()))
-    });
+    };
+    let mut ended = None;
+    for _ in 0..1_200 {
+        if done(&play.world) {
+            ended = Some(play.tick());
+            break;
+        }
+        play.step(Vec::new());
+        let pursuer = |id| play.position(id).unwrap_or(SimVec2::ZERO);
+        record.track.push((pursuer(hunter), pursuer(follower)));
+        for (i, &(prey, corner)) in preys.iter().enumerate() {
+            if out_of_sight[i] || seen_by(&play.world, ME, prey) {
+                continue;
+            }
+            out_of_sight[i] = true;
+            record.lost += 1;
+            if relocate {
+                if let Some(e) = play.world.entities.get_mut(&prey) {
+                    e.position = corner;
+                    record.relocated += 1;
+                }
+            }
+        }
+    }
+    let ended = ended.or_else(|| done(&play.world).then(|| play.tick()));
     play.measure("ended", tick_text(ended));
     for (label, id) in [("hunter", hunter), ("follower", follower)] {
         let p = play.position(id).unwrap_or(SimVec2::ZERO);
@@ -860,12 +919,30 @@ fn fog(pipeline: MovementPipeline) -> Result<Play, HarnessError> {
             format!("{},{}", milli(p.x), milli(p.y)),
         );
     }
-    Ok(play)
+    Ok((play, record))
+}
+
+/// Whether `id`'s cell is visible to `player` now (a dead or absent entity is not).
+fn seen_by(world: &SimWorld, player: PlayerId, id: EntityId) -> bool {
+    let (Some(map), Some(e)) = (world.vision_maps.get(player), world.entities.get(&id)) else {
+        return false;
+    };
+    e.position.x >= SimScalar::ZERO
+        && e.position.y >= SimScalar::ZERO
+        && map.visibility_at(whole_cell(e.position.x), whole_cell(e.position.y))
+            == VisibilityState::Visible
+}
+
+/// A non-negative world coordinate's cell index.
+fn whole_cell(value: SimScalar) -> u32 {
+    u32::try_from(whole(value)).unwrap_or(0)
 }
 
 /// `o_embedded` (B-419): a unit spawned inside true rock and ordered to move, and a unit inside
 /// the footprint of a structure that has died, which its player still remembers. Measures how
-/// each order ends (`arrived`, `noprogress`, or `open`) and the tick.
+/// each order ends (`arrived`, `noprogress`, `ended_short` or `open`) and the tick, whether the
+/// dead structure was still remembered when the second unit was placed in it, and the first tick
+/// that unit stood outside the footprint.
 fn embedded(pipeline: MovementPipeline) -> Result<Play, HarnessError> {
     let side = 48_u32;
     let mut cells = vec![MapCell::default_ground(CliffLevel(0)); (side * side) as usize];
@@ -883,37 +960,141 @@ fn embedded(pipeline: MovementPipeline) -> Result<Play, HarnessError> {
         e.position = SimVec2::new(SimScalar::from_num(10), SimScalar::from_num(22));
     }
     play.order(ME, &[rock], UnitOrder::Move { target: at(40, 22) }, false);
-    let mut outcome = ("open", None);
-    for _ in 0..200 {
+    let (outcome, tick) = walk_outcome(&mut play, rock, at(40, 22), 200);
+    play.measure("rock", outcome);
+    play.measure("rock_tick", tick_text(tick));
+    remembered_footprint(&mut play, kind)?;
+    Ok(play)
+}
+
+/// The second half of `o_embedded`: a structure of the other player is seen by a scout, which
+/// then leaves; the structure dies out of sight, and a walker placed at its footprint's centre is
+/// ordered out. The walker's own sight clears the stale memory, so its route must walk once the
+/// belief updates (A19-9), never end as arrived while embedded.
+fn remembered_footprint(play: &mut Play, kind: UnitTypeId) -> Result<(), HarnessError> {
+    let structure_type = play
+        .world
+        .catalog
+        .archetypes()
+        .filter_map(|a| footprint(a).map(|f| (f, a.unit_type_id)))
+        .filter(|&((w, h), _)| w >= 3 && h >= 3)
+        .map(|(_, id)| id)
+        .min()
+        .ok_or_else(|| fail("no structure with a 3x3 footprint"))?;
+    let (w, h) = play
+        .world
+        .catalog
+        .get(structure_type)
+        .ok()
+        .and_then(footprint)
+        .ok_or_else(|| fail("the structure lost its footprint"))?;
+    let (left, top) = (30_u32, 34_u32);
+    let structure = play
+        .world
+        .spawn_structure(structure_type, FOE, left, top)
+        .map_err(fail)?;
+    play.world
+        .spawn_unit(kind, FOE, at(46, 2))
+        .map_err(fail)?;
+    let scout = play.world.spawn_unit(kind, ME, at(30, 31)).map_err(fail)?;
+    play.idle(4);
+    if let Some(e) = play.world.entities.get_mut(&scout) {
+        e.position = at(2, 2);
+    }
+    play.idle(2);
+    if let Some(e) = play.world.entities.get_mut(&structure) {
+        e.hp = SimScalar::ZERO;
+    }
+    play.idle(2);
+    let width = side_of(&play.world);
+    let remembered = play
+        .world
+        .known_blocked_cells
+        .get(ME)
+        .is_some_and(|known| {
+            (top..top + h).any(|y| {
+                (left..left + w).any(|x| known.get((y * width + x) as usize) == Some(&true))
+            })
+        });
+    let gone = !play.world.entities.contains_key(&structure);
+    play.measure("belief_remembered", remembered && gone);
+    let centre = SimVec2::new(
+        SimScalar::from_num(left) + SimScalar::from_num(w) * SimScalar::HALF,
+        SimScalar::from_num(top) + SimScalar::from_num(h) * SimScalar::HALF,
+    );
+    let walker = play.world.spawn_unit(kind, ME, at(2, 46)).map_err(fail)?;
+    if let Some(e) = play.world.entities.get_mut(&walker) {
+        e.position = centre;
+    }
+    let goal = at(44, 44);
+    let start = play.tick();
+    play.order(ME, &[walker], UnitOrder::Move { target: goal }, false);
+    let inside = |p: SimVec2| {
+        let (x, y) = (whole(p.x), whole(p.y));
+        let (l, t) = (i32::try_from(left).unwrap_or(0), i32::try_from(top).unwrap_or(0));
+        let (r, b) = (l + i32::try_from(w).unwrap_or(0), t + i32::try_from(h).unwrap_or(0));
+        (l..r).contains(&x) && (t..b).contains(&y)
+    };
+    let mut left_at = None;
+    let (outcome, tick) = walk_outcome_with(play, walker, goal, 200, |p, tick| {
+        if left_at.is_none() && p.is_some_and(|p| !inside(p)) {
+            left_at = Some(tick);
+        }
+    });
+    play.measure("belief", outcome);
+    play.measure("belief_tick", tick_text(tick.map(|t| t - start)));
+    play.measure("belief_left", tick_text(left_at.map(|t| t - start)));
+    Ok(())
+}
+
+/// The map's width in cells.
+fn side_of(world: &SimWorld) -> u32 {
+    world.map.width()
+}
+
+/// Steps until `id`'s order ends or reports `NoProgress`, at most `limit` ticks; how it ended
+/// (`arrived` within 2 units of `goal`, `ended_short`, `noprogress` or `open`) and the tick.
+fn walk_outcome(
+    play: &mut Play,
+    id: EntityId,
+    goal: SimVec2,
+    limit: u32,
+) -> (&'static str, Option<u32>) {
+    walk_outcome_with(play, id, goal, limit, |_, _| {})
+}
+
+/// [`walk_outcome`], calling `each` with `id`'s position and the tick after every step.
+fn walk_outcome_with(
+    play: &mut Play,
+    id: EntityId,
+    goal: SimVec2,
+    limit: u32,
+    mut each: impl FnMut(Option<SimVec2>, u32),
+) -> (&'static str, Option<u32>) {
+    for _ in 0..limit {
         play.step(Vec::new());
+        each(play.position(id), play.tick());
         let no_progress = play
             .world
             .route_outcomes()
             .iter()
-            .any(|o| o.entity == rock && o.kind == RouteOutcomeKind::NoProgress);
-        let done = play
+            .any(|o| o.entity == id && o.kind == RouteOutcomeKind::NoProgress);
+        if no_progress {
+            return ("noprogress", Some(play.tick()));
+        }
+        if play
             .world
             .entities
-            .get(&rock)
-            .is_some_and(|e| e.order_queue.is_empty());
-        if no_progress {
-            outcome = ("noprogress", Some(play.tick()));
-            break;
-        }
-        if done {
+            .get(&id)
+            .is_some_and(|e| e.order_queue.is_empty())
+        {
             let near = play
-                .position(rock)
-                .is_some_and(|p| (p - at(40, 22)).length() < SimScalar::from_num(2));
-            outcome = (
-                if near { "arrived" } else { "ended_short" },
-                Some(play.tick()),
-            );
-            break;
+                .position(id)
+                .is_some_and(|p| (p - goal).length() < SimScalar::from_num(2));
+            return (if near { "arrived" } else { "ended_short" }, Some(play.tick()));
         }
     }
-    play.measure("rock", outcome.0);
-    play.measure("rock_tick", tick_text(outcome.1));
-    Ok(play)
+    ("open", None)
 }
 
 /// The verdict of one scene by the criteria of A19 (e): `None` when it passes, else why not.
@@ -970,14 +1151,24 @@ pub fn judge(cleanroom: &OrdersResult, horizon: &OrdersResult) -> Option<String>
             .then(|| "O-4: moved more through its swings than under Horizon".to_owned()),
         "o_larva" => (cleanroom.get("alive") != cleanroom.get("larva"))
             .then(|| "O-4: a larva left creep".to_owned()),
-        "o_fog" => (cleanroom.get("ended") == Some("-"))
-            .then(|| "O-5: a fog-lost order never ended".to_owned()),
-        "o_embedded" => matches!(cleanroom.get("rock"), Some("arrived" | "noprogress"))
-            .then_some(())
-            .map_or_else(
-                || Some("O-6: the embedded unit neither walked nor reported".to_owned()),
-                |()| None,
-            ),
+        "o_fog" => {
+            if cleanroom.get("ended") == Some("-") {
+                Some("O-5: a fog-lost order never ended".to_owned())
+            } else {
+                (cleanroom.get("trajectory_kept") != Some("true"))
+                    .then(|| "O-5: moving the lost target changed the trajectory".to_owned())
+            }
+        }
+        "o_embedded" => {
+            if !matches!(cleanroom.get("rock"), Some("arrived" | "noprogress")) {
+                Some("O-6: the embedded unit neither walked nor reported".to_owned())
+            } else if cleanroom.get("belief_remembered") != Some("true") {
+                Some("O-6: the dead structure was not remembered".to_owned())
+            } else {
+                (cleanroom.get("belief") != Some("arrived"))
+                    .then(|| "O-6: the unit in a remembered footprint did not walk out".to_owned())
+            }
+        }
         _ => Some("unknown scene".to_owned()),
     }
 }
