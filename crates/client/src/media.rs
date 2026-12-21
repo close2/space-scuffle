@@ -389,9 +389,16 @@ impl ClientMediaStatus {
     /// `2026-11-28-carrier-interceptors` D-11 item 1), and a unit whose missiles create units
     /// only if they are too (plan `2026-11-28-broodlings` D-12 item 1). Performs no I/O.
     ///
+    /// Residency is not a property of the identity: an atlas outside the working set applied so
+    /// far is requested once the identity appears in the world (plan
+    /// `2026-12-16-flipbook-media-memory.md` Amendment 3), so the tick draws it a frame later
+    /// instead of stopping the match ([`Self::require_live`]). Presentability follows the same
+    /// rule: a not-yet-resident identity is presentable, while one the applied working set
+    /// includes must be resident and bound (B-431).
+    ///
     /// # Errors
     /// Returns [`ClientMediaError::UnknownIdentity`] for an identity outside the catalog, or the
-    /// first failure of [`Self::require`] in [`AnimState::ALL`] order.
+    /// first failure of [`Self::require_live`] in [`AnimState::ALL`] order.
     pub fn presentable(
         &self,
         registry: &FlipbookRegistry,
@@ -404,7 +411,7 @@ impl ClientMediaStatus {
         entry
             .publishable
             .iter()
-            .try_for_each(|action| self.require(registry, unit_type, action))?;
+            .try_for_each(|action| self.require_live(registry, unit_type, action).map(|_| ()))?;
         // A member or a spawned unit creates nothing of its own (catalog validation), so this
         // recurses once.
         entry

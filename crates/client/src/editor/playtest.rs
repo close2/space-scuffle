@@ -291,9 +291,11 @@ impl PlaytestEntry<'_> {
 
         // Refusing here keeps a missing file a visible banner. The tick driver would instead
         // record it as a failure that outlives the session and blocks every later playtest.
+        // The session's working set is applied once it is committed, so an atlas that is not
+        // resident yet is not refused; the tick's own rule ([`ClientMediaStatus::require_live`]).
         for bubble in &session.frames.current().bubbles {
             self.media
-                .require(&self.registry, bubble.unit_type, bubble.anim_state)?;
+                .require_live(&self.registry, bubble.unit_type, bubble.anim_state)?;
         }
 
         let autosaved = if doc.dirty {

@@ -31,6 +31,20 @@
 //!   `COPY_DST` added to the usage as `create_texture_with_data` adds it.
 //! - Nothing runs in steady state beyond a scan of the frame's extracted images, which is empty
 //!   when no image changed.
+//! - At most [`MAX_SUBRESOURCES_PER_FRAME`] layer-mip subresources are written in one frame
+//!   (always at least one image); the rest wait in [`LayeredUploadQueue`], oldest first, and an
+//!   image removed or re-extracted while queued is dropped or replaced. Until its turn an image
+//!   has no `GpuImage`, so Bevy retries the materials that sample it, exactly as for an image
+//!   still loading (B-431).
+//!
+//! # Why uploads are spread over frames (B-431)
+//! The writes of one frame share wgpu's pending-writes command buffer, and the Vulkan validation
+//! layer's cost per barrier and at the submit grows with the subresource state that buffer has
+//! already recorded: one frame writing a Lab's whole working set (124 atlases, 1.24 GiB) took
+//! 23–43 s for the writes and 110–149 s more for that submit on `lavapipe` with validation on,
+//! so `client --lab --max-frames 30` needed 200–280 s of its 300 s limit. The same run with at
+//! most eight atlases a frame finishes in 37 s. Without validation the budget changes nothing
+//! measurable: the bytes written are the same, over a few more frames.
 
 use bevy::prelude::*;
 use bevy::render::render_asset::{prepare_assets, ExtractedAssets, RenderAssets};
@@ -48,14 +62,67 @@ pub struct LayeredImageUploadPlugin;
 impl Plugin for LayeredImageUploadPlugin {
     fn build(&self, app: &mut App) {
         if let Some(render_app) = app.get_sub_app_mut(RenderApp) {
-            render_app.add_systems(
-                Render,
-                prepare_layered_images
-                    .in_set(RenderSet::PrepareAssets)
-                    .before(prepare_assets::<GpuImage>),
-            );
+            render_app
+                .init_resource::<LayeredUploadQueue>()
+                .add_systems(
+                    Render,
+                    prepare_layered_images
+                        .in_set(RenderSet::PrepareAssets)
+                        .before(prepare_assets::<GpuImage>),
+                );
         }
     }
+}
+
+// PERFORMANCE RATIONALE:
+// Why: the Vulkan validation layer, which every GPU test child runs under, spends time per
+//   barrier and at the submit that grows with the subresources already recorded in the frame's
+//   pending-writes command buffer, so one frame writing a whole working set is superlinear (B-431).
+// What: each frame writes queued layered images until this many layer-mip subresources are
+//   recorded (always at least one image); 6,144 is eight 96-layer atlases of eight levels, the
+//   batch measured at 37 s for the Lab run that took 200-280 s in one frame.
+// Trade-off: a working set becomes resident over several frames (about 16 for the Lab's), and
+//   a unit whose atlas is still queued is drawn without its flipbook until its turn, as while it
+//   loads.
+/// The most layer-mip subresources [`prepare_layered_images`] writes in one frame.
+pub const MAX_SUBRESOURCES_PER_FRAME: u64 = 6_144;
+
+/// Layered images extracted in an earlier frame and not yet written, oldest first (module docs).
+#[derive(Resource, Debug, Default)]
+pub struct LayeredUploadQueue {
+    pending: Vec<(AssetId<Image>, Image, LayeredLayout)>,
+}
+
+impl LayeredUploadQueue {
+    /// Whether every extracted layered image has been written: the render world is still
+    /// uploading while this is `false` (shot readiness reads it, B-262).
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.pending.is_empty()
+    }
+
+    /// The number of images still waiting.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.pending.len()
+    }
+}
+
+/// How many of the images whose subresource counts are `subresources` (in queue order) one
+/// frame writes under `budget`: at least one when any waits, then each further one while the
+/// running total stays within `budget`.
+#[must_use]
+pub fn batch_len(subresources: impl IntoIterator<Item = u64>, budget: u64) -> usize {
+    let mut total = 0u64;
+    let mut count = 0usize;
+    for cost in subresources {
+        total = total.saturating_add(cost);
+        if count > 0 && total > budget {
+            break;
+        }
+        count += 1;
+    }
+    count
 }
 
 /// The copy layout of one mip level of one layer, in bytes and block rows.
@@ -85,6 +152,12 @@ pub struct LayeredLayout {
 }
 
 impl LayeredLayout {
+    /// The image's layer-mip subresources: what one frame's upload budget counts.
+    #[must_use]
+    pub fn subresources(&self) -> u64 {
+        u64::from(self.layers).saturating_mul(u64::try_from(self.mips.len()).unwrap_or(u64::MAX))
+    }
+
     /// The layout of a 2D array texture `descriptor` with more than one layer whose layer-major
     /// data is `data_len` bytes long, computed exactly as `create_texture_with_data` walks it.
     /// `None` for any other texture (one layer, 3D, a depth-stencil format) or a data length
@@ -179,8 +252,9 @@ fn upload(
     texture
 }
 
-/// Prepares every layered image extracted this frame with one write per mip level (module docs)
-/// and leaves every other image to `prepare_assets::<GpuImage>`, which runs next.
+/// Queues every layered image extracted this frame, writes the oldest queued ones within
+/// [`MAX_SUBRESOURCES_PER_FRAME`] with one write per mip level (module docs), and leaves every
+/// other image to `prepare_assets::<GpuImage>`, which runs next.
 #[expect(
     clippy::needless_pass_by_value,
     reason = "Bevy passes system parameters by value"
@@ -191,7 +265,13 @@ pub fn prepare_layered_images(
     device: Res<'_, RenderDevice>,
     queue: Res<'_, RenderQueue>,
     default_sampler: Res<'_, DefaultImageSampler>,
+    mut queue_of: ResMut<'_, LayeredUploadQueue>,
 ) {
+    let pending = &mut queue_of.pending;
+    // An image removed or changed since it was queued is not written in its old form.
+    pending.retain(|(id, ..)| {
+        !extracted.removed.contains(id) && !extracted.extracted.iter().any(|(new, _)| new == id)
+    });
     let mut index = 0;
     while index < extracted.extracted.len() {
         let (id, image) = &extracted.extracted[index];
@@ -204,6 +284,13 @@ pub fn prepare_layered_images(
         };
         // Order among the remaining images is kept; Bevy prepares them in it.
         let (id, image) = extracted.extracted.remove(index);
+        pending.push((id, image, layout));
+    }
+    let count = batch_len(
+        pending.iter().map(|(.., layout)| layout.subresources()),
+        MAX_SUBRESOURCES_PER_FRAME,
+    );
+    for (id, image, layout) in pending.drain(..count) {
         let texture = upload(&device, &queue, &image, &layout);
         let texture_view = texture.create_view(
             &image
@@ -236,6 +323,28 @@ pub fn prepare_layered_images(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_frame_writes_queued_images_within_the_subresource_budget() {
+        assert_eq!(batch_len([400, 400, 400], 800), 2);
+        assert_eq!(batch_len([400, 400, 1], 801), 3);
+        assert_eq!(batch_len([400, 400, 400], 799), 1);
+    }
+
+    #[test]
+    fn an_image_beyond_the_budget_is_still_written_alone() {
+        assert_eq!(batch_len([10_000, 1], 800), 1);
+        assert_eq!(batch_len(std::iter::empty(), 800), 0);
+    }
+
+    #[test]
+    fn subresources_are_layers_times_levels() {
+        let layout = LayeredLayout::of(
+            &descriptor(64, 64, 6, 3, TextureFormat::Rgba8Unorm),
+            (64 * 64 + 32 * 32 + 16 * 16) * 4 * 6,
+        );
+        assert_eq!(layout.map(|layout| layout.subresources()), Some(18));
+    }
     use bevy::render::render_resource::TextureFormat;
 
     fn descriptor(

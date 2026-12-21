@@ -1434,12 +1434,16 @@ fn a_gpu_file_is_admitted_without_its_png_as_a_bc7_array_with_its_mip_chain() ->
             status.require(registry, id, AnimState::Idle),
             Err(ClientMediaError::NotResident { slug: ref not_resident }) if *not_resident == slug
         ));
+        // Residency is not a property of the identity: outside every applied working set it is
+        // presentable, as the tick draws it once its faction is requested (B-431).
+        status.presentable(registry, id)?;
     }
     let faction = catalog_faction(&app, id)?;
     apply_factions(&mut app, &[faction])?;
     let status = app.world().resource::<ClientMediaStatus>();
     let registry = app.world().resource::<FlipbookRegistry>();
     status.require(registry, id, AnimState::Idle)?;
+    status.presentable(registry, id)?;
     assert!(status.failure().is_none());
     assert!(
         status.summary_text().contains("Media tier full "),

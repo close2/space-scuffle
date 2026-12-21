@@ -80,6 +80,14 @@ fn scene_app_from(assets: &std::path::Path, lab: client::LabState) -> TestResult
                 client::setup_bubble_assets_system,
                 client::setup_indicator_assets_system,
             ),
+        )
+        // The production schedule makes the shown identities' atlases resident before the Lab
+        // syncs present them (flipbook-media-memory D-4); a test adds the sync it exercises.
+        .add_systems(
+            Update,
+            client::media::apply_media_residency_system
+                .before(client::sync_lab_preview_system)
+                .before(client::sync_swarm_stress_system),
         );
     Ok(app)
 }

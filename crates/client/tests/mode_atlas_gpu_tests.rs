@@ -95,8 +95,10 @@ const VIEWER: PlayerId = PlayerId(0);
 const SETTLE_FRAMES: u32 = 3;
 /// Frames the camera's look height must hold still before the first shot.
 const STILL_CAMERA_FRAMES: u32 = 3;
-/// Distances from the camera's target, in world units, at which the units are placed.
-const SPOT_DISTANCES: [f32; 5] = [4.0, 5.0, 6.0, 7.0, 3.0];
+/// Distances from the camera's target, in world units, at which the units are placed, nearest
+/// preferred. The skirmish's viewer starts near a map corner, so half of each ring is off the map
+/// and the outer rings hold the units the inner ones cannot (one per mode, B-431).
+const SPOT_DISTANCES: [f32; 8] = [4.0, 5.0, 6.0, 7.0, 3.0, 8.0, 9.0, 10.0];
 /// Clearance around a spot, in world units, from any unit, structure or resource node.
 const SPOT_CLEARANCE: f32 = 3.0;
 /// A unit's patch is the square around its projected sphere, this many radii from its centre.
@@ -174,6 +176,8 @@ fn units_show_their_mode_atlas_while_they_morph_and_once_they_settle() -> TestRe
         Ok(image::open(directory.path().join(format!("{name}.png")))?.to_rgb8())
     };
     let images = [shot(SHOTS[0])?, shot(SHOTS[1])?, shot(SHOTS[2])?];
+    // Every atlas is measured, and the evidence written, before a failure is reported.
+    let mut unchanged = Vec::new();
     for (atlas, patch) in report.atlases.iter().zip(&report.patches) {
         let pixels = patch_pixels(*patch, &images[0]);
         assert!(pixels > 100, "{atlas}: the patch is on screen: {report:?}");
@@ -182,14 +186,16 @@ fn units_show_their_mode_atlas_while_they_morph_and_once_they_settle() -> TestRe
             "driver {}: {atlas} patch {patch:?} of {pixels} pixels; default vs settled: {changed} changed",
             gpu_run::selected_driver().driver,
         );
-        assert!(
-            changed as f64 >= CHANGED_SHARE * pixels as f64,
-            "{atlas}: settling in the mode changed only {changed} of {pixels} pixels"
-        );
+        if (changed as f64) < CHANGED_SHARE * pixels as f64 {
+            unchanged.push(format!(
+                "{atlas}: settling in the mode changed only {changed} of {pixels} pixels"
+            ));
+        }
     }
     if let Some(evidence) = std::env::var_os(EVIDENCE_VAR) {
         write_evidence(Path::new(&evidence), &report, &images)?;
     }
+    assert!(unchanged.is_empty(), "{unchanged:#?}");
     Ok(())
 }
 
@@ -303,9 +309,14 @@ fn published_tick(session: &BattleSession) -> u32 {
     session.published().map_or(0, |published| published.tick)
 }
 
-/// One unit for every catalog mode whose atlas ships.
+/// One unit for every catalog mode name whose atlas ships: the first unit, in catalog order, of
+/// each mode (burrowed, siege, ...) whose mode ability needs no upgrade. Mode hand-in v2 shipped 27 mode atlases, more units than the
+/// open ground in sight of one camera holds apart (B-431); every atlas's files are admitted at
+/// startup (`client::media::load_registry`) and checked by `asset_baker`'s `mode_media_tests`,
+/// so the render path of each mode is what this child proves.
 fn staged_units(world: &SimWorld) -> Vec<Staged> {
     let textures = assets().join("textures");
+    let mut modes_seen = std::collections::BTreeSet::new();
     world
         .catalog
         .archetypes()
@@ -328,6 +339,16 @@ fn staged_units(world: &SimWorld) -> Vec<Staged> {
                     })
             })
         })
+        // A mode ability an upgrade unlocks (the researched Burrow) is locked in a fresh
+        // skirmish; the first unit of each mode whose ability is unlocked for the viewer is staged.
+        .filter(|staged| {
+            world.catalog.get(staged.unit_type).is_ok_and(|arch| {
+                client::battle_pipeline::commands::mode_ability_index(arch, &staged.mode_name)
+                    .and_then(|index| arch.abilities.get(usize::from(index)))
+                    .is_some_and(|ability| world.is_ability_unlocked(arch, VIEWER, &ability.name))
+            })
+        })
+        .filter(|staged| modes_seen.insert(staged.mode_name.clone()))
         .collect()
 }
 
@@ -363,15 +384,26 @@ fn find_spot(world: &SimWorld, fog: &BattleFog, around: Vec2) -> Vec2 {
         });
         units && nodes
     };
-    SPOT_DISTANCES
-        .iter()
-        .flat_map(|distance| {
+    let candidates = || {
+        SPOT_DISTANCES.iter().flat_map(move |distance| {
             (0..16).map(move |step| {
                 around + Vec2::from_angle(step as f32 * std::f32::consts::TAU / 16.0) * *distance
             })
         })
+    };
+    candidates()
         .find(|point| open(world, *point) && clear(*point) && fog.sees(point.x, point.y))
-        .expect("the start area has open ground in sight")
+        .unwrap_or_else(|| {
+            let count = |test: &dyn Fn(Vec2) -> bool| candidates().filter(|p| test(*p)).count();
+            panic!(
+                "the start area has open ground in sight: around {around}, of {} candidates {} \
+                 open, {} clear, {} in sight",
+                candidates().count(),
+                count(&|p| open(world, p)),
+                count(&clear),
+                count(&|p| fog.sees(p.x, p.y)),
+            )
+        })
 }
 
 /// Spawns the staged units and holds every other unit of the viewer in place.
@@ -415,16 +447,45 @@ fn order_modes(staging: &Staging, session: &mut BattleSession) {
     for unit in &staging.units {
         let id = unit.id.expect("staged");
         let (world, queue) = session.world_and_commands();
+        let world = world.expect("a ready session has a world");
+        // A zoned mode (the defender mode) is entered on a point: the unit's own position.
+        let zoned = world
+            .catalog
+            .get(unit.unit_type)
+            .ok()
+            .and_then(|arch| arch.modes.get(usize::from(unit.mode_index)))
+            .is_some_and(|mode| mode.zone.is_some());
+        let point = zoned
+            .then(|| world.entities.get(&id).map(|entity| entity.position))
+            .flatten();
         queue
             .submit_mode_switch(
-                world.expect("a ready session has a world"),
+                world,
                 VIEWER,
                 &[id],
                 &unit.mode_name,
-                (ModeDirection::Enter, None),
+                (ModeDirection::Enter, point),
                 false,
             )
-            .expect("the client admits the mode switch for a fresh unit of the viewer");
+            .unwrap_or_else(|error| {
+                let admission = world.catalog.get(unit.unit_type).ok().and_then(|arch| {
+                    client::battle_pipeline::commands::mode_ability_index(arch, &unit.mode_name)
+                        .map(|index| {
+                            world.switch_order_admission(
+                                id,
+                                index,
+                                ModeDirection::Enter,
+                                point,
+                                false,
+                            )
+                        })
+                });
+                panic!(
+                    "the client admits the mode switch into {} for a fresh unit of the viewer: \
+                     {error:?} (simulation admission {admission:?})",
+                    unit.atlas
+                )
+            });
     }
 }
 

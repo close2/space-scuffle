@@ -726,6 +726,7 @@ fn swarm_stress_test_200_bubbles_populates_smog_field_with_default_5_0_and_3_4(
     });
     app.add_systems(Startup, client::bubble_shader::setup_bubble_assets_system);
     app.add_plugins(SmogPlugin);
+    add_residency(&mut app);
     app.add_systems(Update, client::scene_controller::sync_swarm_stress_system);
 
     // Run ticks to spawn the 200 swarm bubbles and step the smog field
@@ -987,7 +988,19 @@ fn production_smog_app(lab: client::LabState) -> Result<App, Box<dyn std::error:
     app.insert_resource(lab);
     app.add_systems(Startup, client::bubble_shader::setup_bubble_assets_system);
     app.add_plugins(SmogPlugin);
+    add_residency(&mut app);
     Ok(app)
+}
+
+/// Adds the production media residency system, which makes the shown identities' atlases
+/// resident (flipbook-media-memory D-4) before the swarm sync presents them, as the production
+/// schedule orders it.
+fn add_residency(app: &mut App) {
+    app.add_systems(
+        Update,
+        client::media::apply_media_residency_system
+            .before(client::scene_controller::sync_swarm_stress_system),
+    );
 }
 
 /// Per-type counts of `AssetEvent::Modified`, the signal that re-prepares a render asset.

@@ -264,6 +264,9 @@ impl MapEditorPlugin {
             .add_plugins(crate::doodads::DoodadPlugin)
             .add_plugins(BubbleOpticsPlugin)
             .add_plugins(BubbleDomeMaterialPlugin)
+            // A playtest makes its working set's atlases resident like a battle does, so it
+            // uploads them with one queue write per mip level as the game client does (B-403).
+            .add_plugins(crate::layered_upload::LayeredImageUploadPlugin)
             .add_plugins(MaterialPlugin::<SelectionRingMaterial>::default())
             .add_plugins(CombatFxPlugin);
     }
