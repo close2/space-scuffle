@@ -9,15 +9,21 @@
 //!   can be written out ([`replay_text`]) and started again with `--skirmish --scenario`.
 //! - The player takes the map's lowest start slot and the opponent the next, because the battle
 //!   is presented to its first participant.
+//! - The opponent's slot is computer-controlled by the script of its start loadout, found by the
+//!   file name `assets/opponents/<loadout slug>.ron`.
 //! - The seed is drawn outside the simulation, which only ever reads it from the scenario.
 
 use std::hash::{BuildHasher, Hasher, RandomState};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
+use opponent::OpponentSlot;
 use sim_core::scenario::{PlayerSetup, SCENARIO_FORMAT_VERSION};
 
 use super::content::MapChoice;
 use crate::runtime_battle::BattleScenarioFile;
+
+/// Directory of the opponents' scripts, relative to the assets root.
+const SCRIPTS_DIRECTORY: &str = "opponents";
 
 /// The two sides and the map of one skirmish.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -58,6 +64,19 @@ impl MatchUp {
             seed,
             players: vec![self.player.clone(), self.opponent.clone()],
             initial_orders: Vec::new(),
+            opponents: vec![self.computer_opponent()],
+        }
+    }
+
+    /// Marks the opponent's slot as played by the computer, with its loadout's script.
+    fn computer_opponent(&self) -> OpponentSlot {
+        let PlayerSetup {
+            player_slot,
+            loadout_slug,
+        } = &self.opponent;
+        OpponentSlot {
+            player_slot: *player_slot,
+            script: Path::new(SCRIPTS_DIRECTORY).join(format!("{loadout_slug}.ron")),
         }
     }
 }
@@ -113,6 +132,10 @@ mod tests {
                     },
                 ],
                 initial_orders: Vec::new(),
+                opponents: vec![OpponentSlot {
+                    player_slot: 5,
+                    script: "opponents/other.ron".into(),
+                }],
             })
         );
     }

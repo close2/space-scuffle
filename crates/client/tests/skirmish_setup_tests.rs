@@ -165,16 +165,14 @@ fn assert_plays_the_choices(harness: &mut Harness) {
         .collect();
     assert_eq!(sides, [(0, choices.own), (1, choices.opponent)]);
 
-    // The world is the one this definition describes, stepped without orders.
-    let mut fresh = definition(harness).instantiate().expect("a valid match");
-    while fresh.current_tick < harness.world().current_tick {
-        fresh.step(&sim_types::TickBundle {
-            tick: sim_types::Tick(fresh.current_tick),
-            commands: Vec::new(),
-            state_checksum: None,
-        });
-    }
-    assert_eq!(harness.world().compute_checksum(), fresh.compute_checksum());
+    // The world is the one this definition describes: in its first ticks nobody has died or
+    // finished anything, so it holds the units of a world built anew.
+    let fresh = definition(harness).instantiate().expect("a valid match");
+    let units = |world: &sim_core::SimWorld| -> Vec<_> {
+        let units = world.entities.values();
+        units.map(|u| (u.id, u.owner, u.unit_type_id)).collect()
+    };
+    assert_eq!(units(harness.world()), units(&fresh));
 
     let factions = session(harness).metadata.factions.clone();
     let cells = fresh.map.width() as usize * fresh.map.height() as usize;
@@ -306,6 +304,29 @@ fn a_second_match_on_other_factions_and_another_map_keeps_nothing_of_the_first()
     assert_eq!(world.resource::<HudModel>().selection_groups().len(), 0);
     assert_eq!(world.resource::<LabState>().simulation_speed, 1);
     assert!(!effect_held(&harness, effect), "no effect outlives its map");
+}
+
+/// The started opponent plays: with no order from the player, only its side grows.
+#[test]
+fn the_opponent_of_a_started_match_is_played_by_the_computer() {
+    let mut harness = Harness::boot_setup(&assets());
+    choose(&mut harness, 0, 0, 0);
+    start(&mut harness);
+    let count = |harness: &Harness, owner| {
+        let units = harness.world().entities.values();
+        units.filter(|unit| unit.owner == owner).count()
+    };
+    let (own, enemy) = (count(&harness, LOCAL_PLAYER), count(&harness, ENEMY));
+    assert_eq!(own, enemy, "the same start for both");
+    harness.resume();
+    for _ in 0..1_500 {
+        harness.step(1);
+        if count(&harness, ENEMY) > enemy {
+            break;
+        }
+    }
+    assert!(count(&harness, ENEMY) > enemy, "the opponent trains");
+    assert_eq!(count(&harness, LOCAL_PLAYER), own);
 }
 
 #[test]

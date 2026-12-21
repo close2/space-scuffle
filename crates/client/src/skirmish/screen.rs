@@ -44,9 +44,6 @@ const START_SIZE: egui::Vec2 = egui::Vec2::new(160.0, 32.0);
 /// Width of the match menu, in egui points.
 const MENU_WIDTH: f32 = 260.0;
 
-/// What the opponent does, said on the screen so nobody waits for an attack.
-const OPPONENT_NOTE: &str = "The opponent gives no orders yet.";
-
 /// Visible rectangles of the setup screen's controls, in egui points, recorded each frame.
 ///
 /// Tests aim real pointer events with these. All are empty while the screen is closed.
@@ -131,7 +128,7 @@ fn draw_choices(ui: &mut egui::Ui, setup: &mut SkirmishSetup, geometry: &mut Set
             &mut choices.own,
             &mut geometry.own,
         );
-        opponent.strong("Opponent's faction");
+        opponent.strong("Computer opponent");
         draw_factions(
             opponent,
             "opponent_faction",
@@ -139,8 +136,6 @@ fn draw_choices(ui: &mut egui::Ui, setup: &mut SkirmishSetup, geometry: &mut Set
             &mut choices.opponent,
             &mut geometry.opponent,
         );
-        opponent.add_space(8.0);
-        opponent.weak(OPPONENT_NOTE);
         maps.strong("Map");
         draw_maps(maps, content, &mut choices.map, &mut geometry.maps);
     });
