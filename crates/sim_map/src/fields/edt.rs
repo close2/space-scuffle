@@ -174,7 +174,7 @@ impl EdtScratch {
         } = self;
         let even_row = |y: usize, j: usize| {
             let p = y * columns + j / 2;
-            2 * i64::from(if j % 2 == 0 {
+            2 * i64::from(if j.is_multiple_of(2) {
                 column_distance[p]
             } else {
                 pair_distance[p]
@@ -196,7 +196,7 @@ impl EdtScratch {
         for y in 0..rows.saturating_sub(1) {
             let height = |j: usize| {
                 let p = y * columns + j / 2;
-                if j % 2 == 0 && is_source(p) && is_source(p + columns) {
+                if j.is_multiple_of(2) && is_source(p) && is_source(p + columns) {
                     0
                 } else {
                     even_row(y, j).min(even_row(y + 1, j)) + 1

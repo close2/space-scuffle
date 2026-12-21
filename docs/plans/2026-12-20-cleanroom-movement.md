@@ -2860,7 +2860,7 @@ apart from WP-C8b's, which runs beside it. Test-support and tests only, per (d)'
   The test is in the gate catalog as `Slow`.
 - **A24-C8c-2. B-439 registered:** odd-quarter exact fits are refused (A8-2's lattice against Amendment 17 (b)'s
   "exact fits pass"). Radii 3/8 and 5/8 are refused in every case of the constructed layout; radius 1 passes.
-  Pinned by `B439_EIGHTHS`. It is a defect of the pipeline the switch makes the default. **Q0277** is filed:
+  Pinned by `B439_EIGHTHS` (removed by A24-C8c-6, which fixes it). It is a defect of the pipeline the switch makes the default. **Q0277** is filed:
   default (a), fix it before the switch (Amendment 25 or WP-C8e), and record the route-length excess of B-149 and
   B-154 as a minor deviation of the accepted design.
 - **A24-C8c-3. B-420 closed** on WP-C8a's measurement (§15.5).
@@ -2871,4 +2871,47 @@ apart from WP-C8b's, which runs beside it. Test-support and tests only, per (d)'
   (`~/scratch/cleanroom-c8c/RUN.sh`, resumable per step, done marker `run/done`). The reading round writes their
   verdicts from the table of evidence C8c.5. Every such verdict is **provisional** until the run is repeated on
   Amendment 25's tree (`RUN.sh <tree>`).
-- Numbers: B-439 and Q0277 used; no seed and no schema number.
+- **A24-C8c-6. B-439 fixed** (2026-12-21, branch `cleanroom-b439` from `cleanroom-c8c` `b0a71184`, on Q0277's default
+  (a); the route's clearance design of Amendments 9 and 17 (b) otherwise unchanged).
+  - *Cause (trace).* A gap of `q` quarter cells between axis walls stores `16·⌊q/2⌋` at its best lattice point, so a
+    gap of `2k` and one of `2k + 1` both store `16k`. No threshold on point values (A8-2's `64r − 3`) passes the odd
+    exact fit without passing the even gap one quarter narrower. On the constructed layout the labels split at the
+    passage and the goal snapped short (168 of 168 starts at radii 3/8 and 5/8). A first build that fixed only
+    passability left the walker oscillating at the passage. The route aimed at lattice points an eighth beside the
+    midline, where the bilinear sample is short of the clearance, so no sphere trace cleared.
+  - *Fix (field and route only).*
+    - `EdtScratch::run_midpoints`: the exact squared distance at every lattice edge's midpoint. It reuses `run`'s
+      column pass, adds one more 1-D pass for horizontal wall pairs, and runs a row pass over the doubled lattice.
+      The segment between two 4-adjacent wall points counts as wall. Without the segments a midpoint beside a
+      straight wall reads about 1/64 farther than its ends, and every wall would sprout a false crest.
+    - `WallDistanceField` keeps, per edge, the **crest** excess. An edge between open points is a crest when its
+      midpoint is farther from the walls than both ends. The excess is at most 9/64, so two edges share one byte.
+    - `RadiusClass::passable` admits a point whose value, or a crest midpoint ending there
+      (`passage_value`), reaches `64r − 3`. Both points that flank an odd gap's midline stand for it.
+    - `sample` interpolates each cell edge through its crest midpoint and takes the larger of the x and y blends.
+      Where no crest touches a cell, the result is the bilinear value bit for bit. The midline of an axis gap now
+      samples its exact half width, so the clamp and the sphere trace agree with the route.
+    - `downhill_aim` and the route's fallback and snapped-goal targets use `passage_position`. A point short of the
+      clearance beside a crest stands for the crest midpoint.
+    - No new tolerance, and no constant was tuned.
+  - *Tests.*
+    - `edt.rs`: the midpoints against brute force on generated lattices.
+    - `wall_distance.rs`: an odd gap's crest, tent sample and passage position, and an even gap with none.
+    - `fields_tests.rs`: `exact_fit_gaps_connect_their_class_at_every_radius` at radii 0.375, 0.5, 0.625, 0.75 and 1.0.
+      The exact fit connects, samples exactly `r` on its midline and traces clear. A gap one quarter narrower, and a
+      disc larger than the class by `CLEARANCE_TOLERANCE + 1/64`, are refused. Also
+      `passage_values_match_brute_force_midpoint_distances`, on random point masks with over 100 crests.
+    - `cleanroom_route_rows_tests.rs`: `exact_fit_gaps_pass_at_every_radius_and_a_narrower_gap_is_refused` walks the
+      same five radii through `RouteLayer`. `the_exact_fit_passage_beside_a_wall_is_walked_through` now requires
+      every case: 504 of 504 starts at radii 3/8, 5/8 and 1, worst 1.0042 of the navmesh route.
+    - The corpus rows are unchanged: 1,900 of 1,900 reached; squares 467/489 and 431/461 within 1.01; worst 1.0765.
+  - *Harness, once* (`--cleanroom <set> --pipeline cleanroom --loco catalog`, base `b0a71184` against the fix).
+    - Identical: `dev`, `p23`, `movers`, `orders`, `big`, and validation seeds 9,600,001–9,600,004.
+    - `tricky` `t_holdchoke` moves: flips 5 → 4, `wallPen` 0.023 → 0.019, arrivals and ticks unchanged. Its choke
+      has a crest.
+    - Validation seed 20261219, `blocked` (six holding posts 1.146 apart, runner): 147 ticks → timed out at 500.
+      Traced: a holder's belief stamp walls only the lattice points strictly inside `collision radius − 0.04`. Two
+      posts whose bodies leave 0.396 therefore leave a believed gap that a crest now opens to radius 0.375. This is
+      **B-441** (open; proposed fix: a conservative holder stamp), not tuned here.
+  - `golden_replay_cleanroom` and every other golden replay pass unchanged, so nothing was re-recorded.
+- Numbers: B-439 and Q0277 used; no seed and no schema number. A24-C8c-6 (`cleanroom-b439`) uses B-441.
