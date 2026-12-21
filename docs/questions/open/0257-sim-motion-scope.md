@@ -28,3 +28,5 @@ Options:
 
 ## Answer
 
+
+(a) Agreed (2026-12-21): move the pure half into `sim_motion`; the world-bound half stays in `sim_core`.

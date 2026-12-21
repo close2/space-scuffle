@@ -28,6 +28,8 @@ measured again after WP-C6b and WP-C7b.
 ## Answer
 
 
+(b) The charter floor only (25 ticks per second on every row) (owner, 2026-12-21). If the measured results are worse than (a) would have allowed (instructions above `Horizon`'s + 25 % on any row, or under 50 ticks per second on a 400-unit row), re-ask this question with the actual results before `Cleanroom` becomes the default.
+
 Measurement (2026-12-21, plan Amendment 24 (e), WP-C8a, merged tree `1e6db9b5`; evidence §15.2): every row meets (a)
 except 64², 12 spawner units (1.44×), whose hot spot is route-field builds for spawned units; it gets one more cost
 round. A structure placed in an army's path (the wall-distance rebuild of A14-7) costs one tick of 71–117 ms on a
