@@ -6,6 +6,7 @@ matting). It says, for each missing item, which identity and state it is, how th
 must have, where they go, and which command takes them in. From now on that agent makes media on request of this
 project; this page is the request.
 
+**Open now: §0** (added 2026-12-21). The rest of the page was checked on 2026-12-18 and lists almost only delivered work.
 Checked on 2026-12-18 against `main` at `facc46ab` (catalog, atlases, `assets/media/interim_placeholders.ron`) and
 the media repository at `239df1a4` (its `main`); every media commit named below was checked to exist there with the
 subject this page gives it. The first version of this page was checked on 2026-12-16 against `main` at `5ff2d790` and
@@ -19,12 +20,158 @@ analogue), `nocturne_coven` (a fourth faction derived from the Swarm rows).
 
 ## Contents
 
+0. [Open request: the demo's two units](#0-open-request-the-demos-two-units-owner-2026-12-21) — **do this first**
 1. [The rules every clip follows](#1-the-rules-every-clip-follows)
 2. [Mode atlases (sieged, burrowed, cloaked, ...)](#2-mode-atlases)
 3. [Damaged clips](#3-damaged-clips)
 4. [Interim placeholders](#4-interim-placeholders)
 5. [Other known gaps](#5-other-known-gaps)
 6. [Summary: what is still open](#6-summary-what-is-still-open)
+
+---
+
+## 0. Open request: the demo's two units (owner, 2026-12-21)
+
+**This is the work to do now.** The demo (the showcase video) fields two fighting units: `pulse_bot` (Aegis Pulse Bot,
+automaton_directorate) and `rhino_beetle` (Bombardier Rhino-Beetle, sylvan_swarm, the Zerg analogue). The owner saw
+two faults in it:
+
+- the beetle's **walk** is too slow and barely visible. Wanted: several differently made walk clips to compare, so that
+  the owner can give better instructions for later clips. **Not** wanted yet: replacing walk clips;
+- both units seem to **fire into the ground**. Wanted: new attack clips for both.
+
+**Use Google Flow with the owner's free credits only.** Do not use the Vertex or Gemini API for this request: it costs
+money. The request is 18 clips and 3 keyframes, about 216 Flow credits at the 12 credits per 4 s clip that the g3 log
+records; make the keyframes in Flow too (Nano Banana, as for g3). If credits run out, do §0.3 first, then §0.2 in the order listed.
+
+### 0.1 What is wrong with today's clips
+
+Checked on the clips in the media repository at `239df1a4`.
+
+| Clip | What it shows |
+|---|---|
+| `rhino_beetle_walk` | The legs hardly leave their starting pose in 4 s; almost only the dust moves. The prompt asks for "a clear striding gait" but gives no number of steps, no leg lift and no speed. The same prompt gives small steps on the other insects too (`mortar_stag`, `nectar_worker`, `razor_mantis`) and a clear stride on the two-legged `pulse_bot`. |
+| `rhino_beetle_attack` | The cannons point down, the acid leaves at foot height and runs out of the frame at the right edge, and drops land on an imagined floor. Two shots or more in one clip. |
+| `pulse_bot_attack` | The rifle is held at the hip and points down, so the shot falls toward the feet and leaves the frame. Two shots in one clip. |
+
+The attack prompts say "fires toward the lower right", which the generator reads as firing downward.
+
+### 0.2 Walk comparison: `rhino_beetle`, 5 variants, 2 takes each
+
+Change one thing at a time, so that the owner sees what each change does. Today's clip is variant A; do not remake it.
+
+| Variant | Mode and pictures | Prompt |
+|---|---|---|
+| A | (today's `rhino_beetle_walk`) | (today's) |
+| B: counted steps | Frames, `rhino_beetle_walk` keyframe start+end | W1 |
+| C: free end | Frames, `rhino_beetle_walk` keyframe as start only, no end picture | W1 |
+| D: mid-stride picture | Frames, new keyframe K1 start+end | W1 |
+| E: fast run | Frames, `rhino_beetle_walk` keyframe start+end | W2 |
+| F: animate command | Flow's `/animate` command on the `rhino_beetle_walk` keyframe | W1 |
+
+C may not loop. That is fine: it shows whether the pinned end picture is what holds the legs still.
+
+**K1** (new keyframe, made from `raw/keyframes_g3/rhino_beetle_walk.png` as the reference): "The same beetle, same
+design, size, position and 3/4 view, caught in the middle of a fast stride: the front and rear legs on its near side and
+the middle leg on its far side are lifted high off the ground and reach forward; the other three legs push back,
+stretched." Transparent background, as every g3 keyframe.
+
+**W1:**
+
+> The Bombardier Rhino-Beetle walks briskly on the spot, as if on a treadmill, toward the lower right. It takes eight
+> full steps in the clip, two every second, at an even pace from the first frame to the last. Its six legs move in two
+> groups of three: while one group lifts high off the ground and swings far forward, the other group pushes back.
+> Every step is large and clearly visible from far away, and the heavy shell rocks with it. Almost no dust. It never
+> fires. Static locked-off camera, no camera movement, no zoom, no cuts. The background stays a perfectly flat uniform
+> neutral mid-grey (#808080) throughout: no floor, no shadows, no gradient, no lighting changes. The subject stays in
+> place, keeps its size and its 3/4 view toward the lower right. Stylized hand-painted game art exactly like the start
+> frame. Seamless loop: the last frame matches the first.
+
+**W2:** as W1, with its first two sentences replaced by:
+
+> The Bombardier Rhino-Beetle runs at full speed on the spot, as if on a treadmill, toward the lower right. It takes
+> sixteen fast steps in the clip, four every second, its legs a rapid scuttle, its shell bouncing.
+
+### 0.3 New attack clips: `pulse_bot` and `rhino_beetle`, 2 versions each, 2 takes each
+
+How the game uses an attack clip decides what it must show:
+
+- **One shot per clip.** The game plays the whole clip once for every shot, squeezed into the weapon's cycle: 0.6 s for
+  `pulse_bot` (about 7 times faster than filmed) and 1.44 s for `rhino_beetle` (about 3 times). Two shots in the clip show
+  as two flashes for one shot.
+- **The shot comes at once, and slowly.** The clip starts at the moment the weapon fires. The flash must begin within the
+  first 3 frames, and flash and recoil must unfold in slow motion over the first 2 s, or they pass too fast to be seen.
+- **The game draws the flying projectile itself.** The clip needs the muzzle flash, a short burst in front of the muzzle
+  and the recoil, not a shot crossing the frame.
+- **Level aim.** The barrel is level with the ground at chest height (robot) or above the head (beetle). On screen the
+  flash goes to the right and at most slightly down, never toward the feet. No impact, drops, puddles or sparks on the
+  ground. Nothing touches a frame edge.
+
+| Version | Start and end picture | Can be taken in today? |
+|---|---|---|
+| V1 | the unit's Idle keyframe | yes |
+| V2 | a new aiming keyframe: K2 (`pulse_bot`), K3 (`rhino_beetle`) | not yet: `import-handin` accepts only the Idle keyframe for Attack. This project changes that if the owner prefers V2. |
+
+V2 is expected to look better in sustained fire, because the weapon stays up between shots instead of rising again for
+every shot.
+
+**K2** (from `pulse_bot_idle.png`): "The same robot, same design, size, position and 3/4 view, in a firing stance: the
+rifle raised to the shoulder and held in both hands, the barrel level with the ground and pointing the way the robot
+faces." **K3** (from `rhino_beetle_idle.png`): "The same beetle, same design, size, position and 3/4 view, braced to
+fire: legs planted wide, both back cannons raised so that their barrels are level with the ground and point forward over
+its head." Transparent backgrounds.
+
+**`pulse_bot` prompt** (V2: leave out the second sentence):
+
+> The Aegis Pulse Bot fires exactly one shot, shown in slow motion. It snaps its rifle up to its shoulder with both
+> hands at once. The barrel is level with the ground at chest height and points straight ahead, the way the robot
+> faces, never down. A bright electric cyan-white muzzle flash bursts from the barrel right at the start, with a short
+> glowing burst just in front of it that stays close to the muzzle and fades in the air. The recoil pushes the
+> shoulder and upper body back, then it settles slowly into its starting pose and holds still until the end. Only one
+> shot. Nothing hits or lands on the ground, and nothing reaches the edge of the frame. Static locked-off camera, no
+> camera movement, no zoom, no cuts. The background stays a perfectly flat uniform neutral mid-grey (#808080)
+> throughout: no floor, no shadows, no gradient, no lighting changes. The subject stays in place, keeps its size and
+> its 3/4 view toward the lower right. Stylized hand-painted game art exactly like the start frame. Seamless loop: the
+> last frame matches the first.
+
+**`rhino_beetle` prompt** (V2: leave out the second sentence):
+
+> The Bombardier Rhino-Beetle fires exactly one shot from its two back cannons, shown in slow motion. It raises both
+> cannons at once. The barrels are level with the ground, above its head, and point straight ahead, the way the beetle
+> faces, never down. A bright acid-green flash bursts from both muzzles right at the start, with a short glowing burst
+> of acid just in front of them that stays close to the muzzles and fades in the air. The recoil rocks the heavy body
+> back on its legs, then it settles slowly into its starting pose and holds still until the end. Only one shot. No
+> drops, no puddles, nothing lands on the ground, and nothing reaches the edge of the frame. Static locked-off camera,
+> no camera movement, no zoom, no cuts. The background stays a perfectly flat uniform neutral mid-grey (#808080)
+> throughout: no floor, no shadows, no gradient, no lighting changes. The subject stays in place, keeps its size and
+> its 3/4 view toward the lower right. Stylized hand-painted game art exactly like the start frame. Seamless loop: the
+> last frame matches the first.
+
+### 0.4 Delivery
+
+**First, everything for the owner to look at.** Put it in the media repository under `compare/2026-12-21-demo/`, not under
+`raw/videos_g3/`, so that nothing is taken in by mistake. No matting yet.
+
+- `clips/rhino_beetle_walk_<B..F>_take<1|2>.mp4`, `clips/<slug>_attack_<V1|V2>_take<1|2>.mp4`, and `keyframes/` with
+  K1 to K3. Same clip format as §1. Keep failed and ugly takes: they are part of the comparison.
+- `log.md` with one line per clip in §1's log format, and the exact prompt of each clip.
+- `walk_compare.mp4`: variants A to F side by side, labelled, looped three times, once at normal size and once with the
+  beetle about 90 pixels high (our estimate of its size in battle). `attack_compare.mp4`: old and new attacks side by side,
+  labelled, at filmed speed and again at game speed (`pulse_bot` 6.7 times, `rhino_beetle` 2.8 times faster).
+
+Send the commit hash, then wait for the owner's choice.
+
+**Then, the chosen attack clips only.** Matte each and commit it as a retake of `raw/videos_g3/<slug>_attack.mp4` with its
+new log line, prompt and plate set (§1). A chosen V2 also needs its keyframe as
+`raw/keyframes_g3/<slug>_attack.png`. The old clips stay in the git history, which the shipped atlases pin by commit.
+The walk clips stay in `compare/` until the owner asks for a replacement.
+
+### 0.5 What this project does (not the pipeline)
+
+- Bake the new attacks in, and bake `rhino_beetle` and `pulse_bot` with 48 pictures per state. Their atlases still hold 10,
+  so a 4 s walk shows 2.5 pictures a second; this makes the walk look worse than the clip.
+- The game only mirrors a unit left or right. A unit firing at a target above it on the screen still shows a shot to the
+  side, which no clip can fix.
 
 ---
 
@@ -294,11 +441,12 @@ row says the same: 150 of 150 identities ship g3 atlases, and so do the two ship
 
 ## 6. Summary: what is still open
 
-Every item this page asked of the media pipeline is delivered except the cloaked mode clips, which were not asked for.
+Every item of §2 to §5 asked of the media pipeline is delivered except the cloaked mode clips, which were not asked for.
 What remains:
 
 | Item | Who | State |
 |---|---|---|
+| Demo units: 10 `rhino_beetle` walk clips to compare, 8 new attack clips (§0) | media pipeline, Flow credits only | **open, do this first** |
 | Cloaked mode clips, rows 28 and 29 (§2) | media pipeline | **only on the owner's request**; not made |
 | Mode clips of rows 1 to 27 (§2) | this project | delivered (`01de620a` … `64dbb86d`, keyframes `ab0125b0`); rows 1 and 2 shipped by the **mode hand-in v2**'s WP4 (the two retained mode atlases retired); rows 3 to 27 are taken in by its WP5 batches |
 | 150 damaged clips and plate sets (§3) | this project | delivered (last plate sets `aa67ea03`); waiting for the damaged plan's WP1 and WP2 |
