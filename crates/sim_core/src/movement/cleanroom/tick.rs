@@ -818,37 +818,7 @@ fn decide(
     body: SnapshotBody,
     ghost: bool,
 ) -> (Decision, Option<CleanroomMemory>) {
-    let stand = Plan {
-        id: body.id,
-        class: body.class,
-        velocity: SimVec2::ZERO,
-        mode: CleanroomMode::Idle,
-        moving: false,
-        no_detour: false,
-        anchor: None,
-        hold: body.immovable,
-        clearance: 0,
-        arrived: false,
-        follow: FollowEdit::Keep,
-        retarget: None,
-        field: None,
-        terrain: GROUND_TERRAIN,
-        jump_toward: None,
-        strafe: None,
-        direct: false,
-        heading: None,
-        walk: None,
-        end_order: false,
-        ghost,
-        origin: body.position,
-    };
-    let policy = world.entities.get(&body.id).and_then(|entity| {
-        MotionPolicy::resolve(&world.catalog, &world.map, world.stance_research(), entity).ok()
-    });
-    let stand = Plan {
-        terrain: policy.map_or(GROUND_TERRAIN, |p| terrain_of(ws, p)),
-        ..stand
-    };
+    let (stand, policy) = initial_plan(world, ws, body, ghost);
     let shared = match world.shared_motion(body.id) {
         Ok(shared) => shared,
         Err(invariant) => {
@@ -934,6 +904,48 @@ fn decide(
         (_, decision) => decision,
     };
     (decision, Some(memory))
+}
+
+/// The standing plan every decision starts from, with the contact terrain of the unit's layer
+/// and step class, and the unit's motion policy (`None` when its archetype cannot be resolved).
+fn initial_plan(
+    world: &SimWorld,
+    ws: &CleanroomWorkspace,
+    body: SnapshotBody,
+    ghost: bool,
+) -> (Plan, Option<MotionPolicy>) {
+    let stand = Plan {
+        id: body.id,
+        class: body.class,
+        velocity: SimVec2::ZERO,
+        mode: CleanroomMode::Idle,
+        moving: false,
+        no_detour: false,
+        anchor: None,
+        hold: body.immovable,
+        clearance: 0,
+        arrived: false,
+        follow: FollowEdit::Keep,
+        retarget: None,
+        field: None,
+        terrain: GROUND_TERRAIN,
+        jump_toward: None,
+        strafe: None,
+        direct: false,
+        heading: None,
+        walk: None,
+        end_order: false,
+        ghost,
+        origin: body.position,
+    };
+    let policy = world.entities.get(&body.id).and_then(|entity| {
+        MotionPolicy::resolve(&world.catalog, &world.map, world.stance_research(), entity).ok()
+    });
+    let stand = Plan {
+        terrain: policy.map_or(GROUND_TERRAIN, |p| terrain_of(ws, p)),
+        ..stand
+    };
+    (stand, policy)
 }
 
 /// The decision of the front order once no shared check settled the unit: a shared walk, else
