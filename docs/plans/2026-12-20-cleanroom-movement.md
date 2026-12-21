@@ -2061,6 +2061,74 @@ record). Details: `~/scratch/cleanroom-wp11/` (`layer-*.txt`, `meas-twins.txt`).
   after WP-C6b, whose flyers and wall fields add work; a row above the bar there needs the second round (f) allows,
   under a new amendment. No number used (Amendment 20, Q0268, B-424 released).
 
+### (i) As built: WP-C7b (2026-12-21, branch `cleanroom-wp14`, from `cleanroom-int` `31e19210`)
+
+Built before WP-C6b lands (branch `cleanroom-wp13`, Amendment 18); the two meet in a later integration merge. Raw
+outputs: `~/scratch/cleanroom-wp14/` (`id/`, `orders-*.txt`, `o8-bench.txt`, `o9-*.txt`).
+
+- **A19-i1. The shared checks are called, not copied (A19-2, A19-5).** A child module of the shipped locomotion,
+  `movement/locomotion/shared_gates.rs`, turns `walking_goal`'s checks into data (`SharedMotion`): action lock;
+  `anchored_front_cast` (cast, drop, or stand turning); `wind_up_motion` with `glide_through_wind_up`; a task leg;
+  `last_seen_goal` / `follow_lost_goal`; the cast branch and `switch_motion` with `start_cast`. It calls those
+  functions unchanged, so `switch_motion` needed no extraction: its `ControlFlow` answer is read as data. The shipped
+  cast loop's body moved into `SimWorld::attempt_prepared_cast`, which both pipelines call (behaviour-neutral: every
+  golden passes unchanged). The refused-switch drop runs before any clean-room decision (`drops_front_switch`), the
+  same pop-and-decide-again as the shipped `DropSwitch` loop.
+- **A19-i2. Where the port reads a gate differently from A19-2, and why.**
+  - A wind-up stops only a walk: the order still decides (an attacker anchored in range keeps its anchor and mode),
+    then a `Steer` decision becomes the hold or the glide. Replacing the whole decision would have turned anchored
+    attackers into idle soft bodies through every swing.
+  - An anchored unit that does not cast stands at once, as every clean-room stand does (the shipped phase lets a unit
+    merely holding coast).
+  - An action-locked unit keeps its clean-room memory untouched (no `finish_memory`), as A19-2 item 1 asks.
+- **A19-i3. Task legs (A19-3)** walk alone (`TravelKind::Follow`: no group arrival rule), brake to rest, and end at
+  1/64, at a stall of 25, or, for a goal the route truly cannot reach, at the snapped point. **B-428** (found by
+  `o_harvest`, S-C10's trace): the economy puts a delivery goal exactly one terrain radius from a depot's outline; the
+  route lattice has no passable point there and snapped it a lattice diagonal short, and the lattice wall field's
+  rounding at the depot's bevelled corner held the disc short again, so legs stalled and ended `Unreachable` (135
+  minerals against `Horizon`'s 915). Fixed in two parts, both porting the shipped walk's reach, not new rules: a
+  shared walk whose goal the snap moved by at most 3/8 unit (`LATTICE_SNAP_SLACK`) heads straight for the true goal in
+  its last unit (`FINAL_APPROACH`); a ghost settles on the exact shipped terrain (`settle_on_terrain`) instead of the
+  lattice clamp (a ghost's only contact is terrain).
+- **A19-i4. Ghosts (A19-4)** are a second snapshot list (`CleanroomSnapshot::ghosts`), decided after every body,
+  steered with no neighbours and kept out of every pair; their contact bodies are a separate list.
+- **A19-i5. B-429** (found by `o_switch`): an attack whose target died was never ended under `Cleanroom` (the pursuit
+  answered "stand"), so the queued siege never came to the front. `Intent::TargetGone` now ends the order as the
+  shipped `end_attack` does. It also changes `dev`'s `surround {"mortal":true}` line (stuck ticks 1,642 → 825).
+- **A19-i6. B-419 (A19-9)**: `RouteMode::Embedded`; the tick counts consecutive embedded ticks per unit in the
+  workspace (a function of hashed history, as A9-6 argues for the route layer; no hashed field was added, so no
+  checksum moves) and ends the order with `NoProgress` after 25. Route outcomes `Retargeted` (first snapped query of
+  a travel order; an explicit attack's latched wait) and `NoProgress` are pushed.
+- **A19-i7. Results.**
+  - **O-0 not met as written.** `p23` and `big` are byte-identical to the `cleanroom-int` build. `dev`, `tricky` and
+    the five validation draws (20261219, 9,600,001–9,600,004) differ only in the `surround` and `t_chase` cases. A
+    probe build without the wind-up gate (everything else as built) gives `dev`, `tricky` and all five draws byte for
+    byte (`id/nw-*`), so every difference is B-421 item 3 working (the prototype types' weapons are `Stopped`, and a
+    melee attacker walking to its place while it swings now holds, as under every shipped pipeline), plus B-429 in
+    `dev`'s mortal surround. The premise "their orders take no new branch" was wrong for any scene with wind-ups. The
+    family bars are not re-judged here (the surround rows move by small amounts both ways: validation 20261219
+    surround rev/1k 2.89 against 2.79, attackers 291 against 288).
+  - **O-1 met**: the classification test passes; no scene of any set reports an unsupported order. The transport's
+    carrier is an air mover, reported unsupported until WP-C6b (a mover, not an order).
+  - **O-2 met for harvest and build**: minerals 925 against 915 (+1.1 %), gas 276 against 280 (−1.4 %), no
+    `Unreachable` in either; all four structures begun on the same ticks (54, 191, 311, 501). **Transport**: the
+    passengers' walk aboard (51 ticks) and the standing carrier's unload (126 ticks) are identical; the flight and
+    `UnloadAt` wait for WP-C6b's air movers and are judged after the integration merge.
+  - **O-3 met**: casts on the same ticks with the same outcome (one caster kind's cast fires at tick 78 in both; the
+    other three are refused by their admission identically); the switch in and out on the same ticks (291, 359), the
+    refused switch dropped in both.
+  - **O-4 met**: a locked walker (the action lock as a cast lock, set as a status would) moves 0 and keeps its order;
+    the wind-up shooter moves 0 through its swings in both; three larva alive on creep in both.
+  - **O-5**: both fog-lost orders end (ticks 73 against 74) near the same point. The "target moved after it was lost"
+    assertion of (e) is not built; the decision reads `MovementMemory::last_seen` only, by construction.
+  - **O-6**: the rock unit is projected free and arrives (tick 195). The remembered-structure unit of (e) is not
+    built (it needs a scripted loss of vision); recorded as open in STATE.
+  - **O-7**: `golden_replay_cleanroom` RESULT_GOLDEN; every other golden byte-identical (RESULT_GOLDEN_OTHERS).
+  - **O-8**: RESULT_O8.
+  - **O-9**: RESULT_O9.
+- **A19-i8. Numbers.** B-428, B-429 used; Q0271 unused. Stop rule S-C10 fired twice (o_harvest, o_switch); both
+  traced against the shipped pipeline and fixed as port bugs in this round.
+
 ## Amendment 21 (B-417, 2026-12-21, branch `cleanroom-wp12`): an immovable enemy is terrain in the pinned pass too
 
 Amendment 20 belongs to the parallel branch `cleanroom-wp11` (WP-C7c).

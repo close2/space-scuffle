@@ -23,6 +23,7 @@
 //!   are refused ([`seed_allowed`]).
 
 pub mod bigmap;
+pub mod orders;
 pub mod rng;
 pub mod run;
 pub mod scenes;
