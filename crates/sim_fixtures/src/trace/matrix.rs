@@ -8,7 +8,9 @@
 //! (per-battle summary, the expectation failures, and with `--compare` the battles that moved
 //! against an earlier `matrix.csv`, or the line "bit-identical to <file>") It also writes
 //! `<out>/reversal_classes.csv` ([`reversal_classes_csv`]): each run's reversals per class of plan
-//! `2026-11-19-crowd-edge-steering` §1.2, a measurement that is never read back.
+//! `2026-11-19-crowd-edge-steering` §1.2, a measurement that is never read back. With `--compare` it
+//! also writes `<out>/restate.csv` and `<out>/restate.md`, the broken claims
+//! classified against the compared run ([`super::restate`]).
 //!
 //! # How it fits
 //! The measurement step of every package of plan `2026-11-04-combat-sc2-alignment` (D-5): a rule
@@ -730,6 +732,21 @@ pub fn run_matrix(args: &TraceArgs) -> Result<MatrixOutput, RunError> {
         &args.out.join("matrix.md"),
         &matrix_markdown(&matrix, &preamble, &rows, comparison.as_ref()),
     )?;
+    if let Some(comparison) = &comparison {
+        let restatements = super::restate::classify(&matrix, &comparison.before, &rows);
+        write(
+            &args.out.join("restate.csv"),
+            &super::restate::restate_csv(&restatements),
+        )?;
+        write(
+            &args.out.join("restate.md"),
+            &super::restate::restate_markdown(
+                &restatements,
+                &comparison.file.display().to_string(),
+                &source_line(args),
+            ),
+        )?;
+    }
     Ok(MatrixOutput {
         directory: args.out.clone(),
         rows,

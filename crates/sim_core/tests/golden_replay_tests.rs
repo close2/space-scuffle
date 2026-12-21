@@ -40,18 +40,23 @@
 mod golden;
 
 use golden::{
-    render_checksum_list, replay_checksums, replay_with, ChecksumsOnly, GoldenReplay,
-    ReplayObserver, Replayed, COVEN_FIXTURE, FIXTURE, FIXTURES, ORDERS_FIXTURE, SWARM_FIXTURE,
+    build, commands_at, render_checksum_list, replay_checksums, replay_with, rules_for,
+    ChecksumsOnly, GoldenReplay, ReplayObserver, Replayed, SquadRoster, COVEN_FIXTURE, FIXTURE,
+    FIXTURES, ORDERS_FIXTURE, SWARM_FIXTURE,
 };
-use sim_core::catalog::MovementRules;
+use sim_core::catalog::{MovementPipeline, MovementRules};
 use sim_core::checksum::CHECKSUM_SCHEMA_VERSION;
 use sim_core::{Entity, SimWorld};
+use sim_fixtures::trace::first_difference::{first_difference, Lockstep};
 use sim_types::{
     EntityId, PlayerId, PlayerSlot, SimScalar, SimVec2, Tick, TickBundle, UnitOrder,
     VisibilityState,
 };
 use std::collections::BTreeMap;
 use std::error::Error;
+
+/// The clean-room pipeline's own replay (plan `2026-12-20-cleanroom-movement` WP-C5).
+const CLEANROOM_FIXTURE: &str = include_str!("fixtures/golden_replay_cleanroom.ron");
 
 /// One entity as it stood before a tick, as far as the phase-order evidence needs it.
 #[derive(Debug, Clone, Copy)]
@@ -227,6 +232,28 @@ fn golden_replay_reproduces_every_checkpoint() -> Result<(), Box<dyn Error>> {
 #[test]
 fn golden_replay_coven_reproduces_every_checkpoint() -> Result<(), Box<dyn Error>> {
     assert_reproduces("golden_replay_coven", COVEN_FIXTURE, &mut ChecksumsOnly)?;
+    Ok(())
+}
+
+/// Plan `2026-12-20-cleanroom-movement` WP-C5 (§4.2, §10): the clean-room pipeline reproduces
+/// every checkpoint of its own replay on every target the determinism jobs run, with no
+/// diagnostic (every order of the script is one WP-C5 builds).
+#[test]
+fn golden_replay_cleanroom_reproduces_every_checkpoint() -> Result<(), Box<dyn Error>> {
+    let world = assert_reproduces(
+        "golden_replay_cleanroom",
+        CLEANROOM_FIXTURE,
+        &mut ChecksumsOnly,
+    )?;
+    assert!(
+        world
+            .catalog
+            .movement_rules()
+            .contact()
+            .pipeline
+            .runs_cleanroom(),
+        "golden_replay_cleanroom must play under the clean-room pipeline"
+    );
     Ok(())
 }
 
@@ -415,5 +442,114 @@ fn creep_attribution_is_identical_on_every_target() -> Result<(), Box<dyn Error>
         digests, CHECKPOINTS,
         "the attribution digests at P-4's checkpoints"
     );
+    Ok(())
+}
+
+/// A fixture script played one tick at a time, for the first-difference trace.
+struct ScriptPlay<'a> {
+    replay: &'a GoldenReplay,
+    world: SimWorld,
+    squads: SquadRoster,
+    tick: u32,
+}
+
+impl<'a> ScriptPlay<'a> {
+    /// The script of `replay` under `pipeline`, before its first tick.
+    fn new(replay: &'a GoldenReplay, pipeline: MovementPipeline) -> Result<Self, Box<dyn Error>> {
+        let (world, squads) = build(replay, Some(rules_for(pipeline)?))?;
+        Ok(Self {
+            replay,
+            world,
+            squads,
+            tick: 0,
+        })
+    }
+}
+
+impl Lockstep for ScriptPlay<'_> {
+    fn world(&self) -> &SimWorld {
+        &self.world
+    }
+
+    fn advance(&mut self) -> Result<bool, String> {
+        if self.tick >= self.replay.total_ticks {
+            return Ok(false);
+        }
+        let commands = commands_at(self.replay, &self.squads, &self.world, self.tick, false)
+            .map_err(|error| error.to_string())?;
+        self.world.step(&TickBundle {
+            tick: Tick(self.tick),
+            commands,
+            state_checksum: None,
+        });
+        let diagnostics = self.world.drain_diagnostics().collect::<Vec<_>>();
+        if !diagnostics.is_empty() {
+            return Err(format!("tick {}: diagnostics {diagnostics:?}", self.tick));
+        }
+        self.tick += 1;
+        Ok(true)
+    }
+}
+
+/// Plan `2026-12-20-cleanroom-movement` Amendment 24 (b) B-6: the first-difference trace of every
+/// fixture between the retiring pipeline (`Horizon`, left) and the new default (`Cleanroom`,
+/// right), both selected explicitly so the trace reads the same before and after the switch.
+/// Each trace is printed (run with `--nocapture`; WP-C8d copies it into the evidence with the
+/// deciding layer) before it is checked: the play under the fixture's own pipeline (its
+/// `pipeline` override, else the shipped one) reproduces the recorded checkpoints, so the traced
+/// plays are the golden plays; and the fixtures differ between the pipelines, each from a named
+/// tick. Not run on `wasm32`: it measures two pipelines, not the cross-target claim.
+#[cfg(not(target_family = "wasm"))]
+#[test]
+fn golden_fixtures_first_difference_horizon_against_cleanroom() -> Result<(), Box<dyn Error>> {
+    let shipped = sim_fixtures::shipped_catalogs()
+        .units
+        .movement_rules()
+        .contact()
+        .pipeline;
+    for (name, source) in [
+        ("golden_replay", FIXTURE),
+        ("golden_replay_orders", ORDERS_FIXTURE),
+        ("golden_replay_coven", COVEN_FIXTURE),
+        ("golden_replay_swarm", SWARM_FIXTURE),
+        ("golden_replay_cleanroom", CLEANROOM_FIXTURE),
+    ] {
+        let replay: GoldenReplay = ron::from_str(source)?;
+        let mut horizon = ScriptPlay::new(&replay, MovementPipeline::Horizon)?;
+        let mut cleanroom = ScriptPlay::new(&replay, MovementPipeline::Cleanroom)?;
+        let trace = first_difference(&mut horizon, &mut cleanroom, replay.total_ticks)?;
+        eprintln!(
+            "=== first difference: {name} ===\n{}=== end {name} ===",
+            trace.markdown(name, "Horizon", "Cleanroom")
+        );
+        let own = match replay.pipeline.as_deref() {
+            Some("cleanroom") => MovementPipeline::Cleanroom,
+            _ => shipped,
+        };
+        let interval = usize::try_from(replay.checkpoint_interval)?;
+        let checkpoints: Vec<Option<u64>> = trace
+            .checksums
+            .iter()
+            .skip(interval - 1)
+            .step_by(interval)
+            .map(|&(left, right)| {
+                if own == MovementPipeline::Cleanroom {
+                    right
+                } else {
+                    left
+                }
+            })
+            .collect();
+        let recorded: Vec<Option<u64>> = replay.checksums.iter().copied().map(Some).collect();
+        assert_eq!(
+            checkpoints, recorded,
+            "{name}: the {own:?} play of the trace is the golden play"
+        );
+        assert_eq!(trace.checksums.len(), usize::try_from(replay.total_ticks)?);
+        assert!(
+            trace.first_tick.is_some(),
+            "{name}: Horizon and Cleanroom play the fixture identically"
+        );
+    }
     Ok(())
 }

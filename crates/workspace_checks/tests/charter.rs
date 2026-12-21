@@ -89,8 +89,10 @@ const FLOAT_ALLOWLIST: &[FloatAllowance] = &[
     },
     FloatAllowance {
         path: "crates/sim_core/src/catalog.rs",
-        count: 124,
+        count: 126,
         reason: "authoring: catalog RON fields are decimal and converted to fixed-point at load \
+                 (a lateral rate, `lateral_acceleration`: plan `2026-12-20-cleanroom-movement` \
+                 Amendment 13 A13-1) \
                  (a weapon's release slop, `WeaponSpecDef::range_slop`: plan \
                  `2026-12-13-sc2-ability-mode-and-slop-gaps` D-9) \
                  (a mode's regeneration: plan `2026-12-08-zerg-burrow` D-3; a mode's leave \

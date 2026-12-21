@@ -194,6 +194,48 @@ pub(crate) fn plan_jump(
     Ok(lands.then_some(land))
 }
 
+/// How far from a cliff seam's edge the canonical crossing starts beyond the terrain radius,
+/// world units (1/64): a body the ground step stops at the face touches it, within the clamp's
+/// tolerance.
+const SEAM_STANDOFF: SimScalar = SimScalar::from_raw(1 << 26);
+
+/// Whether the cliff seam `seam` (map cells) lands both ways for a jumper of motion policy
+/// `policy` and jump spec `spec` (plan `2026-12-20-cleanroom-movement` Amendment 22 (c),
+/// B-426): from the seam's midpoint, a body standing on either side on the edge's normal, its
+/// centre one terrain radius plus [`SEAM_STANDOFF`] from the edge, jumping straight across
+/// along the normal, is given a landing by [`plan_jump`], the rule the jump itself uses. The
+/// clean-room jumper's route layer walls a seam that fails either way, so its route never aims
+/// across a cliff it could not land beyond.
+///
+/// # Errors
+/// An unrepresentable vector operation.
+pub(crate) fn seam_lands_both_ways(
+    map: &SimMap,
+    policy: MotionPolicy,
+    spec: &CliffJumpSpec,
+    seam: sim_map::fields::CliffSeam,
+) -> Result<bool, MovementMathError> {
+    let (x, y) = (
+        SimScalar::from_num(seam.cell.0),
+        SimScalar::from_num(seam.cell.1),
+    );
+    let half = SimScalar::HALF;
+    let (mid, normal) = if seam.neighbour.0 > seam.cell.0 {
+        (SimVec2::new(x + SimScalar::ONE, y + half), SimVec2::X_AXIS)
+    } else {
+        (SimVec2::new(x + half, y + SimScalar::ONE), SimVec2::Y_AXIS)
+    };
+    let back = policy.terrain_radius().saturating_add(SEAM_STANDOFF);
+    for side in [normal, -normal] {
+        let from = checked_vec_add(mid, checked_vec_scale(side, -back)?)?;
+        let toward = checked_vec_add(from, checked_vec_scale(side, spec.max_span)?)?;
+        if plan_jump(map, policy, spec, from, toward)?.is_none() {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 /// Advances `jump` of `entity` by one tick with `spec` (D-6): holds still in the pauses, flies
 /// `flight_speed` toward the landing point (the last flight tick lands exactly), counts the
 /// move-out down; then moves to the next phase when the current one ends. Returns the jump to
@@ -328,7 +370,8 @@ impl SimWorld {
     ///
     /// Only a jumper ([`MotionPolicy::jumps`]) not already in a jump (its move-out included),
     /// following a leg ([`leg_end`]), and neither swinging its weapon nor standing in range of
-    /// the unit it attacks, may begin one.
+    /// the unit it attacks, may begin one. The leg's end is handed to
+    /// [`Self::try_begin_cliff_jump_toward`], which holds every other rule.
     ///
     /// # Errors
     /// An unrepresentable step of the search or the first tick.
@@ -340,6 +383,40 @@ impl SimWorld {
             return Ok(false);
         }
         let Some(actor) = self.entities.get(&entry.id) else {
+            return Ok(false);
+        };
+        if self.in_range_of_live_target(entry, actor) {
+            return Ok(false);
+        }
+        let Some(toward) = leg_end(actor, |id| self.entities.get(&id).map(|e| e.position)) else {
+            return Ok(false);
+        };
+        self.try_begin_cliff_jump_toward(entry.id, entry.policy, toward)
+    }
+
+    /// Begins a cliff jump of `id` (its motion policy `policy`) toward `toward` (world units)
+    /// when the segment there reaches a cliff it may jump this tick ([`plan_jump`], D-5), and
+    /// steps the jump's first tick. Returns whether it did.
+    ///
+    /// Only a jumper ([`MotionPolicy::jumps`]) whose archetype carries a jump spec, not already in
+    /// a jump (its move-out included), not action-locked and not swinging its weapon may begin
+    /// one. The caller decides that the unit walks a leg and is not standing in range of its
+    /// target: [`Self::try_begin_cliff_jump`] for the funnel pipelines, the clean-room tick from
+    /// its route's look-ahead point for a travelling or pursuing jumper (plan
+    /// `2026-12-20-cleanroom-movement` Amendment 18, A18-5).
+    ///
+    /// # Errors
+    /// An unrepresentable step of the search or the first tick.
+    pub(crate) fn try_begin_cliff_jump_toward(
+        &mut self,
+        id: sim_types::EntityId,
+        policy: MotionPolicy,
+        toward: SimVec2,
+    ) -> Result<bool, MovementInvariant> {
+        if !policy.jumps {
+            return Ok(false);
+        }
+        let Some(actor) = self.entities.get(&id) else {
             return Ok(false);
         };
         let Some(spec) = self
@@ -357,21 +434,16 @@ impl SimWorld {
                 actor.weapon_phase,
                 crate::entity::WeaponPhase::Ready | crate::entity::WeaponPhase::Cooldown
             )
-            || self.in_range_of_live_target(entry, actor)
         {
             return Ok(false);
         }
-        let Some(toward) = leg_end(actor, |id| self.entities.get(&id).map(|e| e.position)) else {
-            return Ok(false);
-        };
         let fault = |source| MovementInvariant::Arithmetic {
-            entity: entry.id,
+            entity: id,
             operation: "cliff jump search",
             source,
         };
         let from = actor.position;
-        let Some(land) = plan_jump(&self.map, entry.policy, &spec, from, toward).map_err(fault)?
-        else {
+        let Some(land) = plan_jump(&self.map, policy, &spec, from, toward).map_err(fault)? else {
             return Ok(false);
         };
         let jump = CliffJump {
@@ -380,7 +452,7 @@ impl SimWorld {
             launch: from,
             land,
         };
-        let Some(actor) = self.entities.get_mut(&entry.id) else {
+        let Some(actor) = self.entities.get_mut(&id) else {
             return Ok(false);
         };
         actor.cliff_jump = Some(jump);
@@ -609,6 +681,89 @@ mod tests {
             plan_jump(&world.map, policy, &spec, at(5.5, 10.6), at(5.5, 18.5))?,
             None,
             "into a structure"
+        );
+        Ok(())
+    }
+
+    /// Amendment 22 (c) of plan `2026-12-20-cleanroom-movement` (B-426): a straight one-level
+    /// seam lands both ways (up and down); a seam whose upper landing a structure covers does
+    /// not, and one away from it still does.
+    #[test]
+    fn a_seam_lands_both_ways_unless_a_landing_is_refused() -> TestResult {
+        use sim_map::fields::CliffSeam;
+        let mut world = crate::test_support::world(cliff(1)?, 1);
+        let (kind, spec) = jumper(&world)?;
+        let id = world.spawn_unit(kind, PlayerId(0), at(5.5, 10.6))?;
+        let policy = policy_of(&world, id)?;
+        let seam = |x: u32| CliffSeam {
+            cell: (x, 11),
+            neighbour: (x, 12),
+        };
+        assert!(seam_lands_both_ways(&world.map, policy, &spec, seam(5))?);
+        let structure = world
+            .catalog
+            .archetypes()
+            .find(|a| {
+                matches!(
+                    a.shape,
+                    ShapeKind::BuildingDome {
+                        footprint_w: 2,
+                        footprint_h: 2,
+                        ..
+                    }
+                )
+            })
+            .map(|a| a.unit_type_id)
+            .ok_or("a 2 × 2 structure")?;
+        world.spawn_structure(structure, PlayerId(1), 5, 12)?;
+        assert!(
+            !seam_lands_both_ways(&world.map, policy, &spec, seam(5))?,
+            "the upper landing is under a structure"
+        );
+        assert!(seam_lands_both_ways(&world.map, policy, &spec, seam(12))?);
+        Ok(())
+    }
+
+    /// Amendment 18 (A18-5) of plan `2026-12-20-cleanroom-movement`: the clean-room entry,
+    /// handed the point a funnel leg ends at, begins the same jump as the funnel pipelines' entry
+    /// reading that leg, and a non-jumper or a unit already in a jump begins none.
+    #[test]
+    fn a_jump_toward_a_point_equals_the_jump_along_a_leg_to_it() -> TestResult {
+        let goal = at(5.5, 18.5);
+        let start = |funnel: bool| -> Result<SimWorld, Box<dyn std::error::Error>> {
+            let mut world = crate::test_support::world(cliff(1)?, 1);
+            let (kind, _) = jumper(&world)?;
+            let id = world.spawn_unit(kind, PlayerId(0), at(5.5, 10.6))?;
+            let entity = world.entities.get_mut(&id).ok_or("jumper")?;
+            entity
+                .order_queue
+                .push_back(UnitOrder::Move { target: goal });
+            if funnel {
+                entity.current_funnel_waypoints = vec![goal];
+            }
+            Ok(world)
+        };
+        let mut leg = start(true)?;
+        let id = *leg.entities.keys().next().ok_or("jumper")?;
+        let entry = leg.motion_entry(id)?;
+        assert!(leg.try_begin_cliff_jump(entry)?, "the funnel leg jumps");
+        let mut toward = start(false)?;
+        let policy = policy_of(&toward, id)?;
+        assert!(toward.try_begin_cliff_jump_toward(id, policy, goal)?);
+        let (a, b) = (&leg.entities[&id], &toward.entities[&id]);
+        assert_eq!((a.cliff_jump, a.position), (b.cliff_jump, b.position));
+        assert!(
+            !toward.try_begin_cliff_jump_toward(id, policy, goal)?,
+            "already in a jump"
+        );
+        let walker = MotionPolicy {
+            jumps: false,
+            ..policy
+        };
+        let mut idle = start(false)?;
+        assert!(
+            !idle.try_begin_cliff_jump_toward(id, walker, goal)?,
+            "not a jumper"
         );
         Ok(())
     }

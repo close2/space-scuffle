@@ -4,10 +4,12 @@
 //! # Responsibility
 //! Owns [`CleanroomSnapshot`]: one [`SnapshotBody`] per unit that takes part in movement and
 //! collides, in ascending entity id, holding what a neighbour may know about it — position,
-//! velocity, body radius, push priority, whether contact may move it at all, and the follow
-//! inputs of CR-§3.3 (mode, intent direction, want-speed) its [`CleanroomMemory`] carried out of
-//! the previous tick. Layers 1–3 read only this snapshot and the unit's own state, so per-unit
-//! decisions do not depend on the order units are visited in (CR-§3).
+//! velocity, body radius, push priority, whether contact may move it at all, the follow inputs
+//! of CR-§3.3 (mode, intent direction, want-speed, greatest speed) and the state its neighbours'
+//! steering reads (stall counter, trap, group, arrival, Hold Position), all as its
+//! [`CleanroomMemory`] and orders carried them out of the previous tick. Layers 1–3 read only
+//! this snapshot and the unit's own state, so per-unit decisions do not depend on the order
+//! units are visited in (CR-§3).
 //!
 //! # How it fits
 //! The tick entry ([`super::step`]) rebuilds the snapshot at the start of the clean-room movement
@@ -17,22 +19,32 @@
 //! captures the inputs. The neighbour grid (`movement::grid::BodyGrid`) is reused over these
 //! bodies from WP-C5 on.
 //!
+//! A unit that passes through units (a harvester on its mining walk, a hidden unit, a status that
+//! suppresses collision; `Entity::passes_through_units`) is a **ghost** (A19-4, B-421 item 4): it
+//! is kept in a separate list ([`CleanroomSnapshot::ghosts`]), decided and moved like any unit,
+//! but no neighbour scan, arc or contact pair ever sees it.
+//!
 //! This file is **world-bound**: [`CleanroomSnapshot::rebuild`] reads the `SimWorld`; the body
 //! record itself is plain data.
 //!
 //! # Invariants
 //! - `bodies` is sorted by strictly ascending `id`.
 //! - A body is present exactly when its entity takes part in movement, does not pass through
-//!   units and is not a registered structure; its collision class is the one the movement layer
+//!   units and is not a registered structure; a ghost exactly when it takes part, passes through
+//!   units and is not a registered structure. `ghosts` is sorted by ascending `id` too; its collision class is the one the movement layer
 //!   resolves (`movement::collision_class_of`).
 
 use super::memory::CleanroomMode;
 use super::CleanroomError;
 use crate::movement::{collision_class_of, MovementLayer};
 use crate::world::SimWorld;
-use sim_types::{CollisionClass, EntityId, PlayerId, SimScalar, SimVec2};
+use sim_types::{CollisionClass, EntityId, PlayerId, SimScalar, SimVec2, UnitOrder};
 
 /// One unit as its neighbours see it at the start of the tick.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent facts a neighbour reads (CR-§3.3's classification), not a state machine"
+)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SnapshotBody {
     /// The unit.
@@ -58,12 +70,33 @@ pub struct SnapshotBody {
     pub intent_direction: SimVec2,
     /// The speed it wanted last tick, world units per tick.
     pub want_speed: SimScalar,
+    /// Its top speed this tick, world units per tick: the effective speed every movement
+    /// pipeline reads (`SimWorld::effective_move_speed`: research, buffs, creep and slows;
+    /// Amendment 17, B-415). CR-§3.3: a friend 15 % slower is passed, not followed.
+    pub max_speed: SimScalar,
+    /// Whether its stance can move at all: the stance's researched speed is positive (before
+    /// buffs, creep and slows, so a slow that quantizes the speed to zero does not make it an
+    /// immobile body).
+    pub mobile: bool,
+    /// Whether its current order is Hold Position (a hard body the route already avoids).
+    pub holding: bool,
+    /// Its stall counter out of the previous tick (`CleanroomMemory::blocked`).
+    pub blocked: u16,
+    /// Whether it is waiting out a trap back-off.
+    pub trapped: bool,
+    /// Ticks left in that back-off (adopted by a group member that touches it).
+    pub trap_ticks_left: u16,
+    /// The route group of its current or last travel order, 0 for none.
+    pub group: u32,
+    /// Whether it arrived at its last travel goal and has had no order since.
+    pub arrived: bool,
 }
 
 /// The previous-tick snapshot of every colliding unit, sorted by id.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CleanroomSnapshot {
     bodies: Vec<SnapshotBody>,
+    ghosts: Vec<SnapshotBody>,
 }
 
 impl CleanroomSnapshot {
@@ -71,6 +104,18 @@ impl CleanroomSnapshot {
     #[must_use]
     pub fn bodies(&self) -> &[SnapshotBody] {
         &self.bodies
+    }
+
+    /// The ghosts (module documentation), in ascending id: decided and moved, never a neighbour.
+    #[must_use]
+    pub fn ghosts(&self) -> &[SnapshotBody] {
+        &self.ghosts
+    }
+
+    /// The bodies, mutable: the tick entry publishes each unit's intent of this tick into its
+    /// body before steering reads it (ids and positions are left unchanged, so the order holds).
+    pub(crate) fn bodies_mut(&mut self) -> &mut [SnapshotBody] {
+        &mut self.bodies
     }
 
     /// The body of `id`, if it is in the snapshot.
@@ -93,9 +138,11 @@ impl CleanroomSnapshot {
     // Trade-off: The vector keeps its high-water capacity for the world's lifetime.
     pub fn rebuild(&mut self, world: &SimWorld) -> Result<(), CleanroomError> {
         self.bodies.clear();
+        self.ghosts.clear();
         let filled = self.fill(world);
         if filled.is_err() {
             self.bodies.clear();
+            self.ghosts.clear();
         }
         filled
     }
@@ -106,10 +153,7 @@ impl CleanroomSnapshot {
         for entity in world.entities.values() {
             // A registered structure is no body (plan `2026-11-18-structure-contact` D-1): units
             // meet it through its footprint, as they meet terrain.
-            if !entity.takes_part_in_movement()
-                || entity.passes_through_units()
-                || world.map.structures().contains_key(&entity.id)
-            {
+            if !entity.takes_part_in_movement() || world.map.structures().contains_key(&entity.id) {
                 continue;
             }
             let archetype = world
@@ -119,7 +163,14 @@ impl CleanroomSnapshot {
             let layer = MovementLayer::from_mover(entity.locomotion(archetype).mover_type);
             let class = collision_class_of((&world.catalog, research), entity, archetype, layer);
             let memory = &entity.cleanroom;
-            self.bodies.push(SnapshotBody {
+            let stance = research.entity_motion(&world.catalog, entity, archetype)?;
+            let max_speed = world.effective_move_speed(entity, archetype, &stance)?;
+            let list = if entity.passes_through_units() {
+                &mut self.ghosts
+            } else {
+                &mut self.bodies
+            };
+            list.push(SnapshotBody {
                 id: entity.id,
                 owner: entity.owner,
                 class,
@@ -131,6 +182,14 @@ impl CleanroomSnapshot {
                 mode: memory.mode,
                 intent_direction: memory.intent_direction,
                 want_speed: memory.want_speed,
+                max_speed,
+                mobile: stance.max_speed > SimScalar::ZERO,
+                holding: matches!(entity.order_queue.front(), Some(UnitOrder::HoldPosition)),
+                blocked: memory.blocked,
+                trapped: memory.trap.ticks_left > 0,
+                trap_ticks_left: memory.trap.ticks_left,
+                group: memory.group,
+                arrived: memory.arrived,
             });
         }
         Ok(())

@@ -1183,6 +1183,7 @@ impl References for UnitArchetypeDef {
             stationary_turn_rate_deg_per_tick: _,
             collision_radius: _,
             terrain_radius: _,
+            lateral_acceleration: _,
             separation_radius: _,
             push_priority: _,
             sight_radius: _,

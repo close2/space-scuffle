@@ -4,16 +4,16 @@
 //! Plan `2026-12-20-cleanroom-movement` WP-C0 ports the acceptance input of the clean-room design
 //! (`docs/research/movement-cleanroom/DESIGN.md` §6, §7.1, §9) to the harness: the prototype's
 //! generator ([`rng`]), its unit types as a test catalog fixture ([`types`]), its scenario
-//! builders ([`scenes`]) and scene sets ([`sets`]), the world each scene is built into
+//! builders ([`scenes`], and the flyer and cliff scenes of [`movers`]) and scene sets
+//! ([`sets`]), the world each scene is built into
 //! ([`world`]) and the play that measures it ([`run`]) with the CR-§9 meter
 //! ([`super::metrics::cleanroom`]). [`run_set`] plays a set and returns its scenes' results in
 //! set order.
 //!
 //! # How it fits
 //! Test support beside the older families ([`super::corpus`], [`super::answers`]): the movement
-//! harness binary runs a set with `--cleanroom dev|tricky|held` under any built pipeline; the
-//! `Cleanroom` pipeline itself arrives in WP-C2 to WP-C5, and until then `--pipeline cleanroom`
-//! fails loudly ([`super::HarnessError::NotBuilt`]). The prototype in
+//! harness binary runs a set with `--cleanroom dev|tricky|big|held` under any pipeline, the
+//! `Cleanroom` pipeline (built by WP-C2 to WP-C5) with `--pipeline cleanroom`. The prototype in
 //! `tools/prototypes/movement/` stays the reference its numbers are compared with (evidence
 //! `2026-12-20-cleanroom-movement`).
 //!
@@ -23,6 +23,9 @@
 //! - The seed tiers of plan §9.3 are guarded: the test seeds and the forbidden held-out ranges
 //!   are refused ([`seed_allowed`]).
 
+pub mod bigmap;
+pub mod movers;
+pub mod orders;
 pub mod rng;
 pub mod run;
 pub mod scenes;

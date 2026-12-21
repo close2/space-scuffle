@@ -29,6 +29,10 @@ Options:
 **Recommendation:** (c) if you value the behaviour fix, otherwise (a). (b) is cheapest but relaxes a bar after seeing the
 result, which Q0162's no-fitting rule argues against.
 
+## Note (2026-12-21)
+
+The owner stopped all Horizon trials on 2026-12-20 (the cleanroom movement plan replaces Horizon), so the successor trial of answer (c) is not started. [Q0279](0279-dh29-successor-trial-under-cleanroom.md) asks whether it should still run on Horizon; by its default (a) it is deferred. This question stays open until Q0279 is answered.
+
 ## Answer
 
 

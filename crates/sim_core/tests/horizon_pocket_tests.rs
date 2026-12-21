@@ -123,7 +123,11 @@ const POCKET_TOLERANCE: f64 = 0.1;
 /// Re-pinned for checksum schema 98 (plan `2026-12-20-cleanroom-movement` WP-C2, 94 -> 98, with heal-repair's healing (95) also hashed, re-pinned in batch-1220a): each
 /// entity's clean-room memory is hashed; behaviour unchanged (the probe with the memory unhashed
 /// at schema 94 reproduces the previous value).
-const SOLVER_CHECKSUM: u64 = 15_680_708_432_915_977_321;
+/// Re-pinned for checksum schema 99 (plan `2026-12-20-cleanroom-movement` landing L-1, 98 -> 99):
+/// the clean-room memory in its built shape (WP-C5 to WP-C7c, Amendment 23's remembered yield) is
+/// hashed; behaviour unchanged (the default pipeline is `Horizon`; the first-difference trace of
+/// landing L-1 moves no position, order or target).
+const SOLVER_CHECKSUM: u64 = 11_990_836_532_015_869_188;
 
 /// The attacker of the scene: radius 0.375, speed 0.1875, range 0.75, push priority 10.
 const ATTACKER: ScratchArchetype = ScratchArchetype {

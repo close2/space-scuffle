@@ -37,8 +37,11 @@ pub struct HolderStamp {
     pub id: EntityId,
     /// Its position, world units.
     pub centre: SimVec2,
-    /// The radius to wall, world units (the caller chooses it; the prototype uses the body
-    /// radius less 0.04 so that a holder never closes a gap its own radius leaves open).
+    /// The radius to wall, world units: the body's collision radius (B-441). The mask walls the
+    /// points strictly inside it, and [`super::WallDistanceField::build_with_holders`] measures
+    /// the exact distance to the disc, so the believed gap between two holders is never wider
+    /// than the gap their bodies leave. (The prototype stamped the radius less 0.04 into point
+    /// distances, which let the route believe in gaps the bodies close.)
     pub radius: SimScalar,
 }
 

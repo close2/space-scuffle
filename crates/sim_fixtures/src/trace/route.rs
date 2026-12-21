@@ -43,6 +43,7 @@ use super::route_groups::{groups_markdown, lanes_csv, GroupMeter};
 use super::route_overlap::{
     overlap_csv, overlap_markdown, OverlapMeter, OverlapMetrics, OverlapSample,
 };
+use super::story::{Story, StoryMeter};
 use sim_core::catalog::{MovementRules, RuntimeCatalogs};
 use sim_core::scenario::{
     apply_initial_orders, build_world_with_catalogs, InitialOrder, ScenarioError, ScenarioManifest,
@@ -84,7 +85,8 @@ pub const USAGE: &str = "usage: route_trace --scenario <file> --out <dir> [--ass
   --clearance on|off whether the route-clearance meter runs (default on)
   Always writes groups.md (route groups, their lanes and GroupLane events), overlap.csv
   (every unit-tick on which a ground body's disc overlaps a wall) and reversals.csv (every
-  counted reversal: tick, unit, position, both steps and its cause). With the clearance meter on,
+  counted reversal: tick, unit, position, both steps and its cause), story.md and deaths.csv (the
+  first damage tick and every death: army units, workers, structures). With the clearance meter on,
   also writes clearance.csv (walking unit-ticks within the corner margin of a wall, holding a
   route whose first leg cuts a wall, or reversing there), clearance_episodes.csv (runs of such
   unit-ticks), clearance_routes.csv (every route change and whether its first leg cuts a wall)
@@ -466,6 +468,9 @@ pub struct RouteTraceOutput {
     pub reversals: Vec<ReversalEvent>,
     /// The clearance meter's figures (plan `2026-11-29-wall-clearance` §6.1), when it ran.
     pub clearance: Option<ClearanceReport>,
+    /// The battle's tick story: first damage and every fall ([`super::story`], plan
+    /// `2026-12-20-cleanroom-movement` Amendment 24 (c)).
+    pub story: Story,
 }
 
 /// Starts the scenario as [`sim_core::scenario::load_scenario_battle`] does, with the initial
@@ -522,6 +527,7 @@ pub fn run_route_trace(args: &RouteTraceArgs) -> Result<RouteTraceOutput, RouteT
         .clearance
         .then(|| ClearanceMeter::new(args.clearance_boxes.clone()));
     let mut in_range = Vec::new();
+    let mut story = StoryMeter::new();
     let owners = scenario_owners(&world);
     while ticks_played < args.ticks && !world.match_state.result.is_over() {
         world.step(&TickBundle {
@@ -542,6 +548,7 @@ pub fn run_route_trace(args: &RouteTraceArgs) -> Result<RouteTraceOutput, RouteT
             .into());
         }
         record_samples(&world, ticks_played, &mut samples);
+        story.observe(&world);
         meter.observe(&world);
         groups.observe(&world, ticks_played);
         overlap.observe(&mut world, ticks_played);
@@ -575,6 +582,7 @@ pub fn run_route_trace(args: &RouteTraceArgs) -> Result<RouteTraceOutput, RouteT
         overlap_samples: overlap.samples().to_vec(),
         reversals: meter.reversal_events().to_vec(),
         clearance: clearance.map(ClearanceMeter::finish),
+        story: story.finish(),
     };
     write_outputs(&args.out, &output)?;
     Ok(output)
@@ -672,6 +680,14 @@ fn write_outputs(out: &Path, output: &RouteTraceOutput) -> Result<(), RunError> 
     let reversals_path = out.join("reversals.csv");
     std::fs::write(&reversals_path, reversals_csv(&output.reversals))
         .map_err(io(&reversals_path))?;
+    let story_path = out.join("story.md");
+    std::fs::write(
+        &story_path,
+        output.story.markdown(&result_line(output.result)),
+    )
+    .map_err(io(&story_path))?;
+    let deaths_path = out.join("deaths.csv");
+    std::fs::write(&deaths_path, output.story.deaths_csv()).map_err(io(&deaths_path))?;
     let groups_path = out.join("groups.md");
     let groups = groups_markdown(&output.groups.groups(), output.groups.events());
     std::fs::write(&groups_path, groups).map_err(io(&groups_path))?;
@@ -755,6 +771,18 @@ pub fn passes_csv(boxes: &[BoxPasses]) -> String {
     lines(&rows)
 }
 
+/// The match result as one phrase: `player 1 wins at tick 900`, `draw at tick …`, `in progress`.
+#[must_use]
+pub fn result_line(result: MatchResult) -> String {
+    match result {
+        MatchResult::InProgress => "in progress".to_owned(),
+        MatchResult::Victory { winner, tick } => {
+            format!("player {} wins at tick {}", winner.0, tick.0)
+        }
+        MatchResult::Draw { tick } => format!("draw at tick {}", tick.0),
+    }
+}
+
 /// Per box and owner: units measured, mean and maximum ratio and turn; then the outcome.
 #[must_use]
 pub fn summary_markdown(output: &RouteTraceOutput) -> String {
@@ -786,13 +814,7 @@ pub fn summary_markdown(output: &RouteTraceOutput) -> String {
             ));
         }
     }
-    let outcome = match output.result {
-        MatchResult::InProgress => "in progress".to_owned(),
-        MatchResult::Victory { winner, tick } => {
-            format!("player {} wins at tick {}", winner.0, tick.0)
-        }
-        MatchResult::Draw { tick } => format!("draw at tick {}", tick.0),
-    };
+    let outcome = result_line(output.result);
     rows.push(String::new());
     rows.push(format!(
         "Ticks played: {}. Outcome: {outcome}.",
