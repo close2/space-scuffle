@@ -161,7 +161,11 @@ fn an_air_mover_flies_straight_to_its_goal_and_reports_nothing() -> TestResult {
             Vec::new()
         };
         tick(&mut world, t, commands);
-        assert_eq!(cleanroom_errors(&world), Vec::<CleanroomError>::new(), "tick {t}");
+        assert_eq!(
+            cleanroom_errors(&world),
+            Vec::<CleanroomError>::new(),
+            "tick {t}"
+        );
     }
     let entity = world.entities.get(&id).ok_or("alive")?;
     assert!(entity.order_queue.is_empty(), "the flyer arrived");

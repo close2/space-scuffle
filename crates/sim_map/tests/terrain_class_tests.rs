@@ -542,12 +542,14 @@ fn each_class_routes_on_its_own_mesh() {
 #[test]
 fn terrain_for_walls_follow_the_class_step() {
     use sim_map::fields::WallMask;
-    let steps = sim_map::fields::FINE_STEPS_PER_CELL as i64;
+    let steps = i64::from(sim_map::fields::FINE_STEPS_PER_CELL);
     let mut checked = [0_u32; 2];
     for (name, map) in maps() {
         let ground = WallMask::terrain(&map).expect("invariant: shipped maps fit the lattice");
         assert_eq!(
-            WallMask::terrain_for(&map, TerrainClass::GROUND).as_ref().ok(),
+            WallMask::terrain_for(&map, TerrainClass::GROUND)
+                .as_ref()
+                .ok(),
             Some(&ground),
             "{name}: ground equals the terrain mask"
         );
@@ -570,7 +572,8 @@ fn terrain_for_walls_follow_the_class_step() {
                 for x in 0..map.width().saturating_sub(1) {
                     let (a, b) = ((x, y), (x + 1, y));
                     let flat = [a, b].iter().all(|&(cx, cy)| {
-                        map.cell(cx, cy).is_ok_and(|c| c.ramp.is_none() && usable(c))
+                        map.cell(cx, cy)
+                            .is_ok_and(|c| c.ramp.is_none() && usable(c))
                             && map.terrain_step_is_connected((cx, cy), (cx, cy))
                             && !clipped(cx, cy)
                     });
@@ -579,7 +582,11 @@ fn terrain_for_walls_follow_the_class_step() {
                     }
                     let open = map.terrain_step_is_connected_in(class, a, b);
                     let mid = (i64::from(x + 1) * steps, i64::from(y) * steps + steps / 2);
-                    assert_eq!(wall(mid.0, mid.1), !open, "{name}: {class:?} edge {a:?}-{b:?}");
+                    assert_eq!(
+                        wall(mid.0, mid.1),
+                        !open,
+                        "{name}: {class:?} edge {a:?}-{b:?}"
+                    );
                     checked[0] += u32::from(!map.terrain_step_is_connected(a, b));
                 }
             }
@@ -603,5 +610,8 @@ fn terrain_for_walls_follow_the_class_step() {
             previous = mask;
         }
     }
-    assert!(checked[0] > 0 && checked[1] > 0, "cliff edges and clips were checked: {checked:?}");
+    assert!(
+        checked[0] > 0 && checked[1] > 0,
+        "cliff edges and clips were checked: {checked:?}"
+    );
 }

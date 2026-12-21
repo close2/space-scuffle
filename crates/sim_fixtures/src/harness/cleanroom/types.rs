@@ -72,6 +72,52 @@ pub struct TypeSpec {
     /// ([`Arms::locomotion`]); `None` = the arm leaves the type as it is.
     #[serde(default)]
     pub loco: Option<LocoSpec>,
+    /// Whether the type flies (catalog `mover_type: Air`; plan Amendment 18, the `movers` set).
+    #[serde(default)]
+    pub air: bool,
+    /// The type's cliff traversal (catalog capability `cliff_traversal`); `None` = none.
+    #[serde(default)]
+    pub cliff: Option<CliffSpec>,
+    /// The type's weapon strafe `(loiter_radius, loiter_inner_radius)`, world units edge to edge
+    /// (catalog weapon field `strafe`); `None` = none.
+    #[serde(default)]
+    pub strafe: Option<(f64, f64)>,
+}
+
+/// A test type's cliff traversal: the catalog capability's numbers (plan
+/// `2026-12-10-cliff-walkers-and-jumpers` D-1), the jump in catalog units.
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+pub struct CliffSpec {
+    /// The largest cliff-level step crossed.
+    pub step: u8,
+    /// The jump of a jumper; `None` = a walker.
+    #[serde(default)]
+    pub jump: Option<JumpSpec>,
+}
+
+/// A jumper's jump, catalog units (world units, world units per tick, ticks).
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+pub struct JumpSpec {
+    /// Initiate range up.
+    pub initiate_range_up: f64,
+    /// Initiate range down.
+    pub initiate_range_down: f64,
+    /// Largest span.
+    pub max_span: f64,
+    /// Land adjustment up.
+    pub land_adjustment_up: f64,
+    /// Land adjustment down.
+    pub land_adjustment_down: f64,
+    /// Flight speed, world units per tick.
+    pub flight_speed: f64,
+    /// Pre-launch pause, ticks.
+    pub pre_launch_ticks: u32,
+    /// Post-land pause, ticks.
+    pub post_land_ticks: u32,
+    /// Move-out, ticks.
+    pub move_out_ticks: u32,
+    /// Apex clearance, world units.
+    pub apex_clearance: f64,
 }
 
 /// A test type's catalog locomotion (plan Amendment 12, the prototype's `type.loco`): catalog
@@ -190,6 +236,22 @@ impl TypeTable {
     pub fn iter(&self) -> impl Iterator<Item = &TypeSpec> {
         self.types.iter()
     }
+
+    /// The name of the first type, in fixture order, that `capable` accepts: scenes choose
+    /// their flyers, walkers and jumpers by capability, never by name (plan Amendment 18 (d)
+    /// item 7).
+    ///
+    /// # Errors
+    /// [`HarnessError::Scene`] when no type has the capability.
+    pub fn first_with(&self, capable: impl Fn(&TypeSpec) -> bool) -> Result<&str, HarnessError> {
+        self.types
+            .iter()
+            .find(|spec| capable(spec))
+            .map(|spec| spec.name.as_str())
+            .ok_or(HarnessError::Scene(
+                "the type fixture has no type with a capability a scene needs",
+            ))
+    }
 }
 
 impl TypeSpec {
@@ -243,11 +305,15 @@ impl TypeSpec {
         } else {
             "None".to_owned()
         };
+        let mover = if self.air { "Air" } else { "Ground" };
+        if let Some(cliff) = self.cliff {
+            extra.push(format!("capabilities: {}, ", cliff.capabilities_ron()));
+        }
         format!(
             r#"(slug: "{slug}", unit_type_id: {id}, faction: "{faction}", display_name: "{slug}",
             lore: "Test type of the clean-room scenes.", sc2_analogue: "None",
             showcase_hero: false, showcase_order: None, shape: UnitSphere, silhouette: LightProngs,
-            mover_type: Ground, attributes: (bits: 1), max_hp: {life:?}, max_shields: 0.0,
+            mover_type: {mover}, attributes: (bits: 1), max_hp: {life:?}, max_shields: 0.0,
             max_energy: 0.0, start_energy: 0.0, life_armor: 0.0, shield_armor: 0.0,
             hp_regen_per_tick: 0.0, shield_regen_per_tick: 0.0, energy_regen_per_tick: 0.0,
             max_speed: {speed:?}, acceleration: {acceleration:?}, deceleration: {deceleration:?},
@@ -274,11 +340,75 @@ impl TypeSpec {
             strike_interval_ticks: 0, period_ticks: {period}, damage_point_ticks: 1,
             backswing_ticks: 0, random_delay_ticks: (0.0, 0.0), splash: None,
             projectile_speed: None, weapon_class: None, upgrade_bonus_per_level: 0.0,
-            bonus_upgrade_per_level: 0.0, melee: {melee}))"#,
+            bonus_upgrade_per_level: 0.0, melee: {melee}{strafe}))"#,
             range = self.range,
             damage = self.damage,
             period = self.cooldown.max(1),
             melee = self.melee(),
+            strafe = self
+                .strafe
+                .map_or_else(String::new, |(outer, inner)| format!(
+                    ", allowed_movement: Moving, strafe: Some((loiter_radius: {outer:?}, \
+                 loiter_inner_radius: {inner:?}))"
+                )),
+        )
+    }
+
+    /// Whether the type flies and has a ranged weapon without a strafe (the `movers` set's
+    /// flyer, chosen by capability).
+    #[must_use]
+    pub fn is_ranged_flyer(&self) -> bool {
+        self.air && self.strafe.is_none() && self.range > 0.0 && !self.melee()
+    }
+
+    /// Whether the type's weapon strafes.
+    #[must_use]
+    pub const fn is_strafer(&self) -> bool {
+        self.strafe.is_some()
+    }
+
+    /// Whether the type walks over cliffs of `step` levels (a walker, no jump).
+    #[must_use]
+    pub fn is_walker_of(&self, step: u8) -> bool {
+        self.cliff
+            .is_some_and(|c| c.step == step && c.jump.is_none())
+    }
+
+    /// Whether the type jumps cliffs.
+    #[must_use]
+    pub fn is_jumper(&self) -> bool {
+        self.cliff.is_some_and(|c| c.jump.is_some())
+    }
+}
+
+impl CliffSpec {
+    /// The archetype capabilities row carrying this traversal.
+    fn capabilities_ron(self) -> String {
+        let jump = self.jump.map_or_else(
+            || "None".to_owned(),
+            |j| {
+                format!(
+                    "Some((initiate_range_up: {:?}, initiate_range_down: {:?}, max_span: {:?}, \
+                     land_adjustment_up: {:?}, land_adjustment_down: {:?}, flight_speed: {:?}, \
+                     pre_launch_ticks: {}, post_land_ticks: {}, move_out_ticks: {}, \
+                     apex_clearance: {:?}))",
+                    j.initiate_range_up,
+                    j.initiate_range_down,
+                    j.max_span,
+                    j.land_adjustment_up,
+                    j.land_adjustment_down,
+                    j.flight_speed,
+                    j.pre_launch_ticks,
+                    j.post_land_ticks,
+                    j.move_out_ticks,
+                    j.apex_clearance,
+                )
+            },
+        );
+        format!(
+            "(overclock: None, harvester: None, is_resource_dropoff: false, \
+             cliff_traversal: Some((max_level_step: {}, jump: {jump})))",
+            self.step
         )
     }
 }
@@ -295,7 +425,7 @@ mod tests {
             names,
             [
                 "runner", "blade", "rifle", "lancer", "brute", "dummy", "post", "slow", "hulk50",
-                "hulk75", "worker"
+                "hulk75", "worker", "wing", "striker", "strider", "hopper"
             ]
         );
         let runner = table.get("runner").expect("invariant: listed above");
@@ -393,10 +523,10 @@ mod tests {
         )
         .expect("invariant: every test type is a valid catalog row");
         let fixture = moving_ground_radii(&fixture_units);
-        // Every moving type (the stationary `dummy` has no route class).
+        // Every moving ground type (the stationary `dummy` and the flyers have no route class).
         assert_eq!(
             fixture.len(),
-            table.iter().filter(|t| t.speed > 0.0).count()
+            table.iter().filter(|t| t.speed > 0.0 && !t.air).count()
         );
         for (source, radii) in [("shipped catalog", &shipped), ("fixture", &fixture)] {
             let rounded: Vec<&str> = radii

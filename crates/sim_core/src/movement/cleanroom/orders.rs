@@ -210,7 +210,10 @@ fn travel_target(world: &SimWorld, id: EntityId) -> Option<SimVec2> {
 }
 
 /// The members to assign together: `id`'s route group members whose group order is active and
-/// still without a spot, or `id` alone. In ascending id.
+/// still without a spot; for a body the shared route groups leave out ([`routes_alone`]: air and
+/// cliff-crossing bodies, plan Amendment 18), every such body of its owner whose identical front
+/// order is waiting for a spot on the same tick (given together); else `id` alone. In ascending
+/// id.
 fn group_members(
     world: &SimWorld,
     id: EntityId,
@@ -237,7 +240,23 @@ fn group_members(
         .iter()
         .find(|g| g.ordinal_of(id) == Some(active));
     let Some(group) = group else {
-        return member(id, active).map_or_else(Vec::new, |m| vec![(m, 0)]);
+        if !routes_alone(world, entity) {
+            return member(id, active).map_or_else(Vec::new, |m| vec![(m, 0)]);
+        }
+        let order = entity.order_queue.front();
+        return world
+            .entities
+            .values()
+            .filter(|e| {
+                e.owner == entity.owner
+                    && e.takes_part_in_movement()
+                    && needs_spot(e)
+                    && e.order_queue.front() == order
+                    && routes_alone(world, e)
+            })
+            .filter_map(|e| member(e.id, e.active_route_ordinal()))
+            .map(|m| (m, 0))
+            .collect();
     };
     group
         .members
@@ -250,6 +269,18 @@ fn group_members(
         })
         .map(|m| (m, group.id.0))
         .collect()
+}
+
+/// Whether the shared route groups leave `entity` out (`movement::groups`: only ground bodies
+/// that route in the ground class join one): an air body or a cliff walker or jumper.
+fn routes_alone(world: &SimWorld, entity: &crate::Entity) -> bool {
+    crate::movement::MotionPolicy::resolve(
+        &world.catalog,
+        &world.map,
+        world.stance_research(),
+        entity,
+    )
+    .is_ok_and(|p| p.layer == crate::movement::MovementLayer::Air || !p.route_class.is_ground())
 }
 
 /// The spot, arrival radius and group of each member (prototype `order()` and `spots()`).
@@ -401,8 +432,9 @@ fn open_lattice_points(
             break;
         }
         let p = SimVec2::new(x, y);
-        let open = walls
-            .is_none_or(|walls| walls.sample(p) > clearance + 6 && clear(walls, target, p, clearance));
+        let open = walls.is_none_or(|walls| {
+            walls.sample(p) > clearance + 6 && clear(walls, target, p, clearance)
+        });
         if open {
             out.push(p);
         }

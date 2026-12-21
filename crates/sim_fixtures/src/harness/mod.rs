@@ -750,6 +750,9 @@ pub mod cli {
         Held(u64),
         /// The P-2 / P-3 cases ([`sets::p23`]).
         P23,
+        /// The flyer and cliff scenes of plan Amendment 18 (f) ([`sets::movers`]), with their
+        /// spawn seed when one is given (the test seed's once-only run).
+        Movers(Option<u64>),
     }
 
     /// What the command line asks for.
@@ -798,6 +801,7 @@ pub mod cli {
     fn parse_cleanroom(set: &str, rest: &[String]) -> Result<Command, HarnessError> {
         let usage = |what: &str| HarnessError::Usage(what.to_owned());
         let (mut seed, mut pipeline, mut jobs, mut out) = (sets::VALIDATION_SEED, None, 1, None);
+        let mut seed_given = false;
         let (mut locomotion, mut terrain_split, mut test_once) = (false, false, None);
         let mut iter = rest.iter();
         while let Some(flag) = iter.next() {
@@ -805,7 +809,10 @@ pub mod cli {
                 .next()
                 .ok_or_else(|| usage(&format!("{flag} needs a value")))?;
             match flag.as_str() {
-                "--seed" => seed = value.parse().map_err(|_| usage("--seed takes a seed"))?,
+                "--seed" => {
+                    seed = value.parse().map_err(|_| usage("--seed takes a seed"))?;
+                    seed_given = true;
+                }
                 "--pipeline" => pipeline = Some(PipelineArg::parse(value)?),
                 "--jobs" => jobs = value.parse().map_err(|_| usage("--jobs takes a number"))?,
                 "--out" => out = Some(PathBuf::from(value)),
@@ -841,12 +848,20 @@ pub mod cli {
                 "tricky" => CleanSet::Tricky,
                 "big" => CleanSet::Big,
                 "p23" => CleanSet::P23,
+                "movers" if !seed_given => CleanSet::Movers(None),
+                "movers" if cleanroom::seed_allowed(seed) || test_tier => {
+                    CleanSet::Movers(Some(seed))
+                }
+                "movers" => return Err(usage(
+                    "--seed: a test seed runs once with --test-seed-once, and forbidden held-out \
+                     seeds never run (plan 2026-12-20-cleanroom-movement §9.3)",
+                )),
                 "held" if cleanroom::seed_allowed(seed) || test_tier => CleanSet::Held(seed),
                 "held" => return Err(usage(
                     "--seed: the test tier (9,700,001+) runs once per frozen build at WP-C8, and \
                      forbidden held-out seeds never run (plan 2026-12-20-cleanroom-movement §9.3)",
                 )),
-                _ => return Err(usage("--cleanroom dev|tricky|big|held|p23")),
+                _ => return Err(usage("--cleanroom dev|tricky|big|held|p23|movers")),
             };
         Ok(Command::Cleanroom {
             set,
@@ -960,6 +975,7 @@ pub mod cli {
             CleanSet::Big => sets::big(),
             CleanSet::Held(seed) => sets::held(seed, sets::HELD_PER_FAMILY),
             CleanSet::P23 => sets::p23(),
+            CleanSet::Movers(seed) => return movers_report(&sets::movers(seed), jobs, options),
         };
         let results = cleanroom::run_set(&cases, jobs, options)?;
         let mut text = String::new();
@@ -981,6 +997,7 @@ pub mod cli {
             CleanSet::Big => "big".to_owned(),
             CleanSet::Held(seed) => seed.to_string(),
             CleanSet::P23 => "p23".to_owned(),
+            CleanSet::Movers(_) => "movers".to_owned(),
         };
         let _ = writeln!(
             text,
@@ -988,6 +1005,39 @@ pub mod cli {
             clean_run::BAR_HEADER,
             clean_run::bar_row(&label, &families)
         );
+        Ok(text)
+    }
+
+    /// The report of the `movers` set (plan Amendment 18 (f)): each case's line under the chosen
+    /// options and under `Horizon` with the same arms (information, and M-3's reference), then
+    /// the verdict of criteria M-1 to M-7 ([`cleanroom::movers::verdict`]).
+    ///
+    /// # Errors
+    /// Any [`HarnessError`] of the set's scenes.
+    fn movers_report(
+        cases: &[sets::Case],
+        jobs: usize,
+        options: &RunOptions,
+    ) -> Result<String, HarnessError> {
+        let horizon = RunOptions {
+            cleanroom_locomotion: options.cleanroom_locomotion,
+            cleanroom_terrain_split: options.cleanroom_terrain_split,
+            ..RunOptions::with_pipeline(MovementPipeline::Horizon)?
+        };
+        let chosen = cleanroom::run_set(cases, jobs, options)?;
+        let shipped = cleanroom::run_set(cases, jobs, &horizon)?;
+        let mut text = String::new();
+        for (label, results) in [("chosen", &chosen), ("horizon", &shipped)] {
+            let _ = writeln!(text, "## {label}");
+            for r in results {
+                let _ = writeln!(text, "{:<17} {}\n    {}", r.name, r.params, r.line());
+            }
+        }
+        text.push_str("\n## verdict (plan Amendment 18 (f))\n");
+        for line in cleanroom::movers::verdict(&chosen, &shipped) {
+            text.push_str(&line);
+            text.push('\n');
+        }
         Ok(text)
     }
 

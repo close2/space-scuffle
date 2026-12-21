@@ -182,7 +182,13 @@ fn mixed(seeds: &[(Seed, bool)], walls: &WallDistanceField) -> Vec<ContactBody> 
     seeds
         .iter()
         .zip(1_u32..)
-        .map(|((seed, air), id)| if *air { flyer(id, *seed) } else { body(id, *seed) })
+        .map(|((seed, air), id)| {
+            if *air {
+                flyer(id, *seed)
+            } else {
+                body(id, *seed)
+            }
+        })
         .filter(|b| b.terrain == AIR_TERRAIN || walls.sample(b.position) >= CLEARANCE - 16)
         .collect()
 }

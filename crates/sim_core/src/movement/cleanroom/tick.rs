@@ -385,7 +385,8 @@ fn prepare_cliff_layers(
                 .push((route, route_layer(world, route, classes)?));
         }
         if !step.is_ground() && !ws.cliff_walls.iter().any(|(c, _)| *c == step) {
-            ws.cliff_walls.push((step, true_walls(world, step, revision)?));
+            ws.cliff_walls
+                .push((step, true_walls(world, step, revision)?));
         }
     }
     Ok(())
@@ -806,9 +807,12 @@ fn route_to(
 ) -> Result<RouteAnswer, CleanroomError> {
     let (route, class) = match unit.layer {
         Layer::Air => return Ok(air_route(ws, unit, goal)),
-        Layer::Ground { route: None, class, .. } => {
-            (ws.route.as_mut().ok_or(CleanroomError::MissingRules)?, class)
-        }
+        Layer::Ground {
+            route: None, class, ..
+        } => (
+            ws.route.as_mut().ok_or(CleanroomError::MissingRules)?,
+            class,
+        ),
         Layer::Ground {
             route: Some(index),
             class,

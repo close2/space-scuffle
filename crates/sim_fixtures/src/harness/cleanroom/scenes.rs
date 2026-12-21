@@ -39,6 +39,7 @@
 use super::rng::Mulberry32;
 use super::types::TypeTable;
 use crate::harness::HarnessError;
+use sim_map::RampDir;
 
 /// Raw units of a 1/4096 world-unit step in a `SimScalar` (Q32.32): 2^20.
 pub const Q_SHIFT: u32 = 20;
@@ -405,6 +406,8 @@ pub enum Watch {
         /// The units.
         units: Vec<usize>,
     },
+    /// The `movers` set (plan Amendment 18 (f)): flyers, cliff walkers and jumpers.
+    Movers(MoverWatch),
     /// `t_overtake` and `t_overtake_push`: fast units behind slow ones in a corridor.
     Overtake {
         /// The slow units.
@@ -414,6 +417,47 @@ pub enum Watch {
         /// Whether to report overtaking inside the corridor (`t_overtake_push`).
         push: bool,
     },
+}
+
+/// What a `movers` scene watches (plan Amendment 18 (f)). Done at `until` when given (a strafe
+/// never stands), else when every unit of `units` stands.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct MoverWatch {
+    /// The units under test.
+    pub units: Vec<usize>,
+    /// The tick the scene ends at, if it ends on time rather than on standing.
+    pub until: Option<u32>,
+    /// Units whose path length is compared with the straight distance to where they end.
+    pub path: Vec<usize>,
+    /// Units that must reach `x` (the ramp's west side, world units) on their way.
+    pub ramp: Option<(Vec<usize>, f64)>,
+    /// Units that may never change cliff level by more than one between two ticks.
+    pub small_steps: Vec<usize>,
+    /// Units whose positions are digested every tick (M-4's layer independence).
+    pub digest: Vec<usize>,
+}
+
+impl MoverWatch {
+    /// A watch of `units` that ends when they all stand, with nothing else watched.
+    #[must_use]
+    pub fn standing(units: &[usize]) -> Self {
+        Self {
+            units: units.to_vec(),
+            ..Self::default()
+        }
+    }
+}
+
+/// A ramp cell of a scene (the `movers` set): its cell, its run's low level, and the direction
+/// it ascends towards.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SceneRamp {
+    /// The cell.
+    pub cell: (u32, u32),
+    /// The run's low cliff level.
+    pub low: u8,
+    /// The direction the run ascends towards.
+    pub dir: RampDir,
 }
 
 /// One scene: everything its world, its play and its measurement need.
@@ -448,6 +492,14 @@ pub struct Scene {
     /// `scenarios.js`' `choke` splits `wallBefore` / `wallInside` at its face `x = 32`
     /// (DESIGN.md §6 row 2); `None` for a scene without a gap.
     pub wall_face: Option<f64>,
+    /// Cliff levels over level-0 ground, in order: whole-cell rectangles `(x0, y0, x1, y1)`
+    /// (cells, ends exclusive) and their level (the `movers` set).
+    pub levels: Vec<((u32, u32, u32, u32), u8)>,
+    /// Ramp cells (the `movers` set).
+    pub ramps: Vec<SceneRamp>,
+    /// A shipped map under `assets/maps/` the scene plays on instead of open ground; such a scene
+    /// has no walls, rocks, levels or ramps of its own.
+    pub map_file: Option<&'static str>,
 }
 
 /// The prototype's default `sim.sight`, world units.
@@ -476,9 +528,17 @@ impl<'a> Builder<'a> {
                 movers: Vec::new(),
                 watch: Watch::Plug { units: Vec::new() },
                 wall_face: None,
+                levels: Vec::new(),
+                ramps: Vec::new(),
+                map_file: None,
             },
             types,
         }
+    }
+
+    /// A builder that goes on with a built scene (a `movers` scene adds units to `choke`).
+    pub(super) const fn resume(scene: Scene, types: &'a TypeTable) -> Self {
+        Self { scene, types }
     }
 
     /// The prototype's `Grid.rect`, clipped to the map; an empty rectangle is dropped.
@@ -583,7 +643,7 @@ impl<'a> Builder<'a> {
     clippy::cast_precision_loss,
     reason = "scene counts are far below 2^53"
 )]
-const fn as_f64(value: usize) -> f64 {
+pub(super) const fn as_f64(value: usize) -> f64 {
     value as f64
 }
 
@@ -654,6 +714,7 @@ pub fn build(name: &str, params: &Params, types: &TypeTable) -> Result<Scene, Ha
         "big_fog" => super::bigmap::big_fog(params, types),
         "p2_follow" => p2_follow(params, types),
         "p2_patrol" => p2_patrol(params, types),
+        name if super::movers::NAMES.contains(&name) => super::movers::build(name, params, types),
         _ => Err(HarnessError::Scene("unknown clean-room scene")),
     }
 }
@@ -719,7 +780,7 @@ fn blocked(p: &Params, types: &TypeTable) -> Result<Scene, HarnessError> {
 }
 
 /// 2. A wide formation into a narrow gap.
-fn choke(p: &Params, types: &TypeTable) -> Result<Scene, HarnessError> {
+pub(super) fn choke(p: &Params, types: &TypeTable) -> Result<Scene, HarnessError> {
     let n = p.count("n", 40);
     let gap_w = p.number("gapW", 2.5);
     let cols = p.count("cols", 14);
@@ -747,7 +808,7 @@ fn choke(p: &Params, types: &TypeTable) -> Result<Scene, HarnessError> {
 }
 
 /// The prototype's `seed` parameter (default `default`), as an integer seed.
-fn seed_of(p: &Params, default: u64) -> u64 {
+pub(super) fn seed_of(p: &Params, default: u64) -> u64 {
     #[expect(
         clippy::cast_possible_truncation,
         clippy::cast_sign_loss,

@@ -133,6 +133,9 @@ pub struct Sample {
     /// counts a push-out only in mode `attack` (plan Amendment 15, A15-9). Always false under
     /// the other pipelines, which the band alone decides.
     pub unanchored: bool,
+    /// Whether it flies: only bodies of one layer are paired, and its wall distance is to the
+    /// map's edge (plan Amendment 18, the `movers` set).
+    pub air: bool,
 }
 
 /// What the meter keeps per unit.
@@ -360,7 +363,10 @@ impl CleanroomMeter {
             if !one.alive {
                 continue;
             }
-            for two in samples[a + 1..].iter().filter(|s| s.alive) {
+            for two in samples[a + 1..]
+                .iter()
+                .filter(|s| s.alive && s.air == one.air)
+            {
                 let sum = one.radius + two.radius;
                 let (dx, dy) = (
                     one.position.0 - two.position.0,
@@ -424,7 +430,8 @@ fn side_flip(track: &mut UnitTrack, sample: &Sample, velocity: Point, tick: u32)
 }
 
 /// The walls of a world as the meter measures them: blocked cells (not under a structure) and
-/// structure outlines, world units, and the map size.
+/// structure outlines, world units, and the map size; and the cliff edges between open cells
+/// (plan Amendment 18, the `movers` set), each with the smallest cliff step that crosses it.
 #[derive(Debug, Clone)]
 pub struct Walls {
     width: u32,
@@ -432,6 +439,10 @@ pub struct Walls {
     blocked: Vec<bool>,
     outlines: Vec<(Vec<Point>, (Point, Point))>,
     structures: usize,
+    /// Cardinal cliff edges: the segment (world units) and the step a walker needs to cross it
+    /// (`u8::MAX` for an edge no class crosses, such as a ramp's side). Diagonal cliff cuts are
+    /// not measured; no `movers` scene that reads a wall distance has one.
+    cliffs: Vec<(Point, Point, u8)>,
 }
 
 impl Walls {
@@ -470,13 +481,36 @@ impl Walls {
                 (points, (lo, hi))
             })
             .collect();
+        let cliffs = cliff_edges(world, &blocked);
         Self {
             width,
             height,
             blocked,
             outlines,
             structures: world.map.structures().len(),
+            cliffs,
         }
+    }
+
+    /// [`Self::distance`] for a ground body that steps `step` cliff levels: the cliff edges it
+    /// cannot cross count as walls too.
+    #[must_use]
+    pub fn distance_for(&self, at: Point, reach: f64, step: u8) -> f64 {
+        let mut best = self.distance(at, reach);
+        for &(a, b, need) in &self.cliffs {
+            if need > step {
+                best = best.min(segment_distance(at, a, b));
+            }
+        }
+        best
+    }
+
+    /// The distance from `at` to the map's edge, world units (an air body's only wall).
+    #[must_use]
+    pub fn edge_distance(&self, at: Point) -> f64 {
+        at.0.min(at.1)
+            .min(f64::from(self.width) - at.0)
+            .min(f64::from(self.height) - at.1)
     }
 
     /// Whether `world`'s structures changed since these walls were read.
@@ -554,6 +588,56 @@ impl Walls {
     }
 }
 
+/// Every cardinal edge between two open cells of `world` that ground does not cross, with the
+/// cliff step that crosses it (the level difference of two flat cells; `u8::MAX` when a ramp is
+/// involved, whose side walls stay walls for every class, B-352). Empty on a map of one level.
+fn cliff_edges(world: &SimWorld, blocked: &[bool]) -> Vec<(Point, Point, u8)> {
+    let (width, height) = (world.map.width(), world.map.height());
+    let open = |x: u32, y: u32| {
+        !blocked
+            .get((y * width + x) as usize)
+            .copied()
+            .unwrap_or(true)
+    };
+    let mut out = Vec::new();
+    for y in 0..height {
+        for x in 0..width {
+            let (fx, fy) = (f64::from(x), f64::from(y));
+            for (to, a, b) in [
+                ((x + 1, y), (fx + 1.0, fy), (fx + 1.0, fy + 1.0)),
+                ((x, y + 1), (fx, fy + 1.0), (fx + 1.0, fy + 1.0)),
+            ] {
+                if to.0 >= width || to.1 >= height || !open(x, y) || !open(to.0, to.1) {
+                    continue;
+                }
+                if world.map.terrain_step_is_connected((x, y), to) {
+                    continue;
+                }
+                let need = match (world.map.cell(x, y), world.map.cell(to.0, to.1)) {
+                    (Ok(c), Ok(d)) if c.ramp.is_none() && d.ramp.is_none() => {
+                        c.cliff_level.0.abs_diff(d.cliff_level.0)
+                    }
+                    _ => u8::MAX,
+                };
+                out.push((a, b, need));
+            }
+        }
+    }
+    out
+}
+
+/// The distance from `p` to the segment `a`–`b`, world units.
+fn segment_distance(p: Point, a: Point, b: Point) -> f64 {
+    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+    let len2 = dx * dx + dy * dy;
+    let t = if len2 > 0.0 {
+        (((p.0 - a.0) * dx + (p.1 - a.1) * dy) / len2).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    (p.0 - a.0 - t * dx).hypot(p.1 - a.1 - t * dy)
+}
+
 /// The samples of `ids` in `world` after a tick: mode, goal, engaged target and wall distance
 /// read as the module documentation defines them; `gave_up` lists the units that gave up their
 /// order on this tick.
@@ -585,6 +669,7 @@ fn sample_unit(world: &SimWorld, id: EntityId, walls: &Walls, gave_up: bool) -> 
         gave_up,
         idle: true,
         unanchored: false,
+        air: false,
     };
     let Some(entity) = world.entities.get(&id).filter(|e| e.is_alive()) else {
         return dead;
@@ -595,6 +680,13 @@ fn sample_unit(world: &SimWorld, id: EntityId, walls: &Walls, gave_up: bool) -> 
     let position = super::point(entity.position);
     let radius = to_f64(arch.collision_radius);
     let locomotion = arch.default_locomotion();
+    let air = locomotion.mover_type == sim_types::MoverType::Air;
+    // A walker steps its traversal's levels; a jumper steps as ground and crosses by jumping.
+    let step = arch
+        .capabilities
+        .cliff_traversal
+        .filter(|t| !t.is_jumper())
+        .map_or(0, |t| t.max_level_step);
     let terrain = to_f64(locomotion.terrain_radius);
     let front = entity.order_queue.front();
     let engaged = entity.current_target.or(match front {
@@ -650,7 +742,12 @@ fn sample_unit(world: &SimWorld, id: EntityId, walls: &Walls, gave_up: bool) -> 
         mode,
         goal,
         target: target.map(|(t, d, band, _)| (t, d, band)),
-        wall_distance: walls.distance(position, terrain + 1.0),
+        wall_distance: if air {
+            walls.edge_distance(position)
+        } else {
+            walls.distance_for(position, terrain + 1.0, step)
+        },
+        air,
         gave_up,
         idle,
         unanchored: world
@@ -682,6 +779,7 @@ mod tests {
             gave_up: false,
             idle: mode == Mode::Idle,
             unanchored: false,
+            air: false,
         }
     }
 
@@ -881,5 +979,23 @@ mod tests {
         let meter = play(&trace, |i, s| s.gave_up = i == 1 && s.mode == Idle);
         assert!(meter.track(0).is_some_and(UnitTrack::arrived));
         assert!(!meter.track(1).is_some_and(UnitTrack::arrived));
+    }
+
+    /// Plan Amendment 18: a flyer over a ground unit is no overlap (their layers never meet);
+    /// two flyers are paired as two ground units are.
+    #[test]
+    fn only_bodies_of_one_layer_overlap() {
+        let trace = vec![vec![(5.0, 5.0, Mode::Move), (5.2, 5.0, Mode::Move)]; 2];
+        let mixed = play(&trace, |i, s| s.air = i == 1);
+        assert_eq!(mixed.finish().max_ov, 0.0);
+        let air = play(&trace, |_, s| s.air = true);
+        assert!(air.finish().max_ov > 0.7);
+    }
+
+    #[test]
+    fn a_segment_distance_is_to_its_nearest_point() {
+        let (a, b) = ((1.0, 0.0), (1.0, 1.0));
+        assert!((segment_distance((0.0, 0.5), a, b) - 1.0).abs() < 1e-12);
+        assert!((segment_distance((1.0, 3.0), a, b) - 2.0).abs() < 1e-12);
     }
 }

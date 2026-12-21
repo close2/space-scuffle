@@ -1211,7 +1211,12 @@ mod tests {
         let walls = WallDistanceField::build(&mask);
         let u = unit(at(9000, 15000));
         let up = SimVec2::Y_AXIS;
-        assert!(!feasible(&u, Terrain::walls(&walls), PseudoAngle::LEFT, up)?);
+        assert!(!feasible(
+            &u,
+            Terrain::walls(&walls),
+            PseudoAngle::LEFT,
+            up
+        )?);
         assert!(feasible(&u, Terrain::open(), PseudoAngle::LEFT, up)?);
         let past = PseudoAngle::from_raw(WIDEST_DETOUR.raw() + 1);
         assert!(!feasible(&u, Terrain::open(), past, up)?);

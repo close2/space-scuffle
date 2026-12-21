@@ -16,6 +16,12 @@
 // lancer Stalker, brute and the hulks Ultralisk, dummy Thor, slow Hellbat, worker SCV (no weapon:
 // the prototype's worker has damage 0 and no scene orders it to attack)
 // (`census.txt` of plan 2026-12-19-lateral-acceleration-and-separation).
+// WP-C6b (plan Amendment 18 (d) item 7), the `movers` set's bodies, which its scenes choose by
+// capability: `wing` a ranged flyer (`air`), `striker` a strafing flyer (`strafe`: loiter radius
+// and inner radius, the catalog's CWeaponStrafe defaults 4 and 2), `strider` a cliff walker of
+// step 1 (`cliff` without a jump) and `hopper` a cliff jumper of step 2 whose `jump` numbers are
+// the shipped catalog jumper's (`assets/catalog/units.ron`, 5.0.14 CBehaviorJump ReaperJump). The
+// walker and the jumper carry no weapon, so the cliff scenes measure movement only.
 (
     types: [
         (name: "runner", radius: 0.375, speed: 4.13, acceleration: 1000.0, range: 0.1, acquisition: 6.0, damage: 5.0, cooldown: 12, life: 35.0, priority: 10, loco: Some((turn: 55.99, acceleration: 3.136, deceleration: 3.136, lateral: Some(0.14445)))),
@@ -29,5 +35,9 @@
         (name: "hulk50", radius: 1.0, speed: 2.95, acceleration: 1000.0, range: 1.0, acquisition: 6.0, damage: 35.0, cooldown: 21, life: 500.0, priority: 10, terrain_radius: Some(0.5), loco: Some((turn: 20.16, turn_before_move: true, acceleration: 3.136, deceleration: 3.136, lateral: Some(0.14445)))),
         (name: "hulk75", radius: 1.0, speed: 2.95, acceleration: 1000.0, range: 1.0, acquisition: 6.0, damage: 35.0, cooldown: 21, life: 500.0, priority: 10, terrain_radius: Some(0.75), loco: Some((turn: 20.16, turn_before_move: true, acceleration: 3.136, deceleration: 3.136, lateral: Some(0.14445)))),
         (name: "worker", radius: 0.375, speed: 3.9375, acceleration: 1000.0, range: 0.0, acquisition: 0.0, damage: 0.0, cooldown: 0, life: 45.0, priority: 10, loco: Some((turn: 55.99, acceleration: 0.00784, deceleration: 0.00784, lateral: Some(0.14445)))),
+        (name: "wing", radius: 0.5, speed: 5.6, acceleration: 1000.0, range: 3.0, acquisition: 7.0, damage: 9.0, cooldown: 38, life: 120.0, priority: 10, air: true),
+        (name: "striker", radius: 0.25, speed: 10.5, acceleration: 1000.0, range: 2.0, acquisition: 7.0, damage: 8.0, cooldown: 54, life: 40.0, priority: 10, air: true, strafe: Some((4.0, 2.0))),
+        (name: "strider", radius: 0.625, speed: 3.15, acceleration: 1000.0, range: 0.0, acquisition: 0.0, damage: 0.0, cooldown: 0, life: 200.0, priority: 10, cliff: Some((step: 1))),
+        (name: "hopper", radius: 0.375, speed: 5.25, acceleration: 1000.0, range: 0.0, acquisition: 0.0, damage: 0.0, cooldown: 0, life: 60.0, priority: 10, cliff: Some((step: 2, jump: Some((initiate_range_up: 1.5, initiate_range_down: 0.5, max_span: 12.0, land_adjustment_up: 0.0, land_adjustment_down: 1.0, flight_speed: 0.392, pre_launch_ticks: 1, post_land_ticks: 1, move_out_ticks: 1, apex_clearance: 1.25))))),
     ],
 )

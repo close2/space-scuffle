@@ -71,6 +71,33 @@ pub fn big() -> Vec<Case> {
     vec![("big_choke", Params::none()), ("big_fog", Params::none())]
 }
 
+/// The flyer and cliff scenes of plan Amendment 18 (f) ([`super::movers`]) with their defaults,
+/// and `m_air_over_crowd` once more without its flyers (M-4). With `seed`, every scene draws its
+/// spawn jitter from it (the pre-registered test seed's once-only run, M-8).
+#[must_use]
+pub fn movers(seed: Option<u64>) -> Vec<Case> {
+    let base = |p: Params| match seed {
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "seeds are below 10^7, exact in f64"
+        )]
+        Some(s) => p.num("seed", s as f64),
+        None => p,
+    };
+    let mut out: Vec<Case> = super::movers::NAMES
+        .iter()
+        .map(|&name| (name, base(Params::none())))
+        .collect();
+    out.insert(
+        3,
+        (
+            "m_air_over_crowd",
+            base(Params::none().flag("flyers", false)),
+        ),
+    );
+    out
+}
+
 /// `run.js`'s `held(seed, k)`: `k` rounds of one drawn case per family, in family order.
 #[must_use]
 pub fn held(seed: u64, k: usize) -> Vec<Case> {

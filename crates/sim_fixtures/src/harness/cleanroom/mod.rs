@@ -4,7 +4,8 @@
 //! Plan `2026-12-20-cleanroom-movement` WP-C0 ports the acceptance input of the clean-room design
 //! (`docs/research/movement-cleanroom/DESIGN.md` §6, §7.1, §9) to the harness: the prototype's
 //! generator ([`rng`]), its unit types as a test catalog fixture ([`types`]), its scenario
-//! builders ([`scenes`]) and scene sets ([`sets`]), the world each scene is built into
+//! builders ([`scenes`], and the flyer and cliff scenes of [`movers`]) and scene sets
+//! ([`sets`]), the world each scene is built into
 //! ([`world`]) and the play that measures it ([`run`]) with the CR-§9 meter
 //! ([`super::metrics::cleanroom`]). [`run_set`] plays a set and returns its scenes' results in
 //! set order.
@@ -23,6 +24,7 @@
 //!   are refused ([`seed_allowed`]).
 
 pub mod bigmap;
+pub mod movers;
 pub mod rng;
 pub mod run;
 pub mod scenes;

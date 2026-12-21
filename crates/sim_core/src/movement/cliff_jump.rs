@@ -654,7 +654,9 @@ mod tests {
             let (kind, _) = jumper(&world)?;
             let id = world.spawn_unit(kind, PlayerId(0), at(5.5, 10.6))?;
             let entity = world.entities.get_mut(&id).ok_or("jumper")?;
-            entity.order_queue.push_back(UnitOrder::Move { target: goal });
+            entity
+                .order_queue
+                .push_back(UnitOrder::Move { target: goal });
             if funnel {
                 entity.current_funnel_waypoints = vec![goal];
             }
@@ -678,7 +680,10 @@ mod tests {
             ..policy
         };
         let mut idle = start(false)?;
-        assert!(!idle.try_begin_cliff_jump_toward(id, walker, goal)?, "not a jumper");
+        assert!(
+            !idle.try_begin_cliff_jump_toward(id, walker, goal)?,
+            "not a jumper"
+        );
         Ok(())
     }
 

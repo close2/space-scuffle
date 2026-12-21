@@ -447,7 +447,10 @@ pub fn clamp(
 }
 
 /// One body's projection out of its walls (see [`clamp`]).
-fn clamp_to_walls(body: &mut ContactBody, walls: &WallDistanceField) -> Result<(), CleanroomMathError> {
+fn clamp_to_walls(
+    body: &mut ContactBody,
+    walls: &WallDistanceField,
+) -> Result<(), CleanroomMathError> {
     for _ in 0..CLAMP_STEPS {
         let have = walls.sample(body.position);
         if have >= body.clearance {
@@ -696,7 +699,10 @@ mod tests {
         assert_eq!(bodies[2].position, at(5000, 3000), "inside: untouched");
         assert!(bodies[0].wall_hit && bodies[1].wall_hit && !bodies[2].wall_hit);
         let wide = clamp_into_rectangle(at(1000, 1000), SimScalar::from_i32(6), width, height);
-        assert_eq!(wide, SimVec2::new(SimScalar::from_i32(5), SimScalar::from_i32(3)));
+        assert_eq!(
+            wide,
+            SimVec2::new(SimScalar::from_i32(5), SimScalar::from_i32(3))
+        );
         let mut unknown = [body(4, 0, at(0, 0), CleanroomMode::Move)];
         unknown[0].terrain = 1;
         assert_eq!(

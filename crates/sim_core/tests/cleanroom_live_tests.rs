@@ -111,6 +111,9 @@ fn corner_scene(dx: i64, dy: i64) -> Scene {
             cross: None,
         },
         wall_face: None,
+        levels: Vec::new(),
+        ramps: Vec::new(),
+        map_file: None,
     }
 }
 
