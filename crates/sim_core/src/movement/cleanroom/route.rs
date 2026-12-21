@@ -561,7 +561,9 @@ impl RouteLayer {
         let goal_point = snap_into(labels, snaps, component, query.goal);
         let snapped = labels.component(lattice.nearest_point(query.goal)) != component;
         let goal = if snapped {
-            lattice.position(goal_point)
+            state
+                .walls
+                .passage_position(goal_point, query.class.clearance())
         } else {
             query.goal
         };
@@ -611,7 +613,7 @@ impl RouteLayer {
                 let target = if aim.visible {
                     aim.aim
                 } else {
-                    lattice.position(start)
+                    state.walls.passage_position(start, clearance)
                 };
                 return Ok(RouteAnswer {
                     direction: (target - query.position).normalize_or_zero(),
