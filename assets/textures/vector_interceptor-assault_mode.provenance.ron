@@ -26,7 +26,7 @@
                 keyframe_sha256: Some("c5bb7ef80a569d1c283141c9d7d87a5d5bae923919527751cfb7b054ba3d3a35"),
                 last_frame_sha256: Some("c5bb7ef80a569d1c283141c9d7d87a5d5bae923919527751cfb7b054ba3d3a35"),
                 style_version: Some("g3"),
-                ledger_line: Some(2257),
+                ledger_line: Some(2383),
             ),
             bar_rgb: None,
             seam: Some((
@@ -103,7 +103,7 @@
                 keyframe_sha256: Some("c5bb7ef80a569d1c283141c9d7d87a5d5bae923919527751cfb7b054ba3d3a35"),
                 last_frame_sha256: Some("c5bb7ef80a569d1c283141c9d7d87a5d5bae923919527751cfb7b054ba3d3a35"),
                 style_version: Some("g3"),
-                ledger_line: Some(2258),
+                ledger_line: Some(2384),
             ),
             bar_rgb: None,
             seam: Some((
@@ -180,7 +180,7 @@
                 keyframe_sha256: Some("c5bb7ef80a569d1c283141c9d7d87a5d5bae923919527751cfb7b054ba3d3a35"),
                 last_frame_sha256: Some("c5bb7ef80a569d1c283141c9d7d87a5d5bae923919527751cfb7b054ba3d3a35"),
                 style_version: Some("g3"),
-                ledger_line: Some(2259),
+                ledger_line: Some(2385),
             ),
             bar_rgb: None,
             decode: Some((
@@ -259,7 +259,7 @@
                 keyframe_sha256: Some("c01f65bff4fd0901d9dca34939f743b94a789de97f9a0ea6f337cc43cda5da0e"),
                 last_frame_sha256: Some("c5bb7ef80a569d1c283141c9d7d87a5d5bae923919527751cfb7b054ba3d3a35"),
                 style_version: Some("g3"),
-                ledger_line: Some(2260),
+                ledger_line: Some(2386),
             ),
             bar_rgb: None,
             decode: Some((
@@ -346,7 +346,7 @@
                 keyframe_sha256: Some("c5bb7ef80a569d1c283141c9d7d87a5d5bae923919527751cfb7b054ba3d3a35"),
                 last_frame_sha256: Some("c01f65bff4fd0901d9dca34939f743b94a789de97f9a0ea6f337cc43cda5da0e"),
                 style_version: Some("g3"),
-                ledger_line: Some(2261),
+                ledger_line: Some(2387),
             ),
             bar_rgb: None,
             decode: Some((
