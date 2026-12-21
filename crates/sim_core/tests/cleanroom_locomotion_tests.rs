@@ -12,7 +12,8 @@
 //! - the `turn_before_move` gate: such a walker facing away from its goal turns in place before
 //!   it steps, its hull turning at most its stationary rate per tick while it stands;
 //! - the terrain / collision radius split (Amendment 11 (c)): through the harness's `t_mixed`
-//!   scene, a big body takes a gap its terrain radius fits and goes round one it does not.
+//!   scene, a big body takes a gap its terrain radius fits, exactly or with room to spare, and
+//!   goes round one it does not (Amendment 17, B-414: exact fits pass).
 //!
 //! # How it fits
 //! The pure limits are unit-tested in `movement/cleanroom/locomotion.rs` and the bound in
@@ -268,10 +269,11 @@ fn a_turn_before_move_walker_turns_in_place_before_it_steps() -> TestResult {
 }
 
 /// Amendment 11 (c) in Rust (Amendment 13 (b), W-6): in `t_mixed`, a big body whose terrain
-/// radius fits the gap with room to spare takes it, and one whose terrain radius exceeds the
-/// gap's half-width goes round; all arrive. The scene's walls lie on quarter cells, so the gaps
-/// 1.4, 1.8 and 1.0 are 1.5, 2.0 and 1.0 wide. A terrain radius exactly equal to the half-width
-/// is B-414's case and is not pinned here.
+/// radius fits the gap takes it, and one whose terrain radius exceeds the gap's half-width goes
+/// round; all arrive. The scene's walls lie on quarter cells, so the gaps 1.4, 1.8 and 1.0 are
+/// 1.5, 2.0 and 1.0 wide. `hulk75` at 1.4 (0.75 of 0.75) and `brute` at 1.8 (1.0 of 1.0) are
+/// exact fits: they pass (Amendment 17, B-414, whose bodies stood in the gap before the
+/// standoff yield).
 #[test]
 fn big_bodies_take_the_gaps_their_terrain_radius_fits() -> TestResult {
     use sim_fixtures::harness::cleanroom::run_set;
@@ -283,13 +285,15 @@ fn big_bodies_take_the_gaps_their_terrain_radius_fits() -> TestResult {
         case(1.8, "hulk75"),
         case(1.4, "brute"),
         case(1.0, "hulk75"),
+        case(1.4, "hulk75"),
+        case(1.8, "brute"),
     ];
     let results = run_set(&cases, 2, &options)?;
     let went_round: Vec<f64> = results
         .iter()
         .map(|r| r.check("bigWentAround").unwrap_or(f64::NAN))
         .collect();
-    assert_eq!(went_round, [0.0, 0.0, 4.0, 4.0]);
+    assert_eq!(went_round, [0.0, 0.0, 4.0, 4.0, 0.0, 0.0]);
     for r in &results {
         assert_eq!(r.text("small"), Some("10/10"), "{}", r.line());
         assert_eq!(r.text("big"), Some("4/4"), "{}", r.line());

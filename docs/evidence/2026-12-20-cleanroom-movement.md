@@ -1247,3 +1247,81 @@ FAILS: none
 # bars (catalog)
 | 9700005 | 0.96 · 3 · 0.262 · 102.58 (4.04) · 284/2479 | 8 · 6.46 · 301 · 133.0 · 0.019 · 0.284 · 69 | 0 · 0.39 · 3 | 0.73 · 3 | 0.32 · 2 | 1.129 · 0.000 |
 ```
+
+## 5. B-414 and B-415 against Amendment 17 (c) (branch `cleanroom-wp10`, frozen build `324f0343`)
+
+Every set ran once per arm with the release harness of `324f0343` (`movement_harness` example, `--jobs 4`). The
+reference is WP-C6's frozen build `bad96626` (§4). Raw lines: `~/scratch/cleanroom-wp10/r1`.
+
+### 5.1 X-1: `p23`'s `t_mixed` cases (gaps 1.5 and 2.0 on the quarter lattice)
+
+```
+# off
+t_mixed {"gap":1.4,"big":"hulk50"} ticks=391 timedOut=false rev=15 revMax=4 flips=36
+t_mixed {"gap":1.8,"big":"hulk75"} ticks=384 timedOut=false rev=7 revMax=2 flips=43
+t_mixed {"gap":1.4,"big":"hulk75"} ticks=452 timedOut=false rev=8 revMax=3 flips=28
+t_mixed {"gap":1.8,"big":"brute"} ticks=443 timedOut=false rev=9 revMax=3 flips=31
+t_mixed cases=4 incomplete=0 rev/1k=1.67 revMax=4 flips/1k=5.90 wall/1k=45.6 stuck/1k=32.8 maxOv=0.458 ovBig=42 enemyOv=0.000 wallPen=0.024 pushedOut=0 holdMoved=0.0000
+# catalog
+t_mixed {"gap":1.4,"big":"hulk50"} ticks=517 timedOut=false rev=34 revMax=7 flips=71
+t_mixed {"gap":1.8,"big":"hulk75"} ticks=420 timedOut=false rev=8 revMax=3 flips=53
+t_mixed {"gap":1.4,"big":"hulk75"} ticks=424 timedOut=false rev=13 revMax=7 flips=21
+t_mixed {"gap":1.8,"big":"brute"} ticks=462 timedOut=false rev=11 revMax=3 flips=37
+t_mixed cases=4 incomplete=0 rev/1k=2.59 revMax=7 flips/1k=7.13 wall/1k=42.7 stuck/1k=50.5 maxOv=0.472 ovBig=96 enemyOv=0.000 wallPen=0.023 pushedOut=0 holdMoved=0.0000
+```
+
+All 14 units arrive in every case of both arms. `bigWentAround` is 0 in all eight, `small` 10/10 and `big` 4/4, and
+`wallPen` is 0.022–0.024. **Pass.** Under `bad96626` the exact fits `hulk75` at 1.4 (`--loco off`) and `brute` at
+1.8 (catalog) timed out at 1,200 ticks with 2 of 4 bigs through. Reported, not gating: the catalog arm's `hulk50` at
+1.4 takes 517 ticks against 456 (rev 18 → 34), its `hulk75` at 1.8 takes 420 against 481, and `t_mixed`'s family
+maxOv is 0.472 (catalog) and 0.458 (baseline) against 0.358 before. The bigs now squeeze into the gap one after
+another instead of standing.
+
+### 5.2 X-2: no regression against `bad96626`
+
+Outside the surround family (WP-C7's, report only), every case line of `dev` and the five validation sets is byte
+for byte WP-C6's, in the baseline, the catalog and the split arm. `tricky` is identical in both arms. In `p23`
+only the `t_mixed` lines changed. So no case is newly incomplete, the worst tick ratio is 1.00, and the sums equal
+§4.2's:
+
+```
+baseline: choke rev/1k 0.530 flips/1k 0.534 | headon 0.660 2.618 | fog 0.512 0.347 | blocked, unreach 0 0
+catalog:  choke rev/1k 0.536 flips/1k 0.536 | headon 0.649 2.662 | fog 0.546 0.364 | blocked, unreach 0 0
+```
+
+Every Amendment 6 (a) bar holds per set under catalog and under split (the bars script of §4.3; the choke flow per case
+is at least 0.919× the prototype under catalog and 0.938× under split). **Pass.**
+
+### 5.3 X-3: W-5 re-judged
+
+`tricky` is unchanged from §4.4, so W-5's one miss stands: `t_xcross {"n":12,"typeB":"brute"}` worst unit 1 → 5
+reversals (cap 4), 420 → 437 ticks. The standoff yield does not reach the turn-before-move gate's cause.
+
+### 5.4 Surround (report only) and B-420
+
+Surround moves both ways across the sets: in `dev`, rev/1k 6.65 → 6.23 and the incomplete count is unchanged.
+Across the validation sets the per-case worst units fall in 20 of 33 changed cases. The outlier is
+`surround {"n":44,"m":8,"sp":4.4976,"type":"runner","seed":576920}` (seed 9,600,002, catalog and split), with a
+worst unit of 42 → 218. The trace (`zz_diag_surround.rs` in the scratch directory, not committed) shows unit 13
+pursuing its attack target in `Move` mode from tick 436 to the limit. Its route direction alternates every tick
+between (−0.99, −0.15) and (0.99, −0.12), and it steps ±0.165 a tick. It never waits, so the yield is not involved
+directly: the crowd's layout changed, and the unit landed in a pursuit flip that WP-C6's line already shows at a
+worst of 42. Recorded as **B-420** (pursuit approach, WP-C7).
+
+### 5.5 X-4: test seed 9,700,200 (run once on `324f0343`, `--test-seed-once 324f0343`; nothing changed afterwards)
+
+```
+# W-1 sums over held-9700200
+  blocked    rev/1k 0.000->0.000  flips/1k 0.000->0.000  pass
+  choke      rev/1k 0.704->0.703  flips/1k 0.807->0.786  pass
+  headon     rev/1k 0.618->0.646  flips/1k 1.535->1.570  pass
+  unreach    rev/1k 0.000->0.000  flips/1k 0.000->0.000  pass
+  fog        rev/1k 0.830->0.855  flips/1k 0.403->0.403  pass
+FAILS: none
+worst tick ratio 1.02 (headon {"n":21,"cross":true,"cols":5,"type":"runner","typeB":"blade","seed":221375})
+bars(catalog): | 9700200 | 0.70 · 3 · 0.272 · 125.32 (6.18) · 263/1698 | 8 · 6.35 · 286 · 140.7 · 0.000 · 0.281 · 49 | 0 · 0.35 · 5 | 0.65 · 4 | 0.86 · 4 | 1.060 · 0.000 |
+```
+
+W-1 passes on that set's sums, W-2 passes (no non-surround case incomplete in either arm) and W-3 passes (worst 1.02×).
+W-4 passes: choke rev/1k 0.70 ≤ 1.0, worst 3 ≤ 5, maxOv 0.272 ≤ 0.45; head-on 0 incomplete, 0.35, worst 5; fog and
+blocked within their bars. The prototype has no flow reference on test seeds.

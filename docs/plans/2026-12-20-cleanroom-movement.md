@@ -1386,3 +1386,21 @@ seeds (20261219, 9,600,001–9,600,004), `tricky` and `p23`. Each set runs once 
   nothing is changed afterwards.
 - **Stop rule.** A miss of X-1 or X-2 is recorded with its trace, nothing is tuned, and Q0268 asks the owner. Its
   default is to accept a miss that is a measured matchup or noise effect, and to keep B-414 open for a stall.
+
+### (d) Verdict (frozen build `324f0343`; evidence §5)
+
+**X-1, X-2 and X-4 pass; X-3 repeats W-5's one miss**, which this fix does not target. B-414 and B-415 are fixed.
+`Cleanroom` is still not the default.
+
+- **X-1:** all four `t_mixed` cases arrive 14 of 14 in both arms with `bigWentAround` 0, the two exact fits included.
+  `wallPen` is ≤ 0.024. The go-round cases stay pinned, and `cleanroom_locomotion_tests.rs` now also pins the two
+  exact fits as passing.
+- **X-2:** outside surround, every line of `dev`, the validation sets and `tricky` equals WP-C6's in all three arms.
+  The sums equal Amendment 13 (b)'s and every Amendment 6 (a) bar holds.
+- **X-3:** `t_xcross {"n":12,"typeB":"brute"}` worst unit 5 (cap 4), as in Amendment 13 (b). Q0264 (a) still
+  covers it.
+- **X-4** (test seed 9,700,200, once): W-1 to W-4 pass, worst tick ratio 1.02.
+- **Surround** (report only) moves both ways. One case's worst unit rises 42 → 218: a pursuit route that flips
+  direction every tick, not a yield. Recorded as **B-420** for WP-C7.
+- `golden_replay_cleanroom` does not move (every golden replay passes unchanged). No question is needed: the stop
+  rule did not fire, so Q0268 stays unused. Next test seed: 9,700,201.
