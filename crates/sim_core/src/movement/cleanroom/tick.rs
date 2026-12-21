@@ -806,6 +806,7 @@ fn steer_unit(unit: &Unit) -> SteerUnit {
         class: unit.body.class,
         position: unit.body.position,
         radius: unit.body.radius,
+        push_priority: unit.body.push_priority,
         clearance: unit.class.clearance(),
         max_speed: unit.max_speed,
         direction: SimVec2::X_AXIS,
