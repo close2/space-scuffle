@@ -901,8 +901,7 @@ fn follow(
     if let Some(anchor) = joined_rest(world, ws, unit, bodies, target) {
         return Ok(rest(anchor));
     }
-    ws.members.clear();
-    let answer = route_to(ws, unit, target_at, None)?;
+    let answer = route_to(ws, unit, target_at, None, |_| {})?;
     if answer.remaining <= TRAVEL_STOP {
         return Ok(rest(target_at));
     }
