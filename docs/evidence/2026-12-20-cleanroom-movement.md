@@ -2030,7 +2030,14 @@ A frozen chase is a unit that, for at least 55 consecutive ticks:
 - has its target, or itself, beyond the 21-unit leash from where the chase began;
 - does not move.
 
-The control is `Horizon`. Figures: see C8c.6 (written once the measurement ends).
+The control is `Horizon`. A unit packed in the ring round its target is excluded: it must stand more than 3 units from the target. In the first meter, without that condition, `Cleanroom`'s 24 standing chases in 8 scenes were all such attackers (traced scene 114: 0.8–3.0 from the target, touching friends).
+
+| Pipeline | Idle scenes | Frozen chases | Scenes | Longest |
+|---|---:|---:|---:|---:|
+| `Horizon` | 200 | 218 | 69 | 585 ticks |
+| `Cleanroom` | 200 | **3** | **3** (127, 338, 481) | 375 ticks |
+
+The meter has no open-ring condition, so under `Horizon` it reads 218 where the row's classifier read 21 in 9 scenes. It does not isolate the row's mechanism, and **B-400 is not decided here**. `Cleanroom` has no counterpart of that mechanism: a `Horizon` stand returns before the step stage that holds the leash give-up. Under `Cleanroom` the leash is checked in the order tick, before any step (`end_leashed_chase`), and measures the unit's own distance from where the chase began. The reading round traces the three `Cleanroom` scenes. Each is a chaser either boxed short of an enemy, which is the 5.0.14 behaviour, or standing with an open way, which is B-400. The row is written from that trace (provisional).
 
 ### C8c.5 The local-movement rows: the queued run (provisional)
 

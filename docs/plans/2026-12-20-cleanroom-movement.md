@@ -2865,7 +2865,7 @@ apart from WP-C8b's, which runs beside it. Test-support and tests only, per (d)'
   B-154 as a minor deviation of the accepted design.
 - **A24-C8c-3. B-420 closed** on WP-C8a's measurement (§15.5).
 - **A24-C8c-4. B-400** has its own reproduction, `cleanroom_frozen_chase_tests.rs`: the first 200 idle
-  `enemy-press` scenes, with `Horizon` as the control (C8c.4). The figures and the row are in evidence C8c.6.
+  `enemy-press` scenes, with `Horizon` as the control (C8c.4). It finds 3 standing chases in 3 of 200 scenes under `Cleanroom`, against 218 in 69 under `Horizon`. The meter is broader than the row's classifier, so the row waits for a trace of the three scenes (the reading round).
 - **A24-C8c-5. The other 17 local-movement rows** need long runs: the harness 1–1,000 under both pipelines, the
   showcase's nine seeds and the 20-run matrix in arms H and C. These are queued as `ss-run-cleanroom-c8c`
   (`~/scratch/cleanroom-c8c/RUN.sh`, resumable per step, done marker `run/done`). The reading round writes their
