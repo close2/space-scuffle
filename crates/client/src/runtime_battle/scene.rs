@@ -30,13 +30,16 @@ use crate::terrain::{
 };
 use crate::{LabState, LabTab, ResolvedAssetsRoot, SelectionState};
 use asset_baker::TerrainThemeError;
+use bevy::asset::{AssetLoadError, LoadState};
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
+use sim_core::movement::MovementInvariant;
 use sim_core::SimWorld;
 use sim_map::ResourceKind;
 use sim_types::{PlayerId, SimVec2};
 use std::collections::BTreeMap;
 use std::path::Path;
+use std::sync::Arc;
 
 type BattleEffectFilter = Or<(
     With<crate::vfx::ProjectileVisual>,
@@ -343,6 +346,9 @@ pub enum BattlePrepareError {
     /// A base has no legal approach.
     #[error("{0}")]
     Approaches(#[source] BattleLoadError),
+    /// The routes over the map could not be laid out.
+    #[error("{0}")]
+    Routes(#[source] MovementInvariant),
     /// The session could not be prepared.
     #[error("{0}")]
     Session(#[source] PipelineError),
@@ -360,6 +366,7 @@ impl BattlePrepareError {
         match self {
             Self::World(_) => "Battle initialization",
             Self::Approaches(_) => "Battle approach validation",
+            Self::Routes(_) => "Battle route preparation",
             Self::Session(_) => "Battle pipeline preparation",
             Self::Terrain(_) => "Battle terrain initialization",
             Self::Doodads(_) => "Battle doodad initialization",
@@ -405,6 +412,8 @@ impl BattleLooks<'_> {
 pub(crate) enum PreparedStep<'a> {
     /// The starting world exists.
     World(&'a SimWorld),
+    /// The world's routes over the map are laid out.
+    Routes,
     /// The terrain is ready.
     Terrain,
     /// The doodads are.
@@ -415,6 +424,7 @@ impl std::fmt::Display for PreparedStep<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
             Self::World(_) => "world",
+            Self::Routes => "routes",
             Self::Terrain => "terrain",
             Self::Doodads => "doodads",
         })
@@ -435,7 +445,7 @@ pub(crate) struct PreparedBattle {
 
 impl PreparedBattle {
     /// How many steps [`Self::prepare`] reports.
-    pub(crate) const STEPS: usize = 3;
+    pub(crate) const STEPS: usize = 4;
 
     /// Prepares the battle `definition` describes as session `generation`, with the textures of
     /// `kept` that fit it, which is asked for once the world is built. Images go to `images`, and `step_done` is told each finished step.
@@ -463,6 +473,11 @@ impl PreparedBattle {
             .map_err(BattlePrepareError::Session)?
             .with_opponents(definition.start_opponents());
         step_done(PreparedStep::World(&world));
+        // The first tick would lay them out otherwise, and stop the window for it.
+        world
+            .prepare_movement()
+            .map_err(BattlePrepareError::Routes)?;
+        step_done(PreparedStep::Routes);
         let mut kept = kept();
         let plan = TerrainPlan {
             theme: &definition.theme,
@@ -514,6 +529,32 @@ pub struct BattleStage<'w, 's> {
 }
 
 impl BattleStage<'_, '_> {
+    /// Begins loading the pictures of the map objects `visuals` describes, or takes up what is
+    /// loaded already.
+    pub(crate) fn load_map_sprites(&self, visuals: &super::MapVisualCatalog) -> [Handle<Image>; 3] {
+        [&visuals.mineral, &visuals.gas, &visuals.watchtower]
+            .map(|visual| self.asset_server.load(visual.sprite.clone()))
+    }
+
+    /// Whether all of `sprites` are loaded.
+    ///
+    /// # Errors
+    /// The first one that cannot be loaded.
+    pub(crate) fn has_sprites(
+        &self,
+        sprites: &[Handle<Image>],
+    ) -> Result<bool, Arc<AssetLoadError>> {
+        let mut loaded = true;
+        for sprite in sprites {
+            match self.asset_server.load_state(sprite) {
+                LoadState::Loaded => {}
+                LoadState::Failed(error) => return Err(error),
+                LoadState::NotLoaded | LoadState::Loading => loaded = false,
+            }
+        }
+        Ok(loaded)
+    }
+
     /// The image assets.
     pub(crate) fn images(&mut self) -> &mut Assets<Image> {
         &mut self.images

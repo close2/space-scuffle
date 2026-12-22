@@ -55,7 +55,7 @@ pub mod snapshot;
 pub mod steer;
 pub(crate) mod tick;
 
-pub(crate) use tick::{resolve_contact, step};
+pub(crate) use tick::{prepare_ahead, resolve_contact, step};
 
 use sim_types::EntityId;
 use thiserror::Error;

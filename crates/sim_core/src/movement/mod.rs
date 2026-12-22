@@ -388,8 +388,9 @@ pub(crate) struct MovementWorkspace {
     /// nothing. Empty under the other pipelines. Not hashed: a function of hashed state.
     pub(crate) cleanroom_snapshot: cleanroom::snapshot::CleanroomSnapshot,
     /// The clean-room pipeline's workspace (plan `2026-12-20-cleanroom-movement` WP-C5): the
-    /// route layer and true walls, built lazily on the first `Cleanroom` tick so other pipelines
-    /// pay nothing, and the per-tick scratch. Not hashed (`cleanroom::tick`, A9-6).
+    /// route layer and true walls, built on the first `Cleanroom` tick or ahead of it
+    /// (`SimWorld::prepare_movement`) so other pipelines pay nothing, and the per-tick scratch.
+    /// Not hashed (`cleanroom::tick`, A9-6).
     pub(crate) cleanroom: cleanroom::tick::CleanroomWorkspace,
 }
 

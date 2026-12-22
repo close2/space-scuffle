@@ -264,6 +264,45 @@ impl SimWorld {
     }
 }
 
+/// Builds the workspace of `world` ahead of its first tick ([`SimWorld::prepare_movement`]).
+///
+/// It is the build [`step`] begins with, on the state before the tick instead of the one its
+/// earlier phases leave. What those change is brought up to date as between any two ticks: walls by
+/// the map's revisions, mined-out nodes by their count, and new players and cliff movers by presence.
+pub(crate) fn prepare_ahead(world: &mut SimWorld) -> Result<(), CleanroomError> {
+    let mut ws = std::mem::take(&mut world.movement.cleanroom);
+    let result = prepare(world, &mut ws).and_then(|()| foresee_beliefs(world, &mut ws));
+    world.movement.cleanroom = ws;
+    result
+}
+
+/// Works out the routes that follow from what every player will know on the first tick, as far as it
+/// can be told: its own structures.
+fn foresee_beliefs(world: &SimWorld, ws: &mut CleanroomWorkspace) -> Result<(), CleanroomError> {
+    let width = world.map.width() as usize;
+    for player in 0..players_present(world) {
+        let mut known = vec![false; width * world.map.height() as usize];
+        for structure in world.map.ground_blocking_structures() {
+            let owner = world.entities.get(&structure.id).map(|entity| entity.owner);
+            if owner != Some(PlayerId(player)) {
+                continue;
+            }
+            for (x, y) in cells_of(&structure.footprint()) {
+                if let Some(cell) = known.get_mut(y as usize * width + x as usize) {
+                    *cell = true;
+                }
+            }
+        }
+        let layers = ws.route.iter_mut();
+        for route in layers.chain(ws.cliff_routes.iter_mut().map(|route| &mut route.layer)) {
+            route.foresee_belief(player, |belief| {
+                update_one_belief(belief, world, &known, width);
+            })?;
+        }
+    }
+    Ok(())
+}
+
 /// What phase one of a unit's decision (intent and route) left for phase two.
 #[derive(Debug, Clone, Copy)]
 enum Decision {

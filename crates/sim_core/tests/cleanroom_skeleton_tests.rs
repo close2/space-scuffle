@@ -13,6 +13,7 @@
 //!   stood there is never moved, whichever has the higher id (owner answer Q0265);
 //! - every unit is created with the default clean-room memory, and the memory is part of the
 //!   world checksum (one changed field changes it);
+//! - a world whose movement was prepared ahead of its first tick ticks like one that was not;
 //! - a world under the shipped pipeline reports no clean-room diagnostic.
 //!
 //! # How it fits
@@ -27,8 +28,9 @@ use sim_core::movement::cleanroom::memory::{CleanroomMemory, CleanroomMode};
 use sim_core::movement::cleanroom::snapshot::CleanroomSnapshot;
 use sim_core::movement::cleanroom::CleanroomError;
 use sim_core::movement::MovementInvariant;
+use sim_core::scenario::ScenarioManifest;
 use sim_core::{SimWorld, SimulationDiagnostic, UnitArchetype};
-use sim_map::{CliffLevel, GameMap, MapCell};
+use sim_map::{CliffLevel, GameMap, MapCell, MapFile};
 use sim_types::{
     EntityId, MoverType, PlayerCommand, PlayerId, SimScalar, SimVec2, Tick, TickBundle, UnitOrder,
 };
@@ -282,5 +284,56 @@ fn units_start_with_the_default_memory_and_the_checksum_covers_it() -> TestResul
     let entity = world.entities.get_mut(&ids[0]).ok_or("spawned")?;
     entity.cleanroom.retarget_ticks = 0;
     assert_eq!(world.compute_checksum(), plain);
+    Ok(())
+}
+
+/// `SimWorld::prepare_movement` only moves the work of the first tick: with every unit walking to
+/// the other side of the shipped map, each tick's checksum is that of a world not prepared.
+#[test]
+fn preparing_the_movement_ahead_changes_no_tick() -> TestResult {
+    let doc = MapFile::from_ron_str(include_str!("../../../assets/maps/sunken_quarry.scmap.ron"))?
+        .decode()?;
+    let players =
+        ScenarioManifest::from_ron_str(include_str!("../../../assets/scenarios/skirmish.ron"))?
+            .players;
+    let loadouts = sim_fixtures::shipped_loadouts();
+    let build = || sim_fixtures::scenario_world(&doc, &loadouts, &players, 7);
+    let (mut plain, mut prepared) = (build()?, build()?);
+    prepared.prepare_movement()?;
+    assert_eq!(prepared.compute_checksum(), plain.compute_checksum());
+    let far = |unit: &sim_core::Entity| {
+        let mirrored = |size: u32, at: SimScalar| SimScalar::from_num(size) - at;
+        SimVec2::new(
+            mirrored(doc.width, unit.position.x),
+            mirrored(doc.height, unit.position.y),
+        )
+    };
+    let commands: Vec<_> = plain
+        .entities
+        .values()
+        .filter(|unit| !unit.is_immobile)
+        .map(|unit| PlayerCommand {
+            player_id: unit.owner,
+            entities: vec![unit.id],
+            order: UnitOrder::AttackMove { target: far(unit) },
+            queue: false,
+        })
+        .collect();
+    for number in 1..=200 {
+        let orders = if number == 1 {
+            commands.clone()
+        } else {
+            Vec::new()
+        };
+        for world in [&mut plain, &mut prepared] {
+            tick(world, number, orders.clone());
+            assert_eq!(cleanroom_errors(world), []);
+        }
+        assert_eq!(
+            prepared.last_checksum(),
+            plain.last_checksum(),
+            "tick {number}"
+        );
+    }
     Ok(())
 }
