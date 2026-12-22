@@ -62,6 +62,8 @@ pub struct OpponentScript {
     pub army: Vec<ScriptShare>,
     /// What to do about bases that are lost.
     pub expansion: ExpansionPlan,
+    /// When workers fight.
+    pub militia: MilitiaPlan,
     /// When and how to fight.
     pub attack: AttackPlan,
 }
@@ -104,6 +106,20 @@ pub struct ExpansionPlan {
     pub retake_ticks: u32,
     /// Losses after which a field is given up for the rest of the match; at least 1.
     pub attempts: u32,
+}
+
+/// When workers leave the minerals to fight, for want of an army.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MilitiaPlan {
+    /// How strong the workers called up are together, in per cent of the intruders.
+    pub strength_percent: u32,
+    /// The most workers risked against fighters, in per cent of those within `reach`.
+    pub most_percent: u32,
+    /// Distance from the intruders, in cells, from which workers are called.
+    pub reach: u32,
+    /// Ticks for which a lone gatherer that hurt something is fought.
+    pub grudge_ticks: u32,
 }
 
 /// When waves leave, when they turn back, and how far the base is defended.
@@ -223,6 +239,10 @@ pub struct Strategy {
     pub army: Vec<Share>,
     /// What to do about bases that are lost.
     pub expansion: ExpansionPlan,
+    /// When workers fight.
+    pub militia: MilitiaPlan,
+    /// [`MilitiaPlan::reach`] in world units.
+    pub militia_reach: SimScalar,
     /// The most army supply to train.
     pub army_supply: Supply,
     /// The tick before which no wave leaves.
@@ -294,6 +314,8 @@ impl OpponentScript {
             goals,
             army,
             expansion: self.expansion,
+            militia: self.militia,
+            militia_reach: cells("militia.reach", self.militia.reach)?,
             army_supply: Supply::MAX,
             first_wave_tick: 0,
             attack: self.attack,
@@ -314,6 +336,11 @@ impl OpponentScript {
             ("army", !self.army.is_empty()),
             ("army.share", self.army.iter().all(|entry| entry.share > 0)),
             ("expansion.attempts", self.expansion.attempts > 0),
+            (
+                "militia.strength_percent",
+                self.militia.strength_percent >= 100,
+            ),
+            ("militia.most_percent", self.militia.most_percent <= 100),
             ("attack.first_wave", self.attack.first_wave > 0),
             (
                 "attack.largest_wave",

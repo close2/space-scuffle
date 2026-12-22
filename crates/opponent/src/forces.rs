@@ -11,6 +11,7 @@
 use crate::script::{is_fighter, Strategy};
 use crate::sight::{footprint, Sight};
 use crate::turn::Turn;
+use sim_core::UnitArchetype;
 use sim_types::{EntityId, SeenUnitView, SimVec2, Supply};
 
 /// Minerals and gas together that weigh as much as half a supply: basic units cost 50 a supply.
@@ -67,6 +68,21 @@ pub(crate) fn seen_strength<'u>(
         })
     });
     Supply::from_halves(halves.fold(0, u32::saturating_add))
+}
+
+/// What `archetype` is worth in a small fight: the root of its hit points and shields times its
+/// damage in a thousand ticks. By Lanchester's square law those of a group add up, so it compares
+/// a few units of different kinds better than supply does. 0 for the unarmed.
+pub(crate) fn might(archetype: &UnitArchetype) -> u64 {
+    let weapon = archetype.ground_weapon.as_ref();
+    let Some(weapon) = weapon.or(archetype.weapon.as_ref()) else {
+        return 0;
+    };
+    let life = archetype.max_hp.saturating_add(archetype.max_shields);
+    let strike =
+        u64::from(weapon.base_damage.saturating_to_u32()) * u64::from(weapon.attacks_count);
+    let rate = strike * 1_000 / u64::from(weapon.period_ticks.max(1));
+    (u64::from(life.saturating_to_u32()) * rate).isqrt()
 }
 
 /// Whether `ours` is more than `percent` per cent of `theirs`.

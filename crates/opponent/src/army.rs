@@ -16,7 +16,7 @@
 
 use crate::building::{morph, produce};
 use crate::economy::base_nodes;
-use crate::forces::{fighters, seen_strength, strength_of, threats, Fighter};
+use crate::forces::{fighters, seen_strength, strength_of, Fighter};
 use crate::ground::Ground;
 use crate::script::{is_fighter, Recipe, Strategy};
 use crate::search::Search;
@@ -26,7 +26,7 @@ use crate::wave::{Wave, NEAR};
 use rand::Rng;
 use rand_chacha::ChaCha8Rng;
 use sim_types::{EntityId, ResourceKind, SeenUnitView, SimScalar, SimVec2, Supply, UnitOrder};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 /// How far from a base's centre the army gathers, world units.
 const GATHER_DISTANCE: SimScalar = SimScalar::from_i32(9);
@@ -60,8 +60,6 @@ pub(crate) struct Army {
     post: SimVec2,
     /// Whether armed enemies were near an own structure at the last decision.
     pressed: bool,
-    /// The threats in sight, each with the tick it was first seen.
-    noticed: BTreeMap<EntityId, u32>,
     /// The tick since which the wave has faced too much.
     outmatched_since: Option<u32>,
 }
@@ -84,7 +82,6 @@ impl Army {
             search: Search::new(starts),
             post: home,
             pressed: false,
-            noticed: BTreeMap::new(),
             outmatched_since: None,
         }
     }
@@ -99,13 +96,14 @@ impl Army {
         self.waves
     }
 
-    /// Orders every fighter for this decision. In a `last_stand` ([`is_last_stand`]) the workers
+    /// Orders every fighter for this decision. `threats` are the enemies at home it knows of. In a `last_stand` ([`is_last_stand`]) the workers
     /// are the army.
     pub fn command(
         &mut self,
         turn: &mut Turn<'_, '_>,
         strategy: &Strategy,
         ground: &Ground,
+        threats: &[SeenUnitView],
         last_stand: bool,
         rng: &mut ChaCha8Rng,
     ) {
@@ -119,10 +117,9 @@ impl Army {
         });
         self.post = foremost.unwrap_or(self.post);
         let rally = self.rally(turn.sight, self.post);
-        let threats = self.notice(turn.sight, strategy);
-        self.pressed = !seen_strength(turn.sight, &threats).is_zero();
+        self.pressed = !seen_strength(turn.sight, threats).is_zero();
 
-        self.recall(turn, &fighters, &threats);
+        self.recall(turn, &fighters, threats);
         let is_final = is_mined_out(turn);
         if !is_final {
             self.turn_back(turn, strategy, &fighters, rally);
@@ -135,28 +132,12 @@ impl Army {
             .iter()
             .map(|fighter| fighter.entity)
             .collect();
-        match nearest(&threats, self.post) {
+        match nearest(threats, self.post) {
             Some(enemy) => advance(turn, &home, enemy.position),
             None => gather(turn, &home, rally),
         }
         self.wave
             .lead(turn, strategy, ground, &mut self.search, &fighters);
-    }
-
-    /// The threats that have been in sight for the script's `reaction_ticks`.
-    fn notice(&mut self, sight: Sight<'_>, strategy: &Strategy) -> Vec<SeenUnitView> {
-        let now = sight.view.tick.0;
-        let mut threats = threats(sight, strategy);
-        let first_seen = |unit: &SeenUnitView| self.noticed.get(&unit.entity).copied();
-        self.noticed = threats
-            .iter()
-            .map(|unit| (unit.entity, first_seen(unit).unwrap_or(now)))
-            .collect();
-        threats.retain(|unit| {
-            let since = self.noticed.get(&unit.entity).copied().unwrap_or(now);
-            now.saturating_sub(since) >= strategy.reaction_ticks
-        });
-        threats
     }
 
     /// The fighters that are not out with the wave.

@@ -45,6 +45,12 @@
         retake_ticks: 3000,
         attempts: 2,
     ),
+    militia: (
+        strength_percent: 150,
+        most_percent: 60,
+        reach: 24,
+        grudge_ticks: 250,
+    ),
     attack: (
         first_wave: 16,
         wave_growth: 10,

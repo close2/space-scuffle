@@ -112,6 +112,11 @@ impl<'a, 'c> Turn<'a, 'c> {
         });
     }
 
+    /// Marks `entity` busy without an order: it goes on with what it does.
+    pub fn hold(&mut self, entity: EntityId) {
+        self.busy.insert(entity);
+    }
+
     /// Whether `unit` takes orders and got none in this decision.
     pub fn is_free(&self, unit: &OwnUnitView) -> bool {
         unit.commandable && !self.busy.contains(&unit.entity)

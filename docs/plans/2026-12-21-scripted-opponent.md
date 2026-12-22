@@ -48,6 +48,11 @@ tick. The screen that picks factions and maps is another branch's.
   recalled. A wave that has shrunk under the script's share and faces a stronger enemy goes home.
 - **D-8a, recovery.** Under `rebuild_workers` the next worker is paid for before supply, goals and army. A last hall that
   fell is raised again before anything else, and without a hall nothing is saved for: no more money will come in.
+- **D-8b, militia.** Armed intruders that the fighters near them do not outweigh are met by workers, `strength_percent`
+  of the intruders' worth (the root of life times damage, `forces::might`), called from within `reach`. Against fighters
+  at most `most_percent` of those workers are risked; against workers all may come, for that fight decides the match,
+  and replacements for the fallen are paid for first. A lone worker calls nobody unless something was hurt in the last
+  `grudge_ticks`. Whoever is out returns to mining when no intruder is within `defend_radius` of a structure.
 - **D-9, cadence.** The brain decides every `decision_ticks` (script), offset by slot, so its cost is not paid every
   tick and its speed is human. On other ticks it does no work.
 - **D-10, scenario field.** `opponents: [(player_slot: 1, script: "opponents/standard_automaton.ron")]`, optional.
@@ -68,6 +73,7 @@ nobody of the loadout's faction can make, an empty mix, a zero count or cadence.
   `rebuild_workers`, `gas_reserve` (banked gas at which the crews mine minerals instead);
 - `goals: [(from_supply, have, count)]`;
 - `army: [(unit, share)]`;
+- `militia`: `strength_percent`, `most_percent`, `reach` (cells), `grudge_ticks`;
 - `attack`: `first_wave`, `wave_growth`, `largest_wave` (supply), `jitter`, `patience_ticks`,
   `retreat_percent`, `defend_radius` (cells).
 

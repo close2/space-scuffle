@@ -1,18 +1,120 @@
-//! Trouble at home: what is rebuilt after losses.
+//! Trouble at home: worker rushes, scouts, and what is rebuilt after losses.
 //!
 //! # Responsibility
-//! With a hall and money left the workers come back first.
+//! The opponent's workers beat a rush of workers and go back to mining, a lone scout calls nobody
+//! and lures nobody away, and with a hall and money left the workers come back first.
 //!
 //! # How it fits
-//! A part of `match_tests.rs`.
+//! A part of `match_tests.rs`; the attackers are guests from `support/raid.rs`.
 //!
 //! # Invariants
-//! - Losses are inflicted by hand.
+//! - The attackers use the commands a player has; losses are inflicted by hand.
 
-use crate::arena::{loadouts, map_with_free_fields, Arena};
-use crate::raid::{hall_of, workers_of};
-use crate::{all, army_kinds, muster, TestResult, HOME};
-use sim_types::{PlayerSlot, SimScalar, SimVec2};
+use crate::arena::{assets_root, loadouts, map_with_free_fields, Arena};
+use crate::raid::{hall_of, worker_rush, workers_of};
+use crate::{all, army_kinds, muster, TestResult, AWAY, HOME};
+use opponent::LevelSet;
+use sim_types::{EntityId, PlayerCommand, PlayerSlot, SimScalar, SimVec2, UnitOrder};
+
+/// Six workers sent at the first second lose at every level, and those who beat them mine on.
+#[test]
+fn a_rush_of_the_starting_workers_is_beaten_by_workers() -> TestResult {
+    let levels = LevelSet::load(&assets_root())?;
+    let loadouts = loadouts()?;
+    let map = map_with_free_fields()?;
+    let matches: Vec<_> = levels
+        .levels()
+        .iter()
+        .zip(loadouts.iter().cycle())
+        .collect();
+    all(&matches, |(level, loadout)| {
+        let words = ["hard", &level.slug];
+        let mut arena = Arena::at_levels(&map, [loadout, loadout], &[1], words, 3)?;
+        let rush = worker_rush(&arena.world, HOME, AWAY)?;
+        arena.guests.push(rush);
+        arena.play_until(4_000, |arena| workers_of(&arena.world, HOME).is_empty())?;
+        let name = format!("{loadout} at {}: {}", level.slug, arena.census(AWAY));
+        assert!(workers_of(&arena.world, HOME).is_empty(), "{name}");
+        assert!(hall_of(&arena.world, AWAY).is_some(), "{name}");
+        // Two decisions of the slowest level later nobody is under arms.
+        arena.play_until(arena.world.current_tick + 100, |_| false)?;
+        let left = workers_of(&arena.world, AWAY);
+        assert!(left.len() >= 2, "{name}");
+        let fights = |unit: &EntityId| {
+            let order = arena.world.entities[unit].order_queue.front();
+            matches!(order, Some(UnitOrder::AttackMove { .. }))
+        };
+        assert!(!left.iter().any(fights), "{name}");
+        Ok(())
+    })
+}
+
+/// A lone enemy worker that walks about the base calls no worker away from the minerals; once it
+/// strikes, a few answer, and none of them follows it home.
+#[test]
+fn a_scout_neither_stops_the_mining_nor_lures_anyone_away() -> TestResult {
+    let loadout = loadouts()?.into_iter().next().ok_or("a script ships")?;
+    let mut arena = Arena::on(&map_with_free_fields()?, [&loadout, &loadout], &[0], 3)?;
+    let home = hall_of(&arena.world, HOME).ok_or("a start has a hall")?;
+    let away = hall_of(&arena.world, AWAY).ok_or("a start has a hall")?;
+    let kind = arena.world.entities[&workers_of(&arena.world, AWAY)[0]].unit_type_id;
+    let corners = [(5, 5), (-5, 5), (-5, -5), (5, -5)];
+    let corner = |(x, y)| home + SimVec2::from_i32(x, y);
+    let scout = arena.world.spawn_unit(kind, AWAY, corner(corners[0]))?;
+    let order = |order: UnitOrder, queue: bool| PlayerCommand {
+        player_id: AWAY,
+        entities: vec![scout],
+        order,
+        queue,
+    };
+    let tell = |arena: &mut Arena, orders: Vec<PlayerCommand>| {
+        let mut orders = Some(orders);
+        arena.guests = vec![Box::new(move |_, commands| {
+            commands.extend(orders.take().unwrap_or_default());
+        })];
+    };
+    // Those called to arms so far, and how far any of them went from the hall.
+    let mut called = std::collections::BTreeSet::new();
+    let mut farthest = SimScalar::ZERO;
+    let mut watch = |arena: &mut Arena, ticks: u32| -> Result<usize, crate::AnyError> {
+        for _ in 0..ticks {
+            arena.decide();
+            for command in arena.ordered().iter().filter(|c| c.player_id == HOME) {
+                if matches!(command.order, UnitOrder::AttackMove { .. }) {
+                    called.extend(command.entities.iter().copied());
+                }
+            }
+            arena.step()?;
+            let places = called.iter().filter_map(|u| arena.world.entities.get(u));
+            let far = places.map(|unit| unit.position.distance(home)).max();
+            farthest = farthest.max(far.unwrap_or_default());
+        }
+        Ok(called.len())
+    };
+    let round = corners.into_iter().cycle().take(8).enumerate();
+    let round = round.map(|(index, at)| order(UnitOrder::Move { target: corner(at) }, index > 0));
+    tell(&mut arena, round.collect());
+    assert_eq!(watch(&mut arena, 500)?, 0, "it only looked");
+    let hall = arena
+        .world
+        .entities
+        .values()
+        .find(|unit| unit.position == home);
+    let hall = hall.ok_or("the hall stands")?.id;
+    tell(&mut arena, vec![order(UnitOrder::attack(hall), false)]);
+    watch(&mut arena, 120)?;
+    tell(
+        &mut arena,
+        vec![order(UnitOrder::Move { target: away }, false)],
+    );
+    let called = watch(&mut arena, 600)?;
+    assert!((1..=3).contains(&called), "{called} were called");
+    assert!(
+        farthest < SimScalar::from_i32(24),
+        "one went {farthest:?} away"
+    );
+    Ok(())
+}
 
 /// Without a worker left, little supply and the price of two workers in the bank, every script works its way back to
 /// a crew. The match's last hall, if it falls with money in the bank, stands again in its place
