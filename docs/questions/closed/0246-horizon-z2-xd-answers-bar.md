@@ -35,3 +35,10 @@ after seeing the result is what owner rule Q0162 forbids.
 
 
 (b) Not a stop. The owner accepts rule D-H23 (2026-12-21): the XD `gap` family's one lost answer (9,328 → 9,327) is within the baseline's spread, and `corridor` and `deep-queue` answer more. Z″5 ("no family worse") is read as written. An orchestrator note restores D-H23 from `hz-wp99` (before the revert commits `622bd57e` and `cb613d3f`) and B-359 closes as fixed; B-310 and B-318 are no longer deferred behind it. Recorded as an owner-sanctioned reading of Z″3 for this case.
+
+## Resolution
+
+Moot (2026-12-22): the owner's answer (b) restored rule `D-H23` to the `Horizon` movement code, and that code was deleted
+(WP-C10 of plan [`2026-12-20-cleanroom-movement`](../../plans/2026-12-20-cleanroom-movement.md)) before the rule was
+restored. B-359, B-310 and B-318 are closed as gone with it; exact fits pass under the present movement (B-439). Branch
+`horizon-removal`.
