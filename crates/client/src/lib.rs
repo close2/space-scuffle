@@ -63,6 +63,7 @@ pub mod media_budget;
 pub mod media_working_set;
 pub mod minimap;
 pub mod offscreen;
+mod parallel;
 pub mod player_presentation;
 pub mod presentation;
 pub mod raised;
@@ -470,7 +471,29 @@ impl Plugin for ClientAppPlugin {
         add_battle_pipeline_systems(app);
         add_presentation_systems(app);
         add_combat_effect_and_inspector_systems(app);
+        run_fixed_schedules_inline(app);
     }
+}
+
+/// Runs Bevy's fixed-step schedules on the calling thread.
+// PERFORMANCE RATIONALE:
+// Why: The client puts no system in them, and Bevy's own few take microseconds, but the
+// multi-threaded executor hands each of the five to a worker and waits, 64 times a second and
+// several times in the frame after a slow one. On a busy machine that took up to 63 ms of a frame.
+// What: The single-threaded executor, as Bevy itself uses for the schedules around them.
+// Trade-off: Systems added to them later run one after another.
+fn run_fixed_schedules_inline(app: &mut App) {
+    use bevy::ecs::schedule::{ExecutorKind, ScheduleLabel};
+    fn inline(app: &mut App, label: impl ScheduleLabel) {
+        app.edit_schedule(label, |schedule| {
+            schedule.set_executor_kind(ExecutorKind::SingleThreaded);
+        });
+    }
+    inline(app, FixedFirst);
+    inline(app, FixedPreUpdate);
+    inline(app, FixedUpdate);
+    inline(app, FixedPostUpdate);
+    inline(app, FixedLast);
 }
 
 impl ClientAppPlugin {
@@ -491,6 +514,7 @@ impl ClientAppPlugin {
             .insert_resource(battle_profile)
             .init_resource::<battle_presentation::BattlePresentation>()
             .init_resource::<battle_pipeline::session::BattleSession>()
+            .init_resource::<runtime_battle::MatchLoad>()
             .init_resource::<input_policy::UiGeometry>()
             .insert_resource(input_policy::InputOwnership::interactive())
             .init_resource::<camera_drag::CameraDragState>()
@@ -560,6 +584,10 @@ fn add_battle_pipeline_systems(app: &mut App) {
             raised::sync_raised_looks.run_if(resource_exists_and_changed::<CatalogResource>),
             raised::sync_strike_planes.run_if(resource_exists_and_changed::<CatalogResource>),
             runtime_battle::sync_scene_camera,
+            runtime_battle::loading::watch_first_picture
+                .run_if(|load: Res<'_, runtime_battle::MatchLoad>| load.is_presenting()),
+            runtime_battle::loading::finish_match_load
+                .run_if(|load: Res<'_, runtime_battle::MatchLoad>| load.is_preparing()),
             runtime_battle::manage_battle_scene,
             runtime_battle::clear_effects_of_replaced_battle,
             apply_deferred,

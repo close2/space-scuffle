@@ -46,6 +46,7 @@ use crate::media::{
 };
 use crate::provenance::{provenance_path, MediaProvenance, ProvenanceError};
 use crate::FlipbookAtlasMeta;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 /// Why an identity's GPU file is not admitted.
@@ -172,18 +173,21 @@ pub struct UnitGpuMediaFiles {
     pub content_rect: ContentRect,
     /// Exact KTX2 path.
     pub path: PathBuf,
-    /// The file's bytes, which the header describes.
-    bytes: Vec<u8>,
 }
 
 impl UnitGpuMediaFiles {
-    /// Decompresses every level of the file.
+    /// Reads the file's levels and decompresses them.
     ///
     /// # Errors
+    /// [`MediaLoadError::Io`] if the file can no longer be read;
     /// [`MediaLoadError::GpuTexture`] with [`GpuMediaError::Container`] for a level outside the
     /// file, of the wrong size, or that does not decompress.
     pub fn read_levels(self) -> Result<TextureArray, MediaLoadError> {
-        ktx2_file::read(&self.bytes).map_err(|source| MediaLoadError::GpuTexture {
+        let bytes = std::fs::read(&self.path).map_err(|source| MediaLoadError::Io {
+            path: self.path.clone(),
+            source,
+        })?;
+        ktx2_file::read(&bytes).map_err(|source| MediaLoadError::GpuTexture {
             path: self.path,
             cause: Box::new(source.into()),
         })
@@ -249,15 +253,11 @@ fn read_gpu_files(
     limits: Option<TextureLimits>,
 ) -> Result<UnitGpuMediaFiles, MediaLoadError> {
     let path = gpu_texture_path(directory, atlas);
-    let bytes = std::fs::read(&path).map_err(|source| MediaLoadError::Io {
-        path: path.clone(),
-        source,
-    })?;
     let refuse = |path: &Path, cause: GpuMediaError| MediaLoadError::GpuTexture {
         path: path.to_path_buf(),
         cause: Box::new(cause),
     };
-    let header = ktx2_file::read_header(&bytes).map_err(|error| refuse(&path, error.into()))?;
+    let header = read_file_header(&path)?;
     let record_path = provenance_path(directory, atlas)
         .map_err(|error| refuse(&path, GpuMediaError::Provenance(error)))?;
     let record = MediaProvenance::load(&record_path)
@@ -273,7 +273,41 @@ fn read_gpu_files(
         header,
         content_rect,
         path,
-        bytes,
+    })
+}
+
+/// Bytes read of a GPU file for its header, level index and key/value data, which take a few
+/// hundred.
+const HEADER_READ_BYTES: u64 = 16 * 1024;
+
+/// The header of the GPU file at `path`.
+///
+/// # Errors
+/// [`MediaLoadError::Io`] for an unreadable file; [`MediaLoadError::GpuTexture`] with the refusal
+/// of [`ktx2_file::read_header`].
+// PERFORMANCE RATIONALE:
+// Why: Admission reads the header of every shipped file, and reading the files whole took seconds
+// of a cold client start for over a gigabyte that it dropped again.
+// What: Only the start of the file is read; a header that does not read from it is judged by the
+// whole file, so a file is refused for the same reason as before.
+// Trade-off: A refused file is read twice, and `read_levels` opens the file again.
+fn read_file_header(path: &Path) -> Result<Ktx2Header, MediaLoadError> {
+    let io = |source| MediaLoadError::Io {
+        path: path.to_path_buf(),
+        source,
+    };
+    let mut start = Vec::new();
+    std::fs::File::open(path)
+        .and_then(|file| file.take(HEADER_READ_BYTES).read_to_end(&mut start))
+        .map_err(io)?;
+    if let Ok(header) = ktx2_file::read_header(&start) {
+        return Ok(header);
+    }
+    ktx2_file::read_header(&std::fs::read(path).map_err(io)?).map_err(|error| {
+        MediaLoadError::GpuTexture {
+            path: path.to_path_buf(),
+            cause: Box::new(error.into()),
+        }
     })
 }
 
@@ -665,7 +699,6 @@ mod tests {
             content_rect: ContentRect::full(header.width),
             header,
             path: PathBuf::from("unit.ktx2"),
-            bytes: Vec::new(),
         }
     }
 

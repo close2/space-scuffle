@@ -249,6 +249,46 @@ struct PlayerRoutes {
     snaps: BTreeMap<(RadiusClass, u32, u32), u32>,
 }
 
+impl PlayerRoutes {
+    /// Brings walls, labels and graph up to the belief, which has changed since they were built
+    /// with `old_holders`: walls rebuilt, dirty tiles relabelled at once, the graph's dirty tiles
+    /// queued for repair, the snaps dropped. Returns the label visits.
+    fn follow_belief(
+        &mut self,
+        old_holders: &[HolderStamp],
+        radius_classes: &RadiusClasses,
+    ) -> Result<u64, RouteError> {
+        let mask = self.belief.wall_mask();
+        let walls = WallDistanceField::build_with_holders(
+            &mask,
+            self.belief.holders(),
+            holder_reach(radius_classes),
+        );
+        let moved = changed_holders(old_holders, self.belief.holders());
+        let mut label_visits = 0;
+        for routes in &mut self.classes {
+            let grid = routes.components.grid();
+            let clearance = routes.components.class().clearance();
+            let dirty_near = |pad: u32| -> Result<Vec<u32>, RouteError> {
+                let mut dirty = grid.dirty_tiles(&self.mask, &mask, pad)?;
+                for holder in &moved {
+                    grid.add_disc_tiles(&mut dirty, holder.centre, holder.radius, pad);
+                }
+                Ok(dirty)
+            };
+            let dirty = dirty_near(pad_steps(clearance + DIRTY_SLACK))?;
+            label_visits += routes.components.relabel(&walls, &dirty).point_visits;
+            let dirty = dirty_near(pad_steps(clearance + FIELD_WALL_FADE + DIRTY_SLACK))?;
+            routes.graph.repair(&walls, &dirty);
+        }
+        self.mask = mask;
+        self.walls = walls;
+        self.built_version = self.belief.version();
+        self.snaps.clear();
+        Ok(label_visits)
+    }
+}
+
 /// A cached field and its pending work.
 #[derive(Debug, Clone)]
 enum FieldState {
@@ -309,6 +349,15 @@ pub struct RouteLayer {
     /// The terrain walls now ([`Self::set_terrain`]).
     terrain: WallMask,
     players: Vec<PlayerRoutes>,
+    // PERFORMANCE RATIONALE:
+    // Why: On the first tick every player learns of its own base, and the routes that follow from
+    // it took 0.07 s a player on a 96x96 map in a dev build, all in one frame.
+    // What: The routes of each player's expected first belief, worked out before the match
+    // (`foresee_belief`) with their label visits, and taken over if the first change gives exactly
+    // that belief.
+    // Trade-off: One more copy of a player's routes until its first belief change; a wrong guess
+    // costs only the work spent on it.
+    foreseen: BTreeMap<u8, (PlayerRoutes, u64)>,
     budget: RouteBudget,
     fields: BTreeMap<FieldKey, FieldEntry>,
     queue: Vec<FieldKey>,
@@ -352,6 +401,7 @@ impl RouteLayer {
             classes,
             players: vec![pristine.clone(); usize::from(players)],
             pristine,
+            foreseen: BTreeMap::new(),
             terrain: terrain.clone(),
             budget,
             fields: BTreeMap::new(),
@@ -503,6 +553,30 @@ impl RouteLayer {
             .unwrap_or(0)
     }
 
+    /// Works out ahead what [`Self::update_belief`] will do if `change` turns out to be the first
+    /// change of the player's belief. Changes no answer; does nothing for a player whose belief has
+    /// changed before.
+    ///
+    /// # Errors
+    /// As [`Self::update_belief`].
+    pub fn foresee_belief(
+        &mut self,
+        player: u8,
+        change: impl FnOnce(&mut BeliefPassability),
+    ) -> Result<(), RouteError> {
+        let state = self.player(player)?;
+        if state.belief.version() != 0 {
+            return Ok(());
+        }
+        let mut routes = state.clone();
+        change(&mut routes.belief);
+        if routes.belief.version() != routes.built_version {
+            let visits = routes.follow_belief(&[], &self.classes)?;
+            self.foreseen.insert(player, (routes, visits));
+        }
+        Ok(())
+    }
+
     /// Changes the player's belief through `change` (reveal or forget structures, set holders)
     /// and, if its version moved, applies the change: walls rebuilt, dirty tiles relabelled at
     /// once, the graph's dirty tiles queued for repair, the player's fields and snaps dropped.
@@ -524,32 +598,15 @@ impl RouteLayer {
         if state.belief.version() == state.built_version {
             return Ok(result);
         }
-        let mask = state.belief.wall_mask();
-        let walls = WallDistanceField::build_with_holders(
-            &mask,
-            state.belief.holders(),
-            holder_reach(&self.classes),
-        );
-        let moved = changed_holders(&old_holders, state.belief.holders());
-        for routes in &mut state.classes {
-            let grid = routes.components.grid();
-            let clearance = routes.components.class().clearance();
-            let dirty_near = |pad: u32| -> Result<Vec<u32>, RouteError> {
-                let mut dirty = grid.dirty_tiles(&state.mask, &mask, pad)?;
-                for holder in &moved {
-                    grid.add_disc_tiles(&mut dirty, holder.centre, holder.radius, pad);
-                }
-                Ok(dirty)
-            };
-            let dirty = dirty_near(pad_steps(clearance + DIRTY_SLACK))?;
-            self.stats.label_visits += routes.components.relabel(&walls, &dirty).point_visits;
-            let dirty = dirty_near(pad_steps(clearance + FIELD_WALL_FADE + DIRTY_SLACK))?;
-            routes.graph.repair(&walls, &dirty);
-        }
-        state.mask = mask;
-        state.walls = walls;
-        state.built_version = state.belief.version();
-        state.snaps.clear();
+        // Any change discards the foresight, so one taken over started from this very state.
+        let foreseen = self.foreseen.remove(&player);
+        self.stats.label_visits += match foreseen {
+            Some((routes, visits)) if routes.belief == state.belief => {
+                *state = routes;
+                visits
+            }
+            _ => state.follow_belief(&old_holders, &self.classes)?,
+        };
         self.fields.retain(|key, _| key.player != player);
         self.queue.retain(|key| key.player != player);
         self.stats.belief_changes += 1;
@@ -1052,6 +1109,34 @@ mod tests {
             lazy.route_with_members(0, &lazy_probe, |_| {})?,
             eager.route(0, &probe)?
         );
+        Ok(())
+    }
+
+    /// A foresight that comes true gives the routes the change itself gives, and one that does not
+    /// is dropped.
+    #[test]
+    fn a_foreseen_belief_changes_no_routes() -> Result<(), RouteError> {
+        let holder = |x: i32| HolderStamp {
+            id: sim_types::EntityId(1),
+            centre: SimVec2::new(SimScalar::from_i32(x), SimScalar::from_i32(6)),
+            radius: SimScalar::ONE,
+        };
+        for happens in [5, 8] {
+            let mut plain = layer(RouteBudget::Unlimited)?;
+            let mut ahead = layer(RouteBudget::Unlimited)?;
+            ahead.foresee_belief(0, |belief| {
+                belief.set_holders([holder(5)]);
+            })?;
+            assert_eq!(ahead.belief(0)?.version(), 0, "nothing is known yet");
+            for routes in [&mut plain, &mut ahead] {
+                routes.update_belief(0, |belief| {
+                    belief.set_holders([holder(happens)]);
+                })?;
+                routes.tick()?;
+            }
+            assert!(ahead.foreseen.is_empty());
+            assert_eq!(format!("{plain:?}"), format!("{ahead:?}"));
+        }
         Ok(())
     }
 

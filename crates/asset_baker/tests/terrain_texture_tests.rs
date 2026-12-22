@@ -23,11 +23,11 @@
 
 use asset_baker::{
     albedo_with_height, bake_theme, derive_height, derive_normal, derive_orm,
-    find_horizontal_min_cut, find_vertical_min_cut, linear_to_srgb, load_and_resize, make_tileable,
-    seam_score, srgb_to_linear, tiled_preview, GrayF32Image, MinCutBuffers, Rgba32FImage,
-    Rgba8Image, TerrainTheme, TerrainThemeCatalog, TerrainThemeError, ThemeBackdrop, ThemeLayer,
-    ThemeLayers, ThemeLighting, TilingMode, LAYER_INDEX_CLIFF, LAYER_INDEX_DIRT, LAYER_INDEX_GRASS,
-    LAYER_INDEX_METAL_PLATE,
+    find_horizontal_min_cut, find_vertical_min_cut, linear_to_srgb, linear_to_srgb_byte,
+    load_and_resize, make_tileable, seam_score, srgb_to_linear, tiled_preview, GrayF32Image,
+    MinCutBuffers, Rgba32FImage, Rgba8Image, TerrainTheme, TerrainThemeCatalog, TerrainThemeError,
+    ThemeBackdrop, ThemeLayer, ThemeLayers, ThemeLighting, TilingMode, LAYER_INDEX_CLIFF,
+    LAYER_INDEX_DIRT, LAYER_INDEX_GRASS, LAYER_INDEX_METAL_PLATE,
 };
 use image::{Luma, Rgba};
 use std::path::PathBuf;
@@ -1242,4 +1242,27 @@ fn a_declared_lattice_bakes_only_when_the_texture_is_one() {
         matches!(error, TerrainThemeError::NotALattice { cells: 4, .. }),
         "{error}"
     );
+}
+
+/// The table lookup gives the byte the power function rounds to, over a dense sweep, on both sides
+/// of every value where the byte changes, and outside `[0, 1]`.
+#[test]
+fn the_srgb_byte_table_rounds_as_the_power_function_does() {
+    let encoded = |linear: f32| (linear_to_srgb(linear) * 255.0).round().clamp(0.0, 255.0) as u8;
+    let mut previous = 0.0_f32;
+    for step in 0..=2_000_000_u32 {
+        let linear = step as f32 / 2_000_000.0;
+        let byte = linear_to_srgb_byte(linear);
+        assert_eq!(byte, encoded(linear), "{linear}");
+        if byte != linear_to_srgb_byte(previous) {
+            for bits in previous.to_bits()..=linear.to_bits() {
+                let near = f32::from_bits(bits);
+                assert_eq!(linear_to_srgb_byte(near), encoded(near), "{near}");
+            }
+        }
+        previous = linear;
+    }
+    for outside in [-1.0, 1.5, f32::INFINITY, f32::NAN] {
+        assert_eq!(linear_to_srgb_byte(outside), encoded(outside), "{outside}");
+    }
 }

@@ -103,6 +103,8 @@ const CONCERNS: &[Concern] = &[
         writers: &[
             // Commits the scenario and the session's world.
             "Update: client::runtime_battle::scene::manage_battle_scene",
+            // Commits a match loaded in the background.
+            "Update: client::runtime_battle::loading::finish_match_load",
             // Advances the committed world.
             "Update: client::battle_pipeline::driver::advance_battle_ticks",
             // Drains the session's combat events for presentation.
@@ -245,6 +247,7 @@ const CONCERNS: &[Concern] = &[
             "Update: client::minimap::collect_minimap_keys",
             // Frames a newly committed battle.
             "Update: client::runtime_battle::scene::manage_battle_scene",
+            "Update: client::runtime_battle::loading::finish_match_load",
             "Update: client::runtime_battle::scene::sync_scene_camera",
             // Frames the swarm when the swarm scene opens.
             "Update: client::scene_controller::sync_swarm_stress_system",

@@ -11,20 +11,35 @@
 
 use crate::lab_stage::LabStageMarker;
 
-use super::BattleDefinition;
+use super::environment::CommittedBattleEnvironment;
+use super::{BattleDefinition, BattleLoadError};
+use crate::battle_pipeline::commands::SessionGeneration;
+use crate::battle_pipeline::driver::PipelineError;
 use crate::battle_pipeline::fog::BattleFog;
 use crate::battle_pipeline::fog_field::FogField;
+use crate::battle_pipeline::session::{BattleSession, CommittedBattleMetadata};
 use crate::camera::RtsCamera;
 use crate::creep::look::CreepLooks;
+use crate::doodads::{DoodadMaterial, DoodadSpawn};
 use crate::fog_of_war::look::FogOfWarLook;
 use crate::scene_controller::RenderEntityMap;
-use crate::terrain::{spawn_terrain_owned, TerrainLayers, TerrainMaterial};
+use crate::terrain::prepared::SpriteTextures;
+use crate::terrain::{
+    CliffShape, FogOfWarParams, ImageStore, KeptTextures, PreparedTerrain, TerrainLayers,
+    TerrainMaterial, TerrainPlan,
+};
 use crate::{LabState, LabTab, ResolvedAssetsRoot, SelectionState};
+use asset_baker::TerrainThemeError;
+use bevy::asset::{AssetLoadError, LoadState};
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
+use sim_core::movement::MovementInvariant;
+use sim_core::SimWorld;
 use sim_map::ResourceKind;
 use sim_types::{PlayerId, SimVec2};
 use std::collections::BTreeMap;
+use std::path::Path;
+use std::sync::Arc;
 
 type BattleEffectFilter = Or<(
     With<crate::vfx::ProjectileVisual>,
@@ -140,26 +155,6 @@ fn record_battle_failure(lab: &mut LabState, stage: &str, error: &dyn std::fmt::
     lab.battle_failure = Some(error.to_string());
 }
 
-/// Prepares the next session generation for `world` from `definition`, without installing it.
-///
-/// # Errors
-/// [`PipelineError`](crate::battle_pipeline::driver::PipelineError) if the generation counter is
-/// exhausted, the definition's metadata is invalid, or the world cannot be prepared.
-fn prepare_session(
-    definition: &BattleDefinition,
-    current: &crate::battle_pipeline::session::BattleSession,
-    world: &mut sim_core::world::SimWorld,
-) -> Result<
-    crate::battle_pipeline::session::BattleSession,
-    crate::battle_pipeline::driver::PipelineError,
-> {
-    let generation = current.next_generation()?;
-    let metadata =
-        crate::battle_pipeline::session::CommittedBattleMetadata::from_definition(definition)?;
-    crate::battle_pipeline::session::BattleSession::prepare(generation, world, metadata)
-        .map(|session| session.with_opponents(definition.start_opponents()))
-}
-
 /// Spawns one billboard per resource node, then one per watchtower, under `root`, and returns
 /// the presentation records in the same order.
 ///
@@ -240,29 +235,7 @@ fn spawn_map_objects(
     presentation
 }
 
-/// Despawns the previous battle's scene roots, unit bubbles and effects, and forgets their
-/// render mapping and selection.
-fn retire_previous_battle(
-    commands: &mut Commands<'_, '_>,
-    scenes: &Query<'_, '_, Entity, With<BattleSceneRoot>>,
-    effects: &Query<'_, '_, Entity, BattleEffectFilter>,
-    render_entities: &mut RenderEntityMap,
-    selection: &mut SelectionState,
-) {
-    for root in scenes {
-        commands.entity(root).despawn_recursive();
-    }
-    // The render pool holds every live and parked bubble of the battle (plan
-    // `2026-11-29-render-entity-pool` D-9).
-    render_entities.retire_all(commands);
-    for effect in effects {
-        commands.entity(effect).despawn_recursive();
-    }
-    selection.deselect();
-}
-
-/// What [`retire_previous_battle`] tears down, for a system that ends a battle without starting
-/// another one.
+/// What of the previous battle a system must be able to tear down.
 #[derive(SystemParam)]
 pub(crate) struct RetiringBattle<'w, 's> {
     scenes: Query<'w, 's, Entity, With<BattleSceneRoot>>,
@@ -272,15 +245,19 @@ pub(crate) struct RetiringBattle<'w, 's> {
 }
 
 impl RetiringBattle<'_, '_> {
-    /// Removes the battle's scene, bubbles, effects and map-object records.
+    /// Removes the battle's scene, bubbles, effects and map-object records, and forgets their
+    /// render mapping and selection.
     pub(crate) fn retire(&mut self, commands: &mut Commands<'_, '_>) {
-        retire_previous_battle(
-            commands,
-            &self.scenes,
-            &self.effects,
-            &mut self.render_entities,
-            &mut self.selection,
-        );
+        for root in &self.scenes {
+            commands.entity(root).despawn_recursive();
+        }
+        // The render pool holds every live and parked bubble of the battle (plan
+        // `2026-11-29-render-entity-pool` D-9).
+        self.render_entities.retire_all(commands);
+        for effect in &self.effects {
+            commands.entity(effect).despawn_recursive();
+        }
+        self.selection.deselect();
         commands.remove_resource::<MapPresentation>();
     }
 }
@@ -295,9 +272,9 @@ impl RetiringBattle<'_, '_> {
     reason = "Bevy passes system parameters by value"
 )]
 pub fn clear_effects_of_replaced_battle(
-    session: Res<'_, crate::battle_pipeline::session::BattleSession>,
+    session: Res<'_, BattleSession>,
     runtime: Option<ResMut<'_, crate::effects::runtime::EffectRuntime>>,
-    mut seen: Local<'_, Option<crate::battle_pipeline::commands::SessionGeneration>>,
+    mut seen: Local<'_, Option<SessionGeneration>>,
 ) {
     let generation = session.commands.generation();
     if *seen == generation {
@@ -330,9 +307,9 @@ fn focus_battle_cameras(
 /// Installs `prepared` with `world` as the active session and resets the Lab's battle state.
 fn commit_battle(
     lab: &mut LabState,
-    session: &mut crate::battle_pipeline::session::BattleSession,
-    prepared: crate::battle_pipeline::session::BattleSession,
-    world: sim_core::world::SimWorld,
+    session: &mut BattleSession,
+    prepared: BattleSession,
+    world: SimWorld,
     approaches: BTreeMap<PlayerId, SimVec2>,
 ) {
     lab.battle_start_positions = approaches;
@@ -357,172 +334,352 @@ pub enum DoodadSpawnError {
     NoRenderer,
     /// The sprite layers could not be loaded.
     #[error(transparent)]
-    Textures(#[from] asset_baker::TerrainThemeError),
+    Textures(#[from] TerrainThemeError),
 }
 
-/// Spawns a battle's doodads with the doodad material assets, which exist only when the app
-/// registers [`crate::doodads::DoodadPlugin`].
-///
-/// # Errors
-/// [`DoodadSpawnError::NoRenderer`] without the plugin, [`DoodadSpawnError::Textures`] when the
-/// sprite layers cannot be loaded.
-fn spawn_battle_doodads(
-    commands: &mut Commands<'_, '_>,
-    (meshes, materials, images): (
-        &mut Assets<Mesh>,
-        Option<&mut Assets<crate::doodads::DoodadMaterial>>,
-        &mut Assets<Image>,
-    ),
-    doodads: &crate::doodads::MapDoodads,
-    spawn: crate::doodads::DoodadSpawn<'_>,
-) -> Result<(), DoodadSpawnError> {
-    let materials = materials.ok_or(DoodadSpawnError::NoRenderer)?;
-    crate::doodads::spawn_doodads(commands, meshes, materials, images, doodads, spawn)?;
-    Ok(())
+/// Why a battle could not be prepared, by the stage that failed.
+#[derive(Debug, thiserror::Error)]
+pub enum BattlePrepareError {
+    /// The world could not be built, or its starting orders were refused.
+    #[error("{0}")]
+    World(#[source] BattleLoadError),
+    /// A base has no legal approach.
+    #[error("{0}")]
+    Approaches(#[source] BattleLoadError),
+    /// The routes over the map could not be laid out.
+    #[error("{0}")]
+    Routes(#[source] MovementInvariant),
+    /// The session could not be prepared.
+    #[error("{0}")]
+    Session(#[source] PipelineError),
+    /// The terrain's textures could not be loaded.
+    #[error("{0}")]
+    Terrain(#[source] TerrainThemeError),
+    /// The doodads could not be loaded.
+    #[error("{0}")]
+    Doodads(#[source] DoodadSpawnError),
 }
 
-/// Installs or resets the selected battle transactionally using the same loaded definition.
-///
-/// Each stage that can fail (world, start approaches, session, terrain) runs before the old
-/// scene is touched, so a failure leaves the running battle in place. Only then are the map
-/// objects spawned ([`spawn_map_objects`]), the old scene retired ([`retire_previous_battle`]),
-/// the cameras focused ([`focus_battle_cameras`]) and the new session installed
-/// ([`commit_battle`]).
+impl BattlePrepareError {
+    /// The stage that failed, as the log names it.
+    const fn stage(&self) -> &'static str {
+        match self {
+            Self::World(_) => "Battle initialization",
+            Self::Approaches(_) => "Battle approach validation",
+            Self::Routes(_) => "Battle route preparation",
+            Self::Session(_) => "Battle pipeline preparation",
+            Self::Terrain(_) => "Battle terrain initialization",
+            Self::Doodads(_) => "Battle doodad initialization",
+        }
+    }
+}
+
+/// The looks a battle is presented with in this client.
 ///
 /// The terrain shades the fog of war when the fog's look is loaded, which
 /// [`FogOfWarPlugin`](crate::fog_of_war::FogOfWarPlugin) does only for a battle presented to a
 /// player; the sandbox's terrain is drawn as it is. It draws creep when the creep look is
 /// loaded, which [`CreepPlugin`](crate::creep::CreepPlugin) does for every battle profile (plan
 /// `2026-12-02-creep` D-11).
+#[derive(SystemParam)]
+pub struct BattleLooks<'w> {
+    fog: Option<Res<'w, FogOfWarLook>>,
+    creep: Option<Res<'w, CreepLooks>>,
+}
+
+/// The values of [`BattleLooks`], for a thread.
+#[derive(Clone, Copy)]
+pub(crate) struct BattleLookValues {
+    layers: TerrainLayers,
+    /// Whether the app can draw doodads.
+    doodads: bool,
+}
+
+impl BattleLooks<'_> {
+    /// The values for an app that draws doodads or does not.
+    pub(crate) fn values(&self, doodads: bool) -> BattleLookValues {
+        BattleLookValues {
+            layers: TerrainLayers {
+                fog_of_war: self.fog.as_deref().map(FogOfWarLook::params),
+                creep: self.creep.as_deref().map(CreepLooks::layer_count),
+            },
+            doodads,
+        }
+    }
+}
+
+/// A step [`PreparedBattle::prepare`] has finished.
+pub(crate) enum PreparedStep<'a> {
+    /// The starting world exists.
+    World(&'a SimWorld),
+    /// The world's routes over the map are laid out.
+    Routes,
+    /// The terrain is ready.
+    Terrain,
+    /// The doodads are.
+    Doodads,
+}
+
+impl std::fmt::Display for PreparedStep<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::World(_) => "world",
+            Self::Routes => "routes",
+            Self::Terrain => "terrain",
+            Self::Doodads => "doodads",
+        })
+    }
+}
+
+/// A battle ready to be committed: everything that can fail or takes long is done, and nothing of
+/// the running battle was touched.
+pub(crate) struct PreparedBattle {
+    world: SimWorld,
+    approaches: BTreeMap<PlayerId, SimVec2>,
+    session: BattleSession,
+    terrain: PreparedTerrain,
+    sprites: Option<SpriteTextures>,
+    fog_of_war: Option<FogOfWarParams>,
+    kept: KeptTextures,
+}
+
+impl PreparedBattle {
+    /// How many steps [`Self::prepare`] reports.
+    pub(crate) const STEPS: usize = 4;
+
+    /// Prepares the battle `definition` describes as session `generation`, with the textures of
+    /// `kept` that fit it, which is asked for once the world is built. Images go to `images`, and `step_done` is told each finished step.
+    /// Runs on any thread.
+    ///
+    /// # Errors
+    /// The first stage that fails.
+    pub(crate) fn prepare(
+        definition: &BattleDefinition,
+        generation: SessionGeneration,
+        assets_root: &Path,
+        looks: BattleLookValues,
+        kept: impl FnOnce() -> KeptTextures,
+        images: &ImageStore,
+        step_done: &dyn Fn(PreparedStep<'_>),
+    ) -> Result<Self, BattlePrepareError> {
+        let mut world = definition
+            .instantiate()
+            .map_err(BattlePrepareError::World)?;
+        let approaches = definition
+            .start_approaches(&world)
+            .map_err(BattlePrepareError::Approaches)?;
+        let session = CommittedBattleMetadata::from_definition(definition)
+            .and_then(|metadata| BattleSession::prepare(generation, &mut world, metadata))
+            .map_err(BattlePrepareError::Session)?
+            .with_opponents(definition.start_opponents());
+        step_done(PreparedStep::World(&world));
+        // The first tick would lay them out otherwise, and stop the window for it.
+        world
+            .prepare_movement()
+            .map_err(BattlePrepareError::Routes)?;
+        step_done(PreparedStep::Routes);
+        let mut kept = kept();
+        let plan = TerrainPlan {
+            theme: &definition.theme,
+            map: world.map.clone(),
+            cliff_shape: CliffShape::for_units(&definition.catalogs.units),
+            overlay_flags: Some(0),
+            layers: looks.layers,
+            decals: definition.decals.as_ref(),
+        };
+        let terrain = PreparedTerrain::prepare(plan, assets_root, &mut kept, images)
+            .map_err(BattlePrepareError::Terrain)?;
+        step_done(PreparedStep::Terrain);
+        let sprites = match &definition.doodads {
+            Some(_) if !looks.doodads => Err(DoodadSpawnError::NoRenderer),
+            Some(doodads) => kept
+                .sprites(&doodads.theme, assets_root, images)
+                .map(Some)
+                .map_err(DoodadSpawnError::Textures),
+            None => Ok(None),
+        }
+        .map_err(BattlePrepareError::Doodads)?;
+        step_done(PreparedStep::Doodads);
+        Ok(Self {
+            world,
+            approaches,
+            session,
+            terrain,
+            sprites,
+            fog_of_war: looks.layers.fog_of_war,
+            kept,
+        })
+    }
+}
+
+/// Everything a new battle replaces in the running client.
+#[derive(SystemParam)]
+pub struct BattleStage<'w, 's> {
+    pub(crate) commands: Commands<'w, 's>,
+    asset_server: Res<'w, AssetServer>,
+    lab: ResMut<'w, LabState>,
+    old: RetiringBattle<'w, 's>,
+    meshes: ResMut<'w, Assets<Mesh>>,
+    terrain_materials: ResMut<'w, Assets<TerrainMaterial>>,
+    doodad_materials: Option<ResMut<'w, Assets<DoodadMaterial>>>,
+    materials: ResMut<'w, Assets<StandardMaterial>>,
+    images: ResMut<'w, Assets<Image>>,
+    cameras: Query<'w, 's, &'static mut RtsCamera>,
+    session: ResMut<'w, BattleSession>,
+}
+
+impl BattleStage<'_, '_> {
+    /// Begins loading the pictures of the map objects `visuals` describes, or takes up what is
+    /// loaded already.
+    pub(crate) fn load_map_sprites(&self, visuals: &super::MapVisualCatalog) -> [Handle<Image>; 3] {
+        [&visuals.mineral, &visuals.gas, &visuals.watchtower]
+            .map(|visual| self.asset_server.load(visual.sprite.clone()))
+    }
+
+    /// Whether all of `sprites` are loaded.
+    ///
+    /// # Errors
+    /// The first one that cannot be loaded.
+    pub(crate) fn has_sprites(
+        &self,
+        sprites: &[Handle<Image>],
+    ) -> Result<bool, Arc<AssetLoadError>> {
+        let mut loaded = true;
+        for sprite in sprites {
+            match self.asset_server.load_state(sprite) {
+                LoadState::Loaded => {}
+                LoadState::Failed(error) => return Err(error),
+                LoadState::NotLoaded | LoadState::Loading => loaded = false,
+            }
+        }
+        Ok(loaded)
+    }
+
+    /// The image assets.
+    pub(crate) fn images(&mut self) -> &mut Assets<Image> {
+        &mut self.images
+    }
+
+    /// The session generation a battle committed now would get; `None` when they are exhausted.
+    pub(crate) fn next_generation(&self) -> Option<SessionGeneration> {
+        self.session.next_generation().ok()
+    }
+
+    /// Replaces the running battle by `prepared`, made from `definition`: spawns its terrain,
+    /// doodads and map objects ([`spawn_map_objects`]), retires the old scene, points the cameras
+    /// at the first start ([`focus_battle_cameras`]) and installs the session ([`commit_battle`]).
+    /// Nothing here can fail.
+    pub(crate) fn commit(&mut self, definition: &BattleDefinition, prepared: PreparedBattle) {
+        let commands = &mut self.commands;
+        let map = &prepared.world.map;
+        let root = commands
+            .spawn((
+                BattleSceneRoot,
+                Transform::IDENTITY,
+                Visibility::Visible,
+                CommittedBattleEnvironment::from_theme(&definition.theme),
+            ))
+            .id();
+        let fog_field = prepared.terrain.spawn(
+            commands,
+            &mut self.meshes,
+            &mut self.terrain_materials,
+            &mut self.materials,
+            Some(root),
+        );
+        if let (Some(doodads), Some((array, bounds)), Some(materials)) = (
+            &definition.doodads,
+            prepared.sprites,
+            self.doodad_materials.as_deref_mut(),
+        ) {
+            crate::doodads::spawn_doodad_field(
+                commands,
+                (&mut self.meshes, materials, &mut self.images),
+                (array, &bounds),
+                &doodads.layout.sprites,
+                DoodadSpawn {
+                    map,
+                    fog_field,
+                    fog_of_war: prepared.fog_of_war,
+                    owner: Some(root),
+                },
+            );
+        }
+        let presentation = spawn_map_objects(
+            commands,
+            root,
+            map,
+            &definition.visuals,
+            &self.asset_server,
+            &mut self.meshes,
+            &mut self.materials,
+        );
+        self.old.retire(commands);
+        focus_battle_cameras(&mut self.cameras, &prepared.approaches, map);
+        commit_battle(
+            &mut self.lab,
+            &mut self.session,
+            prepared.session,
+            prepared.world,
+            prepared.approaches,
+        );
+        commands.insert_resource(presentation);
+        commands.insert_resource(definition.palette.clone());
+        commands.insert_resource(prepared.kept);
+    }
+}
+
+/// Installs or resets the selected battle on the spot, using the same loaded definition: the
+/// battle a client is booted on, and every reset asked for with
+/// [`LabState::battle_reset_requested`]. A match started or repeated from the player's screens is
+/// loaded in the background instead ([`super::loading`]).
+///
+/// The battle is prepared ([`PreparedBattle::prepare`]) before the old scene is touched, so a
+/// failure leaves the running battle in place.
 #[expect(
     clippy::needless_pass_by_value,
     reason = "Bevy passes system parameters by value"
 )]
-#[expect(
-    clippy::too_many_arguments,
-    reason = "each Bevy system parameter is a separate declared data dependency"
-)]
 pub fn manage_battle_scene(
-    mut commands: Commands<'_, '_>,
     definition: Option<Res<'_, BattleDefinition>>,
     assets_root: Option<Res<'_, ResolvedAssetsRoot>>,
-    asset_server: Res<'_, AssetServer>,
-    mut lab: ResMut<'_, LabState>,
-    mut render_entities: ResMut<'_, RenderEntityMap>,
-    mut selection: ResMut<'_, SelectionState>,
-    mut meshes: ResMut<'_, Assets<Mesh>>,
-    (mut terrain_materials, mut doodad_materials): (
-        ResMut<'_, Assets<TerrainMaterial>>,
-        Option<ResMut<'_, Assets<crate::doodads::DoodadMaterial>>>,
-    ),
-    mut materials: ResMut<'_, Assets<StandardMaterial>>,
-    mut images: ResMut<'_, Assets<Image>>,
-    scenes: Query<'_, '_, Entity, With<BattleSceneRoot>>,
-    mut cameras: Query<'_, '_, &mut RtsCamera>,
-    effects: Query<'_, '_, Entity, BattleEffectFilter>,
-    mut session: ResMut<'_, crate::battle_pipeline::session::BattleSession>,
-    (fog_look, creep_looks): (Option<Res<'_, FogOfWarLook>>, Option<Res<'_, CreepLooks>>),
+    looks: BattleLooks<'_>,
+    kept: Option<Res<'_, KeptTextures>>,
+    mut stage: BattleStage<'_, '_>,
 ) {
-    if lab.current_tab != LabTab::LiveBattle
-        || ((session.world().is_some() || lab.battle_failure.is_some())
-            && !lab.battle_reset_requested)
+    if stage.lab.current_tab != LabTab::LiveBattle
+        || ((stage.session.world().is_some() || stage.lab.battle_failure.is_some())
+            && !stage.lab.battle_reset_requested)
     {
         return;
     }
     let (Some(definition), Some(assets_root)) = (definition, assets_root) else {
         return;
     };
-    lab.battle_reset_requested = false;
-    let mut world = match definition.instantiate() {
-        Ok(world) => world,
+    stage.lab.battle_reset_requested = false;
+    let generation = match stage.session.next_generation() {
+        Ok(generation) => generation,
         Err(error) => {
-            record_battle_failure(&mut lab, "Battle initialization", &error);
+            let error = BattlePrepareError::Session(error);
+            record_battle_failure(&mut stage.lab, error.stage(), &error);
             return;
         }
     };
-    let approaches = match definition.start_approaches(&world) {
-        Ok(positions) => positions,
-        Err(error) => {
-            record_battle_failure(&mut lab, "Battle approach validation", &error);
-            return;
-        }
-    };
-    let prepared_session = match prepare_session(&definition, &session, &mut world) {
-        Ok(prepared) => prepared,
-        Err(error) => {
-            record_battle_failure(&mut lab, "Battle pipeline preparation", &error);
-            return;
-        }
-    };
-    let new_root = commands
-        .spawn((BattleSceneRoot, Transform::IDENTITY, Visibility::Visible))
-        .id();
-    let fog_field = match spawn_terrain_owned(
-        &mut commands,
-        &mut meshes,
-        &mut terrain_materials,
-        &mut materials,
-        &mut images,
-        &definition.theme,
-        world.map.clone(),
-        crate::terrain::CliffShape::for_units(&definition.catalogs.units),
+    let (store, made) = ImageStore::new(&stage.images);
+    let prepared = PreparedBattle::prepare(
+        &definition,
+        generation,
         assets_root.as_path(),
-        Some(new_root),
-        Some(0),
-        TerrainLayers {
-            fog_of_war: fog_look.as_deref().map(FogOfWarLook::params),
-            creep: creep_looks.as_deref().map(CreepLooks::layer_count),
-        },
-        definition.decals.as_ref(),
-    ) {
-        Ok(fog_field) => fog_field,
-        Err(error) => {
-            commands.entity(new_root).despawn_recursive();
-            record_battle_failure(&mut lab, "Battle terrain initialization", &error);
-            return;
-        }
-    };
-    if let Some(doodads) = &definition.doodads {
-        let spawn = crate::doodads::DoodadSpawn {
-            map: &world.map,
-            assets_dir: assets_root.as_path(),
-            fog_field,
-            fog_of_war: fog_look.as_deref().map(FogOfWarLook::params),
-            owner: Some(new_root),
-        };
-        let assets = (&mut *meshes, doodad_materials.as_deref_mut(), &mut *images);
-        if let Err(error) = spawn_battle_doodads(&mut commands, assets, doodads, spawn) {
-            commands.entity(new_root).despawn_recursive();
-            record_battle_failure(&mut lab, "Battle doodad initialization", &error);
-            return;
-        }
+        looks.values(stage.doodad_materials.is_some()),
+        || kept.as_deref().cloned().unwrap_or_default(),
+        &store,
+        &|_| {},
+    );
+    made.add_to(&mut stage.images, usize::MAX);
+    match prepared {
+        Ok(prepared) => stage.commit(&definition, prepared),
+        Err(error) => record_battle_failure(&mut stage.lab, error.stage(), &error),
     }
-
-    let presentation = spawn_map_objects(
-        &mut commands,
-        new_root,
-        &world.map,
-        &definition.visuals,
-        &asset_server,
-        &mut meshes,
-        &mut materials,
-    );
-    retire_previous_battle(
-        &mut commands,
-        &scenes,
-        &effects,
-        &mut render_entities,
-        &mut selection,
-    );
-    focus_battle_cameras(&mut cameras, &approaches, &world.map);
-    commit_battle(&mut lab, &mut session, prepared_session, world, approaches);
-    commands
-        .entity(new_root)
-        .insert(super::environment::CommittedBattleEnvironment::from_theme(
-            &definition.theme,
-        ));
-    commands.insert_resource(presentation);
-    commands.insert_resource(definition.palette.clone());
 }
 
 #[derive(Clone)]
@@ -594,7 +751,7 @@ fn spawn_map_object(
 )]
 pub fn update_map_presentation(
     mut presentation: Option<ResMut<'_, MapPresentation>>,
-    session: Res<'_, crate::battle_pipeline::session::BattleSession>,
+    session: Res<'_, BattleSession>,
     fog: Option<Res<'_, BattleFog>>,
     field: Option<Res<'_, FogField>>,
     mut owners: crate::player_presentation::PresentationContext<'_>,

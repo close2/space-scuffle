@@ -884,6 +884,7 @@ pub(crate) fn update_smog_field_system(
     mut grid: ResMut<'_, SmogGrid3d>,
     mut gpu_frame: ResMut<'_, SmogGpuFrame>,
     mut sources_scratch: Local<'_, Vec<BubbleSmogSource>>,
+    mut view: Local<'_, SmogView>,
     mut volume_query: SmogVolumeQuery<'_, '_>,
     bubble_query: SmogBubbleQuery<'_, '_>,
     camera_query: Query<'_, '_, &crate::camera::RtsCamera>,
@@ -931,10 +932,14 @@ pub(crate) fn update_smog_field_system(
         &mut sources_scratch,
     );
 
-    // First-frame trajectory pre-warm for LiveBattle and SwarmStressTest:
+    // Trajectory pre-warm of a view just entered in LiveBattle and SwarmStressTest:
     // If smog is empty and units are moving, run 15 historical sub-steps backwards along velocity
     // to establish clean wake slipstreams immediately on transition.
-    if matches!(
+    if view.is_fresh(
+        current_tab,
+        &volume,
+        terrain.as_ref().is_some_and(DetectChanges::is_changed),
+    ) && matches!(
         current_tab,
         crate::LabTab::LiveBattle | crate::LabTab::SwarmStressTest
     ) && stats.total_density < 0.5
@@ -967,6 +972,46 @@ pub(crate) fn update_smog_field_system(
     stats.step_count += 1;
 
     publish_smog_frame(&mut gpu_frame, &volume, &cavities, dt);
+}
+
+/// Frames a view counts as just entered: the smog of the view before it is measured for one more.
+const FRESH_VIEW_FRAMES: u8 = 3;
+
+/// The view the smog was last stepped for, which tells a view just entered from one in which the
+/// smog is merely thin.
+// PERFORMANCE RATIONALE:
+// Why: The pre-warm steps the fluid fifteen times in one frame, 12 to 39 ms, and thin smog alone
+// set it off again whenever a unit moved through a quiet view, dozens of times in a match.
+// What: It is considered only in the first frames after the tab, the map or the place changed.
+// Trade-off: One small record per app.
+#[derive(Default)]
+pub(crate) struct SmogView {
+    tab: Option<crate::LabTab>,
+    center: Vec3,
+    fresh_frames: u8,
+}
+
+impl SmogView {
+    /// Notes this frame's view and returns whether it was entered in the last
+    /// [`FRESH_VIEW_FRAMES`] frames: on another tab or map, or so far away that the window shows
+    /// nothing it showed before.
+    fn is_fresh(
+        &mut self,
+        tab: crate::LabTab,
+        volume: &SmogVolumeWindow,
+        map_changed: bool,
+    ) -> bool {
+        let moved = (volume.center - self.center).abs();
+        let elsewhere = moved.x >= volume.extent.x || moved.z >= volume.extent.z;
+        if self.tab != Some(tab) || map_changed || elsewhere {
+            self.fresh_frames = FRESH_VIEW_FRAMES;
+        }
+        self.tab = Some(tab);
+        self.center = volume.center;
+        let fresh = self.fresh_frames > 0;
+        self.fresh_frames = self.fresh_frames.saturating_sub(1);
+        fresh
+    }
 }
 
 /// The fluid grid's current world-space box, read once per frame after any re-centring.
@@ -1250,4 +1295,41 @@ fn publish_smog_frame(
     uniform.bubble_pos_radius = cavities.pos_radius();
     uniform.bubble_vel_boost = cavities.vel_boost();
     gpu_frame.generation += 1;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::LabTab;
+
+    fn window(center_x: f32) -> SmogVolumeWindow {
+        let extent = Vec3::new(32.0, 3.0, 24.0);
+        let center = Vec3::new(center_x, 1.5, 40.0);
+        SmogVolumeWindow {
+            min: center - extent * 0.5,
+            max: center + extent * 0.5,
+            extent,
+            center,
+        }
+    }
+
+    /// Thin smog alone never makes a view fresh: only another tab, map or place does, and only for
+    /// a few frames.
+    #[test]
+    fn a_view_is_fresh_only_just_after_it_was_entered() {
+        let mut view = SmogView::default();
+        let mut look = |tab, x, map| view.is_fresh(tab, &window(x), map);
+        for frame in 0..FRESH_VIEW_FRAMES {
+            assert!(look(LabTab::LiveBattle, 40.0, false), "frame {frame}");
+        }
+        assert!(!look(LabTab::LiveBattle, 40.0, false));
+        assert!(!look(LabTab::LiveBattle, 41.0, false), "a panned camera");
+        assert!(look(LabTab::LiveBattle, 90.0, false), "a jump");
+        for _ in 0..FRESH_VIEW_FRAMES {
+            look(LabTab::LiveBattle, 90.0, false);
+        }
+        assert!(!look(LabTab::LiveBattle, 90.0, false));
+        assert!(look(LabTab::LiveBattle, 90.0, true), "another map");
+        assert!(look(LabTab::SwarmStressTest, 90.0, false), "another tab");
+    }
 }

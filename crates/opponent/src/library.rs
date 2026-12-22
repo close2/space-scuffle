@@ -181,7 +181,7 @@ pub fn load_opponents(
             let level = levels.get(slot.level.as_deref())?;
             Ok(LoadedOpponent {
                 player: PlayerId(slot.player_slot),
-                strategy: level.adjust(script.resolve(catalogs)?),
+                strategy: level.adjust(&script.loadout, script.resolve(catalogs)?),
                 level_name: level.display_name.clone(),
                 display_name: script.display_name,
             })

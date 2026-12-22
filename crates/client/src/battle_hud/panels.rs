@@ -234,8 +234,9 @@ pub fn battle_hud_system(
     // A new world can recover a simulation failure. A missing or invalid media bundle cannot be
     // repaired by resetting simulation state.
     let resettable = lab.battle_failure.is_some() && !media_failed;
+    let in_match = !setup.covers_window();
     let recovery =
-        failure.and_then(|message| draw_failure(ctx, message, resettable, &mut geometry));
+        failure.and_then(|message| draw_failure(ctx, message, resettable, in_match, &mut geometry));
     match recovery {
         Some(Recovery::Reset) => lab.battle_reset_requested = true,
         Some(Recovery::Setup) => setup.request_open(),
@@ -295,11 +296,13 @@ enum Recovery {
 }
 
 /// Draws the failure banner, and returns the button that was clicked, if any. A failure a new
-/// world cannot repair offers none.
+/// world cannot repair offers no reset. While a match is on (`in_match`) the banner always leads
+/// back to the setup screen.
 fn draw_failure(
     ctx: &egui::Context,
     message: &str,
     resettable: bool,
+    in_match: bool,
     geometry: &mut HudGeometry,
 ) -> Option<Recovery> {
     let mut recovery = None;
@@ -318,6 +321,8 @@ fn draw_failure(
                 if button.clicked() {
                     recovery = Some(Recovery::Reset);
                 }
+            }
+            if in_match {
                 let setup = ui.button("Match setup");
                 geometry.failure_setup = visible(&setup, ui.clip_rect());
                 if setup.clicked() {

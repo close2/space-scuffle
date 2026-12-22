@@ -88,7 +88,8 @@ pub(super) fn skirmish_setup_screen(
     mut geometry: ResMut<'_, SetupGeometry>,
     mut exit: EventWriter<'_, AppExit>,
 ) {
-    if !setup.covers_window() {
+    // The loading screen replaces this one until the match is there.
+    if !setup.covers_window() || setup.phase == SetupPhase::Starting {
         if geometry.start.is_some() {
             *geometry = SetupGeometry::default();
         }
@@ -127,8 +128,6 @@ pub(super) fn skirmish_setup_screen(
 }
 
 /// Draws `Exit` and `Start` at the two ends of one row, so neither is pressed for the other.
-///
-/// While the match is loading, `Start` says so and counts the frame that shows it.
 fn draw_buttons(
     ui: &mut egui::Ui,
     setup: &mut SkirmishSetup,
@@ -142,13 +141,8 @@ fn draw_buttons(
             exit.send(AppExit::Success);
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let loading = setup.phase == SetupPhase::Starting;
-            let ready = !loading && setup.choices.match_up(&setup.content).is_some();
-            let words = if loading { "Loading…" } else { "Start" };
-            let start = ui.add_enabled(ready, egui::Button::new(words).min_size(START_SIZE));
-            if loading {
-                setup.loading_frames = setup.loading_frames.saturating_add(1);
-            }
+            let ready = setup.choices.match_up(&setup.content).is_some();
+            let start = ui.add_enabled(ready, egui::Button::new("Start").min_size(START_SIZE));
             geometry.start = visible(&start, ui.clip_rect());
             if start.clicked() {
                 setup.request_start();

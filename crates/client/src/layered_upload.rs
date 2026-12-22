@@ -31,10 +31,11 @@
 //!   `COPY_DST` added to the usage as `create_texture_with_data` adds it.
 //! - Nothing runs in steady state beyond a scan of the frame's extracted images, which is empty
 //!   when no image changed.
-//! - At most [`MAX_SUBRESOURCES_PER_FRAME`] layer-mip subresources are written in one frame
-//!   (always at least one image); the rest wait in [`LayeredUploadQueue`], oldest first, and an
-//!   image removed or re-extracted while queued is dropped or replaced. Until its turn an image
-//!   has no `GpuImage`, so Bevy retries the materials that sample it, exactly as for an image
+//! - One frame writes at most [`MAX_SUBRESOURCES_PER_FRAME`] layer-mip subresources and the bytes
+//!   its [`UploadPace`] allows (always at least one layer of one level), so a large image is written
+//!   over several frames. The rest waits in [`LayeredUploadQueue`], oldest first, and an image
+//!   removed or re-extracted while queued is dropped or replaced. An image has no `GpuImage` until
+//!   all of it is written, so Bevy retries the materials that sample it, exactly as for an image
 //!   still loading (B-431).
 //!
 //! # Why uploads are spread over frames (B-431)
@@ -43,14 +44,19 @@
 //! already recorded: one frame writing a Lab's whole working set (124 atlases, 1.24 GiB) took
 //! 23–43 s for the writes and 110–149 s more for that submit on `lavapipe` with validation on,
 //! so `client --lab --max-frames 30` needed 200–280 s of its 300 s limit. The same run with at
-//! most eight atlases a frame finishes in 37 s. Without validation the budget changes nothing
-//! measurable: the bytes written are the same, over a few more frames.
+//! most eight atlases a frame finishes in 37 s. Without validation the bytes count instead: the
+//! queue copies them into fresh staging memory on the render thread, so they are what a frame waits
+//! for.
+
+use std::collections::VecDeque;
+use std::ops::Range;
 
 use bevy::prelude::*;
+use bevy::render::extract_resource::{ExtractResource, ExtractResourcePlugin};
 use bevy::render::render_asset::{prepare_assets, ExtractedAssets, RenderAssets};
 use bevy::render::render_resource::{
     Extent3d, ImageCopyTexture, ImageDataLayout, Origin3d, Texture, TextureAspect,
-    TextureDescriptor, TextureDimension, TextureUsages, TextureViewDescriptor,
+    TextureDescriptor, TextureDimension, TextureUsages,
 };
 use bevy::render::renderer::{RenderDevice, RenderQueue};
 use bevy::render::texture::{DefaultImageSampler, GpuImage};
@@ -61,6 +67,8 @@ pub struct LayeredImageUploadPlugin;
 
 impl Plugin for LayeredImageUploadPlugin {
     fn build(&self, app: &mut App) {
+        app.init_resource::<UploadPace>()
+            .add_plugins(ExtractResourcePlugin::<UploadPace>::default());
         if let Some(render_app) = app.get_sub_app_mut(RenderApp) {
             render_app
                 .init_resource::<LayeredUploadQueue>()
@@ -79,7 +87,7 @@ impl Plugin for LayeredImageUploadPlugin {
 //   barrier and at the submit that grows with the subresources already recorded in the frame's
 //   pending-writes command buffer, so one frame writing a whole working set is superlinear (B-431).
 // What: each frame writes queued layered images until this many layer-mip subresources are
-//   recorded (always at least one image); 6,144 is eight 96-layer atlases of eight levels, the
+//   recorded; 6,144 is eight 96-layer atlases of eight levels, the
 //   batch measured at 37 s for the Lab run that took 200-280 s in one frame.
 // Trade-off: a working set becomes resident over several frames (about 16 for the Lab's), and
 //   a unit whose atlas is still queued is drawn without its flipbook until its turn, as while it
@@ -87,10 +95,53 @@ impl Plugin for LayeredImageUploadPlugin {
 /// The most layer-mip subresources [`prepare_layered_images`] writes in one frame.
 pub const MAX_SUBRESOURCES_PER_FRAME: u64 = 6_144;
 
+/// How many bytes [`prepare_layered_images`] writes in one frame. Set in the main world and
+/// extracted.
+// PERFORMANCE RATIONALE:
+// Why: the queue copies every written byte into fresh staging memory, so a frame that wrote as many
+//   atlases as the subresource budget allows took 0.2 to 0.4 s, and the window stood still.
+// What: a frame also stops at a number of bytes, a small one while a match is played.
+// Trade-off: a working set takes more frames to arrive, in about the same time under a loading
+//   screen and in several seconds during play.
+#[derive(Resource, ExtractResource, Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum UploadPace {
+    /// Nothing on screen moves that a player watches: 48 MiB.
+    #[default]
+    Full,
+    /// A match is played while atlases arrive that it does not show yet: 6 MiB.
+    Play,
+}
+
+impl UploadPace {
+    /// The bytes of one frame.
+    #[must_use]
+    pub const fn bytes(self) -> usize {
+        const MIB: usize = 1024 * 1024;
+        match self {
+            Self::Full => 48 * MIB,
+            Self::Play => 6 * MIB,
+        }
+    }
+}
+
 /// Layered images extracted in an earlier frame and not yet written, oldest first (module docs).
 #[derive(Resource, Debug, Default)]
 pub struct LayeredUploadQueue {
-    pending: Vec<(AssetId<Image>, Image, LayeredLayout)>,
+    pending: VecDeque<PendingImage>,
+    /// Gathers the layers of one write; freed when the queue is empty.
+    gathered: Vec<u8>,
+}
+
+/// A layered image of which some levels or layers are still to be written.
+#[derive(Debug)]
+struct PendingImage {
+    id: AssetId<Image>,
+    image: Image,
+    layout: LayeredLayout,
+    /// Its texture, once the first write was made.
+    texture: Option<Texture>,
+    /// The first level and layer not written yet.
+    next: (usize, u32),
 }
 
 impl LayeredUploadQueue {
@@ -108,21 +159,30 @@ impl LayeredUploadQueue {
     }
 }
 
-/// How many of the images whose subresource counts are `subresources` (in queue order) one
-/// frame writes under `budget`: at least one when any waits, then each further one while the
-/// running total stays within `budget`.
-#[must_use]
-pub fn batch_len(subresources: impl IntoIterator<Item = u64>, budget: u64) -> usize {
-    let mut total = 0u64;
-    let mut count = 0usize;
-    for cost in subresources {
-        total = total.saturating_add(cost);
-        if count > 0 && total > budget {
-            break;
-        }
-        count += 1;
+/// What one frame may still write.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FrameBudget {
+    /// Layer-mip subresources.
+    pub subresources: u64,
+    /// Bytes.
+    pub bytes: usize,
+    /// Whether the frame has written anything: its first write always goes through.
+    pub begun: bool,
+}
+
+impl FrameBudget {
+    /// Takes as many of `layers` layers of `layer_bytes` each as the budget holds (at least one if
+    /// nothing was taken yet), and returns how many.
+    pub fn take_layers(&mut self, layers: u32, layer_bytes: usize) -> u32 {
+        let by_bytes = u64::try_from(self.bytes / layer_bytes.max(1)).unwrap_or(u64::MAX);
+        let held = by_bytes.min(self.subresources).min(u64::from(layers));
+        let taken = held.max(u64::from(!self.begun)).min(u64::from(layers));
+        let count = u32::try_from(taken).unwrap_or(layers);
+        self.begun |= count > 0;
+        self.subresources = self.subresources.saturating_sub(taken);
+        self.bytes = self.bytes.saturating_sub(count as usize * layer_bytes);
+        count
     }
-    count
 }
 
 /// The copy layout of one mip level of one layer, in bytes and block rows.
@@ -152,12 +212,6 @@ pub struct LayeredLayout {
 }
 
 impl LayeredLayout {
-    /// The image's layer-mip subresources: what one frame's upload budget counts.
-    #[must_use]
-    pub fn subresources(&self) -> u64 {
-        u64::from(self.layers).saturating_mul(u64::try_from(self.mips.len()).unwrap_or(u64::MAX))
-    }
-
     /// The layout of a 2D array texture `descriptor` with more than one layer whose layer-major
     /// data is `data_len` bytes long, computed exactly as `create_texture_with_data` walks it.
     /// `None` for any other texture (one layer, 3D, a depth-stencil format) or a data length
@@ -196,65 +250,108 @@ impl LayeredLayout {
         })
     }
 
-    /// Appends level `mip` of every layer of the layer-major `data`, layer after layer, to `out`:
-    /// the contiguous run one queue write of the whole level takes.
+    /// Appends level `mip` of the layers `layers` of the layer-major `data`, layer after layer, to
+    /// `out`: the contiguous run one queue write of those layers takes.
     ///
     /// # Panics
-    /// Never for a `data` of the length [`Self::of`] accepted and a `mip` below the level count;
-    /// a slice outside it is a caller bug.
-    pub fn gather_level(&self, data: &[u8], mip: usize, out: &mut Vec<u8>) {
+    /// Never for a `data` of the length [`Self::of`] accepted, a `mip` below the level count and
+    /// layers below the layer count; a slice outside it is a caller bug.
+    pub fn gather(&self, data: &[u8], mip: usize, layers: Range<u32>, out: &mut Vec<u8>) {
         let Some(level) = self.mips.get(mip) else {
             return;
         };
-        for layer in 0..self.layers as usize {
-            let start = layer * self.layer_stride + level.offset_in_layer;
+        for layer in layers {
+            let start = layer as usize * self.layer_stride + level.offset_in_layer;
             out.extend_from_slice(&data[start..start + level.layer_bytes]);
         }
     }
 }
 
-/// Creates `image`'s texture and writes each mip level of all its layers with one queue write.
-fn upload(
-    device: &RenderDevice,
-    queue: &RenderQueue,
-    image: &Image,
-    layout: &LayeredLayout,
-) -> Texture {
-    let mut descriptor = image.texture_descriptor.clone();
-    descriptor.usage |= TextureUsages::COPY_DST;
-    let texture = device.create_texture(&descriptor);
-    let largest = layout.mips.first().map_or(0, |level| level.layer_bytes);
-    // One buffer per image, sized for its finest level; the queue copies each write into its
-    // own staging memory, so the buffer is reused level after level and freed afterwards.
-    let mut level_data = Vec::with_capacity(largest * layout.layers as usize);
-    for (mip, level) in (0u32..).zip(&layout.mips) {
-        level_data.clear();
-        layout.gather_level(&image.data, mip as usize, &mut level_data);
-        queue.write_texture(
-            ImageCopyTexture {
-                texture: &texture,
-                mip_level: mip,
-                origin: Origin3d::ZERO,
-                aspect: TextureAspect::All,
-            },
-            &level_data,
-            ImageDataLayout {
-                offset: 0,
-                bytes_per_row: Some(level.bytes_per_row),
-                rows_per_image: Some(level.rows),
-            },
-            Extent3d {
-                depth_or_array_layers: layout.layers,
-                ..level.extent
-            },
-        );
+impl PendingImage {
+    /// Writes the next layers and levels within `budget`, one queue write per run of layers of one
+    /// level. Returns whether the image is complete.
+    fn write(
+        &mut self,
+        device: &RenderDevice,
+        queue: &RenderQueue,
+        budget: &mut FrameBudget,
+        gathered: &mut Vec<u8>,
+    ) -> bool {
+        let texture = self.texture.get_or_insert_with(|| {
+            let mut descriptor = self.image.texture_descriptor.clone();
+            descriptor.usage |= TextureUsages::COPY_DST;
+            device.create_texture(&descriptor)
+        });
+        while let Some(level) = self.layout.mips.get(self.next.0) {
+            let (mip, first) = self.next;
+            let count = budget.take_layers(self.layout.layers - first, level.layer_bytes);
+            if count == 0 {
+                return false;
+            }
+            gathered.clear();
+            let layers = first..first + count;
+            self.layout.gather(&self.image.data, mip, layers, gathered);
+            queue.write_texture(
+                ImageCopyTexture {
+                    texture,
+                    mip_level: u32::try_from(mip).unwrap_or(u32::MAX),
+                    origin: Origin3d {
+                        z: first,
+                        ..Origin3d::ZERO
+                    },
+                    aspect: TextureAspect::All,
+                },
+                gathered,
+                ImageDataLayout {
+                    offset: 0,
+                    bytes_per_row: Some(level.bytes_per_row),
+                    rows_per_image: Some(level.rows),
+                },
+                Extent3d {
+                    depth_or_array_layers: count,
+                    ..level.extent
+                },
+            );
+            self.next = if first + count == self.layout.layers {
+                (mip + 1, 0)
+            } else {
+                (mip, first + count)
+            };
+        }
+        true
     }
-    texture
+
+    /// The `GpuImage` Bevy would have built of the image, around its written `texture`.
+    fn finish(
+        self,
+        device: &RenderDevice,
+        default_sampler: &DefaultImageSampler,
+    ) -> Option<(AssetId<Image>, GpuImage)> {
+        let texture = self.texture?;
+        let image = self.image;
+        let texture_view =
+            texture.create_view(&image.texture_view_descriptor.clone().unwrap_or_default());
+        let sampler = match &image.sampler {
+            bevy::image::ImageSampler::Default => (**default_sampler).clone(),
+            bevy::image::ImageSampler::Descriptor(descriptor) => {
+                device.create_sampler(&descriptor.as_wgpu())
+            }
+        };
+        let gpu = GpuImage {
+            texture,
+            texture_view,
+            texture_format: image.texture_descriptor.format,
+            sampler,
+            size: image.size(),
+            mip_level_count: image.texture_descriptor.mip_level_count,
+        };
+        Some((self.id, gpu))
+    }
 }
 
-/// Queues every layered image extracted this frame, writes the oldest queued ones within
-/// [`MAX_SUBRESOURCES_PER_FRAME`] with one write per mip level (module docs), and leaves every
-/// other image to `prepare_assets::<GpuImage>`, which runs next.
+/// Queues every layered image extracted this frame, writes the oldest queued ones as far as the
+/// frame's budget reaches (module docs), and leaves every other image to
+/// `prepare_assets::<GpuImage>`, which runs next.
 #[expect(
     clippy::needless_pass_by_value,
     reason = "Bevy passes system parameters by value"
@@ -265,12 +362,17 @@ pub fn prepare_layered_images(
     device: Res<'_, RenderDevice>,
     queue: Res<'_, RenderQueue>,
     default_sampler: Res<'_, DefaultImageSampler>,
-    mut queue_of: ResMut<'_, LayeredUploadQueue>,
+    pace: Option<Res<'_, UploadPace>>,
+    mut uploads: ResMut<'_, LayeredUploadQueue>,
 ) {
-    let pending = &mut queue_of.pending;
+    let LayeredUploadQueue { pending, gathered } = &mut *uploads;
     // An image removed or changed since it was queued is not written in its old form.
-    pending.retain(|(id, ..)| {
-        !extracted.removed.contains(id) && !extracted.extracted.iter().any(|(new, _)| new == id)
+    pending.retain(|waiting| {
+        !extracted.removed.contains(&waiting.id)
+            && !extracted
+                .extracted
+                .iter()
+                .any(|(new, _)| *new == waiting.id)
     });
     let mut index = 0;
     while index < extracted.extracted.len() {
@@ -284,39 +386,33 @@ pub fn prepare_layered_images(
         };
         // Order among the remaining images is kept; Bevy prepares them in it.
         let (id, image) = extracted.extracted.remove(index);
-        pending.push((id, image, layout));
-    }
-    let count = batch_len(
-        pending.iter().map(|(.., layout)| layout.subresources()),
-        MAX_SUBRESOURCES_PER_FRAME,
-    );
-    for (id, image, layout) in pending.drain(..count) {
-        let texture = upload(&device, &queue, &image, &layout);
-        let texture_view = texture.create_view(
-            &image
-                .texture_view_descriptor
-                .clone()
-                .unwrap_or_else(TextureViewDescriptor::default),
-        );
-        let sampler = match &image.sampler {
-            bevy::image::ImageSampler::Default => (**default_sampler).clone(),
-            bevy::image::ImageSampler::Descriptor(descriptor) => {
-                device.create_sampler(&descriptor.as_wgpu())
-            }
-        };
-        // As Bevy does for an updated asset: no user sees the previous texture afterwards.
-        render_assets.remove(id);
-        render_assets.insert(
+        pending.push_back(PendingImage {
             id,
-            GpuImage {
-                texture,
-                texture_view,
-                texture_format: image.texture_descriptor.format,
-                sampler,
-                size: image.size(),
-                mip_level_count: image.texture_descriptor.mip_level_count,
-            },
-        );
+            image,
+            layout,
+            texture: None,
+            next: (0, 0),
+        });
+    }
+    let mut budget = FrameBudget {
+        subresources: MAX_SUBRESOURCES_PER_FRAME,
+        bytes: pace.map_or(UploadPace::Full, |pace| *pace).bytes(),
+        begun: false,
+    };
+    while let Some(oldest) = pending.front_mut() {
+        if !oldest.write(&device, &queue, &mut budget, gathered) {
+            return;
+        }
+        let complete = pending.pop_front();
+        if let Some((id, gpu)) = complete.and_then(|image| image.finish(&device, &default_sampler))
+        {
+            // As Bevy does for an updated asset: no user sees the previous texture afterwards.
+            render_assets.remove(id);
+            render_assets.insert(id, gpu);
+        }
+    }
+    if gathered.capacity() > 0 {
+        *gathered = Vec::new();
     }
 }
 
@@ -325,26 +421,25 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_frame_writes_queued_images_within_the_subresource_budget() {
-        assert_eq!(batch_len([400, 400, 400], 800), 2);
-        assert_eq!(batch_len([400, 400, 1], 801), 3);
-        assert_eq!(batch_len([400, 400, 400], 799), 1);
+    fn a_frame_stops_at_either_budget_and_always_writes_something() {
+        let budget = |subresources, bytes| FrameBudget {
+            subresources,
+            bytes,
+            begun: false,
+        };
+        assert_eq!(budget(100, 1_000).take_layers(8, 100), 8);
+        assert_eq!(budget(5, 1_000).take_layers(8, 100), 5);
+        assert_eq!(budget(100, 350).take_layers(8, 100), 3);
+        let mut small = budget(100, 50);
+        assert_eq!(small.take_layers(8, 100), 1, "a layer beyond the budget");
+        assert_eq!(small.take_layers(8, 100), 0, "but only the first");
+        assert_eq!(small.take_layers(8, 10), 0, "and it used the budget up");
+        let mut exact = budget(100, 300);
+        assert_eq!(exact.take_layers(2, 100), 2);
+        assert_eq!(exact.take_layers(2, 100), 1);
+        assert_eq!(exact.take_layers(1, 100), 0);
     }
 
-    #[test]
-    fn an_image_beyond_the_budget_is_still_written_alone() {
-        assert_eq!(batch_len([10_000, 1], 800), 1);
-        assert_eq!(batch_len(std::iter::empty(), 800), 0);
-    }
-
-    #[test]
-    fn subresources_are_layers_times_levels() {
-        let layout = LayeredLayout::of(
-            &descriptor(64, 64, 6, 3, TextureFormat::Rgba8Unorm),
-            (64 * 64 + 32 * 32 + 16 * 16) * 4 * 6,
-        );
-        assert_eq!(layout.map(|layout| layout.subresources()), Some(18));
-    }
     use bevy::render::render_resource::TextureFormat;
 
     fn descriptor(
@@ -419,8 +514,12 @@ mod tests {
         let layout =
             LayeredLayout::of(desc, data.len()).ok_or("the reference length is accepted")?;
         for mip in 0..desc.mip_level_count {
+            // In two runs of layers, as a level cut by a frame's budget is written.
             let mut gathered = Vec::new();
-            layout.gather_level(&data, mip as usize, &mut gathered);
+            let cut = desc.array_layer_count() / 2;
+            layout.gather(&data, mip as usize, 0..cut, &mut gathered);
+            let rest = cut..desc.array_layer_count();
+            layout.gather(&data, mip as usize, rest, &mut gathered);
             let expected: Vec<u8> = reference
                 .iter()
                 .filter(|(_, level, _)| *level == mip)

@@ -10,13 +10,14 @@
 //! # Invariants
 //! - Every fighter is either in the wave or at home. The wave attacks; those at home gather and
 //!   defend.
+//! - An enemy that nobody can hit neither draws the army nor holds a wave back.
 //! - A wave that turned back from a stronger enemy does not leave again before it outweighs what
 //!   it met, or the script's patience is out. A mined-out player's army leaves at once and does not
 //!   turn back, so two of them never wait for each other.
 
 use crate::building::{morph, produce};
 use crate::economy::base_nodes;
-use crate::forces::{fighters, seen_strength, strength_of, threats, Fighter};
+use crate::forces::{can_hit, fighters, seen_strength, strength_of, Fighter};
 use crate::ground::Ground;
 use crate::script::{is_fighter, Recipe, Strategy};
 use crate::search::Search;
@@ -26,7 +27,7 @@ use crate::wave::{Wave, NEAR};
 use rand::Rng;
 use rand_chacha::ChaCha8Rng;
 use sim_types::{EntityId, ResourceKind, SeenUnitView, SimScalar, SimVec2, Supply, UnitOrder};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 /// How far from a base's centre the army gathers, world units.
 const GATHER_DISTANCE: SimScalar = SimScalar::from_i32(9);
@@ -60,8 +61,6 @@ pub(crate) struct Army {
     post: SimVec2,
     /// Whether armed enemies were near an own structure at the last decision.
     pressed: bool,
-    /// The threats in sight, each with the tick it was first seen.
-    noticed: BTreeMap<EntityId, u32>,
     /// The tick since which the wave has faced too much.
     outmatched_since: Option<u32>,
 }
@@ -84,7 +83,6 @@ impl Army {
             search: Search::new(starts),
             post: home,
             pressed: false,
-            noticed: BTreeMap::new(),
             outmatched_since: None,
         }
     }
@@ -99,13 +97,14 @@ impl Army {
         self.waves
     }
 
-    /// Orders every fighter for this decision. In a `last_stand` ([`is_last_stand`]) the workers
+    /// Orders every fighter for this decision. `threats` are the enemies at home it knows of. In a `last_stand` ([`is_last_stand`]) the workers
     /// are the army.
     pub fn command(
         &mut self,
         turn: &mut Turn<'_, '_>,
         strategy: &Strategy,
         ground: &Ground,
+        threats: &[SeenUnitView],
         last_stand: bool,
         rng: &mut ChaCha8Rng,
     ) {
@@ -119,10 +118,10 @@ impl Army {
         });
         self.post = foremost.unwrap_or(self.post);
         let rally = self.rally(turn.sight, self.post);
-        let threats = self.notice(turn.sight, strategy);
-        self.pressed = !seen_strength(turn.sight, &threats).is_zero();
+        let (raiders, strays) = answerable(turn.sight, &fighters, threats);
+        self.pressed = !raiders.is_empty();
 
-        self.recall(turn, &fighters, &threats);
+        self.recall(turn, &fighters, &raiders);
         let is_final = is_mined_out(turn);
         if !is_final {
             self.turn_back(turn, strategy, &fighters, rally);
@@ -130,33 +129,49 @@ impl Army {
         if !self.pressed {
             self.send_wave(turn, strategy, &fighters, rally, is_final, rng);
         }
-        let home: Vec<EntityId> = self
-            .at_home(&fighters)
-            .iter()
-            .map(|fighter| fighter.entity)
-            .collect();
-        match nearest(&threats, self.post) {
-            Some(enemy) => advance(turn, &home, enemy.position),
-            None => gather(turn, &home, rally),
-        }
+        self.hold_home(
+            turn,
+            self.at_home(&fighters),
+            &raiders,
+            (&strays, strategy.attack.stray_hunters),
+            rally,
+        );
         self.wave
             .lead(turn, strategy, ground, &mut self.search, &fighters);
     }
 
-    /// The threats that have been in sight for the script's `reaction_ticks`.
-    fn notice(&mut self, sight: Sight<'_>, strategy: &Strategy) -> Vec<SeenUnitView> {
-        let now = sight.view.tick.0;
-        let mut threats = threats(sight, strategy);
-        let first_seen = |unit: &SeenUnitView| self.noticed.get(&unit.entity).copied();
-        self.noticed = threats
-            .iter()
-            .map(|unit| (unit.entity, first_seen(unit).unwrap_or(now)))
-            .collect();
-        threats.retain(|unit| {
-            let since = self.noticed.get(&unit.entity).copied().unwrap_or(now);
-            now.saturating_sub(since) >= strategy.reaction_ticks
-        });
-        threats
+    /// Sends those `home` at the raiders they can hit, without raiders `hunters` at each
+    /// stray, and brings everyone else to `rally`.
+    fn hold_home(
+        &self,
+        turn: &mut Turn<'_, '_>,
+        mut home: Vec<Fighter>,
+        raiders: &[SeenUnitView],
+        (strays, hunters): (&[SeenUnitView], u32),
+        rally: SimVec2,
+    ) {
+        let hunters = usize::try_from(hunters).unwrap_or(usize::MAX);
+        let mut targets: Vec<(&SeenUnitView, usize)> =
+            raiders.iter().map(|enemy| (enemy, home.len())).collect();
+        targets.sort_by_key(|(enemy, _)| (enemy.position.distance_sq(self.post), enemy.entity));
+        if targets.is_empty() {
+            targets.extend(strays.iter().map(|enemy| (enemy, hunters)));
+        }
+        for (enemy, hunters) in targets {
+            home.sort_by_key(|f| (f.position.distance_sq(enemy.position), f.entity));
+            let (mut sent, mut left) = (Vec::new(), Vec::new());
+            for fighter in home {
+                if sent.len() < hunters && can_hit(turn.sight, &fighter, enemy) {
+                    sent.push(fighter.entity);
+                } else {
+                    left.push(fighter);
+                }
+            }
+            advance(turn, &sent, enemy.position);
+            home = left;
+        }
+        let idle: Vec<EntityId> = home.iter().map(|fighter| fighter.entity).collect();
+        gather(turn, &idle, rally);
     }
 
     /// The fighters that are not out with the wave.
@@ -175,6 +190,7 @@ impl Army {
             return;
         };
         let mut out = self.wave.members(fighters);
+        out.retain(|fighter| can_hit(turn.sight, fighter, enemy));
         out.sort_by_key(|fighter| (fighter.position.distance_sq(enemy.position), fighter.entity));
         let mut called = Vec::new();
         for fighter in out {
@@ -354,6 +370,19 @@ pub(crate) fn is_last_stand(turn: &Turn<'_, '_>) -> bool {
 /// every mineral node near a hall is spent. Waiting and turning back gain nothing then.
 fn is_mined_out(turn: &Turn<'_, '_>) -> bool {
     !turn.is_making() && base_nodes(turn, ResourceKind::Mineral).is_empty()
+}
+
+/// The `threats` some of `fighters` can hit: those that weigh something in a fight, and the
+/// strays, which do not. One that nobody can hit is not answered, or the army would stand under
+/// it for ever.
+fn answerable(
+    sight: Sight<'_>,
+    fighters: &[Fighter],
+    threats: &[SeenUnitView],
+) -> (Vec<SeenUnitView>, Vec<SeenUnitView>) {
+    let is_hit = |enemy: &SeenUnitView| fighters.iter().any(|own| can_hit(sight, own, enemy));
+    let hit = threats.iter().copied().filter(is_hit);
+    hit.partition(|enemy| !seen_strength(sight, [enemy]).is_zero())
 }
 
 fn nearest(units: &[SeenUnitView], from: SimVec2) -> Option<&SeenUnitView> {

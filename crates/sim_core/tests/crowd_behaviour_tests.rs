@@ -538,13 +538,110 @@ fn movers_pass_an_idle_friendly_cluster() -> TestResult {
 }
 
 #[test]
-#[ignore = "not the movement's behaviour yet: the movers go round the cluster and no idle friend steps aside"]
 fn movers_part_idle_friends_laterally() -> TestResult {
     let parted = walk_through_an_idle_cluster()?;
     assert!(
         parted >= 2,
         "idle cluster should part laterally, moved {parted}"
     );
+    Ok(())
+}
+
+/// An idle friend that moving friends met.
+#[derive(Debug)]
+struct Met {
+    /// The cell it stood on.
+    cell: (i32, i32),
+    /// How far from there it stands in the end, world units.
+    moved: SimScalar,
+    /// How often it turned back on itself.
+    turns: u32,
+    /// Whether it still moved in the last second.
+    late: bool,
+}
+
+/// Walks `movers` from the west through idle friends that stand on the cells of `block`, for 400
+/// ticks, long after they have arrived in the east. Returns what became of the idle friends.
+fn walk_through_a_block(
+    movers: &[(i32, i32)],
+    block: impl Iterator<Item = (i32, i32)>,
+) -> Result<Vec<Met>, Box<dyn Error>> {
+    let mut world = flat_world(64, 0x506_0002)?;
+    let unit = find_ground_ranged(&world)?;
+    let mut idle = Vec::new();
+    for cell in block {
+        let start = pt_half(cell.0, cell.1);
+        idle.push((cell, start, world.spawn_unit(unit, P0, start)?));
+    }
+    let mut walkers = Vec::new();
+    for &(x, y) in movers {
+        let walker = world.spawn_unit(unit, P0, pt_half(x, y))?;
+        let target = pt_half(50, y);
+        issue_cmd(&mut world, P0, vec![walker], UnitOrder::Move { target });
+        walkers.push(walker);
+    }
+    let mut met: Vec<Met> = idle
+        .iter()
+        .map(|&(cell, _, _)| Met {
+            cell,
+            moved: SimScalar::ZERO,
+            turns: 0,
+            late: false,
+        })
+        .collect();
+    let mut last = vec![SimVec2::ZERO; idle.len()];
+    let ticks = 400;
+    for tick in 0..ticks {
+        step_clean(&mut world, 1);
+        for (k, (_, start, id)) in idle.iter().enumerate() {
+            let entity = &world.entities[id];
+            met[k].moved = checked_distance(entity.position, *start).ok_or("a distance")?;
+            // Settling against a neighbour by a hair is not a step.
+            if entity.velocity.length() > s_frac(1, 50) {
+                met[k].turns += u32::from(entity.velocity.dot(last[k]) < SimScalar::ZERO);
+                last[k] = entity.velocity;
+            }
+            met[k].late |= tick >= ticks - 25 && entity.velocity != SimVec2::ZERO;
+        }
+    }
+    for walker in walkers {
+        let position = world.entities[&walker].position;
+        assert!(position.x > SimScalar::from_i32(48), "{position:?}");
+    }
+    Ok(met)
+}
+
+/// One unit walks through a packed idle block: only friends near its way move, none far, none
+/// swings back and forth, and all stand again afterwards.
+#[test]
+fn a_block_that_made_way_stands_again_near_where_it_was() -> TestResult {
+    let block = (0..8).flat_map(|x| (0..11).map(move |y| (24 + x, 26 + y)));
+    let friends = walk_through_a_block(&[(16, 31)], block)?;
+    let moved = friends.iter().filter(|f| f.moved > SimScalar::ZERO);
+    assert!(moved.count() >= 4, "{friends:?}");
+    for friend in friends {
+        assert!(friend.moved <= SimScalar::from_i32(3), "{friend:?}");
+        assert!(friend.turns <= 1 && !friend.late, "{friend:?}");
+        if (friend.cell.1 - 31).abs() >= 4 {
+            assert_eq!(
+                friend.moved,
+                SimScalar::ZERO,
+                "far from the way: {friend:?}"
+            );
+        }
+    }
+    Ok(())
+}
+
+/// Movers abreast cannot carry an idle friend along: it gives way for about a second at most,
+/// then stands and lets them go round it.
+#[test]
+fn a_row_of_movers_does_not_carry_an_idle_friend_along() -> TestResult {
+    let row: Vec<(i32, i32)> = (29..=33).map(|y| (16, y)).collect();
+    for friend in walk_through_a_block(&row, std::iter::once((24, 31)))? {
+        assert!(friend.moved <= SimScalar::from_i32(5), "{friend:?}");
+        assert!(friend.turns <= 2 && !friend.late, "{friend:?}");
+    }
     Ok(())
 }
 

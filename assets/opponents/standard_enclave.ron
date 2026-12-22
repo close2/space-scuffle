@@ -12,6 +12,7 @@
     decision_ticks: 12,
     worker: "grav_harvester",
     workers: 36,
+    rebuild_workers: 6,
     supply_provider: "psi_pylon_dome",
     supply_margin: 4,
     supply_ahead_percent: 15,
@@ -44,6 +45,12 @@
         retake_ticks: 3000,
         attempts: 2,
     ),
+    militia: (
+        strength_percent: 150,
+        most_percent: 60,
+        reach: 24,
+        grudge_ticks: 250,
+    ),
     attack: (
         first_wave: 18,
         wave_growth: 10,
@@ -55,5 +62,6 @@
         stage_distance: 24,
         stage_ticks: 500,
         defend_radius: 14,
+        stray_hunters: 2,
     ),
 )
