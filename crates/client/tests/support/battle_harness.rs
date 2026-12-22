@@ -43,7 +43,7 @@ use client::battle_selection::BattleSelection;
 use client::bubble_shader::{BubbleDomeMaterial, BubbleInstance, FLAG_SELECTED};
 use client::indicators::{GroundRingMarker, OverheadBarRootMarker, SelectionRingMaterial};
 use client::input_policy::world_to_window;
-use client::runtime_battle::{BattleDefinition, DEFAULT_BATTLE_SCENARIO};
+use client::runtime_battle::{BattleDefinition, MatchLoad, DEFAULT_BATTLE_SCENARIO};
 use client::scene_controller::LiveBattleBubble;
 use client::{LabState, ResolvedAssetsRoot, RtsCamera};
 use sim_core::SimWorld;
@@ -52,6 +52,9 @@ use sim_types::{Concealment, EntityId, MoverType, PlayerId, SimScalar, SimVec2, 
 
 /// Owner of the armies driven by these tests: the scenario's first participant.
 pub const LOCAL_PLAYER: PlayerId = PlayerId(0);
+
+/// Real time a match may take to load in a debug build on a busy machine.
+const LOADING_LIMIT: Duration = Duration::from_secs(180);
 
 /// Camera distance that fits a starting army on screen, in world units.
 const OVERVIEW_DISTANCE: f32 = 26.0;
@@ -505,9 +508,27 @@ impl Harness {
         self.send_mouse(button, ButtonState::Released);
     }
 
+    /// Whether a match is loading under the loading screen.
+    pub fn is_loading(&self) -> bool {
+        let load = self.app.world().resource::<MatchLoad>();
+        load.covers_window() || load.rematch_requested()
+    }
+
+    /// Runs frames until no match is loading any more, and stops on the frame that ends the load.
+    ///
+    /// The match is prepared on threads, which take their time while frames go by, so the wait is
+    /// bounded by the clock and not by a frame count.
+    pub fn finish_loading(&mut self) {
+        let begun = std::time::Instant::now();
+        while self.is_loading() {
+            assert!(begun.elapsed() < LOADING_LIMIT, "the match never loaded");
+            std::thread::sleep(Duration::from_millis(1));
+            self.app.update();
+        }
+    }
+
     /// Clicks `Play again` on the result window and stops on the frame that commits the new match,
-    /// a few frames later, because the window first says that it is loading. A match that cannot
-    /// be built again stops it at the failure.
+    /// which has loaded in the background. A match that cannot be built again fails the test.
     pub fn play_again(&mut self) {
         let hud = self
             .app
@@ -523,13 +544,12 @@ impl Harness {
             MouseButton::Left,
             Vec2::new(button.center().x, button.center().y),
         );
-        for _ in 0..8 {
-            if generation(self) != finished {
-                return;
-            }
-            self.step(1);
-        }
-        panic!("the click must commit a new session");
+        assert!(self.is_loading(), "the click must start a load");
+        assert_eq!(generation(self), finished, "and the old match stays");
+        self.finish_loading();
+        let lab = self.app.world().resource::<LabState>();
+        assert_eq!(lab.battle_failure, None, "the match must load again");
+        assert_ne!(generation(self), finished, "a new session is committed");
     }
 
     pub fn drag(&mut self, from: Vec2, to: Vec2) {

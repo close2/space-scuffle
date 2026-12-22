@@ -5,11 +5,14 @@
 //! hardcoded creature formation can substitute for an invalid authored battle.
 
 mod environment;
+pub mod loading;
+pub mod preload;
 mod scene;
 mod verification;
 
 pub use environment::SceneEnvironmentPlugin;
 
+pub use loading::MatchLoad;
 pub(crate) use scene::RetiringBattle;
 pub use scene::{
     clear_effects_of_replaced_battle, manage_battle_scene, sync_scene_camera,
@@ -62,7 +65,7 @@ pub struct BattleScenarioFile {
 pub use sim_core::scenario::InitialOrder as BattleInitialOrder;
 
 /// A fully loaded immutable battle definition and its external rule snapshot.
-#[derive(Resource)]
+#[derive(Resource, Clone)]
 pub struct BattleDefinition {
     /// Absolute source path reported by diagnostics and render verification: the scenario file,
     /// or the map of a match built in memory ([`crate::skirmish`]).
@@ -205,6 +208,24 @@ impl BattleDefinition {
         scenario: BattleScenarioFile,
         catalogs: RuntimeCatalogs,
     ) -> Result<Self, BattleLoadError> {
+        let definition = Self::assemble(assets_root, source, scenario, catalogs)?;
+        // Validate placements and starting orders before the application mutates ECS.
+        definition.instantiate()?;
+        Ok(definition)
+    }
+
+    /// [`Self::from_scenario`] without building the world once to validate the placements and the
+    /// starting orders, for a caller that builds it next anyway.
+    ///
+    /// # Errors
+    /// As [`Self::from_scenario`], but a scenario failure of the world is left to
+    /// [`Self::instantiate`].
+    pub(crate) fn assemble(
+        assets_root: &Path,
+        source: PathBuf,
+        scenario: BattleScenarioFile,
+        catalogs: RuntimeCatalogs,
+    ) -> Result<Self, BattleLoadError> {
         if scenario.format_version != 1 {
             return Err(BattleLoadError::Version(scenario.format_version));
         }
@@ -256,7 +277,7 @@ impl BattleDefinition {
                 reason: error.to_string(),
             })?;
         }
-        let definition = Self {
+        Ok(Self {
             source,
             scenario,
             document,
@@ -268,10 +289,7 @@ impl BattleDefinition {
             doodads,
             visuals,
             palette,
-        };
-        // Validate placements and starting orders before the application mutates ECS.
-        definition.instantiate()?;
-        Ok(definition)
+        })
     }
 
     /// Builds the deterministic starting world and applies its declarative initial orders through

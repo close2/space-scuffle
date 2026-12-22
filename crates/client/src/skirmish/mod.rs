@@ -3,16 +3,17 @@
 //! # Responsibility
 //! Owns [`SkirmishSetup`], which says whether the setup screen or a match is on, and the systems
 //! that move between the two. [`content`] finds what can be chosen, [`match_up`] turns the
-//! choices into a match definition and [`screen`] draws. The match itself is the ordinary battle:
-//! starting one inserts a [`BattleDefinition`], and
-//! [`manage_battle_scene`] commits it as it commits a scenario file's.
+//! choices into a match definition, [`screen`] draws and [`loading_screen`] covers the window until
+//! the match can be seen. The match itself is the ordinary battle: [`MatchLoad`] prepares it in the
+//! background and commits it as [`manage_battle_scene`] commits a scenario file's.
 //!
 //! # How it fits
 //! ```text
 //! CollectIntent  skirmish_setup_screen and match_menu_system draw and record requests
 //!                hold_world_back, after lab_ui_system: no camera and no world input behind
 //!                the screen
-//! CommitSession  open_setup, start_match, reseed_rematch, before manage_battle_scene
+//! CommitSession  open_setup, start_match, begin_rematch, reseed_rematch, before
+//!                finish_match_load and manage_battle_scene; settle_load after them
 //! ```
 //! Every phase change happens in `CommitSession`, so a frame is wholly one or the other for the
 //! systems after it.
@@ -23,10 +24,12 @@
 //!   whatever is cached per match is rebuilt for the next one.
 //! - A match started here gets a new seed, and so does every rematch of it. A match loaded from a
 //!   scenario file keeps the file's seed.
-//! - A start that fails leaves the screen open with the reason on it.
+//! - A start that fails leaves the screen open with the reason on it; a rematch that fails leaves
+//!   the finished match there under the failure banner.
 //! - The systems run only under [`BattleProfile::Player`].
 
 pub mod content;
+pub mod loading_screen;
 pub mod match_up;
 pub mod screen;
 
@@ -39,6 +42,8 @@ use crate::battle_pipeline::session::BattleSession;
 use crate::battle_pipeline::BattleSet;
 use crate::battle_presentation::BattleProfile;
 use crate::input_policy::{self, UiGeometry};
+use crate::runtime_battle::loading::{finish_match_load, LoadConditions, MatchLoad, MatchSource};
+use crate::runtime_battle::preload::{preload_textures, TexturePreload};
 use crate::runtime_battle::{
     self, manage_battle_scene, BattleDefinition, BattleLoadError, BattleScenarioFile,
     RetiringBattle,
@@ -63,8 +68,7 @@ pub enum SetupPhase {
     Opening,
     /// The screen is open.
     Open,
-    /// `Start` was pressed; `CommitSession` starts the match once the screen has said so for
-    /// [`LOADING_FRAMES`].
+    /// `Start` was pressed; the match is loading ([`MatchLoad`]).
     Starting,
 }
 
@@ -109,10 +113,6 @@ impl Choices {
     }
 }
 
-/// Frames the screen says that the match is loading before the load blocks the frame loop: the
-/// renderer shows a frame only after the next one has begun.
-pub(crate) const LOADING_FRAMES: u8 = 2;
-
 /// State of the flow around a skirmish.
 #[derive(Resource, Debug, Default)]
 pub struct SkirmishSetup {
@@ -127,8 +127,6 @@ pub struct SkirmishSetup {
     pub menu_open: bool,
     /// Map and seed of the running match, as the menu shows them.
     pub match_line: String,
-    /// Frames on which the screen has said that the match is loading.
-    loading_frames: u8,
     /// Whether the running match was started from the screen, so a rematch gets a new seed.
     from_screen: bool,
 }
@@ -155,6 +153,16 @@ impl SkirmishSetup {
         self.phase != SetupPhase::Closed
     }
 
+    /// The terrain theme of the chosen map, while the screen is open.
+    #[must_use]
+    pub fn chosen_theme(&self) -> Option<&str> {
+        let path = self.choices.map.as_ref()?;
+        let mut maps = self.content.maps.iter();
+        let map = maps.find(|map| &map.path == path);
+        map.filter(|_| self.phase == SetupPhase::Open)
+            .map(|map| map.theme.as_str())
+    }
+
     /// Asks for the setup screen, which ends the running match.
     pub fn request_open(&mut self) {
         if self.phase == SetupPhase::Closed {
@@ -167,7 +175,6 @@ impl SkirmishSetup {
     pub fn request_start(&mut self) {
         if self.phase == SetupPhase::Open {
             self.phase = SetupPhase::Starting;
-            self.loading_frames = 0;
         }
     }
 
@@ -192,6 +199,8 @@ impl Plugin for SkirmishPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<SkirmishSetup>()
             .init_resource::<screen::SetupGeometry>()
+            .init_resource::<loading_screen::LoadingGeometry>()
+            .init_resource::<TexturePreload>()
             .add_systems(
                 Update,
                 (
@@ -200,14 +209,25 @@ impl Plugin for SkirmishPlugin {
                         .after(crate::battle_hud::result::battle_result_system)
                         .before(crate::lab_ui_system)
                         .in_set(BattleSet::CollectIntent),
-                    hold_world_back
+                    (loading_screen::match_loading_screen, hold_world_back)
+                        .chain()
                         .after(crate::lab_ui_system)
                         .before(input_policy::sample_input_ownership)
                         .before(input_policy::apply_world_viewport)
                         .in_set(BattleSet::CollectIntent),
-                    (open_setup, start_match, reseed_rematch)
+                    (open_setup, start_match, begin_rematch, reseed_rematch)
                         .chain()
-                        .before(manage_battle_scene)
+                        .before(finish_match_load)
+                        .in_set(BattleSet::CommitSession),
+                    preload_textures
+                        .run_if(|setup: Res<'_, SkirmishSetup>, load: Res<'_, MatchLoad>| {
+                            setup.covers_window() || load.covers_window()
+                        })
+                        .before(start_match)
+                        .in_set(BattleSet::CommitSession),
+                    settle_load
+                        .run_if(|load: Res<'_, MatchLoad>| load.has_outcome())
+                        .after(manage_battle_scene)
                         .in_set(BattleSet::CommitSession),
                 )
                     .run_if(resource_equals(BattleProfile::Player)),
@@ -229,13 +249,18 @@ pub fn insert_rules(app: &mut App, root: &ResolvedAssetsRoot) -> Result<(), Batt
     Ok(())
 }
 
-/// Takes the world away from the camera and the pointer while the screen covers it.
+/// Takes the world away from the camera and the pointer while a screen covers it. A match that is
+/// committed keeps its camera under the loading screen: the picture it waits for is drawn there.
 #[expect(
     clippy::needless_pass_by_value,
     reason = "Bevy passes system parameters by value"
 )]
-fn hold_world_back(setup: Res<'_, SkirmishSetup>, mut geometry: ResMut<'_, UiGeometry>) {
-    if setup.covers_window() {
+fn hold_world_back(
+    setup: Res<'_, SkirmishSetup>,
+    load: Res<'_, MatchLoad>,
+    mut geometry: ResMut<'_, UiGeometry>,
+) {
+    if setup.covers_window() || load.is_preparing() {
         geometry.world = None;
     }
 }
@@ -285,47 +310,93 @@ fn open_setup(
     setup.phase = SetupPhase::Open;
 }
 
-/// Builds the chosen match and hands it to the battle path, or reopens the screen with the
-/// reason it cannot be played.
+/// Begins loading the chosen match, or reopens the screen with the reason it cannot be played.
 #[expect(
     clippy::needless_pass_by_value,
     reason = "Bevy passes system parameters by value"
 )]
 fn start_match(
-    mut commands: Commands<'_, '_>,
     mut setup: ResMut<'_, SkirmishSetup>,
+    mut load: ResMut<'_, MatchLoad>,
     rules: Option<Res<'_, SkirmishRules>>,
     assets_root: Res<'_, ResolvedAssetsRoot>,
+    mut conditions: LoadConditions<'_>,
 ) {
-    if setup.phase != SetupPhase::Starting || setup.loading_frames < LOADING_FRAMES {
+    if setup.phase != SetupPhase::Starting || load.covers_window() || load.has_outcome() {
         return;
     }
-    let setup = &mut *setup;
-    setup.phase = SetupPhase::Open;
     let (Some(rules), Some(match_up)) = (rules, setup.choices.match_up(&setup.content)) else {
+        setup.phase = SetupPhase::Open;
         setup.failure = Some("Pick a faction for each side and a map first.".into());
         return;
     };
-    let scenario = match_up.scenario(fresh_seed());
-    let source = assets_root.as_path().join(&match_up.map);
-    match BattleDefinition::from_scenario(assets_root.as_path(), source, scenario, rules.0.clone())
-    {
-        Ok(definition) => {
-            setup.announce(&definition.document.metadata.title, &definition.scenario);
-            setup.failure = None;
-            setup.from_screen = true;
-            setup.phase = SetupPhase::Closed;
-            commands.insert_resource(definition);
+    let source = MatchSource::Scenario {
+        source: assets_root.as_path().join(&match_up.map),
+        scenario: match_up.scenario(fresh_seed()),
+        catalogs: Box::new(rules.0.clone()),
+    };
+    conditions.begin(&mut load, source);
+}
+
+/// Begins loading another match of the running definition when `Play again` was pressed: under a
+/// new seed if the match was started from the screen.
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "Bevy passes system parameters by value"
+)]
+fn begin_rematch(
+    setup: Res<'_, SkirmishSetup>,
+    mut load: ResMut<'_, MatchLoad>,
+    definition: Option<Res<'_, BattleDefinition>>,
+    mut conditions: LoadConditions<'_>,
+) {
+    if !load.rematch_requested() {
+        return;
+    }
+    let asked = load.take_rematch_request();
+    let Some(definition) = definition.filter(|_| asked) else {
+        return;
+    };
+    let mut definition = definition.clone();
+    if setup.from_screen {
+        definition.scenario.seed = fresh_seed();
+    }
+    conditions.begin(&mut load, MatchSource::Again(Box::new(definition)));
+}
+
+/// Tells the flow how a load ended: the committed match is announced and the setup screen closed,
+/// or the reason goes where the match was asked for.
+fn settle_load(
+    mut setup: ResMut<'_, SkirmishSetup>,
+    mut load: ResMut<'_, MatchLoad>,
+    mut lab: ResMut<'_, LabState>,
+    definition: Option<Res<'_, BattleDefinition>>,
+) {
+    let Some(outcome) = load.take_outcome() else {
+        return;
+    };
+    let started = setup.phase == SetupPhase::Starting;
+    match outcome {
+        Ok(()) => {
+            if started {
+                setup.failure = None;
+                setup.from_screen = true;
+                setup.phase = SetupPhase::Closed;
+            }
+            if let Some(definition) = definition.filter(|_| setup.from_screen) {
+                setup.announce(&definition.document.metadata.title, &definition.scenario);
+            }
         }
-        Err(error) => {
-            error!("The skirmish could not start: {error}");
+        Err(error) if started => {
             setup.failure = Some(format!("The match could not start: {error}"));
+            setup.phase = SetupPhase::Open;
         }
+        Err(error) => lab.battle_failure = Some(error.to_string()),
     }
 }
 
-/// Gives a rematch of a match started from the screen its own seed, before
-/// [`manage_battle_scene`] builds it. The sides and the map stay.
+/// Gives a match started from the screen its own seed when it is reset on the spot, as the failure
+/// banner does, before [`manage_battle_scene`] builds it. The sides and the map stay.
 #[expect(
     clippy::needless_pass_by_value,
     reason = "Bevy passes system parameters by value"
@@ -364,6 +435,7 @@ mod tests {
                     path: path.into(),
                     title: (*path).into(),
                     description: String::new(),
+                    theme: "theme".into(),
                     size: (64, 64),
                     start_slots: vec![0, 1],
                 })

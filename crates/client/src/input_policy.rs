@@ -14,6 +14,8 @@ use bevy::render::camera::Viewport;
 use bevy::window::PrimaryWindow;
 use bevy_egui::{egui, EguiContexts};
 
+use crate::runtime_battle::MatchLoad;
+
 /// Explicit bridge between camera-local logical points and window/image coordinates.
 ///
 /// Bevy0.15 projection methods omit the viewport origin in both directions.
@@ -139,6 +141,7 @@ pub fn sample_input_ownership(
     windows: Query<'_, '_, (Entity, &Window), With<PrimaryWindow>>,
     mut contexts: EguiContexts<'_, '_>,
     geometry: Res<'_, UiGeometry>,
+    load: Option<Res<'_, MatchLoad>>,
 ) {
     ownership.keyboard = false;
     ownership.pointer = false;
@@ -151,7 +154,9 @@ pub fn sample_input_ownership(
         return;
     };
     ownership.window = Some(entity);
-    if !window.focused {
+    // The world under the loading screen is an ended match or one that is not shown yet.
+    let covered = load.is_some_and(|load| load.covers_window());
+    if covered || !window.focused {
         return;
     }
     ownership.keyboard = !context.wants_keyboard_input();

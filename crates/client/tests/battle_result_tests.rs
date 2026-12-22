@@ -788,6 +788,7 @@ fn a_play_again_that_fails_shows_the_banner_instead_of_the_window() {
 
     let button = point(hud(&harness).play_again.unwrap());
     click_while_failing(&mut harness, button);
+    harness.finish_loading();
     for _ in 0..3 {
         harness.app.update();
     }

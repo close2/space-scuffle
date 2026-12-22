@@ -17,6 +17,7 @@
 //! - A strip whose size differs from its manifest is refused, never resampled.
 
 use super::error::EffectCatalogError;
+use crate::parallel::{load_workers, map_in_parallel};
 use asset_baker::effects::texture_set::{
     check_manifest, load_ron, ChannelLayout, EffectTextureSet, ElementBlend,
 };
@@ -167,8 +168,8 @@ fn read_strips(
     directory: &Path,
     manifest: &EffectTextureSet,
 ) -> Result<Vec<image::RgbaImage>, EffectCatalogError> {
-    let mut strips = Vec::with_capacity(manifest.mip_files.len());
-    for (level, name) in manifest.mip_files.iter().enumerate() {
+    let levels: Vec<_> = manifest.mip_files.iter().enumerate().collect();
+    let strips = map_in_parallel(levels, load_workers(), |(level, name)| {
         let path = directory.join(name);
         let strip = image::open(&path)
             .map_err(|source| EffectCatalogError::TextureImage {
@@ -186,7 +187,7 @@ fn read_strips(
                 expected,
             });
         }
-        strips.push(strip);
-    }
-    Ok(strips)
+        Ok(strip)
+    });
+    strips.into_iter().collect()
 }

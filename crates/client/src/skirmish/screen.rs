@@ -73,7 +73,8 @@ pub(super) fn skirmish_setup_screen(
     mut geometry: ResMut<'_, SetupGeometry>,
     mut exit: EventWriter<'_, AppExit>,
 ) {
-    if !setup.covers_window() {
+    // The loading screen replaces this one until the match is there.
+    if !setup.covers_window() || setup.phase == SetupPhase::Starting {
         if geometry.start.is_some() {
             *geometry = SetupGeometry::default();
         }
@@ -96,13 +97,8 @@ pub(super) fn skirmish_setup_screen(
             ui.separator();
             draw_messages(ui, &setup, &mut geometry);
             ui.add_space(8.0);
-            let loading = setup.phase == SetupPhase::Starting;
-            let ready = !loading && setup.choices.match_up(&setup.content).is_some();
-            let words = if loading { "Loading…" } else { "Start" };
-            let start = ui.add_enabled(ready, egui::Button::new(words).min_size(START_SIZE));
-            if loading {
-                setup.loading_frames = setup.loading_frames.saturating_add(1);
-            }
+            let ready = setup.choices.match_up(&setup.content).is_some();
+            let start = ui.add_enabled(ready, egui::Button::new("Start").min_size(START_SIZE));
             geometry.start = visible(&start, ui.clip_rect());
             if start.clicked() {
                 setup.request_start();

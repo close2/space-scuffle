@@ -38,9 +38,10 @@ use client::runtime_battle::{
     BattleDefinition, BattleSceneRoot, MapPresentation, SKIRMISH_SCENARIO,
 };
 use client::scene_controller::LiveBattleBubble;
+use client::skirmish::loading_screen::LoadingGeometry;
 use client::skirmish::screen::SetupGeometry;
 use client::skirmish::{SetupPhase, SkirmishSetup};
-use client::terrain::TerrainState;
+use client::terrain::{TerrainMaterial, TerrainMaterialHandle, TerrainState};
 use client::{ClientMode, LabState, RtsCamera};
 use sim_map::MapFile;
 use sim_types::{FactionId, MatchResult, PlayerId, SimScalar};
@@ -97,13 +98,8 @@ fn choose(harness: &mut Harness, own: usize, opponent: usize, map: usize) {
 fn start(harness: &mut Harness) {
     let button = controls(harness).start;
     press(harness, button);
-    // The screen first says that the match is loading.
-    for _ in 0..8 {
-        if setup(harness).phase() != SetupPhase::Starting {
-            break;
-        }
-        harness.step(1);
-    }
+    harness.step(1);
+    harness.finish_loading();
     harness.step(2);
 }
 
@@ -360,6 +356,56 @@ fn a_rematch_keeps_the_match_up_and_draws_a_new_seed() {
         .match_line
         .contains(&second.seed.to_string()));
     assert_plays_the_choices(&mut harness);
+}
+
+/// Frames go on while a match loads: they show the loading screen, the world takes no input and the
+/// finished match stands still. The game can be left meanwhile. A rematch uses the ground's
+/// textures of the match before.
+#[test]
+fn the_window_lives_while_a_match_loads_and_a_rematch_keeps_the_textures() {
+    let mut harness = Harness::boot_setup(&assets());
+    choose(&mut harness, 0, 1, 0);
+    let button = controls(&harness).start;
+    press(&mut harness, button);
+    harness.step(1);
+    assert!(harness.is_loading());
+    let loading = harness.app.world().resource::<LoadingGeometry>();
+    assert!(loading.screen.is_some() && loading.exit.is_some());
+    assert!(controls(&harness).start.is_none(), "it replaces the setup");
+    assert!(session(&harness).world().is_none(), "and nothing plays yet");
+    harness.finish_loading();
+    harness.step(1);
+    let loading = harness.app.world().resource::<LoadingGeometry>();
+    assert!(loading.screen.is_none() && loading.exit.is_none());
+
+    let ground = |harness: &Harness| {
+        let world = harness.app.world();
+        let material = &world.resource::<TerrainMaterialHandle>().0;
+        let material = world.resource::<Assets<TerrainMaterial>>().get(material);
+        let extension = &material.expect("the match has a ground").extension;
+        (extension.albedo.id(), extension.decal_albedo.id())
+    };
+    let first = ground(&harness);
+    win(&mut harness);
+    harness.resume();
+    let button = hud(&harness).play_again;
+    press(&mut harness, button);
+    let ended = harness.world().current_tick;
+    harness.step(3);
+    assert!(harness.is_loading());
+    assert_eq!(harness.world().current_tick, ended, "the old match waits");
+    assert!(!harness.app.world().resource::<InputOwnership>().keyboard);
+    harness.finish_loading();
+    assert_eq!(harness.world().current_tick, 1);
+    assert_eq!(ground(&harness), first);
+
+    win(&mut harness);
+    let button = hud(&harness).play_again;
+    press(&mut harness, button);
+    harness.step(1);
+    let exit = harness.app.world().resource::<LoadingGeometry>().exit;
+    press(&mut harness, exit);
+    assert_eq!(harness.app.should_exit(), Some(AppExit::Success));
 }
 
 /// A client booted on a scenario file replays the file's seed, and can still reach the screen.
