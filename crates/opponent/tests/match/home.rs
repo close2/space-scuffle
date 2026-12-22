@@ -12,7 +12,7 @@
 
 use crate::arena::{assets_root, loadouts, map_with_free_fields, Arena};
 use crate::raid::{hall_of, worker_rush, workers_of};
-use crate::{all, army_kinds, muster, TestResult, AWAY, HOME};
+use crate::{all, army_kinds, distinct_loadouts, muster, TestResult, AWAY, HOME};
 use opponent::LevelSet;
 use sim_types::{EntityId, PlayerCommand, PlayerSlot, SimScalar, SimVec2, UnitOrder};
 
@@ -121,7 +121,7 @@ fn a_scout_neither_stops_the_mining_nor_lures_anyone_away() -> TestResult {
 /// or beside it.
 #[test]
 fn workers_and_the_hall_come_back_first() -> TestResult {
-    let loadouts = loadouts()?;
+    let loadouts = distinct_loadouts()?;
     let map = map_with_free_fields()?;
     all(&loadouts, |loadout| {
         let mut arena = Arena::on(&map, [loadout, loadout], &[0], 3)?;

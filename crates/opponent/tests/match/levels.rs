@@ -24,15 +24,18 @@ fn a_newcomer_beats_the_weakest_level_and_loses_to_the_strongest() -> TestResult
         return Err("two levels ship".into());
     };
     let loadouts = loadouts()?;
-    let [first, .., other, _] = loadouts.as_slice() else {
+    let [first, second, third, ..] = loadouts.as_slice() else {
         return Err("three scripts ship".into());
     };
     let map = map_with_free_fields()?;
-    let matches = [(first, weakest, HOME), (other, strongest, AWAY)];
-    all(&matches, |(loadout, level, winner)| {
+    let matches = [
+        ([first, third], weakest, HOME),
+        ([third, second], strongest, AWAY),
+    ];
+    all(&matches, |([own, other], level, winner)| {
         let words = [level.slug.as_str(); 2];
-        let mut arena = Arena::at_levels(&map, [loadout, loadout], &[1], words, 1)?;
-        let newcomer = Newcomer::new(&arena.world, HOME, loadout, 1)?;
+        let mut arena = Arena::at_levels(&map, [own, other], &[1], words, 1)?;
+        let newcomer = Newcomer::new(&arena.world, HOME, own, 1)?;
         arena.guests.push(newcomer.seated());
         // Its hands: ticks on which it acted. The opponent decides on its own.
         let mut acted = Vec::new();
@@ -47,7 +50,11 @@ fn a_newcomer_beats_the_weakest_level_and_loses_to_the_strongest() -> TestResult
             }
             arena.step()?;
         }
-        let name = format!("{loadout} at {}: {}", level.slug, arena.census(AWAY));
+        let name = format!(
+            "{own} against {other} at {}: {}",
+            level.slug,
+            arena.census(AWAY)
+        );
         assert_eq!(arena.winner(), Some(*winner), "{name}");
         assert_eq!(arena.refusals, Vec::<String>::new(), "{name}");
         assert!(acted.len() > 50, "{name}");

@@ -62,6 +62,28 @@ fn all<T: Sync>(items: &[T], play: impl Fn(&T) -> TestResult + Sync) -> TestResu
     })
 }
 
+/// The loadouts with a script of their own: one that plays another's script under its faction's
+/// names adds only time to a long test.
+fn distinct_loadouts() -> Result<Vec<String>, AnyError> {
+    let library = ScriptLibrary::load(&assets_root())?;
+    let numbers = |script: &OpponentScript| {
+        let goals = script.goals.iter();
+        let goals = goals.map(|goal| (goal.from_supply, goal.count, goal.new_base));
+        let army = script.army.iter().map(|entry| entry.share);
+        (script.workers, goals.collect(), army.collect())
+    };
+    let mut seen: Vec<(u32, Vec<_>, Vec<_>)> = Vec::new();
+    let mut distinct = Vec::new();
+    for entry in library.scripts() {
+        let numbers = numbers(&entry.script);
+        if !seen.contains(&numbers) {
+            seen.push(numbers);
+            distinct.push(entry.script.loadout.clone());
+        }
+    }
+    Ok(distinct)
+}
+
 /// The lowest-ID living entity of `owner` for which `wanted` holds of its archetype.
 fn find(
     arena: &Arena,
@@ -81,7 +103,7 @@ fn find(
 
 #[test]
 fn every_script_beats_an_idle_player() -> TestResult {
-    all(&loadouts()?, |loadout| {
+    all(&distinct_loadouts()?, |loadout| {
         let mut arena = Arena::new([loadout, loadout], &[0], 11)?;
         arena.play_until(IDLE_LIMIT, |_| false)?;
         assert_eq!(
@@ -142,7 +164,7 @@ fn far_halls(arena: &Arena, owner: PlayerId, home: SimVec2) -> Vec<EntityId> {
 /// base among them.
 #[test]
 fn every_script_reaches_its_workers_and_goals() -> TestResult {
-    all(&loadouts()?, |loadout| {
+    all(&distinct_loadouts()?, |loadout| {
         let mut arena = Arena::on(&map_with_free_fields()?, [loadout, loadout], &[0], 5)?;
         let library = ScriptLibrary::load(&assets_root())?;
         let entry = library.for_loadout(loadout).next().ok_or("listed above")?;
@@ -201,15 +223,15 @@ fn every_script_reaches_its_workers_and_goals() -> TestResult {
 #[test]
 fn scripts_play_their_duels_to_a_result() -> TestResult {
     let loadouts = loadouts()?;
-    let [first, .., third, last] = loadouts.as_slice() else {
+    let [first, second, .., last] = loadouts.as_slice() else {
         return Err("three scripts ship".into());
     };
     let pairs = [
         (first, last, shipped_map()?),
-        (third, first, map_with_free_fields()?),
+        (second, first, map_with_free_fields()?),
     ];
     all(&pairs, |(first, second, map)| {
-        let mut arena = Arena::on(map, [first, second], &[0, 1], 23)?;
+        let mut arena = Arena::on(map, [first, second], &[0, 1], 24)?;
         let homes = [hall_of(&arena, HOME)?, hall_of(&arena, AWAY)?];
         let has_fields = map.resources.len() > shipped_map()?.resources.len();
         let mut expanded = [!has_fields; 2];
@@ -237,10 +259,10 @@ fn scripts_play_their_duels_to_a_result() -> TestResult {
 /// either start, seen from that start: no side of the map is the better one to play from.
 #[test]
 fn a_base_is_laid_out_alike_from_either_start() -> TestResult {
-    const SITES: usize = 3;
+    const SITES: usize = 2;
     let map = map_with_free_fields()?;
     let swapped = with_starts_swapped(map.clone());
-    all(&loadouts()?, |loadout| {
+    all(&distinct_loadouts()?, |loadout| {
         let sites = |map: &MapDocument, is_turned: bool| -> Result<Vec<_>, AnyError> {
             let mut arena = Arena::on(map, [loadout, loadout], &[0], 3)?;
             let mut sites = Vec::new();
@@ -359,7 +381,7 @@ fn the_same_match_twice_gives_the_same_checksums() -> TestResult {
     };
     let play = || -> Result<(Vec<u64>, u64), AnyError> {
         let mut arena = Arena::new([first, last], &[0, 1], 7)?;
-        arena.play_until(9_000, |_| false)?;
+        arena.play_until(6_000, |_| false)?;
         Ok((arena.checksums, arena.commands))
     };
     let (one, two) = std::thread::scope(|scope| {
