@@ -10,6 +10,7 @@
 //!   shrinks. Supply is counted in half units.
 //! - An entity given an order is marked busy and is not chosen again in the same decision.
 
+use crate::economy::BASE_RADIUS;
 use crate::sight::Sight;
 use sim_core::UnitArchetype;
 use sim_types::{
@@ -173,10 +174,17 @@ impl<'a, 'c> Turn<'a, 'c> {
     }
 
     /// How many entities of `types` the player has or has on the way: standing, being raised,
-    /// ordered from a builder, queued, or growing in a cocoon or an egg.
+    /// ordered from a builder, queued, or growing in a cocoon or an egg. A structure without power
+    /// far from every hall is lost: no power will come to it.
     pub fn count(&self, types: &BTreeSet<UnitTypeId>) -> u32 {
         let view = self.sight.view;
-        let standing = self.sight.forces.own.iter().map(|unit| {
+        let standing = self
+            .sight
+            .forces
+            .own
+            .iter()
+            .filter(|unit| !self.is_given_up(unit));
+        let standing = standing.map(|unit| {
             let builds = unit.commandable
                 && matches!(unit.order, Some(UnitOrder::Build { structure_type, .. })
                     if types.contains(&structure_type));
@@ -196,6 +204,12 @@ impl<'a, 'c> Turn<'a, 'c> {
             .filter(|morph| types.contains(&morph.target))
             .map(|morph| u32::from(morph.count));
         standing.chain(queued).chain(growing).sum()
+    }
+
+    /// Whether `unit` stands without power where no base is any more.
+    pub fn is_given_up(&self, unit: &OwnUnitView) -> bool {
+        let is_near = |hall: &OwnUnitView| hall.position.distance(unit.position) <= BASE_RADIUS;
+        unit.unpowered && !self.halls().any(|(hall, _)| is_near(hall))
     }
 
     /// Whether some type of `types` turns into `target`, so that its morph adds nothing.

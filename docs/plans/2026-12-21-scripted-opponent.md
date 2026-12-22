@@ -53,6 +53,11 @@ tick. The screen that picks factions and maps is another branch's.
   at most `most_percent` of those workers are risked; against workers all may come, for that fight decides the match,
   and replacements for the fallen are paid for first. A lone worker calls nobody unless something was hurt in the last
   `grudge_ticks`. Whoever is out returns to mining when no intruder is within `defend_radius` of a structure.
+- **D-8c, what is answered.** Only enemies that some fighter has a weapon against. Those that weigh something in a fight
+  draw everyone at home who can hit them, hold back waves and new bases, and recall the wave; a worker or an unarmed unit
+  gets `stray_hunters` fighters and nothing else changes. One that nobody can hit is left alone.
+- **D-8d, power.** A structure of a standing base that lost its power gets a new source beside it. One far from every hall
+  no longer counts towards its goal, and a base without a source gets one, so production starts again there.
 - **D-9, cadence.** The brain decides every `decision_ticks` (script), offset by slot, so its cost is not paid every
   tick and its speed is human. On other ticks it does no work.
 - **D-10, scenario field.** `opponents: [(player_slot: 1, script: "opponents/standard_automaton.ron")]`, optional.
@@ -75,7 +80,7 @@ nobody of the loadout's faction can make, an empty mix, a zero count or cadence.
 - `army: [(unit, share)]`;
 - `militia`: `strength_percent`, `most_percent`, `reach` (cells), `grudge_ticks`;
 - `attack`: `first_wave`, `wave_growth`, `largest_wave` (supply), `jitter`, `patience_ticks`,
-  `retreat_percent`, `defend_radius` (cells).
+  `retreat_percent`, `defend_radius` (cells), `stray_hunters`.
 
 ## 4. Steps and proof
 

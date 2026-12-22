@@ -7,14 +7,16 @@
 //! same match plays the same twice.
 //!
 //! # How it fits
-//! Drives `support/arena.rs`; `match/` holds the parts about a base under attack
-//! and about the levels. These are long; `crates/gate/suites.ron` classes them as slow.
+//! Drives `support/arena.rs`; `match/` holds the parts about a base under attack,
+//! about armies held up, and about the levels. These are long; `crates/gate/suites.ron` classes them as slow.
 //!
 //! # Invariants
 //! - No command an opponent gives is refused in these matches, unless a test says why.
 
 #[path = "support/arena.rs"]
 mod arena;
+#[path = "match/army.rs"]
+mod army;
 #[path = "match/home.rs"]
 mod home;
 #[path = "match/levels.rs"]

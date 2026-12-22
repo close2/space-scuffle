@@ -149,6 +149,8 @@ pub struct AttackPlan {
     pub stage_ticks: u32,
     /// Distance from an own structure, in cells, within which an enemy unit is a threat.
     pub defend_radius: u32,
+    /// Fighters sent at each worker or unarmed unit there.
+    pub stray_hunters: u32,
 }
 
 const fn one() -> u32 {

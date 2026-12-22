@@ -45,6 +45,17 @@ pub(crate) fn fighters(turn: &Turn<'_, '_>, last_stand: bool) -> Vec<Fighter> {
         .collect()
 }
 
+/// Whether `fighter` has a weapon against `enemy`.
+pub(crate) fn can_hit(sight: Sight<'_>, fighter: &Fighter, enemy: &SeenUnitView) -> bool {
+    let own = sight.forces.own_unit(fighter.entity);
+    let own = own.and_then(|unit| sight.archetype(unit.unit_type));
+    let mover = sight.archetype(enemy.unit_type);
+    own.zip(mover).is_some_and(|(own, enemy)| {
+        let mover = enemy.default_locomotion.mover_type;
+        own.stance_weapon_against(None, mover).is_some()
+    })
+}
+
 /// The strength of `fighters` together.
 pub(crate) fn strength_of<'f>(fighters: impl IntoIterator<Item = &'f Fighter>) -> Supply {
     let halves = fighters.into_iter().map(|fighter| fighter.supply.halves());

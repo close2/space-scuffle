@@ -62,5 +62,6 @@
         stage_distance: 24,
         stage_ticks: 500,
         defend_radius: 14,
+        stray_hunters: 2,
     ),
 )
