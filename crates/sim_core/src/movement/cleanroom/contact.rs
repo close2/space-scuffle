@@ -22,6 +22,14 @@
 //!    it afterwards gives way instead of pressing it back inside the enemy.
 //! 4. **Clamp again**: terrain always wins.
 //!
+//! # Two standing enemies (owner answer Q0265, 2026-12-21)
+//! Neither of two overlapping enemies that both stand is pushing the other. The one that arrived
+//! last ([`ContactBody::arrived`]) backs out along the pair's normal by the whole overlap; the one
+//! already standing there is never moved. Two that arrived on one tick are told apart by id: the
+//! higher one, the unit created later, backs out. The pinned pass leaves such a pair alone, so a
+//! late arrival whose way out is a wall stays where the wall holds it rather than moving the
+//! other. An immovable enemy is terrain whenever it arrived (A15-6).
+//!
 //! # Flyers (owner answer Q0267, 2026-12-21)
 //! A body clamped against the map rectangle flies, and the pair passes above never see it:
 //! moving flyers have no contact rules and overlap freely, friend or enemy. Instead, before
@@ -57,9 +65,9 @@
 //! - A body with `hold` set never moves (mobility 0 against everyone, skipped by the clamp).
 //! - No pair with a flyer in it is corrected by the pair passes; an idle flyer moves at most the
 //!   spread rate per tick, and only away from idle friendly flyers.
-//! - A body is moved by an enemy only when it is itself moving, with one exception kept from the
-//!   prototype (Q0265): two overlapping enemies of which neither moves separate evenly, since
-//!   neither pushes the other and nothing else would ever part them.
+//! - A body is moved by an enemy only when it is itself moving, with two exceptions, since
+//!   nothing else would ever part the pair: a standing unit backs out of a standing enemy that
+//!   was there first (Q0265), and out of an immovable one (A15-6).
 //! - Integer only; the pair order is fixed, so the result is a function of the input slice.
 
 use sim_map::fields::WallDistanceField;
@@ -138,6 +146,9 @@ pub struct ContactBody {
     pub wall_hit: bool,
     /// The index of its terrain in the slice [`resolve`] is given (module documentation).
     pub terrain: u8,
+    /// The world tick on which it arrived where it is (`CleanroomMemory::arrival`): of two
+    /// overlapping standing enemies the later one backs out (Q0265).
+    pub arrived: u32,
 }
 
 /// What a body is clamped against (module documentation, "Terrain per body").
@@ -358,7 +369,12 @@ fn separate(
             give_way_to_immovable_enemy(bodies, ai, bi, normal, penetration, params)?;
             return Ok(());
         }
-        (ma, mb) = (FULL, FULL);
+        // Two standing enemies: only the one that arrived last backs out, fully (Q0265).
+        (ma, mb) = if (a.arrived, a.id) > (b.arrived, b.id) {
+            (FULL, 0)
+        } else {
+            (0, FULL)
+        };
     }
     let push_a = scale_ratio(normal, -1, 1)?;
     let share_a = scale_ratio(scale(push_a, penetration)?, ma, ma + mb)?;
@@ -667,6 +683,7 @@ mod tests {
             anchor: None,
             wall_hit: false,
             terrain: 0,
+            arrived: 0,
         }
     }
 
@@ -683,6 +700,18 @@ mod tests {
         Ok(WallDistanceField::build(&WallMask::open(
             FineLattice::with_points(81, 81)?,
         )))
+    }
+
+    /// A box whose west side is wall up to x = 1.75.
+    fn west_wall() -> Result<WallDistanceField, Box<dyn std::error::Error>> {
+        let lattice = FineLattice::with_points(81, 81)?;
+        let mut mask = WallMask::open(lattice);
+        for y in 0..81 {
+            for x in 0..8 {
+                mask.set(y * 81 + x);
+            }
+        }
+        Ok(WallDistanceField::build(&mask))
     }
 
     fn run(bodies: &mut [ContactBody], walls: &WallDistanceField) -> TestResult {
@@ -911,6 +940,81 @@ mod tests {
         Ok(())
     }
 
+    /// A standing body of `owner` that arrived on tick `arrived`.
+    fn standing(id: u32, owner: u8, x: u32, arrived: u32, mode: CleanroomMode) -> ContactBody {
+        ContactBody {
+            arrived,
+            ..body(id, owner, at(x, 5000), mode)
+        }
+    }
+
+    #[test]
+    fn of_two_standing_enemies_the_last_arrival_backs_out_fully() -> TestResult {
+        use CleanroomMode::{Attack, Idle, Wait};
+        let walls = open()?;
+        // Whatever the ids and the modes, the earlier arrival never moves.
+        for (first, second) in [(10, 20), (20, 10)] {
+            for mode in [Idle, Wait, Attack] {
+                let mut bodies = [
+                    standing(1, 0, 5000, first, mode),
+                    standing(2, 1, 5400, second, Idle),
+                ];
+                let before = bodies;
+                run(&mut bodies, &walls)?;
+                let (stays, leaves) = if first < second { (0, 1) } else { (1, 0) };
+                assert_eq!(bodies[stays].position, before[stays].position);
+                assert_ne!(bodies[leaves].position, before[leaves].position);
+                let gap = length(bodies[1].position - bodies[0].position);
+                assert!(gap >= milli(749), "parted in one tick: {gap:?}");
+                assert_eq!(bodies[leaves].position.y, milli(5000), "straight back");
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn standing_enemies_that_arrived_together_are_told_apart_by_id() -> TestResult {
+        let walls = open()?;
+        // On one spot, too, where the ids also give the direction.
+        for x in [5400, 5000] {
+            let mut bodies = [
+                standing(1, 0, 5000, 10, CleanroomMode::Idle),
+                standing(2, 1, x, 10, CleanroomMode::Idle),
+            ];
+            run(&mut bodies, &walls)?;
+            assert_eq!(bodies[0].position, at(5000, 5000), "the lower id stays");
+            let gap = length(bodies[1].position - bodies[0].position);
+            assert!(gap >= milli(749), "{gap:?}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_late_arrival_held_by_a_wall_never_moves_the_unit_that_was_there() -> TestResult {
+        let walls = west_wall()?;
+        // The wall face is at x = 1.75: the late unit's way out ends there.
+        let mut bodies = [
+            standing(1, 0, 2600, 10, CleanroomMode::Idle),
+            standing(2, 1, 2200, 20, CleanroomMode::Idle),
+        ];
+        run(&mut bodies, &walls)?;
+        assert_eq!(bodies[0].position, at(2600, 5000), "it was there first");
+        assert!(walls.sample(bodies[1].position) >= 24 - 1, "terrain wins");
+        Ok(())
+    }
+
+    #[test]
+    fn an_immovable_enemy_stays_even_when_it_arrived_last() -> TestResult {
+        let walls = open()?;
+        let mut post = standing(1, 1, 5000, 20, CleanroomMode::Idle);
+        post.hold = true;
+        let mut bodies = [post, standing(2, 0, 5500, 10, CleanroomMode::Idle)];
+        run(&mut bodies, &walls)?;
+        assert_eq!(bodies[0].position, at(5000, 5000));
+        assert!(length(bodies[1].position - bodies[0].position) >= milli(749));
+        Ok(())
+    }
+
     #[test]
     fn a_still_unit_gives_way_to_an_immovable_enemy_and_an_anchored_one_keeps_range() -> TestResult
     {
@@ -990,14 +1094,7 @@ mod tests {
 
     #[test]
     fn the_clamp_projects_a_body_out_of_a_wall() -> TestResult {
-        let lattice = FineLattice::with_points(81, 81)?;
-        let mut mask = WallMask::open(lattice);
-        for y in 0..81 {
-            for x in 0..8 {
-                mask.set(y * 81 + x);
-            }
-        }
-        let walls = WallDistanceField::build(&mask);
+        let walls = west_wall()?;
         // The wall face is at x = 7/4 = 1.75; a body of clearance 24/64 at x = 1.8 is inside.
         let mut bodies = [body(1, 0, at(1800, 10_000), CleanroomMode::Move)];
         clamp(&mut bodies, &[ContactTerrain::Walls(&walls)])?;

@@ -83,7 +83,7 @@ use super::contact::{self, ContactBody, ContactParams, ContactTerrain};
 use super::fixed::{length, milli, mul_toward_zero};
 use super::intent::{self, Engagement, SeekKey, SeekOutcome, SeekTarget, SeekUnit};
 use super::locomotion::{self as limits, Limits};
-use super::memory::{AssignedPlace, CleanroomMemory, CleanroomMode};
+use super::memory::{AssignedPlace, CleanroomMemory, CleanroomMode, Standing};
 use super::neighbours::NeighbourGrid;
 use super::orders::{self, Intent, ARRIVAL_SPEED_PAD, PURSUIT_STOP, TRAVEL_STOP};
 use super::route::{
@@ -2242,6 +2242,7 @@ fn integrate(world: &mut SimWorld, ws: &mut CleanroomWorkspace, plan: &Plan) {
             facing: plan.heading,
         }
     };
+    let tick = world.current_tick;
     let Some(entity) = world.entities.get_mut(&plan.id) else {
         return;
     };
@@ -2266,6 +2267,7 @@ fn integrate(world: &mut SimWorld, ws: &mut CleanroomWorkspace, plan: &Plan) {
         .larva_body
         .filter(|body| body.requires_creep)
         .map(|body| arch.collision_radius + body.creep_radius_bonus);
+    let arrived = entity.cleanroom.arrival(entity.position, plan.moving, tick);
     let list = if plan.ghost {
         &mut ws.ghost_bodies
     } else {
@@ -2297,6 +2299,7 @@ fn integrate(world: &mut SimWorld, ws: &mut CleanroomWorkspace, plan: &Plan) {
         anchor: plan.anchor,
         wall_hit: false,
         terrain: plan.terrain,
+        arrived,
     });
 }
 
@@ -2523,13 +2526,20 @@ fn contact_with(
                     .unwrap_or(bound.from);
         }
     }
-    for body in ws.bodies.iter().chain(&ws.ghost_bodies) {
+    let tick = world.current_tick;
+    let bodies = ws.bodies.iter().map(|body| (body, false));
+    let ghosts = ws.ghost_bodies.iter().map(|body| (body, true));
+    for (body, ghost) in bodies.chain(ghosts) {
         let Some(entity) = world.entities.get_mut(&body.id) else {
             continue;
         };
         entity.position = body.position;
         entity.velocity = body.position - entity.pos_at_tick_start;
         let memory = &mut entity.cleanroom;
+        memory.standing = (!ghost).then(|| Standing {
+            at: body.position,
+            since: memory.arrival(body.position, body.moving, tick),
+        });
         let slow = mul_toward_zero(memory.want_speed, milli(250))?;
         if memory.mode == CleanroomMode::Move && length(entity.velocity) < slow {
             memory.blocked = memory.blocked.saturating_add(1);

@@ -127,7 +127,9 @@ const POCKET_TOLERANCE: f64 = 0.1;
 /// the clean-room memory in its built shape (WP-C5 to WP-C7c, Amendment 23's remembered yield) is
 /// hashed; behaviour unchanged (the default pipeline is `Horizon`; the first-difference trace of
 /// landing L-1 moves no position, order or target).
-const SOLVER_CHECKSUM: u64 = 11_990_836_532_015_869_188;
+/// Re-pinned for checksum schema 100 (owner answer Q0265, 99 -> 100): where each unit stands and
+/// since when is hashed; behaviour unchanged (only the `Cleanroom` pipeline writes or reads it).
+const SOLVER_CHECKSUM: u64 = 8_503_596_416_636_963_114;
 
 /// The attacker of the scene: radius 0.375, speed 0.1875, range 0.75, push priority 10.
 const ATTACKER: ScratchArchetype = ScratchArchetype {

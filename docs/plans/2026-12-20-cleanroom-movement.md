@@ -1328,7 +1328,7 @@ byte-identical harness output before and after it, and the golden replays are un
   `cleanroom_property_tests.rs`, which pins it with a fixed case.
 - **A14-2. Two standing, overlapping enemies still separate evenly** (the prototype's deadlock rule: neither of them
   pushes). This is the one exception to "moved by an enemy only while moving", recorded in the module invariants.
-  **Q0265** asks the owner, default (a): keep it.
+  **Q0265** asked the owner. Answered 2026-12-21 and built as (c): only the unit that arrived last backs out (schema 100).
 - **A14-3. §8.4 ablation tests** (`cleanroom_ablation_tests.rs`, slow tier). The directions were pre-registered from
   `ABLATIONS.md` before the first run (development set only, run once, nothing tuned):
   - T-A1 `moving_overlap_permille: 0`: head-on stuck/1k rises 6.15 → 8.51 and choke ovBig falls 17 → 0, both as
@@ -2602,7 +2602,8 @@ recorded.
 | **Q0261** cost bar, default (a) | open. C-1 is met on the tree before WP-C6b and WP-C7b (A19-h5: 128² at 1.09×). It has not been judged on the merged tree, whose flyers and WP-C7b twins add work (A19-h6; O-8 partly met) | **blocking:** WP-C8a measures; S-C4 |
 | **Q0263** (a), P-3 criterion 1 at the noise floor | open | W-1 sums read under it; nothing to do |
 | **Q0264** (a), WP-C6 misses | open. W-6 is fixed (B-414). **W-3** (worker choke 1.168×) and **W-5** (`t_xcross {"n":12,"typeB":"brute"}` worst unit 5 against the adversarial cap of 4, repeated as X-3) persist | W-5 is an Amendment 6 (a) adversarial row, so "all bars of §9" counts it as passed **only under Q0264 (a)** (K-1) |
-| **Q0265** (a), standing enemies separate evenly; **Q0266** (a), an immovable enemy is terrain; **Q0267** (a), air contact | open | in force as built |
+| **Q0265**, standing enemies: closed 2026-12-22 as (c), the last to arrive backs out; **Q0266** (a), an immovable enemy is terrain | Q0265 closed, Q0266 open | in force as built |
+| **Q0267**, air contact | closed 2026-12-21 | in force as built |
 | **Q0269** (a), 9,600,004 `off` surround fill 55.9 s against 55.8 s | open | a known miss allowed under its default (K-1) |
 | **Q0272** (a), a yield that remembers its friend | open; `cleanroom-wp16` builds it | merge first, as above. Q0273 is that branch's, filed only if Y′-1 misses |
 | **O-0** (A19-i7), not met as written | `dev`, `tricky` and validation differ in surround and `t_chase` (the wind-up gate, B-421 item 3, and B-429) | superseded by WP-C8a's full bar run on the merged tree (K-1) |

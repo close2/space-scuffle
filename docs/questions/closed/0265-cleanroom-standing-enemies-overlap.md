@@ -25,3 +25,25 @@ Options:
 ## Answer
 
 Owner (2026-12-21): try (c) first: the unit that arrived last backs out fully, and the unit already standing there is never moved. If (c) does not work out, (a) or (b) is acceptable; then add an item to the to-do list (`docs/milestone.md`, "Later") to investigate later.
+
+## Resolution
+
+Built as option (c) on branch `cleanroom-contact` (2026-12-22), under the clean-room pipeline. Of two overlapping
+enemies that both stand, the one that arrived last backs out by the whole overlap, and the one already standing there
+is never moved.
+
+- **Arrival.** The new hashed field `CleanroomMemory::standing` holds where a unit stands and since which tick
+  (checksum schema 100). A unit arrives anew whenever it wants to move or its position changes for any reason: its own
+  walk, a friend's push, an unload, a teleport, its creation.
+- **Tie.** Two that arrived on the same tick are told apart by id: the higher one, created later, backs out.
+- **Unchanged.** Terrain still wins: a late arrival whose way out is a wall stays where the wall holds it. An enemy that
+  can never move (Hold Position, sieged) stays even when it arrived last (Q0266 covers that pair).
+
+**Measured** (same tree, before and after): all eleven harness sets (`dev`, `tricky`, `movers`, `orders`, `p23`, `big`
+and the five validation seeds, among them 9,600,002) are byte-identical, so every bar stands unchanged. The rule does act
+in `golden_replay_cleanroom`: from tick 288 an attacker stands 0.0003 inside the target that was there before it, and now
+it alone backs out.
+
+Tests: the `contact.rs` unit tests (who moves, whatever the ids and modes; ties; a wall behind the late unit; an
+immovable enemy), the property test `the_first_to_stand_is_never_displaced_by_later_enemies`, and the world test
+`a_standing_unit_is_not_moved_by_an_enemy_put_on_top_of_it_later`.
