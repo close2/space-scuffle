@@ -30,6 +30,9 @@
 // Re-recorded for plan 2026-12-10-cliff-walkers-and-jumpers (checksum schema 88 -> 89, provisional): each entity's
 // cliff jump (`Entity::cliff_jump`, after `movement`) and the schema number are hashed. Behaviour: none. The latency
 // probe (the jump unhashed, at schema 88) reproduces the previous list at every checkpoint.
+// 2026-12-22 on branch movement-fixes: the clean-room movement's faults that players met: melee units without a
+// place walk up instead of waiting, a new order ends a trap and the stall count, no body is pushed into a wall, and
+// a geyser is a wall in its whole star-shaped outline.
 (
     // Re-recorded for plan 2026-12-12-sc2-mechanic-gaps WP9 (checksum schema 89 -> 90: each
     // entity's salvage countdown is hashed): every checkpoint changed by the schema. The plan's
@@ -64,7 +67,7 @@
     // Re-recorded 2026-12-22 (branch cleanroom-switch, owner answer Q0274 (a)): the clean-room
     // movement pipeline is the shipped default, so units route, steer, take their places and
     // meet each other by its rules; every checkpoint after the first step of a unit changed.
-    checksum_schema: 101,
+    checksum_schema: 100,
     seed: 0xC0E7_2026_1209,
     total_ticks: 600,
     checkpoint_interval: 50,
@@ -94,17 +97,17 @@
         (tick: 540, squads: ["swarm_pack", "swarm_line"], order: Stop),
     ],
     checksums: [
-        0x0e72168444250200,
-        0x0e0968828c98eae0,
-        0xbbaf861d6a7b6694,
-        0xe75dd781618e34f3,
-        0x7d31070681b5ff58,
-        0x207f0d6c9e4392a5,
-        0x103b4b938359081f,
-        0x2e4a25a3c2c9ccdd,
-        0xddcdb965a1271615,
-        0x12479bfa1b8ed75b,
-        0x41e1ac5b555fc10a,
-        0x5329153dfdad758b,
+        0x18301640fcb30ff3,
+        0x919cfe2cb854adb4,
+        0x56d4a16b5f373202,
+        0x890f0f205937d861,
+        0x8f4b768017face98,
+        0x02cc79081816f452,
+        0x4f449f077eba14c9,
+        0x81624e27dd38ea83,
+        0x9eee7ac43d99c294,
+        0x712c36fa68a6c16d,
+        0x8d886234251c9396,
+        0x16196290f8c36e46,
     ],
 )

@@ -13,8 +13,11 @@
 // from tick 288 an attacker standing 0.0003 inside its earlier target backs out alone instead of by half.
 // 2026-12-22 on branch cleanroom-switch: the fixes made while it became the default (glide on stopping, exact
 // structure walls, places within half the weapon's range, no speed gained in turns).
+// 2026-12-22 on branch movement-fixes: the clean-room movement's faults that players met: melee units without a
+// place walk up instead of waiting, a new order ends a trap and the stall count, no body is pushed into a wall, and
+// a geyser is a wall in its whole star-shaped outline.
 (
-    checksum_schema: 101,
+    checksum_schema: 100,
     pipeline: Some("cleanroom"),
     seed: 0xC1EA_2005,
     total_ticks: 1000,
@@ -34,25 +37,25 @@
         (tick: 800, squads: ["red_psi", "blue_infantry"], order: Stop),
     ],
     checksums: [
-        0x274f77c9cc12893c,
-        0x7bfd37aa18d4da72,
-        0x3c70a803cc4926c9,
-        0x59deea90d7da9c74,
-        0x87d764b16d50b305,
-        0x5ff21ecd59a20025,
-        0xe42a8a5ea87cdd40,
-        0x6ea264358c65531c,
-        0x66eb132582961681,
-        0x42bb3708ddfd3ce0,
-        0xcfb1c76c4017ca30,
-        0x1117eddf28dfd686,
-        0x5891292ca813667d,
-        0x006960b4bc8dd2b6,
-        0xfbeb22cfed9bebbb,
-        0xd401cb5bca2989c3,
-        0x000c59f2e56aa7d3,
-        0x81de3ec888bd7086,
-        0xfd7f15de66af1c8a,
-        0xf2e340978df3e676,
+        0x1483df5ec21a01d5,
+        0x8f229171f633d50e,
+        0xd56b2d9e93456086,
+        0xd0adb5fbe885e456,
+        0xc54bdc2031c7ce36,
+        0x22f27740cdabac1d,
+        0xd2c717a846140a0a,
+        0xa5cbe5fe97e2c0bd,
+        0x0612efb07f90bcd3,
+        0xd9076749518ec9a2,
+        0x40c0869a76564f19,
+        0xf0d1788237b6ba11,
+        0x6975b2e6624dd8c5,
+        0xdae9eb7675431cd5,
+        0x3064e92478db2dea,
+        0x0e7fae2c0da5dd6d,
+        0x0949305521b7295c,
+        0xef0fd9dcec1e994c,
+        0x87db02b0290edd22,
+        0x46d0e0b92c2dc395,
     ],
 )

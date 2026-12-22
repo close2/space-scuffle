@@ -178,6 +178,13 @@ pub struct CleanroomMemory {
 }
 
 impl CleanroomMemory {
+    /// What a new order ends: the trap back-off and the stall count, which measure how the last
+    /// order's way went. (A detour episode carries its order's ordinal and target itself.)
+    pub fn begin_order(&mut self) {
+        self.trap = TrapBackoff::default();
+        self.blocked = 0;
+    }
+
     /// The world tick on which the unit arrived where it is: `tick` itself while it wants to move
     /// or when it is not where it last stood (it was created, unloaded, carried or pushed there),
     /// else the tick it has stood there since. `position` is in world units.

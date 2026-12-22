@@ -953,6 +953,39 @@ impl SimWorld {
                 .is_some_and(|index| entity.autocast().is_on(index))
     }
 
+    /// Whether `entity` (of archetype `arch`) may take the enemy `target` by itself, wherever the
+    /// two stand: the tests of [`Self::scan_candidates`] that do not measure a distance. `target`
+    /// passes the weapon filter ([`Self::passes_weapon_filters`]: targetable, detected if
+    /// concealed, seen), and the weapon `entity` would use against it is usable, may strike its
+    /// attributes and does not exclude them from acquisition. `lifted` is
+    /// [`Self::acquire_lifted`]. The unit's own abandoned target is the caller's question.
+    #[must_use]
+    pub(crate) fn may_acquire(
+        &self,
+        entity: &Entity,
+        arch: &UnitArchetype,
+        lifted: bool,
+        target: &Entity,
+    ) -> bool {
+        target.owner != entity.owner
+            && Self::passes_weapon_filters(target, &self.map, &self.vision_maps, entity.owner)
+            && self
+                .catalog
+                .get(target.unit_type_id)
+                .is_ok_and(|target_arch| {
+                    arch.weapon_in_stance(
+                        target.combat_plane(target_arch),
+                        entity.stance_weapons(arch),
+                    )
+                    .filter(|weapon| entity.weapon_usable(weapon))
+                    .is_some_and(|weapon| {
+                        weapon.target_flags.intersects(target_arch.attributes)
+                            && (lifted
+                                || !weapon.acquire_excludes.intersects(target_arch.attributes))
+                    })
+                })
+    }
+
     /// Whether the weapon `entity` would use against `target` excludes `target`'s attributes
     /// from acquisition (`WeaponSpec::acquire_excludes`), regardless of the switch: the caller
     /// asks only while no exclusion is lifted ([`Self::acquire_lifted`]).
@@ -1591,11 +1624,6 @@ impl SimWorld {
             if dist > scan_range + radii {
                 continue;
             }
-            if !weapon.target_flags.intersects(target_arch.attributes)
-                || !self.zone_admits(entity, arch, neighbor)
-            {
-                continue;
-            }
             // PERFORMANCE RATIONALE:
             // Why: this is the hottest loop of acquisition, and the acquisition exclusion (plan
             // `2026-12-07-autocast-toggle` Amendment 1, D-A4) applies to every candidate.
@@ -1604,7 +1632,10 @@ impl SimWorld {
             // intersection, on a field that is empty for every shipped weapon but one.
             // Trade-off: the result is threaded through `ScanScope` rather than re-derived per
             // candidate, so every scan's scope must carry it.
-            if !scope.lifted && weapon.acquire_excludes.intersects(target_arch.attributes) {
+            if !weapon.target_flags.intersects(target_arch.attributes)
+                || !self.zone_admits(entity, arch, neighbor)
+                || (!scope.lifted && weapon.acquire_excludes.intersects(target_arch.attributes))
+            {
                 continue;
             }
             if scope
@@ -1701,6 +1732,7 @@ impl SimWorld {
         }
         unit.current_funnel_waypoints.clear();
         unit.movement.restart();
+        unit.cleanroom.begin_order();
     }
 }
 

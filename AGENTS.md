@@ -84,8 +84,9 @@ The crate graph is acyclic, and every crate is in exactly one of three lists: [C
    ([`docs/guides/prototyping.md`](docs/guides/prototyping.md)), then port the chosen design.
 5. **Trunk-based.** Work on a short branch, merge `main`, run the local gate, push to `main`. No integration
    batches, no stamps to wait for, no branch older than two days.
-6. **Keep context small.** A brief names the files and sections to read. Use the cheapest model that can do the
-   task, and start a fresh session per task instead of resuming a long one.
+6. **Keep context small.** One landable change per task; a brief names the files and line ranges to read. Read ranges and log
+   tails, not whole files. At about 400k tokens, write a state file of at most 40 lines and let a fresh session go on. Use
+   the cheapest model that can do the task.
 
 ## 7. Shared server
 Development runs on a shared VM. The commands and limits are in

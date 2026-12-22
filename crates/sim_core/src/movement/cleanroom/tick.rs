@@ -14,7 +14,8 @@
 //! 3. the beliefs: every player's known structures from `known_blocked_cells`, in (player,
 //!    structure id) order, and the Hold Position bodies, so a reveal is applied before any unit
 //!    thinks (plan §4.2 hard part 3); then the route layer's budgeted work ([`RouteLayer::tick`]);
-//! 4. the trap back-offs count down, front switches the unit's stance refuses are dropped (the
+//! 4. a unit standing where no ground unit may is set on the nearest ground it fits on
+//!    ([`relocate_misplaced`]), so no later step meets one; the trap back-offs count down, front switches the unit's stance refuses are dropped (the
 //!    shipped `DropSwitch` loop), the previous-tick snapshot is rebuilt, every cliff jump
 //!    advances in entity order (`SimWorld::advance_cliff_jumps`, plan Amendment 18, A18-5), and
 //!    travel orders get their group spots ([`super::orders::assign_travel`]);
@@ -110,6 +111,11 @@ pub const TASK_LEG_END: SimScalar = SimScalar::from_raw(1 << 26);
 /// A unit stalled this many ticks ends its task leg or its walk (A19-3; the stall count of
 /// Amendment 17, `YIELD_STALL_TICKS`).
 pub const LEG_STALL_TICKS: u16 = 25;
+
+/// The stall counter counts no further: twice the largest threshold it is compared with
+/// ([`LEG_STALL_TICKS`], `steer::YIELD_STALL_TICKS`), so a unit that gets free is soon taken for
+/// a free one.
+pub const STALL_CAP: u16 = 2 * LEG_STALL_TICKS;
 
 /// A route order of a unit embedded this many ticks in a row ends with
 /// `RouteOutcomeKind::NoProgress` (A19-9, B-419): long enough for a stale belief to clear.
@@ -251,6 +257,9 @@ pub(crate) struct CleanroomWorkspace {
     outcomes: Vec<(EntityId, RouteOutcomeKind)>,
     /// Units whose travel order got its spot this tick: their first query reports a snap.
     fresh: Vec<EntityId>,
+    /// Units on ground no unit may stand on with no legal ground to go to, ascending id: they
+    /// stand this tick, whatever their order.
+    stranded: Vec<EntityId>,
 }
 
 impl SimWorld {
@@ -338,6 +347,7 @@ fn step_with(
     for route in &mut ws.cliff_routes {
         route.layer.tick()?;
     }
+    relocate_misplaced(world, ws);
     count_down(world, rules);
     drop_refused_switches(world);
     snapshot.rebuild(world, &mut ws.errors);
@@ -461,6 +471,93 @@ fn count_down(world: &mut SimWorld, rules: CleanroomRules) {
             movement.abandoned_target = None;
         }
     }
+}
+
+/// Steps along the wall gradient [`relocate_misplaced`] tries before it searches cell by cell.
+const RELOCATION_STEPS: u32 = 8;
+
+/// Sets every ground unit whose centre stands where no ground unit may on the nearest ground it
+/// fits on, in ascending id. The contact phase never leaves a unit in such a place
+/// ([`refuse_crossings`]), but other phases may: a structure is placed on the unit, or a builder
+/// comes out of its cancelled one on top of a gas node. The unit is walked out along the wall
+/// gradient, or if that ends nowhere legal set on the nearest legal cell centre. One bad place
+/// is no fault of the tick: it is reported as an outcome of the unit, and a unit with no ground
+/// to go to stands until some opens.
+fn relocate_misplaced(world: &mut SimWorld, ws: &mut CleanroomWorkspace) {
+    let known = std::mem::take(&mut ws.stranded);
+    let mut misplaced: Vec<(EntityId, MotionPolicy)> = Vec::new();
+    for entity in world.entities.values() {
+        if !entity.takes_part_in_movement()
+            || entity.is_immobile
+            || world.map.structures().contains_key(&entity.id)
+        {
+            continue;
+        }
+        // A unit without a policy is reported where it decides.
+        let policy =
+            MotionPolicy::resolve(&world.catalog, &world.map, world.stance_research(), entity);
+        if let Ok(policy) = policy {
+            if policy.validate_origin(&world.map, entity).is_err() {
+                misplaced.push((entity.id, policy));
+            }
+        }
+    }
+    for (id, policy) in misplaced {
+        let Some(from) = world.entities.get(&id).map(|e| e.position) else {
+            continue;
+        };
+        let walls = match terrain_of(ws, policy) {
+            AIR_TERRAIN => None,
+            GROUND_TERRAIN => ws.walls.as_ref(),
+            cliff => ws
+                .cliff_walls
+                .get(usize::from(cliff - GROUND_TERRAIN - 1))
+                .map(|(_, walls)| walls),
+        };
+        let kind = if let Some(to) = legal_ground_near(world, id, policy, walls, from) {
+            if let Some(entity) = world.entities.get_mut(&id) {
+                entity.teleport_to(to);
+            }
+            RouteOutcomeKind::Relocated { from, to }
+        } else {
+            ws.stranded.push(id);
+            if known.binary_search(&id).is_ok() {
+                continue;
+            }
+            RouteOutcomeKind::Stranded
+        };
+        ws.outcomes.push((id, kind));
+    }
+}
+
+/// The legal ground for `id` nearest to `from`, world units: see [`relocate_misplaced`].
+fn legal_ground_near(
+    world: &SimWorld,
+    id: EntityId,
+    policy: MotionPolicy,
+    walls: Option<&TrueWalls>,
+    from: SimVec2,
+) -> Option<SimVec2> {
+    let radius = policy.terrain_radius();
+    let (width, height) = (
+        SimScalar::from_num(world.map.width()),
+        SimScalar::from_num(world.map.height()),
+    );
+    let inside = contact::clamp_into_rectangle(from, radius, width, height);
+    let legal =
+        |at: SimVec2| policy.contains(&world.map, at) && policy.permits_segment(&world.map, at, at);
+    let walked = walls.and_then(|walls| {
+        let clearance = RadiusClass::from_terrain_radius(radius).ok()?.clearance();
+        // Straight up where the gradient is zero: any fixed way will do.
+        let way = SimVec2::Y_AXIS;
+        let out = walls
+            .field
+            .project_out(inside, clearance, inside, way, RELOCATION_STEPS);
+        (out.cleared && legal(out.position)).then_some(out.position)
+    });
+    walked
+        .or_else(|| legal(inside).then_some(inside))
+        .or_else(|| world.unload_spot(id, inside, width.max(height)))
 }
 
 /// Pops every front switch the shipped phase would drop before deciding (its `DropSwitch`
@@ -1005,7 +1102,7 @@ fn decide(
         faulted: true,
         ..stand
     });
-    let shared = match world.shared_motion(body.id) {
+    let shared = match shared_checks(world, ws, body.id) {
         Ok(shared) => shared,
         Err(invariant) => {
             ws.invariants.push(invariant);
@@ -1108,6 +1205,19 @@ fn decide(
         (_, decision) => decision,
     };
     (decision, Some(memory))
+}
+
+/// The movement phase's shared checks for `id` ([`SimWorld::shared_motion`]); a unit stranded on
+/// ground no unit may stand on ([`relocate_misplaced`]) is held like an action-locked one.
+fn shared_checks(
+    world: &SimWorld,
+    ws: &CleanroomWorkspace,
+    id: EntityId,
+) -> Result<SharedMotion, MovementInvariant> {
+    if ws.stranded.binary_search(&id).is_ok() {
+        return Ok(SharedMotion::Locked);
+    }
+    world.shared_motion(id)
 }
 
 /// Queues `id`'s prepared cast for after every decision (A19-5), with its movement layer.
@@ -1927,10 +2037,12 @@ fn strafe_run(
     Ok(Decision::Steer(steer_unit, with_jump(base, unit, &answer)))
 }
 
-/// What a unit without a striking place does about terrain, which the engagement field knows only
-/// inside its window: it strikes a target its weapon already reaches (one across a cliff's edge
-/// has no place on this side), and it walks its route to a target that a cliff or a wall keeps
-/// from it, where `sought` would let it wait near the target as the crow flies.
+/// What a unit without a striking place does whatever the reason it has none: it strikes a target
+/// its weapon already reaches (one across a cliff's edge has no place on this side); else it
+/// queues, which walks it straight at its target as far as no body stands in its way, so a unit
+/// with an open way to its target never stands and watches it. One with a standing place waits
+/// there, unless a cliff or a wall keeps the target from it (the field knows terrain only inside
+/// its window): then it walks its route.
 fn past_terrain(
     ws: &CleanroomWorkspace,
     unit: &Unit,
@@ -1938,22 +2050,15 @@ fn past_terrain(
     sought: SeekOutcome,
 ) -> SeekOutcome {
     let in_reach = length(position - unit.body.position) <= band.reach;
-    let placeless = matches!(
-        sought,
-        SeekOutcome::Queue | SeekOutcome::Wait { target: None, .. }
-    );
     // A standing row behind the front one is a place to wait in, not to strike from.
     let standing = match &sought {
         SeekOutcome::Walk { place, .. } => place.1 > 0,
-        SeekOutcome::Wait { target, .. } => target.is_some(),
+        SeekOutcome::Wait { .. } => true,
         SeekOutcome::Anchor(_) | SeekOutcome::Queue => false,
     };
-    if placeless && in_reach {
+    if sought == SeekOutcome::Queue && in_reach {
         SeekOutcome::Anchor(target)
-    } else if (placeless || standing)
-        && !in_reach
-        && straight_short_of(ws, unit, position, band.reach).is_none()
-    {
+    } else if standing && !in_reach && straight_short_of(ws, unit, position, band.reach).is_none() {
         SeekOutcome::Queue
     } else {
         sought
@@ -1980,8 +2085,8 @@ fn seek(
     // A25-3 (B-435): while the leash's abandonment of a target lasts, the unit seeks round its
     // own target only, so no field hands it a place on the target it gave up.
     let abandoning = entity.is_some_and(|e| e.movement.abandoned_target.is_some());
-    // The shared field of acquired targets holds bodies only (`intent::field_targets`): a
-    // structure is no body, so its attackers share a field round it.
+    // The shared field of acquired targets holds units only (`intent::field_targets`): a
+    // structure is none, so its attackers share a field round it.
     let structure = world.map.structures().contains_key(&target);
     let unit_type = world
         .entities
@@ -1998,7 +2103,6 @@ fn seek(
     };
     let seek_target = SeekTarget {
         id: target,
-        position,
         radius: band.reach - unit.body.radius - band.range,
         own_field: explicit || abandoning || structure,
     };
@@ -2024,12 +2128,9 @@ fn seek(
             if reset_stall {
                 memory.blocked = 0;
             }
-            if place_target.is_none() {
-                memory.place = None;
-            }
             Ok(Decision::Done(Plan {
                 mode: CleanroomMode::Wait,
-                retarget: place_target,
+                retarget: Some(place_target),
                 ..base
             }))
         }
@@ -2747,7 +2848,12 @@ fn settle_ghosts<'a>(
             body.previous,
             body.position,
         ) {
-            Ok(end) => body.position = end.unwrap_or(body.previous),
+            // The settle rule measures the disc's depth and leaves the way there to its callers.
+            Ok(end) => {
+                body.position = end
+                    .filter(|&end| policy.permits_segment(&world.map, body.previous, end))
+                    .unwrap_or(body.previous);
+            }
             Err(source) => {
                 invariants.push(MovementInvariant::Arithmetic {
                     entity: body.id,
@@ -2780,25 +2886,21 @@ fn settle_task_legs(world: &mut SimWorld, ws: &mut CleanroomWorkspace) {
     settle_ghosts(world, held.drain(..), &mut ws.invariants);
 }
 
-/// Refuses a body's move over a cliff its step class does not step: from flat ground of one level
-/// to flat ground of another. The clamp projects a body out of the *nearest* wall, which for a
-/// body standing on the cliff's edge itself may be the far side. Ramps and every other wall are
-/// the clamp's alone.
+/// Refuses a body's move whose straight way leads its centre where no unit of its step class may
+/// walk: over a cliff it does not step, or into or through a structure, a resource node or a
+/// blocked cell. The clamp brings a body out of the *nearest* wall in a bounded number of steps:
+/// a body on a cliff's edge may come out on the far side, and one that a crowd pushed deep into a
+/// building (a mining crew that stops all at once stands in one spot) not at all. Such a body
+/// stays where it was this tick, and the others make room round it.
 fn refuse_crossings(world: &SimWorld, ws: &mut CleanroomWorkspace) {
-    let flat = |at: SimVec2| {
-        let (x, y) = world.map.world_to_cell(at).ok()?;
-        let cell = world.map.cell(x, y).ok()?;
-        cell.ramp.is_none().then_some(cell.cliff_level.0)
-    };
     for body in ws.bodies.iter_mut().filter(|b| b.terrain != AIR_TERRAIN) {
-        let (Some(from), Some(to)) = (flat(body.previous), flat(body.position)) else {
-            continue;
-        };
         let class = usize::from(body.terrain)
             .checked_sub(usize::from(GROUND_TERRAIN) + 1)
             .and_then(|index| ws.cliff_walls.get(index))
             .map_or(TerrainClass::GROUND, |(class, _)| *class);
-        if from.abs_diff(to) > class.max_cliff_step {
+        let walks =
+            SimWorld::is_position_pathable_in(&world.map, class, body.previous, body.position);
+        if body.position != body.previous && !walks {
             body.position = body.previous;
         }
     }
@@ -2911,8 +3013,10 @@ fn contact_with(
             since: memory.arrival(body.position, body.moving, tick),
         });
         let slow = mul_toward_zero(memory.want_speed, milli(250))?;
-        if memory.mode == CleanroomMode::Move && length(entity.velocity) < slow {
-            memory.blocked = memory.blocked.saturating_add(1);
+        // The mode of this tick's plan: a stunned unit keeps `Move` in its memory, but it does
+        // not try to walk, so it does not stall.
+        if body.mode == CleanroomMode::Move && length(entity.velocity) < slow {
+            memory.blocked = memory.blocked.saturating_add(1).min(STALL_CAP);
         } else {
             memory.blocked = memory.blocked.saturating_sub(2);
         }

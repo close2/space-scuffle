@@ -92,9 +92,11 @@ pub const WINDOW_MARGIN: i32 = 5;
 // Why: CR-§8 measured a worst tick of 38,000 settled cells for one field in the surround scenes
 //      and asked for a capped window and at most one assignment round per tick.
 // What: the stamped window is at most 64 × 64 world units (256 × 256 cells); seekers outside it
-//       get no place this build and walk the route toward their target until a later build.
-// Trade-off: a melee army spread over more than 64 units round its enemies assigns its far
-//            members later; the cap never changes which places exist, only who competes.
+//       get no place from it. Acquired chases never fall outside: `super::fronts` gives units
+//       too far apart for one window a field each. The far attackers of an explicit target walk
+//       the route until they are inside.
+// Trade-off: an army wider than a window fights as several fronts, each with the targets nearest
+//            to it, and a unit changes fronts only at the next build.
 /// The largest window side, world units.
 pub const MAX_WINDOW_SIDE: i32 = 64;
 

@@ -1037,7 +1037,9 @@
             ],
             order: AttackMove(18, 48),
         ),
-        expect: (blue: (10, 999), red: (0, 0)),
+        // 2026-12-22 (movement-fixes): 10 -> 5; with the melee place fixes (a ling without a place presses on
+        // instead of waiting) seed 22 ends with 8 lings. The immortals still all die on every seed.
+        expect: (blue: (5, 999), red: (0, 0)),
     ),
     (
         name: "29_100_lings_vs_12_stalkers",

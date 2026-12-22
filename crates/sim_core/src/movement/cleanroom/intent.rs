@@ -5,13 +5,14 @@
 //! - [`Engagement`] keeps the melee engagement fields ([`super::engagement`]) between ticks, one
 //!   per **seek key** (player, unit type, and the target of an explicit attack, or of a chase
 //!   whose unit has just abandoned another target by its leash (A25-3), or "any" for an
-//!   acquired one), rebuilt every [`FIELD_PERIOD_TICKS`] or after [`FIELD_STALE_TICKS`] when
+//!   acquired one) and front ([`super::fronts`]: units too far apart for one window), rebuilt every [`FIELD_PERIOD_TICKS`] or after [`FIELD_STALE_TICKS`] when
 //!   someone anchored, released or died, or a target moved. A rebuild runs one assignment round
 //!   per tick while the previous field stays in use ([`Engagement::maintain`]).
 //! - [`seek`] decides a melee unit's tick from its field: walk down the field to its place
 //!   (aiming at the place on the target's predicted position, lead ≤ 1 s, once the line is
 //!   clear), anchor when in range and near an attack place ([`PLACE_REACHED`]), stand on a standing place,
-//!   or, with no place yet, queue calmly toward the target. The unit's target becomes the target
+//!   or, with no place yet, queue: walk toward the target and stop behind the first body in the
+//!   way (the tick entry's approach). The unit's target becomes the target
 //!   its place belongs to.
 //! - The leash (an acquired chase ends 21 units, `pursuit.acquire_leash_radius`, from where it
 //!   began) is applied by the tick entry when it writes the decision back.
@@ -26,7 +27,10 @@
 //! assigned place (`CleanroomMemory::place`).
 //!
 //! # Invariants
-//! - Keys, seekers, targets and bodies are visited in ascending order; no float, no clock.
+//! - A place belongs only to an enemy the units may acquire (`SimWorld::may_acquire`), or to the
+//!   explicit target: never to one their player cannot see. A target that passes through units (a
+//!   harvesting worker) gets places too; only bodies the seekers collide with take them away.
+//! - Keys, fronts, seekers, targets and bodies are visited in ascending order; no float, no clock.
 //! - A field never outlives a tick without seekers.
 
 use std::collections::BTreeMap;
@@ -39,9 +43,10 @@ use sim_types::{
 
 use super::engagement::{
     half_width, ring_radius, AnchoredArc, EngagementField, FieldInput, FieldTarget, HardBody,
-    Seeker, FIELD_PERIOD_TICKS, FIELD_STALE_TICKS, TARGET_REACH,
+    Seeker, FIELD_PERIOD_TICKS, FIELD_STALE_TICKS, MAX_WINDOW_SIDE, TARGET_REACH, WINDOW_MARGIN,
 };
 use super::fixed::{length, milli, mul_toward_zero, normalize_or_fallback};
+use super::fronts::{self, FrontSpan};
 use super::memory::CleanroomMode;
 use super::orders::weapon_band;
 use super::route::RouteLayer;
@@ -72,16 +77,9 @@ pub const STANDING_STALL_TICKS: u16 = 6;
 /// The lead horizon of the final approach (prototype `lead` 1 s, plan §5.2 `LEAD_TICKS`), ticks.
 pub const LEAD_TICKS: i64 = 25;
 
-/// A queued seeker within this of its target's reach plus twice its radius waits (prototype
-/// 1.2), world units.
-pub const QUEUE_NEAR: SimScalar = milli(1200);
-
-/// A queued seeker that waited last tick keeps waiting within its reach plus this (prototype 8),
-/// world units.
+/// A unit waiting behind the friends at the nearest reachable point to an explicit target counts
+/// as stalled within this distance of that point (prototype 8), world units.
 pub const QUEUE_KEPT: SimScalar = SimScalar::from_i32(8);
-
-/// A queued seeker stalled more than this many ticks waits (prototype 4).
-pub const QUEUE_STALL_TICKS: u16 = 4;
 
 /// How far inside its weapon's reach an anchoring seeker must stand (the prototype's 0.02
 /// approach slack, moved inside the band, B-443): the weapon's band is exact, so a seeker
@@ -113,7 +111,8 @@ struct FieldSlot {
 /// The engagement fields between ticks (module documentation).
 #[derive(Debug, Default)]
 pub(crate) struct Engagement {
-    slots: BTreeMap<SeekKey, FieldSlot>,
+    /// One slot per key and front, the fronts of a key counted from 0.
+    slots: BTreeMap<(SeekKey, u16), FieldSlot>,
     phases: BTreeMap<EntityId, SimAngle>,
     seekers: BTreeMap<SeekKey, Vec<Seeker>>,
     dirty: bool,
@@ -130,7 +129,7 @@ struct FieldWalls<'a> {
     walls: &'a WallDistanceField,
     /// The seekers' terrain clearance, 1/64 world unit.
     clearance: i32,
-    /// The seekers' collision class: only bodies of that class are targets.
+    /// The seekers' collision class: only bodies that touch it are in their way.
     class: CollisionClass,
 }
 
@@ -168,14 +167,15 @@ impl Engagement {
         self.seekers.entry(key).or_default().push(seeker);
     }
 
-    /// The field `id` uses under `key`: the field in progress once one of its finished rounds
-    /// assigned `id` a place (that assignment is final), else the field in use (A15-2).
+    /// The field `id` uses under `key`: of the key's fields that assigned `id` a place the one
+    /// started last. A field in progress counts once one of its finished rounds assigned `id` a
+    /// place (that assignment is final), so it takes over from the one in use (A15-2).
     pub(crate) fn field_for(&self, key: &SeekKey, id: EntityId) -> Option<&EngagementField> {
-        let slot = self.slots.get(key)?;
-        slot.building
-            .as_ref()
-            .filter(|f| f.has_ticket(id))
-            .or(slot.active.as_ref())
+        self.slots
+            .range((*key, 0)..=(*key, u16::MAX))
+            .flat_map(|(_, slot)| slot.active.iter().chain(&slot.building))
+            .filter(|field| field.has_ticket(id))
+            .max_by_key(|field| field.started())
     }
 
     /// Settled and stamped cells of every build so far (the throughput rows' cost measure).
@@ -206,18 +206,27 @@ impl Engagement {
         }
         self.previous_ids = ids;
         let mut seekers = std::mem::take(&mut self.seekers);
-        self.slots.retain(|key, _| seekers.contains_key(key));
-        let tick = u64::from(world.current_tick);
-        for (key, list) in &mut seekers {
+        self.slots.retain(|(key, _), _| seekers.contains_key(key));
+        for (&key, list) in &mut seekers {
             list.sort_unstable_by_key(|s| s.id);
             list.dedup_by_key(|s| s.id);
-            let Some(first) = list.first().map(|s| s.id) else {
-                continue;
-            };
-            let Some(walls) = walls_for(world, snapshot, route, walls, key, first) else {
-                continue;
-            };
-            self.maintain_key(world, snapshot, *key, list, walls, tick)?;
+            let fronts = fronts::split(list.clone(), front_span(world, &key, list));
+            self.keep_fronts(key, fronts.len());
+            for (index, front) in (0..).zip(&fronts) {
+                let Some(first) = front.first().map(|s| s.id) else {
+                    continue;
+                };
+                let Some(walls) = walls_for(world, snapshot, route, walls, &key, first) else {
+                    continue;
+                };
+                let front = Front {
+                    key,
+                    index,
+                    seekers: front,
+                    all: list,
+                };
+                self.maintain_front(world, snapshot, front, walls)?;
+            }
         }
         seekers.clear();
         self.seekers = seekers;
@@ -232,26 +241,43 @@ impl Engagement {
         Ok(())
     }
 
-    fn maintain_key(
+    /// Drops the slots of `key` beyond its present `count` fronts; when the count changed, units
+    /// changed fronts, so the slots left are stale.
+    fn keep_fronts(&mut self, key: SeekKey, count: usize) {
+        let slots = || (key, 0)..=(key, u16::MAX);
+        if self.slots.range(slots()).count() == count {
+            return;
+        }
+        self.slots
+            .retain(|&(k, index), _| k != key || usize::from(index) < count);
+        for (_, slot) in self.slots.range_mut(slots()) {
+            slot.stale = true;
+        }
+    }
+
+    fn maintain_front(
         &mut self,
         world: &SimWorld,
         snapshot: &CleanroomSnapshot,
-        key: SeekKey,
-        seekers: &[Seeker],
+        front: Front<'_>,
         walls: FieldWalls<'_>,
-        tick: u64,
     ) -> Result<(), CleanroomError> {
-        let slot = self.slots.entry(key).or_default();
+        let key = front.key;
+        let tick = u64::from(world.current_tick);
+        let slot = self.slots.entry((key, front.index)).or_default();
         slot.stale |= self.dirty;
         if slot.building.is_none() {
             let rebuild = slot.active.as_ref().is_none_or(|f| {
                 let age = tick.saturating_sub(f.started());
-                let stale =
-                    slot.stale || f.targets_moved(|id| snapshot.body(id).map(|b| b.position));
+                let position = |id| {
+                    let target = world.entities.get(&id)?;
+                    holds_places(world, &key, target).then_some(target.position)
+                };
+                let stale = slot.stale || f.targets_moved(position);
                 age >= FIELD_PERIOD_TICKS || (stale && age >= FIELD_STALE_TICKS)
             });
             if rebuild {
-                let field = start_field(world, snapshot, key, seekers, walls, &mut self.phases)?;
+                let field = start_field(world, snapshot, front, walls, &mut self.phases)?;
                 slot.building = Some(field);
                 slot.stale = false;
             }
@@ -268,20 +294,60 @@ impl Engagement {
     }
 }
 
-/// Starts the build of `key`'s field from the tick-start state.
+/// One front of a key's seekers.
+#[derive(Debug, Clone, Copy)]
+struct Front<'a> {
+    key: SeekKey,
+    /// Its index among the key's fronts.
+    index: u16,
+    /// Its seekers, ascending id.
+    seekers: &'a [Seeker],
+    /// The key's seekers of every front, ascending id.
+    all: &'a [Seeker],
+}
+
+/// The largest extent of one front of `key`'s `seekers`: what the window leaves once the targets
+/// its seekers may choose, on both sides, and the margin are inside. No limit along an axis on
+/// which the window covers the map, nor for a field round one target, whose window follows the
+/// target.
+fn front_span(world: &SimWorld, key: &SeekKey, seekers: &[Seeker]) -> FrontSpan {
+    let scan = seekers
+        .first()
+        .and_then(|s| seeker_reach(world, s.id))
+        .map_or(SimScalar::ZERO, |(_, _, scan)| scan);
+    let beside = scan + TARGET_REACH + SimScalar::from_i32(WINDOW_MARGIN + 1);
+    let span = (SimScalar::from_i32(MAX_WINDOW_SIDE) - beside - beside).max(SimScalar::ONE);
+    let along = |size: u32| {
+        let covered = i32::try_from(size).is_ok_and(|size| size <= MAX_WINDOW_SIDE);
+        (key.target.is_none() && !covered).then_some(span)
+    };
+    (along(world.map.width()), along(world.map.height()))
+}
+
+/// Whether places round `target` are good for the seekers of `key` now: their player sees it, or,
+/// for the target they were ordered on, may still attack it.
+fn holds_places(world: &SimWorld, key: &SeekKey, target: &crate::Entity) -> bool {
+    if key.target.is_some() {
+        world.is_entity_available_for_combat(key.owner, target.id)
+    } else {
+        world.is_weapon_target_available(key.owner, target.id)
+    }
+}
+
+/// Starts the build of `front`'s field from the tick-start state.
 fn start_field(
     world: &SimWorld,
     snapshot: &CleanroomSnapshot,
-    key: SeekKey,
-    seekers: &[Seeker],
+    front: Front<'_>,
     walls: FieldWalls<'_>,
     phases: &mut BTreeMap<EntityId, SimAngle>,
 ) -> Result<EngagementField, CleanroomError> {
+    let seekers = front.seekers;
     let (radius, range, scan) = seekers
         .first()
         .and_then(|s| seeker_reach(world, s.id))
         .unwrap_or((SimScalar::ONE, SimScalar::ZERO, SimScalar::ZERO));
-    let mut targets = field_targets(world, snapshot, key, seekers, scan, walls.class);
+    let mut targets = field_targets(world, snapshot, front, scan);
     let first = seekers.first().map_or(SimVec2::ZERO, |s| s.position);
     for target in &mut targets {
         let offset = first - target.position;
@@ -289,7 +355,7 @@ fn start_field(
             .entry(target.id)
             .or_insert_with(|| SimAngle::atan2(offset.y, offset.x));
     }
-    let (hard, anchored) = hard_bodies(world, snapshot, key.owner, &targets)?;
+    let (hard, anchored) = hard_bodies(world, snapshot, (front.key.owner, walls.class), &targets)?;
     let input = FieldInput {
         seekers,
         radius,
@@ -324,16 +390,19 @@ fn seeker_reach(world: &SimWorld, id: EntityId) -> Option<(SimScalar, SimScalar,
     Some((arch.collision_radius, range, entity.scan_range(arch)))
 }
 
-/// The field's candidate targets: the explicit target, or every enemy body whose edge is within
-/// the scan range plus [`TARGET_REACH`] of a seeker (prototype `buildMF`).
+/// The field's candidate targets, ascending id: the explicit target, or every enemy unit the
+/// seekers may acquire whose edge is within the scan range plus [`TARGET_REACH`] of one of them
+/// (prototype `buildMF`) and, of several fronts, which stands nearest to this one. Whether the
+/// enemy is a body to them does not matter: they strike a ghost as well.
 fn field_targets(
     world: &SimWorld,
     snapshot: &CleanroomSnapshot,
-    key: SeekKey,
-    seekers: &[Seeker],
+    front: Front<'_>,
     scan: SimScalar,
-    class: CollisionClass,
 ) -> Vec<FieldTarget> {
+    let Front {
+        key, seekers, all, ..
+    } = front;
     let target = |id: EntityId, position: SimVec2, radius: SimScalar| FieldTarget {
         id,
         position,
@@ -350,31 +419,56 @@ fn field_targets(
             .map_or(SimScalar::ONE, |a| a.collision_radius);
         return vec![target(id, entity.position, radius)];
     }
+    // The seekers share their type and owner, so the first speaks for all.
+    let Some((seeker, arch)) = seekers
+        .first()
+        .and_then(|s| world.entities.get(&s.id))
+        .and_then(|e| Some((e, world.catalog.get(e.unit_type_id).ok()?)))
+    else {
+        return Vec::new();
+    };
+    let lifted = world.acquire_lifted(seeker, arch);
     let reach = scan + TARGET_REACH;
-    snapshot
+    let nearest_is_ours = |at: SimVec2| {
+        let nearest = all
+            .iter()
+            .min_by_key(|s| (length(at - s.position), s.id))
+            .map(|s| s.id);
+        nearest.is_some_and(|id| seekers.binary_search_by_key(&id, |s| s.id).is_ok())
+    };
+    let mut targets: Vec<FieldTarget> = snapshot
         .bodies()
         .iter()
-        .filter(|o| o.owner != key.owner && o.class.touches(class))
+        .chain(snapshot.ghosts())
+        .filter(|o| o.owner != key.owner)
         .filter(|o| {
             seekers
                 .iter()
                 .any(|s| length(o.position - s.position) - o.radius <= reach)
         })
+        .filter(|o| seekers.len() == all.len() || nearest_is_ours(o.position))
+        .filter(|o| {
+            let enemy = world.entities.get(&o.id);
+            enemy.is_some_and(|enemy| world.may_acquire(seeker, arch, lifted, enemy))
+        })
         .map(|o| target(o.id, o.position, o.radius))
-        .collect()
+        .collect();
+    targets.sort_unstable_by_key(|t| t.id);
+    targets
 }
 
-/// The hard bodies for `owner`'s field (enemies, holders, anchored attackers) and the arcs of
-/// the melee attackers anchored on the targets.
+/// The hard bodies for the field of `owner`'s seekers of collision class `class` (enemies,
+/// holders, anchored attackers), those the seekers collide with, and the arcs of the melee
+/// attackers among them anchored on the targets.
 fn hard_bodies(
     world: &SimWorld,
     snapshot: &CleanroomSnapshot,
-    owner: PlayerId,
+    (owner, class): (PlayerId, CollisionClass),
     targets: &[FieldTarget],
 ) -> Result<(Vec<HardBody>, Vec<AnchoredArc>), CleanroomError> {
     let mut hard = Vec::new();
     let mut anchored = Vec::new();
-    for o in snapshot.bodies() {
+    for o in snapshot.bodies().iter().filter(|o| o.class.touches(class)) {
         let attacking = o.mode == CleanroomMode::Attack;
         if o.owner == owner && !o.holding && !attacking {
             continue;
@@ -432,8 +526,6 @@ pub(crate) struct SeekUnit {
 pub(crate) struct SeekTarget {
     /// The target.
     pub id: EntityId,
-    /// Its position at the start of the tick.
-    pub position: SimVec2,
     /// Its body radius.
     pub radius: SimScalar,
     /// Whether the seeker uses a field with only this target: an explicit attack, an attack on a
@@ -447,10 +539,11 @@ pub(crate) struct SeekTarget {
 pub(crate) enum SeekOutcome {
     /// Anchor on this target now.
     Anchor(EntityId),
-    /// Stand and wait; `reset_stall` clears the stall counter (prototype `blocked = 0`).
+    /// Wait on a standing place; `reset_stall` clears the stall counter (prototype
+    /// `blocked = 0`).
     Wait {
-        /// The target of the place, if one is assigned.
-        target: Option<EntityId>,
+        /// The target of the place.
+        target: EntityId,
         /// Whether the stall counter restarts.
         reset_stall: bool,
     },
@@ -469,7 +562,7 @@ pub(crate) enum SeekOutcome {
         /// The place's index and row for the memory.
         place: (u16, u8),
     },
-    /// No place: route toward the target and never detour round bodies.
+    /// No place: route toward the target, behind the bodies in the way, never round them.
     Queue,
 }
 
@@ -501,12 +594,10 @@ pub(crate) fn seek(
     };
     let placed = answer.and_then(|a| {
         let entity = world.entities.get(&a.place.target)?;
-        entity
-            .is_alive()
-            .then_some((a, entity.position, entity.velocity))
+        holds_places(world, &key, entity).then_some((a, entity.position, entity.velocity))
     });
     let Some((answer, at, velocity)) = placed else {
-        return Ok(queue(unit, target));
+        return Ok(SeekOutcome::Queue);
     };
     let place_target = answer.place.target;
     let radius = world
@@ -527,7 +618,7 @@ pub(crate) fn seek(
         };
         if to_place <= near || unit.blocked >= STANDING_STALL_TICKS {
             return Ok(SeekOutcome::Wait {
-                target: Some(place_target),
+                target: place_target,
                 reset_stall: unit.previous != CleanroomMode::Wait,
             });
         }
@@ -571,19 +662,4 @@ fn lead_offset(
         mul_toward_zero(velocity.x, ticks)?,
         mul_toward_zero(velocity.y, ticks)?,
     ))
-}
-
-/// No place for the unit right now: queue calmly (prototype `seek()` tail).
-fn queue(unit: &SeekUnit, target: &SeekTarget) -> SeekOutcome {
-    let reach = target.radius + unit.body.radius + unit.range;
-    let distance = length(target.position - unit.body.position);
-    let near = reach + unit.body.radius + unit.body.radius + QUEUE_NEAR;
-    let kept = unit.previous == CleanroomMode::Wait && distance <= reach + QUEUE_KEPT;
-    if distance <= near || unit.blocked > QUEUE_STALL_TICKS || kept {
-        return SeekOutcome::Wait {
-            target: None,
-            reset_stall: true,
-        };
-    }
-    SeekOutcome::Queue
 }
