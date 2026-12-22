@@ -211,6 +211,17 @@ impl BattleSelection {
         }
     }
 
+    /// Adds the selection to control group `index`. The selection stays.
+    ///
+    /// An `index` of [`CONTROL_GROUP_COUNT`] or more does nothing.
+    pub fn join_group(&mut self, index: usize) {
+        if let Some(group) = self.groups.get_mut(index) {
+            group.extend_from_slice(&self.selected);
+            group.sort_unstable();
+            group.dedup();
+        }
+    }
+
     /// Replaces the selection with control group `index`. An empty group changes nothing.
     ///
     /// An `index` of [`CONTROL_GROUP_COUNT`] or more does nothing.
@@ -422,6 +433,19 @@ mod tests {
         selection.select_only(EntityId(8));
         selection.recall_group(1);
         assert_eq!(selection.ids(), ids(&[8]));
+    }
+
+    #[test]
+    fn joining_a_group_keeps_its_members_and_the_selection() {
+        let mut selection = BattleSelection::default();
+        selection.extend(ids(&[2, 5]));
+        selection.assign_group(0);
+        selection.clear();
+        selection.extend(ids(&[1, 5]));
+        selection.join_group(0);
+        assert_eq!(selection.group(0), ids(&[1, 2, 5]));
+        assert_eq!(selection.ids(), ids(&[1, 5]));
+        selection.join_group(CONTROL_GROUP_COUNT);
     }
 
     #[test]

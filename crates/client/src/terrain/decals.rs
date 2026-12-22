@@ -37,7 +37,7 @@ use asset_baker::doodads::decor::{
 };
 use asset_baker::doodads::site::DecorSite;
 use asset_baker::doodads::{DoodadCatalog, DoodadError, DoodadTheme};
-use asset_baker::{linear_to_srgb, srgb_to_linear, TerrainThemeError};
+use asset_baker::{linear_to_srgb, srgb_bytes_to_linear, TerrainThemeError};
 use bevy::image::{ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerDescriptor};
 use bevy::prelude::*;
 use bevy::render::render_asset::RenderAssetUsages;
@@ -293,13 +293,14 @@ pub fn downsample_decal_albedo(src: &RgbaImage) -> RgbaImage {
     let (dw, dh) = ((sw / 2).max(1), (sh / 2).max(1));
     let to_byte = |v: f32| (v * 255.0).round().clamp(0.0, 255.0) as u8;
     let mut dst = RgbaImage::new(dw, dh);
+    let linear = srgb_bytes_to_linear();
     for (dx, dy, out) in dst.enumerate_pixels_mut() {
         let mut sum = [0.0f32; 4];
         for (ox, oy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
             let p = src.get_pixel((dx * 2 + ox).min(sw - 1), (dy * 2 + oy).min(sh - 1));
             let a = f32::from(p[3]) / 255.0;
             for c in 0..3 {
-                sum[c] += srgb_to_linear(f32::from(p[c]) / 255.0) * a;
+                sum[c] += linear[usize::from(p[c])] * a;
             }
             sum[3] += a;
         }

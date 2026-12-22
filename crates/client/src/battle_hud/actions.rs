@@ -54,6 +54,9 @@ pub struct HudIntent {
     pub action: Option<CardAction>,
     /// A queue row: the structure and the job's position in its queue.
     pub cancel_job: Option<(EntityId, u32)>,
+    /// The idle worker button, for
+    /// [`select_idle_worker`](super::idle_workers::select_idle_worker).
+    pub idle_worker: bool,
 }
 
 /// Everything a pressed entry acts on.

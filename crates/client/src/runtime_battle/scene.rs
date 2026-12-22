@@ -309,7 +309,8 @@ pub fn clear_effects_of_replaced_battle(
     *seen = generation;
 }
 
-/// Points every RTS camera at the first player's start approach, if there is one.
+/// Points every RTS camera at the first player's start approach, if there is one, and forgets the
+/// bookmarks of the match before.
 fn focus_battle_cameras(
     cameras: &mut Query<'_, '_, &mut RtsCamera>,
     approaches: &BTreeMap<PlayerId, SimVec2>,
@@ -320,6 +321,8 @@ fn focus_battle_cameras(
             camera.target = Vec2::new(focus.x.to_f32(), focus.y.to_f32());
             camera.look_at_y = map.terrain_altitude_scalar(*focus).to_f32() + 1.2;
             camera.distance = 22.0;
+            camera.bookmarks.clear();
+            camera.framed = Some((camera.target, camera.distance));
         }
     }
 }

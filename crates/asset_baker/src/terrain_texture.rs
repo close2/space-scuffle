@@ -153,6 +153,21 @@ pub fn srgb_to_linear(s: f32) -> f32 {
     }
 }
 
+// PERFORMANCE RATIONALE:
+// Why: A match's start builds the mip chains of every terrain, decal and doodad layer, and a power
+// function per texel and channel was a fifth of its time.
+// What: The 256 values an 8-bit channel can take, each computed by `srgb_to_linear` itself.
+// Trade-off: A caller builds the table once per image and indexes it, for the same bits.
+/// [`srgb_to_linear`] of every 8-bit channel value, indexed by that value.
+#[must_use]
+pub fn srgb_bytes_to_linear() -> [f32; 256] {
+    let mut table = [0.0; 256];
+    for (byte, linear) in (0_u8..=255).zip(&mut table) {
+        *linear = srgb_to_linear(f32::from(byte) / 255.0);
+    }
+    table
+}
+
 /// Converts a linear light channel value in `[0.0, 1.0]` to sRGB space
 /// using the exact IEC 61966-2-1 piecewise transfer function.
 #[must_use]

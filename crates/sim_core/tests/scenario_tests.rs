@@ -1195,6 +1195,44 @@ fn shipped_maps() -> Vec<(String, MapDocument)> {
     maps
 }
 
+/// Every start of a shipped map has the same number of mineral nodes beside its hall, and the
+/// farthest of them about as far away as another player's: `default_arena` once gave the player a line
+/// 16 cells away and the opponent one 7 cells away, which halved the player's income.
+#[test]
+fn every_shipped_start_mines_as_near_as_the_others() {
+    const BESIDE_THE_HALL: f64 = 10.0;
+    for (name, doc) in shipped_maps() {
+        let lines: Vec<(usize, f64)> = doc
+            .start_locations
+            .iter()
+            .map(|start| {
+                let hall = |cell: u32, side: u8| f64::from(cell) + f64::from(side) / 2.0;
+                let (x, y) = (
+                    hall(start.cell.0, start.footprint.0),
+                    hall(start.cell.1, start.footprint.1),
+                );
+                // A mineral node is two cells wide and named by its west one.
+                let near: Vec<f64> = doc
+                    .resources
+                    .iter()
+                    .filter(|node| node.kind == ResourceKind::Mineral)
+                    .map(|node| {
+                        (f64::from(node.cell.0) + 1.0 - x).hypot(f64::from(node.cell.1) + 0.5 - y)
+                    })
+                    .filter(|distance| *distance < BESIDE_THE_HALL)
+                    .collect();
+                let farthest = near.iter().copied().fold(0.0, f64::max);
+                (near.len(), farthest)
+            })
+            .collect();
+        for &(count, distance) in &lines {
+            assert_eq!(count, lines[0].0, "{name}: {lines:?}");
+            assert!(count >= 8, "{name}: {lines:?}");
+            assert!((distance - lines[0].1).abs() < 2.0, "{name}: {lines:?}");
+        }
+    }
+}
+
 /// Plan `2026-11-19-footprint-flags` WP4 (guard, D-7): start town halls are placed without the
 /// flag check, so every shipped map keeps each start's town hall cells (every town hall
 /// analogue, centred in the start footprint as scenario setup places it) out of every resource
