@@ -145,7 +145,7 @@ SuiteCatalog(
         // The setup screen into a match and back (not yet timed on CI; 91 s on the dev server).
         "client/skirmish_setup_tests": (class: Slow, test_threads: Some(2), shard: Some(1), triggers: [
             "crates/client/src/{skirmish/**,runtime_battle/**,battle_hud/result.rs,battle_hud/panels.rs}",
-            "assets/{maps,scenarios}/**",
+            "assets/{maps,opponents,scenarios}/**",
             "assets/catalog/start_loadouts.ron",
         ]),
         "client/sync_steady_state_tests": (class: Slow, test_threads: Some(2), shard: Some(2)),
