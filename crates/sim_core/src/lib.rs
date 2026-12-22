@@ -19,6 +19,7 @@
 #![deny(clippy::unreachable)]
 
 pub(crate) mod archetype_gates;
+pub mod base_side;
 pub mod catalog;
 pub mod checksum;
 pub mod combat;

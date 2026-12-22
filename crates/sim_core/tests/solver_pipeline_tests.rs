@@ -562,6 +562,9 @@ fn a_give_up_is_no_witness_of_the_arrival_chain() -> TestResult {
     Ok(())
 }
 
+#[path = "support/south_start.rs"]
+mod south_start;
+
 /// A unit heading as a unit vector, `f64` for measurement only.
 type Heading = (f64, f64);
 /// A turn between two headings: the tick, its sign and its size in degrees.
@@ -580,6 +583,7 @@ fn assert_canyon_march_has_no_zig_zag(pipeline: MovementPipeline) -> TestResult 
         })
         .collect();
     let mut world = sim_fixtures::scenario_world(&doc, &loadouts, &players, 1_592_639_215)?;
+    south_start::start_south(&mut world, PlayerId(0))?;
     let rules = world.catalog.movement_rules();
     let contact = ContactRules {
         pipeline,
