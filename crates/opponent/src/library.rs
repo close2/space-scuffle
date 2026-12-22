@@ -1,7 +1,7 @@
 //! The opponent scripts on disk, and which player slots they control.
 //!
 //! # Responsibility
-//! Reads `assets/opponents/*.ron`: one script by path for a scenario's [`OpponentSlot`]s
+//! Reads the scripts among `assets/opponents/*.ron`, which are all but the levels file: one script by path for a scenario's [`OpponentSlot`]s
 //! ([`load_opponents`]), or all of them for a screen that offers a choice ([`ScriptLibrary`]).
 //!
 //! # How it fits
@@ -14,7 +14,9 @@
 
 use crate::brain::Opponent;
 use crate::error::OpponentError;
+use crate::level::{LevelSet, LEVELS_FILE};
 use crate::script::{OpponentScript, Strategy};
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use sim_core::catalog::RuntimeCatalogs;
 use sim_core::scenario::PlayerSetup;
@@ -34,6 +36,9 @@ pub struct OpponentSlot {
     pub player_slot: u8,
     /// Script path relative to the assets root, for example `opponents/name.ron`.
     pub script: PathBuf,
+    /// Slug of the strength level it plays at; the levels file's default when left out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub level: Option<String>,
 }
 
 /// One script of the library.
@@ -52,7 +57,7 @@ pub struct ScriptLibrary {
 }
 
 impl ScriptLibrary {
-    /// Reads every `*.ron` file of `opponents/` beneath `assets_root`.
+    /// Reads every script, `*.ron` but the levels file, of `opponents/` beneath `assets_root`.
     ///
     /// # Errors
     /// [`OpponentError::Io`] or [`OpponentError::Ron`] for the first file that fails.
@@ -65,7 +70,8 @@ impl ScriptLibrary {
         let mut names = Vec::new();
         for entry in std::fs::read_dir(&directory).map_err(io)? {
             let name = PathBuf::from(entry.map_err(io)?.file_name());
-            if name.extension().is_some_and(|extension| extension == "ron") {
+            let is_ron = name.extension().is_some_and(|extension| extension == "ron");
+            if is_ron && Path::new(SCRIPTS_DIRECTORY).join(&name) != Path::new(LEVELS_FILE) {
                 names.push(name);
             }
         }
@@ -74,7 +80,7 @@ impl ScriptLibrary {
             .into_iter()
             .map(|name| {
                 let path = Path::new(SCRIPTS_DIRECTORY).join(name);
-                read_script(assets_root, &path).map(|script| ScriptEntry { path, script })
+                read_ron(assets_root, &path).map(|script| ScriptEntry { path, script })
             })
             .collect::<Result<Vec<_>, _>>()?;
         Ok(Self { scripts })
@@ -101,7 +107,9 @@ pub struct LoadedOpponent {
     pub player: PlayerId,
     /// The script's name, for a player to read.
     pub display_name: String,
-    /// Its resolved script.
+    /// The name of its strength level, for a player to read.
+    pub level_name: String,
+    /// Its resolved script, slowed down to its level.
     pub strategy: Strategy,
 }
 
@@ -135,11 +143,12 @@ impl LoadedOpponent {
     }
 }
 
-/// Reads and resolves the scripts of `slots`, in their order.
+/// Reads and resolves the scripts of `slots` at their levels, in their order.
 ///
 /// # Errors
 /// [`OpponentError::Slot`] when a slot is no player of `players` or is listed twice,
-/// [`OpponentError::Loadout`] when a script is written for another loadout than its player's, and
+/// [`OpponentError::Loadout`] when a script is written for another loadout than its player's,
+/// [`OpponentError::UnknownLevel`] when the levels file lacks a slot's level, and
 /// every read and validation error of the scripts themselves.
 pub fn load_opponents(
     assets_root: &Path,
@@ -147,6 +156,10 @@ pub fn load_opponents(
     players: &[PlayerSetup],
     catalogs: &RuntimeCatalogs,
 ) -> Result<Vec<LoadedOpponent>, OpponentError> {
+    if slots.is_empty() {
+        return Ok(Vec::new());
+    }
+    let levels = LevelSet::load(assets_root)?;
     let mut taken = BTreeSet::new();
     slots
         .iter()
@@ -156,7 +169,7 @@ pub fn load_opponents(
                 .find(|player| player.player_slot == slot.player_slot)
                 .filter(|_| taken.insert(slot.player_slot))
                 .ok_or(OpponentError::Slot(slot.player_slot))?;
-            let script = read_script(assets_root, &slot.script)?;
+            let script: OpponentScript = read_ron(assets_root, &slot.script)?;
             if script.loadout != player.loadout_slug {
                 return Err(OpponentError::Loadout {
                     path: slot.script.clone(),
@@ -165,16 +178,22 @@ pub fn load_opponents(
                     player: player.loadout_slug.clone(),
                 });
             }
+            let level = levels.get(slot.level.as_deref())?;
             Ok(LoadedOpponent {
                 player: PlayerId(slot.player_slot),
-                strategy: script.resolve(catalogs)?,
+                strategy: level.adjust(script.resolve(catalogs)?),
+                level_name: level.display_name.clone(),
                 display_name: script.display_name,
             })
         })
         .collect()
 }
 
-fn read_script(assets_root: &Path, path: &Path) -> Result<OpponentScript, OpponentError> {
+/// Reads the RON file at `path`, relative to `assets_root`.
+pub(crate) fn read_ron<T: DeserializeOwned>(
+    assets_root: &Path,
+    path: &Path,
+) -> Result<T, OpponentError> {
     let source = assets_root.join(path);
     let text = std::fs::read_to_string(&source).map_err(|error| OpponentError::Io {
         path: source.clone(),

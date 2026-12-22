@@ -1,7 +1,9 @@
 // The computer opponent of the Automaton Directorate's standard start
 // (plan docs/plans/2026-12-21-scripted-opponent.md). Goals are read top to bottom on every decision:
 // from `from_supply` used supply on, have `count` of `have`; what is lost is made again. Supply,
-// workers and extractor crews are kept by the brain from the fields above the goals. Times are
+// workers and extractor crews are kept by the brain from the fields above the goals. `workers` is the
+// most it trains; one base employs 22. `new_base` halls stand at resource fields of their own, and are
+// passed over on a map without a free one. Times are
 // ticks (25 per second), supply is in whole units, radii are cells.
 (
     format_version: 1,
@@ -9,9 +11,10 @@
     display_name: "Directorate: infantry push",
     decision_ticks: 12,
     worker: "welder_drone",
-    workers: 20,
+    workers: 36,
     supply_provider: "capacitor_dome",
     supply_margin: 4,
+    supply_ahead_percent: 15,
     extractor: "plasma_siphon_dome",
     gas_workers: 3,
     gas_reserve: 300,
@@ -24,16 +27,23 @@
         (from_supply: 22, have: "combat_shield"),
         (from_supply: 24, have: "assembly_bay_dome", count: 3),
         (from_supply: 26, have: "machining_plant_dome"),
+        (from_supply: 30, have: "foundry_core_dome", count: 2, new_base: true),
         (from_supply: 30, have: "mechanics_lab_dome"),
         (from_supply: 32, have: "infantry_weapons_1"),
         (from_supply: 36, have: "plasma_siphon_dome", count: 2),
         (from_supply: 40, have: "assembly_bay_dome", count: 4),
+        (from_supply: 56, have: "plasma_siphon_dome", count: 3),
+        (from_supply: 64, have: "plasma_siphon_dome", count: 4),
     ],
     army: [
         (unit: "pulse_bot", share: 6),
         (unit: "shock_golem", share: 2),
         (unit: "railgun_crawler", share: 1),
     ],
+    expansion: (
+        retake_ticks: 3000,
+        attempts: 2,
+    ),
     attack: (
         first_wave: 16,
         wave_growth: 10,
@@ -41,6 +51,9 @@
         jitter: 3,
         patience_ticks: 7500,
         retreat_percent: 30,
+        outmatched_percent: 160,
+        stage_distance: 24,
+        stage_ticks: 500,
         defend_radius: 14,
     ),
 )

@@ -16,6 +16,9 @@ use sim_types::{SimScalar, SimVec2};
 /// Side of a tile, in cells.
 const TILE_CELLS: u32 = 4;
 
+/// How far apart two search parties look, world units.
+const APART: SimScalar = SimScalar::from_i32(12);
+
 /// When each tile was last seen.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Search {
@@ -42,6 +45,12 @@ impl Search {
             .iter()
             .copied()
             .min_by_key(|start| (start.distance_sq(from), start.x, start.y))
+    }
+
+    /// How far `place` is from the nearest of those starts; zero without any.
+    pub fn start_distance(&self, place: SimVec2) -> SimScalar {
+        let ways = self.starts.iter().map(|start| start.distance(place));
+        ways.min().unwrap_or(SimScalar::ZERO)
     }
 
     /// Notes what `sight` shows now.
@@ -73,19 +82,36 @@ impl Search {
         }
     }
 
-    /// The next place to look, for a search party at `from`.
-    pub fn next(&self, sight: Sight<'_>, from: SimVec2) -> Option<SimVec2> {
-        let unseen = |place: &SimVec2| {
-            self.tile_of(*place)
-                .and_then(|index| self.seen.get(index))
-                .is_some_and(Option::is_none)
+    /// Whether some start location of another player was never looked at.
+    pub fn has_unseen_start(&self) -> bool {
+        self.starts.iter().any(|start| self.is_unseen(*start))
+    }
+
+    fn is_unseen(&self, place: SimVec2) -> bool {
+        self.tile_of(place)
+            .and_then(|index| self.seen.get(index))
+            .is_some_and(Option::is_none)
+    }
+
+    /// The next place to look, for a search party at `from`: one that `can_go` accepts and that
+    /// lies away from those other parties have `taken`.
+    pub fn next(
+        &self,
+        sight: Sight<'_>,
+        from: SimVec2,
+        taken: &[SimVec2],
+        can_go: impl Fn(SimVec2) -> bool,
+    ) -> Option<SimVec2> {
+        let is_open = |place: &SimVec2| {
+            taken.iter().all(|other| other.distance(*place) > APART) && can_go(*place)
         };
+        let unseen = |place: &SimVec2| self.is_unseen(*place) && is_open(place);
         let from_enemy = |place: SimVec2| {
             self.nearest_start(place)
                 .map_or_else(|| place.distance_sq(from), |start| place.distance_sq(start))
         };
         let nearest = |places: &mut dyn Iterator<Item = SimVec2>| {
-            places.min_by_key(|place| (from_enemy(*place), place.x, place.y))
+            places.min_by_key(|place| (from_enemy(*place), sight.frame.rank(*place)))
         };
         nearest(&mut self.starts.iter().copied().filter(unseen))
             .or_else(|| nearest(&mut sight.nodes().map(|(_, _, place)| place).filter(unseen)))
@@ -95,7 +121,10 @@ impl Search {
                     .map(|(index, seen)| (*seen, middle_of(index, self.columns)))
                     .filter(|(_, cell)| sight.is_ground(*cell))
                     .map(|(seen, cell)| (seen, centre(cell)))
-                    .min_by_key(|(seen, place)| (*seen, from_enemy(*place), place.x, place.y))
+                    .filter(|(_, place)| is_open(place))
+                    .min_by_key(|(seen, place)| {
+                        (*seen, from_enemy(*place), sight.frame.rank(*place))
+                    })
                     .map(|(_, place)| place)
             })
     }

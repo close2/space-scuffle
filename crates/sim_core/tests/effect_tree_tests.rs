@@ -364,16 +364,22 @@ fn a_displacement_lands_on_a_point_another_unit_stands_on() {
     }
     let landed = w.entities.get(&target).expect("alive");
     assert!(landed.displacement.is_none());
-    // It landed on the blocker's point, and separation on the same tick parted the two
-    // evenly about it; a landing moved aside by the blocker would leave their midpoint off it.
-    let pair = [
-        landed.position,
-        w.entities.get(&blocker).expect("alive").position,
-    ];
-    let midpoint = (pair[0] + pair[1]) * SimScalar::HALF;
+    // It landed on the blocker's point, and separation on the same tick backed it out until the
+    // two touch: of two standing enemies the one that was there first never moves (owner answer
+    // Q0265). A landing moved aside by the blocker would stand clear of it.
+    let stood = w.entities.get(&blocker).expect("alive");
+    assert_eq!(stood.position, SimVec2::from_i32(14, 10));
+    let radius = |entity: &sim_core::Entity| {
+        w.catalog
+            .get(entity.unit_type_id)
+            .expect("registered")
+            .collision_radius
+    };
+    let gap = landed.position.distance(stood.position) - radius(landed) - radius(stood);
     assert!(
-        midpoint.distance(SimVec2::from_i32(14, 10)) < SimScalar::from_num(0.01),
-        "landed on the occupied point: {pair:?}"
+        gap.abs() < SimScalar::from_num(0.01),
+        "backed out of the occupied point: {:?}",
+        landed.position
     );
 }
 

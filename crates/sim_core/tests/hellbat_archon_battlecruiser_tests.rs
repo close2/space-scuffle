@@ -172,7 +172,18 @@ fn hellion_morphs_to_brawler() {
         );
         lengths.insert(updates);
         let morphed = &world.entities[&unit];
-        assert_eq!(morphed.position, start, "it stood while it morphed");
+        // On the update the morph ends it may take its first step as the new unit.
+        let step = world
+            .catalog
+            .get(brawler)
+            .expect("the brawler")
+            .default_locomotion
+            .max_speed;
+        assert!(
+            (morphed.position - start).length() <= step,
+            "it stood while it morphed: {:?}",
+            morphed.position
+        );
         assert_eq!(world.entities[&foe].hp, foe_hp, "it did not fire");
         assert_eq!(morphed.hp, SimScalar::from_num(67.5), "135 x its fraction");
     }

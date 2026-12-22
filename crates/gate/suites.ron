@@ -106,8 +106,9 @@ SuiteCatalog(
         // The movement harness plays five seeds of every family twice (about 65 s; plan
         // 2026-11-20-contact-solver Amendment 1).
         "sim_fixtures/harness_tests": (class: Slow),
-        // Whole matches between scripted opponents (plan 2026-12-21-scripted-opponent).
-        "opponent/match_tests": (class: Slow),
+        // Whole matches between scripted opponents (plan 2026-12-21-scripted-opponent); not yet
+        // timed on CI, 166 s on the dev server.
+        "opponent/match_tests": (class: Slow, shard: Some(3)),
         // The clean-room ablation tests (plan 2026-12-20-cleanroom-movement §8.4, Amendment 14):
         // the development set's families played under two to three rules arms each.
         "sim_core/cleanroom_ablation_tests": (class: Slow),
@@ -141,9 +142,10 @@ SuiteCatalog(
         "client/render_pool_tests": (class: Slow, test_threads: Some(2), shard: Some(3)),
         "client/battle_input_tests": (class: Slow, test_threads: Some(2), shard: Some(2)),
         "client/battle_result_tests": (class: Slow, test_threads: Some(2), shard: Some(3)),
-        "client/skirmish_setup_tests": (class: Slow, test_threads: Some(2), triggers: [
+        // The setup screen into a match and back (not yet timed on CI; 91 s on the dev server).
+        "client/skirmish_setup_tests": (class: Slow, test_threads: Some(2), shard: Some(1), triggers: [
             "crates/client/src/{skirmish/**,runtime_battle/**,battle_hud/result.rs,battle_hud/panels.rs}",
-            "assets/{maps,scenarios}/**",
+            "assets/{maps,opponents,scenarios}/**",
             "assets/catalog/start_loadouts.ron",
         ]),
         "client/sync_steady_state_tests": (class: Slow, test_threads: Some(2), shard: Some(2)),
@@ -160,7 +162,7 @@ SuiteCatalog(
         // `main` and by CI, not by `package` or `merge`.
         "sim_core/horizon_guard_tests": (class: Slow, full_only: true, shard: Some(3)),
         // Every melee attacker against every structure row from eight bearings (plan
-        // 2026-12-11-melee-reach-to-small-structures P-1): about 90 s on four threads.
+        // 2026-12-11-melee-reach-to-small-structures P-1): about 8 CPU-minutes.
         "sim_core/melee_structure_reach_tests": (class: Slow, shard: Some(3)),
         // An explicit attack on an unreachable unit, every ground attacker row and a crowd (plan
         // 2026-12-11-unreachable-attack-target P-1 to P-8): about 20 s in debug.
@@ -446,6 +448,13 @@ SuiteCatalog(
             // (`always`) read its README.
             name: "movement prototype",
             paths: ["tools/prototypes/**"],
+            targets: ["workspace_checks/@fast"],
+        ),
+        (
+            // The scripts that write a shipped map: no build or test runs them, and what they
+            // write falls under "maps and scenarios". The charter checks (`always`) read them.
+            name: "map scripts",
+            paths: ["tools/maps/**"],
             targets: ["workspace_checks/@fast"],
         ),
         (

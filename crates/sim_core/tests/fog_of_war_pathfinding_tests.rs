@@ -158,22 +158,13 @@ fn test_fogged_ramp_wall_off_causes_dynamic_repath_on_vision() {
         .issue_order(UnitOrder::Move { target: high_goal }, false)
         .expect("valid authored fixture order or buff");
 
-    // Step 1: unit computes path. Since ramp at y=10 is fogged and no structures are known,
-    // the path routes through primary ramp (y=10).
+    // Step 1: the ramp at y=10 is fogged and no structure is known, so the unit heads straight
+    // for the primary ramp.
     world.step(&empty_bundle(1));
-    let initial_wps = world
-        .entities
-        .get(&ent_id)
-        .unwrap()
-        .current_funnel_waypoints
-        .clone();
+    let heading = world.entities[&ent_id].velocity;
     assert!(
-        !initial_wps.is_empty(),
-        "Unit must have generated waypoints toward high ground"
-    );
-    assert!(
-        initial_wps.iter().any(|wp| wp.y <= SimScalar::from_num(12)),
-        "Initial route must plan to use primary ramp at y=10"
+        heading.x > SimScalar::ZERO && heading.y.abs() < heading.x,
+        "the first step must head for the primary ramp at y=10: {heading:?}"
     );
 
     // Build a real wall on the primary ramp's lower landing. Buildings cannot
@@ -190,35 +181,26 @@ fn test_fogged_ramp_wall_off_causes_dynamic_repath_on_vision() {
         .expect("wall fits ordinary buildable lower landing");
     world.pathfinder.recompute_clearance(&world.map);
 
-    // Advance world simulation several ticks until unit approaches primary ramp
+    // The unit keeps to the primary ramp until it sees the wall, then goes round by the
+    // secondary ramp at y=24 and climbs to its goal.
     let mut discovered_blocker = false;
-    let mut rerouted = false;
-    for tick in 2..=80 {
+    let mut climbed_at = None;
+    for tick in 2..=600 {
         world.step(&empty_bundle(tick));
-        let Some(ent) = world.entities.get(&ent_id) else {
-            break;
-        };
-
-        // Check if blue discovered the blocked cell
+        let position = world.entities[&ent_id].position;
         let blocked_idx = (10 * width + 14) as usize;
-        if world.known_blocked_cells[PlayerSlot::ALL[0]][blocked_idx] {
-            discovered_blocker = true;
-            // Partial revelation can legitimately leave a different primary lane
-            // apparently open. Require the alternate route once all lanes are known.
-            let whole_wall_known = (9..=11)
-                .all(|y| world.known_blocked_cells[PlayerSlot::ALL[0]][(y * width + 14) as usize]);
-            if whole_wall_known && !ent.current_funnel_waypoints.is_empty() {
-                let has_rerouted = ent
-                    .current_funnel_waypoints
-                    .iter()
-                    .any(|wp| wp.y > SimScalar::from_num(16));
-                assert!(
-                    has_rerouted,
-                    "Unit must dynamically repath toward secondary ramp upon seeing the wall-off"
-                );
-                rerouted = true;
-                break;
-            }
+        if !discovered_blocker {
+            assert!(
+                position.y <= SimScalar::from_num(12),
+                "it left the primary route before it saw the wall: {position:?}"
+            );
+            discovered_blocker = world.known_blocked_cells[PlayerSlot::ALL[0]][blocked_idx];
+        }
+        if climbed_at.is_none() && position.x >= SimScalar::from_num(16) {
+            climbed_at = Some(position.y);
+        }
+        if position.distance(high_goal) < SimScalar::HALF {
+            break;
         }
     }
 
@@ -227,8 +209,12 @@ fn test_fogged_ramp_wall_off_causes_dynamic_repath_on_vision() {
         "Unit must advance into line of sight and discover the ramp wall-off"
     );
     assert!(
-        rerouted,
-        "fully revealed wall must force the alternate ramp route"
+        climbed_at.is_some_and(|y| y > SimScalar::from_num(16)),
+        "the wall must force the alternate ramp route: climbed at {climbed_at:?}"
+    );
+    assert!(
+        world.entities[&ent_id].position.distance(high_goal) < SimScalar::HALF,
+        "the unit must reach its goal by the alternate ramp"
     );
 }
 

@@ -42,6 +42,9 @@ const FOE: PlayerId = PlayerId(1);
 const SIDE: u32 = 48;
 /// The target structure's centre lies within half a cell of this point, in world units.
 const MIDDLE: u32 = 24;
+/// The map's side in the thousands of bearing scenarios, in cells: small, since a world lays out
+/// its routes over the whole map on its first tick.
+const BEARING_SIDE: u32 = 32;
 /// How far from the structure's centre each attacker starts, in world units (plan P-1).
 const START_DISTANCE: f64 = 6.0;
 /// The chase's stall rule ends a chase that makes no progress for ten seconds of 25 ticks
@@ -128,9 +131,20 @@ fn field(
     rotation: u32,
     wall: impl Fn(u32, u32) -> bool,
 ) -> Result<(SimWorld, EntityId), Box<dyn Error>> {
-    let mut map = GameMap::new(SIDE, SIDE, MapCell::default_ground(CliffLevel(1)))?;
-    for y in 0..SIDE {
-        for x in 0..SIDE {
+    field_on(SIDE, catalogs, target_row, rotation, wall)
+}
+
+/// [`field`] of `side` cells, with the target centred near its middle.
+fn field_on(
+    side: u32,
+    catalogs: &RuntimeCatalogs,
+    target_row: UnitTypeId,
+    rotation: u32,
+    wall: impl Fn(u32, u32) -> bool,
+) -> Result<(SimWorld, EntityId), Box<dyn Error>> {
+    let mut map = GameMap::new(side, side, MapCell::default_ground(CliffLevel(1)))?;
+    for y in 0..side {
+        for x in 0..side {
             if wall(x, y) {
                 map.cell_mut(x, y)?.flags = CellFlags::UNPASSABLE_CLIFF;
             }
@@ -149,8 +163,8 @@ fn field(
     let target = world.spawn_structure(
         target_row,
         ME,
-        MIDDLE - u32::from(width) / 2,
-        MIDDLE - u32::from(height) / 2,
+        side / 2 - u32::from(width) / 2,
+        side / 2 - u32::from(height) / 2,
     )?;
     world.spawn_structure(target_row, FOE, 1, 1)?;
     Ok((world, target))
@@ -285,7 +299,7 @@ fn bearing_scenario(
     attacker_row: UnitTypeId,
     eighth: u8,
 ) -> Result<Ending, Box<dyn Error>> {
-    let (mut world, target) = field(catalogs, target_row, 0, |_, _| false)?;
+    let (mut world, target) = field_on(BEARING_SIDE, catalogs, target_row, 0, |_, _| false)?;
     let centre = world.entities.get(&target).ok_or("the target")?.position;
     let angle = f64::from(eighth) * std::f64::consts::FRAC_PI_4;
     let start = centre + at(START_DISTANCE * angle.cos(), START_DISTANCE * angle.sin());

@@ -125,7 +125,7 @@ const POCKET_TOLERANCE: f64 = 0.1;
 /// at schema 94 reproduces the previous value).
 /// Re-pinned for checksum schema 99 (plan `2026-12-20-cleanroom-movement` landing L-1, 98 -> 99):
 /// the clean-room memory in its built shape (WP-C5 to WP-C7c, Amendment 23's remembered yield) is
-/// hashed; behaviour unchanged (the default pipeline is `Horizon`; the first-difference trace of
+/// hashed; behaviour unchanged (the default pipeline was `Horizon`; the first-difference trace of
 /// landing L-1 moves no position, order or target).
 /// Re-pinned for checksum schema 100 (owner answer Q0265, 99 -> 100): where each unit stands and
 /// since when is hashed; behaviour unchanged (only the `Cleanroom` pipeline writes or reads it).

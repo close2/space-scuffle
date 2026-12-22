@@ -11,6 +11,8 @@
 // 2026-12-22 on branch cleanroom-contact (checksum schema 99 -> 100: where each unit stands and since when is
 // hashed; owner answer Q0265): with the field unhashed at schema 99 the first five checkpoints equal the list before;
 // from tick 288 an attacker standing 0.0003 inside its earlier target backs out alone instead of by half.
+// 2026-12-22 on branch cleanroom-switch: the fixes made while it became the default (glide on stopping, exact
+// structure walls, places within half the weapon's range, no speed gained in turns).
 (
     checksum_schema: 100,
     pipeline: Some("cleanroom"),
@@ -35,22 +37,22 @@
         0x1483df5ec21a01d5,
         0x8f229171f633d50e,
         0xd56b2d9e93456086,
-        0xb38362924728da73,
-        0x67b40d5b3eea478d,
-        0x0139d9e6fd8b2f97,
-        0xcc49599b30d7420f,
-        0xa61261975498776b,
-        0x75b31d40ebc8a29d,
-        0xa98f5fed146b8837,
-        0x4de096e0b21aa090,
-        0x209bb653cd8973a6,
-        0x1a1acda9d1683e8e,
-        0x47301125cdf44676,
-        0x15ca92910e8d12fa,
-        0x0afa3129de83caaa,
-        0x24aca25c1919dbed,
-        0x92aaaa61890263c6,
-        0x8b735509653bf051,
-        0x5138285801619848,
+        0xd137ebf8bb71134c,
+        0x88c6b8a8d142fe0f,
+        0x11f9fc3a12bc583f,
+        0xd80375ba453eb02f,
+        0x982ac573f140d085,
+        0xfa1694a7d8a1828d,
+        0x6df8c4efda8e913a,
+        0xda37eea5d5ccf91e,
+        0x329f4ea14195ba1c,
+        0xd974dcb0acee967d,
+        0xb0964c814285219d,
+        0x3a06d35bd1d3a372,
+        0x59a49dfd3a92680e,
+        0x76390f413ce81a0d,
+        0x0c0cff7e07f4c84e,
+        0x8e818ab5749bbea5,
+        0x2c467ca8407f1ae7,
     ],
 )

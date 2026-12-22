@@ -5,7 +5,8 @@
 //! script's target and free supply above its margin (plan `2026-12-21-scripted-opponent` D-5).
 //!
 //! # Invariants
-//! - Nodes the player has seen spent are not gathered from.
+//! - Nodes the player has seen spent are not gathered from, nor are those of a base that is lost.
+//! - At most one worker a decision leaves a crowded node, so crews do not swing to and fro.
 //! - Ties are broken by distance and then by ID, so equal views give equal orders.
 
 use crate::building::Building;
@@ -19,6 +20,9 @@ pub(crate) const BASE_RADIUS: SimScalar = SimScalar::from_i32(22);
 
 /// Workers one mineral node keeps busy: one gathers while the other walks.
 const WORKERS_PER_NODE: u32 = 2;
+
+/// Workers at one mineral node from which one is sent to a node short of its crew.
+const CROWD: u32 = 3;
 
 /// Orders the economy's part of `turn`, supply and workers first.
 pub(crate) fn run(turn: &mut Turn<'_, '_>, strategy: &Strategy, building: &mut Building) {
@@ -55,7 +59,10 @@ fn keep_supply(turn: &mut Turn<'_, '_>, strategy: &Strategy, building: &mut Buil
         .checked_add(coming)
         .unwrap_or(status.supply_max)
         .saturating_sub(status.supply_used);
-    if free < strategy.supply_margin {
+    let growth =
+        u64::from(status.supply_used.halves()) * u64::from(strategy.supply_ahead_percent) / 100;
+    let margin = u64::from(strategy.supply_margin.halves()) + growth;
+    if u64::from(free.halves()) < margin {
         building.make(turn, provider);
     }
 }
@@ -78,7 +85,10 @@ fn train_workers(turn: &mut Turn<'_, '_>, strategy: &Strategy) {
         .saturating_sub(u32::try_from(standing(turn, strategy)).unwrap_or(u32::MAX));
     let mut have =
         growing.saturating_add(u32::try_from(turn.workers().count()).unwrap_or(u32::MAX));
-    let wanted = strategy.workers.min(useful);
+    let useful = u64::from(useful) * u64::from(strategy.saturation_percent) / 100;
+    let wanted = strategy
+        .workers
+        .min(u32::try_from(useful).unwrap_or(u32::MAX));
     while have < wanted && crate::building::produce(turn, strategy.worker) {
         have += 1;
     }
@@ -130,7 +140,7 @@ fn staffed_extractors(turn: &Turn<'_, '_>) -> Vec<(ResourceNodeId, SimVec2)> {
         .collect()
 }
 
-/// Sends idle workers to minerals and fills the extractors, or empties them while the bank holds
+/// Sends workers without a node of the player's bases to minerals and fills the extractors, or empties them while the bank holds
 /// more gas than the script wants. `resting` remembers which, from one decision to the next.
 pub(crate) fn assign_workers(turn: &mut Turn<'_, '_>, strategy: &Strategy, resting: &mut bool) {
     let gas = turn.sight.view.status.gas;
@@ -150,8 +160,12 @@ pub(crate) fn assign_workers(turn: &mut Turn<'_, '_>, strategy: &Strategy, resti
     let idle: Vec<(EntityId, SimVec2)> = turn
         .workers()
         .filter(|worker| {
-            let rests = *resting && gathers(worker).is_some_and(|node| wells.contains(&node));
-            (worker.order.is_none() || rests) && turn.is_free(worker)
+            let astray = gathers(worker).is_some_and(|node| {
+                let is_well = wells.contains(&node);
+                let is_field = minerals.iter().any(|(mineral, _)| *mineral == node);
+                (is_well && *resting) || !(is_well || is_field)
+            });
+            (worker.order.is_none() || astray) && turn.is_free(worker)
         })
         .map(|worker| (worker.entity, worker.position))
         .collect();
@@ -164,6 +178,33 @@ pub(crate) fn assign_workers(turn: &mut Turn<'_, '_>, strategy: &Strategy, resti
             *crews.entry(node).or_default() += 1;
             turn.order(vec![worker], UnitOrder::Harvest { target: node });
         }
+    }
+    spread_miners(turn, &minerals, &crews);
+}
+
+/// Sends one worker without a load from the most crowded mineral node to one short of its crew,
+/// which fills a new base from the old one.
+fn spread_miners(
+    turn: &mut Turn<'_, '_>,
+    minerals: &[(ResourceNodeId, SimVec2)],
+    crews: &BTreeMap<ResourceNodeId, u32>,
+) {
+    let crew = |node: &ResourceNodeId| crews.get(node).copied().unwrap_or(0);
+    let crowded = minerals.iter().max_by_key(|(id, _)| (crew(id), *id));
+    let Some((crowded, from)) = crowded.filter(|(id, _)| crew(id) >= CROWD) else {
+        return;
+    };
+    let short = minerals
+        .iter()
+        .filter(|(id, _)| crew(id) < WORKERS_PER_NODE)
+        .min_by_key(|(id, place)| (crew(id), place.distance_sq(*from), *id));
+    let laden = &turn.sight.view.laden;
+    let worker = turn
+        .workers()
+        .filter(|worker| gathers(worker) == Some(*crowded) && turn.is_free(worker))
+        .find(|worker| laden.binary_search(&worker.entity).is_err());
+    if let (Some(&(target, _)), Some(worker)) = (short, worker) {
+        turn.order(vec![worker.entity], UnitOrder::Harvest { target });
     }
 }
 

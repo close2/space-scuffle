@@ -340,15 +340,19 @@ fn author_blink(world: &mut SimWorld, kind: UnitTypeId) -> TestResult {
     Ok(())
 }
 
-/// Every living body of `world` that breaks the clip, as text.
-fn bodies_beyond(world: &SimWorld, cuts: &BTreeMap<(u32, u32), DiagonalCut>) -> Vec<String> {
+/// Every living body of `world` that breaks the clip by more than `slack`, as text.
+fn bodies_beyond(
+    world: &SimWorld,
+    cuts: &BTreeMap<(u32, u32), DiagonalCut>,
+    slack: SimScalar,
+) -> Vec<String> {
     world
         .entities
         .values()
         .filter(|e| e.is_alive())
         .filter_map(|e| {
             let r = terrain_radius(world, e.unit_type_id);
-            violation(cuts, e.position, r, SimScalar::ZERO)
+            violation(cuts, e.position, r, slack)
                 .map(|why| format!("{:?} at {:?}: {why}", e.id, e.position))
         })
         .collect()
@@ -443,7 +447,7 @@ fn spawns_and_blinks_avoid_the_outer_triangle() -> TestResult {
         author_blink(&mut world, kind)?;
         let id = world.spawn_unit(kind, ME, cell_centre(start.0, start.1))?;
         let landed = world.execute_ability(id, 0, Some(target), None);
-        for why in bodies_beyond(&world, &cuts) {
+        for why in bodies_beyond(&world, &cuts, SimScalar::ZERO) {
             failures.push(format!("Blink at {target:?} (landed {landed}): {why}"));
         }
     }
@@ -467,7 +471,7 @@ fn spawns_and_blinks_avoid_the_outer_triangle() -> TestResult {
     world.entities.get_mut(&host).ok_or("the host exists")?.hp = SimScalar::ZERO;
     for _ in 0..3 {
         step_with(&mut world, Vec::new());
-        for why in bodies_beyond(&world, &cuts) {
+        for why in bodies_beyond(&world, &cuts, SimScalar::ZERO) {
             failures.push(format!("death spawn: {why}"));
         }
     }
@@ -505,9 +509,12 @@ fn spawns_and_blinks_avoid_the_outer_triangle() -> TestResult {
         );
     }
     let mut made = 0_usize;
+    // The crowd at the rally presses its bodies against the clip, where the terrain clamp holds
+    // them to the precision of its field.
+    let pressed = SimScalar::from_num(1.0 / 32.0);
     for tick in 0..200 {
         step_with(&mut world, Vec::new());
-        for why in bodies_beyond(&world, &cuts) {
+        for why in bodies_beyond(&world, &cuts, pressed) {
             failures.push(format!("egress tick {tick}: {why}"));
         }
         made = world

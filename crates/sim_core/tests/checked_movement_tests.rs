@@ -113,9 +113,23 @@ fn overclock(speed: SimScalar) -> OverclockSpec {
     }
 }
 
+/// `entity` with the clean-room pipeline's clocks and spot of `before`: a unit whose motion is
+/// refused keeps everything else.
+fn but_for_pipeline_clocks(
+    entity: &sim_core::Entity,
+    before: &sim_core::Entity,
+) -> sim_core::Entity {
+    let mut entity = entity.clone();
+    entity.cleanroom = before.cleanroom;
+    entity
+}
+
+/// On `Horizon`: the clean-room route lattice refuses a map side above 1,024 cells, on which no
+/// squared distance leaves Q32.32.
 #[test]
 fn real_long_air_command_advances_without_squared_intermediate_overflow() -> TestResult {
     let mut f = Fixture::new(60_000, 4)?;
+    on_pipeline(&mut f, sim_core::catalog::MovementPipeline::Horizon)?;
     let id = f.spawn(f.air, point(2, 2))?;
     let input = TickBundle {
         tick: Tick(0),
@@ -181,7 +195,8 @@ fn corrupted_registered_air_foundation_never_authors_motion_or_flee() -> TestRes
             Err(MovementInvariant::InvalidState { .. })
         ));
         f.world.step_movement_and_steering();
-        assert_eq!(f.world.entities[&id], before);
+        let after = but_for_pipeline_clocks(&f.world.entities[&id], &before);
+        assert_eq!(after, before);
         assert_eq!(f.world.map.structures().get(&id).cloned(), placement);
         assert_ne!(f.world.diagnostics(), []);
     }
@@ -230,7 +245,8 @@ fn invalid_ingress_preserves_every_movement_field_and_other_valid_actors_progres
         let before = f.world.entities[&id].clone();
         let healthy_before = f.world.entities[&healthy].position;
         f.world.step_movement_and_steering();
-        assert_eq!(f.world.entities[&id], before);
+        let after = but_for_pipeline_clocks(&f.world.entities[&id], &before);
+        assert_eq!(after, before);
         assert_ne!(f.world.entities[&healthy].position, healthy_before);
         assert_ne!(f.world.diagnostics(), []);
     }
@@ -265,7 +281,8 @@ fn late_pursuit_range_overflow_does_not_clear_route_or_pose_bookkeeping() -> Tes
         );
     let before = f.world.entities[&id].clone();
     f.world.step_movement_and_steering();
-    assert_eq!(f.world.entities[&id], before);
+    let after = but_for_pipeline_clocks(&f.world.entities[&id], &before);
+    assert_eq!(after, before);
     assert_ne!(f.world.diagnostics(), []);
     Ok(())
 }
@@ -319,7 +336,11 @@ fn ordinary_queued_cast_rejection_is_consumed_but_malformed_request_is_preserved
             assert_eq!(actor.ability_cooldowns, before.ability_cooldowns);
             assert_eq!(f.world.diagnostics(), []);
         } else {
-            assert_eq!(*actor, before);
+            // The unit stood this tick: its tick-start position is where it stands.
+            let mut after = but_for_pipeline_clocks(actor, &before);
+            assert_eq!(after.pos_at_tick_start, before.position);
+            after.pos_at_tick_start = before.pos_at_tick_start;
+            assert_eq!(after, before);
             assert_ne!(f.world.diagnostics(), []);
         }
     }
@@ -835,9 +856,12 @@ fn lookahead_and_arrival_thresholds_are_exact_at_their_boundaries() -> TestResul
     Ok(())
 }
 
+/// On `Horizon`, whose pursuit ended an attack without touching the clip; the clean-room
+/// pipeline writes the clip with every motion (B-440).
 #[test]
 fn unavailable_pursuit_preserves_legacy_animation_until_next_normal_phase() -> TestResult {
     let mut f = Fixture::new(32, 32)?;
+    on_pipeline(&mut f, sim_core::catalog::MovementPipeline::Horizon)?;
     let id = f.spawn(f.air, point(8, 8))?;
     let actor = f.world.entities.get_mut(&id).ok_or("actor")?;
     assert!(actor.issue_order(UnitOrder::attack(EntityId(u32::MAX)), false)?);

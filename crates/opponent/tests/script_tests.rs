@@ -7,7 +7,9 @@
 //! # Invariants
 //! - Reads the shipped `assets/` at their runtime paths. Slugs come from data.
 
-use opponent::{load_opponents, OpponentError, OpponentScript, OpponentSlot, ScriptLibrary};
+use opponent::{
+    load_opponents, LevelSet, OpponentError, OpponentScript, OpponentSlot, ScriptLibrary,
+};
 use sim_core::catalog::RuntimeCatalogs;
 use sim_core::scenario::{PlayerSetup, ScenarioManifest};
 use std::collections::BTreeSet;
@@ -112,6 +114,17 @@ fn a_broken_script_is_refused_by_the_field_at_fault() -> TestResult {
         OpponentError::Unsuitable { role: "worker", .. }
     ));
     assert!(matches!(
+        refusal(&|script| script.goals[1].new_base = true)?,
+        OpponentError::Unsuitable {
+            role: "new_base",
+            ..
+        }
+    ));
+    assert!(matches!(
+        refusal(&|script| script.expansion.attempts = 0)?,
+        OpponentError::OutOfRange("expansion.attempts")
+    ));
+    assert!(matches!(
         refusal(&|script| script.supply_provider = script.extractor.clone())?,
         OpponentError::Unsuitable {
             role: "supply_provider",
@@ -153,6 +166,7 @@ fn a_slot_must_be_a_player_once_and_match_its_script() -> TestResult {
     let slot = |player_slot: u8, script: &Path| OpponentSlot {
         player_slot,
         script: script.to_owned(),
+        level: None,
     };
     let load = |slots: &[OpponentSlot]| load_opponents(&assets(), slots, &players, &catalogs);
     let good = slot(1, &first.path);
@@ -177,6 +191,71 @@ fn a_slot_must_be_a_player_once_and_match_its_script() -> TestResult {
     assert!(matches!(
         load(&[slot(1, Path::new("catalog/units.ron"))]),
         Err(OpponentError::Ron { .. })
+    ));
+    Ok(())
+}
+
+/// Three levels or more ship; each plays every script, and a weaker one never has more of anything.
+#[test]
+fn every_level_plays_every_script_and_only_withholds() -> TestResult {
+    let (library, catalogs) = (ScriptLibrary::load(&assets())?, catalogs()?);
+    let levels = LevelSet::load(&assets())?;
+    assert!(levels.levels().len() >= 3);
+    for entry in library.scripts() {
+        let full = entry.script.resolve(&catalogs)?;
+        let played: Vec<_> = levels
+            .levels()
+            .iter()
+            .map(|level| level.adjust(full.clone()))
+            .chain([full.clone()])
+            .collect();
+        for pair in played.windows(2) {
+            let (weak, strong) = (&pair[0], &pair[1]);
+            assert!(weak.workers <= strong.workers);
+            assert!(weak.army_supply <= strong.army_supply);
+            assert!(weak.decision_ticks >= strong.decision_ticks);
+            assert!(weak.reaction_ticks >= strong.reaction_ticks);
+            assert!(weak.first_wave_tick >= strong.first_wave_tick);
+            assert!(weak.attack.first_wave <= strong.attack.first_wave);
+        }
+        assert!(played[0].workers < played[played.len() - 2].workers);
+    }
+    Ok(())
+}
+
+/// A slot names its level; one without plays at the file's default, as every older scenario does.
+#[test]
+fn a_slot_names_its_level_or_plays_the_default() -> TestResult {
+    let (library, catalogs) = (ScriptLibrary::load(&assets())?, catalogs()?);
+    let levels = LevelSet::load(&assets())?;
+    let entry = library.scripts().first().ok_or("a script ships")?;
+    let players = [PlayerSetup {
+        player_slot: 0,
+        loadout_slug: entry.script.loadout.clone(),
+    }];
+    let path = entry.path.display();
+    let load = |level: &str| -> Result<_, Box<dyn Error>> {
+        let text = format!("(player_slot: 0, script: \"{path}\"{level})");
+        let slot: OpponentSlot = ron::from_str(&text)?;
+        assert_eq!(
+            ron::from_str::<OpponentSlot>(&ron::to_string(&slot)?)?,
+            slot
+        );
+        Ok(load_opponents(&assets(), &[slot], &players, &catalogs))
+    };
+    let default = load("")??;
+    assert_eq!(default[0].level_name, levels.get(None)?.display_name);
+    for level in levels.levels() {
+        let loaded = load(&format!(", level: Some(\"{}\")", level.slug))??;
+        assert_eq!(loaded[0].level_name, level.display_name);
+        assert_eq!(
+            loaded[0].strategy,
+            level.adjust(entry.script.resolve(&catalogs)?)
+        );
+    }
+    assert!(matches!(
+        load(", level: Some(\"no_such_level\")")?,
+        Err(OpponentError::UnknownLevel(slug)) if slug == "no_such_level"
     ));
     Ok(())
 }

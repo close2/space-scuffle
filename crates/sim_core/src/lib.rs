@@ -118,6 +118,20 @@ pub(crate) mod test_support {
             .expect("invariant: unit-test maps place their resource nodes where they fit")
     }
 
+    /// [`world`] under the retired `Horizon` pipeline, for the tests of its own code.
+    pub(crate) fn horizon_world(map: sim_map::SimMap, seed: u64) -> SimWorld {
+        let mut world = world(map, seed);
+        let rules = world.catalog.movement_rules();
+        let horizon = rules
+            .with_contact(crate::catalog::ContactRules {
+                pipeline: crate::catalog::MovementPipeline::Horizon,
+                ..rules.contact()
+            })
+            .expect("invariant: the shipped contact rules hold under Horizon");
+        world.catalog.set_movement_rules(horizon);
+        world
+    }
+
     /// A mobile archetype armed only against the air, and a mobile ground archetype, picked
     /// from the shipped catalog by capability (Horizon plan Amendment 36's reader tests).
     pub(crate) fn air_only_and_ground_kinds(

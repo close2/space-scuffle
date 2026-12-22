@@ -29,8 +29,9 @@
 //! - A limit that does not bind returns its input bit for bit, so a unit whose acceleration and
 //!   deceleration are instant (at or above its stance speed, 5.0.14's `1000`), whose lateral
 //!   rate is unset and which does not turn before moving commits exactly the desired velocity.
-//! - The committed velocity is never longer than the desired one (up to the rounding of a unit
-//!   direction, a few raw units) and never points away from the side the desired one lies on.
+//! - The committed velocity is never longer than the desired one or what the brake leaves of the
+//!   last one, whichever is longer (up to the rounding of a unit direction, a few raw units), and
+//!   never points away from the side the desired one lies on.
 
 use sim_types::{SimAngle, SimScalar, SimVec2};
 
@@ -95,6 +96,18 @@ pub fn commit_velocity(
 ) -> Result<Committed, MovementMathError> {
     let bounded = lateral_bound(previous, desired, limits.lateral)?;
     let velocity = accelerate(previous, bounded, limits)?;
+    // A turn is no way to gain speed: the along-track clamp keeps what a slow brake leaves of the
+    // old motion while the new direction is already added, which together outrun both.
+    let braked = limits
+        .deceleration
+        .map_or(SimScalar::ZERO, |d| length(previous).saturating_sub(d));
+    let cap = length(desired).max(braked);
+    let speed = length(velocity);
+    let velocity = if speed > cap {
+        scaled(velocity, cap, speed)?
+    } else {
+        velocity
+    };
     if velocity == SimVec2::ZERO {
         return Ok(Committed {
             velocity,
@@ -205,6 +218,26 @@ mod tests {
         assert_eq!(faster.velocity, v(0.06, 0.0));
         let slower = commit_velocity(previous, v(0.0, 0.0), SimAngle::ZERO, limits())?;
         assert_eq!(slower.velocity, v(0.03, 0.0));
+        Ok(())
+    }
+
+    /// A unit that brakes slowly and turns every tick never outruns its desired speed: before the
+    /// cap a worker circled its goal at twice its top speed.
+    #[test]
+    fn a_turn_gains_no_speed() -> Result<(), MovementMathError> {
+        let slow = Limits {
+            acceleration: Some(SimScalar::from_num(0.01)),
+            deceleration: Some(SimScalar::from_num(0.01)),
+            ..Limits::NONE
+        };
+        let mut velocity = v(0.1, 0.0);
+        for desired in [v(0.0, 0.1), v(-0.1, 0.0), v(0.0, -0.1), v(0.1, 0.0)].repeat(4) {
+            velocity = commit_velocity(velocity, desired, SimAngle::ZERO, slow)?.velocity;
+            assert!(
+                length(velocity) <= SimScalar::from_num(0.1001),
+                "{velocity:?}"
+            );
+        }
         Ok(())
     }
 

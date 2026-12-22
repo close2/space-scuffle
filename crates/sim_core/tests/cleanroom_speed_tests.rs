@@ -5,7 +5,7 @@
 //! Pins that a speed upgrade (`ModifyUnitStat`'s speed delta), a buff (`ActiveBuff`'s speed
 //! multiplier), creep (`creep_speed_multiplier`) and a slow (a status's `move_speed_factor`)
 //! each change a walker's top speed under `MovementPipeline::Cleanroom` exactly as they change
-//! it under the shipped `Horizon` pipeline: both read `SimWorld::effective_move_speed`. A
+//! it under the `Horizon` pipeline: both read `SimWorld::effective_move_speed`. A
 //! walker's top speed is the displacement of one tick of a long straight move once two
 //! successive ticks agree.
 //!
@@ -253,7 +253,7 @@ fn walks(arch: &UnitArchetype) -> bool {
 /// `Horizon` (the upgrade with a positive `ModifyUnitStat` speed delta on a walker that comes
 /// first in the upgrade catalog).
 #[test]
-fn a_speed_research_acts_as_in_the_shipped_pipeline() -> TestResult {
+fn a_speed_research_acts_as_under_horizon() -> TestResult {
     let world = creeped_world(MovementPipeline::Horizon)?;
     let (slug, kind) = world
         .upgrade_catalog
@@ -278,7 +278,7 @@ fn a_speed_research_acts_as_in_the_shipped_pipeline() -> TestResult {
 
 /// A speed buff changes a walker's speed under `Cleanroom` as under `Horizon`.
 #[test]
-fn a_speed_buff_acts_as_in_the_shipped_pipeline() -> TestResult {
+fn a_speed_buff_acts_as_under_horizon() -> TestResult {
     let world = creeped_world(MovementPipeline::Horizon)?;
     let kind = world
         .catalog
@@ -294,7 +294,7 @@ fn a_speed_buff_acts_as_in_the_shipped_pipeline() -> TestResult {
 /// Creep speeds up a walker whose row sets a creep multiplier under `Cleanroom` as under
 /// `Horizon`.
 #[test]
-fn creep_acts_as_in_the_shipped_pipeline() -> TestResult {
+fn creep_acts_as_under_horizon() -> TestResult {
     let world = creeped_world(MovementPipeline::Horizon)?;
     let factions = world.catalog.factions();
     let kind = world
@@ -318,7 +318,7 @@ fn creep_acts_as_in_the_shipped_pipeline() -> TestResult {
 /// A slowing status (applied by a weapon-hit effect of the upgrade catalog whose status has a
 /// `move_speed_factor` below 1) slows a walker under `Cleanroom` as under `Horizon`.
 #[test]
-fn a_slow_acts_as_in_the_shipped_pipeline() -> TestResult {
+fn a_slow_acts_as_under_horizon() -> TestResult {
     let world = creeped_world(MovementPipeline::Horizon)?;
     let spells = world.catalog.spells();
     let slug = world

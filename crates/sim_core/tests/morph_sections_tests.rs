@@ -295,8 +295,8 @@ fn plane(world: &SimWorld, unit: EntityId) -> MoverType {
 }
 
 /// P-3 (B-331): the lifting Viking analogue pushes a ground body through tick 26 and lets it
-/// pass from tick 27, when it starts to touch an air body instead; it stays on the ground plane
-/// through tick 41 and is in the air at tick 42.
+/// pass from tick 27; it stays on the ground plane through tick 41 and is in the air at tick 42,
+/// from when the flyer standing over it spreads out beside it (Q0267).
 #[test]
 fn viking_releases_ground_at_collide() {
     let mut world = world(13);
@@ -327,11 +327,7 @@ fn viking_releases_ground_at_collide() {
         "tick 27: the ground passes"
     );
     assert_eq!(class(&world, viking), CollisionClass::AIR, "tick 27");
-    assert!(
-        pushed_apart(&mut world, viking, flyer),
-        "tick 28: air contact"
-    );
-    for tick in 29..=42 {
+    for tick in 28..=42 {
         assert_eq!(
             plane(&world, viking),
             MoverType::Ground,
@@ -342,6 +338,10 @@ fn viking_releases_ground_at_collide() {
     }
     assert_eq!(plane(&world, viking), MoverType::Air, "tick 42");
     assert!(world.entities[&viking].active_mode.is_none(), "lifted");
+    assert!(
+        pushed_apart(&mut world, viking, flyer),
+        "tick 43: the flyers spread"
+    );
 }
 
 /// P-6 (B-342, gaps D-5): a Zergling analogue's burrow cancelled at tick 12, past its `Collide`

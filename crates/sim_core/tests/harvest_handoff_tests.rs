@@ -262,10 +262,10 @@ fn hand_offs(world: &mut SimWorld, crew: &[EntityId], ticks: u32) -> Vec<HandOff
     seen
 }
 
-/// Three workers sent to the one node of `world`, which keep a line standing (a trip shorter
-/// than three gathers and hand-offs): every hand-off over 1,500 ticks.
-fn crew_of_three(world: &mut SimWorld) -> Result<(Vec<EntityId>, Vec<HandOff>), Box<dyn Error>> {
-    let crew = workers(world, ME, centre((9, 4)), 3)?;
+/// Four workers sent to the one node of `world`, which keep a line standing (a trip shorter
+/// than three gathers and hand-offs; of three workers, one now arrives as another leaves): every hand-off over 1,500 ticks.
+fn crew_of_four(world: &mut SimWorld) -> Result<(Vec<EntityId>, Vec<HandOff>), Box<dyn Error>> {
+    let crew = workers(world, ME, centre((9, 4)), 4)?;
     step(
         world,
         vec![harvest_command(ME, crew.clone(), ResourceNodeId(0))],
@@ -300,14 +300,14 @@ fn a_zero_handoff_is_todays_rule() -> TestResult {
         let mut world = lone_node(kind, Some(0))?;
         let harvest = harvest_of(&world, kind)?;
         assert_eq!(harvest.handoff_ticks, 0);
-        let (_, seen) = crew_of_three(&mut world)?;
+        let (_, seen) = crew_of_four(&mut world)?;
         assert_every_handoff(&seen, 0, harvest.time_ticks, &format!("{kind:?}"));
     }
     Ok(())
 }
 
 /// D-1, §2.4 rule 1 (A-3): with the shipped rows, on every hand-off of a lone mineral field and of
-/// a lone extractor with three workers, the waiter's `gather_ticks` stays 0 from the take's tick
+/// a lone extractor with four workers, the waiter's `gather_ticks` stays 0 from the take's tick
 /// `t` to `t + h − 1` and becomes the row's `time_ticks` on `t + h`, `h` the row's
 /// `handoff_ticks`. Exactly one waiter starts. The shipped rows hand off after the take (D-2),
 /// so this is not the zero hand-off's rule.
@@ -320,7 +320,7 @@ fn the_next_worker_starts_handoff_ticks_after_the_take() -> TestResult {
             harvest.handoff_ticks > 0,
             "{kind:?}: the shipped row hands off after the take"
         );
-        let (_, seen) = crew_of_three(&mut world)?;
+        let (_, seen) = crew_of_four(&mut world)?;
         assert_every_handoff(
             &seen,
             harvest.handoff_ticks,

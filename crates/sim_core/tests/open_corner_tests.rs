@@ -95,7 +95,7 @@ fn world_with(
     map: GameMap,
     adjust: impl FnOnce(ContactRules) -> ContactRules,
 ) -> TestResult<SimWorld> {
-    let mut world = sim_fixtures::world(map, 0xD_0008);
+    let mut world = sim_fixtures::horizon_world(map, 0xD_0008);
     let rules = world.catalog.movement_rules();
     let contact = adjust(rules.contact());
     world

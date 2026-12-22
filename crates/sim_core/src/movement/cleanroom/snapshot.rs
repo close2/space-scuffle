@@ -127,71 +127,77 @@ impl CleanroomSnapshot {
             .and_then(|index| self.bodies.get(index))
     }
 
-    /// Replaces the snapshot with the colliding units of `world`.
-    ///
-    /// # Errors
-    /// [`CleanroomError::MissingArchetype`] for an entity whose archetype the catalog lacks. On an
-    /// error the snapshot is left empty, never partly filled.
+    /// Replaces the snapshot with the colliding units of `world`. A unit whose archetype or
+    /// speed cannot be resolved is left out and its error pushed to `faults`: it stands as it is
+    /// this tick and no other unit is held up by it.
     // PERFORMANCE RATIONALE:
     // Why: The snapshot is rebuilt every tick for every colliding unit.
     // What: Clear and refill one retained vector instead of allocating a new one.
     // Trade-off: The vector keeps its high-water capacity for the world's lifetime.
-    pub fn rebuild(&mut self, world: &SimWorld) -> Result<(), CleanroomError> {
+    pub fn rebuild(&mut self, world: &SimWorld, faults: &mut Vec<CleanroomError>) {
         self.bodies.clear();
         self.ghosts.clear();
-        let filled = self.fill(world);
-        if filled.is_err() {
-            self.bodies.clear();
-            self.ghosts.clear();
-        }
-        filled
-    }
-
-    fn fill(&mut self, world: &SimWorld) -> Result<(), CleanroomError> {
-        let research = world.stance_research();
         // The entity map iterates in ascending id, which is the snapshot's order.
         for entity in world.entities.values() {
-            // A registered structure is no body (plan `2026-11-18-structure-contact` D-1): units
-            // meet it through its footprint, as they meet terrain.
-            if !entity.takes_part_in_movement() || world.map.structures().contains_key(&entity.id) {
+            if !entity.takes_part_in_movement() {
                 continue;
             }
-            let archetype = world
-                .catalog
-                .get(entity.unit_type_id)
-                .map_err(|_| CleanroomError::MissingArchetype(entity.id))?;
-            let layer = MovementLayer::from_mover(entity.locomotion(archetype).mover_type);
-            let class = collision_class_of((&world.catalog, research), entity, archetype, layer);
-            let memory = &entity.cleanroom;
-            let stance = research.entity_motion(&world.catalog, entity, archetype)?;
-            let max_speed = world.effective_move_speed(entity, archetype, &stance)?;
+            // A registered structure is no body (plan `2026-11-18-structure-contact` D-1): units
+            // meet it through its footprint, as they meet terrain. It never moves.
+            if world.map.structures().contains_key(&entity.id) {
+                if !entity.is_immobile {
+                    faults.push(CleanroomError::MobileFoundation(entity.id));
+                }
+                continue;
+            }
+            let body = match body_of(world, entity) {
+                Ok(body) => body,
+                Err(error) => {
+                    faults.push(error);
+                    continue;
+                }
+            };
             let list = if entity.passes_through_units() {
                 &mut self.ghosts
             } else {
                 &mut self.bodies
             };
-            list.push(SnapshotBody {
-                id: entity.id,
-                owner: entity.owner,
-                class,
-                position: entity.position,
-                velocity: entity.velocity,
-                radius: archetype.collision_radius,
-                push_priority: archetype.push_priority,
-                immovable: entity.cannot_be_pushed(),
-                mode: memory.mode,
-                intent_direction: memory.intent_direction,
-                want_speed: memory.want_speed,
-                max_speed,
-                mobile: stance.max_speed > SimScalar::ZERO,
-                holding: matches!(entity.order_queue.front(), Some(UnitOrder::HoldPosition)),
-                blocked: memory.blocked,
-                trapped: memory.trap.ticks_left > 0,
-                trap_ticks_left: memory.trap.ticks_left,
-                group: memory.group,
-                arrived: memory.arrived,
-            });
+            list.push(body);
         }
-        Ok(())
     }
+}
+
+/// The snapshot body of `entity`.
+fn body_of(world: &SimWorld, entity: &crate::Entity) -> Result<SnapshotBody, CleanroomError> {
+    let research = world.stance_research();
+    let archetype = world
+        .catalog
+        .get(entity.unit_type_id)
+        .map_err(|_| CleanroomError::MissingArchetype(entity.id))?;
+    let layer = MovementLayer::from_mover(entity.locomotion(archetype).mover_type);
+    let class = collision_class_of((&world.catalog, research), entity, archetype, layer);
+    let memory = &entity.cleanroom;
+    let stance = research.entity_motion(&world.catalog, entity, archetype)?;
+    let max_speed = world.effective_move_speed(entity, archetype, &stance)?;
+    Ok(SnapshotBody {
+        id: entity.id,
+        owner: entity.owner,
+        class,
+        position: entity.position,
+        velocity: entity.velocity,
+        radius: archetype.collision_radius,
+        push_priority: archetype.push_priority,
+        immovable: entity.cannot_be_pushed(),
+        mode: memory.mode,
+        intent_direction: memory.intent_direction,
+        want_speed: memory.want_speed,
+        max_speed,
+        mobile: stance.max_speed > SimScalar::ZERO,
+        holding: matches!(entity.order_queue.front(), Some(UnitOrder::HoldPosition)),
+        blocked: memory.blocked,
+        trapped: memory.trap.ticks_left > 0,
+        trap_ticks_left: memory.trap.ticks_left,
+        group: memory.group,
+        arrived: memory.arrived,
+    })
 }

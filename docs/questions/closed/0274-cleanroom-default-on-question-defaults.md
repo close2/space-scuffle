@@ -33,3 +33,5 @@ Options:
 ## Answer
 
 (a) (owner, 2026-12-21).
+
+Done 2026-12-21: `assets/catalog/movement_rules.ron` selects `Cleanroom` (branch `cleanroom-switch`).

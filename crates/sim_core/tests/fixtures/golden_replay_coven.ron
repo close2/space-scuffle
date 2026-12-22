@@ -61,6 +61,9 @@
     // heal-repair's healing, schema 95): every checkpoint changed by the schema only. With the healing
     // unhashed the lists equal cleanroom-wp6's, and with the clean-room memory unhashed at schema 95
     // they equal heal-build's, so neither branch's behaviour moved (~/scratch/batch-1220a/STATE.md).
+    // Re-recorded 2026-12-22 (branch cleanroom-switch, owner answer Q0274 (a)): the clean-room
+    // movement pipeline is the shipped default, so units route, steer, take their places and
+    // meet each other by its rules; every checkpoint after the first step of a unit changed.
     checksum_schema: 100,
     seed: 0xC0E7_2026_1209,
     total_ticks: 600,
@@ -91,17 +94,17 @@
         (tick: 540, squads: ["swarm_pack", "swarm_line"], order: Stop),
     ],
     checksums: [
-        0x3696850f00e49a05,
-        0x3143cca98f998074,
-        0x59072e4ee5051d8c,
-        0x19c28c3a11e079f7,
-        0xb0fdfb538f018b76,
-        0xde17793193dca4a9,
-        0xce5726b896c307c5,
-        0x2f00bc4ae39254f4,
-        0x4fea466281be05e4,
-        0x7af4ebcbdd5244ab,
-        0xe986dd5cd8dfd66d,
-        0x9d3fad9188da1999,
+        0xd450340d6c2c319b,
+        0x62ab9063cfaa5a4a,
+        0xf41a99f382580dd6,
+        0xbe042b4a77b50bad,
+        0xac524ae69d54464e,
+        0x3575da2c116afcf2,
+        0xd5d71b165412a789,
+        0x9692116a8896cb2a,
+        0x36963b21457312e3,
+        0x0305f4fa6425ea48,
+        0x01799d30c2f429de,
+        0xbf9c4b18b543c54a,
     ],
 )

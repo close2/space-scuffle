@@ -80,13 +80,16 @@ pub struct Choices {
     pub own: Option<String>,
     /// Start loadout of the opponent.
     pub opponent: Option<String>,
+    /// Strength level of the computer opponent.
+    pub level: Option<String>,
     /// Map path relative to the assets root.
     pub map: Option<PathBuf>,
 }
 
 impl Choices {
     /// Replaces every choice `content` does not offer: the player's by the catalog's default
-    /// loadout, the opponent's by the first other faction, the map by the first one.
+    /// loadout, the opponent's by the first other faction, the strength by the levels file's
+    /// default, the map by the preselected one or else the first.
     fn settle(&mut self, content: &SkirmishContent) {
         let offers = |slug: &String| content.factions.iter().any(|f| &f.loadout_slug == slug);
         if !self.own.as_ref().is_some_and(offers) {
@@ -98,9 +101,14 @@ impl Choices {
             let other = slugs.find(|slug| Some(*slug) != self.own.as_ref()).cloned();
             self.opponent = other.or_else(|| self.own.clone());
         }
+        let graded = |slug: &String| content.levels.iter().any(|level| &level.slug == slug);
+        if !self.level.as_ref().is_some_and(graded) {
+            self.level.clone_from(&content.default_level);
+        }
         let listed = |path: &PathBuf| content.maps.iter().any(|map| &map.path == path);
         if !self.map.as_ref().is_some_and(listed) {
-            self.map = content.maps.first().map(|map| map.path.clone());
+            let first = content.maps.first().map(|map| map.path.clone());
+            self.map = content.default_map.clone().or(first);
         }
     }
 
@@ -109,7 +117,12 @@ impl Choices {
     pub fn match_up(&self, content: &SkirmishContent) -> Option<MatchUp> {
         let path = self.map.as_ref()?;
         let map = content.maps.iter().find(|map| &map.path == path)?;
-        MatchUp::new(map, self.own.as_ref()?, self.opponent.as_ref()?)
+        MatchUp::new(
+            map,
+            self.own.as_ref()?,
+            self.opponent.as_ref()?,
+            self.level.as_ref()?,
+        )
     }
 }
 
@@ -327,7 +340,7 @@ fn start_match(
     }
     let (Some(rules), Some(match_up)) = (rules, setup.choices.match_up(&setup.content)) else {
         setup.phase = SetupPhase::Open;
-        setup.failure = Some("Pick a faction for each side and a map first.".into());
+        setup.failure = Some("Pick a faction for each side, a strength and a map first.".into());
         return;
     };
     let source = MatchSource::Scenario {
@@ -417,7 +430,7 @@ fn reseed_rematch(
 
 #[cfg(test)]
 mod tests {
-    use super::content::{FactionChoice, MapChoice};
+    use super::content::{FactionChoice, LevelChoice, MapChoice};
     use super::*;
 
     fn content(loadouts: &[&str], maps: &[&str], default: Option<&str>) -> SkirmishContent {
@@ -442,6 +455,14 @@ mod tests {
                 .collect(),
             problems: Vec::new(),
             default_loadout: default.map(Into::into),
+            levels: ["weak", "middle", "strong"]
+                .map(|slug| LevelChoice {
+                    slug: slug.into(),
+                    label: slug.into(),
+                })
+                .into(),
+            default_level: Some("middle".into()),
+            default_map: None,
         }
     }
 
@@ -452,8 +473,21 @@ mod tests {
         choices.settle(&offered);
         assert_eq!(choices.own.as_deref(), Some("b"));
         assert_eq!(choices.opponent.as_deref(), Some("a"));
+        assert_eq!(choices.level.as_deref(), Some("middle"));
         assert_eq!(choices.map, Some("m".into()));
         assert!(choices.match_up(&offered).is_some());
+    }
+
+    #[test]
+    fn the_preselected_map_comes_before_the_first_one() {
+        let mut offered = content(&["a"], &["m", "n"], None);
+        offered.default_map = Some("n".into());
+        let mut choices = Choices::default();
+        choices.settle(&offered);
+        assert_eq!(choices.map, Some("n".into()));
+        choices.map = Some("m".into());
+        choices.settle(&offered);
+        assert_eq!(choices.map, Some("m".into()), "a picked map is kept");
     }
 
     #[test]
@@ -461,11 +495,13 @@ mod tests {
         let mut choices = Choices {
             own: Some("c".into()),
             opponent: Some("gone".into()),
+            level: Some("strong".into()),
             map: Some("n".into()),
         };
         choices.settle(&content(&["a", "c"], &["m", "n"], Some("a")));
         assert_eq!(choices.own.as_deref(), Some("c"));
         assert_eq!(choices.opponent.as_deref(), Some("a"));
+        assert_eq!(choices.level.as_deref(), Some("strong"));
         assert_eq!(choices.map, Some("n".into()));
     }
 

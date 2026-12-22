@@ -1,7 +1,7 @@
 //! From the choices on the setup screen to a match definition.
 //!
 //! # Responsibility
-//! Owns [`MatchUp`], the two sides and the map of one skirmish, the scenario it stands for
+//! Owns [`MatchUp`], the two sides, the opponent's strength and the map of one skirmish, the scenario it stands for
 //! ([`MatchUp::scenario`]) and the seed of each match ([`fresh_seed`]).
 //!
 //! # Invariants
@@ -10,7 +10,8 @@
 //! - The player takes the map's lowest start slot and the opponent the next, because the battle
 //!   is presented to its first participant.
 //! - The opponent's slot is computer-controlled by the script of its start loadout, found by the
-//!   file name `assets/opponents/<loadout slug>.ron`.
+//!   file name `assets/opponents/<loadout slug>.ron`, at the chosen level, which the scenario always
+//!   names, so a logged match does not change with the levels file's default.
 //! - The seed is drawn outside the simulation, which only ever reads it from the scenario.
 
 use std::hash::{BuildHasher, Hasher, RandomState};
@@ -25,7 +26,7 @@ use crate::runtime_battle::BattleScenarioFile;
 /// Directory of the opponents' scripts, relative to the assets root.
 const SCRIPTS_DIRECTORY: &str = "opponents";
 
-/// The two sides and the map of one skirmish.
+/// The two sides, the opponent's strength and the map of one skirmish.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MatchUp {
     /// Map path relative to the assets root.
@@ -34,13 +35,20 @@ pub struct MatchUp {
     pub player: PlayerSetup,
     /// The opponent's slot and start loadout.
     pub opponent: PlayerSetup,
+    /// Slug of the strength level the computer plays at.
+    pub level: String,
 }
 
 impl MatchUp {
-    /// Places `own_loadout` and `opponent_loadout` on the first two start positions of `map`, or
-    /// `None` if it has fewer.
+    /// Places `own_loadout` and `opponent_loadout`, the latter played at `level`, on the first two
+    /// start positions of `map`, or `None` if it has fewer.
     #[must_use]
-    pub fn new(map: &MapChoice, own_loadout: &str, opponent_loadout: &str) -> Option<Self> {
+    pub fn new(
+        map: &MapChoice,
+        own_loadout: &str,
+        opponent_loadout: &str,
+        level: &str,
+    ) -> Option<Self> {
         let [own_slot, opponent_slot, ..] = map.start_slots[..] else {
             return None;
         };
@@ -52,6 +60,7 @@ impl MatchUp {
             map: map.path.clone(),
             player: side(own_slot, own_loadout),
             opponent: side(opponent_slot, opponent_loadout),
+            level: level.to_owned(),
         })
     }
 
@@ -77,6 +86,7 @@ impl MatchUp {
         OpponentSlot {
             player_slot: *player_slot,
             script: Path::new(SCRIPTS_DIRECTORY).join(format!("{loadout_slug}.ron")),
+            level: Some(self.level.clone()),
         }
     }
 }
@@ -114,7 +124,7 @@ mod tests {
 
     #[test]
     fn the_player_takes_the_first_start_and_the_opponent_the_second() {
-        let match_up = MatchUp::new(&map(&[2, 5, 7]), "own", "other");
+        let match_up = MatchUp::new(&map(&[2, 5, 7]), "own", "other", "strong");
         let scenario = match_up.map(|match_up| match_up.scenario(9));
         assert_eq!(
             scenario,
@@ -136,6 +146,7 @@ mod tests {
                 opponents: vec![OpponentSlot {
                     player_slot: 5,
                     script: "opponents/other.ron".into(),
+                    level: Some("strong".into()),
                 }],
             })
         );
@@ -143,12 +154,12 @@ mod tests {
 
     #[test]
     fn a_map_with_one_start_makes_no_match() {
-        assert_eq!(MatchUp::new(&map(&[0]), "own", "other"), None);
+        assert_eq!(MatchUp::new(&map(&[0]), "own", "other", "strong"), None);
     }
 
     #[test]
     fn the_logged_text_reads_back_as_the_same_scenario() -> Result<(), Box<dyn std::error::Error>> {
-        let match_up = MatchUp::new(&map(&[0, 1]), "own", "other").ok_or("two starts")?;
+        let match_up = MatchUp::new(&map(&[0, 1]), "own", "other", "strong").ok_or("two starts")?;
         // The largest seed must survive the text format.
         let scenario = match_up.scenario(u64::MAX);
         let read: BattleScenarioFile = ron::from_str(&replay_text(&scenario)?)?;

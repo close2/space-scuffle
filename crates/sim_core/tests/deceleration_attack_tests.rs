@@ -151,6 +151,8 @@ impl Arena {
         {
             weapon.max_range = SimScalar::from_num(REACH);
             weapon.min_range = SimScalar::ZERO;
+            // A ranged weapon: a melee attacker walks on to its place round the target.
+            weapon.melee = false;
             weapon.allowed_movement = chaser.movement;
             weapon.stops_without_deceleration = chaser.no_deceleration;
             weapon.damage_point_ticks = chaser.damage_point;

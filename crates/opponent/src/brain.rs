@@ -18,6 +18,7 @@
 use crate::army::{self, Army};
 use crate::building::Building;
 use crate::economy;
+use crate::ground::Ground;
 use crate::script::Strategy;
 use crate::sight::{Sight, SightBuffers};
 use crate::turn::Turn;
@@ -33,8 +34,11 @@ const SEED_DOMAIN: u64 = 0x6f70_706f_6e65_6e74;
 #[derive(Debug, Clone)]
 pub struct Opponent {
     player: PlayerId,
+    /// The centre of its start location, world units.
+    home: SimVec2,
     strategy: Strategy,
     rng: ChaCha8Rng,
+    ground: Ground,
     building: Building,
     army: Army,
     /// Whether the extractor crews mine minerals because the bank holds enough gas.
@@ -57,12 +61,14 @@ impl Opponent {
     ) -> Self {
         let mut rng =
             ChaCha8Rng::seed_from_u64(seed ^ SEED_DOMAIN.rotate_left(u32::from(player.0)));
-        let army = Army::new(&strategy, starts, &mut rng);
+        let army = Army::new(&strategy, home, starts.clone(), &mut rng);
         Self {
             player,
+            home,
             strategy,
             rng,
-            building: Building::new(home),
+            ground: Ground::default(),
+            building: Building::new(home, starts),
             army,
             gas_rests: false,
             sight: SightBuffers::default(),
@@ -93,11 +99,15 @@ impl Opponent {
         {
             return;
         }
-        let sight = Sight::open(world, self.player, &mut self.sight);
+        let sight = Sight::open(world, self.player, self.home, &mut self.sight);
         let mut turn = Turn::new(sight, self.player, commands);
-        self.building.review(&mut turn);
+        self.ground.survey(turn.sight);
+        self.building
+            .review(&mut turn, &self.ground, &self.strategy);
         economy::run(&mut turn, &self.strategy, &mut self.building);
-        self.building.pursue(&mut turn, &self.strategy);
+        let pressed = self.army.is_pressed();
+        self.building
+            .pursue(&mut turn, &self.strategy, &self.ground, pressed);
         army::train(&mut turn, &self.strategy);
         let last_stand = army::is_last_stand(&turn);
         if !last_stand {
@@ -106,7 +116,7 @@ impl Opponent {
         self.army.command(
             &mut turn,
             &self.strategy,
-            self.building.base,
+            &self.ground,
             last_stand,
             &mut self.rng,
         );

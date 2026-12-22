@@ -1595,7 +1595,7 @@ mod tests {
             32,
             sim_map::MapCell::default_ground(sim_map::CliffLevel(0)),
         )?;
-        let mut world = crate::test_support::world(map, 45);
+        let mut world = crate::test_support::horizon_world(map, 45);
         let ground = world
             .catalog
             .archetypes()
@@ -1662,7 +1662,7 @@ mod tests {
                 32,
                 sim_map::MapCell::default_ground(sim_map::CliffLevel(0)),
             )?;
-            let mut world = crate::test_support::world(map, 44);
+            let mut world = crate::test_support::horizon_world(map, 44);
             let kind = world
                 .catalog
                 .archetypes()

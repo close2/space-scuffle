@@ -227,7 +227,7 @@ fn walk_corpus(kind: LayoutKind, partial: bool) -> Result<Tally, Box<dyn std::er
             &layout.map
         };
         let mask = WallMask::from_map(believed)?;
-        // One layer per radius: a layer holds at most eight classes and the corpus draws nine
+        // One layer per radius: a layer holds a bounded number of classes and the corpus draws nine
         // radii; a layer per radius also keeps each request's fields apart.
         let mut layers: BTreeMap<i64, RouteLayer> = BTreeMap::new();
         let walls = oracle::walls_of(believed);

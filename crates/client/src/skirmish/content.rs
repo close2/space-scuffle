@@ -1,9 +1,9 @@
-//! What the setup screen can offer: the factions and maps found in the assets root.
+//! What the setup screen can offer: the factions, opponent strengths and maps of the assets root.
 //!
 //! # Responsibility
-//! [`SkirmishContent::discover`] reads `catalog/start_loadouts.ron` and every `*.scmap.ron` under
-//! `maps/`, keeps what a skirmish can be played with, and says in [`SkirmishContent::problems`]
-//! why anything else is not offered.
+//! [`SkirmishContent::discover`] reads `catalog/start_loadouts.ron`, `opponents/levels.ron`, every
+//! `*.scmap.ron` under `maps/` and, if present, `maps/skirmish.ron`, keeps what a skirmish can be
+//! played with, and says in [`SkirmishContent::problems`] why anything else is not offered.
 //!
 //! # What is offered
 //! - A **faction** is a start loadout that declares `starting_resources`: a loadout with an
@@ -12,17 +12,22 @@
 //! - A **map** is one that decodes, passes [`validate_map`] and the catalog's resource
 //!   footprints, as building the world demands, and has a start position for each of the
 //!   [`SKIRMISH_PLAYERS`] sides.
+//! - A **strength** is a level of the computer opponent, with the levels file's default.
+//! - `maps/skirmish.ron` names the offered map to preselect. A root without the file preselects
+//!   none, and the screen takes the first map.
 //!
 //! # Invariants
-//! - Nothing here names a faction or a map (charter §3.3); the lists follow the files.
-//! - Factions keep the catalog's order and maps the order of their file names, so the screen
-//!   shows the same list on every machine.
+//! - Nothing here names a faction, a level or a map (charter §3.3); the lists follow the files.
+//! - Factions keep the catalog's order, levels their file's and maps the order of their file
+//!   names, so the screen shows the same lists on every machine.
 //! - Content that cannot be offered is reported, never dropped in silence. A loadout without an
 //!   opening bank is not a fault and is not reported.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
+use opponent::{LevelSet, LEVELS_FILE};
+use serde::Deserialize;
 use sim_core::scenario::{StartLoadout, StartLoadoutCatalog};
 use sim_core::UnitCatalog;
 use sim_map::validation::validate_map;
@@ -43,11 +48,23 @@ const MAP_SUFFIX: &str = ".scmap.ron";
 /// The start loadouts, relative to the assets root.
 const LOADOUTS_FILE: &str = "catalog/start_loadouts.ron";
 
+/// Which map the screen preselects, relative to the assets root.
+const PREFERENCE_FILE: &str = "maps/skirmish.ron";
+
 /// One faction a side can play.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FactionChoice {
     /// Slug of the start loadout the side begins with.
     pub loadout_slug: String,
+    /// The name the screen shows.
+    pub label: String,
+}
+
+/// One strength the computer opponent can play at.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LevelChoice {
+    /// The name a scenario file uses.
+    pub slug: String,
     /// The name the screen shows.
     pub label: String,
 }
@@ -80,6 +97,12 @@ pub struct SkirmishContent {
     pub problems: Vec<String>,
     /// Loadout the catalog preselects for a side, if it is offered.
     pub default_loadout: Option<String>,
+    /// The computer opponent's strengths, weakest first.
+    pub levels: Vec<LevelChoice>,
+    /// The strength the levels file preselects.
+    pub default_level: Option<String>,
+    /// The offered map that `maps/skirmish.ron` preselects, relative to the assets root.
+    pub default_map: Option<PathBuf>,
 }
 
 /// Why a map file is not offered.
@@ -93,6 +116,25 @@ enum MapProblem {
     StartPositions(usize),
 }
 
+/// The schema of [`PREFERENCE_FILE`].
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MapPreference {
+    /// Map path relative to the assets root.
+    default_map: PathBuf,
+}
+
+/// Why no map is preselected although [`PREFERENCE_FILE`] exists.
+#[derive(Debug, thiserror::Error)]
+enum PreferenceProblem {
+    #[error(transparent)]
+    Io(#[from] std::io::Error),
+    #[error(transparent)]
+    Ron(#[from] ron::error::SpannedError),
+    #[error("the preselected map {} is not offered", .0.display())]
+    NotOffered(PathBuf),
+}
+
 impl SkirmishContent {
     /// Reads what `assets_root` offers under the unit rules `catalog`.
     ///
@@ -102,7 +144,14 @@ impl SkirmishContent {
     pub fn discover(assets_root: &Path, catalog: &UnitCatalog) -> Self {
         let mut content = Self::default();
         content.discover_factions(assets_root, catalog);
+        content.discover_levels(assets_root);
         content.discover_maps(assets_root, catalog);
+        match content.preselected_map(assets_root) {
+            Ok(map) => content.default_map = map,
+            Err(problem) => content
+                .problems
+                .push(format!("{PREFERENCE_FILE}: {problem}")),
+        }
         content
     }
 
@@ -152,6 +201,41 @@ impl SkirmishContent {
                 self.default_loadout = Some(loadout.slug.clone());
             }
         }
+    }
+
+    fn discover_levels(&mut self, assets_root: &Path) {
+        let read = LevelSet::load(assets_root).and_then(|set| {
+            let default = set.get(None)?.slug.clone();
+            Ok((set, default))
+        });
+        match read {
+            Ok((set, default)) => {
+                self.levels = set
+                    .levels()
+                    .iter()
+                    .map(|level| LevelChoice {
+                        slug: level.slug.clone(),
+                        label: level.display_name.clone(),
+                    })
+                    .collect();
+                self.default_level = Some(default);
+            }
+            Err(error) => self.problems.push(format!("{LEVELS_FILE}: {error}")),
+        }
+    }
+
+    /// The map [`PREFERENCE_FILE`] names, if it is among [`Self::maps`]; `None` without the file.
+    fn preselected_map(&self, assets_root: &Path) -> Result<Option<PathBuf>, PreferenceProblem> {
+        let text = match std::fs::read_to_string(assets_root.join(PREFERENCE_FILE)) {
+            Ok(text) => text,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error.into()),
+        };
+        let MapPreference { default_map } = ron::from_str(&text)?;
+        if !self.maps.iter().any(|map| map.path == default_map) {
+            return Err(PreferenceProblem::NotOffered(default_map));
+        }
+        Ok(Some(default_map))
     }
 
     fn discover_maps(&mut self, assets_root: &Path, catalog: &UnitCatalog) {
@@ -244,15 +328,15 @@ mod tests {
         Ok(catalogs.units)
     }
 
-    /// A root with the shipped loadouts and an empty map directory.
+    /// A root with the shipped loadouts and levels and an empty map directory.
     fn root_without_maps() -> TestResult<tempfile::TempDir> {
         let root = tempfile::tempdir()?;
         std::fs::create_dir(root.path().join("catalog"))?;
+        std::fs::create_dir(root.path().join("opponents"))?;
         std::fs::create_dir(root.path().join(MAPS_DIRECTORY))?;
-        std::fs::copy(
-            shipped_root().join(LOADOUTS_FILE),
-            root.path().join(LOADOUTS_FILE),
-        )?;
+        for file in [LOADOUTS_FILE, LEVELS_FILE] {
+            std::fs::copy(shipped_root().join(file), root.path().join(file))?;
+        }
         Ok(root)
     }
 
@@ -294,6 +378,48 @@ mod tests {
         );
         assert!(content.maps.iter().all(|map| map.start_slots == [0, 1]));
         assert!(content.default_loadout.is_some());
+        assert_eq!(
+            content.levels.len(),
+            LevelSet::load(&shipped_root())?.levels().len()
+        );
+        assert!(content
+            .levels
+            .iter()
+            .any(|level| Some(&level.slug) == content.default_level.as_ref()));
+        let preselected = content.default_map.ok_or("a preselected map")?;
+        assert!(content.maps.iter().any(|map| map.path == preselected));
+        Ok(())
+    }
+
+    #[test]
+    fn the_preselected_map_follows_the_file_and_a_wrong_one_is_explained() -> TestResult {
+        let root = root_without_maps()?;
+        let map = shipped_map()?.to_ron_string()?;
+        for name in ["a_first.scmap.ron", "b_named.scmap.ron"] {
+            std::fs::write(root.path().join(MAPS_DIRECTORY).join(name), &map)?;
+        }
+        let catalog = shipped_catalog()?;
+        let discover = |preference: Option<&str>| -> TestResult<SkirmishContent> {
+            if let Some(text) = preference {
+                std::fs::write(root.path().join(PREFERENCE_FILE), text)?;
+            }
+            Ok(SkirmishContent::discover(root.path(), &catalog))
+        };
+
+        let without = discover(None)?;
+        assert_eq!((without.default_map, without.problems.len()), (None, 0));
+        let named = discover(Some(r#"(default_map: "maps/b_named.scmap.ron")"#))?;
+        assert_eq!(named.default_map, Some("maps/b_named.scmap.ron".into()));
+        assert_eq!(named.problems, Vec::<String>::new());
+        let gone = discover(Some(r#"(default_map: "maps/gone.scmap.ron")"#))?;
+        assert_eq!(gone.default_map, None);
+        assert_eq!(
+            gone.problems,
+            ["maps/skirmish.ron: the preselected map maps/gone.scmap.ron is not offered"]
+        );
+        let broken = discover(Some("("))?;
+        assert_eq!((broken.default_map, broken.problems.len()), (None, 1));
+        assert_eq!(broken.maps.len(), 2, "it is no map");
         Ok(())
     }
 
@@ -414,7 +540,8 @@ mod tests {
         let root = tempfile::tempdir()?;
         let content = SkirmishContent::discover(root.path(), &shipped_catalog()?);
         assert!(content.factions.is_empty() && content.maps.is_empty());
-        assert_eq!(content.problems.len(), 2, "{:?}", content.problems);
+        assert!(content.levels.is_empty() && content.default_level.is_none());
+        assert_eq!(content.problems.len(), 3, "{:?}", content.problems);
         Ok(())
     }
 }
