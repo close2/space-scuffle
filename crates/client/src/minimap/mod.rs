@@ -796,6 +796,7 @@ pub fn collect_alerts(
             if let Some(feed) = inputs.feed.as_deref_mut() {
                 feed.begin_line(crate::battle_hud::feed::FeedTone::Notice, now)
                     .push_str(text);
+                feed.fold_repeat();
             }
         }
     }
@@ -845,6 +846,7 @@ fn record_completions(
         line.push_str(&completion.text_before);
         line.push_str(name);
         line.push_str(&completion.text_after);
+        feed.fold_repeat();
     }
 }
 

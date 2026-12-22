@@ -1351,6 +1351,19 @@ fn m7_minimap_targets_follow_the_worlds_rules() {
         before + 3,
         "the cancel orders nothing"
     );
+    // On one's own hall it still orders the point: an army sent home must not shoot the hall.
+    let hall = harness.local_structure();
+    let hall = harness.simulated_position(hall);
+    *harness.app.world_mut().resource_mut::<CommandMode>() = CommandMode::AttackMove;
+    harness.step(1);
+    let at = on_minimap(&harness, hall);
+    harness.click(MouseButton::Left, at);
+    let orders = pending(&harness);
+    assert!(
+        matches!(orders[before + 3].order, UnitOrder::AttackMove { .. }),
+        "{:?}",
+        orders[before + 3].order
+    );
 }
 
 #[test]
@@ -1480,7 +1493,11 @@ fn m8_strikes_raise_alerts_by_5014s_overlap_rule() {
     // 5. Another player's unit struck: nothing.
     strike(&mut harness, enemy_unit);
     assert_eq!(alert_log(&harness).alerts().len(), 2, "not the viewer's");
-    assert_eq!(feed_lines(&harness).len(), lines + 2, "one line per alert");
+    assert_eq!(
+        feed_lines(&harness).len(),
+        lines + 1,
+        "the second alert renews the line it repeats"
+    );
     // Space: newest, then older, then wraps.
     let camera_at = |harness: &mut Harness| camera(harness).2.target;
     harness.tap_key(KeyCode::Space);
