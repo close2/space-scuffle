@@ -28,3 +28,7 @@ Items the owner wants kept but not worked on during the current milestone.
 - **Clean-room movement cost (Q0261).** The `64²`, 12-spawner throughput row costs 1.44× `Horizon`'s instructions
   (route-field builds for spawned units). A structure placed in an army's path costs one tick of 71–117 ms on a 128²
   map and 230–248 ms on 256² (a 40 ms tick budget); nothing bounds such single-tick spikes yet.
+- **Friends carrying a unit into an enemy (Q0266).** Under the clean-room pipeline, friends that slide or press a unit can
+  push it into an enemy body (at most 0.070 of the radius sum in the validation scenes, bar 0.10). Stopping the push at the
+  enemy, as at a wall, removes the overlap, but `t_chase` then has 1.48× the direction reversals (106 → 157). Find out why
+  before trying it again.

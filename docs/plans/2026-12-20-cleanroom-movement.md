@@ -1438,7 +1438,8 @@ the WP-C5 families are unchanged; one amendment round (on validation) was spent.
 - **A15-6. An immovable enemy is terrain to a still unit** (contact, CR-§3.4 table): in a pair of enemies where both
   mobilities are 0 and one side is immovable, the other side gives way alone, an anchored one by sliding round its own
   target (range kept exactly). Without it an attacker slid by friends into a neighbouring immobile enemy stayed inside
-  it (enemy overlap 0.175 on 9,600,002 against the bar of 0.10). Owner question **Q0266**, default (a) keep.
+  it (enemy overlap 0.175 on 9,600,002 against the bar of 0.10). Owner question **Q0266**, closed 2026-12-22
+  as (a): the prohibition the owner preferred was measured and made `t_chase` worse.
 - **A15-7. Field-guided steering** (`SteerUnit::field_guided`): a walker of an engagement field ignores hard bodies (the
   field routes round them, prototype `mfHard`), keeps no Bug episode or trap back-off, and treats the field's stamped
   cells like terrain at its side probes (`mfFeas`, Amendment 6 (e)).
@@ -2602,7 +2603,7 @@ recorded.
 | **Q0261** cost bar, default (a) | open. C-1 is met on the tree before WP-C6b and WP-C7b (A19-h5: 128² at 1.09×). It has not been judged on the merged tree, whose flyers and WP-C7b twins add work (A19-h6; O-8 partly met) | **blocking:** WP-C8a measures; S-C4 |
 | **Q0263** (a), P-3 criterion 1 at the noise floor | open | W-1 sums read under it; nothing to do |
 | **Q0264** (a), WP-C6 misses | open. W-6 is fixed (B-414). **W-3** (worker choke 1.168×) and **W-5** (`t_xcross {"n":12,"typeB":"brute"}` worst unit 5 against the adversarial cap of 4, repeated as X-3) persist | W-5 is an Amendment 6 (a) adversarial row, so "all bars of §9" counts it as passed **only under Q0264 (a)** (K-1) |
-| **Q0265**, standing enemies: closed 2026-12-22 as (c), the last to arrive backs out; **Q0266** (a), an immovable enemy is terrain | Q0265 closed, Q0266 open | in force as built |
+| **Q0265**, standing enemies: closed 2026-12-22 as (c), the last to arrive backs out; **Q0266**, an immovable enemy is terrain: closed 2026-12-22 as (a) | closed | in force as built |
 | **Q0267**, air contact | closed 2026-12-21 | in force as built |
 | **Q0269** (a), 9,600,004 `off` surround fill 55.9 s against 55.8 s | open | a known miss allowed under its default (K-1) |
 | **Q0272** (a), a yield that remembers its friend | open; `cleanroom-wp16` builds it | merge first, as above. Q0273 is that branch's, filed only if Y′-1 misses |
