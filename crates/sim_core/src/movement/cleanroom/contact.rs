@@ -27,9 +27,10 @@
 //! Neither of two overlapping enemies that both stand is pushing the other. The one that arrived
 //! last ([`ContactBody::arrived`]) backs out along the pair's normal by the whole overlap; the one
 //! already standing there is never moved. Two that arrived on one tick are told apart by id: the
-//! higher one, the unit created later, backs out. The pinned pass leaves such a pair alone, so a
-//! late arrival whose way out is a wall stays where the wall holds it rather than moving the
-//! other. An immovable enemy is terrain whenever it arrived (A15-6).
+//! higher one, the unit created later, backs out. The pinned pass lets it back out again if it is
+//! not attacking, and holds it there like a clamped body, so a friend that walks it up to the
+//! enemy stops behind it; the final clamp still leaves one whose way out is a wall where the wall
+//! holds it, and never is the other moved. An immovable enemy is terrain whenever it arrived (A15-6).
 //!
 //! # Flyers (owner answer Q0267, 2026-12-21)
 //! A body clamped against the map rectangle flies, and the pair passes above never see it:
@@ -88,7 +89,7 @@ pub const PAIR_SCAN_PAD: SimScalar = milli(1300);
 pub const CONTACT_PASSES: u32 = 3;
 
 /// Clamp projections per body per clamp (prototype 2).
-pub const CLAMP_STEPS: u32 = 2;
+pub const CLAMP_STEPS: u32 = 4;
 
 /// Mobility of a mover against an idle or waiting friend, per push priority, thousandths
 /// (prototype `2.5 / prio`).
@@ -146,6 +147,9 @@ pub struct ContactBody {
     pub anchor: Option<SimVec2>,
     /// Whether the clamp held it back this tick.
     pub wall_hit: bool,
+    /// Whether an immovable enemy held it back this tick, as a wall would: it is not pushed back
+    /// into that enemy, not even along a wall.
+    pub enemy_hit: bool,
     /// The index of its terrain in the slice [`resolve`] is given (module documentation).
     pub terrain: u8,
     /// The world tick on which it arrived where it is (`CleanroomMemory::arrival`): of two
@@ -350,6 +354,22 @@ fn separate(
             // that shoulders it afterwards gives way instead of pressing it back inside.
             let held = give_way_to_immovable_enemy(bodies, ai, bi, normal, penetration, params)?;
             bodies[held].wall_hit = true;
+            bodies[held].enemy_hit = true;
+            return Ok(());
+        }
+        if !friends && ma + mb <= 0 && !a.hold {
+            // So is an enemy that stood there first, to a unit that merely stands: a friend that
+            // walks it up to that enemy stops behind it.
+            let (late, away) = if a_arrived_last(&a, &b) {
+                (ai, scale_ratio(normal, -1, 1)?)
+            } else {
+                (bi, normal)
+            };
+            if bodies[late].mode != CleanroomMode::Attack {
+                bodies[late].position += scale(away, penetration)?;
+                bodies[late].wall_hit = true;
+                bodies[late].enemy_hit = true;
+            }
             return Ok(());
         }
         if friends {
@@ -366,6 +386,11 @@ fn separate(
             (true, false) if !b.hold && (friends || b.moving) => (ma, mb) = (0, FULL),
             (false, true) if !a.hold && (friends || a.moving) => (ma, mb) = (FULL, 0),
             (true, true) if ma + mb > 0 => {
+                if a.enemy_hit && !b.enemy_hit && !b.hold {
+                    (ma, mb) = (0, FULL);
+                } else if b.enemy_hit && !a.enemy_hit && !a.hold {
+                    (ma, mb) = (FULL, 0);
+                }
                 let terrain = terrain_of(terrains, &bodies[ai])?;
                 return slide_along_wall(bodies, ai, bi, terrain, (ma, mb), reach, delta);
             }
@@ -381,7 +406,7 @@ fn separate(
             return Ok(());
         }
         // Two standing enemies: only the one that arrived last backs out, fully (Q0265).
-        (ma, mb) = if (a.arrived, a.id) > (b.arrived, b.id) {
+        (ma, mb) = if a_arrived_last(&a, &b) {
             (FULL, 0)
         } else {
             (0, FULL)
@@ -393,6 +418,12 @@ fn separate(
     shove(&mut bodies[ai], share_a, ta, both, params)?;
     shove(&mut bodies[bi], share_b, tb, both, params)?;
     Ok(())
+}
+
+/// Whether of two standing enemies `a` arrived last and so backs out (Q0265); two that arrived on
+/// one tick are told apart by id.
+fn a_arrived_last(a: &ContactBody, b: &ContactBody) -> bool {
+    (a.arrived, a.id) > (b.arrived, b.id)
 }
 
 /// The unit normal from `a` to `b`, their distance and the separating direction when they lie
@@ -543,9 +574,11 @@ fn give_way_to_immovable_enemy(
     Ok(mover)
 }
 
-/// Whether the free friend `mover` presses `still`, a standing unit that the wall holds.
+/// Whether the free friend `mover` presses `still`, a standing unit that the wall holds (and no
+/// enemy, which it would be slid into).
 fn shouldered_at_wall(still: &ContactBody, mover: &ContactBody) -> bool {
     still.wall_hit
+        && !still.enemy_hit
         && !mover.wall_hit
         && !still.moving
         && mover.moving
@@ -757,6 +790,7 @@ mod tests {
             no_detour: false,
             anchor: None,
             wall_hit: false,
+            enemy_hit: false,
             terrain: 0,
             arrived: 0,
         }
@@ -1175,6 +1209,27 @@ mod tests {
         assert!(bodies[0].position != at(6000, 5000), "slid along its ring");
         let slid = length(bodies[0].position - at(6000, 5000));
         assert!(slid <= milli(41) * 4, "slow: {slid:?}");
+        Ok(())
+    }
+
+    #[test]
+    fn a_friend_walked_up_to_a_standing_enemy_stops_there_and_holds_the_mover() -> TestResult {
+        // The enemy stood first; the idle friend was walked up to it, with the mover behind it.
+        let mut bodies = [
+            standing(1, 1, 12_000, 1, CleanroomMode::Idle),
+            standing(2, 0, 11_300, 9, CleanroomMode::Idle),
+            standing(3, 0, 10_600, 9, CleanroomMode::Move),
+        ];
+        bodies[2].moving = true;
+        let walls = open()?;
+        run(&mut bodies, &walls)?;
+        let gap = |a: &ContactBody, b: &ContactBody| {
+            length(a.position - b.position) - (a.radius + b.radius)
+        };
+        assert_eq!(bodies[0].position, bodies[0].previous, "the enemy stays");
+        assert!(bodies[1].enemy_hit);
+        assert!(gap(&bodies[0], &bodies[1]) >= -milli(1), "{bodies:?}");
+        assert!(gap(&bodies[1], &bodies[2]) >= -milli(1), "{bodies:?}");
         Ok(())
     }
 

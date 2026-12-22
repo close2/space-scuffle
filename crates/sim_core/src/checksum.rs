@@ -341,9 +341,12 @@ use std::collections::BTreeMap;
 /// `2026-12-20-cleanroom-movement` WP-C10): each unit's route waypoints, the
 /// arrival, progress, repath, surround-walk, side-rule, left-target, slot and chase-in-reach
 /// fields of `MovementMemory`, and the lane tag of each route group.
+/// Schema 103 adds how long an idle unit has been giving way to moving friends,
+/// `CleanroomMemory::give_way`, after where it stands: the ticks it gave way and the ticks left in
+/// which it refuses (each a `u16`).
 /// The numbers are provisional (86 is the cloak/Thor build's, now on this branch's base) and each
 /// step renumbers to the next free number at merge.
-pub const CHECKSUM_SCHEMA_VERSION: u32 = 102;
+pub const CHECKSUM_SCHEMA_VERSION: u32 = 103;
 
 // PERFORMANCE RATIONALE:
 // Why: Serializing a complete world into a temporary byte vector allocates per checksum.

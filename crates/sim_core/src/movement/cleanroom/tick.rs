@@ -27,6 +27,7 @@
 //!    desired velocity passes the body's limits ([`super::locomotion::commit_velocity`]: B-92's
 //!    lateral bound, acceleration and deceleration, the `turn_before_move` gate; WP-C6), the
 //!    hull turns towards the step at its rate;
+//!    then the idle friends the movers are about to touch step aside ([`super::give_way`]);
 //! 6. the casts prepared in step 5 run in ascending id with their success edits
 //!    (`SimWorld::attempt_prepared_cast`, A19-5); then every velocity is integrated and the
 //!    unit becomes a [`ContactBody`].
@@ -82,10 +83,11 @@ use std::collections::BTreeMap;
 
 use super::arcs::BlockedArc;
 use super::contact::{self, ContactBody, ContactParams, ContactTerrain};
-use super::fixed::{length, milli, mul_toward_zero};
+use super::fixed::{length, milli, mul_toward_zero, scale, CleanroomMathError};
+use super::give_way::{Asker, GiveWayParams, GiveWayPass};
 use super::intent::{self, Engagement, SeekKey, SeekOutcome, SeekTarget, SeekUnit};
 use super::locomotion::{self as limits, Limits};
-use super::memory::{AssignedPlace, CleanroomMemory, CleanroomMode, Standing};
+use super::memory::{AssignedPlace, CleanroomMemory, CleanroomMode, GiveWay, Standing};
 use super::neighbours::NeighbourGrid;
 use super::orders::{self, Intent, WeaponBand, ARRIVAL_SPEED_PAD, PURSUIT_STOP, TRAVEL_STOP};
 use super::route::{
@@ -220,6 +222,8 @@ pub(crate) struct CleanroomWorkspace {
     scratch: Vec<u32>,
     /// The contact layer's per-body spread requests of idle flyers (Q0267), retained.
     pushes: Vec<SimVec2>,
+    /// The idle friends stepping aside this tick.
+    give_way: GiveWayPass,
     arcs: Vec<BlockedArc>,
     bodies: Vec<ContactBody>,
     plans: Vec<Plan>,
@@ -319,13 +323,128 @@ fn publish_intent(body: &mut SnapshotBody, decision: &Decision) {
             body.intent_direction = SimVec2::ZERO;
             body.want_speed = SimScalar::ZERO;
             body.arrived |= plan.arrived;
+            body.gives_way &= stands_free(plan);
         }
         Decision::Steer(unit, _) => {
             body.mode = CleanroomMode::Move;
             body.intent_direction = unit.direction;
             body.want_speed = unit.want;
             body.arrived = false;
+            body.gives_way = false;
         }
+    }
+}
+
+/// Whether a unit that carries out `plan` only stands on the ground, or coasts to a stand there,
+/// and is free to step aside.
+fn stands_free(plan: &Plan) -> bool {
+    plan.mode == CleanroomMode::Idle
+        && plan.terrain != AIR_TERRAIN
+        && plan.heading.is_none()
+        && !(plan.hold || plan.ghost || plan.faulted || plan.end_order)
+}
+
+/// The part of `step` the standing unit of `plan` can take without walking into a wall: all of
+/// it, else its part along the wall, else none (a wall behind it: contact pushes it as far as
+/// there is room).
+fn clear_step(
+    plan: &Plan,
+    step: SimVec2,
+    walls: Option<&WallDistanceField>,
+) -> Result<SimVec2, CleanroomMathError> {
+    let Some(walls) = walls else {
+        return Ok(step);
+    };
+    // A unit in a gap it fits exactly is measured a rounding step inside the walls already.
+    let floor = plan.clearance.min(walls.sample(plan.origin)) - 1;
+    let clear = |step: SimVec2| walls.sample(plan.origin + step) >= floor;
+    if clear(step) {
+        return Ok(step);
+    }
+    let (gx, gy) = walls.gradient(plan.origin + step);
+    let Ok(away) = SimVec2::from_i32(gx, gy).normalize() else {
+        return Ok(SimVec2::ZERO);
+    };
+    let along = SimVec2::new(-away.y, away.x);
+    let slide = scale(along, step.dot(along))?;
+    Ok(if clear(slide) { slide } else { SimVec2::ZERO })
+}
+
+/// Whether unit `id` turns before it moves: such a unit steps aside without turning its hull, as
+/// it is pushed.
+fn turns_in_place(world: &SimWorld, id: EntityId) -> bool {
+    world.entities.get(&id).is_some_and(|entity| {
+        world
+            .catalog
+            .get(entity.unit_type_id)
+            .is_ok_and(|arch| entity.locomotion(arch).turn_before_move)
+    })
+}
+
+/// Idle friends step aside for the units that are about to touch them ([`super::give_way`]):
+/// their standing plan becomes a step, committed as it is, and every unit's give-way state moves
+/// on by a tick. `ws.plans` is in index order: the snapshot's bodies, then the ghosts.
+fn make_room(
+    world: &mut SimWorld,
+    ws: &mut CleanroomWorkspace,
+    snapshot: &CleanroomSnapshot,
+    rules: CleanroomRules,
+) {
+    let params = GiveWayParams {
+        side: rules.give_way_side(),
+        chain: rules.give_way_chain(),
+        patience: rules.give_way_ticks(),
+        rest: rules.give_way_rest_ticks(),
+    };
+    let bodies = snapshot.bodies();
+    ws.give_way.clear();
+    for (body, plan) in bodies.iter().zip(&ws.plans) {
+        let walks = plan.mode == CleanroomMode::Move && !plan.direct && !plan.no_detour;
+        if walks && plan.terrain != AIR_TERRAIN && plan.velocity != SimVec2::ZERO {
+            ws.give_way.push_mover(Asker {
+                owner: body.owner,
+                class: body.class,
+                position: body.position,
+                radius: body.radius,
+                velocity: plan.velocity,
+                group: body.group,
+                walks_up_to: plan.walks_up_to,
+            });
+        }
+    }
+    match ws.give_way.run(bodies, &ws.grid, params) {
+        Ok(steps) => {
+            for &(index, velocity) in steps {
+                let Some(plan) = ws.plans.get_mut(index as usize) else {
+                    continue;
+                };
+                let step = walls_of(ws.walls.as_ref(), &ws.cliff_walls, plan.terrain)
+                    .and_then(|walls| Ok(clear_step(plan, velocity, walls)?));
+                match step {
+                    Ok(step) => {
+                        plan.velocity = step;
+                        plan.direct = true;
+                        plan.heading = (step != SimVec2::ZERO && !turns_in_place(world, plan.id))
+                            .then(|| SimAngle::atan2(step.y, step.x));
+                    }
+                    Err(error) => ws.errors.push(error),
+                }
+            }
+        }
+        Err(error) => ws.errors.push(error.into()),
+    }
+    for (index, body) in bodies.iter().enumerate() {
+        let Some(entity) = world.entities.get_mut(&body.id) else {
+            continue;
+        };
+        entity.cleanroom.give_way = if entity.stands_idle() {
+            entity
+                .cleanroom
+                .give_way
+                .after(ws.give_way.gave(index), params)
+        } else {
+            GiveWay::default()
+        };
     }
 }
 
@@ -463,6 +582,7 @@ fn step_with(
     }
     ws.pending = pending;
     ws.plans.rotate_right(first);
+    make_room(world, ws, snapshot, rules);
     run_casts(world, ws);
     ws.ghost_bodies.clear();
     ws.creep_bound.clear();
@@ -1042,6 +1162,9 @@ struct Plan {
     /// and shows its `Attack` clip when its archetype shows one (plan `2026-12-16-heal-and-repair`
     /// D-10, B-440).
     restoring: bool,
+    /// The body a pursuit, a follow or a cast's approach walks up to: where it stands, world
+    /// units. It is not asked to give way to the unit that comes to it.
+    walks_up_to: Option<SimVec2>,
 }
 
 /// `MovementMemory::strafe_exit` after a strafing pursuer's tick, `None` between passes.
@@ -1302,6 +1425,7 @@ fn initial_plan(
         ghost,
         origin: body.position,
         restoring: false,
+        walks_up_to: None,
         faulted: false,
         abandon: None,
     };
@@ -2333,6 +2457,7 @@ fn stand_plan(unit: &Unit) -> Plan {
         ghost: unit.ghost,
         origin: unit.body.position,
         restoring: false,
+        walks_up_to: None,
         faulted: false,
         abandon: None,
     }
@@ -2365,6 +2490,23 @@ fn steer_unit(unit: &Unit) -> SteerUnit {
     }
 }
 
+/// The true walls of the contact terrain `terrain` (`Plan::terrain`); `None` for the air.
+fn walls_of<'a>(
+    ground: Option<&'a TrueWalls>,
+    cliffs: &'a [(TerrainClass, TrueWalls)],
+    terrain: u8,
+) -> Result<Option<&'a WallDistanceField>, CleanroomError> {
+    let walls = match terrain {
+        AIR_TERRAIN => return Ok(None),
+        GROUND_TERRAIN => ground,
+        cliff => cliffs
+            .get(usize::from(cliff - GROUND_TERRAIN - 1))
+            .map(|(_, walls)| walls),
+    };
+    let walls = walls.ok_or(CleanroomError::MissingLayer)?;
+    Ok(Some(&walls.field))
+}
+
 /// Finds the neighbours, runs layer 3 and turns its outcome into a plan.
 fn run_steer(
     ws: &mut CleanroomWorkspace,
@@ -2385,17 +2527,7 @@ fn run_steer(
             }
         }
     }
-    let walls = match base.terrain {
-        AIR_TERRAIN => None,
-        GROUND_TERRAIN => Some(&ws.walls.as_ref().ok_or(CleanroomError::MissingLayer)?.field),
-        cliff => Some(
-            &ws.cliff_walls
-                .get(usize::from(cliff - GROUND_TERRAIN - 1))
-                .ok_or(CleanroomError::MissingLayer)?
-                .1
-                .field,
-        ),
-    };
+    let walls = walls_of(ws.walls.as_ref(), &ws.cliff_walls, base.terrain)?;
     let terrain = Terrain {
         walls,
         field: base
@@ -2409,6 +2541,8 @@ fn run_steer(
             mode: CleanroomMode::Move,
             moving: unit.want > SimScalar::ZERO,
             no_detour: unit.no_detour,
+            walks_up_to: matches!(unit.kind, TravelKind::Pursuit | TravelKind::Follow)
+                .then_some(unit.goal),
             ..base
         },
         SteerOutcome::Arrive => Plan {
@@ -2718,6 +2852,7 @@ fn integrate(world: &mut SimWorld, ws: &mut CleanroomWorkspace, plan: &Plan) {
         no_detour: plan.no_detour,
         anchor: plan.anchor,
         wall_hit: false,
+        enemy_hit: false,
         terrain: plan.terrain,
         arrived,
     });
@@ -3076,6 +3211,7 @@ mod tests {
             trap_ticks_left: 0,
             group: 0,
             arrived: false,
+            gives_way: false,
         };
         Ok(Unit {
             body,
