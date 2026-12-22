@@ -5,24 +5,21 @@
 //! battle) side by side, one tick at a time, and records both worlds' full-state checksum after
 //! every tick. On the first tick whose checksums differ it captures, for every entity of either
 //! world, the state a reader needs to say which layer decided the difference: life, position,
-//! velocity, the front order and the current target ([`EntityState`]). The result,
-//! Because a pipeline may hash state of its own (the clean-room memory is hashed from the first
-//! tick), the checksums of two pipelines can part long before any unit moves differently; the
-//! trace therefore also records the first tick on which the captured, visible state differs
+//! velocity, the front order and the current target ([`EntityState`]).
+//! Because the two plays may hash different state, their checksums can part long before any unit
+//! moves differently; the trace therefore also records the first tick on which the captured, visible state differs
 //! ([`FirstDifference::first_visible`]) and lists the entities there. The result,
 //! [`FirstDifference`], renders as Markdown ([`FirstDifference::markdown`]) and as a per-tick
 //! checksum CSV ([`FirstDifference::checksums_csv`]).
 //!
 //! # How it fits
-//! Plan `2026-12-20-cleanroom-movement` Amendment 24 (b) B-6 step 2 and (c) F2 / F3: the switch
-//! of the default pipeline from `Horizon` to `Cleanroom` re-records every golden replay once, and
-//! each moved fixture must state its first differing tick, the entities that differ there and the
-//! layer that decided it. The same trace serves a matrix battle whose winner flips between the two
+//! Plan `2026-12-20-cleanroom-movement` Amendment 24 (b) B-6 step 2 and (c) F2 / F3: a change that
+//! re-records a battle states its first differing tick, the entities that differ there and the
+//! layer that decided it. The trace serves a matrix battle whose winner flips between the two
 //! asset arms. The harness's permutation mode ([`crate::harness::permutation`]) compares positions
 //! only, on harness scenes, and cannot replay a fixture script, so it does not serve here (the
 //! decision Amendment 24 (b) B-6 leaves to WP-C8b). A play is anything that implements
-//! [`Lockstep`]: [`crate::matchup::BattleRun`] here, the golden fixture script in
-//! `crates/sim_core/tests/golden_replay_tests.rs`.
+//! [`Lockstep`]: [`crate::matchup::BattleRun`] here.
 //!
 //! # Invariants
 //! - The trace only reads the worlds; tracing two plays does not change either outcome.
@@ -75,9 +72,9 @@ impl Lockstep for crate::matchup::BattleRun {
 /// Which of the two plays failed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Side {
-    /// The first play (by convention the retiring pipeline, `Horizon`).
+    /// The first play (by convention the one before the change).
     Left,
-    /// The second play (by convention the new default, `Cleanroom`).
+    /// The second play (by convention the one after it).
     Right,
 }
 

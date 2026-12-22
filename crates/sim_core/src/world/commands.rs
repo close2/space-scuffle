@@ -670,9 +670,6 @@ impl SimWorld {
                 });
             return;
         }
-        if !queued {
-            self.movement.fresh_command_ids.push(ent_id);
-        }
         if queued {
             return;
         }
@@ -797,9 +794,6 @@ impl SimWorld {
             // `2026-12-07-transport-unload-cadence` Amendment 1, D-A2 rule 2; Q0195 U-4).
             if !cmd.queue && matches!(cmd.order, UnitOrder::Stop) && issued.is_ok() {
                 ent.unload_here = None;
-            }
-            if !cmd.queue && issued.is_ok() {
-                self.movement.fresh_command_ids.push(ent_id);
             }
             if let Err(source) = issued {
                 self.tick_diagnostics

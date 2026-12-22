@@ -4,8 +4,7 @@
 //! # Responsibility
 //! Pins that a speed upgrade (`ModifyUnitStat`'s speed delta), a buff (`ActiveBuff`'s speed
 //! multiplier), creep (`creep_speed_multiplier`) and a slow (a status's `move_speed_factor`)
-//! each change a walker's top speed under `MovementPipeline::Cleanroom` exactly as they change
-//! it under the `Horizon` pipeline: both read `SimWorld::effective_move_speed`. A
+//! each change a walker's top speed by exactly what the catalog says. A
 //! walker's top speed is the displacement of one tick of a long straight move once two
 //! successive ticks agree.
 //!
@@ -20,7 +19,7 @@
 //!   effect, as a hit or a finished research would, ten ticks before the measured ticks.
 //! - Every step leaves no diagnostic.
 
-use sim_core::catalog::{ContactRules, MovementPipeline, UnitArchetype};
+use sim_core::catalog::UnitArchetype;
 use sim_core::entity::ActiveBuff;
 use sim_core::SimWorld;
 use sim_map::{CliffLevel, GameMap, MapCell};
@@ -77,18 +76,11 @@ fn step(world: &mut SimWorld, commands: Vec<PlayerCommand>) {
     assert_eq!(world.diagnostics(), []);
 }
 
-/// The flat world with the creep source standing, under `pipeline`.
-fn creeped_world(pipeline: MovementPipeline) -> TestResult<SimWorld> {
+/// The flat world with the creep source standing.
+fn creeped_world() -> TestResult<SimWorld> {
     let cells = vec![MapCell::default_ground(CliffLevel(0)); (SIDE * SIDE) as usize];
     let map = GameMap::from_cells(SIDE, SIDE, cells, Vec::new(), Vec::new())?;
     let mut world = sim_fixtures::try_world(map, 0x00C1_EA17)?;
-    let rules = world.catalog.movement_rules();
-    world
-        .catalog
-        .set_movement_rules(rules.with_contact(ContactRules {
-            pipeline,
-            ..rules.contact()
-        })?);
     let hall = world
         .catalog
         .archetypes()
@@ -157,16 +149,15 @@ fn apply(world: &mut SimWorld, id: EntityId, modifier: &Modifier) -> TestResult 
     Ok(())
 }
 
-/// The top speed of a fresh `kind` walking east along `lane` under `pipeline` with `modifier`
+/// The top speed of a fresh `kind` walking east along `lane` with `modifier`
 /// applied [`SETTLE`] ticks before the measured ticks, world units per tick; and whether it
 /// stood on creep at both ends of the measured ticks.
 fn top_speed(
-    pipeline: MovementPipeline,
     kind: UnitTypeId,
     lane: (u32, u32),
     modifier: &Modifier,
 ) -> TestResult<(SimScalar, bool)> {
-    let mut world = creeped_world(pipeline)?;
+    let mut world = creeped_world()?;
     let id = world.spawn_unit(kind, ME, centre(lane))?;
     step(
         &mut world,
@@ -204,7 +195,7 @@ fn top_speed(
     let (first, second) = ((middle - start).length(), (end - middle).length());
     assert!(
         close(first, second),
-        "{pipeline:?} {kind:?} {modifier:?}: speed still changes, {first} then {second}"
+        "{kind:?} {modifier:?}: speed still changes, {first} then {second}"
     );
     Ok((second, on_before && creep(&world)?))
 }
@@ -214,30 +205,29 @@ fn close(a: SimScalar, b: SimScalar) -> bool {
     (a - b).abs() <= SimScalar::from_num(0.000_01)
 }
 
-/// Asserts that `modifier` (on `lane`, against the unmodified walker on `base_lane`) changes
-/// `kind`'s top speed, and that it does so under `Cleanroom` exactly as under `Horizon`.
-fn assert_same_change(
+/// Asserts that `modifier`, on `lane`, takes `kind` from its catalog speed on bare ground to what
+/// `expected` makes of that speed.
+fn assert_change(
     kind: UnitTypeId,
-    base_lane: (u32, u32),
     lane: (u32, u32),
     modifier: &Modifier,
+    expected: impl Fn(SimScalar) -> SimScalar,
 ) -> TestResult {
-    let mut speeds = Vec::new();
-    for pipeline in [MovementPipeline::Horizon, MovementPipeline::Cleanroom] {
-        let (base, _) = top_speed(pipeline, kind, base_lane, &Modifier::None)?;
-        let (modified, _) = top_speed(pipeline, kind, lane, modifier)?;
-        assert!(
-            !close(base, modified),
-            "{pipeline:?} {kind:?}: {modifier:?} leaves the top speed at {base}"
-        );
-        speeds.push((pipeline, base, modified));
-    }
-    let (_, horizon_base, horizon_modified) = speeds[0];
-    let (_, clean_base, clean_modified) = speeds[1];
+    let (base, _) = top_speed(kind, BARE_LANE, &Modifier::None)?;
+    let (modified, _) = top_speed(kind, lane, modifier)?;
+    let authored = sim_fixtures::shipped_catalogs()
+        .units
+        .get(kind)?
+        .default_locomotion
+        .max_speed;
     assert!(
-        close(clean_base, horizon_base) && close(clean_modified, horizon_modified),
-        "{kind:?} {modifier:?}: Horizon {horizon_base} -> {horizon_modified}, \
-         Cleanroom {clean_base} -> {clean_modified}"
+        close(base, authored),
+        "{kind:?} walks at {base}, not {authored}"
+    );
+    let wanted = expected(authored);
+    assert!(
+        close(modified, wanted) && !close(modified, base),
+        "{kind:?} {modifier:?}: {base} -> {modified}, not {wanted}"
     );
     Ok(())
 }
@@ -249,13 +239,12 @@ fn walks(arch: &UnitArchetype) -> bool {
         && matches!(arch.shape, ShapeKind::UnitSphere)
 }
 
-/// A finished speed research changes the researched walker's speed under `Cleanroom` as under
-/// `Horizon` (the upgrade with a positive `ModifyUnitStat` speed delta on a walker that comes
+/// A finished speed research adds its delta to the researched walker's speed (the upgrade with a positive `ModifyUnitStat` speed delta on a walker that comes
 /// first in the upgrade catalog).
 #[test]
-fn a_speed_research_acts_as_under_horizon() -> TestResult {
-    let world = creeped_world(MovementPipeline::Horizon)?;
-    let (slug, kind) = world
+fn a_speed_research_adds_its_delta() -> TestResult {
+    let world = creeped_world()?;
+    let (slug, kind, delta) = world
         .upgrade_catalog
         .upgrades()
         .find_map(|upgrade| {
@@ -268,18 +257,20 @@ fn a_speed_research_acts_as_under_horizon() -> TestResult {
                     .catalog
                     .get_by_slug(target_slug)
                     .filter(|arch| walks(arch))
-                    .map(|arch| (upgrade.slug.clone(), arch.unit_type_id)),
+                    .map(|arch| (upgrade.slug.clone(), arch.unit_type_id, *move_speed_delta)),
                 _ => None,
             })
         })
         .ok_or("no speed research for a walker")?;
-    assert_same_change(kind, BARE_LANE, BARE_LANE, &Modifier::Research(slug))
+    assert_change(kind, BARE_LANE, &Modifier::Research(slug), |speed| {
+        speed + delta
+    })
 }
 
-/// A speed buff changes a walker's speed under `Cleanroom` as under `Horizon`.
+/// A speed buff multiplies a walker's speed.
 #[test]
-fn a_speed_buff_acts_as_under_horizon() -> TestResult {
-    let world = creeped_world(MovementPipeline::Horizon)?;
+fn a_speed_buff_multiplies_the_speed() -> TestResult {
+    let world = creeped_world()?;
     let kind = world
         .catalog
         .archetypes()
@@ -287,39 +278,35 @@ fn a_speed_buff_acts_as_under_horizon() -> TestResult {
         .map(|arch| arch.unit_type_id)
         .min()
         .ok_or("no walker")?;
-    let buff = Modifier::Buff(SimScalar::from_num(1.5));
-    assert_same_change(kind, BARE_LANE, BARE_LANE, &buff)
+    let factor = SimScalar::from_num(1.5);
+    assert_change(kind, BARE_LANE, &Modifier::Buff(factor), |speed| {
+        speed * factor
+    })
 }
 
-/// Creep speeds up a walker whose row sets a creep multiplier under `Cleanroom` as under
-/// `Horizon`.
+/// Creep speeds up a walker by the creep multiplier its row sets.
 #[test]
-fn creep_acts_as_under_horizon() -> TestResult {
-    let world = creeped_world(MovementPipeline::Horizon)?;
+fn creep_multiplies_the_speed() -> TestResult {
+    let world = creeped_world()?;
     let factions = world.catalog.factions();
-    let kind = world
+    let (kind, factor) = world
         .catalog
         .archetypes()
         .filter(|arch| walks(arch) && !factions.is_derived(arch.faction))
         .filter(|arch| arch.creep_speed_multiplier > SimScalar::ONE)
-        .map(|arch| arch.unit_type_id)
+        .map(|arch| (arch.unit_type_id, arch.creep_speed_multiplier))
         .min()
         .ok_or("no walker faster on creep")?;
-    let (_, on_creep) = top_speed(
-        MovementPipeline::Cleanroom,
-        kind,
-        CREEP_LANE,
-        &Modifier::None,
-    )?;
+    let (_, on_creep) = top_speed(kind, CREEP_LANE, &Modifier::None)?;
     assert!(on_creep, "the creep lane has no creep under the walker");
-    assert_same_change(kind, BARE_LANE, CREEP_LANE, &Modifier::None)
+    assert_change(kind, CREEP_LANE, &Modifier::None, |speed| speed * factor)
 }
 
 /// A slowing status (applied by a weapon-hit effect of the upgrade catalog whose status has a
-/// `move_speed_factor` below 1) slows a walker under `Cleanroom` as under `Horizon`.
+/// `move_speed_factor` below 1) slows a walker by that factor.
 #[test]
-fn a_slow_acts_as_under_horizon() -> TestResult {
-    let world = creeped_world(MovementPipeline::Horizon)?;
+fn a_slow_multiplies_the_speed() -> TestResult {
+    let world = creeped_world()?;
     let spells = world.catalog.spells();
     let slug = world
         .upgrade_catalog
@@ -345,15 +332,15 @@ fn a_slow_acts_as_under_horizon() -> TestResult {
         .collect();
     candidates.sort_unstable();
     for kind in candidates {
-        let mut probe = creeped_world(MovementPipeline::Horizon)?;
+        let mut probe = creeped_world()?;
         let id = probe.spawn_unit(kind, ME, centre(BARE_LANE))?;
         apply(&mut probe, id, &slow)?;
-        let slowed = probe
+        let factor = probe
             .entities
             .get(&id)
-            .is_some_and(|e| e.status_modifiers().move_speed_factor < SimScalar::ONE);
-        if slowed {
-            return assert_same_change(kind, BARE_LANE, BARE_LANE, &slow);
+            .map_or(SimScalar::ONE, |e| e.status_modifiers().move_speed_factor);
+        if factor < SimScalar::ONE {
+            return assert_change(kind, BARE_LANE, &slow, |speed| speed * factor);
         }
     }
     Err("the slow acts on no walker".into())

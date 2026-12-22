@@ -10,7 +10,7 @@
 //! Creep is latent on `main`, so each world names the first creep rule with a build mask on the
 //! town hall analogue that accepts creep, chosen by its data, and spawns it complete: its start
 //! creep is grown at tick 0 (plan AB-9). Speeds are measured as the displacement of one tick of
-//! a straight move at top speed, under the shipped movement pipeline (Horizon, D-8). Rows are
+//! a straight move at top speed. Rows are
 //! chosen by their data, never named (charter §3.3).
 //!
 //! # Invariants

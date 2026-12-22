@@ -469,7 +469,6 @@ impl SimWorld {
                         if blocks && !self.known_blocked_cells[p][idx] {
                             self.known_blocked_cells[p][idx] = true;
                             self.vision.known_blocked_lists[p].push(idx);
-                            self.movement.recheck_routes[p] = true;
                         }
                     }
                 }
@@ -480,7 +479,7 @@ impl SimWorld {
 
     /// Forgets player `p`'s remembered cells that it sees again without what made them
     /// remembered: a blocked cell with no ground-blocking structure (none, or an open
-    /// footprint), which makes `p`'s routes recheck, and an unbuildable cell with no structure.
+    /// footprint), and an unbuildable cell with no structure.
     fn forget_stale_known_cells(&mut self, p: PlayerSlot, width: usize) {
         let cell_of = |idx: usize| {
             u32::try_from(idx % width)
@@ -499,7 +498,6 @@ impl SimWorld {
                     .is_ok_and(|c| !self.map.structure_blocks_cell(c));
             if stale {
                 self.known_blocked_cells[p][idx] = false;
-                self.movement.recheck_routes[p] = true;
             }
             !stale
         });

@@ -27,30 +27,19 @@
 //! - The rule catalogs are loaded from disk at run time, as the game loads them: from
 //!   `$SPACE_SCUFFLE_ASSETS/catalog` when that is set, else from the repository's `assets/catalog`.
 //!
-//! - `--search-shadow <visit cap>` runs every row under the shadow search (plan
-//!   `2026-12-17-b154-visit-cap-cost` §3.5, adopted by Q0244 (c)): each TA* pass also runs TA*
-//!   with that visit cap and throws its result away, so the battle is production's. The binary
-//!   prints the shadow's tally per row. Its cost is read with `perf stat -e instructions:u`
-//!   against the arm whose cap is production's own (`NAV_TA_STAR_TRIANGLE_VISITS`), which runs
-//!   production's search twice: the difference per measured tick is the candidate's search
-//!   alone. `--scenario <label>` runs one row only, and `--ticks <n>` and `--repeats <n>`
-//!   override the table's measured ticks and repeats, so two runs at different `--ticks`
-//!   separate the measured ticks from building and warming the world.
-//!
-//! - `--pipeline <name>` (`Horizon`, `Cleanroom`, …) runs every row under that local movement
-//!   pipeline instead of the shipped one, for the clean-room cost bar (plan
-//!   `2026-12-20-cleanroom-movement` §10, Q0261: instructions against `Horizon`'s per row); a
-//!   row may also name its own pipeline (the table's clean-room choke row). A choke row
-//!   (`choke_gap`) walks every unit of one player through a gap in a wall across the map's
-//!   middle (CR-§8's densest scene); a battle choke row (`battle_choke_gap`) puts the 400-unit
-//!   battle's two armies on either side of such a wall instead.
+//! - `--scenario <label>` runs one row only, and `--ticks <n>` and `--repeats <n>` override the
+//!   table's measured ticks and repeats, so two runs at different `--ticks` separate the measured
+//!   ticks from building and warming the world.
+//! - A choke row (`choke_gap`) walks every unit of one player through a gap in a wall across the
+//!   map's middle; a battle choke row (`battle_choke_gap`) puts the 400-unit battle's two armies
+//!   on either side of such a wall instead.
 //!
 //! Run with `cargo bench -p sim_core --bench throughput [-- --floor <ticks per second>]`.
 
 use serde::Deserialize;
-use sim_core::catalog::{ContactRules, MovementPipeline, RuntimeCatalogs};
+use sim_core::catalog::RuntimeCatalogs;
 use sim_core::SimWorld;
-use sim_map::{CellFlags, CliffLevel, GameMap, MapCell, MapFile, SearchShadow, ShadowReport};
+use sim_map::{CellFlags, CliffLevel, GameMap, MapCell, MapFile};
 use sim_types::{
     EntityId, PlayerCommand, PlayerId, SimScalar, SimVec2, Tick, TickBundle, UnitOrder,
 };
@@ -83,9 +72,6 @@ struct BenchmarkConfig {
     repeats: usize,
     /// Map and army sizes to measure, in table order.
     scenarios: Vec<Scenario>,
-    /// The shadow search every world runs under (`--search-shadow`), not read from the table.
-    #[serde(skip)]
-    search_shadow: Option<SearchShadow>,
     /// The measured tick at which a structure is placed in the first army's path, and
     /// [`SPIKE_LIFETIME_TICKS`] later destroyed (`--structure-spike <tick>`, plan
     /// `2026-12-20-cleanroom-movement` Amendment 24, WP-C8a: A14-7's belief-change spike); not
@@ -94,9 +80,8 @@ struct BenchmarkConfig {
     structure_spike: Option<u32>,
 }
 
-/// One repeat's result: ticks per second, the row's load means if it counts one, and the
-/// shadow search's tally if one was set.
-type Sample = (f64, Option<SpellLoadMeans>, Option<ShadowReport>);
+/// One repeat's result: ticks per second, and the row's load means if it counts one.
+type Sample = (f64, Option<SpellLoadMeans>);
 
 /// One row of the throughput table.
 #[derive(Debug, Clone, Deserialize)]
@@ -196,10 +181,6 @@ struct Scenario {
     /// (plain Move) from the west through the gap to the east side. No second army.
     #[serde(default)]
     choke_gap: u32,
-    /// The local movement pipeline this row runs under, replacing the shipped rules' (the
-    /// clean-room rows of plan `2026-12-20-cleanroom-movement` §10); `--pipeline` overrides it.
-    #[serde(default)]
-    pipeline: Option<MovementPipeline>,
 }
 
 /// One squad of a squad scenario: `count` units of `unit_slug` for player `player` (0 or 1),
@@ -241,12 +222,8 @@ struct SpellLoad {
 impl Scenario {
     fn label(&self) -> String {
         let label = self.load_label();
-        let label = match self.battle_choke_gap {
+        match self.battle_choke_gap {
             Some(gap) => format!("{label}, {gap}-wide choke"),
-            None => label,
-        };
-        match self.pipeline {
-            Some(pipeline) => format!("{label}, {pipeline:?}"),
             None => label,
         }
     }
@@ -323,32 +300,6 @@ fn catalog_directory() -> PathBuf {
     )
 }
 
-/// Builds a battle-ready world with `catalogs`, returning it with the next tick to execute and
-/// the second army.
-fn build_world(
-    config: &BenchmarkConfig,
-    catalogs: &RuntimeCatalogs,
-    scenario: &Scenario,
-) -> Result<(SimWorld, u32, Vec<EntityId>), Box<dyn Error>> {
-    let (mut world, tick, red) = match scenario.pipeline {
-        None => build_scenario_world(config, catalogs, scenario)?,
-        Some(pipeline) => {
-            let mut chosen = catalogs.clone();
-            let rules = chosen.units.movement_rules();
-            let contact = ContactRules {
-                pipeline,
-                ..rules.contact()
-            };
-            chosen
-                .units
-                .set_movement_rules(rules.with_contact(contact)?);
-            build_scenario_world(config, &chosen, scenario)?
-        }
-    };
-    world.pathfinder.set_search_shadow(config.search_shadow);
-    Ok((world, tick, red))
-}
-
 /// A flat map, with the scenario's battle choke wall when it has one: cells `x` of the middle two
 /// columns are blocked except `gap` cells centred on the middle row.
 fn flat_map(scenario: &Scenario) -> Result<GameMap, Box<dyn Error>> {
@@ -365,8 +316,9 @@ fn flat_map(scenario: &Scenario) -> Result<GameMap, Box<dyn Error>> {
     Ok(map)
 }
 
-/// The scenario's world, its first tick and the second army, before any measurement setting.
-fn build_scenario_world(
+/// Builds a battle-ready world with `catalogs`, returning it with the next tick to execute and
+/// the second army.
+fn build_world(
     config: &BenchmarkConfig,
     catalogs: &RuntimeCatalogs,
     scenario: &Scenario,
@@ -911,11 +863,7 @@ fn measure_larva(
         bodies += usize::try_from(world.larva_phase_stats().bodies)?;
     }
     let rate = f64::from(config.ticks) / started.elapsed().as_secs_f64();
-    Ok((
-        rate,
-        Some((mean(bodies, config.ticks), 0.0)),
-        shadow_report(&world),
-    ))
+    Ok((rate, Some((mean(bodies, config.ticks), 0.0))))
 }
 
 /// The power users of `world` standing unpowered at the latest power phase.
@@ -1242,11 +1190,7 @@ fn measure(
             || scenario.razed_structures > 0
             || !scenario.squads.is_empty()
             || scenario.power_sources > 0;
-        return Ok((
-            rate,
-            counted.then(|| (mean(members, config.ticks), 0.0)),
-            shadow_report(&world),
-        ));
+        return Ok((rate, counted.then(|| (mean(members, config.ticks), 0.0))));
     }
     if scenario.map_file.is_some() {
         return Err("a spell scenario needs a flat map".into());
@@ -1263,7 +1207,7 @@ fn measure(
         driver.sample(&world);
     }
     let rate = f64::from(config.ticks) / started.elapsed().as_secs_f64();
-    Ok((rate, Some(driver.means()), shadow_report(&world)))
+    Ok((rate, Some(driver.means())))
 }
 
 /// Measured ticks between placing the spike structure and destroying it.
@@ -1371,26 +1315,17 @@ impl SpikeProbe {
     }
 }
 
-/// The shadow search's tally of `world`'s pathfinder, if a shadow is set.
-fn shadow_report(world: &SimWorld) -> Option<ShadowReport> {
-    world.pathfinder.search_shadow_report().copied()
-}
-
 /// The command line's settings.
 #[derive(Debug, Default, PartialEq)]
 struct Options {
     /// The minimum median ticks per second (`--floor <n>`), if given.
     floor: Option<f64>,
-    /// The visit cap of the shadow search's candidate (`--search-shadow <cap>`), if given.
-    search_shadow: Option<SearchShadow>,
     /// The one row to run (`--scenario <label>`, as the table prints it), if given.
     scenario: Option<String>,
     /// Measured ticks per repeat (`--ticks <n>`), overriding the table's.
     ticks: Option<u32>,
     /// Repeats per row (`--repeats <n>`), overriding the table's.
     repeats: Option<usize>,
-    /// The pipeline every row runs under (`--pipeline <name>`), overriding the table's.
-    pipeline: Option<MovementPipeline>,
     /// The measured tick of a structure spike (`--structure-spike <tick>`), if given.
     structure_spike: Option<u32>,
     /// The flat map side every selected row runs on (`--map-cells <n>`), applied after
@@ -1427,10 +1362,6 @@ fn options_from_args(args: impl IntoIterator<Item = String>) -> Result<Options, 
                     flag_value(&mut args, "--floor", "a whole number of ticks per second")?;
                 options.floor = Some(f64::from(ticks));
             }
-            "--search-shadow" => {
-                let cap: u8 = flag_value(&mut args, "--search-shadow", "a visit cap of 1 to 255")?;
-                options.search_shadow = Some(SearchShadow::new(cap)?);
-            }
             "--scenario" => {
                 options.scenario = Some(args.next().ok_or("--scenario needs a row label")?);
             }
@@ -1439,13 +1370,6 @@ fn options_from_args(args: impl IntoIterator<Item = String>) -> Result<Options, 
             }
             "--repeats" => {
                 options.repeats = Some(flag_value(&mut args, "--repeats", "a number of repeats")?);
-            }
-            "--pipeline" => {
-                let name = args.next().ok_or("--pipeline needs a pipeline name")?;
-                options.pipeline = Some(
-                    ron::from_str(&name)
-                        .map_err(|_| format!("--pipeline {name}: not a movement pipeline"))?,
-                );
             }
             "--structure-spike" => {
                 options.structure_spike = Some(flag_value(
@@ -1462,42 +1386,14 @@ fn options_from_args(args: impl IntoIterator<Item = String>) -> Result<Options, 
             }
             other => {
                 return Err(format!(
-                    "unknown argument `{other}`; expected --floor <n>, --search-shadow <cap>, \
-                     --scenario <label>, --ticks <n>, --repeats <n>, --pipeline <name>, \
-                     --structure-spike <tick>, --map-cells <n> or --units <n>"
+                    "unknown argument `{other}`; expected --floor <n>, --scenario <label>, \
+                     --ticks <n>, --repeats <n>, --structure-spike <tick>, --map-cells <n> or --units <n>"
                 )
                 .into())
             }
         }
     }
     Ok(options)
-}
-
-/// One line of the shadow search's tally for a row: what the candidate did against production.
-fn shadow_line(label: &str, cap: u8, report: &ShadowReport) -> String {
-    // Presentation only: a ratio of two counts for the reader.
-    #[expect(
-        clippy::cast_precision_loss,
-        reason = "a printed ratio of expansion counts"
-    )]
-    let ratio = report.shadow_expansions as f64 / report.production_expansions.max(1) as f64;
-    format!(
-        "{label}: shadow search at visit cap {cap}: {} TA* passes; expansions {} against \
-         production's {} (x {ratio:.2}); candidate shorter on {} (largest by {:.3} world units), \
-         longer on {} (largest by {:.3}), equal on {}; a route only for the candidate on {}, \
-         only for production on {}, for neither on {}",
-        report.passes,
-        report.shadow_expansions,
-        report.production_expansions,
-        report.shorter,
-        report.largest_saving.to_f32(),
-        report.longer,
-        report.largest_excess.to_f32(),
-        report.equal,
-        report.shadow_only,
-        report.production_only,
-        report.neither,
-    )
 }
 
 /// The printed load line of a row's repeat: what its measured ticks counted, per tick.
@@ -1521,14 +1417,8 @@ fn load_line(scenario: &Scenario, (first, second): SpellLoadMeans) -> String {
 fn main() -> Result<(), Box<dyn Error>> {
     let options = options_from_args(std::env::args().skip(1))?;
     let mut config: BenchmarkConfig = ron::from_str(SCENARIO_TABLE)?;
-    config.search_shadow = options.search_shadow;
     config.ticks = options.ticks.unwrap_or(config.ticks);
     config.repeats = options.repeats.unwrap_or(config.repeats);
-    if let Some(pipeline) = options.pipeline {
-        for scenario in &mut config.scenarios {
-            scenario.pipeline = Some(pipeline);
-        }
-    }
     if let Some(label) = &options.scenario {
         config
             .scenarios
@@ -1554,17 +1444,13 @@ fn main() -> Result<(), Box<dyn Error>> {
     println!("|---|---:|---:|");
     let mut below = Vec::new();
     let mut loads = Vec::new();
-    let mut shadows = Vec::new();
     for scenario in &config.scenarios {
         let mut samples = Vec::with_capacity(config.repeats);
         for _ in 0..config.repeats {
-            let (rate, load, shadow) = measure(&config, &catalogs, scenario)?;
+            let (rate, load) = measure(&config, &catalogs, scenario)?;
             samples.push(rate);
             if let Some(load) = load {
                 loads.push(load_line(scenario, load));
-            }
-            if let (Some(spec), Some(report)) = (config.search_shadow, shadow) {
-                shadows.push(shadow_line(&scenario.label(), spec.visit_cap(), &report));
             }
         }
         samples.sort_by(f64::total_cmp);
@@ -1584,11 +1470,10 @@ fn main() -> Result<(), Box<dyn Error>> {
             ));
         }
     }
-    // The load (and shadow tally) of each repeat; the simulation is deterministic, so the
+    // The load of each repeat; the simulation is deterministic, so the
     // repeats agree and one line remains. Printed so a reader can check what a row measured.
     loads.dedup();
-    shadows.dedup();
-    for load in loads.iter().chain(&shadows) {
+    for load in &loads {
         println!("\n{load}");
     }
     match options.floor {

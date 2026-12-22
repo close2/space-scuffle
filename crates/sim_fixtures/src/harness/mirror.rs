@@ -238,6 +238,7 @@ pub fn build(
         .map_err(|e| HarnessError::World(e.to_string()))?;
     let mut world = SimWorld::with_catalogs(map, seed, catalogs.units, catalogs.upgrades)
         .map_err(|e| HarnessError::World(e.to_string()))?;
+    world.set_movement_order_rotation(options.order_rotation);
     let far = Lattice::from(SIDE) * LATTICE;
     let mut sides: [Vec<EntityId>; 2] = [Vec::new(), Vec::new()];
     for (owner, side) in sides.iter_mut().enumerate() {
@@ -254,7 +255,6 @@ pub fn build(
             side.push(id);
         }
     }
-    world.set_movement_order_rotation(options.order_rotation);
     Ok((world, sides))
 }
 

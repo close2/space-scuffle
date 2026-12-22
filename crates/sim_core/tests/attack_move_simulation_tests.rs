@@ -408,7 +408,6 @@ fn test_dual_weapon_ground_air_and_cliffwalker_selection() {
         shield_regen_per_tick: SimScalar::ZERO,
         shield_regen_delay_ticks: None,
         energy_regen_per_tick: SimScalar::ZERO,
-        surround_walk: true,
         collision_radius: SimScalar::from_num(0.6),
         separation_radius: SimScalar::from_num(0.7),
         push_priority: 30,
@@ -837,7 +836,7 @@ fn march_ticks_for(max_speed: SimScalar) -> u32 {
 /// Test: units ordered to a point an immobile friend occupies fan out round it and settle without
 /// overlap or gridlock. Restated at the switch-over (plan `2026-11-20-contact-solver` WP6,
 /// Amendment 4 item 4, evidence §6.4): the property is judged on the settled clump, not on a
-/// spread at a fixed tick, which measured the legacy pipeline's blocking. Every unit completes
+/// spread at a fixed tick. Every unit completes
 /// its order touching the clump (an edge gap below a quarter of a world unit, the harness's near
 /// pair); the clump wraps round the point (no empty arc of bearings from it of 210° or more: a
 /// unit ordered alone stops where it meets the clump and does not walk round it);

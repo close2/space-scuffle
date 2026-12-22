@@ -50,8 +50,6 @@ pub mod focus;
 pub mod matrix;
 pub mod report;
 pub mod restate;
-pub mod reversal_class;
-pub mod reversal_trace;
 pub mod route;
 pub mod route_clearance;
 pub mod route_groups;

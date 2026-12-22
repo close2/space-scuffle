@@ -1,10 +1,8 @@
-//! The movement phase's shared checks, as data for a pipeline that does its own walking (plan
+//! What a unit does this tick before any walk of its own order is considered (plan
 //! `2026-12-20-cleanroom-movement` Amendment 19, A19-2 and A19-5; B-421).
 //!
 //! # Responsibility
-//! [`SimWorld::shared_motion`] answers, for one actor, what the shipped movement phase's
-//! [`SimWorld::walking_goal`] decides before any route is walked, by calling the same functions in
-//! the same order:
+//! [`SimWorld::shared_motion`] answers, for one actor and in this order:
 //! 1. an action-locked unit (stun, a status that holds it, a cast's finish hold or lock, a
 //!    channel) stands and keeps its orders ([`SharedMotion::Locked`]);
 //! 2. a unit on hold, immobile or channelling casts its front cast or switch once it faces
@@ -16,35 +14,46 @@
 //!    `follow_lost_goal`, B-195); a cast or a mode switch approaches its reach
 //!    (`cast_approach_goal`, `switch_motion`) or starts (`start_cast`: halt, turn, glide, cast).
 //!
-//! Every other case is [`SharedMotion::Order`]: the calling pipeline answers the order by its own
-//! rules (travel, pursuit, follow, stand). [`SimWorld::attempt_prepared_cast`] runs a prepared
-//! cast with the shipped success edits; the shipped phase and the clean-room tick both call it.
+//! Every other case is [`SharedMotion::Order`]: the movement phase answers the order by its own
+//! rules (travel, pursuit, follow, stand).
 //!
 //! # How it fits
-//! The shipped pipelines walk through `walking_goal` itself; the clean-room tick
-//! (`movement::cleanroom::tick`) calls [`SimWorld::shared_motion`] instead of reimplementing the
-//! checks, so a rule changed here changes both. The functions called are those of
-//! `walking_goal`, unchanged, so no shipped golden moves.
+//! The movement phase (`movement::cleanroom::tick`) asks once per unit, walks, and runs the
+//! prepared casts after every unit has decided ([`SimWorld::attempt_prepared_cast`]).
 //!
 //! # Invariants
 //! - Reads the tick-start world only; the answer does not depend on the order actors are asked.
-//! - A glide's end is settled on the shipped terrain as the shipped phase settles it; the
-//!   calling pipeline's own contact and clamp run on it afterwards.
+//! - A glide's end is a step the unit's own terrain test permits; contact and the terrain clamp
+//!   run on it afterwards.
 
-use super::{
-    cast_start, clamp_into_domain, MotionAction, MotionProposal, PreparedCast, WalkGoal, WindUp,
-};
+use super::{cast_facing, cast_start, clamp_into_domain, CastStart, MotionEntry, WindUp};
 use crate::entity::Entity;
-use crate::movement::{MotionPolicy, MovementInvariant, MovementLayer};
+use crate::movement::MovementInvariant;
 use crate::SimWorld;
-use sim_types::{AttackOrigin, EntityId, SimAngle, SimScalar, SimVec2, UnitOrder};
+use sim_types::{AttackOrigin, EntityId, ModeDirection, SimAngle, SimScalar, SimVec2, UnitOrder};
 use std::ops::ControlFlow;
+
+/// A cast's caster, ability index and targets.
+type CastRequest = (EntityId, u8, Option<SimVec2>, Option<EntityId>);
+
+/// A cast prepared before the walks and run after them.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct PreparedCast {
+    request: CastRequest,
+    /// The direction of a mode switch (plan `2026-12-08-liberator-defender-viking-landing`
+    /// D-1); `None` for every other cast.
+    switch: Option<ModeDirection>,
+    /// The bearing a halting caster turns its hull towards just before the attempt, when it
+    /// faces its cast only after this tick's turn (plan `2026-12-14-cast-facing` D-2); `None`
+    /// when it needs no turn. A gliding caster turns with its glide instead.
+    turn: Option<SimAngle>,
+}
 
 /// What the shared checks leave a unit's own walk this tick (module documentation).
 pub(crate) enum SharedMotion {
-    /// No shared check settles the unit: its pipeline answers the front order.
+    /// No check settles the unit: the movement phase answers the front order.
     Order,
-    /// Action-locked: it stands with its orders and pipeline memory untouched.
+    /// Action-locked: it stands with its orders and movement memory untouched.
     Locked,
     /// It stands this tick; a caster turning towards its target asks for `heading`.
     Stand {
@@ -62,18 +71,17 @@ pub(crate) enum SharedMotion {
     /// It casts its front cast or switch after every unit's decision; `glide` is where a
     /// caster that casts while gliding ends its glide, world units.
     Cast {
-        /// The prepared cast, run by [`SimWorld::attempt_prepared_cast`] (boxed: it carries a
-        /// whole motion proposal, the other answers a few scalars).
-        cast: Box<PreparedCast>,
+        /// The prepared cast, run by [`SimWorld::attempt_prepared_cast`].
+        cast: PreparedCast,
         /// The end of the glide it casts in, if it glides.
         glide: Option<SimVec2>,
         /// The facing a gliding caster turns towards while it casts, if any.
         heading: Option<SimAngle>,
     },
     /// A weapon wind-up against `target` holds the unit (`glide` `None`) or lets it glide to
-    /// the given end, world units (a `Slowing` weapon). It stops only a walk: the calling
-    /// pipeline still decides the order (an attacker anchored in range keeps its anchor), then
-    /// replaces any walk by the hold or the glide.
+    /// the given end, world units (a `Slowing` weapon). It stops only a walk: the
+    /// movement phase still decides the order (an attacker anchored in range keeps its anchor),
+    /// then replaces any walk by the hold or the glide.
     WindUp {
         /// The swing's bound target.
         target: EntityId,
@@ -112,12 +120,36 @@ pub(crate) enum SharedWalkKind {
     CastApproach,
 }
 
+impl SharedMotion {
+    /// The glide to `to` or, without one, the stand of a unit whose hull asks for `heading`.
+    fn resting(to: Option<SimVec2>, heading: Option<SimAngle>) -> Self {
+        to.map_or(Self::Stand { heading }, |to| Self::Glide { to, heading })
+    }
+
+    /// A cast from where the caster stands, its hull turned towards `turn` first.
+    fn halted_cast(
+        request: CastRequest,
+        switch: Option<ModeDirection>,
+        turn: Option<SimAngle>,
+    ) -> Self {
+        Self::Cast {
+            cast: PreparedCast {
+                request,
+                switch,
+                turn,
+            },
+            glide: None,
+            heading: None,
+        }
+    }
+}
+
 impl SimWorld {
-    /// The shared checks for `id` this tick (module documentation).
+    /// What `id` does this tick by the shared checks (module documentation).
     ///
     /// # Errors
-    /// A [`MovementInvariant`] of the shared functions (a missing archetype, an arithmetic
-    /// fault, an actor outside its domain where an entry is needed).
+    /// A [`MovementInvariant`] of the checks (a missing archetype, an arithmetic fault, an actor
+    /// outside its domain where an entry is needed).
     pub(crate) fn shared_motion(&self, id: EntityId) -> Result<SharedMotion, MovementInvariant> {
         let actor = self
             .entities
@@ -129,35 +161,25 @@ impl SimWorld {
         if actor.is_action_locked() {
             return Ok(SharedMotion::Locked);
         }
-        let policy =
-            MotionPolicy::resolve(&self.catalog, &self.map, self.stance_research(), actor)?;
         if actor.is_on_hold() || actor.is_immobile || actor.channeling_remaining_ticks > 0 {
-            let mut proposal = MotionProposal::new(actor, policy);
-            return Ok(match self.anchored_front_cast(id, actor, &mut proposal) {
-                Some(MotionAction::DropSwitch) => SharedMotion::DropSwitch,
-                Some(MotionAction::Cast(cast)) => SharedMotion::Cast {
-                    cast: Box::new(cast),
-                    glide: None,
-                    heading: None,
-                },
-                // An anchored unit that does not cast stands, or glides to rest: one merely
-                // holding, and one in a channel into a mode that glides.
-                Some(_) | None => {
-                    if !self.stands_anchored(actor) {
-                        self.coast(self.motion_entry(id)?, actor, &mut proposal)?;
-                    }
-                    glide_of(actor, &proposal)
-                }
-            });
+            let heading = match self.anchored_front_cast(id, actor) {
+                ControlFlow::Break(action) => return Ok(action),
+                ControlFlow::Continue(heading) => heading,
+            };
+            // An anchored unit that does not cast stands, or glides to rest: one merely
+            // holding, and one in a channel into a mode that glides.
+            let glide = if self.stands_anchored(actor) {
+                None
+            } else {
+                self.coast(self.motion_entry(id)?, actor)?
+            };
+            return Ok(SharedMotion::resting(glide, heading));
         }
         let glide = match self.wind_up_motion(actor)? {
-            WindUp::Free => return self.order_motion(actor, policy),
+            WindUp::Free => return self.order_motion(actor),
             WindUp::Hold => None,
             WindUp::Glide(target) => {
-                let entry = self.motion_entry(id)?;
-                let mut proposal = MotionProposal::new(actor, policy);
-                self.glide_through_wind_up(entry, actor, target, &mut proposal)?;
-                (proposal.position != actor.position).then_some(proposal.position)
+                self.glide_through_wind_up(self.motion_entry(id)?, actor, target)?
             }
         };
         let target = match actor.weapon_phase {
@@ -170,8 +192,8 @@ impl SimWorld {
     /// Where `id`'s own motion carries it on this tick, world units, when its order stops it (the
     /// owner's answer to Q0067): with `attacking` in its weapon's band of that target, the glide
     /// cut at the band's edges, none for a weapon that stops its unit without deceleration
-    /// ([`super::Pursuit::stop_to_attack`]); otherwise the coast of a unit whose walk ended.
-    /// `None` when it rests at once.
+    /// (`stop_to_attack`); otherwise the coast of a unit whose walk ended. `None` when it rests at
+    /// once.
     ///
     /// # Errors
     /// As [`Self::shared_motion`].
@@ -188,25 +210,16 @@ impl SimWorld {
                 reason: "movement actor is absent",
             })?;
         let entry = self.motion_entry(id)?;
-        let mut proposal = MotionProposal::new(actor, entry.policy);
-        let target = attacking.and_then(|id| self.entities.get(&id).map(|e| (id, e)));
-        if let Some((target_id, target)) = target {
-            let origin = AttackOrigin::Explicit;
-            if let Some(band) = self.pursuit_band(entry, actor, target, target_id, origin)? {
-                band.stop_to_attack(&self.map, entry, actor, target.position, &mut proposal)
-                    .map_err(|e| super::arithmetic(id, e))?;
-            }
-        } else {
-            self.coast(entry, actor, &mut proposal)?;
+        match attacking.filter(|target| self.entities.contains_key(target)) {
+            Some(target) => self.stop_to_attack(entry, actor, target),
+            None => self.coast(entry, actor),
         }
-        Ok((proposal.position != actor.position).then_some(proposal.position))
     }
 
-    /// Whether the shipped phase would drop `id`'s front switch before it decides (its
-    /// `DropSwitch` loop): a switch its settled stance refuses, at the front of a unit that is
-    /// not action-locked, and, unless anchored, not held by a wind-up (whose gate comes first).
-    /// The clean-room tick pops such orders before any unit decides, so "decide again" reads the
-    /// next order on the same tick.
+    /// Whether `id`'s front switch is dropped before any unit decides: a switch its settled stance
+    /// refuses, at the front of a unit that is not action-locked, and, unless anchored, not held by
+    /// a wind-up (whose gate comes first). The movement phase pops such orders first, so the unit
+    /// decides on its next order on the same tick.
     pub(crate) fn drops_front_switch(&self, id: EntityId) -> bool {
         let Some(actor) = self.entities.get(&id) else {
             return false;
@@ -218,23 +231,87 @@ impl SimWorld {
         anchored || matches!(self.wind_up_motion(actor), Ok(WindUp::Free))
     }
 
-    /// Item 4 of the module documentation: the front order's shared walk or cast.
-    fn order_motion(
+    /// The cast an anchored unit (holding, immobile or channelling) makes of its front order
+    /// (plan `2026-11-09-client-mode-commands` D-6b: a sieged tank told to focus and then, with
+    /// Shift, to unsiege, unsieges once the target is gone): a cast or a mode switch, once no
+    /// channel runs; a switch its settled stance refuses is dropped (plan
+    /// `2026-12-08-liberator-defender-viking-landing` D-1). Continues when it casts nothing, with
+    /// the bearing a caster that does not face its target after this tick's turn stands and turns
+    /// towards (plan `2026-12-14-cast-facing` D-2).
+    fn anchored_front_cast(
+        &self,
+        id: EntityId,
+        actor: &Entity,
+    ) -> ControlFlow<SharedMotion, Option<SimAngle>> {
+        // A committed healer holds; it never casts its order again (plan
+        // `2026-12-16-heal-and-repair` D-4, D-5).
+        if actor.channeling_remaining_ticks > 0 || actor.heals_by_front_order() {
+            return ControlFlow::Continue(None);
+        }
+        if self.front_switch_refused(actor) {
+            return ControlFlow::Break(SharedMotion::DropSwitch);
+        }
+        let (request, switch) = match actor.order_queue.front() {
+            Some(&UnitOrder::CastAbility {
+                ability_index,
+                target_pos,
+                target_entity,
+            }) => ((id, ability_index, target_pos, target_entity), None),
+            Some(&UnitOrder::SwitchMode {
+                ability_index,
+                direction,
+                target,
+            }) => ((id, ability_index, target, None), Some(direction)),
+            _ => return ControlFlow::Continue(None),
+        };
+        match self.turn_to_cast(actor, request, switch) {
+            ControlFlow::Continue(turn) => {
+                ControlFlow::Break(SharedMotion::halted_cast(request, switch, turn))
+            }
+            ControlFlow::Break(bearing) => ControlFlow::Continue(bearing),
+        }
+    }
+
+    /// The turn of a caster that stands (plan `2026-12-14-cast-facing` D-2, §2.2 rule 6):
+    /// continues when it faces its cast after this tick's turn, with the heading it turns to first,
+    /// if any; breaks when it does not, with the bearing it stands and turns towards.
+    fn turn_to_cast(
         &self,
         actor: &Entity,
-        policy: MotionPolicy,
-    ) -> Result<SharedMotion, MovementInvariant> {
-        let walk = |point, brake_short, kind| {
+        (_, ability_index, target_pos, target_entity): CastRequest,
+        switch: Option<ModeDirection>,
+    ) -> ControlFlow<Option<SimAngle>, Option<SimAngle>> {
+        let cast = (ability_index, target_pos, target_entity);
+        let Some(facing) = self.cast_facing_of(actor, cast, switch) else {
+            return ControlFlow::Continue(None);
+        };
+        let (after, faces) =
+            cast_facing::cast_facing(actor.heading, facing, actor.hull_turn_budget);
+        if faces {
+            ControlFlow::Continue((after != actor.heading).then_some(after))
+        } else {
+            ControlFlow::Break(facing.bearing)
+        }
+    }
+
+    /// Item 4 of the module documentation: the front order's shared walk or cast.
+    fn order_motion(&self, actor: &Entity) -> Result<SharedMotion, MovementInvariant> {
+        let walk = |point, kind| {
             SharedMotion::Walk(SharedWalk {
                 point,
-                brake_short,
+                brake_short: Some(SimScalar::ZERO),
                 kind,
+            })
+        };
+        let last_seen = |goal: Option<SimVec2>| {
+            goal.map_or(SharedMotion::Order, |goal| {
+                walk(goal, SharedWalkKind::LastSeen)
             })
         };
         match actor.order_queue.front() {
             Some(_) if actor.has_task_order() => {
                 Ok(actor.task.goal.map_or(SharedMotion::Order, |goal| {
-                    walk(goal, Some(SimScalar::ZERO), SharedWalkKind::TaskLeg)
+                    walk(goal, SharedWalkKind::TaskLeg)
                 }))
             }
             Some(&UnitOrder::AttackTarget { target, origin }) => {
@@ -244,47 +321,14 @@ impl SimWorld {
                     return Ok(SharedMotion::Order);
                 }
                 let entry = self.motion_entry(actor.id)?;
-                Ok(self
-                    .last_seen_goal(entry, actor, target, origin)
-                    .map_or(SharedMotion::Order, |goal| {
-                        walk(goal, Some(SimScalar::ZERO), SharedWalkKind::LastSeen)
-                    }))
+                Ok(last_seen(self.last_seen_goal(entry, actor, target)))
             }
             Some(&UnitOrder::Follow { target, .. }) => {
                 if actor.movement.lost_target_point(target).is_none() {
                     return Ok(SharedMotion::Order);
                 }
                 let entry = self.motion_entry(actor.id)?;
-                Ok(self
-                    .follow_lost_goal(entry, actor, target)
-                    .map_or(SharedMotion::Order, |goal| {
-                        walk(goal, Some(SimScalar::ZERO), SharedWalkKind::LastSeen)
-                    }))
-            }
-            Some(UnitOrder::CastAbility { .. } | UnitOrder::SwitchMode { .. }) => {
-                self.shared_cast_motion(actor, policy)
-            }
-            _ => Ok(SharedMotion::Order),
-        }
-    }
-
-    /// A cast or switch at the front: the shipped `walking_goal` cast branch (`cast_motion`, with
-    /// a committed healer's `healer_motion`, plan `2026-12-16-heal-and-repair` D-5) and
-    /// `switch_motion`, their answers turned into data.
-    fn shared_cast_motion(
-        &self,
-        actor: &Entity,
-        policy: MotionPolicy,
-    ) -> Result<SharedMotion, MovementInvariant> {
-        let entry = self.motion_entry(actor.id)?;
-        let proposal = MotionProposal::new(actor, policy);
-        let flow = match actor.order_queue.front() {
-            Some(&UnitOrder::CastAbility {
-                ability_index,
-                target_pos: _,
-                target_entity,
-            }) if actor.heals_by_front_order() => {
-                self.healer_motion(entry, actor, ability_index, target_entity, proposal)?
+                Ok(last_seen(self.follow_lost_goal(entry, actor, target)))
             }
             Some(&UnitOrder::CastAbility {
                 ability_index,
@@ -292,63 +336,179 @@ impl SimWorld {
                 target_entity,
             }) => {
                 let request = (actor.id, ability_index, target_pos, target_entity);
-                let Some(ability) = self.cast_ability(actor, ability_index) else {
-                    return Ok(SharedMotion::Cast {
-                        cast: Box::new(PreparedCast {
-                            request,
-                            switch: None,
-                            glide: None,
-                            turn: None,
-                        }),
-                        glide: None,
-                        heading: None,
-                    });
-                };
-                if let Some((goal, reach)) =
-                    self.cast_approach_goal(actor, ability, target_pos, target_entity)
-                {
-                    ControlFlow::Continue((
-                        proposal,
-                        WalkGoal {
-                            point: clamp_into_domain(entry.policy, &self.map, goal),
-                            brake_short: (!ability.stops_without_deceleration).then_some(reach),
-                        },
-                    ))
-                } else {
-                    let start =
-                        cast_start(entry, ability).map_err(|e| super::arithmetic(actor.id, e))?;
-                    self.start_cast(entry, actor, (request, None), start, proposal)?
-                }
+                self.cast_motion(self.motion_entry(actor.id)?, actor, request)
             }
             Some(&UnitOrder::SwitchMode {
                 ability_index,
                 direction,
                 target,
-            }) => self.switch_motion(entry, actor, (ability_index, direction, target), proposal)?,
-            _ => return Ok(SharedMotion::Order),
+            }) => {
+                let request = (actor.id, ability_index, target, None);
+                self.switch_motion(self.motion_entry(actor.id)?, actor, request, direction)
+            }
+            _ => Ok(SharedMotion::Order),
+        }
+    }
+
+    /// The motion of a unit whose front order is the cast `request`: a committed healer keeps its
+    /// target in reach rather than casting again ([`Self::healer_motion`]); an effect ability out
+    /// of range walks toward its target first (plan `2026-11-10-spellcaster-mechanics` D-7.1); a
+    /// caster in range casts.
+    fn cast_motion(
+        &self,
+        entry: MotionEntry,
+        actor: &Entity,
+        request: CastRequest,
+    ) -> Result<SharedMotion, MovementInvariant> {
+        let (_, ability_index, target_pos, target_entity) = request;
+        if actor.heals_by_front_order() {
+            return self.healer_motion(entry, actor, ability_index, target_entity);
+        }
+        let Some(ability) = self.cast_ability(actor, ability_index) else {
+            return Ok(SharedMotion::halted_cast(request, None, None));
         };
-        Ok(match flow {
-            ControlFlow::Continue((_, goal)) => SharedMotion::Walk(SharedWalk {
-                point: goal.point,
-                brake_short: goal.brake_short,
-                kind: SharedWalkKind::CastApproach,
-            }),
-            ControlFlow::Break(action) => action_motion(actor, action),
+        if let Some(approach) = self.cast_approach_goal(actor, ability, target_pos, target_entity) {
+            return Ok(self.approach(entry, approach, ability.stops_without_deceleration));
+        }
+        let start = cast_start(entry, ability).map_err(|e| super::arithmetic(actor.id, e))?;
+        self.start_cast(entry, actor, (request, None), start)
+    }
+
+    /// The motion of a committed healer (plan `2026-12-16-heal-and-repair` D-5, 5.0.14
+    /// `ReApproachable`): within the cast range of its target it coasts as an idle unit does
+    /// (gliding on, `AllowMovement`); beyond it, it walks towards the target's position this tick.
+    /// A target gone coasts too: the healing pass ends the healing next.
+    fn healer_motion(
+        &self,
+        entry: MotionEntry,
+        actor: &Entity,
+        ability_index: u8,
+        target_entity: Option<EntityId>,
+    ) -> Result<SharedMotion, MovementInvariant> {
+        let approach = self.cast_ability(actor, ability_index).and_then(|ability| {
+            self.cast_approach_goal(actor, ability, None, target_entity)
+                .map(|goal| (goal, ability.stops_without_deceleration))
+        });
+        Ok(match approach {
+            Some((goal, no_deceleration)) => self.approach(entry, goal, no_deceleration),
+            None => SharedMotion::resting(self.coast(entry, actor)?, None),
         })
     }
 
-    /// Runs a prepared cast with the shipped success edits (plan
-    /// `2026-11-10-spellcaster-mechanics` D-7, `2026-12-14-cast-facing` D-2): a halting caster's
-    /// turn lands first; on success the actor's tick-start position becomes `origin` (where it
-    /// stood before the cast), an air caster's funnel is cleared, and the order is completed (popped, unless a committed
-    /// healing keeps it). A
-    /// refused cast is reported and the order kept. `layer` is the caster's movement layer.
-    pub(crate) fn attempt_prepared_cast(
-        &mut self,
-        cast: &PreparedCast,
-        origin: SimVec2,
-        layer: MovementLayer,
-    ) {
+    /// The motion of a mobile unit whose front order is the mode switch `request` in `direction`
+    /// (plan `2026-12-08-liberator-defender-viking-landing` D-1, D-3): dropped when its settled
+    /// stance refuses it; a switch into a zoned mode first walks until its point is in reach, as a
+    /// targeted cast does; any other waits for rest and is cast where the unit stands, as a mode
+    /// toggle always has.
+    fn switch_motion(
+        &self,
+        entry: MotionEntry,
+        actor: &Entity,
+        request: CastRequest,
+        direction: ModeDirection,
+    ) -> Result<SharedMotion, MovementInvariant> {
+        if self.front_switch_refused(actor) {
+            return Ok(SharedMotion::DropSwitch);
+        }
+        let (_, ability_index, target, _) = request;
+        let Some(ability) = self.cast_ability(actor, ability_index) else {
+            return Ok(SharedMotion::halted_cast(request, Some(direction), None));
+        };
+        let arch = self.catalog.get(actor.unit_type_id);
+        let approach = target
+            .filter(|_| {
+                arch.as_ref().is_ok_and(|arch| {
+                    crate::world::mode_switch::approaches_point(arch, ability_index, direction)
+                })
+            })
+            .and_then(|point| self.switch_approach_goal(actor, ability, point));
+        if let Some(goal) = approach {
+            return Ok(self.approach(entry, goal, ability.stops_without_deceleration));
+        }
+        let mut start = cast_start(entry, ability).map_err(|e| super::arithmetic(actor.id, e))?;
+        // A switch into a mode that glides to rest does not wait for rest (plan
+        // `2026-12-12-sc2-mechanic-gaps` D-6, 5.0.14 `WaitUntilStopped 0`).
+        if start == CastStart::WaitForRest
+            && arch.is_ok_and(|arch| {
+                crate::world::mode_switch::switch_glides(arch, ability_index, direction)
+            })
+        {
+            start = CastStart::CastGliding;
+        }
+        self.start_cast(entry, actor, (request, Some(direction)), start)
+    }
+
+    /// The walk that brings a caster's target in reach: to `goal`, moved into the unit's domain,
+    /// braking to rest `reach` short of it unless the ability stops it without deceleration
+    /// (plan `2026-12-07-ability-no-deceleration` D-2).
+    fn approach(
+        &self,
+        entry: MotionEntry,
+        (goal, reach): (SimVec2, SimScalar),
+        no_deceleration: bool,
+    ) -> SharedMotion {
+        SharedMotion::Walk(SharedWalk {
+            point: clamp_into_domain(entry.policy, &self.map, goal),
+            brake_short: (!no_deceleration).then_some(reach),
+            kind: SharedWalkKind::CastApproach,
+        })
+    }
+
+    /// The motion of a caster on the tick its targeted cast comes in range, by its
+    /// [`CastStart`] (plan `2026-12-07-ability-no-deceleration` D-3): a halt casts with no step;
+    /// a cast while gliding casts and carries the glide; a wait for rest glides and keeps the
+    /// order at the front. The glide is the B-39 glide along the caster's own motion.
+    fn start_cast(
+        &self,
+        entry: MotionEntry,
+        actor: &Entity,
+        (request, switch): (CastRequest, Option<ModeDirection>),
+        start: CastStart,
+    ) -> Result<SharedMotion, MovementInvariant> {
+        if start == CastStart::Halt {
+            // A halting caster turns in place (plan `2026-12-14-cast-facing` D-2): it casts
+            // once the turn brings its target within the arc, else it stands and turns.
+            return Ok(match self.turn_to_cast(actor, request, switch) {
+                ControlFlow::Continue(turn) => SharedMotion::halted_cast(request, switch, turn),
+                ControlFlow::Break(heading) => SharedMotion::Stand { heading },
+            });
+        }
+        let fault = |e| super::arithmetic(entry.id, e);
+        let step = super::glide_step(entry).map_err(fault)?;
+        let glide = super::settle_glide(&self.map, entry, actor, step).map_err(fault)?;
+        // A gliding caster turns towards its target while it glides (Q0220 U-61) and casts on
+        // the first tick it both may and faces (plan `2026-12-14-cast-facing` D-2).
+        let (_, ability_index, target_pos, target_entity) = request;
+        let cast = (ability_index, target_pos, target_entity);
+        let (mut heading, mut faces) = (None, true);
+        if let Some(facing) = self.cast_facing_of(actor, cast, switch) {
+            let budget = cast_facing::glide_budget(entry, actor, glide);
+            let (after, faced) = cast_facing::cast_facing(actor.heading, facing, budget);
+            faces = faced;
+            if after != actor.heading || !faces {
+                heading = facing.bearing;
+            }
+        }
+        if start == CastStart::CastGliding && faces {
+            return Ok(SharedMotion::Cast {
+                cast: PreparedCast {
+                    request,
+                    switch,
+                    turn: None,
+                },
+                glide,
+                heading,
+            });
+        }
+        Ok(SharedMotion::resting(glide, heading))
+    }
+
+    /// Runs a prepared cast and its success edits (plan `2026-11-10-spellcaster-mechanics` D-7,
+    /// `2026-12-14-cast-facing` D-2): a halting caster's turn lands first; on success the actor's
+    /// tick-start position becomes `origin` (where it stood before the cast) and the order is
+    /// completed (popped, unless a committed healing keeps it). A refused cast is reported and the
+    /// order kept.
+    pub(crate) fn attempt_prepared_cast(&mut self, cast: &PreparedCast, origin: SimVec2) {
         let (id, ability, pos, target) = cast.request;
         if let Some(heading) = cast.turn {
             if let Some(actor) = self.entities.get_mut(&id) {
@@ -363,53 +523,12 @@ impl SimWorld {
             Ok(_) => {
                 if let Some(actor) = self.entities.get_mut(&id) {
                     actor.pos_at_tick_start = origin;
-                    if layer == MovementLayer::Air {
-                        actor.current_funnel_waypoints.clear();
-                    }
                     // A committed healing keeps its order (plan `2026-12-16-heal-and-repair`
                     // D-4).
                     actor.complete_cast_order();
                 }
             }
             Err(source) => self.report_movement_invariant(source),
-        }
-    }
-}
-
-/// The data of a finished action of the shipped cast start: a cast (with its glide's end), a
-/// glide, or a stand that turns.
-fn action_motion(actor: &Entity, action: MotionAction) -> SharedMotion {
-    match action {
-        MotionAction::Cast(cast) => {
-            let glide = cast.glide.as_ref().map(|glide| glide.position);
-            let heading = cast
-                .glide
-                .as_ref()
-                .map(|glide| glide.heading)
-                .filter(|&heading| heading != actor.heading);
-            SharedMotion::Cast {
-                cast: Box::new(cast),
-                glide,
-                heading,
-            }
-        }
-        MotionAction::DropSwitch => SharedMotion::DropSwitch,
-        MotionAction::Commit(proposal) => glide_of(actor, &proposal),
-        // The cast branch never pursues or follows; read as the order's own answer.
-        MotionAction::Pursue(..) | MotionAction::Follow(_) => SharedMotion::Order,
-    }
-}
-
-/// A committed proposal of a gate as data: a glide when it moves the unit, else a stand with
-/// the facing it asks for.
-fn glide_of(actor: &Entity, proposal: &MotionProposal) -> SharedMotion {
-    let heading = (proposal.heading != actor.heading).then_some(proposal.heading);
-    if proposal.position == actor.position {
-        SharedMotion::Stand { heading }
-    } else {
-        SharedMotion::Glide {
-            to: proposal.position,
-            heading,
         }
     }
 }

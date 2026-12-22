@@ -1,13 +1,8 @@
 //! # Integration Test: a Pursuer Boxed Below a Cliff-Top Target Steps Round (B-296)
 //!
-//! Plan `docs/plans/2026-11-28-unified-crowd-horizon.md` Amendment 16 (§20), rule `D-H7t`: under
-//! `Horizon`, a body's shadow on a target's engagement ring is kept when the body stands on
-//! ground connected to the ring slot nearest it, not to the target's centre. Before the rule a
-//! ring centred over a plateau read wholly free to the ground units below it, so a ranged
-//! pursuer behind two engaged partners, 0.11 closer together than its disc allows, was aimed
-//! `Straight` at its bearing point between them and stood there, just out of reach, until the
-//! fight ended (battle 41, seeds 4, 7, 16 and 20). §20.5 test 6 lives here; tests 1 to 5 and 7 are
-//! the unit tests of `movement/frontier.rs`.
+//! A ranged pursuer behind two engaged partners, 0.11 closer together than its disc allows, once
+//! aimed at its bearing point between them and stood there, just out of reach, until the fight
+//! ended (battle 41, seeds 4, 7, 16 and 20). It must step round them.
 //!
 //! The scene is battle 41's geometry written out by hand: an air unit holding over a plateau
 //! (no ramp) 3 from its edge, two allied ranged attackers on the low ground at the edge of their
@@ -106,7 +101,7 @@ struct Scene {
 
 /// Builds battle 41's boxed stand (§20.1) round an air target holding over the plateau.
 fn boxed_below_cliff_top_target() -> TestResult<Scene> {
-    let mut world = sim_fixtures::horizon_world(plateau_map()?, 0xA16_0006);
+    let mut world = sim_fixtures::world(plateau_map()?, 0xA16_0006);
     let hydra = world
         .catalog
         .archetypes()
@@ -184,7 +179,7 @@ fn boxed_below_cliff_top_target() -> TestResult<Scene> {
     })
 }
 
-/// Plan Amendment 16 §20.5 test 6 (`D-H7t`, red on `main`): a ranged pursuer boxed below a
+/// B-296: a ranged pursuer boxed below a
 /// cliff-top target between two engaged partners does not stand. Once the target has revealed
 /// itself by striking, the partners and the pursuer are ordered to attack it; over the next
 /// [`WINDOW`] ticks the pursuer never spends [`STAND_TICKS`] contiguous ticks with its target out

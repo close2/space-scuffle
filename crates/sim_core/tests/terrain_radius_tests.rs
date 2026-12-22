@@ -6,14 +6,12 @@
 //! `min(InnerRadius, Radius)`) and other bodies at its collision radius `r`:
 //! - T-1: it rests against a wall at `t` and never goes below `t`, walking or pushed;
 //! - T-2: it routes through a gap that fits `2t` and not `2r`;
-//! - T-3: it rounds a corner nearer than `r` and never nearer than `t`; under the Horizon
-//!   pipeline its corner waypoints keep `t` plus the corner margin from the corner;
+//! - T-3: it rounds a corner nearer than `r` and never nearer than `t`;
 //! - T-4: two such bodies still separate at their full radii;
 //! - T-5: the map-edge domain admits the terrain disc; an air body's domain stays at `r`;
 //! - T-6: a teleport or unload point beside a structure is judged at `t`, occupancy at `r`;
 //! - T-7: a body at more than `t` from a construction site does not block it;
-//! - T-9: the Charge path is tested at `t`;
-//! - T-10: a group lane of the Horizon pipeline is searched at its leader's `t`.
+//! - T-9: the Charge path is tested at `t`.
 //!
 //! T-8 (production exits), T-11 (the contact property) and T-12 (the resolve invariant) are unit
 //! tests in `production/exits.rs`, `movement/contact.rs` and `movement/mod.rs`; T-13 (routes are
@@ -49,8 +47,6 @@ const TOLERANCE: f64 = 1.0 / 64.0;
 /// How near its goal a walking body ends its order, world units: the clean-room pipeline's stop
 /// distance, 0.08, and the contact field's rounding.
 const ARRIVED: f64 = 1.0 / 12.0;
-/// The corner margin of the radius funnel (`sim_map::CORNER_SAFETY_MARGIN`, about 0.05).
-const CORNER_MARGIN: f64 = 0.05;
 
 fn s(value: f64) -> SimScalar {
     SimScalar::from_num(value)
@@ -76,12 +72,6 @@ fn walled(size: u32, wall: impl Fn(u32, u32) -> bool) -> GameMap {
         }
     }
     map
-}
-
-/// A world on `map` with the shipped catalogs under the Horizon pipeline, whose waypoints and
-/// lanes T-3 and T-10 read.
-fn horizon_on(map: GameMap) -> SimWorld {
-    sim_fixtures::horizon_world(map, 0x1B_116)
 }
 
 /// A world on `map` with the shipped catalogs.
@@ -293,43 +283,6 @@ fn a_body_rounds_a_corner_at_its_terrain_radius() {
     assert!(nearest > T - 1.0 / 32.0, "it stays clear: {nearest}");
     let (x, y) = xy(world.entities[&body].position);
     assert!((x - 19.5).hypot(y - 10.5) < ARRIVED, "arrived: {x}, {y}");
-}
-
-/// T-3 under the Horizon pipeline: at the convex corner (16, 16) of a solid south-west quadrant,
-/// a body's corner waypoint lies at its terrain radius plus the route's corner margin from the corner (the radius
-/// funnel's offset, `sim_map::Pathfinder::find_path_with_vision`), nearer than its radius.
-/// Restated for rule `D-H8` (plan `2026-11-28-unified-crowd-horizon` §24.9): the Horizon
-/// pipeline rounds an open corner at `T + m`, and this corner faces open ground (no wall across
-/// within `4T + T`, so `c` is the flood's reach and `m` is the cap `T / 2` = 0.15625); under the
-/// uniform margin it was `T + CORNER_MARGIN`.
-#[test]
-fn corner_waypoints_keep_the_terrain_radius_and_margin() {
-    let mut world = horizon_on(quadrant_map());
-    let kind = slim(&mut world);
-    let body = world
-        .spawn_unit(kind, PlayerId(0), at(10.5, 19.5))
-        .expect("spawn");
-    step_with(
-        &mut world,
-        vec![command(
-            0,
-            vec![body],
-            UnitOrder::Move {
-                target: at(24.5, 6.5),
-            },
-        )],
-    );
-    let route = &world.entities[&body].current_funnel_waypoints;
-    let corner = xy(*route.first().expect("a corner waypoint"));
-    let gap = (corner.0 - 16.0).hypot(corner.1 - 16.0);
-    let open_margin = T / 2.0;
-    assert!(open_margin > CORNER_MARGIN);
-    assert!(
-        (gap - (T + open_margin)).abs() < 1e-4,
-        "corner {corner:?} is {gap} from the vertex, expected {}",
-        T + open_margin
-    );
-    assert!(gap < R, "{gap}");
 }
 
 /// T-4: two slim bodies spawned overlapping on open ground separate to at least the sum of
@@ -587,54 +540,6 @@ fn a_charge_dash_path_is_tested_at_the_terrain_radius() {
             dashed |= world.entities[&dasher].is_attack_dashing();
         }
         assert_eq!(dashed, dashes, "terrain radius {terrain}");
-    }
-}
-
-/// T-10, under the Horizon pipeline: a two-member group whose leader has terrain radius 0.375 takes the slot only its
-/// terrain disc fits as its lane, searched at that radius.
-#[test]
-fn a_group_lane_is_searched_at_its_leaders_terrain_radius() {
-    for (terrain, through) in [(0.375, true), (0.625, false)] {
-        let mut world = horizon_on(slot_map());
-        let kind = slot_body(&mut world, terrain);
-        let members = vec![
-            world
-                .spawn_unit(kind, PlayerId(0), at(6.5, 6.5))
-                .expect("spawn"),
-            world
-                .spawn_unit(kind, PlayerId(0), at(6.5, 8.0))
-                .expect("spawn"),
-        ];
-        step_with(
-            &mut world,
-            vec![command(
-                0,
-                members,
-                UnitOrder::Move {
-                    target: at(18.5, 6.5),
-                },
-            )],
-        );
-        step(&mut world);
-        let lane = world
-            .route_groups()
-            .iter()
-            .find_map(|group| match &group.lane {
-                sim_core::movement::groups::LaneState::Lane(lane) => Some(lane.clone()),
-                _ => None,
-            })
-            .expect("the group has a lane");
-        assert_eq!(lane.radius, s(terrain));
-        let top = lane
-            .polyline
-            .iter()
-            .map(|p| xy(*p).1)
-            .fold(f64::MIN, f64::max);
-        assert_eq!(
-            top < 8.0,
-            through,
-            "terrain radius {terrain}: lane top {top}"
-        );
     }
 }
 

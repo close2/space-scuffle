@@ -486,20 +486,19 @@ fn independently_dead_passenger_leaves_carrier_and_emits_no_pickup_shatter() -> 
 }
 
 #[test]
-fn public_entity_helpers_do_not_advance_cargo_weapon_or_apply_push() -> TestResult {
+fn public_entity_helpers_do_not_advance_a_cargo_weapon() -> TestResult {
     let mut f = Fixture::new()?;
     let passenger = f.spawn(0, 4, 4)?;
     let carrier = f.spawn(0, 24, 24)?;
     f.world.try_load_unit_into_transport(passenger, carrier)?;
     let mut actor = f.world.entities[&passenger].clone();
-    let mut other = f.world.entities[&carrier].clone();
+    let other = &f.world.entities[&carrier];
     actor.weapon_phase = WeaponPhase::Windup {
         target_id: carrier,
         remaining_ticks: 1,
     };
     actor.weapon_cooldown_remaining = 7;
     let before = actor.clone();
-    let other_before = other.clone();
     assert!(!sim_core::step_entity_weapon(
         &mut actor,
         &f.weapon,
@@ -511,14 +510,7 @@ fn public_entity_helpers_do_not_advance_cargo_weapon_or_apply_push() -> TestResu
         sim_core::Mandate::AttackOrder,
     ));
     assert!(!actor.issue_order(UnitOrder::Stop, false)?);
-    sim_core::resolve_push_interaction(
-        &mut actor,
-        &mut other,
-        SimScalar::from_num(-1),
-        SimScalar::from_num(-1),
-    )?;
     assert_eq!(actor, before);
-    assert_eq!(other, other_before);
     assert_eq!(
         f.world
             .compute_entity_flee_destination(passenger, point(5, 4), SimScalar::ONE)?,

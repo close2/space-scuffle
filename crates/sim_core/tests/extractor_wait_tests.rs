@@ -8,7 +8,7 @@
 //! after completion every waiter claims together, whatever the entity order, and the one that
 //! waited longest is granted first; losing the extractor ends the wait with `ExtractorLost` and
 //! keeps the queue; a new order ends the wait for good; a waiting worker is no body to another
-//! unit under `Horizon`; a rally reaches the wait; cargo is delivered first. Each scene runs under
+//! unit; a rally reaches the wait; cargo is delivered first. Each scene runs under
 //! movement order rotations 0, 1 and 7 to the same checksums. An order queued behind the wait
 //! runs after the worker's first delivery (plan `2026-12-03-harvest-yields-to-queued-orders` P-9).
 //!
@@ -25,7 +25,7 @@
 
 use std::error::Error;
 
-use sim_core::catalog::{ContactRules, MovementPipeline, UnitArchetype};
+use sim_core::catalog::UnitArchetype;
 use sim_core::economy::{GameCommandError, GameCommandReceipt, TaskEventKind};
 use sim_core::entity::Cargo;
 use sim_core::SimWorld;
@@ -752,18 +752,6 @@ fn a_new_order_ends_the_wait() -> TestResult {
     Ok(())
 }
 
-/// Switches `world`'s contact phase to `pipeline`.
-fn use_pipeline(world: &mut SimWorld, pipeline: MovementPipeline) -> TestResult {
-    let rules = world.catalog.movement_rules();
-    world
-        .catalog
-        .set_movement_rules(rules.with_contact(ContactRules {
-            pipeline,
-            ..rules.contact()
-        })?);
-    Ok(())
-}
-
 /// How P-6's waiting worker is left before a soldier walks through where it stands.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Stand {
@@ -776,10 +764,9 @@ enum Stand {
 }
 
 /// The positions of the worker and of a soldier of `ME` walking through where it stands, over 60
-/// ticks under `Horizon`, with the worker left as `stand` says.
+/// ticks, with the worker left as `stand` says.
 fn walk_through(stand: Stand) -> Result<Vec<(SimVec2, SimVec2)>, Box<dyn Error>> {
     let mut scene = scene(0, &[point(14.5, 9.5)], false)?;
-    use_pipeline(&mut scene.world, MovementPipeline::Horizon)?;
     let waiter = scene.waiters[0];
     send(&mut scene.world, vec![waiter], GEYSER)?;
     for _ in 0..120 {
@@ -828,7 +815,7 @@ fn walk_through(stand: Stand) -> Result<Vec<(SimVec2, SimVec2)>, Box<dyn Error>>
     Ok(trace)
 }
 
-/// P-6: under `Horizon`, a soldier walks through a waiting worker exactly as it walks where no
+/// P-6: a soldier walks through a waiting worker exactly as it walks where no
 /// worker stands, and the worker is never moved; the same worker stopped there is met.
 #[test]
 fn a_waiting_worker_is_no_body() -> TestResult {

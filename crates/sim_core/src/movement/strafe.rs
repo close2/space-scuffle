@@ -19,7 +19,7 @@
 //!
 //! # Invariants
 //! - The exit is fixed only from tick-start positions: the pursuer's and its target's
-//!   tick-start position ([`SimWorld::pursued_motion`] under the solver pipeline), so the goal
+//!   tick-start position ([`SimWorld::pursued_motion`]), so the goal
 //!   does not depend on the order actors move in.
 //! - A pass ends on the tick its exit lies within the tick's step; the next tick aims at the
 //!   target again. A new order clears the exit with the rest of the order's memory

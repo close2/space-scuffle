@@ -1,4 +1,4 @@
-//! Checked arithmetic shared by local steering, collision and atomic movement proposals.
+//! Checked arithmetic of the movement code.
 //! Wide intermediates preserve representable geometry; no helper mutates world state.
 //! Domain admission validates identities/rates once; data-dependent operations still
 //! return explicit errors when their required final values cannot be represented.
@@ -8,9 +8,6 @@ use sim_types::{PlayerId, SimAngle, SimScalar, SimVec2};
 /// Invalid movement input or a required result outside deterministic Q32.32 range.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum MovementMathError {
-    /// Collision pairs require distinct physical identities.
-    #[error("collision pair repeats the same entity identity")]
-    DuplicateEntity,
     /// A supplied distance/radius is negative or inconsistent with exact geometry.
     #[error("distance/radius is invalid or inconsistent with actor positions")]
     InvalidDistance,
@@ -45,15 +42,11 @@ pub(crate) fn direction(a: SimVec2, b: SimVec2) -> Result<SimVec2, MovementMathE
 
 /// The unit vector of the raw difference `(x, y)` whose Euclidean norm, in raw units, is `norm`
 /// (the floor root of `x² + y²`): each component `(v << 32) / norm` truncated toward zero, or
-/// zero when the norm is at most one raw unit. [`direction`] and the contact solver share it so
-/// that one root serves a pair's distance and its normal.
+/// zero when the norm is at most one raw unit.
 ///
 /// # Errors
 /// A component outside Q32.32, which a true norm never produces.
-pub(crate) fn unit_components(
-    (x, y): (i128, i128),
-    norm: u128,
-) -> Result<SimVec2, MovementMathError> {
+fn unit_components((x, y): (i128, i128), norm: u128) -> Result<SimVec2, MovementMathError> {
     if norm <= u128::from(SimScalar::EPSILON.raw().unsigned_abs()) {
         return Ok(SimVec2::ZERO);
     }
@@ -73,9 +66,9 @@ pub(crate) fn unit_components(
 /// `⌊(value · 2^32) / divisor⌋` for a nonzero `divisor`, exactly.
 // PERFORMANCE RATIONALE:
 // Why: Every normal divides a 97-bit numerator by the norm; a 128-bit division is a software
-// routine (`__divti3`, about 15 % of a 400-unit battle under the contact solver, evidence §5.3).
+// routine (`__divti3`).
 // What: Long division in base 2^16 on 64-bit hardware division when the operands allow it (the
-// norm of any contact or steering pair is far below 2^48 raw units), the 128-bit division
+// norm of any pair of units near each other is far below 2^48 raw units), the 128-bit division
 // otherwise. Long division is exact, so the quotient is bit-identical to the 128-bit one.
 // Trade-off: Three 64-bit divisions and a branch instead of one call.
 fn shifted_quotient(value: u128, divisor: u128) -> u128 {
@@ -94,27 +87,6 @@ fn shifted_quotient(value: u128, divisor: u128) -> u128 {
     }
 }
 
-/// Dot/cross against a raw wide position difference without narrowing that
-/// difference. Steering's unit normal bounds products below 2^98; checked sums
-/// also keep this helper explicit if a future caller supplies an arbitrary vector.
-pub(crate) fn difference_product(
-    vector: SimVec2,
-    end: SimVec2,
-    start: SimVec2,
-    cross: bool,
-) -> Result<i128, MovementMathError> {
-    let x = i128::from(end.x.raw()) - i128::from(start.x.raw());
-    let y = i128::from(end.y.raw()) - i128::from(start.y.raw());
-    let vx = i128::from(vector.x.raw());
-    let vy = i128::from(vector.y.raw());
-    let value = if cross {
-        (vx * y).checked_sub(vy * x)
-    } else {
-        (vx * x).checked_add(vy * y)
-    };
-    value.ok_or(MovementMathError::Unrepresentable)
-}
-
 pub(crate) fn checked_vec_add(a: SimVec2, b: SimVec2) -> Result<SimVec2, MovementMathError> {
     Ok(SimVec2::new(
         a.x.checked_add(b.x)
@@ -131,22 +103,11 @@ pub(crate) fn checked_vec_sub(a: SimVec2, b: SimVec2) -> Result<SimVec2, Movemen
             .ok_or(MovementMathError::Unrepresentable)?,
     ))
 }
-pub(crate) fn checked_vec_neg(a: SimVec2) -> Result<SimVec2, MovementMathError> {
-    checked_vec_sub(SimVec2::ZERO, a)
-}
 pub(crate) fn checked_vec_scale(a: SimVec2, s: SimScalar) -> Result<SimVec2, MovementMathError> {
     Ok(SimVec2::new(
         a.x.checked_mul(s)
             .ok_or(MovementMathError::Unrepresentable)?,
         a.y.checked_mul(s)
-            .ok_or(MovementMathError::Unrepresentable)?,
-    ))
-}
-pub(crate) fn checked_vec_div(a: SimVec2, s: SimScalar) -> Result<SimVec2, MovementMathError> {
-    Ok(SimVec2::new(
-        a.x.checked_div(s)
-            .ok_or(MovementMathError::Unrepresentable)?,
-        a.y.checked_div(s)
             .ok_or(MovementMathError::Unrepresentable)?,
     ))
 }
@@ -264,26 +225,12 @@ fn raw_norm(a: SimVec2, b: SimVec2) -> u128 {
     low
 }
 
-/// Exact fixed-point inverse-sine `arcsin(clamp(num / den, 0, 1))` in binary angle units
-/// (`0..=16_384`, where `16_384` is 90°).
-///
-/// Uses `u128::isqrt` on `den² - num²` followed by [`SimAngle::atan2`], avoiding floating-point
-/// instructions and division overflow across the entire positive `SimScalar` range.
-///
-/// # Errors
-/// [`MovementMathError::Unrepresentable`] if the adjacent cathetus exceeds `i64::MAX`.
-pub(crate) fn asin_half_angle(num: SimScalar, den: SimScalar) -> Result<u16, MovementMathError> {
-    if num <= SimScalar::ZERO {
-        return Ok(0);
-    }
-    if den <= SimScalar::ZERO || num >= den {
-        return Ok(SimAngle::DEG_90.raw());
-    }
-    let n = u128::from(num.raw().unsigned_abs());
-    let d = u128::from(den.raw().unsigned_abs());
-    let adj_raw =
-        i64::try_from((d * d - n * n).isqrt()).map_err(|_| MovementMathError::Unrepresentable)?;
-    Ok(SimAngle::atan2(num, SimScalar::from_raw(adj_raw)).raw())
+/// The bearing of `point` from `centre`.
+pub(crate) fn angle_from(centre: SimVec2, point: SimVec2) -> SimAngle {
+    SimAngle::atan2(
+        point.y.saturating_sub(centre.y),
+        point.x.saturating_sub(centre.x),
+    )
 }
 
 #[cfg(test)]
@@ -331,35 +278,6 @@ mod tests {
             ),
             Ok(SimVec2::X_AXIS)
         );
-        Ok(())
-    }
-
-    #[test]
-    fn asin_half_angle_is_monotonic_and_matches_sine_lut() -> Result<(), MovementMathError> {
-        assert_eq!(asin_half_angle(SimScalar::ZERO, SimScalar::ONE)?, 0);
-        assert_eq!(asin_half_angle(SimScalar::from_num(-1), SimScalar::ONE)?, 0);
-        assert_eq!(
-            asin_half_angle(SimScalar::ONE, SimScalar::ONE)?,
-            SimAngle::DEG_90.raw()
-        );
-        assert_eq!(
-            asin_half_angle(SimScalar::from_num(3), SimScalar::from_num(2))?,
-            SimAngle::DEG_90.raw()
-        );
-        let den = SimScalar::from_num(10);
-        let mut prev = 0_u16;
-        for step in 0..=1_000_i32 {
-            let num = SimScalar::from_num(step) / 100;
-            let angle = asin_half_angle(num, den)?;
-            assert!(angle >= prev, "step {step}: {angle} < {prev}");
-            prev = angle;
-            let reconstructed = SimAngle::from_raw(angle).sin() * den;
-            let diff = (reconstructed - num).abs();
-            assert!(
-                diff <= SimScalar::from_raw(1_i64 << 22),
-                "step {step}: angle {angle}, diff {diff:?}"
-            );
-        }
         Ok(())
     }
 

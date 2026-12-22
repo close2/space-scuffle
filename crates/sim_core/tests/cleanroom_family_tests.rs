@@ -22,7 +22,6 @@
 mod cleanroom_family;
 
 use cleanroom_family::play_family;
-use sim_core::catalog::MovementPipeline;
 use sim_fixtures::harness::cleanroom::run::{complete, FamilySummary, SceneResult};
 use sim_fixtures::harness::cleanroom::run_set;
 use sim_fixtures::harness::cleanroom::sets::{dev, tricky};
@@ -38,7 +37,7 @@ const PROTOTYPE_DEV_SURROUND: (f64, f64) = (58.0, 9.3);
 fn play(
     cases: &[sim_fixtures::harness::cleanroom::sets::Case],
 ) -> Result<Vec<SceneResult>, Box<dyn Error>> {
-    let options = RunOptions::with_pipeline(MovementPipeline::Cleanroom)?;
+    let options = RunOptions::default();
     Ok(run_set(cases, 4, &options)?)
 }
 
@@ -127,9 +126,11 @@ fn t_chase_counts_no_push() -> TestResult {
         .collect();
     assert!(!cases.is_empty(), "t_chase is in the adversarial list");
     for (locomotion, split) in [(false, false), (true, false), (true, true)] {
-        let mut options = RunOptions::with_pipeline(MovementPipeline::Cleanroom)?;
-        options.cleanroom_locomotion = locomotion;
-        options.cleanroom_terrain_split = split;
+        let options = RunOptions {
+            cleanroom_locomotion: locomotion,
+            cleanroom_terrain_split: split,
+            ..RunOptions::default()
+        };
         for r in run_set(&cases, 4, &options)? {
             let events = &r.row.pushed_out_events;
             assert_eq!(

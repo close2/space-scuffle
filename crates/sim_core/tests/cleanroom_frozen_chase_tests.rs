@@ -1,13 +1,12 @@
-//! # Integration Test: B-400's frozen leashed chase re-measured under `Cleanroom` (WP-C8c)
+//! # Integration Test: B-400's frozen leashed chase (WP-C8c)
 //!
 //! # Responsibility
 //! Plan `2026-12-20-cleanroom-movement` Amendment 24 (c), "Superseded rows", for `DESIGN.md`
-//! §4 B-400: under `Horizon` an automatic chase whose target's ring lies beyond the 21-unit
+//! §4 B-400: under the deleted polar-horizon movement an automatic chase whose target's ring lies beyond the 21-unit
 //! acquire leash stands holding its attack order, neither walked on to the leash nor given up
 //! (21 walkers in 9 of 200 idle `enemy-press` scenes, 55–460 ticks). This file plays the row's
 //! own reproduction, the first 200 development scenes of the movement harness's `enemy-press`
-//! family in the idle stance, under `Horizon` (the control, which must still show the defect)
-//! and under `Cleanroom`, and counts the frozen chases. It is a measurement (about 18 minutes in
+//! family in the idle stance, and counts the frozen chases. It is a measurement (about 18 minutes in
 //! release, run by WP-C8c's queued run), not a gate test: its meter has no open-ring condition,
 //! so it reads more than the row's classifier did (evidence §C8c.4).
 //!
@@ -25,7 +24,6 @@
 
 use std::collections::BTreeMap;
 
-use sim_core::catalog::MovementPipeline;
 use sim_core::SimWorld;
 use sim_fixtures::harness::corpus::generate;
 use sim_fixtures::harness::{build_world, opening_commands, Family, RunOptions};
@@ -39,7 +37,7 @@ type TestResult = Result<(), Box<dyn std::error::Error>>;
 const FROZEN_TICKS: u32 = 55;
 
 /// Centre distance to its target, world units, beyond which a standing chaser is not one of the
-/// attackers packed round that target (traced: under `Cleanroom` in scene 114 the standing
+/// attackers packed round that target (traced: in scene 114 the standing
 /// chasers touch friends 0.8 to 3.0 from their target, a full ring three rows deep).
 const RING_DEPTH: i32 = 3;
 
@@ -129,14 +127,12 @@ fn scene_frozen(
 /// longest episode in ticks).
 type Measured = (u32, Vec<u64>, u32, u32);
 
-/// Plays `seeds` (idle scenes only) under `pipeline`. Returns (idle scenes, scenes with a
-/// frozen chase and their seeds, frozen units, longest episode in ticks).
+/// Plays `seeds` (idle scenes only). Returns [`Measured`].
 fn frozen_chases(
-    pipeline: MovementPipeline,
     seeds: impl IntoIterator<Item = u64>,
     idle_wanted: u32,
 ) -> Result<Measured, Box<dyn std::error::Error>> {
-    let options = RunOptions::with_pipeline(pipeline)?;
+    let options = RunOptions::default();
     let (mut idle, mut scenes, mut units, mut longest) = (0, Vec::new(), 0, 0);
     for seed in seeds {
         if idle == idle_wanted {
@@ -156,18 +152,16 @@ fn frozen_chases(
 }
 
 /// B-400's reproduction, measured once for the evidence (plan Amendment 24, WP-C8c): the first
-/// 200 idle `enemy-press` development scenes (the row's set) under `Horizon` and `Cleanroom`.
-/// About ten minutes in release, so it is run by WP-C8c's measurement, not by the gate.
+/// 200 idle `enemy-press` development scenes (the row's set). About
+/// ten minutes in release, so it is run by hand, not by the gate.
 #[test]
-#[ignore = "WP-C8c measurement (about ten minutes in release); the gate runs the scenes test below"]
+#[ignore = "WP-C8c measurement (about ten minutes in release); run by hand"]
 fn frozen_chases_in_the_first_200_idle_enemy_press_scenes() -> TestResult {
-    for pipeline in [MovementPipeline::Horizon, MovementPipeline::Cleanroom] {
-        let (idle, scenes, units, longest) = frozen_chases(pipeline, 1..=2000, 200)?;
-        eprintln!(
-            "{pipeline:?}: {idle} idle scenes, {units} frozen chases in {} scenes {scenes:?}, \
-             longest {longest} ticks",
-            scenes.len()
-        );
-    }
+    let (idle, scenes, units, longest) = frozen_chases(1..=2000, 200)?;
+    eprintln!(
+        "{idle} idle scenes, {units} frozen chases in {} scenes {scenes:?}, \
+         longest {longest} ticks",
+        scenes.len()
+    );
     Ok(())
 }

@@ -25,7 +25,6 @@
 //! - No harness seed is played other than the development set's (and the scene seeds of the
 //!   generated corner scenes, which draw nothing).
 
-use sim_core::catalog::MovementPipeline;
 use sim_core::entity::WeaponPhase;
 use sim_core::SimWorld;
 use sim_fixtures::harness::cleanroom::run::run_scene;
@@ -131,7 +130,7 @@ fn corner_scene(dx: i64, dy: i64) -> Scene {
 
 #[test]
 fn t_f5_units_pushed_into_a_concave_corner_never_penetrate_terrain() -> TestResult {
-    let options = RunOptions::with_pipeline(MovementPipeline::Cleanroom)?;
+    let options = RunOptions::default();
     let mut worst: f64 = 0.0;
     for dy in 0..16 {
         for dx in 0..16 {
@@ -155,7 +154,7 @@ fn a_rotated_processing_order_plays_a_choke_identically() -> TestResult {
         .filter(|(name, _)| *name == "choke")
         .take(1)
         .collect();
-    let shipped = RunOptions::with_pipeline(MovementPipeline::Cleanroom)?;
+    let shipped = RunOptions::default();
     let rotated = RunOptions {
         order_rotation: 7,
         ..shipped

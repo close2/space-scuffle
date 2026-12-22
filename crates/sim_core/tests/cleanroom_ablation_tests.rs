@@ -2,8 +2,8 @@
 //! deferred to WP-C5b by Amendment 10, A10-10; results in Amendment 14).
 //!
 //! # Responsibility
-//! For each field of the `cleanroom` rules section, plays the development set's families under
-//! `MovementPipeline::Cleanroom` twice — the shipped value and the field's ablation value — and
+//! For each field of the `cleanroom` rules section, plays the development set's families
+//! twice — the shipped value and the field's ablation value — and
 //! asserts the direction of the effect the prototype measured (`tools/prototypes/movement/
 //! ABLATIONS.md`, rows `soft0`, `rigidAnchored`, `look1_5`/`look6`). The directions were
 //! pre-registered before the first run and nothing was tuned afterwards (owner rule Q0162):
@@ -29,7 +29,7 @@
 //! # Invariants
 //! - Development set only: no validation, test or held-out seed is played.
 
-use sim_core::catalog::{CleanroomRules, CleanroomRulesFile, MovementPipeline};
+use sim_core::catalog::{CleanroomRules, CleanroomRulesFile};
 use sim_fixtures::harness::cleanroom::run::{summary, FamilySummary};
 use sim_fixtures::harness::cleanroom::run_set;
 use sim_fixtures::harness::cleanroom::sets::dev;
@@ -55,7 +55,7 @@ fn families(
     file: CleanroomRulesFile,
     names: &[&str],
 ) -> Result<Vec<FamilySummary>, Box<dyn Error>> {
-    let mut options = RunOptions::with_pipeline(MovementPipeline::Cleanroom)?;
+    let mut options = RunOptions::default();
     options.rules = options
         .rules
         .with_cleanroom(CleanroomRules::from_file(file)?);

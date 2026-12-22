@@ -2,8 +2,7 @@
 //! `2026-12-20-cleanroom-movement` §2.2 "Per-unit state", WP-C2).
 //!
 //! # Responsibility
-//! Owns [`CleanroomMemory`], the state a unit carries from one tick to the next under
-//! `MovementPipeline::Cleanroom`: the intent layer's mode (CR-§3.2), the steering layer's
+//! Owns [`CleanroomMemory`], the state a unit carries from one tick to the next: the intent layer's mode (CR-§3.2), the steering layer's
 //! commitment (side, episode origin, wall-forced flips and boxed time, CR-§3.3), the trap
 //! back-off, the latched unreachable wait, the retarget clock, the assigned melee place, the
 //! stall counter, the travel goal and group, the two follow inputs the next tick's snapshot reads
@@ -13,9 +12,8 @@
 //!
 //! # How it fits
 //! Every entity is created with [`CleanroomMemory::default`] (mode idle, nothing committed,
-//! nothing assigned); the other pipelines never read or write it, so it stays default under
-//! them and adds only constant bytes to their checksums. The layers that write it arrive in
-//! WP-C5 (steer) and WP-C7 (intent); this module defines the data and its encoding only.
+//! nothing assigned); the steering, intent and contact layers write it. This module defines the
+//! data and its encoding only.
 //! It is **pure**: no `SimWorld`, `Entity` or catalog (plan §2.3).
 //!
 //! # Units

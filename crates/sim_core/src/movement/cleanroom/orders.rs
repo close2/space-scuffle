@@ -189,6 +189,9 @@ pub struct WeaponBand {
     pub nearest: SimScalar,
     /// Whether it is a melee weapon (5.0.14 `Options Melee`, `WeaponSpec::melee`).
     pub melee: bool,
+    /// Whether it stops its unit without deceleration (5.0.14 `NoDeceleration`; plan
+    /// `2026-12-03-slowing-and-no-deceleration` D-3).
+    pub stops_without_deceleration: bool,
 }
 
 /// The weapon band of `id` against `target`: the weapon its stance (siege or mode weapon, else the
@@ -240,6 +243,7 @@ pub fn weapon_band(
             SimScalar::ZERO
         },
         melee: weapon.melee,
+        stops_without_deceleration: weapon.stops_without_deceleration,
     }))
 }
 

@@ -8,8 +8,8 @@ use sim_core::{SimCoreError, SimWorld, UnitCatalog, UpgradeCatalog};
 use sim_map::{CliffLevel, GameMap, MapCell};
 use sim_types::{
     AbilityEffectSpec, AbilitySpec, AbilityTargetKind, EntityId, MoverType, OverclockSpec,
-    PlayerCommand, PlayerId, PlayerSlot, ShapeKind, SimScalar, SimVec2, Tick, TickBundle,
-    UnitOrder, UnitStatDeltas, UnitTypeId, UpgradeEffect,
+    PlayerId, PlayerSlot, ShapeKind, SimScalar, SimVec2, UnitOrder, UnitStatDeltas, UnitTypeId,
+    UpgradeEffect,
 };
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 struct Fixture {
@@ -122,40 +122,6 @@ fn but_for_pipeline_clocks(
     let mut entity = entity.clone();
     entity.cleanroom = before.cleanroom;
     entity
-}
-
-/// On `Horizon`: the clean-room route lattice refuses a map side above 1,024 cells, on which no
-/// squared distance leaves Q32.32.
-#[test]
-fn real_long_air_command_advances_without_squared_intermediate_overflow() -> TestResult {
-    let mut f = Fixture::new(60_000, 4)?;
-    on_pipeline(&mut f, sim_core::catalog::MovementPipeline::Horizon)?;
-    let id = f.spawn(f.air, point(2, 2))?;
-    let input = TickBundle {
-        tick: Tick(0),
-        commands: vec![PlayerCommand {
-            player_id: PlayerId(0),
-            entities: vec![id],
-            order: UnitOrder::Move {
-                target: point(50_002, 2),
-            },
-            queue: false,
-        }],
-        state_checksum: None,
-    };
-    f.world.step(&input);
-    assert!(f.world.movement_outcomes()[0].result.is_ok());
-    assert_eq!(
-        f.world.entities[&id].position,
-        SimVec2::new(SimScalar::from_num(2.125), SimScalar::from_num(2))
-    );
-    assert!(
-        f.world.diagnostics().is_empty(),
-        "{:?}",
-        f.world.diagnostics()
-    );
-    f.world.validate_supply_ledger()?;
-    Ok(())
 }
 
 #[test]
@@ -447,62 +413,6 @@ fn authored_negative_speed_is_rejected_while_zero_is_valid() -> TestResult {
 }
 
 #[test]
-fn public_steering_handles_extreme_directions_and_wide_obstacle_thresholds() -> TestResult {
-    use sim_core::steering::{
-        check_cluster_arrival_except, compute_concave_arc_steering, compute_unified_local_steering,
-        SteeringObstacle,
-    };
-    let min = SimScalar::from_raw(i64::MIN);
-    let max = SimScalar::MAX;
-    let lower = SimVec2::new(min, min);
-    let upper = SimVec2::new(max, max);
-    let direct =
-        compute_unified_local_steering(EntityId(1), lower, SimScalar::ONE, upper, None, &[])?;
-    assert!(direct.x > SimScalar::ZERO && direct.x < SimScalar::ONE);
-    assert_eq!(direct.x, direct.y);
-    let left = compute_concave_arc_steering(lower, upper, true, true)?;
-    assert_eq!(left, SimVec2::new(-direct.y, direct.x));
-    assert_eq!(
-        compute_concave_arc_steering(lower, upper, true, false)?,
-        -left
-    );
-    assert_eq!(
-        compute_concave_arc_steering(lower, upper, false, true)?,
-        SimVec2::ZERO
-    );
-    let start = SimVec2::new(min, SimScalar::ZERO);
-    let end = SimVec2::new(max, SimScalar::ZERO);
-    let obstacle = SteeringObstacle {
-        settled_on: Some(end),
-        ..SteeringObstacle::new(EntityId(2), end, max, SimVec2::ZERO)
-    };
-    // Radius sum plus the existing lookahead exceeds one scalar, and the raw
-    // obstacle difference exceeds i64. Both comparison and direction are valid.
-    let detour = compute_unified_local_steering(EntityId(1), start, max, end, None, &[obstacle])?;
-    assert!(detour.x > SimScalar::ZERO);
-    assert!(check_cluster_arrival_except(
-        Some(EntityId(1)),
-        start,
-        max,
-        end,
-        &[obstacle]
-    )?);
-    let invalid = SteeringObstacle {
-        radius: SimScalar::ZERO,
-        ..obstacle
-    };
-    assert_eq!(
-        compute_unified_local_steering(EntityId(1), start, max, end, None, &[invalid]),
-        Err(MovementMathError::InvalidDistance)
-    );
-    assert_eq!(
-        check_cluster_arrival_except(Some(EntityId(1)), start, max, end, &[obstacle, invalid]),
-        Err(MovementMathError::InvalidDistance)
-    );
-    Ok(())
-}
-
-#[test]
 fn widened_blink_and_flee_queries_preserve_exact_admission_and_payments() -> TestResult {
     let mut f = Fixture::new(60_000, 4)?;
     f.world.catalog.get_mut(f.air)?.abilities = vec![AbilitySpec {
@@ -559,75 +469,6 @@ fn widened_blink_and_flee_queries_preserve_exact_admission_and_payments() -> Tes
     );
     assert_eq!(f.world.entities[&id], before);
     assert_eq!(f.world.diagnostics(), []);
-    Ok(())
-}
-
-/// The world of `f` on `pipeline` (plan `2026-11-20-contact-solver` WP6: the solver is the
-/// default, and a test of the legacy collision pass names the legacy pipeline until WP7).
-fn on_pipeline(f: &mut Fixture, pipeline: sim_core::catalog::MovementPipeline) -> TestResult {
-    let rules = f.world.catalog.movement_rules();
-    f.world
-        .catalog
-        .set_movement_rules(rules.with_contact(sim_core::catalog::ContactRules {
-            pipeline,
-            ..rules.contact()
-        })?);
-    Ok(())
-}
-
-#[test]
-fn late_collision_pose_failure_preserves_actor_and_keeps_valid_neighbor_work() -> TestResult {
-    let mut f = Fixture::new(32, 32)?;
-    on_pipeline(&mut f, sim_core::catalog::MovementPipeline::Legacy)?;
-    let a = f.spawn(f.air, point(8, 8))?;
-    let b = f.spawn(
-        f.air,
-        SimVec2::new(SimScalar::from_num(8.5), SimScalar::from_num(8)),
-    )?;
-    f.world
-        .entities
-        .get_mut(&a)
-        .ok_or("actor")?
-        .pos_at_tick_start = SimVec2::new(SimScalar::from_raw(i64::MIN), SimScalar::ZERO);
-    let before = f.world.entities[&a].clone();
-    let neighbor = f.world.entities[&b].position;
-    f.world.resolve_collisions_and_push();
-    assert_eq!(f.world.entities[&a], before);
-    assert_ne!(f.world.entities[&b].position, neighbor);
-    assert!(f.world.diagnostics().iter().any(|d|matches!(d,sim_core::SimulationDiagnostic::MovementInvariant{source:MovementInvariant::Arithmetic{entity,operation:"collision application",source:MovementMathError::Unrepresentable},..}if *entity==a)));
-    f.world.validate_supply_ledger()?;
-    Ok(())
-}
-
-/// The solver pipeline's form (WP6): a body whose tick-start position lies off the map is not
-/// moved (its terrain step refuses every correction from there), and its neighbour's contact is
-/// still resolved. No arithmetic fails, so no diagnostic is raised.
-#[test]
-fn an_off_map_tick_start_keeps_the_body_and_the_solver_resolves_its_neighbour() -> TestResult {
-    for pipeline in [
-        sim_core::catalog::MovementPipeline::Solver,
-        sim_core::catalog::MovementPipeline::Horizon,
-    ] {
-        let mut f = Fixture::new(32, 32)?;
-        on_pipeline(&mut f, pipeline)?;
-        let a = f.spawn(f.air, point(8, 8))?;
-        let b = f.spawn(
-            f.air,
-            SimVec2::new(SimScalar::from_num(8.5), SimScalar::from_num(8)),
-        )?;
-        f.world
-            .entities
-            .get_mut(&a)
-            .ok_or("actor")?
-            .pos_at_tick_start = SimVec2::new(SimScalar::from_raw(i64::MIN), SimScalar::ZERO);
-        let before = f.world.entities[&a].clone();
-        let neighbor = f.world.entities[&b].position;
-        f.world.resolve_collisions_and_push();
-        assert_eq!(f.world.entities[&a], before, "{pipeline:?}");
-        assert_ne!(f.world.entities[&b].position, neighbor, "{pipeline:?}");
-        assert!(f.world.diagnostics().is_empty(), "{pipeline:?}");
-        f.world.validate_supply_ledger()?;
-    }
     Ok(())
 }
 
@@ -782,100 +623,31 @@ fn direct_ability_missing_archetype_is_diagnosed_without_mutation() -> TestResul
     Ok(())
 }
 
-#[test]
-fn lookahead_and_arrival_thresholds_are_exact_at_their_boundaries() -> TestResult {
-    use sim_core::steering::{
-        check_cluster_arrival_except, compute_unified_local_steering, SteeringObstacle,
-    };
-    // The named constants are exact rationals: 0.35 and 0.15 world units.
-    let lookahead = SimScalar::from_raw((35_i64 << 32) / 100);
-    let touch_margin = SimScalar::from_raw((15_i64 << 32) / 100);
-    let inside = SteeringObstacle::new(
-        EntityId(2),
-        SimVec2::new(
-            SimScalar::ONE + lookahead / SimScalar::from_num(2),
-            SimScalar::ZERO,
-        ),
-        SimScalar::HALF,
-        SimVec2::ZERO,
-    );
-    let deflected = compute_unified_local_steering(
-        EntityId(1),
-        SimVec2::ZERO,
-        SimScalar::HALF,
-        point(8, 0),
-        None,
-        &[inside],
-    )?;
-    assert!(
-        deflected.y < SimScalar::ZERO,
-        "dead ahead passes on the right"
-    );
-    let at_boundary = SteeringObstacle {
-        pos: SimVec2::new(SimScalar::ONE + lookahead, SimScalar::ZERO),
-        ..inside
-    };
-    assert_eq!(
-        compute_unified_local_steering(
-            EntityId(1),
-            SimVec2::ZERO,
-            SimScalar::HALF,
-            point(8, 0),
-            None,
-            &[at_boundary]
-        )?,
-        SimVec2::X_AXIS,
-        "influence fades to nothing exactly at the lookahead"
-    );
-    let settled_point = SimVec2::new(SimScalar::ONE + touch_margin, SimScalar::ZERO);
-    let settled = SteeringObstacle {
-        pos: settled_point,
-        settled_on: Some(settled_point),
-        ..inside
-    };
-    assert!(check_cluster_arrival_except(
-        Some(EntityId(1)),
-        SimVec2::ZERO,
-        SimScalar::HALF,
-        settled.pos,
-        &[settled]
-    )?);
-    let outside_point = settled.pos + SimVec2::new(SimScalar::EPSILON, SimScalar::ZERO);
-    let outside = SteeringObstacle {
-        pos: outside_point,
-        settled_on: Some(outside_point),
-        ..settled
-    };
-    assert!(!check_cluster_arrival_except(
-        Some(EntityId(1)),
-        SimVec2::ZERO,
-        SimScalar::HALF,
-        outside.pos,
-        &[outside]
-    )?);
-    Ok(())
+/// One whole tick without commands: the contact phase settles the velocity the movement phase left.
+fn tick(world: &mut SimWorld) {
+    world.step(&sim_types::TickBundle {
+        tick: sim_types::Tick(world.current_tick),
+        commands: Vec::new(),
+        state_checksum: None,
+    });
 }
 
-/// On `Horizon`, whose pursuit ended an attack without touching the clip; the clean-room
-/// pipeline writes the clip with every motion (B-440).
+/// An attack order on a target that does not exist ends at once: the attacker stays where it is, at
+/// rest, with no order left, and shows its idle clip.
 #[test]
-fn unavailable_pursuit_preserves_legacy_animation_until_next_normal_phase() -> TestResult {
+fn an_attack_on_a_missing_target_ends_at_rest() -> TestResult {
     let mut f = Fixture::new(32, 32)?;
-    on_pipeline(&mut f, sim_core::catalog::MovementPipeline::Horizon)?;
     let id = f.spawn(f.air, point(8, 8))?;
     let actor = f.world.entities.get_mut(&id).ok_or("actor")?;
     assert!(actor.issue_order(UnitOrder::attack(EntityId(u32::MAX)), false)?);
     actor.current_anim = sim_types::AnimState::Walk;
     actor.velocity = SimVec2::X_AXIS;
-    actor.current_funnel_waypoints = vec![point(10, 10)];
-    f.world.step_movement_and_steering();
+    tick(&mut f.world);
     let actor = &f.world.entities[&id];
     assert_eq!(actor.position, point(8, 8));
     assert_eq!(actor.velocity, SimVec2::ZERO);
-    assert_eq!(actor.current_anim, sim_types::AnimState::Walk);
     assert_eq!(actor.order_queue.len(), 0);
-    assert_eq!(actor.current_funnel_waypoints.len(), 0);
-    f.world.step_movement_and_steering();
+    tick(&mut f.world);
     assert_eq!(
         f.world.entities[&id].current_anim,
         sim_types::AnimState::Idle

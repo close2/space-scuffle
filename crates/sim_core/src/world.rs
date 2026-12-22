@@ -11,9 +11,6 @@
 //! 2. Entity iteration order is strictly sorted by `EntityId` to guarantee identical checksums.
 //! 3. Simulation ticks run at an invariant rate of 25 Hz (40 ms per tick).
 //! 4. Zero engine / GPU dependencies; compiles cleanly in headless CI.
-//! 5. The pathfinder's corner rule is the catalog's (`ContactRules::corner_rule`, rule `D-H8`)
-//!    from construction and from the start of every tick: `Solver` and `Legacy` worlds always
-//!    route with the uniform corner margin.
 //!
 //! ## Module layout
 //! This file owns the [`SimWorld`] state, its construction, spawning and the tick sequence.
@@ -61,7 +58,7 @@ use crate::checksum::compute_simulation_checksum;
 use crate::combat::TargetPriorityKey;
 use crate::entity::{ActiveProjectile, Entity};
 use crate::error::{SimCoreError, SimResult};
-use crate::steering::{SpatialHashGrid, SPATIAL_CELL_SIZE};
+use crate::spatial_hash::{SpatialHashGrid, SPATIAL_CELL_SIZE};
 use crate::upgrades::UpgradeCatalog;
 use crate::weapon_timing::SimulationDiagnostic;
 use rand::SeedableRng;
@@ -255,10 +252,7 @@ impl SimWorld {
         let resource_lines = crate::economy::ResourceLines::new(map.resources().len());
         // Plan `2026-12-10-cliff-walkers-and-jumpers` D-3: a mesh for ground and for every cliff
         // step of the catalog; the meshes are derived and unhashed.
-        let mut pathfinder = Pathfinder::with_classes(&map, &catalog.terrain_classes());
-        // Rule D-H8 (plan `2026-11-28-unified-crowd-horizon` §24.5): the catalog's corner rule,
-        // here and again at the start of every tick ([`Self::sync_corner_rule`]).
-        pathfinder.set_corner_rule(catalog.movement_rules().contact().corner_rule());
+        let pathfinder = Pathfinder::with_classes(&map, &catalog.terrain_classes());
         let spatial_hash = SpatialHashGrid::new(width as usize, height as usize, SPATIAL_CELL_SIZE);
 
         let vision_maps = PerPlayer::from_fn(|_| {
@@ -501,7 +495,6 @@ impl SimWorld {
         self.production.self_driven.salvage_records.clear();
         self.presentation.clear_structure_alerts();
         self.current_tick = self.current_tick.wrapping_add(1);
-        self.sync_corner_rule();
 
         if let Err(source) = self.validate_transport_links() {
             self.report_transport_invariant(source);
@@ -562,16 +555,6 @@ impl SimWorld {
         self.write_render_snapshot(output);
     }
 
-    /// Gives the pathfinder the corner rule of the catalog's movement rules (rule `D-H8`, plan
-    /// `2026-11-28-unified-crowd-horizon` §24.5): `CornerRule::Open` under the Horizon pipeline
-    /// with a non-zero `open_corner_margin_permille`, `CornerRule::Uniform` otherwise. Called at
-    /// construction and at the start of every tick, so rules replaced through the public
-    /// `catalog` field between ticks route under their own rule from the next tick on.
-    fn sync_corner_rule(&mut self) {
-        let rule = self.catalog.movement_rules().contact().corner_rule();
-        self.pathfinder.set_corner_rule(rule);
-    }
-
     /// Returns explicit failures observed in the latest tick without consuming them.
     /// Direct phase calls append diagnostics until drained or the next full tick begins.
     #[must_use]
@@ -600,28 +583,25 @@ impl SimWorld {
     // =========================================================================
     // 10-Phase Deterministic Pipeline Implementation
     // =========================================================================
-    /// Phase5: Prepare and atomically commit each actor's checked movement operation.
-    /// Malformed state emits diagnostics without partial pose, route or order edits.
+    /// Phase 5: decides and integrates every unit's own motion (`movement::cleanroom`). A failure
+    /// is reported as a diagnostic.
     /// Direct phase callers must establish `validate_transport_links` beforehand;
     /// normal `step_into` establishes this precondition once for its phase sequence.
     pub fn step_movement_and_steering(&mut self) {
         self.reset_hull_turn_budgets();
-        // Plan `2026-12-20-cleanroom-movement` §2.1: the clean-room pipeline replaces the whole
-        // movement phase; a failure (every layer before WP-C5) is reported, never answered by
-        // another pipeline.
-        if self
-            .catalog
-            .movement_rules()
-            .contact()
-            .pipeline
-            .runs_cleanroom()
-        {
-            if let Err(error) = crate::movement::cleanroom::step(self) {
-                self.report_movement_invariant(error.into());
-            }
-            return;
+        if let Err(error) = crate::movement::cleanroom::step(self) {
+            self.report_movement_invariant(error.into());
         }
-        self.advance_checked_movement();
+    }
+
+    /// Phase 6: separates bodies and holds them out of walls (`movement::cleanroom`, layers 4 and
+    /// 5). A failure is reported as a diagnostic.
+    /// Direct phase callers must establish `validate_transport_links` beforehand;
+    /// normal `step_into` establishes this precondition once for its phase sequence.
+    pub fn resolve_collisions_and_push(&mut self) {
+        if let Err(error) = crate::movement::cleanroom::resolve_contact(self) {
+            self.report_movement_invariant(error.into());
+        }
     }
 
     /// Gives every entity this tick's hull rotation, its archetype's `stationary_turn_rate` (plan

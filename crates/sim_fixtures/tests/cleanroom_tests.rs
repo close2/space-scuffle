@@ -4,8 +4,8 @@
 //! Pins, through the public harness API, what the clean-room acceptance input rests on: the
 //! development set and the validation draws are the prototype's cases; every builder's world is
 //! built from the test type fixture with its obstacles on the quarter-cell lattice; a scene plays
-//! end to end under a built pipeline and reports the CR-§9 columns and its own; a scene plays the
-//! same twice; and the command line plays `--pipeline cleanroom` (WP-C5) and refuses the test
+//! end to end and reports the CR-§9 columns and its own; a scene plays the
+//! same twice; and the command line refuses the test
 //! tier and the forbidden held-out seeds.
 //!
 //! # How it fits
@@ -15,12 +15,11 @@
 //! # Invariants
 //! - No test runs a test-tier seed (9,700,001 and up) or a forbidden held-out seed.
 
-use sim_core::catalog::MovementPipeline;
 use sim_fixtures::harness::cleanroom::run::{run_scene, summary};
 use sim_fixtures::harness::cleanroom::scenes::{build, Params};
 use sim_fixtures::harness::cleanroom::sets::{dev, held, tricky, VALIDATION_SEED};
 use sim_fixtures::harness::cleanroom::types::TypeTable;
-use sim_fixtures::harness::cli::{parse, CleanSet, Command, PipelineArg};
+use sim_fixtures::harness::cli::{parse, CleanSet, Command};
 use sim_fixtures::harness::RunOptions;
 use std::error::Error;
 
@@ -43,9 +42,9 @@ fn every_set_case_builds_its_scene() -> Result<(), Box<dyn Error>> {
 }
 
 #[test]
-fn a_blocked_case_plays_under_horizon_and_reports_every_column() -> Result<(), Box<dyn Error>> {
+fn a_blocked_case_plays_and_reports_every_column() -> Result<(), Box<dyn Error>> {
     let types = TypeTable::load()?;
-    let options = RunOptions::with_pipeline(MovementPipeline::Horizon)?;
+    let options = RunOptions::default();
     let scene = build("blocked", &Params::none().text("state", "hold"), &types)?;
     let first = run_scene(&scene, &options)?;
     let again = run_scene(&scene, &options)?;
@@ -99,19 +98,10 @@ fn a_fractional_choke_and_a_dropped_structure_play() -> Result<(), Box<dyn Error
 }
 
 #[test]
-fn the_cleanroom_pipeline_is_accepted_and_plays() -> Result<(), Box<dyn Error>> {
-    let command = parse(&args("--cleanroom dev --pipeline cleanroom --out x.txt"))?;
-    let Command::Cleanroom { pipeline, .. } = &command else {
-        return Err("a cleanroom command".into());
-    };
-    assert_eq!(
-        *pipeline,
-        Some(PipelineArg::Built(MovementPipeline::Cleanroom))
-    );
-    let options = PipelineArg::parse("cleanroom")?.options()?;
+fn the_default_blocked_scene_completes() -> Result<(), Box<dyn Error>> {
     let types = TypeTable::load()?;
     let scene = build("blocked", &Params::default(), &types)?;
-    let result = run_scene(&scene, &options)?;
+    let result = run_scene(&scene, &RunOptions::default())?;
     assert!(
         sim_fixtures::harness::cleanroom::run::complete(&result),
         "the default blocked scene completes: {}",

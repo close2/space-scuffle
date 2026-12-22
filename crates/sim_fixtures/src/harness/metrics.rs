@@ -129,13 +129,6 @@ pub struct ScenarioRow {
     pub standing_wasted: f64,
     /// Simulation diagnostics raised while playing the scene.
     pub diagnostics: u32,
-    /// Ticks on which the contact solver ran (0 under the legacy pipeline).
-    pub contact_ticks: u32,
-    /// Averaged iterations the contact solver ran, summed over the scene's ticks.
-    pub contact_iterations: u32,
-    /// Ticks by iterations used: entry `k` counts the ticks on which the solver ran `k`
-    /// iterations (plan `2026-11-20-contact-solver` Amendment 2, 4: the early stop's effect).
-    pub iteration_ticks: Vec<u32>,
     /// M1 split (plan `2026-11-20-contact-solver` Amendment 7, E4): the reversals counted in
     /// [`Self::rev_amp`] on a tick the unit had no order (idle, as an abandoned attacker is).
     pub rev_amp_idle: u32,
@@ -157,7 +150,7 @@ impl ScenarioRow {
         deadlocked,giveups,rev_amp,rev_amp_hi,path,wasted,rev_legacy,moving_ticks,progress_viol,\
         progress_windows,through,in_range,throughput,fo_move_max,fo_rest_max,fo_move_over,\
         fo_rest_over,pair_ticks_move,pair_ticks_rest,enemy_ov_max,terrain_pen_max,mean_done_tick,\
-        standing_wasted,diagnostics,contact_ticks,contact_iterations,iteration_ticks,rev_amp_idle,\
+        standing_wasted,diagnostics,rev_amp_idle,\
         moving_ticks_idle,stuck_with_room";
 
     /// The header of `family`'s CSV: [`Self::HEADER`], then for a family of plan
@@ -189,7 +182,7 @@ impl ScenarioRow {
     fn base_csv(&self) -> String {
         format!(
             "{},{},{},{},{},{},{},{},{},{},{},{},{:.4},{:.4},{},{},{},{},{},{},{:.4},{:.5},{:.5},\
-             {},{},{},{},{:.5},{:.5},{:.1},{:.4},{},{},{},{},{},{},{}",
+             {},{},{},{},{:.5},{:.5},{:.1},{:.4},{},{},{},{}",
             self.family,
             self.seed,
             u8::from(self.relabel),
@@ -222,13 +215,6 @@ impl ScenarioRow {
             self.mean_done_tick,
             self.standing_wasted,
             self.diagnostics,
-            self.contact_ticks,
-            self.contact_iterations,
-            self.iteration_ticks
-                .iter()
-                .map(u32::to_string)
-                .collect::<Vec<_>>()
-                .join("/"),
             self.rev_amp_idle,
             self.moving_ticks_idle,
             self.stuck_with_room,
@@ -786,22 +772,6 @@ impl ScenarioMeter {
             Answer::Wall { wall, .. } => track.position.0 > f64::from(wall) + 0.5,
             Answer::Moves | Answer::Ring => false,
         }
-    }
-
-    /// Records the contact solver's iterations of the tick just played (0: the solver did not run),
-    /// C-3′'s extension past `contact.iterations` included: the histogram grows buckets above it.
-    pub fn add_iterations(&mut self, iterations: u16) {
-        if iterations == 0 {
-            return;
-        }
-        let index = usize::from(iterations);
-        let ticks = &mut self.row.iteration_ticks;
-        if ticks.len() <= index {
-            ticks.resize(index + 1, 0);
-        }
-        ticks[index] += 1;
-        self.row.contact_ticks += 1;
-        self.row.contact_iterations += u32::from(iterations);
     }
 
     /// Records simulation diagnostics the scene raised.

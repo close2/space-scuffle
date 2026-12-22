@@ -21,7 +21,7 @@ use crate::movement::cleanroom::memory::{
     TravelGoal, YieldWait,
 };
 use crate::movement::cliff_jump::{CliffJump, CliffJumpPhase};
-use crate::movement::groups::{GroupLane, LaneState, RouteGroup, RouteGroupId, RouteGroupKind};
+use crate::movement::groups::{RouteGroup, RouteGroupId, RouteGroupKind};
 use crate::production::construction::{Construction, ConsumedBuilder, Raising};
 use crate::production::{MorphProgress, ProductionItem, ProductionJob, WarpCharge, WarpProgress};
 use crate::world::channels::{ChannelEnd, SpellChannel};
@@ -31,7 +31,6 @@ use crate::world::merge::MergeState;
 use crate::world::mode_zone::ZoneMarks;
 use crate::world::prep::{AbilityFinish, AbilityPrep, CastHolds};
 use crate::world::PlayerResources;
-use sim_map::navmesh::lanes::LaneWord;
 use sim_map::{
     CellFlags, CliffLevel, MapCell, PlacedFootprint, PlacedResource, PlacedStructure, RampDir,
     ResourceKind, ResourceNode, TerrainKind, Watchtower,
@@ -789,37 +788,17 @@ impl Canonical for RouteGroupKind {
         tag.encode(encoder);
     }
 }
-impl Canonical for LaneWord {
+impl Canonical for RouteGroup {
     fn encode(&self, encoder: &mut Encoder) {
-        self.letters().encode(encoder);
+        self.id.encode(encoder);
+        self.player.encode(encoder);
+        self.kind.encode(encoder);
+        self.target.encode(encoder);
+        self.members.encode(encoder);
+        // The tag of the group's lane state before schema 102, always "pending".
+        0_u8.encode(encoder);
     }
 }
-impl Canonical for LaneState {
-    fn encode(&self, encoder: &mut Encoder) {
-        match self {
-            LaneState::Pending => 0_u8.encode(encoder),
-            LaneState::None => 1_u8.encode(encoder),
-            LaneState::Lane(lane) => {
-                2_u8.encode(encoder);
-                lane.encode(encoder);
-            }
-        }
-    }
-}
-fields!(GroupLane {
-    polyline,
-    word,
-    leader,
-    radius
-});
-fields!(RouteGroup {
-    id,
-    player,
-    kind,
-    target,
-    members,
-    lane
-});
 fields!(ActiveProjectile {
     id,
     owner,

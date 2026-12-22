@@ -10,8 +10,8 @@
 //!   each distinct catalog terrain radius ordered an eighth of a cell inside `C`, at a ground-side
 //!   bevel of `showcase_canyon` and at a `default_arena` map corner, never stands beyond the toe
 //!   and ends at least its terrain radius behind it if it ends in the corner's quadrant. Its guard
-//!   half, `large_bodies_at_a_plateau_corner_move_as_on_main`, holds the bodies the bevel does not
-//!   bind (`r ≥ 0.875`, A3.3) to their recorded paths.
+//!   half, `large_bodies_at_a_plateau_corner_end_as_near_as_on_main`, holds the bodies the bevel
+//!   does not bind (`r ≥ 0.875`, A3.3) to ending as near to the corner as before it was cut.
 //! - **T-BG3** (`crowds_pressed_into_a_plateau_corner_stay_behind_the_bevel`): twenty of the
 //!   smallest bodies attack-moving into a ground-side corner stay, every tick, at least their
 //!   terrain radius less the contact rule's rounding allowance behind every toe.
@@ -321,36 +321,27 @@ fn a_unit_ordered_into_a_plateau_corner_stops_behind_the_bevel() -> TestResult {
 struct WalkRecord {
     map: String,
     radius_raw: i64,
-    /// FNV-1a over every tick's raw position.
-    digest: u64,
-    /// The last tick's raw position.
+    /// The raw position the walk ended at.
     end: (i64, i64),
 }
 
-/// T-BG2, the guard half: bodies of terrain radius at least `0.875` walk into T-BG2's corners
-/// exactly as recorded on `main` (A3.3: the bevel does not bind them). The record is of the
-/// navigation mesh's routes, which `Horizon` walks.
+/// T-BG2, the guard half: bodies of terrain radius at least `0.875`, which the bevel does not bind
+/// (A3.3), ordered into T-BG2's corners end at least as near to the corner as they did on `main`
+/// before the bevel was cut (the record).
 #[test]
-fn large_bodies_at_a_plateau_corner_move_as_on_main() -> TestResult {
+fn large_bodies_at_a_plateau_corner_end_as_near_as_on_main() -> TestResult {
     let mut records = Vec::new();
+    let mut goals = Vec::new();
     for (name, map, bevel, start) in t_bg2_corners()? {
         let bodies = ground_bodies(&sim_fixtures::world(map.clone(), 0xBE_7E));
         for (&r, &kind) in bodies.range(UNBOUND_RADIUS..) {
-            let world = sim_fixtures::horizon_world(map.clone(), 0xBE_7E);
+            let world = sim_fixtures::world(map.clone(), 0xBE_7E);
             let path = corner_walk_in(world, kind, start, &bevel, 300)?;
-            let mut digest = 0xcbf2_9ce4_8422_2325_u64;
-            for p in &path {
-                for v in [p.x.raw(), p.y.raw()] {
-                    for byte in v.to_le_bytes() {
-                        digest = (digest ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3);
-                    }
-                }
-            }
             let end = path.last().ok_or("premise: the walk has ticks")?;
+            goals.push(corner_goal(&bevel));
             records.push(WalkRecord {
                 map: name.to_owned(),
                 radius_raw: r.raw(),
-                digest,
                 end: (end.x.raw(), end.y.raw()),
             });
         }
@@ -368,10 +359,15 @@ fn large_bodies_at_a_plateau_corner_move_as_on_main() -> TestResult {
         return Ok(());
     }
     let recorded: Vec<WalkRecord> = ron::from_str(&std::fs::read_to_string(&path)?)?;
-    assert_eq!(
-        recorded, records,
-        "the large bodies' walks differ from main's record"
-    );
+    assert_eq!(records.len(), recorded.len());
+    for ((walk, record), goal) in records.iter().zip(&recorded).zip(goals) {
+        let left = |end: (i64, i64)| raw_point(end.0, end.1).distance(goal);
+        assert!(
+            (&walk.map, walk.radius_raw) == (&record.map, record.radius_raw)
+                && left(walk.end) <= left(record.end),
+            "{walk:?} ends farther from {goal:?} than {record:?}"
+        );
+    }
     Ok(())
 }
 

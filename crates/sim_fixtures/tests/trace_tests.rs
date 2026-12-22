@@ -750,37 +750,6 @@ fn matrix_args(text: &str) -> Result<TraceArgs, RunError> {
     TraceArgs::parse(text.split_whitespace().map(str::to_owned))
 }
 
-/// Each run's reversals per class (plan `2026-11-19-crowd-edge-steering` §1.2) in
-/// `<out>/reversal_classes.csv`: one row per run of `matrix.csv` (`lines`, header first), the
-/// classes sum to its reversals, and the contact class is its contact-caused count.
-fn the_classes_match_the_matrix_rows(out: &std::path::Path, lines: &[&str]) -> TestResult {
-    let classes = std::fs::read_to_string(out.join("reversal_classes.csv"))?;
-    let class_lines: Vec<&str> = classes.lines().collect();
-    assert_eq!(
-        class_lines[0],
-        sim_fixtures::trace::matrix::CLASSES_CSV_HEADER
-    );
-    assert_eq!(class_lines.len(), lines.len());
-    for (class_line, line) in class_lines[1..].iter().zip(&lines[1..]) {
-        let key: Vec<&str> = line.split(',').take(3).collect();
-        let class_cells: Vec<&str> = class_line.split(',').collect();
-        assert_eq!(&class_cells[..3], &key[..], "{class_line}");
-        let counts: Vec<u32> = class_cells[3..]
-            .iter()
-            .map(|cell| cell.parse())
-            .collect::<Result<_, _>>()?;
-        let blocking: Vec<u32> = line
-            .split(',')
-            .skip(9)
-            .take(5)
-            .map(str::parse)
-            .collect::<Result<_, _>>()?;
-        assert_eq!(counts.iter().sum::<u32>(), blocking[1], "{class_line}");
-        assert_eq!(counts[0], blocking[4], "{class_line}");
-    }
-    Ok(())
-}
-
 #[test]
 fn the_matrix_mode_writes_every_battle_and_seed_and_compares_runs() -> TestResult {
     let root = fresh_dir("trace_matrix_mode_test")?;
@@ -833,7 +802,6 @@ fn the_matrix_mode_writes_every_battle_and_seed_and_compares_runs() -> TestResul
         assert_eq!(cells[1], cells[3] + cells[4], "{line}");
     }
     assert_eq!(lines.len(), 7);
-    the_classes_match_the_matrix_rows(&first, &lines)?;
     let first_row: Vec<&str> = lines[1].split(',').collect();
     assert_eq!(&first_row[..3], ["marine_vs_roach", "3203386110", "true"]);
     assert!(
@@ -1236,7 +1204,6 @@ fn the_clearance_meter_counts_a_walk_along_a_wall_at_a_known_clearance() -> Test
 #[test]
 fn the_clearance_meter_finds_one_episode_and_its_ticks_lost_for_a_body_riding_a_wall() -> TestResult
 {
-    use sim_fixtures::trace::route_clearance::EpisodeKind;
     use sim_types::PlayerId;
     let (mut world, kind, radius, speed) = clearance_world()?;
     let (open, wall) = (16.0 + radius + 0.5, 16.0 + radius);
@@ -1247,13 +1214,9 @@ fn the_clearance_meter_finds_one_episode_and_its_ticks_lost_for_a_body_riding_a_
         _ => (3.9 + 0.1 * f64::from(tick - 15), open),
     };
     let report = walk_tracks(&mut world, &[unit], 20, |_, tick| track(tick))?;
-    let episodes: Vec<_> = report
-        .episodes
-        .iter()
-        .filter(|e| e.kind == EpisodeKind::Margin)
-        .collect();
+    let episodes = &report.episodes;
     assert_eq!(episodes.len(), 1, "{episodes:?}");
-    let episode = episodes[0];
+    let episode = &episodes[0];
     assert_eq!(
         (episode.start_tick, episode.end_tick, episode.length),
         (6, 15, 10)
@@ -1266,8 +1229,8 @@ fn the_clearance_meter_finds_one_episode_and_its_ticks_lost_for_a_body_riding_a_
         episode.ticks_lost
     );
     assert!((report.whole.ticks_lost - lost).abs() < 1e-4);
-    // Nothing proposed a step: collision put the body there on every tick (the probe's class).
-    assert_eq!(episode.classes, [0, 10, 0]);
+    // The body never steps by itself: it is pushed onto the wall once, then only along it.
+    assert_eq!(episode.classes, [0, 1, 9]);
     assert_eq!(report.whole.longest, Some((10, unit.0, 15)));
     Ok(())
 }
@@ -1300,59 +1263,9 @@ fn the_clearance_meter_counts_a_reversal_at_a_wall_and_not_one_in_open_ground() 
     Ok(())
 }
 
-/// §6.1: a route whose first leg cuts a corner is M-5a and M-5b, and one that grazes it at
-/// exactly the terrain radius is not. Both units walk from the north-west of the corner (16, 16)
-/// along the line `x + y = c` towards a waypoint south-east of it; that line passes the corner at
-/// `(c − 32) / √2`. The first unit's line passes 0.21 from it, inside its radius; the second's
-/// at exactly its radius.
-#[test]
-fn the_clearance_meter_finds_a_route_that_cuts_a_corner_and_not_one_that_grazes_it() -> TestResult {
-    use sim_fixtures::trace::route_clearance::TaskKind;
-    use sim_types::PlayerId;
-    let (mut world, kind, radius, _) = clearance_world()?;
-    let lines = [32.3, 32.0 + radius * std::f64::consts::SQRT_2];
-    let mut units = Vec::new();
-    for (owner, c) in (0_u8..).zip(lines) {
-        let unit = world.spawn_unit(kind, PlayerId(owner), fixed(14.0, c - 14.0))?;
-        world
-            .entities
-            .get_mut(&unit)
-            .ok_or("unit")?
-            .current_funnel_waypoints = vec![fixed(c - 14.0, 14.0), fixed(30.0, 14.0)];
-        units.push(unit);
-    }
-    let step = 0.1 / std::f64::consts::SQRT_2;
-    let report = walk_tracks(&mut world, &units, 2, |index, tick| {
-        let x = 14.0 + step * f64::from(tick);
-        (x, lines[index] - x)
-    })?;
-    assert_eq!(report.routes.updates, 2, "one new route per unit");
-    assert_eq!(report.routes.cutting_updates, 1);
-    let (sample, update) = report
-        .updates
-        .iter()
-        .find(|(_, update)| update.cutting)
-        .ok_or("a cutting update")?;
-    assert_eq!(sample.entity, units[0].0);
-    let (depth, _) = update.sampled.ok_or("a sampled depth")?;
-    let expected = 0.3 / std::f64::consts::SQRT_2 - radius;
-    assert!(
-        (depth - expected).abs() < 0.02,
-        "sampled {depth}, exact {expected}"
-    );
-    let walk = TaskKind::Walk.index();
-    assert_eq!(report.routes.held_cut_ticks[walk], 2);
-    assert_eq!(report.routes.held_cut_episodes[walk], 1);
-    assert_eq!(
-        report.routes.held_cut_longest[walk],
-        Some((2, units[0].0, 2))
-    );
-    Ok(())
-}
-
 /// §6.1: the meter leaves the trace's other outputs byte-identical. The showcase is traced for 40
 /// ticks with the meter on and off; `units.csv`, `passes.csv`, `overlap.csv`, `summary.md`,
-/// `reversals.csv` and `groups.md` are equal, and only the run with the meter writes its four
+/// `reversals.csv` and `groups.md` are equal, and only the run with the meter writes its three
 /// files.
 #[test]
 fn the_clearance_meter_leaves_the_route_traces_other_outputs_byte_identical() -> TestResult {
@@ -1393,7 +1306,6 @@ fn the_clearance_meter_leaves_the_route_traces_other_outputs_byte_identical() ->
     for name in [
         "clearance.csv",
         "clearance_episodes.csv",
-        "clearance_routes.csv",
         "clearance_summary.md",
     ] {
         assert!(outputs[0].join(name).is_file(), "{name} is written");

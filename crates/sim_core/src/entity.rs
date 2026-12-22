@@ -473,8 +473,7 @@ pub struct MovementMemory {
 pub struct LastSeen {
     /// The target of the attack order this sighting belongs to.
     pub target: EntityId,
-    /// The target's position when it was last seen, world units; an unreachable point is replaced
-    /// by the nearest reachable one the walk found.
+    /// The target's position when it was last seen, world units.
     pub point: SimVec2,
     /// Whether the player has stopped seeing the target since: the unit then walks to
     /// [`Self::point`] and its order ends there.
@@ -728,7 +727,7 @@ pub struct Entity {
     pub movement: MovementMemory,
     /// The clean-room pipeline's per-unit state (plan `2026-12-20-cleanroom-movement` §2.2):
     /// mode, commitment, trap back-off, latched wait, retarget clock, assigned place and the
-    /// follow inputs. Default (idle, empty) under every other pipeline. Hashed (schema 98).
+    /// follow inputs. Hashed (schema 98).
     pub cleanroom: crate::movement::cleanroom::memory::CleanroomMemory,
     /// Weapon state machine phase.
     pub weapon_phase: WeaponPhase,
@@ -2321,8 +2320,8 @@ impl Entity {
     ///
     /// Movement, collision, pathing, transport, creep and production read the body's own
     /// [`Self::locomotion`]; only a choice of weapon against this unit, a hit or a search on
-    /// it, or its sight reads this (and, by `Horizon` plan Amendment 36, D-H18, movement's
-    /// six weapon choices against a target). With no plane-setting status it is
+    /// it, or its sight reads this (and movement's
+    /// weapon choices against a target). With no plane-setting status it is
     /// `locomotion(arch).mover_type` exactly.
     #[must_use]
     #[inline]
