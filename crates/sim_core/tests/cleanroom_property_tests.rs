@@ -8,8 +8,9 @@
 //! - **a holder never moves**, whatever pushes it;
 //! - **no enemy displacement**: a unit that is not moving is never displaced by a moving enemy,
 //!   including one the terrain holds (B-416); the crowd's standing units have only enemies within
-//!   reach and stand clear of terrain, so any displacement could only come from an enemy. Two
-//!   overlapping enemies of which neither moves separate evenly (the prototype's rule, Q0265);
+//!   reach and stand clear of terrain, so any displacement could only come from an enemy;
+//! - **the first to stand is never moved** (owner answer Q0265): a standing unit that arrived
+//!   before every enemy near it is not displaced by them, standing or moving;
 //! - **terrain wins**: after the clamp no unit that is not holding penetrates terrain by more than
 //!   1/64 world unit, starting from at most one fine cell inside it (a step's reach);
 //! - **pair-order permutation**: the crowd handed over in any order and put back in id order
@@ -124,6 +125,7 @@ fn body(id: u32, (owner, mode, hold, x, y): Seed) -> ContactBody {
         anchor: (mode == CleanroomMode::Attack).then(|| at(x + 64, y)),
         wall_hit: false,
         terrain: GROUND_TERRAIN,
+        arrived: 0,
     }
 }
 
@@ -279,9 +281,9 @@ proptest! {
     ) {
         // Player 0 stands (idle or waiting, never Hold) on a lattice 1.0 apart in the open
         // south-west quarter, so no two of its units touch and none touches terrain; player 1
-        // moves through and round it, some held against the border wall (B-416). Two
-        // overlapping enemies of which neither moves separate evenly (Q0265), so every player 1
-        // unit here moves.
+        // moves through and round it, some held against the border wall (B-416). A
+        // unit does back out of a standing enemy that was there first (Q0265), so every player 1
+        // unit here moves; the next test covers standing enemies.
         let walls = walls()?;
         let mut crowd = Vec::new();
         let mut seen = std::collections::BTreeSet::new();
@@ -298,6 +300,40 @@ proptest! {
         let before = bodies.clone();
         resolve(&mut bodies, &walls)?;
         for (a, b) in before.iter().zip(&bodies).take(standing_count) {
+            prop_assert_eq!(a.position, b.position, "standing {:?} displaced", a.id);
+        }
+    }
+
+    #[test]
+    fn the_first_to_stand_is_never_displaced_by_later_enemies(
+        first in prop::collection::vec((0_u8..4, 0_i64..6, 0_i64..6), 1..12),
+        later in prop::collection::vec((0_u8..4, 64_i64..640, 64_i64..640, 11_u32..20), 1..20),
+        later_ids_first in any::<bool>(),
+    ) {
+        // Player 0 stands since tick 10 on the lattice of the test above; player 1's units came
+        // after it, in any mode, with lower or higher ids (Q0265). None holds: an immovable
+        // enemy is terrain (A15-6).
+        let walls = walls()?;
+        let mut seen = std::collections::BTreeSet::new();
+        let (standing_ids, later_ids) = if later_ids_first { (101, 1) } else { (1, 101) };
+        let mut crowd = Vec::new();
+        for ((mode, i, j), id) in first.into_iter().zip(standing_ids..) {
+            if seen.insert((i, j)) {
+                let code = if mode % 2 == 0 { 0 } else { 3 };
+                let mut unit = body(id, (0, code, false, 128 + 64 * i, 128 + 64 * j));
+                unit.arrived = 10;
+                crowd.push(unit);
+            }
+        }
+        for ((mode, x, y, arrived), id) in later.into_iter().zip(later_ids..) {
+            let mut unit = body(id, (1, mode, false, x, y));
+            unit.arrived = arrived;
+            crowd.push(unit);
+        }
+        crowd.sort_by_key(|b| b.id);
+        let before = crowd.clone();
+        resolve(&mut crowd, &walls)?;
+        for (a, b) in before.iter().zip(&crowd).filter(|(a, _)| a.owner == PlayerId(0)) {
             prop_assert_eq!(a.position, b.position, "standing {:?} displaced", a.id);
         }
     }
