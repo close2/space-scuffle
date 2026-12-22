@@ -126,6 +126,7 @@ struct Report {
 
 /// Steps until the battle is ready, with its media loaded and its first snapshot drawn.
 fn ready(harness: &mut Harness) {
+    harness.finish_media();
     for _ in 0..READY_FRAMES {
         let world = harness.app.world();
         let registry = world.resource::<client::FlipbookRegistry>();

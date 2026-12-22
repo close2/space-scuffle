@@ -56,6 +56,9 @@ pub const LOCAL_PLAYER: PlayerId = PlayerId(0);
 /// Real time a match may take to load in a debug build on a busy machine.
 const LOADING_LIMIT: Duration = Duration::from_secs(180);
 
+/// Frames after the last atlas is read that upload what still waits in the renderer's queue.
+const UPLOAD_FRAMES: usize = 16;
+
 /// Camera distance that fits a starting army on screen, in world units.
 const OVERVIEW_DISTANCE: f32 = 26.0;
 
@@ -540,6 +543,37 @@ impl Harness {
             assert!(begun.elapsed() < LOADING_LIMIT, "the match never loaded");
             std::thread::sleep(Duration::from_millis(1));
             self.app.update();
+        }
+    }
+
+    /// Runs frames until every atlas of the working set is read and uploaded.
+    ///
+    /// Threads read the atlases while frames go by and only a few arrive a frame, so the wait is
+    /// bounded by the clock and not by a frame count. The game's clock stands still meanwhile:
+    /// how long the reading took shows in no picture.
+    pub fn finish_media(&mut self) {
+        let was_paused = self.app.world().resource::<Time<Virtual>>().is_paused();
+        self.app.world_mut().resource_mut::<Time<Virtual>>().pause();
+        let begun = std::time::Instant::now();
+        while self
+            .app
+            .world()
+            .resource::<client::media::ClientMediaStatus>()
+            .is_reading()
+        {
+            assert!(
+                begun.elapsed() < LOADING_LIMIT,
+                "the media never finished loading"
+            );
+            std::thread::sleep(Duration::from_millis(1));
+            self.step(1);
+        }
+        self.step(UPLOAD_FRAMES);
+        if !was_paused {
+            self.app
+                .world_mut()
+                .resource_mut::<Time<Virtual>>()
+                .unpause();
         }
     }
 
