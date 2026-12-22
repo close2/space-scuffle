@@ -498,6 +498,7 @@ impl RenderSnapshot {
     /// node list reuses this frame's storage, so a warmed frame allocates nothing.
     pub fn copy_match_status_from(&mut self, source: &Self) {
         self.match_result = source.match_result;
+        self.stalemate_ticks_left = source.stalemate_ticks_left;
         self.players = source.players;
         self.resource_nodes.clone_from(&source.resource_nodes);
     }

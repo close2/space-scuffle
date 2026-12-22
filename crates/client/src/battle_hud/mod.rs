@@ -9,13 +9,14 @@
 //!
 //! # How it fits
 //! ```text
-//! CollectIntent        battle_hud_system, battle_result_system, then lab_ui_system computes the
-//!                      world rectangle
+//! CollectIntent        battle_hud_system, battle_result_system, draw_match_notices, then
+//!                      lab_ui_system computes the world rectangle
 //!                      apply_hud_intent, before collect_pointer_intent
 //!                      collect_card_keys, after collect_key_intent
 //! PreparePresentation  sync_live_battle_system, refresh_hud_model, refresh_battle_fog,
 //!                      apply_battle_fog, refresh_hud_focus, collect_battle_feed,
-//!                      refresh_command_card, refresh_queue_panel, refresh_result_screen;
+//!                      refresh_command_card, refresh_queue_panel, refresh_result_screen,
+//!                      refresh_match_notices;
 //!                      sync_attack_snapshots after refresh_battle_fog
 //! Present              update_placement_preview, update_power_rings, update_zone_rings
 //! ```
@@ -43,6 +44,7 @@ pub mod card;
 pub mod catalog;
 pub mod feed;
 pub mod fog;
+pub mod match_notices;
 pub mod model;
 pub mod panels;
 pub mod placement;
@@ -99,6 +101,8 @@ pub struct HudGeometry {
     pub queue: [Option<egui::Rect>; queue::QUEUE_ROWS],
     /// The button cancelling the selected foundation.
     pub queue_cancel: Option<egui::Rect>,
+    /// The notices of the stalemate and reveal rules ([`match_notices`]).
+    pub match_notices: Option<egui::Rect>,
     /// The note saying why the site under the pointer is refused.
     pub site_note: Option<egui::Rect>,
     /// The focused hangar unit's members line in the selection column (plan
@@ -190,6 +194,7 @@ impl Plugin for BattleHudPlugin {
                 placement::setup_placement_ghost.run_if(resource_equals(BattleProfile::Player)),
             )
             .init_resource::<result::ResultScreen>()
+            .init_resource::<match_notices::MatchNotices>()
             .add_systems(
                 Update,
                 (
@@ -243,6 +248,13 @@ impl Plugin for BattleHudPlugin {
                         .before(crate::lab_ui_system)
                         .in_set(BattleSet::CollectIntent),
                     result::refresh_result_screen
+                        .after(model::refresh_hud_model)
+                        .in_set(BattleSet::PreparePresentation),
+                    match_notices::draw_match_notices
+                        .after(panels::battle_hud_system)
+                        .before(crate::lab_ui_system)
+                        .in_set(BattleSet::CollectIntent),
+                    match_notices::refresh_match_notices
                         .after(model::refresh_hud_model)
                         .in_set(BattleSet::PreparePresentation),
                 )
