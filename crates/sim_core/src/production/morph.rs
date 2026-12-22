@@ -529,6 +529,9 @@ impl SimWorld {
             if !entity.is_alive() {
                 continue;
             }
+            if entity.morph.is_some() || entity.warp.is_some() {
+                self.match_state.note_progress(self.current_tick);
+            }
             // Gate charges and warps count in the same walk (plan D-13).
             match super::step_warp(entity, catalog, power, map) {
                 Ok(super::WarpStep::Lost) => lost.push(entity.id),

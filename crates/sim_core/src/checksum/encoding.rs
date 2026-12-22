@@ -1268,7 +1268,11 @@ fields!(ConsumedBuilder { unit, release });
 fields!(MatchState {
     result,
     participants,
-    defeated
+    defeated,
+    last_progress,
+    hall_owners,
+    hall_lost,
+    revealed
 });
 
 impl Canonical for MatchResult {
@@ -1919,8 +1923,9 @@ mod tests {
     /// 98, the step after the heal-repair schema 95 (the healing and the healer autocast key,
     /// plan `2026-12-16-heal-and-repair` §6) and the released Horizon trial numbers 96 and 97;
     /// its remembered yield (Amendment 23) under 99 (landing L-1, Amendment 24 (b) B-5); where it
-    /// stands and since when under 100 (owner answer Q0265). Schema 102 drops the state only the
-    /// deleted movement code wrote (WP-C10; 101 is the match-endings branch's).
+    /// stands and since when under 100 (owner answer Q0265); what ends a match that stands still
+    /// or hides under 101 ([`crate::match_state`]). Schema 102 drops the state only the deleted
+    /// movement code wrote (WP-C10).
     #[test]
     fn the_schema_is_102() {
         assert_eq!(super::super::CHECKSUM_SCHEMA_VERSION, 102);

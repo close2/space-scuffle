@@ -29,9 +29,11 @@
 pub mod harness;
 pub mod matchup;
 mod sandbox;
+mod south_start;
 pub mod trace;
 
 pub use sandbox::{default_battle_sandbox, default_battle_sandbox_on, SandboxError};
+pub use south_start::start_south;
 
 use sim_core::catalog::{CatalogTexts, FactionCatalog, RuntimeCatalogs, SpellCatalog};
 use sim_core::scenario::{
@@ -57,6 +59,8 @@ pub const MOVEMENT_RULES_RON: &str = include_str!("../../../assets/catalog/movem
 pub const PLACEMENT_RULES_RON: &str = include_str!("../../../assets/catalog/placement_rules.ron");
 /// The shipped `assets/catalog/creep_rules.ron`.
 pub const CREEP_RULES_RON: &str = include_str!("../../../assets/catalog/creep_rules.ron");
+/// The shipped `assets/catalog/match_rules.ron`.
+pub const MATCH_RULES_RON: &str = include_str!("../../../assets/catalog/match_rules.ron");
 /// The shipped `assets/catalog/statuses.ron`.
 pub const STATUSES_RON: &str = include_str!("../../../assets/catalog/statuses.ron");
 /// The shipped `assets/catalog/ability_effects.ron`.
@@ -90,6 +94,7 @@ pub fn shipped_catalogs() -> RuntimeCatalogs {
         movement_rules: MOVEMENT_RULES_RON,
         placement_rules: PLACEMENT_RULES_RON,
         creep_rules: CREEP_RULES_RON,
+        match_rules: MATCH_RULES_RON,
         statuses: STATUSES_RON,
         ability_effects: ABILITY_EFFECTS_RON,
     })
@@ -120,6 +125,7 @@ pub fn authored_catalogs() -> RuntimeCatalogs {
         movement_rules: MOVEMENT_RULES_RON,
         placement_rules: PLACEMENT_RULES_RON,
         creep_rules: CREEP_RULES_RON,
+        match_rules: MATCH_RULES_RON,
         statuses: STATUSES_RON,
         ability_effects: ABILITY_EFFECTS_RON,
     })

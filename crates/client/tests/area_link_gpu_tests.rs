@@ -1533,7 +1533,12 @@ fn stage(
         _ => None,
     };
     staging.phase = match staging.phase {
-        Phase::Boot if tick < 2 => Phase::Boot,
+        Phase::Boot if tick < 2 => {
+            // The spots are sought on the open ground about the viewer's units.
+            let world = session.world_mut().expect("a ready session has a world");
+            sim_fixtures::start_south(world, VIEWER);
+            Phase::Boot
+        }
         Phase::Boot => Phase::Booting {
             still: 0,
             height: rts.look_at_y,

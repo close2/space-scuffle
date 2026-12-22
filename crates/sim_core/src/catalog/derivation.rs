@@ -1291,6 +1291,7 @@ impl References for StructureArchetypeDef {
             auto_rally: _,
             is_gas_extractor: _,
             hides_harvesters: _,
+            ignored_for_defeat: _,
             detection_radius: _,
             requires_structures,
             trains_units,

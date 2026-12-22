@@ -56,6 +56,7 @@ mod hangar_validation;
 mod healer_validation;
 mod holds;
 mod larva;
+mod match_rules;
 mod merges;
 mod mode_motion;
 mod modes;
@@ -86,6 +87,7 @@ pub use derivation::FactionDerivationError;
 pub use effects::{ArchetypeEffects, ModeEffects, WeaponEffects};
 pub use factions::{ArmorClassDef, FactionCatalog, FactionDef, WeaponClassDef};
 pub use foundation::{FoundationSpec, VitalStartFactor};
+pub use match_rules::{MatchRules, StalemateRule};
 pub use morphs::MorphIncrement;
 pub use movement_rules::{
     MovementRules, STARCRAFT_ACQUIRE_LEASH_RADIUS, STARCRAFT_FOLLOW_ACQUIRE_RANGE,
@@ -739,6 +741,7 @@ pub struct UnitCatalog {
     movement_rules: MovementRules,
     placement_rules: PlacementRules,
     creep_rules: CreepRules,
+    match_rules: MatchRules,
     spells: Arc<SpellCatalog>,
     /// `units.ron`'s `attack_snapshot_cap_ticks`; see [`Self::attack_snapshot_cap`].
     attack_snapshot_cap: Option<NonZeroU32>,
@@ -791,6 +794,7 @@ impl UnitCatalog {
             movement_rules: MovementRules::STANDARD,
             placement_rules: PlacementRules::NONE,
             creep_rules: CreepRules::NONE,
+            match_rules: MatchRules::NONE,
             spells: Arc::new(SpellCatalog::default()),
             attack_snapshot_cap,
             collision_classes: Vec::new(),
@@ -925,6 +929,19 @@ impl UnitCatalog {
     /// Replaces the placement rules this catalog carries into the world.
     pub fn set_placement_rules(&mut self, rules: PlacementRules) {
         self.placement_rules = rules;
+    }
+
+    /// The match rules of `match_rules.ron`: when a match without progress is a draw.
+    /// [`MatchRules::NONE`] until [`Self::set_match_rules`] replaces them;
+    /// [`RuntimeCatalogs::load_from_directory`] always loads them from the file.
+    #[must_use]
+    pub const fn match_rules(&self) -> MatchRules {
+        self.match_rules
+    }
+
+    /// Replaces the match rules this catalog carries into the world.
+    pub fn set_match_rules(&mut self, rules: MatchRules) {
+        self.match_rules = rules;
     }
 
     /// The creep rules of `creep_rules.ron`: every creep source's masks and timing and the
@@ -3552,6 +3569,7 @@ impl UnitArchetypeDef {
             is_resource_dropoff: authored.is_resource_dropoff,
             is_gas_extractor: false,
             hides_harvesters: false,
+            ignored_for_defeat: false,
             builder: authored.builder,
             transport: authored
                 .transport
@@ -3893,6 +3911,10 @@ struct StructureArchetypeDef {
     /// Supply capacity provided, authored like a unit row's (plan `2026-12-05-half-unit-supply`
     /// D-2).
     pub supply_provided: AuthoredSupply,
+    /// Whether this structure counts for nothing in the end of a match
+    /// ([`ArchetypeCapabilities::ignored_for_defeat`]); omitted, it keeps its owner in.
+    #[serde(default)]
+    pub ignored_for_defeat: bool,
     /// Whether this structure serves as a resource dropoff node.
     pub is_resource_dropoff: bool,
     /// The rally the structure sets itself when it is created (5.0.14
@@ -4110,6 +4132,7 @@ impl StructureArchetypeDef {
             is_resource_dropoff: self.is_resource_dropoff,
             is_gas_extractor: self.is_gas_extractor,
             hides_harvesters: self.hides_harvesters,
+            ignored_for_defeat: self.ignored_for_defeat,
             builder: None,
             transport: self
                 .transport

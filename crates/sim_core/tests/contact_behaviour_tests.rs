@@ -859,6 +859,8 @@ fn the_canyon_march_has_no_zig_zag() -> TestResult {
         })
         .collect();
     let mut world = sim_fixtures::scenario_world(&doc, &loadouts, &players, 1_592_639_215)?;
+    // The march is judged over open ground, not round the hall.
+    sim_fixtures::start_south(&mut world, PlayerId(0));
     let mut marchers = Vec::new();
     let mut fastest = SimScalar::ZERO;
     for (&id, entity) in &world.entities {

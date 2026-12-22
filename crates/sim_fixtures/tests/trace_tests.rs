@@ -732,6 +732,7 @@ fn scratch_catalog(dir: &std::path::Path, slug: &str, period: u16) -> TestResult
         ("movement_rules.ron", sim_fixtures::MOVEMENT_RULES_RON),
         ("placement_rules.ron", sim_fixtures::PLACEMENT_RULES_RON),
         ("creep_rules.ron", sim_fixtures::CREEP_RULES_RON),
+        ("match_rules.ron", sim_fixtures::MATCH_RULES_RON),
         ("statuses.ron", sim_fixtures::STATUSES_RON),
         ("ability_effects.ron", sim_fixtures::ABILITY_EFFECTS_RON),
         (
