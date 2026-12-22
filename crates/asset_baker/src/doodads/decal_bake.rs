@@ -27,7 +27,7 @@ use super::{DecalLayer, DoodadCatalog, DoodadError, DoodadTheme};
 use crate::ledger::{sha256_hex, LedgerEvent, LedgerRecord};
 use crate::provenance::MediaSource;
 use crate::terrain_texture::{
-    derive_height, derive_normal, linear_to_srgb, srgb_to_linear, Rgba32FImage, Rgba8Image,
+    derive_height, derive_normal, linear_to_srgb, srgb_bytes_to_linear, Rgba32FImage, Rgba8Image,
 };
 use crate::terrain_theme::SourceOrigin;
 use image::Rgba;
@@ -221,6 +221,7 @@ pub(super) fn reduce_premultiplied(src: &Rgba8Image, size: u32) -> Result<Rgba32
     )]
     let inv = 1.0 / (k * k) as f32;
     let mut out = Rgba32FImage::new(size, size);
+    let linear = srgb_bytes_to_linear();
     for (ox, oy, pixel) in out.enumerate_pixels_mut() {
         let mut sum = [0.0f32; 4];
         for sy in oy * k..(oy + 1) * k {
@@ -228,7 +229,7 @@ pub(super) fn reduce_premultiplied(src: &Rgba8Image, size: u32) -> Result<Rgba32
                 let p = src.get_pixel(sx, sy);
                 let a = f32::from(p[3]) / 255.0;
                 for c in 0..3 {
-                    sum[c] += srgb_to_linear(f32::from(p[c]) / 255.0) * a;
+                    sum[c] += linear[usize::from(p[c])] * a;
                 }
                 sum[3] += a;
             }
