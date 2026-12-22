@@ -1,8 +1,8 @@
 //! Draws the setup screen and the menu of a running match.
 //!
 //! # Responsibility
-//! [`skirmish_setup_screen`] covers the window with the faction, map and start controls while the
-//! screen is open. [`match_menu_system`] draws the small window the resource bar's `Menu` button
+//! [`skirmish_setup_screen`] covers the window with the faction, strength, map and start controls
+//! while the screen is open. [`match_menu_system`] draws the small window the resource bar's `Menu` button
 //! opens: which match this is, its seed, and the way back to the setup screen. Both only draw and
 //! record what was pressed on [`SkirmishSetup`]; the systems of [`skirmish`](super) act on it.
 //!
@@ -13,14 +13,16 @@
 //! the world any pointer over it.
 //!
 //! # Invariants
-//! - Every name comes from the discovered content; nothing here names a faction or a map.
+//! - Every name comes from the discovered content; nothing here names a faction, a level or a map.
+//! - The controls stand centred in the window. Their place depends on the window's size alone, so
+//!   no choice moves what is above the text it changes.
 //! - Content that is not offered is listed with its reason, so an empty list explains itself.
 //! - [`SetupGeometry`] holds only rectangles drawn on the current frame.
 
 use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts};
 
-use super::content::{FactionChoice, SkirmishContent};
+use super::content::{FactionChoice, LevelChoice, SkirmishContent};
 use super::SkirmishSetup;
 use crate::battle_hud::panels::visible;
 use crate::battle_hud::result::ResultScreen;
@@ -29,17 +31,28 @@ use crate::battle_hud::HudGeometry;
 /// Widest the screen's content grows, in egui points.
 const CONTENT_WIDTH: f32 = 900.0;
 
-/// Gap above the title, in egui points.
-const TOP_MARGIN: f32 = 32.0;
+/// Height the content is centred by, in egui points: title, columns and buttons. What is below
+/// them, the reasons for what cannot be played, extends downwards.
+const CENTRED_HEIGHT: f32 = 340.0;
+
+/// Smallest height of the three columns, in egui points, so the buttons stay where they are while
+/// the text below a list changes.
+const COLUMN_HEIGHT: f32 = 220.0;
 
 /// Tallest a list of choices grows before it scrolls, in egui points.
-const LIST_HEIGHT: f32 = 300.0;
+const LIST_HEIGHT: f32 = 240.0;
+
+/// Size of the screen's text relative to the HUD's: the screen has the whole window to itself.
+const TEXT_SCALE: f32 = 1.2;
 
 /// Tallest the list of content problems grows before it scrolls, in egui points.
 const PROBLEMS_HEIGHT: f32 = 120.0;
 
 /// Smallest size of the `Start` button, in egui points.
-const START_SIZE: egui::Vec2 = egui::Vec2::new(160.0, 32.0);
+const START_SIZE: egui::Vec2 = egui::Vec2::new(200.0, 40.0);
+
+/// Smallest size of the `Exit` button, in egui points.
+const EXIT_SIZE: egui::Vec2 = egui::Vec2::new(96.0, 40.0);
 
 /// Width of the match menu, in egui points.
 const MENU_WIDTH: f32 = 260.0;
@@ -53,6 +66,8 @@ pub struct SetupGeometry {
     pub own: Vec<egui::Rect>,
     /// The opponent's faction rows, in content order.
     pub opponent: Vec<egui::Rect>,
+    /// The opponent's strengths, in content order.
+    pub levels: Vec<egui::Rect>,
     /// The map rows, in content order.
     pub maps: Vec<egui::Rect>,
     /// The list of content problems, if there are any.
@@ -84,34 +99,56 @@ pub(super) fn skirmish_setup_screen(
         return;
     };
     egui::CentralPanel::default().show(ctx, |ui| {
-        let width = ui.available_width().min(CONTENT_WIDTH);
-        ui.vertical_centered(|ui| {
-            ui.add_space(TOP_MARGIN);
-            ui.set_max_width(width);
-            ui.heading("Space Scuffle — Skirmish");
-            ui.add_space(12.0);
-            draw_choices(ui, &mut setup, &mut geometry);
-            ui.add_space(8.0);
-            ui.separator();
-            draw_messages(ui, &setup, &mut geometry);
-            ui.add_space(8.0);
+        let available = ui.available_size();
+        let top = ((available.y - CENTRED_HEIGHT) / 2.0).max(0.0);
+        // A window too small for the content scrolls it.
+        egui::ScrollArea::vertical()
+            .id_salt("skirmish_setup")
+            .auto_shrink(false)
+            .show(ui, |ui| {
+                ui.vertical_centered(|ui| {
+                    ui.add_space(top);
+                    ui.set_max_width(available.x.min(CONTENT_WIDTH));
+                    for font in ui.style_mut().text_styles.values_mut() {
+                        font.size *= TEXT_SCALE;
+                    }
+                    ui.heading("Space Scuffle — Skirmish");
+                    ui.add_space(16.0);
+                    draw_choices(ui, &mut setup, &mut geometry);
+                    ui.add_space(20.0);
+                    draw_buttons(ui, &mut setup, &mut geometry, &mut exit);
+                    ui.add_space(12.0);
+                    draw_messages(ui, &setup, &mut geometry);
+                });
+            });
+    });
+}
+
+/// Draws `Exit` and `Start` at the two ends of one row, so neither is pressed for the other.
+fn draw_buttons(
+    ui: &mut egui::Ui,
+    setup: &mut SkirmishSetup,
+    geometry: &mut SetupGeometry,
+    exit: &mut EventWriter<'_, AppExit>,
+) {
+    ui.horizontal(|ui| {
+        let leave = ui.add(egui::Button::new("Exit").min_size(EXIT_SIZE));
+        geometry.exit = visible(&leave, ui.clip_rect());
+        if leave.clicked() {
+            exit.send(AppExit::Success);
+        }
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let ready = setup.choices.match_up(&setup.content).is_some();
             let start = ui.add_enabled(ready, egui::Button::new("Start").min_size(START_SIZE));
             geometry.start = visible(&start, ui.clip_rect());
             if start.clicked() {
                 setup.request_start();
             }
-            ui.add_space(4.0);
-            let leave = ui.button("Exit");
-            geometry.exit = visible(&leave, ui.clip_rect());
-            if leave.clicked() {
-                exit.send(AppExit::Success);
-            }
         });
     });
 }
 
-/// Draws the three lists side by side.
+/// Draws the three lists side by side: the player, the computer and the map.
 fn draw_choices(ui: &mut egui::Ui, setup: &mut SkirmishSetup, geometry: &mut SetupGeometry) {
     let SkirmishSetup {
         content, choices, ..
@@ -120,24 +157,64 @@ fn draw_choices(ui: &mut egui::Ui, setup: &mut SkirmishSetup, geometry: &mut Set
         let [own, opponent, maps] = columns else {
             return;
         };
-        own.strong("Your faction");
-        draw_factions(
-            own,
-            "own_faction",
-            content,
-            &mut choices.own,
-            &mut geometry.own,
-        );
-        opponent.strong("Computer opponent");
-        draw_factions(
-            opponent,
-            "opponent_faction",
-            content,
-            &mut choices.opponent,
-            &mut geometry.opponent,
-        );
-        maps.strong("Map");
-        draw_maps(maps, content, &mut choices.map, &mut geometry.maps);
+        draw_column(own, "Your faction", |ui| {
+            draw_factions(
+                ui,
+                "own_faction",
+                content,
+                &mut choices.own,
+                &mut geometry.own,
+            );
+        });
+        draw_column(opponent, "Computer opponent", |ui| {
+            draw_factions(
+                ui,
+                "opponent_faction",
+                content,
+                &mut choices.opponent,
+                &mut geometry.opponent,
+            );
+            ui.add_space(12.0);
+            draw_levels(ui, content, &mut choices.level, &mut geometry.levels);
+        });
+        draw_column(maps, "Map", |ui| {
+            draw_maps(ui, content, &mut choices.map, &mut geometry.maps);
+        });
+    });
+}
+
+/// A framed column under `title`.
+fn draw_column(ui: &mut egui::Ui, title: &str, content: impl FnOnce(&mut egui::Ui)) {
+    egui::Frame::group(ui.style()).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.set_min_height(COLUMN_HEIGHT);
+        ui.vertical(|ui| {
+            ui.strong(title);
+            ui.separator();
+            content(ui);
+        });
+    });
+}
+
+/// Draws one button per strength of the computer and moves `chosen` to the one that is clicked.
+fn draw_levels(
+    ui: &mut egui::Ui,
+    content: &SkirmishContent,
+    chosen: &mut Option<String>,
+    buttons: &mut Vec<egui::Rect>,
+) {
+    ui.strong("Strength");
+    ui.horizontal_wrapped(|ui| {
+        if content.levels.is_empty() {
+            ui.colored_label(egui::Color32::LIGHT_RED, "None found");
+        }
+        for LevelChoice { slug, label } in &content.levels {
+            let button = ui.radio(chosen.as_ref() == Some(slug), label);
+            buttons.extend(visible(&button, ui.clip_rect()));
+            if button.clicked() {
+                *chosen = Some(slug.clone());
+            }
+        }
     });
 }
 
@@ -186,8 +263,8 @@ fn draw_maps(
         .find(|map| Some(&map.path) == chosen.as_ref());
     if let Some(map) = shown {
         ui.add_space(8.0);
-        ui.weak(format!("{} × {} cells", map.size.0, map.size.1));
-        ui.weak(&map.description);
+        ui.label(format!("{} × {} cells", map.size.0, map.size.1));
+        ui.label(&map.description);
     }
 }
 

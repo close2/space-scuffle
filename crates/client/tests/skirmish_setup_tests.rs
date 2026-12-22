@@ -35,7 +35,7 @@ use client::effects::runtime::{EffectRuntime, SpawnRequest};
 use client::input_bindings::CONTROL_GROUP_KEYS;
 use client::input_policy::InputOwnership;
 use client::runtime_battle::{
-    BattleDefinition, BattleSceneRoot, MapPresentation, SKIRMISH_SCENARIO,
+    BattleDefinition, BattleScenarioFile, BattleSceneRoot, MapPresentation, SKIRMISH_SCENARIO,
 };
 use client::scene_controller::LiveBattleBubble;
 use client::skirmish::screen::SetupGeometry;
@@ -82,6 +82,12 @@ fn definition(harness: &Harness) -> &BattleDefinition {
 fn press(harness: &mut Harness, control: Option<egui::Rect>) {
     let center = control.expect("the control must be drawn").center();
     harness.click(MouseButton::Left, Vec2::new(center.x, center.y));
+}
+
+/// Picks the strength of the computer, by content index.
+fn choose_level(harness: &mut Harness, level: usize) {
+    let button = controls(harness).levels[level];
+    press(harness, Some(button));
 }
 
 /// Picks the given rows of the setup screen, by content index.
@@ -164,6 +170,22 @@ fn assert_plays_the_choices(harness: &mut Harness) {
         .map(|side| (side.player_slot, Some(side.loadout_slug.clone())))
         .collect();
     assert_eq!(sides, [(0, choices.own), (1, choices.opponent)]);
+    let computer: Vec<_> = scenario
+        .opponents
+        .iter()
+        .map(|slot| (slot.player_slot, slot.level.clone()))
+        .collect();
+    assert_eq!(computer, [(1, choices.level.clone())]);
+    let levels: Vec<_> = definition(harness)
+        .opponents
+        .iter()
+        .map(|played| Some(played.level_name.clone()))
+        .collect();
+    let offered = &self::setup(harness).content.levels;
+    let named = offered
+        .iter()
+        .find(|level| Some(&level.slug) == choices.level.as_ref());
+    assert_eq!(levels, [named.map(|level| level.label.clone())]);
 
     // The world is the one this definition describes: in its first ticks nobody has died or
     // finished anything, so it holds the units of a world built anew.
@@ -225,6 +247,45 @@ fn hold_effect(harness: &mut Harness) -> EffectHandle {
 fn effect_held(harness: &Harness, handle: EffectHandle) -> bool {
     let runtime = harness.app.world().resource::<EffectRuntime>();
     runtime.held(handle).is_some()
+}
+
+/// The screen opens on the preselected map and the default strength; what is picked instead is
+/// what runs, stays in a rematch and is named by the logged scenario.
+#[test]
+fn the_picked_strength_is_played_and_kept_by_a_rematch() {
+    let mut harness = Harness::boot_setup(&assets());
+    let offered = setup(&harness).content.clone();
+    assert_eq!(controls(&harness).levels.len(), offered.levels.len());
+    let choices = &setup(&harness).choices;
+    assert_eq!(choices.map, offered.default_map);
+    assert_ne!(
+        offered.default_map.as_ref(),
+        offered.maps.first().map(|map| &map.path),
+        "the preselection is not just the first row"
+    );
+    assert_eq!(choices.level, offered.default_level);
+    let strongest = offered.levels.len() - 1;
+    let picked = Some(offered.levels[strongest].slug.clone());
+    assert_ne!(picked, offered.default_level);
+
+    choose_level(&mut harness, strongest);
+    start(&mut harness);
+    harness.pause();
+    assert_plays_the_choices(&mut harness);
+    let first = definition(&harness).scenario.clone();
+    assert_eq!(Some(&first.map), offered.default_map.as_ref());
+    assert_eq!(first.opponents[0].level, picked);
+
+    win(&mut harness);
+    let button = hud(&harness).play_again;
+    press(&mut harness, button);
+    harness.pause();
+    let second = definition(&harness).scenario.clone();
+    assert_eq!(second.opponents, first.opponents);
+    let logged = client::skirmish::match_up::replay_text(&second).unwrap();
+    let read: BattleScenarioFile = ron::from_str(&logged).unwrap();
+    assert_eq!(read.opponents[0].level, picked);
+    assert_plays_the_choices(&mut harness);
 }
 
 #[test]
