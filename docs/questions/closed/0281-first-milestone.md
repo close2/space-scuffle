@@ -18,3 +18,7 @@ lockstep. The answer did not say which comes first.
 
 
 (a) (owner, 2026-12-21).
+
+## Resolution
+
+Carried out as (a): [`docs/milestone.md`](../../milestone.md) names the computer opponent as milestone 1 and lockstep multiplayer next (`14a4b8226`).

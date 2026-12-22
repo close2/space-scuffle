@@ -33,3 +33,7 @@ Options:
 ## Answer
 
 (a) (owner, 2026-12-21).
+
+## Resolution
+
+Carried out as (a): the `t_holdchoke` miss is accepted and T-A3a is recorded, not asserted, in `cleanroom_ablation_tests.rs` (`162c7da34`).

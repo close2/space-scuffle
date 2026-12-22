@@ -26,3 +26,7 @@ Options:
 ## Answer
 
 (a) (owner, 2026-12-21).
+
+## Resolution
+
+Carried out as (a): the fix is kept; B-425 stays open and records the residual as the crowd's pushing, not the yield (`691639caf`).

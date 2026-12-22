@@ -34,3 +34,7 @@ Options:
 ## Answer
 
 (a) (owner, 2026-12-21).
+
+## Resolution
+
+Carried out as (a): the queue fix is kept and a yield now remembers its friend (`63c2d55d8`).

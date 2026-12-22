@@ -29,3 +29,7 @@ plus three further rows. Summed over development and all validation sets, the bo
 
 
 (a) (owner, 2026-12-21).
+
+## Resolution
+
+Carried out as (a): WP-C6 ported the three limits into the Cleanroom locomotion, now the default movement (`e033a1f26`, default since `8931f8d3b`).

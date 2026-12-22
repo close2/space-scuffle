@@ -29,3 +29,7 @@ seed 9,700,005 pass. Three items miss:
 ## Answer
 
 (a) (owner, 2026-12-21).
+
+## Resolution
+
+Carried out as (a): WP-C6 landed as built and the two remaining misses stay recorded in plan `2026-12-20-cleanroom-movement`; B-414 was fixed afterwards (`324f03430`).
