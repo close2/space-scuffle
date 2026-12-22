@@ -6,7 +6,7 @@
 //! other side has the first side's loadout and gives no orders. Words after
 //! those: `map=<stem>` plays on that shipped map instead of the skirmish scenario's, `swap` puts the
 //! two slots in each other's places on it, `rush` sends slot 0's starting workers at slot 1 instead
-//! of playing it, and `<level>:<level>` sets the strength of slot 0 and
+//! of playing it, `newcomer` has the tests' newcomer play slot 0, and `<level>:<level>` sets the strength of slot 0 and
 //! slot 1 (`hard:hard` when left out).
 //!
 //! # How it fits
@@ -14,11 +14,14 @@
 
 #[path = "../tests/support/arena.rs"]
 mod arena;
+#[path = "../tests/support/newcomer.rs"]
+mod newcomer;
 #[path = "../tests/support/raid.rs"]
 mod raid;
 
 use arena::{map_named, shipped_map, with_starts_swapped, AnyError, Arena};
-use sim_types::PlayerId;
+use newcomer::Newcomer;
+use sim_types::{PlayerId, SimVec2, UnitOrder};
 use std::time::Duration;
 
 #[expect(
@@ -29,7 +32,7 @@ fn main() -> Result<(), AnyError> {
     let words: Vec<String> = std::env::args().skip(1).collect();
     let [first, second, rest @ ..] = words.as_slice() else {
         return Err(
-            "usage: spar <loadout> <loadout|idle> [seed] [tick limit] [period] [map=<stem>] [swap] [level:level]".into(),
+            "usage: spar <loadout> <loadout|idle> [seed] [tick limit] [period] [map=<stem>] [swap] [rush] [newcomer] [level:level]".into(),
         );
     };
     let number = |index: usize, default: u32| -> Result<u32, AnyError> {
@@ -37,7 +40,7 @@ fn main() -> Result<(), AnyError> {
     };
     let (seed, limit, period) = (number(0, 1)?, number(1, 60_000)?, number(2, 2_500)?);
     let (mut map, mut levels, mut swap) = (shipped_map()?, ["hard", "hard"], false);
-    let mut rush = false;
+    let (mut rush, mut newcomer) = (false, false);
     for word in rest.iter().skip(3) {
         if let Some(stem) = word.strip_prefix("map=") {
             map = map_named(stem)?;
@@ -47,6 +50,8 @@ fn main() -> Result<(), AnyError> {
             swap = true;
         } else if word == "rush" {
             rush = true;
+        } else if word == "newcomer" {
+            newcomer = true;
         } else {
             return Err(format!("unknown word {word:?}").into());
         }
@@ -54,7 +59,12 @@ fn main() -> Result<(), AnyError> {
     if swap {
         map = with_starts_swapped(map);
     }
-    let mut arena = if rush {
+    let mut arena = if newcomer {
+        let mut arena = Arena::at_levels(&map, [first, second], &[1], levels, u64::from(seed))?;
+        let guest = Newcomer::new(&arena.world, PlayerId(0), first, u64::from(seed))?;
+        arena.guests.push(guest.seated());
+        arena
+    } else if rush {
         let mut arena = Arena::at_levels(&map, [first, second], &[1], levels, u64::from(seed))?;
         let guest = raid::worker_rush(&arena.world, PlayerId(0), PlayerId(1))?;
         arena.guests.push(guest);
@@ -66,9 +76,13 @@ fn main() -> Result<(), AnyError> {
     };
     let (mut thinking, mut stepping) = (Duration::ZERO, Duration::ZERO);
     let (mut worst, mut worst_step) = (Duration::ZERO, Duration::ZERO);
+    let place = |player| raid::hall_of(&arena.world, player).ok_or("a start has a hall");
+    let homes = [place(PlayerId(0))?, place(PlayerId(1))?];
+    let mut attacks = [None; 2];
     while !arena.is_over() && arena.world.current_tick < limit {
         let start = std::time::Instant::now();
         arena.decide();
+        note_attacks(&arena, homes, &mut attacks);
         let decided = start.elapsed();
         arena.step()?;
         let stepped = start.elapsed().saturating_sub(decided);
@@ -78,6 +92,9 @@ fn main() -> Result<(), AnyError> {
         worst = worst.max(decided);
         if arena.world.current_tick.is_multiple_of(period) {
             println!("tick {}", arena.world.current_tick);
+            if arena.guests.len() == 1 {
+                println!("  {:?} {}", PlayerId(0), arena.census(PlayerId(0)));
+            }
             for (player, opponent) in arena.opponents.iter().map(|o| (o.player(), o)) {
                 println!(
                     "  {player:?} waves {} {}",
@@ -92,6 +109,7 @@ fn main() -> Result<(), AnyError> {
         "result {:?} at tick {ticks}",
         arena.world.match_state.result
     );
+    println!("first attacks {attacks:?}");
     for player in [PlayerId(0), PlayerId(1)] {
         println!("  {player:?} {}", arena.census(player));
     }
@@ -106,4 +124,19 @@ fn main() -> Result<(), AnyError> {
         println!("  {refusal}");
     }
     Ok(())
+}
+
+/// Notes the first tick on which each player sends units at a place in the other's half.
+fn note_attacks(arena: &Arena, homes: [SimVec2; 2], attacks: &mut [Option<u32>; 2]) {
+    for command in arena.ordered() {
+        let (own, enemy) = match command.player_id {
+            PlayerId(0) => (0, homes[1]),
+            _ => (1, homes[0]),
+        };
+        if let UnitOrder::AttackMove { target } = command.order {
+            if attacks[own].is_none() && target.distance(enemy) < target.distance(homes[own]) {
+                attacks[own] = Some(arena.world.current_tick);
+            }
+        }
+    }
 }

@@ -1,0 +1,57 @@
+//! The strength levels, judged by an ordinary newcomer.
+//!
+//! # Responsibility
+//! The weakest level loses to the newcomer of `support/newcomer.rs` and the strongest beats it,
+//! and the newcomer itself keeps to a person's limits.
+//!
+//! # How it fits
+//! A part of `match_tests.rs`. That the level between them is a close match shows only over many
+//! matches: a sweep of the `spar` example with its word `newcomer`, too long for every run. The
+//! figures are in plan `2026-12-21-scripted-opponent` §6.
+//!
+//! # Invariants
+//! - Both sides are played on the skirmish map, through commands alone.
+
+use crate::arena::{assets_root, loadouts, map_with_free_fields, Arena};
+use crate::newcomer::Newcomer;
+use crate::{all, TestResult, AWAY, HOME, IDLE_LIMIT};
+use opponent::LevelSet;
+
+#[test]
+fn a_newcomer_beats_the_weakest_level_and_loses_to_the_strongest() -> TestResult {
+    let levels = LevelSet::load(&assets_root())?;
+    let [weakest, .., strongest] = levels.levels() else {
+        return Err("two levels ship".into());
+    };
+    let loadouts = loadouts()?;
+    let [first, .., other, _] = loadouts.as_slice() else {
+        return Err("three scripts ship".into());
+    };
+    let map = map_with_free_fields()?;
+    let matches = [(first, weakest, HOME), (other, strongest, AWAY)];
+    all(&matches, |(loadout, level, winner)| {
+        let words = [level.slug.as_str(); 2];
+        let mut arena = Arena::at_levels(&map, [loadout, loadout], &[1], words, 1)?;
+        let newcomer = Newcomer::new(&arena.world, HOME, loadout, 1)?;
+        arena.guests.push(newcomer.seated());
+        // Its hands: ticks on which it acted. The opponent decides on its own.
+        let mut acted = Vec::new();
+        while !arena.is_over() && arena.world.current_tick < IDLE_LIMIT + IDLE_LIMIT / 2 {
+            arena.decide();
+            if arena
+                .ordered()
+                .iter()
+                .any(|command| command.player_id == HOME)
+            {
+                acted.push(arena.world.current_tick);
+            }
+            arena.step()?;
+        }
+        let name = format!("{loadout} at {}: {}", level.slug, arena.census(AWAY));
+        assert_eq!(arena.winner(), Some(*winner), "{name}");
+        assert_eq!(arena.refusals, Vec::<String>::new(), "{name}");
+        assert!(acted.len() > 50, "{name}");
+        assert!(acted.windows(2).all(|pair| pair[1] - pair[0] >= 20));
+        Ok(())
+    })
+}

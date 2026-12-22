@@ -16,7 +16,7 @@ use crate::error::OpponentError;
 use crate::script::Strategy;
 use serde::{Deserialize, Serialize};
 use sim_types::Supply;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 /// The levels file, relative to the assets root.
@@ -47,6 +47,10 @@ pub struct Level {
     pub display_name: String,
     /// Workers kept, in per cent of the script's and of what the bases can employ; 1 to 100.
     pub workers_percent: u32,
+    /// The same for single start loadouts, by slug, whose scripts would else play this level
+    /// stronger or weaker than the others do.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub workers_percent_of: BTreeMap<String, u32>,
     /// Ticks between two decisions, in per cent; at least 100.
     pub decision_percent: u32,
     /// Ticks an enemy near a base, or a stronger enemy before a wave, must have been in sight
@@ -115,6 +119,10 @@ impl Level {
         let share = 1..=100;
         let fields = [
             ("workers_percent", share.contains(&self.workers_percent)),
+            (
+                "workers_percent_of",
+                self.workers_percent_of.values().all(|p| share.contains(p)),
+            ),
             ("decision_percent", self.decision_percent >= 100),
             ("wave_percent", share.contains(&self.wave_percent)),
             ("army_supply", self.army_supply > 0),
@@ -126,11 +134,13 @@ impl Level {
             .map_or(Ok(()), |(field, _)| Err(OpponentError::OutOfRange(field)))
     }
 
-    /// `strategy` as this level plays it.
+    /// `strategy`, the script of the start loadout `loadout`, as this level plays it.
     #[must_use]
-    pub fn adjust(&self, mut strategy: Strategy) -> Strategy {
-        strategy.workers = percent(strategy.workers, self.workers_percent);
-        strategy.saturation_percent = self.workers_percent;
+    pub fn adjust(&self, loadout: &str, mut strategy: Strategy) -> Strategy {
+        let own = self.workers_percent_of.get(loadout).copied();
+        let workers = own.unwrap_or(self.workers_percent);
+        strategy.workers = percent(strategy.workers, workers);
+        strategy.saturation_percent = workers;
         strategy.decision_ticks = percent(strategy.decision_ticks, self.decision_percent);
         strategy.reaction_ticks = self.reaction_ticks;
         strategy.first_wave_tick = self.first_wave_tick;
@@ -167,6 +177,7 @@ mod tests {
             slug: slug.to_owned(),
             display_name: slug.to_owned(),
             workers_percent: 100,
+            workers_percent_of: BTreeMap::new(),
             decision_percent: 100,
             reaction_ticks: 0,
             wave_percent: 100,
@@ -205,6 +216,13 @@ mod tests {
             refusal(&|set| set.levels[1].workers_percent = 101),
             field("workers_percent"),
             "a level only withholds"
+        );
+        assert_eq!(
+            refusal(&|set| {
+                let own = &mut set.levels[1].workers_percent_of;
+                own.insert("some".to_owned(), 0);
+            }),
+            field("workers_percent_of")
         );
         assert_eq!(
             refusal(&|set| set.levels[1].decision_percent = 99),

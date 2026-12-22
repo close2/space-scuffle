@@ -7,7 +7,8 @@
 //! same match plays the same twice.
 //!
 //! # How it fits
-//! Drives `support/arena.rs`; `match/` holds the parts about a base under attack. These are long; `crates/gate/suites.ron` classes them as slow.
+//! Drives `support/arena.rs`; `match/` holds the parts about a base under attack
+//! and about the levels. These are long; `crates/gate/suites.ron` classes them as slow.
 //!
 //! # Invariants
 //! - No command an opponent gives is refused in these matches, unless a test says why.
@@ -16,15 +17,17 @@
 mod arena;
 #[path = "match/home.rs"]
 mod home;
+#[path = "match/levels.rs"]
+mod levels;
+#[path = "support/newcomer.rs"]
+mod newcomer;
 #[path = "support/raid.rs"]
 mod raid;
 
 use arena::{
     assets_root, loadouts, map_with_free_fields, shipped_map, with_starts_swapped, AnyError, Arena,
 };
-use opponent::{
-    LevelSet, Opponent, OpponentScript, ScriptGoal, ScriptLibrary, ScriptShare, Subject,
-};
+use opponent::{Opponent, OpponentScript, ScriptGoal, ScriptLibrary, ScriptShare, Subject};
 use sim_map::MapDocument;
 use sim_types::{
     EntityId, ForceView, PlayerCommand, PlayerId, PlayerSlot, ResourceKind, SimScalar, SimVec2,
@@ -643,27 +646,6 @@ fn a_wave_closes_up_before_it_goes_in_and_ignores_a_scout() -> TestResult {
         .filter(|way| **way < SimScalar::from_i32(28))
         .count();
     assert!(near * 4 >= wave.len() * 3, "strung out: {away:?}");
-    Ok(())
-}
-
-/// The strongest level beats the weakest from the worse slot, with the same script on both sides.
-#[test]
-fn a_stronger_level_beats_a_weaker_one() -> TestResult {
-    let levels = LevelSet::load(&assets_root())?;
-    let [weakest, .., strongest] = levels.levels() else {
-        return Err("two levels ship".into());
-    };
-    let loadout = loadouts()?.into_iter().next().ok_or("a script ships")?;
-    let mut arena = Arena::at_levels(
-        &shipped_map()?,
-        [&loadout, &loadout],
-        &[0, 1],
-        [&weakest.slug, &strongest.slug],
-        37,
-    )?;
-    arena.play_until(IDLE_LIMIT, |_| false)?;
-    assert_eq!(arena.winner(), Some(AWAY), "{}", arena.census(HOME));
-    assert_eq!(arena.refusals, Vec::<String>::new());
     Ok(())
 }
 
