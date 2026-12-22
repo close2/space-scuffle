@@ -109,6 +109,10 @@ SuiteCatalog(
         // Whole matches between scripted opponents (plan 2026-12-21-scripted-opponent); not yet
         // timed on CI, 166 s on the dev server.
         "opponent/match_tests": (class: Slow, shard: Some(3)),
+        // Two real worlds over a simulated network, and nonsense orders against real worlds (plan
+        // 2026-12-22-lockstep-multiplayer): about 35 s and 27 s on the dev server.
+        "lockstep/match_tests": (class: Slow),
+        "lockstep/hostile_tests": (class: Slow),
         // The clean-room ablation tests (plan 2026-12-20-cleanroom-movement §8.4, Amendment 14):
         // the development set's families played under two to three rules arms each.
         "sim_core/cleanroom_ablation_tests": (class: Slow),
@@ -1160,6 +1164,8 @@ SuiteCatalog(
             "sim_map/@fast",
             "sim_core/@fast",
             "opponent/@fast",
+            // Its encoding must keep up with every order a player can give.
+            "lockstep/@fast",
             "sim_fixtures/@fast",
             "client/headless_tests",
             "client/pipeline_presentation_tests",
@@ -1183,6 +1189,8 @@ SuiteCatalog(
             // The opponent plays whole matches through the public views and commands.
             "opponent/@fast",
             "opponent/@slow",
+            // A peer's orders reach the simulation unchecked: they must not break it.
+            "lockstep/@slow",
             "asset_baker/runtime_catalog_tests",
             "client/pipeline_presentation_tests",
             "client/player_presentation_tests",

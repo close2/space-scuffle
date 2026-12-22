@@ -1,0 +1,18 @@
+# Clippy configuration for the lockstep crate (plan 2026-12-22-lockstep-multiplayer D-1).
+#
+# Clippy reads only the nearest clippy.toml, so this file replaces the workspace
+# root's: it repeats the root threshold, which must stay identical everywhere.
+too-many-lines-threshold = 100
+
+# Both peers must turn equal messages into equal commands on every platform, and the session is
+# told how much time passed: no per-process iteration order, no clocks and no floats.
+disallowed-types = [
+    { path = "std::collections::HashMap", reason = "iteration order is randomised per process; use BTreeMap or a sorted Vec (charter §3.1)" },
+    { path = "std::collections::HashSet", reason = "iteration order is randomised per process; use BTreeSet or a sorted Vec (charter §3.1)" },
+    { path = "f32", reason = "the protocol carries fixed point only (charter §3.1)" },
+    { path = "f64", reason = "the protocol carries fixed point only (charter §3.1)" },
+]
+disallowed-methods = [
+    { path = "std::time::Instant::now", reason = "the caller passes elapsed time in (charter §3.1)" },
+    { path = "std::time::SystemTime::now", reason = "the caller passes elapsed time in (charter §3.1)" },
+]

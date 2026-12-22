@@ -1,0 +1,67 @@
+//! Two sessions over real UDP sockets on this machine.
+//!
+//! # Responsibility
+//! [`UdpLink`] carries a match, refuses strangers once a guest is in, and never blocks. The
+//! sockets are real; the time is the test's, so nothing depends on the machine's speed.
+
+#[path = "support/network.rs"]
+mod network;
+
+use lockstep::{EndReason, Lockstep, Phase, UdpLink};
+use network::{guest_config, host_config, offered, play_due, TestResult};
+use std::net::UdpSocket;
+use std::time::Duration;
+
+const FRAME: Duration = Duration::from_millis(20);
+
+#[test]
+fn a_match_runs_over_local_sockets_and_strangers_are_ignored() -> TestResult {
+    let host_link = UdpLink::host("127.0.0.1:0")?;
+    let address = host_link.local_address()?;
+    let mut links = [host_link, UdpLink::join(address)?];
+    let mut sides = [
+        Lockstep::host(host_config(["a", "b"], 5)?, 1_111)?,
+        Lockstep::join(guest_config("b")?, 2_222),
+    ];
+    let stranger = UdpSocket::bind("127.0.0.1:0")?;
+    let mut ticks = [0_u64; 2];
+    let mut run = |links: &mut [UdpLink; 2], sides: &mut [Lockstep; 2], frames| -> TestResult {
+        for _ in 0..frames {
+            stranger.send_to(b"SL\x01\x00\x01 let me in", address)?;
+            for (side, (link, session)) in links.iter_mut().zip(sides.iter_mut()).enumerate() {
+                link.receive(session, FRAME)?;
+                if offered(session).is_some() {
+                    session.begin(0)?;
+                }
+                play_due(session, |_, turn| {
+                    ticks[side] = u64::from(turn.bundle.tick.0);
+                    Ok(ticks[side])
+                })?;
+                link.send(session)?;
+            }
+        }
+        Ok(())
+    };
+    // The local network may deliver after the frame, so the count is generous.
+    run(&mut links, &mut sides, 1_000)?;
+    assert!(matches!(sides[0].phase(), Phase::Playing(_)));
+    assert!(sides[0].tick().is_some_and(|tick| tick.0 > 100));
+    sides[0].leave();
+    run(&mut links, &mut sides, 50)?;
+    assert_eq!(sides[1].phase(), Phase::Ended(&EndReason::PeerLeft));
+    Ok(())
+}
+
+#[test]
+fn a_guest_of_an_absent_host_waits_without_an_error() -> TestResult {
+    // A port that was free a moment ago: the system may answer that nobody listens there.
+    let address = UdpSocket::bind("127.0.0.1:0")?.local_addr()?;
+    let mut link = UdpLink::join(address)?;
+    let mut session = Lockstep::join(guest_config("b")?, 1);
+    for _ in 0..100 {
+        link.receive(&mut session, FRAME)?;
+        link.send(&mut session)?;
+    }
+    assert_eq!(session.phase(), Phase::Joining);
+    Ok(())
+}

@@ -29,7 +29,7 @@ building, with shader effects for team, facing, attack, damage and death.
 4. **Rust on Linux first.** Rust and Bevy (`wgpu`), developed on Linux; the simulation crates also build for
    WebAssembly.
 
-**Intent, not built:** multiplayer over deterministic lockstep, recorded replays of real matches, and a Bot API
+**Intent, not built:** multiplayer in the client (its engine-free core is the `lockstep` crate), recorded replays of real matches, and a Bot API
 for third-party bots running headless matches. Nothing of these exists beyond the determinism they would rely on
 (see §4).
 
@@ -37,7 +37,7 @@ for third-party bots running headless matches. Nothing of these exists beyond th
 
 ## 2. Architecture
 
-The workspace has ten crates. Charter §5 states the layering rule; the graph below draws every
+The workspace has eleven crates. Charter §5 states the layering rule; the graph below draws every
 workspace-internal dependency, and check C1 keeps the drawing equal to Cargo's and Cargo's edges within the rule. An
 arrow points from a dependency to its dependent; a dashed arrow is a dev-dependency.
 
@@ -47,6 +47,7 @@ flowchart TD
     SM["crates/sim_map<br/>(cliffs, ramps, vision, clearance field, navigation mesh, triangle A* + radius funnel, map format)"]
     SC["crates/sim_core<br/>(deterministic tick, combat, movement, economy, catalogs)"]
     OP["crates/opponent<br/>(scripted computer opponent: economy, build orders, attacks)"]
+    LS["crates/lockstep<br/>(two-player lockstep: wire format, handshake, turns, pacing, desync detection)"]
     AB["crates/asset_baker<br/>(Veo and ffmpeg flipbook baking, terrain textures, doodad catalog and decals)"]
     CL["crates/client<br/>(Bevy renderer, HUD, input, map editor)"]
     CD["crates/client_diagnostics<br/>(capture, audit and probe tools)"]
@@ -60,6 +61,10 @@ flowchart TD
     ST --> OP
     SM --> OP
     SC --> OP
+    ST --> LS
+    SM -.-> LS
+    SC -.-> LS
+    OP -.-> LS
     ST --> AB
     SM --> AB
     SC --> AB
@@ -102,6 +107,10 @@ cannot break the tool that selects its tests.
 - **`opponent`** — a computer-controlled player. It reads one player's `PlayerView` and `ForceView`, never hidden
   state, and answers with `PlayerCommand`s, so `sim_core` has no code for it. Its scripts (goals, army mix, wave
   sizes) are `assets/opponents/*.ron`; a scenario's optional `opponents` field says which slots play which.
+- **`lockstep`** — one match on two machines. It decides which player commands belong to which tick, carries them over
+  unreliable datagrams (`UdpLink`, or any other carrier), adapts the input delay, and compares the two worlds' checksums
+  tick by tick. It holds no world and reads no clock: the caller runs the ticks and says how much time passed. The client
+  does not use it yet (plan [`2026-12-22-lockstep-multiplayer`](docs/plans/2026-12-22-lockstep-multiplayer.md)).
 - **`asset_baker`** — generates Veo clips within a total-spend budget, turns them into flipbook atlases (ffmpeg only
   decodes; colour conversion, frame selection, crop and scale are integer Rust, the same bytes on every host), bakes
   terrain textures, and audits media. It reads the unit catalog from `sim_core` to know which archetypes
@@ -218,7 +227,7 @@ Status is `Working` (built, tested, in the shipped game), `Partial` (built but l
 | Media coverage | Partial | All 150 catalog identities ship **g3 grey-backdrop plated atlases** (Flow clips on a flat #808080 backdrop, matted by MatAnyone 2 into plate sets, every state's provenance naming its clip and plate set in the media repository by commit, plan [`2026-12-09-grey-backdrop-ml-matting`](docs/plans/2026-12-09-grey-backdrop-ml-matting.md) Amendment 7): the Automaton Directorate 32 of 32 (79 states, the Repair Shuttle's Attack since Q0238 (b)), the Cosmic Enclave 32 of 32 (79 states), the Nocturne Coven 43 of 43 (96 states), the Sylvan Swarm 43 of 43 (96 states). The twenty-seven shipped mode atlases (the sieged `railgun_crawler` and the burrowed `burrow_scorpion` of WP4, the Sylvan Swarm's burrowed atlases of ten more identities, `rhino_beetle` to `moss_seedpod_dome`, of WP5 batch 1, the Nocturne Coven's burrowed atlases of eleven identities, `ghoul_thrall` to `grave_cairn`, of WP5 batch 2, and the stances of `colossus_mech` (`high_impact`), `vector_interceptor` (`assault_mode`), `sky_bastion` (`defender_mode`) and `stealth_eye_orb` (`surveillance`) of WP5 batch 3; Idle, Attack, Walk or Cast where the mode has them, and the enter and leave morphs) are **g3** too: baked from the media pipeline's clips (Flow, and the Vertex Interactions API for rows 5 to 27) and plate sets (media commit `239df1a4`) at 48 frames per slice with a BC7 KTX2, each slice naming its clip and plate set in the media repository (plan [`2026-12-17-mode-handin-v2`](docs/plans/2026-12-17-mode-handin-v2.md) WP4). `audit-media --strict --ledger docs/evidence/veo/ledger.jsonl` passes with 34 of 34 identities of `assets/media/required_set.ron` verified and reports 150 `Verified` identities and the twenty-seven mode atlases `Verified`; `verify-media` (`tools/media_verify/run`, CI job `media-verify`) re-checks every plated atlas against the media repository named in `assets/media/media_repository.ron`; no atlas is a copy of `concept_video.png`; missing media fails loudly. The pipeline is in the [media pipeline guide](docs/guides/media-pipeline.md) | `crates/client/tests/runtime_media_tests.rs`, `crates/client/tests/mode_atlas_gpu_tests.rs`, `crates/asset_baker/tests/media_tests.rs`, `crates/asset_baker/tests/mode_media_tests.rs`, `crates/asset_baker/tests/plates_tests.rs`, `crates/asset_baker/tests/handin_tests.rs`, `crates/asset_baker/tests/placeholder_tests.rs`, [`docs/evidence/2026-12-09-grey-pilot-matting.md`](docs/evidence/2026-12-09-grey-pilot-matting.md) (§14 to §19) | No identity shows a donor's atlas any more: the last one, `twin_soul_avatar` (the Archon analogue), ships its own atlas since 2026-12-18 (its Attack clip and plate set are media commit `81b17f12`, the atlas pins `239df1a4`). `assets/media/interim_placeholders.ron` is empty since the two retained pre-g3 mode atlases were re-baked from g3 clips (mode hand-in v2 WP4). every catalog mode with delivered g3 clips has its own atlas since mode hand-in v2 WP5 batch 3 (B-395 fixed); the two cloaked rows 28 and 29 of `docs/media/missing-media.md` §2.2 are not made (the client's cloak shader draws them on the default atlas) |
 | Flipbook media memory | Partial | Plan [`2026-12-16-flipbook-media-memory`](docs/plans/2026-12-16-flipbook-media-memory.md) WP2 and WP3. An atlas that ships a KTX2 GPU file (BC7 sRGB with its full mip chain, or the owner's RGBA8 fallback) is admitted from its manifest, provenance record and KTX2 header alone and is **not uploaded at startup**; `client::media::apply_media_residency_system` derives each frame's working set (the battle session's start-loadout factions and, Amendment 3, the factions of every identity its world has shown, the Visual Lab lineup's, the swarm stress test's identity), and when it changes uploads exactly that set's GPU atlases (with the units they create, their mode atlases and the concept control) at the tier `assets/catalog/media_budget.ron` picks for it (4096 MiB default, presets `4gib` and `2gib`, five tiers from mip 0 to mip 2; `--media-budget`, `--media-budget-mib`, `--media-tier`), and releases every other GPU atlas by dropping all its handles (atlases live only in the render world, so the GPU texture is freed when the last handle goes). The summary line names the tier and its bytes against the budget. A requested identity outside the working set fails with `ClientMediaError::NotResident`, except a live-battle unit of a faction new to the session (Amendment 3): the tick accepts it (`ClientMediaStatus::require_live`), it is drawn with no flipbook frame until the next frame's residency uploads its faction, and no other art stands in. Atlases decoded from PNG masters are uploaded at startup and stay resident | `crates/client/tests/runtime_media_tests.rs` (admission without upload, the faction-by-faction catalog walk with resident bytes equal to the tier's count and within the budget and released atlases freed, a tier from mip 1, the residency system following the Lab tab with no re-upload in steady state), `crates/client/tests/battle_flipbook_tests.rs` (`a_unit_of_a_faction_new_to_the_session_is_made_resident_and_drawn_with_its_atlas`), `crates/client/src/media_budget.rs` unit tests, `crates/client/tests/media_alpha_gpu_tests.rs` (BC7 sampling on the GPU) | Since WP1b (owner Q0241 (a)) every shipped unit and mode atlas ships its BC7 KTX2 (152 files, no RGBA8 fallback), admitted without its PNG and made resident per working set; the concept atlas stays a PNG (no provenance record). Companion atlases (D-4) are composed under a `damaged` tier; none ships yet. The PNG masters still sit beside the KTX2s until WP-M3 moves them to the media repository |
 | Terrain anisotropy on old lavapipe | Partial | Terrain sampling validated on `radv`; a test override for old lavapipe | `crates/client/tests/gpu_validation_tests.rs` | Override kept until this server's Mesa is 25.1 or later (Debian 13 ships 25.0.7), then deleted (Q0009) |
-| Networking | Not built | Nothing; intent is deterministic lockstep | none | all |
+| Networking | Partial | The engine-free core, crate `lockstep` (plan [`2026-12-22-lockstep-multiplayer`](docs/plans/2026-12-22-lockstep-multiplayer.md)): two peers keep real worlds equal over UDP or a simulated bad network and name a desync at its tick | `crates/lockstep/tests/match_tests.rs`, `crates/lockstep/tests/udp_tests.rs` | the client does not use it: no host or join screen, no network match |
 | Replays | Partial | The three golden replay fixtures only | `crates/sim_core/tests/golden_replay_tests.rs` | No recording of real matches |
 | Computer opponent | Working | The `opponent` crate plays any slot a scenario's `opponents` field names: mining, gas, supply, a build order of goals, an army mix, waves, defence, retreat and a search for the last structure, from viewer-scoped views only (plan [`2026-12-21-scripted-opponent`](docs/plans/2026-12-21-scripted-opponent.md)); one script per start loadout under `assets/opponents/`; `scenarios/computer_skirmish.ron` starts one | `crates/opponent/tests/match_tests.rs`, `crates/opponent/tests/script_tests.rs`, `crates/client/tests/runtime_battle_tests.rs` | No expansion to a second base, no spells or stances, no scouting before the first wave, one script per faction |
 | Bot API | Not built | Nothing | none | all |

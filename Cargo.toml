@@ -6,6 +6,7 @@ members = [
     "crates/sim_map",
     "crates/sim_core",
     "crates/opponent",
+    "crates/lockstep",
     "crates/asset_baker",
     "crates/client",
     "crates/client_diagnostics",
