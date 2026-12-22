@@ -1230,6 +1230,49 @@ mod tests {
         Ok(())
     }
 
+    /// Player 0's first two mobile units as passenger and carrier, and an integer endpoint
+    /// (world units) that the body of its widest other unit covers. All are found in the started
+    /// battle, so the endpoint is occupied wherever the scenario places the units.
+    fn spec_with_occupied_endpoint(
+        simulation: &sim_core::SimWorld,
+    ) -> Result<super::super::config::TransportCaptureSpec, Box<dyn std::error::Error>> {
+        let (mut hall, mut movers) = (None, Vec::new());
+        for (id, actor) in &simulation.entities {
+            if actor.owner.0 != 0 {
+                continue;
+            }
+            let position = [actor.position.x.0, actor.position.y.0];
+            if simulation.map.structures().contains_key(id) {
+                hall = hall.or(Some(position));
+            } else if !actor.is_immobile {
+                let radius = simulation.catalog.get(actor.unit_type_id)?.collision_radius;
+                movers.push((radius, position));
+            }
+        }
+        let hall = hall.ok_or("player 0 has no structure")?;
+        // Entities iterate in ID order, as the selector's ordinals count them; the first two are
+        // the participants and cannot stand in their own way.
+        let (_, occupied) = movers
+            .into_iter()
+            .skip(2)
+            .max_by_key(|&(radius, _)| radius)
+            .ok_or("no unit beside passenger and carrier")?;
+        // Rounded away from the hall: the unit, not the hall's footprint, must cover the point.
+        let away = |axis: usize| {
+            if occupied[axis] < hall[axis] {
+                occupied[axis].floor().to_num::<i32>()
+            } else {
+                occupied[axis].ceil().to_num::<i32>()
+            }
+        };
+        Ok(super::super::config::TransportCaptureSpec {
+            owner: 0,
+            passenger_ordinal: 0,
+            carrier_ordinal: 1,
+            destination: [away(0), away(1)],
+        })
+    }
+
     #[test]
     fn rejected_actual_transport_writes_incomplete_manifest_and_nonzero_exit(
     ) -> Result<(), Box<dyn std::error::Error>> {
@@ -1240,12 +1283,7 @@ mod tests {
                 client::runtime_battle::DEFAULT_BATTLE_SCENARIO.as_ref(),
             )?;
             let mut simulation = definition.instantiate()?;
-            let spec = super::super::config::TransportCaptureSpec {
-                owner: 0,
-                passenger_ordinal: 2,
-                carrier_ordinal: 3,
-                destination: [12, 10],
-            };
+            let spec = spec_with_occupied_endpoint(&simulation)?;
             let mut transport =
                 super::super::transport::TransportState::select(&simulation, &spec)?;
             transport.apply(&mut simulation, Goal::CargoLoaded)?;
@@ -1285,6 +1323,12 @@ mod tests {
             let error = control_inner(&mut world, &mut session)
                 .err()
                 .ok_or("duplicate load or occupied unload must fail")?;
+            let refusal = if goal == Goal::CargoLoaded {
+                "is already carried"
+            } else {
+                "placement is occupied by"
+            };
+            assert!(error.to_string().contains(refusal), "{goal:?}: {error}");
             session.fail(error, &mut world);
             assert!(session.records.is_empty());
             assert!(session.stage == Stage::Failed);
