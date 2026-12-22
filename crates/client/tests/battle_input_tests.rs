@@ -30,6 +30,7 @@ use client::input_bindings::{HOLD_POSITION_KEY, STOP_KEY};
 use client::runtime_battle::SKIRMISH_SCENARIO;
 use client::scene_controller::SwarmBubble;
 use client::{ClientMode, LabState, LabTab, RtsCamera, SelectionState};
+use sim_core::UnitArchetype;
 use sim_types::{AttackOrigin, Concealment, EntityId, PlayerId, SimScalar, UnitOrder};
 
 #[allow(
@@ -806,6 +807,14 @@ fn local_producer(harness: &Harness) -> EntityId {
 /// Places a completed local structure that trains nothing, the smallest of the base's
 /// faction, on open ground near the base, and shows its bubble.
 fn place_structure_that_trains_nothing(harness: &mut Harness) -> EntityId {
+    place_structure(harness, |arch| {
+        arch.trains_units.is_empty() && !arch.capabilities.is_gas_extractor
+    })
+}
+
+/// Places the smallest completed local structure of the base's faction that `wanted` accepts, on
+/// open ground near the base, and shows its bubble.
+fn place_structure(harness: &mut Harness, wanted: fn(&UnitArchetype) -> bool) -> EntityId {
     let base = harness.local_structure();
     let ground = harness.open_ground(harness.simulated_position(base), 8.0);
     let world = harness.world_mut();
@@ -817,18 +826,14 @@ fn place_structure_that_trains_nothing(harness: &mut Harness) -> EntityId {
     let structure_type = world
         .catalog
         .archetypes()
-        .filter(|arch| {
-            arch.faction == faction
-                && arch.trains_units.is_empty()
-                && !arch.capabilities.is_gas_extractor
-        })
+        .filter(|arch| arch.faction == faction && wanted(arch))
         .filter_map(|arch| {
             arch.shape
                 .footprint()
                 .map(|(w, h)| (u32::from(w) * u32::from(h), arch.unit_type_id))
         })
         .min()
-        .expect("the faction has a structure that trains nothing")
+        .expect("the faction has such a structure")
         .1;
     let (cell_x, cell_y) = world
         .map
@@ -1402,4 +1407,59 @@ fn the_worker_rally_entry_then_a_left_click_sets_the_worker_slot() {
         "{:?}",
         harness.world().entities[&base].rallies
     );
+}
+
+/// 5.0.14 rallies a building under construction: a right click with a foundation of a producer
+/// selected sets its rally, as with the finished structure; with a mobile unit selected beside
+/// it, that unit still takes the click as its move.
+#[test]
+fn a_foundation_takes_a_right_click_as_its_rally() {
+    let mut harness = Harness::battle();
+    // A producer that provides no supply, so unfinishing it leaves the ledger sound.
+    let foundation = place_structure(&mut harness, |arch| {
+        !arch.trains_units.is_empty() && arch.supply_provided.is_zero()
+    });
+    harness
+        .world_mut()
+        .entities
+        .get_mut(&foundation)
+        .expect("the producer")
+        .is_completed = false;
+    let unit = {
+        let world = harness.world();
+        world
+            .entities
+            .values()
+            .find(|entity| entity.owner == LOCAL_PLAYER && !entity.is_immobile)
+            .expect("a mobile unit of the player")
+            .id
+    };
+    harness.select(foundation);
+    let position = harness.simulated_position(foundation);
+    let ground = harness.ground_on_screen(position + Vec2::new(-5.0, 0.0));
+    harness.with_key_held(client::input_bindings::SHIFT_MODIFIERS[0], |harness| {
+        harness.select(unit);
+    });
+    assert_eq!(harness.selection().ids().len(), 2, "{}", harness.status());
+
+    harness.click(MouseButton::Right, ground);
+
+    let commands = pending_commands(&harness);
+    assert!(
+        commands
+            .iter()
+            .any(|command| command.entities == [foundation]
+                && matches!(command.order, UnitOrder::SetRally { slot: None, .. })),
+        "{commands:?}"
+    );
+    assert!(
+        commands
+            .iter()
+            .any(|command| command.entities == [unit]
+                && matches!(command.order, UnitOrder::Move { .. })),
+        "{commands:?}"
+    );
+    harness.resume();
+    harness.step(3);
+    assert_eq!(harness.world().entities[&foundation].rallies.len(), 1);
 }

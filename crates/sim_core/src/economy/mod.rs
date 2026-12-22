@@ -193,7 +193,8 @@ pub enum GameCommandError {
     /// The carrier holds nobody to unload.
     #[error("no selected carrier holds passengers")]
     NothingToUnload,
-    /// Nothing selected is a completed structure that trains units, so nothing can rally.
+    /// Nothing selected is a structure, finished or under construction, that has a rally, so
+    /// nothing can rally.
     #[error("no selected structure can set a rally")]
     NoCapableProducer,
     /// A rally point must lie on the map (world units).

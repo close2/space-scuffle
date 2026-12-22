@@ -1467,18 +1467,20 @@ fn morph_entry(
     }
 }
 
-/// Calls `emit` with one rally entry per slot index of the selected completed structures' rally
-/// abilities (plan `2026-11-25-rallies` D-8), after every other root entry, so the entries take
+/// Calls `emit` with one rally entry per slot index of the selected structures' rally
+/// abilities, foundations among them (5.0.14 rallies a building under construction) (plan `2026-11-25-rallies` D-8), after every other root entry, so the entries take
 /// the positions, and so the keys, that follow (S-rally-keys: Q0115 (a), sanctioned in Q0052).
 /// Each entry is named by the first selected structure that has the slot, and arms
 /// [`CommandMode::Rally`].
 fn rally_entries(model: &HudModel, facts: &[SelectedFact], mut emit: impl FnMut(CardEntry)) {
-    let slots = completed(model, facts)
+    let slots = facts
+        .iter()
+        .filter_map(|fact| model.catalog.archetype(fact.unit_type))
         .map(|archetype| archetype.rally_labels.len())
         .max()
         .unwrap_or(0);
     for slot in (0..slots).filter_map(|slot| u8::try_from(slot).ok()) {
-        let named = facts.iter().filter(|fact| !fact.foundation).find(|fact| {
+        let named = facts.iter().find(|fact| {
             model
                 .catalog
                 .archetype(fact.unit_type)
@@ -2114,10 +2116,20 @@ mod tests {
         Ok(())
     }
 
+    /// A foundation of a structure with a rally offers its Cancel and the rally entry, and takes
+    /// no train entry (5.0.14 rallies a building under construction); beside a finished one of
+    /// its type the two share one rally entry, after the trains.
     #[test]
-    fn a_foundation_offers_only_its_cancellation() -> TestResult {
+    fn a_foundation_offers_its_cancellation_and_its_rally() -> TestResult {
         let mut world = flat_world()?;
-        let structure = factory(&mut world, 30)?;
+        // A producer that provides no supply, so unfinishing it leaves the ledger sound.
+        let unit_type = type_where(&world, |a| {
+            is_dome(a)
+                && !a.trains_units.is_empty()
+                && a.rally.is_some()
+                && a.supply_provided.is_zero()
+        })?;
+        let structure = world.spawn_structure(unit_type, ME, 30, 30)?;
         world
             .entities
             .get_mut(&structure)
@@ -2127,11 +2139,32 @@ mod tests {
         model.view.options.clear();
         let mut card = CommandCard::default();
         derive_card(&model, &[fact(&world, structure)], &mut card);
-        assert_eq!(labels(&card), [CardLabel::CancelBuild]);
+        let shown = labels(&card);
+        assert!(
+            matches!(
+                shown[..],
+                [CardLabel::CancelBuild, CardLabel::Rally { slot: 0, .. }]
+            ),
+            "{shown:?}"
+        );
         assert_eq!(
             card.slots[0].as_ref().ok_or("slot")?.action,
             CardAction::Order(UnitOrder::CancelConstruction)
         );
+        let rally = card.slots[1].as_ref().ok_or("slot")?;
+        assert_eq!(
+            rally.action,
+            CardAction::Mode(CommandMode::Rally { slot: 0 })
+        );
+        assert!(rally.enabled);
+
+        let finished = world.spawn_structure(unit_type, ME, 10, 10)?;
+        let mixed = labels(&card_for(&world, &[structure, finished]));
+        let rallies = mixed
+            .iter()
+            .filter(|label| matches!(label, CardLabel::Rally { .. }))
+            .count();
+        assert_eq!(rallies, 1, "{mixed:?}");
         Ok(())
     }
 
