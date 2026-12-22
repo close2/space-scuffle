@@ -1502,7 +1502,7 @@ fn stage(
     time: Res<'_, Time<Virtual>>,
     fog: Option<Res<'_, BattleFog>>,
     looks: Res<'_, AreaLooks>,
-    cameras: Query<'_, '_, (&Camera, &GlobalTransform, &RtsCamera)>,
+    mut cameras: Query<'_, '_, (&Camera, &GlobalTransform, &mut RtsCamera)>,
     idle: Res<'_, LabRenderIdle>,
     readiness: Res<'_, ShotReadiness>,
     effects: (
@@ -1517,7 +1517,7 @@ fn stage(
     if !session.is_ready() {
         return;
     }
-    let Ok((camera, transform, rts)) = cameras.get_single() else {
+    let Ok((camera, transform, mut rts)) = cameras.get_single_mut() else {
         return;
     };
     let tick = published_tick(&session);
@@ -1534,10 +1534,16 @@ fn stage(
     };
     staging.phase = match staging.phase {
         Phase::Boot if tick < 2 => Phase::Boot,
-        Phase::Boot => Phase::Booting {
-            still: 0,
-            height: rts.look_at_y,
-        },
+        Phase::Boot => {
+            // A match opens with the view kept on the map, which puts a base in a corner, and
+            // the staging round it, off the middle. The shots are composed round the base.
+            let base = lab.battle_start_positions[&VIEWER];
+            rts.target = Vec2::new(base.x.to_f32(), base.y.to_f32());
+            Phase::Booting {
+                still: 0,
+                height: rts.look_at_y,
+            }
+        }
         Phase::Booting { still, height } if still < STILL_CAMERA_FRAMES => {
             let still = if (rts.look_at_y - height).abs() < 1e-4 {
                 still + 1
