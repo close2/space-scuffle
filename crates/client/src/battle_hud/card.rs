@@ -2005,6 +2005,7 @@ mod tests {
             unit_type: world.entities[&id].unit_type_id,
             foundation: !world.entities[&id].is_completed,
             build_progress: 0.0,
+            paused: false,
             stance_cannot_move: super::super::model::stance_anchored(world, id),
         }
     }
@@ -2790,6 +2791,7 @@ mod tests {
             unit_type: researcher,
             foundation: false,
             build_progress: 0.0,
+            paused: false,
             stance_cannot_move: false,
         };
 

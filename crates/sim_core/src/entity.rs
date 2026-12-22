@@ -1603,6 +1603,24 @@ impl Entity {
         self.order_queue.push_back(order);
     }
 
+    /// The foundation this unit raises or walks to raise: its front order's, if that is
+    /// `Construct`.
+    #[must_use]
+    pub fn foundation_in_hand(&self) -> Option<EntityId> {
+        match self.order_queue.front() {
+            Some(UnitOrder::Construct { foundation }) => Some(*foundation),
+            _ => None,
+        }
+    }
+
+    /// Whether this unit has a building to start or to raise among its orders.
+    #[must_use]
+    pub fn has_building_ordered(&self) -> bool {
+        self.order_queue
+            .iter()
+            .any(|order| matches!(order, UnitOrder::Build { .. } | UnitOrder::Construct { .. }))
+    }
+
     /// The ordinal of the active route order: the first `Move` or `AttackMove` in the queue, or,
     /// with none queued, the ordinal the next one will get (plan `2026-11-10-group-routing`,
     /// D-1). Route orders leave the queue only from the front or by clearing, so this is exact.

@@ -34,6 +34,12 @@
 //!   pauses. The foundation keeps its progress, stays damageable and counts as a structure, and
 //!   any capable unit resumes it with `Construct`. A foundation that raises itself never pauses,
 //!   and `Construct` on it is refused (D-5).
+//! - **Builder given other work** (`Build`, `Construct`, `Harvest`, `ReturnCargo`) with an
+//!   unqueued order: the work waits behind the construction, and a `Build` goes to a selected
+//!   worker with no building in hand first. Otherwise a player who orders several buildings with
+//!   the same workers selected, or right-clicks the unfinished extractor or the minerals with
+//!   them, takes the builder off, and the foundation stands at a few per cent. `Stop`, `Move`
+//!   and attack orders still call it away.
 //! - **`CancelConstruction`:** the foundation is removed through the normal death path and
 //!   [`CONSTRUCTION_CANCEL_REFUND_PERCENT`] of its payment returns, unless its row is not
 //!   `cancelable` (plan `2026-12-09-nydus-network` D-8), which refuses the whole command. A
@@ -80,8 +86,12 @@ pub(crate) enum Knowledge {
 /// Share of a foundation's payment that `CancelConstruction` returns, rounded down.
 pub const CONSTRUCTION_CANCEL_REFUND_PERCENT: u32 = 75;
 
-/// Ticks a builder waits at its site for bodies to leave before giving the order up.
+/// Ticks a builder waits at its site, for bodies to leave it or for a crowd to let the builder
+/// itself off it, before giving the order up.
 const SITE_PATIENCE_TICKS: u16 = 50;
+
+/// World units per tick below which a builder walking off its own site is held up by others.
+const HELD_UP_SPEED: SimScalar = SimScalar::from_raw(1 << 26);
 
 /// An unfinished building's construction record.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -643,7 +653,9 @@ impl SimWorld {
         Ok(())
     }
 
-    /// Admits a `Build` order for the nearest capable selected unit.
+    /// Admits a `Build` order for the nearest capable selected unit, one with no building in hand
+    /// before one that has ([`SimWorld::nearest_recipient`]); a builder raising a foundation
+    /// finishes it first ([`SimWorld::commit_work_order`]).
     ///
     /// The site is judged by what `player` knows, so a hidden structure takes the order and
     /// ends it on arrival. A builder must satisfy [`UnitArchetype::can_raise`]. Only that one
@@ -670,9 +682,9 @@ impl SimWorld {
             .get(structure_type)
             .map_err(|_| BuildRejection::UnknownStructure(structure_type))?;
         let builder = self
-            .nearest_recipient(recipients, site, |arch| arch.can_raise(structure))
+            .nearest_recipient(recipients, site, None, |arch| arch.can_raise(structure))
             .ok_or(GameCommandError::NoCapableBuilder)?;
-        self.commit_task_order(builder, order.clone(), queue)?;
+        self.commit_work_order(builder, order.clone(), queue)?;
         Ok(GameCommandReceipt::Accepted { recipients: 1 })
     }
 
@@ -711,11 +723,11 @@ impl SimWorld {
             .map(Footprint::of_structure)
             .ok_or(GameCommandError::NotAFoundation(foundation))?;
         let builder = self
-            .nearest_recipient(recipients, site, |arch| {
+            .nearest_recipient(recipients, site, Some(foundation), |arch| {
                 arch.capabilities.can_construct() && arch.faction == faction
             })
             .ok_or(GameCommandError::NoCapableBuilder)?;
-        self.commit_task_order(builder, UnitOrder::Construct { foundation }, queue)?;
+        self.commit_work_order(builder, UnitOrder::Construct { foundation }, queue)?;
         Ok(GameCommandReceipt::Accepted { recipients: 1 })
     }
 
@@ -975,13 +987,7 @@ impl SimWorld {
             .values()
             .any(|body| !(from_centre && body.id == id) && self.stands_on(body, site))
         {
-            let waited = self.entities.get_mut(&id).map_or(u16::MAX, |actor| {
-                actor.task.wait_ticks = actor.task.wait_ticks.saturating_add(1);
-                actor.task.wait_ticks
-            });
-            if waited > SITE_PATIENCE_TICKS {
-                self.end_task(id, Some(TaskEventKind::SiteObstructed));
-            }
+            self.wait_at_site(id);
             return;
         }
         if spec.is_some_and(|spec| spec.peon == PeonRule::Consumed) {
@@ -1242,12 +1248,29 @@ impl SimWorld {
         }
     }
 
-    /// Walks `id` off a site it is standing on.
+    /// Counts one tick `id` waits for its site to clear, and gives the order up when that took
+    /// too long.
+    fn wait_at_site(&mut self, id: EntityId) {
+        let waited = self.entities.get_mut(&id).map_or(u16::MAX, |actor| {
+            actor.task.wait_ticks = actor.task.wait_ticks.saturating_add(1);
+            actor.task.wait_ticks
+        });
+        if waited > SITE_PATIENCE_TICKS {
+            self.end_task(id, Some(TaskEventKind::SiteObstructed));
+        }
+    }
+
+    /// Walks `id` off a site it is standing on. One held on it by a crowd (a mining crew on the
+    /// cell it makes for) waits only as long as for bodies on the site: the movement phase never
+    /// ends such a leg, since the builder is pushed to and fro rather than stalled.
     fn leave_footprint(&mut self, id: EntityId, site: Footprint) {
         let Some(actor) = self.entities.get(&id) else {
             return;
         };
         if actor.task.goal.is_some() {
+            if actor.velocity.length_sq() < HELD_UP_SPEED * HELD_UP_SPEED {
+                self.wait_at_site(id);
+            }
             return;
         }
         match self.approach_edge(actor.position, site) {
