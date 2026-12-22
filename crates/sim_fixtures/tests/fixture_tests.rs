@@ -308,7 +308,7 @@ use std::path::PathBuf;
 /// hashed; behaviour unchanged (that state unhashed at schema 100 reproduces the previous value).
 /// Re-pinned for checksum schema 102 (plan `2026-12-20-cleanroom-movement` WP-C10, 101 -> 102): the state
 /// only the deleted movement code wrote is no longer hashed; behaviour unchanged.
-const DEFAULT_SANDBOX_CHECKSUM: u64 = 13_044_797_024_528_999_223;
+const DEFAULT_SANDBOX_CHECKSUM: u64 = 8_255_762_684_609_426_300;
 
 fn shipped_catalog_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/catalog")
