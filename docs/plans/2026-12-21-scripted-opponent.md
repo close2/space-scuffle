@@ -46,6 +46,18 @@ tick. The screen that picks factions and maps is another branch's.
   workers attack, so two mined-out sides still settle the match.
 - **D-8, defence.** Enemies near an own structure are met by the units at home; if they are outweighed the wave is
   recalled. A wave that has shrunk under the script's share and faces a stronger enemy goes home.
+- **D-8a, recovery.** Under `rebuild_workers` the next worker is paid for before supply, goals and army. A last hall
+  that fell is raised again before anything else, and without a hall nothing is saved for: no more money will come in.
+- **D-8b, militia.** Armed intruders that the fighters near them do not outweigh are met by workers, `strength_percent`
+  of the intruders' worth (the root of life times damage, `forces::might`), called from within `reach`. Against fighters
+  at most `most_percent` of those workers are risked; against workers all may come, for that fight decides the match,
+  and replacements for the fallen are paid for first. A lone worker calls nobody unless something was hurt in the last
+  `grudge_ticks`. Whoever is out returns to mining when no intruder is within `defend_radius` of a structure.
+- **D-8c, what is answered.** Only enemies that some fighter has a weapon against. Those that weigh something in a
+  fight draw everyone at home who can hit them, hold back waves and new bases, and recall the wave; a worker or an
+  unarmed unit gets `stray_hunters` fighters and nothing else changes. One that nobody can hit is left alone.
+- **D-8d, power.** A structure of a standing base that lost its power gets a new source beside it. One far from every
+  hall no longer counts towards its goal, and a base without a source gets one, so production starts again there.
 - **D-9, cadence.** The brain decides every `decision_ticks` (script), offset by slot, so its cost is not paid every
   tick and its speed is human. On other ticks it does no work.
 - **D-10, scenario field.** `opponents: [(player_slot: 1, script: "opponents/standard_automaton.ron")]`, optional.
@@ -63,11 +75,12 @@ nobody of the loadout's faction can make, an empty mix, a zero count or cadence.
 
 - identity: `format_version`, `loadout`, `display_name`, `decision_ticks`;
 - economy: `worker`, `workers`, `supply_provider`, `supply_margin`, `extractor`, `gas_workers`,
-  `gas_reserve` (banked gas at which the crews mine minerals instead);
+  `rebuild_workers`, `gas_reserve` (banked gas at which the crews mine minerals instead);
 - `goals: [(from_supply, have, count)]`;
 - `army: [(unit, share)]`;
+- `militia`: `strength_percent`, `most_percent`, `reach` (cells), `grudge_ticks`;
 - `attack`: `first_wave`, `wave_growth`, `largest_wave` (supply), `jitter`, `patience_ticks`,
-  `retreat_percent`, `defend_radius` (cells).
+  `retreat_percent`, `defend_radius` (cells), `stray_hunters`.
 
 ## 4. Steps and proof
 
@@ -85,5 +98,31 @@ and 3 to 5 ms on their worst tick (a site search), beside 2.8 ms for the simulat
 
 ## 5. Out of scope
 
-Expanding to a second base (the shipped skirmish map has one base per player; the scripts can gain it as a goal
-later), spells and stances, scouting before the first wave, difficulty levels, transports.
+Spells and stances, scouting before the first wave, transports.
+
+## 6. Strength levels
+
+`assets/opponents/levels.ron` slows a script down. The levels are tuned on `sunken_quarry` against a test player,
+`crates/opponent/tests/support/newcomer.rs`, which plays an ordinary opening
+(`crates/opponent/tests/data/newcomer.ron`) with a person's limits: one action about every second, 3 seconds before it
+answers what it sees, a look at its production every 15 seconds, 18 workers sent to any mineral, and one attack once
+its army has 34 supply, at about 6:15 to 7:30. After a failed attack it gathers the same army again. It shares no
+decision with the opponent.
+
+Release sweeps of 2026-12-22 (`spar … map=sunken_quarry newcomer hard:<level>`, even seeds with `swap`), all with the
+clean-room movement. Hard and easy: seeds 1, 2, 13 and 14. Normal: seeds 1, 2 and 13 to 20. The numbers were set before
+these matches were played.
+
+| Level | First attack | Opponent's wins in finished matches | Directorate | Enclave | Swarm | Coven |
+|---|---|---|---|---|---|---|
+| easy | 8:00 | 1 of 48 | 1 of 12 | 0 of 14 | 0 of 14 | 0 of 8 |
+| normal | 6:30 | 54 of 89 | 18 of 29 | 16 of 28 | 17 of 27 | 3 of 5 |
+| hard | 5:00 (Swarm, Coven 6:00) | 37 of 40 | 8 of 9 | 10 of 12 | 12 of 12 | 7 of 7 |
+
+- At normal the newcomer's own faction matters more than the opponent's: it won 17 of 29 as Directorate and 16 of 30 as
+  Enclave, but 2 of 26 as Swarm and 0 of 4 as Coven. On the older movement, with nearly the same numbers, the Swarm
+  newcomer won 24 of 54. Judge this again once the clean-room movement's melee faults are fixed.
+- 27 more of these 204 matches stopped on a simulation error of the movement (a worker's centre on a resource cell).
+- The outcome of one pairing changes with the seed. Fewer than eight seeds say little about normal.
+- `workers_percent_of` exists because one share of workers does not suit every script: the Swarm's lives on its early
+  second base.

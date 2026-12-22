@@ -201,12 +201,19 @@ fn every_level_plays_every_script_and_only_withholds() -> TestResult {
     let (library, catalogs) = (ScriptLibrary::load(&assets())?, catalogs()?);
     let levels = LevelSet::load(&assets())?;
     assert!(levels.levels().len() >= 3);
+    for loadout in levels
+        .levels()
+        .iter()
+        .flat_map(|level| level.workers_percent_of.keys())
+    {
+        assert!(library.for_loadout(loadout).next().is_some(), "{loadout}");
+    }
     for entry in library.scripts() {
         let full = entry.script.resolve(&catalogs)?;
         let played: Vec<_> = levels
             .levels()
             .iter()
-            .map(|level| level.adjust(full.clone()))
+            .map(|level| level.adjust(&entry.script.loadout, full.clone()))
             .chain([full.clone()])
             .collect();
         for pair in played.windows(2) {
@@ -250,7 +257,7 @@ fn a_slot_names_its_level_or_plays_the_default() -> TestResult {
         assert_eq!(loaded[0].level_name, level.display_name);
         assert_eq!(
             loaded[0].strategy,
-            level.adjust(entry.script.resolve(&catalogs)?)
+            level.adjust(&entry.script.loadout, entry.script.resolve(&catalogs)?)
         );
     }
     assert!(matches!(
