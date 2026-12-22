@@ -330,9 +330,12 @@ use std::collections::BTreeMap;
 /// latched wait, retarget clock, place, blocked, travel, group, arrived), its last the yield the
 /// unit remembers (Amendment 23, B-425): an option tag, then the friend's id and the ticks waited
 /// (a `u16`).
+/// Schema 100 adds where a unit stands and since when, `CleanroomMemory::standing`, after the
+/// remembered yield: an option tag, then the position (two `SimScalar` raws) and the tick (a
+/// `u32`) (owner answer Q0265).
 /// The numbers are provisional (86 is the cloak/Thor build's, now on this branch's base) and each
 /// step renumbers to the next free number at merge.
-pub const CHECKSUM_SCHEMA_VERSION: u32 = 99;
+pub const CHECKSUM_SCHEMA_VERSION: u32 = 100;
 
 // PERFORMANCE RATIONALE:
 // Why: Serializing a complete world into a temporary byte vector allocates per checksum.

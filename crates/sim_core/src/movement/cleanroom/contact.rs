@@ -22,6 +22,25 @@
 //!    it afterwards gives way instead of pressing it back inside the enemy.
 //! 4. **Clamp again**: terrain always wins.
 //!
+//! # Two standing enemies (owner answer Q0265, 2026-12-21)
+//! Neither of two overlapping enemies that both stand is pushing the other. The one that arrived
+//! last ([`ContactBody::arrived`]) backs out along the pair's normal by the whole overlap; the one
+//! already standing there is never moved. Two that arrived on one tick are told apart by id: the
+//! higher one, the unit created later, backs out. The pinned pass leaves such a pair alone, so a
+//! late arrival whose way out is a wall stays where the wall holds it rather than moving the
+//! other. An immovable enemy is terrain whenever it arrived (A15-6).
+//!
+//! # Flyers (owner answer Q0267, 2026-12-21)
+//! A body clamped against the map rectangle flies, and the pair passes above never see it:
+//! moving flyers have no contact rules and overlap freely, friend or enemy. Instead, before
+//! those passes, [`spread_idle_flyers`] spreads **idle** friendly flyers (neither wants to move)
+//! apart to the sum of their `SeparationRadius` values ([`ContactBody::separation`], `StarCraft` II
+//! 5.0.14 unit data), the way `StarCraft` II players see a stopped flock fan out (the "magic box").
+//! Each overlapping pair asks for its full overlap, shared evenly (a holder takes none); a
+//! body's summed request is capped at the rules' spread rate per tick, so a clump fans out over
+//! a few ticks rather than at once. An anchored attacker only rotates about its target, as
+//! under every other rule. Enemies never spread each other (enemies never push).
+//!
 //! # Terrain per body (plan Amendment 18, A18-2)
 //! Each body names the terrain it is clamped against ([`ContactBody::terrain`], an index into
 //! the `terrains` slice [`resolve`] is given): a wall-distance field ([`ContactTerrain::Walls`]:
@@ -44,9 +63,11 @@
 //!
 //! # Invariants
 //! - A body with `hold` set never moves (mobility 0 against everyone, skipped by the clamp).
-//! - A body is moved by an enemy only when it is itself moving, with one exception kept from the
-//!   prototype (Q0265): two overlapping enemies of which neither moves separate evenly, since
-//!   neither pushes the other and nothing else would ever part them.
+//! - No pair with a flyer in it is corrected by the pair passes; an idle flyer moves at most the
+//!   spread rate per tick, and only away from idle friendly flyers.
+//! - A body is moved by an enemy only when it is itself moving, with two exceptions, since
+//!   nothing else would ever part the pair: a standing unit backs out of a standing enemy that
+//!   was there first (Q0265), and out of an immovable one (A15-6).
 //! - Integer only; the pair order is fixed, so the result is a function of the input slice.
 
 use sim_map::fields::WallDistanceField;
@@ -103,6 +124,9 @@ pub struct ContactBody {
     pub previous: SimVec2,
     /// Its body radius against units, world units.
     pub radius: SimScalar,
+    /// Its separation radius (`UnitArchetype::separation_radius`, 5.0.14 `SeparationRadius`),
+    /// world units: the spacing an idle flyer spreads out to (Q0267); unread for a ground body.
+    pub separation: SimScalar,
     /// Its terrain clearance, 1/64 world units.
     pub clearance: i32,
     /// Its push priority (`UnitArchetype::push_priority`, ≥ 1).
@@ -122,6 +146,9 @@ pub struct ContactBody {
     pub wall_hit: bool,
     /// The index of its terrain in the slice [`resolve`] is given (module documentation).
     pub terrain: u8,
+    /// The world tick on which it arrived where it is (`CleanroomMemory::arrival`): of two
+    /// overlapping standing enemies the later one backs out (Q0265).
+    pub arrived: u32,
 }
 
 /// What a body is clamped against (module documentation, "Terrain per body").
@@ -194,6 +221,8 @@ pub struct ContactParams {
     pub anchored_slide_mobility_permille: u16,
     /// Largest slide of an anchored attacker per tick by a friend that is not anchored.
     pub anchored_slide_per_tick: SimScalar,
+    /// Largest move of an idle flyer per tick while it spreads out, world units (Q0267).
+    pub air_spread_per_tick: SimScalar,
 }
 
 /// How movable `u` is against `o`, thousandths; −1 means "rotate about the target only"
@@ -218,7 +247,7 @@ pub fn mobility(u: &ContactBody, o: &ContactBody) -> i64 {
 }
 
 /// Layers 4 and 5 over `bodies` (ascending id; module documentation), each body clamped against
-/// `terrains[body.terrain]`. `grid` is scratch.
+/// `terrains[body.terrain]`. `grid`, `scratch` and `pushes` are scratch.
 ///
 /// # Errors
 /// A [`CleanroomMathError`] for positions beyond the map's range, or
@@ -229,8 +258,12 @@ pub fn resolve(
     terrains: &[ContactTerrain<'_>],
     params: ContactParams,
     scratch: &mut Vec<u32>,
+    pushes: &mut Vec<SimVec2>,
 ) -> Result<(), CleanroomMathError> {
     grid.rebuild(bodies.iter().map(|b| b.position));
+    // Flyers first, while the grid holds every body where it stands; the ground passes below
+    // never move a flyer.
+    spread_idle_flyers(bodies, grid, terrains, params, scratch, pushes)?;
     for _ in 0..CONTACT_PASSES {
         pair_pass(bodies, grid, terrains, params, false, scratch)?;
     }
@@ -262,6 +295,9 @@ fn pair_pass(
             if b.id <= a.id || !a.class.touches(b.class) {
                 continue;
             }
+            if flies(terrains, &a)? || flies(terrains, &b)? {
+                continue;
+            }
             separate(bodies, ai, bi, terrains, params, pinned)?;
         }
     }
@@ -287,24 +323,10 @@ fn separate(
             1000,
         )?)?;
     }
-    let mut delta = b.position - a.position;
-    let mut distance = length(delta);
-    if distance >= reach {
+    let delta = b.position - a.position;
+    let Some((normal, distance, delta)) = overlap(&a, &b, delta, reach)? else {
         return Ok(());
-    }
-    if distance < COINCIDENT {
-        let x = if (a.id.0.wrapping_mul(7).wrapping_add(b.id.0)) % 2 == 1 {
-            1
-        } else {
-            -1
-        };
-        delta = SimVec2::new(SimScalar::from_i32(x), milli(370));
-        distance = length(delta);
-    }
-    let normal = SimVec2::new(
-        super::fixed::div_scalar_toward_zero(delta.x, distance)?,
-        super::fixed::div_scalar_toward_zero(delta.y, distance)?,
-    );
+    };
     let penetration = reach - distance;
     let (mut ma, mut mb) = (mobility(&a, &b), mobility(&b, &a));
     let (ta, tb) = (ma < 0, mb < 0);
@@ -347,13 +369,142 @@ fn separate(
             give_way_to_immovable_enemy(bodies, ai, bi, normal, penetration, params)?;
             return Ok(());
         }
-        (ma, mb) = (FULL, FULL);
+        // Two standing enemies: only the one that arrived last backs out, fully (Q0265).
+        (ma, mb) = if (a.arrived, a.id) > (b.arrived, b.id) {
+            (FULL, 0)
+        } else {
+            (0, FULL)
+        };
     }
     let push_a = scale_ratio(normal, -1, 1)?;
     let share_a = scale_ratio(scale(push_a, penetration)?, ma, ma + mb)?;
     let share_b = scale_ratio(scale(normal, penetration)?, mb, ma + mb)?;
     shove(&mut bodies[ai], share_a, ta, both, params)?;
     shove(&mut bodies[bi], share_b, tb, both, params)?;
+    Ok(())
+}
+
+/// The unit normal from `a` to `b`, their distance and the separating direction when they lie
+/// nearer than `reach` (`delta` = `b − a`); `None` when they do not overlap. Coincident centres
+/// separate along a direction derived from the two ids (prototype `d < 1e-6`).
+fn overlap(
+    a: &ContactBody,
+    b: &ContactBody,
+    mut delta: SimVec2,
+    reach: SimScalar,
+) -> Result<Option<(SimVec2, SimScalar, SimVec2)>, CleanroomMathError> {
+    let mut distance = length(delta);
+    if distance >= reach {
+        return Ok(None);
+    }
+    if distance < COINCIDENT {
+        let x = if (a.id.0.wrapping_mul(7).wrapping_add(b.id.0)) % 2 == 1 {
+            1
+        } else {
+            -1
+        };
+        delta = SimVec2::new(SimScalar::from_i32(x), milli(370));
+        distance = length(delta);
+    }
+    let normal = SimVec2::new(
+        super::fixed::div_scalar_toward_zero(delta.x, distance)?,
+        super::fixed::div_scalar_toward_zero(delta.y, distance)?,
+    );
+    Ok(Some((normal, distance, delta)))
+}
+
+/// Whether `body` flies: its terrain is the map rectangle (the air layer, A18-2).
+fn flies(terrains: &[ContactTerrain<'_>], body: &ContactBody) -> Result<bool, CleanroomMathError> {
+    Ok(matches!(
+        terrain_of(terrains, body)?,
+        ContactTerrain::Rectangle { .. }
+    ))
+}
+
+/// Whether `body` is an idle flyer: it flies and does not want to move this tick (Q0267).
+fn idle_flyer(
+    terrains: &[ContactTerrain<'_>],
+    body: &ContactBody,
+) -> Result<bool, CleanroomMathError> {
+    Ok(!body.moving && flies(terrains, body)?)
+}
+
+/// Owner answer Q0267: idle friendly flyers spread out to the sum of their separation radii
+/// (module documentation, "Flyers"). Every overlapping idle pair of one owner whose classes
+/// touch asks for its full overlap, shared evenly between the bodies that are not holding; each
+/// body's summed request is capped at [`ContactParams::air_spread_per_tick`] and applied after
+/// all pairs were read (a Jacobi step, so the result does not depend on the pair order beyond
+/// the fixed sum order). An anchored attacker takes its share as rotation about its target.
+/// `grid` must hold `bodies` where they stand; `pushes` is scratch.
+///
+/// # Errors
+/// A [`CleanroomMathError`] for positions beyond the map's range, or an unknown terrain index.
+pub fn spread_idle_flyers(
+    bodies: &mut [ContactBody],
+    grid: &NeighbourGrid,
+    terrains: &[ContactTerrain<'_>],
+    params: ContactParams,
+    scratch: &mut Vec<u32>,
+    pushes: &mut Vec<SimVec2>,
+) -> Result<(), CleanroomMathError> {
+    let mut widest = SimScalar::ZERO;
+    for body in bodies.iter() {
+        if idle_flyer(terrains, body)? {
+            widest = widest.max(body.separation);
+        }
+    }
+    if widest == SimScalar::ZERO {
+        return Ok(());
+    }
+    pushes.clear();
+    pushes.resize(bodies.len(), SimVec2::ZERO);
+    for ai in 0..bodies.len() {
+        let a = bodies[ai];
+        if !idle_flyer(terrains, &a)? {
+            continue;
+        }
+        grid.query(a.position, a.separation + widest, scratch);
+        for &bi in scratch.iter() {
+            let bi = bi as usize;
+            let Some(&b) = bodies.get(bi) else { continue };
+            if b.id <= a.id || b.owner != a.owner || !a.class.touches(b.class) {
+                continue;
+            }
+            if !idle_flyer(terrains, &b)? {
+                continue;
+            }
+            let (wa, wb) = (i64::from(!a.hold), i64::from(!b.hold));
+            if wa + wb == 0 {
+                continue;
+            }
+            let reach = a.separation + b.separation;
+            let Some((normal, distance, _)) = overlap(&a, &b, b.position - a.position, reach)?
+            else {
+                continue;
+            };
+            let apart = scale(normal, reach - distance)?;
+            pushes[ai] -= scale_ratio(apart, wa, wa + wb)?;
+            pushes[bi] += scale_ratio(apart, wb, wa + wb)?;
+        }
+    }
+    for (body, &push) in bodies.iter_mut().zip(pushes.iter()) {
+        if push == SimVec2::ZERO {
+            continue;
+        }
+        let step = if length(push) > params.air_spread_per_tick {
+            // `push` is longer than a positive cap, so it is not the zero vector.
+            scale(push.normalize_or_zero(), params.air_spread_per_tick)?
+        } else {
+            push
+        };
+        shove(
+            body,
+            step,
+            body.mode == CleanroomMode::Attack,
+            false,
+            params,
+        )?;
+    }
     Ok(())
 }
 
@@ -522,6 +673,7 @@ mod tests {
             position,
             previous: position,
             radius: milli(375),
+            separation: milli(450),
             clearance: 24,
             push_priority: 10,
             hold: false,
@@ -531,6 +683,7 @@ mod tests {
             anchor: None,
             wall_hit: false,
             terrain: 0,
+            arrived: 0,
         }
     }
 
@@ -539,6 +692,7 @@ mod tests {
             moving_overlap_permille: 120,
             anchored_slide_mobility_permille: 300,
             anchored_slide_per_tick: milli(40),
+            air_spread_per_tick: milli(100),
         }
     }
 
@@ -548,6 +702,18 @@ mod tests {
         )))
     }
 
+    /// A box whose west side is wall up to x = 1.75.
+    fn west_wall() -> Result<WallDistanceField, Box<dyn std::error::Error>> {
+        let lattice = FineLattice::with_points(81, 81)?;
+        let mut mask = WallMask::open(lattice);
+        for y in 0..81 {
+            for x in 0..8 {
+                mask.set(y * 81 + x);
+            }
+        }
+        Ok(WallDistanceField::build(&mask))
+    }
+
     fn run(bodies: &mut [ContactBody], walls: &WallDistanceField) -> TestResult {
         resolve(
             bodies,
@@ -555,7 +721,152 @@ mod tests {
             &[ContactTerrain::Walls(walls)],
             params(),
             &mut Vec::new(),
+            &mut Vec::new(),
         )?;
+        Ok(())
+    }
+
+    /// A flyer of `body`'s state: class `AIR`, clamped to a 20 × 20 rectangle (terrain 0).
+    fn flyer(id: u32, owner: u8, position: SimVec2, mode: CleanroomMode) -> ContactBody {
+        ContactBody {
+            class: CollisionClass::AIR,
+            ..body(id, owner, position, mode)
+        }
+    }
+
+    /// One contact tick over flyers only.
+    fn fly(bodies: &mut [ContactBody]) -> TestResult {
+        let side = SimScalar::from_i32(20);
+        resolve(
+            bodies,
+            &mut NeighbourGrid::default(),
+            &[ContactTerrain::Rectangle {
+                width: side,
+                height: side,
+            }],
+            params(),
+            &mut Vec::new(),
+            &mut Vec::new(),
+        )?;
+        Ok(())
+    }
+
+    #[test]
+    fn moving_flyers_overlap_freely_friend_or_enemy() -> TestResult {
+        // Q0267: no contact rule acts on a moving flyer, nor on an idle one it overlaps.
+        use CleanroomMode::{Idle, Move};
+        let mut bodies = [
+            flyer(1, 0, at(5000, 5000), Move),
+            flyer(2, 0, at(5100, 5000), Move),
+            flyer(3, 1, at(5000, 5100), Move),
+            flyer(4, 0, at(5050, 5050), Idle),
+        ];
+        let before = bodies;
+        fly(&mut bodies)?;
+        for (a, b) in before.iter().zip(&bodies) {
+            assert_eq!(a.position, b.position, "flyer {:?} moved", a.id);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn idle_friendly_flyers_spread_to_their_separation_radii_at_the_capped_rate() -> TestResult {
+        use CleanroomMode::Idle;
+        let mut bodies = [
+            flyer(1, 0, at(5000, 5000), Idle),
+            flyer(2, 0, at(5100, 5000), Idle),
+        ];
+        let mut gap = length(bodies[1].position - bodies[0].position);
+        let reach = milli(900);
+        for _ in 0..40 {
+            let before = bodies;
+            fly(&mut bodies)?;
+            for (a, b) in before.iter().zip(&bodies) {
+                assert!(
+                    length(b.position - a.position) <= milli(100),
+                    "{:?} too fast",
+                    a.id
+                );
+            }
+            let now = length(bodies[1].position - bodies[0].position);
+            assert!(now >= gap, "the pair closed in: {gap:?} -> {now:?}");
+            gap = now;
+        }
+        // Spread apart to the separation sum (0.45 + 0.45), within rounding, and no further.
+        assert!(reach - gap < milli(1) && gap <= reach, "gap {gap:?}");
+        // The pair spreads symmetrically, along its axis.
+        assert_eq!(bodies[0].position.y, milli(5000));
+        let centre = bodies[0].position.x + bodies[1].position.x - milli(5000) - milli(5100);
+        assert!(
+            centre.abs() < milli(1),
+            "the pair's centre moved by {centre:?}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn idle_enemy_flyers_never_spread_each_other() -> TestResult {
+        use CleanroomMode::Idle;
+        let mut bodies = [
+            flyer(1, 0, at(5000, 5000), Idle),
+            flyer(2, 1, at(5100, 5000), Idle),
+        ];
+        let before = bodies;
+        fly(&mut bodies)?;
+        assert_eq!(before, bodies);
+        Ok(())
+    }
+
+    #[test]
+    fn a_flyer_on_hold_stays_and_its_idle_friend_takes_the_whole_spread() -> TestResult {
+        use CleanroomMode::Idle;
+        let mut holder = flyer(1, 0, at(5000, 5000), Idle);
+        holder.hold = true;
+        let mut bodies = [holder, flyer(2, 0, at(5500, 5000), Idle)];
+        fly(&mut bodies)?;
+        assert_eq!(bodies[0].position, at(5000, 5000));
+        assert_eq!(bodies[1].position.y, milli(5000));
+        let step = bodies[1].position.x - milli(5600);
+        assert!(
+            step.abs() < milli(1),
+            "the friend's step is off the cap by {step:?}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn an_anchored_flyer_only_rotates_about_its_target_while_it_spreads() -> TestResult {
+        use CleanroomMode::{Attack, Idle};
+        let target = at(5000, 8000);
+        let mut anchored = flyer(1, 0, at(5000, 5000), Attack);
+        anchored.anchor = Some(target);
+        let mut bodies = [anchored, flyer(2, 0, at(5000, 5400), Idle)];
+        let range = length(bodies[0].position - target);
+        // Coincident x: the spread axis is radial; nudge the friend sideways so the request
+        // has a tangential part.
+        bodies[1].position = at(5200, 5300);
+        fly(&mut bodies)?;
+        let after = length(bodies[0].position - target);
+        assert!(
+            (after - range).abs() < milli(1),
+            "range {range:?} -> {after:?}"
+        );
+        assert_ne!(bodies[0].position, at(5000, 5000));
+        Ok(())
+    }
+
+    #[test]
+    fn a_ground_body_never_spreads_by_its_separation_radius() -> TestResult {
+        // Two idle ground friends 0.8 apart: their radii (0.375 each) do not touch, so the
+        // separation radii (0.45 each) must not part them.
+        let walls = open()?;
+        let mut bodies = [
+            body(1, 0, at(5000, 5000), CleanroomMode::Idle),
+            body(2, 0, at(5800, 5000), CleanroomMode::Idle),
+        ];
+        let before = bodies;
+        run(&mut bodies, &walls)?;
+        assert_eq!(before, bodies);
         Ok(())
     }
 
@@ -626,6 +937,81 @@ mod tests {
         run(&mut bodies, &walls)?;
         assert_eq!(bodies[0].position, at(5000, 5000), "the enemy stays");
         assert!(bodies[1].position.x > milli(5500), "the mover gives way");
+        Ok(())
+    }
+
+    /// A standing body of `owner` that arrived on tick `arrived`.
+    fn standing(id: u32, owner: u8, x: u32, arrived: u32, mode: CleanroomMode) -> ContactBody {
+        ContactBody {
+            arrived,
+            ..body(id, owner, at(x, 5000), mode)
+        }
+    }
+
+    #[test]
+    fn of_two_standing_enemies_the_last_arrival_backs_out_fully() -> TestResult {
+        use CleanroomMode::{Attack, Idle, Wait};
+        let walls = open()?;
+        // Whatever the ids and the modes, the earlier arrival never moves.
+        for (first, second) in [(10, 20), (20, 10)] {
+            for mode in [Idle, Wait, Attack] {
+                let mut bodies = [
+                    standing(1, 0, 5000, first, mode),
+                    standing(2, 1, 5400, second, Idle),
+                ];
+                let before = bodies;
+                run(&mut bodies, &walls)?;
+                let (stays, leaves) = if first < second { (0, 1) } else { (1, 0) };
+                assert_eq!(bodies[stays].position, before[stays].position);
+                assert_ne!(bodies[leaves].position, before[leaves].position);
+                let gap = length(bodies[1].position - bodies[0].position);
+                assert!(gap >= milli(749), "parted in one tick: {gap:?}");
+                assert_eq!(bodies[leaves].position.y, milli(5000), "straight back");
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn standing_enemies_that_arrived_together_are_told_apart_by_id() -> TestResult {
+        let walls = open()?;
+        // On one spot, too, where the ids also give the direction.
+        for x in [5400, 5000] {
+            let mut bodies = [
+                standing(1, 0, 5000, 10, CleanroomMode::Idle),
+                standing(2, 1, x, 10, CleanroomMode::Idle),
+            ];
+            run(&mut bodies, &walls)?;
+            assert_eq!(bodies[0].position, at(5000, 5000), "the lower id stays");
+            let gap = length(bodies[1].position - bodies[0].position);
+            assert!(gap >= milli(749), "{gap:?}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_late_arrival_held_by_a_wall_never_moves_the_unit_that_was_there() -> TestResult {
+        let walls = west_wall()?;
+        // The wall face is at x = 1.75: the late unit's way out ends there.
+        let mut bodies = [
+            standing(1, 0, 2600, 10, CleanroomMode::Idle),
+            standing(2, 1, 2200, 20, CleanroomMode::Idle),
+        ];
+        run(&mut bodies, &walls)?;
+        assert_eq!(bodies[0].position, at(2600, 5000), "it was there first");
+        assert!(walls.sample(bodies[1].position) >= 24 - 1, "terrain wins");
+        Ok(())
+    }
+
+    #[test]
+    fn an_immovable_enemy_stays_even_when_it_arrived_last() -> TestResult {
+        let walls = open()?;
+        let mut post = standing(1, 1, 5000, 20, CleanroomMode::Idle);
+        post.hold = true;
+        let mut bodies = [post, standing(2, 0, 5500, 10, CleanroomMode::Idle)];
+        run(&mut bodies, &walls)?;
+        assert_eq!(bodies[0].position, at(5000, 5000));
+        assert!(length(bodies[1].position - bodies[0].position) >= milli(749));
         Ok(())
     }
 
@@ -708,14 +1094,7 @@ mod tests {
 
     #[test]
     fn the_clamp_projects_a_body_out_of_a_wall() -> TestResult {
-        let lattice = FineLattice::with_points(81, 81)?;
-        let mut mask = WallMask::open(lattice);
-        for y in 0..81 {
-            for x in 0..8 {
-                mask.set(y * 81 + x);
-            }
-        }
-        let walls = WallDistanceField::build(&mask);
+        let walls = west_wall()?;
         // The wall face is at x = 7/4 = 1.75; a body of clearance 24/64 at x = 1.8 is inside.
         let mut bodies = [body(1, 0, at(1800, 10_000), CleanroomMode::Move)];
         clamp(&mut bodies, &[ContactTerrain::Walls(&walls)])?;

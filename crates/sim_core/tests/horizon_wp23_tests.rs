@@ -168,7 +168,9 @@ fn solver_is_unaffected_by_wp23() {
 /// the clean-room memory in its built shape (WP-C5 to WP-C7c, Amendment 23's remembered yield) is
 /// hashed; behaviour unchanged (the default pipeline is `Horizon`; the first-difference trace of
 /// landing L-1 moves no position, order or target).
-const SOLVER_GAP_A_CHECKSUM: u64 = 4_185_447_163_132_601_911;
+/// Re-pinned for checksum schema 100 (owner answer Q0265, 99 -> 100): where each unit stands and
+/// since when is hashed; behaviour unchanged (only the `Cleanroom` pipeline writes or reads it).
+const SOLVER_GAP_A_CHECKSUM: u64 = 8_189_177_994_296_661_133;
 /// `Solver`'s world checksum after `gap` XD 7,065,557, before `WP23`.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 3 `WP4b` (checksum schema
 /// 73 -> 74; Amendment 4, A4.6): the map's convex bevels and the capped clearance field are
@@ -251,7 +253,9 @@ const SOLVER_GAP_A_CHECKSUM: u64 = 4_185_447_163_132_601_911;
 /// the clean-room memory in its built shape (WP-C5 to WP-C7c, Amendment 23's remembered yield) is
 /// hashed; behaviour unchanged (the default pipeline is `Horizon`; the first-difference trace of
 /// landing L-1 moves no position, order or target).
-const SOLVER_GAP_B_CHECKSUM: u64 = 14_608_192_121_227_196_080;
+/// Re-pinned for checksum schema 100 (owner answer Q0265, 99 -> 100): where each unit stands and
+/// since when is hashed; behaviour unchanged (only the `Cleanroom` pipeline writes or reads it).
+const SOLVER_GAP_B_CHECKSUM: u64 = 5_267_388_847_267_329_900;
 /// `Solver`'s world checksum after `gap` development seed 759, before `WP23`.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 3 `WP4b` (checksum schema
 /// 73 -> 74; Amendment 4, A4.6): the map's convex bevels and the capped clearance field are
@@ -328,7 +332,9 @@ const SOLVER_GAP_B_CHECKSUM: u64 = 14_608_192_121_227_196_080;
 /// the clean-room memory in its built shape (WP-C5 to WP-C7c, Amendment 23's remembered yield) is
 /// hashed; behaviour unchanged (the default pipeline is `Horizon`; the first-difference trace of
 /// landing L-1 moves no position, order or target).
-const SOLVER_GAP_DEV_CHECKSUM: u64 = 12_980_001_825_167_753_615;
+/// Re-pinned for checksum schema 100 (owner answer Q0265, 99 -> 100): where each unit stands and
+/// since when is hashed; behaviour unchanged (only the `Cleanroom` pipeline writes or reads it).
+const SOLVER_GAP_DEV_CHECKSUM: u64 = 7_016_382_611_811_664_044;
 /// `Solver`'s world checksum after `cross` development seed 1, before `WP23`.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 3 `WP4b` (checksum schema
 /// 73 -> 74; Amendment 4, A4.6): the map's convex bevels and the capped clearance field are
@@ -405,7 +411,9 @@ const SOLVER_GAP_DEV_CHECKSUM: u64 = 12_980_001_825_167_753_615;
 /// the clean-room memory in its built shape (WP-C5 to WP-C7c, Amendment 23's remembered yield) is
 /// hashed; behaviour unchanged (the default pipeline is `Horizon`; the first-difference trace of
 /// landing L-1 moves no position, order or target).
-const SOLVER_CROSS_CHECKSUM: u64 = 13_895_572_857_048_041_291;
+/// Re-pinned for checksum schema 100 (owner answer Q0265, 99 -> 100): where each unit stands and
+/// since when is hashed; behaviour unchanged (only the `Cleanroom` pipeline writes or reads it).
+const SOLVER_CROSS_CHECKSUM: u64 = 12_960_537_180_799_316_714;
 /// `Solver`'s world checksum after `enemy-press` development seed 311, before `WP23`.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 4: the map's corner bevels
 /// re-apex the corner fans (Lemma L-6); first difference tick 447 (`Solver`) / 500 (`Horizon`):
@@ -488,4 +496,6 @@ const SOLVER_CROSS_CHECKSUM: u64 = 13_895_572_857_048_041_291;
 /// the clean-room memory in its built shape (WP-C5 to WP-C7c, Amendment 23's remembered yield) is
 /// hashed; behaviour unchanged (the default pipeline is `Horizon`; the first-difference trace of
 /// landing L-1 moves no position, order or target).
-const SOLVER_ENEMY_PRESS_CHECKSUM: u64 = 10_076_073_848_541_084_149;
+/// Re-pinned for checksum schema 100 (owner answer Q0265, 99 -> 100): where each unit stands and
+/// since when is hashed; behaviour unchanged (only the `Cleanroom` pipeline writes or reads it).
+const SOLVER_ENEMY_PRESS_CHECKSUM: u64 = 7_405_034_758_554_382_427;

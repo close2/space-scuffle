@@ -5,9 +5,14 @@
 // script uses only what WP-C5 builds: ground units on Move, AttackMove, Hold Position and Stop,
 // so the replay reports no diagnostic. It exercises the route layer (fields round the arena's
 // terrain, group spots), steering among friends and enemies, contact and the clamp, and a fight
-// in which units die. Recorded 2026-12-20 on branch cleanroom-wp7 at checksum schema 98.
+// in which units die. Recorded 2026-12-20 on branch cleanroom-wp7 at checksum schema 98; re-recorded
+// 2026-12-21 on branch cleanroom-c8d: the clean-room tick now writes each unit's clip (`current_anim`,
+// hashed; B-440), anchors inside the exact weapon band (B-443) and spreads idle flyers (Q0267).
+// 2026-12-22 on branch cleanroom-contact (checksum schema 99 -> 100: where each unit stands and since when is
+// hashed; owner answer Q0265): with the field unhashed at schema 99 the first five checkpoints equal the list before;
+// from tick 288 an attacker standing 0.0003 inside its earlier target backs out alone instead of by half.
 (
-    checksum_schema: 99,
+    checksum_schema: 100,
     pipeline: Some("cleanroom"),
     seed: 0xC1EA_2005,
     total_ticks: 1000,
@@ -27,25 +32,25 @@
         (tick: 800, squads: ["red_psi", "blue_infantry"], order: Stop),
     ],
     checksums: [
-        0x5af10396d986fb06,
-        0xe76af2e831ea84c3,
-        0x7c64605804ced4a4,
-        0xdfcd807edea9e3d4,
-        0xded0b01e3fba9bad,
-        0xfa322f891dde05bf,
-        0x7d9c98b7d1e81f10,
-        0x0dcfaee42645b8d1,
-        0xa5ed0fe8c9b67977,
-        0x920d48bb6b475235,
-        0xa0e7254ea3aba298,
-        0x701c346bb4a40d93,
-        0x808a20eb5e3ffa9e,
-        0x9a483948ec9ee100,
-        0xf6b7118a7f253c08,
-        0x059d5da08dae3f96,
-        0xd44e500ba86f8851,
-        0x5f3178fd85fd00d4,
-        0xa41de816585598b7,
-        0x2ba6f8821201c63f,
+        0x1483df5ec21a01d5,
+        0x8f229171f633d50e,
+        0xd56b2d9e93456086,
+        0xb38362924728da73,
+        0x67b40d5b3eea478d,
+        0x0139d9e6fd8b2f97,
+        0xcc49599b30d7420f,
+        0xa61261975498776b,
+        0x75b31d40ebc8a29d,
+        0xa98f5fed146b8837,
+        0x4de096e0b21aa090,
+        0x209bb653cd8973a6,
+        0x1a1acda9d1683e8e,
+        0x47301125cdf44676,
+        0x15ca92910e8d12fa,
+        0x0afa3129de83caaa,
+        0x24aca25c1919dbed,
+        0x92aaaa61890263c6,
+        0x8b735509653bf051,
+        0x5138285801619848,
     ],
 )

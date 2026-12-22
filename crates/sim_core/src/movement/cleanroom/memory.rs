@@ -6,9 +6,10 @@
 //! `MovementPipeline::Cleanroom`: the intent layer's mode (CR-§3.2), the steering layer's
 //! commitment (side, episode origin, wall-forced flips and boxed time, CR-§3.3), the trap
 //! back-off, the latched unreachable wait, the retarget clock, the assigned melee place, the
-//! stall counter, the travel goal and group, and the two follow inputs the next tick's snapshot reads (intent direction and want-speed, CR-§3.3's
-//! "Follow" row). Every field is hashed by the world checksum (schema 98), so two peers that
-//! disagree on any of it diverge at the next checkpoint.
+//! stall counter, the travel goal and group, the two follow inputs the next tick's snapshot reads
+//! (intent direction and want-speed, CR-§3.3's "Follow" row), and where and since when the unit
+//! stands ([`Standing`], owner answer Q0265). Every field is hashed by the world checksum (schema
+//! 100), so two peers that disagree on any of it diverge at the next checkpoint.
 //!
 //! # How it fits
 //! Every entity is created with [`CleanroomMemory::default`] (mode idle, nothing committed,
@@ -123,7 +124,17 @@ pub struct YieldWait {
     pub waited: u16,
 }
 
-/// The clean-room state a unit carries between ticks; hashed (schema 98).
+/// Where a unit stands and since when (owner answer Q0265): of two overlapping enemies that both
+/// stand, the one that arrived last backs out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Standing {
+    /// Where the unit was after the contact phase of its last tick as a body, world units.
+    pub at: SimVec2,
+    /// The world tick on which it came to `at`, or on which it last wanted to move.
+    pub since: u32,
+}
+
+/// The clean-room state a unit carries between ticks; hashed (schema 100).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct CleanroomMemory {
     /// The intent layer's mode.
@@ -161,6 +172,22 @@ pub struct CleanroomMemory {
     /// The yield the unit waited in last tick, if its wait was one (plan Amendment 23): `None`
     /// on every tick it did not yield, including a wait for its own reason.
     pub yielding: Option<YieldWait>,
+    /// Where the unit stands and since when; `None` before its first tick as a body and while it
+    /// passes through units (a ghost meets nobody, so it arrives when it becomes a body again).
+    pub standing: Option<Standing>,
+}
+
+impl CleanroomMemory {
+    /// The world tick on which the unit arrived where it is: `tick` itself while it wants to move
+    /// or when it is not where it last stood (it was created, unloaded, carried or pushed there),
+    /// else the tick it has stood there since. `position` is in world units.
+    #[must_use]
+    pub fn arrival(&self, position: SimVec2, moving: bool, tick: u32) -> u32 {
+        match self.standing {
+            Some(standing) if !moving && standing.at == position => standing.since,
+            _ => tick,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -185,5 +212,18 @@ mod tests {
         assert_eq!(memory.retarget_ticks, 0);
         assert!(memory.place.is_none());
         assert!(memory.yielding.is_none());
+        assert!(memory.standing.is_none());
+    }
+
+    #[test]
+    fn a_unit_arrives_when_it_moves_or_is_moved_and_keeps_its_tick_while_it_stands() {
+        let at = SimVec2::from_i32(3, 4);
+        let mut memory = CleanroomMemory::default();
+        assert_eq!(memory.arrival(at, false, 7), 7, "a new body arrives now");
+        memory.standing = Some(Standing { at, since: 7 });
+        assert_eq!(memory.arrival(at, false, 90), 7, "it has stood since");
+        assert_eq!(memory.arrival(at, true, 90), 90, "it wants to move");
+        let elsewhere = SimVec2::from_i32(3, 5);
+        assert_eq!(memory.arrival(elsewhere, false, 90), 90, "it was carried");
     }
 }

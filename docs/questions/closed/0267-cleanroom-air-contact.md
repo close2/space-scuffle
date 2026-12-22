@@ -27,3 +27,20 @@ Options:
 
 
 Flying units have no contact rules while they move: moving flyers may overlap freely. They spread out when they are idle (StarCraft II players use this, for example the "magic box" against splash damage). This is the owner's answer (2026-12-21), close to option (b); the separation when idle is to follow StarCraft II 5.0.14 (`SeparationRadius`) as closely as the data allows.
+
+## Resolution
+
+Built on branch `cleanroom-c8d` (2026-12-21), ahead of WP-C8d's switch of the default: it acts in the game once
+`Cleanroom` is the default pipeline (Q0274). Under the clean-room pipeline a moving flyer has no contact rules: the contact layer's pair passes skip every pair with a flyer
+in it, and a flyer's steering sees no neighbours, so moving flyers overlap freely, friend or enemy. Idle friendly
+flyers (neither wants to move) spread apart to the sum of their `separation_radius` values (StarCraft II 5.0.14
+`SeparationRadius`, already in `assets/catalog/units.ron`): each overlapping pair asks for its full overlap, shared
+evenly (a unit on Hold Position takes none, an anchored attacker only rotates about its target), and each flyer moves
+at most `air_idle_spread_milli_per_tick` per tick (new field of the `cleanroom` section of
+`assets/catalog/movement_rules.ron`, 100 = 2.5 world units per second). 5.0.14 data gives the distance but no rate, so
+the rate is a recorded, unsourced value. Enemies never spread each other (enemies never push). No unit-specific code:
+the rule reads the body's layer (air) and its archetype's data. Tests: `contact.rs` unit tests (moving flyers overlap,
+idle friends spread to the radius sum at the capped rate, enemies do not, Hold Position, anchored rotation, ground
+ignores the separation radius), the rules bounds in `catalog/cleanroom_rules.rs`, and the property test
+`a_moving_flyer_is_never_corrected_and_an_idle_one_moves_at_most_the_spread_rate` in `cleanroom_property_tests.rs`.
+`Horizon` and `Solver` keep their hard-disc air contact until WP-C10 retires them.

@@ -58,10 +58,12 @@ pub const PURSUIT_STOP: SimScalar = milli(30);
 /// `+ 0.2` per second).
 pub const ARRIVAL_SPEED_PAD: SimScalar = milli(8);
 
-/// Tolerance of the in-range test while anchored and while approaching (prototype 0.12 and
-/// 0.02).
-pub const RANGE_SLACK_ANCHORED: SimScalar = milli(120);
-/// See [`RANGE_SLACK_ANCHORED`].
+/// How far inside its weapon's reach an approaching unit anchors (the prototype's 0.12 / 0.02
+/// in-range hysteresis, moved inside the band, B-443): an anchored unit keeps its anchor up to
+/// the reach itself, where its weapon still fires (`combat_resolution`'s band is exact), so a
+/// small push neither ends the anchor nor leaves it standing out of range. The prototype's
+/// tolerances lay outside the band; with an exact weapon band a unit could anchor up to 0.02
+/// (and stay anchored up to 0.12) beyond the range it fires at and stand there for good.
 pub const RANGE_SLACK_APPROACH: SimScalar = milli(20);
 
 /// What a unit's order asks of the layers this tick.

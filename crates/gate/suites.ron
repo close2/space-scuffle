@@ -50,15 +50,15 @@
 //
 // A `targets` entry may set `shard: Some(k)`: CI's job for shard k of its matrix runs it
 // (`cargo gate full` with SPACE_SCUFFLE_GATE_SHARD=k/n, crates/gate/src/shard.rs); the last shard
-// runs every target with no `shard`, clippy, the doc tests and the commands. Shards 1 and 2 hold
-// the long lavapipe GPU and valgrind targets; the last shard also builds the whole workspace and
-// runs clippy, about 21 minutes of each job against about 8 for the others, so it holds the
-// fewest test minutes. Moving a target between shards leaves every peak as it is: CI runs one
-// executable at a time (SPACE_SCUFFLE_GATE_JOBS=1), so only `test_threads` bounds a peak. On
-// 2026-11-30 (runs 46381859129 and 46385176701, the mean of the two) the jobs took 56.5, 48.9 and
-// 55.5 minutes, with 47.8, 41.5 and 34.9 minutes of tests; moving client/minimap_gpu_tests
-// (3.4 min) from the first shard to the second and client/battle_hud_tests (1.6 min) from the
-// last to the second leaves about 53, 54 and 54 minutes per job.
+// runs every target with no `shard`, clippy, the doc tests and the commands. CI runs four shards.
+// Shards 1 to 3 hold the long targets; the last shard also lints and builds nearly every test
+// executable (about 36 min of its job against about 12 for the others), so it holds the fewest
+// test minutes and a new target stays in it unless it is long. Moving a target between shards
+// leaves every peak as it is: CI runs one executable at a time (SPACE_SCUFFLE_GATE_JOBS=1), so
+// only `test_threads` bounds a peak. CI serves two runner speeds, about 1.7 apart, so compare
+// times of one speed only (the fmt step takes 6 s on the fast one, 10 s on the slow one). On the
+// slow one (runs 50883314904, 50885225100 and 50886589722, 2026-12-21) the four shards hold
+// 61, 62, 60 and 34 minutes of tests, at most about 75 minutes per job.
 //
 // When `cargo gate full` or CI finds a failure that `package` did not select, the fix adds the
 // missing rule here in the same commit (blueprint section 3.5, step 4).
@@ -102,7 +102,7 @@ SuiteCatalog(
         // binary's peak RSS near 6 GiB in the least wall time, measured per binary at 16/4/3/2
         // threads (blueprint Amendments 2 and 4); every Veo batch raises these figures, so they
         // are re-measured when a binary's peak grows well past 6 GiB.
-        "client/lib": (class: Slow),
+        "client/lib": (class: Slow, shard: Some(3)),
         // The movement harness plays five seeds of every family twice (about 65 s; plan
         // 2026-11-20-contact-solver Amendment 1).
         "sim_fixtures/harness_tests": (class: Slow),
@@ -115,18 +115,18 @@ SuiteCatalog(
         // 2026-12-20-cleanroom-movement Amendment 24, WP-C8c): 160 layouts of 16 requests each
         // walked as points and compared with the exact oracle (about 80 s in release).
         "sim_core/cleanroom_route_rows_tests": (class: Slow),
-        "client/battle_card_tests": (class: Slow, test_threads: Some(2)),
+        "client/battle_card_tests": (class: Slow, test_threads: Some(2), shard: Some(3)),
         // The Swarm start's cards played live (plan 2026-12-15-swarm-playable WP6): two whole
         // clients with the shipped atlases, capped as the card tests are.
         "client/swarm_card_live_tests": (class: Slow, test_threads: Some(2)),
-        "client/battle_card_path_tests": (class: Slow, test_threads: Some(2)),
-        "client/battle_mode_tests": (class: Slow, test_threads: Some(2)),
-        "client/battle_cast_tests": (class: Slow, test_threads: Some(2)),
+        "client/battle_card_path_tests": (class: Slow, test_threads: Some(2), shard: Some(2)),
+        "client/battle_mode_tests": (class: Slow, test_threads: Some(2), shard: Some(3)),
+        "client/battle_cast_tests": (class: Slow, test_threads: Some(2), shard: Some(2)),
         // At three threads it reached 11.6 GB on CI's 16 GB runner (run 46291532483) and 11.5 GiB
         // measured on four CPUs; at two, 7.5 GiB and no slower (184 s against 195 s).
-        "client/battle_context_order_tests": (class: Slow, test_threads: Some(2)),
-        "client/battle_flipbook_tests": (class: Slow, test_threads: Some(3)),
-        "client/battle_fog_tests": (class: Slow, test_threads: Some(2)),
+        "client/battle_context_order_tests": (class: Slow, test_threads: Some(2), shard: Some(3)),
+        "client/battle_flipbook_tests": (class: Slow, test_threads: Some(3), shard: Some(3)),
+        "client/battle_fog_tests": (class: Slow, test_threads: Some(2), shard: Some(2)),
         // Creep presentation without a GPU (plan 2026-12-02-creep WP8): four harness clients.
         "client/creep_presentation_tests": (class: Slow, test_threads: Some(2), triggers: [
             "crates/sim_core/src/creep/**",
@@ -134,34 +134,34 @@ SuiteCatalog(
         "client/battle_hud_tests": (class: Slow, test_threads: Some(2), shard: Some(2)),
         // The minimap's CPU claims (plan 2026-12-01-minimap §6): several tests each boot the
         // production client on the shipped skirmish, so they are capped like the HUD's.
-        "client/minimap_tests": (class: Slow, test_threads: Some(2)),
+        "client/minimap_tests": (class: Slow, test_threads: Some(2), shard: Some(3)),
         // The render-entity pool headless (plan 2026-11-29-render-entity-pool): twelve tests, each
         // an app on the shipped battle. At four threads it took 59 s and one process reached
         // 12.5 GB on CI, 2.4 GB short of the 16 GB runner (run 46074381310); capped like the HUD's.
-        "client/render_pool_tests": (class: Slow, test_threads: Some(2)),
-        "client/battle_input_tests": (class: Slow, test_threads: Some(2)),
-        "client/battle_result_tests": (class: Slow, test_threads: Some(2)),
+        "client/render_pool_tests": (class: Slow, test_threads: Some(2), shard: Some(3)),
+        "client/battle_input_tests": (class: Slow, test_threads: Some(2), shard: Some(2)),
+        "client/battle_result_tests": (class: Slow, test_threads: Some(2), shard: Some(3)),
         "client/skirmish_setup_tests": (class: Slow, test_threads: Some(2), triggers: [
             "crates/client/src/{skirmish/**,runtime_battle/**,battle_hud/result.rs,battle_hud/panels.rs}",
             "assets/{maps,scenarios}/**",
             "assets/catalog/start_loadouts.ron",
         ]),
-        "client/sync_steady_state_tests": (class: Slow, test_threads: Some(2)),
+        "client/sync_steady_state_tests": (class: Slow, test_threads: Some(2), shard: Some(2)),
         // The air indicators follow the ground (plan 2026-11-30-terrain-and-air-indicators U-2,
         // I-1): one test plays the shipped skirmish headless.
         "client/air_indicator_tests": (class: Slow, test_threads: Some(2)),
-        "sim_core/sc2_who_wins_matchup_matrix_tests": (class: Slow),
+        "sim_core/sc2_who_wins_matchup_matrix_tests": (class: Slow, shard: Some(2)),
         // The boundary digest (plan 2026-12-19-gate-boundary-and-sim-split D-3, WP-B2) replays the
         // four golden fixtures and plays every shipped scenario to tick 2000 on 11 threads: 16 to
         // 91 s in debug on the development server, depending on the load of a running gate.
         "sim_core/boundary_digest_tests": (class: Slow),
-        "sim_core/horizon_battle_checks_tests": (class: Slow),
+        "sim_core/horizon_battle_checks_tests": (class: Slow, shard: Some(3)),
         // Full tier only (owner, Q0252 item 4, 2026-12-19): about 40 minutes, run by `cargo gate full` on
         // `main` and by CI, not by `package` or `merge`.
-        "sim_core/horizon_guard_tests": (class: Slow, full_only: true),
+        "sim_core/horizon_guard_tests": (class: Slow, full_only: true, shard: Some(3)),
         // Every melee attacker against every structure row from eight bearings (plan
         // 2026-12-11-melee-reach-to-small-structures P-1): about 90 s on four threads.
-        "sim_core/melee_structure_reach_tests": (class: Slow),
+        "sim_core/melee_structure_reach_tests": (class: Slow, shard: Some(3)),
         // An explicit attack on an unreachable unit, every ground attacker row and a crowd (plan
         // 2026-12-11-unreachable-attack-target P-1 to P-8): about 20 s in debug.
         "sim_core/unreachable_attack_tests": (class: Slow),
@@ -171,6 +171,8 @@ SuiteCatalog(
         // Plays the scripted skirmish for two seeds (plan 2026-12-19-gate-boundary-and-sim-split
         // Amendment 1): about 80 s in debug under load.
         "asset_baker/published_actions_match_tests": (class: Slow),
+        // Listed only for its shard: still `fast`, but 469 s on CI (run 50883314904).
+        "asset_baker/plates_tests": (class: Fast, shard: Some(3)),
         // Matte v2's T-1 (plan 2026-11-30-unit-matte-v2-and-glass-landing §6): decodes the 23
         // real clips of the review's hard units twice, about 100 s.
         "asset_baker/matte_v2_tests": (class: Slow),
@@ -197,7 +199,7 @@ SuiteCatalog(
         // A matted atlas in the glass bubble (plan 2026-12-09-grey-backdrop-ml-matting WP-C, G-2 and
         // G-3): one Visual Lab child and three shots of one sphere; the parent bakes the plated
         // fixture first, so the plates import selects it too.
-        "client/media_alpha_gpu_tests": (class: Gpu, test_threads: Some(1), triggers: [
+        "client/media_alpha_gpu_tests": (class: Gpu, test_threads: Some(1), shard: Some(3), triggers: [
             "crates/client/src/{bubble_shader.rs,media.rs,flipbook_clock.rs}",
             "crates/asset_baker/src/{plates.rs,plates/**,ffmpeg_importer.rs,manifest.rs}",
             "crates/asset_baker/tests/fixtures/plates/**",
@@ -233,7 +235,7 @@ SuiteCatalog(
         // Fog of war on the ground (plan 2026-12-02-fog-of-war-presentation WP1, F-1, F-2, F-4)
         // and on the map billboards (WP2, F-7): two parents, each a whole skirmish client in its
         // window child. One thread, as for the minimap.
-        "client/fog_of_war_gpu_tests": (class: Gpu, test_threads: Some(1), triggers: [
+        "client/fog_of_war_gpu_tests": (class: Gpu, test_threads: Some(1), shard: Some(3), triggers: [
             "crates/client/src/{fog_of_war/**,battle_pipeline/fog.rs,battle_pipeline/fog_field.rs,battle_hud/fog.rs,terrain/**,runtime_battle/scene.rs}",
             "assets/{shaders/fog_of_war.wgsl,shaders/terrain.wgsl,catalog/fog_of_war.ron}",
             // T-9 (plan 2026-12-16-map-look): a doodad sprite drawn close up by terrain_preview.
@@ -245,7 +247,7 @@ SuiteCatalog(
         // each a whole skirmish client in its window child (the shipped map, the second map and
         // the shipped Swarm start of plan 2026-12-15-swarm-playable WP6), six shots and three
         // minimap readbacks each. One thread, as for the fog of war.
-        "client/creep_gpu_tests": (class: Gpu, test_threads: Some(1), triggers: [
+        "client/creep_gpu_tests": (class: Gpu, test_threads: Some(1), shard: Some(3), triggers: [
             "crates/client/src/{creep/**,battle_pipeline/creep_coverage.rs,battle_pipeline/fog.rs,battle_hud/fog.rs,fog_of_war/**,terrain/**,minimap/**,runtime_battle/scene.rs}",
             "assets/{shaders/creep.wgsl,shaders/terrain.wgsl,shaders/fog_of_war.wgsl,shaders/minimap.wgsl,catalog/creep_look.ron,catalog/minimap.ron}",
             "assets/{scenarios/swarm_skirmish.ron,media/interim_placeholders.ron}",
@@ -300,7 +302,7 @@ SuiteCatalog(
         ]),
         // Mode atlases in a real battle (plan 2026-11-09-effect-visualization WP13): one child,
         // three shots.
-        "client/mode_atlas_gpu_tests": (class: Gpu, test_threads: Some(4)),
+        "client/mode_atlas_gpu_tests": (class: Gpu, test_threads: Some(4), shard: Some(3)),
         "client/dome_fill_tests": (class: Gpu, test_threads: Some(4)),
         // The low-health look (plan 2026-11-09-effect-visualization Amendment 33, B-120): one
         // child, fourteen shots of one bubble.
@@ -335,7 +337,7 @@ SuiteCatalog(
         // threads it reached 9.2 GiB anonymous on CI (run 46290520730) and, with the child's
         // shared memory, 10.9 GiB in all measured; at two, 9.0 GiB in 41 s on four CPUs.
         "client/runtime_battle_tests": (class: Gpu, test_threads: Some(2)),
-        "client/skirmish_match_tests": (class: Gpu, test_threads: Some(2)),
+        "client/skirmish_match_tests": (class: Gpu, test_threads: Some(2), shard: Some(3)),
         // 11.7 GiB of anonymous plus shared memory at two threads on four CPUs, 10.9 GiB at one;
         // one test with its client child holds most of it.
         "client/smog_bouncing_bubbles_tests": (class: Gpu, test_threads: Some(2)),
@@ -359,7 +361,7 @@ SuiteCatalog(
         // timed out after waiting 185 s for the GPU lock beside two other GPU targets; alone it
         // passes in about 51 s (18 of 18 tests). Evidence: ~/scratch/logs/gate/5e9757b15ab249d9702a02bbd3c2b7a739398d17/package/lanes.tsv and the
         // client__*.log files there; DESIGN.md §4 B-394.
-        "client_diagnostics/frame_budget_tests": (class: Gpu, exclusive: true, test_threads: Some(4), triggers: [
+        "client_diagnostics/frame_budget_tests": (class: Gpu, exclusive: true, test_threads: Some(4), shard: Some(3), triggers: [
             "crates/client/src/{bubble_shader.rs,bubble_optics.rs,render_compatibility.rs,flipbook_clock.rs,vfx.rs,vfx/**,smog/**,terrain/**,camera.rs}",
             "crates/client/tests/support/gpu_run.rs",
         ]),
@@ -412,7 +414,7 @@ SuiteCatalog(
         ]),
         // Valgrind: counts the effect engine's steady-state allocations (plan
         // 2026-11-10-spellcaster-mechanics D-18).
-        "sim_core/effect_tree_allocation_tests": (class: Valgrind, triggers: [
+        "sim_core/effect_tree_allocation_tests": (class: Valgrind, shard: Some(3), triggers: [
             "crates/sim_core/src/{effects.rs,effects/**,world/snapshot.rs,world/presentation.rs}",
         ]),
     },

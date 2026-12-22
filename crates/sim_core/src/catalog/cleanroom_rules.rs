@@ -2,10 +2,11 @@
 //! clean-room movement pipeline (plan `2026-12-20-cleanroom-movement` §5.2, D-1, D-8).
 //!
 //! # Responsibility
-//! Parses and validates the four tunables of the clean-room design that are product rules
+//! Parses and validates the tunables of the clean-room design that are product rules
 //! rather than implementation constants: the overlap two moving friends may keep (deviation
-//! D-ε1), the slide mobility and per-tick slide cap of an anchored attacker (D-ε3), and the
-//! steering look-ahead. Every other prototype tunable is a named constant of the pipeline's own
+//! D-ε1), the slide mobility and per-tick slide cap of an anchored attacker (D-ε3), the
+//! steering look-ahead, the retarget period and margin, and the rate at which idle flyers spread
+//! out (owner answer Q0267). Every other prototype tunable is a named constant of the pipeline's own
 //! modules (plan §5.2, P-0's Amendment 1: `closeUp` and `queueGap` deleted; `follow_gap` and the
 //! retarget period and margin are "live but marginal" and become constants, so none of them is a
 //! rules field).
@@ -25,8 +26,8 @@
 //! # Invariants
 //! A [`CleanroomRules`] value always has `moving_overlap_permille < 1000` (the shrunk contact
 //! radius stays positive), `anchored_slide_mobility_permille ≤ 1000`, a slide cap of at most
-//! [`MAX_ANCHORED_SLIDE_MILLI_PER_TICK`] and a look-ahead of at least one thousandth of a world
-//! unit.
+//! [`MAX_ANCHORED_SLIDE_MILLI_PER_TICK`], a look-ahead of at least one thousandth of a world
+//! unit, and an idle flyer spread rate from one thousandth to one fine-grid cell per tick.
 
 use crate::error::{SimCoreError, SimResult};
 use serde::Deserialize;
@@ -60,6 +61,7 @@ pub struct CleanroomRules {
     look_ahead_milli: u16,
     retarget_period_ticks: u16,
     retarget_margin_milli: u16,
+    air_idle_spread_milli_per_tick: u16,
 }
 
 /// The section as the file writes it; widths wider than the stored ones so that an out-of-range
@@ -84,6 +86,11 @@ pub struct CleanroomRulesFile {
     /// CR-§3.2 (prototype 0.5): it switches only to an enemy at least this much nearer,
     /// thousandths of a world unit (edge distance). 0 to 65535.
     pub retarget_margin_milli: u32,
+    /// Owner answer Q0267 (2026-12-21): the most an idle flyer moves per tick while it spreads
+    /// out to its `SeparationRadius` from its idle friends, thousandths of a world unit. 1 to
+    /// [`MAX_ANCHORED_SLIDE_MILLI_PER_TICK`] (one fine-grid cell). `StarCraft` II 5.0.14 states the
+    /// distance (`SeparationRadius`) but no rate; the rate is a recorded, unsourced value.
+    pub air_idle_spread_milli_per_tick: u32,
 }
 
 impl CleanroomRules {
@@ -98,6 +105,7 @@ impl CleanroomRules {
         look_ahead_milli: 3000,
         retarget_period_ticks: 8,
         retarget_margin_milli: 500,
+        air_idle_spread_milli_per_tick: 100,
     };
 
     /// Validates the section as written.
@@ -106,7 +114,8 @@ impl CleanroomRules {
     /// [`SimCoreError::CatalogInvalidValue`] with definition `cleanroom` naming the first field
     /// out of range: an overlap of 1000 ‰ or more, a mobility above 1000 ‰, a slide cap above
     /// [`MAX_ANCHORED_SLIDE_MILLI_PER_TICK`], a look-ahead of 0 or above `u16::MAX`, a retarget
-    /// period of 0 or above [`MAX_RETARGET_PERIOD_TICKS`], or a margin above `u16::MAX`.
+    /// period of 0 or above [`MAX_RETARGET_PERIOD_TICKS`], a margin above `u16::MAX`, or an idle
+    /// flyer spread of 0 or above [`MAX_ANCHORED_SLIDE_MILLI_PER_TICK`].
     pub fn from_file(file: CleanroomRulesFile) -> SimResult<Self> {
         let moving_overlap_permille = bounded(
             file.moving_overlap_permille,
@@ -150,6 +159,13 @@ impl CleanroomRules {
             "retarget_margin_milli",
             "must be from 0 to 65535 thousandths of a world unit",
         )?;
+        let air_idle_spread_milli_per_tick = bounded(
+            file.air_idle_spread_milli_per_tick,
+            1,
+            MAX_ANCHORED_SLIDE_MILLI_PER_TICK,
+            "air_idle_spread_milli_per_tick",
+            "must be from 1 to 250 thousandths of a world unit (one fine-grid cell)",
+        )?;
         Ok(Self {
             moving_overlap_permille,
             anchored_slide_mobility_permille,
@@ -157,6 +173,7 @@ impl CleanroomRules {
             look_ahead_milli,
             retarget_period_ticks,
             retarget_margin_milli,
+            air_idle_spread_milli_per_tick,
         })
     }
 
@@ -194,6 +211,12 @@ impl CleanroomRules {
     #[must_use]
     pub fn retarget_margin(self) -> SimScalar {
         milli_to_units(self.retarget_margin_milli)
+    }
+
+    /// Q0267: the most an idle flyer moves per tick while it spreads out, world units per tick.
+    #[must_use]
+    pub fn air_idle_spread_per_tick(self) -> SimScalar {
+        milli_to_units(self.air_idle_spread_milli_per_tick)
     }
 }
 
@@ -236,6 +259,7 @@ mod tests {
             look_ahead_milli: 3000,
             retarget_period_ticks: 8,
             retarget_margin_milli: 500,
+            air_idle_spread_milli_per_tick: 100,
         }
     }
 
@@ -248,9 +272,31 @@ mod tests {
         assert_eq!(rules.look_ahead(), SimScalar::from_i32(3));
         assert_eq!(rules.retarget_period_ticks(), 8);
         assert_eq!(rules.retarget_margin(), SimScalar::HALF);
+        // 0.1 rounded toward zero on the 2^-32 lattice: floor(0.1 * 2^32) = 429_496_729.
+        assert_eq!(rules.air_idle_spread_per_tick().raw(), 429_496_729);
         // 0.04 rounded toward zero on the 2^-32 lattice: floor(0.04 * 2^32) = 171_798_691.
         assert_eq!(rules.anchored_slide_per_tick().raw(), 171_798_691);
         Ok(())
+    }
+
+    #[test]
+    fn the_air_spread_rate_is_one_to_one_fine_cell_per_tick() {
+        // Owner answer Q0267: zero would never spread an idle flock; above one fine-grid cell a
+        // spreading flyer could cross a lattice sample in one tick.
+        for refused in [0, 251] {
+            let result = CleanroomRules::from_file(CleanroomRulesFile {
+                air_idle_spread_milli_per_tick: refused,
+                ..file()
+            });
+            assert!(
+                matches!(
+                    &result,
+                    Err(SimCoreError::CatalogInvalidValue { definition, field, .. })
+                        if definition == "cleanroom" && field == "air_idle_spread_milli_per_tick"
+                ),
+                "{refused}: {result:?}"
+            );
+        }
     }
 
     #[test]
@@ -262,6 +308,7 @@ mod tests {
             look_ahead_milli: 65_535,
             retarget_period_ticks: 250,
             retarget_margin_milli: 65_535,
+            air_idle_spread_milli_per_tick: 250,
         };
         CleanroomRules::from_file(edges)?;
         let zeros = CleanroomRulesFile {
@@ -271,6 +318,7 @@ mod tests {
             look_ahead_milli: 1,
             retarget_period_ticks: 1,
             retarget_margin_milli: 0,
+            air_idle_spread_milli_per_tick: 1,
         };
         assert_eq!(
             CleanroomRules::from_file(zeros)?.anchored_slide_per_tick(),

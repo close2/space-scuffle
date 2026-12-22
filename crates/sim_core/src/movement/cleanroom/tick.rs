@@ -41,7 +41,9 @@
 //!
 //! # Air and cliff-crossing bodies (plan Amendment 18)
 //! An air body takes no route (straight at its goal clamped into the map shrunk by its radius),
-//! steers on open terrain, seeks no melee engagement field, and its travel spot takes no wall
+//! steers on open terrain and round no neighbour (owner answer Q0267: a moving flyer has no
+//! contact rules; idle friendly flyers spread out in the contact layer), seeks no melee
+//! engagement field, and its travel spot takes no wall
 //! test; a strafing pursuer flies the shared strafe pass and never anchors. A cliff walker routes
 //! and steps in its step class; a jumper routes in its step class, steps as ground, and a
 //! travelling or pursuing jumper asks `SimWorld::try_begin_cliff_jump_toward` with its route's
@@ -71,8 +73,8 @@ use sim_map::fields::{
 use sim_map::footprint::PlacedFootprint;
 use sim_map::TerrainClass;
 use sim_types::{
-    AttackOrigin, CliffJumpSpec, CollisionClass, EntityId, PlayerId, SimAngle, SimScalar, SimVec2,
-    Tick, UnitOrder,
+    AnimState, AttackOrigin, CliffJumpSpec, CollisionClass, EntityId, PlayerId, SimAngle,
+    SimScalar, SimVec2, Tick, UnitOrder,
 };
 use std::collections::BTreeMap;
 
@@ -81,7 +83,7 @@ use super::contact::{self, ContactBody, ContactParams, ContactTerrain};
 use super::fixed::{length, milli, mul_toward_zero};
 use super::intent::{self, Engagement, SeekKey, SeekOutcome, SeekTarget, SeekUnit};
 use super::locomotion::{self as limits, Limits};
-use super::memory::{AssignedPlace, CleanroomMemory, CleanroomMode};
+use super::memory::{AssignedPlace, CleanroomMemory, CleanroomMode, Standing};
 use super::neighbours::NeighbourGrid;
 use super::orders::{self, Intent, ARRIVAL_SPEED_PAD, PURSUIT_STOP, TRAVEL_STOP};
 use super::route::{
@@ -206,6 +208,8 @@ pub(crate) struct CleanroomWorkspace {
     grid: NeighbourGrid,
     neighbours: Vec<SnapshotBody>,
     scratch: Vec<u32>,
+    /// The contact layer's per-body spread requests of idle flyers (Q0267), retained.
+    pushes: Vec<SimVec2>,
     arcs: Vec<BlockedArc>,
     bodies: Vec<ContactBody>,
     plans: Vec<Plan>,
@@ -808,6 +812,10 @@ struct Plan {
     /// The unit's tick-start position, world units: its `pos_at_tick_start` (a cast may move it
     /// before integration).
     origin: SimVec2,
+    /// A committed healer the shared checks hold in reach of its target: it restores this tick
+    /// and shows its `Attack` clip when its archetype shows one (plan `2026-12-16-heal-and-repair`
+    /// D-10, B-440).
+    restoring: bool,
 }
 
 /// The part of `MovementMemory` a strafe pass changes: its exit and progress measure.
@@ -909,11 +917,23 @@ fn decide(
     };
     let wind_up = match shared {
         SharedMotion::Locked | SharedMotion::DropSwitch => return (Decision::Done(stand), None),
+        // A committed healer the shared checks stand or glide is in reach and restores (its
+        // approach is a shared walk, B-440).
         SharedMotion::Stand { heading } => {
-            return (Decision::Done(Plan { heading, ..stand }), own());
+            let restoring = heals(world, body.id);
+            return (
+                Decision::Done(Plan {
+                    heading,
+                    restoring,
+                    ..stand
+                }),
+                own(),
+            );
         }
         SharedMotion::Glide { to, heading } => {
-            return (Decision::Done(glide_plan(stand, to, heading)), own());
+            let restoring = heals(world, body.id);
+            let plan = glide_plan(stand, to, heading);
+            return (Decision::Done(Plan { restoring, ..plan }), own());
         }
         SharedMotion::Cast { cast, glide } => {
             let layer = world
@@ -1012,6 +1032,7 @@ fn initial_plan(
         end_order: false,
         ghost,
         origin: body.position,
+        restoring: false,
     };
     let policy = world.entities.get(&body.id).and_then(|entity| {
         MotionPolicy::resolve(&world.catalog, &world.map, world.stance_research(), entity).ok()
@@ -1488,15 +1509,17 @@ fn pursue(
 ) -> Result<Decision, CleanroomError> {
     let base = stand_plan(unit);
     let anchored = memory.mode == CleanroomMode::Attack;
-    let slack = if anchored {
-        orders::RANGE_SLACK_ANCHORED
+    // B-443: the in-range test never reaches past the weapon's own band (`reach`): an anchored
+    // unit holds to the reach, an approaching one anchors a slack inside it.
+    let band_edge = if anchored {
+        reach
     } else {
-        orders::RANGE_SLACK_APPROACH
+        reach.saturating_sub(orders::RANGE_SLACK_APPROACH)
     };
     if let Some(strafe) = strafe_pass(world, unit, target, position)? {
         return strafe_run(ws, unit, memory, target, strafe);
     }
-    let in_range = length(position - unit.body.position) <= reach + slack;
+    let in_range = length(position - unit.body.position) <= band_edge;
     let weapon = intent::weapon_of(world, unit.body.id);
     // No flyer seeks a melee engagement field, whose grid is stamped from ground belief (A18-2);
     // a melee flyer pursues directly.
@@ -1908,6 +1931,7 @@ fn stand_plan(unit: &Unit) -> Plan {
         end_order: false,
         ghost: unit.ghost,
         origin: unit.body.position,
+        restoring: false,
     }
 }
 
@@ -1947,12 +1971,15 @@ fn run_steer(
     memory: &mut CleanroomMemory,
     base: Plan,
 ) -> Result<Plan, CleanroomError> {
-    let reach = steer::scan_radius(unit.radius, params);
-    ws.grid.query(unit.position, reach, &mut ws.scratch);
     ws.neighbours.clear();
-    for &index in &ws.scratch {
-        if let Some(&body) = snapshot.bodies().get(index as usize) {
-            ws.neighbours.push(body);
+    // Owner answer Q0267: a moving flyer has no contact rules, so it steers round nobody.
+    if base.terrain != AIR_TERRAIN {
+        let reach = steer::scan_radius(unit.radius, params);
+        ws.grid.query(unit.position, reach, &mut ws.scratch);
+        for &index in &ws.scratch {
+            if let Some(&body) = snapshot.bodies().get(index as usize) {
+                ws.neighbours.push(body);
+            }
         }
     }
     let walls = match base.terrain {
@@ -2215,6 +2242,7 @@ fn integrate(world: &mut SimWorld, ws: &mut CleanroomWorkspace, plan: &Plan) {
             facing: plan.heading,
         }
     };
+    let tick = world.current_tick;
     let Some(entity) = world.entities.get_mut(&plan.id) else {
         return;
     };
@@ -2228,18 +2256,7 @@ fn integrate(world: &mut SimWorld, ws: &mut CleanroomWorkspace, plan: &Plan) {
     // A cast this tick may have moved the unit already; its tick-start position stays where it
     // stood (the shipped success edit), and contact starts from where it is now.
     let previous = entity.position;
-    entity.pos_at_tick_start = plan.origin;
-    entity.own_velocity = committed.velocity;
-    entity.position += committed.velocity;
-    if let Some(facing) = committed.facing {
-        // A unit its own motion translates turns at its moving rate; one that stands to turn
-        // (`turn_before_move`) keeps the stationary budget the phase started with (plan
-        // `2026-11-05-turn-before-move` D-10, as `MotionProposal::commit`).
-        if committed.velocity != SimVec2::ZERO {
-            entity.hull_turn_budget = entity.locomotion(arch).turn_rate.raw();
-        }
-        entity.turn_hull_towards(facing);
-    }
+    commit_own_motion(entity, arch, plan, committed);
     let class = ws
         .route
         .as_ref()
@@ -2250,6 +2267,7 @@ fn integrate(world: &mut SimWorld, ws: &mut CleanroomWorkspace, plan: &Plan) {
         .larva_body
         .filter(|body| body.requires_creep)
         .map(|body| arch.collision_radius + body.creep_radius_bonus);
+    let arrived = entity.cleanroom.arrival(entity.position, plan.moving, tick);
     let list = if plan.ghost {
         &mut ws.ghost_bodies
     } else {
@@ -2271,6 +2289,7 @@ fn integrate(world: &mut SimWorld, ws: &mut CleanroomWorkspace, plan: &Plan) {
         position: entity.position,
         previous,
         radius: arch.collision_radius,
+        separation: arch.separation_radius,
         clearance: class.map_or(plan.clearance, RadiusClass::clearance),
         push_priority: arch.push_priority,
         hold: plan.hold,
@@ -2280,7 +2299,66 @@ fn integrate(world: &mut SimWorld, ws: &mut CleanroomWorkspace, plan: &Plan) {
         anchor: plan.anchor,
         wall_hit: false,
         terrain: plan.terrain,
+        arrived,
     });
+}
+
+/// Applies `committed`, the unit's own motion of this tick, to `entity` (of archetype `arch`):
+/// its tick-start position, own velocity, position, clip ([`clip_after_motion`]) and hull turn.
+fn commit_own_motion(
+    entity: &mut crate::Entity,
+    arch: &crate::catalog::UnitArchetype,
+    plan: &Plan,
+    committed: limits::Committed,
+) {
+    entity.pos_at_tick_start = plan.origin;
+    entity.own_velocity = committed.velocity;
+    entity.position += committed.velocity;
+    entity.current_anim = clip_after_motion(
+        entity.current_anim,
+        committed.velocity,
+        plan.restoring,
+        arch.shows_attack_while_healing(),
+    );
+    if let Some(facing) = committed.facing {
+        // A unit its own motion translates turns at its moving rate; one that stands to turn
+        // (`turn_before_move`) keeps the stationary budget the phase started with (plan
+        // `2026-11-05-turn-before-move` D-10, as `MotionProposal::commit`).
+        if committed.velocity != SimVec2::ZERO {
+            entity.hull_turn_budget = entity.locomotion(arch).turn_rate.raw();
+        }
+        entity.turn_hull_towards(facing);
+    }
+}
+
+/// Whether `id`'s front order is its committed healing (`Entity::heals_by_front_order`).
+fn heals(world: &SimWorld, id: EntityId) -> bool {
+    world
+        .entities
+        .get(&id)
+        .is_some_and(crate::Entity::heals_by_front_order)
+}
+
+/// The clip a unit shows after its own motion this tick (B-440; the shipped phase's
+/// `MotionProposal` rules): `Walk` while its own committed velocity moves it, `Attack` while it
+/// restores in reach and its archetype shows that clip, and on standing a `Walk` or a finished
+/// restore's `Attack` falls back to `Idle`. Any other clip (a builder's `Cast` or
+/// `Constructing`) is kept: its own phase owns it. A contact push is not the unit's own motion.
+fn clip_after_motion(
+    current: AnimState,
+    own_velocity: SimVec2,
+    restoring: bool,
+    shows_attack_while_healing: bool,
+) -> AnimState {
+    if own_velocity != SimVec2::ZERO {
+        AnimState::Walk
+    } else if restoring && shows_attack_while_healing {
+        AnimState::Attack
+    } else if matches!(current, AnimState::Walk | AnimState::Attack) {
+        AnimState::Idle
+    } else {
+        current
+    }
 }
 
 /// Begins the cliff jump a travelling or pursuing jumper's plan asks for, toward its route's
@@ -2393,6 +2471,7 @@ fn contact_with(
         moving_overlap_permille: rules.moving_overlap_permille(),
         anchored_slide_mobility_permille: rules.anchored_slide_mobility_permille(),
         anchored_slide_per_tick: rules.anchored_slide_per_tick(),
+        air_spread_per_tick: rules.air_idle_spread_per_tick(),
     };
     let Some(walls) = ws.walls.as_ref() else {
         return Ok(());
@@ -2416,7 +2495,14 @@ fn contact_with(
         .partition_point(|body| body.terrain != AIR_TERRAIN);
     let (ground, air) = ws.bodies.split_at_mut(split);
     for partition in [ground, air] {
-        contact::resolve(partition, &mut ws.grid, &terrains, params, &mut ws.scratch)?;
+        contact::resolve(
+            partition,
+            &mut ws.grid,
+            &terrains,
+            params,
+            &mut ws.scratch,
+            &mut ws.pushes,
+        )?;
     }
     settle_ghosts(world, &mut ws.ghost_bodies, &mut ws.invariants);
     let creep = world.creep.field();
@@ -2440,13 +2526,20 @@ fn contact_with(
                     .unwrap_or(bound.from);
         }
     }
-    for body in ws.bodies.iter().chain(&ws.ghost_bodies) {
+    let tick = world.current_tick;
+    let bodies = ws.bodies.iter().map(|body| (body, false));
+    let ghosts = ws.ghost_bodies.iter().map(|body| (body, true));
+    for (body, ghost) in bodies.chain(ghosts) {
         let Some(entity) = world.entities.get_mut(&body.id) else {
             continue;
         };
         entity.position = body.position;
         entity.velocity = body.position - entity.pos_at_tick_start;
         let memory = &mut entity.cleanroom;
+        memory.standing = (!ghost).then(|| Standing {
+            at: body.position,
+            since: memory.arrival(body.position, body.moving, tick),
+        });
         let slow = mul_toward_zero(memory.want_speed, milli(250))?;
         if memory.mode == CleanroomMode::Move && length(entity.velocity) < slow {
             memory.blocked = memory.blocked.saturating_add(1);
@@ -2460,6 +2553,49 @@ fn contact_with(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_clip_follows_the_units_own_motion_and_a_restore_in_reach() {
+        let step = SimVec2::new(milli(100), SimScalar::ZERO);
+        let still = SimVec2::ZERO;
+        // Its own motion walks, whatever it showed, even a healer between restores.
+        assert_eq!(
+            clip_after_motion(AnimState::Idle, step, false, false),
+            AnimState::Walk
+        );
+        assert_eq!(
+            clip_after_motion(AnimState::Attack, step, true, true),
+            AnimState::Walk
+        );
+        // Standing ends a walk.
+        assert_eq!(
+            clip_after_motion(AnimState::Walk, still, false, false),
+            AnimState::Idle
+        );
+        // A healer restoring in reach shows Attack when its archetype has the clip (B-440).
+        assert_eq!(
+            clip_after_motion(AnimState::Walk, still, true, true),
+            AnimState::Attack
+        );
+        assert_eq!(
+            clip_after_motion(AnimState::Idle, still, true, false),
+            AnimState::Idle
+        );
+        // A finished restore falls back to Idle.
+        assert_eq!(
+            clip_after_motion(AnimState::Attack, still, false, true),
+            AnimState::Idle
+        );
+        // Another phase's clip is its own.
+        assert_eq!(
+            clip_after_motion(AnimState::Constructing, still, false, false),
+            AnimState::Constructing
+        );
+        assert_eq!(
+            clip_after_motion(AnimState::Cast, still, false, false),
+            AnimState::Cast
+        );
+    }
     use crate::movement::cleanroom::route::RouteAnswer;
 
     fn unit_at(position: SimVec2) -> Result<Unit, Box<dyn std::error::Error>> {
