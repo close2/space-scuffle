@@ -3176,8 +3176,8 @@ WP-C8a's lines (`~/scratch/cleanroom-c8a/bars/`, `cost/`). The run repeats WP-C8
   | `recruited_chase_tests::a_recruit_called_from_beyond_its_scan_keeps_the_callers_attacker` | the retarget clock switches it to an enemy half a unit nearer |
   | `crowd_edge_tests::a_blocked_move_is_still_given_up` | the mover keeps its order for the whole 600 ticks |
   | `target_selection_tests::b9_a_target_out_of_range_gives_way_to_the_closest_candidate`, `a_chase_gives_way_to_an_equal_candidate_in_reach` | the re-pick waits for the retarget clock, up to 8 ticks (B-265, B-398) |
-  | `stutter_step_tests::a_move_order_steps_on_the_next_tick` | some attackers step up to 4 ticks after the order |
-  | `stutter_step_tests::an_attack_order_resumes_fire` | fire resumes in time; one scene fails the full step back |
+  | `stutter_step_tests::a_move_order_steps_on_the_next_tick` | the step starts on the next tick, but friends packed behind shorten it to 46 to 90 % of the way (all 20 scenes) |
+  | `stutter_step_tests::an_attack_order_resumes_fire` | fire resumes in time in all 20 scenes; fails only through the short step above |
 
   Three measurements went with their files: `enemy-press` seed 632 (moving friends overlap 0.329), `stutter` seed
   7,003,623 (one tick late, 9 short) and `gap` seed 7,065,557 (overlap 0.265 against 0.15).

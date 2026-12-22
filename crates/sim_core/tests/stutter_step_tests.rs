@@ -804,7 +804,7 @@ fn stutter_rows() -> Vec<sim_fixtures::harness::report::Row> {
 /// each attacker) steps on the very next tick (`stutter_lag_max == 1`) and achieves full
 /// displacement (`stutter_short == 0`).
 #[test]
-#[ignore = "not the movement's behaviour yet: some attackers step up to 4 ticks after the order, pressed by friends behind them"]
+#[ignore = "not the movement's behaviour yet: the step starts on the next tick, but with friends packed behind it a unit covers 46 to 90 % of the way in every one of the 20 scenes"]
 fn a_move_order_steps_on_the_next_tick() {
     use sim_fixtures::harness::report::number;
     let rows = stutter_rows();
@@ -820,7 +820,7 @@ fn a_move_order_steps_on_the_next_tick() {
 /// stutter move-back across all 20 scenes (`1..=20`) resumes fire within one weapon period
 /// (`stutter_fire_late == 0`) with zero hard-check violations (`hard == 1.0`).
 #[test]
-#[ignore = "not the movement's behaviour yet: fire resumes in time, but a scene fails the hard check of the full step back"]
+#[ignore = "not the movement's behaviour yet: fire resumes in time in all 20 scenes; the hard check fails on the short step back of the test above"]
 fn an_attack_order_resumes_fire() {
     use sim_fixtures::harness::report::number;
     let rows = stutter_rows();
