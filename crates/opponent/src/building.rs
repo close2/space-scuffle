@@ -67,7 +67,8 @@ impl Building {
     }
 
     /// Learns what became of the walking builders and of the bases, follows the first standing
-    /// hall, and sends workers to foundations nobody works on.
+    /// hall, sends workers to foundations nobody works on, and replaces a last
+    /// hall that fell.
     pub fn review(&mut self, turn: &mut Turn<'_, '_>, ground: &Ground, strategy: &Strategy) {
         let now = turn.sight.view.tick.0;
         self.refused.retain(|_, until| *until > now);
@@ -96,6 +97,23 @@ impl Building {
         });
         self.expansion.review(turn, ground, strategy);
         resume_foundations(turn);
+        self.restore_hall(turn, strategy);
+    }
+
+    /// Raises a hall before anything else when the last one fell: without one nothing comes in.
+    fn restore_hall(&mut self, turn: &mut Turn<'_, '_>, strategy: &Strategy) {
+        let is_hall = |goal: &&Goal| match goal.subject {
+            Subject::Type(kind) => {
+                let kind = turn.sight.archetype(kind);
+                kind.is_some_and(|kind| kind.capabilities.is_resource_dropoff)
+            }
+            Subject::Upgrade(_) => false,
+        };
+        if let Some(goal) = strategy.goals.iter().find(is_hall) {
+            if turn.count(&goal.counts) == 0 {
+                self.make(turn, goal);
+            }
+        }
     }
 
     /// Works through the goals in order. The first unmet goal whose supply is not reached yet is
@@ -212,7 +230,10 @@ impl Building {
             return false;
         };
         if !turn.budget.covers(price) {
-            turn.budget.take(price);
+            // Without a hall no more will come in, so waiting for it would only waste the rest.
+            if turn.halls().next().is_some() {
+                turn.budget.take(price);
+            }
             return false;
         }
         let site = if archetype.capabilities.is_gas_extractor {
@@ -305,12 +326,23 @@ impl Building {
 
     /// The accepted site nearest the base that leaves a cell free around other structures and
     /// keeps the mining lanes clear; without one, the nearest that only keeps the lanes clear.
+    /// A hall raised after the last one fell takes that one's place.
     fn open_site(
         &self,
         turn: &Turn<'_, '_>,
         structure: UnitTypeId,
         size: (u32, u32),
     ) -> Option<(u32, u32)> {
+        let is_hall = |kind: &UnitArchetype| kind.capabilities.is_resource_dropoff;
+        if turn.sight.archetype(structure).is_some_and(is_hall) && turn.halls().next().is_none() {
+            // The first hall stood where its field wants it, across every lane.
+            let old = corner_of(self.base, size).filter(|&corner| {
+                self.is_open((structure, corner)) && turn.sight.site_is_free(structure, corner)
+            });
+            if old.is_some() {
+                return old;
+            }
+        }
         let lanes = self.mining_lanes(turn);
         let blocks = self.occupied(turn);
         let sites = self.sites_by_distance(turn, size);
@@ -407,6 +439,12 @@ fn price_of(turn: &Turn<'_, '_>, subject: CommandSubject) -> Option<Price> {
     turn.option(subject)
         .filter(|option| option.lock.is_none())
         .map(Price::from)
+}
+
+/// The price of training or hatching one `unit`, if nothing but money or supply could refuse it.
+pub(crate) fn price_of_unit(turn: &Turn<'_, '_>, unit: UnitTypeId) -> Option<Price> {
+    price_of(turn, CommandSubject::Train(unit))
+        .or_else(|| price_of(turn, CommandSubject::Morph(unit)))
 }
 
 /// Whether what is left of the budget covers `goal`'s subject twice; `None` if it is locked or

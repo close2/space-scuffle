@@ -46,6 +46,8 @@ tick. The screen that picks factions and maps is another branch's.
   workers attack, so two mined-out sides still settle the match.
 - **D-8, defence.** Enemies near an own structure are met by the units at home; if they are outweighed the wave is
   recalled. A wave that has shrunk under the script's share and faces a stronger enemy goes home.
+- **D-8a, recovery.** Under `rebuild_workers` the next worker is paid for before supply, goals and army. A last hall that
+  fell is raised again before anything else, and without a hall nothing is saved for: no more money will come in.
 - **D-9, cadence.** The brain decides every `decision_ticks` (script), offset by slot, so its cost is not paid every
   tick and its speed is human. On other ticks it does no work.
 - **D-10, scenario field.** `opponents: [(player_slot: 1, script: "opponents/standard_automaton.ron")]`, optional.
@@ -63,7 +65,7 @@ nobody of the loadout's faction can make, an empty mix, a zero count or cadence.
 
 - identity: `format_version`, `loadout`, `display_name`, `decision_ticks`;
 - economy: `worker`, `workers`, `supply_provider`, `supply_margin`, `extractor`, `gas_workers`,
-  `gas_reserve` (banked gas at which the crews mine minerals instead);
+  `rebuild_workers`, `gas_reserve` (banked gas at which the crews mine minerals instead);
 - `goals: [(from_supply, have, count)]`;
 - `army: [(unit, share)]`;
 - `attack`: `first_wave`, `wave_growth`, `largest_wave` (supply), `jitter`, `patience_ticks`,

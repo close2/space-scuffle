@@ -40,6 +40,8 @@ pub struct OpponentScript {
     pub worker: String,
     /// Workers to keep, those in training included.
     pub workers: u32,
+    /// Workers under which nothing else is paid for before the next worker.
+    pub rebuild_workers: u32,
     /// The unit or structure made when supply runs short.
     pub supply_provider: String,
     /// Free supply, in whole units, under which another provider is made.
@@ -199,6 +201,8 @@ pub struct Strategy {
     pub worker: UnitTypeId,
     /// Workers to keep.
     pub workers: u32,
+    /// Workers under which nothing else is paid for before the next worker.
+    pub rebuild_workers: u32,
     /// Share of the workers its bases could employ that it keeps at most, in per cent.
     pub saturation_percent: u32,
     /// What is made when supply runs short.
@@ -279,6 +283,7 @@ impl OpponentScript {
             reaction_ticks: 0,
             worker: worker.unit_type_id,
             workers: self.workers,
+            rebuild_workers: self.rebuild_workers,
             saturation_percent: 100,
             provider: type_goal(units, worker, "supply_provider", provider, 0, 1)?,
             supply_margin: whole_supply("supply_margin", self.supply_margin)?,

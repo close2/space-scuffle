@@ -12,6 +12,7 @@
     decision_ticks: 12,
     worker: "ghoul_thrall",
     workers: 36,
+    rebuild_workers: 6,
     supply_provider: "soul_lantern",
     supply_margin: 4,
     supply_ahead_percent: 15,

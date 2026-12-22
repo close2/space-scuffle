@@ -12,6 +12,7 @@
     decision_ticks: 12,
     worker: "grav_harvester",
     workers: 36,
+    rebuild_workers: 6,
     supply_provider: "psi_pylon_dome",
     supply_margin: 4,
     supply_ahead_percent: 15,

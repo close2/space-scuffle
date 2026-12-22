@@ -7,13 +7,17 @@
 //! same match plays the same twice.
 //!
 //! # How it fits
-//! Drives `support/arena.rs`. These are long; `crates/gate/suites.ron` classes them as slow.
+//! Drives `support/arena.rs`; `match/` holds the parts about a base under attack. These are long; `crates/gate/suites.ron` classes them as slow.
 //!
 //! # Invariants
 //! - No command an opponent gives is refused in these matches, unless a test says why.
 
 #[path = "support/arena.rs"]
 mod arena;
+#[path = "match/home.rs"]
+mod home;
+#[path = "support/raid.rs"]
+mod raid;
 
 use arena::{
     assets_root, loadouts, map_with_free_fields, shipped_map, with_starts_swapped, AnyError, Arena,

@@ -73,10 +73,15 @@ pub fn with_starts_swapped(mut map: MapDocument) -> MapDocument {
     map
 }
 
+/// A player that is no opponent: appends its commands for the tick the world is about to run.
+pub type Guest = Box<dyn FnMut(&SimWorld, &mut Vec<PlayerCommand>) + Send>;
+
 /// One running match.
 pub struct Arena {
     pub world: SimWorld,
     pub opponents: Vec<Opponent>,
+    /// Those who play the other slots, if anyone does.
+    pub guests: Vec<Guest>,
     pub checksums: Vec<u64>,
     /// Refused commands as `tick player reason`.
     pub refusals: Vec<String>,
@@ -153,6 +158,7 @@ impl Arena {
         Ok(Self {
             world,
             opponents,
+            guests: Vec::new(),
             checksums: Vec::new(),
             refusals: Vec::new(),
             commands: 0,
@@ -166,12 +172,15 @@ impl Arena {
         })
     }
 
-    /// Lets every opponent decide for the coming tick.
+    /// Lets every opponent and guest decide for the coming tick.
     pub fn decide(&mut self) {
         self.bundle.tick = Tick(self.world.current_tick);
         self.bundle.commands.clear();
         for opponent in &mut self.opponents {
             opponent.decide(&self.world, &mut self.bundle.commands);
+        }
+        for guest in &mut self.guests {
+            guest(&self.world, &mut self.bundle.commands);
         }
         self.commands += self.bundle.commands.len() as u64;
     }
