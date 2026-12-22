@@ -20,7 +20,7 @@ pub fn start_south(world: &mut SimWorld, player: PlayerId) {
     let Some(hall) = hall else {
         return;
     };
-    let low = |cell: u32| i32::try_from(cell).expect("invariant: map cells fit an i32");
+    let low = |cell: u32| i32::try_from(cell).unwrap_or(i32::MAX);
     let (x, y) = (low(hall.top_left.0), low(hall.top_left.1));
     let (w, h) = (i32::from(hall.width), i32::from(hall.height));
     let ring: Vec<_> = BaseSide::South.ring(x - 1, x + w, y - 1, y + h).collect();

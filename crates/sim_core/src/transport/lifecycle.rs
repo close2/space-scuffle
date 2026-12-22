@@ -85,6 +85,9 @@ impl SimWorld {
                         start = end;
                         continue;
                     }
+                    if prepared.foundation && self.falls_to_damage(root) {
+                        self.match_state.note_progress(self.current_tick);
+                    }
                     for &(_, id) in &members[start..end] {
                         // Every member removed here dies, so its death spawn is queued first
                         // (plan `2026-12-01-death-spawns-and-hangar-commands` D-3).
@@ -104,7 +107,6 @@ impl SimWorld {
                     }
                     self.player_resources[prepared.slot] = prepared.economy;
                     if prepared.foundation {
-                        self.match_state.note_progress(self.current_tick);
                         self.pathfinder.recompute_clearance(&self.map);
                     }
                     if let Some((position, radius, unit_type)) = prepared.shatter {
@@ -127,6 +129,19 @@ impl SimWorld {
         }
         members.clear();
         self.transport.death_members = members;
+    }
+
+    /// Whether the dead structure `id` was destroyed, for the match's progress
+    /// ([`crate::match_state`]): damage struck it this tick, and its row counts. One that its owner
+    /// cancelled or salvaged died without damage.
+    fn falls_to_damage(&self, id: EntityId) -> bool {
+        self.entities.get(&id).is_some_and(|structure| {
+            structure.ticks_since_last_damage == 0
+                && self
+                    .catalog
+                    .get(structure.unit_type_id)
+                    .is_ok_and(|arch| !arch.capabilities.ignored_for_defeat)
+        })
     }
 
     fn prepare_death_group(

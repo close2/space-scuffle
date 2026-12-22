@@ -2,7 +2,8 @@
 //!
 //! # The rule
 //! A player is defeated on the tick they have no structures left. A foundation is a structure,
-//! so a player rebuilding is not out. The last undefeated player wins. The simulation has no
+//! so a player rebuilding is not out. A structure whose row says `ignored_for_defeat` (5.0.14's units
+//! without `PreventDefeat`) counts neither here nor as progress below. The last undefeated player wins. The simulation has no
 //! teams, so every player is their own side; if the last players fall on the same tick the
 //! match is a draw.
 //!
@@ -11,17 +12,21 @@
 //! made progress for the `draw_ticks` of `match_rules.ron`
 //! ([`StalemateRule`](crate::catalog::StalemateRule)), and [`SimWorld::stalemate_countdown`]
 //! gives the ticks left during the last `warning_ticks`. Progress of any player starts the wait
-//! anew for all. It is, as in `StarCraft` II:
-//! - income: a worker banks a load, or a salvage pays out;
+//! anew for all. It is, as 5.0.14 words its countdown's way out (core `GameStrings`
+//! `UI/WarningTimerPanel_Stalemate_Tooltip`):
+//! - income: a worker banks a load;
 //! - production: something paid for advances by a tick (a unit, research, morph, warp-in, hangar
 //!   member or foundation), so a job that waits for supply or power is none;
-//! - destruction: a player's structure leaves the map.
+//! - destruction: a player's structure falls to damage; one its owner cancels or salvages does not
+//!   count.
 //!
-//! Killing units is not progress: a lone survivor chasing another would never end.
+//! Killing units is no progress, and neither is damage to a structure that still stands: one worker
+//! hitting a structure that regenerates, or a survivor chasing another, would never end.
 //!
 //! # Reveal
 //! A player who hides a last structure must not hold up the end either. When a player's last town
-//! hall (any structure workers return resources to, a foundation included) is gone while other
+//! hall (any structure workers return resources to, a foundation included; exactly 5.0.14's structures
+//! with `PreventReveal`) is gone while other
 //! structures stand, the wait of `match_rules.ron`'s `reveal_ticks` begins; after it every
 //! opponent sees and detects the cells of those structures, whatever is built meanwhile, until
 //! the player has a town hall again or begins one. As in `StarCraft` II the reveal shows the
@@ -76,7 +81,7 @@ pub struct MatchState {
 /// Which players own what on the map now, a bit per player slot.
 #[derive(Debug, Clone, Copy, Default)]
 struct Standing {
-    /// Owns a structure.
+    /// Owns a structure that keeps its owner in the match.
     structures: u8,
     /// Owns a town hall, finished or not.
     halls: u8,
@@ -161,13 +166,14 @@ impl SimWorld {
             let Some(entity) = self.entities.get(id).filter(|entity| entity.owner.0 < 8) else {
                 continue;
             };
+            let Ok(archetype) = self.catalog.get(entity.unit_type_id) else {
+                continue;
+            };
             let bit = 1 << entity.owner.0;
-            standing.structures |= bit;
-            let is_hall = self
-                .catalog
-                .get(entity.unit_type_id)
-                .is_ok_and(|arch| arch.capabilities.is_resource_dropoff);
-            if is_hall {
+            if !archetype.capabilities.ignored_for_defeat {
+                standing.structures |= bit;
+            }
+            if archetype.capabilities.is_resource_dropoff {
                 standing.halls |= bit;
             }
         }

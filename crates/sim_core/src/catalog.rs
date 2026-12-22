@@ -3587,6 +3587,7 @@ impl UnitArchetypeDef {
             is_resource_dropoff: authored.is_resource_dropoff,
             is_gas_extractor: false,
             hides_harvesters: false,
+            ignored_for_defeat: false,
             builder: authored.builder,
             transport: authored
                 .transport
@@ -3929,6 +3930,10 @@ struct StructureArchetypeDef {
     /// Supply capacity provided, authored like a unit row's (plan `2026-12-05-half-unit-supply`
     /// D-2).
     pub supply_provided: AuthoredSupply,
+    /// Whether this structure counts for nothing in the end of a match
+    /// ([`ArchetypeCapabilities::ignored_for_defeat`]); omitted, it keeps its owner in.
+    #[serde(default)]
+    pub ignored_for_defeat: bool,
     /// Whether this structure serves as a resource dropoff node.
     pub is_resource_dropoff: bool,
     /// The rally the structure sets itself when it is created (5.0.14
@@ -4146,6 +4151,7 @@ impl StructureArchetypeDef {
             is_resource_dropoff: self.is_resource_dropoff,
             is_gas_extractor: self.is_gas_extractor,
             hides_harvesters: self.hides_harvesters,
+            ignored_for_defeat: self.ignored_for_defeat,
             builder: None,
             transport: self
                 .transport

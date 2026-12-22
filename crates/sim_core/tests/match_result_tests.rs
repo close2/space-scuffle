@@ -390,25 +390,37 @@ fn a_match_without_progress_counts_down_to_a_draw() -> TestResult {
     Ok(())
 }
 
+/// 5.0.14 counts a destroyed building and not the blows that lead to it: a match in which one worker
+/// hits a structure that regenerates would otherwise never end.
 #[test]
-fn a_destroyed_structure_starts_the_wait_anew() -> TestResult {
+fn a_structure_destroyed_by_an_enemy_starts_the_wait_anew() -> TestResult {
     let (mut world, dome) = stalemate_world()?;
+    let target = world.spawn_structure(dome, RED, 10, 10)?;
     let spare = world.spawn_structure(dome, RED, 2, 2)?;
-    world.spawn_structure(dome, RED, 8, 2)?;
-    world.spawn_structure(dome, BLUE, 30, 30)?;
+    world.spawn_structure(dome, RED, 2, 30)?;
+    world.spawn_structure(dome, BLUE, 40, 40)?;
     let soldier = world.catalog.id_by_slug("pulse_bot").ok_or("unit")?;
-    let victim = world.spawn_unit(soldier, RED, at(20, 20))?;
-    let shown = countdowns(&mut world, 50);
-    assert_eq!(shown.last(), Some(&Some(10)));
-
-    raze(&mut world, &[victim])?;
-    assert_eq!(
-        world.stalemate_countdown(),
-        Some(9),
-        "a unit's death is none"
+    let soldier = world.spawn_unit(soldier, BLUE, at(14, 11))?;
+    let full = world.entities[&target].hp;
+    step(
+        &mut world,
+        vec![command(BLUE, vec![soldier], UnitOrder::attack(target))],
     );
+    let started = world.match_state.last_progress;
+    countdowns(&mut world, 40);
+    assert!(world.entities[&target].hp < full, "premise: it is hit");
+    assert_eq!(world.match_state.last_progress, started, "damage is none");
+
+    // Losing a structure without an enemy's blow, as a cancelled foundation goes, is none either.
     raze(&mut world, &[spare])?;
-    assert_eq!(world.stalemate_countdown(), None);
+    assert_eq!(world.match_state.last_progress, started);
+
+    world.entities.get_mut(&target).ok_or("target")?.hp = SimScalar::ONE;
+    while world.entities.contains_key(&target) {
+        assert_eq!(world.match_state.last_progress, started);
+        step(&mut world, Vec::new());
+    }
+    assert_eq!(world.match_state.result, MatchResult::InProgress);
     assert_eq!(world.match_state.last_progress, Tick(world.current_tick));
     Ok(())
 }
@@ -602,12 +614,14 @@ fn a_structure_of_any_size_is_revealed() -> TestResult {
         let hall = town_hall(&world)?;
         let hall = world.spawn_structure(hall, RED, 2, 2)?;
         let last = world.spawn_structure(structure, RED, 20, 40)?;
+        // A structure that does not count for defeat is shown as well, while another keeps RED in.
+        let other = world.spawn_structure(dome, RED, 2, 40)?;
         world.spawn_structure(dome, BLUE, 40, 2)?;
         step(&mut world, Vec::new());
         raze(&mut world, &[hall])?;
         step(&mut world, Vec::new());
         step(&mut world, Vec::new());
-        assert_eq!(shown_to(&world, BLUE), [last], "{size:?}");
+        assert_eq!(shown_to(&world, BLUE), [last, other], "{size:?}");
     }
     Ok(())
 }

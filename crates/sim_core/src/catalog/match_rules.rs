@@ -21,7 +21,8 @@ use crate::error::{SimCoreError, SimResult};
 use serde::Deserialize;
 use std::num::NonZeroU32;
 
-/// When a match without progress is a draw. Times are simulation ticks (25 per second).
+/// When a match without progress is a draw (5.0.14 `StalemateTestTime` and `StalemateWarningTime`).
+/// Times are simulation ticks (25 per second).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct StalemateRule {
@@ -37,7 +38,7 @@ pub struct MatchRules {
     /// The stalemate rule; `None` when a match without progress goes on for ever.
     pub stalemate: Option<StalemateRule>,
     /// Ticks after the loss of a player's last town hall until their structures are revealed; at
-    /// least 1. `None` when they never are.
+    /// least 1 (5.0.14 `PenaltyRevealTime`). `None` when they never are.
     pub reveal_ticks: Option<NonZeroU32>,
 }
 

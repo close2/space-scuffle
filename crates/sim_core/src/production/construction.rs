@@ -1134,7 +1134,11 @@ impl SimWorld {
         let Some(unit_type) = self.entities.get(&foundation).map(|e| e.unit_type_id) else {
             return false;
         };
-        let Ok(max_shields) = self.catalog.get(unit_type).map(|arch| arch.max_shields) else {
+        let Ok((max_shields, counts)) = self
+            .catalog
+            .get(unit_type)
+            .map(|arch| (arch.max_shields, !arch.capabilities.ignored_for_defeat))
+        else {
             self.report_production_failure(ProductionInvariant::MissingArchetype {
                 entity: foundation,
                 unit_type,
@@ -1151,7 +1155,9 @@ impl SimWorld {
             return false;
         }
         record.last_worked_tick = Some(tick);
-        self.match_state.note_progress(tick.0);
+        if counts {
+            self.match_state.note_progress(tick.0);
+        }
         record.remaining_ticks = record.remaining_ticks.saturating_sub(1);
         let finished = record.remaining_ticks == 0;
         let (hp_gain, shield_gain) = if finished {
