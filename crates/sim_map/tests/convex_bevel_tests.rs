@@ -23,8 +23,6 @@
 //!   `main` does.
 //! - **T-BM2** (`footprints_on_bevelled_cells_build_a_mesh`): every shipped footprint placed over
 //!   a bevelled corner builds a mesh with T-BM1's labels; an outline crossing a toe is refused.
-//! - **T-BL** (`lane_cuts_ignore_bevels`, a guard): the terrain lane cuts are the record's
-//!   (`fixtures/convex_bevel_lanes.ron`).
 //! - **T-BT1** (`segments_ending_beyond_a_bevel_are_not_connected`, and its guard half
 //!   `segments_between_legal_points_at_bevels_answer_as_on_main`, recorded in
 //!   `fixtures/convex_bevel_segments.ron`).
@@ -68,7 +66,7 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 use sim_map::MapError;
 use sim_map::{
-    ConvexBevel, EdgeKind, GameMap, LaneCuts, MapCell, NavMesh, PathRequestWithVision, Pathfinder,
+    ConvexBevel, EdgeKind, GameMap, MapCell, NavMesh, PathRequestWithVision, Pathfinder,
     PlacementFailureReason, ResourceFootprint, ResourceFootprints, ResourceNode,
     StructureFootprint, TriangleKind,
 };
@@ -1151,31 +1149,6 @@ fn footprints_on_bevelled_cells_build_a_mesh() {
         failures.len(),
         sample(&failures, 12)
     );
-}
-
-/// The lane cuts of one map, as recorded.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-struct LaneRecord {
-    map: String,
-    /// `(obstacle, x, bottom, top, below)` of every cut, in order.
-    cuts: Vec<(u32, i32, i32, i32, Option<u32>)>,
-}
-
-/// T-BL (guard): `LaneCuts::build` on the bevel fixture and both shipped maps equals the record.
-#[test]
-fn lane_cuts_ignore_bevels() {
-    let records: Vec<LaneRecord> = maps()
-        .into_iter()
-        .map(|(name, map)| LaneRecord {
-            map: name.to_owned(),
-            cuts: LaneCuts::build(&map)
-                .cuts()
-                .iter()
-                .map(|c| (c.obstacle, c.x, c.bottom, c.top, c.below))
-                .collect(),
-        })
-        .collect();
-    compare_or_record("convex_bevel_lanes.ron", &records);
 }
 
 // -------------------------------------------------------------------------------------------------

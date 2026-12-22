@@ -18,8 +18,6 @@
 //!   point of the cut cell closer than the radius to the foot.
 //! - **T-M1** (`the_foot_is_a_wall_and_beyond_is_blocked`): the mesh walls every foot and only
 //!   feet, blocks every triangle beyond one, and labels every other triangle as `main` does.
-//! - **T-L** (`lane_cuts_ignore_diagonal_walls`, a guard): the terrain lane cuts are `main`'s
-//!   (recorded in `fixtures/diagonal_lanes.ron`).
 //! - **T-T1** (`segments_ending_beyond_the_foot_are_not_connected`): the grid traversal predicate
 //!   refuses a segment that ends in `T(X)` and answers as on `main` between legal points
 //!   (recorded in `fixtures/diagonal_segments.ron`).
@@ -63,7 +61,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 use sim_map::{
-    CliffLevel, DiagonalCut, EdgeKind, GameMap, LaneCuts, MapCell, NavMesh, PathRequestWithVision,
+    CliffLevel, DiagonalCut, EdgeKind, GameMap, MapCell, NavMesh, PathRequestWithVision,
     Pathfinder, ResourceFootprint, ResourceFootprints, ResourceKind, ResourceNode, TriangleKind,
 };
 use sim_types::{FootprintShape, MoverType, ShapeKind, SimScalar, SimVec2};
@@ -793,43 +791,6 @@ fn the_foot_is_a_wall_and_beyond_is_blocked() {
             .collect::<Vec<_>>()
             .join("\n")
     );
-}
-
-/// The lane cuts of one map, as recorded.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-struct LaneRecord {
-    map: String,
-    /// `(obstacle, x, bottom, top, below)` of every cut, in order.
-    cuts: Vec<(u32, i32, i32, i32, Option<u32>)>,
-    /// `max_edge_crossings` of the map's mesh; recorded only for a map with no cut, whose mesh
-    /// the clip does not change.
-    max_edge_crossings: Option<u32>,
-}
-
-/// T-L (guard): `LaneCuts::build` on the fixture and the canyon equals `main`'s record, and on
-/// `default_arena` (no cut) so does `max_edge_crossings`.
-#[test]
-fn lane_cuts_ignore_diagonal_walls() {
-    let records: Vec<LaneRecord> = maps()
-        .into_iter()
-        .map(|(name, map)| {
-            let cuts = LaneCuts::build(&map);
-            let max_edge_crossings = (name == "default_arena").then(|| {
-                let mesh = NavMesh::build(&map).expect("the arena builds a mesh");
-                cuts.max_edge_crossings(&mesh)
-            });
-            LaneRecord {
-                map: name.to_owned(),
-                cuts: cuts
-                    .cuts()
-                    .iter()
-                    .map(|c| (c.obstacle, c.x, c.bottom, c.top, c.below))
-                    .collect(),
-                max_edge_crossings,
-            }
-        })
-        .collect();
-    compare_or_record("diagonal_lanes.ron", &records);
 }
 
 // -------------------------------------------------------------------------------------------------
