@@ -514,8 +514,16 @@ fn draw_queue(
                 .desired_height(BAR_HEIGHT)
                 .show_percentage(),
         );
-        let cancel = ui
-            .add(egui::Button::new("Cancel build").min_size(egui::vec2(CANCEL_BUTTON_WIDTH, 0.0)));
+        let button =
+            egui::Button::new("Cancel build").min_size(egui::vec2(CANCEL_BUTTON_WIDTH, 0.0));
+        let row = ui.horizontal(|ui| {
+            let cancel = ui.add(button);
+            if panel.foundation_paused {
+                ui.label("Paused: right-click it with a worker");
+            }
+            cancel
+        });
+        let cancel = row.inner;
         geometry.queue_cancel = visible(&cancel, ui.clip_rect());
         if cancel.clicked() {
             intent.action = Some(CardAction::Order(UnitOrder::CancelConstruction));

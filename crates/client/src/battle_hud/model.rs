@@ -67,6 +67,9 @@ pub struct SelectedFact {
     pub foundation: bool,
     /// A foundation's share done, from 0.0 to 1.0, and otherwise 0.0.
     pub build_progress: f32,
+    /// Whether it is a foundation its builders raise that none of them works at now, so that it
+    /// stands still until a worker is sent to it ([`foundation_paused`]).
+    pub paused: bool,
     /// Whether rule M of plan `2026-12-08-zerg-burrow` D-5 anchors it: the stance it is in or
     /// is switching to may move, yet its owner's research leaves it a speed of zero (5.0.14's
     /// burrowed Roach before Tunneling Claws). Such a unit takes no Stop and no Scan Move, so the
@@ -84,6 +87,15 @@ pub fn stance_anchored(world: &SimWorld, id: EntityId) -> bool {
             .catalog
             .get(entity.unit_type_id)
             .is_ok_and(|archetype| world.stance_cannot_move(entity, archetype))
+    })
+}
+
+/// Whether `id` is a foundation raised by its builders at which none worked on the latest tick.
+#[must_use]
+pub fn foundation_paused(world: &SimWorld, id: EntityId) -> bool {
+    let record = world.entities.get(&id).and_then(|unit| unit.construction);
+    record.is_some_and(|record| {
+        !record.raises_itself() && !record.is_worked_on(Tick(world.current_tick))
     })
 }
 
@@ -351,6 +363,7 @@ impl HudModel {
                     .build_or_queue_progress
                     .filter(|_| foundation)
                     .unwrap_or_default(),
+                paused: world.is_some_and(|world| foundation_paused(world, *id)),
                 stance_cannot_move: world.is_some_and(|world| stance_anchored(world, *id)),
             })
         }));

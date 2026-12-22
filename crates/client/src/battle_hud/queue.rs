@@ -63,6 +63,8 @@ pub struct QueuePanel {
     pub overflow: String,
     /// The single selected foundation's share done, from 0.0 to 1.0.
     pub foundation: Option<f32>,
+    /// Whether that foundation waits for a worker ([`SelectedFact::paused`]).
+    pub foundation_paused: bool,
     /// The single selected salvaging structure's share of its salvage left, from 1.0 down to 0.0
     /// (plan `2026-12-12-sc2-mechanic-gaps` D-11).
     pub salvage: Option<f32>,
@@ -203,6 +205,7 @@ pub fn item_label(model: &HudModel, item: QueuedItem) -> &str {
 pub fn derive_queue(model: &HudModel, facts: &[SelectedFact], panel: &mut QueuePanel) {
     panel.clear_rows();
     panel.foundation = None;
+    panel.foundation_paused = false;
     panel.salvage = None;
     panel.line_count = 0;
     if !model.orders_open {
@@ -210,7 +213,10 @@ pub fn derive_queue(model: &HudModel, facts: &[SelectedFact], panel: &mut QueueP
     }
     match facts {
         [] => {}
-        [single] if single.foundation => panel.foundation = Some(single.build_progress),
+        [single] if single.foundation => {
+            panel.foundation = Some(single.build_progress);
+            panel.foundation_paused = single.paused;
+        }
         [single] if model.view.salvage(single.id).is_some() => {
             panel.salvage = model.view.salvage(single.id).map(|salvage| {
                 f32::from(salvage.remaining_ticks) / f32::from(salvage.total_ticks.max(1))
@@ -270,6 +276,7 @@ mod tests {
             unit_type: UnitTypeId(1),
             foundation,
             build_progress: 0.25,
+            paused: false,
             stance_cannot_move: false,
         }
     }
@@ -335,6 +342,15 @@ mod tests {
         derive_queue(&model, &[fact(STRUCTURE, true)], &mut panel);
         assert_eq!(panel.foundation, Some(0.25));
         assert_eq!(panel.structure, None);
+        assert!(!panel.foundation_paused);
+        let waiting = SelectedFact {
+            paused: true,
+            ..fact(STRUCTURE, true)
+        };
+        derive_queue(&model, &[waiting], &mut panel);
+        assert!(panel.foundation_paused, "no builder works at it");
+        derive_queue(&model, &[fact(OTHER, false)], &mut panel);
+        assert!(!panel.foundation_paused, "another structure is selected");
     }
 
     #[test]

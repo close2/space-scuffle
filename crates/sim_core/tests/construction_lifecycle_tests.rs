@@ -14,8 +14,8 @@ use sim_core::{SimWorld, UnitArchetype};
 use sim_map::{CliffLevel, GameMap, MapCell, ResourceKind, ResourceNode};
 use sim_types::Supply;
 use sim_types::{
-    AnimState, EntityId, PlayerCommand, PlayerId, PlayerSlot, ShapeKind, SimScalar, SimVec2, Tick,
-    TickBundle, UnitOrder, UnitTypeId,
+    AnimState, EntityId, PlayerCommand, PlayerId, PlayerSlot, ResourceNodeId, ShapeKind, SimScalar,
+    SimVec2, Tick, TickBundle, UnitOrder, UnitTypeId,
 };
 use std::error::Error;
 
@@ -404,6 +404,88 @@ fn losing_the_builder_pauses_and_another_can_resume() -> TestResult {
     Ok(())
 }
 
+/// Steps until `site` completes, at most `ticks`.
+fn completes_within(world: &mut SimWorld, site: EntityId, ticks: u32) -> bool {
+    for _ in 0..ticks {
+        if world.entities[&site].is_completed {
+            return true;
+        }
+        idle(world, 1);
+    }
+    false
+}
+
+/// The owner's report of 2026-12-22, "all my buildings get stuck at 11 %": a right click with the
+/// builder on its own unfinished extractor is a `Harvest` (the client's rule for one that is
+/// worked on), which took the builder off to wait beside it for ever.
+#[test]
+fn a_builder_told_to_gather_from_its_own_extractor_finishes_it_first() -> TestResult {
+    let (mut world, worker, _) = fixture()?;
+    let extractor = id_of(&world, "plasma_siphon_dome")?;
+    let total = world.catalog.get(extractor)?.build_time_ticks;
+    order(&mut world, ME, vec![worker], build(extractor, 19, 19));
+    let site = walk_until_laid(&mut world, extractor)?;
+    idle(&mut world, 30);
+    let harvest = UnitOrder::Harvest {
+        target: ResourceNodeId(0),
+    };
+    // An impatient player clicks more than once; the last order alone waits.
+    for _ in 0..3 {
+        order(&mut world, ME, vec![worker], harvest.clone());
+        assert!(world.game_command_outcomes()[0].result.is_ok());
+    }
+    assert_eq!(
+        world.entities[&worker].order_queue,
+        [UnitOrder::Construct { foundation: site }, harvest.clone()]
+    );
+    assert!(completes_within(&mut world, site, total));
+    idle(&mut world, 2);
+    assert_eq!(world.entities[&worker].order_queue.front(), Some(&harvest));
+    Ok(())
+}
+
+/// The other half of that report: the next building ordered with the same workers selected goes
+/// to one with no building in hand, however near the builder stands, and with none left it waits
+/// until the builder is done. `Stop` still calls the builder away.
+#[test]
+fn the_next_building_does_not_take_the_builder_off_the_last() -> TestResult {
+    let (mut world, builder, dome) = fixture()?;
+    let total = world.catalog.get(dome)?.build_time_ticks;
+    let other = world.spawn_unit(builder_type(&world)?, ME, at(6, 30))?;
+    let both = vec![builder, other];
+    order(&mut world, ME, both.clone(), build(dome, 14, 12));
+    let first = walk_until_laid(&mut world, dome)?;
+    idle(&mut world, 30);
+    order(&mut world, ME, both.clone(), build(dome, 14, 16));
+    let working = [UnitOrder::Construct { foundation: first }];
+    assert_eq!(world.entities[&builder].order_queue, working);
+    assert_eq!(world.entities[&other].order_queue, [build(dome, 14, 16)]);
+
+    // Both have a building now: the nearer takes the third behind its own.
+    order(&mut world, ME, both, build(dome, 10, 12));
+    assert_eq!(world.entities[&builder].order_queue.len(), 2);
+    assert_eq!(world.entities[&other].order_queue, [build(dome, 14, 16)]);
+    assert!(completes_within(&mut world, first, total + 5));
+    idle(&mut world, 2 * total + 600);
+    let domes = world.entities.values().filter(|e| e.unit_type_id == dome);
+    let done: Vec<bool> = domes.map(|e| e.is_completed).collect();
+    assert_eq!(done, [true; 3]);
+
+    order(&mut world, ME, vec![builder], build(dome, 24, 24));
+    let mut laid = None;
+    for _ in 0..600 {
+        idle(&mut world, 1);
+        laid = world.entities[&builder].foundation_in_hand();
+        if laid.is_some() {
+            break;
+        }
+    }
+    let last = laid.ok_or("the fourth was never laid")?;
+    order(&mut world, ME, vec![builder], UnitOrder::Stop);
+    assert!(!completes_within(&mut world, last, total + 200));
+    Ok(())
+}
+
 #[test]
 fn a_task_event_names_its_owner_and_drains_once() -> TestResult {
     let (mut world, worker, dome) = fixture()?;
@@ -741,7 +823,7 @@ fn the_builder_gathers_from_its_extractor() -> TestResult {
     assert_eq!(
         front,
         Some(UnitOrder::Harvest {
-            target: sim_types::ResourceNodeId(0)
+            target: ResourceNodeId(0)
         })
     );
     assert!(
