@@ -187,7 +187,8 @@ route fields asked for on the same tick is built first. The layers, in order:
    player's belief about structures, terrain class and radius class, built within a work budget per tick. The unit aims
    at the furthest point of its field's path it can reach in a straight line.
 3. **Steering** (`steer.rs`): the unit walks round the neighbours in its way on a side it keeps, waits when boxed in, and
-   yields by precedence; its body's acceleration, lateral and turn limits bound the step (`locomotion.rs`).
+   yields by precedence; its body's acceleration, lateral and turn limits bound the step (`locomotion.rs`). It does not
+   walk round idle friends: they step aside for it (`give_way.rs`), for about a second at most, and stand again.
 4. **Contact** (`contact.rs`): overlapping friends share a correction by mode and push priority; no unit is moved by an
    enemy, nor while it holds position; of two standing enemies the later one backs out.
 5. **Clamp**: no body ends inside a wall. Terrain always wins.

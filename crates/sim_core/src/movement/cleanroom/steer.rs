@@ -6,8 +6,9 @@
 //! [`steer`] turns one unit's route answer (direction, remaining distance) and want-speed into a
 //! velocity, reading only the previous tick's snapshot of its neighbours and its own memory:
 //! 1. **Classify** each neighbour by *state* (CR-§3.3's table): an enemy, a friend on Hold
-//!    Position or an anchored friend is **hard** (walk round, never push); an idle or waiting
-//!    friend is **soft and pushable**; a friend moving the same way (intent directions within
+//!    Position or an anchored friend is **hard** (walk round, never push); a waiting
+//!    friend is **soft and pushable**, and so is an idle one that does not step aside; one that
+//!    does ([`super::give_way`]) is no obstacle; a friend moving the same way (intent directions within
 //!    60°), not 15 % slower and not stalled, is **followed** (speed matching, never below
 //!    [`FOLLOW_CREEP_PERMILLE`] of the unit's speed); a friend moving across or head-on is soft,
 //!    head-on adding a keep-right bias. A holder is skipped: the route grid already avoids it.
@@ -16,7 +17,7 @@
 //!    ([`merge_connected_to_zero`]), widened by [`ARC_WIDEN`], is passed on its nearer side if
 //!    the side's two probe points are clear of walls; pushable bodies alone are walked round only
 //!    within [`SHOULDER_DETOUR`], else shouldered through. **Hard bodies only** next; **boxed in**
-//!    by hard bodies: stop.
+//!    by hard bodies: go up to an enemy, or stop behind a friend.
 //! 4. **Commitment**: a chosen side is kept ([`SOFT_COMMIT_TICKS`] after the block clears); round
 //!    hard bodies the Bug rule holds it until the unit is nearer its goal than where the block
 //!    began. A return to that point, two side changes or [`BOXED_TRAP_TICKS`] boxed in trap the
@@ -48,6 +49,7 @@ use super::arcs::{
 };
 use super::engagement::EngagementField;
 use super::fixed::{length, milli, mul_toward_zero, rotate, scale, CleanroomMathError};
+use super::give_way::rests_at_the_goal_of;
 use super::memory::{CleanroomMemory, CleanroomMode, CommitSide, Episode, YieldWait};
 use super::snapshot::SnapshotBody;
 
@@ -118,6 +120,10 @@ pub const FOLLOW_CREEP_PERMILLE: u32 = 300;
 
 /// Speed a follower may add per world unit of gap, per tick (prototype 6 per second).
 const FOLLOW_CLOSE_RATE: SimScalar = milli(240);
+
+/// A hard body is tested this much smaller than it is, world units: a unit that touches one is not
+/// blocked by it.
+const HARD_TEST_SLACK: SimScalar = milli(20);
 
 /// Neighbours are looked for this far beyond the look-ahead and the unit's radius (prototype
 /// `look + r + 1.3`).
@@ -326,6 +332,9 @@ struct Scan {
     speed: SimScalar,
     hit_any: bool,
     hit_hard: bool,
+    /// How far the unit can go when it is boxed in, world units: until it touches the nearest
+    /// enemy in its run, or not at all behind an attacking friend.
+    hard_gap: SimScalar,
     arrive: bool,
     adopt_trap: Option<u16>,
     /// A friend with precedence holds the unit back ([`yields_to`]): a yield to remember, or a
@@ -420,8 +429,12 @@ pub fn steer(
                 blocked_now = true;
             }
             Choice::Boxed => {
-                speed = SimScalar::ZERO;
-                box_in(unit, memory);
+                // It walks up to an enemy in the way, and does not stand where it first saw it.
+                speed = speed.min(scan.hard_gap.max(SimScalar::ZERO));
+                if speed < mul_toward_zero(unit.want, milli(250))? {
+                    speed = SimScalar::ZERO;
+                    box_in(unit, memory);
+                }
             }
             Choice::Shoulder => {}
         }
@@ -517,18 +530,25 @@ fn scan_neighbours(
 ) -> Result<Scan, CleanroomMathError> {
     let mut scan = Scan {
         speed: unit.want,
+        hard_gap: params.look_ahead,
         ..Scan::default()
     };
     for o in neighbours {
         if o.id == unit.id || !unit.class.touches(o.class) {
             continue;
         }
+        let friend = o.owner == unit.owner;
         let offset = o.position - unit.position;
         let distance = length(offset);
         let Some((kind, radius, oncoming)) = classify(unit, o, distance) else {
             continue;
         };
         if distance - radius > params.look_ahead {
+            continue;
+        }
+        // It steps out of the way by itself, off the unit's goal too; a queued unit still waits
+        // its turn behind it.
+        if friend && o.gives_way && !unit.no_detour && !rests_at_the_goal_of(o, unit.group) {
             continue;
         }
         if kind == Kind::Follow {
@@ -538,13 +558,13 @@ fn scan_neighbours(
         let pushable = matches!(kind, Kind::Soft { pushable: true });
         let hard = kind == Kind::Hard;
         let test_radius = if hard {
-            unit.radius + o.radius - milli(20)
+            unit.radius + o.radius - HARD_TEST_SLACK
         } else {
             radius
         };
         let reach = (unit.remaining - milli(20)).min(params.look_ahead);
-        let hit = truncated_hit(offset, frame.forward(), test_radius)?.is_some_and(|h| h < reach);
-        let friend = o.owner == unit.owner;
+        let run = truncated_hit(offset, frame.forward(), test_radius)?;
+        let hit = run.is_some_and(|h| h < reach);
         let comrade = friend && unit.group != 0 && o.group == unit.group;
         if hit && comrade && o.trapped && distance < radius + milli(300) {
             scan.adopt_trap = Some(o.trap_ticks_left);
@@ -564,6 +584,15 @@ fn scan_neighbours(
         if hit {
             scan.hit_any = true;
             scan.hit_hard |= hard;
+            if let (true, Some(way)) = (hard, run) {
+                // Behind a friend that attacks it stops where it is: room to go round it later.
+                let gap = if friend {
+                    SimScalar::ZERO
+                } else {
+                    way - HARD_TEST_SLACK
+                };
+                scan.hard_gap = scan.hard_gap.min(gap);
+            }
             if matches!(kind, Kind::Soft { pushable: false }) {
                 scan.yield_to = first_hold(
                     scan.yield_to,
@@ -1059,6 +1088,7 @@ mod tests {
             trap_ticks_left: 0,
             group: 0,
             arrived: false,
+            gives_way: false,
         }
     }
 
@@ -1388,7 +1418,7 @@ mod tests {
     fn boxed_in_by_hard_bodies_stops_and_counts() -> TestResult {
         let u = unit(at(9000, 15000));
         let walls_of = [
-            body(2, 1, at(9800, 15000), CleanroomMode::Idle),
+            body(2, 1, at(9760, 15000), CleanroomMode::Idle),
             body(3, 1, at(9000, 15800), CleanroomMode::Idle),
             body(4, 1, at(9000, 14200), CleanroomMode::Idle),
             body(5, 1, at(8200, 15000), CleanroomMode::Idle),
@@ -1403,6 +1433,17 @@ mod tests {
             SteerOutcome::Move(SimVec2::ZERO)
         );
         assert_eq!(memory.episode.map(|e| e.boxed_ticks), Some(1));
+        // With the enemy ahead two units off, and no way past it, the unit walks up to it.
+        let mut memory = CleanroomMemory::default();
+        let mut far_off = walls_of;
+        far_off[0].position = at(11_000, 15_000);
+        far_off[4].position = at(11_000, 15_700);
+        far_off[5].position = at(11_000, 14_300);
+        assert_eq!(
+            run(&u, &mut memory, &far_off)?,
+            SteerOutcome::Move(SimVec2::new(u.want, SimScalar::ZERO))
+        );
+        assert_eq!(memory.episode, None);
         Ok(())
     }
 
