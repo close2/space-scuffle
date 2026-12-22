@@ -949,7 +949,8 @@ fn embedded() -> Result<Play, HarnessError> {
         e.position = SimVec2::new(SimScalar::from_num(10), SimScalar::from_num(22));
     }
     play.order(ME, &[rock], UnitOrder::Move { target: at(40, 22) }, false);
-    let (outcome, tick) = walk_outcome(&mut play, rock, at(40, 22), 200);
+    // The clean-room movement sets it beside the rock at once, 30 units from its goal.
+    let (outcome, tick) = walk_outcome(&mut play, rock, at(40, 22), 400);
     play.measure("rock", outcome);
     play.measure("rock_tick", tick_text(tick));
     remembered_footprint(&mut play, kind)?;

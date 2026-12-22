@@ -205,6 +205,18 @@ pub enum RouteOutcomeKind {
         /// The target given up on.
         target: EntityId,
     },
+    /// The unit stood where no ground unit may (a structure was placed on it, a builder came out of
+    /// a cancelled one on a resource node) and was set on the nearest ground it fits on, before
+    /// anyone moved. Its order goes on.
+    Relocated {
+        /// Where it stood, in world units.
+        from: SimVec2,
+        /// Where it was set, in world units.
+        to: SimVec2,
+    },
+    /// The unit stands where no ground unit may and there is no ground it fits on: it stays where
+    /// it is until some opens. Reported on the first such tick.
+    Stranded,
 }
 
 /// One unit's route event during a tick.

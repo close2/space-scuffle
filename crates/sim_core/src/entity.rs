@@ -1684,6 +1684,7 @@ impl Entity {
             self.current_target = None;
         }
         self.movement.restart();
+        self.cleanroom.begin_order();
         self.abandon_task_leg();
         self.end_channeled_burst_for(&order);
         // An explicit non-attack order cancels the attack, and with it a running dash; an

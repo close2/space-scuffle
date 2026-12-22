@@ -352,7 +352,8 @@ impl WallMask {
         Ok(())
     }
 
-    /// Stamps a structure's or resource node's shape (module invariants).
+    /// Stamps a structure's or resource node's shape (module invariants): every point of the closed
+    /// outline, which need not be convex (a geyser's is a star).
     pub fn stamp_footprint(&mut self, footprint: &PlacedFootprint) {
         let contour = footprint.contour();
         let point = |i: usize| {
@@ -360,11 +361,6 @@ impl WallMask {
             (i64::from(vertex.x), i64::from(vertex.y))
         };
         let sides = || (0..contour.len()).map(|i| (point(i), point(i + 1)));
-        // The outline is convex and counter-clockwise: a point is in the closed shape when it
-        // lies to the right of no side.
-        let inside = |x: i64, y: i64| {
-            sides().all(|((ax, ay), (bx, by))| (bx - ax) * (y - ay) - (by - ay) * (x - ax) >= 0)
-        };
         let xs = || contour.iter().map(|v| i64::from(v.x));
         let ys = || contour.iter().map(|v| i64::from(v.y));
         let (Some(x0), Some(x1), Some(y0), Some(y1)) =
@@ -374,7 +370,7 @@ impl WallMask {
         };
         for y in y0..=y1 {
             for x in x0..=x1 {
-                if inside(x, y) {
+                if footprint.contains_point(x, y) {
                     if let Some(index) = self.lattice.index(x, y) {
                         self.set(index);
                     }

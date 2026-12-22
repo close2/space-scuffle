@@ -7,7 +7,10 @@ use std::time::Duration;
 
 use bevy::prelude::*;
 use sim_core::{
-    economy::GameCommandOutcome, movement::MovementOutcome, production::ProductionOutcome, SimWorld,
+    economy::GameCommandOutcome,
+    movement::{MovementOutcome, RouteOutcomeKind},
+    production::ProductionOutcome,
+    SimWorld,
 };
 use sim_types::Tick;
 
@@ -185,6 +188,7 @@ impl BattleSession {
             self.clock.consume_tick()?;
             publication?;
             outcomes?;
+            log_misplaced_units(world);
             self.diagnostics.extend(world.drain_diagnostics());
             let diagnostic = self.diagnostics.first().map(ToString::to_string);
             for diagnostic in &self.diagnostics {
@@ -359,6 +363,16 @@ pub fn advance_battle_ticks(
                     exit.send(AppExit::error());
                 }
             }
+        }
+    }
+}
+
+/// Logs the units the last tick found where no unit may stand: a match goes on past them, but each
+/// is worth a look at how it got there.
+fn log_misplaced_units(world: &SimWorld) {
+    for outcome in world.route_outcomes() {
+        if let RouteOutcomeKind::Relocated { .. } | RouteOutcomeKind::Stranded = outcome.kind {
+            warn!("Misplaced unit: {outcome:?}");
         }
     }
 }

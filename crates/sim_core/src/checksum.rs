@@ -334,7 +334,7 @@ use std::collections::BTreeMap;
 /// remembered yield: an option tag, then the position (two `SimScalar` raws) and the tick (a
 /// `u32`) (owner answer Q0265).
 /// Schema 102 removes the state that only the deleted movement code wrote (plan
-/// `2026-12-20-cleanroom-movement` WP-C10, Amendment 26): each unit's route waypoints, the
+/// `2026-12-20-cleanroom-movement` WP-C10): each unit's route waypoints, the
 /// arrival, progress, repath, surround-walk, side-rule, left-target, slot and chase-in-reach
 /// fields of `MovementMemory`, and the lane tag of each route group. Schema 101 is the
 /// match-endings branch's.

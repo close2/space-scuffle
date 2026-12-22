@@ -1302,7 +1302,7 @@ impl SimWorld {
     //      Medivac analogue (3.75), 121 for the Overlord's transport form (4.0) and 169 for a
     //      2.75-radius structure (5.75), once per drop or per passenger of a period-0 drop,
     //      instead of a sorted candidate list that would allocate.
-    fn unload_spot(
+    pub(crate) fn unload_spot(
         &self,
         passenger: EntityId,
         centre: SimVec2,

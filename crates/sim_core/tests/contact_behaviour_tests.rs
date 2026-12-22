@@ -821,7 +821,7 @@ fn twenty(family: Family) -> Result<Aggregates, Box<dyn Error>> {
 /// unit-ticks, M1); on those of the arc and corridor families nobody without room jitters
 /// (M3 ≤ 0.5).
 #[test]
-#[ignore = "not the movement's behaviour yet: the corridor's queue reverses 26.8 times per thousand moving unit-ticks, bar 1"]
+#[ignore = "not the movement's behaviour yet: the corridor's queue reverses 61.3 times per thousand moving unit-ticks, bar 1"]
 fn ring_attackers_aim_for_gaps_and_the_rest_stand() -> TestResult {
     let corridor = twenty(Family::Corridor)?;
     assert_eq!(corridor.get("giveups"), 0.0, "corridor E1");

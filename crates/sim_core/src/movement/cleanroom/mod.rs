@@ -43,6 +43,7 @@ pub mod arcs;
 pub mod contact;
 pub mod engagement;
 pub mod fixed;
+pub mod fronts;
 pub(crate) mod intent;
 pub mod locomotion;
 pub mod memory;
