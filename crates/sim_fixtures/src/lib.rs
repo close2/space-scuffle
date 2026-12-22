@@ -35,7 +35,9 @@ pub mod trace;
 pub use sandbox::{default_battle_sandbox, default_battle_sandbox_on, SandboxError};
 pub use south_start::start_south;
 
-use sim_core::catalog::{CatalogTexts, FactionCatalog, RuntimeCatalogs, SpellCatalog};
+use sim_core::catalog::{
+    CatalogTexts, ContactRules, FactionCatalog, MovementPipeline, RuntimeCatalogs, SpellCatalog,
+};
 use sim_core::scenario::{
     build_world_with_catalogs, PlayerSetup, ScenarioError, StartLoadoutCatalog,
 };
@@ -208,6 +210,37 @@ pub fn try_world(map: SimMap, seed: u64) -> Result<SimWorld, SimCoreError> {
 #[must_use]
 pub fn world(map: SimMap, seed: u64) -> SimWorld {
     match try_world(map, seed) {
+        Ok(world) => world,
+        Err(error) => fixture_failure(&error),
+    }
+}
+
+/// The shipped catalogs with `pipeline` in place of the shipped movement pipeline.
+///
+/// # Panics
+/// Panics if the shipped catalogs are invalid (see [`shipped_catalogs`]).
+#[must_use]
+pub fn catalogs_on(pipeline: MovementPipeline) -> RuntimeCatalogs {
+    let mut catalogs = shipped_catalogs();
+    let shipped = catalogs.units.movement_rules();
+    let rules = shipped
+        .with_contact(ContactRules {
+            pipeline,
+            ..shipped.contact()
+        })
+        .expect("invariant: the shipped contact rules hold under every pipeline");
+    catalogs.units.set_movement_rules(rules);
+    catalogs
+}
+
+/// [`world`] under the previous `Horizon` pipeline, for the tests of its own code.
+///
+/// # Panics
+/// As [`world`].
+#[must_use]
+pub fn horizon_world(map: SimMap, seed: u64) -> SimWorld {
+    let catalogs = catalogs_on(MovementPipeline::Horizon);
+    match SimWorld::with_catalogs(map, seed, catalogs.units, catalogs.upgrades) {
         Ok(world) => world,
         Err(error) => fixture_failure(&error),
     }

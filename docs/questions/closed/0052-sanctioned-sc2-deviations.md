@@ -118,8 +118,8 @@ option (c), which closes B-189's `cross` part in the bug register of `DESIGN.md`
 
 Sanctioned by the owner's answer to [Q0260](0260-cleanroom-movement.md), item 3 (DESIGN.md §4 of
 `docs/research/movement-cleanroom/` in full), for plan `docs/plans/2026-12-20-cleanroom-movement.md`. They apply under
-the clean-room pipeline (`MovementPipeline::Cleanroom`) and replace D-α, D-β and D-δ when it becomes the default
-(plan WP-C8); under the other pipelines nothing changes. Unchanged and firm: a unit on Hold Position is never moved
+the clean-room pipeline (`MovementPipeline::Cleanroom`), the default since 2026-12-21 (Q0274 (a)), and so are in force
+in place of D-α, D-β and D-δ; under the other pipelines nothing changes. Unchanged and firm: a unit on Hold Position is never moved
 by anyone, and enemies never push each other.
 
 | ID | Deviation | Replaces |

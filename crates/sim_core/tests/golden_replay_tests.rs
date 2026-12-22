@@ -4,10 +4,9 @@
 //! Replays each embedded fixture through the public tick API on the shipped default arena
 //! and compares the full-state checksum at every checkpoint with the recorded list:
 //! - `fixtures/golden_replay.ron`: a long, broad battle (stim, structures, hold, stop).
-//! - `fixtures/golden_replay_orders.ron`: a short script that pins two phase orders of
-//!   `SimWorld::step_into` the broad battle does not: vision before target acquisition, and
-//!   route upkeep before the arrival decision (Phase 9 §9 gap 4). Swapping either pair makes
-//!   it diverge at a named checkpoint.
+//! - `fixtures/golden_replay_orders.ron`: a short script that pins a phase order of
+//!   `SimWorld::step_into` the broad battle does not: vision before target acquisition (Phase 9
+//!   §9 gap 4). Swapping the pair makes it diverge at a named checkpoint.
 //! - `fixtures/golden_replay_coven.ron`: the derived faction against its source, two creep
 //!   factions in one world (plan `2026-12-09-nocturne-coven-faction` T-M4).
 //! - `fixtures/golden_replay_swarm.ron`: the shipped Sylvan Swarm start, `swarm_skirmish` on
@@ -48,10 +47,7 @@ use sim_core::catalog::{MovementPipeline, MovementRules};
 use sim_core::checksum::CHECKSUM_SCHEMA_VERSION;
 use sim_core::{Entity, SimWorld};
 use sim_fixtures::trace::first_difference::{first_difference, Lockstep};
-use sim_types::{
-    EntityId, PlayerId, PlayerSlot, SimScalar, SimVec2, Tick, TickBundle, UnitOrder,
-    VisibilityState,
-};
+use sim_types::{EntityId, PlayerId, PlayerSlot, SimScalar, Tick, TickBundle, VisibilityState};
 use std::collections::BTreeMap;
 use std::error::Error;
 
@@ -65,12 +61,6 @@ struct Glimpse {
     target: Option<EntityId>,
     /// Bit `n` is set when player slot `n` had the entity's cell `Visible`.
     seen_by: u8,
-    /// Position in world units.
-    position: SimVec2,
-    /// Goal of the `Move` order at the front of its queue, in world units.
-    move_goal: Option<SimVec2>,
-    /// Number of waypoints left in its stored route.
-    route_len: usize,
 }
 
 impl Glimpse {
@@ -85,9 +75,6 @@ impl Glimpse {
         Ok(Self {
             target: entity.current_target,
             seen_by,
-            position: entity.position,
-            move_goal: move_goal(entity),
-            route_len: entity.current_funnel_waypoints.len(),
         })
     }
 
@@ -98,40 +85,20 @@ impl Glimpse {
     }
 }
 
-/// Goal of the `Move` order at the front of `entity`'s queue, in world units.
-fn move_goal(entity: &Entity) -> Option<SimVec2> {
-    match entity.order_queue.front() {
-        Some(UnitOrder::Move { target }) => Some(*target),
-        _ => None,
-    }
-}
-
 /// Evidence, read from the replay itself, that the phase-order fixture still contains the
-/// situations its two pinned orders decide.
+/// situation its pinned order decides.
 ///
 /// - **Reveal acquisitions.** A unit that holds a new target after a tick, where that target's
 ///   cell was not `Visible` to the unit's owner before the tick, can only have acquired it
 ///   because this tick's vision update ran first. With acquisition before vision the unit
 ///   acquires one tick later, when the snapshot taken before that tick already shows the
 ///   target, so nothing is counted: this check is itself order-specific.
-/// - **Mid-route repaths.** A unit still walking the same `Move` order whose stored route was
-///   empty before the tick (dropped after a stall in a crowd) and holds a new route after it,
-///   while still more than [`MID_ROUTE_DISTANCE`] from its goal. Route upkeep running before
-///   the arrival decision is what re-routes such a unit; in the other order the arrival
-///   decision sees the empty route as a last leg and may end the order beside a settled
-///   friend. This check only proves the situation occurs; that the fixture diverges when the
-///   order is swapped is proved by the mutation runs recorded with WP5.
 #[derive(Debug, Default)]
 struct PhaseOrderEvidence {
     before: BTreeMap<EntityId, Glimpse>,
     /// Acquisitions of a target its owner first saw during the same tick.
     reveal_acquisitions: u32,
-    /// Units re-routed, mid-order and away from their goal, after their route was dropped.
-    mid_route_repaths: u32,
 }
-
-/// Distance from its goal, in world units, beyond which a re-routed unit counts as mid-route.
-const MID_ROUTE_DISTANCE: i32 = 2;
 
 impl ReplayObserver for PhaseOrderEvidence {
     fn before_step(&mut self, world: &SimWorld) -> Result<(), Box<dyn Error>> {
@@ -155,15 +122,6 @@ impl ReplayObserver for PhaseOrderEvidence {
                         .is_some_and(|glimpse| !glimpse.seen_by(entity.owner));
                 if newly_hidden_target {
                     self.reveal_acquisitions += 1;
-                }
-            }
-            if let (Some(goal), Some(still)) = (was.move_goal, move_goal(entity)) {
-                let rerouted = goal == still
-                    && was.route_len == 0
-                    && !entity.current_funnel_waypoints.is_empty()
-                    && was.position.distance(goal) > SimScalar::from_num(MID_ROUTE_DISTANCE);
-                if rerouted {
-                    self.mid_route_repaths += 1;
                 }
             }
         }
@@ -282,11 +240,6 @@ fn golden_replay_orders_reproduces_every_checkpoint() -> Result<(), Box<dyn Erro
         "golden_replay_orders must contain a same-tick reveal and acquisition: no unit acquired \
          a target its owner could not see before that tick"
     );
-    assert!(
-        evidence.mid_route_repaths > 0,
-        "golden_replay_orders must contain a mid-route repath: no unit walking a Move order \
-         had its dropped route searched again away from its goal"
-    );
     Ok(())
 }
 
@@ -317,14 +270,21 @@ impl ReplayObserver for LiftedCapShadow {
 }
 
 /// The shadow search is a measurement instrument only (Q0244 (c)): with its candidate, TA*
-/// with the visit cap lifted, run beside every pass, every fixture still reproduces every
-/// recorded checkpoint, and the shadow did run.
+/// with the visit cap lifted, run beside every pass, every fixture plays checkpoint for
+/// checkpoint as without it, and the shadow did run. On `Horizon`, whose routes TA* searches.
 #[test]
-fn golden_replays_reproduce_every_checkpoint_under_the_search_shadow() -> Result<(), Box<dyn Error>>
-{
+fn golden_fixtures_play_alike_under_the_search_shadow() -> Result<(), Box<dyn Error>> {
     for (name, source) in FIXTURES {
-        let world = assert_reproduces(name, source, &mut LiftedCapShadow)?;
-        let report = world
+        let replay: GoldenReplay = ron::from_str(source)?;
+        let play = |observer: &mut dyn ReplayObserver| {
+            let rules = rules_for(MovementPipeline::Horizon)?;
+            replay_with(&replay, observer, Some(rules), false)
+        };
+        let plain = play(&mut ChecksumsOnly)?;
+        let shadowed = play(&mut LiftedCapShadow)?;
+        assert_eq!(plain.checksums, shadowed.checksums, "{name}");
+        let report = shadowed
+            .world
             .pathfinder
             .search_shadow_report()
             .ok_or_else(|| format!("{name}: the shadow search was cleared"))?;

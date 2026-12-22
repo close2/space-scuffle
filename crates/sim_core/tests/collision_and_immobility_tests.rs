@@ -972,11 +972,12 @@ fn test_live_battle_scenario_dual_ramp_traversal() {
 /// test so it keeps judging the open march it was written for.
 const JITTER_MARCH_DISTANCE: f32 = 16.2;
 
-/// Ticks of departure before the march is judged. On the first ticks the spawned group's bodies
-/// separate, and a unit shoved sideways on tick 1 turns back onto its route on the next two: one
-/// such pair appears since routes come from the navigation mesh (sc2 pathfinding WP9; unit 6
-/// turns 77 degrees on tick 2 and 13 back on tick 3 towards the first point of its route).
-const JITTER_DEPARTURE_TICKS: u32 = 3;
+/// Ticks of departure before the march is judged: the packed group spreads out, and its route
+/// field is still being computed. Until the field is ready, about 14 ticks after the first order
+/// on this map, the units walk straight at their goal; then all of them turn onto the way it
+/// leads, by up to 49 degrees, and settle on it with the next tick's look-ahead. From here on no
+/// unit may zig-zag.
+const JITTER_DEPARTURE_TICKS: u32 = 20;
 
 /// Ticks the fastest of `units` needs to walk [`JITTER_MARCH_DISTANCE`] at its catalog speed,
 /// rounded up.
@@ -1198,11 +1199,13 @@ fn battlefield_bubble_trajectories_are_smooth_without_micro_jitter(
 
 /// SC2 Push Rule Verification: Two moving friendly units that overlap in `SimWorld` resolve
 /// contact purely radially along their line of centers (zero perpendicular/lateral shoving).
+/// Runs `Horizon`'s contact phase alone; the clean-room contact takes its bodies from the same
+/// tick's movement phase and is tested in `movement::cleanroom::contact`.
 #[test]
 fn test_sc2_moving_units_never_push_each_other_laterally() -> Result<(), Box<dyn std::error::Error>>
 {
     let map = GameMap::new(32, 32, MapCell::default_ground(CliffLevel(0)))?;
-    let mut world = sim_fixtures::world(map, 0x5C20);
+    let mut world = sim_fixtures::horizon_world(map, 0x5C20);
     let unit_type = world
         .catalog
         .archetypes()

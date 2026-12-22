@@ -446,6 +446,8 @@ fn pursuit_world(
     {
         weapon.max_range = SimScalar::from_num(2);
         weapon.min_range = SimScalar::ZERO;
+        // A ranged weapon: a melee attacker walks on to its place round the target.
+        weapon.melee = false;
         // Fires on the move and decelerates, so neither a wind-up's hold nor `NoDeceleration`
         // takes part in the stop (plan `2026-12-03-slowing-and-no-deceleration` D-2).
         weapon.allowed_movement = sim_types::AllowedMovement::Moving;

@@ -53,7 +53,7 @@ pub const FIELD_WALL_COST_SIXTEENTHS: u32 = 24;
 pub const FIELD_WALL_FADE: i32 = 64;
 
 /// A multiplier of one, in 1/1024.
-const MULTIPLIER_ONE: u32 = 1024;
+pub(super) const MULTIPLIER_ONE: u32 = 1024;
 
 /// Largest multiplier: `1024 + 24 · 64`.
 const MULTIPLIER_MAX: u32 = MULTIPLIER_ONE + FIELD_WALL_COST_SIXTEENTHS * 64;
@@ -73,7 +73,7 @@ const MAX_STEP_COST: u32 = DIAGONAL_STEP_COST * 2 * MULTIPLIER_MAX / (2 * MULTIP
 const RING: usize = MAX_STEP_COST as usize + 1;
 
 /// The wall multiplier of point `index` for `class`, in 1/1024 (module documentation).
-fn multiplier(field: &WallDistanceField, class: RadiusClass, index: u32) -> u32 {
+pub(super) fn multiplier(field: &WallDistanceField, class: RadiusClass, index: u32) -> u32 {
     let excess = i32::from(field.value(index)) - class.clearance();
     let k = ((FIELD_WALL_FADE - excess).clamp(0, FIELD_WALL_FADE) * 64) / FIELD_WALL_FADE;
     MULTIPLIER_ONE + FIELD_WALL_COST_SIXTEENTHS * k.unsigned_abs()
@@ -88,12 +88,21 @@ pub(super) fn step_cost(
     to: u32,
     diagonal: bool,
 ) -> u32 {
+    weighted_step(
+        multiplier(field, class, from),
+        multiplier(field, class, to),
+        diagonal,
+    )
+}
+
+/// The cost of a step between two points of the given wall multipliers ([`step_cost`]).
+pub(super) const fn weighted_step(from: u32, to: u32, diagonal: bool) -> u32 {
     let step = if diagonal {
         DIAGONAL_STEP_COST
     } else {
         STRAIGHT_STEP_COST
     };
-    step * (multiplier(field, class, from) + multiplier(field, class, to)) / (2 * MULTIPLIER_ONE)
+    step * (from + to) / (2 * MULTIPLIER_ONE)
 }
 
 /// Whether the step from `from` to its neighbour `to` is allowed for `class`: `to` passable and,

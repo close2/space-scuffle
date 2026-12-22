@@ -184,31 +184,30 @@ fn p14_both_switches_take_13_ticks_and_keep_the_cloak() {
     );
 }
 
-/// P-14: in the stance a move order leaves the unit where it is, and an ally flying through
-/// its spot does not push it; the same ally pushes it in the default stance.
+/// P-14: in the stance a move order leaves the unit where it is, and an ally that comes to rest
+/// on its spot does not push it; the same ally spreads it aside in the default stance (idle
+/// friendly flyers spread out, moving ones overlap freely; owner answer Q0267).
 #[test]
 fn p14_the_stance_neither_moves_nor_yields() {
     let mut world = world();
     let eye = spawn(&mut world, OBSERVER, BLUE, 20.5, 30.5);
     steps(&mut world, 2);
-    // Control: in the default stance an ally flying through the spot moves it.
+    // Control: in the default stance an ally that stops on the spot spreads it aside.
     let ally = spawn(&mut world, OBSERVER, BLUE, 14.5, 30.5);
     let start = world.entities[&eye].position;
-    let fly_through = |world: &mut SimWorld, ally: EntityId| {
+    let fly_onto = |world: &mut SimWorld, ally: EntityId, spot: SimVec2| {
         step_with(
             world,
             vec![PlayerCommand {
                 player_id: BLUE,
                 entities: vec![ally],
-                order: UnitOrder::Move {
-                    target: at(26.5, 30.5),
-                },
+                order: UnitOrder::Move { target: spot },
                 queue: false,
             }],
         );
         steps(world, 120);
     };
-    fly_through(&mut world, ally);
+    fly_onto(&mut world, ally, start);
     let pushed = world.entities[&eye].position;
     assert_ne!(
         pushed, start,
@@ -249,7 +248,7 @@ fn p14_the_stance_neither_moves_nor_yields() {
             SimVec2::new(anchored.x - SimScalar::from_num(6), anchored.y),
         )
         .expect("invariant: a free spot");
-    fly_through(&mut world, ally);
+    fly_onto(&mut world, ally, anchored);
     assert_eq!(
         world.entities[&eye].position, anchored,
         "an ally does not push it"

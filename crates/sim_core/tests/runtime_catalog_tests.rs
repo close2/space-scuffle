@@ -5395,8 +5395,13 @@ fn an_edited_open_corner_margin_changes_the_loaded_corner_rule() -> TestResult {
     )?;
     let edited = bundle.load()?;
     assert_eq!(margin(&edited), 250);
+    // `Horizon`'s routes read it.
+    let horizon = sim_core::catalog::ContactRules {
+        pipeline: sim_core::catalog::MovementPipeline::Horizon,
+        ..edited.units.movement_rules().contact()
+    };
     assert_eq!(
-        edited.units.movement_rules().contact().corner_rule(),
+        horizon.corner_rule(),
         sim_map::CornerRule::Open {
             per_radius_permille: 250
         }

@@ -316,7 +316,7 @@ fn order_onto_a_foundation_ends_beside_it_without_revealing_it() -> TestResult {
             let revealed = w.known_blocked_cells.clone();
             w.try_issue_movement(PlayerId(0), &[actor], &order(attack, goal), false)?;
             for _ in 0..40 {
-                w.step_movement_and_steering();
+                tick(&mut w, vec![]);
                 if w.entities[&actor].order_queue.is_empty() {
                     break;
                 }

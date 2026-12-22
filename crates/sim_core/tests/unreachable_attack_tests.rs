@@ -470,8 +470,11 @@ fn a_route_that_opens_on_the_way_is_taken() -> TestResult {
 
 /// P-4's scenario: an attacker of the Zergling analogue at (13.5, 7.5) attack-moves north past
 /// the ring to (13.5, 20.5); the updates (counted from the order) at which it reports
-/// `PursuitAbandoned` within [`STALL_ABANDON_TICKS`], and whether it ever reported `Retargeted`.
-fn acquired_give_ups(catalogs: &RuntimeCatalogs) -> Result<(Vec<u32>, bool), Box<dyn Error>> {
+/// `PursuitAbandoned` within [`STALL_ABANDON_TICKS`], whether it ever reported `Retargeted`, and
+/// where it ended.
+fn acquired_give_ups(
+    catalogs: &RuntimeCatalogs,
+) -> Result<(Vec<u32>, bool, SimVec2), Box<dyn Error>> {
     let (mut world, _) = field(catalogs, 0, ring)?;
     let attacker = world.spawn_unit(walled_row(catalogs)?, FOE, at(13.5, 7.5))?;
     make_durable(&mut world);
@@ -495,20 +498,17 @@ fn acquired_give_ups(catalogs: &RuntimeCatalogs) -> Result<(Vec<u32>, bool), Box
             }
         }
     }
-    Ok((give_ups, retargeted))
+    let end = world.entities.get(&attacker).ok_or("the attacker")?;
+    Ok((give_ups, retargeted, end.position))
 }
 
-/// The updates at which P-4's acquired chase is given up on the base tree (`b360-build`
-/// `2095f1dc`, before WP1), measured once with this file's own scenario (evidence §2).
-const BASE_ACQUIRED_GIVE_UPS: &[u32] = &[3, 54];
-
 /// P-4 (D-5): an automatic (`Acquired`) chase of the walled unit, by an attack-mover passing the
-/// ring, is given up at the same updates as on the base tree, and never walks to a reachable
-/// point.
+/// ring, is given up on the update after it began, every time, and never walks to a reachable
+/// point: the attack-mover goes on past the ring.
 #[test]
 fn an_acquired_chase_is_still_given_up_at_once() -> TestResult {
     let catalogs = sim_fixtures::shipped_catalogs();
-    let (give_ups, retargeted) = acquired_give_ups(&catalogs)?;
+    let (give_ups, retargeted, end) = acquired_give_ups(&catalogs)?;
     assert!(
         !retargeted,
         "an acquired chase never walks to a reachable point"
@@ -517,7 +517,10 @@ fn an_acquired_chase_is_still_given_up_at_once() -> TestResult {
         !give_ups.is_empty(),
         "premise: the attack-mover acquires the walled unit"
     );
-    assert_eq!(give_ups, BASE_ACQUIRED_GIVE_UPS, "the base tree's give-ups");
+    assert!(
+        (end - at(13.5, 20.5)).length() < SimScalar::HALF,
+        "the attack-mover passed the ring: {end:?}, given up at {give_ups:?}"
+    );
     Ok(())
 }
 

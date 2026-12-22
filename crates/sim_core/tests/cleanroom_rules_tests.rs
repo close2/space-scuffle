@@ -3,7 +3,7 @@
 //!
 //! # Responsibility
 //! Pins, through the public catalog API, that the shipped file parses with the section at the
-//! values of plan §5.2; that the shipped default pipeline is unchanged (`Horizon`); that the
+//! values of plan §5.2; that `Cleanroom` is the shipped default pipeline (Q0274); that the
 //! section is optional unless `Cleanroom` is selected; that `Cleanroom` is selected by the same
 //! `contact.pipeline` field as the other pipelines; and that every out-of-range, unknown or
 //! malformed section field is refused with a typed error naming it.
@@ -42,9 +42,9 @@ const PROTOTYPE: &str = "moving_overlap_permille: 120, anchored_slide_mobility_p
                          air_idle_spread_milli_per_tick: 100";
 
 #[test]
-fn the_shipped_file_carries_the_section_at_the_plan_values_and_keeps_horizon() -> TestResult {
+fn the_shipped_file_selects_cleanroom_with_the_section_at_the_plan_values() -> TestResult {
     let rules = MovementRules::from_ron_str(SHIPPED)?;
-    assert_eq!(rules.contact().pipeline, MovementPipeline::Horizon);
+    assert_eq!(rules.contact().pipeline, MovementPipeline::Cleanroom);
     let cleanroom = rules
         .cleanroom()
         .ok_or("the shipped file has the cleanroom section")?;
@@ -77,13 +77,15 @@ fn cleanroom_is_selected_by_the_pipeline_field() -> TestResult {
     ] {
         assert!(!other.runs_cleanroom(), "{other:?}");
     }
-    // The shipped rules switch to it in code the way tests switch between the other three.
+    // The shipped rules switch between the pipelines in code, as tests do.
     let shipped = MovementRules::from_ron_str(SHIPPED)?;
-    let switched = shipped.with_contact(ContactRules {
-        pipeline: MovementPipeline::Cleanroom,
+    let horizon = shipped.with_contact(ContactRules {
+        pipeline: MovementPipeline::Horizon,
         ..shipped.contact()
     })?;
-    assert!(switched.contact().pipeline.runs_cleanroom());
+    let back = horizon.with_contact(shipped.contact())?;
+    assert!(horizon.contact().pipeline.runs_horizon());
+    assert!(back.contact().pipeline.runs_cleanroom());
     Ok(())
 }
 

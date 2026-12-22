@@ -609,7 +609,7 @@ fn a_lost_swing_does_not_anchor_its_unit_under_the_legacy_pipeline() {
 #[test]
 fn horizon_firm_equal_priority_firing_line_and_higher_priority_breakthrough() {
     let map = GameMap::new(64, 64, MapCell::default_ground(CliffLevel(0))).expect("valid map");
-    let mut world = sim_fixtures::world(map, 0x2026_1128);
+    let mut world = sim_fixtures::horizon_world(map, 0x2026_1128);
     assert_eq!(
         world.catalog.movement_rules().contact().pipeline,
         sim_core::catalog::MovementPipeline::Horizon
@@ -703,7 +703,7 @@ fn horizon_firm_equal_priority_firing_line_and_higher_priority_breakthrough() {
     // 2. Authoring `push_priority: 20` on `heavy_type` allows it to plow straight through an
     //    actively attacking `push_priority: 10` line while `HoldPosition` still blocks `20`!
     let map2 = GameMap::new(64, 64, MapCell::default_ground(CliffLevel(0))).expect("valid map");
-    let mut world2 = sim_fixtures::world(map2, 0x2026_1129);
+    let mut world2 = sim_fixtures::horizon_world(map2, 0x2026_1129);
     for ty in [shooter_type, heavy_type] {
         world2.catalog.get_mut(ty).expect("type").max_hp = SimScalar::from_num(9000);
     }

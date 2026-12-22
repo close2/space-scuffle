@@ -30,19 +30,21 @@ use super::lattice::FineLattice;
 use super::wall_distance::WallDistanceField;
 use super::{FieldError, WALL_UNITS_PER_STEP, WALL_UNITS_PER_WORLD};
 
-/// The most radius classes a catalog may need (plan D-5′, Amendment 6 (c)).
-pub const MAX_RADIUS_CLASSES: usize = 8;
+/// The most radius classes a catalog may need: twice the shipped catalog's eight, so a new unit
+/// with a new radius needs no code change. Labels and portal graphs are built per class and
+/// player, so the cost of a map load grows with the count.
+pub const MAX_RADIUS_CLASSES: usize = 16;
 
 /// Slack under a class's clearance that still counts as passable, in 1/64 world units: 3/64
 /// (the prototype's 0.05). It absorbs the floor of the stored distance and the 1/64
 /// quantisation, so a disc exactly as wide as a gap still fits it.
 pub const CLEARANCE_TOLERANCE: i32 = 3;
 
-/// The most a crest edge's midpoint exceeds the stored value of either end, 1/64 world units: half
-/// a lattice step (the distance is 1-Lipschitz) plus one for the floors. A point stored further
+/// The most a crest's midpoint exceeds the stored value of either end, 1/64 world units: half a
+/// cell's diagonal (the distance is 1-Lipschitz), rounded up, plus one for the floors. A point stored further
 /// below a clearance cannot reach it through a crest, so [`RadiusClass::passable`] skips the
 /// crest lookup.
-const CREST_LIFT_MAX: i32 = WALL_UNITS_PER_STEP / 2 + 1;
+const CREST_LIFT_MAX: i32 = WALL_UNITS_PER_STEP * 3 / 4 + 1;
 
 /// The largest terrain radius accepted, in 1/64 world units (64 world units).
 const MAX_RADIUS_SIXTY_FOURTHS: i64 = 64 * 64;
@@ -349,7 +351,7 @@ mod tests {
     }
 
     #[test]
-    fn more_than_eight_classes_fail_loudly() -> Result<(), FieldError> {
+    fn more_classes_than_the_limit_fail_loudly() -> Result<(), FieldError> {
         let eight = RadiusClasses::from_radii((1..=8).map(q))?;
         assert_eq!(eight.as_slice().len(), 8);
         let dup = RadiusClasses::from_radii([q(1), q(1), r64(16)])?;
@@ -361,8 +363,8 @@ mod tests {
             "0.125 no longer joins the 0.25 class"
         );
         assert_eq!(
-            RadiusClasses::from_radii((1..=9).map(q)),
-            Err(FieldError::TooManyRadiusClasses { count: 9 })
+            RadiusClasses::from_radii((1..=17).map(q)),
+            Err(FieldError::TooManyRadiusClasses { count: 17 })
         );
         assert_eq!(eight.class_of(q(3)).map(RadiusClass::clearance), Some(48));
         assert_eq!(eight.class_of(q(20)), None);
