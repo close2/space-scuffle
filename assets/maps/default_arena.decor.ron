@@ -200,7 +200,7 @@
         ),
         (
             look: "pipe_segment",
-            x_64ths: 656,
+            x_64ths: 1296,
             z_64ths: 472,
             yaw_deg: 50,
             scale_pct: 104,
@@ -640,7 +640,7 @@
         ),
         (
             look: "debris_plates",
-            x_64ths: 630,
+            x_64ths: 1398,
             z_64ths: 702,
             yaw_deg: 165,
             scale_pct: 106,
@@ -1008,7 +1008,7 @@
         ),
         (
             look: "rock_small",
-            x_64ths: 831,
+            x_64ths: 1471,
             z_64ths: 339,
             yaw_deg: 171,
             scale_pct: 114,
@@ -1056,7 +1056,7 @@
         ),
         (
             look: "rock_small",
-            x_64ths: 823,
+            x_64ths: 1463,
             z_64ths: 153,
             yaw_deg: 44,
             scale_pct: 104,
@@ -2296,7 +2296,7 @@
         ),
         (
             look: "oil_stain",
-            x_64ths: 555,
+            x_64ths: 1451,
             z_64ths: 28,
             yaw_deg: 182,
             scale_pct: 90,
