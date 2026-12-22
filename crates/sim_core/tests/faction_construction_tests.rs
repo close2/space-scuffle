@@ -1108,6 +1108,34 @@ fn a_consumed_builder_becomes_its_extractor() -> TestResult {
     Ok(())
 }
 
+/// The consumed builder of a cancelled extractor comes out on top of the gas node, where nobody
+/// may stand: it is set beside the node before anyone moves, and takes orders again.
+#[test]
+fn a_cancelled_extractor_sets_its_builder_beside_the_node() -> TestResult {
+    let mut cw = creep_world(0)?;
+    let drone = cw.drones[0];
+    command(
+        &mut cw.world,
+        vec![drone],
+        build(cw.rows.extractor, 19, 19),
+        false,
+    );
+    let extractor = until_laid_checked(&mut cw.world, cw.rows.extractor, 1)?;
+    let cancel = (vec![extractor], UnitOrder::CancelConstruction);
+    step_checked(&mut cw.world, ME, Some(cancel));
+    for _ in 0..10 {
+        step_checked(&mut cw.world, ME, None);
+        let out = cw.world.entities[&drone].position;
+        assert!(SimWorld::is_position_pathable(&cw.world.map, out, out));
+    }
+    let out = cw.world.entities[&drone].position;
+    let away = UnitOrder::Move { target: at(12, 20) };
+    command(&mut cw.world, vec![drone], away, false);
+    idle_checked(&mut cw.world, 40);
+    assert!(cw.world.entities[&drone].position.distance(out) > SimScalar::ONE);
+    Ok(())
+}
+
 /// The checksums of a world that plays P-4, P-5 and P-8 (two consumed builders, one cancel,
 /// one queued order dropped) and P-2's release, for movement-order rotation `rotation`.
 fn rotation_checksums(rotation: u32) -> Result<Vec<u64>, Box<dyn Error>> {

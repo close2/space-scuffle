@@ -379,14 +379,18 @@ pub fn steer(
         memory.episode = None;
         memory.trap = super::memory::TrapBackoff::default();
     }
-    // The caller counts every unit's back-off down once at the start of the tick.
-    if memory.trap.ticks_left > 0 {
-        return Ok(SteerOutcome::Wait);
-    }
     let frame = Frame::new(unit.direction, unit.id.0);
     arcs.clear();
     let stalled = memory.blocked > YIELD_STALL_TICKS;
     let scan = scan_neighbours(unit, (last, stalled), neighbours, &frame, params, arcs)?;
+    // The caller counts every unit's back-off down once at the start of the tick. The wait is
+    // for what stands in the way: once nothing does, it is over.
+    if memory.trap.ticks_left > 0 {
+        if scan.hit_any || scan.adopt_trap.is_some() {
+            return Ok(SteerOutcome::Wait);
+        }
+        memory.trap.ticks_left = 0;
+    }
     if let Some(ticks) = scan.adopt_trap {
         memory.trap.ticks_left = ticks;
         memory.episode = None;
@@ -1358,8 +1362,11 @@ mod tests {
         // The per-id offset of unit 1: 1 · 7 mod 23.
         let offset: u16 = 7;
         assert_eq!(memory.trap.ticks_left, (TRAP_BASE_TICKS << 1) + offset);
-        // While the back-off runs the unit waits.
-        assert_eq!(run(&u, &mut memory, &[])?, SteerOutcome::Wait);
+        // While the back-off runs the unit waits for what stands in its way, and no longer.
+        assert_eq!(run(&u, &mut memory, &[enemy])?, SteerOutcome::Wait);
+        let free = SteerOutcome::Move(scale(SimVec2::X_AXIS, u.want)?);
+        assert_eq!(run(&u, &mut memory, &[])?, free);
+        assert_eq!(memory.trap.ticks_left, 0);
         Ok(())
     }
 

@@ -733,6 +733,9 @@
 // Re-recorded for plan 2026-12-10-cliff-walkers-and-jumpers (checksum schema 88 -> 89, provisional): each entity's
 // cliff jump (`Entity::cliff_jump`, after `movement`) and the schema number are hashed. Behaviour: none. The latency
 // probe (the jump unhashed, at schema 88) reproduces the previous list at every checkpoint.
+// 2026-12-22 on branch movement-fixes: the clean-room movement's faults that players met: melee units without a
+// place walk up instead of waiting, a new order ends a trap and the stall count, no body is pushed into a wall, and
+// a geyser is a wall in its whole star-shaped outline.
 (
     // Re-recorded for plan 2026-12-12-sc2-mechanic-gaps WP9 (checksum schema 89 -> 90: each
     // entity's salvage countdown is hashed): every checkpoint changed by the schema. The plan's
@@ -793,25 +796,25 @@
         (tick: 760, squads: ["red_psi", "red_siege"], order: Stop),
     ],
     checksums: [
-        0x28c20c6c6323706d,
-        0xe811f268ce733ca9,
-        0x5ae1c8af6bd06648,
-        0x61a67e6e98680c48,
-        0xb6ee515fecd631ea,
-        0xa11e28ff32dbed59,
-        0xc8c636548941e32e,
-        0x5b0486d8fd825e49,
-        0x6f5f17e9d5b12bc1,
-        0x8c1e4f750e874247,
-        0x86a5d6c9941a2b9f,
-        0x2d1c39ae9d46d2ea,
-        0x9b3c8c2f509ea149,
-        0xf543f767ee9bf88a,
-        0xac07e81abc79d2e9,
-        0xd1c37594fc623032,
-        0xe310cb3d387abceb,
-        0x3e5298d9642b8533,
-        0x5388e9b254123106,
-        0x24c2df9898d405e4,
+        0x49df78660770833b,
+        0xc70ddb487e097560,
+        0x5772c1da6deee5a0,
+        0x1d386a21c9b7b433,
+        0x0c7d662aa9dd3acc,
+        0x6f7dcc87bb768342,
+        0x7170186344e9b626,
+        0x0730c5c4eb7fea4c,
+        0x36ac9b3a755bbe59,
+        0x4eafb5414b8dfadd,
+        0x49837094d5cd6c47,
+        0x0a512687c20acf2a,
+        0xca21dacbca16d3e4,
+        0x3bde17cb861c59ef,
+        0x3c8a3d473aff2d5b,
+        0x859edb97e2b09d8c,
+        0x21906dd6cf6ec168,
+        0x21ce5be3998cae23,
+        0x4ea965c00d714a93,
+        0x7407c8aabf5eca13,
     ],
 )

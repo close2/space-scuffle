@@ -30,6 +30,9 @@
 // Re-recorded for plan 2026-12-10-cliff-walkers-and-jumpers (checksum schema 88 -> 89, provisional): each entity's
 // cliff jump (`Entity::cliff_jump`, after `movement`) and the schema number are hashed. Behaviour: none. The latency
 // probe (the jump unhashed, at schema 88) reproduces the previous list at every checkpoint.
+// 2026-12-22 on branch movement-fixes: the clean-room movement's faults that players met: melee units without a
+// place walk up instead of waiting, a new order ends a trap and the stall count, no body is pushed into a wall, and
+// a geyser is a wall in its whole star-shaped outline.
 (
     // Re-recorded for plan 2026-12-12-sc2-mechanic-gaps WP9 (checksum schema 89 -> 90: each
     // entity's salvage countdown is hashed): every checkpoint changed by the schema. The plan's
@@ -94,17 +97,17 @@
         (tick: 540, squads: ["swarm_pack", "swarm_line"], order: Stop),
     ],
     checksums: [
-        0xd450340d6c2c319b,
-        0x62ab9063cfaa5a4a,
-        0xf41a99f382580dd6,
-        0xbe042b4a77b50bad,
-        0xac524ae69d54464e,
-        0x3575da2c116afcf2,
-        0xd5d71b165412a789,
-        0x9692116a8896cb2a,
-        0x36963b21457312e3,
-        0x0305f4fa6425ea48,
-        0x01799d30c2f429de,
-        0xbf9c4b18b543c54a,
+        0x18301640fcb30ff3,
+        0x919cfe2cb854adb4,
+        0x56d4a16b5f373202,
+        0x890f0f205937d861,
+        0x8f4b768017face98,
+        0x02cc79081816f452,
+        0x4f449f077eba14c9,
+        0x81624e27dd38ea83,
+        0x9eee7ac43d99c294,
+        0x712c36fa68a6c16d,
+        0x8d886234251c9396,
+        0x16196290f8c36e46,
     ],
 )
