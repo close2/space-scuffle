@@ -29,3 +29,7 @@ Options:
 ## Answer
 
 (a) (owner, 2026-12-21).
+
+## Resolution
+
+Carried out as (a): both misses are accepted as known and the bars are unchanged (plan `2026-12-20-cleanroom-movement` Amendment 25); Cleanroom became the default (`8931f8d3b`).
