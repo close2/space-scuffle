@@ -348,7 +348,6 @@ impl SimWorld {
         actor.velocity = SimVec2::ZERO;
         actor.current_target = None;
         actor.weapon_target = None;
-        actor.current_funnel_waypoints.clear();
         if post.is_some() {
             // A garrisoned passenger fires from the carrier's centre; the carrier is a
             // structure, so the position stays right while it is aboard. Its swing and burst
@@ -475,7 +474,6 @@ impl SimWorld {
         actor.position = destination;
         actor.velocity = SimVec2::ZERO;
         actor.order_queue.clear();
-        actor.current_funnel_waypoints.clear();
         // A swing frozen in the hold, or a garrisoned passenger's swing, was bound to orders the
         // unit no longer has: it ends with no cooldown charged, and so does a garrisoned
         // passenger's burst (plan `2026-12-09-bunker-garrison` D-9). The cooldown is kept.

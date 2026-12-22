@@ -38,7 +38,7 @@ use bevy::time::TimeUpdateStrategy;
 use bevy::window::{PrimaryWindow, WindowEvent};
 use bevy::winit::WinitPlugin;
 use client::battle_input::order_marker::{OrderMarker, OrderMarkerKind};
-use client::battle_pipeline::session::BattleSession;
+use client::battle_pipeline::session::{BattleSession, CommittedBattleMetadata};
 use client::battle_selection::BattleSelection;
 use client::bubble_shader::{BubbleDomeMaterial, BubbleInstance, FLAG_SELECTED};
 use client::indicators::{GroundRingMarker, OverheadBarRootMarker, SelectionRingMaterial};
@@ -48,7 +48,9 @@ use client::scene_controller::LiveBattleBubble;
 use client::{LabState, ResolvedAssetsRoot, RtsCamera};
 use sim_core::SimWorld;
 use sim_map::CellFlags;
-use sim_types::{Concealment, EntityId, MoverType, PlayerId, SimScalar, SimVec2, UnitTypeId};
+use sim_types::{
+    Concealment, EntityId, MoverType, PlayerId, PlayerSlot, SimScalar, SimVec2, UnitTypeId,
+};
 
 /// Owner of the armies driven by these tests: the scenario's first participant.
 pub const LOCAL_PLAYER: PlayerId = PlayerId(0);
@@ -106,7 +108,36 @@ impl Harness {
         app.insert_resource(client::CatalogResource(definition.catalogs.units.clone()))
             .insert_resource(definition.palette.clone())
             .insert_resource(definition);
-        Self::boot_app(app, &root, mode, configure)
+        let mut harness = Self::boot_app(app, &root, mode, configure);
+        harness.start_south();
+        harness
+    }
+
+    /// Puts the starting units on the open side of their halls ([`sim_fixtures::start_south`]) and
+    /// presents them there: most tests click, walk and stage fights on bare ground about them.
+    ///
+    /// The session is built again as the client builds it, before its first tick; the camera, which
+    /// looks at the base and not at its units, stays. A battle that failed to start stays as it is. [`Self::boot_setup`] keeps the real start.
+    pub fn start_south(&mut self) {
+        let app = self.app.world_mut();
+        let definition = app.resource::<BattleDefinition>();
+        let Ok(mut battle) = definition.instantiate() else {
+            return;
+        };
+        for slot in PlayerSlot::ALL {
+            sim_fixtures::start_south(&mut battle, slot.id());
+        }
+        let metadata = CommittedBattleMetadata::from_definition(definition).expect("a battle");
+        let opponents = definition.start_opponents();
+        let mut session = app.resource_mut::<BattleSession>();
+        let Some(generation) = session.commands.generation() else {
+            return;
+        };
+        *session = BattleSession::prepare(generation, &mut battle, metadata)
+            .expect("the committed battle builds again")
+            .with_opponents(opponents)
+            .with_world(battle);
+        self.step(4);
     }
 
     /// Boots the production client into the setup screen on the assets root `directory`, as

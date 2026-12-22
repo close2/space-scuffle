@@ -378,49 +378,6 @@ fn a_policy_mutation_moves_the_unit_by_its_new_layer_and_an_invalid_radius_is_di
     Ok(())
 }
 
-/// On `Horizon`, which refuses to move a body whose layer change left it outside its domain; the
-/// clean-room pipeline walks such a body out (B-419).
-#[test]
-fn ground_origin_domain_mutation_is_diagnosed_before_move_or_flee() -> TestResult {
-    for terrain in [false, true] {
-        let mut f = Fixture::new()?;
-        let rules = sim_fixtures::catalogs_on(sim_core::catalog::MovementPipeline::Horizon);
-        f.world
-            .catalog
-            .set_movement_rules(rules.units.movement_rules());
-        let id = f.spawn(f.air, 0, 1.0, 5.0)?;
-        f.world.entities.get_mut(&id).ok_or("actor")?.issue_order(
-            UnitOrder::Move {
-                target: point(10.0, 5.0),
-            },
-            false,
-        )?;
-        f.world
-            .catalog
-            .get_mut(f.air)?
-            .default_locomotion
-            .mover_type = MoverType::Ground;
-        if terrain {
-            f.world.map.cell_mut(1, 5)?.flags = CellFlags::UNPASSABLE_CLIFF;
-        } else {
-            {
-                let arch = f.world.catalog.get_mut(f.air)?;
-                arch.collision_radius = SimScalar::from_num(2);
-                arch.default_locomotion.terrain_radius = SimScalar::from_num(2);
-            }
-        }
-        let before = f.world.entities[&id].position;
-        f.world.step_movement_and_steering();
-        assert_eq!(f.world.entities[&id].position, before);
-        assert_ne!(f.world.diagnostics(), []);
-        assert!(f
-            .world
-            .compute_entity_flee_destination(id, point(0.0, 5.0), SimScalar::from_num(4))
-            .is_err());
-    }
-    Ok(())
-}
-
 /// A cliff walker's or jumper's mover on a row without a cliff traversal spec moves as ground,
 /// and an `UNPASSABLE_CLIFF` column stops every class (plan `2026-12-10-cliff-walkers-and-jumpers`
 /// D-2: an unpassable cliff is never a seam): the mover type alone grants neither flight nor

@@ -1,7 +1,7 @@
 //! Graviton Beam on the shipped catalog (plan `2026-12-08-control-spells` §7, P-10 to P-18,
 //! WP2): its admission, the combat plane of a lifted unit, the disable that lingers after each
 //! pulse, the caster's own disables, the burrow, siege and barrier cases, the walkers that pass
-//! under a lifted unit (Horizon plan Amendment 36, D-H18), and how the channel ends.
+//! under a lifted unit (D-H18), and how the channel ends.
 //!
 //! Units are named by slug, as tests may; the one scratch ability (P-18's channelling ground
 //! unit) is pushed onto an archetype picked by capability, its effect and statuses appended to
@@ -472,9 +472,9 @@ fn p15_the_barrier_is_disabled() {
     );
 }
 
-/// P-16 (Horizon unchanged; Amendment 36 changes only weapon choice): ground walkers on a line
+/// P-16: ground walkers on a line
 /// through the lifted unit pass under it with no deflection and do not displace it; after the
-/// disable, an overlap is resolved by the contact solver as after an Abduct landing.
+/// disable, an overlap is resolved by contact as after an Abduct landing.
 #[test]
 fn p16_walkers_pass_under_a_lifted_unit() {
     let mut w = world();

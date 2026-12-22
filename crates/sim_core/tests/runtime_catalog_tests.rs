@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 /// The rule files a bundle holds; `factions.ron` is last so the indices of the others are stable.
-const FILES: [&str; 10] = [
+const FILES: [&str; 11] = [
     "units.ron",
     "structures.ron",
     "upgrades.ron",
@@ -25,6 +25,7 @@ const FILES: [&str; 10] = [
     "ability_effects.ron",
     "placement_rules.ron",
     "creep_rules.ron",
+    "match_rules.ron",
     "factions.ron",
     "faction_derivations.ron",
 ];
@@ -5367,52 +5368,6 @@ fn an_edited_morph_count_hatches_that_many() -> TestResult {
         Supply::from_halves(3)
     );
     world.validate_supply_ledger()?;
-    bundle.finish()?;
-    Ok(())
-}
-
-/// Plan `2026-11-28-unified-crowd-horizon` §24.9 test 13 (rule `D-H8`, charter §3.3, C6): the
-/// open-corner margin is read from `movement_rules.ron` at run time, so an edited value reaches
-/// the world's corner rule without recompiling, and a value above 1000 is refused with a typed
-/// error naming the file.
-#[test]
-fn an_edited_open_corner_margin_changes_the_loaded_corner_rule() -> TestResult {
-    let bundle = Bundle::new("open-corner-margin")?;
-    let margin = |catalogs: &RuntimeCatalogs| {
-        catalogs
-            .units
-            .movement_rules()
-            .contact()
-            .open_corner_margin_permille
-    };
-    assert_eq!(margin(&bundle.load()?), 500);
-    let path = bundle.directory.join(FILES[3]);
-    let text = std::fs::read_to_string(&path)?;
-    std::fs::write(
-        &path,
-        replace_first_field(&text, "open_corner_margin_permille", "250"),
-    )?;
-    let edited = bundle.load()?;
-    assert_eq!(margin(&edited), 250);
-    // `Horizon`'s routes read it.
-    let horizon = sim_core::catalog::ContactRules {
-        pipeline: sim_core::catalog::MovementPipeline::Horizon,
-        ..edited.units.movement_rules().contact()
-    };
-    assert_eq!(
-        horizon.corner_rule(),
-        sim_map::CornerRule::Open {
-            per_radius_permille: 250
-        }
-    );
-    std::fs::write(
-        &path,
-        replace_first_field(&text, "open_corner_margin_permille", "1001"),
-    )?;
-    assert!(matches!(
-        bundle.load(),
-        Err(CatalogLoadError::Invalid { path: failed, source: SimCoreError::CatalogInvalidValue { .. } }) if failed == path
-    ));
     bundle.finish()?;
     Ok(())
 }

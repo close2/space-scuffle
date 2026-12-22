@@ -305,14 +305,27 @@ pub const AIR_PATH_RATIO: f64 = 1.02;
 pub const WALK_PATH_RATIO: f64 = 1.05;
 /// M-5: wall penetration against each body's own step-class walls (A14-4's lattice figure).
 pub const WALK_WALL_PEN: f64 = 0.025;
-/// M-3: a finished case takes at most this many times `Horizon`'s ticks.
+/// The reference of M-3 and M-6: the ticks each scene took under the polar-horizon movement code
+/// this one replaced, recorded on the scenes' own draws on 2026-12-22, before that code was
+/// deleted.
+pub const REFERENCE_TICKS: [(&str, u32); 7] = [
+    ("m_air_wall", 272),
+    ("m_air_headon", 161),
+    ("m_air_over_crowd", 267),
+    ("m_air_anchor", 132),
+    ("m_strafe", 500),
+    ("m_walk_cliff", 368),
+    ("m_jump_canyon", 77),
+];
+/// M-6: the cliff jumps of `m_jump_canyon` in the same reference run.
+pub const REFERENCE_JUMPS: &str = "7";
+/// M-3: a finished case takes at most this many times [`REFERENCE_TICKS`].
 pub const TICK_RATIO: f64 = 1.15;
 
-/// The verdict of criteria M-1 to M-7 (plan Amendment 18 (f)) on `chosen` (the set under the
-/// pipeline judged) and `horizon` (the same cases under `Horizon`), one line per criterion:
-/// `M-n pass|MISS <figures>`.
+/// The verdict of criteria M-1 to M-7 (plan Amendment 18 (f)) on `chosen`, the set's results, one
+/// line per criterion: `M-n pass|MISS <figures>`.
 #[must_use]
-pub fn verdict(chosen: &[SceneResult], horizon: &[SceneResult]) -> Vec<String> {
+pub fn verdict(chosen: &[SceneResult]) -> Vec<String> {
     let num = |r: Option<&SceneResult>, key: &str| r.and_then(|r| r.check(key));
     let mut out = Vec::new();
     let wall = find(chosen, "m_air_wall", "");
@@ -323,7 +336,7 @@ pub fn verdict(chosen: &[SceneResult], horizon: &[SceneResult]) -> Vec<String> {
         &format!("arrived={} pathMax={path}", text(wall, "arrived")),
     ));
     out.push(contact_line(chosen));
-    out.push(tick_line(chosen, horizon));
+    out.push(tick_line(chosen));
     let crowd = find(chosen, "m_air_over_crowd", "\"flyers\":true").or_else(|| {
         chosen
             .iter()
@@ -356,16 +369,13 @@ pub fn verdict(chosen: &[SceneResult], horizon: &[SceneResult]) -> Vec<String> {
         ),
     ));
     let jump = find(chosen, "m_jump_canyon", "");
-    let (j, jh) = (
-        text(jump, "jumps"),
-        text(find(horizon, "m_jump_canyon", ""), "jumps"),
-    );
+    let j = text(jump, "jumps");
     let bad = num(jump, "badLandings").unwrap_or(f64::MAX);
     out.push(line(
         "M-6",
-        complete_ratio(jump, "arrived") && !j.is_empty() && j == jh && bad == 0.0,
+        complete_ratio(jump, "arrived") && j == REFERENCE_JUMPS && bad == 0.0,
         &format!(
-            "arrived={} jumps={j} horizon={jh} badLandings={bad}",
+            "arrived={} jumps={j} reference={REFERENCE_JUMPS} badLandings={bad}",
             text(jump, "arrived")
         ),
     ));
@@ -428,19 +438,20 @@ fn contact_line(chosen: &[SceneResult]) -> String {
     line("M-2", ok, &figures)
 }
 
-/// M-3: no case incomplete that `Horizon` completes, no finished case slower than
-/// [`TICK_RATIO`] times `Horizon`'s ticks.
-fn tick_line(chosen: &[SceneResult], horizon: &[SceneResult]) -> String {
+/// M-3: every case complete, none slower than [`TICK_RATIO`] times its [`REFERENCE_TICKS`].
+fn tick_line(chosen: &[SceneResult]) -> String {
     let (mut ok, mut figures) = (true, String::new());
-    for (c, h) in chosen.iter().zip(horizon) {
-        let incomplete = c.timed_out && !h.timed_out;
-        let ratio = f64::from(c.ticks) / f64::from(h.ticks.max(1));
-        let slow = !c.timed_out && !h.timed_out && ratio > TICK_RATIO;
-        ok &= !incomplete && !slow;
+    for result in chosen {
+        let reference = REFERENCE_TICKS
+            .iter()
+            .find(|(name, _)| *name == result.name)
+            .map_or(0, |(_, ticks)| *ticks);
+        let ratio = f64::from(result.ticks) / f64::from(reference.max(1));
+        ok &= !result.timed_out && ratio <= TICK_RATIO;
         let _ = write!(
             figures,
-            "{}{}={}/{} ({ratio:.2}); ",
-            c.name, c.params, c.ticks, h.ticks
+            "{}{}={}/{reference} ({ratio:.2}); ",
+            result.name, result.params, result.ticks
         );
     }
     line("M-3", ok, &figures)

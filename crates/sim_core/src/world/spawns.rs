@@ -35,6 +35,7 @@
 //! - A timed life draws exactly one integer from the world's generator when its random extra is
 //!   positive, and none otherwise, so the generator's position is a function of the spawns made.
 
+use crate::base_side::BaseSide;
 use crate::entity::Entity;
 use crate::movement::geometry::ground_footprint_connected;
 use crate::movement::{collision_class_of, MotionPolicy, MovementLayer};
@@ -98,6 +99,22 @@ impl SimWorld {
         centre: SimVec2,
         range: SimScalar,
     ) -> Result<Option<SimVec2>, ProductionInvariant> {
+        self.spawn_place_from(BaseSide::South, occupancy, unit, centre, range)
+    }
+
+    /// [`Self::spawn_place`] with the directions of its search turned onto `side`, for a unit
+    /// placed relative to a base ([`crate::base_side`]): the turned base finds the turned point.
+    ///
+    /// # Errors
+    /// Those of [`Self::spawn_place`].
+    pub(crate) fn spawn_place_from(
+        &mut self,
+        side: BaseSide,
+        occupancy: &mut SpawnOccupancy,
+        unit: &Entity,
+        centre: SimVec2,
+        range: SimScalar,
+    ) -> Result<Option<SimVec2>, ProductionInvariant> {
         let Ok(policy) =
             MotionPolicy::resolve(&self.catalog, &self.map, self.stance_research(), unit)
         else {
@@ -133,7 +150,8 @@ impl SimWorld {
         while distance <= range {
             for step in 0..RING_DIRECTIONS {
                 let angle = SimAngle::from_degrees(360 / RING_DIRECTIONS * step);
-                let point = centre + SimVec2::new(angle.cos(), angle.sin()) * distance;
+                let offset = SimVec2::new(angle.cos(), angle.sin()) * distance;
+                let point = centre + side.turn(offset);
                 if self.spawn_point_free(&policy, body, &occupancy.reserved, point)? {
                     return Ok(Some(point));
                 }

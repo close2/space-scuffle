@@ -12,11 +12,8 @@
 //! rules field).
 //!
 //! # How it fits
-//! [`MovementRules`](super::MovementRules) carries an optional [`CleanroomRules`]; the section is
-//! optional in the file (plan D-1) but required whenever the contact section selects
-//! [`MovementPipeline::Cleanroom`](super::MovementPipeline::Cleanroom), so a world that runs the
-//! clean-room pipeline always has its rules. Like every catalog the section is not hashed;
-//! lockstep peers must load equal files.
+//! [`MovementRules`](super::MovementRules) carries one [`CleanroomRules`]; the file must write the
+//! section. Like every catalog it is not hashed; lockstep peers must load equal files.
 //!
 //! # Units
 //! The file writes lengths in thousandths of a world unit (`_milli`) and fractions in permille,

@@ -1,7 +1,8 @@
 //! # Outer-Ring Placement of Starting Units
 //!
 //! Owns where a player's starting units go once rings `d = 1, 2, 3` around its town hall are
-//! full: on rings `d = 4, 5, …`, each in [`ring_perimeter`] order, until every unit is placed
+//! full: on rings `d = 4, 5, …`, each from the side of the base's resources
+//! ([`BaseSide::ring`](crate::base_side::BaseSide::ring)), until every unit is placed
 //! or the hall's ground region is exhausted. Plan:
 //! `docs/plans/2026-11-11-scenario-outer-rings.md` (owner's answer to Q0018, option (b)).
 //!
@@ -14,8 +15,8 @@
 //!
 //! ## Invariants
 //! - **Rings 1 to 3 are untouched.** This module never places a unit within Chebyshev distance
-//!   [`INNER_RING_COUNT`] of the hall, so every placement on rings 1 to 3, and with it every
-//!   existing scenario's checksum, is the one of the parent's unchanged loop (decision D-1).
+//!   [`INNER_RING_COUNT`] of the hall, so every placement on rings 1 to 3 is the parent's
+//!   (decision D-1).
 //! - **Other starts' inner zones are reserved (D-2).** No outer-ring unit lands on another start
 //!   location's footprint grown by [`INNER_RING_COUNT`] cells, so one player's outer rings never
 //!   change another player's hall or rings 1 to 3, whatever the slot order.
@@ -300,7 +301,7 @@ fn hall_region(world: &SimWorld, hall: &PlacedHall, rules: &OuterRingRules) -> H
 }
 
 /// Places `units[placed..]` for player `slot` on rings `INNER_RING_COUNT + 1, …` around `hall`,
-/// each ring in [`ring_perimeter`] order, on cells of the hall's ground region that hold no
+/// each ring from the side of the base's resources, on cells of the hall's ground region that hold no
 /// resource node or watchtower and that `claims` admits ([`SpawnClaims::try_spawn`]: not held,
 /// and the unit's disc clears every placed one). Units keep loadout order and are spawned at the
 /// cell centre; every used cell and disc is added to `claims`.
@@ -322,7 +323,7 @@ pub(super) fn place_outer_rings(
 ) -> Result<(), ScenarioError> {
     let region = hall_region(world, hall, rules);
     for d in (INNER_RING_COUNT + 1)..=region.max_ring {
-        let ring = ring_perimeter(
+        let ring = hall.side.ring(
             hall.x_min - d,
             hall.x_max + d,
             hall.y_min - d,
@@ -356,6 +357,7 @@ pub(super) fn place_outer_rings(
 #[cfg(test)]
 #[allow(clippy::expect_used)]
 mod tests {
+    use crate::base_side::BaseSide;
 
     use sim_map::{
         CellFlags, CliffLevel, MapCellSpec, MapDocument, MapEntityId, MapMetadata, MapResource,
@@ -520,7 +522,8 @@ mod tests {
         units_of(world, slot).into_iter().map(|(_, c)| c).collect()
     }
 
-    /// Cells of rings `rings` around slot 0's hall in placement order.
+    /// Cells of rings `rings` around slot 0's hall in placement order: from the south, which the
+    /// south-western base of a map without resources has behind it.
     fn rings(rings: std::ops::RangeInclusive<i32>) -> Vec<(i32, i32)> {
         let (x0, x1, y0, y1) = HALL;
         rings
@@ -549,6 +552,7 @@ mod tests {
             y_min,
             y_max,
             cliff_level: CliffLevel(0),
+            side: BaseSide::South,
             start: MapEntityId(1),
         };
         (world, hall)

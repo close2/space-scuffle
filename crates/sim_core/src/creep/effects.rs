@@ -7,8 +7,7 @@
 //!   `creep_speed_multiplier` when the entity moves on the ground and the cell under its
 //!   position has creep, else one. The movement phase folds it into its single speed
 //!   composition (`SimWorld::motion_entry` in `movement/locomotion.rs`: base and upgrades ×
-//!   buffs × creep, then status modifiers), which every movement pipeline reads, Horizon among
-//!   them (D-8). Acceleration is not scaled.
+//!   buffs × creep, then status modifiers). Acceleration is not scaled.
 //! - `SimWorld::apply_off_creep_damage` is 5.0.14's `ZergBuildingNotOnCreep`: every living
 //!   entity whose archetype carries an `off_creep_damage` and whose cell has no creep loses the
 //!   spec's amount on each tick that ends one of its periods, under construction too.

@@ -56,7 +56,8 @@ pub enum ViewerResult {
     Victory,
     /// The match ended with another player standing.
     Defeat,
-    /// The last players all fell on one tick.
+    /// The last players all fell on one tick, or nobody made progress for too long, which
+    /// [`match_notices`](super::match_notices) then says.
     Draw,
     /// The viewer is out of a match that others still play.
     Eliminated,
@@ -357,6 +358,7 @@ mod tests {
             supply_used: sim_types::Supply::whole(9),
             supply_max: sim_types::Supply::whole(9),
             defeated: true,
+            ..PlayerStatusView::default()
         }; 8];
         others[usize::from(VIEWER.0)] = PlayerStatusView::default();
         let plain = players(&[]);

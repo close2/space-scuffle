@@ -28,15 +28,13 @@ use sim_core::movement::{MovementInvariant, MovementMathError};
 use sim_core::world::{PlayerResources, SimWorld};
 use sim_core::{
     calculate_hit_damage, calculate_hit_damage_upgraded, calculate_splash_damage,
-    calculate_splash_damage_upgraded, check_cluster_arrival, compute_concave_arc_steering,
-    compute_push_displacement, compute_unified_local_steering, compute_world_checksum,
-    is_in_weapon_range, is_threat_to, is_within_firing_arc, resolve_push_interaction,
-    step_entity_weapon, ActiveBuff, ActiveProjectile, AttackRate, Cargo, DamageResolution, Entity,
-    InvalidAttackRate, InvalidBuffAttackRate, MovementMemory, PushEntityParams, SimCoreError,
-    SimResult, SimulationDiagnostic, SpatialHashGrid, SplashSpec, SteeringObstacle,
-    TargetPriorityKey, TechTreeValidator, UnitArchetype, UnitCatalog, UnitTask, UpgradeCatalog,
-    UpgradeDef, UpgradeId, WeaponPhase, WeaponSpec, WeaponTarget, GRID_HEIGHT, GRID_WIDTH,
-    MIN_DAMAGE_CLAMP, SPATIAL_CELL_SIZE,
+    calculate_splash_damage_upgraded, compute_world_checksum, is_in_weapon_range, is_threat_to,
+    is_within_firing_arc, step_entity_weapon, ActiveBuff, ActiveProjectile, AttackRate, Cargo,
+    DamageResolution, Entity, InvalidAttackRate, InvalidBuffAttackRate, MovementMemory,
+    SimCoreError, SimResult, SimulationDiagnostic, SpatialHashGrid, SplashSpec, TargetPriorityKey,
+    TechTreeValidator, UnitArchetype, UnitCatalog, UnitTask, UpgradeCatalog, UpgradeDef, UpgradeId,
+    WeaponPhase, WeaponSpec, WeaponTarget, GRID_HEIGHT, GRID_WIDTH, MIN_DAMAGE_CLAMP,
+    SPATIAL_CELL_SIZE,
 };
 use sim_map::{Pathfinder, PlayerVisionMap, SimMap};
 use sim_types::Supply;
@@ -168,9 +166,7 @@ const _: PhantomData<UnitTask> = PhantomData;
 const _: PhantomData<WeaponPhase> = PhantomData;
 const _: PhantomData<SimCoreError> = PhantomData;
 const _: PhantomData<SimResult<()>> = PhantomData;
-const _: PhantomData<PushEntityParams> = PhantomData;
 const _: PhantomData<SpatialHashGrid> = PhantomData;
-const _: PhantomData<SteeringObstacle> = PhantomData;
 const _: PhantomData<TechTreeValidator> = PhantomData;
 const _: PhantomData<UpgradeCatalog> = PhantomData;
 const _: PhantomData<UpgradeDef> = PhantomData;
@@ -196,11 +192,6 @@ fn crate_root_reexports_exist() {
         is_in_weapon_range,
         is_within_firing_arc,
         step_entity_weapon,
-        check_cluster_arrival,
-        compute_concave_arc_steering,
-        compute_push_displacement,
-        compute_unified_local_steering,
-        resolve_push_interaction,
     );
     let _ = (MIN_DAMAGE_CLAMP, GRID_HEIGHT, GRID_WIDTH, SPATIAL_CELL_SIZE);
 }

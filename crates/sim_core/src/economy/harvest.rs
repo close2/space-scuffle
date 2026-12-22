@@ -856,6 +856,7 @@ impl SimWorld {
             return false;
         };
         *reserve = total;
+        self.match_state.note_progress(self.current_tick);
         actor.cargo = None;
         actor.task.depot = None;
         true

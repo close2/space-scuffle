@@ -176,6 +176,11 @@ impl Arena {
         self.commands += self.bundle.commands.len() as u64;
     }
 
+    /// Adds `commands` behind those decided for the coming tick.
+    pub fn add(&mut self, commands: impl IntoIterator<Item = PlayerCommand>) {
+        self.bundle.commands.extend(commands);
+    }
+
     /// The commands decided for the coming tick.
     pub fn ordered(&self) -> &[PlayerCommand] {
         &self.bundle.commands

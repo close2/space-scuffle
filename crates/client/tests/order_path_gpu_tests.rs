@@ -481,7 +481,12 @@ fn stage_shots(
     // A pipeline still compiling or a sprite still loading leaves draws out of the frame (B-262).
     let waiting = !shot_ready::ready(&readiness);
     staging.phase = match staging.phase {
-        Phase::Boot if tick < 2 => Phase::Boot,
+        Phase::Boot if tick < 2 => {
+            // The moves' places are sought on the open ground about the viewer's units.
+            let world = session.world_mut().expect("a ready session has a world");
+            sim_fixtures::start_south(world, VIEWER);
+            Phase::Boot
+        }
         Phase::Boot => Phase::Booting {
             still: 0,
             height: rts.look_at_y,

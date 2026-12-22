@@ -733,6 +733,9 @@
 // Re-recorded for plan 2026-12-10-cliff-walkers-and-jumpers (checksum schema 88 -> 89, provisional): each entity's
 // cliff jump (`Entity::cliff_jump`, after `movement`) and the schema number are hashed. Behaviour: none. The latency
 // probe (the jump unhashed, at schema 88) reproduces the previous list at every checkpoint.
+// 2026-12-22 on branch movement-fixes: the clean-room movement's faults that players met: melee units without a
+// place walk up instead of waiting, a new order ends a trap and the stall count, no body is pushed into a wall, and
+// a geyser is a wall in its whole star-shaped outline.
 (
     // Re-recorded for plan 2026-12-12-sc2-mechanic-gaps WP9 (checksum schema 89 -> 90: each
     // entity's salvage countdown is hashed): every checkpoint changed by the schema. The plan's
@@ -767,7 +770,10 @@
     // Re-recorded 2026-12-22 (branch cleanroom-switch, owner answer Q0274 (a)): the clean-room
     // movement pipeline is the shipped default, so units route, steer, take their places and
     // meet each other by its rules; every checkpoint after the first step of a unit changed.
-    checksum_schema: 100,
+    // Re-recorded for checksum schema 102 (WP-C10): the state only the deleted movement code wrote is no
+    // longer hashed. Every checkpoint changed by the format only: positions, health, views and results equal
+    // those of the tree before.
+    checksum_schema: 102,
     seed: 0x5EED_0F_5CAFF1E,
     total_ticks: 1000,
     checkpoint_interval: 50,
@@ -793,25 +799,25 @@
         (tick: 760, squads: ["red_psi", "red_siege"], order: Stop),
     ],
     checksums: [
-        0x28c20c6c6323706d,
-        0xe811f268ce733ca9,
-        0x5ae1c8af6bd06648,
-        0x61a67e6e98680c48,
-        0xb6ee515fecd631ea,
-        0xa11e28ff32dbed59,
-        0xc8c636548941e32e,
-        0x5b0486d8fd825e49,
-        0x6f5f17e9d5b12bc1,
-        0x8c1e4f750e874247,
-        0x86a5d6c9941a2b9f,
-        0x2d1c39ae9d46d2ea,
-        0x9b3c8c2f509ea149,
-        0xf543f767ee9bf88a,
-        0xac07e81abc79d2e9,
-        0xd1c37594fc623032,
-        0xe310cb3d387abceb,
-        0x3e5298d9642b8533,
-        0x5388e9b254123106,
-        0x24c2df9898d405e4,
+        0xdec4a69b75fa2049,
+        0xd83ed6d932e24fc2,
+        0xcb90bb7c440ce847,
+        0x7e27de77d57a54ea,
+        0x590f6dbb0142e0d5,
+        0x2cf2389cd94083b5,
+        0x467409fb58401a10,
+        0x471d2d61fc49de86,
+        0xe19469bca7511a9f,
+        0x334b7649230a8364,
+        0x90eab75be3d70fa2,
+        0xb366c73571a25626,
+        0xdde0c5a593a781e0,
+        0x65198fe710c011f3,
+        0x6502cdaec626eac1,
+        0xe908dc72e9213b92,
+        0x9a2355e6f6f444cd,
+        0x3479d24257a12edd,
+        0x39d7f492136d5a3b,
+        0xa33bf0b0c466357b,
     ],
 )

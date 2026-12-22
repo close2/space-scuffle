@@ -33,7 +33,7 @@
 //! - The scenes only read the world through the meter; nothing is changed but by the opening
 //!   orders.
 
-use super::route_clearance::{ClearanceFigures, ClearanceMeter, RouteFigures, TaskKind};
+use super::route_clearance::{ClearanceFigures, ClearanceMeter};
 use crate::harness::corpus::{ScratchArchetype, SplitMix64};
 use crate::harness::{HarnessError, RunOptions};
 use sim_core::movement::RouteOutcomeKind;
@@ -301,8 +301,6 @@ pub struct CrowdRow {
     pub all_ended_at: Option<u32>,
     /// The meter's whole-map figures.
     pub figures: ClearanceFigures,
-    /// The meter's route figures.
-    pub routes: RouteFigures,
     /// The deepest body inside a wall, world units (0 when none).
     pub deepest: f64,
     /// Orders given up for lack of progress (route outcomes `NoProgress`).
@@ -318,7 +316,7 @@ impl CrowdRow {
     /// The CSV header of [`Self::csv`].
     pub const HEADER: &'static str = "geometry,size,seed,ticks,arrived,all_ended_at,walking,\
 m1_touching,m2_margin,episodes,longest_episode,m3_reversals,m3_proposal,m4_ticks_lost,\
-route_updates,m5a_cutting,m5b_walk_ticks,m5b_walk_longest,deepest,giveups,worst_miss,stopped_short,\
+deepest,giveups,worst_miss,stopped_short,\
 all_end,depth_ok";
 
     /// Whether every move ended by the bound with none given up (the first known answer).
@@ -337,9 +335,8 @@ all_end,depth_ok";
     #[must_use]
     pub fn csv(&self) -> String {
         let f = &self.figures;
-        let walk = TaskKind::Walk.index();
         format!(
-            "{},{},{},{},{},{},{},{},{},{},{},{},{},{:.1},{},{},{},{},{:.3e},{},{:.2},{},{},{}",
+            "{},{},{},{},{},{},{},{},{},{},{},{},{},{:.1},{:.3e},{},{:.2},{},{},{}",
             self.scene.geometry.name(),
             self.scene.size,
             self.scene.seed,
@@ -355,10 +352,6 @@ all_end,depth_ok";
             f.reversals,
             f.proposal_reversals,
             f.ticks_lost,
-            self.routes.updates,
-            self.routes.cutting_updates,
-            self.routes.held_cut_ticks[walk],
-            self.routes.held_cut_longest[walk].map_or(0, |(length, ..)| length),
             self.deepest,
             self.giveups,
             self.worst_miss,
@@ -451,7 +444,6 @@ pub fn play_crowd_scene(
         )
         .unwrap_or(u32::MAX),
         figures: report.whole,
-        routes: report.routes,
         deepest: report.deepest.map_or(0.0, |(depth, ..)| depth),
     })
 }
@@ -489,8 +481,8 @@ fn arrivals(world: &SimWorld, ids: &[EntityId], spawns: &[CrowdSpawn]) -> u32 {
 pub fn crowd_markdown(rows: &[CrowdRow]) -> String {
     let mut out = String::from(
         "| Geometry | Size | Scenes | Every move ends | Depth ok | Arrived (stopped short) | Walking | M-1 | M-2 | Longest episode | \
-         M-3 (proposal) | M-4 | M-5a | M-5b walk ticks (longest) | Deepest |\n\
-         |---|---:|---:|---:|---:|---|---:|---:|---:|---:|---|---:|---:|---|---|\n",
+         M-3 (proposal) | M-4 | Deepest |\n\
+         |---|---:|---:|---:|---:|---|---:|---:|---:|---:|---|---:|---|\n",
     );
     for geometry in Geometry::ALL {
         for size in GROUP_SIZES {
@@ -502,22 +494,16 @@ pub fn crowd_markdown(rows: &[CrowdRow]) -> String {
                 continue;
             }
             let sum = |f: &dyn Fn(&CrowdRow) -> u32| mine.iter().map(|r| f(r)).sum::<u32>();
-            let walk = TaskKind::Walk.index();
             let longest = mine
                 .iter()
                 .filter_map(|r| r.figures.longest.map(|(l, ..)| l))
-                .max()
-                .unwrap_or(0);
-            let held_longest = mine
-                .iter()
-                .filter_map(|r| r.routes.held_cut_longest[walk].map(|(l, ..)| l))
                 .max()
                 .unwrap_or(0);
             let deepest = mine.iter().map(|r| r.deepest).fold(0.0, f64::max);
             let lost: f64 = mine.iter().map(|r| r.figures.ticks_lost).sum();
             let _ = writeln!(
                 out,
-                "| {} | {size} | {} | {} | {} | {} ({}) | {} | {} | {} | {longest} | {} ({}) | {lost:.1} | {} | {} ({held_longest}) | {deepest:.1e} |",
+                "| {} | {size} | {} | {} | {} | {} ({}) | {} | {} | {} | {longest} | {} ({}) | {lost:.1} | {deepest:.1e} |",
                 geometry.name(),
                 mine.len(),
                 sum(&|r| u32::from(r.all_end())),
@@ -529,8 +515,6 @@ pub fn crowd_markdown(rows: &[CrowdRow]) -> String {
                 sum(&|r| r.figures.within_margin),
                 sum(&|r| r.figures.reversals),
                 sum(&|r| r.figures.proposal_reversals),
-                sum(&|r| r.routes.cutting_updates),
-                sum(&|r| r.routes.held_cut_ticks[walk]),
             );
         }
     }
@@ -538,23 +522,18 @@ pub fn crowd_markdown(rows: &[CrowdRow]) -> String {
 }
 
 /// The usage text of the crowd runner.
-pub const CROWD_USAGE: &str = "usage: crowd_trace --out <dir> [--from <seed>] [--count <n>] \
-[--pipeline legacy|solver] [--crowd-iterations <cap>]
+pub const CROWD_USAGE: &str = "usage: crowd_trace --out <dir> [--from <seed>] [--count <n>]
   Plays every crowd scene (geometries x group sizes x seeds from..from+count, default 1 and 4)
-  under the shipped movement rules, or with the contact pipeline and crowd cap given (the arms
-  of plan 2026-11-27-gated-movement: S shipped, R solver with cap 151, L legacy), and writes
+  under the shipped movement rules, and writes
   crowd.csv (one row per scene) and crowd.md (summed per geometry and size).";
 
-/// Parses the crowd runner's arguments into the output directory, the seeds and the options.
+/// Parses the crowd runner's arguments into the output directory and the seeds.
 ///
 /// # Errors
 /// [`HarnessError::Usage`] for an unknown or malformed argument, or a missing `--out`.
-pub fn parse_crowd_args(
-    args: &[String],
-) -> Result<(std::path::PathBuf, Vec<u64>, RunOptions), HarnessError> {
+pub fn parse_crowd_args(args: &[String]) -> Result<(std::path::PathBuf, Vec<u64>), HarnessError> {
     let usage = |what: &str| HarnessError::Usage(format!("{what}\n{CROWD_USAGE}"));
     let (mut out, mut from, mut count) = (None, 1_u64, 4_u64);
-    let (mut pipeline, mut cap) = (None, None);
     let mut iter = args.iter();
     while let Some(flag) = iter.next() {
         let value = iter
@@ -564,49 +543,24 @@ pub fn parse_crowd_args(
             "--out" => out = Some(std::path::PathBuf::from(value)),
             "--from" => from = value.parse().map_err(|_| usage("--from takes a seed"))?,
             "--count" => count = value.parse().map_err(|_| usage("--count takes a number"))?,
-            "--pipeline" => {
-                pipeline = Some(match value.as_str() {
-                    "legacy" => sim_core::catalog::MovementPipeline::Legacy,
-                    "solver" => sim_core::catalog::MovementPipeline::Solver,
-                    "horizon" => sim_core::catalog::MovementPipeline::Horizon,
-                    _ => return Err(usage("--pipeline legacy|solver|horizon")),
-                });
-            }
-            "--crowd-iterations" => {
-                cap = Some(
-                    value
-                        .parse()
-                        .map_err(|_| usage("--crowd-iterations takes a cap"))?,
-                );
-            }
             other => return Err(usage(&format!("unknown argument {other}"))),
         }
     }
-    let mut options = match pipeline {
-        Some(pipeline) => RunOptions::with_pipeline(pipeline)?,
-        None => RunOptions::default(),
-    };
-    if let Some(cap) = cap {
-        options = options.with_crowd_iterations(cap)?;
-    }
     let out = out.ok_or_else(|| usage("--out is required"))?;
-    Ok((out, (from..from.saturating_add(count)).collect(), options))
+    Ok((out, (from..from.saturating_add(count)).collect()))
 }
 
-/// Plays every scene of `seeds` under `options`, writes `crowd.csv` and `crowd.md` into `out`,
+/// Plays every scene of `seeds` under the default options, writes `crowd.csv` and `crowd.md` into `out`,
 /// and returns the Markdown table.
 ///
 /// # Errors
 /// A scene that fails ([`play_crowd_scene`]) or a file that cannot be written.
-pub fn run_crowd_trace(
-    out: &std::path::Path,
-    seeds: &[u64],
-    options: &RunOptions,
-) -> Result<String, HarnessError> {
+pub fn run_crowd_trace(out: &std::path::Path, seeds: &[u64]) -> Result<String, HarnessError> {
     let io = |e: std::io::Error| HarnessError::Io(e.to_string());
+    let options = RunOptions::default();
     let rows = crowd_scenes(seeds)
         .iter()
-        .map(|scene| play_crowd_scene(scene, options))
+        .map(|scene| play_crowd_scene(scene, &options))
         .collect::<Result<Vec<_>, _>>()?;
     std::fs::create_dir_all(out).map_err(io)?;
     let mut csv = format!("{}\n", CrowdRow::HEADER);

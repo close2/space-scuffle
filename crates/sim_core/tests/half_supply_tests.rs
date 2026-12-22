@@ -32,7 +32,7 @@ use std::path::{Path, PathBuf};
 type TestResult = Result<(), Box<dyn Error>>;
 
 /// The rule files a catalog bundle holds.
-const FILES: [&str; 10] = [
+const FILES: [&str; 11] = [
     "units.ron",
     "structures.ron",
     "upgrades.ron",
@@ -41,6 +41,7 @@ const FILES: [&str; 10] = [
     "ability_effects.ron",
     "placement_rules.ron",
     "creep_rules.ron",
+    "match_rules.ron",
     "factions.ron",
     "faction_derivations.ron",
 ];

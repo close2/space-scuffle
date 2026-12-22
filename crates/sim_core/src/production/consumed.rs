@@ -96,7 +96,6 @@ impl SimWorld {
             actor.is_holding_position = false;
             actor.current_target = None;
             actor.weapon_target = None;
-            actor.current_funnel_waypoints.clear();
             actor.movement.restart();
             actor.current_anim = AnimState::Idle;
             actor.captured_supply_used = Supply::ZERO;

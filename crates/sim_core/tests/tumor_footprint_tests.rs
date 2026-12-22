@@ -29,7 +29,7 @@
     reason = "one scenario per pipeline, read top to bottom; test code is exempt (charter §2.4)"
 )]
 
-use sim_core::catalog::{MovementPipeline, UnitArchetype};
+use sim_core::catalog::UnitArchetype;
 use sim_core::SimWorld;
 use sim_map::{CellFlags, CliffLevel, GameMap, MapCell};
 use sim_types::{
@@ -168,19 +168,12 @@ struct Field {
 }
 
 impl Field {
-    /// A flat world on the shipped catalogs under `pipeline`, with the player's hall and Queen
+    /// A flat world on the shipped catalogs, with the player's hall and Queen
     /// analogue and the enemy's sentinel, after one tick.
-    fn new(pipeline: MovementPipeline) -> Result<Self, Box<dyn Error>> {
+    fn new() -> Result<Self, Box<dyn Error>> {
         let cells = vec![MapCell::default_ground(CliffLevel(0)); (SIDE * SIDE) as usize];
         let map = GameMap::from_cells(SIDE, SIDE, cells, Vec::new(), Vec::new())?;
         let mut world = sim_fixtures::try_world(map, 47)?;
-        let rules = world.catalog.movement_rules();
-        world
-            .catalog
-            .set_movement_rules(rules.with_contact(sim_core::catalog::ContactRules {
-                pipeline,
-                ..rules.contact()
-            })?);
         let rows = Rows::of(&world)?;
         world.spawn_structure(rows.hall, ME, HALL_SITE.0, HALL_SITE.1)?;
         world.spawn_unit(rows.queen, ME, centre(QUEEN_SPOT))?;
@@ -333,8 +326,8 @@ impl Field {
 }
 
 /// P-9 under one pipeline (see the module doc).
-fn walkable_not_buildable(pipeline: MovementPipeline) -> TestResult {
-    let mut field = Field::new(pipeline)?;
+fn walkable_not_buildable() -> TestResult {
+    let mut field = Field::new()?;
     // The probe structure fits on the free cell beside the tumor's (the site rule itself).
     let free = (u32::try_from(TUMOR.0 - 3)?, u32::try_from(TUMOR.1)?);
     assert_eq!(
@@ -342,13 +335,9 @@ fn walkable_not_buildable(pipeline: MovementPipeline) -> TestResult {
             .world
             .preview_site(ME, field.rows.probe, free.0, free.1),
         Ok(()),
-        "{pipeline:?}: the probe structure fits on the hall's creep"
+        "the probe structure fits on the hall's creep"
     );
-    assert_eq!(
-        field.tumor_site(ME),
-        Ok(()),
-        "{pipeline:?}: the cell is free"
-    );
+    assert_eq!(field.tumor_site(ME), Ok(()), "the cell is free");
     let tumor = field.lay_tumor()?;
 
     // The foundation blocks: a crossing walks around it, nothing is laid on it.
@@ -356,7 +345,7 @@ fn walkable_not_buildable(pipeline: MovementPipeline) -> TestResult {
     let around = field.cross(ME)?;
     assert!(
         around.arrived && !around.entered,
-        "{pipeline:?}: detours around the foundation: {around:?}"
+        "detours around the foundation: {around:?}"
     );
     assert_eq!(field.structure_site(ME), Err(SiteRefusal::KnownStructure));
     assert_eq!(field.tumor_site(ME), Err(SiteRefusal::KnownStructure));
@@ -364,26 +353,18 @@ fn walkable_not_buildable(pipeline: MovementPipeline) -> TestResult {
         field.structure_site(ENEMY),
         Err(SiteRefusal::KnownStructure)
     );
-    assert_eq!(
-        field.enemy_memory(),
-        (true, true),
-        "{pipeline:?}: seen closed"
-    );
+    assert_eq!(field.enemy_memory(), (true, true), "seen closed");
 
     // The footprint opens on the tick the tumor settles burrowed (the Stats end, U-63).
     for _ in 0..600 {
         let settled = field.world.entities[&tumor].active_mode.is_some();
-        assert_eq!(
-            field.open(tumor),
-            settled,
-            "{pipeline:?}: opens with the stance"
-        );
+        assert_eq!(field.open(tumor), settled, "opens with the stance");
         if settled {
             break;
         }
         field.steps(1);
     }
-    assert!(field.open(tumor), "{pipeline:?}: the tumor burrowed");
+    assert!(field.open(tumor), "the tumor burrowed");
     let (x, y) = (u32::try_from(TUMOR.0)?, u32::try_from(TUMOR.1)?);
     let flags = field.world.map.cell(x, y)?.flags;
     assert!(flags.contains(CellFlags::GROUND_PATHABLE | CellFlags::OCCUPIED_BY_STRUCTURE));
@@ -392,13 +373,13 @@ fn walkable_not_buildable(pipeline: MovementPipeline) -> TestResult {
     assert_eq!(
         field.enemy_memory(),
         (false, true),
-        "{pipeline:?}: seen open: walkable, unbuildable"
+        "seen open: walkable, unbuildable"
     );
 
     let over = field.cross(ME)?;
     assert!(
         over.arrived && over.entered && over.deviation < 0.1,
-        "{pipeline:?}: walks straight over the open footprint: {over:?}"
+        "walks straight over the open footprint: {over:?}"
     );
     assert_eq!(field.structure_site(ME), Err(SiteRefusal::KnownStructure));
     assert_eq!(field.tumor_site(ME), Err(SiteRefusal::KnownStructure));
@@ -409,11 +390,7 @@ fn walkable_not_buildable(pipeline: MovementPipeline) -> TestResult {
         .ok_or("the sentinel")?;
     field.remove(sentinel)?;
     field.steps(1);
-    assert_eq!(
-        field.enemy_memory(),
-        (false, true),
-        "{pipeline:?}: remembered"
-    );
+    assert_eq!(field.enemy_memory(), (false, true), "remembered");
     assert_eq!(
         field.structure_site(ENEMY),
         Err(SiteRefusal::KnownStructure)
@@ -421,7 +398,7 @@ fn walkable_not_buildable(pipeline: MovementPipeline) -> TestResult {
     let enemy = field.cross(ENEMY)?;
     assert!(
         enemy.arrived && enemy.entered && enemy.deviation < 0.1,
-        "{pipeline:?}: the enemy's known-map route crosses the open footprint: {enemy:?}"
+        "the enemy's known-map route crosses the open footprint: {enemy:?}"
     );
 
     // The tumor dies: the cell walks and builds again.
@@ -434,30 +411,16 @@ fn walkable_not_buildable(pipeline: MovementPipeline) -> TestResult {
     let again = field.cross(ME)?;
     assert!(
         again.arrived && again.entered && again.deviation < 0.1,
-        "{pipeline:?}: walks over the bare cell: {again:?}"
+        "walks over the bare cell: {again:?}"
     );
-    assert_eq!(
-        field.structure_site(ME),
-        Ok(()),
-        "{pipeline:?}: builds again"
-    );
-    assert_eq!(
-        field.tumor_site(ME),
-        Ok(()),
-        "{pipeline:?}: a tumor fits again"
-    );
+    assert_eq!(field.structure_site(ME), Ok(()), "builds again");
+    assert_eq!(field.tumor_site(ME), Ok(()), "a tumor fits again");
     Ok(())
 }
 
 /// P-9 (plan `2026-12-15-swarm-playable` D-8, Amendment 1) under each movement pipeline.
 #[test]
 fn burrowed_tumor_is_walkable_not_buildable() -> TestResult {
-    for pipeline in [
-        MovementPipeline::Horizon,
-        MovementPipeline::Solver,
-        MovementPipeline::Legacy,
-    ] {
-        walkable_not_buildable(pipeline)?;
-    }
+    walkable_not_buildable()?;
     Ok(())
 }

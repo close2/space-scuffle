@@ -277,16 +277,15 @@ fn a_renderer_change_runs_every_client_gpu_binary_and_the_frame_budget() -> Resu
 }
 
 #[test]
-fn the_two_full_only_targets_leave_package_and_merge_selections_and_stay_in_full(
+fn the_full_only_target_leaves_package_and_merge_selections_and_stays_in_full(
 ) -> Result<(), GateError> {
     let repo = Repo::load()?;
-    let guard = "sim_core/horizon_guard_tests";
     let valgrind = "client/sync_allocation_count_tests";
     for tier in [Tier::Package, Tier::Merge] {
         let sim = repo.select(tier, &["crates/sim_core/src/lib.rs"])?;
         assert!(
-            !has(&sim, guard) && !has(&sim, valgrind),
-            "{tier}: a sim_core change leaves the full-only targets out"
+            !has(&sim, valgrind),
+            "{tier}: a sim_core change leaves the full-only target out"
         );
         assert!(
             has(&sim, "sim_core/golden_replay_tests"),
@@ -294,11 +293,8 @@ fn the_two_full_only_targets_leave_package_and_merge_selections_and_stay_in_full
         );
     }
     let full = repo.select(Tier::Full, &[])?;
-    assert!(has(&full, guard) && has(&full, valgrind), "full runs both");
-    assert_eq!(
-        repo.catalog.full_only_targets(),
-        vec![valgrind.to_string(), guard.to_string()]
-    );
+    assert!(has(&full, valgrind), "full runs it");
+    assert_eq!(repo.catalog.full_only_targets(), vec![valgrind.to_string()]);
     Ok(())
 }
 
@@ -313,9 +309,6 @@ fn a_live_sync_change_runs_valgrind_and_the_skirmish() -> Result<(), GateError> 
     assert!(repo
         .catalog
         .full_only_of(&TargetId::test("client", "sync_allocation_count_tests")));
-    assert!(repo
-        .catalog
-        .full_only_of(&TargetId::test("sim_core", "horizon_guard_tests")));
     assert!(has(&selection, "client/skirmish_match_tests"));
     assert!(has(&selection, "client/runtime_battle_tests"));
     assert!(!has(&selection, "client/gpu_validation_tests"));

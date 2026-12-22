@@ -3366,6 +3366,9 @@
             // Only Spawn Creep Tumor lays it, and the foundation raises itself (CAbilBuild PeonMaintained 0,
             // liberty AbilData:3650-3664 and :3748-3766; plan D-10).
             placed_by_ability: true,
+            // No tumor carries PreventDefeat (liberty UnitData, CreepTumor, CreepTumorQueen and CreepTumorBurrowed), the
+            // only shipped structure without it.
+            ignored_for_defeat: true,
             // 5.0.14 engine radius 1 = max(Radius 1, liberty UnitData:8521; Footprint1x1 Shape 0.7072, Footprint:1106).
             radius: 1.0,
             // No CostResource: the Queen's 25 energy pays for it.

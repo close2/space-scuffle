@@ -464,12 +464,12 @@ impl KnownMeter {
                 continue;
             };
             let now = point(entity.position);
-            let proposed = world.proposed_step(entity.id).map(point);
+            let own = point(entity.own_velocity);
             let unit = &mut self.units[index];
             let moved = (now.0 - unit.at.0, now.1 - unit.at.1);
             if let Some((held, proposed_none, cooldown)) = unit.before {
                 let excluded = self.first.involves(unit.id);
-                let by_others = moved_by_others(held, proposed, moved);
+                let by_others = moved_by_others(held, own, moved);
                 if by_others > HELD_EPSILON {
                     self.row.held_moved_ticks += 1;
                     self.row.held_moved_max = self.row.held_moved_max.max(by_others);
@@ -481,7 +481,7 @@ impl KnownMeter {
                             self.row.held_moved_clean_max.max(by_others);
                     }
                 }
-                let by_others = moved_by_others(proposed_none, proposed, moved);
+                let by_others = moved_by_others(proposed_none, own, moved);
                 if unit.owner == 1 && by_others > HELD_EPSILON {
                     self.row.enemy_moved_ticks += 1;
                     self.row.enemy_moved_max = self.row.enemy_moved_max.max(by_others);
@@ -494,14 +494,14 @@ impl KnownMeter {
                     self.row.shove_e += shove_e_of(proposed_none, holding, moved, away);
                 }
                 if let Some((holding, attacking, start)) = unit.start {
-                    let held = moved_by_others(holding, proposed, moved);
+                    let held = moved_by_others(holding, own, moved);
                     if held > HELD_EPSILON && excluded {
                         self.row.hold_moved_first_contact_ticks += 1;
                     } else if held > HELD_EPSILON {
                         self.row.hold_moved_clean_ticks += 1;
                         self.row.hold_moved_clean_max = self.row.hold_moved_clean_max.max(held);
                     }
-                    let attack = moved_by_others(attacking, proposed, moved);
+                    let attack = moved_by_others(attacking, own, moved);
                     if attack > HELD_EPSILON {
                         self.row.attack_moved_ticks += 1;
                         self.row.attack_moved_max = self.row.attack_moved_max.max(attack);

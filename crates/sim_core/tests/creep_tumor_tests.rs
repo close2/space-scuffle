@@ -566,3 +566,32 @@ fn a_tumor_reports_its_own_completion() -> TestResult {
     assert_eq!(reported(&field), 0, "reported once");
     Ok(())
 }
+
+/// A tumor counts for nothing in the end of a match, as in 5.0.14 (no `PreventDefeat`): raising one
+/// is no progress, and its owner is beaten once nothing else stands.
+#[test]
+fn a_tumor_neither_makes_progress_nor_keeps_its_owner_in() -> TestResult {
+    let mut field = Field::new()?;
+    assert_eq!(field.world.match_state.last_progress, Tick(0), "premise");
+    let (tumor, _) = field.lay_first()?;
+    field.await_burrow(tumor, 1_000)?;
+    assert!(field.world.entities[&tumor].is_completed);
+    assert_eq!(field.world.match_state.last_progress, Tick(0));
+
+    let hall = field
+        .world
+        .entities
+        .values()
+        .find(|entity| entity.unit_type_id == field.rows.hall && entity.owner == ME)
+        .map(|entity| entity.id)
+        .ok_or("the hall")?;
+    field.world.entities.get_mut(&hall).ok_or("hall")?.hp = SimScalar::ZERO;
+    field.steps(1);
+    assert!(field.world.entities.contains_key(&tumor), "still standing");
+    assert!(field.world.match_state.is_defeated(ME));
+    assert!(matches!(
+        field.world.match_state.result,
+        sim_types::MatchResult::Victory { winner, .. } if winner == ENEMY
+    ));
+    Ok(())
+}

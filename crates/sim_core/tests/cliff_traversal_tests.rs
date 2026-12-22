@@ -252,7 +252,6 @@ fn a_ground_unit_takes_the_ramp_by_its_old_route() -> TestResult {
         class: TerrainClass::GROUND,
     };
     let mut ground_only = sim_map::Pathfinder::new(&map);
-    ground_only.set_corner_rule(f.world.pathfinder.corner_rule());
     let before = ground_only.find_path_with_vision(&map, &request)?;
     let now = f.world.pathfinder.find_path_with_vision(&map, &request)?;
     assert_eq!(now.waypoints, before.waypoints);

@@ -29,13 +29,13 @@
 pub mod harness;
 pub mod matchup;
 mod sandbox;
+mod south_start;
 pub mod trace;
 
 pub use sandbox::{default_battle_sandbox, default_battle_sandbox_on, SandboxError};
+pub use south_start::start_south;
 
-use sim_core::catalog::{
-    CatalogTexts, ContactRules, FactionCatalog, MovementPipeline, RuntimeCatalogs, SpellCatalog,
-};
+use sim_core::catalog::{CatalogTexts, FactionCatalog, RuntimeCatalogs, SpellCatalog};
 use sim_core::scenario::{
     build_world_with_catalogs, PlayerSetup, ScenarioError, StartLoadoutCatalog,
 };
@@ -59,6 +59,8 @@ pub const MOVEMENT_RULES_RON: &str = include_str!("../../../assets/catalog/movem
 pub const PLACEMENT_RULES_RON: &str = include_str!("../../../assets/catalog/placement_rules.ron");
 /// The shipped `assets/catalog/creep_rules.ron`.
 pub const CREEP_RULES_RON: &str = include_str!("../../../assets/catalog/creep_rules.ron");
+/// The shipped `assets/catalog/match_rules.ron`.
+pub const MATCH_RULES_RON: &str = include_str!("../../../assets/catalog/match_rules.ron");
 /// The shipped `assets/catalog/statuses.ron`.
 pub const STATUSES_RON: &str = include_str!("../../../assets/catalog/statuses.ron");
 /// The shipped `assets/catalog/ability_effects.ron`.
@@ -92,6 +94,7 @@ pub fn shipped_catalogs() -> RuntimeCatalogs {
         movement_rules: MOVEMENT_RULES_RON,
         placement_rules: PLACEMENT_RULES_RON,
         creep_rules: CREEP_RULES_RON,
+        match_rules: MATCH_RULES_RON,
         statuses: STATUSES_RON,
         ability_effects: ABILITY_EFFECTS_RON,
     })
@@ -122,6 +125,7 @@ pub fn authored_catalogs() -> RuntimeCatalogs {
         movement_rules: MOVEMENT_RULES_RON,
         placement_rules: PLACEMENT_RULES_RON,
         creep_rules: CREEP_RULES_RON,
+        match_rules: MATCH_RULES_RON,
         statuses: STATUSES_RON,
         ability_effects: ABILITY_EFFECTS_RON,
     })
@@ -204,37 +208,6 @@ pub fn try_world(map: SimMap, seed: u64) -> Result<SimWorld, SimCoreError> {
 #[must_use]
 pub fn world(map: SimMap, seed: u64) -> SimWorld {
     match try_world(map, seed) {
-        Ok(world) => world,
-        Err(error) => fixture_failure(&error),
-    }
-}
-
-/// The shipped catalogs with `pipeline` in place of the shipped movement pipeline.
-///
-/// # Panics
-/// Panics if the shipped catalogs are invalid (see [`shipped_catalogs`]).
-#[must_use]
-pub fn catalogs_on(pipeline: MovementPipeline) -> RuntimeCatalogs {
-    let mut catalogs = shipped_catalogs();
-    let shipped = catalogs.units.movement_rules();
-    let rules = shipped
-        .with_contact(ContactRules {
-            pipeline,
-            ..shipped.contact()
-        })
-        .expect("invariant: the shipped contact rules hold under every pipeline");
-    catalogs.units.set_movement_rules(rules);
-    catalogs
-}
-
-/// [`world`] under the previous `Horizon` pipeline, for the tests of its own code.
-///
-/// # Panics
-/// As [`world`].
-#[must_use]
-pub fn horizon_world(map: SimMap, seed: u64) -> SimWorld {
-    let catalogs = catalogs_on(MovementPipeline::Horizon);
-    match SimWorld::with_catalogs(map, seed, catalogs.units, catalogs.upgrades) {
         Ok(world) => world,
         Err(error) => fixture_failure(&error),
     }
