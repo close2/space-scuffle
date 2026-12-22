@@ -32,7 +32,9 @@ fn text(cleanroom: Option<&str>) -> String {
 const PROTOTYPE: &str = "moving_overlap_permille: 120, anchored_slide_mobility_permille: 300, \
                          anchored_slide_milli_per_tick: 40, look_ahead_milli: 3000, \
                          retarget_period_ticks: 8, retarget_margin_milli: 500, \
-                         air_idle_spread_milli_per_tick: 100";
+                         air_idle_spread_milli_per_tick: 100, \
+                         give_way_side_permille: 300, give_way_chain: 3, \
+                         give_way_ticks: 25, give_way_rest_ticks: 50";
 
 #[test]
 fn the_shipped_file_authors_the_plan_values() -> TestResult {

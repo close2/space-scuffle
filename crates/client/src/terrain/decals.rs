@@ -28,16 +28,17 @@
 //!   in which [`load_decal_textures`] stacks the arrays.
 
 use super::theme_gpu::{
-    build_texture_array, decode_required, downsample_normal_renormalized, terrain_anisotropy_clamp,
-    ArrayShape, TERRAIN_ANISOTROPY_OVERRIDE_ENV,
+    decode_required, downsample_normal_renormalized, packed_mip_chain, terrain_anisotropy_clamp,
+    texture_array, ArrayShape, Downsample, TERRAIN_ANISOTROPY_OVERRIDE_ENV,
 };
+use crate::parallel::{load_workers, map_in_parallel};
 use asset_baker::doodads::decal_bake::DECAL_TEXTURE_SIZE;
 use asset_baker::doodads::decor::{
     load_sidecar, resolve_decals, DecalLayout, DecorError, DECAL_SLOTS_PER_CELL,
 };
 use asset_baker::doodads::site::DecorSite;
 use asset_baker::doodads::{DoodadCatalog, DoodadError, DoodadTheme};
-use asset_baker::{linear_to_srgb, srgb_bytes_to_linear, TerrainThemeError};
+use asset_baker::{linear_to_srgb_byte, srgb_bytes_to_linear, TerrainThemeError};
 use bevy::image::{ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerDescriptor};
 use bevy::prelude::*;
 use bevy::render::render_asset::RenderAssetUsages;
@@ -183,55 +184,83 @@ fn raw_image(width: u32, height: u32, format: TextureFormat, data: Vec<u8>) -> I
     image
 }
 
-/// The four decal textures of a terrain: built from `decals` and the baked layers under
-/// `assets_dir`, or the neutral set for a terrain without decals.
+/// The decal arrays of a terrain: `(albedo, normal)`, one layer per decal look of `theme` from the
+/// baked files under `assets_dir`, or 1×1 neutral ones for a terrain without decals.
 ///
 /// # Errors
 /// [`TerrainThemeError::MissingSource`] for a missing baked layer, [`TerrainThemeError::Image`]
 /// for one that does not decode or is not [`DECAL_TEXTURE_SIZE`]², and
 /// [`TerrainThemeError::InvalidAnisotropyOverride`] as for the terrain arrays.
-pub fn load_decal_textures(
-    decals: Option<&TerrainDecals>,
+pub fn load_decal_arrays(
+    theme: Option<&DoodadTheme>,
     assets_dir: &Path,
-) -> Result<DecalGpuTextures, TerrainThemeError> {
-    let Some(decals) = decals else {
-        let empty = empty_layout();
-        let clear = RgbaImage::new(1, 1);
-        let flat = RgbaImage::from_pixel(1, 1, image::Rgba([128, 128, 255, 255]));
-        return Ok(DecalGpuTextures {
-            cells: decal_cells_image(&empty),
-            table: decal_table_image(&empty),
-            albedo: decal_array(vec![clear], downsample_decal_albedo, true, 1, 1),
-            normal: decal_array(vec![flat], downsample_normal_renormalized, false, 1, 1),
-        });
+) -> Result<(Image, Image), TerrainThemeError> {
+    let Some(theme) = theme else {
+        let clear = [0, 0, 0, 0].to_vec();
+        let flat = [128, 128, 255, 255].to_vec();
+        return Ok((
+            decal_array(&[clear], true, 1, 1),
+            decal_array(&[flat], false, 1, 1),
+        ));
     };
     let anisotropy_override = std::env::var_os(TERRAIN_ANISOTROPY_OVERRIDE_ENV)
         .map(|value| value.to_string_lossy().into_owned());
     let anisotropy = terrain_anisotropy_clamp(anisotropy_override.as_deref())?;
-    let mut albedo = Vec::new();
-    let mut normal = Vec::new();
-    for layer in decals.theme.decal_layers() {
-        let paths = decals.theme.decal_paths(&layer.look.slug);
-        albedo.push(decode_layer(&assets_dir.join(&paths.albedo))?);
-        normal.push(decode_layer(&assets_dir.join(&paths.normal))?);
+    let kinds: [Downsample; 2] = [downsample_decal_albedo, downsample_normal_renormalized];
+    let mut jobs = Vec::new();
+    for layer in theme.decal_layers() {
+        let paths = theme.decal_paths(&layer.look.slug);
+        jobs.extend([paths.albedo, paths.normal].into_iter().zip(kinds));
     }
+    let levels = DECAL_TEXTURE_SIZE.ilog2() + 1;
+    let chains = map_in_parallel(jobs, load_workers(), |(path, downsample)| {
+        decode_layer(&assets_dir.join(path)).map(|base| packed_mip_chain(base, levels, downsample))
+    });
+    let mut maps = [Vec::new(), Vec::new()];
+    for (index, chain) in chains.into_iter().enumerate() {
+        maps[index % 2].push(chain?);
+    }
+    let [albedo, normal] = maps;
+    Ok((
+        decal_array(&albedo, true, DECAL_TEXTURE_SIZE, anisotropy),
+        decal_array(&normal, false, DECAL_TEXTURE_SIZE, anisotropy),
+    ))
+}
+
+/// The per-map decal layout textures `(cells, table)` of `decals`, or the empty set for a terrain
+/// without decals.
+#[must_use]
+pub fn decal_layout_images(decals: Option<&TerrainDecals>) -> (Image, Image) {
+    decals.map_or_else(
+        || {
+            let empty = empty_layout();
+            (decal_cells_image(&empty), decal_table_image(&empty))
+        },
+        |decals| {
+            (
+                decal_cells_image(&decals.layout),
+                decal_table_image(&decals.layout),
+            )
+        },
+    )
+}
+
+/// The four decal textures of a terrain: built from `decals` and the baked layers under
+/// `assets_dir`, or the neutral set for a terrain without decals.
+///
+/// # Errors
+/// As [`load_decal_arrays`].
+pub fn load_decal_textures(
+    decals: Option<&TerrainDecals>,
+    assets_dir: &Path,
+) -> Result<DecalGpuTextures, TerrainThemeError> {
+    let (cells, table) = decal_layout_images(decals);
+    let (albedo, normal) = load_decal_arrays(decals.map(|decals| &decals.theme), assets_dir)?;
     Ok(DecalGpuTextures {
-        cells: decal_cells_image(&decals.layout),
-        table: decal_table_image(&decals.layout),
-        albedo: decal_array(
-            albedo,
-            downsample_decal_albedo,
-            true,
-            DECAL_TEXTURE_SIZE,
-            anisotropy,
-        ),
-        normal: decal_array(
-            normal,
-            downsample_normal_renormalized,
-            false,
-            DECAL_TEXTURE_SIZE,
-            anisotropy,
-        ),
+        cells,
+        table,
+        albedo,
+        normal,
     })
 }
 
@@ -249,14 +278,8 @@ fn decode_layer(path: &Path) -> Result<RgbaImage, TerrainThemeError> {
     Ok(image)
 }
 
-/// One decal array: CPU mips by `downsample`, sRGB or linear, clamped at its edges.
-fn decal_array(
-    bases: Vec<RgbaImage>,
-    downsample: fn(&RgbaImage) -> RgbaImage,
-    srgb: bool,
-    size: u32,
-    anisotropy_clamp: u16,
-) -> Image {
+/// One decal array of the layers' mip `chains`, sRGB or linear, clamped at its edges.
+fn decal_array(chains: &[Vec<u8>], srgb: bool, size: u32, anisotropy_clamp: u16) -> Image {
     let shape = ArrayShape {
         size,
         mip_levels: size.ilog2() + 1,
@@ -267,7 +290,7 @@ fn decal_array(
     } else {
         TextureFormat::Rgba8Unorm
     };
-    let mut image = build_texture_array(bases, downsample, format, &shape);
+    let mut image = texture_array(chains, format, &shape);
     image.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
         address_mode_u: ImageAddressMode::ClampToEdge,
         address_mode_v: ImageAddressMode::ClampToEdge,
@@ -307,7 +330,7 @@ pub fn downsample_decal_albedo(src: &RgbaImage) -> RgbaImage {
         let a = sum[3] * 0.25;
         let rgb = |c: usize| {
             if sum[3] > 0.0 {
-                to_byte(linear_to_srgb(sum[c] / sum[3]))
+                linear_to_srgb_byte(sum[c] / sum[3])
             } else {
                 0
             }

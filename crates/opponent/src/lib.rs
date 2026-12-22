@@ -13,6 +13,7 @@
 //! - `turn`: the budget and the orders of one decision.
 //! - `ground`: what the map tells every player: connected ground and resource fields.
 //! - `forces`: units of both sides, weighed.
+//! - `alarm`, `militia`: trouble at home, and the workers that answer it without an army.
 //! - `economy`, `building`, `expansion`, `army`, `wave`, `search`: the decisions themselves.
 //!
 //! # Invariants
@@ -25,6 +26,7 @@
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
+mod alarm;
 mod army;
 mod brain;
 mod building;
@@ -35,6 +37,7 @@ mod forces;
 mod ground;
 mod level;
 mod library;
+mod militia;
 mod script;
 mod search;
 mod sight;
@@ -48,6 +51,6 @@ pub use library::{
     load_opponents, LoadedOpponent, OpponentSlot, ScriptEntry, ScriptLibrary, SCRIPTS_DIRECTORY,
 };
 pub use script::{
-    AttackPlan, ExpansionPlan, Goal, OpponentScript, Recipe, ScriptGoal, ScriptShare, Share,
-    Strategy, Subject, SCRIPT_FORMAT_VERSION,
+    AttackPlan, ExpansionPlan, Goal, MilitiaPlan, OpponentScript, Recipe, ScriptGoal, ScriptShare,
+    Share, Strategy, Subject, SCRIPT_FORMAT_VERSION,
 };

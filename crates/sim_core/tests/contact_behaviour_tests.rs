@@ -355,6 +355,13 @@ fn press_through_a_friend(rows: Option<u32>) -> Result<f64, Box<dyn Error>> {
             },
         )],
     );
+    // The walls have the last word: they hold a body to the 1/64 field, and that much sideways,
+    // round a post 1.75 away, is at most (1/64)^2 / (2 * 1.75) < 1/8192 nearer to it.
+    let rounding = if rows.is_some() {
+        1.0 / 8192.0
+    } else {
+        ROUNDING
+    };
     let mut worst = 0.0_f64;
     for tick in 0..150 {
         step(&mut world, vec![]);
@@ -364,7 +371,7 @@ fn press_through_a_friend(rows: Option<u32>) -> Result<f64, Box<dyn Error>> {
             "{rows:?}: the post moved at tick {tick}"
         );
         let gap = exact_distance(position(&world, idle)?, start) - (big + block);
-        assert!(gap >= -ROUNDING, "{rows:?}: tick {tick}: overlap {}", -gap);
+        assert!(gap >= -rounding, "{rows:?}: tick {tick}: overlap {}", -gap);
         let friends = exact_distance(position(&world, idle)?, position(&world, walker)?);
         worst = worst.max((2.0 * block - friends) / (2.0 * block));
     }
@@ -379,7 +386,6 @@ fn press_through_a_friend(rows: Option<u32>) -> Result<f64, Box<dyn Error>> {
 /// A walker pushes the idle friend in its way up to a standing enemy post (`gap <= 1/64`): the post
 /// never moves, and the two friends overlap by at most 5 %, in a corridor and in the open field.
 #[test]
-#[ignore = "not the movement's behaviour yet: the walker goes round the idle friend, which stays 0.9 short of the post"]
 fn a_body_pressed_by_friends_stops_at_an_enemy() -> TestResult {
     let corridor = press_through_a_friend(Some(2))?;
     let open = press_through_a_friend(None)?;

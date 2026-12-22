@@ -124,6 +124,7 @@ fn body(id: u32, (owner, mode, hold, x, y): Seed) -> ContactBody {
         no_detour: false,
         anchor: (mode == CleanroomMode::Attack).then(|| at(x + 64, y)),
         wall_hit: false,
+        enemy_hit: false,
         terrain: GROUND_TERRAIN,
         arrived: 0,
     }

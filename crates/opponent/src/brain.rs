@@ -6,8 +6,8 @@
 //!
 //! # How it fits
 //! Whoever steps the world calls [`Opponent::decide`] before every tick and puts the commands
-//! into that tick's bundle, beside those of the other players. Order of a decision: supply and
-//! workers, then the script's goals, then the army's training, then who gathers, then the army's
+//! into that tick's bundle, beside those of the other players. Order of a decision: trouble at
+//! home and the workers that fight it, supply and workers, then the script's goals, then the army's training, then who gathers, then the army's
 //! movement.
 //!
 //! # Invariants
@@ -15,10 +15,12 @@
 //!   `Sight`.
 //! - Between decisions, and once the match is over for this player, nothing is read or ordered.
 
+use crate::alarm::Alarm;
 use crate::army::{self, Army};
 use crate::building::Building;
 use crate::economy;
 use crate::ground::Ground;
+use crate::militia::Militia;
 use crate::script::Strategy;
 use crate::sight::{Sight, SightBuffers};
 use crate::turn::Turn;
@@ -40,6 +42,8 @@ pub struct Opponent {
     rng: ChaCha8Rng,
     ground: Ground,
     building: Building,
+    alarm: Alarm,
+    militia: Militia,
     army: Army,
     /// Whether the extractor crews mine minerals because the bank holds enough gas.
     gas_rests: bool,
@@ -69,6 +73,8 @@ impl Opponent {
             rng,
             ground: Ground::default(),
             building: Building::new(home, starts),
+            alarm: Alarm::default(),
+            militia: Militia::default(),
             army,
             gas_rests: false,
             sight: SightBuffers::default(),
@@ -102,21 +108,29 @@ impl Opponent {
         let sight = Sight::open(world, self.player, self.home, &mut self.sight);
         let mut turn = Turn::new(sight, self.player, commands);
         self.ground.survey(turn.sight);
+        self.alarm.look(turn.sight, &self.strategy);
+        let released = self.militia.muster(&mut turn, &self.strategy, &self.alarm);
         self.building
             .review(&mut turn, &self.ground, &self.strategy);
-        economy::run(&mut turn, &self.strategy, &mut self.building);
-        let pressed = self.army.is_pressed();
+        economy::run(
+            &mut turn,
+            &self.strategy,
+            &mut self.building,
+            self.militia.is_out(),
+        );
+        let pressed = self.army.is_pressed() || self.militia.is_out();
         self.building
             .pursue(&mut turn, &self.strategy, &self.ground, pressed);
         army::train(&mut turn, &self.strategy);
         let last_stand = army::is_last_stand(&turn);
         if !last_stand {
-            economy::assign_workers(&mut turn, &self.strategy, &mut self.gas_rests);
+            economy::assign_workers(&mut turn, &self.strategy, &released, &mut self.gas_rests);
         }
         self.army.command(
             &mut turn,
             &self.strategy,
             &self.ground,
+            self.alarm.threats(),
             last_stand,
             &mut self.rng,
         );

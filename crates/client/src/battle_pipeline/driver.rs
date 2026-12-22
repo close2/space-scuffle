@@ -307,6 +307,10 @@ pub struct RetainBattleFailure;
     clippy::needless_pass_by_value,
     reason = "Bevy passes system parameters by value"
 )]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "each Bevy system parameter is a separate declared data dependency"
+)]
 pub fn advance_battle_ticks(
     time: Res<'_, Time>,
     mut lab: ResMut<'_, crate::LabState>,
@@ -314,13 +318,17 @@ pub fn advance_battle_ticks(
     registry: Res<'_, crate::FlipbookRegistry>,
     mut media: ResMut<'_, crate::media::ClientMediaStatus>,
     retain_failure: Option<Res<'_, RetainBattleFailure>>,
+    load: Option<Res<'_, crate::runtime_battle::MatchLoad>>,
     mut exit: EventWriter<'_, AppExit>,
 ) {
     if media.retain_failure(&mut lab) || lab.battle_failure.is_some() {
         session.suspend();
         return;
     }
-    let active = lab.current_tab == crate::LabTab::LiveBattle;
+    // Under the loading screen the clock stands: that of the match before as well as that of the
+    // new one, whose first tick is run on the frame that shows it.
+    let covered = load.is_some_and(|load| load.covers_window());
+    let active = lab.current_tab == crate::LabTab::LiveBattle && !covered;
     let paused = lab.battle_paused;
     let speed = lab.simulation_speed;
     if session.world().is_none() {

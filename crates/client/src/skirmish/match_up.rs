@@ -116,6 +116,7 @@ mod tests {
             path: "maps/any.scmap.ron".into(),
             title: String::new(),
             description: String::new(),
+            theme: "theme".into(),
             size: (64, 64),
             start_slots: start_slots.to_vec(),
         }

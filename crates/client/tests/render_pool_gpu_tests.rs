@@ -126,6 +126,7 @@ struct Report {
 
 /// Steps until the battle is ready, with its media loaded and its first snapshot drawn.
 fn ready(harness: &mut Harness) {
+    harness.finish_media();
     for _ in 0..READY_FRAMES {
         let world = harness.app.world();
         let registry = world.resource::<client::FlipbookRegistry>();
@@ -359,6 +360,9 @@ fn run_child(fresh: bool) {
         .collect();
     select(&mut harness, arrivals.iter().copied());
     run_ticks(&mut harness, 1);
+    // An arrival of a faction the battle did not start with has its atlas read only now, and the
+    // two children must not differ in whether it has landed.
+    harness.finish_media();
     let after = harness.app.world().resource::<RenderEntityMap>().stats();
     capture(&mut harness, &directory, SHOTS[2]);
     let footprints = arrivals

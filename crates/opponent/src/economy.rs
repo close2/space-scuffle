@@ -24,10 +24,48 @@ const WORKERS_PER_NODE: u32 = 2;
 /// Workers at one mineral node from which one is sent to a node short of its crew.
 const CROWD: u32 = 3;
 
-/// Orders the economy's part of `turn`, supply and workers first.
-pub(crate) fn run(turn: &mut Turn<'_, '_>, strategy: &Strategy, building: &mut Building) {
-    keep_supply(turn, strategy, building);
-    train_workers(turn, strategy);
+/// Orders the economy's part of `turn`, supply and workers first. While `workers_fight` those
+/// that replace the fallen come before all else, more of them than the minerals need.
+pub(crate) fn run(
+    turn: &mut Turn<'_, '_>,
+    strategy: &Strategy,
+    building: &mut Building,
+    workers_fight: bool,
+) {
+    let coming = workers_coming(turn, strategy);
+    if workers_fight {
+        rebuild_workers(turn, strategy, strategy.workers, coming.saturating_add(1));
+        keep_supply(turn, strategy, building);
+    } else if coming < strategy.rebuild_workers {
+        let wanted = employable(turn, strategy);
+        rebuild_workers(turn, strategy, wanted, strategy.rebuild_workers);
+        keep_supply(turn, strategy, building);
+    } else {
+        keep_supply(turn, strategy, building);
+        let wanted = employable(turn, strategy);
+        train_workers(turn, strategy, wanted);
+    }
+}
+
+/// Trains up to `wanted` workers and saves for those still missing to `floor`: without them
+/// nothing else would ever be paid for. Saves nothing while supply is what is missing.
+fn rebuild_workers(turn: &mut Turn<'_, '_>, strategy: &Strategy, wanted: u32, floor: u32) {
+    let have = train_workers(turn, strategy, wanted);
+    let price = crate::building::price_of_unit(turn, strategy.worker);
+    for _ in have..floor.min(strategy.workers) {
+        if let Some(price) = price.filter(|price| turn.budget.free_supply >= price.supply) {
+            turn.budget.take(price);
+        }
+    }
+}
+
+/// The player's workers and those being made.
+fn workers_coming(turn: &Turn<'_, '_>, strategy: &Strategy) -> u32 {
+    let kind = BTreeSet::from([strategy.worker]);
+    let growing = turn
+        .count(&kind)
+        .saturating_sub(u32::try_from(standing(turn, strategy)).unwrap_or(u32::MAX));
+    growing.saturating_add(u32::try_from(turn.workers().count()).unwrap_or(u32::MAX))
 }
 
 /// Makes a provider when free supply, counting what providers on the way will add, falls under
@@ -67,8 +105,8 @@ fn keep_supply(turn: &mut Turn<'_, '_>, strategy: &Strategy, building: &mut Buil
     }
 }
 
-/// Trains one worker at each idle hall, up to the target and to what the nodes can use.
-fn train_workers(turn: &mut Turn<'_, '_>, strategy: &Strategy) {
+/// The workers the script wants, as far as the nodes can use them.
+fn employable(turn: &Turn<'_, '_>, strategy: &Strategy) -> u32 {
     let nodes = base_nodes(turn, ResourceKind::Mineral).len();
     let extractors = staffed_extractors(turn).len();
     let useful = u32::try_from(nodes)
@@ -79,19 +117,19 @@ fn train_workers(turn: &mut Turn<'_, '_>, strategy: &Strategy) {
                 .gas_workers
                 .saturating_mul(u32::try_from(extractors).unwrap_or(u32::MAX)),
         );
-    let kind = BTreeSet::from([strategy.worker]);
-    let growing = turn
-        .count(&kind)
-        .saturating_sub(u32::try_from(standing(turn, strategy)).unwrap_or(u32::MAX));
-    let mut have =
-        growing.saturating_add(u32::try_from(turn.workers().count()).unwrap_or(u32::MAX));
     let useful = u64::from(useful) * u64::from(strategy.saturation_percent) / 100;
-    let wanted = strategy
+    strategy
         .workers
-        .min(u32::try_from(useful).unwrap_or(u32::MAX));
+        .min(u32::try_from(useful).unwrap_or(u32::MAX))
+}
+
+/// Trains one worker at each idle hall, up to `wanted`. Returns how many there will be.
+fn train_workers(turn: &mut Turn<'_, '_>, strategy: &Strategy, wanted: u32) -> u32 {
+    let mut have = workers_coming(turn, strategy);
     while have < wanted && crate::building::produce(turn, strategy.worker) {
         have += 1;
     }
+    have
 }
 
 /// Own entities of the worker's type, whatever they do.
@@ -140,9 +178,14 @@ fn staffed_extractors(turn: &Turn<'_, '_>) -> Vec<(ResourceNodeId, SimVec2)> {
         .collect()
 }
 
-/// Sends workers without a node of the player's bases to minerals and fills the extractors, or empties them while the bank holds
+/// Sends workers without a node of the player's bases, and those `released` from fighting, to minerals and fills the extractors, or empties them while the bank holds
 /// more gas than the script wants. `resting` remembers which, from one decision to the next.
-pub(crate) fn assign_workers(turn: &mut Turn<'_, '_>, strategy: &Strategy, resting: &mut bool) {
+pub(crate) fn assign_workers(
+    turn: &mut Turn<'_, '_>,
+    strategy: &Strategy,
+    released: &BTreeSet<EntityId>,
+    resting: &mut bool,
+) {
     let gas = turn.sight.view.status.gas;
     *resting = gas >= strategy.gas_reserve || (*resting && gas >= strategy.gas_reserve / 2);
     let mut crews: BTreeMap<ResourceNodeId, u32> = BTreeMap::new();
@@ -165,7 +208,8 @@ pub(crate) fn assign_workers(turn: &mut Turn<'_, '_>, strategy: &Strategy, resti
                 let is_field = minerals.iter().any(|(mineral, _)| *mineral == node);
                 (is_well && *resting) || !(is_well || is_field)
             });
-            (worker.order.is_none() || astray) && turn.is_free(worker)
+            let is_done = worker.order.is_none() || released.contains(&worker.entity);
+            (is_done || astray) && turn.is_free(worker)
         })
         .map(|worker| (worker.entity, worker.position))
         .collect();

@@ -583,6 +583,20 @@ impl SimWorld {
     // =========================================================================
     // 10-Phase Deterministic Pipeline Implementation
     // =========================================================================
+    /// Builds what movement keeps about the map (walls, labels and portal graphs of every radius
+    /// class), which the first tick otherwise builds: up to about half a second on a large map in a
+    /// dev build. For a host that sets up a match away from its frame loop.
+    ///
+    /// Changes no result: a world ticks alike whether this was called or not. Call it once every
+    /// starting unit is placed; what appears later is added on its tick.
+    ///
+    /// # Errors
+    /// The failure the first tick would have reported as a diagnostic.
+    pub fn prepare_movement(&mut self) -> Result<(), crate::movement::MovementInvariant> {
+        crate::movement::cleanroom::prepare_ahead(self)?;
+        Ok(())
+    }
+
     /// Phase 5: decides and integrates every unit's own motion (`movement::cleanroom`). A failure
     /// is reported as a diagnostic.
     /// Direct phase callers must establish `validate_transport_links` beforehand;

@@ -19,6 +19,7 @@ pub mod look;
 pub mod material;
 pub mod mesher;
 pub mod picking;
+pub mod prepared;
 pub mod theme_gpu;
 
 pub use decals::{load_map_decals, DecalLoadError, TerrainDecals};
@@ -41,16 +42,15 @@ pub use mesher::{
     RIM_DROP, RIM_WIDTH, WALL_FOOT_AO, WALL_JITTER_AMPLITUDE, WALL_ROW_SPACING,
 };
 pub use picking::{pick_terrain, TerrainHit};
-pub use theme_gpu::{
-    load_theme_texture_arrays, setup_theme_backdrop, setup_theme_lighting, ThemeGpuTextures,
+pub use prepared::{
+    ImageStore, ImageStream, KeptTextures, PreparedTerrain, StreamState, TerrainPlan,
 };
+pub use theme_gpu::{load_theme_texture_arrays, setup_theme_lighting, ThemeGpuTextures};
 
 use asset_baker::{TerrainTheme, TerrainThemeError};
-use bevy::pbr::{ExtendedMaterial, MaterialPlugin};
+use bevy::pbr::MaterialPlugin;
 use bevy::prelude::*;
 use bevy::render::mesh::MeshAabb;
-use bevy::render::render_asset::RenderAssetUsages;
-use bevy::render::render_resource::PrimitiveTopology;
 use sim_map::grid::{GameMap, MapCell};
 use sim_map::validation::CellRect;
 use std::path::Path;
@@ -349,74 +349,6 @@ pub fn spawn_terrain(
     .map(|_| ())
 }
 
-/// The terrain uniform of a spawned map: the theme's parameters, this map's macro-map offset
-/// (a presentation hash of its splat, plan `2026-12-16-map-look` D-3), the overlay flags (the
-/// given ones, or the theme's default) and the flags of the presentation `layers`.
-fn spawn_params(
-    theme: &TerrainTheme,
-    splat_image: &Image,
-    overlay_flags: Option<u32>,
-    layers: TerrainLayers,
-) -> TerrainParams {
-    let size = splat_image.texture_descriptor.size;
-    let mut params = TerrainParams::from_theme(theme, size.width, size.height);
-    params.macro_offset = material::macro_offset(
-        &splat_image.data,
-        theme.macro_map.as_ref().map_or(1.0, |m| m.period_units),
-    );
-    if let Some(flags) = overlay_flags {
-        params.overlay_flags = flags;
-    }
-    params.overlay_flags |= layers.overlay_flags();
-    params
-}
-
-/// Loads the theme's texture arrays, macro and detail maps and the decal textures of `decals`
-/// (the neutral set without), and adds them to `images`: albedo, normal, ORM, macro, detail,
-/// decal slots, decal table, decal albedo, decal normal.
-///
-/// # Errors
-/// [`TerrainThemeError`] if a required real texture cannot be loaded.
-fn add_theme_textures(
-    images: &mut Assets<Image>,
-    theme: &TerrainTheme,
-    decals: Option<&TerrainDecals>,
-    assets_dir: &Path,
-) -> Result<[Handle<Image>; 9], TerrainThemeError> {
-    let theme_textures = load_theme_texture_arrays(theme, assets_dir)?;
-    let decal_textures = decals::load_decal_textures(decals, assets_dir)?;
-    Ok([
-        theme_textures.albedo,
-        theme_textures.normal,
-        theme_textures.orm,
-        theme_textures.macro_map,
-        theme_textures.detail,
-        decal_textures.cells,
-        decal_textures.table,
-        decal_textures.albedo,
-        decal_textures.normal,
-    ]
-    .map(|image| images.add(image)))
-}
-
-/// Adds `map`'s field images: the given `splat` (made from the map by [`create_splat_image`]),
-/// the overlay from the map, a bare fog field, and a bare creep coverage of `creep_layers` look
-/// layers.
-fn add_field_images(
-    images: &mut Assets<Image>,
-    map: &GameMap,
-    splat: Image,
-    creep_layers: u32,
-) -> TerrainFieldImages {
-    let (width, height) = (map.width(), map.height());
-    TerrainFieldImages {
-        splat: images.add(splat),
-        overlay: images.add(create_overlay_image(map)),
-        fog_field: images.add(create_fog_field_image(width, height)),
-        creep_coverage: images.add(create_creep_coverage_image(width, height, creep_layers)),
-    }
-}
-
 /// Spawns terrain with optional explicit ownership for runtime reset and tab visibility.
 ///
 /// All chunks, the directional light and the backdrop become children of `owner`. The cliffs are
@@ -433,10 +365,6 @@ fn add_field_images(
 ///
 /// # Errors
 /// Returns [`TerrainThemeError`] if a required real texture cannot be loaded.
-#[expect(
-    clippy::cast_precision_loss,
-    reason = "map cell coordinates stay far below the range of f32 and i32"
-)]
 #[expect(
     clippy::too_many_arguments,
     reason = "each Bevy system parameter is a separate declared data dependency"
@@ -456,121 +384,16 @@ pub fn spawn_terrain_owned(
     layers: TerrainLayers,
     decals: Option<&TerrainDecals>,
 ) -> Result<Handle<Image>, TerrainThemeError> {
-    let width = map.width();
-    let height = map.height();
-
-    // 1. Load theme texture arrays and the decal layers with full CPU mip chains
-    let [albedo, normal, orm, macro_map, detail, decal_cells, decal_table, decal_albedo, decal_normal] =
-        add_theme_textures(images, theme, decals, assets_dir)?;
-
-    // 2. Generate the splat field image
-    let creep_layers = layers.creep_coverage_layers();
-    let splat_image = create_splat_image(&map);
-    // 3. Construct TerrainParams uniform
-    let mut params = spawn_params(theme, &splat_image, overlay_flags, layers);
-    if decals.is_some() {
-        params.overlay_flags |= OVERLAY_FLAG_DECALS;
-    }
-    let fields = add_field_images(images, &map, splat_image, creep_layers);
-
-    // 4. Construct extended material
-    let base_material = create_default_terrain_base_material();
-    let extension = TerrainExtension {
-        params,
-        albedo,
-        normal,
-        orm,
-        splat: fields.splat.clone(),
-        overlay: fields.overlay.clone(),
-        fog_of_war: layers.fog_of_war.unwrap_or(FogOfWarParams::CLEAR),
-        fog_field: fields.fog_field.clone(),
-        creep_looks: CREEP_LOOKS_BUFFER,
-        creep_coverage: fields.creep_coverage.clone(),
-        macro_map,
-        detail,
-        decal_cells,
-        decal_table,
-        decal_albedo,
-        decal_normal,
-    };
-    let mat_handle = materials.add(ExtendedMaterial {
-        base: base_material,
-        extension,
-    });
-
-    // 5. Build and spawn all terrain spatial chunks. The dual grid has `width + 1` columns and
-    // `height + 1` rows (dual cell `i` straddles cells `i - 1` and `i`), so the chunk grid is
-    // sized from those counts: on a side that is a multiple of `CHUNK_DUAL_CELLS` the last chunk
-    // holds only the final dual column or row, and `build_chunk_mesh` clips its cell range to
-    // nothing.
-    let cols = (width + 1).div_ceil(CHUNK_DUAL_CELLS);
-    let rows = (height + 1).div_ceil(CHUNK_DUAL_CELLS);
-
-    let mut scratch = MesherScratch::default();
-    let mut chunk_entries = Vec::with_capacity((cols * rows) as usize);
-
-    for chunk_y in 0..rows {
-        for chunk_x in 0..cols {
-            let mut mesh = Mesh::new(
-                PrimitiveTopology::TriangleList,
-                RenderAssetUsages::default(),
-            );
-            build_chunk_mesh(&map, cliff_shape, chunk_x, chunk_y, &mut scratch);
-            apply_scratch_to_mesh(&scratch, &mut mesh);
-
-            let aabb = mesh.compute_aabb();
-            let mesh_handle = meshes.add(mesh);
-
-            let mut ent = commands.spawn((
-                Mesh3d(mesh_handle.clone()),
-                MeshMaterial3d(mat_handle.clone()),
-                Transform::IDENTITY,
-                Visibility::default(),
-            ));
-            if let Some(aabb) = aabb {
-                ent.insert(aabb);
-            }
-            if let Some(parent) = owner {
-                ent.set_parent(parent);
-            }
-
-            chunk_entries.push(ChunkEntry {
-                entity: ent.id(),
-                mesh: mesh_handle,
-                dirty: false,
-                chunk_x,
-                chunk_y,
-            });
-        }
-    }
-
-    // 7. Setup lighting and void backdrop from theme
-    let backdrop = setup_theme_backdrop(
-        commands,
+    let (store, made) = ImageStore::new(images);
+    let plan = TerrainPlan {
         theme,
-        meshes,
-        std_materials,
-        images,
-        assets_dir,
-        Vec2::new(width as f32, height as f32),
-    )?;
-
-    if let Some(parent) = owner {
-        commands.entity(backdrop).set_parent(parent);
-    }
-    theme_gpu::setup_theme_lighting_owned(commands, theme, owner);
-
-    // 6. Insert resources
-    commands.insert_resource(TerrainState::with_cliff_shape(map, cliff_shape));
-    commands.insert_resource(TerrainChunks {
-        chunks: chunk_entries,
-        cols,
-        rows,
-    });
-    commands.insert_resource(TerrainMaterialHandle(mat_handle));
-    let fog_field = fields.fog_field.clone();
-    commands.insert_resource(fields);
-    commands.insert_resource(TerrainParamsState(params));
-
-    Ok(fog_field)
+        map,
+        cliff_shape,
+        overlay_flags,
+        layers,
+        decals,
+    };
+    let terrain = PreparedTerrain::prepare(plan, assets_dir, &mut KeptTextures::default(), &store)?;
+    made.add_to(images, usize::MAX);
+    Ok(terrain.spawn(commands, meshes, materials, std_materials, owner))
 }

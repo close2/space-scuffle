@@ -110,6 +110,7 @@ fn boot_from(directory: &std::path::Path, mode: ClientMode, scenario: &str) -> H
         .app
         .init_resource::<Modified>()
         .add_systems(Last, count_modified);
+    harness.finish_media();
     let mut frames = 0;
     while !ready(&harness) {
         harness.step(1);
