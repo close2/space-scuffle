@@ -110,6 +110,9 @@ SuiteCatalog(
         // Whole matches between scripted opponents (plan 2026-12-21-scripted-opponent); not yet
         // timed on CI, 166 s on the dev server.
         "opponent/match_tests": (class: Slow, shard: Some(3)),
+        // One of every structure raised on each two-player map with each start loadout: twelve
+        // matches at once, 45 s on the dev server.
+        "opponent/construction_tests": (class: Slow),
         // The clean-room ablation tests (plan 2026-12-20-cleanroom-movement §8.4, Amendment 14):
         // the development set's families played under two to three rules arms each.
         "sim_core/cleanroom_ablation_tests": (class: Slow),
