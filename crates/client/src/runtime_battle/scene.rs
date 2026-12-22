@@ -32,6 +32,7 @@ use crate::{LabState, LabTab, ResolvedAssetsRoot, SelectionState};
 use asset_baker::TerrainThemeError;
 use bevy::asset::{AssetLoadError, LoadState};
 use bevy::ecs::system::SystemParam;
+use bevy::pbr::NotShadowCaster;
 use bevy::prelude::*;
 use sim_core::movement::MovementInvariant;
 use sim_core::SimWorld;
@@ -730,6 +731,8 @@ fn spawn_map_object(
             MeshMaterial3d(visual.material.clone()),
             Transform::from_translation(position),
             Visibility::Visible,
+            // An additive billboard adds light, but the shadow maps would draw its whole quad.
+            NotShadowCaster,
         ))
         .set_parent(root);
 }

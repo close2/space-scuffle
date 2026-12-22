@@ -945,3 +945,27 @@ fn steady_map_objects_leave_their_materials_unmodified() -> TestResult {
     assert_eq!(app.world().resource::<ModifiedMaterials>().0, 0);
     Ok(())
 }
+
+/// Map objects are flat additive billboards: in the shadow maps their quads would fall on the
+/// ground as solid black squares.
+#[test]
+fn no_map_object_casts_a_shadow() -> TestResult {
+    use bevy::pbr::NotShadowCaster;
+    use bevy::prelude::*;
+    use client::runtime_battle::{MapObject, MapPresentation};
+    let mut app = runtime_scene_app()?;
+    app.update();
+    let casters: Vec<bool> = app
+        .world_mut()
+        .query_filtered::<Has<NotShadowCaster>, With<MapObject>>()
+        .iter(app.world())
+        .map(|not_a_caster| !not_a_caster)
+        .collect();
+    assert!(!casters.is_empty(), "the battle map has nodes and towers");
+    assert_eq!(
+        casters.len(),
+        app.world().resource::<MapPresentation>().objects.len()
+    );
+    assert_eq!(casters.iter().filter(|caster| **caster).count(), 0);
+    Ok(())
+}
