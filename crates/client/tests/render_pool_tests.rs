@@ -83,6 +83,7 @@ const DECOY_TICKS: u32 = 30;
 
 /// Steps until the battle is ready and its first snapshot is presented with its media loaded.
 fn ready(harness: &mut Harness) {
+    harness.finish_media();
     for _ in 0..READY_FRAMES {
         let world = harness.app.world();
         let registry = world.resource::<client::FlipbookRegistry>();

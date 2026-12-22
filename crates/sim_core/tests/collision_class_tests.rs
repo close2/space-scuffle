@@ -570,14 +570,14 @@ fn a5_contact_within_an_authored_class_equals_ground_contact() -> TestResult {
 }
 
 /// The scene of A-6: a melee chaser of class `chaser_x` (else ground) attacks an
-/// unarmed ground target; a friend of the chaser, of class `blocker_x` (else ground), stands on
+/// unarmed ground target; a friend of the chaser, of class `blocker_x` (else ground), stands idle on
 /// the chaser's bearing on the ring, or far away when `blocker` is false. Returns the chaser's
-/// trajectory.
+/// and the friend's trajectories.
 fn a6_scene(
     chaser_x: bool,
     blocker_x: bool,
     blocker: bool,
-) -> Result<Vec<SimVec2>, Box<dyn Error>> {
+) -> Result<(Vec<SimVec2>, Vec<SimVec2>), Box<dyn Error>> {
     let mut world = world(&format!("a6-{chaser_x}-{blocker_x}-{blocker}"))?;
     let (x, ground) = x_and_ground(&mut world)?;
     let weapon = melee_weapon(&world)?;
@@ -590,7 +590,7 @@ fn a6_scene(
     // The ring lies at the target's radius plus the chaser's plus the weapon's reach; the
     // blocker stands on it, on the chaser's bearing.
     let blocker_at = if blocker { (18.85, 20.0) } else { (50.0, 50.0) };
-    spawn(
+    let blocker = spawn(
         &mut world,
         if blocker_x { x } else { ground },
         0,
@@ -604,23 +604,31 @@ fn a6_scene(
             origin: sim_types::AttackOrigin::Explicit,
         },
     );
-    let rows = trajectories(&mut world, vec![order], &[chaser], 80)?;
-    Ok(column(&rows, 0))
+    let rows = trajectories(&mut world, vec![order], &[chaser, blocker], 80)?;
+    Ok((column(&rows, 0), column(&rows, 1)))
 }
 
-/// A-6: a chaser's attack ring is blocked by bodies of its class only.
+/// A-6: a chaser's attack ring is taken by bodies of its class only. An idle friend that stands
+/// on it steps aside (so the chaser is no longer turned away from it, only the friend moves); a
+/// friend of another class is not even touched.
 #[test]
 fn a6_rings_are_blocked_only_by_the_chasers_class() -> TestResult {
     for chaser_x in [false, true] {
-        let free = a6_scene(chaser_x, chaser_x, false)?;
-        let foreign = a6_scene(chaser_x, !chaser_x, true)?;
-        let own = a6_scene(chaser_x, chaser_x, true)?;
+        let (free, _) = a6_scene(chaser_x, chaser_x, false)?;
+        let (foreign, untouched) = a6_scene(chaser_x, !chaser_x, true)?;
+        let (_, aside) = a6_scene(chaser_x, chaser_x, true)?;
         assert_eq!(
             foreign, free,
             "chaser x {chaser_x}: a body of another class does not block the ring"
         );
+        assert_eq!(
+            untouched.first(),
+            untouched.last(),
+            "chaser x {chaser_x}: nor does it make way"
+        );
         assert_ne!(
-            own, free,
+            aside.first(),
+            aside.last(),
             "chaser x {chaser_x}: a body of its own class does"
         );
     }

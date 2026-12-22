@@ -36,6 +36,7 @@
 
 use super::memory::CleanroomMode;
 use super::CleanroomError;
+use crate::entity::WeaponPhase;
 use crate::movement::{collision_class_of, MovementLayer};
 use crate::world::SimWorld;
 use sim_types::{CollisionClass, EntityId, PlayerId, SimScalar, SimVec2, UnitOrder};
@@ -90,6 +91,10 @@ pub struct SnapshotBody {
     pub group: u32,
     /// Whether it arrived at its last travel goal and has had no order since.
     pub arrived: bool,
+    /// Whether it steps aside for a moving friend (`super::give_way`): it has nothing to do, is
+    /// free to be moved and has not been giving way for too long. The tick clears it for a unit
+    /// that decides to do anything but stand.
+    pub gives_way: bool,
 }
 
 /// The previous-tick snapshot of every colliding unit, sorted by id.
@@ -199,5 +204,10 @@ fn body_of(world: &SimWorld, entity: &crate::Entity) -> Result<SnapshotBody, Cle
         trap_ticks_left: memory.trap.ticks_left,
         group: memory.group,
         arrived: memory.arrived,
+        gives_way: entity.stands_idle()
+            && entity.weapon_phase == WeaponPhase::Ready
+            && entity.current_target.is_none()
+            && !entity.cannot_be_pushed()
+            && memory.give_way.willing(),
     })
 }

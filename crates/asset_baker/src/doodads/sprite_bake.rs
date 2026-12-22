@@ -34,7 +34,7 @@ use super::decal_bake::{
 use super::{DoodadCatalog, DoodadError, DoodadTheme};
 use crate::ledger::{sha256_hex, LedgerRecord};
 use crate::provenance::MediaSource;
-use crate::terrain_texture::{linear_to_srgb, srgb_bytes_to_linear, Rgba8Image};
+use crate::terrain_texture::{linear_to_srgb_byte, srgb_bytes_to_linear, Rgba8Image};
 use image::Rgba;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -228,7 +228,7 @@ fn downsample_premultiplied(img: &Rgba8Image) -> Rgba8Image {
         let a = sum[3] / 4.0;
         let rgb = |c: usize| {
             if sum[3] > 0.0 {
-                to_byte(linear_to_srgb(sum[c] / sum[3]))
+                linear_to_srgb_byte(sum[c] / sum[3])
             } else {
                 0
             }

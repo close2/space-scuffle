@@ -52,6 +52,7 @@ use crate::bubble_shader::{AtlasOrigin, AtlasSource, FlipbookRegistry, ModeAtlas
 use crate::media_budget::{
     AtlasFootprint, MediaBudget, MediaBudgetError, TierChoice, UploadFootprint,
 };
+use crate::parallel::{load_workers, map_in_parallel};
 use asset_baker::{
     gpu_media::{has_gpu_media, read_unit_gpu_media, GpuMediaError, UnitGpuMediaFiles},
     gpu_texture::ktx2_file::{self, TextureArray},
@@ -86,7 +87,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, Ordering},
-        Arc, Mutex, PoisonError,
+        Arc,
     },
 };
 
@@ -177,6 +178,9 @@ pub enum ClientMediaError {
     /// atlas's mip chain.
     #[error("the media working set cannot be made resident: {0}")]
     Budget(#[from] MediaBudgetError),
+    /// The threads reading a loading match's atlases ended before all were read.
+    #[error("reading the match's atlases stopped before all were read")]
+    ReadingStopped,
     /// The smog presentation could not start or continue.
     #[error(transparent)]
     Smog(#[from] crate::smog::SmogError),
@@ -235,6 +239,8 @@ pub struct ClientMediaStatus {
     concept: Entry,
     failure: Option<ClientMediaError>,
     failure_text: Option<String>,
+    /// Whether the bundle was refused as a whole at admission, so that no match can be shown.
+    unusable: bool,
     summary: String,
     /// The admission summary, to which a working set's tier line is appended.
     base_summary: String,
@@ -244,7 +250,8 @@ pub struct ClientMediaStatus {
 }
 
 impl ClientMediaStatus {
-    /// First fatal request error, retained until this asset bundle is replaced.
+    /// First fatal request error, retained until the match it stopped is left for the setup screen
+    /// (`forget_match_failure`).
     #[must_use]
     pub fn failure(&self) -> Option<&ClientMediaError> {
         self.failure.as_ref()
@@ -295,8 +302,10 @@ impl ClientMediaStatus {
     /// atlas is resident and bound, and `Ok(false)` when the identity is admitted but its atlas is
     /// not resident because no working set applied so far includes it: a unit of a faction new to
     /// the session, which the residency requests on its next run
-    /// ([`apply_media_residency_system`]). Until then the unit is drawn with no flipbook frame;
-    /// no other art is drawn in its place (charter §1.2). Allocates nothing when resident.
+    /// ([`apply_media_residency_system`]), or one whose atlas is still being read in the first
+    /// seconds of a match ([`Self::begin_working_set`]). Until then the unit is drawn with no
+    /// flipbook frame; no other art is drawn in its place (charter §1.2). Allocates nothing when
+    /// resident.
     ///
     /// # Errors
     /// As [`Self::require`], and [`ClientMediaError::NotResident`] for an identity the applied
@@ -309,17 +318,27 @@ impl ClientMediaStatus {
     ) -> Result<bool, ClientMediaError> {
         match self.require(registry, unit_type, action) {
             Ok(()) => Ok(true),
-            Err(ClientMediaError::NotResident { .. })
-                if !self
-                    .residency
-                    .applied
-                    .as_ref()
-                    .is_some_and(|set| set.contains(unit_type)) =>
-            {
-                Ok(false)
-            }
+            Err(ClientMediaError::NotResident { .. }) if self.is_awaited(unit_type) => Ok(false),
             Err(error) => Err(error),
         }
+    }
+
+    /// Whether `unit_type`'s atlas is on its way: no applied working set includes it yet, or it is
+    /// still being read for the one that does.
+    fn is_awaited(&self, unit_type: UnitTypeId) -> bool {
+        let applied = self.residency.applied.as_ref();
+        if !applied.is_some_and(|set| set.contains(unit_type)) {
+            return true;
+        }
+        let (Some(reading), Some(entry)) = (&self.residency.reading, self.entries.get(&unit_type))
+        else {
+            return false;
+        };
+        let own = entry.admission.as_ref().ok().map(|admitted| &admitted.key);
+        let composed = entry.companion.as_ref().map(|companion| &companion.key);
+        own.into_iter()
+            .chain(composed)
+            .any(|key| reading.awaits(key))
     }
 
     /// Validates the exact registered pair and explicitly authored requested action.
@@ -514,6 +533,16 @@ impl ClientMediaStatus {
         budget.choose(&self.working_set_uploads(set))
     }
 
+    /// Forgets a failure that stopped a match, when the player leaves that match: another one may
+    /// not need what failed, and reports it again if it does. A bundle refused at admission stays
+    /// refused, and the client still exits with an error.
+    pub(crate) fn forget_match_failure(&mut self) {
+        if !self.unusable {
+            self.failure = None;
+            self.failure_text = None;
+        }
+    }
+
     /// Records the first failure; later systems must not hide or replace its cause.
     pub fn record_failure(&mut self, error: ClientMediaError) {
         self.policy.failed.store(true, Ordering::Release);
@@ -635,7 +664,7 @@ pub fn load_registry(
         .archetypes()
         .map(|archetype| archetype.slug.as_str())
         .collect();
-    let prepared = atlases.prepare_catalog(directory, slugs, device.limits);
+    let prepared = atlases.prepare_catalog(directory, slugs, device);
     let concept_digest = concept_media.as_ref().ok().and_then(|media| {
         let audit = &media.audit;
         audit
@@ -653,14 +682,8 @@ pub fn load_registry(
     );
     let mut entries = BTreeMap::new();
     for (archetype, media) in catalog.archetypes().zip(prepared) {
-        let media = atlases.admit_prepared(
-            directory,
-            &archetype.slug,
-            media,
-            device,
-            concept_digest.as_deref(),
-            images,
-        );
+        let media =
+            atlases.admit_prepared(&archetype.slug, media, concept_digest.as_deref(), images);
         let mut entry = register(
             directory,
             &archetype.slug,
@@ -713,6 +736,7 @@ pub fn load_registry(
         concept,
         failure: None,
         failure_text: None,
+        unusable: false,
         base_summary: summary.clone(),
         summary,
         policy,
@@ -724,6 +748,7 @@ pub fn load_registry(
     if let Err(error) = placeholders {
         status.record_failure(error);
     }
+    status.unusable = status.failure.is_some();
     (registry, status)
 }
 
@@ -883,8 +908,8 @@ impl SharedAtlases {
         concept_digest: Option<&str>,
         images: &mut Assets<Image>,
     ) -> Result<AdmittedMedia, MediaLoadError> {
-        let prepared = prepare_read(directory, slug, device.limits);
-        self.admit_prepared(directory, slug, prepared, device, concept_digest, images)
+        let prepared = prepare_read(directory, slug, device);
+        self.admit_prepared(slug, prepared, concept_digest, images)
     }
 
     /// Admits `slug` from `prepared` exactly as [`Self::admit`] would from its files: an
@@ -897,15 +922,13 @@ impl SharedAtlases {
     /// As [`Self::admit`].
     fn admit_prepared(
         &mut self,
-        directory: &Path,
         slug: &str,
         prepared: PreparedMedia,
-        device: MediaDevice,
         concept_digest: Option<&str>,
         images: &mut Assets<Image>,
     ) -> Result<AdmittedMedia, MediaLoadError> {
         let media = match prepared {
-            PreparedMedia::Gpu => return admit_gpu(directory, slug, device, concept_digest),
+            PreparedMedia::Gpu(checked) => return Ok(admit_gpu(slug, (*checked)?, concept_digest)),
             PreparedMedia::Decoded(media) => media?,
             PreparedMedia::Read(files) => {
                 let files = files?;
@@ -962,17 +985,17 @@ impl SharedAtlases {
         &self,
         directory: &'a Path,
         slugs: Vec<&'a str>,
-        limits: Option<TextureLimits>,
+        device: MediaDevice,
     ) -> Box<dyn Iterator<Item = PreparedMedia> + 'a> {
         match self.pixels {
             AtlasPixels::Upload => Box::new(
-                self.prepare_in_parallel(directory, &slugs, limits, decode_workers())
+                self.prepare_in_parallel(directory, &slugs, device, load_workers())
                     .into_iter(),
             ),
             AtlasPixels::DescriptorOnly => Box::new(
                 slugs
                     .into_iter()
-                    .map(move |slug| prepare_read(directory, slug, limits)),
+                    .map(move |slug| prepare_read(directory, slug, device)),
             ),
         }
     }
@@ -997,11 +1020,11 @@ impl SharedAtlases {
         &self,
         directory: &Path,
         slugs: &[&str],
-        limits: Option<TextureLimits>,
+        device: MediaDevice,
         workers: NonZeroUsize,
     ) -> Vec<PreparedMedia> {
         let read = map_in_parallel(slugs.to_vec(), workers, |slug| {
-            prepare_read(directory, slug, limits)
+            prepare_read(directory, slug, device)
         });
         let mut keys: BTreeSet<_> = self.by_png.keys().cloned().collect();
         let mut decodes = Vec::new();
@@ -1039,108 +1062,63 @@ fn atlas_key(png_digest: &str, metadata: &FlipbookAtlasMeta) -> (String, u32, u3
 /// One identity's media made ready ahead of admission (see
 /// [`SharedAtlases::prepare_in_parallel`]).
 enum PreparedMedia {
-    /// The identity ships a GPU file, which admission reads and checks itself ([`admit_gpu`]);
-    /// nothing is decoded ahead of it.
-    Gpu,
+    /// The identity's GPU file and companion as read and checked ([`check_gpu`]), or why they are
+    /// refused.
+    Gpu(Box<Result<CheckedGpuMedia, MediaLoadError>>),
     /// The identity's files as read and checked, or why they could not be; not decoded.
     Read(Result<UnitMediaFiles, MediaLoadError>),
     /// The decode of the identity's PNG, which no earlier identity shares.
     Decoded(Result<LoadedUnitMedia, MediaLoadError>),
 }
 
-/// What admission needs read ahead for `slug` in `directory`: [`PreparedMedia::Gpu`] when it
-/// ships a GPU file, else its PNG master's files as read and checked ([`read_unit_media`] with
-/// `limits`), after refusing a companion beside a PNG-only identity (see
+/// What admission needs read ahead for `slug` in `directory`: its GPU file as checked for
+/// `device` ([`check_gpu`]) when it ships one, else its PNG master's files as read and checked
+/// ([`read_unit_media`]), after refusing a companion beside a PNG-only identity (see
 /// [`companion::refuse_png_companion`]).
-fn prepare_read(directory: &Path, slug: &str, limits: Option<TextureLimits>) -> PreparedMedia {
+fn prepare_read(directory: &Path, slug: &str, device: MediaDevice) -> PreparedMedia {
     match has_gpu_media(directory, slug) {
-        Ok(true) => PreparedMedia::Gpu,
+        Ok(true) => PreparedMedia::Gpu(Box::new(check_gpu(directory, slug, device))),
         Ok(false) => PreparedMedia::Read(
             companion::refuse_png_companion(directory, slug)
-                .and_then(|()| read_unit_media(directory, slug, limits)),
+                .and_then(|()| read_unit_media(directory, slug, device.limits)),
         ),
         Err(error) => PreparedMedia::Read(Err(error)),
     }
 }
 
-/// The most threads that decode atlases at startup. Decoding is CPU-bound; the development
-/// server gives this project 16 CPUs, and eight leave half of them to the jobs running beside
-/// a GPU test child (other agents' builds and CPU tests).
-const MAX_DECODE_WORKERS: usize = 8;
+/// An identity's GPU file as read and checked, and its damaged companion if it ships one.
+type CheckedGpuMedia = (UnitGpuMediaFiles, Option<companion::AdmittedCompanion>);
 
-/// The threads that decode atlases at startup: the host's available parallelism, at most
-/// [`MAX_DECODE_WORKERS`], and one when the host cannot say.
-fn decode_workers() -> NonZeroUsize {
-    std::thread::available_parallelism().map_or(NonZeroUsize::MIN, |available| {
-        NonZeroUsize::new(available.get().min(MAX_DECODE_WORKERS)).unwrap_or(NonZeroUsize::MIN)
-    })
-}
-
-/// Applies `work` to every item on up to `workers` scoped threads, each taking the next item
-/// when it is free, and returns the results in the items' order whatever order they finish in.
-/// A panic in `work` is resumed on the calling thread.
-fn map_in_parallel<T: Send, R: Send>(
-    items: Vec<T>,
-    workers: NonZeroUsize,
-    work: impl Fn(T) -> R + Sync,
-) -> Vec<R> {
-    let count = items.len();
-    let queue = Mutex::new(items.into_iter().enumerate());
-    let mut slots: Vec<Option<R>> = std::iter::repeat_with(|| None).take(count).collect();
-    std::thread::scope(|scope| {
-        let threads: Vec<_> = (0..workers.get().min(count))
-            .map(|_| {
-                scope.spawn(|| {
-                    let mut done = Vec::new();
-                    loop {
-                        // A poisoned queue only means another worker panicked; its panic is
-                        // resumed below, and the iterator itself is intact.
-                        let next = queue.lock().unwrap_or_else(PoisonError::into_inner).next();
-                        let Some((index, item)) = next else {
-                            break done;
-                        };
-                        done.push((index, work(item)));
-                    }
-                })
-            })
-            .collect();
-        for thread in threads {
-            match thread.join() {
-                Ok(done) => {
-                    for (index, result) in done {
-                        slots[index] = Some(result);
-                    }
-                }
-                Err(panic) => std::panic::resume_unwind(panic),
-            }
-        }
-    });
-    // Every item was taken by exactly one worker, so every slot is filled.
-    slots.into_iter().flatten().collect()
-}
-
-/// Admits `slug` from its GPU file alone (see the module docs): the manifest, provenance record
-/// and KTX2 header are read and checked, and nothing is uploaded ([`residency`] uploads it when
-/// a working set needs it).
+/// Reads and checks `slug`'s GPU file (its manifest, provenance record and KTX2 header, see the
+/// module docs) and its companion; no level is read.
 ///
 /// # Errors
 /// The read and check failures of [`read_unit_gpu_media`]; [`GpuMediaError::NoBlockCompression`]
 /// for a BC7 file on a device without BC.
-fn admit_gpu(
+fn check_gpu(
     directory: &Path,
     slug: &str,
     device: MediaDevice,
-    concept_digest: Option<&str>,
-) -> Result<AdmittedMedia, MediaLoadError> {
+) -> Result<CheckedGpuMedia, MediaLoadError> {
     let files = read_gpu_files(directory, slug, device)?;
     let companion = companion::admit_companion(directory, slug, &files, device.limits)?;
-    Ok(AdmittedMedia {
+    Ok((files, companion))
+}
+
+/// Admits `slug` from its GPU file alone, `checked` by [`check_gpu`]; nothing is uploaded
+/// ([`residency`] uploads it when a working set needs it).
+fn admit_gpu(
+    slug: &str,
+    (files, companion): CheckedGpuMedia,
+    concept_digest: Option<&str>,
+) -> AdmittedMedia {
+    AdmittedMedia {
         audit: MediaAuditRecord::loaded_gpu(slug, &files, concept_digest),
         upload: gpu_upload(slug, &files),
         metadata: files.manifest.metadata,
         uploaded: None,
         companion,
-    })
+    }
 }
 
 /// The upload key and GPU footprint of `atlas`, decoded from a PNG with BLAKE3 digest `digest`:
@@ -1867,17 +1845,11 @@ mod tests {
                 ),
                 &images,
             )?];
-            let prepared = atlases.prepare_in_parallel(dir.path(), &slugs, None, workers);
+            let prepared =
+                atlases.prepare_in_parallel(dir.path(), &slugs, MediaDevice::CPU_ONLY, workers);
             assert_eq!(prepared.len(), slugs.len());
             for (slug, media) in slugs.into_iter().zip(prepared) {
-                let admitted = atlases.admit_prepared(
-                    dir.path(),
-                    slug,
-                    media,
-                    MediaDevice::CPU_ONLY,
-                    Some("digest"),
-                    &mut images,
-                );
+                let admitted = atlases.admit_prepared(slug, media, Some("digest"), &mut images);
                 actual.push(admitted_view(admitted, &images)?);
             }
             assert_eq!(actual, expected, "{workers} workers");
@@ -1955,23 +1927,6 @@ mod tests {
         assert_eq!(
             gpu_texture_array(&bc7).texture_descriptor.format,
             TextureFormat::Bc7RgbaUnormSrgb
-        );
-    }
-
-    #[test]
-    fn map_in_parallel_keeps_the_items_order() {
-        let items: Vec<u64> = (0..100).collect();
-        for workers in [1, 4, 200] {
-            let workers = NonZeroUsize::new(workers).unwrap_or(NonZeroUsize::MIN);
-            let squares = map_in_parallel(items.clone(), workers, |item| item * item);
-            assert_eq!(
-                squares,
-                items.iter().map(|item| item * item).collect::<Vec<_>>()
-            );
-        }
-        assert_eq!(
-            map_in_parallel(Vec::<u8>::new(), NonZeroUsize::MIN, |item| item),
-            Vec::<u8>::new()
         );
     }
 }

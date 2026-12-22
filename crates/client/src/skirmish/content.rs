@@ -78,6 +78,8 @@ pub struct MapChoice {
     pub title: String,
     /// Description from the map's metadata.
     pub description: String,
+    /// Slug of the terrain theme it is drawn with.
+    pub theme: String,
     /// Width and height in cells.
     pub size: (u32, u32),
     /// Player slots with a start position, ascending; at least [`SKIRMISH_PLAYERS`].
@@ -303,6 +305,7 @@ fn read_map(
         path: path.to_owned(),
         title: document.metadata.title,
         description: document.metadata.description,
+        theme: document.metadata.theme,
         size: (document.width, document.height),
         start_slots,
     })

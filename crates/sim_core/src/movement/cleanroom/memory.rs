@@ -132,6 +132,16 @@ pub struct Standing {
     pub since: u32,
 }
 
+/// How long an idle unit has been giving way to moving friends (`super::give_way`): it steps
+/// aside for a bounded time, then refuses for a while, so nothing walks it across the map.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct GiveWay {
+    /// Ticks it gave way, less one for each tick since in which it did not.
+    pub given: u16,
+    /// Ticks left in which it refuses to give way; 0 when it gives way.
+    pub refusing: u16,
+}
+
 /// The clean-room state a unit carries between ticks; hashed (since schema 98).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct CleanroomMemory {
@@ -173,6 +183,9 @@ pub struct CleanroomMemory {
     /// Where the unit stands and since when; `None` before its first tick as a body and while it
     /// passes through units (a ghost meets nobody, so it arrives when it becomes a body again).
     pub standing: Option<Standing>,
+    /// How long the unit has been giving way to moving friends; the default for a unit that is
+    /// not idle.
+    pub give_way: GiveWay,
 }
 
 impl CleanroomMemory {
@@ -218,6 +231,7 @@ mod tests {
         assert!(memory.place.is_none());
         assert!(memory.yielding.is_none());
         assert!(memory.standing.is_none());
+        assert_eq!(memory.give_way, GiveWay::default());
     }
 
     #[test]

@@ -127,6 +127,7 @@ pub fn boot_on_gpu_from(assets: &Path, scenario: &str, size: UVec2, mode: Client
 
 /// Steps until the battle is ready, with its media loaded and its first snapshot drawn.
 pub fn ready(harness: &mut Harness) {
+    harness.finish_media();
     for _ in 0..READY_FRAMES {
         let world = harness.app.world();
         let registry = world.resource::<client::FlipbookRegistry>();

@@ -280,7 +280,8 @@ pub(crate) struct MovementWorkspace {
     /// start of the movement phase and retained, so steady state allocates nothing. Not hashed:
     /// a function of hashed state.
     pub(crate) cleanroom_snapshot: cleanroom::snapshot::CleanroomSnapshot,
-    /// The route layer and true walls, built on the first tick, and the per-tick scratch (plan
+    /// The route layer and true walls, built on the first tick or ahead of it
+    /// (`SimWorld::prepare_movement`), and the per-tick scratch (plan
     /// `2026-12-20-cleanroom-movement` WP-C5). Not hashed (`cleanroom::tick`, A9-6).
     pub(crate) cleanroom: cleanroom::tick::CleanroomWorkspace,
 }

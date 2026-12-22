@@ -22,8 +22,6 @@
     clippy::cast_precision_loss
 )]
 
-use bevy::input::mouse::MouseButtonInput;
-use bevy::input::ButtonState;
 use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts};
 use client::battle_hud::catalog::CommandCatalog;
@@ -1089,30 +1087,6 @@ fn fail_simulation(harness: &mut Harness) {
     harness.app.update();
 }
 
-/// [`Harness::click`], without the check that fails a test on a battle failure.
-fn click_during_failure(harness: &mut Harness, position: Vec2) {
-    let window = harness.window();
-    let world = harness.app.world_mut();
-    world
-        .query::<&mut Window>()
-        .single_mut(world)
-        .set_cursor_position(Some(position));
-    world.send_event(CursorMoved {
-        window,
-        position,
-        delta: None,
-    });
-    harness.app.update();
-    for state in [ButtonState::Pressed, ButtonState::Released] {
-        harness.app.world_mut().send_event(MouseButtonInput {
-            button: MouseButton::Left,
-            state,
-            window,
-        });
-        harness.app.update();
-    }
-}
-
 #[test]
 fn a_presentation_failure_is_visible_without_the_inspector() {
     let mut harness = skirmish();
@@ -1132,6 +1106,10 @@ fn a_presentation_failure_is_visible_without_the_inspector() {
     let geometry = hud(&harness);
     let banner = geometry.failure.expect("the failure must be shown");
     assert_eq!(geometry.reset, None, "resetting cannot repair media");
+    assert!(
+        geometry.failure_setup.is_some(),
+        "but another match may work"
+    );
     let world = harness.app.world().resource::<UiGeometry>().world.unwrap();
     assert!(
         !banner.intersects(world),
@@ -1195,7 +1173,7 @@ fn a_failed_battle_offers_a_reset_that_recovers_it() {
     );
     assert!(hud(&harness).pause.is_some(), "the bar stays on screen");
 
-    click_during_failure(&mut harness, reset);
+    harness.click_during_failure(reset);
     for _ in 0..8 {
         harness.app.update();
     }

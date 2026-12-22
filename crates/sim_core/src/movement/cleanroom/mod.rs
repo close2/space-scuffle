@@ -23,6 +23,7 @@
 //!   melee engagement fields (places, rounds, standing rows) and the seek decision;
 //! - [`steer`] (WP-C5), layer 3; [`contact`] (WP-C5), layers 4 and 5; [`neighbours`], the
 //!   bucket grid both scan with;
+//! - [`give_way`]: idle friends step aside for a moving friend, between steering and contact;
 //! - [`locomotion`] (WP-C6): the body's limits on the committed velocity (B-92's lateral bound,
 //!   acceleration and deceleration, the `turn_before_move` gate).
 //!
@@ -44,6 +45,7 @@ pub mod contact;
 pub mod engagement;
 pub mod fixed;
 pub mod fronts;
+pub mod give_way;
 pub(crate) mod intent;
 pub mod locomotion;
 pub mod memory;
@@ -56,7 +58,7 @@ pub mod snapshot;
 pub mod steer;
 pub(crate) mod tick;
 
-pub(crate) use tick::{resolve_contact, step};
+pub(crate) use tick::{prepare_ahead, resolve_contact, step};
 
 use sim_types::EntityId;
 use thiserror::Error;

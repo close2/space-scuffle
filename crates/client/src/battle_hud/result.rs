@@ -9,10 +9,9 @@
 //! CollectIntent        battle_result_system, after the panels and before the world is measured
 //! PreparePresentation  refresh_result_screen, after refresh_hud_model
 //! ```
-//! `Play again` says `Loading…` for [`LOADING_FRAMES`], because the load stops the frame loop for
-//! seconds, and then asks for the reset the failure banner asks for, so
-//! [`manage_battle_scene`](crate::runtime_battle::manage_battle_scene) commits a new generation and
-//! every per-session buffer resets on it. This screen needs no reset of its own, because it is
+//! `Play again` asks [`MatchLoad`] for another match of the same definition. It loads in the
+//! background, under the loading screen, and is committed as a new generation, on which every
+//! per-session buffer resets. This screen needs no reset of its own, because it is
 //! derived on each frame from the presented snapshot, and a new session presents a match in
 //! progress. `Match setup` asks [`SkirmishSetup`] for the setup screen, which ends the match.
 //!
@@ -38,8 +37,8 @@ use super::model::{clock_seconds, write_clock, HudModel};
 use super::panels::visible;
 use super::HudGeometry;
 use crate::battle_pipeline::session::BattleSession;
-use crate::lab_ui::LabState;
-use crate::skirmish::{SkirmishSetup, LOADING_FRAMES};
+use crate::runtime_battle::MatchLoad;
+use crate::skirmish::SkirmishSetup;
 
 /// Width of the result window, in egui points.
 pub const RESULT_WINDOW_WIDTH: f32 = 240.0;
@@ -220,32 +219,20 @@ enum ResultChoice {
 pub fn battle_result_system(
     mut contexts: EguiContexts<'_, '_>,
     screen: Res<'_, ResultScreen>,
-    mut lab: ResMut<'_, LabState>,
+    mut load: ResMut<'_, MatchLoad>,
     mut setup: ResMut<'_, SkirmishSetup>,
     mut geometry: ResMut<'_, HudGeometry>,
     mut exit: EventWriter<'_, AppExit>,
-    mut loading: Local<'_, Option<u8>>,
 ) {
     let (Some(verdict), None) = (screen.verdict(), geometry.failure) else {
-        *loading = None;
         return;
     };
     // `lab_ui_system` reports a live window without a context.
     let Some(ctx) = contexts.try_ctx_mut() else {
         return;
     };
-    let line = screen.length_line();
-    let choice = draw_result_window(ctx, verdict, line, loading.is_some(), &mut geometry);
-    if let Some(frames) = &mut *loading {
-        *frames += 1;
-        if *frames >= LOADING_FRAMES {
-            *loading = None;
-            lab.battle_reset_requested = true;
-        }
-        return;
-    }
-    match choice {
-        Some(ResultChoice::PlayAgain) => *loading = Some(0),
+    match draw_result_window(ctx, verdict, screen.length_line(), &mut geometry) {
+        Some(ResultChoice::PlayAgain) => load.request_rematch(),
         Some(ResultChoice::Setup) => setup.request_open(),
         Some(ResultChoice::Exit) => {
             exit.send(AppExit::Success);
@@ -254,13 +241,11 @@ pub fn battle_result_system(
     }
 }
 
-/// Draws the window in the middle of the world rectangle, and returns what was pressed. While the
-/// next match is `loading` its buttons take no press.
+/// Draws the window in the middle of the world rectangle, and returns what was pressed.
 fn draw_result_window(
     ctx: &egui::Context,
     verdict: ViewerResult,
     length_line: &str,
-    loading: bool,
     geometry: &mut HudGeometry,
 ) -> Option<ResultChoice> {
     let mut choice = None;
@@ -284,18 +269,17 @@ fn draw_result_window(
                 }
                 ui.add_space(8.0);
                 let button = |words| egui::Button::new(words).min_size(BUTTON_SIZE);
-                let words = if loading { "Loading…" } else { "Play again" };
-                let again = ui.add_enabled(!loading, button(words));
+                let again = ui.add(button("Play again"));
                 geometry.play_again = visible(&again, ui.clip_rect());
                 if again.clicked() {
                     choice = Some(ResultChoice::PlayAgain);
                 }
-                let setup = ui.add_enabled(!loading, button("Match setup"));
+                let setup = ui.add(button("Match setup"));
                 geometry.setup = visible(&setup, ui.clip_rect());
                 if setup.clicked() {
                     choice = Some(ResultChoice::Setup);
                 }
-                let exit = ui.add_enabled(!loading, button("Exit"));
+                let exit = ui.add(button("Exit"));
                 geometry.exit = visible(&exit, ui.clip_rect());
                 if exit.clicked() {
                     choice = Some(ResultChoice::Exit);

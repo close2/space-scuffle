@@ -35,6 +35,7 @@ pub mod material;
 
 pub use material::{DoodadMaterial, DoodadParams, DOODAD_FLAG_FOG_OF_WAR, DOODAD_SHADER_PATH};
 
+use crate::parallel::{load_workers, map_in_parallel};
 use crate::terrain::{DecalLoadError, FogOfWarParams};
 use asset_baker::doodads::decor::{load_sidecar, resolve_sprites, SpriteInstance, SpriteLayout};
 use asset_baker::doodads::site::DecorSite;
@@ -118,28 +119,43 @@ pub fn load_sprite_array(
     theme: &DoodadTheme,
     assets_dir: &Path,
 ) -> Result<(Image, Vec<AlphaBounds>), TerrainThemeError> {
-    let layers = theme.sprite_layers();
+    let paths: Vec<_> = theme
+        .sprite_layers()
+        .iter()
+        .map(|layer| assets_dir.join(theme.sprite_path(&layer.look.slug)))
+        .collect();
+    let layers = paths.len();
     let mut data = Vec::new();
-    let mut bounds = Vec::with_capacity(layers.len());
-    for layer in &layers {
-        let path = assets_dir.join(theme.sprite_path(&layer.look.slug));
-        let base = crate::terrain::theme_gpu::decode_required(&path)?;
-        if base.dimensions() != (SPRITE_TEXTURE_SIZE, SPRITE_TEXTURE_SIZE) {
-            return Err(TerrainThemeError::Image(format!(
-                "{}: {}x{} is not the sprite size {SPRITE_TEXTURE_SIZE}x{SPRITE_TEXTURE_SIZE}",
-                path.display(),
-                base.width(),
-                base.height()
-            )));
-        }
-        bounds.push(alpha_bounds(&base).ok_or_else(|| {
-            TerrainThemeError::Image(format!("{}: no covered texel", path.display()))
-        })?);
-        for level in sprite_mip_chain(&base) {
-            data.extend_from_slice(level.as_raw());
-        }
+    let mut bounds = Vec::with_capacity(layers);
+    for layer in map_in_parallel(paths, load_workers(), |path| load_sprite_layer(&path)) {
+        let (covered, chain) = layer?;
+        bounds.push(covered);
+        data.extend_from_slice(&chain);
     }
-    Ok((sprite_array_image(data, layers.len()), bounds))
+    Ok((sprite_array_image(data, layers), bounds))
+}
+
+/// The covered rectangle and the packed mip chain of the baked sprite at `path`.
+///
+/// # Errors
+/// Those of [`load_sprite_array`].
+fn load_sprite_layer(path: &Path) -> Result<(AlphaBounds, Vec<u8>), TerrainThemeError> {
+    let base = crate::terrain::theme_gpu::decode_required(path)?;
+    if base.dimensions() != (SPRITE_TEXTURE_SIZE, SPRITE_TEXTURE_SIZE) {
+        return Err(TerrainThemeError::Image(format!(
+            "{}: {}x{} is not the sprite size {SPRITE_TEXTURE_SIZE}x{SPRITE_TEXTURE_SIZE}",
+            path.display(),
+            base.width(),
+            base.height()
+        )));
+    }
+    let covered = alpha_bounds(&base)
+        .ok_or_else(|| TerrainThemeError::Image(format!("{}: no covered texel", path.display())))?;
+    let mut chain = Vec::new();
+    for level in sprite_mip_chain(&base) {
+        chain.extend_from_slice(level.as_raw());
+    }
+    Ok((covered, chain))
 }
 
 /// The `Rgba8UnormSrgb` array image of `layers` stacked layers whose mip chains (down to 1×1)
@@ -304,13 +320,11 @@ pub fn build_doodad_mesh(
     (mesh, aabb)
 }
 
-/// What [`spawn_doodads`] needs besides the sprites: the map, the assets and the terrain's
+/// What [`spawn_doodads`] needs besides the sprites: the map and the terrain's
 /// shared fog field and look.
 pub struct DoodadSpawn<'a> {
     /// The map the sprites stand on (ground heights, cover size).
     pub map: &'a GameMap,
-    /// The asset root holding the baked sprite layers.
-    pub assets_dir: &'a Path,
     /// The terrain's fog field ([`crate::terrain::TerrainFieldImages::fog_field`]).
     pub fog_field: Handle<Image>,
     /// The fog of war's look when the battle shades the fog, else `None`.
@@ -319,7 +333,8 @@ pub struct DoodadSpawn<'a> {
     pub owner: Option<Entity>,
 }
 
-/// Spawns the [`DoodadField`] of `doodads` and returns its entity.
+/// Spawns the [`DoodadField`] of `doodads`, whose sprite layers are read beneath `assets_dir`, and
+/// returns its entity.
 ///
 /// # Errors
 /// As [`load_sprite_array`].
@@ -329,9 +344,10 @@ pub fn spawn_doodads(
     materials: &mut Assets<DoodadMaterial>,
     images: &mut Assets<Image>,
     doodads: &MapDoodads,
+    assets_dir: &Path,
     spawn: DoodadSpawn<'_>,
 ) -> Result<Entity, TerrainThemeError> {
-    let (array, bounds) = load_sprite_array(&doodads.theme, spawn.assets_dir)?;
+    let (array, bounds) = load_sprite_array(&doodads.theme, assets_dir)?;
     let array = images.add(array);
     Ok(spawn_doodad_field(
         commands,
