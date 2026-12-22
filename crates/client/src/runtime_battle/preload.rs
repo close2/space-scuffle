@@ -14,7 +14,9 @@
 //! # Invariants
 //! - A preload that fails is no failure of the client: the match that needs the textures loads them
 //!   itself and reports what is wrong with them.
-//! - Each theme is tried once per client run and only when it is not already kept.
+//! - A theme is not tried twice in a row, and only when it is not already kept.
+//! - A match on another theme than the one being prepared abandons the preload, so the kept
+//!   textures it can use stay.
 
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, TryRecvError};
@@ -32,7 +34,7 @@ use crate::ResolvedAssetsRoot;
 /// The theme textures being prepared ahead of a match, if any.
 #[derive(Resource, Default)]
 pub struct TexturePreload {
-    /// Slug of the theme tried last.
+    /// Slug of the theme tried last, which [`Self::result`] is of.
     tried: Option<String>,
     images: Option<ImageStream>,
     /// Where the finished textures arrive, until they did or a match took it over.
@@ -40,12 +42,19 @@ pub struct TexturePreload {
 }
 
 impl TexturePreload {
-    /// The pending result, for a match that is about to load: it arrives, or the channel closes
-    /// because the preload failed. `None` when nothing is pending.
-    pub(crate) fn take_result(&mut self) -> Option<Receiver<KeptTextures>> {
-        self.result
-            .take()
-            .map(|result| result.into_inner().unwrap_or_else(PoisonError::into_inner))
+    /// The pending result, for a match on `theme` that is about to load: it arrives, or the channel
+    /// closes because the preload failed. `None` when nothing is pending.
+    ///
+    /// A preload of another theme is abandoned: its result would only take the place of the
+    /// textures the match uses. It may be tried again.
+    pub(crate) fn take_result(&mut self, theme: &str) -> Option<Receiver<KeptTextures>> {
+        let result = self.result.take()?;
+        if self.tried.as_deref() != Some(theme) {
+            self.tried = None;
+            self.images = None;
+            return None;
+        }
+        Some(result.into_inner().unwrap_or_else(PoisonError::into_inner))
     }
 
     /// Whether images it made are still to be stored.

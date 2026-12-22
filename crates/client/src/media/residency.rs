@@ -773,6 +773,13 @@ pub struct ResidencyRequests {
 }
 
 impl ResidencyRequests {
+    /// Ends `load` because of `error`. The match was not shown, so the client goes on: what it
+    /// shows instead gets its working set anew on the next frame.
+    fn end_load(&mut self, load: &mut MatchLoad, error: ClientMediaError) {
+        self.applied = None;
+        load.fail(error.into());
+    }
+
     /// Adds the factions the client shows to `requested`: the `session`'s, and what the open Lab
     /// tab shows.
     fn gather(
@@ -843,8 +850,8 @@ impl ResidencyRequests {
 /// swarm stress test's identity while it runs. While a match loads, only the factions of that
 /// match count, and their uploads are read in the background. Does nothing on a bundle without GPU
 /// files.
-/// Runs after a session is committed and before anything presents it; a failure is recorded on
-/// the [`ClientMediaStatus`], which stops presentation.
+/// Runs after a session is committed and before anything presents it. A failure ends the load it
+/// belongs to; without one it is recorded on the [`ClientMediaStatus`], which stops presentation.
 #[expect(
     clippy::needless_pass_by_value,
     reason = "Bevy passes system parameters by value"
@@ -900,6 +907,10 @@ pub fn apply_media_residency_system(
     // What the match does not start with would only keep it covered for longer.
     if !covered || status.first_reads_pending().is_some() {
         if let Err(error) = status.receive_reads(now.bytes(), &mut registry, &mut images) {
+            if let Some(load) = load.as_deref_mut() {
+                requests.end_load(load, error);
+                return;
+            }
             fail(error, &mut status);
         }
     }
@@ -928,6 +939,10 @@ pub fn apply_media_residency_system(
             status.apply_working_set(&set, &budget, &mut registry, &mut images)
         };
         if let Err(error) = applied {
+            if let Some(load) = load.as_deref_mut() {
+                requests.end_load(load, error);
+                return;
+            }
             fail(error, &mut status);
         }
     }

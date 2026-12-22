@@ -26,8 +26,6 @@
     clippy::too_many_lines
 )]
 
-use bevy::input::mouse::MouseButtonInput;
-use bevy::input::ButtonState;
 use bevy::prelude::*;
 use bevy_egui::egui;
 use client::battle_hud::actions::HudIntent;
@@ -787,7 +785,7 @@ fn a_play_again_that_fails_shows_the_banner_instead_of_the_window() {
         });
 
     let button = point(hud(&harness).play_again.unwrap());
-    click_while_failing(&mut harness, button);
+    harness.click_during_failure(button);
     harness.finish_loading();
     for _ in 0..3 {
         harness.app.update();
@@ -810,30 +808,6 @@ fn a_play_again_that_fails_shows_the_banner_instead_of_the_window() {
     assert_eq!(geometry.result, None, "the window gives way");
     assert_eq!(geometry.play_again, None);
     assert_eq!(geometry.exit, None);
-}
-
-/// [`Harness::click`], without the check that fails a test on a battle failure.
-fn click_while_failing(harness: &mut Harness, position: Vec2) {
-    let window = harness.window();
-    let world = harness.app.world_mut();
-    world
-        .query::<&mut Window>()
-        .single_mut(world)
-        .set_cursor_position(Some(position));
-    world.send_event(CursorMoved {
-        window,
-        position,
-        delta: None,
-    });
-    harness.app.update();
-    for state in [ButtonState::Pressed, ButtonState::Released] {
-        harness.app.world_mut().send_event(MouseButtonInput {
-            button: MouseButton::Left,
-            state,
-            window,
-        });
-        harness.app.update();
-    }
 }
 
 // --- Exit ----------------------------------------------------------------------------------------

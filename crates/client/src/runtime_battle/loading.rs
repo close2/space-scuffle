@@ -22,7 +22,8 @@
 //!
 //! # Invariants
 //! - The battle before stays whole, with its clock stopped, until the new one is committed, so a
-//!   load that fails leaves it as it was.
+//!   load that fails leaves it as it was. Whatever a match needs before it is shown is checked
+//!   before the commit: a damaged atlas or map picture ends the load with the reason.
 //! - A match is committed only for the session generation it was prepared for.
 //! - The clock of a committed match starts on the frame that uncovers it, so a player misses no
 //!   tick, and the ticks are those of a match committed at once.
@@ -36,6 +37,7 @@ use std::sync::mpsc::{Receiver, Sender, TryRecvError};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
 
+use bevy::asset::AssetLoadError;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use sim_core::catalog::RuntimeCatalogs;
@@ -43,19 +45,18 @@ use sim_types::{FactionId, UnitTypeId};
 
 use super::preload::TexturePreload;
 use super::scene::{BattleLooks, BattlePrepareError, BattleStage, PreparedBattle, PreparedStep};
-use super::{
-    BattleDefinition, BattleLoadError, BattleRenderStatus, BattleScenarioFile, MapPresentation,
-};
+use super::{BattleDefinition, BattleLoadError, BattleRenderStatus, BattleScenarioFile};
 use crate::battle_pipeline::commands::SessionGeneration;
 use crate::battle_pipeline::driver::PipelineError;
 use crate::battle_pipeline::session::{BattleSession, CommittedBattleMetadata};
 use crate::doodads::DoodadMaterial;
 use crate::layered_upload::UploadPace;
+use crate::media::ClientMediaError;
 use crate::terrain::{ImageStore, ImageStream, KeptTextures, StreamState, TerrainMaterialHandle};
 use crate::ResolvedAssetsRoot;
 
-/// Steps of [`run`] counted by the loading bar: the definition, the world, the terrain and the
-/// doodads.
+/// Steps of [`run`] counted by the loading bar: the definition (which counts twice) and those of
+/// [`PreparedBattle::prepare`].
 const PREPARE_STEPS: usize = 2 + PreparedBattle::STEPS;
 
 /// Shares of the loading bar: the map, the atlases, and what is left for the first picture.
@@ -80,6 +81,12 @@ pub enum MatchLoadError {
     /// The thread that prepared it ended without a result.
     #[error("loading the match stopped before it was ready")]
     Stopped,
+    /// An atlas of its units could not be read.
+    #[error(transparent)]
+    Media(#[from] ClientMediaError),
+    /// The picture of a map object could not be loaded; the error names it.
+    #[error("a map picture could not be loaded: {0}")]
+    Sprite(#[from] Arc<AssetLoadError>),
     /// Another battle was started meanwhile.
     #[error("another battle was started while the match was loading")]
     Superseded,
@@ -95,6 +102,8 @@ pub enum MatchSource {
         scenario: BattleScenarioFile,
         /// Units, structures and upgrades.
         catalogs: Box<RuntimeCatalogs>,
+        /// Slug of the map's terrain theme, by which a [`TexturePreload`] is known to fit.
+        theme: String,
     },
     /// Another match of a definition already loaded.
     Again(Box<BattleDefinition>),
@@ -139,6 +148,8 @@ struct Preparing {
     awaited: Option<AwaitedMedia>,
     media: Media,
     ready: Option<Box<(BattleDefinition, PreparedBattle)>>,
+    /// The pictures of its map objects, asked for once the match is ready.
+    sprites: Option<[Handle<Image>; 3]>,
 }
 
 #[derive(Default)]
@@ -289,7 +300,8 @@ impl MatchLoad {
         }
     }
 
-    fn fail(&mut self, error: MatchLoadError) {
+    /// Ends the load without a match.
+    pub(crate) fn fail(&mut self, error: MatchLoadError) {
         error!("The match did not load: {error}");
         self.phase = Phase::Idle;
         self.outcome = Some(Err(error));
@@ -319,6 +331,11 @@ impl LoadConditions<'_> {
 
     fn start(&mut self, source: MatchSource) -> Result<Preparing, MatchLoadError> {
         let generation = self.session.next_generation()?;
+        let theme = match &source {
+            MatchSource::Scenario { theme, .. } => theme,
+            MatchSource::Again(definition) => &definition.theme.slug,
+        };
+        let preload = self.preload.take_result(theme);
         let (store, images) = ImageStore::new(&self.images);
         let (reports, received) = std::sync::mpsc::channel();
         let steps = Arc::new(AtomicUsize::new(0));
@@ -328,7 +345,7 @@ impl LoadConditions<'_> {
             generation,
             looks: self.looks.values(self.doodads.is_some()),
             kept: self.kept.as_deref().cloned().unwrap_or_default(),
-            preload: self.preload.take_result(),
+            preload,
             images: store,
             steps: Arc::clone(&steps),
         };
@@ -343,6 +360,7 @@ impl LoadConditions<'_> {
             awaited: None,
             media: Media::Unasked,
             ready: None,
+            sprites: None,
         })
     }
 }
@@ -354,7 +372,7 @@ struct Job {
     generation: SessionGeneration,
     looks: super::scene::BattleLookValues,
     kept: KeptTextures,
-    /// Textures still being prepared when the match was started.
+    /// Textures of its theme still being prepared when the match was started.
     preload: Option<Receiver<KeptTextures>>,
     images: ImageStore,
     steps: Arc<AtomicUsize>,
@@ -380,6 +398,7 @@ fn prepare(
             source,
             scenario,
             catalogs,
+            theme: _,
         } => BattleDefinition::assemble(&job.assets_root, source, scenario, *catalogs)?,
         MatchSource::Again(definition) => *definition,
     };
@@ -440,6 +459,17 @@ impl Preparing {
         let stored = self.images.add_to(images, UploadPace::Full.bytes());
         Ok(finished && stored != StreamState::Limited && self.media == Media::Resident)
     }
+
+    /// Asks for the pictures of the ready match's map objects. `Ok(true)` once they are loaded.
+    fn has_sprites(&mut self, stage: &BattleStage<'_, '_>) -> Result<bool, MatchLoadError> {
+        let Some(ready) = &self.ready else {
+            return Ok(false);
+        };
+        let sprites = self
+            .sprites
+            .get_or_insert_with(|| stage.load_map_sprites(&ready.0.visuals));
+        Ok(stage.has_sprites(sprites)?)
+    }
 }
 
 /// Follows the match being prepared, and commits it once it and its media are there.
@@ -452,7 +482,10 @@ pub fn finish_match_load(
     let Phase::Preparing(preparing) = &mut load.phase else {
         return;
     };
-    match preparing.advance(stage.images()) {
+    // Both are asked every frame, so the pictures load while the atlases do.
+    let advanced = preparing.advance(stage.images());
+    let sprites = preparing.has_sprites(&stage);
+    match advanced.and_then(|all| Ok(sprites? && all)) {
         Ok(false) => return,
         // Textures prepared ahead may still be on their way to the assets.
         Ok(true) if preload.is_some_and(|preload| preload.is_storing()) => return,
@@ -490,14 +523,8 @@ pub fn watch_first_picture(
     mut load: ResMut<'_, MatchLoad>,
     status: Res<'_, BattleRenderStatus>,
     terrain: Option<Res<'_, TerrainMaterialHandle>>,
-    map: Option<Res<'_, MapPresentation>>,
-    images: Res<'_, Assets<Image>>,
 ) {
-    let (Some(terrain), Some(map)) = (terrain, map) else {
-        return;
-    };
-    let sprites = map.sprite_images.iter().all(|image| images.contains(image));
-    if sprites && status.shows(terrain.id()) {
+    if terrain.is_some_and(|terrain| status.shows(terrain.id())) {
         load.phase = Phase::Idle;
     }
 }
@@ -518,6 +545,7 @@ mod tests {
                 awaited: None,
                 media: Media::Unasked,
                 ready: None,
+                sprites: None,
             })),
             ..MatchLoad::default()
         };

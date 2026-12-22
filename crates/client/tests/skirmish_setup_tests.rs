@@ -35,13 +35,14 @@ use client::effects::runtime::{EffectRuntime, SpawnRequest};
 use client::input_bindings::CONTROL_GROUP_KEYS;
 use client::input_policy::{InputOwnership, UiGeometry};
 use client::runtime_battle::{
-    BattleDefinition, BattleScenarioFile, BattleSceneRoot, MapPresentation, SKIRMISH_SCENARIO,
+    BattleDefinition, BattleScenarioFile, BattleSceneRoot, MapPresentation, MatchLoad,
+    SKIRMISH_SCENARIO,
 };
 use client::scene_controller::LiveBattleBubble;
 use client::skirmish::loading_screen::LoadingGeometry;
 use client::skirmish::screen::SetupGeometry;
 use client::skirmish::{SetupPhase, SkirmishSetup};
-use client::terrain::{TerrainMaterial, TerrainMaterialHandle, TerrainState};
+use client::terrain::{KeptTextures, TerrainMaterial, TerrainMaterialHandle, TerrainState};
 use client::{ClientMode, LabState, RtsCamera};
 use sim_map::MapFile;
 use sim_types::{FactionId, MatchResult, PlayerId, SimScalar};
@@ -508,15 +509,258 @@ fn a_scenario_match_keeps_its_seed_and_its_menu_leads_to_the_setup_screen() {
 #[cfg(unix)]
 fn root_with_own_maps() -> tempfile::TempDir {
     let root = tempfile::tempdir().expect("temporary root");
-    for entry in std::fs::read_dir(assets()).expect("shipped root") {
-        let entry = entry.expect("shipped root entry");
-        if entry.file_name() != "maps" {
-            std::os::unix::fs::symlink(entry.path(), root.path().join(entry.file_name()))
+    link_all_but(&assets(), root.path(), &["maps"]);
+    std::fs::create_dir(root.path().join("maps")).expect("map directory");
+    root
+}
+
+/// Links every entry of the directory `from` into the directory `to`, except those named `own`.
+#[cfg(unix)]
+fn link_all_but(from: &Path, to: &Path, own: &[&str]) {
+    for entry in std::fs::read_dir(from).expect("shipped directory") {
+        let entry = entry.expect("shipped entry");
+        if !own.iter().any(|own| entry.file_name() == *own) {
+            std::os::unix::fs::symlink(entry.path(), to.join(entry.file_name()))
                 .expect("link to a shipped entry");
         }
     }
-    std::fs::create_dir(root.path().join("maps")).expect("map directory");
+}
+
+/// The shipped assets with `textures/` a directory of its own whose files, given beneath it, are
+/// copies the test may damage.
+#[cfg(unix)]
+fn root_with_own_textures(directory: &str, files: &[String]) -> tempfile::TempDir {
+    let root = tempfile::tempdir().expect("temporary root");
+    link_all_but(&assets(), root.path(), &["textures"]);
+    let mut from = assets().join("textures");
+    let mut to = root.path().join("textures");
+    std::fs::create_dir(&to).expect("texture directory");
+    if !directory.is_empty() {
+        link_all_but(&from, &to, &[directory]);
+        from = from.join(directory);
+        to = to.join(directory);
+        std::fs::create_dir(&to).expect("nested texture directory");
+    }
+    let own: Vec<&str> = files.iter().map(String::as_str).collect();
+    link_all_but(&from, &to, &own);
+    for file in own {
+        std::fs::copy(from.join(file), to.join(file)).expect("copy of a shipped file");
+    }
     root
+}
+
+/// The GPU files of the first offered faction's units: those it starts with, or the others.
+#[cfg(unix)]
+fn gpu_files(starting: bool) -> Vec<String> {
+    let rules = sim_core::catalog::RuntimeCatalogs::load_from_directory(assets().join("catalog"));
+    let units = rules.expect("shipped rules").units;
+    let content = client::skirmish::content::SkirmishContent::discover(&assets(), &units);
+    let loadouts =
+        sim_core::scenario::StartLoadoutCatalog::load(assets().join("catalog/start_loadouts.ron"))
+            .expect("shipped loadouts");
+    let chosen = &content.factions[0].loadout_slug;
+    let mut loadouts = loadouts.loadouts.iter();
+    let loadout = loadouts.find(|one| &one.slug == chosen).unwrap();
+    let starts: Vec<_> = loadout.units.iter().map(|unit| &unit.slug).collect();
+    let hall = units.id_by_slug(&loadout.town_hall).unwrap();
+    let faction = units.get(hall).unwrap().faction;
+    units
+        .archetypes()
+        .filter(|unit| unit.faction == faction && unit.unit_type_id != hall)
+        .filter(|unit| starts.contains(&&unit.slug) == starting)
+        .map(|unit| format!("{}.ktx2", unit.slug))
+        .filter(|file| assets().join("textures").join(file).is_file())
+        .collect()
+}
+
+/// Overwrites everything behind the header of the GPU file at `path`, as an interrupted copy
+/// leaves it.
+#[cfg(unix)]
+fn damage_levels(path: &Path) {
+    const HEADER_READ_BYTES: usize = 16 * 1024;
+    let mut bytes = std::fs::read(path).unwrap();
+    bytes[HEADER_READ_BYTES..].fill(0);
+    std::fs::write(path, bytes).unwrap();
+}
+
+/// Asserts that the last start failed because of a file whose name contains one of `files`.
+#[cfg(unix)]
+fn assert_blames(harness: &Harness, files: &[String]) {
+    let failure = setup(harness).failure.clone().expect("a reason");
+    assert!(
+        files.iter().any(|file| failure.contains(file)),
+        "{failure} names one of {files:?}"
+    );
+    assert!(controls(harness).failure.is_some(), "and shown");
+    assert_eq!(hud(harness).failure, None, "no banner of a dead match");
+}
+
+/// An atlas damaged after startup, where only its header was read, ends the load on the setup
+/// screen. Once the file is whole again the same match starts.
+#[cfg(unix)]
+#[test]
+fn a_damaged_atlas_fails_the_load_and_not_the_client() {
+    let files = gpu_files(true);
+    assert!(!files.is_empty(), "the start has units with GPU files");
+    let root = root_with_own_textures("", &files);
+    let mut harness = Harness::boot_setup(root.path());
+    let own = |file: &String| root.path().join("textures").join(file);
+    for file in &files {
+        damage_levels(&own(file));
+    }
+    choose(&mut harness, 0, 0, 0);
+    start(&mut harness);
+    assert_in_setup(&mut harness);
+    assert_blames(&harness, &files);
+
+    for file in &files {
+        std::fs::copy(assets().join("textures").join(file), own(file)).unwrap();
+    }
+    start(&mut harness);
+    assert_plays_the_choices(&mut harness);
+}
+
+/// An atlas the match does not start with is read while it is played. Its damage stops the match,
+/// and the banner leads back to a setup screen that can start the next one.
+#[cfg(unix)]
+#[test]
+fn an_atlas_found_damaged_in_play_leaves_the_way_back_open() {
+    let files = gpu_files(false);
+    assert!(!files.is_empty(), "the faction has more GPU files");
+    let root = root_with_own_textures("", &files);
+    let mut harness = Harness::boot_setup(root.path());
+    let own = |file: &String| root.path().join("textures").join(file);
+    choose(&mut harness, 0, 0, 0);
+    let button = controls(&harness).start;
+    press(&mut harness, button);
+    harness.app.update();
+    harness.finish_loading();
+    // The threads are only a few atlases ahead of the frames, which stand still here.
+    for file in &files {
+        damage_levels(&own(file));
+    }
+    let begun = std::time::Instant::now();
+    while hud(&harness).failure_setup.is_none() {
+        assert!(begun.elapsed().as_secs() < 180, "the damage must be found");
+        std::thread::sleep(std::time::Duration::from_millis(1));
+        harness.app.update();
+    }
+    assert!(session(&harness).world().is_some(), "the match had begun");
+    assert_eq!(hud(&harness).reset, None, "a new world cannot repair it");
+
+    for file in &files {
+        std::fs::copy(assets().join("textures").join(file), own(file)).unwrap();
+    }
+    let button = hud(&harness).failure_setup.unwrap().center();
+    harness.click_during_failure(Vec2::new(button.x, button.y));
+    harness.app.update();
+    harness.step(2);
+    assert_in_setup(&mut harness);
+    assert_eq!(hud(&harness).failure, None);
+    start(&mut harness);
+    assert_plays_the_choices(&mut harness);
+}
+
+/// A map picture that breaks after the map was checked ends the load instead of keeping the
+/// loading screen up.
+#[cfg(unix)]
+#[test]
+fn an_undecodable_map_picture_ends_the_load() {
+    let catalog = assets().join("catalog/map_entity_visuals.ron");
+    let visuals: client::runtime_battle::MapVisualCatalog =
+        ron::from_str(&std::fs::read_to_string(catalog).unwrap()).unwrap();
+    let sprite = Path::new(&visuals.gas.sprite).to_owned();
+    let file = sprite.file_name().unwrap().to_str().unwrap().to_owned();
+    let directory = sprite.parent().unwrap().file_name().unwrap();
+    let root = root_with_own_textures(directory.to_str().unwrap(), std::slice::from_ref(&file));
+    let mut harness = Harness::boot_setup(root.path());
+    choose(&mut harness, 0, 1, 0);
+    let button = controls(&harness).start;
+    press(&mut harness, button);
+    // The bar moves once the definition, and with it the picture, has been checked.
+    let progress = |harness: &Harness| {
+        let load = harness.app.world().resource::<MatchLoad>();
+        load.progress().map(|now| now.fraction)
+    };
+    while progress(&harness).is_none_or(|fraction| fraction <= 0.0) {
+        assert_eq!(setup(&harness).failure, None);
+        harness.app.update();
+    }
+    let path = root.path().join(&sprite);
+    let whole = std::fs::read(&path).unwrap();
+    std::fs::write(&path, &whole[..64]).unwrap();
+    harness.finish_loading();
+    harness.step(2);
+    assert_in_setup(&mut harness);
+    assert_blames(&harness, &[file]);
+}
+
+/// The first theme of the catalog file `name` a second time as `other`. `entry` is where the
+/// theme begins in it, up to and including its slug, and `end` closes the list of themes.
+#[cfg(unix)]
+fn with_second_theme(name: &str, entry: &str, end: &str, theme: &str, other: &str) -> String {
+    let text = std::fs::read_to_string(assets().join("catalog").join(name)).unwrap();
+    let from = text.find(entry).expect("the theme's entry");
+    let to = text.rfind(end).expect("the end of the themes");
+    let second = text[from..to].replacen(theme, other, 1);
+    format!("{}{second}{}", &text[..to], &text[to..])
+}
+
+/// A match on the theme of the match before uses its textures again, although another theme is being
+/// prepared because its map was looked at.
+#[cfg(unix)]
+#[test]
+fn a_look_at_a_map_of_another_theme_does_not_cost_the_kept_textures() {
+    const OTHER: &str = "another_theme";
+    let map = definition_map();
+    let theme = map.metadata.theme.clone();
+    let root = tempfile::tempdir().expect("temporary root");
+    link_all_but(&assets(), root.path(), &["maps", "catalog"]);
+    let catalog = root.path().join("catalog");
+    let maps = root.path().join("maps");
+    std::fs::create_dir(&catalog).unwrap();
+    std::fs::create_dir(&maps).unwrap();
+    let own = ["terrain_themes.ron", "doodads.ron"];
+    link_all_but(&assets().join("catalog"), &catalog, &own);
+    let entry = format!("        (\n            slug: \"{theme}\"");
+    let themes = with_second_theme(own[0], &entry, "    ],\n)", &theme, OTHER);
+    std::fs::write(catalog.join(own[0]), themes).unwrap();
+    let entry = format!("        \"{theme}\": (");
+    let doodads = with_second_theme(own[1], &entry, "    },\n)", &theme, OTHER);
+    std::fs::write(catalog.join(own[1]), doodads).unwrap();
+    let mut other = map.clone();
+    other.metadata.theme = OTHER.into();
+    for (name, map) in [("a.scmap.ron", &map), ("b.scmap.ron", &other)] {
+        std::fs::write(maps.join(name), map.to_ron_string().unwrap()).unwrap();
+    }
+
+    let mut harness = Harness::boot_setup(root.path());
+    choose(&mut harness, 0, 1, 0);
+    start(&mut harness);
+    let ground = |harness: &Harness| {
+        let world = harness.app.world();
+        let material = &world.resource::<TerrainMaterialHandle>().0;
+        let material = world.resource::<Assets<TerrainMaterial>>().get(material);
+        material.expect("a ground").extension.albedo.id()
+    };
+    let first = ground(&harness);
+    let button = hud(&harness).menu;
+    press(&mut harness, button);
+    harness.step(2);
+    let button = hud(&harness).menu_setup;
+    press(&mut harness, button);
+    harness.step(2);
+    let row = controls(&harness).maps[1];
+    press(&mut harness, Some(row));
+    harness.step(1);
+    assert_eq!(setup(&harness).chosen_theme(), Some(OTHER));
+    let row = controls(&harness).maps[0];
+    press(&mut harness, Some(row));
+    start(&mut harness);
+    assert_plays_the_choices(&mut harness);
+    assert_eq!(ground(&harness), first);
+    let kept = harness.app.world().resource::<KeptTextures>();
+    assert!(kept.holds(&theme) && !kept.holds(OTHER));
 }
 
 /// `map` with `extra` columns and rows repeated from its east and north edges. A layer's first

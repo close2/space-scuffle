@@ -25,7 +25,7 @@
 //! - A match started here gets a new seed, and so does every rematch of it. A match loaded from a
 //!   scenario file keeps the file's seed.
 //! - A start that fails leaves the screen open with the reason on it; a rematch that fails leaves
-//!   the finished match there under the failure banner.
+//!   the finished match there under the failure banner, which leads back to the screen.
 //! - The systems run only under [`BattleProfile::Player`].
 
 pub mod content;
@@ -42,6 +42,7 @@ use crate::battle_pipeline::session::BattleSession;
 use crate::battle_pipeline::BattleSet;
 use crate::battle_presentation::BattleProfile;
 use crate::input_policy::{self, UiGeometry};
+use crate::media::ClientMediaStatus;
 use crate::runtime_battle::loading::{finish_match_load, LoadConditions, MatchLoad, MatchSource};
 use crate::runtime_battle::preload::{preload_textures, TexturePreload};
 use crate::runtime_battle::{
@@ -49,7 +50,7 @@ use crate::runtime_battle::{
     RetiringBattle,
 };
 use crate::{CatalogResource, LabState, ResolvedAssetsRoot};
-use content::SkirmishContent;
+use content::{MapChoice, SkirmishContent};
 use match_up::{fresh_seed, replay_text, MatchUp};
 
 /// The unit and upgrade rules every match of this client run is played under.
@@ -112,13 +113,17 @@ impl Choices {
         }
     }
 
+    /// The chosen map, if `content` offers it.
+    fn chosen_map<'a>(&self, content: &'a SkirmishContent) -> Option<&'a MapChoice> {
+        let path = self.map.as_ref()?;
+        content.maps.iter().find(|map| &map.path == path)
+    }
+
     /// The match these choices make, or `None` while one is missing.
     #[must_use]
     pub fn match_up(&self, content: &SkirmishContent) -> Option<MatchUp> {
-        let path = self.map.as_ref()?;
-        let map = content.maps.iter().find(|map| &map.path == path)?;
         MatchUp::new(
-            map,
+            self.chosen_map(content)?,
             self.own.as_ref()?,
             self.opponent.as_ref()?,
             self.level.as_ref()?,
@@ -169,11 +174,8 @@ impl SkirmishSetup {
     /// The terrain theme of the chosen map, while the screen is open.
     #[must_use]
     pub fn chosen_theme(&self) -> Option<&str> {
-        let path = self.choices.map.as_ref()?;
-        let mut maps = self.content.maps.iter();
-        let map = maps.find(|map| &map.path == path);
-        map.filter(|_| self.phase == SetupPhase::Open)
-            .map(|map| map.theme.as_str())
+        let map = self.choices.chosen_map(&self.content)?;
+        (self.phase == SetupPhase::Open).then_some(map.theme.as_str())
     }
 
     /// Asks for the setup screen, which ends the running match.
@@ -295,6 +297,7 @@ fn open_setup(
     assets_root: Res<'_, ResolvedAssetsRoot>,
     mut session: ResMut<'_, BattleSession>,
     mut lab: ResMut<'_, LabState>,
+    mut media: Option<ResMut<'_, ClientMediaStatus>>,
     mut battle: RetiringBattle<'_, '_>,
 ) {
     if setup.phase != SetupPhase::Opening {
@@ -309,6 +312,9 @@ fn open_setup(
             error!("The finished match could not be ended: {error}");
             setup.failure = Some(error.to_string());
         }
+    }
+    if let Some(media) = media.as_deref_mut() {
+        media.forget_match_failure();
     }
     lab.battle_reset_requested = false;
     lab.battle_failure = None;
@@ -338,7 +344,10 @@ fn start_match(
     if setup.phase != SetupPhase::Starting || load.covers_window() || load.has_outcome() {
         return;
     }
-    let (Some(rules), Some(match_up)) = (rules, setup.choices.match_up(&setup.content)) else {
+    let map = setup.choices.chosen_map(&setup.content);
+    let theme = map.map(|map| map.theme.clone());
+    let match_up = setup.choices.match_up(&setup.content);
+    let (Some(rules), Some(match_up), Some(theme)) = (rules, match_up, theme) else {
         setup.phase = SetupPhase::Open;
         setup.failure = Some("Pick a faction for each side, a strength and a map first.".into());
         return;
@@ -347,6 +356,7 @@ fn start_match(
         source: assets_root.as_path().join(&match_up.map),
         scenario: match_up.scenario(fresh_seed()),
         catalogs: Box::new(rules.0.clone()),
+        theme,
     };
     conditions.begin(&mut load, source);
 }
@@ -430,7 +440,7 @@ fn reseed_rematch(
 
 #[cfg(test)]
 mod tests {
-    use super::content::{FactionChoice, LevelChoice, MapChoice};
+    use super::content::{FactionChoice, LevelChoice};
     use super::*;
 
     fn content(loadouts: &[&str], maps: &[&str], default: Option<&str>) -> SkirmishContent {

@@ -508,6 +508,22 @@ impl Harness {
         self.send_mouse(button, ButtonState::Released);
     }
 
+    /// [`Self::click`] with the left button, without the check that fails a test on a battle failure.
+    pub fn click_during_failure(&mut self, position: Vec2) {
+        let window = self.window();
+        self.app
+            .world_mut()
+            .query::<&mut Window>()
+            .single_mut(self.app.world_mut())
+            .set_cursor_position(Some(position));
+        self.queue_cursor(window, position);
+        self.app.update();
+        for state in [ButtonState::Pressed, ButtonState::Released] {
+            self.queue_mouse(MouseButton::Left, state);
+            self.app.update();
+        }
+    }
+
     /// Whether a match is loading under the loading screen.
     pub fn is_loading(&self) -> bool {
         let load = self.app.world().resource::<MatchLoad>();

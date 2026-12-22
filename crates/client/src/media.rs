@@ -239,6 +239,8 @@ pub struct ClientMediaStatus {
     concept: Entry,
     failure: Option<ClientMediaError>,
     failure_text: Option<String>,
+    /// Whether the bundle was refused as a whole at admission, so that no match can be shown.
+    unusable: bool,
     summary: String,
     /// The admission summary, to which a working set's tier line is appended.
     base_summary: String,
@@ -248,7 +250,8 @@ pub struct ClientMediaStatus {
 }
 
 impl ClientMediaStatus {
-    /// First fatal request error, retained until this asset bundle is replaced.
+    /// First fatal request error, retained until the match it stopped is left for the setup screen
+    /// (`forget_match_failure`).
     #[must_use]
     pub fn failure(&self) -> Option<&ClientMediaError> {
         self.failure.as_ref()
@@ -530,6 +533,16 @@ impl ClientMediaStatus {
         budget.choose(&self.working_set_uploads(set))
     }
 
+    /// Forgets a failure that stopped a match, when the player leaves that match: another one may
+    /// not need what failed, and reports it again if it does. A bundle refused at admission stays
+    /// refused, and the client still exits with an error.
+    pub(crate) fn forget_match_failure(&mut self) {
+        if !self.unusable {
+            self.failure = None;
+            self.failure_text = None;
+        }
+    }
+
     /// Records the first failure; later systems must not hide or replace its cause.
     pub fn record_failure(&mut self, error: ClientMediaError) {
         self.policy.failed.store(true, Ordering::Release);
@@ -723,6 +736,7 @@ pub fn load_registry(
         concept,
         failure: None,
         failure_text: None,
+        unusable: false,
         base_summary: summary.clone(),
         summary,
         policy,
@@ -734,6 +748,7 @@ pub fn load_registry(
     if let Err(error) = placeholders {
         status.record_failure(error);
     }
+    status.unusable = status.failure.is_some();
     (registry, status)
 }
 
