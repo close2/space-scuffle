@@ -1208,6 +1208,9 @@ fn orders_after_the_match_do_nothing() {
     set_mode(&mut harness, CommandMode::AttackMove);
     assert_eq!(mode(&harness), CommandMode::Normal, "no mode can be armed");
 
+    // Out from under the result window, which stands in the middle of the view.
+    let beside = harness.simulated_position(worker) + Vec2::new(0.0, 9.0);
+    harness.look_at(beside);
     harness.select(worker);
     assert_eq!(harness.selection().ids(), [worker], "looking around works");
 }

@@ -63,7 +63,8 @@ pub enum SetupPhase {
     Opening,
     /// The screen is open.
     Open,
-    /// `Start` was pressed; this frame's `CommitSession` starts the match.
+    /// `Start` was pressed; `CommitSession` starts the match once the screen has said so for
+    /// [`LOADING_FRAMES`].
     Starting,
 }
 
@@ -108,6 +109,10 @@ impl Choices {
     }
 }
 
+/// Frames the screen says that the match is loading before the load blocks the frame loop: the
+/// renderer shows a frame only after the next one has begun.
+pub(crate) const LOADING_FRAMES: u8 = 2;
+
 /// State of the flow around a skirmish.
 #[derive(Resource, Debug, Default)]
 pub struct SkirmishSetup {
@@ -122,6 +127,8 @@ pub struct SkirmishSetup {
     pub menu_open: bool,
     /// Map and seed of the running match, as the menu shows them.
     pub match_line: String,
+    /// Frames on which the screen has said that the match is loading.
+    loading_frames: u8,
     /// Whether the running match was started from the screen, so a rematch gets a new seed.
     from_screen: bool,
 }
@@ -160,6 +167,7 @@ impl SkirmishSetup {
     pub fn request_start(&mut self) {
         if self.phase == SetupPhase::Open {
             self.phase = SetupPhase::Starting;
+            self.loading_frames = 0;
         }
     }
 
@@ -289,7 +297,7 @@ fn start_match(
     rules: Option<Res<'_, SkirmishRules>>,
     assets_root: Res<'_, ResolvedAssetsRoot>,
 ) {
-    if setup.phase != SetupPhase::Starting {
+    if setup.phase != SetupPhase::Starting || setup.loading_frames < LOADING_FRAMES {
         return;
     }
     let setup = &mut *setup;

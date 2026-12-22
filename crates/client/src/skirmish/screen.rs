@@ -21,10 +21,11 @@ use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts};
 
 use super::content::{FactionChoice, SkirmishContent};
-use super::SkirmishSetup;
+use super::{SetupPhase, SkirmishSetup};
 use crate::battle_hud::panels::visible;
 use crate::battle_hud::result::ResultScreen;
 use crate::battle_hud::HudGeometry;
+use crate::input_bindings::PLAYER_CONTROLS;
 
 /// Widest the screen's content grows, in egui points.
 const CONTENT_WIDTH: f32 = 900.0;
@@ -42,7 +43,7 @@ const PROBLEMS_HEIGHT: f32 = 120.0;
 const START_SIZE: egui::Vec2 = egui::Vec2::new(160.0, 32.0);
 
 /// Width of the match menu, in egui points.
-const MENU_WIDTH: f32 = 260.0;
+const MENU_WIDTH: f32 = 440.0;
 
 /// Visible rectangles of the setup screen's controls, in egui points, recorded each frame.
 ///
@@ -95,8 +96,13 @@ pub(super) fn skirmish_setup_screen(
             ui.separator();
             draw_messages(ui, &setup, &mut geometry);
             ui.add_space(8.0);
-            let ready = setup.choices.match_up(&setup.content).is_some();
-            let start = ui.add_enabled(ready, egui::Button::new("Start").min_size(START_SIZE));
+            let loading = setup.phase == SetupPhase::Starting;
+            let ready = !loading && setup.choices.match_up(&setup.content).is_some();
+            let words = if loading { "Loading…" } else { "Start" };
+            let start = ui.add_enabled(ready, egui::Button::new(words).min_size(START_SIZE));
+            if loading {
+                setup.loading_frames = setup.loading_frames.saturating_add(1);
+            }
             geometry.start = visible(&start, ui.clip_rect());
             if start.clicked() {
                 setup.request_start();
@@ -107,8 +113,26 @@ pub(super) fn skirmish_setup_screen(
             if leave.clicked() {
                 exit.send(AppExit::Success);
             }
+            ui.add_space(16.0);
+            draw_controls(ui);
         });
     });
+}
+
+/// Lists what the mouse and the keys do.
+fn draw_controls(ui: &mut egui::Ui) {
+    ui.strong("Controls");
+    ui.add_space(4.0);
+    egui::Grid::new("player_controls")
+        .num_columns(2)
+        .spacing(egui::vec2(16.0, 4.0))
+        .show(ui, |ui| {
+            for (control, effect) in PLAYER_CONTROLS {
+                ui.strong(control);
+                ui.label(effect);
+                ui.end_row();
+            }
+        });
 }
 
 /// Draws the three lists side by side.
@@ -272,6 +296,8 @@ pub(super) fn match_menu_system(
                 if back.clicked() {
                     setup.menu_open = false;
                 }
+                ui.separator();
+                draw_controls(ui);
             });
         });
     geometry.menu_window = window.map(|shown| shown.response.rect);

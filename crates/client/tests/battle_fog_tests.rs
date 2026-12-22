@@ -38,7 +38,6 @@ use bevy::prelude::*;
 use client::battle_hud::card::CommandCard;
 use client::battle_hud::model::HudModel;
 use client::battle_hud::result::ResultScreen;
-use client::battle_hud::HudGeometry;
 use client::battle_pipeline::commands::ModeDirection;
 use client::battle_pipeline::fog::BattleFog;
 use client::battle_pipeline::session::BattleSession;
@@ -1370,16 +1369,7 @@ fn play_again_starts_with_a_fresh_memory_and_the_enemy_still_hidden() {
     };
 
     lose(&mut harness);
-    let button = harness
-        .app
-        .world()
-        .resource::<HudGeometry>()
-        .play_again
-        .expect("the result window offers another match");
-    harness.click(
-        MouseButton::Left,
-        Vec2::new(button.center().x, button.center().y),
-    );
+    harness.play_again();
     harness.step(2);
 
     let session = harness.app.world().resource::<BattleSession>();

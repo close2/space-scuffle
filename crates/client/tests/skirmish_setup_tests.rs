@@ -33,7 +33,7 @@ use client::effects::catalog::{EffectCatalog, EffectId};
 use client::effects::pool::EffectHandle;
 use client::effects::runtime::{EffectRuntime, SpawnRequest};
 use client::input_bindings::CONTROL_GROUP_KEYS;
-use client::input_policy::InputOwnership;
+use client::input_policy::{InputOwnership, UiGeometry};
 use client::runtime_battle::{
     BattleDefinition, BattleSceneRoot, MapPresentation, SKIRMISH_SCENARIO,
 };
@@ -97,6 +97,13 @@ fn choose(harness: &mut Harness, own: usize, opponent: usize, map: usize) {
 fn start(harness: &mut Harness) {
     let button = controls(harness).start;
     press(harness, button);
+    // The screen first says that the match is loading.
+    for _ in 0..8 {
+        if setup(harness).phase() != SetupPhase::Starting {
+            break;
+        }
+        harness.step(1);
+    }
     harness.step(2);
 }
 
@@ -197,11 +204,16 @@ fn assert_plays_the_choices(harness: &mut Harness) {
         .collect();
     assert_eq!(drawn, factions, "only this match's factions are drawn");
 
-    // The camera starts at the player's base.
-    let target = world.query::<&RtsCamera>().single(world).target;
+    // The camera starts at the player's base, which is in view. It looks past a base in a corner
+    // of the map, because it does not look out over the edge.
     let approach = world.resource::<LabState>().battle_start_positions[&LOCAL_PLAYER];
     let approach = Vec2::new(approach.x.to_f32(), approach.y.to_f32());
-    assert!(target.distance(approach) < 1.0, "{target} at {approach}");
+    let shown = harness.ground_on_screen(approach);
+    let room = harness.app.world().resource::<UiGeometry>().world.unwrap();
+    assert!(
+        room.contains(egui::pos2(shown.x, shown.y)),
+        "{shown} in {room}"
+    );
 }
 
 /// Holds an effect at the origin, as a match's scorch mark or held look would lie there.
@@ -338,8 +350,7 @@ fn a_rematch_keeps_the_match_up_and_draws_a_new_seed() {
     assert!(setup(&harness).match_line.contains(&first.seed.to_string()));
     win(&mut harness);
 
-    let button = hud(&harness).play_again;
-    press(&mut harness, button);
+    harness.play_again();
     harness.pause();
 
     let second = definition(&harness).scenario.clone();
@@ -358,8 +369,7 @@ fn a_scenario_match_keeps_its_seed_and_its_menu_leads_to_the_setup_screen() {
     assert_eq!(setup(&harness).phase(), SetupPhase::Closed);
     let seed = definition(&harness).scenario.seed;
     win(&mut harness);
-    let button = hud(&harness).play_again;
-    press(&mut harness, button);
+    harness.play_again();
     harness.pause();
     assert_eq!(definition(&harness).scenario.seed, seed);
 
