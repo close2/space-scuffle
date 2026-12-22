@@ -442,6 +442,13 @@ SuiteCatalog(
             targets: ["workspace_checks/@fast"],
         ),
         (
+            // The scripts that write a shipped map: no build or test runs them, and what they
+            // write falls under "maps and scenarios". The charter checks (`always`) read them.
+            name: "map scripts",
+            paths: ["tools/maps/**"],
+            targets: ["workspace_checks/@fast"],
+        ),
+        (
             // The media verification script (plan 2026-12-09-grey-backdrop-ml-matting, Amendment 7
             // §A7.5): it clones the media repository and runs `asset_baker verify-media`, in CI's
             // `media-verify` job and locally, never in `cargo gate`, which stays offline. The

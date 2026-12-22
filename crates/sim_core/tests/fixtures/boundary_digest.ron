@@ -1768,5 +1768,13 @@
                 "sweep": "a538174225e5b56007a8841c18c519841411a0ea52b6ea2f7240d80ca107ccf0",
             },
         ),
+        (
+            section: "map",
+            name: "sunken_quarry",
+            tick: 0,
+            digests: {
+                "sweep": "919280deb344a1ee992f4983ac963891270dc76e376fd45926da0408ba7ea05c",
+            },
+        ),
     ],
 )
