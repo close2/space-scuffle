@@ -81,7 +81,6 @@ impl SimWorld {
             };
             actor.current_target = Some(target);
             actor.weapon_target = None;
-            actor.current_funnel_waypoints.clear();
             actor.movement.restart();
         }
         switching.clear();

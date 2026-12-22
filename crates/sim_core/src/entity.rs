@@ -347,91 +347,16 @@ pub struct ThrowDraw {
 /// All of this is authoritative: it decides when an order ends, so it is hashed by the checksum.
 /// A new order starts it afresh, apart from [`Self::abandoned_target`], which outlives orders.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "independent hashed flags of one unit's movement, each read by a different rule"
-)]
 pub struct MovementMemory {
-    /// Destination this unit finished moving to. Others heading there stop against this unit.
-    pub arrived_at: Option<SimVec2>,
-    /// Shortest remaining route length seen on this order, in world units.
-    pub progress_best: Option<SimScalar>,
-    /// Waypoint count of the route `progress_tail` was measured on.
-    pub progress_legs: u16,
-    /// Route length beyond the next waypoint, in world units.
-    pub progress_tail: SimScalar,
-    /// Ticks since the remaining route length last shortened.
-    pub stalled_ticks: u16,
-    /// Ticks until this unit may search for a route again.
-    pub repath_cooldown: u16,
     /// Enemy this unit gave up chasing, which automatic targeting skips for a while.
     pub abandoned_target: Option<EntityId>,
     /// Ticks until that enemy may be chosen again.
     pub abandoned_ticks: u16,
-    /// Side this unit walks along a crowd blocking its target: left of its heading when true.
-    pub flank_left: bool,
-    /// Sense in which this unit rounds a body parked on its next corner: `1` counter-clockwise
-    /// round the body, `-1` clockwise, `0` none chosen. Chosen when the unit first aims past the
-    /// body and kept until the corner is passed or the route replaced, so the unit does not swap
-    /// sides while it rounds the body (plan `2026-11-09-sc2-pathfinding` D-9 A3). While it is
-    /// set, the decision to round is held too: any non-yielding body touching the corner, moving
-    /// or not, keeps the unit rounding it (plan `2026-11-19-parked-body-aim` D-1).
-    pub corner_round: i8,
-    /// Whether this unit is walking round a crowd that blocks its way to its goal, on the side
-    /// `flank_left` keeps (the surround walk, plan `2026-11-09-friendly-blocking` D-2).
-    pub flank_active: bool,
-    /// Whether the surround walk has already turned back once, its first side having closed.
-    pub flank_reversed: bool,
-    /// Whether the surround walk has ended without a way in (both sides closed, or a full circle
-    /// walked); the unit then waits until its way forward opens, the side that closed last opens
-    /// for a whole step (a walk spent by closed sides only), it gains ground, or its goal changes
-    /// (plan `2026-11-19-crowd-edge-steering-2` D-2).
-    pub flank_spent: bool,
-    /// Consecutive ticks the surround walk's side has been closed (`FLANK_REVERSE_TICKS`).
-    pub flank_blocked_ticks: u16,
-    /// Distance walked round the crowd on this walk, in world units.
-    pub flank_walked: SimScalar,
-    /// Distance the surround walk has stepped back from its goal since it last became active, in
-    /// world units: the sum of each walk step's backward part along the way in. A walk in
-    /// progress ends only when the straight way in is free for a step plus this distance, so it
-    /// does not end on the room its own retreat made (plan `2026-11-19-crowd-edge-steering-2`
-    /// D-1). Cleared when the unit steps forward, when the walk ends and on a new order.
-    pub flank_retreat: SimScalar,
-    /// The target the surround walk approaches; `None` for an attack-move without one. A walk
-    /// for another goal starts afresh.
-    pub flank_target: Option<EntityId>,
     /// Where this unit stood when its current automatic chase began, in world units: the leash of
     /// that chase is measured from here (5.0.14's `AcquireLeashRadius`, plan
     /// `2026-11-18-contour-footprints` Amendment 4, B-142). `None` while it chases no automatically
     /// acquired target; an ordered attack and a new order clear it.
     pub leash_origin: Option<SimVec2>,
-    /// The body this unit passes on its committed side: the partner of the side rule's one-pair
-    /// commitment (plan `2026-11-20-contact-solver` I-3). Written only by the solver pipeline;
-    /// `None` under the legacy pipeline and when no pair is committed.
-    pub side_partner: Option<EntityId>,
-    /// The committed side of the side rule: the unit passes [`Self::side_partner`] on its left
-    /// when true (I-3). Written only by the solver pipeline.
-    pub side_left: bool,
-    /// Signed Q10 lateral turn preference in `[-1024, 1024]` (`+` counter-clockwise / left,
-    /// `-` clockwise / right) used by the polar-horizon pipeline (`MovementPipeline::Horizon`,
-    /// plan `2026-11-28-unified-crowd-horizon` §3) to keep a chosen flank across consecutive
-    /// ticks instead of oscillating. Decayed toward `0` when unobstructed and cleared on
-    /// [`Self::restart`].
-    pub side_pref: i16,
-    /// The enemy this unit's automatic chase last left for its present target: the full ring
-    /// the frontier spilled it from (B-192's spill-over), or the target automatic targeting
-    /// replaced (plan `2026-11-28-unified-crowd-horizon` Amendment 7, `D-H7e`). Automatic
-    /// targeting never takes an out-of-reach chase straight back to this enemy, so the frontier
-    /// and it do not undo each other, and a facing-based tie-break does not swap two targets
-    /// every tick. Written only by the horizon pipeline; `None` on a chase that left nothing,
-    /// and cleared with the order on [`Self::restart`].
-    pub left_target: Option<EntityId>,
-    /// The gap this attacker walked to last tick: the free point of the ring round its target
-    /// (its weapon band's outer edge) nearest its bearing, kept while it stays free (plan
-    /// `2026-11-20-contact-solver` Amendment 7, item 2). One remembered point, not a claim:
-    /// nobody else reads it. Written only by the solver pipeline; `None` under the legacy
-    /// pipeline and while the unit's own bearing point is free.
-    pub slot: Option<SlotClaim>,
     /// Where this unit's player last saw the target of the unit's attack order, or of its follow
     /// of another player's unit, and whether the player has lost it since (plan
     /// `2026-11-24-weapon-validation` Amendment 2, B-195; Q0106 part 1 (a); plan
@@ -453,14 +378,6 @@ pub struct MovementMemory {
     /// when it reaches it. `None` between passes, and under any weapon without a strafe; a new
     /// order clears it with the rest of the order's memory.
     pub strafe_exit: Option<SimVec2>,
-    /// Whether this unit's pursuit of its attack target ended the last movement phase that ran
-    /// it standing inside its weapon's band of that target (`Pursuit::aim_if_in_range` settled):
-    /// the target was in reach at the end of the previous tick. Automatic targeting reads it to
-    /// tell a target that left reach (re-sorted, B-9) from a chase never in reach (kept, plan
-    /// `2026-11-28-unified-crowd-horizon` Amendment 28, `D-H11′`). Written only by the horizon
-    /// pipeline, on every tick the pursuit runs; a swing in progress leaves it as it was, and a
-    /// new order clears it with the rest of the order's memory.
-    pub chase_in_reach: bool,
 }
 
 /// The last sighting of an attack order's target by the attacker's player (plan
@@ -480,27 +397,12 @@ pub struct LastSeen {
     pub lost: bool,
 }
 
-/// The gap an attacker walks to on the ring round its target (plan `2026-11-20-contact-solver`
-/// Amendment 7, item 2): renewed every tick from the tick-start snapshot, kept while it stays
-/// free and reachable.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct SlotClaim {
-    /// The target the slot is round.
-    pub target: EntityId,
-    /// The gap's point, world units: on the ring (the band's outer edge) round the target's
-    /// tick-start position of the tick it was chosen.
-    pub point: SimVec2,
-}
-
 impl MovementMemory {
-    /// Clears everything tied to the current order, the side rule's commitment and any slot
-    /// claim included.
+    /// Clears everything tied to the current order.
     pub(crate) fn restart(&mut self) {
         *self = Self {
             abandoned_target: self.abandoned_target,
             abandoned_ticks: self.abandoned_ticks,
-            flank_left: self.flank_left,
-            side_pref: self.side_pref,
             ..Self::default()
         };
     }
@@ -508,9 +410,7 @@ impl MovementMemory {
     /// Records what the unit's player sees of `target`, the target of its attack order, this
     /// tick: `Some(position)` (world units) when it sees the target there, `None` when it does
     /// not. A target not seen under the order before has nothing to lose, so `None` then changes
-    /// nothing. When the target is lost or found again, the goal of the unit's walk changes
-    /// between the target and the point, so the progress measure and the solver's ring gap start
-    /// afresh, as for a new order (plan `2026-11-24-weapon-validation` Amendment 2, B-195).
+    /// nothing. (Plan `2026-11-24-weapon-validation` Amendment 2, B-195.)
     pub(crate) fn sight(&mut self, target: EntityId, seen_at: Option<SimVec2>) {
         let known = self.last_seen.filter(|seen| seen.target == target);
         let next = match (seen_at, known) {
@@ -522,11 +422,6 @@ impl MovementMemory {
             (None, Some(seen)) => LastSeen { lost: true, ..seen },
             (None, None) => return,
         };
-        if known.is_some_and(|seen| seen.lost != next.lost) {
-            self.progress_best = None;
-            self.stalled_ticks = 0;
-            self.slot = None;
-        }
         self.last_seen = Some(next);
     }
 
@@ -721,8 +616,6 @@ pub struct Entity {
     pub ticks_since_last_damage: u16,
     /// `StarCraft` II style order queue.
     pub order_queue: VecDeque<UnitOrder>,
-    /// Simple Stupid Funnel string-pulled waypoints along `NavMesh`.
-    pub current_funnel_waypoints: Vec<SimVec2>,
     /// Movement order progress carried between ticks.
     pub movement: MovementMemory,
     /// The clean-room pipeline's per-unit state (plan `2026-12-20-cleanroom-movement` §2.2):
@@ -1183,12 +1076,7 @@ impl Entity {
             // value the saturating counter reaches anyway.
             ticks_since_last_damage: u16::MAX,
             order_queue: VecDeque::new(),
-            current_funnel_waypoints: Vec::new(),
-            movement: MovementMemory {
-                // Half of any group goes each way round, without needing to confer.
-                flank_left: id.0.is_multiple_of(2),
-                ..MovementMemory::default()
-            },
+            movement: MovementMemory::default(),
             cleanroom: crate::movement::cleanroom::memory::CleanroomMemory::default(),
             weapon_phase: WeaponPhase::Ready,
             weapon_cooldown_remaining: 0,
@@ -1330,7 +1218,7 @@ impl Entity {
     }
 
     /// Relocates the unit to `destination` (world units) by a teleport: sets the position,
-    /// stops it, clears its funnel waypoints and counts the teleport in
+    /// stops it and counts the teleport in
     /// [`Self::teleport_count`] (wrapping), so missiles in flight at it can tell (plan
     /// `2026-11-24-weapon-validation` D-2).
     ///
@@ -1340,7 +1228,6 @@ impl Entity {
     pub fn teleport_to(&mut self, destination: SimVec2) {
         self.position = destination;
         self.velocity = SimVec2::ZERO;
-        self.current_funnel_waypoints.clear();
         self.teleport_count = self.teleport_count.wrapping_add(1);
     }
 
@@ -1594,10 +1481,9 @@ impl Entity {
     /// `StarCraft` II's morphs (Siege Mode, the Lurker's burrow) are not `Transient`, so a
     /// non-queued one replaces the unit's orders; a `Transient` ability such as Stimpack does
     /// not (`liberty` AbilData:1231; plan `2026-11-09-client-mode-commands` D-6a). The caller
-    /// has already cleared velocity and funnel waypoints when the cast committed.
+    /// has already cleared velocity when the cast committed.
     pub(crate) fn replace_orders_after_mode_switch(&mut self) {
         self.movement.restart();
-        self.movement.side_pref = 0;
         self.abandon_task_leg();
         self.order_queue.clear();
         self.is_holding_position = false;
@@ -1615,7 +1501,6 @@ impl Entity {
                 self.weapon_phase = WeaponPhase::Ready;
                 self.order_queue.clear();
                 self.enqueue_order(order);
-                self.current_funnel_waypoints.clear();
                 self.is_holding_position = false;
             }
             WeaponPhase::Backswing { .. } => {
@@ -1625,13 +1510,11 @@ impl Entity {
                 self.weapon_phase = WeaponPhase::Cooldown;
                 self.order_queue.clear();
                 self.enqueue_order(order);
-                self.current_funnel_waypoints.clear();
                 self.is_holding_position = false;
             }
             _ => {
                 self.order_queue.clear();
                 self.enqueue_order(order);
-                self.current_funnel_waypoints.clear();
                 self.is_holding_position = false;
             }
         }
@@ -1801,7 +1684,6 @@ impl Entity {
             self.current_target = None;
         }
         self.movement.restart();
-        self.movement.side_pref = 0;
         self.abandon_task_leg();
         self.end_channeled_burst_for(&order);
         // An explicit non-attack order cancels the attack, and with it a running dash; an
@@ -1832,7 +1714,6 @@ impl Entity {
                 self.velocity = SimVec2::ZERO;
                 self.order_queue.clear();
                 self.enqueue_order(UnitOrder::HoldPosition);
-                self.current_funnel_waypoints.clear();
             }
             UnitOrder::Stop => {
                 if matches!(self.weapon_phase, WeaponPhase::Windup { .. }) {
@@ -1842,7 +1723,6 @@ impl Entity {
                 }
                 self.velocity = SimVec2::ZERO;
                 self.order_queue.clear();
-                self.current_funnel_waypoints.clear();
                 self.is_holding_position = false;
             }
             UnitOrder::AttackTarget { target, origin } => {
@@ -1852,7 +1732,6 @@ impl Entity {
                 self.current_target = Some(target);
                 self.order_queue.clear();
                 self.enqueue_order(UnitOrder::AttackTarget { target, origin });
-                self.current_funnel_waypoints.clear();
                 self.is_holding_position = false;
             }
             _ => {
@@ -1861,7 +1740,6 @@ impl Entity {
                 }
                 self.order_queue.clear();
                 self.enqueue_order(order);
-                self.current_funnel_waypoints.clear();
                 self.is_holding_position = false;
             }
         }
@@ -2120,14 +1998,13 @@ impl Entity {
     }
 
     /// Forgets every per-unit movement memory tied to a movement layer or collision class (the
-    /// route, its funnel waypoints and the movement memory), so a unit whose stance changes its
+    /// route and the movement memory), so a unit whose stance changes its
     /// plane (plan `2026-12-08-liberator-defender-viking-landing` D-6) or its collision class
     /// (plan `2026-12-08-zerg-burrow` D-5: burrow, unburrow, and a completed research that
     /// changes a settled stance's class) plans afresh on the next tick, and no memory of one
     /// class's crowd survives into the other's.
     pub(crate) fn forget_layer_memory(&mut self) {
         self.movement.restart();
-        self.current_funnel_waypoints.clear();
         self.velocity = SimVec2::ZERO;
     }
 
@@ -2459,12 +2336,10 @@ impl Entity {
         }
         self.end_attack_dash();
         self.order_queue.clear();
-        self.current_funnel_waypoints.clear();
         self.is_holding_position = false;
         self.current_target = None;
         self.velocity = SimVec2::ZERO;
         self.movement.restart();
-        self.movement.side_pref = 0;
     }
 
     /// Rebinds this entity in place from the archetype `from` to `to` (plan
@@ -3256,12 +3131,10 @@ mod teleport_tests {
         let mut unit = walker()?;
         assert_eq!(unit.teleport_count, 0, "a new unit has never teleported");
         unit.velocity = SimVec2::from_i32(1, 0);
-        unit.current_funnel_waypoints.push(SimVec2::from_i32(9, 9));
         let destination = SimVec2::from_i32(11, 7);
         unit.teleport_to(destination);
         assert_eq!(unit.position, destination);
         assert_eq!(unit.velocity, SimVec2::ZERO);
-        assert_eq!(unit.current_funnel_waypoints, Vec::<SimVec2>::new());
         assert_eq!(unit.teleport_count, 1);
         unit.teleport_to(destination);
         assert_eq!(unit.teleport_count, 2, "every call counts, even in place");
@@ -3451,10 +3324,9 @@ mod can_attack_tests {
 #[cfg(test)]
 mod last_seen_tests {
     //! Plan `2026-11-24-weapon-validation` Amendment 2 (B-195): `MovementMemory::sight` records the
-    //! last sighting of an attack order's target, marks it lost, and restarts the walk's progress
-    //! only when the goal changes between the target and its last seen point.
-    use super::{LastSeen, MovementMemory, SlotClaim};
-    use sim_types::{EntityId, SimScalar, SimVec2};
+    //! last sighting of an attack order's target and marks it lost.
+    use super::{LastSeen, MovementMemory};
+    use sim_types::{EntityId, SimVec2};
 
     const TARGET: EntityId = EntityId(7);
 
@@ -3462,29 +3334,16 @@ mod last_seen_tests {
         SimVec2::from_i32(x, y)
     }
 
-    /// A memory mid-chase: progress measured and a ring gap claimed.
-    fn chasing() -> MovementMemory {
-        MovementMemory {
-            progress_best: Some(SimScalar::from_i32(3)),
-            stalled_ticks: 4,
-            slot: Some(SlotClaim {
-                target: TARGET,
-                point: at(1, 1),
-            }),
-            ..MovementMemory::default()
-        }
-    }
-
     #[test]
     fn a_target_never_seen_has_nothing_to_lose() {
-        let mut memory = chasing();
+        let mut memory = MovementMemory::default();
         memory.sight(TARGET, None);
-        assert_eq!(memory, chasing());
+        assert_eq!(memory, MovementMemory::default());
     }
 
     #[test]
     fn each_sighting_moves_the_point_and_a_loss_keeps_it() {
-        let mut memory = chasing();
+        let mut memory = MovementMemory::default();
         memory.sight(TARGET, Some(at(5, 5)));
         memory.sight(TARGET, Some(at(6, 5)));
         assert_eq!(
@@ -3500,11 +3359,6 @@ mod last_seen_tests {
             None,
             "a seen target is chased"
         );
-        assert_eq!(
-            memory.progress_best,
-            chasing().progress_best,
-            "the chase goes on"
-        );
         memory.sight(TARGET, None);
         memory.sight(TARGET, None);
         assert_eq!(memory.lost_target_point(TARGET), Some(at(6, 5)));
@@ -3516,29 +3370,8 @@ mod last_seen_tests {
     }
 
     #[test]
-    fn losing_or_finding_the_target_restarts_the_walk() {
-        let mut memory = chasing();
-        memory.sight(TARGET, Some(at(5, 5)));
-        memory.sight(TARGET, None);
-        assert_eq!(memory.progress_best, None);
-        assert_eq!(memory.stalled_ticks, 0);
-        assert_eq!(memory.slot, None);
-        memory.progress_best = Some(SimScalar::ONE);
-        memory.stalled_ticks = 2;
-        memory.sight(TARGET, None);
-        assert_eq!(
-            memory.progress_best,
-            Some(SimScalar::ONE),
-            "still lost: no change"
-        );
-        memory.sight(TARGET, Some(at(9, 9)));
-        assert_eq!(memory.progress_best, None, "found again");
-        assert_eq!(memory.stalled_ticks, 0);
-    }
-
-    #[test]
     fn another_targets_sighting_replaces_the_record_and_a_restart_clears_it() {
-        let mut memory = chasing();
+        let mut memory = MovementMemory::default();
         memory.sight(TARGET, Some(at(5, 5)));
         memory.sight(EntityId(8), None);
         assert_eq!(memory.last_seen.map(|seen| seen.target), Some(TARGET));
@@ -3674,7 +3507,6 @@ mod rebind_tests {
         entity.captured_supply_provided = Supply::ONE;
         entity.cargo = None;
         entity.order_queue.push_back(UnitOrder::Stop);
-        entity.current_funnel_waypoints.push(SimVec2::ZERO);
         entity.is_holding_position = true;
         entity.current_target = Some(EntityId(9));
         entity.weapon_target = Some(EntityId(9));
@@ -3720,7 +3552,6 @@ mod rebind_tests {
         assert_eq!(entity.shields, SimScalar::from_i32(20));
         // Reset.
         assert_eq!(entity.order_queue.len(), 0);
-        assert_eq!(entity.current_funnel_waypoints.len(), 0);
         assert!(!entity.is_holding_position);
         assert_eq!(entity.current_target, None);
         assert_eq!(entity.weapon_target, None);

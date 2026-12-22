@@ -881,7 +881,7 @@ struct Plan {
     /// toward this tick (A18-5).
     jump_toward: Option<SimVec2>,
     /// A strafing pursuer's pass memory after this tick ([`crate::movement::strafe`]).
-    strafe: Option<StrafeMemory>,
+    strafe: Option<StrafeExit>,
     /// `velocity` is a glide the shared checks settled (a wind-up or cast-start glide, A19-2):
     /// committed as it is, past no locomotion limit.
     direct: bool,
@@ -907,13 +907,9 @@ struct Plan {
     restoring: bool,
 }
 
-/// The part of `MovementMemory` a strafe pass changes: its exit and progress measure.
+/// `MovementMemory::strafe_exit` after a strafing pursuer's tick, `None` between passes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct StrafeMemory {
-    exit: Option<SimVec2>,
-    progress_best: Option<SimScalar>,
-    stalled_ticks: u16,
-}
+struct StrafeExit(Option<SimVec2>);
 
 /// How a unit's body moves through the layers (plan Amendment 18, A18-2).
 #[derive(Debug, Clone, Copy)]
@@ -1830,7 +1826,7 @@ fn strafe_pass(
     unit: &Unit,
     target: EntityId,
     target_at: SimVec2,
-) -> Result<Option<(SimVec2, StrafeMemory)>, CleanroomError> {
+) -> Result<Option<(SimVec2, StrafeExit)>, CleanroomError> {
     let id = unit.body.id;
     let (Some(actor), Some(other)) = (world.entities.get(&id), world.entities.get(&target)) else {
         return Ok(None);
@@ -1858,14 +1854,7 @@ fn strafe_pass(
     let goal = crate::movement::strafe::strafe_goal(spec, tick, &mut memory, |point| {
         contact::clamp_into_rectangle(point, radius, width, height)
     })?;
-    Ok(Some((
-        goal,
-        StrafeMemory {
-            exit: memory.strafe_exit,
-            progress_best: memory.progress_best,
-            stalled_ticks: memory.stalled_ticks,
-        },
-    )))
+    Ok(Some((goal, StrafeExit(memory.strafe_exit))))
 }
 
 /// A strafing pursuer flies its pass's goal at top speed and never anchors (A18-2; the shared
@@ -1875,7 +1864,7 @@ fn strafe_run(
     unit: &Unit,
     memory: &mut CleanroomMemory,
     target: EntityId,
-    (goal, strafe): (SimVec2, StrafeMemory),
+    (goal, strafe): (SimVec2, StrafeExit),
 ) -> Result<Decision, CleanroomError> {
     let base = Plan {
         strafe: Some(strafe),
@@ -2326,10 +2315,8 @@ fn finish_memory(
         entity.order_queue.pop_front();
     }
     apply_follow(entity, plan.follow);
-    if let Some(strafe) = plan.strafe {
-        entity.movement.strafe_exit = strafe.exit;
-        entity.movement.progress_best = strafe.progress_best;
-        entity.movement.stalled_ticks = strafe.stalled_ticks;
+    if let Some(StrafeExit(exit)) = plan.strafe {
+        entity.movement.strafe_exit = exit;
     }
     if plan.end_order {
         end_route_order(entity, memory);

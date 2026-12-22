@@ -132,7 +132,7 @@ pub struct Standing {
     pub since: u32,
 }
 
-/// The clean-room state a unit carries between ticks; hashed (schema 100).
+/// The clean-room state a unit carries between ticks; hashed (since schema 98).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct CleanroomMemory {
     /// The intent layer's mode.

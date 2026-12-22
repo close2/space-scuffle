@@ -25,8 +25,6 @@
 //!   target again. A new order clears the exit with the rest of the order's memory
 //!   ([`MovementMemory::restart`]), as does the end of an attack whose target is gone or no
 //!   longer valid.
-//! - Each change of goal starts the progress measure afresh, so the stall rule judges the pass's
-//!   own leg, never the distance to a goal the unit has just left behind.
 //! - The exit lies inside the pursuer's domain: a point beyond the map edge is clamped into it.
 
 use super::math::{checked_vec_add, checked_vec_scale, direction, distance};
@@ -53,8 +51,8 @@ pub(crate) struct StrafeTick {
     pub(crate) step: SimScalar,
 }
 
-/// The goal of a strafing pursuer this tick (D-S2), updating `memory`'s exit and progress
-/// measure; `clamp` moves a point into the pursuer's domain.
+/// The goal of a strafing pursuer this tick (D-S2), updating `memory`'s exit;
+/// `clamp` moves a point into the pursuer's domain.
 ///
 /// - With an exit set, the goal is the exit; when the exit lies within this tick's step the pass
 ///   ends and the exit is cleared, so the next tick aims at the target again.
@@ -74,7 +72,6 @@ pub(crate) fn strafe_goal(
     if let Some(exit) = memory.strafe_exit {
         if distance(tick.position, exit)? <= tick.step {
             memory.strafe_exit = None;
-            restart_progress(memory);
         }
         return Ok(exit);
     }
@@ -99,14 +96,7 @@ pub(crate) fn strafe_goal(
         checked_vec_scale(approach, reach)?,
     )?);
     memory.strafe_exit = Some(exit);
-    restart_progress(memory);
     Ok(exit)
-}
-
-/// Starts the progress measure afresh for a new goal.
-fn restart_progress(memory: &mut MovementMemory) {
-    memory.progress_best = None;
-    memory.stalled_ticks = 0;
 }
 
 impl SimWorld {
@@ -190,19 +180,14 @@ mod tests {
     }
 
     /// At the inner radius the exit is fixed `loiter_radius` beyond the target, edge to edge,
-    /// along the approach, and becomes the goal; the progress measure starts afresh.
+    /// along the approach, and becomes the goal.
     #[test]
     fn the_inner_radius_fixes_the_exit_beyond_the_target() -> TestResult {
-        let mut memory = MovementMemory {
-            progress_best: Some(SimScalar::ONE),
-            stalled_ticks: 7,
-            ..MovementMemory::default()
-        };
+        let mut memory = MovementMemory::default();
         let goal = strafe_goal(SPEC, at(-3.0), &mut memory, keep)?;
         // 4 + 0.25 + 0.75 = 5 beyond the target's centre, on the far side.
         assert_eq!(goal, v(5.0, 0.0));
         assert_eq!(memory.strafe_exit, Some(goal));
-        assert_eq!((memory.progress_best, memory.stalled_ticks), (None, 0));
         Ok(())
     }
 

@@ -304,7 +304,9 @@ use std::path::PathBuf;
 /// landing L-1 moves no position, order or target).
 /// Re-pinned for checksum schema 100 (owner answer Q0265, 99 -> 100): where each unit stands and
 /// since when is hashed; behaviour unchanged (only the `Cleanroom` pipeline writes or reads it).
-const DEFAULT_SANDBOX_CHECKSUM: u64 = 4_391_284_810_703_372_011;
+/// Re-pinned for checksum schema 102 (plan `2026-12-20-cleanroom-movement` WP-C10, 100 -> 102): the state
+/// only the deleted movement code wrote is no longer hashed; behaviour unchanged.
+const DEFAULT_SANDBOX_CHECKSUM: u64 = 13_044_797_024_528_999_223;
 
 fn shipped_catalog_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/catalog")

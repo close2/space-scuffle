@@ -96,7 +96,6 @@ struct Scene {
     target: EntityId,
     partners: [EntityId; 2],
     reach: SimScalar,
-    pair: SimScalar,
 }
 
 /// Builds battle 41's boxed stand (§20.1) round an air target holding over the plateau.
@@ -175,7 +174,6 @@ fn boxed_below_cliff_top_target() -> TestResult<Scene> {
         target,
         partners,
         reach,
-        pair,
     })
 }
 
@@ -183,8 +181,7 @@ fn boxed_below_cliff_top_target() -> TestResult<Scene> {
 /// cliff-top target between two engaged partners does not stand. Once the target has revealed
 /// itself by striking, the partners and the pursuer are ordered to attack it; over the next
 /// [`WINDOW`] ticks the pursuer never spends [`STAND_TICKS`] contiguous ticks with its target out
-/// of reach within 0.1 of one point (the classifier's `R` rule), and is never aimed at a point
-/// inside a partner's disc plus its own radius.
+/// of reach within 0.1 of one point (the classifier's `R` rule).
 #[test]
 fn a_ranged_pursuer_boxed_below_a_cliff_top_target_does_not_stand() -> TestResult {
     let mut scene = boxed_below_cliff_top_target()?;
@@ -224,16 +221,6 @@ fn a_ranged_pursuer_boxed_below_a_cliff_top_target_does_not_stand() -> TestResul
         if dist(pursuer.position, target_at)? <= scene.reach {
             standing = None;
             continue;
-        }
-        if let Some(slot) = pursuer.movement.slot.filter(|s| s.target == scene.target) {
-            for partner in scene.partners {
-                let partner_at = world.entities[&partner].position;
-                assert!(
-                    dist(slot.point, partner_at)? >= scene.pair,
-                    "tick {t}: the pursuer is aimed at {:?}, inside partner {partner:?}'s disc",
-                    slot.point
-                );
-            }
         }
         standing = match standing {
             Some((from, since)) if dist(pursuer.position, from)? <= epsilon => {

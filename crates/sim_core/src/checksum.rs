@@ -333,9 +333,14 @@ use std::collections::BTreeMap;
 /// Schema 100 adds where a unit stands and since when, `CleanroomMemory::standing`, after the
 /// remembered yield: an option tag, then the position (two `SimScalar` raws) and the tick (a
 /// `u32`) (owner answer Q0265).
+/// Schema 102 removes the state that only the deleted movement code wrote (plan
+/// `2026-12-20-cleanroom-movement` WP-C10, Amendment 26): each unit's route waypoints, the
+/// arrival, progress, repath, surround-walk, side-rule, left-target, slot and chase-in-reach
+/// fields of `MovementMemory`, and the lane tag of each route group. Schema 101 is the
+/// match-endings branch's.
 /// The numbers are provisional (86 is the cloak/Thor build's, now on this branch's base) and each
 /// step renumbers to the next free number at merge.
-pub const CHECKSUM_SCHEMA_VERSION: u32 = 100;
+pub const CHECKSUM_SCHEMA_VERSION: u32 = 102;
 
 // PERFORMANCE RATIONALE:
 // Why: Serializing a complete world into a temporary byte vector allocates per checksum.

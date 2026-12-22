@@ -3,14 +3,12 @@
 //! # Responsibility
 //! Plays a scenario file exactly as the client starts it ([`load_scenario_battle`], which applies
 //! the scenario's initial orders through `sim_core::scenario::apply_initial_orders`), records every
-//! mobile unit's position and first route waypoint per tick ([`RouteSample`]), and measures each
+//! mobile unit's position per tick ([`RouteSample`]), and measures each
 //! unit's first contiguous pass through named boxes of the map ([`PassMetrics`]):
 //! - **walked/chord**: path length walked inside the box over the straight distance between the
 //!   pass's first and last point;
 //! - **total turn**: the sum of absolute heading changes, with the heading sampled every
-//!   [`TURN_SAMPLE_TICKS`] ticks;
-//! - **first-waypoint variants**: how many different first waypoints the unit's route had during
-//!   the pass.
+//!   [`TURN_SAMPLE_TICKS`] ticks.
 //!
 //! It also records the battle's outcome: the winner and the tick the match ended; each owner's
 //! blocking counters ([`super::blocking`], plan `2026-11-09-friendly-blocking` WP1); and, at
@@ -137,10 +135,6 @@ pub struct RouteSample {
     pub unit: String,
     /// Centre, world units.
     pub position: (f64, f64),
-    /// First waypoint of the stored route, world units, if the unit has a route.
-    pub first_waypoint: Option<(f64, f64)>,
-    /// Waypoints left on the stored route.
-    pub route_len: usize,
 }
 
 /// The measures of one unit's first pass through one box.
@@ -156,8 +150,6 @@ pub struct PassMetrics {
     pub chord: f64,
     /// Sum of absolute heading changes, degrees.
     pub total_turn_degrees: f64,
-    /// Distinct first waypoints the unit's route had during the pass.
-    pub waypoint_variants: usize,
 }
 
 impl PassMetrics {
@@ -168,25 +160,14 @@ impl PassMetrics {
     }
 }
 
-/// Measures a trajectory: `points` are consecutive per-tick positions and `waypoints` the first
-/// route waypoint at each of them (same length). Returns `None` for fewer than two points.
+/// Measures a trajectory: `points` are consecutive per-tick positions. Returns `None` for fewer than two points.
 #[must_use]
-pub fn measure_pass(
-    points: &[(f64, f64)],
-    waypoints: &[Option<(f64, f64)>],
-    entry_tick: u32,
-) -> Option<PassMetrics> {
+pub fn measure_pass(points: &[(f64, f64)], entry_tick: u32) -> Option<PassMetrics> {
     let (&first, &last) = (points.first()?, points.last()?);
     if points.len() < 2 {
         return None;
     }
     let walked = points.windows(2).map(|leg| length(leg[0], leg[1])).sum();
-    let mut variants: Vec<(f64, f64)> = Vec::new();
-    for waypoint in waypoints.iter().flatten() {
-        if !variants.contains(waypoint) {
-            variants.push(*waypoint);
-        }
-    }
     let exit_tick = entry_tick + u32::try_from(points.len() - 1).unwrap_or(u32::MAX);
     Some(PassMetrics {
         entry_tick,
@@ -194,7 +175,6 @@ pub fn measure_pass(
         walked,
         chord: length(first, last),
         total_turn_degrees: total_turn_degrees(points),
-        waypoint_variants: variants.len(),
     })
 }
 
@@ -237,7 +217,6 @@ fn length(a: (f64, f64), b: (f64, f64)) -> f64 {
 pub fn first_pass(samples: &[RouteSample], entity: u32, area: &RouteBox) -> Option<PassMetrics> {
     let own = samples.iter().filter(|sample| sample.entity == entity);
     let mut points = Vec::new();
-    let mut waypoints = Vec::new();
     let mut entry = None;
     let mut previous_tick = None;
     for sample in own {
@@ -250,10 +229,9 @@ pub fn first_pass(samples: &[RouteSample], entity: u32, area: &RouteBox) -> Opti
         if inside {
             entry.get_or_insert(sample.tick);
             points.push(sample.position);
-            waypoints.push(sample.first_waypoint);
         }
     }
-    measure_pass(&points, &waypoints, entry?)
+    measure_pass(&points, entry?)
 }
 
 /// The parsed command line of the route trace tool.
@@ -592,11 +570,6 @@ fn record_samples(world: &SimWorld, tick: u32, out: &mut Vec<RouteSample>) {
             owner: entity.owner.0,
             unit,
             position: point(entity.position.x, entity.position.y),
-            first_waypoint: entity
-                .current_funnel_waypoints
-                .first()
-                .map(|waypoint| point(waypoint.x, waypoint.y)),
-            route_len: entity.current_funnel_waypoints.len(),
         });
     }
 }
@@ -636,16 +609,11 @@ fn write_outputs(out: &Path, output: &RouteTraceOutput) -> Result<(), RunError> 
         move |source| RunError::Io { path, source }
     };
     std::fs::create_dir_all(out).map_err(io(out))?;
-    let mut units = vec!["tick,entity,owner,unit,x,y,waypoint_x,waypoint_y,route_len".to_owned()];
+    let mut units = vec!["tick,entity,owner,unit,x,y".to_owned()];
     units.extend(output.samples.iter().map(|s| {
-        let (wx, wy) = s
-            .first_waypoint
-            .map_or((String::new(), String::new()), |(x, y)| {
-                (format!("{x:.4}"), format!("{y:.4}"))
-            });
         format!(
-            "{},{},{},{},{:.4},{:.4},{wx},{wy},{}",
-            s.tick, s.entity, s.owner, s.unit, s.position.0, s.position.1, s.route_len
+            "{},{},{},{},{:.4},{:.4}",
+            s.tick, s.entity, s.owner, s.unit, s.position.0, s.position.1
         )
     }));
     let units_path = out.join("units.csv");
@@ -722,15 +690,14 @@ pub fn reversals_csv(events: &[ReversalEvent]) -> String {
 #[must_use]
 pub fn passes_csv(boxes: &[BoxPasses]) -> String {
     let mut rows = vec![
-        "box,entity,owner,unit,entry_tick,exit_tick,walked,chord,ratio,total_turn_deg,variants"
-            .to_owned(),
+        "box,entity,owner,unit,entry_tick,exit_tick,walked,chord,ratio,total_turn_deg".to_owned(),
     ];
     for measured in boxes {
         rows.extend(measured.passes.iter().map(|pass| {
             let m = &pass.metrics;
             let ratio = m.ratio().map_or_else(String::new, |r| format!("{r:.3}"));
             format!(
-                "{},{},{},{},{},{},{:.2},{:.2},{ratio},{:.0},{}",
+                "{},{},{},{},{},{},{:.2},{:.2},{ratio},{:.0}",
                 measured.area.name,
                 pass.entity,
                 pass.owner,
@@ -739,8 +706,7 @@ pub fn passes_csv(boxes: &[BoxPasses]) -> String {
                 m.exit_tick,
                 m.walked,
                 m.chord,
-                m.total_turn_degrees,
-                m.waypoint_variants
+                m.total_turn_degrees
             )
         }));
     }
@@ -844,7 +810,7 @@ mod tests {
     #[test]
     fn a_straight_walk_has_ratio_one_and_no_turn() {
         let points: Vec<(f64, f64)> = (0..10).map(|i| (f64::from(i) * 0.1, 2.0)).collect();
-        let metrics = measure_pass(&points, &[None; 10], 5);
+        let metrics = measure_pass(&points, 5);
         assert!(metrics
             .as_ref()
             .and_then(super::PassMetrics::ratio)
@@ -859,7 +825,7 @@ mod tests {
     fn a_right_angle_v_has_ratio_root_two_and_ninety_degrees() {
         let mut points: Vec<(f64, f64)> = (0..=3).map(|i| (f64::from(i), f64::from(i))).collect();
         points.extend((4..=6).map(|i| (f64::from(i), f64::from(6 - i))));
-        let metrics = measure_pass(&points, &[None; 7], 0);
+        let metrics = measure_pass(&points, 0);
         let ratio = metrics.as_ref().and_then(super::PassMetrics::ratio);
         assert!(ratio.is_some_and(|r| close(r, 2.0_f64.sqrt())), "{ratio:?}");
         assert!(metrics.is_some_and(|m| close(m.total_turn_degrees, 90.0)));
@@ -885,14 +851,6 @@ mod tests {
     }
 
     #[test]
-    fn distinct_first_waypoints_are_counted_once() {
-        let points = [(0.0, 0.0), (1.0, 0.0), (2.0, 0.0), (3.0, 0.0)];
-        let waypoints = [Some((5.0, 5.0)), Some((5.0, 5.0)), None, Some((6.0, 5.0))];
-        let metrics = measure_pass(&points, &waypoints, 0);
-        assert_eq!(metrics.map(|m| m.waypoint_variants), Some(2));
-    }
-
-    #[test]
     fn only_the_first_contiguous_pass_is_measured() {
         let area = RouteBox {
             name: "b".into(),
@@ -905,8 +863,6 @@ mod tests {
             owner: 0,
             unit: "u".into(),
             position: (x, 1.0),
-            first_waypoint: None,
-            route_len: 0,
         };
         let samples: Vec<RouteSample> = [(0, -1.0), (1, 0.5), (2, 1.0), (3, 3.0), (4, 1.5)]
             .into_iter()

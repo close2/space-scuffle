@@ -186,7 +186,6 @@ fn invalid_ingress_preserves_every_movement_field_and_other_valid_actors_progres
             )?;
         }
         let actor = f.world.entities.get_mut(&id).ok_or("actor")?;
-        actor.current_funnel_waypoints = vec![point(12, 12)];
         actor.pos_at_tick_start = point(3, 3);
         match case {
             0 => f.world.catalog.get_mut(f.air)?.default_locomotion.max_speed = -SimScalar::ONE,
@@ -233,7 +232,6 @@ fn late_pursuit_range_overflow_does_not_clear_route_or_pose_bookkeeping() -> Tes
     let target = f.spawn(f.ground, point(30, 30))?;
     let actor = f.world.entities.get_mut(&id).ok_or("actor")?;
     assert!(actor.issue_order(UnitOrder::attack(target), false)?);
-    actor.current_funnel_waypoints = vec![point(15, 15)];
     actor.pos_at_tick_start = point(4, 4);
     let slug = f.world.catalog.get(f.air)?.slug.clone();
     f.world.player_upgrades[PlayerSlot::ALL[0]]
@@ -291,7 +289,6 @@ fn ordinary_queued_cast_rejection_is_consumed_but_malformed_request_is_preserved
             false
         )?);
         actor.pos_at_tick_start = point(4, 4);
-        actor.current_funnel_waypoints = vec![point(12, 12)];
         let before = actor.clone();
         f.world.step_movement_and_steering();
         let actor = &f.world.entities[&id];

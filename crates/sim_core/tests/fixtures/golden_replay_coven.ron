@@ -64,7 +64,10 @@
     // Re-recorded 2026-12-22 (branch cleanroom-switch, owner answer Q0274 (a)): the clean-room
     // movement pipeline is the shipped default, so units route, steer, take their places and
     // meet each other by its rules; every checkpoint after the first step of a unit changed.
-    checksum_schema: 100,
+    // Re-recorded for checksum schema 102 (plan 2026-12-20-cleanroom-movement WP-C10): the state only the
+    // deleted movement code wrote is no longer hashed. Behaviour unchanged: the boundary digest's player views
+    // are identical, and so are its snapshots with the schema-100 checksum put back in them.
+    checksum_schema: 102,
     seed: 0xC0E7_2026_1209,
     total_ticks: 600,
     checkpoint_interval: 50,
@@ -94,17 +97,17 @@
         (tick: 540, squads: ["swarm_pack", "swarm_line"], order: Stop),
     ],
     checksums: [
-        0xd450340d6c2c319b,
-        0x62ab9063cfaa5a4a,
-        0xf41a99f382580dd6,
-        0xbe042b4a77b50bad,
-        0xac524ae69d54464e,
-        0x3575da2c116afcf2,
-        0xd5d71b165412a789,
-        0x9692116a8896cb2a,
-        0x36963b21457312e3,
-        0x0305f4fa6425ea48,
-        0x01799d30c2f429de,
-        0xbf9c4b18b543c54a,
+        0x5de55eee57853c74,
+        0x6922d3bc44caccd5,
+        0x06ae5bd8f84becaa,
+        0x3c89375b987a8e8b,
+        0x1ebc4cb62c49ca91,
+        0x87e661aa4813f2b5,
+        0xdb23035202201cf5,
+        0x08c0f3c6da5201a2,
+        0x3ccb42a6bd9481e8,
+        0x80b360015fd55d15,
+        0xb9e0cf40aab7aac4,
+        0x109aea0ef605cf7d,
     ],
 )

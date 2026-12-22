@@ -555,7 +555,6 @@ impl SimWorld {
                     victim.enqueue_order(UnitOrder::Move {
                         target: flee_target,
                     });
-                    victim.current_funnel_waypoints.clear();
                     victim.current_target = None;
                     victim.weapon_target = None;
                 }
@@ -647,7 +646,6 @@ impl SimWorld {
                 });
                 unit.current_target = Some(attacker_id);
                 unit.weapon_target = None;
-                unit.current_funnel_waypoints.clear();
             } else {
                 Self::engage(unit, attacker_id);
             }
@@ -1534,8 +1532,8 @@ impl SimWorld {
     /// gets the attack put in front of it, to resume when the attack ends; an automatic or
     /// ordered attack is replaced by the new one; an idle or empty queue takes the attack as its
     /// only order. Any other front order (e.g. Hold Position) is kept and only the targets
-    /// change. When the order changes, the unit's funnel waypoints are cleared and its movement
-    /// memory restarts for the new walk (`MovementMemory::restart`).
+    /// change. When the order changes, the unit's movement memory restarts
+    /// for the new walk (`MovementMemory::restart`).
     fn engage(unit: &mut Entity, target: EntityId) {
         unit.current_target = Some(target);
         unit.weapon_target = None;
@@ -1561,7 +1559,6 @@ impl SimWorld {
             // A holder only tracks `current_target`: its order must survive.
             Some(_) => return,
         }
-        unit.current_funnel_waypoints.clear();
         unit.movement.restart();
     }
 }

@@ -189,7 +189,6 @@ fn exact_link_commit_retains_passive_weapon_and_economic_state() -> TestResult {
     };
     actor.weapon_cooldown_remaining = 9;
     actor.current_anim = AnimState::Attack;
-    actor.current_funnel_waypoints.push(point(6, 4));
     actor.velocity = point(1, 0);
     let before = actor.clone();
     let economy = f.world.player_resources;
@@ -198,7 +197,7 @@ fn exact_link_commit_retains_passive_weapon_and_economic_state() -> TestResult {
     assert_eq!(receipt.action, TransportAction::Load);
     let after = &f.world.entities[&passenger];
     assert_eq!(after.transport_carrier(), Some(carrier));
-    assert!(after.order_queue.is_empty() && after.current_funnel_waypoints.is_empty());
+    assert!(after.order_queue.is_empty());
     assert_eq!(after.current_target, None);
     assert_eq!(after.velocity, SimVec2::ZERO);
     assert_eq!(after.position, before.position);

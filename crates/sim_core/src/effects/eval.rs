@@ -341,7 +341,6 @@ impl SimWorld {
                 start_tick: Tick(self.current_tick),
             });
             entity.velocity = SimVec2::ZERO;
-            entity.current_funnel_waypoints.clear();
         }
     }
 

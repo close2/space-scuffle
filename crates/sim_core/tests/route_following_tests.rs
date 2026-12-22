@@ -180,8 +180,6 @@ fn a_column_rounds_a_shared_corner_directly() -> TestResult {
                 owner: 0,
                 unit: WALKER.to_owned(),
                 position: point(entity.position),
-                first_waypoint: entity.current_funnel_waypoints.first().copied().map(point),
-                route_len: entity.current_funnel_waypoints.len(),
             });
         }
     }
@@ -260,9 +258,7 @@ fn a_unit_rounds_a_body_parked_on_its_corner_on_the_outside() -> TestResult {
         assert!(*angle <= lowest + 0.2, "swung back: angles {angles:?}");
         lowest = lowest.min(*angle);
     }
-    let pass =
-        sim_fixtures::trace::route::measure_pass(&trajectory, &vec![None; trajectory.len()], 0)
-            .ok_or("a trajectory")?;
+    let pass = sim_fixtures::trace::route::measure_pass(&trajectory, 0).ok_or("a trajectory")?;
     assert!(
         pass.total_turn_degrees <= 120.0,
         "total turn {}",
