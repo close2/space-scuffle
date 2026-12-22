@@ -137,6 +137,9 @@ struct MinimapShot {
     states: Vec<u8>,
     /// Every mark's centre and half-width, pixels.
     marks: Vec<[f32; 3]>,
+    /// The camera frustum's corners, pixels, and its outline's width; it is drawn over the
+    /// terrain, and the view of a base in a corner lies across the map.
+    frustum: Option<([[f32; 2]; 4], f32)>,
     /// `unpathable_color`, sRGB.
     unpathable: [f32; 3],
     /// `background`, sRGB.
@@ -277,14 +280,26 @@ fn linear_to_srgb(value: f64) -> f64 {
     }
 }
 
-/// Whether map point `(x, y)` lies more than a pixel clear of every mark's square.
+/// Whether map point `(x, y)` lies more than a pixel clear of every mark's square and of the
+/// camera frustum's outline.
 fn clear_of_marks(shot: &MinimapShot, x: f32, y: f32) -> bool {
     let px = shot.offset[0] + x * shot.scale;
     let py = shot.offset[1] + y * shot.scale;
     let margin = 1.0;
-    shot.marks
-        .iter()
-        .all(|[mx, my, half]| (px - mx).abs() > half + margin || (py - my).abs() > half + margin)
+    let off_frustum = shot.frustum.is_none_or(|(corners, width)| {
+        let point = Vec2::new(px, py);
+        (0..4).all(|edge| {
+            let a = Vec2::from_array(corners[edge]);
+            let along = Vec2::from_array(corners[(edge + 1) % 4]) - a;
+            let t =
+                ((point - a).dot(along) / along.length_squared().max(f32::EPSILON)).clamp(0.0, 1.0);
+            point.distance(a + along * t) > width + margin
+        })
+    });
+    off_frustum
+        && shot.marks.iter().all(|[mx, my, half]| {
+            (px - mx).abs() > half + margin || (py - my).abs() > half + margin
+        })
 }
 
 /// Every cell of the map, as `(x, y)`.
@@ -669,6 +684,9 @@ fn record(
             .iter()
             .map(|mark| [mark.a[0], mark.a[1], mark.b[0]])
             .collect(),
+        frustum: frame
+            .frustum()
+            .map(|_| (frustum_pixels(frame), style.frustum_px)),
         unpathable: style.unpathable.srgb,
         background: style.background.srgb,
         darkening: [

@@ -795,7 +795,7 @@ fn stage_shots(
         ),
         With<LiveBattleBubble>,
     >,
-    cameras: Query<'_, '_, (&Camera, &GlobalTransform, &RtsCamera)>,
+    mut cameras: Query<'_, '_, (&Camera, &GlobalTransform, &mut RtsCamera)>,
     readiness: Res<'_, shot_ready::ShotReadiness>,
 ) {
     let Some(fog) = fog else {
@@ -804,7 +804,7 @@ fn stage_shots(
     if !session.is_ready() {
         return;
     }
-    let Ok((camera, camera_transform, rts)) = cameras.get_single() else {
+    let Ok((camera, camera_transform, mut rts)) = cameras.get_single_mut() else {
         return;
     };
     let tick = published_tick(&session);
@@ -816,10 +816,16 @@ fn stage_shots(
         .collect();
     staging.phase = match staging.phase {
         Phase::Boot if tick < 2 => Phase::Boot,
-        Phase::Boot => Phase::Booting {
-            still: 0,
-            height: rts.look_at_y,
-        },
+        Phase::Boot => {
+            // A match opens with the view kept on the map, which puts a base in a corner, and
+            // the units staged round it, off the middle. The shots are composed round the base.
+            let base = lab.battle_start_positions[&VIEWER];
+            rts.target = Vec2::new(base.x.to_f32(), base.y.to_f32());
+            Phase::Booting {
+                still: 0,
+                height: rts.look_at_y,
+            }
+        }
         Phase::Booting { still, height } if still < STILL_CAMERA_FRAMES => Phase::Booting {
             still: if (rts.look_at_y - height).abs() < 1e-4 {
                 still + 1
