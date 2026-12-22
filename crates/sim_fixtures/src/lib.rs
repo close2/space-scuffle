@@ -29,9 +29,11 @@
 pub mod harness;
 pub mod matchup;
 mod sandbox;
+mod south_start;
 pub mod trace;
 
 pub use sandbox::{default_battle_sandbox, default_battle_sandbox_on, SandboxError};
+pub use south_start::start_south;
 
 use sim_core::catalog::{CatalogTexts, FactionCatalog, RuntimeCatalogs, SpellCatalog};
 use sim_core::scenario::{

@@ -995,9 +995,6 @@ fn jitter_window_ticks(
     Ok(ticks.saturating_ceil().saturating_to_u32())
 }
 
-#[path = "support/south_start.rs"]
-mod south_start;
-
 #[test]
 fn battlefield_bubble_trajectories_are_smooth_without_micro_jitter(
 ) -> Result<(), Box<dyn std::error::Error>> {
@@ -1019,7 +1016,8 @@ fn battlefield_bubble_trajectories_are_smooth_without_micro_jitter(
     let mut world = sim_fixtures::scenario_world(&doc, &loadouts, &players, 1592639215)?;
 
     let p0 = PlayerId(0);
-    south_start::start_south(&mut world, p0)?;
+    // The march is judged over open ground, not round the hall.
+    sim_fixtures::start_south(&mut world, p0);
     let target_approach_p1 = SimVec2::new(
         SimScalar::from_f32_lossy(52.5),
         SimScalar::from_f32_lossy(52.5),
