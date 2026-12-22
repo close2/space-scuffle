@@ -77,7 +77,9 @@ pub const QUEUE_KEPT: SimScalar = SimScalar::from_i32(8);
 /// A queued seeker stalled more than this many ticks waits (prototype 4).
 pub const QUEUE_STALL_TICKS: u16 = 4;
 
-/// The approach slack of the in-range test of an anchoring seeker (prototype 0.02), world units.
+/// How far inside its weapon's reach an anchoring seeker must stand (the prototype's 0.02
+/// approach slack, moved inside the band, B-443): the weapon's band is exact, so a seeker
+/// anchored beyond it would never strike. World units.
 pub const ANCHOR_SLACK: SimScalar = milli(20);
 
 /// Which field a seeker uses (module documentation).
@@ -530,7 +532,7 @@ pub(crate) fn seek(
                 reset_stall: unit.previous != CleanroomMode::Wait,
             });
         }
-    } else if to_target <= reach + ANCHOR_SLACK
+    } else if to_target <= reach.saturating_sub(ANCHOR_SLACK)
         && (to_place <= PLACE_REACHED || unit.blocked >= ANCHOR_STALL_TICKS)
     {
         return Ok(SeekOutcome::Anchor(place_target));

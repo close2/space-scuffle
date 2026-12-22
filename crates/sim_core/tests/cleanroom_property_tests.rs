@@ -21,7 +21,9 @@
 //! - **no air–ground pair is ever corrected**: each layer resolves to the positions it reaches
 //!   alone;
 //! - **the two partitioned passes equal one joint pass**, positions bit for bit;
-//! - **an air holder never moves**, and **no flyer is displaced by a moving enemy**.
+//! - **an air holder never moves**, and **no flyer is displaced by a moving enemy**;
+//! - owner answer Q0267: **a moving flyer is never corrected**, and **an idle flyer moves at
+//!   most the spread rate per tick** (plus the rectangle's clamp, which these crowds never need).
 //!
 //! The world-level guards (`T-F5` with every layer live, and the same scene under a rotated
 //! processing order) are in `cleanroom_live_tests.rs`.
@@ -54,6 +56,7 @@ const PARAMS: ContactParams = ContactParams {
     moving_overlap_permille: 120,
     anchored_slide_mobility_permille: 300,
     anchored_slide_per_tick: milli(40),
+    air_spread_per_tick: milli(100),
 };
 
 /// The box: a wall round the border (fine points up to 0.75 world units in) and a concave L (the corner the clamp's gradient
@@ -111,6 +114,7 @@ fn body(id: u32, (owner, mode, hold, x, y): Seed) -> ContactBody {
         position,
         previous: position,
         radius: milli(375),
+        separation: milli(450),
         clearance: CLEARANCE,
         push_priority: 10,
         hold,
@@ -156,6 +160,7 @@ fn resolve(bodies: &mut [ContactBody], walls: &WallDistanceField) -> Result<(), 
         &mut NeighbourGrid::default(),
         &terrains(walls),
         PARAMS,
+        &mut Vec::new(),
         &mut Vec::new(),
     )
     .map_err(|e| TestCaseError::fail(format!("{e:?}")))
@@ -386,6 +391,27 @@ proptest! {
         let after = resolve_partitioned(&bodies, &walls)?;
         for (a, b) in bodies.iter().zip(&after).take(standing_count) {
             prop_assert_eq!(a.position, b.position, "standing flyer {:?} displaced", a.id);
+        }
+    }
+
+    #[test]
+    fn a_moving_flyer_is_never_corrected_and_an_idle_one_moves_at_most_the_spread_rate(
+        seeds in crowd(),
+    ) {
+        let walls = walls()?;
+        let bodies: Vec<ContactBody> =
+            seeds.iter().zip(1_u32..).map(|(seed, id)| flyer(id, *seed)).collect();
+        let after = resolve_partitioned(&bodies, &walls)?;
+        for (a, b) in bodies.iter().zip(&after) {
+            let moved = sim_core::movement::cleanroom::fixed::length(b.position - a.position);
+            if a.moving {
+                prop_assert_eq!(a.position, b.position, "moving flyer {:?} corrected", a.id);
+            } else {
+                prop_assert!(
+                    moved <= PARAMS.air_spread_per_tick,
+                    "idle flyer {:?} moved {:?}", a.id, moved
+                );
+            }
         }
     }
 }

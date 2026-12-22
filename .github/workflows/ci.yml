@@ -366,7 +366,9 @@ jobs:
   determinism-native:
     name: Determinism (${{ matrix.name }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    # Windows runners need 45 to more than 60 minutes for these tests, depending on the machine; macOS
+    # and Linux need 35 to 60.
+    timeout-minutes: 100
     strategy:
       fail-fast: false
       matrix:
