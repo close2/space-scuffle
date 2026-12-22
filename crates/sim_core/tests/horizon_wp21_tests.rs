@@ -263,7 +263,9 @@ fn solver_is_unaffected_by_wp21() {
 /// landing L-1 moves no position, order or target).
 /// Re-pinned for checksum schema 100 (owner answer Q0265, 99 -> 100): where each unit stands and
 /// since when is hashed; behaviour unchanged (only the `Cleanroom` pipeline writes or reads it).
-const SOLVER_STUTTER_CHECKSUM: u64 = 18_091_780_233_115_186_803;
+/// Re-pinned for checksum schema 101 (100 -> 101): the stalemate and reveal state of the match is
+/// hashed; behaviour unchanged (that state unhashed at schema 100 reproduces the previous value).
+const SOLVER_STUTTER_CHECKSUM: u64 = 157_077_239_842_046_089;
 /// `Solver`'s world checksum after `corner` XD 7,013,232, before `WP21`.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 3 `WP4b` (checksum schema
 /// 73 -> 74; Amendment 4, A4.6): the map's convex bevels and the capped clearance field are
@@ -342,7 +344,9 @@ const SOLVER_STUTTER_CHECKSUM: u64 = 18_091_780_233_115_186_803;
 /// landing L-1 moves no position, order or target).
 /// Re-pinned for checksum schema 100 (owner answer Q0265, 99 -> 100): where each unit stands and
 /// since when is hashed; behaviour unchanged (only the `Cleanroom` pipeline writes or reads it).
-const SOLVER_CORNER_CHECKSUM: u64 = 1_947_214_049_077_538_863;
+/// Re-pinned for checksum schema 101 (100 -> 101): the stalemate and reveal state of the match is
+/// hashed; behaviour unchanged (that state unhashed at schema 100 reproduces the previous value).
+const SOLVER_CORNER_CHECKSUM: u64 = 9_917_305_155_652_875_055;
 /// `Solver`'s world checksum after `enemy-press` development seed 311, before `WP21`.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 4: the map's corner bevels
 /// re-apex the corner fans (Lemma L-6); first difference tick 447 (`Solver`) / 500 (`Horizon`):
@@ -427,7 +431,9 @@ const SOLVER_CORNER_CHECKSUM: u64 = 1_947_214_049_077_538_863;
 /// landing L-1 moves no position, order or target).
 /// Re-pinned for checksum schema 100 (owner answer Q0265, 99 -> 100): where each unit stands and
 /// since when is hashed; behaviour unchanged (only the `Cleanroom` pipeline writes or reads it).
-const SOLVER_ENEMY_PRESS_CHECKSUM: u64 = 7_405_034_758_554_382_427;
+/// Re-pinned for checksum schema 101 (100 -> 101): the stalemate and reveal state of the match is
+/// hashed; behaviour unchanged (that state unhashed at schema 100 reproduces the previous value).
+const SOLVER_ENEMY_PRESS_CHECKSUM: u64 = 12_994_326_015_735_595_504;
 /// `Solver`'s world checksum after `deep-queue` XD 7,002,909, before `WP21`.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 3 `WP4b` (checksum schema
 /// 73 -> 74; Amendment 4, A4.6): the map's convex bevels and the capped clearance field are
@@ -510,7 +516,9 @@ const SOLVER_ENEMY_PRESS_CHECKSUM: u64 = 7_405_034_758_554_382_427;
 /// landing L-1 moves no position, order or target).
 /// Re-pinned for checksum schema 100 (owner answer Q0265, 99 -> 100): where each unit stands and
 /// since when is hashed; behaviour unchanged (only the `Cleanroom` pipeline writes or reads it).
-const SOLVER_DEEP_QUEUE_CHECKSUM: u64 = 14_255_447_533_336_100_600;
+/// Re-pinned for checksum schema 101 (100 -> 101): the stalemate and reveal state of the match is
+/// hashed; behaviour unchanged (that state unhashed at schema 100 reproduces the previous value).
+const SOLVER_DEEP_QUEUE_CHECKSUM: u64 = 12_813_654_641_400_027_092;
 
 /// §14.10 test 5.8: the exact speed-up built with `D-H7j` (an uncached pair farther apart than
 /// its radius sum is rejected before the dead band is computed) changes no result. Each scene
@@ -625,7 +633,9 @@ fn the_extension_speed_up_is_bit_identical() {
 /// landing L-1 moves no position, order or target).
 /// Re-pinned for checksum schema 100 (owner answer Q0265, 99 -> 100): where each unit stands and
 /// since when is hashed; behaviour unchanged (only the `Cleanroom` pipeline writes or reads it).
-const HORIZON_DEEP_QUEUE_CHECKSUM: u64 = 10_332_961_204_717_156_081;
+/// Re-pinned for checksum schema 101 (100 -> 101): the stalemate and reveal state of the match is
+/// hashed; behaviour unchanged (that state unhashed at schema 100 reproduces the previous value).
+const HORIZON_DEEP_QUEUE_CHECKSUM: u64 = 3_056_882_638_985_065_761;
 /// The same after `stutter` XD 7,003,623.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 3 `WP4b` (checksum schema
 /// 73 -> 74; Amendment 4, A4.6): the map's convex bevels and the capped clearance field are
@@ -710,7 +720,9 @@ const HORIZON_DEEP_QUEUE_CHECKSUM: u64 = 10_332_961_204_717_156_081;
 /// landing L-1 moves no position, order or target).
 /// Re-pinned for checksum schema 100 (owner answer Q0265, 99 -> 100): where each unit stands and
 /// since when is hashed; behaviour unchanged (only the `Cleanroom` pipeline writes or reads it).
-const HORIZON_STUTTER_CHECKSUM: u64 = 1_752_241_620_192_860_891;
+/// Re-pinned for checksum schema 101 (100 -> 101): the stalemate and reveal state of the match is
+/// hashed; behaviour unchanged (that state unhashed at schema 100 reproduces the previous value).
+const HORIZON_STUTTER_CHECKSUM: u64 = 14_557_306_952_523_554_099;
 /// The same after `corner` XD 7,013,232.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 3 `WP4b` (checksum schema
 /// 73 -> 74; Amendment 4, A4.6): the map's convex bevels and the capped clearance field are
@@ -789,7 +801,9 @@ const HORIZON_STUTTER_CHECKSUM: u64 = 1_752_241_620_192_860_891;
 /// landing L-1 moves no position, order or target).
 /// Re-pinned for checksum schema 100 (owner answer Q0265, 99 -> 100): where each unit stands and
 /// since when is hashed; behaviour unchanged (only the `Cleanroom` pipeline writes or reads it).
-const HORIZON_CORNER_CHECKSUM: u64 = 12_541_485_963_959_337_139;
+/// Re-pinned for checksum schema 101 (100 -> 101): the stalemate and reveal state of the match is
+/// hashed; behaviour unchanged (that state unhashed at schema 100 reproduces the previous value).
+const HORIZON_CORNER_CHECKSUM: u64 = 16_413_369_525_496_544_645;
 /// The same after `enemy-press` development seed 311.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 4: the map's corner bevels
 /// re-apex the corner fans (Lemma L-6); first difference tick 447 (`Solver`) / 500 (`Horizon`):
@@ -879,4 +893,6 @@ const HORIZON_CORNER_CHECKSUM: u64 = 12_541_485_963_959_337_139;
 /// landing L-1 moves no position, order or target).
 /// Re-pinned for checksum schema 100 (owner answer Q0265, 99 -> 100): where each unit stands and
 /// since when is hashed; behaviour unchanged (only the `Cleanroom` pipeline writes or reads it).
-const HORIZON_ENEMY_PRESS_CHECKSUM: u64 = 10_962_083_018_674_127_749;
+/// Re-pinned for checksum schema 101 (100 -> 101): the stalemate and reveal state of the match is
+/// hashed; behaviour unchanged (that state unhashed at schema 100 reproduces the previous value).
+const HORIZON_ENEMY_PRESS_CHECKSUM: u64 = 17_468_153_282_391_979_960;

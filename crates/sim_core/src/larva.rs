@@ -44,6 +44,7 @@ mod wander;
 
 pub(crate) use wander::hold_to_creep;
 
+use crate::base_side::BaseSide;
 use crate::production::ProductionInvariant;
 use crate::world::spawns::SpawnOccupancy;
 use crate::SimWorld;
@@ -397,7 +398,10 @@ impl SimWorld {
             return Ok(None);
         };
         let (larva_type, slop) = (spec.larva, spec.spawn_slop);
-        let point = centre + spec.spawn_point(standing);
+        // The game's larva always lie south. Here they lie across the hall from the minerals, as
+        // on its maps whose mineral lines avoid them, so neither corner of a map is favoured.
+        let side = BaseSide::of_resources(&self.map, centre).opposite();
+        let point = centre + side.turn(spec.spawn_point(standing));
         let body = self
             .catalog
             .get(larva_type)
@@ -413,7 +417,8 @@ impl SimWorld {
             })?;
         let mut prepared = self.prepare_spawn(larva_type, owner, point, sim_types::Supply::ZERO)?;
         let mut occupancy = SpawnOccupancy::default();
-        let Some(place) = self.spawn_place(&mut occupancy, &prepared.entity, point, slop)? else {
+        let place = self.spawn_place_from(side, &mut occupancy, &prepared.entity, point, slop)?;
+        let Some(place) = place else {
             return Ok(None);
         };
         prepared.entity.position = place;

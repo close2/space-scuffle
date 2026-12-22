@@ -19,6 +19,7 @@
 #![deny(clippy::unreachable)]
 
 pub(crate) mod archetype_gates;
+pub mod base_side;
 pub mod catalog;
 pub mod checksum;
 pub mod combat;
@@ -104,6 +105,7 @@ pub(crate) mod test_support {
             movement_rules: include_str!("../../../assets/catalog/movement_rules.ron"),
             placement_rules: include_str!("../../../assets/catalog/placement_rules.ron"),
             creep_rules: include_str!("../../../assets/catalog/creep_rules.ron"),
+            match_rules: include_str!("../../../assets/catalog/match_rules.ron"),
             statuses: include_str!("../../../assets/catalog/statuses.ron"),
             ability_effects: include_str!("../../../assets/catalog/ability_effects.ron"),
         })

@@ -40,11 +40,10 @@ use sim_types::{
     AbilityLockView, AttackSnapshotView, AutocastMask, AutocastSource, AutocastView, CarrierView,
     CastStateView, ChannelStateView, CommandOptionView, CommandSubject, CreepGenerationView,
     EntityId, HangarView, LarvaSpawnerView, LarvaView, ModeStateView, OptionLock, OrderPathKind,
-    OrderPathView, PlaceStructureSpec, PlacementFlag, PlacementFlags, PlayerId, PlayerStatusView,
-    PlayerView, QueuedItem, QueuedJobView, RallyTarget, RallyView, RememberedStructureView,
-    ResourceNodeId, ShapeKind, SimScalar, SimVec2, SiteRefusal, StructureAlertView,
-    StructureQueueView, Tick, UnitMorphView, UnitOrder, UnitTypeId, VisibilityState,
-    VisibleNodeView, WarpGateView,
+    OrderPathView, PlaceStructureSpec, PlacementFlag, PlacementFlags, PlayerId, PlayerView,
+    QueuedItem, QueuedJobView, RallyTarget, RallyView, RememberedStructureView, ResourceNodeId,
+    ShapeKind, SimScalar, SimVec2, SiteRefusal, StructureAlertView, StructureQueueView, Tick,
+    UnitMorphView, UnitOrder, UnitTypeId, VisibilityState, VisibleNodeView, WarpGateView,
 };
 
 impl SimWorld {
@@ -58,14 +57,8 @@ impl SimWorld {
         let Some(slot) = viewer.slot() else {
             return;
         };
-        let (resources, vision) = (&self.player_resources[slot], &self.vision_maps[slot]);
-        out.status = PlayerStatusView {
-            minerals: resources.minerals,
-            gas: resources.gas,
-            supply_used: resources.supply_used,
-            supply_max: resources.supply_max,
-            defeated: self.match_state.defeated & (1 << slot.index()) != 0,
-        };
+        let vision = &self.vision_maps[slot];
+        out.status = self.player_status(slot);
         out.map_width = self.map.width();
         out.map_height = self.map.height();
         out.visibility.extend_from_slice(vision.states());

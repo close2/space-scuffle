@@ -19,8 +19,8 @@
             display_name: "Showcase — siege line",
             town_hall: "foundry_core_dome",
             units: [
-                (slug: "railgun_crawler", count: 3),
                 (slug: "burrow_scorpion", count: 2),
+                (slug: "railgun_crawler", count: 3),
                 (slug: "pulse_bot", count: 4),
             ],
         ),

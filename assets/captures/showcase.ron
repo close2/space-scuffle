@@ -107,9 +107,10 @@
 // scene ticks are in docs/evidence/2026-12-03-fog-of-war.md section 4.
 // Effects take added by plan 2026-11-09-effect-visualization WP14 (Amendment 31): a second battle
 // (scenarios/showcase_effects.ron), so the `battle` take's scenario and outcome are its own.
-// Player 0's siege line anchors and burrows where it spawns, in a row on the near side of its hall
-// (cells x 5, 7 and 9 on row 5 and x 11 on rows 5 and 7: since B-390 a unit wider than half a cell
-// skips the cells its disc would overlap, so the crawlers and scorpions take every other cell);
+// Player 0's siege line anchors and burrows where it spawns, in a row between its hall and its minerals
+// (the scorpions on cells x 11 and 9 of row 11, the crawlers from x 7 of that row on round the corner:
+// since B-390 a unit wider than half a cell skips the cells its disc would overlap, so they take every
+// other cell);
 // `entrench` (1x, ticks 0 to 100: the modes settle by tick 81) orbits
 // the row from the open side, the hall behind it, close enough to see the dig, mound, sweep and
 // anchor; the raiders' march is a 4x time-lapse until their first shot (about tick 304); `siege`
@@ -230,7 +231,7 @@
                     name: "entrench",
                     speed: Speed(1),
                     length: Frames(100),
-                    camera: Orbit(center: At((8.5, 5.5)), distance: 10.0, pitch_deg: 68.0, start_deg: 170.0, sweep_deg: 15.0),
+                    camera: Orbit(center: At((8.5, 11.5)), distance: 10.0, pitch_deg: 68.0, start_deg: -10.0, sweep_deg: 15.0),
                     overlay: Caption(
                         title: "Siege and burrow",
                         body: "Crawlers anchor and scorpions dig in. Each look is catalog data the unit's own definition chooses.",

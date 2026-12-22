@@ -1533,7 +1533,12 @@ fn stage(
         _ => None,
     };
     staging.phase = match staging.phase {
-        Phase::Boot if tick < 2 => Phase::Boot,
+        Phase::Boot if tick < 2 => {
+            // The spots are sought on the open ground about the viewer's units.
+            let world = session.world_mut().expect("a ready session has a world");
+            sim_fixtures::start_south(world, VIEWER);
+            Phase::Boot
+        }
         Phase::Boot => {
             // A match opens with the view kept on the map, which puts a base in a corner, and
             // the staging round it, off the middle. The shots are composed round the base.

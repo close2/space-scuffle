@@ -1130,7 +1130,7 @@ impl AbilitySpec {
 #[expect(
     clippy::struct_excessive_bools,
     reason = "independent authored capabilities (dropoff, extractor, hidden harvesters, \
-              morph orders only), each read by a different rule"
+              ignored for defeat, morph orders only), each read by a different rule"
 )]
 pub struct ArchetypeCapabilities {
     /// Overclock / stim combat buff parameters (if capable).
@@ -1156,6 +1156,11 @@ pub struct ArchetypeCapabilities {
     /// `2026-11-24-hidden-harvesters` D-1). Only a gas extractor may carry it.
     #[serde(default)]
     pub hides_harvesters: bool,
+    /// Whether this structure counts for nothing in the end of a match: it keeps no player in it,
+    /// and raising or losing it is no progress (a structure without 5.0.14's unit flag
+    /// `PreventDefeat`).
+    #[serde(default)]
+    pub ignored_for_defeat: bool,
     /// How this unit raises structures of its own faction (5.0.14 `CAbilBuild` on the worker;
     /// plan `2026-12-10-faction-construction` D-1). `None` for every archetype that builds
     /// nothing; [`Self::can_construct`] reads it.

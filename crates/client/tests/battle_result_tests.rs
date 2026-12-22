@@ -33,6 +33,7 @@ use bevy_egui::egui;
 use client::battle_hud::actions::HudIntent;
 use client::battle_hud::card::{CardAction, CardPage, CommandCard};
 use client::battle_hud::feed::BattleFeed;
+use client::battle_hud::match_notices::MatchNotices;
 use client::battle_hud::model::HudModel;
 use client::battle_hud::panels::MAX_SIMULATION_SPEED;
 use client::battle_hud::placement::{PlacementGhost, PlacementPreview};
@@ -47,9 +48,10 @@ use client::input_bindings::{CONTROL_GROUP_KEYS, HOLD_POSITION_KEY, STOP_KEY};
 use client::input_policy::{InputOwnership, UiGeometry};
 use client::runtime_battle::{BattleDefinition, BattleInitialOrder, SKIRMISH_SCENARIO};
 use client::{ClientMode, LabState};
+use sim_core::catalog::{MatchRules, StalemateRule};
 use sim_types::{
-    EntityId, MatchResult, PlayerId, PlayerSlot, SimScalar, Tick, UnitOrder, UnitTypeId,
-    VisibilityState,
+    EntityId, ForceView, MatchResult, PlayerId, PlayerSlot, ShapeKind, SimScalar, Tick, UnitOrder,
+    UnitTypeId, VisibilityState,
 };
 
 #[allow(
@@ -60,6 +62,7 @@ use sim_types::{
 mod battle_harness;
 
 use battle_harness::{sim_position, Harness, LOCAL_PLAYER};
+use std::num::NonZeroU32;
 
 const ENEMY: PlayerId = PlayerId(1);
 
@@ -265,6 +268,110 @@ fn both_falling_on_one_tick_shows_a_draw() {
     let mut harness = skirmish();
     end_match(&mut harness, &[LOCAL_PLAYER, ENEMY]);
     assert_shows(&harness, ViewerResult::Draw);
+}
+
+/// The notices over the world, from the top, each drawn when there is one.
+fn match_notices(harness: &Harness) -> Vec<String> {
+    let notices = harness.app.world().resource::<MatchNotices>();
+    let lines: Vec<_> = notices.lines().map(str::to_owned).collect();
+    assert_eq!(hud(harness).match_notices.is_some(), !lines.is_empty());
+    lines
+}
+
+/// Runs the battle until `ready`, then pauses and lets the interface settle.
+fn run_until(harness: &mut Harness, ready: impl Fn(&Harness) -> bool) {
+    harness.resume();
+    for _ in 0..END_FRAMES {
+        harness.step(1);
+        if ready(harness) {
+            harness.pause();
+            harness.step(2);
+            return;
+        }
+    }
+    panic!("the awaited state must reach the screen");
+}
+
+#[test]
+fn a_stalemate_counts_down_and_says_why_it_is_a_draw() {
+    let mut harness = skirmish();
+    // Nobody has ordered the workers to mine, so nothing makes progress.
+    harness.world_mut().catalog.set_match_rules(MatchRules {
+        stalemate: Some(StalemateRule {
+            draw_ticks: 75,
+            warning_ticks: 50,
+        }),
+        reveal_ticks: None,
+    });
+    harness.step(1);
+    assert_eq!(match_notices(&harness), [""; 0]);
+
+    let noticed = |harness: &Harness| {
+        let notices = harness.app.world().resource::<MatchNotices>();
+        notices.lines().next().is_some()
+    };
+    run_until(&mut harness, noticed);
+    let line = &match_notices(&harness)[0];
+    assert!(line.starts_with("Stalemate: draw in 0:0"), "{line}");
+    assert_eq!(screen(&harness).verdict(), None);
+
+    run_until(&mut harness, |harness| screen(harness).verdict().is_some());
+    assert_shows(&harness, ViewerResult::Draw);
+    assert_eq!(
+        match_notices(&harness),
+        ["Stalemate: nobody mined, built or destroyed a structure"]
+    );
+    let geometry = hud(&harness);
+    let (notice, window) = (geometry.match_notices.unwrap(), geometry.result.unwrap());
+    assert!(!notice.intersects(window), "{notice:?} covers {window:?}");
+}
+
+/// The opponent loses the town hall and keeps another structure: once the rule reveals it, the
+/// viewer is told, and shown the structure through the fog.
+#[test]
+fn a_revealed_opponent_is_announced_and_shown() {
+    let mut harness = skirmish();
+    let world = harness.world_mut();
+    world.catalog.set_match_rules(MatchRules {
+        reveal_ticks: NonZeroU32::new(5),
+        ..MatchRules::NONE
+    });
+    let hall = world
+        .entities
+        .values()
+        .find(|unit| unit.owner == ENEMY && unit.is_immobile)
+        .map(|unit| (unit.id, unit.position))
+        .expect("the enemy has a hall");
+    let small = world
+        .catalog
+        .archetypes()
+        .filter(|a| !a.capabilities.is_resource_dropoff && !a.capabilities.is_gas_extractor)
+        .find(|a| matches!(a.shape, ShapeKind::BuildingDome { footprint_w: 2, .. }))
+        .map(|a| a.unit_type_id)
+        .expect("a small structure");
+    let (x, y) = world.map.world_to_cell(hall.1).expect("on the map");
+    let last = (3..12)
+        .find_map(|d| {
+            world
+                .spawn_structure(small, ENEMY, x.checked_sub(d)?, y)
+                .ok()
+        })
+        .expect("room beside the hall");
+    world.entities.get_mut(&hall.0).unwrap().hp = SimScalar::ZERO;
+
+    let revealed = |harness: &Harness| harness.world().match_state.is_revealed(ENEMY);
+    run_until(&mut harness, revealed);
+    run_until(&mut harness, |harness| {
+        let frame = session(harness).frames.presented();
+        frame.players[1].revealed
+    });
+    assert_eq!(
+        match_notices(&harness),
+        ["An opponent has no town hall: their buildings are revealed"]
+    );
+    let mut view = ForceView::default();
+    harness.world().write_force_view(LOCAL_PLAYER, &mut view);
+    assert!(view.others.iter().any(|unit| unit.entity == last));
 }
 
 #[test]

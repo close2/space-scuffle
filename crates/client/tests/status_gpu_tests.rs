@@ -625,6 +625,12 @@ fn find_spots(
     spots
 }
 
+/// Puts the viewer's first units on the open side of their hall, where the shots are staged.
+fn clear_the_minerals(session: &mut BattleSession) {
+    let world = session.world_mut().expect("a ready session has a world");
+    sim_fixtures::start_south(world, VIEWER);
+}
+
 /// Holds every mobile unit of the viewer, so nothing walks through the shots.
 fn hold_own_units(session: &mut BattleSession) {
     let world = session.world().expect("a ready session has a world");
@@ -1157,7 +1163,10 @@ fn stage_poses(
     let tick = published_tick(&session);
     let now = time.elapsed_secs_f64();
     staging.phase = match staging.phase {
-        PosePhase::Boot if tick < 2 => PosePhase::Boot,
+        PosePhase::Boot if tick < 2 => {
+            clear_the_minerals(&mut session);
+            PosePhase::Boot
+        }
         PosePhase::Boot => PosePhase::Booting {
             still: 0,
             height: rts.look_at_y,
@@ -1933,7 +1942,10 @@ fn stage_battle_child(
         send_control(&mut commands, &mut staging, now - at);
     }
     staging.phase = match staging.phase {
-        BattlePhase::Boot if tick < 2 => BattlePhase::Boot,
+        BattlePhase::Boot if tick < 2 => {
+            clear_the_minerals(&mut session);
+            BattlePhase::Boot
+        }
         BattlePhase::Boot => {
             // A match opens with the view kept on the map, which puts a base in a corner, and
             // the staging round it, off the middle. The shots are composed round the base.
@@ -2649,7 +2661,10 @@ fn stage_onsets(
     let tick = published_tick(&session);
     let now = time.elapsed_secs_f64();
     staging.phase = match staging.phase {
-        OnsetPhase::Boot if tick < 2 => OnsetPhase::Boot,
+        OnsetPhase::Boot if tick < 2 => {
+            clear_the_minerals(&mut session);
+            OnsetPhase::Boot
+        }
         OnsetPhase::Boot => OnsetPhase::Booting {
             still: 0,
             height: rts.look_at_y,

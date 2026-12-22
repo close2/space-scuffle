@@ -2586,7 +2586,9 @@ mod melee_scope_tests {
     /// order or target). The test plays `Horizon`, whose rule it pins.
     /// Re-pinned for checksum schema 100 (owner answer Q0265, 99 -> 100): where each unit stands and
     /// since when is hashed; behaviour unchanged (only the `Cleanroom` pipeline writes or reads it).
-    const SMALL_BATTLE_27_CHECKSUM: u64 = 5_697_372_031_498_896_155;
+    /// Re-pinned for checksum schema 101 (100 -> 101): the stalemate and reveal state of the match is
+    /// hashed; behaviour unchanged (that state unhashed at schema 100 reproduces the previous value).
+    const SMALL_BATTLE_27_CHECKSUM: u64 = 15_625_786_606_491_733_760;
 
     /// Ticks test 3 plays.
     const SMALL_BATTLE_27_TICKS: u32 = 200;

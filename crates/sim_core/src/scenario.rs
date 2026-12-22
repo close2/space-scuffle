@@ -13,9 +13,9 @@
 //! - **Exact Footprint Fit:** Validates that starting town halls fit strictly inside the reserved
 //!   start location footprints without clipping or overflowing.
 //! - **Deterministic Placement:** Mobile units are placed in deterministic concentric rings
-//!   around the town hall, each ring in cardinal edge iteration order ([`ring_perimeter`]), in
-//!   loadout order. Rings `d = 1..=INNER_RING_COUNT` use the rule every existing scenario was
-//!   built with, by the same code path, so their placement and every existing checksum are pinned.
+//!   around the town hall, each ring counter-clockwise from the side its base's resources lie on
+//!   ([`BaseSide::ring`]), in loadout order, so the two starts of a point-symmetric map are each
+//!   other's image.
 //!   Units that do not fit there continue on rings 4, 5, … inside the hall's ground region,
 //!   outside other starts' inner zones and off resource and watchtower cells (`placement`); a
 //!   loadout the region cannot hold is a typed error, never a truncated army.
@@ -35,6 +35,7 @@ use sim_types::{
     SimVec2, UnitOrder, UnitTypeId,
 };
 
+use crate::base_side::BaseSide;
 use crate::catalog::{RuntimeCatalogs, UnitCatalog};
 use crate::error::SimCoreError;
 use crate::upgrades::UpgradeCatalog;
@@ -44,8 +45,7 @@ mod placement;
 
 /// Rings around a town hall placed by the original three-ring rule, `d = 1..=INNER_RING_COUNT`.
 ///
-/// Placement on these rings is pinned for compatibility: every scenario that loaded before outer
-/// rings existed places the same units on the same cells, so its checksum is unchanged. Outer
+/// Their rule asks less of a cell than the outer rings' does (`placement`). Outer
 /// rings start at `INNER_RING_COUNT + 1`, and other starts' inner zones are their footprints
 /// grown by this many cells.
 const INNER_RING_COUNT: i32 = 3;
@@ -731,6 +731,8 @@ struct PlacedHall {
     y_max: i32,
     /// Cliff level of the hall's anchor cell.
     cliff_level: CliffLevel,
+    /// The side its base's resources lie on, where every ring of units starts.
+    side: BaseSide,
     /// Id of the start location the hall stands on; its own inner zone is not reserved
     /// against its units.
     start: MapEntityId,
@@ -849,6 +851,8 @@ fn place_town_hall(
         hall_cell_x,
         hall_cell_y,
     )?;
+    let middle = |cell: u32, size: u32| SimScalar::from_num(2 * cell + size) / 2;
+    let centre = SimVec2::new(middle(hall_cell_x, hall_w), middle(hall_cell_y, hall_h));
 
     let anchor_cliff_level = world
         .map
@@ -863,20 +867,17 @@ fn place_town_hall(
         y_min: cell_coordinate(hall_cell_y),
         y_max: cell_coordinate(hall_cell_y + hall_h - 1),
         cliff_level: anchor_cliff_level,
+        side: BaseSide::of_resources(&world.map, centre),
         start: start_loc.id,
     })
 }
 
 /// Step 5, the units: spawns `units` for player `slot` on rings `d = 1..=INNER_RING_COUNT`
-/// around `hall`, each ring in [`ring_perimeter`] order, skipping cells that are off the map, on
+/// around `hall`, each ring from the side of the base's resources ([`BaseSide::ring`]), skipping cells that are off the map, on
 /// another plateau, not ground-pathable, abyss, ramp, or occupied by a structure, and on which
 /// `claims` refuses the unit (`placement::SpawnClaims::try_spawn`: the cell holds a unit, or the
 /// unit's disc would overlap a placed one; B-390). Units that remain go to the outer rings under
 /// `outer_rules` (`placement::place_outer_rings`).
-///
-/// The loop over rings 1 to 3 is the original rule, unchanged: it evaluates exactly that
-/// predicate in that order and returns before any outer-ring code runs when it places every
-/// unit, so every loadout it held before outer rings existed is placed as it was.
 ///
 /// # Errors
 /// [`ScenarioError::NotEnoughSpawnCells`] when the hall's region holds too few cells, and
@@ -904,7 +905,7 @@ fn place_ring_units(
         let y0 = hall.y_min - d;
         let y1 = hall.y_max + d;
 
-        for (cx, cy) in ring_perimeter(x0, x1, y0, y1) {
+        for (cx, cy) in hall.side.ring(x0, x1, y0, y1) {
             if spawned_count >= total_needed {
                 break;
             }
@@ -963,7 +964,12 @@ fn place_ring_units(
 /// 2. **East Edge:** `x = x1`, `y` ascending from `y0 + 1` to `y1`.
 /// 3. **North Edge:** `y = y1`, `x` descending from `x1 - 1` down to `x0`.
 /// 4. **West Edge:** `x = x0`, `y` descending from `y1 - 1` down to `y0 + 1`.
-pub fn ring_perimeter(x0: i32, x1: i32, y0: i32, y1: i32) -> impl Iterator<Item = (i32, i32)> {
+pub fn ring_perimeter(
+    x0: i32,
+    x1: i32,
+    y0: i32,
+    y1: i32,
+) -> impl Iterator<Item = (i32, i32)> + Clone {
     let south = (x0..=x1).map(move |x| (x, y0));
     let east = ((y0 + 1)..=y1).map(move |y| (x1, y));
     let north = (x0..x1).rev().map(move |x| (x, y1));
@@ -1012,7 +1018,8 @@ mod tests {
         }
     }
 
-    /// Pins where units land: the hall's rings nearest first, each in perimeter order, every
+    /// Pins where units land: the hall's rings nearest first, each in perimeter order from the
+    /// south, which this base without resources has behind it, every
     /// unit in loadout order, at the centre of its cell. Every name comes from the catalog.
     #[test]
     fn units_fill_the_nearest_ring_first_in_perimeter_and_loadout_order(
