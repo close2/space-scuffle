@@ -35,9 +35,9 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, BinaryHeap, VecDeque};
 
 use super::components::RadiusClass;
-use super::cost_field::{step_allowed, step_cost};
+use super::cost_field::{multiplier, step_cost, weighted_step, MULTIPLIER_ONE};
 use super::tile_components::TileComponents;
-use super::tiles::{TileBounds, TileGrid};
+use super::tiles::{TileBounds, TileGrid, TILE_SIDE};
 use super::wall_distance::WallDistanceField;
 use super::{FieldError, DIAGONAL_STEP_COST, STRAIGHT_STEP_COST};
 
@@ -172,10 +172,22 @@ impl PortalGraph {
         let b = self.grid.bounds(tile);
         let ids = &self.tile_nodes[tile as usize];
         let source = self.nodes[ids[row as usize] as usize].point;
-        let mut local = vec![UNREACHED; b.len() as usize];
-        let expanded = tile_dijkstra(walls, self.class, b, source, &mut local);
         let lattice = self.grid.lattice();
         let n = ids.len();
+        let weights = TileWeights::of(walls, self.class, b);
+        if weights.open {
+            // Nothing in the tile bends or slows a walk, so the cheapest one is the octile
+            // distance, and the Dijkstra would expand every point of the tile.
+            let entry = &mut self.tile_costs[tile as usize];
+            for (j, &id) in ids.iter().enumerate() {
+                let point = self.nodes[id as usize].point;
+                entry.costs[row as usize * n + j] = octile(lattice, source, point);
+            }
+            entry.missing -= 1;
+            return Some(b.len());
+        }
+        let mut local = vec![UNREACHED; b.len() as usize];
+        let expanded = tile_dijkstra(walls, self.class, &weights, source, &mut local);
         let entry = &mut self.tile_costs[tile as usize];
         for (j, &id) in ids.iter().enumerate() {
             let (x, y) = lattice.coords(self.nodes[id as usize].point);
@@ -311,7 +323,8 @@ impl PortalGraph {
         let goal_tile = self.grid.tile_of(goal);
         let b = self.grid.bounds(goal_tile);
         let mut local = vec![UNREACHED; b.len() as usize];
-        let expanded = tile_dijkstra(walls, self.class, b, goal, &mut local);
+        let weights = TileWeights::of(walls, self.class, b);
+        let expanded = tile_dijkstra(walls, self.class, &weights, goal, &mut local);
         let mut dist = vec![u64::MAX; self.nodes.len()];
         let mut pred = vec![u32::MAX; self.nodes.len()];
         let mut heap = BinaryHeap::new();
@@ -556,44 +569,123 @@ fn octile(lattice: super::FineLattice, a: u32, b: u32) -> u32 {
     STRAIGHT_STEP_COST * dx.max(dy) + (DIAGONAL_STEP_COST - STRAIGHT_STEP_COST) * dx.min(dy)
 }
 
-/// Dijkstra from `source` confined to tile `b`, with the cost field's steps; fills `out`
-/// (tile-local, row-major, [`UNREACHED`] where not reached) and returns the points expanded.
+/// Columns and rows of [`TileWeights`]: a tile with a blocked border of one point.
+const PADDED: usize = TILE_SIDE as usize + 2;
+
+/// Points of [`TileWeights`], border included.
+const PADDED_POINTS: u32 = (TILE_SIDE + 2) * (TILE_SIDE + 2);
+
+/// The wall multipliers of one tile's points for one class.
+// PERFORMANCE RATIONALE:
+// Why: The graph is built whole at the start of a match, about four Dijkstras per tile for every
+// radius class; reading the wall distances afresh for every step took 7 s of a 128×128 match's
+// first tick.
+// What: Each point's passability and multiplier are read once, into a fixed array with a blocked
+// border, so a step is an array offset with no bounds of the tile or lattice to test; a tile
+// without walls near it is marked, and needs no Dijkstra at all.
+// Trade-off: A second form of the step rule beside `step_allowed`, held equal by a test.
+struct TileWeights {
+    /// The tile.
+    bounds: TileBounds,
+    /// Row-major with the border; 0 where the class cannot pass.
+    weights: [u32; PADDED * PADDED],
+    /// Whether every point is passable at a multiplier of one.
+    open: bool,
+}
+
+impl TileWeights {
+    /// The weights of tile `bounds`.
+    fn of(walls: &WallDistanceField, class: RadiusClass, bounds: TileBounds) -> Self {
+        let width = walls.lattice().width();
+        let mut weights = [0; PADDED * PADDED];
+        let mut open = true;
+        for y in 0..bounds.height {
+            for x in 0..bounds.width {
+                let point = (bounds.y0 + y) * width + bounds.x0 + x;
+                let weight = if class.passable(walls, point) {
+                    multiplier(walls, class, point)
+                } else {
+                    0
+                };
+                open &= weight == MULTIPLIER_ONE;
+                weights[(y as usize + 1) * PADDED + x as usize + 1] = weight;
+            }
+        }
+        Self {
+            bounds,
+            weights,
+            open,
+        }
+    }
+}
+
+/// Dijkstra from `source` confined to the tile of `tile`, with the cost field's steps; fills
+/// `out` (tile-local, row-major, [`UNREACHED`] where not reached) and returns the points
+/// expanded.
 fn tile_dijkstra(
     walls: &WallDistanceField,
     class: RadiusClass,
-    b: TileBounds,
+    tile: &TileWeights,
     source: u32,
     out: &mut [u32],
 ) -> u32 {
-    let lattice = walls.lattice();
-    let inside = |p: u32| {
-        let (x, y) = lattice.coords(p);
-        b.contains(x, y)
-    };
-    let allowed = |p: u32| inside(p) && class.passable(walls, p);
-    let slot = |p: u32| {
-        let (x, y) = lattice.coords(p);
-        b.local(x, y) as usize
-    };
+    let b = tile.bounds;
+    let (x, y) = walls.lattice().coords(source);
+    let start = (y - b.y0 + 1) as usize * PADDED + (x - b.x0 + 1) as usize;
+    // The source is left even where the class cannot stand.
+    let start_weight = multiplier(walls, class, source);
+    let mut costs = [UNREACHED; PADDED * PADDED];
     let mut heap = BinaryHeap::new();
-    out[slot(source)] = 0;
-    heap.push(Reverse((0_u32, source)));
+    costs[start] = 0;
+    // A key holds the cost above the index, so the heap orders by cost, then index; a cost is
+    // below 2^14 (at most 255 steps of at most 35).
+    let key = |cost: u32, at: usize| Reverse(cost * PADDED_POINTS + u32::try_from(at).unwrap_or(0));
+    heap.push(key(0, start));
     let mut expanded = 0;
-    while let Some(Reverse((cost, point))) = heap.pop() {
-        if cost > out[slot(point)] {
+    while let Some(Reverse(packed)) = heap.pop() {
+        let (cost, at) = (packed / PADDED_POINTS, (packed % PADDED_POINTS) as usize);
+        if cost > costs[at] {
             continue;
         }
         expanded += 1;
-        for (neighbour, diagonal) in lattice.neighbours(point) {
-            if !step_allowed(lattice, allowed, point, neighbour, diagonal) {
-                continue;
+        let from = if at == start {
+            start_weight
+        } else {
+            tile.weights[at]
+        };
+        let mut relax = |to: usize, diagonal: bool| {
+            let weight = tile.weights[to];
+            if weight == 0 {
+                return;
             }
-            let total = cost + step_cost(walls, class, point, neighbour, diagonal);
-            if total < out[slot(neighbour)] {
-                out[slot(neighbour)] = total;
-                heap.push(Reverse((total, neighbour)));
+            let total = cost + weighted_step(from, weight, diagonal);
+            if total < costs[to] {
+                costs[to] = total;
+                heap.push(key(total, to));
+            }
+        };
+        let open = |to: usize| tile.weights[to] != 0;
+        let (north, south) = (at - PADDED, at + PADDED);
+        relax(north, false);
+        relax(at - 1, false);
+        relax(at + 1, false);
+        relax(south, false);
+        // A diagonal step needs both orthogonal points passable (`step_allowed`).
+        for (row, side) in [
+            (north, at - 1),
+            (north, at + 1),
+            (south, at - 1),
+            (south, at + 1),
+        ] {
+            if open(row) && open(side) {
+                relax(row + side - at, true);
             }
         }
+    }
+    for row in 0..b.height as usize {
+        let width = b.width as usize;
+        let from = (row + 1) * PADDED + 1;
+        out[row * width..(row + 1) * width].copy_from_slice(&costs[from..from + width]);
     }
     expanded
 }
@@ -601,6 +693,7 @@ fn tile_dijkstra(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fields::cost_field::step_allowed;
     use crate::fields::lattice::{FineLattice, WallMask};
     use crate::fields::CostField;
     use sim_types::SimScalar;
@@ -705,6 +798,86 @@ mod tests {
         assert_eq!(graph.attach(4, |t| t == 0, 4), Some(vec![4, 1, 3]));
         assert_eq!(graph.attach(8, |t| t == 0, 4), Some(vec![4, 8, 1, 3, 5, 7]));
         Ok(())
+    }
+
+    /// The tile Dijkstra equals the cost field's step rule ([`step_allowed`], [`step_cost`])
+    /// played to a fixed point, from every point of tiles with walls and of the open one.
+    #[test]
+    fn tile_costs_follow_the_cost_fields_steps() -> Result<(), FieldError> {
+        let mut mask = WallMask::open(FineLattice::with_points(48, 48)?);
+        for (x, y) in [(3, 4), (4, 5), (9, 9), (10, 8), (17, 3), (18, 4), (30, 30)] {
+            mask.set(y * 48 + x);
+        }
+        let walls = WallDistanceField::build(&mask);
+        let lattice = walls.lattice();
+        for radius in [0.0, 0.3125, 0.5] {
+            let class = RadiusClass::from_terrain_radius(SimScalar::from_num(radius))?;
+            let grid = TileGrid::new(lattice);
+            for tile in 0..u32::try_from(grid.len()).unwrap_or(0) {
+                let b = grid.bounds(tile);
+                let weights = TileWeights::of(&walls, class, b);
+                for step in (0..b.len()).step_by(7) {
+                    let source = (b.y0 + step / b.width) * 48 + b.x0 + step % b.width;
+                    let mut out = vec![UNREACHED; b.len() as usize];
+                    let expanded = tile_dijkstra(&walls, class, &weights, source, &mut out);
+                    let expected = fixed_point(&walls, class, b, source);
+                    assert_eq!(out, expected, "radius {radius} source {source}");
+                    let reached = expected.iter().filter(|&&c| c != UNREACHED).count();
+                    assert_eq!(expanded as usize, reached);
+                    if weights.open {
+                        for (i, &cost) in out.iter().enumerate() {
+                            let i = u32::try_from(i).unwrap_or(0);
+                            let point = (b.y0 + i / b.width) * 48 + b.x0 + i % b.width;
+                            assert_eq!(cost, octile(lattice, source, point));
+                        }
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Relaxes every step of tile `b` until no cost falls.
+    fn fixed_point(
+        walls: &WallDistanceField,
+        class: RadiusClass,
+        b: TileBounds,
+        source: u32,
+    ) -> Vec<u32> {
+        let lattice = walls.lattice();
+        let slot = |p: u32| {
+            let (x, y) = lattice.coords(p);
+            b.contains(x, y).then(|| b.local(x, y) as usize)
+        };
+        let allowed = |p: u32| slot(p).is_some() && class.passable(walls, p);
+        let mut costs = vec![UNREACHED; b.len() as usize];
+        if let Some(start) = slot(source) {
+            costs[start] = 0;
+        }
+        loop {
+            let mut fell = false;
+            for i in 0..b.len() {
+                let from = (b.y0 + i / b.width) * lattice.width() + b.x0 + i % b.width;
+                if costs[i as usize] == UNREACHED {
+                    continue;
+                }
+                for (to, diagonal) in lattice.neighbours(from) {
+                    if !step_allowed(lattice, allowed, from, to, diagonal) {
+                        continue;
+                    }
+                    let total = costs[i as usize] + step_cost(walls, class, from, to, diagonal);
+                    if let Some(j) = slot(to) {
+                        if total < costs[j] {
+                            costs[j] = total;
+                            fell = true;
+                        }
+                    }
+                }
+            }
+            if !fell {
+                return costs;
+            }
+        }
     }
 
     #[test]

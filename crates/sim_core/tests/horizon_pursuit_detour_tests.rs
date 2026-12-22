@@ -82,7 +82,7 @@ fn gunner(slug: &str, id: u16, speed: &str) -> String {
 /// and the slow `recruit` (0.02), under the shipped movement rules with the `Horizon` pipeline.
 fn scene_world() -> Result<SimWorld, Box<dyn std::error::Error>> {
     let map = GameMap::new(48, 48, MapCell::default_ground(CliffLevel(0)))?;
-    let mut world = sim_fixtures::world(map, 7);
+    let mut world = sim_fixtures::horizon_world(map, 7);
     world.catalog = UnitCatalog::from_ron_str(
         &sim_fixtures::shipped_factions(),
         &format!(

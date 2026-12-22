@@ -2105,7 +2105,7 @@ mod tests {
             48,
             sim_map::MapCell::default_ground(sim_map::CliffLevel(0)),
         )?;
-        let mut world = crate::test_support::world(map, 21);
+        let mut world = crate::test_support::horizon_world(map, 21);
         let gap = s(4, 5);
         // The shooters: a ranged ground archetype that, standing `gap` behind a friend at its
         // weapon's reach, is beyond its scan range of the enemy.

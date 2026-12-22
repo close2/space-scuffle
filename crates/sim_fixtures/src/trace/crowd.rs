@@ -17,7 +17,7 @@
 //!   the row reports how many units ended within [`ARRIVAL`] of their goals and how many stopped
 //!   short, as figures, not as answers;
 //! - **no body deeper than the tolerance**: the meter's deepest body is at most [`DEPTH_BOUND`]
-//!   (plan §4.6, H-W1).
+//!   (the precision of the clean-room pipeline's wall distance field).
 //!
 //! # How it fits
 //! The owner asked that wall grazing, corner bumping and any later clearance change be judged on
@@ -60,8 +60,10 @@ pub const JITTER: f64 = 0.1;
 /// A unit has arrived when its centre lies within this of its goal, world units.
 pub const ARRIVAL: f64 = 0.5;
 
-/// The depth validity bound of plan §4.6 (H-W1), world units: `2⁻¹⁴ − (1 + √2) · 2⁻¹⁶`.
-pub const DEPTH_BOUND: f64 = 2.4e-5;
+/// How deep in a wall a body may lie by rounding, world units: the clean-room pipeline clamps
+/// bodies on a wall distance field stored in 1/64 units on a quarter-cell lattice, whose blend
+/// between lattice points rounds a convex corner off by at most this much.
+pub const DEPTH_BOUND: f64 = 1.0 / 32.0;
 
 /// The scratch radii of a group, sixty-fourths of a world unit (0.375, 0.5 and 0.625), cycled
 /// over its units.

@@ -106,7 +106,7 @@ struct Scene {
 
 /// Builds battle 41's boxed stand (§20.1) round an air target holding over the plateau.
 fn boxed_below_cliff_top_target() -> TestResult<Scene> {
-    let mut world = sim_fixtures::world(plateau_map()?, 0xA16_0006);
+    let mut world = sim_fixtures::horizon_world(plateau_map()?, 0xA16_0006);
     let hydra = world
         .catalog
         .archetypes()

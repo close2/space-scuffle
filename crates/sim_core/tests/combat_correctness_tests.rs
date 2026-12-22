@@ -438,7 +438,7 @@ fn s5_friendly_splash_does_not_provoke_allies() {
     let tank = arena.spawn("railgun_crawler", BLUE, 10.0, 10.0);
     siege(&mut arena, tank);
     let enemy = arena.spawn("rhino_beetle", RED, 18.0, 10.0);
-    let ally = arena.spawn("shock_golem", BLUE, 18.0, 10.6);
+    let ally = arena.spawn("shock_golem", BLUE, 18.0, 11.2);
     // Rule fixture: with no scan range neither unit engages the other, so only the reaction
     // to the friendly shell can change the ally's orders.
     for unit in [enemy, ally] {

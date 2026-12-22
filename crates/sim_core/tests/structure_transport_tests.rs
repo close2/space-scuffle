@@ -514,7 +514,10 @@ fn a_zero_period_sets_everyone_down_at_once() -> TestResult {
         .filter(|id| !hall.world.entities[id].is_loaded_in_transport())
         .collect();
     assert_eq!(down.len(), 2, "both free spots taken on one tick: {down:?}");
-    assert_set_down(&hall, &down, bound);
+    // A spot is judged by the exact contour; the terrain clamp then sets the body beside the
+    // chamfer to the precision of its field, 1/64 units.
+    let beside = SimScalar::from_num(1.0 / 32.0);
+    assert_set_down(&hall, &down, bound + beside);
     assert_eq!(hall.aboard().len(), 3, "the rest stay aboard");
     // The first tick landed someone, so the patience counts from the next.
     let mut gave_up = None;

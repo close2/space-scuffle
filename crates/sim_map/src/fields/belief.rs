@@ -66,6 +66,17 @@ impl BeliefPassability {
         }
     }
 
+    /// Replaces the terrain walls (a mined-out resource node opens the ground it stood on).
+    /// Returns whether the belief changed.
+    pub fn set_terrain(&mut self, terrain: &WallMask) -> bool {
+        if self.terrain == *terrain {
+            return false;
+        }
+        self.terrain = terrain.clone();
+        self.version += 1;
+        true
+    }
+
     /// The belief version: bumped by every change of the inputs.
     #[must_use]
     pub const fn version(&self) -> u64 {

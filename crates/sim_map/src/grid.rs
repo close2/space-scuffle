@@ -326,6 +326,10 @@ pub struct GameMap {
     /// Counts mutable accesses to cells. Derived state, neither saved nor hashed.
     #[serde(skip)]
     cell_revision: u64,
+    /// Counts the footprints of structures and resource nodes placed, removed or opened. Derived
+    /// state, neither saved nor hashed.
+    #[serde(skip)]
+    footprint_revision: u64,
     /// Which cells are clipped (`crate::diagonal`): per cell in row-major order, its convex
     /// bevels' corner bits and a bit for a diagonal cut (plan
     /// `2026-12-02-diagonal-cliff-walkability` Amendment 3, D-1′). Established by a scan when the
@@ -373,6 +377,7 @@ impl GameMap {
             resources: Vec::new(),
             watchtowers: Vec::new(),
             cell_revision: 0,
+            footprint_revision: 0,
             clip_summary: None,
         }
         .with_clip_summary())
@@ -400,6 +405,7 @@ impl GameMap {
             resources,
             watchtowers,
             cell_revision: 0,
+            footprint_revision: 0,
             clip_summary: None,
         }
         .with_clip_summary())
@@ -505,10 +511,23 @@ impl GameMap {
         self.clip_byte(x, y).map(|byte| byte & 0b1111)
     }
 
-    /// Changes whenever cells may have been edited, so derived data knows to rebuild.
+    /// Changes whenever cells may have been edited, so derived data knows to rebuild. Placing a
+    /// structure or a resource node is no such edit: see [`Self::footprint_revision`].
     #[must_use]
     pub fn cell_revision(&self) -> u64 {
         self.cell_revision
+    }
+
+    /// Changes whenever the footprint of a structure or a resource node is placed, removed or
+    /// opened, so data derived from what stands on the map knows to rebuild.
+    #[must_use]
+    pub const fn footprint_revision(&self) -> u64 {
+        self.footprint_revision
+    }
+
+    /// Counts one footprint change ([`Self::footprint_revision`]).
+    const fn footprints_changed(&mut self) {
+        self.footprint_revision = self.footprint_revision.wrapping_add(1);
     }
 
     /// Returns a reference to all placed structures on the map.
@@ -918,6 +937,7 @@ impl GameMap {
             });
         }
 
+        self.footprints_changed();
         let mut prior_flags = Vec::with_capacity(usize::from(w) * usize::from(h));
         for dy in 0..h {
             for dx in 0..w {
@@ -962,6 +982,7 @@ impl GameMap {
             .ok_or(MapError::StructureNotFound(id))?;
 
         let mut prior_flags = placed.prior_flags.iter();
+        self.footprints_changed();
         for dy in 0..placed.height {
             for dx in 0..placed.width {
                 let cx = placed.top_left.0 + u32::from(dx);
@@ -998,6 +1019,7 @@ impl GameMap {
             return Ok(false);
         }
         placed.ground_open = true;
+        self.footprint_revision = self.footprint_revision.wrapping_add(1);
         let mut prior_flags = placed.prior_flags.iter();
         for dy in 0..placed.height {
             for dx in 0..placed.width {
@@ -1134,6 +1156,7 @@ impl GameMap {
         if self.outline_crosses_a_toe(&placed) {
             return Err(ResourceFootprintFailure::DiagonalCliff { x: left, y: bottom });
         }
+        self.footprints_changed();
         let mut prior_flags = [CellFlags::empty(); 16];
         for (slot, (x, y)) in prior_flags.iter_mut().zip(cells) {
             let at = self.index_of(x, y);
@@ -1216,6 +1239,7 @@ impl GameMap {
         }) {
             return Err(fail(ResourceFootprintFailure::UnderStructure));
         }
+        self.footprints_changed();
         for (flags, (x, y)) in placed.prior_flags.iter().zip(cells) {
             let at = self.index_of(x, y);
             let cell = &mut self.cells[at];
@@ -1279,6 +1303,7 @@ impl GameMap {
                 });
             }
         }
+        self.footprints_changed();
         let mut prior_flags =
             Vec::with_capacity(usize::from(footprint.width) * usize::from(footprint.height));
         for (x, y) in cells {

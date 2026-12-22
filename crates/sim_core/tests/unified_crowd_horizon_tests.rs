@@ -40,7 +40,6 @@
 //! - All geometry uses deterministic fixed-point types (`SimScalar`, `SimVec2`, `SimAngle`; C7).
 //! - Every simulated tick asserts `world.diagnostics().is_empty()`.
 
-use sim_core::catalog::MovementPipeline;
 use sim_core::movement::{checked_distance, CollisionClass};
 use sim_core::SimWorld;
 use sim_map::{CellFlags, CliffLevel, GameMap, MapCell};
@@ -84,13 +83,7 @@ fn walled_map(size: u32, is_wall: impl Fn(u32, u32) -> bool) -> Result<GameMap, 
 
 fn flat_world(size: u32, seed: u64) -> Result<SimWorld, Box<dyn Error>> {
     let map = GameMap::new(size, size, MapCell::default_ground(CliffLevel(1)))?;
-    let world = sim_fixtures::world(map, seed);
-    assert_eq!(
-        world.catalog.movement_rules().contact().pipeline,
-        MovementPipeline::Horizon,
-        "shipped movement_rules.ron must select MovementPipeline::Horizon"
-    );
-    Ok(world)
+    Ok(sim_fixtures::horizon_world(map, seed))
 }
 
 fn step_clean(world: &mut SimWorld, ticks: u32) {
@@ -496,7 +489,7 @@ fn ranged_army_blooms_into_concave_without_shoving_front_firing_rank() -> TestRe
 fn wide_formation_marches_through_narrow_and_angled_chokes_without_wall_grinding() -> TestResult {
     // Part A (S04, B-241): 12 units in a wide vertical block cross a 2-cell choke at x = 22.
     let map = walled_map(48, |x, y| x == 22 && !(23..25).contains(&y))?;
-    let mut world = sim_fixtures::world(map, 0x504_0241);
+    let mut world = sim_fixtures::horizon_world(map, 0x504_0241);
     let mover = find_ground_ranged(&world)?;
     let mut group = Vec::new();
     for r in 0..6_i32 {
@@ -526,7 +519,7 @@ fn wide_formation_marches_through_narrow_and_angled_chokes_without_wall_grinding
         let sum = x + y;
         (sum == 46 || sum == 47) && !((22..=25).contains(&x) && (21..=25).contains(&y))
     })?;
-    let mut world2 = sim_fixtures::world(diag_map, 0x505_0024);
+    let mut world2 = sim_fixtures::horizon_world(diag_map, 0x505_0024);
     let mover2 = find_ground_ranged(&world2)?;
     let mut diag = Vec::new();
     for i in 0..10_i32 {
@@ -649,7 +642,7 @@ fn movers_part_idle_friends_laterally_while_hold_position_drifts_zero() -> TestR
 fn counterflow_corridor_and_four_way_crossing_self_organize_without_gridlock() -> TestResult {
     // Part A (S08): Walled 4-cell corridor head-on counterflow.
     let map = walled_map(48, |x, y| (12..36).contains(&x) && (y == 21 || y == 26))?;
-    let mut world = sim_fixtures::world(map, 0x508_0001);
+    let mut world = sim_fixtures::horizon_world(map, 0x508_0001);
     let unit = find_ground_ranged(&world)?;
     let mut eastbound = Vec::new();
     let mut westbound = Vec::new();
@@ -806,7 +799,7 @@ fn higher_push_priority_heavy_plows_through_attacking_ally_line() -> TestResult 
     // Walled 4-cell corridor so the heavy mover MUST push through the attacking line rather than
     // walking around an open flank (S11).
     let map = walled_map(48, |x, y| (12..36).contains(&x) && (y <= 21 || y >= 26))?;
-    let mut world = sim_fixtures::world(map, 0x511_0020);
+    let mut world = sim_fixtures::horizon_world(map, 0x511_0020);
     let light = find_ground_ranged(&world)?;
     let heavy = find_large_ground(&world)?;
     make_durable(&mut world, light, 20_000)?;
@@ -861,7 +854,7 @@ fn higher_push_priority_heavy_plows_through_attacking_ally_line() -> TestResult 
 
     // Contrast: HoldPosition priority-10 wall in the exact same corridor anchors against priority 20!
     let map2 = walled_map(48, |x, y| (12..36).contains(&x) && (y <= 21 || y >= 26))?;
-    let mut world2 = sim_fixtures::world(map2, 0x511_0021);
+    let mut world2 = sim_fixtures::horizon_world(map2, 0x511_0021);
     let light2 = find_ground_ranged(&world2)?;
     let heavy2 = find_large_ground(&world2)?;
     world2
@@ -909,7 +902,7 @@ fn higher_push_priority_heavy_plows_through_attacking_ally_line() -> TestResult 
 #[test]
 fn higher_push_priority_heavy_pushes_through_oncoming_moving_choke_crowd() -> TestResult {
     let map = walled_map(48, |x, y| (10..38).contains(&x) && (y <= 21 || y >= 26))?;
-    let mut world = sim_fixtures::world(map, 0x512_0020);
+    let mut world = sim_fixtures::horizon_world(map, 0x512_0020);
     let light = find_ground_ranged(&world)?;
     let heavy = find_large_ground(&world)?;
     world
@@ -955,7 +948,7 @@ fn higher_push_priority_heavy_pushes_through_oncoming_moving_choke_crowd() -> Te
 fn hold_position_wall_plug_withstands_twenty_four_unit_crush_with_zero_breaches() -> TestResult {
     // 1-cell choke at x = 24, y = 24 plugged by a radius-0.5 enemy on HoldPosition (S13, B-193).
     let map = walled_map(48, |x, y| x == 24 && y != 24)?;
-    let mut world = sim_fixtures::world(map, 0x513_0193);
+    let mut world = sim_fixtures::horizon_world(map, 0x513_0193);
     let plug_kind = find_medium_ground(&world)?;
     let swarm_kind = find_small_melee(&world)?;
     make_durable(&mut world, plug_kind, 50_000)?;
@@ -1076,7 +1069,7 @@ fn deep_u_pocket_s_bend_and_mixed_radius_simcity_filter_complete_cleanly() -> Te
         let s_wall_2 = x == 35 && y > 19;
         u_top || u_bot || u_back || s_wall_1 || s_wall_2
     })?;
-    let mut world = sim_fixtures::world(map, 0x515_0516);
+    let mut world = sim_fixtures::horizon_world(map, 0x515_0516);
     let mover = find_ground_ranged(&world)?;
     let mut trapped = Vec::new();
     for i in 0..6_i32 {
@@ -1100,7 +1093,7 @@ fn deep_u_pocket_s_bend_and_mixed_radius_simcity_filter_complete_cleanly() -> Te
     // Part B (S19): SimCity 1-cell gap (y = 24) admits small disc directly while large disc detours
     // around the outer gap (y >= 30).
     let simcity = walled_map(48, |x, y| x == 24 && y < 30 && y != 24)?;
-    let mut world2 = sim_fixtures::world(simcity, 0x519_0002);
+    let mut world2 = sim_fixtures::horizon_world(simcity, 0x519_0002);
     let small = find_small_melee(&world2)?;
     let large = find_large_ground(&world2)?;
     let small_id = world2.spawn_unit(small, P0, pt_half(18, 24))?;
@@ -1261,7 +1254,7 @@ type PoseRecord = (EntityId, SimVec2, SimVec2, SimAngle);
 #[test]
 fn stutter_step_kiting_and_turn_before_move_and_air_and_collision_classes_hold() -> TestResult {
     let map = walled_map(48, |x, y| x == 24 && (20..28).contains(&y))?;
-    let mut world = sim_fixtures::world(map, 0x521_0001);
+    let mut world = sim_fixtures::horizon_world(map, 0x521_0001);
     let ranged = find_ground_ranged(&world)?;
     let melee = find_small_melee(&world)?;
     let flyer = world
@@ -1369,7 +1362,7 @@ fn stutter_step_kiting_and_turn_before_move_and_air_and_collision_classes_hold()
 fn movement_order_rotation_is_bit_for_bit_identical_with_mixed_priorities() -> TestResult {
     let run_with_rotation = |offset: u32| -> Result<(u64, Vec<PoseRecord>), Box<dyn Error>> {
         let map = walled_map(48, |x, y| x == 24 && !(21..27).contains(&y))?;
-        let mut world = sim_fixtures::world(map, 0x525_CAFE);
+        let mut world = sim_fixtures::horizon_world(map, 0x525_CAFE);
         world.set_movement_order_rotation(offset);
 
         let melee = find_small_melee(&world)?;

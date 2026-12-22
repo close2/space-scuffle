@@ -139,18 +139,20 @@ fn digest_tick(world: &SimWorld, trace: &mut Trace) {
     trace.bytes(format!("{:?} {:?}", bank.supply_used, bank.supply_max).as_bytes());
 }
 
-/// The trace digest after every hundredth tick of P-1's Terran world, recorded on the tree
-/// before the plan (`faction-build` `6c9e83c3`).
+/// The trace digest after every hundredth tick of P-1's Terran world. First recorded on the tree
+/// before the plan (`faction-build` `6c9e83c3`) and unchanged by it; recorded again when the
+/// clean-room movement pipeline became the default (owner answer Q0274), under which the builders
+/// walk other steps.
 const TERRAN_TRACE: [u64; 9] = [
-    0x7076_de35_f11f_1981,
-    0x786a_a511_5834_10d4,
-    0x646f_567d_35fb_bc46,
-    0x78ae_67a6_a54f_16b1,
-    0x4ed4_1e5b_4c9a_4a7f,
-    0xa780_f9c4_fd42_caad,
-    0xd08f_1bcb_54e8_9ff1,
-    0xecef_a498_11fc_5496,
-    0x0b12_671e_2d39_726a,
+    0x6975_94f5_0d7c_c851,
+    0x4c56_80bf_6b13_56ec,
+    0xc46d_64b7_91bf_4357,
+    0x09c4_6dd7_6710_2fa0,
+    0x4860_b39c_a10e_8cf2,
+    0x35ad_c214_a49f_f6fc,
+    0x2df3_2e47_1f0d_76a4,
+    0x2564_8780_22f0_11fb,
+    0xb44b_c8f7_caba_d76b,
 ];
 
 /// P-1: a SCV analogue builds the depot analogue, is called away at tick 200, and a second SCV

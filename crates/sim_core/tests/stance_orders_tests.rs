@@ -271,7 +271,19 @@ fn unit_in(
     switches: &[(usize, u8)],
     stance: Stance,
 ) -> Result<(SimWorld, EntityId), Box<dyn std::error::Error>> {
-    let map = GameMap::new(48, 48, MapCell::default_ground(CliffLevel(0)))?;
+    unit_on(48, catalogs, arch, switches, stance)
+}
+
+/// [`unit_in`] on a flat map of `side` × `side` cells. The exhaustive tests build thousands of
+/// worlds and take a small one, since a world lays out its routes over the map on its first tick.
+fn unit_on(
+    side: u32,
+    catalogs: &RuntimeCatalogs,
+    arch: &UnitArchetype,
+    switches: &[(usize, u8)],
+    stance: Stance,
+) -> Result<(SimWorld, EntityId), Box<dyn std::error::Error>> {
+    let map = GameMap::new(side, side, MapCell::default_ground(CliffLevel(0)))?;
     let mut world = SimWorld::with_catalogs(
         map,
         0x5a_0100,
@@ -427,9 +439,9 @@ fn the_simulation_gives_stop_and_hold_only_to_a_stance_that_takes_them(
             for order in [UnitOrder::Stop, UnitOrder::HoldPosition] {
                 for queue in [false, true] {
                     let label = format!("{} {stance:?} {order:?} queue {queue}", arch.slug);
-                    let (mut commanded, unit) = unit_in(&catalogs, arch, &switches, stance)?;
+                    let (mut commanded, unit) = unit_on(28, &catalogs, arch, &switches, stance)?;
                     if interrupts(arch, stance, queue) {
-                        let (mut cancelled, _) = unit_in(&catalogs, arch, &switches, stance)?;
+                        let (mut cancelled, _) = unit_on(28, &catalogs, arch, &switches, stance)?;
                         step_with(
                             &mut cancelled,
                             vec![
@@ -448,8 +460,8 @@ fn the_simulation_gives_stop_and_hold_only_to_a_stance_that_takes_them(
                         interrupted += 1;
                         continue;
                     }
-                    let (mut untouched, _) = unit_in(&catalogs, arch, &switches, stance)?;
-                    let (mut forced, _) = unit_in(&catalogs, arch, &switches, stance)?;
+                    let (mut untouched, _) = unit_on(28, &catalogs, arch, &switches, stance)?;
+                    let (mut forced, _) = unit_on(28, &catalogs, arch, &switches, stance)?;
                     let orders = settled_orders(&commanded, unit);
                     // Rule M (plan `2026-12-08-zerg-burrow` D-5): a stance that moves but at
                     // speed 0 (the burrowed Roach analogue before Tunneling Claws) takes no Stop.
@@ -561,10 +573,16 @@ fn one_command_reaches_each_named_unit_whose_stance_takes_it(
         "the sieged unit is left as it was"
     );
 
+    // Queued behind an attack that lasts, so that it is still there after the tick: a Stop that
+    // comes to the front ends at once.
     let (mut world, tank, walker) = build()?;
+    let enemy = world.spawn_unit(mobile_arch.unit_type_id, THEM, at(28, 20))?;
     step_with(
         &mut world,
-        vec![command(vec![tank, walker], UnitOrder::Stop, true)],
+        vec![
+            command(vec![tank, walker], UnitOrder::attack(enemy), false),
+            command(vec![tank, walker], UnitOrder::Stop, true),
+        ],
     );
     for unit in [tank, walker] {
         assert_eq!(
@@ -824,7 +842,8 @@ fn the_simulation_gives_an_attack_only_to_a_unit_that_can_attack_its_target(
                     let label = format!("{} {stance:?} {which:?} queue {queue}", arch.slug);
                     let build =
                         || -> Result<(SimWorld, EntityId, EntityId), Box<dyn std::error::Error>> {
-                            let (mut world, unit) = unit_in(&catalogs, arch, &switches, stance)?;
+                            let (mut world, unit) =
+                                unit_on(34, &catalogs, arch, &switches, stance)?;
                             let target = spawn_targets(&mut world, unit, (&ground, &air), which)?;
                             Ok((world, unit, target))
                         };

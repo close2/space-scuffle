@@ -568,7 +568,11 @@ fn the_level_is_read_at_the_blast_centre() {
     );
     let attacker = gunner(&mut world, &weapon, at(edge() - 5.0, ROW));
     let _spotter = body(&mut world, BLUE, at(edge() + 4.0, ROW + 4.0));
-    let target = body(&mut world, RED, target_at);
+    // Its terrain radius lets it stand 0.1 from the edge.
+    let slim = register(&mut world, MoverType::Ground, "splash_cliff_slim", |arch| {
+        arch.default_locomotion.terrain_radius = s(0.0625);
+    });
+    let target = world.spawn_unit(slim, RED, target_at).expect("open ground");
     let low = body(&mut world, RED, offset(centre, s(-0.6), s(0.8)));
     let high = body(&mut world, RED, offset(centre, s(0.6), s(-0.8)));
     assert!(world.entities[&low].position.x < s(edge()), "low ground");

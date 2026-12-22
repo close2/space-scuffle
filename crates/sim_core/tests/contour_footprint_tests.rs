@@ -185,8 +185,9 @@ fn a_worker_builds_a_one_cell_structure() {
 // WP6: the 5.0.14 shapes on shipped structures (C-3 to C-8).
 // ---------------------------------------------------------------------------------------------
 
-/// The contact rule's rounding allowance, 2⁻²⁰ world units (`WALL_CONTACT_TOLERANCE`).
-const TOLERANCE: f64 = 1.0 / 1_048_576.0;
+/// The contact rule's rounding allowance, 1/64 world unit: the scale of the wall distances the
+/// clean-room clamp holds a body to.
+const TOLERANCE: f64 = 1.0 / 64.0;
 
 /// Registers a clone of the first shipped mobile ground unit under a free id: unarmed, with
 /// collision radius `collision` and terrain radius `terrain`, speed 0.2 per tick reached at once
@@ -470,7 +471,8 @@ fn units_stand_on_a_spore_analogues_outer_cells() {
     );
     let gap = gap_to_shape(&world.map.structures()[&placed], (x, y));
     assert!(
-        (0.3125 - TOLERANCE..0.3125 + 0.01).contains(&gap),
+        // A move ends within 0.08 of its point (`cleanroom::orders::TRAVEL_STOP`).
+        (0.3125 - TOLERANCE..0.3125 + 0.09).contains(&gap),
         "({x}, {y}) rests {gap} from the shape"
     );
 }

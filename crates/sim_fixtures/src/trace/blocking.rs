@@ -575,14 +575,15 @@ mod tests {
     /// is proposal-caused; one whose proposals keep their direction, or that has no proposal (no
     /// movement phase ran), is contact-caused; `reversals` is their sum. The unit walks a `Move`
     /// east, is set down beyond its goal and walks back west under the same order: its proposals
-    /// reverse. Then its achieved step alone is reversed while it keeps proposing west.
+    /// reverse. Then its achieved step alone is reversed while it keeps proposing west. Only the
+    /// Horizon pipeline records proposals (`SimWorld::proposed_step`), so the test plays it.
     #[test]
     fn reversals_are_split_into_proposal_and_contact_caused(
     ) -> Result<(), Box<dyn std::error::Error>> {
         use sim_map::{CliffLevel, GameMap, MapCell};
         use sim_types::MoverType;
         let map = GameMap::new(32, 32, MapCell::default_ground(CliffLevel(0)))?;
-        let mut world = crate::world(map, 7);
+        let mut world = crate::horizon_world(map, 7);
         let kind = world
             .catalog
             .archetypes()
@@ -643,7 +644,8 @@ mod tests {
     /// R-E with a crossing friend; with the same friend staying on one side it is R-E's
     /// remainder. The unit walks a `Move` east and is set down beyond its goal at the end of its
     /// first tick, so its proposals reverse under one order; the friend is placed by hand before
-    /// the meter looks, so the tick-start snapshots are known.
+    /// the meter looks, so the tick-start snapshots are known. It plays the Horizon pipeline, as
+    /// [`reversals_are_split_into_proposal_and_contact_caused`] does.
     #[test]
     fn proposal_reversals_are_classed_by_a_crossing_friend(
     ) -> Result<(), Box<dyn std::error::Error>> {
@@ -653,7 +655,7 @@ mod tests {
         let class_with =
             |friend_now: (f64, f64)| -> Result<ReversalClass, Box<dyn std::error::Error>> {
                 let map = GameMap::new(40, 32, MapCell::default_ground(CliffLevel(0)))?;
-                let mut world = crate::world(map, 7);
+                let mut world = crate::horizon_world(map, 7);
                 let kind = world
                     .catalog
                     .archetypes()
