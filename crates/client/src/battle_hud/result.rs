@@ -9,7 +9,8 @@
 //! CollectIntent        battle_result_system, after the panels and before the world is measured
 //! PreparePresentation  refresh_result_screen, after refresh_hud_model
 //! ```
-//! `Play again` asks for the reset the failure banner asks for, so
+//! `Play again` says `Loading…` for [`LOADING_FRAMES`], because the load stops the frame loop for
+//! seconds, and then asks for the reset the failure banner asks for, so
 //! [`manage_battle_scene`](crate::runtime_battle::manage_battle_scene) commits a new generation and
 //! every per-session buffer resets on it. This screen needs no reset of its own, because it is
 //! derived on each frame from the presented snapshot, and a new session presents a match in
@@ -38,10 +39,16 @@ use super::panels::visible;
 use super::HudGeometry;
 use crate::battle_pipeline::session::BattleSession;
 use crate::lab_ui::LabState;
-use crate::skirmish::SkirmishSetup;
+use crate::skirmish::{SkirmishSetup, LOADING_FRAMES};
 
 /// Width of the result window, in egui points.
 pub const RESULT_WINDOW_WIDTH: f32 = 240.0;
+
+/// Text size of the verdict, in egui points.
+const VERDICT_SIZE: f32 = 34.0;
+
+/// Smallest size of the window's buttons, in egui points.
+const BUTTON_SIZE: egui::Vec2 = egui::Vec2::new(160.0, 28.0);
 
 /// What a match's standing means to one viewer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -65,6 +72,15 @@ impl ViewerResult {
             Self::Defeat => "Defeat",
             Self::Draw => "Draw",
             Self::Eliminated => "Eliminated",
+        }
+    }
+
+    /// The colour of the word.
+    const fn color(self) -> egui::Color32 {
+        match self {
+            Self::Victory => egui::Color32::from_rgb(140, 230, 150),
+            Self::Defeat | Self::Eliminated => egui::Color32::from_rgb(255, 120, 100),
+            Self::Draw => egui::Color32::from_rgb(240, 210, 130),
         }
     }
 }
@@ -207,16 +223,28 @@ pub fn battle_result_system(
     mut setup: ResMut<'_, SkirmishSetup>,
     mut geometry: ResMut<'_, HudGeometry>,
     mut exit: EventWriter<'_, AppExit>,
+    mut loading: Local<'_, Option<u8>>,
 ) {
     let (Some(verdict), None) = (screen.verdict(), geometry.failure) else {
+        *loading = None;
         return;
     };
     // `lab_ui_system` reports a live window without a context.
     let Some(ctx) = contexts.try_ctx_mut() else {
         return;
     };
-    match draw_result_window(ctx, verdict, screen.length_line(), &mut geometry) {
-        Some(ResultChoice::PlayAgain) => lab.battle_reset_requested = true,
+    let line = screen.length_line();
+    let choice = draw_result_window(ctx, verdict, line, loading.is_some(), &mut geometry);
+    if let Some(frames) = &mut *loading {
+        *frames += 1;
+        if *frames >= LOADING_FRAMES {
+            *loading = None;
+            lab.battle_reset_requested = true;
+        }
+        return;
+    }
+    match choice {
+        Some(ResultChoice::PlayAgain) => *loading = Some(0),
         Some(ResultChoice::Setup) => setup.request_open(),
         Some(ResultChoice::Exit) => {
             exit.send(AppExit::Success);
@@ -225,11 +253,13 @@ pub fn battle_result_system(
     }
 }
 
-/// Draws the window in the middle of the world rectangle, and returns what was pressed.
+/// Draws the window in the middle of the world rectangle, and returns what was pressed. While the
+/// next match is `loading` its buttons take no press.
 fn draw_result_window(
     ctx: &egui::Context,
     verdict: ViewerResult,
     length_line: &str,
+    loading: bool,
     geometry: &mut HudGeometry,
 ) -> Option<ResultChoice> {
     let mut choice = None;
@@ -243,21 +273,28 @@ fn draw_result_window(
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ctx, |ui| {
             ui.vertical_centered(|ui| {
-                ui.heading(verdict.title());
+                ui.label(
+                    egui::RichText::new(verdict.title())
+                        .size(VERDICT_SIZE)
+                        .color(verdict.color()),
+                );
                 if !length_line.is_empty() {
                     ui.label(length_line);
                 }
-                let again = ui.button("Play again");
+                ui.add_space(8.0);
+                let button = |words| egui::Button::new(words).min_size(BUTTON_SIZE);
+                let words = if loading { "Loading…" } else { "Play again" };
+                let again = ui.add_enabled(!loading, button(words));
                 geometry.play_again = visible(&again, ui.clip_rect());
                 if again.clicked() {
                     choice = Some(ResultChoice::PlayAgain);
                 }
-                let setup = ui.button("Match setup");
+                let setup = ui.add_enabled(!loading, button("Match setup"));
                 geometry.setup = visible(&setup, ui.clip_rect());
                 if setup.clicked() {
                     choice = Some(ResultChoice::Setup);
                 }
-                let exit = ui.button("Exit");
+                let exit = ui.add_enabled(!loading, button("Exit"));
                 geometry.exit = visible(&exit, ui.clip_rect());
                 if exit.clicked() {
                     choice = Some(ResultChoice::Exit);

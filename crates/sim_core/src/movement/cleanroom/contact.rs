@@ -17,7 +17,8 @@
 //! 3. **One pinned pass**: a wall-held body is immovable for a body that is not, which gives way
 //!    instead if it is a friend or itself moving (a standing unit never gives way to an enemy,
 //!    B-416; the prototype's pass ignores the owner); two wall-held bodies separate only along the
-//!    wall's tangent. A still unit overlapping an immovable enemy gives way to it alone here too
+//!    wall's tangent, and a standing friend that a mover presses against the wall is shouldered
+//!    aside along it. A still unit overlapping an immovable enemy gives way to it alone here too
 //!    and is held like a clamped body (A15-6 as terrain, Amendment 21), so a friend shouldering
 //!    it afterwards gives way instead of pressing it back inside the enemy.
 //! 4. **Clamp again**: terrain always wins.
@@ -79,7 +80,8 @@ use super::fixed::{
 use super::memory::CleanroomMode;
 use super::neighbours::NeighbourGrid;
 
-/// Pairs are looked for within a body's radius plus this (prototype `r + 1.3`).
+/// Pairs are looked for within a body's radius plus this (prototype `r + 1.3`), or plus the
+/// largest radius present when that is more.
 pub const PAIR_SCAN_PAD: SimScalar = milli(1300);
 
 /// Gauss–Seidel passes before the clamp (CR-§3.4).
@@ -286,9 +288,11 @@ fn pair_pass(
     pinned: bool,
     scratch: &mut Vec<u32>,
 ) -> Result<(), CleanroomMathError> {
+    let largest = bodies.iter().map(|b| b.radius).max();
+    let pad = largest.map_or(PAIR_SCAN_PAD, |radius| radius.max(PAIR_SCAN_PAD));
     for ai in 0..bodies.len() {
         let a = bodies[ai];
-        grid.query(a.position, a.radius + PAIR_SCAN_PAD, scratch);
+        grid.query(a.position, a.radius + pad, scratch);
         for &bi in scratch.iter() {
             let bi = bi as usize;
             let Some(&b) = bodies.get(bi) else { continue };
@@ -347,6 +351,13 @@ fn separate(
             let held = give_way_to_immovable_enemy(bodies, ai, bi, normal, penetration, params)?;
             bodies[held].wall_hit = true;
             return Ok(());
+        }
+        if friends {
+            for (still, mover) in [(ai, bi), (bi, ai)] {
+                if shouldered_at_wall(&bodies[still], &bodies[mover]) {
+                    return shoulder_along_wall(bodies, still, mover, terrains, reach);
+                }
+            }
         }
         // A wall-held body is immovable for one that is not, which gives way instead (only a
         // friend or a unit that is itself moving: an enemy never shoves a standing unit, B-416);
@@ -509,8 +520,9 @@ pub fn spread_idle_flyers(
 }
 
 /// A still unit overlapping an immovable enemy gives way alone, as it would to terrain; an
-/// anchored one slides round its target, keeping its range (A15-6). `normal` points from `ai`
-/// to `bi`; returns the index of the body that gave way.
+/// anchored one slides round its target, keeping its range (A15-6), unless that enemy is its
+/// target: no slide round it would ever part the two, so it steps back. `normal` points from
+/// `ai` to `bi`; returns the index of the body that gave way.
 fn give_way_to_immovable_enemy(
     bodies: &mut [ContactBody],
     ai: usize,
@@ -519,11 +531,62 @@ fn give_way_to_immovable_enemy(
     penetration: SimScalar,
     params: ContactParams,
 ) -> Result<usize, CleanroomMathError> {
-    let (mover, sign) = if bodies[ai].hold { (bi, 1) } else { (ai, -1) };
+    let (mover, holder, sign) = if bodies[ai].hold {
+        (bi, ai, 1)
+    } else {
+        (ai, bi, -1)
+    };
     let push = scale(scale_ratio(normal, sign, 1)?, penetration)?;
-    let anchored = bodies[mover].anchor.is_some();
+    let target = bodies[mover].anchor;
+    let anchored = target.is_some_and(|at| at != bodies[holder].position);
     shove(&mut bodies[mover], push, anchored, true, params)?;
     Ok(mover)
+}
+
+/// Whether the free friend `mover` presses `still`, a standing unit that the wall holds.
+fn shouldered_at_wall(still: &ContactBody, mover: &ContactBody) -> bool {
+    still.wall_hit
+        && !mover.wall_hit
+        && !still.moving
+        && mover.moving
+        && !still.hold
+        && !mover.hold
+        && still.anchor.is_none()
+}
+
+/// A mover shoulders a standing friend that a wall holds aside along the wall, by as much as the
+/// two overlap, and gives way for the rest. Without the slide a mover that comes at the friend
+/// square to the wall would press it for good: the wall takes the whole push, and neither moves
+/// (a unit on its way to cast on the building an idle worker stands at). A friend straight
+/// ahead slides to a side its id decides.
+fn shoulder_along_wall(
+    bodies: &mut [ContactBody],
+    still: usize,
+    mover: usize,
+    terrains: &[ContactTerrain<'_>],
+    reach: SimScalar,
+) -> Result<(), CleanroomMathError> {
+    let away = bodies[still].position - bodies[mover].position;
+    let Some((_, distance, _)) = overlap(&bodies[mover], &bodies[still], away, reach)? else {
+        return Ok(());
+    };
+    let terrain = terrain_of(terrains, &bodies[still])?;
+    if let Ok(gradient) = terrain.gradient(bodies[still].position).normalize() {
+        let tangent = SimVec2::new(-gradient.y, gradient.x);
+        let along = away.dot(tangent);
+        let left = if along.abs() < COINCIDENT {
+            bodies[still].id.0.is_multiple_of(2)
+        } else {
+            along > SimScalar::ZERO
+        };
+        let step = scale(tangent, reach - distance)?;
+        bodies[still].position += if left { step } else { -step };
+    }
+    let back = bodies[mover].position - bodies[still].position;
+    if let Some((normal, distance, _)) = overlap(&bodies[still], &bodies[mover], back, reach)? {
+        bodies[mover].position += scale(normal, reach - distance)?;
+    }
+    Ok(())
 }
 
 /// Two wall-held bodies of the pinned pass separate along the wall's tangent at `a` only
@@ -622,7 +685,10 @@ pub fn clamp(
     Ok(())
 }
 
-/// One body's projection out of its walls (see [`clamp`]).
+/// One body's projection out of its walls (see [`clamp`]). The map's edge is exact: the sampled
+/// distance is a floor in 1/64 world units and its gradient a difference of floors, so the
+/// projection may end up to a unit short of the edge, where the shared domain test
+/// (`MotionPolicy::contains`) refuses the body.
 fn clamp_to_walls(
     body: &mut ContactBody,
     walls: &WallDistanceField,
@@ -638,6 +704,15 @@ fn clamp_to_walls(
         };
         let deficit = SimScalar::from_raw(i64::from(body.clearance - have) * WALL_UNIT_RAW);
         body.position += scale(direction, deficit)?;
+        body.wall_hit = true;
+    }
+    let lattice = walls.lattice();
+    let corner = u32::try_from(lattice.len()).map_or(0, |points| points.saturating_sub(1));
+    let extent = lattice.position(corner);
+    let radius = SimScalar::from_raw(i64::from(body.clearance) * WALL_UNIT_RAW);
+    let inside = clamp_into_rectangle(body.position, radius, extent.x, extent.y);
+    if inside != body.position {
+        body.position = inside;
         body.wall_hit = true;
     }
     Ok(())
@@ -1047,6 +1122,17 @@ mod tests {
             "{before:?} {after:?}"
         );
         assert!(bodies[1].position != at(6000, 5100), "it slid");
+        // Inside its own target, which holds, it steps back: no slide would part the two.
+        let mut post = body(1, 1, at(5000, 5000), CleanroomMode::Idle);
+        post.hold = true;
+        let mut attacker = body(2, 0, at(5500, 5000), CleanroomMode::Attack);
+        attacker.anchor = Some(post.position);
+        let mut bodies = [post, attacker];
+        run(&mut bodies, &walls)?;
+        assert!(
+            length(bodies[1].position - at(5000, 5000)) >= milli(749),
+            "it stands clear of its target"
+        );
         Ok(())
     }
 
@@ -1089,6 +1175,29 @@ mod tests {
         assert!(bodies[0].position != at(6000, 5000), "slid along its ring");
         let slid = length(bodies[0].position - at(6000, 5000));
         assert!(slid <= milli(41) * 4, "slow: {slid:?}");
+        Ok(())
+    }
+
+    #[test]
+    fn a_mover_shoulders_a_friend_at_a_wall_aside() -> TestResult {
+        // The wall face is at x = 1.75. A body stands at it, and a friend comes at it square to
+        // the wall, tick after tick; before, the two stood pressed together for good.
+        let walls = west_wall()?;
+        let mut bodies = [
+            body(1, 0, at(2125, 5000), CleanroomMode::Idle),
+            body(2, 0, at(2900, 5000), CleanroomMode::Move),
+        ];
+        for _ in 0..60 {
+            for body in &mut bodies {
+                body.previous = body.position;
+                body.wall_hit = false;
+            }
+            bodies[1].position.x -= milli(120);
+            run(&mut bodies, &walls)?;
+        }
+        assert!(bodies[1].position.x < milli(2200), "{:?}", bodies[1]);
+        let aside = (bodies[0].position.y - milli(5000)).abs();
+        assert!(aside >= milli(600), "{:?}", bodies[0]);
         Ok(())
     }
 

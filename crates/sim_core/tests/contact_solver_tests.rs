@@ -168,15 +168,13 @@ fn the_shipped_iteration_count_meets_the_catalogs_bound() {
     );
 }
 
-/// WP4 (`2026-11-28-unified-crowd-horizon`): the shipped rules run the `Horizon` pipeline, with
-/// D-β (Q0092) and D-δ (Q0095) retained for `Solver` regression runs.
+/// The shipped rules keep D-β (Q0092) and D-δ (Q0095) for the runs of `Horizon` and `Solver`.
 #[test]
-fn the_shipped_rules_run_the_horizon_pipeline() {
+fn the_shipped_rules_keep_the_solver_deviations() {
     let rules = sim_fixtures::shipped_catalogs()
         .units
         .movement_rules()
         .contact();
-    assert_eq!(rules.pipeline, MovementPipeline::Horizon);
     assert!(rules.moving_friends_push, "D-β is on by default (Q0092)");
     assert!(
         rules.nudge_engaged_along_ring,

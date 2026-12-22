@@ -28,6 +28,7 @@ use sim_types::{
 
 use super::catalog::CommandCatalog;
 use super::feed::BattleFeed;
+use super::idle_workers::IdleWorkers;
 use crate::battle_input::command_mode::orders_open;
 use crate::battle_pipeline::clock::SIM_TICK_PERIOD;
 use crate::battle_pipeline::commands::SessionGeneration;
@@ -36,6 +37,9 @@ use crate::battle_presentation::BattlePresentation;
 use crate::battle_selection::BattleSelection;
 use crate::bubble_shader::FlipbookRegistry;
 use crate::media::ClientMediaStatus;
+
+/// What stands between the parts of [`HudModel::resource_line`], which the bar colours apart.
+pub const RESOURCE_SEPARATOR: &str = "    ";
 
 /// Selected units of one type; standing larva also of one spawner (plan
 /// `2026-12-15-swarm-playable` D-10: the panel shows conjoined larva per hatchery, with the count).
@@ -147,6 +151,8 @@ pub struct HudModel {
     pub focus: Option<FocusedUnit>,
     /// Cached bank and supply text, rewritten only when its numbers change.
     pub resource_line: String,
+    /// The viewer's workers with nothing to do.
+    pub idle_workers: IdleWorkers,
     /// Cached match clock, rewritten only when its seconds change.
     pub clock_line: String,
     /// Cached members line of the focused hangar unit (plan
@@ -266,6 +272,7 @@ impl HudModel {
             buffer!("hud.facts", self.facts),
         ]
         .into_iter()
+        .chain(self.idle_workers.retained_buffers())
         .chain(
             self.groups
                 .iter()
@@ -302,8 +309,12 @@ impl HudModel {
             self.resource_line.clear();
             let _ = write!(
                 self.resource_line,
-                "Minerals {}    Gas {}    Supply {} / {}",
-                status.minerals, status.gas, status.supply_used, status.supply_max
+                "Minerals {}{sep}Gas {}{sep}Supply {} / {}",
+                status.minerals,
+                status.gas,
+                status.supply_used,
+                status.supply_max,
+                sep = RESOURCE_SEPARATOR,
             );
         }
         let seconds = clock_seconds(self.view.tick);
@@ -755,6 +766,7 @@ pub fn refresh_hud_model(
         model.orders_open = orders_open(world);
         model.written = written;
         model.rewrite_lines();
+        model.idle_workers.refresh(world, viewer, &model.catalog);
     }
     if tick_changed || !model.selection_is_current(&selection) {
         model.rebuild_selection(Some(world), &selection, bubbles);

@@ -150,6 +150,63 @@ fn run_ticks(harness: &mut Harness, ticks: u32) {
     harness.pause();
 }
 
+// --- Finding one's own units ---------------------------------------------------------------------
+
+/// Where `id` stands on screen, if inside the world's room.
+fn in_view(harness: &mut Harness, id: EntityId) -> bool {
+    let at = harness.unit_on_screen(id);
+    let world = harness.app.world().resource::<UiGeometry>().world.unwrap();
+    world.contains(egui::pos2(at.x, at.y))
+}
+
+#[test]
+fn the_idle_worker_button_and_key_walk_the_idle_workers_and_show_each() {
+    let mut harness = skirmish();
+    let workers = workers(&harness, LOCAL_PLAYER);
+    submit(
+        &mut harness,
+        LOCAL_PLAYER,
+        &workers,
+        UnitOrder::HoldPosition,
+    );
+    run_ticks(&mut harness, 2);
+    harness.step(1);
+    assert_eq!(hud(&harness).idle_workers, None, "holding is an order");
+
+    submit(&mut harness, LOCAL_PLAYER, &workers[..2], UnitOrder::Stop);
+    run_ticks(&mut harness, 2);
+    harness.step(1);
+    let enemy_corner = harness.simulated_position(structure_of(&harness, ENEMY));
+    harness.look_at(enemy_corner);
+    assert!(!in_view(&mut harness, workers[0]));
+    let button = point(hud(&harness).idle_workers.expect("two workers idle"));
+    harness.click(MouseButton::Left, button);
+    harness.step(2);
+    assert_eq!(harness.selection().ids(), [workers[0]]);
+    assert!(in_view(&mut harness, workers[0]));
+    for expected in [workers[1], workers[0]] {
+        harness.tap_key(client::input_bindings::IDLE_WORKER_KEY);
+        assert_eq!(harness.selection().ids(), [expected]);
+    }
+}
+
+#[test]
+fn a_control_group_key_pressed_twice_shows_the_group() {
+    let mut harness = skirmish();
+    let worker = workers(&harness, LOCAL_PLAYER)[0];
+    let group = client::input_bindings::CONTROL_GROUP_KEYS[2];
+    harness.select(worker);
+    harness.with_key_held(KeyCode::ControlLeft, |harness| harness.tap_key(group));
+    let enemy_corner = harness.simulated_position(structure_of(&harness, ENEMY));
+    harness.look_at(enemy_corner);
+    harness.tap_key(group);
+    harness.step(1);
+    assert!(!in_view(&mut harness, worker), "one press only selects");
+    harness.tap_key(group);
+    harness.step(1);
+    assert!(in_view(&mut harness, worker));
+}
+
 // --- The inspector is gone (G-17, D-1) -----------------------------------------------------------
 
 #[test]

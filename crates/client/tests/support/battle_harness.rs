@@ -408,6 +408,22 @@ impl Harness {
         self.screen_position(point)
     }
 
+    /// Map position of the ground shown at window position `position`, on ground as high as that
+    /// under the camera's target.
+    pub fn ground_under(&mut self, position: Vec2) -> Vec2 {
+        let ray = self.pixel_ray(position);
+        let world = self.app.world_mut();
+        let target = world.query::<&RtsCamera>().single(world).target;
+        let height = self
+            .world()
+            .map
+            .terrain_altitude_scalar(sim_position(target))
+            .to_f32();
+        let along = (height - ray.origin.y) / ray.direction.y;
+        let point = ray.get_point(along);
+        Vec2::new(point.x, point.z)
+    }
+
     /// Window position showing the ground at map position `position`.
     pub fn ground_on_screen(&mut self, position: Vec2) -> Vec2 {
         let altitude = self
@@ -487,6 +503,33 @@ impl Harness {
         self.move_cursor(position);
         self.send_mouse(button, ButtonState::Pressed);
         self.send_mouse(button, ButtonState::Released);
+    }
+
+    /// Clicks `Play again` on the result window and stops on the frame that commits the new match,
+    /// a few frames later, because the window first says that it is loading. A match that cannot
+    /// be built again stops it at the failure.
+    pub fn play_again(&mut self) {
+        let hud = self
+            .app
+            .world()
+            .resource::<client::battle_hud::HudGeometry>();
+        let button = hud.play_again.expect("the result window offers a rematch");
+        let generation = |harness: &Self| {
+            let session = harness.app.world().resource::<BattleSession>();
+            session.commands.generation()
+        };
+        let finished = generation(self);
+        self.click(
+            MouseButton::Left,
+            Vec2::new(button.center().x, button.center().y),
+        );
+        for _ in 0..8 {
+            if generation(self) != finished {
+                return;
+            }
+            self.step(1);
+        }
+        panic!("the click must commit a new session");
     }
 
     pub fn drag(&mut self, from: Vec2, to: Vec2) {

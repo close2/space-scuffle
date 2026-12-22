@@ -22,6 +22,7 @@
 //!   ticks, so they are read only when the tick has changed.
 //! - A run of equal refusals from one tick's revalidation is one line, so the end of a match does
 //!   not flood the feed. Separate refusals of the player's own gestures stay separate lines.
+//! - A task report equal to the newest line renews that line.
 //! - Nothing of another player reaches a line.
 //! - Accepted orders are not reported: a working order needs no message.
 
@@ -134,6 +135,20 @@ impl BattleFeed {
         &mut line.text
     }
 
+    /// Folds the line just written into the one before it if they say the same, which then lives
+    /// anew: a dozen workers losing their depot on one blow are one piece of news.
+    pub fn fold_repeat(&mut self) {
+        let Some(previous) = self.len.checked_sub(2) else {
+            return;
+        };
+        let last = (self.oldest + previous + 1) % FEED_LINES;
+        let previous = (self.oldest + previous) % FEED_LINES;
+        if self.lines[last].text == self.lines[previous].text {
+            self.lines[previous].expires_at = self.lines[last].expires_at;
+            self.len -= 1;
+        }
+    }
+
     /// Reads whatever `session` has newly reported to `viewer`.
     fn ingest(&mut self, session: &BattleSession, viewer: PlayerId, now: f32) {
         if let Some((serial, refusal)) = session.commands.latest_refusal() {
@@ -169,6 +184,7 @@ impl BattleFeed {
             let line = self.begin_line(task_tone(&event.kind), now);
             status::write_task_event(line, &event.kind);
             capitalize(line);
+            self.fold_repeat();
         }
         for &(_, reason) in session
             .channel_ends
@@ -275,6 +291,18 @@ mod tests {
             push(&mut feed, &format!("new {index}"), 10.0);
         }
         assert_eq!(texts(&feed), ["new 0", "new 1", "new 2", "new 3", "new 4"]);
+    }
+
+    #[test]
+    fn a_repeated_report_renews_its_line_instead_of_filling_the_feed() {
+        let mut feed = BattleFeed::default();
+        for (text, now) in [("a", 0.0), ("b", 1.0), ("b", 5.0), ("a", 6.0)] {
+            push(&mut feed, text, now);
+            feed.fold_repeat();
+        }
+        assert_eq!(texts(&feed), ["a", "b", "a"]);
+        feed.expire(1.0 + FEED_TTL_SECONDS);
+        assert_eq!(texts(&feed), ["b", "a"], "the repeat renewed its line");
     }
 
     #[test]

@@ -280,7 +280,10 @@ fn a_ground_unit_takes_the_ramp_by_its_old_route() -> TestResult {
     Ok(())
 }
 
-/// The ticks `kind` takes to walk from `start` to within 0.05 of `goal` on `map`.
+/// A move ends within this of its goal (`cleanroom::orders::TRAVEL_STOP`, 0.08), world units.
+const ARRIVED: SimScalar = SimScalar::from_raw((1 << 32) / 12);
+
+/// The ticks `kind` takes to walk from `start` to [`ARRIVED`] of `goal` on `map`.
 fn walk_time(
     map: GameMap,
     pick: fn(&Rows) -> UnitTypeId,
@@ -291,7 +294,7 @@ fn walk_time(
     let id = f.spawn(pick(&f.rows), 0, start)?;
     f.order(vec![id], UnitOrder::Move { target: goal });
     for tick in 1..600 {
-        if (f.at(id) - goal).length() < SimScalar::from_num(0.05) {
+        if (f.at(id) - goal).length() < ARRIVED {
             return Ok(tick);
         }
         f.step();
@@ -299,8 +302,7 @@ fn walk_time(
     Err("never arrived".into())
 }
 
-/// P-4: the walker crosses the one-level cliff straight, on a route with no waypoint off the
-/// line, in the time it takes to walk the same distance on flat ground (± 1 tick); across the
+/// P-4: the walker crosses the one-level cliff straight, never off the line, in the time it takes to walk the same distance on flat ground (± 1 tick); across the
 /// two-level cliff it takes the ramp (U-29); it never enters an `UNPASSABLE_CLIFF` cell.
 #[test]
 fn the_walker_steps_one_level_straight_and_takes_the_ramp_for_two() -> TestResult {
@@ -310,7 +312,15 @@ fn the_walker_steps_one_level_straight_and_takes_the_ramp_for_two() -> TestResul
     assert_eq!(f.world.route_class(id), Some(TerrainClass::with_step(1)));
     assert_eq!(f.world.step_class(id), Some(TerrainClass::with_step(1)));
     f.order(vec![id], UnitOrder::Move { target: goal });
-    assert_eq!(f.world.entities[&id].current_funnel_waypoints, [goal]);
+    for _ in 0..200 {
+        f.step();
+        let off = (f.at(id).x - goal.x).abs();
+        assert!(
+            off < SimScalar::from_num(0.01),
+            "off the line at {:?}",
+            f.at(id)
+        );
+    }
     let flat = GameMap::new(32, 32, MapCell::default_ground(CliffLevel(0)))?;
     let over_cliff = walk_time(cliff_map(1, true)?, |r| r.walker, start, goal)?;
     let over_flat = walk_time(flat, |r| r.walker, start, goal)?;
@@ -339,7 +349,7 @@ fn the_walker_steps_one_level_straight_and_takes_the_ramp_for_two() -> TestResul
         was = now;
     }
     assert!(
-        (f.at(id) - goal).length() < SimScalar::from_num(0.05),
+        (f.at(id) - goal).length() < ARRIVED,
         "it went round by level 1"
     );
 
@@ -513,7 +523,7 @@ fn the_jumper_jumps_up_by_the_closed_form() -> TestResult {
     );
     let t = track(&mut f, id, 120);
     assert_closed_form(&t, &spec, true, radius)?;
-    assert!((f.at(id) - point(20.5, 22.5)).length() < SimScalar::from_num(0.05));
+    assert!((f.at(id) - point(20.5, 22.5)).length() < ARRIVED);
     Ok(())
 }
 
@@ -806,7 +816,7 @@ fn a_flying_jumper_is_hit_but_does_not_fight_and_orders_wait_for_the_landing() -
         f.step();
     }
     assert!(
-        (f.at(id) - elsewhere).length() < SimScalar::from_num(0.05),
+        (f.at(id) - elsewhere).length() < ARRIVED,
         "then it was obeyed"
     );
     Ok(())

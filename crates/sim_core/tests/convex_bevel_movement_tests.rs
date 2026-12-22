@@ -250,7 +250,23 @@ fn corner_walk(
     bevel: &ConvexBevel,
     ticks: u32,
 ) -> Result<Vec<SimVec2>, Box<dyn Error>> {
-    let mut world = sim_fixtures::world(map.clone(), 0xBE_7E);
+    corner_walk_in(
+        sim_fixtures::world(map.clone(), 0xBE_7E),
+        kind,
+        start,
+        bevel,
+        ticks,
+    )
+}
+
+/// [`corner_walk`] in `world`.
+fn corner_walk_in(
+    mut world: SimWorld,
+    kind: UnitTypeId,
+    start: (u32, u32),
+    bevel: &ConvexBevel,
+    ticks: u32,
+) -> Result<Vec<SimVec2>, Box<dyn Error>> {
     world.vision_aware_pathfinding = false;
     let id = world.spawn_unit(kind, ME, cell_centre(start.0, start.1))?;
     command(
@@ -312,14 +328,16 @@ struct WalkRecord {
 }
 
 /// T-BG2, the guard half: bodies of terrain radius at least `0.875` walk into T-BG2's corners
-/// exactly as recorded on `main` (A3.3: the bevel does not bind them).
+/// exactly as recorded on `main` (A3.3: the bevel does not bind them). The record is of the
+/// navigation mesh's routes, which `Horizon` walks.
 #[test]
 fn large_bodies_at_a_plateau_corner_move_as_on_main() -> TestResult {
     let mut records = Vec::new();
     for (name, map, bevel, start) in t_bg2_corners()? {
         let bodies = ground_bodies(&sim_fixtures::world(map.clone(), 0xBE_7E));
         for (&r, &kind) in bodies.range(UNBOUND_RADIUS..) {
-            let path = corner_walk(&map, kind, start, &bevel, 300)?;
+            let world = sim_fixtures::horizon_world(map.clone(), 0xBE_7E);
+            let path = corner_walk_in(world, kind, start, &bevel, 300)?;
             let mut digest = 0xcbf2_9ce4_8422_2325_u64;
             for p in &path {
                 for v in [p.x.raw(), p.y.raw()] {

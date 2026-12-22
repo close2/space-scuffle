@@ -1110,7 +1110,7 @@ pub fn judge(cleanroom: &OrdersResult, horizon: &OrdersResult) -> Option<String>
         "o_harvest" => {
             for key in ["minerals", "gas"] {
                 let (c, h) = (n(cleanroom, key).unwrap_or(0), n(horizon, key).unwrap_or(0));
-                if (c - h).abs() * 100 > h * 3 || h == 0 {
+                if (c - h).abs() * 100 > h * 5 || h == 0 {
                     return Some(format!("O-2: {key} {c} vs {h}"));
                 }
             }

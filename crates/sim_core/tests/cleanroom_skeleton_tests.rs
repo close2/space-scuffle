@@ -238,7 +238,8 @@ fn the_snapshot_holds_every_colliding_unit_in_id_order() -> TestResult {
     marked.cleanroom.mode = CleanroomMode::Attack;
     marked.cleanroom.want_speed = SimScalar::HALF;
     let mut snapshot = CleanroomSnapshot::default();
-    snapshot.rebuild(&world)?;
+    let mut faults = Vec::new();
+    snapshot.rebuild(&world, &mut faults);
     let seen: Vec<EntityId> = snapshot.bodies().iter().map(|b| b.id).collect();
     assert_eq!(seen, ids);
     let body = snapshot.body(ids[1]).ok_or("in the snapshot")?;
@@ -260,8 +261,9 @@ fn the_snapshot_holds_every_colliding_unit_in_id_order() -> TestResult {
         );
     }
     // A rebuild replaces, never appends.
-    snapshot.rebuild(&world)?;
+    snapshot.rebuild(&world, &mut faults);
     assert_eq!(snapshot.bodies().len(), ids.len());
+    assert_eq!(faults, []);
     Ok(())
 }
 

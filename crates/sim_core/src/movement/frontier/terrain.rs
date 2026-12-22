@@ -358,7 +358,7 @@ mod tests {
                 }
             }
         }
-        let mut world = crate::test_support::world(map, 0xB266_2026);
+        let mut world = crate::test_support::horizon_world(map, 0xB266_2026);
         let kind = world
             .catalog
             .archetypes()

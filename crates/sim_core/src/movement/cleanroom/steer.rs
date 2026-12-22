@@ -255,7 +255,7 @@ pub struct SteerUnit {
     pub remaining: SimScalar,
     /// A queued unit never wanders round bodies: it waits its turn.
     pub no_detour: bool,
-    /// Its attack target, if any (passed tightly, as a hard body).
+    /// Its attack target, if any (passed tightly, as a hard body, unless it is the goal).
     pub target: Option<EntityId>,
     /// What it carries out.
     pub kind: TravelKind,
@@ -455,6 +455,12 @@ fn classify(
     o: &SnapshotBody,
     distance: SimScalar,
 ) -> Option<(Kind, SimScalar, bool)> {
+    // A pursuit, a cast's approach or a follow whose goal is the other body itself ends in reach
+    // of it (the weapon's band, the cast's reach, the touch): there is nothing to go round, and
+    // no goal another body fills.
+    if unit.goal == o.position && matches!(unit.kind, TravelKind::Pursuit | TravelKind::Follow) {
+        return None;
+    }
     let radius = unit.radius + o.radius + WALK_AROUND_MARGIN;
     let friend = o.owner == unit.owner;
     let hard = Some(o.id) == unit.target || !friend || o.holding || o.mode == CleanroomMode::Attack;

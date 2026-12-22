@@ -70,6 +70,7 @@ const NEUTRAL_MACRO: [u8; 4] = [128, 128, 128, 255];
 /// The neutral detail texel: the flat tangent-space normal `(0, 0, 1)`.
 const NEUTRAL_DETAIL: [u8; 4] = [128, 128, 255, 255];
 
+use asset_baker::srgb_bytes_to_linear;
 pub use asset_baker::{linear_to_srgb, srgb_to_linear};
 
 /// Returns the anisotropy clamp for `override_value`, the override variable's text if it is set.
@@ -99,6 +100,7 @@ pub fn downsample_albedo_linear(src: &RgbaImage) -> RgbaImage {
     let dw = (sw / 2).max(1);
     let dh = (sh / 2).max(1);
     let mut dst = RgbaImage::new(dw, dh);
+    let linear = srgb_bytes_to_linear();
 
     for dy in 0..dh {
         for dx in 0..dw {
@@ -112,22 +114,22 @@ pub fn downsample_albedo_linear(src: &RgbaImage) -> RgbaImage {
             let p01 = src.get_pixel(sx0, sy1);
             let p11 = src.get_pixel(sx1, sy1);
 
-            let r_lin = (srgb_to_linear(f32::from(p00[0]) / 255.0)
-                + srgb_to_linear(f32::from(p10[0]) / 255.0)
-                + srgb_to_linear(f32::from(p01[0]) / 255.0)
-                + srgb_to_linear(f32::from(p11[0]) / 255.0))
+            let r_lin = (linear[usize::from(p00[0])]
+                + linear[usize::from(p10[0])]
+                + linear[usize::from(p01[0])]
+                + linear[usize::from(p11[0])])
                 * 0.25;
 
-            let g_lin = (srgb_to_linear(f32::from(p00[1]) / 255.0)
-                + srgb_to_linear(f32::from(p10[1]) / 255.0)
-                + srgb_to_linear(f32::from(p01[1]) / 255.0)
-                + srgb_to_linear(f32::from(p11[1]) / 255.0))
+            let g_lin = (linear[usize::from(p00[1])]
+                + linear[usize::from(p10[1])]
+                + linear[usize::from(p01[1])]
+                + linear[usize::from(p11[1])])
                 * 0.25;
 
-            let b_lin = (srgb_to_linear(f32::from(p00[2]) / 255.0)
-                + srgb_to_linear(f32::from(p10[2]) / 255.0)
-                + srgb_to_linear(f32::from(p01[2]) / 255.0)
-                + srgb_to_linear(f32::from(p11[2]) / 255.0))
+            let b_lin = (linear[usize::from(p00[2])]
+                + linear[usize::from(p10[2])]
+                + linear[usize::from(p01[2])]
+                + linear[usize::from(p11[2])])
                 * 0.25;
 
             let a =

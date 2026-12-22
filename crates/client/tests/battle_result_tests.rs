@@ -182,7 +182,9 @@ fn ground_beside_window(harness: &mut Harness, worker: EntityId) -> Vec2 {
     for distance in [3.0, 5.0, 7.0, 9.0] {
         let ground = harness.open_ground(harness.near(worker, Vec2::ZERO), distance);
         let on_screen = harness.ground_on_screen(ground);
-        if window.is_none_or(|rect| !rect.contains(egui::pos2(on_screen.x, on_screen.y))) {
+        let at = egui::pos2(on_screen.x, on_screen.y);
+        let world = harness.app.world().resource::<UiGeometry>().world.unwrap();
+        if world.contains(at) && window.is_none_or(|rect| !rect.contains(at)) {
             return on_screen;
         }
     }
@@ -477,16 +479,21 @@ fn a_click_on_the_result_window_reaches_no_world_system() {
     end_match(&mut harness, &[ENEMY]);
     let generation = session(&harness).commands.generation();
 
-    // The middle of the window holds its buttons, so aim at a unit under the window's bare part.
+    // The middle of the window holds its buttons, so stand a unit under the bare part beside them.
     let window = hud(&harness).result.unwrap();
-    let mut beneath = None;
-    for unit in &crew[1..] {
-        let at = harness.unit_on_screen(*unit);
-        if window.contains(egui::pos2(at.x, at.y)) && !on_a_button(&harness, at) {
-            beneath = Some((*unit, at));
-        }
-    }
-    let (unit, at) = beneath.expect("the case needs a unit beneath the window");
+    let bare = Vec2::new(window.left() + 16.0, window.center().y);
+    assert!(!on_a_button(&harness, bare));
+    let ground = harness.ground_under(bare);
+    let kind = harness.world().entities[&crew[1]].unit_type_id;
+    let unit = harness
+        .world_mut()
+        .spawn_unit(kind, LOCAL_PLAYER, sim_position(ground))
+        .expect("open ground");
+    harness.resume();
+    harness.step(3);
+    harness.pause();
+    let at = harness.unit_on_screen(unit);
+    assert!(window.contains(egui::pos2(at.x, at.y)) && !on_a_button(&harness, at));
 
     harness.move_cursor(at);
     assert!(
@@ -665,10 +672,7 @@ fn play_again_starts_a_new_match_with_clean_state() {
     assert!(harness.world().current_tick > 0);
     let generation = session(&harness).commands.generation();
 
-    harness.click(
-        MouseButton::Left,
-        point(hud(&harness).play_again.expect("the button is up")),
-    );
+    harness.play_again();
 
     assert!(
         session(&harness).commands.generation() > generation,
@@ -893,10 +897,7 @@ fn play_again_starts_unpaused_at_normal_speed_with_no_marker_of_the_last_match()
         "the marker is still within its {ORDER_MARKER_SECONDS} s"
     );
 
-    harness.click(
-        MouseButton::Left,
-        point(hud(&harness).play_again.expect("the button is up")),
-    );
+    harness.play_again();
 
     // The frame that commits the new match runs its first tick, since it starts unpaused.
     assert_eq!(harness.world().current_tick, 1, "a new match began");

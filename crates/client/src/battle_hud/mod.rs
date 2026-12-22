@@ -43,6 +43,7 @@ pub mod card;
 pub mod catalog;
 pub mod feed;
 pub mod fog;
+pub mod idle_workers;
 pub mod model;
 pub mod panels;
 pub mod placement;
@@ -87,6 +88,8 @@ pub struct HudGeometry {
     pub pause: Option<egui::Rect>,
     /// The button lowering the simulation speed.
     pub speed_down: Option<egui::Rect>,
+    /// The resource bar's button that leads to the next idle worker.
+    pub idle_workers: Option<egui::Rect>,
     /// The button raising the simulation speed.
     pub speed_up: Option<egui::Rect>,
     /// The button resetting a failed battle.
@@ -199,6 +202,11 @@ impl Plugin for BattleHudPlugin {
                     actions::apply_hud_intent
                         .after(panels::battle_hud_system)
                         .before(collect_pointer_intent)
+                        .in_set(BattleSet::CollectIntent),
+                    idle_workers::select_idle_worker
+                        .after(actions::apply_hud_intent)
+                        .after(collect_key_intent)
+                        .before(actions::collect_card_keys)
                         .in_set(BattleSet::CollectIntent),
                     actions::collect_card_keys
                         .after(collect_key_intent)

@@ -1896,17 +1896,27 @@ fn the_card_shows_stop_and_hold_exactly_when_admission_takes_them() -> TestResul
 /// so over every selection of the set it delivers the order to some member exactly when the
 /// card shows it. Each member is commanded in a rebuilt world (the simulation admits unit by
 /// unit, `ToSelection`), and a member took the order when it ends the tick unlike the same
-/// member of a world that received no command.
+/// member of a world that received no command. Every member has a Hold Position in front, which
+/// never ends, so that the order still waits behind it after the tick: a Stop that comes to the
+/// front ends at once and leaves no trace.
 #[test]
 fn the_simulation_delivers_stop_and_hold_exactly_when_the_card_shows_them() -> TestResult {
-    let (mut untouched, members) = stance_members()?;
+    let holding = || -> Result<_, Box<dyn std::error::Error>> {
+        let (mut world, members) = stance_members()?;
+        for (_, member) in &members {
+            let member = world.entities.get_mut(member).ok_or("a member")?;
+            member.order_queue.push_front(UnitOrder::HoldPosition);
+        }
+        Ok((world, members))
+    };
+    let (mut untouched, members) = holding()?;
     let mut input = bundle();
     input.tick = Tick(untouched.current_tick);
     untouched.step(&input);
     let mut delivered = std::collections::BTreeMap::new();
     for order in [UnitOrder::Stop, UnitOrder::HoldPosition] {
         for &(role, member) in &members {
-            let (mut world, rebuilt) = stance_members()?;
+            let (mut world, rebuilt) = holding()?;
             assert_eq!(rebuilt, members, "the set is rebuilt identically");
             let admitted = any_recipient(&world, ME, &[member], &order);
             let mut input = bundle();

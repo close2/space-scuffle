@@ -99,6 +99,9 @@ pub enum CleanroomError {
     /// The engagement field failed.
     #[error("clean-room engagement field: {0}")]
     Engagement(#[from] engagement::EngagementError),
+    /// A registered structure is not immobile: a foundation never moves itself.
+    #[error("clean-room registered foundation {0:?} is not immobile")]
+    MobileFoundation(EntityId),
     /// An entity references an archetype the catalog does not have.
     #[error("clean-room entity {0:?} references a missing archetype")]
     MissingArchetype(EntityId),

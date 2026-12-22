@@ -194,7 +194,10 @@ const PATH_REQUESTS_PER_MAP: usize = 250;
 /// 1's north, beyond the association radius of the start (`validate_map` on the shipped arena:
 /// 8 unassigned before, 10 after). Native debug and release and `wasm32-wasip1` release and debug
 /// produce this same value.
-const VALIDATION_GOLDEN: u64 = 0x4dbe_8075_1245_0f9e;
+///
+/// Re-recorded when `default_arena`'s slot 0 start moved from cell (18, 4) to (9, 3), beside its
+/// mineral line, 2026-12-22 (before, `0x4dbe_8075_1245_0f9e`): the corpus is built from that map.
+const VALIDATION_GOLDEN: u64 = 0x085d_b180_9a13_7bd9;
 /// Digest of every decode result over the corpus, recorded before the step 9.2 split
 /// (`0x56c4_3eea_8701_94bd`). Re-recorded for B-140 (plan `2026-11-18-contour-footprints`
 /// Amendment 5): the document and damage draws are `u32` instead of `usize`, and the corpus
@@ -210,7 +213,10 @@ const VALIDATION_GOLDEN: u64 = 0x4dbe_8075_1245_0f9e;
 /// `0x10db_ea43_6aba_f292`): the decoded documents hold the re-laid nodes. Proof: this tree with
 /// the previous `default_arena` reproduces the previous value, and the failure set is unchanged.
 /// Native debug and release and `wasm32-wasip1` release and debug produce this same value.
-const DECODE_GOLDEN: u64 = 0x8aa3_3f5e_c0af_266e;
+///
+/// Re-recorded when `default_arena`'s slot 0 start moved from cell (18, 4) to (9, 3), beside its
+/// mineral line, 2026-12-22 (before, `0x8aa3_3f5e_c0af_266e`): the corpus is built from that map.
+const DECODE_GOLDEN: u64 = 0xc7cd_48ca_142f_255f;
 /// Digest of every path result over the corpus. Re-recorded for sc2 pathfinding WP9: routes
 /// come from the navigation mesh at the request's radius (before, the grid corridor:
 /// `0x52cf_7f61_9e6e_88b1`, recorded before the step 9.2 split). Re-recorded under Amendment 4:

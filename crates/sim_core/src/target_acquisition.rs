@@ -1118,8 +1118,11 @@ impl SimWorld {
             );
         };
         let in_reach = reachable_current.is_some();
-        if self.keeps_non_melee_chase(entity, arch, engagement, in_reach, best.entity_id)
-            || self.keeps_cleanroom_chase(entity, arch, engagement, in_reach, (best, scan.current))
+        // A target the unit may no longer acquire by itself is no chase to keep.
+        let keeps_cleanroom = !current_excluded
+            && self.keeps_cleanroom_chase(entity, arch, engagement, in_reach, (best, scan.current));
+        if keeps_cleanroom
+            || self.keeps_non_melee_chase(entity, arch, engagement, in_reach, best.entity_id)
         {
             return None;
         }
@@ -1235,7 +1238,8 @@ impl SimWorld {
     /// Whether `entity`'s automatic chase keeps its held target against the scan's `best` under
     /// `MovementPipeline::Cleanroom` (plan `2026-12-20-cleanroom-movement` WP-C7, Amendment 15;
     /// CR-§3.2 "Retargeting until the first shot"). It applies to an [`Engagement::Acquired`]
-    /// chase whose target is alive, passes the weapon filters and is not in reach. Such a chase
+    /// chase of a unit that can walk whose target is alive, passes the weapon filters and is
+    /// beyond its reach (not inside the weapon's minimum range). Such a chase
     /// switches to a candidate of a higher rank at once; otherwise a unit whose weapon against the
     /// target is a melee weapon keeps it (its engagement field chooses its target in the movement
     /// phase), and any other unit switches only on a tick its retarget clock is due
@@ -1271,12 +1275,19 @@ impl SimWorld {
             return false;
         }
         let target_arch = self.catalog.get(target.unit_type_id).ok();
-        let melee = target_arch
-            .and_then(|ta| {
-                arch.weapon_in_stance(target.combat_plane(ta), entity.stance_weapons(arch))
-            })
-            .is_some_and(|weapon| weapon.melee);
-        if melee || entity.cleanroom.retarget_ticks != 0 {
+        let weapon = target_arch.and_then(|ta| {
+            arch.weapon_in_stance(target.combat_plane(ta), entity.stance_weapons(arch))
+        });
+        // No chase brings a target into reach that stands inside the weapon's minimum range, nor
+        // one of a unit that cannot walk (S-7).
+        let band = crate::movement::cleanroom::orders::weapon_band(self, entity.id, current);
+        let too_near = band.is_ok_and(|band| {
+            band.is_some_and(|band| (target.position - entity.position).length() < band.nearest)
+        });
+        if too_near || entity.stands_fast() {
+            return false;
+        }
+        if weapon.is_some_and(|weapon| weapon.melee) || entity.cleanroom.retarget_ticks != 0 {
             return true;
         }
         let edge = |other: &Entity| {
@@ -2539,8 +2550,8 @@ mod melee_scope_tests {
     /// at schema 94 reproduces the previous value).
     /// Re-pinned for checksum schema 99 (plan `2026-12-20-cleanroom-movement` landing L-1, 98 -> 99):
     /// the clean-room memory in its built shape (WP-C5 to WP-C7c, Amendment 23's remembered yield) is
-    /// hashed; behaviour unchanged (the default pipeline is `Horizon`; the first-difference trace of
-    /// landing L-1 moves no position, order or target).
+    /// hashed; behaviour unchanged (the first-difference trace of landing L-1 moves no position,
+    /// order or target). The test plays `Horizon`, whose rule it pins.
     /// Re-pinned for checksum schema 100 (owner answer Q0265, 99 -> 100): where each unit stands and
     /// since when is hashed; behaviour unchanged (only the `Cleanroom` pipeline writes or reads it).
     const SMALL_BATTLE_27_CHECKSUM: u64 = 5_697_372_031_498_896_155;
@@ -2555,7 +2566,10 @@ mod melee_scope_tests {
     /// [`SMALL_BATTLE_27_TICKS`] ticks equals the one recorded without it).
     #[test]
     fn battle_27_in_small_switches_as_before() -> TestResult {
-        let mut world = flat()?;
+        let mut world = crate::test_support::horizon_world(
+            GameMap::new(64, 64, MapCell::default_ground(CliffLevel(0)))?,
+            11,
+        );
         let big = melee_kind(&world, |r| r > FRONTIER_MELEE_REACH_CUTOFF)?;
         let small = melee_kind(&world, |r| r <= FRONTIER_MELEE_REACH_CUTOFF)?;
         let big_gap = world.catalog.get(big)?.collision_radius * 2 + SimScalar::from_num(0.5);

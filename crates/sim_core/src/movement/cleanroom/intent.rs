@@ -10,7 +10,7 @@
 //!   per tick while the previous field stays in use ([`Engagement::maintain`]).
 //! - [`seek`] decides a melee unit's tick from its field: walk down the field to its place
 //!   (aiming at the place on the target's predicted position, lead ≤ 1 s, once the line is
-//!   clear), anchor when in range and within 0.2 of an attack place, stand on a standing place,
+//!   clear), anchor when in range and near an attack place ([`PLACE_REACHED`]), stand on a standing place,
 //!   or, with no place yet, queue calmly toward the target. The unit's target becomes the target
 //!   its place belongs to.
 //! - The leash (an acquired chase ends 21 units, `pursuit.acquire_leash_radius`, from where it
@@ -33,7 +33,8 @@ use std::collections::BTreeMap;
 
 use sim_map::fields::WallDistanceField;
 use sim_types::{
-    CollisionClass, EntityId, PlayerId, SimAngle, SimScalar, SimVec2, UnitOrder, UnitTypeId,
+    CollisionClass, EntityId, MoverType, PlayerId, SimAngle, SimScalar, SimVec2, UnitOrder,
+    UnitTypeId,
 };
 
 use super::engagement::{
@@ -42,12 +43,17 @@ use super::engagement::{
 };
 use super::fixed::{length, milli, mul_toward_zero, normalize_or_fallback};
 use super::memory::CleanroomMode;
+use super::orders::weapon_band;
 use super::route::RouteLayer;
 use super::snapshot::{CleanroomSnapshot, SnapshotBody};
 use super::CleanroomError;
 use crate::world::SimWorld;
 
-/// A melee unit anchors on its attack place within this distance (prototype 0.2), world units.
+/// A melee unit anchors on its attack place within this distance (prototype 0.2) plus half its
+/// weapon's range, world units: the ring of places lies at half the range, and a unit on either
+/// side of it strikes as well. Without the range's share an ultralisk (range 1) whose target had
+/// come closer than the ring walked backwards to its place, its hull turned away, and hardly ever
+/// swung (B-444).
 pub const PLACE_REACHED: SimScalar = milli(200);
 
 /// A unit waiting on a standing place keeps waiting within this distance of it while its target
@@ -89,8 +95,8 @@ pub struct SeekKey {
     pub owner: PlayerId,
     /// Their unit type.
     pub unit_type: UnitTypeId,
-    /// The target of an explicit attack, or of an acquired chase while its unit's leash
-    /// abandonment lasts (A25-3); `None` for other acquired chases (every enemy near).
+    /// The target of an explicit attack, of an attack on a structure, or of an acquired chase
+    /// while its unit's leash abandonment lasts (A25-3); `None` for other acquired chases (every enemy near).
     pub target: Option<EntityId>,
 }
 
@@ -271,7 +277,10 @@ fn start_field(
     walls: FieldWalls<'_>,
     phases: &mut BTreeMap<EntityId, SimAngle>,
 ) -> Result<EngagementField, CleanroomError> {
-    let (radius, range, scan) = seeker_reach(world, key.unit_type);
+    let (radius, range, scan) = seekers
+        .first()
+        .and_then(|s| seeker_reach(world, s.id))
+        .unwrap_or((SimScalar::ONE, SimScalar::ZERO, SimScalar::ZERO));
     let mut targets = field_targets(world, snapshot, key, seekers, scan, walls.class);
     let first = seekers.first().map_or(SimVec2::ZERO, |s| s.position);
     for target in &mut targets {
@@ -302,18 +311,17 @@ fn start_field(
     )?)
 }
 
-/// The body radius, weapon range and acquisition scan range of a unit type.
-fn seeker_reach(world: &SimWorld, unit_type: UnitTypeId) -> (SimScalar, SimScalar, SimScalar) {
-    world.catalog.get(unit_type).map_or(
-        (SimScalar::ONE, SimScalar::ZERO, SimScalar::ZERO),
-        |arch| {
-            let range = arch
-                .weapon
-                .as_ref()
-                .map_or(SimScalar::ZERO, |w| w.max_range);
-            (arch.collision_radius, range, arch.scan_range)
-        },
-    )
+/// The body radius, ground weapon range and acquisition scan range of `id` in its stance, world
+/// units: a field's seekers share their type and owner, so its first seeker speaks for all.
+fn seeker_reach(world: &SimWorld, id: EntityId) -> Option<(SimScalar, SimScalar, SimScalar)> {
+    let entity = world.entities.get(&id)?;
+    let arch = world.catalog.get(entity.unit_type_id).ok()?;
+    let range = arch
+        .weapon_in_stance(MoverType::Ground, entity.stance_weapons(arch))
+        .map_or(SimScalar::ZERO, |weapon| {
+            world.entity_weapon_range_of(entity, weapon, arch)
+        });
+    Some((arch.collision_radius, range, entity.scan_range(arch)))
 }
 
 /// The field's candidate targets: the explicit target, or every enemy body whose edge is within
@@ -381,14 +389,14 @@ fn hard_bodies(
         let Some(t) = target.and_then(|id| targets.iter().find(|t| t.id == id)) else {
             continue;
         };
-        let Some((range, true)) = weapon_of(world, o.id) else {
+        let Some(band) = weapon_band(world, o.id, t.id)?.filter(|band| band.melee) else {
             continue;
         };
         let offset = o.position - t.position;
         anchored.push(AnchoredArc {
             target: t.id,
             angle: SimAngle::atan2(offset.y, offset.x),
-            half_width: half_width(o.radius, ring_radius(t.radius, o.radius, range))?,
+            half_width: half_width(o.radius, ring_radius(t.radius, o.radius, band.range))?,
         });
     }
     Ok((hard, anchored))
@@ -400,15 +408,6 @@ pub(crate) fn attack_target(world: &SimWorld, id: EntityId) -> Option<EntityId> 
         UnitOrder::AttackTarget { target, .. } => Some(*target),
         _ => None,
     }
-}
-
-/// The weapon range of `id` and whether the weapon is a melee weapon (5.0.14 `Options Melee`,
-/// `WeaponSpec::melee`, the predicate the shared acquisition uses).
-pub(crate) fn weapon_of(world: &SimWorld, id: EntityId) -> Option<(SimScalar, bool)> {
-    let entity = world.entities.get(&id)?;
-    let arch = world.catalog.get(entity.unit_type_id).ok()?;
-    let weapon = arch.weapon.as_ref()?;
-    Some((weapon.max_range, weapon.melee))
 }
 
 /// A melee seeker's inputs.
@@ -437,8 +436,8 @@ pub(crate) struct SeekTarget {
     pub position: SimVec2,
     /// Its body radius.
     pub radius: SimScalar,
-    /// Whether the seeker uses a field of its own with only this target: an explicit attack,
-    /// or an acquired chase while the unit's leash abandonment of another target lasts
+    /// Whether the seeker uses a field with only this target: an explicit attack, an attack on a
+    /// structure (no body, so not in the shared field), or an acquired chase while the unit's leash abandonment of another target lasts
     /// (plan Amendment 25, A25-3: no field may hand it a place on the abandoned target).
     pub own_field: bool,
 }
@@ -533,7 +532,8 @@ pub(crate) fn seek(
             });
         }
     } else if to_target <= reach.saturating_sub(ANCHOR_SLACK)
-        && (to_place <= PLACE_REACHED || unit.blocked >= ANCHOR_STALL_TICKS)
+        && (to_place <= PLACE_REACHED + SimScalar::from_raw(unit.range.raw() / 2)
+            || unit.blocked >= ANCHOR_STALL_TICKS)
     {
         return Ok(SeekOutcome::Anchor(place_target));
     }

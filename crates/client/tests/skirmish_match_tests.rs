@@ -197,7 +197,7 @@ fn a_match_is_won_through_real_input_alone() {
     ));
     let hud = harness.app.world().resource::<HudGeometry>();
     assert!(hud.result.is_some(), "the result window is on screen");
-    let play_again = hud.play_again.expect("with its Play again button");
+    assert!(hud.play_again.is_some(), "with its Play again button");
     let session = harness.app.world().resource::<BattleSession>();
     assert!(session.outcome_count > 0, "the simulation answered orders");
 
@@ -215,17 +215,7 @@ fn a_match_is_won_through_real_input_alone() {
     assert_eq!(harness.marker(), None);
     assert_eq!(feed_lines(&harness), lines, "and nothing new is reported");
 
-    // egui measures a new window before it places it, so aim at the button as drawn now.
-    let play_again = harness
-        .app
-        .world()
-        .resource::<HudGeometry>()
-        .play_again
-        .unwrap_or(play_again);
-    harness.click(
-        MouseButton::Left,
-        Vec2::new(play_again.center().x, play_again.center().y),
-    );
+    harness.play_again();
     // A new match starts unpaused, so the frame that commits it runs its first tick.
     assert_eq!(harness.world().current_tick, 1);
     assert_eq!(harness.world().match_state.result, MatchResult::InProgress);

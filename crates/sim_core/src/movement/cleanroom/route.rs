@@ -50,6 +50,8 @@ use sim_map::fields::{
 use sim_types::{SimScalar, SimVec2};
 use thiserror::Error;
 
+use super::fixed::{length, milli};
+
 /// Points expanded per tick by all route work together (prototype `budget` 8192).
 // PERFORMANCE RATIONALE:
 // Why: Field builds, channel searches and graph repairs must not make one tick slow when many
@@ -172,6 +174,10 @@ fn embedded(query: &RouteQuery<'_>) -> RouteAnswer {
         toward: query.goal,
     }
 }
+
+/// How far from its snapped point a goal its disc fits on still counts as reached exactly, world
+/// units: one diagonal of the route lattice's quarter cell, rounded up.
+pub const GOAL_BESIDE_SNAP: SimScalar = milli(375);
 
 /// Why the route layer failed.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
@@ -297,6 +303,11 @@ impl FieldEntry {
 #[derive(Debug, Clone)]
 pub struct RouteLayer {
     classes: RadiusClasses,
+    /// The terrain of map load and its routes: what a player without any belief starts from
+    /// ([`Self::ensure_players`]).
+    pristine: PlayerRoutes,
+    /// The terrain walls now ([`Self::set_terrain`]).
+    terrain: WallMask,
     players: Vec<PlayerRoutes>,
     budget: RouteBudget,
     fields: BTreeMap<FieldKey, FieldEntry>,
@@ -329,7 +340,7 @@ impl RouteLayer {
             stats.load_points += graph_work.expanded;
             class_routes.push(ClassRoutes { components, graph });
         }
-        let player = PlayerRoutes {
+        let pristine = PlayerRoutes {
             belief: BeliefPassability::new(terrain.clone()),
             mask: terrain.clone(),
             walls,
@@ -339,7 +350,9 @@ impl RouteLayer {
         };
         Ok(Self {
             classes,
-            players: vec![player; usize::from(players)],
+            players: vec![pristine.clone(); usize::from(players)],
+            pristine,
+            terrain: terrain.clone(),
             budget,
             fields: BTreeMap::new(),
             queue: Vec::new(),
@@ -347,6 +360,36 @@ impl RouteLayer {
             stats,
             last_tick: 0,
         })
+    }
+
+    /// Adds a slot on the terrain alone for every player up to `players` the layer has none for:
+    /// a player's first unit may appear, or change owner, after the layer was built. The slots
+    /// are copies, so nothing is searched on that tick.
+    ///
+    /// # Errors
+    /// A field error of a slot whose terrain has changed since the layer was built.
+    pub fn ensure_players(&mut self, players: u8) -> Result<(), RouteError> {
+        let present = u8::try_from(self.players.len()).unwrap_or(u8::MAX);
+        for player in present..players {
+            self.players.push(self.pristine.clone());
+            let terrain = self.terrain.clone();
+            self.update_belief(player, |belief| belief.set_terrain(&terrain))?;
+        }
+        Ok(())
+    }
+
+    /// Replaces the terrain walls every player knows (a mined-out resource node is gone), as a
+    /// change of each belief ([`Self::update_belief`]).
+    ///
+    /// # Errors
+    /// A field error.
+    pub fn set_terrain(&mut self, terrain: WallMask) -> Result<(), RouteError> {
+        self.terrain = terrain;
+        for player in 0..u8::try_from(self.players.len()).unwrap_or(u8::MAX) {
+            let terrain = self.terrain.clone();
+            self.update_belief(player, |belief| belief.set_terrain(&terrain))?;
+        }
+        Ok(())
     }
 
     /// The work counters.
@@ -570,14 +613,17 @@ impl RouteLayer {
         let component = labels.component(start);
         let snaps = &mut state.snaps;
         let goal_point = snap_into(labels, snaps, component, query.goal);
-        let snapped = labels.component(lattice.nearest_point(query.goal)) != component;
-        let goal = if snapped {
-            state
-                .walls
-                .passage_position(goal_point, query.class.clearance())
-        } else {
-            query.goal
-        };
+        let snap = state
+            .walls
+            .passage_position(goal_point, query.class.clearance());
+        // The passable set is a lattice of quarter cells: a goal where the disc fits (exactly a
+        // terrain radius from a wall) may have no passable point nearest to it. It is reached
+        // from the snapped point beside it, so it is no snapped goal.
+        let snapped = labels.component(lattice.nearest_point(query.goal)) != component
+            && !(length(query.goal - snap) <= GOAL_BESIDE_SNAP
+                && sphere_trace(&state.walls, snap, query.goal, query.class.clearance())
+                    == Trace::Clear);
+        let goal = if snapped { snap } else { query.goal };
         let delta = goal - query.position;
         let distance = delta.length();
         if distance == SimScalar::ZERO {

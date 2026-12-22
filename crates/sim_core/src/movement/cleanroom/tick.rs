@@ -4,8 +4,7 @@
 //!
 //! # Responsibility
 //! [`step`] (the movement phase) runs, in this order:
-//! 1. route-group upkeep (the groups formed at admission, `movement::groups`), and every cliff
-//!    jump advanced in entity order (`SimWorld::advance_cliff_jumps`, plan Amendment 18, A18-5);
+//! 1. route-group upkeep (the groups formed at admission, `movement::groups`);
 //! 2. the workspace's lazy build: the ground [`RouteLayer`] (each player's belief on the map's
 //!    terrain and resource nodes, labels and portal graphs per radius class) and the true walls'
 //!    wall distance (terrain, nodes and every ground-blocking structure), rebuilt when the map's
@@ -16,8 +15,9 @@
 //!    structure id) order, and the Hold Position bodies, so a reveal is applied before any unit
 //!    thinks (plan §4.2 hard part 3); then the route layer's budgeted work ([`RouteLayer::tick`]);
 //! 4. the trap back-offs count down, front switches the unit's stance refuses are dropped (the
-//!    shipped `DropSwitch` loop), the previous-tick snapshot is rebuilt, and travel orders get
-//!    their group spots ([`super::orders::assign_travel`]);
+//!    shipped `DropSwitch` loop), the previous-tick snapshot is rebuilt, every cliff jump
+//!    advances in entity order (`SimWorld::advance_cliff_jumps`, plan Amendment 18, A18-5), and
+//!    travel orders get their group spots ([`super::orders::assign_travel`]);
 //! 5. per unit in id order, bodies first and then ghosts (units that pass through units, A19-4):
 //!    the movement phase's shared checks (`SimWorld::shared_motion`: action lock, anchored
 //!    casts, wind-up, task legs, last-seen walks, cast approaches and starts; WP-C7b, A19-2),
@@ -30,7 +30,7 @@
 //!    unit becomes a [`ContactBody`].
 //!
 //! Route outcomes are pushed with the shipped meanings (A19-9): `Retargeted` on an order's first
-//! snapped query or an explicit attack's latched wait, `NoProgress` when a unit stays embedded
+//! snapped query or an explicit attack's way to an unreachable target, `NoProgress` when a unit stays embedded
 //! (B-419).
 //!
 //! [`resolve_contact`] (the contact phase) runs layers 4 and 5 ([`super::contact::resolve`]) on
@@ -68,7 +68,8 @@
 //! - Movement ends a task's leg, never the task: the economy decides what comes next.
 
 use sim_map::fields::{
-    BeliefPassability, HolderStamp, RadiusClass, RadiusClasses, WallDistanceField, WallMask,
+    sphere_trace, BeliefPassability, HolderStamp, RadiusClass, RadiusClasses, Trace,
+    WallDistanceField, WallMask,
 };
 use sim_map::footprint::PlacedFootprint;
 use sim_map::TerrainClass;
@@ -85,7 +86,7 @@ use super::intent::{self, Engagement, SeekKey, SeekOutcome, SeekTarget, SeekUnit
 use super::locomotion::{self as limits, Limits};
 use super::memory::{AssignedPlace, CleanroomMemory, CleanroomMode, Standing};
 use super::neighbours::NeighbourGrid;
-use super::orders::{self, Intent, ARRIVAL_SPEED_PAD, PURSUIT_STOP, TRAVEL_STOP};
+use super::orders::{self, Intent, WeaponBand, ARRIVAL_SPEED_PAD, PURSUIT_STOP, TRAVEL_STOP};
 use super::route::{
     GroupGoal, RouteAnswer, RouteBudget, RouteLayer, RouteMode, RouteQuery, ROUTE_BUDGET_POINTS,
 };
@@ -93,6 +94,7 @@ use super::snapshot::{CleanroomSnapshot, SnapshotBody};
 use super::steer::{self, SteerOutcome, SteerParams, SteerUnit, Terrain, TravelKind};
 use super::CleanroomError;
 use crate::catalog::CleanroomRules;
+use crate::entity::WeaponPhase;
 use crate::movement::tuning::ABANDONED_TARGET_TICKS;
 use crate::movement::tuning::ARRIVAL_TOUCH_MARGIN;
 use crate::movement::{
@@ -137,10 +139,13 @@ struct CreepBound {
     reach: SimScalar,
 }
 
+/// The map's cell and footprint revisions (`GameMap::cell_revision`, `footprint_revision`).
+type MapRevision = (u64, u64);
+
 /// The true walls' wall distance and the map revision it was built for.
 #[derive(Debug)]
 struct TrueWalls {
-    revision: u64,
+    revision: MapRevision,
     field: WallDistanceField,
 }
 
@@ -167,6 +172,15 @@ struct RouteKey {
 struct LandingKey {
     spec: CliffJumpSpec,
     terrain_radius: SimScalar,
+}
+
+/// The route layer of one [`RouteKey`].
+#[derive(Debug)]
+struct CliffRoute {
+    key: RouteKey,
+    layer: RouteLayer,
+    /// The class's terrain walls without the resource nodes.
+    terrain: WallMask,
 }
 
 impl RouteKey {
@@ -199,7 +213,7 @@ pub(crate) struct CleanroomWorkspace {
     // rest of the match; a match without pays one catalog scan per tick (`cliff_catalog`).
     // A cliff jumper's layer is keyed by its landing too (`RouteKey`, Amendment 22 (c)): one
     // more layer per distinct jumper (jump spec, terrain radius) present.
-    cliff_routes: Vec<(RouteKey, RouteLayer)>,
+    cliff_routes: Vec<CliffRoute>,
     cliff_walls: Vec<(TerrainClass, TrueWalls)>,
     /// Whether the catalog has a cliff mover at all; read once.
     cliff_catalog: Option<bool>,
@@ -224,6 +238,10 @@ pub(crate) struct CleanroomWorkspace {
     ghost_bodies: Vec<ContactBody>,
     /// Creep-bound bodies (A19-7).
     creep_bound: Vec<CreepBound>,
+    /// How many resource nodes stood when the route layers last took their terrain.
+    standing_nodes: usize,
+    /// The bodies on a task leg this tick, in ascending id (`settle_task_legs`).
+    task_legs: Vec<EntityId>,
     /// Per unit, the last tick its route answered `Embedded` and how many ticks in a row it
     /// has (A19-9, B-419). A function of hashed history like the route layer's progress (A9-6).
     embedded: BTreeMap<EntityId, (u32, u16)>,
@@ -277,7 +295,7 @@ fn publish_intent(body: &mut SnapshotBody, decision: &Decision) {
 ///
 /// # Errors
 /// [`CleanroomError::MissingRules`], a route or field error of the workspace build. Errors of
-/// single units are reported as diagnostics and the unit stands.
+/// single units are reported as diagnostics and the unit is left as it is.
 pub(crate) fn step(world: &mut SimWorld) -> Result<(), CleanroomError> {
     let rules = world
         .catalog
@@ -313,20 +331,20 @@ fn step_with(
     snapshot: &mut CleanroomSnapshot,
     rules: CleanroomRules,
 ) -> Result<(), CleanroomError> {
-    // Cliff jumps advance in entity order before anyone decides (plan Amendment 18, A18-5,
-    // as the shipped movement phase advances them before anyone walks); an airborne jumper is
-    // no snapshot body.
-    world.advance_cliff_jumps();
     prepare(world, ws)?;
     feed_beliefs(world, ws)?;
     let route = ws.route.as_mut().ok_or(CleanroomError::MissingRules)?;
     route.tick()?;
-    for (_, layer) in &mut ws.cliff_routes {
-        layer.tick()?;
+    for route in &mut ws.cliff_routes {
+        route.layer.tick()?;
     }
     count_down(world, rules);
     drop_refused_switches(world);
-    snapshot.rebuild(world)?;
+    snapshot.rebuild(world, &mut ws.errors);
+    // Cliff jumps advance in entity order before anyone decides (plan Amendment 18, A18-5) but
+    // after the snapshot: a jumper airborne at the start of the tick is no snapshot body, so on
+    // the tick its post-land hold ends it still stands and walks from the next one.
+    world.advance_cliff_jumps();
     ws.grid
         .rebuild(snapshot.bodies().iter().map(|b| b.position));
     if let (Some(route), Some(walls)) = (ws.route.as_ref(), ws.walls.as_ref()) {
@@ -396,7 +414,10 @@ fn step_with(
             }) {
                 ws.engagement.mark_dirty();
             }
-            finish_memory(world, plan.id, &mut memory, &plan);
+            if let Some(target) = finish_memory(world, plan.id, &mut memory, &plan) {
+                ws.outcomes
+                    .push((plan.id, RouteOutcomeKind::PursuitAbandoned { target }));
+            }
         }
         ws.plans.push(plan);
     }
@@ -404,6 +425,7 @@ fn step_with(
     run_casts(world, ws);
     ws.ghost_bodies.clear();
     ws.creep_bound.clear();
+    ws.task_legs.clear();
     let mut plans = std::mem::take(&mut ws.plans);
     for plan in &plans {
         integrate(world, ws, plan);
@@ -416,10 +438,17 @@ fn step_with(
 /// The per-tick countdowns at the start of the tick: trap back-offs, the abandoned target's
 /// grace (as the other pipelines' movement phase counts it) and the retarget clock, which
 /// restarts at the rules' period when it reaches zero (CR-§3.2; the shared acquisition read it
-/// this tick before the movement phase).
+/// this tick before the movement phase). A unit that takes no part (aboard a transport, in a
+/// gas extractor) is at rest: it does not resume the motion it entered with when it is back.
 fn count_down(world: &mut SimWorld, rules: CleanroomRules) {
     let period = rules.retarget_period_ticks();
     for entity in world.entities.values_mut() {
+        if !entity.takes_part_in_movement() {
+            entity.own_velocity = SimVec2::ZERO;
+            entity.cleanroom.mode = CleanroomMode::Idle;
+            entity.cleanroom.intent_direction = SimVec2::ZERO;
+            entity.cleanroom.want_speed = SimScalar::ZERO;
+        }
         let memory = &mut entity.cleanroom;
         memory.trap.ticks_left = memory.trap.ticks_left.saturating_sub(1);
         memory.retarget_ticks = match memory.retarget_ticks {
@@ -471,9 +500,10 @@ fn run_casts(world: &mut SimWorld, ws: &mut CleanroomWorkspace) {
     ws.casts.0 = casts;
 }
 
-/// Builds the route layer once and the true walls whenever the map's cells changed.
+/// Builds the route layer once and the true walls whenever the map's cells or what stands on it
+/// changed.
 fn prepare(world: &SimWorld, ws: &mut CleanroomWorkspace) -> Result<(), CleanroomError> {
-    let revision = world.map.cell_revision();
+    let revision = (world.map.cell_revision(), world.map.footprint_revision());
     ws.domain = (
         SimScalar::from_num(world.map.width()),
         SimScalar::from_num(world.map.height()),
@@ -491,8 +521,54 @@ fn prepare(world: &SimWorld, ws: &mut CleanroomWorkspace) -> Result<(), Cleanroo
             .map_err(super::route::RouteError::from)?;
         let terrain = WallMask::terrain(&world.map).map_err(super::route::RouteError::from)?;
         ws.route = Some(route_layer(world, terrain, classes)?);
+        ws.standing_nodes = standing_nodes(world);
     }
-    prepare_cliff_layers(world, ws, revision)
+    open_mined_out_nodes(world, ws)?;
+    prepare_cliff_layers(world, ws, revision)?;
+    let players = players_present(world);
+    let layers = ws.route.iter_mut();
+    for layer in layers.chain(ws.cliff_routes.iter_mut().map(|route| &mut route.layer)) {
+        layer.ensure_players(players)?;
+    }
+    Ok(())
+}
+
+/// How many of the map's resource nodes stand.
+fn standing_nodes(world: &SimWorld) -> usize {
+    let nodes = world.map.resources().iter();
+    nodes.filter(|node| node.placed.is_some()).count()
+}
+
+/// Gives every route layer its terrain anew when resource nodes were mined out: the ground they
+/// stood on opens for every player, who knows the nodes as it knows the terrain.
+fn open_mined_out_nodes(
+    world: &SimWorld,
+    ws: &mut CleanroomWorkspace,
+) -> Result<(), CleanroomError> {
+    let standing = standing_nodes(world);
+    if standing == ws.standing_nodes {
+        return Ok(());
+    }
+    ws.standing_nodes = standing;
+    if let Some(route) = ws.route.as_mut() {
+        let terrain = WallMask::terrain(&world.map).map_err(super::route::RouteError::from)?;
+        route.set_terrain(with_nodes(world, terrain))?;
+    }
+    for route in &mut ws.cliff_routes {
+        let terrain = with_nodes(world, route.terrain.clone());
+        route.layer.set_terrain(terrain)?;
+    }
+    Ok(())
+}
+
+/// `terrain` with the shape of every standing resource node.
+fn with_nodes(world: &SimWorld, mut terrain: WallMask) -> WallMask {
+    for node in world.map.resources() {
+        if let Some(placed) = node.placed {
+            terrain.stamp_footprint(&placed.footprint);
+        }
+    }
+    terrain
 }
 
 /// The true walls of `class` (terrain for the class, every ground-blocking structure and
@@ -500,7 +576,7 @@ fn prepare(world: &SimWorld, ws: &mut CleanroomWorkspace) -> Result<(), Cleanroo
 fn true_walls(
     world: &SimWorld,
     class: TerrainClass,
-    revision: u64,
+    revision: MapRevision,
 ) -> Result<TrueWalls, CleanroomError> {
     let mask = WallMask::from_map_for(&world.map, class).map_err(super::route::RouteError::from)?;
     Ok(TrueWalls {
@@ -513,22 +589,28 @@ fn true_walls(
 /// classes `classes` and every player slot present.
 fn route_layer(
     world: &SimWorld,
-    mut terrain: WallMask,
+    terrain: WallMask,
     classes: RadiusClasses,
 ) -> Result<RouteLayer, CleanroomError> {
-    for node in world.map.resources() {
-        if let Some(placed) = node.placed {
-            terrain.stamp_footprint(&placed.footprint);
-        }
-    }
-    let players = world
+    let budget = RouteBudget::PointsPerTick(ROUTE_BUDGET_POINTS);
+    Ok(RouteLayer::new(
+        &with_nodes(world, terrain),
+        classes,
+        players_present(world),
+        budget,
+    )?)
+}
+
+/// The player slots that need routes: one more than the highest slot owning an entity, at
+/// least 1. A neutral owner has no slot.
+fn players_present(world: &SimWorld) -> u8 {
+    world
         .entities
         .values()
-        .map(|e| e.owner.0)
+        .filter_map(|e| e.owner.slot())
+        .map(|slot| slot.id().0)
         .max()
-        .map_or(1, |p| p.saturating_add(1));
-    let budget = RouteBudget::PointsPerTick(ROUTE_BUDGET_POINTS);
-    Ok(RouteLayer::new(&terrain, classes, players, budget)?)
+        .map_or(1, |p| p.saturating_add(1))
 }
 
 /// Builds the route layer of every non-ground route class and the walls of every non-ground
@@ -537,7 +619,7 @@ fn route_layer(
 fn prepare_cliff_layers(
     world: &SimWorld,
     ws: &mut CleanroomWorkspace,
-    revision: u64,
+    revision: MapRevision,
 ) -> Result<(), CleanroomError> {
     let any = *ws.cliff_catalog.get_or_insert_with(|| {
         world
@@ -565,9 +647,8 @@ fn prepare_cliff_layers(
             policy,
             arch.capabilities.cliff_traversal.and_then(|t| t.jump),
         );
-        if !route.is_ground() && !ws.cliff_routes.iter().any(|(k, _)| *k == key) {
-            ws.cliff_routes
-                .push((key, cliff_route_layer(world, policy, key)?));
+        if !route.is_ground() && !ws.cliff_routes.iter().any(|route| route.key == key) {
+            ws.cliff_routes.push(cliff_route_layer(world, policy, key)?);
         }
         if !step.is_ground() && !ws.cliff_walls.iter().any(|(c, _)| *c == step) {
             ws.cliff_walls
@@ -586,13 +667,13 @@ fn cliff_route_layer(
     world: &SimWorld,
     policy: MotionPolicy,
     key: RouteKey,
-) -> Result<RouteLayer, CleanroomError> {
+) -> Result<CliffRoute, CleanroomError> {
     let map_error = |e| CleanroomError::from(super::route::RouteError::from(e));
     let Some(landing) = key.landing else {
         let classes = RadiusClasses::from_radii(cliff_terrain_radii(world, key.class))
             .map_err(super::route::RouteError::from)?;
         let terrain = WallMask::terrain_for(&world.map, key.class).map_err(map_error)?;
-        return route_layer(world, terrain, classes);
+        return cliff_route(world, key, terrain, classes);
     };
     let mut fault = None;
     let terrain = WallMask::terrain_for_with(&world.map, key.class, |seam| {
@@ -609,7 +690,21 @@ fn cliff_route_layer(
     }
     let classes = RadiusClasses::from_radii(vec![landing.terrain_radius])
         .map_err(super::route::RouteError::from)?;
-    route_layer(world, terrain, classes)
+    cliff_route(world, key, terrain, classes)
+}
+
+/// The route of `key` on the class terrain `terrain`.
+fn cliff_route(
+    world: &SimWorld,
+    key: RouteKey,
+    terrain: WallMask,
+    classes: RadiusClasses,
+) -> Result<CliffRoute, CleanroomError> {
+    Ok(CliffRoute {
+        key,
+        layer: route_layer(world, terrain.clone(), classes)?,
+        terrain,
+    })
 }
 
 /// Every terrain radius a moving ground body of the catalog can have, in every stance (D-5′).
@@ -673,7 +768,7 @@ fn feed_beliefs(world: &SimWorld, ws: &mut CleanroomWorkspace) -> Result<(), Cle
     let layers = ws
         .route
         .iter_mut()
-        .chain(ws.cliff_routes.iter_mut().map(|(_, layer)| layer));
+        .chain(ws.cliff_routes.iter_mut().map(|route| &mut route.layer));
     for route in layers {
         feed_layer(world, route, &holders)?;
     }
@@ -807,8 +902,12 @@ struct Plan {
     /// The route order ends with `NoProgress` (embedded too long, A19-9) or, for a task, its
     /// leg ends (stalled or unreachable, A19-3).
     end_order: bool,
+    /// The attack on this target is given up: it cannot be reached.
+    abandon: Option<EntityId>,
     /// The unit is a ghost (A19-4): clamped against terrain, in no contact pair.
     ghost: bool,
+    /// The decision failed and was reported: the unit is left exactly as it is.
+    faulted: bool,
     /// The unit's tick-start position, world units: its `pos_at_tick_start` (a cast may move it
     /// before integration).
     origin: SimVec2,
@@ -902,11 +1001,15 @@ fn decide(
     ghost: bool,
 ) -> (Decision, Option<CleanroomMemory>) {
     let (stand, policy) = initial_plan(world, ws, body, ghost);
+    let faulted = Decision::Done(Plan {
+        faulted: true,
+        ..stand
+    });
     let shared = match world.shared_motion(body.id) {
         Ok(shared) => shared,
         Err(invariant) => {
             ws.invariants.push(invariant);
-            return (Decision::Done(stand), None);
+            return (faulted, None);
         }
     };
     let own = || {
@@ -935,16 +1038,13 @@ fn decide(
             let plan = glide_plan(stand, to, heading);
             return (Decision::Done(Plan { restoring, ..plan }), own());
         }
-        SharedMotion::Cast { cast, glide } => {
-            let layer = world
-                .entities
-                .get(&body.id)
-                .and_then(|e| world.catalog.get(e.unit_type_id).ok().map(|a| (e, a)))
-                .map_or(MovementLayer::Ground, |(e, a)| {
-                    MovementLayer::from_mover(e.locomotion(a).mover_type)
-                });
-            ws.casts.0.push((body.id, *cast, layer));
-            let plan = glide.map_or(stand, |to| glide_plan(stand, to, None));
+        SharedMotion::Cast {
+            cast,
+            glide,
+            heading,
+        } => {
+            prepare_cast(world, ws, body.id, cast);
+            let plan = glide.map_or(stand, |to| glide_plan(stand, to, heading));
             return (Decision::Done(plan), own());
         }
         SharedMotion::WindUp { target, glide } => {
@@ -962,27 +1062,33 @@ fn decide(
         Ok(unit) => Unit { ghost, ..unit },
         Err(error) => {
             ws.errors.push(error);
-            return (Decision::Done(stand), None);
+            return (faulted, None);
         }
     };
-    let stand = Plan {
-        clearance: unit.clearance(),
-        ..stand
-    };
     let mut memory = unit.memory;
-    let intent = orders::intent_of(world, body.id);
+    let intent = match orders::intent_of(world, body.id) {
+        Ok(intent) => intent,
+        Err(error) => {
+            ws.errors.push(error.into());
+            return (faulted, None);
+        }
+    };
     if !matches!(intent, Intent::Pursue { .. }) {
         memory.place = None;
+        memory.latched_wait = false;
     }
     let walk = match shared {
         SharedMotion::Walk(walk) => Some(walk),
         _ => None,
     };
     let result = order_decision(world, ws, (&unit, &mut memory), bodies, walk, intent);
-    let decision = result.unwrap_or_else(|error| {
-        ws.errors.push(error);
-        Decision::Done(stand)
-    });
+    let decision = match result {
+        Ok(decision) => decision,
+        Err(error) => {
+            ws.errors.push(error);
+            return (faulted, None);
+        }
+    };
     let decision = match (wind_up, decision) {
         // A wind-up stops only a unit its order would move (A19-2 item 3): a unit anchored in
         // range keeps its anchor and mode through the swing. A unit stopped by its swing is an
@@ -996,9 +1102,53 @@ fn decide(
             };
             Decision::Done(glide.map_or(base, |to| glide_plan(base, to, None)))
         }
+        // An attacker in range glides on through its `Slowing` swing.
+        (Some((_, Some(to))), Decision::Done(plan)) => Decision::Done(glide_plan(plan, to, None)),
+        (None, Decision::Done(plan)) => Decision::Done(stopping_plan(world, ws, &unit, plan)),
         (_, decision) => decision,
     };
     (decision, Some(memory))
+}
+
+/// Queues `id`'s prepared cast for after every decision (A19-5), with its movement layer.
+fn prepare_cast(
+    world: &SimWorld,
+    ws: &mut CleanroomWorkspace,
+    id: EntityId,
+    cast: Box<PreparedCast>,
+) {
+    let layer = world
+        .entities
+        .get(&id)
+        .and_then(|e| world.catalog.get(e.unit_type_id).ok().map(|a| (e, a)))
+        .map_or(MovementLayer::Ground, |(e, a)| {
+            MovementLayer::from_mover(e.locomotion(a).mover_type)
+        });
+    ws.casts.0.push((id, *cast, layer));
+}
+
+/// `plan`, which stops the unit, with the glide its deceleration leaves it
+/// (`SimWorld::stopping_glide`): inside its weapon's band for an attacker, a coast for a unit
+/// whose order ended or waits. A unit that arrived, or a follower come to rest, braked into its
+/// goal and rests there.
+fn stopping_plan(world: &SimWorld, ws: &mut CleanroomWorkspace, unit: &Unit, plan: Plan) -> Plan {
+    let rested = plan.arrived || matches!(plan.follow, FollowEdit::Rest(_));
+    if unit.braking.is_none() || rested || plan.direct {
+        return plan;
+    }
+    let attacking = (plan.mode == CleanroomMode::Attack)
+        .then(|| {
+            plan.retarget
+                .or_else(|| intent::attack_target(world, unit.body.id))
+        })
+        .flatten();
+    match world.stopping_glide(unit.body.id, attacking) {
+        Ok(glide) => glide.map_or(plan, |to| glide_plan(plan, to, plan.heading)),
+        Err(invariant) => {
+            ws.invariants.push(invariant);
+            plan
+        }
+    }
 }
 
 /// The standing plan every decision starts from, with the contact terrain of the unit's layer
@@ -1033,6 +1183,8 @@ fn initial_plan(
         ghost,
         origin: body.position,
         restoring: false,
+        faulted: false,
+        abandon: None,
     };
     let policy = world.entities.get(&body.id).and_then(|entity| {
         MotionPolicy::resolve(&world.catalog, &world.map, world.stance_research(), entity).ok()
@@ -1077,8 +1229,8 @@ fn order_decision(
         Intent::Pursue {
             target,
             position,
-            reach,
-        } => pursue(world, ws, unit, memory, (target, position, reach)),
+            band,
+        } => pursue(world, ws, unit, memory, (target, position, band)),
         Intent::Follow { target } => follow(world, ws, unit, bodies, target),
     }
 }
@@ -1106,11 +1258,18 @@ fn walk_to(
     memory: &mut CleanroomMemory,
     walk: SharedWalk,
 ) -> Result<Decision, CleanroomError> {
-    let answer = final_approach(
-        route_to(ws, unit, walk.point, None, |_| {})?,
-        unit,
-        walk.point,
-    );
+    let short = match walk.kind {
+        SharedWalkKind::CastApproach => walk.brake_short.unwrap_or(SimScalar::ZERO),
+        SharedWalkKind::TaskLeg | SharedWalkKind::LastSeen => SimScalar::ZERO,
+    };
+    let answer = match straight_short_of(ws, unit, walk.point, short) {
+        Some(answer) => answer,
+        None => final_approach(
+            route_to(ws, unit, walk.point, None, |_| {})?,
+            unit,
+            walk.point,
+        ),
+    };
     let base = Plan {
         walk: Some(walk.kind),
         ..stand_plan(unit)
@@ -1121,12 +1280,16 @@ fn walk_to(
             ..base
         }));
     }
-    let embedded = answer.mode == RouteMode::Embedded;
+    let routed = !matches!(answer.mode, RouteMode::Embedded | RouteMode::NotReady);
     let stalled = memory.blocked > LEG_STALL_TICKS;
     let (end, stop) = match walk.kind {
         SharedWalkKind::TaskLeg => (answer.remaining <= TASK_LEG_END, SimScalar::ZERO),
         SharedWalkKind::LastSeen => (answer.remaining <= TRAVEL_STOP, TRAVEL_STOP),
-        SharedWalkKind::CastApproach => (false, walk.brake_short.unwrap_or(SimScalar::ZERO)),
+        // A caster that stops within a tick runs at full speed into its reach.
+        SharedWalkKind::CastApproach => {
+            let brakes = walk.brake_short.filter(|_| unit.braking.is_some());
+            (false, brakes.unwrap_or(SimScalar::ZERO))
+        }
     };
     if end {
         return Ok(Decision::Done(Plan {
@@ -1134,7 +1297,7 @@ fn walk_to(
             ..base
         }));
     }
-    if stalled && !embedded && walk.kind != SharedWalkKind::CastApproach {
+    if stalled && routed && walk.kind != SharedWalkKind::CastApproach {
         return Ok(Decision::Done(Plan {
             arrived: walk.kind == SharedWalkKind::LastSeen,
             end_order: walk.kind == SharedWalkKind::TaskLeg,
@@ -1278,8 +1441,8 @@ fn layer_of(
         (None, classes.class_of(policy.terrain)?)
     } else {
         let key = RouteKey::of(policy, jump);
-        let index = ws.cliff_routes.iter().position(|(k, _)| *k == key)?;
-        let (_, layer) = ws.cliff_routes.get(index)?;
+        let index = ws.cliff_routes.iter().position(|r| r.key == key)?;
+        let layer = &ws.cliff_routes.get(index)?.layer;
         (Some(index), layer.classes().class_of(policy.terrain)?)
     };
     Some(Layer::Ground {
@@ -1335,7 +1498,7 @@ fn route_to(
                 .cliff_routes
                 .get_mut(index)
                 .ok_or(CleanroomError::MissingRules)?
-                .1,
+                .layer,
             class,
         ),
     };
@@ -1369,10 +1532,15 @@ fn air_route(ws: &CleanroomWorkspace, unit: &Unit, goal: SimVec2) -> RouteAnswer
     }
 }
 
+/// The shortest distance a braking unit still plans to cover before its stop, world units.
+const LAST_STEP: SimScalar = milli(5);
+
 /// The speed a unit asks for `remaining` world units from its goal, which it stops `stop` short
 /// of: its top speed, the prototype's arrival pad, and, for a stance that does not stop within
 /// a tick, the speed its deceleration still stops from in the distance left (the Rust braking
-/// rule, `braking_speed`; plan Amendment 12 (a): braking enters the desired speed).
+/// rule, `braking_speed`; plan Amendment 12 (a): braking enters the desired speed). The braking
+/// speed ends at [`LAST_STEP`], not at zero: a unit that lands
+/// a rounding error short of its stop would otherwise ask for no speed and never arrive.
 fn want_speed(
     unit: &Unit,
     remaining: SimScalar,
@@ -1382,7 +1550,7 @@ fn want_speed(
     let Some(deceleration) = unit.braking else {
         return Ok(want);
     };
-    let left = (remaining - stop).max(SimScalar::ZERO);
+    let left = (remaining - stop).max(LAST_STEP);
     Ok(want.min(crate::movement::braking_speed(left, deceleration)?))
 }
 
@@ -1431,8 +1599,9 @@ fn travel(
         }));
     }
     let stalled = if answer.snapped { 12 } else { 25 };
-    let embedded = answer.mode == RouteMode::Embedded;
-    if memory.blocked > stalled && answer.remaining < arrival && !embedded {
+    // Without a route yet the distance is as the crow flies, through any wall between.
+    let routed = !matches!(answer.mode, RouteMode::Embedded | RouteMode::NotReady);
+    if memory.blocked > stalled && answer.remaining < arrival && routed {
         return Ok(Decision::Done(Plan {
             arrived: true,
             ..base
@@ -1505,27 +1674,21 @@ fn pursue(
     ws: &mut CleanroomWorkspace,
     unit: &Unit,
     memory: &mut CleanroomMemory,
-    (target, position, reach): (EntityId, SimVec2, SimScalar),
+    (target, position, band): (EntityId, SimVec2, WeaponBand),
 ) -> Result<Decision, CleanroomError> {
     let base = stand_plan(unit);
     let anchored = memory.mode == CleanroomMode::Attack;
-    // B-443: the in-range test never reaches past the weapon's own band (`reach`): an anchored
-    // unit holds to the reach, an approaching one anchors a slack inside it.
-    let band_edge = if anchored {
-        reach
-    } else {
-        reach.saturating_sub(orders::RANGE_SLACK_APPROACH)
-    };
+    // The in-range test is the weapon's own band (B-443), so a unit stops on the first tick on
+    // which its weapon can start.
     if let Some(strafe) = strafe_pass(world, unit, target, position)? {
         return strafe_run(ws, unit, memory, target, strafe);
     }
-    let in_range = length(position - unit.body.position) <= band_edge;
-    let weapon = intent::weapon_of(world, unit.body.id);
+    let separation = length(position - unit.body.position);
+    let in_range = (band.nearest..=band.reach).contains(&separation);
     // No flyer seeks a melee engagement field, whose grid is stamped from ground belief (A18-2);
     // a melee flyer pursues directly.
-    if weapon.is_some_and(|(_, melee)| melee) && !(in_range && anchored) && !unit.is_air() {
-        let range = weapon.map_or(SimScalar::ZERO, |(r, _)| r);
-        return seek(world, ws, unit, memory, (target, position, reach), range);
+    if band.melee && !(in_range && anchored) && !unit.is_air() {
+        return seek(world, ws, unit, memory, (target, position, band));
     }
     if in_range {
         return Ok(Decision::Done(Plan {
@@ -1534,47 +1697,71 @@ fn pursue(
             ..base
         }));
     }
-    approach(ws, unit, memory, target, position, false)
+    approach(world, ws, unit, memory, (target, position, band), false)
 }
 
-/// Route toward `target` (a ranged pursuit, or a melee unit queueing without a place): wait
-/// latched at the nearest reachable point.
+/// Route toward `target` (a ranged pursuit, or a melee unit queueing without a place). A target
+/// no way leads into reach of is given up ([`give_up`]): an acquired one at once, so an
+/// attack-move passes it by; an explicit one at the nearest reachable point (B-360's rule, plan
+/// `2026-12-11-unreachable-attack-target` D-1), which the player is told of once
+/// (`Retargeted`, A19-9), or behind the friends that already stand there.
 fn approach(
+    world: &SimWorld,
     ws: &mut CleanroomWorkspace,
     unit: &Unit,
     memory: &mut CleanroomMemory,
-    target: EntityId,
-    position: SimVec2,
+    (target, position, band): (EntityId, SimVec2, WeaponBand),
     no_detour: bool,
 ) -> Result<Decision, CleanroomError> {
     let base = stand_plan(unit);
-    let answer = route_to(ws, unit, position, None, |_| {})?;
+    let answer = match straight_short_of(ws, unit, position, band.reach) {
+        Some(answer) => answer,
+        None => route_to(ws, unit, position, None, |_| {})?,
+    };
     if embedded_too_long(ws, unit, answer.mode) {
         return Ok(Decision::Done(Plan {
             end_order: true,
             ..base
         }));
     }
-    if answer.remaining <= PURSUIT_STOP && answer.mode != RouteMode::Embedded {
-        // A19-9: an explicit attack that starts its latched wait at the nearest reachable point
-        // tells the player once (plan `2026-12-11-unreachable-attack-target` D-1).
-        if !memory.latched_wait && unit.explicit {
+    let embedded = answer.mode == RouteMode::Embedded;
+    let unreachable = answer.snapped && !embedded && length(answer.goal - position) > band.reach;
+    let mut stop = PURSUIT_STOP;
+    if unreachable {
+        // The clamp may hold a body a few 1/64 units off a snapped point beside a wall.
+        stop = TRAVEL_STOP;
+        if !unit.explicit {
+            return give_up(world, ws, unit, memory, target);
+        }
+        if !memory.latched_wait {
             ws.outcomes.push((
                 unit.body.id,
                 RouteOutcomeKind::Retargeted {
                     requested: position,
-                    reachable: unit.body.position,
+                    reachable: answer.goal,
                 },
             ));
         }
-        memory.latched_wait = true;
+        // A tick spent waiting behind a friend counts as a stalled one (the contact phase takes
+        // two off for every unit that does not move).
+        if memory.mode == CleanroomMode::Wait && answer.remaining <= intent::QUEUE_KEPT {
+            memory.blocked = memory.blocked.saturating_add(3);
+        }
+        if memory.blocked > LEG_STALL_TICKS {
+            return give_up(world, ws, unit, memory, target);
+        }
+    }
+    memory.latched_wait = unreachable;
+    if answer.remaining <= stop && !embedded {
+        if unreachable {
+            return give_up(world, ws, unit, memory, target);
+        }
         return Ok(Decision::Done(Plan {
             mode: CleanroomMode::Wait,
             ..base
         }));
     }
-    memory.latched_wait = false;
-    let want = want_speed(unit, answer.remaining, PURSUIT_STOP)?;
+    let want = want_speed(unit, answer.remaining, stop)?;
     let steer_unit = SteerUnit {
         direction: answer.direction,
         want,
@@ -1589,6 +1776,77 @@ fn approach(
     memory.want_speed = want;
     let plan = with_jump(Plan { no_detour, ..base }, unit, &answer);
     Ok(Decision::Steer(steer_unit, plan))
+}
+
+/// Gives up the attack on `target` and goes on with the travel order behind it on the same tick
+/// (an attack-mover among several enemies it cannot reach would otherwise stand, acquiring one
+/// after the other); a unit with no such order stands.
+fn give_up(
+    world: &SimWorld,
+    ws: &mut CleanroomWorkspace,
+    unit: &Unit,
+    memory: &mut CleanroomMemory,
+    target: EntityId,
+) -> Result<Decision, CleanroomError> {
+    memory.latched_wait = false;
+    let next = world
+        .entities
+        .get(&unit.body.id)
+        .and_then(|e| e.order_queue.get(1));
+    let decision = match next {
+        Some(&UnitOrder::AttackMove { target: goal }) => {
+            travel(world, ws, unit, memory, TravelKind::AttackMove, goal)?
+        }
+        Some(&UnitOrder::Move { target: goal }) => {
+            travel(world, ws, unit, memory, TravelKind::Move, goal)?
+        }
+        _ => Decision::Done(stand_plan(unit)),
+    };
+    let abandoning = |plan: Plan| Plan {
+        abandon: Some(target),
+        ..plan
+    };
+    Ok(match decision {
+        Decision::Done(plan) => Decision::Done(abandoning(plan)),
+        Decision::Steer(steer, plan) => Decision::Steer(steer, abandoning(plan)),
+    })
+}
+
+/// The straight way of `unit` towards `goal`, when its disc fits, on its player's belief, all the
+/// way to `short` world units before it; `None` when it stands that near already or the way is
+/// not clear. For a goal the unit need not reach (a target of its weapon, a cast or a follow):
+/// it may be no ground a disc fits on (a structure, a unit on Hold Position), and the route's
+/// snapped goal then lies beside it, off the line.
+fn straight_short_of(
+    ws: &CleanroomWorkspace,
+    unit: &Unit,
+    goal: SimVec2,
+    short: SimScalar,
+) -> Option<RouteAnswer> {
+    let Layer::Ground { route, class, .. } = unit.layer else {
+        return None;
+    };
+    let layer = match route {
+        None => ws.route.as_ref()?,
+        Some(index) => &ws.cliff_routes.get(index)?.layer,
+    };
+    let walls = layer.walls(unit.body.owner.0).ok()?;
+    let from = unit.body.position;
+    let delta = goal - from;
+    let remaining = length(delta);
+    if remaining <= short {
+        return None;
+    }
+    let direction = delta.normalize_or_zero();
+    let near = from + direction * (remaining - short);
+    (sphere_trace(walls, from, near, class.clearance()) == Trace::Clear).then_some(RouteAnswer {
+        direction,
+        remaining,
+        goal,
+        snapped: false,
+        mode: RouteMode::Straight,
+        toward: goal,
+    })
 }
 
 /// The goal of a strafing pursuer this tick and its pass memory after it (the shared
@@ -1669,14 +1927,46 @@ fn strafe_run(
     Ok(Decision::Steer(steer_unit, with_jump(base, unit, &answer)))
 }
 
+/// What a unit without a striking place does about terrain, which the engagement field knows only
+/// inside its window: it strikes a target its weapon already reaches (one across a cliff's edge
+/// has no place on this side), and it walks its route to a target that a cliff or a wall keeps
+/// from it, where `sought` would let it wait near the target as the crow flies.
+fn past_terrain(
+    ws: &CleanroomWorkspace,
+    unit: &Unit,
+    (target, position, band): (EntityId, SimVec2, WeaponBand),
+    sought: SeekOutcome,
+) -> SeekOutcome {
+    let in_reach = length(position - unit.body.position) <= band.reach;
+    let placeless = matches!(
+        sought,
+        SeekOutcome::Queue | SeekOutcome::Wait { target: None, .. }
+    );
+    // A standing row behind the front one is a place to wait in, not to strike from.
+    let standing = match &sought {
+        SeekOutcome::Walk { place, .. } => place.1 > 0,
+        SeekOutcome::Wait { target, .. } => target.is_some(),
+        SeekOutcome::Anchor(_) | SeekOutcome::Queue => false,
+    };
+    if placeless && in_reach {
+        SeekOutcome::Anchor(target)
+    } else if (placeless || standing)
+        && !in_reach
+        && straight_short_of(ws, unit, position, band.reach).is_none()
+    {
+        SeekOutcome::Queue
+    } else {
+        sought
+    }
+}
+
 /// A melee unit's decision from its engagement field ([`intent::seek`]).
 fn seek(
     world: &SimWorld,
     ws: &mut CleanroomWorkspace,
     unit: &Unit,
     memory: &mut CleanroomMemory,
-    (target, position, reach): (EntityId, SimVec2, SimScalar),
-    range: SimScalar,
+    (target, position, band): (EntityId, SimVec2, WeaponBand),
 ) -> Result<Decision, CleanroomError> {
     let base = stand_plan(unit);
     let entity = world.entities.get(&unit.body.id);
@@ -1690,6 +1980,9 @@ fn seek(
     // A25-3 (B-435): while the leash's abandonment of a target lasts, the unit seeks round its
     // own target only, so no field hands it a place on the target it gave up.
     let abandoning = entity.is_some_and(|e| e.movement.abandoned_target.is_some());
+    // The shared field of acquired targets holds bodies only (`intent::field_targets`): a
+    // structure is no body, so its attackers share a field round it.
+    let structure = world.map.structures().contains_key(&target);
     let unit_type = world
         .entities
         .get(&unit.body.id)
@@ -1698,7 +1991,7 @@ fn seek(
     let seek_unit = SeekUnit {
         body: unit.body,
         unit_type,
-        range,
+        range: band.range,
         max_speed: unit.max_speed,
         previous: memory.mode,
         blocked: memory.blocked,
@@ -1706,10 +1999,12 @@ fn seek(
     let seek_target = SeekTarget {
         id: target,
         position,
-        radius: reach - unit.body.radius - range,
-        own_field: explicit || abandoning,
+        radius: band.reach - unit.body.radius - band.range,
+        own_field: explicit || abandoning || structure,
     };
-    match intent::seek(&mut ws.engagement, world, &seek_unit, &seek_target)? {
+    let sought = intent::seek(&mut ws.engagement, world, &seek_unit, &seek_target)?;
+    let outcome = past_terrain(ws, unit, (target, position, band), sought);
+    match outcome {
         SeekOutcome::Anchor(place_target) => {
             let at = world
                 .entities
@@ -1773,7 +2068,7 @@ fn seek(
         }
         SeekOutcome::Queue => {
             memory.place = None;
-            approach(ws, unit, memory, target, position, true)
+            approach(world, ws, unit, memory, (target, position, band), true)
         }
     }
 }
@@ -1837,7 +2132,10 @@ fn follow(
     if let Some(anchor) = joined_rest(world, ws, unit, bodies, target) {
         return Ok(rest(anchor));
     }
-    let answer = route_to(ws, unit, target_at, None, |_| {})?;
+    let answer = match straight_short_of(ws, unit, target_at, touch) {
+        Some(answer) => answer,
+        None => route_to(ws, unit, target_at, None, |_| {})?,
+    };
     if embedded_too_long(ws, unit, answer.mode) {
         return Ok(Decision::Done(Plan {
             end_order: true,
@@ -1932,6 +2230,8 @@ fn stand_plan(unit: &Unit) -> Plan {
         ghost: unit.ghost,
         origin: unit.body.position,
         restoring: false,
+        faulted: false,
+        abandon: None,
     }
 }
 
@@ -2020,7 +2320,13 @@ fn run_steer(
 }
 
 /// Writes the decision into the unit's memory and ends an arrived order.
-fn finish_memory(world: &mut SimWorld, id: EntityId, memory: &mut CleanroomMemory, plan: &Plan) {
+/// Returns the target of an attack it gave up: leashed, or unreachable.
+fn finish_memory(
+    world: &mut SimWorld,
+    id: EntityId,
+    memory: &mut CleanroomMemory,
+    plan: &Plan,
+) -> Option<EntityId> {
     memory.mode = plan.mode;
     if plan.mode != CleanroomMode::Move {
         memory.side = None;
@@ -2029,17 +2335,17 @@ fn finish_memory(world: &mut SimWorld, id: EntityId, memory: &mut CleanroomMemor
         memory.intent_direction = SimVec2::ZERO;
         memory.want_speed = SimScalar::ZERO;
     }
-    if plan.mode != CleanroomMode::Wait {
-        memory.latched_wait = false;
-    }
     let leash = world.catalog.movement_rules().acquire_leash_radius();
-    let Some(entity) = world.entities.get_mut(&id) else {
-        return;
-    };
+    let entity = world.entities.get_mut(&id)?;
     if let Some(target) = plan.retarget {
         take_place_target(entity, target);
     }
-    if end_leashed_chase(entity, leash) {
+    let mut abandoned = end_leashed_chase(entity, leash);
+    if let Some(target) = plan.abandon.filter(|_| abandoned.is_none()) {
+        abandon_attack(entity, target);
+        abandoned = Some(target);
+    }
+    if abandoned.is_some() {
         memory.place = None;
     }
     // Stop ends at once: the unit stands with no order, as under the other pipelines.
@@ -2068,6 +2374,7 @@ fn finish_memory(world: &mut SimWorld, id: EntityId, memory: &mut CleanroomMemor
         memory.travel = None;
     }
     entity.cleanroom = *memory;
+    abandoned
 }
 
 /// Ends a shared walk that arrived (A19-3, A19-8): a task leg clears `task.goal` (movement ends
@@ -2177,35 +2484,43 @@ fn take_place_target(entity: &mut crate::Entity, target: EntityId) {
 }
 
 /// Ends an acquired chase that went beyond the leash (`pursuit.acquire_leash_radius` from where
-/// it began; CR-§3.2 "Auto-acquired chases end 21 units from where they began"): the order is
-/// dropped, the target is left alone for a while, as the other pipelines' pursuit does.
-/// Returns whether it ended.
-fn end_leashed_chase(entity: &mut crate::Entity, leash: SimScalar) -> bool {
+/// it began; CR-§3.2 "Auto-acquired chases end 21 units from where they began") and returns the
+/// target it leaves alone.
+fn end_leashed_chase(entity: &mut crate::Entity, leash: SimScalar) -> Option<EntityId> {
     let Some(&UnitOrder::AttackTarget {
         target,
         origin: AttackOrigin::Acquired,
     }) = entity.order_queue.front()
     else {
         entity.movement.leash_origin = None;
-        return false;
+        return None;
     };
     let start = *entity.movement.leash_origin.get_or_insert(entity.position);
     if length(entity.position - start) <= leash {
-        return false;
+        return None;
     }
+    abandon_attack(entity, target);
+    Some(target)
+}
+
+/// Drops the front attack on `target` and leaves the target alone for a while, as the other
+/// pipelines' pursuit does: acquisition passes over it, so an attack-move goes on.
+fn abandon_attack(entity: &mut crate::Entity, target: EntityId) {
     entity.order_queue.pop_front();
     entity.current_target = None;
     entity.weapon_target = None;
     entity.movement.leash_origin = None;
     entity.movement.abandoned_target = Some(target);
     entity.movement.abandoned_ticks = ABANDONED_TARGET_TICKS;
-    true
 }
 
 /// Passes the plan's velocity through the body's limits, turns the hull, integrates and records
 /// the contact body. A unit not moving stands at once (its plan's velocity is zero; prototype
 /// `locomote()` and the Rust `MotionProposal::finish`).
 fn integrate(world: &mut SimWorld, ws: &mut CleanroomWorkspace, plan: &Plan) {
+    if plan.faulted {
+        return;
+    }
     let committed = if plan.direct {
         limits::Committed {
             velocity: plan.velocity,
@@ -2282,12 +2597,16 @@ fn integrate(world: &mut SimWorld, ws: &mut CleanroomWorkspace, plan: &Plan) {
             reach,
         });
     }
+    if plan.walk == Some(SharedWalkKind::TaskLeg) && !plan.ghost {
+        ws.task_legs.push(plan.id);
+    }
     list.push(ContactBody {
         id: plan.id,
         owner: entity.owner,
         class: plan.class,
         position: entity.position,
-        previous,
+        // Contact returns an immovable body to `previous`: where its own glide to rest ended.
+        previous: if plan.hold { entity.position } else { previous },
         radius: arch.collision_radius,
         separation: arch.separation_radius,
         clearance: class.map_or(plan.clearance, RadiusClass::clearance),
@@ -2314,11 +2633,17 @@ fn commit_own_motion(
     entity.pos_at_tick_start = plan.origin;
     entity.own_velocity = committed.velocity;
     entity.position += committed.velocity;
+    let swinging = matches!(
+        entity.weapon_phase,
+        WeaponPhase::Windup { .. } | WeaponPhase::Backswing { .. }
+    );
+    // A unit gliding to its stop in reach of its target strikes; one that walks on does not.
+    let strikes =
+        swinging && (committed.velocity == SimVec2::ZERO || plan.mode == CleanroomMode::Attack);
     entity.current_anim = clip_after_motion(
         entity.current_anim,
         committed.velocity,
-        plan.restoring,
-        arch.shows_attack_while_healing(),
+        strikes || (plan.restoring && arch.shows_attack_while_healing()),
     );
     if let Some(facing) = committed.facing {
         // A unit its own motion translates turns at its moving rate; one that stands to turn
@@ -2340,20 +2665,16 @@ fn heals(world: &SimWorld, id: EntityId) -> bool {
 }
 
 /// The clip a unit shows after its own motion this tick (B-440; the shipped phase's
-/// `MotionProposal` rules): `Walk` while its own committed velocity moves it, `Attack` while it
-/// restores in reach and its archetype shows that clip, and on standing a `Walk` or a finished
-/// restore's `Attack` falls back to `Idle`. Any other clip (a builder's `Cast` or
+/// `MotionProposal` rules): `Attack` while its weapon swings in reach of its target, or while it
+/// restores in reach and its archetype shows that clip (`acts`); else `Walk` while its own
+/// committed velocity moves it; and on standing a `Walk` or an ended `Attack` falls back to
+/// `Idle`. Any other clip (a builder's `Cast` or
 /// `Constructing`) is kept: its own phase owns it. A contact push is not the unit's own motion.
-fn clip_after_motion(
-    current: AnimState,
-    own_velocity: SimVec2,
-    restoring: bool,
-    shows_attack_while_healing: bool,
-) -> AnimState {
-    if own_velocity != SimVec2::ZERO {
-        AnimState::Walk
-    } else if restoring && shows_attack_while_healing {
+fn clip_after_motion(current: AnimState, own_velocity: SimVec2, acts: bool) -> AnimState {
+    if acts {
         AnimState::Attack
+    } else if own_velocity != SimVec2::ZERO {
+        AnimState::Walk
     } else if matches!(current, AnimState::Walk | AnimState::Attack) {
         AnimState::Idle
     } else {
@@ -2395,12 +2716,12 @@ fn begin_jump(world: &mut SimWorld, plan: Plan) -> Plan {
 /// node or depot it walks to, as the economy's contact test asks (`economy::touches`, a
 /// tolerance of one Q16 step), which the lattice field's rounding at convex corners refuses
 /// (B-428). A refused move keeps the body at its integrated start.
-fn settle_ghosts(
+fn settle_ghosts<'a>(
     world: &mut SimWorld,
-    ghosts: &mut [ContactBody],
+    ghosts: impl Iterator<Item = &'a mut ContactBody>,
     invariants: &mut Vec<MovementInvariant>,
 ) {
-    for body in ghosts.iter_mut() {
+    for body in ghosts {
         let Some(entity) = world.entities.get(&body.id) else {
             continue;
         };
@@ -2435,6 +2756,50 @@ fn settle_ghosts(
                 });
                 body.position = body.previous;
             }
+        }
+    }
+}
+
+/// A unit on a task leg whose body the wall clamp held back this tick takes its own step on the
+/// exact terrain instead, as a ghost does ([`settle_ghosts`]): the leg ends touching a structure
+/// (a passenger boarding a bunker, a builder at a chamfered foundation), and the contact test of
+/// the phase that set it asks for the exact outline, which the lattice clamp keeps a body up to a
+/// few 1/64 units off beside a 45° side.
+fn settle_task_legs(world: &mut SimWorld, ws: &mut CleanroomWorkspace) {
+    let legs = &ws.task_legs;
+    let held = ws
+        .bodies
+        .iter_mut()
+        .filter(|body| body.wall_hit && !body.hold && legs.binary_search(&body.id).is_ok());
+    let held = held.filter_map(|body| {
+        let entity = world.entities.get(&body.id)?;
+        body.position = body.previous + entity.own_velocity;
+        Some(body)
+    });
+    let mut held: Vec<&mut ContactBody> = held.collect();
+    settle_ghosts(world, held.drain(..), &mut ws.invariants);
+}
+
+/// Refuses a body's move over a cliff its step class does not step: from flat ground of one level
+/// to flat ground of another. The clamp projects a body out of the *nearest* wall, which for a
+/// body standing on the cliff's edge itself may be the far side. Ramps and every other wall are
+/// the clamp's alone.
+fn refuse_crossings(world: &SimWorld, ws: &mut CleanroomWorkspace) {
+    let flat = |at: SimVec2| {
+        let (x, y) = world.map.world_to_cell(at).ok()?;
+        let cell = world.map.cell(x, y).ok()?;
+        cell.ramp.is_none().then_some(cell.cliff_level.0)
+    };
+    for body in ws.bodies.iter_mut().filter(|b| b.terrain != AIR_TERRAIN) {
+        let (Some(from), Some(to)) = (flat(body.previous), flat(body.position)) else {
+            continue;
+        };
+        let class = usize::from(body.terrain)
+            .checked_sub(usize::from(GROUND_TERRAIN) + 1)
+            .and_then(|index| ws.cliff_walls.get(index))
+            .map_or(TerrainClass::GROUND, |(class, _)| *class);
+        if from.abs_diff(to) > class.max_cliff_step {
+            body.position = body.previous;
         }
     }
 }
@@ -2504,8 +2869,11 @@ fn contact_with(
             &mut ws.pushes,
         )?;
     }
-    settle_ghosts(world, &mut ws.ghost_bodies, &mut ws.invariants);
+    settle_ghosts(world, ws.ghost_bodies.iter_mut(), &mut ws.invariants);
+    settle_task_legs(world, ws);
+    refuse_crossings(world, ws);
     let creep = world.creep.field();
+    let mut creep_holds = 0;
     for bound in &ws.creep_bound {
         // The bodies are in ascending (air, id) order after the partition sort, the ghosts in
         // ascending id (they decide in that order): a binary search finds each.
@@ -2521,11 +2889,13 @@ fn contact_with(
                 .and_then(|i| ws.bodies.get_mut(i))
         };
         if let Some(body) = body {
-            body.position =
-                crate::larva::hold_to_creep(creep, bound.from, body.position, bound.reach)
-                    .unwrap_or(bound.from);
+            let held = crate::larva::hold_to_creep(creep, bound.from, body.position, bound.reach)
+                .unwrap_or(bound.from);
+            creep_holds += u32::from(held != body.position);
+            body.position = held;
         }
     }
+    world.movement.contact_creep_holds = creep_holds;
     let tick = world.current_tick;
     let bodies = ws.bodies.iter().map(|body| (body, false));
     let ghosts = ws.ghost_bodies.iter().map(|body| (body, true));
@@ -2555,46 +2925,34 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_clip_follows_the_units_own_motion_and_a_restore_in_reach() {
+    fn the_clip_follows_the_units_own_motion_and_its_action_in_reach() {
         let step = SimVec2::new(milli(100), SimScalar::ZERO);
         let still = SimVec2::ZERO;
-        // Its own motion walks, whatever it showed, even a healer between restores.
-        assert_eq!(
-            clip_after_motion(AnimState::Idle, step, false, false),
-            AnimState::Walk
-        );
-        assert_eq!(
-            clip_after_motion(AnimState::Attack, step, true, true),
-            AnimState::Walk
-        );
-        // Standing ends a walk.
-        assert_eq!(
-            clip_after_motion(AnimState::Walk, still, false, false),
-            AnimState::Idle
-        );
-        // A healer restoring in reach shows Attack when its archetype has the clip (B-440).
-        assert_eq!(
-            clip_after_motion(AnimState::Walk, still, true, true),
-            AnimState::Attack
-        );
-        assert_eq!(
-            clip_after_motion(AnimState::Idle, still, true, false),
-            AnimState::Idle
-        );
-        // A finished restore falls back to Idle.
-        assert_eq!(
-            clip_after_motion(AnimState::Attack, still, false, true),
-            AnimState::Idle
-        );
-        // Another phase's clip is its own.
-        assert_eq!(
-            clip_after_motion(AnimState::Constructing, still, false, false),
-            AnimState::Constructing
-        );
-        assert_eq!(
-            clip_after_motion(AnimState::Cast, still, false, false),
-            AnimState::Cast
-        );
+        for (shown, motion, acts, expected) in [
+            // Its own motion walks, whatever it showed.
+            (AnimState::Idle, step, false, AnimState::Walk),
+            (AnimState::Attack, step, false, AnimState::Walk),
+            // Standing ends a walk, and an ended swing or restore falls back to Idle.
+            (AnimState::Walk, still, false, AnimState::Idle),
+            (AnimState::Attack, still, false, AnimState::Idle),
+            // A swing or a restore in reach shows Attack, standing or gliding to a stop.
+            (AnimState::Walk, still, true, AnimState::Attack),
+            (AnimState::Walk, step, true, AnimState::Attack),
+            // Another phase's clip is its own.
+            (
+                AnimState::Constructing,
+                still,
+                false,
+                AnimState::Constructing,
+            ),
+            (AnimState::Cast, still, false, AnimState::Cast),
+        ] {
+            assert_eq!(
+                clip_after_motion(shown, motion, acts),
+                expected,
+                "{shown:?} {motion:?} {acts}"
+            );
+        }
     }
     use crate::movement::cleanroom::route::RouteAnswer;
 

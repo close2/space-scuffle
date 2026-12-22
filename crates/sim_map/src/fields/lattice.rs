@@ -9,18 +9,19 @@
 //! ([`WallMask::from_map`]) and each player's belief ([`super::BeliefPassability`]) are all
 //! wall masks.
 //!
-//! This module also owns the two rasterisation rules the clearance field shares
-//! ([`crate::pathfinding`], on the half-cell lattice): [`for_each_terrain_wall_point`] and
-//! [`for_each_footprint_wall_point`].
+//! This module also owns the two rasterisation rules of the clearance field
+//! ([`crate::pathfinding`], on the half-cell lattice): [`for_each_terrain_wall_point`], which the
+//! mask shares, and [`for_each_footprint_wall_point`].
 //!
 //! # Invariants
 //! - Terrain walls are exact on the lattice: blocked cells are closed squares, cliff edges closed
 //!   segments, the map border is a wall, and a diagonal cut's outer triangle and a convex bevel's
 //!   triangle (plan `2026-12-02-diagonal-cliff-walkability` D-1, Amendment 3 D-1′) are every
 //!   lattice point of the closed triangle, read from the same exact rules as the mesh.
-//! - Structures and standing resource nodes mark the four corners of every quarter cell whose
-//!   open interior meets the shape's open interior (contour plan D-6): conservative, never
-//!   thinner than the shape, at most one quarter cell thicker.
+//! - Structures and standing resource nodes mark every lattice point of their closed shape
+//!   (B-445), whose vertices are lattice points. A side that is not axis-aligned (a chamfer, an
+//!   outline's edge) is also kept as a [`Slant`], from which the distance field takes the exact
+//!   distance to the side: its lattice points alone leave gaps.
 //! - Bits are packed 64 per word in point order; bits past the last point are always clear.
 
 use sim_types::{SimScalar, SimVec2};
@@ -160,10 +161,16 @@ pub struct CliffSeam {
     pub neighbour: (u32, u32),
 }
 
+/// A side of a stamped shape that is not axis-aligned, between two lattice points `(x, y)`
+/// (lattice steps, quarter world units).
+pub(super) type Slant = ((i64, i64), (i64, i64));
+
 /// One bit per lattice point: set where the point lies on or inside a wall.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct WallMask {
     lattice: FineLattice,
+    /// The slanted sides of the stamped shapes, in stamping order.
+    slants: Vec<Slant>,
     // PERFORMANCE RATIONALE:
     // Why: Each player's belief composes a mask per belief change, and the route cache keeps one
     // per (player, version); a 256-cell map has about a million points.
@@ -179,6 +186,7 @@ impl WallMask {
     pub fn open(lattice: FineLattice) -> Self {
         Self {
             lattice,
+            slants: Vec::new(),
             words: vec![0; lattice.len().div_ceil(64)],
         }
     }
@@ -301,6 +309,7 @@ impl WallMask {
         for (word, theirs) in self.words.iter_mut().zip(&other.words) {
             *word |= theirs;
         }
+        self.slants.extend_from_slice(&other.slants);
         Ok(())
     }
 
@@ -313,6 +322,7 @@ impl WallMask {
             return Err(FieldError::LatticeMismatch);
         }
         self.words.copy_from_slice(&other.words);
+        self.slants.clone_from(&other.slants);
         Ok(())
     }
 
@@ -344,9 +354,40 @@ impl WallMask {
 
     /// Stamps a structure's or resource node's shape (module invariants).
     pub fn stamp_footprint(&mut self, footprint: &PlacedFootprint) {
-        for_each_footprint_wall_point(footprint, FINE_STEPS_PER_CELL as usize, |x, y| {
-            self.set_xy(x, y);
-        });
+        let contour = footprint.contour();
+        let point = |i: usize| {
+            let vertex = contour[i % contour.len()];
+            (i64::from(vertex.x), i64::from(vertex.y))
+        };
+        let sides = || (0..contour.len()).map(|i| (point(i), point(i + 1)));
+        // The outline is convex and counter-clockwise: a point is in the closed shape when it
+        // lies to the right of no side.
+        let inside = |x: i64, y: i64| {
+            sides().all(|((ax, ay), (bx, by))| (bx - ax) * (y - ay) - (by - ay) * (x - ax) >= 0)
+        };
+        let xs = || contour.iter().map(|v| i64::from(v.x));
+        let ys = || contour.iter().map(|v| i64::from(v.y));
+        let (Some(x0), Some(x1), Some(y0), Some(y1)) =
+            (xs().min(), xs().max(), ys().min(), ys().max())
+        else {
+            return;
+        };
+        for y in y0..=y1 {
+            for x in x0..=x1 {
+                if inside(x, y) {
+                    if let Some(index) = self.lattice.index(x, y) {
+                        self.set(index);
+                    }
+                }
+            }
+        }
+        self.slants
+            .extend(sides().filter(|((ax, ay), (bx, by))| ax != bx && ay != by));
+    }
+
+    /// The slanted sides of the stamped shapes.
+    pub(super) fn slants(&self) -> &[Slant] {
+        &self.slants
     }
 
     /// Stamps map cell `(x, y)` as a closed square: all 25 of its lattice points. Cells off the

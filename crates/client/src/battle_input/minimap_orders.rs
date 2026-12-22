@@ -22,6 +22,7 @@
 //! - The world's rules hold: orders only while the battle's controls are open and orders are
 //!   open (the match not over), only to the local player's selection, and only at what the
 //!   viewer may pick.
+//! - An armed Attack never aims at one's own unit here, as it may in the world.
 //! - Runs its O(marks) pick only on a frame with a press; other frames return at once.
 
 use bevy::ecs::system::SystemParam;
@@ -48,11 +49,13 @@ pub struct MinimapAimInputs<'w> {
 
 impl MinimapAimInputs<'_> {
     /// The aim of a press at map point `point`, or `None` before the minimap has a layout.
+    /// `past_own` aims past the player's own units, at the enemy or the ground under them.
     fn aim(
         &self,
         view: &BattleView<'_, '_>,
         session: &BattleSession,
         point: Vec2,
+        past_own: bool,
     ) -> Option<PointerAim> {
         let frame = self.frame.as_deref()?;
         let terrain = self.terrain.as_deref()?;
@@ -70,7 +73,7 @@ impl MinimapAimInputs<'_> {
             map: &terrain.map,
         };
         Some(aim_at(&sources, point, |id, unit_owner| {
-            BattleView::can_pick(world, owner, id, unit_owner)
+            !(past_own && unit_owner == owner) && BattleView::can_pick(world, owner, id, unit_owner)
         }))
     }
 }
@@ -101,7 +104,10 @@ pub fn collect_minimap_orders(
         *mode = CommandMode::Normal;
         return;
     }
-    let Some(aim) = inputs.aim(&view, &session, point) else {
+    // An armed Attack goes to the place, not at one's own building there: on the minimap a base's
+    // marks hide its ground, and the army sent to defend it would shoot it down.
+    let past_own = intent.aim_left.is_some() && *mode == CommandMode::AttackMove;
+    let Some(aim) = inputs.aim(&view, &session, point, past_own) else {
         return;
     };
     let frame = PointerFrame {

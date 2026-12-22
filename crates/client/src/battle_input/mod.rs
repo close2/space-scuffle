@@ -978,19 +978,49 @@ pub(crate) fn issue_pointer_order(
     }
 }
 
-/// Reads the keyboard: control groups, Hold, Stop and leaving a command mode.
+/// Longest time between two presses of a control group's key that centres the camera on the group,
+/// in seconds.
+const GROUP_DOUBLE_PRESS_SECS: f32 = 0.4;
+
+/// Ground position of the member of `ids` nearest to their middle, in world units: a group spread
+/// over the map is shown where one of its units stands, not at an empty spot between them.
+fn group_focus(ids: &[EntityId], bubbles: &[BubbleRenderInstance]) -> Option<Vec2> {
+    let places = || {
+        ids.iter().filter_map(|id| {
+            let index = bubbles.binary_search_by_key(id, |bubble| bubble.entity_id);
+            let place = bubbles.get(index.ok()?)?.world_pos;
+            Some(Vec2::new(place[0], place[1]))
+        })
+    };
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "a group holds a few hundred units"
+    )]
+    let middle = places().sum::<Vec2>() / places().count().max(1) as f32;
+    places().min_by(|a, b| {
+        a.distance_squared(middle)
+            .total_cmp(&b.distance_squared(middle))
+    })
+}
+
+/// Reads the keyboard: control groups, Hold, Stop and leaving a command mode. A second press of a
+/// group's key within [`GROUP_DOUBLE_PRESS_SECS`] centres the camera on the group.
 ///
 /// Keys are read as ordered events, not from [`ButtonInput`]. At a low frame rate a whole Ctrl+1
 /// chord can arrive within one frame, and by then `ButtonInput` shows Ctrl as already released,
 /// which would turn the assignment into a recall.
 #[expect(
     clippy::needless_pass_by_value,
-    reason = "Bevy passes system parameters by value"
+    clippy::too_many_arguments,
+    reason = "Bevy passes each system parameter by value"
 )]
 pub fn collect_key_intent(
     mut events: EventReader<'_, '_, KeyboardInput>,
     keyboard: Res<'_, ButtonInput<KeyCode>>,
-    mut control_held: Local<'_, bool>,
+    (mut control_held, mut shift_held): (Local<'_, bool>, Local<'_, bool>),
+    mut last_recall: Local<'_, Option<(usize, f32)>>,
+    time: Res<'_, Time>,
+    mut cameras: Query<'_, '_, &mut RtsCamera>,
     view: BattleView<'_, '_>,
     mut selection: ResMut<'_, BattleSelection>,
     mut session: ResMut<'_, BattleSession>,
@@ -1002,6 +1032,8 @@ pub fn collect_key_intent(
         let pressed = event.state.is_pressed();
         if CONTROL_MODIFIERS.contains(&event.key_code) {
             *control_held = pressed;
+        } else if SHIFT_MODIFIERS.contains(&event.key_code) {
+            *shift_held = pressed;
         } else if owned && pressed && !event.repeat {
             let group = CONTROL_GROUP_KEYS
                 .iter()
@@ -1009,10 +1041,25 @@ pub fn collect_key_intent(
             if let Some(index) = group {
                 if *control_held {
                     selection.assign_group(index);
+                } else if *shift_held {
+                    selection.join_group(index);
                 } else {
                     selection.recall_group(index);
                     let owner = view.presentation.controlled;
                     selection.join_conjoined(owner.and_then(|owner| view.larva_view(owner)));
+                    let now = time.elapsed_secs();
+                    let again = last_recall.is_some_and(|(before, at)| {
+                        before == index && now - at <= GROUP_DOUBLE_PRESS_SECS
+                    });
+                    *last_recall = (!again).then_some((index, now));
+                    let bubbles = session.frames.presented().bubbles.as_slice();
+                    if let Some(focus) =
+                        group_focus(selection.group(index), bubbles).filter(|_| again)
+                    {
+                        for mut camera in &mut cameras {
+                            camera.target = focus;
+                        }
+                    }
                 }
             } else if event.key_code == CANCEL_KEY {
                 *mode = CommandMode::Normal;
@@ -1026,6 +1073,7 @@ pub fn collect_key_intent(
     // The held state is authoritative again once this frame's events are consumed, which also
     // recovers from a release that went to another window.
     *control_held = any_pressed(&keyboard, &CONTROL_MODIFIERS);
+    *shift_held = any_pressed(&keyboard, &SHIFT_MODIFIERS);
 }
 
 /// Sends an order that needs no destination to the selection, if there is one.

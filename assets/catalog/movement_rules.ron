@@ -33,10 +33,10 @@
 // `docs/questions/closed/0052-sanctioned-sc2-deviations.md`).
 // - `pipeline`: the migration switch, Legacy (the earlier local movement, kept as the tests'
 //   reference), Solver (intent steering and the contact solver), Horizon (plan
-//   `docs/plans/2026-11-28-unified-crowd-horizon.md`, shipped: open-arc engagement frontier with
+//   `docs/plans/2026-11-28-unified-crowd-horizon.md`, the previous default: open-arc engagement frontier with
 //   spillover retargeting, 1D polar horizon steering, immediate choke-shoulder funnel unwrap, and
 //   hierarchical push-priority Jacobi relaxation with unilateral anti-tunneling hard clamp), or
-//   Cleanroom (below). The
+//   Cleanroom (below, shipped). The
 //   latent Gated pipeline and its `gated` section were deleted under owner answer Q0150 (a).
 // - `iterations` (C-3, plan Amendments 1 and 2): Jacobi iterations of the contact solver per tick:
 //   the smallest count with at most 2 of 2,000 generated crowds ending with a friendly pair above
@@ -77,8 +77,8 @@
 //   Honoured under the Horizon pipeline only; absent reads 0 (the uniform margin).
 // - `pipeline: Cleanroom` (plan `docs/plans/2026-12-20-cleanroom-movement.md` D-1): the five-layer
 //   clean-room pipeline; it needs the `cleanroom` section below. Every order and every mover
-//   (ground, air, cliff walkers and jumpers) is built (WP-C5 to WP-C7c). Not the default yet:
-//   WP-C8d switches it (owner answer Q0274 (a)) once the shipped-default census is fixed.
+//   (ground, air, cliff walkers and jumpers) is built. The shipped pipeline since
+//   2026-12-21 (owner answer Q0274 (a)); it reads of `contact` only `pipeline`.
 //
 // `cleanroom` (optional; required when `pipeline` is Cleanroom): the product rules of the
 // clean-room pipeline (plan `docs/plans/2026-12-20-cleanroom-movement.md` §5.2, sanctioned
@@ -116,7 +116,7 @@
         follow_acquire_range: 6,
     ),
     contact: (
-        pipeline: Horizon,
+        pipeline: Cleanroom,
         iterations: 21,
         dead_band_permille: 10,
         moving_overlap_permille: 50,

@@ -417,6 +417,10 @@ pub struct SlotText {
     pub caption: String,
     /// The reason it is locked, otherwise its price. Empty when it has neither.
     pub tooltip: String,
+    /// The price in minerals, as drawn on the button. Empty without a price.
+    pub minerals: String,
+    /// The price in gas, as drawn on the button. Empty without a price.
+    pub gas: String,
 }
 
 /// The card on show.
@@ -1626,6 +1630,12 @@ fn write_price(tooltip: &mut String, price: CardPrice) {
 fn write_text(text: &mut SlotText, slot: &CardSlot, model: &HudModel) {
     text.caption.clear();
     text.tooltip.clear();
+    text.minerals.clear();
+    text.gas.clear();
+    if let Some(price) = slot.price {
+        let _ = write!(text.minerals, "{}", price.minerals);
+        let _ = write!(text.gas, "{}", price.gas);
+    }
     // A hangar build names its member by the catalog: "Build <member>"; a morph its target:
     // "Morph into <target>"; a warp-in its unit: "Warp in <unit>". A larva product is named
     // alone, with the count when an egg makes several: "<product> ×2".
@@ -1672,7 +1682,7 @@ fn write_text(text: &mut SlotText, slot: &CardSlot, model: &HudModel) {
 
 /// The identity a slot makes or names, if it is a product entry (a unit to train or raise, a
 /// morph, a warp-in, a hatch or a hangar build).
-const fn product_of(label: CardLabel) -> Option<UnitTypeId> {
+pub(super) const fn product_of(label: CardLabel) -> Option<UnitTypeId> {
     match label {
         CardLabel::Unit(unit_type)
         | CardLabel::Morph(unit_type)

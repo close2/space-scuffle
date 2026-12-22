@@ -1162,7 +1162,7 @@ mod tests {
                 map.cell_mut(x, y)?.flags = sim_map::CellFlags::empty();
             }
         }
-        Ok(crate::test_support::world(map, 3))
+        Ok(crate::test_support::horizon_world(map, 3))
     }
 
     /// Solves `bodies` on `world`'s terrain; returns the solver and every reported invariant.
@@ -1357,7 +1357,7 @@ mod tests {
                 map.cell_mut(x, y)?.cliff_level = sim_map::CliffLevel(1);
             }
         }
-        let mut world = crate::test_support::world(map, 4);
+        let mut world = crate::test_support::horizon_world(map, 4);
         let bodies = [
             solver_body(1, mover, 0.5, at(19.6, 20.0), at(19.6, 20.0)),
             solver_body(2, mover, 0.5, at(20.4, 20.0), at(20.4, 20.0)),
@@ -1942,7 +1942,7 @@ mod tests {
             map.cell_mut(13, y)?.flags = sim_map::CellFlags::empty();
             map.cell_mut(14 + width, y)?.flags = sim_map::CellFlags::empty();
         }
-        Ok(crate::test_support::world(map, 3))
+        Ok(crate::test_support::horizon_world(map, 3))
     }
 
     /// What P-1's scene did: the largest friend overlap share over pairs the solver corrects

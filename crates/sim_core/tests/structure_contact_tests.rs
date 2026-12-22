@@ -279,8 +279,12 @@ proptest! {
 const T: f64 = 0.3125;
 /// The collision radius of the slim body, world units.
 const R: f64 = 0.5;
-/// The contact rule's rounding allowance (`WALL_CONTACT_TOLERANCE`, 2⁻²⁰ world units).
-const TOLERANCE: f64 = 1.0 / 1_048_576.0;
+/// How far a disc may stand inside a wall by rounding, world units: the clean-room pipeline
+/// clamps bodies on a wall distance field stored in 1/64 units.
+const TOLERANCE: f64 = 1.0 / 64.0;
+/// How near its goal a walking body ends its order, world units: the clean-room pipeline's stop
+/// distance, 0.08, and the field's rounding.
+const ARRIVED: f64 = 1.0 / 12.0;
 /// The minimum cell of the 3×3 structure of S-1 to S-8: it covers x and y in [18, 21], so its
 /// west face is x = 18 with its middle at y = 19.5, and its south face is y = 18.
 const CELL: u32 = 18;
@@ -402,7 +406,7 @@ fn a_unit_rests_at_its_terrain_radius_at_the_middle_of_a_structure_face() {
         "still beside the west face: {y}"
     );
     assert!(
-        (rest - T).abs() <= 1e-3,
+        (rest - T).abs() <= TOLERANCE,
         "rests at its terrain radius {T} from the face, not its radius {R}: {rest}"
     );
 }
@@ -453,7 +457,7 @@ fn a_unit_walks_straight_past_a_structure_face_inside_its_old_circle() {
         assert!((y - line).abs() < 1e-3, "kept its line at x {x}: {y}");
     }
     let (x, y) = xy(world.entities[&body].position);
-    assert!((x - 27.0).hypot(y - line) < 0.05, "arrived: ({x}, {y})");
+    assert!((x - 27.0).hypot(y - line) < ARRIVED, "arrived: ({x}, {y})");
 }
 
 /// S-6 (guard): two hostile slim bodies pressed together beside the middle of a structure's
@@ -523,21 +527,26 @@ fn an_immobile_unit_is_still_a_fixed_circle_body() {
 }
 
 /// S-8: a slim body standing 0.1 from the middle of a structure's west face, nearer than its
-/// terrain radius (which no shipped path creates; D-8), is not thrown out: idle for five ticks it
-/// stays exactly where it is. Ordered west, it walks away, and its distance from the footprint
-/// never falls (the contact rule lets a wedged body move out, never deeper).
+/// terrain radius (which no shipped path creates; D-8), is set beside the face by the terrain
+/// clamp, by the shortest way and no farther than its terrain radius, and then rests there
+/// (plan `2026-12-20-cleanroom-movement` A19-9: terrain always wins; under the Horizon pipeline
+/// it stayed wedged until ordered away). Ordered west, it walks away, and its distance from the
+/// footprint never falls.
 #[test]
-fn a_body_wedged_against_a_footprint_is_not_thrown_out_and_walks_away() {
+fn a_body_wedged_against_a_footprint_is_set_beside_it_and_walks_away() {
     let (mut world, structure) = with_structure();
     let kind = slim(&mut world);
     let (face, middle) = (f64::from(CELL), f64::from(CELL) + 1.5);
     let body = world
         .spawn_unit(kind, PlayerId(0), at(face - 0.1, middle))
         .expect("spawn");
-    let start = world.entities[&body].position;
     for _ in 0..5 {
         step(&mut world);
-        assert_eq!(world.entities[&body].position, start, "not thrown out");
+        let (x, y) = xy(world.entities[&body].position);
+        assert!(
+            (x - (face - T)).abs() <= TOLERANCE && (y - middle).abs() < 1e-6,
+            "beside the face: ({x}, {y})"
+        );
     }
     let gap = |world: &SimWorld| gap_to_footprint(world, structure, world.entities[&body].position);
     let mut last = gap(&world);

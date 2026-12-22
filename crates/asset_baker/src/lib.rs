@@ -160,9 +160,9 @@ pub use terrain_lattice::{
 pub use terrain_texture::{
     albedo_with_height, bake_theme, derive_height, derive_normal, derive_orm,
     find_horizontal_min_cut, find_vertical_min_cut, linear_to_srgb, linear_to_srgb_image,
-    load_and_resize, make_tileable, seam_score, smoothstep, srgb_to_linear, tiled_preview,
-    BakeReport, GrayF32Image, LayerBakeReport, MinCutBuffers, Rgba32FImage, Rgba8Image,
-    AO_MAX_CLAMP, AO_MIN_CLAMP, AO_SCALE, LUMA_REC709_B, LUMA_REC709_G, LUMA_REC709_R,
+    load_and_resize, make_tileable, seam_score, smoothstep, srgb_bytes_to_linear, srgb_to_linear,
+    tiled_preview, BakeReport, GrayF32Image, LayerBakeReport, MinCutBuffers, Rgba32FImage,
+    Rgba8Image, AO_MAX_CLAMP, AO_MIN_CLAMP, AO_SCALE, LUMA_REC709_B, LUMA_REC709_G, LUMA_REC709_R,
     MAX_ASPECT_RATIO_DEVIATION, PYRAMID_LEVELS, SEAM_CORE_WIDTH_DIVISOR, SEAM_HALF_WIDTH_DIVISOR,
     SEAM_SCORE_DISCONTINUITY_SENTINEL, STDDEV_5X5_RADIUS,
 };

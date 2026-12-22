@@ -23,17 +23,18 @@ use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts};
 
 use super::content::{FactionChoice, LevelChoice, SkirmishContent};
-use super::SkirmishSetup;
+use super::{SetupPhase, SkirmishSetup};
 use crate::battle_hud::panels::visible;
 use crate::battle_hud::result::ResultScreen;
 use crate::battle_hud::HudGeometry;
+use crate::input_bindings::PLAYER_CONTROLS;
 
 /// Widest the screen's content grows, in egui points.
 const CONTENT_WIDTH: f32 = 900.0;
 
-/// Height the content is centred by, in egui points: title, columns and buttons. What is below
-/// them, the reasons for what cannot be played, extends downwards.
-const CENTRED_HEIGHT: f32 = 340.0;
+/// Height the content is centred by, in egui points: title, columns, buttons and the list of
+/// mouse and key controls. The reasons for what cannot be played push that list downwards.
+const CENTRED_HEIGHT: f32 = 640.0;
 
 /// Smallest height of the three columns, in egui points, so the buttons stay where they are while
 /// the text below a list changes.
@@ -55,7 +56,7 @@ const START_SIZE: egui::Vec2 = egui::Vec2::new(200.0, 40.0);
 const EXIT_SIZE: egui::Vec2 = egui::Vec2::new(96.0, 40.0);
 
 /// Width of the match menu, in egui points.
-const MENU_WIDTH: f32 = 260.0;
+const MENU_WIDTH: f32 = 440.0;
 
 /// Visible rectangles of the setup screen's controls, in egui points, recorded each frame.
 ///
@@ -119,12 +120,15 @@ pub(super) fn skirmish_setup_screen(
                     draw_buttons(ui, &mut setup, &mut geometry, &mut exit);
                     ui.add_space(12.0);
                     draw_messages(ui, &setup, &mut geometry);
+                    draw_controls(ui);
                 });
             });
     });
 }
 
 /// Draws `Exit` and `Start` at the two ends of one row, so neither is pressed for the other.
+///
+/// While the match is loading, `Start` says so and counts the frame that shows it.
 fn draw_buttons(
     ui: &mut egui::Ui,
     setup: &mut SkirmishSetup,
@@ -138,14 +142,35 @@ fn draw_buttons(
             exit.send(AppExit::Success);
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let ready = setup.choices.match_up(&setup.content).is_some();
-            let start = ui.add_enabled(ready, egui::Button::new("Start").min_size(START_SIZE));
+            let loading = setup.phase == SetupPhase::Starting;
+            let ready = !loading && setup.choices.match_up(&setup.content).is_some();
+            let words = if loading { "Loading…" } else { "Start" };
+            let start = ui.add_enabled(ready, egui::Button::new(words).min_size(START_SIZE));
+            if loading {
+                setup.loading_frames = setup.loading_frames.saturating_add(1);
+            }
             geometry.start = visible(&start, ui.clip_rect());
             if start.clicked() {
                 setup.request_start();
             }
         });
     });
+}
+
+/// Lists what the mouse and the keys do.
+fn draw_controls(ui: &mut egui::Ui) {
+    ui.strong("Controls");
+    ui.add_space(4.0);
+    egui::Grid::new("player_controls")
+        .num_columns(2)
+        .spacing(egui::vec2(16.0, 4.0))
+        .show(ui, |ui| {
+            for (control, effect) in PLAYER_CONTROLS {
+                ui.strong(control);
+                ui.label(effect);
+                ui.end_row();
+            }
+        });
 }
 
 /// Draws the three lists side by side: the player, the computer and the map.
@@ -349,6 +374,8 @@ pub(super) fn match_menu_system(
                 if back.clicked() {
                     setup.menu_open = false;
                 }
+                ui.separator();
+                draw_controls(ui);
             });
         });
     geometry.menu_window = window.map(|shown| shown.response.rect);

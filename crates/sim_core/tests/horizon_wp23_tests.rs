@@ -166,7 +166,7 @@ fn solver_is_unaffected_by_wp23() {
 /// at schema 94 reproduces the previous value).
 /// Re-pinned for checksum schema 99 (plan `2026-12-20-cleanroom-movement` landing L-1, 98 -> 99):
 /// the clean-room memory in its built shape (WP-C5 to WP-C7c, Amendment 23's remembered yield) is
-/// hashed; behaviour unchanged (the default pipeline is `Horizon`; the first-difference trace of
+/// hashed; behaviour unchanged (the default pipeline was `Horizon`; the first-difference trace of
 /// landing L-1 moves no position, order or target).
 /// Re-pinned for checksum schema 100 (owner answer Q0265, 99 -> 100): where each unit stands and
 /// since when is hashed; behaviour unchanged (only the `Cleanroom` pipeline writes or reads it).
@@ -251,7 +251,7 @@ const SOLVER_GAP_A_CHECKSUM: u64 = 8_189_177_994_296_661_133;
 /// at schema 94 reproduces the previous value).
 /// Re-pinned for checksum schema 99 (plan `2026-12-20-cleanroom-movement` landing L-1, 98 -> 99):
 /// the clean-room memory in its built shape (WP-C5 to WP-C7c, Amendment 23's remembered yield) is
-/// hashed; behaviour unchanged (the default pipeline is `Horizon`; the first-difference trace of
+/// hashed; behaviour unchanged (the default pipeline was `Horizon`; the first-difference trace of
 /// landing L-1 moves no position, order or target).
 /// Re-pinned for checksum schema 100 (owner answer Q0265, 99 -> 100): where each unit stands and
 /// since when is hashed; behaviour unchanged (only the `Cleanroom` pipeline writes or reads it).
@@ -330,7 +330,7 @@ const SOLVER_GAP_B_CHECKSUM: u64 = 5_267_388_847_267_329_900;
 /// at schema 94 reproduces the previous value).
 /// Re-pinned for checksum schema 99 (plan `2026-12-20-cleanroom-movement` landing L-1, 98 -> 99):
 /// the clean-room memory in its built shape (WP-C5 to WP-C7c, Amendment 23's remembered yield) is
-/// hashed; behaviour unchanged (the default pipeline is `Horizon`; the first-difference trace of
+/// hashed; behaviour unchanged (the default pipeline was `Horizon`; the first-difference trace of
 /// landing L-1 moves no position, order or target).
 /// Re-pinned for checksum schema 100 (owner answer Q0265, 99 -> 100): where each unit stands and
 /// since when is hashed; behaviour unchanged (only the `Cleanroom` pipeline writes or reads it).
@@ -409,7 +409,7 @@ const SOLVER_GAP_DEV_CHECKSUM: u64 = 7_016_382_611_811_664_044;
 /// at schema 94 reproduces the previous value).
 /// Re-pinned for checksum schema 99 (plan `2026-12-20-cleanroom-movement` landing L-1, 98 -> 99):
 /// the clean-room memory in its built shape (WP-C5 to WP-C7c, Amendment 23's remembered yield) is
-/// hashed; behaviour unchanged (the default pipeline is `Horizon`; the first-difference trace of
+/// hashed; behaviour unchanged (the default pipeline was `Horizon`; the first-difference trace of
 /// landing L-1 moves no position, order or target).
 /// Re-pinned for checksum schema 100 (owner answer Q0265, 99 -> 100): where each unit stands and
 /// since when is hashed; behaviour unchanged (only the `Cleanroom` pipeline writes or reads it).
@@ -494,7 +494,7 @@ const SOLVER_CROSS_CHECKSUM: u64 = 12_960_537_180_799_316_714;
 /// at schema 94 reproduces the previous value).
 /// Re-pinned for checksum schema 99 (plan `2026-12-20-cleanroom-movement` landing L-1, 98 -> 99):
 /// the clean-room memory in its built shape (WP-C5 to WP-C7c, Amendment 23's remembered yield) is
-/// hashed; behaviour unchanged (the default pipeline is `Horizon`; the first-difference trace of
+/// hashed; behaviour unchanged (the default pipeline was `Horizon`; the first-difference trace of
 /// landing L-1 moves no position, order or target).
 /// Re-pinned for checksum schema 100 (owner answer Q0265, 99 -> 100): where each unit stands and
 /// since when is hashed; behaviour unchanged (only the `Cleanroom` pipeline writes or reads it).
