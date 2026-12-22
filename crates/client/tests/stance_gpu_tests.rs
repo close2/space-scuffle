@@ -1798,26 +1798,32 @@ fn stage_poses(
         Res<'_, Assets<BubbleDomeMaterial>>,
         Res<'_, FlipbookRegistry>,
     ),
-    cameras: Query<'_, '_, (&Camera, &GlobalTransform, &RtsCamera)>,
+    mut cameras: Query<'_, '_, (&Camera, &GlobalTransform, &mut RtsCamera)>,
     idle: Res<'_, LabRenderIdle>,
 ) {
     let fog = fog.expect("the skirmish presents a player, so it keeps a fog");
     if !session.is_ready() {
         return;
     }
-    let Ok((camera, camera_transform, rts)) = cameras.get_single() else {
+    let Ok((camera, camera_transform, mut rts)) = cameras.get_single_mut() else {
         return;
     };
     let tick = published_tick(&session);
     let now = time.elapsed_secs_f64();
     staging.phase = match staging.phase {
         PosePhase::Boot if tick < 2 => PosePhase::Boot,
-        PosePhase::Boot => PosePhase::Booting {
-            still: 0,
-            height: rts.look_at_y,
-        },
+        PosePhase::Boot => {
+            // A match opens with the view kept on the map, which puts a base in a corner, and
+            // the staging round it, off the middle. The shots are composed round the base.
+            let base = lab.battle_start_positions[&VIEWER];
+            rts.target = Vec2::new(base.x.to_f32(), base.y.to_f32());
+            PosePhase::Booting {
+                still: 0,
+                height: rts.look_at_y,
+            }
+        }
         PosePhase::Booting { still, height } if still < STILL_CAMERA_FRAMES => {
-            let (still, height) = camera_still(still, height, rts);
+            let (still, height) = camera_still(still, height, &rts);
             PosePhase::Booting { still, height }
         }
         PosePhase::Booting { .. } => {
