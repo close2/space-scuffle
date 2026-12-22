@@ -10,6 +10,9 @@
 // updates this list in the commit that explains why.
 //
 // Recorded for plan 2026-12-15-swarm-playable WP7 at checksum schema 93.
+// 2026-12-22 on branch movement-fixes: the clean-room movement's faults that players met: melee units without a
+// place walk up instead of waiting, a new order ends a trap and the stall count, no body is pushed into a wall, and
+// a geyser is a wall in its whole star-shaped outline.
 (
     // Re-recorded for plan 2026-12-15-hellbat-archon-battlecruiser WP8 (checksum schema 93 -> 94:
     // each entity's merge and cast holds, each effect context's cast point and the merge
@@ -58,8 +61,8 @@
         0xa7992161a80b4da8,
         0xb7130427260b6102,
         0x1e71b2ee04656035,
-        0xbe711695ef27e422,
-        0x25842e615e4ec351,
-        0xf5db14e3ace317c9,
+        0x4301733cb4f762e1,
+        0x946ca9bdd645cc5d,
+        0x5de14f5dab4b2879,
     ],
 )

@@ -20,7 +20,7 @@ use sim_core::scenario::{
     build_world_with_catalogs, PlayerSetup, ScenarioManifest, StartLoadoutCatalog,
 };
 use sim_core::SimWorld;
-use sim_map::MapFile;
+use sim_map::{MapDocument, MapFile};
 use sim_types::{MatchResult, PlayerCommand, PlayerId, RenderSnapshot, Tick, TickBundle};
 use std::error::Error;
 use std::path::PathBuf;
@@ -47,6 +47,19 @@ pub fn loadouts() -> Result<Vec<String>, AnyError> {
         .collect())
 }
 
+/// The map of [`SCENARIO`]: one resource field for each player.
+pub fn shipped_map() -> Result<MapDocument, AnyError> {
+    let root = assets_root();
+    let manifest = ScenarioManifest::from_ron_str(&std::fs::read_to_string(root.join(SCENARIO))?)?;
+    Ok(MapFile::load(&root.join(&manifest.map))?.decode()?)
+}
+
+/// The shipped map `assets/maps/<stem>.scmap.ron`.
+pub fn map_named(stem: &str) -> Result<MapDocument, AnyError> {
+    let path = assets_root().join(format!("maps/{stem}.scmap.ron"));
+    Ok(MapFile::load(&path)?.decode()?)
+}
+
 /// One running match.
 pub struct Arena {
     pub world: SimWorld,
@@ -60,13 +73,20 @@ pub struct Arena {
 }
 
 impl Arena {
-    /// A match of `loadouts` (slot 0 and slot 1), where the slots in `played` are played by their
-    /// loadout's first script and the others stand idle.
+    /// A match of `loadouts` (slot 0 and slot 1) on the shipped map, where the slots in `played`
+    /// are played by their loadout's first script and the others stand idle.
     pub fn new(loadouts: [&str; 2], played: &[u8], seed: u64) -> Result<Self, AnyError> {
+        Self::on(&shipped_map()?, loadouts, played, seed)
+    }
+
+    /// [`Self::new`] on `map`.
+    pub fn on(
+        map: &MapDocument,
+        loadouts: [&str; 2],
+        played: &[u8],
+        seed: u64,
+    ) -> Result<Self, AnyError> {
         let root = assets_root();
-        let manifest =
-            ScenarioManifest::from_ron_str(&std::fs::read_to_string(root.join(SCENARIO))?)?;
-        let map = MapFile::load(&root.join(&manifest.map))?.decode()?;
         let starts = StartLoadoutCatalog::load(root.join("catalog/start_loadouts.ron"))?;
         let catalogs = RuntimeCatalogs::load_from_directory(root.join("catalog"))?;
         let players: Vec<PlayerSetup> = (0_u8..)
@@ -93,10 +113,10 @@ impl Arena {
             .collect::<Result<Vec<_>, AnyError>>()?;
         let opponents = load_opponents(&root, &slots, &players, &catalogs)?
             .iter()
-            .map(|loaded| loaded.start(&map, seed))
+            .map(|loaded| loaded.start(map, seed))
             .collect();
         let world = build_world_with_catalogs(
-            &map,
+            map,
             &starts,
             &players,
             seed,
@@ -126,6 +146,11 @@ impl Arena {
             opponent.decide(&self.world, &mut self.bundle.commands);
         }
         self.commands += self.bundle.commands.len() as u64;
+    }
+
+    /// Adds `commands` behind those decided for the coming tick.
+    pub fn add(&mut self, commands: impl IntoIterator<Item = PlayerCommand>) {
+        self.bundle.commands.extend(commands);
     }
 
     /// The commands decided for the coming tick.
