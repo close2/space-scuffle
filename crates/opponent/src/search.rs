@@ -111,7 +111,7 @@ impl Search {
                 .map_or_else(|| place.distance_sq(from), |start| place.distance_sq(start))
         };
         let nearest = |places: &mut dyn Iterator<Item = SimVec2>| {
-            places.min_by_key(|place| (from_enemy(*place), place.x, place.y))
+            places.min_by_key(|place| (from_enemy(*place), sight.frame.rank(*place)))
         };
         nearest(&mut self.starts.iter().copied().filter(unseen))
             .or_else(|| nearest(&mut sight.nodes().map(|(_, _, place)| place).filter(unseen)))
@@ -122,7 +122,9 @@ impl Search {
                     .filter(|(_, cell)| sight.is_ground(*cell))
                     .map(|(seen, cell)| (seen, centre(cell)))
                     .filter(|(_, place)| is_open(place))
-                    .min_by_key(|(seen, place)| (*seen, from_enemy(*place), place.x, place.y))
+                    .min_by_key(|(seen, place)| {
+                        (*seen, from_enemy(*place), sight.frame.rank(*place))
+                    })
                     .map(|(_, place)| place)
             })
     }

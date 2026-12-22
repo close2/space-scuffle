@@ -34,6 +34,8 @@ const SEED_DOMAIN: u64 = 0x6f70_706f_6e65_6e74;
 #[derive(Debug, Clone)]
 pub struct Opponent {
     player: PlayerId,
+    /// The centre of its start location, world units.
+    home: SimVec2,
     strategy: Strategy,
     rng: ChaCha8Rng,
     ground: Ground,
@@ -62,6 +64,7 @@ impl Opponent {
         let army = Army::new(&strategy, home, starts.clone(), &mut rng);
         Self {
             player,
+            home,
             strategy,
             rng,
             ground: Ground::default(),
@@ -96,7 +99,7 @@ impl Opponent {
         {
             return;
         }
-        let sight = Sight::open(world, self.player, &mut self.sight);
+        let sight = Sight::open(world, self.player, self.home, &mut self.sight);
         let mut turn = Turn::new(sight, self.player, commands);
         self.ground.survey(turn.sight);
         self.building

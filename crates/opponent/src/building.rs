@@ -20,7 +20,7 @@ use crate::economy::BASE_RADIUS;
 use crate::expansion::{hall_site, progress, Expansion};
 use crate::ground::Ground;
 use crate::script::{hatches, Goal, Recipe, Strategy, Subject};
-use crate::sight::{centre_of, corner_of, footprint};
+use crate::sight::{centre_of, corner_of, corners_near, footprint};
 use crate::turn::{Price, Turn};
 use sim_core::UnitArchetype;
 use sim_types::{
@@ -330,18 +330,14 @@ impl Building {
 
     /// Every minimum corner of the search square, nearest its centre to the base first.
     fn sites_by_distance(&self, turn: &Turn<'_, '_>, size: (u32, u32)) -> Vec<(u32, u32)> {
-        let (width, height) = turn.sight.map_size();
-        let (x, y) = crate::sight::cell_of(self.base);
-        let span = |middle: u32, limit: u32| {
-            middle.saturating_sub(SITE_SEARCH_CELLS)
-                ..middle.saturating_add(SITE_SEARCH_CELLS).min(limit)
-        };
-        let mut sites: Vec<_> = span(y, height)
-            .flat_map(|y| span(x, width).map(move |x| (x, y)))
-            .map(|corner| (centre_of(corner, size).distance_sq(self.base), corner))
-            .collect();
-        sites.sort_unstable();
-        sites.into_iter().map(|(_, corner)| corner).collect()
+        let frame = turn.sight.frame;
+        let near = corners_near(self.base, size, SITE_SEARCH_CELLS, turn.sight.map_size());
+        let mut sites: Vec<_> = near.collect();
+        sites.sort_by_cached_key(|&corner| {
+            let centre = centre_of(corner, size);
+            (centre.distance_sq(self.base), frame.rank(centre))
+        });
+        sites
     }
 
     /// The cells workers cross between the halls and the nodes of their bases.
@@ -359,7 +355,7 @@ impl Building {
                 let step = (node - hall) / LANE_SAMPLES;
                 let mut point = hall;
                 for _ in 0..=LANE_SAMPLES {
-                    lanes.insert(crate::sight::cell_of(point));
+                    lanes.insert(turn.sight.frame.cell_of(point));
                     point += step;
                 }
             }

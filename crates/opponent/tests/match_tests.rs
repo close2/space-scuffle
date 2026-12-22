@@ -1,7 +1,7 @@
 //! Whole headless matches: the opponent mines, builds, trains, attacks and wins.
 //!
 //! # Responsibility
-//! The proof of plan `2026-12-21-scripted-opponent` §4 on the shipped map, catalogs and scripts:
+//! The proof of plan `2026-12-21-scripted-opponent` §4 on the shipped maps, catalogs and scripts:
 //! each script reaches its goals and beats an idle player, duels end in a result, bases and losses
 //! are made good, raiders are met, waves close up and turn back, nothing hidden is known, and the
 //! same match plays the same twice.
@@ -15,10 +15,13 @@
 #[path = "support/arena.rs"]
 mod arena;
 
-use arena::{assets_root, loadouts, map_with_free_fields, shipped_map, AnyError, Arena};
+use arena::{
+    assets_root, loadouts, map_with_free_fields, shipped_map, with_starts_swapped, AnyError, Arena,
+};
 use opponent::{
     LevelSet, Opponent, OpponentScript, ScriptGoal, ScriptLibrary, ScriptShare, Subject,
 };
+use sim_map::MapDocument;
 use sim_types::{
     EntityId, ForceView, PlayerCommand, PlayerId, PlayerSlot, ResourceKind, SimScalar, SimVec2,
     UnitOrder, UnitTypeId,
@@ -111,11 +114,11 @@ fn stay_home(script: &mut OpponentScript) {
     script.attack.patience_ticks = u32::MAX;
 }
 
-/// The finished halls of slot 0 farther from `home` than any structure of the first base.
-fn far_halls(arena: &Arena, home: SimVec2) -> Vec<EntityId> {
+/// The finished halls of `owner` farther from its `home` than any structure of the first base.
+fn far_halls(arena: &Arena, owner: PlayerId, home: SimVec2) -> Vec<EntityId> {
     let world = &arena.world;
     let halls = world.entities.values().filter(|entity| {
-        entity.owner == HOME
+        entity.owner == owner
             && entity.is_alive()
             && entity.position.distance(home) > SimScalar::from_i32(22)
             && world
@@ -153,7 +156,7 @@ fn every_script_reaches_its_workers_and_goals() -> TestResult {
             let done = &arena.world.player_upgrades[PlayerSlot::ALL[0]].completed_upgrade_slugs;
             strategy.goals.iter().find_map(|goal| {
                 let met = match goal.subject {
-                    Subject::Type(_) if goal.new_base => !far_halls(arena, home).is_empty(),
+                    Subject::Type(_) if goal.new_base => !far_halls(arena, HOME, home).is_empty(),
                     Subject::Type(_) => {
                         own(&|kind| goal.counts.contains(&kind)) >= goal.count as usize
                     }
@@ -183,24 +186,85 @@ fn every_script_reaches_its_workers_and_goals() -> TestResult {
     })
 }
 
-/// Two duels of three scripts end in a victory. All pairings, both slots and several seeds are a
-/// sweep of the `spar` example, too long for every run.
+/// Two duels of three scripts end in a victory, one on each skirmish map; where there are free
+/// fields, both sides take one. All pairings, both slots and several seeds are a sweep of the
+/// `spar` example, too long for every run.
 #[test]
 fn scripts_play_their_duels_to_a_result() -> TestResult {
     let loadouts = loadouts()?;
     let [first, .., third, last] = loadouts.as_slice() else {
         return Err("three scripts ship".into());
     };
-    let pairs = [(first, last), (third, first)];
-    all(&pairs, |(first, second)| {
-        let mut arena = Arena::new([first, second], &[0, 1], 23)?;
-        arena.play_until(DUEL_LIMIT, |_| false)?;
+    let pairs = [
+        (first, last, shipped_map()?),
+        (third, first, map_with_free_fields()?),
+    ];
+    all(&pairs, |(first, second, map)| {
+        let mut arena = Arena::on(map, [first, second], &[0, 1], 23)?;
+        let homes = [hall_of(&arena, HOME)?, hall_of(&arena, AWAY)?];
+        let has_fields = map.resources.len() > shipped_map()?.resources.len();
+        let mut expanded = [!has_fields; 2];
+        while !arena.is_over() && arena.world.current_tick < DUEL_LIMIT {
+            let next = arena.world.current_tick + 250;
+            arena.play_until(next, |_| false)?;
+            for ((player, home), expanded) in [HOME, AWAY].into_iter().zip(homes).zip(&mut expanded)
+            {
+                *expanded |= !far_halls(&arena, player, home).is_empty();
+            }
+        }
         assert!(
             arena.is_over(),
             "{first} against {second} stalled:\n{}\n{}",
             arena.census(HOME),
             arena.census(AWAY)
         );
+        assert_eq!(expanded, [true; 2], "{first} against {second}");
+        assert_eq!(arena.refusals, Vec::<String>::new());
+        Ok(())
+    })
+}
+
+/// On a map that half a turn leaves the same, a script begins its base with the same sites from
+/// either start, seen from that start: no side of the map is the better one to play from.
+#[test]
+fn a_base_is_laid_out_alike_from_either_start() -> TestResult {
+    const SITES: usize = 3;
+    let map = map_with_free_fields()?;
+    let swapped = with_starts_swapped(map.clone());
+    all(&loadouts()?, |loadout| {
+        let sites = |map: &MapDocument, is_turned: bool| -> Result<Vec<_>, AnyError> {
+            let mut arena = Arena::on(map, [loadout, loadout], &[0], 3)?;
+            let mut sites = Vec::new();
+            while sites.len() < SITES && arena.world.current_tick < 6_000 {
+                arena.decide();
+                for command in arena.ordered() {
+                    let UnitOrder::Build {
+                        structure_type,
+                        cell_x,
+                        cell_y,
+                    } = command.order
+                    else {
+                        continue;
+                    };
+                    let shape = arena.world.catalog.get(structure_type)?.shape;
+                    let (width, height) = shape.footprint().ok_or("a structure has one")?;
+                    let corner = if is_turned {
+                        (
+                            map.width - cell_x - u32::from(width),
+                            map.height - cell_y - u32::from(height),
+                        )
+                    } else {
+                        (cell_x, cell_y)
+                    };
+                    sites.push((structure_type, corner));
+                }
+                arena.step()?;
+            }
+            Ok(sites)
+        };
+        let own = sites(&map, false)?;
+        assert!(own.len() >= SITES, "{loadout}: {own:?}");
+        assert_eq!(own, sites(&swapped, true)?, "{loadout}");
         Ok(())
     })
 }
@@ -212,7 +276,13 @@ fn a_lost_base_is_retaken_and_at_last_given_up() -> TestResult {
     const RETAKE: u32 = 600;
     const NEIGHBOUR: SimScalar = SimScalar::from_i32(15);
     let loadout = loadouts()?.into_iter().next().ok_or("a script ships")?;
-    let mut arena = Arena::on(&map_with_free_fields()?, [&loadout, &loadout], &[0], 19)?;
+    // Each start and the field next to it: the map lists ten nodes a field, one half a side.
+    let mut map = map_with_free_fields()?;
+    let half = map.resources.len() / 2;
+    let mut index = 0..;
+    map.resources
+        .retain(|_| index.next().is_some_and(|index: usize| index % half < 20));
+    let mut arena = Arena::on(&map, [&loadout, &loadout], &[0], 19)?;
     let hall = find(&arena, HOME, |kind| kind.capabilities.is_resource_dropoff);
     let home = arena.world.entities[&hall.ok_or("a start has a hall")?].position;
     replay_with(&mut arena, |script| {
@@ -225,8 +295,10 @@ fn a_lost_base_is_retaken_and_at_last_given_up() -> TestResult {
     let mut lost_at = 0;
     let mut field = SimVec2::default();
     for attempt in 0..2 {
-        arena.play_until(lost_at + 6_000, |arena| !far_halls(arena, home).is_empty())?;
-        let [hall] = far_halls(&arena, home)[..] else {
+        arena.play_until(lost_at + 6_000, |arena| {
+            !far_halls(arena, HOME, home).is_empty()
+        })?;
+        let [hall] = far_halls(&arena, HOME, home)[..] else {
             return Err(format!("attempt {attempt}: {}", arena.census(HOME)).into());
         };
         let tick = arena.world.current_tick;
@@ -239,7 +311,7 @@ fn a_lost_base_is_retaken_and_at_last_given_up() -> TestResult {
     }
     // It then takes the other free field, near the enemy, and leaves this one.
     let taken = |arena: &Arena| {
-        let halls = far_halls(arena, home).into_iter();
+        let halls = far_halls(arena, HOME, home).into_iter();
         let places = halls.map(|hall| arena.world.entities[&hall].position);
         places.collect::<Vec<_>>()
     };

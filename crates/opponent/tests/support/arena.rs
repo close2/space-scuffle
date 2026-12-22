@@ -20,7 +20,7 @@ use sim_core::scenario::{
     build_world_with_catalogs, PlayerSetup, ScenarioManifest, StartLoadoutCatalog,
 };
 use sim_core::SimWorld;
-use sim_map::{MapDocument, MapEntityId, MapFile, MapResource, ResourceKind};
+use sim_map::{MapDocument, MapFile};
 use sim_types::{MatchResult, PlayerCommand, PlayerId, RenderSnapshot, Tick, TickBundle};
 use std::error::Error;
 use std::path::PathBuf;
@@ -54,41 +54,23 @@ pub fn shipped_map() -> Result<MapDocument, AnyError> {
     Ok(MapFile::load(&root.join(&manifest.map))?.decode()?)
 }
 
-/// Cells of the free field below slot 0's ramp, a hall's place at `(36, 12)` between them.
-const FREE_FIELD: [(ResourceKind, (u32, u32)); 10] = [
-    (ResourceKind::Mineral, (42, 7)),
-    (ResourceKind::Mineral, (43, 8)),
-    (ResourceKind::Mineral, (42, 9)),
-    (ResourceKind::Mineral, (43, 11)),
-    (ResourceKind::Mineral, (43, 13)),
-    (ResourceKind::Mineral, (42, 15)),
-    (ResourceKind::Mineral, (43, 16)),
-    (ResourceKind::Mineral, (42, 17)),
-    (ResourceKind::Gas, (36, 5)),
-    (ResourceKind::Gas, (36, 19)),
-];
+/// The shipped map `assets/maps/<stem>.scmap.ron`.
+pub fn map_named(stem: &str) -> Result<MapDocument, AnyError> {
+    let path = assets_root().join(format!("maps/{stem}.scmap.ron"));
+    Ok(MapFile::load(&path)?.decode()?)
+}
 
-/// The shipped map with one more field outside each player's ramp, the second one the first
-/// turned by half a turn. No shipped map has a field beyond the starts'.
+/// The shipped two-player map with fields beyond the starts', the same for both sides.
 pub fn map_with_free_fields() -> Result<MapDocument, AnyError> {
-    let mut map = shipped_map()?;
-    let turned = FREE_FIELD.map(|(kind, (x, y))| {
-        // A mineral node is two cells wide and named by the western one.
-        let east = u32::from(kind == ResourceKind::Mineral);
-        (kind, (map.width - 1 - x - east, map.height - 1 - y))
-    });
-    for (id, (kind, cell)) in (1_000..).zip(FREE_FIELD.into_iter().chain(turned)) {
-        map.resources.push(MapResource {
-            id: MapEntityId(id),
-            kind,
-            cell,
-            amount: match kind {
-                ResourceKind::Mineral => 1_500,
-                ResourceKind::Gas => 2_500,
-            },
-        });
+    map_named("sunken_quarry")
+}
+
+/// `map` with slot 0 and slot 1 in each other's places.
+pub fn with_starts_swapped(mut map: MapDocument) -> MapDocument {
+    for start in &mut map.start_locations {
+        start.player_slot = 1 - start.player_slot.min(1);
     }
-    Ok(map)
+    map
 }
 
 /// One running match.

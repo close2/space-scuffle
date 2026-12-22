@@ -17,7 +17,7 @@
 use crate::building::Building;
 use crate::ground::{Field, Ground};
 use crate::script::{is_fighter, Goal, Strategy, Subject};
-use crate::sight::{cell_of, centre_of, footprint, Sight};
+use crate::sight::{centre_of, corners_near, footprint, Sight};
 use crate::turn::Turn;
 use sim_types::{EntityId, SimScalar, SimVec2, UnitOrder, UnitTypeId};
 use std::collections::{BTreeMap, BTreeSet};
@@ -187,24 +187,17 @@ pub(crate) fn hall_site(
     structure: UnitTypeId,
     size: (u32, u32),
 ) -> Option<(u32, u32)> {
-    let (width, height) = turn.sight.map_size();
-    let (x, y) = cell_of(field.centre);
-    let span = |middle: u32, limit: u32| {
-        middle.saturating_sub(HALL_SEARCH_CELLS)
-            ..middle.saturating_add(HALL_SEARCH_CELLS).min(limit)
-    };
+    let frame = turn.sight.frame;
     let nodes = || field.minerals.iter().chain(&field.gas);
-    let mut sites: Vec<_> = span(y, height)
-        .flat_map(|y| span(x, width).map(move |x| (x, y)))
-        .map(|corner| {
-            let centre = centre_of(corner, size);
-            let way = nodes().map(|(_, node)| node.distance(centre));
-            let sum = way.fold(SimScalar::ZERO, SimScalar::saturating_add);
-            (sum, corner)
-        })
-        .collect();
-    sites.sort_unstable();
-    sites.into_iter().map(|(_, corner)| corner).find(|&corner| {
+    let map = turn.sight.map_size();
+    let mut sites: Vec<_> = corners_near(field.centre, size, HALL_SEARCH_CELLS, map).collect();
+    sites.sort_by_cached_key(|&corner| {
+        let centre = centre_of(corner, size);
+        let way = nodes().map(|(_, node)| node.distance(centre));
+        let sum = way.fold(SimScalar::ZERO, SimScalar::saturating_add);
+        (sum, frame.rank(centre))
+    });
+    sites.into_iter().find(|&corner| {
         building.is_open((structure, corner)) && turn.sight.site_is_free(structure, corner)
     })
 }

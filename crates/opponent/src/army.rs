@@ -20,7 +20,7 @@ use crate::forces::{fighters, seen_strength, strength_of, threats, Fighter};
 use crate::ground::Ground;
 use crate::script::{is_fighter, Recipe, Strategy};
 use crate::search::Search;
-use crate::sight::{cell_of, Sight};
+use crate::sight::Sight;
 use crate::turn::Turn;
 use crate::wave::{Wave, NEAR};
 use rand::Rng;
@@ -113,7 +113,10 @@ impl Army {
         let fighters = fighters(turn, last_stand);
         self.wave.review(&fighters, turn.sight.view.tick.0);
         let halls = turn.halls().map(|(hall, _)| hall.position);
-        let foremost = halls.min_by_key(|hall| (self.search.start_distance(*hall), hall.x, hall.y));
+        let foremost = halls.min_by_key(|hall| {
+            let far = self.search.start_distance(*hall);
+            (far, turn.sight.frame.rank(*hall))
+        });
         self.post = foremost.unwrap_or(self.post);
         let rally = self.rally(turn.sight, self.post);
         let threats = self.notice(turn.sight, strategy);
@@ -219,7 +222,7 @@ impl Army {
             return base;
         };
         let reach = GATHER_DISTANCE.saturating_to_u32();
-        let (x, y) = cell_of(base);
+        let (x, y) = sight.frame.cell_of(base);
         let is_clear = |place: &SimVec2| {
             let mut nodes = sight.standing_nodes();
             nodes.all(|(_, _, node)| node.distance(*place) > CLEAR_OF_NODES)
@@ -232,7 +235,7 @@ impl Army {
             .collect();
         let foremost = |clear: bool| {
             let open = places.iter().filter(|place| !clear || is_clear(place));
-            open.min_by_key(|place| (place.distance_sq(enemy), place.x, place.y))
+            open.min_by_key(|place| (place.distance_sq(enemy), sight.frame.rank(**place)))
         };
         foremost(true)
             .or_else(|| foremost(false))
