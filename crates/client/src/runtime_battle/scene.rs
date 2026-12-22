@@ -20,6 +20,7 @@ use crate::fog_of_war::look::FogOfWarLook;
 use crate::scene_controller::RenderEntityMap;
 use crate::terrain::{spawn_terrain_owned, TerrainLayers, TerrainMaterial};
 use crate::{LabState, LabTab, ResolvedAssetsRoot, SelectionState};
+use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use sim_map::ResourceKind;
 use sim_types::{PlayerId, SimVec2};
@@ -258,6 +259,54 @@ fn retire_previous_battle(
         commands.entity(effect).despawn_recursive();
     }
     selection.deselect();
+}
+
+/// What [`retire_previous_battle`] tears down, for a system that ends a battle without starting
+/// another one.
+#[derive(SystemParam)]
+pub(crate) struct RetiringBattle<'w, 's> {
+    scenes: Query<'w, 's, Entity, With<BattleSceneRoot>>,
+    effects: Query<'w, 's, Entity, BattleEffectFilter>,
+    render_entities: ResMut<'w, RenderEntityMap>,
+    selection: ResMut<'w, SelectionState>,
+}
+
+impl RetiringBattle<'_, '_> {
+    /// Removes the battle's scene, bubbles, effects and map-object records.
+    pub(crate) fn retire(&mut self, commands: &mut Commands<'_, '_>) {
+        retire_previous_battle(
+            commands,
+            &self.scenes,
+            &self.effects,
+            &mut self.render_entities,
+            &mut self.selection,
+        );
+        commands.remove_resource::<MapPresentation>();
+    }
+}
+
+/// Removes every effect of the previous battle when a new session is committed: the scorch
+/// marks and particles of one match lie at positions of its map, and would otherwise finish
+/// their lives on the next match's ground.
+///
+/// Compares one identity on a frame without a commit. The first commit clears nothing.
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "Bevy passes system parameters by value"
+)]
+pub fn clear_effects_of_replaced_battle(
+    session: Res<'_, crate::battle_pipeline::session::BattleSession>,
+    runtime: Option<ResMut<'_, crate::effects::runtime::EffectRuntime>>,
+    mut seen: Local<'_, Option<crate::battle_pipeline::commands::SessionGeneration>>,
+) {
+    let generation = session.commands.generation();
+    if *seen == generation {
+        return;
+    }
+    if let Some(mut runtime) = runtime.filter(|_| seen.is_some()) {
+        runtime.clear();
+    }
+    *seen = generation;
 }
 
 /// Points every RTS camera at the first player's start approach, if there is one.

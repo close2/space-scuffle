@@ -120,8 +120,20 @@ pub struct HudGeometry {
     pub result: Option<egui::Rect>,
     /// The button of the result window that starts a new match.
     pub play_again: Option<egui::Rect>,
+    /// The button of the result window that returns to the setup screen.
+    pub setup: Option<egui::Rect>,
     /// The button of the result window that leaves the game.
     pub exit: Option<egui::Rect>,
+    /// The resource bar's button that opens the match menu.
+    pub menu: Option<egui::Rect>,
+    /// The match menu ([`crate::skirmish::screen`]).
+    pub menu_window: Option<egui::Rect>,
+    /// The button of the match menu that returns to the setup screen.
+    pub menu_setup: Option<egui::Rect>,
+    /// The button of the match menu that closes it.
+    pub menu_close: Option<egui::Rect>,
+    /// The button of the failure banner that returns to the setup screen.
+    pub failure_setup: Option<egui::Rect>,
 }
 
 /// Which optional HUD surfaces the `Player` profile draws.

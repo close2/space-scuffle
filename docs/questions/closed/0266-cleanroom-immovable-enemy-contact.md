@@ -25,3 +25,28 @@ Options:
 ## Answer
 
 Owner (2026-12-21): a unit should not be carried into an enemy at all. Prohibit it: friends' slide (D-ε3) and their pressing stop at an enemy body, as at a wall. If prohibiting makes no scenario worse, keep it. If it makes another scenario worse, accept the default (a) (the still unit gives way alone to the immovable enemy) and add an item to the to-do list (`docs/milestone.md`, "Later") to investigate later. Do not debug or tune the algorithm for this: either the prohibition makes no scenario worse, or the default is accepted.
+
+## Resolution
+
+The prohibition was built, measured once and not kept: it makes one scenario worse. Default (a) stays (2026-12-22, branch
+`cleanroom-contact`), and `docs/milestone.md`, "Later", has the item.
+
+**What was built.** After each push between friends, a unit that ended inside an enemy body was put back to the enemy's
+edge, or to where it had stood if it was an anchored attacker. Its friends then gave way to it, as to a unit held by a
+wall.
+
+**How it was judged.** The limits were written down before the build existed. One of them was that no scene outside
+`surround` and `firing` may have more than 1.2× the reversals. Both arms ran all eleven harness sets (346 cases) on the
+same tree, with Q0265's rule in both.
+
+| | Default (a) | Prohibition |
+|---|---|---|
+| `t_chase` reversals (worst unit) | 106 (11) | **157 (16)**, 1.48× |
+| Largest enemy overlap in `surround`, validation seeds (bar 0.10) | 0.070 | 0.000 |
+| The same on seed 9,600,002 | 0.035 | 0.000 |
+| `surround` reversals per 1,000 unit-ticks, all sets | 3.24 | 3.26 |
+| `surround` fill time, all sets | 270.7 s | 264.5 s |
+| Bar rows failed | none new | none new |
+
+`t_chase` is a report-only scene of the adversarial list, so no bar failed. It still got worse, and the owner's limit is
+that no scenario may. Nothing was traced or tuned.

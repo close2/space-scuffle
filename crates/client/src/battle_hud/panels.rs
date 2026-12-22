@@ -9,8 +9,9 @@
 //! Runs before [`lab_ui_system`](crate::lab_ui_system), which measures the room the panels leave.
 //! That room becomes the camera viewport and the world's hit test, as [`battle_hud`](super)
 //! explains. The feed and the note on a refused site float too, but they take no input, so a
-//! click on them lands in the world beneath. The one floating surface that takes clicks is the
-//! [`result`](super::result) window, which draws itself.
+//! click on them lands in the world beneath. The floating surfaces that take clicks are
+//! the [`result`](super::result) window and the match menu ([`crate::skirmish::screen`]), which
+//! draw themselves.
 //!
 //! A click is recorded in [`HudIntent`], and [`actions`](super::actions) carries it out. A right
 //! click on a card entry records the entry's secondary action, its autocast switch (plan
@@ -41,6 +42,7 @@ use crate::minimap::panel::MinimapHud;
 use crate::minimap::style::MinimapStyleStatus;
 use crate::minimap::{panel as minimap_panel, MinimapFrame, MinimapIntent};
 use crate::player_presentation::PresentationStatus;
+use crate::skirmish::SkirmishSetup;
 
 /// Height of the resource bar, in egui points.
 pub const RESOURCE_BAR_HEIGHT: f32 = 28.0;
@@ -127,6 +129,7 @@ pub fn battle_hud_system(
     media: Option<Res<'_, ClientMediaStatus>>,
     owner_status: Res<'_, PresentationStatus>,
     minimap: MinimapHud<'_>,
+    mut setup: ResMut<'_, SkirmishSetup>,
 ) {
     *geometry = HudGeometry::default();
     let MinimapHud {
@@ -172,15 +175,19 @@ pub fn battle_hud_system(
     // A new world can recover a simulation failure. A missing or invalid media bundle cannot be
     // repaired by resetting simulation state.
     let resettable = lab.battle_failure.is_some() && !media_failed;
-    let reset =
-        failure.is_some_and(|message| draw_failure(ctx, message, resettable, &mut geometry));
-    if reset {
-        lab.battle_reset_requested = true;
+    let recovery =
+        failure.and_then(|message| draw_failure(ctx, message, resettable, &mut geometry));
+    match recovery {
+        Some(Recovery::Reset) => lab.battle_reset_requested = true,
+        Some(Recovery::Setup) => setup.request_open(),
+        None => {}
     }
 
     if model.viewer.is_some() {
         let enabled = session.is_ready() && !failed;
-        draw_resource_bar(ctx, &model, &mut lab, enabled, &mut geometry);
+        if draw_resource_bar(ctx, &model, &mut lab, enabled, &mut geometry) {
+            setup.menu_open = !setup.menu_open;
+        }
         let surfaces = CommandSurfaces {
             model: &model,
             card: &card,
@@ -214,19 +221,29 @@ pub fn battle_hud_system(
 }
 
 /// The part of `response` inside `clip`, or `None` if nothing of it shows.
-pub(super) fn visible(response: &egui::Response, clip: egui::Rect) -> Option<egui::Rect> {
+pub(crate) fn visible(response: &egui::Response, clip: egui::Rect) -> Option<egui::Rect> {
     let rect = response.rect.intersect(clip);
     rect.is_positive().then_some(rect)
 }
 
-/// Draws the failure banner, and returns whether its reset button was clicked.
+/// What the player pressed on the failure banner.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Recovery {
+    /// Build the same battle again.
+    Reset,
+    /// Leave it for the setup screen.
+    Setup,
+}
+
+/// Draws the failure banner, and returns the button that was clicked, if any. A failure a new
+/// world cannot repair offers none.
 fn draw_failure(
     ctx: &egui::Context,
     message: &str,
     resettable: bool,
     geometry: &mut HudGeometry,
-) -> bool {
-    let mut reset = false;
+) -> Option<Recovery> {
+    let mut recovery = None;
     let panel = egui::TopBottomPanel::top("battle_failure")
         .resizable(false)
         .show(ctx, |ui| {
@@ -239,21 +256,30 @@ fn draw_failure(
             if resettable {
                 let button = ui.button("Reset failed battle");
                 geometry.reset = visible(&button, ui.clip_rect());
-                reset = button.clicked();
+                if button.clicked() {
+                    recovery = Some(Recovery::Reset);
+                }
+                let setup = ui.button("Match setup");
+                geometry.failure_setup = visible(&setup, ui.clip_rect());
+                if setup.clicked() {
+                    recovery = Some(Recovery::Setup);
+                }
             }
         });
     geometry.failure = Some(panel.response.rect);
-    reset
+    recovery
 }
 
-/// Draws the bank, the clock, and the pause and speed controls.
+/// Draws the bank, the clock, the pause and speed controls and the menu button. Returns whether
+/// the menu button was clicked; the result window replaces the menu once the match is over.
 fn draw_resource_bar(
     ctx: &egui::Context,
     model: &HudModel,
     lab: &mut LabState,
     enabled: bool,
     geometry: &mut HudGeometry,
-) {
+) -> bool {
+    let mut menu_clicked = false;
     let panel = egui::TopBottomPanel::top("battle_resources")
         .exact_height(RESOURCE_BAR_HEIGHT)
         .resizable(false)
@@ -263,6 +289,10 @@ fn draw_resource_bar(
                 ui.separator();
                 ui.label(model.clock_line.as_str());
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let menu = ui.add_enabled(model.orders_open, egui::Button::new("Menu"));
+                    geometry.menu = visible(&menu, ui.clip_rect());
+                    menu_clicked = menu.clicked();
+                    ui.separator();
                     ui.add_enabled_ui(enabled, |ui| {
                         draw_speed_controls(ui, lab, geometry);
                     });
@@ -270,6 +300,7 @@ fn draw_resource_bar(
             });
         });
     geometry.top = Some(panel.response.rect);
+    menu_clicked
 }
 
 /// Lays out, from the right edge inwards: speed up, the speed, speed down, pause.

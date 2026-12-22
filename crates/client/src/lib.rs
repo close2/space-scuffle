@@ -71,6 +71,7 @@ pub mod render_pool;
 pub mod runtime_battle;
 pub mod scene_controller;
 pub mod selection;
+pub mod skirmish;
 pub mod smog;
 pub mod terrain;
 pub mod transparent_order;
@@ -189,6 +190,9 @@ pub enum ClientMode {
     LiveBattle,
     /// Boot into a live battle played by a person, under [`battle_presentation::BattleProfile::Player`].
     Skirmish,
+    /// Boot into the skirmish setup screen, which starts matches played by a person
+    /// ([`skirmish`]).
+    SkirmishSetup,
     /// Boot into the 200-bubble swarm readability stress test.
     SwarmStressTest,
     /// Run 60 frames in headless CI mode and exit cleanly with code 0.
@@ -199,7 +203,7 @@ pub enum ClientMode {
 #[must_use]
 pub const fn window_title(mode: ClientMode) -> &'static str {
     match mode {
-        ClientMode::Skirmish => "Space Scuffle",
+        ClientMode::Skirmish | ClientMode::SkirmishSetup => "Space Scuffle",
         ClientMode::VisualLab
         | ClientMode::LiveBattle
         | ClientMode::SwarmStressTest
@@ -226,7 +230,8 @@ pub struct FrameLimit {
 /// Where the render stands when a run reaches its frame limit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RenderReadiness {
-    /// Every GPU pipeline compiled and, in a live battle, the battle and its sprites loaded.
+    /// Every GPU pipeline compiled and, in a live battle, the battle and its sprites loaded. The
+    /// setup screen shows no battle and waits for none.
     Ready,
     /// Pipelines are still compiling, or the battle or its sprites are still loading.
     Loading,
@@ -281,8 +286,10 @@ fn render_readiness(
     map_presentation: Option<&runtime_battle::MapPresentation>,
     images: Option<&Assets<Image>>,
     session: Option<&battle_pipeline::session::BattleSession>,
+    setup: Option<&skirmish::SkirmishSetup>,
 ) -> RenderReadiness {
-    let in_battle = lab.filter(|lab| lab.current_tab == LabTab::LiveBattle);
+    let in_setup = setup.is_some_and(skirmish::SkirmishSetup::covers_window);
+    let in_battle = lab.filter(|lab| lab.current_tab == LabTab::LiveBattle && !in_setup);
     if render_status.is_some_and(runtime_battle::BattleRenderStatus::failed)
         || in_battle.is_some_and(|lab| lab.battle_failure.is_some())
     {
@@ -325,6 +332,7 @@ pub fn frame_limit_system(
     map_presentation: Option<Res<'_, runtime_battle::MapPresentation>>,
     images: Option<Res<'_, Assets<Image>>>,
     session: Option<Res<'_, battle_pipeline::session::BattleSession>>,
+    setup: Option<Res<'_, skirmish::SkirmishSetup>>,
     real_time: Res<'_, Time<Real>>,
 ) {
     if let Some(max) = frame_limit.max_frames {
@@ -340,6 +348,7 @@ pub fn frame_limit_system(
                 map_presentation.as_deref(),
                 images.as_deref(),
                 session.as_deref(),
+                setup.as_deref(),
             );
             let now = real_time.elapsed();
             let reached = *frame_limit.limit_reached_at.get_or_insert(now);
@@ -430,7 +439,9 @@ impl Plugin for ClientAppPlugin {
     fn build(&self, app: &mut App) {
         let initial_tab = match self.mode {
             ClientMode::VisualLab | ClientMode::HeadlessCheck => LabTab::VisualLab,
-            ClientMode::LiveBattle | ClientMode::Skirmish => LabTab::LiveBattle,
+            ClientMode::LiveBattle | ClientMode::Skirmish | ClientMode::SkirmishSetup => {
+                LabTab::LiveBattle
+            }
             ClientMode::SwarmStressTest => LabTab::SwarmStressTest,
         };
 
@@ -443,11 +454,15 @@ impl Plugin for ClientAppPlugin {
             lab_state.swarm_active = true;
         }
 
-        let battle_profile = if self.mode == ClientMode::Skirmish {
-            battle_presentation::BattleProfile::Player
-        } else {
-            battle_presentation::BattleProfile::Sandbox
+        let battle_profile = match self.mode {
+            ClientMode::Skirmish | ClientMode::SkirmishSetup => {
+                battle_presentation::BattleProfile::Player
+            }
+            _ => battle_presentation::BattleProfile::Sandbox,
         };
+        if self.mode == ClientMode::SkirmishSetup {
+            app.insert_resource(skirmish::SkirmishSetup::opening());
+        }
 
         add_scene_plugins(app);
         self.insert_client_resources(app, lab_state, battle_profile);
@@ -518,6 +533,7 @@ fn add_material_and_feature_plugins(app: &mut App) {
         .add_plugins(SmogPlugin)
         .add_plugins(battle_input::BattleInputPlugin)
         .add_plugins(battle_hud::BattleHudPlugin)
+        .add_plugins(skirmish::SkirmishPlugin)
         .add_plugins(fog_of_war::FogOfWarPlugin)
         .add_plugins(creep::CreepPlugin)
         .add_plugins(minimap::MinimapPlugin);
@@ -545,6 +561,7 @@ fn add_battle_pipeline_systems(app: &mut App) {
             raised::sync_strike_planes.run_if(resource_exists_and_changed::<CatalogResource>),
             runtime_battle::sync_scene_camera,
             runtime_battle::manage_battle_scene,
+            runtime_battle::clear_effects_of_replaced_battle,
             apply_deferred,
         )
             .chain()
@@ -811,9 +828,6 @@ fn assemble_graphical_app(
     let assets_root = ResolvedAssetsRoot::resolve()?;
     let media_budget = media_budget::MediaBudget::load(assets_root.as_path(), media_budget)?;
     let asset_file_path = assets_root.bevy_file_path()?.to_owned();
-    let battle_definition =
-        runtime_battle::BattleDefinition::load(assets_root.as_path(), scenario_path)?;
-    let catalog = CatalogResource(battle_definition.catalogs.units.clone());
 
     let is_virtual_or_test =
         max_frames.is_some() || std::env::var("SPACE_SCUFFLE_VIRTUAL_GPU").is_ok();
@@ -822,10 +836,16 @@ fn assemble_graphical_app(
     window_backend.run_on_any_thread = run_on_any_thread;
 
     let mut app = App::new();
-    app.insert_resource(catalog)
-        .insert_resource(media_budget)
-        .insert_resource(battle_definition.palette.clone())
-        .insert_resource(battle_definition)
+    if mode == ClientMode::SkirmishSetup {
+        skirmish::insert_rules(&mut app, &assets_root)?;
+    } else {
+        let definition =
+            runtime_battle::BattleDefinition::load(assets_root.as_path(), scenario_path)?;
+        app.insert_resource(CatalogResource(definition.catalogs.units.clone()))
+            .insert_resource(definition.palette.clone())
+            .insert_resource(definition);
+    }
+    app.insert_resource(media_budget)
         .insert_resource(assets_root)
         .add_plugins(
             presentation::GamePresentationPlugins
@@ -1141,13 +1161,13 @@ mod tests {
     #[test]
     fn readiness_follows_the_pipelines_and_the_live_battle() {
         assert_eq!(
-            render_readiness(None, None, None, None, None),
+            render_readiness(None, None, None, None, None, None),
             RenderReadiness::Ready,
             "a run with nothing to wait for is ready"
         );
         let pending = runtime_battle::BattleRenderStatus::default();
         assert_eq!(
-            render_readiness(Some(&pending), None, None, None, None),
+            render_readiness(Some(&pending), None, None, None, None, None),
             RenderReadiness::Loading,
             "no pipeline has compiled yet"
         );
@@ -1156,16 +1176,22 @@ mod tests {
             ..LabState::default()
         };
         assert_eq!(
-            render_readiness(None, Some(&battle), None, None, None),
+            render_readiness(None, Some(&battle), None, None, None, None),
             RenderReadiness::Loading,
             "the live battle has no session yet"
+        );
+        let setup = skirmish::SkirmishSetup::opening();
+        assert_eq!(
+            render_readiness(None, Some(&battle), None, None, None, Some(&setup)),
+            RenderReadiness::Ready,
+            "the setup screen has no battle to wait for"
         );
         let failed = LabState {
             battle_failure: Some("the scenario did not load".into()),
             ..battle
         };
         assert_eq!(
-            render_readiness(None, Some(&failed), None, None, None),
+            render_readiness(None, Some(&failed), None, None, None, None),
             RenderReadiness::Failed
         );
     }

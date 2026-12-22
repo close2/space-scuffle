@@ -1,13 +1,13 @@
 (
     format_version: 4,
     name: "repair_shuttle",
-    atlas_sha256: "43d6418a00cbffa33269236e146be14d94b36e9c1e05375b163011c4da641af2",
-    manifest_sha256: "c909e47d87dd211a30d5c148bf81cc9d367d3ba92651915418e433ad69d780f8",
+    atlas_sha256: "ddf20073df9432a95d57973f9e343860c8a5b25e96e427ad8eb92ff81ae6aced",
+    manifest_sha256: "78dc7dc61198fe673bde012fd51b5ccb20a25f0d92e798be0f4bf86c642b8dd2",
     bake: (
         frame_size: 512,
         fps: 15,
         max_frames_per_state: 16,
-        ffmpeg_version: "ffmpeg version n9.1 Copyright (c) 2000-2026 the FFmpeg developers",
+        ffmpeg_version: "ffmpeg version 7.1.6-0+deb13u1 Copyright (c) 2000-2026 the FFmpeg developers",
         framing: Letterbox(
             feather_permille: 30,
         ),
@@ -37,7 +37,7 @@
             )),
             decode: Some((
                 decoded_sha256: "0f0c6662587a1ebdc2d1e91663d12d67bdcf7c5b998ae503c8b7e5d39acc406f",
-                decoder: "ffmpeg version n9.1 Copyright (c) 2000-2026 the FFmpeg developers",
+                decoder: "ffmpeg version 7.1.6-0+deb13u1 Copyright (c) 2000-2026 the FFmpeg developers",
                 source: Yuv(
                     matrix: Bt601,
                     range: Limited,
@@ -90,7 +90,7 @@
                 algorithm_version: Some(5),
             )),
             media: Some((
-                commit: "eea1fa54111174fc4d39c73dd207aa6dd9ed9519",
+                commit: "239df1a4d8a21bff88324479e13d3690b00e51f5",
                 clip: "raw/videos_g3/repair_shuttle_idle.mp4",
                 plates: Some("plates/g3/repair_shuttle_idle/fc95fd4254d1c814"),
                 plates_record_sha256: Some("51b084913ca502816d552a5e885f3770c583d1e81c0ce4e38f4989dc925ff6c2"),
@@ -120,7 +120,7 @@
             )),
             decode: Some((
                 decoded_sha256: "956e4888bb7155cecd1b0ce7a528a5e6171538ca71864132b3a417ffae56ff19",
-                decoder: "ffmpeg version n9.1 Copyright (c) 2000-2026 the FFmpeg developers",
+                decoder: "ffmpeg version 7.1.6-0+deb13u1 Copyright (c) 2000-2026 the FFmpeg developers",
                 source: Yuv(
                     matrix: Bt601,
                     range: Limited,
@@ -173,10 +173,87 @@
                 algorithm_version: Some(5),
             )),
             media: Some((
-                commit: "eea1fa54111174fc4d39c73dd207aa6dd9ed9519",
+                commit: "239df1a4d8a21bff88324479e13d3690b00e51f5",
                 clip: "raw/videos_g3/repair_shuttle_walk.mp4",
                 plates: Some("plates/g3/repair_shuttle_walk/64ca3956e611260d"),
                 plates_record_sha256: Some("726f71231409d6d39f54e31ecb97a98bfb94c21adf5ed851bd6b1bdfd48176ae"),
+            )),
+        ),
+        Attack: (
+            clip: "repair_shuttle_attack.mp4",
+            clip_sha256: "7303ac047899b838f6013c225ef94e75260b3192a05052db0e5e01b1f038592a",
+            start_frame: 32,
+            frame_count: 16,
+            origin: ExternalClip(
+                generator: "Flow /animate, 720p, 4s, x1, 12 credits: owner (Flow pipeline of the media repository, flow/clips_v2.py)",
+                model: "Omni 1.2 Flash",
+                prompt_sha256: Some("77b60d3b567ffa9fa64e4cbcd0fb5967ff5d3449f0e8372bdd9f6479f0bf0cf3"),
+                prompt_variant: None,
+                keyframe_sha256: Some("3aa61dfc6eebc45b99982b81a96f539c3f6559a8a98cdc579c339dcacc5dff00"),
+                last_frame_sha256: Some("3aa61dfc6eebc45b99982b81a96f539c3f6559a8a98cdc579c339dcacc5dff00"),
+                style_version: Some("g3"),
+                ledger_line: Some(2395),
+            ),
+            bar_rgb: None,
+            decode: Some((
+                decoded_sha256: "95eb4800dcc258e41cce41694f5335379b9b858b66143d1343639204a8fa96dd",
+                decoder: "ffmpeg version 7.1.6-0+deb13u1 Copyright (c) 2000-2026 the FFmpeg developers",
+                source: Yuv(
+                    matrix: Bt601,
+                    range: Limited,
+                    matrix_tagged: true,
+                ),
+            )),
+            matte: Some(Plates(
+                plates_sha256: "379f8f71dfc0e1a37ea5eed381a48be41c82177b19d3f4c7ea9d94c55160ec29",
+                plate_set_id: "379f8f71dfc0e1a3",
+                tool: (
+                    id: "space-scuffle-matting",
+                    version: "1.0.0",
+                    tree_sha256: "66e0bbaae8cd8e361ef0b1d9c7eab55e194585b96bd3ac667633ffa87ac89e5a",
+                    lock_sha256: Some("3b613895ea003fab25972a7ebfd69119c1e9b154f78138a989530b899cccfe32"),
+                ),
+                alpha_source: (
+                    id: "matanyone2_haze",
+                    models: [
+                        (
+                            id: "pq-yang/MatAnyone2",
+                            revision: "0079197acd6d16a741f71558809c06c586c579e0",
+                            weights_sha256: "5e9821e4087231427376b437c85bb6e072b41e582314f06fd524f75bc4af5914",
+                            licence: "S-Lab License 1.0 (non-commercial use only)",
+                        ),
+                    ],
+                    seed_mask_sha256: Some("3aa61dfc6eebc45b99982b81a96f539c3f6559a8a98cdc579c339dcacc5dff00"),
+                ),
+                params_sha256: "9e84dc46d8db7cc492672e588732b5180de0eec0912dbb23ae277aa49dcc9118",
+                backdrop_srgb8: (130, 130, 130),
+                checks: (
+                    backdrop_delta_srgb8: 0,
+                    noise_milli: 3,
+                    cut_subject_ppm: 9,
+                    cut_subject_region: Some((
+                        frame: 45,
+                        x_min: 967,
+                        y_min: 384,
+                        x_max: 970,
+                        y_max: 384,
+                    )),
+                    stray_veil_ppm: 0,
+                    stray_veil_region: None,
+                    far_transparent_ppm: 16,
+                    kept_backdrop_ppm: 0,
+                    coverage_min_permille: 292,
+                    coverage_max_permille: 296,
+                    core_hole: None,
+                ),
+                model_input_sha256: Some("34f7b71bda0ebfb2cb410562bb6641c80d554ad67d996c0552bc7a5d4804d264"),
+                algorithm_version: Some(5),
+            )),
+            media: Some((
+                commit: "239df1a4d8a21bff88324479e13d3690b00e51f5",
+                clip: "raw/videos_g3/repair_shuttle_attack.mp4",
+                plates: Some("plates/g3/repair_shuttle_attack/379f8f71dfc0e1a3"),
+                plates_record_sha256: Some("b6b7231d48b4d25bf2904ff189390e2a939472fbb4c66c87270f6f76a60c4086"),
             )),
         ),
     },

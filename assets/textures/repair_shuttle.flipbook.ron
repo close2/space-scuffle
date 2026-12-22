@@ -3,7 +3,7 @@
     frame_width: 512,
     frame_height: 512,
     fps: 15,
-    total_frames: 32,
+    total_frames: 48,
     layout: VerticalStrip,
     actions: {
         Idle: (
@@ -19,6 +19,13 @@
             looping: true,
             hold_last_frame: false,
             duration_ms: Some(3933),
+        ),
+        Attack: (
+            start_frame: 32,
+            frame_count: 16,
+            looping: false,
+            hold_last_frame: false,
+            duration_ms: Some(4000),
         ),
     },
     alpha: Straight,

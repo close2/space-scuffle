@@ -38,7 +38,8 @@ fn text(pipeline: &str, cleanroom: Option<&str>) -> String {
 
 const PROTOTYPE: &str = "moving_overlap_permille: 120, anchored_slide_mobility_permille: 300, \
                          anchored_slide_milli_per_tick: 40, look_ahead_milli: 3000, \
-                         retarget_period_ticks: 8, retarget_margin_milli: 500";
+                         retarget_period_ticks: 8, retarget_margin_milli: 500, \
+                         air_idle_spread_milli_per_tick: 100";
 
 #[test]
 fn the_shipped_file_carries_the_section_at_the_plan_values_and_keeps_horizon() -> TestResult {

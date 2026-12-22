@@ -9,6 +9,8 @@
 //!   (plan Amendment 18) and reports none either;
 //! - the previous-tick snapshot holds every colliding unit, in ascending id, with the fields
 //!   neighbours read;
+//! - of two standing enemies set on one another, the one that came last backs out and the one that
+//!   stood there is never moved, whichever has the higher id (owner answer Q0265);
 //! - every unit is created with the default clean-room memory, and the memory is part of the
 //!   world checksum (one changed field changes it);
 //! - a world under the shipped pipeline reports no clean-room diagnostic.
@@ -129,6 +131,36 @@ fn a_cleanroom_tick_walks_ordered_units_to_their_goal_without_diagnostics() -> T
             "{id:?} stands near the goal: {left:?}"
         );
         assert!(entity.cleanroom.arrived);
+    }
+    Ok(())
+}
+
+#[test]
+fn a_standing_unit_is_not_moved_by_an_enemy_put_on_top_of_it_later() -> TestResult {
+    for later in [0, 1] {
+        // One unit per player, standing apart since the first tick; at tick 5 one of them is put
+        // half a radius from the other, as an unloading or a teleport would.
+        let (mut world, ids) = world_under(MovementPipeline::Cleanroom)?;
+        let pair = [ids[0], ids[2]];
+        world.entities.remove(&ids[1]);
+        for t in 0..5 {
+            tick(&mut world, t, Vec::new());
+        }
+        let (stood, came) = (pair[1 - later], pair[later]);
+        let before = world.entities.get(&stood).ok_or("alive")?.position;
+        let radius = walker(&world)?.collision_radius;
+        let half = radius.saturating_mul(SimScalar::HALF);
+        let beside = before + SimVec2::new(half, SimScalar::ZERO);
+        world.entities.get_mut(&came).ok_or("alive")?.position = beside;
+        for t in 5..8 {
+            tick(&mut world, t, Vec::new());
+            let position = world.entities.get(&stood).ok_or("alive")?.position;
+            assert_eq!(position, before, "tick {t}: {stood:?} stood there first");
+        }
+        let gap = (world.entities.get(&came).ok_or("alive")?.position - before).length();
+        let clear = radius + radius - SimScalar::from_raw(1 << 24);
+        assert!(gap >= clear, "{came:?} backed out fully: {gap:?}");
+        assert_eq!(cleanroom_errors(&world), Vec::<CleanroomError>::new());
     }
     Ok(())
 }

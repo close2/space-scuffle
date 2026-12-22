@@ -302,7 +302,9 @@ use std::path::PathBuf;
 /// the clean-room memory in its built shape (WP-C5 to WP-C7c, Amendment 23's remembered yield) is
 /// hashed; behaviour unchanged (the default pipeline is `Horizon`; the first-difference trace of
 /// landing L-1 moves no position, order or target).
-const DEFAULT_SANDBOX_CHECKSUM: u64 = 4_207_791_008_629_146_809;
+/// Re-pinned for checksum schema 100 (owner answer Q0265, 99 -> 100): where each unit stands and
+/// since when is hashed; behaviour unchanged (only the `Cleanroom` pipeline writes or reads it).
+const DEFAULT_SANDBOX_CHECKSUM: u64 = 4_391_284_810_703_372_011;
 
 fn shipped_catalog_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/catalog")

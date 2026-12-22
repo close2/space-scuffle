@@ -2,7 +2,7 @@
 //!
 //! # Responsibility
 //! Owns what a [`MatchResult`] means to one viewer ([`viewer_result`]), the cached text of that
-//! verdict ([`ResultScreen`]), and the window offering `Play again` and `Exit`.
+//! verdict ([`ResultScreen`]), and the window offering `Play again`, `Match setup` and `Exit`.
 //!
 //! # How it fits
 //! ```text
@@ -13,7 +13,7 @@
 //! [`manage_battle_scene`](crate::runtime_battle::manage_battle_scene) commits a new generation and
 //! every per-session buffer resets on it. This screen needs no reset of its own, because it is
 //! derived on each frame from the presented snapshot, and a new session presents a match in
-//! progress.
+//! progress. `Match setup` asks [`SkirmishSetup`] for the setup screen, which ends the match.
 //!
 //! The window floats over the world and reserves nothing, so the world rectangle cannot protect
 //! it. It is an interactable area, and
@@ -38,6 +38,7 @@ use super::panels::visible;
 use super::HudGeometry;
 use crate::battle_pipeline::session::BattleSession;
 use crate::lab_ui::LabState;
+use crate::skirmish::SkirmishSetup;
 
 /// Width of the result window, in egui points.
 pub const RESULT_WINDOW_WIDTH: f32 = 240.0;
@@ -187,6 +188,7 @@ pub fn refresh_result_screen(
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ResultChoice {
     PlayAgain,
+    Setup,
     Exit,
 }
 
@@ -202,6 +204,7 @@ pub fn battle_result_system(
     mut contexts: EguiContexts<'_, '_>,
     screen: Res<'_, ResultScreen>,
     mut lab: ResMut<'_, LabState>,
+    mut setup: ResMut<'_, SkirmishSetup>,
     mut geometry: ResMut<'_, HudGeometry>,
     mut exit: EventWriter<'_, AppExit>,
 ) {
@@ -214,6 +217,7 @@ pub fn battle_result_system(
     };
     match draw_result_window(ctx, verdict, screen.length_line(), &mut geometry) {
         Some(ResultChoice::PlayAgain) => lab.battle_reset_requested = true,
+        Some(ResultChoice::Setup) => setup.request_open(),
         Some(ResultChoice::Exit) => {
             exit.send(AppExit::Success);
         }
@@ -247,6 +251,11 @@ fn draw_result_window(
                 geometry.play_again = visible(&again, ui.clip_rect());
                 if again.clicked() {
                     choice = Some(ResultChoice::PlayAgain);
+                }
+                let setup = ui.button("Match setup");
+                geometry.setup = visible(&setup, ui.clip_rect());
+                if setup.clicked() {
+                    choice = Some(ResultChoice::Setup);
                 }
                 let exit = ui.button("Exit");
                 geometry.exit = visible(&exit, ui.clip_rect());

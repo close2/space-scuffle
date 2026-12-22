@@ -1,0 +1,484 @@
+//! From the setup screen to a match, its end, and the next match, through the real client plugin.
+//!
+//! # Responsibility
+//! Boots the production client as `--play` does and proves that the choices on screen become the
+//! match that runs, that a match can be left from the result window, the match menu and the
+//! failure path, and that nothing of one match reaches the next one on other factions and
+//! another map.
+//!
+//! # How it fits
+//! Ends are staged by zeroing structures, as in `battle_result_tests.rs`; every choice and button
+//! is a real pointer event aimed with [`SetupGeometry`] and [`HudGeometry`]. The parts that need
+//! no client (discovery, scenario building) have unit tests in `src/skirmish/`.
+//!
+//! # Limits
+//! Shares the limits of `support/battle_harness.rs`: no window and no renderer.
+
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+use std::collections::BTreeSet;
+use std::path::Path;
+
+use bevy::prelude::*;
+use bevy_egui::egui;
+use client::battle_hud::feed::BattleFeed;
+use client::battle_hud::model::HudModel;
+use client::battle_hud::result::ResultScreen;
+use client::battle_hud::HudGeometry;
+use client::battle_pipeline::commands::SubmissionError;
+use client::battle_pipeline::fog::BattleFog;
+use client::battle_pipeline::session::BattleSession;
+use client::bubble_shader::BubbleInstance;
+use client::effects::catalog::{EffectCatalog, EffectId};
+use client::effects::pool::EffectHandle;
+use client::effects::runtime::{EffectRuntime, SpawnRequest};
+use client::input_bindings::CONTROL_GROUP_KEYS;
+use client::input_policy::InputOwnership;
+use client::runtime_battle::{
+    BattleDefinition, BattleSceneRoot, MapPresentation, SKIRMISH_SCENARIO,
+};
+use client::scene_controller::LiveBattleBubble;
+use client::skirmish::screen::SetupGeometry;
+use client::skirmish::{SetupPhase, SkirmishSetup};
+use client::terrain::TerrainState;
+use client::{ClientMode, LabState, RtsCamera};
+use sim_map::MapFile;
+use sim_types::{FactionId, MatchResult, PlayerId, SimScalar};
+
+#[allow(
+    dead_code,
+    reason = "shared by several test binaries that each use a subset"
+)]
+#[path = "support/battle_harness.rs"]
+mod battle_harness;
+
+use battle_harness::{assets, Harness, LOCAL_PLAYER};
+
+const ENEMY: PlayerId = PlayerId(1);
+
+/// Frames allowed for a staged end to reach the screen.
+const END_FRAMES: usize = 200;
+
+fn setup(harness: &Harness) -> &SkirmishSetup {
+    harness.app.world().resource::<SkirmishSetup>()
+}
+
+fn controls(harness: &Harness) -> &SetupGeometry {
+    harness.app.world().resource::<SetupGeometry>()
+}
+
+fn hud(harness: &Harness) -> &HudGeometry {
+    harness.app.world().resource::<HudGeometry>()
+}
+
+fn session(harness: &Harness) -> &BattleSession {
+    harness.app.world().resource::<BattleSession>()
+}
+
+fn definition(harness: &Harness) -> &BattleDefinition {
+    harness.app.world().resource::<BattleDefinition>()
+}
+
+fn press(harness: &mut Harness, control: Option<egui::Rect>) {
+    let center = control.expect("the control must be drawn").center();
+    harness.click(MouseButton::Left, Vec2::new(center.x, center.y));
+}
+
+/// Picks the given rows of the setup screen, by content index.
+fn choose(harness: &mut Harness, own: usize, opponent: usize, map: usize) {
+    let row = controls(harness).own[own];
+    press(harness, Some(row));
+    let row = controls(harness).opponent[opponent];
+    press(harness, Some(row));
+    let row = controls(harness).maps[map];
+    press(harness, Some(row));
+}
+
+fn start(harness: &mut Harness) {
+    let button = controls(harness).start;
+    press(harness, button);
+    harness.step(2);
+}
+
+/// Ends the match with the local player's victory and waits for the result window to settle.
+fn win(harness: &mut Harness) {
+    for unit in harness.world_mut().entities.values_mut() {
+        if unit.owner == ENEMY && unit.is_immobile {
+            unit.hp = SimScalar::ZERO;
+        }
+    }
+    harness.resume();
+    for _ in 0..END_FRAMES {
+        harness.step(1);
+        let screen = harness.app.world().resource::<ResultScreen>();
+        if screen.verdict().is_some() {
+            harness.pause();
+            harness.step(2);
+            return;
+        }
+    }
+    panic!("the staged end must reach the screen");
+}
+
+/// Asserts that the setup screen is up and nothing of a match is.
+fn assert_in_setup(harness: &mut Harness) {
+    assert_eq!(setup(harness).phase(), SetupPhase::Open);
+    assert!(controls(harness).start.is_some(), "the screen is drawn");
+    assert!(session(harness).world().is_none());
+    let geometry = hud(harness);
+    assert_eq!(
+        (geometry.top, geometry.bottom, geometry.result),
+        (None, None, None)
+    );
+    let world = harness.app.world_mut();
+    assert!(world.get_resource::<BattleDefinition>().is_none());
+    assert!(world.get_resource::<MapPresentation>().is_none());
+    assert!(!world.resource::<InputOwnership>().pointer);
+    let camera = world
+        .query_filtered::<&Camera, With<RtsCamera>>()
+        .single(world);
+    assert!(!camera.is_active, "no world behind it");
+    let roots = world
+        .query_filtered::<(), With<BattleSceneRoot>>()
+        .iter(world)
+        .count();
+    let bubbles = world
+        .query_filtered::<(), With<LiveBattleBubble>>()
+        .iter(world)
+        .count();
+    assert_eq!((roots, bubbles), (0, 0));
+}
+
+/// Asserts that the running match is the one the current choices describe, and that everything
+/// the client shows of it belongs to it.
+fn assert_plays_the_choices(harness: &mut Harness) {
+    let setup = setup(harness);
+    assert_eq!(setup.failure, None);
+    assert_eq!(setup.phase(), SetupPhase::Closed);
+    let choices = setup.choices.clone();
+    let scenario = definition(harness).scenario.clone();
+    assert_eq!(Some(scenario.map.clone()), choices.map);
+    let sides: Vec<_> = scenario
+        .players
+        .iter()
+        .map(|side| (side.player_slot, Some(side.loadout_slug.clone())))
+        .collect();
+    assert_eq!(sides, [(0, choices.own), (1, choices.opponent)]);
+
+    // The world is the one this definition describes: in its first ticks nobody has died or
+    // finished anything, so it holds the units of a world built anew.
+    let fresh = definition(harness).instantiate().expect("a valid match");
+    let units = |world: &sim_core::SimWorld| -> Vec<_> {
+        let units = world.entities.values();
+        units.map(|u| (u.id, u.owner, u.unit_type_id)).collect()
+    };
+    assert_eq!(units(harness.world()), units(&fresh));
+
+    let factions = session(harness).metadata.factions.clone();
+    let cells = fresh.map.width() as usize * fresh.map.height() as usize;
+    let objects = fresh.map.resources().len() + fresh.map.watchtowers().len();
+    let world = harness.app.world_mut();
+    let terrain = &world.resource::<TerrainState>().map;
+    assert_eq!(
+        (terrain.width(), terrain.height()),
+        (fresh.map.width(), fresh.map.height())
+    );
+    assert_eq!(world.resource::<BattleFog>().cell_states().len(), cells);
+    assert_eq!(world.resource::<MapPresentation>().objects.len(), objects);
+    let roots = world
+        .query_filtered::<(), With<BattleSceneRoot>>()
+        .iter(world)
+        .count();
+    assert_eq!(roots, 1);
+    let drawn: BTreeSet<FactionId> = world
+        .query_filtered::<&BubbleInstance, With<LiveBattleBubble>>()
+        .iter(world)
+        .map(|bubble| fresh.catalog.get(bubble.0.unit_type).unwrap().faction)
+        .collect();
+    assert_eq!(drawn, factions, "only this match's factions are drawn");
+
+    // The camera starts at the player's base.
+    let target = world.query::<&RtsCamera>().single(world).target;
+    let approach = world.resource::<LabState>().battle_start_positions[&LOCAL_PLAYER];
+    let approach = Vec2::new(approach.x.to_f32(), approach.y.to_f32());
+    assert!(target.distance(approach) < 1.0, "{target} at {approach}");
+}
+
+/// Holds an effect at the origin, as a match's scorch mark or held look would lie there.
+fn hold_effect(harness: &mut Harness) -> EffectHandle {
+    harness
+        .app
+        .world_mut()
+        .resource_scope(|world, mut runtime: Mut<'_, EffectRuntime>| {
+            let request = SpawnRequest {
+                effect: EffectId(0),
+                anchor: Vec3::ZERO,
+                bound: client::effects::binding::BoundValues::default(),
+                line: None,
+                delay: 0.0,
+            };
+            runtime.hold(world.resource::<EffectCatalog>(), &request, 0.0, false)
+        })
+        .expect("room for one effect")
+}
+
+fn effect_held(harness: &Harness, handle: EffectHandle) -> bool {
+    let runtime = harness.app.world().resource::<EffectRuntime>();
+    runtime.held(handle).is_some()
+}
+
+#[test]
+fn a_second_match_on_other_factions_and_another_map_keeps_nothing_of_the_first() {
+    let mut harness = Harness::boot_setup(&assets());
+    assert_in_setup(&mut harness);
+    let offered = setup(&harness).content.clone();
+    assert!(offered.factions.len() >= 4 && offered.maps.len() >= 2);
+    assert_eq!(controls(&harness).own.len(), offered.factions.len());
+    assert_eq!(controls(&harness).maps.len(), offered.maps.len());
+
+    choose(&mut harness, 1, 0, 0);
+    start(&mut harness);
+    assert_plays_the_choices(&mut harness);
+    assert!(controls(&harness).start.is_none(), "the screen is gone");
+    assert!(hud(&harness).top.is_some(), "the HUD is up");
+    let first_seed = definition(&harness).scenario.seed;
+    let first_generation = session(&harness).commands.generation();
+    let first_factions = session(&harness).metadata.factions.clone();
+
+    // Leave something in every buffer a player fills: a selection with its control group, a
+    // refusal in the feed, an effect, the speed and the pause.
+    let unit = harness
+        .world()
+        .entities
+        .values()
+        .find(|unit| unit.owner == LOCAL_PLAYER && !unit.is_immobile)
+        .map(|unit| unit.id)
+        .unwrap();
+    harness.look_at_unit(unit);
+    harness.select(unit);
+    harness.with_key_held(KeyCode::ControlLeft, |harness| {
+        harness.tap_key(CONTROL_GROUP_KEYS[0]);
+    });
+    assert_eq!(harness.selection().group(0), [unit]);
+    harness
+        .app
+        .world_mut()
+        .resource_mut::<BattleSession>()
+        .commands
+        .reject(&SubmissionError::NoDestination);
+    let effect = hold_effect(&mut harness);
+    win(&mut harness);
+    assert!(effect_held(&harness, effect));
+    harness
+        .app
+        .world_mut()
+        .resource_mut::<LabState>()
+        .simulation_speed = 3;
+    assert_eq!(
+        harness.app.world().resource::<BattleFeed>().lines().count(),
+        1
+    );
+
+    let button = hud(&harness).setup;
+    press(&mut harness, button);
+    harness.step(2);
+    assert_in_setup(&mut harness);
+
+    choose(&mut harness, 2, 3, 1);
+    start(&mut harness);
+    harness.pause();
+    assert_plays_the_choices(&mut harness);
+    assert_ne!(definition(&harness).scenario.seed, first_seed);
+    assert!(session(&harness).commands.generation() > first_generation);
+    assert!(session(&harness)
+        .metadata
+        .factions
+        .is_disjoint(&first_factions));
+    assert_eq!(harness.world().match_state.result, MatchResult::InProgress);
+    assert_eq!(harness.selection().ids().len(), 0);
+    assert_eq!(harness.selection().group(0).len(), 0);
+    assert_eq!(harness.pending_orders(), 0);
+    let world = harness.app.world();
+    assert_eq!(world.resource::<ResultScreen>().verdict(), None);
+    assert_eq!(world.resource::<BattleFeed>().lines().count(), 0);
+    assert_eq!(world.resource::<HudModel>().selection_groups().len(), 0);
+    assert_eq!(world.resource::<LabState>().simulation_speed, 1);
+    assert!(!effect_held(&harness, effect), "no effect outlives its map");
+}
+
+/// The started opponent plays: with no order from the player, only its side grows.
+#[test]
+fn the_opponent_of_a_started_match_is_played_by_the_computer() {
+    let mut harness = Harness::boot_setup(&assets());
+    choose(&mut harness, 0, 0, 0);
+    start(&mut harness);
+    let count = |harness: &Harness, owner| {
+        let units = harness.world().entities.values();
+        units.filter(|unit| unit.owner == owner).count()
+    };
+    let (own, enemy) = (count(&harness, LOCAL_PLAYER), count(&harness, ENEMY));
+    assert_eq!(own, enemy, "the same start for both");
+    harness.resume();
+    for _ in 0..1_500 {
+        harness.step(1);
+        if count(&harness, ENEMY) > enemy {
+            break;
+        }
+    }
+    assert!(count(&harness, ENEMY) > enemy, "the opponent trains");
+    assert_eq!(count(&harness, LOCAL_PLAYER), own);
+}
+
+#[test]
+fn a_rematch_keeps_the_match_up_and_draws_a_new_seed() {
+    let mut harness = Harness::boot_setup(&assets());
+    choose(&mut harness, 0, 1, 1);
+    start(&mut harness);
+    let first = definition(&harness).scenario.clone();
+    assert!(setup(&harness).match_line.contains(&first.seed.to_string()));
+    win(&mut harness);
+
+    let button = hud(&harness).play_again;
+    press(&mut harness, button);
+    harness.pause();
+
+    let second = definition(&harness).scenario.clone();
+    assert_ne!(second.seed, first.seed);
+    assert_eq!((&second.map, &second.players), (&first.map, &first.players));
+    assert!(setup(&harness)
+        .match_line
+        .contains(&second.seed.to_string()));
+    assert_plays_the_choices(&mut harness);
+}
+
+/// A client booted on a scenario file replays the file's seed, and can still reach the screen.
+#[test]
+fn a_scenario_match_keeps_its_seed_and_its_menu_leads_to_the_setup_screen() {
+    let mut harness = Harness::boot_scenario(ClientMode::Skirmish, SKIRMISH_SCENARIO);
+    assert_eq!(setup(&harness).phase(), SetupPhase::Closed);
+    let seed = definition(&harness).scenario.seed;
+    win(&mut harness);
+    let button = hud(&harness).play_again;
+    press(&mut harness, button);
+    harness.pause();
+    assert_eq!(definition(&harness).scenario.seed, seed);
+
+    // The menu opens over a running match, closes, and leaves it only when told to.
+    let generation = session(&harness).commands.generation();
+    let button = hud(&harness).menu;
+    press(&mut harness, button);
+    harness.step(2);
+    assert!(hud(&harness).menu_window.is_some());
+    let button = hud(&harness).menu_close;
+    press(&mut harness, button);
+    harness.step(1);
+    assert!(hud(&harness).menu_window.is_none());
+    assert_eq!(session(&harness).commands.generation(), generation);
+    assert!(session(&harness).world().is_some());
+
+    let button = hud(&harness).menu;
+    press(&mut harness, button);
+    harness.step(2);
+    let button = hud(&harness).menu_setup;
+    press(&mut harness, button);
+    harness.step(2);
+    assert_in_setup(&mut harness);
+
+    start(&mut harness);
+    assert_plays_the_choices(&mut harness);
+}
+
+/// An assets root linking every shipped entry but `maps/`, which the caller fills.
+#[cfg(unix)]
+fn root_with_own_maps() -> tempfile::TempDir {
+    let root = tempfile::tempdir().expect("temporary root");
+    for entry in std::fs::read_dir(assets()).expect("shipped root") {
+        let entry = entry.expect("shipped root entry");
+        if entry.file_name() != "maps" {
+            std::os::unix::fs::symlink(entry.path(), root.path().join(entry.file_name()))
+                .expect("link to a shipped entry");
+        }
+    }
+    std::fs::create_dir(root.path().join("maps")).expect("map directory");
+    root
+}
+
+/// `map` with `extra` columns and rows repeated from its east and north edges. A layer's first
+/// row is the northmost, with the highest `y`, so every authored cell keeps its coordinates.
+#[cfg(unix)]
+fn widened(mut map: MapFile, extra: u32) -> MapFile {
+    map.width += extra;
+    map.height += extra;
+    for layer in [
+        &mut map.levels,
+        &mut map.terrain,
+        &mut map.ramps,
+        &mut map.flags,
+    ] {
+        for row in layer.iter_mut() {
+            let edge = row.chars().last().unwrap();
+            row.extend(std::iter::repeat_n(edge, extra as usize));
+        }
+        let edge = layer.first().unwrap().clone();
+        layer.splice(0..0, std::iter::repeat_n(edge, extra as usize));
+    }
+    map
+}
+
+#[cfg(unix)]
+#[test]
+fn invalid_maps_are_explained_and_the_next_match_can_be_on_a_larger_map() {
+    let root = root_with_own_maps();
+    let maps = root.path().join("maps");
+    let write = |name: &str, map: &MapFile| {
+        std::fs::write(maps.join(name), map.to_ron_string().unwrap()).unwrap();
+    };
+    let shipped = definition_map();
+    write("a_small.scmap.ron", &shipped);
+    write("b_large.scmap.ron", &widened(shipped.clone(), 24));
+    let mut unthemed = shipped;
+    unthemed.metadata.theme = "no_such_theme".into();
+    write("c_unthemed.scmap.ron", &unthemed);
+    std::fs::write(maps.join("d_broken.scmap.ron"), "(").unwrap();
+
+    let mut harness = Harness::boot_setup(root.path());
+    assert_eq!(setup(&harness).content.maps.len(), 3);
+    let problems = &setup(&harness).content.problems;
+    assert!(
+        matches!(&problems[..], [one] if one.contains("d_broken")),
+        "{problems:?}"
+    );
+    assert!(controls(&harness).problems.is_some(), "and shown");
+
+    // The unknown theme is only found when the match is built: the screen stays and says so.
+    choose(&mut harness, 0, 1, 2);
+    start(&mut harness);
+    assert_in_setup(&mut harness);
+    let failure = setup(&harness).failure.clone().expect("a reason");
+    assert!(failure.contains("no_such_theme"), "{failure}");
+    assert!(controls(&harness).failure.is_some(), "and shown");
+
+    choose(&mut harness, 0, 1, 0);
+    start(&mut harness);
+    assert_plays_the_choices(&mut harness);
+    assert_eq!(setup(&harness).failure, None);
+    let small = harness.world().map.width();
+
+    let button = hud(&harness).menu;
+    press(&mut harness, button);
+    harness.step(2);
+    let button = hud(&harness).menu_setup;
+    press(&mut harness, button);
+    harness.step(2);
+    choose(&mut harness, 1, 0, 1);
+    start(&mut harness);
+    assert_plays_the_choices(&mut harness);
+    assert_eq!(harness.world().map.width(), small + 24);
+}
+
+/// The map of the shipped skirmish.
+#[cfg(unix)]
+fn definition_map() -> MapFile {
+    let definition = BattleDefinition::load(&assets(), Path::new(SKIRMISH_SCENARIO)).unwrap();
+    MapFile::load(&assets().join(definition.scenario.map)).unwrap()
+}
