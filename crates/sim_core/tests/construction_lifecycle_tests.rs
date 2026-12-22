@@ -486,6 +486,39 @@ fn the_next_building_does_not_take_the_builder_off_the_last() -> TestResult {
     Ok(())
 }
 
+/// A builder inside a ring of friends that hold their position cannot step off its own site: it
+/// gives the order up with a message, as it does when others stand on the site, instead of
+/// shuffling there for ever.
+#[test]
+fn a_builder_hemmed_in_on_its_own_site_gives_up() -> TestResult {
+    let (mut world, worker, dome) = fixture()?;
+    let kind = builder_type(&world)?;
+    let mut ring = Vec::new();
+    for (x, y) in [
+        (11, 11),
+        (12, 11),
+        (13, 11),
+        (11, 12),
+        (13, 12),
+        (11, 13),
+        (12, 13),
+        (13, 13),
+    ] {
+        ring.push(world.spawn_unit(kind, ME, at(x, y))?);
+    }
+    order(&mut world, ME, ring, UnitOrder::HoldPosition);
+    order(&mut world, ME, vec![worker], build(dome, 12, 12));
+    let mut events = Vec::new();
+    for _ in 0..400 {
+        idle(&mut world, 1);
+        events.extend(world.drain_task_events().map(|event| event.kind));
+    }
+    assert_eq!(foundation_of(&world, dome), None);
+    assert_eq!(events, [TaskEventKind::SiteObstructed]);
+    assert!(world.entities[&worker].order_queue.is_empty());
+    Ok(())
+}
+
 #[test]
 fn a_task_event_names_its_owner_and_drains_once() -> TestResult {
     let (mut world, worker, dome) = fixture()?;
