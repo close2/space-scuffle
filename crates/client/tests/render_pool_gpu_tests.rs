@@ -360,6 +360,9 @@ fn run_child(fresh: bool) {
         .collect();
     select(&mut harness, arrivals.iter().copied());
     run_ticks(&mut harness, 1);
+    // An arrival of a faction the battle did not start with has its atlas read only now, and the
+    // two children must not differ in whether it has landed.
+    harness.finish_media();
     let after = harness.app.world().resource::<RenderEntityMap>().stats();
     capture(&mut harness, &directory, SHOTS[2]);
     let footprints = arrivals
