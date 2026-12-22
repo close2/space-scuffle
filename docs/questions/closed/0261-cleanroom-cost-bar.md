@@ -6,10 +6,10 @@
 
 ## Question
 
-The clean-room movement design ([Q0260](../closed/0260-cleanroom-movement.md)) is ported to Rust as a new pipeline,
+The clean-room movement design ([Q0260](0260-cleanroom-movement.md)) is ported to Rust as a new pipeline,
 `Cleanroom`, beside today's `Horizon`, and becomes the default in the plan's WP-C8 once its bars pass. Charter §3.1
 requires every throughput scenario (`cargo bench -p sim_core --bench throughput`) to run at least in real time,
-25 ticks per second. The earlier contact solver had an owner bar on top ([Q0093](../closed/0093-contact-solver-cost-bar.md) (c): at most +60 %
+25 ticks per second. The earlier contact solver had an owner bar on top ([Q0093](0093-contact-solver-cost-bar.md) (c): at most +60 %
 instructions over the pipeline it replaced and at least 50 ticks per second). The design estimates 1.6–2.8 ms per
 tick at 400 units plus 0.2–0.4 ms for the melee engagement field (its §8), i.e. comfortably faster than real time,
 but it adds route fields that the current pipeline does not build.
@@ -37,3 +37,9 @@ round. A structure placed in an army's path (the wall-distance rebuild of A14-7)
 tick budget; the default (a) does not bound such single-tick spikes.
 
 Deferred (owner, 2026-12-21): put it on the to-do list (`docs/milestone.md`, "Later") and do not look at it now. The open items are the 64², 12-spawner row at 1.44× `Horizon`'s instructions and the single-tick spike when a structure is placed in an army's path (71–117 ms on 128², 230–248 ms on 256², against a 40 ms tick).
+
+## Resolution
+
+Carried out (2026-12-22): the charter floor is the only bar; every row met it at the switch (lowest 36 ticks per second,
+`DESIGN.md` §5). The comparison with `Horizon` ended with that code's deletion (WP-C10), and the two costs the owner
+deferred are in [`docs/milestone.md`](../../milestone.md), "Later". Branch `horizon-removal`.

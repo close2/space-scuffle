@@ -12,11 +12,11 @@
 //! ([`SimWorld::defers_unfaced_teleport`], Amendment 1).
 //!
 //! # How it fits
-//! A child of [`super`], the locomotion module. The movement phase's three places that start a
-//! cast in range (`start_cast`, reached by the walking `CastAbility` arm and by `switch_motion`,
-//! and `anchored_front_cast`) ask [`cast_facing`] with the hull budget the motion commit will
+//! A child of [`super`], the locomotion module. The places of [`super::shared_gates`] that start
+//! a cast in range (`start_cast`, reached by `cast_motion` and `switch_motion`, and
+//! `anchored_front_cast`) ask [`cast_facing`] with the hull budget the motion commit will
 //! spend this tick, so the heading the gate predicts is the heading the commit makes (P-7). A
-//! caster that does not yet face commits its stand or glide with the bearing as its heading and
+//! caster that does not yet face stands or glides with the bearing as its heading and
 //! keeps the order at the front; one that faces after the turn casts on the same tick, its
 //! halting turn applied just before the attempt. Admission (`admit_cast`) never reads the heading.
 //!
@@ -63,15 +63,11 @@ pub(super) fn cast_facing(heading: SimAngle, facing: CastFacing, budget: u16) ->
     (after, within(after))
 }
 
-/// The hull budget a caster's motion commit spends this tick, binary units: the moving rate
-/// `turn_rate` when the committed position differs from where the caster stands, else what is
-/// left of this tick's budget (`MotionProposal::commit`, plan `2026-11-05-turn-before-move` D-10).
-pub(super) fn commit_budget(entry: MotionEntry, actor: &Entity, position: SimVec2) -> u16 {
-    if position == actor.position {
-        actor.hull_turn_budget
-    } else {
-        entry.turn_rate
-    }
+/// The hull budget a caster ending its tick at `glide` (`None`: where it stands) spends this
+/// tick, binary units: the moving rate `turn_rate` when it glides, else what is left of this
+/// tick's budget (plan `2026-11-05-turn-before-move` D-10).
+pub(super) fn glide_budget(entry: MotionEntry, actor: &Entity, glide: Option<SimVec2>) -> u16 {
+    glide.map_or(actor.hull_turn_budget, |_| entry.turn_rate)
 }
 
 impl SimWorld {

@@ -5,7 +5,8 @@
 //! - 4-phase weapon state machines with animation backswing cancellation.
 //! - Independent turret tracking decoupled from hull navigation.
 //! - Shield absorption, armor reduction, spillover damage, and 10-second shield regen delays.
-//! - Local steering with Boid separation, concave firing arc sliding, and push priority yielding.
+//! - Movement in five layers (`movement::cleanroom`): intent, routes, steering, contact and
+//!   terrain clamp.
 //! - Dynamic cliff-aware line-of-sight target acquisition.
 //!
 //! ## Invariants Maintained:
@@ -38,7 +39,7 @@ pub mod player_view;
 pub mod power;
 pub mod production;
 pub mod scenario;
-pub mod steering;
+pub mod spatial_hash;
 pub(crate) mod target_acquisition;
 pub mod tech_tree;
 pub mod transport;
@@ -56,15 +57,11 @@ pub use combat::{
 };
 pub use entity::{
     stance_cloak, ActiveBuff, ActiveProjectile, BarrierState, Cargo, Entity, LastSeen,
-    MovementMemory, PendingLine, PendingLineView, PendingStrikes, SlotClaim, StrikeMagazineState,
-    ThrowDraw, UnitTask, UnloadHere, WeaponPhase,
+    MovementMemory, PendingLine, PendingLineView, PendingStrikes, StrikeMagazineState, ThrowDraw,
+    UnitTask, UnloadHere, WeaponPhase,
 };
 pub use error::{CollisionClassLayersFault, CollisionClassNameFault, SimCoreError, SimResult};
-pub use steering::{
-    check_cluster_arrival, compute_concave_arc_steering, compute_push_displacement,
-    compute_unified_local_steering, resolve_push_interaction, FollowRest, PushEntityParams,
-    SpatialHashGrid, SteeringObstacle, GRID_HEIGHT, GRID_WIDTH, SPATIAL_CELL_SIZE,
-};
+pub use spatial_hash::{SpatialHashGrid, GRID_HEIGHT, GRID_WIDTH, SPATIAL_CELL_SIZE};
 pub use tech_tree::TechTreeValidator;
 pub use upgrades::{
     CastRangeUnlock, ModeTimingUnlock, MorphTimingUnlock, UpgradeCatalog, UpgradeDef, UpgradeId,
@@ -120,22 +117,8 @@ pub(crate) mod test_support {
             .expect("invariant: unit-test maps place their resource nodes where they fit")
     }
 
-    /// [`world`] under the retired `Horizon` pipeline, for the tests of its own code.
-    pub(crate) fn horizon_world(map: sim_map::SimMap, seed: u64) -> SimWorld {
-        let mut world = world(map, seed);
-        let rules = world.catalog.movement_rules();
-        let horizon = rules
-            .with_contact(crate::catalog::ContactRules {
-                pipeline: crate::catalog::MovementPipeline::Horizon,
-                ..rules.contact()
-            })
-            .expect("invariant: the shipped contact rules hold under Horizon");
-        world.catalog.set_movement_rules(horizon);
-        world
-    }
-
     /// A mobile archetype armed only against the air, and a mobile ground archetype, picked
-    /// from the shipped catalog by capability (Horizon plan Amendment 36's reader tests).
+    /// from the shipped catalog by capability (the weapon-plane tests).
     pub(crate) fn air_only_and_ground_kinds(
         world: &SimWorld,
     ) -> (sim_types::UnitTypeId, sim_types::UnitTypeId) {

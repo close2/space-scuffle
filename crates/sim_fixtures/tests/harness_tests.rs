@@ -561,12 +561,11 @@ fn enemy_moved_by_others_ignores_the_enemys_own_step() -> TestResult {
         !verdict.hard && verdict.failed.contains(&"enemy_moved"),
         "{verdict:?}"
     );
-    // The pure rule: a unit standing still at the tick start with no proposed step counts all
-    // its displacement; one that proposed a step, or was walking, counts none.
-    assert!((moved_by_others(true, None, (0.3, 0.4)) - 0.5).abs() < 1e-12);
-    assert!((moved_by_others(true, Some((0.0, 0.0)), (0.3, 0.4)) - 0.5).abs() < 1e-12);
-    assert!(moved_by_others(true, Some((0.1, 0.0)), (0.3, 0.4)).abs() < 1e-12);
-    assert!(moved_by_others(false, None, (0.3, 0.4)).abs() < 1e-12);
+    // The pure rule: a unit standing still at the tick start with no step of its own
+    // counts all its displacement; one that stepped, or was walking, counts none.
+    assert!((moved_by_others(true, (0.0, 0.0), (0.3, 0.4)) - 0.5).abs() < 1e-12);
+    assert!(moved_by_others(true, (0.1, 0.0), (0.3, 0.4)).abs() < 1e-12);
+    assert!(moved_by_others(false, (0.0, 0.0), (0.3, 0.4)).abs() < 1e-12);
     Ok(())
 }
 
@@ -986,112 +985,6 @@ fn the_permutation_mode_finds_nothing_at_offset_zero() -> TestResult {
     let text = sim_fixtures::harness::permutation_csv(&rows);
     assert!(text.starts_with(PermutationRow::HEADER), "{text}");
     assert_eq!(parse_csv(&text).len(), 2);
-    Ok(())
-}
-
-/// The crowd-cap selector of plan `2026-11-27-gated-movement` `WP0b` (arm R: `Solver` with
-/// C-3′'s cap at 151): it sets `contact.crowd_iterations` and no other rule, reaches the worlds
-/// the harness builds, and is refused, as the catalog refuses it, outside
-/// `iterations ..= 1000`.
-#[test]
-fn the_crowd_cap_selector_sets_the_cap_and_nothing_else() -> TestResult {
-    use sim_core::catalog::{ContactRules, MovementPipeline};
-    let shipped = RunOptions::default();
-    let r = RunOptions::with_pipeline(MovementPipeline::Solver)?.with_crowd_iterations(151)?;
-    assert_eq!(r.rules.contact().crowd_iterations, 151);
-    assert_eq!(
-        r.rules.contact(),
-        ContactRules {
-            crowd_iterations: 151,
-            pipeline: MovementPipeline::Solver,
-            ..shipped.rules.contact()
-        }
-    );
-    assert_eq!(r.order_rotation, shipped.order_rotation);
-    let scene = generate(Family::Gap, 1, false);
-    let (world, _) = build_world(&scene, &r)?;
-    assert_eq!(
-        world.catalog.movement_rules().contact().crowd_iterations,
-        151
-    );
-    let iterations = u16::from(shipped.rules.contact().iterations);
-    assert!(shipped.with_crowd_iterations(iterations - 1).is_err());
-    assert!(shipped.with_crowd_iterations(1001).is_err());
-    Ok(())
-}
-
-/// The shipped cap through the selector is the shipped rules (`MovementPipeline::Horizon`)
-/// exactly, so a run with it is byte-identical to a run without it while staying within
-/// `Horizon`'s adaptive C-3′ ceiling (`96` iterations, `SOLVER_HORIZON_CROWD_ITERATIONS`); and
-/// under `MovementPipeline::Solver` (arm R of plan `2026-11-27-gated-movement` §6.1),
-/// `crowd_iterations == iterations` bounds the solve to `iterations` while raising C-3′'s cap
-/// extends the solve where a crowd presses (seed 2).
-#[test]
-fn the_shipped_crowd_cap_plays_identically_and_a_raised_cap_extends_the_solve() -> TestResult {
-    use sim_core::catalog::MovementPipeline;
-    let shipped = RunOptions::default();
-    let same = shipped.with_crowd_iterations(shipped.rules.contact().crowd_iterations)?;
-    assert_eq!(same, shipped);
-    let plain = run_range(Family::Gap, (2, 1), false, 1, &shipped)?;
-    assert_eq!(run_range(Family::Gap, (2, 1), false, 1, &same)?, plain);
-
-    let solver = RunOptions::with_pipeline(MovementPipeline::Solver)?;
-    let solver_plain = run_range(Family::Gap, (2, 1), false, 1, &solver)?;
-    let raised = run_range(
-        Family::Gap,
-        (2, 1),
-        false,
-        1,
-        &solver.with_crowd_iterations(151)?,
-    )?;
-    let longest = |text: &str| -> usize {
-        parse_csv(text)
-            .iter()
-            .filter_map(|row| row.get("iteration_ticks"))
-            .map(|cell| cell.split('/').count())
-            .max()
-            .unwrap_or(0)
-    };
-    let cap = usize::from(shipped.rules.contact().iterations);
-    let horizon_crowd_cap = 96_usize;
-    assert!(longest(&plain) <= horizon_crowd_cap + 1, "shipped: {plain}");
-    assert!(
-        longest(&solver_plain) <= cap + 1,
-        "solver plain: {solver_plain}"
-    );
-    assert!(longest(&raised) > cap + 1, "raised: {raised}");
-    Ok(())
-}
-
-/// `--crowd-iterations` and `--pipeline horizon` parse into the play command, and a non-numeric
-/// cap is refused.
-#[test]
-fn the_command_line_takes_a_crowd_cap() -> TestResult {
-    use sim_core::catalog::MovementPipeline;
-    use sim_fixtures::harness::cli::{parse, Command, PipelineArg};
-    let args = |text: &str| text.split(' ').map(str::to_owned).collect::<Vec<_>>();
-    match parse(&args(
-        "--family arc --from 3 --count 2 --pipeline solver --crowd-iterations 151 --out a.csv",
-    ))? {
-        Command::Play {
-            crowd_iterations,
-            range,
-            ..
-        } => assert_eq!((crowd_iterations, range), (Some(151), (3, 2))),
-        Command::Aggregate(_) | Command::Cleanroom { .. } => return Err("a play command".into()),
-    }
-    match parse(&args("--family arc --pipeline horizon --out a.csv"))? {
-        Command::Play {
-            pipeline,
-            crowd_iterations,
-            ..
-        } => assert_eq!(
-            (pipeline, crowd_iterations),
-            (Some(PipelineArg::Built(MovementPipeline::Horizon)), None)
-        ),
-        Command::Aggregate(_) | Command::Cleanroom { .. } => return Err("a play command".into()),
-    }
-    assert!(parse(&args("--family arc --crowd-iterations many --out a.csv")).is_err());
     Ok(())
 }
 

@@ -19,7 +19,7 @@
 //! The binary is `crates/sim_core/examples/movement_harness.rs`, a thin `main` over [`cli`]. The
 //! harness is test support: it builds worlds from the shipped catalogs embedded in this crate, or
 //! from scratch archetypes, and never changes the simulation. [`RunOptions::rules`] carries the
-//! movement rules a run plays under, so one binary measures every pipeline the rules select.
+//! movement rules a run plays under.
 //!
 //! # Invariants
 //! - A scene's row is a function of `(family, seed, relabel, rules, rotation)`: rows do not depend
@@ -43,7 +43,7 @@ pub use permutation::{permutation_csv, permutation_range, PermutationRow};
 use corpus::{Cue, CueOrder, Lattice, Role, Scenario};
 use metrics::known::KnownMeter;
 use metrics::{ScenarioMeter, ScenarioRow};
-use sim_core::catalog::{MovementPipeline, MovementRules};
+use sim_core::catalog::MovementRules;
 use sim_core::{SimWorld, UnitCatalog};
 use sim_map::{CellFlags, CliffLevel, GameMap, MapCell, ResourceNode};
 use sim_types::{
@@ -217,48 +217,6 @@ impl Default for RunOptions {
             cleanroom_locomotion: false,
             cleanroom_terrain_split: false,
         }
-    }
-}
-
-impl RunOptions {
-    /// The shipped rules with the contact pipeline `pipeline`.
-    ///
-    /// # Errors
-    /// [`HarnessError::Usage`] when the shipped contact rules are invalid.
-    pub fn with_pipeline(pipeline: MovementPipeline) -> Result<Self, HarnessError> {
-        let shipped = shipped_rules();
-        let contact = sim_core::catalog::ContactRules {
-            pipeline,
-            ..shipped.contact()
-        };
-        let rules = shipped
-            .with_contact(contact)
-            .map_err(|e| HarnessError::Usage(e.to_string()))?;
-        Ok(Self {
-            rules,
-            ..Self::default()
-        })
-    }
-
-    /// These options with C-3′'s crowd cap (`contact.crowd_iterations`, plan
-    /// `2026-11-26-friend-crowd-overlap` §4.1) set to `cap` averaged iterations per tick; every
-    /// other rule is kept. The arm R of plan `2026-11-27-gated-movement` §6.1 is `Solver` with
-    /// `cap` 151. A cap equal to the rules' `iterations` is the extension switched off, which is
-    /// the shipped value, so the shipped cap plays exactly as [`RunOptions::default`].
-    ///
-    /// # Errors
-    /// [`HarnessError::Usage`] when the contact rules refuse `cap` (below `iterations`, or above
-    /// the validation's ceiling).
-    pub fn with_crowd_iterations(self, cap: u16) -> Result<Self, HarnessError> {
-        let contact = sim_core::catalog::ContactRules {
-            crowd_iterations: cap,
-            ..self.rules.contact()
-        };
-        let rules = self
-            .rules
-            .with_contact(contact)
-            .map_err(|e| HarnessError::Usage(e.to_string()))?;
-        Ok(Self { rules, ..self })
     }
 }
 
@@ -608,7 +566,6 @@ pub fn run_scenario(
     for _ in 0..scenario.ticks {
         play.step();
         meter.add_diagnostics(play.world.drain_diagnostics().count());
-        meter.add_iterations(play.world.contact_iterations());
         meter.observe(&play.world);
         if let Some(known) = known.as_mut() {
             known.observe(&play.world);
@@ -675,67 +632,25 @@ pub mod cli {
     //! ```text
     //! movement_harness --family gap --from 1 --count 1000 [--relabel] [--jobs 4] --out gap.csv
     //! movement_harness --family gap --from 1 --count 1000 --permute 7 --out gap-permute.csv
-    //! movement_harness --family gap --from 1 --count 1000 --pipeline solver \
-    //!     --crowd-iterations 151 --out r/gap.csv
     //! movement_harness --aggregate today=<dir> [label=<dir> ...]
-    //! movement_harness --cleanroom dev|tricky|big|held|p23 [--seed 20261219] [--pipeline horizon] \
-    //!     [--jobs 4] [--loco catalog|off] [--tr-split on|off] [--test-seed-once <commit>] \
+    //! movement_harness --cleanroom dev|tricky|big|held|p23 [--seed 20261219] [--jobs 4] \
+    //!     [--loco catalog|off] [--tr-split on|off] [--test-seed-once <commit>] \
     //!     --out cleanroom-dev.txt
     //! ```
     //! The first form plays one family's range and writes its CSV; the second plays each scene
     //! twice, the second time with the processing order rotated by the offset (plan
-    //! `2026-11-27-gated-movement`'s permutation mode), and writes where the plays part; the
-    //! third sets C-3′'s crowd cap on top of the chosen pipeline (that plan's arm R); the last
-    //! prints §5's tables of the runs in the directories and the verdicts of every run after
-    //! the first against it. `--cleanroom` plays a clean-room scene set (plan
-    //! `2026-12-20-cleanroom-movement` §9.3: development, adversarial, or the validation draws of
-    //! a seed, or `p23`: the P-2 / P-3 cases) and writes each case's line and `run.js`'s family
-    //! summary. `--pipeline cleanroom` plays the clean-room pipeline (built by WP-C5); `--loco
-    //! catalog` and `--tr-split on` are the P-3 and P-2 arms (WP-C6); `--test-seed-once` admits a
-    //! pre-registered test-tier seed for its one run on the frozen commit it names.
+    //! `2026-11-27-gated-movement`'s permutation mode), and writes where the plays part; `--aggregate` prints §5's tables
+    //! of the runs in the directories and the verdicts of every run after the first against it.
+    //! `--cleanroom` plays a clean-room scene set (plan `2026-12-20-cleanroom-movement` §9.3:
+    //! development, adversarial, or the validation draws of a seed, or `p23`: the P-2 / P-3 cases)
+    //! and writes each case's line and `run.js`'s family summary; `--loco catalog` and
+    //! `--tr-split on` are the P-3 and P-2 arms (WP-C6); `--test-seed-once` admits a pre-registered
+    //! test-tier seed for its one run on the frozen commit it names.
 
     use super::cleanroom::{self, run as clean_run, sets};
     use super::{permutation, report, run_range, Family, HarnessError, RunOptions};
-    use sim_core::catalog::MovementPipeline;
     use std::fmt::Write as _;
     use std::path::PathBuf;
-
-    /// The pipeline a run asks for.
-    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-    pub enum PipelineArg {
-        /// A built pipeline (`Cleanroom` since plan `2026-12-20-cleanroom-movement` WP-C5).
-        Built(MovementPipeline),
-    }
-
-    impl PipelineArg {
-        /// Parses a `--pipeline` value.
-        ///
-        /// # Errors
-        /// [`HarnessError::Usage`] for an unknown name.
-        pub fn parse(value: &str) -> Result<Self, HarnessError> {
-            Ok(match value {
-                "legacy" => Self::Built(MovementPipeline::Legacy),
-                "solver" => Self::Built(MovementPipeline::Solver),
-                "horizon" => Self::Built(MovementPipeline::Horizon),
-                "cleanroom" => Self::Built(MovementPipeline::Cleanroom),
-                _ => {
-                    return Err(HarnessError::Usage(
-                        "--pipeline legacy|solver|horizon|cleanroom".to_owned(),
-                    ))
-                }
-            })
-        }
-
-        /// The run options of this pipeline.
-        ///
-        /// # Errors
-        /// The shipped rules' refusal of the pipeline ([`HarnessError::Usage`]).
-        pub fn options(self) -> Result<RunOptions, HarnessError> {
-            match self {
-                Self::Built(pipeline) => RunOptions::with_pipeline(pipeline),
-            }
-        }
-    }
 
     /// A clean-room scene set.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -753,8 +668,8 @@ pub mod cli {
         /// The flyer and cliff scenes of plan Amendment 18 (f) ([`sets::movers`]), with their
         /// spawn seed when one is given (the test seed's once-only run).
         Movers(Option<u64>),
-        /// The ten order scenes of plan Amendment 19 (e) on the shipped catalog, each under
-        /// `Cleanroom` and `Horizon` ([`cleanroom::orders`]); `--pipeline` is not read.
+        /// The ten order scenes of plan Amendment 19 (e) on the shipped catalog
+        /// ([`cleanroom::orders`]).
         Orders,
     }
 
@@ -773,13 +688,8 @@ pub mod cli {
             jobs: usize,
             /// Where to write the CSV.
             out: PathBuf,
-            /// The contact pipeline to play under; the shipped one when `None`.
-            pipeline: Option<PipelineArg>,
             /// The permutation mode's rotation offset; `None` plays the scenes once.
             permute: Option<u32>,
-            /// C-3′'s crowd cap (`contact.crowd_iterations`) to play under; the chosen rules'
-            /// own when `None`.
-            crowd_iterations: Option<u16>,
         },
         /// Aggregate run directories, each `label=dir`.
         Aggregate(Vec<(String, PathBuf)>),
@@ -787,8 +697,6 @@ pub mod cli {
         Cleanroom {
             /// The set.
             set: CleanSet,
-            /// The pipeline; the shipped one when `None`.
-            pipeline: Option<PipelineArg>,
             /// Worker threads.
             jobs: usize,
             /// Where to write the lines and summary.
@@ -803,7 +711,7 @@ pub mod cli {
     /// Parses `--cleanroom <set> ...` (`args` after the flag's value).
     fn parse_cleanroom(set: &str, rest: &[String]) -> Result<Command, HarnessError> {
         let usage = |what: &str| HarnessError::Usage(what.to_owned());
-        let (mut seed, mut pipeline, mut jobs, mut out) = (sets::VALIDATION_SEED, None, 1, None);
+        let (mut seed, mut jobs, mut out) = (sets::VALIDATION_SEED, 1, None);
         let mut seed_given = false;
         let (mut locomotion, mut terrain_split, mut test_once) = (false, false, None);
         let mut iter = rest.iter();
@@ -816,7 +724,6 @@ pub mod cli {
                     seed = value.parse().map_err(|_| usage("--seed takes a seed"))?;
                     seed_given = true;
                 }
-                "--pipeline" => pipeline = Some(PipelineArg::parse(value)?),
                 "--jobs" => jobs = value.parse().map_err(|_| usage("--jobs takes a number"))?,
                 "--out" => out = Some(PathBuf::from(value)),
                 "--loco" => {
@@ -869,7 +776,6 @@ pub mod cli {
             };
         Ok(Command::Cleanroom {
             set,
-            pipeline,
             jobs,
             out: out.ok_or_else(|| usage("--out <file>"))?,
             locomotion,
@@ -905,7 +811,7 @@ pub mod cli {
         }
         let (mut family, mut from, mut count, mut relabel, mut jobs, mut out) =
             (None, 1_u64, 1_u64, false, 1_usize, None);
-        let (mut pipeline, mut permute, mut crowd_iterations) = (None, None, None);
+        let mut permute = None;
         let mut iter = args.iter();
         while let Some(flag) = iter.next() {
             let mut value = || {
@@ -935,14 +841,6 @@ pub mod cli {
                             .map_err(|_| usage("--permute takes an offset"))?,
                     );
                 }
-                "--pipeline" => pipeline = Some(PipelineArg::parse(&value()?)?),
-                "--crowd-iterations" => {
-                    crowd_iterations = Some(
-                        value()?
-                            .parse()
-                            .map_err(|_| usage("--crowd-iterations takes a cap"))?,
-                    );
-                }
                 other => return Err(usage(&format!("unknown argument {other}"))),
             }
         }
@@ -957,9 +855,7 @@ pub mod cli {
             relabel,
             jobs,
             out: out.ok_or_else(|| usage("--out <file.csv>"))?,
-            pipeline,
             permute,
-            crowd_iterations,
         })
     }
 
@@ -1014,9 +910,8 @@ pub mod cli {
         Ok(text)
     }
 
-    /// The report of the `movers` set (plan Amendment 18 (f)): each case's line under the chosen
-    /// options and under `Horizon` with the same arms (information, and M-3's reference), then
-    /// the verdict of criteria M-1 to M-7 ([`cleanroom::movers::verdict`]).
+    /// The report of the `movers` set (plan Amendment 18 (f)): each case's line, then the verdict
+    /// of criteria M-1 to M-7 ([`cleanroom::movers::verdict`]).
     ///
     /// # Errors
     /// Any [`HarnessError`] of the set's scenes.
@@ -1025,22 +920,13 @@ pub mod cli {
         jobs: usize,
         options: &RunOptions,
     ) -> Result<String, HarnessError> {
-        let horizon = RunOptions {
-            cleanroom_locomotion: options.cleanroom_locomotion,
-            cleanroom_terrain_split: options.cleanroom_terrain_split,
-            ..RunOptions::with_pipeline(MovementPipeline::Horizon)?
-        };
-        let chosen = cleanroom::run_set(cases, jobs, options)?;
-        let shipped = cleanroom::run_set(cases, jobs, &horizon)?;
+        let results = cleanroom::run_set(cases, jobs, options)?;
         let mut text = String::new();
-        for (label, results) in [("chosen", &chosen), ("horizon", &shipped)] {
-            let _ = writeln!(text, "## {label}");
-            for r in results {
-                let _ = writeln!(text, "{:<17} {}\n    {}", r.name, r.params, r.line());
-            }
+        for r in &results {
+            let _ = writeln!(text, "{:<17} {}\n    {}", r.name, r.params, r.line());
         }
         text.push_str("\n## verdict (plan Amendment 18 (f))\n");
-        for line in cleanroom::movers::verdict(&chosen, &shipped) {
+        for line in cleanroom::movers::verdict(&results) {
             text.push_str(&line);
             text.push('\n');
         }
@@ -1059,23 +945,13 @@ pub mod cli {
                 relabel,
                 jobs,
                 out,
-                pipeline,
                 permute,
-                crowd_iterations,
             } => {
-                let piped = match pipeline {
-                    Some(pipeline) => pipeline.options()?,
-                    None => *options,
-                };
-                let chosen = match crowd_iterations {
-                    Some(cap) => piped.with_crowd_iterations(*cap)?,
-                    None => piped,
-                };
                 let text = match permute {
                     Some(offset) => permutation::permutation_csv(&permutation::permutation_range(
-                        *family, *range, *offset, *jobs, &chosen,
+                        *family, *range, *offset, *jobs, options,
                     )?),
-                    None => run_range(*family, *range, *relabel, *jobs, &chosen)?,
+                    None => run_range(*family, *range, *relabel, *jobs, options)?,
                 };
                 std::fs::write(out, &text)
                     .map_err(|e| HarnessError::Io(format!("{}: {e}", out.display())))?;
@@ -1088,20 +964,15 @@ pub mod cli {
             }
             Command::Cleanroom {
                 set,
-                pipeline,
                 jobs,
                 out,
                 locomotion,
                 terrain_split,
             } => {
-                let chosen = match pipeline {
-                    Some(pipeline) => pipeline.options()?,
-                    None => *options,
-                };
                 let chosen = RunOptions {
                     cleanroom_locomotion: *locomotion,
                     cleanroom_terrain_split: *terrain_split,
-                    ..chosen
+                    ..*options
                 };
                 let text = cleanroom_report(*set, *jobs, &chosen)?;
                 std::fs::write(out, &text)

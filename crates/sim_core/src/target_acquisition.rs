@@ -30,11 +30,9 @@
 //!    priority) is in scan range; once the target is lost or out of reach, the unit takes the
 //!    best candidate by the whole key; among equals, the archetype's tie-break decides (closest,
 //!    least turning, or closest to the previous target).
-//!    Under `MovementPipeline::Horizon` an automatic chase that is not in reach, with a weapon
-//!    against its target that is not a melee weapon, keeps its target until a candidate enters
-//!    weapon reach, the target is lost, or the target leaves the reach it was in (rule `D-H11′`,
-//!    plan `2026-11-28-unified-crowd-horizon` Amendment 28; [`SimWorld::keeps_non_melee_chase`]):
-//!    `StarCraft` II 5.0.14's scan range bounds acquisition, not the chase.
+//!    An automatic chase of a target out of reach is steadier
+//!    ([`SimWorld::keeps_chase`]): a melee chase keeps its target, whose place on the ring its
+//!    movement chooses, and any other re-picks on its retarget clock.
 //! 4. Damage from a unit's own side never causes retaliation, flight or alerts.
 //! 5. Scan range, like weapon reach, is measured between the two units' edges: the centre
 //!    distance minus both collision radii (`StarCraft` II `MinScanRange`, Q0057). A weapon
@@ -557,7 +555,6 @@ impl SimWorld {
                     victim.enqueue_order(UnitOrder::Move {
                         target: flee_target,
                     });
-                    victim.current_funnel_waypoints.clear();
                     victim.current_target = None;
                     victim.weapon_target = None;
                 }
@@ -582,9 +579,8 @@ impl SimWorld {
     /// `AttackMove`, or a Scan Move: `Follow` of kind `AcquireMove`), and a weapon of it can strike
     /// the attacker. `current_target` is not read: an attack puts its order in front, so a unit
     /// already attacking is not seeking, and `current_target` could name an attack that had
-    /// ended (B-295, now fixed), which `D-H7r`'s first predicate wrongly read as engaged. It is committed through [`Self::engage_remembering`], so an
-    /// attack-mover keeps its order behind the attack, which resumes when the attack ends, and
-    /// the Horizon pipeline's `left_target` bookkeeping applies.
+    /// ended (B-295, now fixed), which `D-H7r`'s first predicate wrongly read as engaged. An attack-mover keeps its order
+    /// behind the attack and resumes it when the attack ends.
     ///
     /// The victim's own response is the earlier one, unchanged: an idle or empty victim that may
     /// move and can strike the attacker takes the attack as its only order. A helpless victim's
@@ -603,12 +599,6 @@ impl SimWorld {
         }) else {
             return;
         };
-        let horizon = self
-            .catalog
-            .movement_rules()
-            .contact()
-            .pipeline
-            .runs_horizon();
         let call_radius_sq = SimScalar::from_i32(CALL_FOR_HELP_RADIUS_SQ);
         let mut answering = std::mem::take(&mut self.scratch_neighbors);
         answering.clear();
@@ -656,9 +646,8 @@ impl SimWorld {
                 });
                 unit.current_target = Some(attacker_id);
                 unit.weapon_target = None;
-                unit.current_funnel_waypoints.clear();
             } else {
-                Self::engage_remembering(unit, attacker_id, horizon);
+                Self::engage(unit, attacker_id);
             }
         }
         self.scratch_neighbors = answering;
@@ -745,16 +734,10 @@ impl SimWorld {
         self.scratch_neighbors = neighbors;
         self.scratch_targets = candidates;
 
-        let horizon = self
-            .catalog
-            .movement_rules()
-            .contact()
-            .pipeline
-            .runs_horizon();
         for &(unit_id, decision) in &acquisitions {
             if let Some(unit) = self.entities.get_mut(&unit_id) {
                 match decision {
-                    Acquisition::Engage(target) => Self::engage_remembering(unit, target, horizon),
+                    Acquisition::Engage(target) => Self::engage(unit, target),
                     Acquisition::ReleaseHoldTarget => unit.current_target = None,
                     Acquisition::AbandonAttack => {
                         unit.order_queue.pop_front();
@@ -1152,10 +1135,8 @@ impl SimWorld {
         };
         let in_reach = reachable_current.is_some();
         // A target the unit may no longer acquire by itself is no chase to keep.
-        let keeps_cleanroom = !current_excluded
-            && self.keeps_cleanroom_chase(entity, arch, engagement, in_reach, (best, scan.current));
-        if keeps_cleanroom
-            || self.keeps_non_melee_chase(entity, arch, engagement, in_reach, best.entity_id)
+        if !current_excluded
+            && self.keeps_chase(entity, arch, engagement, in_reach, (best, scan.current))
         {
             return None;
         }
@@ -1167,110 +1148,12 @@ impl SimWorld {
         if reachable_current.is_some() && !outranked {
             return None;
         }
-        // Under `MovementPipeline::Horizon`, an out-of-range automatic chase whose frontier slot
-        // is on its valid equal-rank target keeps it while `best`, not inside weapon reach, is
-        // the enemy the chase last left (`MovementMemory::left_target`); any other `best`
-        // replaces it as above (plan `2026-11-28-unified-crowd-horizon` Amendment 7, `D-H7e`).
-        if self
-            .catalog
-            .movement_rules()
-            .contact()
-            .pipeline
-            .runs_horizon()
-            && matches!(engagement, Engagement::Acquired(_))
-            && !outranked
-            && current.is_some_and(|cur| entity.movement.slot.is_some_and(|s| s.target == cur))
-            && entity.movement.left_target == Some(best.entity_id)
-            && self
-                .entities
-                .get(&best.entity_id)
-                .is_none_or(|cand| !self.reaches_from_here(entity, arch, cand))
-        {
-            return None;
-        }
         Some(Acquisition::Engage(best.entity_id))
     }
 
-    /// Whether `entity`'s automatic chase of its held target is kept against the scan's `best`
-    /// (rule `D-H11′`, plan `2026-11-28-unified-crowd-horizon` Amendment 28, §32.5: Amendment
-    /// 27's §31.7 scoped by the weapon's melee flag). It applies under
-    /// `MovementPipeline::Horizon` only, to an [`Engagement::Acquired`] chase whose target is not
-    /// in reach (`current_in_reach` is false: not reachable from where the unit stands) and whose
-    /// unit's weapon against that target is not a melee weapon (`WeaponSpec::melee` is false;
-    /// the weapon of the unit's stance against the target's present locomotion,
-    /// [`UnitArchetype::weapon_in_stance`]; a unit with no weapon against it is outside the
-    /// rule). Such a chase
-    /// keeps its target, whether or not the target is still a scan candidate and whatever
-    /// `best`'s rank, unless
-    /// 1. `best` is inside weapon reach from where the unit stands (a target enters the weapon
-    ///    range);
-    /// 2. the held target is lost: dead, gone, or failing the weapon's filters (not seen); the
-    ///    fog path ([`Self::without_candidate`]) and movement's leash (`abandon_pursuit`) are
-    ///    unchanged;
-    /// 3. the held target left reach: the pursuit stood in its weapon's band of it at the end of
-    ///    the previous tick (`MovementMemory::chase_in_reach`), so B-9's re-sort by the whole key
-    ///    applies, with `D-H7e`, as before the rule.
-    ///
-    /// Source, the keep (§31.5): in `StarCraft` II 5.0.14 no unit weapon the catalog models sets
-    /// `ContinuousScan` (only `PointDefenseLaser` and `BuildingShield` do), and without it a
-    /// weapon asks for a new target only when its target is dead or invalid, lost, out of the
-    /// range it was in, or when a candidate enters weapon range: scan range bounds acquisition,
-    /// not the chase. Source, the scope (§32.2): 5.0.14 marks every weapon that must touch its
-    /// target `Options Melee` (all of `Range` at most 1 that a playable unit uses, none longer),
-    /// which the catalog carries as `WeaponSpec::melee`; a melee chase keeps the re-pick and the
-    /// frontier's spill-over that wrap a full ring (§31.13 item 2). `Solver` and `Legacy`,
-    /// explicit attacks, holds and tracking are unchanged.
-    fn keeps_non_melee_chase(
-        &self,
-        entity: &Entity,
-        arch: &UnitArchetype,
-        engagement: Engagement,
-        current_in_reach: bool,
-        best: EntityId,
-    ) -> bool {
-        let Engagement::Acquired(current) = engagement else {
-            return false;
-        };
-        if current_in_reach
-            || entity.movement.chase_in_reach
-            || !self
-                .catalog
-                .movement_rules()
-                .contact()
-                .pipeline
-                .runs_horizon()
-        {
-            return false;
-        }
-        let Some(target) = self.entities.get(&current) else {
-            return false;
-        };
-        if !target.is_alive()
-            || !Self::passes_weapon_filters(target, &self.map, &self.vision_maps, entity.owner)
-        {
-            return false;
-        }
-        let non_melee = self
-            .catalog
-            .get(target.unit_type_id)
-            .ok()
-            .and_then(|target_arch| {
-                arch.weapon_in_stance(
-                    target.combat_plane(target_arch),
-                    entity.stance_weapons(arch),
-                )
-            })
-            .is_some_and(|weapon| !weapon.melee);
-        non_melee
-            && self
-                .entities
-                .get(&best)
-                .is_none_or(|candidate| !self.reaches_from_here(entity, arch, candidate))
-    }
-
-    /// Whether `entity`'s automatic chase keeps its held target against the scan's `best` under
-    /// `MovementPipeline::Cleanroom` (plan `2026-12-20-cleanroom-movement` WP-C7, Amendment 15;
-    /// CR-§3.2 "Retargeting until the first shot"). It applies to an [`Engagement::Acquired`]
+    /// Whether `entity`'s automatic chase keeps its held target against the scan's `best`
+    /// (plan `2026-12-20-cleanroom-movement` WP-C7, Amendment 15; CR-§3.2 "Retargeting until the
+    /// first shot"). It applies to an [`Engagement::Acquired`]
     /// chase of a unit that can walk whose target is alive, passes the weapon filters and is
     /// beyond its reach (not inside the weapon's minimum range). Such a chase
     /// switches to a candidate of a higher rank at once; otherwise a unit whose weapon against the
@@ -1278,7 +1161,7 @@ impl SimWorld {
     /// phase), and any other unit switches only on a tick its retarget clock is due
     /// (`CleanroomMemory::retarget_ticks` 0) and only to a candidate whose edge is at least the
     /// rules' `retarget_margin` nearer (centre to edge, as the prototype measures).
-    fn keeps_cleanroom_chase(
+    fn keeps_chase(
         &self,
         entity: &Entity,
         arch: &UnitArchetype,
@@ -1289,11 +1172,7 @@ impl SimWorld {
         let Engagement::Acquired(current) = engagement else {
             return false;
         };
-        let rules = self.catalog.movement_rules();
-        let Some(cleanroom) = rules.cleanroom() else {
-            return false;
-        };
-        if current_in_reach || !rules.contact().pipeline.runs_cleanroom() {
+        if current_in_reach {
             return false;
         }
         let Some(target) = self.entities.get(&current) else {
@@ -1333,7 +1212,8 @@ impl SimWorld {
         let Some(candidate) = self.entities.get(&best.entity_id) else {
             return true;
         };
-        edge(candidate) + cleanroom.retarget_margin() > edge(target)
+        let margin = self.catalog.movement_rules().cleanroom().retarget_margin();
+        edge(candidate) + margin > edge(target)
     }
 
     /// What changes for `entity` under `engagement` when its scan found no candidate, given
@@ -1678,33 +1558,13 @@ impl SimWorld {
         result
     }
 
-    /// Commits the acquired `target` to `unit` through [`Self::engage`]. Under the horizon
-    /// pipeline (`horizon`), when the unit's front order is an automatic (`Acquired`) attack on a
-    /// different target, that target is remembered as `MovementMemory::left_target`, which
-    /// acquisition will not swap straight back to (plan `2026-11-28-unified-crowd-horizon`
-    /// Amendment 7, `D-H7e`); otherwise `left_target` is cleared. Under `Solver` nothing beyond
-    /// [`Self::engage`] is recorded.
-    fn engage_remembering(unit: &mut Entity, target: EntityId, horizon: bool) {
-        let left = match unit.order_queue.front() {
-            Some(UnitOrder::AttackTarget {
-                target: held,
-                origin: AttackOrigin::Acquired,
-            }) if *held != target => Some(*held),
-            _ => None,
-        };
-        Self::engage(unit, target);
-        if horizon {
-            unit.movement.left_target = left;
-        }
-    }
-
     /// Commits the acquired `target` to `unit` (its `current_target`, with any `weapon_target`
     /// cleared) according to its front order: an attack-move or an acquiring Follow (Scan Move)
     /// gets the attack put in front of it, to resume when the attack ends; an automatic or
     /// ordered attack is replaced by the new one; an idle or empty queue takes the attack as its
     /// only order. Any other front order (e.g. Hold Position) is kept and only the targets
-    /// change. When the order changes, the unit's funnel waypoints are cleared and its movement
-    /// memory restarts for the new walk (`MovementMemory::restart`).
+    /// change. When the order changes, the unit's movement memory restarts
+    /// for the new walk (`MovementMemory::restart`).
     fn engage(unit: &mut Entity, target: EntityId) {
         unit.current_target = Some(target);
         unit.weapon_target = None;
@@ -1730,7 +1590,6 @@ impl SimWorld {
             // A holder only tracks `current_target`: its order must survive.
             Some(_) => return,
         }
-        unit.current_funnel_waypoints.clear();
         unit.movement.restart();
         unit.cleanroom.begin_order();
     }
@@ -1783,17 +1642,10 @@ mod weapon_filter_tests {
 #[cfg(test)]
 mod chase_reading_tests {
     //! Plan `2026-11-24-fire-rules` D-4 (**verify**): acquisition reads "the unit chases its
-    //! order's target" as "the target lies outside [`SimWorld::reaches_from_here`]", measured on
-    //! the positions acquisition sees, while pursuit stands a unit when the target lies in its
-    //! band (`Pursuit::aim_if_in_range`) on the positions the movement phase sees. For a standing
-    //! target the two agree on every constructed case, the band's edge included. A target that
-    //! crosses the edge in the movement phase before its attacker's pursuit runs (the legacy
-    //! pipeline moves units one by one) splits them for that tick: that is the gate mismatch
-    //! that starts the plan's WP6, which reads the chase from pursuit itself. Under the solver
-    //! pipeline, the default since plan `2026-11-20-contact-solver` WP6, pursuit reads its
-    //! target's tick-start position (that plan's WP5), the positions acquisition saw, so the two
-    //! readings agree on crossing targets too; the split is pinned on the legacy pipeline.
-    use crate::catalog::{ContactRules, MovementPipeline};
+    //! order's target" as "the target lies outside [`SimWorld::reaches_from_here`]", while
+    //! movement stands a unit when the target lies in its weapon band. Movement reads its target's
+    //! tick-start position, the one acquisition saw, so the two agree on standing targets, the
+    //! band's edge included, and on targets that cross the edge in the same tick.
     use crate::test_support::world;
     use crate::world::SimWorld;
     use sim_map::{CliffLevel, GameMap, MapCell};
@@ -1833,22 +1685,11 @@ mod chase_reading_tests {
 
     /// One case: a unit at (10, 20) under a player's attack on a unit of its kind standing
     /// `offset` beyond its reach in +x, holding (`walk` 0) or walking towards +x (`walk` 1) or
-    /// −x (`walk` −1), spawned first so that the movement phase moves it before the attacker.
-    /// Returns (reaches before the tick, stood on the tick), under `pipeline`.
-    fn case(
-        offset: f64,
-        walk: i32,
-        pipeline: MovementPipeline,
-    ) -> Result<(bool, bool), Box<dyn std::error::Error>> {
+    /// −x (`walk` −1).
+    /// Returns (reaches before the tick, stood on the tick).
+    fn case(offset: f64, walk: i32) -> Result<(bool, bool), Box<dyn std::error::Error>> {
         let map = GameMap::new(64, 64, MapCell::default_ground(CliffLevel(0)))?;
         let mut world = world(map, 11);
-        let rules = world.catalog.movement_rules();
-        world
-            .catalog
-            .set_movement_rules(rules.with_contact(ContactRules {
-                pipeline,
-                ..rules.contact()
-            })?);
         let (kind, reach) = ranged(&world)?;
         let at = SimVec2::new(
             SimScalar::from_i32(10) + reach + SimScalar::from_num(offset),
@@ -1889,12 +1730,7 @@ mod chase_reading_tests {
     #[test]
     fn reach_agrees_with_pursuit_for_a_standing_target() -> TestResult {
         for offset in [-0.5, -0.01, 0.0, 0.01, 0.5] {
-            let (reaches, stood) = case(offset, 0, MovementPipeline::Solver)?;
-            assert_eq!(
-                (reaches, stood),
-                case(offset, 0, MovementPipeline::Legacy)?,
-                "offset {offset}: both pipelines"
-            );
+            let (reaches, stood) = case(offset, 0)?;
             assert_eq!(reaches, offset <= 0.0, "premise: offset {offset}");
             assert_eq!(
                 reaches, stood,
@@ -1904,47 +1740,12 @@ mod chase_reading_tests {
         Ok(())
     }
 
-    #[test]
-    fn a_target_that_crosses_the_band_edge_first_splits_the_readings() -> TestResult {
-        let legacy = MovementPipeline::Legacy;
-        assert_eq!(
-            case(-0.05, 1, legacy)?,
-            (true, false),
-            "walking out: in reach for acquisition, chased by pursuit"
-        );
-        assert_eq!(
-            case(0.05, -1, legacy)?,
-            (false, true),
-            "walking in: out of reach for acquisition, stood by pursuit"
-        );
-        assert_eq!(
-            case(-0.5, 1, legacy)?,
-            (true, true),
-            "well inside, both stand"
-        );
-        assert_eq!(
-            case(0.5, -1, legacy)?,
-            (false, false),
-            "well outside, both chase"
-        );
-        Ok(())
-    }
-
-    /// Under the solver pipeline pursuit reads the target's tick-start position, so a target that
+    /// Movement reads the target's tick-start position, so a target that
     /// crosses the band's edge in the movement phase does not split the readings.
     #[test]
-    fn under_the_solver_a_crossing_target_does_not_split_the_readings() -> TestResult {
-        let solver = MovementPipeline::Solver;
-        assert_eq!(
-            case(-0.05, 1, solver)?,
-            (true, true),
-            "walking out: both stand"
-        );
-        assert_eq!(
-            case(0.05, -1, solver)?,
-            (false, false),
-            "walking in: both chase"
-        );
+    fn a_crossing_target_does_not_split_the_readings() -> TestResult {
+        assert_eq!(case(-0.05, 1)?, (true, true), "walking out: both stand");
+        assert_eq!(case(0.05, -1)?, (false, false), "walking in: both chase");
         Ok(())
     }
 }
@@ -2428,13 +2229,9 @@ mod call_for_help_tests {
 
 #[cfg(test)]
 mod melee_scope_tests {
-    //! Plan `2026-11-28-unified-crowd-horizon` Amendment 28, rule `D-H11′` (§32.7 tests 2 and 3):
-    //! the keep of a non-melee chase never reaches a chase whose weapon carries `StarCraft` II's
-    //! `Options Melee` flag (`WeaponSpec::melee`), whatever its reach. Scenes on a flat world with
-    //! the shipped catalog (`Horizon`), archetypes chosen by their properties (C5): the melee
-    //! weapon of reach above the frontier's melee cutoff is the Ultralisk analogue's class
-    //! (§32.2), the only catalog weapon on which the cutoff and the flag disagree.
-    use crate::movement::tuning::FRONTIER_MELEE_REACH_CUTOFF;
+    //! Plan `2026-11-28-unified-crowd-horizon` Amendment 28 (§32.7 test 2): a chase whose target
+    //! leaves the scan gives way to a candidate inside it. The scene is a flat world with the
+    //! shipped catalog, its melee archetype of long reach chosen by its properties (C5).
     use crate::test_support::world;
     use crate::world::SimWorld;
     use sim_map::{CliffLevel, GameMap, MapCell};
@@ -2496,16 +2293,14 @@ mod melee_scope_tests {
         }
     }
 
-    /// Test 2 (green before and after `D-H11′`), in the scene of §32.7 test 1: a chooser whose
-    /// weapon is melee with a reach above the frontier's melee cutoff acquires an enemy of its
+    /// A chooser whose weapon is melee with a reach above half a unit acquires an enemy of its
     /// own kind, holding, between its reach and its scan; the enemy steps beyond the scan but
     /// stays seen; a second enemy of that kind appears inside the scan, out of reach. The chooser
-    /// switches to it as before the rule: the held target is no longer a scan candidate, and the
-    /// keep does not reach a melee chase.
+    /// switches to it: the held target is no longer a scan candidate.
     #[test]
-    fn a_melee_chooser_of_long_reach_switches_as_before() -> TestResult {
+    fn a_melee_chase_beyond_the_scan_gives_way_to_a_candidate_inside_it() -> TestResult {
         let mut world = flat()?;
-        let kind = melee_kind(&world, |r| r > FRONTIER_MELEE_REACH_CUTOFF)?;
+        let kind = melee_kind(&world, |r| r > SimScalar::HALF)?;
         let arch = world.catalog.get(kind)?;
         let weapon = arch
             .weapon_against(MoverType::Ground, None)
@@ -2536,138 +2331,6 @@ mod melee_scope_tests {
             [UnitOrder::HoldPosition].into_iter().collect();
         step(&mut world, Vec::new());
         assert_eq!(acquired(&world, chooser), Some(second));
-        Ok(())
-    }
-
-    /// Test 3's world checksum after [`SMALL_BATTLE_27_TICKS`] ticks, recorded on the tree
-    /// before `D-H11′` (branch `kprime-land`, checksum schema 84, the flag hashed and read by no
-    /// rule): the rule leaves the scene's every switch as it was. Re-pinned for checksum schema 85
-    /// (plan `2026-12-08-control-spells` §6, 84 -> 85): the spell state and the schema number are
-    /// hashed; behaviour unchanged (the trace-identity probe, that state unhashed at schema 84,
-    /// reproduces the previous value).
-    /// Re-pinned for checksum schema 87 (plan `2026-12-09-nydus-network` §6, 86 -> 87): each carrier's load
-    /// countdown (`Entity::load_cooldown`), each unload here's boarding bound (`UnloadHere::boarded_before`) and
-    /// the schema number are hashed; behaviour unchanged (the trace-identity probe, that state unhashed at
-    /// schema 86, reproduces the previous value).
-    /// Re-pinned for checksum schema 88 (plan `2026-12-10-faction-construction` §6, 87 -> 88,
-    /// provisional, on plan `2026-12-09-nydus-network`'s 87): each construction record's raiser, hidden
-    /// builder and shield gain, each entity's foundation and the schema number are hashed; behaviour
-    /// unchanged (the trace-identity probe, that state unhashed at schema 87, reproduces the previous
-    /// value). Re-pinned for checksum schema 89 (plan `2026-12-10-cliff-walkers-and-jumpers` §6,
-    /// 88 -> 89): each entity's cliff jump and the schema number are hashed; behaviour unchanged
-    /// (the latency probe, the jump unhashed at schema 88, reproduces the previous value).
-    /// Re-pinned for checksum schema 90 (plan `2026-12-12-sc2-mechanic-gaps` §6, 89 -> 90): each
-    /// entity's salvage countdown and the schema number are hashed; behaviour unchanged (WP5's
-    /// trace-identity probe reproduces the previous value at schema 89, and the plan's §8 counters
-    /// find no event of WP6 or WP7 here; evidence §3, §4).
-    /// Re-pinned for checksum schema 91 (plan `2026-12-13-sc2-ability-mode-and-slop-gaps` §6, 90 -> 91):
-    /// the autocast disabler's countdown, a spell missile's flight state, each weapon's release slop
-    /// and the schema number are hashed; behaviour unchanged (WP6's trace-identity probe reproduces
-    /// the previous value at schema 90, and WP7's (e) counter finds no release here that the
-    /// per-weapon slop decides differently; evidence §4, §5).
-    /// Re-pinned for checksum schema 92 (plan `2026-12-14-morph-sections` §6, 91 -> 92): each
-    /// entity's zone search state and the schema number are hashed; behaviour unchanged (WP3's
-    /// trace-identity probe reproduces the previous value at schema 91, and no Defender Mode channel
-    /// starts here; evidence §1.4, §3).
-    /// Re-pinned for checksum schema 93 (plan `2026-12-15-swarm-playable` §6, 92 -> 93): each placed
-    /// structure's open footprint, each player's placement-only memory and the schema number are hashed;
-    /// behaviour unchanged (WP4's trace-identity probe reproduces the previous value at schema 92, and no
-    /// tumor burrows here; evidence §5).
-    /// Re-pinned for checksum schema 94 (plan `2026-12-15-hellbat-archon-battlecruiser` WP8, 93 -> 94):
-    /// each entity's merge and cast holds, each effect context's cast point and the merge command's
-    /// tag are hashed; behaviour unchanged (WP5's trace-identity probe, all of them unhashed at
-    /// schema 93, reproduces the previous value).
-    /// Re-pinned for checksum schema 98 (plan `2026-12-20-cleanroom-movement` WP-C2, 94 -> 98 with heal-repair's healing (95) also hashed, re-pinned in batch-1220a): each
-    /// entity's clean-room memory is hashed; behaviour unchanged (the probe with the memory unhashed
-    /// at schema 94 reproduces the previous value).
-    /// Re-pinned for checksum schema 99 (plan `2026-12-20-cleanroom-movement` landing L-1, 98 -> 99):
-    /// the clean-room memory in its built shape (WP-C5 to WP-C7c, Amendment 23's remembered yield) is
-    /// hashed; behaviour unchanged (the first-difference trace of landing L-1 moves no position,
-    /// order or target). The test plays `Horizon`, whose rule it pins.
-    /// Re-pinned for checksum schema 100 (owner answer Q0265, 99 -> 100): where each unit stands and
-    /// since when is hashed; behaviour unchanged (only the `Cleanroom` pipeline writes or reads it).
-    /// Re-pinned for checksum schema 101 (100 -> 101): the stalemate and reveal state of the match is
-    /// hashed; behaviour unchanged (that state unhashed at schema 100 reproduces the previous value).
-    const SMALL_BATTLE_27_CHECKSUM: u64 = 15_625_786_606_491_733_760;
-
-    /// Ticks test 3 plays.
-    const SMALL_BATTLE_27_TICKS: u32 = 200;
-
-    /// Test 3 (green before and after `D-H11′`): battle 27 in small, four choosers of the long
-    /// melee class against twelve touch-range melee enemies, attack-moving through each other:
-    /// the choosers' rings fill and they switch targets, by automatic targeting and the
-    /// frontier's spill-over, exactly as before the rule (the world checksum after
-    /// [`SMALL_BATTLE_27_TICKS`] ticks equals the one recorded without it).
-    #[test]
-    fn battle_27_in_small_switches_as_before() -> TestResult {
-        let mut world = crate::test_support::horizon_world(
-            GameMap::new(64, 64, MapCell::default_ground(CliffLevel(0)))?,
-            11,
-        );
-        let big = melee_kind(&world, |r| r > FRONTIER_MELEE_REACH_CUTOFF)?;
-        let small = melee_kind(&world, |r| r <= FRONTIER_MELEE_REACH_CUTOFF)?;
-        let big_gap = world.catalog.get(big)?.collision_radius * 2 + SimScalar::from_num(0.5);
-        let small_gap = world.catalog.get(small)?.collision_radius * 2 + SimScalar::from_num(0.2);
-        let mut choosers = Vec::new();
-        for row in 0..4_i32 {
-            let y = SimScalar::from_i32(28) + big_gap * row;
-            choosers.push(world.spawn_unit(
-                big,
-                PlayerId(0),
-                SimVec2::new(SimScalar::from_i32(24), y),
-            )?);
-        }
-        let mut enemies = Vec::new();
-        for index in 0..12_i32 {
-            let x = SimScalar::from_i32(36) + small_gap * (index % 2);
-            let y = SimScalar::from_i32(26) + small_gap * (index / 2);
-            enemies.push(world.spawn_unit(small, PlayerId(1), SimVec2::new(x, y))?);
-        }
-        let orders = vec![
-            PlayerCommand {
-                player_id: PlayerId(0),
-                entities: choosers.clone(),
-                order: UnitOrder::AttackMove {
-                    target: SimVec2::from_i32(48, 32),
-                },
-                queue: false,
-            },
-            PlayerCommand {
-                player_id: PlayerId(1),
-                entities: enemies,
-                order: UnitOrder::AttackMove {
-                    target: SimVec2::from_i32(12, 32),
-                },
-                queue: false,
-            },
-        ];
-        step(&mut world, orders);
-        let mut held: Vec<Option<EntityId>> =
-            choosers.iter().map(|&c| acquired(&world, c)).collect();
-        let mut switches = 0_u32;
-        for _ in 1..SMALL_BATTLE_27_TICKS {
-            step(&mut world, Vec::new());
-            for (index, &chooser) in choosers.iter().enumerate() {
-                let now = acquired(&world, chooser);
-                let alive = |id: Option<EntityId>| {
-                    id.and_then(|id| world.entities.get(&id))
-                        .is_some_and(crate::entity::Entity::is_alive)
-                };
-                if now.is_some() && now != held[index] && alive(held[index]) {
-                    switches += 1;
-                }
-                held[index] = now;
-            }
-        }
-        assert!(
-            switches > 0,
-            "premise: the choosers switch between live targets"
-        );
-        assert_eq!(
-            world.compute_checksum(),
-            SMALL_BATTLE_27_CHECKSUM,
-            "{switches} switches"
-        );
         Ok(())
     }
 }

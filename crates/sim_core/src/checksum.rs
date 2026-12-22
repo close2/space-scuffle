@@ -337,9 +337,13 @@ use std::collections::BTreeMap;
 /// `SimWorld::match_state`: the tick of the latest progress (a `u32`),
 /// the players who have owned a town hall (a `u8` mask), per player slot the tick a player was
 /// first without one (an option tag, then a `u32`) and the revealed players (a `u8` mask).
+/// Schema 102 removes the state that only the deleted movement code wrote (plan
+/// `2026-12-20-cleanroom-movement` WP-C10): each unit's route waypoints, the
+/// arrival, progress, repath, surround-walk, side-rule, left-target, slot and chase-in-reach
+/// fields of `MovementMemory`, and the lane tag of each route group.
 /// The numbers are provisional (86 is the cloak/Thor build's, now on this branch's base) and each
 /// step renumbers to the next free number at merge.
-pub const CHECKSUM_SCHEMA_VERSION: u32 = 101;
+pub const CHECKSUM_SCHEMA_VERSION: u32 = 102;
 
 // PERFORMANCE RATIONALE:
 // Why: Serializing a complete world into a temporary byte vector allocates per checksum.

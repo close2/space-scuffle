@@ -38,3 +38,9 @@ being retired.
 
 
 (a) (owner, 2026-12-21).
+
+## Resolution
+
+Carried out as (a) (2026-12-22): no trial ran on `Horizon`, which is now deleted (WP-C10). The behaviour, an in-reach
+candidate before an out-of-reach one, is a target-choice question of the present movement: B-265 and B-398 stay open and
+name the two ignored tests of `target_selection_tests.rs` that show it. Branch `horizon-removal`.

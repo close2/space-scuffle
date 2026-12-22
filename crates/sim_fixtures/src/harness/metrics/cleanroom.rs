@@ -132,8 +132,7 @@ pub struct Sample {
     pub idle: bool,
     /// Whether the clean-room pipeline runs and has it not anchored (`CleanroomMode` other than
     /// `Attack`): such a unit is not engaged even inside its target's range band, as `run.js`
-    /// counts a push-out only in mode `attack` (plan Amendment 15, A15-9). Always false under
-    /// the other pipelines, which the band alone decides.
+    /// counts a push-out only in mode `attack` (plan Amendment 15, A15-9).
     pub unanchored: bool,
     /// Whether it flies: only bodies of one layer are paired, and its wall distance is to the
     /// map's edge (plan Amendment 18, the `movers` set).
@@ -720,8 +719,7 @@ pub fn sample_world(
 }
 
 /// The `run.js` mode of a sampled unit: attacking when in its band or anchored, then holding
-/// (front order `HoldPosition`), idle (no order), waiting (only the clean-room pipeline writes
-/// its wait mode; other pipelines leave it idle) or moving.
+/// (front order `HoldPosition`), idle (no order), waiting or moving.
 fn mode_of(
     attacking: bool,
     front: Option<&UnitOrder>,
@@ -797,8 +795,7 @@ fn sample_unit(world: &SimWorld, id: EntityId, walls: &Walls, gave_up: bool) -> 
     let idle = front.is_none();
     let in_range = target.is_some_and(|(_, d, band, _)| d <= band + 1e-9);
     // The clean-room pipeline anchors with the prototype's 0.02 slack beyond the band
-    // (`pursue()`); its own mode decides, as `run.js` reads `u.mode`. Other pipelines leave the
-    // clean-room mode idle.
+    // (`pursue()`); its own mode decides, as `run.js` reads `u.mode`.
     let anchored =
         entity.cleanroom.mode == sim_core::movement::cleanroom::memory::CleanroomMode::Attack;
     let mode = mode_of(in_range || anchored, front, entity.cleanroom.mode);
@@ -827,13 +824,7 @@ fn sample_unit(world: &SimWorld, id: EntityId, walls: &Walls, gave_up: bool) -> 
         air,
         gave_up,
         idle,
-        unanchored: world
-            .catalog
-            .movement_rules()
-            .contact()
-            .pipeline
-            .runs_cleanroom()
-            && !anchored,
+        unanchored: !anchored,
     }
 }
 

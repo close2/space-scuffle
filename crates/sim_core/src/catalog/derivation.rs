@@ -1179,7 +1179,6 @@ impl References for UnitArchetypeDef {
             deceleration: _,
             turn_rate_deg_per_tick: _,
             turn_before_move: _,
-            surround_walk: _,
             stationary_turn_rate_deg_per_tick: _,
             collision_radius: _,
             terrain_radius: _,

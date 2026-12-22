@@ -6,9 +6,7 @@
 //! [`BattleRun`], judges each run with the shared expectation check ([`Expected::holds`]), and
 //! writes `<out>/matrix.csv` (one row per battle and seed, [`CSV_HEADER`]) and `<out>/matrix.md`
 //! (per-battle summary, the expectation failures, and with `--compare` the battles that moved
-//! against an earlier `matrix.csv`, or the line "bit-identical to <file>") It also writes
-//! `<out>/reversal_classes.csv` ([`reversal_classes_csv`]): each run's reversals per class of plan
-//! `2026-11-19-crowd-edge-steering` §1.2, a measurement that is never read back. With `--compare` it
+//! against an earlier `matrix.csv`, or the line "bit-identical to <file>"). With `--compare` it
 //! also writes `<out>/restate.csv` and `<out>/restate.md`, the broken claims
 //! classified against the compared run ([`super::restate`]).
 //!
@@ -41,7 +39,7 @@
 //!   columns, a measurement like the blocking columns; a table written before them
 //!   ([`SPLIT_CSV_HEADER`]) is read without them. The columns of plan
 //!   `2026-11-26-friend-crowd-overlap` ([`CrowdChecks`]: B6 with the spawn state, B6 over the pairs
-//!   the solver corrects, B8, the solver's extended ticks) come after them; a table written
+//!   contact corrects, B8, and the retired solver's extended ticks, written empty) come after them; a table written
 //!   before them ([`CONTACT_CSV_HEADER`]) is read without them, and its `friend_overlap` and
 //!   `friend_overlap_ticks` include the starting state.
 //! - The columns of plan `2026-11-27-gated-movement` (`WP0a`: H-1's held-moved counts, M1 and
@@ -59,7 +57,6 @@ use super::cli::{
 use super::contact_checks::{
     ContactChecks, ContactMeter, CrowdChecks, MovementChecks, MovementSide, SideChecks,
 };
-use super::reversal_class::ReversalClassCounts;
 use crate::matchup::{Battle, BattleRun, Expected, Matrix, Outcome};
 use sim_core::catalog::RuntimeCatalogs;
 use sim_types::SimScalar;
@@ -213,9 +210,6 @@ pub struct MatrixRow {
     /// The columns of plan `2026-11-27-gated-movement` (`WP0a`); `None` for a row read from a
     /// table written before them.
     pub movement: Option<MovementChecks>,
-    /// Both sides' reversals per class ([`super::reversal_class`]), written to
-    /// `reversal_classes.csv` and never to `matrix.csv`; `None` for a row read from a table.
-    pub classes: Option<ReversalClassCounts>,
 }
 
 impl MatrixRow {
@@ -352,7 +346,6 @@ impl MatrixRow {
             reversal_split: split,
             checks,
             movement,
-            classes: None,
         })
     }
 }
@@ -391,8 +384,8 @@ pub(crate) fn checks_cells(checks: &ContactChecks) -> String {
             cells.push(crowd.corrected_overlap_ticks.to_string());
             cells.extend(crowd.standing_able.iter().map(u32::to_string));
             cells.extend(crowd.standing_able_cross.iter().map(u32::to_string));
-            cells.push(crowd.extended_ticks.to_string());
-            cells.push(crowd.extended_iterations.to_string());
+            // The retired contact solver's extension counters.
+            cells.extend([String::new(), String::new()]);
         }
         None => cells.extend(std::iter::repeat_n(String::new(), CROWD_COLUMNS)),
     }
@@ -430,8 +423,9 @@ fn parse_checks(cells: &[&str]) -> Result<ContactChecks, String> {
     })
 }
 
-/// Parses the [`CROWD_COLUMNS`] cells of plan `2026-11-26-friend-crowd-overlap`: `None` when the
-/// row has none or they are all empty.
+/// Parses the [`CROWD_COLUMNS`] cells of plan `2026-11-26-friend-crowd-overlap`, the last two
+/// (the retired contact solver's counters) unread: `None` when the row has none or they are all
+/// empty.
 fn parse_crowd(cells: &[&str]) -> Result<Option<CrowdChecks>, String> {
     if cells.iter().all(|c| c.is_empty()) {
         return Ok(None);
@@ -450,8 +444,6 @@ fn parse_crowd(cells: &[&str]) -> Result<Option<CrowdChecks>, String> {
         corrected_overlap_ticks: int(2)?,
         standing_able: [int(3)?, int(4)?],
         standing_able_cross: [int(5)?, int(6)?],
-        extended_ticks: int(7)?,
-        extended_iterations: int(8)?,
     }))
 }
 
@@ -715,10 +707,6 @@ pub fn run_matrix(args: &TraceArgs) -> Result<MatrixOutput, RunError> {
     };
     create_dir(&args.out)?;
     write(&csv_path, &matrix_csv(&rows))?;
-    write(
-        &args.out.join("reversal_classes.csv"),
-        &reversal_classes_csv(&rows),
-    )?;
     let preamble = format!(
         "{} Seeds per battle: {} ({} of record).",
         source_line(args),
@@ -846,42 +834,7 @@ fn play_one(
         reversal_split: true,
         checks: Some(contact.total()),
         movement: Some(contact.movement()),
-        classes: Some(meter.class_total()),
     })
-}
-
-/// Header of `reversal_classes.csv`.
-pub const CLASSES_CSV_HEADER: &str =
-    "battle,seed,of_record,contact,route_adoption,walk_retreat,crossing_body,other_proposal";
-
-/// One line per row that holds class counts ([`MatrixRow::classes`]), after
-/// [`CLASSES_CSV_HEADER`]: the reversals of both sides per class of plan
-/// `2026-11-19-crowd-edge-steering` §1.2 ([`super::reversal_class`]). R-E as that plan's probe
-/// counted it is `crossing_body + other_proposal`.
-#[must_use]
-pub fn reversal_classes_csv(rows: &[MatrixRow]) -> String {
-    let mut out = String::from(CLASSES_CSV_HEADER);
-    out.push('\n');
-    for row in rows {
-        let Some(c) = row.classes else {
-            continue;
-        };
-        push(
-            &mut out,
-            format_args!(
-                "{},{},{},{},{},{},{},{}\n",
-                row.battle,
-                row.seed,
-                row.of_record,
-                c.contact,
-                c.route_adoption,
-                c.walk_retreat,
-                c.crossing_body,
-                c.other_proposal
-            ),
-        );
-    }
-    out
 }
 
 /// The per-battle figures of `matrix.md`.
@@ -1253,8 +1206,6 @@ mod tests {
                     corrected_overlap_ticks: 1,
                     standing_able: [3, 5],
                     standing_able_cross: [0, 2],
-                    extended_ticks: 6,
-                    extended_iterations: 70,
                 }),
             }),
             movement: Some(MovementChecks {
@@ -1283,7 +1234,6 @@ mod tests {
                     },
                 ],
             }),
-            classes: None,
         }
     }
 
@@ -1405,7 +1355,7 @@ mod tests {
         let rows = parse_matrix_csv(path, &table).map_err(|e| e.to_string())?;
         let comparison = Comparison::new(PathBuf::from("m.csv"), rows, &[current]);
         assert_eq!(comparison.moved, Vec::<String>::new());
-        assert!(MatrixRow::from_csv_line(&format!("{old_line},0.5,0.1,1,0,0,0,0,0,x")).is_err());
+        assert!(MatrixRow::from_csv_line(&format!("{old_line},0.5,x,1,0,0,0,0,,")).is_err());
         Ok(())
     }
 

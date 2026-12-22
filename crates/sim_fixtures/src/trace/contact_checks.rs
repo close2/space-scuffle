@@ -10,7 +10,7 @@
 //! - **D-SHOVE** ([`SideChecks::shove`]): world units a unit moved during a tick in which it
 //!   proposed no motion, an enemy body of its class touched it at the tick's start, and it was
 //!   not holding ([`shove_of`]). "Proposed no motion" is read from the tick-start state: its
-//!   attack target lay in its band (the solver's "engaged"), or it had no order, `Idle` or
+//!   attack target lay in its band (it is engaged), or it had no order, `Idle` or
 //!   `Stop`. "Touched" is a centre distance of at most the radius sum plus 1/64.
 //! - **D-R10** ([`SideChecks::r10`]): unit-ticks a unit stood (no displacement, zero velocity) on
 //!   an automatic chase (`AttackTarget`, `AttackOrigin::Acquired`) whose target lay beyond its
@@ -30,7 +30,7 @@
 //!   rose, as [`super::swing::infer`] reads them; a unit that releases and dies in one tick is
 //!   not counted) and living unit-ticks, so shots per unit-second can be formed.
 //! - **B7′** ([`SideChecks::engaged_ticks`]): living unit-ticks at whose end the unit's attack
-//!   target lay in its band (the solver's "engaged"), so shots per engaged unit-second can be
+//!   target lay in its band (it is engaged), so shots per engaged unit-second can be
 //!   formed: a smaller ring capacity lowers B7's rate without lowering this one.
 //! - **B3** ([`ContactChecks::enemy_overlap`], [`ContactChecks::enemy_overlap_ticks`]): the
 //!   largest overlap of two enemy bodies of one class at the end of any tick, as a fraction of
@@ -52,9 +52,6 @@
 //!   which a body of a class that does not touch its own (`CollisionClass::touches`) touched it
 //!   at the tick's start
 //!   ([`CrowdChecks::standing_able_cross`]).
-//! - **Solver extension** ([`CrowdChecks::extended_ticks`], [`CrowdChecks::extended_iterations`],
-//!   C-3′ of the same plan): ticks on which the contact solver ran more averaged iterations than
-//!   the catalog's `contact.iterations`, and the iterations beyond it, summed.
 //!
 //! The columns of plan `2026-11-27-gated-movement` (`WP0a`) are kept apart, in [`MovementChecks`]
 //! ([`ContactMeter::movement`]), so a table written before them still reads:
@@ -75,7 +72,7 @@
 //!
 //! The cost probes (`gate_rays`, `orbit_refusals`, `terrain_transfers`) and H-2 as repaired
 //! (`shove_e_pair`, item 4) read probes of the `Gated` pipeline only, and were deleted with it
-//! (owner answer Q0150 (a)). Under every other pipeline they read 0. `matrix.csv` keeps their
+//! (owner answer Q0150 (a)). `matrix.csv` keeps their
 //! columns, written empty, so that tables written before and after line up; the original
 //! D-SHOVE-E ([`SideChecks::shove_e`]) stays the enemy-contact check.
 //!
@@ -121,6 +118,10 @@ pub const SHOVE_TOUCH_SLACK: f64 = 1.0 / 64.0;
 /// this fraction of the radius sum at the end of a tick counts in
 /// [`ContactChecks::enemy_overlap_ticks`].
 pub const ENEMY_OVERLAP_BOUND: f64 = 0.005;
+
+/// The overlap, as a fraction of the radius sum, above which a body that appears joins a
+/// first-contact pair ([`FirstContactPairs`]): 1 %, D-α's bound at rest.
+const FIRST_CONTACT_OVERLAP: f64 = 0.01;
 
 /// The displacement in one tick above which a unit counts as moved, world units (2⁻²⁰, H-1).
 pub const HELD_EPSILON: f64 = 1.0 / 1_048_576.0;
@@ -211,10 +212,9 @@ impl FirstContactPairs {
     }
 
     /// Observes `world` after a tick (or its starting state): a body seen for the first time
-    /// joins a pair with every body it overlaps beyond the dead band; a pair that no longer
+    /// joins a pair with every body it overlaps by more than [`FIRST_CONTACT_OVERLAP`]; a pair that no longer
     /// overlaps, or lost a body, leaves the set.
     pub fn observe(&mut self, world: &SimWorld) {
-        let band = f64::from(world.catalog.movement_rules().contact().dead_band_permille) / 1000.0;
         let mut now = BTreeMap::new();
         for (&id, entity) in &world.entities {
             let Ok(arch) = world.catalog.get(entity.unit_type_id) else {
@@ -235,7 +235,7 @@ impl FirstContactPairs {
         });
         for (&id, &body) in now.iter().filter(|(id, _)| !self.seen.contains_key(id)) {
             for (&other, &them) in &now {
-                if other != id && overlap(body, them) > band {
+                if other != id && overlap(body, them) > FIRST_CONTACT_OVERLAP {
                     self.pairs.insert((id.min(other), id.max(other)));
                 }
             }
@@ -260,7 +260,7 @@ pub struct MovementChecks {
 pub struct Standing {
     /// On Hold Position, unpushable or immobile.
     pub holding: bool,
-    /// Its attack target lies in its band (the solver's "engaged").
+    /// Its attack target lies in its band (it is engaged).
     pub engaged: bool,
     /// It proposed no motion: engaged, or no order, `Idle` or `Stop`.
     pub proposed_none: bool,
@@ -289,13 +289,12 @@ pub fn standing_of(world: &SimWorld, entity: &Entity, arch: &UnitArchetype) -> S
 }
 
 /// The displacement `moved` (world units) of a unit that others caused: all of it when the unit
-/// stood still at the tick's start (`still`) and proposed no step this tick (`proposed`, the
-/// world's [`SimWorld::proposed_step`], absent or zero); otherwise none, since a unit that
+/// stood still at the tick's start (`still`) and took no step of its own this tick (`own`,
+/// `Entity::own_velocity`, zero); otherwise none, since a unit that
 /// stepped moved at least partly by its own step (H-1, H-2).
 #[must_use]
-pub fn moved_by_others(still: bool, proposed: Option<Point>, moved: Point) -> f64 {
-    let stepped = proposed.is_some_and(|(x, y)| x != 0.0 || y != 0.0);
-    if still && !stepped {
+pub fn moved_by_others(still: bool, own: Point, moved: Point) -> f64 {
+    if still && own == (0.0, 0.0) {
         moved.0.hypot(moved.1)
     } else {
         0.0
@@ -324,8 +323,8 @@ pub struct SideChecks {
     pub unit_ticks: u32,
 }
 
-/// The columns of plan `2026-11-26-friend-crowd-overlap` (WP0's measurement repair, B8's probe and
-/// C-3′'s counters) over a run.
+/// The columns of plan `2026-11-26-friend-crowd-overlap` (WP0's measurement repair and B8's
+/// probe) over a run.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct CrowdChecks {
     /// The largest overlap of two friendly bodies of one class over every observation, the
@@ -342,10 +341,6 @@ pub struct CrowdChecks {
     /// The unit-ticks of [`Self::standing_able`] in which a body of another class touched the
     /// unit at the tick's start.
     pub standing_able_cross: [u32; 2],
-    /// Ticks on which the contact solver ran more averaged iterations than `contact.iterations`.
-    pub extended_ticks: u32,
-    /// The averaged iterations beyond `contact.iterations`, summed over the run's ticks.
-    pub extended_iterations: u32,
 }
 
 /// Both sides' checks and the enemy overlap of a run.
@@ -605,13 +600,9 @@ impl ContactMeter {
             };
             self.count_unit(world, (id, entity), &before, side);
         }
-        let contact = world.catalog.movement_rules().contact();
-        let moving = f64::from(contact.moving_overlap_permille) / 1000.0;
+        let rules = world.catalog.movement_rules().cleanroom();
+        let moving = f64::from(rules.moving_overlap_permille()) / 1000.0;
         self.count_overlaps(&now, moving);
-        let beyond =
-            u32::from(world.contact_iterations()).saturating_sub(u32::from(contact.iterations));
-        self.crowd.extended_ticks += u32::from(beyond > 0);
-        self.crowd.extended_iterations = self.crowd.extended_iterations.saturating_add(beyond);
         self.count_movement(world, &now);
         self.first.observe(world);
         self.seen = now;
@@ -629,8 +620,8 @@ impl ContactMeter {
             };
             let moved = (current.at.0 - before.at.0, current.at.1 - before.at.1);
             let counts = &mut self.movement.sides[side];
-            let proposed = world.proposed_step(id).map(point);
-            let displaced = moved_by_others(before.held, proposed, moved);
+            let own = (world.entities.get(&id)).map_or((0.0, 0.0), |e| point(e.own_velocity));
+            let displaced = moved_by_others(before.held, own, moved);
             if displaced > HELD_EPSILON {
                 counts.held_moved_ticks += 1;
                 counts.held_moved_max = counts.held_moved_max.max(displaced);
@@ -641,7 +632,7 @@ impl ContactMeter {
                     counts.held_moved_clean_max = counts.held_moved_clean_max.max(displaced);
                 }
             }
-            let held = moved_by_others(before.holding, proposed, moved);
+            let held = moved_by_others(before.holding, own, moved);
             if held > HELD_EPSILON {
                 if self.first.involves(id) {
                     counts.hold_moved_first_contact_ticks += 1;
@@ -650,7 +641,7 @@ impl ContactMeter {
                     counts.hold_moved_clean_max = counts.hold_moved_clean_max.max(held);
                 }
             }
-            let attack = moved_by_others(before.engaged && !before.holding, proposed, moved);
+            let attack = moved_by_others(before.engaged && !before.holding, own, moved);
             if attack > HELD_EPSILON {
                 counts.attack_moved_ticks += 1;
                 counts.attack_moved_max = counts.attack_moved_max.max(attack);

@@ -862,7 +862,6 @@ impl SimWorld {
             actor.task.goal = None;
             actor.task.legs = 0;
             actor.velocity = SimVec2::ZERO;
-            actor.current_funnel_waypoints.clear();
         }
     }
 
@@ -871,7 +870,6 @@ impl SimWorld {
         if let Some(actor) = self.entities.get_mut(&id) {
             actor.task.goal = Some(goal);
             actor.task.legs = actor.task.legs.saturating_add(1);
-            actor.current_funnel_waypoints.clear();
             actor.movement.restart();
         }
     }
@@ -917,7 +915,6 @@ impl SimWorld {
         actor.order_queue.pop_front();
         actor.abandon_task_leg();
         actor.velocity = SimVec2::ZERO;
-        actor.current_funnel_waypoints.clear();
         actor.movement.restart();
         actor.current_anim = AnimState::Idle;
         if let Some(kind) = kind {
@@ -933,7 +930,6 @@ impl SimWorld {
         if let Some(actor) = self.entities.get_mut(&id) {
             actor.order_queue.pop_front();
             actor.abandon_task_leg();
-            actor.current_funnel_waypoints.clear();
             actor.movement.restart();
         }
     }
@@ -964,7 +960,6 @@ impl SimWorld {
             actor.order_queue.pop_front();
             actor.order_queue.push_front(order);
             actor.abandon_task_leg();
-            actor.current_funnel_waypoints.clear();
             actor.movement.restart();
         }
     }

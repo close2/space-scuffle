@@ -387,9 +387,6 @@ impl SimWorld {
             // point, as a queued switch reaching the front does (plan D-3).
             entity.replace_orders_after_mode_switch();
             self.issue_switch_order(id, order, false);
-            if approaches {
-                self.movement.fresh_command_ids.push(id);
-            }
             return;
         }
         // A transient switch (a cloak, plan `2026-11-05-sc2-deviation-fixes` Amendment 31,
@@ -410,7 +407,6 @@ impl SimWorld {
                 entity.replace_orders_after_mode_switch();
             }
             self.issue_switch_order(id, order, false);
-            self.movement.fresh_command_ids.push(id);
             return;
         }
         if self.execute_switch_now(id, ability_index, direction, target) && !transient {

@@ -2,7 +2,7 @@
 //! §8.3, Amendments 11 (b) item 5, (c) and 13): Follow, and Patrol as alternating group moves.
 //!
 //! # Responsibility
-//! Pins, through the public world API under `MovementPipeline::Cleanroom`, the rules of the Rust
+//! Pins, through the public world API, the rules of the Rust
 //! follow order (plan `2026-11-26-follow-order` D-3 to D-5) as the clean-room tick applies them:
 //! a follower walks to its target, rests on touch, stays at rest while the target stands within
 //! the slop of where it stood, walks again once the target moves on, rests behind a follower
@@ -18,7 +18,6 @@
 //! # Invariants
 //! - Orders go through `PlayerCommand` only.
 
-use sim_core::catalog::{ContactRules, MovementPipeline};
 use sim_core::movement::cleanroom::CleanroomError;
 use sim_core::movement::MovementInvariant;
 use sim_core::{SimWorld, SimulationDiagnostic, UnitArchetype};
@@ -54,13 +53,6 @@ fn walker(world: &SimWorld) -> TestResult<UnitArchetype> {
 fn world(followers: usize) -> TestResult<(SimWorld, EntityId, Vec<EntityId>)> {
     let map = GameMap::new(48, 48, MapCell::default_ground(CliffLevel(0)))?;
     let mut world = sim_fixtures::world(map, 0xC1EA_2016);
-    let rules = world.catalog.movement_rules();
-    world
-        .catalog
-        .set_movement_rules(rules.with_contact(ContactRules {
-            pipeline: MovementPipeline::Cleanroom,
-            ..rules.contact()
-        })?);
     let kind = walker(&world)?.unit_type_id;
     let lead = world.spawn_unit(kind, PlayerId(0), at(24, 24))?;
     let mut ids = Vec::new();
@@ -245,7 +237,7 @@ fn a_follow_ends_with_its_target_or_at_rest_before_a_queued_order() -> TestResul
 #[test]
 fn the_prototype_follow_and_patrol_cases_complete() -> TestResult {
     use sim_fixtures::harness::cleanroom::{run, run_set, sets};
-    let options = sim_fixtures::harness::RunOptions::with_pipeline(MovementPipeline::Cleanroom)?;
+    let options = sim_fixtures::harness::RunOptions::default();
     let cases: Vec<_> = sets::p23()
         .into_iter()
         .filter(|(name, p)| {

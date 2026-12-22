@@ -37,3 +37,9 @@ Options:
 ## Answer
 
 (a) (owner, 2026-12-21).
+
+## Resolution
+
+Carried out as (a) (2026-12-21, branches `cleanroom-b439` and `cleanroom-int`): B-439 is fixed (exact fits pass at every
+radius), and the longer routes are recorded with their figures in the B-149 and B-154 rows of `DESIGN.md` §4. The old
+pathing this question compares with was deleted on 2026-12-22 (WP-C10, branch `horizon-removal`).

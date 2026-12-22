@@ -227,7 +227,7 @@ struct GoldenDigests {
 }
 
 impl ReplayObserver for GoldenDigests {
-    fn prepare(&mut self, world: &mut SimWorld) -> Result<(), Box<dyn Error>> {
+    fn prepare(&mut self, world: &SimWorld) -> Result<(), Box<dyn Error>> {
         self.players = players_of(world);
         Ok(())
     }

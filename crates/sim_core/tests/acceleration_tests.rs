@@ -101,6 +101,9 @@ fn catalog_ron(motion: Motion) -> String {
     )
 }
 
+/// How near its goal a walker ends its move, world units.
+const ARRIVAL: f64 = 0.08;
+
 /// One mover at (8, 24) on a flat 64 × 48 map, ordered to move east to (`goal_x`, 24).
 struct Bench {
     world: SimWorld,
@@ -263,7 +266,7 @@ fn instant_deceleration_arrives_at_full_speed() -> TestResult {
         "speeds {speeds:?}"
     );
     assert!(
-        (bench.x()? - 12.0).abs() < EPSILON,
+        (bench.x()? - 12.0).abs() <= ARRIVAL,
         "stopped at {}",
         bench.x()?
     );
@@ -296,7 +299,7 @@ fn finite_deceleration_brakes_into_the_destination() -> TestResult {
     }
     assert!(braking, "the mover never slowed: {speeds:?}");
     assert!(
-        (bench.x()? - 12.0).abs() < EPSILON,
+        (bench.x()? - 12.0).abs() <= ARRIVAL,
         "stopped at {}",
         bench.x()?
     );

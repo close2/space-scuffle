@@ -53,13 +53,6 @@
 //!   obstacle vertex of the channel that is not its partner across a portal, and that lies under
 //!   that obstacle vertex's arc (Amendment 2: strictly obtuse to every blocking edge there), keeps
 //!   its circle, as a corner of that obstacle's clearance.
-//! - **Per-anchor radii** (rule `D-H8`, plan `2026-11-28-unified-crowd-horizon` §24.5): the pull
-//!   always uses one radius; only the search's re-emission of a finished pull gives each anchor
-//!   its own circle ([`Radii::PerAnchor`]). Tangents between circles of different radii are the
-//!   same closed form with signed radii (`k = σ_b ρ_b − σ_a ρ_a`, [`tangent_between`]), and equal
-//!   radii reproduce the uniform tangent bit for bit, so a re-emission with every radius at
-//!   `r + CORNER_SAFETY_MARGIN` is the pull's own emission. Each arc then keeps its own floor
-//!   `ρ_j − dip`.
 //! - **The refinement closes its cycles** (plan `2026-12-16-refine-cycle-closure` D-1, D-2;
 //!   B-289). One round of [`refine`] is a pure function of the anchor list, so every trajectory is
 //!   eventually periodic, and a channel with no taut string over its candidate discs (an end
@@ -170,38 +163,18 @@ fn sigma(anchor: Anchor, free: &[u32]) -> i32 {
 /// `(L d + k perp(d)) / |d|^2` with `L = sqrt(|d|^2 - k^2)`; a degenerate pair (one circle within
 /// reach of the other) gets `L = 0`, the direction perpendicular to `d`.
 fn tangent(mesh: &NavMesh, (from, to): (Anchor, Anchor), rho: SimScalar, free: &[u32]) -> Tangent {
-    tangent_radii(mesh, (from, rho), (to, rho), free)
-}
-
-/// [`tangent`] from `from`'s circle of radius `rho_from` to `to`'s circle of radius `rho_to`
-/// (rule `D-H8`'s per-anchor radii, plan `2026-11-28-unified-crowd-horizon` §24.5 W4).
-fn tangent_radii(
-    mesh: &NavMesh,
-    (from, rho_from): (Anchor, SimScalar),
-    (to, rho_to): (Anchor, SimScalar),
-    free: &[u32],
-) -> Tangent {
     tangent_between(
-        (centre(mesh, from), sigma(from, free), rho_from),
-        (centre(mesh, to), sigma(to, free), rho_to),
+        (centre(mesh, from), sigma(from, free)),
+        (centre(mesh, to), sigma(to, free)),
+        rho,
     )
 }
 
-/// The tangent between the circle of radius `ra` about `a` and that of radius `rb` about `b`,
-/// with offset signs `sa` and `sb` (see [`sigma`]); world units.
-///
-/// The signed radii make it one closed form for every side combination: with `d = b − a` and
-/// `k = sb·rb − sa·ra`, the unit direction is `(L d + k perp(d)) / |d|²` with
-/// `L = sqrt(|d|² − k²)`, and the tangent points are `a + n·sa·ra` and `b + n·sb·rb` for the
-/// left normal `n` of the direction. A degenerate pair (`|d|² ≤ k²`, one circle within reach of
-/// the other) gets `L = 0`, the direction perpendicular to `d`. Equal radii `ρ` give
-/// `k = ρ (sb − sa)` exactly, the uniform funnel's tangent bit for bit.
-fn tangent_between(
-    (a, sa, ra): (SimVec2, i32, SimScalar),
-    (b, sb, rb): (SimVec2, i32, SimScalar),
-) -> Tangent {
+/// [`tangent`] between the circles of radius `rho` about `a` and `b`, with offset signs `sa` and
+/// `sb` (see [`sigma`]); world units.
+fn tangent_between((a, sa): (SimVec2, i32), (b, sb): (SimVec2, i32), rho: SimScalar) -> Tangent {
     let d = b - a;
-    let k = rb * sb - ra * sa;
+    let k = rho * (sb - sa);
     let length_sq = d.length_sq();
     let l = (length_sq - k * k)
         .max(SimScalar::ZERO)
@@ -211,41 +184,14 @@ fn tangent_between(
     let normal = perp(direction);
     Tangent {
         direction,
-        from: a + normal * (ra * sa),
-        to: b + normal * (rb * sb),
+        from: a + normal * (rho * sa),
+        to: b + normal * (rho * sb),
     }
 }
 
-/// The rounding radii of an emission, in world units: one radius for every anchor (every pull),
-/// or one per anchor (rule `D-H8`'s re-emission, plan `2026-11-28-unified-crowd-horizon` §24.5).
-/// A point, a clamped point and a free vertex have no circle, so their entry is never read as a
-/// radius (their offset sign is zero).
-#[derive(Debug, Clone, Copy)]
-pub(crate) enum Radii<'a> {
-    /// Every anchor's circle has this radius.
-    Uniform(SimScalar),
-    /// Anchor `j`'s circle has radius `radii[j]`; the slice is as long as the anchors.
-    PerAnchor(&'a [SimScalar]),
-}
-
-impl Radii<'_> {
-    /// The radius of anchor `j`'s circle.
-    fn at(self, j: usize) -> SimScalar {
-        match self {
-            Self::Uniform(rho) => rho,
-            Self::PerAnchor(radii) => radii[j],
-        }
-    }
-}
-
-/// The tangent leg from `anchors[j]` to `anchors[j + 1]` under `radii`.
-fn leg(mesh: &NavMesh, anchors: &[Anchor], j: usize, radii: Radii<'_>, free: &[u32]) -> Tangent {
-    tangent_radii(
-        mesh,
-        (anchors[j], radii.at(j)),
-        (anchors[j + 1], radii.at(j + 1)),
-        free,
-    )
+/// The tangent leg from `anchors[j]` to `anchors[j + 1]` between circles of radius `rho`.
+fn leg(mesh: &NavMesh, anchors: &[Anchor], j: usize, rho: SimScalar, free: &[u32]) -> Tangent {
+    tangent(mesh, (anchors[j], anchors[j + 1]), rho, free)
 }
 
 /// Reusable buffers of the funnel's refinement (plan `2026-11-19-funnel-fallbacks` D-3) and of
@@ -534,14 +480,9 @@ fn emit(
     (points, tangents): (&mut Vec<SimVec2>, &mut Vec<Tangent>),
 ) -> bool {
     match emission {
-        Emission::Inscribed { dip } => emit_waypoints_into(
-            mesh,
-            anchors,
-            (Radii::Uniform(rho), dip),
-            free,
-            None,
-            (points, tangents),
-        ),
+        Emission::Inscribed { dip } => {
+            emit_waypoints(mesh, anchors, (rho, dip), free, (points, tangents))
+        }
         Emission::ZeroRoom { radius } => {
             emit_zero_room(
                 mesh,
@@ -582,19 +523,6 @@ pub(crate) fn pull_items(
         )
     }));
     items.push((Anchor::Point(goal), Anchor::Point(goal)));
-}
-
-/// The free vertices of a pull of `portals` with end-triangle vertices `extra` at `rho` (D-1,
-/// D-3), into `free`, sorted, exactly as [`radius_funnel`] computes them: [`free_vertices`], then
-/// [`keep_clearance_corners`] (`judged` is its buffer).
-pub(crate) fn pull_free_vertices(
-    mesh: &NavMesh,
-    (portals, extra): (&[(u32, u32)], &[u32]),
-    (rho, access): (SimScalar, &Access<'_>),
-    (free, judged): (&mut Vec<u32>, &mut Vec<u32>),
-) {
-    free_vertices(mesh, (portals, extra), access, free);
-    keep_clearance_corners(mesh, (portals, extra), (rho, access), (free, judged));
 }
 
 /// Fills `free` with the free vertices among the `portals`' ends and the end-triangle vertices
@@ -915,20 +843,19 @@ fn bends_with(side: Side, turn: SimScalar) -> bool {
 /// cross product of its tangent directions then has the other sign. Under
 /// [`PullStrategy::Pinned`] such a turn is kept when it reverses the direction of travel and
 /// still bends with the side when the anchors are taken as points (Mononen's test). The tangents
-/// are taken between the circles of `radii` (one radius in every pull; per anchor in `D-H8`'s
-/// validation V2).
+/// are taken between circles of radius `rho`.
 pub(crate) fn turns_with_side(
     mesh: &NavMesh,
     anchors: &[Anchor],
     j: usize,
-    (radii, strategy): (Radii<'_>, PullStrategy),
+    (rho, strategy): (SimScalar, PullStrategy),
     free: &[u32],
 ) -> bool {
     let Anchor::Vertex(_, side) = anchors[j] else {
         return true;
     };
-    let incoming = leg(mesh, anchors, j - 1, radii, free).direction;
-    let outgoing = leg(mesh, anchors, j, radii, free).direction;
+    let incoming = leg(mesh, anchors, j - 1, rho, free).direction;
+    let outgoing = leg(mesh, anchors, j, rho, free).direction;
     if bends_with(side, incoming.cross_2d(outgoing)) {
         return true;
     }
@@ -955,9 +882,7 @@ fn distance_to_segment(p: SimVec2, a: SimVec2, b: SimVec2) -> SimScalar {
 }
 
 /// The candidate vertex deepest inside `rho` of the tangent leg from `anchors[j]` to
-/// `anchors[j + 1]` between the circles of `radii` (`rho` itself in every pull; per anchor in
-/// `D-H8`'s validation V4, which still asks for `rho`, the uniform clearance), if any, and
-/// whether it is an obstacle vertex outside the channel and its end triangles (D-3). The
+/// `anchors[j + 1]` between circles of radius `rho`, if any, and whether it is an obstacle vertex outside the channel and its end triangles (D-3). The
 /// candidates are, in this order, the portal vertices, the start and goal triangles' vertices,
 /// and the obstacle vertices near the leg; of equally deep ones the first wins, so a vertex of the channel keeps its portal side. A free vertex (`free`) is no
 /// candidate: it bounds nothing, and the segment predicate judges the leg (plan
@@ -968,11 +893,11 @@ fn deepest_violation(
     mesh: &NavMesh,
     (items, extra): (&[(Anchor, Anchor)], &[u32]),
     anchors: &[Anchor],
-    (j, radii, rho): (usize, Radii<'_>, SimScalar),
+    (j, rho): (usize, SimScalar),
     (free, barred): (&[u32], &[u32]),
     obstacles: &mut Obstacles<'_, '_>,
 ) -> Option<(Anchor, bool)> {
-    let leg = leg(mesh, anchors, j, radii, free);
+    let leg = leg(mesh, anchors, j, rho, free);
     obstacle_vertices_near(
         mesh,
         obstacles.access,
@@ -1134,7 +1059,7 @@ fn refine(
             continue;
         }
         if let Some(j) = (1..anchors.len().saturating_sub(1))
-            .find(|&j| !turns_with_side(mesh, &anchors, j, (Radii::Uniform(rho), strategy), free))
+            .find(|&j| !turns_with_side(mesh, &anchors, j, (rho, strategy), free))
         {
             anchors.remove(j);
             continue;
@@ -1202,7 +1127,7 @@ fn first_violation(
             mesh,
             (items, extra),
             anchors,
-            (j, Radii::Uniform(rho), rho),
+            (j, rho),
             (free, barred),
             obstacles,
         )
@@ -1366,80 +1291,43 @@ fn arc_points(
 /// tangent points and, between them, the points of the arc halved until every chord keeps at
 /// least `rho - dip` from the vertex. The polyline is then never longer than the
 /// tangent-and-arc route and dips at most `dip` inside its circle. A free vertex (`free`, D-1) has
-/// no circle: it is emitted once, as itself. Returns the waypoints and whether the first leg is a
-/// D-A3 departure ([`depart_from_inside`]).
-///
-/// `radii` gives each vertex's circle: one `rho` in every pull, one per anchor in rule `D-H8`'s
-/// re-emission (plan `2026-11-28-unified-crowd-horizon` §24.5 W4), each arc then keeping its own
-/// `rho_j - dip`. `owners`, when given, is cleared and receives, in step with the waypoints, the
-/// index of the anchor each belongs to: 0 for the start, the last index for the goal, `j` for a
-/// tangent or arc point of anchor `j`.
-pub(crate) fn emit_waypoints(
+/// no circle: it is emitted once, as itself./// The waypoints are written into `points` (cleared first), with `tangents` a reused buffer of the
+/// list's tangent legs; returns whether the first leg is a D-A3 departure
+/// ([`depart_from_inside`]).
+fn emit_waypoints(
     mesh: &NavMesh,
     anchors: &[Anchor],
-    (radii, dip): (Radii<'_>, SimScalar),
+    (rho, dip): (SimScalar, SimScalar),
     free: &[u32],
-    owners: Option<&mut Vec<usize>>,
-) -> (Vec<SimVec2>, bool) {
-    let (mut points, mut tangents) = (Vec::new(), Vec::new());
-    let departed = emit_waypoints_into(
-        mesh,
-        anchors,
-        (radii, dip),
-        free,
-        owners,
-        (&mut points, &mut tangents),
-    );
-    (points, departed)
-}
-
-/// [`emit_waypoints`] into `points` (cleared first), with `tangents` a reused buffer of the
-/// list's tangent legs; returns whether the first leg is a D-A3 departure.
-fn emit_waypoints_into(
-    mesh: &NavMesh,
-    anchors: &[Anchor],
-    (radii, dip): (Radii<'_>, SimScalar),
-    free: &[u32],
-    mut owners: Option<&mut Vec<usize>>,
     (points, tangents): (&mut Vec<SimVec2>, &mut Vec<Tangent>),
 ) -> bool {
     tangents.clear();
-    tangents
-        .extend((0..anchors.len().saturating_sub(1)).map(|j| leg(mesh, anchors, j, radii, free)));
+    tangents.extend((0..anchors.len().saturating_sub(1)).map(|j| leg(mesh, anchors, j, rho, free)));
     points.clear();
     points.push(centre(mesh, anchors[0]));
     let mut departed = false;
-    if let Some(owners) = owners.as_deref_mut() {
-        owners.clear();
-    }
-    own(owners.as_deref_mut(), points.len(), 0);
     for j in 1..anchors.len().saturating_sub(1) {
         emit_anchor(
             mesh,
             (anchors, j),
-            (radii, dip),
+            (rho, dip),
             (free, tangents),
             (points, &mut departed),
         );
-        own(owners.as_deref_mut(), points.len(), j);
     }
     points.push(centre(mesh, anchors[anchors.len() - 1]));
-    own(owners.as_deref_mut(), points.len(), anchors.len() - 1);
-    match owners {
-        Some(owners) => dedup_with_owners(points, owners),
-        None => points.dedup(),
-    }
+    points.dedup();
     departed
 }
 
 /// Pushes the waypoints of anchor `j` of [`emit_waypoints`]: a point, a clamped point and a free
-/// vertex as themselves; a vertex's tangent points and arc on its circle of `radii.at(j)`, or the
+/// vertex as themselves; a vertex's tangent points and arc on its circle of radius `rho`, or the
 /// D-A3 departure when `j` is the first anchor after the start and the start lies inside that
 /// circle (which sets `departed`).
 fn emit_anchor(
     mesh: &NavMesh,
     (anchors, j): (&[Anchor], usize),
-    (radii, dip): (Radii<'_>, SimScalar),
+    (rho, dip): (SimScalar, SimScalar),
     (free, tangents): (&[u32], &[Tangent]),
     (points, departed): (&mut Vec<SimVec2>, &mut bool),
 ) {
@@ -1452,7 +1340,6 @@ fn emit_anchor(
         points.push(c);
         return;
     }
-    let rho = radii.at(j);
     let floor = rho - dip;
     let (enter, leave) = (tangents[j - 1].to, tangents[j].from);
     let arc_sign = if side == Side::Left { 1 } else { -1 };
@@ -1478,29 +1365,6 @@ fn emit_anchor(
         arc_points((c, rho, floor), (n_in, n_out), arc_sign, 0, points);
     }
     points.push(leave);
-}
-
-/// Gives the waypoints pushed since `owners` was last filled (up to `len`) the owner `j`.
-fn own(owners: Option<&mut Vec<usize>>, len: usize, j: usize) {
-    if let Some(owners) = owners {
-        owners.resize(len, j);
-    }
-}
-
-/// [`Vec::dedup`] of `points` with `owners` kept in step: of a run of equal consecutive points the
-/// first is kept, with its owner.
-fn dedup_with_owners(points: &mut Vec<SimVec2>, owners: &mut Vec<usize>) {
-    let mut kept = 0;
-    for i in 0..points.len() {
-        if kept > 0 && points[i] == points[kept - 1] {
-            continue;
-        }
-        points[kept] = points[i];
-        owners[kept] = owners[i];
-        kept += 1;
-    }
-    points.truncate(kept);
-    owners.truncate(kept);
 }
 
 /// The first rounded vertex of a route whose start may lie inside its circle (D-A3): the start
@@ -1581,86 +1445,6 @@ fn depart_from_inside(departure: &Departure, points: &mut Vec<SimVec2>) -> bool 
     points.push(p1);
     arc_points((c, rho, floor), (n1, n_out), arc_sign, 0, points);
     true
-}
-
-/// Rule `D-H8`'s W1 (plan `2026-11-28-unified-crowd-horizon` §24.4): the unit direction `u` from
-/// anchor `j`'s vertex to the middle of the arc the base emission at `rho` takes round it, or
-/// `None` when anchor `j` is not a vertex with a circle (a point, a clamped point, a free vertex)
-/// or the arc's ends are degenerate.
-///
-/// `n_in` and `n_out` are the unit directions to the arc's tangent points at `rho`; for a D-A3
-/// departure ([`start_inside`]) `n_in` is the start's own direction. `u` is [`arc_middle`] of the
-/// two in the arc's sense, so the open half-plane `{p : (p − v) · u > 0}` is where the route
-/// passes the corner, and the corner's own walls lie behind it.
-pub(crate) fn arc_middle_at(
-    mesh: &NavMesh,
-    anchors: &[Anchor],
-    j: usize,
-    rho: SimScalar,
-    free: &[u32],
-) -> Option<SimVec2> {
-    let Anchor::Vertex(_, side) = anchors[j] else {
-        return None;
-    };
-    if is_free(anchors[j], free) || j == 0 || j + 1 >= anchors.len() {
-        return None;
-    }
-    let c = centre(mesh, anchors[j]);
-    let radii = Radii::Uniform(rho);
-    let enter = leg(mesh, anchors, j - 1, radii, free).to;
-    let leave = leg(mesh, anchors, j, radii, free).from;
-    let arc_sign = if side == Side::Left { 1 } else { -1 };
-    let n_out = (leave - c).normalize_or_zero();
-    let departure = match (j, anchors[0]) {
-        (1, Anchor::Point(start)) => start_inside(start, (c, rho), n_out, arc_sign),
-        _ => None,
-    };
-    let n_in = departure.map_or_else(|| (enter - c).normalize_or_zero(), |(_, n_s)| n_s);
-    if n_in == SimVec2::ZERO || n_out == SimVec2::ZERO {
-        return None;
-    }
-    Some(arc_middle(n_in, n_out, arc_sign))
-}
-
-/// Rule `D-H8`'s V1: whether the tangent from `anchors[j]`'s circle to `anchors[j + 1]`'s under
-/// `radii` exists, `|d|² > k²` with `k = σ_b ρ_b − σ_a ρ_a` (one circle not within reach of the
-/// other; [`tangent_between`] otherwise degenerates to the perpendicular).
-pub(crate) fn tangent_exists(
-    mesh: &NavMesh,
-    anchors: &[Anchor],
-    j: usize,
-    radii: Radii<'_>,
-    free: &[u32],
-) -> bool {
-    let (a, b) = (anchors[j], anchors[j + 1]);
-    let d = centre(mesh, b) - centre(mesh, a);
-    let k = radii.at(j + 1) * sigma(b, free) - radii.at(j) * sigma(a, free);
-    d.length_sq() > k * k
-}
-
-/// Rule `D-H8`'s V4: whether the tangent leg from `anchors[j]` to `anchors[j + 1]` under `radii`
-/// keeps `rho` (the uniform `r + CORNER_SAFETY_MARGIN`) from every candidate vertex the route does
-/// not round: [`deepest_violation`]'s test at `rho`, with its end exemptions as in an inscribed
-/// pull. `items` and `extra` are the pull's ([`pull_items`]; the start and goal triangles'
-/// vertices).
-pub(crate) fn leg_keeps_clearance(
-    mesh: &NavMesh,
-    (items, extra): (&[(Anchor, Anchor)], &[u32]),
-    anchors: &[Anchor],
-    (j, radii, rho): (usize, Radii<'_>, SimScalar),
-    free: &[u32],
-    obstacles: &mut Obstacles<'_, '_>,
-) -> bool {
-    obstacles.scratch.exempt_all = false;
-    deepest_violation(
-        mesh,
-        (items, extra),
-        anchors,
-        (j, radii, rho),
-        (free, &[]),
-        obstacles,
-    )
-    .is_none()
 }
 
 /// The finest step of a zero-room arc, as a fraction of a turn: `1 / 2^ZERO_ROOM_ARC_SPLITS`
@@ -2341,7 +2125,7 @@ mod tests {
                     let direction = unit(f64::from(class) * 45.0 + turn);
                     let far = c + direction * SimScalar::from_num(7);
                     for side in [-1, 1] {
-                        let leg = tangent_between((far, 0, rho), (c, side, rho));
+                        let leg = tangent_between((far, 0), (c, side), rho);
                         assert!(
                             keeps(c, (far, leg.to), radius),
                             "r {radius}, class {class} + {turn}, side {side}: {:?}",
@@ -2349,7 +2133,7 @@ mod tests {
                         );
                         let other = c + direction * SimScalar::from_num(5);
                         for other_side in [-1, 1] {
-                            let leg = tangent_between((c, side, rho), (other, other_side, rho));
+                            let leg = tangent_between((c, side), (other, other_side), rho);
                             for vertex in [c, other] {
                                 assert!(
                                     keeps(vertex, (leg.from, leg.to), radius),
@@ -2966,53 +2750,6 @@ mod tests {
         }
     }
 
-    /// Distance from `p` to the line through `from` along the unit `direction`.
-    fn line_distance(p: SimVec2, from: SimVec2, direction: SimVec2) -> SimScalar {
-        direction.cross_2d(p - from).abs()
-    }
-
-    /// Plan `2026-11-28-unified-crowd-horizon` §24.9 test 1 (rule `D-H8`'s W4): the tangent
-    /// between circles of unequal radii, for all four side combinations, is tangent to both (each
-    /// centre's distance to the line equals its radius within 2⁻²⁰), its tangent points lie on
-    /// their circles, and equal radii reproduce the uniform tangent bit for bit.
-    #[test]
-    fn unequal_radii_tangents_touch_both_circles() {
-        let tolerance = SimScalar::from_raw(1 << 12);
-        let a = SimVec2::new(SimScalar::from_num(3), SimScalar::from_num(4));
-        let (ra, rb) = (SimScalar::from_num(0.75), SimScalar::from_num(0.55));
-        for degrees in [0.0, 37.0, 90.0, 161.0, 250.0] {
-            let b = a + unit(degrees) * SimScalar::from_num(5);
-            for (sa, sb) in [(-1, -1), (-1, 1), (1, -1), (1, 1)] {
-                let t = tangent_between((a, sa, ra), (b, sb, rb));
-                for (centre, radius, point) in [(a, ra, t.from), (b, rb, t.to)] {
-                    let off = line_distance(centre, t.from, t.direction);
-                    assert!(
-                        (off - radius).abs() <= tolerance,
-                        "{degrees} {sa} {sb}: {off}"
-                    );
-                    let on = centre.distance(point);
-                    assert!(
-                        (on - radius).abs() <= tolerance,
-                        "{degrees} {sa} {sb}: {on}"
-                    );
-                }
-                let rho = SimScalar::from_num(0.55);
-                let uniform = tangent_between((a, sa, rho), (b, sb, rho));
-                let old_k = rho * (sb - sa);
-                let d = b - a;
-                let l = (d.length_sq() - old_k * old_k)
-                    .max(SimScalar::ZERO)
-                    .sqrt()
-                    .unwrap_or(SimScalar::ZERO);
-                let direction = (d * l + perp(d) * old_k).normalize_or_zero();
-                let normal = perp(direction);
-                assert_eq!(uniform.direction, direction);
-                assert_eq!(uniform.from, a + normal * (rho * sa));
-                assert_eq!(uniform.to, b + normal * (rho * sb));
-            }
-        }
-    }
-
     // ---- Cycle closure (plan `2026-12-16-refine-cycle-closure` P-5) ----
 
     /// The mesh vertex at the lattice point `(qx, qy)`, in quarter cells.
@@ -3136,9 +2873,11 @@ mod tests {
         obstacles.scratch.exempt_all = matches!(emission, Emission::ZeroRoom { .. });
         let mut free = Vec::new();
         let mut judged = Vec::new();
-        pull_free_vertices(
+        let channel = (portals, extra);
+        free_vertices(mesh, channel, obstacles.access, &mut free);
+        keep_clearance_corners(
             mesh,
-            (portals, extra),
+            channel,
             (rho, obstacles.access),
             (&mut free, &mut judged),
         );
@@ -3323,9 +3062,9 @@ mod tests {
                 anchors.remove(j);
                 continue;
             }
-            if let Some(j) = (1..anchors.len().saturating_sub(1)).find(|&j| {
-                !turns_with_side(mesh, &anchors, j, (Radii::Uniform(rho), strategy), free)
-            }) {
+            if let Some(j) = (1..anchors.len().saturating_sub(1))
+                .find(|&j| !turns_with_side(mesh, &anchors, j, (rho, strategy), free))
+            {
                 anchors.remove(j);
                 continue;
             }

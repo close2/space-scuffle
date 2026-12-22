@@ -11,7 +11,6 @@
 //!
 //! ```text
 //! cargo run --release -p sim_core --example crowd_trace -- --out ~/scratch/crowd/S
-//! cargo run --release -p sim_core --example crowd_trace -- --pipeline legacy --out ~/scratch/crowd/L
 //! ```
 //!
 //! # Invariants
@@ -23,14 +22,14 @@ use std::process::ExitCode;
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let (out, seeds, options) = match parse_crowd_args(&args) {
+    let (out, seeds) = match parse_crowd_args(&args) {
         Ok(parsed) => parsed,
         Err(error) => {
             eprintln!("{error}");
             return ExitCode::from(2);
         }
     };
-    match run_crowd_trace(&out, &seeds, &options) {
+    match run_crowd_trace(&out, &seeds) {
         Ok(table) => {
             print!("{table}");
             println!("wrote {}", out.display());

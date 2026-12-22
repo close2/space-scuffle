@@ -25,7 +25,7 @@
 //! # Invariants
 //! - No test seed (9,700,001 and up) and no forbidden held-out seed is played.
 
-use sim_core::catalog::{MovementPipeline, UnitArchetype};
+use sim_core::catalog::UnitArchetype;
 use sim_core::movement::cleanroom::memory::CleanroomMode;
 use sim_core::movement::MovementInvariant;
 use sim_core::{SimWorld, SimulationDiagnostic};
@@ -116,7 +116,7 @@ fn attack_target(world: &SimWorld, id: EntityId) -> Option<(EntityId, AttackOrig
 fn melee_attackers_take_distinct_places_round_their_targets() -> TestResult {
     let params = Params::none().num("n", 30.0).num("m", 2.0);
     let scene = build("surround", &params, &TypeTable::load()?)?;
-    let options = RunOptions::with_pipeline(MovementPipeline::Cleanroom)?;
+    let options = RunOptions::default();
     let built = build_world(&scene, &options)?;
     let (mut world, ids) = (built.world, built.ids);
     let foes: Vec<EntityId> = ids.iter().take(2).copied().collect();
@@ -179,7 +179,7 @@ fn an_acquired_chase_ends_at_the_leash_and_leaves_the_target_alone() -> TestResu
         unit("runner", 1, 15.0, 20.0),
     ])?;
     scene.sight = 15.0;
-    let options = RunOptions::with_pipeline(MovementPipeline::Cleanroom)?;
+    let options = RunOptions::default();
     let built = build_world(&scene, &options)?;
     let (mut world, ids) = (built.world, built.ids);
     let (rifle, runner) = (ids[0], ids[1]);
@@ -222,7 +222,7 @@ fn an_acquired_chase_ends_at_the_leash_and_leaves_the_target_alone() -> TestResu
 #[test]
 fn a_melee_chaser_never_takes_back_the_target_its_leash_abandoned() -> TestResult {
     let scene = build("t_chase", &Params::none(), &TypeTable::load()?)?;
-    let options = RunOptions::with_pipeline(MovementPipeline::Cleanroom)?;
+    let options = RunOptions::default();
     let built = build_world(&scene, &options)?;
     let (mut world, ids) = (built.world, built.ids);
     let foes: Vec<EntityId> = ids.iter().take(3).copied().collect();
@@ -271,7 +271,7 @@ fn an_explicit_attack_is_never_retargeted() -> TestResult {
         unit("dummy", 1, 16.0, 20.0),
         unit("dummy", 1, 24.0, 20.0),
     ])?;
-    let options = RunOptions::with_pipeline(MovementPipeline::Cleanroom)?;
+    let options = RunOptions::default();
     let built = build_world(&scene, &options)?;
     let (mut world, ids) = (built.world, built.ids);
     let explicit = UnitOrder::AttackTarget {
@@ -296,7 +296,7 @@ fn play(units: Vec<SceneUnit>, size: (u32, u32)) -> TestResult<(SimWorld, Vec<En
     let mut scene = custom(units)?;
     scene.size = size;
     scene.sight = 15.0;
-    let options = RunOptions::with_pipeline(MovementPipeline::Cleanroom)?;
+    let options = RunOptions::default();
     let built = build_world(&scene, &options)?;
     Ok((built.world, built.ids))
 }

@@ -37,3 +37,9 @@ The owner stopped all Horizon trials on 2026-12-20 (the cleanroom movement plan 
 
 
 (c) A successor trial that first profiles where D-H29's instructions go and tries a cheaper in-reach check, with bars pre-registered anew (2026-12-21).
+
+## Resolution
+
+Moot (2026-12-22): no successor trial runs. It would have been a trial on the `Horizon` movement code, which was deleted
+(WP-C10). B-265 and B-398 stay open against the present movement, where two ignored tests of `target_selection_tests.rs`
+state the wanted behaviour ([Q0279](0279-dh29-successor-trial-under-cleanroom.md)). Branch `horizon-removal`.

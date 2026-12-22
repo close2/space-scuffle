@@ -1,15 +1,15 @@
-//! The `orders` set: every order the clean-room pipeline answers since WP-C7b, played on the
-//! shipped catalog under `Cleanroom` and `Horizon` (plan `2026-12-20-cleanroom-movement`
-//! Amendment 19 (e)).
+//! The `orders` set: every kind of order the movement phase answers, played on the shipped catalog
+//! (plan `2026-12-20-cleanroom-movement` Amendment 19 (e)).
 //!
 //! # Responsibility
 //! Builds and plays the ten scenes of A19 (e) — `o_harvest`, `o_build`, `o_transport`,
 //! `o_cast`, `o_switch`, `o_stun`, `o_windup`, `o_larva`, `o_fog`, `o_embedded` — on a flat
-//! shipped-catalog world under one pipeline, and returns each scene's measures ([`OrdersResult`]):
+//! shipped-catalog world, and returns each scene's measures ([`OrdersResult`]):
 //! resources delivered, the ticks structures are begun, passengers loaded and unloaded, the tick
 //! each cast or switch happens, displacement while locked or winding up, creep kept by larva,
-//! where a fog-lost order ends, and how an embedded unit's order ends. [`judge`] compares a
-//! scene's two results by the criteria O-2 to O-6 and [`report`] prints both and the verdicts.
+//! where a fog-lost order ends, and how an embedded unit's order ends. [`judge`] checks a
+//! scene's result by the criteria O-2 to O-6, whose timings compare with a recorded reference
+//! ([`REFERENCE`]), and [`report`] prints every line and verdict.
 //!
 //! # How it fits
 //! The movement harness binary runs it with `--cleanroom orders`; the integration test
@@ -19,15 +19,13 @@
 //! never by slug (charter §3.3).
 //!
 //! # Invariants
-//! - A scene's result is a function of (scene, pipeline): the world seed is fixed.
+//! - A scene's result is a function of the scene: the world seed is fixed.
 //! - Behaviour is driven through `PlayerCommand`s; setup alone places entities, sets resources,
 //!   and (in `o_stun`) puts the walker under an action lock as a status would.
 
 use crate::harness::HarnessError;
-use sim_core::catalog::{ContactRules, MovementPipeline};
 use sim_core::economy::TaskEventKind;
-use sim_core::movement::cleanroom::CleanroomError;
-use sim_core::movement::{MovementInvariant, RouteOutcomeKind};
+use sim_core::movement::RouteOutcomeKind;
 use sim_core::{SimWorld, SimulationDiagnostic, UnitArchetype};
 use sim_map::{CellFlags, CliffLevel, GameMap, MapCell, ResourceKind, ResourceNode};
 use sim_types::{
@@ -57,18 +55,39 @@ pub const ORDERS_SEED: u64 = 19_700_301;
 const ME: PlayerId = PlayerId(0);
 const FOE: PlayerId = PlayerId(1);
 
-/// One scene's measures under one pipeline.
+/// The measures O-2 and O-3 compare with: what the polar-horizon movement code this one replaced
+/// gave on these scenes, recorded on 2026-12-22, before that code was deleted. Resources
+/// delivered, then ticks.
+pub const REFERENCE: [(&str, &str, i64); 16] = [
+    ("o_harvest", "minerals", 915),
+    ("o_harvest", "gas", 280),
+    ("o_build", "begun0", 54),
+    ("o_build", "begun1", 191),
+    ("o_build", "begun2", 311),
+    ("o_build", "begun3", 501),
+    ("o_transport", "loaded1", 51),
+    ("o_transport", "unload1", 323),
+    ("o_transport", "loaded2", 396),
+    ("o_transport", "unload2", 126),
+    ("o_cast", "cast0", 1),
+    ("o_cast", "cast1", 2),
+    ("o_cast", "cast2", 78),
+    ("o_cast", "cast3", 79),
+    ("o_switch", "entered", 291),
+    ("o_switch", "left", 359),
+];
+
+/// How late a timed event may come, in thousandths of its reference tick.
+const LATEST_PERMILLE: i64 = 1150;
+
+/// One scene's measures.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OrdersResult {
     /// The scene.
     pub scene: &'static str,
-    /// `cleanroom` or `horizon`.
-    pub pipeline: &'static str,
     /// Named measures in a fixed order; a tick is `-` when the event never happened.
     pub measures: Vec<(String, String)>,
-    /// Clean-room `Unsupported` diagnostics seen (O-1).
-    pub unsupported: u32,
-    /// Every other movement diagnostic seen.
+    /// Movement diagnostics seen.
     pub diagnostics: u32,
 }
 
@@ -91,15 +110,11 @@ impl OrdersResult {
     /// The scene's line: its measures and diagnostic counts.
     #[must_use]
     pub fn line(&self) -> String {
-        let mut text = format!("{:<12} {:<9}", self.scene, self.pipeline);
+        let mut text = format!("{:<12}", self.scene);
         for (k, v) in &self.measures {
             let _ = write!(text, " {k}={v}");
         }
-        let _ = write!(
-            text,
-            " unsupported={} diagnostics={}",
-            self.unsupported, self.diagnostics
-        );
+        let _ = write!(text, " diagnostics={}", self.diagnostics);
         text
     }
 }
@@ -107,44 +122,29 @@ impl OrdersResult {
 /// A scene world under play: its world, the tick, the diagnostics counted so far.
 struct Play {
     world: SimWorld,
-    unsupported: u32,
     diagnostics: u32,
     measures: Vec<(String, String)>,
 }
 
 impl Play {
-    fn new(
-        side: u32,
-        nodes: Vec<ResourceNode>,
-        pipeline: MovementPipeline,
-    ) -> Result<Self, HarnessError> {
+    fn new(side: u32, nodes: Vec<ResourceNode>) -> Result<Self, HarnessError> {
         let cells = vec![MapCell::default_ground(CliffLevel(0)); (side * side) as usize];
-        Self::with_cells(side, cells, nodes, pipeline)
+        Self::with_cells(side, cells, nodes)
     }
 
     fn with_cells(
         side: u32,
         cells: Vec<MapCell>,
         nodes: Vec<ResourceNode>,
-        pipeline: MovementPipeline,
     ) -> Result<Self, HarnessError> {
         let map = GameMap::from_cells(side, side, cells, nodes, Vec::new()).map_err(fail)?;
         let mut world = crate::world(map, ORDERS_SEED);
-        let rules = world.catalog.movement_rules();
-        let rules = rules
-            .with_contact(ContactRules {
-                pipeline,
-                ..rules.contact()
-            })
-            .map_err(fail)?;
-        world.catalog.set_movement_rules(rules);
         for slot in [PlayerSlot::ALL[0], PlayerSlot::ALL[1]] {
             world.player_resources[slot].minerals = 0;
             world.player_resources[slot].gas = 0;
         }
         Ok(Self {
             world,
-            unsupported: 0,
             diagnostics: 0,
             measures: Vec::new(),
         })
@@ -161,16 +161,12 @@ impl Play {
             commands,
             state_checksum: None,
         });
-        for d in self.world.diagnostics() {
-            match d {
-                SimulationDiagnostic::MovementInvariant {
-                    source: MovementInvariant::Cleanroom(CleanroomError::Unsupported { .. }),
-                    ..
-                } => self.unsupported += 1,
-                SimulationDiagnostic::MovementInvariant { .. } => self.diagnostics += 1,
-                _ => {}
-            }
-        }
+        let movement = self
+            .world
+            .diagnostics()
+            .iter()
+            .filter(|d| matches!(d, SimulationDiagnostic::MovementInvariant { .. }));
+        self.diagnostics += u32::try_from(movement.count()).unwrap_or(u32::MAX);
     }
 
     fn idle(&mut self, ticks: u32) {
@@ -196,16 +192,10 @@ impl Play {
         self.world.entities.get(&id).map(|e| e.position)
     }
 
-    fn finish(self, scene: &'static str, pipeline: MovementPipeline) -> OrdersResult {
+    fn finish(self, scene: &'static str) -> OrdersResult {
         OrdersResult {
             scene,
-            pipeline: if pipeline.runs_cleanroom() {
-                "cleanroom"
-            } else {
-                "horizon"
-            },
             measures: self.measures,
-            unsupported: self.unsupported,
             diagnostics: self.diagnostics,
         }
     }
@@ -281,30 +271,30 @@ fn footprint(a: &UnitArchetype) -> Option<(u32, u32)> {
     }
 }
 
-/// Plays `scene` under `pipeline`.
+/// Plays `scene`.
 ///
 /// # Errors
 /// [`HarnessError`] when the catalog lacks a capability the scene needs or setup is refused.
-pub fn run_scene(scene: &str, pipeline: MovementPipeline) -> Result<OrdersResult, HarnessError> {
+pub fn run_scene(scene: &str) -> Result<OrdersResult, HarnessError> {
     let (name, play) = match scene {
-        "o_harvest" => ("o_harvest", harvest(pipeline)?),
-        "o_build" => ("o_build", build(pipeline)?),
-        "o_transport" => ("o_transport", transport(pipeline)?),
-        "o_cast" => ("o_cast", cast(pipeline)?),
-        "o_switch" => ("o_switch", switch(pipeline)?),
-        "o_stun" => ("o_stun", stun(pipeline)?),
-        "o_windup" => ("o_windup", windup(pipeline)?),
-        "o_larva" => ("o_larva", larva(pipeline)?),
-        "o_fog" => ("o_fog", fog(pipeline)?),
-        "o_embedded" => ("o_embedded", embedded(pipeline)?),
+        "o_harvest" => ("o_harvest", harvest()?),
+        "o_build" => ("o_build", build()?),
+        "o_transport" => ("o_transport", transport()?),
+        "o_cast" => ("o_cast", cast()?),
+        "o_switch" => ("o_switch", switch()?),
+        "o_stun" => ("o_stun", stun()?),
+        "o_windup" => ("o_windup", windup()?),
+        "o_larva" => ("o_larva", larva()?),
+        "o_fog" => ("o_fog", fog()?),
+        "o_embedded" => ("o_embedded", embedded()?),
         _ => return Err(HarnessError::Usage(format!("unknown orders scene {scene}"))),
     };
-    Ok(play.finish(name, pipeline))
+    Ok(play.finish(name))
 }
 
 /// `o_harvest`: one depot, 12 harvesters, 8 mineral nodes and one gas with its extractor,
 /// 3,000 ticks. Measures minerals and gas delivered and `Unreachable` task events.
-fn harvest(pipeline: MovementPipeline) -> Result<Play, HarnessError> {
+fn harvest() -> Result<Play, HarnessError> {
     let minerals: Vec<(u32, u32)> = vec![
         (14, 17),
         (14, 19),
@@ -320,7 +310,7 @@ fn harvest(pipeline: MovementPipeline) -> Result<Play, HarnessError> {
         .map(|&c| node(ResourceKind::Mineral, c, 5_000))
         .collect();
     nodes.push(node(ResourceKind::Gas, (31, 23), 5_000));
-    let mut play = Play::new(48, nodes, pipeline)?;
+    let mut play = Play::new(48, nodes)?;
     let world = &play.world;
     let worker = pick(world, "harvester", |a| {
         a.harvester.is_some() && mobile_ground(a)
@@ -373,8 +363,8 @@ fn harvest(pipeline: MovementPipeline) -> Result<Play, HarnessError> {
 
 /// `o_build`: one builder its foundation releases lays four structures in turn. Measures the
 /// tick each foundation is begun.
-fn build(pipeline: MovementPipeline) -> Result<Play, HarnessError> {
-    let mut play = Play::new(48, Vec::new(), pipeline)?;
+fn build() -> Result<Play, HarnessError> {
+    let mut play = Play::new(48, Vec::new())?;
     let world = &play.world;
     let builder = pick(world, "released builder", |a| {
         mobile_ground(a)
@@ -437,8 +427,8 @@ fn build(pipeline: MovementPipeline) -> Result<Play, HarnessError> {
 /// `o_transport`: eight passengers load into a transport, which travels 30 units and unloads at
 /// a point; then the eight load again and the standing carrier unloads all. Measures loaded and
 /// unloaded counts and the tick each unload ends.
-fn transport(pipeline: MovementPipeline) -> Result<Play, HarnessError> {
-    let mut play = Play::new(64, Vec::new(), pipeline)?;
+fn transport() -> Result<Play, HarnessError> {
+    let mut play = Play::new(64, Vec::new())?;
     let world = &play.world;
     let carrier = pick(world, "transport", |a| {
         a.capabilities
@@ -542,8 +532,8 @@ fn casters(world: &SimWorld) -> Vec<(UnitTypeId, u8, AbilityTargetKind, SimScala
 
 /// `o_cast`: each caster kind casts at a target 10 units beyond its range. Measures, per cast,
 /// the tick its order left the queue and whether energy was spent.
-fn cast(pipeline: MovementPipeline) -> Result<Play, HarnessError> {
-    let mut play = Play::new(64, Vec::new(), pipeline)?;
+fn cast() -> Result<Play, HarnessError> {
+    let mut play = Play::new(64, Vec::new())?;
     let list = casters(&play.world);
     if list.is_empty() {
         return Err(fail("no targeted caster in the catalog"));
@@ -615,8 +605,8 @@ fn switcher(world: &SimWorld) -> Result<(UnitTypeId, u8, String), HarnessError> 
 /// `o_switch`: an attack on a far enemy with the switch in and out queued behind it; then a
 /// switch out while not in the mode (refused, dropped). Measures the tick the mode is entered
 /// and left and whether the refused switch left the queue.
-fn switch(pipeline: MovementPipeline) -> Result<Play, HarnessError> {
-    let mut play = Play::new(64, Vec::new(), pipeline)?;
+fn switch() -> Result<Play, HarnessError> {
+    let mut play = Play::new(64, Vec::new())?;
     let (kind, index, mode) = switcher(&play.world)?;
     let foe_type = pick(&play.world, "foe", mobile_ground)?;
     let id = play.world.spawn_unit(kind, ME, at(10, 32)).map_err(fail)?;
@@ -677,8 +667,8 @@ fn switch(pipeline: MovementPipeline) -> Result<Play, HarnessError> {
 
 /// `o_stun`: a walker is put under an action lock for 50 ticks mid-walk. Measures its
 /// displacement while locked (in 1/1000 world units) and whether its move order was kept.
-fn stun(pipeline: MovementPipeline) -> Result<Play, HarnessError> {
-    let mut play = Play::new(48, Vec::new(), pipeline)?;
+fn stun() -> Result<Play, HarnessError> {
+    let mut play = Play::new(48, Vec::new())?;
     let kind = pick(&play.world, "walker", mobile_ground)?;
     let id = play.world.spawn_unit(kind, ME, at(6, 24)).map_err(fail)?;
     play.order(ME, &[id], UnitOrder::Move { target: at(42, 24) }, false);
@@ -712,8 +702,8 @@ fn stun(pipeline: MovementPipeline) -> Result<Play, HarnessError> {
 /// `o_windup`: a unit whose weapon does not fire while moving attacks an enemy in range while a
 /// move order is queued behind the attack. Measures its displacement during its swings (in
 /// 1/1000 world units) and the ticks it spent winding up.
-fn windup(pipeline: MovementPipeline) -> Result<Play, HarnessError> {
-    let mut play = Play::new(48, Vec::new(), pipeline)?;
+fn windup() -> Result<Play, HarnessError> {
+    let mut play = Play::new(48, Vec::new())?;
     let shooter = pick(&play.world, "wind-up weapon", |a| {
         mobile_ground(a)
             && a.weapon.as_ref().is_some_and(|w| {
@@ -762,8 +752,8 @@ fn windup(pipeline: MovementPipeline) -> Result<Play, HarnessError> {
 /// `o_larva`: a larva spawner's larva wander for 1,500 ticks beside a crowd of the spawner's
 /// own larva pushed by a walker passing through. Measures larva alive at the end and ticks any
 /// larva stood off creep (its death test's reach).
-fn larva(pipeline: MovementPipeline) -> Result<Play, HarnessError> {
-    let mut play = Play::new(48, Vec::new(), pipeline)?;
+fn larva() -> Result<Play, HarnessError> {
+    let mut play = Play::new(48, Vec::new())?;
     let spawner = pick(&play.world, "larva spawner", |a| {
         a.capabilities.larva.is_some()
     })?;
@@ -797,16 +787,15 @@ fn larva(pipeline: MovementPipeline) -> Result<Play, HarnessError> {
 /// plays the scene again with each target moved far away on the first tick it is out of sight
 /// and measures whether the pursuers' trajectories stayed the same (O-5: no decision reads an
 /// unseen target's position).
-fn fog(pipeline: MovementPipeline) -> Result<Play, HarnessError> {
-    let (mut play, still) = fog_play(pipeline, false)?;
-    let (moved_play, moved) = fog_play(pipeline, true)?;
+fn fog() -> Result<Play, HarnessError> {
+    let (mut play, still) = fog_play(false)?;
+    let (moved_play, moved) = fog_play(true)?;
     play.measure("lost", still.lost);
     play.measure("relocated", moved.relocated);
     play.measure(
         "trajectory_kept",
         moved.relocated > 0 && moved.track == still.track,
     );
-    play.unsupported += moved_play.unsupported;
     play.diagnostics += moved_play.diagnostics;
     Ok(play)
 }
@@ -823,8 +812,8 @@ struct FogTrack {
 
 /// One play of `o_fog`; with `relocate`, each target is moved to a far fogged corner on the first
 /// tick its cell is not visible to the pursuers' player.
-fn fog_play(pipeline: MovementPipeline, relocate: bool) -> Result<(Play, FogTrack), HarnessError> {
-    let mut play = Play::new(96, Vec::new(), pipeline)?;
+fn fog_play(relocate: bool) -> Result<(Play, FogTrack), HarnessError> {
+    let mut play = Play::new(96, Vec::new())?;
     let slow = pick(&play.world, "pursuer", |a| {
         mobile_ground(a) && a.weapon.is_some()
     })?;
@@ -943,7 +932,7 @@ fn whole_cell(value: SimScalar) -> u32 {
 /// each order ends (`arrived`, `noprogress`, `ended_short` or `open`) and the tick, whether the
 /// dead structure was still remembered when the second unit was placed in it, and the first tick
 /// that unit stood outside the footprint.
-fn embedded(pipeline: MovementPipeline) -> Result<Play, HarnessError> {
+fn embedded() -> Result<Play, HarnessError> {
     let side = 48_u32;
     let mut cells = vec![MapCell::default_ground(CliffLevel(0)); (side * side) as usize];
     for y in 20..24 {
@@ -953,7 +942,7 @@ fn embedded(pipeline: MovementPipeline) -> Result<Play, HarnessError> {
             }
         }
     }
-    let mut play = Play::with_cells(side, cells, Vec::new(), pipeline)?;
+    let mut play = Play::with_cells(side, cells, Vec::new())?;
     let kind = pick(&play.world, "walker", mobile_ground)?;
     let rock = play.world.spawn_unit(kind, ME, at(4, 4)).map_err(fail)?;
     if let Some(e) = play.world.entities.get_mut(&rock) {
@@ -1095,107 +1084,96 @@ fn walk_outcome_with(
     ("open", None)
 }
 
+/// The recorded [`REFERENCE`] of the measure `key` of `scene`.
+fn reference(scene: &str, key: &str) -> Option<i64> {
+    REFERENCE
+        .iter()
+        .find(|(s, k, _)| *s == scene && *k == key)
+        .map(|(.., value)| *value)
+}
+
+/// The first of `keys` whose event never happened in `result`, or happened later than
+/// [`LATEST_PERMILLE`] of its reference.
+fn late<'k>(result: &OrdersResult, keys: &[&'k str]) -> Option<&'k str> {
+    keys.iter().copied().find(|key| {
+        let times = result.number(key).zip(reference(result.scene, key));
+        times.is_none_or(|(tick, reference)| tick * 1000 > reference * LATEST_PERMILLE)
+    })
+}
+
 /// The verdict of one scene by the criteria of A19 (e): `None` when it passes, else why not.
 #[must_use]
-pub fn judge(cleanroom: &OrdersResult, horizon: &OrdersResult) -> Option<String> {
-    if cleanroom.unsupported > 0 {
-        return Some(format!("O-1: {} unsupported", cleanroom.unsupported));
-    }
-    let n = |r: &OrdersResult, k: &str| r.number(k);
-    let within = |c: Option<i64>, h: Option<i64>, permille: i64| match (c, h) {
-        (Some(c), Some(h)) => c * 1000 <= h * permille,
-        (None, None) => true,
-        _ => false,
-    };
-    match cleanroom.scene {
-        "o_harvest" => {
-            for key in ["minerals", "gas"] {
-                let (c, h) = (n(cleanroom, key).unwrap_or(0), n(horizon, key).unwrap_or(0));
-                if (c - h).abs() * 100 > h * 5 || h == 0 {
-                    return Some(format!("O-2: {key} {c} vs {h}"));
-                }
-            }
-            (n(cleanroom, "unreachable") != Some(0) || n(horizon, "unreachable") != Some(0))
-                .then(|| "O-2: unreachable task events".to_owned())
-        }
-        "o_build" => (0..4).find_map(|i| {
-            let key = format!("begun{i}");
-            (!within(n(cleanroom, &key), n(horizon, &key), 1150) || n(cleanroom, &key).is_none())
-                .then(|| format!("O-2: {key}"))
-        }),
-        "o_transport" => ["unload1", "unload2"].iter().find_map(|key| {
-            (!within(n(cleanroom, key), n(horizon, key), 1150)).then(|| format!("O-2: {key}"))
-        }),
-        "o_cast" => (0..4).find_map(|i| {
-            let key = format!("cast{i}");
-            let spent = format!("spent{i}");
-            ((!within(n(cleanroom, &key), n(horizon, &key), 1150))
-                || cleanroom.get(&spent) != horizon.get(&spent))
-            .then(|| format!("O-3: {key}"))
-        }),
-        "o_switch" => ["entered", "left"]
-            .iter()
-            .find_map(|key| {
-                (!within(n(cleanroom, key), n(horizon, key), 1150)).then(|| format!("O-3: {key}"))
+pub fn judge(result: &OrdersResult) -> Option<String> {
+    let is = |key: &str, value: &str| result.get(key) == Some(value);
+    match result.scene {
+        "o_harvest" => ["minerals", "gas"]
+            .into_iter()
+            .find(|key| {
+                let got = result.number(key).zip(reference(result.scene, key));
+                got.is_none_or(|(got, wanted)| (got - wanted).abs() * 100 > wanted * 5)
             })
+            .map(|key| format!("O-2: {key} is not within 5 % of its reference"))
             .or_else(|| {
-                (cleanroom.get("refused_dropped") != Some("true"))
-                    .then(|| "O-3: refused switch kept".to_owned())
+                (!is("unreachable", "0")).then(|| "O-2: unreachable task events".to_owned())
             }),
-        "o_stun" => (n(cleanroom, "locked_moved_milli") != Some(0)
-            || cleanroom.get("order_kept") != Some("true"))
-        .then(|| "O-4: a locked walker moved or lost its order".to_owned()),
-        "o_windup" => (n(cleanroom, "swing_moved_milli") > n(horizon, "swing_moved_milli"))
-            .then(|| "O-4: moved more through its swings than under Horizon".to_owned()),
-        "o_larva" => (cleanroom.get("alive") != cleanroom.get("larva"))
+        "o_build" => {
+            late(result, &["begun0", "begun1", "begun2", "begun3"]).map(|key| format!("O-2: {key}"))
+        }
+        "o_transport" => late(result, &["loaded1", "unload1", "loaded2", "unload2"])
+            .or((!is("aboard", "0")).then_some("aboard"))
+            .map(|key| format!("O-2: {key}")),
+        // Only the third cast of the scene pays its cost.
+        "o_cast" => late(result, &["cast0", "cast1", "cast2", "cast3"])
+            .or_else(|| {
+                [
+                    ("spent0", "false"),
+                    ("spent1", "false"),
+                    ("spent2", "true"),
+                    ("spent3", "false"),
+                ]
+                .into_iter()
+                .find_map(|(key, value)| (!is(key, value)).then_some(key))
+            })
+            .map(|key| format!("O-3: {key}")),
+        "o_switch" => late(result, &["entered", "left"])
+            .or((!is("refused_dropped", "true")).then_some("refused switch kept"))
+            .map(|key| format!("O-3: {key}")),
+        "o_stun" => (!is("locked_moved_milli", "0") || !is("order_kept", "true"))
+            .then(|| "O-4: a locked walker moved or lost its order".to_owned()),
+        "o_windup" => (!is("swing_moved_milli", "0"))
+            .then(|| "O-4: the unit moved through its swing".to_owned()),
+        "o_larva" => (result.get("alive") != result.get("larva"))
             .then(|| "O-4: a larva left creep".to_owned()),
-        "o_fog" => {
-            if cleanroom.get("ended") == Some("-") {
-                Some("O-5: a fog-lost order never ended".to_owned())
-            } else {
-                (cleanroom.get("trajectory_kept") != Some("true"))
-                    .then(|| "O-5: moving the lost target changed the trajectory".to_owned())
-            }
-        }
-        "o_embedded" => {
-            if !matches!(cleanroom.get("rock"), Some("arrived" | "noprogress")) {
-                Some("O-6: the embedded unit neither walked nor reported".to_owned())
-            } else if cleanroom.get("belief_remembered") != Some("true") {
-                Some("O-6: the dead structure was not remembered".to_owned())
-            } else {
-                (cleanroom.get("belief") != Some("arrived"))
-                    .then(|| "O-6: the unit in a remembered footprint did not walk out".to_owned())
-            }
-        }
+        "o_fog" => (is("ended", "-").then_some("a fog-lost order never ended"))
+            .or((!is("trajectory_kept", "true"))
+                .then_some("moving the lost target changed the trajectory"))
+            .map(|why| format!("O-5: {why}")),
+        "o_embedded" => (!matches!(result.get("rock"), Some("arrived" | "noprogress")))
+            .then_some("the embedded unit neither walked nor reported")
+            .or((!is("belief_remembered", "true"))
+                .then_some("the dead structure was not remembered"))
+            .or((!is("belief", "arrived"))
+                .then_some("the unit in a remembered footprint did not walk out"))
+            .map(|why| format!("O-6: {why}")),
         _ => Some("unknown scene".to_owned()),
     }
 }
 
-/// Plays every scene under both pipelines on `jobs` threads and reports both lines and the
-/// verdict of each.
+/// Plays every scene on `jobs` threads and reports each line and verdict.
 ///
 /// # Errors
 /// The first [`HarnessError`] of any scene.
 pub fn report(jobs: usize) -> Result<String, HarnessError> {
-    let work: Vec<(&str, MovementPipeline)> = SCENES
-        .iter()
-        .flat_map(|&s| {
-            [
-                (s, MovementPipeline::Cleanroom),
-                (s, MovementPipeline::Horizon),
-            ]
-        })
-        .collect();
     let next = std::sync::atomic::AtomicUsize::new(0);
     let results = std::sync::Mutex::new(Vec::new());
     std::thread::scope(|scope| {
         for _ in 0..jobs.max(1) {
             scope.spawn(|| loop {
                 let index = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                let Some(&(scene, pipeline)) = work.get(index) else {
+                let Some(&scene) = SCENES.get(index) else {
                     break;
                 };
-                let result = run_scene(scene, pipeline);
+                let result = run_scene(scene);
                 if let Ok(mut guard) = results.lock() {
                     guard.push((index, result));
                 }
@@ -1208,12 +1186,11 @@ pub fn report(jobs: usize) -> Result<String, HarnessError> {
     results.sort_by_key(|(i, _)| *i);
     let mut text = String::new();
     let mut verdicts = String::from("\n## verdicts (plan Amendment 19 (e))\n");
-    let mut iter = results.into_iter().map(|(_, r)| r);
-    while let (Some(c), Some(h)) = (iter.next(), iter.next()) {
-        let (c, h) = (c?, h?);
-        let _ = writeln!(text, "{}\n{}", c.line(), h.line());
-        let verdict = judge(&c, &h).unwrap_or_else(|| "pass".to_owned());
-        let _ = writeln!(verdicts, "{:<12} {verdict}", c.scene);
+    for (_, result) in results {
+        let result = result?;
+        let _ = writeln!(text, "{}", result.line());
+        let verdict = judge(&result).unwrap_or_else(|| "pass".to_owned());
+        let _ = writeln!(verdicts, "{:<12} {verdict}", result.scene);
     }
     text.push_str(&verdicts);
     Ok(text)

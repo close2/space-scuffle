@@ -10,8 +10,8 @@
 //! [`restate_markdown`] write the result.
 //!
 //! # How it fits
-//! Plan `2026-12-20-cleanroom-movement` Amendment 24 (c): before the default pipeline switches
-//! from `Horizon` to `Cleanroom`, the matrix runs in both asset arms (`matchup_trace --all-battles
+//! Plan `2026-12-20-cleanroom-movement` Amendment 24 (c): before a change of the
+//! default movement lands, the matrix runs in both asset arms (`matchup_trace --all-battles
 //! --compare <arm H matrix.csv> --restate`) and each broken claim is classified:
 //! - **F1, range**: the same winner as the reference on every seed of record, survivors (or a lead
 //!   unit's hull or fate) outside the recorded range. The range is restated; the claim stands.
@@ -424,7 +424,6 @@ mod tests {
             reversal_split: false,
             checks: None,
             movement: None,
-            classes: None,
         }
     }
 

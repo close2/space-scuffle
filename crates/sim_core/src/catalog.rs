@@ -90,8 +90,8 @@ pub use foundation::{FoundationSpec, VitalStartFactor};
 pub use match_rules::{MatchRules, StalemateRule};
 pub use morphs::MorphIncrement;
 pub use movement_rules::{
-    ContactRules, MovementPipeline, MovementRules, MAX_CROWD_ITERATIONS,
-    MAX_LANE_TOLERANCE_PERMILLE, MAX_OPEN_CORNER_MARGIN_PERMILLE, REFERENCE_CROWD_DEPTH,
+    MovementRules, STARCRAFT_ACQUIRE_LEASH_RADIUS, STARCRAFT_FOLLOW_ACQUIRE_RANGE,
+    STARCRAFT_FOLLOW_RANGE_SLOP,
 };
 pub use placement_rules::{PlacementRules, ResourceHarvest, ResourceReach, MAX_REACH_SIDE};
 pub use raised_body::{MuzzleLook, PillarLook, RaisedBody};
@@ -109,11 +109,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU32;
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
-
-/// The default of `surround_walk`: blocked attackers walk round their crowd (Q0074).
-const fn surround_walk_default() -> bool {
-    true
-}
 
 /// The default of `selectable` and `order_targetable` (plan `2026-11-28-carrier-interceptors`
 /// D-8): a unit is selectable and may be the target of a player's order unless authored
@@ -218,14 +213,6 @@ pub struct UnitArchetype {
     /// entities and with no delay: neither a cast nor damage pauses it (no 5.0.14 layer sets
     /// `EnergyRegenDelay`). Validation requires 0 when [`Self::max_energy`] is zero.
     pub energy_regen_per_tick: SimScalar,
-    /// Whether a blocked attacker of this archetype walks round the friends in its way on a side
-    /// it keeps until it has a clear way in (the surround walk, plan
-    /// `2026-11-09-friendly-blocking` D-2). `StarCraft` II leaves such a unit standing for the
-    /// player to move; walking round is an "allows more" deviation (Q0051), so the default `true`
-    /// rests on [Q0074](../../../docs/questions/closed/0074-surround-walk.md), and `false` restores
-    /// the game's stand. Either way a blocked unit never vibrates: it waits (D-1).
-    #[serde(default = "surround_walk_default")]
-    pub surround_walk: bool,
     /// Hard circle-circle collision radius in world units: the body's size against other bodies
     /// (separation, pushes, steering, placement occupancy), in weapon, scan, cast and interaction
     /// reach, and as the drawn bubble ([`Self::drawn_radius`]). `StarCraft` II `Radius`.
@@ -804,7 +791,7 @@ impl UnitCatalog {
             archetypes: vec![None; 128],
             slug_index: OnceLock::new(),
             factions: factions.clone(),
-            movement_rules: MovementRules::PER_UNIT,
+            movement_rules: MovementRules::STANDARD,
             placement_rules: PlacementRules::NONE,
             creep_rules: CreepRules::NONE,
             match_rules: MatchRules::NONE,
@@ -918,8 +905,7 @@ impl UnitCatalog {
         self.attack_snapshot_cap = cap;
     }
 
-    /// The movement rules of `movement_rules.ron` (group routing, plan `2026-11-10-group-routing`
-    /// D-7). [`MovementRules::PER_UNIT`] until [`Self::set_movement_rules`] replaces them;
+    /// The movement rules of `movement_rules.ron`. [`MovementRules::STANDARD`] until [`Self::set_movement_rules`] replaces them;
     /// [`RuntimeCatalogs::load_from_directory`] always loads them from the file.
     #[must_use]
     pub const fn movement_rules(&self) -> MovementRules {
@@ -3220,10 +3206,6 @@ struct UnitArchetypeDef {
     /// hull rate that faces a reversal within the stall repath window.
     #[serde(default)]
     turn_before_move: bool,
-    /// Whether a blocked attacker walks round its own crowd (plan `2026-11-09-friendly-blocking`
-    /// D-2, Q0074); omitted reads as `true`.
-    #[serde(default = "surround_walk_default")]
-    surround_walk: bool,
     /// Hull rate in degrees per tick while the unit does not translate, `0 < rate <= 180`;
     /// omitted means equal to `turn_rate_deg_per_tick` (`StationaryTurningRate`).
     #[serde(default)]
@@ -3713,7 +3695,6 @@ impl UnitArchetypeDef {
             shield_regen_per_tick: SimScalar::from_f32_lossy(self.shield_regen_per_tick),
             shield_regen_delay_ticks: self.shield_regen_delay_ticks,
             energy_regen_per_tick: SimScalar::from_f32_lossy(self.energy_regen_per_tick),
-            surround_walk: self.surround_walk,
             collision_radius: SimScalar::from_f32_lossy(self.collision_radius),
             separation_radius: SimScalar::from_f32_lossy(self.separation_radius),
             push_priority: self.push_priority,
@@ -4317,7 +4298,6 @@ impl StructureArchetypeDef {
             shield_regen_per_tick: SimScalar::from_num(self.shield_regen_per_tick),
             shield_regen_delay_ticks: self.shield_regen_delay_ticks,
             energy_regen_per_tick: SimScalar::from_num(self.energy_regen_per_tick),
-            surround_walk: false,
             collision_radius: radius,
             separation_radius: radius,
             push_priority: 255,

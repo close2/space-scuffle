@@ -1,5 +1,5 @@
 //! The clean-room pipeline's tick: its workspace and the two hooks the world's movement and
-//! contact phases call under `MovementPipeline::Cleanroom` (plan
+//! contact phases call (plan
 //! `2026-12-20-cleanroom-movement` WP-C5, Amendment 9 A9-6, Amendment 10).
 //!
 //! # Responsibility
@@ -15,8 +15,9 @@
 //!    structure id) order, and the Hold Position bodies, so a reveal is applied before any unit
 //!    thinks (plan §4.2 hard part 3); then the route layer's budgeted work ([`RouteLayer::tick`]);
 //! 4. a unit standing where no ground unit may is set on the nearest ground it fits on
-//!    ([`relocate_misplaced`]), so no later step meets one; the trap back-offs count down, front switches the unit's stance refuses are dropped (the
-//!    shipped `DropSwitch` loop), the previous-tick snapshot is rebuilt, every cliff jump
+//!    ([`relocate_misplaced`]), so no later step meets one; the trap back-offs count down, front
+//!    switches the unit's stance refuses are dropped ([`SimWorld::drops_front_switch`]), the
+//!    previous-tick snapshot is rebuilt, every cliff jump
 //!    advances in entity order (`SimWorld::advance_cliff_jumps`, plan Amendment 18, A18-5), and
 //!    travel orders get their group spots ([`super::orders::assign_travel`]);
 //! 5. per unit in id order, bodies first and then ghosts (units that pass through units, A19-4):
@@ -26,11 +27,11 @@
 //!    desired velocity passes the body's limits ([`super::locomotion::commit_velocity`]: B-92's
 //!    lateral bound, acceleration and deceleration, the `turn_before_move` gate; WP-C6), the
 //!    hull turns towards the step at its rate;
-//! 6. the casts prepared in step 5 run in ascending id with the shipped success edits
+//! 6. the casts prepared in step 5 run in ascending id with their success edits
 //!    (`SimWorld::attempt_prepared_cast`, A19-5); then every velocity is integrated and the
 //!    unit becomes a [`ContactBody`].
 //!
-//! Route outcomes are pushed with the shipped meanings (A19-9): `Retargeted` on an order's first
+//! Route outcomes are pushed as follows (A19-9): `Retargeted` on an order's first
 //! snapped query or an explicit attack's way to an unreachable target, `NoProgress` when a unit stays embedded
 //! (B-419).
 //!
@@ -63,8 +64,7 @@
 //! # Invariants
 //! - Units decide in ascending id from the previous tick's snapshot; contact and clamp run in
 //!   ascending id. No float, no clock, no randomness.
-//! - Every order is classified (WP-C7b) and every mover is built (WP-C6b): none is reported
-//!   unsupported, and no other pipeline answers.
+//! - Every order is classified (WP-C7b) and every mover is built (WP-C6b).
 //! - No air–ground pair is ever corrected: no collision class spans both layers.
 //! - Movement ends a task's leg, never the task: the economy decides what comes next.
 
@@ -121,16 +121,6 @@ pub const STALL_CAP: u16 = 2 * LEG_STALL_TICKS;
 /// `RouteOutcomeKind::NoProgress` (A19-9, B-419): long enough for a stale belief to clear.
 pub const EMBEDDED_PATIENCE_TICKS: u16 = 25;
 
-/// The prepared casts of one tick, run after every decision (A19-5).
-#[derive(Default)]
-struct CastList(Vec<(EntityId, PreparedCast, MovementLayer)>);
-
-impl std::fmt::Debug for CastList {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "CastList({} casts)", self.0.len())
-    }
-}
-
 /// A creep-bound body whose contact correction is held to creep (A19-7).
 #[derive(Debug, Clone, Copy)]
 struct CreepBound {
@@ -173,7 +163,7 @@ struct RouteKey {
 }
 
 /// A cliff jumper's landing: its jump spec and its terrain radius (world units), which decide
-/// where the shipped landing rule admits it.
+/// where the landing rule admits it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct LandingKey {
     spec: CliffJumpSpec,
@@ -239,7 +229,7 @@ pub(crate) struct CleanroomWorkspace {
     /// This tick's number, for the embedded counts.
     tick: u32,
     /// The casts prepared this tick (A19-5).
-    casts: CastList,
+    casts: Vec<(EntityId, PreparedCast)>,
     /// The ghosts' contact bodies: clamped against terrain, never paired (A19-4).
     ghost_bodies: Vec<ContactBody>,
     /// Creep-bound bodies (A19-7).
@@ -264,8 +254,8 @@ pub(crate) struct CleanroomWorkspace {
 
 impl SimWorld {
     /// Grid cells the clean-room pipeline's melee engagement fields have stamped and settled
-    /// since the match began (plan `2026-12-20-cleanroom-movement` WP-C7, CR-§8's cost measure);
-    /// 0 under every other pipeline. Diagnostics and benchmarks read it; nothing in the
+    /// since the match began (plan `2026-12-20-cleanroom-movement` WP-C7, CR-§8's cost measure).
+    /// Diagnostics and benchmarks read it; nothing in the
     /// simulation does.
     #[must_use]
     pub fn cleanroom_engagement_work(&self) -> u64 {
@@ -303,14 +293,10 @@ fn publish_intent(body: &mut SnapshotBody, decision: &Decision) {
 /// The movement hook (module documentation, steps 1–5).
 ///
 /// # Errors
-/// [`CleanroomError::MissingRules`], a route or field error of the workspace build. Errors of
+/// [`CleanroomError::MissingLayer`], a route or field error of the workspace build. Errors of
 /// single units are reported as diagnostics and the unit is left as it is.
 pub(crate) fn step(world: &mut SimWorld) -> Result<(), CleanroomError> {
-    let rules = world
-        .catalog
-        .movement_rules()
-        .cleanroom()
-        .ok_or(CleanroomError::MissingRules)?;
+    let rules = world.catalog.movement_rules().cleanroom();
     world.reconcile_route_groups();
     let mut ws = std::mem::take(&mut world.movement.cleanroom);
     let mut snapshot = std::mem::take(&mut world.movement.cleanroom_snapshot);
@@ -342,7 +328,7 @@ fn step_with(
 ) -> Result<(), CleanroomError> {
     prepare(world, ws)?;
     feed_beliefs(world, ws)?;
-    let route = ws.route.as_mut().ok_or(CleanroomError::MissingRules)?;
+    let route = ws.route.as_mut().ok_or(CleanroomError::MissingLayer)?;
     route.tick()?;
     for route in &mut ws.cliff_routes {
         route.layer.tick()?;
@@ -383,7 +369,10 @@ fn step_with(
     let mut pending = std::mem::take(&mut ws.pending);
     pending.clear();
     let ghosts = snapshot.bodies().len();
-    for index in 0..ghosts + snapshot.ghosts().len() {
+    let units = ghosts + snapshot.ghosts().len();
+    // The determinism probe's order: from `first` to the end, then from the start.
+    let first = usize::try_from(world.movement_order_rotation()).map_or(0, |o| o % units.max(1));
+    for index in (first..units).chain(0..first) {
         let (body, ghost) = match index.checked_sub(ghosts) {
             None => (snapshot.bodies().get(index), false),
             Some(g) => (snapshot.ghosts().get(g), true),
@@ -393,9 +382,11 @@ fn step_with(
         };
         pending.push(decide(world, ws, &classes, snapshot.bodies(), body, ghost));
     }
+    pending.rotate_right(first);
     for (body, (decision, _)) in snapshot.bodies_mut().iter_mut().zip(&pending) {
         publish_intent(body, decision);
     }
+    pending.rotate_left(first);
     for (decision, memory) in pending.drain(..) {
         let (plan, memory) = match (decision, memory) {
             (Decision::Steer(unit, base), Some(mut memory)) => {
@@ -432,6 +423,7 @@ fn step_with(
         ws.plans.push(plan);
     }
     ws.pending = pending;
+    ws.plans.rotate_right(first);
     run_casts(world, ws);
     ws.ghost_bodies.clear();
     ws.creep_bound.clear();
@@ -446,7 +438,7 @@ fn step_with(
 }
 
 /// The per-tick countdowns at the start of the tick: trap back-offs, the abandoned target's
-/// grace (as the other pipelines' movement phase counts it) and the retarget clock, which
+/// grace and the retarget clock, which
 /// restarts at the rules' period when it reaches zero (CR-§3.2; the shared acquisition read it
 /// this tick before the movement phase). A unit that takes no part (aboard a transport, in a
 /// gas extractor) is at rest: it does not resume the motion it entered with when it is back.
@@ -560,8 +552,8 @@ fn legal_ground_near(
         .or_else(|| world.unload_spot(id, inside, width.max(height)))
 }
 
-/// Pops every front switch the shipped phase would drop before deciding (its `DropSwitch`
-/// loop, A19-2 item 2; [`SimWorld::drops_front_switch`]), in id order, before any unit
+/// Pops every front switch the unit's stance refuses (A19-2 item 2;
+/// [`SimWorld::drops_front_switch`]), in id order, before any unit
 /// decides: each drop shortens the queue, so the loop ends.
 fn drop_refused_switches(world: &mut SimWorld) {
     let ids: Vec<EntityId> = world
@@ -583,18 +575,17 @@ fn drop_refused_switches(world: &mut SimWorld) {
 }
 
 /// Runs this tick's prepared casts in ascending id after every decision and before any unit
-/// moves (A19-5): the shipped order, casts after every walker's decision, with the shipped
-/// success edits ([`SimWorld::attempt_prepared_cast`]).
+/// moves (A19-5), with their success edits ([`SimWorld::attempt_prepared_cast`]).
 fn run_casts(world: &mut SimWorld, ws: &mut CleanroomWorkspace) {
-    let mut casts = std::mem::take(&mut ws.casts.0);
-    casts.sort_by_key(|(id, _, _)| *id);
-    for (id, cast, layer) in casts.drain(..) {
+    let mut casts = std::mem::take(&mut ws.casts);
+    casts.sort_by_key(|(id, _)| *id);
+    for (id, cast) in casts.drain(..) {
         let Some(origin) = world.entities.get(&id).map(|e| e.position) else {
             continue;
         };
-        world.attempt_prepared_cast(&cast, origin, layer);
+        world.attempt_prepared_cast(&cast, origin);
     }
-    ws.casts.0 = casts;
+    ws.casts = casts;
 }
 
 /// Builds the route layer once and the true walls whenever the map's cells or what stands on it
@@ -758,7 +749,7 @@ fn prepare_cliff_layers(
 /// The route layer of the non-ground route key `key`, first built for a body of motion policy
 /// `policy`. A walker's layer routes on the class's terrain with the radii of every cliff mover
 /// of the class (A18-4). A jumper's layer has its one terrain radius, and walls each cliff seam
-/// whose canonical crossing the shipped landing rule refuses either way (Amendment 22 (c),
+/// whose canonical crossing the landing rule refuses either way (Amendment 22 (c),
 /// B-426).
 fn cliff_route_layer(
     world: &SimWorld,
@@ -988,7 +979,7 @@ struct Plan {
     /// toward this tick (A18-5).
     jump_toward: Option<SimVec2>,
     /// A strafing pursuer's pass memory after this tick ([`crate::movement::strafe`]).
-    strafe: Option<StrafeMemory>,
+    strafe: Option<StrafeExit>,
     /// `velocity` is a glide the shared checks settled (a wind-up or cast-start glide, A19-2):
     /// committed as it is, past no locomotion limit.
     direct: bool,
@@ -1014,13 +1005,9 @@ struct Plan {
     restoring: bool,
 }
 
-/// The part of `MovementMemory` a strafe pass changes: its exit and progress measure.
+/// `MovementMemory::strafe_exit` after a strafing pursuer's tick, `None` between passes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct StrafeMemory {
-    exit: Option<SimVec2>,
-    progress_best: Option<SimScalar>,
-    stalled_ticks: u16,
-}
+struct StrafeExit(Option<SimVec2>);
 
 /// How a unit's body moves through the layers (plan Amendment 18, A18-2).
 #[derive(Debug, Clone, Copy)]
@@ -1140,7 +1127,7 @@ fn decide(
             glide,
             heading,
         } => {
-            prepare_cast(world, ws, body.id, cast);
+            ws.casts.push((body.id, cast));
             let plan = glide.map_or(stand, |to| glide_plan(stand, to, heading));
             return (Decision::Done(plan), own());
         }
@@ -1218,23 +1205,6 @@ fn shared_checks(
         return Ok(SharedMotion::Locked);
     }
     world.shared_motion(id)
-}
-
-/// Queues `id`'s prepared cast for after every decision (A19-5), with its movement layer.
-fn prepare_cast(
-    world: &SimWorld,
-    ws: &mut CleanroomWorkspace,
-    id: EntityId,
-    cast: Box<PreparedCast>,
-) {
-    let layer = world
-        .entities
-        .get(&id)
-        .and_then(|e| world.catalog.get(e.unit_type_id).ok().map(|a| (e, a)))
-        .map_or(MovementLayer::Ground, |(e, a)| {
-            MovementLayer::from_mover(e.locomotion(a).mover_type)
-        });
-    ws.casts.0.push((id, *cast, layer));
 }
 
 /// `plan`, which stops the unit, with the glide its deceleration leaves it
@@ -1596,7 +1566,7 @@ fn route_to(
         Layer::Ground {
             route: None, class, ..
         } => (
-            ws.route.as_mut().ok_or(CleanroomError::MissingRules)?,
+            ws.route.as_mut().ok_or(CleanroomError::MissingLayer)?,
             class,
         ),
         Layer::Ground {
@@ -1607,7 +1577,7 @@ fn route_to(
             &mut ws
                 .cliff_routes
                 .get_mut(index)
-                .ok_or(CleanroomError::MissingRules)?
+                .ok_or(CleanroomError::MissingLayer)?
                 .layer,
             class,
         ),
@@ -1683,7 +1653,7 @@ fn travel(
     })?;
     let base = stand_plan(unit);
     // A19-9: the first query of an order whose goal the component snap moved tells the player
-    // (`Retargeted`), as the shipped route search does.
+    // (`Retargeted`).
     if answer.snapped
         && answer.mode != RouteMode::Embedded
         && ws.fresh.binary_search(&unit.body.id).is_ok()
@@ -1967,7 +1937,7 @@ fn strafe_pass(
     unit: &Unit,
     target: EntityId,
     target_at: SimVec2,
-) -> Result<Option<(SimVec2, StrafeMemory)>, CleanroomError> {
+) -> Result<Option<(SimVec2, StrafeExit)>, CleanroomError> {
     let id = unit.body.id;
     let (Some(actor), Some(other)) = (world.entities.get(&id), world.entities.get(&target)) else {
         return Ok(None);
@@ -1995,14 +1965,7 @@ fn strafe_pass(
     let goal = crate::movement::strafe::strafe_goal(spec, tick, &mut memory, |point| {
         contact::clamp_into_rectangle(point, radius, width, height)
     })?;
-    Ok(Some((
-        goal,
-        StrafeMemory {
-            exit: memory.strafe_exit,
-            progress_best: memory.progress_best,
-            stalled_ticks: memory.stalled_ticks,
-        },
-    )))
+    Ok(Some((goal, StrafeExit(memory.strafe_exit))))
 }
 
 /// A strafing pursuer flies its pass's goal at top speed and never anchors (A18-2; the shared
@@ -2012,7 +1975,7 @@ fn strafe_run(
     unit: &Unit,
     memory: &mut CleanroomMemory,
     target: EntityId,
-    (goal, strafe): (SimVec2, StrafeMemory),
+    (goal, strafe): (SimVec2, StrafeExit),
 ) -> Result<Decision, CleanroomError> {
     let base = Plan {
         strafe: Some(strafe),
@@ -2385,11 +2348,11 @@ fn run_steer(
     }
     let walls = match base.terrain {
         AIR_TERRAIN => None,
-        GROUND_TERRAIN => Some(&ws.walls.as_ref().ok_or(CleanroomError::MissingRules)?.field),
+        GROUND_TERRAIN => Some(&ws.walls.as_ref().ok_or(CleanroomError::MissingLayer)?.field),
         cliff => Some(
             &ws.cliff_walls
                 .get(usize::from(cliff - GROUND_TERRAIN - 1))
-                .ok_or(CleanroomError::MissingRules)?
+                .ok_or(CleanroomError::MissingLayer)?
                 .1
                 .field,
         ),
@@ -2449,15 +2412,13 @@ fn finish_memory(
     if abandoned.is_some() {
         memory.place = None;
     }
-    // Stop ends at once: the unit stands with no order, as under the other pipelines.
+    // Stop ends at once: the unit stands with no order.
     if matches!(entity.order_queue.front(), Some(UnitOrder::Stop)) {
         entity.order_queue.pop_front();
     }
     apply_follow(entity, plan.follow);
-    if let Some(strafe) = plan.strafe {
-        entity.movement.strafe_exit = strafe.exit;
-        entity.movement.progress_best = strafe.progress_best;
-        entity.movement.stalled_ticks = strafe.stalled_ticks;
+    if let Some(StrafeExit(exit)) = plan.strafe {
+        entity.movement.strafe_exit = exit;
     }
     if plan.end_order {
         end_route_order(entity, memory);
@@ -2670,7 +2631,7 @@ fn integrate(world: &mut SimWorld, ws: &mut CleanroomWorkspace, plan: &Plan) {
         return;
     };
     // A cast this tick may have moved the unit already; its tick-start position stays where it
-    // stood (the shipped success edit), and contact starts from where it is now.
+    // stood (the success edit), and contact starts from where it is now.
     let previous = entity.position;
     commit_own_motion(entity, arch, plan, committed);
     let class = ws
@@ -2765,8 +2726,7 @@ fn heals(world: &SimWorld, id: EntityId) -> bool {
         .is_some_and(crate::Entity::heals_by_front_order)
 }
 
-/// The clip a unit shows after its own motion this tick (B-440; the shipped phase's
-/// `MotionProposal` rules): `Attack` while its weapon swings in reach of its target, or while it
+/// The clip a unit shows after its own motion this tick (B-440): `Attack` while its weapon swings in reach of its target, or while it
 /// restores in reach and its archetype shows that clip (`acts`); else `Walk` while its own
 /// committed velocity moves it; and on standing a `Walk` or an ended `Attack` falls back to
 /// `Idle`. Any other clip (a builder's `Cast` or
@@ -2811,7 +2771,7 @@ fn begin_jump(world: &mut SimWorld, plan: Plan) -> Plan {
 }
 
 /// A19-4: a ghost meets no unit; only terrain stops it. Its whole contact is terrain, so it is
-/// settled on the exact terrain the shipped walk uses (`movement::contact::settle_on_terrain`:
+/// settled on the exact terrain (`movement::contact::settle_on_terrain`:
 /// the footprint outlines and cliff edges at the body's terrain radius) rather than on the
 /// route lattice's wall field. That keeps a harvester on its mining walk free to touch the
 /// node or depot it walks to, as the economy's contact test asks (`economy::touches`, a
@@ -2910,13 +2870,9 @@ fn refuse_crossings(world: &SimWorld, ws: &mut CleanroomWorkspace) {
 /// counters.
 ///
 /// # Errors
-/// [`CleanroomError::MissingRules`], or an arithmetic error of the contact layer.
+/// [`CleanroomError::MissingLayer`], or an arithmetic error of the contact layer.
 pub(crate) fn resolve_contact(world: &mut SimWorld) -> Result<(), CleanroomError> {
-    let rules = world
-        .catalog
-        .movement_rules()
-        .cleanroom()
-        .ok_or(CleanroomError::MissingRules)?;
+    let rules = world.catalog.movement_rules().cleanroom();
     let mut ws = std::mem::take(&mut world.movement.cleanroom);
     let result = contact_with(world, &mut ws, rules);
     ws.bodies.clear();

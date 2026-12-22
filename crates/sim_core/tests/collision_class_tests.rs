@@ -7,7 +7,7 @@
 //!   code always had (ground 0, air 1, burrowed 2);
 //! - **A-2** resolution order: active mode's class, burrowed, archetype's class, layer;
 //! - **A-3** load-time validation and index order (sorted names, not file order);
-//! - **A-4** no contact across classes under both pipelines: positions equal those of each body
+//! - **A-4** no contact across classes: positions equal those of each body
 //!   alone;
 //! - **A-5** contact within an authored class equals contact within the ground class, bit for bit;
 //! - **A-6** attack rings are blocked only by bodies of the chaser's class;
@@ -19,8 +19,7 @@
 //! The scenes find archetypes by property, never by name: two scratch bodies authoring the
 //! classes `x` and `y` are inserted into a copy of the shipped `units.ron` (loaded exactly as
 //! the game loads its catalogs), and every other test unit is a clone of one of them or of a
-//! shipped archetype chosen by its weapon. `ContactRules::pipeline` is switched in the catalog,
-//! as `push_priority_tests.rs` does.
+//! shipped archetype chosen by its weapon.
 
 #![allow(
     clippy::unwrap_used,
@@ -30,7 +29,7 @@
     clippy::uninlined_format_args
 )]
 
-use sim_core::catalog::{ContactRules, MovementPipeline, RuntimeCatalogs, UnitCatalog};
+use sim_core::catalog::{RuntimeCatalogs, UnitCatalog};
 use sim_core::movement::{CollisionClass, DisplacementAdmissionError};
 use sim_core::{SimCoreError, SimWorld, UnitArchetype, WeaponSpec};
 use sim_map::{CliffLevel, GameMap, MapCell};
@@ -143,8 +142,8 @@ fn catalogs_with(label: &str, inserted: &str) -> Result<RuntimeCatalogs, Box<dyn
 }
 
 /// A flat 64 × 64 world on the shipped catalogs plus the scratch bodies of `y` and `x` (in that
-/// file order), under `pipeline`.
-fn world(label: &str, pipeline: MovementPipeline) -> Result<SimWorld, Box<dyn Error>> {
+/// file order).
+fn world(label: &str) -> Result<SimWorld, Box<dyn Error>> {
     let inserted = format!(
         "{},\n{},",
         scratch_body(Y_BODY, 241, "Ground", Some("y")),
@@ -152,15 +151,12 @@ fn world(label: &str, pipeline: MovementPipeline) -> Result<SimWorld, Box<dyn Er
     );
     let catalogs = catalogs_with(label, &inserted)?;
     let map = GameMap::new(64, 64, MapCell::default_ground(CliffLevel(0)))?;
-    let mut world = SimWorld::with_catalogs(map, 0x00C0_11DE, catalogs.units, catalogs.upgrades)?;
-    let rules = world.catalog.movement_rules();
-    world
-        .catalog
-        .set_movement_rules(rules.with_contact(ContactRules {
-            pipeline,
-            ..rules.contact()
-        })?);
-    Ok(world)
+    Ok(SimWorld::with_catalogs(
+        map,
+        0x00C0_11DE,
+        catalogs.units,
+        catalogs.upgrades,
+    )?)
 }
 
 /// The class the catalog gave the authored `name`.
@@ -283,12 +279,6 @@ fn move_to(world: &SimWorld, unit: EntityId, p: (f64, f64)) -> PlayerCommand {
     )
 }
 
-const PIPELINES: [MovementPipeline; 3] = [
-    MovementPipeline::Horizon,
-    MovementPipeline::Solver,
-    MovementPipeline::Legacy,
-];
-
 /// A-1: every shipped archetype and mode that authors no class resolves to the class the
 /// movement code had before collision classes: burrowed 2, else the stance's layer's (ground 0,
 /// air 1).
@@ -342,7 +332,7 @@ fn a1_shipped_archetypes_keep_their_built_in_classes() -> TestResult {
 /// still channelling into a mode keeps its old stance's class.
 #[test]
 fn a2_classes_resolve_mode_then_burrowed_then_archetype() -> TestResult {
-    let mut world = world("a2", MovementPipeline::Solver)?;
+    let mut world = world("a2")?;
     let (x, y) = (
         class_named(&world.catalog, "x")?,
         class_named(&world.catalog, "y")?,
@@ -486,11 +476,10 @@ fn a3_authored_classes_are_validated_and_sorted() -> TestResult {
 /// (`walk` false) or walking through each other (`walk` true); `apart` puts the other body far
 /// away. Returns the trajectories of the `x` body and the ground body.
 fn a4_scene(
-    pipeline: MovementPipeline,
     walk: bool,
     apart: (bool, bool),
 ) -> Result<(Vec<SimVec2>, Vec<SimVec2>), Box<dyn Error>> {
-    let mut world = world(&format!("a4-{pipeline:?}-{walk}-{apart:?}"), pipeline)?;
+    let mut world = world(&format!("a4--{walk}-{apart:?}"))?;
     let (x, ground) = x_and_ground(&mut world)?;
     let far = (50.0, 50.0);
     let (x_at, g_at) = if walk {
@@ -512,21 +501,16 @@ fn a4_scene(
     Ok((column(&rows, 0), column(&rows, 1)))
 }
 
-/// A-4: a body of class `x` and a ground body never touch, under both pipelines, idle or walking
+/// A-4: a body of class `x` and a ground body never touch, idle or walking
 /// through each other: each one's positions equal its positions with the other far away.
 #[test]
 fn a4_bodies_of_different_classes_never_touch() -> TestResult {
-    for pipeline in PIPELINES {
-        for walk in [false, true] {
-            let (x_together, g_together) = a4_scene(pipeline, walk, (false, false))?;
-            let (x_alone, _) = a4_scene(pipeline, walk, (false, true))?;
-            let (_, g_alone) = a4_scene(pipeline, walk, (true, false))?;
-            assert_eq!(x_together, x_alone, "{pipeline:?} walk {walk}: the x body");
-            assert_eq!(
-                g_together, g_alone,
-                "{pipeline:?} walk {walk}: the ground body"
-            );
-        }
+    for walk in [false, true] {
+        let (x_together, g_together) = a4_scene(walk, (false, false))?;
+        let (x_alone, _) = a4_scene(walk, (false, true))?;
+        let (_, g_alone) = a4_scene(walk, (true, false))?;
+        assert_eq!(x_together, x_alone, "walk {walk}: the x body");
+        assert_eq!(g_together, g_alone, "walk {walk}: the ground body");
     }
     Ok(())
 }
@@ -535,15 +519,11 @@ fn a4_bodies_of_different_classes_never_touch() -> TestResult {
 /// `second_owner`: idle and overlapping, one holding while the other walks into it, or both
 /// walking through each other. Returns both trajectories.
 fn a5_scene(
-    pipeline: MovementPipeline,
     class_x: bool,
     second_owner: u8,
     scene: &str,
 ) -> Result<Vec<Vec<SimVec2>>, Box<dyn Error>> {
-    let mut world = world(
-        &format!("a5-{pipeline:?}-{class_x}-{second_owner}-{scene}"),
-        pipeline,
-    )?;
+    let mut world = world(&format!("a5--{class_x}-{second_owner}-{scene}"))?;
     let (x, ground) = x_and_ground(&mut world)?;
     let ty = if class_x { x } else { ground };
     let (a_at, b_at) = match scene {
@@ -568,33 +548,28 @@ fn a5_scene(
 }
 
 /// A-5: two bodies of class `x` are separated exactly as two ground bodies of the same radii and
-/// priorities, friend and enemy, idle, holding and walking, under both pipelines.
+/// priorities, friend and enemy, idle, holding and walking.
 #[test]
 fn a5_contact_within_an_authored_class_equals_ground_contact() -> TestResult {
-    for pipeline in PIPELINES {
-        for second_owner in [0, 1] {
-            for scene in ["idle", "hold", "walk"] {
-                let authored = a5_scene(pipeline, true, second_owner, scene)?;
-                let ground = a5_scene(pipeline, false, second_owner, scene)?;
-                assert_eq!(
-                    authored, ground,
-                    "{pipeline:?} owner {second_owner} {scene}"
+    for second_owner in [0, 1] {
+        for scene in ["idle", "hold", "walk"] {
+            let authored = a5_scene(true, second_owner, scene)?;
+            let ground = a5_scene(false, second_owner, scene)?;
+            assert_eq!(authored, ground, "owner {second_owner} {scene}");
+            if scene == "idle" {
+                let last = &authored[authored.len() - 1];
+                assert_ne!(
+                    last,
+                    &vec![at(20.0, 20.0), at(20.5, 20.0)],
+                    "owner {second_owner}: they separate"
                 );
-                if scene == "idle" {
-                    let last = &authored[authored.len() - 1];
-                    assert_ne!(
-                        last,
-                        &vec![at(20.0, 20.0), at(20.5, 20.0)],
-                        "{pipeline:?} owner {second_owner}: they separate"
-                    );
-                }
             }
         }
     }
     Ok(())
 }
 
-/// The scene of A-6 under the solver: a melee chaser of class `chaser_x` (else ground) attacks an
+/// The scene of A-6: a melee chaser of class `chaser_x` (else ground) attacks an
 /// unarmed ground target; a friend of the chaser, of class `blocker_x` (else ground), stands on
 /// the chaser's bearing on the ring, or far away when `blocker` is false. Returns the chaser's
 /// trajectory.
@@ -603,10 +578,7 @@ fn a6_scene(
     blocker_x: bool,
     blocker: bool,
 ) -> Result<Vec<SimVec2>, Box<dyn Error>> {
-    let mut world = world(
-        &format!("a6-{chaser_x}-{blocker_x}-{blocker}"),
-        MovementPipeline::Solver,
-    )?;
+    let mut world = world(&format!("a6-{chaser_x}-{blocker_x}-{blocker}"))?;
     let (x, ground) = x_and_ground(&mut world)?;
     let weapon = melee_weapon(&world)?;
     let chaser_type = register(&mut world, if chaser_x { x } else { ground }, |arch| {
@@ -659,7 +631,7 @@ fn a6_rings_are_blocked_only_by_the_chasers_class() -> TestResult {
 /// an `x` unit, and the converse for a point on a ground body.
 #[test]
 fn a7_displacement_admission_reads_the_class() -> TestResult {
-    let mut world = world("a7", MovementPipeline::Solver)?;
+    let mut world = world("a7")?;
     let (x, ground) = x_and_ground(&mut world)?;
     let x_body = spawn(&mut world, x, 1, (20.0, 20.0));
     let ground_body = spawn(&mut world, ground, 1, (30.0, 20.0));
@@ -689,7 +661,7 @@ fn a7_displacement_admission_reads_the_class() -> TestResult {
 /// The scene of A-8's melee half: a ground melee unit `offset` west of an unarmed `x` enemy's
 /// centre attacks it. Returns the ticks on which the enemy lost life.
 fn a8_melee_scene(offset: f64) -> Result<Vec<u32>, Box<dyn Error>> {
-    let mut world = world(&format!("a8-melee-{offset}"), MovementPipeline::Solver)?;
+    let mut world = world(&format!("a8-melee-{offset}"))?;
     let (x, ground) = x_and_ground(&mut world)?;
     let weapon = melee_weapon(&world)?;
     let melee = register(&mut world, ground, |arch| {
@@ -747,7 +719,7 @@ fn a8_a_melee_unit_beneath_another_class_swings_as_at_the_rim() -> TestResult {
 /// sum to the side (+y) is struck and one a radius sum ahead (+x) is not.
 #[test]
 fn a8_a_line_splash_at_a_coincident_target_lies_across_the_heading() -> TestResult {
-    let mut world = world("a8-line", MovementPipeline::Solver)?;
+    let mut world = world("a8-line")?;
     let (x, ground) = x_and_ground(&mut world)?;
     let mut lance = world
         .catalog
@@ -796,18 +768,9 @@ fn a8_a_line_splash_at_a_coincident_target_lies_across_the_heading() -> TestResu
 
 /// A flat 64 × 64 world on the shipped catalogs under `pipeline`, and the shipped ground archetype
 /// that authors a collision class (found by property), cloned without weapons and with ample life.
-fn shipped_with_authoring(
-    pipeline: MovementPipeline,
-) -> Result<(SimWorld, UnitTypeId), Box<dyn Error>> {
+fn shipped_with_authoring() -> Result<(SimWorld, UnitTypeId), Box<dyn Error>> {
     let map = GameMap::new(64, 64, MapCell::default_ground(CliffLevel(0)))?;
     let mut world = sim_fixtures::world(map, 0x00C0_1055);
-    let rules = world.catalog.movement_rules();
-    world
-        .catalog
-        .set_movement_rules(rules.with_contact(ContactRules {
-            pipeline,
-            ..rules.contact()
-        })?);
     // A ground walker: the hangar's launched members author an air class of their own
     // (`flying_escorts`, plan 2026-11-28-carrier-interceptors), which ground units never touch
     // anyway, so they would pass these checks without the ground class under test.
@@ -855,12 +818,8 @@ fn plain_ground(world: &mut SimWorld) -> Result<UnitTypeId, Box<dyn Error>> {
 /// A-11's walk: the authoring archetype walks from (10, 32) to (40, 32) through a packed 6 × 6
 /// block of idle ground units of `owner` centred on (25, 32), or placed far away when `block`
 /// is false. Returns the tick it arrives (its order done) and whether any block member moved.
-fn a11_walk(
-    pipeline: MovementPipeline,
-    owner: u8,
-    block: bool,
-) -> Result<(u32, bool), Box<dyn Error>> {
-    let (mut world, walker) = shipped_with_authoring(pipeline)?;
+fn a11_walk(owner: u8, block: bool) -> Result<(u32, bool), Box<dyn Error>> {
+    let (mut world, walker) = shipped_with_authoring()?;
     let member = plain_ground(&mut world)?;
     let spacing = 2.0 * f64::from(world.catalog.get(member)?.collision_radius.to_f32());
     let centre = if block { (25.0, 32.0) } else { (50.0, 55.0) };
@@ -897,16 +856,14 @@ fn a11_walk(
 
 /// A-11 (WP3): the ground archetype that authors a collision class walks through a packed block of
 /// idle ground units, friendly then enemy, arriving on the tick a walk past no block arrives,
-/// and no block member moves, under both pipelines.
+/// and no block member moves.
 #[test]
 fn a11_the_authoring_archetype_walks_over_a_crowd() -> TestResult {
-    for pipeline in PIPELINES {
-        let (solo, _) = a11_walk(pipeline, 0, false)?;
-        for owner in [0, 1] {
-            let (through, moved) = a11_walk(pipeline, owner, true)?;
-            assert_eq!(through, solo, "{pipeline:?} owner {owner}: arrival tick");
-            assert!(!moved, "{pipeline:?} owner {owner}: no block member moves");
-        }
+    let (solo, _) = a11_walk(0, false)?;
+    for owner in [0, 1] {
+        let (through, moved) = a11_walk(owner, true)?;
+        assert_eq!(through, solo, "owner {owner}: arrival tick");
+        assert!(!moved, "owner {owner}: no block member moves");
     }
     Ok(())
 }
@@ -914,99 +871,91 @@ fn a11_the_authoring_archetype_walks_over_a_crowd() -> TestResult {
 /// A-12 (WP3): twenty shipped melee units (found by property) attack a lone enemy of the
 /// authoring archetype, unarmed and holding position (an unarmed unit is no automatic target, so
 /// the order names it): none is held off by its body, every one that reaches its band
-/// swings, every other one walks or stands behind friends of its class (the target's body holds
-/// none), and
+/// swings, every other one walks or waits in a row behind the attackers (the target's body
+/// holds none), and
 /// no tick reports a diagnostic, however deep the overlap.
 #[test]
 fn a12_a_crowd_attacks_from_beneath() -> TestResult {
-    for pipeline in PIPELINES {
-        let (mut world, walker) = shipped_with_authoring(pipeline)?;
-        let (melee, weapon) = world
+    let (mut world, walker) = shipped_with_authoring()?;
+    let (melee, weapon) = world
+        .catalog
+        .archetypes()
+        .filter(|arch| !arch.is_immobile_by_default() && arch.collision_class.is_none())
+        .find_map(|arch| {
+            let w = arch.ground_weapon.as_ref()?;
+            (w.melee
+                && w.splash.is_none()
+                && w.min_range == SimScalar::ZERO
+                && w.allowed_movement == sim_types::AllowedMovement::Stopped)
+                .then(|| (arch.unit_type_id, w.clone()))
+        })
+        .ok_or("a shipped melee unit")?;
+    let target = spawn(&mut world, walker, 1, (30.0, 32.0));
+    let mut crowd = Vec::new();
+    for k in 0..20 {
+        let (row, col) = (f64::from(k / 5), f64::from(k % 5));
+        crowd.push(spawn(&mut world, melee, 0, (20.0 + row, 30.0 + col)));
+    }
+    let order = PlayerCommand {
+        player_id: PlayerId(0),
+        entities: crowd.clone(),
+        order: UnitOrder::AttackTarget {
+            target,
+            origin: sim_types::AttackOrigin::Explicit,
+        },
+        queue: false,
+    };
+    let hold = command(&world, target, UnitOrder::HoldPosition);
+    let band = |world: &SimWorld, id: EntityId| {
+        let unit = &world
             .catalog
-            .archetypes()
-            .filter(|arch| !arch.is_immobile_by_default() && arch.collision_class.is_none())
-            .find_map(|arch| {
-                let w = arch.ground_weapon.as_ref()?;
-                (w.melee
-                    && w.splash.is_none()
-                    && w.min_range == SimScalar::ZERO
-                    && w.allowed_movement == sim_types::AllowedMovement::Stopped)
-                    .then(|| (arch.unit_type_id, w.clone()))
-            })
-            .ok_or("a shipped melee unit")?;
-        let target = spawn(&mut world, walker, 1, (30.0, 32.0));
-        let mut crowd = Vec::new();
-        for k in 0..20 {
-            let (row, col) = (f64::from(k / 5), f64::from(k % 5));
-            crowd.push(spawn(&mut world, melee, 0, (20.0 + row, 30.0 + col)));
-        }
-        let order = PlayerCommand {
-            player_id: PlayerId(0),
-            entities: crowd.clone(),
-            order: UnitOrder::AttackTarget {
-                target,
-                origin: sim_types::AttackOrigin::Explicit,
-            },
-            queue: false,
-        };
-        let hold = command(&world, target, UnitOrder::HoldPosition);
-        let band = |world: &SimWorld, id: EntityId| {
-            let unit = &world
-                .catalog
-                .get(world.entities[&id].unit_type_id)
-                .expect("loaded");
-            let tall = &world.catalog.get(walker).expect("loaded");
-            weapon.max_range + unit.collision_radius + tall.collision_radius
-        };
-        let mut reached = vec![None; crowd.len()];
-        let mut swung = vec![false; crowd.len()];
-        let mut commands = Some(vec![order, hold]);
-        for tick in 0..400 {
-            world.step(&TickBundle {
-                tick: Tick(tick),
-                commands: commands.take().unwrap_or_default(),
-                state_checksum: None,
-            });
-            assert!(
-                world.diagnostics().is_empty(),
-                "{pipeline:?} tick {tick}: {:?}",
-                world.diagnostics()
-            );
-            let centre = world.entities[&target].position;
-            for (k, id) in crowd.iter().enumerate() {
-                let unit = &world.entities[id];
-                if reached[k].is_none() && unit.position.distance(centre) <= band(&world, *id) {
-                    reached[k] = Some(tick);
-                }
-                swung[k] |= unit.weapon_cooldown_remaining > 0;
-            }
-        }
-        // A unit that never reached its band still walks (the legacy surround walk) or stands
-        // behind friends of its class, never against the target's body: it touches a friend.
-        let r_unit = f64::from(world.catalog.get(melee)?.collision_radius.to_f32());
+            .get(world.entities[&id].unit_type_id)
+            .expect("loaded");
+        let tall = &world.catalog.get(walker).expect("loaded");
+        weapon.max_range + unit.collision_radius + tall.collision_radius
+    };
+    let mut reached = vec![None; crowd.len()];
+    let mut swung = vec![false; crowd.len()];
+    let mut commands = Some(vec![order, hold]);
+    for tick in 0..400 {
+        world.step(&TickBundle {
+            tick: Tick(tick),
+            commands: commands.take().unwrap_or_default(),
+            state_checksum: None,
+        });
+        assert!(
+            world.diagnostics().is_empty(),
+            "tick {tick}: {:?}",
+            world.diagnostics()
+        );
+        let centre = world.entities[&target].position;
         for (k, id) in crowd.iter().enumerate() {
-            if reached[k].is_some() {
-                continue;
+            let unit = &world.entities[id];
+            if reached[k].is_none() && unit.position.distance(centre) <= band(&world, *id) {
+                reached[k] = Some(tick);
             }
-            let here = world.entities[id].position;
-            let behind_friend = crowd.iter().any(|other| {
-                other != id
-                    && f64::from(world.entities[other].position.distance(here).to_f32())
-                        <= 2.0 * r_unit + 0.05
-            });
-            let walking = world.entities[id].velocity != SimVec2::ZERO;
-            assert!(
-                behind_friend || walking,
-                "{pipeline:?}: unit {k} stands short of its band by no friend"
-            );
+            swung[k] |= unit.weapon_cooldown_remaining > 0;
         }
-        for (k, at_tick) in reached.iter().enumerate() {
-            if let Some(at_tick) = at_tick {
-                assert!(
-                    swung[k],
-                    "{pipeline:?}: unit {k} reached its band at {at_tick} and never swung"
-                );
-            }
+    }
+    // A unit that never reached its band still walks, or waits in a standing row of the
+    // engagement field: never in the front row, which the target's body would then hold off.
+    for (k, id) in crowd.iter().enumerate() {
+        if reached[k].is_some() {
+            continue;
+        }
+        let unit = &world.entities[id];
+        let behind = unit.cleanroom.place.is_some_and(|place| place.row > 0);
+        assert!(
+            behind || unit.velocity != SimVec2::ZERO,
+            "unit {k} stands short of its band with a place at the front"
+        );
+    }
+    for (k, at_tick) in reached.iter().enumerate() {
+        if let Some(at_tick) = at_tick {
+            assert!(
+                swung[k],
+                "unit {k} reached its band at {at_tick} and never swung"
+            );
         }
     }
     Ok(())

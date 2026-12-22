@@ -11,8 +11,7 @@
 //! - P-5 (WP2's rows): each new catalog refusal is a typed `CatalogInvalidValue` naming its
 //!   field.
 //! - P-6: a ground unit crosses a stationary burrowed unit as on an empty map, and so does a
-//!   burrowed mover; two burrowed movers meet as two ground walkers of the same motion meet,
-//!   under `Horizon` and `Solver`.
+//!   burrowed mover; two burrowed movers meet as two ground walkers of the same motion meet.
 //! - P-7: rule M: a burrowed stance at speed zero takes no Move, Scan Move, follow or Stop, takes
 //!   Hold Position, is not displaced by a burrowed ally of its class, and moves at the
 //!   researched speed on the tick after the research completes.
@@ -38,8 +37,7 @@
 //! `upgrades.ron` and loaded exactly as the game loads its catalogs
 //! (`RuntimeCatalogs::load_from_directory`), since a collision class exists only when
 //! `units.ron` authors it. The research site is the first structure of `structures.ron`; the
-//! creep source is found by property. `ContactRules::pipeline` is switched in the catalog, as
-//! `collision_class_tests.rs` does. Ticks are simulation ticks; distances world units.
+//! creep source is found by property. Ticks are simulation ticks; distances world units.
 
 #![allow(
     clippy::unwrap_used,
@@ -50,7 +48,7 @@
     clippy::cast_possible_truncation
 )]
 
-use sim_core::catalog::{CatalogLoadError, ContactRules, MovementPipeline, RuntimeCatalogs};
+use sim_core::catalog::{CatalogLoadError, RuntimeCatalogs};
 use sim_core::checksum::compute_simulation_checksum;
 use sim_core::economy::GameCommandError;
 use sim_core::world::mode_switch::ModeRejection;
@@ -98,6 +96,10 @@ const DUG: &str = "dug";
 const ENTER: u32 = 5;
 const LEAVE: u32 = 4;
 const BURROW: u8 = 0;
+
+/// How near its goal a walking body ends its order, world units: movement's stop distance, 0.08,
+/// and the contact field's rounding.
+const ARRIVED: f64 = 1.0 / 12.0;
 
 /// The walkers' and movers' speed, world units per tick (acceleration and deceleration alike).
 const SPEED: f64 = 0.15;
@@ -323,20 +325,16 @@ fn catalogs_with(
     Ok(loaded)
 }
 
-/// A flat 64 × 64 world on the shipped catalogs plus the scratch archetypes and upgrades,
-/// under `pipeline`.
-fn world(label: &str, pipeline: MovementPipeline) -> Result<SimWorld, Box<dyn Error>> {
+/// A flat 64 × 64 world on the shipped catalogs plus the scratch archetypes and upgrades.
+fn world(label: &str) -> Result<SimWorld, Box<dyn Error>> {
     let catalogs = catalogs_with(label, &scratch_units(), &scratch_upgrades()?)??;
     let map = GameMap::new(64, 64, MapCell::default_ground(CliffLevel(0)))?;
-    let mut world = SimWorld::with_catalogs(map, 0x00B0_2203, catalogs.units, catalogs.upgrades)?;
-    let rules = world.catalog.movement_rules();
-    world
-        .catalog
-        .set_movement_rules(rules.with_contact(ContactRules {
-            pipeline,
-            ..rules.contact()
-        })?);
-    Ok(world)
+    Ok(SimWorld::with_catalogs(
+        map,
+        0x00B0_2203,
+        catalogs.units,
+        catalogs.upgrades,
+    )?)
 }
 
 fn kind(world: &SimWorld, slug: &str) -> UnitTypeId {
@@ -449,8 +447,6 @@ fn distance(a: SimVec2, b: SimVec2) -> f64 {
 /// P-9's world, its walkers, and its movers with their goals.
 type Lane = (SimWorld, Vec<EntityId>, Vec<(EntityId, (f64, f64))>);
 
-const PIPELINES: [MovementPipeline; 2] = [MovementPipeline::Horizon, MovementPipeline::Solver];
-
 // ---------------------------------------------------------------------------------------------
 // P-5: the catalog refusals of WP2.
 // ---------------------------------------------------------------------------------------------
@@ -561,12 +557,11 @@ fn p5_each_new_refusal_is_a_typed_catalog_error() -> TestResult {
 /// The trajectory of a `subject` unit burrowed (when `burrowed`) and walking from (20, 32) to
 /// (44, 32), with a burrowed [`SITTER`] at (32, 32) when `with_sitter`.
 fn crossing(
-    pipeline: MovementPipeline,
     subject: &str,
     burrowed: bool,
     with_sitter: bool,
 ) -> Result<Vec<Vec<SimVec2>>, Box<dyn Error>> {
-    let mut world = world("p6", pipeline)?;
+    let mut world = world("p6")?;
     let unit = spawn(&mut world, subject, BLUE, (20.0, 32.0));
     let mut burrowing = Vec::new();
     if burrowed {
@@ -591,17 +586,15 @@ fn crossing(
 }
 
 /// P-6: a ground walker and a burrowed mover each cross a stationary burrowed unit's cell on the
-/// path and ticks they take on an empty map, under both pipelines.
+/// path and ticks they take on an empty map.
 #[test]
 fn p6_ground_units_and_burrowed_movers_cross_a_stationary_burrowed_unit() -> TestResult {
-    for pipeline in PIPELINES {
-        for (subject, burrowed) in [(WALKER, false), (MOVER, true)] {
-            let alone = crossing(pipeline, subject, burrowed, false)?;
-            let over = crossing(pipeline, subject, burrowed, true)?;
-            assert_eq!(over, alone, "{pipeline:?}: {subject} is not steered");
-            let end = alone.last().ok_or("ticks")?[0];
-            assert!(distance(end, at(44.0, 32.0)) < 0.01, "{subject} arrives");
-        }
+    for (subject, burrowed) in [(WALKER, false), (MOVER, true)] {
+        let alone = crossing(subject, burrowed, false)?;
+        let over = crossing(subject, burrowed, true)?;
+        assert_eq!(over, alone, "{subject} is not steered");
+        let end = alone.last().ok_or("ticks")?[0];
+        assert!(distance(end, at(44.0, 32.0)) < ARRIVED, "{subject} arrives");
     }
     Ok(())
 }
@@ -610,34 +603,32 @@ fn p6_ground_units_and_burrowed_movers_cross_a_stationary_burrowed_unit() -> Tes
 /// motion meet (bit for bit), so they steer round and push each other by the ground rules.
 #[test]
 fn p6_two_burrowed_movers_steer_round_each_other_as_walkers_do() -> TestResult {
-    for pipeline in PIPELINES {
-        let meet = |slug: &str, burrowed: bool| -> Result<Vec<Vec<SimVec2>>, Box<dyn Error>> {
-            let mut world = world("p6m", pipeline)?;
-            let a = spawn(&mut world, slug, BLUE, (26.0, 32.0));
-            let b = spawn(&mut world, slug, BLUE, (38.0, 32.1));
-            if burrowed {
-                burrow(&mut world, &[a, b])?;
-            } else {
-                run(&mut world, ENTER + 1)?;
-            }
-            let commands = vec![
-                move_to(&world, a, (38.0, 32.0)),
-                move_to(&world, b, (26.0, 32.1)),
-            ];
-            trajectories(&mut world, commands, &[a, b], 200)
-        };
-        let movers = meet(MOVER, true)?;
-        let walkers = meet(WALKER, false)?;
-        assert_eq!(movers, walkers, "{pipeline:?}");
-        let straight: Vec<f64> = movers
-            .iter()
-            .map(|row| f64::from(row[0].y.to_f32()))
-            .collect();
-        assert!(
-            straight.iter().any(|y| (y - 32.0).abs() > 0.05),
-            "{pipeline:?}: the movers steer round each other"
-        );
-    }
+    let meet = |slug: &str, burrowed: bool| -> Result<Vec<Vec<SimVec2>>, Box<dyn Error>> {
+        let mut world = world("p6m")?;
+        let a = spawn(&mut world, slug, BLUE, (26.0, 32.0));
+        let b = spawn(&mut world, slug, BLUE, (38.0, 32.1));
+        if burrowed {
+            burrow(&mut world, &[a, b])?;
+        } else {
+            run(&mut world, ENTER + 1)?;
+        }
+        let commands = vec![
+            move_to(&world, a, (38.0, 32.0)),
+            move_to(&world, b, (26.0, 32.1)),
+        ];
+        trajectories(&mut world, commands, &[a, b], 200)
+    };
+    let movers = meet(MOVER, true)?;
+    let walkers = meet(WALKER, false)?;
+    assert_eq!(movers, walkers, "");
+    let straight: Vec<f64> = movers
+        .iter()
+        .map(|row| f64::from(row[0].y.to_f32()))
+        .collect();
+    assert!(
+        straight.iter().any(|y| (y - 32.0).abs() > 0.05),
+        "the movers steer round each other"
+    );
     Ok(())
 }
 
@@ -649,7 +640,7 @@ fn p6_two_burrowed_movers_steer_round_each_other_as_walkers_do() -> TestResult {
 /// Position, and a burrowed ally of its class walking through its cell does not displace it.
 #[test]
 fn p7_a_stance_at_speed_zero_is_anchored() -> TestResult {
-    let mut world = world("p7", MovementPipeline::Horizon)?;
+    let mut world = world("p7")?;
     let digger = spawn(&mut world, DIGGER, BLUE, (32.0, 32.0));
     let crawler = spawn(&mut world, CRAWLER, BLUE, (26.0, 32.0));
     burrow(&mut world, &[digger, crawler])?;
@@ -692,7 +683,7 @@ fn p7_a_stance_at_speed_zero_is_anchored() -> TestResult {
     let walk = move_to(&world, crawler, (38.0, 32.0));
     let rows = trajectories(&mut world, vec![walk], &[digger, crawler], 120)?;
     assert!(rows.iter().all(|row| row[0] == start), "never displaced");
-    assert!(distance(rows.last().ok_or("ticks")?[1], at(38.0, 32.0)) < 0.01);
+    assert!(distance(rows.last().ok_or("ticks")?[1], at(38.0, 32.0)) < ARRIVED);
     Ok(())
 }
 
@@ -700,7 +691,7 @@ fn p7_a_stance_at_speed_zero_is_anchored() -> TestResult {
 /// researched speed on the next tick, in the researched class, and takes Stop.
 #[test]
 fn p7_research_lets_a_settled_stance_move_on_the_next_tick() -> TestResult {
-    let mut world = world("p7r", MovementPipeline::Horizon)?;
+    let mut world = world("p7r")?;
     let digger = spawn(&mut world, DIGGER, BLUE, (32.0, 32.0));
     burrow(&mut world, &[digger])?;
     let burrowed_class = world.collision_class(digger);
@@ -737,7 +728,7 @@ fn p7_research_lets_a_settled_stance_move_on_the_next_tick() -> TestResult {
 /// only; `ModifyUnitStat` speed changes the default stance only.
 #[test]
 fn p8_mode_motion_acts_in_its_mode_and_unit_stat_speed_in_the_default_stance() -> TestResult {
-    let mut world = world("p8", MovementPipeline::Horizon)?;
+    let mut world = world("p8")?;
     let walking = spawn(&mut world, DIGGER, BLUE, (20.0, 32.0));
     let digger = spawn(&mut world, DIGGER, BLUE, (32.0, 32.0));
     burrow(&mut world, &[digger])?;
@@ -792,7 +783,7 @@ fn p8_mode_motion_acts_in_its_mode_and_unit_stat_speed_in_the_default_stance() -
 /// multiplier (1.3).
 #[test]
 fn p8_creep_multiplies_the_stance_speed() -> TestResult {
-    let mut world = world("p8c", MovementPipeline::Horizon)?;
+    let mut world = world("p8c")?;
     let hall = world
         .catalog
         .archetypes()
@@ -830,8 +821,8 @@ fn p8_creep_multiplies_the_stance_speed() -> TestResult {
 /// (58, 31.5); with `movers`, eight burrowed movers cross the lane, four from y = 8 at
 /// x = 20, 26, 32, 38 to y = 56 and four from y = 56 at x = 23, 29, 35, 41 to y = 8. Returns the
 /// world, the walkers and the movers with their goals.
-fn lane(pipeline: MovementPipeline, movers: bool, rotation: u32) -> Result<Lane, Box<dyn Error>> {
-    let mut world = world("p9", pipeline)?;
+fn lane(movers: bool, rotation: u32) -> Result<Lane, Box<dyn Error>> {
+    let mut world = world("p9")?;
     world.set_movement_order_rotation(rotation);
     let walkers: Vec<EntityId> = (0..40)
         .map(|index| {
@@ -867,61 +858,58 @@ fn lane(pipeline: MovementPipeline, movers: bool, rotation: u32) -> Result<Lane,
 
 /// P-9: forty ground walkers move byte-identically with and without eight burrowed movers
 /// crossing their lane; each mover arrives within 1.5 × its straight-line time and never stands
-/// while it still has its move. Under both pipelines.
+/// while it still has its move.
 #[test]
 fn p9_ground_crowd_is_identical_with_burrowed_movers_crossing() -> TestResult {
     const TICKS: u32 = 520;
-    for pipeline in PIPELINES {
-        let (mut plain, walkers, _) = lane(pipeline, false, 0)?;
-        let (mut crossed, crossed_walkers, movers) = lane(pipeline, true, 0)?;
-        assert_eq!(
-            walkers, crossed_walkers,
-            "the walkers spawn first in both worlds"
-        );
-        let mut arrived = vec![None; movers.len()];
-        let mut previous: Vec<SimVec2> = movers
-            .iter()
-            .map(|(id, _)| crossed.entities[id].position)
-            .collect();
-        for tick in 1..TICKS {
-            let mut commands = Vec::new();
-            if tick == ENTER + 1 {
-                for (id, goal) in &movers {
-                    commands.push(move_to(&crossed, *id, *goal));
-                }
-            }
-            step(&mut plain, Vec::new())?;
-            step(&mut crossed, commands)?;
-            for id in &walkers {
-                assert_eq!(
-                    plain.entities[id].position, crossed.entities[id].position,
-                    "{pipeline:?} tick {tick}: walker {id:?} moved differently"
-                );
-            }
-            if tick <= ENTER + 1 {
-                continue;
-            }
-            for (index, (id, goal)) in movers.iter().enumerate() {
-                let entity = &crossed.entities[id];
-                let moving = matches!(entity.order_queue.front(), Some(UnitOrder::Move { .. }));
-                if moving && entity.position == previous[index] {
-                    return Err(format!("{pipeline:?} tick {tick}: mover {id:?} stalls").into());
-                }
-                if arrived[index].is_none() && distance(entity.position, at(goal.0, goal.1)) < 0.01
-                {
-                    arrived[index] = Some(tick - (ENTER + 1));
-                }
-                previous[index] = entity.position;
+    let (mut plain, walkers, _) = lane(false, 0)?;
+    let (mut crossed, crossed_walkers, movers) = lane(true, 0)?;
+    assert_eq!(
+        walkers, crossed_walkers,
+        "the walkers spawn first in both worlds"
+    );
+    let mut arrived = vec![None; movers.len()];
+    let mut previous: Vec<SimVec2> = movers
+        .iter()
+        .map(|(id, _)| crossed.entities[id].position)
+        .collect();
+    for tick in 1..TICKS {
+        let mut commands = Vec::new();
+        if tick == ENTER + 1 {
+            for (id, goal) in &movers {
+                commands.push(move_to(&crossed, *id, *goal));
             }
         }
-        let straight = 48.0 / SPEED;
-        for (index, ticks) in arrived.iter().enumerate() {
-            let ticks = ticks.ok_or(format!("{pipeline:?}: mover {index} never arrives"))?;
-            assert!(
-                f64::from(ticks) <= 1.5 * straight,
-                "{pipeline:?}: mover {index} took {ticks} ticks"
+        step(&mut plain, Vec::new())?;
+        step(&mut crossed, commands)?;
+        for id in &walkers {
+            assert_eq!(
+                plain.entities[id].position, crossed.entities[id].position,
+                "tick {tick}: walker {id:?} moved differently"
             );
         }
+        if tick <= ENTER + 1 {
+            continue;
+        }
+        for (index, (id, goal)) in movers.iter().enumerate() {
+            let entity = &crossed.entities[id];
+            let moving = matches!(entity.order_queue.front(), Some(UnitOrder::Move { .. }));
+            if moving && entity.position == previous[index] {
+                return Err(format!("tick {tick}: mover {id:?} stalls").into());
+            }
+            if arrived[index].is_none() && distance(entity.position, at(goal.0, goal.1)) < ARRIVED {
+                arrived[index] = Some(tick - (ENTER + 1));
+            }
+            previous[index] = entity.position;
+        }
+    }
+    let straight = 48.0 / SPEED;
+    for (index, ticks) in arrived.iter().enumerate() {
+        let ticks = ticks.ok_or(format!("mover {index} never arrives"))?;
+        assert!(
+            f64::from(ticks) <= 1.5 * straight,
+            "mover {index} took {ticks} ticks"
+        );
     }
     Ok(())
 }
@@ -933,7 +921,7 @@ fn p21_order_rotation_leaves_the_crossing_world_unchanged() -> TestResult {
     let checksums = [0, 1, 7]
         .into_iter()
         .map(|rotation| -> Result<u64, Box<dyn Error>> {
-            let (mut world, _, movers) = lane(MovementPipeline::Horizon, true, rotation)?;
+            let (mut world, _, movers) = lane(true, rotation)?;
             run(&mut world, ENTER)?;
             let commands = movers
                 .iter()
@@ -967,30 +955,24 @@ fn crowd(world: &mut SimWorld, owner: PlayerId) -> Vec<EntityId> {
 /// overlap 25 ticks after its channel ends, and no enemy body is moved (owner rule).
 #[test]
 fn p10_emerging_under_a_crowd_leaves_no_overlap_and_moves_no_enemy() -> TestResult {
-    for pipeline in PIPELINES {
-        for owner in [BLUE, RED] {
-            let mut world = world("p10", pipeline)?;
-            let sitter = spawn(&mut world, SITTER, BLUE, (32.0, 32.0));
-            burrow(&mut world, &[sitter])?;
-            let crowd = crowd(&mut world, owner);
-            run(&mut world, 2)?;
-            let before: Vec<SimVec2> = crowd.iter().map(|id| world.entities[id].position).collect();
-            let up = switch(&world, &[sitter], ModeDirection::Leave);
-            step(&mut world, vec![up])?;
-            run(&mut world, LEAVE + 25)?;
-            assert_eq!(world.entities[&sitter].active_mode, None, "unburrowed");
-            let mut bodies = crowd.clone();
-            bodies.push(sitter);
-            let overlap = deepest_overlap(&world, &bodies);
-            assert!(
-                overlap <= OVERLAP_BOUND,
-                "{pipeline:?} {owner:?}: overlap {overlap}"
-            );
-            if owner == RED {
-                let after: Vec<SimVec2> =
-                    crowd.iter().map(|id| world.entities[id].position).collect();
-                assert_eq!(after, before, "{pipeline:?}: no enemy is moved");
-            }
+    for owner in [BLUE, RED] {
+        let mut world = world("p10")?;
+        let sitter = spawn(&mut world, SITTER, BLUE, (32.0, 32.0));
+        burrow(&mut world, &[sitter])?;
+        let crowd = crowd(&mut world, owner);
+        run(&mut world, 2)?;
+        let before: Vec<SimVec2> = crowd.iter().map(|id| world.entities[id].position).collect();
+        let up = switch(&world, &[sitter], ModeDirection::Leave);
+        step(&mut world, vec![up])?;
+        run(&mut world, LEAVE + 25)?;
+        assert_eq!(world.entities[&sitter].active_mode, None, "unburrowed");
+        let mut bodies = crowd.clone();
+        bodies.push(sitter);
+        let overlap = deepest_overlap(&world, &bodies);
+        assert!(overlap <= OVERLAP_BOUND, "{owner:?}: overlap {overlap}");
+        if owner == RED {
+            let after: Vec<SimVec2> = crowd.iter().map(|id| world.entities[id].position).collect();
+            assert_eq!(after, before, "no enemy is moved");
         }
     }
     Ok(())
@@ -1000,23 +982,21 @@ fn p10_emerging_under_a_crowd_leaves_no_overlap_and_moves_no_enemy() -> TestResu
 /// channel ends, and neither body moves farther than the sum of their radii.
 #[test]
 fn p11_burrowing_onto_a_burrowed_body_leaves_no_overlap() -> TestResult {
-    for pipeline in PIPELINES {
-        let mut world = world("p11", pipeline)?;
-        let under = spawn(&mut world, SITTER, BLUE, (32.0, 32.0));
-        burrow(&mut world, &[under])?;
-        let onto = spawn(&mut world, SITTER, BLUE, (32.3, 32.0));
-        let starts = [
-            world.entities[&under].position,
-            world.entities[&onto].position,
-        ];
-        burrow(&mut world, &[onto])?;
-        run(&mut world, 25)?;
-        let overlap = deepest_overlap(&world, &[under, onto]);
-        assert!(overlap <= OVERLAP_BOUND, "{pipeline:?}: overlap {overlap}");
-        for (id, start) in [under, onto].iter().zip(starts) {
-            let moved = distance(world.entities[id].position, start);
-            assert!(moved <= 2.0 * RADIUS, "{pipeline:?}: {id:?} moved {moved}");
-        }
+    let mut world = world("p11")?;
+    let under = spawn(&mut world, SITTER, BLUE, (32.0, 32.0));
+    burrow(&mut world, &[under])?;
+    let onto = spawn(&mut world, SITTER, BLUE, (32.3, 32.0));
+    let starts = [
+        world.entities[&under].position,
+        world.entities[&onto].position,
+    ];
+    burrow(&mut world, &[onto])?;
+    run(&mut world, 25)?;
+    let overlap = deepest_overlap(&world, &[under, onto]);
+    assert!(overlap <= OVERLAP_BOUND, "overlap {overlap}");
+    for (id, start) in [under, onto].iter().zip(starts) {
+        let moved = distance(world.entities[id].position, start);
+        assert!(moved <= 2.0 * RADIUS, "{id:?} moved {moved}");
     }
     Ok(())
 }
@@ -1043,39 +1023,33 @@ fn deepest_overlap(world: &SimWorld, ids: &[EntityId]) -> f64 {
 /// block of sitters at spacing 1.
 #[test]
 fn p11b_a_burrow_without_a_free_point_in_range_is_refused() -> TestResult {
-    for pipeline in PIPELINES {
-        let mut world = world("p11b", pipeline)?;
-        let block: Vec<EntityId> = (0..9)
-            .map(|index| {
-                let (dx, dy) = (f64::from(index % 3) - 1.0, f64::from(index / 3) - 1.0);
-                spawn(&mut world, SITTER, BLUE, (32.0 + dx, 32.0 + dy))
-            })
-            .collect();
-        burrow(&mut world, &block)?;
-        let nester = spawn(&mut world, NESTER, BLUE, (32.0, 32.0));
-        run(&mut world, 1)?;
-        let start = world.entities[&nester].position;
-        let down = switch(&world, &[nester], ModeDirection::Enter);
-        step(&mut world, vec![down])?;
-        let refusals: Vec<_> = world
-            .game_command_outcomes()
-            .iter()
-            .filter(|outcome| {
-                matches!(
-                    outcome.result,
-                    Err(GameCommandError::ModeSwitch(ModeRejection::NoLandingSite))
-                )
-            })
-            .collect();
-        assert_eq!(
-            refusals.len(),
-            1,
-            "{pipeline:?}: refused for want of ground"
-        );
-        assert_eq!(world.entities[&nester].channeling_remaining_ticks, 0);
-        run(&mut world, ENTER + 25)?;
-        assert_eq!(world.entities[&nester].active_mode, None, "{pipeline:?}");
-        assert_eq!(world.entities[&nester].position, start, "{pipeline:?}");
-    }
+    let mut world = world("p11b")?;
+    let block: Vec<EntityId> = (0..9)
+        .map(|index| {
+            let (dx, dy) = (f64::from(index % 3) - 1.0, f64::from(index / 3) - 1.0);
+            spawn(&mut world, SITTER, BLUE, (32.0 + dx, 32.0 + dy))
+        })
+        .collect();
+    burrow(&mut world, &block)?;
+    let nester = spawn(&mut world, NESTER, BLUE, (32.0, 32.0));
+    run(&mut world, 1)?;
+    let start = world.entities[&nester].position;
+    let down = switch(&world, &[nester], ModeDirection::Enter);
+    step(&mut world, vec![down])?;
+    let refusals: Vec<_> = world
+        .game_command_outcomes()
+        .iter()
+        .filter(|outcome| {
+            matches!(
+                outcome.result,
+                Err(GameCommandError::ModeSwitch(ModeRejection::NoLandingSite))
+            )
+        })
+        .collect();
+    assert_eq!(refusals.len(), 1, "refused for want of ground");
+    assert_eq!(world.entities[&nester].channeling_remaining_ticks, 0);
+    run(&mut world, ENTER + 25)?;
+    assert_eq!(world.entities[&nester].active_mode, None, "");
+    assert_eq!(world.entities[&nester].position, start, "");
     Ok(())
 }
