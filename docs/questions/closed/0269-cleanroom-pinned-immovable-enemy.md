@@ -32,3 +32,7 @@ Options:
 ## Answer
 
 (a) (owner, 2026-12-21).
+
+## Resolution
+
+Carried out as (a): the contact fix is kept and B-417 is closed (`3d4c77bbc`).
