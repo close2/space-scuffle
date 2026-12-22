@@ -56,6 +56,7 @@ mod hangar_validation;
 mod healer_validation;
 mod holds;
 mod larva;
+mod match_rules;
 mod merges;
 mod mode_motion;
 mod modes;
@@ -86,6 +87,7 @@ pub use derivation::FactionDerivationError;
 pub use effects::{ArchetypeEffects, ModeEffects, WeaponEffects};
 pub use factions::{ArmorClassDef, FactionCatalog, FactionDef, WeaponClassDef};
 pub use foundation::{FoundationSpec, VitalStartFactor};
+pub use match_rules::{MatchRules, StalemateRule};
 pub use morphs::MorphIncrement;
 pub use movement_rules::{
     ContactRules, MovementPipeline, MovementRules, MAX_CROWD_ITERATIONS,
@@ -752,6 +754,7 @@ pub struct UnitCatalog {
     movement_rules: MovementRules,
     placement_rules: PlacementRules,
     creep_rules: CreepRules,
+    match_rules: MatchRules,
     spells: Arc<SpellCatalog>,
     /// `units.ron`'s `attack_snapshot_cap_ticks`; see [`Self::attack_snapshot_cap`].
     attack_snapshot_cap: Option<NonZeroU32>,
@@ -804,6 +807,7 @@ impl UnitCatalog {
             movement_rules: MovementRules::PER_UNIT,
             placement_rules: PlacementRules::NONE,
             creep_rules: CreepRules::NONE,
+            match_rules: MatchRules::NONE,
             spells: Arc::new(SpellCatalog::default()),
             attack_snapshot_cap,
             collision_classes: Vec::new(),
@@ -939,6 +943,19 @@ impl UnitCatalog {
     /// Replaces the placement rules this catalog carries into the world.
     pub fn set_placement_rules(&mut self, rules: PlacementRules) {
         self.placement_rules = rules;
+    }
+
+    /// The match rules of `match_rules.ron`: when a match without progress is a draw.
+    /// [`MatchRules::NONE`] until [`Self::set_match_rules`] replaces them;
+    /// [`RuntimeCatalogs::load_from_directory`] always loads them from the file.
+    #[must_use]
+    pub const fn match_rules(&self) -> MatchRules {
+        self.match_rules
+    }
+
+    /// Replaces the match rules this catalog carries into the world.
+    pub fn set_match_rules(&mut self, rules: MatchRules) {
+        self.match_rules = rules;
     }
 
     /// The creep rules of `creep_rules.ron`: every creep source's masks and timing and the

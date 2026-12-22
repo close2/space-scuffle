@@ -111,6 +111,7 @@ impl SimWorld {
             if let Some(resources) = self.player_resources.get_mut(owner) {
                 resources.minerals = resources.minerals.saturating_add(refund[0]);
                 resources.gas = resources.gas.saturating_add(refund[1]);
+                self.match_state.note_progress(self.current_tick);
             }
             if let Some(entity) = self.entities.get_mut(&id) {
                 entity.hp = SimScalar::ZERO;

@@ -443,6 +443,7 @@ fn load_with_upgrades(upgrades: &str) -> Result<RuntimeCatalogs, CatalogLoadErro
         movement_rules: sim_fixtures::MOVEMENT_RULES_RON,
         placement_rules: sim_fixtures::PLACEMENT_RULES_RON,
         creep_rules: sim_fixtures::CREEP_RULES_RON,
+        match_rules: sim_fixtures::MATCH_RULES_RON,
         statuses: sim_fixtures::STATUSES_RON,
         ability_effects: sim_fixtures::ABILITY_EFFECTS_RON,
     })

@@ -1,0 +1,12 @@
+// assets/catalog/match_rules.ron
+// When a match that can no longer be decided ends, and when a hidden player is shown (docs/milestone.md, milestone 1).
+// Every time is in simulation ticks, 25 per second of the match clock.
+//
+// StarCraft II's melee rules have both (sc2mapster, Scripting/Natives: c_meleeOptionStalemate, c_meleeOptionReveal), but
+// their times are engine code, not game data, so the values below come from players' accounts and are project defaults.
+(
+    // The match is a draw once nobody has had income, production or a destroyed structure for `draw_ticks`; the
+    // countdown shows for the last `warning_ticks`. Three minutes: TeamLiquid blog 178809 on patch 1.2, taken here as
+    // minutes of our match clock. The length of the warning is ours.
+    stalemate: (draw_ticks: 4500, warning_ticks: 1500),
+)

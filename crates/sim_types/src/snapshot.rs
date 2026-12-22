@@ -388,7 +388,8 @@ pub enum MatchResult {
         /// Tick the match ended on.
         tick: Tick,
     },
-    /// The last undefeated players all lost their last structure on one tick.
+    /// The last undefeated players all lost their last structure on one tick, or nobody made
+    /// progress for too long (a stalemate, which defeats nobody).
     Draw {
         /// Tick the match ended on.
         tick: Tick,
@@ -445,6 +446,10 @@ pub struct RenderSnapshot {
     /// Authoritative match result as of this frame.
     #[serde(default)]
     pub match_result: MatchResult,
+    /// Ticks until the match is a draw because no player has income, production or a destroyed
+    /// structure, while that countdown is shown; left out of the serialized frame otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stalemate_ticks_left: Option<u32>,
     /// Economy and standing, indexed by [`crate::PlayerSlot::index`].
     #[serde(default)]
     pub players: [PlayerStatusView; MAX_PLAYERS],

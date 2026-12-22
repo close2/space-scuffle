@@ -1151,6 +1151,7 @@ impl SimWorld {
             return false;
         }
         record.last_worked_tick = Some(tick);
+        self.match_state.note_progress(tick.0);
         record.remaining_ticks = record.remaining_ticks.saturating_sub(1);
         let finished = record.remaining_ticks == 0;
         let (hp_gain, shield_gain) = if finished {

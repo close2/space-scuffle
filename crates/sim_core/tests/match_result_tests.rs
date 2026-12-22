@@ -310,3 +310,152 @@ fn commands_of_any_kind_are_refused_after_the_end() -> TestResult {
     );
     Ok(())
 }
+
+/// A world whose stalemate is a draw after 60 ticks without progress, with a warning of 20.
+fn stalemate_world() -> Result<(SimWorld, UnitTypeId), Box<dyn Error>> {
+    let (mut world, dome) = world()?;
+    world
+        .catalog
+        .set_match_rules(sim_core::catalog::MatchRules {
+            stalemate: Some(sim_core::catalog::StalemateRule {
+                draw_ticks: 60,
+                warning_ticks: 20,
+            }),
+        });
+    Ok((world, dome))
+}
+
+/// The countdown of the frame each of `ticks` steps publishes.
+fn countdowns(world: &mut SimWorld, ticks: u32) -> Vec<Option<u32>> {
+    (0..ticks)
+        .map(|_| {
+            step(world, Vec::new());
+            world.build_render_snapshot().stalemate_ticks_left
+        })
+        .collect()
+}
+
+#[test]
+fn a_match_without_progress_counts_down_to_a_draw() -> TestResult {
+    let (mut world, dome) = stalemate_world()?;
+    world.spawn_structure(dome, RED, 2, 2)?;
+    assert_eq!(countdowns(&mut world, 100), [None; 100], "one participant");
+    assert_eq!(world.match_state.result, MatchResult::InProgress);
+
+    // The wait starts with the last tick on which only one player took part.
+    world.spawn_structure(dome, BLUE, 30, 30)?;
+    let start = world.current_tick;
+    let shown = countdowns(&mut world, 59);
+    assert_eq!(shown[..39], [None; 39]);
+    assert_eq!(shown[39..], (1..=20).rev().map(Some).collect::<Vec<_>>());
+    assert_eq!(world.match_state.result, MatchResult::InProgress);
+
+    assert_eq!(countdowns(&mut world, 3), [None; 3], "over");
+    assert_eq!(
+        world.match_state.result,
+        MatchResult::Draw {
+            tick: Tick(start + 60)
+        }
+    );
+    assert_eq!(world.match_state.defeated, 0, "nobody lost");
+    Ok(())
+}
+
+#[test]
+fn a_destroyed_structure_starts_the_wait_anew() -> TestResult {
+    let (mut world, dome) = stalemate_world()?;
+    let spare = world.spawn_structure(dome, RED, 2, 2)?;
+    world.spawn_structure(dome, RED, 8, 2)?;
+    world.spawn_structure(dome, BLUE, 30, 30)?;
+    let soldier = world.catalog.id_by_slug("pulse_bot").ok_or("unit")?;
+    let victim = world.spawn_unit(soldier, RED, at(20, 20))?;
+    let shown = countdowns(&mut world, 50);
+    assert_eq!(shown.last(), Some(&Some(10)));
+
+    raze(&mut world, &[victim])?;
+    assert_eq!(
+        world.stalemate_countdown(),
+        Some(9),
+        "a unit's death is none"
+    );
+    raze(&mut world, &[spare])?;
+    assert_eq!(world.stalemate_countdown(), None);
+    assert_eq!(world.match_state.last_progress, Tick(world.current_tick));
+    Ok(())
+}
+
+/// Production counts while a job advances. A job that waits for supply does not, or a player
+/// who can never build again could hold the match open with it.
+#[test]
+fn production_is_progress_only_while_it_advances() -> TestResult {
+    let (mut world, dome) = stalemate_world()?;
+    world.spawn_structure(dome, BLUE, 30, 30)?;
+    let (hall, product) = world
+        .catalog
+        .archetypes()
+        .filter(|a| a.capabilities.is_resource_dropoff)
+        .find_map(|a| {
+            let product = world.catalog.get_by_slug(a.trains_units.first()?)?;
+            Some((a.unit_type_id, product.unit_type_id))
+        })
+        .ok_or("a hall that trains")?;
+    let hall = world.spawn_structure(hall, RED, 8, 8)?;
+    let slot = RED.slot().ok_or("slot")?;
+    world.player_resources[slot].minerals = 1_000;
+    let job = command(RED, vec![hall], UnitOrder::Produce { unit_type: product });
+    step(&mut world, vec![job.clone(), job]);
+    let queue = |world: &SimWorld| world.entities[&hall].production_queue.len();
+    assert_eq!(queue(&world), 2, "premise: both jobs were admitted");
+    // An army that fills the supply lets the first job finish and keeps the second waiting.
+    let soldier = world.catalog.id_by_slug("pulse_bot").ok_or("unit")?;
+    for n in 0..24 {
+        world.spawn_unit(soldier, RED, at(20 + n % 6, 20 + n / 6))?;
+    }
+    while queue(&world) == 2 {
+        step(&mut world, Vec::new());
+        assert_eq!(world.stalemate_countdown(), None);
+    }
+    assert!(world.current_tick > 60, "premise: longer than the wait");
+    assert_eq!(world.match_state.result, MatchResult::InProgress);
+    countdowns(&mut world, 60);
+    assert_eq!(queue(&world), 1, "premise: the second job still waits");
+    assert!(world.match_state.result.is_over());
+    Ok(())
+}
+
+#[test]
+fn a_banked_load_is_progress() -> TestResult {
+    let (mut world, dome) = stalemate_world()?;
+    world.spawn_structure(dome, RED, 2, 2)?;
+    world.spawn_structure(dome, BLUE, 30, 30)?;
+    countdowns(&mut world, 10);
+    let hall = world
+        .catalog
+        .archetypes()
+        .find(|a| a.capabilities.is_resource_dropoff)
+        .map(|a| a.unit_type_id)
+        .ok_or("hall")?;
+    world.spawn_structure(hall, RED, 8, 8)?;
+    let worker = world
+        .catalog
+        .archetypes()
+        .find(|a| a.capabilities.harvester.is_some())
+        .map(|a| a.unit_type_id)
+        .ok_or("worker")?;
+    let worker = world.spawn_unit(worker, RED, at(14, 10))?;
+    world.entities.get_mut(&worker).ok_or("worker")?.cargo = Some(sim_core::Cargo {
+        kind: sim_types::ResourceKind::Mineral,
+        amount: 5,
+    });
+    step(
+        &mut world,
+        vec![command(RED, vec![worker], UnitOrder::ReturnCargo)],
+    );
+    while world.entities[&worker].cargo.is_some() {
+        assert_eq!(world.match_state.last_progress, Tick(0), "not yet banked");
+        assert!(!world.match_state.result.is_over(), "premise: a short walk");
+        step(&mut world, Vec::new());
+    }
+    assert_eq!(world.match_state.last_progress, Tick(world.current_tick));
+    Ok(())
+}

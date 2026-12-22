@@ -1314,7 +1314,8 @@ fields!(ConsumedBuilder { unit, release });
 fields!(MatchState {
     result,
     participants,
-    defeated
+    defeated,
+    last_progress
 });
 
 impl Canonical for MatchResult {

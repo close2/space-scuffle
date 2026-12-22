@@ -104,6 +104,7 @@ impl SimWorld {
                     }
                     self.player_resources[prepared.slot] = prepared.economy;
                     if prepared.foundation {
+                        self.match_state.note_progress(self.current_tick);
                         self.pathfinder.recompute_clearance(&self.map);
                     }
                     if let Some((position, radius, unit_type)) = prepared.shatter {

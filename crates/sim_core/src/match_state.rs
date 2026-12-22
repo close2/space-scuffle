@@ -6,6 +6,19 @@
 //! teams, so every player is their own side; if the last players fall on the same tick the
 //! match is a draw.
 //!
+//! # Stalemate
+//! A match in which nothing can happen any more must still end. It is a draw once no player has
+//! made progress for the `draw_ticks` of `match_rules.ron`
+//! ([`StalemateRule`](crate::catalog::StalemateRule)), and [`SimWorld::stalemate_countdown`]
+//! gives the ticks left during the last `warning_ticks`. Progress of any player starts the wait
+//! anew for all. It is, as in `StarCraft` II:
+//! - income: a worker banks a load, or a salvage pays out;
+//! - production: something paid for advances by a tick (a unit, research, morph, warp-in, hangar
+//!   member or foundation), so a job that waits for supply or power is none;
+//! - destruction: a player's structure leaves the map.
+//!
+//! Killing units is not progress: a lone survivor chasing another would never end.
+//!
 //! # Who counts
 //! A player takes part once they have owned a structure, so a world of bare armies, a test
 //! rig or the Visual Lab, never ends by this rule. A match needs two participants to end,
@@ -21,6 +34,7 @@
 //! - The evaluation reads the map's registered structures after reaping, so every way of
 //!   losing a structure, weapon, spell or cancellation, passes through this one check.
 //! - The result is set once and never changes, nor do defeats after it.
+//! - A stalemate defeats nobody, so a draw whose players are undefeated is a stalemate.
 //! - All of this state is authoritative and part of the world checksum.
 
 use crate::SimWorld;
@@ -35,6 +49,9 @@ pub struct MatchState {
     pub participants: u8,
     /// Bit per player slot: has lost every structure.
     pub defeated: u8,
+    /// Latest tick any player made progress (see the module), or the latest with fewer than two
+    /// participants.
+    pub last_progress: Tick,
 }
 
 impl MatchState {
@@ -43,10 +60,31 @@ impl MatchState {
     pub const fn is_defeated(&self, player: PlayerId) -> bool {
         player.0 < 8 && self.defeated & (1 << player.0) != 0
     }
+
+    /// Notes that some player had income, produced or destroyed a structure on tick `now`.
+    pub(crate) const fn note_progress(&mut self, now: u32) {
+        self.last_progress = Tick(now);
+    }
 }
 
 impl SimWorld {
-    /// Records which players still stand and settles the match if only one, or none, does.
+    /// Ticks left until the match is a draw for want of progress, while the warning runs: at
+    /// least 1, at most the rule's `warning_ticks`. `None` before the warning, once the match is
+    /// over, and without two participants or a stalemate rule.
+    #[must_use]
+    pub fn stalemate_countdown(&self) -> Option<u32> {
+        let rule = self.catalog.match_rules().stalemate?;
+        let state = &self.match_state;
+        if state.result.is_over() || state.participants.count_ones() < 2 {
+            return None;
+        }
+        let waited = self.current_tick.saturating_sub(state.last_progress.0);
+        let left = rule.draw_ticks.saturating_sub(waited).max(1);
+        (left <= rule.warning_ticks).then_some(left)
+    }
+
+    /// Records which players still stand and settles the match if only one, or none, does, or if
+    /// it has stood still for too long.
     ///
     /// Runs after reaping on every tick. Scenario construction also runs it once, so a match
     /// knows its players from tick zero.
@@ -66,13 +104,14 @@ impl SimWorld {
         if state.result.is_over() {
             return;
         }
+        let tick = Tick(self.current_tick);
         state.participants |= standing;
         if state.participants.count_ones() < 2 {
+            state.last_progress = tick;
             return;
         }
         state.defeated |= state.participants & !standing;
         let undefeated = state.participants & !state.defeated;
-        let tick = Tick(self.current_tick);
         match undefeated.count_ones() {
             0 => state.result = MatchResult::Draw { tick },
             1 => {
@@ -82,7 +121,13 @@ impl SimWorld {
                     tick,
                 };
             }
-            _ => {}
+            _ => {
+                let waited = tick.0.saturating_sub(state.last_progress.0);
+                let rule = self.catalog.match_rules().stalemate;
+                if rule.is_some_and(|rule| waited >= rule.draw_ticks) {
+                    state.result = MatchResult::Draw { tick };
+                }
+            }
         }
     }
 }

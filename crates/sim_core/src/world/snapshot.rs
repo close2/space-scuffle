@@ -89,6 +89,7 @@ impl SimWorld {
         output.tick = Tick(self.current_tick);
         output.checksum = self.last_checksum;
         output.match_result = self.match_state.result;
+        output.stalemate_ticks_left = self.stalemate_countdown();
         self.write_player_views(output);
         self.write_resource_nodes(output);
         self.write_effect_views(output);
