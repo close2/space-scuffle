@@ -2,7 +2,8 @@
 //!
 //! # Responsibility
 //! Holds the times after which the simulation settles a match that can no longer be decided
-//! ([`StalemateRule`]). What counts as progress, and what happens when a time runs out, is
+//! ([`StalemateRule`]) and shows the structures of a player without a town hall
+//! ([`MatchRules::reveal_ticks`]). What counts as progress, and what happens when a time runs out, is
 //! [`crate::match_state`]'s.
 //!
 //! # How it fits
@@ -18,6 +19,7 @@
 
 use crate::error::{SimCoreError, SimResult};
 use serde::Deserialize;
+use std::num::NonZeroU32;
 
 /// When a match without progress is a draw. Times are simulation ticks (25 per second).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -34,6 +36,9 @@ pub struct StalemateRule {
 pub struct MatchRules {
     /// The stalemate rule; `None` when a match without progress goes on for ever.
     pub stalemate: Option<StalemateRule>,
+    /// Ticks after the loss of a player's last town hall until their structures are revealed; at
+    /// least 1. `None` when they never are.
+    pub reveal_ticks: Option<NonZeroU32>,
 }
 
 /// The file as authored: every rule is required, so a missing one is an error and not a match
@@ -42,6 +47,7 @@ pub struct MatchRules {
 #[serde(deny_unknown_fields)]
 struct MatchRulesFile {
     stalemate: StalemateRule,
+    reveal_ticks: u32,
 }
 
 /// A refusal of the field `field` of the file.
@@ -54,8 +60,11 @@ fn invalid(field: &str, reason: &'static str) -> SimCoreError {
 }
 
 impl MatchRules {
-    /// No rule: a match ends only when players lose every structure.
-    pub const NONE: Self = Self { stalemate: None };
+    /// No rule: a match ends only when players lose every structure, and nobody is revealed.
+    pub const NONE: Self = Self {
+        stalemate: None,
+        reveal_ticks: None,
+    };
 
     /// Parses and checks the text of a `match_rules.ron`.
     ///
@@ -75,34 +84,41 @@ impl MatchRules {
                 "must be at least one tick and at most draw_ticks",
             ));
         }
+        let reveal_ticks = NonZeroU32::new(file.reveal_ticks)
+            .ok_or_else(|| invalid("reveal_ticks", "must be at least one tick"))?;
         Ok(Self {
             stalemate: Some(stalemate),
+            reveal_ticks: Some(reveal_ticks),
         })
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{MatchRules, StalemateRule};
+    use super::{MatchRules, NonZeroU32, StalemateRule};
 
     #[test]
     fn a_file_is_read_and_its_times_are_checked() {
-        let read = |draw: u32, warning: u32| {
+        let read = |draw: u32, warning: u32, reveal: u32| {
             MatchRules::from_ron_str(&format!(
-                "(stalemate: (draw_ticks: {draw}, warning_ticks: {warning}))"
+                "(stalemate: (draw_ticks: {draw}, warning_ticks: {warning}), reveal_ticks: {reveal})"
             ))
         };
         assert_eq!(
-            read(10, 10).ok(),
+            read(10, 10, 5).ok(),
             Some(MatchRules {
                 stalemate: Some(StalemateRule {
                     draw_ticks: 10,
                     warning_ticks: 10
                 }),
+                reveal_ticks: NonZeroU32::new(5),
             })
         );
-        for (draw, warning) in [(0, 0), (10, 0), (10, 11)] {
-            assert!(read(draw, warning).is_err(), "{draw}, {warning}");
+        for (draw, warning, reveal) in [(0, 0, 5), (10, 0, 5), (10, 11, 5), (10, 10, 0)] {
+            assert!(
+                read(draw, warning, reveal).is_err(),
+                "{draw}, {warning}, {reveal}"
+            );
         }
         assert!(
             MatchRules::from_ron_str("()").is_err(),

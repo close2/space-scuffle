@@ -417,6 +417,14 @@ pub struct PlayerStatusView {
     pub supply_max: Supply,
     /// Whether this player has lost every structure.
     pub defeated: bool,
+    /// Whether this player's structures are shown to every opponent, for want of a town hall.
+    /// Left out of the serialized frame while false.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub revealed: bool,
+    /// Ticks until this player's structures are revealed unless they begin a town hall; left out
+    /// of the serialized frame unless that wait runs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reveal_ticks_left: Option<u32>,
 }
 
 /// One resource node as a player would pick or render it.

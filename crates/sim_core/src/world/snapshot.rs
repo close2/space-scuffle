@@ -394,17 +394,24 @@ impl SimWorld {
         })
     }
 
-    /// Writes every player slot's resources, supply and defeat flag.
+    /// Writes every player slot's resources, supply and standing.
     fn write_player_views(&self, output: &mut RenderSnapshot) {
         for (slot, view) in PlayerSlot::ALL.into_iter().zip(output.players.iter_mut()) {
-            let resources = &self.player_resources[slot];
-            *view = PlayerStatusView {
-                minerals: resources.minerals,
-                gas: resources.gas,
-                supply_used: resources.supply_used,
-                supply_max: resources.supply_max,
-                defeated: self.match_state.defeated & (1 << slot.index()) != 0,
-            };
+            *view = self.player_status(slot);
+        }
+    }
+
+    /// One player slot's resources, supply and standing.
+    pub(crate) fn player_status(&self, slot: PlayerSlot) -> PlayerStatusView {
+        let resources = &self.player_resources[slot];
+        PlayerStatusView {
+            minerals: resources.minerals,
+            gas: resources.gas,
+            supply_used: resources.supply_used,
+            supply_max: resources.supply_max,
+            defeated: self.match_state.is_defeated(slot.id()),
+            revealed: self.match_state.is_revealed(slot.id()),
+            reveal_ticks_left: self.reveal_countdown(slot.id()),
         }
     }
 

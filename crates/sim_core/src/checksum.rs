@@ -334,7 +334,9 @@ use std::collections::BTreeMap;
 /// remembered yield: an option tag, then the position (two `SimScalar` raws) and the tick (a
 /// `u32`) (owner answer Q0265).
 /// Schema 101 adds what ends a match that stands still, after the defeated players of
-/// `SimWorld::match_state`: the tick of the latest progress (a `u32`).
+/// `SimWorld::match_state`: the tick of the latest progress (a `u32`),
+/// the players who have owned a town hall (a `u8` mask), per player slot the tick a player was
+/// first without one (an option tag, then a `u32`) and the revealed players (a `u8` mask).
 /// The numbers are provisional (86 is the cloak/Thor build's, now on this branch's base) and each
 /// step renumbers to the next free number at merge.
 pub const CHECKSUM_SCHEMA_VERSION: u32 = 101;

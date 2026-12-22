@@ -19,10 +19,20 @@
 //!
 //! Killing units is not progress: a lone survivor chasing another would never end.
 //!
+//! # Reveal
+//! A player who hides a last structure must not hold up the end either. When a player's last town
+//! hall (any structure workers return resources to, a foundation included) is gone while other
+//! structures stand, the wait of `match_rules.ron`'s `reveal_ticks` begins; after it every
+//! opponent sees and detects the cells of those structures, whatever is built meanwhile, until
+//! the player has a town hall again or begins one. As in `StarCraft` II the reveal shows the
+//! structures and not their surroundings. The vision phase reads [`MatchState::revealed`], so
+//! orders, weapons, the minimap and every player's view follow without a rule of their own.
+//!
 //! # Who counts
 //! A player takes part once they have owned a structure, so a world of bare armies, a test
 //! rig or the Visual Lab, never ends by this rule. A match needs two participants to end,
-//! and neutral entities take no part.
+//! and neutral entities take no part. Only a player who has owned a town hall can be revealed for
+//! the want of one.
 //!
 //! # After the end
 //! The world keeps ticking, so projectiles land and the end can be shown, but it refuses every
@@ -38,7 +48,9 @@
 //! - All of this state is authoritative and part of the world checksum.
 
 use crate::SimWorld;
-use sim_types::{MatchResult, PlayerId, Tick};
+use std::num::NonZeroU32;
+
+use sim_types::{MatchResult, PlayerId, Tick, MAX_PLAYERS};
 
 /// Authoritative standing of the match.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -52,6 +64,22 @@ pub struct MatchState {
     /// Latest tick any player made progress (see the module), or the latest with fewer than two
     /// participants.
     pub last_progress: Tick,
+    /// Bit per player slot: has owned a town hall at some point of the match.
+    pub hall_owners: u8,
+    /// Per player slot: the first tick without a town hall, of a player who had one and has
+    /// other structures; `None` for everyone else.
+    pub hall_lost: [Option<Tick>; MAX_PLAYERS],
+    /// Bit per player slot: structures are shown to every opponent.
+    pub revealed: u8,
+}
+
+/// Which players own what on the map now, a bit per player slot.
+#[derive(Debug, Clone, Copy, Default)]
+struct Standing {
+    /// Owns a structure.
+    structures: u8,
+    /// Owns a town hall, finished or not.
+    halls: u8,
 }
 
 impl MatchState {
@@ -59,6 +87,31 @@ impl MatchState {
     #[must_use]
     pub const fn is_defeated(&self, player: PlayerId) -> bool {
         player.0 < 8 && self.defeated & (1 << player.0) != 0
+    }
+
+    /// Whether this player's structures are shown to every opponent.
+    #[must_use]
+    pub const fn is_revealed(&self, player: PlayerId) -> bool {
+        player.0 < 8 && self.revealed & (1 << player.0) != 0
+    }
+
+    /// Brings each player's wait for a new town hall up to date on tick `now` and reveals those
+    /// whose wait has reached `reveal_ticks`.
+    fn update_reveals(&mut self, standing: Standing, now: Tick, reveal_ticks: Option<NonZeroU32>) {
+        self.hall_owners |= standing.halls;
+        self.revealed = 0;
+        let waiting = self.hall_owners & standing.structures & !standing.halls;
+        for (slot, lost) in self.hall_lost.iter_mut().enumerate() {
+            let bit = 1 << slot;
+            if waiting & bit == 0 {
+                *lost = None;
+                continue;
+            }
+            let waited = now.0.saturating_sub(lost.get_or_insert(now).0);
+            if reveal_ticks.is_some_and(|ticks| waited >= ticks.get()) {
+                self.revealed |= bit;
+            }
+        }
     }
 
     /// Notes that some player had income, produced or destroyed a structure on tick `now`.
@@ -83,34 +136,64 @@ impl SimWorld {
         (left <= rule.warning_ticks).then_some(left)
     }
 
+    /// Ticks left until `player`'s structures are revealed for want of a town hall, at least 1;
+    /// `None` when the player has one or no structure, once revealed, and after the match.
+    #[must_use]
+    pub fn reveal_countdown(&self, player: PlayerId) -> Option<u32> {
+        let ticks = self.catalog.match_rules().reveal_ticks?.get();
+        let state = &self.match_state;
+        let lost = (*state.hall_lost.get(usize::from(player.0))?)?;
+        if state.result.is_over() || state.is_revealed(player) {
+            return None;
+        }
+        let waited = self.current_tick.saturating_sub(lost.0);
+        Some(ticks.saturating_sub(waited).max(1))
+    }
+
+    /// Which players own a structure and which a town hall.
+    fn standing(&self) -> Standing {
+        // PERFORMANCE RATIONALE:
+        // Why: This runs every tick, and every entity would otherwise need a catalog lookup.
+        // What: Walk only the map's structure registry, which is sorted and small.
+        // Trade-off: None for readers; entity lookups stay logarithmic.
+        let mut standing = Standing::default();
+        for id in self.map.structures().keys() {
+            let Some(entity) = self.entities.get(id).filter(|entity| entity.owner.0 < 8) else {
+                continue;
+            };
+            let bit = 1 << entity.owner.0;
+            standing.structures |= bit;
+            let is_hall = self
+                .catalog
+                .get(entity.unit_type_id)
+                .is_ok_and(|arch| arch.capabilities.is_resource_dropoff);
+            if is_hall {
+                standing.halls |= bit;
+            }
+        }
+        standing
+    }
+
     /// Records which players still stand and settles the match if only one, or none, does, or if
     /// it has stood still for too long.
     ///
     /// Runs after reaping on every tick. Scenario construction also runs it once, so a match
     /// knows its players from tick zero.
     pub(crate) fn update_match_state(&mut self) {
-        // PERFORMANCE RATIONALE:
-        // Why: This runs every tick, and every entity would otherwise need a catalog lookup.
-        // What: Walk only the map's structure registry, which is sorted and small.
-        // Trade-off: None for readers; entity lookups stay logarithmic.
-        let mut standing = 0_u8;
-        for id in self.map.structures().keys() {
-            let owner = self.entities.get(id).map(|entity| entity.owner.0);
-            if let Some(slot) = owner.filter(|slot| *slot < 8) {
-                standing |= 1 << slot;
-            }
-        }
+        let standing = self.standing();
+        let rules = self.catalog.match_rules();
         let state = &mut self.match_state;
         if state.result.is_over() {
             return;
         }
         let tick = Tick(self.current_tick);
-        state.participants |= standing;
+        state.participants |= standing.structures;
         if state.participants.count_ones() < 2 {
             state.last_progress = tick;
             return;
         }
-        state.defeated |= state.participants & !standing;
+        state.defeated |= state.participants & !standing.structures;
+        state.update_reveals(standing, tick, rules.reveal_ticks);
         let undefeated = state.participants & !state.defeated;
         match undefeated.count_ones() {
             0 => state.result = MatchResult::Draw { tick },
@@ -123,8 +206,10 @@ impl SimWorld {
             }
             _ => {
                 let waited = tick.0.saturating_sub(state.last_progress.0);
-                let rule = self.catalog.match_rules().stalemate;
-                if rule.is_some_and(|rule| waited >= rule.draw_ticks) {
+                if rules
+                    .stalemate
+                    .is_some_and(|rule| waited >= rule.draw_ticks)
+                {
                     state.result = MatchResult::Draw { tick };
                 }
             }

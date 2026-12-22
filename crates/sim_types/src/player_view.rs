@@ -1006,6 +1006,8 @@ mod tests {
                 supply_used: Supply::whole(7),
                 supply_max: Supply::whole(15),
                 defeated: false,
+                revealed: true,
+                reveal_ticks_left: Some(7),
             },
             map_width: 2,
             map_height: 1,

@@ -9,6 +9,7 @@
 //! outcome matters, setup zeroes hit points and the reap path does the rest.
 
 use sim_core::economy::{GameCommandError, GameCommandReceipt};
+use sim_core::match_state::MatchState;
 use sim_core::SimWorld;
 use sim_map::{CliffLevel, GameMap, MapCell};
 use sim_types::{
@@ -271,6 +272,33 @@ fn the_result_is_part_of_the_checksum_and_the_snapshot() -> TestResult {
     let reset = world.compute_checksum();
     world.match_state.defeated = 0;
     assert_ne!(world.compute_checksum(), reset);
+
+    let state = world.match_state;
+    let later = Tick(state.last_progress.0 + 1);
+    let mut lost = state.hall_lost;
+    lost[7] = Some(later);
+    let base = world.compute_checksum();
+    for changed in [
+        MatchState {
+            last_progress: later,
+            ..state
+        },
+        MatchState {
+            hall_owners: !state.hall_owners,
+            ..state
+        },
+        MatchState {
+            hall_lost: lost,
+            ..state
+        },
+        MatchState {
+            revealed: !state.revealed,
+            ..state
+        },
+    ] {
+        world.match_state = changed;
+        assert_ne!(world.compute_checksum(), base, "{changed:?}");
+    }
     Ok(())
 }
 
@@ -321,6 +349,7 @@ fn stalemate_world() -> Result<(SimWorld, UnitTypeId), Box<dyn Error>> {
                 draw_ticks: 60,
                 warning_ticks: 20,
             }),
+            reveal_ticks: None,
         });
     Ok((world, dome))
 }
@@ -457,5 +486,128 @@ fn a_banked_load_is_progress() -> TestResult {
         step(&mut world, Vec::new());
     }
     assert_eq!(world.match_state.last_progress, Tick(world.current_tick));
+    Ok(())
+}
+
+/// The shipped town hall of lowest id.
+fn town_hall(world: &SimWorld) -> Result<UnitTypeId, &'static str> {
+    world
+        .catalog
+        .archetypes()
+        .find(|a| a.capabilities.is_resource_dropoff)
+        .map(|a| a.unit_type_id)
+        .ok_or("hall")
+}
+
+/// The units of other players that `viewer` is shown now, structures included.
+fn shown_to(world: &SimWorld, viewer: PlayerId) -> Vec<EntityId> {
+    let mut view = sim_types::ForceView::default();
+    world.write_force_view(viewer, &mut view);
+    view.others.iter().map(|unit| unit.entity).collect()
+}
+
+#[test]
+fn a_player_without_a_town_hall_is_revealed_until_one_is_begun() -> TestResult {
+    let (mut world, dome) = world()?;
+    let rules = sim_core::catalog::MatchRules {
+        reveal_ticks: std::num::NonZeroU32::new(20),
+        ..sim_core::catalog::MatchRules::NONE
+    };
+    world.catalog.set_match_rules(rules);
+    let hall_type = town_hall(&world)?;
+    let hall = world.spawn_structure(hall_type, RED, 2, 2)?;
+    let hidden = world.spawn_structure(dome, RED, 2, 40)?;
+    world.spawn_structure(dome, BLUE, 40, 2)?;
+    let soldier = world.catalog.id_by_slug("pulse_bot").ok_or("unit")?;
+    let guard = world.spawn_unit(soldier, RED, at(8, 41))?;
+    step(&mut world, Vec::new());
+
+    raze(&mut world, &[hall])?;
+    assert_eq!(world.reveal_countdown(RED), Some(20));
+    assert_eq!(world.reveal_countdown(BLUE), None, "never had a hall");
+    for left in (1..20).rev() {
+        step(&mut world, Vec::new());
+        let status = world.build_render_snapshot().players[0];
+        assert_eq!(
+            (status.revealed, status.reveal_ticks_left),
+            (false, Some(left))
+        );
+        assert_eq!(shown_to(&world, BLUE), []);
+    }
+    step(&mut world, Vec::new());
+    assert!(world.match_state.is_revealed(RED));
+    assert!(!world.match_state.is_revealed(BLUE));
+
+    // The next vision phase shows the structure, and neither what is near it nor anyone else's.
+    step(&mut world, Vec::new());
+    assert_eq!(shown_to(&world, BLUE), [hidden], "not the guard {guard:?}");
+    assert_eq!(shown_to(&world, RED), []);
+
+    // A foundation of a town hall is one, from the tick it is laid.
+    let worker = world
+        .catalog
+        .archetypes()
+        .find(|a| a.capabilities.can_construct())
+        .map(|a| a.unit_type_id)
+        .ok_or("builder")?;
+    let worker = world.spawn_unit(worker, RED, at(20, 22))?;
+    let slot = RED.slot().ok_or("slot")?;
+    world.player_resources[slot].minerals = 1_000;
+    let build = UnitOrder::Build {
+        structure_type: hall_type,
+        cell_x: 22,
+        cell_y: 20,
+    };
+    step(&mut world, vec![command(RED, vec![worker], build)]);
+    for _ in 0..200 {
+        if !world.match_state.is_revealed(RED) {
+            break;
+        }
+        assert!(world.entities.values().all(|e| e.construction.is_none()));
+        step(&mut world, Vec::new());
+    }
+    assert!(world.entities.values().any(|e| e.construction.is_some()));
+    assert_eq!(world.match_state.hall_lost, [None; 8]);
+    step(&mut world, Vec::new());
+    assert_eq!(shown_to(&world, BLUE), [], "hidden again");
+    Ok(())
+}
+
+/// The reveal reaches the centre of a structure whatever its footprint.
+#[test]
+fn a_structure_of_any_size_is_revealed() -> TestResult {
+    let (world, _) = world()?;
+    let mut sizes = std::collections::BTreeMap::new();
+    for arch in world.catalog.archetypes() {
+        if let sim_types::ShapeKind::BuildingDome {
+            footprint_w,
+            footprint_h,
+            ..
+        } = arch.shape
+        {
+            if !arch.capabilities.is_resource_dropoff && !arch.capabilities.is_gas_extractor {
+                sizes.insert((footprint_w, footprint_h), arch.unit_type_id);
+            }
+        }
+    }
+    assert!(sizes.len() > 1, "premise: {sizes:?}");
+    for (size, structure) in sizes {
+        let (mut world, dome) = self::world()?;
+        world
+            .catalog
+            .set_match_rules(sim_core::catalog::MatchRules {
+                reveal_ticks: std::num::NonZeroU32::new(1),
+                ..sim_core::catalog::MatchRules::NONE
+            });
+        let hall = town_hall(&world)?;
+        let hall = world.spawn_structure(hall, RED, 2, 2)?;
+        let last = world.spawn_structure(structure, RED, 20, 40)?;
+        world.spawn_structure(dome, BLUE, 40, 2)?;
+        step(&mut world, Vec::new());
+        raze(&mut world, &[hall])?;
+        step(&mut world, Vec::new());
+        step(&mut world, Vec::new());
+        assert_eq!(shown_to(&world, BLUE), [last], "{size:?}");
+    }
     Ok(())
 }

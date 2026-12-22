@@ -1315,7 +1315,10 @@ fields!(MatchState {
     result,
     participants,
     defeated,
-    last_progress
+    last_progress,
+    hall_owners,
+    hall_lost,
+    revealed
 });
 
 impl Canonical for MatchResult {

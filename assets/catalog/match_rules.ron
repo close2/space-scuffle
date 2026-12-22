@@ -9,4 +9,8 @@
     // countdown shows for the last `warning_ticks`. Three minutes: TeamLiquid blog 178809 on patch 1.2, taken here as
     // minutes of our match clock. The length of the warning is ours.
     stalemate: (draw_ticks: 4500, warning_ticks: 1500),
+    // A player with structures left whose last town hall is gone shows those structures to every opponent this many ticks
+    // later, until a town hall stands or is begun again. Ten seconds: players' accounts of "is being revealed"
+    // (GameFAQs, StarCraft II board, topic 54396902).
+    reveal_ticks: 250,
 )
