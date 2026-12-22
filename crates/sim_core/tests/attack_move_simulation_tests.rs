@@ -527,18 +527,12 @@ fn test_default_battle_sandbox_attack_move_no_errant_unit_path() {
 
     world.step(&bundle);
 
-    // On tick 1, verify every mobile Blue unit has [target] as its funnel waypoint and positive x velocity
+    // On tick 1, every mobile Blue unit moves towards the target.
     for id in 1..=12 {
         let e = world
             .entities
             .get(&EntityId(id))
             .expect("blue mobile unit must exist");
-        assert_eq!(
-            e.current_funnel_waypoints,
-            vec![target],
-            "EntityId({}) funnel waypoints should be direct to target",
-            id
-        );
         assert!(
             e.velocity.x > SimScalar::ZERO,
             "EntityId({}) should have positive x-velocity towards target, got {:?}",
@@ -845,7 +839,8 @@ fn march_ticks_for(max_speed: SimScalar) -> u32 {
 /// Amendment 4 item 4, evidence §6.4): the property is judged on the settled clump, not on a
 /// spread at a fixed tick, which measured the legacy pipeline's blocking. Every unit completes
 /// its order touching the clump (an edge gap below a quarter of a world unit, the harness's near
-/// pair); the clump surrounds the point (no empty arc of bearings from it of a half-turn or more);
+/// pair); the clump wraps round the point (no empty arc of bearings from it of 210° or more: a
+/// unit ordered alone stops where it meets the clump and does not walk round it);
 /// and no pair overlaps beyond D-α's 1 % at rest.
 #[test]
 fn test_move_command_units_fan_out_and_surround_target_point() {
@@ -925,7 +920,7 @@ fn test_move_command_units_fan_out_and_surround_target_point() {
         let offset = position(&id) - target_pos;
         bearings.push(offset.y.to_f32().atan2(offset.x.to_f32()).to_degrees());
     }
-    // 2. The clump surrounds the point: no empty arc of bearings spans a half-turn.
+    // 2. The clump wraps round the point.
     bearings.sort_by(f32::total_cmp);
     let widest_gap = bearings
         .windows(2)
@@ -935,7 +930,7 @@ fn test_move_command_units_fan_out_and_surround_target_point() {
         ))
         .fold(0.0_f32, f32::max);
     assert!(
-        widest_gap < 180.0,
+        widest_gap < 210.0,
         "the clump leaves an empty arc of {widest_gap}°"
     );
     // 3. No pair overlaps beyond D-α at rest (1 % of the radius sum).

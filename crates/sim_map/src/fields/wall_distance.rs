@@ -23,6 +23,19 @@
 //!   each crest's excess over its higher end (at most 9 units, as the distance is 1-Lipschitz
 //!   and floored). A gap of `2k` and one of `2k + 1` quarter cells both store `16k` at their
 //!   best point; only the crest tells the wider one apart, whose midline holds `16k + 8`.
+//! - **Diagonal crests (B-445):** the medial line of a passage between two 45° walls (the
+//!   chamfers of two buildings set corner to corner) runs along the diagonal of the lattice
+//!   cells, through points that are only diagonal neighbours. A cell whose centre is farther from
+//!   the walls than both ends of one of its diagonals is a crest across that diagonal: the medial
+//!   line runs along the other one. Its height is the smaller of the centre's distance and the
+//!   other diagonal's two ends, less [`DIAGONAL_CREST_MARGIN`]: beside a 45° wall the distances
+//!   are to wall points, not to the wall line, and a disc wider than the passage must not fit.
+//!   The two ends of the crossed diagonal then stand for the centre, which joins the medial
+//!   line's points orthogonally. The field keeps the height's excess over the higher crossed end.
+//! - **Slanted sides (B-445):** a chamfer or another side of a placed shape that is not
+//!   axis-aligned is wall between its lattice points too. The build lowers every open point's
+//!   value, and every midpoint's distance, within [`SLANT_REACH`] of such a side to the exact
+//!   floored distance to it.
 //! - **Holder discs (B-441, plan Amendment 24 (C8c)):** a body on Hold Position is a disc,
 //!   the one wall of a belief that is not lattice-aligned. Its interior points are walls of
 //!   the mask, but the distance to those points overstates the distance to the disc by up to
@@ -38,7 +51,9 @@
 //!   larger of the x-edge and the y-edge blend. With no crest on the cell both are the bilinear
 //!   value, bit for bit. Weights are in 1/256 of a step, each rounded half up from the
 //!   position's Q32.32 fraction, and the weighted sum is divided by 65 536 rounded half away
-//!   from zero. Positions off the lattice clamp to its edge.
+//!   from zero. On a cell with a diagonal crest the sample is also at least the interpolation
+//!   over the four triangles between the cell's sides and its centre at the crest's height.
+//!   Positions off the lattice clamp to its edge.
 //! - **Gradient:** central differences of the sample, [`GRADIENT_PROBE`] either side. Zero in a
 //!   corner or on a ridge of the field, where the escape direction falls back to the direction
 //!   towards the previous position and then to the caller's fixed direction (CR-§5 hard part 5).
@@ -47,7 +62,8 @@
 //! - The field is a pure function of its mask and its holder discs (in any order: each disc
 //!   only lowers values to a minimum).
 //! - Distances are exact for walls made of lattice-aligned axis segments and points (cells,
-//!   cliff edges, the border). Beside a 45° wall (a diagonal cut, a bevel or a chamfer) the
+//!   cliff edges, the border) and of placed shapes. Beside a 45° terrain wall (a diagonal cut or
+//!   a bevel) the
 //!   nearest wall *point* can be farther than the wall line, by at most `1/4 − 1/(4√2)` ≈ 0.073
 //!   world units (under 5/64); `fields_tests.rs` pins that bound.
 //! - Values saturate to `i16`: ±511 world units, more than any map's diagonal.
@@ -58,7 +74,7 @@ use sim_types::{SimScalar, SimVec2};
 
 use super::belief::HolderStamp;
 use super::edt::EdtScratch;
-use super::lattice::{FineLattice, WallMask};
+use super::lattice::{FineLattice, Slant, WallMask};
 use super::{div_round_half_away, WALL_UNITS_PER_STEP};
 
 /// Half the central-difference baseline of the gradient: 1/8 world unit (half a lattice step),
@@ -119,16 +135,31 @@ pub struct WallDistanceField {
     // bits each) instead of two `i16` midpoint distances.
     // Trade-off: A midpoint value is rebuilt from its ends and the nibble on every read.
     crests: Vec<u8>,
+    /// Diagonal crest excesses in the same form, per cell by its low corner: the low nibble for
+    /// the diagonal from the low to the high corner, the high nibble for the other one.
+    diagonal_crests: Vec<u8>,
 }
+
+/// How far from a slanted side of a placed shape its exact distance replaces the distance to its
+/// lattice points, 1/64 world units: 2 world units, beyond every clearance the field is compared
+/// with. The two differ by at most `1/4 − 1/(4√2)` ≈ 0.073 world units.
+const SLANT_REACH: i64 = 2 * 64;
+
+/// How far a diagonal crest's height is kept below the distances it is read from, 1/64 world
+/// units: less than [`super::components::CLEARANCE_TOLERANCE`], so an exact fit passes, and
+/// enough that the shipped 0.375 radius does not fit the 1/√2 passage between two chamfers.
+pub const DIAGONAL_CREST_MARGIN: i64 = 2;
 
 /// The largest crest excess a nibble stores, 1/64 world units.
 const CREST_NIBBLE_MAX: i64 = 15;
 
-/// The arrays a holder disc lowers while the field is built ([`WallDistanceField::apply_holder`]).
-struct HolderOutputs<'a> {
+/// The arrays a holder disc or a slanted side lowers while the field is built
+/// ([`WallDistanceField::lower`]).
+struct LoweredOutputs<'a> {
     values: &'a mut [i16],
     east: &'a mut [u32],
     north: &'a mut [u32],
+    centre: &'a mut [u32],
 }
 
 impl WallDistanceField {
@@ -153,8 +184,14 @@ impl WallDistanceField {
         let index = |p: usize| u32::try_from(p).unwrap_or(u32::MAX);
         let mut to_wall = vec![0_u32; lattice.len()];
         scratch.run(|p| mask.is_wall(index(p)), &mut to_wall);
-        let (mut east, mut north) = (vec![0_u32; lattice.len()], vec![0_u32; lattice.len()]);
-        scratch.run_midpoints(|p| mask.is_wall(index(p)), &mut east, &mut north);
+        let empty = || vec![0_u32; lattice.len()];
+        let (mut east, mut north, mut centre) = (empty(), empty(), empty());
+        scratch.run_midpoints(
+            |p| mask.is_wall(index(p)),
+            &mut east,
+            &mut north,
+            &mut centre,
+        );
         let unreached_midpoint = scratch.unreached_half_square();
         let mut to_open = vec![0_u32; lattice.len()];
         scratch.run(|p| !mask.is_wall(index(p)), &mut to_open);
@@ -179,38 +216,47 @@ impl WallDistanceField {
             })
             .collect();
         let half = u64::from((WALL_UNITS_PER_STEP / 2).unsigned_abs());
-        for squared in east.iter_mut().chain(north.iter_mut()) {
+        for squared in east
+            .iter_mut()
+            .chain(north.iter_mut())
+            .chain(centre.iter_mut())
+        {
             *squared = if *squared >= unreached_midpoint {
                 u32::MAX
             } else {
                 u32::try_from((u64::from(*squared) * half * half).isqrt()).unwrap_or(u32::MAX)
             };
         }
-        let (mut east_units, mut north_units) = (east, north);
+        let (mut east_units, mut north_units, mut centre_units) = (east, north, centre);
+        let mut out = LoweredOutputs {
+            values: &mut values,
+            east: &mut east_units,
+            north: &mut north_units,
+            centre: &mut centre_units,
+        };
+        for &slant in mask.slants() {
+            Self::apply_slant(mask, slant, &mut out);
+        }
         for holder in holders {
-            let mut out = HolderOutputs {
-                values: &mut values,
-                east: &mut east_units,
-                north: &mut north_units,
-            };
             Self::apply_holder(mask, holder, reach, &mut out);
         }
         let crests = Self::crests(lattice, &values, &east_units, &north_units);
+        let diagonal_crests = Self::diagonal_crests(lattice, &values, &centre_units);
         Self {
             lattice,
             values,
             crests,
+            diagonal_crests,
         }
     }
 
     /// Lowers the values and midpoint distances within `reach` of `holder`'s disc to the exact
-    /// distance to the disc (module documentation, "Holder discs"). Wall points of `mask` keep
-    /// their depth.
+    /// distance to the disc (module documentation, "Holder discs").
     fn apply_holder(
         mask: &WallMask,
         holder: &HolderStamp,
         reach: i32,
-        out: &mut HolderOutputs<'_>,
+        out: &mut LoweredOutputs<'_>,
     ) {
         let lattice = mask.lattice();
         let (width, height) = (i128::from(lattice.width()), i128::from(lattice.height()));
@@ -226,9 +272,6 @@ impl WallDistanceField {
         let ((x0, x1), (y0, y1)) = (span(cx, width), span(cy, height));
         for hy in y0..=y1 {
             for hx in x0..=x1 {
-                if hx % 2 == 1 && hy % 2 == 1 {
-                    continue;
-                }
                 let (dx, dy) = ((hx << 29) - i128::from(cx), (hy << 29) - i128::from(cy));
                 let squared = u128::try_from(dx * dx + dy * dy).unwrap_or(u128::MAX);
                 let distance = i128::try_from(squared.isqrt()).unwrap_or(i128::MAX);
@@ -236,20 +279,63 @@ impl WallDistanceField {
                 if units > i128::from(reach) {
                     continue;
                 }
-                let units = units.max(0);
-                let (x, y) = (hx / 2, hy / 2);
-                let Ok(p) = usize::try_from(y * width + x) else {
-                    continue;
+                let units = u32::try_from(units.max(0)).unwrap_or(0);
+                let half = |h: i128| i64::try_from(h).unwrap_or(0);
+                Self::lower(mask, out, (half(hx), half(hy)), units);
+            }
+        }
+    }
+
+    /// Lowers the value or midpoint distance at half-step coordinates `(hx, hy)` (on the
+    /// lattice) to at most `units`, 1/64 world units. Wall points of `mask` keep their depth.
+    fn lower(mask: &WallMask, out: &mut LoweredOutputs<'_>, (hx, hy): (i64, i64), units: u32) {
+        let width = i64::from(mask.lattice().width());
+        let Ok(p) = usize::try_from((hy / 2) * width + hx / 2) else {
+            return;
+        };
+        match (hx % 2, hy % 2) {
+            (0, 0) => {
+                if !mask.is_wall(u32::try_from(p).unwrap_or(u32::MAX)) {
+                    let lowered = i16::try_from(units).unwrap_or(i16::MAX);
+                    out.values[p] = out.values[p].min(lowered);
+                }
+            }
+            (1, 1) => out.centre[p] = out.centre[p].min(units),
+            (1, _) => out.east[p] = out.east[p].min(units),
+            _ => out.north[p] = out.north[p].min(units),
+        }
+    }
+
+    /// Lowers the values and midpoint distances within [`SLANT_REACH`] of the slanted side
+    /// `slant` to the exact distance to it (module documentation, "Slanted sides").
+    fn apply_slant(mask: &WallMask, (a, b): Slant, out: &mut LoweredOutputs<'_>) {
+        let lattice = mask.lattice();
+        // Half-step coordinates, eight distance units each.
+        let half_unit = i64::from(WALL_UNITS_PER_STEP / 2);
+        let reach = SLANT_REACH / half_unit;
+        let ((ax, ay), (bx, by)) = ((2 * a.0, 2 * a.1), (2 * b.0, 2 * b.1));
+        let span = |p: i64, q: i64, points: u32| {
+            let last = 2 * (i64::from(points) - 1);
+            (p.min(q) - reach).max(0)..=(p.max(q) + reach).min(last)
+        };
+        let (dx, dy) = (bx - ax, by - ay);
+        let length_squared = dx * dx + dy * dy;
+        for hy in span(ay, by, lattice.height()) {
+            for hx in span(ax, bx, lattice.width()) {
+                let (px, py) = (hx - ax, hy - ay);
+                let along = px * dx + py * dy;
+                // The squared distance times 64 units² per half step².
+                let scale = half_unit * half_unit;
+                let squared = if along <= 0 {
+                    scale * (px * px + py * py)
+                } else if along >= length_squared {
+                    scale * ((hx - bx).pow(2) + (hy - by).pow(2))
+                } else {
+                    scale * (px * dy - py * dx).pow(2) / length_squared
                 };
-                match (hx % 2, hy % 2) {
-                    (0, 0) => {
-                        if !mask.is_wall(u32::try_from(p).unwrap_or(u32::MAX)) {
-                            let lowered = i16::try_from(units).unwrap_or(i16::MAX);
-                            out.values[p] = out.values[p].min(lowered);
-                        }
-                    }
-                    (1, _) => out.east[p] = out.east[p].min(u32::try_from(units).unwrap_or(0)),
-                    _ => out.north[p] = out.north[p].min(u32::try_from(units).unwrap_or(0)),
+                let units = squared.isqrt();
+                if units <= SLANT_REACH {
+                    Self::lower(mask, out, (hx, hy), u32::try_from(units).unwrap_or(0));
                 }
             }
         }
@@ -287,6 +373,46 @@ impl WallDistanceField {
             .collect()
     }
 
+    /// The diagonal crest byte of every cell (module documentation, "Diagonal crests") from the
+    /// stored values and the floored distance of every cell's centre (1/64 world units,
+    /// `u32::MAX` where no wall is reached).
+    fn diagonal_crests(lattice: FineLattice, values: &[i16], centre: &[u32]) -> Vec<u8> {
+        let (width, height) = (lattice.width() as usize, lattice.height() as usize);
+        let excess = |crossed: (usize, usize), along: (usize, usize), centre: u32| -> u8 {
+            let value = |p: usize| i64::from(values[p]);
+            let corners = [crossed.0, crossed.1, along.0, along.1];
+            let open = |p: &usize| (1..i64::from(i16::MAX)).contains(&value(*p));
+            if centre == u32::MAX || !corners.iter().all(open) {
+                return 0;
+            }
+            let height = i64::from(centre).min(value(along.0)).min(value(along.1));
+            let above = height - DIAGONAL_CREST_MARGIN - value(crossed.0).max(value(crossed.1));
+            u8::try_from(above.clamp(0, CREST_NIBBLE_MAX)).unwrap_or(0)
+        };
+        (0..values.len())
+            .map(|p| {
+                let (x, y) = (p % width, p / width);
+                if x + 1 >= width || y + 1 >= height {
+                    return 0;
+                }
+                let rising = (p, p + width + 1);
+                let falling = (p + 1, p + width);
+                excess(rising, falling, centre[p]) | (excess(falling, rising, centre[p]) << 4)
+            })
+            .collect()
+    }
+
+    /// The crest excess of a diagonal of the cell whose low corner is `index`: the one from the
+    /// low to the high corner, or the `falling` one, 1/64 world units; 0 where it is no crest.
+    fn diagonal_crest(&self, index: u32, falling: bool) -> i64 {
+        let byte = self
+            .diagonal_crests
+            .get(index as usize)
+            .copied()
+            .unwrap_or(0);
+        i64::from(if falling { byte >> 4 } else { byte & 0x0F })
+    }
+
     /// The crest excess of the edge from `index` to its east (`north == false`) or north
     /// neighbour, 1/64 world units; 0 off the lattice or where the edge is no crest.
     fn crest(&self, index: u32, north: bool) -> i64 {
@@ -294,15 +420,15 @@ impl WallDistanceField {
         i64::from(if north { byte >> 4 } else { byte & 0x0F })
     }
 
-    /// The crest edge ending at point `index` with the largest midpoint value: that value
-    /// (1/64 world units) and the edge's direction from the point in lattice steps. `None` where
-    /// no crest edge ends at the point. Ties keep the first of east, west, north, south.
+    /// The crest edge or crossed cell diagonal ending at point `index` with the largest midpoint
+    /// value: that value (1/64 world units) and its direction from the point in lattice steps.
+    /// `None` where none ends at the point. Ties keep the first of east, west, north, south, then
+    /// north-east, north-west, south-east, south-west.
     fn best_crest(&self, index: u32) -> Option<(i64, (i64, i64))> {
         let w = self.lattice.width();
         let (x, y) = (index % w, index / w);
         let mut best: Option<(i64, (i64, i64))> = None;
-        let mut edge = |from: u32, to: u32, north: bool, direction: (i64, i64)| {
-            let excess = self.crest(from, north);
+        let mut edge = |from: u32, to: u32, excess: i64, direction: (i64, i64)| {
             if excess > 0 {
                 let middle = i64::from(self.value(from)).max(i64::from(self.value(to))) + excess;
                 if best.is_none_or(|(value, _)| middle > value) {
@@ -311,16 +437,33 @@ impl WallDistanceField {
             }
         };
         if x + 1 < w {
-            edge(index, index + 1, false, (1, 0));
+            edge(index, index + 1, self.crest(index, false), (1, 0));
         }
         if x > 0 {
-            edge(index - 1, index, false, (-1, 0));
+            edge(index - 1, index, self.crest(index - 1, false), (-1, 0));
         }
-        if y + 1 < self.lattice.height() {
-            edge(index, index + w, true, (0, 1));
+        let up = y + 1 < self.lattice.height();
+        if up {
+            edge(index, index + w, self.crest(index, true), (0, 1));
         }
         if y > 0 {
-            edge(index - w, index, true, (0, -1));
+            edge(index - w, index, self.crest(index - w, true), (0, -1));
+        }
+        if up && x + 1 < w {
+            let excess = self.diagonal_crest(index, false);
+            edge(index, index + w + 1, excess, (1, 1));
+        }
+        if up && x > 0 {
+            let excess = self.diagonal_crest(index - 1, true);
+            edge(index, index + w - 1, excess, (-1, 1));
+        }
+        if y > 0 && x + 1 < w {
+            let excess = self.diagonal_crest(index - w, true);
+            edge(index, index - w + 1, excess, (1, -1));
+        }
+        if y > 0 && x > 0 {
+            let excess = self.diagonal_crest(index - w - 1, false);
+            edge(index, index - w - 1, excess, (-1, -1));
         }
         best
     }
@@ -396,7 +539,35 @@ impl WallDistanceField {
         let left = Self::edge(v00, v01, self.crest(index(x0, y0), true), wy);
         let right = Self::edge(v10, v11, self.crest(index(x0 + 1, y0), true), wy);
         let along_y = left * (256 - wx) + right * wx;
-        i32::try_from(div_round_half_away(along_x.max(along_y), 65_536)).unwrap_or(i32::MIN)
+        let mut best = along_x.max(along_y);
+        let cell = index(x0, y0);
+        for (falling, a, b) in [(false, v00, v11), (true, v10, v01)] {
+            let excess = self.diagonal_crest(cell, falling);
+            if excess > 0 {
+                let tent = Self::tent([v00, v10, v01, v11], a.max(b) + excess, (wx, wy));
+                best = best.max(tent);
+            }
+        }
+        i32::try_from(div_round_half_away(best, 65_536)).unwrap_or(i32::MIN)
+    }
+
+    /// The interpolation over a cell's four triangles at weights `(u, v)` (1/256 along x and y),
+    /// times 65 536: `centre` at the cell's middle, `[v00, v10, v01, v11]` at its corners.
+    fn tent([v00, v10, v01, v11]: [i64; 4], centre: i64, (u, v): (i64, i64)) -> i64 {
+        // The triangle is that of the nearest side; `d` is the distance from it and `s` runs
+        // along it from corner `a` to corner `b`.
+        let sides = [
+            (v, u, v00, v10),
+            (256 - v, u, v01, v11),
+            (u, v, v00, v01),
+            (256 - u, v, v10, v11),
+        ];
+        sides
+            .into_iter()
+            .min_by_key(|&(d, ..)| d)
+            .map_or(0, |(d, s, a, b)| {
+                256 * (centre * 2 * d + a * (256 - s - d) + b * (s - d))
+            })
     }
 
     /// The value at weight `t` (1/256) along an edge from `a` to `b`, times 256: linear, or on a

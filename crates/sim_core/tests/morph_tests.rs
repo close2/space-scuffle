@@ -566,7 +566,12 @@ fn one_command_morphs_one_source() -> TestResult {
         f.spawn(rows.source, point(14, 10))?,
         f.spawn(rows.source, point(18, 10))?,
     ];
-    let snapshot = |f: &Field, id: EntityId| format!("{:?}", f.world.entities[&id]);
+    // The movement pipeline's clocks run on in every unit.
+    let snapshot = |f: &Field, id: EntityId| {
+        let mut entity = f.world.entities[&id].clone();
+        entity.cleanroom = sim_core::movement::cleanroom::memory::CleanroomMemory::default();
+        format!("{entity:?}")
+    };
     let others = [snapshot(&f, units[1]), snapshot(&f, units[2])];
     f.morph(&units, rows.target)?.map_err(|e| format!("{e}"))?;
     assert!(f.world.entities[&units[0]].is_morphing());

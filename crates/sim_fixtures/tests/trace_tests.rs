@@ -405,6 +405,14 @@ fn a_unit_behind_a_friend_is_held_up_before_it_reaches_the_target() -> TestResul
         .map(|row| row.sample.id)
         .min()
         .ok_or("red units")?;
+    // On the tick it acquires its target the front unit still stands: its place at the target is
+    // assigned with the next tick's engagement field.
+    let acquired = trace
+        .unit_rows()
+        .iter()
+        .find(|row| row.sample.id == front && row.sample.target.is_some())
+        .map(|row| row.tick)
+        .ok_or("the front unit acquires")?;
     let engaged = trace
         .unit_rows()
         .iter()
@@ -412,6 +420,7 @@ fn a_unit_behind_a_friend_is_held_up_before_it_reaches_the_target() -> TestResul
         .map(|row| row.tick)
         .ok_or("the front unit engages")?;
     assert!(trace.unit_rows().iter().all(|row| row.sample.id != front
+        || row.tick <= acquired
         || row.tick >= engaged
         || !matches!(row.sample.activity, Activity::Blocked | Activity::Flanking)));
     Ok(())

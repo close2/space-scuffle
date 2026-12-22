@@ -156,7 +156,9 @@ fn followers_rest_by_their_target_and_walk_again_when_it_moves_on() -> TestResul
     }
     for (f, before) in followers.iter().zip(&rested) {
         assert!(resting(&world, *f));
-        assert_eq!(world.entities.get(f).ok_or("alive")?.position, *before);
+        // Contact still settles its last rounding.
+        let moved = (world.entities.get(f).ok_or("alive")?.position - *before).length();
+        assert!(moved < SimScalar::from_num(0.001), "{f:?} moved {moved:?}");
     }
     // The lead walks on: every follower walks again and rests by it at its new place.
     t += 1;

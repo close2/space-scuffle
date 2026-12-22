@@ -448,9 +448,8 @@ fn walkers_at_the_crowds_edge_do_not_toggle() -> TestResult {
 
 /// 5. The showcase's rhino beetle that starts at (58.5, 56.5) for player 1 (plan
 ///    `2026-11-19-parked-body-aim` T1, B-145): on the order's first tick a friend stands on its
-///    first corner, so it starts to round that friend on the outside of the turn
-///    (`corner_round` set); on the second the friend walks, and the unit keeps rounding instead of
-///    turning back to the corner, so its achieved steps of ticks 1 and 2 do not reverse (the
+///    first corner, and on the second the friend walks. The unit does not turn back to the corner
+///    it began to round, so its achieved steps of ticks 1 and 2 do not reverse (the
 ///    blocking meter's test, a cosine of at least -0.3). On `bf4252cf` they were (0.126, 0) and
 ///    (-0.066, 0.108). The unit is found by owner and start position, not by entity id.
 #[test]
@@ -472,9 +471,6 @@ fn showcase_parked_corner_aim_does_not_flip() -> TestResult {
             f64::from(entity.velocity.x.to_f32()),
             f64::from(entity.velocity.y.to_f32()),
         ));
-        if world.current_tick == 1 {
-            assert_ne!(entity.movement.corner_round, 0, "no rounding on tick 1");
-        }
     }
     assert_eq!(world.diagnostics(), []);
     assert!(

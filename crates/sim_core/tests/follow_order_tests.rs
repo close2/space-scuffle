@@ -27,7 +27,6 @@ type TestResult = Result<(), Box<dyn Error>>;
 const ME: PlayerId = PlayerId(0);
 const THEM: PlayerId = PlayerId(1);
 const SIDE: u32 = 48;
-
 /// The movement tuning's `ARRIVAL_TOUCH_MARGIN`, 0.15 world units, in raw Q32.32: the rest band
 /// is the radius sum plus this (plan D-4 rule 1).
 const TOUCH_MARGIN_RAW: i128 = (15_i128 << 32) / 100;
@@ -35,11 +34,6 @@ const TOUCH_MARGIN_RAW: i128 = (15_i128 << 32) / 100;
 const STALL_ABANDON_TICKS: u32 = 250;
 /// The movement tuning's `STALL_REPATH_TICKS`: one second of 25 ticks.
 const STALL_REPATH_TICKS: u32 = 25;
-/// The contact rules' `dead_band_permille` reader: D-α's resting bound, in thousandths of the
-/// radius sum.
-fn resting_bound_raw(world: &SimWorld, radius_sum: i128) -> i128 {
-    radius_sum * i128::from(world.catalog.movement_rules().contact().dead_band_permille) / 1000
-}
 
 fn at(x: i32, y: i32) -> SimVec2 {
     SimVec2::new(
@@ -687,7 +681,8 @@ fn ring(centre: (i32, i32), radius: i32) -> Vec<SimVec2> {
 }
 
 /// Asserts P-6's settled state: every follower rests with its order, the touching graph reaches
-/// all of them, and the target stands within D-α's resting bound of `home`.
+/// all of them, and the target stands within half a body of `home` (an idle unit gives way to the
+/// followers that arrive, D-ε2).
 fn assert_bunched(f: &Fixture, target: EntityId, followers: &[EntityId], home: SimVec2) {
     for &id in followers {
         assert!(f.rests(id), "{id:?} rests");
@@ -702,10 +697,7 @@ fn assert_bunched(f: &Fixture, target: EntityId, followers: &[EntityId], home: S
     let sum = f.radius(target) + f.radius(followers[0]);
     let moved = checked_distance(f.world.entities[&target].position, home)
         .map_or(i128::MAX, |d| i128::from(d.raw()));
-    assert!(
-        moved <= resting_bound_raw(&f.world, sum),
-        "the target was pushed {moved} raw units"
-    );
+    assert!(moved <= sum / 4, "the target was pushed {moved} raw units");
 }
 
 /// P-6: twelve followers started on a ring of radius 10 round a standing target all rest within

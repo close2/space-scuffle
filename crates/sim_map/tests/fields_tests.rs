@@ -31,11 +31,11 @@ use proptest::prelude::*;
 use sim_map::fields::{
     downhill_aim, sphere_trace, BeliefPassability, ComponentLabels, CostField, EscapeSource,
     FieldError, FineLattice, HolderStamp, RadiusClass, Trace, WallDistanceField, WallMask,
-    CHAIN_CELLS, CLEARANCE_TOLERANCE, DIAGONAL_STEP_COST, FIELD_WALL_COST_SIXTEENTHS,
-    FIELD_WALL_FADE, STRAIGHT_STEP_COST,
+    CHAIN_CELLS, CLEARANCE_TOLERANCE, DIAGONAL_CREST_MARGIN, DIAGONAL_STEP_COST,
+    FIELD_WALL_COST_SIXTEENTHS, FIELD_WALL_FADE, STRAIGHT_STEP_COST,
 };
 use sim_map::{CellFlags, CliffLevel, GameMap, MapCell, PlacedFootprint, StructureFootprint};
-use sim_types::{EntityId, SimAngle, SimScalar, SimVec2};
+use sim_types::{EntityId, FootprintShape, SimAngle, SimScalar, SimVec2};
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -847,10 +847,11 @@ fn exact_fit_gaps_connect_their_class_at_every_radius() -> TestResult {
 /// The crest values against a float reference on seeded masks of random wall points: [`WallDistanceField::passage_value`]
 /// is the stored value, raised to the floored brute-force distance (to the wall points and the
 /// segments between 4-adjacent ones) of each edge midpoint between two open points that is
-/// farther from the walls than both ends; and the sample at such a midpoint is that distance.
+/// farther from the walls than both ends, and to the documented height of each diagonal crest
+/// crossed there; and the sample at such an edge midpoint is that distance.
 #[test]
 fn passage_values_match_brute_force_midpoint_distances() -> TestResult {
-    let mut crests = 0_u32;
+    let (mut crests, mut diagonals) = (0_u32, 0_u32);
     for seed in 0..6_u64 {
         // Random wall points, not cells: cell walls make only whole-cell gaps, whose midlines
         // are lattice points; points make gaps of every width.
@@ -915,6 +916,27 @@ fn passage_values_match_brute_force_midpoint_distances() -> TestResult {
                     assert_eq!(i64::from(field.sample(at)), m, "crest sample, seed {seed}");
                 }
             }
+            for (dx, dy) in [(1_i64, 1_i64), (-1, 1), (1, -1), (-1, -1)] {
+                let value = |x: i64, y: i64| {
+                    lattice
+                        .index(i64::from(px) + x, i64::from(py) + y)
+                        .map(|q| i64::from(field.value(q)))
+                        .filter(|&v| v > 0 && v < i64::from(i16::MAX))
+                };
+                let (Some(there), Some(a), Some(b)) = (value(dx, dy), value(dx, 0), value(0, dy))
+                else {
+                    continue;
+                };
+                let centre = midpoint(
+                    f64::from(px) + 0.5 * dx as f64,
+                    f64::from(py) + 0.5 * dy as f64,
+                );
+                let height = centre.min(a).min(b) - DIAGONAL_CREST_MARGIN;
+                if height > here.max(there) {
+                    want = want.max(height);
+                    diagonals += 1;
+                }
+            }
             assert_eq!(
                 i64::from(field.passage_value(p)),
                 want,
@@ -923,6 +945,105 @@ fn passage_values_match_brute_force_midpoint_distances() -> TestResult {
         }
     }
     assert!(crests > 100, "only {crests} crest edges checked");
+    assert!(diagonals > 100, "only {diagonals} diagonal crests checked");
+    Ok(())
+}
+
+/// B-445: between two 45° walls 1/√2 world units apart (the chamfers of two 2×2 buildings set
+/// corner to corner) the lattice joins a disc of radius 0.3125 (diameter 0.625) through, by
+/// orthogonal steps, and traces its straight way along the midline; a disc of 0.375 fits neither.
+#[test]
+fn a_diagonal_passage_joins_the_discs_that_fit_it() -> TestResult {
+    let mut mask = WallMask::open(FineLattice::with_points(41, 41)?);
+    let lattice = mask.lattice();
+    // Walls below x + y = 38 and above x + y = 42 lattice steps, but for a square of open ground
+    // at each end of the passage.
+    for y in 0..41_u32 {
+        for x in 0..41_u32 {
+            let end = (x < 9 && y > 31) || (x > 31 && y < 9);
+            if !end && !(39..=41).contains(&(x + y)) {
+                mask.set(y * 41 + x);
+            }
+        }
+    }
+    let field = WallDistanceField::build(&mask);
+    let (from, to) = (lattice.index(4, 36), lattice.index(36, 4));
+    let (from, to) = (from.ok_or("on it")?, to.ok_or("on it")?);
+    for (sixty_fourths, fits) in [(20, true), (24, false)] {
+        let class = RadiusClass::from_terrain_radius(sixty_fourth(sixty_fourths, 0).x)?;
+        let labels = ComponentLabels::build(&field, class);
+        assert_ne!(labels.label(from), 0, "open ground at the end");
+        assert_eq!(
+            labels.label(from) == labels.label(to),
+            fits,
+            "radius {sixty_fourths}/64"
+        );
+        let way = sphere_trace(
+            &field,
+            lattice.position(from),
+            lattice.position(to),
+            class.clearance(),
+        );
+        assert_eq!(way == Trace::Clear, fits, "radius {sixty_fourths}/64");
+    }
+    Ok(())
+}
+
+/// B-445: beside a placed shape's chamfers and corners the field stores the floored distance to
+/// the shape's own outline, neither to its cells nor to its lattice points.
+#[test]
+fn a_chamfered_shape_is_measured_at_its_outline() -> TestResult {
+    let mut map = open_map(12, 12)?;
+    let shape = FootprintShape::Box {
+        half_width_q: 4,
+        half_height_q: 4,
+        chamfer_q: 2,
+    };
+    let footprint = StructureFootprint {
+        width: 2,
+        height: 2,
+        shape,
+    };
+    map.place_structure(EntityId(9), (5, 5), footprint)?;
+    let field = WallDistanceField::build(&WallMask::from_map(&map)?);
+    let lattice = field.lattice();
+    let outline: Vec<(f64, f64)> = PlacedFootprint::new((5, 5), footprint)
+        .contour()
+        .iter()
+        .map(|v| (f64::from(v.x), f64::from(v.y)))
+        .collect();
+    let mut beside_chamfers = 0;
+    for qy in 14..=34 {
+        for qx in 14..=34 {
+            let index = lattice.index(qx, qy).ok_or("on the lattice")?;
+            let (px, py) = (qx as f64, qy as f64);
+            let mut inside = true;
+            let mut nearest = f64::INFINITY;
+            for i in 0..outline.len() {
+                let (u, v) = (outline[i], outline[(i + 1) % outline.len()]);
+                let (dx, dy) = (v.0 - u.0, v.1 - u.1);
+                let (wx, wy) = (px - u.0, py - u.1);
+                inside &= dx * wy - dy * wx >= 0.0;
+                let t = ((wx * dx + wy * dy) / (dx * dx + dy * dy)).clamp(0.0, 1.0);
+                let distance = (wx - t * dx).hypot(wy - t * dy);
+                if distance < nearest {
+                    nearest = distance;
+                    beside_chamfers += u32::from(dx != 0.0 && dy != 0.0 && !inside);
+                }
+            }
+            let value = f64::from(field.value(index));
+            if inside {
+                assert!(value <= 0.0, "({qx}, {qy}) is inside: {value}");
+            } else {
+                let exact = 16.0 * nearest;
+                assert!(
+                    value <= exact + 1e-9 && value > exact - 1.0 - 1e-9,
+                    "({qx}, {qy}): {value} for {exact}"
+                );
+            }
+        }
+    }
+    assert!(beside_chamfers > 0);
     Ok(())
 }
 

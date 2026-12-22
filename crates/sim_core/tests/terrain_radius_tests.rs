@@ -6,13 +6,14 @@
 //! `min(InnerRadius, Radius)`) and other bodies at its collision radius `r`:
 //! - T-1: it rests against a wall at `t` and never goes below `t`, walking or pushed;
 //! - T-2: it routes through a gap that fits `2t` and not `2r`;
-//! - T-3: its corner waypoints keep `t` plus the corner margin from the corner;
+//! - T-3: it rounds a corner nearer than `r` and never nearer than `t`; under the Horizon
+//!   pipeline its corner waypoints keep `t` plus the corner margin from the corner;
 //! - T-4: two such bodies still separate at their full radii;
 //! - T-5: the map-edge domain admits the terrain disc; an air body's domain stays at `r`;
 //! - T-6: a teleport or unload point beside a structure is judged at `t`, occupancy at `r`;
 //! - T-7: a body at more than `t` from a construction site does not block it;
 //! - T-9: the Charge path is tested at `t`;
-//! - T-10: a group lane is searched at its leader's `t`.
+//! - T-10: a group lane of the Horizon pipeline is searched at its leader's `t`.
 //!
 //! T-8 (production exits), T-11 (the contact property) and T-12 (the resolve invariant) are unit
 //! tests in `production/exits.rs`, `movement/contact.rs` and `movement/mod.rs`; T-13 (routes are
@@ -42,8 +43,12 @@ use sim_types::{
 const T: f64 = 0.3125;
 /// The collision radius of the slim body, world units.
 const R: f64 = 0.5;
-/// The contact rule's rounding allowance (`WALL_CONTACT_TOLERANCE`, 2⁻²⁰ world units).
-const TOLERANCE: f64 = 1.0 / 1_048_576.0;
+/// How far a disc may stand inside a wall by rounding, world units: the clean-room pipeline
+/// clamps bodies on a wall distance field stored in 1/64 units.
+const TOLERANCE: f64 = 1.0 / 64.0;
+/// How near its goal a walking body ends its order, world units: the clean-room pipeline's stop
+/// distance, 0.08, and the contact field's rounding.
+const ARRIVED: f64 = 1.0 / 12.0;
 /// The corner margin of the radius funnel (`sim_map::CORNER_SAFETY_MARGIN`, about 0.05).
 const CORNER_MARGIN: f64 = 0.05;
 
@@ -71,6 +76,12 @@ fn walled(size: u32, wall: impl Fn(u32, u32) -> bool) -> GameMap {
         }
     }
     map
+}
+
+/// A world on `map` with the shipped catalogs under the Horizon pipeline, whose waypoints and
+/// lanes T-3 and T-10 read.
+fn horizon_on(map: GameMap) -> SimWorld {
+    sim_fixtures::horizon_world(map, 0x1B_116)
 }
 
 /// A world on `map` with the shipped catalogs.
@@ -192,7 +203,7 @@ fn a_body_rests_at_its_terrain_radius_against_a_wall() {
     }
     let walked = xy(world.entities[&body].position);
     assert!(
-        (walked.0 - goal).abs() < 0.01 && (walked.1 - 10.0).abs() < 0.01,
+        (walked.0 - goal).hypot(walked.1 - 10.0) < ARRIVED,
         "walked to its goal: {walked:?}"
     );
     let pusher = world
@@ -205,7 +216,7 @@ fn a_body_rests_at_its_terrain_radius_against_a_wall() {
     }
     let rest = gap(&world);
     assert!(
-        (rest - T).abs() <= 1e-3,
+        (rest - T).abs() <= TOLERANCE,
         "rests at its terrain radius {T} from the wall, not its radius {R}: {rest}"
     );
 }
@@ -222,17 +233,8 @@ fn slot_body(world: &mut SimWorld, terrain: f64) -> UnitTypeId {
     register(world, "terrain_radius_slot", 0.625, terrain, |_| {})
 }
 
-/// The highest y any waypoint of `id`'s route reaches.
-fn route_top(world: &SimWorld, id: EntityId) -> f64 {
-    world.entities[&id]
-        .current_funnel_waypoints
-        .iter()
-        .map(|p| xy(*p).1)
-        .fold(f64::MIN, f64::max)
-}
-
 /// T-2: a body whose terrain disc fits a one-cell slot routes through it and walks to the goal;
-/// the same body without a smaller terrain radius routes round the wall's far end.
+/// the same body without a smaller terrain radius walks round the wall's far end.
 #[test]
 fn a_gap_that_fits_the_terrain_disc_is_routed_through() {
     let goal = at(18.5, 6.5);
@@ -246,39 +248,63 @@ fn a_gap_that_fits_the_terrain_disc_is_routed_through() {
             &mut world,
             vec![command(0, vec![body], UnitOrder::Move { target: goal })],
         );
-        let top = route_top(&world, body);
-        if through {
-            assert!(top < 8.0, "t = {terrain}: routed through the slot: {top}");
-            let mut highest: f64 = 0.0;
-            for _ in 0..150 {
-                step(&mut world);
-                highest = highest.max(xy(world.entities[&body].position).1);
-            }
-            let end = xy(world.entities[&body].position);
-            assert!(highest < 8.0, "walked through the slot: {highest}");
-            assert!((end.0 - 18.5).hypot(end.1 - 6.5) < 0.5, "arrived: {end:?}");
-        } else {
-            assert!(top > 19.0, "t = {terrain}: routed round the wall: {top}");
+        let mut highest: f64 = 0.0;
+        for _ in 0..if through { 150 } else { 400 } {
+            step(&mut world);
+            highest = highest.max(xy(world.entities[&body].position).1);
         }
+        if through {
+            assert!(highest < 8.0, "walked through the slot: {highest}");
+        } else {
+            assert!(highest > 20.0, "walked round the wall: {highest}");
+        }
+        let end = xy(world.entities[&body].position);
+        assert!((end.0 - 18.5).hypot(end.1 - 6.5) < 0.5, "arrived: {end:?}");
     }
 }
 
-/// T-3: at the convex corner (16, 16) of a solid south-west quadrant, a body's corner waypoint
-/// lies at its terrain radius plus the route's corner margin from the corner (the radius
+/// The south-west quadrant of a 32 × 32 map made solid: its convex corner is (16, 16).
+fn quadrant_map() -> GameMap {
+    walled(32, |x, y| x < 16 && y < 16)
+}
+
+/// T-3: a body walking round the convex corner of [`quadrant_map`] passes it nearer than its
+/// collision radius and never nearer than its terrain radius, but for the rounding of the wall
+/// distance field at a corner.
+#[test]
+fn a_body_rounds_a_corner_at_its_terrain_radius() {
+    let mut world = world_on(quadrant_map());
+    let kind = slim(&mut world);
+    let body = world
+        .spawn_unit(kind, PlayerId(0), at(10.5, 19.5))
+        .expect("spawn");
+    let target = at(19.5, 10.5);
+    step_with(
+        &mut world,
+        vec![command(0, vec![body], UnitOrder::Move { target })],
+    );
+    let mut nearest = f64::MAX;
+    for _ in 0..120 {
+        step(&mut world);
+        let (x, y) = xy(world.entities[&body].position);
+        nearest = nearest.min((x - 16.0).hypot(y - 16.0));
+    }
+    assert!(nearest < R, "it rounds the corner closely: {nearest}");
+    assert!(nearest > T - 1.0 / 32.0, "it stays clear: {nearest}");
+    let (x, y) = xy(world.entities[&body].position);
+    assert!((x - 19.5).hypot(y - 10.5) < ARRIVED, "arrived: {x}, {y}");
+}
+
+/// T-3 under the Horizon pipeline: at the convex corner (16, 16) of a solid south-west quadrant,
+/// a body's corner waypoint lies at its terrain radius plus the route's corner margin from the corner (the radius
 /// funnel's offset, `sim_map::Pathfinder::find_path_with_vision`), nearer than its radius.
-/// Restated for rule `D-H8` (plan `2026-11-28-unified-crowd-horizon` §24.9): the shipped Horizon
-/// catalog rounds an open corner at `T + m`, and this corner faces open ground (no wall across
+/// Restated for rule `D-H8` (plan `2026-11-28-unified-crowd-horizon` §24.9): the Horizon
+/// pipeline rounds an open corner at `T + m`, and this corner faces open ground (no wall across
 /// within `4T + T`, so `c` is the flood's reach and `m` is the cap `T / 2` = 0.15625); under the
 /// uniform margin it was `T + CORNER_MARGIN`.
 #[test]
 fn corner_waypoints_keep_the_terrain_radius_and_margin() {
-    let mut map = GameMap::new(32, 32, MapCell::default_ground(CliffLevel(0))).expect("map");
-    for y in 0..16 {
-        for x in 0..16 {
-            map.cell_mut(x, y).expect("inside").flags = CellFlags::empty();
-        }
-    }
-    let mut world = world_on(map);
+    let mut world = horizon_on(quadrant_map());
     let kind = slim(&mut world);
     let body = world
         .spawn_unit(kind, PlayerId(0), at(10.5, 19.5))
@@ -359,7 +385,7 @@ fn the_map_edge_admits_the_terrain_disc() {
     }
     let end = xy(world.entities[&body].position).0;
     assert!(
-        (end - (T + EPSILON)).abs() < 0.02,
+        (end - (T + EPSILON)).abs() < ARRIVED,
         "walked to the edge: {end}"
     );
 
@@ -564,12 +590,12 @@ fn a_charge_dash_path_is_tested_at_the_terrain_radius() {
     }
 }
 
-/// T-10: a two-member group whose leader has terrain radius 0.375 takes the slot only its
+/// T-10, under the Horizon pipeline: a two-member group whose leader has terrain radius 0.375 takes the slot only its
 /// terrain disc fits as its lane, searched at that radius.
 #[test]
 fn a_group_lane_is_searched_at_its_leaders_terrain_radius() {
     for (terrain, through) in [(0.375, true), (0.625, false)] {
-        let mut world = world_on(slot_map());
+        let mut world = horizon_on(slot_map());
         let kind = slot_body(&mut world, terrain);
         let members = vec![
             world

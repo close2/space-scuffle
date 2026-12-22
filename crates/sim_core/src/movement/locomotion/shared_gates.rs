@@ -67,6 +67,8 @@ pub(crate) enum SharedMotion {
         cast: Box<PreparedCast>,
         /// The end of the glide it casts in, if it glides.
         glide: Option<SimVec2>,
+        /// The facing a gliding caster turns towards while it casts, if any.
+        heading: Option<SimAngle>,
     },
     /// A weapon wind-up against `target` holds the unit (`glide` `None`) or lets it glide to
     /// the given end, world units (a `Slowing` weapon). It stops only a walk: the calling
@@ -136,12 +138,16 @@ impl SimWorld {
                 Some(MotionAction::Cast(cast)) => SharedMotion::Cast {
                     cast: Box::new(cast),
                     glide: None,
+                    heading: None,
                 },
-                // An anchored unit that does not cast stands (the shipped phase lets a unit merely
-                // holding coast; the clean-room tick stands every unit at once).
-                Some(_) | None => SharedMotion::Stand {
-                    heading: (proposal.heading != actor.heading).then_some(proposal.heading),
-                },
+                // An anchored unit that does not cast stands, or glides to rest: one merely
+                // holding, and one in a channel into a mode that glides.
+                Some(_) | None => {
+                    if !self.stands_anchored(actor) {
+                        self.coast(self.motion_entry(id)?, actor, &mut proposal)?;
+                    }
+                    glide_of(actor, &proposal)
+                }
             });
         }
         let glide = match self.wind_up_motion(actor)? {
@@ -159,6 +165,41 @@ impl SimWorld {
             _ => id,
         };
         Ok(SharedMotion::WindUp { target, glide })
+    }
+
+    /// Where `id`'s own motion carries it on this tick, world units, when its order stops it (the
+    /// owner's answer to Q0067): with `attacking` in its weapon's band of that target, the glide
+    /// cut at the band's edges, none for a weapon that stops its unit without deceleration
+    /// ([`super::Pursuit::stop_to_attack`]); otherwise the coast of a unit whose walk ended.
+    /// `None` when it rests at once.
+    ///
+    /// # Errors
+    /// As [`Self::shared_motion`].
+    pub(crate) fn stopping_glide(
+        &self,
+        id: EntityId,
+        attacking: Option<EntityId>,
+    ) -> Result<Option<SimVec2>, MovementInvariant> {
+        let actor = self
+            .entities
+            .get(&id)
+            .ok_or(MovementInvariant::InvalidState {
+                entity: id,
+                reason: "movement actor is absent",
+            })?;
+        let entry = self.motion_entry(id)?;
+        let mut proposal = MotionProposal::new(actor, entry.policy);
+        let target = attacking.and_then(|id| self.entities.get(&id).map(|e| (id, e)));
+        if let Some((target_id, target)) = target {
+            let origin = AttackOrigin::Explicit;
+            if let Some(band) = self.pursuit_band(entry, actor, target, target_id, origin)? {
+                band.stop_to_attack(&self.map, entry, actor, target.position, &mut proposal)
+                    .map_err(|e| super::arithmetic(id, e))?;
+            }
+        } else {
+            self.coast(entry, actor, &mut proposal)?;
+        }
+        Ok((proposal.position != actor.position).then_some(proposal.position))
     }
 
     /// Whether the shipped phase would drop `id`'s front switch before it decides (its
@@ -260,6 +301,7 @@ impl SimWorld {
                             turn: None,
                         }),
                         glide: None,
+                        heading: None,
                     });
                 };
                 if let Some((goal, reach)) =
@@ -340,9 +382,15 @@ fn action_motion(actor: &Entity, action: MotionAction) -> SharedMotion {
     match action {
         MotionAction::Cast(cast) => {
             let glide = cast.glide.as_ref().map(|glide| glide.position);
+            let heading = cast
+                .glide
+                .as_ref()
+                .map(|glide| glide.heading)
+                .filter(|&heading| heading != actor.heading);
             SharedMotion::Cast {
                 cast: Box::new(cast),
                 glide,
+                heading,
             }
         }
         MotionAction::DropSwitch => SharedMotion::DropSwitch,

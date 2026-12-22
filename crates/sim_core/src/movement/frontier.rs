@@ -1970,7 +1970,7 @@ mod tests {
         use crate::test_support::{air_only_and_ground_kinds, lift_into_air};
         use sim_map::{CliffLevel, GameMap, MapCell};
         let map = GameMap::new(48, 48, MapCell::default_ground(CliffLevel(0)))?;
-        let mut world = crate::test_support::world(map, 0xD_4818);
+        let mut world = crate::test_support::horizon_world(map, 0xD_4818);
         let (air_only, ground) = air_only_and_ground_kinds(&world);
         let target = world.spawn_unit(ground, PlayerId(1), pt(24, 1, 24, 1))?;
         let pursuer = world.spawn_unit(air_only, PlayerId(0), pt(18, 1, 24, 1))?;
@@ -2243,7 +2243,7 @@ mod tests {
             48,
             sim_map::MapCell::default_ground(sim_map::CliffLevel(1)),
         )?;
-        let mut world = crate::test_support::world(map, 0xD7A_2026);
+        let mut world = crate::test_support::horizon_world(map, 0xD7A_2026);
         let melee_kind = world
             .catalog
             .archetypes()
@@ -2301,7 +2301,7 @@ mod tests {
             for y in 13..18 {
                 map.cell_mut(16, y)?.flags = sim_map::CellFlags::UNPASSABLE_CLIFF;
             }
-            let mut world = crate::test_support::world(map, 0xCA0E_2026);
+            let mut world = crate::test_support::horizon_world(map, 0xCA0E_2026);
             world.set_ring_interval_cache(cache_on);
             let melee_kind = world
                 .catalog
@@ -2400,7 +2400,8 @@ mod tests {
     /// plateau's cliff, with the ring cache on or off.
     fn cliff_foundation_checksum(cache_on: bool) -> Result<u64, Box<dyn std::error::Error>> {
         use sim_types::{PlayerCommand, ShapeKind, Tick, TickBundle, UnitOrder};
-        let mut world = crate::test_support::world(plateau_map(CLIFF_RING_PLATEAU)?, 0x000A_16F0);
+        let mut world =
+            crate::test_support::horizon_world(plateau_map(CLIFF_RING_PLATEAU)?, 0x000A_16F0);
         world.set_ring_interval_cache(cache_on);
         let (hydra, _) = cliff_ring_kinds(&mut world)?;
         let structure_type = world
@@ -2787,7 +2788,8 @@ mod tests {
         r_eng: Option<SimScalar>,
     ) -> Result<CliffRing, Box<dyn std::error::Error>> {
         use sim_types::{PlayerCommand, Tick, TickBundle, UnitOrder};
-        let mut world = crate::test_support::world(plateau_map(CLIFF_RING_PLATEAU)?, 0xA16_2026);
+        let mut world =
+            crate::test_support::horizon_world(plateau_map(CLIFF_RING_PLATEAU)?, 0xA16_2026);
         let (hydra, flyer) = cliff_ring_kinds(&mut world)?;
         let target_kind = match kind {
             CliffTarget::GroundOnPlateau => hydra,
@@ -2944,7 +2946,7 @@ mod tests {
         let edge = SimScalar::from_i32(i32::try_from(plateau)?);
         let mut r_eng = None;
         loop {
-            let mut world = crate::test_support::world(plateau_map(plateau)?, 0xA16_2027);
+            let mut world = crate::test_support::horizon_world(plateau_map(plateau)?, 0xA16_2027);
             let (hydra, flyer) = cliff_ring_kinds(&mut world)?;
             let r = world.catalog.get(hydra)?.collision_radius;
             let at = SimVec2::new(

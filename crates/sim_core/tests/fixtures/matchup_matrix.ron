@@ -733,7 +733,10 @@
             ],
             order: AttackMove(10, 32),
         ),
-        expect: (blue: (1, 1), red: (0, 2)),
+        // Under the clean-room movement (2026-12-22) the marines reach the Lurker's spot a little
+        // sooner, have no enemy they can see there and scatter from its hits, so up to three get
+        // out of its range with 5 life left.
+        expect: (blue: (1, 1), red: (0, 3)),
     ),
     // Battle 22a: StarCraft II 5.0.14 gives the Reaper no bonus against Light (P38ScytheGuassPistol's
     // Light 5 of liberty EffectData:1817 is set to 0 by void EffectData:1499; plan

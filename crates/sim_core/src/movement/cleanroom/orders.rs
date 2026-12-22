@@ -6,7 +6,7 @@
 //! # Responsibility
 //! - [`intent_of`] reads a unit's front order: none, Stop or Idle → stand (Stop is consumed); Hold Position → stand,
 //!   immovable; `Move` / `AttackMove` → travel to the unit's spot; `AttackTarget` → pursue the
-//!   target to weapon range, anchor in range, or wait latched at the nearest reachable point;
+//!   target to weapon range and anchor in range (a target out of reach of every way is given up);
 //!   `Follow` → follow the target (WP-C6; the tick decides rest, resume and end by the rules of
 //!   the Rust follow order, plan `2026-11-26-follow-order` D-3 to D-5).
 //!   Patrol is no order of the simulation: the prototype's patrol (plan Amendment 11 (b) item 5)
@@ -45,6 +45,7 @@ use sim_types::{EntityId, SimScalar, SimVec2, UnitOrder};
 use super::fixed::{length, milli, mul_toward_zero, CleanroomMathError};
 use super::memory::TravelGoal;
 use super::steer::TravelKind;
+use crate::movement::math::MovementMathError;
 use crate::world::SimWorld;
 
 /// A travel order ends this near its goal (prototype `stopAt` 0.08).
@@ -57,14 +58,6 @@ pub const PURSUIT_STOP: SimScalar = milli(30);
 /// Speed added to the remaining distance when braking into a goal, per tick (prototype
 /// `+ 0.2` per second).
 pub const ARRIVAL_SPEED_PAD: SimScalar = milli(8);
-
-/// How far inside its weapon's reach an approaching unit anchors (the prototype's 0.12 / 0.02
-/// in-range hysteresis, moved inside the band, B-443): an anchored unit keeps its anchor up to
-/// the reach itself, where its weapon still fires (`combat_resolution`'s band is exact), so a
-/// small push neither ends the anchor nor leaves it standing out of range. The prototype's
-/// tolerances lay outside the band; with an exact weapon band a unit could anchor up to 0.02
-/// (and stay anchored up to 0.12) beyond the range it fires at and stand there for good.
-pub const RANGE_SLACK_APPROACH: SimScalar = milli(20);
 
 /// What a unit's order asks of the layers this tick.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -86,8 +79,8 @@ pub enum Intent {
         target: EntityId,
         /// Its position at the start of the tick.
         position: SimVec2,
-        /// The centre distance at which the weapon reaches it (both radii and the range).
-        reach: SimScalar,
+        /// The weapon it attacks the target with.
+        band: WeaponBand,
     },
     /// Follow a unit.
     Follow {
@@ -103,9 +96,10 @@ pub enum Intent {
     /// A cast or mode switch at the front (A19-5): the shared checks decide its approach and
     /// start; reaching this intent means they left nothing to do, and the unit stands.
     Cast,
-    /// An attack whose target is gone (dead or no longer in the world): the order ends, as the
-    /// shipped pursuit's `end_attack` ends it, and the next order decides from the next tick
-    /// (B-429).
+    /// An attack that cannot go on: its target is dead, gone, hidden or unseen
+    /// (`SimWorld::is_entity_available_for_combat`), or no weapon of the unit's stance reaches its
+    /// plane. The order ends, as the shipped pursuit's `end_attack` ends it, and the next order
+    /// decides from the next tick (B-429).
     TargetGone,
 }
 
@@ -124,12 +118,14 @@ impl Intent {
 }
 
 /// The intent of `id`'s front order (module documentation).
-#[must_use]
-pub fn intent_of(world: &SimWorld, id: EntityId) -> Intent {
+///
+/// # Errors
+/// A weapon range beyond Q32.32 ([`weapon_band`]).
+pub fn intent_of(world: &SimWorld, id: EntityId) -> Result<Intent, MovementMathError> {
     let Some(entity) = world.entities.get(&id) else {
-        return Intent::Stand;
+        return Ok(Intent::Stand);
     };
-    match entity.order_queue.front() {
+    Ok(match entity.order_queue.front() {
         // Every order another phase acts on stands and keeps its order for that phase (A19-6).
         None
         | Some(
@@ -161,7 +157,7 @@ pub fn intent_of(world: &SimWorld, id: EntityId) -> Intent {
             kind: TravelKind::AttackMove,
             target: *target,
         },
-        Some(UnitOrder::AttackTarget { target, .. }) => pursuit(world, id, *target),
+        Some(UnitOrder::AttackTarget { target, .. }) => pursuit(world, id, *target)?,
         Some(UnitOrder::Follow { target, .. }) => Intent::Follow { target: *target },
         Some(
             UnitOrder::Harvest { .. }
@@ -177,33 +173,94 @@ pub fn intent_of(world: &SimWorld, id: EntityId) -> Intent {
             goal: entity.task.goal,
         },
         Some(UnitOrder::CastAbility { .. } | UnitOrder::SwitchMode { .. }) => Intent::Cast,
-    }
+    })
 }
 
-/// The pursuit of `target` by `id`, [`Intent::TargetGone`] when the target is gone, or
-/// [`Intent::Stand`] when an archetype is missing.
-fn pursuit(world: &SimWorld, id: EntityId, target: EntityId) -> Intent {
-    let Some(unit) = world.entities.get(&id) else {
-        return Intent::Stand;
-    };
-    let Some(other) = world.entities.get(&target).filter(|e| e.is_alive()) else {
-        return Intent::TargetGone;
+/// The weapon a unit attacks one target with, and the centre distances it fires from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WeaponBand {
+    /// The weapon's range between body edges, world units: its owner's research and the unit's
+    /// statuses applied (`SimWorld::entity_weapon_range`), as acquisition and the weapon step
+    /// read it.
+    pub range: SimScalar,
+    /// The furthest centre distance it fires from: both radii and the range, world units.
+    pub reach: SimScalar,
+    /// The nearest centre distance it fires from, world units; 0 without a minimum range.
+    pub nearest: SimScalar,
+    /// Whether it is a melee weapon (5.0.14 `Options Melee`, `WeaponSpec::melee`).
+    pub melee: bool,
+}
+
+/// The weapon band of `id` against `target`: the weapon its stance (siege or mode weapon, else the
+/// archetype's) uses on the target's combat plane; `None` when either is missing or no weapon
+/// reaches that plane.
+///
+/// # Errors
+/// [`MovementMathError::Unrepresentable`] when the range or the reach overflows, and
+/// [`MovementMathError::InvalidDistance`] when research makes the range negative.
+pub fn weapon_band(
+    world: &SimWorld,
+    id: EntityId,
+    target: EntityId,
+) -> Result<Option<WeaponBand>, MovementMathError> {
+    let (Some(unit), Some(other)) = (world.entities.get(&id), world.entities.get(&target)) else {
+        return Ok(None);
     };
     let (Ok(arch), Ok(other_arch)) = (
         world.catalog.get(unit.unit_type_id),
         world.catalog.get(other.unit_type_id),
     ) else {
-        return Intent::Stand;
+        return Ok(None);
     };
-    let range = arch
-        .weapon
-        .as_ref()
-        .map_or(SimScalar::ZERO, |w| w.max_range);
-    Intent::Pursue {
-        target,
-        position: other.position,
-        reach: arch.collision_radius + other_arch.collision_radius + range,
+    let plane = other.combat_plane(other_arch);
+    let Some(weapon) = arch.weapon_in_stance(plane, unit.stance_weapons(arch)) else {
+        return Ok(None);
+    };
+    let researched = world
+        .weapon_research()
+        .checked_range(arch, weapon, unit.owner)?;
+    let range = unit
+        .status_modifiers()
+        .weapon_range(researched, weapon.melee);
+    if range < SimScalar::ZERO || weapon.min_range < SimScalar::ZERO {
+        return Err(MovementMathError::InvalidDistance);
     }
+    let radii = arch.collision_radius + other_arch.collision_radius;
+    let distance = |edge: SimScalar| {
+        radii
+            .checked_add(edge)
+            .ok_or(MovementMathError::Unrepresentable)
+    };
+    Ok(Some(WeaponBand {
+        range,
+        reach: distance(range)?,
+        nearest: if weapon.min_range > SimScalar::ZERO {
+            distance(weapon.min_range)?
+        } else {
+            SimScalar::ZERO
+        },
+        melee: weapon.melee,
+    }))
+}
+
+/// The pursuit of `target` by `id`, or [`Intent::TargetGone`] when the attack cannot go on.
+fn pursuit(world: &SimWorld, id: EntityId, target: EntityId) -> Result<Intent, MovementMathError> {
+    let Some(unit) = world.entities.get(&id) else {
+        return Ok(Intent::Stand);
+    };
+    if !world.is_entity_available_for_combat(unit.owner, target) {
+        return Ok(Intent::TargetGone);
+    }
+    Ok(
+        match (world.entities.get(&target), weapon_band(world, id, target)?) {
+            (Some(other), Some(band)) => Intent::Pursue {
+                target,
+                position: other.position,
+                band,
+            },
+            _ => Intent::TargetGone,
+        },
+    )
 }
 
 /// One member of a group whose spot is being assigned.
@@ -236,6 +293,7 @@ pub fn assign_travel(
         .entities
         .values()
         .filter(|e| e.takes_part_in_movement() && needs_spot(e))
+        .filter(|e| !world.map.structures().contains_key(&e.id))
         .map(|e| e.id)
         .collect();
     for id in pending {
@@ -632,7 +690,7 @@ mod tests {
                 entity.order_queue = [order.clone()].into_iter().collect();
                 entity.task.goal = task_goal.then_some(point);
                 let walks = entity.order_walks();
-                let intent = intent_of(&world, unit);
+                let intent = intent_of(&world, unit)?;
                 assert_eq!(intent.walks(), walks, "{order:?}, task goal {task_goal}");
             }
         }

@@ -86,6 +86,13 @@ fn command(ids: Vec<EntityId>, target: SimVec2, attack: bool) -> PlayerCommand {
     }
 }
 
+/// Whether `id` has ended its move at `goal`: a move ends within 0.08 world units of it
+/// (`cleanroom::orders::TRAVEL_STOP`).
+fn arrived(world: &SimWorld, id: EntityId, goal: SimVec2) -> bool {
+    let entity = &world.entities[&id];
+    entity.order_queue.is_empty() && (entity.position - goal).length() <= SimScalar::from_num(0.081)
+}
+
 #[test]
 fn real_move_and_attack_move_cross_ground_barriers_only_in_air() -> TestResult {
     for attack in [false, true] {
@@ -106,9 +113,8 @@ fn real_move_and_attack_move_cross_ground_barriers_only_in_air() -> TestResult {
         for _ in 0..100 {
             f.step(vec![]);
         }
-        assert_eq!(f.world.entities[&air].position, point(22.5, 10.5));
+        assert!(arrived(&f.world, air, point(22.5, 10.5)));
         assert!(f.world.entities[&ground].position.x < SimScalar::from_num(12));
-        assert_eq!(f.world.entities[&air].current_funnel_waypoints, []);
         assert!(
             f.world.diagnostics().is_empty(),
             "{:?}",
@@ -221,6 +227,8 @@ fn different_layers_overlap_without_push_but_unequal_same_layer_radii_are_found(
             f.world.entities[&ground].position,
             f.world.entities[&air].position,
         );
+        // Contact takes its bodies from the same tick's movement phase.
+        f.world.step_movement_and_steering();
         f.world.resolve_collisions_and_push();
         assert_ne!(
             (
@@ -338,14 +346,10 @@ fn blink_rejection_is_before_energy_cooldown_and_all_entity_mutation() -> TestRe
 }
 
 #[test]
-fn policy_mutation_clears_air_routes_and_invalid_radius_is_diagnosed() -> TestResult {
+fn a_policy_mutation_moves_the_unit_by_its_new_layer_and_an_invalid_radius_is_diagnosed(
+) -> TestResult {
     let mut f = Fixture::new()?;
     let id = f.spawn(f.ground, 0, 5.0, 5.0)?;
-    f.world
-        .entities
-        .get_mut(&id)
-        .ok_or("actor")?
-        .current_funnel_waypoints = vec![point(5.0, 10.0)];
     f.world
         .entities
         .get_mut(&id)
@@ -360,7 +364,6 @@ fn policy_mutation_clears_air_routes_and_invalid_radius_is_diagnosed() -> TestRe
         .default_locomotion
         .mover_type = MoverType::Air;
     f.world.step_movement_and_steering();
-    assert_eq!(f.world.entities[&id].current_funnel_waypoints, []);
     assert!(f.world.entities[&id].position.x > SimScalar::from_num(5));
     assert_eq!(f.world.entities[&id].position.y, SimScalar::from_num(5));
     {
@@ -375,10 +378,16 @@ fn policy_mutation_clears_air_routes_and_invalid_radius_is_diagnosed() -> TestRe
     Ok(())
 }
 
+/// On `Horizon`, which refuses to move a body whose layer change left it outside its domain; the
+/// clean-room pipeline walks such a body out (B-419).
 #[test]
 fn ground_origin_domain_mutation_is_diagnosed_before_move_or_flee() -> TestResult {
     for terrain in [false, true] {
         let mut f = Fixture::new()?;
+        let rules = sim_fixtures::catalogs_on(sim_core::catalog::MovementPipeline::Horizon);
+        f.world
+            .catalog
+            .set_movement_rules(rules.units.movement_rules());
         let id = f.spawn(f.air, 0, 1.0, 5.0)?;
         f.world.entities.get_mut(&id).ok_or("actor")?.issue_order(
             UnitOrder::Move {
@@ -544,18 +553,13 @@ fn exact_air_boundary_snap_and_cross_layer_neighbor_do_not_end_order_early() -> 
     let id = f.spawn(f.air, 0, 29.5, 8.5)?;
     f.spawn(f.ground, 0, 30.0, 8.5)?;
     let target = point(31.625, 8.5);
-    f.world
-        .entities
-        .get_mut(&id)
-        .ok_or("actor")?
-        .current_funnel_waypoints = vec![point(32.0, 8.5)];
     f.step(vec![command(vec![id], target, false)]);
     // The air archetype accelerates and, since Q0067, brakes at its finite acceleration, so it
     // needs more than 20 ticks for the 2.125 to its goal.
     for _ in 0..60 {
         f.step(vec![]);
     }
-    assert_eq!(f.world.entities[&id].position, target);
+    assert!(arrived(&f.world, id, target));
     let outside = SimVec2::new(SimScalar::from_raw(target.x.raw() + 1), target.y);
     assert_eq!(
         f.world.try_issue_movement(
@@ -702,7 +706,7 @@ fn trained_air_actor_keeps_supply_capture_after_obstacle_crossing_and_death() ->
     for _ in 0..100 {
         f.step(vec![]);
     }
-    assert_eq!(f.world.entities[&child].position, point(3.5, 15.5));
+    assert!(arrived(&f.world, child, point(3.5, 15.5)));
     f.world.validate_supply_ledger()?;
     let before = f.world.player_resources[PlayerSlot::ALL[0]].supply_used;
     f.world.catalog.get_mut(f.air)?.supply_cost = Supply::whole(99);

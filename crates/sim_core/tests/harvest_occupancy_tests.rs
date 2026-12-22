@@ -243,7 +243,8 @@ fn the_line_is_first_come_first_served() -> TestResult {
         .collect();
     for &worker in &line {
         harvest(&mut world, vec![worker], ResourceNodeId(0));
-        for _ in 0..4 {
+        // They start on one point and push apart, which costs the later ones a few ticks.
+        for _ in 0..12 {
             step(&mut world, Vec::new());
         }
     }

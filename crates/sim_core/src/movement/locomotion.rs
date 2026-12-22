@@ -4694,7 +4694,7 @@ mod tests {
             40,
             sim_map::MapCell::default_ground(sim_map::CliffLevel(0)),
         )?;
-        let mut world = crate::test_support::world(map, 0x0B_131);
+        let mut world = crate::test_support::horizon_world(map, 0x0B_131);
         let structure_type = world
             .catalog
             .archetypes()
@@ -4899,7 +4899,7 @@ mod tests {
             40,
             sim_map::MapCell::default_ground(sim_map::CliffLevel(0)),
         )?;
-        let mut world = crate::test_support::world(map, 0x0CE_2D2);
+        let mut world = crate::test_support::horizon_world(map, 0x0CE_2D2);
         let radius = SimScalar::from_num(0.375);
         let context = StepContext {
             map: &world.map,
@@ -5504,7 +5504,7 @@ mod tests {
             32,
             sim_map::MapCell::default_ground(sim_map::CliffLevel(0)),
         )?;
-        let mut world = crate::test_support::world(map, 0x0D71);
+        let mut world = crate::test_support::horizon_world(map, 0x0D71);
         assert!(world
             .catalog
             .movement_rules()
@@ -5598,7 +5598,7 @@ mod tests {
             32,
             sim_map::MapCell::default_ground(sim_map::CliffLevel(0)),
         )?;
-        let mut world = crate::test_support::world(map, 0xB295);
+        let mut world = crate::test_support::horizon_world(map, 0xB295);
         let kind = world
             .catalog
             .archetypes()
@@ -5754,7 +5754,7 @@ mod tests {
         use crate::test_support::{air_only_and_ground_kinds, lift_into_air};
         use sim_map::{CliffLevel, GameMap, MapCell};
         let map = GameMap::new(48, 48, MapCell::default_ground(CliffLevel(0)))?;
-        let mut world = crate::test_support::world(map, 0xD_4818);
+        let mut world = crate::test_support::horizon_world(map, 0xD_4818);
         let (air_only, ground) = air_only_and_ground_kinds(&world);
         let target = world.spawn_unit(ground, sim_types::PlayerId(1), SimVec2::from_i32(24, 24))?;
         let attacker =
@@ -5810,7 +5810,7 @@ mod tests {
                 }
             }
         }
-        let mut world = crate::test_support::world(map, 0xB360);
+        let mut world = crate::test_support::horizon_world(map, 0xB360);
         let kind = world
             .catalog
             .archetypes()
@@ -5945,7 +5945,7 @@ mod tests {
             32,
             sim_map::MapCell::default_ground(sim_map::CliffLevel(0)),
         )?;
-        let mut world = crate::test_support::world(map, 0xB303);
+        let mut world = crate::test_support::horizon_world(map, 0xB303);
         let rules = world.catalog.movement_rules();
         world
             .catalog
@@ -6126,8 +6126,8 @@ mod tests {
     /// Plan `2026-12-10-weapon-and-ability-range-upgrades` P-9 (D-3): for every shipped mobile
     /// archetype, in each of its stances, against a ground and an air target, in every research
     /// state of its range upgrades, acquisition (`entity_weapon_range`), the weapon step
-    /// (`resolved_weapon`) and the movement phase's weapon band (`pursuit_band`, less both
-    /// radii) read the same range.
+    /// (`resolved_weapon`) and the movement phase's weapon bands (`pursuit_band`, less both
+    /// radii, and the clean-room pipeline's `weapon_band`) read the same range.
     #[test]
     #[expect(
         clippy::too_many_lines,
@@ -6141,7 +6141,7 @@ mod tests {
         use sim_types::{MoverType, PlayerId, ShapeKind};
         let fresh = || -> Result<crate::SimWorld, Box<dyn std::error::Error>> {
             let map = GameMap::new(64, 64, MapCell::default_ground(CliffLevel(0)))?;
-            Ok(crate::test_support::world(map, 0x0050_0009))
+            Ok(crate::test_support::horizon_world(map, 0x0050_0009))
         };
         let probe = fresh()?;
         let mobile = |plane: MoverType| {
@@ -6245,6 +6245,16 @@ mod tests {
                         assert_eq!(
                             band.max - radii,
                             i128::from(acquisition.raw()),
+                            "{context:?}"
+                        );
+                        let own = crate::movement::cleanroom::orders::weapon_band(
+                            &world, attacker, target,
+                        )?
+                        .ok_or("the default pipeline's band")?;
+                        assert_eq!(own.range, acquisition, "{context:?}");
+                        assert_eq!(
+                            (i128::from(own.nearest.raw()), i128::from(own.reach.raw())),
+                            (band.min, band.max),
                             "{context:?}"
                         );
                         compared += 1;
