@@ -64,7 +64,7 @@
     // Re-recorded 2026-12-22 (branch cleanroom-switch, owner answer Q0274 (a)): the clean-room
     // movement pipeline is the shipped default, so units route, steer, take their places and
     // meet each other by its rules; every checkpoint after the first step of a unit changed.
-    checksum_schema: 100,
+    checksum_schema: 101,
     seed: 0xC0E7_2026_1209,
     total_ticks: 600,
     checkpoint_interval: 50,
@@ -94,17 +94,17 @@
         (tick: 540, squads: ["swarm_pack", "swarm_line"], order: Stop),
     ],
     checksums: [
-        0xd450340d6c2c319b,
-        0x62ab9063cfaa5a4a,
-        0xf41a99f382580dd6,
-        0xbe042b4a77b50bad,
-        0xac524ae69d54464e,
-        0x3575da2c116afcf2,
-        0xd5d71b165412a789,
-        0x9692116a8896cb2a,
-        0x36963b21457312e3,
-        0x0305f4fa6425ea48,
-        0x01799d30c2f429de,
-        0xbf9c4b18b543c54a,
+        0x0e72168444250200,
+        0x0e0968828c98eae0,
+        0xbbaf861d6a7b6694,
+        0xe75dd781618e34f3,
+        0x7d31070681b5ff58,
+        0x207f0d6c9e4392a5,
+        0x103b4b938359081f,
+        0x2e4a25a3c2c9ccdd,
+        0xddcdb965a1271615,
+        0x12479bfa1b8ed75b,
+        0x41e1ac5b555fc10a,
+        0x5329153dfdad758b,
     ],
 )

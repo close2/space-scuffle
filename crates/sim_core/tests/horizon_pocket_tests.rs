@@ -129,7 +129,9 @@ const POCKET_TOLERANCE: f64 = 0.1;
 /// landing L-1 moves no position, order or target).
 /// Re-pinned for checksum schema 100 (owner answer Q0265, 99 -> 100): where each unit stands and
 /// since when is hashed; behaviour unchanged (only the `Cleanroom` pipeline writes or reads it).
-const SOLVER_CHECKSUM: u64 = 8_503_596_416_636_963_114;
+/// Re-pinned for checksum schema 101 (100 -> 101): the stalemate and reveal state of the match is
+/// hashed; behaviour unchanged (that state unhashed at schema 100 reproduces the previous value).
+const SOLVER_CHECKSUM: u64 = 5_661_055_943_715_600_299;
 
 /// The attacker of the scene: radius 0.375, speed 0.1875, range 0.75, push priority 10.
 const ATTACKER: ScratchArchetype = ScratchArchetype {

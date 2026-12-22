@@ -170,7 +170,9 @@ fn solver_is_unaffected_by_wp23() {
 /// landing L-1 moves no position, order or target).
 /// Re-pinned for checksum schema 100 (owner answer Q0265, 99 -> 100): where each unit stands and
 /// since when is hashed; behaviour unchanged (only the `Cleanroom` pipeline writes or reads it).
-const SOLVER_GAP_A_CHECKSUM: u64 = 8_189_177_994_296_661_133;
+/// Re-pinned for checksum schema 101 (100 -> 101): the stalemate and reveal state of the match is
+/// hashed; behaviour unchanged (that state unhashed at schema 100 reproduces the previous value).
+const SOLVER_GAP_A_CHECKSUM: u64 = 8_477_349_364_552_659_558;
 /// `Solver`'s world checksum after `gap` XD 7,065,557, before `WP23`.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 3 `WP4b` (checksum schema
 /// 73 -> 74; Amendment 4, A4.6): the map's convex bevels and the capped clearance field are
@@ -255,7 +257,9 @@ const SOLVER_GAP_A_CHECKSUM: u64 = 8_189_177_994_296_661_133;
 /// landing L-1 moves no position, order or target).
 /// Re-pinned for checksum schema 100 (owner answer Q0265, 99 -> 100): where each unit stands and
 /// since when is hashed; behaviour unchanged (only the `Cleanroom` pipeline writes or reads it).
-const SOLVER_GAP_B_CHECKSUM: u64 = 5_267_388_847_267_329_900;
+/// Re-pinned for checksum schema 101 (100 -> 101): the stalemate and reveal state of the match is
+/// hashed; behaviour unchanged (that state unhashed at schema 100 reproduces the previous value).
+const SOLVER_GAP_B_CHECKSUM: u64 = 7_153_995_451_433_180_223;
 /// `Solver`'s world checksum after `gap` development seed 759, before `WP23`.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 3 `WP4b` (checksum schema
 /// 73 -> 74; Amendment 4, A4.6): the map's convex bevels and the capped clearance field are
@@ -334,7 +338,9 @@ const SOLVER_GAP_B_CHECKSUM: u64 = 5_267_388_847_267_329_900;
 /// landing L-1 moves no position, order or target).
 /// Re-pinned for checksum schema 100 (owner answer Q0265, 99 -> 100): where each unit stands and
 /// since when is hashed; behaviour unchanged (only the `Cleanroom` pipeline writes or reads it).
-const SOLVER_GAP_DEV_CHECKSUM: u64 = 7_016_382_611_811_664_044;
+/// Re-pinned for checksum schema 101 (100 -> 101): the stalemate and reveal state of the match is
+/// hashed; behaviour unchanged (that state unhashed at schema 100 reproduces the previous value).
+const SOLVER_GAP_DEV_CHECKSUM: u64 = 10_085_767_231_032_671_598;
 /// `Solver`'s world checksum after `cross` development seed 1, before `WP23`.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 3 `WP4b` (checksum schema
 /// 73 -> 74; Amendment 4, A4.6): the map's convex bevels and the capped clearance field are
@@ -413,7 +419,9 @@ const SOLVER_GAP_DEV_CHECKSUM: u64 = 7_016_382_611_811_664_044;
 /// landing L-1 moves no position, order or target).
 /// Re-pinned for checksum schema 100 (owner answer Q0265, 99 -> 100): where each unit stands and
 /// since when is hashed; behaviour unchanged (only the `Cleanroom` pipeline writes or reads it).
-const SOLVER_CROSS_CHECKSUM: u64 = 12_960_537_180_799_316_714;
+/// Re-pinned for checksum schema 101 (100 -> 101): the stalemate and reveal state of the match is
+/// hashed; behaviour unchanged (that state unhashed at schema 100 reproduces the previous value).
+const SOLVER_CROSS_CHECKSUM: u64 = 13_530_923_991_580_204_180;
 /// `Solver`'s world checksum after `enemy-press` development seed 311, before `WP23`.
 /// Re-pinned for plan `2026-12-02-diagonal-cliff-walkability` Amendment 4: the map's corner bevels
 /// re-apex the corner fans (Lemma L-6); first difference tick 447 (`Solver`) / 500 (`Horizon`):
@@ -498,4 +506,6 @@ const SOLVER_CROSS_CHECKSUM: u64 = 12_960_537_180_799_316_714;
 /// landing L-1 moves no position, order or target).
 /// Re-pinned for checksum schema 100 (owner answer Q0265, 99 -> 100): where each unit stands and
 /// since when is hashed; behaviour unchanged (only the `Cleanroom` pipeline writes or reads it).
-const SOLVER_ENEMY_PRESS_CHECKSUM: u64 = 7_405_034_758_554_382_427;
+/// Re-pinned for checksum schema 101 (100 -> 101): the stalemate and reveal state of the match is
+/// hashed; behaviour unchanged (that state unhashed at schema 100 reproduces the previous value).
+const SOLVER_ENEMY_PRESS_CHECKSUM: u64 = 12_994_326_015_735_595_504;
