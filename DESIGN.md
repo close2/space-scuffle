@@ -180,8 +180,9 @@ the previous tick, so the order units are processed in does not decide a fight; 
 route fields asked for on the same tick is built first. The layers, in order:
 
 1. **Intent** (`orders.rs`, `intent.rs`, `engagement.rs`): what the unit wants from its front order, as a mode (idle,
-   move, attack, wait) and a goal point. The members of a group order get spots round its target; melee attackers get
-   distinct places round theirs from an engagement field. The rules every mover shares (action lock, wind-ups, cast
+   move, attack, wait) and a goal point. The members of a group order get spots round its target, and where friends
+   already rest there, free places at the edge of that crowd (`free_places.rs`); melee attackers get distinct places
+   round theirs from an engagement field. The rules every mover shares (action lock, wind-ups, cast
    approaches, task legs, glides) are in `movement/locomotion.rs` and its submodules.
 2. **Route** (`route.rs`, over `sim_map::fields`): cost fields on a quarter-cell lattice of wall distances, one set per
    player's belief about structures, terrain class and radius class, built within a work budget per tick. The unit aims
@@ -190,7 +191,7 @@ route fields asked for on the same tick is built first. The layers, in order:
    yields by precedence; its body's acceleration, lateral and turn limits bound the step (`locomotion.rs`). It does not
    walk round idle friends: they step sideways out of its way (`give_way.rs`), about a unit's width and a second at
    most, and walk back once the way is clear to where the player left them, unless a friend stands there or shuts the
-   way. A unit sent to a point stops behind the friends that were sent there before it once they fill the ground.
+   way.
 4. **Contact** (`contact.rs`): overlapping friends share a correction by mode and push priority; no unit is moved by an
    enemy, nor while it holds position; of two standing enemies the later one backs out.
 5. **Clamp**: no body ends inside a wall. Terrain always wins.

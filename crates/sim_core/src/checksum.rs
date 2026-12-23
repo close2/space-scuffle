@@ -354,9 +354,11 @@ use std::collections::BTreeMap;
 /// order named: an option tag, then two `SimScalar` raws.
 /// Schema 107 adds whether each carrier stops on its way for the passengers told to board it,
 /// `Entity::awaits_passengers` (a `bool`), after `unload_here`.
+/// Schema 108 makes that point a flag again (one byte), and adds whether a travel goal's spot is
+/// final at the end of `TravelGoal` (one byte).
 /// The numbers are provisional (86 is the cloak/Thor build's, now on this branch's base) and each
 /// step renumbers to the next free number at merge.
-pub const CHECKSUM_SCHEMA_VERSION: u32 = 107;
+pub const CHECKSUM_SCHEMA_VERSION: u32 = 108;
 
 // PERFORMANCE RATIONALE:
 // Why: Serializing a complete world into a temporary byte vector allocates per checksum.

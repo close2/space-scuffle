@@ -90,11 +90,8 @@ pub struct SnapshotBody {
     pub trap_ticks_left: u16,
     /// The route group of its current or last travel order, 0 for none.
     pub group: u32,
-    /// The point its current `Move` or `AttackMove` names, world units.
-    pub sent_to: Option<SimVec2>,
-    /// The point its last travel order named, world units, if it arrived there and has not been
-    /// sent anywhere since.
-    pub arrived: Option<SimVec2>,
+    /// Whether it arrived at its last travel goal and has had no order since.
+    pub arrived: bool,
     /// Whether it steps aside for a moving friend (`super::give_way`): it has nothing to do, is
     /// free to be moved and has not been giving way for too long. The tick clears it for a unit
     /// that decides to do anything but stand.
@@ -231,10 +228,6 @@ fn body_of(world: &SimWorld, entity: &crate::Entity) -> Result<SnapshotBody, Cle
         trapped: memory.trap.ticks_left > 0,
         trap_ticks_left: memory.trap.ticks_left,
         group: memory.group,
-        sent_to: match entity.order_queue.front() {
-            Some(UnitOrder::Move { target } | UnitOrder::AttackMove { target }) => Some(*target),
-            _ => None,
-        },
         arrived: memory.arrived,
         gives_way: free_to_step(entity) && memory.give_way.willing(),
         hurries: memory.give_way.given < give_way.give_way_ahead_ticks(),
