@@ -156,8 +156,8 @@ pub(in crate::skirmish) fn draw_sign(
         }
         ui.add_space(8.0);
         let gap = ui.spacing().item_spacing.x;
-        let count = sign.buttons.len() as f32;
-        let row = egui::vec2(count * (BUTTON_SIZE.x + gap), BUTTON_SIZE.y);
+        let width = sign.buttons.iter().map(|_| BUTTON_SIZE.x + gap).sum();
+        let row = egui::vec2(width, BUTTON_SIZE.y);
         // `horizontal` starts at the left edge, so the row is given its own width to be centred.
         ui.allocate_ui(row, |ui| {
             ui.horizontal(|ui| {

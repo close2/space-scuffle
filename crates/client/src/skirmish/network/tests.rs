@@ -252,7 +252,10 @@ fn a_pause_is_asked_of_the_session_and_only_while_time_is_left() -> TestResult {
     Ok(())
 }
 
-fn every_end() -> Result<Vec<(EndReason, &'static str, &'static str)>, Box<dyn std::error::Error>> {
+/// A reason, the title it shows and a part of the lines below.
+type End = (EndReason, &'static str, &'static str);
+
+fn every_end() -> Result<Vec<End>, Box<dyn std::error::Error>> {
     let desync = Desync {
         tick: Tick(77),
         ours: 1,

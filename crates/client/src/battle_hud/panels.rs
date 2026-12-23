@@ -265,12 +265,12 @@ pub fn battle_hud_system(
 
     if model.viewer.is_some() {
         let enabled = session.is_ready() && !failed;
-        let clock = ClockControls {
+        let mut clock = ClockControls {
             lab: &mut lab,
             net: &mut net,
             enabled,
         };
-        if draw_resource_bar(ctx, &model, clock, &mut intent, &mut geometry) {
+        if draw_resource_bar(ctx, &model, &mut clock, &mut intent, &mut geometry) {
             setup.menu_open = !setup.menu_open;
         }
         let surfaces = CommandSurfaces {
@@ -387,7 +387,7 @@ struct ClockControls<'a> {
 fn draw_resource_bar(
     ctx: &egui::Context,
     model: &HudModel,
-    clock: ClockControls<'_>,
+    clock: &mut ClockControls<'_>,
     intent: &mut HudIntent,
     geometry: &mut HudGeometry,
 ) -> bool {

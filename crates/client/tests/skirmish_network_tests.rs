@@ -74,9 +74,16 @@ fn button(harness: &mut Harness, button: NetButton) {
     press(harness, place);
 }
 
+/// Puts the text cursor at the end of the short text in `field`.
+fn focus(harness: &mut Harness, field: Option<egui::Rect>) {
+    // A click soon after another is a double click, which selects what is there.
+    harness.step(10);
+    press(harness, field);
+}
+
 /// Types `text` at the end of `field`.
 fn type_into(harness: &mut Harness, field: Option<egui::Rect>, text: &str) {
-    press(harness, field);
+    focus(harness, field);
     let window = harness.window();
     for letter in text.chars() {
         for state in [ButtonState::Pressed, ButtonState::Released] {
@@ -173,13 +180,14 @@ fn hosting_takes_a_name_and_a_port_and_what_was_typed_is_kept() {
     ask(&mut harness);
     assert!(setup(&harness).failure.is_some(), "no such port");
     assert_eq!(take(&mut harness), None);
-    press(&mut harness, field);
+    focus(&mut harness, field);
+    let window = harness.window();
     harness.app.world_mut().send_event(KeyboardInput {
         key_code: KeyCode::Backspace,
         logical_key: Key::Backspace,
         state: ButtonState::Pressed,
         repeat: false,
-        window: Entity::PLACEHOLDER,
+        window,
     });
     harness.step(1);
 
@@ -206,7 +214,8 @@ fn hosting_takes_a_name_and_a_port_and_what_was_typed_is_kept() {
     pick(&mut harness, Pane::Join);
     assert!(controls(&harness).maps.is_empty(), "the host picks the map");
     pick(&mut harness, Pane::Computer);
-    assert!(!controls(&harness).opponent.is_empty());
+    let factions = setup(&harness).content.factions.len();
+    assert_eq!(controls(&harness).opponent.len(), factions);
 }
 
 #[test]

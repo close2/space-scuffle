@@ -29,7 +29,7 @@ use std::collections::VecDeque;
 use std::time::Duration;
 
 use bevy::prelude::*;
-use lockstep::{Phase, Refusal};
+use lockstep::Phase;
 
 use super::content::SkirmishContent;
 use super::{Choices, SetupPhase, SkirmishSetup};
@@ -215,11 +215,13 @@ impl NetScreens {
             return;
         };
         self.pause_left = report.pause_left;
+        if self.is_over() {
+            return;
+        }
         match (report.phase, &mut self.view) {
-            (_, NetView::Ended { .. }) => {}
             (Phase::Waiting, NetView::Hosting { turned_away, .. }) => {
                 if turned_away.as_ref() != report.last_refusal {
-                    *turned_away = report.last_refusal.map(Refusal::clone);
+                    *turned_away = report.last_refusal.cloned();
                 }
             }
             (Phase::Waiting | Phase::Joining, _) => {}
@@ -322,6 +324,10 @@ impl NetScreens {
 
 /// Moves the setup screen along with the session: starts the agreed match, and brings the player
 /// back with the reason when a session ends before its match began.
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "Bevy passes system parameters by value"
+)]
 pub(super) fn follow_session(
     mut net: ResMut<'_, NetScreens>,
     mut setup: ResMut<'_, SkirmishSetup>,
