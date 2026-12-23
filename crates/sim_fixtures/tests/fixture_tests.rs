@@ -310,7 +310,9 @@ use std::path::PathBuf;
 /// only the deleted movement code wrote is no longer hashed; behaviour unchanged.
 /// Re-pinned for checksum schema 103 (102 -> 103): how long an idle unit has been giving way is
 /// hashed, and idle friends step aside for a moving one.
-const DEFAULT_SANDBOX_CHECKSUM: u64 = 7_906_235_964_666_524_691;
+/// Re-pinned for checksum schema 104 (103 -> 104): an idle unit that gave way remembers where it
+/// stood, steps sideways and walks back there.
+const DEFAULT_SANDBOX_CHECKSUM: u64 = 17_786_893_825_649_656_581;
 
 fn shipped_catalog_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/catalog")

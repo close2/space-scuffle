@@ -19,8 +19,9 @@ use std::error::Error;
 
 type TestResult = Result<(), Box<dyn Error>>;
 
-/// The most the idle posts of a case may move, summed over its three to five posts, world units.
-const IDLE_DISPLACED: f64 = 3.5;
+/// The most the idle posts of a case may walk, there and back, summed over its three to five posts,
+/// world units.
+const IDLE_DISPLACED: f64 = 4.5;
 
 #[test]
 fn the_blocked_family_meets_its_bars() -> TestResult {

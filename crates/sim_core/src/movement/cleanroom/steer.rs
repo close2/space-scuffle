@@ -1149,6 +1149,8 @@ mod tests {
             group: 0,
             arrived: false,
             gives_way: false,
+            off_post: SimVec2::ZERO,
+            hurries: true,
             queues: false,
         }
     }

@@ -27,7 +27,8 @@
 //!    desired velocity passes the body's limits ([`super::locomotion::commit_velocity`]: B-92's
 //!    lateral bound, acceleration and deceleration, the `turn_before_move` gate; WP-C6), the
 //!    hull turns towards the step at its rate;
-//!    then the idle friends the movers are about to touch step aside ([`super::give_way`]);
+//!    then the idle friends in the movers' way step aside and those that did walk back
+//!    ([`super::give_way`]);
 //! 6. the casts prepared in step 5 run in ascending id with their success edits
 //!    (`SimWorld::attempt_prepared_cast`, A19-5); then every velocity is integrated and the
 //!    unit becomes a [`ContactBody`].
@@ -83,8 +84,8 @@ use std::collections::BTreeMap;
 
 use super::arcs::BlockedArc;
 use super::contact::{self, ContactBody, ContactParams, ContactTerrain};
-use super::fixed::{length, milli, mul_toward_zero, scale, CleanroomMathError};
-use super::give_way::{Asker, GiveWayParams, GiveWayPass};
+use super::fixed::{length, milli, mul_toward_zero, scale, shorter_than, CleanroomMathError};
+use super::give_way::{way_back, Asker, GiveWayParams, GiveWayPass, WayBack};
 use super::intent::{self, Engagement, SeekKey, SeekOutcome, SeekTarget, SeekUnit};
 use super::locomotion::{self as limits, Limits};
 use super::memory::{AssignedPlace, CleanroomMemory, CleanroomMode, GiveWay, Standing};
@@ -93,7 +94,7 @@ use super::orders::{self, Intent, WeaponBand, ARRIVAL_SPEED_PAD, PURSUIT_STOP, T
 use super::route::{
     GroupGoal, RouteAnswer, RouteBudget, RouteLayer, RouteMode, RouteQuery, ROUTE_BUDGET_POINTS,
 };
-use super::snapshot::{CleanroomSnapshot, SnapshotBody};
+use super::snapshot::{free_to_step, CleanroomSnapshot, SnapshotBody};
 use super::steer::{self, SteerOutcome, SteerParams, SteerUnit, Terrain, TravelKind};
 use super::CleanroomError;
 use crate::catalog::CleanroomRules;
@@ -389,8 +390,9 @@ fn turns_in_place(world: &SimWorld, id: EntityId) -> bool {
 }
 
 /// Idle friends step aside for the units that are about to touch them ([`super::give_way`]):
-/// their standing plan becomes a step, committed as it is, and every unit's give-way state moves
-/// on by a tick. `ws.plans` is in index order: the snapshot's bodies, then the ghosts.
+/// their standing plan becomes a step, committed as it is. Those that made way and are asked no
+/// longer walk back, and every unit's give-way state moves on by a tick. `ws.plans` is in index
+/// order: the snapshot's bodies, then the ghosts.
 fn make_room(
     world: &mut SimWorld,
     ws: &mut CleanroomWorkspace,
@@ -402,6 +404,7 @@ fn make_room(
         chain: rules.give_way_chain(),
         patience: rules.give_way_ticks(),
         rest: rules.give_way_rest_ticks(),
+        quiet: rules.give_way_quiet_ticks(),
     };
     let bodies = snapshot.bodies();
     ws.give_way.clear();
@@ -416,6 +419,7 @@ fn make_room(
                 velocity: plan.velocity,
                 group: body.group,
                 walks_up_to: plan.walks_up_to,
+                hands_on: false,
             });
         }
     }
@@ -428,12 +432,7 @@ fn make_room(
                 let step = walls_of(ws.walls.as_ref(), &ws.cliff_walls, plan.terrain)
                     .and_then(|walls| Ok(clear_step(plan, velocity, walls)?));
                 match step {
-                    Ok(step) => {
-                        plan.velocity = step;
-                        plan.direct = true;
-                        plan.heading = (step != SimVec2::ZERO && !turns_in_place(world, plan.id))
-                            .then(|| SimAngle::atan2(step.y, step.x));
-                    }
+                    Ok(step) => take_step(world, plan, step),
                     Err(error) => ws.errors.push(error),
                 }
             }
@@ -441,18 +440,104 @@ fn make_room(
         Err(error) => ws.errors.push(error.into()),
     }
     for (index, body) in bodies.iter().enumerate() {
-        let Some(entity) = world.entities.get_mut(&body.id) else {
-            continue;
+        let state = match (world.entities.get(&body.id), ws.plans.get(index)) {
+            (Some(entity), _) if ws.give_way.gave(index) => {
+                let state = entity.cleanroom.give_way;
+                state.after(true, body.position, params)
+            }
+            (Some(entity), Some(plan)) if free_to_step(entity) && stands_free(plan) => {
+                let state = entity.cleanroom.give_way;
+                let mut state = state.after(false, body.position, params);
+                if was_nudged(entity, state) && beside_a_displaced_friend(ws, bodies, body) {
+                    state = state.nudged(body.position - entity.velocity);
+                }
+                if state.returns(params) {
+                    walk_back(world, ws, bodies, (index, state))
+                } else {
+                    state
+                }
+            }
+            _ => GiveWay::default(),
         };
-        entity.cleanroom.give_way = if entity.stands_idle() {
-            entity
-                .cleanroom
-                .give_way
-                .after(ws.give_way.gave(index), params)
-        } else {
-            GiveWay::default()
-        };
+        if let Some(entity) = world.entities.get_mut(&body.id) {
+            entity.cleanroom.give_way = state;
+        }
     }
+}
+
+/// Whether `entity`, which stood on its place, was pushed off it last tick.
+fn was_nudged(entity: &crate::Entity, state: GiveWay) -> bool {
+    state.post.is_none() && entity.velocity != SimVec2::ZERO && entity.own_velocity == SimVec2::ZERO
+}
+
+/// Whether `body` touches a friend that is off its post: what pushed it is somebody making way
+/// or walking back, and not, say, a group that settles where it arrived.
+fn beside_a_displaced_friend(
+    ws: &mut CleanroomWorkspace,
+    bodies: &[SnapshotBody],
+    body: &SnapshotBody,
+) -> bool {
+    let reach = |other: &SnapshotBody| other.radius + body.radius + TOUCHING;
+    let displaced = |other: &&SnapshotBody| {
+        other.owner == body.owner && other.off_post != SimVec2::ZERO && other.id != body.id
+    };
+    let Some(widest) = bodies.iter().filter(displaced).map(reach).max() else {
+        return false;
+    };
+    ws.grid.query(body.position, widest, &mut ws.scratch);
+    let near = ws.scratch.iter().filter_map(|&i| bodies.get(i as usize));
+    near.filter(displaced)
+        .any(|other| shorter_than(other.position - body.position, reach(other)))
+}
+
+/// How far apart two bodies still count as touching, world units: contact has just parted them.
+const TOUCHING: SimScalar = milli(100);
+
+/// Walks the free friend `index`, which nobody asked for room this tick, on towards its post: its
+/// standing plan becomes a step. Returns its state after the tick.
+fn walk_back(
+    world: &SimWorld,
+    ws: &mut CleanroomWorkspace,
+    bodies: &[SnapshotBody],
+    (index, state): (usize, GiveWay),
+) -> GiveWay {
+    let Some(plan) = ws.plans.get_mut(index) else {
+        return state;
+    };
+    let way = way_back((index, state), bodies, &ws.grid, &mut ws.scratch)
+        .map_err(CleanroomError::from)
+        .and_then(|way| {
+            let WayBack::Step(step) = way else {
+                return Ok(way);
+            };
+            let walls = walls_of(ws.walls.as_ref(), &ws.cliff_walls, plan.terrain)?;
+            let step = clear_step(plan, step, walls)?;
+            Ok(if step == SimVec2::ZERO {
+                WayBack::Blocked
+            } else {
+                WayBack::Step(step)
+            })
+        });
+    match way {
+        Ok(way) => {
+            if let WayBack::Step(step) = way {
+                take_step(world, plan, step);
+            }
+            state.after_way_back(way)
+        }
+        Err(error) => {
+            ws.errors.push(error);
+            GiveWay::default()
+        }
+    }
+}
+
+/// Makes the standing `plan` a step, committed as it is, along which the unit faces.
+fn take_step(world: &SimWorld, plan: &mut Plan, step: SimVec2) {
+    plan.velocity = step;
+    plan.direct = true;
+    plan.heading = (step != SimVec2::ZERO && !turns_in_place(world, plan.id))
+        .then(|| SimAngle::atan2(step.y, step.x));
 }
 
 /// The movement hook (module documentation, steps 1–5).
@@ -3485,6 +3570,8 @@ mod tests {
             group: 0,
             arrived: false,
             gives_way: false,
+            off_post: SimVec2::ZERO,
+            hurries: true,
             queues: false,
         };
         Ok(Unit {

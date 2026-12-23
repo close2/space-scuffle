@@ -95,6 +95,10 @@ pub struct SnapshotBody {
     /// free to be moved and has not been giving way for too long. The tick clears it for a unit
     /// that decides to do anything but stand.
     pub gives_way: bool,
+    /// How far it stands from the post it gave way from, world units; zero without one.
+    pub off_post: SimVec2,
+    /// Whether it has only just begun to give way: it still goes ahead of a mover it cannot clear.
+    pub hurries: bool,
     /// Whether it stands in a queue: it wants to go on this tick, and publishes that intent, but
     /// waited last tick for a body in its way (`steer::SteerUnit::no_detour`). False until the
     /// tick publishes the intents.
@@ -176,6 +180,15 @@ impl CleanroomSnapshot {
     }
 }
 
+/// Whether `entity` has nothing to do and may be moved: it can step aside for a friend and walk
+/// back afterwards.
+pub(super) fn free_to_step(entity: &crate::Entity) -> bool {
+    entity.stands_idle()
+        && entity.weapon_phase == WeaponPhase::Ready
+        && entity.current_target.is_none()
+        && !entity.cannot_be_pushed()
+}
+
 /// The snapshot body of `entity`.
 fn body_of(world: &SimWorld, entity: &crate::Entity) -> Result<SnapshotBody, CleanroomError> {
     let research = world.stance_research();
@@ -186,6 +199,7 @@ fn body_of(world: &SimWorld, entity: &crate::Entity) -> Result<SnapshotBody, Cle
     let layer = MovementLayer::from_mover(entity.locomotion(archetype).mover_type);
     let class = collision_class_of((&world.catalog, research), entity, archetype, layer);
     let memory = &entity.cleanroom;
+    let give_way = world.catalog.movement_rules().cleanroom();
     let stance = research.entity_motion(&world.catalog, entity, archetype)?;
     let max_speed = world.effective_move_speed(entity, archetype, &stance)?;
     Ok(SnapshotBody {
@@ -208,11 +222,12 @@ fn body_of(world: &SimWorld, entity: &crate::Entity) -> Result<SnapshotBody, Cle
         trap_ticks_left: memory.trap.ticks_left,
         group: memory.group,
         arrived: memory.arrived,
-        gives_way: entity.stands_idle()
-            && entity.weapon_phase == WeaponPhase::Ready
-            && entity.current_target.is_none()
-            && !entity.cannot_be_pushed()
-            && memory.give_way.willing(),
+        gives_way: free_to_step(entity) && memory.give_way.willing(),
+        hurries: memory.give_way.given < give_way.give_way_ahead_ticks(),
+        off_post: memory
+            .give_way
+            .post
+            .map_or(SimVec2::ZERO, |post| entity.position - post),
         queues: false,
     })
 }

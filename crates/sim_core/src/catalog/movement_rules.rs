@@ -195,8 +195,9 @@ mod tests {
     const CLEANROOM: &str = "(moving_overlap_permille: 120, anchored_slide_mobility_permille: \
         300, anchored_slide_milli_per_tick: 40, look_ahead_milli: 3000, retarget_period_ticks: \
         8, retarget_margin_milli: 500, air_idle_spread_milli_per_tick: 100, \
-        give_way_side_permille: 300, give_way_chain: 3, give_way_ticks: 25, \
-        give_way_rest_ticks: 50)";
+        give_way_side_permille: 1000, give_way_chain: 3, give_way_ticks: 25, \
+        give_way_rest_ticks: 50, give_way_ahead_ticks: 8, \
+        give_way_quiet_ticks: 50)";
 
     /// A `movement_rules.ron` text with the given leash, follow slop and follow-acquire range.
     fn text(leash: u32, slop: &str, acquire: &str) -> String {
