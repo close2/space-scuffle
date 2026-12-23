@@ -32,6 +32,10 @@ pub const PAN_RIGHT_KEYS: [KeyCode; 2] = [KeyCode::KeyD, KeyCode::ArrowRight];
 /// Recalls a camera bookmark; with [`CONTROL_MODIFIERS`] held, saves it.
 pub const CAMERA_BOOKMARK_KEYS: [KeyCode; 4] = [KeyCode::F1, KeyCode::F2, KeyCode::F3, KeyCode::F4];
 
+/// Selects the player's whole army. `StarCraft` II's `F2` holds a camera bookmark here, so this is
+/// the next function key free.
+pub const ARMY_KEY: KeyCode = KeyCode::F5;
+
 /// Orders the selected units to hold position.
 pub const HOLD_POSITION_KEY: KeyCode = KeyCode::KeyH;
 
@@ -136,7 +140,7 @@ pub const ALT_ACTION_KEYS: [&[KeyCode]; 3] = [
 ];
 
 /// Every action key, grouped by the action that owns it.
-pub const ACTION_KEYS: [&[KeyCode]; 11] = [
+pub const ACTION_KEYS: [&[KeyCode]; 12] = [
     &PAN_FORWARD_KEYS,
     &PAN_BACK_KEYS,
     &PAN_LEFT_KEYS,
@@ -148,10 +152,12 @@ pub const ACTION_KEYS: [&[KeyCode]; 11] = [
     &CONTROL_GROUP_KEYS,
     &[ALERT_JUMP_KEY],
     &[IDLE_WORKER_KEY],
+    &[ARMY_KEY],
 ];
 
 /// One-line summary of the battle controls, shown in the inspector.
-pub const BATTLE_CONTROLS_HELP: &str = "Left click selects, drag boxes, Shift adds. Right click: \
+pub const BATTLE_CONTROLS_HELP: &str = "Left click selects, drag boxes, Shift adds; double or \
+Ctrl+click selects all of that type in view, F5 the whole army. Right click: \
 each unit does what it can with the target (moves, attacks, follows, gathers, builds or boards), \
 Shift queues; with a structure it sets the rally, and Shift adds a rally waypoint. H holds, X \
 stops. Escape cancels a command mode. Ctrl+0-9 assigns a group, Shift+0-9 adds to it, 0-9 recalls it. On the minimap, \
@@ -160,8 +166,13 @@ pings; Alt+F and Alt+T toggle colours and terrain.";
 
 /// What a player's devices do, as the setup screen and the match menu list it: the control and its
 /// effect.
-pub const PLAYER_CONTROLS: [(&str, &str); 11] = [
+pub const PLAYER_CONTROLS: [(&str, &str); 13] = [
     ("Left click, drag", "Select; Shift adds"),
+    (
+        "Double click, Ctrl + click",
+        "All of that kind in view; Shift adds",
+    ),
+    ("F5", "The whole army"),
     (
         "Right click",
         "Move, attack, gather or repair; sets a building's rally point",
