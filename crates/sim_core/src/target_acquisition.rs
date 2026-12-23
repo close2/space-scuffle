@@ -517,7 +517,7 @@ impl SimWorld {
     }
 
     /// Whether `viewer` sees `attacker` well enough to shoot back at it.
-    fn is_attacker_visible_to(&self, viewer: PlayerId, attacker: &Entity) -> bool {
+    pub(crate) fn is_attacker_visible_to(&self, viewer: PlayerId, attacker: &Entity) -> bool {
         if attacker.is_hidden() {
             return false;
         }

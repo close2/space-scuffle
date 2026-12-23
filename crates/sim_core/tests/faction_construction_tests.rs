@@ -1035,9 +1035,78 @@ fn another_unit_on_the_site_obstructs_a_consumed_builder() -> TestResult {
     assert_eq!(foundations(&cw.world, cw.rows.pool), Vec::<EntityId>::new());
     let builder = &cw.world.entities[&drone];
     assert!(!builder.is_hidden());
-    assert!(builder.order_queue.is_empty());
+    assert!(
+        matches!(builder.order_queue.front(), Some(UnitOrder::Move { .. })),
+        "it leaves the site it cannot lay on"
+    );
     assert!(!builder.captured_supply_used.is_zero());
     assert_eq!(supply_used(&cw.world), used);
+    idle_checked(&mut cw.world, 50);
+    assert!(cw.world.entities[&drone].is_idle());
+    let held = &cw.world.entities[&other];
+    assert_eq!(held.order_queue.front(), Some(&UnitOrder::HoldPosition));
+    Ok(())
+}
+
+/// Every kind of builder has its own idle units walk off the site and lays there: one that stays
+/// with its foundation, one that is released, and one that is consumed at the site's centre.
+#[test]
+fn an_idle_unit_leaves_the_site_of_every_kind_of_builder() -> TestResult {
+    for peon in [PeonRule::Maintained, PeonRule::Released] {
+        let (mut world, rows, [builder, other]) = faction_world(peon)?;
+        let order = build(rows.provider, 12, 16);
+        command(&mut world, vec![builder], order, false);
+        until_laid(&mut world, rows.provider, 1)?;
+        idle(&mut world, 50);
+        assert!(world.entities[&other].is_idle(), "{peon:?}");
+    }
+    let mut cw = creep_world(0)?;
+    let [drone, other] = cw.drones;
+    let centre = site_centre(&cw.world, cw.rows.pool, cw.site)?;
+    // Setup: the second worker stands idle at the site's centre.
+    if let Some(entity) = cw.world.entities.get_mut(&other) {
+        entity.position = centre;
+    }
+    let order = build(cw.rows.pool, cw.site.0, cw.site.1);
+    command(&mut cw.world, vec![drone], order, false);
+    until_laid_checked(&mut cw.world, cw.rows.pool, 1)?;
+    idle_checked(&mut cw.world, 50);
+    assert!(cw.world.entities[&other].is_idle());
+    Ok(())
+}
+
+/// A builder that lays from the centre and is refused for lack of money walks off the site, and
+/// another one lays the same building there afterwards.
+#[test]
+fn a_refused_builder_leaves_the_centre_of_its_site() -> TestResult {
+    let mut cw = creep_world(0)?;
+    let [first, second] = cw.drones;
+    let order = build(cw.rows.pool, cw.site.0, cw.site.1);
+    command(&mut cw.world, vec![first], order.clone(), false);
+    cw.world.player_resources[PlayerSlot::ALL[0]].minerals = 0;
+    let mut refused = false;
+    for _ in 0..400 {
+        idle_checked(&mut cw.world, 1);
+        refused |= cw
+            .world
+            .task_events()
+            .iter()
+            .any(|event| matches!(event.kind, TaskEventKind::BuildAbandoned(_)));
+    }
+    assert!(refused);
+    let builder = &cw.world.entities[&first];
+    assert!(builder.is_idle());
+    let centre = site_centre(&cw.world, cw.rows.pool, cw.site)?;
+    let ShapeKind::BuildingDome { footprint_w, .. } = cw.world.catalog.get(cw.rows.pool)?.shape
+    else {
+        return Err("not a structure".into());
+    };
+    let half = SimScalar::from_num(footprint_w) * SimScalar::HALF;
+    let off = builder.position - centre;
+    assert!(off.x.abs().max(off.y.abs()) > half, "it left the site");
+    cw.world.player_resources[PlayerSlot::ALL[0]].minerals = 2000;
+    command(&mut cw.world, vec![second], order, false);
+    until_laid_checked(&mut cw.world, cw.rows.pool, 1)?;
     Ok(())
 }
 
