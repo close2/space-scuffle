@@ -44,9 +44,10 @@ pub enum CommandError {
 /// Refuses a command that has no encoding; `bytes` is unchanged then.
 pub fn encode_command(command: &PlayerCommand, bytes: &mut Vec<u8>) -> Result<(), CommandError> {
     check_command(command)?;
-    let mut writer = Writer::default();
+    // In place, so that a caller that records every command allocates only to grow its buffer.
+    let mut writer = Writer::appending(std::mem::take(bytes));
     write_command(&mut writer, command);
-    bytes.extend_from_slice(writer.as_bytes());
+    *bytes = writer.into_bytes();
     Ok(())
 }
 

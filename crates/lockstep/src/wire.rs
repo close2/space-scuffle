@@ -46,6 +46,11 @@ pub(crate) struct Writer {
 }
 
 impl Writer {
+    /// A writer that appends to `bytes`.
+    pub(crate) fn appending(bytes: Vec<u8>) -> Self {
+        Self { bytes }
+    }
+
     /// The encoded bytes.
     pub(crate) fn into_bytes(self) -> Vec<u8> {
         self.bytes

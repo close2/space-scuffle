@@ -203,6 +203,23 @@ pub struct MatchSetup {
 }
 
 impl MatchSetup {
+    /// Appends the setup, encoded as the offer carries it, to `bytes`.
+    pub fn encode(&self, bytes: &mut Vec<u8>) {
+        let mut writer = Writer::appending(std::mem::take(bytes));
+        self.write(&mut writer);
+        *bytes = writer.into_bytes();
+    }
+
+    /// Reads a setup from the front of `bytes` and returns it with what follows it.
+    ///
+    /// # Errors
+    /// [`WireError::Truncated`] when `bytes` ends early, or the first malformed field.
+    pub fn decode(bytes: &[u8]) -> Result<(Self, &[u8]), WireError> {
+        let mut reader = Reader::new(bytes);
+        let setup = Self::read(&mut reader)?;
+        Ok((setup, reader.rest()))
+    }
+
     pub(crate) fn write(&self, writer: &mut Writer) {
         self.map.write(writer);
         writer.digest(self.map_digest.0);
