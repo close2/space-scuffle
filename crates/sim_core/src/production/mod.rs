@@ -20,6 +20,7 @@ mod placed;
 mod rally;
 mod rally_slots;
 mod research;
+mod site_clear;
 mod warp;
 
 use crate::upgrades::UpgradeId;

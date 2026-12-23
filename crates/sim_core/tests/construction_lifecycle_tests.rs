@@ -364,6 +364,141 @@ fn a_blocked_site_waits_then_gives_up() -> TestResult {
     Err("order never ended".into())
 }
 
+/// Whether `id`'s centre lies inside the cells of the structure `site`.
+fn is_inside(world: &SimWorld, id: EntityId, site: EntityId) -> Result<bool, Box<dyn Error>> {
+    let (x, y) = world.map.world_to_cell(world.entities[&id].position)?;
+    Ok(world.map.cell(x, y)?.occupying_structure == Some(site))
+}
+
+/// Asserts that every unit of `units` stands idle again, off the structure `site` and at most
+/// `farthest` world units from where it stood when `units` was written.
+fn stepped_aside(
+    world: &SimWorld,
+    units: &[(EntityId, SimVec2)],
+    site: EntityId,
+    farthest: SimScalar,
+) -> TestResult {
+    for &(id, from) in units {
+        let unit = &world.entities[&id];
+        assert!(unit.is_idle(), "{id:?} has nothing to do again");
+        assert!(!is_inside(world, id, site)?, "{id:?} is not buried");
+        let way = (unit.position - from).length_sq();
+        assert!(
+            way <= farthest * farthest,
+            "{id:?} went from {from:?} to {:?}",
+            unit.position
+        );
+    }
+    Ok(())
+}
+
+/// An idle worker on the site walks off it, just as far as it must, and the building is laid.
+#[test]
+fn an_idle_worker_leaves_the_site() -> TestResult {
+    let (mut world, worker, dome) = fixture()?;
+    let place = at(26, 13);
+    let other = world.spawn_unit(builder_type(&world)?, ME, place)?;
+    order(&mut world, ME, vec![worker], build(dome, 25, 12));
+    let site = walk_until_laid(&mut world, dome)?;
+    idle(&mut world, 50);
+    stepped_aside(&world, &[(other, place)], site, SimScalar::from_num(2))
+}
+
+/// A block of soldiers at a rally point opens for the building and stays together beside it.
+#[test]
+fn a_block_of_idle_soldiers_leaves_the_site() -> TestResult {
+    let (mut world, worker, dome) = fixture()?;
+    let soldier = id_of(&world, "pulse_bot")?;
+    let mut block = Vec::new();
+    for y in 0..3 {
+        for x in 0..3 {
+            let place = at(25 + x, 12 + y);
+            block.push((world.spawn_unit(soldier, ME, place)?, place));
+        }
+    }
+    order(&mut world, ME, vec![worker], build(dome, 25, 12));
+    let site = walk_until_laid(&mut world, dome)?;
+    idle(&mut world, 50);
+    stepped_aside(&world, &block, site, SimScalar::from_num(3))
+}
+
+/// A builder refused for lack of money stands idle beside its site: a second try whose site covers
+/// it is laid, and it steps aside.
+#[test]
+fn a_site_can_be_tried_again_after_a_refusal_for_money() -> TestResult {
+    let (mut world, worker, dome) = fixture()?;
+    order(&mut world, ME, vec![worker], build(dome, 25, 12));
+    world.player_resources[PlayerSlot::ALL[0]].minerals = 0;
+    let mut refused = false;
+    for _ in 0..600 {
+        idle(&mut world, 1);
+        refused |= world
+            .task_events()
+            .iter()
+            .any(|event| matches!(event.kind, TaskEventKind::BuildAbandoned(_)));
+    }
+    assert!(refused);
+    world.player_resources[PlayerSlot::ALL[0]].minerals = 1000;
+    // The second try, by another worker, covers the place where the first one was refused.
+    let stands = world.entities[&worker].position;
+    let (x, y) = world.map.world_to_cell(stands)?;
+    let second = world.spawn_unit(builder_type(&world)?, ME, at(12, 14))?;
+    order(&mut world, ME, vec![second], build(dome, x, y));
+    let site = walk_until_laid(&mut world, dome)?;
+    idle(&mut world, 50);
+    stepped_aside(&world, &[(worker, stands)], site, SimScalar::from_num(2))
+}
+
+/// Another player's idle unit is not sent off the site: the builder waits, and gives up.
+#[test]
+fn an_idle_unit_of_another_player_is_not_sent_away() -> TestResult {
+    let (mut world, worker, dome) = fixture()?;
+    let place = at(26, 13);
+    let other = world.spawn_unit(builder_type(&world)?, THEM, place)?;
+    order(&mut world, ME, vec![worker], build(dome, 25, 12));
+    let mut gave_up = false;
+    for _ in 0..400 {
+        idle(&mut world, 1);
+        gave_up |= world
+            .task_events()
+            .iter()
+            .any(|event| event.kind == TaskEventKind::SiteObstructed);
+        assert!(world.entities[&other].order_queue.is_empty());
+    }
+    assert!(gave_up);
+    assert_eq!(foundation_of(&world, dome), None);
+    Ok(())
+}
+
+/// Units that walk over the site one after another do not use up the builder's patience.
+#[test]
+fn passers_by_do_not_use_up_the_patience() -> TestResult {
+    let (mut world, worker, dome) = fixture()?;
+    let soldier = id_of(&world, "pulse_bot")?;
+    order(&mut world, ME, vec![worker], build(dome, 22, 12));
+    // A column reaches the site with the builder and takes longer than the patience to pass.
+    let mut column = Vec::new();
+    for y in 0..14 {
+        column.push(world.spawn_unit(soldier, ME, at(23, 14 + y))?);
+    }
+    for &id in &column {
+        order(
+            &mut world,
+            ME,
+            vec![id],
+            UnitOrder::Move { target: at(23, 2) },
+        );
+    }
+    let mut waited = 0;
+    while foundation_of(&world, dome).is_none() {
+        idle(&mut world, 1);
+        waited += u32::from(world.entities[&worker].task.wait_ticks > 0);
+        assert!(!world.entities[&worker].order_queue.is_empty(), "gave up");
+    }
+    assert!(waited > 50, "the column held the site for {waited} ticks");
+    Ok(())
+}
+
 #[test]
 fn losing_the_builder_pauses_and_another_can_resume() -> TestResult {
     let (mut world, worker, dome) = fixture()?;
