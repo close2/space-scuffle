@@ -24,6 +24,9 @@
 //!   steady frame writes nothing. The shadow lies [`SHADOW_LIFT`] above the record's `ground_z`
 //!   for every radius, and the tether runs from the bubble's centre to it (plan
 //!   `2026-11-30-terrain-and-air-indicators` D-5, D-6).
+//! - No indicator casts a shadow-map shadow ([`NotShadowCaster`]): they are symbols, and the shadow
+//!   maps draw a whole mesh whatever its shader leaves clear. The ring of a selected flyer hangs in
+//!   the air, so its quad would lie on the ground beside the unit as a black square.
 //! - A parked render entity ([`ParkedBattleBubble`]) is never written by
 //!   [`update_indicators_system`].
 
@@ -33,6 +36,7 @@ use crate::raised::RaisedLooks;
 use crate::render_pool::ParkedBattleBubble;
 use crate::scene_controller::LiveBattleBubble;
 use bevy::ecs::system::SystemParam;
+use bevy::pbr::NotShadowCaster;
 use bevy::prelude::*;
 use bevy::render::render_resource::{AsBindGroup, ShaderRef};
 use sim_types::enums::ShapeKind;
@@ -40,14 +44,17 @@ use sim_types::snapshot::BubbleRenderInstance;
 
 /// Marker for the ground selection ring entity.
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+#[require(NotShadowCaster)]
 pub struct GroundRingMarker;
 
 /// Marker for the air unit ground shadow circle.
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+#[require(NotShadowCaster)]
 pub struct AirShadowMarker;
 
 /// Marker for the vertical air tether helper line.
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+#[require(NotShadowCaster)]
 pub struct AirTetherMarker;
 
 /// Marker for the floating overhead Health and Shield bar root.
@@ -56,10 +63,12 @@ pub struct OverheadBarRootMarker;
 
 /// Marker for the active Health fill mesh inside the overhead bar.
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+#[require(NotShadowCaster)]
 pub struct OverheadHpBarMarker;
 
 /// Marker for the active Shield fill mesh inside the overhead bar.
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+#[require(NotShadowCaster)]
 pub struct OverheadShieldBarMarker;
 
 mod gpu_layout {
@@ -484,6 +493,7 @@ pub fn attach_bubble_indicators_with_looks(
                     Mesh3d(assets.bar_bg_mesh.clone()),
                     MeshMaterial3d(assets.bar_bg_mat.clone()),
                     Transform::IDENTITY,
+                    NotShadowCaster,
                 ));
                 // Green HP bar (upper half)
                 bar_builder.spawn((

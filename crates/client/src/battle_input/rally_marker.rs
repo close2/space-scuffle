@@ -25,6 +25,7 @@
 //!   of another player is never in the view.
 //! - Simulation values become `f32` only here, on the way to the screen (charter §3.2).
 
+use bevy::pbr::NotShadowCaster;
 use bevy::prelude::*;
 use sim_types::{EntityId, SimScalar, SimVec2};
 
@@ -55,6 +56,7 @@ const RETICLE_PULSE_SPEED: f32 = 4.0;
 
 /// Which half of a pooled pair an entity is.
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+#[require(NotShadowCaster)]
 pub enum RallyMarker {
     /// The reticle at a waypoint, pool index.
     Reticle(usize),
