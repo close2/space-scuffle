@@ -136,6 +136,12 @@ const HEALTH_COLOR: egui::Color32 = egui::Color32::from_rgb(70, 190, 90);
 const SHIELD_COLOR: egui::Color32 = egui::Color32::from_rgb(80, 150, 230);
 /// Fill of the energy bar.
 const ENERGY_COLOR: egui::Color32 = egui::Color32::from_rgb(180, 110, 220);
+/// Colour of the line saying that a selected structure has no power.
+const NO_POWER_COLOR: egui::Color32 = egui::Color32::from_rgb(255, 170, 60);
+/// Fill of a bar that stands still for want of power.
+const STANDING_COLOR: egui::Color32 = egui::Color32::from_gray(105);
+/// What such a bar says.
+const PAUSED_TEXT: &str = "Paused";
 const REFUSAL_COLOR: egui::Color32 = egui::Color32::from_rgb(255, 140, 120);
 const NOTICE_COLOR: egui::Color32 = egui::Color32::from_rgb(240, 210, 130);
 const MILESTONE_COLOR: egui::Color32 = egui::Color32::from_rgb(140, 230, 150);
@@ -594,7 +600,12 @@ fn draw_queue(
                 intent.cancel_job = Some((structure, row.job_index));
             }
             let mut bar = egui::ProgressBar::new(row.progress);
-            if position == 0 && panel.exit_blocked {
+            if panel.unpowered {
+                bar = bar.fill(STANDING_COLOR);
+            }
+            if position == 0 && panel.unpowered {
+                bar = bar.text(PAUSED_TEXT);
+            } else if position == 0 && panel.exit_blocked {
                 bar = bar.text("Exit blocked");
             } else if position == 0 && panel.supply_blocked {
                 bar = bar.text("Needs supply");
@@ -755,6 +766,13 @@ fn draw_card(
 
 /// Draws what is selected: one unit with its bars, or several as names and counts.
 fn draw_selection(ui: &mut egui::Ui, model: &HudModel, geometry: &mut HudGeometry) {
+    if !model.power_line.is_empty() {
+        let text = egui::RichText::new(model.power_line.as_str())
+            .strong()
+            .color(NO_POWER_COLOR);
+        let line = ui.label(text);
+        geometry.power_line = visible(&line, ui.clip_rect());
+    }
     if let Some(focus) = model.focus {
         draw_focused_unit(ui, model, focus, geometry);
     } else {
@@ -815,11 +833,12 @@ fn draw_focused_unit(
     if let Some(morph) = focus.morph {
         let line = ui.small(model.morph_line.as_str());
         geometry.morph_line = visible(&line, ui.clip_rect());
-        ui.add(
-            egui::ProgressBar::new(morph.progress)
-                .desired_height(BAR_HEIGHT)
-                .show_percentage(),
-        );
+        let bar = egui::ProgressBar::new(morph.progress).desired_height(BAR_HEIGHT);
+        ui.add(if focus.unpowered {
+            bar.fill(STANDING_COLOR).text(PAUSED_TEXT)
+        } else {
+            bar.show_percentage()
+        });
     }
     // Plan `2026-12-15-hellbat-archon-battlecruiser` §10: a merged unit's forming and a cast's
     // prep, on the existing progress bar.

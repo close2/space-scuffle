@@ -36,6 +36,7 @@ use client::battle_pipeline::session::BattleSession;
 use client::battle_pipeline::BattleSet;
 use client::input_policy::{InputOwnership, UiGeometry};
 use client::media::{ClientMediaError, ClientMediaStatus};
+use client::minimap::alerts::{AlertKind, AlertLog};
 use client::runtime_battle::SKIRMISH_SCENARIO;
 use client::{window_title, ClientMode, FlipbookRegistry, LabState, RtsCamera};
 use sim_core::UnitArchetype;
@@ -52,7 +53,7 @@ use sim_types::{
 #[path = "support/battle_harness.rs"]
 mod battle_harness;
 
-use battle_harness::{Harness, LOCAL_PLAYER};
+use battle_harness::{Harness, PoweredBase, LOCAL_PLAYER};
 
 const ENEMY: PlayerId = PlayerId(1);
 
@@ -1365,4 +1366,111 @@ fn a_job_waiting_for_supply_is_marked_in_the_queue_panel() {
     assert_eq!(panel.structure, Some(base));
     assert!(panel.supply_blocked, "the front job waits for supply");
     assert!(!panel.exit_blocked);
+}
+
+// --- Losing power --------------------------------------------------------------------------------
+
+fn power_lines(harness: &Harness) -> Vec<String> {
+    let mut lines = feed_lines(harness);
+    lines.retain(|line| line.contains("no power"));
+    lines
+}
+
+fn power_alerts(harness: &Harness) -> usize {
+    harness
+        .app
+        .world()
+        .resource::<AlertLog>()
+        .alerts()
+        .iter()
+        .filter(|alert| alert.kind == AlertKind::PowerLost)
+        .count()
+}
+
+const DRAWING: [&str; 3] = [
+    "warp_gate_dome",
+    "templar_conclave_dome",
+    "crystalline_forge_dome",
+];
+
+#[test]
+fn three_structures_losing_their_power_are_one_message_until_it_was_back() {
+    let mut harness = skirmish();
+    let near = workers(&harness, LOCAL_PLAYER)[0];
+    let mut base = PoweredBase::spawn(&mut harness, LOCAL_PLAYER, near, &DRAWING);
+    run_ticks(&mut harness, 2);
+    assert_eq!(power_lines(&harness), Vec::<String>::new());
+
+    base.cut(&mut harness);
+    run_ticks(&mut harness, 2);
+    harness.step(1);
+    assert_eq!(power_lines(&harness), ["3 structures have no power"]);
+    assert_eq!(power_alerts(&harness), 1);
+    assert_eq!(harness.app.world().resource::<AlertLog>().pings().len(), 1);
+
+    // It lasts: no second message and no second ring.
+    run_ticks(&mut harness, 40);
+    assert_eq!(power_alerts(&harness), 1);
+    assert!(power_lines(&harness).len() <= 1);
+
+    base.restore(&mut harness);
+    run_ticks(&mut harness, 2);
+    assert!(model(&harness).unpowered.is_empty());
+    base.cut(&mut harness);
+    run_ticks(&mut harness, 2);
+    harness.step(1);
+    assert_eq!(power_alerts(&harness), 2, "lost again is news again");
+}
+
+#[test]
+fn one_structure_losing_its_power_is_named() {
+    let mut harness = skirmish();
+    let near = workers(&harness, LOCAL_PLAYER)[0];
+    let base = PoweredBase::spawn(&mut harness, LOCAL_PLAYER, near, &DRAWING[1..2]);
+    run_ticks(&mut harness, 2);
+    base.cut(&mut harness);
+    run_ticks(&mut harness, 2);
+    harness.step(1);
+    assert_eq!(
+        power_lines(&harness),
+        ["Templar Conclave Dome has no power"]
+    );
+}
+
+#[test]
+fn an_enemy_structure_without_power_says_nothing() {
+    let mut harness = skirmish();
+    let near = workers(&harness, LOCAL_PLAYER)[0];
+    let base = PoweredBase::spawn(&mut harness, ENEMY, near, &DRAWING);
+    run_ticks(&mut harness, 2);
+    base.cut(&mut harness);
+    run_ticks(&mut harness, 2);
+    let enemy = base.structures[0];
+    assert!(harness.world().is_unpowered(enemy));
+    harness.look_at_unit(enemy);
+    harness.select(enemy);
+    harness.step(1);
+    assert!(model(&harness).focus.is_some_and(|focus| !focus.unpowered));
+    assert!(model(&harness).unpowered.is_empty());
+    assert!(model(&harness).power_line.is_empty());
+    assert!(hud(&harness).power_line.is_none());
+    assert_eq!(power_lines(&harness), Vec::<String>::new());
+    assert_eq!(power_alerts(&harness), 0);
+}
+
+#[test]
+fn a_selection_without_power_reuses_its_buffers_on_every_tick() {
+    let mut harness = skirmish();
+    let near = workers(&harness, LOCAL_PLAYER)[0];
+    let base = PoweredBase::spawn(&mut harness, LOCAL_PLAYER, near, &DRAWING);
+    base.cut(&mut harness);
+    run_ticks(&mut harness, 2);
+    harness.look_at_unit(base.structures[0]);
+    harness.select(base.structures[0]);
+    run_ticks(&mut harness, 30);
+    assert!(!model(&harness).power_line.is_empty());
+    let warmed: Vec<_> = model(&harness).retained_buffers().collect();
+    run_ticks(&mut harness, 200);
+    let after: Vec<_> = model(&harness).retained_buffers().collect();
+    assert_eq!(after, warmed);
 }

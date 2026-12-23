@@ -51,7 +51,7 @@ use sim_types::{
 #[path = "support/battle_harness.rs"]
 mod battle_harness;
 
-use battle_harness::{Harness, LOCAL_PLAYER};
+use battle_harness::{Harness, PoweredBase, LOCAL_PLAYER};
 
 const ENEMY: PlayerId = PlayerId(1);
 
@@ -646,4 +646,114 @@ fn a_selection_of_two_casters_casts_once() {
         .filter(|id| energy(&harness, **id) < SimScalar::from_i32(100))
         .count();
     assert_eq!(spent, 1, "the simulation picked one caster");
+}
+
+// --- Casters not yet arrived, and nothing to mend ------------------------------------------------
+
+#[test]
+fn a_caster_still_warping_in_shows_its_energy_and_holds_its_spell() {
+    let mut harness = skirmish();
+    let near = worker(&harness);
+    let slugs = ["phase_gate_dome", "psionic_archives_dome"];
+    let base = PoweredBase::spawn(&mut harness, LOCAL_PLAYER, near, &slugs);
+    let gate = base.structures[0];
+    let world = harness.world_mut();
+    world
+        .research_upgrade(LOCAL_PLAYER, "psionic_storm")
+        .expect("the upgrade is granted");
+    let resources = world
+        .player_resources
+        .get_mut(LOCAL_PLAYER)
+        .expect("invariant: LOCAL_PLAYER has a player slot");
+    (resources.minerals, resources.gas) = (100_000, 100_000);
+    let product = world
+        .catalog
+        .id_by_slug("cerebral_elder")
+        .expect("the catalog ships this identity");
+    let before: Vec<EntityId> = world.entities.keys().copied().collect();
+    run_ticks(&mut harness, 2);
+    let at = harness.simulated_position(base.source);
+    let at = harness.open_ground(at, 3.0);
+    let mut session = harness.app.world_mut().resource_mut::<BattleSession>();
+    let (world, commands) = session.world_and_commands();
+    commands
+        .submit_selection(
+            world.expect("committed battle"),
+            LOCAL_PLAYER,
+            &[gate],
+            UnitOrder::WarpIn {
+                product,
+                point: battle_harness::sim_position(at),
+            },
+            false,
+        )
+        .expect("the client admits the warp-in");
+    run_ticks(&mut harness, 2);
+    let elder = harness
+        .world()
+        .entities
+        .values()
+        .find(|unit| unit.unit_type_id == product && !before.contains(&unit.id))
+        .unwrap_or_else(|| panic!("nothing warped in: {}", harness.status()))
+        .id;
+    assert!(harness.world().entities[&elder].is_warping());
+    harness.look_at_unit(elder);
+    harness.select(elder);
+    harness.step(2);
+
+    let line = |harness: &Harness| {
+        harness
+            .app
+            .world()
+            .resource::<HudModel>()
+            .energy_line
+            .clone()
+    };
+    assert_eq!(line(&harness), "Energy 50 / 200");
+    let (position, slot) = cast_slot(&harness, "Psionic Storm").expect("shown, not hidden");
+    assert_eq!(slot.lock, Some(CardLock::Arriving), "{slot:?}");
+    assert!(cast_tooltip(&harness, "Psionic Storm").starts_with("Still warping in"));
+    harness.tap_key(slot.key);
+    assert_eq!(mode(&harness), CommandMode::Normal, "{position}");
+
+    for _ in 0..40 {
+        if !harness.world().entities[&elder].is_warping() {
+            break;
+        }
+        run_ticks(&mut harness, 25);
+    }
+    harness.step(2);
+    let (_, slot) = cast_slot(&harness, "Psionic Storm").expect("still shown");
+    assert_ne!(slot.lock, Some(CardLock::Arriving), "{slot:?}");
+}
+
+#[test]
+fn a_repair_on_an_undamaged_unit_says_it_is_at_full_health() {
+    let mut harness = skirmish();
+    let healer = worker(&harness);
+    let healer_type = harness.world().entities[&healer].unit_type_id;
+    let at = harness.open_ground(harness.simulated_position(healer), 2.0);
+    let patient = harness
+        .world_mut()
+        .spawn_unit(healer_type, LOCAL_PLAYER, battle_harness::sim_position(at))
+        .expect("open ground");
+    run_ticks(&mut harness, 1);
+    harness.select(healer);
+
+    tap_cast(&mut harness, "Repair");
+    let on_screen = harness.unit_on_screen(patient);
+    harness.click(MouseButton::Left, on_screen);
+    assert_eq!(pending(&harness), []);
+    assert!(
+        harness.status().contains("already at full health"),
+        "{}",
+        harness.status()
+    );
+
+    let unit = harness.world_mut().entities.get_mut(&patient).unwrap();
+    unit.hp = unit.hp - SimScalar::from_i32(5);
+    run_ticks(&mut harness, 1);
+    let on_screen = harness.unit_on_screen(patient);
+    harness.click(MouseButton::Left, on_screen);
+    assert_eq!(pending(&harness).len(), 1, "{}", harness.status());
 }

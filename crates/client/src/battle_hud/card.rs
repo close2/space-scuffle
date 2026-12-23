@@ -366,8 +366,10 @@ pub enum CardLock {
     NoLarva,
     /// Every selected gate that warps the unit in is waiting for its charge or morphing (plan WP8).
     Recharging,
-    /// Every selected gate that warps the unit in is unpowered (plan WP8).
+    /// Every structure that would do it stands without power.
     Unpowered,
+    /// Every unit that could cast it is still warping in.
+    Arriving,
 }
 
 /// Appended to the caption of an entry whose autocast is on (plan `2026-12-07-autocast-toggle`
@@ -389,8 +391,11 @@ pub const NO_LARVA_TEXT: &str = "No larva";
 /// Tooltip of a warp-in entry while every selected gate recharges.
 pub const RECHARGING_TEXT: &str = "Recharging";
 
-/// Tooltip of a warp-in entry while every selected gate is unpowered.
-pub const UNPOWERED_TEXT: &str = "Unpowered";
+/// Tooltip of an entry whose structures all stand without power.
+pub const UNPOWERED_TEXT: &str = "No power";
+
+/// Tooltip of a cast entry whose casters are all still warping in.
+pub const ARRIVING_TEXT: &str = "Still warping in";
 
 /// Tooltip of a mode entry whose units are all switching.
 pub const TRANSFORMING_TEXT: &str = "Transforming";
@@ -975,16 +980,17 @@ fn mode_entry(
                     ability_index: command.ability_index,
                 })
                 .is_ok();
-            (side == direction).then_some((command, locked, channeling))
+            let powerless = model.is_unpowered(fact.id);
+            (side == direction).then_some((command, locked, channeling, powerless))
         })
     };
-    let (first, _, _) = contributors().next()?;
-    let lock = if contributors().all(|(_, locked, _)| locked) {
+    let (first, ..) = contributors().next()?;
+    let free = || contributors().filter(|(_, locked, ..)| !locked);
+    let lock = if contributors().all(|(_, locked, ..)| locked) {
         Some(CardLock::NeedsResearch(first.unlock))
-    } else if contributors()
-        .filter(|(_, locked, _)| !locked)
-        .all(|(_, _, channeling)| channeling)
-    {
+    } else if free().all(|(.., powerless)| powerless) {
+        Some(CardLock::Unpowered)
+    } else if free().all(|(_, _, channeling, _)| channeling) {
         Some(CardLock::Transforming)
     } else {
         None
@@ -1011,6 +1017,10 @@ fn mode_entry(
 enum CastBlock {
     /// The ability still needs research.
     Research,
+    /// The unit is a structure without power.
+    Unpowered,
+    /// The unit is still warping in.
+    Arriving,
     /// The unit is switching a mode.
     Transforming,
     /// The ability is cooling down.
@@ -1028,6 +1038,12 @@ fn cast_block(model: &HudModel, fact: &SelectedFact, command: CastCommand) -> Op
     };
     if view.ability_locks.binary_search(&lock).is_ok() {
         return Some(CastBlock::Research);
+    }
+    if model.is_unpowered(fact.id) {
+        return Some(CastBlock::Unpowered);
+    }
+    if model.is_arriving(fact.id) {
+        return Some(CastBlock::Arriving);
     }
     let channeling = view
         .mode_states
@@ -1103,6 +1119,8 @@ fn cast_entry(model: &HudModel, facts: &[SelectedFact], cast: CastId) -> Option<
         .min_by_key(|(need, have)| need.saturating_sub(*have));
     let lock = block.map(|block| match block {
         CastBlock::Research => CardLock::NeedsResearch(first.unlock),
+        CastBlock::Unpowered => CardLock::Unpowered,
+        CastBlock::Arriving => CardLock::Arriving,
         CastBlock::Transforming => CardLock::Transforming,
         CastBlock::Cooldown => CardLock::Cooldown,
         CastBlock::Energy => {
@@ -1160,6 +1178,15 @@ fn autocast_entry(model: &HudModel, facts: &[SelectedFact], key: AutocastKey) ->
     })
 }
 
+/// Whether an Attack order would stand: every selected unit with an A command is a structure
+/// without power, whose weapon the simulation does not step.
+fn weapons_stand(model: &HudModel, facts: &[SelectedFact]) -> bool {
+    facts
+        .iter()
+        .filter(|fact| !fact.foundation && settled_attack(model, fact) != AttackCommand::None)
+        .all(|fact| model.is_unpowered(fact.id))
+}
+
 /// Calls `emit` with each root entry, in the order of the card's table.
 fn root_entries(model: &HudModel, facts: &[SelectedFact], mut emit: impl FnMut(CardEntry)) {
     let view = &model.view;
@@ -1199,10 +1226,10 @@ fn root_entries(model: &HudModel, facts: &[SelectedFact], mut emit: impl FnMut(C
         AttackCommand::None => None,
     };
     if let Some(label) = a_label {
-        emit(CardEntry::free(
-            CardAction::Mode(CommandMode::AttackMove),
-            label,
-        ));
+        emit(CardEntry {
+            lock: weapons_stand(model, facts).then_some(CardLock::Unpowered),
+            ..CardEntry::free(CardAction::Mode(CommandMode::AttackMove), label)
+        });
     }
     // Mode entries follow Attack, by mode, the enter entry of a mode before its leave entry.
     if completed(model, facts).any(|archetype| !archetype.modes.is_empty()) {
@@ -1445,22 +1472,34 @@ fn cargo_stims(view: &PlayerView, id: EntityId) -> bool {
 }
 
 /// What the selection has of an entry `makes` accepts: `Some(None)` while a producing unit
-/// offers it, `Some(Some(CardLock::Transforming))` while only structures changing form do, which
-/// keep their entries, locked, so that no other entry takes their keys, and `None` otherwise.
+/// with power offers it, `Some(Some(CardLock::Unpowered))` while only units without power do
+/// (the simulation refuses them), `Some(Some(CardLock::Transforming))` while only structures
+/// changing form do, and `None` otherwise. A locked entry stays, so that no other entry takes
+/// its key.
 fn offer(
     model: &HudModel,
     facts: &[SelectedFact],
     makes: impl Fn(&ArchetypeCommands) -> bool,
 ) -> Option<Option<CardLock>> {
-    if producing(model, facts).any(&makes) {
-        return Some(None);
+    let mut held = None;
+    for fact in facts.iter().filter(|fact| !fact.foundation) {
+        let Some(archetype) = model.catalog.archetype(fact.unit_type) else {
+            continue;
+        };
+        if !makes(archetype) {
+            continue;
+        }
+        if morphing(&model.view, fact.id) {
+            if archetype.structure {
+                held = held.or(Some(CardLock::Transforming));
+            }
+        } else if model.is_unpowered(fact.id) {
+            held = Some(CardLock::Unpowered);
+        } else {
+            return Some(None);
+        }
     }
-    facts
-        .iter()
-        .filter(|fact| !fact.foundation && morphing(&model.view, fact.id))
-        .filter_map(|fact| model.catalog.archetype(fact.unit_type))
-        .any(|archetype| archetype.structure && makes(archetype))
-        .then_some(Some(CardLock::Transforming))
+    held.map(Some)
 }
 
 /// Calls `emit` with the units the selection's producing structures make, by training or by
@@ -1475,7 +1514,7 @@ fn made_entries(model: &HudModel, facts: &[SelectedFact], mut emit: impl FnMut(C
                     continue;
                 };
                 // A finished structure's warp-in of the unit stands for the locked train.
-                if changing.is_some()
+                if changing == Some(CardLock::Transforming)
                     && producing(model, facts).any(|a| a.warps.contains(&unit_type))
                 {
                     continue;
@@ -1496,7 +1535,7 @@ fn made_entries(model: &HudModel, facts: &[SelectedFact], mut emit: impl FnMut(C
                     continue;
                 };
                 // A locked warp-in never doubles the train entry of the same unit.
-                if changing.is_some()
+                if changing == Some(CardLock::Transforming)
                     && offer(model, facts, |a| a.trains.contains(&product)).is_some()
                 {
                     continue;
@@ -1728,6 +1767,7 @@ fn write_lock(tooltip: &mut String, lock: CardLock, model: &HudModel) {
         CardLock::NoLarva => tooltip.write_str(NO_LARVA_TEXT),
         CardLock::Recharging => tooltip.write_str(RECHARGING_TEXT),
         CardLock::Unpowered => tooltip.write_str(UNPOWERED_TEXT),
+        CardLock::Arriving => tooltip.write_str(ARRIVING_TEXT),
         CardLock::Option(OptionLock::MissingStructure(unit_type)) => {
             write!(tooltip, "Requires {}", model.catalog.label(unit_type))
         }

@@ -10,8 +10,8 @@ use sim_core::upgrades::OVERCLOCK_ABILITY_SLUG;
 use sim_core::{movement::MovementLayer, Entity, SimWorld, UnitArchetype};
 use sim_types::{
     AbilityEffectSpec, AbilitySpec, AbilityTargetKind, AttackCommand, EntityId, FollowKind,
-    PlayerCommand, PlayerId, SimScalar, SimVec2, SiteRefusal, Tick, TickBundle, UnitOrder,
-    UnitTypeId,
+    HealedVital, PlayerCommand, PlayerId, SimScalar, SimVec2, SiteRefusal, Tick, TickBundle,
+    UnitOrder, UnitTypeId,
 };
 
 use crate::battle_input::context_order::SmartPlan;
@@ -112,6 +112,9 @@ pub enum SubmissionError {
     /// unseen or refused by the ability's filter.
     #[error("no selected unit can cast that there")]
     CastRefused,
+    /// A healer was aimed at an own unit that misses nothing.
+    #[error("the unit is already at full health")]
+    AlreadyWhole,
 }
 
 impl SubmissionError {
@@ -480,7 +483,7 @@ impl BattleCommandQueue {
             }
         }
         let mut last = Err(if holders {
-            SubmissionError::CastRefused
+            refused_cast(world, player, ability, cast.target_entity)
         } else {
             SubmissionError::EmptySelection
         });
@@ -858,6 +861,39 @@ pub fn any_attacker(world: &SimWorld, player: PlayerId, selection: &[EntityId]) 
                     || world.cargo_is_armed(player, entity.id)
             })
     })
+}
+
+/// Why no holder of the unit ability `ability` takes it at `target`: an own unit a healer would
+/// mend if it missed anything is already at full health; anything else is refused without a
+/// reason.
+fn refused_cast(
+    world: &SimWorld,
+    player: PlayerId,
+    ability: &AbilitySpec,
+    target: Option<EntityId>,
+) -> SubmissionError {
+    let whole = ability.effect.healer().is_some_and(|healer| {
+        let required = ability.target_filter.as_ref();
+        healer.vital == HealedVital::Life
+            && target
+                .and_then(|id| world.entities.get(&id))
+                .filter(|unit| unit.owner == player && unit.is_alive() && unit.is_completed)
+                .filter(|unit| unit.hp >= unit.max_hp)
+                .and_then(|unit| world.catalog.get(unit.unit_type_id).ok())
+                .is_some_and(|archetype| {
+                    required.is_none_or(|filter| {
+                        filter
+                            .with_attributes
+                            .iter()
+                            .all(|attribute| archetype.attributes.contains(attribute.flag()))
+                    })
+                })
+    });
+    if whole {
+        SubmissionError::AlreadyWhole
+    } else {
+        SubmissionError::CastRefused
+    }
 }
 
 /// Refuses every order once the match has ended or `player` has been defeated.
