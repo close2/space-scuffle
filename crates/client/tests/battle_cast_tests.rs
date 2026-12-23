@@ -33,6 +33,7 @@ use bevy::prelude::*;
 use client::battle_hud::card::{CardLabel, CardLock, CardSlot, CommandCard};
 use client::battle_hud::catalog::CommandCatalog;
 use client::battle_hud::model::HudModel;
+use client::battle_hud::HudGeometry;
 use client::battle_input::command_mode::CommandMode;
 use client::battle_pipeline::session::BattleSession;
 use client::runtime_battle::SKIRMISH_SCENARIO;
@@ -308,6 +309,17 @@ fn cast_slot(harness: &Harness, name: &str) -> Option<(usize, CardSlot)> {
         })
 }
 
+/// The tooltip of the cast entry labelled `name`.
+fn cast_tooltip(harness: &Harness, name: &str) -> String {
+    let (position, _) = cast_slot(harness, name).expect("shown");
+    card(harness).text[position].tooltip.clone()
+}
+
+/// [`COOLDOWN`] as the tooltips word it, in whole seconds at 25 ticks a second.
+fn cooldown_seconds() -> u16 {
+    COOLDOWN.div_ceil(25)
+}
+
 /// Taps the key of the cast entry labelled `name`.
 fn tap_cast(harness: &mut Harness, name: &str) {
     harness.step(1);
@@ -428,6 +440,45 @@ fn right_click_and_the_cancel_key_leave_a_cast_mode() {
 }
 
 #[test]
+fn a_selected_caster_shows_its_energy_and_the_cost_of_its_spell() {
+    let mut harness = skirmish();
+    let (caster_type, _, _) = install_caster(&mut harness);
+    let caster = spawn_caster(&mut harness, caster_type, 4.0, 120);
+    harness.select(caster);
+    harness.step(2);
+
+    let shown = |harness: &Harness| {
+        let line = harness
+            .app
+            .world()
+            .resource::<HudModel>()
+            .energy_line
+            .clone();
+        let drawn = harness.app.world().resource::<HudGeometry>().energy_line;
+        assert_eq!(drawn.is_some(), !line.is_empty(), "{line}");
+        line
+    };
+    assert_eq!(shown(&harness), "Energy 120 / 200");
+    assert_eq!(
+        cast_tooltip(&harness, ZONE),
+        format!("{COST} energy, {} s cooldown", cooldown_seconds())
+    );
+
+    // The line follows the pool.
+    let entity = harness.world_mut().entities.get_mut(&caster).unwrap();
+    entity.energy = SimScalar::from_num(79.75);
+    run_ticks(&mut harness, 1);
+    harness.step(1);
+    assert_eq!(shown(&harness), "Energy 79 / 200");
+
+    // A unit without energy shows none.
+    let other = worker(&harness);
+    harness.select(other);
+    harness.step(1);
+    assert_eq!(shown(&harness), "");
+}
+
+#[test]
 fn energy_cooldown_and_research_lock_the_entry() {
     let mut harness = skirmish();
     let (caster_type, zone, _) = install_caster(&mut harness);
@@ -437,18 +488,35 @@ fn energy_cooldown_and_research_lock_the_entry() {
     let lock_of = |harness: &Harness| cast_slot(harness, ZONE).expect("shown, not hidden").1;
 
     let slot = lock_of(&harness);
-    assert_eq!(slot.lock, Some(CardLock::NeedsEnergy));
+    let need = u32::try_from(COST).unwrap();
+    assert_eq!(
+        slot.lock,
+        Some(CardLock::NeedsEnergy {
+            need,
+            have: need - 1
+        })
+    );
     assert!(!slot.enabled);
+    // The lock says both numbers, and the line under it what else the cast takes.
+    assert_eq!(
+        cast_tooltip(&harness, ZONE),
+        format!(
+            "Not enough energy (need {COST}, have {})\n{} s cooldown",
+            COST - 1,
+            cooldown_seconds()
+        )
+    );
     tap_cast(&mut harness, ZONE);
     assert_eq!(
         mode(&harness),
         CommandMode::Normal,
         "a locked entry arms nothing"
     );
+    // The refusal says the reason alone, on one line.
+    let status = harness.status();
     assert!(
-        harness.status().contains("Not enough energy"),
-        "{}",
-        harness.status()
+        status.ends_with(&format!("(need {COST}, have {})", COST - 1)),
+        "{status}"
     );
 
     let entity = harness.world_mut().entities.get_mut(&caster).unwrap();

@@ -97,10 +97,11 @@ pub use placement::{PlacementFlag, PlacementFlags};
 pub use player_view::{
     AbilityLockView, AbilityPrepView, AttackSnapshotView, AutocastView, BuildSite, CarrierView,
     CastStateView, ChannelStateView, CommandOptionView, CommandSubject, CreepGenerationView,
-    FormingView, HangarView, HealingView, LarvaSpawnerView, LarvaView, MergedView, ModeStateView,
-    OptionLock, OrderPathKind, OrderPathView, PlannedSiteView, PlayerView, PowerFieldView,
-    QueuedItem, QueuedJobView, RallyView, RememberedStructureView, SalvageView, SiteRefusal,
-    StructureAlertView, StructureQueueView, UnitMorphView, VisibleNodeView, WarpGateView,
+    EnergyView, FormingView, HangarView, HealingView, LarvaSpawnerView, LarvaView, MergedView,
+    ModeStateView, OptionLock, OrderPathKind, OrderPathView, PlannedSiteView, PlayerView,
+    PowerFieldView, QueuedItem, QueuedJobView, RallyView, RememberedStructureView, SalvageView,
+    SiteRefusal, StructureAlertView, StructureQueueView, UnitMorphView, VisibleNodeView,
+    WarpGateView,
 };
 pub use power::{CliffReach, PowerNetworkId, PowerRequirement, PowerSourceSpec, PowerUserSpec};
 pub use presentation::{
