@@ -68,6 +68,7 @@ pub mod media;
 pub mod media_budget;
 pub mod media_working_set;
 pub mod minimap;
+pub mod net_match;
 pub mod offscreen;
 mod parallel;
 pub mod player_presentation;
@@ -610,7 +611,12 @@ fn add_battle_pipeline_systems(app: &mut App) {
     )
     .add_systems(
         Update,
-        battle_pipeline::driver::advance_battle_ticks
+        (
+            net_match::receive_net_match,
+            battle_pipeline::driver::advance_battle_ticks,
+            net_match::send_net_match,
+        )
+            .chain()
             .in_set(battle_pipeline::BattleSet::AdvanceTicks),
     )
     .add_systems(
