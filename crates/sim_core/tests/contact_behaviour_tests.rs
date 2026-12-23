@@ -24,15 +24,16 @@
     clippy::expect_used
 )]
 
+use sim_core::movement::cleanroom::memory::CleanroomMode;
 use sim_core::{SimWorld, UnitCatalog};
-use sim_fixtures::harness::corpus::{Lattice, ScratchArchetype, LATTICE};
+use sim_fixtures::harness::corpus::{self, Lattice, ScratchArchetype, LATTICE};
 use sim_fixtures::harness::report::{aggregate, parse_csv, Aggregates};
-use sim_fixtures::harness::{run_range, Family, RunOptions};
+use sim_fixtures::harness::{run_range, Family, RunOptions, ScenePlay};
 use sim_fixtures::matchup::{BattleRun, Matrix, MATRIX_RON};
 use sim_map::{CellFlags, CliffLevel, GameMap, MapCell};
 use sim_types::{
-    AttackOrigin, EntityId, PlayerCommand, PlayerId, SimScalar, SimVec2, Tick, TickBundle,
-    UnitOrder, UnitTypeId,
+    AttackOrigin, EntityId, PlayerCommand, PlayerId, SimAngle, SimScalar, SimVec2, Tick,
+    TickBundle, UnitOrder, UnitTypeId,
 };
 use std::error::Error;
 
@@ -823,23 +824,88 @@ fn twenty(family: Family) -> Result<Aggregates, Box<dyn Error>> {
 }
 
 /// On 20 development seeds of the corridor family nobody queued behind the front rank gives its
-/// target up, and the queue does not oscillate (at most one visible reversal per thousand moving
-/// unit-ticks, M1); on those of the arc and corridor families nobody without room jitters
-/// (M3 ≤ 0.5).
+/// target up, the queue does not oscillate (at most one visible reversal per thousand moving
+/// unit-ticks, M1), nobody without room jitters (M3 ≤ 0.5), and every scene has somebody in
+/// strike reach.
 #[test]
-#[ignore = "not the movement's behaviour yet: the corridor's queue reverses 61.3 times per thousand moving unit-ticks, bar 1"]
 fn ring_attackers_aim_for_gaps_and_the_rest_stand() -> TestResult {
-    let corridor = twenty(Family::Corridor)?;
+    let csv = run_range(Family::Corridor, (1, 20), false, 4, &RunOptions::default())?;
+    let rows = parse_csv(&csv);
+    let corridor = aggregate(Family::Corridor.name(), &rows);
     assert_eq!(corridor.get("giveups"), 0.0, "corridor E1");
-    assert!(
-        corridor.get("M1") <= 1.0,
-        "corridor T1 {}",
-        corridor.get("M1")
-    );
-    for family in [Family::Arc, Family::Corridor] {
-        let a = twenty(family)?;
-        assert!(a.get("M3") <= 0.5, "{family:?} M3 {}", a.get("M3"));
+    let (m1, m3) = (corridor.get("M1"), corridor.get("M3"));
+    assert!(m1 <= 1.0, "corridor T1 {m1}");
+    assert!(m3 <= 0.5, "corridor M3 {m3}");
+    for row in &rows {
+        assert_ne!(row["in_range"], "0", "nobody reached: seed {}", row["seed"]);
     }
+    Ok(())
+}
+
+/// On 20 development seeds of the arc family nobody without room at the ring jitters or circles
+/// it (M3 ≤ 0.5).
+#[test]
+#[ignore = "not the movement's behaviour yet: ranged units behind a full ring circle it for good (M3 0.94, bar 0.5)"]
+fn attackers_without_room_at_a_ring_stand() -> TestResult {
+    let m3 = twenty(Family::Arc)?.get("M3");
+    assert!(m3 <= 0.5, "arc M3 {m3}");
+    Ok(())
+}
+
+/// Eight melee units in a corridor one body wide, one at the enemy: the seven behind stand still,
+/// facing it. When the first dies the next strikes within a second, and the whole queue has
+/// moved up a place and stands again within two.
+#[test]
+fn a_queue_stands_and_moves_up_when_its_first_dies() -> TestResult {
+    let scene = corpus::generate(Family::Corridor, 9, false);
+    let mut play = ScenePlay::new(&scene, &RunOptions::default())?;
+    for _ in 0..500 {
+        play.step();
+    }
+    let (&pillar, units) = play.ids.split_first().ok_or("a pillar and its attackers")?;
+    let mut queue = units.to_vec();
+    queue.sort_by_key(|id| play.world.entities[id].position.x);
+    let first = queue.pop().ok_or("an attacker")?;
+    let strikes = |world: &SimWorld, id: EntityId| {
+        world.entities[&id].cleanroom.mode == CleanroomMode::Attack
+    };
+    assert!(strikes(&play.world, first), "the first is at the enemy");
+    let x = |world: &SimWorld| -> Vec<SimScalar> {
+        queue
+            .iter()
+            .map(|id| world.entities[id].position.x)
+            .collect()
+    };
+    let before = x(&play.world);
+    for _ in 0..50 {
+        play.step();
+    }
+    assert_eq!(x(&play.world), before, "the queue stands still");
+    for id in &queue {
+        let entity = &play.world.entities[id];
+        let to = play.world.entities[&pillar].position - entity.position;
+        let off = SimAngle::atan2(to.y, to.x).diff(entity.heading);
+        assert!(off.abs() < 200, "{id:?} faces the enemy, off by {off}");
+    }
+
+    play.world.entities.get_mut(&first).ok_or("the first")?.hp = SimScalar::ZERO;
+    for _ in 0..25 {
+        play.step();
+    }
+    let next = *queue.last().ok_or("a second attacker")?;
+    assert!(strikes(&play.world, next), "the next one strikes");
+    for _ in 0..25 {
+        play.step();
+    }
+    let after = x(&play.world);
+    let place = SimScalar::from_num(1.5);
+    for (id, (was, is)) in queue.iter().zip(before.iter().zip(&after)) {
+        assert!(*is - *was > place, "{id:?} moved up only {:?}", *is - *was);
+    }
+    for _ in 0..25 {
+        play.step();
+    }
+    assert_eq!(x(&play.world), after, "the queue stands again");
     Ok(())
 }
 

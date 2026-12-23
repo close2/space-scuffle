@@ -332,6 +332,7 @@ fn publish_intent(body: &mut SnapshotBody, decision: &Decision) {
             body.gives_way &= stands_free(plan);
         }
         Decision::Steer(unit, _) => {
+            body.queues = unit.no_detour && body.mode == CleanroomMode::Wait;
             body.mode = CleanroomMode::Move;
             body.intent_direction = unit.direction;
             body.want_speed = unit.want;
@@ -2245,8 +2246,21 @@ fn approach(
     };
     memory.intent_direction = answer.direction;
     memory.want_speed = want;
-    let plan = with_jump(Plan { no_detour, ..base }, unit, &answer);
+    let heading = no_detour.then(|| heading_to(world, unit, target)).flatten();
+    let queued = Plan {
+        no_detour,
+        heading,
+        ..base
+    };
+    let plan = with_jump(queued, unit, &answer);
     Ok(Decision::Steer(steer_unit, plan))
+}
+
+/// The direction from `unit` to its enemy `target`: a unit that waits for a place faces it. (One
+/// that walks turns to its step.)
+fn heading_to(world: &SimWorld, unit: &Unit, target: EntityId) -> Option<SimAngle> {
+    let offset = world.entities.get(&target)?.position - unit.body.position;
+    (offset != SimVec2::ZERO).then(|| SimAngle::atan2(offset.y, offset.x))
 }
 
 /// Gives up the attack on `target` and goes on with the travel order behind it on the same tick
@@ -2485,6 +2499,7 @@ fn seek(
             Ok(Decision::Done(Plan {
                 mode: CleanroomMode::Wait,
                 retarget: Some(place_target),
+                heading: heading_to(world, unit, place_target),
                 ..base
             }))
         }
@@ -2510,6 +2525,7 @@ fn seek(
                 goal,
                 target: Some(place_target),
                 field_guided: true,
+                to_stand: place.1 > 0,
                 ..steer_unit(unit)
             };
             memory.intent_direction = direction;
@@ -2517,6 +2533,7 @@ fn seek(
             let plan = Plan {
                 retarget: Some(place_target),
                 field: Some(key),
+                heading: heading_to(world, unit, place_target),
                 ..base
             };
             Ok(Decision::Steer(steer_unit, plan))
@@ -2718,6 +2735,7 @@ fn steer_unit(unit: &Unit) -> SteerUnit {
         group: 0,
         ordinal: unit.ordinal,
         field_guided: false,
+        to_stand: false,
     }
 }
 
@@ -3467,6 +3485,7 @@ mod tests {
             group: 0,
             arrived: false,
             gives_way: false,
+            queues: false,
         };
         Ok(Unit {
             body,
