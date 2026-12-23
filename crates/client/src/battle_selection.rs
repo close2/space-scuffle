@@ -48,6 +48,8 @@ pub struct BattleSelection {
     owner: Option<PlayerId>,
     selected: Vec<EntityId>,
     inspected: Option<EntityId>,
+    /// See [`Self::choices`].
+    choices: u64,
     groups: [Vec<EntityId>; CONTROL_GROUP_COUNT],
 }
 
@@ -94,8 +96,18 @@ impl BattleSelection {
         }
     }
 
+    /// How many times the selection has been made or changed: every select, box, recall and
+    /// Shift-click, and a merge that replaces a selected unit. A selected unit that only drops
+    /// out (killed, gone inside a structure or a carrier, taken by another player) is not one,
+    /// so the command card keeps its page then.
+    #[must_use]
+    pub const fn choices(&self) -> u64 {
+        self.choices
+    }
+
     /// Removes the selection and keeps control groups.
     pub fn clear(&mut self) {
+        self.choices += 1;
         self.selected.clear();
         self.inspected = None;
     }
@@ -126,6 +138,7 @@ impl BattleSelection {
 
     /// Adds the local player's unit `id`, or removes it if it was selected.
     pub fn toggle(&mut self, id: EntityId) {
+        self.choices += 1;
         self.inspected = None;
         match self.selected.binary_search(&id) {
             Ok(index) => {
@@ -148,6 +161,7 @@ impl BattleSelection {
 
     /// Adds the local player's units `ids` to the selection.
     pub fn extend(&mut self, ids: impl IntoIterator<Item = EntityId>) {
+        self.choices += 1;
         self.inspected = None;
         self.selected.extend(ids);
         self.selected.sort_unstable();
@@ -165,6 +179,7 @@ impl BattleSelection {
     /// them all if `id` was selected (Shift-click toggles the whole group, D-10).
     pub fn toggle_conjoined(&mut self, id: EntityId, view: Option<&PlayerView>) {
         if self.selected.binary_search(&id).is_ok() {
+            self.choices += 1;
             self.inspected = None;
             for member in conjoined(view, id) {
                 if let Ok(index) = self.selected.binary_search(&member) {
@@ -229,6 +244,7 @@ impl BattleSelection {
         let Some(group) = self.groups.get(index).filter(|group| !group.is_empty()) else {
             return;
         };
+        self.choices += 1;
         self.selected.clone_from(group);
         self.inspected = None;
     }
@@ -279,6 +295,9 @@ impl BattleSelection {
         }
         if self.inspected.is_some_and(|id| merge.sources.contains(&id)) {
             self.inspected = None;
+        }
+        if self.selected.iter().any(|id| merge.sources.contains(id)) {
+            self.choices += 1;
         }
         replace_sources(&mut self.selected, merge);
         for group in &mut self.groups {
