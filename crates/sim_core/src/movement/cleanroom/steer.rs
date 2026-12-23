@@ -11,7 +11,9 @@
 //!    does ([`super::give_way`]) is no obstacle; a friend moving the same way (intent directions within
 //!    60°), not 15 % slower and not stalled, is **followed** (speed matching, never below
 //!    [`FOLLOW_CREEP_PERMILLE`] of the unit's speed); a friend moving across or head-on is soft,
-//!    head-on adding a keep-right bias. A holder is skipped: the route grid already avoids it.
+//!    head-on adding a keep-right bias. A moving friend of another group whose way crosses the
+//!    unit's is no obstacle but passed behind or in front ([`super::crossing`]), unless the unit
+//!    is stalled. A holder is skipped: the route grid already avoids it.
 //! 2. **Truncated test**: a body the straight run to the goal does not reach is no obstacle.
 //! 3. **Walk round if cheap**: the union of blocked arcs connected to the desired direction
 //!    ([`merge_connected_to_zero`]), widened by [`ARC_WIDEN`], is passed on its nearer side if
@@ -47,6 +49,7 @@ use super::arcs::{
     merge_connected_to_zero, push_blocked_arc, truncated_hit, BlockedArc, Frame, MergedArc,
     PseudoAngle,
 };
+use super::crossing::{shifted, way_behind, CrossingParams};
 use super::engagement::EngagementField;
 use super::fixed::{length, milli, mul_toward_zero, rotate, scale, CleanroomMathError};
 use super::give_way::rests_at_the_goal_of;
@@ -221,6 +224,8 @@ pub struct SteerParams {
     pub look_ahead: SimScalar,
     /// Overlap allowed between two moving friends, thousandths of the radius sum.
     pub moving_overlap_permille: u16,
+    /// How friends of two groups pass where their ways cross.
+    pub crossing: CrossingParams,
 }
 
 /// The order a moving unit carries out, as the arrival rules of CR-§3.3 read it.
@@ -346,6 +351,8 @@ pub enum SteerOutcome {
 #[derive(Debug, Default)]
 struct Scan {
     speed: SimScalar,
+    /// The velocity change that passes behind friends whose ways cross the unit's.
+    behind: SimVec2,
     hit_any: bool,
     hit_hard: bool,
     /// How far the unit can go when it is boxed in, world units: until it touches the nearest
@@ -477,7 +484,13 @@ pub fn steer(
             memory.side = None;
         }
     }
-    Ok(SteerOutcome::Move(scale(heading, speed)?))
+    let way = (heading, speed);
+    Ok(SteerOutcome::Move(shifted(
+        way,
+        unit.want,
+        scan.behind,
+        params.crossing,
+    )?))
 }
 
 /// How far a queued unit goes on towards the body in its way, `gap` world units ahead
@@ -586,6 +599,12 @@ fn scan_neighbours(
         let friend = o.owner == unit.owner;
         let offset = o.position - unit.position;
         let distance = length(offset);
+        if friend && !stalled && minds_crossing(unit, o) {
+            if let Some(change) = way_behind(unit, o, offset, params.crossing)? {
+                scan.behind += change;
+                continue;
+            }
+        }
         let Some((kind, radius, oncoming)) = classify(unit, o, distance) else {
             continue;
         };
@@ -656,6 +675,14 @@ fn scan_neighbours(
         push_blocked_arc(arcs, frame, offset, radius, o.id.0, flags)?;
     }
     Ok(scan)
+}
+
+/// Whether `unit` may go in front of or behind the friend `o` by the rule of crossing ways: both
+/// move, and the unit is on its way somewhere, not after a target or in a queue.
+fn minds_crossing(unit: &SteerUnit, o: &SnapshotBody) -> bool {
+    o.mode == CleanroomMode::Move
+        && matches!(unit.kind, TravelKind::Move | TravelKind::AttackMove)
+        && !unit.no_detour
 }
 
 /// Reads and clears the yield the unit waited in last tick (Amendment 23 (b)): a yield is kept
@@ -1134,6 +1161,12 @@ mod tests {
         SteerParams {
             look_ahead: SimScalar::from_i32(3),
             moving_overlap_permille: 120,
+            crossing: CrossingParams {
+                least_angle: sim_types::SimAngle::from_degrees(26),
+                ahead: milli(750),
+                least_ticks: SimScalar::from_i32(6),
+                lean: SimScalar::ONE,
+            },
         }
     }
 

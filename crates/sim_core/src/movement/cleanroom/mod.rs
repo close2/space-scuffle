@@ -47,6 +47,7 @@ pub mod arcs;
 mod barred;
 pub mod barrier;
 pub mod contact;
+pub mod crossing;
 pub mod engagement;
 pub mod fixed;
 pub mod fronts;

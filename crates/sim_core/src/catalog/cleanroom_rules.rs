@@ -6,7 +6,8 @@
 //! rather than implementation constants: the overlap two moving friends may keep (deviation
 //! D-ε1), the slide mobility and per-tick slide cap of an anchored attacker (D-ε3), the
 //! steering look-ahead, the retarget period and margin, the rate at which idle flyers spread
-//! out (owner answer Q0267), and how an idle unit steps aside for a moving friend. Every other prototype tunable is a named constant of the pipeline's own
+//! out (owner answer Q0267), how an idle unit steps aside for a moving friend, and how friends of two
+//! groups pass where their ways cross. Every other prototype tunable is a named constant of the pipeline's own
 //! modules (plan §5.2, P-0's Amendment 1: `closeUp` and `queueGap` deleted; `follow_gap` and the
 //! retarget period and margin are "live but marginal" and become constants, so none of them is a
 //! rules field).
@@ -29,7 +30,7 @@
 
 use crate::error::{SimCoreError, SimResult};
 use serde::Deserialize;
-use sim_types::SimScalar;
+use sim_types::{SimAngle, SimScalar};
 
 /// The largest accepted anchored slide per tick, in thousandths of a world unit: one cell of the
 /// clean-room fine grid (plan D-6, `1/4` world unit). A larger rotation step could carry an
@@ -54,6 +55,9 @@ pub const MAX_GIVE_WAY_CHAIN: u16 = 8;
 /// The longest accepted give-way and refusal times, ticks (10 s).
 pub const MAX_GIVE_WAY_TICKS: u16 = 250;
 
+/// The largest accepted least angle of two crossing ways, degrees: at 90 none would cross.
+pub const MAX_CROSSING_DEGREES: u16 = 89;
+
 /// Thousandths of a world unit per world unit, the scale of every `_milli` field.
 const MILLI_PER_UNIT: i64 = 1000;
 
@@ -73,6 +77,10 @@ pub struct CleanroomRules {
     give_way_rest_ticks: u16,
     give_way_ahead_ticks: u16,
     give_way_quiet_ticks: u16,
+    crossing_least_degrees: u16,
+    crossing_ahead_milli: u16,
+    crossing_least_ticks: u16,
+    crossing_lean_permille: u16,
 }
 
 /// The section as the file writes it; widths wider than the stored ones so that an out-of-range
@@ -119,6 +127,17 @@ pub struct CleanroomRulesFile {
     /// Ticks without anyone asking it for room before it walks back to its place. 1 to
     /// [`MAX_GIVE_WAY_TICKS`].
     pub give_way_quiet_ticks: u32,
+    /// The ways of two friends of different groups cross when they are at least this many whole
+    /// degrees from the same and from the opposite direction. 1 to [`MAX_CROSSING_DEGREES`].
+    pub crossing_least_degrees: u32,
+    /// One of the two makes room for the other once the gap between them is at most this,
+    /// thousandths of a world unit. 1 to 65535.
+    pub crossing_ahead_milli: u32,
+    /// It plans the step for at least this many ticks. 1 to [`MAX_GIVE_WAY_TICKS`].
+    pub crossing_least_ticks: u32,
+    /// The most it changes its velocity, in permille of its speed, and leans aside, in permille of
+    /// what it goes forward. 1 to 1000.
+    pub crossing_lean_permille: u32,
 }
 
 impl CleanroomRules {
@@ -141,6 +160,10 @@ impl CleanroomRules {
         give_way_rest_ticks: 50,
         give_way_ahead_ticks: 8,
         give_way_quiet_ticks: 25,
+        crossing_least_degrees: 26,
+        crossing_ahead_milli: 750,
+        crossing_least_ticks: 6,
+        crossing_lean_permille: 1000,
     };
 
     /// Validates the section as written.
@@ -225,6 +248,8 @@ impl CleanroomRules {
             give_way_time(file.give_way_ahead_ticks, "give_way_ahead_ticks")?;
         let give_way_quiet_ticks =
             give_way_time(file.give_way_quiet_ticks, "give_way_quiet_ticks")?;
+        let [crossing_least_degrees, crossing_ahead_milli, crossing_least_ticks, crossing_lean_permille] =
+            crossing_values(&file)?;
         Ok(Self {
             moving_overlap_permille,
             anchored_slide_mobility_permille,
@@ -239,6 +264,10 @@ impl CleanroomRules {
             give_way_rest_ticks,
             give_way_ahead_ticks,
             give_way_quiet_ticks,
+            crossing_least_degrees,
+            crossing_ahead_milli,
+            crossing_least_ticks,
+            crossing_lean_permille,
         })
     }
 
@@ -320,6 +349,31 @@ impl CleanroomRules {
     pub const fn give_way_quiet_ticks(self) -> u16 {
         self.give_way_quiet_ticks
     }
+
+    /// The least angle between two ways, and between one and the other's reverse, that cross.
+    #[must_use]
+    pub fn crossing_least_angle(self) -> SimAngle {
+        SimAngle::from_degrees(i32::from(self.crossing_least_degrees))
+    }
+
+    /// The gap from which a unit makes room for a friend that crosses its way, world units.
+    #[must_use]
+    pub fn crossing_ahead(self) -> SimScalar {
+        milli_to_units(self.crossing_ahead_milli)
+    }
+
+    /// The least time it plans that for, ticks.
+    #[must_use]
+    pub const fn crossing_least_ticks(self) -> u16 {
+        self.crossing_least_ticks
+    }
+
+    /// The most it changes its velocity, as a part of its speed, and leans aside, as a part of what
+    /// it goes forward.
+    #[must_use]
+    pub fn crossing_lean(self) -> SimScalar {
+        milli_to_units(self.crossing_lean_permille)
+    }
 }
 
 impl TryFrom<CleanroomRulesFile> for CleanroomRules {
@@ -328,6 +382,40 @@ impl TryFrom<CleanroomRulesFile> for CleanroomRules {
     fn try_from(file: CleanroomRulesFile) -> SimResult<Self> {
         Self::from_file(file)
     }
+}
+
+/// The crossing values of `file`, validated: degrees, gap, ticks, lean.
+fn crossing_values(file: &CleanroomRulesFile) -> SimResult<[u16; 4]> {
+    Ok([
+        bounded(
+            file.crossing_least_degrees,
+            1,
+            MAX_CROSSING_DEGREES,
+            "crossing_least_degrees",
+            "must be from 1 to 89 degrees",
+        )?,
+        bounded(
+            file.crossing_ahead_milli,
+            1,
+            u16::MAX,
+            "crossing_ahead_milli",
+            "must be from 1 to 65535 thousandths of a world unit",
+        )?,
+        bounded(
+            file.crossing_least_ticks,
+            1,
+            MAX_GIVE_WAY_TICKS,
+            "crossing_least_ticks",
+            "must be from 1 to 250 ticks",
+        )?,
+        bounded(
+            file.crossing_lean_permille,
+            1,
+            MAX_MOBILITY_PERMILLE,
+            "crossing_lean_permille",
+            "must be from 1 to 1000 permille",
+        )?,
+    ])
 }
 
 /// `value` as a `u16` if it lies in `min..=max`, else the named validation error.
@@ -368,6 +456,10 @@ mod tests {
             give_way_rest_ticks: 50,
             give_way_ahead_ticks: 8,
             give_way_quiet_ticks: 25,
+            crossing_least_degrees: 26,
+            crossing_ahead_milli: 750,
+            crossing_least_ticks: 6,
+            crossing_lean_permille: 1000,
         }
     }
 
@@ -408,9 +500,9 @@ mod tests {
     }
 
     #[test]
-    fn the_give_way_values_refuse_zero_and_one_past_their_bound() {
+    fn the_give_way_and_crossing_values_refuse_zero_and_one_past_their_bound() {
         type Set = fn(&mut CleanroomRulesFile, u32);
-        let fields: [(&str, u32, Set); 6] = [
+        let fields: [(&str, u32, Set); 10] = [
             ("give_way_side_permille", 1000, |f, v| {
                 f.give_way_side_permille = v;
             }),
@@ -422,6 +514,18 @@ mod tests {
             }),
             ("give_way_quiet_ticks", 250, |f, v| {
                 f.give_way_quiet_ticks = v;
+            }),
+            ("crossing_least_degrees", 89, |f, v| {
+                f.crossing_least_degrees = v;
+            }),
+            ("crossing_ahead_milli", 65_535, |f, v| {
+                f.crossing_ahead_milli = v;
+            }),
+            ("crossing_least_ticks", 250, |f, v| {
+                f.crossing_least_ticks = v;
+            }),
+            ("crossing_lean_permille", 1000, |f, v| {
+                f.crossing_lean_permille = v;
             }),
         ];
         for (named, most, set) in fields {
@@ -460,6 +564,10 @@ mod tests {
             give_way_rest_ticks: 250,
             give_way_ahead_ticks: 250,
             give_way_quiet_ticks: 250,
+            crossing_least_degrees: 89,
+            crossing_ahead_milli: 65_535,
+            crossing_least_ticks: 250,
+            crossing_lean_permille: 1000,
         };
         CleanroomRules::from_file(edges)?;
         let zeros = CleanroomRulesFile {
@@ -476,6 +584,10 @@ mod tests {
             give_way_rest_ticks: 1,
             give_way_ahead_ticks: 1,
             give_way_quiet_ticks: 1,
+            crossing_least_degrees: 1,
+            crossing_ahead_milli: 1,
+            crossing_least_ticks: 1,
+            crossing_lean_permille: 1,
         };
         assert_eq!(
             CleanroomRules::from_file(zeros)?.anchored_slide_per_tick(),

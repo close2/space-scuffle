@@ -60,6 +60,15 @@
 //   this: the friend does not carry it along. 1 to 250.
 // - `give_way_quiet_ticks`: once nobody has asked it for room for this many ticks it walks back to
 //   where it stood. 1 to 250.
+// - `crossing_least_degrees`: the ways of two friends of different groups cross when they are at least
+//   this many degrees from the same and from the opposite direction. Of two such friends that would
+//   meet, the one that comes to the crossing first goes straight on and the other passes behind it.
+//   5.0.14 has no such number; the four crossing values are recorded, unsourced ones. 1 to 89.
+// - `crossing_ahead_milli`: the other makes room once the gap between them is at most this many
+//   thousandths of a world unit. 1 to 65535.
+// - `crossing_least_ticks`: it plans that for at least this many ticks. 1 to 250.
+// - `crossing_lean_permille`: the most it changes its velocity, in thousandths of its speed, and
+//   leans aside, in thousandths of what it goes forward. 1 to 1000.
 (
     pursuit: (
         acquire_leash_radius: 21,
@@ -80,5 +89,9 @@
         give_way_rest_ticks: 50,
         give_way_ahead_ticks: 8,
         give_way_quiet_ticks: 25,
+        crossing_least_degrees: 26,
+        crossing_ahead_milli: 750,
+        crossing_least_ticks: 6,
+        crossing_lean_permille: 1000,
     ),
 )

@@ -56,6 +56,10 @@ const SHIPPED: CleanroomRulesFile = CleanroomRulesFile {
     give_way_rest_ticks: 50,
     give_way_ahead_ticks: 8,
     give_way_quiet_ticks: 25,
+    crossing_least_degrees: 26,
+    crossing_ahead_milli: 750,
+    crossing_least_ticks: 6,
+    crossing_lean_permille: 1000,
 };
 
 /// The development set's family summaries under `Cleanroom` with `file` as the rules section,

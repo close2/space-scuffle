@@ -86,6 +86,7 @@ use super::arcs::BlockedArc;
 use super::barred::{break_touched, Barred};
 use super::barrier;
 use super::contact::{self, ContactBody, ContactParams, ContactTerrain};
+use super::crossing::CrossingParams;
 use super::fixed::{
     length, milli, mul_toward_zero, normalize_or_fallback, scale, shorter_than, CleanroomMathError,
 };
@@ -666,6 +667,7 @@ fn step_with(
     let params = SteerParams {
         look_ahead: rules.look_ahead(),
         moving_overlap_permille: rules.moving_overlap_permille(),
+        crossing: crossing_params(rules),
     };
     let (mut pending, first) = decide_all(world, ws, snapshot, &classes);
     for (decision, memory) in pending.drain(..) {
@@ -2992,6 +2994,16 @@ fn goal_is_full(
         .query(point, length(unit.position - point), &mut ws.scratch);
     let near = ws.scratch.iter().filter_map(|&i| bodies.get(i as usize));
     steer::crowd_fills(near, unit.owner, point, unit.position)
+}
+
+/// The rules of crossing ways out of the catalog's.
+fn crossing_params(rules: CleanroomRules) -> CrossingParams {
+    CrossingParams {
+        least_angle: rules.crossing_least_angle(),
+        ahead: rules.crossing_ahead(),
+        least_ticks: SimScalar::from_i32(i32::from(rules.crossing_least_ticks())),
+        lean: rules.crossing_lean(),
+    }
 }
 
 /// Finds the neighbours, runs layer 3 and turns its outcome into a plan.
