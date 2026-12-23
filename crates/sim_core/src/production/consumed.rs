@@ -6,7 +6,7 @@
 //! Owns the three moments of a consumed builder's life after its walk:
 //! - **Laying** ([`SimWorld::lay_consumed_foundation`]): the foundation is laid raising itself,
 //!   its record names the builder, and the builder is hidden at the site's centre with an empty
-//!   queue and no supply.
+//!   queue and no supply. Its owner is told of the buildings queued behind, which go with it.
 //! - **Completion** ([`SimWorld::remove_consumed_builder`]): the hidden builder leaves the world
 //!   as a docking interceptor does, with no death, shatter or kill credit.
 //! - **The reap** ([`SimWorld::release_consumed_builders`]): when its foundation is dead or
@@ -85,6 +85,7 @@ impl SimWorld {
                 release: false,
             });
         }
+        self.report_consumed_builder(id);
         if let Some(actor) = self.entities.get_mut(&id) {
             // 5.0.14's Drone stops existing as a commandable unit: its queue goes, and with it
             // any order queued behind the `Build` (P-8). Its work is cleared as a passenger's.

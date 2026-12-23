@@ -506,8 +506,9 @@ impl SimWorld {
     /// Runs a prepared cast and its success edits (plan `2026-11-10-spellcaster-mechanics` D-7,
     /// `2026-12-14-cast-facing` D-2): a halting caster's turn lands first; on success the actor's
     /// tick-start position becomes `origin` (where it stood before the cast) and the order is
-    /// completed (popped, unless a committed healing keeps it). A refused cast is reported and the
-    /// order kept.
+    /// completed (popped, unless a committed healing keeps it). A cast that breaks an invariant is
+    /// reported and the order kept; one refused for an ordinary reason completes the order too,
+    /// and tells its owner if it was to place a structure.
     pub(crate) fn attempt_prepared_cast(&mut self, cast: &PreparedCast, origin: SimVec2) {
         let (id, ability, pos, target) = cast.request;
         if let Some(heading) = cast.turn {
@@ -520,7 +521,11 @@ impl SimWorld {
             None => self.try_execute_ability_prevalidated(id, ability, pos, target),
         };
         match attempt {
-            Ok(_) => {
+            Ok(cast_now) => {
+                if !cast_now {
+                    // The order is dropped below; one that was to place a structure says why.
+                    self.report_refused_placement(id, ability, pos);
+                }
                 if let Some(actor) = self.entities.get_mut(&id) {
                     actor.pos_at_tick_start = origin;
                     // A committed healing keeps its order (plan `2026-12-16-heal-and-repair`
