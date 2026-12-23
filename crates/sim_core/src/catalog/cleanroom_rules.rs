@@ -94,8 +94,10 @@ pub struct CleanroomRulesFile {
     /// CR-§3.2 (prototype `retarget`, every 8 ticks): a ranged unit that has an acquired target
     /// but has not fired yet repeats the target choice every this many ticks. 1 to 250.
     pub retarget_period_ticks: u32,
-    /// CR-§3.2 (prototype 0.5): it switches only to an enemy at least this much nearer,
-    /// thousandths of a world unit (edge distance). 0 to 65535.
+    /// CR-§3.2 (prototype 0.5, shipped 2): it switches to an equal enemy that is out of reach too
+    /// only when that one is at least this much nearer, thousandths of a world unit (edge
+    /// distance). An equal enemy in reach that the tie-break puts first is taken at once. 0 to
+    /// 65535.
     pub retarget_margin_milli: u32,
     /// Owner answer Q0267 (2026-12-21): the most an idle flyer moves per tick while it spreads
     /// out to its `SeparationRadius` from its idle friends, thousandths of a world unit. 1 to
@@ -122,8 +124,9 @@ pub struct CleanroomRulesFile {
 
 impl CleanroomRules {
     /// The values of plan §5.2, the prototype's: overlap 120 ‰, slide mobility 300 ‰, slide cap
-    /// 0.04 world units per tick, look-ahead 3 world units, retarget every 8 ticks to an enemy
-    /// 0.5 nearer. The shipped file authors the same
+    /// 0.04 world units per tick, look-ahead 3 world units, retarget every 8 ticks; except
+    /// that the enemy must be 2 world units nearer, not 0.5, so that no unit turns about between two
+    /// enemies it cannot reach yet. The shipped file authors the same
     /// values; this constant exists for tests and tools that build rules in code.
     pub const PROTOTYPE: Self = Self {
         moving_overlap_permille: 120,
@@ -131,7 +134,7 @@ impl CleanroomRules {
         anchored_slide_milli_per_tick: 40,
         look_ahead_milli: 3000,
         retarget_period_ticks: 8,
-        retarget_margin_milli: 500,
+        retarget_margin_milli: 2000,
         air_idle_spread_milli_per_tick: 100,
         give_way_side_permille: 1000,
         give_way_chain: 3,
@@ -358,7 +361,7 @@ mod tests {
             anchored_slide_milli_per_tick: 40,
             look_ahead_milli: 3000,
             retarget_period_ticks: 8,
-            retarget_margin_milli: 500,
+            retarget_margin_milli: 2000,
             air_idle_spread_milli_per_tick: 100,
             give_way_side_permille: 1000,
             give_way_chain: 3,
@@ -377,7 +380,7 @@ mod tests {
         assert_eq!(rules.anchored_slide_mobility_permille(), 300);
         assert_eq!(rules.look_ahead(), SimScalar::from_i32(3));
         assert_eq!(rules.retarget_period_ticks(), 8);
-        assert_eq!(rules.retarget_margin(), SimScalar::HALF);
+        assert_eq!(rules.retarget_margin(), SimScalar::from_i32(2));
         // 0.1 rounded toward zero on the 2^-32 lattice: floor(0.1 * 2^32) = 429_496_729.
         assert_eq!(rules.air_idle_spread_per_tick().raw(), 429_496_729);
         // 0.04 rounded toward zero on the 2^-32 lattice: floor(0.04 * 2^32) = 171_798_691.

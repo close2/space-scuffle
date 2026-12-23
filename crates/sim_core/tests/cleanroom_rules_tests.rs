@@ -31,7 +31,7 @@ fn text(cleanroom: Option<&str>) -> String {
 
 const PROTOTYPE: &str = "moving_overlap_permille: 120, anchored_slide_mobility_permille: 300, \
                          anchored_slide_milli_per_tick: 40, look_ahead_milli: 3000, \
-                         retarget_period_ticks: 8, retarget_margin_milli: 500, \
+                         retarget_period_ticks: 8, retarget_margin_milli: 2000, \
                          air_idle_spread_milli_per_tick: 100, \
                          give_way_side_permille: 1000, give_way_chain: 3, \
                          give_way_ticks: 25, give_way_rest_ticks: 50, \
@@ -105,7 +105,7 @@ fn unknown_missing_and_malformed_section_fields_are_refused() {
         format!("{PROTOTYPE}, queue_gap_milli: 150"),
         format!("{PROTOTYPE}, close_up: false"),
         // Missing field.
-        PROTOTYPE.replace(", retarget_margin_milli: 500", ""),
+        PROTOTYPE.replace(", retarget_margin_milli: 2000", ""),
         // A float where a whole number is required (charter §3.1: no floats read).
         PROTOTYPE.replace("look_ahead_milli: 3000", "look_ahead_milli: 3.0"),
         // A negative value.
