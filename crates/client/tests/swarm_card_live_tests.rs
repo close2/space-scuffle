@@ -708,7 +708,12 @@ fn a_consumed_builder_says_how_many_buildings_go_with_it() {
     let mut open: Vec<(u32, u32)> = cells
         .filter(|&(x, y)| world.preview_site(LOCAL_PLAYER, structure, x, y).is_ok())
         .collect();
-    open.sort_by_key(|&(x, y)| near.distance(sim_types::SimVec2::from_i32(x as i32, y as i32)));
+    open.sort_by_key(|&(x, y)| {
+        near.distance(sim_types::SimVec2::from_i32(
+            x.cast_signed(),
+            y.cast_signed(),
+        ))
+    });
     for (x, y) in open {
         if sites
             .iter()

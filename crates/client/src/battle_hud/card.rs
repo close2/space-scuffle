@@ -1444,23 +1444,41 @@ fn cargo_stims(view: &PlayerView, id: EntityId) -> bool {
         .is_ok_and(|index| view.carriers[index].cargo_stim)
 }
 
-/// What the selection has of an entry `makes` accepts: `Some(None)` while a producing unit
-/// offers it, `Some(Some(CardLock::Transforming))` while only structures changing form do, which
-/// keep their entries, locked, so that no other entry takes their keys, and `None` otherwise.
+/// What the selection has of an entry: who could make it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Offer {
+    /// A producing unit offers it.
+    Producing,
+    /// Only structures changing form do. They keep their entries, locked, so that no other
+    /// entry takes their keys.
+    Changing,
+}
+
+impl Offer {
+    /// The lock this puts on an entry that has no other.
+    fn lock(self) -> Option<CardLock> {
+        match self {
+            Self::Producing => None,
+            Self::Changing => Some(CardLock::Transforming),
+        }
+    }
+}
+
+/// Who in the selection offers an entry `makes` accepts, if anyone does.
 fn offer(
     model: &HudModel,
     facts: &[SelectedFact],
     makes: impl Fn(&ArchetypeCommands) -> bool,
-) -> Option<Option<CardLock>> {
+) -> Option<Offer> {
     if producing(model, facts).any(&makes) {
-        return Some(None);
+        return Some(Offer::Producing);
     }
     facts
         .iter()
         .filter(|fact| !fact.foundation && morphing(&model.view, fact.id))
         .filter_map(|fact| model.catalog.archetype(fact.unit_type))
         .any(|archetype| archetype.structure && makes(archetype))
-        .then_some(Some(CardLock::Transforming))
+        .then_some(Offer::Changing)
 }
 
 /// Calls `emit` with the units the selection's producing structures make, by training or by
@@ -1471,11 +1489,11 @@ fn made_entries(model: &HudModel, facts: &[SelectedFact], mut emit: impl FnMut(C
     for option in &model.view.options {
         match option.subject {
             CommandSubject::Train(unit_type) => {
-                let Some(changing) = offer(model, facts, |a| a.trains.contains(&unit_type)) else {
+                let Some(from) = offer(model, facts, |a| a.trains.contains(&unit_type)) else {
                     continue;
                 };
                 // A finished structure's warp-in of the unit stands for the locked train.
-                if changing.is_some()
+                if from == Offer::Changing
                     && producing(model, facts).any(|a| a.warps.contains(&unit_type))
                 {
                     continue;
@@ -1486,17 +1504,17 @@ fn made_entries(model: &HudModel, facts: &[SelectedFact], mut emit: impl FnMut(C
                     CardAction::Train(unit_type),
                     CardLabel::Unit(unit_type),
                 );
-                entry.lock = entry.lock.or(changing);
+                entry.lock = entry.lock.or(from.lock());
                 emit(entry);
             }
             // A warp-in arms its targeting mode; the gate is chosen by the simulation (plan
             // D-13). Locked while no selected gate is free.
             CommandSubject::Warp(product) => {
-                let Some(changing) = offer(model, facts, |a| a.warps.contains(&product)) else {
+                let Some(from) = offer(model, facts, |a| a.warps.contains(&product)) else {
                     continue;
                 };
                 // A locked warp-in never doubles the train entry of the same unit.
-                if changing.is_some()
+                if from == Offer::Changing
                     && offer(model, facts, |a| a.trains.contains(&product)).is_some()
                 {
                     continue;
@@ -1509,7 +1527,7 @@ fn made_entries(model: &HudModel, facts: &[SelectedFact], mut emit: impl FnMut(C
                 );
                 entry.lock = entry
                     .lock
-                    .or(changing)
+                    .or(from.lock())
                     .or_else(|| warp_lock(model, facts, product));
                 emit(entry);
             }
@@ -1529,14 +1547,14 @@ fn research_and_morph_entries(
     for option in &model.view.options {
         match option.subject {
             CommandSubject::Research(upgrade) => {
-                if let Some(changing) = offer(model, facts, |a| a.researches.contains(&upgrade)) {
+                if let Some(from) = offer(model, facts, |a| a.researches.contains(&upgrade)) {
                     let mut entry = option_entry(
                         model,
                         option,
                         CardAction::Research(upgrade),
                         CardLabel::Upgrade(upgrade),
                     );
-                    entry.lock = entry.lock.or(changing);
+                    entry.lock = entry.lock.or(from.lock());
                     emit(entry);
                 }
             }
@@ -1570,7 +1588,7 @@ fn morph_entry(
             entry.lock = larva_lock(model, facts, target);
         }
         emit(entry);
-    } else if let Some(changing) = offer(model, facts, |a| a.morphs.contains(&target)) {
+    } else if let Some(from) = offer(model, facts, |a| a.morphs.contains(&target)) {
         let label = if offer(model, facts, |a| a.hatching.contains(&target)).is_some() {
             hatch
         } else {
@@ -1582,7 +1600,7 @@ fn morph_entry(
             CardAction::Order(UnitOrder::Morph { into: target }),
             label,
         );
-        entry.lock = entry.lock.or(changing);
+        entry.lock = entry.lock.or(from.lock());
         // An automatic morph's switch rides on its entry's right click (plan
         // `2026-12-07-autocast-toggle` D-8).
         let key = AutocastKey::Morph { into: target };
