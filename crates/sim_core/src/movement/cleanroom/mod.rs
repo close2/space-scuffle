@@ -51,6 +51,7 @@ pub(crate) mod intent;
 pub mod locomotion;
 pub mod memory;
 pub mod neighbours;
+pub mod openings;
 pub mod orders;
 pub mod patience;
 mod place_count_table;

@@ -84,12 +84,15 @@ use std::collections::BTreeMap;
 
 use super::arcs::BlockedArc;
 use super::contact::{self, ContactBody, ContactParams, ContactTerrain};
-use super::fixed::{length, milli, mul_toward_zero, scale, shorter_than, CleanroomMathError};
+use super::fixed::{
+    length, milli, mul_toward_zero, normalize_or_fallback, scale, shorter_than, CleanroomMathError,
+};
 use super::give_way::{way_back, Asker, GiveWayParams, GiveWayPass, WayBack};
 use super::intent::{self, Engagement, SeekKey, SeekOutcome, SeekTarget, SeekUnit};
 use super::locomotion::{self as limits, Limits};
 use super::memory::{AssignedPlace, CleanroomMemory, CleanroomMode, GiveWay, Progress, Standing};
 use super::neighbours::NeighbourGrid;
+use super::openings::Duty;
 use super::orders::{self, Intent, WeaponBand, ARRIVAL_SPEED_PAD, PURSUIT_STOP, TRAVEL_STOP};
 use super::route::{
     GroupGoal, RouteAnswer, RouteBudget, RouteLayer, RouteMode, RouteQuery, ROUTE_BUDGET_POINTS,
@@ -235,6 +238,8 @@ pub(crate) struct CleanroomWorkspace {
     pending: Vec<(Decision, Option<CleanroomMemory>)>,
     errors: Vec<CleanroomError>,
     engagement: Engagement,
+    /// What the ranged units near a target do that are not in range yet, this tick.
+    ring_duties: BTreeMap<EntityId, Duty>,
     /// The bodies on Hold Position the routes lead round this tick, ascending id.
     holders: Vec<Holder>,
     /// This tick's number, for the embedded counts.
@@ -640,6 +645,7 @@ fn step_with(
     };
     ws.fresh.clear();
     if let Some(walls) = ws.walls.as_ref() {
+        ws.ring_duties = intent::ring_duties(world, snapshot, &classes, &walls.field)?;
         ws.fresh =
             orders::assign_travel(world, &walls.field, |w, id| spot_clearance(w, &classes, id))?;
     }
@@ -2334,7 +2340,9 @@ fn pursue(
             ..base
         }));
     }
-    approach(world, ws, unit, memory, (target, position, band), false)
+    // A ranged unit without an opening on its firing ring stands behind those that fire.
+    let stands = ws.ring_duties.get(&unit.body.id) == Some(&Duty::Stand);
+    approach(world, ws, unit, memory, (target, position, band), stands)
 }
 
 /// Route toward `target` (a ranged pursuit, or a melee unit queueing without a place). A target
@@ -2398,18 +2406,32 @@ fn approach(
             ..base
         }));
     }
-    let want = want_speed(unit, answer.remaining, stop)?;
+    let mut want = want_speed(unit, answer.remaining, stop)?;
+    let way = match ws.ring_duties.get(&unit.body.id) {
+        Some(Duty::Go(way)) if answer.mode == RouteMode::Straight => Some(way),
+        _ => None,
+    };
+    let (direction, remaining, goal) =
+        way.map_or((answer.direction, answer.remaining, position), |way| {
+            want = want.min(way.leg.max(LAST_STEP));
+            let offset = way.toward - unit.body.position;
+            (
+                normalize_or_fallback(offset, unit.body.id.0),
+                way.remaining,
+                way.place,
+            )
+        });
     let steer_unit = SteerUnit {
-        direction: answer.direction,
+        direction,
         want,
-        remaining: answer.remaining,
+        remaining,
         kind: TravelKind::Pursuit,
-        goal: position,
+        goal,
         target: Some(target),
         no_detour,
         ..steer_unit(unit)
     };
-    memory.intent_direction = answer.direction;
+    memory.intent_direction = direction;
     memory.want_speed = want;
     let heading = no_detour.then(|| heading_to(world, unit, target)).flatten();
     let queued = Plan {
