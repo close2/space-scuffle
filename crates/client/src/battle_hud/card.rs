@@ -20,6 +20,11 @@
 //! and arm a cast mode (plan `2026-11-10-spellcaster-mechanics` D-10). Energy and cooldown are
 //! locks, read from [`PlayerView::cast_states`], because they belong to the units, not to money.
 //!
+//! The units a selection of structures alone makes, by training or warp-in, lead its card, so
+//! a unit keeps its key when its structure morphs into one that attacks, casts or warps in. In
+//! a selection with a mobile unit they stand after that selection's commands, warp-ins where
+//! trains were.
+//!
 //! Cancel entries are outside the list: they take the card's last positions, from the end, so the
 //! key that trains in a finished structure never cancels an unfinished one. A foundation's Cancel
 //! comes first, then a morph's, then a channel's, so a lone one is always on the last position's
@@ -31,7 +36,7 @@
 //! `2026-12-01-death-spawns-and-hangar-commands` D-9). They too take their position's key.
 //!
 //! A selection holding a structure that can morph shows one entry per authored morph target
-//! after its train and research entries, priced at the morph's increment and locked by the
+//! after its train, warp-in and research entries, priced at the morph's increment and locked by the
 //! morph's missing structure, from [`PlayerView::options`]; a structure whose queue ends in a
 //! morph trains, researches and morphs nothing more, so it contributes none of those entries and
 //! shows a cancel entry instead (plan `2026-12-02-morphs-larva-warpin-power` WP3, D-6). Like
@@ -452,7 +457,10 @@ pub struct CommandCard {
 }
 
 impl CommandCard {
-    /// Returns to the root if the selection changed since this card last looked.
+    /// Catches the card up with the model and the page: back to the root if the player changed
+    /// the selection since this card last looked, then derived again if anything moved. A
+    /// selection that only lost members keeps the page while [`derive_card`] finds something
+    /// for it.
     ///
     /// The refresh and a key between two refreshes both come here, so a page a key opens for the
     /// new selection is not closed again by the refresh that follows.
@@ -460,7 +468,12 @@ impl CommandCard {
         if self.seen_selection != model.selection_changes() {
             self.seen_selection = model.selection_changes();
             self.page = CardPage::HOME;
+            self.derived_page = None;
+        }
+        if self.seen_refills != model.refills() || self.derived_page != Some(self.page) {
+            self.seen_refills = model.refills();
             derive_card(model, model.selected_facts(), self);
+            self.derived_page = Some(self.page);
         }
     }
 }
@@ -1106,6 +1119,16 @@ fn autocast_entry(model: &HudModel, facts: &[SelectedFact], key: AutocastKey) ->
 /// Calls `emit` with each root entry, in the order of the card's table.
 fn root_entries(model: &HudModel, facts: &[SelectedFact], mut emit: impl FnMut(CardEntry)) {
     let view = &model.view;
+    // What a selection of structures alone makes leads its card, so a unit keeps its key
+    // whatever its structure gains or loses by a morph (an attack, an ability, a morph back).
+    // With a mobile unit selected, that unit's commands keep the first keys instead.
+    let structures_alone = facts.iter().all(|fact| {
+        let archetype = model.catalog.archetype(fact.unit_type);
+        archetype.is_some_and(|archetype| archetype.structure)
+    });
+    if structures_alone {
+        made_entries(model, facts, &mut emit);
+    }
     // The A slot is shown when a member's settled stance has an A command (plan
     // `2026-11-24-attack-orders` D-4, B-174, B-186): Attack when one has `attack` (5.0.14's armed
     // units and stances, and the unburrowed Lurker), otherwise Scan Move, the face 5.0.14 puts
@@ -1197,7 +1220,10 @@ fn root_entries(model: &HudModel, facts: &[SelectedFact], mut emit: impl FnMut(C
     if let Some(entry) = creep_generation_entry(model, facts) {
         emit(entry);
     }
-    production_entries(model, facts, &mut emit);
+    if !structures_alone {
+        made_entries(model, facts, &mut emit);
+    }
+    research_and_morph_entries(model, facts, &mut emit);
     rally_entries(model, facts, &mut emit);
     structure_carrier_entries(model, facts, emit);
 }
@@ -1374,13 +1400,12 @@ fn cargo_stims(view: &PlayerView, id: EntityId) -> bool {
         .is_ok_and(|index| view.carriers[index].cargo_stim)
 }
 
-/// Calls `emit` with the train, research and morph entries of the selection's producing
-/// structures, from the view's priced and locked options.
-fn production_entries(model: &HudModel, facts: &[SelectedFact], mut emit: impl FnMut(CardEntry)) {
-    let view = &model.view;
-    // `options` sorts every train before every research and every research before every morph,
-    // and each list by catalog identity.
-    for option in &view.options {
+/// Calls `emit` with the units the selection's producing structures make, by training or by
+/// warp-in, from the view's priced and locked options. A structure that warps in what it trained
+/// before a morph lists the same units in the same order, so each keeps its position.
+fn made_entries(model: &HudModel, facts: &[SelectedFact], mut emit: impl FnMut(CardEntry)) {
+    // `options` sorts every train before every warp-in, and each list by catalog identity.
+    for option in &model.view.options {
         match option.subject {
             CommandSubject::Train(unit_type)
                 if producing(model, facts).any(|a| a.trains.contains(&unit_type)) =>
@@ -1392,17 +1417,6 @@ fn production_entries(model: &HudModel, facts: &[SelectedFact], mut emit: impl F
                     CardLabel::Unit(unit_type),
                 ));
             }
-            CommandSubject::Research(upgrade)
-                if producing(model, facts).any(|a| a.researches.contains(&upgrade)) =>
-            {
-                emit(option_entry(
-                    model,
-                    option,
-                    CardAction::Research(upgrade),
-                    CardLabel::Upgrade(upgrade),
-                ));
-            }
-            CommandSubject::Morph(target) => morph_entry(model, facts, option, target, &mut emit),
             // A warp-in arms its targeting mode; the gate is chosen by the simulation (plan
             // D-13). Locked while no selected gate is free.
             CommandSubject::Warp(product)
@@ -1419,6 +1433,32 @@ fn production_entries(model: &HudModel, facts: &[SelectedFact], mut emit: impl F
                 }
                 emit(entry);
             }
+            _ => {}
+        }
+    }
+}
+
+/// Calls `emit` with the research and morph entries of the selection, from the view's priced and
+/// locked options.
+fn research_and_morph_entries(
+    model: &HudModel,
+    facts: &[SelectedFact],
+    mut emit: impl FnMut(CardEntry),
+) {
+    // `options` sorts every research before every morph, and each list by catalog identity.
+    for option in &model.view.options {
+        match option.subject {
+            CommandSubject::Research(upgrade)
+                if producing(model, facts).any(|a| a.researches.contains(&upgrade)) =>
+            {
+                emit(option_entry(
+                    model,
+                    option,
+                    CardAction::Research(upgrade),
+                    CardLabel::Upgrade(upgrade),
+                ));
+            }
+            CommandSubject::Morph(target) => morph_entry(model, facts, option, target, &mut emit),
             _ => {}
         }
     }
@@ -1892,8 +1932,8 @@ fn settled_mode(model: &HudModel, fact: &SelectedFact) -> Option<u8> {
 
 /// Keeps [`CommandCard`] in step with the model and the page.
 ///
-/// A new selection, or the end of a placement, returns the card to its root. Re-derives only when
-/// the model was rewritten or the page moved.
+/// A selection the player changed, or the end of a placement, returns the card to its root.
+/// Re-derives only when the model was rewritten or the page moved.
 #[expect(
     clippy::needless_pass_by_value,
     reason = "Bevy passes system parameters by value"
@@ -1911,11 +1951,6 @@ pub fn refresh_command_card(
         card.page = CardPage::HOME;
     }
     card.follow_selection(&model);
-    if card.seen_refills != model.refills() || card.derived_page != Some(card.page) {
-        card.seen_refills = model.refills();
-        derive_card(&model, model.selected_facts(), card);
-        card.derived_page = Some(card.page);
-    }
 }
 
 #[cfg(test)]
