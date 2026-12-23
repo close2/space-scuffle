@@ -348,8 +348,8 @@ SuiteCatalog(
         // 11.7 GiB of anonymous plus shared memory at two threads on four CPUs, 10.9 GiB at one;
         // one test with its client child holds most of it.
         "client/smog_bouncing_bubbles_tests": (class: Gpu, test_threads: Some(2)),
-        // Concealment and stance looks (plan 2026-11-09-effect-visualization WP8): two parents,
-        // each a whole skirmish client in its child. One thread, as for the slice's effects.
+        // Concealment and stance looks (plan 2026-11-09-effect-visualization WP8): two parents
+        // and four children, each a whole skirmish client. One thread, as for the slice's effects.
         // Exclusive (B-394): on the b262-land merge gate (tree 1d28eb29) its 194 GPU children
         // waited 2,139 s for the GPU lock and it failed after 442 s on a loaded host; alone it
         // takes about 2 minutes (recorded median 124 s). Evidence: ~/scratch/logs/gate/5e9757b15ab249d9702a02bbd3c2b7a739398d17/package/lanes.tsv and the

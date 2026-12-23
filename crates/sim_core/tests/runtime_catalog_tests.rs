@@ -5832,7 +5832,7 @@ fn load_four_into_a_hall(
 
 /// Plan `2026-12-07-transport-unload-cadence` Amendment 1, P-A19 (charter §3.3, C6): the command
 /// hall's capacity is read from `structures.ron` at run time. An edited `max_cargo_count` of 3 on
-/// the first structure carrier loads in the same binary and refuses a fourth worker.
+/// the first structure carrier loads in the same binary and leaves a fourth worker out.
 #[test]
 fn an_edited_command_center_capacity_applies() -> TestResult {
     let bundle = Bundle::new("hall-capacity")?;
@@ -5848,17 +5848,10 @@ fn an_edited_command_center_capacity_applies() -> TestResult {
         load_four_into_a_hall(shipped)?,
         Ok(sim_core::economy::GameCommandReceipt::Accepted { recipients: 4 })
     );
-    let refused = load_four_into_a_hall(edited)?;
-    assert!(
-        matches!(
-            refused,
-            Err(sim_core::economy::GameCommandError::CarrierFull {
-                free: 3,
-                needed: 4,
-                ..
-            })
-        ),
-        "a fourth worker is refused: {refused:?}"
+    assert_eq!(
+        load_four_into_a_hall(edited)?,
+        Ok(sim_core::economy::GameCommandReceipt::Accepted { recipients: 3 }),
+        "a fourth worker is left out"
     );
     Ok(())
 }
