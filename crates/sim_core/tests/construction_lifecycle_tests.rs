@@ -364,6 +364,48 @@ fn a_blocked_site_waits_then_gives_up() -> TestResult {
     Err("order never ended".into())
 }
 
+#[test]
+fn a_dead_builder_reports_its_building_orders_once() -> TestResult {
+    let (mut world, worker, dome) = fixture()?;
+    let kind = builder_type(&world)?;
+    let idle_worker = world.spawn_unit(kind, ME, at(4, 30))?;
+    order(&mut world, ME, vec![worker], build(dome, 25, 12));
+    for site in [(30, 12), (25, 18)] {
+        let tick = Tick(world.current_tick);
+        world.step(&TickBundle {
+            tick,
+            commands: vec![PlayerCommand {
+                player_id: ME,
+                entities: vec![worker],
+                order: build(dome, site.0, site.1),
+                queue: true,
+            }],
+            state_checksum: None,
+        });
+    }
+    assert_eq!(world.entities[&worker].order_queue.len(), 3);
+    for dying in [worker, idle_worker] {
+        world.entities.get_mut(&dying).ok_or("no worker")?.hp = SimScalar::ZERO;
+    }
+    idle(&mut world, 1);
+    let events: Vec<_> = world.drain_task_events().collect();
+    assert_eq!(
+        events.len(),
+        1,
+        "one for the builder, none for the idle one"
+    );
+    assert_eq!((events[0].entity, events[0].owner), (worker, ME));
+    assert_eq!(events[0].kind, TaskEventKind::BuilderLost { further: 2 });
+    let first = events[0].build.ok_or("it names a site")?;
+    assert_eq!(
+        (first.structure, first.cell_x, first.cell_y),
+        (dome, 25, 12)
+    );
+    idle(&mut world, 1);
+    assert!(world.task_events().is_empty(), "reported once");
+    Ok(())
+}
+
 /// Whether `id`'s centre lies inside the cells of the structure `site`.
 fn is_inside(world: &SimWorld, id: EntityId, site: EntityId) -> Result<bool, Box<dyn Error>> {
     let (x, y) = world.map.world_to_cell(world.entities[&id].position)?;
