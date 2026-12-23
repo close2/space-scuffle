@@ -1,17 +1,24 @@
-//! Clearing a construction site: the owner's idle units walk off it, and the builder waits.
+//! Clearing a construction site: the owner's units leave it or stop beside it, and the builder waits.
 //!
 //! # Responsibility
 //! 1. **Asking.** A builder that has arrived at a site it can pay for asks every idle unit of its
 //!    owner that stands there to leave ([`SimWorld::clear_site`]). Each gets a `Move` to the
 //!    nearest free point just off the footprint ([`SimWorld::place_beside`]) and stands idle again
 //!    there. The outermost go first, so they take the nearest places and those behind them the next.
-//! 2. **Who is not asked.** A unit with an order of its own, one that holds its position, fights,
-//!    or cannot move in its stance, and every unit of another player. For these the builder waits.
-//! 3. **Patience.** The builder gives up after [`SITE_PATIENCE_TICKS`] ticks with a body standing on
-//!    the site. While all that is there is on its way, only one tick in [`PASSING_SHARE`] counts,
-//!    so passers-by do not use the patience up and an endless stream of them still ends the wait.
+//! 2. **No new arrivals.** While the builder waits, the site is ground where its owner's units do
+//!    not stop: a last `Move` or `AttackMove` that would end on it is given an end beside it once
+//!    the unit is within [`TURN_ASIDE_REACH`]. An idle unit that gave way from a place on the site
+//!    does not go back there, also once the building is laid.
+//! 3. **Who is not asked.** A unit with another order, one that fights, and every unit of another
+//!    player. For these the builder waits. One of its owner's own that holds its position or is
+//!    anchored in its stance stands there by the player's will: the order ends at once and says so
+//!    ([`TaskEventKind::SiteKept`]).
+//! 4. **Patience.** The builder gives up after [`SITE_PATIENCE_TICKS`] ticks with a body standing on
+//!    the site. While the site is getting free ([`SimWorld::is_getting_free`]) only one tick in
+//!    [`PASSING_SHARE`] counts, so a crowd has the time to leave and passers-by do not use the
+//!    patience up, and an endless stream of them still ends the wait.
 //!    An enemy body its owner cannot see always counts as standing: the wait tells nothing of it.
-//! 4. **Afterwards.** A builder whose order ends without a foundation leaves the site too, so it is
+//! 5. **Afterwards.** A builder whose order ends without a foundation leaves the site too, so it is
 //!    not in the way of the next try.
 //!
 //! # Units
@@ -20,9 +27,9 @@
 //! # Invariants
 //! - Integer only, and every choice is ordered by distance and then by entity id or by the fixed
 //!   order of the candidate points.
-//! - Nothing is remembered between ticks but the builder's `task.wait_ticks`.
+//! - Nothing is remembered between ticks but the builder's `task.wait_ticks` and the orders given.
 
-use crate::economy::{Footprint, TaskEventKind};
+use crate::economy::{Footprint, SiteKeeper, TaskEventKind};
 use crate::movement::geometry::ground_footprint_connected;
 use crate::{Entity, SimWorld, WeaponPhase};
 use sim_types::{EntityId, PlayerId, SimScalar, SimVec2, UnitOrder};
@@ -31,7 +38,7 @@ use sim_types::{EntityId, PlayerId, SimScalar, SimVec2, UnitOrder};
 /// itself off it, before giving the order up.
 const SITE_PATIENCE_TICKS: u16 = 50;
 
-/// One tick in this many counts against the patience while everything on the site is moving.
+/// One tick in this many counts against the patience while the site is getting free.
 const PASSING_SHARE: u32 = 8;
 
 /// World units per tick below which a body is not on its way: it stands or is held up by others.
@@ -40,6 +47,10 @@ pub(super) const HELD_UP_SPEED: SimScalar = SimScalar::from_raw(1 << 26);
 /// How far beyond touching the footprint a unit that leaves it goes, world units (1/8): more than
 /// a walk's end may fall short by.
 const CLEARANCE: SimScalar = SimScalar::from_raw(1 << 29);
+
+/// How near the footprint a unit whose order ends on it is given another end, world units: near
+/// enough that the site is most likely still wanted when it comes, far enough that it need not turn back.
+const TURN_ASIDE_REACH: SimScalar = SimScalar::from_raw(6 << 32);
 
 /// Rings of places around a site that are searched for a free one, half a world unit apart.
 const PLACE_RINGS: i32 = 5;
@@ -61,8 +72,8 @@ struct Occupant {
 
 impl SimWorld {
     /// Whether anything but `builder` itself, if it lays `from_centre`, stands on `site`. If so,
-    /// the owner's idle units there are sent off it and the tick is counted against the
-    /// builder's patience (module documentation).
+    /// the owner's units are sent off it and kept from stopping there, and the tick is counted
+    /// against the builder's patience, or the order ends at once (module documentation).
     pub(super) fn site_is_held(
         &mut self,
         builder: EntityId,
@@ -75,27 +86,62 @@ impl SimWorld {
             .filter(|body| !(from_centre && body.id == builder) && self.stands_on(body, site))
             .map(|body| body.id)
             .collect();
+        let Some(owner) = self.entities.get(&builder).map(|actor| actor.owner) else {
+            return !on_site.is_empty();
+        };
+        self.forget_places_on(owner, site);
         if on_site.is_empty() {
             return false;
         }
-        let passing = on_site.iter().all(|&id| self.is_passing(builder, id));
-        if let Some(owner) = self.entities.get(&builder).map(|actor| actor.owner) {
-            self.clear_site(owner, &on_site, site);
+        let keeper = on_site
+            .iter()
+            .filter_map(|id| self.entities.get(id))
+            .filter(|body| body.owner == owner)
+            .find_map(|body| self.keeps_its_place(body));
+        if let Some(keeper) = keeper {
+            self.give_up_site(builder, site, TaskEventKind::SiteKept(keeper));
+            return true;
         }
-        if !passing || self.current_tick.is_multiple_of(PASSING_SHARE) {
+        let getting_free = self.is_getting_free(owner, &on_site);
+        self.clear_site(owner, &on_site, site);
+        self.turn_aside(owner, site);
+        if !getting_free || self.current_tick.is_multiple_of(PASSING_SHARE) {
             self.wait_at_site(builder, site);
         }
         true
     }
 
-    /// Whether the owner of `builder` sees `body` moving on its way.
-    fn is_passing(&self, builder: EntityId, body: EntityId) -> bool {
-        let (Some(builder), Some(body)) = (self.entities.get(&builder), self.entities.get(&body))
-        else {
-            return false;
-        };
-        body.velocity.length_sq() >= HELD_UP_SPEED * HELD_UP_SPEED
-            && (body.owner == builder.owner || self.is_attacker_visible_to(builder.owner, body))
+    /// Why `body` stays where it is by its owner's will, if it does.
+    fn keeps_its_place(&self, body: &Entity) -> Option<SiteKeeper> {
+        if body.is_on_hold() {
+            return Some(SiteKeeper::OnHold);
+        }
+        let arch = self.catalog.get(body.unit_type_id).ok()?;
+        let mode = body.settled_mode(arch)?;
+        (mode.is_immobile || self.stance_cannot_move(body, arch)).then_some(if mode.burrowed {
+            SiteKeeper::Burrowed
+        } else {
+            SiteKeeper::Sieged
+        })
+    }
+
+    /// Whether some body of `on_site` is seen by `owner` to be on its way and none stands there
+    /// for good: `owner`'s own that are idle or on a walk wait for room in the crowd and will
+    /// leave, while one with other work, or any standing one of another player, will not.
+    fn is_getting_free(&self, owner: PlayerId, on_site: &[EntityId]) -> bool {
+        let mut any_moves = false;
+        for body in on_site.iter().filter_map(|id| self.entities.get(id)) {
+            let moves = body.velocity.length_sq() >= HELD_UP_SPEED * HELD_UP_SPEED
+                && (body.owner == owner || self.is_attacker_visible_to(owner, body));
+            let will_leave = body.owner == owner
+                && (self.may_be_sent_off(body)
+                    || matches!(body.order_queue.front(), Some(UnitOrder::Move { .. })));
+            if !moves && !will_leave {
+                return false;
+            }
+            any_moves |= moves;
+        }
+        any_moves
     }
 
     /// Counts one tick `id` waits for its site to clear, and gives the order up when that took
@@ -142,6 +188,57 @@ impl SimWorld {
             // One unit forms no route group, and `may_be_sent_off` is the admission of its move.
             if let (Some(target), Some(body)) = (target, self.entities.get_mut(&id)) {
                 body.commit_movement_order(target, false, false);
+            }
+        }
+    }
+
+    /// Lets `owner`'s units that gave way from a place on `site` stay where they are now: the
+    /// building takes that place.
+    fn forget_places_on(&mut self, owner: PlayerId, site: Footprint) {
+        let Self {
+            entities, catalog, ..
+        } = self;
+        for body in entities.values_mut().filter(|body| body.owner == owner) {
+            let on_site = body.cleanroom.give_way.post.is_some_and(|post| {
+                catalog.get(body.unit_type_id).is_ok_and(|arch| {
+                    let radius = body.locomotion(arch).terrain_radius;
+                    site.gap(post).is_some_and(|gap| gap < radius)
+                })
+            });
+            if on_site {
+                body.cleanroom.give_way.post = None;
+            }
+        }
+    }
+
+    /// Keeps `owner`'s units from stopping on `site`: those near it whose last order is a walk
+    /// that ends there go to a place beside it instead.
+    fn turn_aside(&mut self, owner: PlayerId, site: Footprint) {
+        let mut coming: Vec<(SimScalar, EntityId, bool)> = Vec::new();
+        for body in self.entities.values().filter(|body| body.owner == owner) {
+            let Ok(arch) = self.catalog.get(body.unit_type_id) else {
+                continue;
+            };
+            let radius = body.locomotion(arch).terrain_radius;
+            let on_site = |point| site.gap(point).is_some_and(|gap| gap < radius);
+            let Some((end, attack)) = last_walk(body) else {
+                continue;
+            };
+            let gap = site.gap(body.position);
+            let near = gap.filter(|&gap| gap <= TURN_ASIDE_REACH && on_site(end));
+            if let Some(gap) = near.filter(|_| body.is_alive() && !body.is_hidden()) {
+                coming.push((gap, body.id, attack));
+            }
+        }
+        coming.sort_unstable();
+        for (_, id, attack) in coming {
+            let target = self
+                .entities
+                .get(&id)
+                .and_then(|body| self.place_beside(body, site));
+            // The unit is on such an order already, so it may be given another of its kind.
+            if let (Some(target), Some(body)) = (target, self.entities.get_mut(&id)) {
+                body.commit_movement_order(target, attack, false);
             }
         }
     }
@@ -220,15 +317,15 @@ impl SimWorld {
                 if self.map.structures().contains_key(&other.id) {
                     return None;
                 }
-                let place = match other.order_queue.front() {
-                    Some(UnitOrder::Move { target }) => *target,
-                    _ => other.position,
-                };
+                let place = last_walk(other).map_or(other.position, |(end, _)| end);
                 if site.gap(place)? > reach {
                     return None;
                 }
                 let yields = self.may_be_sent_off(other);
-                (!yields || !self.stands_on(other, site)).then_some(Occupant {
+                // One that stands on the site or walks there is about to get a place of its own.
+                let leaves = (yields || last_walk(other).is_some())
+                    && site.gap(place)? < other.locomotion(arch).terrain_radius;
+                (!leaves).then_some(Occupant {
                     place,
                     radius: arch.collision_radius,
                     yields,
@@ -236,6 +333,26 @@ impl SimWorld {
             })
             .collect()
     }
+}
+
+/// Where the walk of `body` ends, world units, and whether it is an attack-move, if a walk that
+/// nothing interrupts is the last thing it has to do: its own spot in its group once it has one,
+/// else the point it was sent to.
+fn last_walk(body: &Entity) -> Option<(SimVec2, bool)> {
+    let (target, attack) = match body.order_queue.front()? {
+        UnitOrder::Move { target } => (*target, false),
+        UnitOrder::AttackMove { target } => (*target, true),
+        _ => return None,
+    };
+    let undisturbed = body.order_queue.len() == 1
+        && body.weapon_phase == WeaponPhase::Ready
+        && body.current_target.is_none();
+    let spot = body
+        .cleanroom
+        .travel
+        .filter(|travel| travel.ordinal == body.active_route_ordinal())
+        .map_or(target, |travel| travel.spot);
+    undisturbed.then_some((spot, attack))
 }
 
 /// How far `point` inside `site` is from its nearest side, world units; zero or less outside.
