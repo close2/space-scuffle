@@ -2,7 +2,7 @@
 //! 11 (c), 12 (a) and 13; plan `2026-12-19-lateral-acceleration-and-separation` T-5, T-6).
 //!
 //! # Responsibility
-//! Pins, through the public world API under `MovementPipeline::Cleanroom`:
+//! Pins, through the public world API:
 //! - B-92's friction circle: a walker's own velocity never changes across its last direction of
 //!   motion by more than its `lateral_acceleration` per tick, and the bound is inert where it
 //!   does not bind (an unbounded walker and one with a lateral rate above any change walk the
@@ -24,7 +24,6 @@
 //! - Orders go through `PlayerCommand` only; archetype data is edited only to compare a rule
 //!   with itself switched off.
 
-use sim_core::catalog::{ContactRules, MovementPipeline};
 use sim_core::{SimWorld, UnitArchetype};
 use sim_map::{CliffLevel, GameMap, MapCell};
 use sim_types::{
@@ -38,18 +37,10 @@ fn at(x: i32, y: i32) -> SimVec2 {
     SimVec2::new(SimScalar::from_i32(x), SimScalar::from_i32(y))
 }
 
-/// A flat 48 × 48 world under `Cleanroom`.
+/// A flat 48 × 48 world.
 fn world() -> TestResult<SimWorld> {
     let map = GameMap::new(48, 48, MapCell::default_ground(CliffLevel(0)))?;
-    let mut world = sim_fixtures::world(map, 0xC1EA_2006);
-    let rules = world.catalog.movement_rules();
-    world
-        .catalog
-        .set_movement_rules(rules.with_contact(ContactRules {
-            pipeline: MovementPipeline::Cleanroom,
-            ..rules.contact()
-        })?);
-    Ok(world)
+    Ok(sim_fixtures::world(map, 0xC1EA_2006))
 }
 
 /// The ground archetype of the catalog that walks at least 0.1 per tick (no larva-slow body) and
@@ -278,7 +269,7 @@ fn a_turn_before_move_walker_turns_in_place_before_it_steps() -> TestResult {
 fn big_bodies_take_the_gaps_their_terrain_radius_fits() -> TestResult {
     use sim_fixtures::harness::cleanroom::run_set;
     use sim_fixtures::harness::cleanroom::scenes::Params;
-    let options = sim_fixtures::harness::RunOptions::with_pipeline(MovementPipeline::Cleanroom)?;
+    let options = sim_fixtures::harness::RunOptions::default();
     let case = |gap: f64, big: &str| ("t_mixed", Params::none().num("gap", gap).text("big", big));
     let cases = [
         case(1.4, "hulk50"),
@@ -311,4 +302,46 @@ impl ToF64 for SimScalar {
     fn to_f64(self) -> f64 {
         self.raw() as f64 / 4_294_967_296.0
     }
+}
+
+/// A walker of slow deceleration finds a comrade standing on its goal and stops behind it: from
+/// its running speed it brakes like at any other stop, never by more than its deceleration a tick.
+#[test]
+fn a_walker_that_steering_stops_glides_to_rest() -> TestResult {
+    let mut world = world()?;
+    let walker = ground_walker(
+        &world,
+        |a| {
+            a.default_locomotion.deceleration
+                < a.default_locomotion.max_speed / SimScalar::from_i32(8)
+        },
+        |a| a.default_locomotion.deceleration,
+    )?;
+    let deceleration = walker.default_locomotion.deceleration;
+    let id = world.spawn_unit(walker.unit_type_id, PlayerId(0), at(8, 20))?;
+    world.spawn_unit(walker.unit_type_id, PlayerId(0), at(30, 20))?;
+    let mut speed = SimScalar::ZERO;
+    let mut fastest = SimScalar::ZERO;
+    for t in 0..400 {
+        let orders = if t == 0 {
+            vec![move_order(id, at(30, 20))]
+        } else {
+            Vec::new()
+        };
+        step(&mut world, t, orders);
+        let now = world
+            .entities
+            .get(&id)
+            .ok_or("walker")?
+            .own_velocity
+            .length();
+        // One part in a thousand for the square roots of the two speeds.
+        let most = deceleration + deceleration / SimScalar::from_i32(1000);
+        assert!(speed - now <= most, "tick {t}: {speed:?} to {now:?}");
+        speed = now;
+        fastest = fastest.max(now);
+    }
+    assert!(fastest > deceleration * SimScalar::from_i32(4), "it ran");
+    assert_eq!(speed, SimScalar::ZERO, "it came to rest");
+    Ok(())
 }

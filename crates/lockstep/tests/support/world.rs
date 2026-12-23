@@ -77,6 +77,7 @@ impl Shipped {
         let slots = [OpponentSlot {
             player_slot: slot,
             script: entry.ok_or("a script plays the loadout")?.path.clone(),
+            level: None,
         }];
         let loaded = load_opponents(&self.root, &slots, &players, &self.catalogs)?;
         let loaded = loaded.first().ok_or("one slot, one player")?;

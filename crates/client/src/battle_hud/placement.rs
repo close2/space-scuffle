@@ -21,6 +21,7 @@
 //! - The simulation is asked only when the site, the structure or the tick changed.
 //! - One ghost is spawned at startup, so previewing spawns and allocates nothing.
 
+use bevy::pbr::NotShadowCaster;
 use bevy::prelude::*;
 use sim_core::{SimWorld, UnitArchetype};
 use sim_types::{AbilityEffectSpec, PlaceStructureSpec, PlayerId, SiteRefusal, UnitTypeId};
@@ -38,7 +39,7 @@ const LEGAL_COLOR: Color = Color::srgba(0.25, 1.0, 0.45, 0.45);
 const REFUSED_COLOR: Color = Color::srgba(1.0, 0.2, 0.15, 0.45);
 
 /// Height above the ground in world units, which keeps the quad out of the terrain surface.
-const GHOST_GROUND_CLEARANCE: f32 = 0.08;
+pub(super) const GHOST_GROUND_CLEARANCE: f32 = 0.08;
 
 /// The site under the pointer while a structure is being placed.
 #[derive(Resource, Debug, Default)]
@@ -63,6 +64,7 @@ impl PlacementPreview {
 
 /// Marks the pooled ghost.
 #[derive(Component, Debug)]
+#[require(NotShadowCaster)]
 pub struct PlacementGhost;
 
 /// The ghost's two fixed materials.
@@ -72,6 +74,8 @@ pub struct PlacementGhostAssets {
     pub legal: Handle<StandardMaterial>,
     /// Shown on a site the player knows is refused.
     pub refused: Handle<StandardMaterial>,
+    /// The unit quad on the ground, scaled to a footprint; the planned sites share it.
+    pub mesh: Handle<Mesh>,
 }
 
 /// Spawns the hidden ghost: a unit quad, scaled to a footprint when shown.
@@ -91,10 +95,11 @@ pub fn setup_placement_ghost(
     let assets = PlacementGhostAssets {
         legal: material(LEGAL_COLOR),
         refused: material(REFUSED_COLOR),
+        mesh: meshes.add(Plane3d::new(Vec3::Y, Vec2::splat(0.5))),
     };
     commands.spawn((
         PlacementGhost,
-        Mesh3d(meshes.add(Plane3d::new(Vec3::Y, Vec2::splat(0.5)))),
+        Mesh3d(assets.mesh.clone()),
         MeshMaterial3d(assets.legal.clone()),
         Transform::default(),
         Visibility::Hidden,

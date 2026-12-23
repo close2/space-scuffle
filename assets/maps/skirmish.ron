@@ -1,0 +1,5 @@
+// What the skirmish setup screen preselects. `default_map` is one of the maps beside this file,
+// as a scenario names it, relative to the assets root; the other maps stay selectable.
+(
+    default_map: "maps/sunken_quarry.scmap.ron",
+)

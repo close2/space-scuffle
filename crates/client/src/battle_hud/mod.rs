@@ -9,15 +9,17 @@
 //!
 //! # How it fits
 //! ```text
-//! CollectIntent        battle_hud_system, battle_result_system, then lab_ui_system computes the
-//!                      world rectangle
+//! CollectIntent        battle_hud_system, battle_result_system, draw_match_notices, then
+//!                      lab_ui_system computes the world rectangle
 //!                      apply_hud_intent, before collect_pointer_intent
 //!                      collect_card_keys, after collect_key_intent
 //! PreparePresentation  sync_live_battle_system, refresh_hud_model, refresh_battle_fog,
 //!                      apply_battle_fog, refresh_hud_focus, collect_battle_feed,
-//!                      refresh_command_card, refresh_queue_panel, refresh_result_screen;
+//!                      refresh_command_card, refresh_queue_panel, refresh_result_screen,
+//!                      refresh_match_notices;
 //!                      sync_attack_snapshots after refresh_battle_fog
-//! Present              update_placement_preview, update_power_rings, update_zone_rings
+//! Present              update_placement_preview, update_planned_sites, update_power_rings,
+//!                      update_zone_rings
 //! ```
 //! `apply_battle_fog` alone also runs under `Sandbox`, where there is no fog, because a housed
 //! unit is hidden for every viewer (plan `2026-11-24-hidden-harvesters` Amendment 2, B-357).
@@ -43,9 +45,12 @@ pub mod card;
 pub mod catalog;
 pub mod feed;
 pub mod fog;
+pub mod idle_workers;
+pub mod match_notices;
 pub mod model;
 pub mod panels;
 pub mod placement;
+pub mod planned_sites;
 pub mod power_rings;
 pub mod queue;
 pub mod result;
@@ -83,10 +88,16 @@ pub struct HudGeometry {
     pub card_column: Option<egui::Rect>,
     /// The message feed floating above the command panel.
     pub feed: Option<egui::Rect>,
+    /// The framed block of dropped building orders, within `feed`.
+    pub dropped: Option<egui::Rect>,
+    /// The sign of a paused match.
+    pub paused: Option<egui::Rect>,
     /// The pause button of the resource bar.
     pub pause: Option<egui::Rect>,
     /// The button lowering the simulation speed.
     pub speed_down: Option<egui::Rect>,
+    /// The resource bar's button that leads to the next idle worker.
+    pub idle_workers: Option<egui::Rect>,
     /// The button raising the simulation speed.
     pub speed_up: Option<egui::Rect>,
     /// The button resetting a failed battle.
@@ -99,6 +110,8 @@ pub struct HudGeometry {
     pub queue: [Option<egui::Rect>; queue::QUEUE_ROWS],
     /// The button cancelling the selected foundation.
     pub queue_cancel: Option<egui::Rect>,
+    /// The notices of the stalemate and reveal rules ([`match_notices`]).
+    pub match_notices: Option<egui::Rect>,
     /// The note saying why the site under the pointer is refused.
     pub site_note: Option<egui::Rect>,
     /// The focused hangar unit's members line in the selection column (plan
@@ -124,6 +137,9 @@ pub struct HudGeometry {
     pub setup: Option<egui::Rect>,
     /// The button of the result window that leaves the game.
     pub exit: Option<egui::Rect>,
+    /// Whether the result window's buttons take input on this frame
+    /// ([`result::RESULT_INPUT_DELAY`]).
+    pub result_ready: bool,
     /// The resource bar's button that opens the match menu.
     pub menu: Option<egui::Rect>,
     /// The match menu ([`crate::skirmish::screen`]).
@@ -179,6 +195,7 @@ impl Plugin for BattleHudPlugin {
             .init_resource::<HudLayout>()
             .init_resource::<model::HudModel>()
             .init_resource::<feed::BattleFeed>()
+            .init_resource::<planned_sites::PlannedSiteMarkers>()
             .init_resource::<card::CommandCard>()
             .init_resource::<queue::QueuePanel>()
             .init_resource::<actions::HudIntent>()
@@ -190,6 +207,7 @@ impl Plugin for BattleHudPlugin {
                 placement::setup_placement_ghost.run_if(resource_equals(BattleProfile::Player)),
             )
             .init_resource::<result::ResultScreen>()
+            .init_resource::<match_notices::MatchNotices>()
             .add_systems(
                 Update,
                 (
@@ -199,6 +217,11 @@ impl Plugin for BattleHudPlugin {
                     actions::apply_hud_intent
                         .after(panels::battle_hud_system)
                         .before(collect_pointer_intent)
+                        .in_set(BattleSet::CollectIntent),
+                    idle_workers::select_idle_worker
+                        .after(actions::apply_hud_intent)
+                        .after(collect_key_intent)
+                        .before(actions::collect_card_keys)
                         .in_set(BattleSet::CollectIntent),
                     actions::collect_card_keys
                         .after(collect_key_intent)
@@ -219,6 +242,7 @@ impl Plugin for BattleHudPlugin {
                         .after(crate::fog_of_war::refresh_fog_field)
                         .in_set(BattleSet::PreparePresentation),
                     placement::update_placement_preview.in_set(BattleSet::Present),
+                    planned_sites::update_planned_sites.in_set(BattleSet::Present),
                     power_rings::update_power_rings.in_set(BattleSet::Present),
                     zone_rings::update_zone_rings.in_set(BattleSet::Present),
                 )
@@ -243,6 +267,13 @@ impl Plugin for BattleHudPlugin {
                         .before(crate::lab_ui_system)
                         .in_set(BattleSet::CollectIntent),
                     result::refresh_result_screen
+                        .after(model::refresh_hud_model)
+                        .in_set(BattleSet::PreparePresentation),
+                    match_notices::draw_match_notices
+                        .after(panels::battle_hud_system)
+                        .before(crate::lab_ui_system)
+                        .in_set(BattleSet::CollectIntent),
+                    match_notices::refresh_match_notices
                         .after(model::refresh_hud_model)
                         .in_set(BattleSet::PreparePresentation),
                 )

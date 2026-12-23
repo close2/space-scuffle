@@ -47,12 +47,16 @@ use crate::SimWorld;
 use sim_map::{watchtower_source, CellFlags, VisionSource};
 use sim_types::{EntityId, PerPlayer, PlayerId, PlayerSlot, SimScalar, SimVec2, VisibilityState};
 
+/// [`AppliedSight::slot`] of a structure's reveal to player slot 0; the other players' follow.
+const FIRST_REVEAL_SLOT: u8 = 2;
+
 /// One sight source already counted into a player's vision map.
 #[derive(Clone, Copy)]
 struct AppliedSight {
     id: EntityId,
     /// Which of the entity's sources: 0 its own sight, 1 its zone's reveal (plan
-    /// `2026-12-08-liberator-defender-viking-landing` D-3). Lists sort by `(id, slot)`.
+    /// `2026-12-08-liberator-defender-viking-landing` D-3), and from [`FIRST_REVEAL_SLOT`] on the
+    /// reveal of a structure to each player slot. Lists sort by `(id, slot)`.
     slot: u8,
     owner: PlayerSlot,
     source: VisionSource,
@@ -197,6 +201,7 @@ impl SimWorld {
                         },
                     });
                 }
+                self.collect_reveal(entity, sights);
             }
         }
         // Towers take the top of the ID range, in ascending order to keep the list sorted.
@@ -212,6 +217,35 @@ impl SimWorld {
                 slot: 0,
                 owner,
                 source: watchtower_source(tower),
+            });
+        }
+    }
+
+    /// Lists the sources that show the placed structure `entity` of a revealed player to every
+    /// other player ([`crate::match_state`]): one each, over the structure's own cells, seen as
+    /// from the air. It detects them too, so nothing can cloak a revealed structure.
+    fn collect_reveal(&self, entity: &crate::Entity, sights: &mut Vec<AppliedSight>) {
+        if !self.match_state.is_revealed(entity.owner) {
+            return;
+        }
+        let Some(placed) = self.map.structures().get(&entity.id) else {
+            return;
+        };
+        let radius = SimScalar::from_num(placed.width.max(placed.height)) / 2;
+        for (viewer, slot) in PlayerSlot::ALL.into_iter().zip(FIRST_REVEAL_SLOT..) {
+            if viewer.id() == entity.owner {
+                continue;
+            }
+            sights.push(AppliedSight {
+                id: entity.id,
+                slot,
+                owner: viewer,
+                source: VisionSource {
+                    pos: entity.position,
+                    mover_type: sim_types::MoverType::Air,
+                    sight_radius: radius,
+                    detection_radius: radius,
+                },
             });
         }
     }
@@ -469,7 +503,6 @@ impl SimWorld {
                         if blocks && !self.known_blocked_cells[p][idx] {
                             self.known_blocked_cells[p][idx] = true;
                             self.vision.known_blocked_lists[p].push(idx);
-                            self.movement.recheck_routes[p] = true;
                         }
                     }
                 }
@@ -480,7 +513,7 @@ impl SimWorld {
 
     /// Forgets player `p`'s remembered cells that it sees again without what made them
     /// remembered: a blocked cell with no ground-blocking structure (none, or an open
-    /// footprint), which makes `p`'s routes recheck, and an unbuildable cell with no structure.
+    /// footprint), and an unbuildable cell with no structure.
     fn forget_stale_known_cells(&mut self, p: PlayerSlot, width: usize) {
         let cell_of = |idx: usize| {
             u32::try_from(idx % width)
@@ -499,7 +532,6 @@ impl SimWorld {
                     .is_ok_and(|c| !self.map.structure_blocks_cell(c));
             if stale {
                 self.known_blocked_cells[p][idx] = false;
-                self.movement.recheck_routes[p] = true;
             }
             !stale
         });

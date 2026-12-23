@@ -17,7 +17,7 @@
 //! `skirmish_match_tests.rs` fails if it does.
 //!
 //! # What it may write
-//! Input events only: `CursorMoved`, `MouseButtonInput`, `MouseWheel` and `KeyboardInput`, at
+//! Input events only: `CursorMoved`, `MouseButtonInput` and `KeyboardInput`, at
 //! most one per frame, a pointer event also as its `WindowEvent` copy, as winit sends it. The one
 //! exception is a click on an egui widget, whose press and release share one frame (see
 //! [`Pilot::click_widget`]). With a cursor move it also records the cursor on the `Window`, as a
@@ -44,7 +44,7 @@ use std::fmt::Write as _;
 use std::time::Duration;
 
 use bevy::input::keyboard::{Key, KeyboardInput, NativeKey};
-use bevy::input::mouse::{MouseButtonInput, MouseScrollUnit, MouseWheel};
+use bevy::input::mouse::MouseButtonInput;
 use bevy::input::ButtonState;
 use bevy::prelude::*;
 use bevy::window::{PrimaryWindow, WindowEvent};
@@ -110,9 +110,6 @@ const MARCH_SHORTFALL: f32 = 6.0;
 
 /// Ticks without a visible enemy after which the pilot repeats its attack-move.
 const REISSUE_TICKS: u32 = 250;
-
-/// Wheel steps the pilot may take to fit its base on screen.
-const MAX_ZOOM_STEPS: u32 = 20;
 
 /// Padding of the selection box around the army, in egui points.
 const BOX_PADDING: f32 = 24.0;
@@ -197,13 +194,10 @@ enum Step {
     /// A click on an egui widget: the press and the release in one frame.
     WidgetClick(MouseButton),
     Key(KeyCode, ButtonState),
-    /// Wheel lines; negative zooms out.
-    Scroll(f32),
     Wait(u32),
 }
 
-/// One input event the pilot sends, in window coordinates (logical pixels) for the cursor and in
-/// wheel lines for the scroll.
+/// One input event the pilot sends, the cursor in window coordinates (logical pixels).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Input {
     /// The cursor moves to this window position.
@@ -212,8 +206,6 @@ pub enum Input {
     Mouse(MouseButton, ButtonState),
     /// A key changes state.
     Key(KeyCode, ButtonState),
-    /// The wheel turns this many lines; negative zooms out.
-    Scroll(f32),
 }
 
 /// What [`ClockWatch::observe`] concludes from one frame.
@@ -299,8 +291,6 @@ pub struct Pilot {
     trying: Option<Vec2>,
     /// The enemy dome the army was last sent against.
     target: Option<EntityId>,
-    /// Wheel steps taken to fit the base on screen.
-    zoom_steps: u32,
     /// Clicks on the speed button so far.
     speed_clicks: u32,
     /// Tick of the last attack-move.
@@ -332,7 +322,6 @@ impl Pilot {
             sites: VecDeque::new(),
             trying: None,
             target: None,
-            zoom_steps: 0,
             speed_clicks: 0,
             last_order_tick: 0,
             march_target: None,
@@ -395,7 +384,6 @@ impl Pilot {
                 Input::Mouse(button, ButtonState::Released),
             ],
             Some(Step::Key(key, state)) => vec![Input::Key(key, state)],
-            Some(Step::Scroll(lines)) => vec![Input::Scroll(lines)],
             Some(Step::Wait(frames)) if frames > 1 => {
                 self.script.push_front(Step::Wait(frames - 1));
                 Vec::new()
@@ -599,7 +587,6 @@ impl Screen<'_, '_> {
 /// Sends the next scripted event, or plans the next one.
 #[expect(
     clippy::needless_pass_by_value,
-    clippy::too_many_arguments,
     reason = "Bevy passes system parameters by value"
 )]
 fn fly(
@@ -609,7 +596,6 @@ fn fly(
     mut cursor: EventWriter<'_, CursorMoved>,
     mut buttons: EventWriter<'_, MouseButtonInput>,
     mut keys: EventWriter<'_, KeyboardInput>,
-    mut wheel: EventWriter<'_, MouseWheel>,
     mut window_events: EventWriter<'_, WindowEvent>,
 ) {
     let tick = screen.tick();
@@ -634,17 +620,12 @@ fn fly(
             &mut cursor,
             &mut buttons,
             &mut keys,
-            &mut wheel,
             &mut window_events,
         );
     }
 }
 
 /// Sends one input event to `window` as winit delivers it.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "one writer per input event type, as `fly` holds them"
-)]
 fn send_input(
     input: Input,
     window: Entity,
@@ -652,7 +633,6 @@ fn send_input(
     cursor: &mut EventWriter<'_, CursorMoved>,
     buttons: &mut EventWriter<'_, MouseButtonInput>,
     keys: &mut EventWriter<'_, KeyboardInput>,
-    wheel: &mut EventWriter<'_, MouseWheel>,
     window_events: &mut EventWriter<'_, WindowEvent>,
 ) {
     match input {
@@ -682,14 +662,6 @@ fn send_input(
                 logical_key: Key::Unidentified(NativeKey::Unidentified),
                 state,
                 repeat: false,
-                window,
-            });
-        }
-        Input::Scroll(lines) => {
-            wheel.send(MouseWheel {
-                unit: MouseScrollUnit::Line,
-                x: 0.0,
-                y: lines,
                 window,
             });
         }
@@ -727,7 +699,7 @@ fn plan(pilot: &mut Pilot, screen: &Screen<'_, '_>) {
                 .collect();
             minerals.sort_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)));
             let workers = screen.workers();
-            // Zoom out until every worker and the minerals they will mine are in view.
+            // A match keeps its opening distance, so the base must be in view as it starts.
             let in_view = workers.iter().all(|w| screen.on_screen(w.at).is_some())
                 && minerals.iter().take(workers.len()).all(|(index, _)| {
                     screen
@@ -735,19 +707,7 @@ fn plan(pilot: &mut Pilot, screen: &Screen<'_, '_>) {
                         .and_then(|at| screen.on_screen(at))
                         .is_some()
                 });
-            if !in_view {
-                assert!(
-                    pilot.zoom_steps < MAX_ZOOM_STEPS,
-                    "the base does not fit on screen\n{}",
-                    pilot.log
-                );
-                pilot.zoom_steps += 1;
-                let world = screen.ui.world.expect("a battle is on screen");
-                pilot.script.push_back(Step::Cursor(centre(world)));
-                pilot.script.push_back(Step::Scroll(-1.0));
-                pilot.script.push_back(Step::Wait(2));
-                return;
-            }
+            assert!(in_view, "the base does not fit on screen\n{}", pilot.log);
             pilot.free_minerals = minerals.into_iter().map(|(index, _)| index).collect();
             pilot.to_mine = workers.iter().map(|w| w.id).collect();
             pilot.builder = pilot.to_mine.first().copied();

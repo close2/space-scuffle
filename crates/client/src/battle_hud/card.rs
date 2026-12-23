@@ -20,13 +20,23 @@
 //! and arm a cast mode (plan `2026-11-10-spellcaster-mechanics` D-10). Energy and cooldown are
 //! locks, read from [`PlayerView::cast_states`], because they belong to the units, not to money.
 //!
-//! A selection holding a hangar unit shows its three hangar entries after Unload and Cancel Build:
+//! The units a selection of structures alone makes, by training or warp-in, lead its card, so
+//! a unit keeps its key when its structure morphs into one that attacks, casts or warps in. In
+//! a selection with a mobile unit they stand after that selection's commands, warp-ins where
+//! trains were.
+//!
+//! Cancel entries are outside the list: they take the card's last positions, from the end, so the
+//! key that trains in a finished structure never cancels an unfinished one. A foundation's Cancel
+//! comes first, then a morph's, then a channel's, so a lone one is always on the last position's
+//! key. On a paged card they end before [`More`](CardAction::NextPage).
+//!
+//! A selection holding a hangar unit shows its three hangar entries after Unload:
 //! build one member at every selected hangar unit, cancel the newest build of one, and switch
 //! automatic builds, read from [`PlayerView::hangars`] (plan
 //! `2026-12-01-death-spawns-and-hangar-commands` D-9). They too take their position's key.
 //!
 //! A selection holding a structure that can morph shows one entry per authored morph target
-//! after its train and research entries, priced at the morph's increment and locked by the
+//! after its train, warp-in and research entries, priced at the morph's increment and locked by the
 //! morph's missing structure, from [`PlayerView::options`]; a structure whose queue ends in a
 //! morph trains, researches and morphs nothing more, so it contributes none of those entries and
 //! shows a cancel entry instead (plan `2026-12-02-morphs-larva-warpin-power` WP3, D-6). Like
@@ -97,6 +107,9 @@ const MORE_POSITION: usize = PAGED_ENTRIES;
 
 /// Position of the entry that goes back, on every paged card.
 const BACK_POSITION: usize = PAGED_ENTRIES + 1;
+
+/// Cancel entries a card can show at once: a foundation's, a morph's and a channel's.
+const CANCEL_ENTRIES: usize = 3;
 
 /// Number of fixed entries: Stop and Hold.
 pub const FIXED_SLOTS: usize = 2;
@@ -417,6 +430,10 @@ pub struct SlotText {
     pub caption: String,
     /// The reason it is locked, otherwise its price. Empty when it has neither.
     pub tooltip: String,
+    /// The price in minerals, as drawn on the button. Empty without a price.
+    pub minerals: String,
+    /// The price in gas, as drawn on the button. Empty without a price.
+    pub gas: String,
 }
 
 /// The card on show.
@@ -440,7 +457,10 @@ pub struct CommandCard {
 }
 
 impl CommandCard {
-    /// Returns to the root if the selection changed since this card last looked.
+    /// Catches the card up with the model and the page: back to the root if the player changed
+    /// the selection since this card last looked, then derived again if anything moved. A
+    /// selection that only lost members keeps the page while [`derive_card`] finds something
+    /// for it.
     ///
     /// The refresh and a key between two refreshes both come here, so a page a key opens for the
     /// new selection is not closed again by the refresh that follows.
@@ -448,7 +468,12 @@ impl CommandCard {
         if self.seen_selection != model.selection_changes() {
             self.seen_selection = model.selection_changes();
             self.page = CardPage::HOME;
+            self.derived_page = None;
+        }
+        if self.seen_refills != model.refills() || self.derived_page != Some(self.page) {
+            self.seen_refills = model.refills();
             derive_card(model, model.selected_facts(), self);
+            self.derived_page = Some(self.page);
         }
     }
 }
@@ -1094,6 +1119,16 @@ fn autocast_entry(model: &HudModel, facts: &[SelectedFact], key: AutocastKey) ->
 /// Calls `emit` with each root entry, in the order of the card's table.
 fn root_entries(model: &HudModel, facts: &[SelectedFact], mut emit: impl FnMut(CardEntry)) {
     let view = &model.view;
+    // What a selection of structures alone makes leads its card, so a unit keeps its key
+    // whatever its structure gains or loses by a morph (an attack, an ability, a morph back).
+    // With a mobile unit selected, that unit's commands keep the first keys instead.
+    let structures_alone = facts.iter().all(|fact| {
+        let archetype = model.catalog.archetype(fact.unit_type);
+        archetype.is_some_and(|archetype| archetype.structure)
+    });
+    if structures_alone {
+        made_entries(model, facts, &mut emit);
+    }
     // The A slot is shown when a member's settled stance has an A command (plan
     // `2026-11-24-attack-orders` D-4, B-174, B-186): Attack when one has `attack` (5.0.14's armed
     // units and stances, and the unburrowed Lurker), otherwise Scan Move, the face 5.0.14 puts
@@ -1181,12 +1216,14 @@ fn root_entries(model: &HudModel, facts: &[SelectedFact], mut emit: impl FnMut(C
             CardLabel::Unload,
         ));
     }
-    cancel_entries(model, facts, &mut emit);
     hangar_entries(model, facts, &mut emit);
     if let Some(entry) = creep_generation_entry(model, facts) {
         emit(entry);
     }
-    production_entries(model, facts, &mut emit);
+    if !structures_alone {
+        made_entries(model, facts, &mut emit);
+    }
+    research_and_morph_entries(model, facts, &mut emit);
     rally_entries(model, facts, &mut emit);
     structure_carrier_entries(model, facts, emit);
 }
@@ -1209,41 +1246,37 @@ fn merge_entry(model: &HudModel, facts: &[SelectedFact]) -> Option<CardEntry> {
     Some(CardEntry::free(action, CardLabel::Merge))
 }
 
-/// Calls `emit` with the selection's Cancel entries: a foundation's Cancel, a morph's, and a
-/// cancelable channel's.
-fn cancel_entries(model: &HudModel, facts: &[SelectedFact], emit: &mut impl FnMut(CardEntry)) {
+/// The selection's Cancel entries, which the card places from its last position backwards: a
+/// foundation's Cancel, a morph's, and a cancelable channel's.
+fn cancel_entries(model: &HudModel, facts: &[SelectedFact]) -> [Option<CardEntry>; CANCEL_ENTRIES] {
     let view = &model.view;
+    let cancel = |order, label| CardEntry::free(CardAction::Order(order), label);
     // A foundation its row makes uncancelable (plan `2026-12-09-nydus-network` D-8, 5.0.14
     // `Cancelable 0`) offers no Cancel, as the simulation refuses it (`NotCancelable`).
-    if facts.iter().any(|fact| {
-        fact.foundation
-            && model
-                .catalog
-                .archetype(fact.unit_type)
-                .is_some_and(|archetype| archetype.cancelable)
-    }) {
-        emit(CardEntry::free(
-            CardAction::Order(UnitOrder::CancelConstruction),
-            CardLabel::CancelBuild,
-        ));
-    }
-    if facts.iter().any(|fact| morphing(view, fact.id)) {
-        emit(CardEntry::free(
-            CardAction::Order(UnitOrder::CancelMorph),
-            CardLabel::CancelMorph,
-        ));
-    }
+    let foundation = facts
+        .iter()
+        .any(|fact| {
+            fact.foundation
+                && model
+                    .catalog
+                    .archetype(fact.unit_type)
+                    .is_some_and(|archetype| archetype.cancelable)
+        })
+        .then(|| cancel(UnitOrder::CancelConstruction, CardLabel::CancelBuild));
+    let morph = facts
+        .iter()
+        .any(|fact| morphing(view, fact.id))
+        .then(|| cancel(UnitOrder::CancelMorph, CardLabel::CancelMorph));
     // Plan `2026-12-08-control-spells` D-10: Cancel while a selected unit channels a cancelable
     // ability, read from the view the simulation admits by (`ChannelStateView::cancelable`).
-    if facts.iter().any(|fact| {
-        view.channel_state(fact.id)
-            .is_some_and(|channel| channel.cancelable)
-    }) {
-        emit(CardEntry::free(
-            CardAction::Order(UnitOrder::CancelChannel),
-            CardLabel::CancelChannel,
-        ));
-    }
+    let channel = facts
+        .iter()
+        .any(|fact| {
+            view.channel_state(fact.id)
+                .is_some_and(|channel| channel.cancelable)
+        })
+        .then(|| cancel(UnitOrder::CancelChannel, CardLabel::CancelChannel));
+    [foundation, morph, channel]
 }
 
 /// Whether the selected `fact`'s card unload is the targeted Unload All At (`targeted`) or the
@@ -1367,13 +1400,12 @@ fn cargo_stims(view: &PlayerView, id: EntityId) -> bool {
         .is_ok_and(|index| view.carriers[index].cargo_stim)
 }
 
-/// Calls `emit` with the train, research and morph entries of the selection's producing
-/// structures, from the view's priced and locked options.
-fn production_entries(model: &HudModel, facts: &[SelectedFact], mut emit: impl FnMut(CardEntry)) {
-    let view = &model.view;
-    // `options` sorts every train before every research and every research before every morph,
-    // and each list by catalog identity.
-    for option in &view.options {
+/// Calls `emit` with the units the selection's producing structures make, by training or by
+/// warp-in, from the view's priced and locked options. A structure that warps in what it trained
+/// before a morph lists the same units in the same order, so each keeps its position.
+fn made_entries(model: &HudModel, facts: &[SelectedFact], mut emit: impl FnMut(CardEntry)) {
+    // `options` sorts every train before every warp-in, and each list by catalog identity.
+    for option in &model.view.options {
         match option.subject {
             CommandSubject::Train(unit_type)
                 if producing(model, facts).any(|a| a.trains.contains(&unit_type)) =>
@@ -1385,17 +1417,6 @@ fn production_entries(model: &HudModel, facts: &[SelectedFact], mut emit: impl F
                     CardLabel::Unit(unit_type),
                 ));
             }
-            CommandSubject::Research(upgrade)
-                if producing(model, facts).any(|a| a.researches.contains(&upgrade)) =>
-            {
-                emit(option_entry(
-                    model,
-                    option,
-                    CardAction::Research(upgrade),
-                    CardLabel::Upgrade(upgrade),
-                ));
-            }
-            CommandSubject::Morph(target) => morph_entry(model, facts, option, target, &mut emit),
             // A warp-in arms its targeting mode; the gate is chosen by the simulation (plan
             // D-13). Locked while no selected gate is free.
             CommandSubject::Warp(product)
@@ -1412,6 +1433,32 @@ fn production_entries(model: &HudModel, facts: &[SelectedFact], mut emit: impl F
                 }
                 emit(entry);
             }
+            _ => {}
+        }
+    }
+}
+
+/// Calls `emit` with the research and morph entries of the selection, from the view's priced and
+/// locked options.
+fn research_and_morph_entries(
+    model: &HudModel,
+    facts: &[SelectedFact],
+    mut emit: impl FnMut(CardEntry),
+) {
+    // `options` sorts every research before every morph, and each list by catalog identity.
+    for option in &model.view.options {
+        match option.subject {
+            CommandSubject::Research(upgrade)
+                if producing(model, facts).any(|a| a.researches.contains(&upgrade)) =>
+            {
+                emit(option_entry(
+                    model,
+                    option,
+                    CardAction::Research(upgrade),
+                    CardLabel::Upgrade(upgrade),
+                ));
+            }
+            CommandSubject::Morph(target) => morph_entry(model, facts, option, target, &mut emit),
             _ => {}
         }
     }
@@ -1463,18 +1510,20 @@ fn morph_entry(
     }
 }
 
-/// Calls `emit` with one rally entry per slot index of the selected completed structures' rally
-/// abilities (plan `2026-11-25-rallies` D-8), after every other root entry, so the entries take
+/// Calls `emit` with one rally entry per slot index of the selected structures' rally
+/// abilities, foundations among them (5.0.14 rallies a building under construction) (plan `2026-11-25-rallies` D-8), after every other root entry, so the entries take
 /// the positions, and so the keys, that follow (S-rally-keys: Q0115 (a), sanctioned in Q0052).
 /// Each entry is named by the first selected structure that has the slot, and arms
 /// [`CommandMode::Rally`].
 fn rally_entries(model: &HudModel, facts: &[SelectedFact], mut emit: impl FnMut(CardEntry)) {
-    let slots = completed(model, facts)
+    let slots = facts
+        .iter()
+        .filter_map(|fact| model.catalog.archetype(fact.unit_type))
         .map(|archetype| archetype.rally_labels.len())
         .max()
         .unwrap_or(0);
     for slot in (0..slots).filter_map(|slot| u8::try_from(slot).ok()) {
-        let named = facts.iter().filter(|fact| !fact.foundation).find(|fact| {
+        let named = facts.iter().find(|fact| {
             model
                 .catalog
                 .archetype(fact.unit_type)
@@ -1626,6 +1675,12 @@ fn write_price(tooltip: &mut String, price: CardPrice) {
 fn write_text(text: &mut SlotText, slot: &CardSlot, model: &HudModel) {
     text.caption.clear();
     text.tooltip.clear();
+    text.minerals.clear();
+    text.gas.clear();
+    if let Some(price) = slot.price {
+        let _ = write!(text.minerals, "{}", price.minerals);
+        let _ = write!(text.gas, "{}", price.gas);
+    }
     // A hangar build names its member by the catalog: "Build <member>"; a morph its target:
     // "Morph into <target>"; a warp-in its unit: "Warp in <unit>". A larva product is named
     // alone, with the count when an egg makes several: "<product> ×2".
@@ -1672,7 +1727,7 @@ fn write_text(text: &mut SlotText, slot: &CardSlot, model: &HudModel) {
 
 /// The identity a slot makes or names, if it is a product entry (a unit to train or raise, a
 /// morph, a warp-in, a hatch or a hangar build).
-const fn product_of(label: CardLabel) -> Option<UnitTypeId> {
+pub(super) const fn product_of(label: CardLabel) -> Option<UnitTypeId> {
     match label {
         CardLabel::Unit(unit_type)
         | CardLabel::Morph(unit_type)
@@ -1745,14 +1800,21 @@ pub fn derive_card(model: &HudModel, facts: &[SelectedFact], card: &mut CommandC
         }
     };
 
+    let cancels = if building {
+        [None, None, None]
+    } else {
+        cancel_entries(model, facts)
+    };
+    let reserved = cancels.iter().flatten().count();
     let mut total = 0_usize;
     visit(&mut |_| total += 1);
-    let paged = building || total > COMMAND_CARD_SLOTS;
-    let capacity = if paged {
+    let paged = building || total + reserved > COMMAND_CARD_SLOTS;
+    let span = if paged {
         PAGED_ENTRIES
     } else {
         COMMAND_CARD_SLOTS
     };
+    let capacity = span - reserved;
     let last_page = total.saturating_sub(1) / capacity;
     let page = usize::from(card.page.index()).min(last_page);
     card.page = card.page.with_index(u8::try_from(page).unwrap_or(u8::MAX));
@@ -1774,6 +1836,9 @@ pub fn derive_card(model: &HudModel, facts: &[SelectedFact], card: &mut CommandC
     let placed = total.saturating_sub(first).min(capacity);
     let positions = card.slots.iter_mut().zip(&mut card.text);
     for (position, (stored, text)) in positions.enumerate().skip(placed) {
+        if (capacity..span).contains(&position) {
+            continue;
+        }
         let control = if !paged {
             None
         } else if position == MORE_POSITION && page < last_page {
@@ -1785,6 +1850,15 @@ pub fn derive_card(model: &HudModel, facts: &[SelectedFact], card: &mut CommandC
         };
         let slot = control.map(|entry| filled(entry, COMMAND_CARD_KEYS[position]));
         store(stored, text, slot, model);
+    }
+    for (position, entry) in (capacity..span).rev().zip(cancels.into_iter().flatten()) {
+        let slot = filled(entry, COMMAND_CARD_KEYS[position]);
+        store(
+            &mut card.slots[position],
+            &mut card.text[position],
+            Some(slot),
+            model,
+        );
     }
     derive_fixed(model, facts, card);
 }
@@ -1858,8 +1932,8 @@ fn settled_mode(model: &HudModel, fact: &SelectedFact) -> Option<u8> {
 
 /// Keeps [`CommandCard`] in step with the model and the page.
 ///
-/// A new selection, or the end of a placement, returns the card to its root. Re-derives only when
-/// the model was rewritten or the page moved.
+/// A selection the player changed, or the end of a placement, returns the card to its root.
+/// Re-derives only when the model was rewritten or the page moved.
 #[expect(
     clippy::needless_pass_by_value,
     reason = "Bevy passes system parameters by value"
@@ -1877,11 +1951,6 @@ pub fn refresh_command_card(
         card.page = CardPage::HOME;
     }
     card.follow_selection(&model);
-    if card.seen_refills != model.refills() || card.derived_page != Some(card.page) {
-        card.seen_refills = model.refills();
-        derive_card(&model, model.selected_facts(), card);
-        card.derived_page = Some(card.page);
-    }
 }
 
 #[cfg(test)]
@@ -1995,6 +2064,7 @@ mod tests {
             unit_type: world.entities[&id].unit_type_id,
             foundation: !world.entities[&id].is_completed,
             build_progress: 0.0,
+            paused: false,
             stance_cannot_move: super::super::model::stance_anchored(world, id),
         }
     }
@@ -2104,10 +2174,20 @@ mod tests {
         Ok(())
     }
 
+    /// A foundation of a structure with a rally offers its Cancel and the rally entry, and takes
+    /// no train entry (5.0.14 rallies a building under construction); beside a finished one of
+    /// its type the two share one rally entry, after the trains.
     #[test]
-    fn a_foundation_offers_only_its_cancellation() -> TestResult {
+    fn a_foundation_offers_its_cancellation_and_its_rally() -> TestResult {
         let mut world = flat_world()?;
-        let structure = factory(&mut world, 30)?;
+        // A producer that provides no supply, so unfinishing it leaves the ledger sound.
+        let unit_type = type_where(&world, |a| {
+            is_dome(a)
+                && !a.trains_units.is_empty()
+                && a.rally.is_some()
+                && a.supply_provided.is_zero()
+        })?;
+        let structure = world.spawn_structure(unit_type, ME, 30, 30)?;
         world
             .entities
             .get_mut(&structure)
@@ -2117,11 +2197,55 @@ mod tests {
         model.view.options.clear();
         let mut card = CommandCard::default();
         derive_card(&model, &[fact(&world, structure)], &mut card);
-        assert_eq!(labels(&card), [CardLabel::CancelBuild]);
+        let shown = labels(&card);
+        assert!(
+            matches!(
+                shown[..],
+                [CardLabel::Rally { slot: 0, .. }, CardLabel::CancelBuild]
+            ),
+            "{shown:?}"
+        );
         assert_eq!(
-            card.slots[0].as_ref().ok_or("slot")?.action,
+            card.slots[COMMAND_CARD_SLOTS - 1]
+                .as_ref()
+                .ok_or("slot")?
+                .action,
             CardAction::Order(UnitOrder::CancelConstruction)
         );
+        let rally = card.slots[0].as_ref().ok_or("slot")?;
+        assert_eq!(
+            rally.action,
+            CardAction::Mode(CommandMode::Rally { slot: 0 })
+        );
+        assert!(rally.enabled);
+
+        let finished = world.spawn_structure(unit_type, ME, 10, 10)?;
+        let mixed = labels(&card_for(&world, &[structure, finished]));
+        let rallies = mixed
+            .iter()
+            .filter(|label| matches!(label, CardLabel::Rally { .. }))
+            .count();
+        assert_eq!(rallies, 1, "{mixed:?}");
+        Ok(())
+    }
+
+    /// The last position is the cancel's: no finished structure's own entries reach it, so its
+    /// key never cancels what another press of it would start.
+    #[test]
+    fn no_structure_puts_an_entry_in_the_cancels_position() -> TestResult {
+        let mut world = flat_world()?;
+        let structure = factory(&mut world, 30)?;
+        let model = model_of(&world, &[]);
+        let structures = world.catalog.archetypes().filter(|a| is_dome(a));
+        for archetype in structures {
+            // The selected structure read as each archetype in turn, however each is placed.
+            let mut selected = fact(&world, structure);
+            selected.unit_type = archetype.unit_type_id;
+            let mut card = CommandCard::default();
+            derive_card(&model, &[selected], &mut card);
+            let last = &card.slots[COMMAND_CARD_SLOTS - 1];
+            assert_eq!(*last, None, "{}", archetype.slug);
+        }
         Ok(())
     }
 
@@ -2780,6 +2904,7 @@ mod tests {
             unit_type: researcher,
             foundation: false,
             build_progress: 0.0,
+            paused: false,
             stance_cannot_move: false,
         };
 
@@ -4441,7 +4566,7 @@ mod tests {
         let card = card_for(&world, &[source]);
         let shown = labels(&card);
         assert!(
-            matches!(shown[..], [CardLabel::CancelMorph, CardLabel::Rally { .. }]),
+            matches!(shown[..], [CardLabel::Rally { .. }, CardLabel::CancelMorph]),
             "{shown:?}"
         );
         let cancel = slot_with(&card, CardLabel::CancelMorph).ok_or("cancel")?;

@@ -103,6 +103,8 @@ const CONCERNS: &[Concern] = &[
         writers: &[
             // Commits the scenario and the session's world.
             "Update: client::runtime_battle::scene::manage_battle_scene",
+            // Commits a match loaded in the background.
+            "Update: client::runtime_battle::loading::finish_match_load",
             // Advances the committed world.
             "Update: client::battle_pipeline::driver::advance_battle_ticks",
             // Drains the session's combat events for presentation.
@@ -130,6 +132,8 @@ const CONCERNS: &[Concern] = &[
             // Fog removes units that have left the player's sight, and, under every profile,
             // housed units (B-357).
             "Update: client::battle_hud::fog::apply_battle_fog",
+            // The idle worker button and key.
+            "Update: client::battle_hud::idle_workers::select_idle_worker",
             // The battle input systems that select.
             "Update: client::battle_input::collect_key_intent",
             "Update: client::battle_input::collect_pointer_intent",
@@ -235,10 +239,15 @@ const CONCERNS: &[Concern] = &[
             "Update: client::camera::camera_control_system",
             // A minimap press centres the camera (plan 2026-12-01-minimap D-7).
             "Update: client::minimap::apply_minimap_intent",
+            // A control group's key pressed twice centres on the group.
+            "Update: client::battle_input::collect_key_intent",
+            // The idle worker button and key centre on the worker they select.
+            "Update: client::battle_hud::idle_workers::select_idle_worker",
             // Space jumps to the latest alert (plan 2026-12-01-minimap D-13).
             "Update: client::minimap::collect_minimap_keys",
             // Frames a newly committed battle.
             "Update: client::runtime_battle::scene::manage_battle_scene",
+            "Update: client::runtime_battle::loading::finish_match_load",
             "Update: client::runtime_battle::scene::sync_scene_camera",
             // Frames the swarm when the swarm scene opens.
             "Update: client::scene_controller::sync_swarm_stress_system",

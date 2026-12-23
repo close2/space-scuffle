@@ -25,12 +25,13 @@
 
 use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts};
+use sim_types::snapshot::PlayerStatusView;
 use sim_types::{EntityId, UnitOrder};
 
 use super::actions::HudIntent;
-use super::card::{CardAction, CardSlot, CommandCard, SlotText};
+use super::card::{product_of, CardAction, CardSlot, CommandCard, SlotText};
 use super::feed::{BattleFeed, FeedTone};
-use super::model::{FocusedUnit, HudModel};
+use super::model::{FocusedUnit, HudModel, RESOURCE_SEPARATOR};
 use super::placement::PlacementPreview;
 use super::queue::{item_label, QueuePanel};
 use super::{HudGeometry, HudLayout};
@@ -89,6 +90,48 @@ const CARD_GAP: f32 = 2.0;
 /// Gap between the top of the world and the note on a refused site, in egui points.
 const SITE_NOTE_MARGIN: f32 = 12.0;
 
+/// Share of the room right of the minimap that the command card takes. Its names need the width;
+/// the selection and the queue halve the rest.
+const CARD_SHARE: f32 = 0.48;
+
+/// Text size of a command card button's name, in egui points.
+const CARD_NAME_SIZE: f32 = 12.5;
+
+/// Text size of a command card button's price, in egui points.
+const CARD_PRICE_SIZE: f32 = 11.5;
+
+/// Most lines a command card button's name takes, which leaves a line for the price.
+const CARD_NAME_ROWS: usize = 2;
+
+/// Gap between a command card button's edge and its text, in egui points.
+const CARD_PADDING: egui::Vec2 = egui::vec2(5.0, 2.0);
+
+/// Text size of the bank and the clock, in egui points.
+const RESOURCE_TEXT_SIZE: f32 = 15.0;
+
+/// Text size of the messages over the world, in egui points.
+const MESSAGE_TEXT_SIZE: f32 = 15.0;
+
+/// Text size of a dropped building order, in egui points.
+const DROPPED_TEXT_SIZE: f32 = 17.0;
+
+/// Width of the frame around the dropped building orders, in egui points.
+const DROPPED_FRAME_WIDTH: f32 = 2.0;
+
+/// Text size of the sign of a paused match, in egui points.
+const PAUSED_TEXT_SIZE: f32 = 30.0;
+
+/// How far down the world the sign of a paused match stands, as a share of its height: clear of
+/// the notices at its top.
+const PAUSED_HEIGHT_SHARE: f32 = 0.22;
+
+/// Backdrop of the messages over the world, so they read on any ground.
+const MESSAGE_BACKDROP: egui::Color32 = egui::Color32::from_black_alpha(190);
+
+/// The bank's minerals, and a price in them.
+const MINERAL_COLOR: egui::Color32 = egui::Color32::from_rgb(120, 205, 255);
+/// The bank's gas, and a price in it.
+const GAS_COLOR: egui::Color32 = egui::Color32::from_rgb(125, 225, 130);
 const HEALTH_COLOR: egui::Color32 = egui::Color32::from_rgb(70, 190, 90);
 const SHIELD_COLOR: egui::Color32 = egui::Color32::from_rgb(80, 150, 230);
 const REFUSAL_COLOR: egui::Color32 = egui::Color32::from_rgb(255, 140, 120);
@@ -101,6 +144,36 @@ const MILESTONE_COLOR: egui::Color32 = egui::Color32::from_rgb(140, 230, 150);
 // What: This code adds none of its own. Text arrives cached in `HudModel` and `BattleFeed`, and
 // refreshing those is what the no-allocation rule of the charter governs.
 // Trade-off: A number on screen goes through a cached string rather than a `format!` at the widget.
+/// Draws every glyph the HUD's own text sizes can show once, whenever the window's scale changed
+/// since `warmed`.
+///
+/// egui adds a glyph to its font atlas on its first use, and each addition replaces the atlas
+/// image. Without this every new digit of the bank would upload the atlas again.
+fn warm_glyphs(ctx: &egui::Context, warmed: &mut Option<f32>) {
+    let scale = ctx.pixels_per_point();
+    if *warmed == Some(scale) {
+        return;
+    }
+    *warmed = Some(scale);
+    let glyphs: String = (' '..='~').chain(['×', '·', '…', '–']).collect();
+    for size in [
+        CARD_NAME_SIZE,
+        CARD_PRICE_SIZE,
+        RESOURCE_TEXT_SIZE,
+        MESSAGE_TEXT_SIZE,
+        DROPPED_TEXT_SIZE,
+        PAUSED_TEXT_SIZE,
+    ] {
+        ctx.fonts(|fonts| {
+            fonts.layout_no_wrap(
+                glyphs.clone(),
+                egui::FontId::proportional(size),
+                egui::Color32::WHITE,
+            )
+        });
+    }
+}
+
 /// Draws the HUD of the `Player` profile.
 ///
 /// The panels wait for a viewer, because until then there is no match to show. A failure does not:
@@ -129,7 +202,7 @@ pub fn battle_hud_system(
     media: Option<Res<'_, ClientMediaStatus>>,
     owner_status: Res<'_, PresentationStatus>,
     minimap: MinimapHud<'_>,
-    mut setup: ResMut<'_, SkirmishSetup>,
+    (mut setup, mut warmed): (ResMut<'_, SkirmishSetup>, Local<'_, Option<f32>>),
 ) {
     *geometry = HudGeometry::default();
     let MinimapHud {
@@ -158,6 +231,7 @@ pub fn battle_hud_system(
         return;
     };
     let ctx = &*ctx;
+    warm_glyphs(ctx, &mut warmed);
 
     let minimap_failure = minimap_status
         .as_deref()
@@ -175,8 +249,9 @@ pub fn battle_hud_system(
     // A new world can recover a simulation failure. A missing or invalid media bundle cannot be
     // repaired by resetting simulation state.
     let resettable = lab.battle_failure.is_some() && !media_failed;
+    let in_match = !setup.covers_window();
     let recovery =
-        failure.and_then(|message| draw_failure(ctx, message, resettable, &mut geometry));
+        failure.and_then(|message| draw_failure(ctx, message, resettable, in_match, &mut geometry));
     match recovery {
         Some(Recovery::Reset) => lab.battle_reset_requested = true,
         Some(Recovery::Setup) => setup.request_open(),
@@ -185,7 +260,7 @@ pub fn battle_hud_system(
 
     if model.viewer.is_some() {
         let enabled = session.is_ready() && !failed;
-        if draw_resource_bar(ctx, &model, &mut lab, enabled, &mut geometry) {
+        if draw_resource_bar(ctx, &model, &mut lab, &mut intent, enabled, &mut geometry) {
             setup.menu_open = !setup.menu_open;
         }
         let surfaces = CommandSurfaces {
@@ -214,9 +289,24 @@ pub fn battle_hud_system(
             *target = minimap_panel::read_intent(response, frame, press);
         }
         draw_feed(ctx, &feed, &mut geometry);
+        if lab.battle_paused && !failed && model.verdict_tick.is_none() {
+            draw_paused(ctx, &mut geometry);
+        }
         if let Some(reason) = preview.refusal() {
             draw_site_note(ctx, reason, &mut geometry);
         }
+        if setup.menu_open {
+            drop_battle_clicks(&mut intent, minimap_intent.as_deref_mut());
+        }
+    }
+}
+
+/// Forgets what the panels and the minimap were clicked for, as they are while the match menu is
+/// open. The resource bar's clock controls act at once, and so stay usable.
+fn drop_battle_clicks(intent: &mut HudIntent, minimap: Option<&mut MinimapIntent>) {
+    *intent = HudIntent::default();
+    if let Some(minimap) = minimap {
+        *minimap = MinimapIntent::default();
     }
 }
 
@@ -236,11 +326,13 @@ enum Recovery {
 }
 
 /// Draws the failure banner, and returns the button that was clicked, if any. A failure a new
-/// world cannot repair offers none.
+/// world cannot repair offers no reset. While a match is on (`in_match`) the banner always leads
+/// back to the setup screen.
 fn draw_failure(
     ctx: &egui::Context,
     message: &str,
     resettable: bool,
+    in_match: bool,
     geometry: &mut HudGeometry,
 ) -> Option<Recovery> {
     let mut recovery = None;
@@ -259,6 +351,8 @@ fn draw_failure(
                 if button.clicked() {
                     recovery = Some(Recovery::Reset);
                 }
+            }
+            if in_match {
                 let setup = ui.button("Match setup");
                 geometry.failure_setup = visible(&setup, ui.clip_rect());
                 if setup.clicked() {
@@ -276,6 +370,7 @@ fn draw_resource_bar(
     ctx: &egui::Context,
     model: &HudModel,
     lab: &mut LabState,
+    intent: &mut HudIntent,
     enabled: bool,
     geometry: &mut HudGeometry,
 ) -> bool {
@@ -285,9 +380,15 @@ fn draw_resource_bar(
         .resizable(false)
         .show(ctx, |ui| {
             ui.horizontal_centered(|ui| {
-                ui.label(model.resource_line.as_str());
+                draw_bank(ui, model);
                 ui.separator();
-                ui.label(model.clock_line.as_str());
+                ui.label(egui::RichText::new(model.clock_line.as_str()).size(RESOURCE_TEXT_SIZE));
+                if let Some(line) = model.idle_workers.line() {
+                    ui.separator();
+                    let idle = ui.button(egui::RichText::new(line).color(NOTICE_COLOR));
+                    geometry.idle_workers = visible(&idle, ui.clip_rect());
+                    intent.idle_worker = idle.clicked();
+                }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let menu = ui.add_enabled(model.orders_open, egui::Button::new("Menu"));
                     geometry.menu = visible(&menu, ui.clip_rect());
@@ -301,6 +402,26 @@ fn draw_resource_bar(
         });
     geometry.top = Some(panel.response.rect);
     menu_clicked
+}
+
+/// Draws the parts of the cached bank line, each in its own colour: the supply turns red once
+/// none is free, which is why nothing more can be trained.
+fn draw_bank(ui: &mut egui::Ui, model: &HudModel) {
+    let status = &model.view.status;
+    let supply = if status.supply_used >= status.supply_max {
+        REFUSAL_COLOR
+    } else {
+        ui.visuals().strong_text_color()
+    };
+    let parts = model.resource_line.split(RESOURCE_SEPARATOR);
+    for (part, color) in parts.zip([MINERAL_COLOR, GAS_COLOR, supply]) {
+        ui.label(
+            egui::RichText::new(part)
+                .color(color)
+                .size(RESOURCE_TEXT_SIZE),
+        );
+        ui.add_space(8.0);
+    }
 }
 
 /// Lays out, from the right edge inwards: speed up, the speed, speed down, pause.
@@ -377,18 +498,40 @@ fn draw_command_panel(
                 minimap = minimap_panel::draw_in_panel(ui, frame, left);
             }
             ui.allocate_new_ui(egui::UiBuilder::new().max_rect(rest), |ui| {
-                ui.columns_const(|[selection, queue, card]| {
-                    geometry.selection_column = Some(selection.max_rect());
-                    geometry.queue_column = Some(queue.max_rect());
-                    geometry.card_column = Some(card.max_rect());
-                    draw_selection(selection, surfaces.model, geometry);
-                    draw_queue(queue, surfaces, intent, geometry);
-                    draw_card(card, surfaces, intent, geometry);
-                });
+                let [selection, queue, card] = panel_columns(ui.max_rect(), ui.spacing());
+                geometry.selection_column = Some(selection);
+                geometry.queue_column = Some(queue);
+                geometry.card_column = Some(card);
+                let column = |rect| egui::UiBuilder::new().max_rect(rect);
+                draw_selection(
+                    &mut ui.new_child(column(selection)),
+                    surfaces.model,
+                    geometry,
+                );
+                draw_queue(&mut ui.new_child(column(queue)), surfaces, intent, geometry);
+                draw_card(&mut ui.new_child(column(card)), surfaces, intent, geometry);
             });
         });
     geometry.bottom = Some(panel.response.rect);
     minimap
+}
+
+/// Splits `area` into the columns of the selection, the queue and the card, in reading order.
+fn panel_columns(area: egui::Rect, spacing: &egui::Spacing) -> [egui::Rect; 3] {
+    let gap = spacing.item_spacing.x;
+    let card_left = area.right() - (area.width() * CARD_SHARE);
+    let width = ((card_left - area.left()) / 2.0 - gap).max(0.0);
+    let column = |left: f32| {
+        egui::Rect::from_min_size(
+            egui::pos2(left, area.top()),
+            egui::vec2(width, area.height()),
+        )
+    };
+    [
+        column(area.left()),
+        column(area.left() + width + gap),
+        egui::Rect::from_min_max(egui::pos2(card_left, area.top()), area.max),
+    ]
 }
 
 /// Draws what the selected structures are making, how far a foundation has come, or how much of
@@ -406,8 +549,13 @@ fn draw_queue(
                 .desired_height(BAR_HEIGHT)
                 .show_percentage(),
         );
-        let cancel = ui
-            .add(egui::Button::new("Cancel build").min_size(egui::vec2(CANCEL_BUTTON_WIDTH, 0.0)));
+        let button =
+            egui::Button::new("Cancel build").min_size(egui::vec2(CANCEL_BUTTON_WIDTH, 0.0));
+        let cancel = ui.add(button);
+        // Under the button, where the queue column's width wraps it.
+        if panel.foundation_paused {
+            ui.label("Paused: right-click it with a worker");
+        }
         geometry.queue_cancel = visible(&cancel, ui.clip_rect());
         if cancel.clicked() {
             intent.action = Some(CardAction::Order(UnitOrder::CancelConstruction));
@@ -457,34 +605,90 @@ fn draw_queue(
     }
 }
 
-/// One button of the card, in `rect`. Returns what clicking it does: a left click its action, a
-/// right click its secondary action (an autocast switch, plan `2026-12-07-autocast-toggle` D-8).
-/// A disabled button reports neither.
+/// One button of the card, in `rect`: its key and name, and below them its price, each part in
+/// its resource's colour or in red where the bank falls short. Returns what clicking it does: a left
+/// click its action, a right click its secondary action (an autocast switch, plan
+/// `2026-12-07-autocast-toggle` D-8). A disabled button reports neither.
 fn draw_slot(
     ui: &mut egui::Ui,
     rect: egui::Rect,
-    slot: &CardSlot,
-    text: &SlotText,
+    (slot, text): (&CardSlot, &SlotText),
     mode: CommandMode,
+    model: &HudModel,
 ) -> (egui::Response, Option<CardAction>) {
-    let mut button = egui::Button::new(text.caption.as_str())
-        .truncate()
-        .selected(slot.action == CardAction::Mode(mode))
+    let selected = slot.action == CardAction::Mode(mode);
+    let mut button = egui::Button::new("")
+        .selected(selected)
         .min_size(rect.size());
     if slot.autocast == Some(true) {
         // An autocast that is on: the accent stroke, the card's selection colour.
         button = button.stroke(ui.visuals().selection.stroke);
     }
-    let mut response = ui
+    let response = ui
         .add_enabled_ui(slot.enabled, |ui| ui.put(rect, button))
         .inner;
-    if !text.tooltip.is_empty() {
-        response = response
-            .on_hover_text(text.tooltip.as_str())
-            .on_disabled_hover_text(text.tooltip.as_str());
-    }
+    draw_slot_text(ui, &response, (slot, text), selected, &model.view.status);
+    let product = product_of(slot.label).and_then(|unit| model.catalog.archetype(unit));
+    let words = |ui: &mut egui::Ui| {
+        ui.strong(text.caption.as_str());
+        if !text.tooltip.is_empty() {
+            ui.label(text.tooltip.as_str());
+        }
+        if let Some(product) = product {
+            ui.label(product.summary.as_str());
+        }
+    };
+    let response = response.on_hover_ui(words).on_disabled_hover_ui(words);
     let action = slot_click(&response, slot);
     (response, action)
+}
+
+/// Paints the words of a card button over it. They are not the button's own text, because egui
+/// would centre the name over the price.
+fn draw_slot_text(
+    ui: &egui::Ui,
+    response: &egui::Response,
+    (slot, text): (&CardSlot, &SlotText),
+    selected: bool,
+    bank: &PlayerStatusView,
+) {
+    let shade = |color| {
+        if slot.enabled {
+            color
+        } else {
+            ui.visuals().gray_out(color)
+        }
+    };
+    let painter = ui.painter();
+    let room = response.rect.shrink2(CARD_PADDING);
+    let color = ui
+        .style()
+        .interact_selectable(response, selected)
+        .text_color();
+    let mut name = egui::text::LayoutJob::simple(
+        text.caption.clone(),
+        egui::FontId::proportional(CARD_NAME_SIZE),
+        shade(color),
+        room.width(),
+    );
+    name.wrap.max_rows = CARD_NAME_ROWS;
+    painter.galley(room.min, painter.layout_job(name), color);
+    let Some(price) = slot.price else {
+        return;
+    };
+    let mut left = room.left_bottom();
+    for (words, cost, held, color) in [
+        (&text.minerals, price.minerals, bank.minerals, MINERAL_COLOR),
+        (&text.gas, price.gas, bank.gas, GAS_COLOR),
+    ] {
+        if cost == 0 {
+            continue;
+        }
+        let color = if held < cost { REFUSAL_COLOR } else { color };
+        let font = egui::FontId::proportional(CARD_PRICE_SIZE);
+        let drawn = painter.text(left, egui::Align2::LEFT_BOTTOM, words, font, shade(color));
+        left.x = drawn.right() + 2.0 * CARD_PADDING.x;
+    }
 }
 
 /// What `response` asks of `slot` this frame: its action on a left click, its secondary action on
@@ -528,9 +732,10 @@ fn draw_card(
         egui::Rect::from_min_size(area.min + corner, cell - egui::Vec2::splat(CARD_GAP))
     };
     let (card, mode) = (surfaces.card, surfaces.mode);
+    let model = surfaces.model;
     for (position, (slot, text)) in card.slots.iter().zip(&card.text).enumerate() {
         if let Some(slot) = slot {
-            let (response, action) = draw_slot(ui, rect_of(position), slot, text, mode);
+            let (response, action) = draw_slot(ui, rect_of(position), (slot, text), mode, model);
             geometry.card[position] = visible(&response, ui.clip_rect());
             intent.action = action.or(intent.action.take());
         }
@@ -538,7 +743,8 @@ fn draw_card(
     let fixed_row = CARD_COLUMNS * (CARD_ROWS - 1);
     for (position, (slot, text)) in card.fixed.iter().zip(&card.fixed_text).enumerate() {
         if let Some(slot) = slot {
-            let (response, action) = draw_slot(ui, rect_of(fixed_row + position), slot, text, mode);
+            let (response, action) =
+                draw_slot(ui, rect_of(fixed_row + position), (slot, text), mode, model);
             geometry.card_fixed[position] = visible(&response, ui.clip_rect());
             intent.action = action.or(intent.action.take());
         }
@@ -639,6 +845,25 @@ const fn tone_color(tone: FeedTone) -> egui::Color32 {
     }
 }
 
+/// One line shown over the world.
+fn message(text: &str, color: egui::Color32) -> egui::Label {
+    message_sized(text, color, MESSAGE_TEXT_SIZE)
+}
+
+/// [`message`] at `size` egui points.
+fn message_sized(text: &str, color: egui::Color32, size: f32) -> egui::Label {
+    let text = egui::RichText::new(text).color(color).size(size);
+    egui::Label::new(text).selectable(false)
+}
+
+/// The backdrop of the lines shown over the world.
+fn message_frame() -> egui::Frame {
+    egui::Frame::new()
+        .fill(MESSAGE_BACKDROP)
+        .corner_radius(4.0)
+        .inner_margin(egui::Margin::symmetric(8, 4))
+}
+
 /// Says why the site under the pointer is refused, on an area that takes no input.
 fn draw_site_note(ctx: &egui::Context, reason: &str, geometry: &mut HudGeometry) {
     let world = ctx.available_rect();
@@ -647,17 +872,15 @@ fn draw_site_note(ctx: &egui::Context, reason: &str, geometry: &mut HudGeometry)
         .fixed_pos(world.center_top() + egui::vec2(0.0, SITE_NOTE_MARGIN))
         .interactable(false)
         .show(ctx, |ui| {
-            ui.add(
-                egui::Label::new(egui::RichText::new(reason).color(REFUSAL_COLOR))
-                    .selectable(false),
-            );
+            message_frame().show(ui, |ui| ui.add(message(reason, REFUSAL_COLOR)));
         });
     geometry.site_note = Some(area.response.rect);
 }
 
-/// Draws the live feed lines at the bottom left of the world, on an area that takes no input.
+/// Draws the live feed lines at the bottom left of the world, on an area that takes no input:
+/// the dropped building orders in their own framed block above the ordinary lines.
 fn draw_feed(ctx: &egui::Context, feed: &BattleFeed, geometry: &mut HudGeometry) {
-    if feed.lines().next().is_none() {
+    if feed.lines().next().is_none() && feed.dropped().next().is_none() {
         return;
     }
     let world = ctx.available_rect();
@@ -667,16 +890,45 @@ fn draw_feed(ctx: &egui::Context, feed: &BattleFeed, geometry: &mut HudGeometry)
         .interactable(false)
         .show(ctx, |ui| {
             ui.set_max_width(FEED_WIDTH);
-            for line in feed.lines() {
-                ui.add(
-                    egui::Label::new(
-                        egui::RichText::new(line.text.as_str()).color(tone_color(line.tone)),
-                    )
-                    .selectable(false),
-                );
+            if feed.dropped().next().is_some() {
+                let framed = message_frame()
+                    .stroke(egui::Stroke::new(DROPPED_FRAME_WIDTH, NOTICE_COLOR))
+                    .show(ui, |ui| {
+                        for line in feed.dropped() {
+                            ui.add(message_sized(&line.text, NOTICE_COLOR, DROPPED_TEXT_SIZE));
+                        }
+                    });
+                geometry.dropped = Some(framed.response.rect);
+            }
+            if feed.lines().next().is_some() {
+                message_frame().show(ui, |ui| {
+                    for line in feed.lines() {
+                        ui.add(message(line.text.as_str(), tone_color(line.tone)));
+                    }
+                });
             }
         });
     geometry.feed = Some(area.response.rect);
+}
+
+/// Says in the world that the match is paused, on an area that takes no input.
+fn draw_paused(ctx: &egui::Context, geometry: &mut HudGeometry) {
+    let world = ctx.available_rect();
+    let at = world.center_top() + egui::vec2(0.0, world.height() * PAUSED_HEIGHT_SHARE);
+    let area = egui::Area::new(egui::Id::new("battle_paused"))
+        .pivot(egui::Align2::CENTER_CENTER)
+        .fixed_pos(at)
+        .interactable(false)
+        .show(ctx, |ui| {
+            message_frame().show(ui, |ui| {
+                ui.add(message_sized(
+                    "Paused",
+                    egui::Color32::WHITE,
+                    PAUSED_TEXT_SIZE,
+                ));
+            });
+        });
+    geometry.paused = Some(area.response.rect);
 }
 
 #[cfg(test)]
@@ -723,7 +975,8 @@ mod tests {
             egui::CentralPanel::default().show(context, |ui| {
                 let rect = egui::Rect::from_center_size(CENTRE, egui::vec2(100.0, 40.0));
                 let text = SlotText::default();
-                asked = draw_slot(ui, rect, slot, &text, CommandMode::Normal).1;
+                let model = HudModel::default();
+                asked = draw_slot(ui, rect, (slot, &text), CommandMode::Normal, &model).1;
             });
         });
         (asked, context.is_pointer_over_area())

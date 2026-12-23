@@ -34,7 +34,7 @@ use super::decal_bake::{
 use super::{DoodadCatalog, DoodadError, DoodadTheme};
 use crate::ledger::{sha256_hex, LedgerRecord};
 use crate::provenance::MediaSource;
-use crate::terrain_texture::{linear_to_srgb, srgb_to_linear, Rgba8Image};
+use crate::terrain_texture::{linear_to_srgb_byte, srgb_bytes_to_linear, Rgba8Image};
 use image::Rgba;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -212,6 +212,7 @@ fn downsample_premultiplied(img: &Rgba8Image) -> Rgba8Image {
     let (w, h) = ((img.width() / 2).max(1), (img.height() / 2).max(1));
     let to_byte = |v: f32| (v * 255.0).round().clamp(0.0, 255.0) as u8;
     let mut out = Rgba8Image::new(w, h);
+    let linear = srgb_bytes_to_linear();
     for (ox, oy, pixel) in out.enumerate_pixels_mut() {
         let mut sum = [0.0f32; 4];
         for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
@@ -220,14 +221,14 @@ fn downsample_premultiplied(img: &Rgba8Image) -> Rgba8Image {
             let p = img.get_pixel(sx, sy);
             let a = f32::from(p[3]) / 255.0;
             for c in 0..3 {
-                sum[c] += srgb_to_linear(f32::from(p[c]) / 255.0) * a;
+                sum[c] += linear[usize::from(p[c])] * a;
             }
             sum[3] += a;
         }
         let a = sum[3] / 4.0;
         let rgb = |c: usize| {
             if sum[3] > 0.0 {
-                to_byte(linear_to_srgb(sum[c] / sum[3]))
+                linear_to_srgb_byte(sum[c] / sum[3])
             } else {
                 0
             }

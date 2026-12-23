@@ -6,11 +6,11 @@
 //!
 //! ## The oracle
 //! The file carries a reference implementation of the placement rule as it was before outer
-//! rings existed: rings `d = 1, 2, 3` around the town hall, each in `ring_perimeter` order, on
+//! rings existed: rings `d = 1, 2, 3` around the town hall, each counter-clockwise from the side
+//! of the base's resources (`BaseSide::ring`), on
 //! cells satisfying predicate *P* (in bounds, the hall's cliff level, ground-pathable, not abyss,
-//! not a ramp, no structure, not claimed). Every existing scenario was placed by that rule, so
-//! the builder must reproduce it cell for cell wherever it applies; that is what keeps every
-//! existing scenario's checksum unchanged. `shipped_scenarios_match_the_three_ring_oracle`
+//! not a ramp, no structure, not claimed). The builder must reproduce it cell for cell wherever
+//! it applies. `shipped_scenarios_match_the_three_ring_oracle`
 //! checks it on every scenario under `assets/scenarios/`, with the clearance rule of B-390: a
 //! unit skips an oracle cell where its collision disc would overlap one already placed of the
 //! same movement layer ([`oracle_placement`]). The generated loadouts here use units no wider
@@ -22,7 +22,7 @@
 //!   *Q* (in the hall's ground region, outside other starts' inner zones, not a resource or
 //!   watchtower cell).
 //! - **P3 (order):** ring index never decreases, and within a ring cells follow
-//!   `ring_perimeter`.
+//!   `BaseSide::ring`.
 //! - **P4 (completeness):** a loadout either loads whole, or fails with `requested == n` and
 //!   `placed < n`, and then the world of `placed` units leaves no eligible cell unclaimed. Counts
 //!   of 850 to 1,100 units on 32x32 maps exhaust the region, so this half is exercised.
@@ -40,6 +40,7 @@ use std::collections::{BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
 
 use proptest::prelude::*;
+use sim_core::base_side::BaseSide;
 use sim_core::movement::MovementLayer;
 use sim_core::scenario::{
     build_world_with_catalogs, load_scenario_world, ring_perimeter, LoadoutUnit, PlayerSetup,
@@ -256,13 +257,25 @@ fn terrain_p(world: &SimWorld, level: CliffLevel, x: i32, y: i32) -> bool {
         && cell.occupying_structure.is_none()
 }
 
+/// The side of `hall`'s resources, where every ring starts.
+fn side_of(world: &SimWorld, hall: Rect) -> BaseSide {
+    let middle = |low: i32, high: i32| SimScalar::from_i32(low + high + 1) / 2;
+    BaseSide::of_resources(
+        &world.map,
+        SimVec2::new(
+            middle(hall.x_min, hall.x_max),
+            middle(hall.y_min, hall.y_max),
+        ),
+    )
+}
+
 /// The three-ring oracle: the cells today's rule visits for a hall, in order, with no claims of
 /// other players (other players' inner rings cannot reach them by the separation rule).
 fn oracle_cells(world: &SimWorld, hall: Rect, level: CliffLevel) -> Vec<(i32, i32)> {
     (1..=INNER_RINGS)
         .flat_map(|d| {
             let r = hall.grown(d);
-            ring_perimeter(r.x_min, r.x_max, r.y_min, r.y_max)
+            side_of(world, hall).ring(r.x_min, r.x_max, r.y_min, r.y_max)
         })
         .filter(|&(x, y)| terrain_p(world, level, x, y))
         .collect()
@@ -368,10 +381,11 @@ fn region(
     seen
 }
 
-/// Position of `(x, y)` within ring `d` of `hall` in `ring_perimeter` order.
-fn perimeter_index(hall: Rect, d: i32, cell: (i32, i32)) -> usize {
+/// Position of `(x, y)` within ring `d` of `hall`, walked from the side of its resources.
+fn perimeter_index(world: &SimWorld, hall: Rect, d: i32, cell: (i32, i32)) -> usize {
     let r = hall.grown(d);
-    ring_perimeter(r.x_min, r.x_max, r.y_min, r.y_max)
+    side_of(world, hall)
+        .ring(r.x_min, r.x_max, r.y_min, r.y_max)
         .position(|c| c == cell)
         .expect("a placed cell lies on its own ring")
 }
@@ -434,7 +448,7 @@ fn check_placement(
     let mut last = (0, 0usize);
     for &(x, y) in &cells {
         let d = hall.ring_of(x, y);
-        let at = (d, perimeter_index(hall, d, (x, y)));
+        let at = (d, perimeter_index(world, hall, d, (x, y)));
         assert!(at > last || last == (0, 0), "slot {slot}: P3 at ({x}, {y})");
         last = at;
     }
@@ -474,14 +488,37 @@ struct Generated {
     resources: Vec<(u32, u32)>,
 }
 
-fn document(generated: &Generated) -> MapDocument {
-    let size = generated.size;
-    let ground = MapCellSpec {
+/// Buildable, walkable ground of level 0.
+fn open_ground() -> MapCellSpec {
+    MapCellSpec {
         level: CliffLevel(0),
         ramp: None,
         terrain: TerrainKind::Grass,
         flags: CellFlags::BUILDABLE | CellFlags::GROUND_PATHABLE,
-    };
+    }
+}
+
+/// A square map of `size` by `size` `cells` with nothing on it.
+fn empty_document(size: u32, cells: Vec<MapCellSpec>) -> MapDocument {
+    MapDocument {
+        metadata: MapMetadata {
+            title: "Placement properties".to_string(),
+            author: "scenario_placement_properties".to_string(),
+            description: "Generated".to_string(),
+            theme: "orbital_foundry".to_string(),
+        },
+        width: size,
+        height: size,
+        cells,
+        resources: Vec::new(),
+        watchtowers: Vec::new(),
+        start_locations: Vec::new(),
+    }
+}
+
+fn document(generated: &Generated) -> MapDocument {
+    let size = generated.size;
+    let ground = open_ground();
     let mut cells = vec![ground; usize::try_from(size * size).expect("invariant: small map")];
     let footprints: Vec<Rect> = generated
         .starts
@@ -508,20 +545,7 @@ fn document(generated: &Generated) -> MapDocument {
             _ => cell.level = CliffLevel(1),
         }
     }
-    let mut doc = MapDocument {
-        metadata: MapMetadata {
-            title: "Placement properties".to_string(),
-            author: "scenario_placement_properties".to_string(),
-            description: "Generated".to_string(),
-            theme: "orbital_foundry".to_string(),
-        },
-        width: size,
-        height: size,
-        cells,
-        resources: Vec::new(),
-        watchtowers: Vec::new(),
-        start_locations: Vec::new(),
-    };
+    let mut doc = empty_document(size, cells);
     for (slot, &cell) in generated.starts.iter().enumerate() {
         let id = doc.next_entity_id();
         doc.start_locations.push(MapStartLocation {
@@ -727,4 +751,126 @@ fn shipped_scenarios_match_the_three_ring_oracle() {
             );
         }
     }
+}
+
+/// Open ground, 64x64 cells, equal to itself under half a turn: slot 0's 5x5 start at (20, 20),
+/// four mineral nodes and a geyser whose west and centre cells lie at `nodes`, and their images.
+fn symmetric_document(nodes: [(u32, u32); 5]) -> MapDocument {
+    let mut doc = empty_document(64, vec![open_ground(); 64 * 64]);
+    for (player_slot, at) in [(0, 20), (1, 64 - 5 - 20)] {
+        let id = doc.next_entity_id();
+        doc.start_locations.push(MapStartLocation {
+            id,
+            player_slot,
+            cell: (at, at),
+            footprint: (FOOTPRINT, FOOTPRINT),
+        });
+    }
+    for (index, (x, y)) in nodes.into_iter().enumerate() {
+        // A mineral node is named by the west one of its two cells, a geyser by its centre.
+        let (kind, west) = if index == 4 {
+            (ResourceKind::Gas, 0)
+        } else {
+            (ResourceKind::Mineral, 1)
+        };
+        for cell in [(x, y), (63 - x - west, 63 - y)] {
+            let id = doc.next_entity_id();
+            doc.resources.push(MapResource {
+                id,
+                kind,
+                cell,
+                amount: 1_500,
+            });
+        }
+    }
+    doc
+}
+
+/// Neither corner of a symmetric map is favoured: whichever side the minerals are on, half a turn
+/// takes one player's starting units and larva onto the other's exactly, with the first worker
+/// beside the minerals and the larva across the hall from them.
+#[test]
+fn starts_are_equal_under_half_a_turn_of_the_map() {
+    let loadouts = StartLoadoutCatalog::from_ron_str(sim_fixtures::START_LOADOUTS_RON)
+        .expect("invariant: the shipped loadouts are valid");
+    let minerals = [
+        (
+            BaseSide::North,
+            [(18, 28), (21, 29), (24, 28), (28, 26), (15, 20)],
+        ),
+        (
+            BaseSide::South,
+            [(18, 16), (21, 15), (24, 16), (28, 18), (15, 24)],
+        ),
+        (
+            BaseSide::East,
+            [(28, 18), (29, 21), (28, 24), (26, 28), (20, 15)],
+        ),
+        (
+            BaseSide::West,
+            [(15, 18), (14, 21), (15, 24), (17, 28), (24, 29)],
+        ),
+    ];
+    let mut spawners = 0;
+    for (side, nodes) in minerals {
+        for loadout in &loadouts.loadouts {
+            let what = format!("{} with minerals {side:?}", loadout.slug);
+            let players = [0, 1].map(|player_slot| PlayerSetup {
+                player_slot,
+                loadout_slug: loadout.slug.clone(),
+            });
+            let catalogs = sim_fixtures::shipped_catalogs();
+            let mut world = build_world_with_catalogs(
+                &symmetric_document(nodes),
+                &loadouts,
+                &players,
+                5,
+                catalogs.units,
+                catalogs.upgrades,
+            )
+            .unwrap_or_else(|error| panic!("{what}: {error}"));
+            let halls: Vec<_> = world.map.structures().values().map(|s| s.id).collect();
+            for &hall in &halls {
+                while world
+                    .spawn_larva(hall)
+                    .expect("invariant: a shipped hall")
+                    .is_some()
+                {
+                    spawners += 1;
+                }
+            }
+            let placed = |slot: u8| -> Vec<(UnitTypeId, SimVec2)> {
+                let units = world.entities.values().filter(|e| e.owner.0 == slot);
+                units.map(|e| (e.unit_type_id, e.position)).collect()
+            };
+            let map_size = SimVec2::from_i32(64, 64);
+            let turned: Vec<_> = placed(1)
+                .into_iter()
+                .map(|(unit, position)| (unit, map_size - position))
+                .collect();
+            assert_eq!(placed(0), turned, "{what}");
+
+            let hall = world.entities[&halls[0]].position;
+            // Offsets with this side turned to the south: negative `y` is towards the minerals.
+            let towards = |offset: SimVec2| match side {
+                BaseSide::South => offset.y,
+                BaseSide::East => -offset.x,
+                BaseSide::North => -offset.y,
+                BaseSide::West => offset.x,
+            };
+            for unit in world.entities.values().filter(|e| e.owner.0 == 0) {
+                let depth = towards(unit.position - hall);
+                if unit.larva_of().is_some() {
+                    assert!(depth > SimScalar::ZERO, "{what}: larva at {depth}");
+                }
+            }
+            let first = world
+                .entities
+                .values()
+                .find(|e| !halls.contains(&e.id))
+                .expect("every loadout has units");
+            assert_eq!(towards(first.position - hall), -SimScalar::from_i32(3));
+        }
+    }
+    assert!(spawners > 0, "premise: some shipped hall spawns larva");
 }

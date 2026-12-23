@@ -1,13 +1,5 @@
 // Movement rules that are not a property of one unit archetype.
 //
-// `group_routing.lane_tolerance_permille`: group-consistent routing (plan
-// `docs/plans/2026-11-10-group-routing.md`, D-7; owner answer Q0079, option 2; sanctioned
-// deviation S-7 of plan `2026-11-05-sc2-deviation-fixes`). Ground units given one Move or
-// AttackMove command together take the lane (the side of every terrain obstacle) of the
-// group's leader whenever that route is at most this many thousandths longer than the unit's
-// own shortest route. 0 switches the rule off: every unit routes on its own, as in
-// StarCraft II. Allowed range 0 to 1000.
-//
 // `pursuit.acquire_leash_radius`: a unit chasing a target it acquired by itself gives the chase up
 // once it stands farther than this many world units from where the chase began (5.0.14 `CGame`
 // `AcquireLeashRadius` 21, core GameData.xml:9 at 5444e12f13; plan
@@ -28,62 +20,10 @@
 // `docs/plans/2026-11-26-follow-order.md` §2.2 rule 7 and Amendment 1, B-221). Whole world units,
 // at least 0.
 //
-// `contact`: the contact rules of plan `docs/plans/2026-11-20-contact-solver.md` (§3.6; owner
-// answer Q0092 (a); sanctioned deviations D-alpha and D-beta of
-// `docs/questions/closed/0052-sanctioned-sc2-deviations.md`).
-// - `pipeline`: the migration switch, Legacy (the earlier local movement, kept as the tests'
-//   reference), Solver (intent steering and the contact solver), Horizon (plan
-//   `docs/plans/2026-11-28-unified-crowd-horizon.md`, the previous default: open-arc engagement frontier with
-//   spillover retargeting, 1D polar horizon steering, immediate choke-shoulder funnel unwrap, and
-//   hierarchical push-priority Jacobi relaxation with unilateral anti-tunneling hard clamp), or
-//   Cleanroom (below, shipped). The
-//   latent Gated pipeline and its `gated` section were deleted under owner answer Q0150 (a).
-// - `iterations` (C-3, plan Amendments 1 and 2): Jacobi iterations of the contact solver per tick:
-//   the smallest count with at most 2 of 2,000 generated crowds ending with a friendly pair above
-//   the moving bound and none above 8 %, each crowd a 9 x 9 hexagonal crowd standing in contact with
-//   every body stepped by up to the catalog's worst injection rho (two jet_jumper bodies:
-//   (s_a + s_b) / (r_a + r_b) = 0.56, s the top speed times the largest speed multiplier);
-//   confirmed once on 1,000 unseen crowds (none above 5 %, worst 4.95 %). The test
-//   `k_iterations_bring_injected_overlap_below_the_moving_bound` is its derivation. A second test
-//   requires it to stay at least the closed-form bound ceil(ln(moving / rho) / ln(5/6)) (14).
-// - `dead_band_permille` (C-4, D-alpha at rest): an overlap of at most this many thousandths of
-//   the radius sum is not corrected; 1 % of the smallest radius sum (0.75) is 0.0075 world units.
-// - `moving_overlap_permille` (D-alpha while moving): the bound `iterations` is derived for.
-// - `side_horizon_factor` (I-3a): a threat counts from factor * (r + r_b) / speed ticks before
-//   contact; 2 caps the side rule's turn at 30 degrees (sin = 1 / factor).
-// - `moving_friends_push` (D-beta): moving friends push each other by priority (true), or each
-//   yields its own approach (false).
-// - `nudge_engaged_along_ring` (deviation D-delta, Q0095): allies may nudge an engaged melee unit
-//   along its attack ring (its correction keeps only the part along the ring's tangent), never out
-//   of range, never by enemies, never on Hold Position. On when absent.
-// - `crowd_iterations` (C-3', plan `docs/plans/2026-11-26-friend-crowd-overlap.md` §4.1, B-219):
-//   after `iterations`, the solver keeps iterating while a friend pair overlaps by more than
-//   `moving_overlap_permille` and the friends' summed excess over it still falls, up to this many
-//   iterations in all. Equal to `iterations` switches the extension off; absent reads
-//   `iterations`. Shipped off until owner question Q0118 is answered: the plan's crowd test P-1
-//   (`a_crowd_pressing_a_front_stays_within_the_moving_bound`, a channel crowd `crowd_depth` rows
-//   deep and 12 wide of the smallest ground radius, every body stepped by the worst injection rho
-//   toward a row of holding bodies) derives 151 on this catalog; the plan's WP2 writes it here.
-// - `crowd_depth` (C-3'a): the depth, in bodies, of the deepest crowd behind a front that
-//   `crowd_iterations` is derived for: the 400-unit throughput reference army packed as a disc,
-//   ceil(sqrt(400 / pi)) = 12. Absent reads 12.
-// - `open_corner_margin_permille` (rule D-H8, plan 2026-11-28-unified-crowd-horizon §24.5, owner
-//   question Q0181 (c)): the largest extra margin a route keeps round an open corner, in
-//   thousandths of the walker's radius; the margin is min(r * this / 1000, max(0.05, (c - 4r) / 2))
-//   with c the distance from the corner to the nearest wall where the route passes it, so a
-//   passage too narrow for two bodies abreast keeps today's 0.05. 500 (half the body radius):
-//   above one contact iteration's largest friend step (9/20 of the radius), proportional to the
-//   unit, and the largest round fraction whose full margin needs no more than 5r of far clearance.
-//   Honoured under the Horizon pipeline only; absent reads 0 (the uniform margin).
-// - `pipeline: Cleanroom` (plan `docs/plans/2026-12-20-cleanroom-movement.md` D-1): the five-layer
-//   clean-room pipeline; it needs the `cleanroom` section below. Every order and every mover
-//   (ground, air, cliff walkers and jumpers) is built. The shipped pipeline since
-//   2026-12-21 (owner answer Q0274 (a)); it reads of `contact` only `pipeline`.
-//
-// `cleanroom` (optional; required when `pipeline` is Cleanroom): the product rules of the
-// clean-room pipeline (plan `docs/plans/2026-12-20-cleanroom-movement.md` §5.2, sanctioned
-// deviations D-epsilon-1 and D-epsilon-3 of `docs/questions/closed/0052-sanctioned-sc2-deviations.md`).
-// Read only under that pipeline; the values are the prototype's (`tools/prototypes/movement/`).
+// `cleanroom`: the product rules of movement (plan
+// `docs/plans/2026-12-20-cleanroom-movement.md` §5.2, sanctioned
+// deviations D-epsilon-1 and D-epsilon-3 of `docs/questions/closed/0052-sanctioned-sc2-deviations.md`);
+// the values are the prototype's (`tools/prototypes/movement/`).
 // - `moving_overlap_permille` (D-epsilon-1, prototype `soft` 0.12): two moving friends may overlap
 //   by this many thousandths of their radius sum; everyone else is separated exactly. 0 to 999.
 // - `anchored_slide_mobility_permille` (D-epsilon-3, prototype `nudge` 0.3): the share of a
@@ -103,29 +43,26 @@
 //   `separation_radius` values (StarCraft II 5.0.14 `SeparationRadius`), each moving at most this
 //   many thousandths of a world unit per tick. 5.0.14 data states the distance but no rate; 100
 //   (2.5 world units per second) is a recorded, unsourced value. 1 to 250.
-// Validated at load: iterations >= 1, 0 < dead_band_permille < moving_overlap_permille < 1000,
-// side_horizon_factor >= 1, iterations <= crowd_iterations <= 1000, crowd_depth >= 1 and
-// open_corner_margin_permille <= 1000.
+// - `give_way_side_permille`: an idle unit in a moving friend's way steps aside, as idle StarCraft II
+//   units do: sideways out of the friend's run, at this many thousandths of the friend's speed and
+//   no faster than its own, and walks back once the way is clear. 5.0.14 data has no such number;
+//   the six give-way values are recorded, unsourced ones. 1 to 1000.
+// - `give_way_chain`: in a packed block the step is handed on this many idle units deep; those
+//   farther away are only pushed. 1 to 8.
+// - `give_way_ticks`: an idle unit that has given way for this many ticks without coming clear
+//   stops, so nothing walks it across the map. 1 to 250.
+// - `give_way_rest_ticks`: it then stands for this many ticks and moving friends go round it.
+//   1 to 250.
+// - `give_way_ahead_ticks`: one that a friend touches before it is clear also goes ahead of the
+//   friend, so that the friend loses no way, but only while it has given way for fewer ticks than
+//   this: the friend does not carry it along. 1 to 250.
+// - `give_way_quiet_ticks`: once nobody has asked it for room for this many ticks it walks back to
+//   where it stood. 1 to 250.
 (
-    group_routing: (
-        lane_tolerance_permille: 75,
-    ),
     pursuit: (
         acquire_leash_radius: 21,
         follow_range_slop: 1,
         follow_acquire_range: 6,
-    ),
-    contact: (
-        pipeline: Cleanroom,
-        iterations: 21,
-        dead_band_permille: 10,
-        moving_overlap_permille: 50,
-        side_horizon_factor: 2,
-        moving_friends_push: true,
-        nudge_engaged_along_ring: true,
-        crowd_iterations: 21,
-        crowd_depth: 12,
-        open_corner_margin_permille: 500,
     ),
     cleanroom: (
         moving_overlap_permille: 120,
@@ -135,5 +72,11 @@
         retarget_period_ticks: 8,
         retarget_margin_milli: 500,
         air_idle_spread_milli_per_tick: 100,
+        give_way_side_permille: 1000,
+        give_way_chain: 3,
+        give_way_ticks: 25,
+        give_way_rest_ticks: 50,
+        give_way_ahead_ticks: 8,
+        give_way_quiet_ticks: 50,
     ),
 )

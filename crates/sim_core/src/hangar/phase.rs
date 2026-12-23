@@ -252,6 +252,7 @@ impl SimWorld {
         }
         if state.queued > 0 {
             state.build_progress = state.build_progress.saturating_add(1);
+            self.match_state.note_progress(self.current_tick);
             if state.build_progress >= rules.spec.build_ticks {
                 state.docked.push(full);
                 state.queued -= 1;

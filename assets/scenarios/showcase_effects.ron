@@ -1,7 +1,7 @@
 // The battle of the showcase's effects take (assets/captures/showcase.ron, take `effects`; plan
 // docs/plans/2026-11-09-effect-visualization.md, WP14 and Amendment 31).
 //
-// Player 0 fields a siege line that holds where it spawns, in a row beside its hall: every unit with
+// Player 0 fields a siege line that holds where it spawns, in a row on the minerals' side of its hall: every unit with
 // a mode switch anchors or burrows at once (EnterModes; a unit with earlier orders would switch
 // after them). Player 0 is given no attack-move, so its burrowing units stay in the line (an
 // attack-move takes every unit with an A command, unarmed ones included; plan

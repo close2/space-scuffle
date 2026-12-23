@@ -90,6 +90,7 @@ impl SimWorld {
                 }
             };
             job.remaining_ticks = job.remaining_ticks.saturating_sub(1);
+            self.match_state.note_progress(self.current_tick);
             if job.remaining_ticks == 0 {
                 self.production.ready.push(entity.id);
             }

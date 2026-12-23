@@ -336,6 +336,16 @@ pub fn portrait_frame(now: u32, lanes: &FlipbookLanes, meta: &FlipbookAtlasMeta)
     }
 }
 
+/// Switches egui's keyboard zoom of the interface (Ctrl with plus, minus and 0) off during a
+/// match, where the HUD keeps its scale and Ctrl+0 is a control group, and on elsewhere.
+///
+/// It leaves egui's zoom factor alone: `bevy_egui` keeps the display's scale in it and restores it
+/// before every pass, so writing another value here makes the HUD jump between two scales on a
+/// scaled display.
+fn set_interface_zoom(ctx: &egui::Context, tab: LabTab) {
+    ctx.options_mut(|options| options.zoom_with_keyboard = tab != LabTab::LiveBattle);
+}
+
 // PERFORMANCE RATIONALE:
 // Why: Redrawing the entire bevy_egui UI layout on every frame can incur CPU string allocations.
 // What: Cached archetype lists, dynamic catalog lookups, and direct in-place slider mutation.
@@ -383,6 +393,7 @@ pub fn lab_ui_system(
         }
         return;
     };
+    set_interface_zoom(&ctx, lab_state.current_tab);
 
     // The HUD replaced the inspector. It ran first, so what is available excludes its bars, and
     // that is what the camera and the pointer are given.
@@ -1254,6 +1265,47 @@ fn render_lineup_buttons(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Ctrl and minus rescale the interface in the Visual Lab and never in a match, whose HUD keeps
+    /// the display's scale in every frame, on a scaled display too.
+    #[test]
+    fn a_match_keeps_the_interface_scale() {
+        let scales = |tab, display: f32| {
+            let ctx = egui::Context::default();
+            let shrink = egui::RawInput {
+                events: vec![egui::Event::Key {
+                    key: egui::Key::Minus,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::COMMAND,
+                }],
+                modifiers: egui::Modifiers::COMMAND,
+                ..Default::default()
+            };
+            let mut scales = Vec::new();
+            for _ in 0..4 {
+                // `bevy_egui` sets the display's scale before every pass.
+                ctx.set_pixels_per_point(display);
+                let _output = ctx.run(shrink.clone(), |ctx| {
+                    set_interface_zoom(ctx, tab);
+                    scales.push(ctx.pixels_per_point());
+                });
+            }
+            scales
+        };
+        for display in [1.0, 1.5] {
+            let in_match = scales(LabTab::LiveBattle, display);
+            assert!(
+                in_match
+                    .iter()
+                    .all(|scale| (scale - display).abs() < f32::EPSILON),
+                "{in_match:?}"
+            );
+            let in_lab = scales(LabTab::VisualLab, display);
+            assert!(in_lab.iter().any(|&scale| scale < display), "{in_lab:?}");
+        }
+    }
 
     /// Phase 9 WP12: the badge now comes from `factions.ron`. Players must see what they saw
     /// when the names and colours were a `match` here, so the shipped data is pinned to them.

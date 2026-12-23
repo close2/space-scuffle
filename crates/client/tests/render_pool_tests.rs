@@ -83,6 +83,7 @@ const DECOY_TICKS: u32 = 30;
 
 /// Steps until the battle is ready and its first snapshot is presented with its media loaded.
 fn ready(harness: &mut Harness) {
+    harness.finish_media();
     for _ in 0..READY_FRAMES {
         let world = harness.app.world();
         let registry = world.resource::<client::FlipbookRegistry>();
@@ -207,16 +208,25 @@ fn child(world: &World, entity: Entity) -> Child {
                 .expect("a ring material")
                 .uniform
         });
+    let visibility = world.get::<Visibility>(entity).copied();
+    // A hidden glass shadow (a flyer's) is not written, so it keeps the pose it last drew with.
+    let unwritten =
+        visibility == Some(Visibility::Hidden) && world.get::<GlassShadowMarker>(entity).is_some();
     Child {
         role: role(world, entity),
-        transform: *world.get::<Transform>(entity).expect("a transform"),
-        visibility: world.get::<Visibility>(entity).copied(),
+        transform: if unwritten {
+            Transform::IDENTITY
+        } else {
+            *world.get::<Transform>(entity).expect("a transform")
+        },
+        visibility,
         ring,
         colour: world
             .get::<MeshMaterial3d<StandardMaterial>>(entity)
             .map(|handle| colour(world, &handle.0)),
         glass: world
             .get::<MeshMaterial3d<GlassShadowMaterial>>(entity)
+            .filter(|_| !unwritten)
             .map(|handle| {
                 world
                     .resource::<Assets<GlassShadowMaterial>>()
@@ -401,7 +411,8 @@ fn assert_reuse_is_fresh(script: Script) {
         "{script:?}: reused and fresh bubbles differ"
     );
     // I-GS1 (plan `2026-12-09-grey-backdrop-ml-matting` Amendment 4): the bubble casts no
-    // shadow-map shadow and has exactly one glass shadow, shown, with its uniform written.
+    // shadow-map shadow and has exactly one glass shadow: shown, with its uniform written, on
+    // the ground; hidden in the air.
     assert!(
         reused_drawn.shadowless,
         "{script:?}: the bubble casts no shadow-map shadow"
@@ -412,6 +423,10 @@ fn assert_reuse_is_fresh(script: Script) {
         .filter(|child| child.role == "glass shadow")
         .collect();
     assert_eq!(glass.len(), 1, "{script:?}: one glass shadow");
+    if script.arrival == Arrival::Air {
+        assert_eq!(glass[0].visibility, Some(Visibility::Hidden), "{script:?}");
+        return;
+    }
     assert_eq!(
         glass[0].visibility,
         Some(Visibility::Inherited),

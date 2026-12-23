@@ -29,13 +29,14 @@
 //! - Jumps advance in entity-id order and read only their own unit and the catalog, so the
 //!   movement order's rotation does not change them.
 
-use super::math::{checked_vec_add, checked_vec_scale, direction, distance, MovementMathError};
-use super::ring::angle_from;
+use super::math::{
+    angle_from, checked_vec_add, checked_vec_scale, direction, distance, MovementMathError,
+};
 use super::{geometry, MotionPolicy, MovementInvariant};
 use crate::entity::Entity;
 use crate::SimWorld;
 use sim_map::{SimMap, TerrainClass, CORNER_SAFETY_MARGIN};
-use sim_types::{CliffJumpSpec, SimScalar, SimVec2, UnitOrder};
+use sim_types::{CliffJumpSpec, SimScalar, SimVec2};
 
 /// Bisection steps that locate the first wall along a leg within the initiate range: each halves
 /// the bracket, so 24 steps resolve a 1.5-unit range to under 1e-7 world units.
@@ -294,29 +295,6 @@ fn step_jump(
     }))
 }
 
-/// The point the leg of `actor`'s walk heads for this tick, world units: its route's next
-/// waypoint, else its front order's point or the position of the unit it attacks or follows
-/// (looked up by `position_of`). `None` for a unit that holds position, is idle or has no such
-/// order.
-fn leg_end(
-    actor: &Entity,
-    position_of: impl Fn(sim_types::EntityId) -> Option<SimVec2>,
-) -> Option<SimVec2> {
-    if actor.is_holding_position || actor.is_idle() {
-        return None;
-    }
-    if let Some(&next) = actor.current_funnel_waypoints.first() {
-        return Some(next);
-    }
-    match *actor.order_queue.front()? {
-        UnitOrder::Move { target } | UnitOrder::AttackMove { target } => Some(target),
-        UnitOrder::AttackTarget { target, .. } | UnitOrder::Follow { target, .. } => {
-            position_of(target)
-        }
-        _ => None,
-    }
-}
-
 impl SimWorld {
     /// Advances every cliff jump by one tick, in entity-id order (D-6). Runs in the movement
     /// phase after its actors are validated and before any of them walks. A fault ends the
@@ -362,36 +340,6 @@ impl SimWorld {
             self.report_movement_invariant(fault);
         }
         self.movement.jump_faults = faults;
-    }
-
-    /// Begins a cliff jump of the actor of `entry` when its walk's leg reaches a cliff it may
-    /// jump this tick (D-5), and steps the jump's first tick. Returns whether it did, in which
-    /// case the actor does not walk this tick.
-    ///
-    /// Only a jumper ([`MotionPolicy::jumps`]) not already in a jump (its move-out included),
-    /// following a leg ([`leg_end`]), and neither swinging its weapon nor standing in range of
-    /// the unit it attacks, may begin one. The leg's end is handed to
-    /// [`Self::try_begin_cliff_jump_toward`], which holds every other rule.
-    ///
-    /// # Errors
-    /// An unrepresentable step of the search or the first tick.
-    pub(crate) fn try_begin_cliff_jump(
-        &mut self,
-        entry: super::locomotion::MotionEntry,
-    ) -> Result<bool, MovementInvariant> {
-        if !entry.policy.jumps {
-            return Ok(false);
-        }
-        let Some(actor) = self.entities.get(&entry.id) else {
-            return Ok(false);
-        };
-        if self.in_range_of_live_target(entry, actor) {
-            return Ok(false);
-        }
-        let Some(toward) = leg_end(actor, |id| self.entities.get(&id).map(|e| e.position)) else {
-            return Ok(false);
-        };
-        self.try_begin_cliff_jump_toward(entry.id, entry.policy, toward)
     }
 
     /// Begins a cliff jump of `id` (its motion policy `policy`) toward `toward` (world units)
@@ -724,47 +672,23 @@ mod tests {
         Ok(())
     }
 
-    /// Amendment 18 (A18-5) of plan `2026-12-20-cleanroom-movement`: the clean-room entry,
-    /// handed the point a funnel leg ends at, begins the same jump as the funnel pipelines' entry
-    /// reading that leg, and a non-jumper or a unit already in a jump begins none.
+    /// Amendment 18 (A18-5) of plan `2026-12-20-cleanroom-movement`: a jumper walking to a point
+    /// across the cliff begins a jump; a non-jumper or a unit already in a jump begins none.
     #[test]
-    fn a_jump_toward_a_point_equals_the_jump_along_a_leg_to_it() -> TestResult {
+    fn a_jump_toward_a_point_begins_once_and_only_for_a_jumper() -> TestResult {
         let goal = at(5.5, 18.5);
-        let start = |funnel: bool| -> Result<SimWorld, Box<dyn std::error::Error>> {
-            let mut world = crate::test_support::world(cliff(1)?, 1);
-            let (kind, _) = jumper(&world)?;
-            let id = world.spawn_unit(kind, PlayerId(0), at(5.5, 10.6))?;
-            let entity = world.entities.get_mut(&id).ok_or("jumper")?;
-            entity
-                .order_queue
-                .push_back(UnitOrder::Move { target: goal });
-            if funnel {
-                entity.current_funnel_waypoints = vec![goal];
-            }
-            Ok(world)
-        };
-        let mut leg = start(true)?;
-        let id = *leg.entities.keys().next().ok_or("jumper")?;
-        let entry = leg.motion_entry(id)?;
-        assert!(leg.try_begin_cliff_jump(entry)?, "the funnel leg jumps");
-        let mut toward = start(false)?;
-        let policy = policy_of(&toward, id)?;
-        assert!(toward.try_begin_cliff_jump_toward(id, policy, goal)?);
-        let (a, b) = (&leg.entities[&id], &toward.entities[&id]);
-        assert_eq!((a.cliff_jump, a.position), (b.cliff_jump, b.position));
-        assert!(
-            !toward.try_begin_cliff_jump_toward(id, policy, goal)?,
-            "already in a jump"
-        );
+        let mut world = crate::test_support::world(cliff(1)?, 1);
+        let (kind, _) = jumper(&world)?;
+        let id = world.spawn_unit(kind, PlayerId(0), at(5.5, 10.6))?;
+        let policy = policy_of(&world, id)?;
         let walker = MotionPolicy {
             jumps: false,
             ..policy
         };
-        let mut idle = start(false)?;
-        assert!(
-            !idle.try_begin_cliff_jump_toward(id, walker, goal)?,
-            "not a jumper"
-        );
+        assert!(!world.try_begin_cliff_jump_toward(id, walker, goal)?);
+        assert!(world.try_begin_cliff_jump_toward(id, policy, goal)?);
+        assert!(world.entities[&id].cliff_jump.is_some());
+        assert!(!world.try_begin_cliff_jump_toward(id, policy, goal)?);
         Ok(())
     }
 

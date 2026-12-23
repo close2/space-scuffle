@@ -15,7 +15,9 @@
 //!    nearest place, stopping once every cell near a pending seeker is settled;
 //! 4. **assigns** each place to the seeker with the shortest walk to it; the losers try the
 //!    remaining places in a further round (three rounds, the last hands out every remaining place
-//!    nearest first); seekers still without a place get **standing places** in a second and a
+//!    nearest first). Targets of a higher rank ([`FieldTarget::rank`]) come first: their places go
+//!    to the seekers that have such a target in scan range, three rounds of their own, and only
+//!    what those leave over looks at the next rank with the others; seekers still without a place get **standing places** in a second and a
 //!    third row behind the attackers by the same procedure (two rounds per row).
 //!
 //! A seeker with a ticket walks down its round's distances ([`EngagementField::query`]): straight
@@ -92,9 +94,11 @@ pub const WINDOW_MARGIN: i32 = 5;
 // Why: CR-§8 measured a worst tick of 38,000 settled cells for one field in the surround scenes
 //      and asked for a capped window and at most one assignment round per tick.
 // What: the stamped window is at most 64 × 64 world units (256 × 256 cells); seekers outside it
-//       get no place this build and walk the route toward their target until a later build.
-// Trade-off: a melee army spread over more than 64 units round its enemies assigns its far
-//            members later; the cap never changes which places exist, only who competes.
+//       get no place from it. Acquired chases never fall outside: `super::fronts` gives units
+//       too far apart for one window a field each. The far attackers of an explicit target walk
+//       the route until they are inside.
+// Trade-off: an army wider than a window fights as several fronts, each with the targets nearest
+//            to it, and a unit changes fronts only at the next build.
 /// The largest window side, world units.
 pub const MAX_WINDOW_SIDE: i32 = 64;
 
@@ -157,6 +161,8 @@ pub struct FieldTarget {
     pub radius: SimScalar,
     /// The phase of its evenly spaced places (fixed at the first field that used it).
     pub phase: SimAngle,
+    /// How urgent a target it is, larger first: the acquisition's rank of it.
+    pub rank: u32,
 }
 
 /// A hard body: an enemy of the seekers, a holder, or an anchored attacker.
@@ -194,6 +200,9 @@ pub struct FieldInput<'a> {
     pub clearance: i32,
     /// Their weapon range, world units.
     pub range: SimScalar,
+    /// Their scan range between body edges, world units: a seeker looks for a place on the
+    /// highest rank it scans first.
+    pub scan: SimScalar,
     /// The candidate targets, ascending id.
     pub targets: &'a [FieldTarget],
     /// Every hard body, ascending id.
@@ -261,8 +270,15 @@ struct Round {
 /// Where a build stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Stage {
-    Attack { round: u8 },
-    Rows { row: u8, round: u8 },
+    /// Round `round` over the attack places of rank `ranks[tier]`.
+    Attack {
+        tier: usize,
+        round: u8,
+    },
+    Rows {
+        row: u8,
+        round: u8,
+    },
     Done,
 }
 
@@ -273,6 +289,7 @@ struct Ring {
     position: SimVec2,
     radius: SimScalar,
     phase: SimAngle,
+    rank: u32,
 }
 
 /// A melee engagement field, possibly still being built (module documentation).
@@ -286,6 +303,10 @@ pub struct EngagementField {
     tickets: Vec<(EntityId, u8)>,
     stage: Stage,
     pending: Vec<Seeker>,
+    /// The distinct ranks of the targets, highest first.
+    ranks: Vec<u32>,
+    /// The highest rank each seeker scans, ascending id.
+    seeker_ranks: Vec<(EntityId, u32)>,
     free: Vec<u16>,
     rings: Vec<Ring>,
     radius: SimScalar,
@@ -312,8 +333,10 @@ impl EngagementField {
             places: Vec::new(),
             rounds: Vec::new(),
             tickets: Vec::new(),
-            stage: Stage::Attack { round: 0 },
+            stage: Stage::Attack { tier: 0, round: 0 },
             pending: input.seekers.to_vec(),
+            ranks: distinct_ranks(input.targets),
+            seeker_ranks: seeker_ranks(input),
             free: Vec::new(),
             rings: Vec::with_capacity(input.targets.len()),
             radius: input.radius,
@@ -329,6 +352,7 @@ impl EngagementField {
                 position: target.position,
                 radius: ring_radius,
                 phase: target.phase,
+                rank: target.rank,
             });
             for angle in free_places(input, target, ring_radius)? {
                 let position = place_position(target.position, ring_radius, angle)?;
@@ -359,14 +383,22 @@ impl EngagementField {
         loop {
             match self.stage {
                 Stage::Done => return Ok(true),
-                Stage::Attack { round } => {
-                    if round >= ATTACK_ROUNDS || self.free.is_empty() || self.pending.is_empty() {
+                Stage::Attack { tier, round } => {
+                    let Some(&rank) = self.ranks.get(tier) else {
                         self.stage = Stage::Rows { row: 2, round: 0 };
                         continue;
+                    };
+                    if round < ATTACK_ROUNDS && self.assign_rank(rank, round + 1 == ATTACK_ROUNDS) {
+                        self.stage = Stage::Attack {
+                            tier,
+                            round: round + 1,
+                        };
+                        return Ok(false);
                     }
-                    self.assign_round(round + 1 == ATTACK_ROUNDS);
-                    self.stage = Stage::Attack { round: round + 1 };
-                    return Ok(false);
+                    self.stage = Stage::Attack {
+                        tier: tier + 1,
+                        round: 0,
+                    };
                 }
                 Stage::Rows { row, round } => {
                     if row > LAST_ROW || self.pending.is_empty() {
@@ -523,6 +555,39 @@ impl EngagementField {
             direction: normalize_or_fallback(offset, id.0),
             distance: length(offset).max(walked),
         }))
+    }
+
+    /// One assignment round over the free places of rank `rank` for the pending seekers that
+    /// scan a target of at least that rank; returns whether there was anything to assign.
+    fn assign_rank(&mut self, rank: u32, last: bool) -> bool {
+        let of_rank = |place: Option<&Place>| {
+            place.is_some_and(|place| {
+                let ring = self.rings.binary_search_by_key(&place.target, |r| r.id);
+                ring.is_ok_and(|i| self.rings[i].rank == rank)
+            })
+        };
+        let scans = |seeker: &Seeker| {
+            let found = self
+                .seeker_ranks
+                .binary_search_by_key(&seeker.id, |&(id, _)| id);
+            found.is_ok_and(|i| self.seeker_ranks[i].1 >= rank)
+        };
+        let (free, other_free): (Vec<u16>, Vec<u16>) = self
+            .free
+            .iter()
+            .partition(|&&i| of_rank(self.places.get(usize::from(i))));
+        let (pending, other_pending): (Vec<Seeker>, Vec<Seeker>) =
+            self.pending.iter().partition(|seeker| scans(seeker));
+        if free.is_empty() || pending.is_empty() {
+            return false;
+        }
+        (self.free, self.pending) = (free, pending);
+        self.assign_round(last);
+        self.free.extend(other_free);
+        self.free.sort_unstable();
+        self.pending.extend(other_pending);
+        self.pending.sort_unstable_by_key(|s| s.id);
+        true
     }
 
     /// One assignment round over the free places (prototype `buildMF` round body).
@@ -880,6 +945,32 @@ impl EngagementField {
     }
 }
 
+/// The distinct ranks of `targets`, highest first.
+fn distinct_ranks(targets: &[FieldTarget]) -> Vec<u32> {
+    let mut ranks: Vec<u32> = targets.iter().map(|t| t.rank).collect();
+    ranks.sort_unstable_by_key(|&rank| Reverse(rank));
+    ranks.dedup();
+    ranks
+}
+
+/// The highest rank among the targets each seeker scans, or the lowest of all for one that scans
+/// none (its target has just left its scan range), ascending id.
+fn seeker_ranks(input: &FieldInput<'_>) -> Vec<(EntityId, u32)> {
+    let ranks = distinct_ranks(input.targets);
+    let lowest = ranks.last().copied().unwrap_or(0);
+    let rank_of = |seeker: &Seeker| {
+        if ranks.len() < 2 {
+            return lowest;
+        }
+        let scanned = input.targets.iter().filter(|t| {
+            let reach = input.scan + t.radius + input.radius;
+            length(t.position - seeker.position) <= reach
+        });
+        scanned.map(|t| t.rank).max().unwrap_or(lowest)
+    };
+    input.seekers.iter().map(|s| (s.id, rank_of(s))).collect()
+}
+
 /// `round(10 · √(di² + dj²))`: the walking distance of a straight hop across the grid.
 fn tenths_of_step(di: i32, dj: i32) -> u32 {
     let s = u64::try_from(100 * (di * di + dj * dj)).unwrap_or(0);
@@ -934,24 +1025,29 @@ fn place_count_of(half: SimAngle) -> u16 {
 
 /// The free attack places of `target` (prototype `freePlaces`): evenly spaced ones first, else
 /// every gap wide enough for one body packed against its neighbour.
+///
+/// An anchored attacker keeps a body's centre away by both half-widths; terrain and other hard
+/// bodies are sampled for the centre itself ([`static_arcs`]), so they take no half-width on top:
+/// in a corridor hardly wider than the body the one place in its middle is a place.
 fn free_places(
     input: &FieldInput<'_>,
     target: &FieldTarget,
     ring_radius: SimScalar,
 ) -> Result<Vec<SimAngle>, CleanroomMathError> {
     let half = half_width(input.radius, ring_radius)?;
+    let hw = i32::from(half.raw());
+    // The angles a centre may not take, each as its middle and half its width.
     let mut arcs: Vec<(i32, i32)> = input
         .anchored
         .iter()
         .filter(|a| a.target == target.id)
-        .map(|a| (i32::from(a.angle.raw()), i32::from(a.half_width.raw())))
+        .map(|a| (i32::from(a.angle.raw()), i32::from(a.half_width.raw()) + hw))
         .collect();
     static_arcs(input, target, ring_radius, &mut arcs)?;
-    let hw = i32::from(half.raw());
     let free = |c: i32| {
         arcs.iter().all(|&(a, h)| {
             let d = i32::from(SimAngle::from_raw(wrap(a)).diff(SimAngle::from_raw(wrap(c))));
-            d.abs() >= h + hw
+            d.abs() >= h
         })
     };
     let count = place_count_of(half);
@@ -963,33 +1059,53 @@ fn free_places(
             out.push(SimAngle::from_raw(wrap(c)));
         }
     }
-    if out.is_empty() && !arcs.is_empty() {
-        arcs.sort_unstable();
-        for n in 0..arcs.len() {
-            let (pa, ph) = arcs[n];
-            let (na, nh) = arcs[(n + 1) % arcs.len()];
-            let turn = if n + 1 == arcs.len() { 65_536 } else { 0 };
-            let lo = pa + ph + hw + 1;
-            let hi = na + turn - nh - hw - 1;
-            let mut c = lo;
-            while c <= hi {
-                out.push(SimAngle::from_raw(wrap(c)));
-                c += 2 * hw + 1;
-            }
-        }
+    if out.is_empty() {
+        pack_gaps(&arcs, 2 * hw + 1, &mut out);
     }
     Ok(out)
 }
 
-/// Adds the ring arcs that terrain or a hard body not attacking `target` makes unusable
-/// (prototype `statics`): 32 samples, each blocking ±π/32.
+/// Fills every gap between `arcs` (the angles a centre may not take: middle and half width) with
+/// centres `spacing` apart, from the gap's first angle on.
+fn pack_gaps(arcs: &[(i32, i32)], spacing: i32, out: &mut Vec<SimAngle>) {
+    const TURN: i32 = 65_536;
+    let mut blocked: Vec<(i32, i32)> = arcs
+        .iter()
+        .map(|&(a, h)| {
+            let from = i32::from(wrap(a - h));
+            (from, from + 2 * h)
+        })
+        .collect();
+    blocked.sort_unstable();
+    let (Some(&(first, _)), Some(last)) = (blocked.first(), blocked.iter().map(|b| b.1).max())
+    else {
+        return;
+    };
+    // An arc that runs past the full turn covers the turn's beginning too.
+    let mut covered = last - TURN;
+    let ends = std::iter::once((first + TURN, first + TURN));
+    for (from, to) in blocked.into_iter().chain(ends) {
+        if from > first {
+            let mut c = covered + 1;
+            while c < from {
+                out.push(SimAngle::from_raw(wrap(c)));
+                c += spacing;
+            }
+        }
+        covered = covered.max(to);
+    }
+}
+
+/// Adds the arcs of the ring on which terrain or a hard body not attacking `target` leaves no
+/// room for a body's centre (prototype `statics`): 32 samples, each blocking ±π/32.
 fn static_arcs(
     input: &FieldInput<'_>,
     target: &FieldTarget,
     ring_radius: SimScalar,
     arcs: &mut Vec<(i32, i32)>,
 ) -> Result<(), CleanroomMathError> {
-    let half = i32::try_from(65_536 / (2 * STATIC_SAMPLES)).unwrap_or(0);
+    // One more than half the spacing: the angle midway between two blocked samples is blocked.
+    let half = i32::try_from(65_536 / (2 * STATIC_SAMPLES) + 1).unwrap_or(0);
     // PERFORMANCE RATIONALE:
     // Why: every target's 32 ring samples were tested against every hard body of the field,
     // one root each, the largest cost of a field build on crowded maps (Amendment 25 (d)).
@@ -1118,6 +1234,7 @@ mod tests {
             radius: milli(375),
             clearance: 24,
             range: milli(100),
+            scan: SimScalar::from_i32(6),
             targets,
             hard,
             anchored: &[],
@@ -1133,6 +1250,7 @@ mod tests {
             position,
             radius: SimScalar::ONE,
             phase: SimAngle::ZERO,
+            rank: 0,
         }
     }
 
@@ -1227,6 +1345,23 @@ mod tests {
             }
         }
         Ok(())
+    }
+
+    #[test]
+    fn gaps_are_packed_from_their_first_angle_and_arcs_past_the_turn_cover_its_beginning() {
+        let pack = |arcs: &[(i32, i32)]| {
+            let mut out = Vec::new();
+            pack_gaps(arcs, 10_000, &mut out);
+            out.iter().map(|a| a.raw()).collect::<Vec<u16>>()
+        };
+        assert_eq!(pack(&[]), [0_u16; 0], "nothing blocked, nothing to pack");
+        // One free gap, 20,001 to 39,999, beside an arc that crosses the turn's beginning and one
+        // that lies inside another.
+        let arcs = [(0, 20_000), (10_000, 500), (50_000, 10_000)];
+        assert_eq!(pack(&arcs), [20_001, 30_001]);
+        // A narrow gap has one place, a closed ring none.
+        assert_eq!(pack(&[(0, 16_000), (32_768, 16_000)]), [48_769, 16_001]);
+        assert_eq!(pack(&[(0, 16_384), (32_768, 16_384)]), [0_u16; 0]);
     }
 
     #[test]

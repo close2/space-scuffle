@@ -406,7 +406,7 @@
         (
             id: (30),
             player_slot: 0,
-            cell: (18, 4),
+            cell: (9, 3),
             footprint: (5, 5),
         ),
         (

@@ -333,9 +333,23 @@ use std::collections::BTreeMap;
 /// Schema 100 adds where a unit stands and since when, `CleanroomMemory::standing`, after the
 /// remembered yield: an option tag, then the position (two `SimScalar` raws) and the tick (a
 /// `u32`) (owner answer Q0265).
+/// Schema 101 adds what ends a match that stands still, after the defeated players of
+/// `SimWorld::match_state`: the tick of the latest progress (a `u32`),
+/// the players who have owned a town hall (a `u8` mask), per player slot the tick a player was
+/// first without one (an option tag, then a `u32`) and the revealed players (a `u8` mask).
+/// Schema 102 removes the state that only the deleted movement code wrote (plan
+/// `2026-12-20-cleanroom-movement` WP-C10): each unit's route waypoints, the
+/// arrival, progress, repath, surround-walk, side-rule, left-target, slot and chase-in-reach
+/// fields of `MovementMemory`, and the lane tag of each route group.
+/// Schema 103 adds how long an idle unit has been giving way to moving friends,
+/// `CleanroomMemory::give_way`, after where it stands: the ticks it gave way and the ticks left in
+/// which it refuses (each a `u16`).
+/// Schema 104 adds to it where the unit stood before it gave way (an option tag, then two
+/// `SimScalar` raws), the ticks since it last did and those its way back was held up (each a
+/// `u16`).
 /// The numbers are provisional (86 is the cloak/Thor build's, now on this branch's base) and each
 /// step renumbers to the next free number at merge.
-pub const CHECKSUM_SCHEMA_VERSION: u32 = 100;
+pub const CHECKSUM_SCHEMA_VERSION: u32 = 104;
 
 // PERFORMANCE RATIONALE:
 // Why: Serializing a complete world into a temporary byte vector allocates per checksum.

@@ -29,7 +29,7 @@ use std::path::{Path, PathBuf};
 
 type TestResult = Result<(), Box<dyn Error>>;
 
-const FILES: [&str; 10] = [
+const FILES: [&str; 11] = [
     "factions.ron",
     "units.ron",
     "structures.ron",
@@ -37,6 +37,7 @@ const FILES: [&str; 10] = [
     "movement_rules.ron",
     "placement_rules.ron",
     "creep_rules.ron",
+    "match_rules.ron",
     "statuses.ron",
     "ability_effects.ron",
     "faction_derivations.ron",

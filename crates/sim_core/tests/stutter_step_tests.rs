@@ -6,7 +6,7 @@
 //!
 //! The wind-up before the release is the other half of the swing: it holds its unit unless the
 //! weapon fires while moving (`AllowedMovement::Moving`, `StarCraft` II's `AllowedMovement`), whatever
-//! the mount (plan `2026-11-23-turret-wind-up` D-6, P-10), under both movement pipelines.
+//! the mount (plan `2026-11-23-turret-wind-up` D-6, P-10).
 //!
 //! A wind-up whose target is lost holds nothing (plan `2026-11-25-wind-up-and-hold-facing`
 //! D-1, D-2, B-207): on the tick after its target was killed the unit moves as if it had never
@@ -21,7 +21,7 @@
     clippy::panic
 )]
 
-use sim_core::catalog::{ContactRules, MovementPipeline, UnitArchetype};
+use sim_core::catalog::UnitArchetype;
 use sim_core::{SimWorld, WeaponPhase, WeaponSpec};
 use sim_map::{CliffLevel, GameMap, MapCell, ResourceNode};
 use sim_types::{
@@ -356,7 +356,7 @@ fn ranged_ground_unit(world: &SimWorld) -> UnitTypeId {
 
 /// One tick of a chase that begins in a wind-up, with the carrier's weapons rewritten as a
 /// scratch weapon: a 6-tick damage point, the mount `has_turret` (a turret turns at 90° a
-/// tick) and `allowed_movement`, under the movement `pipeline`.
+/// tick) and `allowed_movement`.
 ///
 /// The unit attacks an enemy of its kind 30 world units east, which holds; after two ticks of
 /// walking its weapon is put into a wind-up against that enemy, far out of reach, so the chase
@@ -364,7 +364,6 @@ fn ranged_ground_unit(world: &SimWorld) -> UnitTypeId {
 /// killed and reaped on the tick before). Returns the unit's displacement in the next movement
 /// phase, world units.
 fn displacement_in_wind_up(
-    pipeline: MovementPipeline,
     has_turret: bool,
     allowed_movement: AllowedMovement,
     target_gone: bool,
@@ -372,15 +371,6 @@ fn displacement_in_wind_up(
     let map =
         GameMap::new(64, 64, MapCell::default_ground(CliffLevel(0))).expect("invariant: valid map");
     let mut world = sim_fixtures::world(map, 0x1234_5678);
-    let rules = world.catalog.movement_rules();
-    world.catalog.set_movement_rules(
-        rules
-            .with_contact(ContactRules {
-                pipeline,
-                ..rules.contact()
-            })
-            .expect("invariant: the shipped contact rules are valid"),
-    );
     let unit_type = ranged_ground_unit(&world);
     for weapon in weapons_mut(world.catalog.get_mut(unit_type).expect("the carrier")) {
         weapon.has_turret = has_turret;
@@ -440,34 +430,27 @@ fn displacement_in_wind_up(
 
 /// P-10 (plan `2026-11-23-turret-wind-up` D-6, B-90, B-45): a unit in a wind-up whose weapon
 /// is not `Moving` stands that tick, turreted or not; a unit whose weapon is `Moving` keeps
-/// walking through its wind-up, turreted or not. The mount plays no part, and both movement
-/// pipelines hold alike (Amendment 2).
+/// walking through its wind-up, turreted or not. The mount plays no part (Amendment 2).
 #[test]
 fn a_wind_up_holds_its_unit_unless_its_weapon_fires_while_moving() {
-    for pipeline in [
-        MovementPipeline::Horizon,
-        MovementPipeline::Solver,
-        MovementPipeline::Legacy,
-    ] {
-        for has_turret in [false, true] {
-            for allowed in [
-                AllowedMovement::Stopped,
-                AllowedMovement::Slowing,
-                AllowedMovement::Moving,
-            ] {
-                let walked = displacement_in_wind_up(pipeline, has_turret, allowed, false);
-                if allowed == AllowedMovement::Moving {
-                    assert!(
-                        walked > SimScalar::ZERO,
-                        "{pipeline:?}, turret {has_turret}: a `Moving` weapon's wind-up does not hold its unit"
-                    );
-                } else {
-                    assert_eq!(
-                        walked,
-                        SimScalar::ZERO,
-                        "{pipeline:?}, turret {has_turret}, {allowed:?}: the wind-up holds the unit"
-                    );
-                }
+    for has_turret in [false, true] {
+        for allowed in [
+            AllowedMovement::Stopped,
+            AllowedMovement::Slowing,
+            AllowedMovement::Moving,
+        ] {
+            let walked = displacement_in_wind_up(has_turret, allowed, false);
+            if allowed == AllowedMovement::Moving {
+                assert!(
+                    walked > SimScalar::ZERO,
+                    "turret {has_turret}: a `Moving` weapon's wind-up does not hold its unit"
+                );
+            } else {
+                assert_eq!(
+                    walked,
+                    SimScalar::ZERO,
+                    "turret {has_turret}, {allowed:?}: the wind-up holds the unit"
+                );
             }
         }
     }
@@ -475,28 +458,21 @@ fn a_wind_up_holds_its_unit_unless_its_weapon_fires_while_moving() {
 
 /// D-2 of plan `2026-11-25-wind-up-and-hold-facing` (B-207; restates the pin of plan
 /// `2026-11-23-turret-wind-up` Amendment 2): a wind-up whose target is gone (killed and reaped on
-/// the tick before) holds nothing, whatever its weapon's `AllowedMovement` and mount, under both
-/// movement pipelines. `StarCraft` II cancels an attack whose target dies before the damage
+/// the tick before) holds nothing, whatever its weapon's `AllowedMovement` and mount. `StarCraft` II cancels an attack whose target dies before the damage
 /// point. In a full tick the combat-side pass `SimWorld::end_lost_swings` has already ended such
 /// a swing before movement; this is the movement phase called alone.
 #[test]
 fn a_wind_up_whose_target_is_gone_holds_nothing() {
-    for pipeline in [
-        MovementPipeline::Horizon,
-        MovementPipeline::Solver,
-        MovementPipeline::Legacy,
-    ] {
-        for has_turret in [false, true] {
-            for allowed in [
-                AllowedMovement::Stopped,
-                AllowedMovement::Slowing,
-                AllowedMovement::Moving,
-            ] {
-                assert!(
-                    displacement_in_wind_up(pipeline, has_turret, allowed, true) > SimScalar::ZERO,
-                    "{pipeline:?}, turret {has_turret}, {allowed:?}: a swing whose target is gone holds nothing"
-                );
-            }
+    for has_turret in [false, true] {
+        for allowed in [
+            AllowedMovement::Stopped,
+            AllowedMovement::Slowing,
+            AllowedMovement::Moving,
+        ] {
+            assert!(
+                displacement_in_wind_up(has_turret, allowed, true) > SimScalar::ZERO,
+                "turret {has_turret}, {allowed:?}: a swing whose target is gone holds nothing"
+            );
         }
     }
 }
@@ -538,7 +514,7 @@ fn map_with_a_field() -> GameMap {
 }
 
 /// A-1 of plan `2026-11-25-wind-up-and-hold-facing`: the position, after tick T + 1, of a unit
-/// whose wind-up target was killed and reaped on tick T, under the movement `pipeline`.
+/// whose wind-up target was killed and reaped on tick T.
 ///
 /// The unit (the scratch carrier of [`ranged_ground_unit`], or a harvester for
 /// [`Walking::TaskGoal`], with its weapons rewritten as in [`displacement_in_wind_up`]) walks
@@ -546,22 +522,12 @@ fn map_with_a_field() -> GameMap {
 /// reap phase), and the unit is put into a wind-up against it when `in_wind_up`, or left as it
 /// is otherwise. Returns the unit's position after one more full tick and before it.
 fn walk_after_a_kill(
-    pipeline: MovementPipeline,
     has_turret: bool,
     allowed_movement: AllowedMovement,
     walking: Walking,
     in_wind_up: bool,
 ) -> (SimVec2, SimVec2) {
     let mut world = sim_fixtures::world(map_with_a_field(), 0x1234_5678);
-    let rules = world.catalog.movement_rules();
-    world.catalog.set_movement_rules(
-        rules
-            .with_contact(ContactRules {
-                pipeline,
-                ..rules.contact()
-            })
-            .expect("invariant: the shipped contact rules are valid"),
-    );
     let enemy_type = ranged_ground_unit(&world);
     let unit_type = match walking {
         Walking::TaskGoal => {
@@ -680,38 +646,29 @@ fn walk_after_a_kill(
 /// was killed and reaped, a unit that was winding up moves exactly as the same unit would if it
 /// had never started the swing: the lost swing holds nothing. For an attack-move and a task's
 /// walk that is a walk; for an attack order with a move queued behind it, whatever its pursuit
-/// of the gone target does that tick. Every `AllowedMovement`, both mounts, both pipelines.
+/// of the gone target does that tick. Every `AllowedMovement`, both mounts.
 #[test]
 fn a_wind_up_whose_target_was_killed_holds_nothing_on_the_next_tick() {
-    for pipeline in [
-        MovementPipeline::Horizon,
-        MovementPipeline::Solver,
-        MovementPipeline::Legacy,
-    ] {
-        for has_turret in [false, true] {
-            for allowed in [
-                AllowedMovement::Stopped,
-                AllowedMovement::Slowing,
-                AllowedMovement::Moving,
+    for has_turret in [false, true] {
+        for allowed in [
+            AllowedMovement::Stopped,
+            AllowedMovement::Slowing,
+            AllowedMovement::Moving,
+        ] {
+            for walking in [
+                Walking::AttackMove,
+                Walking::MoveQueuedBehindAttack,
+                Walking::TaskGoal,
             ] {
-                for walking in [
-                    Walking::AttackMove,
-                    Walking::MoveQueuedBehindAttack,
-                    Walking::TaskGoal,
-                ] {
-                    let case =
-                        format!("{pipeline:?}, turret {has_turret}, {allowed:?}, {walking:?}");
-                    let (after, before) =
-                        walk_after_a_kill(pipeline, has_turret, allowed, walking, true);
-                    let (control, _) =
-                        walk_after_a_kill(pipeline, has_turret, allowed, walking, false);
-                    assert_eq!(
-                        after, control,
-                        "{case}: the lost swing moves the unit as no swing would"
-                    );
-                    if !matches!(walking, Walking::MoveQueuedBehindAttack) {
-                        assert_ne!(after, before, "{case}: the unit walks on");
-                    }
+                let case = format!("turret {has_turret}, {allowed:?}, {walking:?}");
+                let (after, before) = walk_after_a_kill(has_turret, allowed, walking, true);
+                let (control, _) = walk_after_a_kill(has_turret, allowed, walking, false);
+                assert_eq!(
+                    after, control,
+                    "{case}: the lost swing moves the unit as no swing would"
+                );
+                if !matches!(walking, Walking::MoveQueuedBehindAttack) {
+                    assert_ne!(after, before, "{case}: the unit walks on");
                 }
             }
         }
@@ -832,24 +789,24 @@ fn a_cooling_weapon_starts_its_next_swing_when_the_cooldown_ends() {
     }
 }
 
-fn horizon_stutter_rows() -> Vec<sim_fixtures::harness::report::Row> {
+/// The movement harness's rows of the first 20 `stutter` scenes.
+fn stutter_rows() -> Vec<sim_fixtures::harness::report::Row> {
     use sim_fixtures::harness::report::parse_csv;
     use sim_fixtures::harness::{run_range, Family, RunOptions};
-    let options = RunOptions::with_pipeline(MovementPipeline::Horizon)
-        .expect("invariant: valid Horizon options");
+    let options = RunOptions::default();
     let csv =
         run_range(Family::Stutter, (1, 20), false, 4, &options).expect("invariant: stutter plays");
     parse_csv(&csv)
 }
 
-/// I2-T11 / H-7 (`WP8`, `WP11`): under `MovementPipeline::Horizon`, every `Move` cue in
+/// H-7: every `Move` cue in
 /// `Family::Stutter` across all 20 scenes (`1..=20`, with two `Role::Stand` friends packed behind
 /// each attacker) steps on the very next tick (`stutter_lag_max == 1`) and achieves full
 /// displacement (`stutter_short == 0`).
 #[test]
-fn a_move_order_steps_on_the_next_tick_under_horizon() {
+fn a_move_order_steps_on_the_next_tick() {
     use sim_fixtures::harness::report::number;
-    let rows = horizon_stutter_rows();
+    let rows = stutter_rows();
     assert_eq!(rows.len(), 20);
     for row in &rows {
         assert_eq!(number(row, "stutter_lag_max"), 1.0, "{row:?}");
@@ -858,13 +815,13 @@ fn a_move_order_steps_on_the_next_tick_under_horizon() {
     }
 }
 
-/// I2-T11 / H-7 (`WP8`, `WP11`): under `MovementPipeline::Horizon`, every `Attack` cue following a
+/// H-7: every `Attack` cue following a
 /// stutter move-back across all 20 scenes (`1..=20`) resumes fire within one weapon period
 /// (`stutter_fire_late == 0`) with zero hard-check violations (`hard == 1.0`).
 #[test]
-fn an_attack_order_resumes_fire_under_horizon() {
+fn an_attack_order_resumes_fire() {
     use sim_fixtures::harness::report::number;
-    let rows = horizon_stutter_rows();
+    let rows = stutter_rows();
     assert_eq!(rows.len(), 20);
     for row in &rows {
         assert_eq!(number(row, "stutter_fire_late"), 0.0, "{row:?}");

@@ -40,10 +40,19 @@ pub struct OpponentScript {
     pub worker: String,
     /// Workers to keep, those in training included.
     pub workers: u32,
+    /// Workers under which nothing else is paid for before the next worker.
+    pub rebuild_workers: u32,
+    /// Where the workers pause for the army; they never do when left out.
+    #[serde(default)]
+    pub army_first: Option<ArmyFirst>,
     /// The unit or structure made when supply runs short.
     pub supply_provider: String,
     /// Free supply, in whole units, under which another provider is made.
     pub supply_margin: u32,
+    /// How much that margin grows with the used supply, in per cent of it, because a larger force
+    /// uses it up faster.
+    #[serde(default)]
+    pub supply_ahead_percent: u32,
     /// The structure that makes a gas node usable.
     pub extractor: String,
     /// Workers to keep at each finished extractor.
@@ -54,8 +63,24 @@ pub struct OpponentScript {
     pub goals: Vec<ScriptGoal>,
     /// The army's mix.
     pub army: Vec<ScriptShare>,
+    /// What to do about bases that are lost.
+    pub expansion: ExpansionPlan,
+    /// When workers fight.
+    pub militia: MilitiaPlan,
     /// When and how to fight.
     pub attack: AttackPlan,
+}
+
+/// A pause in the growth of the economy, for a player whose workers and fighters come from the same
+/// producers: workers are trained before all else, so without it they would take every one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ArmyFirst {
+    /// Workers, those in training included, from which on no more are trained.
+    pub workers: u32,
+    /// Army supply, whole units, those in training included, that ends the pause. Under it the
+    /// pause begins again.
+    pub army: u32,
 }
 
 /// One goal: from `from_supply` used supply on, have `count` of `have`. A goal is met while they
@@ -63,7 +88,8 @@ pub struct OpponentScript {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ScriptGoal {
-    /// Used supply, whole units, from which the goal counts. 0 is from the start.
+    /// Used supply, whole units, from which the goal is saved for. 0 is from the start. Goals are
+    /// listed in the order of their supply; one is taken earlier when the bank covers it twice.
     #[serde(default)]
     pub from_supply: u32,
     /// Slug of a structure, unit or upgrade.
@@ -71,6 +97,10 @@ pub struct ScriptGoal {
     /// How many; 1 when left out, and always 1 for an upgrade.
     #[serde(default = "one")]
     pub count: u32,
+    /// Only for a hall: each of the `count` stands at a resource field of its own, and one whose
+    /// minerals are spent no longer counts. Without a free field the goal is passed over.
+    #[serde(default)]
+    pub new_base: bool,
 }
 
 /// A unit of the army's mix and its share of it, by head.
@@ -81,6 +111,30 @@ pub struct ScriptShare {
     pub unit: String,
     /// Its weight against the other entries.
     pub share: u32,
+}
+
+/// How the opponent holds on to bases beyond its first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExpansionPlan {
+    /// Ticks a resource field is left alone after the base or its builder there was lost.
+    pub retake_ticks: u32,
+    /// Losses after which a field is given up for the rest of the match; at least 1.
+    pub attempts: u32,
+}
+
+/// When workers leave the minerals to fight, for want of an army.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MilitiaPlan {
+    /// How strong the workers called up are together, in per cent of the intruders.
+    pub strength_percent: u32,
+    /// The most workers risked against fighters, in per cent of those within `reach`.
+    pub most_percent: u32,
+    /// Distance from the intruders, in cells, from which workers are called.
+    pub reach: u32,
+    /// Ticks for which a lone gatherer that hurt something is fought.
+    pub grudge_ticks: u32,
 }
 
 /// When waves leave, when they turn back, and how far the base is defended.
@@ -101,8 +155,17 @@ pub struct AttackPlan {
     /// A wave that has shrunk under this percentage of the supply it left with, and faces a
     /// stronger enemy, goes home.
     pub retreat_percent: u32,
+    /// A wave goes home when the armed enemies it sees near it weigh more than this percentage of
+    /// it; at least 100.
+    pub outmatched_percent: u32,
+    /// Distance from its target, in cells, at which a wave waits until most of it has come up.
+    pub stage_distance: u32,
+    /// The longest such wait, in ticks.
+    pub stage_ticks: u32,
     /// Distance from an own structure, in cells, within which an enemy unit is a threat.
     pub defend_radius: u32,
+    /// Fighters sent at each worker or unarmed unit there.
+    pub stray_hunters: u32,
 }
 
 const fn one() -> u32 {
@@ -145,6 +208,8 @@ pub struct Goal {
     /// The types that count: the subject and, for a structure, everything it can turn into, so an
     /// upgraded hall is still a hall. Empty for an upgrade.
     pub counts: BTreeSet<UnitTypeId>,
+    /// Whether each must hold a resource field of its own ([`ScriptGoal::new_base`]).
+    pub new_base: bool,
 }
 
 /// A resolved [`ScriptShare`].
@@ -163,14 +228,24 @@ pub struct Share {
 pub struct Strategy {
     /// Ticks between two decisions; at least 1.
     pub decision_ticks: u32,
+    /// Ticks an enemy must have been in sight before the army answers it.
+    pub reaction_ticks: u32,
     /// The unit that gathers and builds.
     pub worker: UnitTypeId,
     /// Workers to keep.
     pub workers: u32,
+    /// Workers under which nothing else is paid for before the next worker.
+    pub rebuild_workers: u32,
+    /// Where the workers pause for the army.
+    pub army_first: Option<ArmyFirst>,
+    /// Share of the workers its bases could employ that it keeps at most, in per cent.
+    pub saturation_percent: u32,
     /// What is made when supply runs short.
     pub provider: Goal,
     /// Free supply under which another provider is made.
     pub supply_margin: Supply,
+    /// Growth of that margin with the used supply, in per cent.
+    pub supply_ahead_percent: u32,
     /// The structure that makes a gas node usable.
     pub extractor: UnitTypeId,
     /// Workers to keep at each finished extractor.
@@ -181,14 +256,27 @@ pub struct Strategy {
     pub goals: Vec<Goal>,
     /// The army's mix.
     pub army: Vec<Share>,
+    /// What to do about bases that are lost.
+    pub expansion: ExpansionPlan,
+    /// When workers fight.
+    pub militia: MilitiaPlan,
+    /// [`MilitiaPlan::reach`] in world units.
+    pub militia_reach: SimScalar,
+    /// The most army supply to train.
+    pub army_supply: Supply,
+    /// The tick before which no wave leaves.
+    pub first_wave_tick: u32,
     /// When and how to fight.
     pub attack: AttackPlan,
     /// [`AttackPlan::defend_radius`] in world units.
     pub defend_radius: SimScalar,
+    /// [`AttackPlan::stage_distance`] in world units.
+    pub stage_distance: SimScalar,
 }
 
 impl OpponentScript {
-    /// Resolves and checks the script against `catalogs`.
+    /// Resolves and checks the script against `catalogs`, at full strength: `level` slows it
+    /// down.
     ///
     /// # Errors
     /// [`OpponentError::Version`], [`OpponentError::UnknownIdentity`],
@@ -231,22 +319,28 @@ impl OpponentScript {
             .collect::<Result<Vec<_>, _>>()?;
         Ok(Strategy {
             decision_ticks: self.decision_ticks,
+            reaction_ticks: 0,
             worker: worker.unit_type_id,
             workers: self.workers,
+            rebuild_workers: self.rebuild_workers,
+            army_first: self.army_first,
+            saturation_percent: 100,
             provider: type_goal(units, worker, "supply_provider", provider, 0, 1)?,
             supply_margin: whole_supply("supply_margin", self.supply_margin)?,
+            supply_ahead_percent: self.supply_ahead_percent,
             extractor: extractor.unit_type_id,
             gas_workers: self.gas_workers,
             gas_reserve: self.gas_reserve,
             goals,
             army,
+            expansion: self.expansion,
+            militia: self.militia,
+            militia_reach: cells("militia.reach", self.militia.reach)?,
+            army_supply: Supply::MAX,
+            first_wave_tick: 0,
             attack: self.attack,
-            defend_radius: SimScalar::from_i32(
-                i32::try_from(self.attack.defend_radius)
-                    .ok()
-                    .filter(|&radius| radius <= MAX_RADIUS)
-                    .ok_or(OpponentError::OutOfRange("attack.defend_radius"))?,
-            ),
+            defend_radius: cells("attack.defend_radius", self.attack.defend_radius)?,
+            stage_distance: cells("attack.stage_distance", self.attack.stage_distance)?,
         })
     }
 
@@ -258,9 +352,19 @@ impl OpponentScript {
         let fields = [
             ("decision_ticks", self.decision_ticks > 0),
             ("workers", self.workers > 0),
+            (
+                "army_first.workers",
+                self.army_first.is_none_or(|pause| pause.workers > 0),
+            ),
             ("goals.count", self.goals.iter().all(|goal| goal.count > 0)),
             ("army", !self.army.is_empty()),
             ("army.share", self.army.iter().all(|entry| entry.share > 0)),
+            ("expansion.attempts", self.expansion.attempts > 0),
+            (
+                "militia.strength_percent",
+                self.militia.strength_percent >= 100,
+            ),
+            ("militia.most_percent", self.militia.most_percent <= 100),
             ("attack.first_wave", self.attack.first_wave > 0),
             (
                 "attack.largest_wave",
@@ -268,6 +372,10 @@ impl OpponentScript {
             ),
             ("attack.patience_ticks", self.attack.patience_ticks > 0),
             ("attack.retreat_percent", self.attack.retreat_percent <= 100),
+            (
+                "attack.outmatched_percent",
+                self.attack.outmatched_percent >= 100,
+            ),
         ];
         fields
             .iter()
@@ -285,6 +393,15 @@ fn unsuitable(role: &'static str, slug: &str) -> OpponentError {
         role,
         slug: slug.to_owned(),
     }
+}
+
+/// An authored distance in cells as world units.
+fn cells(field: &'static str, cells: u32) -> Result<SimScalar, OpponentError> {
+    i32::try_from(cells)
+        .ok()
+        .filter(|&cells| cells <= MAX_RADIUS)
+        .map(SimScalar::from_i32)
+        .ok_or(OpponentError::OutOfRange(field))
 }
 
 fn whole_supply(field: &'static str, units: u32) -> Result<Supply, OpponentError> {
@@ -384,6 +501,7 @@ fn type_goal(
         recipe: recipe_of(units, worker, target).ok_or_else(|| unsuitable(role, &target.slug))?,
         count,
         counts: descendants(units, target),
+        new_base: false,
     })
 }
 
@@ -394,7 +512,14 @@ fn resolve_goal(
     goal: &ScriptGoal,
 ) -> Result<Goal, OpponentError> {
     if let Some(target) = units.get_by_slug(&goal.have) {
-        return type_goal(units, worker, "goal", target, goal.from_supply, goal.count);
+        let is_base = target.capabilities.is_resource_dropoff && worker.can_raise(target);
+        if goal.new_base && !is_base {
+            return Err(unsuitable("new_base", &goal.have));
+        }
+        return Ok(Goal {
+            new_base: goal.new_base,
+            ..type_goal(units, worker, "goal", target, goal.from_supply, goal.count)?
+        });
     }
     let upgrade =
         upgrades
@@ -406,7 +531,7 @@ fn resolve_goal(
     let researched = units.archetypes().any(|structure| {
         structure.faction == worker.faction && structure.researches_upgrades.contains(&goal.have)
     });
-    if !researched {
+    if !researched || goal.new_base {
         return Err(unsuitable("goal", &goal.have));
     }
     Ok(Goal {
@@ -415,6 +540,7 @@ fn resolve_goal(
         recipe: Recipe::Research,
         count: 1,
         counts: BTreeSet::new(),
+        new_base: false,
     })
 }
 

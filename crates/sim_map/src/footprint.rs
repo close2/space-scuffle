@@ -261,6 +261,15 @@ impl PlacedFootprint {
         }) == Location::Inside
     }
 
+    /// Whether the lattice point `(x, y)` (quarter cells) lies in the closed shape, its outline
+    /// included.
+    #[must_use]
+    pub fn contains_point(&self, x: i64, y: i64) -> bool {
+        self.locate((i128::from(x), i128::from(y)), |v| {
+            (i128::from(v.x), i128::from(v.y))
+        }) != Location::Outside
+    }
+
     /// Whether the open half-cell whose south-west corner is the half-cell lattice point
     /// `(hx, hy)` (world `(hx/2, hy/2)`) meets the shape's open interior: the open square of side
     /// 2 at lattice point `(2·hx, 2·hy)` ([`Self::meets_open_square`]).

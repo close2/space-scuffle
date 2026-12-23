@@ -1,5 +1,5 @@
-//! Air and cliff-crossing movers under `Cleanroom` (plan `2026-12-20-cleanroom-movement`
-//! WP-C6b, Amendment 18 (e) and (f)).
+//! Air and cliff-crossing movers (plan `2026-12-20-cleanroom-movement` WP-C6b,
+//! Amendment 18 (e) and (f)).
 //!
 //! # Responsibility
 //! Plays each scene of the `movers` set (`sim_fixtures::harness::cleanroom::movers`) under the
@@ -17,19 +17,19 @@
 //!   nobody changes level by two at once, and no body enters its own step class's walls by
 //!   more than 0.025;
 //! - `m_jump_canyon`: every jumper arrives (the first along row 26, past a convex corner whose
-//!   straight landing is refused: B-426), its landings keep the landing rules, and it jumps as
-//!   often as under `Horizon`;
-//! - every stance of the shipped catalog stands under `Cleanroom` with no clean-room error (no
-//!   mover is refused any more).
+//!   straight landing is refused: B-426), its landings keep the landing rules, and the seven jumps
+//!   of the recorded reference are made;
+//! - every stance of the shipped catalog stands with no movement error.
 //!
 //! # Invariants
 //! - Development scenes with their default spawn seeds only; the pre-registered test seed
 //!   9,700,300 is run once by the movement harness, never here.
 
-use sim_core::catalog::{ContactRules, MovementPipeline};
 use sim_core::movement::MovementInvariant;
 use sim_core::{SimWorld, SimulationDiagnostic};
-use sim_fixtures::harness::cleanroom::movers::{AIR_PATH_RATIO, WALK_PATH_RATIO, WALK_WALL_PEN};
+use sim_fixtures::harness::cleanroom::movers::{
+    AIR_PATH_RATIO, REFERENCE_JUMPS, WALK_PATH_RATIO, WALK_WALL_PEN,
+};
 use sim_fixtures::harness::cleanroom::run::{run_scene, SceneResult};
 use sim_fixtures::harness::cleanroom::scenes::{build, Params};
 use sim_fixtures::harness::cleanroom::types::TypeTable;
@@ -40,19 +40,15 @@ use std::error::Error;
 
 type TestResult = Result<(), Box<dyn Error>>;
 
-/// Plays the `movers` scene `name` with `params` under `pipeline`.
-fn play(
-    name: &str,
-    params: &Params,
-    pipeline: MovementPipeline,
-) -> Result<SceneResult, Box<dyn Error>> {
+/// Plays the `movers` scene `name` with `params`.
+fn play(name: &str, params: &Params) -> Result<SceneResult, Box<dyn Error>> {
     let types = TypeTable::load()?;
     let scene = build(name, params, &types)?;
-    Ok(run_scene(&scene, &RunOptions::with_pipeline(pipeline)?)?)
+    Ok(run_scene(&scene, &RunOptions::default())?)
 }
 
 fn cleanroom(name: &str) -> Result<SceneResult, Box<dyn Error>> {
-    play(name, &Params::none(), MovementPipeline::Cleanroom)
+    play(name, &Params::none())
 }
 
 /// Whether the `a/b` column `key` has `a == b`.
@@ -105,11 +101,7 @@ fn m2_flyers_pass_through_each_other_and_keep_the_firm_rules() -> TestResult {
 #[test]
 fn m4_ground_trajectories_do_not_see_the_flyers() -> TestResult {
     let with = cleanroom("m_air_over_crowd")?;
-    let without = play(
-        "m_air_over_crowd",
-        &Params::none().flag("flyers", false),
-        MovementPipeline::Cleanroom,
-    )?;
+    let without = play("m_air_over_crowd", &Params::none().flag("flyers", false))?;
     let digest = with.text("groundDigest");
     assert!(digest.is_some());
     assert_eq!(digest, without.text("groundDigest"));
@@ -148,18 +140,11 @@ fn m5_walkers_climb_and_ground_units_take_the_ramp() -> TestResult {
 }
 
 #[test]
-fn m6_jumpers_cross_the_canyon_as_horizon_does() -> TestResult {
+fn m6_jumpers_cross_the_canyon() -> TestResult {
     let r = cleanroom("m_jump_canyon")?;
-    let horizon = play("m_jump_canyon", &Params::none(), MovementPipeline::Horizon)?;
     assert!(!r.timed_out && all(&r, "arrived"), "{}", r.line());
     assert_eq!(r.check("badLandings"), Some(0.0), "{}", r.line());
-    assert!(r.check("jumps").is_some_and(|j| j > 0.0), "{}", r.line());
-    assert_eq!(
-        r.check("jumps"),
-        horizon.check("jumps"),
-        "{}",
-        horizon.line()
-    );
+    assert_eq!(r.text("jumps"), Some(REFERENCE_JUMPS), "{}", r.line());
     assert_firm(&r);
     Ok(())
 }
@@ -179,19 +164,11 @@ fn cleanroom_errors(world: &mut SimWorld) -> Vec<String> {
 }
 
 /// Plan Amendment 18 (e): every stance of the shipped catalog, flyers and cliff movers included,
-/// stands under `Cleanroom` without a clean-room error (no `Unsupported` mover is left). The
-/// stances are set directly, without orders, so only the mover is exercised.
+/// stands without a movement error. The stances are set directly, without orders, so only the mover is exercised.
 #[test]
-fn every_shipped_stance_resolves_under_cleanroom() -> TestResult {
+fn every_shipped_stance_resolves() -> TestResult {
     let map = GameMap::new(96, 96, MapCell::default_ground(CliffLevel(0)))?;
     let mut world = sim_fixtures::world(map, 0xC6B0);
-    let rules = world.catalog.movement_rules();
-    world
-        .catalog
-        .set_movement_rules(rules.with_contact(ContactRules {
-            pipeline: MovementPipeline::Cleanroom,
-            ..rules.contact()
-        })?);
     let stances: Vec<_> = world
         .catalog
         .archetypes()

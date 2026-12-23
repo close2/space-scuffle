@@ -20,11 +20,9 @@
         // bases through the route planner (sc2 pathfinding WP8).
         (map_cells: 64, units: 400, map_file: Some("showcase_canyon.scmap.ron")),
         // Choke (plan 2026-12-20-cleanroom-movement §10, CR-§8's densest scene): 400 units of one
-        // player walk through a 6-cell gap in a 3-cell wall across the 64x64 map's middle, under
-        // the shipped clean-room pipeline (CR-§8's estimate: 1.6-2.8 ms per tick at 400 units) and
-        // under the previous one, `Horizon`; recorded in DESIGN.md §5.
+        // player walk through a 6-cell gap in a 3-cell wall across the 64x64 map's middle
+        // (CR-§8's estimate: 1.6-2.8 ms per tick at 400 units); recorded in DESIGN.md §5.
         (map_cells: 64, units: 400, choke_gap: 6),
-        (map_cells: 64, units: 400, choke_gap: 6, pipeline: Some(Horizon)),
         // Spells (plan 2026-11-10-spellcaster-mechanics WP6): the 64x64 battle of 400 units with
         // the first army's spellcasters casting at the second army throughout: Blinding Clouds
         // and Psionic Storms (live areas), Fungal Growths (missiles, two statuses per unit).
@@ -102,11 +100,9 @@
         // measured ticks include about 50 wandering larva, the eggs hatching, the first injects
         // expiring and their releases.
         (map_cells: 64, units: 0, warm_ticks: 500, larva_spawners: 4, larva_eggs: 30),
-        // Movement pipelines (plan 2026-12-20-cleanroom-movement §10): the 400-unit battle under
-        // the previous pipeline, `Horizon`; then, under the shipped one, a melee battle whose first
-        // army is 200 melee units (the engagement fields: places, rounds, standing rows) against
-        // 100 of the table's unit. The melee slug is data, as a squad's is.
-        (map_cells: 64, units: 400, pipeline: Some(Horizon)),
+        // Melee (plan 2026-12-20-cleanroom-movement §10): 200 melee units (the engagement fields:
+        // places, rounds, standing rows) against 100 of the table's unit. The melee slug is data,
+        // as a squad's is.
         (
             map_cells: 64,
             units: 0,
@@ -116,10 +112,7 @@
                 (unit_slug: "pulse_bot", player: 1, count: 100),
             ],
         ),
-        // The 128x128 battle and the battle through a 6-wide choke: `Horizon` twins of the shipped
-        // pipeline's rows (the cost bar of Q0261).
-        (map_cells: 128, units: 400, pipeline: Some(Horizon)),
+        // The battle through a 6-wide choke.
         (map_cells: 64, units: 400, battle_choke_gap: Some(6)),
-        (map_cells: 64, units: 400, battle_choke_gap: Some(6), pipeline: Some(Horizon)),
     ],
 )

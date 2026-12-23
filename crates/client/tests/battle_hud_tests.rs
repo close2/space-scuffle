@@ -22,12 +22,10 @@
     clippy::cast_precision_loss
 )]
 
-use bevy::input::mouse::MouseButtonInput;
-use bevy::input::ButtonState;
 use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts};
 use client::battle_hud::catalog::CommandCatalog;
-use client::battle_hud::feed::{BattleFeed, FEED_LINES};
+use client::battle_hud::feed::{BattleFeed, FeedTone, FEED_LINES};
 use client::battle_hud::model::HudModel;
 use client::battle_hud::panels::{
     COMMAND_PANEL_HEIGHT, MAX_SIMULATION_SPEED, MIN_SIMULATION_SPEED, RESOURCE_BAR_HEIGHT,
@@ -148,6 +146,63 @@ fn run_ticks(harness: &mut Harness, ticks: u32) {
         assert!(frames < 10_000, "the battle stopped ticking");
     }
     harness.pause();
+}
+
+// --- Finding one's own units ---------------------------------------------------------------------
+
+/// Where `id` stands on screen, if inside the world's room.
+fn in_view(harness: &mut Harness, id: EntityId) -> bool {
+    let at = harness.unit_on_screen(id);
+    let world = harness.app.world().resource::<UiGeometry>().world.unwrap();
+    world.contains(egui::pos2(at.x, at.y))
+}
+
+#[test]
+fn the_idle_worker_button_and_key_walk_the_idle_workers_and_show_each() {
+    let mut harness = skirmish();
+    let workers = workers(&harness, LOCAL_PLAYER);
+    submit(
+        &mut harness,
+        LOCAL_PLAYER,
+        &workers,
+        UnitOrder::HoldPosition,
+    );
+    run_ticks(&mut harness, 2);
+    harness.step(1);
+    assert_eq!(hud(&harness).idle_workers, None, "holding is an order");
+
+    submit(&mut harness, LOCAL_PLAYER, &workers[..2], UnitOrder::Stop);
+    run_ticks(&mut harness, 2);
+    harness.step(1);
+    let enemy_corner = harness.simulated_position(structure_of(&harness, ENEMY));
+    harness.look_at(enemy_corner);
+    assert!(!in_view(&mut harness, workers[0]));
+    let button = point(hud(&harness).idle_workers.expect("two workers idle"));
+    harness.click(MouseButton::Left, button);
+    harness.step(2);
+    assert_eq!(harness.selection().ids(), [workers[0]]);
+    assert!(in_view(&mut harness, workers[0]));
+    for expected in [workers[1], workers[0]] {
+        harness.tap_key(client::input_bindings::IDLE_WORKER_KEY);
+        assert_eq!(harness.selection().ids(), [expected]);
+    }
+}
+
+#[test]
+fn a_control_group_key_pressed_twice_shows_the_group() {
+    let mut harness = skirmish();
+    let worker = workers(&harness, LOCAL_PLAYER)[0];
+    let group = client::input_bindings::CONTROL_GROUP_KEYS[2];
+    harness.select(worker);
+    harness.with_key_held(KeyCode::ControlLeft, |harness| harness.tap_key(group));
+    let enemy_corner = harness.simulated_position(structure_of(&harness, ENEMY));
+    harness.look_at(enemy_corner);
+    harness.tap_key(group);
+    harness.step(1);
+    assert!(!in_view(&mut harness, worker), "one press only selects");
+    harness.tap_key(group);
+    harness.step(1);
+    assert!(in_view(&mut harness, worker));
 }
 
 // --- The inspector is gone (G-17, D-1) -----------------------------------------------------------
@@ -914,7 +969,11 @@ fn an_immediate_refusal_appears_once_even_while_paused() {
         ["Order rejected: there is no walkable ground there"]
     );
     refuse(&mut harness, &SubmissionError::NoDestination);
-    assert_eq!(feed_lines(&harness).len(), 2, "a second refusal is news");
+    assert_eq!(
+        feed_lines(&harness).len(),
+        1,
+        "the same refusal again replaces its line"
+    );
 }
 
 #[test]
@@ -930,10 +989,62 @@ fn the_routine_status_of_a_queue_is_not_news() {
 }
 
 #[test]
+fn refusals_differing_only_in_a_number_merge() {
+    let mut harness = skirmish();
+    let base = structure_of(&harness, LOCAL_PLAYER);
+    let unit_type = trainable(&harness);
+    let needed = harness.world().catalog.get(unit_type).unwrap().mineral_cost;
+    for have in [1, 2, 3] {
+        harness.world_mut().player_resources[PlayerSlot::ALL[0]].minerals = have;
+        submit(
+            &mut harness,
+            LOCAL_PLAYER,
+            &[base],
+            UnitOrder::Produce { unit_type },
+        );
+        run_ticks(&mut harness, 2);
+    }
+    assert_eq!(
+        feed_lines(&harness),
+        [format!(
+            "Production order rejected: not enough minerals (need {needed}, have 3)"
+        )]
+    );
+}
+
+#[test]
+fn a_paused_match_says_so_in_the_view() {
+    let mut harness = skirmish();
+    assert!(hud(&harness).paused.is_some());
+    harness.resume();
+    harness.step(2);
+    assert_eq!(hud(&harness).paused, None);
+}
+
+#[test]
+fn the_clock_stops_at_the_verdict() {
+    let mut harness = skirmish();
+    run_ticks(&mut harness, 30);
+    harness.world_mut().match_state.result = MatchResult::Draw { tick: Tick(30) };
+    run_ticks(&mut harness, 40);
+    assert_eq!(model(&harness).clock_line, "0:01");
+    assert!(model(&harness).view.tick > Tick(60), "the battle ran on");
+    harness.step(2);
+    assert_eq!(
+        hud(&harness).paused,
+        None,
+        "the verdict stands, not a pause"
+    );
+}
+
+#[test]
 fn the_feed_keeps_only_its_newest_lines_and_lets_them_expire() {
     let mut harness = skirmish();
-    for _ in 0..=FEED_LINES {
-        refuse(&mut harness, &SubmissionError::NoDestination);
+    let mut feed = harness.app.world_mut().resource_mut::<BattleFeed>();
+    let now = 0.0;
+    for index in 0..=FEED_LINES {
+        feed.begin_line(FeedTone::Notice, now)
+            .push_str(&index.to_string());
     }
     assert_eq!(feed_lines(&harness).len(), FEED_LINES);
     // Eight seconds of 40 ms frames, and a margin.
@@ -1032,30 +1143,6 @@ fn fail_simulation(harness: &mut Harness) {
     harness.app.update();
 }
 
-/// [`Harness::click`], without the check that fails a test on a battle failure.
-fn click_during_failure(harness: &mut Harness, position: Vec2) {
-    let window = harness.window();
-    let world = harness.app.world_mut();
-    world
-        .query::<&mut Window>()
-        .single_mut(world)
-        .set_cursor_position(Some(position));
-    world.send_event(CursorMoved {
-        window,
-        position,
-        delta: None,
-    });
-    harness.app.update();
-    for state in [ButtonState::Pressed, ButtonState::Released] {
-        harness.app.world_mut().send_event(MouseButtonInput {
-            button: MouseButton::Left,
-            state,
-            window,
-        });
-        harness.app.update();
-    }
-}
-
 #[test]
 fn a_presentation_failure_is_visible_without_the_inspector() {
     let mut harness = skirmish();
@@ -1075,6 +1162,10 @@ fn a_presentation_failure_is_visible_without_the_inspector() {
     let geometry = hud(&harness);
     let banner = geometry.failure.expect("the failure must be shown");
     assert_eq!(geometry.reset, None, "resetting cannot repair media");
+    assert!(
+        geometry.failure_setup.is_some(),
+        "but another match may work"
+    );
     let world = harness.app.world().resource::<UiGeometry>().world.unwrap();
     assert!(
         !banner.intersects(world),
@@ -1138,7 +1229,7 @@ fn a_failed_battle_offers_a_reset_that_recovers_it() {
     );
     assert!(hud(&harness).pause.is_some(), "the bar stays on screen");
 
-    click_during_failure(&mut harness, reset);
+    harness.click_during_failure(reset);
     for _ in 0..8 {
         harness.app.update();
     }

@@ -8,7 +8,7 @@
 //! acquires and sees nothing, and no player order reaches it (Q0108's default); it survives its
 //! extractor's death and comes out where it went in (Q0107's defaults); and the invariant of
 //! `UnitTask::housed_in` holds on every tick of a long run. In the movement phase (WP5, D-11) it
-//! is no collision pair, push partner or displacement obstacle in either contact pipeline, by the
+//! is no collision pair, push partner or displacement obstacle, by the
 //! hidden rule alone.
 //! A wind-up against a worker that goes inside ends before the movement phase of the tick it
 //! goes in (plan `2026-11-25-wind-up-and-hold-facing` A-3 (b)).
@@ -31,7 +31,7 @@
 
 use std::error::Error;
 
-use sim_core::catalog::{ContactRules, MovementPipeline, UnitArchetype};
+use sim_core::catalog::UnitArchetype;
 use sim_core::economy::{GameCommandError, TaskEventKind};
 use sim_core::movement::DisplacementAdmissionError;
 use sim_core::SimWorld;
@@ -998,18 +998,6 @@ enum Housing {
     Body,
 }
 
-/// Switches `world`'s contact phase to `pipeline`, as `push_priority_tests` does.
-fn use_pipeline(world: &mut SimWorld, pipeline: MovementPipeline) -> TestResult {
-    let rules = world.catalog.movement_rules();
-    world
-        .catalog
-        .set_movement_rules(rules.with_contact(ContactRules {
-            pipeline,
-            ..rules.contact()
-        })?);
-    Ok(())
-}
-
 /// Leaves `id` as `housing` says.
 fn set_housing(world: &mut SimWorld, id: EntityId, housing: Housing) -> TestResult {
     let actor = world.entities.get_mut(&id).ok_or("the worker is alive")?;
@@ -1033,11 +1021,10 @@ fn movement_tick(world: &mut SimWorld) {
 }
 
 /// The positions, world units, of the housed worker, an idle friend overlapping it and a friend
-/// walking through it, over 24 ticks of the movement phases under `pipeline`, with the housed
+/// walking through it, over 24 ticks of the movement phases, with the housed
 /// worker left as `housing` says.
-fn crossing(pipeline: MovementPipeline, housing: Housing) -> Result<Vec<SimVec2>, Box<dyn Error>> {
+fn crossing(housing: Housing) -> Result<Vec<SimVec2>, Box<dyn Error>> {
     let mut world = world()?;
-    use_pipeline(&mut world, pipeline)?;
     let housed = gatherer(&mut world, point(15.0, 6.0), GEYSER)?;
     until_granted(&mut world, housed)?;
     let at = world.entities[&housed].position;
@@ -1059,29 +1046,23 @@ fn crossing(pipeline: MovementPipeline, housing: Housing) -> Result<Vec<SimVec2>
     Ok(trace)
 }
 
-/// WP5 (D-11, Amendment 1): a housed worker is no collision pair and no push partner in either
-/// pipeline, even with its mining walk's flag cleared by hand: an idle friend standing in it and
+/// WP5 (D-11, Amendment 1): a housed worker is no collision pair and no push partner,
+/// even with its mining walk's flag cleared by hand: an idle friend standing in it and
 /// a friend walking through it move exactly as they do past the ghost the harvest leaves, while
 /// the same worker as a plain body moves them.
 #[test]
-fn a_housed_worker_is_no_body_in_either_pipeline() -> TestResult {
-    for pipeline in [
-        MovementPipeline::Horizon,
-        MovementPipeline::Solver,
-        MovementPipeline::Legacy,
-    ] {
-        let reference = crossing(pipeline, Housing::AsHarvested)?;
-        assert_ne!(
-            crossing(pipeline, Housing::Body)?,
-            reference,
-            "{pipeline:?}: a plain body there is met"
-        );
-        assert_eq!(
-            crossing(pipeline, Housing::HiddenOnly)?,
-            reference,
-            "{pipeline:?}: the housed worker is no body"
-        );
-    }
+fn a_housed_worker_is_no_body() -> TestResult {
+    let reference = crossing(Housing::AsHarvested)?;
+    assert_ne!(
+        crossing(Housing::Body)?,
+        reference,
+        "a plain body there is met"
+    );
+    assert_eq!(
+        crossing(Housing::HiddenOnly)?,
+        reference,
+        "the housed worker is no body"
+    );
     Ok(())
 }
 
@@ -1103,35 +1084,6 @@ fn a_housed_worker_is_no_displacement_obstacle() -> TestResult {
             );
         } else {
             assert_eq!(admitted, Ok(()), "the housed worker takes no room");
-        }
-    }
-    Ok(())
-}
-
-/// WP5 (D-11): the pairwise push of `resolve_push_interaction` leaves a housed worker and the
-/// friend standing in it where they are, while the same worker as a plain body is pushed.
-#[test]
-fn a_housed_worker_is_no_push_partner() -> TestResult {
-    for housing in [Housing::HiddenOnly, Housing::Body] {
-        let mut scene = scene()?;
-        set_housing(&mut scene.world, scene.housed, housing)?;
-        let mut housed = scene.world.entities[&scene.housed].clone();
-        let mut friend = scene.world.entities[&scene.control].clone();
-        friend.position = housed.position - point(0.2, 0.0);
-        let before = (housed.position, friend.position);
-        let radius = scene
-            .world
-            .catalog
-            .get(housed.unit_type_id)?
-            .collision_radius;
-        let distance = sim_core::movement::checked_distance(housed.position, friend.position)
-            .ok_or("the distance fits")?;
-        sim_core::resolve_push_interaction(&mut housed, &mut friend, distance, radius + radius)?;
-        let after = (housed.position, friend.position);
-        if housing == Housing::Body {
-            assert_ne!(after, before, "a plain body is pushed");
-        } else {
-            assert_eq!(after, before, "the housed worker is no push partner");
         }
     }
     Ok(())

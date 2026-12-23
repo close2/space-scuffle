@@ -114,6 +114,7 @@ pub fn boot_on_gpu_from(assets: &Path, scenario: &str, size: UVec2, mode: Client
         .battle_paused = true;
     let mut harness = Harness { app };
     harness.step(4);
+    harness.start_south();
     let canvas = OffscreenCanvas::install(&mut harness.app, size).expect("a canvas");
     let world = harness.app.world_mut();
     let mut cameras = world.query_filtered::<&mut Camera, With<RtsCamera>>();
@@ -126,6 +127,7 @@ pub fn boot_on_gpu_from(assets: &Path, scenario: &str, size: UVec2, mode: Client
 
 /// Steps until the battle is ready, with its media loaded and its first snapshot drawn.
 pub fn ready(harness: &mut Harness) {
+    harness.finish_media();
     for _ in 0..READY_FRAMES {
         let world = harness.app.world();
         let registry = world.resource::<client::FlipbookRegistry>();

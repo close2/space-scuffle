@@ -20,7 +20,7 @@ use sim_core::scenario::{
     build_world_with_catalogs, PlayerSetup, ScenarioManifest, StartLoadoutCatalog,
 };
 use sim_core::SimWorld;
-use sim_map::MapFile;
+use sim_map::{MapDocument, MapFile};
 use sim_types::{MatchResult, PlayerCommand, PlayerId, RenderSnapshot, Tick, TickBundle};
 use std::error::Error;
 use std::path::PathBuf;
@@ -47,26 +47,77 @@ pub fn loadouts() -> Result<Vec<String>, AnyError> {
         .collect())
 }
 
+/// The map of [`SCENARIO`]: one resource field for each player.
+pub fn shipped_map() -> Result<MapDocument, AnyError> {
+    let root = assets_root();
+    let manifest = ScenarioManifest::from_ron_str(&std::fs::read_to_string(root.join(SCENARIO))?)?;
+    Ok(MapFile::load(&root.join(&manifest.map))?.decode()?)
+}
+
+/// The shipped map `assets/maps/<stem>.scmap.ron`.
+pub fn map_named(stem: &str) -> Result<MapDocument, AnyError> {
+    let path = assets_root().join(format!("maps/{stem}.scmap.ron"));
+    Ok(MapFile::load(&path)?.decode()?)
+}
+
+/// The shipped two-player map with fields beyond the starts', the same for both sides.
+pub fn map_with_free_fields() -> Result<MapDocument, AnyError> {
+    map_named("sunken_quarry")
+}
+
+/// `map` with slot 0 and slot 1 in each other's places.
+pub fn with_starts_swapped(mut map: MapDocument) -> MapDocument {
+    for start in &mut map.start_locations {
+        start.player_slot = 1 - start.player_slot.min(1);
+    }
+    map
+}
+
+/// A player that is no opponent: appends its commands for the tick the world is about to run.
+pub type Guest = Box<dyn FnMut(&SimWorld, &mut Vec<PlayerCommand>) + Send>;
+
 /// One running match.
 pub struct Arena {
     pub world: SimWorld,
     pub opponents: Vec<Opponent>,
+    /// Those who play the other slots, if anyone does.
+    pub guests: Vec<Guest>,
     pub checksums: Vec<u64>,
     /// Refused commands as `tick player reason`.
     pub refusals: Vec<String>,
     pub commands: u64,
+    /// The start loadouts of slot 0 and slot 1.
+    pub loadouts: [String; 2],
     bundle: TickBundle,
     snapshot: RenderSnapshot,
 }
 
 impl Arena {
-    /// A match of `loadouts` (slot 0 and slot 1), where the slots in `played` are played by their
-    /// loadout's first script and the others stand idle.
+    /// A match of `loadouts` (slot 0 and slot 1) on the shipped map, where the slots in `played`
+    /// are played by their loadout's first script at full strength and the others stand idle.
     pub fn new(loadouts: [&str; 2], played: &[u8], seed: u64) -> Result<Self, AnyError> {
+        Self::on(&shipped_map()?, loadouts, played, seed)
+    }
+
+    /// [`Self::new`] on `map`.
+    pub fn on(
+        map: &MapDocument,
+        loadouts: [&str; 2],
+        played: &[u8],
+        seed: u64,
+    ) -> Result<Self, AnyError> {
+        Self::at_levels(map, loadouts, played, ["hard", "hard"], seed)
+    }
+
+    /// [`Self::on`] with slot 0 and slot 1 at `levels`.
+    pub fn at_levels(
+        map: &MapDocument,
+        loadouts: [&str; 2],
+        played: &[u8],
+        levels: [&str; 2],
+        seed: u64,
+    ) -> Result<Self, AnyError> {
         let root = assets_root();
-        let manifest =
-            ScenarioManifest::from_ron_str(&std::fs::read_to_string(root.join(SCENARIO))?)?;
-        let map = MapFile::load(&root.join(&manifest.map))?.decode()?;
         let starts = StartLoadoutCatalog::load(root.join("catalog/start_loadouts.ron"))?;
         let catalogs = RuntimeCatalogs::load_from_directory(root.join("catalog"))?;
         let players: Vec<PlayerSetup> = (0_u8..)
@@ -88,15 +139,16 @@ impl Arena {
                 Ok(OpponentSlot {
                     player_slot,
                     script: entry.path.clone(),
+                    level: Some(levels[usize::from(player_slot)].to_owned()),
                 })
             })
             .collect::<Result<Vec<_>, AnyError>>()?;
         let opponents = load_opponents(&root, &slots, &players, &catalogs)?
             .iter()
-            .map(|loaded| loaded.start(&map, seed))
+            .map(|loaded| loaded.start(map, seed))
             .collect();
         let world = build_world_with_catalogs(
-            &map,
+            map,
             &starts,
             &players,
             seed,
@@ -106,9 +158,11 @@ impl Arena {
         Ok(Self {
             world,
             opponents,
+            guests: Vec::new(),
             checksums: Vec::new(),
             refusals: Vec::new(),
             commands: 0,
+            loadouts: loadouts.map(str::to_owned),
             bundle: TickBundle {
                 tick: Tick(0),
                 commands: Vec::new(),
@@ -118,14 +172,22 @@ impl Arena {
         })
     }
 
-    /// Lets every opponent decide for the coming tick.
+    /// Lets every opponent and guest decide for the coming tick.
     pub fn decide(&mut self) {
         self.bundle.tick = Tick(self.world.current_tick);
         self.bundle.commands.clear();
         for opponent in &mut self.opponents {
             opponent.decide(&self.world, &mut self.bundle.commands);
         }
+        for guest in &mut self.guests {
+            guest(&self.world, &mut self.bundle.commands);
+        }
         self.commands += self.bundle.commands.len() as u64;
+    }
+
+    /// Adds `commands` behind those decided for the coming tick.
+    pub fn add(&mut self, commands: impl IntoIterator<Item = PlayerCommand>) {
+        self.bundle.commands.extend(commands);
     }
 
     /// The commands decided for the coming tick.

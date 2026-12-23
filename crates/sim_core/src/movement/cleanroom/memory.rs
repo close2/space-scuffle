@@ -2,8 +2,7 @@
 //! `2026-12-20-cleanroom-movement` §2.2 "Per-unit state", WP-C2).
 //!
 //! # Responsibility
-//! Owns [`CleanroomMemory`], the state a unit carries from one tick to the next under
-//! `MovementPipeline::Cleanroom`: the intent layer's mode (CR-§3.2), the steering layer's
+//! Owns [`CleanroomMemory`], the state a unit carries from one tick to the next: the intent layer's mode (CR-§3.2), the steering layer's
 //! commitment (side, episode origin, wall-forced flips and boxed time, CR-§3.3), the trap
 //! back-off, the latched unreachable wait, the retarget clock, the assigned melee place, the
 //! stall counter, the travel goal and group, the two follow inputs the next tick's snapshot reads
@@ -13,9 +12,8 @@
 //!
 //! # How it fits
 //! Every entity is created with [`CleanroomMemory::default`] (mode idle, nothing committed,
-//! nothing assigned); the other pipelines never read or write it, so it stays default under
-//! them and adds only constant bytes to their checksums. The layers that write it arrive in
-//! WP-C5 (steer) and WP-C7 (intent); this module defines the data and its encoding only.
+//! nothing assigned); the steering, intent and contact layers and the tick entry write it. This
+//! module defines the data and its encoding only.
 //! It is **pure**: no `SimWorld`, `Entity` or catalog (plan §2.3).
 //!
 //! # Units
@@ -93,8 +91,8 @@ pub struct TravelGoal {
 /// The trap back-off (CR-§3.3): a trapped unit waits, and the wait doubles each time.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct TrapBackoff {
-    /// How many times the unit was trapped in a row; the next wait is the base wait doubled
-    /// this many times plus a per-id offset.
+    /// How many times the unit was trapped in a row, the running wait's included: a wait is the
+    /// base wait doubled this many times (so the first is twice the base) plus a per-id offset.
     pub level: u8,
     /// Ticks left in the current wait; 0 when not waiting.
     pub ticks_left: u16,
@@ -134,7 +132,25 @@ pub struct Standing {
     pub since: u32,
 }
 
-/// The clean-room state a unit carries between ticks; hashed (schema 100).
+/// How long an idle unit has been giving way to moving friends (`super::give_way`): it steps
+/// aside for a bounded time and way, then refuses for a while, so nothing walks it across the map,
+/// and in the end walks back to where it stood.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct GiveWay {
+    /// Ticks it gave way, less one for each tick since in which it did not.
+    pub given: u16,
+    /// Ticks left in which it refuses to give way; 0 when it gives way.
+    pub refusing: u16,
+    /// Where it stood before it first gave way, world units: it walks back there once the way is
+    /// clear. `None` while it has nowhere to go back to.
+    pub post: Option<SimVec2>,
+    /// Ticks since it last gave way, while it has a post.
+    pub quiet: u16,
+    /// Ticks in which others held it up on its way back or it squeezed past them.
+    pub stuck: u16,
+}
+
+/// The clean-room state a unit carries between ticks; hashed (since schema 98).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct CleanroomMemory {
     /// The intent layer's mode.
@@ -175,9 +191,19 @@ pub struct CleanroomMemory {
     /// Where the unit stands and since when; `None` before its first tick as a body and while it
     /// passes through units (a ghost meets nobody, so it arrives when it becomes a body again).
     pub standing: Option<Standing>,
+    /// How long the unit has been giving way to moving friends; the default for a unit that is
+    /// not idle.
+    pub give_way: GiveWay,
 }
 
 impl CleanroomMemory {
+    /// What a new order ends: the trap back-off and the stall count, which measure how the last
+    /// order's way went. (A detour episode carries its order's ordinal and target itself.)
+    pub fn begin_order(&mut self) {
+        self.trap = TrapBackoff::default();
+        self.blocked = 0;
+    }
+
     /// The world tick on which the unit arrived where it is: `tick` itself while it wants to move
     /// or when it is not where it last stood (it was created, unloaded, carried or pushed there),
     /// else the tick it has stood there since. `position` is in world units.
@@ -213,6 +239,7 @@ mod tests {
         assert!(memory.place.is_none());
         assert!(memory.yielding.is_none());
         assert!(memory.standing.is_none());
+        assert_eq!(memory.give_way, GiveWay::default());
     }
 
     #[test]

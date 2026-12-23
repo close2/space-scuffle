@@ -32,32 +32,25 @@
 //! - The mesh and the clearance field always describe the same map state, and `nav_version`
 //!   changes whenever either is rebuilt.
 //! - The diagonal cuts and the convex bevels (plan `2026-12-02-diagonal-cliff-walkability` D-1,
-//!   Amendment 3 D-1′) are built once from the terrain, as the lane cuts are.
-//! - The lane cuts (plan `2026-11-10-group-routing`, D-2) are built once from the terrain and
-//!   kept across structure rebuilds; `K`, the most cuts any mesh edge crosses, is recomputed
-//!   with every mesh.
+//!   Amendment 3 D-1′) are built once from the terrain.
 //! - **One mesh per terrain class** (plan `2026-12-10-cliff-walkers-and-jumpers` D-3): the
 //!   pathfinder holds a mesh for [`TerrainClass::GROUND`] and for every class it was built with
 //!   ([`Pathfinder::with_classes`]), sorted by step, all rebuilt together with the clearance
 //!   fields; `nav_version` bumps once per rebuild. Every query selects its request's class's mesh,
 //!   and a class the pathfinder holds no mesh for is [`MapError::UnknownTerrainClass`] where the
-//!   query returns a `Result`, never another class's answer. The clearance fields and the lane cuts
-//!   stay ground-only: no route reads the clearance, and cliff-class movers join no ground lane.
+//!   query returns a `Result`, never another class's answer. The clearance fields stay
+//!   ground-only: no route reads the clearance.
 //!   The clearance early-out of [`Pathfinder::is_clear_within_in`] holds for every class, because
 //!   a class's blocking edges lie on lines that block ground too: a class only turns walls into
 //!   seams and closed clip triangles into open ones.
-//! - Every route of one pathfinder shares its [`CornerRule`] ([`Pathfinder::set_corner_rule`];
-//!   `Uniform` by default, so a caller that does not opt in routes with the uniform corner margin).
 
 use crate::diagonal::{BevelCorners, DiagonalCut};
 use crate::error::{MapError, Result};
 use crate::fields::edt::EdtScratch;
 use crate::fields::lattice::{for_each_footprint_wall_point, for_each_terrain_wall_point};
 use crate::grid::{GameMap, PlacedStructure};
-use crate::navmesh::lanes::{LaneCuts, LaneWord};
-use crate::navmesh::search::{LaneRestriction, MeshRoute, MeshSearch};
-use crate::navmesh::segment::{WallContact, WallSegment};
-use crate::navmesh::shadow::{SearchShadow, ShadowReport};
+use crate::navmesh::search::{MeshRoute, MeshSearch};
+use crate::navmesh::segment::WallContact;
 use crate::navmesh::{self, NavMesh};
 use crate::traversal::TerrainClass;
 use crate::vision::PlayerVisionMap;
@@ -65,28 +58,6 @@ use sim_types::{SimScalar, SimVec2};
 
 /// Safety margin added to unit radius when rounding obstacle corners.
 pub const CORNER_SAFETY_MARGIN: SimScalar = SimScalar::from_raw(214_748_365); // ~0.05 in Q32.32 (0.05 * 2^32)
-
-/// How far a route keeps from the corners it rounds (plan `2026-11-28-unified-crowd-horizon` §24,
-/// rule `D-H8`). Every route of a pathfinder shares its rule ([`Pathfinder::set_corner_rule`]).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum CornerRule {
-    /// Every corner is rounded at `r + CORNER_SAFETY_MARGIN` (the radius funnel's own margin;
-    /// the default, and the rule of the `Solver` and `Legacy` pipelines).
-    #[default]
-    Uniform,
-    /// `D-H8`: after the pull, each corner with open space on the far side of the route is rounded
-    /// at `r + m`, `m = min(r · per_radius_permille / 1000, max(CORNER_SAFETY_MARGIN,
-    /// ⌊(c − 4r) / 2⌋))` world units, `c` the distance from the corner to the nearest wall in the
-    /// half-plane where the route passes it; a corner with too little room keeps
-    /// `CORNER_SAFETY_MARGIN`. Only routes of the full-margin pulls are re-emitted (never the
-    /// fitted, zero-room or midpoint routes), and every widened offset is validated or given back
-    /// ([`crate::navmesh::search`]'s invariants).
-    Open {
-        /// The largest margin, in thousandths of the disc's radius (shipped 500: half the body
-        /// radius). 0 rounds every corner at the uniform margin.
-        per_radius_permille: u16,
-    },
-}
 
 /// Request parameters for a pathfinding query.
 #[derive(Debug, Clone, Copy)]
@@ -304,15 +275,13 @@ impl ClearanceWorkspace {
     }
 }
 
-/// The navigation mesh of one terrain class and its lane bound.
+/// The navigation mesh of one terrain class.
 struct ClassMesh {
     /// The class the mesh describes.
     class: TerrainClass,
     /// The class's mesh of the current map state; `None` for a map beyond the mesh's size limit,
     /// which has no routes.
     mesh: Option<NavMesh>,
-    /// `K` of group-routing D-5 for this mesh: the most ground lane cuts any of its edges crosses.
-    lane_edge_bound: u32,
 }
 
 /// The entry of `class` in `meshes` (sorted by class), or [`MapError::UnknownTerrainClass`].
@@ -342,10 +311,8 @@ pub struct Pathfinder {
     /// The class of the mesh whose triangles the search's channel holds: the class of the last
     /// route returned ([`Self::last_channel_midpoints`]).
     channel_class: TerrainClass,
-    /// The terrain's lane cuts (group-routing D-2): structure-independent, built once.
-    lane_cuts: LaneCuts,
     /// The map's diagonal cuts in row-major order (plan `2026-12-02-diagonal-cliff-walkability`
-    /// D-1): terrain only, so built once, as the lane cuts are.
+    /// D-1): terrain only, so built once.
     diagonal_cuts: Vec<DiagonalCut>,
     /// The map's bevelled cells in row-major order, each with its bevelled corners (the same
     /// plan's Amendment 3, D-1′, A3.5): terrain only, so built once.
@@ -385,15 +352,10 @@ impl Pathfinder {
             nav_version: 1,
             meshes: classes
                 .into_iter()
-                .map(|class| ClassMesh {
-                    class,
-                    mesh: None,
-                    lane_edge_bound: 0,
-                })
+                .map(|class| ClassMesh { class, mesh: None })
                 .collect(),
             mesh_search: MeshSearch::default(),
             channel_class: TerrainClass::GROUND,
-            lane_cuts: LaneCuts::build(map),
             diagonal_cuts: (0..height)
                 .flat_map(|y| (0..width).map(move |x| (x, y)))
                 .filter_map(|(x, y)| map.diagonal_cut(x, y))
@@ -475,10 +437,6 @@ impl Pathfinder {
 
         for entry in &mut self.meshes {
             entry.mesh = NavMesh::build_for(map, entry.class).ok();
-            entry.lane_edge_bound = entry
-                .mesh
-                .as_ref()
-                .map_or(0, |mesh| self.lane_cuts.max_edge_crossings(mesh));
         }
         self.nav_version = self.nav_version.wrapping_add(1);
     }
@@ -553,71 +511,9 @@ impl Pathfinder {
         navmesh::search::find_route(mesh, &mut self.mesh_search, map, request)
     }
 
-    /// Sets how every later route of this pathfinder rounds corners (plan
-    /// `2026-11-28-unified-crowd-horizon` §24.5): [`CornerRule::Uniform`] by default.
-    pub fn set_corner_rule(&mut self, rule: CornerRule) {
-        self.mesh_search.corner_rule = rule;
-    }
-
-    /// The corner rule of this pathfinder's routes ([`Self::set_corner_rule`]).
-    #[must_use]
-    pub fn corner_rule(&self) -> CornerRule {
-        self.mesh_search.corner_rule
-    }
-
-    /// Sets the shadow search of every later TA* pass (plan `2026-12-17-b154-visit-cap-cost`
-    /// §3.5, adopted by Q0244 (c)), or clears it with `None`; either way its tally starts afresh.
-    /// A measurement instrument: each pass also runs the shadow's candidate and throws its
-    /// result away, so every route, and so the world, stays exactly as without it. Off unless
-    /// set; no simulation path sets it.
-    pub fn set_search_shadow(&mut self, shadow: Option<SearchShadow>) {
-        self.mesh_search.set_shadow(shadow);
-    }
-
-    /// The shadow search set by [`Self::set_search_shadow`], if any.
-    #[must_use]
-    pub fn search_shadow(&self) -> Option<SearchShadow> {
-        self.mesh_search.shadow()
-    }
-
-    /// What the shadow search has measured since it was set: per TA* pass, the candidate's
-    /// route and expansions against production's. `None` when no shadow is set.
-    #[must_use]
-    pub fn search_shadow_report(&self) -> Option<&ShadowReport> {
-        self.mesh_search.shadow_report()
-    }
-
-    /// The terrain's lane cuts (plan `2026-11-10-group-routing`, D-2), one per terrain obstacle.
-    #[must_use]
-    pub fn lane_cuts(&self) -> &LaneCuts {
-        &self.lane_cuts
-    }
-
-    /// Number of lane cuts, which is the number of terrain obstacles (a diagnostic).
-    #[must_use]
-    pub fn lane_cut_count(&self) -> usize {
-        self.lane_cuts.len()
-    }
-
-    /// `K` of the current ground mesh: the largest number of lane cuts any of its edges crosses
-    /// (0 when the map has no mesh or no obstacle).
-    #[must_use]
-    pub fn lane_edge_bound(&self) -> u32 {
-        self.meshes.first().map_or(0, |entry| entry.lane_edge_bound)
-    }
-
-    /// The lane word of the polyline through `polyline`, in world units: the reduced sequence of
-    /// the cuts it crosses (D-2). Two routes with the same endpoints are in the same lane exactly
-    /// when their words are equal.
-    #[must_use]
-    pub fn lane_word(&self, polyline: &[SimVec2]) -> LaneWord {
-        self.lane_cuts.word(polyline)
-    }
-
     /// The portal-midpoint polyline of the channel of the last route this pathfinder returned
     /// (`start`, the midpoint of every portal crossed, `goal`), for a route from `start` to
-    /// `goal`: `[start, goal]` after a straight route. A diagnostic: the route and this polyline
-    /// lie in one sleeve of triangles, so their lane words agree (group-routing D-2).
+    /// `goal`: `[start, goal]` after a straight route. A diagnostic.
     #[must_use]
     pub fn last_channel_midpoints(&self, start: SimVec2, goal: SimVec2) -> Vec<SimVec2> {
         let mesh = class_mesh(&self.meshes, self.channel_class)
@@ -669,55 +565,6 @@ impl Pathfinder {
             total_length: route.total_length,
             departed: route.departed,
         })
-    }
-
-    /// Finds the route of [`Self::find_route_mesh`] restricted to the lane `lane` (plan
-    /// `2026-11-10-group-routing`, D-5): the shortest route the search finds whose lane word is
-    /// `lane`. With `lane` equal to the word of the unrestricted route, it returns that route.
-    ///
-    /// The lane cuts are the ground terrain's; a request of another class searches its own
-    /// class's mesh with them, bounded by that mesh's own `K`.
-    ///
-    /// # Errors
-    /// As [`Self::find_path_with_vision`]; [`MapError::NoPathFound`] also when no route of that
-    /// lane admits the disc.
-    pub fn find_route_mesh_in_lane(
-        &mut self,
-        map: &GameMap,
-        request: &PathRequestWithVision<'_>,
-        lane: &LaneWord,
-    ) -> Result<MeshRoute> {
-        let entry = class_mesh(&self.meshes, request.class)?;
-        let mesh = entry.mesh.as_ref().ok_or(MapError::NoPathFound {
-            start: request.start,
-            goal: request.goal,
-        })?;
-        let restriction = LaneRestriction {
-            cuts: &self.lane_cuts,
-            bound: entry.lane_edge_bound,
-            word: lane,
-        };
-        self.channel_class = request.class;
-        navmesh::search::find_route_in_lane(mesh, &mut self.mesh_search, map, request, &restriction)
-    }
-
-    /// Finds the route a unit walks, as [`Self::find_path_with_vision`] does, restricted to the
-    /// lane `lane` (plan `2026-11-10-group-routing`, D-5). See [`Self::find_route_mesh_in_lane`].
-    ///
-    /// # Errors
-    /// As [`Self::find_route_mesh_in_lane`].
-    pub fn find_path_in_lane(
-        &mut self,
-        map: &GameMap,
-        request: &PathRequestWithVision<'_>,
-        lane: &LaneWord,
-    ) -> Result<PathResult> {
-        self.find_route_mesh_in_lane(map, request, lane)
-            .map(|route| PathResult {
-                waypoints: route.waypoints,
-                total_length: route.total_length,
-                departed: route.departed,
-            })
     }
 
     /// The segment predicate of routes and movement (plan D-7): whether a disc of
@@ -807,69 +654,6 @@ impl Pathfinder {
         navmesh::search::wall_contact_exhaustive(mesh, map, request, point)
     }
 
-    /// Collects one [`WallContact`] per blocking triangle edge within `request.radius` world units
-    /// of `point` reachable across open portals within `request.radius`, sorted and deduplicated
-    /// by wall point so results are deterministic and independent of triangulation numbering.
-    ///
-    /// Uses the mesh's reusable flood buffers and writes into `out` without allocating once `out`
-    /// has capacity. Clears `out` when `point` is off the mesh, in a closed triangle, or no
-    /// blocking edge lies within `request.radius`. Reads `request.class`'s mesh; a class the
-    /// pathfinder holds no mesh for has no mesh, so `out` stays empty.
-    pub fn blocking_contacts_within(
-        &mut self,
-        map: &GameMap,
-        request: &PathRequestWithVision<'_>,
-        point: SimVec2,
-        out: &mut Vec<WallContact>,
-    ) {
-        out.clear();
-        let all_known = request.vision.is_none()
-            && request.known_structures.is_none()
-            && !request.block_unexplored_ramps;
-        if all_known && self.is_clear_within_in(request.class, map, point, request.radius) {
-            return;
-        }
-        let Some(mesh) = class_mesh(&self.meshes, request.class)
-            .ok()
-            .and_then(|entry| entry.mesh.as_ref())
-        else {
-            return;
-        };
-        navmesh::search::blocking_contacts_within(
-            mesh,
-            &mut self.mesh_search,
-            map,
-            request,
-            point,
-            out,
-        );
-    }
-
-    /// Unpruned fixed-point reference of [`Self::blocking_contacts_within`], for tests and
-    /// diagnostic tools.
-    #[must_use]
-    pub fn blocking_contacts_within_exhaustive(
-        &self,
-        map: &GameMap,
-        request: &PathRequestWithVision<'_>,
-        point: SimVec2,
-    ) -> Vec<WallContact> {
-        let Some(mesh) = class_mesh(&self.meshes, request.class)
-            .ok()
-            .and_then(|entry| entry.mesh.as_ref())
-        else {
-            return Vec::new();
-        };
-        navmesh::search::blocking_contacts_within_exhaustive(mesh, map, request, point)
-    }
-
-    /// Exact open-ground early-out for all-known ground radius queries around `point`:
-    /// [`Self::is_clear_within_in`] for [`TerrainClass::GROUND`].
-    #[must_use]
-    pub fn is_clear_within(&self, map: &GameMap, point: SimVec2, radius: SimScalar) -> bool {
-        self.is_clear_within_in(TerrainClass::GROUND, map, point, radius)
-    }
-
     /// Exact open-ground early-out for all-known radius queries of movers of `class` around
     /// `point`, on `class`'s mesh. `false` for a class the pathfinder holds no mesh for.
     ///
@@ -877,15 +661,15 @@ impl Pathfinder {
     /// structure, or resource edge lies within `radius` world units of `point`; `false` decides
     /// nothing and callers run the mesh query.
     // PERFORMANCE RATIONALE:
-    // Why: Horizon wall-shadow scans query a ~4.1-unit lookahead around all 400 units each tick,
-    //      for which `contact_free_near` alone would scan an 81-cell square (32,400 cell checks).
+    // Why: every body stands somewhere on open ground most ticks, and `contact_free_near` scans
+    //      every cell within the radius to say so.
     // What: Read the 1-byte `clearance_at(cx, cy)` distance transform first; because any point in
     //      cell `(cx, cy)` lies within `sqrt(2)` of the cell's best lattice point and every
     //      blocking edge lies within `sqrt(2)/4` of a marked wall lattice point (`sqrt(2) +
     //      sqrt(2)/4 < 2` world units = 16 eighths), `c - 16 > ceil(radius * 8)` proves zero
     //      blocking edges in O(1), falling back to `contact_free_near` closer to walls.
     // Trade-off: One integer comparison on the existing clearance grid before `contact_free_near`,
-    //      verified against `blocking_contacts_within_exhaustive` in `wall_contact_tests.rs`.
+    //      verified against `wall_contact_exhaustive` in `wall_contact_tests.rs`.
     #[must_use]
     pub fn is_clear_within_in(
         &self,
@@ -912,39 +696,6 @@ impl Pathfinder {
             return true;
         }
         mesh.contact_free_near(map, point, radius)
-    }
-
-    /// Collects every blocking mesh edge segment within `request.radius` world units of `point`
-    /// reachable across open portals within `request.radius`, carrying canonical endpoints and
-    /// [`WallContact`] in deterministic order without allocating once `out` has capacity.
-    pub fn blocking_segments_within(
-        &mut self,
-        map: &GameMap,
-        request: &PathRequestWithVision<'_>,
-        point: SimVec2,
-        out: &mut Vec<WallSegment>,
-    ) {
-        out.clear();
-        let all_known = request.vision.is_none()
-            && request.known_structures.is_none()
-            && !request.block_unexplored_ramps;
-        if all_known && self.is_clear_within_in(request.class, map, point, request.radius) {
-            return;
-        }
-        let Some(mesh) = class_mesh(&self.meshes, request.class)
-            .ok()
-            .and_then(|entry| entry.mesh.as_ref())
-        else {
-            return;
-        };
-        navmesh::search::blocking_segments_within(
-            mesh,
-            &mut self.mesh_search,
-            map,
-            request,
-            point,
-            out,
-        );
     }
 
     /// Finds the world point closest to `request.goal` that a disc of `request.radius` can reach
@@ -997,10 +748,6 @@ mod tests {
             Err(MapError::UnknownTerrainClass { class }) if class == missing
         ));
         assert_eq!(pathfinder.meshes.len(), 2);
-        assert_eq!(
-            pathfinder.lane_edge_bound(),
-            pathfinder.meshes[0].lane_edge_bound
-        );
         Ok(())
     }
 }

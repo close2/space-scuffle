@@ -13,8 +13,8 @@
 //! movement order rotations 0, 1 and 7 and must give one checksum (P-13).
 //!
 //! # How it fits
-//! The tests drive the public world API (`SimWorld::step`) on a flat map of the shipped catalog,
-//! under its shipped movement pipeline (`Horizon`), and read each unit's own motion
+//! The tests drive the public world API (`SimWorld::step`) on a flat map of the shipped catalog
+//! and read each unit's own motion
 //! (`Entity::own_velocity`), position and weapon phase between ticks.
 //!
 //! # Invariants

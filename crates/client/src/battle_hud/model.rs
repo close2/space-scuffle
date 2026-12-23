@@ -22,12 +22,13 @@ use bevy::prelude::*;
 use sim_core::SimWorld;
 use sim_types::snapshot::{BubbleRenderInstance, PlayerStatusView};
 use sim_types::{
-    AnimState, CarrierView, EntityId, HangarView, LarvaSpawnerView, PlayerId, PlayerView,
-    QueuedItem, Tick, UnitMorphView, UnitTypeId,
+    AnimState, CarrierView, EntityId, HangarView, LarvaSpawnerView, MatchResult, PlayerId,
+    PlayerView, QueuedItem, Tick, UnitMorphView, UnitTypeId,
 };
 
 use super::catalog::CommandCatalog;
 use super::feed::BattleFeed;
+use super::idle_workers::IdleWorkers;
 use crate::battle_input::command_mode::orders_open;
 use crate::battle_pipeline::clock::SIM_TICK_PERIOD;
 use crate::battle_pipeline::commands::SessionGeneration;
@@ -36,6 +37,9 @@ use crate::battle_presentation::BattlePresentation;
 use crate::battle_selection::BattleSelection;
 use crate::bubble_shader::FlipbookRegistry;
 use crate::media::ClientMediaStatus;
+
+/// What stands between the parts of [`HudModel::resource_line`], which the bar colours apart.
+pub const RESOURCE_SEPARATOR: &str = "    ";
 
 /// Selected units of one type; standing larva also of one spawner (plan
 /// `2026-12-15-swarm-playable` D-10: the panel shows conjoined larva per hatchery, with the count).
@@ -63,6 +67,9 @@ pub struct SelectedFact {
     pub foundation: bool,
     /// A foundation's share done, from 0.0 to 1.0, and otherwise 0.0.
     pub build_progress: f32,
+    /// Whether it is a foundation its builders raise that none of them works at now, so that it
+    /// stands still until a worker is sent to it ([`foundation_paused`]).
+    pub paused: bool,
     /// Whether rule M of plan `2026-12-08-zerg-burrow` D-5 anchors it: the stance it is in or
     /// is switching to may move, yet its owner's research leaves it a speed of zero (5.0.14's
     /// burrowed Roach before Tunneling Claws). Such a unit takes no Stop and no Scan Move, so the
@@ -80,6 +87,15 @@ pub fn stance_anchored(world: &SimWorld, id: EntityId) -> bool {
             .catalog
             .get(entity.unit_type_id)
             .is_ok_and(|archetype| world.stance_cannot_move(entity, archetype))
+    })
+}
+
+/// Whether `id` is a foundation raised by its builders at which none worked on the latest tick.
+#[must_use]
+pub fn foundation_paused(world: &SimWorld, id: EntityId) -> bool {
+    let record = world.entities.get(&id).and_then(|unit| unit.construction);
+    record.is_some_and(|record| {
+        !record.raises_itself() && !record.is_worked_on(Tick(world.current_tick))
     })
 }
 
@@ -147,6 +163,11 @@ pub struct HudModel {
     pub focus: Option<FocusedUnit>,
     /// Cached bank and supply text, rewritten only when its numbers change.
     pub resource_line: String,
+    /// The viewer's workers with nothing to do.
+    pub idle_workers: IdleWorkers,
+    /// The tick the match ended on, once the presented snapshot shows a verdict. The clock
+    /// stands there.
+    pub verdict_tick: Option<Tick>,
     /// Cached match clock, rewritten only when its seconds change.
     pub clock_line: String,
     /// Cached members line of the focused hangar unit (plan
@@ -188,8 +209,10 @@ pub struct HudModel {
     selected_types: Vec<(UnitTypeId, Option<EntityId>)>,
     /// The selection, unit by unit.
     facts: Vec<SelectedFact>,
-    /// How many times the selection has changed.
+    /// See [`Self::selection_changes`].
     selection_changes: u64,
+    /// [`BattleSelection::choices`] as last seen.
+    seen_choices: u64,
     shown_status: Option<PlayerStatusView>,
     shown_seconds: Option<u64>,
     refills: u64,
@@ -214,7 +237,9 @@ impl HudModel {
         self.refills
     }
 
-    /// How many times the selection has changed, so a reader can tell that from a new tick.
+    /// How many times the player has given the selection other members
+    /// ([`BattleSelection::choices`]), so a reader can tell that from a new tick and from a
+    /// selected unit that only dropped out.
     #[must_use]
     pub const fn selection_changes(&self) -> u64 {
         self.selection_changes
@@ -251,6 +276,7 @@ impl HudModel {
             buffer!("hud.view.overclock_ready", view.overclock_ready),
             buffer!("hud.view.visible_nodes", view.visible_nodes),
             buffer!("hud.view.order_paths", view.order_paths),
+            buffer!("hud.view.planned_sites", view.planned_sites),
             buffer!("hud.view.creep_generation", view.creep_generation),
             buffer!("hud.view.creep", view.creep),
             buffer!("hud.view.power_fields", view.power_fields),
@@ -266,6 +292,7 @@ impl HudModel {
             buffer!("hud.facts", self.facts),
         ]
         .into_iter()
+        .chain(self.idle_workers.retained_buffers())
         .chain(
             self.groups
                 .iter()
@@ -302,11 +329,15 @@ impl HudModel {
             self.resource_line.clear();
             let _ = write!(
                 self.resource_line,
-                "Minerals {}    Gas {}    Supply {} / {}",
-                status.minerals, status.gas, status.supply_used, status.supply_max
+                "Minerals {}{sep}Gas {}{sep}Supply {} / {}",
+                status.minerals,
+                status.gas,
+                status.supply_used,
+                status.supply_max,
+                sep = RESOURCE_SEPARATOR,
             );
         }
-        let seconds = clock_seconds(self.view.tick);
+        let seconds = clock_seconds(self.verdict_tick.unwrap_or(self.view.tick));
         if self.shown_seconds != Some(seconds) {
             self.shown_seconds = Some(seconds);
             self.clock_line.clear();
@@ -322,9 +353,10 @@ impl HudModel {
         selection: &BattleSelection,
         bubbles: &[BubbleRenderInstance],
     ) {
-        if !self.selection_is_current(selection) {
+        if !self.selection_is_current(selection) && self.seen_choices != selection.choices() {
             self.selection_changes += 1;
         }
+        self.seen_choices = selection.choices();
         self.last_selection.clear();
         self.last_selection.extend_from_slice(selection.ids());
         self.last_inspected = selection.inspected();
@@ -340,6 +372,7 @@ impl HudModel {
                     .build_or_queue_progress
                     .filter(|_| foundation)
                     .unwrap_or_default(),
+                paused: world.is_some_and(|world| foundation_paused(world, *id)),
                 stance_cannot_move: world.is_some_and(|world| stance_anchored(world, *id)),
             })
         }));
@@ -753,13 +786,20 @@ pub fn refresh_hud_model(
             &world.map,
         );
         model.orders_open = orders_open(world);
+        model.verdict_tick = match session.frames.presented().match_result {
+            MatchResult::InProgress => None,
+            MatchResult::Victory { tick, .. } | MatchResult::Draw { tick } => Some(tick),
+        };
         model.written = written;
         model.rewrite_lines();
+        model.idle_workers.refresh(world, viewer, &model.catalog);
     }
     if tick_changed || !model.selection_is_current(&selection) {
         model.rebuild_selection(Some(world), &selection, bubbles);
         model.refills += 1;
     }
+    // A choice of the same units is a choice all the same: a later loss must not pass for it.
+    model.seen_choices = selection.choices();
 }
 
 /// Points the panel at the single selected or inspected unit.

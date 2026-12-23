@@ -1,13 +1,14 @@
 //! Filesystem boundary for complete external simulation rule bundles.
 //!
-//! Loads the ten selected files in fixed order and returns a bundle only after all parse and
+//! Loads the eleven selected files in fixed order and returns a bundle only after all parse and
 //! authored-data checks succeed:
 //! 1. `factions.ron` first, because the others name its factions and classes;
 //! 2. `units.ron`, `structures.ron` and `upgrades.ron`, parsed into their raw rows;
 //! 3. `faction_derivations.ron`, which appends each derived faction's rows to those raw rows
 //!    (plan `2026-12-09-nocturne-coven-faction` D-2), so derived rows pass every check below;
-//! 4. the rows resolved and validated; then `movement_rules.ron`, `placement_rules.ron` and
-//!    `creep_rules.ron`, checked against the archetypes that name its sources, and the spell
+//! 4. the rows resolved and validated; then `movement_rules.ron`, `placement_rules.ron`,
+//!    `creep_rules.ron`, checked against the archetypes that name its sources, and
+//!    `match_rules.ron`, and the spell
 //!    tables `statuses.ron` and `ability_effects.ron` last, checked against the abilities that
 //!    name them.
 //!
@@ -17,7 +18,7 @@
 
 use super::derivation::{self, RawRows};
 use super::{
-    parse_structures_file, parse_units_file, CreepRules, FactionCatalog, MovementRules,
+    parse_structures_file, parse_units_file, CreepRules, FactionCatalog, MatchRules, MovementRules,
     PlacementRules, SpellCatalog, UnitCatalog,
 };
 use crate::error::SimCoreError;
@@ -35,7 +36,7 @@ pub struct RuntimeCatalogs {
     pub upgrades: UpgradeCatalog,
 }
 
-/// The texts of the ten rule files of one catalog, as [`RuntimeCatalogs::from_texts`] reads
+/// The texts of the eleven rule files of one catalog, as [`RuntimeCatalogs::from_texts`] reads
 /// them; each field is the whole content of the file it is named after.
 #[derive(Debug, Clone, Copy)]
 pub struct CatalogTexts<'a> {
@@ -55,6 +56,8 @@ pub struct CatalogTexts<'a> {
     pub placement_rules: &'a str,
     /// `creep_rules.ron`.
     pub creep_rules: &'a str,
+    /// `match_rules.ron`.
+    pub match_rules: &'a str,
     /// `statuses.ron`.
     pub statuses: &'a str,
     /// `ability_effects.ron`.
@@ -62,7 +65,7 @@ pub struct CatalogTexts<'a> {
 }
 
 /// The file names of a catalog directory, in load order.
-const FILES: [&str; 10] = [
+const FILES: [&str; 11] = [
     "factions.ron",
     "units.ron",
     "structures.ron",
@@ -73,6 +76,7 @@ const FILES: [&str; 10] = [
     "creep_rules.ron",
     "statuses.ron",
     "ability_effects.ron",
+    "match_rules.ron",
 ];
 
 /// Failure to read or validate a specific external rule catalog.
@@ -105,10 +109,10 @@ type FileFault = (&'static str, SimCoreError);
 impl RuntimeCatalogs {
     /// Loads `factions.ron`, `units.ron`, `structures.ron`, `upgrades.ron`,
     /// `faction_derivations.ron`, `movement_rules.ron`, `placement_rules.ron`,
-    /// `creep_rules.ron`, `statuses.ron` and `ability_effects.ron` from `directory`; the
-    /// movement, placement and creep rules and the spell catalog travel in the unit catalog
+    /// `creep_rules.ron`, `match_rules.ron`, `statuses.ron` and `ability_effects.ron` from
+    /// `directory`; the movement, placement, creep and match rules and the spell catalog travel in the unit catalog
     /// ([`UnitCatalog::movement_rules`], [`UnitCatalog::placement_rules`],
-    /// [`UnitCatalog::creep_rules`], [`UnitCatalog::spells`]).
+    /// [`UnitCatalog::creep_rules`], [`UnitCatalog::match_rules`], [`UnitCatalog::spells`]).
     ///
     /// The directory is the catalog directory itself, typically `asset_root/catalog`.
     /// Definitions are read at call time, so restarting the same binary observes edits.
@@ -131,6 +135,7 @@ impl RuntimeCatalogs {
         let creep_rules = read_file(7)?;
         let statuses = read_file(8)?;
         let ability_effects = read_file(9)?;
+        let match_rules = read_file(10)?;
         Self::build(&CatalogTexts {
             factions: &factions,
             units: &units,
@@ -140,6 +145,7 @@ impl RuntimeCatalogs {
             movement_rules: &movement_rules,
             placement_rules: &placement_rules,
             creep_rules: &creep_rules,
+            match_rules: &match_rules,
             statuses: &statuses,
             ability_effects: &ability_effects,
         })
@@ -149,7 +155,7 @@ impl RuntimeCatalogs {
         })
     }
 
-    /// Builds the catalogs from the texts of the ten files, with every step and check of
+    /// Builds the catalogs from the texts of the eleven files, with every step and check of
     /// [`Self::load_from_directory`]; for catalogs embedded in a binary, such as the golden
     /// replay's on `wasm32-wasip1`.
     ///
@@ -193,6 +199,8 @@ impl RuntimeCatalogs {
             &derived,
             Some(&unit_slugs),
         ))?;
+        let match_rules = MatchRules::from_ron_str(texts.match_rules).map_err(at(FILES[10]))?;
+        catalogs.units.set_match_rules(match_rules);
         load_spells(texts, &mut catalogs.units)?;
         catalogs
             .units

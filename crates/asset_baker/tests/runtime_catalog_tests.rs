@@ -44,6 +44,7 @@ fn bundle_with_added_unit(root: &Path) -> Result<AddedUnit, Box<dyn Error>> {
         "movement_rules.ron",
         "placement_rules.ron",
         "creep_rules.ron",
+        "match_rules.ron",
         "statuses.ron",
         "ability_effects.ron",
         "faction_derivations.ron",

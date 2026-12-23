@@ -403,7 +403,6 @@ impl SimWorld {
         if let Some(entity) = self.entities.get_mut(&id) {
             entity.position = landing;
             entity.displacement = None;
-            entity.current_funnel_waypoints.clear();
         }
         if let Some(node) = on_land {
             let context = flight.context.retarget(EffectTarget::Unit(id), landing);

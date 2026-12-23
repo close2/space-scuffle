@@ -2,7 +2,8 @@
 //!
 //! # Responsibility
 //! Proves the WP8 looks all the way to pixels in the production client playing the shipped
-//! skirmish. Two children each stage shots on open ground the player sees:
+//! skirmish. Four children each stage shots on open ground the player sees, each from its own
+//! boot:
 //! - **Poses** ([`stance_pose_child`]): empty ground; one of the player's units standing; the
 //!   same unit burrowed, with and without the effect layers drawn; an enemy cloaked unit the
 //!   player does not detect, with and without the effect layers; and one of the player's
@@ -17,16 +18,16 @@
 //!     layers it changes at most [`TOLERATED_PIXELS`] pixels (nothing of it leaks);
 //!   - "siege mid-transition": the sweep's arc covers the switch's presented progress within
 //!     [`ARC_TOLERANCE`] of the turn.
-//! - **Sequences** ([`stance_sequence_child`]): one of the player's units burrows and comes up
-//!   again through real mode commands, and an anchoring unit sieges and unsieges; the child
-//!   samples the bubble's shell every frame and writes a picture every few frames, then stages
-//!   a tableau of every look at once, twice: before and after a detector reaches the enemy.
-//!   The parent checks the client-local settle of D-6: the dig goes on after the channel has
-//!   ended until the body is fully sunk, never rises while digging, and the emerge never
-//!   sinks.
+//! - **Sequences** ([`stance_sequence_child`], one child per entry of `PARTS`): one of the
+//!   player's units burrows and comes up again through real mode commands (`burrow`), and an
+//!   anchoring unit sieges and unsieges (`siege`); those two sample the bubble's shell every
+//!   frame. The third (`tableau`) stages every look at once and pictures it twice: before and
+//!   after a detector reaches the enemy. The parent checks the client-local settle of D-6: the
+//!   dig goes on after the channel has ended until the body is fully sunk, never rises while
+//!   digging, and the emerge never sinks.
 //!
-//! With `SPACE_SCUFFLE_STANCE_EVIDENCE_DIR` set, the parents copy every picture there, for the
-//! review sheets.
+//! With `SPACE_SCUFFLE_STANCE_EVIDENCE_DIR` set, the sequences also write a picture of every
+//! frame of an act, and the parents copy every picture there, for the review sheets.
 //!
 //! # How it fits
 //! Each child re-executes this test binary through `support/gpu_run.rs` (charter §7, C21), as
@@ -257,6 +258,14 @@ const SHOTS: [Shot; 11] = [
 impl Shot {
     fn file(self) -> String {
         format!("pose_{self:?}.png").to_lowercase()
+    }
+
+    /// Whether the shot is the scene of the shot before it without the effect layers.
+    fn bare(self) -> bool {
+        matches!(
+            self,
+            Shot::BurrowedBare | Shot::ShimmerBare | Shot::SiegeMidBare | Shot::PlainBurrowedBare
+        )
     }
 }
 
@@ -1784,6 +1793,39 @@ fn record_pose(
     ));
 }
 
+/// Once the shot before `next` is written: stages shot `next`, or writes the report and ends.
+/// A bare shot changes only what is drawn, so the battle stays stopped for it.
+fn next_pose(world: &mut World, next: usize) {
+    world.resource_scope(|world, mut staging: Mut<'_, PoseStaging>| {
+        if next == SHOTS.len() {
+            let text = ron::to_string(&staging.report).expect("plain data");
+            std::fs::write(staging.directory.join(REPORT_FILE), text)
+                .expect("the parent's directory is writable");
+            staging.phase = PosePhase::Done;
+            world.send_event(AppExit::Success);
+            return;
+        }
+        world.resource_scope(|world, mut session: Mut<'_, BattleSession>| {
+            world.resource_scope(|world, mut view: Mut<'_, EffectView>| {
+                let since = published_tick(&session);
+                change_pose_world(&mut staging, &mut session, &mut view, next);
+                staging.phase = if SHOTS[next].bare() {
+                    let at = world.resource::<Time<Virtual>>().elapsed_secs_f64();
+                    PosePhase::Settling {
+                        shot: next,
+                        frames: 0,
+                        at,
+                    }
+                } else {
+                    world.resource_mut::<LabState>().battle_paused = false;
+                    PosePhase::Publishing { shot: next, since }
+                };
+            });
+        });
+    });
+    rebuild_tables(world);
+}
+
 /// Advances the pose staging by one frame.
 fn stage_poses(
     mut commands: Commands<'_, '_>,
@@ -1798,26 +1840,32 @@ fn stage_poses(
         Res<'_, Assets<BubbleDomeMaterial>>,
         Res<'_, FlipbookRegistry>,
     ),
-    cameras: Query<'_, '_, (&Camera, &GlobalTransform, &RtsCamera)>,
+    mut cameras: Query<'_, '_, (&Camera, &GlobalTransform, &mut RtsCamera)>,
     idle: Res<'_, LabRenderIdle>,
 ) {
     let fog = fog.expect("the skirmish presents a player, so it keeps a fog");
     if !session.is_ready() {
         return;
     }
-    let Ok((camera, camera_transform, rts)) = cameras.get_single() else {
+    let Ok((camera, camera_transform, mut rts)) = cameras.get_single_mut() else {
         return;
     };
     let tick = published_tick(&session);
     let now = time.elapsed_secs_f64();
     staging.phase = match staging.phase {
         PosePhase::Boot if tick < 2 => PosePhase::Boot,
-        PosePhase::Boot => PosePhase::Booting {
-            still: 0,
-            height: rts.look_at_y,
-        },
+        PosePhase::Boot => {
+            // A match opens with the view kept on the map, which puts a base in a corner, and
+            // the staging round it, off the middle. The shots are composed round the base.
+            let base = lab.battle_start_positions[&VIEWER];
+            rts.target = Vec2::new(base.x.to_f32(), base.y.to_f32());
+            PosePhase::Booting {
+                still: 0,
+                height: rts.look_at_y,
+            }
+        }
         PosePhase::Booting { still, height } if still < STILL_CAMERA_FRAMES => {
-            let (still, height) = camera_still(still, height, rts);
+            let (still, height) = camera_still(still, height, &rts);
             PosePhase::Booting { still, height }
         }
         PosePhase::Booting { .. } => {
@@ -1844,8 +1892,11 @@ fn stage_poses(
                 at: now,
             }
         }
+        // A bare shot shows a scene that has settled already: only the layers drawn changed.
         PosePhase::Settling { shot, frames, at }
-            if frames < SETTLE_FRAMES || now - at < SETTLE_SECONDS || !renderer_idle(&idle) =>
+            if frames < SETTLE_FRAMES
+                || (!SHOTS[shot].bare() && now - at < SETTLE_SECONDS)
+                || !renderer_idle(&idle) =>
         {
             PosePhase::Settling {
                 shot,
@@ -1865,26 +1916,7 @@ fn stage_poses(
             );
             let path = staging.directory.join(SHOTS[shot].file());
             capture(&mut commands, path, move |world: &mut World| {
-                let next = shot + 1;
-                world.resource_scope(|world, mut staging: Mut<'_, PoseStaging>| {
-                    if next == SHOTS.len() {
-                        let text = ron::to_string(&staging.report).expect("plain data");
-                        std::fs::write(staging.directory.join(REPORT_FILE), text)
-                            .expect("the parent's directory is writable");
-                        staging.phase = PosePhase::Done;
-                        world.send_event(AppExit::Success);
-                        return;
-                    }
-                    world.resource_scope(|world, mut session: Mut<'_, BattleSession>| {
-                        world.resource_scope(|world, mut view: Mut<'_, EffectView>| {
-                            let since = published_tick(&session);
-                            change_pose_world(&mut staging, &mut session, &mut view, next);
-                            world.resource_mut::<LabState>().battle_paused = false;
-                            staging.phase = PosePhase::Publishing { shot: next, since };
-                        });
-                    });
-                });
-                rebuild_tables(world);
+                next_pose(world, shot + 1);
             });
             PosePhase::Capturing
         }
@@ -1976,11 +2008,15 @@ enum SequencePhase {
         still: u32,
         height: f32,
     },
-    /// Act `act` runs since `at`; `pictures` were taken, one per 40 ms step.
+    /// Act `act` runs since `at`; `pictures` frames of it had the unit to picture.
     Acting {
         act: usize,
         at: f64,
         pictures: u32,
+    },
+    /// The tableau part's scene before its tableau stands since `at`.
+    Opening {
+        at: f64,
     },
     /// The tableau's units are staged since `at`.
     Tableau {
@@ -2029,18 +2065,20 @@ struct SequenceStaging {
     /// Pictures requested and not yet written.
     outstanding: Arc<AtomicU32>,
     /// The acts this child plays: indices into [`ACTS`], from the first to before the end.
+    /// The child with none stages the tableau instead.
     acts: (usize, usize),
-    /// Whether the tableau follows the acts.
-    tableau: bool,
+    /// Whether the acts' frames are pictured: only the evidence reads those pictures.
+    pictured: bool,
 }
 
 /// Environment variable naming the part of the sequences a child plays: `burrow` (dig and
-/// emerge) or `siege` (siege, unsiege and the tableau). Each part is its own child, so each
-/// stays inside the GPU harness's run limit with a picture every 40 ms step.
+/// emerge), `siege` (siege and unsiege) or `tableau`. Each part is its own child with a
+/// complete staging, so each stays well inside the GPU harness's run limit: on software Vulkan
+/// a frame costs about half a second on CI, and the parts run 95 to 225 frames after the boot.
 const PART_VAR: &str = "SPACE_SCUFFLE_STANCE_PART";
-/// The parts, with their acts and whether the tableau follows.
-const PARTS: [(&str, (usize, usize), bool); 2] =
-    [("burrow", (0, 2), false), ("siege", (2, 4), true)];
+/// The parts, with their acts; the part with no act stages the tableau.
+const PARTS: [(&str, (usize, usize)); 3] =
+    [("burrow", (0, 2)), ("siege", (2, 4)), ("tableau", (4, 4))];
 
 /// The report file of part `part`.
 fn part_report(part: &str) -> String {
@@ -2058,7 +2096,7 @@ fn write_part_report(directory: &Path, part: &str, report: &SequenceReport) {
 fn part_name(staging: &SequenceStaging) -> &'static str {
     PARTS
         .iter()
-        .find(|(_, acts, _)| *acts == staging.acts)
+        .find(|(_, acts)| *acts == staging.acts)
         .map_or("burrow", |(name, ..)| *name)
 }
 
@@ -2079,11 +2117,7 @@ fn start_act(staging: &mut SequenceStaging, session: &mut BattleSession, act: Ac
             switch_mode(session, id, &mode, ModeDirection::Leave);
         }
         Act::Siege => {
-            let world = session.world_mut().expect("a ready session has a world");
-            let (unit_type, mode) = anchoring_unit(world);
-            let id = spawn_still(world, unit_type, VIEWER, staging.spots[1]);
-            staging.siege = Some((id, mode.clone()));
-            session.publish();
+            let (id, mode) = spawn_anchoring(staging, session);
             switch_mode(session, id, &mode, ModeDirection::Enter);
         }
         Act::Unsiege => {
@@ -2093,20 +2127,29 @@ fn start_act(staging: &mut SequenceStaging, session: &mut BattleSession, act: Ac
     }
 }
 
-/// Stages the tableau: the burrowing unit burrowed again, a cloaked unit of the viewer's, an
+/// Spawns the anchoring unit, standing unswitched, and publishes it.
+fn spawn_anchoring(
+    staging: &mut SequenceStaging,
+    session: &mut BattleSession,
+) -> (EntityId, String) {
+    let world = session.world_mut().expect("a ready session has a world");
+    let (unit_type, mode) = anchoring_unit(world);
+    let id = spawn_still(world, unit_type, VIEWER, staging.spots[1]);
+    staging.siege = Some((id, mode.clone()));
+    session.publish();
+    (id, mode)
+}
+
+/// Stages the tableau: the burrowing unit burrowed, a cloaked unit of the viewer's, an
 /// enemy cloaked unit the viewer does not detect (a detector comes beside it for the later
 /// pictures, [`detect_in_tableau`]), an enemy burrowed unit it does not detect, and the
-/// anchoring unit sieged again.
+/// anchoring unit sieging.
 fn stage_tableau(world: &mut World) {
     world.resource_scope(|world, staging: Mut<'_, SequenceStaging>| {
         let mut session = world.resource_mut::<BattleSession>();
         let sim = session.world_mut().expect("a ready session has a world");
-        let (digger, dig_mode) = if let Some((id, mode)) = &staging.burrower {
-            (*id, mode.clone())
-        } else {
-            let (unit_type, mode) = burrowing_unit(sim);
-            (spawn_still(sim, unit_type, VIEWER, staging.spots[0]), mode)
-        };
+        let (unit_type, dig_mode) = burrowing_unit(sim);
+        let digger = spawn_still(sim, unit_type, VIEWER, staging.spots[0]);
         burrow(sim, digger, &dig_mode);
         let (stand_in, mode) = burrower(sim, &assets());
         let own = spawn_still(sim, stand_in, VIEWER, staging.spots[2]);
@@ -2123,10 +2166,8 @@ fn stage_tableau(world: &mut World) {
                 unit.is_immobile = true;
             }
         }
-        if let Some((id, mode)) = &staging.siege {
-            let (id, mode) = (*id, mode.clone());
-            switch_mode(&mut session, id, &mode, ModeDirection::Enter);
-        }
+        let (id, mode) = staging.siege.clone().expect("the opening spawned it");
+        switch_mode(&mut session, id, &mode, ModeDirection::Enter);
     });
     world.resource_mut::<LabState>().battle_paused = false;
     let now = world.resource::<Time<Virtual>>().elapsed_secs_f64();
@@ -2241,10 +2282,10 @@ fn capture_frame(
     );
 }
 
-/// One frame of act `act` that began at `at`: samples the acting unit and requests picture
-/// `pictures` of this frame (one per 40 ms step, [`capture_frame`]). Once the act's time is up
-/// and its pictures are written, starts the next act, ends the part or stages the tableau.
-/// Returns the next phase.
+/// One frame of act `act` that began at `at`: samples the acting unit and, for the evidence,
+/// requests a picture of this frame (one per 40 ms step, [`capture_frame`]). Once the act's
+/// time is up and its pictures are written, starts the next act or ends the part. Returns the
+/// next phase.
 fn act_step(
     commands: &mut Commands<'_, '_>,
     staging: &mut SequenceStaging,
@@ -2285,6 +2326,14 @@ fn act_step(
     let Some(crop) = staging.crop else {
         return SequencePhase::Acting { act, at, pictures };
     };
+    let next = SequencePhase::Acting {
+        act,
+        at,
+        pictures: pictures + 1,
+    };
+    if !staging.pictured {
+        return next;
+    }
     // Named by its step since the switch was asked for, so a label t = step × 40 ms is exact
     // even when the unit's bubble appeared a frame or two after the request.
     let step = (f64::from(since) / FRAME_STEP.as_secs_f64()).round() as u32;
@@ -2295,15 +2344,11 @@ fn act_step(
         crop,
         &staging.outstanding,
     );
-    SequencePhase::Acting {
-        act,
-        at,
-        pictures: pictures + 1,
-    }
+    next
 }
 
-/// Ends act `act` at `now`: starts the part's next act, or ends the part, or (in the part
-/// with the tableau) pictures the scene and then stages the tableau.
+/// Ends act `act` at `now`: starts the part's next act, or writes the report and ends the
+/// part. Returns the next phase.
 fn end_act(
     commands: &mut Commands<'_, '_>,
     staging: &mut SequenceStaging,
@@ -2320,19 +2365,10 @@ fn end_act(
             pictures: 0,
         };
     }
-    if !staging.tableau {
-        write_part_report(&staging.directory, part_name(staging), &staging.report);
-        commands.queue(|world: &mut World| {
-            world.send_event(AppExit::Success);
-        });
-        return SequencePhase::Capturing;
-    }
-    // The scene before the tableau, for the undetected burrowed enemy's check.
-    capture(
-        commands,
-        staging.directory.join("seq_pre_tableau.png"),
-        stage_tableau,
-    );
+    write_part_report(&staging.directory, part_name(staging), &staging.report);
+    commands.queue(|world: &mut World| {
+        world.send_event(AppExit::Success);
+    });
     SequencePhase::Capturing
 }
 
@@ -2410,15 +2446,32 @@ fn stage_sequences(
             staging.spots = find_spots(world, &fog, rts.target, 5);
             roomiest_at(world, &mut staging.spots, 3);
             hold_own_units(&mut session);
-            let first = staging.acts.0;
-            start_act(&mut staging, &mut session, ACTS[first]);
             commands.queue(rebuild_tables);
             lab.battle_paused = false;
-            SequencePhase::Acting {
-                act: first,
-                at: now,
-                pictures: 0,
+            let first = staging.acts.0;
+            if let Some(&act) = ACTS.get(first) {
+                start_act(&mut staging, &mut session, act);
+                SequencePhase::Acting {
+                    act: first,
+                    at: now,
+                    pictures: 0,
+                }
+            } else {
+                spawn_anchoring(&mut staging, &mut session);
+                SequencePhase::Opening { at: now }
             }
+        }
+        SequencePhase::Opening { at } if now - at < SETTLE_SECONDS || !renderer_idle(&idle) => {
+            SequencePhase::Opening { at }
+        }
+        SequencePhase::Opening { .. } => {
+            // The scene before the tableau, for the undetected burrowed enemy's check.
+            capture(
+                &mut commands,
+                staging.directory.join("seq_pre_tableau.png"),
+                stage_tableau,
+            );
+            SequencePhase::Capturing
         }
         SequencePhase::Acting { act, at, pictures } => act_step(
             &mut commands,
@@ -2429,7 +2482,7 @@ fn stage_sequences(
             (camera, camera_transform),
             (act, at, pictures),
         ),
-        SequencePhase::Tableau { at } if now - at < TABLEAU_SECONDS => {
+        SequencePhase::Tableau { at } if now - at < TABLEAU_SECONDS || !renderer_idle(&idle) => {
             SequencePhase::Tableau { at }
         }
         SequencePhase::Tableau { .. } => {
@@ -2464,7 +2517,7 @@ fn stage_sequences(
             );
             SequencePhase::Capturing
         }
-        SequencePhase::Detected { at } if now - at < DETECT_SECONDS => {
+        SequencePhase::Detected { at } if now - at < DETECT_SECONDS || !renderer_idle(&idle) => {
             SequencePhase::Detected { at }
         }
         SequencePhase::Detected { .. } => {
@@ -2520,13 +2573,15 @@ fn a_burrow_settles_after_its_channel_and_stances_follow_their_switches() -> Tes
         parts.push(report);
     }
     keep_evidence(directory.path(), "seq_")?;
-    let [burrowing, sieging] =
-        <[SequenceReport; 2]>::try_from(parts).map_err(|_| "one report per part")?;
+    let [burrowing, sieging, staged] =
+        <[SequenceReport; 3]>::try_from(parts).map_err(|_| "one report per part")?;
     let report = SequenceReport {
         radius: burrowing.radius,
         dig: burrowing.dig,
         emerge: burrowing.emerge,
-        ..sieging
+        siege: sieging.siege,
+        unsiege: sieging.unsiege,
+        ..staged
     };
     // The battle tableau's undetected cloaked enemy: against the same frame without the effect
     // layers, its shimmer only bends what is there, with no colour, shadow or contact darkening
@@ -2719,15 +2774,15 @@ fn a_burrow_settles_after_its_channel_and_stances_follow_their_switches() -> Tes
 fn stance_sequence_child() {
     let directory = std::env::var_os(CHILD_OUT_VAR).expect("the parent names a directory");
     let part = std::env::var(PART_VAR).expect("the parent names a part");
-    let (_, acts, tableau) = PARTS
+    let (_, acts) = PARTS
         .into_iter()
-        .find(|(name, ..)| *name == part)
+        .find(|(name, _)| *name == part)
         .expect("a known part");
     run_child(
         SequenceStaging {
             directory: PathBuf::from(directory),
             acts,
-            tableau,
+            pictured: std::env::var_os(EVIDENCE_VAR).is_some(),
             ..SequenceStaging::default()
         },
         stage_sequences,

@@ -1950,6 +1950,76 @@ fn cycling_the_catalog_faction_by_faction_keeps_one_working_set_resident() -> Te
     Ok(())
 }
 
+/// A working set read in the background: what is to come first is resident first, an identity still
+/// to come is awaited by a live battle and never a failure, the end is what applying the set at
+/// once gives, and applying another set meanwhile abandons the reading.
+#[test]
+fn a_working_set_read_in_the_background_ends_as_one_applied_at_once() -> TestResult {
+    use client::media_working_set::WorkingSet;
+    let (directory, catalog) = catalog_gpu_bundle()?;
+    let mut app = app(
+        directory.path(),
+        catalog.clone(),
+        LabState::default(),
+        MediaFailurePolicy::default(),
+    )?;
+    track_images(&mut app);
+    app.update();
+    let budget = client::media_budget::MediaBudget::load(
+        &root(),
+        &client::media_budget::BudgetSelection::default(),
+    )?;
+    let walk = WorkingSet::catalog_by_faction(&catalog);
+    let (_, set) = walk.first().ok_or("a faction")?;
+    let (other, other_set) = walk.get(1).ok_or("another faction")?;
+    let last = set.identities().last().ok_or("an identity")?;
+    let mut first = WorkingSet::default();
+    first.extend(&catalog, [last]);
+
+    let world = app.world_mut();
+    let mut status = world
+        .remove_resource::<ClientMediaStatus>()
+        .ok_or("media status")?;
+    let mut registry = world
+        .remove_resource::<FlipbookRegistry>()
+        .ok_or("registry")?;
+    let mut images = world.resource_mut::<Assets<Image>>();
+    status.begin_working_set(set, &first, &budget, &mut registry)?;
+    assert!(status.is_reading() && status.first_reads_pending().is_some());
+    let begun = std::time::Instant::now();
+    let mut waited_for_others = false;
+    while status.is_reading() {
+        assert!(begun.elapsed().as_secs() < 60, "the reads must end");
+        // About one of these small atlases a call.
+        status.receive_reads(16 * 1024, &mut registry, &mut images)?;
+        for id in set.identities() {
+            status.require_live(&registry, id, AnimState::Idle)?;
+            status.presentable(&registry, id)?;
+        }
+        if status.first_reads_pending().is_none() {
+            status.require(&registry, last, AnimState::Idle)?;
+            waited_for_others |= status.is_reading();
+        }
+        std::thread::yield_now();
+    }
+    assert!(waited_for_others, "the first ones do not wait for the rest");
+    for id in set.identities() {
+        status.require(&registry, id, AnimState::Idle)?;
+    }
+    let resident = status.resident_gpu_textures().count();
+    assert_eq!(resident, status.working_set_uploads(set).len());
+
+    status.begin_working_set(other_set, &first, &budget, &mut registry)?;
+    status.apply_working_set(set, &budget, &mut registry, &mut images)?;
+    assert!(!status.is_reading(), "abandoned");
+    let resident = status.resident_gpu_textures().count();
+    assert_eq!(resident, status.working_set_uploads(set).len());
+    app.world_mut().insert_resource(status);
+    app.world_mut().insert_resource(registry);
+    apply_set(&mut app, &[*other], &budget)?;
+    Ok(())
+}
+
 /// WP3 part 2 (D-5, §A2.5): a tier from mip 1 uploads the file without its finest level (half
 /// the side, one level fewer); a tier change re-uploads, and the same set and tier again upload
 /// nothing new.

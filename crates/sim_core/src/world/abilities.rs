@@ -295,7 +295,6 @@ fn start_mode_switch(
     if !(glides && channel_ticks > 0) {
         entity.velocity = SimVec2::ZERO;
     }
-    entity.current_funnel_waypoints.clear();
 }
 
 /// Whether a cast of the ability at `ability_index` of `arch` by `entity` with the mode switch
@@ -1005,7 +1004,6 @@ impl SimWorld {
                     entity.apply_mode_transition(arch, &effect);
                 }
                 entity.velocity = SimVec2::ZERO;
-                entity.current_funnel_waypoints.clear();
             }
             AbilityEffectSpec::SwitchMode { ref mode_name } => {
                 let timings = self.upgrade_catalog.mode_timings(&arch.slug);

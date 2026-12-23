@@ -222,7 +222,8 @@ fn every_shipped_sidecar_validates_against_its_map() {
         let theme = catalog
             .theme(&file.theme)
             .expect("the sidecar's theme has doodads");
-        resolve_decals(&file, &file.theme, theme, &map)
+        // Decals and sprites: the check the client makes before it draws the map.
+        validate(&file, &file.theme, theme, &map)
             .unwrap_or_else(|e| panic!("{}: {e}", map_path.display()));
     }
 }

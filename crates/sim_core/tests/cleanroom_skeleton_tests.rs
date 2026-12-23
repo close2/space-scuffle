@@ -3,17 +3,15 @@
 //! # Responsibility
 //! Pins, through the public world API, what the skeleton promises (WP-C2, as built on by
 //! WP-C5):
-//! - a world that selects `Cleanroom` walks its ordered units to their goals through the
-//!   clean-room layers and reports no clean-room diagnostic; an air mover, refused as
-//!   `CleanroomError::Unsupported` until WP-C6b, now flies straight to its goal on its own layer
-//!   (plan Amendment 18) and reports none either;
+//! - a world walks its ordered units to their goals and reports no diagnostic; an air mover flies
+//!   straight to its goal on its own layer (plan Amendment 18);
 //! - the previous-tick snapshot holds every colliding unit, in ascending id, with the fields
 //!   neighbours read;
 //! - of two standing enemies set on one another, the one that came last backs out and the one that
 //!   stood there is never moved, whichever has the higher id (owner answer Q0265);
 //! - every unit is created with the default clean-room memory, and the memory is part of the
 //!   world checksum (one changed field changes it);
-//! - a world under the shipped pipeline reports no clean-room diagnostic.
+//! - a world whose movement was prepared ahead of its first tick ticks like one that was not.
 //!
 //! # How it fits
 //! The byte layout of the memory's encoding is pinned by the unit tests of
@@ -22,13 +20,13 @@
 //! # Invariants
 //! - Orders go through `PlayerCommand` only; memory is set directly only to prove it is hashed.
 
-use sim_core::catalog::{ContactRules, MovementPipeline};
 use sim_core::movement::cleanroom::memory::{CleanroomMemory, CleanroomMode};
 use sim_core::movement::cleanroom::snapshot::CleanroomSnapshot;
 use sim_core::movement::cleanroom::CleanroomError;
 use sim_core::movement::MovementInvariant;
+use sim_core::scenario::ScenarioManifest;
 use sim_core::{SimWorld, SimulationDiagnostic, UnitArchetype};
-use sim_map::{CliffLevel, GameMap, MapCell};
+use sim_map::{CliffLevel, GameMap, MapCell, MapFile};
 use sim_types::{
     EntityId, MoverType, PlayerCommand, PlayerId, SimScalar, SimVec2, Tick, TickBundle, UnitOrder,
 };
@@ -55,17 +53,10 @@ fn walker(world: &SimWorld) -> TestResult<UnitArchetype> {
         .ok_or("a mobile ground archetype")?)
 }
 
-/// A flat 32 × 32 world under `pipeline`, with two walkers of player 0 and one of player 1.
-fn world_under(pipeline: MovementPipeline) -> TestResult<(SimWorld, Vec<EntityId>)> {
+/// A flat 32 × 32 world with two walkers of player 0 and one of player 1.
+fn small_world() -> TestResult<(SimWorld, Vec<EntityId>)> {
     let map = GameMap::new(32, 32, MapCell::default_ground(CliffLevel(0)))?;
     let mut world = sim_fixtures::world(map, 0xC1EA_2002);
-    let rules = world.catalog.movement_rules();
-    world
-        .catalog
-        .set_movement_rules(rules.with_contact(ContactRules {
-            pipeline,
-            ..rules.contact()
-        })?);
     let kind = walker(&world)?.unit_type_id;
     let ids = vec![
         world.spawn_unit(kind, PlayerId(0), at(8, 8))?,
@@ -99,7 +90,7 @@ fn cleanroom_errors(world: &SimWorld) -> Vec<CleanroomError> {
 
 #[test]
 fn a_cleanroom_tick_walks_ordered_units_to_their_goal_without_diagnostics() -> TestResult {
-    let (mut world, ids) = world_under(MovementPipeline::Cleanroom)?;
+    let (mut world, ids) = small_world()?;
     let order = PlayerCommand {
         player_id: PlayerId(0),
         entities: ids[..2].to_vec(),
@@ -140,7 +131,7 @@ fn a_standing_unit_is_not_moved_by_an_enemy_put_on_top_of_it_later() -> TestResu
     for later in [0, 1] {
         // One unit per player, standing apart since the first tick; at tick 5 one of them is put
         // half a radius from the other, as an unloading or a teleport would.
-        let (mut world, ids) = world_under(MovementPipeline::Cleanroom)?;
+        let (mut world, ids) = small_world()?;
         let pair = [ids[0], ids[2]];
         world.entities.remove(&ids[1]);
         for t in 0..5 {
@@ -167,7 +158,7 @@ fn a_standing_unit_is_not_moved_by_an_enemy_put_on_top_of_it_later() -> TestResu
 
 #[test]
 fn an_air_mover_flies_straight_to_its_goal_and_reports_nothing() -> TestResult {
-    let (mut world, _) = world_under(MovementPipeline::Cleanroom)?;
+    let (mut world, _) = small_world()?;
     // An air mover: refused until WP-C6b, built on its own layer by plan Amendment 18.
     let flyer = world
         .catalog
@@ -206,33 +197,8 @@ fn an_air_mover_flies_straight_to_its_goal_and_reports_nothing() -> TestResult {
 }
 
 #[test]
-fn the_shipped_pipeline_reports_no_cleanroom_error_and_still_moves() -> TestResult {
-    let (mut world, ids) = world_under(MovementPipeline::Horizon)?;
-    let start = world.entities.get(&ids[0]).ok_or("spawned")?.position;
-    let order = PlayerCommand {
-        player_id: PlayerId(0),
-        entities: vec![ids[0]],
-        order: UnitOrder::Move { target: at(20, 8) },
-        queue: false,
-    };
-    tick(&mut world, 0, vec![order]);
-    for t in 1..40 {
-        tick(&mut world, t, Vec::new());
-        assert_eq!(
-            cleanroom_errors(&world),
-            Vec::<CleanroomError>::new(),
-            "tick {t}"
-        );
-    }
-    let entity = world.entities.get(&ids[0]).ok_or("alive")?;
-    assert_ne!(entity.position, start, "Horizon walks as before");
-    assert_eq!(entity.cleanroom, CleanroomMemory::default(), "untouched");
-    Ok(())
-}
-
-#[test]
 fn the_snapshot_holds_every_colliding_unit_in_id_order() -> TestResult {
-    let (mut world, ids) = world_under(MovementPipeline::Cleanroom)?;
+    let (mut world, ids) = small_world()?;
     let archetype = walker(&world)?;
     let marked = world.entities.get_mut(&ids[1]).ok_or("spawned")?;
     marked.cleanroom.mode = CleanroomMode::Attack;
@@ -269,7 +235,7 @@ fn the_snapshot_holds_every_colliding_unit_in_id_order() -> TestResult {
 
 #[test]
 fn units_start_with_the_default_memory_and_the_checksum_covers_it() -> TestResult {
-    let (mut world, ids) = world_under(MovementPipeline::Horizon)?;
+    let (mut world, ids) = small_world()?;
     for id in &ids {
         let entity = world.entities.get(id).ok_or("spawned")?;
         assert_eq!(entity.cleanroom, CleanroomMemory::default());
@@ -282,5 +248,56 @@ fn units_start_with_the_default_memory_and_the_checksum_covers_it() -> TestResul
     let entity = world.entities.get_mut(&ids[0]).ok_or("spawned")?;
     entity.cleanroom.retarget_ticks = 0;
     assert_eq!(world.compute_checksum(), plain);
+    Ok(())
+}
+
+/// `SimWorld::prepare_movement` only moves the work of the first tick: with every unit walking to
+/// the other side of the shipped map, each tick's checksum is that of a world not prepared.
+#[test]
+fn preparing_the_movement_ahead_changes_no_tick() -> TestResult {
+    let doc = MapFile::from_ron_str(include_str!("../../../assets/maps/sunken_quarry.scmap.ron"))?
+        .decode()?;
+    let players =
+        ScenarioManifest::from_ron_str(include_str!("../../../assets/scenarios/skirmish.ron"))?
+            .players;
+    let loadouts = sim_fixtures::shipped_loadouts();
+    let build = || sim_fixtures::scenario_world(&doc, &loadouts, &players, 7);
+    let (mut plain, mut prepared) = (build()?, build()?);
+    prepared.prepare_movement()?;
+    assert_eq!(prepared.compute_checksum(), plain.compute_checksum());
+    let far = |unit: &sim_core::Entity| {
+        let mirrored = |size: u32, at: SimScalar| SimScalar::from_num(size) - at;
+        SimVec2::new(
+            mirrored(doc.width, unit.position.x),
+            mirrored(doc.height, unit.position.y),
+        )
+    };
+    let commands: Vec<_> = plain
+        .entities
+        .values()
+        .filter(|unit| !unit.is_immobile)
+        .map(|unit| PlayerCommand {
+            player_id: unit.owner,
+            entities: vec![unit.id],
+            order: UnitOrder::AttackMove { target: far(unit) },
+            queue: false,
+        })
+        .collect();
+    for number in 1..=200 {
+        let orders = if number == 1 {
+            commands.clone()
+        } else {
+            Vec::new()
+        };
+        for world in [&mut plain, &mut prepared] {
+            tick(world, number, orders.clone());
+            assert_eq!(cleanroom_errors(world), []);
+        }
+        assert_eq!(
+            prepared.last_checksum(),
+            plain.last_checksum(),
+            "tick {number}"
+        );
+    }
     Ok(())
 }

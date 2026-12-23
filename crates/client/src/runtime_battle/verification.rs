@@ -2,12 +2,20 @@
 //!
 //! A failed GPU pipeline terminates the game verification run with failure, rather
 //! than allowing a successful frame-limit exit to conceal a missing shader effect.
+//!
+//! It also says when a terrain is on screen with all of its picture ([`BattleRenderStatus::shows`]),
+//! which a match waits for before it is uncovered ([`super::loading`]).
 
+use bevy::pbr::PreparedMaterial;
 use bevy::prelude::*;
+use bevy::render::render_asset::RenderAssets;
 use bevy::render::render_resource::{CachedPipelineState, PipelineCache, PipelineCacheError};
-use bevy::render::{Render, RenderApp};
+use bevy::render::{Extract, ExtractSchedule, Render, RenderApp, RenderSet};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
+
+use crate::layered_upload::LayeredUploadQueue;
+use crate::terrain::{TerrainMaterial, TerrainMaterialHandle};
 
 /// GPU pipeline readiness and failure evidence from the real render sub-application.
 #[derive(Resource, Clone, Default)]
@@ -15,7 +23,20 @@ pub struct BattleRenderStatus {
     ready: Arc<AtomicUsize>,
     failed: Arc<AtomicBool>,
     settled: Arc<AtomicBool>,
+    /// Whether the last frame left no layered image waiting for its upload.
+    uploaded: Arc<AtomicBool>,
+    /// The terrain drawn last and for how many frames in a row all of its picture was there.
+    terrain: Arc<Mutex<Option<ShownTerrain>>>,
+    /// Whether the app has a renderer.
+    renders: bool,
 }
+
+/// A terrain material and the number of consecutive frames on which it was drawn completely.
+type ShownTerrain = (AssetId<TerrainMaterial>, u32);
+
+/// Complete frames in a row after which a new match may be shown: a pipeline first asked for by one
+/// frame is only counted as pending by that frame's own inspection.
+const COMPLETE_FRAMES: u32 = 2;
 
 impl BattleRenderStatus {
     /// Number of pipelines that the actual rendering device compiled successfully.
@@ -24,10 +45,31 @@ impl BattleRenderStatus {
         self.ready.load(Ordering::Acquire)
     }
 
-    /// True only once at least one GPU pipeline compiled and no pipeline is pending.
+    /// Whether the last frame could draw everything it was given: at least one GPU pipeline
+    /// compiled, none is pending, and no layered image waits for its upload. A bubble whose atlas
+    /// waits is not drawn at all, so a picture taken before then lacks it.
     #[must_use]
     pub fn is_ready(&self) -> bool {
+        self.pipelines_settled() && self.uploaded.load(Ordering::Acquire)
+    }
+
+    /// True only once at least one GPU pipeline compiled and no pipeline is pending.
+    fn pipelines_settled(&self) -> bool {
         self.settled.load(Ordering::Acquire) && self.ready_pipelines() > 0
+    }
+
+    /// Whether the app draws at all. Without a renderer nothing else here ever changes.
+    #[must_use]
+    pub const fn renders(&self) -> bool {
+        self.renders
+    }
+
+    /// Whether the last frames drew the terrain `material` with every texture uploaded and every
+    /// pipeline compiled.
+    #[must_use]
+    pub fn shows(&self, material: AssetId<TerrainMaterial>) -> bool {
+        let shown = *self.terrain.lock().unwrap_or_else(PoisonError::into_inner);
+        shown.is_some_and(|(drawn, frames)| drawn == material && frames >= COMPLETE_FRAMES)
     }
 
     /// Whether any actual GPU shader pipeline reported a compilation error.
@@ -42,13 +84,23 @@ pub struct BattleRenderVerificationPlugin;
 
 impl Plugin for BattleRenderVerificationPlugin {
     fn build(&self, app: &mut App) {
-        let status = BattleRenderStatus::default();
+        let status = BattleRenderStatus {
+            renders: app.get_sub_app(RenderApp).is_some(),
+            ..BattleRenderStatus::default()
+        };
         app.insert_resource(status.clone());
         app.add_systems(Update, fail_on_pipeline_error);
         if let Some(render_app) = app.get_sub_app_mut(RenderApp) {
             render_app
                 .insert_resource(status)
-                .add_systems(Render, inspect_pipelines);
+                .init_resource::<TerrainOnScreen>()
+                .add_systems(ExtractSchedule, extract_terrain)
+                .add_systems(
+                    Render,
+                    (inspect_pipelines, count_complete_frames)
+                        .chain()
+                        .in_set(RenderSet::Cleanup),
+                );
         }
     }
 }
@@ -57,7 +109,13 @@ impl Plugin for BattleRenderVerificationPlugin {
     clippy::needless_pass_by_value,
     reason = "Bevy passes system parameters by value"
 )]
-fn inspect_pipelines(cache: Res<'_, PipelineCache>, status: Res<'_, BattleRenderStatus>) {
+fn inspect_pipelines(
+    cache: Res<'_, PipelineCache>,
+    uploads: Option<Res<'_, LayeredUploadQueue>>,
+    status: Res<'_, BattleRenderStatus>,
+) {
+    let uploaded = uploads.is_none_or(|uploads| uploads.is_empty());
+    status.uploaded.store(uploaded, Ordering::Release);
     let mut ready = 0;
     let mut pending = cache.waiting_pipelines().next().is_some();
     for pipeline in cache.pipelines() {
@@ -79,6 +137,45 @@ fn inspect_pipelines(cache: Res<'_, PipelineCache>, status: Res<'_, BattleRender
     status.settled.store(!pending, Ordering::Release);
 }
 
+/// The material of the main world's terrain.
+#[derive(Resource, Default)]
+struct TerrainOnScreen(Option<AssetId<TerrainMaterial>>);
+
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "Bevy passes system parameters by value"
+)]
+fn extract_terrain(
+    terrain: Extract<'_, '_, Option<Res<'_, TerrainMaterialHandle>>>,
+    mut shown: ResMut<'_, TerrainOnScreen>,
+) {
+    shown.0 = terrain.as_ref().map(|terrain| terrain.id());
+}
+
+/// Counts the frames in a row on which the terrain was drawn with its material prepared, no layered
+/// image waiting for its upload and no pipeline pending.
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "Bevy passes system parameters by value"
+)]
+fn count_complete_frames(
+    terrain: Res<'_, TerrainOnScreen>,
+    materials: Option<Res<'_, RenderAssets<PreparedMaterial<TerrainMaterial>>>>,
+    status: Res<'_, BattleRenderStatus>,
+) {
+    let mut shown = status
+        .terrain
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    let complete = terrain.0.filter(|&id| {
+        materials.is_some_and(|materials| materials.get(id).is_some()) && status.is_ready()
+    });
+    *shown = complete.map(|id| {
+        let before = shown.filter(|(drawn, _)| *drawn == id);
+        (id, before.map_or(1, |(_, frames)| frames.saturating_add(1)))
+    });
+}
+
 #[expect(
     clippy::needless_pass_by_value,
     reason = "Bevy passes system parameters by value"
@@ -92,7 +189,8 @@ fn fail_on_pipeline_error(
     // Asset imports are asynchronous, but a missing shader must not stall forever.
     // The frame-limit verifier can impose a stricter capture-specific deadline.
     const READINESS_TIMEOUT_SECONDS: f32 = 30.0;
-    if status.is_ready() {
+    // Uploads are left out: during play they are paced, and on a slow machine take longer.
+    if status.pipelines_settled() {
         *pending_seconds = 0.0;
     } else {
         *pending_seconds += time.delta_secs();

@@ -10,6 +10,11 @@
 // updates this list in the commit that explains why.
 //
 // Recorded for plan 2026-12-15-swarm-playable WP7 at checksum schema 93.
+// 2026-12-22 on branch movement-fixes: the clean-room movement's faults that players met: melee units without a
+// place walk up instead of waiting, a new order ends a trap and the stall count, no body is pushed into a wall, and
+// a geyser is a wall in its whole star-shaped outline.
+// 2026-12-22 on branch movement-fixes, second half: each player has its own share of the route budget, a unit a
+// step off its corridor follows it on, the wall field ends at 4 units, and a unit that steering stops glides.
 (
     // Re-recorded for plan 2026-12-15-hellbat-archon-battlecruiser WP8 (checksum schema 93 -> 94:
     // each entity's merge and cast holds, each effect context's cast point and the merge
@@ -24,7 +29,10 @@
     // Re-recorded 2026-12-22 (branch cleanroom-switch, owner answer Q0274 (a)): the clean-room
     // movement pipeline is the shipped default, so units route, steer, take their places and
     // meet each other by its rules; every checkpoint after the first step of a unit changed.
-    checksum_schema: 100,
+    // Re-recorded for checksum schema 102 (WP-C10): the state only the deleted movement code wrote is no
+    // longer hashed. Every checkpoint changed by the format only: positions, health, views and results equal
+    // those of the tree before.
+    checksum_schema: 104,
     start: Some("swarm_skirmish"),
     seed: 2026121501,
     total_ticks: 1000,
@@ -41,25 +49,25 @@
         (tick: 460, squads: ["pack"], order: AttackMove(55, 55)),
     ],
     checksums: [
-        0x6a27a75e47376bfd,
-        0xcbbc0e1c435bdc36,
-        0x97aa16bc58d12af0,
-        0x34a4d65d048d28bc,
-        0x7fb242323e2fb814,
-        0xe59303de3dc9f393,
-        0x0bfe85e9d3221dc4,
-        0x40cad63c82cea17a,
-        0xeaf11edbeb7948ef,
-        0x230090b0f1926d21,
-        0x1bd214c7645c47b7,
-        0x52204abf7949f771,
-        0x52bfafc8d7a9ac79,
-        0x3707cb9999b06178,
-        0xa7992161a80b4da8,
-        0xb7130427260b6102,
-        0x1e71b2ee04656035,
-        0xbe711695ef27e422,
-        0x25842e615e4ec351,
-        0xf5db14e3ace317c9,
+        0x10c36b5e55682557,
+        0xc0194ca13b3efa76,
+        0xe16696b5b98160e7,
+        0xdc815ca892f5fa10,
+        0xc37c08581490618a,
+        0x99acbb2f5425a3a5,
+        0xd917224baeec858f,
+        0x95aa8a6796e391df,
+        0xcff3b7dd29c725bd,
+        0xbc0aa4a2d0118738,
+        0x70feb8f99364ce2f,
+        0xb037a034e596ff8a,
+        0x9b2b23ced1a1896e,
+        0x039ca751ec9e8d54,
+        0x52101bb91d8aed28,
+        0x05acac5a9c2071b3,
+        0x24a21439a5c603ff,
+        0xe8757d2a2cb50539,
+        0xee3d4e42f7e209a9,
+        0x56d4e51c291241ea,
     ],
 )

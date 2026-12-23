@@ -39,20 +39,14 @@
 mod golden;
 
 use golden::{
-    build, commands_at, render_checksum_list, replay_checksums, replay_with, rules_for,
-    ChecksumsOnly, GoldenReplay, ReplayObserver, Replayed, SquadRoster, COVEN_FIXTURE, FIXTURE,
-    FIXTURES, ORDERS_FIXTURE, SWARM_FIXTURE,
+    render_checksum_list, replay_checksums, ChecksumsOnly, GoldenReplay, ReplayObserver, Replayed,
+    COVEN_FIXTURE, FIXTURE, ORDERS_FIXTURE, SWARM_FIXTURE,
 };
-use sim_core::catalog::{MovementPipeline, MovementRules};
 use sim_core::checksum::CHECKSUM_SCHEMA_VERSION;
 use sim_core::{Entity, SimWorld};
-use sim_fixtures::trace::first_difference::{first_difference, Lockstep};
 use sim_types::{EntityId, PlayerId, PlayerSlot, SimScalar, Tick, TickBundle, VisibilityState};
 use std::collections::BTreeMap;
 use std::error::Error;
-
-/// The clean-room pipeline's own replay (plan `2026-12-20-cleanroom-movement` WP-C5).
-const CLEANROOM_FIXTURE: &str = include_str!("fixtures/golden_replay_cleanroom.ron");
 
 /// One entity as it stood before a tick, as far as the phase-order evidence needs it.
 #[derive(Debug, Clone, Copy)]
@@ -193,28 +187,6 @@ fn golden_replay_coven_reproduces_every_checkpoint() -> Result<(), Box<dyn Error
     Ok(())
 }
 
-/// Plan `2026-12-20-cleanroom-movement` WP-C5 (§4.2, §10): the clean-room pipeline reproduces
-/// every checkpoint of its own replay on every target the determinism jobs run, with no
-/// diagnostic (every order of the script is one WP-C5 builds).
-#[test]
-fn golden_replay_cleanroom_reproduces_every_checkpoint() -> Result<(), Box<dyn Error>> {
-    let world = assert_reproduces(
-        "golden_replay_cleanroom",
-        CLEANROOM_FIXTURE,
-        &mut ChecksumsOnly,
-    )?;
-    assert!(
-        world
-            .catalog
-            .movement_rules()
-            .contact()
-            .pipeline
-            .runs_cleanroom(),
-        "golden_replay_cleanroom must play under the clean-room pipeline"
-    );
-    Ok(())
-}
-
 /// Plan `2026-12-15-swarm-playable` WP7: the Swarm start reproduces every checkpoint, and its
 /// tumor burrowed and opened its footprint, so schema 93's open footprint is in the record.
 #[test]
@@ -243,59 +215,6 @@ fn golden_replay_orders_reproduces_every_checkpoint() -> Result<(), Box<dyn Erro
     Ok(())
 }
 
-/// Turns on the shadow search (plan `2026-12-17-b154-visit-cap-cost` §3.5, Q0244 (c)) with the
-/// visit cap lifted, after checking that a fresh world has none.
-struct LiftedCapShadow;
-
-impl ReplayObserver for LiftedCapShadow {
-    fn prepare(&mut self, world: &mut SimWorld) -> Result<(), Box<dyn Error>> {
-        assert_eq!(
-            world.pathfinder.search_shadow(),
-            None,
-            "a world must start with the shadow search off"
-        );
-        world
-            .pathfinder
-            .set_search_shadow(Some(sim_map::SearchShadow::new(u8::MAX)?));
-        Ok(())
-    }
-
-    fn before_step(&mut self, _world: &SimWorld) -> Result<(), Box<dyn Error>> {
-        Ok(())
-    }
-
-    fn after_step(&mut self, _world: &SimWorld) -> Result<(), Box<dyn Error>> {
-        Ok(())
-    }
-}
-
-/// The shadow search is a measurement instrument only (Q0244 (c)): with its candidate, TA*
-/// with the visit cap lifted, run beside every pass, every fixture plays checkpoint for
-/// checkpoint as without it, and the shadow did run. On `Horizon`, whose routes TA* searches.
-#[test]
-fn golden_fixtures_play_alike_under_the_search_shadow() -> Result<(), Box<dyn Error>> {
-    for (name, source) in FIXTURES {
-        let replay: GoldenReplay = ron::from_str(source)?;
-        let play = |observer: &mut dyn ReplayObserver| {
-            let rules = rules_for(MovementPipeline::Horizon)?;
-            replay_with(&replay, observer, Some(rules), false)
-        };
-        let plain = play(&mut ChecksumsOnly)?;
-        let shadowed = play(&mut LiftedCapShadow)?;
-        assert_eq!(plain.checksums, shadowed.checksums, "{name}");
-        let report = shadowed
-            .world
-            .pathfinder
-            .search_shadow_report()
-            .ok_or_else(|| format!("{name}: the shadow search was cleared"))?;
-        assert!(
-            report.passes > 0,
-            "{name}: no TA* pass ran under the shadow"
-        );
-    }
-    Ok(())
-}
-
 #[test]
 fn golden_replay_is_stable_within_one_process() -> Result<(), Box<dyn Error>> {
     for source in [FIXTURE, ORDERS_FIXTURE, COVEN_FIXTURE, SWARM_FIXTURE] {
@@ -305,37 +224,6 @@ fn golden_replay_is_stable_within_one_process() -> Result<(), Box<dyn Error>> {
         let second = replay_checksums(&replay, &mut ChecksumsOnly)?.checksums;
         assert_eq!(first, second, "replaying the same script must not diverge");
     }
-    Ok(())
-}
-
-/// Records the world checksum after every tick.
-struct EveryTick(Vec<u64>);
-
-impl ReplayObserver for EveryTick {
-    fn before_step(&mut self, _world: &SimWorld) -> Result<(), Box<dyn Error>> {
-        Ok(())
-    }
-
-    fn after_step(&mut self, world: &SimWorld) -> Result<(), Box<dyn Error>> {
-        self.0.push(world.last_checksum());
-        Ok(())
-    }
-}
-
-/// Group routing G-3 (plan `2026-11-10-group-routing`): at tolerance 0 the orders fixture's
-/// squad commands give the same checksum on every tick as the same commands split into
-/// single-unit commands, which is per-unit routing.
-#[test]
-fn golden_orders_at_tolerance_zero_equal_single_unit_commands() -> Result<(), Box<dyn Error>> {
-    let replay: GoldenReplay = ron::from_str(ORDERS_FIXTURE)?;
-    let mut sums = Vec::new();
-    for split in [false, true] {
-        let mut every = EveryTick(Vec::new());
-        replay_with(&replay, &mut every, Some(MovementRules::PER_UNIT), split)?;
-        sums.push(every.0);
-    }
-    assert_eq!(sums[0], sums[1]);
-    assert_eq!(sums[0].len(), usize::try_from(replay.total_ticks)?);
     Ok(())
 }
 
@@ -402,114 +290,5 @@ fn creep_attribution_is_identical_on_every_target() -> Result<(), Box<dyn Error>
         digests, CHECKPOINTS,
         "the attribution digests at P-4's checkpoints"
     );
-    Ok(())
-}
-
-/// A fixture script played one tick at a time, for the first-difference trace.
-struct ScriptPlay<'a> {
-    replay: &'a GoldenReplay,
-    world: SimWorld,
-    squads: SquadRoster,
-    tick: u32,
-}
-
-impl<'a> ScriptPlay<'a> {
-    /// The script of `replay` under `pipeline`, before its first tick.
-    fn new(replay: &'a GoldenReplay, pipeline: MovementPipeline) -> Result<Self, Box<dyn Error>> {
-        let (world, squads) = build(replay, Some(rules_for(pipeline)?))?;
-        Ok(Self {
-            replay,
-            world,
-            squads,
-            tick: 0,
-        })
-    }
-}
-
-impl Lockstep for ScriptPlay<'_> {
-    fn world(&self) -> &SimWorld {
-        &self.world
-    }
-
-    fn advance(&mut self) -> Result<bool, String> {
-        if self.tick >= self.replay.total_ticks {
-            return Ok(false);
-        }
-        let commands = commands_at(self.replay, &self.squads, &self.world, self.tick, false)
-            .map_err(|error| error.to_string())?;
-        self.world.step(&TickBundle {
-            tick: Tick(self.tick),
-            commands,
-            state_checksum: None,
-        });
-        let diagnostics = self.world.drain_diagnostics().collect::<Vec<_>>();
-        if !diagnostics.is_empty() {
-            return Err(format!("tick {}: diagnostics {diagnostics:?}", self.tick));
-        }
-        self.tick += 1;
-        Ok(true)
-    }
-}
-
-/// Plan `2026-12-20-cleanroom-movement` Amendment 24 (b) B-6: the first-difference trace of every
-/// fixture between the retiring pipeline (`Horizon`, left) and the new default (`Cleanroom`,
-/// right), both selected explicitly so the trace reads the same before and after the switch.
-/// Each trace is printed (run with `--nocapture`; WP-C8d copies it into the evidence with the
-/// deciding layer) before it is checked: the play under the fixture's own pipeline (its
-/// `pipeline` override, else the shipped one) reproduces the recorded checkpoints, so the traced
-/// plays are the golden plays; and the fixtures differ between the pipelines, each from a named
-/// tick. Not run on `wasm32`: it measures two pipelines, not the cross-target claim.
-#[cfg(not(target_family = "wasm"))]
-#[test]
-fn golden_fixtures_first_difference_horizon_against_cleanroom() -> Result<(), Box<dyn Error>> {
-    let shipped = sim_fixtures::shipped_catalogs()
-        .units
-        .movement_rules()
-        .contact()
-        .pipeline;
-    for (name, source) in [
-        ("golden_replay", FIXTURE),
-        ("golden_replay_orders", ORDERS_FIXTURE),
-        ("golden_replay_coven", COVEN_FIXTURE),
-        ("golden_replay_swarm", SWARM_FIXTURE),
-        ("golden_replay_cleanroom", CLEANROOM_FIXTURE),
-    ] {
-        let replay: GoldenReplay = ron::from_str(source)?;
-        let mut horizon = ScriptPlay::new(&replay, MovementPipeline::Horizon)?;
-        let mut cleanroom = ScriptPlay::new(&replay, MovementPipeline::Cleanroom)?;
-        let trace = first_difference(&mut horizon, &mut cleanroom, replay.total_ticks)?;
-        eprintln!(
-            "=== first difference: {name} ===\n{}=== end {name} ===",
-            trace.markdown(name, "Horizon", "Cleanroom")
-        );
-        let own = match replay.pipeline.as_deref() {
-            Some("cleanroom") => MovementPipeline::Cleanroom,
-            _ => shipped,
-        };
-        let interval = usize::try_from(replay.checkpoint_interval)?;
-        let checkpoints: Vec<Option<u64>> = trace
-            .checksums
-            .iter()
-            .skip(interval - 1)
-            .step_by(interval)
-            .map(|&(left, right)| {
-                if own == MovementPipeline::Cleanroom {
-                    right
-                } else {
-                    left
-                }
-            })
-            .collect();
-        let recorded: Vec<Option<u64>> = replay.checksums.iter().copied().map(Some).collect();
-        assert_eq!(
-            checkpoints, recorded,
-            "{name}: the {own:?} play of the trace is the golden play"
-        );
-        assert_eq!(trace.checksums.len(), usize::try_from(replay.total_ticks)?);
-        assert!(
-            trace.first_tick.is_some(),
-            "{name}: Horizon and Cleanroom play the fixture identically"
-        );
-    }
     Ok(())
 }

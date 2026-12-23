@@ -638,7 +638,6 @@ fn setup_preview_scene(
     if let Some(doodads) = &scene.doodads {
         let spawn = client::doodads::DoodadSpawn {
             map: &scene.map,
-            assets_dir: &scene.assets_dir,
             fog_field,
             fog_of_war: scene.fog.map(|(params, _)| params),
             owner: None,
@@ -649,6 +648,7 @@ fn setup_preview_scene(
             &mut doodad_materials,
             &mut images,
             doodads,
+            &scene.assets_dir,
             spawn,
         ) {
             eprintln!("CRITICAL: cannot spawn the doodads: {error}; exiting code 3");

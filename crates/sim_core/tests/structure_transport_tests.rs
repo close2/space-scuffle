@@ -464,17 +464,13 @@ fn neosteel_armor_adds_five_slots() -> TestResult {
     );
     hall.idle(400)?;
     assert_eq!(hall.aboard().len(), 10, "ten aboard");
-    // The other player's hall still takes five: six are refused at admission.
+    // The other player's hall still takes five: of six it is sent five.
     let foes: Vec<EntityId> = (0..6)
         .map(|index| hall.worker(FOE, 36.5 + f64::from(index), 34.5))
         .collect::<Result<_, _>>()?;
     assert_eq!(
         hall.order(FOE, &foes, UnitOrder::Load { carrier: foe_hall })?,
-        Err(GameCommandError::CarrierFull {
-            carrier: foe_hall,
-            free: base.cargo_space,
-            needed: 6,
-        })
+        Ok(GameCommandReceipt::Accepted { recipients: 5 })
     );
     Ok(())
 }

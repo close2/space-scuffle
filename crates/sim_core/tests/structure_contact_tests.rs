@@ -529,8 +529,7 @@ fn an_immobile_unit_is_still_a_fixed_circle_body() {
 /// S-8: a slim body standing 0.1 from the middle of a structure's west face, nearer than its
 /// terrain radius (which no shipped path creates; D-8), is set beside the face by the terrain
 /// clamp, by the shortest way and no farther than its terrain radius, and then rests there
-/// (plan `2026-12-20-cleanroom-movement` A19-9: terrain always wins; under the Horizon pipeline
-/// it stayed wedged until ordered away). Ordered west, it walks away, and its distance from the
+/// (plan `2026-12-20-cleanroom-movement` A19-9: terrain always wins). Ordered west, it walks away, and its distance from the
 /// footprint never falls.
 #[test]
 fn a_body_wedged_against_a_footprint_is_set_beside_it_and_walks_away() {

@@ -32,6 +32,10 @@ pub const PAN_RIGHT_KEYS: [KeyCode; 2] = [KeyCode::KeyD, KeyCode::ArrowRight];
 /// Recalls a camera bookmark; with [`CONTROL_MODIFIERS`] held, saves it.
 pub const CAMERA_BOOKMARK_KEYS: [KeyCode; 4] = [KeyCode::F1, KeyCode::F2, KeyCode::F3, KeyCode::F4];
 
+/// Selects the player's whole army. `StarCraft` II's `F2` holds a camera bookmark here, so this is
+/// the next function key free.
+pub const ARMY_KEY: KeyCode = KeyCode::F5;
+
 /// Orders the selected units to hold position.
 pub const HOLD_POSITION_KEY: KeyCode = KeyCode::KeyH;
 
@@ -77,7 +81,8 @@ pub const HOLD_POSITION_KEY_LABEL: &str = "H";
 /// Number of control groups, one per entry of [`CONTROL_GROUP_KEYS`].
 pub const CONTROL_GROUP_COUNT: usize = 10;
 
-/// Recalls control group `index`; with [`CONTROL_MODIFIERS`] held, assigns it.
+/// Recalls control group `index`; with [`CONTROL_MODIFIERS`] held, assigns it, and with
+/// [`SHIFT_MODIFIERS`] held, adds the selection to it.
 ///
 /// The order matches the top row of a keyboard, so group 9 is the `0` key.
 pub const CONTROL_GROUP_KEYS: [KeyCode; CONTROL_GROUP_COUNT] = [
@@ -120,6 +125,12 @@ pub const MINIMAP_PING_KEY: KeyCode = KeyCode::KeyG;
 /// (`StarCraft` II's Space; plan `2026-12-01-minimap` D-13, S10).
 pub const ALERT_JUMP_KEY: KeyCode = KeyCode::Space;
 
+/// Selects the next worker with nothing to do and centres the camera on it.
+pub const IDLE_WORKER_KEY: KeyCode = KeyCode::KeyI;
+
+/// The letter of [`IDLE_WORKER_KEY`], as a button shows it.
+pub const IDLE_WORKER_KEY_LABEL: &str = "I";
+
 /// Every key acted on only with [`ALT_MODIFIERS`] held, grouped by action. A chord is its own
 /// binding: `Alt+T` is not the card position `T`.
 pub const ALT_ACTION_KEYS: [&[KeyCode]; 3] = [
@@ -129,7 +140,7 @@ pub const ALT_ACTION_KEYS: [&[KeyCode]; 3] = [
 ];
 
 /// Every action key, grouped by the action that owns it.
-pub const ACTION_KEYS: [&[KeyCode]; 10] = [
+pub const ACTION_KEYS: [&[KeyCode]; 12] = [
     &PAN_FORWARD_KEYS,
     &PAN_BACK_KEYS,
     &PAN_LEFT_KEYS,
@@ -140,15 +151,56 @@ pub const ACTION_KEYS: [&[KeyCode]; 10] = [
     &COMMAND_CARD_KEYS,
     &CONTROL_GROUP_KEYS,
     &[ALERT_JUMP_KEY],
+    &[IDLE_WORKER_KEY],
+    &[ARMY_KEY],
 ];
 
 /// One-line summary of the battle controls, shown in the inspector.
-pub const BATTLE_CONTROLS_HELP: &str = "Left click selects, drag boxes, Shift adds. Right click: \
+pub const BATTLE_CONTROLS_HELP: &str = "Left click selects, drag boxes, Shift adds; double or \
+Ctrl+click selects all of that type in view, F5 the whole army. Right click: \
 each unit does what it can with the target (moves, attacks, follows, gathers, builds or boards), \
 Shift queues; with a structure it sets the rally, and Shift adds a rally waypoint. H holds, X \
-stops. Escape cancels a command mode. Ctrl+0-9 assigns a group, 0-9 recalls it. On the minimap, \
-left click moves the camera and right click orders; Space jumps to the latest alert; Alt+click \
+stops. N cancels a construction, a morph or a channel. Escape cancels a command mode, and closes the match menu. Ctrl+0-9 assigns a group, Shift+0-9 adds to it, 0-9 recalls it. On the minimap, \
+left click moves the camera and right click orders; Space jumps to the latest alert, I to the next idle worker; Alt+click \
 pings; Alt+F and Alt+T toggle colours and terrain.";
+
+/// What a player's devices do, as the setup screen and the match menu list it: the control and its
+/// effect.
+pub const PLAYER_CONTROLS: [(&str, &str); 15] = [
+    ("Left click, drag", "Select; Shift adds"),
+    (
+        "Double click, Ctrl + click",
+        "All of that kind in view; Shift adds",
+    ),
+    ("F5", "The whole army"),
+    (
+        "Right click",
+        "Move, attack, gather or repair; sets a building's rally point",
+    ),
+    (
+        "Buttons bottom right",
+        "Train, build and use abilities; the letter is the key",
+    ),
+    (
+        "Q, then left click",
+        "Attack-move: go there and fight on the way",
+    ),
+    (
+        "W A S D, arrows",
+        "Move the view; also the window's edges and middle drag",
+    ),
+    ("Mouse wheel", "Zoom in, and back out"),
+    (
+        "Ctrl + 0–9, then 0–9",
+        "Set and recall a control group; press twice to look at it",
+    ),
+    ("Shift + 0–9", "Add the selection to a control group"),
+    ("I", "Next idle worker"),
+    ("Space", "Look at the latest alert"),
+    ("Shift", "Queue an order after the current one"),
+    ("N", "Cancel a construction, a morph or a channelled spell"),
+    ("Escape", "Cancel a target or placement; close the menu"),
+];
 
 /// Returns whether any key of `keys` is held.
 #[must_use]
@@ -206,6 +258,7 @@ mod tests {
             .chain([
                 (&STOP_KEY, STOP_KEY_LABEL),
                 (&HOLD_POSITION_KEY, HOLD_POSITION_KEY_LABEL),
+                (&IDLE_WORKER_KEY, IDLE_WORKER_KEY_LABEL),
             ]);
         for (key, label) in keys {
             assert_eq!(format!("{key:?}"), format!("Key{label}"));

@@ -23,3 +23,5 @@ Recommendation: (a) for the first playable version, then (b) if people outside o
 
 ## Answer
 
+
+(a) for now: host and join by address (owner, 2026-12-22). Later probably (c), a platform's service, but only one without a fee.

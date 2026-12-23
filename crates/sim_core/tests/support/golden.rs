@@ -2,7 +2,7 @@
 //!
 //! # Responsibility
 //! Owns the four embedded golden fixtures, their decoded script ([`GoldenReplay`]) and the one
-//! loop that plays a script through the public tick API ([`replay_with`]): it builds the world
+//! loop that plays a script through the public tick API ([`replay_checksums`]): it builds the world
 //! (the shipped default arena, or a named shipped start), spawns the script's squads, research
 //! and structures, issues each scripted order as a `PlayerCommand` on its tick, steps, rejects
 //! any simulation diagnostic, and records the world checksum at every checkpoint. A
@@ -21,13 +21,12 @@
 //! - Fixtures and maps are embedded at compile time: the driver reads no file, which is what
 //!   lets the golden test run under wasmtime with no preopened directories.
 //! - Orders go through `PlayerCommand` only; no entity state is injected.
-//! - An observer only reads the world after the populate step; the checksums do not depend on
+//! - An observer only reads the world; the checksums do not depend on
 //!   which observer watches.
 
 #![allow(dead_code)]
 
 use serde::Deserialize;
-use sim_core::catalog::{MovementPipeline, MovementRules};
 use sim_core::SimWorld;
 use sim_map::MapFile;
 use sim_types::{
@@ -71,10 +70,6 @@ pub struct GoldenReplay {
     /// empty.
     #[serde(default)]
     pub start: Option<String>,
-    /// The movement pipeline the replay plays under, replacing the shipped one: `"cleanroom"`
-    /// (plan `2026-12-20-cleanroom-movement` WP-C5); `None` for the shipped pipeline.
-    #[serde(default)]
-    pub pipeline: Option<String>,
     /// The world seed.
     pub seed: u64,
     /// Ticks the replay plays.
@@ -234,7 +229,7 @@ pub fn populate(
 /// Watches a replay tick by tick, through the public world state only.
 pub trait ReplayObserver {
     /// Called once with the populated world before the first tick; nothing by default.
-    fn prepare(&mut self, _world: &mut SimWorld) -> Result<(), Box<dyn Error>> {
+    fn prepare(&mut self, _world: &SimWorld) -> Result<(), Box<dyn Error>> {
         Ok(())
     }
     /// Called with the world as it stands before each tick is stepped.
@@ -277,36 +272,8 @@ pub struct Replayed {
     pub initial: Vec<EntityId>,
 }
 
-/// Runs the script under its fixture's pipeline, returning the checksum recorded at each
-/// checkpoint.
-pub fn replay_checksums(
-    replay: &GoldenReplay,
-    observer: &mut dyn ReplayObserver,
-) -> Result<Replayed, Box<dyn Error>> {
-    let rules = match replay.pipeline.as_deref() {
-        None => None,
-        Some("cleanroom") => Some(rules_for(MovementPipeline::Cleanroom)?),
-        Some(other) => return Err(format!("unknown fixture pipeline {other}").into()),
-    };
-    replay_with(replay, observer, rules, false)
-}
-
-/// The shipped movement rules with `pipeline` in place of the shipped pipeline.
-pub fn rules_for(pipeline: MovementPipeline) -> Result<MovementRules, Box<dyn Error>> {
-    let shipped = sim_fixtures::shipped_catalogs().units.movement_rules();
-    let contact = sim_core::catalog::ContactRules {
-        pipeline,
-        ..shipped.contact()
-    };
-    Ok(shipped.with_contact(contact)?)
-}
-
-/// The script's world before its first tick, with the catalog's movement rules replaced by
-/// `rules` when given, and the unit identities of each named squad.
-pub fn build(
-    replay: &GoldenReplay,
-    rules: Option<MovementRules>,
-) -> Result<(SimWorld, SquadRoster), Box<dyn Error>> {
+/// The script's world before its first tick, and the unit identities of each named squad.
+fn build(replay: &GoldenReplay) -> Result<(SimWorld, SquadRoster), Box<dyn Error>> {
     let mut world = match replay.start.as_deref() {
         None => sim_fixtures::world(
             MapFile::from_ron_str(MAP)?.decode()?.to_game_map()?,
@@ -331,21 +298,16 @@ pub fn build(
             )?
         }
     };
-    if let Some(rules) = rules {
-        world.catalog.set_movement_rules(rules);
-    }
     let squads = populate(&mut world, replay)?;
     Ok((world, squads))
 }
 
-/// The commands the script gives on `tick`, every squad command split into one single-unit
-/// command per member when `split` is true.
-pub fn commands_at(
+/// The commands the script gives on `tick`.
+fn commands_at(
     replay: &GoldenReplay,
     squads: &SquadRoster,
     world: &SimWorld,
     tick: u32,
-    split: bool,
 ) -> Result<Vec<PlayerCommand>, Box<dyn Error>> {
     let mut commands = Vec::new();
     for scripted in replay.orders.iter().filter(|order| order.tick == tick) {
@@ -353,38 +315,29 @@ pub fn commands_at(
             let (player, members) = squads
                 .get(name)
                 .ok_or_else(|| format!("order names unknown squad {name}"))?;
-            let selections: Vec<Vec<EntityId>> = if split {
-                members.iter().map(|id| vec![*id]).collect()
-            } else {
-                vec![members.clone()]
-            };
-            let order = scripted.order.to_unit_order(world, members)?;
-            commands.extend(selections.into_iter().map(|entities| PlayerCommand {
+            commands.push(PlayerCommand {
                 player_id: PlayerId(*player),
-                entities,
-                order: order.clone(),
+                entities: members.clone(),
+                order: scripted.order.to_unit_order(world, members)?,
                 queue: false,
-            }));
+            });
         }
     }
     Ok(commands)
 }
 
-/// Runs the script with the catalog's movement rules replaced by `rules` when given, and with
-/// every squad command split into one single-unit command per member when `split` is true.
-pub fn replay_with(
+/// Runs the script, returning the checksum recorded at each checkpoint.
+pub fn replay_checksums(
     replay: &GoldenReplay,
     observer: &mut dyn ReplayObserver,
-    rules: Option<MovementRules>,
-    split: bool,
 ) -> Result<Replayed, Box<dyn Error>> {
-    let (mut world, squads) = build(replay, rules)?;
-    observer.prepare(&mut world)?;
+    let (mut world, squads) = build(replay)?;
+    observer.prepare(&world)?;
     let initial: Vec<EntityId> = world.entities.keys().copied().collect();
 
     let mut checksums = Vec::new();
     for tick in 0..replay.total_ticks {
-        let commands = commands_at(replay, &squads, &world, tick, split)?;
+        let commands = commands_at(replay, &squads, &world, tick)?;
         observer.before_step(&world)?;
         let snapshot = world.step(&TickBundle {
             tick: Tick(tick),

@@ -525,7 +525,9 @@ fn an_acquired_chase_is_still_given_up_at_once() -> TestResult {
 }
 
 /// P-5's scenario under movement order rotation `rotation`: three attackers of the Zergling
-/// analogue, south, west and east of the ring, attack the walled unit together; the checksum
+/// analogue, south, west and east of the ring, attack the walled unit, ordered on three successive updates so that one of them asks
+/// for their shared route field first under every rotation
+/// (`SimWorld::set_movement_order_rotation`); the checksum
 /// after [`STALL_ABANDON_TICKS`] updates.
 fn walk_checksum(catalogs: &RuntimeCatalogs, rotation: u32) -> Result<u64, Box<dyn Error>> {
     let (mut world, walled) = field(catalogs, rotation, ring)?;
@@ -536,7 +538,9 @@ fn walk_checksum(catalogs: &RuntimeCatalogs, rotation: u32) -> Result<u64, Box<d
     }
     make_durable(&mut world);
     step(&mut world, Vec::new())?;
-    step(&mut world, order(FOE, attackers, attack(walled)))?;
+    for attacker in attackers {
+        step(&mut world, order(FOE, vec![attacker], attack(walled)))?;
+    }
     for _ in 0..STALL_ABANDON_TICKS {
         step(&mut world, Vec::new())?;
     }

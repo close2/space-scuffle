@@ -8,6 +8,8 @@
 //! 3. **Payment.** On arrival every check is repeated, and the foundation appears in one
 //!    transaction with its payment. This is the moment resources are spent. If the site or
 //!    the money has gone, the order ends with a [`TaskEventKind::BuildAbandoned`] event.
+//!    The owner's idle units on the site walk off it first, and for others the builder waits
+//!    a while (`production::site_clear`).
 //! 4. **Raising.** Who advances the foundation is fixed when it is laid, in its record's
 //!    [`Raising`] (plan `2026-12-10-faction-construction` D-2), by the builder's
 //!    `BuilderSpec`. A maintained builder's (the SCV analogue's, 5.0.14 `PeonMaintained 1`)
@@ -34,6 +36,12 @@
 //!   pauses. The foundation keeps its progress, stays damageable and counts as a structure, and
 //!   any capable unit resumes it with `Construct`. A foundation that raises itself never pauses,
 //!   and `Construct` on it is refused (D-5).
+//! - **Builder given other work** (`Build`, `Construct`, `Harvest`, `ReturnCargo`) with an
+//!   unqueued order: the work waits behind the construction, and a `Build` goes to a selected
+//!   worker with no building in hand first. Otherwise a player who orders several buildings with
+//!   the same workers selected, or right-clicks the unfinished extractor or the minerals with
+//!   them, takes the builder off, and the foundation stands at a few per cent. `Stop`, `Move`
+//!   and attack orders still call it away.
 //! - **`CancelConstruction`:** the foundation is removed through the normal death path and
 //!   [`CONSTRUCTION_CANCEL_REFUND_PERCENT`] of its payment returns, unless its row is not
 //!   `cancelable` (plan `2026-12-09-nydus-network` D-8), which refuses the whole command. A
@@ -54,6 +62,7 @@
 //!   `2026-11-19-footprint-flags` D-4): `NearResources` within a node's authored ring, `Fogged`
 //!   where the player does not see now. The flags are derived on demand, never stored.
 
+use super::site_clear::HELD_UP_SPEED;
 use super::{PreparedSpawn, ProductionInvariant, STANDARD_SUPPLY_CAP};
 use crate::catalog::VitalStartFactor;
 use crate::economy::{Footprint, GameCommandError, GameCommandReceipt, TaskEventKind};
@@ -79,9 +88,6 @@ pub(crate) enum Knowledge {
 
 /// Share of a foundation's payment that `CancelConstruction` returns, rounded down.
 pub const CONSTRUCTION_CANCEL_REFUND_PERCENT: u32 = 75;
-
-/// Ticks a builder waits at its site for bodies to leave before giving the order up.
-const SITE_PATIENCE_TICKS: u16 = 50;
 
 /// An unfinished building's construction record.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -643,7 +649,9 @@ impl SimWorld {
         Ok(())
     }
 
-    /// Admits a `Build` order for the nearest capable selected unit.
+    /// Admits a `Build` order for the nearest capable selected unit, one with no building in hand
+    /// before one that has ([`SimWorld::nearest_recipient`]); a builder raising a foundation
+    /// finishes it first ([`SimWorld::commit_work_order`]).
     ///
     /// The site is judged by what `player` knows, so a hidden structure takes the order and
     /// ends it on arrival. A builder must satisfy [`UnitArchetype::can_raise`]. Only that one
@@ -670,9 +678,9 @@ impl SimWorld {
             .get(structure_type)
             .map_err(|_| BuildRejection::UnknownStructure(structure_type))?;
         let builder = self
-            .nearest_recipient(recipients, site, |arch| arch.can_raise(structure))
+            .nearest_recipient(recipients, site, None, |arch| arch.can_raise(structure))
             .ok_or(GameCommandError::NoCapableBuilder)?;
-        self.commit_task_order(builder, order.clone(), queue)?;
+        self.commit_work_order(builder, order.clone(), queue)?;
         Ok(GameCommandReceipt::Accepted { recipients: 1 })
     }
 
@@ -711,11 +719,11 @@ impl SimWorld {
             .map(Footprint::of_structure)
             .ok_or(GameCommandError::NotAFoundation(foundation))?;
         let builder = self
-            .nearest_recipient(recipients, site, |arch| {
+            .nearest_recipient(recipients, site, Some(foundation), |arch| {
                 arch.capabilities.can_construct() && arch.faction == faction
             })
             .ok_or(GameCommandError::NoCapableBuilder)?;
-        self.commit_task_order(builder, UnitOrder::Construct { foundation }, queue)?;
+        self.commit_work_order(builder, UnitOrder::Construct { foundation }, queue)?;
         Ok(GameCommandReceipt::Accepted { recipients: 1 })
     }
 
@@ -957,7 +965,7 @@ impl SimWorld {
         match approach {
             crate::economy::Approach::Walking => return,
             crate::economy::Approach::Unreachable => {
-                self.end_task(id, Some(TaskEventKind::Unreachable));
+                self.give_up_site(id, site, TaskEventKind::Unreachable);
                 return;
             }
             crate::economy::Approach::Arrived => {}
@@ -965,23 +973,13 @@ impl SimWorld {
         if let Err(reason) =
             self.check_build(owner, structure_type, cell_x, cell_y, Knowledge::Full)
         {
-            self.end_task(id, Some(TaskEventKind::BuildAbandoned(reason)));
+            self.give_up_site(id, site, TaskEventKind::BuildAbandoned(reason));
             return;
         }
         // A builder that lays from the centre stands on its own site and is about to be hidden
         // inside it, so it never obstructs it (D-4); every other body does.
-        if self
-            .entities
-            .values()
-            .any(|body| !(from_centre && body.id == id) && self.stands_on(body, site))
-        {
-            let waited = self.entities.get_mut(&id).map_or(u16::MAX, |actor| {
-                actor.task.wait_ticks = actor.task.wait_ticks.saturating_add(1);
-                actor.task.wait_ticks
-            });
-            if waited > SITE_PATIENCE_TICKS {
-                self.end_task(id, Some(TaskEventKind::SiteObstructed));
-            }
+        // The owner's idle units are sent off it.
+        if self.site_is_held(id, site, from_centre) {
             return;
         }
         if spec.is_some_and(|spec| spec.peon == PeonRule::Consumed) {
@@ -1003,7 +1001,7 @@ impl SimWorld {
                 if let BuildRejection::Invariant(source) = &reason {
                     self.report_production_failure(source.clone());
                 }
-                self.end_task(id, Some(TaskEventKind::BuildAbandoned(reason)));
+                self.give_up_site(id, site, TaskEventKind::BuildAbandoned(reason));
             }
         }
     }
@@ -1134,7 +1132,11 @@ impl SimWorld {
         let Some(unit_type) = self.entities.get(&foundation).map(|e| e.unit_type_id) else {
             return false;
         };
-        let Ok(max_shields) = self.catalog.get(unit_type).map(|arch| arch.max_shields) else {
+        let Ok((max_shields, counts)) = self
+            .catalog
+            .get(unit_type)
+            .map(|arch| (arch.max_shields, !arch.capabilities.ignored_for_defeat))
+        else {
             self.report_production_failure(ProductionInvariant::MissingArchetype {
                 entity: foundation,
                 unit_type,
@@ -1151,6 +1153,9 @@ impl SimWorld {
             return false;
         }
         record.last_worked_tick = Some(tick);
+        if counts {
+            self.match_state.note_progress(tick.0);
+        }
         record.remaining_ticks = record.remaining_ticks.saturating_sub(1);
         let finished = record.remaining_ticks == 0;
         let (hp_gain, shield_gain) = if finished {
@@ -1235,19 +1240,24 @@ impl SimWorld {
         }
     }
 
-    /// Walks `id` off a site it is standing on.
+    /// Walks `id` off a site it is standing on. One held on it by a crowd (a mining crew on the
+    /// cell it makes for) waits only as long as for bodies on the site: the movement phase never
+    /// ends such a leg, since the builder is pushed to and fro rather than stalled.
     fn leave_footprint(&mut self, id: EntityId, site: Footprint) {
         let Some(actor) = self.entities.get(&id) else {
             return;
         };
         if actor.task.goal.is_some() {
+            if actor.velocity.length_sq() < HELD_UP_SPEED * HELD_UP_SPEED {
+                self.wait_at_site(id, site);
+            }
             return;
         }
         match self.approach_edge(actor.position, site) {
             Some(goal) if actor.task.legs < crate::economy::MAX_TASK_LEGS => {
                 self.set_task_goal(id, goal);
             }
-            _ => self.end_task(id, Some(TaskEventKind::Unreachable)),
+            _ => self.give_up_site(id, site, TaskEventKind::Unreachable),
         }
     }
 }

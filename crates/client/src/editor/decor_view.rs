@@ -176,7 +176,6 @@ fn redraw_sprites(
         sprites,
         DoodadSpawn {
             map: &terrain.state.map,
-            assets_dir,
             fog_field: fields.fog_field.clone(),
             fog_of_war: None,
             owner: Some(root),

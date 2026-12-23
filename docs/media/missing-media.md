@@ -185,6 +185,63 @@ The walk clips stay in `compare/` until the owner asks for a replacement.
 - Bake the new attacks in, and bake `rhino_beetle` and `pulse_bot` with 48 pictures per state. Their atlases still hold 10,
   so a 4 s walk shows 2.5 pictures a second; this makes the walk look worse than the clip.
 
+### 0.6 Second job: the Brood Lord analogue with its escorts (owner, 2026-12-21, Q0144)
+
+Do this after §0.2 and §0.3. `spore_matriarch` (Spore Matriarch, sylvan_swarm, the Brood Lord analogue) carries two small
+creatures that it throws at its target. The owner decided that they are part of its own clips, not clips of their own:
+regenerate its **Idle, Walk and Attack** with the two escorts in them. Google Flow with free credits only: 3 clips, 2 takes
+each, about 72 credits, and 2 keyframes.
+
+**Placing.** The escorts are small copies of `brood_mite` (reference `raw/keyframes_g3/brood_mite_idle.png`), each about a
+third as wide as the Matriarch's body without wings, flying with their legs tucked in. They hover behind the Matriarch, one
+at the left and one at the right of its tail, each about 30 degrees off the line straight back. It faces the lower right, so
+both are in the upper left half of the picture. They touch neither the Matriarch nor a frame edge. The Matriarch keeps the
+size it has in today's keyframes if the escorts fit; otherwise make the whole group smaller, equally in all three clips.
+
+**Keyframes** (from today's `spore_matriarch_idle.png` and `spore_matriarch_walk.png`, transparent background): "The same
+creature, same design, position and 3/4 view, now with two small brood creatures like the second reference hovering behind it,
+one on each side of its tail." Idle and Attack start and end on the new Idle keyframe, Walk on the new Walk keyframe.
+
+**Idle:**
+
+> The Spore Matriarch hovers calmly in place with slow gentle wing movements and a slight bob. Two small brood
+> creatures hover behind it, one on each side of its tail, always the same two at the same distance. They bob a
+> little, each in its own rhythm. Nothing is thrown. No firing, no flashes. Static locked-off camera, no camera
+> movement, no zoom, no cuts. The background stays a perfectly flat uniform neutral mid-grey (#808080) throughout: no
+> floor, no shadows, no gradient, no lighting changes. The subject stays in place, keeps its size and its 3/4 view
+> toward the lower right. Stylized hand-painted game art exactly like the start frame. Seamless loop: the last frame
+> matches the first.
+
+**Walk:**
+
+> The Spore Matriarch flies fast toward the lower right while holding its place in the frame, its wings beating in
+> strong thrusting strokes. Two small brood creatures hover behind it, one on each side of its tail, always the same
+> two at the same distance. They fly along with it and keep their places. No speed lines and no air streaks. Nothing
+> is thrown. No firing, no flashes. Static locked-off camera, no camera movement, no zoom, no cuts. The background
+> stays a perfectly flat uniform neutral mid-grey (#808080) throughout: no floor, no shadows, no gradient, no lighting
+> changes. The subject stays in place, keeps its size and its 3/4 view toward the lower right. Stylized hand-painted
+> game art exactly like the start frame. Seamless loop: the last frame matches the first.
+
+**Attack** (one throw per clip: the game plays the whole clip in 1.8 s, about twice as fast as filmed, and draws the flying
+creature itself):
+
+> The Spore Matriarch throws exactly one of the two small brood creatures that hover behind it, one on each side of
+> its tail. Right at the start the left one darts forward past its body, level and not downward, and is gone from the
+> picture within the first second without reaching the edge of the frame. The Matriarch jerks with the throw and
+> settles. Then a new small creature grows out of a glowing green bud at the empty place, until both hover there again
+> exactly as at the start. The right one stays in its place the whole time. No fireball, no muzzle flash, no smoke,
+> nothing falls to the ground. Static locked-off camera, no camera movement, no zoom, no cuts. The background stays a
+> perfectly flat uniform neutral mid-grey (#808080) throughout: no floor, no shadows, no gradient, no lighting
+> changes. The subject stays in place, keeps its size and its 3/4 view toward the lower right. Stylized hand-painted
+> game art exactly like the start frame. Seamless loop: the last frame matches the first.
+
+If "gone without reaching the edge" does not work, let the thrown creature dissolve in a short green glow just in front of the
+Matriarch's head.
+
+**Delivery** as §0.4: first both takes of each clip, the new keyframes and a labelled side-by-side video with today's clips
+under `compare/2026-12-22-brood/`; after the owner's choice, matte the chosen ones and commit them as retakes under their
+usual names, keyframes included. The damaged clip stays as it is.
+
 ---
 
 ## 1. The rules every clip follows
@@ -459,6 +516,7 @@ What remains:
 | Item | Who | State |
 |---|---|---|
 | Demo units: 14 run clips to compare (`rhino_beetle`, `razor_mantis`), 8 new attack clips (§0) | media pipeline, Flow credits only | **open, do this first** |
+| `spore_matriarch` Idle, Walk and Attack with its two escorts, 6 clips (§0.6, Q0144) | media pipeline, Flow credits only | **open, second** |
 | Cloaked mode clips, rows 28 and 29 (§2) | media pipeline | **only on the owner's request**; not made |
 | Mode clips of rows 1 to 27 (§2) | this project | delivered (`01de620a` … `64dbb86d`, keyframes `ab0125b0`); rows 1 and 2 shipped by the **mode hand-in v2**'s WP4 (the two retained mode atlases retired); rows 3 to 27 are taken in by its WP5 batches |
 | 150 damaged clips and plate sets (§3) | this project | delivered (last plate sets `aa67ea03`); waiting for the damaged plan's WP1 and WP2 |

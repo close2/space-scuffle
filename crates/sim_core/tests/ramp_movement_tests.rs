@@ -175,15 +175,5 @@ fn arrival_snaps_cannot_cross_a_ramp_side_wall() -> TestResult {
             "arrival snap crossed the ramp side"
         );
     }
-    // The next-waypoint arrival branch must also reject a stale illegal waypoint.
-    let entity = world.entities.get_mut(&id).ok_or("entity missing")?;
-    entity.position = start;
-    entity.current_funnel_waypoints = vec![target];
-    world.step(&TickBundle {
-        tick: Tick(32),
-        commands: Vec::new(),
-        state_checksum: None,
-    });
-    assert!(world.entities.get(&id).ok_or("entity missing")?.position.x < SimScalar::from_num(8));
     Ok(())
 }

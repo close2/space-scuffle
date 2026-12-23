@@ -28,8 +28,7 @@
 //!
 //! The rest of layer 2 — retargeting until the first shot, the leash, the melee engagement field
 //! and its places, lead pursuit — is `super::intent` (WP-C7): a melee pursuit is turned into a
-//! field seek by the tick entry. Follow is carried here (WP-C6, plan Amendment 13, A13-3); ability
-//! and economy orders arrive with WP-C7b (plan Amendment 19).
+//! field seek by the tick entry. Follow, ability and economy orders are carried here (WP-C6, WP-C7b).
 //!
 //! # How it fits
 //! World-bound: the tick entry ([`super::tick`]) calls [`assign_travel`] once per tick before any
@@ -189,6 +188,9 @@ pub struct WeaponBand {
     pub nearest: SimScalar,
     /// Whether it is a melee weapon (5.0.14 `Options Melee`, `WeaponSpec::melee`).
     pub melee: bool,
+    /// Whether it stops its unit without deceleration (5.0.14 `NoDeceleration`; plan
+    /// `2026-12-03-slowing-and-no-deceleration` D-3).
+    pub stops_without_deceleration: bool,
 }
 
 /// The weapon band of `id` against `target`: the weapon its stance (siege or mode weapon, else the
@@ -240,6 +242,7 @@ pub fn weapon_band(
             SimScalar::ZERO
         },
         melee: weapon.melee,
+        stops_without_deceleration: weapon.stops_without_deceleration,
     }))
 }
 
@@ -315,6 +318,7 @@ pub fn assign_travel(
                 });
                 entity.cleanroom.group = group;
                 entity.cleanroom.arrived = false;
+                entity.cleanroom.begin_order();
                 assigned.push(member.id);
             }
         }

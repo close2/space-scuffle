@@ -1,5 +1,18 @@
-//! Authored movement layers, atomic order admission and destination placement.
+//! Unit movement: order admission, the movement and contact phases, and destination placement.
 //!
+//! # Responsibility
+//! This file admits `Move`, `AttackMove` and `Follow` orders atomically, resolves each body's
+//! motion policy (layer, radii, collision and terrain classes) from the catalog, and validates
+//! where a unit may be placed. The phases themselves live in the submodules:
+//! - [`cleanroom`]: tick phases 5 and 6, routes, intent, steering, contact and the terrain clamp;
+//! - `locomotion`: what a unit does apart from its walk (glides, wind-ups, cast approaches and
+//!   starts, the follow-acquire switch), asked by the movement phase;
+//! - [`groups`]: units ordered together, which share one goal; [`cliff_jump`]: jumps across
+//!   cliffs; `strafe`: passes of strafing weapons; `flee`: flight goals and ground segments;
+//! - `contact`: one disc settled on the exact terrain; `geometry`, `math` and `tuning`: footprint
+//!   tests, checked fixed-point arithmetic and named constants.
+//!
+//! # Invariants
 //! Ground and conservative cliff movers share terrain navigation; Air only uses
 //! map bounds and other Air colliders. A body meets terrain, structures and the map edge at its
 //! terrain radius (`StarCraft` II `min(InnerRadius, Radius)`) and other bodies at its collision
@@ -10,35 +23,24 @@
 
 pub mod cleanroom;
 pub mod cliff_jump;
-pub(crate) mod collision;
-pub(crate) mod concave;
 pub(crate) mod contact;
 mod flee;
-pub(crate) mod frontier;
 pub(crate) mod geometry;
-mod grid;
 pub mod groups;
-pub(crate) mod horizon;
-pub(crate) mod intent;
 mod locomotion;
 pub(crate) mod math;
-mod ring;
-pub mod solver;
 mod strafe;
-mod structure_reach;
 pub(crate) mod tuning;
 pub(crate) use locomotion::braking_speed;
-pub(crate) use locomotion::shared_gates::{SharedMotion, SharedWalk, SharedWalkKind};
-pub(crate) use locomotion::PreparedCast;
+pub(crate) use locomotion::shared_gates::{PreparedCast, SharedMotion, SharedWalk, SharedWalkKind};
 pub use math::MovementMathError;
 
 use crate::world::stance_motion::StanceResearch;
 use crate::world::switch_clock::{switch_clock, SwitchClock};
-use crate::{Entity, SimWorld, SimulationDiagnostic, SteeringObstacle, UnitCatalog};
+use crate::{Entity, SimWorld, SimulationDiagnostic, UnitCatalog};
 use sim_map::{GameMap, TerrainClass};
 use sim_types::{
-    AttackCommand, AttackOrigin, EntityId, FollowKind, MoverType, PerPlayer, PlayerId, SimScalar,
-    SimVec2, Tick, UnitOrder,
+    AttackCommand, EntityId, FollowKind, MoverType, PlayerId, SimScalar, SimVec2, Tick, UnitOrder,
 };
 use thiserror::Error;
 
@@ -70,8 +72,8 @@ pub enum MovementInvariant {
     /// A malformed carrier relation invalidates independently requested world operations.
     #[error(transparent)]
     Transport(crate::transport::TransportInvariant),
-    /// The clean-room pipeline (plan `2026-12-20-cleanroom-movement`) failed or reached a layer
-    /// not built yet; the phase moved no unit.
+    /// The movement phase failed (`movement::cleanroom`): for one unit, which stands, or as a
+    /// whole, and then it moved no unit.
     #[error(transparent)]
     Cleanroom(#[from] cleanroom::CleanroomError),
     /// Malformed buff/payment admission suppressed the operation before commit.
@@ -91,14 +93,6 @@ pub enum MovementInvariant {
         operation: &'static str,
         /// Typed numeric or input failure.
         source: MovementMathError,
-    },
-    /// Typed collision arithmetic failure for a particular actor pair.
-    #[error("movement entity {entity:?}: {source}")]
-    PushGeometry {
-        /// First actor in deterministic pair order.
-        entity: EntityId,
-        /// Exact checked geometry error.
-        source: crate::steering::PushGeometryError,
     },
     /// An existing actor's catalog definition cannot be resolved.
     #[error("movement entity {0:?} references a missing archetype")]
@@ -211,29 +205,18 @@ pub enum RouteOutcomeKind {
         /// The target given up on.
         target: EntityId,
     },
-    /// A chase that would have been given up walks to the point where it touches its target
-    /// structure's shape instead (plan `2026-12-11-melee-reach-to-small-structures` D-1 to D-3,
-    /// B-348): the route search ended at a cell centre outside the weapon band, or found nothing
-    /// nearer than the chaser's own cell beside the structure. Diagnostic, never hashed.
-    ReachedStructureContact {
-        /// The structure chased.
-        target: EntityId,
-        /// The contact point the route now ends at, in world units.
-        point: SimVec2,
+    /// The unit stood where no ground unit may (a structure was placed on it, a builder came out of
+    /// a cancelled one on a resource node) and was set on the nearest ground it fits on, before
+    /// anyone moved. Its order goes on.
+    Relocated {
+        /// Where it stood, in world units.
+        from: SimVec2,
+        /// Where it was set, in world units.
+        to: SimVec2,
     },
-    /// A route group member ran the restricted search for its group's lane (plan
-    /// `2026-11-10-group-routing`, D-4 step 5): its own route was in another lane.
-    GroupLane {
-        /// The member's group.
-        group: groups::RouteGroupId,
-        /// Length of the member's own shortest route, in world units.
-        own_length: SimScalar,
-        /// Length of the shortest route in the group's lane, in world units; `None` when the
-        /// lane admits no route for the member.
-        lane_length: Option<SimScalar>,
-        /// Whether the member walks the lane route (it is within the tolerance).
-        adopted: bool,
-    },
+    /// The unit stands where no ground unit may and there is no ground it fits on: it stays where
+    /// it is until some opens. Reported on the first such tick.
+    Stranded,
 }
 
 /// One unit's route event during a tick.
@@ -275,14 +258,8 @@ pub enum DisplacementAdmissionError {
     Invariant(#[from] MovementInvariant),
 }
 
-/// One ring scanned this tick (P8): its target, the walker radius and ring radius it was scanned
-/// for, and the span of its tagged intervals.
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct RingCacheEntry {
-    key: (EntityId, SimScalar, SimScalar),
-    span: (usize, usize),
-}
-
+/// What the movement phase keeps between ticks and what it reports of the last one. Derived:
+/// never hashed.
 #[derive(Default)]
 pub(crate) struct MovementWorkspace {
     pub outcomes: Vec<MovementOutcome>,
@@ -290,120 +267,23 @@ pub(crate) struct MovementWorkspace {
     /// ([`SimWorld::advance_cliff_jumps`]); retained so steady state allocates nothing.
     jump_faults: Vec<MovementInvariant>,
     pub route_outcomes: Vec<RouteOutcome>,
-    pub path_searches: u64,
-    /// Steering obstacles, one list per collision class ([`CollisionClass::index`]); sized to
-    /// the catalog's [`UnitCatalog::collision_class_count`] at the first movement phase and kept,
-    /// so steady state allocates nothing.
-    pub obstacles: Vec<Vec<SteeringObstacle>>,
-    /// One body grid per collision class, sized as [`Self::obstacles`].
-    grids: Vec<grid::BodyGrid>,
-    /// The largest collision radius per collision class this tick, sized as [`Self::obstacles`].
-    largest_radius: Vec<SimScalar>,
-    neighbours: Vec<SteeringObstacle>,
     recipients: Vec<EntityId>,
-    entries: Vec<locomotion::MotionEntry>,
-    /// Whether `entries` came from this tick's movement phase and may serve collision.
-    entries_are_fresh: bool,
-    bodies: Vec<collision::CollisionBody>,
-    pushes: Vec<collision::BodyPush>,
-    collision_grid: grid::BodyGrid,
-    /// The legacy collision pass's largest radius per collision class ([`largest_by_class`]).
-    class_largest: Vec<SimScalar>,
-    pair_scratch: Vec<usize>,
-    /// The contact solver's retained buffers (plan `2026-11-20-contact-solver` C-1).
-    pub(crate) solver: solver::ContactSolver,
-    /// Averaged iterations the contact solver ran in the latest collision phase, C-3′'s extension
-    /// included; 0 under the legacy pipeline. Derived output for the cost report and the probe
-    /// counter of plan `2026-11-26-friend-crowd-overlap`: never read by the simulation, never
-    /// hashed.
-    contact_iterations: u16,
-    /// Pair-list rebuilds of the contact solver in the latest collision phase (Verlet rule).
-    /// Derived output for the cost report, like [`Self::contact_iterations`].
-    contact_rebuilds: u8,
-    /// Contact corrections cut back or dropped in the latest collision phase to keep a
+    /// Contact corrections cut back or dropped in the latest contact phase to keep a
     /// creep-bound body within reach of creep (plan `2026-12-15-swarm-playable` D-9). Derived
     /// output for tests and the plan's counters: never read by the simulation, never hashed.
     contact_creep_holds: u32,
-    phase_ids: Vec<EntityId>,
-    pursuits: Vec<(locomotion::MotionEntry, EntityId, AttackOrigin)>,
-    /// Each movement actor's position and last displacement when the phase began, sorted by
-    /// entity id (plan `2026-11-20-contact-solver` Amendment 7 and WP5: the ring rule and, under
-    /// the solver pipeline, the pursuit read it).
-    tick_start: Vec<(EntityId, SimVec2, SimVec2)>,
-    /// The ring rule's blocked arcs, cleared per chase (Amendment 7, item 2).
-    ring_intervals: Vec<concave::ArcInterval>,
-    /// Overflow segment buffer for [`concave::FreeArcList::subtract_intervals`].
-    arc_scratch: Vec<(u32, u32)>,
-    /// Retained entity-id buffer for `frontier.rs` spillover candidate scans.
-    frontier_ids: Vec<EntityId>,
-    /// Retained per-tick target ring cache entries for `frontier.rs` (`WP7`).
-    frontier_ring_cache: Vec<frontier::FrontierRingCacheEntry>,
-    frontier_ring_used: usize,
-    /// Retained tagged body intervals for `frontier_ring_cache`.
-    frontier_ring_bodies: Vec<frontier::CachedRingBody>,
-    /// Retained located terrain intervals for `frontier_ring_cache` (`D-H7f` rule 1).
-    frontier_ring_terrain: Vec<concave::ArcInterval>,
-    /// This tick's carved bearing arcs (`D-H7f` rule 2), each with its `frontier_ring_cache` slot.
-    frontier_ring_carves: Vec<(usize, frontier::CarvedArc)>,
-    /// This tick's pocket verdicts (`D-H7h` clauses 2 and 3), each keyed by its
-    /// `frontier_ring_cache` slot, free arc and sealing body.
-    frontier_pocket_verdicts: Vec<frontier::PocketVerdict>,
-    /// Per body interval of `ring_intervals` built by the frontier: the index in this tick's
-    /// steering list of the settled friend that cast it, or `None` (`D-H7h`).
-    ring_body_tags: Vec<Option<usize>>,
-    /// Retained scratch buffers for `horizon.rs` polar-horizon steering.
-    horizon_scratch: horizon::HorizonScratch,
-    /// Entities whose non-queued orders were freshly replaced by player commands this tick.
-    pub(crate) fresh_command_ids: Vec<EntityId>,
-    /// P8 (plan Amendment 11): this tick's rings already scanned, the first `ring_cache_used`
-    /// of them, each with its span of `ring_tagged`.
-    ring_cache: Vec<RingCacheEntry>,
-    ring_cache_used: usize,
-    /// The blocking intervals of the rings scanned this tick, each tagged with its body.
-    ring_tagged: Vec<(EntityId, Result<concave::ArcInterval, MovementMathError>)>,
-    /// Whether the ring interval cache is switched off ([`SimWorld::set_ring_interval_cache`]);
-    /// only the test that proves the cache exact does so.
-    ring_cache_disabled: bool,
-    casts: Vec<(locomotion::MotionEntry, PreparedCast)>,
-    reach_cache: Option<locomotion::ReachCache>,
-    /// Each actor's committed proposal velocity of the latest movement phase, by entity id once
-    /// the phase ends (plan `2026-11-19-crowd-edge-steering` D-5). Derived output for the
-    /// reversal meter: never read by the simulation, never hashed, snapshotted or replayed.
-    proposed_steps: Vec<(EntityId, SimVec2)>,
-    /// Per player: knowledge of the map changed, so every route is looked at this tick.
-    pub recheck_routes: PerPlayer<bool>,
-    seen_nav_version: u32,
-    /// The determinism probe of plan `2026-11-27-gated-movement` (R-13, H-3): the offset by which
-    /// the movement phase rotates the order it visits its actors in, and the collision phase the
-    /// order it fills the contact solver in ([`SimWorld::set_movement_order_rotation`]). 0, the
-    /// shipped order, in every world no probe touched. Never hashed, snapshotted or replayed.
+    /// The offset by which the movement phase rotates the order units decide and steer in
+    /// ([`SimWorld::set_movement_order_rotation`]). 0 in every world no probe touched. Never
+    /// hashed, snapshotted or replayed.
     order_rotation: u32,
-    /// `Horizon` only (plan `2026-11-28-unified-crowd-horizon` WP6): the units attacking at the
-    /// tick's start, whose attack target stood in their weapon band in the tick-start snapshot,
-    /// sorted by id; built once per tick by the movement phase before any body moves. Each carries
-    /// its target and weapon band ([`AttackBand`]), by which the contact solver keeps it in band.
-    attacking_at_start: Vec<(EntityId, AttackBand)>,
-    /// The clean-room pipeline's previous-tick snapshot (plan `2026-12-20-cleanroom-movement`
-    /// D-3), rebuilt at the start of its movement phase and retained, so steady state allocates
-    /// nothing. Empty under the other pipelines. Not hashed: a function of hashed state.
+    /// The previous-tick snapshot (plan `2026-12-20-cleanroom-movement` D-3), rebuilt at the
+    /// start of the movement phase and retained, so steady state allocates nothing. Not hashed:
+    /// a function of hashed state.
     pub(crate) cleanroom_snapshot: cleanroom::snapshot::CleanroomSnapshot,
-    /// The clean-room pipeline's workspace (plan `2026-12-20-cleanroom-movement` WP-C5): the
-    /// route layer and true walls, built lazily on the first `Cleanroom` tick so other pipelines
-    /// pay nothing, and the per-tick scratch. Not hashed (`cleanroom::tick`, A9-6).
+    /// The route layer and true walls, built on the first tick or ahead of it
+    /// (`SimWorld::prepare_movement`), and the per-tick scratch (plan
+    /// `2026-12-20-cleanroom-movement` WP-C5). Not hashed (`cleanroom::tick`, A9-6).
     pub(crate) cleanroom: cleanroom::tick::CleanroomWorkspace,
-}
-
-/// An attacking unit's target and weapon band at the tick's start (`Horizon` only, plan
-/// `2026-11-28-unified-crowd-horizon` WP6): the centre distances, world units, between which its
-/// weapon reaches that target, both radii included, as the pursuit measures them.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct AttackBand {
-    /// The unit's attack target.
-    pub target: EntityId,
-    /// The nearest centre distance the weapon reaches, world units; zero when it has no minimum.
-    pub min: SimScalar,
-    /// The farthest centre distance the weapon reaches, world units.
-    pub max: SimScalar,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -723,45 +603,6 @@ pub(crate) fn authored_stance_class(
     })
 }
 
-/// Fills `largest` with the largest radius of each collision class among `bodies`, indexed by
-/// [`CollisionClass::index`]: one entry per class up to the largest index met, `0` for a class
-/// with no body. The pair reach of both contact pipelines reads it.
-// PERFORMANCE RATIONALE:
-// Why: The pair search runs every tick over every body; a fresh table per call would allocate.
-// What: The caller keeps the `Vec` between ticks; it is cleared and grown only to the largest
-// class index met, so steady state reuses its capacity.
-// Trade-off: A table owned by the caller instead of a local array, for no allocation per tick.
-pub(crate) fn largest_by_class(
-    largest: &mut Vec<SimScalar>,
-    bodies: impl IntoIterator<Item = (CollisionClass, SimScalar)>,
-) {
-    largest.clear();
-    for (class, radius) in bodies {
-        let index = class.index();
-        if index >= largest.len() {
-            largest.resize(index + 1, SimScalar::ZERO);
-        }
-        largest[index] = largest[index].max(radius);
-    }
-}
-
-/// The index at which a visit of `len` items rotated by `offset` places starts: `offset mod
-/// len`, 0 for an empty list ([`SimWorld::set_movement_order_rotation`]).
-pub(crate) fn rotation_start(offset: u32, len: usize) -> usize {
-    if len == 0 {
-        return 0;
-    }
-    usize::try_from(offset).map_or(0, |offset| offset % len)
-}
-
-/// `items` visited from [`rotation_start`] to the end and then from the start, each once: the
-/// order of the determinism probe ([`SimWorld::set_movement_order_rotation`]). Offset 0 visits
-/// `items` in order.
-pub(crate) fn rotated<T>(items: &[T], offset: u32) -> impl Iterator<Item = &T> {
-    let (wrapped, first) = items.split_at(rotation_start(offset, items.len()));
-    first.iter().chain(wrapped)
-}
-
 /// Exact circle overlap without overflow even for extreme signed setup coordinates.
 pub(crate) fn circles_overlap(a: SimVec2, ar: SimScalar, b: SimVec2, br: SimScalar) -> bool {
     let dx = (i128::from(a.x.raw()) - i128::from(b.x.raw())).unsigned_abs();
@@ -771,20 +612,15 @@ pub(crate) fn circles_overlap(a: SimVec2, ar: SimScalar, b: SimVec2, br: SimScal
 }
 
 impl SimWorld {
-    /// Switches the ring interval cache of the solver pipeline (plan `2026-11-20-contact-solver`
-    /// Amendment 11, P8) on or off. It is on in every world; the cache is exact, so the switch
-    /// changes no result, and it exists for the test that proves that.
-    pub fn set_ring_interval_cache(&mut self, enabled: bool) {
-        self.movement.ring_cache_disabled = !enabled;
-    }
-
-    /// Rotates the order in which the movement phase visits its actors, and the collision phase
-    /// fills the contact solver, by `offset` places, every tick from now on: the determinism
-    /// probe of plan `2026-11-27-gated-movement` (R-13, the harness's permutation mode, H-3).
+    /// Rotates the order in which the movement phase visits its units, to decide and to steer, by
+    /// `offset` places, every tick from now on: the determinism probe of plan
+    /// `2026-11-27-gated-movement` (R-13, the harness's permutation mode, H-3).
     ///
     /// The entity ids, and so every id-based tie-break, stay as they are; only the processing
     /// order inside a tick changes, so a world that plays differently under two offsets depends
-    /// on that order. Offset 0 is the shipped order, and a world on which this was never called
+    /// on that order. One dependence is by design: the route layer builds its fields in the order
+    /// they are first asked for, within a budget per tick, so when units of two radius classes ask
+    /// for the same way on one tick, the offset decides whose field is ready first. Offset 0 is the shipped order, and a world on which this was never called
     /// plays exactly as one set to 0. The offset is not part of the world's state: it is never
     /// hashed, snapshotted or replayed, and nothing resets it. No production path calls this.
     pub fn set_movement_order_rotation(&mut self, offset: u32) {
@@ -795,16 +631,6 @@ impl SimWorld {
     #[must_use]
     pub fn movement_order_rotation(&self) -> u32 {
         self.movement.order_rotation
-    }
-
-    /// The target and weapon band of `id` when it was attacking at the tick's start under the
-    /// `Horizon` pipeline (`None` otherwise, and under every other pipeline).
-    pub(crate) fn attack_band_at_tick_start(&self, id: EntityId) -> Option<AttackBand> {
-        let attacking = &self.movement.attacking_at_start;
-        attacking
-            .binary_search_by_key(&id, |&(entity, _)| entity)
-            .ok()
-            .map(|index| attacking[index].1)
     }
 
     /// Returns command-level movement results since the latest tick clear/drain.
@@ -826,50 +652,12 @@ impl SimWorld {
         &self.movement.route_outcomes
     }
 
-    /// The step `id` proposed in the latest movement phase, world units per tick: the velocity of
-    /// its committed motion proposal, before collision corrected it (plan
-    /// `2026-11-19-crowd-edge-steering` D-5). `None` when `id` took no part in that phase, or
-    /// its action was a cast rather than a motion. Derived output, excluded from checksums and
-    /// never consulted by the simulation, like [`Self::route_outcomes`].
-    #[must_use]
-    pub fn proposed_step(&self, id: EntityId) -> Option<SimVec2> {
-        let steps = &self.movement.proposed_steps;
-        steps
-            .binary_search_by_key(&id, |&(entity, _)| entity)
-            .ok()
-            .map(|index| steps[index].1)
-    }
-
-    /// Averaged iterations the contact solver ran in the latest collision phase (plan
-    /// `2026-11-20-contact-solver` C-1, the early stop), C-3′'s extension past the catalog's
-    /// `contact.iterations` included (plan `2026-11-26-friend-crowd-overlap` §4.1); 0 under the
-    /// legacy pipeline. Derived output for the cost report and the trace's extension counters,
-    /// excluded from checksums and never consulted by the simulation.
-    #[must_use]
-    pub fn contact_iterations(&self) -> u16 {
-        self.movement.contact_iterations
-    }
-
     /// Contact corrections cut back or dropped in the latest collision phase to keep a
     /// creep-bound body within reach of creep (plan `2026-12-15-swarm-playable` D-9, B-282).
     /// Derived output, excluded from checksums and never consulted by the simulation.
     #[must_use]
     pub fn contact_creep_holds(&self) -> u32 {
         self.movement.contact_creep_holds
-    }
-
-    /// Pair-list rebuilds of the contact solver in the latest collision phase (plan
-    /// `2026-11-20-contact-solver` Amendment 1, the Verlet rule); 0 under the legacy pipeline.
-    /// Derived output for the cost report, excluded from checksums.
-    #[must_use]
-    pub fn contact_rebuilds(&self) -> u8 {
-        self.movement.contact_rebuilds
-    }
-
-    /// Total pathfinder searches this world has run. Derived output for tests and benchmarks.
-    #[must_use]
-    pub fn path_search_count(&self) -> u64 {
-        self.movement.path_searches
     }
 
     pub(crate) fn report_movement_invariant(&mut self, source: MovementInvariant) {
@@ -978,11 +766,6 @@ impl SimWorld {
             if let Some(entity) = self.entities.get_mut(id) {
                 entity.commit_follow_order(target, kind, queue);
             }
-        }
-        if !queue {
-            self.movement
-                .fresh_command_ids
-                .extend_from_slice(&self.movement.recipients);
         }
         Ok(receipt)
     }
@@ -1093,11 +876,6 @@ impl SimWorld {
             }
         }
         let recipients = std::mem::take(&mut self.movement.recipients);
-        if !queue {
-            self.movement
-                .fresh_command_ids
-                .extend_from_slice(&recipients);
-        }
         self.form_route_group(player, &recipients, order);
         self.movement.recipients = recipients;
         Ok(receipt)
@@ -1458,28 +1236,6 @@ fn low_bits_by_squares(value: u128, high: u128, shift: u32) -> u128 {
 mod tests {
     use super::*;
 
-    /// The determinism probe's rotation (plan `2026-11-27-gated-movement` `WP0a`): offset 0 starts
-    /// at the first item, an offset wraps round the list, and an empty list starts at 0.
-    #[test]
-    fn rotation_start_is_the_offset_modulo_the_length() {
-        assert_eq!(rotation_start(0, 5), 0);
-        assert_eq!(rotation_start(3, 5), 3);
-        assert_eq!(rotation_start(7, 5), 2);
-        assert_eq!(rotation_start(u32::MAX, 1), 0);
-        assert_eq!(rotation_start(9, 0), 0);
-    }
-
-    /// A rotated visit sees every item once, in order from the offset, wrapping round.
-    #[test]
-    fn a_rotated_visit_sees_every_item_once_from_the_offset() {
-        let items = [10, 11, 12, 13];
-        let visit = |offset| rotated(&items, offset).copied().collect::<Vec<_>>();
-        assert_eq!(visit(0), vec![10, 11, 12, 13]);
-        assert_eq!(visit(1), vec![11, 12, 13, 10]);
-        assert_eq!(visit(6), vec![12, 13, 10, 11]);
-        assert_eq!(rotated::<u8>(&[], 3).count(), 0);
-    }
-
     /// Review F-1 (plan `2026-11-18-inner-radius` D-2): an air archetype built past the loader
     /// with a terrain radius other than its collision radius is a movement invariant; its domain
     /// reads the terrain radius, so it must be the radius the air body has.
@@ -1587,118 +1343,6 @@ mod tests {
         }
         Ok(())
     }
-    #[test]
-    fn retained_movement_workspaces_keep_capacity_after_population_warmup(
-    ) -> Result<(), Box<dyn std::error::Error>> {
-        let map = GameMap::new(
-            32,
-            32,
-            sim_map::MapCell::default_ground(sim_map::CliffLevel(0)),
-        )?;
-        let mut world = crate::test_support::horizon_world(map, 45);
-        let ground = world
-            .catalog
-            .archetypes()
-            .find(|a| {
-                a.default_locomotion.mover_type == MoverType::Ground && !a.is_immobile_by_default()
-            })
-            .map(|a| a.unit_type_id)
-            .ok_or("Ground actor")?;
-        let air = world
-            .catalog
-            .archetypes()
-            .find(|a| {
-                a.default_locomotion.mover_type == MoverType::Air && !a.is_immobile_by_default()
-            })
-            .map(|a| a.unit_type_id)
-            .ok_or("Air actor")?;
-        let mut ids = Vec::new();
-        for index in 0..32 {
-            ids.push(world.spawn_unit(
-                if index % 2 == 0 { ground } else { air },
-                PlayerId(0),
-                SimVec2::new(
-                    SimScalar::from_num(8 + index % 4),
-                    SimScalar::from_num(8 + index / 4),
-                ),
-            )?);
-        }
-        let order = UnitOrder::Move {
-            target: SimVec2::new(SimScalar::from_num(24), SimScalar::from_num(24)),
-        };
-        world.try_issue_movement(PlayerId(0), &ids, &order, false)?;
-        world.step_movement_and_steering();
-        let capacities = (
-            world.movement.obstacles[0].capacity(),
-            world.movement.obstacles[1].capacity(),
-            world.movement.recipients.capacity(),
-        );
-        for _ in 0..8 {
-            world.try_issue_movement(PlayerId(0), &ids, &order, false)?;
-            world.step_movement_and_steering();
-            assert_eq!(
-                (
-                    world.movement.obstacles[0].capacity(),
-                    world.movement.obstacles[1].capacity(),
-                    world.movement.recipients.capacity()
-                ),
-                capacities
-            );
-        }
-        assert_eq!(world.diagnostics(), []);
-        Ok(())
-    }
-
-    /// Plan `2026-11-19-crowd-edge-steering` D-5 and §8: `proposed_step` returns each actor's
-    /// committed proposal of the latest movement phase, `None` for a body that took no part in
-    /// it, and reading it changes nothing a checksum sees.
-    #[test]
-    fn the_proposed_step_is_the_committed_proposal_and_is_not_state(
-    ) -> Result<(), Box<dyn std::error::Error>> {
-        type Built = (SimWorld, [EntityId; 3]);
-        let build = || -> Result<Built, Box<dyn std::error::Error>> {
-            let map = GameMap::new(
-                32,
-                32,
-                sim_map::MapCell::default_ground(sim_map::CliffLevel(0)),
-            )?;
-            let mut world = crate::test_support::horizon_world(map, 44);
-            let kind = world
-                .catalog
-                .archetypes()
-                .find(|a| {
-                    a.default_locomotion.mover_type == MoverType::Ground
-                        && !a.is_immobile_by_default()
-                        && a.default_locomotion.max_speed > SimScalar::ZERO
-                })
-                .map(|a| a.unit_type_id)
-                .ok_or("Ground actor")?;
-            let walker = world.spawn_unit(kind, PlayerId(0), SimVec2::from_i32(8, 8))?;
-            let stander = world.spawn_unit(kind, PlayerId(0), SimVec2::from_i32(20, 20))?;
-            let dead = world.spawn_unit(kind, PlayerId(0), SimVec2::from_i32(8, 20))?;
-            world.entities.get_mut(&dead).ok_or("dead")?.hp = SimScalar::ZERO;
-            let order = UnitOrder::Move {
-                target: SimVec2::from_i32(24, 8),
-            };
-            world.try_issue_movement(PlayerId(0), &[walker], &order, false)?;
-            world.step_movement_and_steering();
-            Ok((world, [walker, stander, dead]))
-        };
-        let (world, [walker, stander, dead]) = build()?;
-        let (twin, _) = build()?;
-        assert_eq!(world.diagnostics(), []);
-        // Before collision runs, the achieved velocity is the committed proposal's.
-        let walked = world.entities[&walker].velocity;
-        assert!(walked.x > SimScalar::ZERO, "{walked:?}");
-        assert_eq!(world.proposed_step(walker), Some(walked));
-        assert_eq!(world.proposed_step(stander), Some(SimVec2::ZERO));
-        assert_eq!(world.proposed_step(dead), None);
-        assert_eq!(world.proposed_step(EntityId(9_999)), None);
-        // One world was read and its twin not: their state is the same.
-        assert_eq!(world.compute_checksum(), twin.compute_checksum());
-        Ok(())
-    }
-
     #[test]
     fn wide_distance_keeps_representable_results_and_rejects_only_final_overflow() {
         let origin = SimVec2::ZERO;

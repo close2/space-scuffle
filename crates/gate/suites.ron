@@ -58,7 +58,8 @@
 // only `test_threads` bounds a peak. CI serves two runner speeds, about 1.7 apart, so compare
 // times of one speed only (the fmt step takes 6 s on the fast one, 10 s on the slow one). On the
 // slow one (runs 50883314904, 50885225100 and 50886589722, 2026-12-21) the four shards hold
-// 61, 62, 60 and 34 minutes of tests, at most about 75 minutes per job.
+// 61, 62, 60 and 34 minutes of tests, at most about 75 minutes per job. Shard 3 has since lost its
+// longest target (the old movement code's guard tests), so it takes the next long one.
 //
 // When `cargo gate full` or CI finds a failure that `package` did not select, the fix adds the
 // missing rule here in the same commit (blueprint section 3.5, step 4).
@@ -113,6 +114,9 @@ SuiteCatalog(
         // 2026-12-22-lockstep-multiplayer): about 35 s and 27 s on the dev server.
         "lockstep/match_tests": (class: Slow),
         "lockstep/hostile_tests": (class: Slow),
+        // One of every structure raised on each two-player map with each start loadout: twelve
+        // matches at once, 45 s on the dev server.
+        "opponent/construction_tests": (class: Slow),
         // The clean-room ablation tests (plan 2026-12-20-cleanroom-movement §8.4, Amendment 14):
         // the development set's families played under two to three rules arms each.
         "sim_core/cleanroom_ablation_tests": (class: Slow),
@@ -149,7 +153,7 @@ SuiteCatalog(
         // The setup screen into a match and back (not yet timed on CI; 91 s on the dev server).
         "client/skirmish_setup_tests": (class: Slow, test_threads: Some(2), shard: Some(1), triggers: [
             "crates/client/src/{skirmish/**,runtime_battle/**,battle_hud/result.rs,battle_hud/panels.rs}",
-            "assets/{maps,scenarios}/**",
+            "assets/{maps,opponents,scenarios}/**",
             "assets/catalog/start_loadouts.ron",
         ]),
         "client/sync_steady_state_tests": (class: Slow, test_threads: Some(2), shard: Some(2)),
@@ -161,10 +165,6 @@ SuiteCatalog(
         // four golden fixtures and plays every shipped scenario to tick 2000 on 11 threads: 16 to
         // 91 s in debug on the development server, depending on the load of a running gate.
         "sim_core/boundary_digest_tests": (class: Slow),
-        "sim_core/horizon_battle_checks_tests": (class: Slow, shard: Some(3)),
-        // Full tier only (owner, Q0252 item 4, 2026-12-19): about 40 minutes, run by `cargo gate full` on
-        // `main` and by CI, not by `package` or `merge`.
-        "sim_core/horizon_guard_tests": (class: Slow, full_only: true, shard: Some(3)),
         // Every melee attacker against every structure row from eight bearings (plan
         // 2026-12-11-melee-reach-to-small-structures P-1): about 8 CPU-minutes.
         "sim_core/melee_structure_reach_tests": (class: Slow, shard: Some(3)),
@@ -347,8 +347,8 @@ SuiteCatalog(
         // 11.7 GiB of anonymous plus shared memory at two threads on four CPUs, 10.9 GiB at one;
         // one test with its client child holds most of it.
         "client/smog_bouncing_bubbles_tests": (class: Gpu, test_threads: Some(2)),
-        // Concealment and stance looks (plan 2026-11-09-effect-visualization WP8): two parents,
-        // each a whole skirmish client in its child. One thread, as for the slice's effects.
+        // Concealment and stance looks (plan 2026-11-09-effect-visualization WP8): two parents
+        // and four children, each a whole skirmish client. One thread, as for the slice's effects.
         // Exclusive (B-394): on the b262-land merge gate (tree 1d28eb29) its 194 GPU children
         // waited 2,139 s for the GPU lock and it failed after 442 s on a loaded host; alone it
         // takes about 2 minutes (recorded median 124 s). Evidence: ~/scratch/logs/gate/5e9757b15ab249d9702a02bbd3c2b7a739398d17/package/lanes.tsv and the
@@ -452,6 +452,13 @@ SuiteCatalog(
             // (`always`) read its README.
             name: "movement prototype",
             paths: ["tools/prototypes/**"],
+            targets: ["workspace_checks/@fast"],
+        ),
+        (
+            // The scripts that write a shipped map: no build or test runs them, and what they
+            // write falls under "maps and scenarios". The charter checks (`always`) read them.
+            name: "map scripts",
+            paths: ["tools/maps/**"],
             targets: ["workspace_checks/@fast"],
         ),
         (
@@ -823,13 +830,13 @@ SuiteCatalog(
         ),
         (
             // Melee reach to structures (plan 2026-12-11-melee-reach-to-small-structures WP2,
-            // B-348): the chase's last re-route step, the contact point it walks to and the
-            // outline helper it shares with the harvest legs; the explicit chase's walk to the
-            // nearest reachable point shares that step (plan 2026-12-11-unreachable-attack-target,
-            // B-360).
+            // B-348): the outline helper a chase of a structure shares with the harvest legs,
+            // and the explicit chase's walk to the nearest reachable point (plan
+            // 2026-12-11-unreachable-attack-target, B-360).
             name: "melee reach to structures",
             paths: [
-                "crates/sim_core/src/movement/structure_reach.rs",
+                "crates/sim_core/src/movement/cleanroom/engagement.rs",
+                "crates/sim_core/src/movement/cleanroom/orders.rs",
                 "crates/sim_core/src/movement/locomotion.rs",
                 "crates/sim_map/src/footprint.rs",
             ],

@@ -11,18 +11,23 @@
 //!
 //! # Invariants
 //! - A goal whose price is not there yet is saved for: less important purchases of the same
-//!   decision get only what is left beyond it. A goal that is locked, or has no idle producer or
-//!   site, is passed over and saves nothing, so it can never stall the rest.
+//!   decision get only what is left beyond it. A goal that is locked, or has no idle producer or no
+//!   free gas node, is passed over and saves nothing, so it can never stall the rest. Open ground
+//!   is looked for only once the price is there.
+//! - While the match stalls nothing is saved for, since nobody has an income: what can be paid is
+//!   bought. A player about to be revealed buys and saves for nothing but a hall.
 //! - A site is ordered only where the placement ghost accepts it. A site whose builder gave up is
 //!   left alone for [`SITE_RETRY_TICKS`].
 
 use crate::economy::BASE_RADIUS;
+use crate::expansion::{hall_site, progress, Expansion};
+use crate::ground::Ground;
 use crate::script::{hatches, Goal, Recipe, Strategy, Subject};
-use crate::sight::{centre_of, corner_of, footprint};
-use crate::turn::{Price, Turn};
+use crate::sight::{centre_of, corner_of, corners_near, footprint};
+use crate::turn::{Budget, Price, Turn};
 use sim_core::UnitArchetype;
 use sim_types::{
-    CommandSubject, EntityId, OwnUnitView, ResourceKind, SimVec2, UnitOrder, UnitTypeId,
+    CommandSubject, EntityId, OwnUnitView, ResourceKind, SimScalar, SimVec2, UnitOrder, UnitTypeId,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -47,20 +52,26 @@ pub(crate) struct Building {
     refused: BTreeMap<Site, u32>,
     /// The centre of the base structures are raised around, world units.
     pub base: SimVec2,
+    /// Start locations of the other players, world units.
+    starts: Vec<SimVec2>,
+    /// The fields held and lost.
+    expansion: Expansion,
 }
 
 impl Building {
-    /// Construction around the start location `base`, world units.
-    pub fn new(base: SimVec2) -> Self {
+    /// Construction around the start location `base`; `starts` are those of the other players,
+    /// world units.
+    pub fn new(base: SimVec2, starts: Vec<SimVec2>) -> Self {
         Self {
             base,
+            starts,
             ..Self::default()
         }
     }
 
-    /// Learns what became of the walking builders, follows the first standing hall, and sends
-    /// workers to foundations nobody works on.
-    pub fn review(&mut self, turn: &mut Turn<'_, '_>) {
+    /// Learns what became of the walking builders and of the bases, follows the first standing
+    /// hall, replaces a last hall that fell, and sends workers to foundations nobody works on.
+    pub fn review(&mut self, turn: &mut Turn<'_, '_>, ground: &Ground, strategy: &Strategy) {
         let now = turn.sight.view.tick.0;
         self.refused.retain(|_, until| *until > now);
         if let Some((hall, _)) = turn.halls().next() {
@@ -86,23 +97,231 @@ impl Building {
             }
             walking
         });
+        self.expansion.review(turn, ground, strategy);
+        if !self.restore_income(turn, ground, strategy) {
+            self.restore_hall(turn, strategy);
+        }
         resume_foundations(turn);
+        self.restore_power(turn, strategy);
     }
 
-    /// Works through the goals in order.
-    pub fn pursue(&mut self, turn: &mut Turn<'_, '_>, strategy: &Strategy) {
+    /// Raises a power source, where the supply provider is one, beside a structure of a standing
+    /// base that lost its power; or at the base itself when it has none and the powered
+    /// structures were lost elsewhere, so that new ones find a site.
+    fn restore_power(&mut self, turn: &mut Turn<'_, '_>, strategy: &Strategy) {
+        let Subject::Type(kind) = strategy.provider.subject else {
+            return;
+        };
+        let Some(source) = turn.sight.archetype(kind) else {
+            return;
+        };
+        let radii = source.capabilities.power_sources.iter().map(|f| f.radius);
+        let (Some(radius), Some(size)) = (radii.max(), footprint(source)) else {
+            return;
+        };
+        let own = &turn.sight.forces.own;
+        if !own.iter().any(|unit| unit.unpowered) {
+            return;
+        }
+        let raised = own.iter().filter(|unit| unit.unit_type == kind);
+        let walking = self
+            .walking
+            .values()
+            .filter(|(structure, _)| *structure == kind);
+        let sources: Vec<SimVec2> = raised
+            .map(|unit| unit.position)
+            .chain(walking.map(|(_, corner)| centre_of(*corner, size)))
+            .collect();
+        let has_source = |place: SimVec2, reach: SimScalar| {
+            sources.iter().any(|source| source.distance(place) <= reach)
+        };
+        // One with a source beside it waits for that to be finished.
+        let is_dark = |unit: &&OwnUnitView| {
+            unit.unpowered && !turn.is_given_up(unit) && !has_source(unit.position, radius)
+        };
+        let place = own.iter().find(is_dark).map(|unit| unit.position);
+        if let Some(place) = place {
+            let site = self.site_beside(turn, kind, size, place, radius);
+            self.raise_at(turn, kind, site);
+        } else if !has_source(self.base, BASE_RADIUS) && turn.halls().next().is_some() {
+            self.raise(turn, kind);
+        }
+    }
+
+    /// The accepted site for `structure` nearest `place`, at most `reach` from it, on its level
+    /// and off the mining lanes.
+    fn site_beside(
+        &self,
+        turn: &Turn<'_, '_>,
+        structure: UnitTypeId,
+        size: (u32, u32),
+        place: SimVec2,
+        reach: SimScalar,
+    ) -> Option<(u32, u32)> {
+        let sight = turn.sight;
+        let level = sight.frame.cell_of(place);
+        let lanes = self.mining_lanes(turn);
+        let cells = reach.saturating_to_u32();
+        let mut sites: Vec<_> = corners_near(place, size, cells, sight.map_size())
+            .filter(|&corner| centre_of(corner, size).distance(place) <= reach)
+            .collect();
+        sites.sort_by_cached_key(|&corner| {
+            let centre = centre_of(corner, size);
+            (centre.distance_sq(place), sight.frame.rank(centre))
+        });
+        sites.into_iter().find(|&corner| {
+            self.is_open((structure, corner))
+                && sight.same_level(corner, level)
+                && !Block { corner, size }
+                    .cells()
+                    .any(|cell| lanes.contains(&cell))
+                && sight.site_is_free(structure, corner)
+        })
+    }
+
+    /// While the match stalls, sends a worker to raise a hall at a free field if no base has
+    /// minerals left and the money is there, whatever supply the script waits for. Returns whether
+    /// one was sent.
+    fn restore_income(
+        &mut self,
+        turn: &mut Turn<'_, '_>,
+        ground: &Ground,
+        strategy: &Strategy,
+    ) -> bool {
+        if !turn.sight.is_stalling() || self.expansion.bases(turn.sight, ground) > 0 {
+            return false;
+        }
+        let goal = strategy.goals.iter().find(|goal| goal.new_base);
+        goal.is_some_and(|goal| self.expand(turn, strategy, ground, goal))
+    }
+
+    /// Raises a hall before anything else when the last one fell: without one nothing comes in.
+    /// While the player's own reveal nears, builders of other things are stopped if the hall wants
+    /// for their money or their hands, and a hall that cannot be begun yet is saved for.
+    fn restore_hall(&mut self, turn: &mut Turn<'_, '_>, strategy: &Strategy) {
+        let is_hall = |goal: &&Goal| match goal.subject {
+            Subject::Type(kind) => {
+                let kind = turn.sight.archetype(kind);
+                kind.is_some_and(|kind| kind.capabilities.is_resource_dropoff)
+            }
+            Subject::Upgrade(_) => false,
+        };
+        let goal = strategy.goals.iter().find(is_hall);
+        let Some(goal) = goal.filter(|goal| turn.count(&goal.counts) == 0) else {
+            return;
+        };
+        if self.make(turn, goal) || !turn.sight.is_reveal_near() {
+            return;
+        }
+        let Subject::Type(hall) = goal.subject else {
+            return;
+        };
+        let Some(price) = price_of(turn, CommandSubject::Raise(hall)) else {
+            return;
+        };
+        let has_hands = turn.workers().any(|worker| is_at_hand(turn, worker));
+        let is_short = !turn.budget.covers(price);
+        let could_pay = Budget::bank(&turn.sight.view.status).covers(price);
+        if could_pay && (is_short || !has_hands) && turn.stop_builders(!has_hands) {
+            self.walking.clear();
+            if self.make(turn, goal) {
+                return;
+            }
+        }
+        turn.budget.take(price);
+    }
+
+    /// Works through the goals in order. The first unmet goal whose supply is not reached yet is
+    /// taken early once the bank covers it twice, so money never lies idle for want of supply, or
+    /// once while the match stalls. No
+    /// new base is begun while the player is `pressed` by enemies at home.
+    pub fn pursue(
+        &mut self,
+        turn: &mut Turn<'_, '_>,
+        strategy: &Strategy,
+        ground: &Ground,
+        pressed: bool,
+    ) {
         let used = turn.sight.view.status.supply_used;
+        let mut early = false;
         for goal in &strategy.goals {
-            if goal.from_supply > used {
+            if goal.new_base && pressed {
                 continue;
             }
-            let have = turn.count(&goal.counts);
+            let have = progress(turn, ground, &self.expansion, goal);
+            if goal.from_supply > used {
+                // One that cannot be had for another reason than money lets the next one try.
+                if let Some(spare) = can_spare(turn, goal).filter(|_| have < goal.count && !early) {
+                    let waits = !spare && !turn.sight.is_stalling();
+                    early = waits || self.advance_goal(turn, strategy, ground, goal);
+                }
+                continue;
+            }
             for _ in have..goal.count {
-                if !self.make(turn, goal) {
+                if !self.advance_goal(turn, strategy, ground, goal) {
                     break;
                 }
             }
         }
+    }
+
+    /// Orders one more of what `goal` asks for, or saves for it. Returns whether it was ordered.
+    fn advance_goal(
+        &mut self,
+        turn: &mut Turn<'_, '_>,
+        strategy: &Strategy,
+        ground: &Ground,
+        goal: &Goal,
+    ) -> bool {
+        if goal.new_base {
+            self.expand(turn, strategy, ground, goal)
+        } else {
+            self.make(turn, goal)
+        }
+    }
+
+    /// Sends a worker to raise `goal`'s hall at the best free field, or saves for it. Without a
+    /// free field nothing is saved.
+    fn expand(
+        &mut self,
+        turn: &mut Turn<'_, '_>,
+        strategy: &Strategy,
+        ground: &Ground,
+        goal: &Goal,
+    ) -> bool {
+        let Subject::Type(hall) = goal.subject else {
+            return false;
+        };
+        let free = self
+            .expansion
+            .free_fields(turn, ground, strategy, self.base, &self.starts);
+        let Some(price) = price_of(turn, CommandSubject::Raise(hall)).filter(|_| !free.is_empty())
+        else {
+            return false;
+        };
+        if !turn.budget.covers(price) {
+            turn.save(price);
+            return false;
+        }
+        let Some(size) = turn.sight.archetype(hall).and_then(footprint) else {
+            return false;
+        };
+        for index in free {
+            let site = ground
+                .fields()
+                .get(index)
+                .and_then(|field| hall_site(turn, self, field, hall, size));
+            let Some(corner) = site else {
+                self.expansion.shelve(turn, strategy, index);
+                continue;
+            };
+            let builder = self.send_builder(turn, hall, corner, price);
+            if let Some(builder) = builder {
+                self.expansion.promise(index, builder);
+            }
+            return builder.is_some();
+        }
+        false
     }
 
     /// Orders one more of `goal`'s subject if it can be had now, and saves for it if only money
@@ -118,37 +337,55 @@ impl Building {
 
     /// Sends the nearest worker to raise `structure` at the best site.
     fn raise(&mut self, turn: &mut Turn<'_, '_>, structure: UnitTypeId) -> bool {
-        let Some(price) = price_of(turn, CommandSubject::Raise(structure)) else {
-            return false;
-        };
         let Some(archetype) = turn.sight.archetype(structure) else {
             return false;
         };
         let Some(size) = footprint(archetype) else {
             return false;
         };
-        if !turn.budget.covers(price) {
-            turn.budget.take(price);
+        if archetype.capabilities.is_gas_extractor {
+            let site = self.gas_site(turn, structure, size);
+            return self.raise_at(turn, structure, site);
+        }
+        // The search for open ground is dear, so the money comes first.
+        if !can_pay_or_save(turn, structure) {
             return false;
         }
-        let site = if archetype.capabilities.is_gas_extractor {
-            self.gas_site(turn, structure, size)
-        } else {
-            self.open_site(turn, structure, size)
-        };
-        let Some(corner) = site else {
+        let site = self.open_site(turn, structure, size);
+        self.raise_at(turn, structure, site)
+    }
+
+    /// Sends the nearest worker to raise `structure` at `site`, or saves for it. Without a site
+    /// nothing is saved.
+    fn raise_at(
+        &mut self,
+        turn: &mut Turn<'_, '_>,
+        structure: UnitTypeId,
+        site: Option<(u32, u32)>,
+    ) -> bool {
+        let Some(corner) = site.filter(|_| can_pay_or_save(turn, structure)) else {
             return false;
         };
-        let centre = centre_of(corner, size);
+        let price = price_of(turn, CommandSubject::Raise(structure));
+        price.is_some_and(|price| self.send_builder(turn, structure, corner, price).is_some())
+    }
+
+    /// Pays for `structure` and sends the nearest worker that can raise it, one without a load if
+    /// possible, to the minimum corner `corner`. Returns the worker, `None` if none is free.
+    fn send_builder(
+        &mut self,
+        turn: &mut Turn<'_, '_>,
+        structure: UnitTypeId,
+        corner: (u32, u32),
+        price: Price,
+    ) -> Option<EntityId> {
+        let archetype = turn.sight.archetype(structure)?;
+        let centre = centre_of(corner, footprint(archetype)?);
         let laden = &turn.sight.view.laden;
         let builder = turn
             .workers()
             .filter(|worker| {
-                turn.is_free(worker)
-                    && !matches!(
-                        worker.order,
-                        Some(UnitOrder::Build { .. } | UnitOrder::Construct { .. })
-                    )
+                is_at_hand(turn, worker)
                     && turn
                         .sight
                         .archetype(worker.unit_type)
@@ -161,10 +398,7 @@ impl Building {
                     worker.entity,
                 )
             })
-            .map(|worker| worker.entity);
-        let Some(builder) = builder else {
-            return false;
-        };
+            .map(|worker| worker.entity)?;
         turn.budget.take(price);
         self.walking.insert(builder, (structure, corner));
         turn.order(
@@ -175,28 +409,30 @@ impl Building {
                 cell_y: corner.1,
             },
         );
-        true
+        Some(builder)
     }
 
     /// Whether `site` may be tried: it did not fail lately and no builder is on the way to it.
-    fn is_open(&self, site: Site) -> bool {
+    pub fn is_open(&self, site: Site) -> bool {
         !self.refused.contains_key(&site) && !self.walking.values().any(|taken| *taken == site)
     }
 
-    /// The free gas node nearest the base that takes `extractor`.
+    /// The free gas node nearest a finished hall that takes `extractor`.
     fn gas_site(
         &self,
         turn: &Turn<'_, '_>,
         extractor: UnitTypeId,
         size: (u32, u32),
     ) -> Option<(u32, u32)> {
+        let halls: Vec<_> = turn.halls().map(|(hall, _)| hall.position).collect();
         let mut nodes: Vec<_> = turn
             .sight
             .standing_nodes()
-            .filter(|(_, kind, place)| {
-                *kind == ResourceKind::Gas && place.distance(self.base) <= BASE_RADIUS
+            .filter(|(_, kind, _)| *kind == ResourceKind::Gas)
+            .filter_map(|(id, _, place)| {
+                let hall = halls.iter().map(|hall| hall.distance(place)).min()?;
+                (hall <= BASE_RADIUS).then_some((hall, id, place))
             })
-            .map(|(id, _, place)| (place.distance_sq(self.base), id, place))
             .collect();
         nodes.sort_unstable_by_key(|(distance, id, _)| (*distance, *id));
         nodes
@@ -209,12 +445,23 @@ impl Building {
 
     /// The accepted site nearest the base that leaves a cell free around other structures and
     /// keeps the mining lanes clear; without one, the nearest that only keeps the lanes clear.
+    /// A hall raised after the last one fell takes that one's place.
     fn open_site(
         &self,
         turn: &Turn<'_, '_>,
         structure: UnitTypeId,
         size: (u32, u32),
     ) -> Option<(u32, u32)> {
+        let is_hall = |kind: &UnitArchetype| kind.capabilities.is_resource_dropoff;
+        if turn.sight.archetype(structure).is_some_and(is_hall) && turn.halls().next().is_none() {
+            // The first hall stood where its field wants it, across every lane.
+            let old = corner_of(self.base, size).filter(|&corner| {
+                self.is_open((structure, corner)) && turn.sight.site_is_free(structure, corner)
+            });
+            if old.is_some() {
+                return old;
+            }
+        }
         let lanes = self.mining_lanes(turn);
         let blocks = self.occupied(turn);
         let sites = self.sites_by_distance(turn, size);
@@ -234,18 +481,14 @@ impl Building {
 
     /// Every minimum corner of the search square, nearest its centre to the base first.
     fn sites_by_distance(&self, turn: &Turn<'_, '_>, size: (u32, u32)) -> Vec<(u32, u32)> {
-        let (width, height) = turn.sight.map_size();
-        let (x, y) = crate::sight::cell_of(self.base);
-        let span = |middle: u32, limit: u32| {
-            middle.saturating_sub(SITE_SEARCH_CELLS)
-                ..middle.saturating_add(SITE_SEARCH_CELLS).min(limit)
-        };
-        let mut sites: Vec<_> = span(y, height)
-            .flat_map(|y| span(x, width).map(move |x| (x, y)))
-            .map(|corner| (centre_of(corner, size).distance_sq(self.base), corner))
-            .collect();
-        sites.sort_unstable();
-        sites.into_iter().map(|(_, corner)| corner).collect()
+        let frame = turn.sight.frame;
+        let near = corners_near(self.base, size, SITE_SEARCH_CELLS, turn.sight.map_size());
+        let mut sites: Vec<_> = near.collect();
+        sites.sort_by_cached_key(|&corner| {
+            let centre = centre_of(corner, size);
+            (centre.distance_sq(self.base), frame.rank(centre))
+        });
+        sites
     }
 
     /// The cells workers cross between the halls and the nodes of their bases.
@@ -263,7 +506,7 @@ impl Building {
                 let step = (node - hall) / LANE_SAMPLES;
                 let mut point = hall;
                 for _ in 0..=LANE_SAMPLES {
-                    lanes.insert(crate::sight::cell_of(point));
+                    lanes.insert(turn.sight.frame.cell_of(point));
                     point += step;
                 }
             }
@@ -317,6 +560,41 @@ fn price_of(turn: &Turn<'_, '_>, subject: CommandSubject) -> Option<Price> {
         .map(Price::from)
 }
 
+/// Whether `structure` can be raised and paid now. Saves for it if only money is missing.
+fn can_pay_or_save(turn: &mut Turn<'_, '_>, structure: UnitTypeId) -> bool {
+    let Some(price) = price_of(turn, CommandSubject::Raise(structure)) else {
+        return false;
+    };
+    let is_paid = turn.budget.covers(price);
+    // Without a hall no more will come in, so waiting for it would only waste the rest.
+    if !is_paid && turn.halls().next().is_some() {
+        turn.save(price);
+    }
+    is_paid
+}
+
+/// The price of training or hatching one `unit`, if nothing but money or supply could refuse it.
+pub(crate) fn price_of_unit(turn: &Turn<'_, '_>, unit: UnitTypeId) -> Option<Price> {
+    price_of(turn, CommandSubject::Train(unit))
+        .or_else(|| price_of(turn, CommandSubject::Morph(unit)))
+}
+
+/// Whether what is left of the budget covers `goal`'s subject twice; `None` if it is locked or
+/// done.
+fn can_spare(turn: &Turn<'_, '_>, goal: &Goal) -> Option<bool> {
+    let subject = match (goal.subject, goal.recipe) {
+        (Subject::Type(kind), Recipe::Raise) => CommandSubject::Raise(kind),
+        (Subject::Type(kind), Recipe::Produce) => CommandSubject::Train(kind),
+        (Subject::Type(kind), _) => CommandSubject::Morph(kind),
+        (Subject::Upgrade(upgrade), _) => CommandSubject::Research(upgrade),
+    };
+    price_of(turn, subject).map(|price| {
+        let mut left = turn.budget;
+        left.take(price);
+        turn.budget.covers(price) && left.covers(price)
+    })
+}
+
 /// Whether `unit` could start a job now: finished, powered, and nothing in its queue.
 fn is_idle_producer(turn: &Turn<'_, '_>, unit: &OwnUnitView) -> bool {
     unit.completed
@@ -332,9 +610,11 @@ fn buy(turn: &mut Turn<'_, '_>, producer: EntityId, price: Price, order: UnitOrd
         return false;
     }
     let paid = turn.budget.covers(price);
-    turn.budget.take(price);
     if paid {
+        turn.budget.take(price);
         turn.order(vec![producer], order);
+    } else {
+        turn.save(price);
     }
     paid
 }
@@ -385,7 +665,7 @@ pub(crate) fn produce(turn: &mut Turn<'_, '_>, unit: UnitTypeId) -> bool {
 }
 
 /// Turns one standing unit or idle structure into `into`.
-fn morph(turn: &mut Turn<'_, '_>, into: UnitTypeId) -> bool {
+pub(crate) fn morph(turn: &mut Turn<'_, '_>, into: UnitTypeId) -> bool {
     let Some(price) = price_of(turn, CommandSubject::Morph(into)) else {
         return false;
     };
@@ -419,6 +699,15 @@ fn research(turn: &mut Turn<'_, '_>, upgrade: u32) -> bool {
     structure.is_some_and(|structure| buy(turn, structure, price, UnitOrder::Research { upgrade }))
 }
 
+/// Whether `worker` takes orders and raises nothing yet.
+fn is_at_hand(turn: &Turn<'_, '_>, worker: &OwnUnitView) -> bool {
+    turn.is_free(worker)
+        && !matches!(
+            worker.order,
+            Some(UnitOrder::Build { .. } | UnitOrder::Construct { .. })
+        )
+}
+
 /// Sends the nearest worker to every foundation that needs a builder and has none.
 fn resume_foundations(turn: &mut Turn<'_, '_>) {
     let abandoned: Vec<(EntityId, SimVec2)> = turn
@@ -438,13 +727,7 @@ fn resume_foundations(turn: &mut Turn<'_, '_>) {
     for (foundation, place) in abandoned {
         let builder = turn
             .workers()
-            .filter(|worker| {
-                turn.is_free(worker)
-                    && !matches!(
-                        worker.order,
-                        Some(UnitOrder::Build { .. } | UnitOrder::Construct { .. })
-                    )
-            })
+            .filter(|worker| is_at_hand(turn, worker))
             .map(|worker| (worker.position.distance_sq(place), worker.entity))
             .min();
         if let Some((_, builder)) = builder {

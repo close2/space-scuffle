@@ -6,8 +6,9 @@
 //! [`steer`] turns one unit's route answer (direction, remaining distance) and want-speed into a
 //! velocity, reading only the previous tick's snapshot of its neighbours and its own memory:
 //! 1. **Classify** each neighbour by *state* (CR-§3.3's table): an enemy, a friend on Hold
-//!    Position or an anchored friend is **hard** (walk round, never push); an idle or waiting
-//!    friend is **soft and pushable**; a friend moving the same way (intent directions within
+//!    Position or an anchored friend is **hard** (walk round, never push); a waiting
+//!    friend is **soft and pushable**, and so is an idle one that does not step aside; one that
+//!    does ([`super::give_way`]) is no obstacle; a friend moving the same way (intent directions within
 //!    60°), not 15 % slower and not stalled, is **followed** (speed matching, never below
 //!    [`FOLLOW_CREEP_PERMILLE`] of the unit's speed); a friend moving across or head-on is soft,
 //!    head-on adding a keep-right bias. A holder is skipped: the route grid already avoids it.
@@ -16,7 +17,7 @@
 //!    ([`merge_connected_to_zero`]), widened by [`ARC_WIDEN`], is passed on its nearer side if
 //!    the side's two probe points are clear of walls; pushable bodies alone are walked round only
 //!    within [`SHOULDER_DETOUR`], else shouldered through. **Hard bodies only** next; **boxed in**
-//!    by hard bodies: stop.
+//!    by hard bodies: go up to an enemy, or stop behind a friend.
 //! 4. **Commitment**: a chosen side is kept ([`SOFT_COMMIT_TICKS`] after the block clears); round
 //!    hard bodies the Bug rule holds it until the unit is nearer its goal than where the block
 //!    began. A return to that point, two side changes or [`BOXED_TRAP_TICKS`] boxed in trap the
@@ -48,8 +49,16 @@ use super::arcs::{
 };
 use super::engagement::EngagementField;
 use super::fixed::{length, milli, mul_toward_zero, rotate, scale, CleanroomMathError};
+use super::give_way::rests_at_the_goal_of;
 use super::memory::{CleanroomMemory, CleanroomMode, CommitSide, Episode, YieldWait};
 use super::snapshot::SnapshotBody;
+
+/// A queued unit walks up to the body in its way until this little is left, world units.
+const QUEUE_TOUCH: SimScalar = milli(5);
+
+/// A queued unit that stands goes on once this much room is before it, world units: small enough
+/// that a queue moves up as soon as its head does.
+const QUEUE_STEP: SimScalar = milli(100);
 
 /// Extra clearance when walking round a unit (prototype `margin` 0.06).
 pub const WALK_AROUND_MARGIN: SimScalar = milli(60);
@@ -104,7 +113,8 @@ pub const SOFT_COMMIT_TICKS: u16 = 12;
 /// Ticks boxed in by hard bodies after which a unit is trapped (prototype `boxed > 35`, 1.4 s).
 pub const BOXED_TRAP_TICKS: u16 = 35;
 
-/// The base trap back-off in ticks, doubled per consecutive trap (prototype 50, up to 2^6).
+/// The trap back-off in ticks before its doublings (prototype 50): the level rises before the
+/// wait is taken, so the first wait is twice this and the longest 2^6 times it.
 pub const TRAP_BASE_TICKS: u16 = 50;
 
 /// The largest doubling of the back-off.
@@ -118,6 +128,10 @@ pub const FOLLOW_CREEP_PERMILLE: u32 = 300;
 
 /// Speed a follower may add per world unit of gap, per tick (prototype 6 per second).
 const FOLLOW_CLOSE_RATE: SimScalar = milli(240);
+
+/// A hard body is tested this much smaller than it is, world units: a unit that touches one is not
+/// blocked by it.
+const HARD_TEST_SLACK: SimScalar = milli(20);
 
 /// Neighbours are looked for this far beyond the look-ahead and the unit's radius (prototype
 /// `look + r + 1.3`).
@@ -255,6 +269,9 @@ pub struct SteerUnit {
     pub remaining: SimScalar,
     /// A queued unit never wanders round bodies: it waits its turn.
     pub no_detour: bool,
+    /// It walks to a place where it will stand and wait: it goes round friends in its way or stops
+    /// behind them, and never shoulders through.
+    pub to_stand: bool,
     /// Its attack target, if any (passed tightly, as a hard body, unless it is the goal).
     pub target: Option<EntityId>,
     /// What it carries out.
@@ -326,6 +343,12 @@ struct Scan {
     speed: SimScalar,
     hit_any: bool,
     hit_hard: bool,
+    /// How far the unit can go when it is boxed in, world units: until it touches the nearest
+    /// enemy in its run, or not at all behind an attacking friend.
+    hard_gap: SimScalar,
+    /// How far the straight run is free, world units: until the unit is
+    /// [`WALK_AROUND_MARGIN`] from the nearest body in it.
+    queue_gap: SimScalar,
     arrive: bool,
     adopt_trap: Option<u16>,
     /// A friend with precedence holds the unit back ([`yields_to`]): a yield to remember, or a
@@ -379,14 +402,18 @@ pub fn steer(
         memory.episode = None;
         memory.trap = super::memory::TrapBackoff::default();
     }
-    // The caller counts every unit's back-off down once at the start of the tick.
-    if memory.trap.ticks_left > 0 {
-        return Ok(SteerOutcome::Wait);
-    }
     let frame = Frame::new(unit.direction, unit.id.0);
     arcs.clear();
     let stalled = memory.blocked > YIELD_STALL_TICKS;
     let scan = scan_neighbours(unit, (last, stalled), neighbours, &frame, params, arcs)?;
+    // The caller counts every unit's back-off down once at the start of the tick. The wait is
+    // for what stands in the way: once nothing does, it is over.
+    if memory.trap.ticks_left > 0 {
+        if scan.hit_any || scan.adopt_trap.is_some() {
+            return Ok(SteerOutcome::Wait);
+        }
+        memory.trap.ticks_left = 0;
+    }
     if let Some(ticks) = scan.adopt_trap {
         memory.trap.ticks_left = ticks;
         memory.episode = None;
@@ -403,7 +430,10 @@ pub fn steer(
         return Ok(SteerOutcome::Wait);
     }
     if scan.hit_any && unit.no_detour {
-        return Ok(SteerOutcome::Wait);
+        return Ok(match queue_speed(scan.speed, scan.queue_gap, last) {
+            Some(speed) => SteerOutcome::Move(scale(frame.forward(), speed)?),
+            None => SteerOutcome::Wait,
+        });
     }
     let mut speed = scan.speed;
     let mut heading = frame.forward();
@@ -416,8 +446,19 @@ pub fn steer(
                 blocked_now = true;
             }
             Choice::Boxed => {
-                speed = SimScalar::ZERO;
-                box_in(unit, memory);
+                // It walks up to an enemy in the way, and does not stand where it first saw it.
+                speed = speed.min(scan.hard_gap.max(SimScalar::ZERO));
+                if speed < mul_toward_zero(unit.want, milli(250))? {
+                    speed = SimScalar::ZERO;
+                    box_in(unit, memory);
+                }
+            }
+            // A place to stand and wait in is not worth pushing a waiting friend about for.
+            Choice::Shoulder if unit.to_stand => {
+                match queue_speed(scan.speed, scan.queue_gap, last) {
+                    Some(near) => speed = near,
+                    None => return Ok(SteerOutcome::Wait),
+                }
             }
             Choice::Shoulder => {}
         }
@@ -432,6 +473,19 @@ pub fn steer(
         }
     }
     Ok(SteerOutcome::Move(scale(heading, speed)?))
+}
+
+/// How far a queued unit goes on towards the body in its way, `gap` world units ahead
+/// ([`WALK_AROUND_MARGIN`] left out): up to it, then it stands. Once it stands it stands until the
+/// gap is worth a step ([`QUEUE_STEP`]), so the small moves of the units before it do not travel
+/// down the queue; a place that opens does, by a tick a rank.
+fn queue_speed(speed: SimScalar, gap: SimScalar, last: LastWait) -> Option<SimScalar> {
+    let least = if last == LastWait::Free {
+        QUEUE_TOUCH
+    } else {
+        QUEUE_STEP
+    };
+    (gap > least).then(|| speed.min(gap))
 }
 
 /// The radius around a unit of body radius `radius` in which [`steer`] looks for neighbours.
@@ -483,6 +537,9 @@ fn classify(
     if o.mode != CleanroomMode::Move {
         return Some((Kind::Soft { pushable: true }, radius, false));
     }
+    if o.queues && unit.no_detour && !goes_first(unit, o) {
+        return Some((Kind::Soft { pushable: true }, radius, false));
+    }
     let dot = o.intent_direction.dot(unit.direction);
     if dot > SimScalar::HALF {
         let faster = i128::from(unit.max_speed.raw()) * 100 > i128::from(o.max_speed.raw()) * 115;
@@ -513,18 +570,26 @@ fn scan_neighbours(
 ) -> Result<Scan, CleanroomMathError> {
     let mut scan = Scan {
         speed: unit.want,
+        hard_gap: params.look_ahead,
+        queue_gap: params.look_ahead,
         ..Scan::default()
     };
     for o in neighbours {
         if o.id == unit.id || !unit.class.touches(o.class) {
             continue;
         }
+        let friend = o.owner == unit.owner;
         let offset = o.position - unit.position;
         let distance = length(offset);
         let Some((kind, radius, oncoming)) = classify(unit, o, distance) else {
             continue;
         };
         if distance - radius > params.look_ahead {
+            continue;
+        }
+        // It steps out of the way by itself, off the unit's goal too; a queued unit still waits
+        // its turn behind it.
+        if friend && o.gives_way && !unit.no_detour && !rests_at_the_goal_of(o, unit.group) {
             continue;
         }
         if kind == Kind::Follow {
@@ -534,13 +599,13 @@ fn scan_neighbours(
         let pushable = matches!(kind, Kind::Soft { pushable: true });
         let hard = kind == Kind::Hard;
         let test_radius = if hard {
-            unit.radius + o.radius - milli(20)
+            unit.radius + o.radius - HARD_TEST_SLACK
         } else {
             radius
         };
         let reach = (unit.remaining - milli(20)).min(params.look_ahead);
-        let hit = truncated_hit(offset, frame.forward(), test_radius)?.is_some_and(|h| h < reach);
-        let friend = o.owner == unit.owner;
+        let run = truncated_hit(offset, frame.forward(), test_radius)?;
+        let hit = run.is_some_and(|h| h < reach);
         let comrade = friend && unit.group != 0 && o.group == unit.group;
         if hit && comrade && o.trapped && distance < radius + milli(300) {
             scan.adopt_trap = Some(o.trap_ticks_left);
@@ -560,6 +625,18 @@ fn scan_neighbours(
         if hit {
             scan.hit_any = true;
             scan.hit_hard |= hard;
+            if let Some(way) = truncated_hit(offset, frame.forward(), radius)? {
+                scan.queue_gap = scan.queue_gap.min(way);
+            }
+            if let (true, Some(way)) = (hard, run) {
+                // Behind a friend that attacks it stops where it is: room to go round it later.
+                let gap = if friend {
+                    SimScalar::ZERO
+                } else {
+                    way - HARD_TEST_SLACK
+                };
+                scan.hard_gap = scan.hard_gap.min(gap);
+            }
             if matches!(kind, Kind::Soft { pushable: false }) {
                 scan.yield_to = first_hold(
                     scan.yield_to,
@@ -654,6 +731,12 @@ fn yields_to(
     })))
 }
 
+/// Whether the queued `unit` goes before the queued friend `o`: of two abreast that each stand in
+/// the other's way, the lower id, so they never wait for one another.
+fn goes_first(unit: &SteerUnit, o: &SnapshotBody) -> bool {
+    unit.id < o.id && blocks_run_of(unit, o).unwrap_or(false)
+}
+
 /// Whether `unit` lies in the straight run of the friend `o`: the truncated test of
 /// [`scan_neighbours`] from `o` along its intent, at the blocking radius [`classify`] gives a
 /// friend (both radii + [`WALK_AROUND_MARGIN`]). Touching friends only, so the run's reach does
@@ -694,9 +777,18 @@ fn follow_cap(
     if perp >= mul_toward_zero(distance, cone)? {
         return Ok(());
     }
-    let creep = mul_toward_zero(unit.max_speed, milli(FOLLOW_CREEP_PERMILLE))?;
+    // A queued unit walks up to the one before it and does not press it.
+    let (press, overlap) = if unit.no_detour {
+        (0, 0)
+    } else {
+        (
+            FOLLOW_CREEP_PERMILLE,
+            u32::from(params.moving_overlap_permille) / 2,
+        )
+    };
+    let creep = mul_toward_zero(unit.max_speed, milli(press))?;
     let ahead = o.velocity.dot(unit.direction).max(SimScalar::ZERO);
-    let allowance = mul_toward_zero(radii, milli(u32::from(params.moving_overlap_permille) / 2))?;
+    let allowance = mul_toward_zero(radii, milli(overlap))?;
     let close = mul_toward_zero((gap + allowance).max(SimScalar::ZERO), FOLLOW_CLOSE_RATE)?;
     let cap = creep.max(ahead + close);
     if cap < *speed {
@@ -1031,6 +1123,7 @@ mod tests {
             group: 0,
             ordinal: 1,
             field_guided: false,
+            to_stand: false,
         }
     }
 
@@ -1055,6 +1148,10 @@ mod tests {
             trap_ticks_left: 0,
             group: 0,
             arrived: false,
+            gives_way: false,
+            off_post: SimVec2::ZERO,
+            hurries: true,
+            queues: false,
         }
     }
 
@@ -1296,13 +1393,94 @@ mod tests {
         Ok(())
     }
 
+    /// The unit, radius 0.375, stops 0.06 from the body before it: with the centres 0.81 apart.
     #[test]
-    fn a_queued_unit_waits_instead_of_detouring() -> TestResult {
+    fn a_queued_unit_walks_up_to_the_body_in_its_way_and_waits() -> TestResult {
         let mut u = unit(at(9000, 15000));
         u.no_detour = true;
-        let enemy = body(2, 1, at(10500, 15000), CleanroomMode::Idle);
         let mut memory = CleanroomMemory::default();
-        assert_eq!(run(&u, &mut memory, &[enemy])?, SteerOutcome::Wait);
+        let mut enemy = |x| {
+            run(
+                &u,
+                &mut memory,
+                &[body(2, 1, at(x, 15000), CleanroomMode::Idle)],
+            )
+        };
+        assert_eq!(
+            enemy(10500)?,
+            SteerOutcome::Move(SimVec2::new(s(165), SimScalar::ZERO)),
+            "room ahead, straight on"
+        );
+        let SteerOutcome::Move(last) = enemy(9900)? else {
+            return Err("a last short step".into());
+        };
+        assert!((last.x - s(90)).abs() < s(1), "only the gap: {last:?}");
+        assert_eq!(enemy(9812)?, SteerOutcome::Wait);
+        // Once it waits, a gap that is not worth a step does not move it.
+        memory.mode = CleanroomMode::Wait;
+        let mut enemy = |x| {
+            run(
+                &u,
+                &mut memory,
+                &[body(2, 1, at(x, 15000), CleanroomMode::Idle)],
+            )
+        };
+        assert_eq!(enemy(9900)?, SteerOutcome::Wait);
+        assert!(matches!(enemy(9950)?, SteerOutcome::Move(_)));
+        Ok(())
+    }
+
+    /// Friends that queue publish the intent to go on; the one behind stands all the same, and of
+    /// two abreast in each other's way the lower id goes on.
+    #[test]
+    fn a_friend_that_stands_in_the_queue_stops_the_next() -> TestResult {
+        let mut u = unit(at(9000, 15000));
+        u.no_detour = true;
+        let queued = |id, x, y, direction| SnapshotBody {
+            intent_direction: direction,
+            want_speed: s(165),
+            queues: true,
+            ..body(id, 0, at(x, y), CleanroomMode::Move)
+        };
+        let ahead = queued(2, 9812, 15000, SimVec2::X_AXIS);
+        let mut memory = CleanroomMemory::default();
+        assert_eq!(run(&u, &mut memory, &[ahead])?, SteerOutcome::Wait);
+        // Abreast, each heading a little towards the other.
+        let inwards = |y: i32| SimVec2::from_i32(4, y).normalize_or_zero();
+        u.direction = inwards(1);
+        let beside = queued(2, 9100, 15780, inwards(-1));
+        assert!(matches!(
+            run(&u, &mut memory, &[beside])?,
+            SteerOutcome::Move(_)
+        ));
+        u.id = EntityId(3);
+        assert_eq!(run(&u, &mut memory, &[beside])?, SteerOutcome::Wait);
+        Ok(())
+    }
+
+    /// A unit on its way to a standing place stops behind a waiting friend it cannot go round.
+    #[test]
+    fn a_unit_that_goes_to_stand_never_shoulders_a_waiting_friend() -> TestResult {
+        let walls = open_walls()?;
+        let mut u = unit(at(9000, 15000));
+        u.field_guided = true;
+        let row: Vec<SnapshotBody> = (0_u32..9)
+            .map(|k| body(2 + k, 0, at(9812, 12000 + 750 * k), CleanroomMode::Wait))
+            .collect();
+        let outcome = |u: &SteerUnit| {
+            let mut memory = CleanroomMemory::default();
+            steer(
+                u,
+                &mut memory,
+                &row,
+                Terrain::walls(&walls),
+                params(),
+                &mut Vec::new(),
+            )
+        };
+        assert!(matches!(outcome(&u)?, SteerOutcome::Move(_)), "it pushes");
+        u.to_stand = true;
+        assert_eq!(outcome(&u)?, SteerOutcome::Wait);
         Ok(())
     }
 
@@ -1358,8 +1536,11 @@ mod tests {
         // The per-id offset of unit 1: 1 · 7 mod 23.
         let offset: u16 = 7;
         assert_eq!(memory.trap.ticks_left, (TRAP_BASE_TICKS << 1) + offset);
-        // While the back-off runs the unit waits.
-        assert_eq!(run(&u, &mut memory, &[])?, SteerOutcome::Wait);
+        // While the back-off runs the unit waits for what stands in its way, and no longer.
+        assert_eq!(run(&u, &mut memory, &[enemy])?, SteerOutcome::Wait);
+        let free = SteerOutcome::Move(scale(SimVec2::X_AXIS, u.want)?);
+        assert_eq!(run(&u, &mut memory, &[])?, free);
+        assert_eq!(memory.trap.ticks_left, 0);
         Ok(())
     }
 
@@ -1381,7 +1562,7 @@ mod tests {
     fn boxed_in_by_hard_bodies_stops_and_counts() -> TestResult {
         let u = unit(at(9000, 15000));
         let walls_of = [
-            body(2, 1, at(9800, 15000), CleanroomMode::Idle),
+            body(2, 1, at(9760, 15000), CleanroomMode::Idle),
             body(3, 1, at(9000, 15800), CleanroomMode::Idle),
             body(4, 1, at(9000, 14200), CleanroomMode::Idle),
             body(5, 1, at(8200, 15000), CleanroomMode::Idle),
@@ -1396,6 +1577,17 @@ mod tests {
             SteerOutcome::Move(SimVec2::ZERO)
         );
         assert_eq!(memory.episode.map(|e| e.boxed_ticks), Some(1));
+        // With the enemy ahead two units off, and no way past it, the unit walks up to it.
+        let mut memory = CleanroomMemory::default();
+        let mut far_off = walls_of;
+        far_off[0].position = at(11_000, 15_000);
+        far_off[4].position = at(11_000, 15_700);
+        far_off[5].position = at(11_000, 14_300);
+        assert_eq!(
+            run(&u, &mut memory, &far_off)?,
+            SteerOutcome::Move(SimVec2::new(u.want, SimScalar::ZERO))
+        );
+        assert_eq!(memory.episode, None);
         Ok(())
     }
 

@@ -235,17 +235,6 @@ fn abandoned(world: &SimWorld, entity: EntityId) -> bool {
     })
 }
 
-/// Whether `world`'s last update walked `entity` to a structure's contact point.
-fn reached_contact(world: &SimWorld, entity: EntityId) -> bool {
-    world.route_outcomes().iter().any(|outcome| {
-        outcome.entity == entity
-            && matches!(
-                outcome.kind,
-                RouteOutcomeKind::ReachedStructureContact { .. }
-            )
-    })
-}
-
 /// How a chase ended.
 #[derive(Debug, PartialEq, Eq)]
 enum Ending {
@@ -469,10 +458,6 @@ fn an_unreachable_unit_target_is_never_chased_to_a_contact_point() -> TestResult
         assert!(
             !struck(&snapshot, ling, attacker, walled),
             "no strike across the cliff"
-        );
-        assert!(
-            !reached_contact(&world, attacker),
-            "the rule skips unit targets"
         );
     }
     Ok(())

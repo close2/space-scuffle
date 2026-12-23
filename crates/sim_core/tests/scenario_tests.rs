@@ -30,8 +30,8 @@ use sim_core::scenario::{
 };
 use sim_map::validation::validate_map;
 use sim_map::{
-    CellFlags, CliffLevel, MapCellSpec, MapDocument, MapFile, MapMetadata, ResourceKind,
-    TerrainKind,
+    CellFlags, CliffLevel, MapCellSpec, MapDocument, MapFile, MapMetadata, PathRequest, RampDir,
+    ResourceKind, TerrainKind,
 };
 use sim_types::UnitOrder;
 use sim_types::{PlayerId, PlayerSlot, ShapeKind, SimScalar, SimVec2, Tick, TickBundle};
@@ -1191,8 +1191,46 @@ fn shipped_maps() -> Vec<(String, MapDocument)> {
         })
         .collect();
     maps.sort_by(|a, b| a.0.cmp(&b.0));
-    assert_eq!(maps.len(), 2, "both shipped maps");
+    assert_eq!(maps.len(), 3, "every shipped map");
     maps
+}
+
+/// Every start of a shipped map has the same number of mineral nodes beside its hall, and the
+/// farthest of them about as far away as another player's: `default_arena` once gave the player a line
+/// 16 cells away and the opponent one 7 cells away, which halved the player's income.
+#[test]
+fn every_shipped_start_mines_as_near_as_the_others() {
+    const BESIDE_THE_HALL: f64 = 10.0;
+    for (name, doc) in shipped_maps() {
+        let lines: Vec<(usize, f64)> = doc
+            .start_locations
+            .iter()
+            .map(|start| {
+                let hall = |cell: u32, side: u8| f64::from(cell) + f64::from(side) / 2.0;
+                let (x, y) = (
+                    hall(start.cell.0, start.footprint.0),
+                    hall(start.cell.1, start.footprint.1),
+                );
+                // A mineral node is two cells wide and named by its west one.
+                let near: Vec<f64> = doc
+                    .resources
+                    .iter()
+                    .filter(|node| node.kind == ResourceKind::Mineral)
+                    .map(|node| {
+                        (f64::from(node.cell.0) + 1.0 - x).hypot(f64::from(node.cell.1) + 0.5 - y)
+                    })
+                    .filter(|distance| *distance < BESIDE_THE_HALL)
+                    .collect();
+                let farthest = near.iter().copied().fold(0.0, f64::max);
+                (near.len(), farthest)
+            })
+            .collect();
+        for &(count, distance) in &lines {
+            assert_eq!(count, lines[0].0, "{name}: {lines:?}");
+            assert!(count >= 8, "{name}: {lines:?}");
+            assert!((distance - lines[0].1).abs() < 2.0, "{name}: {lines:?}");
+        }
+    }
 }
 
 /// Plan `2026-11-19-footprint-flags` WP4 (guard, D-7): start town halls are placed without the
@@ -1248,7 +1286,7 @@ fn every_shipped_start_clears_every_resource_reach() {
             }
         }
     }
-    assert!(checked >= 4, "every start of both maps was checked");
+    assert!(checked >= 6, "every start of every map was checked");
 }
 
 /// Plan `2026-11-19-footprint-flags` WP4: every gas node of every shipped map still takes each
@@ -1333,7 +1371,132 @@ fn every_shipped_resource_footprint_fits() {
         assert_eq!(errors, Vec::new(), "{name}");
         checked += doc.resources.len();
     }
-    assert!(checked >= 20, "every node of both maps was checked");
+    assert!(checked >= 100, "every node of every map was checked");
+}
+
+/// The shipped map made for a fair match of two (`tools/maps/sunken_quarry.py`).
+fn skirmish_map() -> MapDocument {
+    MapFile::load(&resolve_path("../../assets/maps/sunken_quarry.scmap.ron"))
+        .expect("the map loads")
+        .decode()
+        .expect("the map decodes")
+}
+
+/// Half a turn about its middle gives the skirmish map again, with the two players swapped.
+#[test]
+fn the_skirmish_map_is_the_same_from_both_starts() {
+    let doc = skirmish_map();
+    let turned = |(x, y): (u32, u32), (width, height): (u32, u32)| {
+        (doc.width - x - width, doc.height - y - height)
+    };
+    let opposite = |ramp: RampDir| match ramp {
+        RampDir::North => RampDir::South,
+        RampDir::South => RampDir::North,
+        RampDir::East => RampDir::West,
+        RampDir::West => RampDir::East,
+        diagonal => diagonal,
+    };
+    for y in 0..doc.height {
+        for x in 0..doc.width {
+            let (tx, ty) = turned((x, y), (1, 1));
+            let mut there = doc.cell(tx, ty).expect("on the map").clone();
+            there.ramp = there.ramp.map(opposite);
+            assert_eq!(doc.cell(x, y), Some(&there), "({x}, {y})");
+        }
+    }
+    // Slot 1's nodes come in the order of slot 0's, so no list order favours a side.
+    let (own, others) = doc.resources.split_at(doc.resources.len() / 2);
+    assert_eq!(own.len(), others.len());
+    for (one, other) in own.iter().zip(others) {
+        let width = match one.kind {
+            ResourceKind::Mineral => 2,
+            ResourceKind::Gas => 1,
+        };
+        assert_eq!(
+            (one.kind, one.amount, turned(one.cell, (width, 1))),
+            (other.kind, other.amount, other.cell)
+        );
+    }
+    let starts: &[_; 2] = doc.start_locations[..].try_into().expect("two starts");
+    let [one, other] = starts;
+    assert_eq!((one.player_slot, other.player_slot), (0, 1));
+    assert_eq!(turned(one.cell, (5, 5)), other.cell);
+    let towers: &[_; 2] = doc.watchtowers[..].try_into().expect("two watchtowers");
+    let [one, other] = towers;
+    assert_eq!(turned(one.cell, (1, 1)), other.cell);
+}
+
+/// Every resource field of the skirmish map has a place for every town hall within reach of its
+/// nodes, and the smallest and the largest ground body can walk from each such place to every
+/// other.
+#[test]
+fn every_field_of_the_skirmish_map_takes_a_base_that_every_body_can_reach() {
+    /// Eight mineral nodes and two gas nodes, one after the other in the file.
+    const FIELD_NODES: usize = 10;
+    let doc = skirmish_map();
+    let map = doc.to_game_map().expect("the map converts");
+    let mut world = sim_fixtures::world(map, 1);
+    let halls: Vec<_> = world
+        .catalog
+        .archetypes()
+        .filter(|arch| arch.capabilities.is_resource_dropoff)
+        .filter_map(|arch| Some((arch.unit_type_id, arch.shape.footprint()?)))
+        .collect();
+    let nodes: Vec<SimVec2> = world.map.resources().iter().map(|node| node.pos).collect();
+    let mut places = Vec::new();
+    for field in nodes.chunks(FIELD_NODES) {
+        for &(hall, (width, height)) in &halls {
+            let place = (0..doc.height)
+                .flat_map(|y| (0..doc.width).map(move |x| (x, y)))
+                .map(|(x, y)| {
+                    let centre = SimVec2::new(
+                        SimScalar::from_num(x)
+                            + SimScalar::from_num(width) / SimScalar::from_i32(2),
+                        SimScalar::from_num(y)
+                            + SimScalar::from_num(height) / SimScalar::from_i32(2),
+                    );
+                    ((x, y), centre)
+                })
+                .find(|&((x, y), centre)| {
+                    field
+                        .iter()
+                        .all(|node| node.distance(centre) < SimScalar::from_i32(9))
+                        && world.preview_site(PlayerId(0), hall, x, y).is_ok()
+                });
+            let (_, centre) = place.expect("a town hall fits beside the field");
+            if !places.contains(&centre) {
+                places.push(centre);
+            }
+        }
+    }
+    assert!(
+        places.len() >= nodes.len() / FIELD_NODES,
+        "a place a field, and a town hall to ask for"
+    );
+    let radii: Vec<SimScalar> = world
+        .catalog
+        .archetypes()
+        .filter(|arch| arch.shape.footprint().is_none())
+        .filter(|arch| arch.default_locomotion.mover_type == sim_types::MoverType::Ground)
+        .map(|arch| arch.collision_radius)
+        .collect();
+    let (small, large) = (radii.iter().min().expect("units"), radii.iter().max());
+    for radius in [*small, *large.expect("units")] {
+        for &start in &places {
+            for &goal in places.iter().filter(|goal| **goal != start) {
+                let request = PathRequest {
+                    start,
+                    goal,
+                    radius,
+                };
+                let path = world.pathfinder.find_path(&world.map, &request);
+                assert!(
+                    path.is_ok(),
+                    "{start:?} to {goal:?} at {radius:?}: {path:?}"
+                );
+            }
+        }
+    }
 }
 
 /// The structures a golden replay fixture spawns before it starts.

@@ -1,15 +1,15 @@
 //! # Integration Test: Friendly Push Priority vs. Hold Position & Enemy Hard-Blocking
 //!
 //! Verifies:
-//! 1. Moving friendly unit pushes an Idle friendly unit aside laterally.
+//! 1. A rear mover never shoves an engaged friend of its own priority, and a heavier unit of a
+//!    higher one gets past an attacking line.
 //! 2. Friendly unit on `HoldPosition` acts as an immovable obstacle.
 //! 3. Enemy unit hard-blocks with reciprocal rigid collision.
 //! 4. A unit turning in place before it moves (`turn_before_move`, plan
 //!    `2026-11-05-turn-before-move`) is pushed like a standing unit, and the push neither waits
 //!    for its facing nor changes its heading.
 //! 5. A push is not gated by facing: an idle `turn_before_move` unit is displaced sideways.
-//! 6. A wind-up whose target was killed does not anchor its unit on the next tick under the
-//!    legacy pipeline (plan `2026-11-25-wind-up-and-hold-facing` A-6, B-207): the swing has
+//! 6. A wind-up whose target was killed does not anchor its unit on the next tick (plan `2026-11-25-wind-up-and-hold-facing` A-6, B-207): the swing has
 //!    ended before the movement phase, so a moving friend pushes the unit like an idle one.
 //!
 //! Tests 4 and 5 use scratch archetypes written in this file, so a rebalance of the shipped
@@ -24,10 +24,11 @@
 )]
 
 use sim_core::catalog::UnitCatalog;
-use sim_core::{compute_push_displacement, PushEntityParams, SimWorld};
+use sim_core::SimWorld;
 use sim_map::{CliffLevel, GameMap, MapCell};
 use sim_types::{
     EntityId, PlayerCommand, PlayerId, SimAngle, SimScalar, SimVec2, Tick, TickBundle, UnitOrder,
+    UnitTypeId,
 };
 
 /// The scratch unit that turns before it moves: push priority 10, 20.16° per tick.
@@ -174,69 +175,6 @@ fn a_push_is_not_gated_by_facing() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[test]
-fn test_idle_friendly_displaced_laterally() {
-    let default_cell = MapCell::default_ground(CliffLevel(0));
-    let map = GameMap::new(64, 64, default_cell).expect("valid map");
-    let mut world = sim_fixtures::world(map, 0x1111_2222);
-    // The legacy form of this test (plan `2026-11-20-contact-solver` §8.1: restated for the solver
-    // in `solver_pipeline_tests.rs`); it runs the legacy pipeline until WP7 deletes it.
-    let rules = world.catalog.movement_rules();
-    world.catalog.set_movement_rules(
-        rules
-            .with_contact(sim_core::catalog::ContactRules {
-                pipeline: sim_core::catalog::MovementPipeline::Legacy,
-                ..rules.contact()
-            })
-            .expect("invariant: the shipped contact rules are valid"),
-    );
-
-    let player = PlayerId(0);
-    let pulse_bot_id = world
-        .catalog
-        .id_by_slug("pulse_bot")
-        .expect("pulse_bot in catalog");
-    let marine_a = world
-        .spawn_unit(
-            pulse_bot_id,
-            player,
-            SimVec2::new(SimScalar::from_num(10), SimScalar::from_num(10)),
-        )
-        .expect("spawn marine a");
-    let marine_b = world
-        .spawn_unit(
-            pulse_bot_id,
-            player,
-            SimVec2::new(SimScalar::from_num(10.5), SimScalar::from_num(10)),
-        )
-        .expect("spawn marine b (idle)");
-
-    // Marine A orders Move to (20.0, 10.0) (heading East)
-    let move_cmd = PlayerCommand {
-        player_id: player,
-        entities: vec![marine_a],
-        order: UnitOrder::Move {
-            target: SimVec2::new(SimScalar::from_num(20), SimScalar::from_num(10)),
-        },
-        queue: false,
-    };
-    let bundle = TickBundle {
-        tick: Tick(0),
-        commands: vec![move_cmd],
-        state_checksum: None,
-    };
-
-    world.step(&bundle);
-
-    let ent_b = world.entities.get(&marine_b).expect("marine b exists");
-    // Idle Marine B must have been displaced laterally along Y (orthogonal to East movement)
-    assert_ne!(
-        ent_b.position.y,
-        SimScalar::from_num(10),
-        "Idle friendly unit must yield laterally when pushed by moving ally"
-    );
-}
-
-#[test]
 fn test_hold_position_friendly_hard_blocks() {
     let default_cell = MapCell::default_ground(CliffLevel(0));
     let map = GameMap::new(64, 64, default_cell).expect("valid map");
@@ -361,191 +299,11 @@ fn test_enemy_unit_hard_collision_reciprocal() {
     );
 }
 
-#[test]
-fn test_pure_displacement_math() -> Result<(), Box<dyn std::error::Error>> {
-    let pos_a = SimVec2::new(SimScalar::from_num(10), SimScalar::from_num(10));
-    let vel_a = SimVec2::new(SimScalar::from_num(1), SimScalar::ZERO);
-    let pos_b = SimVec2::new(SimScalar::from_num(10.5), SimScalar::from_num(10));
-    let vel_b = SimVec2::ZERO;
-
-    let a = PushEntityParams {
-        id: EntityId(1),
-        pos: pos_a,
-        vel: vel_a,
-        owner: PlayerId(0),
-        push_priority: 10,
-        cannot_be_pushed: false,
-        idle: true,
-        is_holding: false,
-    };
-    let b = PushEntityParams {
-        id: EntityId(2),
-        pos: pos_b,
-        vel: vel_b,
-        owner: PlayerId(0),
-        push_priority: 10,
-        cannot_be_pushed: false,
-        idle: true,
-        is_holding: false,
-    };
-
-    // Moving friendly collides with Idle friendly:
-    let (d_a, d_b) =
-        compute_push_displacement(a, b, SimScalar::from_num(0.5), SimScalar::from_num(0.8))?;
-
-    assert_eq!(
-        d_a,
-        SimVec2::ZERO,
-        "Moving ally keeps full forward translation"
-    );
-    assert_ne!(
-        d_b.y,
-        SimScalar::ZERO,
-        "Idle ally must be displaced sideways"
-    );
-    Ok(())
-}
-
-/// The push table of plan `2026-11-09-friendly-blocking` D-4, one test per row: how a friendly
-/// body `b` standing in the way of a mover `a` heading +x is corrected on contact.
-mod push_table {
-    use super::*;
-    use sim_core::steering::SteeringObstacle;
-
-    /// A body of player `owner` at (`x`, 10) with velocity `vx` along x.
-    fn body(id: u32, x: f32, vx: f32, owner: u8) -> PushEntityParams {
-        PushEntityParams {
-            id: EntityId(id),
-            pos: SimVec2::new(SimScalar::from_num(x), SimScalar::from_num(10)),
-            vel: SimVec2::new(SimScalar::from_num(vx), SimScalar::ZERO),
-            owner: PlayerId(owner),
-            push_priority: 10,
-            cannot_be_pushed: false,
-            is_holding: false,
-            idle: true,
-        }
-    }
-
-    /// The corrections of `a` and `b`, 0.5 apart with combined radius 0.8.
-    fn contact(
-        a: PushEntityParams,
-        b: PushEntityParams,
-    ) -> Result<(SimVec2, SimVec2), Box<dyn std::error::Error>> {
-        Ok(compute_push_displacement(
-            a,
-            b,
-            SimScalar::from_num(0.5),
-            SimScalar::from_num(0.8),
-        )?)
-    }
-
-    /// Row 1: a body holding position, immobile or unpushable is never pushed.
-    #[test]
-    fn a_holding_body_is_never_pushed() -> Result<(), Box<dyn std::error::Error>> {
-        let mut held = body(2, 10.5, 0.0, 0);
-        held.is_holding = true;
-        held.cannot_be_pushed = true;
-        let (d_a, d_b) = contact(body(1, 10.0, 0.1, 0), held)?;
-        assert_eq!(d_b, SimVec2::ZERO);
-        assert!(
-            d_a.x < SimScalar::ZERO,
-            "the mover takes the whole correction"
-        );
-        Ok(())
-    }
-
-    /// Row 2: a firing body (anchored in combat) is never pushed by a friend.
-    #[test]
-    fn a_firing_body_is_never_pushed_by_a_friend() -> Result<(), Box<dyn std::error::Error>> {
-        let mut firing = body(2, 10.5, 0.0, 0);
-        firing.cannot_be_pushed = true;
-        let (d_a, d_b) = contact(body(1, 10.0, 0.1, 0), firing)?;
-        assert_eq!(d_b, SimVec2::ZERO);
-        assert_ne!(d_a, SimVec2::ZERO);
-        Ok(())
-    }
-
-    /// Row 3: an idle standing body is pushed sideways out of the lane by a mover of no lower
-    /// priority, and a mover of lower priority gives way to it instead.
-    #[test]
-    fn an_idle_standing_body_steps_aside_for_equal_or_higher_priority(
-    ) -> Result<(), Box<dyn std::error::Error>> {
-        let (d_a, d_b) = contact(body(1, 10.0, 0.1, 0), body(2, 10.5, 0.0, 0))?;
-        assert_eq!(d_a, SimVec2::ZERO);
-        assert_ne!(d_b.y, SimScalar::ZERO, "pushed sideways");
-        let mut weaker = body(1, 10.0, 0.1, 0);
-        weaker.push_priority = 9;
-        let (d_a, d_b) = contact(weaker, body(2, 10.5, 0.0, 0))?;
-        assert_eq!(d_b, SimVec2::ZERO);
-        assert!(d_a.x < SimScalar::ZERO, "the weaker mover gives way");
-        Ok(())
-    }
-
-    /// Row 4a: two moving friends separate evenly along the line of centres.
-    #[test]
-    fn moving_friends_separate_evenly() -> Result<(), Box<dyn std::error::Error>> {
-        let (d_a, d_b) = contact(body(1, 10.0, 0.1, 0), body(2, 10.5, 0.05, 0))?;
-        assert_eq!(d_a, -d_b);
-        assert_eq!((d_a.y, d_b.y), (SimScalar::ZERO, SimScalar::ZERO));
-        assert!(d_a.x < SimScalar::ZERO);
-        Ok(())
-    }
-
-    /// Row 4b: a body standing still under an order is waiting for room, not idle: it is not
-    /// pushed aside, and the two separate evenly as moving friends do.
-    #[test]
-    fn a_waiting_body_is_not_pushed_aside() -> Result<(), Box<dyn std::error::Error>> {
-        let mut waiting = body(2, 10.5, 0.0, 0);
-        waiting.idle = false;
-        let (d_a, d_b) = contact(body(1, 10.0, 0.1, 0), waiting)?;
-        assert_eq!(d_a, -d_b);
-        assert_eq!(d_b.y, SimScalar::ZERO, "no sideways shove");
-        // Steering agrees: a waiting body does not step aside, an idle one does.
-        let pos = SimVec2::new(SimScalar::from_num(10.5), SimScalar::from_num(10));
-        let idle = SteeringObstacle::new(EntityId(2), pos, SimScalar::HALF, SimVec2::ZERO);
-        assert!(idle.yields_to(PlayerId(0), 10));
-        let ordered = SteeringObstacle {
-            idle: false,
-            ..idle
-        };
-        assert!(!ordered.yields_to(PlayerId(0), 10));
-        Ok(())
-    }
-
-    /// Enemies never push each other: they separate evenly, without a sideways shove, however
-    /// they move.
-    #[test]
-    fn enemies_never_push() -> Result<(), Box<dyn std::error::Error>> {
-        for vb in [0.0, 0.05] {
-            let (d_a, d_b) = contact(body(1, 10.0, 0.1, 0), body(2, 10.5, vb, 1))?;
-            assert_eq!(d_a, -d_b);
-            assert_eq!((d_a.y, d_b.y), (SimScalar::ZERO, SimScalar::ZERO));
-        }
-        let pos = SimVec2::new(SimScalar::from_num(10.5), SimScalar::from_num(10));
-        let enemy = SteeringObstacle {
-            owner: PlayerId(1),
-            ..SteeringObstacle::new(EntityId(2), pos, SimScalar::HALF, SimVec2::ZERO)
-        };
-        assert!(!enemy.yields_to(PlayerId(0), u8::MAX));
-        Ok(())
-    }
-}
-
-/// The lateral position, after one tick, of an idle friend beside a unit walking east, under the
-/// legacy pipeline; with `stale_swing` the friend is in a wind-up against an enemy killed and
+/// The position, after one tick, of an idle friend overlapped by a unit walking east; with `stale_swing` the friend is in a wind-up against an enemy killed and
 /// reaped on the tick before (plan `2026-11-25-wind-up-and-hold-facing` A-6).
-fn pushed_friend_y(stale_swing: bool) -> SimScalar {
+fn pushed_friend_at(stale_swing: bool) -> SimVec2 {
     let map = GameMap::new(64, 64, MapCell::default_ground(CliffLevel(0))).expect("valid map");
     let mut world = sim_fixtures::world(map, 0x1111_2222);
-    let rules = world.catalog.movement_rules();
-    world.catalog.set_movement_rules(
-        rules
-            .with_contact(sim_core::catalog::ContactRules {
-                pipeline: sim_core::catalog::MovementPipeline::Legacy,
-                ..rules.contact()
-            })
-            .expect("invariant: the shipped contact rules are valid"),
-    );
     let kind = world
         .catalog
         .archetypes()
@@ -589,31 +347,30 @@ fn pushed_friend_y(stale_swing: bool) -> SimScalar {
         commands: vec![move_command(walker, 20, 10)],
         state_checksum: None,
     });
-    world.entities[&friend].position.y
+    world.entities[&friend].position
 }
 
-/// A-6 of plan `2026-11-25-wind-up-and-hold-facing` (D-1, B-207): under the legacy pipeline a
+/// A-6 of plan `2026-11-25-wind-up-and-hold-facing` (D-1, B-207): a
 /// unit whose wind-up target was killed on the tick before is not anchored by its swing: a
 /// moving friend displaces it exactly as it displaces a unit that never started the swing.
 #[test]
-fn a_lost_swing_does_not_anchor_its_unit_under_the_legacy_pipeline() {
-    let control = pushed_friend_y(false);
+fn a_lost_swing_does_not_anchor_its_unit() {
+    let control = pushed_friend_at(false);
     assert_ne!(
         control,
-        SimScalar::from_num(10),
+        SimVec2::new(SimScalar::from_num(10.5), SimScalar::from_num(10)),
         "premise: an idle friend is pushed aside"
     );
-    assert_eq!(pushed_friend_y(true), control);
+    assert_eq!(pushed_friend_at(true), control);
 }
 
-#[test]
-fn horizon_firm_equal_priority_firing_line_and_higher_priority_breakthrough() {
-    let map = GameMap::new(64, 64, MapCell::default_ground(CliffLevel(0))).expect("valid map");
-    let mut world = sim_fixtures::horizon_world(map, 0x2026_1128);
-    assert_eq!(
-        world.catalog.movement_rules().contact().pipeline,
-        sim_core::catalog::MovementPipeline::Horizon
-    );
+/// A flat world, the smallest-id ranged ground shooter and a large ground unit of its catalog, both
+/// with life enough to outlast the scene.
+fn firing_line_world(
+    seed: u64,
+) -> Result<(SimWorld, UnitTypeId, UnitTypeId), Box<dyn std::error::Error>> {
+    let map = GameMap::new(64, 64, MapCell::default_ground(CliffLevel(0)))?;
+    let mut world = sim_fixtures::world(map, seed);
     let shooter_type = world
         .catalog
         .archetypes()
@@ -637,13 +394,21 @@ fn horizon_firm_equal_priority_firing_line_and_higher_priority_breakthrough() {
         })
         .expect("large ground unit in catalog")
         .unit_type_id;
-    let at = |x: f32, y: f32| SimVec2::new(SimScalar::from_num(x), SimScalar::from_num(y));
-
     for ty in [shooter_type, heavy_type] {
-        world.catalog.get_mut(ty).expect("type").max_hp = SimScalar::from_num(5000);
+        world.catalog.get_mut(ty)?.max_hp = SimScalar::from_num(5000);
     }
+    Ok((world, shooter_type, heavy_type))
+}
 
-    // 1. Shipped equal-priority (`10 == 10`) firing line: rear movers wrap without shoving front shooter.
+/// A point, world units.
+fn at(x: f32, y: f32) -> SimVec2 {
+    SimVec2::new(SimScalar::from_num(x), SimScalar::from_num(y))
+}
+
+/// A rear attacker of the shipped, equal priority wraps round an engaged friend without shoving it.
+#[test]
+fn a_rear_attacker_never_shoves_an_engaged_friend() -> Result<(), Box<dyn std::error::Error>> {
+    let (mut world, shooter_type, heavy_type) = firing_line_world(0x2026_1128)?;
     let target = world
         .spawn_unit(heavy_type, PlayerId(1), at(18.0, 20.0))
         .expect("target");
@@ -699,39 +464,38 @@ fn horizon_firm_equal_priority_firing_line_and_higher_priority_breakthrough() {
         world.entities[&front_shooter].position, engaged_pos,
         "equal-priority rear mover never shoves engaged front shooter"
     );
+    Ok(())
+}
 
-    // 2. Authoring `push_priority: 20` on `heavy_type` allows it to plow straight through an
-    //    actively attacking `push_priority: 10` line while `HoldPosition` still blocks `20`!
-    let map2 = GameMap::new(64, 64, MapCell::default_ground(CliffLevel(0))).expect("valid map");
-    let mut world2 = sim_fixtures::horizon_world(map2, 0x2026_1129);
-    for ty in [shooter_type, heavy_type] {
-        world2.catalog.get_mut(ty).expect("type").max_hp = SimScalar::from_num(9000);
-    }
-    world2
+/// A heavy unit of push priority 20 gets past a line of attacking friends of priority 10.
+#[test]
+fn a_higher_push_priority_gets_past_an_attacking_line() -> Result<(), Box<dyn std::error::Error>> {
+    let (mut world, shooter_type, heavy_type) = firing_line_world(0x2026_1129)?;
+    world
         .catalog
         .get_mut(heavy_type)
         .expect("heavy ground unit")
         .push_priority = 20;
-    let enemy2 = world2
+    let enemy2 = world
         .spawn_unit(heavy_type, PlayerId(1), at(22.0, 20.0))
         .expect("enemy");
-    world2.entities.get_mut(&enemy2).expect("enemy").hp = SimScalar::from_num(9000);
+    world.entities.get_mut(&enemy2).expect("enemy").hp = SimScalar::from_num(9000);
     let mut line = Vec::new();
     for k in -2_i16..=2 {
-        let s_id = world2
+        let s_id = world
             .spawn_unit(
                 shooter_type,
                 PlayerId(0),
                 at(16.5, 20.0 + f32::from(k) * 0.8),
             )
             .expect("line shooter");
-        world2.entities.get_mut(&s_id).expect("line shooter").hp = SimScalar::from_num(5000);
+        world.entities.get_mut(&s_id).expect("line shooter").hp = SimScalar::from_num(5000);
         line.push(s_id);
     }
-    let heavy = world2
+    let heavy = world
         .spawn_unit(heavy_type, PlayerId(0), at(13.5, 20.0))
         .expect("heavy");
-    world2.entities.get_mut(&heavy).expect("heavy").hp = SimScalar::from_num(5000);
+    world.entities.get_mut(&heavy).expect("heavy").hp = SimScalar::from_num(5000);
     let mut cmds = vec![
         PlayerCommand {
             player_id: PlayerId(1),
@@ -750,20 +514,21 @@ fn horizon_firm_equal_priority_firing_line_and_higher_priority_breakthrough() {
         move_command(heavy, 19, 20),
     ];
     for t in 0..55 {
-        world2.step(&TickBundle {
+        world.step(&TickBundle {
             tick: Tick(t),
             commands: std::mem::take(&mut cmds),
             state_checksum: None,
         });
         assert!(
-            world2.diagnostics().is_empty(),
+            world.diagnostics().is_empty(),
             "unexpected diagnostics: {:?}",
-            world2.diagnostics()
+            world.diagnostics()
         );
     }
     assert!(
-        world2.entities[&heavy].position.x > SimScalar::from_num(17.8),
+        world.entities[&heavy].position.x > SimScalar::from_num(17.8),
         "push_priority 20 heavy plowed past attacking push_priority 10 line: {:?}",
-        world2.entities[&heavy].position
+        world.entities[&heavy].position
     );
+    Ok(())
 }

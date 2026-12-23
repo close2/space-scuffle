@@ -36,6 +36,7 @@
 //! authored in degrees per tick and read back from the catalog in binary units per tick.
 
 use sim_core::catalog::UnitCatalog;
+use sim_core::movement::cleanroom::orders::TRAVEL_STOP;
 use sim_core::{step_entity_weapon, Mandate, SimWorld, WeaponPhase, WeaponTarget};
 use sim_map::{CliffLevel, GameMap, MapCell};
 use sim_types::{
@@ -645,24 +646,27 @@ fn a_turn_before_move_unit_turns_before_it_chases_a_target_behind_it() -> TestRe
 
 #[test]
 fn turning_in_place_neither_finishes_nor_shortens_the_order() -> TestResult {
-    // A goal 0.1 behind lies within one step, so an unflagged unit would arrive on tick 1.
+    // A goal 0.1 behind lies within one step, so an unflagged unit would arrive on tick 1. This one
+    // turns for 8 ticks with its order kept, steps on tick 9 and ends the order on tick 10.
     let mut bench = Bench::new(PIVOT, 40, 40)?;
     let start = bench.position()?;
     let goal = start - SimVec2::new(SimScalar::from_num(0.1), SimScalar::ZERO);
     let order = UnitOrder::Move { target: goal };
-    let mut arrived = None;
-    for tick in 1..=12_u32 {
+    for tick in 1..=8_u32 {
         bench.step((tick == 1).then(|| (bench.shooter, order.clone())));
-        if bench.position()? == goal {
-            arrived = Some(tick);
-            assert_eq!(bench.heading()?, facing(start, goal), "it faces the goal");
-            assert_eq!(bench.front_order()?, None, "arriving ends the order");
-            break;
-        }
-        assert_eq!(bench.position()?, start, "tick {tick}");
+        assert_eq!(bench.position()?, start, "tick {tick} turns in place");
         assert_eq!(bench.front_order()?, Some(order.clone()), "tick {tick}");
     }
-    assert_eq!(arrived, Some(9));
+    bench.step(None);
+    let arrived = bench.position()?;
+    assert_eq!(bench.heading()?, facing(start, goal), "it faces the goal");
+    assert!(
+        arrived.x < start.x && arrived.distance(goal) <= TRAVEL_STOP,
+        "tick 9 steps to its goal: {arrived:?}"
+    );
+    bench.step(None);
+    assert_eq!(bench.position()?, arrived, "it rests where it arrived");
+    assert_eq!(bench.front_order()?, None, "arriving ends the order");
     Ok(())
 }
 

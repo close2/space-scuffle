@@ -39,8 +39,8 @@ use crate::transport::TransportAdmissionError;
 use crate::{Entity, SimWorld, UnitArchetype};
 use sim_map::{CellFlags, PlacedFootprint, PlacedStructure};
 use sim_types::{
-    AnimState, EntityId, PlayerCommand, PlayerId, PlayerSlot, ResourceNodeId, SimScalar, SimVec2,
-    Tick, UnitOrder,
+    AnimState, BuildSite, EntityId, PlayerCommand, PlayerId, PlayerSlot, ResourceNodeId, SimScalar,
+    SimVec2, Tick, UnitOrder,
 };
 use thiserror::Error;
 
@@ -144,17 +144,17 @@ pub enum GameCommandError {
     /// The entity is no carrier, or cannot carry what was asked.
     #[error("{0:?} cannot carry this")]
     NotACarrier(EntityId),
-    /// The passengers would not fit: too few free slots, or, when the slots fit, too few free
-    /// places under the carrier's passenger count (`max_cargo_count`; plan
-    /// `2026-12-07-transport-unload-cadence` D-2), in which case `free` and `needed` count
-    /// passengers.
+    /// Not one passenger would fit (a `Load` for more than fits takes those that do): too few
+    /// free slots, or, when the slots fit, too few free places under the carrier's passenger
+    /// count (`max_cargo_count`; plan `2026-12-07-transport-unload-cadence` D-2), in which case
+    /// `free` and `needed` count passengers.
     #[error("{carrier:?} has {free} free slots, {needed} are needed")]
     CarrierFull {
         /// Requested carrier.
         carrier: EntityId,
         /// Slots (or passenger places) still free.
         free: u32,
-        /// Slots (or passengers) the selection needs.
+        /// Slots (or passengers) all of the selection needs.
         needed: u32,
     },
     /// A passenger is larger than the carrier takes (5.0.14 `MaxCargoSize`; plan
@@ -193,7 +193,8 @@ pub enum GameCommandError {
     /// The carrier holds nobody to unload.
     #[error("no selected carrier holds passengers")]
     NothingToUnload,
-    /// Nothing selected is a completed structure that trains units, so nothing can rally.
+    /// Nothing selected is a structure, finished or under construction, that has a rally, so
+    /// nothing can rally.
     #[error("no selected structure can set a rally")]
     NoCapableProducer,
     /// A rally point must lie on the map (world units).
@@ -366,6 +367,8 @@ pub struct TaskEvent {
     pub owner: PlayerId,
     /// What happened.
     pub kind: TaskEventKind,
+    /// The building order this event ended without a building, if it ended one.
+    pub build: Option<BuildSite>,
 }
 
 /// Retained buffers and derived output of the task phase; excluded from checksums.
@@ -643,23 +646,39 @@ impl SimWorld {
         Ok(slot)
     }
 
-    /// The selected unit nearest `site` whose archetype `capable` accepts; lowest ID on a tie.
+    /// The selected unit whose archetype `capable` accepts to work at `site`: first one that
+    /// already raises `foundation`, if the order is about one, then one with no building to raise
+    /// or to start, then one that has; the nearest among equals, lowest ID on a tie. So a second
+    /// building ordered with the same workers selected is not started by the builder of the first.
     pub(crate) fn nearest_recipient(
         &self,
         recipients: &[EntityId],
         site: Footprint,
+        foundation: Option<EntityId>,
         capable: impl Fn(&UnitArchetype) -> bool,
     ) -> Option<EntityId> {
+        let engagement = |entity: &Entity| {
+            if foundation.is_some() && entity.foundation_in_hand() == foundation {
+                0_u8
+            } else if entity.has_building_ordered() {
+                2
+            } else {
+                1
+            }
+        };
         recipients
             .iter()
             .filter_map(|&id| {
                 let entity = self.entities.get(&id)?;
                 let arch = self.catalog.get(entity.unit_type_id).ok()?;
-                (capable(arch) && entity.settled_stance_goes_to_work(arch))
-                    .then_some((site.gap(entity.position)?, id))
+                (capable(arch) && entity.settled_stance_goes_to_work(arch)).then_some((
+                    engagement(entity),
+                    site.gap(entity.position)?,
+                    id,
+                ))
             })
             .min()
-            .map(|(_, id)| id)
+            .map(|(_, _, id)| id)
     }
 
     /// Gives `id` an admitted task order.
@@ -682,6 +701,38 @@ impl SimWorld {
             }
             .into()),
         }
+    }
+
+    /// Gives `id` an admitted order of worker's work: `Build`, `Construct`, `Harvest` or
+    /// `ReturnCargo`. A builder raising a foundation finishes it first: the order takes the place
+    /// of what was queued behind the construction, not of the construction itself, which would
+    /// stand unfinished with its builder beside it. `Stop`, `Move` and every other order still
+    /// call the builder away at once.
+    pub(crate) fn commit_work_order(
+        &mut self,
+        id: EntityId,
+        order: UnitOrder,
+        queue: bool,
+    ) -> Result<(), GameCommandError> {
+        let in_hand = self
+            .entities
+            .get(&id)
+            .and_then(Entity::foundation_in_hand)
+            .filter(|foundation| {
+                self.entities
+                    .get(foundation)
+                    .is_some_and(|site| site.is_alive() && site.construction.is_some())
+            });
+        let Some(foundation) = in_hand.filter(|_| !queue) else {
+            return self.commit_task_order(id, order, queue);
+        };
+        if let Some(builder) = self.entities.get_mut(&id) {
+            builder.order_queue.truncate(1);
+        }
+        if order == (UnitOrder::Construct { foundation }) {
+            return Ok(());
+        }
+        self.commit_task_order(id, order, true)
     }
 
     /// Phase 2b: every unit whose front order is a task acts on it.
@@ -862,7 +913,6 @@ impl SimWorld {
             actor.task.goal = None;
             actor.task.legs = 0;
             actor.velocity = SimVec2::ZERO;
-            actor.current_funnel_waypoints.clear();
         }
     }
 
@@ -871,7 +921,6 @@ impl SimWorld {
         if let Some(actor) = self.entities.get_mut(&id) {
             actor.task.goal = Some(goal);
             actor.task.legs = actor.task.legs.saturating_add(1);
-            actor.current_funnel_waypoints.clear();
             actor.movement.restart();
         }
     }
@@ -914,14 +963,13 @@ impl SimWorld {
         let Some(actor) = self.entities.get_mut(&id) else {
             return;
         };
-        actor.order_queue.pop_front();
+        let ended = actor.order_queue.pop_front();
         actor.abandon_task_leg();
         actor.velocity = SimVec2::ZERO;
-        actor.current_funnel_waypoints.clear();
         actor.movement.restart();
         actor.current_anim = AnimState::Idle;
         if let Some(kind) = kind {
-            self.report_task_event(id, kind);
+            self.raise_task_event(id, kind, ended.as_ref().and_then(BuildSite::of_order));
         }
     }
 
@@ -933,7 +981,6 @@ impl SimWorld {
         if let Some(actor) = self.entities.get_mut(&id) {
             actor.order_queue.pop_front();
             actor.abandon_task_leg();
-            actor.current_funnel_waypoints.clear();
             actor.movement.restart();
         }
     }
@@ -941,6 +988,11 @@ impl SimWorld {
     /// Raises a [`TaskEvent`] of `kind` for `id` on this tick, without touching its orders; a
     /// unit that no longer exists raises nothing.
     pub(crate) fn report_task_event(&mut self, id: EntityId, kind: TaskEventKind) {
+        self.raise_task_event(id, kind, None);
+    }
+
+    /// [`Self::report_task_event`], naming the building order the event ended.
+    fn raise_task_event(&mut self, id: EntityId, kind: TaskEventKind, build: Option<BuildSite>) {
         let Some(owner) = self.entities.get(&id).map(|actor| actor.owner) else {
             return;
         };
@@ -949,6 +1001,7 @@ impl SimWorld {
             entity: id,
             owner,
             kind,
+            build,
         });
     }
 
@@ -964,7 +1017,6 @@ impl SimWorld {
             actor.order_queue.pop_front();
             actor.order_queue.push_front(order);
             actor.abandon_task_leg();
-            actor.current_funnel_waypoints.clear();
             actor.movement.restart();
         }
     }

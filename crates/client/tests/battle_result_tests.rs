@@ -26,13 +26,13 @@
     clippy::too_many_lines
 )]
 
-use bevy::input::mouse::MouseButtonInput;
 use bevy::input::ButtonState;
 use bevy::prelude::*;
 use bevy_egui::egui;
 use client::battle_hud::actions::HudIntent;
 use client::battle_hud::card::{CardAction, CardPage, CommandCard};
 use client::battle_hud::feed::BattleFeed;
+use client::battle_hud::match_notices::MatchNotices;
 use client::battle_hud::model::HudModel;
 use client::battle_hud::panels::MAX_SIMULATION_SPEED;
 use client::battle_hud::placement::{PlacementGhost, PlacementPreview};
@@ -47,9 +47,10 @@ use client::input_bindings::{CONTROL_GROUP_KEYS, HOLD_POSITION_KEY, STOP_KEY};
 use client::input_policy::{InputOwnership, UiGeometry};
 use client::runtime_battle::{BattleDefinition, BattleInitialOrder, SKIRMISH_SCENARIO};
 use client::{ClientMode, LabState};
+use sim_core::catalog::{MatchRules, StalemateRule};
 use sim_types::{
-    EntityId, MatchResult, PlayerId, PlayerSlot, SimScalar, Tick, UnitOrder, UnitTypeId,
-    VisibilityState,
+    EntityId, ForceView, MatchResult, PlayerId, PlayerSlot, ShapeKind, SimScalar, Tick, UnitOrder,
+    UnitTypeId, VisibilityState,
 };
 
 #[allow(
@@ -60,11 +61,15 @@ use sim_types::{
 mod battle_harness;
 
 use battle_harness::{sim_position, Harness, LOCAL_PLAYER};
+use std::num::NonZeroU32;
 
 const ENEMY: PlayerId = PlayerId(1);
 
 /// Frames allowed for a staged end to reach the screen.
 const END_FRAMES: usize = 200;
+
+/// Frames of the harness's 40 ms after which the result window's buttons take input.
+const ARM_FRAMES: usize = 26;
 
 /// Boots the skirmish with the local workers in view.
 fn skirmish() -> Harness {
@@ -131,6 +136,12 @@ fn end_match(harness: &mut Harness, owners: &[PlayerId]) {
     panic!("the staged end must reach the screen");
 }
 
+/// Waits until the result window's buttons take input.
+fn arm(harness: &mut Harness) {
+    harness.step(ARM_FRAMES);
+    assert!(hud(harness).result_ready, "the buttons are enabled by now");
+}
+
 fn feed_lines(harness: &Harness) -> Vec<String> {
     harness
         .app
@@ -182,7 +193,9 @@ fn ground_beside_window(harness: &mut Harness, worker: EntityId) -> Vec2 {
     for distance in [3.0, 5.0, 7.0, 9.0] {
         let ground = harness.open_ground(harness.near(worker, Vec2::ZERO), distance);
         let on_screen = harness.ground_on_screen(ground);
-        if window.is_none_or(|rect| !rect.contains(egui::pos2(on_screen.x, on_screen.y))) {
+        let at = egui::pos2(on_screen.x, on_screen.y);
+        let world = harness.app.world().resource::<UiGeometry>().world.unwrap();
+        if world.contains(at) && window.is_none_or(|rect| !rect.contains(at)) {
             return on_screen;
         }
     }
@@ -263,6 +276,110 @@ fn both_falling_on_one_tick_shows_a_draw() {
     let mut harness = skirmish();
     end_match(&mut harness, &[LOCAL_PLAYER, ENEMY]);
     assert_shows(&harness, ViewerResult::Draw);
+}
+
+/// The notices over the world, from the top, each drawn when there is one.
+fn match_notices(harness: &Harness) -> Vec<String> {
+    let notices = harness.app.world().resource::<MatchNotices>();
+    let lines: Vec<_> = notices.lines().map(str::to_owned).collect();
+    assert_eq!(hud(harness).match_notices.is_some(), !lines.is_empty());
+    lines
+}
+
+/// Runs the battle until `ready`, then pauses and lets the interface settle.
+fn run_until(harness: &mut Harness, ready: impl Fn(&Harness) -> bool) {
+    harness.resume();
+    for _ in 0..END_FRAMES {
+        harness.step(1);
+        if ready(harness) {
+            harness.pause();
+            harness.step(2);
+            return;
+        }
+    }
+    panic!("the awaited state must reach the screen");
+}
+
+#[test]
+fn a_stalemate_counts_down_and_says_why_it_is_a_draw() {
+    let mut harness = skirmish();
+    // Nobody has ordered the workers to mine, so nothing makes progress.
+    harness.world_mut().catalog.set_match_rules(MatchRules {
+        stalemate: Some(StalemateRule {
+            draw_ticks: 75,
+            warning_ticks: 50,
+        }),
+        reveal_ticks: None,
+    });
+    harness.step(1);
+    assert_eq!(match_notices(&harness), [""; 0]);
+
+    let noticed = |harness: &Harness| {
+        let notices = harness.app.world().resource::<MatchNotices>();
+        notices.lines().next().is_some()
+    };
+    run_until(&mut harness, noticed);
+    let line = &match_notices(&harness)[0];
+    assert!(line.starts_with("Stalemate: draw in 0:0"), "{line}");
+    assert_eq!(screen(&harness).verdict(), None);
+
+    run_until(&mut harness, |harness| screen(harness).verdict().is_some());
+    assert_shows(&harness, ViewerResult::Draw);
+    assert_eq!(
+        match_notices(&harness),
+        ["Stalemate: nobody mined, built or destroyed a structure"]
+    );
+    let geometry = hud(&harness);
+    let (notice, window) = (geometry.match_notices.unwrap(), geometry.result.unwrap());
+    assert!(!notice.intersects(window), "{notice:?} covers {window:?}");
+}
+
+/// The opponent loses the town hall and keeps another structure: once the rule reveals it, the
+/// viewer is told, and shown the structure through the fog.
+#[test]
+fn a_revealed_opponent_is_announced_and_shown() {
+    let mut harness = skirmish();
+    let world = harness.world_mut();
+    world.catalog.set_match_rules(MatchRules {
+        reveal_ticks: NonZeroU32::new(5),
+        ..MatchRules::NONE
+    });
+    let hall = world
+        .entities
+        .values()
+        .find(|unit| unit.owner == ENEMY && unit.is_immobile)
+        .map(|unit| (unit.id, unit.position))
+        .expect("the enemy has a hall");
+    let small = world
+        .catalog
+        .archetypes()
+        .filter(|a| !a.capabilities.is_resource_dropoff && !a.capabilities.is_gas_extractor)
+        .find(|a| matches!(a.shape, ShapeKind::BuildingDome { footprint_w: 2, .. }))
+        .map(|a| a.unit_type_id)
+        .expect("a small structure");
+    let (x, y) = world.map.world_to_cell(hall.1).expect("on the map");
+    let last = (3..12)
+        .find_map(|d| {
+            world
+                .spawn_structure(small, ENEMY, x.checked_sub(d)?, y)
+                .ok()
+        })
+        .expect("room beside the hall");
+    world.entities.get_mut(&hall.0).unwrap().hp = SimScalar::ZERO;
+
+    let revealed = |harness: &Harness| harness.world().match_state.is_revealed(ENEMY);
+    run_until(&mut harness, revealed);
+    run_until(&mut harness, |harness| {
+        let frame = session(harness).frames.presented();
+        frame.players[1].revealed
+    });
+    assert_eq!(
+        match_notices(&harness),
+        ["An opponent has no town hall: their buildings are revealed"]
+    );
+    let mut view = ForceView::default();
+    harness.world().write_force_view(LOCAL_PLAYER, &mut view);
+    assert!(view.others.iter().any(|unit| unit.entity == last));
 }
 
 #[test]
@@ -477,16 +594,21 @@ fn a_click_on_the_result_window_reaches_no_world_system() {
     end_match(&mut harness, &[ENEMY]);
     let generation = session(&harness).commands.generation();
 
-    // The middle of the window holds its buttons, so aim at a unit under the window's bare part.
+    // The middle of the window holds its buttons, so stand a unit under the bare part beside them.
     let window = hud(&harness).result.unwrap();
-    let mut beneath = None;
-    for unit in &crew[1..] {
-        let at = harness.unit_on_screen(*unit);
-        if window.contains(egui::pos2(at.x, at.y)) && !on_a_button(&harness, at) {
-            beneath = Some((*unit, at));
-        }
-    }
-    let (unit, at) = beneath.expect("the case needs a unit beneath the window");
+    let bare = Vec2::new(window.left() + 16.0, window.center().y);
+    assert!(!on_a_button(&harness, bare));
+    let ground = harness.ground_under(bare);
+    let kind = harness.world().entities[&crew[1]].unit_type_id;
+    let unit = harness
+        .world_mut()
+        .spawn_unit(kind, LOCAL_PLAYER, sim_position(ground))
+        .expect("open ground");
+    harness.resume();
+    harness.step(3);
+    harness.pause();
+    let at = harness.unit_on_screen(unit);
+    assert!(window.contains(egui::pos2(at.x, at.y)) && !on_a_button(&harness, at));
 
     harness.move_cursor(at);
     assert!(
@@ -665,10 +787,8 @@ fn play_again_starts_a_new_match_with_clean_state() {
     assert!(harness.world().current_tick > 0);
     let generation = session(&harness).commands.generation();
 
-    harness.click(
-        MouseButton::Left,
-        point(hud(&harness).play_again.expect("the button is up")),
-    );
+    arm(&mut harness);
+    harness.play_again();
 
     assert!(
         session(&harness).commands.generation() > generation,
@@ -782,8 +902,10 @@ fn a_play_again_that_fails_shows_the_banner_instead_of_the_window() {
             target_player_slot: 0,
         });
 
+    arm(&mut harness);
     let button = point(hud(&harness).play_again.unwrap());
-    click_while_failing(&mut harness, button);
+    harness.click_during_failure(button);
+    harness.finish_loading();
     for _ in 0..3 {
         harness.app.update();
     }
@@ -807,28 +929,45 @@ fn a_play_again_that_fails_shows_the_banner_instead_of_the_window() {
     assert_eq!(geometry.exit, None);
 }
 
-/// [`Harness::click`], without the check that fails a test on a battle failure.
-fn click_while_failing(harness: &mut Harness, position: Vec2) {
-    let window = harness.window();
-    let world = harness.app.world_mut();
-    world
-        .query::<&mut Window>()
-        .single_mut(world)
-        .set_cursor_position(Some(position));
-    world.send_event(CursorMoved {
-        window,
-        position,
-        delta: None,
-    });
-    harness.app.update();
-    for state in [ButtonState::Pressed, ButtonState::Released] {
-        harness.app.world_mut().send_event(MouseButtonInput {
-            button: MouseButton::Left,
-            state,
-            window,
-        });
-        harness.app.update();
+// --- Presses aimed at the battle -----------------------------------------------------------------
+
+/// The window opens under the cursor of a player who is still attacking: neither a click on the
+/// frame it appears, nor a button held through its appearance, nor clicking on and on chooses
+/// anything. A press made after the buttons are enabled does.
+#[test]
+fn a_press_aimed_at_the_battle_chooses_nothing() {
+    let mut harness = skirmish();
+    raze(&mut harness, &[LOCAL_PLAYER]);
+    harness.resume();
+    let mut frames = 0;
+    while hud(&harness).exit.is_none() {
+        assert!(frames < END_FRAMES, "the staged end must reach the screen");
+        harness.step(1);
+        frames += 1;
     }
+    // egui places a new window on its second frame.
+    harness.step(1);
+    let at = point(hud(&harness).exit.expect("the button is up"));
+
+    harness.click(MouseButton::Left, at);
+    assert_eq!(harness.app.should_exit(), None, "a click as it appears");
+
+    harness.send_mouse(MouseButton::Left, ButtonState::Pressed);
+    harness.step(2 * ARM_FRAMES);
+    assert!(!hud(&harness).result_ready, "not while a button is held");
+    harness.send_mouse(MouseButton::Left, ButtonState::Released);
+    harness.step(2);
+    assert_eq!(harness.app.should_exit(), None, "a press held through");
+
+    for _ in 0..10 {
+        harness.click(MouseButton::Left, at);
+        harness.step(4);
+    }
+    assert_eq!(harness.app.should_exit(), None, "repeated clicking");
+
+    arm(&mut harness);
+    harness.click(MouseButton::Left, at);
+    assert_eq!(harness.app.should_exit(), Some(AppExit::Success), "control");
 }
 
 // --- Exit ----------------------------------------------------------------------------------------
@@ -838,6 +977,7 @@ fn exit_ends_the_app_successfully() {
     let mut harness = skirmish();
     end_match(&mut harness, &[LOCAL_PLAYER]);
     assert_eq!(harness.app.should_exit(), None);
+    arm(&mut harness);
 
     harness.click(
         MouseButton::Left,
@@ -893,10 +1033,19 @@ fn play_again_starts_unpaused_at_normal_speed_with_no_marker_of_the_last_match()
         "the marker is still within its {ORDER_MARKER_SECONDS} s"
     );
 
-    harness.click(
-        MouseButton::Left,
-        point(hud(&harness).play_again.expect("the button is up")),
-    );
+    // Real time passes while the game's clock stands, so the marker does not age.
+    harness
+        .app
+        .world_mut()
+        .resource_mut::<Time<Virtual>>()
+        .pause();
+    arm(&mut harness);
+    harness
+        .app
+        .world_mut()
+        .resource_mut::<Time<Virtual>>()
+        .unpause();
+    harness.play_again();
 
     // The frame that commits the new match runs its first tick, since it starts unpaused.
     assert_eq!(harness.world().current_tick, 1, "a new match began");

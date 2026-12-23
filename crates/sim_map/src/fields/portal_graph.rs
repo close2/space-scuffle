@@ -98,6 +98,9 @@ pub struct PortalGraph {
     class: RadiusClass,
     nodes: Vec<PortalNode>,
     tile_nodes: Vec<Vec<u32>>,
+    /// The portals of each tile's east (even index) and south (odd index) edge: the point pairs
+    /// of the last scan.
+    edge_pairs: Vec<Vec<(u32, u32)>>,
     tile_costs: Vec<TileCosts>,
     jobs: VecDeque<(u32, u32)>,
 }
@@ -111,20 +114,30 @@ impl PortalGraph {
     // Trade-off: Load time and memory for the node costs, against a whole-map field per order.
     #[must_use]
     pub fn build(walls: &WallDistanceField, class: RadiusClass) -> (Self, GraphWork) {
+        let (mut graph, mut work) = Self::start(walls, class);
+        while let Some(expanded) = graph.run_job(walls) {
+            work.expanded += u64::from(expanded);
+            work.jobs += 1;
+        }
+        (graph, work)
+    }
+
+    /// The graph of `walls` for `class` with its portals found and every cost job still queued
+    /// ([`Self::run_job`]): a graph that is needed while a match runs.
+    #[must_use]
+    pub fn start(walls: &WallDistanceField, class: RadiusClass) -> (Self, GraphWork) {
         let grid = TileGrid::new(walls.lattice());
         let mut graph = Self {
             grid,
             class,
             nodes: Vec::new(),
             tile_nodes: vec![Vec::new(); grid.len()],
+            edge_pairs: vec![Vec::new(); 2 * grid.len()],
             tile_costs: vec![TileCosts::default(); grid.len()],
             jobs: VecDeque::new(),
         };
-        let mut work = graph.rescan(walls, &[]);
-        while let Some(expanded) = graph.run_job(walls) {
-            work.expanded += u64::from(expanded);
-            work.jobs += 1;
-        }
+        let all: Vec<u32> = (0..u32::try_from(grid.len()).unwrap_or(u32::MAX)).collect();
+        let work = graph.rescan(walls, &all);
         (graph, work)
     }
 
@@ -158,7 +171,7 @@ impl PortalGraph {
         self.jobs.len()
     }
 
-    /// After a belief change: rescans every portal on the changed `walls` and queues the
+    /// After a belief change: rescans the portals of the `dirty` tiles on the changed `walls` and queues the
     /// intra-tile costs of the `dirty` tiles (sorted) and of every tile whose nodes moved.
     /// Returns the scan's checks and the jobs queued.
     pub fn repair(&mut self, walls: &WallDistanceField, dirty: &[u32]) -> GraphWork {
@@ -197,7 +210,7 @@ impl PortalGraph {
         Some(expanded)
     }
 
-    /// The portal scan of every tile edge, then the job queue (module documentation).
+    /// The portal scan of every edge of a `dirty` tile, then the job queue (module documentation).
     fn rescan(&mut self, walls: &WallDistanceField, dirty: &[u32]) -> GraphWork {
         let mut work = GraphWork::default();
         self.nodes.clear();
@@ -205,12 +218,22 @@ impl PortalGraph {
             list.clear();
         }
         let (columns, rows) = (self.grid.columns(), self.grid.rows());
+        let is_dirty = |tile: u32| dirty.binary_search(&tile).is_ok();
         for tile in 0..u32::try_from(self.grid.len()).unwrap_or(u32::MAX) {
-            if tile % columns + 1 < columns {
-                work.scan_checks += self.scan_edge(walls, tile, 0);
+            let edges = [
+                (tile % columns + 1 < columns, tile + 1),
+                (tile / columns + 1 < rows, tile + columns),
+            ];
+            for (side, (inside, beyond)) in (0..).zip(edges) {
+                if inside && (is_dirty(tile) || is_dirty(beyond)) {
+                    work.scan_checks += self.scan_edge(walls, tile, side);
+                }
             }
-            if tile / columns + 1 < rows {
-                work.scan_checks += self.scan_edge(walls, tile, 1);
+        }
+        for edge in 0..self.edge_pairs.len() {
+            for at in 0..self.edge_pairs[edge].len() {
+                let (a, b) = self.edge_pairs[edge][at];
+                self.add_pair(a, b);
             }
         }
         self.jobs.clear();
@@ -241,7 +264,7 @@ impl PortalGraph {
         work
     }
 
-    /// Scans tile `tile`'s east (`side` 0) or south (`side` 1) edge and adds a node pair per
+    /// Scans tile `tile`'s east (`side` 0) or south (`side` 1) edge and records a point pair per
     /// maximal open run. Returns the checks made.
     fn scan_edge(&mut self, walls: &WallDistanceField, tile: u32, side: u32) -> u64 {
         let width = self.grid.lattice().width();
@@ -257,6 +280,7 @@ impl PortalGraph {
             }
         };
         let span = if side == 0 { b.height } else { b.width };
+        let mut pairs = Vec::new();
         let mut run: Option<u32> = None;
         for i in 0..=span {
             let open = i < span && {
@@ -266,13 +290,13 @@ impl PortalGraph {
             match (open, run) {
                 (true, None) => run = Some(i),
                 (false, Some(start)) => {
-                    let (a, c) = pair((start + i - 1) / 2);
-                    self.add_pair(a, c);
+                    pairs.push(pair((start + i - 1) / 2));
                     run = None;
                 }
                 _ => {}
             }
         }
+        self.edge_pairs[(2 * tile + side) as usize] = pairs;
         u64::from(span) + 1
     }
 

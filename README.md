@@ -32,7 +32,8 @@ packages CI installs ([`ci.yml`](.github/workflows/ci.yml)):
 cargo run --release -p client -- --play
 ```
 
-`--play` opens the setup screen: pick your faction, the opponent's and a map, then start. `--skirmish` starts one
+`--play` opens the setup screen: pick your faction, the computer opponent's and its strength, and a map (the one
+`assets/maps/skirmish.ron` names is preselected), then start. `--skirmish` starts one
 fixed scenario at once, and `--skirmish --scenario <file>` the one in `<file>`; the client logs each match it starts
 from the screen as such a file, seed included.
 

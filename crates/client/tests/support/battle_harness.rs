@@ -38,20 +38,28 @@ use bevy::time::TimeUpdateStrategy;
 use bevy::window::{PrimaryWindow, WindowEvent};
 use bevy::winit::WinitPlugin;
 use client::battle_input::order_marker::{OrderMarker, OrderMarkerKind};
-use client::battle_pipeline::session::BattleSession;
+use client::battle_pipeline::session::{BattleSession, CommittedBattleMetadata};
 use client::battle_selection::BattleSelection;
 use client::bubble_shader::{BubbleDomeMaterial, BubbleInstance, FLAG_SELECTED};
 use client::indicators::{GroundRingMarker, OverheadBarRootMarker, SelectionRingMaterial};
 use client::input_policy::world_to_window;
-use client::runtime_battle::{BattleDefinition, DEFAULT_BATTLE_SCENARIO};
+use client::runtime_battle::{BattleDefinition, MatchLoad, DEFAULT_BATTLE_SCENARIO};
 use client::scene_controller::LiveBattleBubble;
 use client::{LabState, ResolvedAssetsRoot, RtsCamera};
 use sim_core::SimWorld;
 use sim_map::CellFlags;
-use sim_types::{Concealment, EntityId, MoverType, PlayerId, SimScalar, SimVec2, UnitTypeId};
+use sim_types::{
+    Concealment, EntityId, MoverType, PlayerId, PlayerSlot, SimScalar, SimVec2, UnitTypeId,
+};
 
 /// Owner of the armies driven by these tests: the scenario's first participant.
 pub const LOCAL_PLAYER: PlayerId = PlayerId(0);
+
+/// Real time a match may take to load in a debug build on a busy machine.
+const LOADING_LIMIT: Duration = Duration::from_secs(180);
+
+/// Frames after the last atlas is read that upload what still waits in the renderer's queue.
+const UPLOAD_FRAMES: usize = 16;
 
 /// Camera distance that fits a starting army on screen, in world units.
 const OVERVIEW_DISTANCE: f32 = 26.0;
@@ -100,7 +108,36 @@ impl Harness {
         app.insert_resource(client::CatalogResource(definition.catalogs.units.clone()))
             .insert_resource(definition.palette.clone())
             .insert_resource(definition);
-        Self::boot_app(app, &root, mode, configure)
+        let mut harness = Self::boot_app(app, &root, mode, configure);
+        harness.start_south();
+        harness
+    }
+
+    /// Puts the starting units on the open side of their halls ([`sim_fixtures::start_south`]) and
+    /// presents them there: most tests click, walk and stage fights on bare ground about them.
+    ///
+    /// The session is built again as the client builds it, before its first tick; the camera, which
+    /// looks at the base and not at its units, stays. A battle that failed to start stays as it is. [`Self::boot_setup`] keeps the real start.
+    pub fn start_south(&mut self) {
+        let app = self.app.world_mut();
+        let definition = app.resource::<BattleDefinition>();
+        let Ok(mut battle) = definition.instantiate() else {
+            return;
+        };
+        for slot in PlayerSlot::ALL {
+            sim_fixtures::start_south(&mut battle, slot.id());
+        }
+        let metadata = CommittedBattleMetadata::from_definition(definition).expect("a battle");
+        let opponents = definition.start_opponents();
+        let mut session = app.resource_mut::<BattleSession>();
+        let Some(generation) = session.commands.generation() else {
+            return;
+        };
+        *session = BattleSession::prepare(generation, &mut battle, metadata)
+            .expect("the committed battle builds again")
+            .with_opponents(opponents)
+            .with_world(battle);
+        self.step(4);
     }
 
     /// Boots the production client into the setup screen on the assets root `directory`, as
@@ -408,6 +445,22 @@ impl Harness {
         self.screen_position(point)
     }
 
+    /// Map position of the ground shown at window position `position`, on ground as high as that
+    /// under the camera's target.
+    pub fn ground_under(&mut self, position: Vec2) -> Vec2 {
+        let ray = self.pixel_ray(position);
+        let world = self.app.world_mut();
+        let target = world.query::<&RtsCamera>().single(world).target;
+        let height = self
+            .world()
+            .map
+            .terrain_altitude_scalar(sim_position(target))
+            .to_f32();
+        let along = (height - ray.origin.y) / ray.direction.y;
+        let point = ray.get_point(along);
+        Vec2::new(point.x, point.z)
+    }
+
     /// Window position showing the ground at map position `position`.
     pub fn ground_on_screen(&mut self, position: Vec2) -> Vec2 {
         let altitude = self
@@ -487,6 +540,97 @@ impl Harness {
         self.move_cursor(position);
         self.send_mouse(button, ButtonState::Pressed);
         self.send_mouse(button, ButtonState::Released);
+    }
+
+    /// [`Self::click`] with the left button, without the check that fails a test on a battle failure.
+    pub fn click_during_failure(&mut self, position: Vec2) {
+        let window = self.window();
+        self.app
+            .world_mut()
+            .query::<&mut Window>()
+            .single_mut(self.app.world_mut())
+            .set_cursor_position(Some(position));
+        self.queue_cursor(window, position);
+        self.app.update();
+        for state in [ButtonState::Pressed, ButtonState::Released] {
+            self.queue_mouse(MouseButton::Left, state);
+            self.app.update();
+        }
+    }
+
+    /// Whether a match is loading under the loading screen.
+    pub fn is_loading(&self) -> bool {
+        let load = self.app.world().resource::<MatchLoad>();
+        load.covers_window() || load.rematch_requested()
+    }
+
+    /// Runs frames until no match is loading any more, and stops on the frame that ends the load.
+    ///
+    /// The match is prepared on threads, which take their time while frames go by, so the wait is
+    /// bounded by the clock and not by a frame count.
+    pub fn finish_loading(&mut self) {
+        let begun = std::time::Instant::now();
+        while self.is_loading() {
+            assert!(begun.elapsed() < LOADING_LIMIT, "the match never loaded");
+            std::thread::sleep(Duration::from_millis(1));
+            self.app.update();
+        }
+    }
+
+    /// Runs frames until every atlas of the working set is read and uploaded.
+    ///
+    /// Threads read the atlases while frames go by and only a few arrive a frame, so the wait is
+    /// bounded by the clock and not by a frame count. The game's clock stands still meanwhile:
+    /// how long the reading took shows in no picture.
+    pub fn finish_media(&mut self) {
+        let was_paused = self.app.world().resource::<Time<Virtual>>().is_paused();
+        self.app.world_mut().resource_mut::<Time<Virtual>>().pause();
+        let begun = std::time::Instant::now();
+        while self
+            .app
+            .world()
+            .resource::<client::media::ClientMediaStatus>()
+            .is_reading()
+        {
+            assert!(
+                begun.elapsed() < LOADING_LIMIT,
+                "the media never finished loading"
+            );
+            std::thread::sleep(Duration::from_millis(1));
+            self.step(1);
+        }
+        self.step(UPLOAD_FRAMES);
+        if !was_paused {
+            self.app
+                .world_mut()
+                .resource_mut::<Time<Virtual>>()
+                .unpause();
+        }
+    }
+
+    /// Clicks `Play again` on the result window and stops on the frame that commits the new match,
+    /// which has loaded in the background. A match that cannot be built again fails the test.
+    pub fn play_again(&mut self) {
+        let hud = self
+            .app
+            .world()
+            .resource::<client::battle_hud::HudGeometry>();
+        let button = hud.play_again.expect("the result window offers a rematch");
+        let generation = |harness: &Self| {
+            let session = harness.app.world().resource::<BattleSession>();
+            session.commands.generation()
+        };
+        let finished = generation(self);
+        self.click(
+            MouseButton::Left,
+            Vec2::new(button.center().x, button.center().y),
+        );
+        assert!(self.is_loading(), "the click must start a load");
+        assert_eq!(generation(self), finished, "and the old match stays");
+        self.finish_loading();
+        let lab = self.app.world().resource::<LabState>();
+        assert_eq!(lab.battle_failure, None, "the match must load again");
+        assert_ne!(generation(self), finished, "a new session is committed");
     }
 
     pub fn drag(&mut self, from: Vec2, to: Vec2) {

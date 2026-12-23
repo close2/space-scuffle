@@ -7,9 +7,16 @@
 //!
 //! # Invariants
 //! - Pitch angle is fixed at 58.0 degrees (`~1.012` radians) matching classical RTS overview framing.
-//! - Zoom distance is clamped to `[3.0, 48.0]` world units.
+//! - Zoom distance is clamped to `[3.0, 48.0]` world units. In a match the far limit is the opening
+//!   distance, [`MATCH_OPENING_DISTANCE`] ([`RtsCamera::max_distance`]): a player may look closer,
+//!   never see more than the match opened with.
 //! - Camera look target sits squarely on the ground plane (y = 0 or terrain surface).
+//! - A player's camera frames the start of a match so that the view shows at most [`VOID_MARGIN`]
+//!   or [`FAR_VOID_MARGIN`] beyond the map's edge ([`GroundReach::bound`]). It may be moved further,
+//!   to the edge itself, because a unit behind a building there is only seen and picked from nearer
+//!   above.
 
+use crate::battle_presentation::BattleProfile;
 use crate::input_bindings::{
     any_pressed, CAMERA_BOOKMARK_KEYS, CONTROL_MODIFIERS, PAN_BACK_KEYS, PAN_FORWARD_KEYS,
     PAN_LEFT_KEYS, PAN_RIGHT_KEYS,
@@ -32,6 +39,83 @@ pub const LOOK_AT_SMOOTHING_SECS: f32 = 0.12;
 
 /// Logical scroll pixels corresponding to one wheel line at the default sensitivity.
 pub const SCROLL_PIXELS_PER_LINE: f32 = 40.0;
+
+/// How near the window's edge the pointer pans a player's camera, in logical pixels.
+pub const EDGE_PAN_PIXELS: f32 = 3.0;
+
+/// Direction in which a pointer at `cursor` pushes the view of a window of `size`, both in logical
+/// pixels: toward the edge it touches, or zero away from every edge.
+#[must_use]
+pub fn edge_pan(cursor: Vec2, size: Vec2) -> Vec2 {
+    let push = |at: f32, end: f32| {
+        f32::from(u8::from(at >= end - EDGE_PAN_PIXELS)) - f32::from(u8::from(at < EDGE_PAN_PIXELS))
+    };
+    Vec2::new(push(cursor.x, size.x), push(cursor.y, size.y))
+}
+
+/// Widest strip beyond the map's near and side edges the start of a match shows, in world units.
+pub const VOID_MARGIN: f32 = 2.0;
+
+/// Widest strip beyond the map's far edge the start of a match shows, in world units. More than
+/// [`VOID_MARGIN`], because the farther up the screen a unit stands, the flatter it is seen and
+/// the more the buildings in front of it hide it.
+pub const FAR_VOID_MARGIN: f32 = 4.0;
+
+/// How far the ground in view reaches from the camera's target, in world units.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GroundReach {
+    /// Toward the top of the screen (negative world z).
+    pub far: f32,
+    /// Toward the bottom of the screen (positive world z).
+    pub near: f32,
+    /// To either side, along the bottom row, the narrowest of the view.
+    pub side: f32,
+}
+
+impl GroundReach {
+    /// The reach of `camera` through a lens with the clip matrix `clip_from_view`. `None` for a
+    /// lens that is not a perspective one yet (Bevy computes it after the first frame) or whose
+    /// view reaches the horizon.
+    #[must_use]
+    pub fn of(camera: &RtsCamera, clip_from_view: Mat4) -> Option<Self> {
+        if clip_from_view.w_axis.w != 0.0 {
+            return None;
+        }
+        let half_width = clip_from_view.x_axis.x.recip();
+        let half_height = clip_from_view.y_axis.y.recip();
+        let top = camera.pitch - half_height.atan();
+        if !top.is_finite() || top <= 0.0 {
+            return None;
+        }
+        let (sin, cos) = camera.pitch.sin_cos();
+        let (height, back) = (camera.distance * sin, camera.distance * cos);
+        let bottom_row = height / (camera.pitch + half_height.atan()).tan();
+        Some(Self {
+            far: height / top.tan() - back,
+            near: back - bottom_row,
+            side: (bottom_row * cos + height * sin) * half_width,
+        })
+    }
+
+    /// `target` moved the least that keeps the view within the void margins of a map of `size`
+    /// cells. Along an axis the view is wider than, the map is centred.
+    #[must_use]
+    pub fn bound(self, target: Vec2, size: Vec2) -> Vec2 {
+        let axis = |value: f32, (before, margin): (f32, f32), after: f32, size: f32| {
+            let low = before - margin;
+            let high = size - after + VOID_MARGIN;
+            if low > high {
+                f32::midpoint(low, high)
+            } else {
+                value.clamp(low, high)
+            }
+        };
+        Vec2::new(
+            axis(target.x, (self.side, VOID_MARGIN), self.side, size.x),
+            axis(target.y, (self.far, FAR_VOID_MARGIN), self.near, size.y),
+        )
+    }
+}
 
 /// Converts a wheel event's declared units into the camera's line sensitivity.
 #[must_use]
@@ -66,6 +150,10 @@ pub fn focus_plane_drag(previous: Ray3d, current: Ray3d, elevation: f32) -> Opti
     Some(Vec2::new(translation.x, translation.z))
 }
 
+/// The distance a match opens with on every map, in world units. It is also the farthest a
+/// player's camera goes during the match.
+pub const MATCH_OPENING_DISTANCE: f32 = 22.0;
+
 /// Component configuring an RTS perspective camera.
 #[derive(Component, Debug, Clone)]
 pub struct RtsCamera {
@@ -81,17 +169,26 @@ pub struct RtsCamera {
     pub look_at_y: f32,
     /// Saved camera bookmarks mapping hotkey to (target, distance).
     pub bookmarks: HashMap<KeyCode, (Vec2, f32)>,
+    /// The target and distance the start of a match gave this camera, until anything moves it. The
+    /// view is kept within the void margins that long, while the panels around it settle.
+    pub framed: Option<(Vec2, f32)>,
+    /// The farthest [`Self::distance`] that zooming or a bookmark reaches, in world units:
+    /// [`MATCH_OPENING_DISTANCE`] in a match, [`MAX_CAMERA_DISTANCE`] in the Visual Lab and the
+    /// map editor ([`crate::runtime_battle::sync_scene_camera`]).
+    pub max_distance: f32,
 }
 
 impl Default for RtsCamera {
     fn default() -> Self {
         Self {
             target: Vec2::new(16.0, 32.0),
-            distance: 22.0,
+            distance: MATCH_OPENING_DISTANCE,
             pitch: DEFAULT_CAMERA_PITCH_RAD,
             pan_speed: 25.0,
             look_at_y: 1.2,
             bookmarks: HashMap::new(),
+            framed: None,
+            max_distance: MAX_CAMERA_DISTANCE,
         }
     }
 }
@@ -107,6 +204,8 @@ impl RtsCamera {
             pan_speed: 25.0,
             look_at_y: 1.2,
             bookmarks: HashMap::new(),
+            framed: None,
+            max_distance: MAX_CAMERA_DISTANCE,
         }
     }
 
@@ -117,10 +216,11 @@ impl RtsCamera {
         }
     }
 
-    /// Adjusts zoom distance with smooth clamping to `[MIN_CAMERA_DISTANCE, MAX_CAMERA_DISTANCE]`.
+    /// Applies a wheel turn of `scroll_delta` lines (positive moves closer), with smooth clamping
+    /// to `[MIN_CAMERA_DISTANCE, max_distance]` ([`Self::max_distance`]).
     pub fn zoom(&mut self, scroll_delta: f32) {
         let zoom_step = -scroll_delta * (self.distance * 0.12);
-        self.distance = (self.distance + zoom_step).clamp(MIN_CAMERA_DISTANCE, MAX_CAMERA_DISTANCE);
+        self.distance = (self.distance + zoom_step).clamp(MIN_CAMERA_DISTANCE, self.max_distance);
     }
 
     /// Eases the look-at height toward `target_y`, in world units, over `dt` seconds.
@@ -141,7 +241,7 @@ impl RtsCamera {
     pub fn recall_bookmark(&mut self, key: &KeyCode) -> bool {
         if let Some(&(target, distance)) = self.bookmarks.get(key) {
             self.target = target;
-            self.distance = distance;
+            self.distance = distance.min(self.max_distance);
             true
         } else {
             false
@@ -188,6 +288,7 @@ pub fn camera_control_system(
     windows: Query<'_, '_, (Entity, &Window), With<bevy::window::PrimaryWindow>>,
     lab: Option<Res<'_, crate::LabState>>,
     terrain: Option<Res<'_, crate::terrain::TerrainState>>,
+    profile: Option<Res<'_, BattleProfile>>,
 ) {
     let Ok((camera_entity, mut cam, mut transform, lens)) = query.get_single_mut() else {
         drag.cancel_missing();
@@ -210,6 +311,18 @@ pub fn camera_control_system(
     }
     if any_pressed(&keyboard, &PAN_RIGHT_KEYS) {
         pan_dir.x += 1.0;
+    }
+
+    let player = profile.is_some_and(|profile| *profile == BattleProfile::Player);
+    // The pointer at the window's edge pans too, also over a panel that touches the edge, while a
+    // match is on screen and the window has the player's attention.
+    if player && ownership.keyboard {
+        if let Ok((_, window)) = windows.get_single() {
+            if let Some(cursor) = window.cursor_position().filter(|_| window.focused) {
+                pan_dir =
+                    (pan_dir + edge_pan(cursor, window.size())).clamp(Vec2::NEG_ONE, Vec2::ONE);
+            }
+        }
     }
 
     let ctrl = any_pressed(&keyboard, &CONTROL_MODIFIERS);
@@ -247,13 +360,17 @@ pub fn camera_control_system(
 
     if lab.is_some_and(|state| state.current_tab == crate::LabTab::LiveBattle) {
         if let Some(terrain) = terrain {
-            cam.target = cam.target.clamp(
-                Vec2::splat(0.5),
-                Vec2::new(
-                    terrain.map.width() as f32 - 0.5,
-                    terrain.map.height() as f32 - 0.5,
-                ),
-            );
+            let size = Vec2::new(terrain.map.width() as f32, terrain.map.height() as f32);
+            cam.framed = cam
+                .framed
+                .filter(|framed| player && *framed == (cam.target, cam.distance));
+            if cam.framed.is_some() {
+                if let Some(reach) = GroundReach::of(&cam, lens.clip_from_view()) {
+                    cam.target = reach.bound(cam.target, size);
+                    cam.framed = Some((cam.target, cam.distance));
+                }
+            }
+            cam.target = cam.target.clamp(Vec2::splat(0.5), size - 0.5);
             let focus = sim_types::SimVec2::new(
                 sim_types::SimScalar::from_num(cam.target.x),
                 sim_types::SimScalar::from_num(cam.target.y),
@@ -271,6 +388,7 @@ pub fn camera_control_system(
 pub use camera_control_system as update_camera_system;
 
 #[cfg(test)]
+#[allow(clippy::expect_used, reason = "a failed test is a panic")]
 mod tests {
     use super::*;
 
@@ -291,6 +409,68 @@ mod tests {
             camera.look_at_y
         };
         assert!((eased(15) - eased(120)).abs() < 1e-3);
+    }
+
+    fn lens() -> Mat4 {
+        Mat4::perspective_infinite_reverse_rh(std::f32::consts::FRAC_PI_4, 2.5, 0.1)
+    }
+
+    /// The ground point under a corner of the view, `corner` in normalized device coordinates.
+    fn seen(camera: &RtsCamera, corner: Vec2) -> Option<Vec2> {
+        let view = camera.compute_transform().compute_matrix();
+        let near = view.project_point3(lens().inverse().project_point3(corner.extend(1.0)));
+        let direction = Dir3::new(near - view.w_axis.truncate()).ok()?;
+        let ray = Ray3d::new(view.w_axis.truncate(), direction);
+        let along = (camera.look_at_y - ray.origin.y) / ray.direction.y;
+        (along > 0.0)
+            .then(|| ray.get_point(along))
+            .map(|p| Vec2::new(p.x, p.z))
+    }
+
+    #[test]
+    fn a_bounded_view_reaches_every_corner_and_shows_only_the_margin_beyond() {
+        let size = Vec2::splat(64.0);
+        for wanted in [Vec2::ZERO, size, Vec2::new(0.0, 64.0), Vec2::new(64.0, 0.0)] {
+            let mut camera = RtsCamera::default();
+            let reach = GroundReach::of(&camera, lens()).expect("invariant: a perspective lens");
+            camera.target = reach.bound(wanted, size);
+            let top = seen(&camera, Vec2::new(0.0, 1.0)).expect("invariant: below the horizon");
+            let bottom = seen(&camera, Vec2::new(0.0, -1.0)).expect("invariant: ground");
+            let left = seen(&camera, Vec2::new(-1.0, -1.0)).expect("invariant: ground");
+            let right = seen(&camera, Vec2::new(1.0, -1.0)).expect("invariant: ground");
+            if wanted.y == 0.0 {
+                assert!((top.y + FAR_VOID_MARGIN).abs() < 0.01, "{top}");
+            } else {
+                assert!((bottom.y - size.y - VOID_MARGIN).abs() < 0.01, "{bottom}");
+            }
+            if wanted.x == 0.0 {
+                assert!((left.x + VOID_MARGIN).abs() < 0.01, "{left}");
+            } else {
+                assert!((right.x - size.x - VOID_MARGIN).abs() < 0.01, "{right}");
+            }
+        }
+    }
+
+    #[test]
+    fn only_the_window_s_edges_push_the_view() {
+        let size = Vec2::new(1280.0, 720.0);
+        let push = |x, y| edge_pan(Vec2::new(x, y), size);
+        assert_eq!(push(640.0, 360.0), Vec2::ZERO);
+        assert_eq!(push(3.0, 716.0), Vec2::ZERO);
+        assert_eq!(push(0.0, 360.0), Vec2::NEG_X);
+        assert_eq!(push(1279.0, 719.0), Vec2::ONE);
+        assert_eq!(push(640.0, 0.0), Vec2::NEG_Y);
+    }
+
+    #[test]
+    fn a_view_wider_than_the_map_centres_it_and_an_unset_lens_bounds_nothing() {
+        let camera = RtsCamera {
+            distance: MAX_CAMERA_DISTANCE,
+            ..default()
+        };
+        let reach = GroundReach::of(&camera, lens()).expect("invariant: a perspective lens");
+        assert_eq!(reach.bound(Vec2::ZERO, Vec2::splat(64.0)).x, 32.0);
+        assert_eq!(GroundReach::of(&camera, Mat4::IDENTITY), None);
     }
 
     #[test]

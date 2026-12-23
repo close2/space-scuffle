@@ -122,6 +122,9 @@ pub struct ArchetypeCommands {
     /// The units its warp ability warps in, in authored order (plan D-13, WP8). Empty for one
     /// without a warp ability.
     pub warps: Vec<UnitTypeId>,
+    /// What it is and what it is for, one sentence a line, for the tooltips of the entries that
+    /// make it.
+    pub summary: String,
     /// Why this identity cannot be shown, if it cannot.
     pub unpresentable: Option<String>,
     /// "Interim placeholder media: shows <donor>" when its media is an interim placeholder
@@ -274,6 +277,7 @@ impl CommandCatalog {
                 .map(|archetype| {
                     let id = archetype.unit_type_id;
                     let mut commands = commands_of(archetype, units, upgrades, unpresentable(id));
+                    commands.summary = summary_of(archetype, units, &commands);
                     commands.modes = mode_commands(archetype, upgrades, &modes);
                     commands.casts = cast_commands(archetype, upgrades, &casts);
                     (id, commands)
@@ -372,6 +376,50 @@ impl CommandCatalog {
     }
 }
 
+/// The sentences of [`ArchetypeCommands::summary`]: the authored description, then the uses a
+/// player must know to choose, each read from the capability that gives it.
+fn summary_of(
+    archetype: &UnitArchetype,
+    units: &UnitCatalog,
+    commands: &ArchetypeCommands,
+) -> String {
+    let capabilities = &archetype.capabilities;
+    let mut lines = vec![archetype.lore_description.clone()];
+    if !archetype.supply_provided.is_zero() {
+        lines.push(format!(
+            "Raises your supply limit by {}.",
+            archetype.supply_provided
+        ));
+    }
+    if capabilities.is_gas_extractor {
+        lines.push("Build it on a gas node, then send workers in to gather gas.".into());
+    }
+    if capabilities.is_resource_dropoff {
+        lines.push("Workers bring minerals and gas here.".into());
+    }
+    let products: Vec<&str> = commands
+        .trains
+        .iter()
+        .filter_map(|product| units.get(*product).ok())
+        .map(|product| product.display_name.as_str())
+        .collect();
+    if !products.is_empty() {
+        lines.push(format!("Trains {}.", products.join(", ")));
+    }
+    if !commands.researches.is_empty() {
+        lines.push("Researches upgrades.".into());
+    }
+    let attack = match (&archetype.ground_weapon, &archetype.air_weapon) {
+        (Some(_), Some(_)) => Some("Attacks ground and air."),
+        (Some(_), None) => Some("Attacks ground only."),
+        (None, Some(_)) => Some("Attacks air only."),
+        (None, None) => None,
+    };
+    lines.extend(attack.map(Into::into));
+    lines.retain(|line| !line.is_empty());
+    lines.join("\n")
+}
+
 fn commands_of(
     archetype: &UnitArchetype,
     units: &UnitCatalog,
@@ -462,6 +510,7 @@ fn commands_of(
             .iter()
             .flat_map(|spec| spec.products.iter().map(|product| product.unit))
             .collect(),
+        summary: String::new(),
         unpresentable,
         placeholder: None,
         hangar: archetype.capabilities.hangar.and_then(|spec| {
@@ -709,6 +758,20 @@ mod tests {
     fn shipped() -> (UnitCatalog, UpgradeCatalog) {
         let catalogs = sim_fixtures::shipped_catalogs();
         (catalogs.units, catalogs.upgrades)
+    }
+
+    #[test]
+    fn a_summary_says_what_supplies_what_gathers_gas_and_what_is_trained() -> TestResult {
+        let (units, upgrades) = shipped();
+        let catalog = CommandCatalog::build(&units, &upgrades, |_| None);
+        for archetype in units.archetypes() {
+            let commands = catalog.archetype(archetype.unit_type_id).ok_or("built")?;
+            let says = |words: &str| commands.summary.contains(words);
+            assert_eq!(says("supply limit"), !archetype.supply_provided.is_zero());
+            assert_eq!(says("gas node"), archetype.capabilities.is_gas_extractor);
+            assert_eq!(says("\nTrains "), !commands.trains.is_empty());
+        }
+        Ok(())
     }
 
     #[test]

@@ -153,6 +153,21 @@ pub fn srgb_to_linear(s: f32) -> f32 {
     }
 }
 
+// PERFORMANCE RATIONALE:
+// Why: A match's start builds the mip chains of every terrain, decal and doodad layer, and a power
+// function per texel and channel was a fifth of its time.
+// What: The 256 values an 8-bit channel can take, each computed by `srgb_to_linear` itself.
+// Trade-off: A caller builds the table once per image and indexes it, for the same bits.
+/// [`srgb_to_linear`] of every 8-bit channel value, indexed by that value.
+#[must_use]
+pub fn srgb_bytes_to_linear() -> [f32; 256] {
+    let mut table = [0.0; 256];
+    for (byte, linear) in (0_u8..=255).zip(&mut table) {
+        *linear = srgb_to_linear(f32::from(byte) / 255.0);
+    }
+    table
+}
+
 /// Converts a linear light channel value in `[0.0, 1.0]` to sRGB space
 /// using the exact IEC 61966-2-1 piecewise transfer function.
 #[must_use]
@@ -163,6 +178,64 @@ pub fn linear_to_srgb(l: f32) -> f32 {
     } else {
         (1.055 * f64::from(l_clamped).powf(1.0 / 2.4) - 0.055) as f32
     }
+}
+
+/// Buckets of [`SrgbByteTable`]'s first guess over linear light `[0, 1]`.
+const SRGB_BUCKETS: usize = 4096;
+
+/// [`linear_to_srgb`] rounded to a byte, from a table.
+struct SrgbByteTable {
+    /// The smallest linear value that encodes to each byte.
+    from: [f32; 256],
+    /// The byte of each bucket's lower end; the last entry is that of 1.0.
+    guess: [u8; SRGB_BUCKETS + 1],
+}
+
+// PERFORMANCE RATIONALE:
+// Why: The mip chains of a match's terrain, decals and doodads encode tens of millions of channels,
+// and a power function for each was most of a match start's processor time after decoding.
+// What: The linear value at which each byte begins, found once by bisecting `linear_to_srgb`
+// itself; a lookup starts from its bucket's byte and steps over at most a few of these bounds.
+// Trade-off: 5 KiB of tables and a less direct function, for the same bytes.
+static SRGB_BYTES: std::sync::LazyLock<SrgbByteTable> = std::sync::LazyLock::new(|| {
+    let mut from = [0.0_f32; 256];
+    for (byte, bound) in (0_u8..=255).zip(&mut from).skip(1) {
+        // Positive floats are ordered as their bits are.
+        let (mut below, mut reached) = (0.0_f32.to_bits(), 1.0_f32.to_bits());
+        while reached - below > 1 {
+            let middle = below + (reached - below) / 2;
+            if encoded_srgb_byte(f32::from_bits(middle)) >= byte {
+                reached = middle;
+            } else {
+                below = middle;
+            }
+        }
+        *bound = f32::from_bits(reached);
+    }
+    let mut guess = [0_u8; SRGB_BUCKETS + 1];
+    for (bucket, byte) in guess.iter_mut().enumerate() {
+        *byte = encoded_srgb_byte(bucket as f32 / SRGB_BUCKETS as f32);
+    }
+    SrgbByteTable { from, guess }
+});
+
+/// [`linear_to_srgb`] of `linear` as the nearest byte.
+fn encoded_srgb_byte(linear: f32) -> u8 {
+    (linear_to_srgb(linear) * 255.0).round().clamp(0.0, 255.0) as u8
+}
+
+/// The nearest 8-bit sRGB value of the linear light value `linear`, clamped to `[0.0, 1.0]`: the
+/// byte [`linear_to_srgb`] rounds to, read from a table. NaN gives 0.
+#[must_use]
+pub fn linear_to_srgb_byte(linear: f32) -> u8 {
+    let table = &*SRGB_BYTES;
+    let linear = linear.clamp(0.0, 1.0);
+    // The cast saturates, and takes NaN to bucket 0.
+    let mut byte = table.guess[((linear * SRGB_BUCKETS as f32) as usize).min(SRGB_BUCKETS)];
+    while byte < u8::MAX && linear >= table.from[usize::from(byte) + 1] {
+        byte += 1;
+    }
+    byte
 }
 
 /// Converts an `Rgba32FImage` in linear photometric space to an 8-bit sRGB `Rgba8Image`

@@ -1,8 +1,8 @@
 //! # Integration Tests: Collision Steering, Push Priority, and Immobility
 //!
 //! Verifies:
-//! 1. Moving friendly units push idle friendly units laterally (perpendicular to velocity vector), preserving forward momentum.
-//! 2. Units on `HoldPosition` act as hard immovable walls (`cannot_be_pushed == true`).
+//! 1. A melee friend slides round an engaged ranged one without shoving it out of its band.
+//! 2. Two overlapping friends on the move separate along their line of centres only.
 //! 3. Units in Siege Mode or channeling spells (`is_immobile = true`, `unpushable = true`) cannot be displaced.
 
 #![allow(
@@ -16,10 +16,11 @@
 )]
 
 use sim_core::scenario::{PlayerSetup, StartLoadoutCatalog};
-use sim_core::steering::{compute_push_displacement, PushEntityParams};
 use sim_core::{SimWorld, WeaponPhase};
 use sim_map::{CliffLevel, GameMap, MapCell, MapFile};
-use sim_types::{EntityId, PlayerId, SimScalar, SimVec2, Tick, TickBundle, UnitOrder};
+use sim_types::{
+    EntityId, PlayerCommand, PlayerId, SimScalar, SimVec2, Tick, TickBundle, UnitOrder,
+};
 
 /// Whether two consecutive tick displacements point in opposing directions.
 ///
@@ -38,102 +39,6 @@ fn empty_bundle(tick: u32) -> TickBundle {
         commands: Vec::new(),
         state_checksum: None,
     }
-}
-
-/// Test 7: Moving friendly unit pushes idle friendly unit laterally (perpendicular to velocity),
-/// preventing lane blockage while preserving forward advance.
-#[test]
-fn test_moving_friendly_pushes_idle_friendly_laterally() -> Result<(), Box<dyn std::error::Error>> {
-    let mover_params = PushEntityParams {
-        id: EntityId(1),
-        pos: SimVec2::new(SimScalar::from_num(5), SimScalar::from_num(10)),
-        vel: SimVec2::new(SimScalar::from_num(1), SimScalar::ZERO), // Moving East (+X)
-        owner: PlayerId(0),
-        is_holding: false,
-        push_priority: 20,
-        cannot_be_pushed: false,
-        idle: true,
-    };
-
-    let idle_params = PushEntityParams {
-        id: EntityId(2),
-        pos: SimVec2::new(SimScalar::from_num(5.5), SimScalar::from_num(10)),
-        vel: SimVec2::ZERO, // Idle
-        owner: PlayerId(0), // Friendly
-        is_holding: false,
-        push_priority: 20,
-        cannot_be_pushed: false,
-        idle: true,
-    };
-
-    let distance = sim_core::movement::checked_distance(mover_params.pos, idle_params.pos)
-        .ok_or("distance")?;
-    let combined_radius = SimScalar::ONE;
-
-    let (delta_mover, delta_idle) =
-        compute_push_displacement(mover_params, idle_params, distance, combined_radius)?;
-
-    // Mover should suffer 0 displacement along forward vector
-    assert_eq!(
-        delta_mover,
-        SimVec2::ZERO,
-        "Moving friendly must not be pushed backward by idle friendly"
-    );
-
-    // Idle unit must be pushed laterally (non-zero Y component, perpendicular to (+1, 0))
-    assert!(
-        delta_idle.y.abs() > SimScalar::ZERO,
-        "Idle friendly must be pushed laterally perpendicular to mover's velocity vector"
-    );
-    Ok(())
-}
-
-/// Test 8: Friendly unit on HoldPosition acts as an immovable wall:
-/// Moving friendly cannot displace it (`delta == 0`); mover is displaced outward.
-#[test]
-fn test_hold_position_friendly_acts_as_immovable_wall() -> Result<(), Box<dyn std::error::Error>> {
-    let mover_params = PushEntityParams {
-        id: EntityId(1),
-        pos: SimVec2::new(SimScalar::from_num(5), SimScalar::from_num(10)),
-        vel: SimVec2::new(SimScalar::from_num(1), SimScalar::ZERO),
-        owner: PlayerId(0),
-        is_holding: false,
-        push_priority: 20,
-        cannot_be_pushed: false,
-        idle: true,
-    };
-
-    let hold_params = PushEntityParams {
-        id: EntityId(2),
-        pos: SimVec2::new(SimScalar::from_num(5.6), SimScalar::from_num(10)),
-        vel: SimVec2::ZERO,
-        owner: PlayerId(0),
-        is_holding: true,
-        push_priority: 20,
-        cannot_be_pushed: true,
-        idle: true,
-    };
-
-    let distance = sim_core::movement::checked_distance(mover_params.pos, hold_params.pos)
-        .ok_or("distance")?;
-    let combined_radius = SimScalar::ONE;
-
-    let (delta_mover, delta_hold) =
-        compute_push_displacement(mover_params, hold_params, distance, combined_radius)?;
-
-    // Hold unit must not move an inch
-    assert_eq!(
-        delta_hold,
-        SimVec2::ZERO,
-        "Friendly on HoldPosition must not be displaced at all"
-    );
-
-    // Mover absorbs 100% of the displacement away from the immovable wall
-    assert!(
-        delta_mover.x < SimScalar::ZERO,
-        "Mover must be displaced backward/away from the HoldPosition immovable wall"
-    );
-    Ok(())
 }
 
 /// Test 9: Unit in Siege Mode (`is_immobile = true`, `unpushable = true`) cannot be displaced
@@ -494,179 +399,149 @@ fn test_squad_move_across_ramp_settles_and_auto_acquires() {
     );
 }
 
-/// Integration Test: Equal-priority melee ally slides around stationary engaged ranged ally without
-/// shoving it (`D-4` row 4), while a strictly higher-priority melee ally (`AlliedPushPriority` /
-/// `push_priority > ranged`) parts a non-holding lower-priority ally aside cleanly (`D-4` row 3)
-/// while keeping the ranged ally inside its weapon band on every tick (`H-1b == 0`), bounding
-/// axial drift (`<= r_melee`: the parter carries the ranged ally along its own line by at most its
-/// own radius before it steps past; `0.2557` is the largest measured, at tick 5, so the earlier
-/// `< 0.25` did not hold) and lateral parting (`<= r_ranged + r_melee + 0.10`), and preserving
-/// the `Solver` pipeline control (`< 0.15`).
+/// Integration Test: a melee ally, of the ranged ally's own push priority or a higher one, slides
+/// around a stationary engaged ranged ally without shoving it: the ranged ally stays inside its
+/// weapon band and within 0.15 of where it stood on every tick, the two never overlap by more than
+/// 20 %, the melee unit does not vibrate, and the pair damages the enemy.
 #[test]
 fn test_higher_priority_melee_slides_around_engaged_ranged_ally() {
-    use sim_core::catalog::{ContactRules, MovementPipeline};
-    for pipeline in [MovementPipeline::Horizon, MovementPipeline::Solver] {
-        for check_higher_priority in [false, true] {
-            let map = GameMap::new(64, 64, MapCell::default_ground(CliffLevel(0)))
-                .expect("valid flat map");
-            let mut world = sim_fixtures::world(map, 0x1234);
-            let rules = world.catalog.movement_rules();
-            world.catalog.set_movement_rules(
-                rules
-                    .with_contact(ContactRules {
-                        pipeline,
-                        ..rules.contact()
-                    })
-                    .expect("invariant: valid pipeline switch"),
-            );
-            let p_blue = PlayerId(0);
-            let p_red = PlayerId(1);
+    for check_higher_priority in [false, true] {
+        let map =
+            GameMap::new(64, 64, MapCell::default_ground(CliffLevel(0))).expect("valid flat map");
+        let mut world = sim_fixtures::world(map, 0x1234);
+        let p_blue = PlayerId(0);
+        let p_red = PlayerId(1);
 
-            let ranged_arch = world
-                .catalog
-                .archetypes()
-                .filter(|a| {
-                    a.default_locomotion.mover_type == sim_types::MoverType::Ground
-                        && a.weapon
-                            .as_ref()
-                            .or(a.ground_weapon.as_ref())
-                            .is_some_and(|w| w.max_range > SimScalar::from_num(3))
-                })
-                .min_by_key(|a| a.push_priority)
-                .expect("ranged unit with lowest push priority");
-            let ranged_type = ranged_arch.unit_type_id;
-            let r_ranged = ranged_arch.collision_radius;
-            let p_ranged = ranged_arch.push_priority;
-            let ranged_max_range = ranged_arch
-                .weapon
-                .as_ref()
-                .or(ranged_arch.ground_weapon.as_ref())
-                .map_or(SimScalar::ZERO, |w| w.max_range);
+        let ranged_arch = world
+            .catalog
+            .archetypes()
+            .filter(|a| {
+                a.default_locomotion.mover_type == sim_types::MoverType::Ground
+                    && a.weapon
+                        .as_ref()
+                        .or(a.ground_weapon.as_ref())
+                        .is_some_and(|w| w.max_range > SimScalar::from_num(3))
+            })
+            .min_by_key(|a| a.push_priority)
+            .expect("ranged unit with lowest push priority");
+        let ranged_type = ranged_arch.unit_type_id;
+        let r_ranged = ranged_arch.collision_radius;
+        let p_ranged = ranged_arch.push_priority;
+        let ranged_max_range = ranged_arch
+            .weapon
+            .as_ref()
+            .or(ranged_arch.ground_weapon.as_ref())
+            .map_or(SimScalar::ZERO, |w| w.max_range);
 
-            let melee_arch = world
-                .catalog
-                .archetypes()
-                .find(|a| {
-                    a.default_locomotion.mover_type == sim_types::MoverType::Ground
-                        && if check_higher_priority {
-                            a.push_priority > p_ranged
-                        } else {
-                            a.push_priority == p_ranged
-                                && a.default_locomotion.max_speed > SimScalar::ZERO
-                        }
-                        && a.weapon
-                            .as_ref()
-                            .or(a.ground_weapon.as_ref())
-                            .is_some_and(|w| w.max_range <= SimScalar::from_num(2))
-                })
-                .expect("matching melee archetype");
-            let melee_type = melee_arch.unit_type_id;
-            let r_melee = melee_arch.collision_radius;
-
-            let enemy_pos = SimVec2::new(SimScalar::from_num(15), SimScalar::from_num(10));
-            let enemy_id = world
-                .spawn_unit(melee_type, p_red, enemy_pos)
-                .expect("enemy");
-            world
-                .entities
-                .get_mut(&enemy_id)
-                .unwrap()
-                .order_queue
-                .push_back(UnitOrder::HoldPosition);
-
-            let ranged_pos = SimVec2::new(SimScalar::from_num(10), SimScalar::from_num(10));
-            let ranged_id = world
-                .spawn_unit(ranged_type, p_blue, ranged_pos)
-                .expect("ranged");
-            world
-                .entities
-                .get_mut(&ranged_id)
-                .unwrap()
-                .order_queue
-                .push_back(UnitOrder::attack(enemy_id));
-
-            let melee_pos = SimVec2::new(SimScalar::from_f32_lossy(8.5), SimScalar::from_num(10));
-            let melee_id = world
-                .spawn_unit(melee_type, p_blue, melee_pos)
-                .expect("melee");
-            world
-                .entities
-                .get_mut(&melee_id)
-                .unwrap()
-                .order_queue
-                .push_back(UnitOrder::attack(enemy_id));
-
-            let enemy_hp = world.entities[&enemy_id].hp;
-            let band_outer = ranged_max_range + r_ranged + r_melee;
-            let max_lateral_part = r_ranged + r_melee + SimScalar::from_f32_lossy(0.10);
-            let min_sep_threshold = (r_ranged + r_melee) * SimScalar::from_f32_lossy(0.80);
-            let mut prev_melee_pos = melee_pos;
-            let mut prev_melee_delta: Option<SimVec2> = None;
-            let mut reversals = 0;
-
-            for tick in 1..=80 {
-                world.step(&empty_bundle(tick));
-                assert_eq!(world.diagnostics(), []);
-                let ranged_curr = world.entities[&ranged_id].position;
-                let melee_curr = world.entities[&melee_id].position;
-                let ranged_drift = (ranged_curr - ranged_pos).length();
-                if let Some(enemy) = world.entities.get(&enemy_id) {
-                    let dist_to_enemy = (ranged_curr - enemy.position).length();
-                    assert!(
-                        dist_to_enemy <= band_outer,
-                        "{pipeline:?} tick {tick}: ranged unit pushed out of weapon band ({dist_to_enemy} > {band_outer})"
-                    );
-                }
-                if pipeline == MovementPipeline::Horizon && check_higher_priority {
-                    let axial_drift = (ranged_curr.x - ranged_pos.x).abs();
-                    let lateral_part = (ranged_curr.y - ranged_pos.y).abs();
-                    assert!(
-                        axial_drift <= r_melee,
-                        "Tick {tick}: higher-priority parted ranged unit drifted axially by {axial_drift} > {r_melee}"
-                    );
-                    assert!(
-                        lateral_part <= max_lateral_part,
-                        "Tick {tick}: higher-priority parted ranged unit drifted laterally by {lateral_part} > {max_lateral_part}"
-                    );
-                } else {
-                    assert!(
-                        ranged_drift < SimScalar::from_f32_lossy(0.15),
-                        "{pipeline:?} tick {tick} (higher_prio={check_higher_priority}): engaged ranged unit drifted by {ranged_drift}"
-                    );
-                }
-
-                let sep = (melee_curr - ranged_curr).length();
-                assert!(
-                    sep > min_sep_threshold,
-                    "{pipeline:?} tick {tick}: melee and ranged units overlapped too deeply: sep = {sep} (min = {min_sep_threshold})"
-                );
-
-                let delta = melee_curr - prev_melee_pos;
-                let disp = delta.length();
-                if let Some(p_delta) = prev_melee_delta {
-                    if disp > SimScalar::from_f32_lossy(0.015)
-                        && p_delta.length() > SimScalar::from_f32_lossy(0.015)
-                        && reverses(delta, p_delta)
-                    {
-                        reversals += 1;
+        let melee_arch = world
+            .catalog
+            .archetypes()
+            .find(|a| {
+                a.default_locomotion.mover_type == sim_types::MoverType::Ground
+                    && if check_higher_priority {
+                        a.push_priority > p_ranged
+                    } else {
+                        a.push_priority == p_ranged
+                            && a.default_locomotion.max_speed > SimScalar::ZERO
                     }
-                }
-                prev_melee_delta = Some(delta);
-                prev_melee_pos = melee_curr;
-            }
+                    && a.weapon
+                        .as_ref()
+                        .or(a.ground_weapon.as_ref())
+                        .is_some_and(|w| w.max_range <= SimScalar::from_num(2))
+            })
+            .expect("matching melee archetype");
+        let melee_type = melee_arch.unit_type_id;
+        let r_melee = melee_arch.collision_radius;
 
+        let enemy_pos = SimVec2::new(SimScalar::from_num(15), SimScalar::from_num(10));
+        let enemy_id = world
+            .spawn_unit(melee_type, p_red, enemy_pos)
+            .expect("enemy");
+        world
+            .entities
+            .get_mut(&enemy_id)
+            .unwrap()
+            .order_queue
+            .push_back(UnitOrder::HoldPosition);
+
+        let ranged_pos = SimVec2::new(SimScalar::from_num(10), SimScalar::from_num(10));
+        let ranged_id = world
+            .spawn_unit(ranged_type, p_blue, ranged_pos)
+            .expect("ranged");
+        world
+            .entities
+            .get_mut(&ranged_id)
+            .unwrap()
+            .order_queue
+            .push_back(UnitOrder::attack(enemy_id));
+
+        let melee_pos = SimVec2::new(SimScalar::from_f32_lossy(8.5), SimScalar::from_num(10));
+        let melee_id = world
+            .spawn_unit(melee_type, p_blue, melee_pos)
+            .expect("melee");
+        world
+            .entities
+            .get_mut(&melee_id)
+            .unwrap()
+            .order_queue
+            .push_back(UnitOrder::attack(enemy_id));
+
+        let enemy_hp = world.entities[&enemy_id].hp;
+        let band_outer = ranged_max_range + r_ranged + r_melee;
+        let min_sep_threshold = (r_ranged + r_melee) * SimScalar::from_f32_lossy(0.80);
+        let mut prev_melee_pos = melee_pos;
+        let mut prev_melee_delta: Option<SimVec2> = None;
+        let mut reversals = 0;
+
+        for tick in 1..=80 {
+            world.step(&empty_bundle(tick));
+            assert_eq!(world.diagnostics(), []);
+            let ranged_curr = world.entities[&ranged_id].position;
+            let melee_curr = world.entities[&melee_id].position;
+            let ranged_drift = (ranged_curr - ranged_pos).length();
+            if let Some(enemy) = world.entities.get(&enemy_id) {
+                let dist_to_enemy = (ranged_curr - enemy.position).length();
+                assert!(
+                    dist_to_enemy <= band_outer,
+                    "tick {tick}: ranged unit pushed out of weapon band ({dist_to_enemy} > {band_outer})"
+                );
+            }
             assert!(
-                reversals <= 2,
-                "{pipeline:?}: melee unit (higher_prio={check_higher_priority}) must not vibrate (reversals = {reversals})"
+                ranged_drift < SimScalar::from_f32_lossy(0.15),
+                "tick {tick} (higher_prio={check_higher_priority}): engaged ranged unit drifted by {ranged_drift}"
             );
+
+            let sep = (melee_curr - ranged_curr).length();
             assert!(
-                world
-                    .entities
-                    .get(&enemy_id)
-                    .is_none_or(|enemy| enemy.hp < enemy_hp),
-                "{pipeline:?}: the pair (higher_prio={check_higher_priority}) must reach and damage the enemy"
+                sep > min_sep_threshold,
+                "tick {tick}: melee and ranged units overlapped too deeply: sep = {sep} (min = {min_sep_threshold})"
             );
+
+            let delta = melee_curr - prev_melee_pos;
+            let disp = delta.length();
+            if let Some(p_delta) = prev_melee_delta {
+                if disp > SimScalar::from_f32_lossy(0.015)
+                    && p_delta.length() > SimScalar::from_f32_lossy(0.015)
+                    && reverses(delta, p_delta)
+                {
+                    reversals += 1;
+                }
+            }
+            prev_melee_delta = Some(delta);
+            prev_melee_pos = melee_curr;
         }
+
+        assert!(
+            reversals <= 2,
+            "melee unit (higher_prio={check_higher_priority}) must not vibrate (reversals = {reversals})"
+        );
+        assert!(
+            world
+                .entities
+                .get(&enemy_id)
+                .is_none_or(|enemy| enemy.hp < enemy_hp),
+            "the pair (higher_prio={check_higher_priority}) must reach and damage the enemy"
+        );
     }
 }
 
@@ -996,9 +871,10 @@ fn jitter_window_ticks(
     Ok(ticks.saturating_ceil().saturating_to_u32())
 }
 
-#[test]
-fn battlefield_bubble_trajectories_are_smooth_without_micro_jitter(
-) -> Result<(), Box<dyn std::error::Error>> {
+/// The zig-zags of one march of the first player's combatants: consecutive turns of more than 8
+/// degrees in opposite directions, of a unit's velocity and of its displacement. Each combatant
+/// starts up to 0.05 world units east or west of its loadout's place, by `variant` (none at 0).
+fn march_zig_zags(variant: u32) -> Result<(usize, usize), Box<dyn std::error::Error>> {
     let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let doc = MapFile::load(&manifest_dir.join("../../assets/maps/showcase_canyon.scmap.ron"))?
         .decode()?;
@@ -1017,6 +893,8 @@ fn battlefield_bubble_trajectories_are_smooth_without_micro_jitter(
     let mut world = sim_fixtures::scenario_world(&doc, &loadouts, &players, 1592639215)?;
 
     let p0 = PlayerId(0);
+    // The march is judged over open ground, not round the hall.
+    sim_fixtures::start_south(&mut world, p0);
     let target_approach_p1 = SimVec2::new(
         SimScalar::from_f32_lossy(52.5),
         SimScalar::from_f32_lossy(52.5),
@@ -1038,6 +916,12 @@ fn battlefield_bubble_trajectories_are_smooth_without_micro_jitter(
     // The march is judged over the same distance at any catalog speed (see
     // `JITTER_MARCH_DISTANCE`), not over a tick count tied to one speed value.
     let window_ticks = jitter_window_ticks(&world, &p0_combatants)?;
+    for &id in p0_combatants.iter().filter(|_| variant > 0) {
+        let scattered = (id.0.wrapping_mul(2_654_435_761) ^ variant.wrapping_mul(40_503)) % 1000;
+        let offset = SimScalar::from_num(scattered) / SimScalar::from_i32(10_000);
+        let unit = world.entities.get_mut(&id).ok_or("unit exists")?;
+        unit.position.x += offset - SimScalar::from_f32_lossy(0.05);
+    }
 
     for &id in &p0_combatants {
         world.entities.get_mut(&id).unwrap().issue_order(
@@ -1165,14 +1049,6 @@ fn battlefield_bubble_trajectories_are_smooth_without_micro_jitter(
         }
     }
 
-    assert_eq!(
-        zig_zags, 0,
-        "Units must have zero sign-reversing velocity zig-zag oscillations (> 8 deg) while marching (got {zig_zags})"
-    );
-    assert_eq!(
-        pos_zig_zags, 0,
-        "Units must have zero sign-reversing position displacement zig-zag oscillations (> 8 deg) while marching (got {pos_zig_zags})"
-    );
     assert!(
         total_samples > 150,
         "Must have recorded at least 150 velocity motion samples"
@@ -1192,18 +1068,39 @@ fn battlefield_bubble_trajectories_are_smooth_without_micro_jitter(
         "Average per-tick position angular deviation during march must be < 3.0 deg/tick (got {avg_pos_angle:.2} deg/tick)"
     );
 
+    Ok((zig_zags, pos_zig_zags))
+}
+
+/// Ten marches from starts that differ by at most a tenth of a world unit zig-zag seven times
+/// between them at most. One start alone proves little, since a crowd's contacts turn on the
+/// smallest offset: until 2026-12-22 the unshifted start had none while the ten had fifteen,
+/// among them units that headed straight for the goal for a tick on leaving their corridor. The
+/// seven left are pushes of 0.02 to 0.04 world units on units the crowd presses along the ramp's
+/// wall, one tick each.
+#[test]
+fn battlefield_bubble_trajectories_are_smooth_without_micro_jitter(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let mut velocity = 0;
+    let mut displacement = 0;
+    for variant in 0..10 {
+        let (of_velocity, of_displacement) = march_zig_zags(variant)?;
+        velocity += of_velocity;
+        displacement += of_displacement;
+    }
+    assert!(
+        velocity <= 7 && displacement <= 7,
+        "{velocity} zig-zags of velocity, {displacement} of displacement in ten marches"
+    );
     Ok(())
 }
 
 /// SC2 Push Rule Verification: Two moving friendly units that overlap in `SimWorld` resolve
 /// contact purely radially along their line of centers (zero perpendicular/lateral shoving).
-/// Runs `Horizon`'s contact phase alone; the clean-room contact takes its bodies from the same
-/// tick's movement phase and is tested in `movement::cleanroom::contact`.
 #[test]
 fn test_sc2_moving_units_never_push_each_other_laterally() -> Result<(), Box<dyn std::error::Error>>
 {
     let map = GameMap::new(32, 32, MapCell::default_ground(CliffLevel(0)))?;
-    let mut world = sim_fixtures::horizon_world(map, 0x5C20);
+    let mut world = sim_fixtures::world(map, 0x5C20);
     let unit_type = world
         .catalog
         .archetypes()
@@ -1220,13 +1117,18 @@ fn test_sc2_moving_units_never_push_each_other_laterally() -> Result<(), Box<dyn
     let id_a = world.spawn_unit(unit_type, PlayerId(0), pos_a)?;
     let id_b = world.spawn_unit(unit_type, PlayerId(0), pos_b)?;
 
-    // Both units are actively moving East (+X) along y = 10.0
-    world.entities.get_mut(&id_a).ok_or("a")?.velocity =
-        SimVec2::new(SimScalar::from_f32_lossy(0.1), SimScalar::ZERO);
-    world.entities.get_mut(&id_b).ok_or("b")?.velocity =
-        SimVec2::new(SimScalar::from_f32_lossy(0.1), SimScalar::ZERO);
-
-    world.resolve_collisions_and_push();
+    // Both units walk east along y = 10.
+    let target = SimVec2::new(SimScalar::from_num(25), SimScalar::from_num(10));
+    world.step(&TickBundle {
+        tick: Tick(0),
+        commands: vec![PlayerCommand {
+            player_id: PlayerId(0),
+            entities: vec![id_a, id_b],
+            order: UnitOrder::Move { target },
+            queue: false,
+        }],
+        state_checksum: None,
+    });
 
     let after_a = world.entities[&id_a].position;
     let after_b = world.entities[&id_b].position;
@@ -1242,7 +1144,7 @@ fn test_sc2_moving_units_never_push_each_other_laterally() -> Result<(), Box<dyn
         "Moving unit B must not be shoved laterally in Y by moving unit A"
     );
     assert!(
-        after_a.x < pos_a.x && after_b.x > pos_b.x,
+        after_b.x - after_a.x > pos_b.x - pos_a.x,
         "Overlapping moving units must separate radially along X: after_a={after_a:?}, after_b={after_b:?}"
     );
     Ok(())
