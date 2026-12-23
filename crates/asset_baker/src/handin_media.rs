@@ -44,7 +44,8 @@
 //!   (`<dir>/<frame>.png start` or `start+end`, or `text` for none);
 //! - a unit clip's picture is one picture, and its keyframe is a PNG in `raw/keyframes_<g>/`
 //!   of the same identity, for the clip's own state word or Idle (a Walk may start on its own
-//!   mid-stride keyframe; an Attack starts on Idle; a damaged clip on its own `<slug>_damaged`
+//!   mid-stride keyframe; an Attack starts on Idle, or on its own `<slug>_attack` keyframe when
+//!   the unit keeps its weapon raised between shots; a damaged clip on its own `<slug>_damaged`
 //!   keyframe);
 //! - a mode clip's pictures follow its slice's rule ([`allowed_mode_pictures`]: a morph goes
 //!   between the Idle keyframe and the mode keyframe, a state starts on the mode keyframe and
@@ -52,8 +53,9 @@
 //!   `raw/keyframes_<g>/`, and a reframed mode's morph starts or ends on the reframed Idle
 //!   keyframe that the keyframe log says `reframe-mode-picture` wrote, or, with no log line,
 //!   that has that tool's geometry (Q0254; [`check_reframe_origin`]);
-//! - the request list holds the clip's prompt, and it carries generation `<g>`'s sentence and
-//!   terms ([`crate::style_generations::StyleGenerations::check_sent`]); Flow takes no negative
+//! - the request list holds the clip's prompt, and it carries generation `<g>`'s sentence, or one
+//!   the generation registers for the clip's state (`state_texts` in `media_style.ron`, each with
+//!   the generation log's reason for it), and its terms ([`crate::style_generations::StyleGenerations::check_sent`]); Flow takes no negative
 //!   prompt, so none is recorded.
 //!
 //! # How it fits
@@ -546,12 +548,13 @@ fn check_keyframe(
     read_keyframe(checkout, layout, picture)
 }
 
-/// The clip's prompt from the request list, checked to carry generation `generation`. Returns
+/// The prompt of `clip`, which shows `state`, from the request list, checked to carry generation
+/// `generation`. Returns
 /// the prompt and the list's hash.
 fn read_prompt(
     context: &MediaHandinContext<'_>,
     prompts_path: &Path,
-    clip: &str,
+    (clip, state): (&str, Option<AnimState>),
     generation: &str,
 ) -> Result<(String, String), HandinError> {
     let bytes = read_present(prompts_path)?;
@@ -570,7 +573,7 @@ fn read_prompt(
     context
         .style
         .style
-        .check_sent(generation, &prompt, None)
+        .check_sent(generation, state, &prompt, None)
         .map_err(|mismatch| HandinError::MediaPromptStyle {
             clip: clip.to_string(),
             style_version: generation.to_string(),
@@ -662,12 +665,13 @@ struct ReadClip {
     prompts: (String, String),
 }
 
-/// Reads and checks the clip `request` names, with its log entry and prompt (module docs).
+/// Reads and checks the clip `request` names, which shows `state`, with its log entry and its
+/// prompt on `generation` (module docs).
 fn read_clip(
     context: &MediaHandinContext<'_>,
     request: &MediaClipRequest<'_>,
     layout: &MediaLayout,
-    generation: &str,
+    (generation, state): (&str, Option<AnimState>),
 ) -> Result<ReadClip, HandinError> {
     let clip_file = format!("{}.mp4", request.clip);
     let relative = format!("{}/{clip_file}", layout.videos);
@@ -688,7 +692,7 @@ fn read_clip(
     let (prompt, prompts_sha256) = read_prompt(
         context,
         &request.checkout.join(&layout.prompts),
-        request.clip,
+        (request.clip, state),
         generation,
     )?;
     Ok(ReadClip {
@@ -723,8 +727,9 @@ pub fn import_media_clip(
     check_id(request.clip)?;
     let generation = chosen_generation(context.style, request)?;
     let slot = clip_identity(context.catalog, &context.style.modes, request.clip)?;
+    let (HandinSlot::Unit { slot: shown, .. } | HandinSlot::Mode { slot: shown, .. }) = slot;
     let layout = MediaLayout::of(generation);
-    let clip = read_clip(context, request, &layout, generation)?;
+    let clip = read_clip(context, request, &layout, (generation, shown.base_state()))?;
     let (event, kind) = match slot {
         HandinSlot::Unit { slug, word, slot } => (
             unit_event(request, &layout, (slug, word, slot), &clip, generation)?,

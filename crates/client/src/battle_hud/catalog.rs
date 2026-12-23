@@ -31,8 +31,8 @@ use sim_core::upgrades::{UpgradeCatalog, ATTACK_DASH_ABILITY_SLUG, OVERCLOCK_ABI
 use sim_core::{UnitArchetype, UnitCatalog};
 use sim_types::enums::ShapeKind;
 use sim_types::{
-    AbilityEffectSpec, AutocastKey, AutocastSource, SimScalar, StanceOrders, ToggleNames,
-    UnitTypeId, UpgradeEffect,
+    AbilityEffectSpec, AbilitySpec, AutocastKey, AutocastSource, SimScalar, StanceOrders,
+    ToggleNames, UnitTypeId, UpgradeEffect,
 };
 
 use crate::battle_pipeline::commands::{
@@ -185,6 +185,28 @@ pub struct ModeCommand {
     /// The switch's key when the mode has a zone, entered on a point (plan
     /// `2026-12-08-liberator-defender-viking-landing` C-2); `None` for every other mode.
     pub zone: Option<ZoneKey>,
+    /// What entering the mode takes.
+    pub enter_spend: AbilitySpend,
+    /// What leaving it takes: no energy for a transient mode, which is left for free.
+    pub leave_spend: AbilitySpend,
+}
+
+/// What one use of an ability takes of its caster, from the catalog.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct AbilitySpend {
+    /// Energy, in whole points.
+    pub energy: u32,
+    /// Cooldown after the use, in ticks at 25 Hz.
+    pub cooldown_ticks: u16,
+}
+
+impl AbilitySpend {
+    fn of(ability: &AbilitySpec) -> Self {
+        Self {
+            energy: ability.energy_cost.0.to_num(),
+            cooldown_ticks: ability.cooldown_ticks,
+        }
+    }
 }
 
 /// A targeted cast of the catalog, interned in catalog order (by archetype, then by ability).
@@ -203,6 +225,8 @@ pub struct CastCommand {
     pub ability_index: u8,
     /// Catalog ID of the upgrade that unlocks the ability, if one must be researched.
     pub unlock: Option<u32>,
+    /// What a cast takes.
+    pub spend: AbilitySpend,
 }
 
 /// The name of one cast and what arms it.
@@ -679,6 +703,15 @@ fn mode_commands(
                 holder: archetype.unit_type_id,
                 ability_index,
             }),
+            enter_spend: AbilitySpend::of(ability),
+            leave_spend: AbilitySpend {
+                energy: if ability.transient {
+                    0
+                } else {
+                    AbilitySpend::of(ability).energy
+                },
+                ..AbilitySpend::of(ability)
+            },
         });
     }
     commands.sort_unstable_by_key(|command| command.mode);
@@ -738,6 +771,7 @@ fn cast_commands(
             cast: CastId(id),
             ability_index,
             unlock: unlock_of(archetype, &ability.name, upgrades),
+            spend: AbilitySpend::of(ability),
         });
     }
     commands.sort_unstable_by_key(|command| command.cast);
@@ -811,11 +845,8 @@ mod tests {
     }
 
     /// A scratch point cast rooted at an effect name; the catalog reads no spell table.
-    fn scratch_cast(
-        name: &str,
-        target_kind: sim_types::AbilityTargetKind,
-    ) -> sim_types::AbilitySpec {
-        sim_types::AbilitySpec {
+    fn scratch_cast(name: &str, target_kind: sim_types::AbilityTargetKind) -> AbilitySpec {
+        AbilitySpec {
             name: name.to_owned(),
             target_kind,
             energy_cost: SimScalar::ZERO,
