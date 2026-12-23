@@ -2,7 +2,8 @@
 //! `2026-11-10-spellcaster-mechanics` D-3, §6): stun, movement speed, weapon range, reveal,
 //! the suppressions of detection, collision, boarding, Blink and attacks, and (plan
 //! `2026-12-08-control-spells` D-5 to D-8) the combat plane, command, energy regeneration,
-//! the suppressions of transport and morph, and the factor on weapon strikes from the air. Control transfer (D-7) is not a modifier: it moves
+//! the suppressions of transport and morph, the factor on weapon strikes from the air, and the
+//! change of ranged weapon strikes. Control transfer (D-7) is not a modifier: it moves
 //! hashed ownership, which `crate::effects::control` settles beside this fold.
 //!
 //! # Responsibility
@@ -27,6 +28,7 @@
 
 use super::state::EffectWorld;
 use crate::catalog::SpellCatalog;
+use crate::combat::MIN_DAMAGE_CLAMP;
 use sim_types::{EntityId, SimScalar, StatusSpec, TargetPlane};
 
 /// What a unit's statuses do to it, combined.
@@ -82,6 +84,9 @@ pub struct StatusModifiers {
     /// Product of the statuses' factors on weapon strikes from air attackers, non-negative
     /// (saturating; plan `2026-12-08-control-spells` D-8).
     pub air_weapon_damage_factor: SimScalar,
+    /// Sum of the statuses' changes of each ranged weapon strike on the unit, damage points
+    /// (saturating).
+    pub ranged_weapon_damage_delta: SimScalar,
     /// The unit takes no damage (plan `2026-12-15-hellbat-archon-battlecruiser` D-8).
     pub invulnerable: bool,
     /// No weapon, acquisition or ability admits the unit as a target (plan D-8).
@@ -117,6 +122,7 @@ impl StatusModifiers {
         suppress_transport: false,
         suppress_morph: false,
         air_weapon_damage_factor: SimScalar::ONE,
+        ranged_weapon_damage_delta: SimScalar::ZERO,
         invulnerable: false,
         untargetable: false,
         suppress_moving: false,
@@ -188,6 +194,9 @@ impl StatusModifiers {
             air_weapon_damage_factor: self
                 .air_weapon_damage_factor
                 .saturating_mul(spec.air_weapon_damage_factor),
+            ranged_weapon_damage_delta: self
+                .ranged_weapon_damage_delta
+                .saturating_add(spec.ranged_weapon_damage_delta),
             invulnerable: self.invulnerable || spec.invulnerable,
             untargetable: self.untargetable || spec.untargetable,
             suppress_moving: self.suppress_moving || spec.suppress_moving,
@@ -205,6 +214,19 @@ impl StatusModifiers {
         } else {
             raw.saturating_mul(self.air_weapon_damage_factor)
         }
+    }
+
+    /// The raw damage, before shields and armour, a ranged weapon strike of `raw` deals to a unit
+    /// under these modifiers: `raw` plus the statuses' delta. A reduction leaves at least the 0.5
+    /// every strike deals ([`MIN_DAMAGE_CLAMP`]), or `raw` itself when that is less, so a strike
+    /// never vanishes or heals.
+    #[must_use]
+    pub fn ranged_weapon_damage(self, raw: SimScalar) -> SimScalar {
+        if self.ranged_weapon_damage_delta == SimScalar::ZERO {
+            return raw;
+        }
+        raw.saturating_add(self.ranged_weapon_damage_delta)
+            .max(MIN_DAMAGE_CLAMP.min(raw))
     }
 
     /// The energy regeneration, per tick, of a unit whose archetype regenerates `rate`, under
@@ -348,6 +370,29 @@ mod tests {
             ..StatusModifiers::NEUTRAL
         };
         assert_eq!(none.air_weapon_damage(raw), SimScalar::ZERO);
+    }
+
+    #[test]
+    fn a_ranged_damage_delta_leaves_the_minimum_strike() {
+        let whole = SimScalar::from_i32;
+        assert_eq!(
+            StatusModifiers::NEUTRAL.ranged_weapon_damage(whole(6)),
+            whole(6)
+        );
+        let shielded = StatusModifiers {
+            ranged_weapon_damage_delta: whole(-2),
+            ..StatusModifiers::NEUTRAL
+        };
+        assert_eq!(shielded.ranged_weapon_damage(whole(6)), whole(4));
+        assert_eq!(shielded.ranged_weapon_damage(whole(2)), SimScalar::HALF);
+        assert_eq!(shielded.ranged_weapon_damage(whole(1)), SimScalar::HALF);
+        // What a barrier leaves of a strike can be less than the minimum: it is never raised.
+        let sliver = SimScalar::from_raw(SimScalar::HALF.raw() / 2);
+        assert_eq!(shielded.ranged_weapon_damage(sliver), sliver);
+        assert_eq!(
+            shielded.ranged_weapon_damage(SimScalar::ZERO),
+            SimScalar::ZERO
+        );
     }
 
     #[test]

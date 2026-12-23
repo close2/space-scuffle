@@ -722,8 +722,9 @@ pub struct WeaponSpec {
     #[serde(default)]
     pub structure_strike: Option<StructureStrike>,
     /// Whether this is a melee weapon (`StarCraft` II `WeaponData` `Options Melee`). Only
-    /// reductions of ranged weapons (`RangedWeaponRange`, plan `2026-11-10-spellcaster-mechanics`
-    /// D-14) read it.
+    /// reductions of ranged weapons read it: of their range (`RangedWeaponRange`, plan
+    /// `2026-11-10-spellcaster-mechanics` D-14) and of their damage
+    /// (`StatusSpec::ranged_weapon_damage_delta`).
     #[serde(default)]
     pub melee: bool,
     /// What the weapon's damage shows of its attacker to the player it strikes (plan

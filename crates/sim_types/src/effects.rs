@@ -255,8 +255,14 @@ pub struct SetDef {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SearchDef {
-    /// Search radius in world units, measured to unit centres; `0 < radius ≤ 16`.
+    /// Search radius in world units, measured to unit centres (to unit edges with
+    /// [`Self::extend_by_unit_radius`]); `0 < radius ≤ 16`.
     pub radius: SimScalar,
+    /// Whether a unit is found when its edge, not its centre, lies within `radius` (5.0.14
+    /// `SearchFlags ExtendByUnitRadius`): its collision radius is added to `radius` for it.
+    /// Omitted, `false`. Catalog data, not hashed.
+    #[serde(default)]
+    pub extend_by_unit_radius: bool,
     /// Units admitted.
     #[serde(default)]
     pub filter: TargetFilter,
@@ -671,6 +677,14 @@ pub struct StatusSpec {
     /// Shroud; plan `2026-12-08-control-spells` D-8). Spell damage is never scaled.
     #[serde(default = "one")]
     pub air_weapon_damage_factor: SimScalar,
+    /// Damage points added to each ranged weapon strike on the bearer before its shields and
+    /// armour; negative protects it, 0 (the default) leaves every strike untouched. A reduced
+    /// strike still deals at least 0.5 (5.0.14 `DamageResponse` `ModifyAmount` with `Kind` `Spell`,
+    /// `Melee` and `Splash` off, Guardian Shield). A strike is ranged when its weapon is not
+    /// [`crate::WeaponSpec::melee`] and it is the weapon's own strike, not its round splash; spell
+    /// damage never is.
+    #[serde(default)]
+    pub ranged_weapon_damage_delta: SimScalar,
     /// How the bearer is drawn raised (presentation only: no tick decision reads it, and it is
     /// neither folded nor hashed; plan `2026-12-08-control-spells` D-6, D-11).
     #[serde(default)]
@@ -730,6 +744,7 @@ impl StatusSpec {
             uncommandable: false,
             energy_regen_delta_per_tick: SimScalar::ZERO,
             air_weapon_damage_factor: one(),
+            ranged_weapon_damage_delta: SimScalar::ZERO,
             lift: None,
             transfers_control: false,
             suppress_transport: false,

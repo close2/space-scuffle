@@ -427,9 +427,7 @@ fn fact(
             ..
         } => {
             let walk_radius = |id: Option<EffectId>| id.and_then(|id| sync_radius[index(id)]);
-            if anchor == EffectAnchor::TargetPoint {
-                area_radius = max_radius(walk_radius(initial), walk_radius(periodic));
-            }
+            area_radius = max_radius(walk_radius(initial), walk_radius(periodic));
             if anchor == EffectAnchor::TargetUnit {
                 tether |= periodic.is_some_and(|id| facts[index(id)].reaches_tether);
             }

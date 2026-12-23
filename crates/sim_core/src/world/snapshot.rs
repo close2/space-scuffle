@@ -144,7 +144,7 @@ impl SimWorld {
     }
 
     /// Replaces the effect engine's views (plan `2026-11-10-spellcaster-mechanics` D-19): an
-    /// area per point-anchored persistent that searches, a spell missile per projectile
+    /// area per persistent that searches (at its point, or at its unit now), a spell missile per projectile
     /// missile, and a link per tether missile, tethered waiting persistent and tethered
     /// displacement whose caster lives, and per spell channel in progress
     /// ([`Self::write_channel_links`]). An area's id is its persistent's.
@@ -167,35 +167,36 @@ impl SimWorld {
             else {
                 continue;
             };
-            match persistent.anchor {
-                crate::effects::PersistentAnchor::Point(center) => {
-                    let Some(radius) = facts.area_radius else {
-                        continue;
-                    };
-                    let total = crate::effects::pulse_offset(period_ticks, count)
-                        .map_or(0, |ticks| u16::try_from(ticks).unwrap_or(u16::MAX));
-                    let elapsed = self.current_tick.wrapping_sub(persistent.created_tick.0);
-                    let elapsed = u16::try_from(elapsed).unwrap_or(u16::MAX);
-                    output.areas.push(AreaView {
-                        id: persistent.id,
-                        owner: persistent.context.owner,
-                        center: [
-                            center.x.to_f32(),
-                            center.y.to_f32(),
-                            self.map.terrain_altitude_at(center),
-                        ],
-                        radius: radius.to_f32(),
-                        remaining_ticks: total.saturating_sub(elapsed),
-                        total_ticks: total,
-                        source: Some(persistent.context.ability),
-                    });
-                }
+            let center = match persistent.anchor {
+                crate::effects::PersistentAnchor::Point(center) => Some(center),
                 crate::effects::PersistentAnchor::Unit(unit) => {
                     if facts.reaches_tether {
                         self.push_link(output, &persistent.context, unit);
                     }
+                    crate::effects::filter::unit_target(&self.entities, unit)
+                        .map(|bearer| bearer.position)
                 }
-            }
+            };
+            let (Some(center), Some(radius)) = (center, facts.area_radius) else {
+                continue;
+            };
+            let total = crate::effects::pulse_offset(period_ticks, count)
+                .map_or(0, |ticks| u16::try_from(ticks).unwrap_or(u16::MAX));
+            let elapsed = self.current_tick.wrapping_sub(persistent.created_tick.0);
+            let elapsed = u16::try_from(elapsed).unwrap_or(u16::MAX);
+            output.areas.push(AreaView {
+                id: persistent.id,
+                owner: persistent.context.owner,
+                center: [
+                    center.x.to_f32(),
+                    center.y.to_f32(),
+                    self.map.terrain_altitude_at(center),
+                ],
+                radius: radius.to_f32(),
+                remaining_ticks: total.saturating_sub(elapsed),
+                total_ticks: total,
+                source: Some(persistent.context.ability),
+            });
         }
         for missile in self.effects.missiles() {
             let Some(crate::catalog::EffectNode::LaunchMissile { view, .. }) =

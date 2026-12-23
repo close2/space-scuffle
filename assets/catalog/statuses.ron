@@ -237,5 +237,17 @@
             untargetable: true,
             suppress_moving: true,
         ),
+        (
+            // GuardianShield buff, liberty BehaviorData:377-388 (no later layer changes it):
+            // DamageResponse ModifyAmount -2 with Kind Spell, Melee and Splash off, so ranged
+            // weapon strikes only. One per unit (MaxStackCount 1, core BehaviorData:43): the
+            // searches of a second shield refresh it, so two shields do not add up. The aura's
+            // searches refresh it every 0.5 Normal s; it lingers 0.6 after the last. It raises no
+            // status look: the aura's area look (`effects.ron` `guardian_shield`) shows where it
+            // holds.
+            name: "guardian_shield",
+            duration_ticks: 10.714286,                          // Duration 0.6 Normal s, :380
+            ranged_weapon_damage_delta: -2.0,                   // ModifyAmount -2, :385
+        ),
     ],
 )

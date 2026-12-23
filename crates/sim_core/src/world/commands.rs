@@ -552,9 +552,9 @@ impl SimWorld {
     /// Casts now, or queues the cast behind a busy unit's orders when the command is queued.
     ///
     /// An effect-tree ability goes through the cast pipeline instead
-    /// ([`Self::order_effect_cast`]); a non-queued single-caster one reaches only the unit
-    /// [`Self::pick_single_caster`] picks, and the others keep their orders (plan
-    /// `2026-11-10-spellcaster-mechanics` D-7.6).
+    /// ([`Self::order_effect_cast`]); a non-queued single-caster one, or an effect tree run on its
+    /// caster, reaches only the unit [`Self::pick_single_caster`] picks, and the others keep their
+    /// orders (plan `2026-11-10-spellcaster-mechanics` D-7.6).
     fn dispatch_cast(
         &mut self,
         command_index: usize,
@@ -593,6 +593,12 @@ impl SimWorld {
                 if cmd.queue || !single || picked == Some(ent_id) {
                     self.order_effect_cast(cmd, ent_id, ability_index, target_pos, target_entity);
                 }
+                continue;
+            }
+            if !cmd.queue
+                && picked != Some(ent_id)
+                && self.is_single_self_effect(ent_id, ability_index)
+            {
                 continue;
             }
             if let Some(ent) = self.entities.get_mut(&ent_id) {
@@ -720,6 +726,16 @@ impl SimWorld {
             .and_then(|ent| self.catalog.get(ent.unit_type_id).ok())
             .and_then(|arch| arch.abilities.get(usize::from(ability_index)))
             .is_some_and(|ability| ability.single_caster)
+    }
+
+    /// Whether the ability at `ability_index` of `entity`'s archetype is a single-caster effect
+    /// tree run on its caster (`AbilitySpec::is_self_effect`).
+    fn is_single_self_effect(&self, entity: EntityId, ability_index: u8) -> bool {
+        self.entities
+            .get(&entity)
+            .and_then(|ent| self.catalog.get(ent.unit_type_id).ok())
+            .and_then(|arch| arch.abilities.get(usize::from(ability_index)))
+            .is_some_and(|ability| ability.single_caster && ability.is_self_effect())
     }
 
     /// Whether the ability at `ability_index` of `entity`'s archetype switches a mode (a
