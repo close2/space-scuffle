@@ -3033,6 +3033,10 @@ fn finish_memory(
         memory.want_speed = SimScalar::ZERO;
     }
     let leash = world.catalog.movement_rules().acquire_leash_radius();
+    if plan.end_order {
+        // A cast that was to place a structure and cannot be walked into range says so.
+        world.report_unreached_placement(id);
+    }
     let entity = world.entities.get_mut(&id)?;
     if let Some(target) = plan.retarget {
         take_place_target(entity, target);

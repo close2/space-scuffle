@@ -349,6 +349,22 @@ pub enum TaskEventKind {
         /// How many building orders it held besides that first one.
         further: u16,
     },
+    /// The builder became the foundation it laid, and the building orders queued behind that one
+    /// are gone with it. One event covers them all; [`TaskEvent::build`] is the first of them.
+    BuilderConsumed {
+        /// How many building orders were lost besides that first one.
+        further: u16,
+    },
+    /// A cast that was to lay a structure arrived without the energy it costs.
+    CastEnergy {
+        /// Energy the cast costs, rounded down.
+        required: u32,
+        /// Energy the caster had, rounded down.
+        available: u32,
+    },
+    /// A cast that was to lay a structure arrived, and the caster could not cast it for a reason
+    /// that is neither its energy nor the site: a cooldown, spent charges or the caster's state.
+    CastRefused,
     /// The foundation is gone.
     FoundationLost,
     /// The named foundation finished.
@@ -997,22 +1013,48 @@ impl SimWorld {
         self.raise_task_event(id, kind, None);
     }
 
-    /// Reports the building orders that die with `id`, which is about to leave the world dead;
-    /// a unit holding none raises nothing.
+    /// Reports the orders to place a structure that die with `id`, which is about to leave the
+    /// world dead; a unit holding none raises nothing.
     pub(crate) fn report_lost_builder(&mut self, id: EntityId) {
+        self.report_unraised_orders(id, 0, |further| TaskEventKind::BuilderLost { further });
+    }
+
+    /// Reports the orders to place a structure queued behind the one builder `id` is carrying out
+    /// by becoming its foundation; call it while the queue still holds them.
+    pub(crate) fn report_consumed_builder(&mut self, id: EntityId) {
+        self.report_unraised_orders(id, 1, |further| TaskEventKind::BuilderConsumed { further });
+    }
+
+    /// Raises one event of `kind`, given how many orders follow the first, for the orders of
+    /// `id` past the first `skip` that are to place a structure ([`Self::planned_site`]).
+    fn report_unraised_orders(
+        &mut self,
+        id: EntityId,
+        skip: usize,
+        kind: fn(u16) -> TaskEventKind,
+    ) {
         let Some(actor) = self.entities.get(&id) else {
             return;
         };
-        let mut sites = actor.order_queue.iter().filter_map(BuildSite::of_order);
+        let mut sites = actor
+            .order_queue
+            .iter()
+            .skip(skip)
+            .filter_map(|order| self.planned_site(id, order));
         let Some(first) = sites.next() else {
             return;
         };
         let further = u16::try_from(sites.count()).unwrap_or(u16::MAX);
-        self.raise_task_event(id, TaskEventKind::BuilderLost { further }, Some(first));
+        self.raise_task_event(id, kind(further), Some(first));
     }
 
     /// [`Self::report_task_event`], naming the building order the event ended.
-    fn raise_task_event(&mut self, id: EntityId, kind: TaskEventKind, build: Option<BuildSite>) {
+    pub(crate) fn raise_task_event(
+        &mut self,
+        id: EntityId,
+        kind: TaskEventKind,
+        build: Option<BuildSite>,
+    ) {
         let Some(owner) = self.entities.get(&id).map(|actor| actor.owner) else {
             return;
         };

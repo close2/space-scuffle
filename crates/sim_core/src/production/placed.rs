@@ -30,6 +30,8 @@
 //! - A foundation whose record says `Raising::Itself` is advanced by no builder: workers cannot
 //!   raise an ability's structure (`UnitArchetype::can_raise`), and `Construct` on any such
 //!   foundation is refused (`GameCommandError::RaisesItself`).
+//! - A cast that was to lay a structure and ends without one says why to its owner, as a
+//!   dropped `Build` does: a task event naming the structure and its site.
 //! - Each such foundation reports its completion once, as `TaskEventKind::StructureCompleted`
 //!   on the foundation itself for its owner (plan `2026-12-10-faction-construction` D-9).
 
@@ -38,7 +40,8 @@ use super::ProductionInvariant;
 use crate::economy::{Footprint, TaskEventKind};
 use crate::{SimWorld, UnitArchetype};
 use sim_types::{
-    EntityId, PlaceStructureSpec, PlacementFlags, PlayerId, ShapeKind, SimScalar, SimVec2,
+    AbilityEffectSpec, EntityId, PlaceStructureSpec, PlacementFlags, PlayerId, ShapeKind,
+    SimScalar, SimVec2, UnitOrder,
 };
 
 impl SimWorld {
@@ -134,6 +137,81 @@ impl SimWorld {
             return Err(BuildRejection::Obstructed);
         }
         Ok(site)
+    }
+
+    /// Reports that the cast of the ability at `ability_index` by `id`, aimed at `target_pos` in
+    /// world units, was refused when it was to lay its structure. A cast that lays none reports
+    /// nothing. It reads the caster after the refusal, which changed nothing.
+    pub(crate) fn report_refused_placement(
+        &mut self,
+        id: EntityId,
+        ability_index: u8,
+        target_pos: Option<SimVec2>,
+    ) {
+        let order = UnitOrder::CastAbility {
+            ability_index,
+            target_pos,
+            target_entity: None,
+        };
+        let Some(build) = self.planned_site(id, &order) else {
+            return;
+        };
+        let kind = self.placement_refusal(id, ability_index, target_pos);
+        self.raise_task_event(id, kind, Some(build));
+    }
+
+    /// Reports that the walk of `id` towards the cast at the front of its queue ended out of
+    /// range, when that cast was to lay a structure.
+    pub(crate) fn report_unreached_placement(&mut self, id: EntityId) {
+        let Some(order @ UnitOrder::CastAbility { .. }) = self
+            .entities
+            .get(&id)
+            .and_then(|actor| actor.order_queue.front())
+        else {
+            return;
+        };
+        if let Some(build) = self.planned_site(id, order) {
+            self.raise_task_event(id, TaskEventKind::Unreachable, Some(build));
+        }
+    }
+
+    /// Why a placing cast was refused, in the order the cast's admission asks: the energy it
+    /// costs, then its site as it truly is, else [`TaskEventKind::CastRefused`].
+    fn placement_refusal(
+        &self,
+        id: EntityId,
+        ability_index: u8,
+        target_pos: Option<SimVec2>,
+    ) -> TaskEventKind {
+        let cast = self.entities.get(&id).and_then(|actor| {
+            let arch = self.catalog.get(actor.unit_type_id).ok()?;
+            let ability = arch.abilities.get(usize::from(ability_index))?;
+            Some((actor, ability))
+        });
+        let Some((actor, ability)) = cast else {
+            return TaskEventKind::CastRefused;
+        };
+        if actor.energy < ability.energy_cost {
+            // Whole points, rounded down: the integer part of Q32.32.
+            let whole = |energy: SimScalar| u32::try_from(energy.raw() >> 32).unwrap_or(0);
+            return TaskEventKind::CastEnergy {
+                required: whole(ability.energy_cost),
+                available: whole(actor.energy),
+            };
+        }
+        let AbilityEffectSpec::PlaceStructure(spec) = &ability.effect else {
+            return TaskEventKind::CastRefused;
+        };
+        let site = self
+            .placed_structure(spec)
+            .zip(target_pos)
+            .map(|(structure, point)| {
+                self.check_placed_site(actor.owner, structure, spec, point, Knowledge::Full)
+            });
+        match site {
+            Some(Err(reason)) => TaskEventKind::BuildAbandoned(reason),
+            _ => TaskEventKind::CastRefused,
+        }
     }
 
     /// Advances each foundation of `foundations` that raises itself (its record says

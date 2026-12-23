@@ -27,6 +27,10 @@ use sim_types::{PlacementFlag, SiteRefusal};
 
 use super::{commands::SubmissionError, driver::AdmissionOutcome};
 
+/// Why a warp-in or a gate's morph changes nothing while the gate's charge is not ready: the
+/// simulation's refusal, and that of the card's locked entry, so that the feed holds one line.
+pub const GATE_RECHARGING_REASON: &str = "the gate is still recharging";
+
 /// Appends a pluralized queued/submitted count; callers clear cached output first.
 pub(super) fn write_order_count(output: &mut String, count: usize, action: &str) {
     let suffix = if count == 1 { "" } else { "s" };
@@ -351,7 +355,7 @@ const fn morph_reason(rejection: MorphAdmissionError) -> &'static str {
         MorphAdmissionError::NothingToCancel => "nothing selected is morphing",
         MorphAdmissionError::MissingUpgrade(_) => "a required upgrade is not researched",
         MorphAdmissionError::Unpowered(_) => "the structure is unpowered",
-        MorphAdmissionError::Recharging(_) => "the gate is still recharging",
+        MorphAdmissionError::Recharging(_) => GATE_RECHARGING_REASON,
     }
 }
 
@@ -363,7 +367,7 @@ const fn warp_in_reason(rejection: WarpInAdmissionError) -> &'static str {
         WarpInAdmissionError::NoEligibleGate => "no selected gate can warp that in",
         WarpInAdmissionError::Unpowered(_) => "the gate is unpowered",
         WarpInAdmissionError::Morphing(_) => "the gate is morphing",
-        WarpInAdmissionError::Recharging(_) => "the gate is still recharging",
+        WarpInAdmissionError::Recharging(_) => GATE_RECHARGING_REASON,
         WarpInAdmissionError::MissingPrerequisite(_) => "a required structure is missing",
         WarpInAdmissionError::NoPower => "must be warped into a power field",
         WarpInAdmissionError::NotVisible => "must be warped in where you can see",
@@ -466,9 +470,13 @@ pub fn write_game_reason(output: &mut String, error: &GameCommandError) {
 }
 
 /// Appends that the building order for `name` ended without a building, and why `kind` says so.
-/// A lost builder that held several orders is one sentence with their count in place of `name`.
+/// A builder lost or used up with several orders is one sentence with their count in place of
+/// `name`.
 pub fn write_dropped_build(output: &mut String, name: &str, kind: &TaskEventKind) {
     if let TaskEventKind::BuilderLost {
+        further: further @ 1..,
+    }
+    | TaskEventKind::BuilderConsumed {
         further: further @ 1..,
     } = *kind
     {
@@ -501,6 +509,18 @@ pub fn write_task_event(output: &mut String, kind: &TaskEventKind) {
         }
         TaskEventKind::SiteObstructed => "construction abandoned: the site stayed blocked",
         TaskEventKind::BuilderLost { .. } => "the builder was lost",
+        TaskEventKind::BuilderConsumed { .. } => "the builder became the building",
+        TaskEventKind::CastEnergy {
+            required,
+            available,
+        } => {
+            let _ = write!(
+                output,
+                "not enough energy (need {required}, have {available})"
+            );
+            return;
+        }
+        TaskEventKind::CastRefused => "the caster could not cast it",
         TaskEventKind::FoundationLost => "the foundation was lost",
         TaskEventKind::StructureCompleted { .. } => "construction complete",
         TaskEventKind::CarrierUnavailable => "the carrier is unavailable",
