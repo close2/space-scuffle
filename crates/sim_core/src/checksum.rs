@@ -352,9 +352,11 @@ use std::collections::BTreeMap;
 /// a `SimScalar` raw) and the ticks since (a `u16`).
 /// Schema 106 replaces the flag that a unit arrived, in the same state, by the point its last travel
 /// order named: an option tag, then two `SimScalar` raws.
+/// Schema 107 adds whether each carrier stops on its way for the passengers told to board it,
+/// `Entity::awaits_passengers` (a `bool`), after `unload_here`.
 /// The numbers are provisional (86 is the cloak/Thor build's, now on this branch's base) and each
 /// step renumbers to the next free number at merge.
-pub const CHECKSUM_SCHEMA_VERSION: u32 = 106;
+pub const CHECKSUM_SCHEMA_VERSION: u32 = 107;
 
 // PERFORMANCE RATIONALE:
 // Why: Serializing a complete world into a temporary byte vector allocates per checksum.
