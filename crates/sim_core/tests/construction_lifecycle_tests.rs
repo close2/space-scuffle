@@ -8,14 +8,14 @@
 //! Setup may place entities and set a bank directly. The behaviour under test is reached only
 //! through commands.
 
-use sim_core::economy::{GameCommandError, GameCommandReceipt, TaskEventKind};
+use sim_core::economy::{GameCommandError, GameCommandReceipt, SiteKeeper, TaskEventKind};
 use sim_core::production::construction::{BuildRejection, CONSTRUCTION_CANCEL_REFUND_PERCENT};
 use sim_core::{SimWorld, UnitArchetype};
 use sim_map::{CliffLevel, GameMap, MapCell, ResourceKind, ResourceNode};
 use sim_types::Supply;
 use sim_types::{
-    AnimState, EntityId, PlayerCommand, PlayerId, PlayerSlot, ResourceNodeId, ShapeKind, SimScalar,
-    SimVec2, Tick, TickBundle, UnitOrder, UnitTypeId,
+    AbilityEffectSpec, AnimState, EntityId, ModeDirection, PlayerCommand, PlayerId, PlayerSlot,
+    ResourceNodeId, ShapeKind, SimScalar, SimVec2, Tick, TickBundle, UnitOrder, UnitTypeId,
 };
 use std::error::Error;
 
@@ -342,26 +342,6 @@ fn the_builder_steps_off_a_site_it_stands_on() -> TestResult {
         "worker must not be buried"
     );
     Ok(())
-}
-
-#[test]
-fn a_blocked_site_waits_then_gives_up() -> TestResult {
-    let (mut world, worker, dome) = fixture()?;
-    let squatter = world.spawn_unit(id_of(&world, "pulse_bot")?, ME, at(25, 12))?;
-    order(&mut world, ME, vec![squatter], UnitOrder::HoldPosition);
-    order(&mut world, ME, vec![worker], build(dome, 25, 12));
-    for _ in 0..600 {
-        idle(&mut world, 1);
-        if world
-            .task_events()
-            .iter()
-            .any(|event| event.kind == TaskEventKind::SiteObstructed)
-        {
-            assert_eq!(foundation_of(&world, dome), None);
-            return Ok(());
-        }
-    }
-    Err("order never ended".into())
 }
 
 #[test]
@@ -1078,4 +1058,152 @@ fn the_default_vital_start_is_todays_tenth_on_every_shipped_row() {
         rows += 1;
     }
     assert!(rows > 100, "the shipped catalog has its rows: {rows}");
+}
+
+/// What became of a building order.
+#[derive(Debug, PartialEq, Eq)]
+enum Ended {
+    /// The foundation was laid.
+    Laid,
+    /// It ended without one, for this reason.
+    Dropped(TaskEventKind),
+}
+
+/// Runs until `worker` has laid `structure` or its order has ended without it, calling `each`
+/// before every tick. Returns the end and for how many ticks the builder counted a wait.
+fn run_order(
+    world: &mut SimWorld,
+    worker: EntityId,
+    structure: UnitTypeId,
+    mut each: impl FnMut(&mut SimWorld) -> TestResult,
+) -> Result<(Ended, u16), Box<dyn Error>> {
+    let mut waited = 0;
+    for _ in 0..1000 {
+        each(world)?;
+        idle(world, 1);
+        waited = waited.max(world.entities[&worker].task.wait_ticks);
+        if foundation_of(world, structure).is_some() {
+            return Ok((Ended::Laid, waited));
+        }
+        let mut events = world.task_events().iter();
+        if let Some(event) = events.find(|event| event.entity == worker) {
+            return Ok((Ended::Dropped(event.kind.clone()), waited));
+        }
+    }
+    Err("the order never ended".into())
+}
+
+/// Sends a new soldier every 10 ticks from the edge of the map to a rally point at cell (26, 13),
+/// by attack-move if `attack`.
+fn rally_one(world: &mut SimWorld, attack: bool) -> TestResult {
+    if !world.current_tick.is_multiple_of(10) {
+        return Ok(());
+    }
+    let soldier = world.spawn_unit(id_of(world, "pulse_bot")?, ME, at(26, 36))?;
+    let target = at(26, 13);
+    let walk = if attack {
+        UnitOrder::AttackMove { target }
+    } else {
+        UnitOrder::Move { target }
+    };
+    order(world, ME, vec![soldier], walk);
+    Ok(())
+}
+
+/// A building ordered on the rally point is laid while soldiers go on gathering there: neither
+/// the crowd nor the new arrivals hold the site, also where walls leave little room beside it.
+#[test]
+fn a_rally_point_that_soldiers_stream_to_gets_its_building() -> TestResult {
+    for (attack, walled) in [(false, false), (true, false), (false, true)] {
+        let (mut world, worker, _) = fixture()?;
+        if walled {
+            // A pocket 8 cells wide and 10 high, open by 2 cells to the side the soldiers come from.
+            let wall = id_of(&world, "capacitor_dome")?;
+            for i in 0..6 {
+                world.spawn_structure(wall, ME, 32, 7 + 2 * i)?;
+                if i > 0 {
+                    world.spawn_structure(wall, ME, 22, 7 + 2 * i)?;
+                }
+                if i < 5 {
+                    world.spawn_structure(wall, ME, 22 + 2 * i, 7)?;
+                }
+                if i < 5 && i != 2 {
+                    world.spawn_structure(wall, ME, 22 + 2 * i, 19)?;
+                }
+            }
+        }
+        let bunker = id_of(&world, "fortress_bunker_dome")?;
+        world.catalog.get_mut(bunker)?.requires_structures.clear();
+        for _ in 0..400 {
+            rally_one(&mut world, attack)?;
+            idle(&mut world, 1);
+        }
+        order(&mut world, ME, vec![worker], build(bunker, 25, 12));
+        let (end, _) = run_order(&mut world, worker, bunker, |world| rally_one(world, attack))?;
+        assert_eq!(end, Ended::Laid, "attack {attack}, walled {walled}");
+    }
+    Ok(())
+}
+
+/// A unit that stands on the site by the player's will is not moved, and the order ends as soon
+/// as the builder comes, with the reason. Of another player's units nothing is told.
+#[test]
+fn a_unit_that_keeps_its_place_ends_the_order_at_once() -> TestResult {
+    for (owner, sieged, reason) in [
+        (ME, false, TaskEventKind::SiteKept(SiteKeeper::OnHold)),
+        (ME, true, TaskEventKind::SiteKept(SiteKeeper::Sieged)),
+        (THEM, false, TaskEventKind::SiteObstructed),
+    ] {
+        let (mut world, worker, dome) = fixture()?;
+        let crawler = id_of(&world, "railgun_crawler")?;
+        // Another player's is a worker, which does not shoot the builder.
+        let kind = if owner == ME {
+            crawler
+        } else {
+            builder_type(&world)?
+        };
+        let keeper = world.spawn_unit(kind, owner, at(26, 13))?;
+        let ability = world.catalog.get(crawler)?.abilities.iter();
+        let index = ability
+            .map(|ability| &ability.effect)
+            .position(|effect| matches!(effect, AbilityEffectSpec::SwitchMode { .. }))
+            .ok_or("it sieges")?;
+        let stay = if sieged {
+            UnitOrder::SwitchMode {
+                ability_index: u8::try_from(index)?,
+                direction: ModeDirection::Enter,
+                target: None,
+            }
+        } else {
+            UnitOrder::HoldPosition
+        };
+        order(&mut world, owner, vec![keeper], stay);
+        idle(&mut world, 150);
+        let place = world.entities[&keeper].position;
+        order(&mut world, ME, vec![worker], build(dome, 25, 12));
+        let (end, waited) = run_order(&mut world, worker, dome, |_| Ok(()))?;
+        assert_eq!(end, Ended::Dropped(reason), "{owner:?}, sieged {sieged}");
+        assert_eq!(waited > 0, owner == THEM, "it waited {waited} ticks");
+        assert_eq!(world.entities[&keeper].position, place);
+    }
+    Ok(())
+}
+
+/// A unit that gave way from a place the building has taken since stays where it is.
+#[test]
+fn a_unit_does_not_go_back_to_a_place_under_a_building() -> TestResult {
+    let (mut world, worker, dome) = fixture()?;
+    let soldier = world.spawn_unit(id_of(&world, "pulse_bot")?, ME, at(30, 13))?;
+    order(&mut world, ME, vec![worker], build(dome, 25, 12));
+    let (end, _) = run_order(&mut world, worker, dome, |world| {
+        // It has just made way.
+        let soldier = world.entities.get_mut(&soldier).ok_or("no soldier")?;
+        soldier.cleanroom.give_way.post = Some(at(26, 13));
+        soldier.cleanroom.give_way.quiet = 0;
+        Ok(())
+    })?;
+    assert_eq!(end, Ended::Laid);
+    idle(&mut world, 100);
+    assert_eq!(world.entities[&soldier].position, at(30, 13));
+    Ok(())
 }

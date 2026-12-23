@@ -21,7 +21,7 @@
 //! through commands. No rule here names a unit or faction: builders are found by their
 //! `PeonRule`, structures by the capabilities the test needs.
 
-use sim_core::economy::{GameCommandError, TaskEventKind};
+use sim_core::economy::{GameCommandError, SiteKeeper, TaskEventKind};
 use sim_core::production::construction::Raising;
 use sim_core::{SimWorld, UnitArchetype};
 use sim_map::{CliffLevel, GameMap, MapCell, ResourceKind, ResourceNode};
@@ -1003,8 +1003,7 @@ fn a_destroyed_foundation_takes_its_builder_with_it() -> TestResult {
 }
 
 /// P-7 (D-4): the builder never obstructs its own site, but another friendly unit holding
-/// position on it makes the builder wait, and after the site's patience the order ends
-/// `SiteObstructed` with the builder visible and its supply intact.
+/// position on it ends the order `SiteKept` with the builder visible and its supply intact.
 #[test]
 fn another_unit_on_the_site_obstructs_a_consumed_builder() -> TestResult {
     let mut cw = creep_world(0)?;
@@ -1025,17 +1024,14 @@ fn another_unit_on_the_site_obstructs_a_consumed_builder() -> TestResult {
     let mut obstructed = false;
     for _ in 0..400 {
         idle_checked(&mut cw.world, 1);
-        if cw
-            .world
-            .task_events()
-            .iter()
-            .any(|event| event.entity == drone && event.kind == TaskEventKind::SiteObstructed)
-        {
+        if cw.world.task_events().iter().any(|event| {
+            event.entity == drone && event.kind == TaskEventKind::SiteKept(SiteKeeper::OnHold)
+        }) {
             obstructed = true;
             break;
         }
     }
-    assert!(obstructed, "the order ended SiteObstructed");
+    assert!(obstructed, "the order ended for the unit on hold");
     assert_eq!(foundations(&cw.world, cw.rows.pool), Vec::<EntityId>::new());
     let builder = &cw.world.entities[&drone];
     assert!(!builder.is_hidden());
