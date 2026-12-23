@@ -60,6 +60,9 @@ const SHIPPED: CleanroomRulesFile = CleanroomRulesFile {
     crossing_ahead_milli: 750,
     crossing_least_ticks: 6,
     crossing_lean_permille: 1000,
+    hull_turn_way_permille: 1000,
+    hull_slack_degrees: 8,
+    waiting_turn_permille: 150,
 };
 
 /// The development set's family summaries under `Cleanroom` with `file` as the rules section,

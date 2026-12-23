@@ -1226,6 +1226,7 @@ mod tests {
             makes_way: false,
             held_up: false,
             hurries: true,
+            last_step: SimVec2::ZERO,
             queues: false,
         }
     }

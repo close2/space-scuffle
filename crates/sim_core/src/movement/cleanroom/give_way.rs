@@ -7,14 +7,14 @@
 //! 1. **Asking.** A mover asks every idle friend it would run into ([`asked_step`]), early enough
 //!    for the friend to be clear when it comes, to step sideways out of its run and by no more
 //!    than that takes: to the side the friend already stands on (straight ahead, a side its id
-//!    decides), or on to the side it has already left its post for, so that movers left and right
-//!    of it do not send it to and fro. A friend that is touched all the same goes ahead of the
+//!    decides), or on to the side it stepped to last tick or has already left its post for, so that
+//!    movers left and right of it do not send it to and fro. A friend that is touched all the same goes ahead of the
 //!    mover as well, so that the mover loses no way (a line steps back out of a packed army at
 //!    once), but only in its first [`GiveWayParams::ahead`] ticks: nobody is carried along. A
 //!    friend beside or behind the mover is asked nothing.
 //! 2. **Handing on.** A friend that gives way asks the idle friends its own step would touch to go
 //!    ahead of it, at most [`GiveWayParams::chain`] deep, so a packed block opens at once instead
-//!    of holding the mover up body by body.
+//!    of holding the mover up body by body. One that made way last tick is not sent back so.
 //! 3. **An end.** A friend that gave way for [`GiveWayParams::patience`] ticks refuses for
 //!    [`GiveWayParams::rest`] ticks and movers go round it: a row of movers or a wall behind it
 //!    cannot keep it walking.
@@ -57,7 +57,9 @@
 
 use sim_types::{CollisionClass, PlayerId, SimScalar, SimVec2};
 
-use super::fixed::{div_scalar_toward_zero, length, milli, mul_toward_zero, scale, shorter_than};
+use super::fixed::{
+    div_scalar_toward_zero, length, milli, mul_toward_zero, rotate, scale, shorter_than,
+};
 use super::fixed::{normalize_or_fallback, CleanroomMathError};
 use super::memory::GiveWay;
 use super::neighbours::NeighbourGrid;
@@ -167,7 +169,9 @@ pub fn asked_step(
         .unwrap_or(SimScalar::ZERO);
     let gap = (ahead - half_chord).max(SimScalar::ZERO);
     if asker.hands_on {
-        return if gap < speed {
+        // Not back against the step it took out of a mover's way.
+        let back = body.makes_way && body.last_step.dot(direction) < SimScalar::ZERO;
+        return if gap < speed && !back {
             Ok(Some(scale(direction, speed - gap)?))
         } else {
             Ok(None)
@@ -177,13 +181,19 @@ pub fn asked_step(
     if pace <= SimScalar::ZERO {
         return Ok(None);
     }
-    // The asker's way in the ticks the friend needs to get clear.
+    let stepping = direction.cross_2d(body.last_step);
+    let begun = body.makes_way && stepping.abs() > LEAST_STEP;
+    // The asker's way in the ticks the friend needs to get clear. One that has begun goes on for
+    // longer: at the edge of the notice it would step and stand by turns.
     let notice = mul_toward_zero(short, div_scalar_toward_zero(speed, pace)?)? + speed;
+    let notice = if begun { notice + notice } else { notice };
     if gap >= notice.min(NOTICE) {
         return Ok(None);
     }
     let gone = direction.cross_2d(body.off_post);
-    let to_left = if gone.abs() > COMMITTED {
+    let to_left = if begun {
+        stepping > SimScalar::ZERO
+    } else if gone.abs() > COMMITTED {
         gone > SimScalar::ZERO
     } else if aside == SimScalar::ZERO {
         body.id.0.is_multiple_of(2)
@@ -252,6 +262,12 @@ pub fn way_back(
     if near().any(|other| has_taken(other, body, post)) {
         return Ok(WayBack::There);
     }
+    // Whom it may walk into: not those it squeezes past.
+    let others = || {
+        near()
+            .filter(|other| !(state.squeezes() && may_be_squeezed(other, body)))
+            .map(|other| (body.position - other.position, body.radius + other.radius))
+    };
     if near().any(|other| goes_back_first(other, body, post)) {
         return Ok(WayBack::Wait);
     }
@@ -262,18 +278,21 @@ pub fn way_back(
     };
     // Where a body stands that `step` leads into, from there to this one.
     let met = |step: SimVec2| {
-        near()
-            .filter(|other| !(state.squeezes() && may_be_squeezed(other, body)))
-            .map(|other| (body.position - other.position, body.radius + other.radius))
+        others()
             .find(|&(from, apart)| {
                 shorter_than(from + step, apart) && (from + step).length_sq() < from.length_sq()
             })
             .map(|(from, _)| from)
     };
-    let step = match met(straight) {
-        None => straight,
+    let past = match first_in_the_way(others(), way, left)? {
+        Some(obstacle) => Some(step_past(obstacle, way, body)?),
+        None => None,
+    };
+    let step = match (past.filter(|&step| met(step).is_none()), met(straight)) {
+        (Some(past), _) => past,
+        (None, None) => straight,
         // Along the first body it meets, unless that leads into another.
-        Some(from) => {
+        (None, Some(from)) => {
             let normal = normalize_or_fallback(from, body.id.0);
             let tangent = SimVec2::new(-normal.y, normal.x);
             let slide = scale(tangent, straight.dot(tangent))? + scale(normal, OFF_THE_BODY)?;
@@ -324,6 +343,64 @@ fn goes_back_first(other: &SnapshotBody, body: &SnapshotBody, post: SimVec2) -> 
 /// post too. One that stands where it belongs is not made to leave.
 fn may_be_squeezed(other: &SnapshotBody, body: &SnapshotBody) -> bool {
     other.gives_way && other.owner == body.owner && other.off_post != SimVec2::ZERO
+}
+
+/// The first of `others` (from its centre to the unit, and the sum of the radii) that the
+/// straight way `way`, `left` long, leads into. One that covers the end of the way is none: there
+/// is no way past it. World units.
+fn first_in_the_way(
+    others: impl Iterator<Item = (SimVec2, SimScalar)>,
+    way: SimVec2,
+    left: SimScalar,
+) -> Result<Option<(SimVec2, SimScalar)>, CleanroomMathError> {
+    let mut first = None;
+    for (from, apart) in others {
+        let ahead = -from.dot(way);
+        if ahead <= SimScalar::ZERO || shorter_than(from + way, apart) {
+            continue;
+        }
+        let ahead = div_scalar_toward_zero(ahead, left)?;
+        let aside = div_scalar_toward_zero(way.cross_2d(from), left)?;
+        let half_chord = apart * apart - aside * aside;
+        if half_chord <= SimScalar::ZERO || ahead >= left {
+            continue;
+        }
+        let gap = ahead - half_chord.sqrt().unwrap_or(SimScalar::ZERO);
+        if first.is_none_or(|(least, _)| gap < least) {
+            first = Some((gap, (from, apart)));
+        }
+    }
+    Ok(first.map(|(_, obstacle)| obstacle))
+}
+
+/// The step of `body` that leads just past the obstacle (from its centre to the unit, and the sum
+/// of the radii) on the side the way `way` passes it on: along the tangent, so that the direction
+/// stays the same until the unit has passed. World units.
+fn step_past(
+    (from, apart): (SimVec2, SimScalar),
+    way: SimVec2,
+    body: &SnapshotBody,
+) -> Result<SimVec2, CleanroomMathError> {
+    let distance = length(from);
+    let towards = -normalize_or_fallback(from, body.id.0);
+    let apart = apart + OFF_THE_BODY;
+    let sine = if distance <= apart {
+        SimScalar::ONE
+    } else {
+        div_scalar_toward_zero(apart, distance)?
+    };
+    let cosine = (SimScalar::ONE - sine * sine)
+        .max(SimScalar::ZERO)
+        .sqrt()
+        .unwrap_or(SimScalar::ZERO);
+    let sine = if towards.cross_2d(way) >= SimScalar::ZERO {
+        sine
+    } else {
+        -sine
+    };
+    let along = rotate(towards, cosine.raw(), sine.raw())?;
+    let off = (apart - distance).max(SimScalar::ZERO).min(OFF_THE_BODY);
+    Ok(scale(along, body.max_speed)? - scale(towards, off)?)
 }
 
 /// Whether `other`, a friend that stands where it belongs, has taken the place `post` of `body`,
@@ -643,6 +720,7 @@ mod tests {
             makes_way: false,
             held_up: false,
             hurries: true,
+            last_step: SimVec2::ZERO,
             queues: false,
         }
     }
@@ -709,6 +787,36 @@ mod tests {
         };
         let step = asked_step(&mover(), &body, SIDE)?.unwrap_or(SimVec2::ZERO);
         assert_eq!(step, SimVec2::new(SimScalar::ZERO, milli(50)));
+        Ok(())
+    }
+
+    #[test]
+    fn a_friend_that_has_begun_to_make_way_goes_on_and_is_not_sent_back() -> TestResult {
+        // South, though it stands north of the mover's run, and from beyond the first notice.
+        let south = SimVec2::new(SimScalar::ZERO, -milli(50));
+        let begun = SnapshotBody {
+            last_step: south,
+            makes_way: true,
+            hurries: false,
+            ..idle(2, 0, at(1700, 700))
+        };
+        let fresh = SnapshotBody {
+            makes_way: false,
+            ..begun
+        };
+        assert_eq!(asked_step(&mover(), &fresh, SIDE)?, None);
+        assert_eq!(asked_step(&mover(), &begun, SIDE)?, Some(south));
+        // A friend north of it that steps south hands the step on, one that steps north does not.
+        for (y, handed) in [(1010, true), (-1010, false)] {
+            let friend = Asker {
+                position: at(1700, 700 + y),
+                velocity: if handed { south } else { -south },
+                hands_on: true,
+                ..mover()
+            };
+            let step = asked_step(&friend, &begun, SIDE)?;
+            assert_eq!(step.is_some(), handed, "{y}: {step:?}");
+        }
         Ok(())
     }
 
@@ -843,6 +951,40 @@ mod tests {
     /// do not stand on it.
     fn gate() -> [SnapshotBody; 2] {
         [idle(2, 0, at(600, 810)), idle(3, 0, at(600, -810))]
+    }
+
+    #[test]
+    fn the_way_back_past_a_body_keeps_its_direction() -> TestResult {
+        // One body in the straight way, a little to its right, 3 world units to go.
+        let obstacle = idle(2, 0, at(1500, -100));
+        let post = at(3000, 0);
+        let mut place = at(0, 0);
+        let mut last: Option<SimVec2> = None;
+        for _ in 0..60 {
+            let bodies = [idle(1, 0, place), obstacle];
+            let mut grid = NeighbourGrid::default();
+            grid.rebuild(bodies.iter().map(|b| b.position));
+            let state = GiveWay {
+                post: Some(post),
+                ..GiveWay::default()
+            };
+            match way_back((0, state), &bodies, &grid, &mut Vec::new())? {
+                WayBack::Step(step) => {
+                    if let Some(last) = last.filter(|_| length(post - place) > SPEED) {
+                        let cosine = step.dot(last) / (length(step) * length(last));
+                        assert!(cosine > milli(960), "{place:?}: {last:?} to {step:?}");
+                    }
+                    last = Some(step);
+                    place += step;
+                }
+                end => {
+                    assert_eq!(end, WayBack::There, "{place:?}");
+                    break;
+                }
+            }
+        }
+        assert!(length(post - place) <= AT_POST, "it stands at {place:?}");
+        Ok(())
     }
 
     #[test]

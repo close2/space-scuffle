@@ -515,7 +515,14 @@ fn walk_through_an_idle_cluster() -> Result<usize, Box<dyn Error>> {
         movers.clone(),
         UnitOrder::Move { target: pt(34, 24) },
     );
-    step_clean(&mut world, 140);
+    // One that made way may be home again at the end, so its farthest way off counts.
+    let mut aside = vec![SimScalar::ZERO; idlers.len()];
+    for _ in 0..140 {
+        step_clean(&mut world, 1);
+        for ((id, &start), aside) in idlers.iter().zip(&idler_starts).zip(&mut aside) {
+            *aside = (*aside).max(dist_or_max(world.entities[id].position, start));
+        }
+    }
     for &m in &movers {
         assert!(
             world.entities[&m].position.x > SimScalar::from_i32(30),
@@ -523,11 +530,7 @@ fn walk_through_an_idle_cluster() -> Result<usize, Box<dyn Error>> {
             world.entities[&m].position
         );
     }
-    Ok(idlers
-        .iter()
-        .zip(&idler_starts)
-        .filter(|(&id, &start)| world.entities[&id].position != start)
-        .count())
+    Ok(aside.iter().filter(|&&way| way >= s_frac(1, 5)).count())
 }
 
 #[test]
@@ -862,6 +865,91 @@ fn a_worker_that_made_way_before_it_was_sent_to_mine_does_not_walk_back() -> Tes
     let stopped = world.entities[&worker].position;
     assert!(stopped.x > SimScalar::from_i32(33), "{stopped:?}");
     assert_eq!(last_motion(&mut world, &[worker], 200), 0);
+    Ok(())
+}
+
+/// Steps `world` for `ticks` and counts, per unit of `units`, how often its hull trembles: a turn of
+/// 30 degrees or more in one tick undone by such a turn the other way within three ticks.
+fn trembles(world: &mut SimWorld, units: &[EntityId], ticks: u32) -> Vec<u32> {
+    let mut seen = vec![(None::<(u32, bool)>, 0); units.len()];
+    for tick in 0..ticks {
+        let before: Vec<SimAngle> = units.iter().map(|id| world.entities[id].heading).collect();
+        step_clean(world, 1);
+        for ((id, before), (last, count)) in units.iter().zip(before).zip(&mut seen) {
+            let turn = before.diff(world.entities[id].heading);
+            if turn.unsigned_abs() < SimAngle::from_degrees(30).0 {
+                continue;
+            }
+            let left = turn > 0;
+            *count += u32::from(last.is_some_and(|(at, was)| tick - at <= 3 && was != left));
+            *last = Some((tick, left));
+        }
+    }
+    seen.into_iter().map(|(_, count)| count).collect()
+}
+
+/// Eight units walk through 25 small idle friends: those step aside and walk back without
+/// trembling.
+#[test]
+fn units_that_give_way_and_walk_back_do_not_tremble() -> TestResult {
+    let mut world = flat_world(64, 0x506_0006)?;
+    let unit = find_ground_ranged(&world)?;
+    let apart = world.catalog.get(unit)?.collision_radius * SimScalar::from_i32(2) + s_frac(1, 10);
+    let mut units = Vec::new();
+    let mut block = |world: &mut SimWorld, from: SimVec2, columns: i32, rows: i32| {
+        for k in 0..columns * rows {
+            let cell = SimVec2::from_i32(k / rows, k % rows);
+            let place = from + SimVec2::new(cell.x * apart, cell.y * apart);
+            units.push(world.spawn_unit(unit, P0, place)?);
+        }
+        Ok::<_, Box<dyn Error>>(units.len())
+    };
+    let idle = block(&mut world, pt(28, 28), 5, 5)?;
+    block(&mut world, pt(15, 28), 2, 4)?;
+    let target = pt(46, 30);
+    let movers = units[idle..].to_vec();
+    issue_cmd(&mut world, P0, movers, UnitOrder::Move { target });
+    let counts = trembles(&mut world, &units, 320);
+    let total: u32 = counts.iter().sum();
+    assert!(total <= 3, "{total} trembles: {counts:?}");
+    Ok(())
+}
+
+/// Twenty melee units sent at one enemy look for their places round it without trembling.
+#[test]
+fn melee_units_that_look_for_a_place_do_not_tremble() -> TestResult {
+    let mut world = flat_world(64, 0x506_0007)?;
+    let melee = world
+        .catalog
+        .archetypes()
+        .find(|a| {
+            a.default_locomotion.mover_type == MoverType::Ground
+                && a.default_locomotion.max_speed <= s_frac(3, 20)
+                && a.collision_radius == SimScalar::HALF
+                && a.weapon.as_ref().is_some_and(|w| w.melee)
+        })
+        .map(|a| a.unit_type_id)
+        .ok_or("no medium melee ground archetype")?;
+    let large = find_large_ground(&world)?;
+    make_durable(&mut world, melee, 20_000)?;
+    make_durable(&mut world, large, 20_000)?;
+    let target = world.spawn_unit(large, P1, pt(44, 32))?;
+    issue_cmd(&mut world, P1, vec![target], UnitOrder::HoldPosition);
+    let mut units = Vec::new();
+    for k in 0..20 {
+        let place = SimVec2::new(s_frac(11 * (k / 5), 10), s_frac(11 * (k % 5), 10));
+        units.push(world.spawn_unit(melee, P0, pt(24, 30) + place)?);
+    }
+    let order = UnitOrder::AttackTarget {
+        target,
+        origin: AttackOrigin::Explicit,
+    };
+    issue_cmd(&mut world, P0, units.clone(), order);
+    let counts = trembles(&mut world, &units, 350);
+    let total: u32 = counts.iter().sum();
+    assert!(total <= 2, "{total} trembles: {counts:?}");
+    let hp = world.entities[&target].hp;
+    assert!(hp < SimScalar::from_i32(20_000), "they strike: {hp:?}");
     Ok(())
 }
 

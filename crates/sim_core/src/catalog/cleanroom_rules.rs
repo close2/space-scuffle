@@ -58,6 +58,12 @@ pub const MAX_GIVE_WAY_TICKS: u16 = 250;
 /// The largest accepted least angle of two crossing ways, degrees: at 90 none would cross.
 pub const MAX_CROSSING_DEGREES: u16 = 89;
 
+/// The longest accepted way for a hull to come round, thousandths of the body radius: two bodies.
+pub const MAX_HULL_TURN_WAY_PERMILLE: u16 = 4000;
+
+/// The largest accepted slack of a walking hull, degrees.
+pub const MAX_HULL_SLACK_DEGREES: u16 = 45;
+
 /// Thousandths of a world unit per world unit, the scale of every `_milli` field.
 const MILLI_PER_UNIT: i64 = 1000;
 
@@ -81,6 +87,9 @@ pub struct CleanroomRules {
     crossing_ahead_milli: u16,
     crossing_least_ticks: u16,
     crossing_lean_permille: u16,
+    hull_turn_way_permille: u16,
+    hull_slack_degrees: u16,
+    waiting_turn_permille: u16,
 }
 
 /// The section as the file writes it; widths wider than the stored ones so that an out-of-range
@@ -138,6 +147,15 @@ pub struct CleanroomRulesFile {
     /// The most it changes its velocity, in permille of its speed, and leans aside, in permille of
     /// what it goes forward. 1 to 1000.
     pub crossing_lean_permille: u32,
+    /// The way a walking unit covers while its hull comes round to it, thousandths of its body
+    /// radius. 1 to [`MAX_HULL_TURN_WAY_PERMILLE`].
+    pub hull_turn_way_permille: u32,
+    /// How far a walking unit's hull may stay off its way, whole degrees. 0 to
+    /// [`MAX_HULL_SLACK_DEGREES`].
+    pub hull_slack_degrees: u32,
+    /// The share of what is left to turn that a unit waiting for a place turns per tick towards its
+    /// target, permille. 1 to 1000.
+    pub waiting_turn_permille: u32,
 }
 
 impl CleanroomRules {
@@ -164,6 +182,9 @@ impl CleanroomRules {
         crossing_ahead_milli: 750,
         crossing_least_ticks: 6,
         crossing_lean_permille: 1000,
+        hull_turn_way_permille: 1000,
+        hull_slack_degrees: 8,
+        waiting_turn_permille: 150,
     };
 
     /// Validates the section as written.
@@ -250,6 +271,8 @@ impl CleanroomRules {
             give_way_time(file.give_way_quiet_ticks, "give_way_quiet_ticks")?;
         let [crossing_least_degrees, crossing_ahead_milli, crossing_least_ticks, crossing_lean_permille] =
             crossing_values(&file)?;
+        let (hull_turn_way_permille, hull_slack_degrees, waiting_turn_permille) =
+            hull_values(&file)?;
         Ok(Self {
             moving_overlap_permille,
             anchored_slide_mobility_permille,
@@ -268,6 +291,9 @@ impl CleanroomRules {
             crossing_ahead_milli,
             crossing_least_ticks,
             crossing_lean_permille,
+            hull_turn_way_permille,
+            hull_slack_degrees,
+            waiting_turn_permille,
         })
     }
 
@@ -374,6 +400,24 @@ impl CleanroomRules {
     pub fn crossing_lean(self) -> SimScalar {
         milli_to_units(self.crossing_lean_permille)
     }
+
+    /// The way over which a walking unit's hull comes round to it, in radii of its body.
+    #[must_use]
+    pub fn hull_turn_way(self) -> SimScalar {
+        milli_to_units(self.hull_turn_way_permille)
+    }
+
+    /// How far a walking unit's hull may stay off its way.
+    #[must_use]
+    pub fn hull_slack(self) -> SimAngle {
+        SimAngle::from_degrees(i32::from(self.hull_slack_degrees))
+    }
+
+    /// The share of what is left to turn that a unit waiting for a place turns per tick.
+    #[must_use]
+    pub fn waiting_turn(self) -> SimScalar {
+        milli_to_units(self.waiting_turn_permille)
+    }
 }
 
 impl TryFrom<CleanroomRulesFile> for CleanroomRules {
@@ -418,6 +462,36 @@ fn crossing_values(file: &CleanroomRulesFile) -> SimResult<[u16; 4]> {
     ])
 }
 
+/// The three hull values of `file`, validated: way, slack, waiting turn.
+fn hull_values(file: &CleanroomRulesFile) -> SimResult<(u16, u16, u16)> {
+    let hull_turn_way_permille = bounded(
+        file.hull_turn_way_permille,
+        1,
+        MAX_HULL_TURN_WAY_PERMILLE,
+        "hull_turn_way_permille",
+        "must be from 1 to 4000 permille of the body radius",
+    )?;
+    let hull_slack_degrees = bounded(
+        file.hull_slack_degrees,
+        0,
+        MAX_HULL_SLACK_DEGREES,
+        "hull_slack_degrees",
+        "must be from 0 to 45 degrees",
+    )?;
+    let waiting_turn_permille = bounded(
+        file.waiting_turn_permille,
+        1,
+        MAX_MOBILITY_PERMILLE,
+        "waiting_turn_permille",
+        "must be from 1 to 1000 permille",
+    )?;
+    Ok((
+        hull_turn_way_permille,
+        hull_slack_degrees,
+        waiting_turn_permille,
+    ))
+}
+
 /// `value` as a `u16` if it lies in `min..=max`, else the named validation error.
 fn bounded(value: u32, min: u16, max: u16, field: &str, reason: &'static str) -> SimResult<u16> {
     u16::try_from(value)
@@ -460,6 +534,9 @@ mod tests {
             crossing_ahead_milli: 750,
             crossing_least_ticks: 6,
             crossing_lean_permille: 1000,
+            hull_turn_way_permille: 1000,
+            hull_slack_degrees: 8,
+            waiting_turn_permille: 150,
         }
     }
 
@@ -568,6 +645,9 @@ mod tests {
             crossing_ahead_milli: 65_535,
             crossing_least_ticks: 250,
             crossing_lean_permille: 1000,
+            hull_turn_way_permille: 4000,
+            hull_slack_degrees: 45,
+            waiting_turn_permille: 1000,
         };
         CleanroomRules::from_file(edges)?;
         let zeros = CleanroomRulesFile {
@@ -588,6 +668,9 @@ mod tests {
             crossing_ahead_milli: 1,
             crossing_least_ticks: 1,
             crossing_lean_permille: 1,
+            hull_turn_way_permille: 1,
+            hull_slack_degrees: 0,
+            waiting_turn_permille: 1,
         };
         assert_eq!(
             CleanroomRules::from_file(zeros)?.anchored_slide_per_tick(),

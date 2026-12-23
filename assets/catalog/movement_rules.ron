@@ -69,6 +69,14 @@
 // - `crossing_least_ticks`: it plans that for at least this many ticks. 1 to 250.
 // - `crossing_lean_permille`: the most it changes its velocity, in thousandths of its speed, and
 //   leans aside, in thousandths of what it goes forward. 1 to 1000.
+// - `hull_turn_way_permille`: the hull of a walking ground unit comes round to its way over about
+//   this many thousandths of its body radius, whatever its size and speed, so that a step to and
+//   fro or a short one does not make it tremble; more than 90 degrees off it turns at its full rate.
+//   5.0.14 has no such number; the three hull values are recorded, unsourced ones. Flyers, units
+//   that turn before they move and harvesters on their mining walk are not held to it. 1 to 4000.
+// - `hull_slack_degrees`: it may stay this many degrees off its way. 0 to 45.
+// - `waiting_turn_permille`: a unit that waits for a place to strike from turns to its target by
+//   this many thousandths of what is left per tick. 1 to 1000.
 (
     pursuit: (
         acquire_leash_radius: 21,
@@ -93,5 +101,8 @@
         crossing_ahead_milli: 750,
         crossing_least_ticks: 6,
         crossing_lean_permille: 1000,
+        hull_turn_way_permille: 1000,
+        hull_slack_degrees: 8,
+        waiting_turn_permille: 150,
     ),
 )

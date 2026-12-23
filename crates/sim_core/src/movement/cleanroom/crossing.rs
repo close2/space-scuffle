@@ -226,6 +226,7 @@ mod tests {
             held_up: false,
             hurries: true,
             queues: false,
+            last_step: SimVec2::ZERO,
         };
         way_behind(&unit, &friend, there - position, params())
     }
