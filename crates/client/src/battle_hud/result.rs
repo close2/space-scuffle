@@ -28,6 +28,8 @@
 //! - A failure banner replaces the window: a battle that stopped cannot offer its verdict.
 //! - A frame on which the verdict did not change rewrites nothing and allocates nothing.
 
+use std::time::Duration;
+
 use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts};
 use sim_types::snapshot::PlayerStatusView;
@@ -48,6 +50,48 @@ const VERDICT_SIZE: f32 = 34.0;
 
 /// Smallest size of the window's buttons, in egui points.
 const BUTTON_SIZE: egui::Vec2 = egui::Vec2::new(160.0, 28.0);
+
+/// Real time the window shows its buttons disabled after it appears, or after its verdict
+/// changes, so a press aimed at the battle chooses nothing.
+pub const RESULT_INPUT_DELAY: Duration = Duration::from_secs(1);
+
+/// Real time no mouse button may have been down before the buttons are enabled, so a button held
+/// or clicked again and again through the end of the match chooses nothing.
+pub const RESULT_PRESS_QUIET: Duration = Duration::from_millis(500);
+
+/// Whether the buttons of the window on screen take input yet.
+///
+/// Once enabled they stay enabled until the verdict changes or the window goes. A button is only
+/// enabled on a frame with no mouse button down, so every press they see began after that.
+#[derive(Debug, Default)]
+pub struct ResultArming {
+    verdict: Option<ViewerResult>,
+    shown: Duration,
+    quiet: Duration,
+    armed: bool,
+}
+
+impl ResultArming {
+    /// Advances by one frame of `delta` real time, on which the window shows `verdict` and
+    /// `mouse_down` says whether any mouse button was down, and returns whether the buttons are
+    /// enabled.
+    fn advance(&mut self, verdict: ViewerResult, delta: Duration, mouse_down: bool) -> bool {
+        if self.verdict == Some(verdict) {
+            self.shown = self.shown.saturating_add(delta);
+            self.quiet = self.quiet.saturating_add(delta);
+        } else {
+            *self = Self {
+                verdict: Some(verdict),
+                ..Self::default()
+            };
+        }
+        if mouse_down {
+            self.quiet = Duration::ZERO;
+        }
+        self.armed |= self.shown >= RESULT_INPUT_DELAY && self.quiet >= RESULT_PRESS_QUIET;
+        self.armed
+    }
+}
 
 /// What a match's standing means to one viewer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -211,10 +255,15 @@ enum ResultChoice {
 /// Draws the result window, if there is a verdict and no failure to show instead, and acts on it.
 ///
 /// Runs after [`battle_hud_system`](super::panels::battle_hud_system), so [`HudGeometry::failure`]
-/// says whether a banner was drawn on this frame.
+/// says whether a banner was drawn on this frame. The buttons take input only once [`ResultArming`]
+/// enables them.
 #[expect(
     clippy::needless_pass_by_value,
     reason = "Bevy passes system parameters by value"
+)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "each Bevy system parameter is a separate declared data dependency"
 )]
 pub fn battle_result_system(
     mut contexts: EguiContexts<'_, '_>,
@@ -223,14 +272,21 @@ pub fn battle_result_system(
     mut setup: ResMut<'_, SkirmishSetup>,
     mut geometry: ResMut<'_, HudGeometry>,
     mut exit: EventWriter<'_, AppExit>,
+    time: Res<'_, Time<Real>>,
+    mouse: Res<'_, ButtonInput<MouseButton>>,
+    mut arming: Local<'_, ResultArming>,
 ) {
     let (Some(verdict), None) = (screen.verdict(), geometry.failure) else {
+        *arming = ResultArming::default();
         return;
     };
     // `lab_ui_system` reports a live window without a context.
     let Some(ctx) = contexts.try_ctx_mut() else {
         return;
     };
+    let mouse_down =
+        mouse.get_pressed().next().is_some() || mouse.get_just_pressed().next().is_some();
+    geometry.result_ready = arming.advance(verdict, time.delta(), mouse_down);
     match draw_result_window(ctx, verdict, screen.length_line(), &mut geometry) {
         Some(ResultChoice::PlayAgain) => load.request_rematch(),
         Some(ResultChoice::Setup) => setup.request_open(),
@@ -268,18 +324,19 @@ fn draw_result_window(
                     ui.label(length_line);
                 }
                 ui.add_space(8.0);
+                let ready = geometry.result_ready;
                 let button = |words| egui::Button::new(words).min_size(BUTTON_SIZE);
-                let again = ui.add(button("Play again"));
+                let again = ui.add_enabled(ready, button("Play again"));
                 geometry.play_again = visible(&again, ui.clip_rect());
                 if again.clicked() {
                     choice = Some(ResultChoice::PlayAgain);
                 }
-                let setup = ui.add(button("Match setup"));
+                let setup = ui.add_enabled(ready, button("Match setup"));
                 geometry.setup = visible(&setup, ui.clip_rect());
                 if setup.clicked() {
                     choice = Some(ResultChoice::Setup);
                 }
-                let exit = ui.add(button("Exit"));
+                let exit = ui.add_enabled(ready, button("Exit"));
                 geometry.exit = visible(&exit, ui.clip_rect());
                 if exit.clicked() {
                     choice = Some(ResultChoice::Exit);
@@ -428,6 +485,46 @@ mod tests {
             (screen.length_line.as_ptr(), screen.length_line.capacity()),
             storage
         );
+    }
+
+    /// Frames of `frame` each until the buttons are enabled, with the mouse down on the frames
+    /// `down` names.
+    fn frames_until_ready(arming: &mut ResultArming, down: impl Fn(u32) -> bool) -> u32 {
+        let frame = Duration::from_millis(100);
+        (0..100)
+            .find(|at| arming.advance(ViewerResult::Victory, frame, down(*at)))
+            .unwrap_or(100)
+    }
+
+    #[test]
+    fn the_buttons_wait_for_the_delay_and_a_quiet_mouse() {
+        // Left alone they are enabled after the delay.
+        assert_eq!(
+            frames_until_ready(&mut ResultArming::default(), |_| false),
+            10
+        );
+        // A button held to frame 29 keeps them off until the quiet time after it.
+        assert_eq!(
+            frames_until_ready(&mut ResultArming::default(), |at| at < 30),
+            34
+        );
+        // So does clicking faster than the quiet time, for as long as it goes on.
+        let clicking = |at: u32| at < 40 && at.is_multiple_of(3);
+        assert_eq!(
+            frames_until_ready(&mut ResultArming::default(), clicking),
+            44
+        );
+    }
+
+    #[test]
+    fn enabled_buttons_stay_enabled_until_the_verdict_changes() {
+        let mut arming = ResultArming::default();
+        let delta = RESULT_INPUT_DELAY;
+        assert!(!arming.advance(ViewerResult::Eliminated, delta, false));
+        assert!(arming.advance(ViewerResult::Eliminated, delta, false));
+        assert!(arming.advance(ViewerResult::Eliminated, delta, true));
+        assert!(!arming.advance(ViewerResult::Defeat, delta, false));
+        assert!(arming.advance(ViewerResult::Defeat, delta, false));
     }
 
     #[test]

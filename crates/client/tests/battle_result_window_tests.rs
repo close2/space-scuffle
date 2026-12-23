@@ -188,7 +188,9 @@ fn drive_to_exit(
         }
         Stage::Staged => {
             // egui measures a new window before it places it, so its first rectangles move.
-            let Some(exit) = hud.exit.filter(|exit| *previous == Some(*exit)) else {
+            // Its buttons also wait a moment before they take a press.
+            let settled = |exit: &Rect| hud.result_ready && *previous == Some(*exit);
+            let Some(exit) = hud.exit.filter(settled) else {
                 *previous = hud.exit;
                 return;
             };

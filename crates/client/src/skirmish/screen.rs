@@ -19,6 +19,7 @@
 //! - Content that is not offered is listed with its reason, so an empty list explains itself.
 //! - [`SetupGeometry`] holds only rectangles drawn on the current frame.
 
+use bevy::input::keyboard::KeyboardInput;
 use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts};
 
@@ -27,7 +28,8 @@ use super::{SetupPhase, SkirmishSetup};
 use crate::battle_hud::panels::visible;
 use crate::battle_hud::result::ResultScreen;
 use crate::battle_hud::HudGeometry;
-use crate::input_bindings::PLAYER_CONTROLS;
+use crate::battle_input::command_mode::CommandMode;
+use crate::input_bindings::{CANCEL_KEY, PLAYER_CONTROLS};
 
 /// Widest the screen's content grows, in egui points.
 const CONTENT_WIDTH: f32 = 900.0;
@@ -321,9 +323,36 @@ fn draw_messages(ui: &mut egui::Ui, setup: &SkirmishSetup, geometry: &mut SetupG
     geometry.problems = Some(list.inner_rect);
 }
 
-/// Draws the menu of a running match while it is open. The match goes on behind it.
+/// Leaves what [`CANCEL_KEY`] leaves while the match menu is open: first an armed command mode,
+/// such as a target or a placement, then the menu.
 ///
-/// The end of the match closes it, because the result window offers the same way back.
+/// Runs after the battle's key readers, which the open menu has shut and which therefore consume
+/// the press without acting on it, so one press never does two things.
+pub(super) fn close_match_menu(
+    mut events: EventReader<'_, '_, KeyboardInput>,
+    mut setup: ResMut<'_, SkirmishSetup>,
+    mut mode: ResMut<'_, CommandMode>,
+) {
+    // Read on every frame, so that no press made before the menu opened is left to close it.
+    let presses = events
+        .read()
+        .filter(|event| event.key_code == CANCEL_KEY && event.state.is_pressed() && !event.repeat)
+        .count();
+    if presses == 0 || !setup.menu_open {
+        return;
+    }
+    if *mode == CommandMode::Normal {
+        setup.menu_open = false;
+    } else {
+        *mode = CommandMode::Normal;
+    }
+}
+
+/// Draws the menu of a running match while it is open. The match goes on behind it, and takes no
+/// key and no click on the world, the minimap or the command panel.
+///
+/// [`close_match_menu`] closes it on a key, and so does the end of the match, because the result
+/// window offers the same way back.
 #[expect(
     clippy::needless_pass_by_value,
     reason = "Bevy passes system parameters by value"

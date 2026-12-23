@@ -25,6 +25,7 @@ use client::battle_hud::feed::BattleFeed;
 use client::battle_hud::model::HudModel;
 use client::battle_hud::result::ResultScreen;
 use client::battle_hud::HudGeometry;
+use client::battle_input::command_mode::CommandMode;
 use client::battle_pipeline::commands::SubmissionError;
 use client::battle_pipeline::fog::BattleFog;
 use client::battle_pipeline::session::BattleSession;
@@ -32,7 +33,7 @@ use client::bubble_shader::BubbleInstance;
 use client::effects::catalog::{EffectCatalog, EffectId};
 use client::effects::pool::EffectHandle;
 use client::effects::runtime::{EffectRuntime, SpawnRequest};
-use client::input_bindings::CONTROL_GROUP_KEYS;
+use client::input_bindings::{CANCEL_KEY, CONTROL_GROUP_KEYS, STOP_KEY};
 use client::input_policy::{InputOwnership, UiGeometry};
 use client::runtime_battle::{
     BattleDefinition, BattleScenarioFile, BattleSceneRoot, MapPresentation, MatchLoad,
@@ -61,6 +62,9 @@ const ENEMY: PlayerId = PlayerId(1);
 /// Frames allowed for a staged end to reach the screen.
 const END_FRAMES: usize = 200;
 
+/// Frames of the harness's 40 ms after which the result window's buttons take input.
+const ARM_FRAMES: usize = 26;
+
 fn setup(harness: &Harness) -> &SkirmishSetup {
     harness.app.world().resource::<SkirmishSetup>()
 }
@@ -79,6 +83,10 @@ fn session(harness: &Harness) -> &BattleSession {
 
 fn definition(harness: &Harness) -> &BattleDefinition {
     harness.app.world().resource::<BattleDefinition>()
+}
+
+fn mode(harness: &Harness) -> CommandMode {
+    *harness.app.world().resource::<CommandMode>()
 }
 
 fn press(harness: &mut Harness, control: Option<egui::Rect>) {
@@ -123,7 +131,7 @@ fn win(harness: &mut Harness) {
         let screen = harness.app.world().resource::<ResultScreen>();
         if screen.verdict().is_some() {
             harness.pause();
-            harness.step(2);
+            harness.step(ARM_FRAMES);
             return;
         }
     }
@@ -503,6 +511,61 @@ fn a_scenario_match_keeps_its_seed_and_its_menu_leads_to_the_setup_screen() {
 
     start(&mut harness);
     assert_plays_the_choices(&mut harness);
+}
+
+/// The open menu takes the keys and the clicks meant for the battle, which runs on behind it, and
+/// Escape closes it, after what an armed mode needs it for.
+#[test]
+fn the_match_menu_shuts_the_battle_out_until_it_closes() {
+    let mut harness = Harness::boot_scenario(ClientMode::Skirmish, SKIRMISH_SCENARIO);
+    let worker = harness
+        .world()
+        .entities
+        .values()
+        .find(|unit| unit.owner == LOCAL_PLAYER && !unit.is_immobile)
+        .expect("a worker")
+        .id;
+    let position = harness.simulated_position(worker);
+    harness.look_at(position);
+    harness.select(worker);
+    harness.step(2);
+    let world = harness.app.world().resource::<UiGeometry>().world.unwrap();
+    let corner = Vec2::new(world.left() + 40.0, world.top() + 40.0);
+    let card = hud(&harness).card.into_iter().flatten().next();
+
+    let button = hud(&harness).menu;
+    press(&mut harness, button);
+    harness.step(2);
+    assert!(hud(&harness).menu_window.is_some());
+    // `Q` is the worker's Attack, `X` its Stop.
+    for key in [KeyCode::KeyQ, STOP_KEY] {
+        harness.tap_key(key);
+    }
+    harness.click(MouseButton::Right, corner);
+    harness.click(MouseButton::Left, corner);
+    press(&mut harness, card);
+    harness.step(1);
+    assert_eq!(mode(&harness), CommandMode::Normal);
+    assert_eq!(harness.pending_orders(), 0);
+    assert_eq!(harness.selection().ids(), [worker]);
+
+    harness.tap_key(CANCEL_KEY);
+    harness.step(1);
+    assert!(hud(&harness).menu_window.is_none(), "Escape closes it");
+
+    // With a target armed, Escape cancels that first and closes the menu next.
+    harness.tap_key(KeyCode::KeyQ);
+    assert_eq!(mode(&harness), CommandMode::AttackMove);
+    let button = hud(&harness).menu;
+    press(&mut harness, button);
+    harness.step(2);
+    harness.tap_key(CANCEL_KEY);
+    harness.step(1);
+    assert_eq!(mode(&harness), CommandMode::Normal);
+    assert!(hud(&harness).menu_window.is_some());
+    harness.tap_key(CANCEL_KEY);
+    harness.step(1);
+    assert!(hud(&harness).menu_window.is_none());
 }
 
 /// An assets root linking every shipped entry but `maps/`, which the caller fills.
