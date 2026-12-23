@@ -1025,24 +1025,29 @@ fn place_count_of(half: SimAngle) -> u16 {
 
 /// The free attack places of `target` (prototype `freePlaces`): evenly spaced ones first, else
 /// every gap wide enough for one body packed against its neighbour.
+///
+/// An anchored attacker keeps a body's centre away by both half-widths; terrain and other hard
+/// bodies are sampled for the centre itself ([`static_arcs`]), so they take no half-width on top:
+/// in a corridor hardly wider than the body the one place in its middle is a place.
 fn free_places(
     input: &FieldInput<'_>,
     target: &FieldTarget,
     ring_radius: SimScalar,
 ) -> Result<Vec<SimAngle>, CleanroomMathError> {
     let half = half_width(input.radius, ring_radius)?;
+    let hw = i32::from(half.raw());
+    // The angles a centre may not take, each as its middle and half its width.
     let mut arcs: Vec<(i32, i32)> = input
         .anchored
         .iter()
         .filter(|a| a.target == target.id)
-        .map(|a| (i32::from(a.angle.raw()), i32::from(a.half_width.raw())))
+        .map(|a| (i32::from(a.angle.raw()), i32::from(a.half_width.raw()) + hw))
         .collect();
     static_arcs(input, target, ring_radius, &mut arcs)?;
-    let hw = i32::from(half.raw());
     let free = |c: i32| {
         arcs.iter().all(|&(a, h)| {
             let d = i32::from(SimAngle::from_raw(wrap(a)).diff(SimAngle::from_raw(wrap(c))));
-            d.abs() >= h + hw
+            d.abs() >= h
         })
     };
     let count = place_count_of(half);
@@ -1054,33 +1059,53 @@ fn free_places(
             out.push(SimAngle::from_raw(wrap(c)));
         }
     }
-    if out.is_empty() && !arcs.is_empty() {
-        arcs.sort_unstable();
-        for n in 0..arcs.len() {
-            let (pa, ph) = arcs[n];
-            let (na, nh) = arcs[(n + 1) % arcs.len()];
-            let turn = if n + 1 == arcs.len() { 65_536 } else { 0 };
-            let lo = pa + ph + hw + 1;
-            let hi = na + turn - nh - hw - 1;
-            let mut c = lo;
-            while c <= hi {
-                out.push(SimAngle::from_raw(wrap(c)));
-                c += 2 * hw + 1;
-            }
-        }
+    if out.is_empty() {
+        pack_gaps(&arcs, 2 * hw + 1, &mut out);
     }
     Ok(out)
 }
 
-/// Adds the ring arcs that terrain or a hard body not attacking `target` makes unusable
-/// (prototype `statics`): 32 samples, each blocking ±π/32.
+/// Fills every gap between `arcs` (the angles a centre may not take: middle and half width) with
+/// centres `spacing` apart, from the gap's first angle on.
+fn pack_gaps(arcs: &[(i32, i32)], spacing: i32, out: &mut Vec<SimAngle>) {
+    const TURN: i32 = 65_536;
+    let mut blocked: Vec<(i32, i32)> = arcs
+        .iter()
+        .map(|&(a, h)| {
+            let from = i32::from(wrap(a - h));
+            (from, from + 2 * h)
+        })
+        .collect();
+    blocked.sort_unstable();
+    let (Some(&(first, _)), Some(last)) = (blocked.first(), blocked.iter().map(|b| b.1).max())
+    else {
+        return;
+    };
+    // An arc that runs past the full turn covers the turn's beginning too.
+    let mut covered = last - TURN;
+    let ends = std::iter::once((first + TURN, first + TURN));
+    for (from, to) in blocked.into_iter().chain(ends) {
+        if from > first {
+            let mut c = covered + 1;
+            while c < from {
+                out.push(SimAngle::from_raw(wrap(c)));
+                c += spacing;
+            }
+        }
+        covered = covered.max(to);
+    }
+}
+
+/// Adds the arcs of the ring on which terrain or a hard body not attacking `target` leaves no
+/// room for a body's centre (prototype `statics`): 32 samples, each blocking ±π/32.
 fn static_arcs(
     input: &FieldInput<'_>,
     target: &FieldTarget,
     ring_radius: SimScalar,
     arcs: &mut Vec<(i32, i32)>,
 ) -> Result<(), CleanroomMathError> {
-    let half = i32::try_from(65_536 / (2 * STATIC_SAMPLES)).unwrap_or(0);
+    // One more than half the spacing: the angle midway between two blocked samples is blocked.
+    let half = i32::try_from(65_536 / (2 * STATIC_SAMPLES) + 1).unwrap_or(0);
     // PERFORMANCE RATIONALE:
     // Why: every target's 32 ring samples were tested against every hard body of the field,
     // one root each, the largest cost of a field build on crowded maps (Amendment 25 (d)).
@@ -1320,6 +1345,23 @@ mod tests {
             }
         }
         Ok(())
+    }
+
+    #[test]
+    fn gaps_are_packed_from_their_first_angle_and_arcs_past_the_turn_cover_its_beginning() {
+        let pack = |arcs: &[(i32, i32)]| {
+            let mut out = Vec::new();
+            pack_gaps(arcs, 10_000, &mut out);
+            out.iter().map(|a| a.raw()).collect::<Vec<u16>>()
+        };
+        assert_eq!(pack(&[]), [0_u16; 0], "nothing blocked, nothing to pack");
+        // One free gap, 20,001 to 39,999, beside an arc that crosses the turn's beginning and one
+        // that lies inside another.
+        let arcs = [(0, 20_000), (10_000, 500), (50_000, 10_000)];
+        assert_eq!(pack(&arcs), [20_001, 30_001]);
+        // A narrow gap has one place, a closed ring none.
+        assert_eq!(pack(&[(0, 16_000), (32_768, 16_000)]), [48_769, 16_001]);
+        assert_eq!(pack(&[(0, 16_384), (32_768, 16_384)]), [0_u16; 0]);
     }
 
     #[test]
