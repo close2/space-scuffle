@@ -23,6 +23,9 @@
 //!    it afterwards gives way instead of pressing it back inside the enemy.
 //! 4. **Clamp again**: terrain always wins.
 //!
+//! The clamp also holds a body out of the barriers that stop it ([`super::barrier`]), before its
+//! terrain; the tick refuses what is left of a move into one.
+//!
 //! # Two standing enemies (owner answer Q0265, 2026-12-21)
 //! Neither of two overlapping enemies that both stand is pushing the other. The one that arrived
 //! last ([`ContactBody::arrived`]) backs out along the pair's normal by the whole overlap; the one
@@ -73,8 +76,9 @@
 //! - Integer only; the pair order is fixed, so the result is a function of the input slice.
 
 use sim_map::fields::WallDistanceField;
-use sim_types::{CollisionClass, EntityId, PlayerId, SimScalar, SimVec2};
+use sim_types::{AttributeFlags, CollisionClass, EntityId, PlayerId, SimScalar, SimVec2};
 
+use super::barrier::{hold_out, BarredBody, Barrier};
 use super::fixed::{
     div_toward_zero, length, milli, narrow, scale, scale_ratio, CleanroomMathError,
 };
@@ -155,6 +159,40 @@ pub struct ContactBody {
     /// The world tick on which it arrived where it is (`CleanroomMemory::arrival`): of two
     /// overlapping standing enemies the later one backs out (Q0265).
     pub arrived: u32,
+    /// Its attributes if barriers meet it ([`super::barrier`]); `None` for a body they never do.
+    pub barred: Option<AttributeFlags>,
+    /// Whether a barrier held it back or pushed it out this tick.
+    pub barrier_hit: bool,
+}
+
+impl ContactBody {
+    /// Moves the body out of the `barriers` that stop it ([`hold_out`]).
+    ///
+    /// # Errors
+    /// A [`CleanroomMathError`] for positions beyond the map's range.
+    pub fn leave_barriers(&mut self, barriers: &[Barrier]) -> Result<(), CleanroomMathError> {
+        let Some(body) = self.barred_body().filter(|_| !barriers.is_empty()) else {
+            return Ok(());
+        };
+        let held = hold_out(barriers, &body, self.previous, self.position)?;
+        if held != self.position {
+            self.position = held;
+            self.barrier_hit = true;
+        }
+        Ok(())
+    }
+
+    /// The body as the barrier rules read it; `None` for one they never meet or nothing moves.
+    #[must_use]
+    pub fn barred_body(&self) -> Option<BarredBody> {
+        self.barred
+            .filter(|_| !self.hold)
+            .map(|attributes| BarredBody {
+                id: self.id.0,
+                radius: self.radius,
+                attributes,
+            })
+    }
 }
 
 /// What a body is clamped against (module documentation, "Terrain per body").
@@ -253,7 +291,7 @@ pub fn mobility(u: &ContactBody, o: &ContactBody) -> i64 {
 }
 
 /// Layers 4 and 5 over `bodies` (ascending id; module documentation), each body clamped against
-/// `terrains[body.terrain]`. `grid`, `scratch` and `pushes` are scratch.
+/// `terrains[body.terrain]` and held out of `barriers`. `grid`, `scratch` and `pushes` are scratch.
 ///
 /// # Errors
 /// A [`CleanroomMathError`] for positions beyond the map's range, or
@@ -261,7 +299,7 @@ pub fn mobility(u: &ContactBody, o: &ContactBody) -> i64 {
 pub fn resolve(
     bodies: &mut [ContactBody],
     grid: &mut NeighbourGrid,
-    terrains: &[ContactTerrain<'_>],
+    (terrains, barriers): (&[ContactTerrain<'_>], &[Barrier]),
     params: ContactParams,
     scratch: &mut Vec<u32>,
     pushes: &mut Vec<SimVec2>,
@@ -273,9 +311,9 @@ pub fn resolve(
     for _ in 0..CONTACT_PASSES {
         pair_pass(bodies, grid, terrains, params, false, scratch)?;
     }
-    clamp(bodies, terrains)?;
+    clamp(bodies, terrains, barriers)?;
     pair_pass(bodies, grid, terrains, params, true, scratch)?;
-    clamp(bodies, terrains)?;
+    clamp(bodies, terrains, barriers)?;
     for body in bodies.iter_mut().filter(|b| b.hold) {
         body.position = body.previous;
     }
@@ -694,7 +732,9 @@ fn shove(
 
 /// Layer 5: every body that is not holding and lies inside its terrain is projected out: along
 /// the wall-distance gradient by its deficit, at most [`CLAMP_STEPS`] times (a zero gradient
-/// ends the projection), or into the rectangle shrunk by its radius in one step.
+/// ends the projection), or into the rectangle shrunk by its radius in one step. A body that a
+/// barrier stops is held out of it first and counts as held like a clamped one, by something it
+/// is not to be pushed back into.
 ///
 /// # Errors
 /// A [`CleanroomMathError`] for positions beyond the map's range, or
@@ -702,8 +742,14 @@ fn shove(
 pub fn clamp(
     bodies: &mut [ContactBody],
     terrains: &[ContactTerrain<'_>],
+    barriers: &[Barrier],
 ) -> Result<(), CleanroomMathError> {
     for body in bodies.iter_mut().filter(|b| !b.hold) {
+        body.leave_barriers(barriers)?;
+        if body.barrier_hit {
+            body.wall_hit = true;
+            body.enemy_hit = true;
+        }
         match terrain_of(terrains, body)? {
             ContactTerrain::Walls(walls) => clamp_to_walls(body, walls)?,
             ContactTerrain::Rectangle { width, height } => {
@@ -793,6 +839,8 @@ mod tests {
             enemy_hit: false,
             terrain: 0,
             arrived: 0,
+            barred: None,
+            barrier_hit: false,
         }
     }
 
@@ -827,7 +875,7 @@ mod tests {
         resolve(
             bodies,
             &mut NeighbourGrid::default(),
-            &[ContactTerrain::Walls(walls)],
+            (&[ContactTerrain::Walls(walls)], &[]),
             params(),
             &mut Vec::new(),
             &mut Vec::new(),
@@ -849,10 +897,13 @@ mod tests {
         resolve(
             bodies,
             &mut NeighbourGrid::default(),
-            &[ContactTerrain::Rectangle {
-                width: side,
-                height: side,
-            }],
+            (
+                &[ContactTerrain::Rectangle {
+                    width: side,
+                    height: side,
+                }],
+                &[],
+            ),
             params(),
             &mut Vec::new(),
             &mut Vec::new(),
@@ -1261,7 +1312,7 @@ mod tests {
         let walls = west_wall()?;
         // The wall face is at x = 7/4 = 1.75; a body of clearance 24/64 at x = 1.8 is inside.
         let mut bodies = [body(1, 0, at(1800, 10_000), CleanroomMode::Move)];
-        clamp(&mut bodies, &[ContactTerrain::Walls(&walls)])?;
+        clamp(&mut bodies, &[ContactTerrain::Walls(&walls)], &[])?;
         assert!(
             walls.sample(bodies[0].position) >= 24 - 1,
             "{:?}",
@@ -1283,7 +1334,7 @@ mod tests {
             body(2, 0, at(9900, 5900), CleanroomMode::Move),
             body(3, 0, at(5000, 3000), CleanroomMode::Move),
         ];
-        clamp(&mut bodies, &rectangle)?;
+        clamp(&mut bodies, &rectangle, &[])?;
         assert_eq!(bodies[0].position, at(375, 375), "bottom-left corner");
         assert_eq!(bodies[1].position, at(9625, 5625), "top-right corner");
         assert_eq!(bodies[2].position, at(5000, 3000), "inside: untouched");
@@ -1296,7 +1347,7 @@ mod tests {
         let mut unknown = [body(4, 0, at(0, 0), CleanroomMode::Move)];
         unknown[0].terrain = 1;
         assert_eq!(
-            clamp(&mut unknown, &rectangle),
+            clamp(&mut unknown, &rectangle, &[]),
             Err(CleanroomMathError::UnknownTerrain(1))
         );
         Ok(())

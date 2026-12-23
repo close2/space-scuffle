@@ -4284,6 +4284,7 @@ fn psionic_storm_values_follow_starcraft() -> TestResult {
         periodic: Some(periodic),
         period_ticks,
         count: 6,
+        barrier: None,
     } = node(root)?
     else {
         return Err("a point persistent of six pulses, liberty EffectData:2072".into());
@@ -4525,6 +4526,7 @@ fn abduct_values_follow_starcraft() -> TestResult {
         periodic: Some(flight),
         period_ticks,
         count: 1,
+        barrier: None,
     } = node(child(2)?)?
     else {
         return Err("a one-pulse delay on the target, swarm EffectData:1539-1547".into());
@@ -4848,6 +4850,7 @@ fn neural_parasite_values_follow_starcraft() -> TestResult {
         period_ticks,
         count: 30,
         channelled: true,
+        barrier: None,
     } = node(impact)?
     else {
         return Err("a channelled hold of 30 periods, libertymulti EffectData:158".into());
@@ -4959,6 +4962,7 @@ fn microbial_shroud_values_follow_starcraft() -> TestResult {
         period_ticks,
         count: 30,
         channelled: false,
+        barrier: None,
     } = node(root)?
     else {
         return Err("a cloud of 30 periods, voidmulti EffectData:1573-1579".into());
@@ -5032,10 +5036,11 @@ fn guardian_shield_values_follow_starcraft() -> TestResult {
         .archetypes()
         .find(|archetype| analogue(archetype) == "Sentry")
         .ok_or("the Sentry analogue")?;
-    let [ability] = caster.abilities.as_slice() else {
-        return Err("one ability".into());
-    };
-    assert_eq!(ability.name, "Guardian Shield");
+    let ability = caster
+        .abilities
+        .iter()
+        .find(|ability| ability.name == "Guardian Shield")
+        .ok_or("Guardian Shield")?;
     assert!(
         ability.is_self_effect() && ability.single_caster,
         "BestUnit"
@@ -5061,6 +5066,7 @@ fn guardian_shield_values_follow_starcraft() -> TestResult {
         period_ticks,
         count: 36,
         channelled: false,
+        barrier: None,
     } = node(spells.effect_id(root).ok_or("the root")?)?
     else {
         return Err("36 periods on the caster, voidmulti EffectData:410-413".into());
@@ -5094,6 +5100,60 @@ fn guardian_shield_values_follow_starcraft() -> TestResult {
             ..StatusSpec::neutral(spec.name.clone(), spec.duration_ticks)
         },
         "ModifyAmount -2 is the buff's only modification, liberty BehaviorData:381-387"
+    );
+    Ok(())
+}
+
+/// Force Field as authored: the Sentry analogue's ability and the barrier it leaves, each value
+/// cited from `SC2GameData` 5.0.14 in the RON files.
+#[test]
+fn force_field_values_follow_starcraft() -> TestResult {
+    use sim_core::catalog::EffectNode;
+    use sim_types::{AbilityEffectSpec, AbilityTargetKind, AttributeFlags, EffectAnchor};
+
+    let catalogs = sim_fixtures::authored_catalogs();
+    let caster = catalogs
+        .units
+        .archetypes()
+        .find(|archetype| analogue(archetype) == "Sentry")
+        .ok_or("the Sentry analogue")?;
+    let ability = caster
+        .abilities
+        .iter()
+        .find(|ability| ability.name == "Force Field")
+        .ok_or("Force Field")?;
+    assert_eq!(ability.target_kind, AbilityTargetKind::TargetPosition);
+    assert!(ability.single_caster);
+    assert_close(ability.energy_cost, 50.0, "liberty AbilData:3320");
+    assert_close(ability.cast_range, 9.0, "liberty AbilData:3316");
+    assert_eq!(ability.cooldown_ticks, 0, "no cooldown in any layer");
+    let AbilityEffectSpec::Effect(root) = &ability.effect else {
+        return Err("Force Field runs an effect tree".into());
+    };
+
+    let spells = catalogs.units.spells();
+    let root = spells.effect_id(root).ok_or("the root")?;
+    let Some(EffectNode::Persistent {
+        anchor: EffectAnchor::TargetPoint,
+        initial: None,
+        periodic: None,
+        period_ticks,
+        count: 1,
+        channelled: false,
+        barrier: Some(barrier),
+    }) = spells.node(root).map(|node| node.kind)
+    else {
+        return Err("one barrier at the point, liberty EffectData:2441-2453".into());
+    };
+    assert_close(period_ticks, 267.857_143, "15 s, liberty BehaviorData:1195");
+    assert_close(barrier.radius, 1.5, "liberty UnitData:10873");
+    assert_eq!(barrier.broken_by, AttributeFlags::MASSIVE);
+    let facts = spells.facts(root).ok_or("facts")?;
+    assert_eq!(facts.area_radius, Some(barrier.radius), "shown as an area");
+    assert_eq!(
+        facts.targeting_radius,
+        Some(barrier.radius),
+        "and at the cursor"
     );
     Ok(())
 }
@@ -5327,6 +5387,7 @@ fn blinding_cloud_values_follow_starcraft() -> TestResult {
         periodic: Some(periodic),
         period_ticks,
         count: 15,
+        barrier: None,
     } = node(spells.effect_id(root).ok_or("the root")?)?
     else {
         return Err("a point persistent of 15 pulses, voidmulti EffectData:158".into());
@@ -7529,7 +7590,7 @@ fn stopping_options_follow_starcraft() {
 /// ability, `stops_without_deceleration`, `casts_while_moving`, source. The last writer of each
 /// flag along the layer chain `core → liberty → libertymulti → swarm → swarmmulti → void →
 /// voidmulti → balancemulti`.
-const SC2_CAST_STOPPING: [(&str, &str, bool, bool, &str); 13] = [
+const SC2_CAST_STOPPING: [(&str, &str, bool, bool, &str); 14] = [
     (
         "Battlecruiser",
         "Singularity Cannon",
@@ -7571,6 +7632,13 @@ const SC2_CAST_STOPPING: [(&str, &str, bool, bool, &str); 13] = [
         false,
         true,
         "PsiStorm: liberty AbilData:2065",
+    ),
+    (
+        "Sentry",
+        "Force Field",
+        false,
+        false,
+        "ForceField: neither flag, liberty AbilData:3314-3329, its only layer",
     ),
     (
         "Infestor",
