@@ -643,23 +643,39 @@ impl SimWorld {
         Ok(slot)
     }
 
-    /// The selected unit nearest `site` whose archetype `capable` accepts; lowest ID on a tie.
+    /// The selected unit whose archetype `capable` accepts to work at `site`: first one that
+    /// already raises `foundation`, if the order is about one, then one with no building to raise
+    /// or to start, then one that has; the nearest among equals, lowest ID on a tie. So a second
+    /// building ordered with the same workers selected is not started by the builder of the first.
     pub(crate) fn nearest_recipient(
         &self,
         recipients: &[EntityId],
         site: Footprint,
+        foundation: Option<EntityId>,
         capable: impl Fn(&UnitArchetype) -> bool,
     ) -> Option<EntityId> {
+        let engagement = |entity: &Entity| {
+            if foundation.is_some() && entity.foundation_in_hand() == foundation {
+                0_u8
+            } else if entity.has_building_ordered() {
+                2
+            } else {
+                1
+            }
+        };
         recipients
             .iter()
             .filter_map(|&id| {
                 let entity = self.entities.get(&id)?;
                 let arch = self.catalog.get(entity.unit_type_id).ok()?;
-                (capable(arch) && entity.settled_stance_goes_to_work(arch))
-                    .then_some((site.gap(entity.position)?, id))
+                (capable(arch) && entity.settled_stance_goes_to_work(arch)).then_some((
+                    engagement(entity),
+                    site.gap(entity.position)?,
+                    id,
+                ))
             })
             .min()
-            .map(|(_, id)| id)
+            .map(|(_, _, id)| id)
     }
 
     /// Gives `id` an admitted task order.
@@ -682,6 +698,38 @@ impl SimWorld {
             }
             .into()),
         }
+    }
+
+    /// Gives `id` an admitted order of worker's work: `Build`, `Construct`, `Harvest` or
+    /// `ReturnCargo`. A builder raising a foundation finishes it first: the order takes the place
+    /// of what was queued behind the construction, not of the construction itself, which would
+    /// stand unfinished with its builder beside it. `Stop`, `Move` and every other order still
+    /// call the builder away at once.
+    pub(crate) fn commit_work_order(
+        &mut self,
+        id: EntityId,
+        order: UnitOrder,
+        queue: bool,
+    ) -> Result<(), GameCommandError> {
+        let in_hand = self
+            .entities
+            .get(&id)
+            .and_then(Entity::foundation_in_hand)
+            .filter(|foundation| {
+                self.entities
+                    .get(foundation)
+                    .is_some_and(|site| site.is_alive() && site.construction.is_some())
+            });
+        let Some(foundation) = in_hand.filter(|_| !queue) else {
+            return self.commit_task_order(id, order, queue);
+        };
+        if let Some(builder) = self.entities.get_mut(&id) {
+            builder.order_queue.truncate(1);
+        }
+        if order == (UnitOrder::Construct { foundation }) {
+            return Ok(());
+        }
+        self.commit_task_order(id, order, true)
     }
 
     /// Phase 2b: every unit whose front order is a task acts on it.

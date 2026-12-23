@@ -300,7 +300,7 @@ impl SimWorld {
         let mut count = 0;
         for &id in recipients {
             if self.harvester_spec(id).is_some() && self.goes_to_work(id) {
-                self.commit_task_order(id, UnitOrder::Harvest { target }, queue)?;
+                self.commit_work_order(id, UnitOrder::Harvest { target }, queue)?;
                 count += 1;
             }
         }
@@ -324,7 +324,7 @@ impl SimWorld {
             // A burrowed or anchored stance takes no harvest command (plan `2026-12-08-zerg-burrow`
             // P-13), Return Cargo included.
             if self.entities.get(&id).is_some_and(|e| e.cargo.is_some()) && self.goes_to_work(id) {
-                self.commit_task_order(id, UnitOrder::ReturnCargo, queue)?;
+                self.commit_work_order(id, UnitOrder::ReturnCargo, queue)?;
                 count += 1;
             }
         }
