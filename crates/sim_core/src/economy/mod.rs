@@ -323,6 +323,17 @@ pub struct GameCommandOutcome {
     pub result: Result<GameCommandReceipt, GameCommandError>,
 }
 
+/// Why a unit of the builder's own player keeps its place on a construction site.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SiteKeeper {
+    /// It holds its position.
+    OnHold,
+    /// It is burrowed, or about to be, and cannot move there.
+    Burrowed,
+    /// It is in another stance, or about to be, in which it cannot move.
+    Sieged,
+}
+
 /// How a unit task ended, or a milestone in one.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TaskEventKind {
@@ -343,6 +354,9 @@ pub enum TaskEventKind {
     BuildAbandoned(BuildRejection),
     /// Bodies stayed on the site until the builder's patience ran out.
     SiteObstructed,
+    /// One of the owner's own units stands on the site by the player's will: it is not sent away,
+    /// and the builder did not wait.
+    SiteKept(SiteKeeper),
     /// The builder died with building orders whose foundations it had not laid. One event
     /// covers them all; [`TaskEvent::build`] is the first of them in its queue.
     BuilderLost {

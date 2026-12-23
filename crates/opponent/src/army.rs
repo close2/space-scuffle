@@ -347,13 +347,16 @@ pub(crate) fn train(turn: &mut Turn<'_, '_>, strategy: &Strategy) {
         .iter()
         .map(|share| supply_of(share.unit))
         .collect();
+    let used = turn.sight.view.status.supply_used;
     // Each round either orders one unit or ends, and orders are bounded by the money.
     loop {
         let supply = have.iter().zip(&each).map(|(have, each)| have * each);
         if supply.fold(0, u32::saturating_add) >= strategy.army_supply.halves() {
             return;
         }
-        let mut wanted: Vec<usize> = (0..strategy.army.len()).collect();
+        let mut wanted: Vec<usize> = (0..strategy.army.len())
+            .filter(|&index| strategy.army[index].from_supply <= used)
+            .collect();
         wanted.sort_by_key(|&index| {
             // The head count scaled so that equal keys mean equal shares.
             let share = &strategy.army[index];

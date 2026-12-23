@@ -2,7 +2,7 @@
 //!
 //! # Responsibility
 //! Each rule of the crate's `casting` module in a small scene: a stance that strikes farther, a
-//! boost paid with life, a helping aura and area damage; a wave leaves nobody dug in behind, nothing is cast at what is hidden, and the
+//! boost paid with life, a helping aura and area damage; a shipped army brings its aura and casts it; a wave leaves nobody dug in behind, nothing is cast at what is hidden, and the
 //! weakest level casts nothing.
 //!
 //! # How it fits
@@ -16,12 +16,12 @@ use crate::raid::hall_of;
 use crate::{
     all, army_kinds, march_now, muster, replay_with, stay_home, TestResult, AWAY, DUEL_LIMIT, HOME,
 };
-use opponent::{CastingPlan, LevelSet};
+use opponent::{CastingPlan, LevelSet, ScriptLibrary};
 use sim_core::catalog::EffectNode;
 use sim_core::UnitArchetype;
 use sim_types::{
     AbilityEffectSpec, AbilityTargetKind, EntityId, FilterAlliance, ForceView, ModeDirection,
-    MoverType, PlayerCommand, PlayerSlot, SimScalar, SimVec2, UnitOrder, UnitTypeId,
+    MoverType, PlayerCommand, PlayerSlot, SimScalar, SimVec2, Supply, UnitOrder, UnitTypeId,
 };
 
 const PLAN: CastingPlan = CastingPlan {
@@ -313,6 +313,76 @@ fn one_of_two_casters_shields_a_group_against_shooters() -> TestResult {
     assert_eq!(shields(6, 8)?, 1);
     assert_eq!(shields(1, 8)?, 0, "for too few");
     assert_eq!(shields(6, 1)?, 0, "against one");
+    Ok(())
+}
+
+/// Every shipped army with an aura shields itself by its own plan: the caster joins once a first
+/// wave stands without it, and one of two casts for a group under fire.
+#[test]
+fn a_shipped_army_brings_its_aura_late_and_casts_it_once() -> TestResult {
+    let mut found = 0;
+    for loadout in loadouts()? {
+        let mut arena = Arena::new([&loadout, &loadout], &[0], 5)?;
+        let Ok((caster, _)) = searcher(
+            &arena,
+            AbilityTargetKind::InstantSelf,
+            FilterAlliance::Friendly,
+            false,
+        ) else {
+            continue;
+        };
+        let army = army_kinds(&arena)?;
+        if !army.contains(&caster) {
+            continue;
+        }
+        found += 1;
+        let library = ScriptLibrary::load(&assets_root())?;
+        let entry = library.for_loadout(&loadout).next().ok_or("a script")?;
+        let first_wave = entry.script.attack.first_wave;
+
+        replay_with(&mut arena, stay_home)?;
+        let ordered = |arena: &Arena| {
+            let mut orders = arena.ordered().iter().map(|command| &command.order);
+            orders.any(|order| *order == UnitOrder::Produce { unit_type: caster })
+        };
+        while !ordered(&arena) {
+            assert!(arena.world.current_tick < 20_000, "{}", arena.census(HOME));
+            arena.step()?;
+            arena.decide();
+        }
+        let standing = arena.world.entities.values().filter(|unit| {
+            let kind = arena.world.catalog.get(unit.unit_type_id);
+            unit.owner == HOME && kind.is_ok_and(|kind| army.contains(&kind.unit_type_id))
+        });
+        let supply = standing.filter_map(|unit| {
+            let kind = arena.world.catalog.get(unit.unit_type_id).ok()?;
+            Some(kind.supply_cost.halves())
+        });
+        let supply: u32 = supply.sum();
+        assert!(
+            supply >= Supply::whole(first_wave).halves(),
+            "{}",
+            arena.census(HOME)
+        );
+
+        let mut arena = Arena::new([&loadout, &loadout], &[0], 5)?;
+        replay_with(&mut arena, |script| {
+            stay_home(script);
+            script.workers = 6;
+            script.goals.clear();
+        })?;
+        let place = hall_of(&arena.world, HOME).ok_or("a hall")? + BESIDE;
+        let shooter = kind_of(&arena, |kind| {
+            let weapon = kind.stance_weapon_against(None, MoverType::Ground);
+            kind.unit_type_id != caster && weapon.is_some_and(|weapon| !weapon.melee)
+        })?;
+        casters(&mut arena, caster, 2, place)?;
+        let (near, far) = (SimVec2::from_i32(0, 1), SimVec2::from_i32(0, 8));
+        muster(&mut arena, HOME, shooter, 5, place + near)?;
+        muster(&mut arena, AWAY, shooter, 5, place + far)?;
+        assert_eq!(casts(&mut arena, 60)?.len(), 1, "{loadout}");
+    }
+    assert!(found > 0, "some shipped army has an aura");
     Ok(())
 }
 

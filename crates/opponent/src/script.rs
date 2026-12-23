@@ -114,6 +114,10 @@ pub struct ScriptShare {
     pub unit: String,
     /// Its weight against the other entries.
     pub share: u32,
+    /// Used supply, whole units, from which it is trained; under it the others fill the army. 0
+    /// is from the start.
+    #[serde(default)]
+    pub from_supply: u32,
 }
 
 /// How the opponent holds on to bases beyond its first.
@@ -254,6 +258,8 @@ pub struct Share {
     pub recipe: Recipe,
     /// Its weight; at least 1.
     pub weight: u32,
+    /// Used supply from which it is trained.
+    pub from_supply: Supply,
 }
 
 /// A script resolved against the catalogs of a match.
@@ -601,6 +607,7 @@ fn resolve_share(
         unit: unit.unit_type_id,
         recipe,
         weight: entry.share,
+        from_supply: whole_supply("army.from_supply", entry.from_supply)?,
     })
 }
 

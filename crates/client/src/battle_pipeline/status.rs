@@ -10,7 +10,7 @@ use std::fmt::Write;
 
 use sim_core::{
     creep::CreepGenerationRejection,
-    economy::{GameCommandError, GameCommandReceipt, TaskEventKind},
+    economy::{GameCommandError, GameCommandReceipt, SiteKeeper, TaskEventKind},
     hangar::HangarRejection,
     movement::{DisplacementAdmissionError, MovementAdmissionError},
     production::{
@@ -485,8 +485,18 @@ pub fn write_dropped_build(output: &mut String, name: &str, kind: &TaskEventKind
     match kind {
         TaskEventKind::BuildAbandoned(rejection) => write_build_rejection(output, rejection),
         TaskEventKind::SiteObstructed => output.push_str("the site stayed blocked"),
+        TaskEventKind::SiteKept(keeper) => output.push_str(site_keeper(*keeper)),
         TaskEventKind::Unreachable => output.push_str("the builder could not reach the site"),
         other => write_task_event(output, other),
+    }
+}
+
+/// What stands on the site of a building order by the player's own will.
+const fn site_keeper(keeper: SiteKeeper) -> &'static str {
+    match keeper {
+        SiteKeeper::OnHold => "a unit on Hold Position stands on the site",
+        SiteKeeper::Burrowed => "a burrowed unit is on the site",
+        SiteKeeper::Sieged => "a sieged unit stands on the site",
     }
 }
 
@@ -505,6 +515,10 @@ pub fn write_task_event(output: &mut String, kind: &TaskEventKind) {
             return;
         }
         TaskEventKind::SiteObstructed => "construction abandoned: the site stayed blocked",
+        TaskEventKind::SiteKept(keeper) => {
+            output.push_str("construction abandoned: ");
+            site_keeper(*keeper)
+        }
         TaskEventKind::BuilderLost { .. } => "the builder was lost",
         TaskEventKind::BuilderConsumed { .. } => "the builder became the building",
         TaskEventKind::CastEnergy {
