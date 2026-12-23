@@ -425,31 +425,67 @@ fn b9_a_target_in_range_gives_way_to_a_higher_ranked_candidate() -> TestResult {
     Ok(())
 }
 
-/// B-9: once its target is out of weapon range, the unit takes the closest candidate of the
-/// best rank, with no margin in favour of the old target. The old target, 9 away, gives way to
-/// one 8 away; both are beyond reach (the weapon's 6 plus both radii, 7).
+/// B-9: a chase out of reach (the weapon's 6 plus both radii, 7) does not turn about for an equal
+/// that is out of reach too and only a little nearer, 8 away against 9, over two periods of the
+/// retarget clock (8 ticks).
 #[test]
-#[ignore = "not the movement's behaviour yet: the re-pick waits for the retarget clock, up to 8 ticks"]
-fn b9_a_target_out_of_range_gives_way_to_the_closest_candidate() -> TestResult {
-    let mut world = world_with(&[Scratch::gunner(CHOOSER), Scratch::unarmed("target")])?;
+fn b9_a_target_out_of_range_is_kept_against_a_slightly_nearer_one_out_of_range() -> TestResult {
+    let still = Scratch {
+        speed: "0.001",
+        ..Scratch::gunner(CHOOSER)
+    };
+    let mut world = world_with(&[still, Scratch::unarmed("target")])?;
     let chooser = spawn(&mut world, CHOOSER, 0, 10, 16)?;
-    let first = spawn(&mut world, "target", 1, 15, 16)?;
+    let first = spawn(&mut world, "target", 1, 19, 16)?;
+    step(&mut world, 0, None);
+    spawn(&mut world, "target", 1, 10, 24)?;
+    for tick in 1..=16 {
+        step(&mut world, tick, None);
+        assert_eq!(acquired(&world, chooser), Some(first), "tick {tick}");
+    }
+    Ok(())
+}
+
+/// B-9: a chase out of reach gives way within one period of the retarget clock (8 ticks) to an
+/// equal that is clearly nearer (8 away against 12, the margin is 2), and does not turn back.
+#[test]
+fn b9_a_target_out_of_range_gives_way_to_a_clearly_nearer_one() -> TestResult {
+    let still = Scratch {
+        speed: "0.001",
+        ..Scratch::gunner(CHOOSER)
+    };
+    let mut world = world_with(&[still, Scratch::unarmed("target")])?;
+    let chooser = spawn(&mut world, CHOOSER, 0, 10, 16)?;
+    let first = spawn(&mut world, "target", 1, 22, 16)?;
     step(&mut world, 0, None);
     assert_eq!(acquired(&world, chooser), Some(first));
-    teleport(&mut world, chooser, 10, 16)?;
-    teleport(&mut world, first, 19, 16)?;
-    let closer = spawn(&mut world, "target", 1, 10, 24)?;
-    step(&mut world, 1, None);
-    assert_eq!(acquired(&world, chooser), Some(closer));
+    let nearer = spawn(&mut world, "target", 1, 10, 24)?;
+    let mut switches = 0;
+    let mut held = Some(first);
+    for tick in 1..=24 {
+        step(&mut world, tick, None);
+        let now = acquired(&world, chooser);
+        switches += u32::from(now != held);
+        held = now;
+        if tick >= 8 {
+            assert_eq!(now, Some(nearer), "tick {tick}");
+        }
+    }
+    assert_eq!(switches, 1);
     Ok(())
 }
 
 /// A chase out of reach: a chooser armed with [`RIFLE`] at (10, 16) acquires the only enemy,
 /// `first`, at (19, 16), 9 away and beyond its reach (6 plus both radii, 7), and chases it for three
-/// ticks at most 0.1 per tick, never reaching it. Returns the world, the chooser, `first` and the
+/// ticks at most 0.1 per tick, never reaching it. The catalog also holds `post`, an equal that cannot
+/// walk and so does not flee when it is struck. Returns the world, the chooser, `first` and the
 /// next tick.
 fn chase_out_of_reach() -> Result<(SimWorld, EntityId, EntityId, u32), Box<dyn std::error::Error>> {
-    let mut world = world_with(&[Scratch::gunner(CHOOSER), Scratch::unarmed("target")])?;
+    let post = Scratch {
+        speed: "0.0",
+        ..Scratch::unarmed("post")
+    };
+    let mut world = world_with(&[Scratch::gunner(CHOOSER), Scratch::unarmed("target"), post])?;
     let chooser = spawn(&mut world, CHOOSER, 0, 10, 16)?;
     let first = spawn(&mut world, "target", 1, 19, 16)?;
     let chase = 3;
@@ -474,12 +510,134 @@ fn chase_out_of_reach() -> Result<(SimWorld, EntityId, EntityId, u32), Box<dyn s
 /// chase gives way to an equal candidate inside the weapon's reach, "a target enters the weapon
 /// range".
 #[test]
-#[ignore = "not the movement's behaviour yet: the re-pick waits for the retarget clock, up to 8 ticks"]
 fn a_chase_gives_way_to_an_equal_candidate_in_reach() -> TestResult {
     let (mut world, chooser, _, tick) = chase_out_of_reach()?;
     let in_reach = spawn(&mut world, "target", 1, 10, 21)?;
     step(&mut world, tick, None);
     assert_eq!(acquired(&world, chooser), Some(in_reach));
+    Ok(())
+}
+
+/// Two equal enemies in reach, the second nearer, and the old target coming into reach beside them:
+/// the chase takes the nearer one once and then stays with it.
+#[test]
+fn a_chase_that_gave_way_does_not_flip_between_targets_in_reach() -> TestResult {
+    let (mut world, chooser, first, tick) = chase_out_of_reach()?;
+    spawn(&mut world, "post", 1, 10, 22)?;
+    let nearer = spawn(&mut world, "post", 1, 10, 11)?;
+    for later in 0..30 {
+        if later == 5 {
+            teleport(&mut world, first, 13, 16)?;
+        }
+        step(&mut world, tick + later, None);
+        assert_eq!(acquired(&world, chooser), Some(nearer), "tick {later}");
+    }
+    Ok(())
+}
+
+/// A target just out of reach and walking towards the unit gives way to an equal already in reach,
+/// and does not draw the unit back when it arrives.
+#[test]
+fn an_approaching_target_gives_way_once_to_an_equal_in_reach() -> TestResult {
+    let (mut world, chooser, first, tick) = chase_out_of_reach()?;
+    teleport(&mut world, first, 18, 16)?;
+    let in_reach = spawn(&mut world, "post", 1, 10, 21)?;
+    let walk = UnitOrder::Move {
+        target: SimVec2::new(SimScalar::from_i32(13), SimScalar::from_i32(16)),
+    };
+    step(&mut world, tick, Some((first, walk)));
+    for later in 1..60 {
+        assert_eq!(acquired(&world, chooser), Some(in_reach), "tick {later}");
+        step(&mut world, tick + later, None);
+    }
+    let at = |id| world.entities.get(&id).map(|e| e.position).ok_or("unit");
+    assert!(
+        at(first)?.distance(at(chooser)?) < SimScalar::from_i32(7),
+        "the first target arrived in reach"
+    );
+    Ok(())
+}
+
+/// An enemy in reach of a lower attack priority does not draw a chase away from its target, whether
+/// the target is inside the scan or, as for a unit called for help, beyond it.
+#[test]
+fn a_chase_is_kept_against_a_lower_priority_in_reach() -> TestResult {
+    for scan in ["12.0", "7.0"] {
+        let chooser_kind = Scratch {
+            scan: "12.0",
+            ..Scratch::gunner(CHOOSER)
+        };
+        let short = Scratch {
+            scan,
+            slug: "short",
+            ..Scratch::gunner(CHOOSER)
+        };
+        let minor = Scratch {
+            priority: 10,
+            ..Scratch::unarmed("minor")
+        };
+        let mut world = world_with(&[chooser_kind, short, Scratch::unarmed("target"), minor])?;
+        let chooser = spawn(&mut world, CHOOSER, 0, 10, 16)?;
+        let first = spawn(&mut world, "target", 1, 20, 16)?;
+        step(&mut world, 0, None);
+        assert_eq!(acquired(&world, chooser), Some(first));
+        // The chase goes on with the scan of this case.
+        let kind = world.catalog.id_by_slug("short").ok_or("short")?;
+        world
+            .entities
+            .get_mut(&chooser)
+            .ok_or("chooser")?
+            .unit_type_id = kind;
+        spawn(&mut world, "minor", 1, 10, 20)?;
+        for tick in 1..=16 {
+            step(&mut world, tick, None);
+            assert_eq!(
+                acquired(&world, chooser),
+                Some(first),
+                "scan {scan}, tick {tick}"
+            );
+        }
+    }
+    Ok(())
+}
+
+/// The tie-break chooses among enemies in reach first: a unit that takes the target needing the
+/// least turn shoots the one behind it that it reaches, not one ahead that it would have to walk to.
+#[test]
+fn a_tie_break_does_not_prefer_an_equal_out_of_reach() -> TestResult {
+    let turner = Scratch {
+        tie_break: "LeastTurning",
+        ..Scratch::gunner(CHOOSER)
+    };
+    let mut world = world_with(&[turner, Scratch::unarmed("target")])?;
+    let chooser = spawn(&mut world, CHOOSER, 0, 20, 16)?;
+    // A unit spawns facing east.
+    spawn(&mut world, "target", 1, 30, 16)?;
+    let behind = spawn(&mut world, "target", 1, 15, 16)?;
+    for tick in 0..10 {
+        step(&mut world, tick, None);
+        assert_eq!(acquired(&world, chooser), Some(behind), "tick {tick}");
+    }
+    Ok(())
+}
+
+/// A player's attack order on a far enemy is never replaced by an equal in reach.
+#[test]
+fn an_attack_order_is_kept_against_an_equal_in_reach() -> TestResult {
+    let mut world = world_with(&[Scratch::gunner(CHOOSER), Scratch::unarmed("target")])?;
+    let chooser = spawn(&mut world, CHOOSER, 0, 10, 16)?;
+    let ordered = spawn(&mut world, "target", 1, 19, 16)?;
+    spawn(&mut world, "target", 1, 10, 21)?;
+    let attack = UnitOrder::AttackTarget {
+        target: ordered,
+        origin: AttackOrigin::Explicit,
+    };
+    step(&mut world, 0, Some((chooser, attack.clone())));
+    for tick in 1..=16 {
+        step(&mut world, tick, None);
+        let front = world.entities.get(&chooser).ok_or("chooser")?;
+        assert_eq!(front.order_queue.front(), Some(&attack), "tick {tick}");
+    }
     Ok(())
 }
 
@@ -567,8 +725,8 @@ fn b11_least_turning_takes_the_candidate_ahead() -> TestResult {
 }
 
 /// B-11: once its target is lost, a unit whose tie-break is the previous target takes, of two
-/// equal candidates, the one closest to where that target stood, although the other is closer
-/// to the unit.
+/// equal candidates in reach, the one closest to where that target stood, although the other is
+/// closer to the unit.
 #[test]
 fn b11_closest_to_previous_takes_the_candidate_nearest_the_lost_target() -> TestResult {
     let mut world = world_with(&[
@@ -586,7 +744,7 @@ fn b11_closest_to_previous_takes_the_candidate_nearest_the_lost_target() -> Test
     // The target leaves scan range at once: lost, as if it had died.
     teleport(&mut world, first, 40, 40)?;
     spawn(&mut world, "target", 1, 10, 20)?;
-    let near_first = spawn(&mut world, "target", 1, 17, 19)?;
+    let near_first = spawn(&mut world, "target", 1, 16, 18)?;
     step(&mut world, 2, None);
     assert_eq!(acquired(&world, chooser), Some(near_first));
     Ok(())

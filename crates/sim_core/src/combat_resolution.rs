@@ -151,6 +151,37 @@ struct HitSource<'a> {
     attacker_plane: MoverType,
 }
 
+/// One strike about to land: its raw damage and whether it counts as ranged.
+#[derive(Clone, Copy)]
+struct RawStrike {
+    /// Damage points before the target's barrier, statuses, shields and armour.
+    damage: SimScalar,
+    /// Whether a unit's `ranged_weapon_damage_delta` changes it ([`HitSource::direct_is_ranged`],
+    /// [`HitSource::area_is_ranged`]).
+    ranged: bool,
+}
+
+impl HitSource<'_> {
+    /// Whether the strike on the target aimed at is ranged (5.0.14 `CEffectDamage` `Kind Ranged`):
+    /// every weapon that is not a melee weapon, at any distance.
+    fn direct_is_ranged(&self) -> bool {
+        !self.weapon.melee
+    }
+
+    /// Whether a strike of the weapon's area is ranged. A line or an arc runs the weapon's own
+    /// damage effect on each unit it finds (`Kind Ranged` of `InfernalFlameThrower`,
+    /// `ThermalLancesMU`, `LurkerMPDamage` and `HellionTankDamage`); a round area is the splash
+    /// around that strike (`KindSplash Splash`), which is not ranged.
+    fn area_is_ranged(&self) -> bool {
+        !self.weapon.melee
+            && self
+                .weapon
+                .splash
+                .as_ref()
+                .is_some_and(|splash| !matches!(splash.shape, SplashShape::Circle))
+    }
+}
+
 /// What an effect that lands on, or is aimed at, a unit shows of its caster (plan
 /// `2026-11-27-launch-and-spell-visibility` D-2): the effect's visibility (`StarCraft` II's
 /// `Visibility` of `CEffectDamage` or `CEffectLaunchMissile`), the caster, and the caster's
@@ -441,12 +472,14 @@ fn active_barrier<'a>(
     })
 }
 
-/// Lands one strike of `source`'s weapon carrying `raw` damage (before armour) on `target`.
+/// Lands `strike` of `source`'s weapon on `target`.
 ///
 /// `barrier` (the target's [`active_barrier`]) absorbs first (B-41). What it lets through is
 /// scaled by the target's `air_weapon_damage_factor` when `source`'s attacker is in the air
 /// plane (Microbial Shroud; plan `2026-12-08-control-spells` D-8, V-3: before armour, a
-/// factor of 1 changing nothing), then mitigated by shields and armour and applied. A strike
+/// factor of 1 changing nothing), then, when the strike is ranged, changed by the target's
+/// `ranged_weapon_damage_delta` (Guardian Shield: after the barrier, once per strike, whatever the
+/// shields hold), then mitigated by shields and armour and applied. A strike
 /// the barrier absorbs whole deals nothing: no 0.5 minimum, no hit flash, and the regeneration
 /// delays keep running. A barrier that absorbs any of the strike is noted in `presentation`
 /// for the render snapshot.
@@ -455,18 +488,23 @@ fn strike_through_barrier(
     (target_arch, barrier): (&UnitArchetype, Option<&sim_types::BarrierSpec>),
     target_upgrades: &PlayerUpgradeState,
     source: HitSource<'_>,
-    raw: SimScalar,
+    strike: RawStrike,
     angle: SimAngle,
     presentation: &mut PresentationWorkspace,
 ) {
-    let passed = target.barrier.absorb(barrier, raw);
-    if passed < raw {
+    let passed = target.barrier.absorb(barrier, strike.damage);
+    if passed < strike.damage {
         presentation.record_barrier_hit(target.id);
     }
     let raw = if source.attacker_plane == MoverType::Air {
         target.status_modifiers().air_weapon_damage(passed)
     } else {
         passed
+    };
+    let raw = if strike.ranged {
+        target.status_modifiers().ranged_weapon_damage(raw)
+    } else {
+        raw
     };
     if raw <= SimScalar::ZERO {
         return;
@@ -1597,13 +1635,17 @@ impl SimWorld {
         let target_upgrades = Self::upgrades_of(&self.player_upgrades, target.owner);
         let raw = raw_strike_damage(source.weapon, source.slug, attacker_upgrades, target_arch);
         let barrier = active_barrier(target_arch, target_id, &self.effects, &self.catalog);
+        let strike = RawStrike {
+            damage: raw,
+            ranged: source.direct_is_ranged(),
+        };
         for _ in 0..source.strikes {
             strike_through_barrier(
                 target,
                 (target_arch, barrier),
                 target_upgrades,
                 source,
-                raw,
+                strike,
                 hit.angle,
                 &mut self.presentation,
             );
@@ -2135,7 +2177,10 @@ impl SimWorld {
                         (arch, barrier),
                         upgrades,
                         source,
-                        raw,
+                        RawStrike {
+                            damage: raw,
+                            ranged: source.area_is_ranged(),
+                        },
                         area.angle,
                         &mut self.presentation,
                     );

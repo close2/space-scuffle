@@ -176,12 +176,14 @@ impl SimWorld {
             EffectNode::Set { .. } => Some(Frame::new(id, context, context.source_point)),
             EffectNode::Search {
                 radius,
+                extend_by_unit_radius,
                 filter,
                 max_count,
                 ..
             } => {
                 let centre = self.effect_point(&context)?;
-                self.gather_search(centre, radius, filter, max_count, &context);
+                let reach = (radius, extend_by_unit_radius);
+                self.gather_search(centre, reach, filter, max_count, &context);
                 Some(Frame::new(id, context, centre))
             }
             EffectNode::EnumPassengers { .. } => self.enter_enumeration(id, unit?, context),
@@ -352,19 +354,29 @@ impl SimWorld {
     // rebuilt only in target acquisition (phase 4) and are stale in phases 1 and 2; at 400
     // entities a scan costs a few microseconds and is exact.
     /// Fills the search buffer with the units within `radius` of `centre` that pass `filter`,
-    /// sorted by `(distance², EntityId)` and cut to `max_count`.
+    /// sorted by `(distance², EntityId)` and cut to `max_count`. The distance is to a unit's
+    /// centre, or to its edge when `to_edge` is set.
     fn gather_search(
         &mut self,
         centre: SimVec2,
-        radius: SimScalar,
+        (radius, to_edge): (SimScalar, bool),
         filter: crate::catalog::ResolvedFilter,
         max_count: Option<u16>,
         context: &EffectContext,
     ) {
-        let reach = i128::from(radius.raw());
         let buffer = &mut self.effect_scratch.search;
         buffer.clear();
         for (id, entity) in &self.entities {
+            let reach = if to_edge {
+                let body = self
+                    .catalog
+                    .get(entity.unit_type_id)
+                    .map_or(SimScalar::ZERO, |arch| arch.collision_radius);
+                radius.saturating_add(body)
+            } else {
+                radius
+            };
+            let reach = i128::from(reach.raw());
             if !crate::movement::math::within_distance(centre, entity.position, reach) {
                 continue;
             }

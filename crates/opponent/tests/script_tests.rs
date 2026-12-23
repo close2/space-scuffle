@@ -8,10 +8,12 @@
 //! - Reads the shipped `assets/` at their runtime paths. Slugs come from data.
 
 use opponent::{
-    load_opponents, LevelSet, OpponentError, OpponentScript, OpponentSlot, ScriptLibrary,
+    load_opponents, ArmyFirst, LevelSet, OpponentError, OpponentScript, OpponentSlot,
+    ScriptLibrary, Strategy,
 };
 use sim_core::catalog::RuntimeCatalogs;
 use sim_core::scenario::{PlayerSetup, ScenarioManifest};
+use sim_types::Supply;
 use std::collections::BTreeSet;
 use std::error::Error;
 use std::path::{Path, PathBuf};
@@ -104,6 +106,15 @@ fn a_broken_script_is_refused_by_the_field_at_fault() -> TestResult {
     assert!(matches!(
         refusal(&|script| script.attack.largest_wave = 0)?,
         OpponentError::OutOfRange("attack.largest_wave")
+    ));
+    assert!(matches!(
+        refusal(&|script| {
+            script.army_first = Some(ArmyFirst {
+                workers: 0,
+                army: 1,
+            });
+        })?,
+        OpponentError::OutOfRange("army_first.workers")
     ));
     assert!(matches!(
         refusal(&|script| script.goals[0].have = "no_such_thing".to_owned())?,
@@ -219,6 +230,11 @@ fn every_level_plays_every_script_and_only_withholds() -> TestResult {
         for pair in played.windows(2) {
             let (weak, strong) = (&pair[0], &pair[1]);
             assert!(weak.workers <= strong.workers);
+            let pause = |strategy: &Strategy| strategy.army_first.map(|p| (p.workers, p.army));
+            assert!(pause(weak) <= pause(strong));
+            // A pause no army of the level could end would stop the growth for good.
+            let army = |strategy: &Strategy| strategy.army_first.map(|p| Supply::whole(p.army));
+            assert!(army(weak).is_none_or(|army| army <= weak.army_supply));
             assert!(weak.army_supply <= strong.army_supply);
             assert!(weak.decision_ticks >= strong.decision_ticks);
             assert!(weak.reaction_ticks >= strong.reaction_ticks);

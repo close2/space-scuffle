@@ -42,7 +42,7 @@ pub(crate) fn run(
         keep_supply(turn, strategy, building);
     } else {
         keep_supply(turn, strategy, building);
-        let wanted = employable(turn, strategy);
+        let wanted = employable(turn, strategy).min(before_army(turn, strategy));
         train_workers(turn, strategy, wanted);
     }
 }
@@ -127,6 +127,18 @@ fn employable(turn: &Turn<'_, '_>, strategy: &Strategy) -> u32 {
     strategy
         .workers
         .min(u32::try_from(useful).unwrap_or(u32::MAX))
+}
+
+/// The most workers to train before more of the army stands; no limit once it does, or without a
+/// pause in the script.
+fn before_army(turn: &Turn<'_, '_>, strategy: &Strategy) -> u32 {
+    strategy
+        .army_first
+        .filter(|pause| {
+            let enough = Supply::checked_whole(pause.army).unwrap_or(Supply::MAX);
+            crate::army::supply_made(turn, strategy) < enough
+        })
+        .map_or(u32::MAX, |pause| pause.workers)
 }
 
 /// Trains one worker at each idle hall, up to `wanted`. Returns how many there will be.
