@@ -6,7 +6,8 @@
 //!
 //! # How it fits
 //! A scenario's `OpponentSlot` may name a level, and one without gets the file's default. The
-//! library applies it while loading, so the brain knows nothing of levels.
+//! library applies it while loading, so the brain knows nothing of levels. A setup screen offers
+//! [`LevelSet::first_game`] first and shows each level's description.
 //!
 //! # Invariants
 //! - A level only withholds: fewer workers, smaller and later waves, slower answers. None gives
@@ -23,7 +24,7 @@ use std::path::Path;
 pub const LEVELS_FILE: &str = "opponents/levels.ron";
 
 /// The levels schema version this build reads.
-pub const LEVELS_FORMAT_VERSION: u32 = 1;
+pub const LEVELS_FORMAT_VERSION: u32 = 2;
 
 /// Every level an opponent can play at.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -33,6 +34,8 @@ pub struct LevelSet {
     pub format_version: u32,
     /// Slug of the level played when none is named.
     default: String,
+    /// Slug of the level offered first to a player who has not picked one.
+    first_game: String,
     /// The levels, weakest first.
     levels: Vec<Level>,
 }
@@ -45,6 +48,8 @@ pub struct Level {
     pub slug: String,
     /// The name shown to a player.
     pub display_name: String,
+    /// One line that tells a player whom the level suits; not blank.
+    pub description: String,
     /// Workers kept, in per cent of the script's and of what the bases can employ; 1 to 100.
     pub workers_percent: u32,
     /// The same for single start loadouts, by slug, whose scripts would else play this level
@@ -71,8 +76,9 @@ impl LevelSet {
     ///
     /// # Errors
     /// [`OpponentError::Io`], [`OpponentError::Ron`], [`OpponentError::Version`],
-    /// [`OpponentError::UnknownLevel`] when the default is not listed, and
-    /// [`OpponentError::OutOfRange`] for a number outside its meaning or a repeated slug.
+    /// [`OpponentError::UnknownLevel`] when the default or the first game's level is not listed,
+    /// and [`OpponentError::OutOfRange`] for a number outside its meaning, a blank description or
+    /// a repeated slug.
     pub fn load(assets_root: &Path) -> Result<Self, OpponentError> {
         let set: Self = crate::library::read_ron(assets_root, Path::new(LEVELS_FILE))?;
         set.check()?;
@@ -97,6 +103,14 @@ impl LevelSet {
             .ok_or_else(|| OpponentError::UnknownLevel(slug.to_owned()))
     }
 
+    /// The level offered first to a player who has not picked one.
+    ///
+    /// # Errors
+    /// [`OpponentError::UnknownLevel`] when no level has that slug.
+    pub fn first_game(&self) -> Result<&Level, OpponentError> {
+        self.get(Some(&self.first_game))
+    }
+
     fn check(&self) -> Result<(), OpponentError> {
         if self.format_version != LEVELS_FORMAT_VERSION {
             return Err(OpponentError::Version(self.format_version));
@@ -110,6 +124,7 @@ impl LevelSet {
             return Err(OpponentError::OutOfRange("levels.slug"));
         }
         self.get(None)?;
+        self.first_game()?;
         self.levels.iter().try_for_each(Level::check)
     }
 }
@@ -118,6 +133,7 @@ impl Level {
     fn check(&self) -> Result<(), OpponentError> {
         let share = 1..=100;
         let fields = [
+            ("description", !self.description.trim().is_empty()),
             ("workers_percent", share.contains(&self.workers_percent)),
             (
                 "workers_percent_of",
@@ -176,6 +192,7 @@ mod tests {
         Level {
             slug: slug.to_owned(),
             display_name: slug.to_owned(),
+            description: "Whom it suits.".to_owned(),
             workers_percent: 100,
             workers_percent_of: BTreeMap::new(),
             decision_percent: 100,
@@ -193,6 +210,7 @@ mod tests {
             let mut set = LevelSet {
                 format_version: LEVELS_FORMAT_VERSION,
                 default: "one".to_owned(),
+                first_game: "two".to_owned(),
                 levels: vec![level("one"), level("two")],
             };
             assert!(set.check().is_ok());
@@ -201,12 +219,20 @@ mod tests {
         };
         let field = |name| Some(OpponentError::OutOfRange(name).to_string());
         assert_eq!(
-            refusal(&|set| set.format_version = 2),
-            Some(OpponentError::Version(2).to_string())
+            refusal(&|set| set.format_version = 1),
+            Some(OpponentError::Version(1).to_string())
         );
         assert_eq!(
             refusal(&|set| set.default = "three".to_owned()),
             Some(OpponentError::UnknownLevel("three".to_owned()).to_string())
+        );
+        assert_eq!(
+            refusal(&|set| set.first_game = "three".to_owned()),
+            Some(OpponentError::UnknownLevel("three".to_owned()).to_string())
+        );
+        assert_eq!(
+            refusal(&|set| set.levels[1].description = "  ".to_owned()),
+            field("description")
         );
         assert_eq!(
             refusal(&|set| set.levels[1].slug = "one".to_owned()),
@@ -229,6 +255,15 @@ mod tests {
             field("decision_percent")
         );
         assert_eq!(refusal(&|set| set.levels[0].bases = 0), field("bases"));
+    }
+
+    #[test]
+    fn a_level_without_a_description_does_not_parse() {
+        let text = r#"(slug: "one", display_name: "One", workers_percent: 100,
+            decision_percent: 100, reaction_ticks: 0, wave_percent: 100, first_wave_tick: 0,
+            army_supply: 200, bases: 1)"#;
+        let error = ron::from_str::<Level>(text).err();
+        assert!(error.is_some_and(|error| error.to_string().contains("description")));
     }
 
     #[test]
