@@ -76,14 +76,14 @@ impl ResultArming {
     /// `mouse_down` says whether any mouse button was down, and returns whether the buttons are
     /// enabled.
     fn advance(&mut self, verdict: ViewerResult, delta: Duration, mouse_down: bool) -> bool {
-        if self.verdict != Some(verdict) {
+        if self.verdict == Some(verdict) {
+            self.shown = self.shown.saturating_add(delta);
+            self.quiet = self.quiet.saturating_add(delta);
+        } else {
             *self = Self {
                 verdict: Some(verdict),
                 ..Self::default()
             };
-        } else {
-            self.shown = self.shown.saturating_add(delta);
-            self.quiet = self.quiet.saturating_add(delta);
         }
         if mouse_down {
             self.quiet = Duration::ZERO;
@@ -260,6 +260,10 @@ enum ResultChoice {
 #[expect(
     clippy::needless_pass_by_value,
     reason = "Bevy passes system parameters by value"
+)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "each Bevy system parameter is a separate declared data dependency"
 )]
 pub fn battle_result_system(
     mut contexts: EguiContexts<'_, '_>,

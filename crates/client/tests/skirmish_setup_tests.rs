@@ -528,6 +528,7 @@ fn the_match_menu_shuts_the_battle_out_until_it_closes() {
     let position = harness.simulated_position(worker);
     harness.look_at(position);
     harness.select(worker);
+    harness.step(2);
     let world = harness.app.world().resource::<UiGeometry>().world.unwrap();
     let corner = Vec2::new(world.left() + 40.0, world.top() + 40.0);
     let card = hud(&harness).card.into_iter().flatten().next();

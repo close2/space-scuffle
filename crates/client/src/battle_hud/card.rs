@@ -2166,15 +2166,18 @@ mod tests {
         assert!(
             matches!(
                 shown[..],
-                [CardLabel::CancelBuild, CardLabel::Rally { slot: 0, .. }]
+                [CardLabel::Rally { slot: 0, .. }, CardLabel::CancelBuild]
             ),
             "{shown:?}"
         );
         assert_eq!(
-            card.slots[0].as_ref().ok_or("slot")?.action,
+            card.slots[COMMAND_CARD_SLOTS - 1]
+                .as_ref()
+                .ok_or("slot")?
+                .action,
             CardAction::Order(UnitOrder::CancelConstruction)
         );
-        let rally = card.slots[1].as_ref().ok_or("slot")?;
+        let rally = card.slots[0].as_ref().ok_or("slot")?;
         assert_eq!(
             rally.action,
             CardAction::Mode(CommandMode::Rally { slot: 0 })
@@ -2188,6 +2191,26 @@ mod tests {
             .filter(|label| matches!(label, CardLabel::Rally { .. }))
             .count();
         assert_eq!(rallies, 1, "{mixed:?}");
+        Ok(())
+    }
+
+    /// The last position is the cancel's: no finished structure's own entries reach it, so its
+    /// key never cancels what another press of it would start.
+    #[test]
+    fn no_structure_puts_an_entry_in_the_cancels_position() -> TestResult {
+        let mut world = flat_world()?;
+        let structure = factory(&mut world, 30)?;
+        let model = model_of(&world, &[]);
+        let structures = world.catalog.archetypes().filter(|a| is_dome(a));
+        for archetype in structures {
+            // The selected structure read as each archetype in turn, however each is placed.
+            let mut selected = fact(&world, structure);
+            selected.unit_type = archetype.unit_type_id;
+            let mut card = CommandCard::default();
+            derive_card(&model, &[selected], &mut card);
+            let last = &card.slots[COMMAND_CARD_SLOTS - 1];
+            assert_eq!(*last, None, "{}", archetype.slug);
+        }
         Ok(())
     }
 
@@ -4508,7 +4531,7 @@ mod tests {
         let card = card_for(&world, &[source]);
         let shown = labels(&card);
         assert!(
-            matches!(shown[..], [CardLabel::CancelMorph, CardLabel::Rally { .. }]),
+            matches!(shown[..], [CardLabel::Rally { .. }, CardLabel::CancelMorph]),
             "{shown:?}"
         );
         let cancel = slot_with(&card, CardLabel::CancelMorph).ok_or("cancel")?;
