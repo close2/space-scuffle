@@ -5145,7 +5145,7 @@ fn force_field_values_follow_starcraft() -> TestResult {
     else {
         return Err("one barrier at the point, liberty EffectData:2441-2453".into());
     };
-    assert_close(period_ticks, 267.857_143, "15 s, liberty BehaviorData:1195");
+    assert_close(period_ticks, 267.857_14, "15 s, liberty BehaviorData:1195");
     assert_close(barrier.radius, 1.5, "liberty UnitData:10873");
     assert_eq!(barrier.broken_by, AttributeFlags::MASSIVE);
     let facts = spells.facts(root).ok_or("facts")?;
