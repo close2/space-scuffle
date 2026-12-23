@@ -37,9 +37,11 @@
         (from_supply: 64, have: "rift_siphon_dome", count: 4),
     ],
     army: [
-        (unit: "psi_grey", share: 4),
-        (unit: "warp_strider", share: 1),
-        (unit: "void_goliath", share: 1),
+        (unit: "psi_grey", share: 8),
+        (unit: "warp_strider", share: 2),
+        (unit: "void_goliath", share: 2),
+        // For its shield, not its beam: once the first wave stands.
+        (unit: "prism_weaver", share: 1, from_supply: 44),
     ],
     expansion: (
         retake_ticks: 3000,
@@ -64,4 +66,12 @@
         defend_radius: 14,
         stray_hunters: 2,
     ),
+    // A shield for 4 or more against 4 supply of shooters near: it costs most of a caster's energy.
+    casting: Some((
+        reaction_ticks: 12,
+        least_enemy: 4,
+        linger_ticks: 75,
+        helped: 4,
+        area_worth: 4,
+    )),
 )
