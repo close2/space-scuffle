@@ -853,10 +853,87 @@ fn ring_attackers_aim_for_gaps_and_the_rest_stand() -> TestResult {
 /// On 20 development seeds of the arc family nobody without room at the ring jitters or circles
 /// it (M3 ≤ 0.5).
 #[test]
-#[ignore = "not the movement's behaviour yet: ranged units behind a full ring circle it for good (M3 0.94, bar 0.5)"]
 fn attackers_without_room_at_a_ring_stand() -> TestResult {
     let m3 = twenty(Family::Arc)?.get("M3");
     assert!(m3 <= 0.5, "arc M3 {m3}");
+    Ok(())
+}
+
+/// Thirty ranged units attack one enemy whose ring has room for about eighteen. Those without a
+/// place stand still. When an attacker on the near side dies, its place is taken within two
+/// seconds; when one on the far side dies, one unit sets out at once, walks there round the
+/// others and carries none of them along.
+#[test]
+fn a_place_that_opens_at_a_full_ring_is_taken_and_the_rest_stand() -> TestResult {
+    let mut world = scratch_world(0x416E_0001)?;
+    let target = world.spawn_unit(UnitTypeId(POST), RED, at(CENTRE.0, CENTRE.1))?;
+    let mut units = Vec::new();
+    for column in 0..5 {
+        for row in 0..6 {
+            let spot = at(20.0 - 1.6 * f64::from(column), 28.0 + 1.6 * f64::from(row));
+            units.push(world.spawn_unit(UnitTypeId(FIGHTER), BLUE, spot)?);
+        }
+    }
+    let attack = UnitOrder::AttackTarget {
+        target,
+        origin: AttackOrigin::Explicit,
+    };
+    let hold = order(RED, &[target], UnitOrder::HoldPosition);
+    step(&mut world, vec![hold, order(BLUE, &units, attack)]);
+    for _ in 0..600 {
+        step(&mut world, vec![]);
+    }
+    let firing = |world: &SimWorld| -> Vec<EntityId> {
+        let fires = |id: &&EntityId| {
+            let entity = world.entities.get(id);
+            entity.is_some_and(|e| e.is_alive() && e.cleanroom.mode == CleanroomMode::Attack)
+        };
+        units.iter().filter(fires).copied().collect()
+    };
+    let full = firing(&world).len();
+    assert!((17..30).contains(&full), "{full} fire");
+    let before = positions(&world);
+    for _ in 0..50 {
+        step(&mut world, vec![]);
+    }
+    for (id, was) in &before {
+        let moved = exact_distance(world.entities[id].position, *was);
+        assert!(moved < 0.01, "{id:?} stands, but went {moved}");
+    }
+
+    let x = |world: &SimWorld, id: &EntityId| world.entities[id].position.x;
+    for (far, patience) in [(false, 50), (true, 200)] {
+        let mut ring = firing(&world);
+        ring.sort_by_key(|id| (x(&world, id), *id));
+        let dies = if far { ring.last() } else { ring.first() };
+        let dies = *dies.ok_or("an attacker")?;
+        let before = positions(&world);
+        world.entities.get_mut(&dies).ok_or("the attacker")?.hp = SimScalar::ZERO;
+        for _ in 0..3 {
+            step(&mut world, vec![]);
+        }
+        let walks = |id: &&EntityId| {
+            let entity = world.entities.get(id);
+            entity.is_some_and(|e| e.cleanroom.mode == CleanroomMode::Move)
+        };
+        assert!(units.iter().any(|id| walks(&id)), "far {far}: one sets out");
+        let mut taken = None;
+        for tick in 3..patience {
+            step(&mut world, vec![]);
+            if taken.is_none() && firing(&world).len() == full {
+                taken = Some(tick);
+            }
+        }
+        assert!(taken.is_some(), "far {far}: the place is still open");
+        let fires = firing(&world);
+        for (id, was) in before.iter().filter(|(id, _)| units.contains(id)) {
+            // Who waited still waits near where it stood; who fired has not moved.
+            if *id != dies && !fires.contains(id) {
+                let moved = exact_distance(world.entities[id].position, *was);
+                assert!(moved < 2.0, "far {far}: {id:?} went {moved}");
+            }
+        }
+    }
     Ok(())
 }
 

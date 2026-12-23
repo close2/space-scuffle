@@ -522,6 +522,13 @@ fn every_task_event_has_a_presentable_message() {
         TaskEventKind::StructureCompleted { foundation: ID },
         TaskEventKind::CarrierUnavailable,
         TaskEventKind::NoUnloadSpace,
+        TaskEventKind::BuilderLost { further: 0 },
+        TaskEventKind::BuilderConsumed { further: 0 },
+        TaskEventKind::CastEnergy {
+            required: 25,
+            available: 10,
+        },
+        TaskEventKind::CastRefused,
     ] {
         let mut text = String::new();
         write_task_event(&mut text, &kind);

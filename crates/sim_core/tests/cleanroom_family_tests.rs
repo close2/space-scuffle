@@ -84,7 +84,8 @@ fn surround_and_firing_bars(surround: &FamilySummary, firing: &FamilySummary) {
 fn the_adversarial_list_completes_as_the_prototype() -> TestResult {
     let results = play(&tricky())?;
     // `run.js tricky` (evidence §P-R tricky): every case completes except `t_plug` (its six
-    // units wait at the plugged gap until the end) and `t_chase` (report only, B-410).
+    // units wait at the plugged gap, give their moves up after ten seconds and then stand still: none
+    // steps aside for the others and walks back) and `t_chase` (report only, B-410).
     for r in &results {
         let expected = !matches!(r.name.as_str(), "t_plug" | "t_chase");
         assert_eq!(

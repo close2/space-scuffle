@@ -6,8 +6,8 @@
 //! commitment (side, episode origin, wall-forced flips and boxed time, CR-§3.3), the trap
 //! back-off, the latched unreachable wait, the retarget clock, the assigned melee place, the
 //! stall counter, the travel goal and group, the two follow inputs the next tick's snapshot reads
-//! (intent direction and want-speed, CR-§3.3's "Follow" row), and where and since when the unit
-//! stands ([`Standing`], owner answer Q0265). Every field is hashed by the world checksum (schema
+//! (intent direction and want-speed, CR-§3.3's "Follow" row), where and since when the unit
+//! stands ([`Standing`], owner answer Q0265), and how far its `Move` has come ([`Progress`]). Every field is hashed by the world checksum (schema
 //! 100), so two peers that disagree on any of it diverge at the next checkpoint.
 //!
 //! # How it fits
@@ -150,6 +150,18 @@ pub struct GiveWay {
     pub stuck: u16,
 }
 
+/// How far a unit has come on its `Move`, and for how long it has come no further
+/// (`super::patience`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Progress {
+    /// The way left when the unit last made progress, world units along its route.
+    pub mark: SimScalar,
+    /// The way left on the last tick that counted, world units along its route.
+    pub last: SimScalar,
+    /// Ticks counted since the unit last made progress.
+    pub ticks: u16,
+}
+
 /// The clean-room state a unit carries between ticks; hashed (since schema 98).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct CleanroomMemory {
@@ -183,8 +195,9 @@ pub struct CleanroomMemory {
     pub travel: Option<TravelGoal>,
     /// The route group of the current or last travel order (`RouteGroupId`), 0 for none.
     pub group: u32,
-    /// Whether the unit arrived at the goal of its last travel order and has had no order since.
-    pub arrived: bool,
+    /// The point the unit's last travel order named, world units, once it arrived there or gave the
+    /// order up where it stands; `None` before that and after any new travel order.
+    pub arrived: Option<SimVec2>,
     /// The yield the unit waited in last tick, if its wait was one (plan Amendment 23): `None`
     /// on every tick it did not yield, including a wait for its own reason.
     pub yielding: Option<YieldWait>,
@@ -194,14 +207,20 @@ pub struct CleanroomMemory {
     /// How long the unit has been giving way to moving friends; the default for a unit that is
     /// not idle.
     pub give_way: GiveWay,
+    /// How far the unit has come on its `Move`; `None` before the first tick that counts and under
+    /// any other order.
+    pub progress: Option<Progress>,
 }
 
 impl CleanroomMemory {
-    /// What a new order ends: the trap back-off and the stall count, which measure how the last
-    /// order's way went. (A detour episode carries its order's ordinal and target itself.)
+    /// What a new order ends: the trap back-off, the stall count and the progress, which measure
+    /// how the last order's way went, and the place it gave way from, which the player no longer
+    /// means. (A detour episode carries its order's ordinal and target itself.)
     pub fn begin_order(&mut self) {
         self.trap = TrapBackoff::default();
         self.blocked = 0;
+        self.progress = None;
+        self.give_way = GiveWay::default();
     }
 
     /// The world tick on which the unit arrived where it is: `tick` itself while it wants to move
@@ -232,7 +251,7 @@ mod tests {
         assert_eq!(memory.blocked, 0);
         assert!(memory.travel.is_none());
         assert_eq!(memory.group, 0);
-        assert!(!memory.arrived);
+        assert_eq!(memory.arrived, None);
         assert_eq!(memory.trap, TrapBackoff::default());
         assert!(!memory.latched_wait);
         assert_eq!(memory.retarget_ticks, 0);
@@ -240,6 +259,7 @@ mod tests {
         assert!(memory.yielding.is_none());
         assert!(memory.standing.is_none());
         assert_eq!(memory.give_way, GiveWay::default());
+        assert!(memory.progress.is_none());
     }
 
     #[test]
