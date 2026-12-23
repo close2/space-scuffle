@@ -135,7 +135,11 @@ fn outline_colour(image: &image::RgbImage, unit: &Outline) -> [f32; 3] {
     let (x0, y0) = (unit.centre[0] as i32, unit.centre[1] as i32);
     for y in (y0 - reach)..=(y0 + reach) {
         for x in (x0 - reach)..=(x0 + reach) {
-            if x < 0 || y < 0 || x >= image.width() as i32 || y >= image.height() as i32 {
+            if x < 0
+                || y < 0
+                || x >= image.width().cast_signed()
+                || y >= image.height().cast_signed()
+            {
                 continue;
             }
             let offset = Vec2::new(
