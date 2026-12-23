@@ -15,6 +15,7 @@ use bevy::window::PrimaryWindow;
 use bevy_egui::{egui, EguiContexts};
 
 use crate::runtime_battle::MatchLoad;
+use crate::skirmish::SkirmishSetup;
 
 /// Explicit bridge between camera-local logical points and window/image coordinates.
 ///
@@ -142,6 +143,7 @@ pub fn sample_input_ownership(
     mut contexts: EguiContexts<'_, '_>,
     geometry: Res<'_, UiGeometry>,
     load: Option<Res<'_, MatchLoad>>,
+    setup: Option<Res<'_, SkirmishSetup>>,
 ) {
     ownership.keyboard = false;
     ownership.pointer = false;
@@ -156,7 +158,9 @@ pub fn sample_input_ownership(
     ownership.window = Some(entity);
     // The world under the loading screen is an ended match or one that is not shown yet.
     let covered = load.is_some_and(|load| load.covers_window());
-    if covered || !window.focused {
+    // The match menu takes the keys and the pointer while the match goes on behind it.
+    let menu_open = setup.is_some_and(|setup| setup.menu_open);
+    if covered || menu_open || !window.focused {
         return;
     }
     ownership.keyboard = !context.wants_keyboard_input();

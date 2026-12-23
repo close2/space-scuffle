@@ -1369,6 +1369,8 @@ fn play_again_starts_with_a_fresh_memory_and_the_enemy_still_hidden() {
     };
 
     lose(&mut harness);
+    // The window's buttons wait a second, in the harness's 40 ms frames, before they take input.
+    harness.step(26);
     harness.play_again();
     harness.step(2);
 

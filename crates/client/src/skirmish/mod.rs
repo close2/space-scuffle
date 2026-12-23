@@ -224,6 +224,9 @@ impl Plugin for SkirmishPlugin {
                         .after(crate::battle_hud::result::battle_result_system)
                         .before(crate::lab_ui_system)
                         .in_set(BattleSet::CollectIntent),
+                    screen::close_match_menu
+                        .after(crate::battle_hud::actions::collect_card_keys)
+                        .in_set(BattleSet::CollectIntent),
                     (loading_screen::match_loading_screen, hold_world_back)
                         .chain()
                         .after(crate::lab_ui_system)

@@ -215,6 +215,8 @@ fn a_match_is_won_through_real_input_alone() {
     assert_eq!(harness.marker(), None);
     assert_eq!(feed_lines(&harness), lines, "and nothing new is reported");
 
+    // The window's buttons wait a second, in the harness's 40 ms frames, before they take input.
+    harness.step(26);
     harness.play_again();
     // A new match starts unpaused, so the frame that commits it runs its first tick.
     assert_eq!(harness.world().current_tick, 1);

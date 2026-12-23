@@ -476,6 +476,8 @@ fn spawn_shown(
 
 /// Selects `units` through the mouse: a click on the first, Shift-clicks on the rest.
 fn select_all(harness: &mut Harness, units: &[EntityId]) {
+    // A unit clicked a moment ago would take this click as the second of a double click.
+    harness.step(20);
     harness.select(units[0]);
     for unit in &units[1..] {
         let at = harness.unit_on_screen(*unit);

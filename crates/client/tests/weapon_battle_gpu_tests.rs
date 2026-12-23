@@ -70,7 +70,9 @@
 //! - A wave's run and its blank show the same battle frame for frame: the warm-up before the
 //!   staging waits on pipeline compilation, which is wall time, so the battle stands still at
 //!   [`STAGE_TICK`] through it, and the settling and the wave last fixed counts of frames
-//!   ([`SETTLE_FRAMES`], [`WAVE_FRAMES`]). A child staging at another tick fails.
+//!   ([`SETTLE_FRAMES`], [`WAVE_FRAMES`]). A child staging at another tick fails. Between the
+//!   two the clock stands still until the staged units' atlases are uploaded, so every unit is
+//!   in the baseline of both runs.
 
 #![allow(
     clippy::expect_used,
@@ -571,6 +573,8 @@ enum Phase {
     Settling {
         frames: u32,
     },
+    /// The clock stands still until the atlases of the staged units are uploaded.
+    Uploading,
     Running {
         at: f64,
         frame: u32,
@@ -1440,7 +1444,7 @@ fn stage_wave_child(
     mut staging: ResMut<'_, Staging>,
     mut session: ResMut<'_, BattleSession>,
     mut lab: ResMut<'_, LabState>,
-    time: Res<'_, Time<Virtual>>,
+    mut time: ResMut<'_, Time<Virtual>>,
     fog: Option<Res<'_, BattleFog>>,
     effects: (
         Option<Res<'_, EffectRuntime>>,
@@ -1552,6 +1556,14 @@ fn stage_wave_child(
             Phase::Settling { frames: frames + 1 }
         }
         Phase::Settling { .. } => {
+            // The staged units bring factions the skirmish does not field. Their atlases are
+            // uploaded over many frames, and a unit whose atlas waits is not drawn.
+            time.pause();
+            Phase::Uploading
+        }
+        Phase::Uploading if !idle_long => Phase::Uploading,
+        Phase::Uploading => {
+            time.unpause();
             assert_staged_units_seen(&staging, &session, &fog);
             let drawn: Vec<(EntityId, Vec3, f32)> = bubbles
                 .iter()

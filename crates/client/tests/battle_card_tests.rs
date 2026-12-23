@@ -43,7 +43,8 @@ use client::battle_hud::HudGeometry;
 use client::battle_input::command_mode::{placement_cell, CommandMode};
 use client::battle_pipeline::session::BattleSession;
 use client::input_bindings::{
-    CANCEL_KEY, CONTROL_MODIFIERS, HOLD_POSITION_KEY, SHIFT_MODIFIERS, STOP_KEY,
+    CANCEL_KEY, COMMAND_CARD_KEYS, COMMAND_CARD_SLOTS, CONTROL_MODIFIERS, HOLD_POSITION_KEY,
+    SHIFT_MODIFIERS, STOP_KEY,
 };
 use client::runtime_battle::SKIRMISH_SCENARIO;
 use client::{ClientMode, LabState};
@@ -1316,6 +1317,33 @@ fn cancelling_a_foundation_refunds_three_quarters() {
     assert!(!harness.world().entities.contains_key(&foundation));
 }
 
+/// The key that trains in the finished structure does nothing destructive while it is raised: the
+/// cancel has the card's last position and its key.
+#[test]
+fn only_the_last_card_key_cancels_an_unfinished_building() {
+    let mut harness = skirmish();
+    let (_, site) = worker_and_site(&mut harness);
+    let structure = slug(&harness, STRUCTURE);
+    tap_label(&mut harness, CardLabel::Build);
+    let position = turn_to(&mut harness, structure);
+    harness.tap_key(key_at(&harness, position));
+    let on_screen = harness.ground_on_screen(site);
+    harness.click(MouseButton::Left, on_screen);
+    let foundation = run_until_laid(&mut harness);
+    harness.look_at_unit(foundation);
+    harness.select(foundation);
+    harness.step(1);
+    let last = COMMAND_CARD_SLOTS - 1;
+    assert_eq!(position_of_label(&harness, CardLabel::CancelBuild), last);
+
+    harness.tap_key(COMMAND_CARD_KEYS[0]);
+    assert!(pending(&harness).is_empty(), "{:?}", pending(&harness));
+    harness.tap_key(CANCEL_KEY);
+
+    harness.tap_key(COMMAND_CARD_KEYS[last]);
+    assert_eq!(pending(&harness)[0].order, UnitOrder::CancelConstruction);
+}
+
 // --- The ghost ----------------------------------------------------------------------------------
 
 fn ghost(harness: &mut Harness) -> (Visibility, Transform, Handle<StandardMaterial>) {
@@ -1962,7 +1990,7 @@ fn a_morph_is_started_from_its_card_shown_in_progress_and_cancelled() {
     assert!(geometry(&harness).morph_line.is_some(), "the line is drawn");
     let shown = labels_on_card(&harness);
     assert!(
-        matches!(shown[..], [CardLabel::CancelMorph, CardLabel::Rally { .. }]),
+        matches!(shown[..], [CardLabel::Rally { .. }, CardLabel::CancelMorph]),
         "{shown:?}"
     );
 
