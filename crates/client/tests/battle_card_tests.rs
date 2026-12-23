@@ -53,7 +53,7 @@ use client::{ClientMode, LabState};
 use sim_core::production::construction::CONSTRUCTION_CANCEL_REFUND_PERCENT;
 use sim_types::{
     EntityId, MatchResult, PlayerCommand, PlayerId, PlayerSlot, ResourceKind, ResourceNodeId,
-    SimScalar, SiteRefusal, Tick, UnitOrder, UnitTypeId,
+    SimScalar, SimVec2, SiteRefusal, Tick, UnitOrder, UnitTypeId,
 };
 
 #[allow(
@@ -75,6 +75,9 @@ const OVERCLOCKED: &str = "pulse_bot";
 /// from (2, 2) to (12, 2) when plan 2026-11-20-resource-footprints Amendment 2 put a geyser at
 /// (1, 1), whose 3×3 covers (0..2, 0..2).
 const SITE_CORNER: (u32, u32) = (12, 2);
+
+/// Minimum corner of a site on the skirmish map's central high ground, which no ramp climbs.
+const MESA_SITE: (u32, u32) = (30, 30);
 
 /// More minerals than any test can spend.
 const RICH: u32 = 100_000;
@@ -1548,6 +1551,167 @@ fn a_dropped_building_order_says_so_marks_the_minimap_and_outlasts_other_news() 
     assert_eq!(dropped(&harness), [line]);
 }
 
+/// The reason line of the one building order that ended, once the builder's queue is empty.
+fn drop_line(harness: &mut Harness, builder: EntityId) -> String {
+    run_until(harness, "the order is dropped", |harness| {
+        harness
+            .world()
+            .entities
+            .get(&builder)
+            .is_none_or(|unit| unit.order_queue.is_empty())
+    });
+    harness.step(2);
+    let lines = dropped(harness);
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    lines.concat()
+}
+
+#[test]
+fn a_site_a_unit_holds_is_reported_as_blocked() {
+    let mut harness = skirmish();
+    let (builder, _) = worker_and_site(&mut harness);
+    let structure = slug(&harness, STRUCTURE);
+    let squatter_type = slug(&harness, OVERCLOCKED);
+    let name = harness
+        .world()
+        .catalog
+        .get(structure)
+        .unwrap()
+        .display_name
+        .clone();
+    let middle = SimVec2::new(
+        SimScalar::from_num(SITE_CORNER.0 + 1) + SimScalar::HALF,
+        SimScalar::from_num(SITE_CORNER.1 + 1) + SimScalar::HALF,
+    );
+    let squatter = harness
+        .world_mut()
+        .spawn_unit(squatter_type, LOCAL_PLAYER, middle)
+        .expect("the site is open ground");
+    run_ticks(&mut harness, 1);
+    order(
+        &mut harness,
+        LOCAL_PLAYER,
+        squatter,
+        UnitOrder::HoldPosition,
+        false,
+    );
+    order(
+        &mut harness,
+        LOCAL_PLAYER,
+        builder,
+        build_at(structure, SITE_CORNER),
+        false,
+    );
+    run_ticks(&mut harness, 2);
+    assert_eq!(
+        drop_line(&mut harness, builder),
+        format!("{name} not built: the site stayed blocked")
+    );
+}
+
+#[test]
+fn a_site_no_path_leads_to_is_reported_as_unreachable() {
+    let mut harness = skirmish();
+    let (builder, _) = worker_and_site(&mut harness);
+    let structure = slug(&harness, STRUCTURE);
+    let name = harness
+        .world()
+        .catalog
+        .get(structure)
+        .unwrap()
+        .display_name
+        .clone();
+    order(
+        &mut harness,
+        LOCAL_PLAYER,
+        builder,
+        build_at(structure, MESA_SITE),
+        false,
+    );
+    run_ticks(&mut harness, 2);
+    assert_eq!(
+        drop_line(&mut harness, builder),
+        format!("{name} not built: the builder could not reach the site")
+    );
+}
+
+/// Kills `builder` while it walks to the sites of its building orders.
+fn lose(harness: &mut Harness, builder: EntityId, orders: usize) {
+    run_ticks(harness, 2);
+    harness.step(2);
+    assert_eq!(marked(harness).len(), orders, "{}", harness.status());
+    harness
+        .world_mut()
+        .entities
+        .get_mut(&builder)
+        .expect("the builder walks")
+        .hp = SimScalar::ZERO;
+}
+
+#[test]
+fn a_builder_lost_on_the_way_says_so_and_marks_the_site() {
+    let mut harness = skirmish();
+    let (builder, _) = worker_and_site(&mut harness);
+    let structure = slug(&harness, STRUCTURE);
+    let name = harness
+        .world()
+        .catalog
+        .get(structure)
+        .unwrap()
+        .display_name
+        .clone();
+    order(
+        &mut harness,
+        LOCAL_PLAYER,
+        builder,
+        build_at(structure, SITE_CORNER),
+        false,
+    );
+    lose(&mut harness, builder, 1);
+    assert_eq!(
+        drop_line(&mut harness, builder),
+        format!("{name} not built: the builder was lost")
+    );
+    assert_eq!(marked(&mut harness), []);
+    let log = harness.app.world().resource::<AlertLog>();
+    assert!(
+        log.alerts()
+            .iter()
+            .any(|alert| alert.kind == AlertKind::DroppedBuild),
+        "Space jumps to the site"
+    );
+    assert_eq!(log.pings().len(), 1, "the minimap rings the site");
+}
+
+#[test]
+fn a_lost_builder_with_queued_buildings_gives_one_notice_with_their_count() {
+    let mut harness = skirmish();
+    let (builder, _) = worker_and_site(&mut harness);
+    let structure = slug(&harness, STRUCTURE);
+    let second = second_site(&harness, LOCAL_PLAYER, structure);
+    order(
+        &mut harness,
+        LOCAL_PLAYER,
+        builder,
+        build_at(structure, SITE_CORNER),
+        false,
+    );
+    order(
+        &mut harness,
+        LOCAL_PLAYER,
+        builder,
+        build_at(structure, second),
+        true,
+    );
+    lose(&mut harness, builder, 2);
+    assert_eq!(
+        drop_line(&mut harness, builder),
+        "2 buildings not built: the builder was lost"
+    );
+    let log = harness.app.world().resource::<AlertLog>();
+    assert_eq!(log.pings().len(), 1, "one notice, one ring");
+}
+
 #[test]
 fn an_enemy_building_order_shows_nothing() {
     let mut harness = skirmish();
@@ -1579,6 +1743,18 @@ fn an_enemy_building_order_shows_nothing() {
         "the control: the enemy holds the order"
     );
     assert_eq!(marked(&mut harness), []);
+    harness
+        .world_mut()
+        .entities
+        .get_mut(&theirs)
+        .expect("the enemy worker walks")
+        .hp = SimScalar::ZERO;
+    run_ticks(&mut harness, 1);
+    harness.step(2);
+    assert!(!harness.world().entities.contains_key(&theirs));
+    assert_eq!(dropped(&harness), Vec::<String>::new());
+    let log = harness.app.world().resource::<AlertLog>();
+    assert_eq!(log.pings().len(), 0);
 }
 
 // --- The ghost ----------------------------------------------------------------------------------

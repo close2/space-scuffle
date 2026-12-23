@@ -343,7 +343,10 @@ impl BattleFeed {
             .begin_line(FeedTone::Notice, now + DROPPED_TTL_SECONDS);
         status::write_dropped_build(line, name, kind);
         capitalize(line);
-        self.dropped.supersede();
+        // A count of lost buildings is one builder's news: another's does not replace it.
+        if !matches!(kind, TaskEventKind::BuilderLost { further: 1.. }) {
+            self.dropped.supersede();
+        }
     }
 }
 

@@ -311,7 +311,6 @@ fn a_queued_attacker_walks_up_when_the_way_opens() -> TestResult {
 /// corridor into a spot two holding friends plug is given up with `NoProgress`, after the 250-tick
 /// stall rule and not before.
 #[test]
-#[ignore = "not the movement's behaviour yet: the mover stands behind the holders with its order for the whole 600 ticks"]
 fn a_blocked_move_is_still_given_up() -> TestResult {
     let mut world = corridor()?;
     let holders = [
@@ -450,4 +449,151 @@ fn two_rows_of_shooters_form_their_arc() -> TestResult {
     assert!(formed_at.is_some_and(|tick| tick <= 96), "{report}");
     assert_eq!((blue.reversals, blue.stall_giveups), (0, 0), "{report}");
     Ok(())
+}
+
+/// Whether `unit` gave a move up (`NoProgress`) in the last tick.
+fn gave_up(world: &SimWorld, unit: EntityId) -> bool {
+    world
+        .route_outcomes()
+        .iter()
+        .any(|o| o.entity == unit && o.kind == RouteOutcomeKind::NoProgress)
+}
+
+/// The same behind friends that shut the corridor because they fire at the pillar, which no route
+/// knows of: the mover is idle in the end and can help them, where an attack-mover keeps its order
+/// (Q0089).
+#[test]
+fn a_move_behind_firing_friends_is_given_up_and_an_attack_move_is_kept() -> TestResult {
+    let target = at(50.0, 32.0);
+    for (travel, ends) in [
+        (UnitOrder::Move { target }, true),
+        (UnitOrder::AttackMove { target }, false),
+    ] {
+        let mut world = corridor()?;
+        for y in [31.45, 32.55] {
+            spawn(&mut world, SHOOTER, BLUE, at(33.0, y))?;
+        }
+        let mover = spawn(&mut world, SHOOTER, BLUE, at(26.0, 32.0))?;
+        let mut meter = BlockingMeter::new();
+        step(&mut world, &mut meter, order(&[mover], travel));
+        let mut given_up = false;
+        while world.current_tick < 600 && !given_up {
+            step(&mut world, &mut meter, Vec::new());
+            given_up = gave_up(&world, mover);
+        }
+        assert_eq!(given_up, ends, "at tick {}", world.current_tick);
+        assert_eq!(world.entities[&mover].order_queue.is_empty(), ends);
+        assert!(world.current_tick > 250);
+        // Idle units walk back to a place they were sent off; one that gave up has none to go to.
+        let stood = world.entities[&mover].position;
+        for _ in 0..200 {
+            step(&mut world, &mut meter, Vec::new());
+        }
+        let moved = (world.entities[&mover].position - stood).length().to_f32();
+        assert!(!ends || moved < 0.1, "walked {moved} after it gave up");
+    }
+    Ok(())
+}
+
+/// A unit in a queue that moves up now and then keeps its move, however long it stands between: two
+/// friends that shut the corridor go on half a world unit every 200 ticks, for 2,000 ticks.
+#[test]
+fn a_move_in_a_queue_that_advances_is_kept() -> TestResult {
+    let mut world = corridor()?;
+    let mut front = 20.0;
+    let rows = [31.45, 32.55];
+    let holders = [
+        spawn(&mut world, SHORT, BLUE, at(front, rows[0]))?,
+        spawn(&mut world, SHORT, BLUE, at(front, rows[1]))?,
+    ];
+    let mover = spawn(&mut world, SHORT, BLUE, at(18.0, 32.0))?;
+    let target = at(36.0, 32.0);
+    let mut meter = BlockingMeter::new();
+    let mut commands = order(&holders, UnitOrder::HoldPosition);
+    commands.extend(order(&[mover], UnitOrder::Move { target }));
+    step(&mut world, &mut meter, commands);
+    let mut stood = 0;
+    while world.current_tick < 2_000 {
+        let mut commands = Vec::new();
+        if world.current_tick % 200 == 0 {
+            front += 0.5;
+            for (&holder, row) in holders.iter().zip(rows) {
+                let target = at(front, row);
+                commands.extend(order(&[holder], UnitOrder::Move { target }));
+            }
+            commands.extend(
+                order(&holders, UnitOrder::HoldPosition)
+                    .into_iter()
+                    .map(|command| PlayerCommand {
+                        queue: true,
+                        ..command
+                    }),
+            );
+        }
+        step(&mut world, &mut meter, commands);
+        assert_eq!(world.diagnostics(), [], "tick {}", world.current_tick);
+        assert!(!gave_up(&world, mover), "tick {}", world.current_tick);
+        stood += u32::from(standing(&world, mover));
+    }
+    assert!(stood > 1_000, "premise: it mostly stands ({stood} ticks)");
+    assert_eq!(
+        world.entities[&mover].order_queue.front(),
+        Some(&UnitOrder::Move { target })
+    );
+    Ok(())
+}
+
+/// A move whose way first leads away from the goal is kept and arrives: a wall 40 cells long
+/// stands before a slow unit, which walks round its end for far longer than the patience.
+/// Then the same with friends that fire in a line instead of the wall: no route knows them.
+#[test]
+fn a_move_that_must_go_round_is_kept() -> TestResult {
+    let mut map = GameMap::new(64, 64, MapCell::default_ground(CliffLevel(0)))?;
+    for y in 12..64 {
+        map.cell_mut(32, y)?.flags = CellFlags::empty();
+    }
+    let mut walled = scratch_world(map)?;
+    let mover = spawn(&mut walled, SHORT, BLUE, at(30.0, 40.0))?;
+    arrives(&mut walled, mover, at(35.0, 40.0), 250);
+
+    let open = GameMap::new(64, 64, MapCell::default_ground(CliffLevel(0)))?;
+    let mut fight = scratch_world(open)?;
+    for y in [23.0, 29.0, 35.0, 41.0] {
+        spawn(&mut fight, PILLAR, RED, at(40.0, y))?;
+    }
+    for file in 0..24_u8 {
+        let y = 23.0 + 0.76 * f32::from(file);
+        spawn(&mut fight, SHOOTER, BLUE, at(33.0, y))?;
+    }
+    let mut meter = BlockingMeter::new();
+    while fight.current_tick < 50 {
+        step(&mut fight, &mut meter, Vec::new());
+    }
+    let mover = spawn(&mut fight, SHORT, BLUE, at(31.0, 32.0))?;
+    arrives(&mut fight, mover, at(35.5, 32.0), 100);
+    Ok(())
+}
+
+/// Orders `mover` to `target` and steps until its order ends: it must arrive within 1,500 ticks,
+/// after at least `least`, and never give up.
+fn arrives(world: &mut SimWorld, mover: EntityId, target: SimVec2, least: u64) {
+    let mut meter = BlockingMeter::new();
+    let start = world.current_tick;
+    step(
+        world,
+        &mut meter,
+        order(&[mover], UnitOrder::Move { target }),
+    );
+    while !world.entities[&mover].order_queue.is_empty() {
+        let ticks = u64::from(world.current_tick - start);
+        assert!(!gave_up(world, mover), "given up after {ticks} ticks");
+        assert!(ticks < 1_500, "at {:?}", world.entities[&mover].position);
+        step(world, &mut meter, Vec::new());
+        assert_eq!(world.diagnostics(), [], "tick {}", world.current_tick);
+    }
+    let ticks = u64::from(world.current_tick - start);
+    assert!(!gave_up(world, mover), "given up after {ticks} ticks");
+    assert!(ticks > least, "premise: a long way round ({ticks} ticks)");
+    let left = (world.entities[&mover].position - target).length().to_f32();
+    assert!(left < 0.5, "ended {left} from its goal");
 }
