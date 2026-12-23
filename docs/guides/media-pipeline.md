@@ -15,10 +15,10 @@ root of a checkout of it, wherever it is.
 
 1. **Idle keyframe.** One picture of the identity at rest, in a 3/4 view toward the lower right.
 2. **State keyframes.** Walk, constructing and damaged pictures made from the idle keyframe as a reference, with
-   the same design, colours, proportions, size and view. Attack and cast get no keyframe (§2).
+   the same design, colours, proportions, size and view. Cast gets no keyframe, attack only for a raised weapon (§2).
 3. **Grey flatten.** Composite each keyframe onto exact #808080.
 4. **Clip.** A 4-second clip whose start frame and end frame are the same picture: the state's own grey keyframe,
-   or the idle keyframe for an attack or cast clip.
+   or the idle keyframe for a cast clip and for an attack clip without a keyframe of its own.
 5. **Matting.** `tools/matting/run matte --clip <mp4> --source matanyone2_haze --plates-root <dir> --seed-mask
    <keyframe.png>` writes the clip's plate set. `tools/matting/README.md` names every option and figure.
 6. **Commit to the media repository:** the clip under `<media>/raw/`, its prompt under `<media>/prompts/`, its plate
@@ -27,7 +27,8 @@ root of a checkout of it, wherever it is.
 7. **Hand-in v2.** `asset_baker import-handin --media <checkout> --clip <stem> --agent <who> --ledger
    docs/evidence/veo/ledger.jsonl` writes the clip's ledger line.
 8. **Bake.** `asset_baker bake-unit-videos --unit <slug> --media-source <checkout>=<commit> --plates <STATE>=<dir>`
-   (one `--plates` per state) bakes the atlas from the clips and plate sets of that commit. An identity ships whole
+   (one `--plates` per state) bakes the atlas from the clips and plate sets of that commit. Add `--fps 24`, the clips' own
+   rate: the 48 pictures kept are then every second frame; at the default 15 their steps are uneven. An identity ships whole
    or not at all (§A7.7).
 9. **Check.** `asset_baker audit-media --strict --ledger docs/evidence/veo/ledger.jsonl --report <file>` must pass,
    and `asset_baker verify-media` must pass against the media repository. `tools/media_verify/run` runs the
@@ -46,7 +47,14 @@ hand-in packages and the per-commit size limit are its §A7.7, and what each pac
 
 Every new keyframe or clip prompt follows these rules:
 
-- **No attack or cast keyframe.** Attack and cast clips start and end on the idle frame.
+- **Attack and cast start and end on the idle frame,** except an attack whose weapon stays raised between shots (owner,
+  2026-12-23): it starts and ends on its own keyframe `<slug>_attack.png`, which `import-handin` accepts when the
+  generation log names it and the checkout holds it.
+- **The ending.** A clip prompt carries its generation's sentence. A movement that sentence forbids needs a second one,
+  registered per state in `media_style.ron` (`state_texts`) with the reason the generation log gives; Walk has one for a
+  gallop.
+- **Speed is data.** A clip that should play faster than filmed gets a rate in `assets/catalog/playback_rates.ron`; it is
+  not re-made or re-baked for it.
 - **Close range or projectile.** Every attack or cast prompt says whether the strike is at close range or fires a
   projectile, as the unit's weapon data say.
 - **No speed lines on flyers.** A flying unit's prompts forbid speed lines, air streaks and motion lines. The first
@@ -138,7 +146,7 @@ The owner asked for both ways to be presented. Clips can come from either; keyfr
   end frame unless a `loops.overrides` entry pins it; every Flow attack clip has one.
 - The API reads a state's own keyframe from `--keyframes-dir` (`<slug>_<state>.png` or `.jpg`) before it falls
   back to the identity's idle picture (its pin, or else its Idle clip's first frame). To start an attack or cast
-  clip on the idle frame, as §2 requires, put no attack or cast keyframe there.
+  clip on the idle frame, as §2 requires by default, put no attack or cast keyframe there.
 - Nobody has compared outputs side by side, so the same model and parameters are not proven to give the same clip.
 
 ### 5.3 Keyframes: Flow only (known gap)

@@ -833,6 +833,7 @@ fn generations() -> StyleGenerations {
                     since: "2026-11-30".into(),
                     text: "Old house sentence.".into(),
                     negative_terms: None,
+                    state_texts: BTreeMap::new(),
                 },
             ),
             (
@@ -841,6 +842,7 @@ fn generations() -> StyleGenerations {
                     since: "2026-12-03".into(),
                     text: "New house sentence.".into(),
                     negative_terms: Some("floor, cast shadow".into()),
+                    state_texts: BTreeMap::new(),
                 },
             ),
         ]),
