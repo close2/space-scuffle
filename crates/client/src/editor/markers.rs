@@ -19,6 +19,7 @@ use std::collections::BTreeMap;
 use std::f32::consts::FRAC_PI_2;
 use std::path::Path;
 
+use bevy::pbr::NotShadowCaster;
 use bevy::prelude::*;
 use serde::Deserialize;
 use sim_map::grid::ResourceKind;
@@ -83,6 +84,7 @@ impl MapEntityVisualCatalog {
 
 /// ECS component tagging a spawned entity marker.
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+#[require(NotShadowCaster)]
 pub struct MapMarkerComponent {
     /// Authoritative document entity ID.
     pub id: MapEntityId,

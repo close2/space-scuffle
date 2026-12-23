@@ -14,6 +14,7 @@
 //!   session, whose queue the commit discarded.
 
 use bevy::ecs::system::SystemParam;
+use bevy::pbr::NotShadowCaster;
 use bevy::prelude::*;
 
 use crate::battle_pipeline::commands::SessionGeneration;
@@ -57,6 +58,7 @@ pub enum OrderMarkerKind {
 
 /// One pooled marker. `remaining` is in seconds, and zero means hidden.
 #[derive(Component, Debug)]
+#[require(NotShadowCaster)]
 pub struct OrderMarker {
     /// What this marker last confirmed.
     pub kind: OrderMarkerKind,

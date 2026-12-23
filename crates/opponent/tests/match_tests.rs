@@ -31,7 +31,9 @@ mod raid;
 use arena::{
     assets_root, loadouts, map_with_free_fields, shipped_map, with_starts_swapped, AnyError, Arena,
 };
-use opponent::{Opponent, OpponentScript, ScriptGoal, ScriptLibrary, ScriptShare, Subject};
+use opponent::{
+    ArmyFirst, Opponent, OpponentScript, ScriptGoal, ScriptLibrary, ScriptShare, Subject,
+};
 use sim_map::MapDocument;
 use sim_types::{
     EntityId, ForceView, PlayerCommand, PlayerId, PlayerSlot, ResourceKind, SimScalar, SimVec2,
@@ -215,6 +217,48 @@ fn every_script_reaches_its_workers_and_goals() -> TestResult {
                 && matches!(unit.order, Some(UnitOrder::Harvest { .. }))
         });
         assert!(miners.count() >= 8, "{loadout} staffs its second base");
+        Ok(())
+    })
+}
+
+/// Workers pause at the script's count until its army stands, and grow again from then on.
+#[test]
+fn workers_pause_for_the_army_and_then_grow() -> TestResult {
+    const PAUSE: usize = 12;
+    all(&distinct_loadouts()?, |loadout| {
+        let mut arena = Arena::new([loadout, loadout], &[0], 5)?;
+        let play = |arena: &mut Arena, army| {
+            replay_with(arena, |script| {
+                stay_home(script);
+                script.army_first = Some(ArmyFirst { workers: 12, army });
+            })
+        };
+        let workers = |arena: &Arena| {
+            let mut forces = ForceView::default();
+            arena.world.write_force_view(HOME, &mut forces);
+            let gatherers = forces.own.iter().filter(|unit| {
+                let kind = arena.world.catalog.get(unit.unit_type);
+                kind.is_ok_and(|kind| kind.capabilities.harvester.is_some())
+            });
+            // One that turned into a foundation takes no orders and is none any more.
+            let is_gathering =
+                |order: &Option<UnitOrder>| matches!(order, Some(UnitOrder::Harvest { .. }));
+            gatherers
+                .filter(|unit| unit.commandable || is_gathering(&unit.order))
+                .count()
+        };
+        // No army is ever that large.
+        play(&mut arena, 200)?;
+        arena.play_until(6_000, |arena| workers(arena) > PAUSE)?;
+        assert!(
+            workers(&arena) <= PAUSE,
+            "{loadout}: {}",
+            arena.census(HOME)
+        );
+        // The army trained meanwhile is large enough for this one.
+        play(&mut arena, 2)?;
+        arena.play_until(9_000, |arena| workers(arena) > PAUSE)?;
+        assert!(workers(&arena) > PAUSE, "{loadout}: {}", arena.census(HOME));
         Ok(())
     })
 }
@@ -698,11 +742,16 @@ fn an_army_unit_made_by_a_morph_is_made() -> TestResult {
     replay_with(&mut arena, |script| {
         stay_home(script);
         let (goal, share) = (script.goals[0].clone(), script.army[0].clone());
-        let needed = morph.requires_structures.iter().map(|slug| ScriptGoal {
+        // The gas for the morph, wherever the script itself would ask for it.
+        let needed = [&script.extractor]
+            .into_iter()
+            .chain(&morph.requires_structures);
+        let needed = needed.map(|slug| ScriptGoal {
             from_supply: 14,
             have: slug.clone(),
             ..goal.clone()
         });
+        let needed: Vec<_> = needed.collect();
         script.goals.truncate(4);
         script.goals.extend(needed);
         script.army = [&from, &morph.into]
