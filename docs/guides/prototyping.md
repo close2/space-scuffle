@@ -38,3 +38,29 @@ few hundred lines of JavaScript, measured each, and handed over a design whose c
   new algorithms, or a sentence saying why not.
 - The prototype stays in the repository, unchanged except for later prototype steps, so a reader can re-run every
   number the plan cites.
+
+## Step back (pathing and movement)
+
+Owner, 2026-12-23: do not add rule after rule when another algorithm might be better. Each rule looks cheap by itself;
+together they work against each other, and the next fault is often made by the last fix.
+
+**What counts as a rule:** a special case, exception, timer, threshold or remembered state added to route finding,
+steering, contact, giving way, places at a target, or chasing. Removing one counts as minus one. A plain bug fix (the code
+did not do what its own design says) does not count.
+
+**In every commit that adds one:** say which fault it cures, why the algorithm itself does not prevent that fault, and how
+many rules were added since the last step back.
+
+**When:** after the third rule since the last step back, after one week with any movement change, or at once when a fix
+causes a new fault, or when the same scene is repaired for the second time. Until it is done no new rule is started;
+finished ones may land.
+
+**How:** one fresh agent that wrote none of the rules.
+1. List the rules and states now present, the fault each cures, and which of them exist only because of another.
+2. Name the few causes behind them. Ask what the algorithm assumes that is not true in play.
+3. Compare at least two different algorithms with the present one, not variants of it. Look at how others solve it.
+   Prototype the most promising on the same scenes, including those that the present rules were written for.
+4. Decide by behaviour in those scenes (natural movement first), rules and states needed, worst tick and determinism.
+   Work already spent on the present algorithm is no argument.
+5. Result: **keep** (say why, and which rules can go), **replace a part**, or **replace**. The result and its numbers go in
+   the commit message, the prototype in `tools/prototypes/`. A replacement deletes the rules it makes unnecessary.

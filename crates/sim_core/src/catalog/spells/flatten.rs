@@ -638,6 +638,7 @@ impl Builder {
         Ok(FlatNode {
             kind: EffectNode::Search {
                 radius: search.radius,
+                extend_by_unit_radius: search.extend_by_unit_radius,
                 filter,
                 max_count: search.max_count,
                 child,

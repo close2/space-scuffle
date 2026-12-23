@@ -660,6 +660,20 @@
             (0.40, (0.16, 0.24, 0.08, 0.50)),
             (1.00, (0.34, 0.46, 0.16, 0.72)),
         ],
+        // Guardian Shield's zone (alpha): a very thin azure veil, so the units in it stay readable.
+        "guardian_veil": [
+            (0.00, (0.00, 0.00, 0.00, 0.00)),
+            (0.30, (0.005, 0.03, 0.08, 0.07)),
+            (0.70, (0.01, 0.06, 0.15, 0.11)),
+            (1.00, (0.03, 0.11, 0.24, 0.15)),
+        ],
+        // Guardian Shield's edge (alpha): the same azure, denser, densest at its outer lip on the
+        // zone's true edge.
+        "guardian_edge": [
+            (0.00, (0.00, 0.00, 0.00, 0.00)),
+            (0.40, (0.04, 0.22, 0.60, 0.40)),
+            (1.00, (0.40, 0.75, 1.00, 0.66)),
+        ],
         // WP11 round 2 (review 1, A1-4): alpha-blended bodies of each light's hue, drawn under it,
         // so the colour survives on the bright floors where additive light clips to white. Each
         // is dark and saturated where thin, its hue at full strength where dense.
@@ -3610,6 +3624,32 @@
                     placement: Disc(count: 1, radius: (bind: AreaRadius, scale: 0.55)),
                     size: (bind: AreaRadius, scale: 0.26), size_jitter: 0.25, size_curve: "billow_grow",
                     duration: 1.6, curve: "billow",
+                ),
+            ],
+        ),
+        // Guardian Shield (Sentry analogue): a thin azure veil over the disc that travels with its
+        // caster, and a clear band whose outer lip is the zone's true edge (`Critical`).
+        "guardian_shield": (
+            class: Major,
+            event: Area,
+            layers: [
+                (
+                    block: Ring(texture: "smoke_puff", ramp: "guardian_edge", orient: Ground,
+                        thickness: 0.08, mapping: Front, height: 0.03, edge_noise: 0.01,
+                        breakup: (noise: "noise_tile", scale: 4.0, amount: 0.15, softness: 0.25)),
+                    radius: (from: (bind: AreaRadius, scale: 1.0), to: (bind: AreaRadius, scale: 1.0)),
+                    duration: 0.3, curve: "hold_dense", held: true, exit: 0.3, priority: Critical,
+                ),
+                (
+                    block: Sprite(texture: "smoke_puff", ramp: "guardian_veil", orient: Ground,
+                        soft_depth: 0.05, rotation: Random, lift: 0.1,
+                        breakup: (noise: "noise_tile", scale: 1.2, amount: 0.2, softness: 0.4)),
+                    placements: [
+                        Disc(count: 7, radius: (bind: AreaRadius, scale: 0.45)),
+                        Circle(count: 13, radius: (bind: AreaRadius, scale: 0.8), spread: 0.02),
+                    ],
+                    size: (bind: AreaRadius, scale: 0.24), size_jitter: 0.05,
+                    duration: 0.35, curve: "come_in", held: true, exit: 0.45,
                 ),
             ],
         ),

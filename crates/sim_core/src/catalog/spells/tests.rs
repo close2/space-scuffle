@@ -76,14 +76,24 @@ fn the_shipped_files_load_with_the_four_spells() {
     assert_eq!(shroud.area_radius, Some(SimScalar::from_num(3.5)));
     assert_eq!(shroud.targeting_radius, Some(SimScalar::from_num(3.5)));
     assert!(!shroud.needs_origin);
+    let aura = spells
+        .effect_id("guardian_shield")
+        .and_then(|root| spells.facts(root))
+        .expect("invariant: the shipped Guardian Shield tree");
+    assert_eq!(
+        aura.area_radius,
+        Some(SimScalar::from_num(4.5)),
+        "an aura on a unit is an area too"
+    );
+    assert!(!aura.reaches_tether);
     assert_eq!(
         spells.status_count(),
-        20,
+        21,
         "psionic_storm, abducted, abduct_mark, fungal_growth, fungal_growth_slow, \
          blinding_cloud, blinding_cloud_structure, concussive_shells_slow, \
          shadow_stride_attack_delay, lunge, graviton_lift, graviton_beam, graviton_caster, \
-         neural_parasite, frenzy, microbial_shroud and the Fold Jump's fold_charge, fold_out, \
-         fold_transit and fold_in"
+         neural_parasite, frenzy, microbial_shroud, the Fold Jump's fold_charge, fold_out, \
+         fold_transit and fold_in, and guardian_shield"
     );
 }
 

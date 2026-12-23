@@ -4388,8 +4388,28 @@ mod tests {
     #[test]
     fn an_instant_effect_cast_acts_at_once_and_is_locked_until_researched() -> TestResult {
         let mut world = flat_world()?;
-        let instant = |ability: &sim_types::AbilitySpec| ability.is_self_effect();
-        let unit = unit_where(&mut world, |a| a.abilities.iter().any(instant))?;
+        // Not every such ability has a research: take one that does.
+        let unlocked: Vec<(String, String)> = world
+            .upgrade_catalog
+            .upgrades()
+            .flat_map(|upgrade| &upgrade.effects)
+            .filter_map(|effect| match effect {
+                sim_types::UpgradeEffect::UnlockAbility {
+                    target_slug,
+                    ability_slug,
+                } => Some((target_slug.clone(), ability_slug.clone())),
+                _ => None,
+            })
+            .collect();
+        let instant = |slug: &str, ability: &sim_types::AbilitySpec| {
+            ability.is_self_effect()
+                && unlocked
+                    .iter()
+                    .any(|(unit, name)| unit == slug && *name == ability.name)
+        };
+        let unit = unit_where(&mut world, |a| {
+            a.abilities.iter().any(|ability| instant(&a.slug, ability))
+        })?;
         let casts = |card: &CommandCard| {
             card.slots
                 .iter()
@@ -4411,7 +4431,7 @@ mod tests {
             .abilities
             .iter()
             .enumerate()
-            .find(|(_, ability)| instant(ability))
+            .find(|(_, ability)| instant(&arch.slug, ability))
             .map(|(index, ability)| (index, ability.name.clone()))
             .ok_or("the instant cast")?;
         let slug = arch.slug.clone();

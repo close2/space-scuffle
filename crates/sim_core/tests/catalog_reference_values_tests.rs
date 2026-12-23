@@ -4299,6 +4299,7 @@ fn psionic_storm_values_follow_starcraft() -> TestResult {
     );
     let EffectNode::Search {
         radius,
+        extend_by_unit_radius: false,
         filter,
         max_count: None,
         child,
@@ -4970,6 +4971,7 @@ fn microbial_shroud_values_follow_starcraft() -> TestResult {
     );
     let EffectNode::Search {
         radius,
+        extend_by_unit_radius: false,
         filter,
         max_count: None,
         child,
@@ -5011,6 +5013,87 @@ fn microbial_shroud_values_follow_starcraft() -> TestResult {
             ..sim_types::StatusSpec::neutral(spec.name.clone(), spec.duration_ticks)
         },
         "the factor is the buff's only modification"
+    );
+    Ok(())
+}
+
+/// Guardian Shield as authored: the Sentry analogue's one ability, its aura, search and status,
+/// each value cited from `SC2GameData` 5.0.14 in the RON files.
+#[test]
+fn guardian_shield_values_follow_starcraft() -> TestResult {
+    use sim_core::catalog::EffectNode;
+    use sim_types::{
+        AbilityEffectSpec, EffectAnchor, EffectUnit, FilterAlliance, StatusSpec, StructureRule,
+    };
+
+    let catalogs = sim_fixtures::authored_catalogs();
+    let caster = catalogs
+        .units
+        .archetypes()
+        .find(|archetype| analogue(archetype) == "Sentry")
+        .ok_or("the Sentry analogue")?;
+    let [ability] = caster.abilities.as_slice() else {
+        return Err("one ability".into());
+    };
+    assert_eq!(ability.name, "Guardian Shield");
+    assert!(
+        ability.is_self_effect() && ability.single_caster,
+        "BestUnit"
+    );
+    assert_close(ability.energy_cost, 75.0, "liberty AbilData:503");
+    assert_eq!(ability.cooldown_ticks, 321, "18 s, voidmulti AbilData:1778");
+    assert!(
+        !catalogs
+            .upgrades
+            .unlocks_ability(&caster.slug, &ability.name),
+        "no requirement, liberty AbilData:501"
+    );
+    let AbilityEffectSpec::Effect(root) = &ability.effect else {
+        return Err("Guardian Shield runs an effect tree".into());
+    };
+
+    let spells = catalogs.units.spells();
+    let node = |id| spells.node(id).map(|node| node.kind).ok_or("a node");
+    let EffectNode::Persistent {
+        anchor: EffectAnchor::TargetUnit,
+        initial: None,
+        periodic: Some(periodic),
+        period_ticks,
+        count: 36,
+        channelled: false,
+    } = node(spells.effect_id(root).ok_or("the root")?)?
+    else {
+        return Err("36 periods on the caster, voidmulti EffectData:410-413".into());
+    };
+    assert_close(period_ticks, 8.928_571, "0.5 s, liberty EffectData:825");
+    let EffectNode::Search {
+        radius,
+        extend_by_unit_radius: true,
+        filter,
+        max_count: None,
+        child,
+    } = node(periodic)?
+    else {
+        return Err("GuardianShieldSearch, liberty EffectData:807-814".into());
+    };
+    assert_close(radius, 4.5, "voidmulti EffectData:415");
+    assert_eq!(filter.alliance, FilterAlliance::Friendly);
+    assert!(filter.ground && filter.air && !filter.without_air_plane);
+    assert_eq!(filter.structures, StructureRule::Exclude);
+    let shield = spells.status_id("guardian_shield").ok_or("the status")?;
+    assert!(matches!(
+        node(child)?,
+        EffectNode::ApplyStatus { status, unit: EffectUnit::Target } if status == shield
+    ));
+    let spec = &spells.status(shield).ok_or("the status")?.spec;
+    assert_close(spec.duration_ticks, 10.714_286, "liberty BehaviorData:380");
+    assert_eq!(
+        *spec,
+        StatusSpec {
+            ranged_weapon_damage_delta: SimScalar::from_i32(-2),
+            ..StatusSpec::neutral(spec.name.clone(), spec.duration_ticks)
+        },
+        "ModifyAmount -2 is the buff's only modification, liberty BehaviorData:381-387"
     );
     Ok(())
 }
@@ -5075,6 +5158,7 @@ fn fungal_growth_values_follow_starcraft() -> TestResult {
     );
     let EffectNode::Search {
         radius,
+        extend_by_unit_radius: false,
         filter,
         max_count: None,
         child,
@@ -5255,6 +5339,7 @@ fn blinding_cloud_values_follow_starcraft() -> TestResult {
     );
     let EffectNode::Search {
         radius,
+        extend_by_unit_radius: false,
         filter,
         max_count: None,
         child,
