@@ -1,4 +1,4 @@
-# Q0284: Should the Pulse Bot be drawn smaller, so that its muzzle flash shows inside its bubble?
+# Q0285: Should the Pulse Bot be drawn smaller, so that its muzzle flash shows inside its bubble?
 
 - **Asked:** 2026-12-23
 - **Blocking:** no
