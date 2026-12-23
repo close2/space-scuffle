@@ -8,7 +8,7 @@
 //!
 //! # How it fits
 //! Drives `support/arena.rs`; `match/` holds the parts about a base under attack,
-//! about armies held up, and about the levels. These are long; `crates/gate/suites.ron` classes them as slow.
+//! about armies held up, about the match's countdowns, and about the levels. These are long; `crates/gate/suites.ron` classes them as slow.
 //!
 //! # Invariants
 //! - No command an opponent gives is refused in these matches, unless a test says why.
@@ -17,6 +17,8 @@
 mod arena;
 #[path = "match/army.rs"]
 mod army;
+#[path = "match/countdowns.rs"]
+mod countdowns;
 #[path = "match/home.rs"]
 mod home;
 #[path = "match/levels.rs"]

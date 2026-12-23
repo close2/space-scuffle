@@ -156,9 +156,9 @@ impl TileComponents {
     // Why: A snap happens once per (goal, component) and belief version, and the route layer
     // caches it; a bounded ring search would need a fallback for far goals anyway.
     // What: Tiles holding no region of the component are skipped by their region roots; the
-    // other tiles' points are scanned with integer distances.
-    // Trade-off: O(points of the component's tiles) per uncached snap, against a spatial index
-    // rebuilt per belief version.
+    // others are visited nearest first, until the next one lies farther away than the best point.
+    // Trade-off: one sort of the tiles per uncached snap, against a scan of every point of the
+    // component (a fifth of the simulation's time on a 96-cell map while beliefs change).
     #[must_use]
     pub fn nearest_in_component(&self, component: u32, target: SimVec2) -> Option<u32> {
         if component == 0 {
@@ -166,7 +166,15 @@ impl TileComponents {
         }
         let lattice = self.grid.lattice();
         let mut best: Option<(i128, u32)> = None;
-        for tile in 0..u32::try_from(self.grid.len()).unwrap_or(u32::MAX) {
+        let tiles = 0..u32::try_from(self.grid.len()).unwrap_or(u32::MAX);
+        let mut tiles: Vec<(i128, u32)> = tiles
+            .map(|tile| (self.squared_distance_to_tile(tile, target), tile))
+            .collect();
+        tiles.sort_unstable();
+        for (nearest, tile) in tiles {
+            if best.is_some_and(|(distance, _)| nearest > distance) {
+                break;
+            }
             let t = tile as usize;
             let first = self.base[t] as usize;
             let roots = &self.root[first..first + usize::from(self.regions[t])];
@@ -188,6 +196,20 @@ impl TileComponents {
             }
         }
         best.map(|(_, index)| index)
+    }
+
+    /// The squared raw distance ([`squared_raw_distance`]) from `target` to the nearest point of
+    /// the rectangle tile `tile` spans.
+    fn squared_distance_to_tile(&self, tile: u32, target: SimVec2) -> i128 {
+        let b = self.grid.bounds(tile);
+        let off = |at: i64, first: u32, count: u32| {
+            let last = first + count.saturating_sub(1);
+            let clamped = i128::from(at).clamp(i128::from(first) << 30, i128::from(last) << 30);
+            i128::from(at) - clamped
+        };
+        let dx = off(target.x.raw(), b.x0, b.width);
+        let dy = off(target.y.raw(), b.y0, b.height);
+        dx * dx + dy * dy
     }
 
     /// The passable point nearest to world position `pos` among the points within `reach`

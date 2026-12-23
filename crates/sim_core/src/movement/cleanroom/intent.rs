@@ -28,7 +28,8 @@
 //!
 //! # Invariants
 //! - A place belongs only to an enemy the units may acquire (`SimWorld::may_acquire`), or to the
-//!   explicit target: never to one their player cannot see. A target that passes through units (a
+//!   explicit target: never to one their player cannot see. Those of the highest attack priority
+//!   in a unit's scan range are offered to it first. A target that passes through units (a
 //!   harvesting worker) gets places too; only bodies the seekers collide with take them away.
 //! - Keys, fronts, seekers, targets and bodies are visited in ascending order; no float, no clock.
 //! - A field never outlives a tick without seekers.
@@ -361,6 +362,7 @@ fn start_field(
         radius,
         clearance: walls.clearance,
         range,
+        scan,
         targets: &targets,
         hard: &hard,
         anchored: &anchored,
@@ -408,6 +410,7 @@ fn field_targets(
         position,
         radius,
         phase: SimAngle::ZERO,
+        rank: 0,
     };
     if let Some(id) = key.target {
         let Some(entity) = world.entities.get(&id).filter(|e| e.is_alive()) else {
@@ -447,11 +450,14 @@ fn field_targets(
                 .any(|s| length(o.position - s.position) - o.radius <= reach)
         })
         .filter(|o| seekers.len() == all.len() || nearest_is_ours(o.position))
-        .filter(|o| {
-            let enemy = world.entities.get(&o.id);
-            enemy.is_some_and(|enemy| world.may_acquire(seeker, arch, lifted, enemy))
+        .filter_map(|o| {
+            let enemy = world.entities.get(&o.id)?;
+            let admitted = world.may_acquire(seeker, arch, lifted, enemy);
+            admitted.then(|| FieldTarget {
+                rank: world.acquisition_rank(seeker, arch, enemy),
+                ..target(o.id, o.position, o.radius)
+            })
         })
-        .map(|o| target(o.id, o.position, o.radius))
         .collect();
     targets.sort_unstable_by_key(|t| t.id);
     targets
@@ -483,7 +489,10 @@ fn hard_bodies(
         let Some(t) = target.and_then(|id| targets.iter().find(|t| t.id == id)) else {
             continue;
         };
-        let Some(band) = weapon_band(world, o.id, t.id)?.filter(|band| band.melee) else {
+        // An attacker whose range cannot be computed is reported where it decides; here it is a
+        // body like any other, not a reason to give nobody a place.
+        let band = weapon_band(world, o.id, t.id).ok().flatten();
+        let Some(band) = band.filter(|band| band.melee) else {
             continue;
         };
         let offset = o.position - t.position;
