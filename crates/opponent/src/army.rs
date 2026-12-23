@@ -97,6 +97,11 @@ impl Army {
         self.pressed
     }
 
+    /// Whether `unit` is out with the wave.
+    pub fn is_out(&self, unit: EntityId) -> bool {
+        self.wave.has(unit)
+    }
+
     /// The number of waves sent so far.
     pub fn waves(&self) -> u32 {
         self.waves
@@ -200,7 +205,10 @@ impl Army {
             return;
         };
         let mut out = self.wave.members(fighters);
-        out.retain(|fighter| can_hit(turn.sight, fighter, enemy));
+        // One that is dug in or casting does not come.
+        out.retain(|fighter| {
+            can_hit(turn.sight, fighter, enemy) && turn.takes_orders(fighter.entity)
+        });
         out.sort_by_key(|fighter| (fighter.position.distance_sq(enemy.position), fighter.entity));
         let mut called = Vec::new();
         for fighter in out {
@@ -237,7 +245,9 @@ impl Army {
         let halves = u64::from(facing.halves()) * u64::from(ENOUGH_PERCENT) / 100;
         self.feared = Supply::from_halves(u32::try_from(halves).unwrap_or(u32::MAX));
         self.departed = now;
-        let units = self.wave.disband();
+        let mut units = self.wave.disband();
+        // One that is dug in gets out first and then follows as part of the army at home.
+        units.retain(|&unit| turn.takes_orders(unit));
         turn.order(units, UnitOrder::Move { target: rally });
     }
 

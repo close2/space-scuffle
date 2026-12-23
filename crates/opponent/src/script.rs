@@ -69,6 +69,9 @@ pub struct OpponentScript {
     pub militia: MilitiaPlan,
     /// When and how to fight.
     pub attack: AttackPlan,
+    /// When the army uses its abilities; never when left out.
+    #[serde(default)]
+    pub casting: Option<CastingPlan>,
 }
 
 /// A pause in the growth of the economy, for a player whose workers and fighters come from the same
@@ -166,6 +169,36 @@ pub struct AttackPlan {
     pub defend_radius: u32,
     /// Fighters sent at each worker or unarmed unit there.
     pub stray_hunters: u32,
+}
+
+/// When the army uses its abilities. What an ability is good for is read from the catalog.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CastingPlan {
+    /// Ticks an enemy must have been in sight before anything is cast at it; a slower level's own
+    /// reaction time counts instead.
+    pub reaction_ticks: u32,
+    /// Supply of armed enemies near a unit, whole units, from which it is a fight worth a cast; at
+    /// least 1.
+    pub least_enemy: u32,
+    /// Ticks without an enemy in reach after which a unit gives up a stance it cannot move in.
+    pub linger_ticks: u32,
+    /// Own fighters that must stand in an aura.
+    pub helped: u32,
+    /// Supply of enemies, whole units, that an area spell must strike; at least 1.
+    pub area_worth: u32,
+}
+
+impl CastingPlan {
+    /// [`Self::least_enemy`] as supply.
+    pub(crate) fn least_enemy(&self) -> Supply {
+        Supply::checked_whole(self.least_enemy).unwrap_or(Supply::MAX)
+    }
+
+    /// [`Self::area_worth`] as supply.
+    pub(crate) fn area_worth(&self) -> Supply {
+        Supply::checked_whole(self.area_worth).unwrap_or(Supply::MAX)
+    }
 }
 
 const fn one() -> u32 {
@@ -272,6 +305,8 @@ pub struct Strategy {
     pub defend_radius: SimScalar,
     /// [`AttackPlan::stage_distance`] in world units.
     pub stage_distance: SimScalar,
+    /// When the army uses its abilities.
+    pub casting: Option<CastingPlan>,
 }
 
 impl OpponentScript {
@@ -341,6 +376,7 @@ impl OpponentScript {
             attack: self.attack,
             defend_radius: cells("attack.defend_radius", self.attack.defend_radius)?,
             stage_distance: cells("attack.stage_distance", self.attack.stage_distance)?,
+            casting: self.casting,
         })
     }
 
@@ -375,6 +411,14 @@ impl OpponentScript {
             (
                 "attack.outmatched_percent",
                 self.attack.outmatched_percent >= 100,
+            ),
+            (
+                "casting.least_enemy",
+                self.casting.is_none_or(|plan| plan.least_enemy > 0),
+            ),
+            (
+                "casting.area_worth",
+                self.casting.is_none_or(|plan| plan.area_worth > 0),
             ),
         ];
         fields

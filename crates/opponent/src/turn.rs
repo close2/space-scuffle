@@ -117,6 +117,16 @@ impl<'a, 'c> Turn<'a, 'c> {
         });
     }
 
+    /// Has `entity` cast something that leaves its orders as they are, so it stays free for one.
+    pub fn cast(&mut self, entity: EntityId, order: UnitOrder) {
+        self.commands.push(PlayerCommand {
+            player_id: self.player,
+            entities: vec![entity],
+            order,
+            queue: false,
+        });
+    }
+
     /// Marks `entity` busy without an order: it goes on with what it does.
     pub fn hold(&mut self, entity: EntityId) {
         self.busy.insert(entity);
@@ -125,6 +135,12 @@ impl<'a, 'c> Turn<'a, 'c> {
     /// Whether `unit` takes orders and got none in this decision.
     pub fn is_free(&self, unit: &OwnUnitView) -> bool {
         unit.commandable && !self.busy.contains(&unit.entity)
+    }
+
+    /// [`Self::is_free`] for an own unit by its ID.
+    pub fn takes_orders(&self, entity: EntityId) -> bool {
+        let unit = self.sight.forces.own_unit(entity);
+        unit.is_some_and(|unit| self.is_free(unit))
     }
 
     /// Keeps `price` from everything less important, for something that cannot be paid yet. While
