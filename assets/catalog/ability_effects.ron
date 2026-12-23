@@ -366,6 +366,28 @@
             )),
         ),
 
+        // ---- Force Field: liberty EffectData:828-831, :2441-2453 ----
+        (
+            // ForceField, a CEffectCreateUnit at the target point: a neutral, invulnerable,
+            // untargetable unit without a footprint (UnitData:10869-10900) that its timed life
+            // (ForceFieldFate) ends. Here a barrier that stands for one period. It carries the
+            // ForceField collision flag, which every ground unit of the roster has but the massive
+            // ones, the burrowed ones and larvae; a massive one breaks it by touch (the engine's
+            // rule, in no data field). CliffLevelGE1 (:2450) keeps it off the void below the map's
+            // lowest level, where nobody walks: no counterpart.
+            name: "force_field",
+            node: Persistent((
+                anchor: TargetPoint,                            // WhichLocation TargetPoint, :2444
+                period_ticks: 267.857143,                       // Duration 15 Normal s, liberty BehaviorData:1195
+                count: 1,
+                barrier: Some((
+                    radius: 1.5,                                // Radius, liberty UnitData:10873
+                    push_per_tick: 0.25,                        // ours: the engine's push-out speed is in no data field
+                    broken_by: [Massive],
+                )),
+            )),
+        ),
+
         // ---- Graviton Beam: liberty EffectData:797-805, :1259-1307 (plan 2026-12-08-control-spells D-6) ----
         (
             // GravitonBeam, :1295-1307: a channelled persistent on the target unit (Flags

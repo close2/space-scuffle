@@ -317,7 +317,7 @@ pub fn assign_travel(
                     arrival,
                 });
                 entity.cleanroom.group = group;
-                entity.cleanroom.arrived = false;
+                entity.cleanroom.arrived = None;
                 entity.cleanroom.begin_order();
                 assigned.push(member.id);
             }

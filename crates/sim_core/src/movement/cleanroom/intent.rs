@@ -42,6 +42,8 @@ use sim_types::{
     UnitTypeId,
 };
 
+use super::barred::met_attributes;
+use super::barrier::Barrier;
 use super::engagement::{
     half_width, ring_radius, AnchoredArc, EngagementField, FieldInput, FieldTarget, HardBody,
     Seeker, FIELD_PERIOD_TICKS, FIELD_STALE_TICKS, MAX_WINDOW_SIDE, TARGET_REACH, WINDOW_MARGIN,
@@ -118,6 +120,8 @@ pub(crate) struct Engagement {
     phases: BTreeMap<EntityId, SimAngle>,
     seekers: BTreeMap<SeekKey, Vec<Seeker>>,
     dirty: bool,
+    /// The standing barriers, stamped like hard bodies for the seekers they stop.
+    barriers: Vec<Barrier>,
     previous_ids: Vec<EntityId>,
     work: u64,
 }
@@ -161,6 +165,15 @@ impl Engagement {
     /// Marks every field stale (someone anchored or released an attack place).
     pub(crate) fn mark_dirty(&mut self) {
         self.dirty = true;
+    }
+
+    /// Takes this tick's standing `barriers`; a change makes every field stale.
+    pub(super) fn set_barriers(&mut self, barriers: &[Barrier]) {
+        if self.barriers != barriers {
+            self.barriers.clear();
+            self.barriers.extend_from_slice(barriers);
+            self.dirty = true;
+        }
     }
 
     /// Records `seeker` as looking for a place under `key` this tick (its field is kept and
@@ -279,7 +292,8 @@ impl Engagement {
                 age >= FIELD_PERIOD_TICKS || (stale && age >= FIELD_STALE_TICKS)
             });
             if rebuild {
-                let field = start_field(world, snapshot, front, walls, &mut self.phases)?;
+                let scene = (world, snapshot, self.barriers.as_slice());
+                let field = start_field(scene, front, walls, &mut self.phases)?;
                 slot.building = Some(field);
                 slot.stale = false;
             }
@@ -336,10 +350,9 @@ fn holds_places(world: &SimWorld, key: &SeekKey, target: &crate::Entity) -> bool
     }
 }
 
-/// Starts the build of `front`'s field from the tick-start state.
+/// Starts the build of `front`'s field from the tick-start state, with the barriers standing.
 fn start_field(
-    world: &SimWorld,
-    snapshot: &CleanroomSnapshot,
+    (world, snapshot, barriers): (&SimWorld, &CleanroomSnapshot, &[Barrier]),
     front: Front<'_>,
     walls: FieldWalls<'_>,
     phases: &mut BTreeMap<EntityId, SimAngle>,
@@ -357,7 +370,19 @@ fn start_field(
             .entry(target.id)
             .or_insert_with(|| SimAngle::atan2(offset.y, offset.x));
     }
-    let (hard, anchored) = hard_bodies(world, snapshot, (front.key.owner, walls.class), &targets)?;
+    let (mut hard, anchored) =
+        hard_bodies(world, snapshot, (front.key.owner, walls.class), &targets)?;
+    // The seekers share their type, so what stops the first stops all.
+    let seeker = seekers.first().and_then(|s| world.entities.get(&s.id));
+    if let Some(attributes) = seeker.and_then(|seeker| met_attributes(world, seeker)) {
+        let stopping = barriers.iter().filter(|barrier| barrier.stops(attributes));
+        hard.extend(stopping.map(|barrier| HardBody {
+            id: EntityId(u32::MAX - barrier.id),
+            position: barrier.centre,
+            radius: barrier.radius,
+            attacking: None,
+        }));
+    }
     let input = FieldInput {
         seekers,
         radius,

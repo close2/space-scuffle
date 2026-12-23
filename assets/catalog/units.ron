@@ -2750,6 +2750,16 @@
                     effect: Effect("guardian_shield"),  // Effect GuardianShieldPersistent, liberty :495
                     single_caster: true,                // Flags BestUnit, liberty :498
                 ),
+                (
+                    // ForceField, a CAbilEffectTarget without requirement or cooldown (liberty
+                    // AbilData:3314-3329): a round barrier no ground unit walks through.
+                    name: "Force Field",
+                    target_kind: TargetPosition,
+                    energy_cost: 50.0,                  // Cost Vital Energy 50, liberty :3320
+                    cooldown_ticks: 0,
+                    cast_range: 9.0,                    // Range 9, liberty :3316
+                    effect: Effect("force_field"),
+                ),
             ],
             capabilities: (
                 overclock: None,
@@ -2759,7 +2769,7 @@
             // Presentation (plan 2026-11-09-effect-visualization §5.3, WP11): each weapon's own looks.
             effects: (
                 weapons: [(weapon: Primary, travel: Some("prism_beam"), impact: Some("beam_burn"))],
-                abilities: {"Guardian Shield": "guardian_shield"},
+                abilities: {"Guardian Shield": "guardian_shield", "Force Field": "force_field"},
             ),
             veo_prompts: {
                 Idle: "Force-Matrix Grey: Levitating robotic ocular sphere enclosed in rotating crystalline psionic rings.",

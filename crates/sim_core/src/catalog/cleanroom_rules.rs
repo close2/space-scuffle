@@ -140,7 +140,7 @@ impl CleanroomRules {
         give_way_ticks: 25,
         give_way_rest_ticks: 50,
         give_way_ahead_ticks: 8,
-        give_way_quiet_ticks: 50,
+        give_way_quiet_ticks: 25,
     };
 
     /// Validates the section as written.
@@ -367,7 +367,7 @@ mod tests {
             give_way_ticks: 25,
             give_way_rest_ticks: 50,
             give_way_ahead_ticks: 8,
-            give_way_quiet_ticks: 50,
+            give_way_quiet_ticks: 25,
         }
     }
 

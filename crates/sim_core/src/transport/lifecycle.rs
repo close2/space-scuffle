@@ -92,6 +92,8 @@ impl SimWorld {
                         // Every member removed here dies, so its death spawn is queued first
                         // (plan `2026-12-01-death-spawns-and-hangar-commands` D-3).
                         self.queue_death_spawn(id);
+                        // Its owner hears of the buildings it will now not raise.
+                        self.report_lost_builder(id);
                         // A member killed by this tick's damage is gone before the snapshot
                         // lists the tick's struck entities, so it is noted here (plan
                         // `2026-12-02-small-fixes-round` N-3).

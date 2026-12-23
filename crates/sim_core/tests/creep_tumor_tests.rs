@@ -16,6 +16,8 @@
 //! - Death: a dead tumor's creep recedes.
 //! - The owner's view lists the site a cast is to lay a tumor on, until it is laid or the order
 //!   ends.
+//! - A cast that ends without its tumor says why to its owner alone: a site taken or held, too
+//!   little energy, no way into range, or a caster lost on the way; a stopped one says nothing.
 //!
 //! # How it fits
 //! Rows are chosen by their data (the one row placed by an ability, the unit whose ability
@@ -28,7 +30,8 @@
 //!   never while a test measures.
 //! - Every step must leave no diagnostic.
 
-use sim_core::economy::GameCommandError;
+use sim_core::economy::{GameCommandError, TaskEvent, TaskEventKind};
+use sim_core::production::construction::BuildRejection;
 use sim_core::SimWorld;
 use sim_map::{CliffLevel, GameMap, MapCell};
 use sim_types::{
@@ -146,7 +149,14 @@ impl Field {
     /// A flat `SIDE`-cell world on the shipped catalogs with the player's hall, the enemy's hall
     /// and the player's Queen analogue, after one tick.
     fn new() -> Result<Self, Box<dyn Error>> {
-        let cells = vec![MapCell::default_ground(CliffLevel(0)); (SIDE * SIDE) as usize];
+        Self::on(vec![
+            MapCell::default_ground(CliffLevel(0));
+            (SIDE * SIDE) as usize
+        ])
+    }
+
+    /// [`Self::new`] on the map of `cells`, row by row from `y = 0`.
+    fn on(cells: Vec<MapCell>) -> Result<Self, Box<dyn Error>> {
         let map = GameMap::from_cells(SIDE, SIDE, cells, Vec::new(), Vec::new())?;
         let mut world = sim_fixtures::try_world(map, 31)?;
         let rows = Rows::of(&world)?;
@@ -172,6 +182,25 @@ impl Field {
         for _ in 0..n {
             self.step(Vec::new());
         }
+    }
+
+    /// The task events of the latest tick that ended an order to place a structure.
+    fn dropped(&self) -> Vec<TaskEvent> {
+        let events = self.world.task_events().iter();
+        events
+            .filter(|event| event.build.is_some())
+            .cloned()
+            .collect()
+    }
+
+    /// Steps `n` ticks and returns [`Self::dropped`] of them all.
+    fn dropped_over(&mut self, n: u32) -> Vec<TaskEvent> {
+        let mut all = Vec::new();
+        for _ in 0..n {
+            self.steps(1);
+            all.extend(self.dropped());
+        }
+        all
     }
 
     /// Orders `caster` to cast its ability `index` at the centre of `cell`.
@@ -551,10 +580,7 @@ fn a_tumor_reports_its_own_completion() -> TestResult {
             .filter(|event| {
                 event.entity == tumor
                     && event.owner == ME
-                    && event.kind
-                        == sim_core::economy::TaskEventKind::StructureCompleted {
-                            foundation: tumor,
-                        }
+                    && event.kind == TaskEventKind::StructureCompleted { foundation: tumor }
             })
             .count()
     };
@@ -699,5 +725,165 @@ fn queued_casts_and_several_casters_list_only_what_is_not_laid() -> TestResult {
         "the farther caster has not given up yet"
     );
     assert_eq!(planned(&field, ME), [(queen, corner(second))]);
+    Ok(())
+}
+
+/// The one event of `events`: the player's, naming `caster` and a tumor on `cell`.
+fn only_drop(
+    field: &Field,
+    events: &[TaskEvent],
+    caster: EntityId,
+    cell: (i32, i32),
+) -> Result<TaskEventKind, Box<dyn Error>> {
+    let [event] = events else {
+        return Err(format!("one notice, got {events:?}").into());
+    };
+    assert_eq!((event.entity, event.owner), (caster, ME), "the owner only");
+    let site = event.build.ok_or("it names the site")?;
+    assert_eq!(site.structure, field.rows.tumor);
+    assert_eq!((site.cell_x, site.cell_y), corner(cell));
+    Ok(event.kind.clone())
+}
+
+/// Another caster lays its tumor on the site while this one still walks to it.
+#[test]
+fn a_cast_onto_a_site_taken_meanwhile_says_so() -> TestResult {
+    let mut field = Field::new()?;
+    let queen = field.queen;
+    let far = field
+        .world
+        .spawn_unit(field.rows.queen, ME, centre((10, 30)))?;
+    field.steps(1);
+    let index = field.rows.queen_spawn;
+    field.cast(queen, index, FIRST);
+    field.cast(far, index, FIRST);
+    let events = field.dropped_over(400);
+    assert_eq!(field.tumors().len(), 1, "the nearer caster laid it");
+    let kind = only_drop(&field, &events, far, FIRST)?;
+    assert!(
+        matches!(
+            kind,
+            TaskEventKind::BuildAbandoned(BuildRejection::Blocked(_))
+        ),
+        "{kind:?}"
+    );
+    assert!(field.world.entities[&far].order_queue.is_empty());
+    Ok(())
+}
+
+#[test]
+fn a_cast_that_arrives_without_its_energy_says_so() -> TestResult {
+    let mut field = Field::new()?;
+    let queen = field.queen;
+    field.cast(queen, field.rows.queen_spawn, FIRST);
+    assert_eq!(field.dropped_over(20), [], "still walking");
+    field
+        .world
+        .entities
+        .get_mut(&queen)
+        .ok_or("no queen")?
+        .energy = SimScalar::ZERO;
+    let events = field.dropped_over(400);
+    let kind = only_drop(&field, &events, queen, FIRST)?;
+    assert!(
+        matches!(
+            kind,
+            TaskEventKind::CastEnergy {
+                required: 25,
+                available
+            } if available < 25
+        ),
+        "{kind:?}"
+    );
+    assert_eq!(field.tumors(), []);
+    Ok(())
+}
+
+/// A stop is the player's own doing.
+#[test]
+fn a_stopped_cast_gives_no_notice() -> TestResult {
+    let mut field = Field::new()?;
+    let queen = field.queen;
+    field.cast(queen, field.rows.queen_spawn, FIRST);
+    field.steps(20);
+    field.step(vec![PlayerCommand {
+        player_id: ME,
+        entities: vec![queen],
+        order: UnitOrder::Stop,
+        queue: false,
+    }]);
+    assert_eq!(field.dropped(), []);
+    assert_eq!(field.dropped_over(400), []);
+    assert_eq!(field.tumors(), []);
+    Ok(())
+}
+
+/// A tumor cannot walk and takes no order: its cast is refused on the tick it is given, here
+/// because a unit stands on the site, which the player's knowledge of structures does not ask.
+#[test]
+fn a_refused_cast_of_a_caster_that_cannot_walk_says_so() -> TestResult {
+    let mut field = Field::new()?;
+    let (first, _) = field.lay_first()?;
+    let burrowed = field.await_burrow(first, 400)?;
+    let index = field.rows.tumor_spawn;
+    field.steps(339 - (field.world.current_tick - burrowed));
+    field.world.spawn_unit(field.rows.queen, ME, centre(SEEN))?;
+    assert!(field.accepts(first, index, SEEN), "the order is taken");
+    field.cast(first, index, SEEN);
+    let events = field.dropped();
+    assert_eq!(
+        only_drop(&field, &events, first, SEEN)?,
+        TaskEventKind::BuildAbandoned(BuildRejection::Obstructed)
+    );
+    assert_eq!(
+        field.world.entities[&first].ability_uses[usize::from(index)],
+        0,
+        "nothing was spent"
+    );
+    assert_eq!(field.dropped_over(5), [], "said once");
+    Ok(())
+}
+
+/// A cliff with no ramp stands between the caster and its site, further off than it can cast.
+#[test]
+fn a_cast_no_walk_brings_into_range_says_so() -> TestResult {
+    const WALL: u32 = 21;
+    let cells = (0..SIDE * SIDE)
+        .map(|at| MapCell::default_ground(CliffLevel(u8::from(at % SIDE == WALL))))
+        .collect();
+    let mut field = Field::on(cells)?;
+    let queen = field.queen;
+    field.cast(queen, field.rows.queen_spawn, SEEN);
+    let events = field.dropped_over(600);
+    assert_eq!(
+        only_drop(&field, &events, queen, SEEN)?,
+        TaskEventKind::Unreachable
+    );
+    assert!(field.world.entities[&queen].order_queue.is_empty());
+    assert_eq!(field.tumors(), []);
+    Ok(())
+}
+
+#[test]
+fn a_caster_lost_with_queued_casts_counts_them() -> TestResult {
+    let mut field = Field::new()?;
+    let queen = field.queen;
+    field.cast(queen, field.rows.queen_spawn, FIRST);
+    field.step(vec![PlayerCommand {
+        player_id: ME,
+        entities: vec![queen],
+        order: UnitOrder::CastAbility {
+            ability_index: field.rows.queen_spawn,
+            target_pos: Some(centre((18, 42))),
+            target_entity: None,
+        },
+        queue: true,
+    }]);
+    field.world.entities.get_mut(&queen).ok_or("no queen")?.hp = SimScalar::ZERO;
+    let events = field.dropped_over(2);
+    assert_eq!(
+        only_drop(&field, &events, queen, FIRST)?,
+        TaskEventKind::BuilderLost { further: 1 }
+    );
     Ok(())
 }

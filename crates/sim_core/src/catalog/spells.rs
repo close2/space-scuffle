@@ -283,7 +283,15 @@ pub enum CatalogError {
         /// The violated bound.
         reason: &'static str,
     },
-    /// A persistent has neither an initial nor a periodic effect.
+    /// A persistent's barrier is out of bounds, or the persistent cannot hold one.
+    #[error("barrier of '{effect}': {reason}")]
+    InvalidBarrier {
+        /// The persistent.
+        effect: String,
+        /// The violated rule.
+        reason: &'static str,
+    },
+    /// A persistent has neither an initial nor a periodic effect nor a barrier.
     #[error("persistent '{effect}' runs nothing")]
     EmptyPersistent {
         /// The persistent.
@@ -558,6 +566,17 @@ pub struct ResolvedFilter {
     pub garrison: GarrisonRule,
 }
 
+/// A resolved [`sim_types::BarrierDef`].
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub struct BarrierSpec {
+    /// The disc's radius, world units.
+    pub radius: SimScalar,
+    /// How far a body inside is pushed out per tick, world units.
+    pub push_per_tick: SimScalar,
+    /// The attributes of the ground bodies that end the barrier by touching it.
+    pub broken_by: AttributeFlags,
+}
+
 /// One flattened node kind (D-1, D-18). Children are ids into the same arena.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum EffectNode {
@@ -595,6 +614,8 @@ pub enum EffectNode {
         count: u16,
         /// Whether it is its ability's channel (plan `2026-12-08-control-spells` D-2).
         channelled: bool,
+        /// The barrier that stands at its point while it lasts.
+        barrier: Option<BarrierSpec>,
     },
     /// Launches a missile.
     LaunchMissile {
@@ -713,10 +734,12 @@ pub struct EffectFacts {
     /// Nodes of the longest synchronous chain the node starts, itself included.
     pub sync_depth: u8,
     /// For a persistent: the largest radius of a search its initial or periodic walk reaches,
-    /// about its point or its unit. `None` for every other node.
+    /// about its point or its unit, or its barrier's when that is larger. `None` for every other
+    /// node.
     pub area_radius: Option<SimScalar>,
     /// The radius of the first search met in pre-order through sets, persistents and missile
-    /// impacts: the targeting ring of an ability rooted here.
+    /// impacts, or of a barrier met before any search: the targeting ring of an ability rooted
+    /// here.
     pub targeting_radius: Option<SimScalar>,
     /// Whether a displacement is reachable through any edge, status effects included.
     pub needs_origin: bool,
