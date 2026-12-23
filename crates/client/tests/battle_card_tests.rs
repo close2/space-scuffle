@@ -2914,6 +2914,12 @@ fn finished_gates_work_beside_gates_changing_form() {
     // Beside a finished gate: it warps in, and no unit stands on the card twice.
     select_together(&mut harness, &[changing, finished]);
     assert_eq!(made_positions(&harness), trained);
+    // The finished gate's morph back has its key already; the other gate's morph waits after it.
+    let back = slot_at(&harness, trained.len());
+    assert!(back.enabled, "{back:?}");
+    let waiting = slot_at(&harness, trained.len() + 1);
+    assert_eq!(waiting.label, CardLabel::Morph(into), "{waiting:?}");
+    assert_eq!(waiting.lock, Some(CardLock::Transforming));
     let first = slot_at(&harness, 0);
     assert!(first.enabled, "{first:?}");
     harness.tap_key(first.key);
