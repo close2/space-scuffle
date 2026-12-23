@@ -1,4 +1,4 @@
-//! Friends of two groups whose ways cross: who goes first, and how the other passes behind.
+//! Friends of two groups, sent to different points, whose ways cross: who goes first, and how the other passes behind.
 //!
 //! # Responsibility
 //! Owns the rule [`super::steer`] applies to a moving friend of another group whose way crosses the
@@ -63,7 +63,9 @@ pub fn way_behind(
     offset: SimVec2,
     params: CrossingParams,
 ) -> Result<Option<SimVec2>, CleanroomMathError> {
-    let comrade = unit.group != 0 && o.group == unit.group;
+    // Friends sent to one point, together or one by one, come together there and do not cross.
+    let comrade = (unit.group != 0 && o.group == unit.group)
+        || (unit.sent_to.is_some() && o.sent_to == unit.sent_to);
     if comrade || o.want_speed <= SimScalar::ZERO || unit.want <= SimScalar::ZERO {
         return Ok(None);
     }
@@ -165,13 +167,13 @@ mod tests {
         SimVec2::new(milli(x), milli(y))
     }
 
-    /// The change of the unit `(id, position, direction)` for the friend given the same way, both
-    /// at 0.125 world units per tick with a radius of 0.375, in the groups `groups`.
-    fn change(
+    /// The unit `(id, position, direction)` and the friend given the same way, both at 0.125 world
+    /// units per tick with a radius of 0.375, in the groups `groups`.
+    fn pair(
         (id, position, direction): (u32, SimVec2, SimVec2),
         (other, there, heading): (u32, SimVec2, SimVec2),
         groups: (u32, u32),
-    ) -> Result<Option<SimVec2>, CleanroomMathError> {
+    ) -> (SteerUnit, SnapshotBody) {
         let speed = milli(125);
         let unit = SteerUnit {
             id: EntityId(id),
@@ -228,7 +230,18 @@ mod tests {
             queues: false,
             last_step: SimVec2::ZERO,
         };
-        way_behind(&unit, &friend, there - position, params())
+        (unit, friend)
+    }
+
+    /// The change of the first of such a [`pair`] for the second.
+    fn change(
+        unit: (u32, SimVec2, SimVec2),
+        friend: (u32, SimVec2, SimVec2),
+        groups: (u32, u32),
+    ) -> Result<Option<SimVec2>, CleanroomMathError> {
+        let (unit, friend) = pair(unit, friend, groups);
+        let offset = friend.position - unit.position;
+        way_behind(&unit, &friend, offset, params())
     }
 
     #[test]
@@ -265,6 +278,19 @@ mod tests {
         assert_eq!(change(a, (2, at(1000, 2000), EAST), (1, 2))?, None);
         assert_eq!(change(a, meets, (1, 1))?, None);
         assert!(change(a, meets, (0, 0))?.is_some());
+        Ok(())
+    }
+
+    #[test]
+    fn friends_sent_to_one_point_do_not_cross() -> Result<(), CleanroomMathError> {
+        let (a, b) = ((1, at(0, 1000), EAST), (2, at(1000, 100), SOUTH));
+        let (mut unit, mut friend) = pair(a, b, (1, 2));
+        let offset = friend.position - unit.position;
+        unit.sent_to = Some(at(3000, 3000));
+        friend.sent_to = Some(at(5000, 3000));
+        assert!(way_behind(&unit, &friend, offset, params())?.is_some());
+        friend.sent_to = unit.sent_to;
+        assert_eq!(way_behind(&unit, &friend, offset, params())?, None);
         Ok(())
     }
 
