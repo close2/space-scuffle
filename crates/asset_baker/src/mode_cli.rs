@@ -38,8 +38,8 @@ use asset_baker::ledger::{
     NumberedRecord,
 };
 use asset_baker::mode_media::{
-    build_mode_prompt, catalog_mode, check_mode_clip, plan_mode_pictures, required_mode_slices,
-    ModeAtlasId, ModeMediaSpec, ModePictures,
+    build_mode_prompt, check_mode_clip, plan_mode_pictures, required_stance_slices, ModeAtlasId,
+    ModeMediaSpec, ModePictures,
 };
 use asset_baker::paid_clip::{run_paid_clip, ClipSubject, PaidClipJob};
 use asset_baker::prompts::{
@@ -69,7 +69,7 @@ pub struct SliceArgs {
     /// Exact catalog slug.
     #[arg(short, long)]
     unit: String,
-    /// The catalog mode (`mode_name`).
+    /// The catalog mode (`mode_name`), or a harvester's load (`minerals`, `gas`).
     #[arg(long)]
     mode: String,
     /// The slice: a state in the mode (`idle`, `attack`, ...) or a morph (`enter`, `leave`);
@@ -362,8 +362,7 @@ fn check_slice(
     let archetype = catalog
         .get_by_slug(&slice.unit)
         .ok_or_else(|| format!("'{}' is not a catalog identity", slice.unit))?;
-    let (_, mode) = catalog_mode(archetype, &slice.mode, &root.join(MEDIA_STYLE_FILE))?;
-    let required = required_mode_slices(archetype, mode);
+    let required = required_stance_slices(archetype, &slice.mode, &root.join(MEDIA_STYLE_FILE))?;
     if !required.contains(&slice.slice) {
         return Err(format!(
             "{}-{} never shows a {} slice (it needs {})",
@@ -862,14 +861,14 @@ fn run_bake(
     let archetype = catalog
         .get_by_slug(id.slug)
         .ok_or_else(|| format!("'{}' is not a catalog identity", id.slug))?;
-    let (_, mode) = catalog_mode(archetype, id.stance, &root.join(MEDIA_STYLE_FILE))?;
+    let required = required_stance_slices(archetype, id.stance, &root.join(MEDIA_STYLE_FILE))?;
     let spec = style
         .modes
         .spec(id)
         .ok_or_else(|| format!("no `modes` entry for {}", id.atlas_name()))?;
     let records = read_ledger_numbered(&dirs.ledger)?;
     let mut clips = Vec::new();
-    for slot in required_mode_slices(archetype, mode) {
+    for slot in required {
         let path = dirs.videos_dir.join(id.clip_file(slot));
         if !path.is_file() {
             return Err(format!(

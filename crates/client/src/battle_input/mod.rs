@@ -1392,6 +1392,7 @@ mod raised_pick_tests {
             housed: false,
             mode_zone: None,
             cliff_jump: None,
+            carried: None,
         };
         let center = Vec3::new(x, altitude + radius, y);
         (center, instance)

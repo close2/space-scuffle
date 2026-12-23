@@ -161,6 +161,7 @@ fn sample_instance() -> BubbleRenderInstance {
         housed: false,
         mode_zone: None,
         cliff_jump: None,
+        carried: None,
     }
 }
 

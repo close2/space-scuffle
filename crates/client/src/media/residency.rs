@@ -5,8 +5,8 @@
 //! Admission ([`super::load_registry`]) reads and checks every GPU file's manifest, provenance
 //! record and KTX2 header and uploads none of them. This module owns which GPU uploads are
 //! resident: [`ClientMediaStatus::apply_working_set`] makes exactly the uploads of a working set
-//! (the identities of a session's factions, the units they create, their mode atlases and the
-//! concept control) resident at the tier the [`MediaBudget`] picks for that set, and releases
+//! (the identities of a session's factions, the units they create, their mode and loaded atlases
+//! and the concept control) resident at the tier the [`MediaBudget`] picks for that set, and releases
 //! every other GPU upload; [`apply_media_residency_system`] derives the working set each frame
 //! from what the client shows (the battle session's factions, the Lab lineup's, the swarm
 //! stress test's) and applies it when it changes.
@@ -47,7 +47,7 @@ use super::{
 };
 use crate::battle_pipeline::commands::SessionGeneration;
 use crate::battle_pipeline::session::BattleSession;
-use crate::bubble_shader::ContentWindow;
+use crate::bubble_shader::{AtlasStance, ContentWindow};
 use crate::layered_upload::UploadPace;
 use crate::media_budget::{MediaBudget, MediaBudgetError, TierChoice};
 use crate::media_working_set::WorkingSet;
@@ -90,12 +90,12 @@ pub(super) enum Slot {
         /// Its manifest with the companion's slices in `damaged`.
         composed: FlipbookAtlasMeta,
     },
-    /// A mode atlas: `modes_by_id[(unit_type, index)]`.
-    Mode {
-        /// The unit whose mode it is.
+    /// A mode atlas or a loaded atlas ([`FlipbookRegistry::bind_stance`]).
+    Stance {
+        /// The unit whose mode or load it is.
         unit_type: UnitTypeId,
-        /// The mode's index in the archetype's `modes`.
-        index: u8,
+        /// The mode or load it is shown in.
+        stance: AtlasStance,
         /// Its admitted metadata.
         meta: FlipbookAtlasMeta,
     },
@@ -124,13 +124,14 @@ impl Slot {
                 .bind(registry, texture);
                 set_manifest(registry, *unit_type, name, composed);
             }
-            Self::Mode {
+            Self::Stance {
                 unit_type,
-                index,
+                stance,
                 meta,
             } => {
-                registry.modes_by_id.insert(
-                    (*unit_type, *index),
+                registry.bind_stance(
+                    *unit_type,
+                    *stance,
                     ModeAtlas {
                         meta: meta.clone(),
                         texture: texture.clone(),
@@ -161,11 +162,9 @@ impl Slot {
                 registry.textures.remove(name);
                 set_manifest(registry, *unit_type, name, plain);
             }
-            Self::Mode {
-                unit_type, index, ..
-            } => {
-                registry.modes_by_id.remove(&(*unit_type, *index));
-            }
+            Self::Stance {
+                unit_type, stance, ..
+            } => registry.unbind_stance(*unit_type, *stance),
         }
     }
 }

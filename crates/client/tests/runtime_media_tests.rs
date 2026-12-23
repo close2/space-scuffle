@@ -14,7 +14,7 @@ use client::{
     BubbleDomeMaterial, FlipbookRegistry, LabState, LabTab,
 };
 use sim_core::UnitCatalog;
-use sim_types::{AnimState, ShapeKind, UnitTypeId};
+use sim_types::{AnimState, ResourceKind, ShapeKind, UnitTypeId};
 use std::path::{Path, PathBuf};
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -1032,6 +1032,99 @@ fn a_unit_whose_modes_ship_no_atlas_keeps_its_default_atlas() -> TestResult {
         .resource::<FlipbookRegistry>()
         .modes_by_id
         .is_empty());
+    Ok(())
+}
+
+/// Boots a temporary bundle with `slug`'s shipped files and, for each of `loaded`, a synthetic
+/// loaded atlas `<slug>-<word>` holding the one looping slice `state`: four flat 2 × 2 frames,
+/// made here as test data (no loaded media ship yet).
+fn media_with_loads(
+    catalog: &UnitCatalog,
+    slug: &str,
+    loaded: &[(&str, AnimState)],
+) -> Result<App, Box<dyn std::error::Error>> {
+    let directory = temporary_root()?;
+    copy_media(directory.path(), slug, true)?;
+    let textures = directory.path().join("textures");
+    for (word, state) in loaded {
+        let name = format!("{slug}-{word}");
+        let slice = asset_baker::ActionSlice {
+            start_frame: 0,
+            frame_count: 4,
+            looping: true,
+            hold_last_frame: false,
+            duration_ms: Some(4_000),
+        };
+        let metadata = FlipbookAtlasMeta {
+            name: name.clone(),
+            frame_width: 2,
+            frame_height: 2,
+            fps: 12,
+            total_frames: 4,
+            layout: asset_baker::FlipbookLayout::VerticalStrip,
+            actions: std::collections::BTreeMap::from([(*state, slice)]),
+            damaged: std::collections::BTreeMap::new(),
+            morphs: std::collections::BTreeMap::new(),
+            alpha: asset_baker::manifest::AtlasAlpha::Opaque,
+        };
+        std::fs::write(
+            textures.join(format!("{name}.flipbook.ron")),
+            ron::to_string(&metadata)?,
+        )?;
+        image::RgbaImage::from_pixel(2, 8, image::Rgba([90, 90, 90, 255]))
+            .save(textures.join(format!("{name}.png")))?;
+    }
+    let mut app = app(
+        directory.path(),
+        catalog.clone(),
+        LabState::default(),
+        MediaFailurePolicy::default(),
+    )?;
+    update_resident(&mut app)?;
+    Ok(app)
+}
+
+/// A harvester's loaded atlases are optional, each on its own: without one it is presentable and
+/// nothing is bound for that load; with one, the atlas is bound for that kind of resource. One
+/// without its Walk refuses the identity, as an incomplete mode atlas does.
+#[test]
+fn a_harvesters_loaded_atlases_are_optional_and_checked() -> TestResult {
+    let catalog = bundle()?.catalogs.units;
+    let (slug, unit_type) = catalog
+        .archetypes()
+        .find(|arch| arch.capabilities.harvester.is_some() && ships_media(&arch.slug))
+        .map(|arch| (arch.slug.clone(), arch.unit_type_id))
+        .ok_or("a shipped harvester")?;
+
+    let app = media_with_loads(&catalog, &slug, &[])?;
+    presentable(&app, unit_type)?;
+    assert!(app
+        .world()
+        .resource::<FlipbookRegistry>()
+        .loads_by_id
+        .is_empty());
+
+    let app = media_with_loads(&catalog, &slug, &[("gas", AnimState::Walk)])?;
+    presentable(&app, unit_type)?;
+    let registry = app.world().resource::<FlipbookRegistry>();
+    let atlas = registry
+        .get_load(unit_type, ResourceKind::Gas)
+        .ok_or("the gas atlas is bound")?;
+    assert_eq!(atlas.meta.name, format!("{slug}-gas"));
+    assert!(registry.atlas_source(&atlas.texture).is_some());
+    assert!(registry
+        .get_load(unit_type, ResourceKind::Mineral)
+        .is_none());
+
+    let app = media_with_loads(&catalog, &slug, &[("minerals", AnimState::Idle)])?;
+    let Err(error) = presentable(&app, unit_type) else {
+        return Err("a loaded atlas without its Walk was admitted".into());
+    };
+    assert!(
+        matches!(error, ClientMediaError::Unavailable { ref source, .. }
+            if matches!(source.as_ref(), MediaLoadError::MissingAction { action: AnimState::Walk, .. })),
+        "{error}"
+    );
     Ok(())
 }
 

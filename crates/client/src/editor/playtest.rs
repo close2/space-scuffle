@@ -586,6 +586,7 @@ mod tests {
             housed,
             mode_zone: None,
             cliff_jump: None,
+            carried: None,
         }
     }
 

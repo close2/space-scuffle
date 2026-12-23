@@ -846,6 +846,7 @@ fn make_test_battle_unit(
         housed: false,
         mode_zone: None,
         cliff_jump: None,
+        carried: None,
     })
 }
 
