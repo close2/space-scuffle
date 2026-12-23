@@ -3,7 +3,8 @@
 //! # Responsibility
 //! Pins, through the public world API, a whole automatic chase out of reach: a recruit called from
 //! beyond its own scan (`D-H7r′`) keeps the attacker while enemies of the same rank come and go at
-//! the edge of its scan, until the attacker is in reach. In `StarCraft` II 5.0.14 a weapon re-sorts
+//! the edge of its scan, none of them clearly nearer (the rules' `retarget_margin`, 2 world units),
+//! until the attacker is in reach. In `StarCraft` II 5.0.14 a weapon re-sorts
 //! its target only when the target is dead or invalid, lost, out of the range it was in, or when a
 //! candidate enters weapon range; scan range bounds acquisition, not the chase (rule `D-H11′`, plan
 //! `2026-11-28-unified-crowd-horizon` §31.5).
@@ -140,10 +141,9 @@ fn gap(world: &SimWorld, a: EntityId, b: EntityId) -> Result<f32, String> {
 /// call for help recruits the idle, slow ally at (16, 16), 10 from the attacker and so beyond its
 /// own scan (9 centre to centre). Two enemies of the attacker's kind and rank, holding, take
 /// turns every 10 ticks, from the tick after the recruit answers, to stand 8.5 to either side of
-/// the recruit, inside its scan and out of reach, nearer than the attacker. Over 300 ticks the recruit keeps the attacker from the tick
+/// the recruit, inside its scan and out of reach, up to 1.5 nearer than the attacker. Over 300 ticks the recruit keeps the attacker from the tick
 /// it answers, never switching between two out-of-reach targets, and ends in reach of it.
 #[test]
-#[ignore = "not the movement's behaviour yet: the retarget clock (every 8 ticks) switches the chase to an enemy half a unit nearer, in reach or not"]
 fn a_recruit_called_from_beyond_its_scan_keeps_the_callers_attacker() -> TestResult {
     let mut world = scene_world()?;
     let victim = spawn(&mut world, "gunner", 0, 20.0, 16.0)?;

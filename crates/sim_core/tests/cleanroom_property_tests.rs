@@ -127,6 +127,8 @@ fn body(id: u32, (owner, mode, hold, x, y): Seed) -> ContactBody {
         enemy_hit: false,
         terrain: GROUND_TERRAIN,
         arrived: 0,
+        barred: None,
+        barrier_hit: false,
     }
 }
 
@@ -161,7 +163,7 @@ fn resolve(bodies: &mut [ContactBody], walls: &WallDistanceField) -> Result<(), 
     contact::resolve(
         bodies,
         &mut NeighbourGrid::default(),
-        &terrains(walls),
+        (&terrains(walls), &[]),
         PARAMS,
         &mut Vec::new(),
         &mut Vec::new(),

@@ -309,6 +309,17 @@ impl Army {
     }
 }
 
+/// The supply of the units of the script's mix that stand or are being made.
+pub(crate) fn supply_made(turn: &Turn<'_, '_>, strategy: &Strategy) -> Supply {
+    let made = strategy.army.iter().filter_map(|share| {
+        let each = turn.sight.archetype(share.unit)?.supply_cost;
+        each.checked_mul(turn.count(&BTreeSet::from([share.unit])))
+    });
+    made.fold(Supply::ZERO, |sum, more| {
+        sum.checked_add(more).unwrap_or(Supply::MAX)
+    })
+}
+
 /// Trains the unit furthest below its share, as long as producers, money and the strategy's
 /// `army_supply` last.
 pub(crate) fn train(turn: &mut Turn<'_, '_>, strategy: &Strategy) {

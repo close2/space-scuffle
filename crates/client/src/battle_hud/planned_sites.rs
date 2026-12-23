@@ -1,9 +1,10 @@
-//! The markers of buildings that are ordered and not begun.
+//! The markers of structures that are ordered and not begun.
 //!
 //! # Responsibility
-//! Owns [`PlannedSiteMarkers`] and a pool of quads, one on each site a building order of the
-//! viewer's names, from the order until its foundation is laid or the order ends. A marker looks
-//! as the placement ghost does on a site the player may use.
+//! Owns [`PlannedSiteMarkers`] and a pool of quads, one on each site where an order of the
+//! viewer's raises a structure, a building order or a cast that lays one, from the order until
+//! its foundation is laid or the order ends. A marker looks as the placement ghost does on a site
+//! the player may use.
 //!
 //! # How it fits
 //! Reads [`PlayerView::planned_sites`](sim_types::PlayerView::planned_sites), which the simulation
@@ -13,7 +14,7 @@
 //!
 //! # Invariants
 //! - Only the viewer's own orders are marked.
-//! - Two orders for one building on one site have one marker.
+//! - Two orders for one structure on one site have one marker.
 //! - The pool grows to the most sites ever marked at once and never shrinks, so a steady state
 //!   spawns and allocates nothing.
 
@@ -53,15 +54,22 @@ impl PlannedSiteMarkers {
         )
     }
 
-    /// Refills `sites` with those of `viewer`'s building orders: the published ones, then those
-    /// still waiting for their tick.
+    /// Refills `sites` with those of `viewer`'s orders that raise a structure: the published
+    /// ones, then those still waiting for their tick.
     fn collect(&mut self, session: &BattleSession, model: &HudModel, viewer: PlayerId) {
         let published = model.view.planned_sites.iter().map(|planned| planned.site);
+        let world = session.world();
         let pending = session
             .commands
             .pending_commands()
             .filter(|(_, command)| command.player_id == viewer)
-            .filter_map(|(_, command)| BuildSite::of_order(&command.order));
+            .filter_map(|(_, command)| {
+                // A waiting command names only units that would take it, all for one site.
+                command
+                    .entities
+                    .iter()
+                    .find_map(|&unit| world?.planned_site(unit, &command.order))
+            });
         for site in published.chain(pending) {
             if !self.sites.contains(&site) {
                 self.sites.push(site);

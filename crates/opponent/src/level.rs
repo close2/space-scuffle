@@ -50,7 +50,8 @@ pub struct Level {
     pub display_name: String,
     /// One line that tells a player whom the level suits; not blank.
     pub description: String,
-    /// Workers kept, in per cent of the script's and of what the bases can employ; 1 to 100.
+    /// Workers kept, in per cent of the script's, of those at which it pauses for the army and of
+    /// what the bases can employ; 1 to 100.
     pub workers_percent: u32,
     /// The same for single start loadouts, by slug, whose scripts would else play this level
     /// stronger or weaker than the others do.
@@ -157,6 +158,11 @@ impl Level {
         let workers = own.unwrap_or(self.workers_percent);
         strategy.workers = percent(strategy.workers, workers);
         strategy.saturation_percent = workers;
+        if let Some(pause) = &mut strategy.army_first {
+            pause.workers = percent(pause.workers, workers);
+            // An army the level does not allow would never end the pause.
+            pause.army = pause.army.min(self.army_supply);
+        }
         strategy.decision_ticks = percent(strategy.decision_ticks, self.decision_percent);
         strategy.reaction_ticks = self.reaction_ticks;
         strategy.first_wave_tick = self.first_wave_tick;

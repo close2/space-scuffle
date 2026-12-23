@@ -83,6 +83,8 @@ use sim_types::{
 use std::collections::BTreeMap;
 
 use super::arcs::BlockedArc;
+use super::barred::{break_touched, Barred};
+use super::barrier;
 use super::contact::{self, ContactBody, ContactParams, ContactTerrain};
 use super::fixed::{length, milli, mul_toward_zero, scale, shorter_than, CleanroomMathError};
 use super::give_way::{way_back, Asker, GiveWayParams, GiveWayPass, WayBack};
@@ -237,6 +239,8 @@ pub(crate) struct CleanroomWorkspace {
     engagement: Engagement,
     /// The bodies on Hold Position the routes lead round this tick, ascending id.
     holders: Vec<Holder>,
+    /// The barriers standing and the bodies they meet.
+    barred: Barred,
     /// This tick's number, for the embedded counts.
     tick: u32,
     /// The casts prepared this tick (A19-5).
@@ -631,6 +635,8 @@ fn step_with(
     world.advance_cliff_jumps();
     ws.grid
         .rebuild(snapshot.bodies().iter().map(|b| b.position));
+    ws.barred.refresh(world);
+    ws.engagement.set_barriers(ws.barred.barriers());
     if let (Some(route), Some(walls)) = (ws.route.as_ref(), ws.walls.as_ref()) {
         ws.engagement
             .maintain(world, snapshot, route, &walls.field)?;
@@ -1761,6 +1767,7 @@ fn walk_to(
         }));
     }
     let routed = !matches!(answer.mode, RouteMode::Embedded | RouteMode::NotReady);
+    wait_out_barriers(ws, unit, memory, answer, walk.point);
     let stalled = memory.blocked > LEG_STALL_TICKS;
     // Out of reach from every point the unit can walk to: a cast in reach of the nearest one would
     // have begun on the way to it.
@@ -2107,6 +2114,22 @@ fn want_speed(
     Ok(want.min(crate::movement::braking_speed(left, deceleration)?))
 }
 
+/// Forgets the stall of a unit whose way to `goal` a barrier shuts: it is not stuck, the way opens
+/// when the barrier ends, so neither its order nor its task's leg may end for standing there.
+fn wait_out_barriers(
+    ws: &CleanroomWorkspace,
+    unit: &Unit,
+    memory: &mut CleanroomMemory,
+    answer: RouteAnswer,
+    goal: SimVec2,
+) {
+    let body = (unit.body.id, unit.body.radius);
+    let from = unit.body.position;
+    if ws.barred.in_the_way(body, from, answer.direction, goal) {
+        memory.blocked = 0;
+    }
+}
+
 /// Travel to the unit's spot (prototype `think()` move branch and `goTo()`; steering follows in
 /// phase two).
 fn travel(
@@ -2155,6 +2178,7 @@ fn travel(
             ..base
         }));
     }
+    wait_out_barriers(ws, unit, memory, answer, goal);
     let stalled = if answer.snapped { 12 } else { 25 };
     // Without a route yet the distance is as the crow flies, through any wall between.
     let routed = !matches!(answer.mode, RouteMode::Embedded | RouteMode::NotReady);
@@ -2281,6 +2305,7 @@ fn approach(
             ..base
         }));
     }
+    wait_out_barriers(ws, unit, memory, answer, position);
     let embedded = answer.mode == RouteMode::Embedded;
     let unreachable = answer.snapped && !embedded && length(answer.goal - position) > band.reach;
     let mut stop = PURSUIT_STOP;
@@ -2876,6 +2901,7 @@ fn run_steer(
                 });
             }
         }
+        ws.barred.add_neighbours(unit, &mut ws.neighbours);
     }
     let walls = walls_of(ws.walls.as_ref(), &ws.cliff_walls, base.terrain)?;
     let terrain = Terrain {
@@ -3205,6 +3231,9 @@ fn integrate(world: &mut SimWorld, ws: &mut CleanroomWorkspace, plan: &Plan) {
         enemy_hit: false,
         terrain: plan.terrain,
         arrived,
+        // The contact phase asks once every body has moved: this tick's casts count.
+        barred: None,
+        barrier_hit: false,
     });
 }
 
@@ -3358,10 +3387,11 @@ fn settle_ghosts<'a>(
 /// tip of an outline grazed on the way past it), the clamp's own way round stands.
 fn settle_task_legs(world: &mut SimWorld, ws: &mut CleanroomWorkspace) {
     let legs = &ws.task_legs;
-    let held = ws
-        .bodies
-        .iter_mut()
-        .filter(|body| body.wall_hit && !body.hold && legs.binary_search(&body.id).is_ok());
+    let held = ws.bodies.iter_mut().filter(|body| {
+        // The step a barrier refused is no matter of the outline's exactness.
+        let walled = body.wall_hit && !body.barrier_hit && !body.hold;
+        walled && legs.binary_search(&body.id).is_ok()
+    });
     let held = held.filter_map(|body| {
         let entity = world.entities.get(&body.id)?;
         let clamped = body.position;
@@ -3398,6 +3428,36 @@ fn refuse_crossings(world: &SimWorld, ws: &mut CleanroomWorkspace) {
     }
 }
 
+/// Reads the barriers that stand now that every unit moved and this tick's casts ran, marks the
+/// bodies they meet, and ends those a body breaks by touching them.
+fn meet_barriers(world: &mut SimWorld, ws: &mut CleanroomWorkspace) {
+    ws.barred.refresh(world);
+    if ws.barred.barriers().is_empty() {
+        return;
+    }
+    for body in ws.bodies.iter_mut().chain(&mut ws.ghost_bodies) {
+        body.barred = ws.barred.attributes_of(body.id);
+    }
+    break_touched(world, &mut ws.barred, (&ws.bodies, &ws.ghost_bodies));
+}
+
+/// The barriers' last word: a body whose move would still end deeper inside one than it began
+/// (a wall or a crowd left it no room on the edge) stays where it was.
+fn refuse_barriers(ws: &mut CleanroomWorkspace) {
+    let barriers = ws.barred.barriers();
+    if barriers.is_empty() {
+        return;
+    }
+    for body in ws.bodies.iter_mut().chain(&mut ws.ghost_bodies) {
+        let refused = body
+            .barred_body()
+            .is_some_and(|b| barrier::refuses(barriers, &b, body.previous, body.position));
+        if refused {
+            body.position = body.previous;
+        }
+    }
+}
+
 /// The contact hook: layers 4 and 5 on the bodies [`step`] recorded, then velocities and stall
 /// counters.
 ///
@@ -3428,6 +3488,7 @@ fn contact_with(
         anchored_slide_per_tick: rules.anchored_slide_per_tick(),
         air_spread_per_tick: rules.air_idle_spread_per_tick(),
     };
+    meet_barriers(world, ws);
     let Some(walls) = ws.walls.as_ref() else {
         return Ok(());
     };
@@ -3453,11 +3514,14 @@ fn contact_with(
         contact::resolve(
             partition,
             &mut ws.grid,
-            &terrains,
+            (&terrains, ws.barred.barriers()),
             params,
             &mut ws.scratch,
             &mut ws.pushes,
         )?;
+    }
+    for ghost in &mut ws.ghost_bodies {
+        ghost.leave_barriers(ws.barred.barriers())?;
     }
     settle_ghosts(world, ws.ghost_bodies.iter_mut(), &mut ws.invariants);
     settle_task_legs(world, ws);
@@ -3486,6 +3550,7 @@ fn contact_with(
         }
     }
     world.movement.contact_creep_holds = creep_holds;
+    refuse_barriers(ws);
     let tick = world.current_tick;
     let bodies = ws.bodies.iter().map(|body| (body, false));
     let ghosts = ws.ghost_bodies.iter().map(|body| (body, true));

@@ -660,6 +660,34 @@
             (0.40, (0.16, 0.24, 0.08, 0.50)),
             (1.00, (0.34, 0.46, 0.16, 0.72)),
         ],
+        // Guardian Shield's zone (alpha): a very thin azure veil, so the units in it stay readable.
+        "guardian_veil": [
+            (0.00, (0.00, 0.00, 0.00, 0.00)),
+            (0.30, (0.03, 0.12, 0.30, 0.12)),
+            (0.70, (0.10, 0.34, 0.70, 0.18)),
+            (1.00, (0.35, 0.65, 0.95, 0.24)),
+        ],
+        // Guardian Shield's edge (alpha): the same azure, denser, densest at its outer lip on the
+        // zone's true edge.
+        "guardian_edge": [
+            (0.00, (0.00, 0.00, 0.00, 0.00)),
+            (0.40, (0.04, 0.22, 0.60, 0.40)),
+            (1.00, (0.40, 0.75, 1.00, 0.66)),
+        ],
+        // Force Field's floor (alpha): a clear blue, denser than Guardian Shield's veil, since
+        // nobody stands under it.
+        "force_veil": [
+            (0.00, (0.00, 0.00, 0.00, 0.00)),
+            (0.30, (0.02, 0.10, 0.36, 0.30)),
+            (0.70, (0.08, 0.32, 0.86, 0.44)),
+            (1.00, (0.40, 0.72, 1.00, 0.58)),
+        ],
+        // Force Field's rim (alpha): the wall itself, bright and nearly opaque at its outer lip.
+        "force_edge": [
+            (0.00, (0.00, 0.00, 0.00, 0.00)),
+            (0.40, (0.05, 0.28, 0.85, 0.70)),
+            (1.00, (0.62, 0.88, 1.00, 0.94)),
+        ],
         // WP11 round 2 (review 1, A1-4): alpha-blended bodies of each light's hue, drawn under it,
         // so the colour survives on the bright floors where additive light clips to white. Each
         // is dark and saturated where thin, its hue at full strength where dense.
@@ -3610,6 +3638,66 @@
                     placement: Disc(count: 1, radius: (bind: AreaRadius, scale: 0.55)),
                     size: (bind: AreaRadius, scale: 0.26), size_jitter: 0.25, size_curve: "billow_grow",
                     duration: 1.6, curve: "billow",
+                ),
+            ],
+        ),
+        // Guardian Shield (Sentry analogue): a thin azure veil over the disc that travels with its
+        // caster, and a clear band whose outer lip is the zone's true edge (`Critical`).
+        "guardian_shield": (
+            class: Major,
+            event: Area,
+            layers: [
+                (
+                    block: Ring(texture: "smoke_puff", ramp: "guardian_edge", orient: Ground,
+                        thickness: 0.08, mapping: Front, height: 0.03, edge_noise: 0.01,
+                        breakup: (noise: "noise_tile", scale: 4.0, amount: 0.15, softness: 0.25)),
+                    radius: (from: (bind: AreaRadius, scale: 1.0), to: (bind: AreaRadius, scale: 1.0)),
+                    duration: 0.3, curve: "hold_dense", held: true, exit: 0.3, priority: Critical,
+                ),
+                (
+                    block: Sprite(texture: "smoke_puff", ramp: "guardian_veil", orient: Ground,
+                        soft_depth: 0.05, rotation: Random, lift: 0.1,
+                        breakup: (noise: "noise_tile", scale: 1.2, amount: 0.2, softness: 0.4)),
+                    placements: [
+                        Disc(count: 7, radius: (bind: AreaRadius, scale: 0.45)),
+                        Circle(count: 13, radius: (bind: AreaRadius, scale: 0.8), spread: 0.02),
+                    ],
+                    size: (bind: AreaRadius, scale: 0.24), size_jitter: 0.05,
+                    duration: 0.35, curve: "come_in", held: true, exit: 0.45,
+                ),
+            ],
+        ),
+        // Force Field (Sentry analogue): a solid blue disc with a bright rim on the barrier's true
+        // edge (`Critical`) and a low wall of light standing on it.
+        "force_field": (
+            class: Major,
+            event: Area,
+            layers: [
+                (
+                    block: Ring(texture: "smoke_puff", ramp: "force_edge", orient: Ground,
+                        thickness: 0.14, mapping: Front, height: 0.04, edge_noise: 0.0,
+                        breakup: (noise: "noise_tile", scale: 4.0, amount: 0.08, softness: 0.2)),
+                    radius: (from: (bind: AreaRadius, scale: 1.0), to: (bind: AreaRadius, scale: 1.0)),
+                    duration: 0.15, curve: "hold_dense", held: true, exit: 0.25, priority: Critical,
+                ),
+                (
+                    block: Sprite(texture: "smoke_puff", ramp: "force_veil", orient: Ground,
+                        soft_depth: 0.05, rotation: Random, lift: 0.1,
+                        breakup: (noise: "noise_tile", scale: 1.2, amount: 0.15, softness: 0.4)),
+                    placements: [
+                        Disc(count: 5, radius: (bind: AreaRadius, scale: 0.4)),
+                        Circle(count: 9, radius: (bind: AreaRadius, scale: 0.7), spread: 0.02),
+                    ],
+                    size: (bind: AreaRadius, scale: 0.32), size_jitter: 0.05,
+                    duration: 0.15, curve: "come_in", held: true, exit: 0.3,
+                ),
+                (
+                    block: Sprite(texture: "smoke_puff", ramp: "force_veil", orient: Upright,
+                        soft_depth: 0.1, rotation: Mirror,
+                        breakup: (noise: "noise_tile", scale: 1.0, amount: 0.2, softness: 0.4)),
+                    placement: Circle(count: 14, radius: (bind: AreaRadius, scale: 0.92), spread: 0.0),
+                    size: (bind: AreaRadius, scale: 0.24), size_jitter: 0.08,
+                    duration: 0.2, curve: "come_in", held: true, exit: 0.3,
                 ),
             ],
         ),

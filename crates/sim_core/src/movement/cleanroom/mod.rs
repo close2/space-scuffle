@@ -23,6 +23,8 @@
 //!   melee engagement fields (places, rounds, standing rows) and the seek decision;
 //! - [`steer`] (WP-C5), layer 3; [`contact`] (WP-C5), layers 4 and 5; [`neighbours`], the
 //!   bucket grid both scan with;
+//! - [`barrier`] and `barred`: timed round barriers no ground body walks into; hard bodies to
+//!   steering, terrain to contact, unknown to the routes;
 //! - [`give_way`]: idle friends step aside for a moving friend, between steering and contact;
 //! - [`locomotion`] (WP-C6): the body's limits on the committed velocity (B-92's lateral bound,
 //!   acceleration and deceleration, the `turn_before_move` gate).
@@ -41,6 +43,8 @@
 //!   (enforced by the unit test `cleanroom_sources_shift_no_signed_values`).
 
 pub mod arcs;
+mod barred;
+pub mod barrier;
 pub mod contact;
 pub mod engagement;
 pub mod fixed;
