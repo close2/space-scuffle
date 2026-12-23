@@ -555,6 +555,12 @@ SuiteCatalog(
             ],
         ),
         (
+            // A reused bubble's decal must equal a fresh one's: 83e0a746b turned CI red unseen.
+            name: "glass shadow",
+            paths: ["crates/client/src/glass_shadow.rs"],
+            targets: ["client/render_pool_tests", "client/glass_shadow_gpu_tests"],
+        ),
+        (
             // Plan 2026-11-23-production-queue WP5: the rally reticle and line.
             name: "rally display",
             paths: ["crates/client/src/battle_input/rally_marker.rs"],
