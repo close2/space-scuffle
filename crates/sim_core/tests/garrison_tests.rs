@@ -1176,3 +1176,133 @@ fn bunker_rally_sends_set_down_units() -> TestResult {
         Ok(post.world.compute_checksum())
     })
 }
+
+/// A group too big for the Bunker fills it: the nearest walk in, ties by ascending id, and the
+/// others keep the order they had.
+#[test]
+fn a_group_too_big_sends_the_nearest_and_leaves_the_rest() -> TestResult {
+    under_rotations(|rotation| {
+        let mut post = Post::new(rotation)?;
+        let bunker = post.bunker;
+        // Spawned farthest first, so ids run against distance. The first two stand at the same
+        // distance, mirrored about the Bunker, behind three nearer ones: only the lower id fits.
+        let mut far = Vec::new();
+        for index in 0..10 {
+            let x = CENTRE - 4.5 + f64::from(index);
+            far.push(post.unit("Marine", ME, x, CENTRE - 12.0)?);
+        }
+        let mirrored = [
+            post.unit("Marine", ME, CENTRE - 6.0, CENTRE)?,
+            post.unit("Marine", ME, CENTRE + 6.0, CENTRE)?,
+        ];
+        let mut near = Vec::new();
+        for y in [3.0, 4.0, 5.0] {
+            near.push(post.unit("Marine", ME, CENTRE, CENTRE - y)?);
+        }
+        let group: Vec<EntityId> = [far.clone(), mirrored.to_vec(), near.clone()].concat();
+        // A movement order reports no outcome, so it goes in by a plain step.
+        post.step(vec![PlayerCommand {
+            player_id: ME,
+            entities: group.clone(),
+            order: UnitOrder::HoldPosition,
+            queue: false,
+        }])?;
+        assert_eq!(
+            post.order(ME, &group, UnitOrder::Load { carrier: bunker })?,
+            Ok(GameCommandReceipt::Accepted { recipients: 4 })
+        );
+        let mut taken = near.clone();
+        taken.push(mirrored[0]);
+        taken.sort_unstable();
+        for &id in &group {
+            let expected = if taken.contains(&id) {
+                UnitOrder::Load { carrier: bunker }
+            } else {
+                UnitOrder::HoldPosition
+            };
+            assert_eq!(post.front(id), Some(expected), "{id:?}");
+        }
+        post.idle(200)?;
+        assert_eq!(post.aboard(), taken);
+        assert_eq!(post.front(mirrored[1]), Some(UnitOrder::HoldPosition));
+        // Full: not one fits.
+        assert_eq!(
+            post.order(ME, &far, UnitOrder::Load { carrier: bunker })?,
+            Err(GameCommandError::CarrierFull {
+                carrier: bunker,
+                free: 0,
+                needed: 10,
+            })
+        );
+        Ok(post.world.compute_checksum())
+    })
+}
+
+/// A passenger too big for the room left is passed over for a smaller one farther off; a group
+/// of which not one fits is refused with the room all of it needs.
+#[test]
+fn a_big_passenger_does_not_stop_a_smaller_one_behind_it() -> TestResult {
+    let mut post = Post::new(0)?;
+    let bunker = post.bunker;
+    let first = post.unit("Marine", ME, CENTRE, CENTRE - 3.0)?;
+    let second = post.unit("Marauder", ME, CENTRE, CENTRE - 4.0)?;
+    let too_big = post.unit("Marauder", ME, CENTRE, CENTRE - 5.0)?;
+    let behind = post.unit("Marine", ME, CENTRE, CENTRE - 6.0)?;
+    assert_eq!(
+        post.order(
+            ME,
+            &[first, second, too_big, behind],
+            UnitOrder::Load { carrier: bunker }
+        )?,
+        Ok(GameCommandReceipt::Accepted { recipients: 3 })
+    );
+    assert_eq!(post.front(too_big), None);
+    post.idle(200)?;
+    assert_eq!(post.aboard(), [first, second, behind]);
+
+    let mut post = Post::new(0)?;
+    let carrier = post.bunker;
+    for name in ["Marauder", "Marine"] {
+        post.garrisoned(name)?;
+    }
+    let big = [
+        post.unit("Marauder", ME, CENTRE, CENTRE - 4.0)?,
+        post.unit("Ghost", ME, CENTRE, CENTRE - 5.0)?,
+    ];
+    assert_eq!(
+        post.order(ME, &big, UnitOrder::Load { carrier })?,
+        Err(GameCommandError::CarrierFull {
+            carrier,
+            free: 1,
+            needed: 4,
+        })
+    );
+    Ok(())
+}
+
+/// A second group sent while the first still walks is taken too, since only those aboard hold
+/// room; whoever finds the Bunker full at the door has its order ended and stands free.
+#[test]
+fn a_group_sent_while_another_walks_ends_its_order_at_the_full_door() -> TestResult {
+    let mut post = Post::new(0)?;
+    let bunker = post.bunker;
+    let mut groups = [Vec::new(), Vec::new()];
+    for (group, y) in groups.iter_mut().zip([6.0, 9.0]) {
+        for index in 0..3 {
+            let x = CENTRE - 1.0 + f64::from(index);
+            group.push(post.unit("Marine", ME, x, CENTRE - y)?);
+        }
+    }
+    for group in &groups {
+        assert_eq!(
+            post.order(ME, group, UnitOrder::Load { carrier: bunker })?,
+            Ok(GameCommandReceipt::Accepted { recipients: 3 })
+        );
+    }
+    post.idle(300)?;
+    assert_eq!(post.aboard().len(), 4);
+    for &id in groups.iter().flatten() {
+        assert_eq!(post.front(id), None, "{id:?} is left with no order");
+    }
+    Ok(())
+}

@@ -202,12 +202,9 @@ fn cargo_count_and_size_are_checked() -> TestResult {
     f.order(crowd.to_vec(), UnitOrder::Load { carrier }, false);
     assert_eq!(
         f.world.game_command_outcomes()[0].result,
-        Err(GameCommandError::CarrierFull {
-            carrier,
-            free: spec.max_cargo_count,
-            needed: 3,
-        }),
-        "three passengers for two places"
+        Ok(GameCommandReceipt::Accepted { recipients: 2 }),
+        "three passengers for {} places",
+        spec.max_cargo_count
     );
     // One by one each is admitted; the third finds the places taken at the door.
     for id in crowd {
@@ -290,15 +287,14 @@ fn capacity_counts_supply_and_is_checked() -> TestResult {
         crowd.push(f.world.spawn_unit(f.soldier, ME, at(16 + x, 18 + y))?);
     }
     let carrier = f.carrier;
-    f.order(crowd.clone(), UnitOrder::Load { carrier }, false);
-    assert!(matches!(
-        f.world.game_command_outcomes()[0].result,
-        Err(GameCommandError::CarrierFull { needed, .. }) if needed == f.capacity + 1
-    ));
-    assert!(f.world.entities[&crowd[0]].order_queue.is_empty());
-
-    crowd.pop();
     f.order(crowd, UnitOrder::Load { carrier }, false);
+    assert_eq!(
+        f.world.game_command_outcomes()[0].result,
+        Ok(GameCommandReceipt::Accepted {
+            recipients: usize::try_from(f.capacity)?
+        }),
+        "one more than fits: as many as fit are sent"
+    );
     f.idle(200);
     assert_eq!(f.aboard(), usize::try_from(f.capacity)?);
     Ok(())

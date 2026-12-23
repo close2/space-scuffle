@@ -209,8 +209,10 @@ pub struct HudModel {
     selected_types: Vec<(UnitTypeId, Option<EntityId>)>,
     /// The selection, unit by unit.
     facts: Vec<SelectedFact>,
-    /// How many times the selection has changed.
+    /// See [`Self::selection_changes`].
     selection_changes: u64,
+    /// [`BattleSelection::choices`] as last seen.
+    seen_choices: u64,
     shown_status: Option<PlayerStatusView>,
     shown_seconds: Option<u64>,
     refills: u64,
@@ -235,7 +237,9 @@ impl HudModel {
         self.refills
     }
 
-    /// How many times the selection has changed, so a reader can tell that from a new tick.
+    /// How many times the player has given the selection other members
+    /// ([`BattleSelection::choices`]), so a reader can tell that from a new tick and from a
+    /// selected unit that only dropped out.
     #[must_use]
     pub const fn selection_changes(&self) -> u64 {
         self.selection_changes
@@ -349,9 +353,10 @@ impl HudModel {
         selection: &BattleSelection,
         bubbles: &[BubbleRenderInstance],
     ) {
-        if !self.selection_is_current(selection) {
+        if !self.selection_is_current(selection) && self.seen_choices != selection.choices() {
             self.selection_changes += 1;
         }
+        self.seen_choices = selection.choices();
         self.last_selection.clear();
         self.last_selection.extend_from_slice(selection.ids());
         self.last_inspected = selection.inspected();
@@ -793,6 +798,8 @@ pub fn refresh_hud_model(
         model.rebuild_selection(Some(world), &selection, bubbles);
         model.refills += 1;
     }
+    // A choice of the same units is a choice all the same: a later loss must not pass for it.
+    model.seen_choices = selection.choices();
 }
 
 /// Points the panel at the single selected or inspected unit.

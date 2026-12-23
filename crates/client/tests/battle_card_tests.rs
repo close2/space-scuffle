@@ -52,8 +52,8 @@ use client::runtime_battle::SKIRMISH_SCENARIO;
 use client::{ClientMode, LabState};
 use sim_core::production::construction::CONSTRUCTION_CANCEL_REFUND_PERCENT;
 use sim_types::{
-    EntityId, MatchResult, PlayerCommand, PlayerId, PlayerSlot, SimScalar, SimVec2, SiteRefusal,
-    Tick, UnitOrder, UnitTypeId,
+    EntityId, MatchResult, PlayerCommand, PlayerId, PlayerSlot, ResourceKind, ResourceNodeId,
+    SimScalar, SimVec2, SiteRefusal, Tick, UnitOrder, UnitTypeId,
 };
 
 #[allow(
@@ -1915,7 +1915,7 @@ fn a_town_hall_near_resources_shows_refused_and_says_why() {
             .map
             .resources()
             .iter()
-            .filter(|node| node.kind == sim_types::ResourceKind::Mineral)
+            .filter(|node| node.kind == ResourceKind::Mineral)
             .flat_map(|node| {
                 let (x, y) = (i64::from(node.cell.0), i64::from(node.cell.1));
                 // The hall's face two empty cells from the node, on each side.
@@ -2650,4 +2650,242 @@ fn a_placeholder_identity_is_labelled_on_its_focus_card_and_a_real_one_is_not() 
             retained.slug
         );
     }
+}
+
+/// The local player's first two workers.
+fn two_workers(harness: &Harness) -> [EntityId; 2] {
+    let first = worker(harness);
+    let unit_type = harness.world().entities[&first].unit_type_id;
+    let second = harness
+        .world()
+        .entities
+        .values()
+        .find(|unit| {
+            unit.owner == LOCAL_PLAYER && unit.unit_type_id == unit_type && unit.id != first
+        })
+        .expect("the skirmish starts with several workers")
+        .id;
+    [first, second]
+}
+
+/// Selects `units`: a click on the first, a Shift-click on each other one.
+fn select_together(harness: &mut Harness, units: &[EntityId]) {
+    harness.look_at_unit(units[0]);
+    harness.select(units[0]);
+    for &unit in &units[1..] {
+        harness.with_key_held(SHIFT_MODIFIERS[0], |harness| {
+            harness.select(unit);
+        });
+    }
+    harness.step(1);
+    let mut wanted = units.to_vec();
+    wanted.sort_unstable();
+    assert_eq!(harness.selection().ids(), wanted, "{}", harness.status());
+}
+
+/// Builds the local player's gas extractor on the nearest free geyser and returns that node.
+fn gas_extractor(harness: &mut Harness, near: EntityId) -> ResourceNodeId {
+    let origin = harness.world().entities[&near].position;
+    let world = harness.world();
+    let extractors: Vec<UnitTypeId> = world
+        .catalog
+        .archetypes()
+        .filter(|archetype| archetype.capabilities.is_gas_extractor)
+        .map(|archetype| archetype.unit_type_id)
+        .collect();
+    let mut gas: Vec<(SimScalar, usize, (u32, u32))> = world
+        .map
+        .resources()
+        .iter()
+        .enumerate()
+        .filter(|(_, node)| node.kind == ResourceKind::Gas)
+        .map(|(index, node)| (node.pos.distance_sq(origin), index, node.cell))
+        .collect();
+    gas.sort_unstable();
+    let index = gas
+        .into_iter()
+        .find_map(|(_, index, cell)| {
+            harness
+                .world_mut()
+                .spawn_structure(extractors[0], LOCAL_PLAYER, cell.0 - 1, cell.1 - 1)
+                .ok()
+                .map(|_| index)
+        })
+        .expect("a geyser near home takes an extractor");
+    run_ticks(harness, 1);
+    ResourceNodeId(u32::try_from(index).expect("few nodes"))
+}
+
+/// Sends `worker` to gather at `node` and runs until it has gone inside, out of the selection.
+fn send_inside(harness: &mut Harness, worker: EntityId, node: ResourceNodeId) {
+    order(
+        harness,
+        LOCAL_PLAYER,
+        worker,
+        UnitOrder::Harvest { target: node },
+        false,
+    );
+    run_until(harness, "the worker goes into the extractor", |harness| {
+        !harness.selection().ids().contains(&worker)
+    });
+    harness.step(2);
+}
+
+#[test]
+fn a_worker_gone_into_an_extractor_keeps_the_build_page_and_the_chosen_building() {
+    let mut harness = skirmish();
+    fund(&mut harness);
+    let [first, second] = two_workers(&harness);
+    let node = gas_extractor(&mut harness, first);
+    select_together(&mut harness, &[first, second]);
+    tap_label(&mut harness, CardLabel::Build);
+    let structure = slug(&harness, STRUCTURE);
+    let position = turn_to(&mut harness, structure);
+    let page = card(&harness).page;
+    let key = key_at(&harness, position);
+
+    send_inside(&mut harness, first, node);
+
+    assert_eq!(harness.selection().ids(), [second]);
+    assert_eq!(card(&harness).page, page, "the build page stays open");
+    harness.tap_key(key);
+    assert_eq!(mode(&harness), CommandMode::Place(structure));
+}
+
+#[test]
+fn an_armed_building_outlives_a_builder_and_ends_with_the_last_one() {
+    let mut harness = skirmish();
+    fund(&mut harness);
+    let [first, second] = two_workers(&harness);
+    let node = gas_extractor(&mut harness, first);
+    let soldier = slug(&harness, OVERCLOCKED);
+    let soldier = spawn_beside(&mut harness, second, soldier, LOCAL_PLAYER);
+    select_together(&mut harness, &[first, second, soldier]);
+    tap_label(&mut harness, CardLabel::Build);
+    let structure = slug(&harness, STRUCTURE);
+    let position = turn_to(&mut harness, structure);
+    let page = card(&harness).page;
+    harness.tap_key(key_at(&harness, position));
+
+    send_inside(&mut harness, first, node);
+
+    assert_eq!(mode(&harness), CommandMode::Place(structure));
+    assert_eq!(card(&harness).page, page, "a builder is left");
+
+    send_inside(&mut harness, second, node);
+
+    assert_eq!(harness.selection().ids(), [soldier]);
+    assert_eq!(mode(&harness), CommandMode::Normal);
+    assert_eq!(card(&harness).page, CardPage::HOME, "nothing left to build");
+    assert_eq!(
+        position_of(&harness, |action| matches!(
+            action,
+            CardAction::OpenBuildMenu | CardAction::Mode(CommandMode::Place(_))
+        )),
+        None
+    );
+}
+
+#[test]
+fn a_unit_the_player_takes_out_returns_the_card_to_its_root() {
+    let mut harness = skirmish();
+    let [first, second] = two_workers(&harness);
+    select_together(&mut harness, &[first, second]);
+    tap_label(&mut harness, CardLabel::Build);
+
+    harness.with_key_held(SHIFT_MODIFIERS[0], |harness| {
+        harness.select(first);
+    });
+    harness.step(1);
+
+    assert_eq!(harness.selection().ids(), [second]);
+    assert_eq!(card(&harness).page, CardPage::HOME);
+}
+
+/// The unit each card position makes, by training or by warp-in.
+fn made_positions(harness: &Harness) -> Vec<(usize, UnitTypeId)> {
+    card(harness)
+        .slots
+        .iter()
+        .enumerate()
+        .filter_map(|(position, slot)| match slot.as_ref()?.action {
+            CardAction::Train(unit) | CardAction::Mode(CommandMode::WarpIn(unit)) => {
+                Some((position, unit))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_gate_warps_a_unit_in_on_the_key_that_trained_it() {
+    let mut harness = skirmish();
+    let near = worker(&harness);
+    let gate = slug(&harness, "warp_gate_dome");
+    let gate = structure_near(&mut harness, near, gate, LOCAL_PLAYER);
+    let warp_gate = slug(&harness, "phase_gate_dome");
+    let warp_gate = structure_near(&mut harness, near, warp_gate, LOCAL_PLAYER);
+    run_ticks(&mut harness, 1);
+
+    select_together(&mut harness, &[gate]);
+    let trained = made_positions(&harness);
+    assert_eq!(trained.first().map(|made| made.0), Some(0), "{trained:?}");
+
+    select_together(&mut harness, &[warp_gate]);
+    assert_eq!(made_positions(&harness), trained);
+    let morph = position_of(&harness, |action| {
+        matches!(action, CardAction::Order(UnitOrder::Morph { .. }))
+    });
+    assert_eq!(morph, Some(trained.len()), "the morph follows the units");
+
+    // Half-morphed gates in one group: every unit is still trained on its key.
+    select_together(&mut harness, &[gate, warp_gate]);
+    let mixed = made_positions(&harness);
+    assert_eq!(mixed[..trained.len()], trained[..]);
+
+    // With a mobile unit in the group its A command keeps the first key, and the warp-ins
+    // still stand where the trains stood.
+    select_together(&mut harness, &[near, gate]);
+    let trained = made_positions(&harness);
+    assert!(trained.iter().all(|made| made.0 > 0), "{trained:?}");
+    select_together(&mut harness, &[near, warp_gate]);
+    assert_eq!(made_positions(&harness), trained);
+}
+
+/// Every structure of the catalog that makes units shows them first, whatever abilities or
+/// attack it has, so a structure that morphs into another keeps its units on their keys.
+#[test]
+fn every_structure_shows_the_units_it_makes_first() {
+    let mut harness = skirmish();
+    let producers: Vec<UnitTypeId> = {
+        let model = harness.app.world().resource::<HudModel>();
+        harness
+            .world()
+            .catalog
+            .archetypes()
+            .map(|archetype| archetype.unit_type_id)
+            .filter(|&unit_type| {
+                model.catalog.archetype(unit_type).is_some_and(|commands| {
+                    commands.structure && !(commands.trains.is_empty() && commands.warps.is_empty())
+                })
+            })
+            .collect()
+    };
+    let mut wrong = Vec::new();
+    for unit_type in producers {
+        // Anywhere on the map: there are more producers than the home plateau has room for.
+        let world = harness.world_mut();
+        let structure = (0..128_u32)
+            .flat_map(|y| (0..128_u32).map(move |x| (x, y)))
+            .find_map(|(x, y)| world.spawn_structure(unit_type, LOCAL_PLAYER, x, y).ok())
+            .expect("the map has room for one of each producer");
+        run_ticks(&mut harness, 1);
+        select_together(&mut harness, &[structure]);
+        let positions: Vec<usize> = made_positions(&harness).iter().map(|made| made.0).collect();
+        if positions.is_empty() || positions.iter().enumerate().any(|(at, &p)| at != p) {
+            let slug = harness.world().catalog.get(unit_type).unwrap().slug.clone();
+            wrong.push((slug, positions));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:?}");
 }
