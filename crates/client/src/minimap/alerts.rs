@@ -51,6 +51,8 @@ pub enum AlertKind {
     /// An enemy's structure that alerts on completion completed (5.0.14's `NydusDetect`; plan
     /// `2026-12-09-nydus-network` D-11, Amendment 1). It plays no ping.
     Completion,
+    /// A building order of the viewer's ended without a building.
+    DroppedBuild,
 }
 
 impl AlertKind {
@@ -63,7 +65,7 @@ impl AlertKind {
     const fn life_ticks(self, style: &AlertStyle) -> u32 {
         match self {
             Self::Town | Self::Unit => style.attack.life_ticks,
-            Self::Completion => style.completion.life_ticks,
+            Self::Completion | Self::DroppedBuild => style.completion.life_ticks,
         }
     }
 }
@@ -215,6 +217,25 @@ impl AlertLog {
         });
         self.cursor = None;
         self.generation += 1;
+    }
+
+    /// Records that a building order of the viewer's for the site at `at` ended without a
+    /// building, on tick `tick`: an alert Space can jump to, and a ping that looks as the
+    /// player's own does. The same site on the same tick is recorded once.
+    pub fn record_dropped_build(&mut self, style: &AlertStyle, at: Vec2, tick: u32) {
+        let known = self.alerts.iter().any(|alert| {
+            alert.kind == AlertKind::DroppedBuild && alert.at == at && alert.tick == tick
+        });
+        if known {
+            return;
+        }
+        self.alerts.push(Alert {
+            kind: AlertKind::DroppedBuild,
+            at,
+            tick,
+        });
+        self.cursor = None;
+        self.ping(style, at, tick);
     }
 
     /// Adds the player's own ping at `at` on tick `tick`.

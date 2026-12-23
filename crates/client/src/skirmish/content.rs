@@ -67,6 +67,8 @@ pub struct LevelChoice {
     pub slug: String,
     /// The name the screen shows.
     pub label: String,
+    /// One line that says whom the strength suits.
+    pub description: String,
 }
 
 /// One map a skirmish can be played on.
@@ -99,8 +101,8 @@ pub struct SkirmishContent {
     pub default_loadout: Option<String>,
     /// The computer opponent's strengths, weakest first.
     pub levels: Vec<LevelChoice>,
-    /// The strength the levels file preselects.
-    pub default_level: Option<String>,
+    /// The strength the levels file offers a player who has not picked one.
+    pub first_level: Option<String>,
     /// The offered map that `maps/skirmish.ron` preselects, relative to the assets root.
     pub default_map: Option<PathBuf>,
 }
@@ -205,20 +207,21 @@ impl SkirmishContent {
 
     fn discover_levels(&mut self, assets_root: &Path) {
         let read = LevelSet::load(assets_root).and_then(|set| {
-            let default = set.get(None)?.slug.clone();
-            Ok((set, default))
+            let first = set.first_game()?.slug.clone();
+            Ok((set, first))
         });
         match read {
-            Ok((set, default)) => {
+            Ok((set, first)) => {
                 self.levels = set
                     .levels()
                     .iter()
                     .map(|level| LevelChoice {
                         slug: level.slug.clone(),
                         label: level.display_name.clone(),
+                        description: level.description.clone(),
                     })
                     .collect();
-                self.default_level = Some(default);
+                self.first_level = Some(first);
             }
             Err(error) => self.problems.push(format!("{LEVELS_FILE}: {error}")),
         }
@@ -385,7 +388,7 @@ mod tests {
         assert!(content
             .levels
             .iter()
-            .any(|level| Some(&level.slug) == content.default_level.as_ref()));
+            .any(|level| Some(&level.slug) == content.first_level.as_ref()));
         let preselected = content.default_map.ok_or("a preselected map")?;
         assert!(content.maps.iter().any(|map| map.path == preselected));
         Ok(())
@@ -540,7 +543,7 @@ mod tests {
         let root = tempfile::tempdir()?;
         let content = SkirmishContent::discover(root.path(), &shipped_catalog()?);
         assert!(content.factions.is_empty() && content.maps.is_empty());
-        assert!(content.levels.is_empty() && content.default_level.is_none());
+        assert!(content.levels.is_empty() && content.first_level.is_none());
         assert_eq!(content.problems.len(), 3, "{:?}", content.problems);
         Ok(())
     }

@@ -757,8 +757,9 @@ pub struct AlertInputs<'w> {
 /// killed by its first hit still alerts. The queue is drained on every frame, so it never grows
 /// while no viewer or style is present. The structure alerts of the frame's ticks
 /// ([`BattleSession::structure_alerts`]) that reach the viewer each add a completion alert and a
-/// feed line naming the structure (plan `2026-12-09-nydus-network` D-11, Amendment 1). A new
-/// session starts an empty log.
+/// feed line naming the structure (plan `2026-12-09-nydus-network` D-11, Amendment 1). A
+/// building order of the viewer's that the frame's ticks ended without a building marks its site.
+/// A new session starts an empty log.
 pub fn collect_alerts(
     mut inputs: AlertInputs<'_>,
     mut log: ResMut<'_, alerts::AlertLog>,
@@ -812,8 +813,43 @@ pub fn collect_alerts(
             );
         }
     }
+    if let (Some(style), Some(viewer)) = (style, viewer) {
+        record_dropped_builds(&inputs.session, &mut log, (style, viewer), tick);
+    }
     if let Some(style) = style {
         log.prune(style, tick);
+    }
+}
+
+/// Marks on the minimap the site of each building order of `viewer`'s that the frame's ticks
+/// ended without a building. The feed says why.
+fn record_dropped_builds(
+    session: &BattleSession,
+    log: &mut alerts::AlertLog,
+    (style, viewer): (&MinimapStyle, PlayerId),
+    tick: u32,
+) {
+    let Some(world) = session.world() else {
+        return;
+    };
+    for event in session.task_events.iter().filter(|e| e.owner == viewer) {
+        let Some(site) = event.build else {
+            continue;
+        };
+        let centre = world
+            .catalog
+            .get(site.structure)
+            .ok()
+            .and_then(|structure| {
+                crate::battle_input::command_mode::site_center(
+                    world,
+                    structure,
+                    (site.cell_x, site.cell_y),
+                )
+            });
+        if let Some(centre) = centre {
+            log.record_dropped_build(&style.alerts, Vec2::new(centre.x, centre.z), tick);
+        }
     }
 }
 

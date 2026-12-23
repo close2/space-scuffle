@@ -22,6 +22,7 @@
 //! - `visibility.len() == map_width * map_height`, in row-major order.
 
 use crate::autocast::AutocastMask;
+use crate::commands::UnitOrder;
 use crate::enums::VisibilityState;
 use crate::ids::{EntityId, FactionId, PlayerId, ResourceNodeId, Tick, UnitTypeId};
 use crate::power::PowerNetworkId;
@@ -134,6 +135,12 @@ pub struct PlayerView {
     /// order paths keeps its serialized bytes.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub order_paths: Vec<OrderPathView>,
+    /// The buildings the viewer's own units are ordered to build and have not begun, front of
+    /// each queue first, sorted by entity ID: the client marks each site until its foundation is
+    /// laid or its order ends. Never holds another player's units. Skipped when empty, so a
+    /// record without building orders keeps its serialized bytes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub planned_sites: Vec<PlannedSiteView>,
     /// The viewer's living, completed units outside any carrier whose archetype has a creep
     /// generation switch, by entity ID (plan `2026-12-02-creep` WP6): the card's Generate Creep
     /// entry reads them. Never holds another player's. Skipped when empty, so a record without
@@ -251,6 +258,45 @@ pub struct HealingView {
     pub target: EntityId,
 }
 
+/// Where a building order raises its building, and what it raises.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BuildSite {
+    /// The structure ordered.
+    pub structure: UnitTypeId,
+    /// Minimum corner of its footprint, x, in grid cells.
+    pub cell_x: u32,
+    /// Minimum corner of its footprint, y, in grid cells.
+    pub cell_y: u32,
+}
+
+impl BuildSite {
+    /// The building `order` raises, if it is a building order.
+    #[must_use]
+    pub const fn of_order(order: &UnitOrder) -> Option<Self> {
+        match *order {
+            UnitOrder::Build {
+                structure_type,
+                cell_x,
+                cell_y,
+            } => Some(Self {
+                structure: structure_type,
+                cell_x,
+                cell_y,
+            }),
+            _ => None,
+        }
+    }
+}
+
+/// One building order of the viewer's unit whose foundation is not laid yet.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlannedSiteView {
+    /// The builder holding the order.
+    pub entity: EntityId,
+    /// What it is to build, and where.
+    pub site: BuildSite,
+}
+
 /// One of the viewer's units forming after a merge (plan `2026-12-15-hellbat-archon-battlecruiser`
 /// D-5; 5.0.14 `CAbilMerge` `Info` `Time`). Ticks are simulation ticks (25 per second), rounded
 /// up from the exact counters; the client derives the share done.
@@ -350,6 +396,7 @@ impl PlayerView {
         self.hangars.clear();
         self.remembered_structures.clear();
         self.order_paths.clear();
+        self.planned_sites.clear();
         self.creep_generation.clear();
         self.creep.clear();
         self.creep_revision = 0;
@@ -1132,6 +1179,14 @@ mod tests {
                 entity: EntityId(40),
                 seen: Tick(70),
                 bubble: still_image(EntityId(40)),
+            }],
+            planned_sites: vec![PlannedSiteView {
+                entity: EntityId(7),
+                site: BuildSite {
+                    structure: UnitTypeId(2),
+                    cell_x: 10,
+                    cell_y: 4,
+                },
             }],
             order_paths: vec![
                 OrderPathView {

@@ -1,6 +1,8 @@
 // How well a computer opponent plays any of the scripts beside this file (plan
 // docs/plans/2026-12-21-scripted-opponent.md). A scenario's `opponents` entry may name a level by
 // its slug, as in `level: Some("hard")`; without one it plays at `default`. Weakest first.
+// The match setup screen preselects `first_game` for a player who has not picked a level, and shows
+// the `description` of the picked one.
 //
 // A level only withholds; none gives resources or sight. Percentages are of what the script says:
 // `workers_percent` of the workers it wants and its bases can employ (`workers_percent_of` for single
@@ -9,12 +11,14 @@
 // the army answers an enemy that comes into sight, `first_wave_tick` before any wave leaves (25
 // ticks a second). `army_supply` and `bases` are the most it trains and holds at once.
 (
-    format_version: 1,
+    format_version: 2,
     default: "normal",
+    first_game: "easy",
     levels: [
         (
             slug: "easy",
             display_name: "Easy",
+            description: "Meant for your first game: one base and a small, late army.",
             workers_percent: 50,
             decision_percent: 250,
             reaction_ticks: 60,
@@ -26,6 +30,7 @@
         (
             slug: "normal",
             display_name: "Normal",
+            description: "Attacks from about 6:30. Expects a steady economy and army.",
             workers_percent: 80,
             decision_percent: 125,
             reaction_ticks: 40,
@@ -37,6 +42,7 @@
         (
             slug: "hard",
             display_name: "Hard",
+            description: "Plays its script in full, holding nothing back.",
             workers_percent: 100,
             decision_percent: 100,
             reaction_ticks: 0,

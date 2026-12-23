@@ -465,6 +465,17 @@ pub fn write_game_reason(output: &mut String, error: &GameCommandError) {
     output.push_str(reason);
 }
 
+/// Appends that the building order for `name` ended without a building, and why `kind` says so.
+pub fn write_dropped_build(output: &mut String, name: &str, kind: &TaskEventKind) {
+    let _ = write!(output, "{name} not built: ");
+    match kind {
+        TaskEventKind::BuildAbandoned(rejection) => write_build_rejection(output, rejection),
+        TaskEventKind::SiteObstructed => output.push_str("the site stayed blocked"),
+        TaskEventKind::Unreachable => output.push_str("the builder could not reach the site"),
+        other => write_task_event(output, other),
+    }
+}
+
 /// Appends how a unit's task ended, or which milestone it reached.
 pub fn write_task_event(output: &mut String, kind: &TaskEventKind) {
     let text = match kind {

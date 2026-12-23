@@ -71,6 +71,8 @@ pub struct CleanroomRules {
     give_way_chain: u16,
     give_way_ticks: u16,
     give_way_rest_ticks: u16,
+    give_way_ahead_ticks: u16,
+    give_way_quiet_ticks: u16,
 }
 
 /// The section as the file writes it; widths wider than the stored ones so that an out-of-range
@@ -100,8 +102,8 @@ pub struct CleanroomRulesFile {
     /// [`MAX_ANCHORED_SLIDE_MILLI_PER_TICK`] (one fine-grid cell). `StarCraft` II 5.0.14 states the
     /// distance (`SeparationRadius`) but no rate; the rate is a recorded, unsourced value.
     pub air_idle_spread_milli_per_tick: u32,
-    /// An idle unit in a moving friend's way steps aside: the sideways part of its step, in
-    /// permille of the friend's speed. 1 to 1000.
+    /// An idle unit in a moving friend's way steps aside, at this many permille of the friend's
+    /// speed. 1 to 1000.
     pub give_way_side_permille: u32,
     /// How many idle units deep the step is handed on through a packed block. 1 to
     /// [`MAX_GIVE_WAY_CHAIN`].
@@ -110,6 +112,12 @@ pub struct CleanroomRulesFile {
     pub give_way_ticks: u32,
     /// Ticks it then refuses, and moving friends go round it. 1 to [`MAX_GIVE_WAY_TICKS`].
     pub give_way_rest_ticks: u32,
+    /// Ticks of giving way in which it also goes ahead of a friend that touches it; later it only
+    /// steps sideways. 1 to [`MAX_GIVE_WAY_TICKS`].
+    pub give_way_ahead_ticks: u32,
+    /// Ticks without anyone asking it for room before it walks back to its place. 1 to
+    /// [`MAX_GIVE_WAY_TICKS`].
+    pub give_way_quiet_ticks: u32,
 }
 
 impl CleanroomRules {
@@ -125,10 +133,12 @@ impl CleanroomRules {
         retarget_period_ticks: 8,
         retarget_margin_milli: 500,
         air_idle_spread_milli_per_tick: 100,
-        give_way_side_permille: 300,
+        give_way_side_permille: 1000,
         give_way_chain: 3,
         give_way_ticks: 25,
         give_way_rest_ticks: 50,
+        give_way_ahead_ticks: 8,
+        give_way_quiet_ticks: 50,
     };
 
     /// Validates the section as written.
@@ -203,20 +213,16 @@ impl CleanroomRules {
             "give_way_chain",
             "must be from 1 to 8 units",
         )?;
-        let give_way_ticks = bounded(
-            file.give_way_ticks,
-            1,
-            MAX_GIVE_WAY_TICKS,
-            "give_way_ticks",
-            "must be from 1 to 250 ticks",
-        )?;
-        let give_way_rest_ticks = bounded(
-            file.give_way_rest_ticks,
-            1,
-            MAX_GIVE_WAY_TICKS,
-            "give_way_rest_ticks",
-            "must be from 1 to 250 ticks",
-        )?;
+        let give_way_time = |ticks, field| {
+            let reason = "must be from 1 to 250 ticks";
+            bounded(ticks, 1, MAX_GIVE_WAY_TICKS, field, reason)
+        };
+        let give_way_ticks = give_way_time(file.give_way_ticks, "give_way_ticks")?;
+        let give_way_rest_ticks = give_way_time(file.give_way_rest_ticks, "give_way_rest_ticks")?;
+        let give_way_ahead_ticks =
+            give_way_time(file.give_way_ahead_ticks, "give_way_ahead_ticks")?;
+        let give_way_quiet_ticks =
+            give_way_time(file.give_way_quiet_ticks, "give_way_quiet_ticks")?;
         Ok(Self {
             moving_overlap_permille,
             anchored_slide_mobility_permille,
@@ -229,6 +235,8 @@ impl CleanroomRules {
             give_way_chain,
             give_way_ticks,
             give_way_rest_ticks,
+            give_way_ahead_ticks,
+            give_way_quiet_ticks,
         })
     }
 
@@ -274,8 +282,8 @@ impl CleanroomRules {
         milli_to_units(self.air_idle_spread_milli_per_tick)
     }
 
-    /// The sideways part of the step an idle unit takes out of a moving friend's way, as a
-    /// fraction of that friend's speed.
+    /// How fast an idle unit steps out of a moving friend's way, as a fraction of that friend's
+    /// speed.
     #[must_use]
     pub fn give_way_side(self) -> SimScalar {
         milli_to_units(self.give_way_side_permille)
@@ -297,6 +305,18 @@ impl CleanroomRules {
     #[must_use]
     pub const fn give_way_rest_ticks(self) -> u16 {
         self.give_way_rest_ticks
+    }
+
+    /// Ticks of giving way in which an idle unit also goes ahead of a friend that touches it.
+    #[must_use]
+    pub const fn give_way_ahead_ticks(self) -> u16 {
+        self.give_way_ahead_ticks
+    }
+
+    /// Ticks without anyone asking it for room before it walks back.
+    #[must_use]
+    pub const fn give_way_quiet_ticks(self) -> u16 {
+        self.give_way_quiet_ticks
     }
 }
 
@@ -340,10 +360,12 @@ mod tests {
             retarget_period_ticks: 8,
             retarget_margin_milli: 500,
             air_idle_spread_milli_per_tick: 100,
-            give_way_side_permille: 300,
+            give_way_side_permille: 1000,
             give_way_chain: 3,
             give_way_ticks: 25,
             give_way_rest_ticks: 50,
+            give_way_ahead_ticks: 8,
+            give_way_quiet_ticks: 50,
         }
     }
 
@@ -386,13 +408,19 @@ mod tests {
     #[test]
     fn the_give_way_values_refuse_zero_and_one_past_their_bound() {
         type Set = fn(&mut CleanroomRulesFile, u32);
-        let fields: [(&str, u32, Set); 4] = [
+        let fields: [(&str, u32, Set); 6] = [
             ("give_way_side_permille", 1000, |f, v| {
                 f.give_way_side_permille = v;
             }),
             ("give_way_chain", 8, |f, v| f.give_way_chain = v),
             ("give_way_ticks", 250, |f, v| f.give_way_ticks = v),
             ("give_way_rest_ticks", 250, |f, v| f.give_way_rest_ticks = v),
+            ("give_way_ahead_ticks", 250, |f, v| {
+                f.give_way_ahead_ticks = v;
+            }),
+            ("give_way_quiet_ticks", 250, |f, v| {
+                f.give_way_quiet_ticks = v;
+            }),
         ];
         for (named, most, set) in fields {
             for refused in [0, most + 1] {
@@ -428,6 +456,8 @@ mod tests {
             give_way_chain: 8,
             give_way_ticks: 250,
             give_way_rest_ticks: 250,
+            give_way_ahead_ticks: 250,
+            give_way_quiet_ticks: 250,
         };
         CleanroomRules::from_file(edges)?;
         let zeros = CleanroomRulesFile {
@@ -442,6 +472,8 @@ mod tests {
             give_way_chain: 1,
             give_way_ticks: 1,
             give_way_rest_ticks: 1,
+            give_way_ahead_ticks: 1,
+            give_way_quiet_ticks: 1,
         };
         assert_eq!(
             CleanroomRules::from_file(zeros)?.anchored_slide_per_tick(),

@@ -22,8 +22,8 @@ use bevy::prelude::*;
 use sim_core::SimWorld;
 use sim_types::snapshot::{BubbleRenderInstance, PlayerStatusView};
 use sim_types::{
-    AnimState, CarrierView, EntityId, HangarView, LarvaSpawnerView, PlayerId, PlayerView,
-    QueuedItem, Tick, UnitMorphView, UnitTypeId,
+    AnimState, CarrierView, EntityId, HangarView, LarvaSpawnerView, MatchResult, PlayerId,
+    PlayerView, QueuedItem, Tick, UnitMorphView, UnitTypeId,
 };
 
 use super::catalog::CommandCatalog;
@@ -165,6 +165,9 @@ pub struct HudModel {
     pub resource_line: String,
     /// The viewer's workers with nothing to do.
     pub idle_workers: IdleWorkers,
+    /// The tick the match ended on, once the presented snapshot shows a verdict. The clock
+    /// stands there.
+    pub verdict_tick: Option<Tick>,
     /// Cached match clock, rewritten only when its seconds change.
     pub clock_line: String,
     /// Cached members line of the focused hangar unit (plan
@@ -269,6 +272,7 @@ impl HudModel {
             buffer!("hud.view.overclock_ready", view.overclock_ready),
             buffer!("hud.view.visible_nodes", view.visible_nodes),
             buffer!("hud.view.order_paths", view.order_paths),
+            buffer!("hud.view.planned_sites", view.planned_sites),
             buffer!("hud.view.creep_generation", view.creep_generation),
             buffer!("hud.view.creep", view.creep),
             buffer!("hud.view.power_fields", view.power_fields),
@@ -329,7 +333,7 @@ impl HudModel {
                 sep = RESOURCE_SEPARATOR,
             );
         }
-        let seconds = clock_seconds(self.view.tick);
+        let seconds = clock_seconds(self.verdict_tick.unwrap_or(self.view.tick));
         if self.shown_seconds != Some(seconds) {
             self.shown_seconds = Some(seconds);
             self.clock_line.clear();
@@ -777,6 +781,10 @@ pub fn refresh_hud_model(
             &world.map,
         );
         model.orders_open = orders_open(world);
+        model.verdict_tick = match session.frames.presented().match_result {
+            MatchResult::InProgress => None,
+            MatchResult::Victory { tick, .. } | MatchResult::Draw { tick } => Some(tick),
+        };
         model.written = written;
         model.rewrite_lines();
         model.idle_workers.refresh(world, viewer, &model.catalog);

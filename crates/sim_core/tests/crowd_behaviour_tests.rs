@@ -619,8 +619,9 @@ fn a_block_that_made_way_stands_again_near_where_it_was() -> TestResult {
     let moved = friends.iter().filter(|f| f.moved > SimScalar::ZERO);
     assert!(moved.count() >= 4, "{friends:?}");
     for friend in friends {
-        assert!(friend.moved <= SimScalar::from_i32(3), "{friend:?}");
-        assert!(friend.turns <= 1 && !friend.late, "{friend:?}");
+        // Aside and back is one turn; one that both neighbours crowd takes a few.
+        assert!(friend.moved <= s_frac(1, 5), "{friend:?}");
+        assert!(friend.turns <= 4 && !friend.late, "{friend:?}");
         if (friend.cell.1 - 31).abs() >= 4 {
             assert_eq!(
                 friend.moved,
@@ -632,14 +633,114 @@ fn a_block_that_made_way_stands_again_near_where_it_was() -> TestResult {
     Ok(())
 }
 
-/// Movers abreast cannot carry an idle friend along: it gives way for about a second at most,
-/// then stands and lets them go round it.
+/// Movers abreast cannot carry an idle friend along: it gives way for about its width at most,
+/// then stands, lets them go round it and walks back.
 #[test]
 fn a_row_of_movers_does_not_carry_an_idle_friend_along() -> TestResult {
     let row: Vec<(i32, i32)> = (29..=33).map(|y| (16, y)).collect();
     for friend in walk_through_a_block(&row, std::iter::once((24, 31)))? {
-        assert!(friend.moved <= SimScalar::from_i32(5), "{friend:?}");
+        assert!(friend.moved <= s_frac(1, 5), "{friend:?}");
         assert!(friend.turns <= 2 && !friend.late, "{friend:?}");
+    }
+    Ok(())
+}
+
+/// A player sends the rear 8 of 30 idle units past the other 22: the block parts, closes again and
+/// stands about where it stood, and the eight get through at a walk.
+#[test]
+fn a_block_stands_where_it_stood_after_part_of_it_walked_through() -> TestResult {
+    let mut world = flat_world(80, 0x506_0003)?;
+    let unit = find_ground_ranged(&world)?;
+    let apart = world.catalog.get(unit)?.collision_radius * SimScalar::from_i32(2) + s_frac(1, 50);
+    let mut block = Vec::new();
+    for k in 0..30 {
+        let cell = SimVec2::new(SimScalar::from_i32(k / 6), SimScalar::from_i32(k % 6));
+        let place = pt(20, 40) + SimVec2::new(cell.x * apart, cell.y * apart);
+        block.push((world.spawn_unit(unit, P0, place)?, place));
+    }
+    let stay = block.split_off(8);
+    let go: Vec<EntityId> = block.iter().map(|&(id, _)| id).collect();
+    let target = pt(45, 42);
+    issue_cmd(&mut world, P0, go.clone(), UnitOrder::Move { target });
+    // 25 world units at 0.126 per tick take 198 ticks; the block costs them about two seconds.
+    step_clean(&mut world, 250);
+    for id in &go {
+        assert!(world.entities[id].is_idle(), "{id:?} is still on its way");
+    }
+    step_clean(&mut world, 250);
+    let mut moved: Vec<SimScalar> = stay
+        .iter()
+        .map(|&(id, place)| dist_or_max(world.entities[&id].position, place))
+        .collect();
+    moved.sort_unstable();
+    assert!(moved[moved.len() / 2] <= SimScalar::HALF, "{moved:?}");
+    assert!(moved[moved.len() - 1] <= s_frac(3, 2), "{moved:?}");
+    for (id, _) in stay {
+        assert_eq!(world.entities[&id].velocity, SimVec2::ZERO, "{id:?}");
+    }
+    Ok(())
+}
+
+/// Units sent into the middle of a packed idle block take places the others want back: the
+/// pushing this starts ends, and the block is only as much wider as its guests need.
+#[test]
+fn a_block_that_takes_in_guests_comes_to_rest() -> TestResult {
+    let mut world = flat_world(64, 0x506_0005)?;
+    let unit = find_ground_ranged(&world)?;
+    let apart = world.catalog.get(unit)?.collision_radius * SimScalar::from_i32(2) + s_frac(1, 50);
+    let mut block = Vec::new();
+    for k in 0..36 {
+        let cell = SimVec2::new(SimScalar::from_i32(k / 6), SimScalar::from_i32(k % 6));
+        let place = pt(30, 30) + SimVec2::new(cell.x * apart, cell.y * apart);
+        block.push((world.spawn_unit(unit, P0, place)?, place));
+    }
+    let mut guests = Vec::new();
+    for y in 28..36 {
+        guests.push(world.spawn_unit(unit, P0, pt(18, y))?);
+    }
+    let target = pt(32, 32);
+    issue_cmd(&mut world, P0, guests, UnitOrder::Move { target });
+    step_clean(&mut world, 800);
+    let before: Vec<SimVec2> = world.entities.values().map(|e| e.position).collect();
+    step_clean(&mut world, 25);
+    let after: Vec<SimVec2> = world.entities.values().map(|e| e.position).collect();
+    assert_eq!(before, after, "somebody still pushes");
+    for (id, place) in block {
+        let moved = dist_or_max(world.entities[&id].position, place);
+        assert!(moved <= SimScalar::from_i32(2), "{id:?}: {moved:?}");
+    }
+    Ok(())
+}
+
+/// An idle friend in a mover's way steps to the side, not along with it, goes back once the mover
+/// is through, and an order given meanwhile is obeyed instead.
+#[test]
+fn an_idle_friend_steps_sideways_and_goes_back_unless_ordered() -> TestResult {
+    for ordered in [false, true] {
+        let mut world = flat_world(64, 0x506_0004)?;
+        let unit = find_ground_ranged(&world)?;
+        let place = pt(30, 30);
+        let friend = world.spawn_unit(unit, P0, place)?;
+        let mover = world.spawn_unit(unit, P0, pt(22, 30))?;
+        let target = pt(45, 30);
+        issue_cmd(&mut world, P0, vec![mover], UnitOrder::Move { target });
+        let mut aside = SimScalar::ZERO;
+        while world.entities[&mover].position.x < SimScalar::from_i32(31) {
+            step_clean(&mut world, 1);
+            let off = world.entities[&friend].position - place;
+            assert!(off.x.abs() <= s_frac(1, 5), "carried along: {off:?}");
+            aside = aside.max(off.y.abs());
+        }
+        assert!(aside >= SimScalar::HALF, "it made room: {aside:?}");
+        let end = if ordered {
+            issue_cmd(&mut world, P0, vec![friend], UnitOrder::HoldPosition);
+            world.entities[&friend].position
+        } else {
+            place
+        };
+        step_clean(&mut world, 150);
+        let left = dist_or_max(world.entities[&friend].position, end);
+        assert!(left <= s_frac(1, 20), "ordered {ordered}: {left:?}");
     }
     Ok(())
 }

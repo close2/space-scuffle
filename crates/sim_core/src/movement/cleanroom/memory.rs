@@ -133,13 +133,21 @@ pub struct Standing {
 }
 
 /// How long an idle unit has been giving way to moving friends (`super::give_way`): it steps
-/// aside for a bounded time, then refuses for a while, so nothing walks it across the map.
+/// aside for a bounded time and way, then refuses for a while, so nothing walks it across the map,
+/// and in the end walks back to where it stood.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct GiveWay {
     /// Ticks it gave way, less one for each tick since in which it did not.
     pub given: u16,
     /// Ticks left in which it refuses to give way; 0 when it gives way.
     pub refusing: u16,
+    /// Where it stood before it first gave way, world units: it walks back there once the way is
+    /// clear. `None` while it has nowhere to go back to.
+    pub post: Option<SimVec2>,
+    /// Ticks since it last gave way, while it has a post.
+    pub quiet: u16,
+    /// Ticks in which others held it up on its way back or it squeezed past them.
+    pub stuck: u16,
 }
 
 /// The clean-room state a unit carries between ticks; hashed (since schema 98).

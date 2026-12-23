@@ -18,7 +18,8 @@
 //!                      refresh_command_card, refresh_queue_panel, refresh_result_screen,
 //!                      refresh_match_notices;
 //!                      sync_attack_snapshots after refresh_battle_fog
-//! Present              update_placement_preview, update_power_rings, update_zone_rings
+//! Present              update_placement_preview, update_planned_sites, update_power_rings,
+//!                      update_zone_rings
 //! ```
 //! `apply_battle_fog` alone also runs under `Sandbox`, where there is no fog, because a housed
 //! unit is hidden for every viewer (plan `2026-11-24-hidden-harvesters` Amendment 2, B-357).
@@ -49,6 +50,7 @@ pub mod match_notices;
 pub mod model;
 pub mod panels;
 pub mod placement;
+pub mod planned_sites;
 pub mod power_rings;
 pub mod queue;
 pub mod result;
@@ -86,6 +88,10 @@ pub struct HudGeometry {
     pub card_column: Option<egui::Rect>,
     /// The message feed floating above the command panel.
     pub feed: Option<egui::Rect>,
+    /// The framed block of dropped building orders, within `feed`.
+    pub dropped: Option<egui::Rect>,
+    /// The sign of a paused match.
+    pub paused: Option<egui::Rect>,
     /// The pause button of the resource bar.
     pub pause: Option<egui::Rect>,
     /// The button lowering the simulation speed.
@@ -189,6 +195,7 @@ impl Plugin for BattleHudPlugin {
             .init_resource::<HudLayout>()
             .init_resource::<model::HudModel>()
             .init_resource::<feed::BattleFeed>()
+            .init_resource::<planned_sites::PlannedSiteMarkers>()
             .init_resource::<card::CommandCard>()
             .init_resource::<queue::QueuePanel>()
             .init_resource::<actions::HudIntent>()
@@ -235,6 +242,7 @@ impl Plugin for BattleHudPlugin {
                         .after(crate::fog_of_war::refresh_fog_field)
                         .in_set(BattleSet::PreparePresentation),
                     placement::update_placement_preview.in_set(BattleSet::Present),
+                    planned_sites::update_planned_sites.in_set(BattleSet::Present),
                     power_rings::update_power_rings.in_set(BattleSet::Present),
                     zone_rings::update_zone_rings.in_set(BattleSet::Present),
                 )
