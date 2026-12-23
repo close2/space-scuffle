@@ -16,7 +16,7 @@
 
 use sim_types::{AttributeFlags, CollisionClass, EntityId, SimScalar, SimVec2};
 
-use super::barrier::{crosses, BarredBody, Barrier};
+use super::barrier::{crosses, may_cross, BarredBody, Barrier};
 use super::contact::ContactBody;
 use super::memory::CleanroomMode;
 use super::snapshot::SnapshotBody;
@@ -109,6 +109,27 @@ impl Barred {
         };
         let ahead = from + direction * WAY_AHEAD.min((goal - from).length());
         crosses(&self.barriers, &body, from, goal) || crosses(&self.barriers, &body, from, ahead)
+    }
+
+    /// Whether `unit`, of body radius `radius` at `from`, may be waiting for a barrier to end: its
+    /// way to `goal`, `left` world units long along its route, can lead through one that stops it
+    /// ([`may_cross`]). This holds for the unit at the barrier and for every unit queued behind
+    /// it on the same way, however the way bends.
+    pub(super) fn on_the_way(
+        &self,
+        (unit, radius): (EntityId, SimScalar),
+        from: SimVec2,
+        goal: SimVec2,
+        left: SimScalar,
+    ) -> bool {
+        self.attributes_of(unit).is_some_and(|attributes| {
+            let body = BarredBody {
+                id: unit.0,
+                radius,
+                attributes,
+            };
+            may_cross(&self.barriers, &body, from, goal, left)
+        })
     }
 }
 
