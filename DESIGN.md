@@ -113,7 +113,10 @@ cannot break the tool that selects its tests.
 - **`lockstep`** — one match on two machines. It decides which player commands belong to which tick, carries them over
   unreliable datagrams (`UdpLink`, or any other carrier), adapts the input delay, and compares the two worlds' checksums
   tick by tick. It holds no world and reads no clock: the caller runs the ticks and says how much time passed. The client's
-  `net_match` module owns a session and its carrier and lets the battle's tick driver run from it (plan [`2026-12-22-lockstep-multiplayer`](docs/plans/2026-12-22-lockstep-multiplayer.md)).
+  `net_match` module owns a session and its carrier and lets the battle's tick driver run from it. The client also takes
+  from it the content identity two machines compare (`content_identity`) and the encoding of the command log it writes on
+  a desync (`command_log`; the `replay_log` example runs such a file again) (plan
+  [`2026-12-22-lockstep-multiplayer`](docs/plans/2026-12-22-lockstep-multiplayer.md)).
 - **`asset_baker`** — generates Veo clips within a total-spend budget, turns them into flipbook atlases (ffmpeg only
   decodes; colour conversion, frame selection, crop and scale are integer Rust, the same bytes on every host), bakes
   terrain textures, and audits media. It reads the unit catalog from `sim_core` to know which archetypes

@@ -55,6 +55,8 @@ serde.workspace = true
 image.workspace = true
 bytemuck = { version = "1.25", features = ["derive"] }
 thiserror.workspace = true
+# The integrity trailer of a match's command log (`src/command_log.rs`).
+xxhash-rust.workspace = true
 # Pure-Rust math with the same bits on every target, for the smog presentation (Q0014,
 # `src/smog/math.rs`). Already locked through bevy's dependencies; nothing new is downloaded.
 libm = "0.2.16"

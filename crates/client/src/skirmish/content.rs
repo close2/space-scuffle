@@ -40,13 +40,13 @@ use crate::media_working_set::loadout_factions;
 pub const SKIRMISH_PLAYERS: usize = 2;
 
 /// Directory of the maps, relative to the assets root.
-const MAPS_DIRECTORY: &str = "maps";
+pub(crate) const MAPS_DIRECTORY: &str = "maps";
 
 /// Ending of a map's file name. Its decoration sidecar ends differently.
-const MAP_SUFFIX: &str = ".scmap.ron";
+pub(crate) const MAP_SUFFIX: &str = ".scmap.ron";
 
 /// The start loadouts, relative to the assets root.
-const LOADOUTS_FILE: &str = "catalog/start_loadouts.ron";
+pub(crate) const LOADOUTS_FILE: &str = "catalog/start_loadouts.ron";
 
 /// Which map the screen preselects, relative to the assets root.
 const PREFERENCE_FILE: &str = "maps/skirmish.ron";
