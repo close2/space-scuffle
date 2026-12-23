@@ -30,9 +30,11 @@
 //!    priority) is in scan range; once the target is lost or out of reach, the unit takes the
 //!    best candidate by the whole key; among equals, the archetype's tie-break decides (closest,
 //!    least turning, or closest to the previous target).
-//!    An automatic chase of a target out of reach is steadier
-//!    ([`SimWorld::keeps_chase`]): a melee chase keeps its target, whose place on the ring its
-//!    movement chooses, and any other re-picks on its retarget clock.
+//!    An automatic chase of a target out of reach is steadier ([`SimWorld::keeps_chase`]): a
+//!    melee chase keeps its target, whose place on the ring its movement chooses; any other gives
+//!    way at once to a best candidate of equal rank that is in reach, and to one out of reach only
+//!    on its retarget clock and only when that one is clearly nearer. Reach does not overrule the
+//!    tie-break.
 //! 4. Damage from a unit's own side never causes retaliation, flight or alerts.
 //! 5. Scan range, like weapon reach, is measured between the two units' edges: the centre
 //!    distance minus both collision radii (`StarCraft` II `MinScanRange`, Q0057). A weapon
@@ -63,6 +65,7 @@ use sim_types::{
     AllowedMovement, AttackOrigin, AutocastKey, EntityId, FollowKind, PerPlayer, PlayerId,
     SimAngle, SimScalar, SimVec2, Tick, UnitOrder, VisibilityState,
 };
+use std::cmp::Ordering;
 use std::collections::BTreeMap;
 
 /// Radius within which a unit under attack calls allies for help, squared, in world units
@@ -1179,9 +1182,15 @@ impl SimWorld {
     /// switches to a candidate of a higher rank at once, unless its engagement field gave it a place
     /// round the held target; otherwise a unit whose weapon against the
     /// target is a melee weapon keeps it (its engagement field chooses its target in the movement
-    /// phase), and any other unit switches only on a tick its retarget clock is due
-    /// (`CleanroomMemory::retarget_ticks` 0) and only to a candidate whose edge is at least the
-    /// rules' `retarget_margin` nearer (centre to edge, as the prototype measures).
+    /// phase). Any other unit never leaves it for a lower rank, even when the held target is beyond
+    /// the scan; leaves it at once for an equal `best` the unit can strike from where it stands
+    /// (`StarCraft` II re-sorts when a target enters weapon range); and leaves it for an equal
+    /// out of reach only on a tick its retarget clock is due
+    /// (`CleanroomMemory::retarget_ticks` 0) and only when that one's edge is at least the
+    /// rules' `retarget_margin` nearer (centre to edge, as the prototype measures), so that it does
+    /// not turn about between two enemies.
+    ///
+    /// `held` is the held target's key when the scan found it.
     fn keeps_chase(
         &self,
         entity: &Entity,
@@ -1228,7 +1237,20 @@ impl SimWorld {
         if too_near || entity.stands_fast() {
             return false;
         }
-        if weapon.is_some_and(|weapon| weapon.melee) || entity.cleanroom.retarget_ticks != 0 {
+        if weapon.is_some_and(|weapon| weapon.melee) {
+            return true;
+        }
+        let Some(candidate) = self.entities.get(&best.entity_id) else {
+            return true;
+        };
+        let rank = |other: &Entity| self.acquisition_rank(entity, arch, other);
+        match rank(candidate).cmp(&rank(target)) {
+            Ordering::Less => return true,
+            Ordering::Greater => return placed,
+            Ordering::Equal if self.reaches_from_here(entity, arch, candidate) => return false,
+            Ordering::Equal => {}
+        }
+        if entity.cleanroom.retarget_ticks != 0 {
             return true;
         }
         let edge = |other: &Entity| {
@@ -1237,9 +1259,6 @@ impl SimWorld {
                 .get(other.unit_type_id)
                 .map_or(SimScalar::ZERO, |a| a.collision_radius);
             (other.position - entity.position).length() - radius
-        };
-        let Some(candidate) = self.entities.get(&best.entity_id) else {
-            return true;
         };
         let margin = self.catalog.movement_rules().cleanroom().retarget_margin();
         edge(candidate) + margin > edge(target)
