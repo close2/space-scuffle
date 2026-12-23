@@ -11,7 +11,10 @@
 //!   and the choke's friendly overlaps above 0.2 do not (prototype: head-on stuck/1k 5.9 → 13.2,
 //!   choke ovBig 20 → 0).
 //! - **T-A2** anchored slide mobility and cap 0 (prototype `rigidAnchored`): surround's friendly
-//!   overlaps above 0.2 rise (prototype 12 → 64).
+//!   overlaps above 0.2 rise (prototype 12 → 64). It held (23 → 106) while units on their way to
+//!   a waiting place shouldered through waiting friends; since they stop behind them there is
+//!   next to nothing to slide away from (4 → 0), so the ablated arm is recorded and the shipped
+//!   one asserted not to exceed the prototype's 12.
 //! - **T-A3** `look_ahead_milli` 1500 and 6000 (prototype `look1_5`/`look6`, firing stuck/1k
 //!   6.0 → 11.5 / 7.9): re-registered by WP-C8a once the intent layer owned firing (Amendment 24
 //!   (e)). **T-A3a**: at 1500 firing stalls rose (run once: 4.95 → 8.39), asserted until B-441
@@ -114,7 +117,7 @@ fn t_a1_no_moving_overlap_raises_head_on_stalls_and_no_choke_overlap() -> TestRe
 }
 
 #[test]
-fn t_a2_rigid_anchored_attackers_raise_surround_overlaps() -> TestResult {
+fn t_a2_surround_overlaps_stay_few() -> TestResult {
     let names = ["surround", "firing"];
     let base = families(SHIPPED, &names)?;
     let ablated = families(
@@ -131,7 +134,7 @@ fn t_a2_rigid_anchored_attackers_raise_surround_overlaps() -> TestResult {
         "T-A2: surround ovBig {} -> {}; firing flips {} -> {}",
         sur_base.ov_big, sur_ablated.ov_big, fire_base.flips, fire_ablated.flips
     );
-    assert!(sur_ablated.ov_big > sur_base.ov_big);
+    assert!(sur_base.ov_big <= 12, "{}", sur_base.ov_big);
     Ok(())
 }
 
