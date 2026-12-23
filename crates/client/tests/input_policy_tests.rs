@@ -184,6 +184,64 @@ fn wheel_requires_the_primary_window_and_unobscured_pointer() -> TestResult {
 }
 
 #[test]
+fn a_match_never_zooms_out_past_its_opening_distance() -> TestResult {
+    let (mut app, primary, camera) = camera_app();
+    app.insert_resource(client::LabState::default())
+        .add_systems(
+            Update,
+            client::runtime_battle::sync_scene_camera.before(client::camera_control_system),
+        );
+    let distance = |app: &App| {
+        app.world()
+            .get::<client::RtsCamera>(camera)
+            .map(|cam| cam.distance)
+            .ok_or("camera missing")
+    };
+    let scroll = |app: &mut App, lines: f32| {
+        app.world_mut().send_event(MouseWheel {
+            unit: MouseScrollUnit::Line,
+            x: 0.0,
+            y: lines,
+            window: primary,
+        });
+        app.update();
+    };
+    let show = |app: &mut App, tab| {
+        app.world_mut()
+            .resource_mut::<client::LabState>()
+            .current_tab = tab;
+        app.update();
+    };
+    let opening = client::camera::MATCH_OPENING_DISTANCE;
+
+    // The Lab goes past the opening distance, which entering a match takes back.
+    show(&mut app, client::LabTab::VisualLab);
+    for _ in 0..20 {
+        scroll(&mut app, -1.0);
+    }
+    assert!(distance(&app)? > opening);
+    show(&mut app, client::LabTab::LiveBattle);
+    assert_eq!(distance(&app)?.to_bits(), opening.to_bits());
+
+    scroll(&mut app, -3.0);
+    assert_eq!(distance(&app)?.to_bits(), opening.to_bits());
+    scroll(&mut app, 3.0);
+    assert!(distance(&app)? < opening);
+    scroll(&mut app, -100.0);
+    assert_eq!(distance(&app)?.to_bits(), opening.to_bits());
+
+    // A bookmark saved farther out is recalled no farther than the match allows.
+    let mut far = app
+        .world_mut()
+        .get_mut::<client::RtsCamera>(camera)
+        .ok_or("camera missing")?;
+    far.bookmarks.insert(KeyCode::F1, (Vec2::ZERO, 40.0));
+    assert!(far.recall_bookmark(&KeyCode::F1));
+    assert_eq!(far.distance.to_bits(), opening.to_bits());
+    Ok(())
+}
+
+#[test]
 fn viewport_origin_round_trips_window_picking_and_physical_capture_at_all_scales() -> TestResult {
     for scale in [1.0, 1.5, 2.0] {
         let coordinates = ViewportCoordinates {

@@ -178,7 +178,7 @@ pub const PLAYER_CONTROLS: [(&str, &str); 11] = [
         "W A S D, arrows",
         "Move the view; also the window's edges and middle drag",
     ),
-    ("Mouse wheel", "Zoom"),
+    ("Mouse wheel", "Zoom in, and back out"),
     (
         "Ctrl + 0–9, then 0–9",
         "Set and recall a control group; press twice to look at it",

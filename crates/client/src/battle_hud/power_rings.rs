@@ -407,6 +407,7 @@ mod tests {
             unit_type: gate,
             foundation,
             build_progress: 0.0,
+            paused: false,
             stance_cannot_move: false,
         };
         assert_eq!(

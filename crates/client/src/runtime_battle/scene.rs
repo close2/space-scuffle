@@ -18,7 +18,7 @@ use crate::battle_pipeline::driver::PipelineError;
 use crate::battle_pipeline::fog::BattleFog;
 use crate::battle_pipeline::fog_field::FogField;
 use crate::battle_pipeline::session::{BattleSession, CommittedBattleMetadata};
-use crate::camera::RtsCamera;
+use crate::camera::{RtsCamera, MATCH_OPENING_DISTANCE, MAX_CAMERA_DISTANCE};
 use crate::creep::look::CreepLooks;
 use crate::doodads::{DoodadMaterial, DoodadSpawn};
 use crate::fog_of_war::look::FogOfWarLook;
@@ -114,7 +114,8 @@ pub struct SceneCameraState {
     swarm: Option<RtsCamera>,
 }
 
-/// Restores each tab's camera without allowing a battle map to displace hero framing.
+/// Restores each tab's camera without allowing a battle map to displace hero framing, and keeps
+/// a match from being viewed from farther than it opened ([`RtsCamera::max_distance`]).
 #[expect(
     clippy::needless_pass_by_value,
     reason = "Bevy passes system parameters by value"
@@ -144,6 +145,12 @@ pub fn sync_scene_camera(
     if let Some(next) = next {
         *camera = next;
     }
+    camera.max_distance = if lab.current_tab == LabTab::LiveBattle {
+        MATCH_OPENING_DISTANCE
+    } else {
+        MAX_CAMERA_DISTANCE
+    };
+    camera.distance = camera.distance.min(camera.max_distance);
     saved.last_tab = Some(lab.current_tab);
 }
 
@@ -297,7 +304,7 @@ fn focus_battle_cameras(
         for mut camera in cameras {
             camera.target = Vec2::new(focus.x.to_f32(), focus.y.to_f32());
             camera.look_at_y = map.terrain_altitude_scalar(*focus).to_f32() + 1.2;
-            camera.distance = 22.0;
+            camera.distance = MATCH_OPENING_DISTANCE;
             camera.bookmarks.clear();
             camera.framed = Some((camera.target, camera.distance));
         }
