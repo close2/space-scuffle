@@ -390,6 +390,10 @@ impl Drop for NetMatch {
 
 /// Takes in what the network brought, before the frame's ticks. Uses real time, which a slow
 /// frame does not shorten, so that limits on the peer's silence hold.
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "Bevy passes system parameters by value"
+)]
 pub fn receive_net_match(time: Res<'_, Time<Real>>, net: Option<ResMut<'_, NetMatch>>) {
     if let Some(mut net) = net {
         net.receive(time.delta());
