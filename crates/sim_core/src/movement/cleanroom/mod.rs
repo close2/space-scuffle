@@ -26,6 +26,7 @@
 //! - [`barrier`] and `barred`: timed round barriers no ground body walks into; hard bodies to
 //!   steering, terrain to contact, unknown to the routes;
 //! - [`give_way`]: idle friends step aside for a moving friend, between steering and contact;
+//! - [`patience`]: when a `Move` that brings its unit no nearer is given up;
 //! - [`locomotion`] (WP-C6): the body's limits on the committed velocity (B-92's lateral bound,
 //!   acceleration and deceleration, the `turn_before_move` gate).
 //!
@@ -55,6 +56,7 @@ pub mod locomotion;
 pub mod memory;
 pub mod neighbours;
 pub mod orders;
+pub mod patience;
 mod place_count_table;
 pub mod places;
 pub mod route;

@@ -601,10 +601,12 @@ fn a_chase_is_kept_against_a_lower_priority_in_reach() -> TestResult {
     Ok(())
 }
 
-/// The tie-break chooses among enemies in reach first: a unit that takes the target needing the
-/// least turn shoots the one behind it that it reaches, not one ahead that it would have to walk to.
+/// Reach does not overrule the tie-break: a unit that takes the target needing the least turn takes
+/// the one ahead, which it has to walk to, over one behind it that it could shoot, and does not
+/// pick again. Preferring the one in reach lost the recorded battles of a morphing and of an
+/// attack-moving group.
 #[test]
-fn a_tie_break_does_not_prefer_an_equal_out_of_reach() -> TestResult {
+fn a_first_pick_follows_the_tie_break_and_is_made_once() -> TestResult {
     let turner = Scratch {
         tie_break: "LeastTurning",
         ..Scratch::gunner(CHOOSER)
@@ -612,11 +614,11 @@ fn a_tie_break_does_not_prefer_an_equal_out_of_reach() -> TestResult {
     let mut world = world_with(&[turner, Scratch::unarmed("target")])?;
     let chooser = spawn(&mut world, CHOOSER, 0, 20, 16)?;
     // A unit spawns facing east.
-    spawn(&mut world, "target", 1, 30, 16)?;
-    let behind = spawn(&mut world, "target", 1, 15, 16)?;
+    let ahead = spawn(&mut world, "target", 1, 30, 16)?;
+    spawn(&mut world, "target", 1, 15, 16)?;
     for tick in 0..10 {
         step(&mut world, tick, None);
-        assert_eq!(acquired(&world, chooser), Some(behind), "tick {tick}");
+        assert_eq!(acquired(&world, chooser), Some(ahead), "tick {tick}");
     }
     Ok(())
 }

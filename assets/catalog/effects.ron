@@ -663,9 +663,9 @@
         // Guardian Shield's zone (alpha): a very thin azure veil, so the units in it stay readable.
         "guardian_veil": [
             (0.00, (0.00, 0.00, 0.00, 0.00)),
-            (0.30, (0.03, 0.12, 0.30, 0.12)),
-            (0.70, (0.10, 0.34, 0.70, 0.18)),
-            (1.00, (0.35, 0.65, 0.95, 0.24)),
+            (0.30, (0.005, 0.03, 0.08, 0.07)),
+            (0.70, (0.01, 0.06, 0.15, 0.11)),
+            (1.00, (0.03, 0.11, 0.24, 0.15)),
         ],
         // Guardian Shield's edge (alpha): the same azure, denser, densest at its outer lip on the
         // zone's true edge.
