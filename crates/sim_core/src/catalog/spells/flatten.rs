@@ -7,15 +7,16 @@
 //! missile node keeps its authored visibility, a visible one revealing for at least a tick.
 
 use super::{
-    min_missile_speed, CatalogError, EffectNode, FlatNode, MissileFlight, ResolvedFilter,
-    ResolvedStatus, SpellCatalog, StatusList, MAX_EFFECT_NODES, MAX_FLIGHT_TICKS,
-    MAX_MISSILE_SPEED, MAX_PERSISTENT_COUNT, MAX_SEARCH_COUNT, MAX_SEARCH_RADIUS, MAX_SET_CHILDREN,
+    attribute_flags, min_missile_speed, BarrierSpec, CatalogError, EffectNode, FlatNode,
+    MissileFlight, ResolvedFilter, ResolvedStatus, SpellCatalog, StatusList, MAX_EFFECT_NODES,
+    MAX_FLIGHT_TICKS, MAX_MISSILE_SPEED, MAX_PERSISTENT_COUNT, MAX_SEARCH_COUNT, MAX_SEARCH_RADIUS,
+    MAX_SET_CHILDREN,
 };
 use sim_types::{
-    AttackVisibility, AttributeBonuses, DamageDef, EffectDef, EffectId, EffectNodeDef,
-    LaunchMissileDef, MissileMover, MissilePhase, ModifyVitalsDef, PersistentDef, PhaseEnd,
-    SearchDef, SetDef, SimScalar, StatusId, StatusSpec, TargetFilter, TargetPlane, VitalChange,
-    MAX_FILTER_STATUSES,
+    AttackVisibility, AttributeBonuses, BarrierDef, DamageDef, EffectAnchor, EffectDef, EffectId,
+    EffectNodeDef, LaunchMissileDef, MissileMover, MissilePhase, ModifyVitalsDef, PersistentDef,
+    PhaseEnd, SearchDef, SetDef, SimScalar, StatusId, StatusSpec, TargetFilter, TargetPlane,
+    VitalChange, MAX_FILTER_STATUSES,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -429,8 +430,8 @@ impl Builder {
             air: filter.planes.contains(&TargetPlane::Air),
             structures: filter.structures,
             without_statuses: self.statuses(&filter.without_statuses, label)?,
-            without_attributes: super::attribute_flags(&filter.without_attributes),
-            with_attributes: super::attribute_flags(&filter.with_attributes),
+            without_attributes: attribute_flags(&filter.without_attributes),
+            with_attributes: attribute_flags(&filter.with_attributes),
             completed_only: filter.completed_only,
             spawns_larva: filter.spawns_larva,
             without_cargo: filter.without_cargo,
@@ -654,7 +655,12 @@ impl Builder {
         root: &str,
         counter: &mut usize,
     ) -> Result<FlatNode, CatalogError> {
-        if persistent.initial.is_none() && persistent.periodic.is_none() {
+        let barrier = persistent
+            .barrier
+            .as_ref()
+            .map(|barrier| barrier_spec(barrier, persistent, &label))
+            .transpose()?;
+        if persistent.initial.is_none() && persistent.periodic.is_none() && barrier.is_none() {
             return Err(CatalogError::EmptyPersistent { effect: label });
         }
         let invalid = |reason| CatalogError::InvalidPeriod {
@@ -667,11 +673,12 @@ impl Builder {
         // A channelled persistent may pulse with no effect: its periods time the channel
         // (5.0.14 `NeuralParasitePersistent`, whose one periodic effect destroys itself; plan
         // `2026-12-08-control-spells` D-7). Any other count without a periodic effect does
-        // nothing, and a periodic effect without a count never runs.
-        let timer = persistent.channelled && persistent.periodic.is_none();
+        // nothing, and a periodic effect without a count never runs. A barrier's periods time its
+        // stand.
+        let timer = (persistent.channelled || barrier.is_some()) && persistent.periodic.is_none();
         if persistent.periodic.is_some() != (persistent.count >= 1) && !timer {
             return Err(invalid(
-                "periodic is set exactly when count is at least 1, unless channelled",
+                "periodic is set exactly when count is at least 1, unless channelled or a barrier",
             ));
         }
         if persistent.count >= 1 && persistent.period_ticks < SimScalar::ONE {
@@ -688,6 +695,7 @@ impl Builder {
                 period_ticks: persistent.period_ticks,
                 count: persistent.count,
                 channelled: persistent.channelled,
+                barrier,
             },
             require,
         })
@@ -766,4 +774,34 @@ fn visibility(value: AttackVisibility, label: &str) -> Result<AttackVisibility, 
         });
     }
     Ok(value)
+}
+
+/// Resolves and checks the barrier of `persistent` (node `label`).
+fn barrier_spec(
+    barrier: &BarrierDef,
+    persistent: &PersistentDef,
+    label: &str,
+) -> Result<BarrierSpec, CatalogError> {
+    let invalid = |reason| CatalogError::InvalidBarrier {
+        effect: label.to_owned(),
+        reason,
+    };
+    if barrier.radius <= SimScalar::ZERO || barrier.radius > SimScalar::from_i32(MAX_SEARCH_RADIUS)
+    {
+        return Err(invalid("radius must be above 0 and at most 16"));
+    }
+    if barrier.push_per_tick <= SimScalar::ZERO || barrier.push_per_tick > SimScalar::ONE {
+        return Err(invalid("push_per_tick must be above 0 and at most 1"));
+    }
+    if persistent.anchor != EffectAnchor::TargetPoint {
+        return Err(invalid("a barrier stands at a point"));
+    }
+    if persistent.count == 0 {
+        return Err(invalid("a barrier needs a count of at least 1"));
+    }
+    Ok(BarrierSpec {
+        radius: barrier.radius,
+        push_per_tick: barrier.push_per_tick,
+        broken_by: attribute_flags(&barrier.broken_by),
+    })
 }
