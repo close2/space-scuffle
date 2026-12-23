@@ -33,12 +33,14 @@ use bevy::pbr::NotShadowCaster;
 use bevy::prelude::*;
 use bevy::render::render_resource::{AsBindGroup, ShaderRef};
 use bevy::render::storage::ShaderStorageBuffer;
-use sim_types::enums::{AnimState, ShapeKind};
+use sim_types::enums::{AnimState, ResourceKind, ShapeKind};
 use sim_types::ids::UnitTypeId;
 use sim_types::snapshot::BubbleRenderInstance;
 use std::collections::BTreeMap;
 
-use crate::flipbook_clock::{FlipbookClockPlugin, FlipbookLanes, FLIPBOOK_CLOCK_BUFFER};
+use crate::flipbook_clock::{
+    shown_stance, FlipbookClockPlugin, FlipbookLanes, ShownStance, FLIPBOOK_CLOCK_BUFFER,
+};
 use crate::terrain::FogOfWarParams;
 
 /// ECS Component wrapping authoritative [`BubbleRenderInstance`] snapshot data.
@@ -648,12 +650,26 @@ pub struct FlipbookRegistry {
     /// the mode's index in the archetype's `modes`: what a unit shows in that mode and while it
     /// morphs into or out of it. A mode without an entry shows the default atlas.
     pub modes_by_id: BTreeMap<(UnitTypeId, u8), ModeAtlas>,
+    /// Loaded atlases keyed by `UnitTypeId` and the kind of resource carried: what a harvester
+    /// shows while it carries that kind, in the states the atlas has. A load without an entry
+    /// shows the default atlas.
+    pub loads_by_id: BTreeMap<(UnitTypeId, ResourceKind), ModeAtlas>,
 }
 
-/// One admitted mode atlas: its metadata and GPU texture array.
+/// Which atlas beside its default one a unit shows: a key of [`FlipbookRegistry::modes_by_id`]
+/// or of [`FlipbookRegistry::loads_by_id`], without the unit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AtlasStance {
+    /// The mode atlas of the mode at this index of the archetype's `modes`.
+    Mode(u8),
+    /// The loaded atlas of this kind of resource.
+    Load(ResourceKind),
+}
+
+/// One admitted mode atlas or loaded atlas: its metadata and GPU texture array.
 #[derive(Debug, Clone)]
 pub struct ModeAtlas {
-    /// Validated metadata, with the mode's actions and both morphs.
+    /// Validated metadata: a mode's actions and both morphs, or a load's actions.
     pub meta: FlipbookAtlasMeta,
     /// GPU texture array handle.
     pub texture: Handle<Image>,
@@ -671,6 +687,61 @@ impl FlipbookRegistry {
     #[must_use]
     pub fn get_mode(&self, unit_type: UnitTypeId, mode: u8) -> Option<&ModeAtlas> {
         self.modes_by_id.get(&(unit_type, mode))
+    }
+
+    /// Looks up the admitted atlas `unit_type` shows while it carries `kind`, if it has one.
+    #[must_use]
+    pub fn get_load(&self, unit_type: UnitTypeId, kind: ResourceKind) -> Option<&ModeAtlas> {
+        self.loads_by_id.get(&(unit_type, kind))
+    }
+
+    /// Binds `atlas` as what `unit_type` shows in `stance`.
+    pub fn bind_stance(&mut self, unit_type: UnitTypeId, stance: AtlasStance, atlas: ModeAtlas) {
+        match stance {
+            AtlasStance::Mode(mode) => self.modes_by_id.insert((unit_type, mode), atlas),
+            AtlasStance::Load(kind) => self.loads_by_id.insert((unit_type, kind), atlas),
+        };
+    }
+
+    /// Removes what `unit_type` shows in `stance`, so that it shows its default atlas there.
+    pub fn unbind_stance(&mut self, unit_type: UnitTypeId, stance: AtlasStance) {
+        match stance {
+            AtlasStance::Mode(mode) => self.modes_by_id.remove(&(unit_type, mode)),
+            AtlasStance::Load(kind) => self.loads_by_id.remove(&(unit_type, kind)),
+        };
+    }
+
+    /// Which of its bound atlases the bubble `record` shows for `action`, the state it displays
+    /// ([`shown_stance`]). A loaded atlas is shown only in the states it has a slice of.
+    #[must_use]
+    pub fn shown_stance(&self, record: &BubbleRenderInstance, action: AnimState) -> ShownStance {
+        shown_stance(
+            record,
+            |mode| self.get_mode(record.unit_type, mode).is_some(),
+            |kind| {
+                self.get_load(record.unit_type, kind)
+                    .is_some_and(|atlas| atlas.meta.actions.contains_key(&action))
+            },
+        )
+    }
+
+    /// The metadata and texture of the atlas `unit_type` shows in `stance`: that of its mode or
+    /// load, else its default atlas. Either is `None` when it is not bound.
+    #[must_use]
+    pub fn shown_atlas(
+        &self,
+        unit_type: UnitTypeId,
+        stance: ShownStance,
+    ) -> (Option<&FlipbookAtlasMeta>, Option<Handle<Image>>) {
+        let atlas = match stance.atlas() {
+            Some(AtlasStance::Mode(mode)) => self.get_mode(unit_type, mode),
+            Some(AtlasStance::Load(kind)) => self.get_load(unit_type, kind),
+            None => None,
+        };
+        atlas.map_or_else(
+            || (self.get_meta(unit_type), self.get_texture(unit_type)),
+            |atlas| (Some(&atlas.meta), Some(atlas.texture.clone())),
+        )
     }
 
     /// Looks up only the exact admitted texture for the given unit type ID.

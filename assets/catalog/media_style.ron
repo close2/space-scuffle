@@ -1207,6 +1207,8 @@
             "burrowed": (loops: { Idle: (pin_end: true, seam: Some((scale_lock: true, crossfade_frames: 2))), Walk: (pin_end: true, seam: Some((scale_lock: true, crossfade_frames: 2))), Attack: (pin_end: true, seam: None) }),
         },
         "nectar_worker": {
+            "minerals": (loops: { Walk: (pin_end: true, seam: Some((scale_lock: true, crossfade_frames: 2))) }),
+            "gas": (loops: { Walk: (pin_end: true, seam: Some((scale_lock: true, crossfade_frames: 2))) }),
             "burrowed": (loops: { Idle: (pin_end: true, seam: Some((scale_lock: true, crossfade_frames: 2))), Attack: (pin_end: true, seam: None), Cast: (pin_end: true, seam: Some((scale_lock: true, crossfade_frames: 2))) }),
         },
         "razor_mantis": {
@@ -1234,6 +1236,8 @@
             "burrowed": (loops: { Idle: (pin_end: true, seam: Some((scale_lock: true, crossfade_frames: 2))) }),
         },
         "ghoul_thrall": {
+            "minerals": (loops: { Walk: (pin_end: true, seam: Some((scale_lock: true, crossfade_frames: 2))) }),
+            "gas": (loops: { Walk: (pin_end: true, seam: Some((scale_lock: true, crossfade_frames: 2))) }),
             "burrowed": (loops: { Idle: (pin_end: true, seam: Some((scale_lock: true, crossfade_frames: 2))), Attack: (pin_end: true, seam: None), Cast: (pin_end: true, seam: Some((scale_lock: true, crossfade_frames: 2))) }),
         },
         "crypt_stalker": {
@@ -1265,6 +1269,17 @@
         },
         "grave_cairn": {
             "burrowed": (loops: { Idle: (pin_end: true, seam: Some((scale_lock: true, crossfade_frames: 2))) }),
+        },
+        // Loaded atlases, "minerals" and "gas" (docs/media/missing-media.md §0.7): what a harvester
+        // shows while it carries that resource. Bake-only entries as above, for the Walk alone;
+        // two harvesters have theirs beside their burrowed mode.
+        "welder_drone": {
+            "minerals": (loops: { Walk: (pin_end: true, seam: Some((scale_lock: true, crossfade_frames: 2))) }),
+            "gas": (loops: { Walk: (pin_end: true, seam: Some((scale_lock: true, crossfade_frames: 2))) }),
+        },
+        "grav_harvester": {
+            "minerals": (loops: { Walk: (pin_end: true, seam: Some((scale_lock: true, crossfade_frames: 2))) }),
+            "gas": (loops: { Walk: (pin_end: true, seam: Some((scale_lock: true, crossfade_frames: 2))) }),
         },
         "colossus_mech": {
             // Walk: the delivered clip's scale drifts (fitted growth 0.57 %, largest departure 1.22 %), so its seam

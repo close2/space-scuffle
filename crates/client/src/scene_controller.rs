@@ -34,7 +34,7 @@ use crate::bubble_shader::{
 use crate::damaged_look::DamagedLook;
 use crate::flipbook_clock::{
     battle_uniform, damaged_look, displayed_action, elapsed_clock, scene_lanes, scene_lanes_shown,
-    shown_stance, FlipbookPhase, ShownDamage,
+    FlipbookPhase, ShownDamage,
 };
 use crate::indicators::{
     attach_bubble_indicators_with_looks, IndicatorAssets, IndicatorPose, IndicatorWriter,
@@ -310,6 +310,7 @@ fn preview_instance(
         housed: false,
         mode_zone: None,
         cliff_jump: None,
+        carried: None,
     }
 }
 
@@ -390,6 +391,7 @@ fn swarm_instance(
         housed: false,
         mode_zone: None,
         cliff_jump: None,
+        carried: None,
     }
 }
 
@@ -931,19 +933,11 @@ impl<'a> LiveBubbleFrame<'a> {
         phase: Option<FlipbookPhase>,
         look: Option<&DamagedLook>,
     ) -> Result<Self, crate::player_presentation::PresentationError> {
-        let stance = shown_stance(instance, |mode| {
-            registry.get_mode(instance.unit_type, mode).is_some()
-        });
-        let (meta, texture) = match stance
-            .atlas_mode()
-            .and_then(|mode| registry.get_mode(instance.unit_type, mode))
-        {
-            Some(atlas) => (Some(&atlas.meta), Some(atlas.texture.clone())),
-            None => (
-                registry.get_meta(instance.unit_type),
-                registry.get_texture(instance.unit_type),
-            ),
-        };
+        let stance = registry.shown_stance(
+            instance,
+            displayed_action(registry.get_meta(instance.unit_type), instance),
+        );
+        let (meta, texture) = registry.shown_atlas(instance.unit_type, stance);
         let action = displayed_action(meta, instance);
         let latched = look.is_some_and(|rule| {
             damaged_look(
@@ -1705,6 +1699,7 @@ mod tests {
             housed: false,
             mode_zone: None,
             cliff_jump: None,
+            carried: None,
         };
         (instance, Transform::from_xyz(x, 0.5, SWARM_MIN_Z))
     }

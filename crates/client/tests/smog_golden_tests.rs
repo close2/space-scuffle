@@ -841,6 +841,7 @@ fn battle_unit(entity_id: u32, pos: Vec3, velocity: [f32; 2]) -> client::BubbleI
         housed: false,
         mode_zone: None,
         cliff_jump: None,
+        carried: None,
     })
 }
 
