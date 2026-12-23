@@ -26,7 +26,7 @@ use client::battle_input::order_marker::OrderMarkerKind;
 use client::battle_pipeline::session::BattleSession;
 use client::battle_presentation::BattlePresentation;
 use client::bubble_shader::{BubbleDomeMaterial, BubbleInstance, FLAG_SELECTED};
-use client::input_bindings::{HOLD_POSITION_KEY, STOP_KEY};
+use client::input_bindings::{ARMY_KEY, HOLD_POSITION_KEY, STOP_KEY};
 use client::runtime_battle::SKIRMISH_SCENARIO;
 use client::scene_controller::SwarmBubble;
 use client::{ClientMode, LabState, LabTab, RtsCamera, SelectionState};
@@ -1051,6 +1051,244 @@ fn losing_focus_abandons_a_box_drag() {
     harness.send_mouse(MouseButton::Left, ButtonState::Released);
 
     assert_eq!(harness.selection().ids(), [unit], "nothing was committed");
+}
+
+// --- 5.4 Selecting many units at once --------------------------------------------------------
+
+fn is_mobile(arch: &UnitArchetype) -> bool {
+    !arch.is_immobile_by_default() && arch.selectable
+}
+
+fn is_fighter(arch: &UnitArchetype) -> bool {
+    is_mobile(arch)
+        && arch.capabilities.harvester.is_none()
+        && client::battle_pipeline::commands::is_armed(arch)
+}
+
+fn is_worker(arch: &UnitArchetype) -> bool {
+    is_mobile(arch) && arch.capabilities.harvester.is_some()
+}
+
+fn is_larva(arch: &UnitArchetype) -> bool {
+    arch.capabilities.larva_body.is_some()
+}
+
+fn is_unarmed_supply(arch: &UnitArchetype) -> bool {
+    is_mobile(arch)
+        && arch.supply_provided > sim_types::Supply::ZERO
+        && !client::battle_pipeline::commands::is_armed(arch)
+}
+
+/// Spawns a local unit of the first type `wanted` accepts at `place`; [`present`] shows it.
+fn spawn_local(harness: &mut Harness, wanted: fn(&UnitArchetype) -> bool, place: Vec2) -> EntityId {
+    let world = harness.world_mut();
+    let unit_type = world
+        .catalog
+        .archetypes()
+        .filter(|arch| wanted(arch))
+        .map(|arch| arch.unit_type_id)
+        .min()
+        .expect("the shipped catalog has such a unit");
+    world
+        .spawn_unit(unit_type, LOCAL_PLAYER, sim_position(place))
+        .expect("open ground")
+}
+
+/// Runs the battle long enough for spawned units to have bubbles.
+fn present(harness: &mut Harness) {
+    harness.resume();
+    harness.step(3);
+    harness.pause();
+}
+
+/// Open ground near the local base.
+fn muster(harness: &Harness) -> Vec2 {
+    let base = harness.simulated_position(harness.local_structure());
+    harness.open_ground(base, 8.0)
+}
+
+/// Every local unit of the type of `unit`.
+fn local_of_type(harness: &Harness, unit: EntityId) -> Vec<EntityId> {
+    let world = harness.world();
+    let unit_type = world.entities[&unit].unit_type_id;
+    world
+        .entities
+        .values()
+        .filter(|other| other.owner == LOCAL_PLAYER && other.unit_type_id == unit_type)
+        .map(|other| other.id)
+        .collect()
+}
+
+/// A box round every one of `units` on screen.
+fn drag_round(harness: &mut Harness, units: &[EntityId]) {
+    let positions: Vec<Vec2> = units.iter().map(|id| harness.unit_on_screen(*id)).collect();
+    let low = positions.iter().fold(Vec2::MAX, |low, p| low.min(*p)) - Vec2::splat(12.0);
+    let high = positions.iter().fold(Vec2::MIN, |high, p| high.max(*p)) + Vec2::splat(12.0);
+    harness.drag(low, high);
+}
+
+#[test]
+fn a_double_or_ctrl_click_selects_the_units_of_one_type_in_view() {
+    let mut harness = Harness::battle();
+    let place = muster(&harness);
+    let first = spawn_local(&mut harness, is_fighter, place);
+    let second = spawn_local(&mut harness, is_fighter, place + Vec2::new(1.0, 0.0));
+    let other = spawn_local(&mut harness, is_worker, place + Vec2::new(0.0, 1.0));
+    let base = harness.simulated_position(harness.local_structure());
+    let far_place = harness.open_ground(base, 45.0);
+    let far = spawn_local(&mut harness, is_fighter, far_place);
+    present(&mut harness);
+    harness.look_at(place);
+    let off_screen = harness.unit_on_screen(far);
+    assert!(
+        !Rect::new(0.0, 0.0, 1280.0, 720.0).contains(off_screen),
+        "the far unit must be out of view: {off_screen}"
+    );
+    let mut in_view = local_of_type(&harness, first);
+    in_view.retain(|id| *id != far);
+    assert!(in_view.contains(&second));
+
+    let position = harness.unit_on_screen(first);
+    harness.click(MouseButton::Left, position);
+    assert_eq!(harness.selection().ids(), [first], "one click, one unit");
+    harness.click(MouseButton::Left, position);
+    assert_eq!(harness.selection().ids(), in_view, "double click");
+
+    harness.step(20);
+    harness.select(other);
+    harness.with_key_held(KeyCode::ControlLeft, |harness| {
+        harness.click(MouseButton::Left, position);
+    });
+    assert_eq!(harness.selection().ids(), in_view, "Ctrl+click replaces");
+
+    harness.step(20);
+    harness.select(other);
+    harness.step(20);
+    let mut added = in_view.clone();
+    added.push(other);
+    added.sort_unstable();
+    harness.with_key_held(KeyCode::ShiftLeft, |harness| {
+        harness.click(MouseButton::Left, position);
+        harness.click(MouseButton::Left, position);
+    });
+    assert_eq!(harness.selection().ids(), added, "Shift+double click adds");
+}
+
+#[test]
+fn a_double_click_on_a_structure_selects_the_structures_of_its_type() {
+    let mut harness = Harness::battle();
+    let first = place_structure_that_trains_nothing(&mut harness);
+    let second = place_structure_that_trains_nothing(&mut harness);
+    harness.look_at_unit(first);
+    let position = harness.unit_on_screen(first);
+
+    harness.click(MouseButton::Left, position);
+    harness.click(MouseButton::Left, position);
+
+    let selected = harness.selection().ids();
+    assert!(
+        selected.contains(&first) && selected.contains(&second),
+        "{selected:?}"
+    );
+    assert_eq!(selected, local_of_type(&harness, first));
+}
+
+#[test]
+fn two_slow_clicks_select_one_unit() {
+    let mut harness = Harness::battle();
+    let place = muster(&harness);
+    let first = spawn_local(&mut harness, is_fighter, place);
+    spawn_local(&mut harness, is_fighter, place + Vec2::new(1.0, 0.0));
+    present(&mut harness);
+    harness.look_at(place);
+    let position = harness.unit_on_screen(first);
+
+    harness.click(MouseButton::Left, position);
+    // 40 ms a frame: well over the double-click time.
+    harness.step(20);
+    harness.click(MouseButton::Left, position);
+
+    assert_eq!(harness.selection().ids(), [first]);
+}
+
+#[test]
+fn the_army_key_selects_the_whole_army_and_nothing_else() {
+    let mut harness = Harness::battle();
+    let place = muster(&harness);
+    let worker = spawn_local(&mut harness, is_worker, place);
+    let larva = spawn_local(&mut harness, is_larva, place + Vec2::new(1.0, 0.0));
+    let supply = spawn_local(&mut harness, is_unarmed_supply, place + Vec2::new(0.0, 1.0));
+    let base = harness.simulated_position(harness.local_structure());
+    let far_place = harness.open_ground(base, 45.0);
+    let far = spawn_local(&mut harness, is_fighter, far_place);
+    present(&mut harness);
+    harness.select(worker);
+
+    harness.tap_key(ARMY_KEY);
+
+    let mut army = harness.local_army();
+    army.retain(|id| {
+        let world = harness.world();
+        let arch = world.catalog.get(world.entities[id].unit_type_id).unwrap();
+        is_fighter(arch)
+    });
+    let selected = harness.selection().ids();
+    assert!(army.contains(&far));
+    assert!(
+        army.iter().all(|id| selected.contains(id)),
+        "{army:?} in {selected:?}"
+    );
+    for id in [worker, larva, supply, harness.local_structure()] {
+        assert!(!selected.contains(&id), "{id:?} is not army");
+    }
+}
+
+#[test]
+fn a_box_leaves_larvae_out_of_an_army() {
+    let mut harness = Harness::battle();
+    let place = muster(&harness);
+    let fighter = spawn_local(&mut harness, is_fighter, place);
+    let larva = spawn_local(&mut harness, is_larva, place + Vec2::new(1.0, 0.0));
+    let worker = spawn_local(&mut harness, is_worker, place + Vec2::new(0.0, 1.0));
+    let supply = spawn_local(
+        &mut harness,
+        is_unarmed_supply,
+        place + Vec2::new(-1.0, 0.0),
+    );
+    present(&mut harness);
+    harness.look_at(place);
+
+    drag_round(&mut harness, &[fighter, larva, worker, supply]);
+
+    let selected = harness.selection().ids();
+    assert!(!selected.contains(&larva), "{selected:?}");
+    for id in [fighter, worker, supply] {
+        assert!(selected.contains(&id), "{id:?} in {selected:?}");
+    }
+}
+
+#[test]
+fn a_box_over_larvae_only_selects_them() {
+    let mut harness = Harness::battle();
+    let place = muster(&harness);
+    let first = spawn_local(&mut harness, is_larva, place);
+    let second = spawn_local(&mut harness, is_larva, place + Vec2::new(1.0, 0.0));
+    present(&mut harness);
+    harness.look_at(place);
+    let low = harness
+        .unit_on_screen(first)
+        .min(harness.unit_on_screen(second));
+    let high = harness
+        .unit_on_screen(first)
+        .max(harness.unit_on_screen(second));
+
+    harness.drag(low - Vec2::splat(8.0), high + Vec2::splat(8.0));
+
+    let selected = harness.selection().ids();
+    assert!(
+        selected.contains(&first) && selected.contains(&second),
+        "{selected:?}"
+    );
 }
 
 #[test]

@@ -3,8 +3,9 @@
 //! # Responsibility
 //! Owns the player's hands on a live battle: left click and box drag change
 //! [`BattleSelection`], right click and the order keys go through
-//! [`BattleCommandQueue`](crate::battle_pipeline::commands::BattleCommandQueue), and control group
-//! keys store and recall selections. What a right click means is decided member by member by
+//! [`BattleCommandQueue`](crate::battle_pipeline::commands::BattleCommandQueue), control group
+//! keys store and recall selections, and a double or Ctrl click and the army key select many at
+//! once ([`army_select`]). What a right click means is decided member by member by
 //! [`smart_plan()`], and while a [`CommandMode`] is armed, the left button belongs to it. Keys
 //! come from [`crate::input_bindings`].
 //!
@@ -31,6 +32,7 @@
 //! - Picking costs O(N) per click and box selection O(N) per release. Nothing here scans bubbles
 //!   or resource nodes on a frame without a click or release, and such frames allocate nothing.
 
+pub mod army_select;
 pub mod command_mode;
 pub mod context_order;
 pub mod gesture;
@@ -59,7 +61,7 @@ use crate::battle_selection::BattleSelection;
 use crate::bubble_shader::BubbleInstance;
 use crate::camera::RtsCamera;
 use crate::input_bindings::{
-    any_pressed, CANCEL_KEY, CONTROL_GROUP_KEYS, CONTROL_MODIFIERS, HOLD_POSITION_KEY,
+    any_pressed, ARMY_KEY, CANCEL_KEY, CONTROL_GROUP_KEYS, CONTROL_MODIFIERS, HOLD_POSITION_KEY,
     SHIFT_MODIFIERS, STOP_KEY,
 };
 use crate::input_policy::{world_to_window, InputOwnership, ViewportCoordinates};
@@ -70,6 +72,7 @@ use crate::scene_controller::LiveBattleBubble;
 use crate::selection::ray_sphere_intersect;
 use crate::terrain::{pick_terrain, TerrainState};
 
+use army_select::{archetype_of, is_larva, Clicks};
 use command_mode::{orders_open, CommandMode};
 use context_order::{rally_target, resolve_target, smart_plan, PointerTarget};
 use gesture::{GestureOutcome, SelectionGesture};
@@ -514,7 +517,8 @@ impl BattleView<'_, '_> {
 
     /// Returns the local player's units inside `area`, a rectangle in window coordinates.
     ///
-    /// Mobile units win over structures, so sweeping an army past a base selects only the army.
+    /// Mobile units win over structures, so sweeping an army past a base selects only the army,
+    /// and larvae are left out when the box holds any other unit.
     fn units_in_box(&self, world: &SimWorld, owner: PlayerId, area: Rect) -> Vec<EntityId> {
         let Ok((camera, camera_transform)) = self.cameras.get_single() else {
             return Vec::new();
@@ -522,6 +526,7 @@ impl BattleView<'_, '_> {
         let right = *camera_transform.right();
         let looks = self.raised_looks.as_deref();
         let mut units = Vec::new();
+        let mut larvae = Vec::new();
         let mut structures = Vec::new();
         for (transform, bubble, visibility) in &self.bubbles {
             if !visibility.get() || bubble.0.owner != owner {
@@ -541,15 +546,16 @@ impl BattleView<'_, '_> {
             }
             if matches!(bubble.0.shape, ShapeKind::BuildingDome { .. }) {
                 structures.push(bubble.0.entity_id);
+            } else if is_larva(world, bubble.0.entity_id) {
+                larvae.push(bubble.0.entity_id);
             } else {
                 units.push(bubble.0.entity_id);
             }
         }
-        if units.is_empty() {
-            structures
-        } else {
-            units
-        }
+        [units, larvae, structures]
+            .into_iter()
+            .find(|held| !held.is_empty())
+            .unwrap_or_default()
     }
 }
 
@@ -573,6 +579,8 @@ pub(crate) struct PointerFrame {
 pub fn collect_pointer_intent(
     mouse: Res<'_, ButtonInput<MouseButton>>,
     keyboard: Res<'_, ButtonInput<KeyCode>>,
+    time: Res<'_, Time<Real>>,
+    mut clicks: Local<'_, Clicks>,
     view: BattleView<'_, '_>,
     mut gesture: ResMut<'_, SelectionGesture>,
     mut selection: ResMut<'_, BattleSelection>,
@@ -599,12 +607,13 @@ pub fn collect_pointer_intent(
         shift: any_pressed(&keyboard, &SHIFT_MODIFIERS),
         cursor: view.cursor_in_viewport(),
     };
+    clicks.frame(time.elapsed(), any_pressed(&keyboard, &CONTROL_MODIFIERS));
     if *mode == CommandMode::Normal {
         handle_normal_pointer(
             &mouse,
             &view,
             frame,
-            &mut gesture,
+            (&mut gesture, &mut clicks),
             &mut selection,
             &mut session,
         );
@@ -639,7 +648,7 @@ fn handle_normal_pointer(
     mouse: &ButtonInput<MouseButton>,
     view: &BattleView<'_, '_>,
     frame: PointerFrame,
-    gesture: &mut SelectionGesture,
+    (gesture, clicks): (&mut SelectionGesture, &mut Clicks),
     selection: &mut BattleSelection,
     session: &mut BattleSession,
 ) {
@@ -661,9 +670,10 @@ fn handle_normal_pointer(
         if let (Some(outcome), Some(world)) = (gesture.finish(), session.world()) {
             match outcome {
                 GestureOutcome::Click(position) => {
-                    apply_click(view, world, owner, position, shift, selection);
+                    apply_click(view, world, frame, position, clicks, selection);
                 }
                 GestureOutcome::Box(area) => {
+                    clicks.forget();
                     if !shift {
                         selection.clear();
                     }
@@ -908,20 +918,39 @@ fn cast_target(
 }
 
 /// Applies a click at `position`. A click on nothing clears the selection unless Shift is held.
+/// A double or Ctrl click on an own unit or structure selects all of its type in view, which Shift
+/// adds to the selection.
 fn apply_click(
     view: &BattleView<'_, '_>,
     world: &SimWorld,
-    owner: PlayerId,
+    frame: PointerFrame,
     position: Vec2,
-    additive: bool,
+    clicks: &mut Clicks,
     selection: &mut BattleSelection,
 ) {
+    let PointerFrame {
+        owner,
+        shift: additive,
+        ..
+    } = frame;
     let picked = view
         .ray(position)
         .and_then(|ray| view.pick_unit(world, owner, ray));
     // A larva comes with its spawner's other standing larva (plan `2026-12-15-swarm-playable`
     // D-10, B-281).
     let larva = view.larva_view(owner);
+    let own_type = picked
+        .filter(|unit| unit.owner == owner)
+        .and_then(|unit| archetype_of(world, unit.id))
+        .map(|archetype| archetype.unit_type_id);
+    if let Some(unit_type) = clicks.all_of_type(position, own_type) {
+        if !additive {
+            selection.clear();
+        }
+        let all = view.units_of_type_in_view(world, owner, unit_type);
+        selection.extend_conjoined(&all, larva);
+        return;
+    }
     match picked {
         Some(unit) if unit.owner == owner && additive => selection.toggle_conjoined(unit.id, larva),
         // Shift only adds to an army, and a foreign unit can never join one.
@@ -1003,8 +1032,8 @@ fn group_focus(ids: &[EntityId], bubbles: &[BubbleRenderInstance]) -> Option<Vec
     })
 }
 
-/// Reads the keyboard: control groups, Hold, Stop and leaving a command mode. A second press of a
-/// group's key within [`GROUP_DOUBLE_PRESS_SECS`] centres the camera on the group.
+/// Reads the keyboard: control groups, the army key, Hold, Stop and leaving a command mode. A
+/// second press of a group's key within [`GROUP_DOUBLE_PRESS_SECS`] centres the camera on the group.
 ///
 /// Keys are read as ordered events, not from [`ButtonInput`]. At a low frame rate a whole Ctrl+1
 /// chord can arrive within one frame, and by then `ButtonInput` shows Ctrl as already released,
@@ -1063,6 +1092,10 @@ pub fn collect_key_intent(
                 }
             } else if event.key_code == CANCEL_KEY {
                 *mode = CommandMode::Normal;
+            } else if event.key_code == ARMY_KEY {
+                if let Some(world) = session.world() {
+                    view.select_army(world, &mut selection);
+                }
             } else if open && event.key_code == HOLD_POSITION_KEY {
                 order_selection(&view, &selection, &mut session, UnitOrder::HoldPosition);
             } else if open && event.key_code == STOP_KEY {
