@@ -302,9 +302,32 @@ pub struct PersistentDef {
     /// an ability with a `channel`, at most one per tree.
     #[serde(default)]
     pub channelled: bool,
+    /// The barrier that stands at the persistent's point while it lasts. A barrier needs a
+    /// `TargetPoint` anchor and a `count` of at least 1, and may stand without a periodic effect:
+    /// `count` × `period_ticks` is then its lifetime. Omitted, none. Catalog data, not hashed.
+    #[serde(default)]
+    pub barrier: Option<BarrierDef>,
     /// Unit validator checked before the node runs.
     #[serde(default)]
     pub require: Option<TargetFilter>,
+}
+
+/// A round barrier on the ground that no ground body walks into, of any player (5.0.14: a neutral
+/// timed unit of its own collision flag and no footprint). Flyers, burrowed units and larvae are
+/// not blocked, and structures stand in it freely.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BarrierDef {
+    /// The disc's radius, world units, `0 < radius ≤ 16`: a body stays outside it by its own
+    /// collision radius.
+    pub radius: SimScalar,
+    /// How far a body that stands inside when the barrier appears is pushed out per tick, world
+    /// units, above 0 and at most 1.
+    pub push_per_tick: SimScalar,
+    /// A ground body with any of these attributes is not blocked: it ends the barrier by touching
+    /// it, whoever owns either.
+    #[serde(default)]
+    pub broken_by: Vec<Attribute>,
 }
 
 /// `LaunchMissile`: a missile from the caster to the target that runs `impact` on arrival
