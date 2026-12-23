@@ -190,6 +190,10 @@ impl SimWorld {
         neighbors
             .iter()
             .filter_map(|&id| {
+                // A target the unit just gave up, out of every reach, is left alone for a while.
+                if entity.movement.abandoned_target == Some(id) {
+                    return None;
+                }
                 let target = self.entities.get(&id)?;
                 let target_radius = self
                     .catalog

@@ -66,21 +66,34 @@
 //!   a bevel) the
 //!   nearest wall *point* can be farther than the wall line, by at most `1/4 − 1/(4√2)` ≈ 0.073
 //!   world units (under 5/64); `fields_tests.rs` pins that bound.
-//! - Values saturate to `i16`: ±511 world units, more than any map's diagonal.
+//! - Values saturate at ±[`WALL_DISTANCE_CAP`], beyond every distance a reader compares one with.
+//!   A changed wall therefore changes the field only that far around it, which is what lets
+//!   [`WallDistanceField::rebuild_changed`] equal a whole build.
 //! - The sample equals the stored value at every lattice point and is continuous; on the midline
 //!   of an axis-aligned gap it is the exact half width, between lattice points or not.
+
+use std::collections::{BTreeMap, BTreeSet};
 
 use sim_types::{SimScalar, SimVec2};
 
 use super::belief::HolderStamp;
 use super::edt::EdtScratch;
 use super::lattice::{FineLattice, Slant, WallMask};
-use super::{div_round_half_away, WALL_UNITS_PER_STEP};
+use super::{div_round_half_away, FieldError, WALL_UNITS_PER_STEP};
 
 /// Half the central-difference baseline of the gradient: 1/8 world unit (half a lattice step),
 /// as a raw Q32.32 offset. Long enough that the 1/64 quantisation of the sample rarely zeroes a
 /// real slope, short enough to stay inside one or two lattice cells.
 pub const GRADIENT_PROBE: SimScalar = SimScalar::from_raw(1 << 29);
+
+/// The largest distance the field stores, 1/64 world units: 4 world units. Every reader compares
+/// a value with a clearance, plus the cost field's wall fade and some slack, all well below it;
+/// the sphere trace steps by it, and crosses the largest map in its bound of samples.
+pub const WALL_DISTANCE_CAP: i32 = 4 * 64;
+
+/// Lattice steps around a changed wall within which the field can change: the cap, and one step
+/// for the crests, which a point shares with its neighbour.
+const CHANGE_REACH: i64 = (WALL_DISTANCE_CAP / WALL_UNITS_PER_STEP) as i64 + 1;
 
 /// Raw Q32.32 value of 1/64 world unit.
 const WALL_UNIT_RAW: i64 = 1 << 26;
@@ -153,6 +166,125 @@ pub const DIAGONAL_CREST_MARGIN: i64 = 2;
 /// The largest crest excess a nibble stores, 1/64 world units.
 const CREST_NIBBLE_MAX: i64 = 15;
 
+/// The points of `holder`'s disc and at most one step beside it.
+fn disc_rect(holder: &HolderStamp) -> PointRect {
+    let radius = i128::from(holder.radius.raw().max(0));
+    let span = |c: i64| {
+        let step = |raw: i128| i64::try_from((raw * 4) >> 32).unwrap_or(0);
+        (
+            step(i128::from(c) - radius),
+            step(i128::from(c) + radius) + 1,
+        )
+    };
+    let ((x0, x1), (y0, y1)) = (span(holder.centre.x.raw()), span(holder.centre.y.raw()));
+    PointRect { x0, y0, x1, y1 }
+}
+
+/// The rectangles of everything that differs between `old` and `new`: wall points (one rectangle
+/// per run of rows and columns of 16), slanted sides and holder discs.
+fn changed_rects(
+    old: (&WallMask, &[HolderStamp]),
+    new: (&WallMask, &[HolderStamp]),
+) -> Result<Vec<PointRect>, FieldError> {
+    let lattice = new.0.lattice();
+    let mut blocks: BTreeMap<(u32, u32), PointRect> = BTreeMap::new();
+    old.0.for_each_changed_point(new.0, |index| {
+        let (x, y) = lattice.coords(index);
+        let point =
+            PointRect::of_points((i64::from(x), i64::from(y)), (i64::from(x), i64::from(y)));
+        blocks
+            .entry((y / 16, x / 16))
+            .and_modify(|rect| *rect = rect.union(point))
+            .or_insert(point);
+    })?;
+    let mut rects: Vec<PointRect> = blocks.into_values().collect();
+    let slants = |of: &WallMask| of.slants().iter().copied().collect::<BTreeSet<Slant>>();
+    let (old_slants, new_slants) = (slants(old.0), slants(new.0));
+    rects.extend(
+        old_slants
+            .symmetric_difference(&new_slants)
+            .map(|&(a, b)| PointRect::of_points(a, b)),
+    );
+    let differs = |h: &&HolderStamp, others: &[HolderStamp]| !others.contains(h);
+    rects.extend(old.1.iter().filter(|h| differs(h, new.1)).map(disc_rect));
+    rects.extend(new.1.iter().filter(|h| differs(h, old.1)).map(disc_rect));
+    Ok(rects)
+}
+
+/// A closed rectangle of lattice points (whole steps; it may reach off the lattice).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct PointRect {
+    pub(super) x0: i64,
+    pub(super) y0: i64,
+    pub(super) x1: i64,
+    pub(super) y1: i64,
+}
+
+impl PointRect {
+    fn of_points(a: (i64, i64), b: (i64, i64)) -> Self {
+        Self {
+            x0: a.0.min(b.0),
+            y0: a.1.min(b.1),
+            x1: a.0.max(b.0),
+            y1: a.1.max(b.1),
+        }
+    }
+
+    fn union(self, other: Self) -> Self {
+        Self {
+            x0: self.x0.min(other.x0),
+            y0: self.y0.min(other.y0),
+            x1: self.x1.max(other.x1),
+            y1: self.y1.max(other.y1),
+        }
+    }
+
+    const fn grown(self, by: i64) -> Self {
+        Self {
+            x0: self.x0 - by,
+            y0: self.y0 - by,
+            x1: self.x1 + by,
+            y1: self.y1 + by,
+        }
+    }
+
+    fn clipped(self, last: (i64, i64)) -> Self {
+        Self {
+            x0: self.x0.clamp(0, last.0),
+            y0: self.y0.clamp(0, last.1),
+            x1: self.x1.clamp(0, last.0),
+            y1: self.y1.clamp(0, last.1),
+        }
+    }
+
+    const fn touches(self, other: Self) -> bool {
+        self.x0 <= other.x1 && other.x0 <= self.x1 && self.y0 <= other.y1 && other.y0 <= self.y1
+    }
+
+    fn len(&self) -> usize {
+        let side = |lo: i64, hi: i64| usize::try_from(hi - lo + 1).unwrap_or(0);
+        side(self.x0, self.x1) * side(self.y0, self.y1)
+    }
+
+    /// `rects` with every two whose rebuild windows overlap much joined: joining pays while the
+    /// joint window is no larger than the two.
+    fn merged(mut rects: Vec<Self>) -> Vec<Self> {
+        let cost = |rect: Self| rect.grown(2 * CHANGE_REACH).len();
+        rects.sort_unstable();
+        let mut out: Vec<Self> = Vec::new();
+        for mut rect in rects {
+            while let Some(at) = out
+                .iter()
+                .position(|&o| cost(o.union(rect)) <= cost(o) + cost(rect))
+            {
+                rect = rect.union(out.swap_remove(at));
+            }
+            out.push(rect);
+        }
+        out
+    }
+}
+
 /// The arrays a holder disc or a slanted side lowers while the field is built
 /// ([`WallDistanceField::lower`]).
 struct LoweredOutputs<'a> {
@@ -180,7 +312,6 @@ impl WallDistanceField {
         let lattice = mask.lattice();
         let (columns, rows) = (lattice.width() as usize, lattice.height() as usize);
         let mut scratch = EdtScratch::new(columns, rows);
-        let unreached = scratch.unreached_square();
         let index = |p: usize| u32::try_from(p).unwrap_or(u32::MAX);
         let mut to_wall = vec![0_u32; lattice.len()];
         scratch.run(|p| mask.is_wall(index(p)), &mut to_wall);
@@ -192,26 +323,30 @@ impl WallDistanceField {
             &mut north,
             &mut centre,
         );
-        let unreached_midpoint = scratch.unreached_half_square();
         let mut to_open = vec![0_u32; lattice.len()];
         scratch.run(|p| !mask.is_wall(index(p)), &mut to_open);
         let step = u64::from(WALL_UNITS_PER_STEP.unsigned_abs());
-        let units = |squared: u32| (u64::from(squared) * step * step).isqrt();
-        let saturate =
-            |v: i64| i16::try_from(v.clamp(i64::from(i16::MIN), i64::from(i16::MAX))).unwrap_or(0);
+        let (unreached, unreached_midpoint) =
+            (scratch.unreached_square(), scratch.unreached_half_square());
+        let cap = u64::from(WALL_DISTANCE_CAP.unsigned_abs());
+        // `⌊√squared⌋` steps of `step` units, at most `limit`. Squares are compared first: most
+        // points of an open map lie beyond the cap and need no root.
+        let units = |squared: u32, unreached: u32, step: u64, limit: u64| {
+            let square = u64::from(squared) * step * step;
+            if squared >= unreached || square >= limit * limit {
+                limit
+            } else {
+                square.isqrt()
+            }
+        };
+        let stored = |units: u64| i16::try_from(units).unwrap_or(i16::MAX);
         let mut values: Vec<i16> = (0..lattice.len())
             .map(|p| {
                 if mask.is_wall(index(p)) {
-                    if to_open[p] >= unreached {
-                        i16::MIN
-                    } else {
-                        let depth = units(to_open[p]).saturating_sub(step);
-                        saturate(-i64::try_from(depth).unwrap_or(i64::MAX))
-                    }
-                } else if to_wall[p] >= unreached {
-                    i16::MAX
+                    let depth = units(to_open[p], unreached, step, cap + step);
+                    -stored(depth.saturating_sub(step))
                 } else {
-                    saturate(i64::try_from(units(to_wall[p])).unwrap_or(i64::MAX))
+                    stored(units(to_wall[p], unreached, step, cap))
                 }
             })
             .collect();
@@ -221,11 +356,8 @@ impl WallDistanceField {
             .chain(north.iter_mut())
             .chain(centre.iter_mut())
         {
-            *squared = if *squared >= unreached_midpoint {
-                u32::MAX
-            } else {
-                u32::try_from((u64::from(*squared) * half * half).isqrt()).unwrap_or(u32::MAX)
-            };
+            let distance = units(*squared, unreached_midpoint, half, cap);
+            *squared = u32::try_from(distance).unwrap_or(u32::MAX);
         }
         let (mut east_units, mut north_units, mut centre_units) = (east, north, centre);
         let mut out = LoweredOutputs {
@@ -247,6 +379,80 @@ impl WallDistanceField {
             values,
             crests,
             diagonal_crests,
+        }
+    }
+
+    /// Brings this field, which is [`Self::build_with_holders`] of `old`, up to `new`, rebuilding
+    /// only what the walls and holders that differ can change: the result equals
+    /// [`Self::build_with_holders`] of `new`. `reach` is the one of both builds, at most
+    /// [`WALL_DISTANCE_CAP`].
+    ///
+    /// # Errors
+    /// [`FieldError::LatticeMismatch`] when a mask covers another lattice.
+    // PERFORMANCE RATIONALE:
+    // Why: a belief changes with every building and every unit that starts, ends or dies on Hold
+    // Position, once per player and route layer, and a whole build of a 96-cell map takes tens
+    // of milliseconds.
+    // What: no value is above the cap, so a changed wall changes nothing farther away than that.
+    // Each group of near changes is rebuilt in a window twice as wide around it, by the whole
+    // build itself on that part of the mask, and the inner half is copied back.
+    // Trade-off: the window arithmetic here, and a cap that every reader must stay below.
+    pub fn rebuild_changed(
+        &mut self,
+        old: (&WallMask, &[HolderStamp]),
+        new: (&WallMask, &[HolderStamp]),
+        reach: i32,
+    ) -> Result<(), FieldError> {
+        if self.lattice != new.0.lattice() {
+            return Err(FieldError::LatticeMismatch);
+        }
+        let changes = PointRect::merged(changed_rects(old, new)?);
+        let last = (
+            i64::from(self.lattice.width()) - 1,
+            i64::from(self.lattice.height()) - 1,
+        );
+        let windows: Vec<PointRect> = changes
+            .iter()
+            .map(|change| change.grown(2 * CHANGE_REACH).clipped(last))
+            .collect();
+        if windows.iter().map(PointRect::len).sum::<usize>() >= self.lattice.len() {
+            *self = Self::build_with_holders(new.0, new.1, reach);
+            return Ok(());
+        }
+        for (change, window) in changes.iter().zip(windows) {
+            let mask = new.0.window(window)?;
+            let offset = SimVec2::new(
+                SimScalar::from_raw(window.x0 << 30),
+                SimScalar::from_raw(window.y0 << 30),
+            );
+            let near = window.grown(i64::from(reach / WALL_UNITS_PER_STEP) + 1);
+            let holders: Vec<HolderStamp> = new
+                .1
+                .iter()
+                .filter(|h| disc_rect(h).touches(near))
+                .map(|h| HolderStamp {
+                    centre: h.centre - offset,
+                    ..*h
+                })
+                .collect();
+            let part = Self::build_with_holders(&mask, &holders, reach);
+            self.copy_part(&part, window, change.grown(CHANGE_REACH).clipped(last));
+        }
+        Ok(())
+    }
+
+    /// Copies the points of `inner` from `part`, the field of the points of `window`.
+    fn copy_part(&mut self, part: &Self, window: PointRect, inner: PointRect) {
+        let at = |v: i64| usize::try_from(v).unwrap_or(0);
+        let (width, part_width) = (self.lattice.width() as usize, part.lattice.width() as usize);
+        let count = at(inner.x1 - inner.x0 + 1);
+        for y in inner.y0..=inner.y1 {
+            let to = at(y) * width + at(inner.x0);
+            let from = at(y - window.y0) * part_width + at(inner.x0 - window.x0);
+            let (to, from) = (to..to + count, from..from + count);
+            self.values[to.clone()].copy_from_slice(&part.values[from.clone()]);
+            self.crests[to.clone()].copy_from_slice(&part.crests[from.clone()]);
+            self.diagonal_crests[to].copy_from_slice(&part.diagonal_crests[from]);
         }
     }
 
@@ -342,14 +548,13 @@ impl WallDistanceField {
     }
 
     /// The crest byte of every point (module documentation, "Crests") from the stored values
-    /// and the floored midpoint distances (1/64 world units, `u32::MAX` where no wall is
-    /// reached) of every point's east and north edge.
+    /// and the floored midpoint distances (1/64 world units, capped as the values are) of every
+    /// point's east and north edge.
     fn crests(lattice: FineLattice, values: &[i16], east: &[u32], north: &[u32]) -> Vec<u8> {
         let (width, height) = (lattice.width() as usize, lattice.height() as usize);
         let excess = |p: usize, q: usize, midpoint: u32| -> u8 {
             let (a, b) = (i64::from(values[p]), i64::from(values[q]));
-            let open = |v: i64| v > 0 && v < i64::from(i16::MAX);
-            if !open(a) || !open(b) || midpoint == u32::MAX {
+            if a <= 0 || b <= 0 {
                 return 0;
             }
             let midpoint = i64::from(midpoint);
@@ -374,15 +579,14 @@ impl WallDistanceField {
     }
 
     /// The diagonal crest byte of every cell (module documentation, "Diagonal crests") from the
-    /// stored values and the floored distance of every cell's centre (1/64 world units,
-    /// `u32::MAX` where no wall is reached).
+    /// stored values and the floored distance of every cell's centre (1/64 world units, capped as
+    /// the values are).
     fn diagonal_crests(lattice: FineLattice, values: &[i16], centre: &[u32]) -> Vec<u8> {
         let (width, height) = (lattice.width() as usize, lattice.height() as usize);
         let excess = |crossed: (usize, usize), along: (usize, usize), centre: u32| -> u8 {
             let value = |p: usize| i64::from(values[p]);
             let corners = [crossed.0, crossed.1, along.0, along.1];
-            let open = |p: &usize| (1..i64::from(i16::MAX)).contains(&value(*p));
-            if centre == u32::MAX || !corners.iter().all(open) {
+            if corners.iter().any(|&p| value(p) <= 0) {
                 return 0;
             }
             let height = i64::from(centre).min(value(along.0)).min(value(along.1));
@@ -678,9 +882,9 @@ impl WallDistanceField {
 mod tests {
     use super::*;
 
-    type TestResult = Result<(), crate::fields::FieldError>;
+    type TestResult = Result<(), FieldError>;
 
-    fn lattice(w: u32, h: u32) -> Result<FineLattice, crate::fields::FieldError> {
+    fn lattice(w: u32, h: u32) -> Result<FineLattice, FieldError> {
         FineLattice::with_points(w, h)
     }
 
@@ -720,7 +924,7 @@ mod tests {
     }
 
     /// Walls at columns 0 and `right` of a 9×9 lattice: a gap of `right` quarter cells.
-    fn two_walls(right: u32) -> Result<WallDistanceField, crate::fields::FieldError> {
+    fn two_walls(right: u32) -> Result<WallDistanceField, FieldError> {
         let mut mask = WallMask::open(lattice(9, 9)?);
         for y in 0..9 {
             mask.set(y * 9);
@@ -766,13 +970,13 @@ mod tests {
     fn a_mask_without_walls_or_without_open_points_saturates() -> TestResult {
         let lat = lattice(4, 4)?;
         let field = WallDistanceField::build(&WallMask::open(lat));
-        assert_eq!(field.value(5), i16::MAX);
+        assert_eq!(i32::from(field.value(5)), WALL_DISTANCE_CAP);
         let mut full = WallMask::open(lat);
         for i in 0..16 {
             full.set(i);
         }
         let field = WallDistanceField::build(&full);
-        assert_eq!(field.value(5), i16::MIN);
+        assert_eq!(i32::from(field.value(5)), -WALL_DISTANCE_CAP);
         assert_eq!(field.value(99), i16::MIN, "off the lattice");
         Ok(())
     }

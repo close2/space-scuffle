@@ -443,6 +443,19 @@ pub enum CatalogError {
         /// The rule it breaks.
         refusal: super::cliff_validation::CliffTraversalRefusal,
     },
+    /// The ground bodies' terrain radii are more, or larger, than the route layer serves
+    /// (`catalog::terrain_radii`).
+    #[error(
+        "{distinct} terrain radii of ground units, the largest {largest:?} world units: at most \
+         {} different ones of at most 3 can be routed",
+        sim_map::fields::MAX_RADIUS_CLASSES
+    )]
+    TerrainRadii {
+        /// How many different radii the catalog has.
+        distinct: usize,
+        /// The largest, world units.
+        largest: SimScalar,
+    },
     /// Two carriers of one shared hold disagree on a field of the hold's admission (plan
     /// `2026-12-09-nydus-network` D-1).
     #[error("{0}")]

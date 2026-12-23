@@ -736,6 +736,8 @@
 // 2026-12-22 on branch movement-fixes: the clean-room movement's faults that players met: melee units without a
 // place walk up instead of waiting, a new order ends a trap and the stall count, no body is pushed into a wall, and
 // a geyser is a wall in its whole star-shaped outline.
+// 2026-12-22 on branch movement-fixes, second half: each player has its own share of the route budget, a unit a
+// step off its corridor follows it on, the wall field ends at 4 units, and a unit that steering stops glides.
 (
     // Re-recorded for plan 2026-12-12-sc2-mechanic-gaps WP9 (checksum schema 89 -> 90: each
     // entity's salvage countdown is hashed): every checkpoint changed by the schema. The plan's
@@ -799,25 +801,25 @@
         (tick: 760, squads: ["red_psi", "red_siege"], order: Stop),
     ],
     checksums: [
-        0xdc440471644dfc81,
-        0x00e7f25efa5b6049,
-        0x99b5981b8958b53e,
-        0xb11b8ae3ccb374e2,
-        0x86bbd0bdfdaef301,
-        0x22ee5085e5235b18,
-        0xcc2b65d4ab90de9e,
-        0x743a0cb5e343bdba,
-        0xce9aa414030fbff7,
-        0x0b96a5099b4d95e5,
-        0x14a86576d3891342,
-        0xef0bb8f5fadaacfe,
-        0xb3ad0f3d029a97f4,
-        0xbf08d6d887fca19d,
-        0x26a0aeaf0a07c402,
-        0x44bbc894fc3b9e42,
-        0xffcb9de2f814edef,
-        0xd4514dca2bf25d32,
-        0x7c8127b85aa32a32,
-        0x3280aa7e32c3511b,
+        0xe0c5fea0d172737f,
+        0xba454246fa74f778,
+        0x9d9b574cca0cda38,
+        0x53b1963782dc99cf,
+        0xb2a65301fd86cf2e,
+        0x50ac59b1ec02a225,
+        0xd6dc8682f27070d4,
+        0xedbb70192cb91c11,
+        0x64a165ab3c713a0e,
+        0x23a8b3a588bf0324,
+        0x9945e09b75e2329c,
+        0x2d893758468970cb,
+        0x312ca968b47678b7,
+        0x296440326583ee96,
+        0x700268217e96d53b,
+        0x72792fd428b2772d,
+        0x9e916f791fc4c2db,
+        0xb883cf3e81c56600,
+        0x9e20a736f480d010,
+        0x3e2c020e92a3eeaa,
     ],
 )

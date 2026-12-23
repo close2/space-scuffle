@@ -72,6 +72,7 @@ mod section_retiming;
 mod spells;
 mod strike_validation;
 mod targeting;
+mod terrain_radii;
 mod transport_validation;
 mod validation;
 mod warp;
@@ -1324,6 +1325,7 @@ impl UnitCatalog {
         self.validate_autocasts()?;
         self.validate_transports()?;
         self.validate_cliff_traversal()?;
+        self.validate_terrain_radii()?;
         self.validate_power()?;
         self.validate_warp_trains()?;
         self.validate_larva()?;

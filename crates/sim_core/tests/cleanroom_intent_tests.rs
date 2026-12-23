@@ -14,7 +14,8 @@
 //! - an explicit attack is never retargeted, even with an enemy much nearer;
 //! - melee places go to every enemy the units may acquire and to no other: harvesting workers and
 //!   a second far front get them, undetected units do not, and a flyer blocks none;
-//! - a trapped unit obeys a new order, and goes on when its way opens;
+//! - a trapped unit obeys a new order, and goes on when its way opens; its stall count starts anew;
+//! - holders the unit does not touch or its player does not see change no route;
 //! - the engagement fields do work (their cost counter moves) and raise no clean-room
 //!   diagnostic.
 //!
@@ -29,14 +30,16 @@ use sim_core::catalog::UnitArchetype;
 use sim_core::movement::cleanroom::memory::CleanroomMode;
 use sim_core::movement::MovementInvariant;
 use sim_core::{SimWorld, SimulationDiagnostic};
-use sim_fixtures::harness::cleanroom::scenes::{build, Params, Scene, SceneOrder, SceneUnit};
+use sim_fixtures::harness::cleanroom::scenes::{
+    build, Params, QuarterRect, Scene, SceneOrder, SceneStructure, SceneUnit,
+};
 use sim_fixtures::harness::cleanroom::types::TypeTable;
 use sim_fixtures::harness::cleanroom::world::build_world;
 use sim_fixtures::harness::RunOptions;
 use sim_map::{CliffLevel, GameMap, MapCell, ResourceNode};
 use sim_types::{
-    AttackOrigin, EntityId, PlayerCommand, PlayerId, ResourceKind, ResourceNodeId, SimScalar,
-    SimVec2, Tick, TickBundle, UnitOrder,
+    AttackOrigin, CollisionClass, EntityId, FollowKind, PlayerCommand, PlayerId, ResourceKind,
+    ResourceNodeId, SimScalar, SimVec2, Tick, TickBundle, UnitOrder,
 };
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
@@ -556,5 +559,297 @@ fn a_trapped_unit_obeys_a_new_order_and_an_open_way() -> TestResult {
             "new order {new_order}: the runner went from {from:?} to {to:?}"
         );
     }
+    Ok(())
+}
+
+/// Walks a runner with a sight of `sight` straight east through a wall with a gap at y 18..22, in
+/// its way, and another at y 0..4; if `held`, three units of player 1, each prepared by `change`,
+/// hold the near gap shut. The tick on which it arrives, if it does within 600, and how near it
+/// came to the middle of the near gap.
+fn through_a_held_gap(
+    sight: f64,
+    held: bool,
+    change: impl Fn(&mut SimWorld, EntityId) -> TestResult,
+) -> TestResult<(Option<u32>, SimScalar)> {
+    let mut units = vec![unit("runner", 0, 10.0, 20.0)];
+    if held {
+        units.extend([19.0, 20.0, 21.0].map(|y| unit("post", 1, 32.5, y)));
+    }
+    let mut scene = custom(units)?;
+    scene.sight = sight;
+    let wall = |y0: i64, y1: i64| QuarterRect {
+        x0: 4 * 32,
+        y0: 4 * y0,
+        x1: 4 * 33,
+        y1: 4 * y1,
+    };
+    scene.size = (64, 40);
+    scene.walls = vec![wall(4, 18), wall(22, 40)];
+    let options = RunOptions::default();
+    let built = build_world(&scene, &options)?;
+    let (mut world, ids) = (built.world, built.ids);
+    for &id in &ids[1..] {
+        change(&mut world, id)?;
+    }
+    let mut commands = vec![order(
+        0,
+        vec![ids[0]],
+        UnitOrder::Move { target: at(50, 20) },
+    )];
+    if held {
+        commands.push(order(1, ids[1..].to_vec(), UnitOrder::HoldPosition));
+    }
+    step(&mut world, 1, commands);
+    let mut arrived = None;
+    let mut nearest = SimScalar::from_i32(64);
+    for t in 2..=600 {
+        step(&mut world, t, Vec::new());
+        let runner = world.entities.get(&ids[0]).ok_or("runner")?;
+        nearest = nearest.min((runner.position - at(32, 20)).length());
+        if (runner.position - at(50, 20)).length() < SimScalar::ONE {
+            arrived.get_or_insert(t);
+        }
+    }
+    Ok((arrived, nearest))
+}
+
+/// Burrowed bodies, which the unit does not collide with, hold a gap shut for nobody, seen or
+/// not.
+#[test]
+fn burrowed_holders_close_no_gap() -> TestResult {
+    let free = through_a_held_gap(15.0, false, |_, _| Ok(()))?;
+    let burrowed = through_a_held_gap(15.0, true, |world, id| {
+        let kind = world.entities.get(&id).ok_or("post")?.unit_type_id;
+        world.catalog.get_mut(kind)?.collision_class = Some(CollisionClass::BURROWED);
+        Ok(())
+    })?;
+    assert!(free.0.is_some());
+    assert_eq!(burrowed, free);
+    Ok(())
+}
+
+/// The way round holders the player cannot see would tell it of them: the runner walks up to them,
+/// and round those it sees.
+#[test]
+fn unseen_holders_do_not_change_the_route() -> TestResult {
+    let seen = through_a_held_gap(30.0, true, |_, _| Ok(()))?;
+    assert!(seen.0.is_some(), "through the other gap");
+    assert!(
+        seen.1 > SimScalar::from_i32(8),
+        "not by the held one: {:?}",
+        seen.1
+    );
+    let unseen = through_a_held_gap(30.0, true, |world, id| {
+        world.entities.get_mut(&id).ok_or("post")?.is_cloaked = true;
+        Ok(())
+    })?;
+    assert!(
+        unseen.1 < SimScalar::from_i32(2),
+        "{:?} from the gap",
+        unseen.1
+    );
+    Ok(())
+}
+
+/// A stall belongs to the order it happened under: a unit jammed for a long time still walks the
+/// whole way of its next order, and a stun is no stall.
+#[test]
+fn the_stall_count_starts_anew_with_an_order_and_not_from_a_stun() -> TestResult {
+    let (mut world, ids) = play(vec![unit("runner", 0, 10.0, 20.0)], (64, 40))?;
+    let runner = ids[0];
+    world
+        .entities
+        .get_mut(&runner)
+        .ok_or("runner")?
+        .cleanroom
+        .blocked = 500;
+    let goal = at(10, 20) + SimVec2::new(SimScalar::from_num(0.8), SimScalar::ZERO);
+    step(
+        &mut world,
+        1,
+        vec![order(0, ids.clone(), UnitOrder::Move { target: goal })],
+    );
+    for t in 2..=30 {
+        step(&mut world, t, Vec::new());
+    }
+    let at_goal = world.entities.get(&runner).ok_or("runner")?.position;
+    assert!(
+        (goal - at_goal).length() < SimScalar::from_num(0.1),
+        "{at_goal:?}"
+    );
+
+    step(
+        &mut world,
+        31,
+        vec![order(
+            0,
+            ids.clone(),
+            UnitOrder::Move { target: at(40, 20) },
+        )],
+    );
+    for t in 32..=40 {
+        step(&mut world, t, Vec::new());
+    }
+    for t in 41..=100 {
+        // Held in place as a cast's finish or a stun holds it.
+        world
+            .entities
+            .get_mut(&runner)
+            .ok_or("runner")?
+            .cast_lock_ticks = 5;
+        step(&mut world, t, Vec::new());
+    }
+    let blocked = world
+        .entities
+        .get(&runner)
+        .ok_or("runner")?
+        .cleanroom
+        .blocked;
+    assert!(blocked <= 25, "{blocked} stalled ticks from a hold");
+    Ok(())
+}
+
+/// A field round a building is rebuilt on its period, not as fast as builds finish: a building
+/// does not move.
+#[test]
+fn the_field_round_a_building_is_rebuilt_on_its_period() -> TestResult {
+    let work = |target_is_structure: bool| -> TestResult<u64> {
+        let mut units: Vec<SceneUnit> = (0..8)
+            .map(|i| unit("blade", 0, 14.0 + f64::from(i % 2), 16.0 + f64::from(i)))
+            .collect();
+        if !target_is_structure {
+            units.push(unit("dummy", 1, 24.0, 20.0));
+        }
+        let mut scene = custom(units)?;
+        scene.size = (64, 40);
+        scene.sight = 15.0;
+        if target_is_structure {
+            scene.structures = vec![SceneStructure {
+                rect: QuarterRect {
+                    x0: 92,
+                    y0: 76,
+                    x1: 100,
+                    y1: 84,
+                },
+                known: true,
+                after_tick: 0,
+            }];
+        }
+        let options = RunOptions::default();
+        let built = build_world(&scene, &options)?;
+        let (mut world, ids) = (built.world, built.ids);
+        let target = if target_is_structure {
+            world
+                .entities
+                .values()
+                .find(|e| !ids.contains(&e.id))
+                .map(|e| e.id)
+                .ok_or("the building")?
+        } else {
+            ids[8]
+        };
+        if target_is_structure {
+            world.entities.get_mut(&target).ok_or("building")?.owner = PlayerId(1);
+        }
+        let attack = UnitOrder::AttackTarget {
+            target,
+            origin: AttackOrigin::Explicit,
+        };
+        step(&mut world, 1, vec![order(0, ids[..8].to_vec(), attack)]);
+        for t in 2..=80 {
+            step(&mut world, t, Vec::new());
+        }
+        Ok(world.cleanroom_engagement_work())
+    };
+    let (building, body) = (work(true)?, work(false)?);
+    assert!(building > 0, "the building's attackers share a field");
+    assert!(
+        4 * building <= 5 * body,
+        "{building} cells against {body} round a unit"
+    );
+    Ok(())
+}
+
+/// Two followers meet head-on in a corridor that fits one body exactly, their targets standing at
+/// its far ends: the standoff is seen, one gives way, and the other reaches its target.
+#[test]
+fn followers_that_meet_in_a_narrow_corridor_do_not_stand_off_for_good() -> TestResult {
+    let mut scene = custom(vec![
+        unit("runner", 0, 14.0, 20.375),
+        unit("runner", 0, 46.0, 20.375),
+        unit("post", 0, 50.0, 20.375),
+        unit("post", 0, 10.0, 20.375),
+    ])?;
+    scene.size = (64, 40);
+    let wall = |y0: i64, y1: i64| QuarterRect {
+        x0: 4 * 20,
+        y0,
+        x1: 4 * 40,
+        y1,
+    };
+    // The corridor lies between y = 20 and y = 20.75.
+    scene.walls = vec![wall(0, 4 * 20), wall(4 * 20 + 3, 4 * 40)];
+    let options = RunOptions::default();
+    let built = build_world(&scene, &options)?;
+    let (mut world, ids) = (built.world, built.ids);
+    let follow = |unit: usize, target: usize| {
+        let kind = FollowKind::Move;
+        let target = ids[target];
+        order(0, vec![ids[unit]], UnitOrder::Follow { target, kind })
+    };
+    step(&mut world, 1, vec![follow(0, 2), follow(1, 3)]);
+    let mut arrived = false;
+    for t in 2..=900 {
+        step(&mut world, t, Vec::new());
+        let gap = |a: usize, b: usize| -> TestResult<SimScalar> {
+            let at = |i: usize| Ok::<_, &str>(world.entities.get(&ids[i]).ok_or("alive")?.position);
+            Ok((at(a)? - at(b)?).length())
+        };
+        arrived |= gap(0, 2)? < SimScalar::ONE || gap(1, 3)? < SimScalar::ONE;
+    }
+    assert!(arrived, "both still stand in the corridor after 36 s");
+    assert_eq!(cleanroom_errors(&world), 0);
+    Ok(())
+}
+
+/// Two melee units between a harmless enemy near by and a threat farther off: places round the
+/// threat go first, so they strike it, and their orders do not swing between the two.
+#[test]
+fn places_go_to_the_enemy_of_the_highest_priority_first() -> TestResult {
+    let (mut world, ids) = play(
+        vec![
+            unit("runner", 0, 16.0, 19.5),
+            unit("runner", 0, 16.0, 20.5),
+            unit("post", 1, 18.0, 20.0),
+            unit("blade", 1, 20.0, 20.0),
+        ],
+        (64, 40),
+    )?;
+    let (harmless, threat) = (ids[2], ids[3]);
+    let kind = world.entities.get(&harmless).ok_or("post")?.unit_type_id;
+    world.catalog.get_mut(kind)?.attack_target_priority = 10;
+    let full = life(&world, harmless)?;
+    let attack = UnitOrder::AttackMove { target: at(50, 20) };
+    step(&mut world, 1, vec![order(0, ids[..2].to_vec(), attack)]);
+    let mut changes = 0;
+    let mut last = [None; 2];
+    for t in 2..=100 {
+        if !world.entities.contains_key(&threat) {
+            break;
+        }
+        assert_eq!(damage(&world, harmless, full), SimScalar::ZERO, "tick {t}");
+        step(&mut world, t, Vec::new());
+        for (last, id) in last.iter_mut().zip(&ids) {
+            let target = attack_target(&world, *id).map(|(target, _)| target);
+            changes += u32::from(target.is_some() && last.is_some() && target != *last);
+            *last = target.or(*last);
+        }
+    }
+    assert!(changes <= 2, "the orders changed target {changes} times");
+    let threat = world
+        .entities
+        .get(&threat)
+        .map_or(SimScalar::ZERO, |e| e.hp);
+    assert!(threat < SimScalar::from_i32(150), "the threat was struck");
     Ok(())
 }

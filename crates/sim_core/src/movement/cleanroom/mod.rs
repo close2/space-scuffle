@@ -64,7 +64,9 @@ use sim_types::EntityId;
 use thiserror::Error;
 
 /// A failure of the movement phase, reported as a movement diagnostic
-/// (`MovementInvariant::Cleanroom`); the phase it ends moves no unit.
+/// (`MovementInvariant::Cleanroom`). One of a single unit leaves that unit as it is for the tick;
+/// one of the steps all units share (route layers, walls, engagement fields) ends the phase, and
+/// nobody moves.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum CleanroomError {
     /// The route layer failed.

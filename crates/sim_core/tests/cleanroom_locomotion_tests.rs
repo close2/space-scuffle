@@ -303,3 +303,45 @@ impl ToF64 for SimScalar {
         self.raw() as f64 / 4_294_967_296.0
     }
 }
+
+/// A walker of slow deceleration finds a comrade standing on its goal and stops behind it: from
+/// its running speed it brakes like at any other stop, never by more than its deceleration a tick.
+#[test]
+fn a_walker_that_steering_stops_glides_to_rest() -> TestResult {
+    let mut world = world()?;
+    let walker = ground_walker(
+        &world,
+        |a| {
+            a.default_locomotion.deceleration
+                < a.default_locomotion.max_speed / SimScalar::from_i32(8)
+        },
+        |a| a.default_locomotion.deceleration,
+    )?;
+    let deceleration = walker.default_locomotion.deceleration;
+    let id = world.spawn_unit(walker.unit_type_id, PlayerId(0), at(8, 20))?;
+    world.spawn_unit(walker.unit_type_id, PlayerId(0), at(30, 20))?;
+    let mut speed = SimScalar::ZERO;
+    let mut fastest = SimScalar::ZERO;
+    for t in 0..400 {
+        let orders = if t == 0 {
+            vec![move_order(id, at(30, 20))]
+        } else {
+            Vec::new()
+        };
+        step(&mut world, t, orders);
+        let now = world
+            .entities
+            .get(&id)
+            .ok_or("walker")?
+            .own_velocity
+            .length();
+        // One part in a thousand for the square roots of the two speeds.
+        let most = deceleration + deceleration / SimScalar::from_i32(1000);
+        assert!(speed - now <= most, "tick {t}: {speed:?} to {now:?}");
+        speed = now;
+        fastest = fastest.max(now);
+    }
+    assert!(fastest > deceleration * SimScalar::from_i32(4), "it ran");
+    assert_eq!(speed, SimScalar::ZERO, "it came to rest");
+    Ok(())
+}

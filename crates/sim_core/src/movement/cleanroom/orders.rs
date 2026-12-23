@@ -28,8 +28,7 @@
 //!
 //! The rest of layer 2 — retargeting until the first shot, the leash, the melee engagement field
 //! and its places, lead pursuit — is `super::intent` (WP-C7): a melee pursuit is turned into a
-//! field seek by the tick entry. Follow is carried here (WP-C6, plan Amendment 13, A13-3); ability
-//! and economy orders arrive with WP-C7b (plan Amendment 19).
+//! field seek by the tick entry. Follow, ability and economy orders are carried here (WP-C6, WP-C7b).
 //!
 //! # How it fits
 //! World-bound: the tick entry ([`super::tick`]) calls [`assign_travel`] once per tick before any
