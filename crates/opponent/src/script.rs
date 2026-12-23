@@ -42,6 +42,9 @@ pub struct OpponentScript {
     pub workers: u32,
     /// Workers under which nothing else is paid for before the next worker.
     pub rebuild_workers: u32,
+    /// Where the workers pause for the army; they never do when left out.
+    #[serde(default)]
+    pub army_first: Option<ArmyFirst>,
     /// The unit or structure made when supply runs short.
     pub supply_provider: String,
     /// Free supply, in whole units, under which another provider is made.
@@ -66,6 +69,18 @@ pub struct OpponentScript {
     pub militia: MilitiaPlan,
     /// When and how to fight.
     pub attack: AttackPlan,
+}
+
+/// A pause in the growth of the economy, for a player whose workers and fighters come from the same
+/// producers: workers are trained before all else, so without it they would take every one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ArmyFirst {
+    /// Workers, those in training included, from which on no more are trained.
+    pub workers: u32,
+    /// Army supply, whole units, those in training included, that ends the pause. Under it the
+    /// pause begins again.
+    pub army: u32,
 }
 
 /// One goal: from `from_supply` used supply on, have `count` of `have`. A goal is met while they
@@ -221,6 +236,8 @@ pub struct Strategy {
     pub workers: u32,
     /// Workers under which nothing else is paid for before the next worker.
     pub rebuild_workers: u32,
+    /// Where the workers pause for the army.
+    pub army_first: Option<ArmyFirst>,
     /// Share of the workers its bases could employ that it keeps at most, in per cent.
     pub saturation_percent: u32,
     /// What is made when supply runs short.
@@ -306,6 +323,7 @@ impl OpponentScript {
             worker: worker.unit_type_id,
             workers: self.workers,
             rebuild_workers: self.rebuild_workers,
+            army_first: self.army_first,
             saturation_percent: 100,
             provider: type_goal(units, worker, "supply_provider", provider, 0, 1)?,
             supply_margin: whole_supply("supply_margin", self.supply_margin)?,
@@ -334,6 +352,10 @@ impl OpponentScript {
         let fields = [
             ("decision_ticks", self.decision_ticks > 0),
             ("workers", self.workers > 0),
+            (
+                "army_first.workers",
+                self.army_first.is_none_or(|pause| pause.workers > 0),
+            ),
             ("goals.count", self.goals.iter().all(|goal| goal.count > 0)),
             ("army", !self.army.is_empty()),
             ("army.share", self.army.iter().all(|entry| entry.share > 0)),
