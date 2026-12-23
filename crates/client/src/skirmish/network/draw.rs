@@ -152,7 +152,8 @@ pub(in crate::skirmish) fn draw_sign(
     ui.vertical_centered(|ui| {
         ui.label(egui::RichText::new(&sign.title).size(TITLE_SIZE).strong());
         for line in &sign.lines {
-            ui.label(egui::RichText::new(line).size(LINE_SIZE));
+            let color = ui.visuals().strong_text_color();
+            ui.label(egui::RichText::new(line).size(LINE_SIZE).color(color));
         }
         ui.add_space(8.0);
         let gap = ui.spacing().item_spacing.x;
@@ -227,7 +228,9 @@ pub(in crate::skirmish) fn match_sign_system(
         .pivot(egui::Align2::CENTER_CENTER)
         .fixed_pos(world.center_top() + egui::vec2(0.0, world.height() * share))
         .show(ctx, |ui| {
+            // Several lines to read, often over a bright base, so nothing shines through.
             message_frame()
+                .fill(ui.visuals().window_fill())
                 .show(ui, |ui| {
                     ui.set_width(SIGN_WIDTH.min(world.width()));
                     draw_sign(ui, &sign, ready, &mut geometry)

@@ -3,14 +3,14 @@
 //! # Responsibility
 //! Owns [`NetScreens`]: what the player typed ([`entry`]), what they see of the session
 //! ([`view`]), and what they asked for ([`NetRequest`]). [`draw`] draws it on the setup screen and
-//! over the match. The session itself, its socket and its ticks are not here: whoever owns them
-//! takes the requests with [`NetScreens::take_request`] and reports with [`NetScreens::observe`].
+//! over the match. The session itself, its socket and its ticks are not here: [`link`] takes the
+//! requests with [`NetScreens::take_request`] and reports with [`NetScreens::observe`].
 //!
 //! # How it fits
 //! ```text
 //! Host or Join pressed  -> NetRequest::Host or Join, view Hosting or Joining
 //! Phase::Loading        -> view Agreed; the host's match loads at once, the guest's on Accept
-//! battle committed      -> the session's owner begins it, view Playing
+//! battle committed      -> `link` begins it, view Playing
 //! Phase::Ended          -> before the match began: back to the setup screen with the reason;
 //!                          afterwards a window over the match that says so
 //! leaving in any way    -> NetRequest::Leave or Decline, view Off
@@ -23,6 +23,7 @@
 
 pub mod draw;
 pub mod entry;
+pub mod link;
 pub mod view;
 
 use std::collections::VecDeque;
@@ -243,7 +244,8 @@ impl NetScreens {
             (Phase::Ended(reason), view) => {
                 *view = NetView::Ended {
                     reason: reason.clone(),
-                    played: matches!(view, NetView::Playing(_)),
+                    // A match the other side never came to has not begun: nobody won it.
+                    played: matches!(view, NetView::Playing(stand) if *stand != Stand::PeerLoads),
                     detail: report.detail.map(str::to_owned),
                 };
             }

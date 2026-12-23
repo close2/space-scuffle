@@ -339,6 +339,15 @@ fn a_session_that_ends_before_its_match_leads_back_with_the_reason() -> TestResu
 }
 
 #[test]
+fn a_match_the_other_side_never_came_to_has_no_winner() -> TestResult {
+    let mut net = playing(Some(Wait::Loading))?;
+    net.observe(&report(Phase::Ended(&EndReason::PeerLeft), None));
+    assert_eq!(net.match_sign(), None);
+    assert_eq!(net.failure().as_deref(), Some("Ben left the match."));
+    Ok(())
+}
+
+#[test]
 fn a_session_that_ends_in_its_match_says_so_over_it() -> TestResult {
     for (reason, title, part) in every_end()? {
         let mut net = playing(None)?;

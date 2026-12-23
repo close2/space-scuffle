@@ -13,8 +13,9 @@
 //! CollectIntent  skirmish_setup_screen and match_menu_system draw and record requests
 //!                hold_world_back, after lab_ui_system: no camera and no world input behind
 //!                the screen
-//! CommitSession  follow_session, open_setup, start_match, begin_rematch, reseed_rematch, before
-//!                finish_match_load and manage_battle_scene; settle_load after them
+//! CommitSession  follow_session, open_setup, network::link::serve_requests, start_match,
+//!                begin_rematch, reseed_rematch, before finish_match_load and
+//!                manage_battle_scene; settle_load after them
 //! ```
 //! Every phase change happens in `CommitSession`, so a frame is wholly one or the other for the
 //! systems after it.
@@ -45,6 +46,8 @@ use crate::battle_pipeline::BattleSet;
 use crate::battle_presentation::BattleProfile;
 use crate::input_policy::{self, UiGeometry};
 use crate::media::ClientMediaStatus;
+use crate::net_match::hang_up_at_exit;
+use crate::net_match::trial::NetTrial;
 use crate::runtime_battle::loading::{finish_match_load, LoadConditions, MatchLoad, MatchSource};
 use crate::runtime_battle::preload::{preload_textures, TexturePreload};
 use crate::runtime_battle::{
@@ -221,6 +224,8 @@ impl Plugin for SkirmishPlugin {
         app.init_resource::<SkirmishSetup>()
             .init_resource::<NetScreens>()
             .init_resource::<network::draw::NetGeometry>()
+            .init_resource::<network::link::SessionLink>()
+            .init_resource::<NetTrial>()
             .init_resource::<screen::SetupGeometry>()
             .init_resource::<loading_screen::LoadingGeometry>()
             .init_resource::<TexturePreload>()
@@ -251,6 +256,7 @@ impl Plugin for SkirmishPlugin {
                     (
                         network::follow_session,
                         open_setup,
+                        network::link::serve_requests,
                         start_match,
                         begin_rematch,
                         reseed_rematch,
@@ -258,6 +264,7 @@ impl Plugin for SkirmishPlugin {
                         .chain()
                         .before(finish_match_load)
                         .in_set(BattleSet::CommitSession),
+                    network::link::report_session.in_set(BattleSet::PreparePresentation),
                     preload_textures
                         .run_if(|setup: Res<'_, SkirmishSetup>, load: Res<'_, MatchLoad>| {
                             setup.covers_window() || load.covers_window()
@@ -269,6 +276,12 @@ impl Plugin for SkirmishPlugin {
                         .after(manage_battle_scene)
                         .in_set(BattleSet::CommitSession),
                 )
+                    .run_if(resource_equals(BattleProfile::Player)),
+            )
+            // After the systems of `PostUpdate` that answer a closed window with an exit.
+            .add_systems(
+                Last,
+                (hang_up_at_exit, network::link::close_at_exit)
                     .run_if(resource_equals(BattleProfile::Player)),
             );
     }

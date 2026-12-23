@@ -734,11 +734,13 @@ pub fn run_app_with_options(
         scenario_path,
         screenshot_out,
         &media_budget::BudgetSelection::default(),
+        net_match::trial::NetTrial::default(),
     )
 }
 
 /// [`run_app_with_options`] with the flipbook texture budget the command line selects
-/// (`--media-budget`, `--media-budget-mib`, `--media-tier`; [`media_budget`]).
+/// (`--media-budget`, `--media-budget-mib`, `--media-tier`; [`media_budget`]), and what a match
+/// over a network is tried out with (`--net-…`).
 #[must_use]
 pub fn run_app_with_media_budget(
     mode: ClientMode,
@@ -746,6 +748,7 @@ pub fn run_app_with_media_budget(
     scenario_path: &std::path::Path,
     screenshot_out: Option<PathBuf>,
     media_budget: &media_budget::BudgetSelection,
+    network: net_match::trial::NetTrial,
 ) -> AppExit {
     if mode == ClientMode::HeadlessCheck {
         return match run_headless_check() {
@@ -769,6 +772,7 @@ pub fn run_app_with_media_budget(
         media_budget,
     ) {
         Ok(mut app) => {
+            app.insert_resource(network);
             let media_policy = app.world().resource::<media::MediaFailurePolicy>().clone();
             media_policy.final_exit(render_compatibility::run_render_app(&mut app))
         }

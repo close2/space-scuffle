@@ -153,6 +153,8 @@ SuiteCatalog(
         // The person at the screen on either slot: each test boots the production client on the
         // shipped skirmish.
         "client/local_player_tests": (class: Slow, test_threads: Some(2)),
+        // Two whole clients a test, at the pace of the clock while they load.
+        "client/net_session_tests": (class: Slow, test_threads: Some(2)),
         // The setup screen into a match with another player and back: two of its four tests load a
         // whole match.
         "client/skirmish_network_tests": (class: Slow, test_threads: Some(2)),

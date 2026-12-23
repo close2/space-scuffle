@@ -32,6 +32,7 @@
 //! [`BattleSet::AdvanceTicks`]: crate::battle_pipeline::BattleSet::AdvanceTicks
 
 mod carrier;
+pub mod trial;
 
 use std::io;
 use std::time::Duration;
@@ -403,6 +404,19 @@ impl Drop for NetMatch {
 pub fn receive_net_match(time: Res<'_, Time<Real>>, net: Option<ResMut<'_, NetMatch>>) {
     if let Some(mut net) = net {
         net.receive(time.delta());
+    }
+}
+
+/// Ends the match when the program closes, by whatever way, so that the other player hears of it.
+/// Dropping [`NetMatch`] would do so too, but no platform promises that an application that has
+/// closed its window is ever dropped.
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "Bevy passes system parameters by value"
+)]
+pub fn hang_up_at_exit(exits: EventReader<'_, '_, AppExit>, net: Option<ResMut<'_, NetMatch>>) {
+    if let Some(mut net) = net.filter(|_| !exits.is_empty()) {
+        net.hang_up();
     }
 }
 

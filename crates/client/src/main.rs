@@ -8,10 +8,13 @@
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
+use std::net::SocketAddr;
 use std::path::PathBuf;
+use std::time::Duration;
 
 use clap::Parser;
 use client::media_budget::BudgetSelection;
+use client::net_match::trial::NetTrial;
 use client::runtime_battle::{DEFAULT_BATTLE_SCENARIO, SKIRMISH_SCENARIO};
 use client::{run_app_with_media_budget, ClientMode};
 
@@ -74,6 +77,42 @@ pub struct CliArgs {
     /// Forces a tier of `catalog/media_budget.ron`'s ladder for every session.
     #[arg(long)]
     pub media_tier: Option<String>,
+
+    /// What a match over a network is tried out with.
+    #[command(flatten)]
+    pub network: NetArgs,
+}
+
+/// Flags for trying a match over a network out on one machine.
+#[derive(clap::Args, Debug)]
+#[command(next_help_heading = "Trying a network match out")]
+pub struct NetArgs {
+    /// Host on this address and port only (e.g. `127.0.0.1:7250`), whatever port is typed.
+    #[arg(long)]
+    pub net_host_address: Option<SocketAddr>,
+
+    /// Hold every datagram sent back for this many milliseconds.
+    #[arg(long, default_value_t = 0, value_parser = clap::value_parser!(u16).range(..=2000))]
+    pub net_delay_ms: u16,
+
+    /// Lose this many datagrams of a hundred sent.
+    #[arg(long, default_value_t = 0, value_parser = clap::value_parser!(u8).range(..=100))]
+    pub net_loss: u8,
+
+    /// Record every match in this directory when it ends, for the example `replay_log`.
+    #[arg(long)]
+    pub net_record: Option<PathBuf>,
+}
+
+impl NetArgs {
+    fn trial(self) -> NetTrial {
+        NetTrial {
+            host_address: self.net_host_address,
+            delay: Duration::from_millis(self.net_delay_ms.into()),
+            loss: self.net_loss,
+            record_to: self.net_record,
+        }
+    }
 }
 
 impl CliArgs {
@@ -127,6 +166,7 @@ fn main() -> bevy::app::AppExit {
         &scenario,
         args.screenshot_out,
         &media_budget,
+        args.network.trial(),
     )
 }
 

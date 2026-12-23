@@ -17,7 +17,7 @@
 use crate::message::MAX_DATAGRAM;
 use crate::session::{Lockstep, Phase};
 use std::io::{self, ErrorKind};
-use std::net::{Ipv6Addr, SocketAddr, ToSocketAddrs, UdpSocket};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, ToSocketAddrs, UdpSocket};
 use std::time::Duration;
 
 /// Most datagrams read in one call, so that a flood cannot hold up the frame.
@@ -49,12 +49,14 @@ impl UdpLink {
             .to_socket_addrs()?
             .next()
             .ok_or_else(|| io::Error::new(ErrorKind::NotFound, "the address names no host"))?;
-        let socket = if peer.is_ipv4() {
-            UdpSocket::bind(("0.0.0.0", 0))?
-        } else {
-            UdpSocket::bind((Ipv6Addr::UNSPECIFIED, 0))?
+        // A match within one machine opens nothing to the network.
+        let own: IpAddr = match (peer.is_ipv4(), peer.ip().is_loopback()) {
+            (true, true) => Ipv4Addr::LOCALHOST.into(),
+            (true, false) => Ipv4Addr::UNSPECIFIED.into(),
+            (false, true) => Ipv6Addr::LOCALHOST.into(),
+            (false, false) => Ipv6Addr::UNSPECIFIED.into(),
         };
-        Self::open(socket, Some(peer))
+        Self::open(UdpSocket::bind((own, 0))?, Some(peer))
     }
 
     fn open(socket: UdpSocket, peer: Option<SocketAddr>) -> io::Result<Self> {
@@ -109,11 +111,19 @@ impl UdpLink {
     /// As [`Self::receive`].
     pub fn send(&self, session: &mut Lockstep) -> io::Result<()> {
         while let Some(datagram) = session.outgoing() {
-            if let Some(peer) = self.peer {
-                self.send_to(&datagram, peer)?;
-            }
+            self.send_datagram(&datagram)?;
         }
         Ok(())
+    }
+
+    /// Sends one datagram that a session gave out earlier, for a caller that holds them back.
+    /// Without a peer it goes nowhere.
+    ///
+    /// # Errors
+    /// As [`Self::receive`].
+    pub fn send_datagram(&self, datagram: &[u8]) -> io::Result<()> {
+        self.peer
+            .map_or(Ok(()), |peer| self.send_to(datagram, peer))
     }
 
     /// Sends one datagram. One that does not fit the socket's buffer is lost like any other.

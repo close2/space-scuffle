@@ -7,6 +7,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+use std::collections::VecDeque;
 use std::time::Duration;
 
 use bevy::input::keyboard::{Key, KeyboardInput};
@@ -15,6 +16,7 @@ use bevy::prelude::*;
 use bevy_egui::egui;
 use client::battle_hud::HudGeometry;
 use client::battle_pipeline::session::BattleSession;
+use client::battle_pipeline::BattleSet;
 use client::runtime_battle::BattleDefinition;
 use client::skirmish::network::draw::NetGeometry;
 use client::skirmish::network::view::{NetButton, NetView, SessionReport};
@@ -118,8 +120,34 @@ fn observe(harness: &mut Harness, phase: Phase<'_>, wait: Option<Wait>) {
     harness.step(2);
 }
 
+/// What the player asked for, taken before the client itself would open a session for it.
+#[derive(Resource, Default)]
+struct Asked(VecDeque<NetRequest>);
+
+/// The client on its setup screen, with the test in the place of the session's owner.
+fn boot() -> Harness {
+    let mut harness = Harness::boot_setup(&assets());
+    let intercept = |mut screens: ResMut<'_, NetScreens>, mut asked: ResMut<'_, Asked>| {
+        while let Some(request) = screens.take_request() {
+            asked.0.push_back(request);
+        }
+    };
+    harness.app.init_resource::<Asked>().add_systems(
+        Update,
+        intercept
+            .after(BattleSet::CollectIntent)
+            .before(BattleSet::CommitSession),
+    );
+    harness
+}
+
 fn take(harness: &mut Harness) -> Option<NetRequest> {
-    net_mut(harness).take_request()
+    let asked = |harness: &mut Harness| {
+        let mut asked = harness.app.world_mut().resource_mut::<Asked>();
+        asked.0.pop_front()
+    };
+    // What the last frame asked after its interception is still with the screens.
+    asked(harness).or_else(|| net_mut(harness).take_request())
 }
 
 /// Presses `Join` as Ben, takes the request and answers it with a match against Ada on the first
@@ -156,7 +184,7 @@ fn joined(harness: &mut Harness) -> MatchSetup {
 
 #[test]
 fn hosting_takes_a_name_and_a_port_and_what_was_typed_is_kept() {
-    let mut harness = Harness::boot_setup(&assets());
+    let mut harness = boot();
     assert_eq!(net(&harness).pane, Pane::Computer);
     pick(&mut harness, Pane::Host);
     assert!(
@@ -220,7 +248,7 @@ fn hosting_takes_a_name_and_a_port_and_what_was_typed_is_kept() {
 
 #[test]
 fn a_wrong_address_is_refused_and_a_silent_one_leads_back() {
-    let mut harness = Harness::boot_setup(&assets());
+    let mut harness = boot();
     pick(&mut harness, Pane::Join);
     let field = drawn(&harness).name;
     type_into(&mut harness, field, "Ben");
@@ -244,7 +272,7 @@ fn a_wrong_address_is_refused_and_a_silent_one_leads_back() {
 
 #[test]
 fn an_accepted_match_is_the_offered_one_and_a_standing_one_can_be_left() {
-    let mut harness = Harness::boot_setup(&assets());
+    let mut harness = boot();
     let agreed = joined(&mut harness);
     observe(&mut harness, Phase::Loading(&agreed), None);
     assert_eq!(
@@ -288,7 +316,7 @@ fn an_accepted_match_is_the_offered_one_and_a_standing_one_can_be_left() {
     }
     button(&mut harness, NetButton::Leave);
     harness.step(2);
-    assert_eq!(take(&mut harness), Some(NetRequest::Leave));
+    // The way back to the setup screen asks for the leave itself, which the client then serves.
     assert_eq!(setup(&harness).phase(), SetupPhase::Open);
     assert_eq!(*net(&harness).view(), NetView::Off);
     let session = harness.app.world().resource::<BattleSession>();
@@ -297,7 +325,7 @@ fn an_accepted_match_is_the_offered_one_and_a_standing_one_can_be_left() {
 
 #[test]
 fn a_declined_match_does_not_load_and_an_end_while_loading_leads_back() {
-    let mut harness = Harness::boot_setup(&assets());
+    let mut harness = boot();
     let agreed = joined(&mut harness);
     observe(&mut harness, Phase::Loading(&agreed), None);
     button(&mut harness, NetButton::Decline);
