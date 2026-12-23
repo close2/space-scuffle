@@ -3195,14 +3195,12 @@ fn integrate(world: &mut SimWorld, ws: &mut CleanroomWorkspace, plan: &Plan) {
             facing: plan.heading,
         }
     } else if plan.mode == CleanroomMode::Move && plan.velocity != SimVec2::ZERO {
-        let previous = world
+        let (previous, heading) = world
             .entities
             .get(&plan.id)
-            .map_or(SimVec2::ZERO, |e| e.own_velocity);
-        let heading = world
-            .entities
-            .get(&plan.id)
-            .map_or(SimAngle::ZERO, |e| e.heading);
+            .map_or((SimVec2::ZERO, SimAngle::ZERO), |e| {
+                (e.own_velocity, e.heading)
+            });
         limits_of(world, plan.id)
             .and_then(|l| {
                 Ok(limits::commit_velocity(
@@ -3226,6 +3224,7 @@ fn integrate(world: &mut SimWorld, ws: &mut CleanroomWorkspace, plan: &Plan) {
         }
     };
     let tick = world.current_tick;
+    let hull = hull_rules(world.catalog.movement_rules().cleanroom());
     let Some(entity) = world.entities.get_mut(&plan.id) else {
         return;
     };
@@ -3239,7 +3238,9 @@ fn integrate(world: &mut SimWorld, ws: &mut CleanroomWorkspace, plan: &Plan) {
     // A cast this tick may have moved the unit already; its tick-start position stays where it
     // stood (the success edit), and contact starts from where it is now.
     let previous = entity.position;
-    commit_own_motion(entity, arch, plan, committed);
+    if let Err(error) = commit_own_motion(entity, arch, plan, committed, hull) {
+        ws.errors.push(error.into());
+    }
     let class = ws
         .route
         .as_ref()
@@ -3291,14 +3292,25 @@ fn integrate(world: &mut SimWorld, ws: &mut CleanroomWorkspace, plan: &Plan) {
     });
 }
 
+/// The hull's part of `rules`.
+fn hull_rules(rules: CleanroomRules) -> limits::HullRules {
+    limits::HullRules {
+        way: rules.hull_turn_way(),
+        slack: rules.hull_slack().0,
+        waiting: rules.waiting_turn(),
+    }
+}
+
 /// Applies `committed`, the unit's own motion of this tick, to `entity` (of archetype `arch`):
-/// its tick-start position, own velocity, position, clip ([`clip_after_motion`]) and hull turn.
+/// its tick-start position, own velocity, position, clip ([`clip_after_motion`]) and hull turn
+/// under the rules `hull`.
 fn commit_own_motion(
     entity: &mut crate::Entity,
     arch: &crate::catalog::UnitArchetype,
     plan: &Plan,
     committed: limits::Committed,
-) {
+    hull: limits::HullRules,
+) -> Result<(), CleanroomMathError> {
     entity.pos_at_tick_start = plan.origin;
     entity.own_velocity = committed.velocity;
     entity.position += committed.velocity;
@@ -3321,8 +3333,35 @@ fn commit_own_motion(
         if committed.velocity != SimVec2::ZERO {
             entity.hull_turn_budget = entity.locomotion(arch).turn_rate.raw();
         }
+        // A flyer banks, a harvester turns at once, and one that turns before it moves has its
+        // own rule; every other hull follows its way calmly.
+        let calm =
+            !entity.locomotion(arch).turn_before_move && !plan.ghost && plan.terrain != AIR_TERRAIN;
+        let left = entity.heading.diff(facing).unsigned_abs();
+        let waits = matches!(plan.mode, CleanroomMode::Wait | CleanroomMode::Move);
+        let most = if !calm {
+            u16::MAX
+        } else if committed.velocity != SimVec2::ZERO {
+            limits::walking_turn(
+                left,
+                length(committed.velocity),
+                arch.collision_radius,
+                hull,
+            )?
+        } else if waits {
+            limits::waiting_turn(left, hull)
+        } else {
+            u16::MAX
+        };
+        // What the calm leaves of the budget stays for the weapon, which turns the hull at its
+        // full rate to a target in reach on this same tick.
+        let budget = entity.hull_turn_budget;
+        entity.hull_turn_budget = budget.min(most);
+        let kept = budget - entity.hull_turn_budget;
         entity.turn_hull_towards(facing);
+        entity.hull_turn_budget += kept;
     }
+    Ok(())
 }
 
 /// Whether `id`'s front order is its committed healing (`Entity::heals_by_front_order`).
@@ -3655,6 +3694,8 @@ mod tests {
             gives_way: false,
             off_post: SimVec2::ZERO,
             hurries: true,
+            last_step: SimVec2::ZERO,
+            made_way: false,
             queues: false,
         };
         Ok(Unit {

@@ -99,6 +99,10 @@ pub struct SnapshotBody {
     pub off_post: SimVec2,
     /// Whether it has only just begun to give way: it still goes ahead of a mover it cannot clear.
     pub hurries: bool,
+    /// Its own motion of last tick, world units per tick: `velocity` without what others pushed.
+    pub last_step: SimVec2,
+    /// Whether that step made way for a mover.
+    pub made_way: bool,
     /// Whether it stands in a queue: it wants to go on this tick, and publishes that intent, but
     /// waited last tick for a body in its way (`steer::SteerUnit::no_detour`). False until the
     /// tick publishes the intents.
@@ -228,6 +232,8 @@ fn body_of(world: &SimWorld, entity: &crate::Entity) -> Result<SnapshotBody, Cle
             .give_way
             .post
             .map_or(SimVec2::ZERO, |post| entity.position - post),
+        last_step: entity.own_velocity,
+        made_way: memory.give_way.just_gave(),
         queues: false,
     })
 }

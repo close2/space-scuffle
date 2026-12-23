@@ -17,6 +17,8 @@
 //!    heading, and turns towards it (5.0.14 `TurnBeforeMove`; the Rust rule of
 //!    `gate_step_by_facing`, Q0050's inclusive boundary).
 //!
+//! [`walking_turn`] and [`waiting_turn`] then bound how far the hull turns towards that velocity.
+//!
 //! Braking into a goal is not here: it caps the desired speed before steering (the tick's
 //! `want_speed`), so the deceleration clamp rarely binds on arrival.
 //!
@@ -35,7 +37,10 @@
 
 use sim_types::{SimAngle, SimScalar, SimVec2};
 
-use super::fixed::{div_toward_zero, length};
+use super::fixed::{
+    div_scalar_toward_zero, div_toward_zero, length, mul_toward_zero, shr_toward_zero,
+    CleanroomMathError, FRACTION_BITS,
+};
 use crate::movement::math::{
     checked_dot, checked_normalize, checked_vec_add, checked_vec_scale, checked_vec_sub,
     lateral_bound, MovementMathError,
@@ -120,6 +125,56 @@ pub fn commit_velocity(
         velocity: if gated { SimVec2::ZERO } else { velocity },
         facing: Some(facing),
     })
+}
+
+/// How calmly a hull follows the way its unit walks (the `cleanroom` rules section).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HullRules {
+    /// The way over which a hull comes round to it, in radii of the body.
+    pub way: SimScalar,
+    /// How far the hull may stay off the way, binary angle units.
+    pub slack: u16,
+    /// The share of what is left that a unit waiting for a place turns per tick.
+    pub waiting: SimScalar,
+}
+
+/// A quarter turn, binary angle units: a hull farther off its way turns as fast as it can, so that
+/// nobody walks backwards.
+const QUARTER_TURN: u16 = 1 << 14;
+
+/// The most a hull that is `left` off the way its unit walks turns in a tick in which a body of
+/// radius `radius` walks `step` (world units), binary angle units: the share of `left` that the
+/// step is of the rules' way. So a step to and fro, or a short one, hardly turns it, and a walk
+/// brings it round within about half a body, for a small quick unit as for a large slow one.
+///
+/// # Errors
+/// A [`CleanroomMathError`] for a body without a radius.
+pub fn walking_turn(
+    left: u16,
+    step: SimScalar,
+    radius: SimScalar,
+    rules: HullRules,
+) -> Result<u16, CleanroomMathError> {
+    if left > QUARTER_TURN {
+        return Ok(u16::MAX);
+    }
+    let share = div_scalar_toward_zero(step, mul_toward_zero(rules.way, radius)?)?;
+    let turn = share_of(left, share);
+    let most = left.saturating_sub(rules.slack);
+    Ok(turn.min(most))
+}
+
+/// The most a unit that waits for a place turns in a tick towards its target, `left` off it, binary
+/// angle units: it cannot strike from there, and it may walk on at any moment.
+#[must_use]
+pub fn waiting_turn(left: u16, rules: HullRules) -> u16 {
+    share_of(left, rules.waiting)
+}
+
+/// `share` of `left` binary angle units, truncated.
+fn share_of(left: u16, share: SimScalar) -> u16 {
+    let turn = shr_toward_zero(i128::from(left) * i128::from(share.raw()), FRACTION_BITS);
+    u16::try_from(turn).unwrap_or(u16::MAX)
 }
 
 /// Step 2: the along-track clamp, or from rest the isotropic one; `desired` bit for bit when
@@ -276,6 +331,51 @@ mod tests {
         assert_eq!(edge.velocity, up);
         let beyond = commit_velocity(v(0.0, 0.0), up, SimAngle::from_raw(16384 - 8193), gate)?;
         assert_eq!(beyond.velocity, SimVec2::ZERO);
+        Ok(())
+    }
+
+    /// Turns a hull along `steps` (direction and length) as a body of radius `radius` walks them.
+    fn walked(steps: &[(f64, f64)], radius: f64) -> Result<Vec<SimAngle>, CleanroomMathError> {
+        let rules = HullRules {
+            way: SimScalar::ONE,
+            slack: SimAngle::from_degrees(8).0,
+            waiting: SimScalar::from_num(0.15),
+        };
+        let mut hull = SimAngle::ZERO;
+        let mut hulls = Vec::new();
+        for step in steps {
+            let step = v(step.0, step.1);
+            let way = SimAngle::atan2(step.y, step.x);
+            let left = hull.diff(way).unsigned_abs();
+            let radius = SimScalar::from_num(radius);
+            let most = walking_turn(left, length(step), radius, rules)?;
+            hull = hull.rotate_towards(way, most.min(SimAngle::from_degrees(56).0));
+            hulls.push(hull);
+        }
+        Ok(hulls)
+    }
+
+    #[test]
+    fn a_hull_ignores_steps_to_and_fro_and_comes_round_within_half_a_body(
+    ) -> Result<(), CleanroomMathError> {
+        // To and fro by 45 degrees either side of the way: the hull stays near the middle.
+        let zigzag = [(0.09, 0.09), (0.09, -0.09)].repeat(10);
+        for hull in walked(&zigzag, 0.375)? {
+            let off = hull.diff(SimAngle::ZERO).unsigned_abs();
+            assert!(off < SimAngle::from_degrees(20).0, "{hull:?}");
+        }
+        // A quarter turn, small and quick or large and slow: most of it within half a body.
+        for (step, radius, ticks) in [(0.125, 0.375, 3), (0.0625, 1.0, 16)] {
+            let hulls = walked(&vec![(0.0, step); 4 * ticks], radius)?;
+            let off = |hull: SimAngle| hull.diff(SimAngle::DEG_90).unsigned_abs();
+            let half = off(hulls[ticks - 1]);
+            assert!(half < SimAngle::from_degrees(36).0, "{half}");
+            let end = off(hulls[4 * ticks - 1]);
+            assert!(end <= SimAngle::from_degrees(9).0, "{end}");
+        }
+        // Behind it: at full rate, so that nobody walks backwards.
+        let about = walked(&[(-0.01, 0.0)], 0.375)?;
+        assert_eq!(about[0].diff(SimAngle::ZERO).unsigned_abs(), 10194);
         Ok(())
     }
 }

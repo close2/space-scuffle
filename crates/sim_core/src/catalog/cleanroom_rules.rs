@@ -29,7 +29,7 @@
 
 use crate::error::{SimCoreError, SimResult};
 use serde::Deserialize;
-use sim_types::SimScalar;
+use sim_types::{SimAngle, SimScalar};
 
 /// The largest accepted anchored slide per tick, in thousandths of a world unit: one cell of the
 /// clean-room fine grid (plan D-6, `1/4` world unit). A larger rotation step could carry an
@@ -54,6 +54,12 @@ pub const MAX_GIVE_WAY_CHAIN: u16 = 8;
 /// The longest accepted give-way and refusal times, ticks (10 s).
 pub const MAX_GIVE_WAY_TICKS: u16 = 250;
 
+/// The longest accepted way for a hull to come round, thousandths of the body radius: two bodies.
+pub const MAX_HULL_TURN_WAY_PERMILLE: u16 = 4000;
+
+/// The largest accepted slack of a walking hull, degrees.
+pub const MAX_HULL_SLACK_DEGREES: u16 = 45;
+
 /// Thousandths of a world unit per world unit, the scale of every `_milli` field.
 const MILLI_PER_UNIT: i64 = 1000;
 
@@ -73,6 +79,9 @@ pub struct CleanroomRules {
     give_way_rest_ticks: u16,
     give_way_ahead_ticks: u16,
     give_way_quiet_ticks: u16,
+    hull_turn_way_permille: u16,
+    hull_slack_degrees: u16,
+    waiting_turn_permille: u16,
 }
 
 /// The section as the file writes it; widths wider than the stored ones so that an out-of-range
@@ -119,6 +128,15 @@ pub struct CleanroomRulesFile {
     /// Ticks without anyone asking it for room before it walks back to its place. 1 to
     /// [`MAX_GIVE_WAY_TICKS`].
     pub give_way_quiet_ticks: u32,
+    /// The way a walking unit covers while its hull comes round to it, thousandths of its body
+    /// radius. 1 to [`MAX_HULL_TURN_WAY_PERMILLE`].
+    pub hull_turn_way_permille: u32,
+    /// How far a walking unit's hull may stay off its way, whole degrees. 0 to
+    /// [`MAX_HULL_SLACK_DEGREES`].
+    pub hull_slack_degrees: u32,
+    /// The share of what is left to turn that a unit waiting for a place turns per tick towards its
+    /// target, permille. 1 to 1000.
+    pub waiting_turn_permille: u32,
 }
 
 impl CleanroomRules {
@@ -141,6 +159,9 @@ impl CleanroomRules {
         give_way_rest_ticks: 50,
         give_way_ahead_ticks: 8,
         give_way_quiet_ticks: 50,
+        hull_turn_way_permille: 1000,
+        hull_slack_degrees: 8,
+        waiting_turn_permille: 150,
     };
 
     /// Validates the section as written.
@@ -225,6 +246,8 @@ impl CleanroomRules {
             give_way_time(file.give_way_ahead_ticks, "give_way_ahead_ticks")?;
         let give_way_quiet_ticks =
             give_way_time(file.give_way_quiet_ticks, "give_way_quiet_ticks")?;
+        let (hull_turn_way_permille, hull_slack_degrees, waiting_turn_permille) =
+            hull_values(&file)?;
         Ok(Self {
             moving_overlap_permille,
             anchored_slide_mobility_permille,
@@ -239,6 +262,9 @@ impl CleanroomRules {
             give_way_rest_ticks,
             give_way_ahead_ticks,
             give_way_quiet_ticks,
+            hull_turn_way_permille,
+            hull_slack_degrees,
+            waiting_turn_permille,
         })
     }
 
@@ -320,6 +346,24 @@ impl CleanroomRules {
     pub const fn give_way_quiet_ticks(self) -> u16 {
         self.give_way_quiet_ticks
     }
+
+    /// The way over which a walking unit's hull comes round to it, in radii of its body.
+    #[must_use]
+    pub fn hull_turn_way(self) -> SimScalar {
+        milli_to_units(self.hull_turn_way_permille)
+    }
+
+    /// How far a walking unit's hull may stay off its way.
+    #[must_use]
+    pub fn hull_slack(self) -> SimAngle {
+        SimAngle::from_degrees(i32::from(self.hull_slack_degrees))
+    }
+
+    /// The share of what is left to turn that a unit waiting for a place turns per tick.
+    #[must_use]
+    pub fn waiting_turn(self) -> SimScalar {
+        milli_to_units(self.waiting_turn_permille)
+    }
 }
 
 impl TryFrom<CleanroomRulesFile> for CleanroomRules {
@@ -328,6 +372,36 @@ impl TryFrom<CleanroomRulesFile> for CleanroomRules {
     fn try_from(file: CleanroomRulesFile) -> SimResult<Self> {
         Self::from_file(file)
     }
+}
+
+/// The three hull values of `file`, validated: way, slack, waiting turn.
+fn hull_values(file: &CleanroomRulesFile) -> SimResult<(u16, u16, u16)> {
+    let hull_turn_way_permille = bounded(
+        file.hull_turn_way_permille,
+        1,
+        MAX_HULL_TURN_WAY_PERMILLE,
+        "hull_turn_way_permille",
+        "must be from 1 to 4000 permille of the body radius",
+    )?;
+    let hull_slack_degrees = bounded(
+        file.hull_slack_degrees,
+        0,
+        MAX_HULL_SLACK_DEGREES,
+        "hull_slack_degrees",
+        "must be from 0 to 45 degrees",
+    )?;
+    let waiting_turn_permille = bounded(
+        file.waiting_turn_permille,
+        1,
+        MAX_MOBILITY_PERMILLE,
+        "waiting_turn_permille",
+        "must be from 1 to 1000 permille",
+    )?;
+    Ok((
+        hull_turn_way_permille,
+        hull_slack_degrees,
+        waiting_turn_permille,
+    ))
 }
 
 /// `value` as a `u16` if it lies in `min..=max`, else the named validation error.
@@ -368,6 +442,9 @@ mod tests {
             give_way_rest_ticks: 50,
             give_way_ahead_ticks: 8,
             give_way_quiet_ticks: 50,
+            hull_turn_way_permille: 1000,
+            hull_slack_degrees: 8,
+            waiting_turn_permille: 150,
         }
     }
 
@@ -460,6 +537,9 @@ mod tests {
             give_way_rest_ticks: 250,
             give_way_ahead_ticks: 250,
             give_way_quiet_ticks: 250,
+            hull_turn_way_permille: 4000,
+            hull_slack_degrees: 45,
+            waiting_turn_permille: 1000,
         };
         CleanroomRules::from_file(edges)?;
         let zeros = CleanroomRulesFile {
@@ -476,6 +556,9 @@ mod tests {
             give_way_rest_ticks: 1,
             give_way_ahead_ticks: 1,
             give_way_quiet_ticks: 1,
+            hull_turn_way_permille: 1,
+            hull_slack_degrees: 0,
+            waiting_turn_permille: 1,
         };
         assert_eq!(
             CleanroomRules::from_file(zeros)?.anchored_slide_per_tick(),

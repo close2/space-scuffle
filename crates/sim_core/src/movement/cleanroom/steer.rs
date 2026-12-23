@@ -1151,6 +1151,8 @@ mod tests {
             gives_way: false,
             off_post: SimVec2::ZERO,
             hurries: true,
+            last_step: SimVec2::ZERO,
+            made_way: false,
             queues: false,
         }
     }
