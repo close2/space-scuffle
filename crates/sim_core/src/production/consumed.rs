@@ -62,7 +62,7 @@ impl SimWorld {
                 reason: "consumed builder's supply is not in its owner's ledger",
             };
             self.report_production_failure(source.clone());
-            self.end_task(id, Some(TaskEventKind::BuildAbandoned(source.into())));
+            self.give_up_site(id, site, TaskEventKind::BuildAbandoned(source.into()));
             return;
         };
         let foundation = match self.place_foundation(structure_type, owner, site, Raising::Itself) {
@@ -71,7 +71,7 @@ impl SimWorld {
                 if let BuildRejection::Invariant(source) = &reason {
                     self.report_production_failure(source.clone());
                 }
-                self.end_task(id, Some(TaskEventKind::BuildAbandoned(reason)));
+                self.give_up_site(id, site, TaskEventKind::BuildAbandoned(reason));
                 return;
             }
         };
