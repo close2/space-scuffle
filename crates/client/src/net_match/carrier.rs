@@ -1,0 +1,37 @@
+//! What moves a session's datagrams.
+//!
+//! # Responsibility
+//! [`Carrier`]: the border between a match and its network. Play uses [`UdpLink`]; tests use a
+//! network in memory.
+
+use std::io;
+use std::time::Duration;
+
+use lockstep::{Lockstep, UdpLink};
+
+/// Moves datagrams between a session and the other machine.
+pub trait Carrier: Send + Sync + 'static {
+    /// Passes everything that has arrived to `session`, then lets `elapsed` real time pass there.
+    /// Never blocks.
+    ///
+    /// # Errors
+    /// A failure of the carrier itself, which ends the match. A silent peer is none: the session
+    /// notices the silence.
+    fn receive(&mut self, session: &mut Lockstep, elapsed: Duration) -> io::Result<()>;
+
+    /// Sends everything `session` has to say. Never blocks.
+    ///
+    /// # Errors
+    /// As [`Self::receive`].
+    fn send(&mut self, session: &mut Lockstep) -> io::Result<()>;
+}
+
+impl Carrier for UdpLink {
+    fn receive(&mut self, session: &mut Lockstep, elapsed: Duration) -> io::Result<()> {
+        Self::receive(self, session, elapsed)
+    }
+
+    fn send(&mut self, session: &mut Lockstep) -> io::Result<()> {
+        Self::send(self, session)
+    }
+}

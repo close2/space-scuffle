@@ -1,6 +1,9 @@
 //! Sole live-client tick execution and immediate command-outcome handoff. Every
 //! executed tick publishes its snapshot and drains outcomes before another tick
 //! may clear them; presentation failure never erases already completed evidence.
+//!
+//! The ticks and commands come from the client's own clock and queue, or in a network match from
+//! its session ([`NetMatch`]); how a tick runs is the same.
 
 use std::fmt::Write;
 use std::time::Duration;
@@ -14,11 +17,14 @@ use sim_core::{
 };
 use sim_types::Tick;
 
-use super::clock::BattleClockError;
-use super::commands::{SessionGeneration, SubmissionError, SubmissionSequence};
+use super::clock::{BattleClockError, BattleClockPolicy};
+use super::commands::{
+    retain_present_recipients, SessionGeneration, SubmissionError, SubmissionSequence,
+};
 use super::fog::BattleFog;
 use super::session::BattleSession;
 use super::timeline::TimelineError;
+use crate::net_match::NetMatch;
 
 /// Original authoritative admission result with local request correlation.
 #[derive(Debug, Clone)]
@@ -84,6 +90,25 @@ pub enum PipelineError {
         /// Latest published authoritative snapshot tick.
         snapshot: u32,
     },
+    /// A network match handed out the turn of another tick than the world's next.
+    #[error("the match is at tick {turn}, but the battle world at tick {world}")]
+    Turn {
+        /// Current authoritative world tick.
+        world: u32,
+        /// Tick of the turn.
+        turn: u32,
+    },
+    /// A turn holds more local commands than were sent.
+    #[error("the turn of tick {tick} answers more orders than the {sent} under way")]
+    Unsent {
+        /// Tick of the turn.
+        tick: u32,
+        /// Commands that were under way.
+        sent: usize,
+    },
+    /// The network session refused a report that belongs to its own turn.
+    #[error("network session: {0}")]
+    Network(#[from] lockstep::CallError),
     /// Outcome identity did not refer to the actual executed command.
     #[error("battle outcome does not match its executed command at tick {tick}, index {index}")]
     Outcome {
@@ -119,6 +144,88 @@ impl BattleSession {
             &sim_types::RenderSnapshot,
         ) -> Result<(), crate::media::ClientMediaError>,
     ) -> Result<(), PipelineError> {
+        self.begin_frame(&mut validate_media)?;
+        if !active || paused || speed == 0 {
+            self.suspend();
+            self.frames.present(1.0)?;
+            return Ok(());
+        }
+        let scheduled = self.clock.observe(elapsed, speed)?;
+        for _ in 0..scheduled.ticks {
+            self.check_boundary(world)?;
+            // Identity preflight precedes dequeue so exhaustion preserves pending intent.
+            self.frames.preflight_next_tick()?;
+            self.commands.prepare_tick(
+                world,
+                &mut self.input,
+                &mut self.sequences,
+                &mut self.rejected,
+            )?;
+            self.first_local = 0;
+            self.clock.consume_tick()?;
+            self.run_tick(world, &mut validate_media)?;
+        }
+        self.frames.present(self.clock.fraction())?;
+        Ok(())
+    }
+
+    /// Runs the ticks of the network match `net` that are due, at most as many as in any battle's
+    /// frame, and publishes a pose even when there is none. `net` keeps the rest of the time, up
+    /// to its own limit, so a client that fell behind catches up over several frames.
+    ///
+    /// Commands given since the last frame are handed to `net`; those of the tick come from it,
+    /// both players' together, and are treated alike on both machines.
+    /// # Errors
+    /// As [`Self::advance`]. The caller must then leave the match.
+    pub(super) fn advance_net(
+        &mut self,
+        world: &mut SimWorld,
+        net: &mut NetMatch,
+        mut validate_media: impl FnMut(
+            &sim_types::RenderSnapshot,
+        ) -> Result<(), crate::media::ClientMediaError>,
+    ) -> Result<(), PipelineError> {
+        self.begin_frame(&mut validate_media)?;
+        self.commands
+            .send_pending(&mut self.rejected, |command| net.submit(command))?;
+        for _ in 0..BattleClockPolicy::default().ticks_per_frame {
+            self.check_boundary(world)?;
+            self.frames.preflight_next_tick()?;
+            let Some(mut turn) = net.next_turn() else {
+                break;
+            };
+            let tick = turn.bundle.tick.0;
+            if tick != world.current_tick {
+                return Err(PipelineError::Turn {
+                    world: world.current_tick,
+                    turn: tick,
+                });
+            }
+            retain_present_recipients(world, &mut turn);
+            self.commands
+                .take_sent(turn.local.len(), &mut self.sequences)
+                .map_err(|sent| PipelineError::Unsent { tick, sent })?;
+            self.first_local = turn.local.start;
+            self.input = turn.bundle;
+            self.run_tick(world, &mut validate_media)?;
+            net.finish_tick(&self.input, world.last_checksum())?;
+        }
+        if let Some(fraction) = net.tick_fraction() {
+            self.frames.present(fraction)?;
+        } else {
+            self.frames.hold_exact();
+            self.frames.present(1.0)?;
+        }
+        Ok(())
+    }
+
+    /// Clears the evidence of the frame before and checks the starting world's media once.
+    fn begin_frame(
+        &mut self,
+        validate_media: &mut impl FnMut(
+            &sim_types::RenderSnapshot,
+        ) -> Result<(), crate::media::ClientMediaError>,
+    ) -> Result<(), PipelineError> {
         self.notices.clear();
         self.rejected.clear();
         self.task_events.clear();
@@ -128,79 +235,71 @@ impl BattleSession {
         self.diagnostics.clear();
         self.unmatched_outcomes.clear();
         if !self.ready {
-            self.validate_output(&mut validate_media)?;
+            self.validate_output(validate_media)?;
             self.ready = true;
         }
-        if !active || paused || speed == 0 {
-            self.suspend();
-            self.frames.present(1.0)?;
-            return Ok(());
-        }
-        let scheduled = self.clock.observe(elapsed, speed)?;
-        for _ in 0..scheduled.ticks {
-            if world.current_tick != self.frames.current().tick.0 {
-                return Err(PipelineError::Boundary {
-                    world: world.current_tick,
-                    snapshot: self.frames.current().tick.0,
-                });
-            }
-            // Identity preflight precedes dequeue so exhaustion preserves pending intent.
-            self.frames.preflight_next_tick()?;
-            self.commands.prepare_tick(
-                world,
-                &mut self.input,
-                &mut self.sequences,
-                &mut self.rejected,
-            )?;
-            // Behind the local player's commands, so `sequences` still names those by index.
-            for opponent in &mut self.opponents {
-                opponent.decide(world, &mut self.input.commands);
-            }
-            let snapshot = self.frames.begin_tick()?;
-            world.step_into(&self.input, snapshot);
-            crate::raised::lift_raised_records(
-                &mut snapshot.bubbles,
-                &self.raised_looks,
-                &world.map,
-            );
-            crate::raised::lift_status_records(
-                &mut snapshot.bubbles,
-                &snapshot.statuses,
-                &self.status_lifts,
-                &mut self.lift_tracks,
-            );
-            crate::raised::glide_walker_records(
-                &mut snapshot.bubbles,
-                &self.glide_walkers,
-                &mut self.cliff_glides,
-            );
-            let publication = self.frames.finish_tick();
-            self.task_events.extend(world.drain_task_events());
-            self.channel_ends
-                .extend(world.channel_ends().iter().filter_map(|end| {
-                    let owner = world.entities.get(&end.caster)?.owner;
-                    Some((owner, end.reason))
-                }));
-            self.structure_alerts
-                .extend(world.raised_structure_alerts());
-            self.merges.extend_from_slice(world.completed_merges());
-            let outcomes = self.capture_outcomes(world);
-            self.clock.consume_tick()?;
-            publication?;
-            outcomes?;
-            log_misplaced_units(world);
-            self.diagnostics.extend(world.drain_diagnostics());
-            let diagnostic = self.diagnostics.first().map(ToString::to_string);
-            for diagnostic in &self.diagnostics {
-                error!("Simulation failed: {diagnostic}");
-            }
-            self.validate_output(&mut validate_media)?;
-            if let Some(diagnostic) = diagnostic {
-                return Err(PipelineError::Simulation(diagnostic));
-            }
-        }
-        self.frames.present(self.clock.fraction())?;
         Ok(())
+    }
+
+    fn check_boundary(&self, world: &SimWorld) -> Result<(), PipelineError> {
+        let snapshot = self.frames.current().tick.0;
+        if world.current_tick == snapshot {
+            Ok(())
+        } else {
+            Err(PipelineError::Boundary {
+                world: world.current_tick,
+                snapshot,
+            })
+        }
+    }
+
+    /// Runs one tick with the players' commands in `input` and publishes what it did.
+    fn run_tick(
+        &mut self,
+        world: &mut SimWorld,
+        validate_media: &mut impl FnMut(
+            &sim_types::RenderSnapshot,
+        ) -> Result<(), crate::media::ClientMediaError>,
+    ) -> Result<(), PipelineError> {
+        // Behind the players' commands, so `sequences` still names the local ones by index.
+        for opponent in &mut self.opponents {
+            opponent.decide(world, &mut self.input.commands);
+        }
+        let snapshot = self.frames.begin_tick()?;
+        world.step_into(&self.input, snapshot);
+        crate::raised::lift_raised_records(&mut snapshot.bubbles, &self.raised_looks, &world.map);
+        crate::raised::lift_status_records(
+            &mut snapshot.bubbles,
+            &snapshot.statuses,
+            &self.status_lifts,
+            &mut self.lift_tracks,
+        );
+        crate::raised::glide_walker_records(
+            &mut snapshot.bubbles,
+            &self.glide_walkers,
+            &mut self.cliff_glides,
+        );
+        let publication = self.frames.finish_tick();
+        self.task_events.extend(world.drain_task_events());
+        self.channel_ends
+            .extend(world.channel_ends().iter().filter_map(|end| {
+                let owner = world.entities.get(&end.caster)?.owner;
+                Some((owner, end.reason))
+            }));
+        self.structure_alerts
+            .extend(world.raised_structure_alerts());
+        self.merges.extend_from_slice(world.completed_merges());
+        let outcomes = self.capture_outcomes(world);
+        publication?;
+        outcomes?;
+        log_misplaced_units(world);
+        self.diagnostics.extend(world.drain_diagnostics());
+        let diagnostic = self.diagnostics.first().map(ToString::to_string);
+        for diagnostic in &self.diagnostics {
+            error!("Simulation failed: {diagnostic}");
+        }
+        self.validate_output(validate_media)?;
+        diagnostic.map_or(Ok(()), |text| Err(PipelineError::Simulation(text)))
     }
 
     fn validate_output(
@@ -220,25 +319,23 @@ impl BattleSession {
         outcome: AdmissionOutcome,
     ) -> Result<(), PipelineError> {
         let (tick, index, player) = outcome.identity();
-        // A computer opponent's command has no local submission to answer; it is only checked
-        // against the bundle, like any other.
-        let is_opponents = index >= self.sequences.len()
+        let executed = tick == self.frames.current().tick
             && self
                 .input
                 .commands
                 .get(index)
-                .is_some_and(|command| command.player_id == player)
-            && tick == self.frames.current().tick;
-        if is_opponents {
+                .is_some_and(|command| command.player_id == player);
+        let local = index
+            .checked_sub(self.first_local)
+            .filter(|&place| place < self.sequences.len());
+        // The command of a computer opponent or of the other player in a network match has no
+        // local submission to answer; it is only checked against the bundle, like any other.
+        if executed && local.is_none() {
             return Ok(());
         }
-        let matched = self.sequences.get(index).copied().filter(|_| {
-            self.input
-                .commands
-                .get(index)
-                .is_some_and(|command| command.player_id == player)
-                && tick == self.frames.current().tick
-        });
+        let matched = local
+            .filter(|_| executed)
+            .and_then(|place| self.sequences.get(place).copied());
         let Some(sequence) = matched else {
             self.unmatched_outcomes.push(outcome);
             return Err(PipelineError::Outcome {
@@ -319,12 +416,21 @@ pub fn advance_battle_ticks(
     mut media: ResMut<'_, crate::media::ClientMediaStatus>,
     retain_failure: Option<Res<'_, RetainBattleFailure>>,
     load: Option<Res<'_, crate::runtime_battle::MatchLoad>>,
+    mut net: Option<ResMut<'_, NetMatch>>,
     mut exit: EventWriter<'_, AppExit>,
 ) {
-    if media.retain_failure(&mut lab) || lab.battle_failure.is_some() {
+    let failed = media.retain_failure(&mut lab) || lab.battle_failure.is_some();
+    let mut net = net.as_deref_mut().filter(|net| net.is_started());
+    if let Some(net) = &mut net {
+        if failed || session.world().is_none() || !net.drives(session.commands.generation()) {
+            net.leave();
+        }
+    }
+    if failed {
         session.suspend();
         return;
     }
+    let mut net = net.filter(|net| net.drives(session.commands.generation()));
     // Under the loading screen the clock stands: that of the match before as well as that of the
     // new one, whose first tick is run on the frame that shows it.
     let covered = load.is_some_and(|load| load.covers_window());
@@ -335,7 +441,7 @@ pub fn advance_battle_ticks(
         return;
     }
     let before = session.frames.current().tick;
-    let result = session.advance_committed(time.delta(), active, paused, speed, |snapshot| {
+    let validate = |snapshot: &sim_types::RenderSnapshot| {
         // A unit of a faction new to the session is admission latency, not a failure (plan
         // `2026-12-16-flipbook-media-memory.md` Amendment 3): the residency requests its atlas
         // on the next frame, and it is drawn with no flipbook frame until then.
@@ -343,7 +449,12 @@ pub fn advance_battle_ticks(
             media.require_live(&registry, instance.unit_type, instance.anim_state)?;
         }
         Ok(())
-    });
+    };
+    // A network match goes on under a hidden tab and a loading screen: the other player waits.
+    let result = match &mut net {
+        Some(net) => session.advance_committed_net(net, validate),
+        None => session.advance_committed(time.delta(), active, paused, speed, validate),
+    };
     if session.frames.current().tick != before || lab.last_checksum_hex.is_empty() {
         lab.last_checksum_hex.clear();
         let _ = write!(
@@ -354,6 +465,9 @@ pub fn advance_battle_ticks(
     }
     if let Err(error) = result {
         session.suspend();
+        if let Some(net) = net {
+            net.leave();
+        }
         if !session.presentation_blocked {
             if let Err(publication) = session.frames.present(1.0) {
                 error!("Failure pose publication rejected: {publication}");
@@ -389,7 +503,8 @@ fn log_misplaced_units(world: &SimWorld) {
 ///
 /// Under `fog`, an event the viewer may not see is dropped here, after it leaves the queue, so the
 /// queue drains whatever the viewer sees. Without `fog` every event is delivered, as the editor
-/// and the sandbox need.
+/// and the sandbox need. While a network match runs under a hidden tab nobody sees its events, so
+/// they are dropped rather than kept for the tab's return.
 #[expect(
     clippy::needless_pass_by_value,
     reason = "Bevy passes system parameters by value"
@@ -398,9 +513,13 @@ pub fn publish_combat_events(
     lab: Res<'_, crate::LabState>,
     mut session: ResMut<'_, BattleSession>,
     fog: Option<Res<'_, BattleFog>>,
+    net: Option<Res<'_, NetMatch>>,
     mut events: EventWriter<'_, crate::CombatVisualEvent>,
 ) {
     if lab.current_tab != crate::LabTab::LiveBattle || session.presentation_blocked {
+        if net.is_some_and(|net| net.drives(session.commands.generation())) {
+            while session.frames.pop_presented_event().is_some() {}
+        }
         return;
     }
     while let Some(event) = session.frames.pop_presented_event() {

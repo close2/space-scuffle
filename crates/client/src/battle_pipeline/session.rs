@@ -14,6 +14,7 @@ use super::commands::{
 };
 use super::driver::{CommandNotice, PipelineError};
 use super::timeline::BattleFrameState;
+use crate::net_match::NetMatch;
 
 /// One validated scenario participant's immutable presentation identity.
 #[derive(Clone, Debug)]
@@ -172,7 +173,10 @@ pub struct BattleSession {
     /// `2026-12-21-scripted-opponent` D-11).
     pub(super) opponents: Vec<opponent::Opponent>,
     pub(super) input: TickBundle,
+    /// The local submissions among `input`'s commands, in order.
     pub(super) sequences: Vec<SubmissionSequence>,
+    /// Index in `input` of the first of them; the rest follow it.
+    pub(super) first_local: usize,
     pub(super) ready: bool,
     pub(super) presentation_blocked: bool,
 }
@@ -209,6 +213,7 @@ impl Default for BattleSession {
                 state_checksum: None,
             },
             sequences: Vec::new(),
+            first_local: 0,
             ready: false,
             presentation_blocked: false,
         }
@@ -390,11 +395,35 @@ impl BattleSession {
             &sim_types::RenderSnapshot,
         ) -> Result<(), crate::media::ClientMediaError>,
     ) -> Result<(), PipelineError> {
+        self.drive_committed(|session, world| {
+            session.advance(world, elapsed, active, paused, speed, validate_media)
+        })
+    }
+
+    /// Advances the committed world by the turns `net` has ready, and republishes it when a tick
+    /// executed ([`Self::advance_net`]).
+    ///
+    /// # Errors
+    /// As [`Self::advance_committed`].
+    pub(super) fn advance_committed_net(
+        &mut self,
+        net: &mut NetMatch,
+        validate_media: impl FnMut(
+            &sim_types::RenderSnapshot,
+        ) -> Result<(), crate::media::ClientMediaError>,
+    ) -> Result<(), PipelineError> {
+        self.drive_committed(|session, world| session.advance_net(world, net, validate_media))
+    }
+
+    fn drive_committed(
+        &mut self,
+        advance: impl FnOnce(&mut Self, &mut SimWorld) -> Result<(), PipelineError>,
+    ) -> Result<(), PipelineError> {
         // The world leaves `self` only because `advance` borrows both, and it always returns.
         let Some(mut world) = self.world.take() else {
             return Ok(());
         };
-        let result = self.advance(&mut world, elapsed, active, paused, speed, validate_media);
+        let result = advance(self, &mut world);
         if let Some(published) = &mut self.published {
             if published.tick != world.current_tick {
                 published.refresh(&world);

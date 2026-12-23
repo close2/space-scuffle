@@ -297,6 +297,14 @@ impl Play {
         self.tick
     }
 
+    pub(crate) const fn own(&self) -> PlayerSlot {
+        self.own
+    }
+
+    pub(crate) const fn debt(&self) -> Duration {
+        self.debt
+    }
+
     pub(crate) const fn delay(&self) -> u32 {
         self.pace.delay()
     }

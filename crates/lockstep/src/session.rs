@@ -282,6 +282,19 @@ impl Lockstep {
         self.play().map(|play| Tick(play.tick()))
     }
 
+    /// The slot of the local player, once a match is agreed.
+    #[must_use]
+    pub fn local_slot(&self) -> Option<PlayerSlot> {
+        self.play().map(Play::own)
+    }
+
+    /// Time that has passed since the last tick was due and that no tick has used yet: how far a
+    /// picture between two ticks has come, out of [`TICK_PERIOD`](crate::TICK_PERIOD).
+    #[must_use]
+    pub fn unused_time(&self) -> Option<Duration> {
+        self.play().map(Play::debt)
+    }
+
     /// Time the local player may still pause the match.
     #[must_use]
     pub fn pause_left(&self) -> Option<Duration> {
