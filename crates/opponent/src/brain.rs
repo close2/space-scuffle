@@ -8,7 +8,7 @@
 //! Whoever steps the world calls [`Opponent::decide`] before every tick and puts the commands
 //! into that tick's bundle, beside those of the other players. Order of a decision: trouble at
 //! home and the workers that fight it, supply and workers, then the script's goals, then the army's training, then who gathers, then the army's
-//! movement.
+//! abilities and its movement.
 //!
 //! # Invariants
 //! - The same worlds, script and seed give the same commands. The world is only read, through
@@ -18,6 +18,7 @@
 use crate::alarm::Alarm;
 use crate::army::{self, Army};
 use crate::building::Building;
+use crate::casting::Casting;
 use crate::economy;
 use crate::ground::Ground;
 use crate::militia::Militia;
@@ -45,6 +46,7 @@ pub struct Opponent {
     alarm: Alarm,
     militia: Militia,
     army: Army,
+    casting: Casting,
     /// Whether the extractor crews mine minerals because the bank holds enough gas.
     gas_rests: bool,
     sight: SightBuffers,
@@ -76,6 +78,7 @@ impl Opponent {
             alarm: Alarm::default(),
             militia: Militia::default(),
             army,
+            casting: Casting::default(),
             gas_rests: false,
             sight: SightBuffers::default(),
         }
@@ -126,6 +129,9 @@ impl Opponent {
         if !last_stand {
             economy::assign_workers(&mut turn, &self.strategy, &released, &mut self.gas_rests);
         }
+        let army = &self.army;
+        self.casting
+            .run(&mut turn, &self.strategy, |unit| army.is_out(unit));
         self.army.command(
             &mut turn,
             &self.strategy,

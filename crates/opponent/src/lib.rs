@@ -14,6 +14,7 @@
 //! - `ground`: what the map tells every player: connected ground and resource fields.
 //! - `forces`: units of both sides, weighed.
 //! - `alarm`, `militia`: trouble at home, and the workers that answer it without an army.
+//! - `casting`, `spells`: when the army uses its abilities, and what each is good for.
 //! - `economy`, `building`, `expansion`, `army`, `wave`, `search`: the decisions themselves.
 //!
 //! # Invariants
@@ -30,6 +31,7 @@ mod alarm;
 mod army;
 mod brain;
 mod building;
+mod casting;
 mod economy;
 mod error;
 mod expansion;
@@ -41,6 +43,7 @@ mod militia;
 mod script;
 mod search;
 mod sight;
+mod spells;
 mod turn;
 mod wave;
 
@@ -51,6 +54,6 @@ pub use library::{
     load_opponents, LoadedOpponent, OpponentSlot, ScriptEntry, ScriptLibrary, SCRIPTS_DIRECTORY,
 };
 pub use script::{
-    ArmyFirst, AttackPlan, ExpansionPlan, Goal, MilitiaPlan, OpponentScript, Recipe, ScriptGoal,
-    ScriptShare, Share, Strategy, Subject, SCRIPT_FORMAT_VERSION,
+    ArmyFirst, AttackPlan, CastingPlan, ExpansionPlan, Goal, MilitiaPlan, OpponentScript, Recipe,
+    ScriptGoal, ScriptShare, Share, Strategy, Subject, SCRIPT_FORMAT_VERSION,
 };

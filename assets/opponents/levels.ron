@@ -9,7 +9,8 @@
 // loadouts, so that a level is as hard with each faction), `decision_percent` of the
 // ticks between two decisions, `wave_percent` of the size of each wave. `reaction_ticks` pass before
 // the army answers an enemy that comes into sight, `first_wave_tick` before any wave leaves (25
-// ticks a second). `army_supply` and `bases` are the most it trains and holds at once.
+// ticks a second). `army_supply` and `bases` are the most it trains and holds at once. With `casts`
+// false the army leaves its abilities alone.
 (
     format_version: 2,
     default: "normal",
@@ -26,6 +27,7 @@
             first_wave_tick: 12000,
             army_supply: 20,
             bases: 1,
+            casts: false,
         ),
         (
             slug: "normal",

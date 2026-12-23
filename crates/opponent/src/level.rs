@@ -10,7 +10,8 @@
 //! [`LevelSet::first_game`] first and shows each level's description.
 //!
 //! # Invariants
-//! - A level only withholds: fewer workers, smaller and later waves, slower answers. None gives
+//! - A level only withholds: fewer workers, smaller and later waves, slower answers, no
+//!   abilities. None gives
 //!   resources, sight or anything else a player at the same script would not have.
 
 use crate::error::OpponentError;
@@ -70,6 +71,13 @@ pub struct Level {
     pub army_supply: u32,
     /// The most bases held at once; at least 1.
     pub bases: u32,
+    /// Whether the army uses its abilities as the script's `casting` says; it does when left out.
+    #[serde(default = "yes")]
+    pub casts: bool,
+}
+
+const fn yes() -> bool {
+    true
 }
 
 impl LevelSet {
@@ -167,6 +175,7 @@ impl Level {
         strategy.reaction_ticks = self.reaction_ticks;
         strategy.first_wave_tick = self.first_wave_tick;
         strategy.army_supply = Supply::checked_whole(self.army_supply).unwrap_or(Supply::MAX);
+        strategy.casting = strategy.casting.filter(|_| self.casts);
         for goal in &mut strategy.goals {
             if goal.new_base {
                 goal.count = goal.count.min(self.bases);
@@ -207,6 +216,7 @@ mod tests {
             first_wave_tick: 0,
             army_supply: 200,
             bases: 1,
+            casts: true,
         }
     }
 

@@ -31,6 +31,7 @@
         (from_supply: 30, have: "foundry_core_dome", count: 2, new_base: true),
         (from_supply: 30, have: "mechanics_lab_dome"),
         (from_supply: 32, have: "infantry_weapons_1"),
+        (from_supply: 34, have: "overclock_stim"),
         (from_supply: 36, have: "plasma_siphon_dome", count: 2),
         (from_supply: 40, have: "assembly_bay_dome", count: 4),
         (from_supply: 56, have: "plasma_siphon_dome", count: 3),
@@ -64,4 +65,12 @@
         defend_radius: 14,
         stray_hunters: 2,
     ),
+    // From 3 supply of armed enemies near: the crawlers dig in and the infantry overclocks.
+    casting: Some((
+        reaction_ticks: 12,
+        least_enemy: 3,
+        linger_ticks: 75,
+        helped: 4,
+        area_worth: 4,
+    )),
 )

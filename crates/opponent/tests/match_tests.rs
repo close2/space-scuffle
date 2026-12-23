@@ -17,6 +17,8 @@
 mod arena;
 #[path = "match/army.rs"]
 mod army;
+#[path = "match/casting.rs"]
+mod casting;
 #[path = "match/countdowns.rs"]
 mod countdowns;
 #[path = "match/home.rs"]
