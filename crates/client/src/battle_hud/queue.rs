@@ -50,6 +50,10 @@ pub struct StructureLine {
 
 /// The queue column, as of the latest change of the model.
 #[derive(Resource, Debug, Default)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "four independent facts of the queue column, each drawn on its own"
+)]
 pub struct QueuePanel {
     /// The one structure whose queue is listed, if any.
     pub structure: Option<EntityId>,
