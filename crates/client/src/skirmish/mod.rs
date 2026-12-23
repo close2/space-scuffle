@@ -90,7 +90,7 @@ pub struct Choices {
 impl Choices {
     /// Replaces every choice `content` does not offer: the player's by the catalog's default
     /// loadout, the opponent's by the first other faction, the strength by the levels file's
-    /// default, the map by the preselected one or else the first.
+    /// first-game level, the map by the preselected one or else the first.
     fn settle(&mut self, content: &SkirmishContent) {
         let offers = |slug: &String| content.factions.iter().any(|f| &f.loadout_slug == slug);
         if !self.own.as_ref().is_some_and(offers) {
@@ -104,7 +104,7 @@ impl Choices {
         }
         let graded = |slug: &String| content.levels.iter().any(|level| &level.slug == slug);
         if !self.level.as_ref().is_some_and(graded) {
-            self.level.clone_from(&content.default_level);
+            self.level.clone_from(&content.first_level);
         }
         let listed = |path: &PathBuf| content.maps.iter().any(|map| &map.path == path);
         if !self.map.as_ref().is_some_and(listed) {
@@ -472,9 +472,10 @@ mod tests {
                 .map(|slug| LevelChoice {
                     slug: slug.into(),
                     label: slug.into(),
+                    description: String::new(),
                 })
                 .into(),
-            default_level: Some("middle".into()),
+            first_level: Some("middle".into()),
             default_map: None,
         }
     }

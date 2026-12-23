@@ -71,6 +71,8 @@ pub struct SetupGeometry {
     pub opponent: Vec<egui::Rect>,
     /// The opponent's strengths, in content order.
     pub levels: Vec<egui::Rect>,
+    /// The line that describes the chosen strength.
+    pub level_description: Option<egui::Rect>,
     /// The map rows, in content order.
     pub maps: Vec<egui::Rect>,
     /// The list of content problems, if there are any.
@@ -196,7 +198,7 @@ fn draw_choices(ui: &mut egui::Ui, setup: &mut SkirmishSetup, geometry: &mut Set
                 &mut geometry.opponent,
             );
             ui.add_space(12.0);
-            draw_levels(ui, content, &mut choices.level, &mut geometry.levels);
+            draw_levels(ui, content, &mut choices.level, geometry);
         });
         draw_column(maps, "Map", |ui| {
             draw_maps(ui, content, &mut choices.map, &mut geometry.maps);
@@ -217,26 +219,35 @@ fn draw_column(ui: &mut egui::Ui, title: &str, content: impl FnOnce(&mut egui::U
     });
 }
 
-/// Draws one button per strength of the computer and moves `chosen` to the one that is clicked.
+/// Draws one button per strength of the computer, moves `chosen` to the one that is clicked and
+/// describes the chosen one below them.
 fn draw_levels(
     ui: &mut egui::Ui,
     content: &SkirmishContent,
     chosen: &mut Option<String>,
-    buttons: &mut Vec<egui::Rect>,
+    geometry: &mut SetupGeometry,
 ) {
     ui.strong("Strength");
     ui.horizontal_wrapped(|ui| {
         if content.levels.is_empty() {
             ui.colored_label(egui::Color32::LIGHT_RED, "None found");
         }
-        for LevelChoice { slug, label } in &content.levels {
+        for LevelChoice { slug, label, .. } in &content.levels {
             let button = ui.radio(chosen.as_ref() == Some(slug), label);
-            buttons.extend(visible(&button, ui.clip_rect()));
+            geometry.levels.extend(visible(&button, ui.clip_rect()));
             if button.clicked() {
                 *chosen = Some(slug.clone());
             }
         }
     });
+    let shown = content
+        .levels
+        .iter()
+        .find(|level| Some(&level.slug) == chosen.as_ref());
+    if let Some(level) = shown {
+        let line = ui.label(&level.description);
+        geometry.level_description = visible(&line, ui.clip_rect());
+    }
 }
 
 /// Draws one row per faction and moves `chosen` to the row that is clicked.

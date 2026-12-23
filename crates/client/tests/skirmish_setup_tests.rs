@@ -45,6 +45,7 @@ use client::skirmish::screen::SetupGeometry;
 use client::skirmish::{SetupPhase, SkirmishSetup};
 use client::terrain::{KeptTextures, TerrainMaterial, TerrainMaterialHandle, TerrainState};
 use client::{ClientMode, LabState, RtsCamera};
+use opponent::LevelSet;
 use sim_map::MapFile;
 use sim_types::{FactionId, MatchResult, PlayerId, SimScalar};
 
@@ -267,7 +268,8 @@ fn effect_held(harness: &Harness, handle: EffectHandle) -> bool {
 }
 
 /// The screen opens on the preselected map and the default strength; what is picked instead is
-/// what runs, stays in a rematch and is named by the logged scenario.
+/// what runs, stays in a rematch and is named by the logged scenario. Before any pick the screen
+/// offers the first game's level and describes it, and a picked one is offered again.
 #[test]
 fn the_picked_strength_is_played_and_kept_by_a_rematch() {
     let mut harness = Harness::boot_setup(&assets());
@@ -280,10 +282,23 @@ fn the_picked_strength_is_played_and_kept_by_a_rematch() {
         offered.maps.first().map(|map| &map.path),
         "the preselection is not just the first row"
     );
-    assert_eq!(choices.level, offered.default_level);
+    assert_eq!(choices.level, offered.first_level);
+    let usual = LevelSet::load(&assets())
+        .unwrap()
+        .get(None)
+        .unwrap()
+        .slug
+        .clone();
+    assert_ne!(
+        offered.first_level.as_ref(),
+        Some(&usual),
+        "a first game is not offered the level scenarios default to"
+    );
+    let first_line = controls(&harness).level_description.unwrap();
+    assert!(first_line.min.y > controls(&harness).levels[0].max.y);
     let strongest = offered.levels.len() - 1;
     let picked = Some(offered.levels[strongest].slug.clone());
-    assert_ne!(picked, offered.default_level);
+    assert_ne!(picked, offered.first_level);
 
     choose_level(&mut harness, strongest);
     start(&mut harness);
@@ -302,6 +317,13 @@ fn the_picked_strength_is_played_and_kept_by_a_rematch() {
     let read: BattleScenarioFile = ron::from_str(&logged).unwrap();
     assert_eq!(read.opponents[0].level, picked);
     assert_plays_the_choices(&mut harness);
+
+    win(&mut harness);
+    let button = hud(&harness).setup;
+    press(&mut harness, button);
+    harness.step(2);
+    assert_in_setup(&mut harness);
+    assert_eq!(setup(&harness).choices.level, picked, "a pick is kept");
 }
 
 #[test]
