@@ -420,6 +420,8 @@ pub fn advance_battle_ticks(
     mut exit: EventWriter<'_, AppExit>,
 ) {
     let failed = media.retain_failure(&mut lab) || lab.battle_failure.is_some();
+    // From the agreement until the match starts, its battle must stay the starting world.
+    let awaited = net.as_deref().is_some_and(NetMatch::awaits_start);
     let mut net = net.as_deref_mut().filter(|net| net.is_started());
     if let Some(net) = &mut net {
         if failed || session.world().is_none() || !net.drives(session.commands.generation()) {
@@ -434,7 +436,7 @@ pub fn advance_battle_ticks(
     // Under the loading screen the clock stands: that of the match before as well as that of the
     // new one, whose first tick is run on the frame that shows it.
     let covered = load.is_some_and(|load| load.covers_window());
-    let active = lab.current_tab == crate::LabTab::LiveBattle && !covered;
+    let active = lab.current_tab == crate::LabTab::LiveBattle && !covered && !awaited;
     let paused = lab.battle_paused;
     let speed = lab.simulation_speed;
     if session.world().is_none() {

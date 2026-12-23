@@ -21,6 +21,8 @@
 //! - The match goes on whatever the window shows: neither a hidden battle tab nor the loading
 //!   screen, `LabState::battle_paused` or `LabState::simulation_speed` holds it up, since the
 //!   other player would wait. It pauses through [`NetMatch::set_paused`] only.
+//! - From [`Phase::Loading`] until [`NetMatch::start`] every battle stands still, so the one
+//!   committed for the match is still at its first tick when it starts.
 //! - It drives only the battle it was started with. When that battle is replaced, released or
 //!   fails, this side leaves.
 //! - A session that is dropped while it runs says goodbye first.
@@ -253,6 +255,11 @@ impl NetMatch {
     /// Whether a battle was started as this match.
     pub(crate) const fn is_started(&self) -> bool {
         self.battle.is_some()
+    }
+
+    /// Whether the match is agreed and its battle not started, so that no battle may run.
+    pub(crate) fn awaits_start(&self) -> bool {
+        self.battle.is_none() && matches!(self.session.phase(), Phase::Loading(_))
     }
 
     /// Ends the match for the local player. Does nothing once it has ended.

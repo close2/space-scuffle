@@ -131,6 +131,8 @@ impl Client {
             .insert_resource(media)
             .insert_resource(LabState {
                 current_tab: LabTab::LiveBattle,
+                // Nothing runs before the match is agreed; from then on the driver sees to it.
+                battle_paused: true,
                 ..default()
             })
             .add_systems(
@@ -252,10 +254,18 @@ impl Duel {
         };
         // The host's phase is known at once, the guest's after the offer's journey.
         let mut started = [false; 2];
+        let mut loading = [0; 2];
         for _ in 0..200 {
             duel.frame();
-            for (client, started) in duel.clients.iter_mut().zip(&mut started) {
-                if !*started && matches!(client.net().phase(), Phase::Loading(_)) {
+            for (side, client) in duel.clients.iter_mut().enumerate() {
+                let started = &mut started[side];
+                if *started || !matches!(client.net().phase(), Phase::Loading(_)) {
+                    continue;
+                }
+                client.lab().battle_paused = false;
+                loading[side] += 1;
+                // Some frames pass between the agreement and the start, as in a real client.
+                if loading[side] > 10 {
                     assert_eq!(client.start(), Ok(()));
                     *started = true;
                 }
@@ -510,7 +520,7 @@ fn a_pause_stops_both_until_its_owner_ends_it() {
     duel.frames(50);
     assert_eq!(duel.clients[0].net_mut().set_paused(true), Ok(()));
     duel.frames(20);
-    let paused = |by_us| {
+    let paused = |by_us: bool| {
         let by_peer = !by_us;
         Some(Wait::Paused { by_us, by_peer })
     };
