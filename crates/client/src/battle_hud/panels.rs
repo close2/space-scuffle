@@ -277,6 +277,18 @@ pub fn battle_hud_system(
         if let Some(reason) = preview.refusal() {
             draw_site_note(ctx, reason, &mut geometry);
         }
+        if setup.menu_open {
+            drop_battle_clicks(&mut intent, minimap_intent.as_deref_mut());
+        }
+    }
+}
+
+/// Forgets what the panels and the minimap were clicked for, as they are while the match menu is
+/// open. The resource bar's clock controls act at once, and so stay usable.
+fn drop_battle_clicks(intent: &mut HudIntent, minimap: Option<&mut MinimapIntent>) {
+    *intent = HudIntent::default();
+    if let Some(minimap) = minimap {
+        *minimap = MinimapIntent::default();
     }
 }
 
@@ -521,14 +533,11 @@ fn draw_queue(
         );
         let button =
             egui::Button::new("Cancel build").min_size(egui::vec2(CANCEL_BUTTON_WIDTH, 0.0));
-        let row = ui.horizontal(|ui| {
-            let cancel = ui.add(button);
-            if panel.foundation_paused {
-                ui.label("Paused: right-click it with a worker");
-            }
-            cancel
-        });
-        let cancel = row.inner;
+        let cancel = ui.add(button);
+        // Under the button, where the queue column's width wraps it.
+        if panel.foundation_paused {
+            ui.label("Paused: right-click it with a worker");
+        }
         geometry.queue_cancel = visible(&cancel, ui.clip_rect());
         if cancel.clicked() {
             intent.action = Some(CardAction::Order(UnitOrder::CancelConstruction));

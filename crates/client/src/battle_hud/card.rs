@@ -20,7 +20,12 @@
 //! and arm a cast mode (plan `2026-11-10-spellcaster-mechanics` D-10). Energy and cooldown are
 //! locks, read from [`PlayerView::cast_states`], because they belong to the units, not to money.
 //!
-//! A selection holding a hangar unit shows its three hangar entries after Unload and Cancel Build:
+//! Cancel entries are outside the list: they take the card's last positions, from the end, so the
+//! key that trains in a finished structure never cancels an unfinished one. A foundation's Cancel
+//! comes first, then a morph's, then a channel's, so a lone one is always on the last position's
+//! key. On a paged card they end before [`More`](CardAction::NextPage).
+//!
+//! A selection holding a hangar unit shows its three hangar entries after Unload:
 //! build one member at every selected hangar unit, cancel the newest build of one, and switch
 //! automatic builds, read from [`PlayerView::hangars`] (plan
 //! `2026-12-01-death-spawns-and-hangar-commands` D-9). They too take their position's key.
@@ -97,6 +102,9 @@ const MORE_POSITION: usize = PAGED_ENTRIES;
 
 /// Position of the entry that goes back, on every paged card.
 const BACK_POSITION: usize = PAGED_ENTRIES + 1;
+
+/// Cancel entries a card can show at once: a foundation's, a morph's and a channel's.
+const CANCEL_ENTRIES: usize = 3;
 
 /// Number of fixed entries: Stop and Hold.
 pub const FIXED_SLOTS: usize = 2;
@@ -1185,7 +1193,6 @@ fn root_entries(model: &HudModel, facts: &[SelectedFact], mut emit: impl FnMut(C
             CardLabel::Unload,
         ));
     }
-    cancel_entries(model, facts, &mut emit);
     hangar_entries(model, facts, &mut emit);
     if let Some(entry) = creep_generation_entry(model, facts) {
         emit(entry);
@@ -1213,41 +1220,37 @@ fn merge_entry(model: &HudModel, facts: &[SelectedFact]) -> Option<CardEntry> {
     Some(CardEntry::free(action, CardLabel::Merge))
 }
 
-/// Calls `emit` with the selection's Cancel entries: a foundation's Cancel, a morph's, and a
-/// cancelable channel's.
-fn cancel_entries(model: &HudModel, facts: &[SelectedFact], emit: &mut impl FnMut(CardEntry)) {
+/// The selection's Cancel entries, which the card places from its last position backwards: a
+/// foundation's Cancel, a morph's, and a cancelable channel's.
+fn cancel_entries(model: &HudModel, facts: &[SelectedFact]) -> [Option<CardEntry>; CANCEL_ENTRIES] {
     let view = &model.view;
+    let cancel = |order, label| CardEntry::free(CardAction::Order(order), label);
     // A foundation its row makes uncancelable (plan `2026-12-09-nydus-network` D-8, 5.0.14
     // `Cancelable 0`) offers no Cancel, as the simulation refuses it (`NotCancelable`).
-    if facts.iter().any(|fact| {
-        fact.foundation
-            && model
-                .catalog
-                .archetype(fact.unit_type)
-                .is_some_and(|archetype| archetype.cancelable)
-    }) {
-        emit(CardEntry::free(
-            CardAction::Order(UnitOrder::CancelConstruction),
-            CardLabel::CancelBuild,
-        ));
-    }
-    if facts.iter().any(|fact| morphing(view, fact.id)) {
-        emit(CardEntry::free(
-            CardAction::Order(UnitOrder::CancelMorph),
-            CardLabel::CancelMorph,
-        ));
-    }
+    let foundation = facts
+        .iter()
+        .any(|fact| {
+            fact.foundation
+                && model
+                    .catalog
+                    .archetype(fact.unit_type)
+                    .is_some_and(|archetype| archetype.cancelable)
+        })
+        .then(|| cancel(UnitOrder::CancelConstruction, CardLabel::CancelBuild));
+    let morph = facts
+        .iter()
+        .any(|fact| morphing(view, fact.id))
+        .then(|| cancel(UnitOrder::CancelMorph, CardLabel::CancelMorph));
     // Plan `2026-12-08-control-spells` D-10: Cancel while a selected unit channels a cancelable
     // ability, read from the view the simulation admits by (`ChannelStateView::cancelable`).
-    if facts.iter().any(|fact| {
-        view.channel_state(fact.id)
-            .is_some_and(|channel| channel.cancelable)
-    }) {
-        emit(CardEntry::free(
-            CardAction::Order(UnitOrder::CancelChannel),
-            CardLabel::CancelChannel,
-        ));
-    }
+    let channel = facts
+        .iter()
+        .any(|fact| {
+            view.channel_state(fact.id)
+                .is_some_and(|channel| channel.cancelable)
+        })
+        .then(|| cancel(UnitOrder::CancelChannel, CardLabel::CancelChannel));
+    [foundation, morph, channel]
 }
 
 /// Whether the selected `fact`'s card unload is the targeted Unload All At (`targeted`) or the
@@ -1755,14 +1758,21 @@ pub fn derive_card(model: &HudModel, facts: &[SelectedFact], card: &mut CommandC
         }
     };
 
+    let cancels = if building {
+        [None, None, None]
+    } else {
+        cancel_entries(model, facts)
+    };
+    let reserved = cancels.iter().flatten().count();
     let mut total = 0_usize;
     visit(&mut |_| total += 1);
-    let paged = building || total > COMMAND_CARD_SLOTS;
-    let capacity = if paged {
+    let paged = building || total + reserved > COMMAND_CARD_SLOTS;
+    let span = if paged {
         PAGED_ENTRIES
     } else {
         COMMAND_CARD_SLOTS
     };
+    let capacity = span - reserved;
     let last_page = total.saturating_sub(1) / capacity;
     let page = usize::from(card.page.index()).min(last_page);
     card.page = card.page.with_index(u8::try_from(page).unwrap_or(u8::MAX));
@@ -1784,6 +1794,9 @@ pub fn derive_card(model: &HudModel, facts: &[SelectedFact], card: &mut CommandC
     let placed = total.saturating_sub(first).min(capacity);
     let positions = card.slots.iter_mut().zip(&mut card.text);
     for (position, (stored, text)) in positions.enumerate().skip(placed) {
+        if (capacity..span).contains(&position) {
+            continue;
+        }
         let control = if !paged {
             None
         } else if position == MORE_POSITION && page < last_page {
@@ -1795,6 +1808,15 @@ pub fn derive_card(model: &HudModel, facts: &[SelectedFact], card: &mut CommandC
         };
         let slot = control.map(|entry| filled(entry, COMMAND_CARD_KEYS[position]));
         store(stored, text, slot, model);
+    }
+    for (position, entry) in (capacity..span).rev().zip(cancels.into_iter().flatten()) {
+        let slot = filled(entry, COMMAND_CARD_KEYS[position]);
+        store(
+            &mut card.slots[position],
+            &mut card.text[position],
+            Some(slot),
+            model,
+        );
     }
     derive_fixed(model, facts, card);
 }

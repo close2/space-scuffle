@@ -131,6 +131,9 @@ pub struct HudGeometry {
     pub setup: Option<egui::Rect>,
     /// The button of the result window that leaves the game.
     pub exit: Option<egui::Rect>,
+    /// Whether the result window's buttons take input on this frame
+    /// ([`result::RESULT_INPUT_DELAY`]).
+    pub result_ready: bool,
     /// The resource bar's button that opens the match menu.
     pub menu: Option<egui::Rect>,
     /// The match menu ([`crate::skirmish::screen`]).
