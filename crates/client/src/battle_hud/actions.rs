@@ -292,7 +292,9 @@ fn press_key(key: KeyCode, queued: bool, ctx: &mut CardContext<'_>) {
         let action = slot.action.clone();
         apply_card_action(&action, queued, ctx);
     } else {
-        let reason = ctx.card.text[position].tooltip.clone();
+        // The first line is the reason; what follows describes the entry.
+        let tooltip = &ctx.card.text[position].tooltip;
+        let reason = tooltip.lines().next().unwrap_or_default().to_owned();
         ctx.session
             .commands
             .reject(&SubmissionError::CardLocked(reason));

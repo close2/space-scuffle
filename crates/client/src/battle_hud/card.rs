@@ -19,6 +19,8 @@
 //! Targeted effect-tree abilities follow the mode entries, one entry per cast of the selection,
 //! and arm a cast mode (plan `2026-11-10-spellcaster-mechanics` D-10). Energy and cooldown are
 //! locks, read from [`PlayerView::cast_states`], because they belong to the units, not to money.
+//! The tooltip of a cast, and of a mode that takes something, says the energy and cooldown the
+//! catalog gives the ability.
 //!
 //! The units a selection of structures alone makes, by training or warp-in, lead its card, so
 //! a unit keeps its key when its structure morphs into one that attacks, casts or warps in. In
@@ -90,9 +92,12 @@ use sim_types::{
     OptionLock, PlayerView, QueuedItem, UnitOrder, UnitTypeId, WarpGateView,
 };
 
-use super::catalog::{ArchetypeCommands, CastCommand, CastId, HangarCommands, ModeCommand, ModeId};
+use super::catalog::{
+    AbilitySpend, ArchetypeCommands, CastCommand, CastId, HangarCommands, ModeCommand, ModeId,
+};
 use super::model::{HudModel, SelectedFact};
 use crate::battle_input::command_mode::CommandMode;
+use crate::battle_pipeline::clock::SIM_TICK_PERIOD;
 use crate::battle_pipeline::commands::{CastKey, CastTarget, ModeDirection};
 use crate::input_bindings::{
     COMMAND_CARD_KEYS, COMMAND_CARD_KEY_LABELS, COMMAND_CARD_SLOTS, HOLD_POSITION_KEY,
@@ -344,7 +349,12 @@ pub enum CardLock {
     /// Every unit that could cast it is waiting for the ability's cooldown.
     Cooldown,
     /// Every unit that could cast it has less energy than it costs.
-    NeedsEnergy,
+    NeedsEnergy {
+        /// What the cast costs the holder nearest to casting.
+        need: u32,
+        /// What that holder has, in whole points.
+        have: u32,
+    },
     /// No selected hangar unit has room for another build, in its count or its queue.
     HangarFull,
     /// No selected hangar unit has a build queued.
@@ -386,7 +396,7 @@ pub const TRANSFORMING_TEXT: &str = "Transforming";
 /// Tooltip of a cast entry whose casters are all cooling down.
 pub const COOLDOWN_TEXT: &str = "Cooling down";
 
-/// Tooltip of a cast entry whose casters all lack the energy.
+/// Tooltip of a cast entry whose casters all lack the energy, before the two numbers.
 pub const NEEDS_ENERGY_TEXT: &str = "Not enough energy";
 
 /// What a slot costs, for its tooltip.
@@ -415,6 +425,8 @@ pub struct CardSlot {
     pub lock: Option<CardLock>,
     /// What it costs, if it costs anything.
     pub price: Option<CardPrice>,
+    /// What using its ability takes of the caster, if it takes anything.
+    pub spend: Option<AbilitySpend>,
     /// What a right click does, if anything (plan `2026-12-07-autocast-toggle` D-8: an autocast
     /// switch). A locked slot issues it no more than its primary action.
     pub secondary: Option<CardAction>,
@@ -484,6 +496,7 @@ struct CardEntry {
     label: CardLabel,
     lock: Option<CardLock>,
     price: Option<CardPrice>,
+    spend: Option<AbilitySpend>,
     secondary: Option<CardAction>,
     autocast: Option<bool>,
 }
@@ -495,9 +508,16 @@ impl CardEntry {
             label,
             lock: None,
             price: None,
+            spend: None,
             secondary: None,
             autocast: None,
         }
+    }
+
+    /// This entry with what its ability takes of the caster, if it takes anything.
+    fn with_spend(mut self, spend: AbilitySpend) -> Self {
+        self.spend = (spend != AbilitySpend::default()).then_some(spend);
+        self
     }
 
     /// This entry with the autocast switch `key` as its right click, showing `state` (plan
@@ -773,6 +793,7 @@ fn hangar_entries(model: &HudModel, facts: &[SelectedFact], mut emit: impl FnMut
             gas: first.gas,
             supply: Supply::ZERO,
         }),
+        spend: None,
         secondary: auto_build
             .map(|on| CardAction::Order(UnitOrder::SetHangarAutoBuild { enabled: !on })),
         autocast: auto_build,
@@ -869,6 +890,7 @@ fn option_entry(
             gas: option.gas,
             supply: option.supply,
         }),
+        spend: None,
         secondary: None,
         autocast: None,
     }
@@ -971,9 +993,13 @@ fn mode_entry(
         (ModeDirection::Enter, Some(key)) => CardAction::Mode(CommandMode::ZoneAtPoint(key)),
         _ => CardAction::SwitchMode { mode, direction },
     };
+    let spend = match direction {
+        ModeDirection::Enter => first.enter_spend,
+        ModeDirection::Leave => first.leave_spend,
+    };
     Some(CardEntry {
         lock,
-        ..CardEntry::free(action, CardLabel::Mode { mode, direction })
+        ..CardEntry::free(action, CardLabel::Mode { mode, direction }).with_spend(spend)
     })
 }
 
@@ -1022,6 +1048,14 @@ fn cast_block(model: &HudModel, fact: &SelectedFact, command: CastCommand) -> Op
     }
 }
 
+/// The whole energy of the viewer's unit `id`, from the view; 0 for one it does not list.
+fn energy_of(model: &HudModel, id: EntityId) -> u32 {
+    let energies = &model.view.energies;
+    energies
+        .binary_search_by_key(&id, |energy| energy.entity)
+        .map_or(0, |found| energies[found].energy)
+}
+
 /// Whether the view marks `fact`'s ability at `index` unavailable: its charges spent, or the
 /// unit outside the ability's mode (plan `2026-12-02-creep` D-10).
 fn cast_unavailable(model: &HudModel, fact: &SelectedFact, index: u8) -> bool {
@@ -1060,11 +1094,19 @@ fn cast_entry(model: &HudModel, facts: &[SelectedFact], cast: CastId) -> Option<
     let block = contributors().try_fold(CastBlock::Research, |nearest, (fact, command)| {
         cast_block(model, fact, command).map(|block| nearest.max(block))
     });
+    // The energy of the holder short by the least, for the lock's two numbers.
+    let shortest = contributors()
+        .filter(|(fact, command)| cast_block(model, fact, *command) == Some(CastBlock::Energy))
+        .map(|(fact, command)| (command.spend.energy, energy_of(model, fact.id)))
+        .min_by_key(|(need, have)| need.saturating_sub(*have));
     let lock = block.map(|block| match block {
         CastBlock::Research => CardLock::NeedsResearch(first.unlock),
         CastBlock::Transforming => CardLock::Transforming,
         CastBlock::Cooldown => CardLock::Cooldown,
-        CastBlock::Energy => CardLock::NeedsEnergy,
+        CastBlock::Energy => {
+            let (need, have) = shortest.unwrap_or((first.spend.energy, 0));
+            CardLock::NeedsEnergy { need, have }
+        }
     });
     let action = match labels.target {
         CastTarget::Point => CardAction::Mode(CommandMode::CastAtPoint(labels.key)),
@@ -1073,7 +1115,7 @@ fn cast_entry(model: &HudModel, facts: &[SelectedFact], cast: CastId) -> Option<
     };
     let entry = CardEntry {
         lock,
-        ..CardEntry::free(action, CardLabel::Cast(cast))
+        ..CardEntry::free(action, CardLabel::Cast(cast)).with_spend(first.spend)
     };
     // A healer's autocast (Heal, Auto-Repair) rides on its cast entry's right click (plan
     // `2026-12-16-heal-and-repair` D-10, 5.0.14's `AutoCast` button).
@@ -1637,7 +1679,9 @@ fn write_lock(tooltip: &mut String, lock: CardLock, model: &HudModel) {
         CardLock::NoMedia => tooltip.write_str(NO_MEDIA_TEXT),
         CardLock::Transforming => tooltip.write_str(TRANSFORMING_TEXT),
         CardLock::Cooldown => tooltip.write_str(COOLDOWN_TEXT),
-        CardLock::NeedsEnergy => tooltip.write_str(NEEDS_ENERGY_TEXT),
+        CardLock::NeedsEnergy { need, have } => {
+            write!(tooltip, "{NEEDS_ENERGY_TEXT} (need {need}, have {have})")
+        }
         CardLock::HangarFull => tooltip.write_str(HANGAR_FULL_TEXT),
         CardLock::NothingQueued => tooltip.write_str(NOTHING_QUEUED_TEXT),
         CardLock::NoLarva => tooltip.write_str(NO_LARVA_TEXT),
@@ -1668,6 +1712,33 @@ fn write_price(tooltip: &mut String, price: CardPrice) {
     }
     if !price.supply.is_zero() {
         let _ = write!(tooltip, ", {} supply", price.supply);
+    }
+}
+
+/// Appends "75 energy, 1 s cooldown", each part only where the ability has it and the energy
+/// only while the lock does not say it already, on a line of its own.
+fn write_spend(tooltip: &mut String, spend: AbilitySpend, lock: Option<CardLock>) {
+    let energy = match lock {
+        Some(CardLock::NeedsEnergy { .. }) => 0,
+        _ => spend.energy,
+    };
+    // To the nearest whole second, as `StarCraft` II words a cooldown, and never none.
+    let seconds = match spend.cooldown_ticks {
+        0 => 0,
+        ticks => ((u32::from(ticks) * SIM_TICK_PERIOD.subsec_millis() + 500) / 1_000).max(1),
+    };
+    if energy == 0 && seconds == 0 {
+        return;
+    }
+    if !tooltip.is_empty() {
+        tooltip.push('\n');
+    }
+    if energy > 0 {
+        let _ = write!(tooltip, "{energy} energy");
+    }
+    if seconds > 0 {
+        let comma = if energy > 0 { ", " } else { "" };
+        let _ = write!(tooltip, "{comma}{seconds} s cooldown");
     }
 }
 
@@ -1712,6 +1783,9 @@ fn write_text(text: &mut SlotText, slot: &CardSlot, model: &HudModel) {
         write_price(&mut text.tooltip, price);
     } else if slot.label == (CardLabel::HangarCancel { requeue: true }) {
         text.tooltip.push_str(REQUEUE_TEXT);
+    }
+    if let Some(spend) = slot.spend {
+        write_spend(&mut text.tooltip, spend, slot.lock);
     }
     // Plan `2026-12-15-swarm-playable` D-6: a product shown with interim placeholder media says
     // so at the end of its tooltip.
@@ -1764,6 +1838,7 @@ fn filled(entry: CardEntry, key: KeyCode) -> CardSlot {
         label: entry.label,
         lock: entry.lock,
         price: entry.price,
+        spend: entry.spend,
         secondary: entry.secondary,
         autocast: entry.autocast,
     }
@@ -4313,8 +4388,28 @@ mod tests {
     #[test]
     fn an_instant_effect_cast_acts_at_once_and_is_locked_until_researched() -> TestResult {
         let mut world = flat_world()?;
-        let instant = |ability: &sim_types::AbilitySpec| ability.is_self_effect();
-        let unit = unit_where(&mut world, |a| a.abilities.iter().any(instant))?;
+        // Not every such ability has a research: take one that does.
+        let unlocked: Vec<(String, String)> = world
+            .upgrade_catalog
+            .upgrades()
+            .flat_map(|upgrade| &upgrade.effects)
+            .filter_map(|effect| match effect {
+                sim_types::UpgradeEffect::UnlockAbility {
+                    target_slug,
+                    ability_slug,
+                } => Some((target_slug.clone(), ability_slug.clone())),
+                _ => None,
+            })
+            .collect();
+        let instant = |slug: &str, ability: &sim_types::AbilitySpec| {
+            ability.is_self_effect()
+                && unlocked
+                    .iter()
+                    .any(|(unit, name)| unit == slug && *name == ability.name)
+        };
+        let unit = unit_where(&mut world, |a| {
+            a.abilities.iter().any(|ability| instant(&a.slug, ability))
+        })?;
         let casts = |card: &CommandCard| {
             card.slots
                 .iter()
@@ -4336,7 +4431,7 @@ mod tests {
             .abilities
             .iter()
             .enumerate()
-            .find(|(_, ability)| instant(ability))
+            .find(|(_, ability)| instant(&arch.slug, ability))
             .map(|(index, ability)| (index, ability.name.clone()))
             .ok_or("the instant cast")?;
         let slug = arch.slug.clone();

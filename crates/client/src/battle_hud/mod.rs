@@ -114,6 +114,8 @@ pub struct HudGeometry {
     pub match_notices: Option<egui::Rect>,
     /// The note saying why the site under the pointer is refused.
     pub site_note: Option<egui::Rect>,
+    /// The focused unit's energy line in the selection column.
+    pub energy_line: Option<egui::Rect>,
     /// The focused hangar unit's members line in the selection column (plan
     /// `2026-12-01-death-spawns-and-hangar-commands` D-10).
     pub hangar_line: Option<egui::Rect>,
