@@ -15,8 +15,8 @@
 //! The movement harness binary runs it with `--cleanroom orders`; the integration test
 //! `crates/sim_core/tests/cleanroom_order_scenes_tests.rs` asserts the verdicts. Units are picked
 //! **by capability** (a harvester, a builder that is released by its foundation, a transport, a
-//! caster of each targeted kind, a mode switcher, a wind-up weapon, a creep-bound larva body),
-//! never by slug (charter §3.3).
+//! mode switcher, a wind-up weapon, a creep-bound larva body), never by slug (charter §3.3). The
+//! casts scene's casters are fixed by `unit_type_id` (`CASTERS`): its reference times are theirs.
 //!
 //! # Invariants
 //! - A scene's result is a function of the scene: the world seed is fixed.
@@ -506,38 +506,44 @@ fn wait_until(play: &mut Play, limit: u32, done: impl Fn(&SimWorld) -> bool) -> 
     done(&play.world).then(|| play.tick())
 }
 
-/// The targeted casts of mobile ground casters: (caster type, ability index, target kind,
-/// cast range), one per (caster, kind), lowest caster id first, at most four.
-fn casters(world: &SimWorld) -> Vec<(UnitTypeId, u8, AbilityTargetKind, SimScalar)> {
-    let mut out = Vec::new();
-    for a in world.catalog.archetypes().filter(|a| mobile_ground(a)) {
-        for (i, ability) in a.abilities.iter().enumerate() {
-            let kind = ability.target_kind;
-            let targeted = matches!(
-                kind,
-                AbilityTargetKind::TargetPosition | AbilityTargetKind::TargetEntity
-            ) && matches!(ability.effect, AbilityEffectSpec::Effect(_));
-            let fresh = !out
+/// The casts of `o_cast` in the order of their `cast<n>` references: the caster's `unit_type_id`
+/// in the catalog and the ability's target kind. A reference time belongs to its caster, so a new
+/// caster in the catalog must not shift them.
+const CASTERS: [(u16, AbilityTargetKind); 4] = [
+    (25, AbilityTargetKind::TargetPosition),
+    (43, AbilityTargetKind::TargetEntity),
+    (44, AbilityTargetKind::TargetPosition),
+    (44, AbilityTargetKind::TargetEntity),
+];
+
+/// Each of [`CASTERS`] with its first effect ability of that kind: (caster type, ability index,
+/// target kind, cast range).
+fn casters(
+    world: &SimWorld,
+) -> Result<Vec<(UnitTypeId, u8, AbilityTargetKind, SimScalar)>, HarnessError> {
+    CASTERS
+        .iter()
+        .map(|&(id, kind)| {
+            let caster = world.catalog.get(UnitTypeId(id)).map_err(fail)?;
+            let (index, ability) = caster
+                .abilities
                 .iter()
-                .any(|&(t, _, k, _)| t == a.unit_type_id && k == kind);
-            if let (true, true, Ok(index)) = (targeted, fresh, u8::try_from(i)) {
-                out.push((a.unit_type_id, index, kind, ability.cast_range));
-            }
-        }
-    }
-    out.sort_by_key(|&(t, i, _, _)| (t, i));
-    out.truncate(4);
-    out
+                .enumerate()
+                .find(|(_, a)| {
+                    a.target_kind == kind && matches!(a.effect, AbilityEffectSpec::Effect(_))
+                })
+                .ok_or_else(|| fail(format!("unit type {id} has lost its {kind:?} cast")))?;
+            let index = u8::try_from(index).map_err(fail)?;
+            Ok((caster.unit_type_id, index, kind, ability.cast_range))
+        })
+        .collect()
 }
 
-/// `o_cast`: each caster kind casts at a target 10 units beyond its range. Measures, per cast,
+/// `o_cast`: each of [`CASTERS`] casts at a target 10 units beyond its range. Measures, per cast,
 /// the tick its order left the queue and whether energy was spent.
 fn cast() -> Result<Play, HarnessError> {
     let mut play = Play::new(64, Vec::new())?;
-    let list = casters(&play.world);
-    if list.is_empty() {
-        return Err(fail("no targeted caster in the catalog"));
-    }
+    let list = casters(&play.world)?;
     let target_type = pick(&play.world, "cast target", mobile_ground)?;
     for (n, &(caster, index, kind, range)) in list.iter().enumerate() {
         let row = 8 + 12 * i32::try_from(n).map_err(fail)?;

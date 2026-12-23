@@ -80,10 +80,10 @@ The crate graph is acyclic, and every crate is in exactly one of three lists: [C
 3. **Existing plans and evidence are history.** Nothing under `docs/plans/` or `docs/evidence/` dated before
    2026-12-21 is required reading or kept up to date, and no new files are added to `docs/evidence/`; measurements
    and captures stay under `~/scratch`.
-4. **Prototype a new algorithm first** in a scripting language under `tools/prototypes/<name>/`
-   ([`docs/guides/prototyping.md`](docs/guides/prototyping.md)), then port the chosen design.
-5. **Trunk-based.** Work on a short branch, merge `main`, run the local gate, push to `main`. No integration
-   batches, no stamps to wait for, no branch older than two days.
+4. **Prototype a new algorithm first** under `tools/prototypes/<name>/`, then port the chosen design. **Step back from pathing
+   and movement** after every third added rule, at least weekly: would another algorithm make the rules unnecessary? No
+   new rule before that is answered. [`docs/guides/prototyping.md`](docs/guides/prototyping.md) has both.
+5. **Trunk-based.** Short branch, merge `main`, local gate, push to `main`. No batches, no stamps, no branch over two days old.
 6. **Keep context small.** One landable change per task; a brief names the files and line ranges to read. Read ranges and log
    tails, not whole files. At about 400k tokens, write a state file of at most 40 lines and let a fresh session go on. Use
    the cheapest model that can do the task.

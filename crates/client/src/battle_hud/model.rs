@@ -22,8 +22,8 @@ use bevy::prelude::*;
 use sim_core::SimWorld;
 use sim_types::snapshot::{BubbleRenderInstance, PlayerStatusView};
 use sim_types::{
-    AnimState, CarrierView, EntityId, HangarView, LarvaSpawnerView, MatchResult, PlayerId,
-    PlayerView, QueuedItem, Tick, UnitMorphView, UnitTypeId,
+    AnimState, CarrierView, EnergyView, EntityId, HangarView, LarvaSpawnerView, MatchResult,
+    PlayerId, PlayerView, QueuedItem, Tick, UnitMorphView, UnitTypeId,
 };
 
 use super::catalog::CommandCatalog;
@@ -109,6 +109,9 @@ pub struct FocusedUnit {
     /// Shield as a ratio of its maximum, from 0.0 to 1.0. `None` for a unit of another player,
     /// and for a type with no shield.
     pub shield: Option<f32>,
+    /// Its energy, for one of the viewer's own units with energy only: `PlayerView` holds no
+    /// other player's.
+    pub energy: Option<EnergyView>,
     /// Its hangar's numbers, for one of the viewer's own hangar units only (plan
     /// `2026-12-01-death-spawns-and-hangar-commands` D-10): `PlayerView` holds no other
     /// player's hangar.
@@ -174,6 +177,11 @@ pub struct HudModel {
     /// `2026-12-01-death-spawns-and-hangar-commands` D-10), rewritten only when one of its
     /// numbers changes; empty when the focus has no hangar of the viewer's.
     pub hangar_line: String,
+    /// Cached "Energy 75 / 200" line of the focused unit, rewritten only when one of the two
+    /// whole numbers changes; empty when the focus shows no energy.
+    pub energy_line: String,
+    /// The held and most energy `energy_line` was written for.
+    shown_energy: Option<(u32, u32)>,
     /// The focused hangar's type and numbers `hangar_line` was written for.
     shown_hangar: Option<(UnitTypeId, HangarView)>,
     /// Cached "Morphing into <target>" line of the focused structure's morph (plan
@@ -262,6 +270,7 @@ impl HudModel {
             buffer!("hud.resource_line", self.resource_line),
             buffer!("hud.clock_line", self.clock_line),
             buffer!("hud.hangar_line", self.hangar_line),
+            buffer!("hud.energy_line", self.energy_line),
             buffer!("hud.morph_line", self.morph_line),
             buffer!("hud.larva_line", self.larva_line),
             buffer!("hud.cargo_line", self.cargo_line),
@@ -270,6 +279,7 @@ impl HudModel {
             buffer!("hud.view.jobs", view.jobs),
             buffer!("hud.view.carriers", view.carriers),
             buffer!("hud.view.hangars", view.hangars),
+            buffer!("hud.view.energies", view.energies),
             buffer!("hud.view.laden", view.laden),
             buffer!("hud.view.completed_types", view.completed_types),
             buffer!("hud.view.options", view.options),
@@ -443,6 +453,15 @@ impl HudModel {
                         .map(|index| hangars[index])
                 })
                 .flatten();
+            let energy = (!foreign)
+                .then(|| {
+                    let energies = &self.view.energies;
+                    energies
+                        .binary_search_by_key(&id, |energy| energy.entity)
+                        .ok()
+                        .map(|index| energies[index])
+                })
+                .flatten();
             let morph = (!foreign).then(|| morph_of(&self.view, id)).flatten();
             let larva = (!foreign)
                 .then(|| self.view.larva_spawner(id).copied())
@@ -466,6 +485,7 @@ impl HudModel {
                 unit_type: bubble.unit_type,
                 health: bubble.hp_ratio,
                 shield: (shielded && !foreign).then_some(bubble.shield_ratio),
+                energy,
                 hangar,
                 morph,
                 larva,
@@ -474,10 +494,27 @@ impl HudModel {
                 prep,
             })
         });
+        self.rewrite_energy_line();
         self.rewrite_hangar_line();
         self.rewrite_morph_line();
         self.rewrite_larva_line();
         self.rewrite_cargo_line();
+    }
+
+    /// Rewrites `energy_line` when the focused unit's whole energy numbers changed.
+    fn rewrite_energy_line(&mut self) {
+        let shown = self
+            .focus
+            .and_then(|focus| focus.energy)
+            .map(|energy| (energy.energy, energy.max_energy));
+        if shown == self.shown_energy {
+            return;
+        }
+        self.shown_energy = shown;
+        self.energy_line.clear();
+        if let Some((held, most)) = shown {
+            let _ = write!(self.energy_line, "Energy {held} / {most}");
+        }
     }
 
     /// Rewrites `cargo_line` when the focused carrier's numbers changed (plan
@@ -833,6 +870,7 @@ mod tests {
             unit_type: UnitTypeId(1),
             health: 1.0,
             shield: None,
+            energy: None,
             hangar: None,
             morph,
             larva,

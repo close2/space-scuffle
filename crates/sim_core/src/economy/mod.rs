@@ -343,6 +343,12 @@ pub enum TaskEventKind {
     BuildAbandoned(BuildRejection),
     /// Bodies stayed on the site until the builder's patience ran out.
     SiteObstructed,
+    /// The builder died with building orders whose foundations it had not laid. One event
+    /// covers them all; [`TaskEvent::build`] is the first of them in its queue.
+    BuilderLost {
+        /// How many building orders it held besides that first one.
+        further: u16,
+    },
     /// The foundation is gone.
     FoundationLost,
     /// The named foundation finished.
@@ -989,6 +995,20 @@ impl SimWorld {
     /// unit that no longer exists raises nothing.
     pub(crate) fn report_task_event(&mut self, id: EntityId, kind: TaskEventKind) {
         self.raise_task_event(id, kind, None);
+    }
+
+    /// Reports the building orders that die with `id`, which is about to leave the world dead;
+    /// a unit holding none raises nothing.
+    pub(crate) fn report_lost_builder(&mut self, id: EntityId) {
+        let Some(actor) = self.entities.get(&id) else {
+            return;
+        };
+        let mut sites = actor.order_queue.iter().filter_map(BuildSite::of_order);
+        let Some(first) = sites.next() else {
+            return;
+        };
+        let further = u16::try_from(sites.count()).unwrap_or(u16::MAX);
+        self.raise_task_event(id, TaskEventKind::BuilderLost { further }, Some(first));
     }
 
     /// [`Self::report_task_event`], naming the building order the event ended.
