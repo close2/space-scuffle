@@ -7,7 +7,9 @@
 //!
 //! # Invariants
 //! - Pitch angle is fixed at 58.0 degrees (`~1.012` radians) matching classical RTS overview framing.
-//! - Zoom distance is clamped to `[3.0, 48.0]` world units.
+//! - Zoom distance is clamped to `[3.0, 48.0]` world units. In a match the far limit is the opening
+//!   distance, [`MATCH_OPENING_DISTANCE`] ([`RtsCamera::max_distance`]): a player may look closer,
+//!   never see more than the match opened with.
 //! - Camera look target sits squarely on the ground plane (y = 0 or terrain surface).
 //! - A player's camera frames the start of a match so that the view shows at most [`VOID_MARGIN`]
 //!   or [`FAR_VOID_MARGIN`] beyond the map's edge ([`GroundReach::bound`]). It may be moved further,
@@ -148,6 +150,10 @@ pub fn focus_plane_drag(previous: Ray3d, current: Ray3d, elevation: f32) -> Opti
     Some(Vec2::new(translation.x, translation.z))
 }
 
+/// The distance a match opens with on every map, in world units. It is also the farthest a
+/// player's camera goes during the match.
+pub const MATCH_OPENING_DISTANCE: f32 = 22.0;
+
 /// Component configuring an RTS perspective camera.
 #[derive(Component, Debug, Clone)]
 pub struct RtsCamera {
@@ -166,18 +172,23 @@ pub struct RtsCamera {
     /// The target and distance the start of a match gave this camera, until anything moves it. The
     /// view is kept within the void margins that long, while the panels around it settle.
     pub framed: Option<(Vec2, f32)>,
+    /// The farthest [`Self::distance`] that zooming or a bookmark reaches, in world units:
+    /// [`MATCH_OPENING_DISTANCE`] in a match, [`MAX_CAMERA_DISTANCE`] in the Visual Lab and the
+    /// map editor ([`crate::runtime_battle::sync_scene_camera`]).
+    pub max_distance: f32,
 }
 
 impl Default for RtsCamera {
     fn default() -> Self {
         Self {
             target: Vec2::new(16.0, 32.0),
-            distance: 22.0,
+            distance: MATCH_OPENING_DISTANCE,
             pitch: DEFAULT_CAMERA_PITCH_RAD,
             pan_speed: 25.0,
             look_at_y: 1.2,
             bookmarks: HashMap::new(),
             framed: None,
+            max_distance: MAX_CAMERA_DISTANCE,
         }
     }
 }
@@ -194,6 +205,7 @@ impl RtsCamera {
             look_at_y: 1.2,
             bookmarks: HashMap::new(),
             framed: None,
+            max_distance: MAX_CAMERA_DISTANCE,
         }
     }
 
@@ -204,10 +216,11 @@ impl RtsCamera {
         }
     }
 
-    /// Adjusts zoom distance with smooth clamping to `[MIN_CAMERA_DISTANCE, MAX_CAMERA_DISTANCE]`.
+    /// Applies a wheel turn of `scroll_delta` lines (positive moves closer), with smooth clamping
+    /// to `[MIN_CAMERA_DISTANCE, max_distance]` ([`Self::max_distance`]).
     pub fn zoom(&mut self, scroll_delta: f32) {
         let zoom_step = -scroll_delta * (self.distance * 0.12);
-        self.distance = (self.distance + zoom_step).clamp(MIN_CAMERA_DISTANCE, MAX_CAMERA_DISTANCE);
+        self.distance = (self.distance + zoom_step).clamp(MIN_CAMERA_DISTANCE, self.max_distance);
     }
 
     /// Eases the look-at height toward `target_y`, in world units, over `dt` seconds.
@@ -228,7 +241,7 @@ impl RtsCamera {
     pub fn recall_bookmark(&mut self, key: &KeyCode) -> bool {
         if let Some(&(target, distance)) = self.bookmarks.get(key) {
             self.target = target;
-            self.distance = distance;
+            self.distance = distance.min(self.max_distance);
             true
         } else {
             false

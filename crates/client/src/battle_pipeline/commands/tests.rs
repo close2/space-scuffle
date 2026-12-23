@@ -1791,6 +1791,7 @@ fn card_fixed(world: &SimWorld, selection: &[EntityId]) -> (bool, bool) {
             unit_type: world.entities[id].unit_type_id,
             foundation: !world.entities[id].is_completed,
             build_progress: 0.0,
+            paused: false,
             stance_cannot_move: crate::battle_hud::model::stance_anchored(world, *id),
         })
         .collect();
@@ -2050,6 +2051,7 @@ fn card_a_slot(world: &SimWorld, selection: &[EntityId]) -> Option<ASlot> {
             unit_type: world.entities[id].unit_type_id,
             foundation: !world.entities[id].is_completed,
             build_progress: 0.0,
+            paused: false,
             stance_cannot_move: crate::battle_hud::model::stance_anchored(world, *id),
         })
         .collect();
