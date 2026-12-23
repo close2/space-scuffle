@@ -51,6 +51,6 @@ pub use library::{
     load_opponents, LoadedOpponent, OpponentSlot, ScriptEntry, ScriptLibrary, SCRIPTS_DIRECTORY,
 };
 pub use script::{
-    AttackPlan, ExpansionPlan, Goal, MilitiaPlan, OpponentScript, Recipe, ScriptGoal, ScriptShare,
-    Share, Strategy, Subject, SCRIPT_FORMAT_VERSION,
+    ArmyFirst, AttackPlan, ExpansionPlan, Goal, MilitiaPlan, OpponentScript, Recipe, ScriptGoal,
+    ScriptShare, Share, Strategy, Subject, SCRIPT_FORMAT_VERSION,
 };

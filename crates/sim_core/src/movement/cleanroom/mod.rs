@@ -24,6 +24,7 @@
 //! - [`steer`] (WP-C5), layer 3; [`contact`] (WP-C5), layers 4 and 5; [`neighbours`], the
 //!   bucket grid both scan with;
 //! - [`give_way`]: idle friends step aside for a moving friend, between steering and contact;
+//! - [`patience`]: when a `Move` that brings its unit no nearer is given up;
 //! - [`locomotion`] (WP-C6): the body's limits on the committed velocity (B-92's lateral bound,
 //!   acceleration and deceleration, the `turn_before_move` gate).
 //!
@@ -51,6 +52,7 @@ pub mod locomotion;
 pub mod memory;
 pub mod neighbours;
 pub mod orders;
+pub mod patience;
 mod place_count_table;
 pub mod places;
 pub mod route;

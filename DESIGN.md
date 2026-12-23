@@ -194,6 +194,9 @@ route fields asked for on the same tick is built first. The layers, in order:
    enemy, nor while it holds position; of two standing enemies the later one backs out.
 5. **Clamp**: no body ends inside a wall. Terrain always wins.
 
+A plain `Move` that comes no nearer its goal, along its route, for ten seconds is given up (`patience.rs`); a unit whose
+way friends on Hold Position shut waits behind them that long. An attack-move keeps its order (Q0089).
+
 Flyers take no route, steer round nobody and spread out only when idle; cliff walkers route and step in their own
 terrain class, and jumpers cross cliffs by a timed jump (`movement/cliff_jump.rs`). The rules' numbers are data
 (`assets/catalog/movement_rules.ron`). The navigation mesh of `sim_map` no longer steers anyone: it answers
