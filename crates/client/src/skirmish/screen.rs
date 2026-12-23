@@ -2,7 +2,8 @@
 //!
 //! # Responsibility
 //! [`skirmish_setup_screen`] covers the window with the faction, strength, map and start controls
-//! while the screen is open. [`match_menu_system`] draws the small window the resource bar's `Menu` button
+//! while the screen is open, or those of a network match ([`network`](super::network)).
+//! [`match_menu_system`] draws the small window the resource bar's `Menu` button
 //! opens: which match this is, its seed, and the way back to the setup screen. Both only draw and
 //! record what was pressed on [`SkirmishSetup`]; the systems of [`skirmish`](super) act on it.
 //!
@@ -24,6 +25,11 @@ use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts};
 
 use super::content::{FactionChoice, LevelChoice, SkirmishContent};
+use super::network::draw::{
+    draw_guest_fields, draw_host_fields, draw_panes, draw_sign, NetGeometry,
+};
+use super::network::view::NetButton;
+use super::network::{NetScreens, Pane};
 use super::{SetupPhase, SkirmishSetup};
 use crate::battle_hud::panels::visible;
 use crate::battle_hud::result::ResultScreen;
@@ -79,7 +85,7 @@ pub struct SetupGeometry {
     pub problems: Option<egui::Rect>,
     /// The reason the last start failed.
     pub failure: Option<egui::Rect>,
-    /// The button that starts the match.
+    /// The button that starts the match, or hosts or joins one.
     pub start: Option<egui::Rect>,
     /// The button that leaves the game.
     pub exit: Option<egui::Rect>,
@@ -90,8 +96,11 @@ pub(super) fn skirmish_setup_screen(
     mut contexts: EguiContexts<'_, '_>,
     mut setup: ResMut<'_, SkirmishSetup>,
     mut geometry: ResMut<'_, SetupGeometry>,
+    mut net: ResMut<'_, NetScreens>,
+    mut net_geometry: ResMut<'_, NetGeometry>,
     mut exit: EventWriter<'_, AppExit>,
 ) {
+    *net_geometry = NetGeometry::default();
     // The loading screen replaces this one until the match is there.
     if !setup.covers_window() || setup.phase == SetupPhase::Starting {
         if geometry.start.is_some() {
@@ -120,9 +129,29 @@ pub(super) fn skirmish_setup_screen(
                     }
                     ui.heading("Space Scuffle — Skirmish");
                     ui.add_space(16.0);
-                    draw_choices(ui, &mut setup, &mut geometry);
+                    if let Some(sign) = net.lobby_sign(&setup.content) {
+                        egui::Frame::group(ui.style()).show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            ui.set_min_height(COLUMN_HEIGHT);
+                            match draw_sign(ui, &sign, true, &mut net_geometry) {
+                                Some(NetButton::Accept) => net.accept(),
+                                Some(NetButton::Decline) => net.decline(),
+                                Some(_) => net.leave(),
+                                None => {}
+                            }
+                        });
+                    } else {
+                        let pane = net.pane;
+                        draw_panes(ui, &mut net.pane, &mut net_geometry);
+                        if net.pane != pane {
+                            // What was wrong with one kind of match says nothing about another.
+                            setup.failure = None;
+                        }
+                        ui.add_space(8.0);
+                        draw_choices(ui, &mut setup, &mut net, &mut geometry, &mut net_geometry);
+                    }
                     ui.add_space(20.0);
-                    draw_buttons(ui, &mut setup, &mut geometry, &mut exit);
+                    draw_buttons(ui, &mut setup, &mut net, &mut geometry, &mut exit);
                     ui.add_space(12.0);
                     draw_messages(ui, &setup, &mut geometry);
                     draw_controls(ui);
@@ -131,10 +160,12 @@ pub(super) fn skirmish_setup_screen(
     });
 }
 
-/// Draws `Exit` and `Start` at the two ends of one row, so neither is pressed for the other.
+/// Draws `Exit` and `Start`, or `Host` or `Join`, at the two ends of one row, so neither is
+/// pressed for the other. While a session is being arranged only `Exit` is there.
 fn draw_buttons(
     ui: &mut egui::Ui,
     setup: &mut SkirmishSetup,
+    net: &mut NetScreens,
     geometry: &mut SetupGeometry,
     exit: &mut EventWriter<'_, AppExit>,
 ) {
@@ -144,13 +175,30 @@ fn draw_buttons(
         if leave.clicked() {
             exit.send(AppExit::Success);
         }
+        if net.is_on() {
+            return;
+        }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let ready = setup.choices.match_up(&setup.content).is_some();
-            let start = ui.add_enabled(ready, egui::Button::new("Start").min_size(START_SIZE));
+            // `Host` and `Join` say what is missing when they are pressed.
+            let (word, ready) = match net.pane {
+                Pane::Computer => ("Start", setup.choices.match_up(&setup.content).is_some()),
+                Pane::Host => ("Host", true),
+                Pane::Join => ("Join", true),
+            };
+            let start = ui.add_enabled(ready, egui::Button::new(word).min_size(START_SIZE));
             geometry.start = visible(&start, ui.clip_rect());
-            if start.clicked() {
-                setup.request_start();
+            if !start.clicked() {
+                return;
             }
+            let asked = match net.pane {
+                Pane::Computer => {
+                    setup.request_start();
+                    return;
+                }
+                Pane::Host => net.host(&setup.choices, &setup.content),
+                Pane::Join => net.join(&setup.choices),
+            };
+            setup.failure = asked.err().map(|error| error.to_string());
         });
     });
 }
@@ -171,8 +219,15 @@ fn draw_controls(ui: &mut egui::Ui) {
         });
 }
 
-/// Draws the three lists side by side: the player, the computer and the map.
-fn draw_choices(ui: &mut egui::Ui, setup: &mut SkirmishSetup, geometry: &mut SetupGeometry) {
+/// Draws three columns side by side: the player, whom they play and the map, which the host of a
+/// match picks for both.
+fn draw_choices(
+    ui: &mut egui::Ui,
+    setup: &mut SkirmishSetup,
+    net: &mut NetScreens,
+    geometry: &mut SetupGeometry,
+    net_geometry: &mut NetGeometry,
+) {
     let SkirmishSetup {
         content, choices, ..
     } = setup;
@@ -189,19 +244,31 @@ fn draw_choices(ui: &mut egui::Ui, setup: &mut SkirmishSetup, geometry: &mut Set
                 &mut geometry.own,
             );
         });
-        draw_column(opponent, "Computer opponent", |ui| {
-            draw_factions(
-                ui,
-                "opponent_faction",
-                content,
-                &mut choices.opponent,
-                &mut geometry.opponent,
-            );
-            ui.add_space(12.0);
-            draw_levels(ui, content, &mut choices.level, geometry);
-        });
+        match net.pane {
+            Pane::Computer => draw_column(opponent, "Computer opponent", |ui| {
+                draw_factions(
+                    ui,
+                    "opponent_faction",
+                    content,
+                    &mut choices.opponent,
+                    &mut geometry.opponent,
+                );
+                ui.add_space(12.0);
+                draw_levels(ui, content, &mut choices.level, geometry);
+            }),
+            Pane::Host => draw_column(opponent, "You host", |ui| {
+                draw_host_fields(ui, &mut net.entry, net_geometry);
+            }),
+            Pane::Join => draw_column(opponent, "You join", |ui| {
+                draw_guest_fields(ui, &mut net.entry, net_geometry);
+            }),
+        }
         draw_column(maps, "Map", |ui| {
-            draw_maps(ui, content, &mut choices.map, &mut geometry.maps);
+            if net.pane == Pane::Join {
+                ui.label("The host picks the map. You see it before you accept the match.");
+            } else {
+                draw_maps(ui, content, &mut choices.map, &mut geometry.maps);
+            }
         });
     });
 }

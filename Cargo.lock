@@ -1852,6 +1852,7 @@ dependencies = [
  "clap",
  "image",
  "libm",
+ "lockstep",
  "naga",
  "naga_oil",
  "opponent",

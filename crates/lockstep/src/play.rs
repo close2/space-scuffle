@@ -325,6 +325,11 @@ impl Play {
         self.own_pause.left
     }
 
+    /// Time the other side may still pause, by this side's clock.
+    pub(crate) const fn peer_pause_left(&self) -> Duration {
+        self.peer_pause.left
+    }
+
     pub(crate) const fn set_paused(&mut self, paused: bool) {
         self.own_pause.on = paused;
     }

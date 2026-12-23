@@ -43,7 +43,7 @@ pub const SKIRMISH_PLAYERS: usize = 2;
 const MAPS_DIRECTORY: &str = "maps";
 
 /// Ending of a map's file name. Its decoration sidecar ends differently.
-const MAP_SUFFIX: &str = ".scmap.ron";
+pub(super) const MAP_SUFFIX: &str = ".scmap.ron";
 
 /// The start loadouts, relative to the assets root.
 const LOADOUTS_FILE: &str = "catalog/start_loadouts.ron";

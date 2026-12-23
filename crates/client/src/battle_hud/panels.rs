@@ -43,6 +43,7 @@ use crate::minimap::panel::MinimapHud;
 use crate::minimap::style::MinimapStyleStatus;
 use crate::minimap::{panel as minimap_panel, MinimapFrame, MinimapIntent};
 use crate::player_presentation::PresentationStatus;
+use crate::skirmish::network::NetScreens;
 use crate::skirmish::SkirmishSetup;
 
 /// Height of the resource bar, in egui points.
@@ -202,7 +203,11 @@ pub fn battle_hud_system(
     media: Option<Res<'_, ClientMediaStatus>>,
     owner_status: Res<'_, PresentationStatus>,
     minimap: MinimapHud<'_>,
-    (mut setup, mut warmed): (ResMut<'_, SkirmishSetup>, Local<'_, Option<f32>>),
+    (mut setup, mut net, mut warmed): (
+        ResMut<'_, SkirmishSetup>,
+        ResMut<'_, NetScreens>,
+        Local<'_, Option<f32>>,
+    ),
 ) {
     *geometry = HudGeometry::default();
     let MinimapHud {
@@ -247,8 +252,8 @@ pub fn battle_hud_system(
         .or(lab.battle_failure.as_deref());
     let failed = failure.is_some();
     // A new world can recover a simulation failure. A missing or invalid media bundle cannot be
-    // repaired by resetting simulation state.
-    let resettable = lab.battle_failure.is_some() && !media_failed;
+    // repaired by resetting simulation state, nor can one side of a network match start over.
+    let resettable = lab.battle_failure.is_some() && !media_failed && !net.is_on();
     let in_match = !setup.covers_window();
     let recovery =
         failure.and_then(|message| draw_failure(ctx, message, resettable, in_match, &mut geometry));
@@ -260,7 +265,12 @@ pub fn battle_hud_system(
 
     if model.viewer.is_some() {
         let enabled = session.is_ready() && !failed;
-        if draw_resource_bar(ctx, &model, &mut lab, &mut intent, enabled, &mut geometry) {
+        let clock = ClockControls {
+            lab: &mut lab,
+            net: &mut net,
+            enabled,
+        };
+        if draw_resource_bar(ctx, &model, clock, &mut intent, &mut geometry) {
             setup.menu_open = !setup.menu_open;
         }
         let surfaces = CommandSurfaces {
@@ -289,7 +299,7 @@ pub fn battle_hud_system(
             *target = minimap_panel::read_intent(response, frame, press);
         }
         draw_feed(ctx, &feed, &mut geometry);
-        if lab.battle_paused && !failed && model.verdict_tick.is_none() {
+        if lab.battle_paused && !net.is_on() && !failed && model.verdict_tick.is_none() {
             draw_paused(ctx, &mut geometry);
         }
         if let Some(reason) = preview.refusal() {
@@ -364,14 +374,21 @@ fn draw_failure(
     recovery
 }
 
+/// What the resource bar's pause and speed buttons act on.
+struct ClockControls<'a> {
+    lab: &'a mut LabState,
+    /// Takes the pause of a network match, which has no speed control.
+    net: &'a mut NetScreens,
+    enabled: bool,
+}
+
 /// Draws the bank, the clock, the pause and speed controls and the menu button. Returns whether
 /// the menu button was clicked; the result window replaces the menu once the match is over.
 fn draw_resource_bar(
     ctx: &egui::Context,
     model: &HudModel,
-    lab: &mut LabState,
+    clock: ClockControls<'_>,
     intent: &mut HudIntent,
-    enabled: bool,
     geometry: &mut HudGeometry,
 ) -> bool {
     let mut menu_clicked = false;
@@ -394,8 +411,12 @@ fn draw_resource_bar(
                     geometry.menu = visible(&menu, ui.clip_rect());
                     menu_clicked = menu.clicked();
                     ui.separator();
-                    ui.add_enabled_ui(enabled, |ui| {
-                        draw_speed_controls(ui, lab, geometry);
+                    ui.add_enabled_ui(clock.enabled, |ui| {
+                        if clock.net.is_on() {
+                            draw_network_pause(ui, clock.net, geometry);
+                        } else {
+                            draw_speed_controls(ui, clock.lab, geometry);
+                        }
                     });
                 });
             });
@@ -453,6 +474,17 @@ fn draw_speed_controls(ui: &mut egui::Ui, lab: &mut LabState, geometry: &mut Hud
     geometry.pause = visible(&pause, ui.clip_rect());
     if pause.clicked() {
         lab.battle_paused = !lab.battle_paused;
+    }
+}
+
+/// Draws the pause button of a network match, which asks the session.
+fn draw_network_pause(ui: &mut egui::Ui, net: &mut NetScreens, geometry: &mut HudGeometry) {
+    let paused = net.paused_by_us();
+    let button = egui::Button::new(if paused { "Resume" } else { "Pause" });
+    let pause = ui.add_enabled(paused || net.can_pause(), button);
+    geometry.pause = visible(&pause, ui.clip_rect());
+    if pause.clicked() {
+        net.set_paused(!paused);
     }
 }
 
@@ -857,7 +889,7 @@ fn message_sized(text: &str, color: egui::Color32, size: f32) -> egui::Label {
 }
 
 /// The backdrop of the lines shown over the world.
-fn message_frame() -> egui::Frame {
+pub(crate) fn message_frame() -> egui::Frame {
     egui::Frame::new()
         .fill(MESSAGE_BACKDROP)
         .corner_radius(4.0)

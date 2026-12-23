@@ -1,0 +1,311 @@
+//! From the setup screen into a match with another player and out of it, through the real client
+//! plugin and real input. The session is played by the test, so nothing is sent anywhere.
+//!
+//! # Limits
+//! Shares the limits of `support/battle_harness.rs`: no window and no renderer. What each case of
+//! a session says is covered by the unit tests of `src/skirmish/network/`.
+
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+use std::time::Duration;
+
+use bevy::input::keyboard::{Key, KeyboardInput};
+use bevy::input::ButtonState;
+use bevy::prelude::*;
+use bevy_egui::egui;
+use client::battle_hud::HudGeometry;
+use client::battle_pipeline::session::BattleSession;
+use client::runtime_battle::BattleDefinition;
+use client::skirmish::network::draw::NetGeometry;
+use client::skirmish::network::view::{NetButton, NetView, SessionReport};
+use client::skirmish::network::{NetRequest, NetScreens, Pane};
+use client::skirmish::screen::SetupGeometry;
+use client::skirmish::{SetupPhase, SkirmishSetup};
+use lockstep::{EndReason, Label, MatchSetup, Phase, RulesDigest, Seat, Slug, Wait};
+
+#[allow(
+    dead_code,
+    reason = "shared by several test binaries that each use a subset"
+)]
+#[path = "support/battle_harness.rs"]
+mod battle_harness;
+
+use battle_harness::{assets, Harness};
+
+/// Frames of the harness's 40 ms after which a sign's buttons take input, with a margin for the
+/// real time they wait by.
+const ARM_LIMIT: usize = 2_000;
+
+fn net(harness: &Harness) -> &NetScreens {
+    harness.app.world().resource::<NetScreens>()
+}
+
+fn net_mut(harness: &mut Harness) -> Mut<'_, NetScreens> {
+    harness.app.world_mut().resource_mut::<NetScreens>()
+}
+
+fn drawn(harness: &Harness) -> &NetGeometry {
+    harness.app.world().resource::<NetGeometry>()
+}
+
+fn setup(harness: &Harness) -> &SkirmishSetup {
+    harness.app.world().resource::<SkirmishSetup>()
+}
+
+fn controls(harness: &Harness) -> &SetupGeometry {
+    harness.app.world().resource::<SetupGeometry>()
+}
+
+fn press(harness: &mut Harness, control: Option<egui::Rect>) {
+    let center = control.expect("the control must be drawn").center();
+    harness.click(MouseButton::Left, Vec2::new(center.x, center.y));
+    harness.step(1);
+}
+
+fn pick(harness: &mut Harness, pane: Pane) {
+    let row = Pane::ALL.iter().position(|&other| other == pane).unwrap();
+    let tab = drawn(harness).panes[row];
+    press(harness, tab);
+    assert_eq!(net(harness).pane, pane);
+}
+
+fn button(harness: &mut Harness, button: NetButton) {
+    let place = drawn(harness).buttons[button as usize];
+    press(harness, place);
+}
+
+/// Types `text` at the end of `field`.
+fn type_into(harness: &mut Harness, field: Option<egui::Rect>, text: &str) {
+    press(harness, field);
+    let window = harness.window();
+    for letter in text.chars() {
+        for state in [ButtonState::Pressed, ButtonState::Released] {
+            harness.app.world_mut().send_event(KeyboardInput {
+                key_code: KeyCode::F24,
+                logical_key: Key::Character(letter.to_string().into()),
+                state,
+                repeat: false,
+                window,
+            });
+            harness.step(1);
+        }
+    }
+}
+
+fn ask(harness: &mut Harness) {
+    let start = controls(harness).start;
+    press(harness, start);
+}
+
+/// Reports `phase` and `wait` as the session of this frame.
+fn observe(harness: &mut Harness, phase: Phase<'_>, wait: Option<Wait>) {
+    net_mut(harness).observe(&SessionReport {
+        phase,
+        wait,
+        pause_left: Duration::from_secs(180),
+        peer_pause_left: Duration::from_secs(180),
+        last_refusal: None,
+        map_differs: false,
+        detail: None,
+    });
+    harness.step(2);
+}
+
+fn take(harness: &mut Harness) -> Option<NetRequest> {
+    net_mut(harness).take_request()
+}
+
+/// Presses `Join` as Ben, takes the request and answers it with a match against Ada on the first
+/// map, with the first faction for both.
+fn joined(harness: &mut Harness) -> MatchSetup {
+    pick(harness, Pane::Join);
+    let field = drawn(harness).name;
+    type_into(harness, field, "Ben");
+    let field = drawn(harness).address;
+    type_into(harness, field, "10.0.0.7");
+    ask(harness);
+    let Some(NetRequest::Join(request)) = take(harness) else {
+        panic!(
+            "the press must ask for a match: {:?}",
+            setup(harness).failure
+        );
+    };
+    assert_eq!(request.address.to_string(), "10.0.0.7:7250");
+    let map = &setup(harness).content.maps[0];
+    let seat = |name: Label, slot: usize| Seat {
+        slot: sim_types::PlayerSlot::new(map.start_slots[slot]).unwrap(),
+        name,
+        loadout: request.loadout.clone(),
+    };
+    let file = map.path.file_name().unwrap().to_str().unwrap();
+    MatchSetup {
+        map: Slug::new(file.split('.').next().unwrap()).unwrap(),
+        map_digest: RulesDigest(0),
+        seed: 41,
+        host: seat(Label::new("Ada").unwrap(), 0),
+        guest: seat(request.name.clone(), 1),
+    }
+}
+
+#[test]
+fn hosting_takes_a_name_and_a_port_and_what_was_typed_is_kept() {
+    let mut harness = Harness::boot_setup(&assets());
+    assert_eq!(net(&harness).pane, Pane::Computer);
+    pick(&mut harness, Pane::Host);
+    assert!(
+        controls(&harness).opponent.is_empty(),
+        "no computer to pick"
+    );
+    ask(&mut harness);
+    assert!(setup(&harness).failure.is_some(), "a name is missing");
+    assert!(
+        controls(&harness).failure.is_some(),
+        "and the screen says so"
+    );
+    assert_eq!(take(&mut harness), None);
+    assert!(!net(&harness).is_on());
+
+    let field = drawn(&harness).name;
+    type_into(&mut harness, field, "Ada");
+    let field = drawn(&harness).port;
+    type_into(&mut harness, field, "0");
+    assert_eq!(net(&harness).entry.port, "72500", "typed after the default");
+    ask(&mut harness);
+    assert!(setup(&harness).failure.is_some(), "no such port");
+    assert_eq!(take(&mut harness), None);
+    press(&mut harness, field);
+    harness.app.world_mut().send_event(KeyboardInput {
+        key_code: KeyCode::Backspace,
+        logical_key: Key::Backspace,
+        state: ButtonState::Pressed,
+        repeat: false,
+        window: Entity::PLACEHOLDER,
+    });
+    harness.step(1);
+
+    let row = controls(&harness).own[1];
+    press(&mut harness, Some(row));
+    ask(&mut harness);
+    let Some(NetRequest::Host(request)) = take(&mut harness) else {
+        panic!("the press must host: {:?}", setup(&harness).failure);
+    };
+    assert_eq!((request.name.as_str(), request.port), ("Ada", 7250));
+    let content = &setup(&harness).content;
+    assert_eq!(request.loadout.as_str(), content.factions[1].loadout_slug);
+    assert_eq!(request.guest_loadouts.len(), content.factions.len());
+    assert_eq!(Some(&request.map_path), content.default_map.as_ref());
+    assert_eq!(setup(&harness).failure, None);
+    assert!(controls(&harness).own.is_empty(), "nothing to change now");
+    assert!(controls(&harness).start.is_none());
+
+    button(&mut harness, NetButton::Cancel);
+    assert_eq!(take(&mut harness), Some(NetRequest::Leave));
+    harness.step(1);
+    assert_eq!(net(&harness).entry.name, "Ada");
+    assert!(controls(&harness).start.is_some(), "it can be hosted again");
+    pick(&mut harness, Pane::Join);
+    assert!(controls(&harness).maps.is_empty(), "the host picks the map");
+    pick(&mut harness, Pane::Computer);
+    assert!(!controls(&harness).opponent.is_empty());
+}
+
+#[test]
+fn a_wrong_address_is_refused_and_a_silent_one_leads_back() {
+    let mut harness = Harness::boot_setup(&assets());
+    pick(&mut harness, Pane::Join);
+    let field = drawn(&harness).name;
+    type_into(&mut harness, field, "Ben");
+    let field = drawn(&harness).address;
+    type_into(&mut harness, field, "10.0.0");
+    ask(&mut harness);
+    assert!(controls(&harness).failure.is_some());
+    assert_eq!(take(&mut harness), None);
+    type_into(&mut harness, field, ".7");
+    ask(&mut harness);
+    assert!(matches!(take(&mut harness), Some(NetRequest::Join(_))));
+    observe(&mut harness, Phase::Joining, None);
+    assert!(net(&harness).is_on());
+    observe(&mut harness, Phase::Ended(&EndReason::NoAnswer), None);
+    assert!(!net(&harness).is_on());
+    let failure = setup(&harness).failure.as_deref().unwrap();
+    assert!(failure.starts_with("Nobody answers"), "{failure}");
+    assert!(controls(&harness).failure.is_some());
+    assert_eq!(net(&harness).entry.address, "10.0.0.7", "to be corrected");
+}
+
+#[test]
+fn an_accepted_match_is_the_offered_one_and_a_standing_one_can_be_left() {
+    let mut harness = Harness::boot_setup(&assets());
+    let agreed = joined(&mut harness);
+    observe(&mut harness, Phase::Loading(&agreed), None);
+    assert_eq!(
+        setup(&harness).phase(),
+        SetupPhase::Open,
+        "not before a yes"
+    );
+    button(&mut harness, NetButton::Accept);
+    harness.step(1);
+    harness.finish_loading();
+    harness.step(2);
+    assert_eq!(setup(&harness).phase(), SetupPhase::Closed);
+    let scenario = &harness.app.world().resource::<BattleDefinition>().scenario;
+    assert_eq!(scenario.seed, 41);
+    assert!(scenario.opponents.is_empty(), "nobody is a computer");
+    assert_eq!(scenario.players.len(), 2);
+
+    observe(&mut harness, Phase::Playing(&agreed), None);
+    let hud = harness.app.world().resource::<HudGeometry>();
+    assert!(hud.speed_up.is_none() && hud.speed_down.is_none());
+    let pause = hud.pause;
+    assert!(
+        drawn(&harness).sign.is_none(),
+        "a running match has no sign"
+    );
+    press(&mut harness, pause);
+    assert_eq!(take(&mut harness), Some(NetRequest::SetPaused(true)));
+
+    let late = Some(Wait::Peer(Duration::from_secs(5)));
+    observe(&mut harness, Phase::Playing(&agreed), late);
+    assert!(drawn(&harness).sign.is_some());
+    assert!(!drawn(&harness).ready, "a press meant for the battle");
+    for _ in 0..ARM_LIMIT {
+        if drawn(&harness).ready {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+        harness.step(1);
+    }
+    button(&mut harness, NetButton::Leave);
+    harness.step(2);
+    assert_eq!(take(&mut harness), Some(NetRequest::Leave));
+    assert_eq!(setup(&harness).phase(), SetupPhase::Open);
+    assert_eq!(*net(&harness).view(), NetView::Off);
+    let session = harness.app.world().resource::<BattleSession>();
+    assert!(session.world().is_none());
+}
+
+#[test]
+fn a_declined_match_does_not_load_and_an_end_while_loading_leads_back() {
+    let mut harness = Harness::boot_setup(&assets());
+    let agreed = joined(&mut harness);
+    observe(&mut harness, Phase::Loading(&agreed), None);
+    button(&mut harness, NetButton::Decline);
+    assert_eq!(take(&mut harness), Some(NetRequest::Decline));
+    assert_eq!(setup(&harness).phase(), SetupPhase::Open);
+    assert!(!harness.is_loading());
+
+    harness.step(1);
+    ask(&mut harness);
+    assert!(matches!(take(&mut harness), Some(NetRequest::Join(_))));
+    observe(&mut harness, Phase::Loading(&agreed), None);
+    button(&mut harness, NetButton::Accept);
+    assert!(harness.is_loading());
+    observe(&mut harness, Phase::Ended(&EndReason::PeerLeft), None);
+    harness.finish_loading();
+    harness.step(3);
+    assert_eq!(setup(&harness).phase(), SetupPhase::Open);
+    let failure = setup(&harness).failure.as_deref();
+    assert_eq!(failure, Some("Ada left the match."));
+    let session = harness.app.world().resource::<BattleSession>();
+    assert!(session.world().is_none());
+}

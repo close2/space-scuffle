@@ -288,6 +288,12 @@ impl Lockstep {
         self.play().map(Play::pause_left)
     }
 
+    /// Time the other player may still pause the match, by this side's clock.
+    #[must_use]
+    pub fn peer_pause_left(&self) -> Option<Duration> {
+        self.play().map(Play::peer_pause_left)
+    }
+
     /// Datagrams dropped as damaged, foreign or too many.
     #[must_use]
     pub const fn dropped(&self) -> u64 {

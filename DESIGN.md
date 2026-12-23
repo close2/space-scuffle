@@ -73,6 +73,7 @@ flowchart TD
     SC --> CL
     AB --> CL
     OP --> CL
+    LS --> CL
     ST --> CD
     SM --> CD
     SC --> CD
