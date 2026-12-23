@@ -160,13 +160,13 @@ pub const BATTLE_CONTROLS_HELP: &str = "Left click selects, drag boxes, Shift ad
 Ctrl+click selects all of that type in view, F5 the whole army. Right click: \
 each unit does what it can with the target (moves, attacks, follows, gathers, builds or boards), \
 Shift queues; with a structure it sets the rally, and Shift adds a rally waypoint. H holds, X \
-stops. Escape cancels a command mode. Ctrl+0-9 assigns a group, Shift+0-9 adds to it, 0-9 recalls it. On the minimap, \
+stops. N cancels a construction, a morph or a channel. Escape cancels a command mode, and closes the match menu. Ctrl+0-9 assigns a group, Shift+0-9 adds to it, 0-9 recalls it. On the minimap, \
 left click moves the camera and right click orders; Space jumps to the latest alert, I to the next idle worker; Alt+click \
 pings; Alt+F and Alt+T toggle colours and terrain.";
 
 /// What a player's devices do, as the setup screen and the match menu list it: the control and its
 /// effect.
-pub const PLAYER_CONTROLS: [(&str, &str); 13] = [
+pub const PLAYER_CONTROLS: [(&str, &str); 15] = [
     ("Left click, drag", "Select; Shift adds"),
     (
         "Double click, Ctrl + click",
@@ -198,6 +198,8 @@ pub const PLAYER_CONTROLS: [(&str, &str); 13] = [
     ("I", "Next idle worker"),
     ("Space", "Look at the latest alert"),
     ("Shift", "Queue an order after the current one"),
+    ("N", "Cancel a construction, a morph or a channelled spell"),
+    ("Escape", "Cancel a target or placement; close the menu"),
 ];
 
 /// Returns whether any key of `keys` is held.

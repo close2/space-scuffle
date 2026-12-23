@@ -26,6 +26,7 @@
     clippy::too_many_lines
 )]
 
+use bevy::input::ButtonState;
 use bevy::prelude::*;
 use bevy_egui::egui;
 use client::battle_hud::actions::HudIntent;
@@ -66,6 +67,9 @@ const ENEMY: PlayerId = PlayerId(1);
 
 /// Frames allowed for a staged end to reach the screen.
 const END_FRAMES: usize = 200;
+
+/// Frames of the harness's 40 ms after which the result window's buttons take input.
+const ARM_FRAMES: usize = 26;
 
 /// Boots the skirmish with the local workers in view.
 fn skirmish() -> Harness {
@@ -130,6 +134,12 @@ fn end_match(harness: &mut Harness, owners: &[PlayerId]) {
         }
     }
     panic!("the staged end must reach the screen");
+}
+
+/// Waits until the result window's buttons take input.
+fn arm(harness: &mut Harness) {
+    harness.step(ARM_FRAMES);
+    assert!(hud(harness).result_ready, "the buttons are enabled by now");
 }
 
 fn feed_lines(harness: &Harness) -> Vec<String> {
@@ -777,6 +787,7 @@ fn play_again_starts_a_new_match_with_clean_state() {
     assert!(harness.world().current_tick > 0);
     let generation = session(&harness).commands.generation();
 
+    arm(&mut harness);
     harness.play_again();
 
     assert!(
@@ -891,6 +902,7 @@ fn a_play_again_that_fails_shows_the_banner_instead_of_the_window() {
             target_player_slot: 0,
         });
 
+    arm(&mut harness);
     let button = point(hud(&harness).play_again.unwrap());
     harness.click_during_failure(button);
     harness.finish_loading();
@@ -917,6 +929,47 @@ fn a_play_again_that_fails_shows_the_banner_instead_of_the_window() {
     assert_eq!(geometry.exit, None);
 }
 
+// --- Presses aimed at the battle -----------------------------------------------------------------
+
+/// The window opens under the cursor of a player who is still attacking: neither a click on the
+/// frame it appears, nor a button held through its appearance, nor clicking on and on chooses
+/// anything. A press made after the buttons are enabled does.
+#[test]
+fn a_press_aimed_at_the_battle_chooses_nothing() {
+    let mut harness = skirmish();
+    raze(&mut harness, &[LOCAL_PLAYER]);
+    harness.resume();
+    let mut frames = 0;
+    while hud(&harness).exit.is_none() {
+        assert!(frames < END_FRAMES, "the staged end must reach the screen");
+        harness.step(1);
+        frames += 1;
+    }
+    // egui places a new window on its second frame.
+    harness.step(1);
+    let at = point(hud(&harness).exit.expect("the button is up"));
+
+    harness.click(MouseButton::Left, at);
+    assert_eq!(harness.app.should_exit(), None, "a click as it appears");
+
+    harness.send_mouse(MouseButton::Left, ButtonState::Pressed);
+    harness.step(2 * ARM_FRAMES);
+    assert!(!hud(&harness).result_ready, "not while a button is held");
+    harness.send_mouse(MouseButton::Left, ButtonState::Released);
+    harness.step(2);
+    assert_eq!(harness.app.should_exit(), None, "a press held through");
+
+    for _ in 0..10 {
+        harness.click(MouseButton::Left, at);
+        harness.step(4);
+    }
+    assert_eq!(harness.app.should_exit(), None, "repeated clicking");
+
+    arm(&mut harness);
+    harness.click(MouseButton::Left, at);
+    assert_eq!(harness.app.should_exit(), Some(AppExit::Success), "control");
+}
+
 // --- Exit ----------------------------------------------------------------------------------------
 
 #[test]
@@ -924,6 +977,7 @@ fn exit_ends_the_app_successfully() {
     let mut harness = skirmish();
     end_match(&mut harness, &[LOCAL_PLAYER]);
     assert_eq!(harness.app.should_exit(), None);
+    arm(&mut harness);
 
     harness.click(
         MouseButton::Left,
@@ -979,6 +1033,18 @@ fn play_again_starts_unpaused_at_normal_speed_with_no_marker_of_the_last_match()
         "the marker is still within its {ORDER_MARKER_SECONDS} s"
     );
 
+    // Real time passes while the game's clock stands, so the marker does not age.
+    harness
+        .app
+        .world_mut()
+        .resource_mut::<Time<Virtual>>()
+        .pause();
+    arm(&mut harness);
+    harness
+        .app
+        .world_mut()
+        .resource_mut::<Time<Virtual>>()
+        .unpause();
     harness.play_again();
 
     // The frame that commits the new match runs its first tick, since it starts unpaused.
