@@ -1049,7 +1049,7 @@ impl PoweredBase {
         let network = world
             .catalog
             .get(types[0])
-            .unwrap()
+            .expect("invariant: the identity came from this catalog")
             .capabilities
             .power_user
             .as_ref()
@@ -1113,7 +1113,8 @@ impl PoweredBase {
                 };
             }
             for id in structures.into_iter().chain([source]) {
-                world.entities.get_mut(&id).unwrap().hp = SimScalar::ZERO;
+                let spawned = world.entities.get_mut(&id);
+                spawned.expect("invariant: spawned above").hp = SimScalar::ZERO;
             }
         }
         panic!("no room for a powered base near {origin}");

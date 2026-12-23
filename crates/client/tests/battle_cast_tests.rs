@@ -751,7 +751,7 @@ fn a_repair_on_an_undamaged_unit_says_it_is_at_full_health() {
     );
 
     let unit = harness.world_mut().entities.get_mut(&patient).unwrap();
-    unit.hp = unit.hp - SimScalar::from_i32(5);
+    unit.hp -= SimScalar::from_i32(5);
     run_ticks(&mut harness, 1);
     let on_screen = harness.unit_on_screen(patient);
     harness.click(MouseButton::Left, on_screen);

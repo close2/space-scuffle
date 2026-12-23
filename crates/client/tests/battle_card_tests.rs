@@ -3270,7 +3270,7 @@ fn a_gate_without_power_says_so_stands_still_and_still_cancels() {
     harness.tap_key(key_at(&harness, train));
     run_ticks(&mut harness, 10);
     harness.step(1);
-    assert!(model(&harness).power_line.is_empty());
+    assert_eq!(model(&harness).power_line, "");
     assert!(!panel(&harness).unpowered);
     assert!(front_progress(&harness) > 0.0);
 
@@ -3302,7 +3302,7 @@ fn a_gate_without_power_says_so_stands_still_and_still_cancels() {
     base.restore(&mut harness);
     run_ticks(&mut harness, 2);
     harness.step(1);
-    assert!(model(&harness).power_line.is_empty());
+    assert_eq!(model(&harness).power_line, "");
     assert!(geometry(&harness).power_line.is_none());
     assert!(!panel(&harness).unpowered);
     let train = position_of(&harness, |action| *action == train_action).expect("still there");

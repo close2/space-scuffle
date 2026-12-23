@@ -1415,7 +1415,7 @@ fn three_structures_losing_their_power_are_one_message_until_it_was_back() {
 
     base.restore(&mut harness);
     run_ticks(&mut harness, 2);
-    assert!(model(&harness).unpowered.is_empty());
+    assert_eq!(model(&harness).unpowered, Vec::<EntityId>::new());
     base.cut(&mut harness);
     run_ticks(&mut harness, 2);
     harness.step(1);
@@ -1451,8 +1451,8 @@ fn an_enemy_structure_without_power_says_nothing() {
     harness.select(enemy);
     harness.step(1);
     assert!(model(&harness).focus.is_some_and(|focus| !focus.unpowered));
-    assert!(model(&harness).unpowered.is_empty());
-    assert!(model(&harness).power_line.is_empty());
+    assert_eq!(model(&harness).unpowered, Vec::<EntityId>::new());
+    assert_eq!(model(&harness).power_line, "");
     assert!(hud(&harness).power_line.is_none());
     assert_eq!(power_lines(&harness), Vec::<String>::new());
     assert_eq!(power_alerts(&harness), 0);
@@ -1468,7 +1468,7 @@ fn a_selection_without_power_reuses_its_buffers_on_every_tick() {
     harness.look_at_unit(base.structures[0]);
     harness.select(base.structures[0]);
     run_ticks(&mut harness, 30);
-    assert!(!model(&harness).power_line.is_empty());
+    assert_ne!(model(&harness).power_line, "");
     let warmed: Vec<_> = model(&harness).retained_buffers().collect();
     run_ticks(&mut harness, 200);
     let after: Vec<_> = model(&harness).retained_buffers().collect();
