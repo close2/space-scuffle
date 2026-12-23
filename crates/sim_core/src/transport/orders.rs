@@ -12,6 +12,9 @@
 //!   every carrier refuses it (`NotCargo`, checked after the passenger list, before the size).
 //!   Free slots (`cargo_space`), the passenger count (`max_cargo_count`) and the passenger's
 //!   size (`max_cargo_size`) are checked at admission and again at the door.
+//! - A `Load` for more than fits takes the passengers nearest the carrier and leaves the others
+//!   their orders; only those aboard take room then, so a passenger that walks up to a carrier
+//!   filled meanwhile has its order ended at the door.
 //! - `UnloadAll` goes to the carrier and starts an unload here ([`Entity::unload_here`]): the
 //!   carrier sets its passengers down where it is, one per `unload_period_ticks`
 //!   (`UnloadPeriod`), in load order, each on the legal point nearest the carrier within
@@ -119,6 +122,17 @@ impl SimWorld {
         u32::try_from(count).unwrap_or(u32::MAX)
     }
 
+    /// The free slots and free passenger places of `carrier`'s hold under `spec`: what those
+    /// aboard leave. A passenger still on its way takes neither.
+    fn free_room(&self, carrier: EntityId, spec: &TransportSpec) -> (u32, u32) {
+        (
+            spec.cargo_space
+                .saturating_sub(self.carrier_slots_used(carrier)),
+            spec.max_cargo_count
+                .saturating_sub(self.carrier_passenger_count(carrier)),
+        )
+    }
+
     /// Why `carrier` cannot take `count` more passengers filling `slots` slots, if it cannot:
     /// [`GameCommandError::CarrierFull`] with the free and needed slots, or, when the slots fit
     /// but the passenger count (`max_cargo_count`) does not, with the free and needed places.
@@ -129,9 +143,7 @@ impl SimWorld {
         count: u32,
         slots: u32,
     ) -> Option<GameCommandError> {
-        let free = spec
-            .cargo_space
-            .saturating_sub(self.carrier_slots_used(carrier));
+        let (free, places) = self.free_room(carrier, spec);
         if slots > free {
             return Some(GameCommandError::CarrierFull {
                 carrier,
@@ -139,14 +151,48 @@ impl SimWorld {
                 needed: slots,
             });
         }
-        let places = spec
-            .max_cargo_count
-            .saturating_sub(self.carrier_passenger_count(carrier));
         (count > places).then_some(GameCommandError::CarrierFull {
             carrier,
             free: places,
             needed: count,
         })
+    }
+
+    /// The `passengers` that `carrier`, centred at `centre` (world units), has room for now:
+    /// nearest first, ties by ascending id, each taken while its slots and one place are free.
+    /// One too big for what is left is passed over, and a smaller one behind it is taken.
+    ///
+    /// # Errors
+    /// [`GameCommandError::CarrierFull`] when not one of them fits, with the room all of them
+    /// would need.
+    fn passengers_that_fit(
+        &self,
+        carrier: EntityId,
+        centre: SimVec2,
+        spec: &TransportSpec,
+        mut passengers: Vec<EntityId>,
+    ) -> Result<Vec<EntityId>, GameCommandError> {
+        let needed = passengers.iter().map(|&id| self.passenger_slots(id)).sum();
+        let heads = u32::try_from(passengers.len()).unwrap_or(u32::MAX);
+        let refusal = self.room_refusal(carrier, spec, heads, needed);
+        passengers.sort_by_cached_key(|&id| {
+            let from = self.entities.get(&id).map(|entity| entity.position);
+            (from.map(|from| squared_distance(centre, from)), id)
+        });
+        let (mut free_slots, mut free_places) = self.free_room(carrier, spec);
+        passengers.retain(|&id| {
+            let slots = self.passenger_slots(id);
+            let fits = free_places > 0 && slots <= free_slots;
+            if fits {
+                free_slots -= slots;
+                free_places -= 1;
+            }
+            fits
+        });
+        match refusal {
+            Some(refusal) if passengers.is_empty() => Err(refusal),
+            _ => Ok(passengers),
+        }
     }
 
     /// [`GameCommandError::PassengerTooLarge`] if `passenger` fills more slots than `carrier`'s
@@ -241,7 +287,9 @@ impl SimWorld {
         })
     }
 
-    /// Admits `Load`: every boarding unit of the selection walks to `carrier`.
+    /// Admits `Load`: the boarding units of the selection that `carrier` has room for
+    /// ([`Self::passengers_that_fit`]) walk to it; the others keep their orders. The receipt
+    /// counts those that walk.
     pub(crate) fn admit_load(
         &mut self,
         player: PlayerId,
@@ -299,11 +347,8 @@ impl SimWorld {
         if passengers.is_empty() {
             return Err(too_large.unwrap_or(GameCommandError::NotACarrier(carrier)));
         }
-        let needed: u32 = passengers.iter().map(|&id| self.passenger_slots(id)).sum();
-        let heads = u32::try_from(passengers.len()).unwrap_or(u32::MAX);
-        if let Some(refusal) = self.room_refusal(carrier, &spec, heads, needed) {
-            return Err(refusal);
-        }
+        let centre = target.position;
+        let passengers = self.passengers_that_fit(carrier, centre, &spec, passengers)?;
         let count = passengers.len();
         for id in passengers {
             self.commit_task_order(id, UnitOrder::Load { carrier }, queue)?;
@@ -538,10 +583,7 @@ impl SimWorld {
         }) else {
             return;
         };
-        let mut free_slots = spec.cargo_space.saturating_sub(self.carrier_slots_used(id));
-        let mut free_places = spec
-            .max_cargo_count
-            .saturating_sub(self.carrier_passenger_count(id));
+        let (mut free_slots, mut free_places) = self.free_room(id, &spec);
         let mut candidates = std::mem::take(&mut self.transport.load_all_candidates);
         candidates.clear();
         for entity in self.entities.values() {
