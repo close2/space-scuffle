@@ -11,8 +11,9 @@
 use sim_types::{
     AbilitySource, AnimState, ArcView, AreaView, AttackSwing, BubbleRenderInstance,
     CombatEventVisual, Concealment, EffectSource, EntityId, LineView, LinkView, ModeTransitionView,
-    PlayerId, PlayerView, RenderSnapshot, ShapeKind, SilhouetteClass, StanceView, StatusFlags,
-    StatusId, StatusView, StrikeEnds, Tick, UnitTypeId, WeaponKey, WeaponSlot, WeaponVisualKind,
+    PlayerId, PlayerView, RenderSnapshot, ResourceKind, ShapeKind, SilhouetteClass, StanceView,
+    StatusFlags, StatusId, StatusView, StrikeEnds, Tick, UnitTypeId, WeaponKey, WeaponSlot,
+    WeaponVisualKind,
 };
 
 /// Strike ends with distinct, non-default ids.
@@ -130,6 +131,7 @@ fn test_render_snapshot_full_serialization() {
             housed: false,
             mode_zone: None,
             cliff_jump: None,
+            carried: None,
         });
     }
 
@@ -172,6 +174,7 @@ fn test_render_snapshot_full_serialization() {
         housed: false,
         mode_zone: None,
         cliff_jump: None,
+        carried: None,
     });
 
     bubbles.push(BubbleRenderInstance {
@@ -212,6 +215,7 @@ fn test_render_snapshot_full_serialization() {
         housed: false,
         mode_zone: None,
         cliff_jump: None,
+        carried: None,
     });
 
     // 5 combat visual events
@@ -518,6 +522,7 @@ fn attack_swing_round_trips_and_the_float_progress_lane_is_gone() {
         housed: false,
         mode_zone: None,
         cliff_jump: None,
+        carried: None,
     };
     for attack_swing in [Some(swing), None] {
         bubble.attack_swing = attack_swing;
@@ -569,6 +574,7 @@ fn plain_bubble() -> BubbleRenderInstance {
         housed: false,
         mode_zone: None,
         cliff_jump: None,
+        carried: None,
     }
 }
 
@@ -614,6 +620,26 @@ fn a_bubble_written_before_the_effect_fields_still_reads() {
         .is_err(),
         "a record cannot carry both keys"
     );
+}
+
+/// A unit without a load writes no `carried` key, so records from before the field read as they
+/// are, and a load reads back as its kind.
+#[test]
+fn a_load_is_written_only_while_one_is_carried() {
+    let empty = ron::to_string(&plain_bubble()).expect("invariant: valid bubble serialization");
+    assert!(!empty.contains("carried"), "{empty}");
+    let read = |text: &str| {
+        ron::from_str::<BubbleRenderInstance>(text).expect("invariant: a written record reads")
+    };
+    assert_eq!(read(&empty), plain_bubble());
+    for kind in [ResourceKind::Mineral, ResourceKind::Gas] {
+        let laden = BubbleRenderInstance {
+            carried: Some(kind),
+            ..plain_bubble()
+        };
+        let text = ron::to_string(&laden).expect("invariant: valid bubble serialization");
+        assert_eq!(read(&text), laden);
+    }
 }
 
 /// Events written before they carried a source read with the default source, and an old

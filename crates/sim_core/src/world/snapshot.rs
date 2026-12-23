@@ -624,6 +624,7 @@ fn bubble_instance(
         housed: entity.is_housed() || entity.is_inside_foundation(),
         mode_zone: entity.mode_zone.map(SimVec2::to_f32_array),
         cliff_jump,
+        carried: entity.cargo.map(|cargo| cargo.kind),
     }
 }
 
@@ -738,7 +739,7 @@ pub(crate) fn foundation_state(entity: &Entity) -> Option<(SimScalar, SimScalar)
 
 /// The render record of the image of `attacker` in `pose`, of archetype `arch`, on `map`: the
 /// entity as it stood when the viewer last saw it, still (zero velocity, idle, no swing,
-/// unselected, unconcealed, not housed, no flashes, no statuses) in the settled stance of its
+/// unselected, unconcealed, not housed, no load, no flashes, no statuses) in the settled stance of its
 /// mode (plan `2026-11-24-attacker-snapshot` D-4). `arch` is looked up by the pose's type, so a
 /// dead entity's image is built as well. `construction`, a remembered foundation's progress and
 /// health share ([`foundation_state`]), shows it `Constructing` at that progress (plan
@@ -799,6 +800,7 @@ pub(crate) fn snapshot_bubble(
         housed: false,
         mode_zone: None,
         cliff_jump: None,
+        carried: None,
     }
 }
 

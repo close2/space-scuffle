@@ -39,7 +39,7 @@ use crate::ledger::NumberedRecord;
 use crate::manifest::damaged_companion_name;
 use crate::media::{has_companion, media_paths};
 use crate::media::{load_unit_media, LoadedUnitMedia, MediaLoadError, UnitMediaFiles};
-use crate::mode_media::ModeAtlasId;
+use crate::mode_media::{load_stances, ModeAtlasId};
 use crate::placeholders::PlaceholderList;
 use crate::provenance::{
     frame_hashes, provenance_path, retained_clips, verify_companion_verdict,
@@ -775,8 +775,9 @@ fn require_verified_donors(entries: &mut [MediaAuditRecord]) {
     }
 }
 
-/// The audit of every mode atlas the bundle ships: a catalog mode whose atlas or provenance
-/// record exists in `textures`. A mode without media is not reported (it shows the default
+/// The audit of every mode atlas and loaded atlas the bundle ships: a catalog mode or a
+/// harvester's load ([`load_stances`]) whose atlas or provenance record exists in `textures`. A
+/// mode or load without media is not reported (it shows the default
 /// atlas).
 fn audit_mode_atlases(
     catalog: &UnitCatalog,
@@ -796,10 +797,10 @@ fn audit_mode_atlases(
     let mut records: Vec<ModeAuditRecord> = catalog
         .archetypes()
         .flat_map(|archetype| {
-            archetype
-                .modes
-                .iter()
-                .map(move |mode| (archetype.slug.as_str(), mode.mode_name.as_str()))
+            let modes = archetype.modes.iter().map(|mode| mode.mode_name.as_str());
+            modes
+                .chain(load_stances(archetype).map(|(_, word)| word))
+                .map(move |stance| (archetype.slug.as_str(), stance))
         })
         .filter_map(|(slug, stance)| {
             let atlas = ModeAtlasId { slug, stance }.atlas_name();

@@ -34,7 +34,7 @@
 //!   variant ([`DAMAGED_STATES`]), and the identity must publish it. The line records the slot
 //!   (`damaged`, `damaged_walk`, ...) in place of a state;
 //! - a stem with `-` is a mode clip `<catalog slug>-<catalog mode>_<slice>` ([`HandinSlot`]):
-//!   the slice is one the mode's atlas holds (`mode_media::required_mode_slices`, by the
+//!   the slice is one the mode's atlas holds (`mode_media::required_stance_slices`, by the
 //!   slice's own stem), the mode has a `modes` entry in `media_style.ron`, and no damaged slice
 //!   is taken (a mode atlas has none);
 //! - the clip has the request's format ([`check_clip_format`]) and its bytes were never
@@ -86,7 +86,7 @@ use crate::ledger::{
 };
 use crate::manifest::{SliceKey, DAMAGED_STATES};
 use crate::mode_media::{
-    catalog_mode, required_mode_slices, ModeAtlasId, ModeMediaSpec, ModeStyle, MODE_ATLAS_SEPARATOR,
+    required_stance_slices, ModeAtlasId, ModeMediaSpec, ModeStyle, MODE_ATLAS_SEPARATOR,
 };
 use crate::prompts::MediaStyle;
 use crate::veo_client::{exact_catalog_archetype, VeoRequestSettings};
@@ -289,8 +289,8 @@ pub fn clip_identity<'a>(
 
 /// The slot of a mode clip stem `<slug>-<mode>_<slice>`. The slice word is a slice's own stem
 /// ([`SliceKey::parse`]; no shortening, since no mode slice is Constructing); it must be a slice
-/// of [`required_mode_slices`] of a catalog mode of the slug, which `modes` (the `modes` section
-/// of `media_style.ron`) names. A damaged slice is refused: a mode atlas has none.
+/// of [`required_stance_slices`] of a catalog mode or a load of the slug, which `modes` (the
+/// `modes` section of `media_style.ron`) names. A damaged slice is refused: a mode atlas has none.
 fn mode_identity<'a>(
     catalog: &UnitCatalog,
     modes: &ModeStyle,
@@ -324,9 +324,9 @@ fn mode_identity<'a>(
         .ok_or_else(|| name_error("it is not <slug>-<mode>_<slice>".to_string()))?;
     let slot = SliceKey::parse(word).map_err(|unknown| name_error(unknown.to_string()))?;
     let archetype = exact_catalog_archetype(slug, catalog)?;
-    let (_, mode) = catalog_mode(archetype, stance, Path::new("catalog/units.ron"))
+    let required = required_stance_slices(archetype, stance, Path::new("catalog/units.ron"))
         .map_err(|error| mode_error(error.to_string()))?;
-    if !required_mode_slices(archetype, mode).contains(&slot) {
+    if !required.contains(&slot) {
         return Err(mode_error(format!(
             "mode '{stance}' of '{slug}' never shows the {} slice",
             slot.label()
@@ -1100,6 +1100,7 @@ fn mode_event(
 #[allow(clippy::expect_used)]
 mod tests {
     use super::*;
+    use sim_types::enums::ResourceKind;
 
     #[test]
     fn state_words_are_stems_or_unique_shortenings() {
@@ -1227,8 +1228,9 @@ mod tests {
         let mut checked = 0;
         for (id, _) in style.modes.modes() {
             let archetype = exact_catalog_archetype(id.slug, &catalog).expect("styled slug");
-            let (_, mode) = catalog_mode(archetype, id.stance, Path::new("t")).expect("mode");
-            for slot in required_mode_slices(archetype, mode) {
+            let required =
+                required_stance_slices(archetype, id.stance, Path::new("t")).expect("mode or load");
+            for slot in required {
                 let stem = format!("{}_{}", id.atlas_name(), slot.stem());
                 assert_eq!(
                     clip_identity(&catalog, &style.modes, &stem).expect("a mode stem"),
@@ -1276,6 +1278,28 @@ mod tests {
             "{:?}",
             refused(&unknown)
         );
+        // A loaded atlas has a Walk and no morph, and only a harvester has one.
+        let (load, _) = style
+            .modes
+            .modes()
+            .find(|(id, _)| id.stance == crate::mode_media::load_word(ResourceKind::Gas))
+            .expect("a styled load");
+        assert!(clip_identity(
+            &catalog,
+            &style.modes,
+            &format!("{}_walk", load.atlas_name())
+        )
+        .is_ok());
+        for stem in [
+            format!("{}_enter", load.atlas_name()),
+            format!("{}-{}_walk", id.slug, load.stance),
+        ] {
+            assert!(
+                matches!(refused(&stem), Err(HandinError::MediaModeClip { .. })),
+                "{stem}: {:?}",
+                refused(&stem)
+            );
+        }
         // Die is shown by no mode atlas.
         let unshown = format!("{atlas}_{}", state_slug(AnimState::Die));
         assert!(

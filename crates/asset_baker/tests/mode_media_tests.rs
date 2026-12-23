@@ -14,8 +14,8 @@ use asset_baker::ledger::{
     read_ledger_numbered, sha256_file, ApiMode, LedgerEvent, LedgerHistory, LedgerRecord,
 };
 use asset_baker::mode_media::{
-    build_mode_prompt, catalog_mode, check_mode_clip, plan_mode_pictures, required_mode_slices,
-    ModeAtlasId, ModeMediaSpec, Reframe,
+    build_mode_prompt, catalog_mode, check_mode_clip, load_stances, plan_mode_pictures,
+    required_mode_slices, required_stance_slices, ModeAtlasId, ModeMediaSpec, Reframe,
 };
 use asset_baker::prompts::{check_prompt, MediaStyle, MEDIA_STYLE_FILE};
 use asset_baker::provenance::{
@@ -34,7 +34,8 @@ fn shipped_style() -> MediaStyle {
         .expect("the shipped style loads and passes its checks")
 }
 
-/// Every mode the shipped style names, with its required slices.
+/// Every catalog mode the shipped style names, with its required slices; its loads are
+/// [`every_styled_load_is_a_harvesters_and_needs_its_walk_alone`]'s.
 fn shipped_modes() -> Vec<(String, String, Vec<SliceKey>)> {
     let catalog = shipped_catalog();
     let style = shipped_style();
@@ -42,19 +43,143 @@ fn shipped_modes() -> Vec<(String, String, Vec<SliceKey>)> {
     let modes: Vec<_> = style
         .modes
         .modes()
-        .map(|(id, _)| {
+        .filter_map(|(id, _)| {
             let archetype = catalog.get_by_slug(id.slug).expect("an exact catalog slug");
+            if load_stances(archetype).any(|(_, word)| word == id.stance) {
+                return None;
+            }
             let (_, mode) =
                 catalog_mode(archetype, id.stance, &style_path).expect("a catalog mode");
-            (
+            Some((
                 id.slug.to_string(),
                 id.stance.to_string(),
                 required_mode_slices(archetype, mode),
-            )
+            ))
         })
         .collect();
     assert!(!modes.is_empty(), "the shipped style names mode media");
     modes
+}
+
+/// The loads the shipped style names, `(slug, load word)`.
+fn shipped_loads() -> Vec<(String, String)> {
+    let catalog = shipped_catalog();
+    shipped_style()
+        .modes
+        .modes()
+        .filter(|(id, _)| {
+            let archetype = catalog.get_by_slug(id.slug).expect("an exact catalog slug");
+            load_stances(archetype).any(|(_, word)| word == id.stance)
+        })
+        .map(|(id, _)| (id.slug.to_string(), id.stance.to_string()))
+        .collect()
+}
+
+/// A load is a harvester's alone, its atlas needs only the Walk, and its hand-in takes the load's
+/// keyframe as start and end. A catalog mode of the same name keeps the name.
+#[test]
+fn every_styled_load_is_a_harvesters_and_needs_its_walk_alone() {
+    let catalog = shipped_catalog();
+    let style = shipped_style();
+    let loads = shipped_loads();
+    assert!(!loads.is_empty(), "the shipped style names loads");
+    let walk = SliceKey::Action(AnimState::Walk);
+    for (slug, word) in &loads {
+        let id = ModeAtlasId { slug, stance: word };
+        let archetype = catalog.get_by_slug(slug).unwrap();
+        assert!(archetype.capabilities.harvester.is_some(), "{slug}");
+        assert_eq!(
+            required_stance_slices(archetype, word, Path::new("t")).unwrap(),
+            [walk]
+        );
+        let spec = style.modes.spec(id).unwrap();
+        assert!(!spec.has_texts(), "{slug}: no paid clip of a load");
+        assert!(
+            asset_baker::handin_media::allowed_mode_pictures(id, spec, walk).contains(
+                &asset_baker::handin_media::LogPictures::StartAndEnd(id.atlas_name())
+            )
+        );
+    }
+    let idler = catalog
+        .archetypes()
+        .find(|archetype| archetype.capabilities.harvester.is_none())
+        .unwrap();
+    assert_eq!(load_stances(idler).count(), 0);
+    assert!(required_stance_slices(idler, &loads[0].1, Path::new("t")).is_err());
+
+    let mut clash = catalog
+        .archetypes()
+        .find(|archetype| archetype.capabilities.harvester.is_some() && !archetype.modes.is_empty())
+        .expect("a harvester with a mode")
+        .clone();
+    clash.modes[0].mode_name = loads[0].1.clone();
+    assert!(load_stances(&clash).all(|(_, word)| word != loads[0].1));
+    assert_eq!(
+        required_stance_slices(&clash, &loads[0].1, Path::new("t")).unwrap(),
+        required_mode_slices(&clash, &clash.modes[0])
+    );
+}
+
+/// A handed-in load bakes from its one clip into `<slug>-<load>` and the audit then lists and
+/// verifies it; before the bake the audit has no word about it, since no load needs an atlas.
+#[test]
+fn a_handed_in_load_bakes_from_its_walk_and_is_audited_only_when_shipped() {
+    let (slug, word) = shipped_loads().remove(0);
+    let id = ModeAtlasId {
+        slug: &slug,
+        stance: &word,
+    };
+    let walk = SliceKey::Action(AnimState::Walk);
+    let bundle = bake_only_bundle(&slug, &word);
+    let checkout = tempfile::tempdir().unwrap();
+    let videos = checkout.path().join("raw/videos_g3");
+    let clips = install_fixture_clips(&videos, id, &[walk]);
+    let ledger_path = bundle.path().join("ledger.jsonl");
+    append_events(&ledger_path, [handin_line(&slug, &word, walk, &clips[0])]);
+    let textures = bundle.path().join("textures");
+    std::fs::create_dir_all(&textures).unwrap();
+    let repository = asset_baker::provenance::MediaRepository::load(bundle.path()).unwrap();
+    let style = MediaStyle::load_for_catalog(bundle.path(), &shipped_catalog()).unwrap();
+    let required = asset_baker::provenance::RequiredSet::new(Vec::new());
+    let audited = || {
+        let ledger = read_ledger_numbered(&ledger_path).unwrap();
+        asset_baker::media_audit::audit_media(
+            bundle.path(),
+            &shipped_catalog(),
+            &asset_baker::media_audit::AuditInputs {
+                required: &required,
+                ledger: Some(&ledger),
+                styles: Some(&style.style),
+                plates: None,
+                routes: None,
+                media_repository: Some(&repository),
+                placeholders: None,
+            },
+        )
+        .mode_entries
+    };
+    assert!(audited().is_empty(), "a missing loaded atlas is no finding");
+
+    let baked = baker_with_assets(bundle.path())
+        .args(["bake-mode-videos", "--unit", &slug, "--mode", &word])
+        .arg("--videos-dir")
+        .arg(&videos)
+        .arg("--output-dir")
+        .arg(&textures)
+        .arg("--ledger")
+        .arg(&ledger_path)
+        .arg("--keyframes-dir")
+        .arg(checkout.path().join("raw/keyframes_g3"))
+        .arg("--media-source")
+        .arg(format!("{}={HANDIN_COMMIT}", checkout.path().display()))
+        .args(["--size", "32", "--fps", "5"])
+        .output()
+        .unwrap();
+    assert!(baked.status.success(), "{}", text(&baked));
+    let entries = audited();
+    assert_eq!(entries.len(), 1, "{entries:?}");
+    assert_eq!(entries[0].atlas, id.atlas_name());
+    assert_eq!(entries[0].unverified, Vec::new());
 }
 
 /// The shipped modes whose `modes` entry is a full Veo entry with its prompt texts, as

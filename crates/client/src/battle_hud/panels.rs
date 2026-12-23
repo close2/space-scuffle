@@ -134,6 +134,14 @@ const MINERAL_COLOR: egui::Color32 = egui::Color32::from_rgb(120, 205, 255);
 const GAS_COLOR: egui::Color32 = egui::Color32::from_rgb(125, 225, 130);
 const HEALTH_COLOR: egui::Color32 = egui::Color32::from_rgb(70, 190, 90);
 const SHIELD_COLOR: egui::Color32 = egui::Color32::from_rgb(80, 150, 230);
+/// Fill of the energy bar.
+const ENERGY_COLOR: egui::Color32 = egui::Color32::from_rgb(180, 110, 220);
+/// Colour of the line saying that a selected structure has no power.
+const NO_POWER_COLOR: egui::Color32 = egui::Color32::from_rgb(255, 170, 60);
+/// Fill of a bar that stands still for want of power.
+const STANDING_COLOR: egui::Color32 = egui::Color32::from_gray(105);
+/// What such a bar says.
+const PAUSED_TEXT: &str = "Paused";
 const REFUSAL_COLOR: egui::Color32 = egui::Color32::from_rgb(255, 140, 120);
 const NOTICE_COLOR: egui::Color32 = egui::Color32::from_rgb(240, 210, 130);
 const MILESTONE_COLOR: egui::Color32 = egui::Color32::from_rgb(140, 230, 150);
@@ -592,7 +600,12 @@ fn draw_queue(
                 intent.cancel_job = Some((structure, row.job_index));
             }
             let mut bar = egui::ProgressBar::new(row.progress);
-            if position == 0 && panel.exit_blocked {
+            if panel.unpowered {
+                bar = bar.fill(STANDING_COLOR);
+            }
+            if position == 0 && panel.unpowered {
+                bar = bar.text(PAUSED_TEXT);
+            } else if position == 0 && panel.exit_blocked {
                 bar = bar.text("Exit blocked");
             } else if position == 0 && panel.supply_blocked {
                 bar = bar.text("Needs supply");
@@ -753,6 +766,13 @@ fn draw_card(
 
 /// Draws what is selected: one unit with its bars, or several as names and counts.
 fn draw_selection(ui: &mut egui::Ui, model: &HudModel, geometry: &mut HudGeometry) {
+    if !model.power_line.is_empty() {
+        let text = egui::RichText::new(model.power_line.as_str())
+            .strong()
+            .color(NO_POWER_COLOR);
+        let line = ui.label(text);
+        geometry.power_line = visible(&line, ui.clip_rect());
+    }
     if let Some(focus) = model.focus {
         draw_focused_unit(ui, model, focus, geometry);
     } else {
@@ -792,6 +812,17 @@ fn draw_focused_unit(
                 .fill(SHIELD_COLOR),
         );
     }
+    if let Some(energy) = focus.energy {
+        let line = ui.small(model.energy_line.as_str());
+        geometry.energy_line = visible(&line, ui.clip_rect());
+        #[expect(clippy::cast_precision_loss, reason = "a few hundred points")]
+        let share = energy.energy as f32 / energy.max_energy.max(1) as f32;
+        ui.add(
+            egui::ProgressBar::new(share)
+                .desired_height(BAR_HEIGHT)
+                .fill(ENERGY_COLOR),
+        );
+    }
     // Plan `2026-12-01-death-spawns-and-hangar-commands` D-10: the hangar's members, cached.
     if focus.hangar.is_some() && !model.hangar_line.is_empty() {
         let line = ui.small(model.hangar_line.as_str());
@@ -802,11 +833,12 @@ fn draw_focused_unit(
     if let Some(morph) = focus.morph {
         let line = ui.small(model.morph_line.as_str());
         geometry.morph_line = visible(&line, ui.clip_rect());
-        ui.add(
-            egui::ProgressBar::new(morph.progress)
-                .desired_height(BAR_HEIGHT)
-                .show_percentage(),
-        );
+        let bar = egui::ProgressBar::new(morph.progress).desired_height(BAR_HEIGHT);
+        ui.add(if focus.unpowered {
+            bar.fill(STANDING_COLOR).text(PAUSED_TEXT)
+        } else {
+            bar.show_percentage()
+        });
     }
     // Plan `2026-12-15-hellbat-archon-battlecruiser` §10: a merged unit's forming and a cast's
     // prep, on the existing progress bar.
@@ -872,43 +904,71 @@ fn draw_site_note(ctx: &egui::Context, reason: &str, geometry: &mut HudGeometry)
         .fixed_pos(world.center_top() + egui::vec2(0.0, SITE_NOTE_MARGIN))
         .interactable(false)
         .show(ctx, |ui| {
-            message_frame().show(ui, |ui| ui.add(message(reason, REFUSAL_COLOR)));
+            // Never wrapped: an area offers its content the width it had on the frame before,
+            // so a reason longer than the last one would be squeezed into it.
+            message_frame().show(ui, |ui| ui.add(message(reason, REFUSAL_COLOR).extend()));
         });
     geometry.site_note = Some(area.response.rect);
 }
 
 /// Draws the live feed lines at the bottom left of the world, on an area that takes no input:
 /// the dropped building orders in their own framed block above the ordinary lines.
+///
+/// The area stands at the world's top left and the lines are placed inside it by the height they
+/// have on this frame, measured unseen first. An area places itself by the size it had on the
+/// frame before, so one pinned by its bottom edge reached over the panel whenever it grew.
 fn draw_feed(ctx: &egui::Context, feed: &BattleFeed, geometry: &mut HudGeometry) {
     if feed.lines().next().is_none() && feed.dropped().next().is_none() {
         return;
     }
     let world = ctx.available_rect();
-    let area = egui::Area::new(egui::Id::new("battle_feed"))
-        .pivot(egui::Align2::LEFT_BOTTOM)
-        .fixed_pos(world.left_bottom() + egui::vec2(FEED_MARGIN, -FEED_MARGIN))
+    egui::Area::new(egui::Id::new("battle_feed"))
+        .fixed_pos(world.left_top())
         .interactable(false)
         .show(ctx, |ui| {
-            ui.set_max_width(FEED_WIDTH);
-            if feed.dropped().next().is_some() {
-                let framed = message_frame()
-                    .stroke(egui::Stroke::new(DROPPED_FRAME_WIDTH, NOTICE_COLOR))
-                    .show(ui, |ui| {
-                        for line in feed.dropped() {
-                            ui.add(message_sized(&line.text, NOTICE_COLOR, DROPPED_TEXT_SIZE));
-                        }
-                    });
-                geometry.dropped = Some(framed.response.rect);
-            }
-            if feed.lines().next().is_some() {
-                message_frame().show(ui, |ui| {
-                    for line in feed.lines() {
-                        ui.add(message(line.text.as_str(), tone_color(line.tone)));
-                    }
-                });
+            let unseen = egui::UiBuilder::new()
+                .id_salt("battle_feed_measure")
+                .max_rect(world)
+                .sizing_pass()
+                .invisible();
+            let mut measure = ui.new_child(unseen);
+            draw_feed_blocks(&mut measure, feed);
+            let height = measure.min_rect().height();
+            let corner = egui::pos2(
+                world.left() + FEED_MARGIN,
+                world.bottom() - FEED_MARGIN - height,
+            );
+            let placed = egui::UiBuilder::new()
+                .id_salt("battle_feed_lines")
+                .max_rect(egui::Rect::from_min_size(corner, world.size()));
+            let mut lines = ui.new_child(placed);
+            geometry.dropped = draw_feed_blocks(&mut lines, feed).or(geometry.dropped);
+            geometry.feed = Some(lines.min_rect());
+        });
+}
+
+/// The feed's two blocks from the top of `ui` down; returns the rectangle of the dropped
+/// orders' block, if there is one.
+fn draw_feed_blocks(ui: &mut egui::Ui, feed: &BattleFeed) -> Option<egui::Rect> {
+    ui.set_max_width(FEED_WIDTH);
+    let dropped = feed.dropped().next().is_some().then(|| {
+        let framed = message_frame()
+            .stroke(egui::Stroke::new(DROPPED_FRAME_WIDTH, NOTICE_COLOR))
+            .show(ui, |ui| {
+                for line in feed.dropped() {
+                    ui.add(message_sized(&line.text, NOTICE_COLOR, DROPPED_TEXT_SIZE));
+                }
+            });
+        framed.response.rect
+    });
+    if feed.lines().next().is_some() {
+        message_frame().show(ui, |ui| {
+            for line in feed.lines() {
+                ui.add(message(line.text.as_str(), tone_color(line.tone)));
             }
         });
-    geometry.feed = Some(area.response.rect);
+    }
+    dropped
 }
 
 /// Says in the world that the match is paused, on an area that takes no input.
@@ -932,6 +992,7 @@ fn draw_paused(ctx: &egui::Context, geometry: &mut HudGeometry) {
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used)]
 mod tests {
     use super::*;
     use crate::input_bindings::COMMAND_CARD_KEYS;
@@ -947,6 +1008,7 @@ mod tests {
             label: super::super::card::CardLabel::Build,
             lock: None,
             price: None,
+            spend: None,
             secondary: Some(CardAction::Order(UnitOrder::SetAutocast {
                 ability: AutocastKey::AttackDash,
                 on: false,
@@ -1001,6 +1063,89 @@ mod tests {
             frame(&context, slot, vec![press(button, false)]),
             frame(&context, slot, Vec::new()),
         ]
+    }
+
+    /// The rectangle `draw_site_note` gives `reason` on the next frame of `context`.
+    fn note(context: &egui::Context, reason: &str) -> egui::Rect {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1280.0, 720.0),
+            )),
+            ..egui::RawInput::default()
+        };
+        let mut geometry = HudGeometry::default();
+        let _ = context.run(input, |context| {
+            draw_site_note(context, reason, &mut geometry);
+        });
+        geometry.site_note.expect("invariant: the note was drawn")
+    }
+
+    /// An area offers its content the width it had before, so a reason after a shorter one was
+    /// squeezed into three or four lines.
+    #[test]
+    fn a_long_refusal_after_a_short_one_stays_on_one_line() {
+        let context = egui::Context::default();
+        note(&context, "blocked");
+        let short = note(&context, "blocked");
+        note(&context, "a structure is in the way of this site");
+        let long = note(&context, "a structure is in the way of this site");
+        assert!((long.height() - short.height()).abs() < 1.0, "{long:?}");
+        assert!(long.width() > 3.0 * short.width(), "{long:?}");
+    }
+
+    /// Draws one frame of `feed` over a world above the command panel. Returns the lowest
+    /// point painted and the world's bottom.
+    fn feed_frame(context: &egui::Context, feed: &BattleFeed) -> (Option<f32>, f32) {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1280.0, 720.0),
+            )),
+            ..egui::RawInput::default()
+        };
+        let mut geometry = HudGeometry::default();
+        let mut bottom = 0.0;
+        let output = context.run(input, |context| {
+            egui::TopBottomPanel::bottom("panel")
+                .exact_height(COMMAND_PANEL_HEIGHT)
+                .show(context, |_| {});
+            bottom = context.available_rect().bottom();
+            draw_feed(context, feed, &mut geometry);
+        });
+        // The feed's text is the only text of the frame.
+        let lowest = output
+            .shapes
+            .iter()
+            .filter(|shape| matches!(shape.shape, egui::Shape::Text(_)))
+            .map(|shape| shape.shape.visual_bounding_rect().bottom())
+            .max_by(f32::total_cmp);
+        (lowest, bottom)
+    }
+
+    #[test]
+    fn a_feed_that_grows_stays_above_the_panel_on_the_frame_it_grows() {
+        let context = egui::Context::default();
+        let mut feed = BattleFeed::default();
+        let lines = [
+            "Order rejected: a structure is in the way",
+            "Production order rejected: not enough minerals (need 100, have 85) and more",
+            "Construction complete",
+            "A unit could not reach its task",
+            "A unit could not reach its task again",
+        ];
+        let mut painted = 0;
+        for line in lines {
+            feed.begin_line(FeedTone::Refusal, 100.0).push_str(line);
+            for _ in 0..3 {
+                let (lowest, bottom) = feed_frame(&context, &feed);
+                if let Some(lowest) = lowest {
+                    assert!(lowest <= bottom, "{line}: {lowest} below {bottom}");
+                    painted += 1;
+                }
+            }
+        }
+        assert!(painted > lines.len(), "the frames showed their text");
     }
 
     /// C-5 (plan `2026-12-07-autocast-toggle`): a right click on an entry asks its secondary

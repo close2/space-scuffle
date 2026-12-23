@@ -262,6 +262,7 @@ fn instance(archetype: &sim_core::catalog::UnitArchetype) -> BubbleRenderInstanc
         housed: false,
         mode_zone: None,
         cliff_jump: None,
+        carried: None,
     }
 }
 

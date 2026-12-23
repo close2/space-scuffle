@@ -115,6 +115,13 @@ pub struct BubbleRenderInstance {
     /// While it flies, `world_pos[2]` is the drawn arc's height. Older records read it as `None`.
     #[serde(default)]
     pub cliff_jump: Option<CliffJumpView>,
+    /// The kind of resource this unit carries, `None` while it carries none. Presentation only:
+    /// a client shows it with the unit's loaded atlas. It is published for every player's units,
+    /// as in `StarCraft` II, where whoever sees a worker sees its load; how much it holds is not
+    /// published, and [`crate::PlayerView::laden`] lists only the viewer's own units. Left out
+    /// of a record when `None`, and older records read it as `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub carried: Option<ResourceKind>,
 }
 
 impl BubbleRenderInstance {
@@ -683,6 +690,7 @@ mod tests {
             housed: false,
             mode_zone: None,
             cliff_jump: None,
+            carried: None,
         };
 
         let event = CombatEventVisual::HitscanTracer {

@@ -13,6 +13,10 @@
 //!   the loop treatment of its looping states, checked against the catalog. An entry for the
 //!   paid path gives every text; a bake-only entry for handed-in g3 clips gives none (plan
 //!   `2026-12-17-mode-handin-v2.md`, D-8), and `mode-veo` refuses its slices;
+//! - the **loaded atlases** of a harvester, `<slug>-minerals` and `<slug>-gas`: what it shows
+//!   while it carries that kind of resource ([`load_stances`]). A load is named, handed in,
+//!   baked and audited exactly as a mode is, with its load word in the mode's place; it has no
+//!   morphs and needs only [`REQUIRED_LOAD_SLICES`];
 //! - each clip's prompt ([`build_mode_prompt`]) and pictures ([`plan_mode_pictures`]).
 //!
 //! # How it fits
@@ -40,6 +44,8 @@
 //! # Invariants
 //! - Nothing here names a unit or a mode: slugs and mode names come from the catalog and the
 //!   style file at run time (charter §3.3).
+//! - The load words are file names of the media request, not catalog names. A catalog mode of the
+//!   same name wins: the unit then has no atlas for that load ([`load_stances`]).
 //! - Catalog slugs and mode names are snake case, so the `-` in an atlas name separates them
 //!   unambiguously, and an atlas name is a valid media identity (`media::media_paths`).
 
@@ -53,7 +59,7 @@ use crate::prompts::{
 use serde::Deserialize;
 use sim_core::{UnitArchetype, UnitCatalog};
 use sim_types::commands::UnitModeSpec;
-use sim_types::enums::AnimState;
+use sim_types::enums::{AnimState, ResourceKind};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -65,7 +71,7 @@ pub const MODE_ATLAS_SEPARATOR: char = '-';
 pub struct ModeAtlasId<'a> {
     /// Exact catalog slug of the unit.
     pub slug: &'a str,
-    /// The mode's `mode_name` in the unit's catalog entry.
+    /// The mode's `mode_name` in the unit's catalog entry, or a load word ([`load_word`]).
     pub stance: &'a str,
 }
 
@@ -175,6 +181,50 @@ pub fn required_mode_slices(archetype: &UnitArchetype, mode: &UnitModeSpec) -> V
     .map(|(state, _)| SliceKey::Action(state))
     .chain(Morph::ALL.into_iter().map(SliceKey::Morph))
     .collect()
+}
+
+/// The word that names the loaded atlas of `kind`: `<slug>-<word>`.
+#[must_use]
+pub const fn load_word(kind: ResourceKind) -> &'static str {
+    match kind {
+        ResourceKind::Mineral => "minerals",
+        ResourceKind::Gas => "gas",
+    }
+}
+
+/// The slices a loaded atlas must hold: only the Walk. The client shows the default atlas in
+/// every state a loaded atlas lacks (`client::flipbook_clock::shown_stance`).
+pub const REQUIRED_LOAD_SLICES: [SliceKey; 1] = [SliceKey::Action(AnimState::Walk)];
+
+/// The loads `archetype` may ship a loaded atlas for, with their words: every kind of resource
+/// for a harvester, none for any other unit. A word that is also one of its catalog modes is
+/// left out, because the atlas of that name is the mode's.
+pub fn load_stances(
+    archetype: &UnitArchetype,
+) -> impl Iterator<Item = (ResourceKind, &'static str)> + '_ {
+    let harvests = archetype.capabilities.harvester.is_some();
+    [ResourceKind::Mineral, ResourceKind::Gas]
+        .into_iter()
+        .map(|kind| (kind, load_word(kind)))
+        .filter(move |(_, word)| {
+            harvests && archetype.modes.iter().all(|mode| mode.mode_name != *word)
+        })
+}
+
+/// The slices the atlas `<slug>-<stance>` of `archetype` must hold, where `stance` is a catalog
+/// mode ([`required_mode_slices`]) or a load word ([`REQUIRED_LOAD_SLICES`]).
+///
+/// # Errors
+/// As [`catalog_mode`] when it is neither.
+pub fn required_stance_slices(
+    archetype: &UnitArchetype,
+    stance: &str,
+    path: &Path,
+) -> Result<Vec<SliceKey>, BakerError> {
+    if load_stances(archetype).any(|(_, word)| word == stance) {
+        return Ok(REQUIRED_LOAD_SLICES.to_vec());
+    }
+    catalog_mode(archetype, stance, path).map(|(_, mode)| required_mode_slices(archetype, mode))
 }
 
 /// The media of one mode in `media_style.ron`: the text of each slice's clip and the loop
@@ -384,8 +434,7 @@ impl ModeStyle {
                 .ok_or_else(|| {
                     invalid(format!("modes: '{}' is not an exact catalog slug", id.slug))
                 })?;
-            let (_, mode) = catalog_mode(archetype, id.stance, path)?;
-            let required = required_mode_slices(archetype, mode);
+            let required = required_stance_slices(archetype, id.stance, path)?;
             let label = id.atlas_name();
             for slot in required.iter().filter(|_| spec.has_texts()) {
                 match spec.text(*slot) {

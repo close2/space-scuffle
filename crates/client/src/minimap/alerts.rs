@@ -53,6 +53,8 @@ pub enum AlertKind {
     Completion,
     /// A building order of the viewer's ended without a building.
     DroppedBuild,
+    /// Structures of the viewer's lost power.
+    PowerLost,
 }
 
 impl AlertKind {
@@ -65,7 +67,7 @@ impl AlertKind {
     const fn life_ticks(self, style: &AlertStyle) -> u32 {
         match self {
             Self::Town | Self::Unit => style.attack.life_ticks,
-            Self::Completion | Self::DroppedBuild => style.completion.life_ticks,
+            Self::Completion | Self::DroppedBuild | Self::PowerLost => style.completion.life_ticks,
         }
     }
 }
@@ -231,6 +233,18 @@ impl AlertLog {
         }
         self.alerts.push(Alert {
             kind: AlertKind::DroppedBuild,
+            at,
+            tick,
+        });
+        self.cursor = None;
+        self.ping(style, at, tick);
+    }
+
+    /// Records that the viewer's structure at `at` lost power on tick `tick`: an alert Space
+    /// can jump to, and a ping that looks as the player's own does.
+    pub fn record_power_loss(&mut self, style: &AlertStyle, at: Vec2, tick: u32) {
+        self.alerts.push(Alert {
+            kind: AlertKind::PowerLost,
             at,
             tick,
         });

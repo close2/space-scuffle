@@ -189,6 +189,7 @@ fn record(shape: ShapeKind, radius: f32) -> BubbleRenderInstance {
         housed: false,
         mode_zone: None,
         cliff_jump: None,
+        carried: None,
     }
 }
 
