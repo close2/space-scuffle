@@ -20,12 +20,15 @@
 
 use bevy::input::keyboard::{Key, KeyboardInput, NativeKey};
 use bevy::input::ButtonState;
+use bevy::pbr::NotShadowCaster;
 use bevy::prelude::*;
 use client::battle_input::gesture::SelectionGesture;
 use client::battle_input::order_marker::OrderMarkerKind;
+use client::battle_input::order_path_marker::OrderPathMarker;
 use client::battle_pipeline::session::BattleSession;
 use client::battle_presentation::BattlePresentation;
 use client::bubble_shader::{BubbleDomeMaterial, BubbleInstance, FLAG_SELECTED};
+use client::indicators::SelectionRingMaterial;
 use client::input_bindings::{ARMY_KEY, HOLD_POSITION_KEY, STOP_KEY};
 use client::runtime_battle::SKIRMISH_SCENARIO;
 use client::scene_controller::SwarmBubble;
@@ -63,6 +66,79 @@ fn a_clicked_unit_keeps_its_ring_and_bar_while_the_battle_runs() {
     assert!(harness.world().current_tick > 0, "the battle must advance");
     assert!(harness.draws_selected(unit), "snapshots must not clear it");
     assert!(!harness.draws_selected(other));
+}
+
+/// The shadow maps draw a whole mesh whatever its shader leaves clear, so a symbol that casts shows
+/// as a black shape on the ground: the ring quad of a selected flyer lay beside it as a square.
+#[test]
+fn no_battle_symbol_casts_a_shadow() {
+    // The void's backdrop is unlit too, but lies far below the map, where a shadow meets nothing.
+    const BELOW_THE_MAP: f32 = -20.0;
+    let mut harness = Harness::boot_scenario(ClientMode::Skirmish, SKIRMISH_SCENARIO);
+    let unit = harness
+        .world()
+        .entities
+        .values()
+        .find(|unit| unit.owner == LOCAL_PLAYER && !unit.is_immobile)
+        .expect("the skirmish gives the player a mobile unit")
+        .id;
+    harness.look_at_unit(unit);
+    harness.select(unit);
+    let first = harness.open_ground(harness.simulated_position(unit), 3.0);
+    let second = harness.open_ground(first, 3.0);
+    harness.with_key_held(KeyCode::ShiftLeft, |harness| {
+        for place in [first, second] {
+            let on_screen = harness.ground_on_screen(place);
+            harness.click(MouseButton::Right, on_screen);
+        }
+    });
+    harness.resume();
+    harness.step(5);
+
+    let world = harness.app.world_mut();
+    let casters: Vec<bool> = world
+        .query_filtered::<Has<NotShadowCaster>, With<MeshMaterial3d<SelectionRingMaterial>>>()
+        .iter(world)
+        .map(|shadowless| !shadowless)
+        .collect();
+    assert!(!casters.is_empty(), "every unit has a ring");
+    let rings = casters.iter().filter(|caster| **caster).count();
+    assert_eq!(rings, 0, "of {} reticles", casters.len());
+
+    let mut drawn = world.query::<(
+        Entity,
+        &MeshMaterial3d<StandardMaterial>,
+        &GlobalTransform,
+        Has<NotShadowCaster>,
+    )>();
+    let materials = world.resource::<Assets<StandardMaterial>>();
+    let unlit: Vec<(Entity, bool)> = drawn
+        .iter(world)
+        .filter(|(_, material, place, _)| {
+            place.translation().y > BELOW_THE_MAP
+                && materials.get(&material.0).is_some_and(|found| found.unlit)
+        })
+        .map(|(entity, _, _, shadowless)| (entity, shadowless))
+        .collect();
+    assert!(
+        world
+            .query::<&OrderPathMarker>()
+            .iter(world)
+            .next()
+            .is_some(),
+        "the queued orders show their path"
+    );
+    assert!(!unlit.is_empty(), "every unit has bars");
+    for (entity, shadowless) in unlit {
+        assert!(
+            shadowless,
+            "an unlit symbol casts: {:?}",
+            world
+                .inspect_entity(entity)
+                .map(|info| info.name().to_owned())
+                .collect::<Vec<_>>()
+        );
+    }
 }
 
 #[test]

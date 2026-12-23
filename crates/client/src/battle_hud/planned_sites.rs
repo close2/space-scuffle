@@ -17,6 +17,7 @@
 //! - The pool grows to the most sites ever marked at once and never shrinks, so a steady state
 //!   spawns and allocates nothing.
 
+use bevy::pbr::NotShadowCaster;
 use bevy::prelude::*;
 use sim_types::{BuildSite, PlayerId};
 
@@ -36,6 +37,7 @@ pub struct PlannedSiteMarkers {
 
 /// A pooled marker, by its index into [`PlannedSiteMarkers::sites`].
 #[derive(Component, Debug, Clone, Copy)]
+#[require(NotShadowCaster)]
 pub struct PlannedSiteMarker(pub usize);
 
 impl PlannedSiteMarkers {

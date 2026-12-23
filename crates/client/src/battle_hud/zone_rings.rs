@@ -20,6 +20,7 @@
 //!   nothing and touches no asset; ring entities are pooled as the power rings are.
 //! - Nothing here names a unit or a mode: every rule reads the zone data.
 
+use bevy::pbr::NotShadowCaster;
 use bevy::prelude::*;
 use bevy::render::mesh::PrimitiveTopology;
 use bevy::render::render_asset::RenderAssetUsages;
@@ -89,6 +90,7 @@ fn ground_at(map: &SimMap, x: f32, z: f32) -> f32 {
 
 /// Marks a pooled zone ring entity.
 #[derive(Component, Debug)]
+#[require(NotShadowCaster)]
 pub struct ZoneRing;
 
 /// The pooled zone rings and what they show.

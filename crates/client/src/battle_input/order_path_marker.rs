@@ -25,6 +25,7 @@
 //!   view never lists another player's units.
 //! - Simulation values become `f32` only here, on the way to the screen (charter §3.2).
 
+use bevy::pbr::NotShadowCaster;
 use bevy::prelude::*;
 use sim_types::{BubbleRenderInstance, EntityId, OrderPathKind, SimScalar, SimVec2};
 
@@ -57,6 +58,7 @@ const RETICLE_PULSE_SPEED: f32 = 4.0;
 
 /// Which half of a pooled pair an entity is.
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+#[require(NotShadowCaster)]
 pub enum OrderPathMarker {
     /// The reticle at an order's place, pool index.
     Reticle(usize),
