@@ -7,7 +7,7 @@
 //! # How it fits
 //! A part of `match_tests.rs`. That the level between them is a close match shows only over many
 //! matches: a sweep of the `spar` example with its word `newcomer`, too long for every run. The
-//! figures are in plan `2026-12-21-scripted-opponent` §6.
+//! figures are in the messages of the commits that change `assets/opponents/levels.ron`.
 //!
 //! # Invariants
 //! - Both sides are played on the skirmish map, through commands alone.

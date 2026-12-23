@@ -26,12 +26,7 @@
         (
             slug: "normal",
             display_name: "Normal",
-            workers_percent: 91,
-            workers_percent_of: {
-                "standard_automaton": 98,
-                "standard_swarm": 77,
-                "standard_coven": 77,
-            },
+            workers_percent: 80,
             decision_percent: 125,
             reaction_ticks: 40,
             wave_percent: 85,
