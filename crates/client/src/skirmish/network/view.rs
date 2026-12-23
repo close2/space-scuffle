@@ -21,9 +21,13 @@ use sim_core::scenario::{PlayerSetup, SCENARIO_FORMAT_VERSION};
 use super::draw::ROUTER_NOTE;
 use super::entry::NAME_CHARACTERS;
 use crate::battle_hud::model::write_clock;
-use crate::content_identity::map_slug;
+use crate::content_identity::{build_label, map_slug};
 use crate::runtime_battle::BattleScenarioFile;
 use crate::skirmish::content::{MapChoice, SkirmishContent};
+
+/// What two players whose games do not simulate alike can do about it.
+pub const SAME_VERSION_NOTE: &str =
+    "Both players need the same version: get the newest one on both computers, then try again.";
 
 /// How long turns may be late before the screen says so.
 pub const LATE_NOTICE: Duration = Duration::from_millis(500);
@@ -329,6 +333,9 @@ pub(super) fn hosting_sign(addresses: &[String], turned_away: Option<&Refusal>) 
                 "The last guest was turned away: their faction is not offered here.".into()
             }
         });
+        if matches!(refusal, Refusal::Build(_)) {
+            lines.push(SAME_VERSION_NOTE.into());
+        }
     }
     Sign {
         title: "Waiting for a player".into(),
@@ -451,7 +458,11 @@ pub(super) fn end_words(
         ),
         EndReason::Refused(Refusal::Build(version)) => (
             "The host has another version of the game",
-            vec![format!("The host plays version {}.", shown_name(version))],
+            vec![
+                format!("The host plays version {version}."),
+                format!("This game is version {}.", build_label()),
+                SAME_VERSION_NOTE.into(),
+            ],
         ),
         EndReason::Refused(Refusal::Rules) => (
             "The host's game data differs from yours",
@@ -463,9 +474,12 @@ pub(super) fn end_words(
         ),
         EndReason::Version(theirs) => (
             "The host has another version of the game",
-            vec![format!(
-                "The host speaks network version {theirs}, this game version {PROTOCOL_VERSION}."
-            )],
+            vec![
+                format!(
+                    "The host speaks network version {theirs}, this game version {PROTOCOL_VERSION}."
+                ),
+                SAME_VERSION_NOTE.into(),
+            ],
         ),
         EndReason::Desync(desync) => {
             let mut lines = no_winner();

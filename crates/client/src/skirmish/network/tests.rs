@@ -9,7 +9,7 @@ use lockstep::{
 use sim_types::{PlayerSlot, Tick};
 
 use super::draw::ROUTER_NOTE;
-use super::view::{shown_name, NetButton, SessionReport};
+use super::view::{shown_name, NetButton, SessionReport, SAME_VERSION_NOTE};
 use super::{NetRequest, NetScreens};
 use crate::skirmish::content::{FactionChoice, MapChoice, SkirmishContent};
 use crate::skirmish::Choices;
@@ -115,7 +115,12 @@ fn a_host_passes_on_an_address_and_reads_why_a_guest_was_turned_away() -> TestRe
             ..report(Phase::Waiting, None)
         });
         let sign = net.lobby_sign(&content()).ok_or("a sign")?;
-        assert_eq!(sign.lines.len(), known + 1);
+        let advised = matches!(refusal, Refusal::Build(_));
+        assert_eq!(sign.lines.len(), known + 1 + usize::from(advised));
+        assert_eq!(
+            sign.lines.iter().any(|line| line == SAME_VERSION_NOTE),
+            advised
+        );
         let line = &sign.lines[known];
         assert!(
             line.contains("turned away") && line.contains(word),

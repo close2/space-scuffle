@@ -299,6 +299,8 @@ fn two_versions_of_the_protocol_tell_each_other_apart() -> TestResult {
     host.receive(&hello);
     let mut answer = host.outgoing().ok_or("the host answers any version")?;
     assert_eq!(host.phase(), Phase::Waiting);
+    let refusal = Refusal::Build(identity()?.build);
+    assert_eq!(host.last_refusal(), Some(&refusal), "the host reads it too");
     guest.receive(&answer);
     assert_eq!(guest.phase(), Phase::Joining, "our own version is no news");
     answer[2] ^= 0x40;

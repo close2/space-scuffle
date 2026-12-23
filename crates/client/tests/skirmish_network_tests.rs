@@ -24,6 +24,7 @@ use client::skirmish::network::{NetRequest, NetScreens, Pane};
 use client::skirmish::screen::SetupGeometry;
 use client::skirmish::{SetupPhase, SkirmishSetup};
 use lockstep::{EndReason, Label, MatchSetup, Phase, RulesDigest, Seat, Slug, Wait};
+use sim_types::{MatchResult, Tick};
 
 #[allow(
     dead_code,
@@ -182,6 +183,14 @@ fn joined(harness: &mut Harness) -> MatchSetup {
     }
 }
 
+/// Gives the world the next tick, with `result`. Without a session no tick runs by itself.
+fn conclude(harness: &mut Harness, result: MatchResult) {
+    let world = harness.world_mut();
+    world.current_tick += 1;
+    world.match_state.result = result;
+    harness.step(2);
+}
+
 #[test]
 fn hosting_takes_a_name_and_a_port_and_what_was_typed_is_kept() {
     let mut harness = boot();
@@ -302,6 +311,11 @@ fn an_accepted_match_is_the_offered_one_and_a_standing_one_can_be_left() {
     );
     press(&mut harness, pause);
     assert_eq!(take(&mut harness), Some(NetRequest::SetPaused(true)));
+    // Behind the result window the button stands, but takes no press.
+    conclude(&mut harness, MatchResult::Draw { tick: Tick(1) });
+    press(&mut harness, pause);
+    assert_eq!(take(&mut harness), None);
+    conclude(&mut harness, MatchResult::InProgress);
 
     let late = Some(Wait::Peer(Duration::from_secs(5)));
     observe(&mut harness, Phase::Playing(&agreed), late);

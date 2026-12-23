@@ -557,6 +557,8 @@ impl Lockstep {
             self.last_refusal = Some(refusal.clone());
             Message::Refuse(refusal).encode(token)
         } else {
+            // The bare notice tells the guest; the host's own player reads it here.
+            self.last_refusal = Some(Refusal::Build(host.identity.build.clone()));
             version_notice()
         };
         if self.outbox.len() < MAX_REPLIES {

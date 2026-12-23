@@ -129,21 +129,26 @@ pub fn map_digest(assets_root: &Path, map: &Slug) -> Result<RulesDigest, Content
     digest(assets_root, &[file])
 }
 
-/// The program's version and that of its checksum schema, as the handshake compares them.
+/// The program's version, that of its checksum schema and the digest of the simulation's code, as
+/// the handshake compares them.
+///
+/// The digest is taken when the client is built (`build/simulation_sources.rs`). Programs that
+/// differ only in the client share a label unless their version differs.
 ///
 /// # Panics
 /// Never for a version a label can hold, which every build of this workspace has.
 #[must_use]
 pub fn build_label() -> Label {
     let text = format!(
-        "{} schema {CHECKSUM_SCHEMA_VERSION}",
-        env!("CARGO_PKG_VERSION")
+        "{} schema {CHECKSUM_SCHEMA_VERSION} simulation {}",
+        env!("CARGO_PKG_VERSION"),
+        env!("SIMULATION_DIGEST")
     );
     #[allow(
         clippy::expect_used,
-        reason = "the text is built from the crate version and a number"
+        reason = "the text is built from the crate version, a number and 16 digits"
     )]
-    Label::new(&text).expect("invariant: a version and a number make a short plain text")
+    Label::new(&text).expect("invariant: a version and two numbers make a short plain text")
 }
 
 /// What this machine plays with: its build and the rules beneath `assets_root`.

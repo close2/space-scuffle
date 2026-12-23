@@ -214,13 +214,13 @@ fn line_ends_do_not_change_the_digests() -> TestResult {
 }
 
 #[test]
-fn the_identity_names_the_checksum_schema_and_the_rules() -> TestResult {
+fn the_identity_names_the_checksum_schema_the_simulation_and_the_rules() -> TestResult {
     let identity = identity(&shipped())?;
     assert_eq!(identity.build, build_label());
     assert!(identity
         .build
         .as_str()
-        .ends_with(&format!(" schema {CHECKSUM_SCHEMA_VERSION}")));
+        .contains(&format!(" schema {CHECKSUM_SCHEMA_VERSION} simulation ")));
     assert_eq!(identity.rules, rules_digest(&shipped())?);
     assert!(rules_digest(Path::new("no/such/root")).is_err());
     Ok(())

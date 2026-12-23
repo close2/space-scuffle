@@ -153,7 +153,8 @@ impl RulesDigest {
 /// What a machine plays with. Two machines can play together only when both parts are equal.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Identity {
-    /// The simulation's version: its code's, and that of its checksum schema.
+    /// The simulation's version. Programs whose simulation code differs must have different ones,
+    /// or their match comes apart; the client puts a digest of that code into it.
     pub build: Label,
     /// The digest of the rule catalogs.
     pub rules: RulesDigest,

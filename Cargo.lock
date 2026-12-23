@@ -1864,6 +1864,7 @@ dependencies = [
  "sim_types",
  "tempfile",
  "thiserror 2.0.21",
+ "toml_edit 0.22.27",
  "xxhash-rust",
 ]
 

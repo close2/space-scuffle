@@ -415,7 +415,7 @@ fn draw_resource_bar(
                     ui.separator();
                     ui.add_enabled_ui(clock.enabled, |ui| {
                         if clock.net.is_on() {
-                            draw_network_pause(ui, clock.net, geometry);
+                            draw_network_pause(ui, clock.net, model.orders_open, geometry);
                         } else {
                             draw_speed_controls(ui, clock.lab, geometry);
                         }
@@ -479,11 +479,17 @@ fn draw_speed_controls(ui: &mut egui::Ui, lab: &mut LabState, geometry: &mut Hud
     }
 }
 
-/// Draws the pause button of a network match, which asks the session.
-fn draw_network_pause(ui: &mut egui::Ui, net: &mut NetScreens, geometry: &mut HudGeometry) {
+/// Draws the pause button of a network match, which asks the session. A decided match, which is
+/// not `undecided`, cannot be paused any more; a pause that still stands can be ended.
+fn draw_network_pause(
+    ui: &mut egui::Ui,
+    net: &mut NetScreens,
+    undecided: bool,
+    geometry: &mut HudGeometry,
+) {
     let paused = net.paused_by_us();
     let button = egui::Button::new(if paused { "Resume" } else { "Pause" });
-    let pause = ui.add_enabled(paused || net.can_pause(), button);
+    let pause = ui.add_enabled(paused || (undecided && net.can_pause()), button);
     geometry.pause = visible(&pause, ui.clip_rect());
     if pause.clicked() {
         net.set_paused(!paused);

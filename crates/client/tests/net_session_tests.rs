@@ -26,7 +26,7 @@ use client::net_match::{NetMatch, RanTick};
 use client::runtime_battle::BattleDefinition;
 use client::skirmish::network::draw::NetGeometry;
 use client::skirmish::network::link::SessionLink;
-use client::skirmish::network::view::{NetButton, NetView};
+use client::skirmish::network::view::{NetButton, NetView, SAME_VERSION_NOTE};
 use client::skirmish::network::{NetScreens, Pane};
 use client::skirmish::screen::SetupGeometry;
 use client::skirmish::{SetupPhase, SkirmishSetup};
@@ -278,14 +278,16 @@ fn label(text: &str) -> Label {
     Label::new(text).unwrap()
 }
 
-/// What a machine with these rules and another version of the program plays with.
+/// What a machine plays with that has these rules, this version and this checksum schema, but was
+/// built from other simulation code: only the digest at the end of the label differs.
 fn other_version() -> Identity {
     let ours = identity(&assets()).unwrap();
     assert_eq!(ours.build, build_label());
-    Identity {
-        build: label("another version"),
-        ..ours
-    }
+    let (same, digest) = ours.build.as_str().rsplit_once(' ').unwrap();
+    let digest: String = digest.chars().rev().collect();
+    let build = label(&format!("{same} {digest}"));
+    assert_ne!(build, ours.build);
+    Identity { build, ..ours }
 }
 
 /// Plays the session of a bare program against `client` until it ends, and returns why it did.
@@ -327,6 +329,11 @@ fn a_guest_with_another_version_or_other_rules_is_turned_away_and_the_host_waits
     ada.step(1);
     let turned_away = |client: &Harness, refusal: &Refusal| matches!(net(client).view(), NetView::Hosting { turned_away: Some(last), .. } if last == refusal);
     assert!(turned_away(&ada, &Refusal::Build(build_label())));
+    let sign = net(&ada).lobby_sign(&setup(&ada).content).unwrap();
+    assert!(
+        sign.lines.iter().any(|line| line == SAME_VERSION_NOTE),
+        "{sign:?}"
+    );
 
     let rules = std::fs::read_to_string(assets().join("catalog/match_rules.ron")).unwrap();
     let other = root_with_catalog_files(&[("match_rules.ron", format!("{rules}\n// changed\n"))]);
@@ -362,11 +369,15 @@ fn a_guest_with_another_version_or_other_rules_is_turned_away_and_the_host_waits
     let old = link.local_address().unwrap().to_string();
     ask(&mut ada, Pane::Join, "Ada", &old);
     play_bare(&mut ada, Lockstep::host(config, 8).unwrap(), link);
-    assert!(
-        failure(&ada).contains("another version"),
-        "{}",
-        failure(&ada)
-    );
+    let theirs = other_version().build;
+    for part in [
+        "another version",
+        theirs.as_str(),
+        build_label().as_str(),
+        SAME_VERSION_NOTE,
+    ] {
+        assert!(failure(&ada).contains(part), "{}", failure(&ada));
+    }
 }
 
 /// The shipped root without the map file of `map`, which every other entry links to.
