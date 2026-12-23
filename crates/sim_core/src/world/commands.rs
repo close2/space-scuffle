@@ -658,7 +658,10 @@ impl SimWorld {
         if self.is_immobile_caster(ent_id) {
             // A caster that cannot walk takes no order: it casts now, in range by its admission
             // (plan `2026-12-02-creep` D-10: the Creep Tumor's spawn), or not at all.
-            self.execute_ability_prevalidated(ent_id, ability_index, target_pos, target_entity);
+            if !self.execute_ability_prevalidated(ent_id, ability_index, target_pos, target_entity)
+            {
+                self.report_refused_placement(ent_id, ability_index, target_pos);
+            }
             return;
         }
         let Some(ent) = self.entities.get_mut(&ent_id) else {

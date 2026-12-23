@@ -38,9 +38,10 @@
 //! A selection holding a structure that can morph shows one entry per authored morph target
 //! after its train, warp-in and research entries, priced at the morph's increment and locked by the
 //! morph's missing structure, from [`PlayerView::options`]; a structure whose queue ends in a
-//! morph trains, researches and morphs nothing more, so it contributes none of those entries and
-//! shows a cancel entry instead (plan `2026-12-02-morphs-larva-warpin-power` WP3, D-6). Like
-//! every entry they take their position's key (Q0115).
+//! morph trains, researches and morphs nothing more, so it keeps those entries on the card,
+//! locked as changing form unless another selected unit offers them, and adds a cancel entry
+//! (plan `2026-12-02-morphs-larva-warpin-power` WP3, D-6). Like every entry they take their
+//! position's key (Q0115).
 //!
 //! A selection holding a larva spawner shows one entry per product its larva hatch into, which
 //! sends `UnitOrder::Produce` to the selected spawner with the most larva standing (the spawner
@@ -339,7 +340,8 @@ pub enum CardLock {
     NoMedia,
     /// The ability needs this upgrade first, if the catalog names one.
     NeedsResearch(Option<u32>),
-    /// Every unit that could take the command is switching a mode now.
+    /// Every unit that could take the command is switching a mode, or every structure that
+    /// offers it is changing form.
     Transforming,
     /// Every unit that could cast it is waiting for the ability's cooldown.
     Cooldown,
@@ -689,7 +691,7 @@ fn warp_lock(model: &HudModel, facts: &[SelectedFact], product: UnitTypeId) -> O
 }
 
 /// A selected unit that can still be given production: completed and not morphing. A
-/// morphing structure admits no train, research or morph behind its morph.
+/// morphing structure admits no train, research or morph behind its morph ([`offer`]).
 fn producing<'a>(
     model: &'a HudModel,
     facts: &'a [SelectedFact],
@@ -1400,6 +1402,25 @@ fn cargo_stims(view: &PlayerView, id: EntityId) -> bool {
         .is_ok_and(|index| view.carriers[index].cargo_stim)
 }
 
+/// What the selection has of an entry `makes` accepts: `Some(None)` while a producing unit
+/// offers it, `Some(Some(CardLock::Transforming))` while only structures changing form do, which
+/// keep their entries, locked, so that no other entry takes their keys, and `None` otherwise.
+fn offer(
+    model: &HudModel,
+    facts: &[SelectedFact],
+    makes: impl Fn(&ArchetypeCommands) -> bool,
+) -> Option<Option<CardLock>> {
+    if producing(model, facts).any(&makes) {
+        return Some(None);
+    }
+    facts
+        .iter()
+        .filter(|fact| !fact.foundation && morphing(&model.view, fact.id))
+        .filter_map(|fact| model.catalog.archetype(fact.unit_type))
+        .any(|archetype| archetype.structure && makes(archetype))
+        .then_some(Some(CardLock::Transforming))
+}
+
 /// Calls `emit` with the units the selection's producing structures make, by training or by
 /// warp-in, from the view's priced and locked options. A structure that warps in what it trained
 /// before a morph lists the same units in the same order, so each keeps its position.
@@ -1407,30 +1428,47 @@ fn made_entries(model: &HudModel, facts: &[SelectedFact], mut emit: impl FnMut(C
     // `options` sorts every train before every warp-in, and each list by catalog identity.
     for option in &model.view.options {
         match option.subject {
-            CommandSubject::Train(unit_type)
-                if producing(model, facts).any(|a| a.trains.contains(&unit_type)) =>
-            {
-                emit(option_entry(
+            CommandSubject::Train(unit_type) => {
+                let Some(changing) = offer(model, facts, |a| a.trains.contains(&unit_type)) else {
+                    continue;
+                };
+                // A finished structure's warp-in of the unit stands for the locked train.
+                if changing.is_some()
+                    && producing(model, facts).any(|a| a.warps.contains(&unit_type))
+                {
+                    continue;
+                }
+                let mut entry = option_entry(
                     model,
                     option,
                     CardAction::Train(unit_type),
                     CardLabel::Unit(unit_type),
-                ));
+                );
+                entry.lock = entry.lock.or(changing);
+                emit(entry);
             }
             // A warp-in arms its targeting mode; the gate is chosen by the simulation (plan
             // D-13). Locked while no selected gate is free.
-            CommandSubject::Warp(product)
-                if producing(model, facts).any(|a| a.warps.contains(&product)) =>
-            {
+            CommandSubject::Warp(product) => {
+                let Some(changing) = offer(model, facts, |a| a.warps.contains(&product)) else {
+                    continue;
+                };
+                // A locked warp-in never doubles the train entry of the same unit.
+                if changing.is_some()
+                    && offer(model, facts, |a| a.trains.contains(&product)).is_some()
+                {
+                    continue;
+                }
                 let mut entry = option_entry(
                     model,
                     option,
                     CardAction::Mode(CommandMode::WarpIn(product)),
                     CardLabel::WarpIn(product),
                 );
-                if entry.lock.is_none() {
-                    entry.lock = warp_lock(model, facts, product);
-                }
+                entry.lock = entry
+                    .lock
+                    .or(changing)
+                    .or_else(|| warp_lock(model, facts, product));
                 emit(entry);
             }
             _ => {}
@@ -1448,15 +1486,17 @@ fn research_and_morph_entries(
     // `options` sorts every research before every morph, and each list by catalog identity.
     for option in &model.view.options {
         match option.subject {
-            CommandSubject::Research(upgrade)
-                if producing(model, facts).any(|a| a.researches.contains(&upgrade)) =>
-            {
-                emit(option_entry(
-                    model,
-                    option,
-                    CardAction::Research(upgrade),
-                    CardLabel::Upgrade(upgrade),
-                ));
+            CommandSubject::Research(upgrade) => {
+                if let Some(changing) = offer(model, facts, |a| a.researches.contains(&upgrade)) {
+                    let mut entry = option_entry(
+                        model,
+                        option,
+                        CardAction::Research(upgrade),
+                        CardLabel::Upgrade(upgrade),
+                    );
+                    entry.lock = entry.lock.or(changing);
+                    emit(entry);
+                }
             }
             CommandSubject::Morph(target) => morph_entry(model, facts, option, target, &mut emit),
             _ => {}
@@ -1465,7 +1505,7 @@ fn research_and_morph_entries(
 }
 
 /// Calls `emit` with the entry of the morph option `option` into `target`, if the selection can
-/// make it: a larva product through a selected spawner (which keeps making them while it morphs
+/// make it, locked if only structures changing form could ([`offer`]): a larva product through a selected spawner (which keeps making them while it morphs
 /// itself, V6) or through the living spawner of a selected larva (plan
 /// `2026-12-15-swarm-playable` D-10), otherwise a selected source's own morph (a larva whose
 /// spawner died morphs itself). One command per press: the simulation
@@ -1488,18 +1528,19 @@ fn morph_entry(
             entry.lock = larva_lock(model, facts, target);
         }
         emit(entry);
-    } else if producing(model, facts).any(|a| a.morphs.contains(&target)) {
-        let label = if producing(model, facts).any(|a| a.hatching.contains(&target)) {
+    } else if let Some(changing) = offer(model, facts, |a| a.morphs.contains(&target)) {
+        let label = if offer(model, facts, |a| a.hatching.contains(&target)).is_some() {
             hatch
         } else {
             CardLabel::Morph(target)
         };
-        let entry = option_entry(
+        let mut entry = option_entry(
             model,
             option,
             CardAction::Order(UnitOrder::Morph { into: target }),
             label,
         );
+        entry.lock = entry.lock.or(changing);
         // An automatic morph's switch rides on its entry's right click (plan
         // `2026-12-07-autocast-toggle` D-8).
         let key = AutocastKey::Morph { into: target };
@@ -4542,10 +4583,10 @@ mod tests {
     }
 
     /// WP3, D-6: a structure whose queue ends in a morph trains, researches and morphs nothing
-    /// more, so its card shows a cancel entry and its rally entry only; a twin that is not
-    /// morphing still contributes its entries.
+    /// more, so its card keeps those entries locked, with its cancel and rally entries usable; a
+    /// twin that is not morphing offers them again.
     #[test]
-    fn a_morphing_structure_offers_its_cancel_and_rally_only() -> TestResult {
+    fn a_morphing_structure_keeps_its_entries_locked_beside_its_cancel() -> TestResult {
         let mut world = flat_world()?;
         let source = morph_source(&mut world, 30)?;
         let morphs = morphs_of(&world, source)?;
@@ -4564,11 +4605,12 @@ mod tests {
             .back()
             .is_some_and(|job| matches!(job.item, sim_core::production::ProductionItem::Morph(_))));
         let card = card_for(&world, &[source]);
-        let shown = labels(&card);
-        assert!(
-            matches!(shown[..], [CardLabel::Rally { .. }, CardLabel::CancelMorph]),
-            "{shown:?}"
-        );
+        for slot in card.slots.iter().flatten() {
+            let usable = matches!(slot.label, CardLabel::Rally { .. } | CardLabel::CancelMorph);
+            assert_eq!(slot.enabled, usable, "{slot:?}");
+            assert_eq!(slot.lock.is_none(), usable, "{slot:?}");
+        }
+        assert!(slot_with(&card, CardLabel::Morph(target)).is_some());
         let cancel = slot_with(&card, CardLabel::CancelMorph).ok_or("cancel")?;
         assert_eq!(cancel.action, CardAction::Order(UnitOrder::CancelMorph));
         assert!(cancel.enabled);
@@ -4576,10 +4618,8 @@ mod tests {
         let card = card_for(&world, &[source, twin]);
         let shown = labels(&card);
         assert!(shown.contains(&CardLabel::CancelMorph));
-        assert!(
-            shown.contains(&CardLabel::Morph(target)),
-            "the twin can still morph"
-        );
+        let slot = slot_with(&card, CardLabel::Morph(target)).ok_or("a morph entry")?;
+        assert!(slot.enabled, "the twin can still morph");
         Ok(())
     }
 

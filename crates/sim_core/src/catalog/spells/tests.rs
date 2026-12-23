@@ -1083,3 +1083,36 @@ fn filters_and_innate_lists_are_checked_at_load() {
         Err(CatalogError::TooManyFilterStatuses { .. })
     ));
 }
+
+/// A barrier needs a point, a lifetime and bounded numbers; it may then stand with no effect.
+#[test]
+fn a_barrier_out_of_bounds_is_refused() {
+    let barrier = |anchor: &str, count: u16, radius: &str, push: &str| {
+        format!(
+            r#"(name: "b", node: Persistent((anchor: {anchor}, period_ticks: 100.0, count: {count},
+                barrier: Some((radius: {radius}, push_per_tick: {push}, broken_by: [Massive])))))"#
+        )
+    };
+    let good = load("", &barrier("TargetPoint", 1, "16.0", "1.0")).expect("inclusive bounds");
+    let facts = good.effect_id("b").and_then(|root| good.facts(root));
+    assert_eq!(
+        facts.and_then(|facts| facts.area_radius),
+        Some(SimScalar::from_i32(16))
+    );
+    for (anchor, count, radius, push) in [
+        ("TargetUnit", 1, "1.5", "0.25"),
+        ("TargetPoint", 0, "1.5", "0.25"),
+        ("TargetPoint", 1, "0.0", "0.25"),
+        ("TargetPoint", 1, "16.5", "0.25"),
+        ("TargetPoint", 1, "1.5", "0.0"),
+        ("TargetPoint", 1, "1.5", "1.5"),
+    ] {
+        assert!(
+            matches!(
+                error("", &barrier(anchor, count, radius, push)),
+                CatalogError::InvalidBarrier { .. }
+            ),
+            "{anchor} {count} {radius} {push}"
+        );
+    }
+}

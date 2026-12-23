@@ -33,7 +33,7 @@ use bevy::input::ButtonState;
 use bevy::prelude::*;
 use bevy_egui::egui;
 use client::battle_hud::card::{
-    CardAction, CardLabel, CardLock, CardPage, CommandCard, NO_MEDIA_TEXT,
+    CardAction, CardLabel, CardLock, CardPage, CommandCard, NO_MEDIA_TEXT, TRANSFORMING_TEXT,
 };
 use client::battle_hud::feed::{BattleFeed, FeedTone};
 use client::battle_hud::model::HudModel;
@@ -52,8 +52,8 @@ use client::runtime_battle::SKIRMISH_SCENARIO;
 use client::{ClientMode, LabState};
 use sim_core::production::construction::CONSTRUCTION_CANCEL_REFUND_PERCENT;
 use sim_types::{
-    EntityId, MatchResult, PlayerCommand, PlayerId, PlayerSlot, ResourceKind, ResourceNodeId,
-    SimScalar, SiteRefusal, Tick, UnitOrder, UnitTypeId,
+    AutocastKey, EntityId, MatchResult, PlayerCommand, PlayerId, PlayerSlot, ResourceKind,
+    ResourceNodeId, SimScalar, SimVec2, SiteRefusal, Tick, UnitOrder, UnitTypeId,
 };
 
 #[allow(
@@ -75,6 +75,9 @@ const OVERCLOCKED: &str = "pulse_bot";
 /// from (2, 2) to (12, 2) when plan 2026-11-20-resource-footprints Amendment 2 put a geyser at
 /// (1, 1), whose 3×3 covers (0..2, 0..2).
 const SITE_CORNER: (u32, u32) = (12, 2);
+
+/// Minimum corner of a site on the skirmish map's central high ground, which no ramp climbs.
+const MESA_SITE: (u32, u32) = (30, 30);
 
 /// More minerals than any test can spend.
 const RICH: u32 = 100_000;
@@ -1548,6 +1551,167 @@ fn a_dropped_building_order_says_so_marks_the_minimap_and_outlasts_other_news() 
     assert_eq!(dropped(&harness), [line]);
 }
 
+/// The reason line of the one building order that ended, once the builder's queue is empty.
+fn drop_line(harness: &mut Harness, builder: EntityId) -> String {
+    run_until(harness, "the order is dropped", |harness| {
+        harness
+            .world()
+            .entities
+            .get(&builder)
+            .is_none_or(|unit| unit.order_queue.is_empty())
+    });
+    harness.step(2);
+    let lines = dropped(harness);
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    lines.concat()
+}
+
+#[test]
+fn a_site_a_unit_holds_is_reported_as_blocked() {
+    let mut harness = skirmish();
+    let (builder, _) = worker_and_site(&mut harness);
+    let structure = slug(&harness, STRUCTURE);
+    let squatter_type = slug(&harness, OVERCLOCKED);
+    let name = harness
+        .world()
+        .catalog
+        .get(structure)
+        .unwrap()
+        .display_name
+        .clone();
+    let middle = SimVec2::new(
+        SimScalar::from_num(SITE_CORNER.0 + 1) + SimScalar::HALF,
+        SimScalar::from_num(SITE_CORNER.1 + 1) + SimScalar::HALF,
+    );
+    let squatter = harness
+        .world_mut()
+        .spawn_unit(squatter_type, LOCAL_PLAYER, middle)
+        .expect("the site is open ground");
+    run_ticks(&mut harness, 1);
+    order(
+        &mut harness,
+        LOCAL_PLAYER,
+        squatter,
+        UnitOrder::HoldPosition,
+        false,
+    );
+    order(
+        &mut harness,
+        LOCAL_PLAYER,
+        builder,
+        build_at(structure, SITE_CORNER),
+        false,
+    );
+    run_ticks(&mut harness, 2);
+    assert_eq!(
+        drop_line(&mut harness, builder),
+        format!("{name} not built: the site stayed blocked")
+    );
+}
+
+#[test]
+fn a_site_no_path_leads_to_is_reported_as_unreachable() {
+    let mut harness = skirmish();
+    let (builder, _) = worker_and_site(&mut harness);
+    let structure = slug(&harness, STRUCTURE);
+    let name = harness
+        .world()
+        .catalog
+        .get(structure)
+        .unwrap()
+        .display_name
+        .clone();
+    order(
+        &mut harness,
+        LOCAL_PLAYER,
+        builder,
+        build_at(structure, MESA_SITE),
+        false,
+    );
+    run_ticks(&mut harness, 2);
+    assert_eq!(
+        drop_line(&mut harness, builder),
+        format!("{name} not built: the builder could not reach the site")
+    );
+}
+
+/// Kills `builder` while it walks to the sites of its building orders.
+fn lose(harness: &mut Harness, builder: EntityId, orders: usize) {
+    run_ticks(harness, 2);
+    harness.step(2);
+    assert_eq!(marked(harness).len(), orders, "{}", harness.status());
+    harness
+        .world_mut()
+        .entities
+        .get_mut(&builder)
+        .expect("the builder walks")
+        .hp = SimScalar::ZERO;
+}
+
+#[test]
+fn a_builder_lost_on_the_way_says_so_and_marks_the_site() {
+    let mut harness = skirmish();
+    let (builder, _) = worker_and_site(&mut harness);
+    let structure = slug(&harness, STRUCTURE);
+    let name = harness
+        .world()
+        .catalog
+        .get(structure)
+        .unwrap()
+        .display_name
+        .clone();
+    order(
+        &mut harness,
+        LOCAL_PLAYER,
+        builder,
+        build_at(structure, SITE_CORNER),
+        false,
+    );
+    lose(&mut harness, builder, 1);
+    assert_eq!(
+        drop_line(&mut harness, builder),
+        format!("{name} not built: the builder was lost")
+    );
+    assert_eq!(marked(&mut harness), []);
+    let log = harness.app.world().resource::<AlertLog>();
+    assert!(
+        log.alerts()
+            .iter()
+            .any(|alert| alert.kind == AlertKind::DroppedBuild),
+        "Space jumps to the site"
+    );
+    assert_eq!(log.pings().len(), 1, "the minimap rings the site");
+}
+
+#[test]
+fn a_lost_builder_with_queued_buildings_gives_one_notice_with_their_count() {
+    let mut harness = skirmish();
+    let (builder, _) = worker_and_site(&mut harness);
+    let structure = slug(&harness, STRUCTURE);
+    let second = second_site(&harness, LOCAL_PLAYER, structure);
+    order(
+        &mut harness,
+        LOCAL_PLAYER,
+        builder,
+        build_at(structure, SITE_CORNER),
+        false,
+    );
+    order(
+        &mut harness,
+        LOCAL_PLAYER,
+        builder,
+        build_at(structure, second),
+        true,
+    );
+    lose(&mut harness, builder, 2);
+    assert_eq!(
+        drop_line(&mut harness, builder),
+        "2 buildings not built: the builder was lost"
+    );
+    let log = harness.app.world().resource::<AlertLog>();
+    assert_eq!(log.pings().len(), 1, "one notice, one ring");
+}
+
 #[test]
 fn an_enemy_building_order_shows_nothing() {
     let mut harness = skirmish();
@@ -1579,6 +1743,18 @@ fn an_enemy_building_order_shows_nothing() {
         "the control: the enemy holds the order"
     );
     assert_eq!(marked(&mut harness), []);
+    harness
+        .world_mut()
+        .entities
+        .get_mut(&theirs)
+        .expect("the enemy worker walks")
+        .hp = SimScalar::ZERO;
+    run_ticks(&mut harness, 1);
+    harness.step(2);
+    assert!(!harness.world().entities.contains_key(&theirs));
+    assert_eq!(dropped(&harness), Vec::<String>::new());
+    let log = harness.app.world().resource::<AlertLog>();
+    assert_eq!(log.pings().len(), 0);
 }
 
 // --- The ghost ----------------------------------------------------------------------------------
@@ -2225,11 +2401,10 @@ fn a_morph_is_started_from_its_card_shown_in_progress_and_cancelled() {
         format!("Morphing into {}", model.catalog.label(target))
     );
     assert!(geometry(&harness).morph_line.is_some(), "the line is drawn");
-    let shown = labels_on_card(&harness);
-    assert!(
-        matches!(shown[..], [CardLabel::Rally { .. }, CardLabel::CancelMorph]),
-        "{shown:?}"
-    );
+    for slot in card(&harness).slots.iter().flatten() {
+        let usable = matches!(slot.label, CardLabel::Rally { .. } | CardLabel::CancelMorph);
+        assert_eq!(slot.enabled, usable, "{slot:?}");
+    }
 
     tap_label(&mut harness, CardLabel::CancelMorph);
     assert_eq!(pending(&harness)[0].order, UnitOrder::CancelMorph);
@@ -2712,4 +2887,330 @@ fn every_structure_shows_the_units_it_makes_first() {
         }
     }
     assert!(wrong.is_empty(), "{wrong:?}");
+}
+
+// --- Structures changing form -------------------------------------------------------------------
+
+/// Spawns a gate with a power source beside it, so its morph is admitted and its warp form is
+/// powered.
+fn powered_gate(harness: &mut Harness, near: EntityId, gate: &str) -> EntityId {
+    let gate = slug(harness, gate);
+    let gate = structure_near(harness, near, gate, LOCAL_PLAYER);
+    let at = harness.simulated_position(gate);
+    let world = harness.world_mut();
+    let network = world
+        .catalog
+        .get(world.entities[&gate].unit_type_id)
+        .unwrap()
+        .capabilities
+        .power_user
+        .as_ref()
+        .expect("a gate draws power")
+        .network;
+    let source = world
+        .catalog
+        .archetypes()
+        .find(|arch| {
+            arch.capabilities
+                .power_sources
+                .iter()
+                .any(|source| source.network == network && !source.only_while_morphing)
+        })
+        .expect("the catalog has a power source")
+        .unit_type_id;
+    let (cx, cy) = world
+        .map
+        .world_to_cell(battle_harness::sim_position(at))
+        .expect("on the map");
+    let powered = (-4_i64..=4)
+        .flat_map(|dy| (-4_i64..=4).map(move |dx| (dx, dy)))
+        .any(|(dx, dy)| {
+            let x = u32::try_from(i64::from(cx) + dx);
+            let y = u32::try_from(i64::from(cy) + dy);
+            matches!((x, y), (Ok(x), Ok(y))
+                if world.spawn_structure(source, LOCAL_PLAYER, x, y).is_ok())
+        });
+    assert!(powered, "no room for a power source");
+    run_ticks(harness, 1);
+    gate
+}
+
+/// The first morph's target of the structure `source`.
+fn morph_target_of(harness: &Harness, source: EntityId) -> UnitTypeId {
+    let world = harness.world();
+    let arch = world
+        .catalog
+        .get(world.entities[&source].unit_type_id)
+        .unwrap();
+    world
+        .catalog
+        .id_by_slug(&arch.capabilities.morphs[0].into)
+        .expect("the morph's target")
+}
+
+/// Grants the upgrades the first morph of `source` requires.
+fn research_for_morph(harness: &mut Harness, source: EntityId) {
+    let world = harness.world_mut();
+    let upgrades = world
+        .catalog
+        .get(world.entities[&source].unit_type_id)
+        .unwrap()
+        .capabilities
+        .morphs[0]
+        .requires_upgrades
+        .clone();
+    for upgrade in upgrades {
+        world
+            .research_upgrade(LOCAL_PLAYER, &upgrade)
+            .expect("the upgrade is granted");
+    }
+}
+
+/// Whether the structure's queue ends in a morph, which closes it.
+fn is_changing_form(harness: &Harness, structure: EntityId) -> bool {
+    harness.world().entities[&structure]
+        .production_queue
+        .back()
+        .is_some_and(|job| matches!(job.item, sim_core::production::ProductionItem::Morph(_)))
+}
+
+fn slot_at(harness: &Harness, position: usize) -> &client::battle_hud::card::CardSlot {
+    card(harness).slots[position]
+        .as_ref()
+        .unwrap_or_else(|| panic!("no slot {position}: {:?}", card(harness).slots))
+}
+
+fn rally_position(harness: &Harness) -> Option<usize> {
+    position_of(harness, |action| {
+        matches!(action, CardAction::Mode(CommandMode::Rally { .. }))
+    })
+}
+
+/// The key at `position` issues nothing and the status line says the structure is changing form.
+fn assert_key_only_says_why(harness: &mut Harness, position: usize) {
+    let slot = slot_at(harness, position);
+    assert!(!slot.enabled, "{slot:?}");
+    assert_eq!(slot.lock, Some(CardLock::Transforming), "{slot:?}");
+    let key = slot.key;
+    assert!(card(harness).text[position]
+        .tooltip
+        .contains(TRANSFORMING_TEXT));
+    harness.tap_key(key);
+    assert!(pending(harness).is_empty(), "{:?}", pending(harness));
+    assert_eq!(mode(harness), CommandMode::Normal);
+    assert!(
+        harness.status().contains(TRANSFORMING_TEXT),
+        "{}",
+        harness.status()
+    );
+}
+
+#[test]
+fn a_gate_changing_form_keeps_its_keys_until_the_morph_ends() {
+    let mut harness = skirmish();
+    fund(&mut harness);
+    let near = worker(&harness);
+    let gate = powered_gate(&mut harness, near, "warp_gate_dome");
+    let warp = morph_target_of(&harness, gate);
+    select_together(&mut harness, &[gate]);
+    let trained = made_positions(&harness);
+    let rally = rally_position(&harness);
+    assert!(!trained.is_empty() && rally.is_some());
+    assert!(slot_at(&harness, 0).enabled);
+
+    research_for_morph(&mut harness, gate);
+    run_ticks(&mut harness, 2);
+    harness.step(1);
+    assert!(
+        is_changing_form(&harness, gate),
+        "the gate morphs by itself"
+    );
+    assert_eq!(made_positions(&harness), trained);
+    assert_eq!(rally_position(&harness), rally, "rally keeps its key");
+    for &(position, _) in &trained {
+        assert!(!slot_at(&harness, position).enabled);
+    }
+    assert_key_only_says_why(&mut harness, 0);
+    let cancel = position_of_label(&harness, CardLabel::CancelMorph);
+    assert_eq!(cancel, COMMAND_CARD_SLOTS - 1);
+    assert!(slot_at(&harness, cancel).enabled);
+
+    run_until(&mut harness, "the morph ends", |harness| {
+        harness.world().entities[&gate].unit_type_id == warp
+    });
+    run_ticks(&mut harness, 2);
+    harness.step(1);
+    assert_eq!(
+        made_positions(&harness),
+        trained,
+        "{:?} {:?}",
+        harness.selection().ids(),
+        card(&harness).slots
+    );
+    let first = slot_at(&harness, 0);
+    assert!(first.enabled, "{first:?}");
+    assert!(matches!(
+        first.action,
+        CardAction::Mode(CommandMode::WarpIn(_))
+    ));
+}
+
+#[test]
+fn finished_gates_work_beside_gates_changing_form() {
+    let mut harness = skirmish();
+    fund(&mut harness);
+    let near = worker(&harness);
+    let changing = powered_gate(&mut harness, near, "warp_gate_dome");
+    let staying = powered_gate(&mut harness, near, "warp_gate_dome");
+    let finished = powered_gate(&mut harness, near, "phase_gate_dome");
+    let into = morph_target_of(&harness, changing);
+    order(
+        &mut harness,
+        LOCAL_PLAYER,
+        staying,
+        UnitOrder::SetAutocast {
+            ability: AutocastKey::Morph { into },
+            on: false,
+        },
+        false,
+    );
+    run_ticks(&mut harness, 1);
+    select_together(&mut harness, &[changing]);
+    let trained = made_positions(&harness);
+    research_for_morph(&mut harness, changing);
+    run_ticks(&mut harness, 2);
+    assert!(is_changing_form(&harness, changing) && !is_changing_form(&harness, staying));
+
+    // Beside a gate that keeps its form: it trains, and the morph is still on offer.
+    select_together(&mut harness, &[changing, staying]);
+    assert_eq!(made_positions(&harness), trained);
+    assert!(slot_at(&harness, 0).enabled);
+    assert!(slot_at(&harness, trained.len()).enabled, "the morph");
+
+    // Beside a finished gate: it warps in, and no unit stands on the card twice.
+    select_together(&mut harness, &[changing, finished]);
+    assert_eq!(made_positions(&harness), trained);
+    // The finished gate's morph back has its key already; the other gate's morph waits after it.
+    let back = slot_at(&harness, trained.len());
+    assert!(back.enabled, "{back:?}");
+    let waiting = slot_at(&harness, trained.len() + 1);
+    assert_eq!(waiting.label, CardLabel::Morph(into), "{waiting:?}");
+    assert_eq!(waiting.lock, Some(CardLock::Transforming));
+    let first = slot_at(&harness, 0);
+    assert!(first.enabled, "{first:?}");
+    harness.tap_key(first.key);
+    assert!(matches!(mode(&harness), CommandMode::WarpIn(_)));
+}
+
+#[test]
+fn a_gate_morphing_back_keeps_its_warp_ins_locked_on_their_keys() {
+    let mut harness = skirmish();
+    fund(&mut harness);
+    let near = worker(&harness);
+    let gate = powered_gate(&mut harness, near, "phase_gate_dome");
+    let into = morph_target_of(&harness, gate);
+    select_together(&mut harness, &[gate]);
+    let warped = made_positions(&harness);
+    order(
+        &mut harness,
+        LOCAL_PLAYER,
+        gate,
+        UnitOrder::Morph { into },
+        false,
+    );
+    run_ticks(&mut harness, 2);
+    harness.step(1);
+    assert!(is_changing_form(&harness, gate));
+    assert_eq!(made_positions(&harness), warped);
+    assert_key_only_says_why(&mut harness, 0);
+}
+
+#[test]
+fn a_hall_changing_form_keeps_its_worker_locked_on_its_key() {
+    let mut harness = skirmish();
+    fund(&mut harness);
+    let (hall, target, _) = morph_source(&harness);
+    meet_morph_requirements(&mut harness, hall);
+    harness.look_at_unit(hall);
+    select_together(&mut harness, &[hall]);
+    let trained = made_positions(&harness);
+    let morph = position_of_label(&harness, CardLabel::Morph(target));
+    let rally = rally_position(&harness);
+
+    order(
+        &mut harness,
+        LOCAL_PLAYER,
+        hall,
+        UnitOrder::Morph { into: target },
+        false,
+    );
+    run_ticks(&mut harness, 2);
+    harness.step(1);
+    assert_eq!(made_positions(&harness), trained);
+    assert_eq!(position_of_label(&harness, CardLabel::Morph(target)), morph);
+    assert_eq!(rally_position(&harness), rally);
+    assert_key_only_says_why(&mut harness, trained[0].0);
+    assert_key_only_says_why(&mut harness, morph);
+}
+
+#[test]
+fn a_larva_spawner_changing_form_still_hatches_its_larva() {
+    let mut harness = skirmish();
+    fund(&mut harness);
+    let near = worker(&harness);
+    let spawner_type = harness
+        .world()
+        .catalog
+        .archetypes()
+        .find(|arch| arch.capabilities.larva.is_some() && !arch.capabilities.morphs.is_empty())
+        .expect("a larva spawner that morphs")
+        .unit_type_id;
+    // A spawner with room beside it for a larva.
+    let spawner = (0..6)
+        .find_map(|_| {
+            let spawner = structure_near(&mut harness, near, spawner_type, LOCAL_PLAYER);
+            let larva = harness.world_mut().spawn_larva(spawner);
+            larva.expect("a sound spawner").map(|_| spawner)
+        })
+        .expect("room for a larva beside one of the spawners");
+    let into = morph_target_of(&harness, spawner);
+    meet_morph_requirements(&mut harness, spawner);
+    harness
+        .world_mut()
+        .player_resources
+        .get_mut(LOCAL_PLAYER)
+        .expect("invariant: LOCAL_PLAYER has a player slot")
+        .gas = RICH;
+    run_ticks(&mut harness, 1);
+    select_together(&mut harness, &[spawner]);
+    // The first product that needs no further structure.
+    let hatch = card(&harness)
+        .slots
+        .iter()
+        .position(|slot| {
+            slot.as_ref()
+                .is_some_and(|slot| slot.enabled && matches!(slot.action, CardAction::Hatch(_)))
+        })
+        .unwrap_or_else(|| panic!("no product to hatch: {:?}", card(&harness).slots));
+
+    order(
+        &mut harness,
+        LOCAL_PLAYER,
+        spawner,
+        UnitOrder::Morph { into },
+        false,
+    );
+    run_ticks(&mut harness, 2);
+    harness.step(1);
+    assert!(is_changing_form(&harness, spawner));
+    assert!(slot_at(&harness, hatch).enabled, "larva keep hatching");
+    for &(position, _) in &made_positions(&harness) {
+        assert_eq!(
+            slot_at(&harness, position).lock,
+            Some(CardLock::Transforming),
+            "what it trains itself waits"
+        );
+    }
+    harness.tap_key(slot_at(&harness, hatch).key);
+    assert_eq!(pending(&harness).len(), 1, "{}", harness.status());
 }
