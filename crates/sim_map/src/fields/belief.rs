@@ -29,7 +29,7 @@ use super::lattice::WallMask;
 use super::FieldError;
 use crate::footprint::PlacedFootprint;
 
-/// A body on Hold Position, stamped into its owner's belief as a disc
+/// A body on Hold Position, stamped into the belief of every player that knows it as a disc
 /// ([`WallMask::stamp_disc`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct HolderStamp {
@@ -110,7 +110,7 @@ impl BeliefPassability {
             .map(|(&id, footprint)| (id, footprint))
     }
 
-    /// Replaces the set of the player's bodies on Hold Position. The input order does not
+    /// Replaces the set of bodies on Hold Position the player knows, its own and others'. The input order does not
     /// matter (they are sorted by id, then position and radius). Returns whether the belief
     /// changed.
     pub fn set_holders(&mut self, holders: impl IntoIterator<Item = HolderStamp>) -> bool {

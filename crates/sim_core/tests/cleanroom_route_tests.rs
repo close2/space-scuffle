@@ -11,6 +11,8 @@
 //! - the budget is never exceeded, including ticks with graph repair after a belief change;
 //! - the field cache is keyed by belief version: a reveal drops the field, the next one is
 //!   built on the new belief, and a no-op reveal keeps it;
+//! - a goal that moves behind a wall keeps its unit on a route and the fields bounded; a holder
+//!   dying away from a route interrupts nobody on it; two players' work shares the budget evenly;
 //! - one field serves a whole group; a stray unit gets an extension; a goal in another
 //!   component is snapped; the labels after belief changes equal the whole-map flood.
 //!
@@ -55,7 +57,7 @@ fn wall_map() -> Result<GameMap, Box<dyn std::error::Error>> {
 fn layer(budget: RouteBudget) -> Result<RouteLayer, Box<dyn std::error::Error>> {
     let terrain = WallMask::terrain(&wall_map()?)?;
     let classes = RadiusClasses::from_radii([SimScalar::from_raw(24 << 26)])?;
-    Ok(RouteLayer::new(&terrain, classes, 2, budget)?)
+    Ok(RouteLayer::new(&terrain, classes, 2, budget))
 }
 
 fn at(x: i32, y: i32) -> SimVec2 {
@@ -88,6 +90,7 @@ fn walk(routes: &mut RouteLayer, ticks: u32) -> Result<(Vec<TickTrace>, Vec<SimV
                     goal,
                     members: &members,
                 }),
+                moving: false,
             };
             let answer = routes.route(0, &query)?;
             if answer.remaining > step {
@@ -150,13 +153,10 @@ fn t_f4_same_budget_same_trace_and_budgets_differ_only_in_waiting() -> TestResul
         not_ready[0] > not_ready[1] && not_ready[1] > not_ready[2],
         "{not_ready:?}"
     );
-    // Unlimited: every unit waits the one tick before the first build, and a unit outside the
-    // corridor one more tick for its extension.
-    assert_eq!(
-        not_ready[2],
-        12 + extensions[2],
-        "{not_ready:?} {extensions:?}"
-    );
+    // Unlimited: every unit waits the one tick before the first build. One a step outside the
+    // corridor follows it from its edge while the extension is built, so it waits no more.
+    assert!(extensions[2] > 0, "a unit left the corridor");
+    assert_eq!(not_ready[2], 12, "{not_ready:?} {extensions:?}");
     Ok(())
 }
 
@@ -181,6 +181,7 @@ fn the_budget_holds_through_belief_changes_and_repairs() -> TestResult {
                 class,
                 goal: at(26, 4),
                 group: None,
+                moving: false,
             },
         )?;
         position += answer.direction * SimScalar::from_raw(1 << 30);
@@ -201,6 +202,7 @@ fn a_reveal_invalidates_the_field_and_a_no_op_does_not() -> TestResult {
         class,
         goal: at(26, 4),
         group: None,
+        moving: false,
     };
     let goal_point = routes.walls(0)?.lattice().nearest_point(at(26, 4));
     assert_eq!(routes.route(0, &query)?.mode, RouteMode::NotReady);
@@ -273,6 +275,7 @@ fn a_goal_in_another_component_is_snapped_into_the_units() -> TestResult {
             class,
             goal: at(7, 10),
             group: None,
+            moving: false,
         },
     )?;
     assert!(answer.snapped);
@@ -302,6 +305,7 @@ fn a_stray_unit_gets_an_extension_then_follows_the_field() -> TestResult {
             class,
             goal,
             group,
+            moving: false,
         },
     )?;
     routes.tick()?;
@@ -311,6 +315,7 @@ fn a_stray_unit_gets_an_extension_then_follows_the_field() -> TestResult {
         class,
         goal,
         group,
+        moving: false,
     };
     let first = routes.route(0, &stray)?;
     assert_eq!(first.mode, RouteMode::NotReady);
@@ -331,6 +336,7 @@ fn unknown_players_and_classes_are_typed_errors() -> TestResult {
         class: runner()?,
         goal: at(5, 5),
         group: None,
+        moving: false,
     };
     assert_eq!(routes.route(7, &query), Err(RouteError::UnknownPlayer(7)));
     assert!(routes.update_belief(7, |_| ()).is_err());
@@ -360,6 +366,7 @@ fn a_unit_in_rock_is_embedded_and_heads_for_its_goal() -> TestResult {
         class: runner()?,
         goal,
         group: None,
+        moving: false,
     };
     let answer = routes.route(0, &query)?;
     assert_eq!(answer.mode, RouteMode::Embedded);
@@ -435,5 +442,151 @@ fn labels_after_holder_changes_equal_the_flood() -> TestResult {
             "step {step}: the gap is open only without the full row"
         );
     }
+    Ok(())
+}
+
+/// A unit whose target paces on the far side of the wall, one lattice point every second tick:
+/// it always has a route, and neither the fields nor the queue grow with the target's steps.
+#[test]
+fn a_target_moving_behind_a_wall_keeps_its_hunter_on_a_route() -> TestResult {
+    let mut routes = layer(RouteBudget::PointsPerTick(ROUTE_BUDGET_POINTS))?;
+    let class = runner()?;
+    let mut goal = at(26, 4);
+    let mut not_ready = 0;
+    for tick in 0..500_i64 {
+        if tick % 2 == 0 {
+            // Up and down between y = 4 and y = 14, a quarter unit at a time.
+            let along = (tick / 2) % 80;
+            let quarters = if along < 40 { along } else { 80 - along };
+            goal.y = SimScalar::from_i32(4) + SimScalar::from_raw(quarters << 30);
+        }
+        routes.tick()?;
+        let answer = routes.route(
+            0,
+            &RouteQuery {
+                position: at(3, 3),
+                class,
+                goal,
+                group: None,
+                moving: true,
+            },
+        )?;
+        not_ready += u32::from(answer.mode == RouteMode::NotReady);
+        assert!(
+            routes.field_count() <= 16,
+            "tick {tick}: {} fields",
+            routes.field_count()
+        );
+    }
+    assert!(not_ready <= 5, "{not_ready} of 500 ticks without a route");
+    Ok(())
+}
+
+/// Forty holders in the west die one by one, every fifth tick, while a unit in the east walks
+/// round the wall's end: no death leaves it without a route.
+#[test]
+fn holders_dying_elsewhere_interrupt_no_route() -> TestResult {
+    let mut map = GameMap::new(96, 64, MapCell::default_ground(CliffLevel(1)))?;
+    for y in 0..40 {
+        map.cell_mut(70, y)?.flags = CellFlags::empty();
+    }
+    let classes =
+        RadiusClasses::from_radii([24_i64, 32, 40].map(|r| SimScalar::from_raw(r << 26)))?;
+    let budget = RouteBudget::PointsPerTick(ROUTE_BUDGET_POINTS);
+    let mut routes = RouteLayer::new(&WallMask::terrain(&map)?, classes, 2, budget);
+    let holders: Vec<HolderStamp> = (0..40_u32)
+        .zip((0..4).flat_map(|column| (0..10).map(move |row| (column, row))))
+        .map(|(id, (column, row))| HolderStamp {
+            id: EntityId(id),
+            centre: at(10 + column, 10 + 2 * row),
+            radius: SimScalar::from_raw(24 << 26),
+        })
+        .collect();
+    let query = RouteQuery {
+        position: at(60, 5),
+        class: runner()?,
+        goal: at(80, 5),
+        group: None,
+        moving: false,
+    };
+    let mut not_ready = 0;
+    for tick in 0..200_usize {
+        if tick % 5 == 0 {
+            let alive = holders.iter().skip(tick / 5).copied();
+            for player in 0..2 {
+                routes.update_belief(player, |b| b.set_holders(alive.clone()))?;
+            }
+        }
+        routes.tick()?;
+        not_ready += u32::from(routes.route(1, &query)?.mode == RouteMode::NotReady);
+    }
+    assert!(not_ready <= 10, "{not_ready} of 200 ticks without a route");
+    Ok(())
+}
+
+/// The same change and the same question for two players: both have their route at the same time,
+/// give or take the tick on which the points neither share needed went to one of them.
+#[test]
+fn two_players_get_their_routes_back_together() -> TestResult {
+    let mut routes = layer(RouteBudget::PointsPerTick(1024))?;
+    let class = runner()?;
+    // A building in the gap's way, so every field is built anew.
+    let gap = PlacedFootprint::new((18, 19), StructureFootprint::square(3, 3));
+    for player in 0..2 {
+        assert!(routes.update_belief(player, |b| b.reveal_structure(EntityId(9), gap))?);
+    }
+    let mut first = [None::<u32>, None];
+    for tick in 0..100_u32 {
+        for (player, first) in (0..).zip(&mut first) {
+            let query = RouteQuery {
+                position: at(3, 3),
+                class,
+                goal: at(26, 4),
+                group: None,
+                moving: false,
+            };
+            if routes.route(player, &query)?.mode == RouteMode::Field {
+                first.get_or_insert(tick);
+            }
+        }
+        routes.tick()?;
+    }
+    let (Some(a), Some(b)) = (first[0], first[1]) else {
+        return Err("a route in 100 ticks".into());
+    };
+    assert!(a.abs_diff(b) <= 1, "ticks {a} and {b}");
+    Ok(())
+}
+
+/// A layer made while a match runs spends no more than its budget on any tick, and once its graph
+/// is searched it answers as one made at the match's start.
+#[test]
+fn a_deferred_layer_is_searched_from_the_budget_and_answers_alike() -> TestResult {
+    let budget = RouteBudget::PointsPerTick(ROUTE_BUDGET_POINTS / 8);
+    let terrain = WallMask::terrain(&wall_map()?)?;
+    let classes = RadiusClasses::from_radii([SimScalar::from_raw(24 << 26)])?;
+    let mut deferred = RouteLayer::deferred(&terrain, classes, 2, budget);
+    assert_eq!(
+        deferred.stats().load_points,
+        0,
+        "nothing is searched at once"
+    );
+    let mut ready = layer(budget)?;
+    let query = RouteQuery {
+        position: at(3, 3),
+        class: runner()?,
+        goal: at(26, 4),
+        group: None,
+        moving: false,
+    };
+    let mut answers = [None, None];
+    for _ in 0..100 {
+        for (routes, answer) in [&mut deferred, &mut ready].into_iter().zip(&mut answers) {
+            assert!(routes.tick()? <= ROUTE_BUDGET_POINTS / 8);
+            *answer = Some(routes.route(1, &query)?);
+        }
+    }
+    assert_eq!(answers[0].map(|a| a.mode), Some(RouteMode::Field));
+    assert_eq!(answers[0], answers[1]);
     Ok(())
 }
