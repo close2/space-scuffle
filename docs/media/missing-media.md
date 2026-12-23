@@ -6,7 +6,7 @@ matting). It says, for each missing item, which identity and state it is, how th
 must have, where they go, and which command takes them in. From now on that agent makes media on request of this
 project; this page is the request.
 
-**Open now: §0** (added 2026-12-21). The rest of the page was checked on 2026-12-18 and lists almost only delivered work.
+**§0 is taken in** (requested 2026-12-21, chosen by the owner and shipped 2026-12-23). The rest of the page was checked on 2026-12-18 and lists almost only delivered work.
 Checked on 2026-12-18 against `main` at `facc46ab` (catalog, atlases, `assets/media/interim_placeholders.ron`) and
 the media repository at `239df1a4` (its `main`); every media commit named below was checked to exist there with the
 subject this page gives it. The first version of this page was checked on 2026-12-16 against `main` at `5ff2d790` and
@@ -20,7 +20,7 @@ analogue), `nocturne_coven` (a fourth faction derived from the Swarm rows).
 
 ## Contents
 
-0. [Open request: the demo's two units](#0-open-request-the-demos-two-units-owner-2026-12-21) — **do this first**
+0. [The demo's two units and the Brood Lord analogue](#0-the-demos-two-units-owner-2026-12-21) — taken in
 1. [The rules every clip follows](#1-the-rules-every-clip-follows)
 2. [Mode atlases (sieged, burrowed, cloaked, ...)](#2-mode-atlases)
 3. [Damaged clips](#3-damaged-clips)
@@ -30,15 +30,21 @@ analogue), `nocturne_coven` (a fourth faction derived from the Swarm rows).
 
 ---
 
-## 0. Open request: the demo's two units (owner, 2026-12-21)
+## 0. The demo's two units (owner, 2026-12-21)
 
-**This is the work to do now.** The demo (the showcase video) fields two fighting units: `pulse_bot` (Aegis Pulse Bot,
+**Taken in (2026-12-23), media repository `ad53bb80`.** The owner chose: for `rhino_beetle` and `razor_mantis` the galloping
+run (variant I of the second round), played at double speed (`assets/catalog/playback_rates.ron`); for the attacks of
+`pulse_bot` and `rhino_beetle` version V2, the raised weapon with its own keyframe `<slug>_attack.png`; for
+`spore_matriarch` (§0.6) the clips with the two broods hanging in front. All four units are baked at 48 pictures per state.
+Nothing of §0.1 to §0.6 is open; the text below stays as the record of the request.
+
+The demo (the showcase video) fields two fighting units: `pulse_bot` (Aegis Pulse Bot,
 automaton_directorate) and `rhino_beetle` (Bombardier Rhino-Beetle, sylvan_swarm, the Zerg analogue). The owner saw
 two faults in it:
 
 - the beetle's **walk** is far too slow and barely visible. After watching the clips the owner said it should rather be a
   **run**, and that a Zergling (`razor_mantis`), for instance, never walks. Wanted: several differently made clips to
-  compare, so that the owner can give better instructions for later clips. **Not** wanted yet: replacing walk clips;
+  compare, so that the owner can give better instructions for later clips;
 - both units seem to **fire into the ground**. The owner's main reason: the weapons point down. Wanted: new attack clips
   for both, with level aim above all.
 
@@ -257,7 +263,7 @@ These are the rules the g3 run already follows; [`../guides/media-pipeline.md`](
 | keyframe (2K RGBA PNG, 2720×1530 for the g3 run) | `raw/keyframes_g3/<slug>_<state>.png` |
 | grey-flattened start picture (what Flow was given) | not committed: `flow/flatten_g3.py` remakes it from the keyframe pixel for pixel (`raw/keyframes_g3/README_grey.md`); the log names it `grey/<slug>_<state>.png` |
 | generation log, one line per attempt | `raw/videos_g3/log.md`: `<stem>.mp4 \| <model> (<generator>) \| <picture> start+end \| <time> \| <note>` |
-| clip prompt | `prompts/clips_g3.json`: `{ "<stem>": { "prompt": "..." } }`; the prompt must end with the g3 sentence of `media_style.ron` |
+| clip prompt | `prompts/clips_g3.json`: `{ "<stem>": { "prompt": "..." } }`; the prompt must end with the g3 sentence of `media_style.ron`, or with one its `state_texts` registers for the clip's state (Walk: a gallop, whose body moves) |
 | plate set | `plates/g3/<stem>/<plate-set id>/` with `plates.ron` and `alpha/000000.png` … (one 8-bit plane per frame) |
 | matting script and log | `matting/runs/g3/` |
 
@@ -273,7 +279,8 @@ the lower right.
 |---|---|---|
 | Idle, Walk, Damaged | the state's own grey keyframe as start and end | seamless loop: last frame matches the first |
 | Construct | the construct keyframe as start and end | plays once over the build, holds its last frame |
-| Attack, Cast | the **Idle** keyframe as start and end (no attack or cast keyframe) | plays once |
+| Attack | the **Idle** keyframe as start and end, or the unit's own `<slug>_attack` keyframe as both when its weapon stays raised between shots | plays once |
+| Cast | the **Idle** keyframe as start and end (no cast keyframe) | plays once |
 
 Prompt rules: every attack or cast prompt says close range or projectile, as the unit's weapon data say; flyers get no
 speed lines or air streaks; the whole effect stays inside the frame (an effect cut at a frame edge is refused, which
@@ -282,7 +289,8 @@ is why the first six `twin_soul_avatar_attack` clips failed, §4).
 **Minor edge contact (owner decision of 2026-12-17).** A mode clip in which only debris, sparks or a flash touch a
 frame edge for a few frames, and which passes matting, is kept. The media repository's `raw/videos_g3/log.md` lists
 the edge contact of every kept clip (for example "Earth touches the edges in enter (top 8)"). A clip whose subject or
-main effect is cut at an edge is still rejected.
+main effect is cut at an edge is still rejected, unless the owner accepts that clip by name: `spore_matriarch` idle, walk
+and attack of `ad53bb80`, whose wing tip touches the top edge and whose thrown brood leaves at the right edge (Q0144).
 
 **Matting:** `tools/matting/run matte --clip <media>/raw/videos_g3/<stem>.mp4 --source matanyone2_haze
 --plates-root <plates store>/g3 --seed-mask <the clip's start keyframe>` (run from a checkout of this repository, with
@@ -515,8 +523,8 @@ What remains:
 
 | Item | Who | State |
 |---|---|---|
-| Demo units: 14 run clips to compare (`rhino_beetle`, `razor_mantis`), 8 new attack clips (§0) | media pipeline, Flow credits only | **open, do this first** |
-| `spore_matriarch` Idle, Walk and Attack with its two escorts, 6 clips (§0.6, Q0144) | media pipeline, Flow credits only | **open, second** |
+| Demo units: 14 run clips to compare (`rhino_beetle`, `razor_mantis`), 8 new attack clips (§0) | media pipeline, Flow credits only | **taken in** (`ad53bb80`, 2026-12-23) |
+| `spore_matriarch` Idle, Walk and Attack with its two escorts, 6 clips (§0.6, Q0144) | media pipeline, Flow credits only | **taken in** (`ad53bb80`, 2026-12-23) |
 | Cloaked mode clips, rows 28 and 29 (§2) | media pipeline | **only on the owner's request**; not made |
 | Mode clips of rows 1 to 27 (§2) | this project | delivered (`01de620a` … `64dbb86d`, keyframes `ab0125b0`); rows 1 and 2 shipped by the **mode hand-in v2**'s WP4 (the two retained mode atlases retired); rows 3 to 27 are taken in by its WP5 batches |
 | 150 damaged clips and plate sets (§3) | this project | delivered (last plate sets `aa67ea03`); waiting for the damaged plan's WP1 and WP2 |
