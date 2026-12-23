@@ -121,7 +121,7 @@ fn a_cleanroom_tick_walks_ordered_units_to_their_goal_without_diagnostics() -> T
             left < SimScalar::from_i32(3),
             "{id:?} stands near the goal: {left:?}"
         );
-        assert!(entity.cleanroom.arrived);
+        assert!(entity.cleanroom.arrived.is_some());
     }
     Ok(())
 }

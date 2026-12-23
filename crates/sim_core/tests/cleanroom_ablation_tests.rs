@@ -55,7 +55,7 @@ const SHIPPED: CleanroomRulesFile = CleanroomRulesFile {
     give_way_ticks: 25,
     give_way_rest_ticks: 50,
     give_way_ahead_ticks: 8,
-    give_way_quiet_ticks: 50,
+    give_way_quiet_ticks: 25,
 };
 
 /// The development set's family summaries under `Cleanroom` with `file` as the rules section,
