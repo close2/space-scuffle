@@ -1,13 +1,13 @@
 (
     format_version: 4,
     name: "razor_mantis",
-    atlas_sha256: "44475bf129804d7f43c6083edb8da1ae9f7e28e890cfa2b62924fbeb19d19cd6",
-    manifest_sha256: "75f144f35fad2d57d56e84ed793e04a4790093702e22d11939a821cba11b94c0",
+    atlas_sha256: "33276a9e309c98820b0fe360c81e724ade1b54083de15e10ce19e6319417ae5e",
+    manifest_sha256: "7d627be44ee9f866dcb85a045cd16a597c60293ba76ba0eefd59a55c5a5a236f",
     bake: (
         frame_size: 512,
-        fps: 15,
-        max_frames_per_state: 10,
-        ffmpeg_version: "ffmpeg version n9.1 Copyright (c) 2000-2026 the FFmpeg developers",
+        fps: 24,
+        max_frames_per_state: 48,
+        ffmpeg_version: "ffmpeg version 7.1.6-0+deb13u1 Copyright (c) 2000-2026 the FFmpeg developers",
         framing: Letterbox(
             feather_permille: 30,
         ),
@@ -17,7 +17,7 @@
             clip: "razor_mantis_idle.mp4",
             clip_sha256: "291fd100fbfb4333d177dfc77c47c2508bf95d1ba80932536b392ec35022ddc7",
             start_frame: 0,
-            frame_count: 10,
+            frame_count: 48,
             origin: ExternalClip(
                 generator: "Flow, Frames, 720p, 4s, x1, 12 credits: owner (Flow pipeline of the media repository, flow/chain_g3.sh)",
                 model: "Omni 1.2 Flash",
@@ -37,7 +37,7 @@
             )),
             decode: Some((
                 decoded_sha256: "d106e03ff9cf12e3e443ba16f5b8dce50daf4aba37d9ff0d4dab431d2d74fbbf",
-                decoder: "ffmpeg version n9.1 Copyright (c) 2000-2026 the FFmpeg developers",
+                decoder: "ffmpeg version 7.1.6-0+deb13u1 Copyright (c) 2000-2026 the FFmpeg developers",
                 source: Yuv(
                     matrix: Bt601,
                     range: Limited,
@@ -84,7 +84,7 @@
                 algorithm_version: Some(5),
             )),
             media: Some((
-                commit: "118c18950ca4da54edf50d5d0dbf0cbca133fa41",
+                commit: "ad53bb808812fea8766de0735e1f401dfd5a0aef",
                 clip: "raw/videos_g3/razor_mantis_idle.mp4",
                 plates: Some("plates/g3/razor_mantis_idle/bf6b889ce89601c7"),
                 plates_record_sha256: Some("f28340d9808acdf6051efcde4449f16f48aabb81e8f0d66e10aa9ccc7a1b6c50"),
@@ -92,18 +92,18 @@
         ),
         Walk: (
             clip: "razor_mantis_walk.mp4",
-            clip_sha256: "c54702f38a640e84fa88ae8436c7a6fbde80792d2c48f58ff06fcc7503a6ce49",
-            start_frame: 10,
-            frame_count: 10,
+            clip_sha256: "3a3e6bccb90e06dae730ac2bca080243673259572032cc20cd46e86640a91248",
+            start_frame: 48,
+            frame_count: 48,
             origin: ExternalClip(
-                generator: "Flow, Frames, 720p, 4s, x1, 12 credits: owner (Flow pipeline of the media repository, flow/chain_g3.sh)",
+                generator: "Flow /animate, 720p, 4s, x1, 12 credits: owner (Flow pipeline of the media repository, Flow /animate)",
                 model: "Omni 1.2 Flash",
-                prompt_sha256: Some("56287ce2dd23f0306d87199ce7a11ad8763b7ee4947efc389667215692a42964"),
+                prompt_sha256: Some("9a1800dc965b8d3a0a1c993882e1bb9e9208d9fa1fb42a01df4d62625688ff4c"),
                 prompt_variant: None,
                 keyframe_sha256: Some("5e1c98f600eb95a4ce4c0b33c910a7f0549c73256e9d0daeb7edec8d76b5dfe8"),
                 last_frame_sha256: Some("5e1c98f600eb95a4ce4c0b33c910a7f0549c73256e9d0daeb7edec8d76b5dfe8"),
                 style_version: Some("g3"),
-                ledger_line: Some(1948),
+                ledger_line: Some(2397),
             ),
             bar_rgb: None,
             seam: Some((
@@ -113,8 +113,8 @@
                 scale_lock: Some(false),
             )),
             decode: Some((
-                decoded_sha256: "5bbe779917bc8f174e22bc4f544d1a9520f255fe3d9c0c0517a370c02251e84c",
-                decoder: "ffmpeg version n9.1 Copyright (c) 2000-2026 the FFmpeg developers",
+                decoded_sha256: "4d8f8d65fd0bbb06cce793e03c07f6d68cd9433a7484c5b2c1a534b802010230",
+                decoder: "ffmpeg version 7.1.6-0+deb13u1 Copyright (c) 2000-2026 the FFmpeg developers",
                 source: Yuv(
                     matrix: Bt601,
                     range: Limited,
@@ -122,8 +122,8 @@
                 ),
             )),
             matte: Some(Plates(
-                plates_sha256: "b5fdd37e696ecf83478f206d1273b8b9fc3e82ff886f1607e823613c3456e12a",
-                plate_set_id: "b5fdd37e696ecf83",
+                plates_sha256: "8a50a8d09d8d645c795e83d95c0d71bc09abd959b4bbb42f1e2702a36962d235",
+                plate_set_id: "8a50a8d09d8d645c",
                 tool: (
                     id: "space-scuffle-matting",
                     version: "1.0.0",
@@ -146,38 +146,32 @@
                 backdrop_srgb8: (132, 132, 132),
                 checks: (
                     backdrop_delta_srgb8: 0,
-                    noise_milli: 1,
-                    cut_subject_ppm: 8,
-                    cut_subject_region: Some((
-                        frame: 26,
-                        x_min: 859,
-                        y_min: 475,
-                        x_max: 859,
-                        y_max: 475,
-                    )),
+                    noise_milli: 0,
+                    cut_subject_ppm: 0,
+                    cut_subject_region: None,
                     stray_veil_ppm: 0,
                     stray_veil_region: None,
-                    far_transparent_ppm: 1,
+                    far_transparent_ppm: 2,
                     kept_backdrop_ppm: 0,
-                    coverage_min_permille: 77,
+                    coverage_min_permille: 75,
                     coverage_max_permille: 81,
                     core_hole: None,
                 ),
-                model_input_sha256: Some("c05797e627b5ee7c4c2029bc82a30b413ce95301acf147af8121cbba0016b87c"),
+                model_input_sha256: Some("b90805004a9f43af88424ac947580fa748b0013687b08eec2929e3056f54dfd4"),
                 algorithm_version: Some(5),
             )),
             media: Some((
-                commit: "118c18950ca4da54edf50d5d0dbf0cbca133fa41",
+                commit: "ad53bb808812fea8766de0735e1f401dfd5a0aef",
                 clip: "raw/videos_g3/razor_mantis_walk.mp4",
-                plates: Some("plates/g3/razor_mantis_walk/b5fdd37e696ecf83"),
-                plates_record_sha256: Some("3d9095f3f4f9e70e22671c47395b2693ce2d7e2cf81bdbb0e65c10b0a62ab46b"),
+                plates: Some("plates/g3/razor_mantis_walk/8a50a8d09d8d645c"),
+                plates_record_sha256: Some("0519cfc2714cce6d9049e02f966bf4df309de1b4520b30cffc144e6a07eca70b"),
             )),
         ),
         Attack: (
             clip: "razor_mantis_attack.mp4",
             clip_sha256: "dc595a4dc5054ecf74a75b71919c4e39cbee4b112eca3977cf61a5a2b0f368b5",
-            start_frame: 20,
-            frame_count: 10,
+            start_frame: 96,
+            frame_count: 48,
             origin: ExternalClip(
                 generator: "Flow, Frames, 720p, 4s, x1, 12 credits: owner (Flow pipeline of the media repository, flow/chain_g3.sh)",
                 model: "Omni 1.2 Flash",
@@ -191,7 +185,7 @@
             bar_rgb: None,
             decode: Some((
                 decoded_sha256: "91ca922f7641a73012b08c921db1a2df24eb463ca2b5a70285df8ee0139c0c26",
-                decoder: "ffmpeg version n9.1 Copyright (c) 2000-2026 the FFmpeg developers",
+                decoder: "ffmpeg version 7.1.6-0+deb13u1 Copyright (c) 2000-2026 the FFmpeg developers",
                 source: Yuv(
                     matrix: Bt601,
                     range: Limited,
@@ -254,7 +248,7 @@
                 algorithm_version: Some(5),
             )),
             media: Some((
-                commit: "118c18950ca4da54edf50d5d0dbf0cbca133fa41",
+                commit: "ad53bb808812fea8766de0735e1f401dfd5a0aef",
                 clip: "raw/videos_g3/razor_mantis_attack.mp4",
                 plates: Some("plates/g3/razor_mantis_attack/89fb28ebb371f07f"),
                 plates_record_sha256: Some("dab2befea860c125b2b36a4f406959c300522307515939e7c37b9ab33fc50231"),

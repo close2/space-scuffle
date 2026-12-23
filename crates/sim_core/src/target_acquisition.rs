@@ -30,11 +30,11 @@
 //!    priority) is in scan range; once the target is lost or out of reach, the unit takes the
 //!    best candidate by the whole key; among equals, the archetype's tie-break decides (closest,
 //!    least turning, or closest to the previous target).
-//!    A unit without a target in reach prefers, within the best rank, a candidate it can strike
-//!    from where it stands ([`ScanResult::choice`]). An automatic chase of a target out of reach
-//!    is steadier ([`SimWorld::keeps_chase`]): a melee chase keeps its target, whose place on the
-//!    ring its movement chooses; any other gives way at once to an equal in reach, and to an equal
-//!    out of reach only on its retarget clock and only when that one is clearly nearer.
+//!    An automatic chase of a target out of reach is steadier ([`SimWorld::keeps_chase`]): a
+//!    melee chase keeps its target, whose place on the ring its movement chooses; any other gives
+//!    way at once to a best candidate of equal rank that is in reach, and to one out of reach only
+//!    on its retarget clock and only when that one is clearly nearer. Reach does not overrule the
+//!    tie-break.
 //! 4. Damage from a unit's own side never causes retaliation, flight or alerts.
 //! 5. Scan range, like weapon reach, is measured between the two units' edges: the centre
 //!    distance minus both collision radii (`StarCraft` II `MinScanRange`, Q0057). A weapon
@@ -189,21 +189,6 @@ struct ScanResult {
     best: Option<TargetPriorityKey>,
     /// The unit's current target, if it is still a candidate.
     current: Option<TargetPriorityKey>,
-    /// Top-ranked candidate the unit's weapon reaches from where the unit stands.
-    in_reach: Option<TargetPriorityKey>,
-}
-
-impl ScanResult {
-    /// The candidate for a unit that has no target in reach, and whether it is in reach: the best
-    /// one in reach unless one farther off outranks it, so that no tie-break walks the unit past
-    /// an enemy it can already shoot.
-    fn choice(&self) -> Option<(TargetPriorityKey, bool)> {
-        let best = self.best?;
-        Some(match self.in_reach {
-            Some(near) if near.rank() >= best.rank() => (near, true),
-            _ => (best, false),
-        })
-    }
 }
 
 impl SimWorld {
@@ -1163,7 +1148,7 @@ impl SimWorld {
             neighbors,
             candidates,
         );
-        let Some((choice, choice_in_reach)) = scan.choice() else {
+        let Some(best) = scan.best else {
             return self.without_candidate(
                 engagement,
                 entity,
@@ -1174,29 +1159,22 @@ impl SimWorld {
         let in_reach = reachable_current.is_some();
         // A target the unit may no longer acquire by itself is no chase to keep.
         if !current_excluded
-            && !in_reach
-            && self.keeps_chase(
-                entity,
-                arch,
-                engagement,
-                (choice, choice_in_reach),
-                scan.current,
-            )
+            && self.keeps_chase(entity, arch, engagement, in_reach, (best, scan.current))
         {
             return None;
         }
-        if current == Some(choice.entity_id) {
+        if current == Some(best.entity_id) {
             return None;
         }
         // A valid target in reach is kept unless a candidate outranks it.
-        let outranked = scan.current.is_none_or(|held| choice.rank() > held.rank());
+        let outranked = scan.current.is_none_or(|held| best.rank() > held.rank());
         if reachable_current.is_some() && !outranked {
             return None;
         }
-        Some(Acquisition::Engage(choice.entity_id))
+        Some(Acquisition::Engage(best.entity_id))
     }
 
-    /// Whether `entity`'s automatic chase keeps its held target against the scan's `choice`
+    /// Whether `entity`'s automatic chase keeps its held target against the scan's `best`
     /// (plan `2026-12-20-cleanroom-movement` WP-C7, Amendment 15; CR-§3.2 "Retargeting until the
     /// first shot"). It applies to an [`Engagement::Acquired`]
     /// chase of a unit that can walk whose target is alive, passes the weapon filters and is
@@ -1205,26 +1183,28 @@ impl SimWorld {
     /// round the held target; otherwise a unit whose weapon against the
     /// target is a melee weapon keeps it (its engagement field chooses its target in the movement
     /// phase). Any other unit never leaves it for a lower rank, even when the held target is beyond
-    /// the scan; leaves it at once for an equal the unit can strike from where it stands
-    /// (`choice_in_reach`; `StarCraft` II re-sorts when a target enters weapon range); and leaves it
-    /// for an equal out of reach only on a tick its retarget clock is due
+    /// the scan; leaves it at once for an equal `best` the unit can strike from where it stands
+    /// (`StarCraft` II re-sorts when a target enters weapon range); and leaves it for an equal
+    /// out of reach only on a tick its retarget clock is due
     /// (`CleanroomMemory::retarget_ticks` 0) and only when that one's edge is at least the
     /// rules' `retarget_margin` nearer (centre to edge, as the prototype measures), so that it does
     /// not turn about between two enemies.
     ///
-    /// The caller asks only while the held target is out of reach. `held` is the held target's key
-    /// when the scan found it.
+    /// `held` is the held target's key when the scan found it.
     fn keeps_chase(
         &self,
         entity: &Entity,
         arch: &UnitArchetype,
         engagement: Engagement,
-        (choice, choice_in_reach): (TargetPriorityKey, bool),
-        held: Option<TargetPriorityKey>,
+        current_in_reach: bool,
+        (best, held): (TargetPriorityKey, Option<TargetPriorityKey>),
     ) -> bool {
         let Engagement::Acquired(current) = engagement else {
             return false;
         };
+        if current_in_reach {
+            return false;
+        }
         let Some(target) = self.entities.get(&current) else {
             return false;
         };
@@ -1239,9 +1219,9 @@ impl SimWorld {
         let placed = entity.cleanroom.place.is_some_and(|p| p.target == current)
             && self
                 .entities
-                .get(&choice.entity_id)
+                .get(&best.entity_id)
                 .is_none_or(|candidate| !self.reaches_from_here(entity, arch, candidate));
-        if held.is_some_and(|h| choice.rank() > h.rank()) && !placed {
+        if held.is_some_and(|h| best.rank() > h.rank()) && !placed {
             return false;
         }
         let target_arch = self.catalog.get(target.unit_type_id).ok();
@@ -1260,14 +1240,14 @@ impl SimWorld {
         if weapon.is_some_and(|weapon| weapon.melee) {
             return true;
         }
-        let Some(candidate) = self.entities.get(&choice.entity_id) else {
+        let Some(candidate) = self.entities.get(&best.entity_id) else {
             return true;
         };
         let rank = |other: &Entity| self.acquisition_rank(entity, arch, other);
         match rank(candidate).cmp(&rank(target)) {
             Ordering::Less => return true,
             Ordering::Greater => return placed,
-            Ordering::Equal if choice_in_reach => return false,
+            Ordering::Equal if self.reaches_from_here(entity, arch, candidate) => return false,
             Ordering::Equal => {}
         }
         if entity.cleanroom.retarget_ticks != 0 {
@@ -1507,8 +1487,7 @@ impl SimWorld {
         .fold(entity.scan_range(arch), SimScalar::max)
     }
 
-    /// Ranks every enemy `entity` could attack, returning the best, the best in reach and the
-    /// current target.
+    /// Ranks every enemy `entity` could attack, returning the best and the current target.
     ///
     /// An enemy is a candidate when its edge lies within the scan range of `entity`'s edge: the
     /// centre distance minus both collision radii, as weapon reach is measured (`StarCraft` II
@@ -1622,10 +1601,6 @@ impl SimWorld {
             }
             if result.best.is_none_or(|best| key < best) {
                 result.best = Some(key);
-            }
-            // The weapon's minimum range and zone were tested above, so this is `reaches_from_here`.
-            if dist <= range + radii && result.in_reach.is_none_or(|near| key < near) {
-                result.in_reach = Some(key);
             }
         }
         result
