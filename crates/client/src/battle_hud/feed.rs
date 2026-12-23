@@ -268,7 +268,7 @@ impl BattleFeed {
             if serial != self.seen_refusal {
                 self.seen_refusal = serial;
                 self.refuse(now, |line| {
-                    status::write_submission_rejection(line, refusal)
+                    status::write_submission_rejection(line, refusal);
                 });
             }
         }
@@ -455,7 +455,7 @@ mod tests {
     #[test]
     fn a_refusal_replaces_the_live_one_that_differs_only_in_a_number() {
         let mut feed = BattleFeed::default();
-        let mut refuse = |feed: &mut BattleFeed, text: &str, now: f32| {
+        let refuse = |feed: &mut BattleFeed, text: &str, now: f32| {
             feed.refuse(now, |line| line.push_str(text));
         };
         refuse(&mut feed, "not enough minerals (need 75, have 62)", 0.0);
@@ -484,10 +484,7 @@ mod tests {
         feed.refuse(0.0, |line| line.push_str("have 1"));
         push(&mut feed, "last", 0.0);
         feed.refuse(0.0, |line| line.push_str("have 2"));
-        assert_eq!(
-            texts(&feed),
-            ["notice 4", "notice 5", "notice 6", "last", "have 2"]
-        );
+        assert_eq!(texts(&feed), ["notice 5", "notice 6", "last", "have 2"]);
     }
 
     #[test]

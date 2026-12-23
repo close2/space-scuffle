@@ -1351,6 +1351,11 @@ fn only_the_last_card_key_cancels_an_unfinished_building() {
 
 /// The sites the planned-site markers stand on, as minimum corners read back from their quads,
 /// sorted.
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "a marker lies on the map, so its corner is a small non-negative cell"
+)]
 fn marked(harness: &mut Harness) -> Vec<(u32, u32)> {
     let world = harness.app.world_mut();
     let mut sites: Vec<(u32, u32)> = world
@@ -1525,7 +1530,7 @@ fn a_dropped_building_order_says_so_marks_the_minimap_and_outlasts_other_news() 
         "{} not built: not enough minerals (need {}, have 0)",
         archetype.display_name, archetype.mineral_cost
     );
-    assert_eq!(dropped(&harness), [line.clone()]);
+    assert_eq!(dropped(&harness), std::slice::from_ref(&line));
     assert!(geometry(&harness).dropped.is_some(), "drawn");
     let log = harness.app.world().resource::<AlertLog>();
     assert!(

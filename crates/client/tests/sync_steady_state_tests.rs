@@ -2981,6 +2981,11 @@ fn the_minimap_keeps_its_buffers_through_ticks_selection_and_a_pan() {
 /// A worker walking to a building site keeps its marker from the pool: neither the pool, the
 /// view's list, the marked sites nor any other retained buffer grows or moves on the way.
 #[test]
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "open ground lies on the map, so its cell is a small non-negative number"
+)]
 fn a_planned_site_keeps_its_marker_pool_and_lists() {
     let mut harness = skirmish();
     settle(&mut harness, true);

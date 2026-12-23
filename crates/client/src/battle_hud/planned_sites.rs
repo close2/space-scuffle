@@ -114,8 +114,8 @@ pub fn update_planned_sites(
         };
         visibility.set_if_neq(wanted);
     }
-    for index in markers.pool..markers.sites.len() {
-        let Some(transform) = placed(&session, markers.sites[index]) else {
+    for (index, &site) in markers.sites.iter().enumerate().skip(markers.pool) {
+        let Some(transform) = placed(&session, site) else {
             continue;
         };
         commands.spawn((
