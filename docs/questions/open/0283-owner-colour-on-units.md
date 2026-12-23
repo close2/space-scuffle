@@ -26,3 +26,5 @@ C; A was drawn heavier there on large units), and `~/scratch/team-colours/final.
 
 ## Answer
 
+
+A for now (owner, 2026-12-23): keep the full ring in the player's colour as it is in the game. The owner may change this later.
