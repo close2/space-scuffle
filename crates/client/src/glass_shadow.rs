@@ -1,4 +1,4 @@
-//! The glass shadow: the one shadow every bubble casts, a ground decal of its glass sphere.
+//! The glass shadow: the one shadow of a bubble on the ground, a decal of its glass sphere.
 //!
 //! # Responsibility
 //! A bubble is a glass sphere (a unit) or a glass hemisphere on the ground (a structure's dome).
@@ -26,6 +26,11 @@
 //!   replaces: the shadowing sphere shrinks towards the bubble's foot by `1 − driven.z` and sinks by
 //!   `shape.x`, and the strength is `1 − driven.z`, so a burrow or a cloak fades the shadow on the
 //!   frames the shell moves, never by a timer of its own.
+//! - A unit in the air has no glass shadow: cast along the light, it would lie far from the unit
+//!   and read as a stray ring; the disc and tether of [`crate::indicators`] show where it is. The
+//!   strength falls with the record's height above its ground (the air plane's altitude, or a
+//!   lift's), so a take-off, a landing or a lift fades it and never pops it. A cliff jump is a
+//!   ground unit's and keeps it.
 //! - Fog needs no rule here: a bubble the fog hides is hidden, and its decal, a child, with it.
 //! - The uniform is in radii of the shadowing sphere and relative to the quad, so it changes only
 //!   when the shadow's shape does: a walking unit moves its decal through its parent's transform
@@ -73,7 +78,7 @@ mod gpu_layout {
         /// quad's centre along `x`, and the centre's height above the ground (negative when sunk).
         pub frame: Vec4,
         /// The unit direction towards the light in the quad's `x`-up plane (`x ≤ 0`, `y > 0`),
-        /// the strength (`1 − driven.z`) and 0.
+        /// the strength (`1 − driven.z`, less as the unit rises off the ground) and 0.
         pub light: Vec4,
         /// [`GlassShadowOptics::profile`](crate::bubble_optics::GlassShadowOptics::profile):
         /// darkening, caustic gain, ring radius and ring width.
@@ -110,16 +115,20 @@ const _: () = assert!(
 
 /// Step, in world units, the bubble's height above its ground is rounded to for the uniform.
 // PERFORMANCE RATIONALE:
-// Why: An air unit's height is `(ground + altitude) − ground` in `f32`, which moves by an ulp as
-// the ground under it changes; an exact height would rewrite (re-prepare) the decal's material
-// on every frame of a flight over uneven ground.
+// Why: The height of a unit held above the ground is `(ground + height) − ground` in `f32`,
+// which moves by an ulp as the ground under it changes; an exact height would rewrite
+// (re-prepare) the decal's material on every frame it moves over uneven ground.
 // What: The height that shapes the shadow is rounded to 1/64 world unit; the quad's height on
 // the ground stays exact (it is a transform, which costs no material change).
 // Trade-off: The shadow's shape follows height in 1/64-unit steps, far below a pixel at any zoom.
 const HEIGHT_STEP: f32 = 1.0 / 64.0;
 
-/// Share of its radius below which a faded shadow is hidden rather than drawn at that size.
+/// Share of its radius, and strength, below which a faded shadow is hidden rather than drawn.
 const MIN_SHADOW_SHARE: f32 = 1.0e-3;
+
+/// Height above its ground, world units, at which a unit's glass shadow is wholly gone. Below
+/// the air plane's altitude, so a flyer casts none.
+const AIRBORNE_FADE_HEIGHT: f32 = 2.0;
 
 /// The decal material: one per bubble, its uniform written by [`update_glass_shadows`].
 #[derive(Asset, TypePath, AsBindGroup, Debug, Clone)]
@@ -170,7 +179,7 @@ pub struct GlassShadowPose {
     /// light, and sized to the shadow. Not written while hidden.
     pub transform: Transform,
     /// Shown, or hidden when the shell has taken the whole shadow away or sunk the sphere below
-    /// the ground.
+    /// the ground, or the unit is in the air.
     pub visibility: Visibility,
     /// The decal's uniform. Not written while hidden.
     pub uniform: GlassShadowUniformGpu,
@@ -187,6 +196,7 @@ impl GlassShadowPose {
     /// was (`bubble_shadow.wgsl` before Amendment 4): radius `(1 − fade)·r`, centre height
     /// `c − fade·r − shape.x`, in world units. The light's upward component is raised to
     /// `min_light_up`, so a low sun stretches the shadow to at most `1 / min_light_up` radii.
+    /// The strength is `1 − fade` times the [`footing`] of the record.
     #[must_use]
     pub fn of(
         instance: &BubbleRenderInstance,
@@ -203,7 +213,8 @@ impl GlassShadowPose {
         let rounded = (height / HEIGHT_STEP).round() * HEIGHT_STEP;
         // Radii of the shadowing sphere: its centre's height above the ground.
         let centre = (rounded + lift - fade * radius - shell.shape.x) / (share * radius);
-        if share < MIN_SHADOW_SHARE || centre <= -1.0 {
+        let strength = share * footing(instance, rounded);
+        if strength < MIN_SHADOW_SHARE || centre <= -1.0 {
             return Self {
                 transform: Transform::IDENTITY,
                 visibility: Visibility::Hidden,
@@ -226,11 +237,21 @@ impl GlassShadowPose {
             visibility: Visibility::Inherited,
             uniform: GlassShadowUniformGpu {
                 frame: Vec4::new(along, across, -reach, centre),
-                light: Vec4::new(-level, up, share, 0.0),
+                light: Vec4::new(-level, up, strength, 0.0),
                 profile: optics.profile(),
             },
         }
     }
+}
+
+/// How much of its glass shadow the record keeps at `height` world units above its ground: 1 on
+/// the ground and during a cliff jump, 0 from [`AIRBORNE_FADE_HEIGHT`] up, smooth between.
+fn footing(instance: &BubbleRenderInstance, height: f32) -> f32 {
+    if instance.cliff_jump.is_some() {
+        return 1.0;
+    }
+    let risen = (height / AIRBORNE_FADE_HEIGHT).clamp(0.0, 1.0);
+    1.0 - risen * risen * (3.0 - 2.0 * risen)
 }
 
 /// The ground direction away from `towards_light` (Bevy `x`, `z`; `+x` for a light straight up)
@@ -380,6 +401,7 @@ impl Plugin for GlassShadowPlugin {
 mod tests {
     use super::*;
     use sim_types::enums::{AnimState, SilhouetteClass, WeaponVisualKind};
+    use sim_types::{CliffJumpPhaseView, CliffJumpView};
     use sim_types::{EntityId, FootprintShape, PlayerId, UnitTypeId};
 
     /// Agreement of composed world values, world units.
@@ -488,7 +510,7 @@ mod tests {
     }
 
     /// U-GS1 (plan `2026-12-09-grey-backdrop-ml-matting` Amendment 4): for spheres on the ground
-    /// and in the air, domes and several lights, the decal lies on the record's ground, and every
+    /// and above it, domes and several lights, the decal lies on the record's ground, and every
     /// point of its quad is shadowed in the shader's frame exactly when the light ray from its
     /// world point passes through the bubble's sphere; the quad holds the whole shadow.
     #[test]
@@ -502,7 +524,7 @@ mod tests {
         ];
         let cases = [
             (ShapeKind::UnitSphere, 0.75, 0.0),
-            (ShapeKind::UnitSphere, 0.5, 8.0),
+            (ShapeKind::UnitSphere, 0.5, 1.0),
             (dome(), 1.5, 0.0),
         ];
         for towards in lights {
@@ -577,15 +599,49 @@ mod tests {
             );
             assert_eq!(pose, first);
         }
-        // An air unit over uneven ground: the f32 height `(ground + 8) − ground` moves by ulps.
-        let flying = |ground_z: f32| {
+        // A unit held above uneven ground: the f32 height `(ground + 1) − ground` moves by ulps.
+        let held = |ground_z: f32| {
             let mut instance = record(ShapeKind::UnitSphere, 0.6, 0.0, ground_z, (5.0, 5.0));
-            instance.world_pos[2] = ground_z + 8.0;
+            instance.world_pos[2] = ground_z + 1.0;
             GlassShadowPose::of(&instance, light, &shell(0.0, 0.0), &optics).uniform
         };
         for ground_z in [0.1, 0.7, 1.3, 2.9, 3.3] {
-            assert_eq!(flying(ground_z), flying(0.0), "ground {ground_z}");
+            assert_eq!(held(ground_z), held(0.0), "ground {ground_z}");
         }
+    }
+
+    /// A unit in the air casts no glass shadow, one on the ground does, the change between them
+    /// has no step, and a cliff jumper keeps its shadow.
+    #[test]
+    fn only_a_unit_on_the_ground_casts_a_glass_shadow() {
+        let optics = GlassShadowOptics::default();
+        let light = Vec3::new(-0.4, 0.8, -0.2);
+        let at = |height: f32, jumping: bool| {
+            let mut instance = record(ShapeKind::UnitSphere, 0.8, height, 1.0, (2.0, 2.0));
+            instance.cliff_jump = jumping.then_some(CliffJumpView {
+                phase: CliffJumpPhaseView::Flight,
+                progress: 0.5,
+            });
+            let pose = GlassShadowPose::of(&instance, light, &shell(0.0, 0.0), &optics);
+            if pose.visibility == Visibility::Hidden {
+                0.0
+            } else {
+                pose.uniform.light.z
+            }
+        };
+        assert!((at(0.0, false) - 1.0).abs() < 1e-6);
+        assert!(at(2.5, false).abs() < f32::EPSILON);
+        assert!((at(2.5, true) - 1.0).abs() < 1e-6);
+        let mut last = at(0.0, false);
+        for step in 1_u8..=50 {
+            let strength = at(f32::from(step) * 0.05, false);
+            assert!(
+                strength <= last && last - strength < 0.05,
+                "step {step}: {last} to {strength}"
+            );
+            last = strength;
+        }
+        assert!(last.abs() < f32::EPSILON);
     }
 
     /// U-GS2: the shadowing sphere shrinks towards the foot by the shadow lane and sinks by the
