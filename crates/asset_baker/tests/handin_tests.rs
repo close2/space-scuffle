@@ -1372,6 +1372,73 @@ fn a_media_clip_of_no_published_state_or_with_a_foreign_picture_is_refused() {
     assert_eq!(bundle.ledger_lines().len(), 1, "only the Walk was recorded");
 }
 
+#[test]
+fn an_attack_may_start_and_end_on_its_own_keyframe_when_the_checkout_holds_it() {
+    let bundle = Bundle::new(false);
+    let mut checkout = Checkout::new(&bundle);
+    let attack = stem(&bundle, "attack");
+    checkout.add(&bundle, &attack, &attack, (40, false, false));
+    let keyframe = checkout
+        .root()
+        .join(&checkout.layout.keyframes)
+        .join(format!("{attack}.png"));
+    let picture = std::fs::read(&keyframe).expect("keyframe");
+    std::fs::remove_file(&keyframe).expect("remove keyframe");
+    let refused = checkout.import(&bundle, &attack, "agent");
+    assert!(
+        matches!(refused, Err(HandinError::FileMissing { .. })),
+        "{refused:?}"
+    );
+    std::fs::write(&keyframe, &picture).expect("keyframe");
+    let imported = checkout.import(&bundle, &attack, "agent").expect("imports");
+    let LedgerEvent::ExternalDownloaded {
+        keyframe_sha256,
+        last_frame_sha256,
+        ..
+    } = &imported.record.event
+    else {
+        panic!("not an external_downloaded line: {:?}", imported.record);
+    };
+    assert_eq!(*keyframe_sha256, Some(sha256_hex(&picture)));
+    assert_eq!(last_frame_sha256, keyframe_sha256);
+}
+
+/// A sentence the current generation registers for clips of some state (`state_texts`) is
+/// accepted for a clip of that state and refused for one of another state.
+#[test]
+fn a_media_clip_may_carry_a_sentence_registered_for_its_own_state_only() {
+    let bundle = Bundle::new(false);
+    let registered = bundle
+        .data()
+        .style
+        .style
+        .current()
+        .version
+        .state_texts
+        .get(&AnimState::Walk)
+        .and_then(|texts| texts.first())
+        .expect("the shipped generation registers a Walk sentence")
+        .clone();
+    let mut checkout = Checkout::new(&bundle);
+    let (idle, walk) = (stem(&bundle, "idle"), stem(&bundle, "walk"));
+    checkout.add(&bundle, &idle, &idle, (0, false, false));
+    checkout.add(&bundle, &walk, &walk, (20, false, false));
+    for clip in [&idle, &walk] {
+        checkout.prompts.insert(
+            clip.clone(),
+            json!({ "prompt": format!("The unit gallops. {registered}") }),
+        );
+    }
+    checkout.write();
+    let refused = checkout.import(&bundle, &idle, "agent");
+    assert!(
+        matches!(refused, Err(HandinError::MediaPromptStyle { .. })),
+        "{refused:?}"
+    );
+    checkout.import(&bundle, &walk, "agent").expect("the Walk");
+    assert_eq!(bundle.ledger_lines().len(), 1);
+}
+
 /// The slot an `external_downloaded` line names, as written in the ledger file.
 fn ledger_slot(imported: &HandinImport) -> String {
     let line = serde_json::to_value(&imported.record).expect("the record encodes");

@@ -42,10 +42,15 @@
 //! **Damaged companions** (D-4; damaged-media plan Amendment 1): an identity's damaged clip
 //! ships as `<slug>.damaged`, admitted with its identity's GPU file and composed into the
 //! identity's array under a budget tier with damaged clips ([`companion`]).
+//!
+//! **Playback rates**: admission retimes the slices that `catalog/playback_rates.ron` names
+//! ([`playback`]), so every manifest in the registry states the time its slices play in.
 
 mod companion;
+mod playback;
 mod residency;
 
+pub use playback::{PlaybackRates, PlaybackRatesError, MAX_RATE_PERCENT, PLAYBACK_RATES_PATH};
 pub use residency::{apply_media_residency_system, ResidencyRequests};
 
 use crate::bubble_shader::{AtlasOrigin, AtlasSource, FlipbookRegistry, ModeAtlas};
@@ -148,6 +153,9 @@ pub enum ClientMediaError {
         /// The loader's error.
         message: String,
     },
+    /// The playback rates (`catalog/playback_rates.ron`) could not be used.
+    #[error(transparent)]
+    PlaybackRates(#[from] PlaybackRatesError),
     /// Public registry mutation broke the relationship to validated bytes/metadata.
     #[error("media registry binding for {slug} differs from its admitted own-file pair")]
     BindingChanged {
@@ -659,6 +667,7 @@ pub fn load_registry(
     let mut registry = FlipbookRegistry::default();
     let mut residency = Residency::new(directory, device, pixels);
     let mut atlases = SharedAtlases::new(pixels);
+    let (rates, rates_error) = load_rates(directory, catalog);
     let concept_media = atlases.admit(directory, CONCEPT_SLUG, device, None, images);
     let slugs: Vec<&str> = catalog
         .archetypes()
@@ -682,8 +691,9 @@ pub fn load_registry(
     );
     let mut entries = BTreeMap::new();
     for (archetype, media) in catalog.archetypes().zip(prepared) {
-        let media =
-            atlases.admit_prepared(&archetype.slug, media, concept_digest.as_deref(), images);
+        let media = atlases
+            .admit_prepared(&archetype.slug, media, concept_digest.as_deref(), images)
+            .map(|media| media.retimed(&archetype.slug, &rates));
         let mut entry = register(
             directory,
             &archetype.slug,
@@ -697,7 +707,7 @@ pub fn load_registry(
         if entry.admission.is_ok() {
             match register_modes(
                 directory,
-                archetype,
+                (archetype, &rates),
                 device,
                 pixels,
                 images,
@@ -745,11 +755,30 @@ pub fn load_registry(
     if let Some(atlas) = no_block_compression {
         status.record_failure(ClientMediaError::NoBlockCompression { atlas });
     }
+    if let Some(error) = rates_error {
+        status.record_failure(error.into());
+    }
     if let Err(error) = placeholders {
         status.record_failure(error);
     }
     status.unusable = status.failure.is_some();
     (registry, status)
+}
+
+/// The playback rates of the bundle whose `textures` is `directory`, and why they could not be
+/// used if they could not: every clip then plays as filmed until the failure stops presentation.
+fn load_rates(
+    directory: &Path,
+    catalog: &UnitCatalog,
+) -> (PlaybackRates, Option<PlaybackRatesError>) {
+    match directory
+        .parent()
+        .map(|root| PlaybackRates::load_from_bundle(root, catalog))
+    {
+        Some(Ok(rates)) => (rates, None),
+        Some(Err(error)) => (PlaybackRates::default(), Some(error)),
+        None => (PlaybackRates::default(), None),
+    }
 }
 
 /// The admission summary line: admitted and unavailable identities, concept copies, atlases
@@ -851,6 +880,18 @@ struct AdmittedMedia {
     uploaded: Option<(Handle<Image>, AtlasSource)>,
     upload: (UploadKey, AtlasFootprint),
     companion: Option<companion::AdmittedCompanion>,
+}
+
+impl AdmittedMedia {
+    /// This media with the slices of its atlas `slug` that `rates` names retimed, in the plain
+    /// and in the composed manifest.
+    fn retimed(mut self, slug: &str, rates: &PlaybackRates) -> Self {
+        rates.retime(slug, &mut self.metadata);
+        if let Some(companion) = &mut self.companion {
+            rates.retime(slug, &mut companion.composed);
+        }
+        self
+    }
 }
 
 /// The GPU texture array of one decoded PNG, what it was made from, and the alpha range its
@@ -1404,7 +1445,7 @@ pub fn atlas_sampler() -> ImageSamplerDescriptor {
 /// registered.
 fn register_modes(
     directory: &Path,
-    archetype: &UnitArchetype,
+    (archetype, rates): (&UnitArchetype, &PlaybackRates),
     device: MediaDevice,
     pixels: AtlasPixels,
     images: &mut Assets<Image>,
@@ -1425,7 +1466,7 @@ fn register_modes(
         if !gpu && !png_path.exists() && !metadata_path.exists() {
             continue;
         }
-        let (metadata, upload) = if gpu {
+        let (mut metadata, upload) = if gpu {
             let files = read_gpu_files(directory, &name, device)?;
             let upload = gpu_upload(&name, &files);
             (files.manifest.metadata, ModeUpload::Gpu(upload))
@@ -1439,6 +1480,7 @@ fn register_modes(
             &metadata_path,
             &required_mode_slices(archetype, mode),
         )?;
+        rates.retime(&name, &mut metadata);
         let index = u8::try_from(index).map_err(|_| MediaLoadError::Representation {
             path: metadata_path.clone(),
             reason: "a mode index beyond 255 cannot be published by the snapshot".into(),
