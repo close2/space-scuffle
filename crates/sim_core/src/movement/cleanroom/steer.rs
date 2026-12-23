@@ -286,6 +286,11 @@ pub struct SteerUnit {
     pub arrival: SimScalar,
     /// Its route group, 0 for none.
     pub group: u32,
+    /// The point its travel order names, world units: its whole group's, not its own spot.
+    pub sent_to: Option<SimVec2>,
+    /// Whether friends that were sent there before it fill the ground around that point as far out
+    /// as the unit has come ([`crowd_fills`]).
+    pub goal_full: bool,
     /// The route ordinal of its order (an episode of another order is dropped).
     pub ordinal: u32,
     /// Whether it walks down a melee engagement field (CR-§3.2): it ignores hard bodies (the
@@ -589,7 +594,7 @@ fn scan_neighbours(
         }
         // It steps out of the way by itself, off the unit's goal too; a queued unit still waits
         // its turn behind it.
-        if friend && o.gives_way && !unit.no_detour && !rests_at_the_goal_of(o, unit.group) {
+        if friend && o.gives_way && !unit.no_detour && !rests_at_the_goal_of(o, unit.sent_to) {
             continue;
         }
         if kind == Kind::Follow {
@@ -614,7 +619,7 @@ fn scan_neighbours(
         if pushable && arrives_at_pushable(unit, o, distance, radius) {
             scan.arrive = true;
         }
-        if pushable && group_fills_goal(unit, o) {
+        if pushable && friends_fill_goal(unit, o) {
             if hit && distance < radius + milli(200) {
                 scan.arrive = true;
             }
@@ -811,14 +816,46 @@ fn arrives_at_pushable(
             < o.radius + mul_toward_zero(unit.radius, milli(800)).unwrap_or(SimScalar::ZERO)
 }
 
-/// The goal area is already taken by the unit's own group: it stops behind the arrived friend.
-fn group_fills_goal(unit: &SteerUnit, o: &SnapshotBody) -> bool {
-    (!unit.spot || unit.snapped)
-        && o.arrived
-        && unit.group != 0
-        && o.group == unit.group
+/// The goal area is already taken by the friend `o` and others that were sent there with the unit
+/// or before it: it stops behind them.
+fn friends_fill_goal(unit: &SteerUnit, o: &SnapshotBody) -> bool {
+    let own_group = unit.group != 0 && o.group == unit.group;
+    let taken = if own_group {
+        (!unit.spot || unit.snapped) && unit.remaining < unit.arrival
+    } else {
+        unit.goal_full
+    };
+    taken
+        && o.owner == unit.owner
         && unit.kind == TravelKind::Move
-        && unit.remaining < unit.arrival
+        && rests_at_the_goal_of(o, unit.sent_to)
+}
+
+/// The part of the ground a crowd covers that counts as full, in thousandths of the disc it stands
+/// in: units that came one by one and were pushed by nobody stand looser than a packed block.
+const CROWD_FULL_PERMILLE: u32 = 400;
+
+/// Whether the friends of `owner` among `bodies` that arrived at `point` cover the disc round it
+/// out to `position` (both world units): a unit sent there that has come this near is as near as
+/// the crowd lets it.
+///
+/// # Errors
+/// A [`CleanroomMathError`] for positions beyond the map's range.
+pub fn crowd_fills<'a>(
+    bodies: impl Iterator<Item = &'a SnapshotBody>,
+    owner: PlayerId,
+    point: SimVec2,
+    position: SimVec2,
+) -> Result<bool, CleanroomMathError> {
+    let out = position - point;
+    let mut covered = SimScalar::ZERO;
+    for body in bodies {
+        let inside = (body.position - point).length_sq() <= out.length_sq();
+        if inside && body.owner == owner && rests_at_the_goal_of(body, Some(point)) {
+            covered += body.radius * body.radius;
+        }
+    }
+    Ok(covered >= mul_toward_zero(out.length_sq(), milli(CROWD_FULL_PERMILLE))?)
 }
 
 /// The side decision.
@@ -1121,6 +1158,8 @@ mod tests {
             snapped: false,
             arrival: SimScalar::ONE,
             group: 0,
+            sent_to: None,
+            goal_full: false,
             ordinal: 1,
             field_guided: false,
             to_stand: false,
@@ -1147,12 +1186,14 @@ mod tests {
             trapped: false,
             trap_ticks_left: 0,
             group: 0,
-            arrived: false,
+            sent_to: None,
+            arrived: None,
             gives_way: false,
             off_post: SimVec2::ZERO,
+            makes_way: false,
+            held_up: false,
             hurries: true,
             last_step: SimVec2::ZERO,
-            made_way: false,
             queues: false,
         }
     }
@@ -1170,6 +1211,39 @@ mod tests {
             params(),
             &mut Vec::new(),
         )?)
+    }
+
+    #[test]
+    fn a_crowd_fills_the_ground_as_far_out_as_it_covers_it() -> Result<(), CleanroomMathError> {
+        let point = SimVec2::from_i32(10, 10);
+        let there = |id: u32, x: u32| SnapshotBody {
+            arrived: Some(point),
+            ..body(
+                id,
+                0,
+                point + SimVec2::new(s(x), SimScalar::ZERO),
+                CleanroomMode::Idle,
+            )
+        };
+        let full = |bodies: &[SnapshotBody], x: u32| {
+            let position = point - SimVec2::new(s(x), SimScalar::ZERO);
+            crowd_fills(bodies.iter(), PlayerId(0), point, position)
+        };
+        let two = [there(1, 0), there(2, 750)];
+        // One body of radius 0.375 fills a disc of 0.59, two one of 0.84.
+        assert!(full(&two[..1], 580)? && !full(&two[..1], 600)?);
+        assert!(full(&two, 830)? && !full(&two, 850)?);
+        // Friends that were not sent there, and enemies that were, do not count.
+        let passer = SnapshotBody {
+            arrived: None,
+            ..two[0]
+        };
+        let enemy = SnapshotBody {
+            owner: PlayerId(1),
+            ..two[0]
+        };
+        assert!(!full(&[passer, enemy], 580)?);
+        Ok(())
     }
 
     #[test]

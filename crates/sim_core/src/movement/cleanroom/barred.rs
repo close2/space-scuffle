@@ -151,12 +151,14 @@ const fn neighbour(barrier: &Barrier, class: CollisionClass) -> SnapshotBody {
         trapped: false,
         trap_ticks_left: 0,
         group: 0,
-        arrived: false,
+        sent_to: None,
+        arrived: None,
+        makes_way: false,
+        held_up: false,
         gives_way: false,
         off_post: SimVec2::ZERO,
         hurries: false,
         last_step: SimVec2::ZERO,
-        made_way: false,
         queues: false,
     }
 }

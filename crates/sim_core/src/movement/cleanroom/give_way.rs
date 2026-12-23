@@ -22,14 +22,19 @@
 //!    ([`GiveWay::post`], hashed). Once nobody has asked it for room for [`GiveWayParams::quiet`]
 //!    ticks and no friend is on its way through, it walks back there. It goes round whoever
 //!    stands in between and asks nobody for room; held up for [`SQUEEZE_FROM`] ticks it squeezes
-//!    past idle friends (contact parts them), until [`SQUEEZE_UNTIL`], and at [`STUCK_LIMIT`] it
-//!    stays where it is, as it does when another has taken its post (one that was sent there). A
-//!    friend that others pushed off its place in all this walks back too
-//!    ([`GiveWay::nudged`]).
+//!    past idle friends that are off their own posts (contact parts them). A friend that stands
+//!    where it belongs is never made to leave: when one has taken the post, or friends shut the
+//!    way for [`STUCK_LIMIT`] ticks, the place where it stands now is good enough. So that few
+//!    are shut out, those with the inner posts go back first (`goes_back_first`). A friend that
+//!    one making way pushed off its place walks back too ([`GiveWay::nudged`]); one that a friend
+//!    walking back pushed does not, or the block would never come to rest.
+//!
+//! A post is where the player left the unit, so any order ends it
+//! ([`CleanroomMemory::begin_order`](super::memory::CleanroomMemory::begin_order)).
 //!
 //! Who may be asked is the caller's decision ([`SnapshotBody::gives_way`]): a unit with nothing
 //! to do, never one that holds position, attacks, casts, builds, harvests or flies, nor an
-//! enemy, nor a group member that has arrived when the asker is on its way to the same place, nor the
+//! enemy, nor a friend that has arrived at the point the asker is sent to ([`rests_at_the_goal_of`]), nor the
 //! unit the asker is walking up to.
 //!
 //! # How it fits
@@ -45,10 +50,10 @@
 //!   result is a function of the input order alone.
 //! - No friend steps faster than its own greatest speed.
 //! - The work is one grid query per mover, per friend that gives way and per friend off its post.
-//! - A way back ends, and with it all pushing: every tick that brings a friend no nearer, and every
-//!   one it squeezes, counts ([`GiveWay::stuck`]), and the count starts anew only when a mover
-//!   asks it for room again. An order, a target or a cast ends the way back at once, because such
-//!   a unit has no [`GiveWay`] state.
+//! - A way back ends, and with it all pushing: every tick that brings a friend no nearer
+//!   ([`brings_nearer`]), and every one it squeezes, counts ([`GiveWay::stuck`]), and the count
+//!   starts anew only when a mover asks it for room again. An order, a target or a cast ends the
+//!   way back at once.
 
 use sim_types::{CollisionClass, PlayerId, SimScalar, SimVec2};
 
@@ -67,6 +72,10 @@ pub const CLEAR_MARGIN: SimScalar = milli(20);
 /// How near its post a friend counts as back, world units.
 const AT_POST: SimScalar = milli(30);
 
+/// How near a friend that stands where it belongs may stand to a post, as a part of the distance
+/// at which the two bodies touch; one that stands nearer has taken it.
+const TAKEN: SimScalar = milli(800);
+
 /// How far to a side of its post a friend goes on to that side, world units.
 const COMMITTED: SimScalar = milli(50);
 
@@ -79,18 +88,12 @@ const OFF_THE_BODY: SimScalar = milli(2);
 /// A shorter step than this, world units, gets a friend nowhere.
 const LEAST_STEP: SimScalar = milli(5);
 
-/// Ticks a friend's way back is held up before it squeezes past idle friends.
+/// Ticks a friend's way back is held up before it squeezes past idle friends off their posts, and
+/// before those no longer let it go back first.
 pub const SQUEEZE_FROM: u16 = 10;
 
-/// The count of such ticks at which it stops squeezing.
-pub const SQUEEZE_UNTIL: u16 = 100;
-
 /// The count of such ticks at which it stays where it is.
-pub const STUCK_LIMIT: u16 = 200;
-
-/// The count a friend starts with that was only pushed off its place: it squeezes for less long
-/// than one that made way.
-pub const NUDGED_FROM: u16 = 50;
+pub const STUCK_LIMIT: u16 = 50;
 
 /// The farthest ahead a mover asks, world units.
 const NOTICE: SimScalar = milli(2500);
@@ -123,8 +126,9 @@ pub struct Asker {
     pub radius: SimScalar,
     /// The step it is about to take, world units per tick.
     pub velocity: SimVec2,
-    /// Its route group, 0 for none.
-    pub group: u32,
+    /// The point it was sent to, if it is on a travel order, world units: a friend that has arrived
+    /// there stays for it.
+    pub sent_to: Option<SimVec2>,
     /// Where the body it is walking up to stands, if it is (a target, a followed unit): that one
     /// stays for it.
     pub walks_up_to: Option<SimVec2>,
@@ -166,7 +170,7 @@ pub fn asked_step(
     let gap = (ahead - half_chord).max(SimScalar::ZERO);
     if asker.hands_on {
         // Not back against the step it took out of a mover's way.
-        let back = body.made_way && body.last_step.dot(direction) < SimScalar::ZERO;
+        let back = body.makes_way && body.last_step.dot(direction) < SimScalar::ZERO;
         return if gap < speed && !back {
             Ok(Some(scale(direction, speed - gap)?))
         } else {
@@ -178,7 +182,7 @@ pub fn asked_step(
         return Ok(None);
     }
     let stepping = direction.cross_2d(body.last_step);
-    let begun = body.made_way && stepping.abs() > LEAST_STEP;
+    let begun = body.makes_way && stepping.abs() > LEAST_STEP;
     // The asker's way in the ticks the friend needs to get clear. One that has begun goes on for
     // longer: at the edge of the notice it would step and stand by turns.
     let notice = mul_toward_zero(short, div_scalar_toward_zero(speed, pace)?)? + speed;
@@ -261,9 +265,12 @@ pub fn way_back(
     // Whom it may walk into: not those it squeezes past.
     let others = || {
         near()
-            .filter(|other| !(state.squeezes() && other.gives_way && other.owner == body.owner))
+            .filter(|other| !(state.squeezes() && may_be_squeezed(other, body)))
             .map(|other| (body.position - other.position, body.radius + other.radius))
     };
+    if near().any(|other| goes_back_first(other, body, post)) {
+        return Ok(WayBack::Wait);
+    }
     let straight = if left <= body.max_speed {
         way
     } else {
@@ -295,10 +302,47 @@ pub fn way_back(
             slide
         }
     };
-    if step.dot(way) <= SimScalar::ZERO || length(step) < LEAST_STEP.min(left) {
-        return Ok(WayBack::Blocked);
+    Ok(if brings_nearer(step, way) {
+        WayBack::Step(step)
+    } else {
+        WayBack::Blocked
+    })
+}
+
+/// Whether `step` takes a friend whose post lies `way` off (world units) enough nearer to it to
+/// count: a step along a wall or a body that leads past the post does not.
+#[must_use]
+pub fn brings_nearer(step: SimVec2, way: SimVec2) -> bool {
+    let left = length(way);
+    left - length(way - step) >= LEAST_STEP.min(left)
+}
+
+/// Whether `body`, back on `post`, would shut the way back of `other`, a friend that is off its
+/// post too and has farther to go: the inner places of a block fill before the outer ones. Of
+/// two that would shut each other out the farther one goes, so never do all wait.
+fn goes_back_first(other: &SnapshotBody, body: &SnapshotBody, post: SimVec2) -> bool {
+    let way = SimVec2::ZERO - other.off_post;
+    let left = way.length_sq();
+    let own = (post - body.position).length_sq();
+    if other.owner != body.owner
+        || (left, other.id) <= (own, body.id)
+        || !other.gives_way
+        || other.held_up
+    {
+        return false;
     }
-    Ok(WayBack::Step(step))
+    let to_post = post - other.position;
+    let along = to_post.dot(way);
+    let reach = other.radius + body.radius;
+    // The square of the distance of `post` from the line of the way, times the way's own.
+    let aside = way.cross_2d(to_post);
+    along > SimScalar::ZERO && along < left && aside.abs() < reach * length(way)
+}
+
+/// Whether `body` may squeeze past `other` on its way back: an idle friend that is off its own
+/// post too. One that stands where it belongs is not made to leave.
+fn may_be_squeezed(other: &SnapshotBody, body: &SnapshotBody) -> bool {
+    other.gives_way && other.owner == body.owner && other.off_post != SimVec2::ZERO
 }
 
 /// The first of `others` (from its centre to the unit, and the sum of the radii) that the
@@ -365,10 +409,7 @@ fn has_taken(other: &SnapshotBody, body: &SnapshotBody, post: SimVec2) -> bool {
     other.owner == body.owner
         && other.want_speed == SimScalar::ZERO
         && other.off_post == SimVec2::ZERO
-        && shorter_than(
-            other.position - post,
-            (other.radius + body.radius) * SimScalar::HALF,
-        )
+        && shorter_than(other.position - post, (other.radius + body.radius) * TAKEN)
 }
 
 /// Whether `mover`, a friend, is about to come through where `body` stands or through `post`; one
@@ -511,7 +552,7 @@ impl GiveWayPass {
                 position: body.position,
                 radius: body.radius,
                 velocity,
-                group: 0,
+                sent_to: None,
                 walks_up_to: None,
                 hands_on: true,
             });
@@ -527,14 +568,15 @@ fn may_be_asked(asker: &Asker, body: &SnapshotBody) -> bool {
         && body.owner == asker.owner
         && body.class.touches(asker.class)
         && asker.walks_up_to != Some(body.position)
-        && !rests_at_the_goal_of(body, asker.group)
+        && !rests_at_the_goal_of(body, asker.sent_to)
 }
 
-/// Whether `body` has arrived with the route group `group` (0 is none): a later member stops
-/// behind it instead of driving it off its place.
+/// Whether `body` has arrived where a unit sent to `sent_to` (world units) is going, with it or
+/// long before it, as at a rally point: the later one stops behind it instead of driving it off
+/// its place.
 #[must_use]
-pub fn rests_at_the_goal_of(body: &SnapshotBody, group: u32) -> bool {
-    group != 0 && body.group == group && body.arrived
+pub fn rests_at_the_goal_of(body: &SnapshotBody, sent_to: Option<SimVec2>) -> bool {
+    sent_to.is_some() && body.arrived == sent_to
 }
 
 impl GiveWay {
@@ -544,16 +586,10 @@ impl GiveWay {
         self.refusing == 0
     }
 
-    /// Whether the unit gave way last tick (or was pushed off its place).
-    #[must_use]
-    pub const fn just_gave(self) -> bool {
-        self.post.is_some() && self.quiet == 0
-    }
-
     /// Whether the unit squeezes past idle friends on its way back.
     #[must_use]
     pub const fn squeezes(self) -> bool {
-        self.stuck >= SQUEEZE_FROM && self.stuck < SQUEEZE_UNTIL
+        self.stuck >= SQUEEZE_FROM && self.stuck < STUCK_LIMIT
     }
 
     /// Whether it is time to walk back: it is off its post and nobody has asked it for
@@ -563,7 +599,7 @@ impl GiveWay {
         self.post.is_some() && self.quiet >= params.quiet
     }
 
-    /// The state of a unit that others pushed off `post`: it walks back too, unless its count is
+    /// The state of a unit that a friend making way pushed off `post`: it walks back too, unless its count is
     /// used up.
     #[must_use]
     pub fn nudged(self, post: SimVec2) -> Self {
@@ -573,7 +609,6 @@ impl GiveWay {
         Self {
             post: Some(post),
             quiet: 0,
-            stuck: self.stuck.max(NUDGED_FROM),
             ..self
         }
     }
@@ -581,7 +616,7 @@ impl GiveWay {
     /// The state after a tick on the way back that went as `way` says.
     #[must_use]
     pub fn after_way_back(self, way: WayBack) -> Self {
-        let ends = way == WayBack::There || (way == WayBack::Blocked && self.stuck >= STUCK_LIMIT);
+        let ends = way == WayBack::There || self.stuck >= STUCK_LIMIT;
         let counts = way == WayBack::Blocked || (way != WayBack::Wait && self.squeezes());
         Self {
             post: self.post.filter(|_| !ends),
@@ -678,12 +713,14 @@ mod tests {
             trapped: false,
             trap_ticks_left: 0,
             group: 0,
-            arrived: false,
+            sent_to: None,
+            arrived: None,
             gives_way: true,
             off_post: SimVec2::ZERO,
+            makes_way: false,
+            held_up: false,
             hurries: true,
             last_step: SimVec2::ZERO,
-            made_way: false,
             queues: false,
         }
     }
@@ -696,7 +733,7 @@ mod tests {
             position: at(0, 0),
             radius: SimScalar::HALF,
             velocity: SimVec2::new(SPEED, SimScalar::ZERO),
-            group: 7,
+            sent_to: Some(at(9000, 0)),
             walks_up_to: None,
             hands_on: false,
         }
@@ -759,12 +796,12 @@ mod tests {
         let south = SimVec2::new(SimScalar::ZERO, -milli(50));
         let begun = SnapshotBody {
             last_step: south,
-            made_way: true,
+            makes_way: true,
             hurries: false,
             ..idle(2, 0, at(1700, 700))
         };
         let fresh = SnapshotBody {
-            made_way: false,
+            makes_way: false,
             ..begun
         };
         assert_eq!(asked_step(&mover(), &fresh, SIDE)?, None);
@@ -822,8 +859,7 @@ mod tests {
             ..free
         };
         let comrade = SnapshotBody {
-            group: 7,
-            arrived: true,
+            arrived: mover().sent_to,
             ..free
         };
         for body in [enemy, busy, flying, comrade] {
@@ -911,6 +947,12 @@ mod tests {
         Ok(())
     }
 
+    /// Two friends at home that leave too narrow a gap before the post 0.5 east of (10, 10), and
+    /// do not stand on it.
+    fn gate() -> [SnapshotBody; 2] {
+        [idle(2, 0, at(600, 810)), idle(3, 0, at(600, -810))]
+    }
+
     #[test]
     fn the_way_back_past_a_body_keeps_its_direction() -> TestResult {
         // One body in the straight way, a little to its right, 3 world units to go.
@@ -947,35 +989,68 @@ mod tests {
 
     #[test]
     fn a_friend_leaves_its_post_to_one_that_was_sent_there() -> TestResult {
-        let guest = idle(2, 0, at(1000, 0));
-        let on_it = SnapshotBody {
-            position: at(900, 0),
-            ..guest
-        };
-        assert_eq!(back(&[guest], 0)?, WayBack::Blocked);
-        assert_eq!(back(&[on_it], 0)?, WayBack::There);
+        assert_eq!(back(&gate(), 0)?, WayBack::Blocked);
+        assert_eq!(back(&[idle(2, 0, at(900, 0))], 0)?, WayBack::There);
         Ok(())
     }
 
     #[test]
-    fn the_way_back_pushes_nobody_until_it_was_held_up_and_an_enemy_never() -> TestResult {
-        let friend = idle(2, 0, at(1000, 0));
-        assert_eq!(back(&[friend], 0)?, WayBack::Blocked);
-        assert!(matches!(back(&[friend], SQUEEZE_FROM)?, WayBack::Step(_)));
-        assert_eq!(back(&[friend], SQUEEZE_UNTIL)?, WayBack::Blocked);
-        let enemy = SnapshotBody {
+    fn the_way_back_squeezes_past_friends_off_their_posts_only() -> TestResult {
+        let displaced = gate().map(|friend| SnapshotBody {
+            off_post: at(100, 0) - at(0, 0),
+            ..friend
+        });
+        assert_eq!(back(&displaced, 0)?, WayBack::Blocked);
+        let squeezed = back(&displaced, SQUEEZE_FROM)?;
+        assert!(matches!(squeezed, WayBack::Step(_)), "{squeezed:?}");
+        assert_eq!(back(&displaced, STUCK_LIMIT)?, WayBack::Blocked);
+        assert_eq!(back(&gate(), SQUEEZE_FROM)?, WayBack::Blocked);
+        let enemies = displaced.map(|friend| SnapshotBody {
             owner: PlayerId(1),
             ..friend
-        };
-        assert_eq!(back(&[enemy], SQUEEZE_FROM)?, WayBack::Blocked);
+        });
+        assert_eq!(back(&enemies, SQUEEZE_FROM)?, WayBack::Blocked);
         Ok(())
+    }
+
+    #[test]
+    fn of_two_friends_the_one_with_the_inner_post_goes_back_first() -> TestResult {
+        // Its way leads from the west over this one's post, 0.5 east, to its own 2 east.
+        let farther = SnapshotBody {
+            off_post: at(-1000, 0) - at(2000, 0),
+            ..idle(2, 0, at(-1000, 0))
+        };
+        assert_eq!(back(&[farther], 0)?, WayBack::Wait);
+        let nearer = SnapshotBody {
+            off_post: at(-1000, 0) - at(-600, 0),
+            ..farther
+        };
+        let held_up = SnapshotBody {
+            held_up: true,
+            ..farther
+        };
+        for other in [nearer, held_up] {
+            let way = back(&[other], 0)?;
+            assert!(matches!(way, WayBack::Step(_)), "{way:?}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_step_along_a_wall_that_leads_past_the_post_is_no_progress() {
+        let way = at(1, 2000) - at(0, 0);
+        assert!(brings_nearer(at(0, 100) - at(0, 0), way));
+        assert!(!brings_nearer(at(100, 0) - at(0, 0), way));
+        // The last step of all may be as short as what is left.
+        let last = at(1, 0) - at(0, 0);
+        assert!(brings_nearer(last, last));
     }
 
     #[test]
     fn a_way_back_that_is_blocked_ends_and_is_not_taken_up_again() {
         let post = at(0, 0);
         let mut state = GiveWay::default().nudged(post);
-        for _ in NUDGED_FROM..=STUCK_LIMIT {
+        for _ in 0..=STUCK_LIMIT {
             assert_eq!(state.post, Some(post));
             state = state.after_way_back(WayBack::Blocked);
         }
