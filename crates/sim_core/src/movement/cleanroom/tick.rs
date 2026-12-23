@@ -35,7 +35,7 @@
 //!
 //! Route outcomes are pushed as follows (A19-9): `Retargeted` on an order's first
 //! snapped query or an explicit attack's way to an unreachable target, `NoProgress` when a unit stays embedded
-//! (B-419).
+//! (B-419) or its `Move` brings it no nearer for ten seconds ([`super::patience`]).
 //!
 //! [`resolve_contact`] (the contact phase) runs layers 4 and 5 ([`super::contact::resolve`]) on
 //! those bodies, once per movement layer (the ground partition with each body's step-class walls,
@@ -88,7 +88,7 @@ use super::fixed::{length, milli, mul_toward_zero, scale, shorter_than, Cleanroo
 use super::give_way::{way_back, Asker, GiveWayParams, GiveWayPass, WayBack};
 use super::intent::{self, Engagement, SeekKey, SeekOutcome, SeekTarget, SeekUnit};
 use super::locomotion::{self as limits, Limits};
-use super::memory::{AssignedPlace, CleanroomMemory, CleanroomMode, GiveWay, Standing};
+use super::memory::{AssignedPlace, CleanroomMemory, CleanroomMode, GiveWay, Progress, Standing};
 use super::neighbours::NeighbourGrid;
 use super::orders::{self, Intent, WeaponBand, ARRIVAL_SPEED_PAD, PURSUIT_STOP, TRAVEL_STOP};
 use super::route::{
@@ -1130,6 +1130,7 @@ fn cliff_terrain_radii(world: &SimWorld, class: TerrainClass) -> Vec<SimScalar> 
 #[derive(Debug, Clone, Copy)]
 struct Holder {
     stamp: HolderStamp,
+    owner: PlayerId,
     /// Its collision class: a cliff movers' layer walls it only if their class touches it.
     class: CollisionClass,
     /// Whether it is burrowed, under the feet of every mover of the ground layer.
@@ -1195,6 +1196,7 @@ fn feed_beliefs(world: &SimWorld, ws: &mut CleanroomWorkspace) -> Result<(), Cle
                 };
                 Some(Holder {
                     stamp,
+                    owner: e.owner,
                     class,
                     underground: class == CollisionClass::BURROWED || e.is_burrowed(arch),
                     known_to: known_to(e),
@@ -1353,8 +1355,8 @@ struct Plan {
     heading: Option<SimAngle>,
     /// The shared walk this plan carries out, if any: its end edits the order on arrival.
     walk: Option<SharedWalkKind>,
-    /// The route order ends with `NoProgress` (embedded too long, A19-9) or, for a task, its
-    /// leg ends (stalled or unreachable, A19-3).
+    /// The route order ends with `NoProgress` (embedded too long, A19-9, or no nearer its goal for
+    /// too long) or, for a task, its leg ends (stalled or unreachable, A19-3).
     end_order: bool,
     /// The attack on this target is given up: it cannot be reached.
     abandon: Option<EntityId>,
@@ -2129,9 +2131,13 @@ fn travel(
         group_positions(world, unit, group, push);
     })?;
     let base = stand_plan(unit);
+    // Friends that shut the way may open it again: a `Move` waits behind them, as long as its
+    // patience lasts, and does not arrive there.
+    let shut = kind == TravelKind::Move && shut_by_friends(ws, unit, goal, &answer)?;
     // A19-9: the first query of an order whose goal the component snap moved tells the player
     // (`Retargeted`).
     if answer.snapped
+        && !shut
         && answer.mode != RouteMode::Embedded
         && ws.fresh.binary_search(&unit.body.id).is_ok()
     {
@@ -2149,7 +2155,7 @@ fn travel(
             ..base
         }));
     }
-    if answer.remaining <= TRAVEL_STOP {
+    if answer.remaining <= TRAVEL_STOP && !shut {
         return Ok(Decision::Done(Plan {
             arrived: true,
             ..base
@@ -2158,9 +2164,23 @@ fn travel(
     let stalled = if answer.snapped { 12 } else { 25 };
     // Without a route yet the distance is as the crow flies, through any wall between.
     let routed = !matches!(answer.mode, RouteMode::Embedded | RouteMode::NotReady);
-    if memory.blocked > stalled && answer.remaining < arrival && routed {
+    if memory.blocked > stalled && answer.remaining < arrival && routed && !shut {
         return Ok(Decision::Done(Plan {
             arrived: true,
+            ..base
+        }));
+    }
+    // A way that ends short of its goal goes on to it as the crow flies.
+    let left = answer.remaining + length(goal - answer.goal);
+    if kind == TravelKind::Move && routed && out_of_patience(ws, unit, memory, left) {
+        return Ok(Decision::Done(Plan {
+            end_order: true,
+            ..base
+        }));
+    }
+    if answer.remaining <= TRAVEL_STOP {
+        return Ok(Decision::Done(Plan {
+            mode: CleanroomMode::Wait,
             ..base
         }));
     }
@@ -2182,6 +2202,66 @@ fn travel(
     memory.want_speed = want;
     Ok(Decision::Steer(steer_unit, with_jump(base, unit, &answer)))
 }
+
+/// Counts a tick of `unit`'s `Move` with `left` world units of its way left: whether it has
+/// now come no nearer for longer than its patience ([`super::patience`]); its order then ends with
+/// `NoProgress`, reported once.
+fn out_of_patience(
+    ws: &mut CleanroomWorkspace,
+    unit: &Unit,
+    memory: &mut CleanroomMemory,
+    left: SimScalar,
+) -> bool {
+    let progress = Progress::after(memory.progress, left);
+    memory.progress = Some(progress);
+    if progress.is_exhausted() {
+        // Its way ends here: the rest of its group, held up like it, does not ask it for room. (It
+        // would step aside for nothing and then walk back into the press.)
+        memory.arrived = true;
+        ws.outcomes
+            .push((unit.body.id, RouteOutcomeKind::NoProgress));
+    }
+    progress.is_exhausted()
+}
+
+/// Whether friends on Hold Position shut `unit`'s way to `goal`: its route ends short of the goal,
+/// at a point beside such a friend that stands on the goal's side, and the unit would fit where it
+/// is going. (A goal under a friend's body is no shut way: the unit arrives beside it.)
+fn shut_by_friends(
+    ws: &CleanroomWorkspace,
+    unit: &Unit,
+    goal: SimVec2,
+    answer: &RouteAnswer,
+) -> Result<bool, CleanroomError> {
+    let Layer::Ground { route, class, .. } = unit.layer else {
+        return Ok(false);
+    };
+    if !answer.snapped {
+        return Ok(false);
+    }
+    let layer = match route {
+        None => ws.route.as_ref(),
+        Some(index) => ws.cliff_routes.get(index).map(|route| &route.layer),
+    }
+    .ok_or(CleanroomError::MissingLayer)?;
+    let labels = layer.components(unit.body.owner.0, class)?;
+    if labels.component(labels.grid().lattice().nearest_point(goal)) == 0 {
+        return Ok(false);
+    }
+    let end = answer.goal;
+    Ok(ws.holders.iter().any(|holder| {
+        let to_holder = holder.stamp.centre - end;
+        let beside = unit.body.radius + holder.stamp.radius + BESIDE_HOLDER;
+        holder.owner == unit.body.owner
+            && holder.routed_by(unit.body.owner, unit.routed)
+            && to_holder.dot(goal - end) > SimScalar::ZERO
+            && length(to_holder) <= beside
+    }))
+}
+
+/// How far from a holder's edge, beyond touching, a way it shuts may end, world units: the route's
+/// lattice is a quarter of a unit fine, so the last point before the holder lies up to two steps off.
+const BESIDE_HOLDER: SimScalar = milli(500);
 
 /// A travelling, pursuing or shared-walking cliff jumper's plan carries the route's look-ahead
 /// point, toward which its jump may begin this tick (A18-5).
@@ -2957,6 +3037,7 @@ fn finish_memory(
         memory.arrived = true;
         memory.blocked = 0;
         memory.travel = None;
+        memory.progress = None;
     }
     entity.cleanroom = *memory;
     abandoned
@@ -2994,13 +3075,15 @@ fn end_walk(
     }
 }
 
-/// Ends the front route order of a unit that made no progress (A19-9, B-419: embedded too long;
+/// Ends the front route order of a unit that made no progress (A19-9, B-419: embedded too long, or
+/// a `Move` out of patience;
 /// the outcome was pushed by the decision), an attack whose target is gone (B-429), or the leg
 /// of a task that stalled or could not be reached (A19-3): a task keeps its order and loses its
 /// leg; any other order is dropped, an attack with its `current_target`.
 fn end_route_order(entity: &mut crate::Entity, memory: &mut CleanroomMemory) {
     memory.blocked = 0;
     memory.travel = None;
+    memory.progress = None;
     if entity.has_task_order() {
         entity.task.goal = None;
         return;

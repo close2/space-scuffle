@@ -72,7 +72,7 @@
     // Re-recorded for checksum schema 102 (WP-C10): the state only the deleted movement code wrote is no
     // longer hashed. Every checkpoint changed by the format only: positions, health, views and results equal
     // those of the tree before.
-    checksum_schema: 104,
+    checksum_schema: 105,
     seed: 0xC0E7_2026_1209,
     total_ticks: 600,
     checkpoint_interval: 50,
@@ -102,17 +102,17 @@
         (tick: 540, squads: ["swarm_pack", "swarm_line"], order: Stop),
     ],
     checksums: [
-        0x00c8d1102fba2124,
-        0xb997b32076875801,
-        0xd4349776a4e3d4b8,
-        0x8b2119965d561949,
-        0x8eb567c6fc6a625b,
-        0x8250ec261683c49c,
-        0xcf6d9688b24490f3,
-        0xd7d8a0bb295b5993,
-        0xef022a216c6309df,
-        0xf86d39c5db4d8642,
-        0xc5c9d308299c3a04,
-        0xd1048c39120e78b7,
+        0xed74747cbbd4ab96,
+        0x154706d005971751,
+        0xccd55a2c6932b4e4,
+        0xcddf2d57349f8b0b,
+        0x25690537f829577f,
+        0x1961565798c29ba6,
+        0x5a8ceac7b228dc31,
+        0xcb1ce1d2a812a6a7,
+        0x8d700fbdd758feb9,
+        0x44ddd572a0294feb,
+        0xe873b3deff4fb11c,
+        0x325be02e5ffd3d04,
     ],
 )
