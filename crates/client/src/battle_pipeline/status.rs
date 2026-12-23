@@ -467,8 +467,17 @@ pub fn write_game_reason(output: &mut String, error: &GameCommandError) {
 }
 
 /// Appends that the building order for `name` ended without a building, and why `kind` says so.
+/// A lost builder that held several orders is one sentence with their count in place of `name`.
 pub fn write_dropped_build(output: &mut String, name: &str, kind: &TaskEventKind) {
-    let _ = write!(output, "{name} not built: ");
+    if let TaskEventKind::BuilderLost {
+        further: further @ 1..,
+    } = *kind
+    {
+        let _ = write!(output, "{} buildings", u32::from(further) + 1);
+    } else {
+        output.push_str(name);
+    }
+    output.push_str(" not built: ");
     match kind {
         TaskEventKind::BuildAbandoned(rejection) => write_build_rejection(output, rejection),
         TaskEventKind::SiteObstructed => output.push_str("the site stayed blocked"),
@@ -492,6 +501,7 @@ pub fn write_task_event(output: &mut String, kind: &TaskEventKind) {
             return;
         }
         TaskEventKind::SiteObstructed => "construction abandoned: the site stayed blocked",
+        TaskEventKind::BuilderLost { .. } => "the builder was lost",
         TaskEventKind::FoundationLost => "the foundation was lost",
         TaskEventKind::StructureCompleted { .. } => "construction complete",
         TaskEventKind::CarrierUnavailable => "the carrier is unavailable",

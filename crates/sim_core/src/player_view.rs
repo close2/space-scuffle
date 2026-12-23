@@ -39,10 +39,10 @@ use sim_types::Supply;
 use sim_types::{
     AbilityLockView, AttackSnapshotView, AutocastMask, AutocastSource, AutocastView, BuildSite,
     CarrierView, CastStateView, ChannelStateView, CommandOptionView, CommandSubject,
-    CreepGenerationView, EntityId, HangarView, LarvaSpawnerView, LarvaView, ModeStateView,
-    OptionLock, OrderPathKind, OrderPathView, PlaceStructureSpec, PlacementFlag, PlacementFlags,
-    PlannedSiteView, PlayerId, PlayerView, QueuedItem, QueuedJobView, RallyTarget, RallyView,
-    RememberedStructureView, ResourceNodeId, ShapeKind, SimScalar, SimVec2, SiteRefusal,
+    CreepGenerationView, EnergyView, EntityId, HangarView, LarvaSpawnerView, LarvaView,
+    ModeStateView, OptionLock, OrderPathKind, OrderPathView, PlaceStructureSpec, PlacementFlag,
+    PlacementFlags, PlannedSiteView, PlayerId, PlayerView, QueuedItem, QueuedJobView, RallyTarget,
+    RallyView, RememberedStructureView, ResourceNodeId, ShapeKind, SimScalar, SimVec2, SiteRefusal,
     StructureAlertView, StructureQueueView, Tick, UnitMorphView, UnitOrder, UnitTypeId,
     VisibilityState, VisibleNodeView, WarpGateView,
 };
@@ -316,6 +316,7 @@ impl SimWorld {
             }
             if entity.is_completed {
                 Self::record_cast_states(entity, arch, out);
+                Self::record_energy(entity, arch, out);
             }
             Self::record_channel_and_salvage(entity, arch, out);
             self.record_morph_larva_and_warp(entity, arch, out);
@@ -742,6 +743,18 @@ impl SimWorld {
                 cooldown_ticks: entity.ability_cooldowns.get(slot).copied().unwrap_or(0),
                 short_of_energy: entity.energy < ability.energy_cost,
                 unavailable: spent || out_of_mode || out_of_stance,
+            });
+        }
+    }
+
+    /// Adds `entity`'s energy to `out.energies`, if its archetype has any.
+    fn record_energy(entity: &Entity, arch: &crate::UnitArchetype, out: &mut PlayerView) {
+        if arch.max_energy > SimScalar::ZERO {
+            // Flooring: the short-of-energy lock compares the exact values.
+            out.energies.push(EnergyView {
+                entity: entity.id,
+                energy: entity.energy.0.to_num::<u32>(),
+                max_energy: arch.max_energy.0.to_num::<u32>(),
             });
         }
     }

@@ -11,7 +11,9 @@
 //! PreparePresentation  refresh_match_notices, after refresh_hud_model
 //! ```
 //! Unlike the lines of the [`feed`](super::feed), which report an event and fade, a notice stands
-//! for as long as its rule applies. It takes no input, so a click on it lands in the world.
+//! for as long as its rule applies, with one exception: that an opponent is revealed can last to
+//! the end of the match, so it is said for [`OPPONENT_REVEALED_SECONDS`] when it begins and no
+//! more. It takes no input, so a click on it lands in the world.
 //!
 //! # Invariants
 //! - The notices follow the presented snapshot, so they agree with the clock and the result window.
@@ -44,6 +46,10 @@ const NOTICE_COLOR: egui::Color32 = egui::Color32::from_rgb(240, 210, 130);
 
 /// Most notices at once: one of the stalemate rule and one of the reveal rule.
 const NOTICES: usize = 2;
+
+/// How long the line about a revealed opponent stays after the reveal begins, in seconds of
+/// real time, as the feed's lines age.
+pub const OPPONENT_REVEALED_SECONDS: f32 = 10.0;
 
 /// What one notice says to the viewer. Times are whole seconds, rounded up.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -122,12 +128,27 @@ fn notices(frame: &RenderSnapshot, viewer: PlayerId) -> [Option<Notice>; NOTICES
     [stalemate, reveal]
 }
 
+/// The players other than `viewer` whom `frame` shows revealed, one bit per player slot.
+fn revealed_opponents(frame: &RenderSnapshot, viewer: PlayerId) -> u64 {
+    let own = viewer.slot().map(sim_types::PlayerSlot::index);
+    frame
+        .players
+        .iter()
+        .enumerate()
+        .filter(|(index, player)| player.revealed && Some(*index) != own)
+        .fold(0, |bits, (index, _)| bits | (1 << index))
+}
+
 /// The notices on screen, as of the latest refresh.
 #[derive(Resource, Debug, Default)]
 pub struct MatchNotices {
     shown: [Option<Notice>; NOTICES],
     /// The words of `shown`, index by index; empty where nothing is shown.
     lines: [String; NOTICES],
+    /// The other players revealed at the latest refresh, one bit per player slot.
+    revealed: u64,
+    /// When the line about a revealed opponent goes, in seconds since the app started.
+    revealed_until: f32,
 }
 
 impl MatchNotices {
@@ -137,6 +158,23 @@ impl MatchNotices {
             .iter()
             .map(String::as_str)
             .filter(|line| !line.is_empty())
+    }
+
+    /// Shows what `frame` has to tell `viewer` at `now`, seconds since the app started; no
+    /// viewer is told nothing.
+    fn follow(&mut self, frame: &RenderSnapshot, viewer: Option<PlayerId>, now: f32) {
+        let revealed = viewer.map_or(0, |viewer| revealed_opponents(frame, viewer));
+        if revealed & !self.revealed != 0 {
+            self.revealed_until = now + OPPONENT_REVEALED_SECONDS;
+        }
+        self.revealed = revealed;
+        let mut wanted = viewer.map_or([None; NOTICES], |viewer| notices(frame, viewer));
+        if now >= self.revealed_until {
+            for notice in &mut wanted {
+                notice.take_if(|notice| *notice == Notice::OpponentRevealed);
+            }
+        }
+        self.show(wanted);
     }
 
     /// Shows `wanted`, rewriting only the lines that changed.
@@ -162,12 +200,14 @@ impl MatchNotices {
 pub fn refresh_match_notices(
     session: Res<'_, BattleSession>,
     model: Res<'_, HudModel>,
+    time: Res<'_, Time>,
     mut shown: ResMut<'_, MatchNotices>,
 ) {
-    let wanted = model.viewer.map_or([None; NOTICES], |viewer| {
-        notices(session.frames.presented(), viewer)
-    });
-    shown.show(wanted);
+    shown.follow(
+        session.frames.presented(),
+        model.viewer,
+        time.elapsed_secs(),
+    );
 }
 
 /// Draws the notices at the top of the world, on an area that takes no input.
@@ -260,6 +300,32 @@ mod tests {
             shown(&frame)[1],
             "Your buildings are revealed until you start a town hall"
         );
+    }
+
+    #[test]
+    fn a_revealed_opponent_is_told_when_it_begins_and_then_no_more() {
+        let line = "An opponent has no town hall: their buildings are revealed";
+        let mut screen = MatchNotices::default();
+        let mut frame = RenderSnapshot::default();
+        let mut at = |frame: &RenderSnapshot, now: f32| {
+            screen.follow(frame, Some(VIEWER), now);
+            screen.lines().map(str::to_owned).collect::<Vec<_>>()
+        };
+        assert_eq!(at(&frame, 100.0), [""; 0]);
+        frame.players[OTHER].revealed = true;
+        assert_eq!(at(&frame, 101.0), [line]);
+        assert_eq!(at(&frame, 110.9), [line]);
+        assert_eq!(at(&frame, 111.0), [""; 0], "ten seconds are over");
+        assert_eq!(at(&frame, 800.0), [""; 0]);
+
+        // A second opponent's reveal is news, and so is the first one's after a new hall.
+        frame.players[OTHER + 1].revealed = true;
+        assert_eq!(at(&frame, 801.0), [line]);
+        frame.players[OTHER].revealed = false;
+        frame.players[OTHER + 1].revealed = false;
+        assert_eq!(at(&frame, 802.0), [""; 0]);
+        frame.players[OTHER].revealed = true;
+        assert_eq!(at(&frame, 900.0), [line]);
     }
 
     #[test]
