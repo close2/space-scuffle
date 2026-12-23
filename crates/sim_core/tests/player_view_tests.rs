@@ -1681,6 +1681,36 @@ fn cast_states_report_the_viewers_casters_cooldown_and_energy() -> TestResult {
     Ok(())
 }
 
+/// The view holds the energy of the viewer's units that have any, in whole points, and no
+/// other player's.
+#[test]
+fn energies_report_the_viewers_casters_alone() -> TestResult {
+    let (mut world, _hidden, plain, _) = concealment_world()?;
+    world.catalog.get_mut(plain)?.max_energy = SimScalar::ZERO;
+    let none = world.spawn_unit(plain, HOME, point(8, 10))?;
+    let listed = |world: &SimWorld| {
+        let energies = view_of(world, HOME).energies;
+        energies.iter().any(|energy| energy.entity == none)
+    };
+    assert!(!listed(&world), "no pool, no entry");
+    world.catalog.get_mut(plain)?.max_energy = SimScalar::from_i32(200);
+    let caster = world.spawn_unit(plain, HOME, point(10, 10))?;
+    let theirs = world.spawn_unit(plain, AWAY, point(14, 10))?;
+    world.entities.get_mut(&caster).ok_or("caster")?.energy = SimScalar::from_num(74.75);
+    let energies = view_of(&world, HOME).energies;
+    let of = |id: EntityId| energies.iter().find(|energy| energy.entity == id);
+    let held = of(caster).ok_or("the caster is listed")?;
+    assert_eq!(
+        (held.energy, held.max_energy),
+        (74, 200),
+        "never rounded up"
+    );
+    assert!(of(none).is_some(), "the type has a pool now");
+    assert!(of(theirs).is_none(), "no enemy's energy");
+    assert!(energies.windows(2).all(|pair| pair[0] < pair[1]));
+    Ok(())
+}
+
 /// Plan `2026-11-23-production-queue` D-2, D-10: a structure whose front job waits for supply is
 /// marked `supply_blocked`, and no other. Two producers' second jobs become ready to start on
 /// the same update with room for one: the lower `EntityId` starts, the other waits.
