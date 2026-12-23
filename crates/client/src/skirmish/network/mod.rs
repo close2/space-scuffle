@@ -350,10 +350,13 @@ pub(super) fn follow_session(
     else {
         return;
     };
-    if setup.phase != SetupPhase::Open || !(net.accepted || net.role == Some(Role::Host)) {
+    let Some(role) = net.role.filter(|role| net.accepted || *role == Role::Host) else {
+        return;
+    };
+    if setup.phase != SetupPhase::Open {
         return;
     }
-    match AgreedMatch::find(agreed, *map_differs, &setup.content) {
+    match AgreedMatch::find(agreed, role, *map_differs, &setup.content) {
         Ok(agreed) => {
             setup.agreed = Some(agreed);
             setup.phase = SetupPhase::Starting;

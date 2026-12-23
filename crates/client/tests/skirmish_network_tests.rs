@@ -261,6 +261,8 @@ fn an_accepted_match_is_the_offered_one_and_a_standing_one_can_be_left() {
     assert_eq!(scenario.seed, 41);
     assert!(scenario.opponents.is_empty(), "nobody is a computer");
     assert_eq!(scenario.players.len(), 2);
+    let own = Some(agreed.guest.slot.id());
+    assert_eq!(scenario.local_player_id(), own, "the guest plays the guest");
 
     observe(&mut harness, Phase::Playing(&agreed), None);
     let hud = harness.app.world().resource::<HudGeometry>();

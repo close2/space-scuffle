@@ -230,19 +230,20 @@ pub(super) const fn peer_seat(setup: &MatchSetup, role: Role) -> &Seat {
 /// An agreed match that this machine can play.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AgreedMatch {
-    /// The sides, the map and the seed, equal on both machines.
+    /// The sides, the map and the seed, equal on both machines, and who plays here.
     pub scenario: BattleScenarioFile,
     /// Slug of the map's terrain theme.
     pub theme: String,
 }
 
 impl AgreedMatch {
-    /// Finds the match of `setup` in `content`.
+    /// Finds the match of `setup` in `content`, to be played by the side that is `role`.
     ///
     /// # Errors
     /// Says in one sentence what is missing here.
     pub fn find(
         setup: &MatchSetup,
+        role: Role,
         map_differs: bool,
         content: &SkirmishContent,
     ) -> Result<Self, String> {
@@ -271,6 +272,10 @@ impl AgreedMatch {
                 loadout_slug: seat.loadout.as_str().to_owned(),
             });
         }
+        let own = match role {
+            Role::Host => &setup.host,
+            Role::Guest => &setup.guest,
+        };
         players.sort_by_key(|player| player.player_slot);
         Ok(Self {
             scenario: BattleScenarioFile {
@@ -280,6 +285,7 @@ impl AgreedMatch {
                 players,
                 initial_orders: Vec::new(),
                 opponents: Vec::new(),
+                local_player: Some(own.slot.id().0),
             },
             theme: map.theme.clone(),
         })
@@ -344,7 +350,7 @@ pub(super) fn joining_sign(address: &str) -> Sign {
 pub(super) fn offer_sign(setup: &MatchSetup, map_differs: bool, content: &SkirmishContent) -> Sign {
     let host = shown_name(&setup.host.name);
     let title = format!("{host} offers a match");
-    if let Err(problem) = AgreedMatch::find(setup, map_differs, content) {
+    if let Err(problem) = AgreedMatch::find(setup, Role::Guest, map_differs, content) {
         return Sign {
             title,
             lines: vec![problem, "You cannot play this match.".into()],
