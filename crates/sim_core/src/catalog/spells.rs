@@ -572,6 +572,8 @@ pub enum EffectNode {
     Search {
         /// Radius in world units.
         radius: SimScalar,
+        /// Whether a unit is found by its edge: its collision radius is added to `radius`.
+        extend_by_unit_radius: bool,
         /// Units admitted.
         filter: ResolvedFilter,
         /// Greatest number of units, nearest first.
@@ -710,8 +712,8 @@ pub struct EffectFacts {
     pub needs_unit: bool,
     /// Nodes of the longest synchronous chain the node starts, itself included.
     pub sync_depth: u8,
-    /// For a point-anchored persistent: the largest radius of a search its initial or periodic
-    /// walk reaches. `None` for every other node.
+    /// For a persistent: the largest radius of a search its initial or periodic walk reaches,
+    /// about its point or its unit. `None` for every other node.
     pub area_radius: Option<SimScalar>,
     /// The radius of the first search met in pre-order through sets, persistents and missile
     /// impacts: the targeting ring of an ability rooted here.

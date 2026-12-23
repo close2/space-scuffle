@@ -332,7 +332,9 @@ impl SimWorld {
     /// The one unit of `cmd` that casts a non-queued single-caster effect ability (plan D-7.6,
     /// `StarCraft` II `BestUnit`): among the commanded units of the player whose ability at
     /// `ability_index` is such an ability and that would accept the order, the one whose edge is
-    /// nearest the target's, then the one with more energy, then the lowest `EntityId`.
+    /// nearest the target's, then the one with more energy, then the lowest `EntityId`. An effect
+    /// tree run on its caster has no target, so energy decides among the units that would cast it
+    /// now.
     pub(super) fn pick_single_caster(
         &self,
         cmd: &PlayerCommand,
@@ -344,6 +346,12 @@ impl SimWorld {
             .iter()
             .filter_map(|&id| {
                 let (entity, _, ability) = self.cast_parts(id, ability_index)?;
+                if ability.is_self_effect() {
+                    return (entity.owner == cmd.player_id
+                        && ability.single_caster
+                        && self.would_admit_cast(id, ability_index, None, None))
+                    .then_some((SimScalar::ZERO, std::cmp::Reverse(entity.energy), id));
+                }
                 let (point, target_radius) =
                     self.cast_target_body(ability, target_pos, target_entity)?;
                 let single = entity.owner == cmd.player_id

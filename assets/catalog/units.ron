@@ -2736,6 +2736,21 @@
                 upgrade_bonus_per_level: 1.0,
                 bonus_upgrade_per_level: 0.0,
             )),
+            abilities: [
+                (
+                    // GuardianShield, a CAbilEffectInstant without requirement (liberty AbilData:493-506,
+                    // voidmulti :1776-1780): an aura on the caster that lowers the ranged weapon damage
+                    // its player's units take. Transient (liberty :500), as every effect tree run on
+                    // its caster: orders and motion go on.
+                    name: "Guardian Shield",
+                    target_kind: InstantSelf,
+                    energy_cost: 75.0,                  // Cost Vital Energy 75, liberty :503
+                    cooldown_ticks: 321,                // TimeUse 18 Normal s (321.43 ticks), voidmulti :1778
+                    cast_range: 0.0,
+                    effect: Effect("guardian_shield"),  // Effect GuardianShieldPersistent, liberty :495
+                    single_caster: true,                // Flags BestUnit, liberty :498
+                ),
+            ],
             capabilities: (
                 overclock: None,
                 harvester: None,
@@ -2744,6 +2759,7 @@
             // Presentation (plan 2026-11-09-effect-visualization §5.3, WP11): each weapon's own looks.
             effects: (
                 weapons: [(weapon: Primary, travel: Some("prism_beam"), impact: Some("beam_burn"))],
+                abilities: {"Guardian Shield": "guardian_shield"},
             ),
             veo_prompts: {
                 Idle: "Force-Matrix Grey: Levitating robotic ocular sphere enclosed in rotating crystalline psionic rings.",
@@ -4828,6 +4844,8 @@
                     cooldown_ticks: 250,
                     cast_range: 0.0,
                     effect: Effect("lunge"),
+                    // No BestUnit (voidmulti AbilData:560-568): every selected caster lunges.
+                    single_caster: false,
                 ),
                 // Appended last, so the existing abilities keep their indices (D-6).
                 (
