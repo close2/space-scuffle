@@ -95,6 +95,10 @@ pub struct SnapshotBody {
     /// free to be moved and has not been giving way for too long. The tick clears it for a unit
     /// that decides to do anything but stand.
     pub gives_way: bool,
+    /// Whether it stands in a queue: it wants to go on this tick, and publishes that intent, but
+    /// waited last tick for a body in its way (`steer::SteerUnit::no_detour`). False until the
+    /// tick publishes the intents.
+    pub queues: bool,
 }
 
 /// The previous-tick snapshot of every colliding unit, sorted by id.
@@ -209,5 +213,6 @@ fn body_of(world: &SimWorld, entity: &crate::Entity) -> Result<SnapshotBody, Cle
             && entity.current_target.is_none()
             && !entity.cannot_be_pushed()
             && memory.give_way.willing(),
+        queues: false,
     })
 }

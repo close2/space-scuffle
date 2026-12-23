@@ -353,6 +353,7 @@ mod tests {
             group: 0,
             arrived: false,
             gives_way: true,
+            queues: false,
         }
     }
 
@@ -420,6 +421,7 @@ mod tests {
         let enemy = idle(2, 1, at(1000, 0));
         let busy = SnapshotBody {
             gives_way: false,
+            queues: false,
             ..free
         };
         let flying = SnapshotBody {
