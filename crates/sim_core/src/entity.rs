@@ -664,6 +664,11 @@ pub struct Entity {
     /// period, whatever its order queue holds. `None` for a carrier not unloading here and for
     /// every other unit.
     pub unload_here: Option<UnloadHere>,
+    /// Whether this carrier stops on its way for the passengers told to board it: set when a
+    /// `Load` toward it is admitted, ended by the next order it gets itself without Shift, and
+    /// once none of them can come any nearer ([`Self::waits_for_passengers`] says what it does
+    /// meanwhile). False for a unit that carries nobody.
+    pub awaits_passengers: bool,
     /// FIFO production jobs: archetype, remaining 25 Hz updates and reserved supply.
     /// Only the front job advances per update, preserving the authored `u32` duration.
     pub production_queue: VecDeque<crate::production::ProductionJob>,
@@ -1087,6 +1092,7 @@ impl Entity {
             load_cooldown: 0,
             boarding_seq: 0,
             unload_here: None,
+            awaits_passengers: false,
             pending_strikes: None,
             pending_line: None,
             active_buffs: Vec::new(),
@@ -1450,12 +1456,16 @@ impl Entity {
 
     /// Whether the unit's front order walks it (plan `2026-11-23-turret-wind-up` D-3): a move or
     /// an attack-move, a task order with a goal to walk to, a cast, whose approach may walk, or a
-    /// follow while its follower does not rest (plan `2026-11-26-follow-order` D-4).
+    /// follow while its follower does not rest (plan `2026-11-26-follow-order` D-4); none of them
+    /// while the unit waits for passengers ([`Self::waits_for_passengers`]).
     /// It is the classification the movement phase's `walking_goal` makes, read from the order
     /// and not from the displacement, so a collision push never counts as walking. An attack
     /// order's pursuit is not counted: inside an attack order no weapon is gated by movement.
     #[must_use]
     pub(crate) fn order_walks(&self) -> bool {
+        if self.waits_for_passengers() {
+            return false;
+        }
         match self.order_queue.front() {
             Some(
                 UnitOrder::Move { .. }
@@ -1467,6 +1477,22 @@ impl Entity {
             Some(_) => self.has_task_order() && self.task.goal.is_some(),
             None => false,
         }
+    }
+
+    /// Whether this carrier stands and keeps its front order until its passengers are aboard:
+    /// it awaits some ([`Self::awaits_passengers`]) and that order would only take it elsewhere
+    /// (a move, an attack-move or a follow). Its own tasks and casts do not wait.
+    #[must_use]
+    pub(crate) fn waits_for_passengers(&self) -> bool {
+        self.awaits_passengers
+            && matches!(
+                self.order_queue.front(),
+                Some(
+                    UnitOrder::Move { .. }
+                        | UnitOrder::AttackMove { .. }
+                        | UnitOrder::Follow { .. }
+                )
+            )
     }
 
     /// Drops everything tied to the current task leg; what outlives an order stays.
@@ -1683,6 +1709,8 @@ impl Entity {
             self.enqueue_order(order);
             return;
         }
+        // The player's latest word: a carrier sent off does not wait for passengers.
+        self.awaits_passengers = false;
         // A non-queued order ends the unit's spell channel this tick (plan
         // `2026-12-08-control-spells` D-3, V-1); the channel pass tears it down.
         if let Some(channel) = self.channel.as_mut() {

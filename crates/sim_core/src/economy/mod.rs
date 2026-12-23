@@ -811,6 +811,7 @@ impl SimWorld {
                 _ => {}
             }
         }
+        self.settle_boarding_waits(&ids);
         self.economy.ids = ids;
         self.resolve_resource_claims();
         self.economy.completed_this_phase.clear();
