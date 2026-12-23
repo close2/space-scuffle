@@ -1832,3 +1832,132 @@ fn the_rally_order_table_is_as_documented() -> TestResult {
     assert_eq!(fronts[8].1, None, "row 9");
     Ok(())
 }
+
+/// Spawns `producer_type`'s requirements and has a fresh worker lay its foundation at
+/// `(18, 18)`; the foundation.
+fn lay_foundation(
+    b: &mut Base,
+    producer_type: UnitTypeId,
+) -> Result<EntityId, Box<dyn std::error::Error>> {
+    let required = b
+        .world
+        .catalog
+        .get(producer_type)?
+        .requires_structures
+        .clone();
+    for (slug, column) in required.iter().zip((14_u32..).step_by(6)) {
+        let requirement = b
+            .world
+            .catalog
+            .get_by_slug(slug)
+            .ok_or("an unknown requirement")?
+            .unit_type_id;
+        b.world
+            .spawn_structure(requirement, PlayerId(0), column, 10)?;
+    }
+    let builder = b.world.spawn_unit(b.worker, PlayerId(0), at(15.0, 17.0))?;
+    b.command(
+        vec![builder],
+        UnitOrder::Build {
+            structure_type: producer_type,
+            cell_x: 18,
+            cell_y: 18,
+        },
+    )?;
+    for _ in 0..400 {
+        let laid = b.world.entities.values().find(|entity| {
+            entity.unit_type_id == producer_type && !entity.is_completed && entity.is_alive()
+        });
+        if let Some(laid) = laid {
+            return Ok(laid.id);
+        }
+        b.tick();
+    }
+    Err("no foundation was laid".into())
+}
+
+/// 5.0.14 rallies a building under construction: a foundation takes, extends and clears rallies
+/// as the finished structure does, publishes them to its owner, keeps them through completion and
+/// sends its first unit along them.
+#[test]
+fn a_foundation_takes_a_rally_and_keeps_it_through_completion() -> TestResult {
+    let mut b = Base::new()?;
+    let producer_type = b.world.entities[&b.barracks].unit_type_id;
+    let foundation = lay_foundation(&mut b, producer_type)?;
+    let (first, second) = (
+        RallyTarget::Point(at(14.0, 26.0)),
+        RallyTarget::Point(at(26.0, 14.0)),
+    );
+    let accepted = Ok(GameCommandReceipt::Accepted { recipients: 1 });
+
+    assert_eq!(b.shift_rally(foundation, first, false), accepted);
+    assert_eq!(b.shift_rally(foundation, second, true), accepted);
+    assert_eq!(b.waypoints(foundation), [first, second]);
+    assert_eq!(
+        b.shift_rally(foundation, RallyTarget::Unit(foundation), false),
+        accepted
+    );
+    assert_eq!(b.waypoints(foundation), []);
+
+    assert_eq!(b.shift_rally(foundation, first, false), accepted);
+    let mut view = sim_types::PlayerView::default();
+    b.world.write_player_view(PlayerId(0), &mut view);
+    assert!(view.rallies.iter().any(|rally| rally.entity == foundation));
+    assert!(!b.world.entities[&foundation].is_completed);
+
+    for _ in 0..3000 {
+        if b.world.entities[&foundation].is_completed {
+            break;
+        }
+        b.tick();
+    }
+    assert!(b.world.entities[&foundation].is_completed);
+    assert_eq!(b.waypoints(foundation), [first]);
+    let soldier = b.soldier;
+    let (child, _) = b.train(foundation, soldier)?;
+    assert!(
+        matches!(b.front_order(child), Some(UnitOrder::Move { .. })),
+        "{:?}",
+        b.front_order(child)
+    );
+    Ok(())
+}
+
+/// A foundation of a structure that trains nothing has no rally, finished or not.
+#[test]
+fn a_foundation_that_can_never_rally_is_refused() -> TestResult {
+    let mut b = Base::new()?;
+    let producer_type = b.world.entities[&b.barracks].unit_type_id;
+    let faction = b.world.catalog.get(producer_type)?.faction;
+    let idle_type = b
+        .world
+        .catalog
+        .archetypes()
+        .find(|arch| {
+            arch.faction == faction
+                && matches!(arch.shape, ShapeKind::BuildingDome { .. })
+                && arch.trains_units.is_empty()
+                && arch.rally.is_none()
+                && !arch.capabilities.is_gas_extractor
+                && arch.supply_provided.is_zero()
+        })
+        .ok_or("every structure trains something")?
+        .unit_type_id;
+    let structure = b.world.spawn_structure(idle_type, PlayerId(0), 14, 14)?;
+    b.world
+        .entities
+        .get_mut(&structure)
+        .ok_or("absent")?
+        .is_completed = false;
+    assert_eq!(
+        b.command(
+            vec![structure],
+            UnitOrder::SetRally {
+                target: RallyTarget::Point(at(26.0, 14.0)),
+                slot: None,
+            }
+        ),
+        Err(GameCommandError::NoCapableProducer)
+    );
+    Ok(())
+}

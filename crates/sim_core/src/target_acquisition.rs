@@ -969,6 +969,26 @@ impl SimWorld {
                 })
     }
 
+    /// How `entity` (of archetype `arch`) ranks the enemy `target` for acquisition, larger first:
+    /// [`TargetPriorityKey::rank`]'s order (threat, attack priority, primary weapon) as one number.
+    #[must_use]
+    pub(crate) fn acquisition_rank(
+        &self,
+        entity: &Entity,
+        arch: &UnitArchetype,
+        target: &Entity,
+    ) -> u32 {
+        self.catalog
+            .get(target.unit_type_id)
+            .map_or(0, |target_arch| {
+                let threat = u32::from(self.threatens(target_arch, target, (arch, entity)));
+                let primary = arch.primary_weapon_reaches(target.combat_plane(target_arch));
+                (threat << 16)
+                    | (u32::from(target_arch.attack_target_priority) << 1)
+                    | u32::from(primary)
+            })
+    }
+
     /// Whether the weapon `entity` would use against `target` excludes `target`'s attributes
     /// from acquisition (`WeaponSpec::acquire_excludes`), regardless of the switch: the caller
     /// asks only while no exclusion is lifted ([`Self::acquire_lifted`]).
@@ -1156,7 +1176,8 @@ impl SimWorld {
     /// first shot"). It applies to an [`Engagement::Acquired`]
     /// chase of a unit that can walk whose target is alive, passes the weapon filters and is
     /// beyond its reach (not inside the weapon's minimum range). Such a chase
-    /// switches to a candidate of a higher rank at once; otherwise a unit whose weapon against the
+    /// switches to a candidate of a higher rank at once, unless its engagement field gave it a place
+    /// round the held target; otherwise a unit whose weapon against the
     /// target is a melee weapon keeps it (its engagement field chooses its target in the movement
     /// phase), and any other unit switches only on a tick its retarget clock is due
     /// (`CleanroomMemory::retarget_ticks` 0) and only to a candidate whose edge is at least the
@@ -1183,7 +1204,15 @@ impl SimWorld {
         {
             return false;
         }
-        if held.is_some_and(|h| best.rank() > h.rank()) {
+        // A melee unit on its way to a place it was given round the held target keeps it: the field
+        // offered it the places round higher ranks first, and none was left. Only a higher rank it
+        // can strike from where it stands draws it away.
+        let placed = entity.cleanroom.place.is_some_and(|p| p.target == current)
+            && self
+                .entities
+                .get(&best.entity_id)
+                .is_none_or(|candidate| !self.reaches_from_here(entity, arch, candidate));
+        if held.is_some_and(|h| best.rank() > h.rank()) && !placed {
             return false;
         }
         let target_arch = self.catalog.get(target.unit_type_id).ok();

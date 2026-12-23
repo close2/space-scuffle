@@ -26,6 +26,7 @@
 
 use sim_types::{SimScalar, SimVec2};
 
+use super::wall_distance::PointRect;
 use super::{FieldError, FINE_STEPS_PER_CELL};
 use crate::footprint::PlacedFootprint;
 use crate::grid::{GameMap, PlacedStructure};
@@ -381,6 +382,35 @@ impl WallMask {
             .extend(sides().filter(|((ax, ay), (bx, by))| ax != bx && ay != by));
     }
 
+    /// The part of this mask on the points of `rect` (on the lattice), as a mask of its own whose
+    /// first point is the rectangle's: its walls, and every slanted side, in the part's steps.
+    ///
+    /// # Errors
+    /// [`FieldError::LatticeSize`] for a rectangle less than two points wide or high.
+    pub(super) fn window(&self, rect: PointRect) -> Result<Self, FieldError> {
+        let side = |lo: i64, hi: i64| u32::try_from(hi - lo + 1).unwrap_or(0);
+        let lattice = FineLattice::with_points(side(rect.x0, rect.x1), side(rect.y0, rect.y1))?;
+        let mut part = Self::open(lattice);
+        for y in 0..i64::from(lattice.height) {
+            for x in 0..i64::from(lattice.width) {
+                let wall = self
+                    .lattice
+                    .index(rect.x0 + x, rect.y0 + y)
+                    .is_some_and(|index| self.is_wall(index));
+                if let Some(index) = lattice.index(x, y).filter(|_| wall) {
+                    part.set(index);
+                }
+            }
+        }
+        let moved = |(x, y): (i64, i64)| (x - rect.x0, y - rect.y0);
+        part.slants = self
+            .slants
+            .iter()
+            .map(|&(a, b)| (moved(a), moved(b)))
+            .collect();
+        Ok(part)
+    }
+
     /// The slanted sides of the stamped shapes.
     pub(super) fn slants(&self) -> &[Slant] {
         &self.slants
@@ -398,7 +428,7 @@ impl WallMask {
     }
 
     /// Stamps a disc: every point strictly closer than `radius` world units to `centre`. A body
-    /// on Hold Position is stamped this way into its player's belief (plan D-5′ of Amendment 6 (c), CR-§3.1); the
+    /// on Hold Position is stamped this way into the belief of every player that knows it (plan D-5′ of Amendment 6 (c), CR-§3.1); the
     /// caller passes the radius it wants walled (the prototype uses the body radius less
     /// 0.04). A radius of zero or less stamps nothing.
     pub fn stamp_disc(&mut self, centre: SimVec2, radius: SimScalar) {

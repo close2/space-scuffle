@@ -3,10 +3,12 @@
 //!
 //! # Responsibility
 //! A production structure holds one [`RallyRoute`] per rally slot that has a rally, in
-//! `Entity::rallies`. This module owns everything about them:
+//! `Entity::rallies`, from the moment its foundation is laid: completion keeps the routes, and a
+//! cancelled or destroyed foundation takes them with it. This module owns everything about them:
 //! - **Setting them** (`SetRally`, D-3): admitted through the economy dispatcher for every
-//!   recipient that is alive, completed, owned, unloaded and of an archetype that trains units
-//!   (the capability; no identity is named). The command names a slot, or none for the smart
+//!   recipient that is alive, owned, unloaded and of an archetype that trains units (the
+//!   capability; no identity is named), a foundation as much as the finished structure (5.0.14;
+//!   Liquipedia *Rally Point*: a rally may be set while the building is under construction). The command names a slot, or none for the smart
 //!   command, and each recipient writes the slot that takes the target. A rally on the
 //!   recipient itself clears that slot's route.
 //! - **Resolving them** ([`SimWorld::rally_point`], D-5): one function, so the exit order, the
@@ -228,8 +230,8 @@ impl SimWorld {
     /// full route does not take it (B-215). An empty route is set as if without Shift. A target
     /// equal to the recipient itself clears the slot's route, with or without Shift.
     ///
-    /// A capable recipient is an alive, completed, owned and unloaded entity whose archetype
-    /// trains units (S5: every production structure has a rally). Its routes are checked before
+    /// A capable recipient is an alive, owned and unloaded entity whose archetype trains units
+    /// (S5: every production structure has a rally), completed or still a foundation. Its routes are checked before
     /// any recipient is written, so a refusal changes nothing.
     ///
     /// # Errors
@@ -326,14 +328,14 @@ impl SimWorld {
         }))
     }
 
-    /// The rally ability of `id` when it can hold a rally: alive, completed, unloaded, and of
-    /// an archetype that trains units (D-3; S5: every production structure has a rally) or
+    /// The rally ability of `id` when it can hold a rally: alive, unloaded, completed or under
+    /// construction, and of an archetype that trains units (D-3; S5: every production structure has a rally) or
     /// authors a rally of its own (a structure carrier, which catalog validation alone lets do
     /// so without training: plan `2026-12-09-nydus-network` D-5). Ownership is the selection's
     /// check.
     fn rally_ability_of(&self, id: EntityId) -> Option<RallyAbility<'_>> {
         let entity = self.entities.get(&id)?;
-        let capable = entity.is_alive() && entity.is_completed && !entity.is_loaded_in_transport();
+        let capable = entity.is_alive() && !entity.is_loaded_in_transport();
         let arch = self.catalog.get(entity.unit_type_id).ok()?;
         (capable && (!arch.trains_units.is_empty() || arch.rally.is_some()))
             .then(|| RallyAbility::of(arch))

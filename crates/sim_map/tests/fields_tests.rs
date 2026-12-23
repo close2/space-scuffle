@@ -32,7 +32,7 @@ use sim_map::fields::{
     downhill_aim, sphere_trace, BeliefPassability, ComponentLabels, CostField, EscapeSource,
     FieldError, FineLattice, HolderStamp, RadiusClass, Trace, WallDistanceField, WallMask,
     CHAIN_CELLS, CLEARANCE_TOLERANCE, DIAGONAL_CREST_MARGIN, DIAGONAL_STEP_COST,
-    FIELD_WALL_COST_SIXTEENTHS, FIELD_WALL_FADE, STRAIGHT_STEP_COST,
+    FIELD_WALL_COST_SIXTEENTHS, FIELD_WALL_FADE, STRAIGHT_STEP_COST, WALL_DISTANCE_CAP,
 };
 use sim_map::{CellFlags, CliffLevel, GameMap, MapCell, PlacedFootprint, StructureFootprint};
 use sim_types::{EntityId, FootprintShape, SimAngle, SimScalar, SimVec2};
@@ -79,11 +79,13 @@ fn brute_signed(mask: &WallMask) -> Vec<i64> {
     (0..n)
         .map(|p| {
             if mask.is_wall(p) {
-                nearest(p, false).map_or(i64::from(i16::MIN), |d| {
-                    -((16.0 * d).floor() as i64 - 16).max(0)
+                nearest(p, false).map_or(-i64::from(WALL_DISTANCE_CAP), |d| {
+                    -((16.0 * d).floor() as i64 - 16).clamp(0, i64::from(WALL_DISTANCE_CAP))
                 })
             } else {
-                nearest(p, true).map_or(i64::from(i16::MAX), |d| (16.0 * d).floor() as i64)
+                nearest(p, true).map_or(i64::from(WALL_DISTANCE_CAP), |d| {
+                    ((16.0 * d).floor() as i64).min(i64::from(WALL_DISTANCE_CAP))
+                })
             }
         })
         .collect()
@@ -357,6 +359,62 @@ fn a_holder_closes_a_corridor_in_the_belief_only() -> TestResult {
 // ---------------------------------------------------------------------------------------------
 // Radius classes, components, snap
 // ---------------------------------------------------------------------------------------------
+
+/// Buildings with cut corners and holders between lattice points come, move and go, alone and
+/// many at once: the field rebuilt round the changes equals the one built whole, every time.
+#[test]
+fn a_field_rebuilt_round_its_changes_equals_a_whole_build() -> TestResult {
+    let mut map = open_map(48, 40)?;
+    for y in 10..30 {
+        block(&mut map, 24, y)?;
+    }
+    let mut belief = BeliefPassability::new(WallMask::terrain(&map)?);
+    let reach = 200;
+    let mut mask = belief.wall_mask();
+    let mut field = WallDistanceField::build(&mask);
+    // A small generator (Knuth's MMIX constants) is enough to scatter the changes.
+    let mut state = 12_345_u64;
+    let mut draw = |below: u64| {
+        state = state
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        (state >> 33) % below
+    };
+    for step in 0..60_u64 {
+        let before = belief.holders().to_vec();
+        if step % 3 == 0 {
+            let id = EntityId(u32::try_from(draw(6))?);
+            if !belief.forget_structure(id) {
+                let shape = StructureFootprint {
+                    shape: FootprintShape::Box {
+                        half_width_q: 6,
+                        half_height_q: 6,
+                        chamfer_q: 2,
+                    },
+                    ..StructureFootprint::square(3, 3)
+                };
+                let corner = (u32::try_from(1 + draw(43))?, u32::try_from(1 + draw(35))?);
+                belief.reveal_structure(id, PlacedFootprint::new(corner, shape));
+            }
+        } else {
+            let count = if step % 7 == 0 { 30 } else { draw(4) };
+            let holders: Vec<HolderStamp> = (0..count)
+                .map(|id| HolderStamp {
+                    id: EntityId(100 + id as u32),
+                    centre: sixty_fourth(draw(48 * 64).cast_signed(), draw(40 * 64).cast_signed()),
+                    radius: SimScalar::from_raw((16 + draw(60).cast_signed()) << 26),
+                })
+                .collect();
+            belief.set_holders(holders);
+        }
+        let after = belief.wall_mask();
+        field.rebuild_changed((&mask, &before), (&after, belief.holders()), reach)?;
+        mask = after;
+        let whole = WallDistanceField::build_with_holders(&mask, belief.holders(), reach);
+        assert!(field == whole, "step {step}");
+    }
+    Ok(())
+}
 
 /// A 16x9 map split by a wall of blocked cells at column 8, with a gap of `gap` cells from row 4.
 fn gap_map(gap: u32) -> Result<GameMap, Box<dyn std::error::Error>> {
@@ -891,7 +949,7 @@ fn passage_values_match_brute_force_midpoint_distances() -> TestResult {
         };
         for p in 0..n {
             let here = i64::from(field.value(p));
-            if here <= 0 || here == i64::from(i16::MAX) {
+            if here <= 0 || here == i64::from(WALL_DISTANCE_CAP) {
                 continue;
             }
             let (px, py) = lattice.coords(p);
@@ -921,7 +979,7 @@ fn passage_values_match_brute_force_midpoint_distances() -> TestResult {
                     lattice
                         .index(i64::from(px) + x, i64::from(py) + y)
                         .map(|q| i64::from(field.value(q)))
-                        .filter(|&v| v > 0 && v < i64::from(i16::MAX))
+                        .filter(|&v| v > 0 && v < i64::from(WALL_DISTANCE_CAP))
                 };
                 let (Some(there), Some(a), Some(b)) = (value(dx, dy), value(dx, 0), value(0, dy))
                 else {

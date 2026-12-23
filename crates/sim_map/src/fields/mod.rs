@@ -65,7 +65,7 @@ pub use tiles::{TileBounds, TileGrid, TILE_SIDE};
 pub use trace::{sphere_trace, Trace, TRACE_MAX_STEPS, TRACE_MIN_STEP, TRACE_TOLERANCE};
 pub use wall_distance::{
     EscapeDirection, EscapeSource, Projection, WallDistanceField, DIAGONAL_CREST_MARGIN,
-    GRADIENT_PROBE,
+    GRADIENT_PROBE, WALL_DISTANCE_CAP,
 };
 
 use thiserror::Error;

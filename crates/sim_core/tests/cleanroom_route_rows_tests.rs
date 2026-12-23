@@ -119,6 +119,7 @@ fn walk(
                 class,
                 goal,
                 group: None,
+                moving: false,
             },
         )?;
         if answer.snapped {
@@ -269,7 +270,7 @@ fn walk_corpus(kind: LayoutKind, partial: bool) -> Result<Tally, Box<dyn std::er
                     RadiusClasses::from_radii([drawn.radius])?,
                     1,
                     RouteBudget::Unlimited,
-                )?),
+                )),
             };
             let walked = walk(layer, class, drawn.start, drawn.goal, max_ticks, |p| {
                 worst_clearance = worst_clearance.min(exact.clearance(to_f64(p)));
@@ -504,7 +505,7 @@ fn the_exact_fit_passage_beside_a_wall_is_walked_through() -> TestResult {
                 RadiusClasses::from_radii([radius])?,
                 1,
                 RouteBudget::Unlimited,
-            )?;
+            );
             let mut pathfinder = Pathfinder::new(&map);
             for size in 2..=4 {
                 for row in 0..=BESIDE_ENTRANCE - size {
@@ -580,7 +581,7 @@ fn walk_gap(gap: u32, eighths: i32) -> Result<Walked, Box<dyn std::error::Error>
         RadiusClasses::from_radii([radius])?,
         1,
         RouteBudget::Unlimited,
-    )?;
+    );
     // The midline, in eighths of a unit: column 16 is 4 units, a quarter cell is two eighths.
     let mid = 32 + i64::from(gap);
     let eighth = |v: i64| SimScalar::from_raw(v << 29);

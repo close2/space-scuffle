@@ -753,3 +753,53 @@ fn a_holding_healer_heals_in_place_and_never_follows() {
         Some(UnitOrder::HoldPosition)
     ));
 }
+
+/// A flat world cut in two by a wall of rock along x = 30, and a drone, a move and a damaged
+/// friend behind the wall: the friend 4 units from the drone's way north.
+fn walled_repair() -> (SimWorld, EntityId, EntityId) {
+    let mut map = GameMap::new(64, 64, MapCell::default_ground(CliffLevel(0)))
+        .expect("invariant: a flat map");
+    for y in 0..64 {
+        for x in 30..32 {
+            map.cell_mut(x, y).expect("on the map").flags = sim_map::CellFlags::empty();
+        }
+    }
+    let mut w = sim_fixtures::world(map, 11);
+    let drone = spawn(&mut w, "welder_drone", BLUE, 28.0, 10.0);
+    let friend = spawn(&mut w, "welder_drone", BLUE, 34.0, 20.0);
+    set_hp(&mut w, friend, 10.0);
+    (w, drone, friend)
+}
+
+/// A repair ordered on a unit out of every reach ends at the nearest reachable point, and the
+/// order queued behind it runs.
+#[test]
+fn a_cast_on_an_unreachable_target_ends_and_the_queued_move_runs() {
+    let (mut w, drone, friend) = walled_repair();
+    cast(&mut w, &[drone], "Repair", friend);
+    let away = UnitOrder::Move {
+        target: at(10.0, 40.0),
+    };
+    step_with(&mut w, vec![command(BLUE, &[drone], away, true)]);
+    for _ in 0..500 {
+        step(&mut w);
+    }
+    let end = w.entities[&drone].position;
+    assert!((end - at(10.0, 40.0)).length() < SimScalar::ONE, "{end:?}");
+}
+
+/// Auto-Repair picks a damaged friend behind the wall; the attack-move goes on past it.
+#[test]
+fn auto_repair_of_an_unreachable_friend_does_not_strand_an_attack_mover() {
+    let (mut w, drone, _) = walled_repair();
+    switch(&mut w, drone, "Repair", true);
+    let past = UnitOrder::AttackMove {
+        target: at(28.0, 50.0),
+    };
+    step_with(&mut w, vec![command(BLUE, &[drone], past, false)]);
+    for _ in 0..750 {
+        step(&mut w);
+    }
+    let end = w.entities[&drone].position;
+    assert!((end - at(28.0, 50.0)).length() < SimScalar::ONE, "{end:?}");
+}

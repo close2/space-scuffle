@@ -1068,10 +1068,9 @@ fn capable(
         // A merge goes to every selected unit that merges (plan
         // `2026-12-15-hellbat-archon-battlecruiser` D-5); the pairing is the simulation's.
         UnitOrder::Merge { .. } => archetype.capabilities.merge.is_some(),
-        // The simulation's rule (`SimWorld::rally_ability_of`): a completed structure that
-        // trains units (plan `2026-11-23-production-queue` D-3) or authors a rally (plan
-        // `2026-12-09-nydus-network` D-5) has one; completion is `can_receive_order`'s check. A
-        // named slot needs that slot (plan `2026-11-25-rallies` D-8): its authored slots, or
+        // The simulation's rule (`SimWorld::rally_ability_of`): a structure, finished or under
+        // construction, that trains units (plan `2026-11-23-production-queue` D-3) or authors a
+        // rally (plan `2026-12-09-nydus-network` D-5) has one. A named slot needs that slot (plan `2026-11-25-rallies` D-8): its authored slots, or
         // the default ability's one slot when it authors none.
         UnitOrder::SetRally { slot, .. } => {
             (!archetype.trains_units.is_empty() || archetype.rally.is_some())
@@ -1109,14 +1108,18 @@ fn capable(
     }
 }
 
-/// Whether `entity` is in play to hear `order`. Only cancelling reaches an unfinished foundation,
-/// and no order reaches a hidden unit: one carried in a transport, inside a structure while it
+/// Whether `entity` is in play to hear `order`. Only cancelling and setting a rally reach an
+/// unfinished foundation, and no order reaches a hidden unit: one carried in a transport, inside a structure while it
 /// gathers (plan `2026-11-24-hidden-harvesters` D-10, Q0108's default (a)) or inside the
 /// foundation it became (plan `2026-12-10-faction-construction` D-11).
 fn can_receive_order(entity: &Entity, order: &UnitOrder) -> bool {
     entity.is_alive()
         && !entity.is_hidden()
-        && (entity.is_completed || matches!(order, UnitOrder::CancelConstruction))
+        && (entity.is_completed
+            || matches!(
+                order,
+                UnitOrder::CancelConstruction | UnitOrder::SetRally { .. }
+            ))
 }
 
 /// Whether `entity` can carry out `order`. `subject` comes from [`order_subject`].

@@ -333,7 +333,6 @@ fn melee_swarm_surrounds_a_single_enemy() -> TestResult {
 }
 
 #[test]
-#[ignore = "not the movement's behaviour yet: 19 of the 24 come into their firing band, not 20"]
 fn ranged_army_blooms_into_concave_without_shoving_front_firing_rank() -> TestResult {
     let mut world = flat_world(56, 0x503_0225)?;
     let ranged = find_ground_ranged(&world)?;
