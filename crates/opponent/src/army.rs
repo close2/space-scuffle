@@ -14,6 +14,8 @@
 //! - A wave that turned back from a stronger enemy does not leave again before it outweighs what
 //!   it met, or the script's patience is out. A mined-out player's army leaves at once and does not
 //!   turn back, so two of them never wait for each other.
+//! - While the countdown to a draw runs, everyone who can fight is out: only the fall of a
+//!   structure, income or production ends it, so nobody waits, turns back or stays to defend.
 
 use crate::building::{morph, produce};
 use crate::economy::base_nodes;
@@ -26,7 +28,10 @@ use crate::turn::Turn;
 use crate::wave::{Wave, NEAR};
 use rand::Rng;
 use rand_chacha::ChaCha8Rng;
-use sim_types::{EntityId, ResourceKind, SeenUnitView, SimScalar, SimVec2, Supply, UnitOrder};
+use sim_core::UnitArchetype;
+use sim_types::{
+    EntityId, MoverType, ResourceKind, SeenUnitView, SimScalar, SimVec2, Supply, UnitOrder,
+};
 use std::collections::BTreeSet;
 
 /// How far from a base's centre the army gathers, world units.
@@ -121,12 +126,17 @@ impl Army {
         let (raiders, strays) = answerable(turn.sight, &fighters, threats);
         self.pressed = !raiders.is_empty();
 
-        self.recall(turn, &fighters, &raiders);
+        let is_stalling = turn.sight.is_stalling();
+        if is_stalling {
+            self.outmatched_since = None;
+        } else {
+            self.recall(turn, &fighters, &raiders);
+        }
         let is_final = is_mined_out(turn);
-        if !is_final {
+        if !is_final && !is_stalling {
             self.turn_back(turn, strategy, &fighters, rally);
         }
-        if !self.pressed {
+        if !self.pressed || is_stalling {
             self.send_wave(turn, strategy, &fighters, rally, is_final, rng);
         }
         self.hold_home(
@@ -260,7 +270,7 @@ impl Army {
     }
 
     /// Adds the units gathered at home to the wave once they are enough, or patience is out, or
-    /// the army `is_final`.
+    /// the army `is_final`. While the match stalls everyone at home leaves at once.
     fn send_wave(
         &mut self,
         turn: &Turn<'_, '_>,
@@ -271,7 +281,8 @@ impl Army {
         rng: &mut ChaCha8Rng,
     ) {
         let mut gathered = self.at_home(fighters);
-        gathered.retain(|fighter| fighter.position.distance(rally) <= NEAR + NEAR);
+        let is_stalling = turn.sight.is_stalling();
+        gathered.retain(|fighter| is_stalling || fighter.position.distance(rally) <= NEAR + NEAR);
         let strength = strength_of(&gathered);
         let now = turn.sight.view.tick.0;
         let status = &turn.sight.view.status;
@@ -286,7 +297,8 @@ impl Army {
             .max(self.feared.min(Supply::whole(strategy.attack.largest_wave)));
         let enough = strength >= needed || !patient || full || last;
         let early = now < strategy.first_wave_tick;
-        if strength < Supply::whole(LEAST_WAVE) || !enough || early {
+        let waits = strength < Supply::whole(LEAST_WAVE) || !enough || early;
+        if gathered.is_empty() || (waits && !is_stalling) {
             return;
         }
         self.wave.join(&gathered, fighters);
@@ -356,14 +368,19 @@ fn wave_size(strategy: &Strategy, waves: u32, rng: &mut ChaCha8Rng) -> Supply {
 }
 
 /// Whether only the workers are left to end the match: no fighter stands, nothing is being made
-/// after this decision's purchases, and every mineral node near a hall is spent. Call it after the
-/// purchases.
+/// after this decision's purchases, and every mineral node near a hall is spent. While the match
+/// stalls, a fighter that cannot hit a structure does not count. Call it after the purchases.
 pub(crate) fn is_last_stand(turn: &Turn<'_, '_>) -> bool {
+    let is_stalling = turn.sight.is_stalling();
+    let can_raze = |kind: &UnitArchetype| {
+        let weapon = kind.stance_weapon_against(None, MoverType::Ground);
+        !is_stalling || weapon.is_some()
+    };
     is_mined_out(turn)
         && !turn
             .sight
             .own()
-            .any(|(unit, archetype)| unit.completed && is_fighter(archetype))
+            .any(|(unit, archetype)| unit.completed && is_fighter(archetype) && can_raze(archetype))
 }
 
 /// Whether the army can grow no further: nothing is being made after this decision's purchases and

@@ -18,34 +18,42 @@
 //!    field's goal). A unit outside its field's reach asks for an **extension**: its tile is
 //!    joined to the corridor by at most [`EXTENSION_ATTACH_STEPS`] tile steps, else a channel is
 //!    searched from the goal to it, else the tiles around it are added.
-//! 4. **Not ready.** A field that is not built yet makes the unit steer straight at its goal.
+//!    Until then a unit within a world unit of the corridor follows it from there.
+//! 4. **Not ready.** A field that is not built yet makes the unit steer straight at its goal,
+//!    unless another can stand in for it: the finished field to the same goal from before a belief
+//!    change that did not touch its corridor, or, for a goal that moves ([`RouteQuery::moving`]),
+//!    the finished field of a goal near it.
 //!
 //! All coarse work (graph repair jobs, channel searches, extensions, field slices) runs in
 //! [`RouteLayer::tick`], before any unit asks, from one budget per tick counted in **lattice
 //! points expanded**, never time ([`RouteBudget`]); a query only reads what earlier ticks built
 //! and queues requests. A belief change ([`RouteLayer::update_belief`]) relabels the dirty tiles
-//! at once (Amendment 7), queues the graph's dirty tiles as repair jobs and drops the player's
-//! fields (their key holds the old version).
+//! at once (Amendment 7), queues the graph's dirty tiles as repair jobs and starts the player's
+//! fields anew (their key holds the old version).
 //!
 //! # How it fits
 //! The pure field layer is `sim_map::fields`; this module is the per-player state and the query.
-//! It reads no `SimWorld`: until layer 2 (WP-C7) and the tick integration (WP-C5) exist, the
-//! pipeline's route arm in [`super::layers`] stays a stub and tests drive this module directly.
+//! It reads no `SimWorld`: the tick entry ([`super::tick`]) feeds the beliefs and asks.
 //!
 //! # Invariants
 //! - Integer only; every collection is a `Vec` or a `BTreeMap`/`BTreeSet`. Work runs in a fixed
-//!   order: graph jobs (player, class, queue order), then fields in request order; requests
-//!   are appended in the order units ask (id order in the tick).
+//!   order: each player's share in turn, a different player first each tick, the graph jobs its
+//!   queued fields need and then those fields in request order; requests are appended in the
+//!   order units ask (id order in the tick).
+//! - A field nobody asks for is dropped after a while, so the fields kept are bounded by the
+//!   goals of units on the way.
 //! - [`RouteLayer::tick`] never expands more points than the budget (it returns
 //!   [`RouteError::BudgetExceeded`] if it ever would; tested).
-//! - A cached field is only used for the belief version in its key.
+//! - A field is built on the belief version in its key; it outlives a change of the belief only
+//!   where the change touches none of its corridor's tiles.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use sim_map::fields::{
     downhill_aim, sphere_trace, BeliefPassability, CorridorFieldBuilder, CostField, FieldError,
-    FineLattice, HolderStamp, PortalGraph, RadiusClass, RadiusClasses, TileComponents, Trace,
-    WallDistanceField, WallMask, CHAIN_CELLS, FIELD_WALL_FADE, TILE_SIDE,
+    FineLattice, GraphWork, HolderStamp, PortalGraph, RadiusClass, RadiusClasses, TileComponents,
+    Trace, WallDistanceField, WallMask, CHAIN_CELLS, FIELD_WALL_FADE, STRAIGHT_STEP_COST,
+    TILE_SIDE, WALL_DISTANCE_CAP,
 };
 use sim_types::{SimScalar, SimVec2};
 use thiserror::Error;
@@ -64,6 +72,22 @@ pub const ROUTE_BUDGET_POINTS: u64 = 8192;
 /// Tile steps an extension may walk to join a stray unit's tile to its corridor (prototype
 /// `extAttach` 4; P-1 Change 1: 12.8 % → 7.7 % of a whole-map field per order).
 pub const EXTENSION_ATTACH_STEPS: u32 = 4;
+
+/// A field still in the queue that no unit asked for in this many ticks is dropped: its unit got a
+/// clear line, another order or a nearer goal, and the budget belongs to those that wait.
+pub const QUEUED_FIELD_IDLE_TICKS: u64 = 8;
+
+/// A finished field that no unit asked for in this many ticks (5 s) is dropped.
+pub const READY_FIELD_IDLE_TICKS: u64 = 125;
+
+/// A moving goal keeps the field of a goal within an eighth of the unit's distance to it, and
+/// within half a world unit at least: from far away the two routes are the same but for their end,
+/// so the nearer the unit comes the closer the field it follows ends to its target.
+const MOVING_GOAL_NEAR: SimScalar = SimScalar::HALF;
+
+/// How far from a moving goal a field may end, world units, that a unit follows only until the
+/// field of the goal itself is built.
+const MOVING_GOAL_STAND_IN: SimScalar = SimScalar::from_i32(8);
 
 /// Lattice steps around a unit searched for a passable start point (the prototype's ±2 cells).
 pub const START_SEARCH_REACH: u32 = 2;
@@ -121,6 +145,10 @@ pub struct RouteQuery<'a> {
     pub goal: SimVec2,
     /// The group goal whose field the unit follows, if it moves with a group.
     pub group: Option<GroupGoal<'a>>,
+    /// Whether the goal is a unit that may move (a target pursued, followed or cast on): the query
+    /// then follows the field of a goal near it instead of starting one per lattice point the
+    /// target passes.
+    pub moving: bool,
 }
 
 /// How an answer was found.
@@ -249,23 +277,34 @@ struct PlayerRoutes {
     snaps: BTreeMap<(RadiusClass, u32, u32), u32>,
 }
 
+/// What applying a belief change did ([`PlayerRoutes::follow_belief`]).
+#[derive(Debug, Clone)]
+struct Followed {
+    /// Lattice points the relabelling visited.
+    label_visits: u64,
+    /// The dirty tiles of each radius class, for the fields ([`RouteLayer::restart_fields`]).
+    dirty_by_class: Vec<Vec<u32>>,
+}
+
 impl PlayerRoutes {
     /// Brings walls, labels and graph up to the belief, which has changed since they were built
     /// with `old_holders`: walls rebuilt, dirty tiles relabelled at once, the graph's dirty tiles
-    /// queued for repair, the snaps dropped. Returns the label visits.
+    /// queued for repair, the snaps dropped.
     fn follow_belief(
         &mut self,
         old_holders: &[HolderStamp],
         radius_classes: &RadiusClasses,
-    ) -> Result<u64, RouteError> {
+    ) -> Result<Followed, RouteError> {
         let mask = self.belief.wall_mask();
-        let walls = WallDistanceField::build_with_holders(
-            &mask,
-            self.belief.holders(),
+        self.walls.rebuild_changed(
+            (&self.mask, old_holders),
+            (&mask, self.belief.holders()),
             holder_reach(radius_classes),
-        );
+        )?;
+        let walls = &self.walls;
         let moved = changed_holders(old_holders, self.belief.holders());
         let mut label_visits = 0;
+        let mut dirty_by_class = Vec::with_capacity(self.classes.len());
         for routes in &mut self.classes {
             let grid = routes.components.grid();
             let clearance = routes.components.class().clearance();
@@ -277,15 +316,18 @@ impl PlayerRoutes {
                 Ok(dirty)
             };
             let dirty = dirty_near(pad_steps(clearance + DIRTY_SLACK))?;
-            label_visits += routes.components.relabel(&walls, &dirty).point_visits;
+            label_visits += routes.components.relabel(walls, &dirty).point_visits;
             let dirty = dirty_near(pad_steps(clearance + FIELD_WALL_FADE + DIRTY_SLACK))?;
-            routes.graph.repair(&walls, &dirty);
+            routes.graph.repair(walls, &dirty);
+            dirty_by_class.push(dirty);
         }
         self.mask = mask;
-        self.walls = walls;
         self.built_version = self.belief.version();
         self.snaps.clear();
-        Ok(label_visits)
+        Ok(Followed {
+            label_visits,
+            dirty_by_class,
+        })
     }
 }
 
@@ -301,27 +343,44 @@ enum FieldState {
 #[derive(Debug, Clone)]
 struct FieldEntry {
     state: FieldState,
+    /// The points the channel search leads to: the unit that asked for the field and its group's
+    /// members where they stood then. Empty in a field started anew by a belief change until a
+    /// unit asks again, which tells where they stand now; it is searched for from then on.
     targets: Vec<u32>,
     pending: Vec<u32>,
     tried: BTreeSet<u32>,
+    /// The layer's tick of the last query that wanted this field.
+    asked: u64,
+    /// The finished field to the same goal from before the last belief change, which touched none
+    /// of its corridor: units follow it until this one is built.
+    stand_in: Option<Box<CorridorFieldBuilder>>,
 }
 
 impl FieldEntry {
-    /// A field waiting for its channel search; the targets are the requesting unit's start
-    /// point and the group members' points, in the order `members` visits them.
-    fn new(
-        start: u32,
-        members: impl FnOnce(&mut dyn FnMut(SimVec2)),
-        lattice: FineLattice,
-    ) -> Self {
-        let mut targets = vec![start];
-        members(&mut |m| targets.push(lattice.nearest_point(m)));
+    /// A field waiting for its channel search to `targets`.
+    const fn new(targets: Vec<u32>, asked: u64) -> Self {
         Self {
             state: FieldState::Search,
             targets,
             pending: Vec::new(),
             tried: BTreeSet::new(),
+            asked,
+            stand_in: None,
         }
+    }
+
+    /// This field started anew after a belief change that dirtied the tiles `dirty`, with its
+    /// finished build as the stand-in; `None` when it has none or the change touched its corridor.
+    fn restarted(self, dirty: &[u32]) -> Option<Self> {
+        let finished = match self.state {
+            FieldState::Build(builder) if builder.is_ready() => Some(builder),
+            _ => self.stand_in,
+        };
+        let stand_in = finished.filter(|b| dirty.iter().all(|&tile| !b.contains_tile(tile)))?;
+        Some(Self {
+            stand_in: Some(stand_in),
+            ..Self::new(Vec::new(), self.asked)
+        })
     }
 
     fn ready(&self) -> Option<&CorridorFieldBuilder> {
@@ -357,34 +416,57 @@ pub struct RouteLayer {
     // that belief.
     // Trade-off: One more copy of a player's routes until its first belief change; a wrong guess
     // costs only the work spent on it.
-    foreseen: BTreeMap<u8, (PlayerRoutes, u64)>,
+    foreseen: BTreeMap<u8, (PlayerRoutes, Followed)>,
     budget: RouteBudget,
     fields: BTreeMap<FieldKey, FieldEntry>,
     queue: Vec<FieldKey>,
     work_per_goal: BTreeMap<(u8, RadiusClass, u32), u64>,
     stats: RouteStats,
     last_tick: u64,
+    /// Calls of [`Self::tick`] so far.
+    clock: u64,
 }
 
 impl RouteLayer {
     /// Builds the layer for `players` player slots on `terrain` (each player's belief starts
     /// as the terrain alone) and the radius classes `classes`: walls, labels and the portal
     /// graph of every class, all at once (map load).
-    ///
-    /// # Errors
-    /// [`RouteError::Field`] if a field cannot be built.
+    #[must_use]
     pub fn new(
         terrain: &WallMask,
         classes: RadiusClasses,
         players: u8,
         budget: RouteBudget,
-    ) -> Result<Self, RouteError> {
+    ) -> Self {
+        Self::with_graphs(terrain, classes, players, budget, PortalGraph::build)
+    }
+
+    /// [`Self::new`] with the graphs' costs left to the budget of the next [`Self::tick`]s: a
+    /// layer first needed while a match runs. Until a player's graph is done its units walk
+    /// straight, as they do while a field is built.
+    #[must_use]
+    pub fn deferred(
+        terrain: &WallMask,
+        classes: RadiusClasses,
+        players: u8,
+        budget: RouteBudget,
+    ) -> Self {
+        Self::with_graphs(terrain, classes, players, budget, PortalGraph::start)
+    }
+
+    fn with_graphs(
+        terrain: &WallMask,
+        classes: RadiusClasses,
+        players: u8,
+        budget: RouteBudget,
+        graph_of: fn(&WallDistanceField, RadiusClass) -> (PortalGraph, GraphWork),
+    ) -> Self {
         let walls = WallDistanceField::build(terrain);
         let mut stats = RouteStats::default();
         let mut class_routes = Vec::new();
         for &class in classes.as_slice() {
             let (components, label_work) = TileComponents::build(&walls, class);
-            let (graph, graph_work) = PortalGraph::build(&walls, class);
+            let (graph, graph_work) = graph_of(&walls, class);
             stats.label_visits += label_work.point_visits;
             stats.load_points += graph_work.expanded;
             class_routes.push(ClassRoutes { components, graph });
@@ -397,7 +479,7 @@ impl RouteLayer {
             classes: class_routes,
             snaps: BTreeMap::new(),
         };
-        Ok(Self {
+        Self {
             classes,
             players: vec![pristine.clone(); usize::from(players)],
             pristine,
@@ -409,7 +491,8 @@ impl RouteLayer {
             work_per_goal: BTreeMap::new(),
             stats,
             last_tick: 0,
-        })
+            clock: 0,
+        }
     }
 
     /// Adds a slot on the terrain alone for every player up to `players` the layer has none for:
@@ -452,6 +535,12 @@ impl RouteLayer {
     #[must_use]
     pub const fn last_tick_points(&self) -> u64 {
         self.last_tick
+    }
+
+    /// The cost fields held now, finished or not, of every player.
+    #[must_use]
+    pub fn field_count(&self) -> usize {
+        self.fields.len()
     }
 
     /// The radius classes.
@@ -571,15 +660,17 @@ impl RouteLayer {
         let mut routes = state.clone();
         change(&mut routes.belief);
         if routes.belief.version() != routes.built_version {
-            let visits = routes.follow_belief(&[], &self.classes)?;
-            self.foreseen.insert(player, (routes, visits));
+            let followed = routes.follow_belief(&[], &self.classes)?;
+            self.foreseen.insert(player, (routes, followed));
         }
         Ok(())
     }
 
     /// Changes the player's belief through `change` (reveal or forget structures, set holders)
     /// and, if its version moved, applies the change: walls rebuilt, dirty tiles relabelled at
-    /// once, the graph's dirty tiles queued for repair, the player's fields and snaps dropped.
+    /// once, the graph's dirty tiles queued for repair, the player's snaps dropped and its fields
+    /// started anew. A field whose corridor the change does not touch stands in until its
+    /// successor is built, so a change elsewhere on the map stops nobody.
     ///
     /// # Errors
     /// [`RouteError::UnknownPlayer`] or a field error.
@@ -599,18 +690,44 @@ impl RouteLayer {
             return Ok(result);
         }
         // Any change discards the foresight, so one taken over started from this very state.
-        let foreseen = self.foreseen.remove(&player);
-        self.stats.label_visits += match foreseen {
-            Some((routes, visits)) if routes.belief == state.belief => {
+        let followed = match self.foreseen.remove(&player) {
+            Some((routes, followed)) if routes.belief == state.belief => {
                 *state = routes;
-                visits
+                followed
             }
             _ => state.follow_belief(&old_holders, &self.classes)?,
         };
-        self.fields.retain(|key, _| key.player != player);
-        self.queue.retain(|key| key.player != player);
+        let version = state.built_version;
+        self.stats.label_visits += followed.label_visits;
         self.stats.belief_changes += 1;
+        self.restart_fields(player, version, &followed.dirty_by_class)?;
         Ok(result)
+    }
+
+    /// Starts the player's fields anew for belief `version` ([`FieldEntry::restarted`]), given the
+    /// dirty tiles of each radius class, and drops those the change touched.
+    fn restart_fields(
+        &mut self,
+        player: u8,
+        version: u64,
+        dirty: &[Vec<u32>],
+    ) -> Result<(), RouteError> {
+        self.queue.retain(|key| key.player != player);
+        let (old, kept) = std::mem::take(&mut self.fields)
+            .into_iter()
+            .partition(|(key, _)| key.player == player);
+        self.fields = kept;
+        let old: BTreeMap<FieldKey, FieldEntry> = old;
+        for (key, entry) in old {
+            let ci = self.class_index(key.class)?;
+            let wanted = entry.asked + QUEUED_FIELD_IDLE_TICKS >= self.clock;
+            let entry = entry.restarted(dirty.get(ci).map_or(&[], Vec::as_slice));
+            if let Some(entry) = entry.filter(|_| wanted) {
+                let key = FieldKey { version, ..key };
+                self.fields.insert(key, entry);
+            }
+        }
+        Ok(())
     }
 
     /// Answers one route query (module documentation) and queues the field or extension it
@@ -702,83 +819,121 @@ impl RouteLayer {
             Some(group) => snap_into(labels, snaps, component, group.goal),
             None => goal_point,
         };
-        let version = state.belief.version();
         let key = FieldKey {
             player,
-            version,
+            version: state.belief.version(),
             class: query.class,
             goal: field_goal,
         };
-        let entry = self.fields.entry(key).or_insert_with(|| {
+        Ok(self.follow_field(key, start, query, straight, members))
+    }
+
+    /// The way of the unit of `query`, whose lattice point is `start`, on the field of `key`, which
+    /// is asked for if it is missing or does not reach the unit; `straight` is its answer as the
+    /// crow flies, given (as [`RouteMode::NotReady`]) when no field serves it yet.
+    fn follow_field(
+        &mut self,
+        mut key: FieldKey,
+        start: u32,
+        query: &RouteQuery<'_>,
+        straight: RouteAnswer,
+        members: impl FnOnce(&mut dyn FnMut(SimVec2)),
+    ) -> RouteAnswer {
+        let not_ready = RouteAnswer {
+            mode: RouteMode::NotReady,
+            ..straight
+        };
+        let Some(state) = self.players.get(usize::from(key.player)) else {
+            return not_ready;
+        };
+        let lattice = state.walls.lattice();
+        if query.moving && straight.remaining > SimScalar::ONE {
+            let near = MOVING_GOAL_NEAR.max(SimScalar::from_raw(straight.remaining.raw() / 8));
+            let found = nearest_field(&self.fields, lattice, key, near, |_| true);
+            key.goal = found.unwrap_or(key.goal);
+        }
+        let clock = self.clock;
+        let entry = self
+            .fields
+            .entry(key)
+            .or_insert_with(|| FieldEntry::new(Vec::new(), clock));
+        entry.asked = clock;
+        if entry.targets.is_empty() {
+            entry.targets.push(start);
+            members(&mut |m| entry.targets.push(lattice.nearest_point(m)));
             self.stats.fields_started += 1;
             self.queue.push(key);
-            FieldEntry::new(start, members, lattice)
+        }
+        let follow =
+            |builder: &CorridorFieldBuilder| along_field(builder, state, start, query, straight);
+        let ready = entry.ready().map(|builder| {
+            let covered = builder.field().remaining(start).is_some();
+            (follow(builder), covered)
         });
-        if let Some(builder) = entry.ready() {
-            if let Some(remaining) = builder.field().remaining(start) {
-                let aim = downhill_aim(
-                    builder.field(),
-                    &state.walls,
-                    start,
-                    query.position,
-                    clearance,
-                    CHAIN_CELLS,
-                );
-                let target = if aim.visible {
-                    aim.aim
-                } else {
-                    state.walls.passage_position(start, clearance)
-                };
-                return Ok(RouteAnswer {
-                    direction: (target - query.position).normalize_or_zero(),
-                    remaining: remaining.max(distance),
-                    goal,
-                    snapped,
-                    mode: RouteMode::Field,
-                    toward: target,
-                });
+        let answer = match ready {
+            Some((answer, covered)) => {
+                if !covered && !entry.tried.contains(&start) && !entry.pending.contains(&start) {
+                    entry.pending.push(start);
+                    if !self.queue.contains(&key) {
+                        self.queue.push(key);
+                    }
+                }
+                answer
             }
-            if !entry.tried.contains(&start) && !entry.pending.contains(&start) {
-                entry.pending.push(start);
-                if !self.queue.contains(&key) {
-                    self.queue.push(key);
+            None => entry.stand_in.as_deref().and_then(follow),
+        };
+        if let Some(answer) = answer {
+            return answer;
+        }
+        if query.moving {
+            let covers = |entry: &FieldEntry| {
+                let field = entry.ready().map(CorridorFieldBuilder::field);
+                field.is_some_and(|field| field.remaining(start).is_some())
+            };
+            let other = nearest_field(&self.fields, lattice, key, MOVING_GOAL_STAND_IN, covers)
+                .and_then(|goal| self.fields.get_mut(&FieldKey { goal, ..key }));
+            if let Some(entry) = other {
+                entry.asked = clock;
+                if let Some(answer) = entry.ready().and_then(follow) {
+                    return answer;
                 }
             }
         }
         self.stats.not_ready += 1;
-        Ok(RouteAnswer {
-            mode: RouteMode::NotReady,
-            ..straight
-        })
+        not_ready
     }
 
-    /// Runs this tick's route work from the budget: graph repair jobs, then every queued field
-    /// in request order (its channel search, its extensions, a slice of its build). Returns the
-    /// points expanded.
+    /// Runs this tick's route work from the budget and returns the points expanded. Every player
+    /// has the same share of it, and what one does not need goes to the others, a different
+    /// player first each tick: no player's orders or belief changes hold up another's routes. A
+    /// player's share repairs the graphs its queued fields need, then runs those fields in request
+    /// order (channel search, extensions, a slice of the build); what is left over repairs the
+    /// other graphs.
     ///
     /// # Errors
     /// A field error, or [`RouteError::BudgetExceeded`] if the budget were ever overrun.
     pub fn tick(&mut self) -> Result<u64, RouteError> {
+        self.clock += 1;
+        self.drop_idle_fields();
         let budget = match self.budget {
             RouteBudget::PointsPerTick(points) => points,
             RouteBudget::Unlimited => u64::MAX,
         };
         let mut left = budget;
-        for state in &mut self.players {
-            for routes in &mut state.classes {
-                while !routes.graph.is_clean() && left >= TILE_POINTS {
-                    let Some(points) = routes.graph.run_job(&state.walls) else {
-                        break;
-                    };
-                    left -= u64::from(points);
-                    self.stats.maintenance_points += u64::from(points);
-                }
+        let players = u64::try_from(self.players.len()).unwrap_or(1).max(1);
+        let share = budget / players;
+        for allowance in [share, u64::MAX] {
+            for turn in 0..players {
+                let slot = usize::try_from((self.clock + turn) % players).unwrap_or(0);
+                let mine = allowance.min(left);
+                let mut open = mine;
+                self.tick_player(slot, &mut open)?;
+                left -= mine - open;
             }
         }
-        let queue = self.queue.clone();
-        for key in queue {
-            if !self.tick_field(key, &mut left)? {
-                break;
+        for slot in 0..self.players.len() {
+            for ci in 0..self.classes.as_slice().len() {
+                self.repair_graph(slot, ci, &mut left);
             }
         }
         let fields = &self.fields;
@@ -791,6 +946,61 @@ impl RouteLayer {
         self.stats.worst_tick = self.stats.worst_tick.max(used);
         self.last_tick = used;
         Ok(used)
+    }
+
+    /// Drops the fields no unit asked for lately ([`QUEUED_FIELD_IDLE_TICKS`],
+    /// [`READY_FIELD_IDLE_TICKS`]) with their work counts: each holds arrays over the whole
+    /// lattice, and a queued one stands before those that are wanted.
+    fn drop_idle_fields(&mut self) {
+        let clock = self.clock;
+        let work = &mut self.work_per_goal;
+        self.fields.retain(|key, entry| {
+            let patience = if entry.ready().is_some() {
+                READY_FIELD_IDLE_TICKS
+            } else {
+                QUEUED_FIELD_IDLE_TICKS
+            };
+            let wanted = entry.asked + patience >= clock;
+            if !wanted {
+                work.remove(&(key.player, key.class, key.goal));
+            }
+            wanted
+        });
+        let fields = &self.fields;
+        self.queue.retain(|key| fields.contains_key(key));
+    }
+
+    /// One player's part of [`Self::tick`], from `left` points.
+    fn tick_player(&mut self, slot: usize, left: &mut u64) -> Result<(), RouteError> {
+        let mine = |key: &&FieldKey| usize::from(key.player) == slot;
+        let queue: Vec<FieldKey> = self.queue.iter().filter(mine).copied().collect();
+        for key in &queue {
+            let ci = self.class_index(key.class)?;
+            self.repair_graph(slot, ci, left);
+        }
+        for key in queue {
+            if !self.tick_field(key, left)? {
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    /// Runs the pending repair jobs of one player's graph of class index `ci` from `left` points.
+    fn repair_graph(&mut self, slot: usize, ci: usize, left: &mut u64) {
+        let Some(state) = self.players.get_mut(slot) else {
+            return;
+        };
+        let Some(routes) = state.classes.get_mut(ci) else {
+            return;
+        };
+        while !routes.graph.is_clean() && *left >= TILE_POINTS {
+            let Some(points) = routes.graph.run_job(&state.walls) else {
+                break;
+            };
+            *left -= u64::from(points);
+            self.stats.maintenance_points += u64::from(points);
+        }
     }
 
     /// One queued field's share of the tick; returns `false` when the budget is spent.
@@ -853,7 +1063,107 @@ impl RouteLayer {
             *work += points;
             self.stats.field_points += points;
         }
+        if builder.is_ready() {
+            entry.stand_in = None;
+        }
         Ok(true)
+    }
+}
+
+/// The answer of the unit of `query` at lattice point `start` following `builder`'s field on its
+/// player's walls, or `None` where the field reaches no point near it ([`covered_near`]). The goal
+/// and the distance as the crow flies are those of `straight`.
+fn along_field(
+    builder: &CorridorFieldBuilder,
+    state: &PlayerRoutes,
+    start: u32,
+    query: &RouteQuery<'_>,
+    straight: RouteAnswer,
+) -> Option<RouteAnswer> {
+    let field = builder.field();
+    let clearance = query.class.clearance();
+    let clear = |point: u32| {
+        let at = field.lattice().position(point);
+        sphere_trace(&state.walls, query.position, at, clearance) == Trace::Clear
+    };
+    let on = covered_near(field, start, clear)?;
+    let left = field.remaining(on)?;
+    let toward = field_aim(field, &state.walls, on, query.position, clearance);
+    Some(RouteAnswer {
+        direction: (toward - query.position).normalize_or_zero(),
+        remaining: left.max(straight.remaining),
+        mode: RouteMode::Field,
+        toward,
+        ..straight
+    })
+}
+
+/// The goal of the field of `key`'s player, belief version and class that ends nearest to
+/// `key.goal`, within `reach` world units of it, among those `usable` admits; the lower lattice
+/// point on a tie.
+fn nearest_field(
+    fields: &BTreeMap<FieldKey, FieldEntry>,
+    lattice: FineLattice,
+    key: FieldKey,
+    reach: SimScalar,
+    usable: impl Fn(&FieldEntry) -> bool,
+) -> Option<u32> {
+    let at = lattice.position(key.goal);
+    let of_key = FieldKey { goal: 0, ..key }..=FieldKey {
+        goal: u32::MAX,
+        ..key
+    };
+    fields
+        .range(of_key)
+        .map(|(k, entry)| (length(lattice.position(k.goal) - at), k.goal, entry))
+        .filter(|&(distance, _, entry)| distance <= reach && usable(entry))
+        .map(|(distance, goal, _)| (distance, goal))
+        .min()
+        .map(|(_, goal)| goal)
+}
+
+/// How far beside its lattice point a unit off its corridor looks for one the field covers,
+/// lattice steps: a world unit.
+const CORRIDOR_EDGE_REACH: i64 = 4;
+
+/// The point from which a unit whose lattice point is `start` follows `field`: `start` itself, or
+/// for a unit that a crowd or a bend took a step off the corridor the covered point near it, in a
+/// clear line, with the shortest way to the goal through it (the lower index on a tie). Such a unit walks on along
+/// the corridor while the field is extended to it, instead of straight at the goal for a tick.
+fn covered_near(field: &CostField, start: u32, clear: impl Fn(u32) -> bool) -> Option<u32> {
+    if field.cost(start).is_some() {
+        return Some(start);
+    }
+    let lattice = field.lattice();
+    let (x, y) = lattice.coords(start);
+    let reach = -CORRIDOR_EDGE_REACH..=CORRIDOR_EDGE_REACH;
+    reach
+        .clone()
+        .flat_map(|dy| reach.clone().map(move |dx| (dx, dy)))
+        .filter_map(|(dx, dy)| {
+            let point = lattice.index(i64::from(x) + dx, i64::from(y) + dy)?;
+            let steps = u32::try_from(dx.abs().max(dy.abs())).unwrap_or(0);
+            let cost = field.cost(point)? + STRAIGHT_STEP_COST * steps;
+            clear(point).then_some((cost, point))
+        })
+        .min()
+        .map(|(_, point)| point)
+}
+
+/// The point a unit at `position`, whose lattice point is `start`, walks toward on `field`: the
+/// farthest chain point in sight, else the middle of the passage at its own point.
+fn field_aim(
+    field: &CostField,
+    walls: &WallDistanceField,
+    start: u32,
+    position: SimVec2,
+    clearance: i32,
+) -> SimVec2 {
+    let aim = downhill_aim(field, walls, start, position, clearance, CHAIN_CELLS);
+    if aim.visible {
+        aim.aim
+    } else {
+        walls.passage_position(start, clearance)
     }
 }
 
@@ -931,7 +1241,8 @@ fn snap_into(
 /// How far from a holder disc the belief field measures the disc exactly (B-441,
 /// [`WallDistanceField::build_with_holders`]), 1/64 world units: the farthest any reader of the
 /// field compares a value, which is the largest class clearance plus the cost field's wall fade,
-/// with the dirty slack on top, the same reach as the graph's dirty pad.
+/// with the dirty slack on top, the same reach as the graph's dirty pad; the field stores nothing
+/// beyond its cap.
 fn holder_reach(classes: &RadiusClasses) -> i32 {
     let largest = classes
         .as_slice()
@@ -939,7 +1250,7 @@ fn holder_reach(classes: &RadiusClasses) -> i32 {
         .map(|c| c.clearance())
         .max()
         .unwrap_or(0);
-    largest + FIELD_WALL_FADE + DIRTY_SLACK
+    (largest + FIELD_WALL_FADE + DIRTY_SLACK).min(WALL_DISTANCE_CAP)
 }
 
 /// The holders in exactly one of `old` and `new`, both sorted as
@@ -998,7 +1309,7 @@ mod tests {
 
     fn layer(budget: RouteBudget) -> Result<RouteLayer, RouteError> {
         let classes = RadiusClasses::from_radii([SimScalar::from_raw(24 << 26)])?;
-        RouteLayer::new(&split_room()?, classes, 2, budget)
+        Ok(RouteLayer::new(&split_room()?, classes, 2, budget))
     }
 
     fn query(class: RadiusClass, from: (i32, i32), to: (i32, i32)) -> RouteQuery<'static> {
@@ -1007,6 +1318,7 @@ mod tests {
             class,
             goal: SimVec2::from_i32(to.0, to.1),
             group: None,
+            moving: false,
         }
     }
 

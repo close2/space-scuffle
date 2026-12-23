@@ -52,6 +52,12 @@ pub(crate) fn run(
 fn rebuild_workers(turn: &mut Turn<'_, '_>, strategy: &Strategy, wanted: u32, floor: u32) {
     let have = train_workers(turn, strategy, wanted);
     let price = crate::building::price_of_unit(turn, strategy.worker);
+    // In a stalemate only workers that would find work are worth waiting for.
+    let floor = if turn.sight.is_stalling() {
+        floor.min(wanted)
+    } else {
+        floor
+    };
     for _ in have..floor.min(strategy.workers) {
         if let Some(price) = price.filter(|price| turn.budget.free_supply >= price.supply) {
             turn.budget.take(price);

@@ -9,6 +9,8 @@
 //! `2026-12-21-scripted-opponent` D-2). No other module of this crate names `SimWorld`.
 //!
 //! # Invariants
+//! - Of the match's countdowns it tells what the client shows this player: the one to a draw, and
+//!   that to the reveal of its own structures.
 //! - The world is private: a hidden enemy cannot be reached from any method.
 //! - A node counts as standing until the viewer has seen it spent (`PlayerView::visible_nodes`);
 //!   what it holds out of sight is never told. Places and kinds are public.
@@ -117,6 +119,17 @@ impl<'a> Sight<'a> {
             view: &buffers.view,
             forces: &buffers.forces,
         }
+    }
+
+    /// Whether the countdown to a draw for want of progress runs. Every player is shown it.
+    pub fn is_stalling(self) -> bool {
+        self.world.stalemate_countdown().is_some()
+    }
+
+    /// Whether the countdown to the reveal of the player's own structures runs, for want of a
+    /// hall. Another player's is not told, as it is not shown to a human either.
+    pub fn is_reveal_near(self) -> bool {
+        self.view.status.reveal_ticks_left.is_some()
     }
 
     /// The public rules: what every type is and can do.

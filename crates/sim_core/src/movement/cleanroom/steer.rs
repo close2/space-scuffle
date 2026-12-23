@@ -106,7 +106,8 @@ pub const SOFT_COMMIT_TICKS: u16 = 12;
 /// Ticks boxed in by hard bodies after which a unit is trapped (prototype `boxed > 35`, 1.4 s).
 pub const BOXED_TRAP_TICKS: u16 = 35;
 
-/// The base trap back-off in ticks, doubled per consecutive trap (prototype 50, up to 2^6).
+/// The trap back-off in ticks before its doublings (prototype 50): the level rises before the
+/// wait is taken, so the first wait is twice this and the longest 2^6 times it.
 pub const TRAP_BASE_TICKS: u16 = 50;
 
 /// The largest doubling of the back-off.

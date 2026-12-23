@@ -14,6 +14,8 @@
 //!   decision get only what is left beyond it. A goal that is locked, or has no idle producer or no
 //!   free gas node, is passed over and saves nothing, so it can never stall the rest. Open ground
 //!   is looked for only once the price is there.
+//! - While the match stalls nothing is saved for, since nobody has an income: what can be paid is
+//!   bought. A player about to be revealed buys and saves for nothing but a hall.
 //! - A site is ordered only where the placement ghost accepts it. A site whose builder gave up is
 //!   left alone for [`SITE_RETRY_TICKS`].
 
@@ -22,7 +24,7 @@ use crate::expansion::{hall_site, progress, Expansion};
 use crate::ground::Ground;
 use crate::script::{hatches, Goal, Recipe, Strategy, Subject};
 use crate::sight::{centre_of, corner_of, corners_near, footprint};
-use crate::turn::{Price, Turn};
+use crate::turn::{Budget, Price, Turn};
 use sim_core::UnitArchetype;
 use sim_types::{
     CommandSubject, EntityId, OwnUnitView, ResourceKind, SimScalar, SimVec2, UnitOrder, UnitTypeId,
@@ -68,8 +70,7 @@ impl Building {
     }
 
     /// Learns what became of the walking builders and of the bases, follows the first standing
-    /// hall, sends workers to foundations nobody works on, and replaces a last
-    /// hall that fell.
+    /// hall, replaces a last hall that fell, and sends workers to foundations nobody works on.
     pub fn review(&mut self, turn: &mut Turn<'_, '_>, ground: &Ground, strategy: &Strategy) {
         let now = turn.sight.view.tick.0;
         self.refused.retain(|_, until| *until > now);
@@ -97,8 +98,10 @@ impl Building {
             walking
         });
         self.expansion.review(turn, ground, strategy);
+        if !self.restore_income(turn, ground, strategy) {
+            self.restore_hall(turn, strategy);
+        }
         resume_foundations(turn);
-        self.restore_hall(turn, strategy);
         self.restore_power(turn, strategy);
     }
 
@@ -176,7 +179,25 @@ impl Building {
         })
     }
 
+    /// While the match stalls, sends a worker to raise a hall at a free field if no base has
+    /// minerals left and the money is there, whatever supply the script waits for. Returns whether
+    /// one was sent.
+    fn restore_income(
+        &mut self,
+        turn: &mut Turn<'_, '_>,
+        ground: &Ground,
+        strategy: &Strategy,
+    ) -> bool {
+        if !turn.sight.is_stalling() || self.expansion.bases(turn.sight, ground) > 0 {
+            return false;
+        }
+        let goal = strategy.goals.iter().find(|goal| goal.new_base);
+        goal.is_some_and(|goal| self.expand(turn, strategy, ground, goal))
+    }
+
     /// Raises a hall before anything else when the last one fell: without one nothing comes in.
+    /// While the player's own reveal nears, builders of other things are stopped if the hall wants
+    /// for their money or their hands, and a hall that cannot be begun yet is saved for.
     fn restore_hall(&mut self, turn: &mut Turn<'_, '_>, strategy: &Strategy) {
         let is_hall = |goal: &&Goal| match goal.subject {
             Subject::Type(kind) => {
@@ -185,15 +206,34 @@ impl Building {
             }
             Subject::Upgrade(_) => false,
         };
-        if let Some(goal) = strategy.goals.iter().find(is_hall) {
-            if turn.count(&goal.counts) == 0 {
-                self.make(turn, goal);
+        let goal = strategy.goals.iter().find(is_hall);
+        let Some(goal) = goal.filter(|goal| turn.count(&goal.counts) == 0) else {
+            return;
+        };
+        if self.make(turn, goal) || !turn.sight.is_reveal_near() {
+            return;
+        }
+        let Subject::Type(hall) = goal.subject else {
+            return;
+        };
+        let Some(price) = price_of(turn, CommandSubject::Raise(hall)) else {
+            return;
+        };
+        let has_hands = turn.workers().any(|worker| is_at_hand(turn, worker));
+        let is_short = !turn.budget.covers(price);
+        let could_pay = Budget::bank(&turn.sight.view.status).covers(price);
+        if could_pay && (is_short || !has_hands) && turn.stop_builders(!has_hands) {
+            self.walking.clear();
+            if self.make(turn, goal) {
+                return;
             }
         }
+        turn.budget.take(price);
     }
 
     /// Works through the goals in order. The first unmet goal whose supply is not reached yet is
-    /// taken early once the bank covers it twice, so money never lies idle for want of supply. No
+    /// taken early once the bank covers it twice, so money never lies idle for want of supply, or
+    /// once while the match stalls. No
     /// new base is begun while the player is `pressed` by enemies at home.
     pub fn pursue(
         &mut self,
@@ -212,7 +252,8 @@ impl Building {
             if goal.from_supply > used {
                 // One that cannot be had for another reason than money lets the next one try.
                 if let Some(spare) = can_spare(turn, goal).filter(|_| have < goal.count && !early) {
-                    early = !spare || self.advance_goal(turn, strategy, ground, goal);
+                    let waits = !spare && !turn.sight.is_stalling();
+                    early = waits || self.advance_goal(turn, strategy, ground, goal);
                 }
                 continue;
             }
@@ -259,7 +300,7 @@ impl Building {
             return false;
         };
         if !turn.budget.covers(price) {
-            turn.budget.take(price);
+            turn.save(price);
             return false;
         }
         let Some(size) = turn.sight.archetype(hall).and_then(footprint) else {
@@ -344,11 +385,7 @@ impl Building {
         let builder = turn
             .workers()
             .filter(|worker| {
-                turn.is_free(worker)
-                    && !matches!(
-                        worker.order,
-                        Some(UnitOrder::Build { .. } | UnitOrder::Construct { .. })
-                    )
+                is_at_hand(turn, worker)
                     && turn
                         .sight
                         .archetype(worker.unit_type)
@@ -531,7 +568,7 @@ fn can_pay_or_save(turn: &mut Turn<'_, '_>, structure: UnitTypeId) -> bool {
     let is_paid = turn.budget.covers(price);
     // Without a hall no more will come in, so waiting for it would only waste the rest.
     if !is_paid && turn.halls().next().is_some() {
-        turn.budget.take(price);
+        turn.save(price);
     }
     is_paid
 }
@@ -573,9 +610,11 @@ fn buy(turn: &mut Turn<'_, '_>, producer: EntityId, price: Price, order: UnitOrd
         return false;
     }
     let paid = turn.budget.covers(price);
-    turn.budget.take(price);
     if paid {
+        turn.budget.take(price);
         turn.order(vec![producer], order);
+    } else {
+        turn.save(price);
     }
     paid
 }
@@ -660,6 +699,15 @@ fn research(turn: &mut Turn<'_, '_>, upgrade: u32) -> bool {
     structure.is_some_and(|structure| buy(turn, structure, price, UnitOrder::Research { upgrade }))
 }
 
+/// Whether `worker` takes orders and raises nothing yet.
+fn is_at_hand(turn: &Turn<'_, '_>, worker: &OwnUnitView) -> bool {
+    turn.is_free(worker)
+        && !matches!(
+            worker.order,
+            Some(UnitOrder::Build { .. } | UnitOrder::Construct { .. })
+        )
+}
+
 /// Sends the nearest worker to every foundation that needs a builder and has none.
 fn resume_foundations(turn: &mut Turn<'_, '_>) {
     let abandoned: Vec<(EntityId, SimVec2)> = turn
@@ -679,13 +727,7 @@ fn resume_foundations(turn: &mut Turn<'_, '_>) {
     for (foundation, place) in abandoned {
         let builder = turn
             .workers()
-            .filter(|worker| {
-                turn.is_free(worker)
-                    && !matches!(
-                        worker.order,
-                        Some(UnitOrder::Build { .. } | UnitOrder::Construct { .. })
-                    )
-            })
+            .filter(|worker| is_at_hand(turn, worker))
             .map(|worker| (worker.position.distance_sq(place), worker.entity))
             .min();
         if let Some((_, builder)) = builder {

@@ -12,8 +12,8 @@
 //!
 //! # How it fits
 //! Every entity is created with [`CleanroomMemory::default`] (mode idle, nothing committed,
-//! nothing assigned); the steering, intent and contact layers write it. This module defines the
-//! data and its encoding only.
+//! nothing assigned); the steering, intent and contact layers and the tick entry write it. This
+//! module defines the data and its encoding only.
 //! It is **pure**: no `SimWorld`, `Entity` or catalog (plan §2.3).
 //!
 //! # Units
@@ -91,8 +91,8 @@ pub struct TravelGoal {
 /// The trap back-off (CR-§3.3): a trapped unit waits, and the wait doubles each time.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct TrapBackoff {
-    /// How many times the unit was trapped in a row; the next wait is the base wait doubled
-    /// this many times plus a per-id offset.
+    /// How many times the unit was trapped in a row, the running wait's included: a wait is the
+    /// base wait doubled this many times (so the first is twice the base) plus a per-id offset.
     pub level: u8,
     /// Ticks left in the current wait; 0 when not waiting.
     pub ticks_left: u16,

@@ -33,6 +33,8 @@
 // 2026-12-22 on branch movement-fixes: the clean-room movement's faults that players met: melee units without a
 // place walk up instead of waiting, a new order ends a trap and the stall count, no body is pushed into a wall, and
 // a geyser is a wall in its whole star-shaped outline.
+// 2026-12-22 on branch movement-fixes, second half: each player has its own share of the route budget, a unit a
+// step off its corridor follows it on, the wall field ends at 4 units, and a unit that steering stops glides.
 (
     // Re-recorded for plan 2026-12-12-sc2-mechanic-gaps WP9 (checksum schema 89 -> 90: each
     // entity's salvage countdown is hashed): every checkpoint changed by the schema. The plan's
@@ -100,17 +102,17 @@
         (tick: 540, squads: ["swarm_pack", "swarm_line"], order: Stop),
     ],
     checksums: [
-        0x884d1ce4ca846c35,
-        0x15a062142fc6f9e2,
-        0x12355e45edda84df,
-        0xcc6fd86ce56ea3ee,
-        0x3352e851244014a9,
-        0x41cf678a0d5a9abe,
-        0xf842231f8d575a38,
-        0x4faf6569677b9d9e,
-        0xd16133936bf117ca,
-        0xb664102a65009710,
-        0x7cf7ee6a274db47d,
-        0xc96e9006f52aa29e,
+        0x63e63d64d1b016d7,
+        0x0e15c8216ede0903,
+        0xd2a8b9694e7890d9,
+        0x12500e6ef9f0d3cc,
+        0x937762d0be2560de,
+        0x8f49ed8949746c9a,
+        0x5d3fb42ec1dd9d42,
+        0x863c762a0464a6a8,
+        0x22f93f8a7a420dbb,
+        0x1f733179ae997d20,
+        0xfca8c47a29604913,
+        0x5ba5eabdc43ab38e,
     ],
 )
