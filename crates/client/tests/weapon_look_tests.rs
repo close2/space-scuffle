@@ -673,6 +673,7 @@ fn beam_bubble(id: u32, unit: UnitTypeId, x: f32, y: f32) -> BubbleRenderInstanc
         housed: false,
         mode_zone: None,
         cliff_jump: None,
+        carried: None,
     }
 }
 

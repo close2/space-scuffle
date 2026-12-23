@@ -716,6 +716,7 @@ mod tests {
             trapped: false,
             trap_ticks_left: 0,
             group: 0,
+            sent_to: None,
             arrived: false,
             gives_way: true,
             off_post: SimVec2::ZERO,

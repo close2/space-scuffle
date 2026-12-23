@@ -60,10 +60,10 @@ use bevy::render::render_resource::BufferUsages;
 use bevy::render::renderer::RenderQueue;
 use bevy::render::storage::{GpuShaderStorageBuffer, ShaderStorageBuffer};
 use bevy::render::{Extract, ExtractSchedule, RenderApp};
-use sim_types::{AnimState, BubbleRenderInstance, Tick};
+use sim_types::{AnimState, BubbleRenderInstance, ResourceKind, Tick};
 
 use crate::battle_pipeline::session::BattleSession;
-use crate::bubble_shader::BubbleUniformGpu;
+use crate::bubble_shader::{AtlasStance, BubbleUniformGpu};
 use crate::damaged_look::DamagedLook;
 use crate::lab_ui::{LabState, LabTab};
 use crate::player_presentation::PlayerStyle;
@@ -707,7 +707,10 @@ impl FlipbookPhase {
     /// The phase after the bubble shows `action` in `stance` with the damaged look `damage` at
     /// the presented tick `tick`: `since` is kept while the action, the stance and the shown
     /// slice (`damage.shown`) last, and restarts at `tick` when any of them changes; the latch
-    /// is always `damage.latched`.
+    /// is always `damage.latched`. A change of the load alone
+    /// ([`ShownStance::changes_only_load`]) keeps `since` too: the clip of the same action goes
+    /// on at the same time in the other atlas, so a worker's stride does not jump when it takes
+    /// or delivers its load.
     #[must_use]
     pub fn observed_shown(
         self,
@@ -721,6 +724,8 @@ impl FlipbookPhase {
                 damaged: damage.latched,
                 ..self
             }
+        } else if self.action == action && self.stance.changes_only_load(stance) {
+            Self::shown(action, stance, damage, self.since)
         } else {
             Self::shown(action, stance, damage, tick)
         }
@@ -812,16 +817,29 @@ pub enum ShownStance {
     Enter(u8),
     /// The leave morph of a mode's atlas, while the unit channels out of the mode.
     Leave(u8),
+    /// The loaded atlas of the kind of resource the unit carries, in its default stance.
+    Loaded(ResourceKind),
 }
 
 impl ShownStance {
-    /// The mode whose atlas is shown, or `None` for the default atlas.
+    /// The mode or load whose atlas is shown, or `None` for the default atlas.
     #[must_use]
-    pub const fn atlas_mode(self) -> Option<u8> {
+    pub const fn atlas(self) -> Option<AtlasStance> {
         match self {
             Self::Default => None,
-            Self::Mode(mode) | Self::Enter(mode) | Self::Leave(mode) => Some(mode),
+            Self::Mode(mode) | Self::Enter(mode) | Self::Leave(mode) => {
+                Some(AtlasStance::Mode(mode))
+            }
+            Self::Loaded(kind) => Some(AtlasStance::Load(kind)),
         }
+    }
+
+    /// Whether going from this stance to `next` changes only what the unit carries: both are the
+    /// default stance, with different loads or one of them with none.
+    #[must_use]
+    pub fn changes_only_load(self, next: Self) -> bool {
+        let unmoded = |stance| matches!(stance, Self::Default | Self::Loaded(_));
+        self != next && unmoded(self) && unmoded(next)
     }
 
     /// The morph played, if any.
@@ -830,25 +848,35 @@ impl ShownStance {
         match self {
             Self::Enter(_) => Some(Morph::Enter),
             Self::Leave(_) => Some(Morph::Leave),
-            Self::Default | Self::Mode(_) => None,
+            Self::Default | Self::Mode(_) | Self::Loaded(_) => None,
         }
     }
 }
 
 /// What a battle bubble showing `record` shows, given which of its modes have an atlas
-/// (`has_atlas`, by mode index):
+/// (`has_atlas`, by mode index) and for which kinds of resource it has a loaded atlas with the
+/// state it displays (`shows_load`):
 ///
 /// | Published stance | Shown |
 /// |---|---|
 /// | a switch into mode `m` is channelled, and `m` has an atlas | `Enter(m)` |
 /// | a switch out of mode `m` is channelled, and `m` has an atlas | `Leave(m)` |
 /// | in mode `m`, no switch, and `m` has an atlas | `Mode(m)` |
+/// | in no mode, no switch, carrying `k`, and `shows_load(k)` | `Loaded(k)` |
 /// | anything else | `Default` |
 ///
 /// A mode without an atlas keeps the default atlas in every phase, as before mode media
 /// existed, so a channel out of such a mode shows the default atlas too.
+///
+/// A state the loaded atlas lacks (only Walk is required of one) shows the default atlas, so the
+/// load is not seen in that state: a running or frozen Walk clip would pass for a pose nobody
+/// made (charter §1.2). It appears when the worker sets off from its node.
 #[must_use]
-pub fn shown_stance(record: &BubbleRenderInstance, has_atlas: impl Fn(u8) -> bool) -> ShownStance {
+pub fn shown_stance(
+    record: &BubbleRenderInstance,
+    has_atlas: impl Fn(u8) -> bool,
+    shows_load: impl Fn(ResourceKind) -> bool,
+) -> ShownStance {
     let stance = record.stance;
     match (stance.transition, stance.mode) {
         (Some(transition), _) if transition.entering.is_some_and(&has_atlas) => transition
@@ -858,6 +886,10 @@ pub fn shown_stance(record: &BubbleRenderInstance, has_atlas: impl Fn(u8) -> boo
             ShownStance::Leave(mode)
         }
         (None, Some(mode)) if has_atlas(mode) => ShownStance::Mode(mode),
+        (None, None) => record
+            .carried
+            .filter(|&kind| shows_load(kind))
+            .map_or(ShownStance::Default, ShownStance::Loaded),
         _ => ShownStance::Default,
     }
 }
@@ -1177,6 +1209,7 @@ pub fn battle_uniform(
 )]
 mod tests {
     use super::*;
+    use crate::bubble_shader::{FlipbookRegistry, ModeAtlas};
     use bevy::render::render_resource::encase::StorageBuffer;
 
     /// Ten layers from layer 30, one pass over 4 ticks (a 10-frame slice of 160 ms).
@@ -1638,15 +1671,19 @@ mod tests {
         ];
         for (mode, transition, shown) in cases {
             assert_eq!(
-                shown_stance(&in_stance(idle.clone(), mode, transition), only_mode_0),
+                shown_stance(
+                    &in_stance(idle.clone(), mode, transition),
+                    only_mode_0,
+                    |_| false
+                ),
                 shown,
                 "{mode:?} {transition:?}"
             );
         }
-        assert_eq!(ShownStance::Enter(3).atlas_mode(), Some(3));
+        assert_eq!(ShownStance::Enter(3).atlas(), Some(AtlasStance::Mode(3)));
         assert_eq!(ShownStance::Leave(3).morph(), Some(Morph::Leave));
         assert_eq!(ShownStance::Mode(3).morph(), None);
-        assert_eq!(ShownStance::Default.atlas_mode(), None);
+        assert_eq!(ShownStance::Default.atlas(), None);
     }
 
     #[test]
@@ -1774,6 +1811,121 @@ mod tests {
                 .observed_in(AnimState::Idle, ShownStance::Mode(0), Tick(40))
                 .since,
             Tick(40)
+        );
+    }
+
+    /// A registry with the default [`atlas`] of unit type 0 and, for `loaded`, that kind's
+    /// loaded atlas. Synthetic metadata without pixels: no loaded media ship yet.
+    fn load_registry(loaded: Option<(ResourceKind, FlipbookAtlasMeta)>) -> FlipbookRegistry {
+        let mut registry = FlipbookRegistry::default();
+        registry.manifests_by_id.insert(UnitTypeId(0), atlas());
+        if let Some((kind, meta)) = loaded {
+            registry.bind_stance(
+                UnitTypeId(0),
+                AtlasStance::Load(kind),
+                ModeAtlas {
+                    meta,
+                    texture: Handle::default(),
+                },
+            );
+        }
+        registry
+    }
+
+    /// The fixture's loaded atlas: a Walk and nothing else, as the media request asks for.
+    fn walk_only() -> FlipbookAtlasMeta {
+        let mut meta = atlas();
+        meta.name = "fixture-load".to_owned();
+        meta.actions.retain(|state, _| *state == AnimState::Walk);
+        meta
+    }
+
+    /// `record` of unit type 0 carrying `carried`.
+    fn carrying(anim_state: AnimState, carried: Option<ResourceKind>) -> BubbleRenderInstance {
+        BubbleRenderInstance {
+            unit_type: UnitTypeId(0),
+            carried,
+            ..record(anim_state, None)
+        }
+    }
+
+    /// The stance and the name of the atlas `registry` shows for `record`.
+    fn shown(
+        registry: &FlipbookRegistry,
+        record: &BubbleRenderInstance,
+    ) -> (ShownStance, Option<String>) {
+        let action = displayed_action(registry.get_meta(record.unit_type), record);
+        let stance = registry.shown_stance(record, action);
+        let (meta, _) = registry.shown_atlas(record.unit_type, stance);
+        (stance, meta.map(|meta| meta.name.clone()))
+    }
+
+    #[test]
+    fn a_load_shows_its_atlas_only_where_it_is_bound_and_has_the_state() {
+        let default = (ShownStance::Default, Some(atlas().name));
+        let gas = Some(ResourceKind::Gas);
+        // Nothing shipped: a load changes nothing.
+        let none = load_registry(None);
+        assert_eq!(shown(&none, &carrying(AnimState::Walk, gas)), default);
+
+        let registry = load_registry(Some((ResourceKind::Gas, walk_only())));
+        assert_eq!(
+            shown(&registry, &carrying(AnimState::Walk, gas)),
+            (
+                ShownStance::Loaded(ResourceKind::Gas),
+                Some("fixture-load".to_owned())
+            )
+        );
+        // No load, the other kind, and the states without a loaded clip keep the default atlas.
+        for record in [
+            carrying(AnimState::Walk, None),
+            carrying(AnimState::Walk, Some(ResourceKind::Mineral)),
+            carrying(AnimState::Idle, gas),
+            carrying(AnimState::Attack, gas),
+        ] {
+            assert_eq!(shown(&registry, &record), default, "{record:?}");
+        }
+        // A mode or a switch keeps what it showed before loads existed.
+        for (mode, transition) in [(Some(0), None), (None, Some((Some(0), 40, 72)))] {
+            let record = in_stance(carrying(AnimState::Walk, gas), mode, transition);
+            assert_eq!(shown(&registry, &record), default);
+        }
+    }
+
+    /// The stride goes on through a delivery: same start, so the same layer of the same clip.
+    #[test]
+    fn a_change_of_load_alone_does_not_restart_the_clip() {
+        let minerals = ShownStance::Loaded(ResourceKind::Mineral);
+        let laden = FlipbookPhase::in_stance(AnimState::Walk, minerals, Tick(10));
+        let delivered = laden.observed(AnimState::Walk, Tick(50));
+        assert_eq!(delivered, FlipbookPhase::new(AnimState::Walk, Tick(10)));
+        assert_eq!(
+            delivered.observed_in(AnimState::Walk, minerals, Tick(60)),
+            laden
+        );
+        // A damaged worker's walk goes on too when the loaded atlas has no damaged variant.
+        let damage = ShownDamage {
+            latched: true,
+            shown: true,
+        };
+        let hurt = FlipbookPhase::shown(AnimState::Walk, ShownStance::Default, damage, Tick(10));
+        let hidden = ShownDamage {
+            shown: false,
+            ..damage
+        };
+        let picked = hurt.observed_shown(AnimState::Walk, minerals, hidden, Tick(50));
+        assert_eq!((picked.since, picked.damaged), (Tick(10), true));
+        // Another action, or a mode, starts its clip anew.
+        assert_eq!(
+            laden.observed(AnimState::Idle, Tick(50)).since,
+            Tick(50),
+            "the worker stopped"
+        );
+        assert_eq!(
+            laden
+                .observed_in(AnimState::Walk, ShownStance::Mode(0), Tick(50))
+                .since,
+            Tick(50)
         );
     }
 
@@ -1991,6 +2143,7 @@ mod tests {
             housed: false,
             mode_zone: None,
             cliff_jump: None,
+            carried: None,
         }
     }
 

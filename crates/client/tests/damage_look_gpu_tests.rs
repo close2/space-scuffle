@@ -207,6 +207,7 @@ fn template_instance(archetype: &UnitArchetype) -> BubbleRenderInstance {
         housed: false,
         mode_zone: None,
         cliff_jump: None,
+        carried: None,
     }
 }
 

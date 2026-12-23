@@ -232,6 +232,7 @@ fn template_instance(archetype: &UnitArchetype, subject: &Subject) -> BubbleRend
         housed: false,
         mode_zone: None,
         cliff_jump: None,
+        carried: None,
     }
 }
 

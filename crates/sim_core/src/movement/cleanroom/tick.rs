@@ -86,6 +86,7 @@ use super::arcs::BlockedArc;
 use super::barred::{break_touched, Barred};
 use super::barrier;
 use super::contact::{self, ContactBody, ContactParams, ContactTerrain};
+use super::crossing::CrossingParams;
 use super::fixed::{
     length, milli, mul_toward_zero, normalize_or_fallback, scale, shorter_than, CleanroomMathError,
 };
@@ -663,6 +664,7 @@ fn step_with(
     let params = SteerParams {
         look_ahead: rules.look_ahead(),
         moving_overlap_permille: rules.moving_overlap_permille(),
+        crossing: crossing_params(rules),
     };
     let (mut pending, first) = decide_all(world, ws, snapshot, &classes);
     for (decision, memory) in pending.drain(..) {
@@ -2232,6 +2234,7 @@ fn travel(
         snapped: answer.snapped,
         arrival,
         group: memory.group,
+        sent_to: Some(target),
         target: None,
         ..steer_unit(unit)
     };
@@ -2953,6 +2956,7 @@ fn steer_unit(unit: &Unit) -> SteerUnit {
         snapped: false,
         arrival: SimScalar::ONE,
         group: 0,
+        sent_to: None,
         ordinal: unit.ordinal,
         field_guided: false,
         to_stand: false,
@@ -2974,6 +2978,16 @@ fn walls_of<'a>(
     };
     let walls = walls.ok_or(CleanroomError::MissingLayer)?;
     Ok(Some(&walls.field))
+}
+
+/// The rules of crossing ways out of the catalog's.
+fn crossing_params(rules: CleanroomRules) -> CrossingParams {
+    CrossingParams {
+        least_angle: rules.crossing_least_angle(),
+        ahead: rules.crossing_ahead(),
+        least_ticks: SimScalar::from_i32(i32::from(rules.crossing_least_ticks())),
+        lean: rules.crossing_lean(),
+    }
 }
 
 /// Finds the neighbours, runs layer 3 and turns its outcome into a plan.
@@ -3790,6 +3804,7 @@ mod tests {
             trapped: false,
             trap_ticks_left: 0,
             group: 0,
+            sent_to: None,
             arrived: false,
             gives_way: false,
             off_post: SimVec2::ZERO,

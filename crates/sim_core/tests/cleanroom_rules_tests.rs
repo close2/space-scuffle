@@ -36,6 +36,8 @@ const PROTOTYPE: &str = "moving_overlap_permille: 120, anchored_slide_mobility_p
                          give_way_side_permille: 1000, give_way_chain: 3, \
                          give_way_ticks: 25, give_way_rest_ticks: 50, \
                          give_way_ahead_ticks: 8, give_way_quiet_ticks: 25, \
+                         crossing_least_degrees: 26, crossing_ahead_milli: 750, \
+                         crossing_least_ticks: 6, crossing_lean_permille: 1000, \
                          hull_turn_way_permille: 1000, hull_slack_degrees: 8, \
                          waiting_turn_permille: 150";
 

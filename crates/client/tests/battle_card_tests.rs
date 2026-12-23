@@ -34,6 +34,7 @@ use bevy::prelude::*;
 use bevy_egui::egui;
 use client::battle_hud::card::{
     CardAction, CardLabel, CardLock, CardPage, CommandCard, NO_MEDIA_TEXT, TRANSFORMING_TEXT,
+    UNPOWERED_TEXT,
 };
 use client::battle_hud::feed::{BattleFeed, FeedTone};
 use client::battle_hud::model::HudModel;
@@ -63,7 +64,7 @@ use sim_types::{
 #[path = "support/battle_harness.rs"]
 mod battle_harness;
 
-use battle_harness::{assets, Harness, LOCAL_PLAYER};
+use battle_harness::{assets, Harness, PoweredBase, LOCAL_PLAYER};
 
 /// A structure with shipped media whose only prerequisite is the starting base.
 const STRUCTURE: &str = "assembly_bay_dome";
@@ -148,6 +149,10 @@ fn mode(harness: &Harness) -> CommandMode {
 
 fn preview(harness: &Harness) -> &PlacementPreview {
     harness.app.world().resource::<PlacementPreview>()
+}
+
+fn model(harness: &Harness) -> &HudModel {
+    harness.app.world().resource::<HudModel>()
 }
 
 fn panel(harness: &Harness) -> &QueuePanel {
@@ -1105,6 +1110,8 @@ fn an_armed_structure_attacks_an_enemy_clicked_in_attack_mode() {
             archetype.is_immobile_by_default()
                 && archetype.stance_armed(None)
                 && archetype.ground_weapon.is_some()
+                // Placed with no power source: one that needs power would hold its weapon.
+                && archetype.capabilities.power_user.is_none()
                 && shows(&harness, archetype.unit_type_id)
         })
         .expect("a presentable armed structure with a ground weapon")
@@ -3213,4 +3220,132 @@ fn a_larva_spawner_changing_form_still_hatches_its_larva() {
     }
     harness.tap_key(slot_at(&harness, hatch).key);
     assert_eq!(pending(&harness).len(), 1, "{}", harness.status());
+}
+
+// --- Structures without power -------------------------------------------------------------------
+
+/// The card position of the action `wanted` accepts, locked for want of power, whose key says so
+/// and issues nothing.
+fn assert_locked_without_power(harness: &mut Harness, wanted: impl Fn(&CardAction) -> bool) {
+    let position = position_of(harness, wanted)
+        .unwrap_or_else(|| panic!("no such entry: {:?}", card(harness).slots));
+    let slot = slot_at(harness, position);
+    assert_eq!(slot.lock, Some(CardLock::Unpowered), "{slot:?}");
+    let key = slot.key;
+    let tooltip = &card(harness).text[position].tooltip;
+    assert!(tooltip.starts_with(UNPOWERED_TEXT), "{tooltip}");
+    harness.tap_key(key);
+    assert!(pending(harness).is_empty(), "{:?}", pending(harness));
+    assert_eq!(mode(harness), CommandMode::Normal);
+}
+
+fn front_progress(harness: &Harness) -> f32 {
+    panel(harness).rows[0].expect("a job is queued").progress
+}
+
+#[test]
+fn a_gate_without_power_says_so_stands_still_and_still_cancels() {
+    let mut harness = skirmish();
+    fund(&mut harness);
+    let near = worker(&harness);
+    let mut base = PoweredBase::spawn(&mut harness, LOCAL_PLAYER, near, &["warp_gate_dome"]);
+    let gate = base.structures[0];
+    let into = morph_target_of(&harness, gate);
+    order(
+        &mut harness,
+        LOCAL_PLAYER,
+        gate,
+        UnitOrder::SetAutocast {
+            ability: AutocastKey::Morph { into },
+            on: false,
+        },
+        false,
+    );
+    research_for_morph(&mut harness, gate);
+    run_ticks(&mut harness, 2);
+    harness.look_at_unit(gate);
+    select_together(&mut harness, &[gate]);
+    let train = position_of(&harness, |a| matches!(a, CardAction::Train(_))).expect("a train");
+    let train_action = slot_at(&harness, train).action.clone();
+    harness.tap_key(key_at(&harness, train));
+    run_ticks(&mut harness, 10);
+    harness.step(1);
+    assert_eq!(model(&harness).power_line, "");
+    assert!(!panel(&harness).unpowered);
+    assert!(front_progress(&harness) > 0.0);
+
+    base.cut(&mut harness);
+    run_ticks(&mut harness, 2);
+    harness.step(1);
+    assert_eq!(model(&harness).power_line, "No power");
+    assert!(geometry(&harness).power_line.is_some(), "the line is drawn");
+    assert!(
+        panel(&harness).unpowered,
+        "the queue's bars are drawn paused"
+    );
+    let stood = front_progress(&harness);
+    run_ticks(&mut harness, 30);
+    harness.step(1);
+    assert!((front_progress(&harness) - stood).abs() < f32::EPSILON);
+    assert_locked_without_power(&mut harness, |action| *action == train_action);
+    assert_locked_without_power(&mut harness, |action| {
+        *action == CardAction::Order(UnitOrder::Morph { into })
+    });
+
+    // Cancel stays: the queue row's click takes the job out.
+    let row = geometry(&harness).queue[0].expect("the row is drawn");
+    harness.click(MouseButton::Left, point(row));
+    run_ticks(&mut harness, 2);
+    harness.step(1);
+    assert_eq!(panel(&harness).rows[0], None, "{}", harness.status());
+
+    base.restore(&mut harness);
+    run_ticks(&mut harness, 2);
+    harness.step(1);
+    assert_eq!(model(&harness).power_line, "");
+    assert!(geometry(&harness).power_line.is_none());
+    assert!(!panel(&harness).unpowered);
+    let train = position_of(&harness, |action| *action == train_action).expect("still there");
+    assert!(
+        slot_at(&harness, train).enabled,
+        "{:?}",
+        card(&harness).slots
+    );
+}
+
+#[test]
+fn research_and_a_weapon_without_power_are_locked() {
+    let mut harness = skirmish();
+    fund(&mut harness);
+    let near = worker(&harness);
+    let slugs = ["templar_conclave_dome", "tesla_sentinel_dome"];
+    let base = PoweredBase::spawn(&mut harness, LOCAL_PLAYER, near, &slugs);
+    let (conclave, sentinel) = (base.structures[0], base.structures[1]);
+    base.cut(&mut harness);
+    run_ticks(&mut harness, 2);
+
+    harness.look_at_unit(conclave);
+    select_together(&mut harness, &[conclave]);
+    let research = |action: &CardAction| matches!(action, CardAction::Research(_));
+    assert_locked_without_power(&mut harness, research);
+    assert!(card(&harness)
+        .slots
+        .iter()
+        .flatten()
+        .filter(|slot| research(&slot.action))
+        .all(|slot| slot.lock == Some(CardLock::Unpowered)));
+
+    harness.look_at_unit(sentinel);
+    harness.select(sentinel);
+    harness.step(1);
+    assert_eq!(model(&harness).power_line, "No power");
+    assert_locked_without_power(&mut harness, |action| {
+        *action == CardAction::Mode(CommandMode::AttackMove)
+    });
+    let stop = card(&harness).fixed.iter().flatten().next().expect("Stop");
+    assert!(stop.enabled, "{stop:?}");
+
+    // Several selected: the line counts them.
+    select_together(&mut harness, &[conclave, sentinel]);
+    assert_eq!(model(&harness).power_line, "No power: 2 of 2 selected");
 }

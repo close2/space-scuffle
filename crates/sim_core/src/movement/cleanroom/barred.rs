@@ -151,6 +151,7 @@ const fn neighbour(barrier: &Barrier, class: CollisionClass) -> SnapshotBody {
         trapped: false,
         trap_ticks_left: 0,
         group: 0,
+        sent_to: None,
         arrived: false,
         makes_way: false,
         held_up: false,

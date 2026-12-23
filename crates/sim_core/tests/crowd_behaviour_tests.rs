@@ -686,6 +686,52 @@ fn a_block_stands_where_it_stood_after_part_of_it_walked_through() -> TestResult
     Ok(())
 }
 
+/// Two groups of twelve cross at right angles: they pass through each other close to their own
+/// lines, instead of turning the same way and walking off side by side.
+#[test]
+fn two_groups_that_cross_pass_through_each_other() -> TestResult {
+    let mut world = flat_world(80, 0x506_0004)?;
+    let unit = find_ground_ranged(&world)?;
+    let apart = world.catalog.get(unit)?.collision_radius * SimScalar::from_i32(2) + s_frac(1, 10);
+    let mut group = |corner: SimVec2, columns: i32| -> Result<Vec<_>, Box<dyn Error>> {
+        (0..12)
+            .map(|k| {
+                let cell = pt(k % columns, k / columns);
+                let place = corner + SimVec2::new(cell.x * apart, cell.y * apart);
+                Ok((world.spawn_unit(unit, P0, place)?, place))
+            })
+            .collect()
+    };
+    // Both have about 11 world units to the crossing.
+    let east = group(pt(20, 40), 3)?;
+    let south = group(pt(31, 29), 4)?;
+    let ids = |group: &[(EntityId, SimVec2)]| group.iter().map(|&(id, _)| id).collect::<Vec<_>>();
+    let order = |target| UnitOrder::Move { target };
+    issue_cmd(&mut world, P0, ids(&east), order(pt(44, 41)));
+    issue_cmd(&mut world, P0, ids(&south), order(pt(32, 53)));
+    let mut off = vec![SimScalar::ZERO; 24];
+    // 24 world units at 0.126 per tick take about 185 ticks; the crossing may cost a second or so.
+    for _ in 0..225 {
+        step_clean(&mut world, 1);
+        let at = |id: &EntityId| world.entities[id].position;
+        let aside = east.iter().map(|(id, from)| at(id).y - from.y);
+        let aside = aside.chain(south.iter().map(|(id, from)| at(id).x - from.x));
+        for (most, now) in off.iter_mut().zip(aside) {
+            *most = (*most).max(now.abs());
+        }
+    }
+    off.sort_unstable();
+    assert!(off[12] <= SimScalar::ONE, "off their lines: {off:?}");
+    assert!(
+        off[23] <= SimScalar::from_i32(3),
+        "off their lines: {off:?}"
+    );
+    for id in ids(&east).iter().chain(&ids(&south)) {
+        assert!(world.entities[id].is_idle(), "{id:?} is still on its way");
+    }
+    Ok(())
+}
+
 /// Steps `world` for `ticks` ticks. Returns the last of them in which one of `ids` moved, counted
 /// from 1; 0 if none did.
 fn last_motion(world: &mut SimWorld, ids: &[EntityId], ticks: u32) -> u32 {

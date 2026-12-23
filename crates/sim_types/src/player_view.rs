@@ -58,7 +58,9 @@ pub struct PlayerView {
     pub jobs: Vec<QueuedJobView>,
     /// The viewer's carriers, by entity ID.
     pub carriers: Vec<CarrierView>,
-    /// The viewer's units holding cargo, sorted.
+    /// The viewer's units holding cargo, sorted. Another player's load is no secret of the view:
+    /// it is on the unit's bubble ([`crate::BubbleRenderInstance::carried`]), for whoever may see
+    /// that bubble.
     pub laden: Vec<EntityId>,
     /// Types of which the viewer has a completed, living entity outside any carrier, sorted.
     ///
@@ -90,6 +92,11 @@ pub struct PlayerView {
     /// energy locks here.
     #[serde(default)]
     pub cast_states: Vec<CastStateView>,
+    /// The energy of the viewer's living, uncarried, completed units whose archetype has
+    /// energy, sorted by entity ID. No other player's energy is ever here. Omitted when empty,
+    /// so a view without such a unit keeps its bytes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub energies: Vec<EnergyView>,
     /// The viewer's production structures' rally waypoints that resolve to a point, one entry
     /// per waypoint, sorted by entity ID, slot and index (plans `2026-11-23-production-queue`
     /// D-10 and `2026-11-25-rallies` D-7).
@@ -391,6 +398,7 @@ impl PlayerView {
         self.ability_locks.clear();
         self.revealed.clear();
         self.cast_states.clear();
+        self.energies.clear();
         self.rallies.clear();
         self.attack_revealed.clear();
         self.attack_snapshots.clear();
@@ -916,6 +924,18 @@ pub struct CastStateView {
     pub unavailable: bool,
 }
 
+/// The energy of one of the viewer's units, in whole points: fractions are dropped, so a unit
+/// with less than a cost never reads as holding it.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct EnergyView {
+    /// The unit.
+    pub entity: EntityId,
+    /// Energy it holds now.
+    pub energy: u32,
+    /// Energy it holds at most.
+    pub max_energy: u32,
+}
+
 /// A spell channel one of the viewer's units holds (plan `2026-12-08-control-spells` D-10).
 #[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct ChannelStateView {
@@ -1152,6 +1172,11 @@ mod tests {
                 short_of_energy: true,
                 unavailable: false,
             }],
+            energies: vec![EnergyView {
+                entity: EntityId(3),
+                energy: 40,
+                max_energy: 200,
+            }],
             rallies: vec![RallyView {
                 entity: EntityId(3),
                 slot: 1,
@@ -1347,6 +1372,7 @@ mod tests {
             housed: false,
             mode_zone: None,
             cliff_jump: None,
+            carried: None,
         }
     }
 
