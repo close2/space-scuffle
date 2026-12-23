@@ -336,6 +336,17 @@ pub fn portrait_frame(now: u32, lanes: &FlipbookLanes, meta: &FlipbookAtlasMeta)
     }
 }
 
+/// Switches egui's keyboard zoom of the interface (Ctrl with plus, minus and 0) off during a
+/// match, where the HUD keeps its scale and Ctrl+0 is a control group, and on elsewhere. Entering
+/// a match also undoes a rescale made before it.
+fn set_interface_zoom(ctx: &egui::Context, tab: LabTab) {
+    let in_match = tab == LabTab::LiveBattle;
+    ctx.options_mut(|options| options.zoom_with_keyboard = !in_match);
+    if in_match {
+        ctx.set_zoom_factor(1.0);
+    }
+}
+
 // PERFORMANCE RATIONALE:
 // Why: Redrawing the entire bevy_egui UI layout on every frame can incur CPU string allocations.
 // What: Cached archetype lists, dynamic catalog lookups, and direct in-place slider mutation.
@@ -383,6 +394,7 @@ pub fn lab_ui_system(
         }
         return;
     };
+    set_interface_zoom(&ctx, lab_state.current_tab);
 
     // The HUD replaced the inspector. It ran first, so what is available excludes its bars, and
     // that is what the camera and the pointer are given.
@@ -1254,6 +1266,30 @@ fn render_lineup_buttons(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_match_keeps_the_interface_scale() {
+        let ctx = egui::Context::default();
+        let step = |tab| {
+            set_interface_zoom(&ctx, tab);
+            let zoom_in = egui::RawInput {
+                events: vec![egui::Event::Key {
+                    key: egui::Key::Minus,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::COMMAND,
+                }],
+                modifiers: egui::Modifiers::COMMAND,
+                ..Default::default()
+            };
+            let _output = ctx.run(zoom_in, |_| {});
+            let _output = ctx.run(egui::RawInput::default(), |_| {});
+            ctx.zoom_factor()
+        };
+        assert!(step(LabTab::VisualLab) < 1.0);
+        assert!((step(LabTab::LiveBattle) - 1.0).abs() < f32::EPSILON);
+    }
 
     /// Phase 9 WP12: the badge now comes from `factions.ron`. Players must see what they saw
     /// when the names and colours were a `match` here, so the shipped data is pinned to them.
