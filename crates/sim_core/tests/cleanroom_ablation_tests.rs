@@ -50,10 +50,12 @@ const SHIPPED: CleanroomRulesFile = CleanroomRulesFile {
     retarget_period_ticks: 8,
     retarget_margin_milli: 500,
     air_idle_spread_milli_per_tick: 100,
-    give_way_side_permille: 300,
+    give_way_side_permille: 1000,
     give_way_chain: 3,
     give_way_ticks: 25,
     give_way_rest_ticks: 50,
+    give_way_ahead_ticks: 8,
+    give_way_quiet_ticks: 50,
 };
 
 /// The development set's family summaries under `Cleanroom` with `file` as the rules section,

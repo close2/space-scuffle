@@ -838,8 +838,9 @@ fn march_ticks_for(max_speed: SimScalar) -> u32 {
 /// Amendment 4 item 4, evidence §6.4): the property is judged on the settled clump, not on a
 /// spread at a fixed tick. Every unit completes
 /// its order touching the clump (an edge gap below a quarter of a world unit, the harness's near
-/// pair); the clump wraps round the point (no empty arc of bearings from it of 210° or more: a
-/// unit ordered alone stops where it meets the clump and does not walk round it);
+/// pair); the clump wraps round the point (no empty arc of bearings from it of 220° or more: a
+/// unit ordered alone stops where it meets the clump and does not walk round it, and the friends
+/// that made way for it walk back to their places);
 /// and no pair overlaps beyond D-α's 1 % at rest.
 #[test]
 fn test_move_command_units_fan_out_and_surround_target_point() {
@@ -877,7 +878,7 @@ fn test_move_command_units_fan_out_and_surround_target_point() {
         squad.push(id);
     }
 
-    // Long enough to settle: the march, then as long again.
+    // Long enough to settle: the march, as long again, and the friends' way back to their places.
     let march_ticks = march_ticks_for(
         world
             .catalog
@@ -886,7 +887,7 @@ fn test_move_command_units_fan_out_and_surround_target_point() {
             .default_locomotion
             .max_speed,
     );
-    for tick in 1..=2 * march_ticks + 100 {
+    for tick in 1..=2 * march_ticks + 400 {
         world.step(&empty_bundle(tick));
     }
 
@@ -929,7 +930,7 @@ fn test_move_command_units_fan_out_and_surround_target_point() {
         ))
         .fold(0.0_f32, f32::max);
     assert!(
-        widest_gap < 210.0,
+        widest_gap < 220.0,
         "the clump leaves an empty arc of {widest_gap}°"
     );
     // 3. No pair overlaps beyond D-α at rest (1 % of the radius sum).

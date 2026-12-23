@@ -346,6 +346,7 @@ fn press_through_a_friend(rows: Option<u32>) -> Result<f64, Box<dyn Error>> {
         at(CENTRE.0 - big - 3.0 * block - 2.0, centre),
     )?;
     let start = position(&world, post)?;
+    let home = position(&world, idle)?;
     step(
         &mut world,
         vec![order(
@@ -364,6 +365,7 @@ fn press_through_a_friend(rows: Option<u32>) -> Result<f64, Box<dyn Error>> {
         ROUNDING
     };
     let mut worst = 0.0_f64;
+    let mut nearest = f64::MAX;
     for tick in 0..150 {
         step(&mut world, vec![]);
         assert_eq!(
@@ -374,13 +376,19 @@ fn press_through_a_friend(rows: Option<u32>) -> Result<f64, Box<dyn Error>> {
         let gap = exact_distance(position(&world, idle)?, start) - (big + block);
         assert!(gap >= -rounding, "{rows:?}: tick {tick}: overlap {}", -gap);
         let friends = exact_distance(position(&world, idle)?, position(&world, walker)?);
+        nearest = nearest.min(gap);
         worst = worst.max((2.0 * block - friends) / (2.0 * block));
     }
-    let gap = exact_distance(position(&world, idle)?, start) - (big + block);
-    assert!(
-        gap <= 1.0 / 64.0,
-        "{rows:?}: the idle friend stopped {gap} short of the post"
-    );
+    if rows.is_some() {
+        assert!(
+            nearest <= 1.0 / 64.0,
+            "{rows:?}: the idle friend stopped {nearest} short of the post"
+        );
+    } else {
+        // With room beside it the friend is not pressed at all: it steps aside and walks back.
+        let from_home = exact_distance(position(&world, idle)?, home);
+        assert!(from_home <= 0.05, "the friend stands {from_home} off");
+    }
     Ok(worst)
 }
 

@@ -44,15 +44,20 @@
 //   many thousandths of a world unit per tick. 5.0.14 data states the distance but no rate; 100
 //   (2.5 world units per second) is a recorded, unsourced value. 1 to 250.
 // - `give_way_side_permille`: an idle unit in a moving friend's way steps aside, as idle StarCraft II
-//   units do. It goes ahead of the friend as fast as the friend comes, and sideways out of its way
-//   at this many thousandths of the friend's speed. 5.0.14 data has no such number; the four
-//   give-way values are recorded, unsourced ones. 1 to 1000.
-// - `give_way_chain`: in a packed block the step is handed on this many idle units deep; nothing
-//   farther away stirs. 1 to 8.
+//   units do: sideways out of the friend's run, at this many thousandths of the friend's speed and
+//   no faster than its own, and walks back once the way is clear. 5.0.14 data has no such number;
+//   the six give-way values are recorded, unsourced ones. 1 to 1000.
+// - `give_way_chain`: in a packed block the step is handed on this many idle units deep; those
+//   farther away are only pushed. 1 to 8.
 // - `give_way_ticks`: an idle unit that has given way for this many ticks without coming clear
 //   stops, so nothing walks it across the map. 1 to 250.
 // - `give_way_rest_ticks`: it then stands for this many ticks and moving friends go round it.
 //   1 to 250.
+// - `give_way_ahead_ticks`: one that a friend touches before it is clear also goes ahead of the
+//   friend, so that the friend loses no way, but only while it has given way for fewer ticks than
+//   this: the friend does not carry it along. 1 to 250.
+// - `give_way_quiet_ticks`: once nobody has asked it for room for this many ticks it walks back to
+//   where it stood. 1 to 250.
 (
     pursuit: (
         acquire_leash_radius: 21,
@@ -67,9 +72,11 @@
         retarget_period_ticks: 8,
         retarget_margin_milli: 500,
         air_idle_spread_milli_per_tick: 100,
-        give_way_side_permille: 300,
+        give_way_side_permille: 1000,
         give_way_chain: 3,
         give_way_ticks: 25,
         give_way_rest_ticks: 50,
+        give_way_ahead_ticks: 8,
+        give_way_quiet_ticks: 50,
     ),
 )
