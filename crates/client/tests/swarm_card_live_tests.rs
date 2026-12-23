@@ -15,7 +15,9 @@
 //! - creep stands round the town hall from the start, and the player knows it (B-63a); the
 //!   creep's rendering on a Swarm start is captured by `creep_gpu_tests.rs`
 //!   `creep_is_drawn_remembered_and_tinted_on_a_swarm_start`, a GPU child through
-//!   `support/gpu_run.rs`.
+//!   `support/gpu_run.rs`;
+//! - a cast that lays a structure has the translucent marker of an ordered building on its site,
+//!   from the order (paused too) until the structure is laid or the order ends.
 //!
 //! # Limits
 //! Shares the limits of `support/battle_harness.rs`: no window and no renderer.
@@ -48,6 +50,7 @@ use battle_harness::{assets, Harness, LOCAL_PLAYER};
 use bevy::prelude::*;
 use client::battle_hud::card::{CardAction, CardLabel, CommandCard};
 use client::battle_hud::model::HudModel;
+use client::battle_hud::planned_sites::PlannedSiteMarker;
 use client::battle_input::command_mode::CommandMode;
 use client::battle_pipeline::session::BattleSession;
 use client::ClientMode;
@@ -474,4 +477,127 @@ fn a_swarm_cocoon_morphs_live_and_offers_its_cancel() {
         .map(|slot| slot.label)
         .collect();
     assert_eq!(labels, vec![CardLabel::CancelMorph]);
+}
+
+/// The minimum corners of the cells the planned-site markers cover, read back from their quads.
+fn marked(harness: &mut Harness) -> Vec<(u32, u32)> {
+    let world = harness.app.world_mut();
+    let mut sites: Vec<(u32, u32)> = world
+        .query_filtered::<(&Transform, &Visibility), With<PlannedSiteMarker>>()
+        .iter(world)
+        .filter(|(_, visibility)| **visibility != Visibility::Hidden)
+        .map(|(at, _)| {
+            (
+                (at.translation.x - at.scale.x / 2.0) as u32,
+                (at.translation.z - at.scale.z / 2.0) as u32,
+            )
+        })
+        .collect();
+    sites.sort_unstable();
+    sites
+}
+
+/// Orders `unit` through the client's own admission, as an input would.
+fn order(harness: &mut Harness, unit: EntityId, order: UnitOrder) {
+    let mut session = harness.app.world_mut().resource_mut::<BattleSession>();
+    let (world, commands) = session.world_and_commands();
+    commands
+        .submit_selection(
+            world.expect("committed battle"),
+            LOCAL_PLAYER,
+            &[unit],
+            order,
+            false,
+        )
+        .expect("the client admits the order");
+}
+
+#[test]
+fn a_cast_that_lays_a_structure_marks_its_site_until_it_is_laid_or_stopped() {
+    let mut harness = swarm();
+    let hall = hall(&harness);
+    run_ticks(&mut harness, 1);
+    let (queen_type, _) = queen(&harness);
+    let hall_at = harness.world().entities[&hall].position;
+    let queen = harness
+        .world_mut()
+        .spawn_unit(
+            queen_type,
+            LOCAL_PLAYER,
+            hall_at + sim_types::SimVec2::from_i32(0, -5),
+        )
+        .expect("open ground beside the hall");
+    harness
+        .world_mut()
+        .entities
+        .get_mut(&queen)
+        .expect("spawned")
+        .energy = SimScalar::from_num(50);
+    run_ticks(&mut harness, 1);
+
+    let ability_index = harness
+        .world()
+        .catalog
+        .get(queen_type)
+        .expect("shipped")
+        .abilities
+        .iter()
+        .position(|ability| matches!(ability.effect, AbilityEffectSpec::PlaceStructure(_)))
+        .and_then(|index| u8::try_from(index).ok())
+        .expect("the Queen analogue lays a structure");
+    let from = harness.world().entities[&queen].position;
+    let half = sim_types::SimVec2::new(SimScalar::HALF, SimScalar::HALF);
+    // A site far enough for a walk, on the hall's creep.
+    let target = (-10..=10)
+        .flat_map(|x| (-10..=10).map(move |y| sim_types::SimVec2::from_i32(x, y)))
+        .map(|offset| hall_at + offset + half)
+        .find(|&point| {
+            from.distance(point) > SimScalar::from_num(6)
+                && harness
+                    .world()
+                    .would_accept_cast_order(queen, ability_index, Some(point), None)
+        })
+        .expect("the hall's creep has a free site");
+    let cast = UnitOrder::CastAbility {
+        ability_index,
+        target_pos: Some(target),
+        target_entity: None,
+    };
+    let site = harness
+        .world()
+        .planned_site(queen, &cast)
+        .expect("the cast lays a structure");
+    let corner = (site.cell_x, site.cell_y);
+    assert_eq!(marked(&mut harness), []);
+
+    order(&mut harness, queen, cast.clone());
+    harness.step(2);
+    assert_eq!(pending(&harness).len(), 1, "the match is paused");
+    assert_eq!(marked(&mut harness), [corner], "marked at once");
+    run_ticks(&mut harness, 2);
+    harness.step(2);
+    assert_eq!(marked(&mut harness), [corner], "marked on the way");
+
+    order(&mut harness, queen, UnitOrder::Stop);
+    run_ticks(&mut harness, 2);
+    harness.step(2);
+    assert_eq!(marked(&mut harness), [], "stopped");
+
+    order(&mut harness, queen, cast);
+    run_ticks(&mut harness, 2);
+    harness.step(2);
+    assert_eq!(marked(&mut harness), [corner]);
+    let mut ticks = 0;
+    while !harness
+        .world()
+        .entities
+        .values()
+        .any(|unit| unit.unit_type_id == site.structure)
+    {
+        run_ticks(&mut harness, 1);
+        ticks += 1;
+        assert!(ticks < 400, "the structure was laid: {}", harness.status());
+    }
+    harness.step(2);
+    assert_eq!(marked(&mut harness), [], "laid");
 }
