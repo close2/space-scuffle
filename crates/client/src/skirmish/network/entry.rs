@@ -12,12 +12,13 @@
 
 use std::fmt;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use lockstep::{Label, LabelError, Slug};
 use sim_types::PlayerSlot;
 
-use crate::skirmish::content::{MapChoice, SkirmishContent, MAP_SUFFIX};
+use crate::content_identity::map_slug;
+use crate::skirmish::content::{MapChoice, SkirmishContent};
 use crate::skirmish::Choices;
 
 /// The UDP port a host opens unless the player types another. No known service uses it.
@@ -212,13 +213,6 @@ pub struct JoinRequest {
     pub loadout: Slug,
 }
 
-/// The name a map goes by between two machines: its file name without the ending.
-#[must_use]
-pub fn map_slug(path: &Path) -> Option<Slug> {
-    let name = path.file_name()?.to_str()?.strip_suffix(MAP_SUFFIX)?;
-    Slug::new(name).ok()
-}
-
 impl Entry {
     /// The match to host on `choices` out of `content`.
     ///
@@ -352,13 +346,5 @@ mod tests {
             parse_name(&"\u{1F600}".repeat(NAME_CHARACTERS)),
             Err(EntryError::Name(LabelError::Length(_)))
         ));
-    }
-
-    #[test]
-    fn a_map_goes_by_its_file_name() {
-        let slug = map_slug(Path::new("maps/sunken_quarry.scmap.ron"));
-        assert_eq!(slug.as_ref().map(Slug::as_str), Some("sunken_quarry"));
-        assert_eq!(map_slug(Path::new("maps/My Map.scmap.ron")), None);
-        assert_eq!(map_slug(Path::new("maps/other.ron")), None);
     }
 }

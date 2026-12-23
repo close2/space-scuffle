@@ -17,6 +17,9 @@
 //! - [`camera`]: `StarCraft` II style RTS camera with 58° pitch, WASD pan, scroll zoom, and hotkey bookmarks.
 //! - [`battle_input`]: Live battle selection, box drag, right-click orders and control groups.
 //! - [`battle_hud`]: The player's resource bar, command panel and message feed.
+//! - [`content_identity`]: The digests and build label two clients compare before a match.
+//! - [`command_log`]: The record of a network match, written when the two games no longer agree.
+//! - [`command_replay`]: Runs such a record again without a window.
 //! - [`minimap`]: The player's minimap: terrain, fog and marks drawn by one render-graph node.
 //! - [`lab_stage`]: Flat stage and lights for the map-less Lab and Swarm scenes.
 //! - [`bubble_shader`]: Custom `BubbleDomeMaterial` and GPU uniform packing for unit spheres and domes.
@@ -43,6 +46,9 @@ pub mod bubble_optics;
 pub mod bubble_shader;
 pub mod camera;
 pub mod camera_drag;
+pub mod command_log;
+pub mod command_replay;
+pub mod content_identity;
 pub mod creep;
 pub mod damaged_look;
 pub mod doodads;

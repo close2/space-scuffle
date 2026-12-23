@@ -19,8 +19,9 @@ use lockstep::{
 use sim_core::scenario::{PlayerSetup, SCENARIO_FORMAT_VERSION};
 
 use super::draw::ROUTER_NOTE;
-use super::entry::{map_slug, NAME_CHARACTERS};
+use super::entry::NAME_CHARACTERS;
 use crate::battle_hud::model::write_clock;
+use crate::content_identity::map_slug;
 use crate::runtime_battle::BattleScenarioFile;
 use crate::skirmish::content::{MapChoice, SkirmishContent};
 
