@@ -21,6 +21,7 @@
 //! - The simulation is asked only when the site, the structure or the tick changed.
 //! - One ghost is spawned at startup, so previewing spawns and allocates nothing.
 
+use bevy::pbr::NotShadowCaster;
 use bevy::prelude::*;
 use sim_core::{SimWorld, UnitArchetype};
 use sim_types::{AbilityEffectSpec, PlaceStructureSpec, PlayerId, SiteRefusal, UnitTypeId};
@@ -63,6 +64,7 @@ impl PlacementPreview {
 
 /// Marks the pooled ghost.
 #[derive(Component, Debug)]
+#[require(NotShadowCaster)]
 pub struct PlacementGhost;
 
 /// The ghost's two fixed materials.
