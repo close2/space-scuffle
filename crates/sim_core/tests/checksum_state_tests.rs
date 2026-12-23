@@ -369,6 +369,7 @@ fn every_public_entity_field_changes_the_world_checksum() {
             // stream's boarding bound.
             load_cooldown => 4,
             unload_here => Some(sim_core::UnloadHere { idle_ticks: 0, boarded_before: 5 }),
+            awaits_passengers => true,
             // Plan `2026-12-07-transport-unload-cadence` P-16: the Unload All At point.
             order_queue => [UnitOrder::UnloadAt { target: point(6, 2) }].into(),
         },
