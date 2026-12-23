@@ -112,6 +112,19 @@ const RESOURCE_TEXT_SIZE: f32 = 15.0;
 /// Text size of the messages over the world, in egui points.
 const MESSAGE_TEXT_SIZE: f32 = 15.0;
 
+/// Text size of a dropped building order, in egui points.
+const DROPPED_TEXT_SIZE: f32 = 17.0;
+
+/// Width of the frame around the dropped building orders, in egui points.
+const DROPPED_FRAME_WIDTH: f32 = 2.0;
+
+/// Text size of the sign of a paused match, in egui points.
+const PAUSED_TEXT_SIZE: f32 = 30.0;
+
+/// How far down the world the sign of a paused match stands, as a share of its height: clear of
+/// the notices at its top.
+const PAUSED_HEIGHT_SHARE: f32 = 0.22;
+
 /// Backdrop of the messages over the world, so they read on any ground.
 const MESSAGE_BACKDROP: egui::Color32 = egui::Color32::from_black_alpha(190);
 
@@ -148,6 +161,8 @@ fn warm_glyphs(ctx: &egui::Context, warmed: &mut Option<f32>) {
         CARD_PRICE_SIZE,
         RESOURCE_TEXT_SIZE,
         MESSAGE_TEXT_SIZE,
+        DROPPED_TEXT_SIZE,
+        PAUSED_TEXT_SIZE,
     ] {
         ctx.fonts(|fonts| {
             fonts.layout_no_wrap(
@@ -274,6 +289,9 @@ pub fn battle_hud_system(
             *target = minimap_panel::read_intent(response, frame, press);
         }
         draw_feed(ctx, &feed, &mut geometry);
+        if lab.battle_paused && !failed && model.verdict_tick.is_none() {
+            draw_paused(ctx, &mut geometry);
+        }
         if let Some(reason) = preview.refusal() {
             draw_site_note(ctx, reason, &mut geometry);
         }
@@ -829,9 +847,12 @@ const fn tone_color(tone: FeedTone) -> egui::Color32 {
 
 /// One line shown over the world.
 fn message(text: &str, color: egui::Color32) -> egui::Label {
-    let text = egui::RichText::new(text)
-        .color(color)
-        .size(MESSAGE_TEXT_SIZE);
+    message_sized(text, color, MESSAGE_TEXT_SIZE)
+}
+
+/// [`message`] at `size` egui points.
+fn message_sized(text: &str, color: egui::Color32, size: f32) -> egui::Label {
+    let text = egui::RichText::new(text).color(color).size(size);
     egui::Label::new(text).selectable(false)
 }
 
@@ -856,9 +877,10 @@ fn draw_site_note(ctx: &egui::Context, reason: &str, geometry: &mut HudGeometry)
     geometry.site_note = Some(area.response.rect);
 }
 
-/// Draws the live feed lines at the bottom left of the world, on an area that takes no input.
+/// Draws the live feed lines at the bottom left of the world, on an area that takes no input:
+/// the dropped building orders in their own framed block above the ordinary lines.
 fn draw_feed(ctx: &egui::Context, feed: &BattleFeed, geometry: &mut HudGeometry) {
-    if feed.lines().next().is_none() {
+    if feed.lines().next().is_none() && feed.dropped().next().is_none() {
         return;
     }
     let world = ctx.available_rect();
@@ -868,13 +890,45 @@ fn draw_feed(ctx: &egui::Context, feed: &BattleFeed, geometry: &mut HudGeometry)
         .interactable(false)
         .show(ctx, |ui| {
             ui.set_max_width(FEED_WIDTH);
-            message_frame().show(ui, |ui| {
-                for line in feed.lines() {
-                    ui.add(message(line.text.as_str(), tone_color(line.tone)));
-                }
-            });
+            if feed.dropped().next().is_some() {
+                let framed = message_frame()
+                    .stroke(egui::Stroke::new(DROPPED_FRAME_WIDTH, NOTICE_COLOR))
+                    .show(ui, |ui| {
+                        for line in feed.dropped() {
+                            ui.add(message_sized(&line.text, NOTICE_COLOR, DROPPED_TEXT_SIZE));
+                        }
+                    });
+                geometry.dropped = Some(framed.response.rect);
+            }
+            if feed.lines().next().is_some() {
+                message_frame().show(ui, |ui| {
+                    for line in feed.lines() {
+                        ui.add(message(line.text.as_str(), tone_color(line.tone)));
+                    }
+                });
+            }
         });
     geometry.feed = Some(area.response.rect);
+}
+
+/// Says in the world that the match is paused, on an area that takes no input.
+fn draw_paused(ctx: &egui::Context, geometry: &mut HudGeometry) {
+    let world = ctx.available_rect();
+    let at = world.center_top() + egui::vec2(0.0, world.height() * PAUSED_HEIGHT_SHARE);
+    let area = egui::Area::new(egui::Id::new("battle_paused"))
+        .pivot(egui::Align2::CENTER_CENTER)
+        .fixed_pos(at)
+        .interactable(false)
+        .show(ctx, |ui| {
+            message_frame().show(ui, |ui| {
+                ui.add(message_sized(
+                    "Paused",
+                    egui::Color32::WHITE,
+                    PAUSED_TEXT_SIZE,
+                ));
+            });
+        });
+    geometry.paused = Some(area.response.rect);
 }
 
 #[cfg(test)]

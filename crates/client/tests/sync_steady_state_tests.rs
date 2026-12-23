@@ -66,6 +66,7 @@ use bevy::text::Font;
 use client::battle_hud::card::CommandCard;
 use client::battle_hud::feed::BattleFeed;
 use client::battle_hud::model::HudModel;
+use client::battle_hud::planned_sites::{PlannedSiteMarker, PlannedSiteMarkers};
 use client::battle_hud::queue::QueuePanel;
 use client::battle_hud::result::ResultScreen;
 use client::battle_pipeline::fog::BattleFog;
@@ -375,6 +376,9 @@ fn retained_buffers(world: &World) -> Vec<Buffer> {
     }
     if let Some(panel) = world.get_resource::<QueuePanel>() {
         found.extend(panel.retained_buffers());
+    }
+    if let Some(markers) = world.get_resource::<PlannedSiteMarkers>() {
+        found.push(markers.retained_buffer());
     }
     if let Some(feed) = world.get_resource::<BattleFeed>() {
         found.extend(feed.retained_buffers());
@@ -2967,6 +2971,67 @@ fn the_minimap_keeps_its_buffers_through_ticks_selection_and_a_pan() {
         frame.marks_generation()
     );
     assert_eq!(frame.images_created(), images, "no image is recreated");
+    assert_eq!(
+        moved(&buffers, &retained_buffers(harness.app.world())),
+        Vec::new(),
+        "retained buffers that moved or grew"
+    );
+}
+
+/// A worker walking to a building site keeps its marker from the pool: neither the pool, the
+/// view's list, the marked sites nor any other retained buffer grows or moves on the way.
+#[test]
+fn a_planned_site_keeps_its_marker_pool_and_lists() {
+    let mut harness = skirmish();
+    settle(&mut harness, true);
+    let worker = local_workers(&harness)[0];
+    let home = harness.simulated_position(worker);
+    let far = harness.open_ground(home, 14.0);
+    let structure = harness
+        .world()
+        .entities
+        .values()
+        .find(|unit| unit.is_immobile && unit.owner == harness.world().entities[&worker].owner)
+        .expect("the scenario gives each player a base")
+        .unit_type_id;
+    harness
+        .world_mut()
+        .entities
+        .get_mut(&worker)
+        .expect("the worker lives")
+        .issue_order(
+            sim_types::UnitOrder::Build {
+                structure_type: structure,
+                cell_x: far.x as u32,
+                cell_y: far.y as u32,
+            },
+            false,
+        )
+        .expect("a building order is admitted");
+    harness.resume();
+    run_ticks(&mut harness, 4);
+    let shown = |harness: &mut Harness| {
+        let world = harness.app.world_mut();
+        world
+            .query_filtered::<&Visibility, With<PlannedSiteMarker>>()
+            .iter(world)
+            .filter(|visibility| **visibility != Visibility::Hidden)
+            .count()
+    };
+    assert_eq!(shown(&mut harness), 1);
+    let entities = census(&harness);
+    let buffers = retained_buffers(harness.app.world());
+    let goal = harness.world().current_tick + WARM_TICKS;
+    while harness.world().current_tick < goal {
+        harness.step(1);
+        assert_eq!(
+            harness.world().entities[&worker].order_queue.len(),
+            1,
+            "the worker is still on its way"
+        );
+    }
+    assert_eq!(shown(&mut harness), 1, "still marked");
+    assert_eq!(census(&harness), entities, "entities spawned or despawned");
     assert_eq!(
         moved(&buffers, &retained_buffers(harness.app.world())),
         Vec::new(),

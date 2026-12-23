@@ -16,19 +16,24 @@
 //!
 //! The wording comes from [`status`], so the feed and the inspector say the same thing.
 //!
+//! A building order that ended without a building is not a line among the others: it has its own
+//! slots ([`BattleFeed::dropped`]), which stay longer and which no ordinary line displaces.
+//!
 //! # Invariants
-//! - At most [`FEED_LINES`] lines exist, and a new line replaces the oldest.
+//! - At most [`FEED_LINES`] ordinary lines and [`DROPPED_LINES`] dropped-order lines exist, and a
+//!   new line replaces the oldest of its kind.
 //! - Each piece of evidence is reported once. The session lists hold the evidence of the latest
 //!   ticks, so they are read only when the tick has changed.
 //! - A run of equal refusals from one tick's revalidation is one line, so the end of a match does
-//!   not flood the feed. Separate refusals of the player's own gestures stay separate lines.
+//!   not flood the feed.
+//! - A refusal that says what a live one says, its numbers aside, replaces it.
 //! - A task report equal to the newest line renews that line.
 //! - Nothing of another player reaches a line.
 //! - Accepted orders are not reported: a working order needs no message.
 
 use bevy::prelude::*;
 use sim_core::economy::{GameCommandReceipt, TaskEventKind};
-use sim_types::PlayerId;
+use sim_types::{BuildSite, PlayerId};
 
 use super::model::HudModel;
 use crate::battle_pipeline::driver::AdmissionOutcome;
@@ -40,6 +45,12 @@ pub const FEED_LINES: usize = 5;
 
 /// How long a line stays, in seconds of application time.
 pub const FEED_TTL_SECONDS: f32 = 8.0;
+
+/// Most dropped building orders shown at once.
+pub const DROPPED_LINES: usize = 3;
+
+/// How long a dropped building order stays, in seconds of application time.
+pub const DROPPED_TTL_SECONDS: f32 = 12.0;
 
 /// What kind of news a line carries, which decides its colour.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -66,14 +77,120 @@ pub struct FeedLine {
 
 // PERFORMANCE RATIONALE:
 // Why: A line is written from buffered evidence that can repeat throughout a battle.
-// What: A fixed ring of strings, each cleared and rewritten in place.
-// Trade-off: A hard limit of `FEED_LINES`, which a five-line feed wants anyway.
+// What: A fixed ring of strings, each cleared and rewritten in place; lines are reordered by
+//       swapping, which moves a string's buffer and never copies or frees it.
+// Trade-off: A hard limit of `N` lines, which a message list wants anyway.
+/// A fixed ring of lines of one lifetime.
+#[derive(Debug)]
+struct LineRing<const N: usize> {
+    lines: [FeedLine; N],
+    oldest: usize,
+    len: usize,
+}
+
+impl<const N: usize> Default for LineRing<N> {
+    fn default() -> Self {
+        Self {
+            lines: std::array::from_fn(|_| FeedLine::default()),
+            oldest: 0,
+            len: 0,
+        }
+    }
+}
+
+impl<const N: usize> LineRing<N> {
+    /// The ring index of the live line `offset` places after the oldest.
+    const fn slot(&self, offset: usize) -> usize {
+        (self.oldest + offset) % N
+    }
+
+    fn lines(&self) -> impl Iterator<Item = &FeedLine> {
+        (0..self.len).map(|offset| &self.lines[self.slot(offset)])
+    }
+
+    /// Removes the lines whose time has passed. Every line of one ring lives equally long, so the
+    /// oldest always goes first.
+    fn expire(&mut self, now: f32) {
+        while self.len > 0 && self.lines[self.oldest].expires_at <= now {
+            self.oldest = self.slot(1);
+            self.len -= 1;
+        }
+    }
+
+    fn begin_line(&mut self, tone: FeedTone, expires_at: f32) -> &mut String {
+        let index = self.slot(self.len);
+        if self.len == N {
+            self.oldest = self.slot(1);
+        } else {
+            self.len += 1;
+        }
+        let line = &mut self.lines[index];
+        line.tone = tone;
+        line.expires_at = expires_at;
+        line.text.clear();
+        &mut line.text
+    }
+
+    /// Folds the line just written into the one before it if they say the same.
+    fn fold_repeat(&mut self) {
+        let Some(previous) = self.len.checked_sub(2) else {
+            return;
+        };
+        let last = self.slot(previous + 1);
+        let previous = self.slot(previous);
+        if self.lines[last].text == self.lines[previous].text {
+            self.lines[previous].expires_at = self.lines[last].expires_at;
+            self.len -= 1;
+        }
+    }
+
+    /// Removes the older line of the newest one's tone that says the same, numbers aside: the
+    /// newest has the current numbers.
+    fn supersede(&mut self) {
+        let Some(last) = self.len.checked_sub(1) else {
+            return;
+        };
+        let newest = &self.lines[self.slot(last)];
+        let older = (0..last).find(|&offset| {
+            let line = &self.lines[self.slot(offset)];
+            line.tone == newest.tone && same_but_for_numbers(&line.text, &newest.text)
+        });
+        if let Some(older) = older {
+            for offset in older..last {
+                let (here, next) = (self.slot(offset), self.slot(offset + 1));
+                self.lines.swap(here, next);
+            }
+            self.len -= 1;
+        }
+    }
+
+    fn clear(&mut self) {
+        self.oldest = 0;
+        self.len = 0;
+    }
+}
+
+/// Whether two lines differ in their numbers at most.
+fn same_but_for_numbers(a: &str, b: &str) -> bool {
+    skeleton(a).eq(skeleton(b))
+}
+
+/// The bytes of `text`, with every run of digits read as one `0`.
+fn skeleton(text: &str) -> impl Iterator<Item = u8> + '_ {
+    let mut in_number = false;
+    text.bytes().filter_map(move |byte| {
+        let digit = byte.is_ascii_digit();
+        let continued = digit && in_number;
+        in_number = digit;
+        (!continued).then_some(if digit { b'0' } else { byte })
+    })
+}
+
 /// Bounded message log. Reset for each session.
 #[derive(Resource, Debug, Default)]
 pub struct BattleFeed {
-    lines: [FeedLine; FEED_LINES],
-    oldest: usize,
-    len: usize,
+    lines: LineRing<FEED_LINES>,
+    dropped: LineRing<DROPPED_LINES>,
     /// Tick of the latest evidence read from the session.
     seen_tick: Option<u32>,
     /// Serial of the latest queue refusal read.
@@ -81,72 +198,68 @@ pub struct BattleFeed {
 }
 
 impl BattleFeed {
-    /// The live lines, oldest first.
+    /// The live ordinary lines, oldest first.
     pub fn lines(&self) -> impl Iterator<Item = &FeedLine> {
-        (0..self.len).map(|offset| &self.lines[(self.oldest + offset) % FEED_LINES])
+        self.lines.lines()
     }
 
-    /// The text buffer of every slot of the ring, live or not, as `(name, address, capacity)`.
+    /// The live dropped building orders, oldest first.
+    pub fn dropped(&self) -> impl Iterator<Item = &FeedLine> {
+        self.dropped.lines()
+    }
+
+    /// The text buffer of every slot of both rings, live or not, as `(name, address, capacity)`.
     ///
     /// Evidence for the steady-state tests that a line is rewritten in place. Not part of the
     /// HUD's interface.
     #[doc(hidden)]
     pub fn retained_buffers(&self) -> impl Iterator<Item = (&'static str, usize, usize)> + '_ {
-        self.lines.iter().map(|line| {
-            (
-                "feed.lines.text",
-                line.text.as_ptr().addr(),
-                line.text.capacity(),
-            )
-        })
+        let ordinary = self
+            .lines
+            .lines
+            .iter()
+            .map(|line| ("feed.lines.text", line));
+        let dropped = self
+            .dropped
+            .lines
+            .iter()
+            .map(|line| ("feed.dropped.text", line));
+        ordinary
+            .chain(dropped)
+            .map(|(name, line)| (name, line.text.as_ptr().addr(), line.text.capacity()))
     }
 
     /// Removes every line and forgets what was read, for a new session.
     pub fn clear(&mut self) {
-        self.oldest = 0;
-        self.len = 0;
+        self.lines.clear();
+        self.dropped.clear();
         self.seen_tick = None;
         self.seen_refusal = 0;
     }
 
     /// Removes the lines whose time has passed, at application time `now`, in seconds.
-    ///
-    /// Every line lives equally long, so the oldest always goes first.
     pub fn expire(&mut self, now: f32) {
-        while self.len > 0 && self.lines[self.oldest].expires_at <= now {
-            self.oldest = (self.oldest + 1) % FEED_LINES;
-            self.len -= 1;
-        }
+        self.lines.expire(now);
+        self.dropped.expire(now);
     }
 
     /// Starts a new line at application time `now`, replacing the oldest if the feed is full,
     /// and returns its emptied text for a writer to append to.
     pub fn begin_line(&mut self, tone: FeedTone, now: f32) -> &mut String {
-        let index = (self.oldest + self.len) % FEED_LINES;
-        if self.len == FEED_LINES {
-            self.oldest = (self.oldest + 1) % FEED_LINES;
-        } else {
-            self.len += 1;
-        }
-        let line = &mut self.lines[index];
-        line.tone = tone;
-        line.expires_at = now + FEED_TTL_SECONDS;
-        line.text.clear();
-        &mut line.text
+        self.lines.begin_line(tone, now + FEED_TTL_SECONDS)
     }
 
     /// Folds the line just written into the one before it if they say the same, which then lives
     /// anew: a dozen workers losing their depot on one blow are one piece of news.
     pub fn fold_repeat(&mut self) {
-        let Some(previous) = self.len.checked_sub(2) else {
-            return;
-        };
-        let last = (self.oldest + previous + 1) % FEED_LINES;
-        let previous = (self.oldest + previous) % FEED_LINES;
-        if self.lines[last].text == self.lines[previous].text {
-            self.lines[previous].expires_at = self.lines[last].expires_at;
-            self.len -= 1;
-        }
+        self.lines.fold_repeat();
+    }
+
+    /// Writes a line refusing `error` at application time `now`, which replaces a live line
+    /// saying the same with other numbers.
+    fn refuse(&mut self, now: f32, write: impl FnOnce(&mut String)) {
+        write(self.begin_line(FeedTone::Refusal, now));
+        self.lines.supersede();
     }
 
     /// Reads whatever `session` has newly reported to `viewer`.
@@ -154,8 +267,9 @@ impl BattleFeed {
         if let Some((serial, refusal)) = session.commands.latest_refusal() {
             if serial != self.seen_refusal {
                 self.seen_refusal = serial;
-                let line = self.begin_line(FeedTone::Refusal, now);
-                status::write_submission_rejection(line, refusal);
+                self.refuse(now, |line| {
+                    status::write_submission_rejection(line, refusal)
+                });
             }
         }
         let tick = session.published().map(|published| published.tick);
@@ -166,8 +280,9 @@ impl BattleFeed {
         let mut previous = None;
         for rejected in session.rejected.iter().filter(|r| r.player == viewer) {
             if previous != Some(&rejected.reason) {
-                let line = self.begin_line(FeedTone::Refusal, now);
-                status::write_submission_rejection(line, &rejected.reason);
+                self.refuse(now, |line| {
+                    status::write_submission_rejection(line, &rejected.reason);
+                });
             }
             previous = Some(&rejected.reason);
         }
@@ -176,11 +291,21 @@ impl BattleFeed {
             .iter()
             .filter(|notice| notice.outcome.player() == viewer)
         {
-            if let Some(tone) = outcome_tone(&notice.outcome) {
-                status::write_outcome(self.begin_line(tone, now), &notice.outcome);
+            match outcome_tone(&notice.outcome) {
+                Some(FeedTone::Refusal) => {
+                    self.refuse(now, |line| status::write_outcome(line, &notice.outcome));
+                }
+                Some(tone) => {
+                    status::write_outcome(self.begin_line(tone, now), &notice.outcome);
+                }
+                None => {}
             }
         }
         for event in session.task_events.iter().filter(|e| e.owner == viewer) {
+            if let Some(build) = event.build {
+                self.drop_order(session, build, &event.kind, now);
+                continue;
+            }
             let line = self.begin_line(task_tone(&event.kind), now);
             status::write_task_event(line, &event.kind);
             capitalize(line);
@@ -197,6 +322,28 @@ impl BattleFeed {
                 capitalize(line);
             }
         }
+    }
+}
+
+impl BattleFeed {
+    /// Reports that the building order for `build` ended without a building.
+    fn drop_order(
+        &mut self,
+        session: &BattleSession,
+        build: BuildSite,
+        kind: &TaskEventKind,
+        now: f32,
+    ) {
+        let name = session
+            .world()
+            .and_then(|world| world.catalog.get(build.structure).ok())
+            .map_or("Structure", |archetype| archetype.display_name.as_str());
+        let line = self
+            .dropped
+            .begin_line(FeedTone::Notice, now + DROPPED_TTL_SECONDS);
+        status::write_dropped_build(line, name, kind);
+        capitalize(line);
+        self.dropped.supersede();
     }
 }
 
@@ -303,6 +450,52 @@ mod tests {
         assert_eq!(texts(&feed), ["a", "b", "a"]);
         feed.expire(1.0 + FEED_TTL_SECONDS);
         assert_eq!(texts(&feed), ["b", "a"], "the repeat renewed its line");
+    }
+
+    #[test]
+    fn a_refusal_replaces_the_live_one_that_differs_only_in_a_number() {
+        let mut feed = BattleFeed::default();
+        let mut refuse = |feed: &mut BattleFeed, text: &str, now: f32| {
+            feed.refuse(now, |line| line.push_str(text));
+        };
+        refuse(&mut feed, "not enough minerals (need 75, have 62)", 0.0);
+        refuse(&mut feed, "not enough gas (need 75, have 62)", 1.0);
+        push(&mut feed, "a notice", 2.0);
+        refuse(&mut feed, "not enough minerals (need 75, have 172)", 3.0);
+        assert_eq!(
+            texts(&feed),
+            [
+                "not enough gas (need 75, have 62)",
+                "a notice",
+                "not enough minerals (need 75, have 172)"
+            ]
+        );
+        // The replacement lives from when it was written, and expiry still runs oldest first.
+        feed.expire(2.0 + FEED_TTL_SECONDS);
+        assert_eq!(texts(&feed), ["not enough minerals (need 75, have 172)"]);
+    }
+
+    #[test]
+    fn a_replacement_works_across_the_ring_s_wrap() {
+        let mut feed = BattleFeed::default();
+        for index in 0..FEED_LINES + 2 {
+            push(&mut feed, &format!("notice {index}"), 0.0);
+        }
+        feed.refuse(0.0, |line| line.push_str("have 1"));
+        push(&mut feed, "last", 0.0);
+        feed.refuse(0.0, |line| line.push_str("have 2"));
+        assert_eq!(
+            texts(&feed),
+            ["notice 4", "notice 5", "notice 6", "last", "have 2"]
+        );
+    }
+
+    #[test]
+    fn words_that_differ_are_not_the_same_refusal() {
+        assert!(same_but_for_numbers("have 9", "have 100"));
+        assert!(!same_but_for_numbers("have 9", "have 9 gas"));
+        assert!(!same_but_for_numbers("have 9", "need 9"));
+        assert!(!same_but_for_numbers("have 9", "have nine"));
     }
 
     #[test]

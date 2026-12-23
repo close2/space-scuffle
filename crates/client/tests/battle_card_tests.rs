@@ -35,9 +35,10 @@ use bevy_egui::egui;
 use client::battle_hud::card::{
     CardAction, CardLabel, CardLock, CardPage, CommandCard, NO_MEDIA_TEXT,
 };
-use client::battle_hud::feed::BattleFeed;
+use client::battle_hud::feed::{BattleFeed, FeedTone};
 use client::battle_hud::model::HudModel;
 use client::battle_hud::placement::{PlacementGhost, PlacementGhostAssets, PlacementPreview};
+use client::battle_hud::planned_sites::PlannedSiteMarker;
 use client::battle_hud::queue::QueuePanel;
 use client::battle_hud::HudGeometry;
 use client::battle_input::command_mode::{placement_cell, CommandMode};
@@ -46,11 +47,13 @@ use client::input_bindings::{
     CANCEL_KEY, COMMAND_CARD_KEYS, COMMAND_CARD_SLOTS, CONTROL_MODIFIERS, HOLD_POSITION_KEY,
     SHIFT_MODIFIERS, STOP_KEY,
 };
+use client::minimap::alerts::{AlertKind, AlertLog};
 use client::runtime_battle::SKIRMISH_SCENARIO;
 use client::{ClientMode, LabState};
 use sim_core::production::construction::CONSTRUCTION_CANCEL_REFUND_PERCENT;
 use sim_types::{
-    EntityId, MatchResult, PlayerCommand, PlayerId, SiteRefusal, Tick, UnitOrder, UnitTypeId,
+    EntityId, MatchResult, PlayerCommand, PlayerId, PlayerSlot, SiteRefusal, Tick, UnitOrder,
+    UnitTypeId,
 };
 
 #[allow(
@@ -1342,6 +1345,235 @@ fn only_the_last_card_key_cancels_an_unfinished_building() {
 
     harness.tap_key(COMMAND_CARD_KEYS[last]);
     assert_eq!(pending(&harness)[0].order, UnitOrder::CancelConstruction);
+}
+
+// --- Ordered and not begun ----------------------------------------------------------------------
+
+/// The sites the planned-site markers stand on, as minimum corners read back from their quads,
+/// sorted.
+fn marked(harness: &mut Harness) -> Vec<(u32, u32)> {
+    let world = harness.app.world_mut();
+    let mut sites: Vec<(u32, u32)> = world
+        .query_filtered::<(&Transform, &Visibility), With<PlannedSiteMarker>>()
+        .iter(world)
+        .filter(|(_, visibility)| **visibility != Visibility::Hidden)
+        .map(|(at, _)| {
+            (
+                (at.translation.x - at.scale.x / 2.0) as u32,
+                (at.translation.z - at.scale.z / 2.0) as u32,
+            )
+        })
+        .collect();
+    sites.sort_unstable();
+    sites
+}
+
+fn order(harness: &mut Harness, player: PlayerId, unit: EntityId, order: UnitOrder, queue: bool) {
+    let mut session = harness.app.world_mut().resource_mut::<BattleSession>();
+    let (world, commands) = session.world_and_commands();
+    commands
+        .submit_selection(
+            world.expect("committed battle"),
+            player,
+            &[unit],
+            order,
+            queue,
+        )
+        .expect("the client admits the order");
+}
+
+fn build_at(structure: UnitTypeId, cell: (u32, u32)) -> UnitOrder {
+    UnitOrder::Build {
+        structure_type: structure,
+        cell_x: cell.0,
+        cell_y: cell.1,
+    }
+}
+
+/// A second free site for `structure`, clear of the one at [`SITE_CORNER`].
+fn second_site(harness: &Harness, player: PlayerId, structure: UnitTypeId) -> (u32, u32) {
+    (4..24_u32)
+        .map(|step| (SITE_CORNER.0 + step, SITE_CORNER.1))
+        .find(|&(x, y)| {
+            harness
+                .world()
+                .preview_site(player, structure, x, y)
+                .is_ok()
+        })
+        .expect("the plateau has room for a second site")
+}
+
+/// Runs the battle until `done` holds.
+fn run_until(harness: &mut Harness, what: &str, done: impl Fn(&Harness) -> bool) {
+    harness.resume();
+    for _ in 0..2 * WALK_FRAMES {
+        if done(harness) {
+            harness.pause();
+            return;
+        }
+        harness.step(1);
+    }
+    panic!("{what}: {}", harness.status());
+}
+
+fn structures_of(harness: &Harness, structure: UnitTypeId) -> usize {
+    harness
+        .world()
+        .entities
+        .values()
+        .filter(|unit| unit.unit_type_id == structure && unit.owner == LOCAL_PLAYER)
+        .count()
+}
+
+fn dropped(harness: &Harness) -> Vec<String> {
+    let feed = harness.app.world().resource::<BattleFeed>();
+    feed.dropped().map(|line| line.text.clone()).collect()
+}
+
+#[test]
+fn a_planned_site_is_marked_from_the_order_until_its_foundation_is_laid() {
+    let mut harness = skirmish();
+    let (builder, _) = worker_and_site(&mut harness);
+    let structure = slug(&harness, STRUCTURE);
+    let second = second_site(&harness, LOCAL_PLAYER, structure);
+    let standing = structures_of(&harness, structure);
+    assert_eq!(marked(&mut harness), []);
+
+    order(
+        &mut harness,
+        LOCAL_PLAYER,
+        builder,
+        build_at(structure, SITE_CORNER),
+        false,
+    );
+    harness.step(2);
+    assert_eq!(harness.pending_orders(), 1, "the match is paused");
+    assert_eq!(marked(&mut harness), [SITE_CORNER], "marked at once");
+    order(
+        &mut harness,
+        LOCAL_PLAYER,
+        builder,
+        build_at(structure, second),
+        true,
+    );
+    run_ticks(&mut harness, 2);
+    harness.step(2);
+    assert_eq!(
+        marked(&mut harness),
+        [SITE_CORNER, second],
+        "a queue of two"
+    );
+
+    run_until(&mut harness, "the first foundation", |harness| {
+        structures_of(harness, structure) == standing + 1
+    });
+    harness.step(2);
+    assert_eq!(marked(&mut harness), [second], "the first one is laid");
+    run_until(&mut harness, "the second foundation", |harness| {
+        structures_of(harness, structure) == standing + 2
+    });
+    harness.step(2);
+    assert_eq!(marked(&mut harness), []);
+    assert_eq!(dropped(&harness), Vec::<String>::new());
+}
+
+#[test]
+fn a_stopped_building_order_loses_its_marker_without_a_message() {
+    let mut harness = skirmish();
+    let (builder, _) = worker_and_site(&mut harness);
+    let structure = slug(&harness, STRUCTURE);
+    order(
+        &mut harness,
+        LOCAL_PLAYER,
+        builder,
+        build_at(structure, SITE_CORNER),
+        false,
+    );
+    run_ticks(&mut harness, 2);
+    harness.step(2);
+    assert_eq!(marked(&mut harness), [SITE_CORNER]);
+
+    order(&mut harness, LOCAL_PLAYER, builder, UnitOrder::Stop, false);
+    run_ticks(&mut harness, 2);
+    harness.step(2);
+    assert_eq!(marked(&mut harness), []);
+    assert_eq!(dropped(&harness), Vec::<String>::new());
+}
+
+#[test]
+fn a_dropped_building_order_says_so_marks_the_minimap_and_outlasts_other_news() {
+    let mut harness = skirmish();
+    let (builder, _) = worker_and_site(&mut harness);
+    let structure = slug(&harness, STRUCTURE);
+    let archetype = harness.world().catalog.get(structure).unwrap().clone();
+    order(
+        &mut harness,
+        LOCAL_PLAYER,
+        builder,
+        build_at(structure, SITE_CORNER),
+        false,
+    );
+    run_ticks(&mut harness, 2);
+    harness.world_mut().player_resources[PlayerSlot::ALL[0]].minerals = 0;
+    run_until(&mut harness, "the order is dropped", |harness| {
+        harness.world().entities[&builder].order_queue.is_empty()
+    });
+    harness.step(2);
+
+    assert_eq!(marked(&mut harness), []);
+    let line = format!(
+        "{} not built: not enough minerals (need {}, have 0)",
+        archetype.display_name, archetype.mineral_cost
+    );
+    assert_eq!(dropped(&harness), [line.clone()]);
+    assert!(geometry(&harness).dropped.is_some(), "drawn");
+    let log = harness.app.world().resource::<AlertLog>();
+    assert!(
+        log.alerts()
+            .iter()
+            .any(|alert| alert.kind == AlertKind::DroppedBuild),
+        "Space jumps to the site"
+    );
+    assert_eq!(log.pings().len(), 1, "the minimap rings the site");
+
+    let mut feed = harness.app.world_mut().resource_mut::<BattleFeed>();
+    for text in ["one", "two", "three", "four", "five", "six"] {
+        feed.begin_line(FeedTone::Refusal, 0.0).push_str(text);
+    }
+    assert_eq!(dropped(&harness), [line]);
+}
+
+#[test]
+fn an_enemy_building_order_shows_nothing() {
+    let mut harness = skirmish();
+    let (_, _) = worker_and_site(&mut harness);
+    let structure = slug(&harness, STRUCTURE);
+    harness.world_mut().player_resources[PlayerSlot::ALL[1]].minerals = RICH;
+    let theirs = harness
+        .world()
+        .entities
+        .values()
+        .find(|unit| unit.owner == ENEMY && !unit.is_immobile)
+        .expect("the enemy has a worker")
+        .id;
+    order(
+        &mut harness,
+        ENEMY,
+        theirs,
+        build_at(structure, SITE_CORNER),
+        false,
+    );
+    harness.step(2);
+    assert_eq!(harness.pending_orders(), 1);
+    assert_eq!(marked(&mut harness), [], "not while it waits");
+    run_ticks(&mut harness, 2);
+    harness.step(2);
+    assert_eq!(
+        harness.world().entities[&theirs].order_queue.len(),
+        1,
+        "the control: the enemy holds the order"
+    );
+    assert_eq!(marked(&mut harness), []);
 }
 
 // --- The ghost ----------------------------------------------------------------------------------

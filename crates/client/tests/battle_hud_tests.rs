@@ -25,7 +25,7 @@
 use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts};
 use client::battle_hud::catalog::CommandCatalog;
-use client::battle_hud::feed::{BattleFeed, FEED_LINES};
+use client::battle_hud::feed::{BattleFeed, FeedTone, FEED_LINES};
 use client::battle_hud::model::HudModel;
 use client::battle_hud::panels::{
     COMMAND_PANEL_HEIGHT, MAX_SIMULATION_SPEED, MIN_SIMULATION_SPEED, RESOURCE_BAR_HEIGHT,
@@ -969,7 +969,11 @@ fn an_immediate_refusal_appears_once_even_while_paused() {
         ["Order rejected: there is no walkable ground there"]
     );
     refuse(&mut harness, &SubmissionError::NoDestination);
-    assert_eq!(feed_lines(&harness).len(), 2, "a second refusal is news");
+    assert_eq!(
+        feed_lines(&harness).len(),
+        1,
+        "the same refusal again replaces its line"
+    );
 }
 
 #[test]
@@ -985,10 +989,62 @@ fn the_routine_status_of_a_queue_is_not_news() {
 }
 
 #[test]
+fn refusals_differing_only_in_a_number_merge() {
+    let mut harness = skirmish();
+    let base = structure_of(&harness, LOCAL_PLAYER);
+    let unit_type = trainable(&harness);
+    let needed = harness.world().catalog.get(unit_type).unwrap().mineral_cost;
+    for have in [1, 2, 3] {
+        harness.world_mut().player_resources[PlayerSlot::ALL[0]].minerals = have;
+        submit(
+            &mut harness,
+            LOCAL_PLAYER,
+            &[base],
+            UnitOrder::Produce { unit_type },
+        );
+        run_ticks(&mut harness, 2);
+    }
+    assert_eq!(
+        feed_lines(&harness),
+        [format!(
+            "Production order rejected: not enough minerals (need {needed}, have 3)"
+        )]
+    );
+}
+
+#[test]
+fn a_paused_match_says_so_in_the_view() {
+    let mut harness = skirmish();
+    assert!(hud(&harness).paused.is_some());
+    harness.resume();
+    harness.step(2);
+    assert_eq!(hud(&harness).paused, None);
+}
+
+#[test]
+fn the_clock_stops_at_the_verdict() {
+    let mut harness = skirmish();
+    run_ticks(&mut harness, 30);
+    harness.world_mut().match_state.result = MatchResult::Draw { tick: Tick(30) };
+    run_ticks(&mut harness, 40);
+    assert_eq!(model(&harness).clock_line, "0:01");
+    assert!(model(&harness).view.tick > Tick(60), "the battle ran on");
+    harness.step(2);
+    assert_eq!(
+        hud(&harness).paused,
+        None,
+        "the verdict stands, not a pause"
+    );
+}
+
+#[test]
 fn the_feed_keeps_only_its_newest_lines_and_lets_them_expire() {
     let mut harness = skirmish();
-    for _ in 0..=FEED_LINES {
-        refuse(&mut harness, &SubmissionError::NoDestination);
+    let mut feed = harness.app.world_mut().resource_mut::<BattleFeed>();
+    let now = 0.0;
+    for index in 0..=FEED_LINES {
+        feed.begin_line(FeedTone::Notice, now)
+            .push_str(&index.to_string());
     }
     assert_eq!(feed_lines(&harness).len(), FEED_LINES);
     // Eight seconds of 40 ms frames, and a margin.

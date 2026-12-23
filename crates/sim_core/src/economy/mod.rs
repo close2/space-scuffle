@@ -39,8 +39,8 @@ use crate::transport::TransportAdmissionError;
 use crate::{Entity, SimWorld, UnitArchetype};
 use sim_map::{CellFlags, PlacedFootprint, PlacedStructure};
 use sim_types::{
-    AnimState, EntityId, PlayerCommand, PlayerId, PlayerSlot, ResourceNodeId, SimScalar, SimVec2,
-    Tick, UnitOrder,
+    AnimState, BuildSite, EntityId, PlayerCommand, PlayerId, PlayerSlot, ResourceNodeId, SimScalar,
+    SimVec2, Tick, UnitOrder,
 };
 use thiserror::Error;
 
@@ -367,6 +367,8 @@ pub struct TaskEvent {
     pub owner: PlayerId,
     /// What happened.
     pub kind: TaskEventKind,
+    /// The building order this event ended without a building, if it ended one.
+    pub build: Option<BuildSite>,
 }
 
 /// Retained buffers and derived output of the task phase; excluded from checksums.
@@ -961,13 +963,13 @@ impl SimWorld {
         let Some(actor) = self.entities.get_mut(&id) else {
             return;
         };
-        actor.order_queue.pop_front();
+        let ended = actor.order_queue.pop_front();
         actor.abandon_task_leg();
         actor.velocity = SimVec2::ZERO;
         actor.movement.restart();
         actor.current_anim = AnimState::Idle;
         if let Some(kind) = kind {
-            self.report_task_event(id, kind);
+            self.raise_task_event(id, kind, ended.as_ref().and_then(BuildSite::of_order));
         }
     }
 
@@ -986,6 +988,11 @@ impl SimWorld {
     /// Raises a [`TaskEvent`] of `kind` for `id` on this tick, without touching its orders; a
     /// unit that no longer exists raises nothing.
     pub(crate) fn report_task_event(&mut self, id: EntityId, kind: TaskEventKind) {
+        self.raise_task_event(id, kind, None);
+    }
+
+    /// [`Self::report_task_event`], naming the building order the event ended.
+    fn raise_task_event(&mut self, id: EntityId, kind: TaskEventKind, build: Option<BuildSite>) {
         let Some(owner) = self.entities.get(&id).map(|actor| actor.owner) else {
             return;
         };
@@ -994,6 +1001,7 @@ impl SimWorld {
             entity: id,
             owner,
             kind,
+            build,
         });
     }
 
