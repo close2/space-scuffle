@@ -37,12 +37,12 @@ use crate::{Entity, SimWorld, UnitCatalog};
 use sim_map::PlacementFailureReason;
 use sim_types::Supply;
 use sim_types::{
-    AbilityLockView, AttackSnapshotView, AutocastMask, AutocastSource, AutocastView, BuildSite,
-    CarrierView, CastStateView, ChannelStateView, CommandOptionView, CommandSubject,
-    CreepGenerationView, EntityId, HangarView, LarvaSpawnerView, LarvaView, ModeStateView,
-    OptionLock, OrderPathKind, OrderPathView, PlaceStructureSpec, PlacementFlag, PlacementFlags,
-    PlannedSiteView, PlayerId, PlayerView, QueuedItem, QueuedJobView, RallyTarget, RallyView,
-    RememberedStructureView, ResourceNodeId, ShapeKind, SimScalar, SimVec2, SiteRefusal,
+    AbilityEffectSpec, AbilityLockView, AttackSnapshotView, AutocastMask, AutocastSource,
+    AutocastView, BuildSite, CarrierView, CastStateView, ChannelStateView, CommandOptionView,
+    CommandSubject, CreepGenerationView, EntityId, HangarView, LarvaSpawnerView, LarvaView,
+    ModeStateView, OptionLock, OrderPathKind, OrderPathView, PlaceStructureSpec, PlacementFlag,
+    PlacementFlags, PlannedSiteView, PlayerId, PlayerView, QueuedItem, QueuedJobView, RallyTarget,
+    RallyView, RememberedStructureView, ResourceNodeId, ShapeKind, SimScalar, SimVec2, SiteRefusal,
     StructureAlertView, StructureQueueView, Tick, UnitMorphView, UnitOrder, UnitTypeId,
     VisibilityState, VisibleNodeView, WarpGateView,
 };
@@ -278,7 +278,7 @@ impl SimWorld {
             }
         }
         self.record_order_paths(entity, out);
-        Self::record_planned_sites(entity, out);
+        self.record_planned_sites(entity, out);
         if let Ok(arch) = self.catalog.get(entity.unit_type_id) {
             // The effective spec, with the owner's upgrades' slots (plan
             // `2026-12-07-transport-unload-cadence` Amendment 1, D-A9).
@@ -420,7 +420,7 @@ impl SimWorld {
                 .abilities
                 .iter()
                 .find_map(|ability| match ability.effect {
-                    sim_types::AbilityEffectSpec::Salvage(spec) => Some(spec.duration_ticks),
+                    AbilityEffectSpec::Salvage(spec) => Some(spec.duration_ticks),
                     _ => None,
                 })
                 .unwrap_or(entity.salvage_remaining_ticks);
@@ -591,7 +591,7 @@ impl SimWorld {
             // The leave of a mode needs what the mode's switch needs (plan
             // `2026-12-12-sc2-mechanic-gaps` D-4: the burrow-up's research is the Burrow's).
             AutocastSource::LeaveMode(name) => arch.abilities.iter().any(|ability| {
-                matches!(&ability.effect, sim_types::AbilityEffectSpec::SwitchMode { mode_name }
+                matches!(&ability.effect, AbilityEffectSpec::SwitchMode { mode_name }
                     if mode_name == name)
                     && self.is_ability_unlocked(arch, viewer, &ability.name)
             }),
@@ -656,20 +656,63 @@ impl SimWorld {
         }
     }
 
-    /// Adds each building order in the queue of the viewer's unit `entity` to
-    /// `out.planned_sites`, front first. An order leaves the queue when its foundation is laid,
-    /// so what is listed has not begun.
-    fn record_planned_sites(entity: &Entity, out: &mut PlayerView) {
+    /// The structure `order`, held by unit `holder`, is to raise and where: a building order's,
+    /// or that of a cast whose ability lays one (`AbilityEffectSpec::PlaceStructure`), on the
+    /// site the cast itself takes. `None` for every other order, and for a cast whose holder is
+    /// gone or whose site leaves the map. Neither the order's admission nor the site is judged.
+    #[must_use]
+    pub fn planned_site(&self, holder: EntityId, order: &UnitOrder) -> Option<BuildSite> {
+        let UnitOrder::CastAbility {
+            ability_index,
+            target_pos,
+            ..
+        } = *order
+        else {
+            return BuildSite::of_order(order);
+        };
+        let holder = self.entities.get(&holder)?;
+        let arch = self.catalog.get(holder.unit_type_id).ok()?;
+        let ability = arch.abilities.get(usize::from(ability_index))?;
+        let AbilityEffectSpec::PlaceStructure(spec) = &ability.effect else {
+            return None;
+        };
+        let structure = self.placed_structure(spec)?;
+        let site = self.placed_site(structure, target_pos?).ok()?;
+        Some(BuildSite {
+            structure: structure.unit_type_id,
+            cell_x: site.left,
+            cell_y: site.bottom,
+        })
+    }
+
+    /// Adds each order in the queue of the viewer's unit `entity` that is to raise a structure
+    /// ([`Self::planned_site`]) to `out.planned_sites`, front first. An order leaves the queue
+    /// when its foundation is laid; another unit's order for the same structure on the same site
+    /// stays until that unit gives up, and is left out while the viewer's structure stands there.
+    fn record_planned_sites(&self, entity: &Entity, out: &mut PlayerView) {
         out.planned_sites.extend(
             entity
                 .order_queue
                 .iter()
-                .filter_map(BuildSite::of_order)
+                .filter_map(|order| self.planned_site(entity.id, order))
+                .filter(|&site| !self.stands_at(entity.owner, site))
                 .map(|site| PlannedSiteView {
                     entity: entity.id,
                     site,
                 }),
         );
+    }
+
+    /// Whether a structure of `owner`, of the kind `site` names, stands with its minimum corner
+    /// on `site`'s.
+    fn stands_at(&self, owner: PlayerId, site: BuildSite) -> bool {
+        let corner = (site.cell_x, site.cell_y);
+        self.map.structures().values().any(|placed| {
+            placed.top_left == corner
+                && self.entities.get(&placed.id).is_some_and(|structure| {
+                    structure.owner == owner && structure.unit_type_id == site.structure
+                })
+        })
     }
 
     /// Where `order`, of a unit of `viewer`, leads and how its leg is drawn, if it has a place

@@ -14,6 +14,8 @@
 //! - The tumor's spawn: refused while cooling down, beyond its range, off creep and in fog;
 //!   accepted once, then spent, while the spent tumor keeps spreading creep.
 //! - Death: a dead tumor's creep recedes.
+//! - The owner's view lists the site a cast is to lay a tumor on, until it is laid or the order
+//!   ends.
 //!
 //! # How it fits
 //! Rows are chosen by their data (the one row placed by an ability, the unit whose ability
@@ -31,7 +33,7 @@ use sim_core::SimWorld;
 use sim_map::{CliffLevel, GameMap, MapCell};
 use sim_types::{
     AbilityEffectSpec, AbilityTargetKind, EntityId, PlacementFlag, PlayerCommand, PlayerId,
-    ShapeKind, SimScalar, SimVec2, Tick, TickBundle, UnitOrder, UnitTypeId,
+    PlayerView, ShapeKind, SimScalar, SimVec2, Tick, TickBundle, UnitOrder, UnitTypeId,
 };
 use std::error::Error;
 
@@ -593,5 +595,109 @@ fn a_tumor_neither_makes_progress_nor_keeps_its_owner_in() -> TestResult {
         field.world.match_state.result,
         sim_types::MatchResult::Victory { winner, .. } if winner == ENEMY
     ));
+    Ok(())
+}
+
+/// The sites `viewer`'s view lists as ordered and not begun, each as (holder, minimum corner).
+fn planned(field: &Field, viewer: PlayerId) -> Vec<(EntityId, (u32, u32))> {
+    let mut view = PlayerView::default();
+    field.world.write_player_view(viewer, &mut view);
+    view.planned_sites
+        .iter()
+        .inspect(|planned| assert_eq!(planned.site.structure, field.rows.tumor))
+        .map(|planned| (planned.entity, (planned.site.cell_x, planned.site.cell_y)))
+        .collect()
+}
+
+/// The minimum corner of a 1×1 structure on `cell`.
+fn corner((x, y): (i32, i32)) -> (u32, u32) {
+    (x.unsigned_abs(), y.unsigned_abs())
+}
+
+/// The order `field.queen` holds lists its site in its owner's view, and only there, from the
+/// order on, through the walk, until the foundation is laid.
+#[test]
+fn a_cast_that_lays_a_structure_lists_its_site_until_it_is_laid() -> TestResult {
+    let mut field = Field::new()?;
+    let queen = field.queen;
+    assert_eq!(planned(&field, ME), []);
+    field.cast(queen, field.rows.queen_spawn, FIRST);
+    assert_eq!(planned(&field, ME), [(queen, corner(FIRST))]);
+    field.steps(20);
+    assert_eq!(field.tumors(), [], "still walking");
+    assert_eq!(planned(&field, ME), [(queen, corner(FIRST))]);
+    assert_eq!(planned(&field, ENEMY), [], "the enemy learns nothing");
+    field.await_tumor(1, 400)?;
+    assert_eq!(planned(&field, ME), []);
+    Ok(())
+}
+
+/// The site goes with the order: on a stop, and with the caster.
+#[test]
+fn a_stopped_or_dead_caster_lists_no_site() -> TestResult {
+    let mut field = Field::new()?;
+    let queen = field.queen;
+    field.cast(queen, field.rows.queen_spawn, FIRST);
+    field.step(vec![PlayerCommand {
+        player_id: ME,
+        entities: vec![queen],
+        order: UnitOrder::Stop,
+        queue: false,
+    }]);
+    assert_eq!(planned(&field, ME), []);
+
+    field.cast(queen, field.rows.queen_spawn, FIRST);
+    assert_eq!(planned(&field, ME), [(queen, corner(FIRST))], "the control");
+    field.world.entities.get_mut(&queen).ok_or("no queen")?.hp = SimScalar::ZERO;
+    field.steps(2);
+    assert_eq!(planned(&field, ME), []);
+    assert_eq!(field.tumors(), []);
+    Ok(())
+}
+
+/// Of two casters ordered at once only the one that goes is listed, and queued casts are listed
+/// in queue order. A second caster sent to one site lists it too, and its order is left out once
+/// the first has laid the structure, though it has not yet given up.
+#[test]
+fn queued_casts_and_several_casters_list_only_what_is_not_laid() -> TestResult {
+    let mut field = Field::new()?;
+    let queen = field.queen;
+    let far = field
+        .world
+        .spawn_unit(field.rows.queen, ME, centre((10, 30)))?;
+    field.steps(1);
+    let second = (18, 42);
+    let ability_index = field.rows.queen_spawn;
+    let spawn = |entities, cell, queue| PlayerCommand {
+        player_id: ME,
+        entities,
+        order: UnitOrder::CastAbility {
+            ability_index,
+            target_pos: Some(centre(cell)),
+            target_entity: None,
+        },
+        queue,
+    };
+    field.step(vec![spawn(vec![queen, far], FIRST, false)]);
+    assert_eq!(planned(&field, ME), [(queen, corner(FIRST))], "one goes");
+    let commands = vec![
+        spawn(vec![far], FIRST, false),
+        spawn(vec![queen], second, true),
+    ];
+    field.step(commands);
+    assert_eq!(
+        planned(&field, ME),
+        [
+            (queen, corner(FIRST)),
+            (queen, corner(second)),
+            (far, corner(FIRST)),
+        ]
+    );
+    field.await_tumor(1, 400)?;
+    assert!(
+        !field.world.entities[&far].order_queue.is_empty(),
+        "the farther caster has not given up yet"
+    );
+    assert_eq!(planned(&field, ME), [(queen, corner(second))]);
     Ok(())
 }
