@@ -33,6 +33,9 @@ pub struct CommittedBattleMetadata {
     pub map_title: String,
     /// Validated participant labels, sorted by owner.
     pub players: Vec<ParticipantMetadata>,
+    /// The person at the screen ([`crate::runtime_battle::BattleScenarioFile::local_player_id`]),
+    /// one of `players`; `None` means the first of them.
+    pub local_player: Option<PlayerId>,
     /// The factions of the players' start loadouts: what the session's media working set is
     /// made of ([`crate::media_working_set`]; plan `2026-12-16-flipbook-media-memory` D-4).
     pub factions: std::collections::BTreeSet<sim_types::FactionId>,
@@ -66,9 +69,16 @@ impl CommittedBattleMetadata {
             });
         }
         players.sort_by_key(|player| player.owner);
+        let local_player = definition.scenario.local_player_id();
+        if local_player.is_some_and(|local| players.iter().all(|player| player.owner != local)) {
+            return Err(PipelineError::Metadata(
+                "the local player is not one of the players",
+            ));
+        }
         Ok(Self {
             map_title: definition.document.metadata.title.clone(),
             players,
+            local_player,
             factions,
         })
     }

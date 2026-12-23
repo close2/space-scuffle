@@ -58,6 +58,22 @@ pub struct BattleScenarioFile {
     /// field has none (plan `2026-12-21-scripted-opponent` D-10).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub opponents: Vec<opponent::OpponentSlot>,
+    /// The slot of the person at the screen, the session's local player: one of `players`. A file
+    /// without the field means the lowest of their slots (plan
+    /// `2026-12-22-lockstep-multiplayer` §6). The simulation never reads it: the two machines of a
+    /// network match differ in nothing else.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub local_player: Option<u8>,
+}
+
+impl BattleScenarioFile {
+    /// Who the person at the screen is: whose units they command, whose sight, resources, alerts
+    /// and result they see, and where the camera starts. `None` for a scenario without players.
+    #[must_use]
+    pub fn local_player_id(&self) -> Option<PlayerId> {
+        let lowest = || self.players.iter().map(|player| player.player_slot).min();
+        self.local_player.or_else(lowest).map(PlayerId)
+    }
 }
 
 /// Capability-driven starting orders with map-relative destinations, shared with the simulation's

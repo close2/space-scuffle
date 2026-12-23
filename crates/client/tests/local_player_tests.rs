@@ -1,0 +1,205 @@
+//! Who the person at the screen is, through the real client plugin: the first slot without a word
+//! from the scenario, and the second for the guest of a network match
+//! (plan `2026-12-22-lockstep-multiplayer` §6 point 1).
+//!
+//! # Responsibility
+//! Boots the production client on the shipped skirmish with the local player on either slot, and
+//! proves that control, camera, sight, economy, orders, alerts and the verdict are that player's.
+//!
+//! # Limits
+//! Shares the limits of `support/battle_harness.rs`: no window and no renderer. Its helpers that
+//! name the local player (`local_army`, `frame_army`) mean the first slot and are not used here.
+
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+use bevy::prelude::*;
+use client::battle_hud::model::HudModel;
+use client::battle_hud::result::{ResultScreen, ViewerResult};
+use client::battle_pipeline::fog::BattleFog;
+use client::battle_pipeline::session::{BattleSession, CommittedBattleMetadata};
+use client::battle_presentation::BattlePresentation;
+use client::input_bindings::STOP_KEY;
+use client::minimap::alerts::AlertLog;
+use client::runtime_battle::{BattleDefinition, SKIRMISH_SCENARIO};
+use client::scene_controller::RenderEntityMap;
+use client::{ClientMode, LabState, RtsCamera};
+use sim_types::{EntityId, PlayerId, SimScalar};
+
+#[allow(
+    dead_code,
+    reason = "shared by several test binaries that each use a subset"
+)]
+#[path = "support/battle_harness.rs"]
+mod battle_harness;
+
+use battle_harness::{assets, Harness};
+
+/// The slot of a match's host.
+const HOST: PlayerId = PlayerId(0);
+/// The slot of a match's guest.
+const GUEST: PlayerId = PlayerId(1);
+
+/// Catalog slug of the unit that strikes in the alert test.
+const SOLDIER: &str = "pulse_bot";
+
+/// Frames allowed for a staged end to reach the screen.
+const END_FRAMES: usize = 200;
+
+/// The shipped skirmish, its scenario naming `local_player`, after the ticks that give sight.
+fn battle(local_player: Option<u8>) -> Harness {
+    let mut harness =
+        Harness::boot_root_with(&assets(), ClientMode::Skirmish, SKIRMISH_SCENARIO, |app| {
+            app.world_mut()
+                .resource_mut::<BattleDefinition>()
+                .scenario
+                .local_player = local_player;
+        });
+    run_ticks(&mut harness, 2);
+    harness
+}
+
+fn run_ticks(harness: &mut Harness, ticks: u32) {
+    let goal = harness.world().current_tick + ticks;
+    harness.resume();
+    for _ in 0..1_000 {
+        if harness.world().current_tick >= goal {
+            harness.pause();
+            return;
+        }
+        harness.step(1);
+    }
+    panic!("the battle stopped ticking");
+}
+
+/// The first of `owner`'s units, structures if `immobile`, by ID.
+fn first(harness: &Harness, owner: PlayerId, immobile: bool) -> EntityId {
+    harness
+        .world()
+        .entities
+        .values()
+        .filter(|unit| unit.owner == owner && unit.is_immobile == immobile)
+        .map(|unit| unit.id)
+        .min()
+        .expect("the skirmish starts each player with a hall and workers")
+}
+
+/// Whether Bevy would draw the bubble of unit `id`.
+fn drawn(harness: &Harness, id: EntityId) -> bool {
+    let world = harness.app.world();
+    let bubble = world.resource::<RenderEntityMap>().get(id).expect("bubble");
+    world.get::<InheritedVisibility>(bubble).unwrap().get()
+}
+
+/// Control, camera, sight and economy are `local`'s, and `other` is the opponent.
+fn assert_presented_to(harness: &mut Harness, local: PlayerId, other: PlayerId) {
+    let presentation = harness.app.world().resource::<BattlePresentation>();
+    assert_eq!(presentation.controlled, Some(local));
+    assert_eq!(presentation.target, Some(other));
+
+    let starts = &harness
+        .app
+        .world()
+        .resource::<LabState>()
+        .battle_start_positions;
+    let [near, far] = [local, other]
+        .map(|player| Vec2::new(starts[&player].x.to_f32(), starts[&player].y.to_f32()));
+    // The map's edge stops the camera short of a base in a corner.
+    let world = harness.app.world_mut();
+    let target = world.query::<&RtsCamera>().single(world).target;
+    assert!(
+        target.distance(near) * 3.0 < target.distance(far),
+        "the camera looks at {target}, the local base is at {near}, the other at {far}"
+    );
+
+    for (player, minerals) in [(local, 777), (other, 111)] {
+        let bank = harness.world_mut().player_resources.get_mut(player);
+        bank.expect("a player slot").minerals = minerals;
+    }
+    run_ticks(harness, 1);
+    let model = harness.app.world().resource::<HudModel>();
+    assert_eq!(model.viewer, Some(local));
+    assert_eq!(model.view.viewer, local);
+    assert_eq!(model.view.status.minerals, 777);
+    // The minimap, its alerts, the effects and the ground take their viewer from the fog.
+    assert_eq!(
+        harness.app.world().resource::<BattleFog>().viewer(),
+        Some(local)
+    );
+    assert!(drawn(harness, first(harness, local, false)));
+    assert!(drawn(harness, first(harness, local, true)));
+    assert!(!drawn(harness, first(harness, other, false)));
+    assert!(!drawn(harness, first(harness, other, true)));
+}
+
+#[test]
+fn without_the_field_the_first_slot_is_the_local_player() {
+    assert_presented_to(&mut battle(None), HOST, GUEST);
+}
+
+#[test]
+fn a_local_player_on_the_second_slot_is_presented_its_own_side() {
+    assert_presented_to(&mut battle(Some(1)), GUEST, HOST);
+}
+
+#[test]
+fn an_order_of_the_guest_goes_out_as_the_second_player() {
+    let mut harness = battle(Some(1));
+    let worker = first(&harness, GUEST, false);
+    let position = harness.simulated_position(worker);
+    harness.look_at(position);
+    harness.select(worker);
+    assert_eq!(harness.selection().ids(), [worker]);
+
+    harness.tap_key(STOP_KEY);
+    harness.step(1);
+
+    let session = harness.app.world().resource::<BattleSession>();
+    let issuers: Vec<PlayerId> = session
+        .commands
+        .pending_commands()
+        .map(|(_, command)| command.player_id)
+        .collect();
+    assert_eq!(issuers, [GUEST]);
+}
+
+#[test]
+fn only_the_guests_losses_raise_the_guests_alerts() {
+    let mut harness = battle(Some(1));
+    let alerts = |harness: &Harness| harness.app.world().resource::<AlertLog>().alerts().len();
+
+    let theirs = first(&harness, HOST, false);
+    harness.damage(theirs, SOLDIER);
+    assert_eq!(alerts(&harness), 0, "a strike on the other player");
+
+    let own = first(&harness, GUEST, false);
+    harness.damage(own, SOLDIER);
+    assert_eq!(alerts(&harness), 1);
+}
+
+#[test]
+fn the_verdict_is_the_guests() {
+    for (razed, verdict) in [(HOST, ViewerResult::Victory), (GUEST, ViewerResult::Defeat)] {
+        let mut harness = battle(Some(1));
+        for unit in harness.world_mut().entities.values_mut() {
+            if unit.owner == razed && unit.is_immobile {
+                unit.hp = SimScalar::ZERO;
+            }
+        }
+        harness.resume();
+        let shown = |harness: &Harness| harness.app.world().resource::<ResultScreen>().verdict();
+        for _ in 0..END_FRAMES {
+            if shown(&harness).is_some() {
+                break;
+            }
+            harness.step(1);
+        }
+        assert_eq!(shown(&harness), Some(verdict), "{razed:?} lost everything");
+    }
+}
+
+#[test]
+fn a_local_player_outside_the_match_is_refused() {
+    let mut definition = BattleDefinition::load(&assets(), SKIRMISH_SCENARIO.as_ref()).unwrap();
+    definition.scenario.local_player = Some(5);
+    assert!(CommittedBattleMetadata::from_definition(&definition).is_err());
+}

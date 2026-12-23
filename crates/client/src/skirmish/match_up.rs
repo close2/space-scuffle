@@ -7,8 +7,10 @@
 //! # Invariants
 //! - The scenario is the one a file under `assets/scenarios/` would hold, so a match built here
 //!   can be written out ([`replay_text`]) and started again with `--skirmish --scenario`.
-//! - The player takes the map's lowest start slot and the opponent the next, because the battle
-//!   is presented to its first participant.
+//! - [`MatchUp::player`] is the session's local player. [`MatchUp::new`] gives it the map's lowest
+//!   start slot and the opponent the next.
+//! - The scenario lists its players by slot, whichever of them is local, so every machine of a
+//!   match builds the same world; it names the local player only where that is not the lowest.
 //! - The opponent's slot is computer-controlled by the script of its start loadout, found by the
 //!   file name `assets/opponents/<loadout slug>.ron`, at the chosen level, which the scenario always
 //!   names, so a logged match does not change with the levels file's default.
@@ -31,7 +33,7 @@ const SCRIPTS_DIRECTORY: &str = "opponents";
 pub struct MatchUp {
     /// Map path relative to the assets root.
     pub map: PathBuf,
-    /// The player's slot and start loadout.
+    /// The local player's slot and start loadout.
     pub player: PlayerSetup,
     /// The opponent's slot and start loadout.
     pub opponent: PlayerSetup,
@@ -67,13 +69,17 @@ impl MatchUp {
     /// The scenario of one match of this match-up, played from `seed`.
     #[must_use]
     pub fn scenario(&self, seed: u64) -> BattleScenarioFile {
+        let own = self.player.player_slot;
+        let mut players = vec![self.player.clone(), self.opponent.clone()];
+        players.sort_by_key(|side| side.player_slot);
         BattleScenarioFile {
             format_version: SCENARIO_FORMAT_VERSION,
             map: self.map.clone(),
             seed,
-            players: vec![self.player.clone(), self.opponent.clone()],
+            players,
             initial_orders: Vec::new(),
             opponents: vec![self.computer_opponent()],
+            local_player: (own > self.opponent.player_slot).then_some(own),
         }
     }
 
@@ -123,6 +129,27 @@ mod tests {
     }
 
     #[test]
+    fn a_player_on_the_higher_slot_is_named_and_the_players_stay_in_slot_order(
+    ) -> Result<(), &'static str> {
+        let mut match_up =
+            MatchUp::new(&map(&[0, 1]), "own", "other", "strong").ok_or("two starts")?;
+        std::mem::swap(
+            &mut match_up.player.player_slot,
+            &mut match_up.opponent.player_slot,
+        );
+        let scenario = match_up.scenario(3);
+        let slots: Vec<u8> = scenario
+            .players
+            .iter()
+            .map(|side| side.player_slot)
+            .collect();
+        assert_eq!(slots, [0, 1]);
+        assert_eq!(scenario.local_player, Some(1));
+        assert_eq!(scenario.local_player_id(), Some(sim_types::PlayerId(1)));
+        Ok(())
+    }
+
+    #[test]
     fn the_player_takes_the_first_start_and_the_opponent_the_second() {
         let match_up = MatchUp::new(&map(&[2, 5, 7]), "own", "other", "strong");
         let scenario = match_up.map(|match_up| match_up.scenario(9));
@@ -148,6 +175,7 @@ mod tests {
                     script: "opponents/other.ron".into(),
                     level: Some("strong".into()),
                 }],
+                local_player: None,
             })
         );
     }
