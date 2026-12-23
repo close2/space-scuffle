@@ -775,6 +775,92 @@ fn the_glass_shadow_follows_the_shell_on_every_frame() {
     );
 }
 
+/// A shipped unit that flies and can be told to land, with media, and the name of its landed
+/// mode.
+fn lander(harness: &Harness) -> (UnitTypeId, String) {
+    let textures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
+    harness
+        .world()
+        .catalog
+        .archetypes()
+        .filter(|arch| arch.default_locomotion.mover_type == sim_types::MoverType::Air)
+        .filter(|arch| battle_harness::presentable(&textures, &arch.slug))
+        .find_map(|arch| {
+            let mode = arch.modes.iter().find(|mode| {
+                mode.landing.is_some()
+                    && arch.locomotion_in(Some(mode)).mover_type == sim_types::MoverType::Ground
+            })?;
+            Some((arch.unit_type_id, mode.mode_name.clone()))
+        })
+        .expect("the shipped catalog has a unit that flies and lands")
+}
+
+/// The strength unit `id`'s glass shadow is drawn with: 0 while it is hidden.
+fn glass_shadow_strength(harness: &Harness, id: EntityId) -> f32 {
+    let (_, _, visibility, uniform) = glass_shadow_now(harness, id);
+    if visibility == Visibility::Hidden {
+        0.0
+    } else {
+        uniform.light.z
+    }
+}
+
+/// A unit in the air casts no glass shadow and one on the ground does; landing fades the shadow
+/// in and taking off fades it out, over several frames.
+#[test]
+fn a_flyer_casts_a_glass_shadow_only_once_it_has_landed() {
+    let mut harness = skirmish();
+    let (unit_type, mode) = lander(&harness);
+    let place = harness.open_ground(home(&harness), 4.0);
+    let id = harness
+        .world_mut()
+        .spawn_unit(unit_type, LOCAL_PLAYER, sim_position(place))
+        .expect("open air");
+    let soldier = spawn_soldier(&mut harness, LOCAL_PLAYER, place + Vec2::new(3.0, 0.0));
+    harness.look_at(place);
+    run_ticks(&mut harness, 3);
+    assert!(
+        glass_shadow_strength(&harness, id) < f32::EPSILON,
+        "it flies"
+    );
+    assert!(
+        (glass_shadow_strength(&harness, soldier) - 1.0).abs() < 1e-6,
+        "a ground unit has its shadow"
+    );
+    for (direction, end) in [(ModeDirection::Enter, 1.0), (ModeDirection::Leave, 0.0)] {
+        {
+            let mut session = harness.app.world_mut().resource_mut::<BattleSession>();
+            let (world, queue) = session.world_and_commands();
+            queue
+                .submit_mode_switch(
+                    world.expect("committed battle"),
+                    LOCAL_PLAYER,
+                    &[id],
+                    &mode,
+                    (direction, None),
+                    false,
+                )
+                .expect("the unit can switch now");
+        }
+        harness.resume();
+        let mut last = glass_shadow_strength(&harness, id);
+        let mut between = 0;
+        for frame in 0..150 {
+            harness.step(1);
+            let strength = glass_shadow_strength(&harness, id);
+            assert!(
+                (strength - last).abs() < 0.25,
+                "{direction:?} frame {frame}: {last} to {strength}"
+            );
+            between += usize::from(strength > 0.0 && strength < 1.0);
+            last = strength;
+        }
+        harness.pause();
+        assert!(between >= 3, "{direction:?}: {between} frames in between");
+        assert!((last - end).abs() < 1e-6, "{direction:?} ends at {last}");
+    }
+}
+
 #[test]
 fn a_concealed_unit_reaches_each_viewer_as_detection_allows() {
     // A burrowed unit shown at all shows its burrow by its stance, with no cover look.
