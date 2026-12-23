@@ -27,6 +27,7 @@
 //!   before, and the rest are hidden.
 //! - Nothing here names a unit or a structure: every rule reads capabilities.
 
+use bevy::pbr::NotShadowCaster;
 use bevy::prelude::*;
 use bevy::render::mesh::{Indices, PrimitiveTopology};
 use bevy::render::render_asset::RenderAssetUsages;
@@ -186,6 +187,7 @@ fn ground_at(map: &SimMap, x: f32, z: f32) -> f32 {
 
 /// Marks a pooled ring entity.
 #[derive(Component, Debug)]
+#[require(NotShadowCaster)]
 pub struct PowerRing;
 
 /// The pooled rings and what they show.
