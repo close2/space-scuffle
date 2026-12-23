@@ -150,6 +150,9 @@ SuiteCatalog(
         "client/render_pool_tests": (class: Slow, test_threads: Some(2), shard: Some(3)),
         "client/battle_input_tests": (class: Slow, test_threads: Some(2), shard: Some(2)),
         "client/battle_result_tests": (class: Slow, test_threads: Some(2), shard: Some(3)),
+        // The person at the screen on either slot: each test boots the production client on the
+        // shipped skirmish.
+        "client/local_player_tests": (class: Slow, test_threads: Some(2)),
         // The setup screen into a match and back (not yet timed on CI; 91 s on the dev server).
         "client/skirmish_setup_tests": (class: Slow, test_threads: Some(2), shard: Some(1), triggers: [
             "crates/client/src/{skirmish/**,runtime_battle/**,battle_hud/result.rs,battle_hud/panels.rs}",
