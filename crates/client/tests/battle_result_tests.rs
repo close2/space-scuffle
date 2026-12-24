@@ -658,6 +658,7 @@ fn tap_slot(harness: &mut Harness, wanted: impl Fn(&CardAction) -> bool) {
     let key = card(harness)
         .slots
         .iter()
+        .chain(&card(harness).fixed)
         .flatten()
         .find(|slot| wanted(&slot.action))
         .unwrap_or_else(|| panic!("no such slot: {:?}", card(harness).slots))

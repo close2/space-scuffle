@@ -45,7 +45,7 @@ use client::battle_hud::HudGeometry;
 use client::battle_input::command_mode::{placement_cell, CommandMode};
 use client::battle_pipeline::session::BattleSession;
 use client::input_bindings::{
-    ALERT_JUMP_KEY, CANCEL_BUILD_KEY, CANCEL_KEY, CANCEL_MORPH_KEY, COMMAND_CARD_KEYS,
+    ALERT_JUMP_KEY, BUILD_KEY, CANCEL_BUILD_KEY, CANCEL_KEY, CANCEL_MORPH_KEY, COMMAND_CARD_KEYS,
     COMMAND_CARD_SLOTS, CONTROL_MODIFIERS, HOLD_POSITION_KEY, SHIFT_MODIFIERS, STOP_KEY,
 };
 use client::minimap::alerts::{AlertKind, AlertLog};
@@ -226,8 +226,16 @@ fn tap_label(harness: &mut Harness, label: CardLabel) {
     harness.tap_key(key);
 }
 
-/// The position in the fixed row of the Cancel labelled `label`, and its slot.
-fn cancel_slot(harness: &Harness, label: CardLabel) -> Option<(usize, CardSlot)> {
+/// Clicks the fixed Build button.
+fn click_build(harness: &mut Harness) {
+    harness.step(1);
+    let (position, _) = fixed_slot(harness, CardLabel::Build).expect("Build on the card");
+    let rect = geometry(harness).card_fixed[position].expect("the button was drawn");
+    harness.click(MouseButton::Left, point(rect));
+}
+
+/// The position in the fixed row of the entry labelled `label`, and its slot.
+fn fixed_slot(harness: &Harness, label: CardLabel) -> Option<(usize, CardSlot)> {
     card(harness)
         .fixed
         .iter()
@@ -363,7 +371,7 @@ fn build_key_then_structure_key_then_click_raises_a_building() {
     let (worker, site) = worker_and_site(&mut harness);
     let structure = slug(&harness, STRUCTURE);
 
-    tap_label(&mut harness, CardLabel::Build);
+    harness.tap_key(BUILD_KEY);
     assert_eq!(card(&harness).page, CardPage::Build { page: 0 });
     let position = turn_to(&mut harness, structure);
     harness.tap_key(key_at(&harness, position));
@@ -383,8 +391,7 @@ fn the_same_flow_works_by_mouse_alone() {
     let (worker, site) = worker_and_site(&mut harness);
     let structure = slug(&harness, STRUCTURE);
 
-    let build = position_of_label(&harness, CardLabel::Build);
-    click_slot(&mut harness, build);
+    click_build(&mut harness);
     assert_eq!(card(&harness).page, CardPage::Build { page: 0 });
     harness.step(1);
     let wanted = CardAction::Mode(CommandMode::Place(structure));
@@ -410,7 +417,7 @@ fn a_command_shift_kept_armed_ends_when_shift_is_released() {
     let build = CommandMode::Place(structure);
     for armed in [CommandMode::AttackMove, build] {
         if armed == build {
-            tap_label(&mut harness, CardLabel::Build);
+            harness.tap_key(BUILD_KEY);
             let position = turn_to(&mut harness, structure);
             harness.tap_key(key_at(&harness, position));
         } else {
@@ -448,17 +455,16 @@ fn a_whole_build_chord_in_one_frame_reaches_the_structure_page() {
     let mut harness = skirmish();
     let (_, _) = worker_and_site(&mut harness);
     let structure = slug(&harness, STRUCTURE);
-    let build_key = key_at(&harness, position_of_label(&harness, CardLabel::Build));
 
     // Learn the structure's key, then come home.
-    harness.tap_key(build_key);
+    harness.tap_key(BUILD_KEY);
     let position = turn_to(&mut harness, structure);
     let structure_key = key_at(&harness, position);
     assert_eq!(card(&harness).page, CardPage::Build { page: 0 });
     harness.tap_key(CANCEL_KEY);
     assert_eq!(card(&harness).page, CardPage::HOME);
 
-    let mut events = tap_events(build_key).to_vec();
+    let mut events = tap_events(BUILD_KEY).to_vec();
     events.extend(tap_events(structure_key));
     chord(&mut harness, &events);
 
@@ -473,16 +479,12 @@ fn a_key_after_a_group_recall_in_one_frame_meets_the_recalled_selection() {
     harness.with_key_held(CONTROL_MODIFIERS[0], |harness| {
         harness.tap_key(KeyCode::Digit1);
     });
-    let build_key = key_at(&harness, position_of_label(&harness, CardLabel::Build));
     let base = harness.local_structure();
     harness.select(base);
-    assert_eq!(
-        position_of(&harness, |a| *a == CardAction::OpenBuildMenu),
-        None
-    );
+    assert!(fixed_slot(&harness, CardLabel::Build).is_none());
 
     let mut events = tap_events(KeyCode::Digit1).to_vec();
-    events.extend(tap_events(build_key));
+    events.extend(tap_events(BUILD_KEY));
     chord(&mut harness, &events);
     harness.step(2);
 
@@ -499,9 +501,7 @@ fn a_click_on_a_card_button_does_not_reach_the_world() {
     let mut harness = skirmish();
     let worker = worker(&harness);
     harness.select(worker);
-    let build = position_of_label(&harness, CardLabel::Build);
-
-    click_slot(&mut harness, build);
+    click_build(&mut harness);
 
     assert_eq!(
         harness.selection().ids(),
@@ -521,7 +521,7 @@ fn escape_leaves_a_mode_before_it_leaves_a_page() {
     // Attack is armed from the root, and the list opens on top of it.
     tap_label(&mut harness, CardLabel::Attack);
     assert_eq!(mode(&harness), CommandMode::AttackMove);
-    tap_label(&mut harness, CardLabel::Build);
+    harness.tap_key(BUILD_KEY);
 
     harness.tap_key(CANCEL_KEY);
     assert_eq!(mode(&harness), CommandMode::Normal);
@@ -535,7 +535,7 @@ fn escape_leaves_a_mode_before_it_leaves_a_page() {
 fn more_and_back_walk_the_build_list() {
     let mut harness = skirmish();
     let (_, _) = worker_and_site(&mut harness);
-    tap_label(&mut harness, CardLabel::Build);
+    harness.tap_key(BUILD_KEY);
 
     tap_label(&mut harness, CardLabel::More);
     assert_eq!(card(&harness).page, CardPage::Build { page: 1 });
@@ -549,7 +549,7 @@ fn more_and_back_walk_the_build_list() {
 fn a_new_selection_returns_the_card_to_its_root() {
     let mut harness = skirmish();
     let (_, _) = worker_and_site(&mut harness);
-    tap_label(&mut harness, CardLabel::Build);
+    harness.tap_key(BUILD_KEY);
 
     let base = harness.local_structure();
     harness.look_at_unit(base);
@@ -564,7 +564,7 @@ fn a_finished_placement_returns_the_card_to_its_root() {
     let mut harness = skirmish();
     let (_, site) = worker_and_site(&mut harness);
     let structure = slug(&harness, STRUCTURE);
-    tap_label(&mut harness, CardLabel::Build);
+    harness.tap_key(BUILD_KEY);
     let position = turn_to(&mut harness, structure);
     harness.tap_key(key_at(&harness, position));
 
@@ -580,10 +580,9 @@ fn ctrl_with_a_card_key_does_nothing() {
     let mut harness = skirmish();
     let worker = worker(&harness);
     harness.select(worker);
-    let build_key = key_at(&harness, position_of_label(&harness, CardLabel::Build));
 
     harness.with_key_held(CONTROL_MODIFIERS[0], |harness| {
-        harness.tap_key(build_key);
+        harness.tap_key(BUILD_KEY);
     });
 
     assert_eq!(card(&harness).page, CardPage::HOME);
@@ -629,14 +628,13 @@ fn a_finished_match_hides_the_card_and_keys_do_nothing() {
     let mut harness = skirmish();
     let worker = worker(&harness);
     harness.select(worker);
-    let build_key = key_at(&harness, position_of_label(&harness, CardLabel::Build));
     assert!(card(&harness).slots.iter().any(Option::is_some));
 
     harness.world_mut().match_state.result = MatchResult::Draw { tick: Tick(1) };
     run_ticks(&mut harness, 1);
 
     assert!(card(&harness).slots.iter().all(Option::is_none));
-    harness.tap_key(build_key);
+    harness.tap_key(BUILD_KEY);
     assert_eq!(card(&harness).page, CardPage::HOME);
     assert_eq!(harness.pending_orders(), 0);
     assert_eq!(geometry(&harness).card, [None; 15]);
@@ -775,7 +773,7 @@ fn exactly_the_structures_without_shipped_media_are_unpresentable() {
 fn a_card_entry_without_media_is_disabled_for_want_of_media() {
     let (_root, mut harness, structure) = skirmish_with_one_structure_unshipped();
     worker_and_site(&mut harness);
-    tap_label(&mut harness, CardLabel::Build);
+    harness.tap_key(BUILD_KEY);
 
     let position = turn_to(&mut harness, structure);
 
@@ -790,7 +788,7 @@ fn a_card_entry_without_media_is_disabled_for_want_of_media() {
 fn a_disabled_entry_issues_nothing_and_says_why() {
     let (_root, mut harness, structure) = skirmish_with_one_structure_unshipped();
     worker_and_site(&mut harness);
-    tap_label(&mut harness, CardLabel::Build);
+    harness.tap_key(BUILD_KEY);
     let position = turn_to(&mut harness, structure);
     assert!(!card(&harness).slots[position].as_ref().unwrap().enabled);
     let reason = card(&harness).text[position].tooltip.clone();
@@ -1384,7 +1382,7 @@ fn cancelling_a_foundation_refunds_three_quarters() {
     let mut harness = skirmish();
     let (_, site) = worker_and_site(&mut harness);
     let structure = slug(&harness, STRUCTURE);
-    tap_label(&mut harness, CardLabel::Build);
+    harness.tap_key(BUILD_KEY);
     let position = turn_to(&mut harness, structure);
     harness.tap_key(key_at(&harness, position));
     let on_screen = harness.ground_on_screen(site);
@@ -1422,7 +1420,7 @@ fn no_card_position_cancels_an_unfinished_building() {
     let mut harness = skirmish();
     let (_, site) = worker_and_site(&mut harness);
     let structure = slug(&harness, STRUCTURE);
-    tap_label(&mut harness, CardLabel::Build);
+    harness.tap_key(BUILD_KEY);
     let position = turn_to(&mut harness, structure);
     harness.tap_key(key_at(&harness, position));
     let on_screen = harness.ground_on_screen(site);
@@ -1437,7 +1435,7 @@ fn no_card_position_cancels_an_unfinished_building() {
         harness.tap_key(CANCEL_KEY);
     }
 
-    let (position, slot) = cancel_slot(&harness, CardLabel::CancelBuild).expect("Cancel build");
+    let (position, slot) = fixed_slot(&harness, CardLabel::CancelBuild).expect("Cancel build");
     assert_eq!(slot.key, CANCEL_BUILD_KEY);
     harness.tap_key(CANCEL_BUILD_KEY);
     assert_eq!(pending(&harness).len(), 1);
@@ -1447,6 +1445,22 @@ fn no_card_position_cancels_an_unfinished_building() {
     harness.click(MouseButton::Left, point(button));
     assert_eq!(pending(&harness).len(), 2);
     assert_eq!(pending(&harness)[1].order, UnitOrder::CancelConstruction);
+}
+
+#[test]
+fn the_build_key_opens_the_list_with_a_foundation_in_the_selection() {
+    let mut harness = skirmish();
+    let (builder, site) = worker_and_site(&mut harness);
+    let structure = slug(&harness, STRUCTURE);
+    arm_placement(&mut harness, structure);
+    let on_screen = harness.ground_on_screen(site);
+    harness.click(MouseButton::Left, on_screen);
+    let foundation = run_until_laid(&mut harness);
+    select_together(&mut harness, &[builder, foundation]);
+
+    harness.tap_key(BUILD_KEY);
+
+    assert_eq!(card(&harness).page, CardPage::Build { page: 0 });
 }
 
 // --- Ordered and not begun ----------------------------------------------------------------------
@@ -1924,7 +1938,7 @@ fn assert_ghost_is(harness: &mut Harness, legal: bool) {
 
 /// Arms placement of `structure` through the card.
 fn arm_placement(harness: &mut Harness, structure: UnitTypeId) {
-    tap_label(harness, CardLabel::Build);
+    harness.tap_key(BUILD_KEY);
     let position = turn_to(harness, structure);
     harness.tap_key(key_at(harness, position));
     assert_eq!(mode(harness), CommandMode::Place(structure));
@@ -2880,7 +2894,7 @@ fn a_worker_gone_into_an_extractor_keeps_the_build_page_and_the_chosen_building(
     let [first, second] = two_workers(&harness);
     let node = gas_extractor(&mut harness, first);
     select_together(&mut harness, &[first, second]);
-    tap_label(&mut harness, CardLabel::Build);
+    harness.tap_key(BUILD_KEY);
     let structure = slug(&harness, STRUCTURE);
     let position = turn_to(&mut harness, structure);
     let page = card(&harness).page;
@@ -2903,7 +2917,7 @@ fn an_armed_building_outlives_a_builder_and_ends_with_the_last_one() {
     let soldier = slug(&harness, OVERCLOCKED);
     let soldier = spawn_beside(&mut harness, second, soldier, LOCAL_PLAYER);
     select_together(&mut harness, &[first, second, soldier]);
-    tap_label(&mut harness, CardLabel::Build);
+    harness.tap_key(BUILD_KEY);
     let structure = slug(&harness, STRUCTURE);
     let position = turn_to(&mut harness, structure);
     let page = card(&harness).page;
@@ -2926,10 +2940,11 @@ fn an_armed_building_outlives_a_builder_and_ends_with_the_last_one() {
     assert_eq!(
         position_of(&harness, |action| matches!(
             action,
-            CardAction::OpenBuildMenu | CardAction::Mode(CommandMode::Place(_))
+            CardAction::Mode(CommandMode::Place(_))
         )),
         None
     );
+    assert!(fixed_slot(&harness, CardLabel::Build).is_none());
 }
 
 /// The command under each card key, whatever its lock.
@@ -3107,7 +3122,7 @@ fn a_unit_the_player_takes_out_returns_the_card_to_its_root() {
     let mut harness = skirmish();
     let [first, second] = two_workers(&harness);
     select_together(&mut harness, &[first, second]);
-    tap_label(&mut harness, CardLabel::Build);
+    harness.tap_key(BUILD_KEY);
 
     harness.with_key_held(SHIFT_MODIFIERS[0], |harness| {
         harness.select(first);
@@ -3348,7 +3363,7 @@ fn a_gate_changing_form_keeps_its_keys_until_the_morph_ends() {
         assert!(!slot_at(&harness, position).enabled);
     }
     assert_key_only_says_why(&mut harness, 0);
-    let (_, cancel) = cancel_slot(&harness, CardLabel::CancelMorph).expect("Cancel morph");
+    let (_, cancel) = fixed_slot(&harness, CardLabel::CancelMorph).expect("Cancel morph");
     assert!(cancel.enabled);
 
     run_until(&mut harness, "the morph ends", |harness| {

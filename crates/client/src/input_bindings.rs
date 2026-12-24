@@ -42,6 +42,11 @@ pub const HOLD_POSITION_KEY: KeyCode = KeyCode::KeyH;
 /// Orders the selected units to stop.
 pub const STOP_KEY: KeyCode = KeyCode::KeyX;
 
+/// Opens the structure list of the selected workers. The one key of the fixed Build entry,
+/// whatever the faction and the rest of the selection. `B` is a card position, as is every other
+/// letter near it; `U` is the one letter nothing else uses.
+pub const BUILD_KEY: KeyCode = KeyCode::KeyU;
+
 /// Cancels the selected constructions. The three cancel keys are no card position's, so a key that
 /// trains, builds or casts never cancels.
 pub const CANCEL_BUILD_KEY: KeyCode = KeyCode::KeyO;
@@ -87,6 +92,9 @@ pub const STOP_KEY_LABEL: &str = "X";
 
 /// The letter of [`HOLD_POSITION_KEY`], as a button shows it.
 pub const HOLD_POSITION_KEY_LABEL: &str = "H";
+
+/// The letter of [`BUILD_KEY`], as a button shows it.
+pub const BUILD_KEY_LABEL: &str = "U";
 
 /// The letter of [`CANCEL_BUILD_KEY`], as a button shows it.
 pub const CANCEL_BUILD_KEY_LABEL: &str = "O";
@@ -159,7 +167,7 @@ pub const ALT_ACTION_KEYS: [&[KeyCode]; 3] = [
 ];
 
 /// Every action key, grouped by the action that owns it.
-pub const ACTION_KEYS: [&[KeyCode]; 13] = [
+pub const ACTION_KEYS: [&[KeyCode]; 14] = [
     &PAN_FORWARD_KEYS,
     &PAN_BACK_KEYS,
     &PAN_LEFT_KEYS,
@@ -167,6 +175,7 @@ pub const ACTION_KEYS: [&[KeyCode]; 13] = [
     &CAMERA_BOOKMARK_KEYS,
     &[HOLD_POSITION_KEY, STOP_KEY],
     &[CANCEL_KEY],
+    &[BUILD_KEY],
     &[CANCEL_BUILD_KEY, CANCEL_MORPH_KEY, CANCEL_CHANNEL_KEY],
     &COMMAND_CARD_KEYS,
     &CONTROL_GROUP_KEYS,
@@ -180,13 +189,13 @@ pub const BATTLE_CONTROLS_HELP: &str = "Left click selects, drag boxes, Shift ad
 Ctrl+click selects all of that type in view, F5 the whole army. Right click: \
 each unit does what it can with the target (moves, attacks, follows, gathers, builds or boards), \
 Shift queues; with a structure it sets the rally, and Shift adds a rally waypoint. H holds, X \
-stops. O cancels a construction, P a morph, M a channelled spell. Escape cancels a command mode, and closes the match menu. Ctrl+0-9 assigns a group, Shift+0-9 adds to it, 0-9 recalls it. On the minimap, \
+stops. U opens a worker's build list. O cancels a construction, P a morph, M a channelled spell. Escape cancels a command mode, and closes the match menu. Ctrl+0-9 assigns a group, Shift+0-9 adds to it, 0-9 recalls it. On the minimap, \
 left click moves the camera and right click orders; Space jumps to the latest alert, I to the next idle worker; Alt+click \
 pings; Alt+F and Alt+T toggle colours and terrain.";
 
 /// What a player's devices do, as the setup screen and the match menu list it: the control and its
 /// effect.
-pub const PLAYER_CONTROLS: [(&str, &str); 15] = [
+pub const PLAYER_CONTROLS: [(&str, &str); 16] = [
     ("Left click, drag", "Select; Shift adds"),
     (
         "Double click, Ctrl + click",
@@ -205,6 +214,7 @@ pub const PLAYER_CONTROLS: [(&str, &str); 15] = [
         "Q, then left click",
         "Attack-move: go there and fight on the way",
     ),
+    ("U", "Build: the structures a selected worker can raise"),
     (
         "W A S D, arrows",
         "Move the view; also the window's edges and middle drag",
@@ -262,7 +272,7 @@ mod tests {
             &PAN_BACK_KEYS,
             &PAN_LEFT_KEYS,
             &PAN_RIGHT_KEYS,
-            &[HOLD_POSITION_KEY, STOP_KEY, CANCEL_KEY],
+            &[HOLD_POSITION_KEY, STOP_KEY, CANCEL_KEY, BUILD_KEY],
         ]
         .concat();
         for key in &COMMAND_CARD_KEYS {
@@ -282,6 +292,7 @@ mod tests {
                 (&STOP_KEY, STOP_KEY_LABEL),
                 (&HOLD_POSITION_KEY, HOLD_POSITION_KEY_LABEL),
                 (&IDLE_WORKER_KEY, IDLE_WORKER_KEY_LABEL),
+                (&BUILD_KEY, BUILD_KEY_LABEL),
                 (&CANCEL_BUILD_KEY, CANCEL_BUILD_KEY_LABEL),
                 (&CANCEL_MORPH_KEY, CANCEL_MORPH_KEY_LABEL),
                 (&CANCEL_CHANNEL_KEY, CANCEL_CHANNEL_KEY_LABEL),

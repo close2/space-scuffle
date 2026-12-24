@@ -214,7 +214,7 @@ fn gas_through_the_card_extractor_snap_harvest_and_income() {
     harness.look_at(gas_at);
     harness.select(worker);
 
-    tap_label(&mut harness, CardLabel::Build);
+    harness.tap_key(client::input_bindings::BUILD_KEY);
     let mut guard = 0;
     while !card(&harness)
         .slots
