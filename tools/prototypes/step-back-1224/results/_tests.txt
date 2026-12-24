@@ -1,0 +1,37 @@
+== tests-base.txt
+== tests-noarrpush.txt
+test the_choke_family_meets_its_bars ... FAILED
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.57s
+== tests-nocomes.txt
+test units_that_come_one_by_one_to_a_rally_point_stand_in_a_clump ... FAILED
+test result: FAILED. 31 passed; 1 failed; 2 ignored; 0 measured; 0 filtered out; finished in 15.71s
+== tests-nokeepright.txt
+== tests-nonudge.txt
+== tests-nopatarr.txt
+== tests-nopatience.txt
+test a_blocked_move_is_still_given_up ... FAILED
+test a_move_behind_firing_friends_is_given_up_and_an_attack_move_is_kept ... FAILED
+test result: FAILED. 6 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.50s
+== tests-noshut.txt
+test a_blocked_move_is_still_given_up ... FAILED
+test a_move_in_a_queue_that_advances_is_kept ... FAILED
+test result: FAILED. 6 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.25s
+== tests-nosqueeze.txt
+test units_that_come_one_by_one_to_a_rally_point_stand_in_a_clump ... FAILED
+test result: FAILED. 31 passed; 1 failed; 2 ignored; 0 measured; 0 filtered out; finished in 7.85s
+== tests-noyield.txt
+test followers_that_meet_in_a_narrow_corridor_do_not_stand_off_for_good ... FAILED
+test result: FAILED. 14 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.87s
+test big_bodies_take_the_gaps_their_terrain_radius_fits ... FAILED
+test result: FAILED. 5 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.25s
+== tests-roundfirst.txt
+test the_blocked_family_meets_its_bars ... FAILED
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.37s
+test a_worker_that_made_way_before_it_was_sent_to_mine_does_not_walk_back ... FAILED
+test an_idle_friend_steps_sideways_and_goes_back_unless_ordered ... FAILED
+test a_block_that_made_way_stands_again_near_where_it_was ... FAILED
+test movers_part_idle_friends_laterally ... FAILED
+test result: FAILED. 28 passed; 4 failed; 2 ignored; 0 measured; 0 filtered out; finished in 7.39s
+test a_move_order_steps_on_the_next_tick ... FAILED
+test an_attack_order_resumes_fire ... FAILED
+test result: FAILED. 9 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.98s

@@ -1,0 +1,15 @@
+== large25
+  roundfirst,notangent n=20 zig 3/12  zigU 0/2  rev 6.5/19  b3 6/15  rest 306/311  after 0/0  push 0.727/3.41  far 1.08/5.29  end 0.054/0.145
+== rally
+  roundfirst,notangent n=20 zig 1/18  zigU 0/3  rev 6/25  b3 9/13  rest 583/641  after 12.5/82  push 0.606/1.11  asp 1.36/1.88
+== rowback
+  roundfirst,notangent n=20 zig 0/1  zigU 0/0  rev 1/4  b3 0/4  rest 20/93  after 0/68  push 0.00564/0.407  far 0.988/1.19  end 0.885/1.14
+== small25
+  roundfirst,notangent n=20 zig 2/8  zigU 0/3  rev 1.5/10  b3 0/3  rest 274/303  after 0/0  push 0.188/0.623  far 0/1.04  end 0/0.14
+== stop
+  roundfirst,notangent n=20 zig 2/5  zigU 0/2  rev 1/6  b3 0/0  rest 85.5/95  after 0/0  push 0.0391/0.598  far 0/0  end 0/0
+== twoturn
+  roundfirst,notangent n=20 zig 7.5/16  zigU 1/4  rev 6.5/20  b3 3/23  rest 324/346  after 0/0  push 0.411/1.42  far 0.681/3.07  end 0.0347/0.437
+stop      lag:1/1 far:4.19/4.44 still_at:74.5/84 idle_disp:0/0 idle_walk_sum:0/0 idle_moved:0/0
+rowback   lag:0/0 far:0.0788/0.562 still_at:9/82 idle_disp:0.988/1.19 idle_walk_sum:8.69/13.9 idle_moved:12/12
+kite       short:0/3 of:20/20 lag:0/6 idle_disp50:5.51/5.78 idle_dispmax:7.29/7.53 idle_walk_sum:82.4/85.3 short_total:9/400

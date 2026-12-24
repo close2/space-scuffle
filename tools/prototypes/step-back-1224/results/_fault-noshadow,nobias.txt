@@ -1,0 +1,4 @@
+ramp_top   on_ramp:0/0 below:0/0 idle_moved:7/20 idle_far:1.4/2.38 unfinished:0/0
+ramp_mouth on_ramp:2/2 below:0/0 idle_moved:8/15 idle_far:1.59/2.47 unfinished:0/0
+ramp_pass   last_done:421.5/436 m_on_ramp:0/0 m_below:0/0 m_far:1.393/1.444 a_on_ramp:2/2 res_moved:14/22 res_far:2.006/2.648
+ramp_second last_done:342.5/361 m_on_ramp:1/2 m_below:0/0 m_far:3.385/3.698 a_on_ramp:2/2 res_moved:18.5/28 res_far:2.71/3.18

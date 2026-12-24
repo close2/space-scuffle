@@ -1,0 +1,29 @@
+== cross
+  chain1     n=20 zig 15/22  zigU 4/8  rev 7/12  b3 0/0  rest 217/236  after 0/0  push 0/0.434  off 1.05/1.49
+== large25
+  chain1     n=20 zig 13.5/27  zigU 3/8  rev 18.5/36  b3 16/23  rest 286/403  after 0/104  push 3.09/8.88  far 4.56/13.4  end 0.964/11.9
+== melee_open
+  chain1     n=20 zig 20/31  zigU 5/8  rev 17/28  b3 0/3  rest 277/389  push 0.836/1.56  fire 6/7  roam 0/0  first 142/156
+== rally
+  chain1     n=20 zig 3/7  zigU 1/2  rev 15/21  b3 11.5/14  rest 565/607  after 0/55  push 1.21/1.62  asp 1.29/1.49
+== ramp_mouth
+  chain1     n=20 zig 0.5/3  zigU 0/1  rev 0/3  b3 0/0  rest 114/132  after 0/19  push 0.0146/0.625  far 0/0.193  end 0/0
+== ramp_top
+  chain1     n=20 zig 0/4  zigU 0/1  rev 1/3  b3 0/0  rest 122/140  after 0/18  push 0.0118/0.607  far 0/0.18  end 0/0
+== ring_long
+  chain1     n=20 zig 146/202  zigU 31.5/36  rev 97.5/162  b3 2/12  rest 338/370  push 0.566/0.745  fire 32/32  roam 0/0  first 178/186
+== ring_short
+  chain1     n=20 zig 64.5/97  zigU 16/18  rev 68/96  b3 2.5/11  rest 272/295  push 0.552/1.79  fire 16/16  roam 0/0  first 162/167
+== rowback
+  chain1     n=20 zig 0/0  zigU 0/0  rev 0/1  b3 0/0  rest 22/42  after 0.5/23  push 0.576/0.779  far 0.762/0.895  end 0.724/0.84
+== small25
+  chain1     n=20 zig 14.5/30  zigU 3/7  rev 14/23  b3 8/15  rest 265/282  after 0/5  push 2.4/3.36  far 3.33/6.79  end 0.469/1.22
+== stop
+  chain1     n=20 zig 1/5  zigU 0/1  rev 0.5/5  b3 0/1  rest 85.5/128  after 0/40  push 0.0113/0.481  far 0/0.734  end 0/0.0427
+== twoturn
+  chain1     n=20 zig 41.5/75  zigU 10.5/20  rev 42/66  b3 34/36  rest 308/343  after 0/10  push 3.31/5.59  far 4.71/6.19  end 0.692/4.6
+stop      lag:1/1 far:4.19/4.2 still_at:74.5/117 idle_disp:0/0.0427 idle_walk_sum:0/2.24 idle_moved:0/0
+rowback   lag:0/0 far:0.081/0.108 still_at:11/31 idle_disp:0.762/0.895 idle_walk_sum:6.83/7.83 idle_moved:12/12
+kite       short:0/3 of:20/20 lag:0/6 idle_disp50:5.51/5.78 idle_dispmax:7.29/7.53 idle_walk_sum:82.4/85.3 short_total:9/400
+ramp_top   on_ramp:3/4 below:0/0 idle_moved:0/0 idle_far:0/0 unfinished:0/0
+ramp_mouth on_ramp:8/8 below:0/0 idle_moved:0/0 idle_far:0/0 unfinished:0/0

@@ -1,0 +1,419 @@
+diff --git a/crates/sim_core/src/movement/cleanroom/intent.rs b/crates/sim_core/src/movement/cleanroom/intent.rs
+index 7d574f465..334af6e18 100644
+--- a/crates/sim_core/src/movement/cleanroom/intent.rs
++++ b/crates/sim_core/src/movement/cleanroom/intent.rs
+@@ -537,6 +537,15 @@ const RING_NEAR: SimScalar = SimScalar::from_i32(8);
+ 
+ /// The ranged ground units of one player and type that look for a place round one target, ordered
+ /// so that the shorter reach, which stands in front, chooses first.
++/// EXPERIMENT ring-places: the variant letters of this run (environment variable `RP`).
++pub(crate) fn rp_mode() -> &'static str {
++    static MODE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
++    MODE.get_or_init(|| std::env::var("RP").unwrap_or_default())
++}
++
++/// EXPERIMENT ring-places: kept places between ticks (a static only in this throwaway patch).
++static RP_KEPT: std::sync::Mutex<(u32, BTreeMap<u32, openings::Kept>)> = std::sync::Mutex::new((0, BTreeMap::new()));
++
+ type RingKey = (EntityId, PlayerId, SimScalar, UnitTypeId);
+ 
+ /// What every ranged ground unit does that is near its target and not yet in range
+@@ -565,6 +574,14 @@ pub(crate) fn ring_duties(
+         }
+     }
+     let mut duties = BTreeMap::new();
++    let mode_k = rp_mode().contains('K') || rp_mode().contains('Q');
++    let mode_m = rp_mode().contains('M');
++    let old: BTreeMap<u32, openings::Kept> = match RP_KEPT.lock() {
++        Ok(guard) if guard.0 < world.current_tick => guard.1.clone(),
++        _ => BTreeMap::new(),
++    };
++    let mut kept: BTreeMap<u32, openings::Kept> = BTreeMap::new();
++    let mut next_seq = old.values().map(|k| k.seq).filter(|&q| q != u32::MAX).max().unwrap_or(0);
+     let mut taken: (Option<(EntityId, PlayerId)>, Vec<Standing>) = (None, Vec::new());
+     for ((target, owner, _, unit_type), (ring, waiters)) in rings {
+         let arch = world.catalog.get(unit_type);
+@@ -582,16 +599,76 @@ pub(crate) fn ring_duties(
+         let mut standing = standing_near(snapshot, owner, target, &ring);
+         standing.extend(&taken.1);
+         let open = |at| walls.sample(at) >= clearance;
+-        for (id, duty) in openings::assign(&ring, &standing, &waiters, open)? {
++        // EXPERIMENT ring-places K: a unit keeps the place it was given while it is free.
++        let had: Vec<Option<openings::Kept>> = waiters
++            .iter()
++            .map(|w| old.get(&w.id.0).filter(|k| mode_k && k.target == target).copied())
++            .collect();
++        let mode_q = rp_mode().contains('Q');
++        let had: Vec<Option<openings::Kept>> = if mode_q {
++            waiters.iter().map(|w| old.get(&w.id.0).filter(|k| k.target == target).copied()).collect()
++        } else {
++            had.iter().map(|k| k.map(|k| openings::Kept { seq: u32::MAX, ..k })).collect()
++        };
++        let mut given = openings::assign_keeping(&ring, &standing, &waiters, &had, open)?;
++        if rp_mode().contains('M') {
++            // EXPERIMENT M: the places are dealt as before; a unit whose place of the last tick
++            // was dealt to another takes it back unless the other is clearly nearer.
++            let margin = SimScalar::from_i32(2);
++            for i in 0..given.len() {
++                let Some(k) = old.get(&given[i].0 .0).filter(|k| k.target == target) else { continue };
++                let near = |way: &openings::Way| {
++                    let b = openings::keep(&ring, target, way.place, way).bearing;
++                    ((b - k.bearing + 32_768).rem_euclid(65_536) - 32_768).abs() < 900
++                };
++                if matches!(given[i].1, Duty::Go(way) if near(&way)) {
++                    continue;
++                }
++                let other = (0..given.len()).find(|&j| j != i && matches!(given[j].1, Duty::Go(way) if near(&way)));
++                let Some(j) = other else { continue };
++                let Duty::Go(theirs) = given[j].1 else { continue };
++                let (Some(wi), Some(wj)) = (waiters.iter().find(|w| w.id == given[i].0), waiters.iter().find(|w| w.id == given[j].0)) else { continue };
++                let back = openings::way_to(&ring, wi.position, k.bearing)?;
++                if back.remaining > theirs.remaining + margin {
++                    continue;
++                }
++                let swapped = match given[i].1 {
++                    Duty::Go(mine) => Duty::Go(openings::way_to(&ring, wj.position, openings::keep(&ring, target, mine.place, &mine).bearing)?),
++                    other => other,
++                };
++                given[i].1 = Duty::Go(back);
++                given[j].1 = swapped;
++            }
++        }
++        if mode_q {
++            // New places take their turn in the line in the order of their ways.
++            given.sort_by_key(|&(id, duty)| (if let Duty::Go(way) = duty { way.remaining } else { SimScalar::MAX }, id));
++        }
++        for (id, duty) in given {
+             if let Duty::Go(way) = duty {
+                 taken.1.push(Standing {
+                     position: way.place,
+                     radius: ring.radius,
+                 });
++                if let Some(at) = waiters.iter().position(|w| w.id == id) {
++                    let mut k = openings::keep(&ring, target, waiters[at].position, &way);
++                    if let Some(h) = had[at] {
++                        k.side = h.side;
++                        k.straight = h.straight;
++                        k.seq = h.seq;
++                    } else if mode_q {
++                        next_seq += 1;
++                        k.seq = next_seq;
++                    }
++                    kept.insert(id.0, k);
++                }
+             }
+             duties.insert(id, duty);
+         }
+     }
++    if let Ok(mut guard) = RP_KEPT.lock() {
++        *guard = (world.current_tick, kept);
++    }
+     Ok(duties)
+ }
+ 
+@@ -609,7 +686,8 @@ fn ring_of(world: &SimWorld, body: &SnapshotBody) -> Option<(RingKey, FiringRing
+     // A unit whose range cannot be computed is reported where it decides.
+     let band = weapon_band(world, body.id, target).ok().flatten()?;
+     let distance = length(body.position - centre);
+-    if band.melee || distance <= band.reach || distance > band.reach + RING_NEAR {
++    let inside = distance <= band.reach && !rp_mode().contains('2');
++    if band.melee || inside || distance > band.reach + RING_NEAR {
+         return None;
+     }
+     let unit_type = world.entities.get(&body.id)?.unit_type_id;
+@@ -762,6 +840,7 @@ pub(crate) fn seek(
+     let to_target = length(at - unit.body.position);
+     let place = super::places::place_position(at, answer.place.ring_radius, answer.place.angle)?;
+     let to_place = length(place - unit.body.position);
++    eprintln!("SEEK,{},{},{:?},{}", world.current_tick, unit.body.id.0, place.to_f32_array(), answer.place.row);
+     if answer.place.row > 0 {
+         let standing = length(velocity) < TARGET_STANDING_SPEED;
+         let near = if unit.previous == CleanroomMode::Wait && standing {
+diff --git a/crates/sim_core/src/movement/cleanroom/openings.rs b/crates/sim_core/src/movement/cleanroom/openings.rs
+index 47cb03e96..c53d547e4 100644
+--- a/crates/sim_core/src/movement/cleanroom/openings.rs
++++ b/crates/sim_core/src/movement/cleanroom/openings.rs
+@@ -117,6 +117,62 @@ pub enum Duty {
+     Go(Way),
+ }
+ 
++/// EXPERIMENT ring-places: a place a unit was given and keeps: its bearing from the target, the
++/// way round (sign), and whether it walks straight at it.
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub struct Kept {
++    /// The target.
++    pub target: EntityId,
++    /// Bearing of the place from the target.
++    pub bearing: i32,
++    /// The way round, +1 or -1.
++    pub side: i32,
++    /// Straight at the place.
++    pub straight: bool,
++    /// EXPERIMENT Q: its turn in the line of this target, lower first; `u32::MAX` for none.
++    pub seq: u32,
++}
++
++/// EXPERIMENT ring-places: what to keep of a duty just given.
++#[must_use]
++pub fn keep(ring: &FiringRing, target: EntityId, position: SimVec2, way: &Way) -> Kept {
++    let bearing = seen_from(ring.centre, way.place).0;
++    let own = seen_from(ring.centre, position).0;
++    let turn = (bearing - own + TURN / 2).rem_euclid(TURN) - TURN / 2;
++    Kept {
++        target,
++        bearing,
++        side: if turn < 0 { -1 } else { 1 },
++        straight: way.toward == way.place,
++        seq: u32::MAX,
++    }
++}
++
++/// EXPERIMENT M: the way of a unit at `position` to the place at `bearing` of `ring`.
++///
++/// # Errors
++/// A math error of the ring's geometry.
++pub fn way_to(ring: &FiringRing, position: SimVec2, to: i32) -> Result<Way, CleanroomMathError> {
++    let depth = ring.reach - PLACE_DEPTH;
++    let sharing = Sharing {
++        ring: *ring,
++        depth,
++        pass: ring.reach + ring.radius + ring.radius + PASS_MARGIN,
++        spacing: spacing(ring, depth)?,
++        openings: Vec::new(),
++        waiters: Vec::new(),
++        duties: Vec::new(),
++        line: Vec::new(),
++        holder: Vec::new(),
++    };
++    let (bearing, distance) = seen_from(ring.centre, position);
++    let turn = (to - bearing + TURN / 2).rem_euclid(TURN) - TURN / 2;
++    if distance <= sharing.pass + ring.radius + ring.radius && turn.abs() <= sharing.spacing / 2 {
++        return sharing.straight_in(position, distance, to);
++    }
++    sharing.way(position, (bearing, distance), turn)
++}
++
+ /// One possible way of a waiter: its length, the waiter, the opening and the signed turn there.
+ type Candidate = (SimScalar, EntityId, usize, i32);
+ 
+@@ -134,6 +190,22 @@ pub fn assign(
+     standing: &[Standing],
+     waiters: &[Waiter],
+     open: impl Fn(SimVec2) -> bool,
++) -> Result<Vec<(EntityId, Duty)>, CleanroomMathError> {
++    assign_keeping(ring, standing, waiters, &[], open)
++}
++
++/// EXPERIMENT ring-places: [`assign`], but a waiter listed in `kept` (same order as `waiters`,
++/// `None` for one without) keeps its place: the place nearest to the kept bearing that the
++/// openings still have, if that is less than one place away.
++///
++/// # Errors
++/// As [`assign`].
++pub fn assign_keeping(
++    ring: &FiringRing,
++    standing: &[Standing],
++    waiters: &[Waiter],
++    kept: &[Option<Kept>],
++    open: impl Fn(SimVec2) -> bool,
+ ) -> Result<Vec<(EntityId, Duty)>, CleanroomMathError> {
+     let depth = ring.reach - PLACE_DEPTH;
+     let mut sharing = Sharing {
+@@ -150,14 +222,83 @@ pub fn assign(
+             })
+             .collect(),
+         duties: waiters.iter().map(|w| (w.id, Duty::Stand)).collect(),
++        holder: Vec::new(),
++        line: (0..waiters.len())
++            .map(|at| match kept.get(at).copied().flatten() {
++                Some(k) if k.seq != u32::MAX => (k.seq, k.side),
++                _ => (u32::MAX, 0),
++            })
++            .collect(),
+     };
++    let kept: &[Option<Kept>] = if kept.iter().flatten().any(|k| k.seq != u32::MAX) { &[] } else { kept };
++    // EXPERIMENT L: the places are fixed points round the target, a whole number to the turn; an
++    // opening is one free point.
++    let fixed = super::intent::rp_mode().contains('L');
++    if fixed {
++        let count = (TURN / sharing.spacing).max(1);
++        let step = TURN / count;
++        let spans = std::mem::take(&mut sharing.openings);
++        sharing.openings = (0..count)
++            .map(|k| k * step)
++            .filter(|&b| spans.iter().any(|o| o.width == WHOLE || (b - o.from).rem_euclid(TURN) <= o.width))
++            .map(|from| Opening { from, width: 0 })
++            .collect();
++    }
++    let mut holders = 0;
++    if fixed {
++        sharing.holder = kept.iter().map(Option::is_some).collect();
++        sharing.take_places_ahead()?;
++        sharing.holder.clear();
++    } else if kept.iter().any(Option::is_some) {
++        // As without kept places: with room to spare for all, nothing is shared out.
++        let rooms = sharing.openings.iter().map(|o| 1 + o.width / sharing.spacing);
++        let waiting = i32::try_from(waiters.len()).unwrap_or(i32::MAX);
++        if rooms.sum::<i32>() >= waiting.saturating_mul(PLENTY) {
++            return Ok(waiters.iter().map(|w| (w.id, Duty::Approach)).collect());
++        }
++        // A unit without a place that stands right before a free one takes it, kept or not.
++        sharing.holder = kept.iter().map(Option::is_some).collect();
++        sharing.take_places_ahead()?;
++        sharing.holder.clear();
++    }
++    for (at, k) in kept.iter().enumerate() {
++        let Some(k) = k else { continue };
++        let nearest = sharing
++            .openings
++            .iter()
++            .enumerate()
++            .map(|(index, opening)| (opening.beside(k.bearing, sharing.spacing), index))
++            .min_by_key(|&(turn, index)| (turn.abs(), index));
++        let Some((shift, index)) = nearest.filter(|&(turn, _)| turn.abs() < sharing.spacing) else {
++            continue;
++        };
++        let (waiter, bearing, distance) = sharing.waiters[at];
++        let to = k.bearing + shift;
++        let way = if k.straight {
++            sharing.straight_in(waiter.position, distance, to)?
++        } else {
++            let mut turn = (to - bearing + TURN / 2).rem_euclid(TURN) - TURN / 2;
++            if turn.abs() > TURN / 2 - LEG && turn.signum() != k.side {
++                turn += k.side * TURN;
++            }
++            sharing.way(waiter.position, (bearing, distance), turn)?
++        };
++        sharing.duties[at].1 = Duty::Go(way);
++        holders += 1;
++        let opening = sharing.openings.remove(index);
++        sharing.openings.extend(opening.without(to, sharing.spacing));
++    }
+     let rooms = sharing
+         .openings
+         .iter()
+         .map(|o| 1 + o.width / sharing.spacing);
+-    let waiting = i32::try_from(waiters.len()).unwrap_or(i32::MAX);
+-    if rooms.sum::<i32>() >= waiting.saturating_mul(PLENTY) {
+-        return Ok(waiters.iter().map(|w| (w.id, Duty::Approach)).collect());
++    let waiting = i32::try_from(waiters.len()).unwrap_or(i32::MAX) - holders;
++    if !fixed && rooms.sum::<i32>() >= waiting.saturating_mul(PLENTY) {
++        return Ok(sharing
++            .duties
++            .iter()
++            .map(|&(id, duty)| (id, if duty == Duty::Stand { Duty::Approach } else { duty }))
++            .collect());
+     }
+     if !sharing.openings.is_empty() {
+         sharing.take_places_ahead()?;
+@@ -181,6 +322,10 @@ struct Sharing {
+     /// The waiters with their bearing and distance from the target.
+     waiters: Vec<(Waiter, i32, SimScalar)>,
+     duties: Vec<(EntityId, Duty)>,
++    /// EXPERIMENT Q: per waiter its turn in the line and its side (0: none).
++    line: Vec<(u32, i32)>,
++    /// EXPERIMENT K: waiters passed over by the first sharing because they hold a place.
++    holder: Vec<bool>,
+ }
+ 
+ impl Sharing {
+@@ -192,9 +337,12 @@ impl Sharing {
+             .map(|at| (self.waiters[at].2, at))
+             .filter(|&(distance, _)| distance <= near)
+             .collect();
+-        ahead.sort_unstable();
++        ahead.sort_unstable_by_key(|&(distance, at)| (self.line[at].0, distance, at));
+         let unshared = self.openings.clone();
+         for (distance, at) in ahead {
++            if self.duties[at].1 != Duty::Stand || self.holder.get(at) == Some(&true) {
++                continue;
++            }
+             let (waiter, bearing, _) = self.waiters[at];
+             let nearest = self
+                 .openings
+@@ -207,7 +355,8 @@ impl Sharing {
+                 continue;
+             };
+             // Straight in, unless a body that stands is in between: then round it first.
+-            let is_free = unshared.iter().any(|o| o.beside(bearing, 0) == 0);
++            let is_free = unshared.iter().any(|o| o.beside(bearing, 0) == 0)
++                || super::intent::rp_mode().contains('L');
+             let way = if is_free {
+                 self.straight_in(waiter.position, distance, bearing + turn)?
+             } else {
+@@ -236,6 +385,10 @@ impl Sharing {
+                     continue;
+                 }
+                 for turn in [TURN - into, opening.width - into] {
++                    let side = self.line[at].1;
++                    if side != 0 && turn.signum() != side {
++                        continue;
++                    }
+                     if way_is_open(closed, bearing, turn) {
+                         let way = arc(self.pass, turn)?
+                             + (distance - self.pass).abs()
+@@ -245,7 +398,11 @@ impl Sharing {
+                 }
+             }
+         }
+-        candidates.sort_unstable();
++        let turn_of = |id: EntityId| {
++            let at = self.duties.binary_search_by_key(&id, |d| d.0).unwrap_or(0);
++            self.line[at].0
++        };
++        candidates.sort_unstable_by_key(|&c| (turn_of(c.1), c));
+         let rooms = self.openings.iter().map(|o| 1 + o.width / self.spacing);
+         let mut room: Vec<i32> = rooms.collect();
+         // How many units come into each opening from its first angle on, and from its last.
+diff --git a/crates/sim_core/src/movement/cleanroom/tick.rs b/crates/sim_core/src/movement/cleanroom/tick.rs
+index 19d24794c..010f83498 100644
+--- a/crates/sim_core/src/movement/cleanroom/tick.rs
++++ b/crates/sim_core/src/movement/cleanroom/tick.rs
+@@ -2367,7 +2367,10 @@ fn pursue(
+     if band.melee && !(in_range && anchored) && !unit.is_air() {
+         return seek(world, ws, unit, memory, (target, position, band));
+     }
+-    if in_range {
++    // EXPERIMENT ring-places 2: a unit with a place fires from its place.
++    let off_place = intent::rp_mode().contains('2')
++        && matches!(ws.ring_duties.get(&unit.body.id), Some(Duty::Go(way)) if length(way.place - unit.body.position) > milli(250));
++    if in_range && !off_place {
+         return Ok(Decision::Done(Plan {
+             mode: CleanroomMode::Attack,
+             anchor: Some(position),
+@@ -2376,6 +2379,12 @@ fn pursue(
+     }
+     // A ranged unit without an opening on its firing ring stands behind those that fire.
+     let stands = ws.ring_duties.get(&unit.body.id) == Some(&Duty::Stand);
++    match ws.ring_duties.get(&unit.body.id) {
++        Some(Duty::Go(w)) => eprintln!("DUTY,{},{},G,{:?},{:?},{},{}", ws.tick, unit.body.id.0, w.place.to_f32_array(), w.toward.to_f32_array(), w.remaining.to_f32(), w.leg.to_f32()),
++        Some(Duty::Stand) => eprintln!("DUTY,{},{},S", ws.tick, unit.body.id.0),
++        Some(Duty::Approach) => eprintln!("DUTY,{},{},A", ws.tick, unit.body.id.0),
++        None => eprintln!("DUTY,{},{},N", ws.tick, unit.body.id.0),
++    }
+     approach(world, ws, unit, memory, (target, position, band), stands)
+ }
+ 
+@@ -3026,6 +3035,22 @@ fn run_steer(
+             }
+         }
+         ws.barred.add_neighbours(unit, &mut ws.neighbours);
++        // EXPERIMENT ring-places D: a unit that goes round a firing ring sees the whole ring as
++        // one body, so it walks along the circle outside it and never in between the attackers.
++        if intent::rp_mode().contains('D') {
++            if let (Some(target), Some(Duty::Go(way))) = (unit.target, ws.ring_duties.get(&unit.id)) {
++                if let Some(&centre) = snapshot.body(target).filter(|_| way.toward != way.place) {
++                    let lane = length(way.place - centre.position) + unit.radius + unit.radius + milli(170);
++                    let inner = lane - milli(150);
++                    if length(unit.position - centre.position) >= inner {
++                        ws.neighbours.push(SnapshotBody {
++                            radius: inner - unit.radius,
++                            ..centre
++                        });
++                    }
++                }
++            }
++        }
+     }
+     let walls = walls_of(ws.walls.as_ref(), &ws.cliff_walls, base.terrain)?;
+     let terrain = Terrain {
