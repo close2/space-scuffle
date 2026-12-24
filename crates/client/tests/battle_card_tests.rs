@@ -3109,6 +3109,70 @@ fn finished_gates_work_beside_gates_changing_form() {
     assert!(matches!(mode(&harness), CommandMode::WarpIn(_)));
 }
 
+/// The warping gate's second warp-in is refused by the simulation, and the key of the locked
+/// entry after it: one refusal, so one text in the feed.
+#[test]
+fn a_recharging_gate_is_said_once_by_the_order_and_by_the_key() {
+    let mut harness = skirmish();
+    fund(&mut harness);
+    let near = worker(&harness);
+    let gate = powered_gate(&mut harness, near, "phase_gate_dome");
+    select_together(&mut harness, &[gate]);
+    let (position, product) = made_positions(&harness)[0];
+
+    // The first point of the power field that takes the unit.
+    let at = harness.simulated_position(gate);
+    let recharging = |harness: &Harness| {
+        harness
+            .app
+            .world()
+            .resource::<HudModel>()
+            .view
+            .warp_gates
+            .iter()
+            .any(|view| view.entity == gate && !view.is_ready())
+    };
+    let warp_in = |harness: &mut Harness, offset: (f32, f32)| {
+        let point = battle_harness::sim_position(at + Vec2::new(offset.0, offset.1));
+        let mut session = harness.app.world_mut().resource_mut::<BattleSession>();
+        let (world, commands) = session.world_and_commands();
+        let order = UnitOrder::WarpIn { product, point };
+        let world = world.expect("committed battle");
+        // A point the client itself refuses is one to pass over.
+        let _ = commands.submit_selection(world, LOCAL_PLAYER, &[gate], order, false);
+        run_ticks(harness, 1);
+        harness.step(1);
+    };
+    let offsets = (2_u8..8).flat_map(|r| {
+        let r = f32::from(r);
+        [(r, 0.0), (-r, 0.0), (0.0, r), (0.0, -r), (r, r), (-r, -r)]
+    });
+    let mut warped = None;
+    for offset in offsets {
+        warp_in(&mut harness, offset);
+        if recharging(&harness) {
+            warped = Some(offset);
+            break;
+        }
+    }
+    let offset = warped.expect("the power field has room for the unit");
+
+    warp_in(&mut harness, offset);
+    let lines = |harness: &Harness| {
+        feed_lines(harness)
+            .into_iter()
+            .filter(|line| line.to_lowercase().contains("recharging"))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(lines(&harness).len(), 1, "{:?}", feed_lines(&harness));
+
+    let slot = slot_at(&harness, position);
+    assert_eq!(slot.lock, Some(CardLock::Recharging), "{slot:?}");
+    harness.tap_key(slot.key);
+    harness.step(1);
+    assert_eq!(lines(&harness).len(), 1, "{:?}", feed_lines(&harness));
+}
+
 #[test]
 fn a_gate_morphing_back_keeps_its_warp_ins_locked_on_their_keys() {
     let mut harness = skirmish();

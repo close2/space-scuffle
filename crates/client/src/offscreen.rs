@@ -10,6 +10,7 @@
 //!   display at all.
 //! - [`CaptureTarget`]: what a program's camera renders into and its screenshots copy from,
 //!   the primary window or a canvas, as a resource the program's systems read.
+//! - [`draw_interface_into_screenshots`]: makes a screenshot of a window hold the interface.
 //!
 //! # How it fits
 //! The effect lab ([`crate::effects::lab`]) and the GPU test children that build their own apps
@@ -39,10 +40,12 @@
 
 use bevy::app::{PluginGroupBuilder, ScheduleRunnerPlugin};
 use bevy::prelude::*;
-use bevy::render::camera::RenderTarget;
+use bevy::render::camera::{NormalizedRenderTarget, RenderTarget};
 use bevy::render::render_asset::RenderAssetUsages;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat, TextureUsages};
 use bevy::render::view::screenshot::Screenshot;
+use bevy::render::view::{ExtractedWindows, ViewTargetAttachments};
+use bevy::render::{Render, RenderApp, RenderSet};
 use bevy::window::{ExitCondition, WindowRef};
 use std::time::Duration;
 
@@ -169,6 +172,47 @@ impl CaptureTarget {
             Self::PrimaryWindow => RenderTarget::Window(WindowRef::Primary),
             Self::Image(image) => RenderTarget::Image(image.clone()),
         }
+    }
+}
+
+/// Makes a screenshot of the primary window hold what `bevy_egui` draws, as the player sees it.
+/// Call it after the render plugins; an app without them is left alone.
+///
+/// On a frame with a screenshot, Bevy 0.15.3 points the window's cameras at the screenshot's own
+/// texture and copies that over the window afterwards, while `bevy_egui` draws straight into the
+/// window's texture: the interface is in neither the picture nor the frame. This points egui at
+/// the texture the cameras draw into, which on every other frame is the window's own.
+pub fn draw_interface_into_screenshots(app: &mut App) {
+    if let Some(render_app) = app.get_sub_app_mut(RenderApp) {
+        render_app.add_systems(
+            Render,
+            follow_the_cameras
+                .after(RenderSet::ManageViews)
+                .before(RenderSet::Render),
+        );
+    }
+}
+
+/// Gives the primary window the view its cameras render into this frame.
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "Bevy passes system parameters by value"
+)]
+fn follow_the_cameras(
+    mut windows: ResMut<'_, ExtractedWindows>,
+    attachments: Res<'_, ViewTargetAttachments>,
+) {
+    let Some(primary) = windows.primary else {
+        return;
+    };
+    let attachment = WindowRef::Entity(primary)
+        .normalize(None)
+        .and_then(|window| attachments.get(&NormalizedRenderTarget::Window(window)));
+    let Some(attachment) = attachment else {
+        return;
+    };
+    if let Some(window) = windows.windows.get_mut(&primary) {
+        window.swap_chain_texture_view = Some(attachment.view.clone());
     }
 }
 

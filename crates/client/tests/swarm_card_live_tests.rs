@@ -485,6 +485,11 @@ fn a_swarm_cocoon_morphs_live_and_offers_its_cancel() {
 }
 
 /// The minimum corners of the cells the planned-site markers cover, read back from their quads.
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "a marker's corner is a cell of the map: whole, not negative, far below u32::MAX"
+)]
 fn marked(harness: &mut Harness) -> Vec<(u32, u32)> {
     let world = harness.app.world_mut();
     let mut sites: Vec<(u32, u32)> = world
@@ -703,7 +708,12 @@ fn a_consumed_builder_says_how_many_buildings_go_with_it() {
     let mut open: Vec<(u32, u32)> = cells
         .filter(|&(x, y)| world.preview_site(LOCAL_PLAYER, structure, x, y).is_ok())
         .collect();
-    open.sort_by_key(|&(x, y)| near.distance(sim_types::SimVec2::from_i32(x as i32, y as i32)));
+    open.sort_by_key(|&(x, y)| {
+        near.distance(sim_types::SimVec2::from_i32(
+            x.cast_signed(),
+            y.cast_signed(),
+        ))
+    });
     for (x, y) in open {
         if sites
             .iter()

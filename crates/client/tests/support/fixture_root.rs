@@ -43,6 +43,7 @@ use std::path::Path;
 mod shipped_atlas;
 
 use asset_baker::manifest::{AtlasAlpha, FlipbookAtlasMeta};
+use asset_baker::prompts::MAX_ATLAS_STRIP_HEIGHT;
 use sim_types::AnimState;
 
 /// The slate an opaque fixture atlas is flattened onto, in sRGB: the dark studio backdrop of the
@@ -120,9 +121,33 @@ fn link_atlas(shipped: &Path, root: &Path, slug: &str) {
     }
 }
 
+/// `meta` with at most as many frames per action as let the whole atlas be one PNG strip a
+/// device accepts ([`MAX_ATLAS_STRIP_HEIGHT`]; a GPU file has no such limit), and the atlas
+/// frames kept, in strip order. Play times stay, so the actions last as long as shipped.
+///
+/// # Panics
+/// If `meta` has slices other than actions, which no shipped default atlas has.
+fn thinned_to_a_strip(meta: &FlipbookAtlasMeta) -> (FlipbookAtlasMeta, Vec<u32>) {
+    assert!(meta.damaged.is_empty() && meta.morphs.is_empty());
+    let actions = u32::try_from(meta.actions.len()).expect("a few actions");
+    let budget = MAX_ATLAS_STRIP_HEIGHT / meta.frame_height / actions;
+    let mut thinned = meta.clone();
+    let mut kept = Vec::new();
+    for slice in thinned.actions.values_mut() {
+        let (first, count) = (slice.start_frame, slice.frame_count);
+        slice.start_frame = u32::try_from(kept.len()).expect("a strip's frame count");
+        slice.frame_count = count.min(budget);
+        let frames = slice.frame_count;
+        kept.extend((0..frames).map(|frame| first + frame * count / frames));
+    }
+    thinned.total_frames = u32::try_from(kept.len()).expect("a strip's frame count");
+    (thinned, kept)
+}
+
 /// A temporary assets root mirroring `shipped`, in which the atlas of unit `slug` is opaque: its
 /// real frames composited (straight alpha, in sRGB) over [`SLATE_SRGB`], with its manifest
-/// declaring opaque alpha and no provenance record. The directory must outlive every process
+/// declaring opaque alpha and no provenance record. An atlas whose frames do not fit one PNG
+/// strip keeps evenly spaced ones of each action ([`thinned_to_a_strip`]). The directory must outlive every process
 /// booted from it.
 ///
 /// # Panics
@@ -133,19 +158,22 @@ pub fn root_with_opaque_atlas(shipped: &Path, slug: &str) -> tempfile::TempDir {
     let atlas_file = &media_files(slug)[0];
     let shipped_atlas = shipped_atlas::ShippedAtlas::load(&shipped.join("textures"), slug)
         .expect("the unit's shipped atlas");
-    let frames = shipped_atlas.metadata().total_frames;
+    let (meta, kept) = thinned_to_a_strip(shipped_atlas.metadata());
     let mut strip = Vec::new();
-    for layer in 0..frames {
+    for layer in &kept {
         strip.extend(
             shipped_atlas
-                .frame(layer)
+                .frame(*layer)
                 .expect("the unit's shipped frame")
                 .into_raw(),
         );
     }
-    let meta = shipped_atlas.metadata();
-    let mut atlas = image::RgbaImage::from_raw(meta.frame_width, meta.frame_height * frames, strip)
-        .expect("invariant: the strip holds every frame of the manifest's size");
+    let mut atlas = image::RgbaImage::from_raw(
+        meta.frame_width,
+        meta.frame_height * meta.total_frames,
+        strip,
+    )
+    .expect("invariant: the strip holds every frame of the manifest's size");
     for pixel in atlas.pixels_mut() {
         let alpha = u32::from(pixel[3]);
         for (channel, slate) in SLATE_SRGB.iter().enumerate() {
@@ -158,9 +186,14 @@ pub fn root_with_opaque_atlas(shipped: &Path, slug: &str) -> tempfile::TempDir {
     atlas
         .save(directory.path().join("textures").join(atlas_file))
         .expect("the fixture atlas is written");
-    let mut meta = shipped_manifest(shipped, slug);
-    meta.alpha = AtlasAlpha::Opaque;
-    write_manifest(directory.path(), slug, &meta);
+    write_manifest(
+        directory.path(),
+        slug,
+        &FlipbookAtlasMeta {
+            alpha: AtlasAlpha::Opaque,
+            ..meta
+        },
+    );
     directory
 }
 

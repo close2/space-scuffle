@@ -2211,7 +2211,11 @@ fn travel(
     }
     // A way that ends short of its goal goes on to it as the crow flies.
     let left = answer.remaining + length(goal - answer.goal);
-    if kind == TravelKind::Move && routed && out_of_patience(ws, unit, memory, left) {
+    // A barrier on the way ends by itself: the ticks a unit, or the queue behind it, waits for that
+    // count no more against its patience than those it is stunned.
+    let body = (unit.body.id, unit.body.radius);
+    let barred = ws.barred.on_the_way(body, unit.body.position, goal, left);
+    if kind == TravelKind::Move && routed && !barred && out_of_patience(ws, unit, memory, left) {
         return Ok(Decision::Done(Plan {
             end_order: true,
             ..base

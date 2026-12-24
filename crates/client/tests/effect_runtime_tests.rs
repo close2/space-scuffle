@@ -26,15 +26,21 @@ mod effect_fixtures;
 use bevy::math::Vec3;
 use client::battle_pipeline::commands::SessionGeneration;
 use client::battle_pipeline::fog::{BattleFog, Presence};
+use client::effects::binding::BoundValues;
 use client::effects::catalog::error::EffectCatalogError;
+use client::effects::catalog::schema::Binding;
 use client::effects::catalog::{EffectCatalog, UnitEffectTables};
-use client::effects::instances::{FLAG_DARKEN, ORIENT_GROUND, ORIENT_VERTICAL};
-use client::effects::runtime::{CameraView, EffectRuntime};
+use client::effects::ground::EffectGround;
+use client::effects::instances::SpriteInstance;
+use client::effects::instances::{FLAG_DARKEN, FLAG_DRAPED, ORIENT_GROUND, ORIENT_VERTICAL};
+use client::effects::placement::WorldLine;
+use client::effects::runtime::{CameraView, EffectRuntime, SpawnRequest};
 use client::effects::systems::trail_request;
 use client::effects::systems::{spawn_request, LineAssembly};
 use client::ResolvedAssetsRoot;
 use effect_fixtures::{vocabulary, write_fixture_set};
 use sim_core::catalog::{ArchetypeEffects, ModeEffects, WeaponEffects};
+use sim_map::{CliffLevel, GameMap, MapCell, RampDir};
 use sim_types::snapshot::CombatEventVisual;
 use sim_types::{
     ArcView, BubbleRenderInstance, Concealment, EffectSource, LineView, PlayerId, PlayerView,
@@ -175,6 +181,112 @@ fn spawn(
     spawn_request(event, tables, catalog)
         .and_then(|request| runtime.spawn(catalog, &request, now))
         .is_some()
+}
+
+/// A map 40 cells square whose half from `y` = 23 on lies a level (3 units) higher, joined by a
+/// ramp over rows 20..23 at `x` 10..30.
+fn stepped_map() -> GameMap {
+    let low = MapCell::default_ground(CliffLevel(0));
+    let mut map = GameMap::new(40, 40, low).expect("a small map");
+    for y in 20..40 {
+        for x in 0..40 {
+            let cell = map.cell_mut(x, y).expect("on the map");
+            if y >= 23 {
+                cell.cliff_level = CliffLevel(1);
+            } else if (10..30).contains(&x) {
+                cell.ramp = Some(RampDir::North);
+            }
+        }
+    }
+    map
+}
+
+/// The frame of the `furrow` ring (radius 1) at map `(x, y)`, `height` up, over `map`.
+fn ring_over(map: Option<&GameMap>, x: f32, y: f32, height: f32) -> SpriteInstance {
+    let (_dir, catalog) = catalog_with(|text| text);
+    let mut runtime = EffectRuntime::new(&catalog);
+    let request = SpawnRequest {
+        effect: catalog.effect_id("furrow").expect("in the vocabulary"),
+        anchor: Vec3::new(x, height, y),
+        bound: BoundValues::default(),
+        line: None,
+        delay: 0.0,
+    };
+    runtime.spawn(&catalog, &request, 0.0).expect("room");
+    runtime.build_frame_on(&catalog, 0.5, None, map.map(EffectGround::new));
+    runtime.frame.sorted[0]
+}
+
+/// Only a card over uneven ground is draped, over exactly the heights below it; on level ground,
+/// a ramp and a cliff nearby or not, and in the air it is the card it was.
+#[test]
+fn a_ground_card_is_draped_only_where_the_terrain_under_it_is_uneven() {
+    let map = stepped_map();
+    for (x, y, height) in [
+        (20.0, 10.0, 0.0),
+        (20.0, 18.9, 0.04),
+        (35.0, 21.9, 0.0),
+        (20.0, 24.1, 3.0),
+        // A flyer's ring over the ramp, and one over the map's edge.
+        (20.0, 21.5, 4.0),
+        (0.2, 0.2, 0.0),
+    ] {
+        assert_eq!(
+            ring_over(Some(&map), x, y, height),
+            ring_over(None, x, y, height),
+            "at ({x}, {y}), {height} up"
+        );
+    }
+    for (x, y, height, bed) in [
+        // On the ramp, over its foot, over its head, and across the cliff beside it, from below
+        // and from above.
+        (20.0, 21.5, 1.5, [0.0, 0.5, 2.5]),
+        (20.0, 20.0, 0.04, [0.04, 0.0, 1.0]),
+        (20.0, 23.0, 3.0, [0.0, 2.0, 3.0]),
+        (35.0, 22.5, 0.0, [0.0, 0.0, 3.0]),
+        (35.0, 23.5, 3.1, [0.1, 0.0, 3.0]),
+    ] {
+        let card = ring_over(Some(&map), x, y, height);
+        assert_ne!(card.flags & FLAG_DRAPED, 0, "at ({x}, {y})");
+        for (found, wanted) in card.bed.iter().zip(bed) {
+            assert!(
+                (found - wanted).abs() < 0.01,
+                "at ({x}, {y}): bed {:?}, wanted {bed:?}",
+                card.bed
+            );
+        }
+    }
+}
+
+/// The standing cards of a line up a ramp each stand on the ramp at their own place.
+#[test]
+fn standing_cards_stand_on_the_slope_at_their_own_place() {
+    let map = stepped_map();
+    let (_dir, catalog) = catalog_with(|text| text);
+    let mut runtime = EffectRuntime::new(&catalog);
+    let (from, to) = (Vec3::new(20.0, 0.0, 17.0), Vec3::new(20.0, 3.0, 25.0));
+    let request = SpawnRequest {
+        effect: catalog.effect_id("spines").expect("in the vocabulary"),
+        anchor: from,
+        bound: BoundValues::default()
+            .with(Binding::LineLength, from.distance(to))
+            .with(Binding::LineSpacing, 1.0),
+        line: Some(WorldLine::whole(from, to)),
+        delay: 0.0,
+    };
+    runtime.spawn(&catalog, &request, 0.0).expect("room");
+    runtime.build_frame_on(&catalog, 0.95, None, Some(EffectGround::new(&map)));
+    let cards = &runtime.frame.sorted;
+    assert!(cards.len() >= 6, "{} cards", cards.len());
+    for card in cards {
+        let [_, y, z] = card.center;
+        let foot = y - card.half_size * card.stretch;
+        let ground = (z - 20.0).clamp(0.0, 3.0);
+        assert!(
+            (foot - ground).abs() < 0.01,
+            "a foot at {foot} over ground {ground} at z {z}"
+        );
+    }
 }
 
 #[test]

@@ -7,7 +7,9 @@
 //! # How it fits
 //! The tick's travel decision counts one tick with [`Progress::after`] whenever it asks a `Move`
 //! its route. A tick on which the unit does not decide (stunned, casting) does not count, and
-//! neither does one without a route: its distance is as the crow flies. An attack-move, a chase, a
+//! neither does one without a route: its distance is as the crow flies. Nor does a tick on which
+//! a barrier that stops the unit can lie on its way (`barrier::may_cross`): that way opens by
+//! itself when the barrier ends. An attack-move, a chase, a
 //! follow and a task never ask: the owner's answer to Q0089 keeps an attacker queued behind its
 //! friends for ever, and the others have rules of their own.
 //!

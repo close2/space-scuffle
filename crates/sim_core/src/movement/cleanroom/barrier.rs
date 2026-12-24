@@ -8,7 +8,9 @@
 //!   inside (the barrier appeared on it, or it landed there) is pushed out a bounded step a tick;
 //! - [`refuses`]: the last word of the tick, whatever walls and crowds did: no move ends deeper
 //!   inside than it began, so nobody walks through and a body without room stays where it is;
-//! - [`crosses`]: whether a way leads through one, for the stall rules of the tick.
+//! - [`crosses`]: whether a straight way leads through one, for the stall rules of the tick;
+//! - [`may_cross`]: whether a way of a known length can lead through one, for the patience of a
+//!   move: no tick a unit or the queue behind it waits for a barrier to end counts against it.
 //!
 //! # How it fits
 //! **Pure**: the world-bound half (`super::barred`) reads the live barriers and says which
@@ -169,6 +171,26 @@ pub fn crosses(barriers: &[Barrier], body: &BarredBody, from: SimVec2, to: SimVe
     })
 }
 
+/// Whether a way of `long` world units from `from` to `to`, whatever its bends, can lead `body`
+/// into a barrier that stops it: every point of such a way lies in the ellipse round its two ends
+/// whose string is `long`, so a barrier it meets reaches into that ellipse. For a straight way
+/// this is [`crosses`]; round a corner it also says yes to a barrier beside the way, never no to
+/// one on it.
+#[must_use]
+pub fn may_cross(
+    barriers: &[Barrier],
+    body: &BarredBody,
+    from: SimVec2,
+    to: SimVec2,
+    long: SimScalar,
+) -> bool {
+    barriers.iter().any(|barrier| {
+        let reach = barrier.radius + body.radius;
+        let by_way_of = length(barrier.centre - from) + length(to - barrier.centre);
+        barrier.stops(body.attributes) && by_way_of <= long + reach + reach
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::fixed::milli;
@@ -308,5 +330,69 @@ mod tests {
         assert!(!crosses(&barriers, &body(1), at(0, 10), at(7, 10)));
         assert!(!crosses(&barriers, &body(1), at(13, 10), at(20, 10)));
         assert!(!crosses(&barriers, &body(1), at(0, 13), at(20, 13)));
+    }
+
+    #[test]
+    fn a_bent_way_may_cross_a_barrier_that_its_length_can_reach() {
+        let barriers = [disc(1, at(10, 10))];
+        let long = |way: i32| SimScalar::from_i32(way);
+        // Straight through, and from far back in the queue.
+        assert!(may_cross(
+            &barriers,
+            &body(1),
+            at(0, 10),
+            at(20, 10),
+            long(20)
+        ));
+        assert!(may_cross(
+            &barriers,
+            &body(1),
+            at(-30, 10),
+            at(20, 10),
+            long(50)
+        ));
+        // Round a corner: east to the barrier, then north; the straight line misses it by far.
+        assert!(!crosses(&barriers, &body(1), at(0, 10), at(10, 20)));
+        assert!(may_cross(
+            &barriers,
+            &body(1),
+            at(0, 10),
+            at(10, 20),
+            long(20)
+        ));
+        // The straight way of the same ends is too short to pass it.
+        assert!(!may_cross(
+            &barriers,
+            &body(1),
+            at(0, 10),
+            at(10, 20),
+            long(15)
+        ));
+        // Behind the goal, and behind the unit.
+        assert!(!may_cross(
+            &barriers,
+            &body(1),
+            at(0, 10),
+            at(4, 10),
+            long(4)
+        ));
+        assert!(!may_cross(
+            &barriers,
+            &body(1),
+            at(16, 10),
+            at(30, 10),
+            long(14)
+        ));
+        let massive = BarredBody {
+            attributes: AttributeFlags::MASSIVE,
+            ..body(1)
+        };
+        assert!(!may_cross(
+            &barriers,
+            &massive,
+            at(0, 10),
+            at(20, 10),
+            long(20)
+        ));
     }
 }
