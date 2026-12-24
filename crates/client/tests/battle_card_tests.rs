@@ -40,7 +40,7 @@ use client::battle_hud::feed::{BattleFeed, FeedTone};
 use client::battle_hud::model::HudModel;
 use client::battle_hud::placement::{PlacementGhost, PlacementGhostAssets, PlacementPreview};
 use client::battle_hud::planned_sites::PlannedSiteMarker;
-use client::battle_hud::queue::QueuePanel;
+use client::battle_hud::queue::{QueuePanel, QUEUE_ROWS};
 use client::battle_hud::HudGeometry;
 use client::battle_input::command_mode::{placement_cell, CommandMode};
 use client::battle_pipeline::session::BattleSession;
@@ -1302,6 +1302,36 @@ fn a_train_key_issues_exactly_one_job() {
     assert_eq!(orders.len(), 1, "status: {}", harness.status());
     assert_eq!(orders[0].entities, [base]);
     assert!(matches!(orders[0].order, UnitOrder::Produce { .. }));
+}
+
+/// At the smallest window the game is laid out for, a full queue shows each job's name and its whole
+/// bar beside the card.
+#[test]
+fn a_small_window_shows_the_whole_queue_beside_the_card() {
+    let mut harness = skirmish();
+    let (_, position) = base_and_product(&mut harness);
+    let window = harness.window();
+    let mut entity = harness.app.world_mut().entity_mut(window);
+    let mut window = entity.get_mut::<Window>().expect("a window");
+    window.resolution.set(1024.0, 768.0);
+    harness.step(3);
+    for _ in 0..QUEUE_ROWS {
+        harness.tap_key(key_at(&harness, position));
+        run_ticks(&mut harness, 1);
+    }
+    harness.step(2);
+
+    let shown = geometry(&harness);
+    let card = shown.card_column.expect("the card");
+    assert!(card.right() <= 1024.0, "{card:?}");
+    for (name, bar) in shown.queue.iter().zip(&shown.queue_bars) {
+        let (name, bar) = (name.expect("a job"), bar.expect("its bar"));
+        assert!(name.width() >= 120.0, "{name:?}");
+        assert!(name.right() <= bar.left(), "{name:?} {bar:?}");
+        // The longest word in it, "Needs supply", takes 80 points.
+        assert!(bar.width() >= 90.0, "{bar:?}");
+        assert!(bar.right() <= card.left(), "{bar:?} under {card:?}");
+    }
 }
 
 #[test]
