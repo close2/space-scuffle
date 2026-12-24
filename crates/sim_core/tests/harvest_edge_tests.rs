@@ -10,7 +10,9 @@
 //! workers a field earn the saturation curve plan `2026-11-23-harvest-occupancy` §6 derives from
 //! the one-worker take periods (one gatherer at a time, B-61); that a field leaves the map on the take that empties it (its cells
 //! walkable, the mesh rebuilt, a unit able to walk through) while a geyser stays; and that a field
-//! that has left applies no ring.
+//! that has left applies no ring; and that a field whose nearest corner lies against another
+//! field is mined from the nearest place a worker can stand at, on a flat map and at Sunken
+//! Quarry's two such fields.
 //!
 //! # How it fits
 //! Worlds come from `sim_fixtures` with the shipped catalog; the worker and the hall are found by
@@ -38,6 +40,7 @@ type TestResult = Result<(), Box<dyn Error>>;
 
 const ME: PlayerId = PlayerId(0);
 const SHOWCASE: &str = include_str!("../../../assets/maps/showcase_canyon.scmap.ron");
+const QUARRY: &str = include_str!("../../../assets/maps/sunken_quarry.scmap.ron");
 
 fn node(kind: ResourceKind, cell: (u32, u32), remaining: u32) -> ResourceNode {
     let centre = |v: u32| SimScalar::from_num(v) + SimScalar::HALF;
@@ -622,5 +625,82 @@ fn saturation_follows_the_derivation() -> TestResult {
         u64::from(gas.amount) * 150_000 * span,
         "the extractor is taken every gather and hand-off: {takes:?}"
     );
+    Ok(())
+}
+
+/// Sends `worker` to `field` and steps until the player has banked a load, at most `limit` ticks.
+/// Fails when the worker gives the order up on the way.
+fn mines_and_delivers(
+    world: &mut SimWorld,
+    worker: EntityId,
+    field: ResourceNodeId,
+    limit: u32,
+) -> TestResult {
+    world.player_resources[PlayerSlot::ALL[0]].minerals = 0;
+    harvest(world, vec![worker], field);
+    for _ in 0..limit {
+        step(world, Vec::new());
+        if let Some(event) = world.task_events().first() {
+            return Err(format!(
+                "the worker gave up at {:?}: {event:?}",
+                world.entities[&worker].position
+            )
+            .into());
+        }
+        if world.player_resources[PlayerSlot::ALL[0]].minerals > 0 {
+            return Ok(());
+        }
+    }
+    Err(format!(
+        "no load from {field:?} in {limit} ticks, the worker at {:?}",
+        world.entities[&worker].position
+    )
+    .into())
+}
+
+#[test]
+fn a_field_cornered_by_its_neighbour_is_mined_from_where_a_worker_fits() -> TestResult {
+    // Two fields in one row, cells 14..16 and 16..18 of row 10. For a worker north-west of the
+    // east field the nearest cell of its ring is the corner cell (15, 11), whose point of contact
+    // lies 0.22 above the west field: nearer than the worker's terrain radius.
+    let fields = vec![
+        node(ResourceKind::Mineral, (14, 10), 1_500),
+        node(ResourceKind::Mineral, (16, 10), 1_500),
+    ];
+    let mut world = sim_fixtures::try_world(flat(fields), 3)?;
+    let (worker_type, hall_type) = kinds(&world)?;
+    world.spawn_structure(hall_type, ME, 2, 2)?;
+    let worker = world.spawn_unit(
+        worker_type,
+        ME,
+        SimVec2::new(SimScalar::from_num(11), SimScalar::from_num(14)),
+    )?;
+    mines_and_delivers(&mut world, worker, ResourceNodeId(1), 800)
+}
+
+#[test]
+fn sunken_quarrys_cornered_fields_are_mined() -> TestResult {
+    // The north and south bases' fields at cells (51, 3) and (43, 92) each stand against the next
+    // field of their row. A worker coming from its base's side meets the shared corner first.
+    for (field, hall, from) in [
+        ((51, 3), (45, 7), (50.5, 13.0)),
+        ((43, 92), (46, 84), (45.5, 83.0)),
+    ] {
+        let doc = MapFile::from_ron_str(QUARRY)?.decode()?;
+        let mut world = sim_fixtures::try_world(doc.to_game_map()?, 7)?;
+        let (worker_type, hall_type) = kinds(&world)?;
+        world.spawn_structure(hall_type, ME, hall.0, hall.1)?;
+        let worker = world.spawn_unit(
+            worker_type,
+            ME,
+            SimVec2::new(SimScalar::from_num(from.0), SimScalar::from_num(from.1)),
+        )?;
+        let node = (0_u32..)
+            .zip(world.map.resources())
+            .find(|(_, n)| n.kind == ResourceKind::Mineral && n.cell == field)
+            .map(|(i, _)| ResourceNodeId(i))
+            .ok_or("the field is on the map")?;
+        mines_and_delivers(&mut world, worker, node, 1_200)?;
+    }
     Ok(())
 }
