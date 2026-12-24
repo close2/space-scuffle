@@ -841,6 +841,61 @@ fn a_group_sent_onto_a_block_stands_at_its_edge_and_the_block_stays() -> TestRes
     Ok(())
 }
 
+/// A front row ordered a short way back onto its own second row, a third row behind that, goes
+/// there: a free place at the edge would be no nearer to its spot than the row already stands, so
+/// each unit keeps its spot, sets off at once, and the friends on the spots make room for good.
+#[test]
+fn a_front_row_ordered_back_onto_the_row_behind_it_goes_there() -> TestResult {
+    let mut world = flat_world(64, 0x506_0021)?;
+    let unit = find_ground_ranged(&world)?;
+    let archetype = world.catalog.get(unit)?;
+    let (radius, speed) = (
+        archetype.collision_radius,
+        archetype.default_locomotion.max_speed,
+    );
+    let apart = radius * SimScalar::from_i32(2) + s_frac(1, 50);
+    let place = |row: i32, k: i32| {
+        pt(30, 28)
+            + SimVec2::new(
+                apart * SimScalar::from_i32(row),
+                apart * SimScalar::from_i32(k),
+            )
+    };
+    for row in 0..2 {
+        for k in 0..6 {
+            world.spawn_unit(unit, P0, place(row, k))?;
+        }
+    }
+    let mut front = Vec::new();
+    for k in 0..6 {
+        front.push((world.spawn_unit(unit, P0, place(2, k))?, place(1, k)));
+    }
+    step_clean(&mut world, 5);
+    let ids: Vec<EntityId> = front.iter().map(|&(id, _)| id).collect();
+    // The middle of the second row: the row keeps its shape, so each unit's spot is the place of
+    // the friend behind it.
+    let target = place(1, 0) + SimVec2::new(SimScalar::ZERO, apart * s_frac(5, 2));
+    issue_cmd(&mut world, P0, ids.clone(), UnitOrder::Move { target });
+    let ticks = 6;
+    step_clean(&mut world, ticks);
+    for (k, &(id, _)) in front.iter().enumerate() {
+        let back = place(2, i32::try_from(k)?).x - world.entities[&id].position.x;
+        let half_speed = speed * SimScalar::from_i32(i32::try_from(ticks)?) * SimScalar::HALF;
+        assert!(
+            back >= half_speed,
+            "{id:?} went {back:?} back in {ticks} ticks"
+        );
+    }
+    until_idle(&mut world, &ids);
+    let everybody: Vec<EntityId> = world.entities.keys().copied().collect();
+    let rest = last_motion(&mut world, &everybody, 300);
+    assert!(rest <= 80, "the last moved {rest} ticks after the arrival");
+    let off = farthest_from_its_place(&world, &front);
+    assert!(off <= s_frac(1, 4), "a unit of the row stands {off:?} off");
+    assert!(stand_apart(&world, &everybody)?);
+    Ok(())
+}
+
 /// A second group sent to the point a first one is still walking to takes the places round the
 /// first group's: when both have arrived nobody has been pushed, and nobody stands on another.
 #[test]

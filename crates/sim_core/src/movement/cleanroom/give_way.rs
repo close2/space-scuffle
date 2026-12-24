@@ -23,8 +23,8 @@
 //!    ticks and no friend is on its way through, it walks back there. It goes round whoever
 //!    stands in between and asks nobody for room; held up for [`SQUEEZE_FROM`] ticks it squeezes
 //!    past idle friends that are off their own posts (contact parts them). A friend that stands
-//!    where it belongs is never made to leave: when friends shut the way for [`STUCK_LIMIT`]
-//!    ticks, the place where it stands now is good enough. So that few
+//!    where it belongs is never made to leave: when one has taken the post, or friends shut the
+//!    way for [`STUCK_LIMIT`] ticks, the place where it stands now is good enough. So that few
 //!    are shut out, those with the inner posts go back first (`goes_back_first`). A friend that
 //!    one making way pushed off its place walks back too ([`GiveWay::nudged`]); one that a friend
 //!    walking back pushed does not, or the block would never come to rest.
@@ -71,6 +71,10 @@ pub const CLEAR_MARGIN: SimScalar = milli(20);
 
 /// How near its post a friend counts as back, world units.
 const AT_POST: SimScalar = milli(30);
+
+/// How near a friend that stands where it belongs may stand to a post, as a part of the distance
+/// at which the two bodies touch; one that stands nearer has taken it.
+const TAKEN: SimScalar = milli(800);
 
 /// How far to a side of its post a friend goes on to that side, world units.
 const COMMITTED: SimScalar = milli(50);
@@ -235,7 +239,7 @@ pub fn asked_step(
 /// A friend on its way back to its post.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WayBack {
-    /// It stands on its post or as good as.
+    /// It stands on its post or as good as, or another has taken it.
     There,
     /// A mover is about to come through: it waits.
     Wait,
@@ -273,6 +277,9 @@ pub fn way_back(
     };
     if near().any(|other| comes_through(other, body, post)) {
         return Ok(WayBack::Wait);
+    }
+    if near().any(|other| has_taken(other, body, post)) {
+        return Ok(WayBack::There);
     }
     // Whom it may walk into: not those it squeezes past.
     let others = || {
@@ -413,6 +420,15 @@ fn step_past(
     let along = rotate(towards, cosine.raw(), sine.raw())?;
     let off = (apart - distance).max(SimScalar::ZERO).min(OFF_THE_BODY);
     Ok(scale(along, body.max_speed)? - scale(towards, off)?)
+}
+
+/// Whether `other`, a friend that stands where it belongs, has taken the place `post` of `body`,
+/// as one sent there has: most of it, so not a neighbour that only leans into it.
+fn has_taken(other: &SnapshotBody, body: &SnapshotBody, post: SimVec2) -> bool {
+    other.owner == body.owner
+        && other.want_speed == SimScalar::ZERO
+        && other.off_post == SimVec2::ZERO
+        && shorter_than(other.position - post, (other.radius + body.radius) * TAKEN)
 }
 
 /// Whether `mover`, a friend, is about to come through where `body` stands or through `post`; one
@@ -1006,6 +1022,13 @@ mod tests {
             }
         }
         assert!(length(post - place) <= AT_POST, "it stands at {place:?}");
+        Ok(())
+    }
+
+    #[test]
+    fn a_friend_leaves_its_post_to_one_that_was_sent_there() -> TestResult {
+        assert_eq!(back(&gate(), 0)?, WayBack::Blocked);
+        assert_eq!(back(&[idle(2, 0, at(900, 0))], 0)?, WayBack::There);
         Ok(())
     }
 
