@@ -16,6 +16,10 @@ crowd: those who stand there step aside, some walk back, and it takes a while un
 - **(b) Walk in.** The group pushes on towards the point and the others make room, as today. The new units end up closer to
   the point, but the whole crowd stirs each time.
 
+Measured in the game's own code (2026-12-23, a group of 8 sent into a standing block): at the edge the farthest new unit
+stands 4.2 cells from the clicked point, against 1.9 when the group walks in. Films, walking in on the left and the edge on
+the right: `~/scratch/motion-look-2/compare/q0284_stop.mp4` and `q0284_rally.mp4`.
+
 Recommendation: (a). It also lets us delete two special rules that only exist because groups walk in.
 
 ## Answer
