@@ -2010,9 +2010,10 @@ fn look_subjects() -> Vec<LookSubject> {
                         .with(Binding::UnitHeight, DEATH_RADIUS * 2.0)
                 }
                 // An impact as a battle binds it: struck by an attacker towards -x, on a bubble
-                // of a Pulse Bot's radius (its anchor on that bubble's near surface).
+                // of a Pulse Bot's radius, the attacker's too (its anchor on that bubble's near surface).
                 _ => client::effects::binding::BoundValues::default()
                     .with(Binding::UnitRadius, DEATH_RADIUS)
+                    .with(Binding::AttackerRadius, DEATH_RADIUS)
                     .with(Binding::Facing, std::f32::consts::PI),
             };
             LookSubject {
