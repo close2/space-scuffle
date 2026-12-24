@@ -1163,6 +1163,7 @@ mod tests {
     /// Every name the card or the queue can show is whole at 1024 points, the smallest width the
     /// game is laid out for: "Force-..." does not say which unit it is.
     #[test]
+    #[expect(clippy::cast_precision_loss, reason = "a small constant")]
     fn every_catalog_name_fits_a_card_button_of_a_small_window() {
         let catalogs = sim_fixtures::shipped_catalogs();
         let context = egui::Context::default();
@@ -1179,7 +1180,11 @@ mod tests {
                 let name = context
                     .fonts(|fonts| fitted_name(fonts, &caption, look, (width, CARD_NAME_ROWS)));
                 if !is_whole(&name) {
-                    let rows: Vec<String> = name.rows.iter().map(|row| row.text()).collect();
+                    let rows: Vec<String> = name
+                        .rows
+                        .iter()
+                        .map(egui::epaint::text::Row::text)
+                        .collect();
                     cut.push(rows.join("|"));
                 }
             }

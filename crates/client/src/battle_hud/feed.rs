@@ -596,7 +596,7 @@ mod tests {
         );
         assert_eq!(
             task_tone(&TaskEventKind::StructureCompleted {
-                foundation: sim_types::EntityId(1),
+                foundation: EntityId(1),
             }),
             FeedTone::Milestone
         );

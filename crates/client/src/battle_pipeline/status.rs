@@ -507,7 +507,7 @@ const fn site_keeper(keeper: SiteKeeper) -> &'static str {
 /// What a report calls `place`, without its article. `name` is the catalog name of the structure or
 /// unit it is, where that is still known.
 #[must_use]
-pub fn task_place_name<'a>(place: TaskPlace, name: Option<&'a str>) -> &'a str {
+pub fn task_place_name(place: TaskPlace, name: Option<&str>) -> &str {
     match place {
         TaskPlace::Resource(ResourceKind::Mineral) => "minerals",
         TaskPlace::Resource(ResourceKind::Gas) => "gas",
