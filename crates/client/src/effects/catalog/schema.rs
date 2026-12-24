@@ -174,6 +174,9 @@ pub enum Binding {
     /// whole disc. An effect bound to an arc is drawn only within that sector, its placements
     /// spread over it and its particle bursts thrown into it (`effects::sector`, B-257).
     SplashArc,
+    /// The bubble radius of the unit whose weapon hit, or 0.5 when the catalog does not have it.
+    /// A blow's mark is sized by it, so it is as large on a town hall as on a small unit.
+    AttackerRadius,
 }
 
 /// A size, radius or spacing: a binding times a scale.
