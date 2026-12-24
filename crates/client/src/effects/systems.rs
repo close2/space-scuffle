@@ -214,6 +214,17 @@ pub fn spawn_request(
     spawn_request_struck(event, None, tables, catalog)
 }
 
+/// The bubble radius of the unit `source` names, world units, for its hit to bind
+/// (`AttackerRadius`); [`super::struck::DEFAULT_STRUCK_RADIUS`] for one the catalog does not have.
+fn attacker_radius(tables: &UnitEffectTables, source: EffectSource) -> f32 {
+    let radius = tables.muzzle(source.unit_type);
+    if radius > 0.0 {
+        radius
+    } else {
+        super::struck::DEFAULT_STRUCK_RADIUS
+    }
+}
+
 /// The spawn an admitted `event` asks for, if its source unit (or the defaults) names one. A
 /// line's search point asks for the whole line seen only at that point; [`LineAssembly`]
 /// merges the points of one line.
@@ -235,7 +246,8 @@ pub fn spawn_request_struck(
                 .with(
                     Binding::UnitRadius,
                     struck_radius.unwrap_or(super::struck::DEFAULT_STRUCK_RADIUS),
-                ),
+                )
+                .with(Binding::AttackerRadius, attacker_radius(tables, *source)),
             line: None,
             delay,
         })

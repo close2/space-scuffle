@@ -449,6 +449,9 @@ pub struct CardSlot {
 pub struct SlotText {
     /// Key and name, as drawn on the button.
     pub caption: String,
+    /// `caption` without the verb of a morph, for a button too small for both. Empty for any
+    /// other slot.
+    pub short_caption: String,
     /// The reason it is locked, otherwise its price. Empty when it has neither.
     pub tooltip: String,
     /// The price in minerals, as drawn on the button. Empty without a price.
@@ -2001,6 +2004,7 @@ fn write_spend(tooltip: &mut String, spend: AbilitySpend, lock: Option<CardLock>
 /// Rewrites `text` for `slot`.
 fn write_text(text: &mut SlotText, slot: &CardSlot, model: &HudModel) {
     text.caption.clear();
+    text.short_caption.clear();
     text.tooltip.clear();
     text.minerals.clear();
     text.gas.clear();
@@ -2023,6 +2027,10 @@ fn write_text(text: &mut SlotText, slot: &CardSlot, model: &HudModel) {
         key_caption(slot.key),
         label_text(slot.label, model)
     );
+    if let CardLabel::Morph(target) = slot.label {
+        let (key, name) = (key_caption(slot.key), model.catalog.label(target));
+        let _ = write!(text.short_caption, "{key}  {name}");
+    }
     if let CardLabel::Hatch { count, .. } = slot.label {
         if count > 1 {
             let _ = write!(text.caption, " ×{count}");
@@ -4873,6 +4881,8 @@ mod tests {
                 caption.ends_with(&format!("Morph into {}", model.catalog.label(*target))),
                 "{caption}"
             );
+            let short = caption.replacen("Morph into ", "", 1);
+            assert_eq!(card.text[position].short_caption, short);
         }
         // With every required structure standing, every morph entry is enabled.
         for (index, (_, _, required)) in morphs.iter().enumerate() {
