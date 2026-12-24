@@ -471,6 +471,9 @@ impl Plugin for ClientAppPlugin {
         add_battle_pipeline_systems(app);
         add_presentation_systems(app);
         add_combat_effect_and_inspector_systems(app);
+        if self.screenshot_out.is_some() {
+            offscreen::draw_interface_into_screenshots(app);
+        }
         run_fixed_schedules_inline(app);
     }
 }

@@ -4,7 +4,8 @@
 //! # Responsibility
 //! Owns the effect vocabulary ([`catalog`]), its pure evaluation ([`curve`], [`binding`],
 //! [`placement`]), the live effect instances and their budget and level of detail, the
-//! instanced renderer of the `Sprite`, `Ring`, `Decal`, `Light` and CPU `Particles` blocks, and
+//! instanced renderer of the `Sprite`, `Ring`, `Decal`, `Light` and CPU `Particles` blocks, the
+//! terrain their ground cards follow ([`ground`]), and
 //! the looks held on units for their concealment and stance, whose `Shell` layers shape the
 //! units' own bubbles ([`stance`], WP8), and the looks held on published areas and tethers
 //! ([`areas`], WP10), and the beams held while their attackers keep striking ([`beams`], plan
@@ -33,6 +34,7 @@ pub mod catalog;
 pub mod curve;
 pub mod decal_table;
 pub mod front;
+pub mod ground;
 pub mod indices;
 pub mod instances;
 pub mod lab;
