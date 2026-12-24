@@ -44,7 +44,8 @@ use crate::battle_pipeline::session::BattleSession;
 use crate::battle_pipeline::status::GATE_RECHARGING_REASON;
 use crate::battle_selection::BattleSelection;
 use crate::input_bindings::{
-    any_pressed, ALT_MODIFIERS, CANCEL_KEY, CONTROL_MODIFIERS, SHIFT_MODIFIERS,
+    any_pressed, ALT_MODIFIERS, CANCEL_KEY, CONTROL_MODIFIERS, HOLD_POSITION_KEY, SHIFT_MODIFIERS,
+    STOP_KEY,
 };
 use crate::input_policy::InputOwnership;
 use crate::lab_ui::LabState;
@@ -277,17 +278,20 @@ pub fn apply_hud_intent(
     }
 }
 
-/// Presses the slot of `key`, if the card shows one. A disabled slot says why instead.
+/// Presses the slot of `key`, if the card shows one. A disabled slot says why instead. Stop and
+/// Hold are left to [`collect_key_intent`](crate::battle_input::collect_key_intent), which reads
+/// their keys whether or not the card shows them.
 fn press_key(key: KeyCode, queued: bool, ctx: &mut CardContext<'_>) {
-    let Some(position) = ctx
-        .card
-        .slots
-        .iter()
-        .position(|slot| slot.as_ref().is_some_and(|slot| slot.key == key))
-    else {
+    if [STOP_KEY, HOLD_POSITION_KEY].contains(&key) {
         return;
-    };
-    let Some(slot) = ctx.card.slots[position].as_ref() else {
+    }
+    let card = &*ctx.card;
+    let places = card.slots.iter().zip(&card.text);
+    let fixed = card.fixed.iter().zip(&card.fixed_text);
+    let Some((slot, text)) = places
+        .chain(fixed)
+        .find_map(|(slot, text)| Some((slot.as_ref().filter(|slot| slot.key == key)?, text)))
+    else {
         return;
     };
     if slot.enabled {
@@ -296,7 +300,7 @@ fn press_key(key: KeyCode, queued: bool, ctx: &mut CardContext<'_>) {
     } else {
         // The first line is the reason; what follows describes the entry. A recharging gate's
         // entry gives the simulation's sentence instead of its short one.
-        let tooltip = &ctx.card.text[position].tooltip;
+        let tooltip = &text.tooltip;
         let reason = match slot.lock {
             Some(CardLock::Recharging) => GATE_RECHARGING_REASON,
             _ => tooltip.lines().next().unwrap_or_default(),

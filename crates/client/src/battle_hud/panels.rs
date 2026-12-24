@@ -717,7 +717,7 @@ fn slot_click(response: &egui::Response, slot: &CardSlot) -> Option<CardAction> 
     }
 }
 
-/// Draws the card as a grid: three rows of positions, then Stop and Hold.
+/// Draws the card as a grid: three rows of positions, then Stop, Hold and the Cancels.
 fn draw_card(
     ui: &mut egui::Ui,
     surfaces: &CommandSurfaces<'_>,

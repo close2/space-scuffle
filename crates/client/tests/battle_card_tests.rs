@@ -33,8 +33,8 @@ use bevy::input::ButtonState;
 use bevy::prelude::*;
 use bevy_egui::egui;
 use client::battle_hud::card::{
-    CardAction, CardLabel, CardLock, CardPage, CommandCard, NO_MEDIA_TEXT, TRANSFORMING_TEXT,
-    UNPOWERED_TEXT,
+    CardAction, CardLabel, CardLock, CardPage, CardSlot, CommandCard, NO_MEDIA_TEXT,
+    TRANSFORMING_TEXT, UNPOWERED_TEXT,
 };
 use client::battle_hud::feed::{BattleFeed, FeedTone};
 use client::battle_hud::model::HudModel;
@@ -45,8 +45,8 @@ use client::battle_hud::HudGeometry;
 use client::battle_input::command_mode::{placement_cell, CommandMode};
 use client::battle_pipeline::session::BattleSession;
 use client::input_bindings::{
-    CANCEL_KEY, COMMAND_CARD_KEYS, COMMAND_CARD_SLOTS, CONTROL_MODIFIERS, HOLD_POSITION_KEY,
-    SHIFT_MODIFIERS, STOP_KEY,
+    CANCEL_BUILD_KEY, CANCEL_KEY, CANCEL_MORPH_KEY, COMMAND_CARD_KEYS, CONTROL_MODIFIERS,
+    HOLD_POSITION_KEY, SHIFT_MODIFIERS, STOP_KEY,
 };
 use client::minimap::alerts::{AlertKind, AlertLog};
 use client::runtime_battle::SKIRMISH_SCENARIO;
@@ -224,6 +224,18 @@ fn click_slot(harness: &mut Harness, position: usize) {
 fn tap_label(harness: &mut Harness, label: CardLabel) {
     let key = key_at(harness, position_of_label(harness, label));
     harness.tap_key(key);
+}
+
+/// The position in the fixed row of the Cancel labelled `label`, and its slot.
+fn cancel_slot(harness: &Harness, label: CardLabel) -> Option<(usize, CardSlot)> {
+    card(harness)
+        .fixed
+        .iter()
+        .enumerate()
+        .find_map(|(position, slot)| {
+            let slot = slot.as_ref().filter(|slot| slot.label == label)?;
+            Some((position, slot.clone()))
+        })
 }
 
 /// Shows the page of the build list holding `structure`, by key, and returns its position.
@@ -1330,10 +1342,10 @@ fn cancelling_a_foundation_refunds_three_quarters() {
     assert!(!harness.world().entities.contains_key(&foundation));
 }
 
-/// The key that trains in the finished structure does nothing destructive while it is raised: the
-/// cancel has the card's last position and its key.
+/// The key that trains in the finished structure does nothing destructive while it is raised: no
+/// key of a card position cancels, only the Cancel's own key and its button beside Hold.
 #[test]
-fn only_the_last_card_key_cancels_an_unfinished_building() {
+fn no_card_position_cancels_an_unfinished_building() {
     let mut harness = skirmish();
     let (_, site) = worker_and_site(&mut harness);
     let structure = slug(&harness, STRUCTURE);
@@ -1346,15 +1358,22 @@ fn only_the_last_card_key_cancels_an_unfinished_building() {
     harness.look_at_unit(foundation);
     harness.select(foundation);
     harness.step(1);
-    let last = COMMAND_CARD_SLOTS - 1;
-    assert_eq!(position_of_label(&harness, CardLabel::CancelBuild), last);
+    for key in COMMAND_CARD_KEYS {
+        harness.tap_key(key);
+        assert!(pending(&harness).is_empty(), "{:?}", pending(&harness));
+        harness.tap_key(CANCEL_KEY);
+    }
 
-    harness.tap_key(COMMAND_CARD_KEYS[0]);
-    assert!(pending(&harness).is_empty(), "{:?}", pending(&harness));
-    harness.tap_key(CANCEL_KEY);
-
-    harness.tap_key(COMMAND_CARD_KEYS[last]);
+    let (position, slot) = cancel_slot(&harness, CardLabel::CancelBuild).expect("Cancel build");
+    assert_eq!(slot.key, CANCEL_BUILD_KEY);
+    harness.tap_key(CANCEL_BUILD_KEY);
+    assert_eq!(pending(&harness).len(), 1);
     assert_eq!(pending(&harness)[0].order, UnitOrder::CancelConstruction);
+    harness.step(1);
+    let button = geometry(&harness).card_fixed[position].expect("drawn");
+    harness.click(MouseButton::Left, point(button));
+    assert_eq!(pending(&harness).len(), 2);
+    assert_eq!(pending(&harness)[1].order, UnitOrder::CancelConstruction);
 }
 
 // --- Ordered and not begun ----------------------------------------------------------------------
@@ -2409,11 +2428,11 @@ fn a_morph_is_started_from_its_card_shown_in_progress_and_cancelled() {
     );
     assert!(geometry(&harness).morph_line.is_some(), "the line is drawn");
     for slot in card(&harness).slots.iter().flatten() {
-        let usable = matches!(slot.label, CardLabel::Rally { .. } | CardLabel::CancelMorph);
+        let usable = matches!(slot.label, CardLabel::Rally { .. });
         assert_eq!(slot.enabled, usable, "{slot:?}");
     }
 
-    tap_label(&mut harness, CardLabel::CancelMorph);
+    harness.tap_key(CANCEL_MORPH_KEY);
     assert_eq!(pending(&harness)[0].order, UnitOrder::CancelMorph);
     run_ticks(&mut harness, 1);
     harness.step(1);
@@ -2981,7 +3000,7 @@ fn is_changing_form(harness: &Harness, structure: EntityId) -> bool {
         .is_some_and(|job| matches!(job.item, sim_core::production::ProductionItem::Morph(_)))
 }
 
-fn slot_at(harness: &Harness, position: usize) -> &client::battle_hud::card::CardSlot {
+fn slot_at(harness: &Harness, position: usize) -> &CardSlot {
     card(harness).slots[position]
         .as_ref()
         .unwrap_or_else(|| panic!("no slot {position}: {:?}", card(harness).slots))
@@ -3038,9 +3057,8 @@ fn a_gate_changing_form_keeps_its_keys_until_the_morph_ends() {
         assert!(!slot_at(&harness, position).enabled);
     }
     assert_key_only_says_why(&mut harness, 0);
-    let cancel = position_of_label(&harness, CardLabel::CancelMorph);
-    assert_eq!(cancel, COMMAND_CARD_SLOTS - 1);
-    assert!(slot_at(&harness, cancel).enabled);
+    let (_, cancel) = cancel_slot(&harness, CardLabel::CancelMorph).expect("Cancel morph");
+    assert!(cancel.enabled);
 
     run_until(&mut harness, "the morph ends", |harness| {
         harness.world().entities[&gate].unit_type_id == warp

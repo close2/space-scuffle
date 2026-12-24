@@ -391,9 +391,11 @@ fn the_swarm_town_hall_larva_and_eggs_play_live() {
     // The egg's card offers its cancel and nothing else.
     click(&mut harness, egg);
     assert_eq!(harness.selection().ids(), [egg], "an egg is no larva");
-    let labels: Vec<CardLabel> = card(&harness)
+    let shown = card(&harness);
+    let labels: Vec<CardLabel> = shown
         .slots
         .iter()
+        .chain(&shown.fixed)
         .flatten()
         .map(|slot| slot.label)
         .collect();
@@ -475,9 +477,11 @@ fn a_swarm_cocoon_morphs_live_and_offers_its_cancel() {
         harness.status()
     );
     click(&mut harness, unit);
-    let labels: Vec<CardLabel> = card(&harness)
+    let shown = card(&harness);
+    let labels: Vec<CardLabel> = shown
         .slots
         .iter()
+        .chain(&shown.fixed)
         .flatten()
         .map(|slot| slot.label)
         .collect();
