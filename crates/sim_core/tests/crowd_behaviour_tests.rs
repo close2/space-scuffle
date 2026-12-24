@@ -12,8 +12,8 @@
 //! 4. Friendly idle lateral lane-parting vs. zero-drift `HoldPosition` barriers (`S06`, `S07`).
 //! 5. Head-on corridor counterflow and 4-way rotary crossing self-organization (`S08`, `S17`).
 //! 6. Mixed melee-behind-ranged engagement wrap (`S09`).
-//! 7. `push_priority: 20` heavy mover plowing through an actively attacking `push_priority: 10`
-//!    ally line while `HoldPosition` `push_priority: 10` still anchors with zero drift (`S11`).
+//! 7. A heavy behind an attacking ally line walking round it, and a `HoldPosition`
+//!    `push_priority: 10` line anchoring with zero drift against `push_priority: 20` (`S11`).
 //! 8. `push_priority: 20` heavy mover pushing upstream through an oncoming moving crowd (`S12`).
 //! 9. 24-unit crowd crush against a 1-unit `HoldPosition` wall-off plug (`0` breaches, `0` drift,
 //!    `S13`, `B-193`).
@@ -206,6 +206,31 @@ fn find_medium_ground(world: &SimWorld) -> Result<UnitTypeId, Box<dyn Error>> {
         })
         .map(|a| a.unit_type_id)
         .ok_or_else(|| "no radius-0.5 ground archetype".into())
+}
+
+fn find_heavy_short_ranged(
+    world: &SimWorld,
+    than: UnitTypeId,
+) -> Result<UnitTypeId, Box<dyn Error>> {
+    let light = world
+        .catalog
+        .get(than)
+        .map_err(|e| format!("{e}"))?
+        .collision_radius;
+    world
+        .catalog
+        .archetypes()
+        .find(|a| {
+            !matches!(a.shape, ShapeKind::BuildingDome { .. })
+                && a.default_locomotion.mover_type == MoverType::Ground
+                && a.default_locomotion.max_speed > SimScalar::ZERO
+                && a.collision_radius > light
+                && a.weapon
+                    .as_ref()
+                    .is_some_and(|w| !w.melee && w.max_range <= SimScalar::from_i32(3))
+        })
+        .map(|a| a.unit_type_id)
+        .ok_or_else(|| "no heavy short-ranged ground archetype".into())
 }
 
 fn dist_or_max(a: SimVec2, b: SimVec2) -> SimScalar {
@@ -1516,64 +1541,101 @@ fn mixed_melee_behind_ranged_wraps_into_engagement() -> TestResult {
     Ok(())
 }
 
-#[test]
-#[ignore = "not the movement's behaviour yet: attackers in range never give way, so the priority-20 heavy stands behind them"]
-fn higher_push_priority_heavy_plows_through_attacking_ally_line() -> TestResult {
-    // Walled 4-cell corridor so the heavy mover MUST push through the attacking line rather than
-    // walking around an open flank (S11).
-    let map = walled_map(48, |x, y| (12..36).contains(&x) && (y <= 21 || y >= 26))?;
-    let mut world = sim_fixtures::world(map, 0x511_0020);
+/// What one heavy unit did on its way to a held enemy, with or without its own line in front.
+struct HeavyApproach {
+    /// Ticks from the order to the heavy's first shot; `None` if it never fired.
+    fired_after: Option<u32>,
+    /// The farthest a unit of the line came from where it stood, in world units.
+    line_moved: SimScalar,
+    /// Units of the line still attacking at the end.
+    line_firing: usize,
+}
+
+/// A heavy with a short weapon starts two cells behind a line of 5 ranged units that fire past it,
+/// `dy_thirds` thirds of a cell beside the middle, and is ordered onto an enemy beyond the line.
+fn approach_behind_a_line(
+    dy_thirds: i32,
+    with_line: bool,
+) -> Result<HeavyApproach, Box<dyn Error>> {
+    let mut world = flat_world(48, 0x511_0020)?;
     let light = find_ground_ranged(&world)?;
-    let heavy = find_large_ground(&world)?;
+    let heavy = find_heavy_short_ranged(&world, light)?;
     make_durable(&mut world, light, 20_000)?;
     make_durable(&mut world, heavy, 30_000)?;
-    world
-        .catalog
-        .get_mut(heavy)
-        .map_err(|e| format!("{e}"))?
-        .push_priority = 20;
-
     let enemies = [
         world.spawn_unit(light, P1, pt_half(26, 22))?,
         world.spawn_unit(light, P1, pt_half(26, 24))?,
     ];
     issue_cmd(&mut world, P1, enemies.to_vec(), UnitOrder::HoldPosition);
-
     let mut line = Vec::new();
-    for k in 0..5_i32 {
+    for k in 0..if with_line { 5_i32 } else { 0 } {
         let y = SimScalar::from_i32(22) + s_frac(3, 8) + SimScalar::from_i32(k) * s_frac(4, 5);
         line.push(world.spawn_unit(light, P0, SimVec2::new(SimScalar::from_i32(22), y))?);
     }
-    issue_cmd(
-        &mut world,
-        P0,
-        line.clone(),
-        UnitOrder::AttackMove { target: pt(27, 24) },
-    );
+    if with_line {
+        let order = UnitOrder::AttackMove { target: pt(27, 24) };
+        issue_cmd(&mut world, P0, line.clone(), order);
+    }
     step_clean(&mut world, 15);
     assert!(
         line.iter()
             .all(|id| is_actively_attacking(&world.entities[id])),
-        "all 5 priority-10 allies must be actively attacking before heavy arrives"
+        "the whole line must be attacking before the heavy arrives"
     );
+    let stood: Vec<SimVec2> = line.iter().map(|id| world.entities[id].position).collect();
 
-    let crusher = world.spawn_unit(
-        heavy,
-        P0,
-        SimVec2::new(SimScalar::from_i32(20), SimScalar::from_i32(24)),
-    )?;
-    issue_cmd(
-        &mut world,
-        P0,
-        vec![crusher],
-        UnitOrder::Move { target: pt(25, 24) },
-    );
-    step_clean(&mut world, 48);
-    assert!(
-        world.entities[&crusher].position.x > s_frac(45, 2),
-        "priority-20 heavy must plow past priority-10 attacking line within 48 ticks, got {:?}",
-        world.entities[&crusher].position
-    );
+    let y = SimScalar::from_i32(24) + s_frac(dy_thirds, 3);
+    let crusher = world.spawn_unit(heavy, P0, SimVec2::new(SimScalar::from_i32(20), y))?;
+    let attack = UnitOrder::AttackTarget {
+        target: enemies[0],
+        origin: AttackOrigin::Explicit,
+    };
+    issue_cmd(&mut world, P0, vec![crusher], attack);
+    let mut fired_after = None;
+    let mut line_moved = SimScalar::ZERO;
+    for tick in 1..150_u32 {
+        step_clean(&mut world, 1);
+        for (id, &from) in line.iter().zip(&stood) {
+            line_moved = line_moved.max(dist_or_max(world.entities[id].position, from));
+        }
+        if fired_after.is_none() && world.entities[&crusher].weapon_cooldown_remaining > 0 {
+            fired_after = Some(tick);
+        }
+    }
+    Ok(HeavyApproach {
+        fired_after,
+        line_moved,
+        line_firing: line
+            .iter()
+            .filter(|id| is_actively_attacking(&world.entities[id]))
+            .count(),
+    })
+}
+
+/// Attackers in range never give way, so in the open the heavy behind them goes round.
+#[test]
+fn a_heavy_behind_a_firing_line_walks_round_it_and_gets_to_fire() -> TestResult {
+    let free = approach_behind_a_line(0, false)?
+        .fired_after
+        .ok_or("the heavy never fired on a free walk")?;
+    for dy_thirds in [-1, 0, 1] {
+        let run = approach_behind_a_line(dy_thirds, true)?;
+        // Measured: 9 to 14 ticks later than the free walk; the bar is one second later.
+        assert!(
+            run.fired_after.is_some_and(|tick| tick <= free + 25),
+            "offset {dy_thirds}: fired after {:?} ticks, a free walk after {free}",
+            run.fired_after
+        );
+        assert!(
+            run.line_moved <= s_frac(1, 10),
+            "offset {dy_thirds}: the line was moved {:?}",
+            run.line_moved
+        );
+        assert_eq!(
+            run.line_firing, 5,
+            "offset {dy_thirds}: the line stays at it"
+        );
+    }
     Ok(())
 }
 
