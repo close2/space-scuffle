@@ -31,7 +31,7 @@
             units: [
                 (slug: "napalm_wheeler", count: 6),
                 (slug: "pulse_bot", count: 6),
-                (slug: "railgun_crawler", count: 2),
+                (slug: "railgun_crawler", count: 4),
                 (slug: "rhino_beetle", count: 2),
             ],
         ),

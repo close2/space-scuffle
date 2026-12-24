@@ -26,6 +26,8 @@
 //!     non-touching `CollisionClass` preservation (`S21`).
 //! 14. Bit-for-bit `set_movement_order_rotation` permutation invariance across mixed priorities,
 //!     owners, walls, and combat (`S25`).
+//! 15. A group of bodies of several sizes sent to one point: the small ones rest as close together
+//!     as a group of them alone, in the open, at a wall and with three sizes.
 //!
 //! Tests marked `#[ignore]` state a behaviour the movement does not have yet; the reason names the
 //! measured gap.
@@ -960,6 +962,151 @@ fn two_groups_sent_to_one_point_one_after_the_other_share_it() -> TestResult {
         );
     }
     Ok(())
+}
+
+/// How a group of small units sent to a point rests there.
+struct Rest {
+    /// The median over the small units of the distance to the nearest other one, world units.
+    median_gap: SimScalar,
+    /// The largest such distance.
+    widest_gap: SimScalar,
+}
+
+/// Sends `count` small units, loose in a double row as units that left their bays one by one,
+/// to `target` together with `others` (kind, number) that start behind them; rests them all and
+/// returns how the small ones stand. Asserts that nobody overlaps, that everybody rests within 6
+/// of the point, and that no small unit that rested before the others arrived is moved by them.
+fn rest_small_units_with(
+    world: &mut SimWorld,
+    (small, count): (UnitTypeId, i32),
+    others: &[(UnitTypeId, i32)],
+    target: SimVec2,
+) -> Result<Rest, Box<dyn Error>> {
+    let west = target.x - SimScalar::from_i32(26);
+    let mut smalls = Vec::new();
+    for k in 0..count {
+        let at = SimVec2::new(
+            west + s_frac(27 * (k / 2), 20),
+            target.y + SimScalar::from_i32(3) + s_frac(27 * (k % 2), 20),
+        );
+        smalls.push(world.spawn_unit(small, P0, at)?);
+    }
+    let mut group = smalls.clone();
+    for (row, &(kind, number)) in (1..).zip(others) {
+        for k in 0..number {
+            let at = SimVec2::new(
+                west - SimScalar::from_i32(4 * row),
+                target.y + SimScalar::from_i32(3 * k),
+            );
+            group.push(world.spawn_unit(kind, P0, at)?);
+        }
+    }
+    issue_cmd(world, P0, group.clone(), UnitOrder::Move { target });
+    until_idle(world, &smalls);
+    let rested: Vec<SimVec2> = smalls
+        .iter()
+        .map(|id| world.entities[id].position)
+        .collect();
+    until_idle(world, &group);
+    last_motion(world, &group, 100);
+    assert!(stand_apart(world, &group)?, "two bodies overlap");
+    for id in &group {
+        let off = dist_or_max(world.entities[id].position, target);
+        assert!(
+            off <= SimScalar::from_i32(6),
+            "{id:?} rests {off:?} from the point"
+        );
+    }
+    for (id, place) in smalls.iter().zip(rested) {
+        let moved = dist_or_max(world.entities[id].position, place);
+        assert!(
+            moved <= s_frac(1, 4),
+            "{id:?} was moved {moved:?} by a later body"
+        );
+    }
+    let mut gaps: Vec<SimScalar> = smalls
+        .iter()
+        .map(|a| {
+            let at = world.entities[a].position;
+            let others = smalls.iter().filter(|b| *b != a);
+            others
+                .map(|b| dist_or_max(at, world.entities[b].position))
+                .min()
+                .unwrap_or(SimScalar::MAX)
+        })
+        .collect();
+    gaps.sort_unstable();
+    Ok(Rest {
+        median_gap: gaps[gaps.len() / 2],
+        widest_gap: gaps[gaps.len() - 1],
+    })
+}
+
+/// Small units sent to a point together with `others` rest as close to each other as the same
+/// units sent alone (playtest 6, fault 2: with one big body in the group they rested 2.2 of ITS
+/// radii apart, two and a half times as far). Measured on this scene: median 0.79 alone and
+/// with a big body, 2.2 before; the bar allows a tenth of a world unit.
+fn small_units_rest_as_close_with(
+    new_world: impl Fn() -> Result<SimWorld, Box<dyn Error>>,
+    others: impl Fn(&SimWorld) -> Result<Vec<(UnitTypeId, i32)>, Box<dyn Error>>,
+    target: SimVec2,
+) -> TestResult {
+    let mut world = new_world()?;
+    let small = find_small_melee(&world)?;
+    let alone = rest_small_units_with(&mut world, (small, 16), &[], target)?;
+    let mut world = new_world()?;
+    let others = others(&world)?;
+    let mixed = rest_small_units_with(&mut world, (small, 16), &others, target)?;
+    assert!(
+        mixed.median_gap <= alone.median_gap + s_frac(1, 10),
+        "small units rest {:?} apart with the others, {:?} alone",
+        mixed.median_gap,
+        alone.median_gap
+    );
+    assert!(
+        mixed.widest_gap <= alone.widest_gap + s_frac(1, 4),
+        "one small unit rests {:?} from the next with the others, {:?} alone",
+        mixed.widest_gap,
+        alone.widest_gap
+    );
+    Ok(())
+}
+
+#[test]
+fn small_units_sent_with_a_big_one_rest_as_close_as_without_it() -> TestResult {
+    small_units_rest_as_close_with(
+        || flat_world(64, 0x506_0021),
+        |world| Ok(vec![(find_large_ground(world)?, 1)]),
+        pt(40, 30),
+    )
+}
+
+/// The same with the point 2 from a wall, where the places on the far side are cut off.
+#[test]
+fn small_units_sent_with_a_big_one_to_a_wall_rest_as_close_as_without_it() -> TestResult {
+    small_units_rest_as_close_with(
+        || {
+            let map = walled_map(64, |_, y| y < 28)?;
+            Ok(sim_fixtures::world(map, 0x506_0022))
+        },
+        |world| Ok(vec![(find_large_ground(world)?, 1)]),
+        pt(40, 30),
+    )
+}
+
+/// The same with bodies of three sizes in the group.
+#[test]
+fn small_units_sent_with_bodies_of_two_other_sizes_rest_as_close_as_without_them() -> TestResult {
+    small_units_rest_as_close_with(
+        || flat_world(64, 0x506_0023),
+        |world| {
+            Ok(vec![
+                (find_medium_ground(world)?, 4),
+                (find_large_ground(world)?, 2),
+            ])
+        },
+        pt(40, 30),
+    )
 }
 
 /// A crowd that is sent away while a group is on its way to where it stood holds no places when the
