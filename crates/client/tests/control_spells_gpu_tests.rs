@@ -125,7 +125,10 @@ fn caster_type(world: &mut SimWorld) -> (UnitTypeId, Vec<(String, u8, AbilityTar
     let mut copied: Vec<(sim_types::AbilitySpec, String)> = Vec::new();
     for arch in world.catalog.archetypes() {
         for (name, look) in &arch.effects.abilities {
-            if !STAGED_LOOKS.contains(&look.as_str()) {
+            // Several types can carry one ability (a unit and its other forms): one copy a look.
+            if !STAGED_LOOKS.contains(&look.as_str())
+                || copied.iter().any(|(_, staged)| staged == look)
+            {
                 continue;
             }
             if let Some(spec) = arch.abilities.iter().find(|spec| spec.name == *name) {
