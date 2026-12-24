@@ -31,3 +31,5 @@ Scenes and switches: `tools/prototypes/step-back-1224/`.
 
 ## Answer
 
+(a) Leave it until noticed in play — agreed (2026-12-24).
+
