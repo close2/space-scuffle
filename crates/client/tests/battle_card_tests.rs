@@ -45,12 +45,12 @@ use client::battle_hud::HudGeometry;
 use client::battle_input::command_mode::{placement_cell, CommandMode};
 use client::battle_pipeline::session::BattleSession;
 use client::input_bindings::{
-    CANCEL_KEY, COMMAND_CARD_KEYS, COMMAND_CARD_SLOTS, CONTROL_MODIFIERS,
+    ALERT_JUMP_KEY, CANCEL_KEY, COMMAND_CARD_KEYS, COMMAND_CARD_SLOTS, CONTROL_MODIFIERS,
     HOLD_POSITION_KEY, SHIFT_MODIFIERS, STOP_KEY,
 };
 use client::minimap::alerts::{AlertKind, AlertLog};
 use client::runtime_battle::SKIRMISH_SCENARIO;
-use client::{ClientMode, LabState};
+use client::{ClientMode, LabState, RtsCamera};
 use sim_core::production::construction::CONSTRUCTION_CANCEL_REFUND_PERCENT;
 use sim_types::{
     AutocastKey, EntityId, MatchResult, PlayerCommand, PlayerId, PlayerSlot, ResourceKind,
@@ -1683,6 +1683,50 @@ fn a_site_no_path_leads_to_is_reported_as_unreachable() {
         drop_line(&mut harness, builder),
         format!("{name} not built: the builder could not reach the site")
     );
+}
+
+/// A worker that cannot get to its field stands idle: the feed says which unit and which task, and
+/// Space leads there.
+#[test]
+fn a_worker_that_cannot_reach_its_minerals_is_named_and_space_leads_to_it() {
+    let mut harness = skirmish();
+    let kind = harness.world().entities[&worker(&harness)].unit_type_id;
+    let name = harness
+        .world()
+        .catalog
+        .get(kind)
+        .unwrap()
+        .display_name
+        .clone();
+    let mesa = SimVec2::new(
+        SimScalar::from_num(MESA_SITE.0) + SimScalar::HALF,
+        SimScalar::from_num(MESA_SITE.1) + SimScalar::HALF,
+    );
+    let stranded = harness
+        .world_mut()
+        .spawn_unit(kind, LOCAL_PLAYER, mesa)
+        .expect("the mesa is open ground");
+    run_ticks(&mut harness, 1);
+    let minerals = UnitOrder::Harvest {
+        target: ResourceNodeId(0),
+    };
+    order(&mut harness, LOCAL_PLAYER, stranded, minerals, false);
+    run_ticks(&mut harness, 2);
+    run_until(&mut harness, "the worker gives up", |harness| {
+        harness.world().entities[&stranded].order_queue.is_empty()
+    });
+    harness.step(2);
+
+    let feed = harness.app.world().resource::<BattleFeed>();
+    let lines: Vec<&str> = feed.lines().map(|line| line.text.as_str()).collect();
+    assert_eq!(lines, [format!("{name} could not reach the minerals")]);
+
+    harness.look_at(Vec2::ZERO);
+    harness.tap_key(ALERT_JUMP_KEY);
+    let at = harness.simulated_position(stranded);
+    let world = harness.app.world_mut();
+    let camera = world.query::<&RtsCamera>().single(world);
+    assert!(camera.target.distance(at) < 1.0, "{:?}", camera.target);
 }
 
 /// Kills `builder` while it walks to the sites of its building orders.

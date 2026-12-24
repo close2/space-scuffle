@@ -1131,8 +1131,8 @@ mod tests {
             "Order rejected: a structure is in the way",
             "Production order rejected: not enough minerals (need 100, have 85) and more",
             "Construction complete",
-            "A unit could not reach its task",
-            "A unit could not reach its task again",
+            "Welder Drone could not reach the minerals",
+            "Welder Drone could not reach the building site",
         ];
         let mut painted = 0;
         for line in lines {

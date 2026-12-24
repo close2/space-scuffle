@@ -349,7 +349,7 @@ fn harvest() -> Result<Play, HarnessError> {
             play.world
                 .task_events()
                 .iter()
-                .filter(|e| e.kind == TaskEventKind::Unreachable)
+                .filter(|e| matches!(e.kind, TaskEventKind::Unreachable(_)))
                 .count(),
         )
         .map_err(fail)?;

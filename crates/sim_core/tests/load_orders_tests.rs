@@ -447,7 +447,7 @@ impl Fixture {
             let events = self.world.task_events().iter();
             told.extend(
                 events
-                    .filter(|event| event.kind == TaskEventKind::Unreachable)
+                    .filter(|event| matches!(event.kind, TaskEventKind::Unreachable(_)))
                     .map(|event| event.entity),
             );
         }

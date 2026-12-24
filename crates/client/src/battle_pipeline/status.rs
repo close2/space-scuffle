@@ -1,7 +1,8 @@
 //! Maps retained typed command evidence into cached player-facing status. Command
 //! messages describe admission only; they never imply arrival or completion. Task
 //! event messages describe how a unit's work ended. Exact identities and invariant
-//! details remain in the original typed notices, so no message names an entity.
+//! details remain in the original typed notices, so no message names an entity by its
+//! number; a unit that gave its task up is named by its catalog name.
 //!
 //! Every mapping is an exhaustive match, so a new refusal needs a sentence to compile.
 //! The `write_*` functions append; callers clear cached output before replacement.
@@ -10,7 +11,7 @@ use std::fmt::Write;
 
 use sim_core::{
     creep::CreepGenerationRejection,
-    economy::{GameCommandError, GameCommandReceipt, SiteKeeper, TaskEventKind},
+    economy::{GameCommandError, GameCommandReceipt, SiteKeeper, TaskEventKind, TaskPlace},
     hangar::HangarRejection,
     movement::{DisplacementAdmissionError, MovementAdmissionError},
     production::{
@@ -23,7 +24,7 @@ use sim_core::{
     world::mode_switch::ModeRejection,
 };
 use sim_map::PlacementFailureReason;
-use sim_types::{PlacementFlag, SiteRefusal};
+use sim_types::{PlacementFlag, ResourceKind, SiteRefusal};
 
 use super::{commands::SubmissionError, driver::AdmissionOutcome};
 
@@ -490,8 +491,7 @@ pub fn write_dropped_build(output: &mut String, name: &str, kind: &TaskEventKind
         TaskEventKind::BuildAbandoned(rejection) => write_build_rejection(output, rejection),
         TaskEventKind::SiteObstructed => output.push_str("the site stayed blocked"),
         TaskEventKind::SiteKept(keeper) => output.push_str(site_keeper(*keeper)),
-        TaskEventKind::Unreachable => output.push_str("the builder could not reach the site"),
-        other => write_task_event(output, other),
+        other => write_task_event(output, other, ("the builder", "site")),
     }
 }
 
@@ -504,11 +504,28 @@ const fn site_keeper(keeper: SiteKeeper) -> &'static str {
     }
 }
 
-/// Appends how a unit's task ended, or which milestone it reached.
-pub fn write_task_event(output: &mut String, kind: &TaskEventKind) {
+/// What a report calls `place`, without its article. `name` is the catalog name of the structure or
+/// unit it is, where that is still known.
+#[must_use]
+pub fn task_place_name<'a>(place: TaskPlace, name: Option<&'a str>) -> &'a str {
+    match place {
+        TaskPlace::Resource(ResourceKind::Mineral) => "minerals",
+        TaskPlace::Resource(ResourceKind::Gas) => "gas",
+        TaskPlace::Entity(_) => name.unwrap_or("place it was sent to"),
+        TaskPlace::Site => "building site",
+        TaskPlace::UnloadPoint => "place to unload",
+    }
+}
+
+/// Appends how a unit's task ended, or which milestone it reached. `unit` and `place` name the unit
+/// and, without its article, where its task was, for the report that it could not get there.
+pub fn write_task_event(output: &mut String, kind: &TaskEventKind, (unit, place): (&str, &str)) {
     let text = match kind {
         TaskEventKind::NotCapable => "a unit cannot carry out its order",
-        TaskEventKind::Unreachable => "a unit could not reach its task",
+        TaskEventKind::Unreachable(_) => {
+            let _ = write!(output, "{unit} could not reach the {place}");
+            return;
+        }
         TaskEventKind::ResourceExhausted => "the resources here have run out",
         TaskEventKind::UnknownResourceNode => "that resource node is unavailable",
         TaskEventKind::ExtractorLost => "the extractor was lost",

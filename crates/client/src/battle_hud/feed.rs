@@ -33,8 +33,8 @@
 //! - Accepted orders are not reported: a working order needs no message.
 
 use bevy::prelude::*;
-use sim_core::economy::{GameCommandReceipt, TaskEventKind};
-use sim_types::{BuildSite, PlayerId};
+use sim_core::economy::{GameCommandReceipt, TaskEvent, TaskEventKind, TaskPlace};
+use sim_types::{BuildSite, EntityId, PlayerId};
 
 use super::model::HudModel;
 use crate::battle_pipeline::driver::AdmissionOutcome;
@@ -308,7 +308,7 @@ impl BattleFeed {
                 continue;
             }
             let line = self.begin_line(task_tone(&event.kind), now);
-            status::write_task_event(line, &event.kind);
+            status::write_task_event(line, &event.kind, task_names(session, event));
             capitalize(line);
             self.fold_repeat();
         }
@@ -357,6 +357,24 @@ impl BattleFeed {
             self.dropped.supersede();
         }
     }
+}
+
+/// The unit of `event` and the place it could not get to, by their catalog names.
+fn task_names<'a>(session: &'a BattleSession, event: &TaskEvent) -> (&'a str, &'a str) {
+    let name = |id: EntityId| {
+        let world = session.world()?;
+        let entity = world.entities.get(&id)?;
+        let archetype = world.catalog.get(entity.unit_type_id).ok()?;
+        Some(archetype.display_name.as_str())
+    };
+    let place = match event.kind {
+        TaskEventKind::Unreachable(place @ TaskPlace::Entity(id)) => {
+            status::task_place_name(place, name(id))
+        }
+        TaskEventKind::Unreachable(place) => status::task_place_name(place, None),
+        _ => "",
+    };
+    (name(event.entity).unwrap_or("a unit"), place)
 }
 
 /// How an outcome is reported, or `None` if a player need not hear of it.
@@ -540,9 +558,9 @@ mod tests {
 
     #[test]
     fn a_sentence_is_capitalized_only_at_its_first_letter() {
-        let mut line = String::from("a unit could not reach its task");
+        let mut line = String::from("a unit is lost");
         capitalize(&mut line);
-        assert_eq!(line, "A unit could not reach its task");
+        assert_eq!(line, "A unit is lost");
         let mut empty = String::new();
         capitalize(&mut empty);
         assert_eq!(empty, "");
@@ -572,7 +590,10 @@ mod tests {
 
     #[test]
     fn only_a_completion_is_a_milestone() {
-        assert_eq!(task_tone(&TaskEventKind::Unreachable), FeedTone::Notice);
+        assert_eq!(
+            task_tone(&TaskEventKind::Unreachable(TaskPlace::Site)),
+            FeedTone::Notice
+        );
         assert_eq!(
             task_tone(&TaskEventKind::StructureCompleted {
                 foundation: sim_types::EntityId(1),

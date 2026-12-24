@@ -39,8 +39,8 @@ use crate::transport::TransportAdmissionError;
 use crate::{Entity, SimWorld, UnitArchetype};
 use sim_map::{CellFlags, PlacedFootprint, PlacedStructure};
 use sim_types::{
-    AnimState, BuildSite, EntityId, PlayerCommand, PlayerId, PlayerSlot, ResourceNodeId, SimScalar,
-    SimVec2, Tick, UnitOrder,
+    AnimState, BuildSite, EntityId, PlayerCommand, PlayerId, PlayerSlot, ResourceKind,
+    ResourceNodeId, SimScalar, SimVec2, Tick, UnitOrder,
 };
 use thiserror::Error;
 
@@ -336,6 +336,19 @@ pub enum SiteKeeper {
     Sieged,
 }
 
+/// Where a unit's task was, for the report that it could not get there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TaskPlace {
+    /// A resource node, or the extractor over it.
+    Resource(ResourceKind),
+    /// The structure or unit named: a depot, a carrier, or a passenger to pick up.
+    Entity(EntityId),
+    /// The site of a structure to start or go on with.
+    Site,
+    /// The point at which to set passengers down.
+    UnloadPoint,
+}
+
 /// How a unit task ended, or a milestone in one.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TaskEventKind {
@@ -343,7 +356,7 @@ pub enum TaskEventKind {
     /// resource kind the catalog has no harvest for, can cause this.
     NotCapable,
     /// The unit could not get to where the task is.
-    Unreachable,
+    Unreachable(TaskPlace),
     /// This node and every usable node of its kind nearby have run out.
     ResourceExhausted,
     /// The order's node does not exist.
