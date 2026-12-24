@@ -7,6 +7,12 @@
 //! teams, so every player is their own side; if the last players fall on the same tick the
 //! match is a draw.
 //!
+//! # Surrender
+//! A player may also give the match up with [`UnitOrder::Surrender`](sim_types::UnitOrder), which
+//! defeats them on that tick although structures stand. Those and their units stay, as a defeated
+//! player's units do, and finish what they were ordered to do; in a larger match what they still
+//! mine and make counts as progress, until the others raze it.
+//!
 //! # Stalemate
 //! A match in which nothing can happen any more must still end. It is a draw once no player has
 //! made progress for the `draw_ticks` of `match_rules.ron`
@@ -52,6 +58,7 @@
 //! - A stalemate defeats nobody, so a draw whose players are undefeated is a stalemate.
 //! - All of this state is authoritative and part of the world checksum.
 
+use crate::economy::{GameCommandError, GameCommandReceipt};
 use crate::SimWorld;
 use std::num::NonZeroU32;
 
@@ -64,7 +71,7 @@ pub struct MatchState {
     pub result: MatchResult,
     /// Bit per player slot: has owned a structure at some point.
     pub participants: u8,
-    /// Bit per player slot: has lost every structure.
+    /// Bit per player slot: has lost every structure, or given the match up.
     pub defeated: u8,
     /// Latest tick any player made progress (see the module), or the latest with fewer than two
     /// participants.
@@ -126,6 +133,20 @@ impl MatchState {
 }
 
 impl SimWorld {
+    /// Defeats `player` at their own wish; [`Self::update_match_state`] settles the match at the
+    /// end of the tick.
+    pub(crate) fn surrender(
+        &mut self,
+        player: PlayerId,
+    ) -> Result<GameCommandReceipt, GameCommandError> {
+        let taking_part = player.0 < 8 && self.match_state.participants & (1 << player.0) != 0;
+        if !taking_part {
+            return Err(GameCommandError::InvalidPlayer(player));
+        }
+        self.match_state.defeated |= 1 << player.0;
+        Ok(GameCommandReceipt::Surrendered)
+    }
+
     /// Ticks left until the match is a draw for want of progress, while the warning runs: at
     /// least 1, at most the rule's `warning_ticks`. `None` before the warning, once the match is
     /// over, and without two participants or a stalemate rule.

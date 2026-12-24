@@ -138,6 +138,8 @@ pub struct BattleSession {
     /// its caster's owner (plan `2026-12-08-control-spells` §5); a caster already removed from
     /// the world is left out.
     pub channel_ends: Vec<(PlayerId, sim_core::world::channels::ChannelEnd)>,
+    /// Each player who gave the match up in a tick of the latest active frame, in tick order.
+    pub surrenders: Vec<PlayerId>,
     /// Each structure alert raised in a tick of the latest active frame, in tick order, with
     /// the owner of the structure that raised it (plan `2026-12-09-nydus-network` D-11): a
     /// reader keeps those `SimWorld::structure_alert_reaches` its viewer.
@@ -190,6 +192,7 @@ impl Default for BattleSession {
             rejected: Vec::new(),
             task_events: Vec::new(),
             channel_ends: Vec::new(),
+            surrenders: Vec::new(),
             structure_alerts: Vec::new(),
             merges: Vec::new(),
             diagnostics: Vec::new(),
