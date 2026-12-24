@@ -21,3 +21,8 @@ Recommendation: (a) now; (c) with the next clips that are made, if the flash is 
 
 (a) Leave it as-is for now; revisit (c) in a later media batch only if the flash is missed in play — agreed (2026-12-24).
 
+
+## Resolution
+
+(a) was the default already followed, so nothing changes: the Pulse Bot keeps its size. The answer was recorded in
+0ac90d210.
