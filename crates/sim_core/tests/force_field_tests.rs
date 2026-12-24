@@ -402,6 +402,52 @@ fn orders_outlive_a_shut_ramp_even_with_the_goal_just_behind_it() {
     }
 }
 
+/// Two fields one after the other shut the ramp for longer than a move's patience (250 ticks
+/// without progress). A column that comes round the corner of the wall stands before it: the
+/// first units at the field, the rest behind them, with neither the field on the straight line to
+/// their goal nor within sight along their route. All keep their order and go up when it ends.
+#[test]
+fn a_queue_round_the_corner_outwaits_two_fields() {
+    let mut world = world(ramp_map());
+    let sentry = caster(&mut world, RED, 37.0, 35.0, 2);
+    let column: Vec<_> = (0..18_u8)
+        .map(|k| {
+            let (x, y) = (f32::from(k % 6), f32::from(k / 6));
+            let id = spawn(&mut world, WORKER, BLUE, 18.0 + x, 26.0 + y);
+            world.entities.get_mut(&id).expect("alive").is_invulnerable = true;
+            id
+        })
+        .collect();
+    assert!(cast(&mut world, sentry, RAMP.0, RAMP.1));
+    step_with(
+        &mut world,
+        vec![PlayerCommand {
+            player_id: BLUE,
+            entities: column.clone(),
+            order: UnitOrder::Move {
+                target: at(32.0, 40.0),
+            },
+            queue: false,
+        }],
+    );
+    steps(&mut world, LIFETIME - 10);
+    assert!(cast(&mut world, sentry, RAMP.0, RAMP.1), "the second field");
+    for _ in 0..LIFETIME - 5 {
+        steps(&mut world, 1);
+        for &id in &column {
+            assert!(position(&world, id).1 < 30.5, "nobody is through");
+        }
+    }
+    for &id in &column {
+        let front = world.entities[&id].order_queue.front();
+        assert!(matches!(front, Some(UnitOrder::Move { .. })), "{front:?}");
+    }
+    steps(&mut world, 400);
+    for &id in &column {
+        assert!(position(&world, id).1 > 32.0, "{:?}", position(&world, id));
+    }
+}
+
 /// A field neither refuses nor harms a structure on its ground, and a builder it shuts out from
 /// its site keeps the order and builds when the way is open.
 #[test]

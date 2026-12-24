@@ -9,6 +9,9 @@
 //! - [`StyleGenerations::check_sent`] says whether the texts of one request (its prompt and
 //!   negative prompt) carry a generation's sentence and terms; the strict audit, the ledger's
 //!   immutability test and `import-handin` use it.
+//!   A generation may also register further sentences for the clips of named states
+//!   ([`StyleVersion::state_texts`]): a run's body moves, so its prompt cannot say that the
+//!   subject stays in place. Such a sentence counts for its own states only.
 //! - `pin_text_by_generation` gives a generation whose sentence describes a clip the text a
 //!   start picture's prompt ends with instead ([`StyleGenerations::pin_text`]).
 //! - [`check_ledger_generations`] checks a whole ledger: every line that names a generation
@@ -34,6 +37,7 @@
 
 use crate::ledger::{LedgerEvent, NumberedRecord};
 use serde::Deserialize;
+use sim_types::enums::AnimState;
 use std::collections::BTreeMap;
 use std::fmt;
 
@@ -51,6 +55,11 @@ pub struct StyleVersion {
     /// nothing.
     #[serde(default)]
     pub negative_terms: Option<String>,
+    /// Sentences that clips of these states may carry instead of `text`: an outside
+    /// generator's own wording, registered here word for word with the reason beside it. A
+    /// prompt this program composes always ends with `text`.
+    #[serde(default)]
+    pub state_texts: BTreeMap<AnimState, Vec<String>>,
 }
 
 /// A generation and its id, as returned by the lookups of [`StyleGenerations`].
@@ -115,7 +124,7 @@ pub enum StyleGenerationsError {
     Blank {
         /// The generation.
         id: String,
-        /// `text` or `negative_terms`.
+        /// `text`, `negative_terms` or `state_texts`.
         field: &'static str,
     },
     /// A generation's `since` is not a `YYYY-MM-DD` date.
@@ -198,6 +207,14 @@ impl StyleGenerations {
                 .is_some_and(|terms| terms.trim().is_empty())
             {
                 return Err(blank("negative_terms"));
+            }
+            if version
+                .state_texts
+                .values()
+                .flatten()
+                .any(|text| text.trim().is_empty())
+            {
+                return Err(blank("state_texts"));
             }
             if !is_iso_date(&version.since) {
                 return Err(StyleGenerationsError::BadDate {
@@ -296,7 +313,9 @@ impl StyleGenerations {
             .map(|(id, version)| StyleRef { id, version })
     }
 
-    /// Whether the texts of one request carry generation `id`: its sentence is in the prompt
+    /// Whether the texts of one request for a clip of `state` (`None` for a clip of no one
+    /// state, a morph) carry generation `id`: its sentence, or one it registers for `state`
+    /// ([`StyleVersion::state_texts`]), is in the prompt
     /// and its negative terms, if any, are in the negative prompt or, for a model that takes
     /// no negative prompt and folds it into the text (Gemini Omni), in the prompt.
     ///
@@ -309,13 +328,18 @@ impl StyleGenerations {
     pub fn check_sent(
         &self,
         id: &str,
+        state: Option<AnimState>,
         prompt: &str,
         negative_prompt: Option<&str>,
     ) -> Result<(), SentMismatch> {
         let generation = self
             .get(id)
             .ok_or_else(|| SentMismatch::Unregistered { id: id.to_string() })?;
-        if !prompt.contains(generation.text()) {
+        let own = state.and_then(|state| generation.version.state_texts.get(&state));
+        let carried = std::iter::once(generation.text())
+            .chain(own.into_iter().flatten().map(String::as_str))
+            .any(|text| prompt.contains(text));
+        if !carried {
             return Err(SentMismatch::TextMissing { id: id.to_string() });
         }
         if let Some(terms) = generation.negative_terms() {
@@ -443,6 +467,16 @@ fn named_generation(event: &LedgerEvent) -> Option<(&str, &str, Option<&str>)> {
     }
 }
 
+/// The animation state the clip of `event` shows, `None` for a morph or a line of no clip.
+fn clip_state(event: &LedgerEvent) -> Option<AnimState> {
+    match event {
+        LedgerEvent::RequestStarted { state, .. } => Some(*state),
+        LedgerEvent::ModeClipRequestStarted { slot, .. }
+        | LedgerEvent::ExternalDownloaded { slot, .. } => slot.base_state(),
+        _ => None,
+    }
+}
+
 /// Every problem of `ledger` under `generations` (A1.3, the immutability rule):
 /// - a line that names a generation must name a registered one whose sentence is in its prompt
 ///   and whose negative terms are in its negative prompt (an image request sends no negative
@@ -468,7 +502,7 @@ pub fn check_ledger_generations(
             let result = if image {
                 generations.check_sent_still(id, prompt)
             } else {
-                generations.check_sent(id, prompt, negative)
+                generations.check_sent(id, clip_state(event), prompt, negative)
             };
             if let Err(error) = result {
                 problems.push(LedgerGenerationProblem {
@@ -501,6 +535,7 @@ mod tests {
             since: since.to_string(),
             text: text.to_string(),
             negative_terms: terms.map(str::to_string),
+            state_texts: BTreeMap::new(),
         }
     }
 
@@ -569,31 +604,62 @@ mod tests {
     fn sent_texts_must_carry_the_sentence_and_the_terms() {
         let generations = two();
         assert_eq!(
-            generations.check_sent("b", "A beetle. New sentence.", Some("text, floor, shadow")),
+            generations.check_sent(
+                "b",
+                None,
+                "A beetle. New sentence.",
+                Some("text, floor, shadow")
+            ),
             Ok(())
         );
         assert_eq!(
-            generations.check_sent("b", "A beetle. New  sentence.", Some("floor, shadow")),
+            generations.check_sent("b", None, "A beetle. New  sentence.", Some("floor, shadow")),
             Err(SentMismatch::TextMissing { id: "b".into() })
         );
         assert_eq!(
-            generations.check_sent("b", "A beetle. New sentence.", Some("floor")),
+            generations.check_sent("b", None, "A beetle. New sentence.", Some("floor")),
             Err(SentMismatch::TermsMissing { id: "b".into() })
         );
         // Omni folds the negative prompt into the text.
         assert_eq!(
             generations.check_sent(
                 "b",
+                None,
                 "A beetle. New sentence.\n\nKeep all of these out of the video: floor, shadow.",
                 None
             ),
             Ok(())
         );
-        assert_eq!(generations.check_sent("a", "Old sentence.", None), Ok(()));
         assert_eq!(
-            generations.check_sent("c", "Old sentence.", None),
+            generations.check_sent("a", None, "Old sentence.", None),
+            Ok(())
+        );
+        assert_eq!(
+            generations.check_sent("c", None, "Old sentence.", None),
             Err(SentMismatch::Unregistered { id: "c".into() })
         );
+    }
+
+    #[test]
+    fn a_state_sentence_counts_for_clips_of_its_own_state_only() {
+        let text = r#"(current: "b", versions: {"b": (since: "2026-12-03", text: "It stays.", state_texts: {Walk: ["It bounces."]})})"#;
+        let generations: StyleGenerations = ron::from_str(text).expect("parses");
+        let sent = |state, prompt| generations.check_sent("b", state, prompt, None);
+        assert_eq!(sent(Some(AnimState::Walk), "A run. It bounces."), Ok(()));
+        assert_eq!(sent(Some(AnimState::Walk), "A run. It stays."), Ok(()));
+        for (state, prompt) in [
+            (Some(AnimState::Idle), "A run. It bounces."),
+            (None, "A run. It bounces."),
+            (Some(AnimState::Walk), "A run. It hops."),
+        ] {
+            assert_eq!(
+                sent(state, prompt),
+                Err(SentMismatch::TextMissing { id: "b".into() }),
+                "{state:?} {prompt}"
+            );
+        }
+        let blank = r#"(current: "b", versions: {"b": (since: "2026-12-03", text: "x", state_texts: {Walk: [" "]})})"#;
+        assert!(ron::from_str::<StyleGenerations>(blank).is_err());
     }
 
     #[test]

@@ -44,6 +44,10 @@ pub const FLAG_CRESCENT: u32 = 16;
 /// the smaller fade, so nothing of it is drawn over an unseen cell (fog plan
 /// `2026-12-02-fog-of-war-presentation` Amendment 1).
 pub const FLAG_FOG_CLIP: u32 = 32;
+/// [`SpriteInstance::flags`] bit of an [`ORIENT_GROUND`] or [`ORIENT_RIBBON_GROUND`] card over
+/// uneven terrain: it is projected onto the terrain the depth prepass holds, within its
+/// [`SpriteInstance::bed`], instead of being drawn as a level quad ([`super::ground`]).
+pub const FLAG_DRAPED: u32 = 64;
 /// The card stands upright and turns about world up to face the camera.
 pub const ORIENT_UPRIGHT: u32 = 4;
 /// A ribbon: the card faces the camera about its length along `axis` (as
@@ -67,7 +71,7 @@ pub const NO_NOISE: u32 = u32::MAX;
 // PERFORMANCE RATIONALE:
 // Why: Thousands of cards are written and uploaded every frame; one draw per run of cards
 // needs them in one contiguous GPU array the vertex shader indexes by instance.
-// What: A `Pod` record of twelve 16-byte rows matching the WGSL struct, written into a retained
+// What: A `Pod` record of thirteen 16-byte rows matching the WGSL struct, written into a retained
 // vector and copied to the storage buffer with one `write_buffer`.
 // Trade-off: Fields are packed for alignment rather than grouped by meaning, and orientation
 // and shape are codes rather than an enum.
@@ -158,6 +162,10 @@ pub struct SpriteInstance {
     pub sector_right: [f32; 2],
     /// The sector's boundary ray at the larger angle, a unit vector in world `(x, z)`.
     pub sector_left: [f32; 2],
+    /// With [`FLAG_DRAPED`], the terrain the card lies on ([`super::ground::Bed`]): the card's
+    /// height above it, its lowest and its highest point under the card, world units; the fourth
+    /// lane is unused.
+    pub bed: [f32; 4],
 }
 
 /// One decal box.
@@ -265,7 +273,8 @@ mod tests {
 
     #[test]
     fn records_are_whole_sixteen_byte_rows() {
-        assert_eq!(size_of::<SpriteInstance>(), 192);
+        assert_eq!(size_of::<SpriteInstance>(), 208);
+        assert_eq!(std::mem::offset_of!(SpriteInstance, bed), 192);
         assert_eq!(std::mem::offset_of!(SpriteInstance, sector_apex), 160);
         assert_eq!(std::mem::offset_of!(SpriteInstance, sector_feather), 172);
         assert_eq!(std::mem::offset_of!(SpriteInstance, sector_right), 176);
