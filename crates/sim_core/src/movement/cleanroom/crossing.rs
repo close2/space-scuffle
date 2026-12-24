@@ -197,7 +197,6 @@ mod tests {
             arrival: SimScalar::ONE,
             group: groups.0,
             sent_to: None,
-            goal_full: false,
             ordinal: 1,
             field_guided: false,
         };
@@ -221,7 +220,7 @@ mod tests {
             trap_ticks_left: 0,
             group: groups.1,
             sent_to: None,
-            arrived: None,
+            arrived: false,
             gives_way: false,
             off_post: SimVec2::ZERO,
             makes_way: false,

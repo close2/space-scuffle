@@ -90,9 +90,7 @@ use super::crossing::CrossingParams;
 use super::fixed::{
     length, milli, mul_toward_zero, normalize_or_fallback, scale, shorter_than, CleanroomMathError,
 };
-use super::give_way::{
-    brings_nearer, rests_at_the_goal_of, way_back, Asker, GiveWayParams, GiveWayPass, WayBack,
-};
+use super::give_way::{brings_nearer, way_back, Asker, GiveWayParams, GiveWayPass, WayBack};
 use super::intent::{self, Engagement, SeekKey, SeekOutcome, SeekTarget, SeekUnit};
 use super::locomotion::{self as limits, Limits};
 use super::memory::{AssignedPlace, CleanroomMemory, CleanroomMode, GiveWay, Progress, Standing};
@@ -341,9 +339,7 @@ fn publish_intent(body: &mut SnapshotBody, decision: &Decision) {
             body.mode = plan.mode;
             body.intent_direction = SimVec2::ZERO;
             body.want_speed = SimScalar::ZERO;
-            if plan.arrived {
-                body.arrived = body.sent_to;
-            }
+            body.arrived |= plan.arrived;
             body.gives_way &= stands_free(plan);
         }
         Decision::Steer(unit, _) => {
@@ -351,7 +347,7 @@ fn publish_intent(body: &mut SnapshotBody, decision: &Decision) {
             body.mode = CleanroomMode::Move;
             body.intent_direction = unit.direction;
             body.want_speed = unit.want;
-            body.arrived = None;
+            body.arrived = false;
             body.gives_way = false;
         }
     }
@@ -431,7 +427,8 @@ fn make_room(
                 position: body.position,
                 radius: body.radius,
                 velocity: plan.velocity,
-                sent_to: body.sent_to,
+                group: body.group,
+                stops_in: plan.stops_in,
                 walks_up_to: plan.walks_up_to,
                 hands_on: false,
             });
@@ -1394,6 +1391,9 @@ struct Plan {
     /// The body a pursuit, a follow or a cast's approach walks up to: where it stands, world
     /// units. It is not asked to give way to the unit that comes to it.
     walks_up_to: Option<SimVec2>,
+    /// The way a unit that travels to a point has left, world units along its route: a friend it
+    /// cannot reach before it stops is not asked to give way.
+    stops_in: Option<SimScalar>,
 }
 
 /// `MovementMemory::strafe_exit` after a strafing pursuer's tick, `None` between passes.
@@ -1680,6 +1680,7 @@ fn initial_plan(
         origin: body.position,
         restoring: false,
         walks_up_to: None,
+        stops_in: None,
         faulted: false,
         abandon: None,
     };
@@ -2260,7 +2261,7 @@ fn out_of_patience(
     if progress.is_exhausted() {
         // Its way ends here: the rest of its group, held up like it, does not ask it for room. (It
         // would step aside for nothing and then walk back into the press.)
-        memory.arrived = unit.body.sent_to;
+        memory.arrived = true;
         ws.outcomes
             .push((unit.body.id, RouteOutcomeKind::NoProgress));
     }
@@ -2931,6 +2932,7 @@ fn stand_plan(unit: &Unit) -> Plan {
         origin: unit.body.position,
         restoring: false,
         walks_up_to: None,
+        stops_in: None,
         faulted: false,
         abandon: None,
     }
@@ -2959,7 +2961,6 @@ fn steer_unit(unit: &Unit) -> SteerUnit {
         arrival: SimScalar::ONE,
         group: 0,
         sent_to: None,
-        goal_full: false,
         ordinal: unit.ordinal,
         field_guided: false,
         to_stand: false,
@@ -2981,23 +2982,6 @@ fn walls_of<'a>(
     };
     let walls = walls.ok_or(CleanroomError::MissingLayer)?;
     Ok(Some(&walls.field))
-}
-
-/// Whether friends that were sent where `unit` is going, and came before it, leave it no nearer
-/// place ([`steer::crowd_fills`]); asked only once one of them is among its neighbours.
-fn goal_is_full(
-    ws: &mut CleanroomWorkspace,
-    bodies: &[SnapshotBody],
-    unit: &SteerUnit,
-) -> Result<bool, CleanroomMathError> {
-    let met = |o: &SnapshotBody| o.owner == unit.owner && rests_at_the_goal_of(o, unit.sent_to);
-    let Some(point) = unit.sent_to.filter(|_| ws.neighbours.iter().any(met)) else {
-        return Ok(false);
-    };
-    ws.grid
-        .query(point, length(unit.position - point), &mut ws.scratch);
-    let near = ws.scratch.iter().filter_map(|&i| bodies.get(i as usize));
-    steer::crowd_fills(near, unit.owner, point, unit.position)
 }
 
 /// The rules of crossing ways out of the catalog's.
@@ -3047,10 +3031,6 @@ fn run_steer(
         }
         ws.barred.add_neighbours(unit, &mut ws.neighbours);
     }
-    let unit = &SteerUnit {
-        goal_full: goal_is_full(ws, snapshot.bodies(), unit)?,
-        ..*unit
-    };
     let walls = walls_of(ws.walls.as_ref(), &ws.cliff_walls, base.terrain)?;
     let terrain = Terrain {
         walls,
@@ -3067,6 +3047,8 @@ fn run_steer(
             no_detour: unit.no_detour,
             walks_up_to: matches!(unit.kind, TravelKind::Pursuit | TravelKind::Follow)
                 .then_some(unit.goal),
+            stops_in: matches!(unit.kind, TravelKind::Move | TravelKind::AttackMove)
+                .then_some(unit.remaining),
             ..base
         },
         SteerOutcome::Arrive => Plan {
@@ -3126,11 +3108,12 @@ fn finish_memory(
     } else if plan.arrived && plan.walk.is_some() {
         end_walk(entity, memory, plan.walk);
     } else if plan.arrived {
-        if let Some(&(UnitOrder::Move { target } | UnitOrder::AttackMove { target })) =
-            entity.order_queue.front()
-        {
+        if matches!(
+            entity.order_queue.front(),
+            Some(UnitOrder::Move { .. } | UnitOrder::AttackMove { .. })
+        ) {
             entity.order_queue.pop_front();
-            memory.arrived = Some(target);
+            memory.arrived = true;
         }
         memory.blocked = 0;
         memory.travel = None;
@@ -3826,7 +3809,7 @@ mod tests {
             trap_ticks_left: 0,
             group: 0,
             sent_to: None,
-            arrived: None,
+            arrived: false,
             gives_way: false,
             off_post: SimVec2::ZERO,
             makes_way: false,
