@@ -228,7 +228,7 @@ fn a_hidden_bubble_is_clicked_through() {
 }
 
 #[test]
-fn a_unit_behind_a_cliff_is_not_picked() {
+fn a_unit_behind_a_cliff_is_picked_through_it() {
     let mut harness = Harness::battle();
     let enemy = harness.enemy_units()[0];
 
@@ -263,7 +263,11 @@ fn a_unit_behind_a_cliff_is_not_picked() {
 
     harness.click(MouseButton::Left, on_plateau);
 
-    assert_eq!(harness.selection().inspected(), None, "the cliff hides it");
+    assert_eq!(
+        harness.selection().inspected(),
+        Some(enemy),
+        "it is drawn through the cliff, so it can be clicked there"
+    );
 }
 
 #[test]

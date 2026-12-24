@@ -39,6 +39,7 @@ pub mod battle_input;
 pub mod battle_pipeline;
 pub mod battle_presentation;
 pub mod battle_selection;
+pub mod behind_terrain;
 pub mod bubble_optics;
 pub mod bubble_shader;
 pub mod camera;
@@ -554,6 +555,7 @@ fn add_material_and_feature_plugins(app: &mut App) {
         .add_plugins(bubble_optics::BubbleOpticsPlugin)
         .add_plugins(damaged_look::DamagedLookPlugin)
         .add_plugins(glass_shadow::GlassShadowPlugin)
+        .add_plugins(behind_terrain::BehindTerrainPlugin)
         .add_plugins(CombatFxPlugin)
         .add_plugins(effects::EffectsPlugin)
         .add_plugins(MaterialPlugin::<SmogVolumeMaterial>::default())

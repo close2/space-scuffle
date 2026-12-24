@@ -203,6 +203,10 @@ SuiteCatalog(
             "crates/client/src/bubble_shader.rs",
             "assets/catalog/map_entity_visuals.ron",
         ]),
+        // A unit behind the edge of higher ground (Q0287): two offscreen children, two shots each.
+        "client/behind_terrain_gpu_tests": (class: Gpu, test_threads: Some(2), triggers: [
+            "crates/client/src/{behind_terrain.rs,bubble_shader.rs}",
+        ]),
         // A matted atlas in the glass bubble (plan 2026-12-09-grey-backdrop-ml-matting WP-C, G-2 and
         // G-3): one Visual Lab child and three shots of one sphere; the parent bakes the plated
         // fixture first, so the plates import selects it too.
@@ -303,7 +307,7 @@ SuiteCatalog(
             "assets/shaders/terrain*",
         ]),
         // A reused render entity renders as a fresh one (plan 2026-11-29-render-entity-pool R-8):
-        // two offscreen children, three shots each, compared bit for bit.
+        // two offscreen children, two shots each, compared bit for bit.
         "client/render_pool_gpu_tests": (class: Gpu, test_threads: Some(4), shard: Some(2), triggers: [
             "crates/client/src/{scene_controller.rs,render_pool.rs,indicators.rs,bubble_shader.rs}",
         ]),

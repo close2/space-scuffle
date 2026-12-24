@@ -56,6 +56,7 @@ use bevy::pbr::NotShadowCaster;
 use bevy::prelude::*;
 use client::battle_pipeline::session::BattleSession;
 use client::battle_selection::BattleSelection;
+use client::behind_terrain::BehindTerrainImage;
 use client::bubble_shader::{
     BubbleDomeMaterial, BubbleInstance, BubbleUniformGpu, ShellUniformGpu,
 };
@@ -191,6 +192,10 @@ fn role(world: &World, entity: Entity) -> &'static str {
         (std::any::TypeId::of::<AirShadowMarker>(), "shadow"),
         (std::any::TypeId::of::<AirTetherMarker>(), "tether"),
         (std::any::TypeId::of::<GlassShadowMarker>(), "glass shadow"),
+        (
+            std::any::TypeId::of::<BehindTerrainImage>(),
+            "behind terrain",
+        ),
     ]
     .into_iter()
     .find(|(id, _)| has(*id))
