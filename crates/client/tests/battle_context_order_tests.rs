@@ -951,13 +951,18 @@ fn shift_queues_a_second_site_and_keeps_the_mode() {
     harness.with_key_held(SHIFT_MODIFIERS[0], |harness| {
         harness.click(MouseButton::Left, first);
         harness.click(MouseButton::Left, second);
+        assert_eq!(
+            mode(harness),
+            CommandMode::Place(structure),
+            "Shift is held"
+        );
     });
 
     let orders = pending(&harness);
     assert_eq!(orders.len(), 2, "status: {}", harness.status());
     assert!(orders.iter().all(|command| command.queue));
     assert_ne!(orders[0].order, orders[1].order);
-    assert_eq!(mode(&harness), CommandMode::Place(structure));
+    assert_eq!(mode(&harness), CommandMode::Normal, "Shift is released");
 }
 
 // --- Attack-move mode ----------------------------------------------------------------------------
@@ -1012,12 +1017,13 @@ fn shift_keeps_the_mode() {
     harness.with_key_held(SHIFT_MODIFIERS[0], |harness| {
         harness.click(MouseButton::Left, position);
         harness.click(MouseButton::Left, position);
+        assert_eq!(mode(harness), CommandMode::AttackMove, "Shift is held");
     });
 
     let orders = pending(&harness);
     assert_eq!(orders.len(), 2, "status: {}", harness.status());
     assert!(orders.iter().all(|command| command.queue), "Shift queues");
-    assert_eq!(mode(&harness), CommandMode::AttackMove);
+    assert_eq!(mode(&harness), CommandMode::Normal, "Shift is released");
 }
 
 #[test]
