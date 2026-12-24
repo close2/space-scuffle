@@ -26,13 +26,14 @@
 //!
 //! # Invariants
 //! - `Normal` is the only mode that lets a left click select.
+//! - A mode that Shift kept for another order ends with Shift ([`ShiftKept`]).
 //! - A mode survives only while the match accepts orders and a selected unit can carry it out.
 //! - A site is judged by [`SimWorld::preview_site`], so what a click reveals is what the player
 //!   already knows. Only public facts, terrain and the position of nodes, steer the click.
 //! - Nothing here allocates, so reconciling on every frame costs no heap.
 
 use bevy::math::Vec3;
-use bevy::prelude::Resource;
+use bevy::prelude::{ButtonInput, KeyCode, Res, ResMut, Resource};
 use sim_core::{SimWorld, UnitArchetype};
 use sim_types::{
     AbilityEffectSpec, EntityId, PlayerId, RallyTarget, ResourceKind, ShapeKind, SimScalar,
@@ -44,9 +45,43 @@ use super::order_marker::OrderMarkerKind;
 use crate::battle_pipeline::commands::{
     any_attacker, any_caster, any_recipient, any_zoner, CastKey, SubmissionError, ZoneKey,
 };
+use crate::input_bindings::{any_pressed, SHIFT_MODIFIERS};
 
 /// How far from a click an extractor looks for a gas node to cover, in cells on either axis.
 pub const EXTRACTOR_SNAP_CELLS: u32 = 3;
+
+/// The mode that stays armed only because Shift was held when its last order was accepted, so that
+/// several can be queued; letting go of Shift ends it. `None` when the armed mode, if any, waits
+/// for its first order.
+#[derive(Resource, Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ShiftKept(pub(super) Option<CommandMode>);
+
+impl ShiftKept {
+    /// Ends `mode` if it is the one kept and Shift is no longer `held`.
+    fn release(&mut self, held: bool, mode: &mut CommandMode) {
+        if *mode == CommandMode::Normal {
+            self.0 = None;
+        } else if !held && self.0.take() == Some(*mode) {
+            *mode = CommandMode::Normal;
+        }
+    }
+}
+
+/// Disarms the mode that only Shift kept, on the frame Shift is released and before anything reads
+/// that frame's clicks.
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "Bevy passes system parameters by value"
+)]
+pub fn release_shift_kept_mode(
+    keyboard: Res<'_, ButtonInput<KeyCode>>,
+    mut kept: ResMut<'_, ShiftKept>,
+    mut mode: ResMut<'_, CommandMode>,
+) {
+    if kept.0.is_some() {
+        kept.release(any_pressed(&keyboard, &SHIFT_MODIFIERS), &mut mode);
+    }
+}
 
 /// What the next left click on the world means.
 #[derive(Resource, Debug, Clone, Copy, PartialEq, Eq, Default)]

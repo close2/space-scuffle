@@ -45,8 +45,8 @@ use client::battle_hud::HudGeometry;
 use client::battle_input::command_mode::{placement_cell, CommandMode};
 use client::battle_pipeline::session::BattleSession;
 use client::input_bindings::{
-    CANCEL_KEY, COMMAND_CARD_KEYS, COMMAND_CARD_SLOTS, CONTROL_MODIFIERS, HOLD_POSITION_KEY,
-    SHIFT_MODIFIERS, STOP_KEY,
+    CANCEL_KEY, COMMAND_CARD_KEYS, COMMAND_CARD_SLOTS, CONTROL_MODIFIERS,
+    HOLD_POSITION_KEY, SHIFT_MODIFIERS, STOP_KEY,
 };
 use client::minimap::alerts::{AlertKind, AlertLog};
 use client::runtime_battle::SKIRMISH_SCENARIO;
@@ -386,6 +386,49 @@ fn the_same_flow_works_by_mouse_alone() {
 
     assert_build_at_site(&harness, worker, structure);
     assert_foundation_paid(&mut harness, structure);
+}
+
+/// Shift keeps an armed command for the next order, and only Shift does: once it is released the
+/// next plain click selects again, for an attack as for a building.
+#[test]
+fn a_command_shift_kept_armed_ends_when_shift_is_released() {
+    let mut harness = skirmish();
+    let (worker, site) = worker_and_site(&mut harness);
+    let structure = slug(&harness, STRUCTURE);
+    let build = CommandMode::Place(structure);
+    for armed in [CommandMode::AttackMove, build] {
+        if armed == build {
+            tap_label(&mut harness, CardLabel::Build);
+            let position = turn_to(&mut harness, structure);
+            harness.tap_key(key_at(&harness, position));
+        } else {
+            tap_label(&mut harness, CardLabel::Attack);
+        }
+        // Shift pressed and released without an order keeps what the player has just armed.
+        harness.with_key_held(SHIFT_MODIFIERS[0], |harness| harness.step(1));
+        assert_eq!(mode(&harness), armed);
+
+        let at = harness.ground_on_screen(site);
+        let before = harness.pending_orders();
+        harness.with_key_held(SHIFT_MODIFIERS[0], |harness| {
+            harness.click(MouseButton::Left, at);
+            assert_eq!(mode(harness), armed, "status: {}", harness.status());
+            harness.click(MouseButton::Left, at);
+            assert_eq!(mode(harness), armed, "kept for the next");
+        });
+        let given = harness.pending_orders();
+        assert_eq!(given, before + 2, "status: {}", harness.status());
+        assert!(pending(&harness).iter().all(|command| command.queue));
+        assert_eq!(mode(&harness), CommandMode::Normal, "{armed:?} is over");
+
+        harness.click(MouseButton::Left, at);
+        assert_eq!(
+            harness.pending_orders(),
+            given,
+            "a plain click orders nothing"
+        );
+        harness.select(worker);
+    }
 }
 
 #[test]

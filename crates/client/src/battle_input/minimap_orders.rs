@@ -28,7 +28,7 @@
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 
-use super::command_mode::{orders_open, CommandMode};
+use super::command_mode::{orders_open, CommandMode, ShiftKept};
 use super::order_marker::OrderMarkers;
 use super::{issue_pointer_order, targeting_press, BattleView, PointerAim, PointerFrame};
 use crate::battle_pipeline::session::BattleSession;
@@ -89,7 +89,7 @@ pub fn collect_minimap_orders(
     selection: Res<'_, BattleSelection>,
     mut session: ResMut<'_, BattleSession>,
     mut markers: OrderMarkers<'_, '_>,
-    mut mode: ResMut<'_, CommandMode>,
+    (mut mode, mut kept): (ResMut<'_, CommandMode>, ResMut<'_, ShiftKept>),
 ) {
     let Some(intent) = inputs.intent.as_deref().copied() else {
         return;
@@ -125,7 +125,7 @@ pub fn collect_minimap_orders(
         targeting_press(
             aim,
             frame,
-            &mut mode,
+            (&mut mode, &mut kept),
             &selection,
             &mut session,
             &mut markers,

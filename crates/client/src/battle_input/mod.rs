@@ -73,7 +73,7 @@ use crate::selection::ray_sphere_intersect;
 use crate::terrain::{pick_terrain, TerrainState};
 
 use army_select::{archetype_of, is_larva, Clicks};
-use command_mode::{orders_open, CommandMode};
+use command_mode::{orders_open, CommandMode, ShiftKept};
 use context_order::{rally_target, resolve_target, smart_plan, PointerTarget};
 use gesture::{GestureOutcome, SelectionGesture};
 use order_marker::{OrderMarkerKind, OrderMarkers};
@@ -102,6 +102,7 @@ impl Plugin for BattleInputPlugin {
         app.init_resource::<BattleSelection>()
             .init_resource::<SelectionGesture>()
             .init_resource::<CommandMode>()
+            .init_resource::<ShiftKept>()
             .add_systems(
                 Startup,
                 (
@@ -114,6 +115,10 @@ impl Plugin for BattleInputPlugin {
             .add_systems(
                 Update,
                 (
+                    command_mode::release_shift_kept_mode
+                        .before(crate::battle_hud::panels::battle_hud_system)
+                        .before(collect_pointer_intent)
+                        .in_set(BattleSet::CollectIntent),
                     (
                         collect_pointer_intent,
                         collect_key_intent,
@@ -586,7 +591,7 @@ pub fn collect_pointer_intent(
     mut selection: ResMut<'_, BattleSelection>,
     mut session: ResMut<'_, BattleSession>,
     mut markers: OrderMarkers<'_, '_>,
-    mut mode: ResMut<'_, CommandMode>,
+    (mut mode, mut kept): (ResMut<'_, CommandMode>, ResMut<'_, ShiftKept>),
     mut presses: RightPresses<'_, '_>,
 ) {
     let owner = view.presentation.controlled;
@@ -635,7 +640,7 @@ pub fn collect_pointer_intent(
             &mouse,
             &view,
             frame,
-            &mut mode,
+            (&mut mode, &mut kept),
             &selection,
             &mut session,
             &mut markers,
@@ -732,13 +737,13 @@ fn issue_right_presses(
 /// unit under the pointer, or aims its cast at the ground or the unit under the pointer
 /// ([`cast_target`]), and a right press cancels the mode.
 ///
-/// Only an accepted order ends the mode, and Shift keeps it for the next site. A refusal leaves it
-/// armed, so the player can try elsewhere. No gesture begins, so the selection stays as it is.
+/// Only an accepted order ends the mode, and Shift keeps it for the next site while it is held
+/// ([`ShiftKept`]). A refusal leaves it armed, so the player can try elsewhere. No gesture begins, so the selection stays as it is.
 fn handle_targeting_pointer(
     mouse: &ButtonInput<MouseButton>,
     view: &BattleView<'_, '_>,
     frame: PointerFrame,
-    mode: &mut CommandMode,
+    (mode, kept): (&mut CommandMode, &mut ShiftKept),
     selection: &BattleSelection,
     session: &mut BattleSession,
     markers: &mut OrderMarkers<'_, '_>,
@@ -758,15 +763,16 @@ fn handle_targeting_pointer(
         (Some(ray), Some(world)) => view.aim_along(world, frame.owner, ray),
         _ => PointerAim::default(),
     };
-    targeting_press(aim, frame, mode, selection, session, markers);
+    targeting_press(aim, frame, (mode, kept), selection, session, markers);
 }
 
 /// A left press at `aim` with `mode` armed: the mode's order there, as the world's click and
-/// the minimap's both issue it. Only an accepted order ends the mode, and Shift keeps it.
+/// the minimap's both issue it. Only an accepted order ends the mode, and Shift keeps it until it is
+/// released.
 pub(crate) fn targeting_press(
     aim: PointerAim,
     frame: PointerFrame,
-    mode: &mut CommandMode,
+    (mode, kept): (&mut CommandMode, &mut ShiftKept),
     selection: &BattleSelection,
     session: &mut BattleSession,
     markers: &mut OrderMarkers<'_, '_>,
@@ -872,7 +878,9 @@ pub(crate) fn targeting_press(
     match result {
         Ok((kind, position)) => {
             markers.show(kind, position);
-            if !frame.shift {
+            if frame.shift {
+                kept.0 = Some(*mode);
+            } else {
                 *mode = CommandMode::Normal;
             }
         }
