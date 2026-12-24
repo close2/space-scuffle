@@ -29,3 +29,7 @@ units; one more stands on the terrace) and `before-after-structure.png` (a small
 
 A for now — agreed; faintness can be adjusted later once seen in play (2026-12-24).
 
+
+## Resolution
+
+A stays as built in d10217941. The faintness may be adjusted later.
