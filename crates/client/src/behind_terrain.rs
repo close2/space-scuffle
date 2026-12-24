@@ -137,8 +137,10 @@ pub fn attach_behind_terrain_images(
     }
 }
 
-/// Shows the image of every live bubble that ground may cover ([`may_be_covered`]) and hides the
-/// others. `top` keeps the map's highest ground between changes of the terrain.
+/// Shows the image of every live bubble on screen that ground may cover ([`may_be_covered`]) and
+/// hides the others. A bubble off screen in the last frame keeps its image as it was, so the cost
+/// follows the units in view; one that comes into view is right a frame later. `top` keeps the
+/// map's highest ground between changes of the terrain.
 #[expect(
     clippy::needless_pass_by_value,
     reason = "Bevy passes system parameters by value"
@@ -150,7 +152,12 @@ pub fn update_behind_terrain_images(
     bubbles: Query<
         '_,
         '_,
-        (&Transform, &BubbleInstance, &BehindTerrainChild),
+        (
+            &Transform,
+            &BubbleInstance,
+            &BehindTerrainChild,
+            &ViewVisibility,
+        ),
         With<LiveBattleBubble>,
     >,
     mut images: Query<'_, '_, &mut Visibility, With<BehindTerrainImage>>,
@@ -161,7 +168,10 @@ pub fn update_behind_terrain_images(
     if terrain.is_changed() {
         *top = highest_ground(&terrain.map);
     }
-    for (transform, bubble, child) in &bubbles {
+    for (transform, bubble, child, on_screen) in &bubbles {
+        if !on_screen.get() {
+            continue;
+        }
         let Ok(mut visibility) = images.get_mut(child.0) else {
             continue;
         };
