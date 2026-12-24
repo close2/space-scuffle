@@ -1,0 +1,13 @@
+// How fast an atlas's clips play, in percent of the speed they were filmed at. An atlas or state not named here
+// plays as filmed (100). Read by the client at startup; changing it needs neither a bake nor a rebuild (charter §3.3).
+// Keys are atlas names: a catalog slug, or `<slug>-<mode>` for a mode atlas. An Attack is always stretched over its
+// weapon's period in battle, so a rate has no effect on it there.
+(
+    format_version: 1,
+    rates: {
+        // The galloping runs, which the owner wants at double speed (2026-12-23): the 4 s clip is one 2 s loop, about
+        // 2.8 strides a second.
+        "razor_mantis": { Walk: 200 },
+        "rhino_beetle": { Walk: 200 },
+    },
+)

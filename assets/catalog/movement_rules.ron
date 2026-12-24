@@ -38,8 +38,8 @@
 //   has not fired yet repeats its target choice every this many ticks. 1 to 250.
 // - `retarget_margin_milli` (prototype 0.5, here 2.0): while both enemies are out of reach, it
 //   switches only to one at least this much nearer (edge distance), in thousandths of a world unit,
-//   so that it does not turn about between neighbours; an equal enemy in reach is taken at once,
-//   whatever the period and the margin. 0 to 65535.
+//   so that it does not turn about between neighbours; an equal enemy in reach that the
+//   tie-break puts first is taken at once, whatever the period and the margin. 0 to 65535.
 // - `air_idle_spread_milli_per_tick` (owner answer Q0267, 2026-12-21): moving flyers have no contact
 //   rules and overlap freely; idle friendly flyers spread out to the sum of their
 //   `separation_radius` values (StarCraft II 5.0.14 `SeparationRadius`), each moving at most this
