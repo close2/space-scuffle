@@ -44,7 +44,9 @@ fn a_newcomer_beats_the_weakest_level_and_loses_to_the_strongest() -> TestResult
         arena.guests.push(newcomer.seated());
         // Its hands: ticks on which it acted. The opponent decides on its own.
         let mut acted = Vec::new();
-        while !arena.is_over() && arena.world.current_tick < IDLE_LIMIT + IDLE_LIMIT / 2 {
+        // Long enough for a match to reach its verdict: a beaten newcomer can hide on past
+        // 22,000 ticks, and a match cut off counts for neither side.
+        while !arena.is_over() && arena.world.current_tick < 2 * IDLE_LIMIT {
             arena.decide();
             if arena
                 .ordered()

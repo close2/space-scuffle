@@ -48,6 +48,7 @@
 use super::binding::BoundValues;
 use super::catalog::schema::{Binding, EventKind};
 use super::catalog::{EffectCatalog, ShotReach, UnitEffectTables, EFFECTS_CATALOG_PATH};
+use super::ground::EffectGround;
 use super::particles::LineClip;
 use super::placement::WorldLine;
 use super::render::EffectCatalogVersion;
@@ -986,6 +987,7 @@ pub fn build_effect_frame(
     catalog: Option<Res<'_, EffectCatalog>>,
     runtime: Option<ResMut<'_, EffectRuntime>>,
     source: Option<Res<'_, super::render::EffectDecalSource>>,
+    terrain: Option<Res<'_, crate::terrain::TerrainState>>,
     time: Res<'_, Time<Virtual>>,
     cameras: Query<'_, '_, (&Camera, &GlobalTransform, &Projection), With<Camera3d>>,
 ) {
@@ -1001,7 +1003,10 @@ pub fn build_effect_frame(
         return;
     }
     let camera = camera_view(&cameras);
-    runtime.build_frame(&catalog, time.elapsed_secs_f64(), camera.as_ref());
+    let ground = terrain
+        .as_ref()
+        .map(|terrain| EffectGround::new(&terrain.map));
+    runtime.build_frame_on(&catalog, time.elapsed_secs_f64(), camera.as_ref(), ground);
     if source.as_deref() == Some(&super::render::EffectDecalSource::Cpu) {
         runtime.age_decals_on_cpu(&catalog);
     }

@@ -609,14 +609,14 @@ fn a6_scene(
 }
 
 /// A-6: a chaser's attack ring is taken by bodies of its class only. An idle friend that stands
-/// on it steps aside (so the chaser is no longer turned away from it, only the friend moves); a
-/// friend of another class is not even touched.
+/// on it steps aside in time (so the chaser is no longer turned away from it, only the friend
+/// moves) and walks back when the chaser has passed; a friend of another class is not even touched.
 #[test]
 fn a6_rings_are_blocked_only_by_the_chasers_class() -> TestResult {
     for chaser_x in [false, true] {
         let (free, _) = a6_scene(chaser_x, chaser_x, false)?;
         let (foreign, untouched) = a6_scene(chaser_x, !chaser_x, true)?;
-        let (_, aside) = a6_scene(chaser_x, chaser_x, true)?;
+        let (passed, aside) = a6_scene(chaser_x, chaser_x, true)?;
         assert_eq!(
             foreign, free,
             "chaser x {chaser_x}: a body of another class does not block the ring"
@@ -626,10 +626,14 @@ fn a6_rings_are_blocked_only_by_the_chasers_class() -> TestResult {
             untouched.last(),
             "chaser x {chaser_x}: nor does it make way"
         );
-        assert_ne!(
-            aside.first(),
-            aside.last(),
+        // It is back on its place before the scene ends, so the test asks whether it ever left.
+        assert!(
+            aside.iter().any(|at| Some(at) != aside.first()),
             "chaser x {chaser_x}: a body of its own class does"
+        );
+        assert_eq!(
+            passed, free,
+            "chaser x {chaser_x}: and the chaser loses no way to it"
         );
     }
     Ok(())

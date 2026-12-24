@@ -28,6 +28,9 @@
     // - negative_terms: plain nouns appended, after ", ", to the global negative prompt of
     //   `media/veo_request.ron`, before the drawing kind's and the identity's terms. None adds
     //   nothing. No term names pink, magenta or rose: it would fight the key.
+    // - state_texts: per state, sentences a handed-in clip of that state may carry instead of
+    //   `text`, word for word, each with the reason the media repository's log gives. A prompt
+    //   composed here always ends with `text`.
     style: (
         current: "g3",
         versions: {
@@ -60,6 +63,15 @@
                 since: "2026-12-09",
                 text: "Static locked-off camera, no camera movement, no zoom, no cuts. The background stays a perfectly flat uniform neutral mid-grey (#808080) throughout: no floor, no shadows, no gradient, no lighting changes. The subject stays in place, keeps its size and its 3/4 view toward the lower right. Stylized hand-painted game art exactly like the start frame. Seamless loop: the last frame matches the first.",
                 negative_terms: None,
+                // Further sentences a clip of a state may carry, for a clip whose movement the text above
+                // forbids. Walk: a gallop, whose body leaps, so the prompt asks for a fixed spot and size, not a
+                // still subject (media repository raw/videos_g3/log.md, the note of 2026-12-23 on the owner's
+                // choice, and compare/2026-12-21-demo). The backdrop and the camera are the same.
+                state_texts: {
+                    Walk: [
+                        "Static locked-off camera, no camera movement, no zoom, no cuts. The background stays a perfectly flat uniform neutral mid-grey (#808080) throughout: no floor, no shadows, no gradient, no lighting changes. The animal stays in the middle of the frame, but its body bounces, pitches and sways freely around that spot; it keeps its size and its 3/4 view toward the lower right. Stylized hand-painted game art exactly like the start frame. Seamless loop: the last frame matches the first.",
+                    ],
+                },
             ),
         },
         // The text that ends a start picture's prompt on a generation whose sentence describes

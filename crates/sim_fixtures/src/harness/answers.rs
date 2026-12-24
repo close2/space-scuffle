@@ -15,7 +15,7 @@
 //! | `deep-queue` | the front fills (`min(k, C)` attackers in range at the end); T7's friend overlap in every rank; M1 ≤ 1.0; M3 ≤ 0.5 | — |
 //! | `wedge` | the walker never crosses between the two bodies; never overlaps either beyond D-α's 5 % (friends) or 0.5 % (enemies); M1 = 0; it completes | — |
 //! | `hallway` | both files complete; M1 ≤ 1.0; no give-up; no pair changes the side it passes on | — |
-//! | `stutter` | — | lag 1 on every move-back; displacement along it at least 0.9 · v · (ticks − 1); fire resumes within one weapon period of being in range |
+//! | `stutter` | — | lag 1 on every move-back; displacement along it at least 0.85 · v · (ticks − 1); fire resumes within one weapon period of being in range |
 //! | `surround-moving` | the fill reaches `min(k, C)` within 250 ticks of first contact; M1 ≤ 1.0 | — |
 //! | `lanes` | the group's final hull at most twice its packed area; the walkers per gap are reported, not judged (plan Amendment 2: group routing gives the group its leader's lane) | — |
 //!
@@ -59,8 +59,12 @@ pub const M3_BOUND: f64 = 0.5;
 /// Ticks after first contact within which surround-moving's fill must reach `min(k, C)` (10 s).
 pub const FILL_TICKS: u32 = 250;
 
-/// The share of the stutter step's ideal displacement it must reach (R-11).
-pub const STUTTER_SHARE: f64 = 0.9;
+/// The share of the stutter step's ideal displacement it must reach (R-11). A step back that
+/// pushes idle friends standing body to body behind it from its first tick runs at about 0.8 of
+/// the unit's speed for the ticks they hurry ahead (`give_way`: their sideways and forward parts
+/// share their speed), which costs up to a tenth of a short step; a unit stopped for two of seven
+/// ticks stays below the share.
+pub const STUTTER_SHARE: f64 = 0.85;
 
 /// How far the lanes group's final hull may exceed its packed area.
 pub const CLUMP_FACTOR: f64 = 2.0;
