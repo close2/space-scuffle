@@ -583,6 +583,10 @@ fn shift_queues_a_cast_behind_a_walk_and_keeps_the_mode() {
     harness.with_key_held(KeyCode::ShiftLeft, |harness| {
         tap_cast(harness, ZONE);
         harness.click(MouseButton::Left, on_screen);
+        assert!(
+            matches!(mode(harness), CommandMode::CastAtPoint(_)),
+            "Shift keeps the mode for the next target"
+        );
     });
     let orders = pending(&harness);
     assert_eq!(orders.len(), 1, "status: {}", harness.status());
@@ -590,10 +594,7 @@ fn shift_queues_a_cast_behind_a_walk_and_keeps_the_mode() {
     assert!(
         matches!(orders[0].order, UnitOrder::CastAbility { ability_index, .. } if ability_index == zone)
     );
-    assert!(
-        matches!(mode(&harness), CommandMode::CastAtPoint(_)),
-        "Shift keeps the mode for the next target"
-    );
+    assert_eq!(mode(&harness), CommandMode::Normal, "released");
     run_ticks(&mut harness, 1);
     let queue = &harness.world().entities[&caster].order_queue;
     assert!(

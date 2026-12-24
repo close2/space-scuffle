@@ -109,6 +109,8 @@ pub struct HudGeometry {
     pub card_fixed: [Option<egui::Rect>; card::FIXED_SLOTS],
     /// The queue rows, front of the queue first.
     pub queue: [Option<egui::Rect>; queue::QUEUE_ROWS],
+    /// The progress bar of each queue row.
+    pub queue_bars: [Option<egui::Rect>; queue::QUEUE_ROWS],
     /// The button cancelling the selected foundation.
     pub queue_cancel: Option<egui::Rect>,
     /// The notices of the stalemate and reveal rules ([`match_notices`]).
