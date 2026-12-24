@@ -11,8 +11,8 @@ use sim_core::upgrades::OVERCLOCK_ABILITY_SLUG;
 use sim_core::{movement::MovementLayer, Entity, SimWorld, UnitArchetype};
 use sim_types::{
     AbilityEffectSpec, AbilitySpec, AbilityTargetKind, AttackCommand, EntityId, FollowKind,
-    PlayerCommand, PlayerId, SimScalar, SimVec2, SiteRefusal, Tick, TickBundle, UnitOrder,
-    UnitTypeId,
+    HealedVital, PlayerCommand, PlayerId, SimScalar, SimVec2, SiteRefusal, Tick, TickBundle,
+    UnitOrder, UnitTypeId,
 };
 
 use crate::battle_input::context_order::SmartPlan;
@@ -116,6 +116,9 @@ pub enum SubmissionError {
     /// The network match cannot take the order to the other player.
     #[error("the order cannot be sent: {0}")]
     Undeliverable(SubmitError),
+    /// A healer was aimed at an own unit that misses nothing.
+    #[error("the unit is already at full health")]
+    AlreadyWhole,
 }
 
 impl SubmissionError {
@@ -489,7 +492,7 @@ impl BattleCommandQueue {
             }
         }
         let mut last = Err(if holders {
-            SubmissionError::CastRefused
+            refused_cast(world, player, ability, cast.target_entity)
         } else {
             SubmissionError::EmptySelection
         });
@@ -924,6 +927,39 @@ pub fn any_attacker(world: &SimWorld, player: PlayerId, selection: &[EntityId]) 
     })
 }
 
+/// Why no holder of the unit ability `ability` takes it at `target`: an own unit a healer would
+/// mend if it missed anything is already at full health; anything else is refused without a
+/// reason.
+fn refused_cast(
+    world: &SimWorld,
+    player: PlayerId,
+    ability: &AbilitySpec,
+    target: Option<EntityId>,
+) -> SubmissionError {
+    let whole = ability.effect.healer().is_some_and(|healer| {
+        let required = ability.target_filter.as_ref();
+        healer.vital == HealedVital::Life
+            && target
+                .and_then(|id| world.entities.get(&id))
+                .filter(|unit| unit.owner == player && unit.is_alive() && unit.is_completed)
+                .filter(|unit| unit.hp >= unit.max_hp)
+                .and_then(|unit| world.catalog.get(unit.unit_type_id).ok())
+                .is_some_and(|archetype| {
+                    required.is_none_or(|filter| {
+                        filter
+                            .with_attributes
+                            .iter()
+                            .all(|attribute| archetype.attributes.contains(attribute.flag()))
+                    })
+                })
+    });
+    if whole {
+        SubmissionError::AlreadyWhole
+    } else {
+        SubmissionError::CastRefused
+    }
+}
+
 /// Refuses every order once the match has ended or `player` has been defeated.
 ///
 /// This is the simulation's own rule, checked here so a closed match answers at submission
@@ -1148,8 +1184,9 @@ fn capable(
         }
         // A mode switch is sent and checked again at its tick only by `submit_mode_switch` (plan
         // `2026-11-09-client-mode-commands` D-4; plan
-        // `2026-12-08-liberator-defender-viking-landing` D-1).
-        UnitOrder::SwitchMode { .. } => false,
+        // `2026-12-08-liberator-defender-viking-landing` D-1). A surrender is the player's, not a
+        // unit's.
+        UnitOrder::SwitchMode { .. } | UnitOrder::Surrender => false,
         // Only a targeted effect-tree cast (plan `2026-11-10-spellcaster-mechanics` D-10). A
         // mode toggle is never cast; other abilities have no command yet (B-69).
         UnitOrder::CastAbility {
@@ -1280,6 +1317,7 @@ pub(crate) fn order_subject<'w>(
         | UnitOrder::SetAutocast { .. }
         | UnitOrder::CancelChannel
         | UnitOrder::Merge { .. }
+        | UnitOrder::Surrender
         | UnitOrder::LoadUnit { .. } => return Ok(None),
     };
     let entity = entity.ok_or(SubmissionError::InvalidTarget(aimed_at))?;

@@ -163,6 +163,7 @@
     // clips of one catalog mode of a unit above, and its morphs into and out of it. Mode hand-in
     // v2 (docs/plans/2026-12-17-mode-handin-v2.md WP5) baked the burrowed, siege, assault,
     // defender, high-impact and surveillance atlases listed here.
+    // The loaded atlases, "<slug>-minerals" and "<slug>-gas", hold a Walk alone.
     mode_atlases: [
         "abomination_behemoth-burrowed",
         "blighted_bloater-burrowed",
@@ -172,6 +173,8 @@
         "colossus_mech-high_impact",
         "crypt_stalker-burrowed",
         "ghoul_thrall-burrowed",
+        "ghoul_thrall-gas",
+        "ghoul_thrall-minerals",
         "grave_burrower-burrowed",
         "grave_cairn-burrowed",
         "hive_matron-burrowed",
@@ -181,6 +184,8 @@
         "necro_acolyte-burrowed",
         "necro_mortar-burrowed",
         "nectar_worker-burrowed",
+        "nectar_worker-gas",
+        "nectar_worker-minerals",
         "railgun_crawler-siege_mode",
         "razor_mantis-burrowed",
         "rhino_beetle-burrowed",
@@ -191,5 +196,7 @@
         "vampire_matriarch-burrowed",
         "vector_interceptor-assault_mode",
         "volatile_tick-burrowed",
+        "welder_drone-gas",
+        "welder_drone-minerals",
     ],
 )

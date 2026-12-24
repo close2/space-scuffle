@@ -53,6 +53,10 @@ pub enum AlertKind {
     Completion,
     /// A building order of the viewer's ended without a building.
     DroppedBuild,
+    /// Structures of the viewer's lost power.
+    PowerLost,
+    /// A unit of the viewer's could not get to its task and stands idle.
+    TaskGivenUp,
 }
 
 impl AlertKind {
@@ -65,7 +69,9 @@ impl AlertKind {
     const fn life_ticks(self, style: &AlertStyle) -> u32 {
         match self {
             Self::Town | Self::Unit => style.attack.life_ticks,
-            Self::Completion | Self::DroppedBuild => style.completion.life_ticks,
+            Self::Completion | Self::DroppedBuild | Self::PowerLost | Self::TaskGivenUp => {
+                style.completion.life_ticks
+            }
         }
     }
 }
@@ -231,6 +237,39 @@ impl AlertLog {
         }
         self.alerts.push(Alert {
             kind: AlertKind::DroppedBuild,
+            at,
+            tick,
+        });
+        self.cursor = None;
+        self.ping(style, at, tick);
+    }
+
+    /// Records that the viewer's structure at `at` lost power on tick `tick`: an alert Space
+    /// can jump to, and a ping that looks as the player's own does.
+    pub fn record_power_loss(&mut self, style: &AlertStyle, at: Vec2, tick: u32) {
+        self.alerts.push(Alert {
+            kind: AlertKind::PowerLost,
+            at,
+            tick,
+        });
+        self.cursor = None;
+        self.ping(style, at, tick);
+    }
+
+    /// Records that a unit of the viewer's standing at `at` gave up its task on tick `tick`, because
+    /// it could not get there: an alert Space can jump to, and a ping that looks as the player's
+    /// own does. A crowd held up at one spot is one alert: none is raised within the attack alert's
+    /// `overlap_radius` of a live one.
+    pub fn record_task_given_up(&mut self, style: &AlertStyle, at: Vec2, tick: u32) {
+        let near = style.attack.overlap_radius;
+        let known = self.alerts.iter().any(|alert| {
+            alert.kind == AlertKind::TaskGivenUp && alert.at.distance_squared(at) <= near * near
+        });
+        if known {
+            return;
+        }
+        self.alerts.push(Alert {
+            kind: AlertKind::TaskGivenUp,
             at,
             tick,
         });

@@ -31,6 +31,7 @@ pub mod lines;
 pub use lines::ResourceLines;
 
 use crate::entity::UnitTask;
+use crate::movement::contact::contact_request;
 use crate::movement::math::squared_distance;
 use crate::production::construction::BuildRejection;
 use crate::production::{ProductionAdmissionError, ProductionInvariant};
@@ -39,8 +40,8 @@ use crate::transport::TransportAdmissionError;
 use crate::{Entity, SimWorld, UnitArchetype};
 use sim_map::{CellFlags, PlacedFootprint, PlacedStructure};
 use sim_types::{
-    AnimState, BuildSite, EntityId, PlayerCommand, PlayerId, PlayerSlot, ResourceNodeId, SimScalar,
-    SimVec2, Tick, UnitOrder,
+    AnimState, BuildSite, EntityId, PlayerCommand, PlayerId, PlayerSlot, ResourceKind,
+    ResourceNodeId, SimScalar, SimVec2, Tick, UnitOrder,
 };
 use thiserror::Error;
 
@@ -308,6 +309,8 @@ pub enum GameCommandReceipt {
         /// Gas returned.
         gas: u32,
     },
+    /// The player gave the match up and is out of it.
+    Surrendered,
 }
 
 /// Result of one command, correlated to its position in the tick bundle.
@@ -334,6 +337,19 @@ pub enum SiteKeeper {
     Sieged,
 }
 
+/// Where a unit's task was, for the report that it could not get there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TaskPlace {
+    /// A resource node, or the extractor over it.
+    Resource(ResourceKind),
+    /// The structure or unit named: a depot, a carrier, or a passenger to pick up.
+    Entity(EntityId),
+    /// The site of a structure to start or go on with.
+    Site,
+    /// The point at which to set passengers down.
+    UnloadPoint,
+}
+
 /// How a unit task ended, or a milestone in one.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TaskEventKind {
@@ -341,7 +357,7 @@ pub enum TaskEventKind {
     /// resource kind the catalog has no harvest for, can cause this.
     NotCapable,
     /// The unit could not get to where the task is.
-    Unreachable,
+    Unreachable(TaskPlace),
     /// This node and every usable node of its kind nearby have run out.
     ResourceExhausted,
     /// The order's node does not exist.
@@ -847,27 +863,61 @@ impl SimWorld {
         shape.capsule_meets(actor.position, actor.position, at_most)
     }
 
-    /// Where a worker walks to touch `shape` (D-7): the walkable cell beside `site` nearest
-    /// `from` ([`Self::approach_edge`]), drawn in to the unit's terrain radius from the point of
-    /// `shape` nearest that cell. The terrain radius is at most the collision radius (a catalog
+    /// Where a worker walks to touch `shape` (D-7): the walkable cell beside `site` nearest the
+    /// worker, drawn in to the unit's terrain radius from the point of `shape` nearest that cell
+    /// ([`contact_point`]). The terrain radius is at most the collision radius (a catalog
     /// invariant), so a leg that ends at its goal touches the shape.
+    ///
+    /// The goal must be a place the body can stand at, or the leg ends short of it and may not
+    /// touch. A corner cell of the ring with a blocked neighbour (two mineral fields in one row,
+    /// a field against a cliff) draws in to a point nearer that neighbour than the terrain
+    /// radius, so the choice is the nearest cell whose point the body fits at; when it fits at
+    /// none, the nearest cell, and the legs run out (`MAX_TASK_LEGS`).
     fn contact_goal(
-        &self,
-        actor: &Entity,
+        &mut self,
+        id: EntityId,
         site: Footprint,
         shape: &PlacedFootprint,
     ) -> Option<SimVec2> {
-        let ring = self.approach_edge(actor.position, site)?;
+        let actor = self.entities.get(&id)?;
         let arch = self.catalog.get(actor.unit_type_id).ok()?;
-        let terrain = actor.locomotion(arch).terrain_radius;
-        let nearest = shape.nearest_outline_point(ring);
-        let away = (ring - nearest).normalize_or_zero();
-        if away == SimVec2::ZERO {
-            return Some(ring);
+        let (from, terrain) = (actor.position, actor.locomotion(arch).terrain_radius);
+        let nearest = contact_point(shape, self.approach_edge(from, site)?, terrain);
+        if self.body_fits(id, terrain, nearest) {
+            return Some(nearest);
         }
-        // One Q16 step beyond the terrain radius: a body exactly at its terrain radius from an
-        // obstacle touches it, and the route's fit test asks for strictly more.
-        Some(nearest + away * (terrain + SimScalar::from_raw(1 << 16)))
+        let mut best = None;
+        for (x, y) in ring_cells(site)? {
+            if !self.cell_is_walkable(x, y) {
+                continue;
+            }
+            let ring = Footprint::cell((x, y)).centre();
+            let key = squared_distance(from, ring);
+            if best.is_some_and(|(found, _): (_, SimVec2)| key >= found) {
+                continue;
+            }
+            let point = contact_point(shape, ring, terrain);
+            if self.body_fits(id, terrain, point) {
+                best = Some((key, point));
+            }
+        }
+        Some(best.map_or(nearest, |(_, point)| point))
+    }
+
+    /// Whether the body of `id`, a disc of its terrain radius `terrain` (world units), can stand
+    /// at `point`: the fit test of its steps, against true terrain and every structure and
+    /// resource node. `true` for an air body and on a map without a mesh, which have no such
+    /// test.
+    fn body_fits(&mut self, id: EntityId, terrain: SimScalar, point: SimVec2) -> bool {
+        let Some(class) = self.step_class(id) else {
+            return true;
+        };
+        if self.pathfinder.navmesh().is_none() {
+            return true;
+        }
+        let request = contact_request(class, point, terrain);
+        self.pathfinder
+            .segment_is_passable(&self.map, &request, point, point)
     }
 
     /// Walks `id` until its body touches `shape`, whose cells are `site` (D-7): a harvest leg to
@@ -891,7 +941,7 @@ impl SimWorld {
         if actor.task.legs >= MAX_TASK_LEGS {
             return Approach::Unreachable;
         }
-        match self.contact_goal(actor, site, shape) {
+        match self.contact_goal(id, site, shape) {
             Some(point) => {
                 self.set_task_goal(id, point);
                 Approach::Walking
@@ -922,16 +972,8 @@ impl SimWorld {
     /// `2026-11-18-contour-footprints` D-9). Never a point of the site itself, even for a
     /// one-cell site, so a builder is never sent onto the cell it is about to occupy.
     pub(crate) fn approach_edge(&self, from: SimVec2, site: Footprint) -> Option<SimVec2> {
-        let bound = |value: u32| i32::try_from(value).ok();
-        let left = bound(site.left)?;
-        let bottom = bound(site.bottom)?;
-        let right = bound(site.left + site.width)?;
-        let top = bound(site.bottom + site.height)?;
         let mut best = None;
-        for (x, y) in ring_perimeter(left - 1, right, bottom - 1, top) {
-            let (Ok(x), Ok(y)) = (u32::try_from(x), u32::try_from(y)) else {
-                continue;
-            };
+        for (x, y) in ring_cells(site)? {
             if !self.cell_is_walkable(x, y) {
                 continue;
             }
@@ -1111,6 +1153,34 @@ pub(crate) const fn fresh_leg(task: UnitTask) -> UnitTask {
         last_node: task.last_node,
         housed_in: None,
     }
+}
+
+/// The cells of the ring around `site` that lie on the grid's non-negative side, in
+/// [`ring_perimeter`]'s order. `None` when the site's bounds do not fit the perimeter's `i32`.
+fn ring_cells(site: Footprint) -> Option<impl Iterator<Item = (u32, u32)>> {
+    let bound = |value: u32| i32::try_from(value).ok();
+    let left = bound(site.left)?;
+    let bottom = bound(site.bottom)?;
+    let right = bound(site.left + site.width)?;
+    let top = bound(site.bottom + site.height)?;
+    Some(
+        ring_perimeter(left - 1, right, bottom - 1, top)
+            .filter_map(|(x, y)| Some((u32::try_from(x).ok()?, u32::try_from(y).ok()?))),
+    )
+}
+
+/// The point at `terrain` world units from `shape` on the side of `ring`, a point outside it:
+/// where a body of that terrain radius stands nearest `ring` while touching the shape. `ring`
+/// itself when it lies on the outline.
+fn contact_point(shape: &PlacedFootprint, ring: SimVec2, terrain: SimScalar) -> SimVec2 {
+    let nearest = shape.nearest_outline_point(ring);
+    let away = (ring - nearest).normalize_or_zero();
+    if away == SimVec2::ZERO {
+        return ring;
+    }
+    // One Q16 step beyond the terrain radius: a body exactly at its terrain radius from an
+    // obstacle touches it, and the route's fit test asks for strictly more.
+    nearest + away * (terrain + SimScalar::from_raw(1 << 16))
 }
 
 #[cfg(test)]

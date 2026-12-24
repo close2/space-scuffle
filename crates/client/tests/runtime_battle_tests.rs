@@ -10,7 +10,9 @@ use client::runtime_battle::{
 };
 use sim_core::scenario::StartLoadoutCatalog;
 use sim_map::MapFile;
-use sim_types::{PlayerId, Tick, TickBundle, UnitOrder};
+use sim_types::{
+    MatchResult, PlayerId, ShapeKind, SimScalar, SimVec2, Tick, TickBundle, UnitOrder,
+};
 use std::path::PathBuf;
 
 #[allow(
@@ -117,6 +119,75 @@ fn a_computer_opponent_plays_through_the_session() -> TestResult {
         BattleDefinition::load(&assets(), &path),
         Err(BattleLoadError::Opponent(_))
     ));
+    Ok(())
+}
+
+/// A computer player that gives up ends the match in the session's own tick, which names it once;
+/// the local player still hears nothing of its commands.
+#[test]
+fn a_computer_opponent_that_gives_up_ends_the_session_s_match() -> TestResult {
+    let mut definition = BattleDefinition::load(&assets(), COMPUTER_SKIRMISH.as_ref())?;
+    let loaded = definition.opponents.first_mut().ok_or("one is set")?;
+    let player = loaded.player;
+    let viewer = PlayerId(1 - player.0);
+    let plan = loaded.strategy.surrender.as_mut();
+    plan.ok_or("the script knows when to give up")?
+        .lasting_ticks = 0;
+    let mut world = definition.instantiate()?;
+    let hall = world
+        .entities
+        .values()
+        .find(|unit| unit.owner == player && unit.is_immobile)
+        .ok_or("a hall")?;
+    let (hall, place) = (hall.id, hall.position);
+    // Another structure keeps the player in the match when the hall at the start falls.
+    let other = world
+        .catalog
+        .archetypes()
+        .find(|kind| {
+            matches!(kind.shape, ShapeKind::BuildingDome { .. })
+                && !kind.capabilities.is_resource_dropoff
+                && !kind.capabilities.ignored_for_defeat
+                && !kind.stance_armed(None)
+        })
+        .ok_or("another structure")?
+        .unit_type_id;
+    let middle = (world.map.width() / 2, world.map.height() / 2);
+    let stands = (middle.0..middle.0 + 20)
+        .any(|x| world.spawn_structure(other, player, x, middle.1).is_ok());
+    assert!(stands, "a second structure stands");
+    let fighter = world
+        .catalog
+        .archetypes()
+        .filter(|kind| kind.capabilities.harvester.is_none())
+        .find(|kind| !kind.supply_cost.is_zero() && kind.stance_armed(None))
+        .ok_or("a fighter")?
+        .unit_type_id;
+    for index in 0..30 {
+        let beside = SimVec2::from_i32(index % 6 - 3, 6 + index / 6);
+        world.spawn_unit(fighter, viewer, place + beside)?;
+    }
+    world.entities.get_mut(&hall).ok_or("a hall")?.hp = SimScalar::ZERO;
+
+    let mut session = BattleSession::prepare(
+        SessionGeneration::FIRST,
+        &mut world,
+        CommittedBattleMetadata::from_definition(&definition)?,
+    )?
+    .with_opponents(definition.start_opponents());
+    let mut told = Vec::new();
+    while world.current_tick < 100 {
+        let frame = std::time::Duration::from_millis(40);
+        session.advance(&mut world, frame, true, false, 1, |_| Ok(()))?;
+        told.extend_from_slice(&session.surrenders);
+        assert!(session.notices.is_empty() && session.rejected.is_empty());
+    }
+    assert_eq!(told, [player], "{:?}", session.frames.current().players);
+    let result = world.match_state.result;
+    assert!(
+        matches!(result, MatchResult::Victory { winner, .. } if winner == viewer),
+        "{result:?}"
+    );
     Ok(())
 }
 

@@ -8,7 +8,8 @@ use sim_core::{
     world::merge::MergeAdmissionError,
 };
 use sim_types::{
-    EntityId, PlacementFlag, PlayerId, ResourceNodeId, SiteRefusal, Supply, Tick, UnitTypeId,
+    EntityId, PlacementFlag, PlayerId, ResourceKind, ResourceNodeId, SiteRefusal, Supply, Tick,
+    UnitTypeId,
 };
 
 /// An identity whose digits would stand out in any message that leaked it.
@@ -509,7 +510,11 @@ fn every_transport_refusal_has_a_presentable_message() {
 fn every_task_event_has_a_presentable_message() {
     for kind in [
         TaskEventKind::NotCapable,
-        TaskEventKind::Unreachable,
+        TaskEventKind::Unreachable(TaskPlace::Resource(ResourceKind::Mineral)),
+        TaskEventKind::Unreachable(TaskPlace::Resource(ResourceKind::Gas)),
+        TaskEventKind::Unreachable(TaskPlace::Entity(ID)),
+        TaskEventKind::Unreachable(TaskPlace::Site),
+        TaskEventKind::Unreachable(TaskPlace::UnloadPoint),
         TaskEventKind::ResourceExhausted,
         TaskEventKind::UnknownResourceNode,
         TaskEventKind::ExtractorLost,
@@ -534,7 +539,11 @@ fn every_task_event_has_a_presentable_message() {
         TaskEventKind::CastRefused,
     ] {
         let mut text = String::new();
-        write_task_event(&mut text, &kind);
+        let place = match kind {
+            TaskEventKind::Unreachable(place) => task_place_name(place, None),
+            _ => "",
+        };
+        write_task_event(&mut text, &kind, ("a unit", place));
         assert_presentable(&text, &format!("{kind:?}"));
     }
 }

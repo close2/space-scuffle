@@ -43,7 +43,9 @@
 //!   longer fits.
 
 use super::{TransportAdmissionError, TransportInvariant};
-use crate::economy::{Approach, Footprint, GameCommandError, GameCommandReceipt, TaskEventKind};
+use crate::economy::{
+    Approach, Footprint, GameCommandError, GameCommandReceipt, TaskEventKind, TaskPlace,
+};
 use crate::movement::math::{squared_distance, within_distance};
 use crate::movement::{checked_distance, MovementLayer};
 use crate::scenario::ring_perimeter;
@@ -744,14 +746,15 @@ impl SimWorld {
                     Approach::Arrived => {}
                     Approach::Walking => return,
                     Approach::Unreachable => {
-                        self.end_task(id, Some(TaskEventKind::Unreachable));
+                        let place = TaskPlace::Entity(carrier);
+                        self.end_task(id, Some(TaskEventKind::Unreachable(place)));
                         return;
                     }
                 }
             } else {
                 let to = target.position;
                 if !self.passenger_stays_put(id, carrier) {
-                    self.pursue_unit(id, to);
+                    self.pursue_unit(id, carrier, to);
                 }
                 return;
             }
@@ -866,7 +869,7 @@ impl SimWorld {
         }
         if !self.within_boarding_reach(actor, target, spec.load_range) {
             let to = target.position;
-            self.pursue_unit(id, to);
+            self.pursue_unit(id, passenger, to);
             return;
         }
         self.halt_task(id);
@@ -938,10 +941,11 @@ impl SimWorld {
         }
     }
 
-    /// Keeps a pursuing unit's task goal on a unit that may have moved, now at `target_at`: a
+    /// Keeps a pursuing unit's task goal on `target`, which may have moved, now at `target_at`: a
     /// walking passenger's on its carrier, a carrier's on the passenger it picks up. The goal
     /// is re-aimed only once the target is more than [`PURSUIT_REAIM_GAP`] from it.
-    fn pursue_unit(&mut self, id: EntityId, target_at: SimVec2) {
+    fn pursue_unit(&mut self, id: EntityId, target: EntityId, target_at: SimVec2) {
+        let unreachable = TaskEventKind::Unreachable(TaskPlace::Entity(target));
         let Some(actor) = self.entities.get(&id) else {
             return;
         };
@@ -952,7 +956,7 @@ impl SimWorld {
             return;
         }
         if out_of_legs(actor) {
-            self.end_task(id, Some(TaskEventKind::Unreachable));
+            self.end_task(id, Some(unreachable));
             return;
         }
         let was_walking = actor.task.goal.is_some();
@@ -966,7 +970,7 @@ impl SimWorld {
                     }
                 }
             }
-            None => self.end_task(id, Some(TaskEventKind::Unreachable)),
+            None => self.end_task(id, Some(unreachable)),
         }
     }
 
@@ -1048,6 +1052,7 @@ impl SimWorld {
     /// It takes over from an unload here, which it ends (Amendment 1, D-A2 rule 3); the
     /// carrier's countdown keeps the period.
     pub(crate) fn step_unload_at(&mut self, id: EntityId, target: SimVec2) {
+        let unreachable = TaskEventKind::Unreachable(TaskPlace::UnloadPoint);
         if let Some(carrier) = self.entities.get_mut(&id) {
             carrier.unload_here = None;
         }
@@ -1068,7 +1073,7 @@ impl SimWorld {
                     self.finish_task_gliding(id);
                 }
                 Some(false) => {}
-                None => self.end_task(id, Some(TaskEventKind::Unreachable)),
+                None => self.end_task(id, Some(unreachable)),
             }
             return;
         }
@@ -1095,7 +1100,7 @@ impl SimWorld {
                     self.end_task(id, Some(TaskEventKind::NoUnloadSpace));
                 }
             }
-            UnloadStep::Unreachable => self.end_task(id, Some(TaskEventKind::Unreachable)),
+            UnloadStep::Unreachable => self.end_task(id, Some(unreachable)),
         }
     }
 

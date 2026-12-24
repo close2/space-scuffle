@@ -273,6 +273,7 @@ mod tests {
             housed: false,
             mode_zone: zone,
             cliff_jump: None,
+            carried: None,
         }
     }
 

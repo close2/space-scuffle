@@ -140,6 +140,33 @@ fn different_starting_worlds_are_noticed_before_the_first_tick() -> TestResult {
     Ok(())
 }
 
+/// A surrender names no unit, so it must pass the dropping of lost recipients as it is.
+#[test]
+fn a_surrender_ends_the_match_on_both_machines() -> TestResult {
+    let shipped = Shipped::load(MAP)?;
+    let mut pair = start(&shipped, Weather::ROUGH, 43)?;
+    let mut players = [None, None];
+    let few = Duration::from_secs(5);
+    play(&shipped, &mut pair, &mut players, few, |_, _| {})?;
+    pair.sides[1].submit(PlayerCommand {
+        player_id: PlayerId(1),
+        entities: Vec::new(),
+        order: UnitOrder::Surrender,
+        queue: false,
+    })?;
+    play(&shipped, &mut pair, &mut players, few, |_, _| {})?;
+    let [Some(host), Some(guest)] = players else {
+        return Err("both worlds were built".into());
+    };
+    for player in [&host, &guest] {
+        assert!(player.world.match_state.is_defeated(PlayerId(1)));
+        assert!(!player.world.match_state.is_defeated(PlayerId(0)));
+    }
+    let common = host.checksums.len().min(guest.checksums.len());
+    assert_eq!(host.checksums[..common], guest.checksums[..common]);
+    Ok(())
+}
+
 #[test]
 fn an_order_outlives_the_units_that_die_on_its_way() -> TestResult {
     let shipped = Shipped::load(MAP)?;

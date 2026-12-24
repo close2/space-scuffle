@@ -43,12 +43,17 @@ pub struct QueueRow {
 pub struct StructureLine {
     entity: Option<EntityId>,
     jobs: u32,
+    unpowered: bool,
     /// Cached display text.
     pub text: String,
 }
 
 /// The queue column, as of the latest change of the model.
 #[derive(Resource, Debug, Default)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "four independent facts of the queue column, each drawn on its own"
+)]
 pub struct QueuePanel {
     /// The one structure whose queue is listed, if any.
     pub structure: Option<EntityId>,
@@ -59,6 +64,8 @@ pub struct QueuePanel {
     /// Whether the front job is waiting for supply, its countdown not started (plan
     /// `2026-11-23-production-queue` D-10).
     pub supply_blocked: bool,
+    /// Whether the listed structure stands without power, so that its queue stands still.
+    pub unpowered: bool,
     /// Cached "+N more" text, empty when every job is listed.
     pub overflow: String,
     /// The single selected foundation's share done, from 0.0 to 1.0.
@@ -115,6 +122,7 @@ impl QueuePanel {
         self.rows = [None; QUEUE_ROWS];
         self.exit_blocked = false;
         self.supply_blocked = false;
+        self.unpowered = false;
         self.overflow_count = 0;
         self.overflow.clear();
     }
@@ -128,6 +136,7 @@ impl QueuePanel {
         self.structure = Some(structure);
         self.exit_blocked = queue.exit_blocked;
         self.supply_blocked = queue.supply_blocked;
+        self.unpowered = model.is_unpowered(structure);
         for ((row, job), job_index) in self.rows.iter_mut().zip(jobs).zip(0_u32..) {
             *row = Some(QueueRow {
                 item: job.item,
@@ -155,9 +164,14 @@ impl QueuePanel {
                 self.lines.push(StructureLine::default());
             }
             let line = &mut self.lines[self.line_count];
-            if line.entity != Some(fact.id) || line.jobs != queue.job_count {
+            let unpowered = model.is_unpowered(fact.id);
+            if line.entity != Some(fact.id)
+                || line.jobs != queue.job_count
+                || line.unpowered != unpowered
+            {
                 line.entity = Some(fact.id);
                 line.jobs = queue.job_count;
+                line.unpowered = unpowered;
                 line.text.clear();
                 let _ = write!(
                     line.text,
@@ -165,6 +179,9 @@ impl QueuePanel {
                     model.catalog.label(fact.unit_type),
                     queue.job_count
                 );
+                if unpowered {
+                    line.text.push_str(", no power");
+                }
             }
             self.line_count += 1;
         }

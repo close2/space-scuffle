@@ -274,6 +274,10 @@ pub enum UnitOrder {
         /// The unit to merge with; `None` pairs the selection.
         partner: Option<EntityId>,
     },
+    /// The commanding player gives the match up and is defeated on that tick, whatever still
+    /// stands. An order of the player and not of units: the command names no entities, and any it
+    /// names are ignored.
+    Surrender,
 }
 
 impl UnitOrder {
@@ -1642,6 +1646,20 @@ mod tests {
                 kind: FollowKind::Move,
             }
         );
+        Ok(())
+    }
+
+    /// A surrender, which names no unit, reads and writes as RON as other commands do.
+    #[test]
+    fn a_surrender_round_trips() -> Result<(), Box<dyn std::error::Error>> {
+        let command = PlayerCommand {
+            player_id: PlayerId(1),
+            entities: Vec::new(),
+            order: UnitOrder::Surrender,
+            queue: false,
+        };
+        let text = ron::to_string(&command)?;
+        assert_eq!(ron::from_str::<PlayerCommand>(&text)?, command, "{text}");
         Ok(())
     }
 

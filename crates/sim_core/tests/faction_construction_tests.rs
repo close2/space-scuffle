@@ -1557,11 +1557,9 @@ fn a_site_on_a_mesa_without_a_ramp_is_unreachable_for_every_builder() -> TestRes
         let mut unreachable = false;
         for _ in 0..800 {
             idle(&mut world, 1);
-            if world
-                .task_events()
-                .iter()
-                .any(|event| event.entity == builder && event.kind == TaskEventKind::Unreachable)
-            {
+            if world.task_events().iter().any(|event| {
+                event.entity == builder && matches!(event.kind, TaskEventKind::Unreachable(_))
+            }) {
                 unreachable = true;
                 break;
             }

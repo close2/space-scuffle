@@ -14,7 +14,7 @@ use client::{
     BubbleDomeMaterial, FlipbookRegistry, LabState, LabTab,
 };
 use sim_core::UnitCatalog;
-use sim_types::{AnimState, ShapeKind, UnitTypeId};
+use sim_types::{AnimState, ResourceKind, ShapeKind, UnitTypeId};
 use std::path::{Path, PathBuf};
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -76,6 +76,12 @@ fn b388_atlases_are_render_world_only_and_no_portrait_duplicates_a_strip() -> Te
             })
             .collect::<Result<Vec<_>, _>>()?,
     );
+    for (unit_type, kind, atlas_name) in shipped_load_atlases(&catalog) {
+        let atlas = registry
+            .get_load(unit_type, kind)
+            .ok_or_else(|| format!("missing loaded atlas {atlas_name}"))?;
+        named.push((atlas_name, atlas.texture.clone()));
+    }
     for (slug, handle) in &named {
         let image = images
             .get(handle)
@@ -832,6 +838,41 @@ fn shipped_mode_atlases(catalog: &UnitCatalog) -> Vec<(String, UnitTypeId, u8, S
         .collect()
 }
 
+/// Every shipped loaded atlas: its unit, what it shows its unit carrying, and its name.
+fn shipped_load_atlases(catalog: &UnitCatalog) -> Vec<(UnitTypeId, ResourceKind, String)> {
+    catalog
+        .archetypes()
+        .flat_map(|arch| {
+            asset_baker::mode_media::load_stances(arch).filter_map(|(kind, stance)| {
+                let name = asset_baker::mode_media::ModeAtlasId {
+                    slug: &arch.slug,
+                    stance,
+                }
+                .atlas_name();
+                ships_media(&name).then_some((arch.unit_type_id, kind, name))
+            })
+        })
+        .collect()
+}
+
+#[test]
+fn shipped_loaded_atlases_are_admitted_with_their_identity() -> TestResult {
+    let (app, catalog) = shipped_media()?;
+    let atlases = shipped_load_atlases(&catalog);
+    assert!(!atlases.is_empty(), "workers ship loaded atlases");
+    let registry = app.world().resource::<FlipbookRegistry>();
+    for (unit_type, kind, name) in &atlases {
+        presentable(&app, *unit_type)?;
+        let atlas = registry
+            .get_load(*unit_type, *kind)
+            .ok_or_else(|| format!("{name} is not registered"))?;
+        assert_eq!(&atlas.meta.name, name);
+        assert!(atlas.meta.actions.contains_key(&AnimState::Walk), "{name}");
+    }
+    assert_eq!(registry.loads_by_id.len(), atlases.len());
+    Ok(())
+}
+
 #[test]
 fn shipped_mode_atlases_are_admitted_with_their_identity() -> TestResult {
     let (app, catalog) = shipped_media()?;
@@ -1032,6 +1073,99 @@ fn a_unit_whose_modes_ship_no_atlas_keeps_its_default_atlas() -> TestResult {
         .resource::<FlipbookRegistry>()
         .modes_by_id
         .is_empty());
+    Ok(())
+}
+
+/// Boots a temporary bundle with `slug`'s shipped files and, for each of `loaded`, a synthetic
+/// loaded atlas `<slug>-<word>` holding the one looping slice `state`: four flat 2 × 2 frames,
+/// made here as test data (no loaded media ship yet).
+fn media_with_loads(
+    catalog: &UnitCatalog,
+    slug: &str,
+    loaded: &[(&str, AnimState)],
+) -> Result<App, Box<dyn std::error::Error>> {
+    let directory = temporary_root()?;
+    copy_media(directory.path(), slug, true)?;
+    let textures = directory.path().join("textures");
+    for (word, state) in loaded {
+        let name = format!("{slug}-{word}");
+        let slice = asset_baker::ActionSlice {
+            start_frame: 0,
+            frame_count: 4,
+            looping: true,
+            hold_last_frame: false,
+            duration_ms: Some(4_000),
+        };
+        let metadata = FlipbookAtlasMeta {
+            name: name.clone(),
+            frame_width: 2,
+            frame_height: 2,
+            fps: 12,
+            total_frames: 4,
+            layout: asset_baker::FlipbookLayout::VerticalStrip,
+            actions: std::collections::BTreeMap::from([(*state, slice)]),
+            damaged: std::collections::BTreeMap::new(),
+            morphs: std::collections::BTreeMap::new(),
+            alpha: asset_baker::manifest::AtlasAlpha::Opaque,
+        };
+        std::fs::write(
+            textures.join(format!("{name}.flipbook.ron")),
+            ron::to_string(&metadata)?,
+        )?;
+        image::RgbaImage::from_pixel(2, 8, image::Rgba([90, 90, 90, 255]))
+            .save(textures.join(format!("{name}.png")))?;
+    }
+    let mut app = app(
+        directory.path(),
+        catalog.clone(),
+        LabState::default(),
+        MediaFailurePolicy::default(),
+    )?;
+    update_resident(&mut app)?;
+    Ok(app)
+}
+
+/// A harvester's loaded atlases are optional, each on its own: without one it is presentable and
+/// nothing is bound for that load; with one, the atlas is bound for that kind of resource. One
+/// without its Walk refuses the identity, as an incomplete mode atlas does.
+#[test]
+fn a_harvesters_loaded_atlases_are_optional_and_checked() -> TestResult {
+    let catalog = bundle()?.catalogs.units;
+    let (slug, unit_type) = catalog
+        .archetypes()
+        .find(|arch| arch.capabilities.harvester.is_some() && ships_media(&arch.slug))
+        .map(|arch| (arch.slug.clone(), arch.unit_type_id))
+        .ok_or("a shipped harvester")?;
+
+    let app = media_with_loads(&catalog, &slug, &[])?;
+    presentable(&app, unit_type)?;
+    assert!(app
+        .world()
+        .resource::<FlipbookRegistry>()
+        .loads_by_id
+        .is_empty());
+
+    let app = media_with_loads(&catalog, &slug, &[("gas", AnimState::Walk)])?;
+    presentable(&app, unit_type)?;
+    let registry = app.world().resource::<FlipbookRegistry>();
+    let atlas = registry
+        .get_load(unit_type, ResourceKind::Gas)
+        .ok_or("the gas atlas is bound")?;
+    assert_eq!(atlas.meta.name, format!("{slug}-gas"));
+    assert!(registry.atlas_source(&atlas.texture).is_some());
+    assert!(registry
+        .get_load(unit_type, ResourceKind::Mineral)
+        .is_none());
+
+    let app = media_with_loads(&catalog, &slug, &[("minerals", AnimState::Idle)])?;
+    let Err(error) = presentable(&app, unit_type) else {
+        return Err("a loaded atlas without its Walk was admitted".into());
+    };
+    assert!(
+        matches!(error, ClientMediaError::Unavailable { ref source, .. }
+            if matches!(source.as_ref(), MediaLoadError::MissingAction { action: AnimState::Walk, .. })),
+        "{error}"
+    );
     Ok(())
 }
 

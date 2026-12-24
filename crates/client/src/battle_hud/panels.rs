@@ -76,6 +76,17 @@ const BAR_HEIGHT: f32 = 10.0;
 /// Width of a queue row's button, in egui points.
 const QUEUE_ROW_WIDTH: f32 = 170.0;
 
+/// Least width of a queue row's progress bar, in egui points: that of the longest words in it. A
+/// column too narrow for both takes the rest from the job's button.
+const QUEUE_BAR_WIDTH: f32 = 92.0;
+
+/// Width the queue column asks for where half the room beside the card is less, in egui points: a
+/// whole button and a whole bar.
+const QUEUE_COLUMN_WIDTH: f32 = 276.0;
+
+/// Most of the room beside the card that the queue column takes from the selection's.
+const QUEUE_SHARE: f32 = 0.6;
+
 /// Width of the button cancelling a foundation, in egui points.
 const CANCEL_BUTTON_WIDTH: f32 = 120.0;
 
@@ -95,8 +106,18 @@ const SITE_NOTE_MARGIN: f32 = 12.0;
 /// the selection and the queue halve the rest.
 const CARD_SHARE: f32 = 0.48;
 
+/// Width the card asks for where [`CARD_SHARE`] of the room gives it less, in egui points: with less
+/// a name of two long words does not fit its button.
+const CARD_WIDTH: f32 = 446.0;
+
+/// Most of the room beside the minimap that the card takes for that.
+const CARD_MOST_SHARE: f32 = 0.54;
+
 /// Text size of a command card button's name, in egui points.
 const CARD_NAME_SIZE: f32 = 12.5;
+
+/// The smaller sizes tried in turn, in egui points, for a name that does not fit its button whole.
+const TIGHT_NAME_SIZES: [f32; 4] = [11.5, 10.5, 9.5, 9.0];
 
 /// Text size of a command card button's price, in egui points.
 const CARD_PRICE_SIZE: f32 = 11.5;
@@ -105,7 +126,7 @@ const CARD_PRICE_SIZE: f32 = 11.5;
 const CARD_NAME_ROWS: usize = 2;
 
 /// Gap between a command card button's edge and its text, in egui points.
-const CARD_PADDING: egui::Vec2 = egui::vec2(5.0, 2.0);
+const CARD_PADDING: egui::Vec2 = egui::vec2(3.0, 2.0);
 
 /// Text size of the bank and the clock, in egui points.
 const RESOURCE_TEXT_SIZE: f32 = 15.0;
@@ -137,6 +158,12 @@ const HEALTH_COLOR: egui::Color32 = egui::Color32::from_rgb(70, 190, 90);
 const SHIELD_COLOR: egui::Color32 = egui::Color32::from_rgb(80, 150, 230);
 /// Fill of the energy bar.
 const ENERGY_COLOR: egui::Color32 = egui::Color32::from_rgb(180, 110, 220);
+/// Colour of the line saying that a selected structure has no power.
+const NO_POWER_COLOR: egui::Color32 = egui::Color32::from_rgb(255, 170, 60);
+/// Fill of a bar that stands still for want of power.
+const STANDING_COLOR: egui::Color32 = egui::Color32::from_gray(105);
+/// What such a bar says.
+const PAUSED_TEXT: &str = "Paused";
 const REFUSAL_COLOR: egui::Color32 = egui::Color32::from_rgb(255, 140, 120);
 const NOTICE_COLOR: egui::Color32 = egui::Color32::from_rgb(240, 210, 130);
 const MILESTONE_COLOR: egui::Color32 = egui::Color32::from_rgb(140, 230, 150);
@@ -159,14 +186,15 @@ fn warm_glyphs(ctx: &egui::Context, warmed: &mut Option<f32>) {
     }
     *warmed = Some(scale);
     let glyphs: String = (' '..='~').chain(['×', '·', '…', '–']).collect();
-    for size in [
+    let sizes = [
         CARD_NAME_SIZE,
         CARD_PRICE_SIZE,
         RESOURCE_TEXT_SIZE,
         MESSAGE_TEXT_SIZE,
         DROPPED_TEXT_SIZE,
         PAUSED_TEXT_SIZE,
-    ] {
+    ];
+    for size in sizes.into_iter().chain(TIGHT_NAME_SIZES) {
         ctx.fonts(|fonts| {
             fonts.layout_no_wrap(
                 glyphs.clone(),
@@ -559,17 +587,21 @@ fn draw_command_panel(
 /// Splits `area` into the columns of the selection, the queue and the card, in reading order.
 fn panel_columns(area: egui::Rect, spacing: &egui::Spacing) -> [egui::Rect; 3] {
     let gap = spacing.item_spacing.x;
-    let card_left = area.right() - (area.width() * CARD_SHARE);
-    let width = ((card_left - area.left()) / 2.0 - gap).max(0.0);
-    let column = |left: f32| {
+    let share = area.width() * CARD_SHARE;
+    let card = share.max(CARD_WIDTH.min(area.width() * CARD_MOST_SHARE));
+    let card_left = area.right() - card;
+    let room = (card_left - area.left() - 2.0 * gap).max(0.0);
+    let queue = (room / 2.0).max(QUEUE_COLUMN_WIDTH.min(room * QUEUE_SHARE));
+    let selection = room - queue;
+    let column = |left: f32, width: f32| {
         egui::Rect::from_min_size(
             egui::pos2(left, area.top()),
             egui::vec2(width, area.height()),
         )
     };
     [
-        column(area.left()),
-        column(area.left() + width + gap),
+        column(area.left(), selection),
+        column(area.left() + selection + gap, queue),
         egui::Rect::from_min_max(egui::pos2(card_left, area.top()), area.max),
     ]
 }
@@ -623,21 +655,35 @@ fn draw_queue(
             continue;
         };
         ui.horizontal(|ui| {
-            let button = egui::Button::new(item_label(surfaces.model, row.item))
-                .truncate()
-                .min_size(egui::vec2(QUEUE_ROW_WIDTH, 0.0));
-            let click = ui.add_enabled(!surfaces.cancelling, button);
+            let gap = ui.spacing().item_spacing.x;
+            let width = (ui.available_width() - gap - QUEUE_BAR_WIDTH).clamp(0.0, QUEUE_ROW_WIDTH);
+            let label = item_label(surfaces.model, row.item);
+            let words = width - 2.0 * ui.spacing().button_padding.x;
+            let color = egui::Color32::PLACEHOLDER;
+            let size = egui::TextStyle::Button.resolve(ui.style()).size;
+            let name = ui.fonts(|fonts| fitted_name(fonts, label, (size, color), (words, 1)));
+            let button = egui::Button::new(name);
+            let size = egui::vec2(width, ui.spacing().interact_size.y);
+            let click = ui
+                .add_enabled_ui(!surfaces.cancelling, |ui| ui.add_sized(size, button))
+                .inner
+                .on_hover_text(label);
             geometry.queue[position] = visible(&click, ui.clip_rect());
             if click.clicked() {
                 intent.cancel_job = Some((structure, row.job_index));
             }
-            let mut bar = egui::ProgressBar::new(row.progress);
-            if position == 0 && panel.exit_blocked {
+            let mut bar = egui::ProgressBar::new(row.progress).desired_width(ui.available_width());
+            if panel.unpowered {
+                bar = bar.fill(STANDING_COLOR);
+            }
+            if position == 0 && panel.unpowered {
+                bar = bar.text(PAUSED_TEXT);
+            } else if position == 0 && panel.exit_blocked {
                 bar = bar.text("Exit blocked");
             } else if position == 0 && panel.supply_blocked {
                 bar = bar.text("Needs supply");
             }
-            ui.add(bar);
+            geometry.queue_bars[position] = Some(ui.add(bar).rect);
         });
     }
     if !panel.overflow.is_empty() {
@@ -683,6 +729,41 @@ fn draw_slot(
     (response, action)
 }
 
+/// Lays `text` out in `width` points and at most `rows` rows, in the largest of its own `size` and
+/// [`TIGHT_NAME_SIZES`] that shows it whole and breaks no word; where none does, in the smallest,
+/// cut at its end.
+fn fitted_name(
+    fonts: &egui::text::Fonts,
+    text: &str,
+    (size, color): (f32, egui::Color32),
+    (width, rows): (f32, usize),
+) -> std::sync::Arc<egui::Galley> {
+    let lay = |size: f32| {
+        let font = egui::FontId::proportional(size);
+        let mut job = egui::text::LayoutJob::simple(text.to_owned(), font, color, width);
+        job.wrap.max_rows = rows;
+        fonts.layout_job(job)
+    };
+    let mut name = lay(size);
+    for smaller in TIGHT_NAME_SIZES.into_iter().filter(|&tight| tight < size) {
+        if is_whole(&name) {
+            break;
+        }
+        name = lay(smaller);
+    }
+    name
+}
+
+/// Whether `name` is not cut and every row but its last ends between two words.
+fn is_whole(name: &egui::Galley) -> bool {
+    let broken = |row: &egui::epaint::text::Row| {
+        let last = row.glyphs.last();
+        last.is_some_and(|glyph| !glyph.chr.is_whitespace() && glyph.chr != '-')
+    };
+    let before_last = name.rows.len().saturating_sub(1);
+    !name.elided && !name.rows[..before_last].iter().any(broken)
+}
+
 /// Paints the words of a card button over it. They are not the button's own text, because egui
 /// would centre the name over the price.
 fn draw_slot_text(
@@ -705,14 +786,10 @@ fn draw_slot_text(
         .style()
         .interact_selectable(response, selected)
         .text_color();
-    let mut name = egui::text::LayoutJob::simple(
-        text.caption.clone(),
-        egui::FontId::proportional(CARD_NAME_SIZE),
-        shade(color),
-        room.width(),
-    );
-    name.wrap.max_rows = CARD_NAME_ROWS;
-    painter.galley(room.min, painter.layout_job(name), color);
+    let look = (CARD_NAME_SIZE, shade(color));
+    let space = (room.width(), CARD_NAME_ROWS);
+    let name = ui.fonts(|fonts| fitted_name(fonts, &text.caption, look, space));
+    painter.galley(room.min, name, color);
     let Some(price) = slot.price else {
         return;
     };
@@ -744,7 +821,7 @@ fn slot_click(response: &egui::Response, slot: &CardSlot) -> Option<CardAction> 
     }
 }
 
-/// Draws the card as a grid: three rows of positions, then Stop and Hold.
+/// Draws the card as a grid: three rows of positions, then Stop, Hold and the Cancels.
 fn draw_card(
     ui: &mut egui::Ui,
     surfaces: &CommandSurfaces<'_>,
@@ -793,6 +870,13 @@ fn draw_card(
 
 /// Draws what is selected: one unit with its bars, or several as names and counts.
 fn draw_selection(ui: &mut egui::Ui, model: &HudModel, geometry: &mut HudGeometry) {
+    if !model.power_line.is_empty() {
+        let text = egui::RichText::new(model.power_line.as_str())
+            .strong()
+            .color(NO_POWER_COLOR);
+        let line = ui.label(text);
+        geometry.power_line = visible(&line, ui.clip_rect());
+    }
     if let Some(focus) = model.focus {
         draw_focused_unit(ui, model, focus, geometry);
     } else {
@@ -853,11 +937,12 @@ fn draw_focused_unit(
     if let Some(morph) = focus.morph {
         let line = ui.small(model.morph_line.as_str());
         geometry.morph_line = visible(&line, ui.clip_rect());
-        ui.add(
-            egui::ProgressBar::new(morph.progress)
-                .desired_height(BAR_HEIGHT)
-                .show_percentage(),
-        );
+        let bar = egui::ProgressBar::new(morph.progress).desired_height(BAR_HEIGHT);
+        ui.add(if focus.unpowered {
+            bar.fill(STANDING_COLOR).text(PAUSED_TEXT)
+        } else {
+            bar.show_percentage()
+        });
     }
     // Plan `2026-12-15-hellbat-archon-battlecruiser` §10: a merged unit's forming and a cast's
     // prep, on the existing progress bar.
@@ -1113,6 +1198,38 @@ mod tests {
         assert!(long.width() > 3.0 * short.width(), "{long:?}");
     }
 
+    /// Every name the card or the queue can show is whole at 1024 points, the smallest width the
+    /// game is laid out for: "Force-..." does not say which unit it is.
+    #[test]
+    #[expect(clippy::cast_precision_loss, reason = "a small constant")]
+    fn every_catalog_name_fits_a_card_button_of_a_small_window() {
+        let catalogs = sim_fixtures::shipped_catalogs();
+        let context = egui::Context::default();
+        let mut cut = Vec::new();
+        let _ = context.run(egui::RawInput::default(), |context| {
+            let area = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(828.0, 176.0));
+            let [_, _, card] = panel_columns(area, &context.style().spacing);
+            let width = card.width() / CARD_COLUMNS as f32 - CARD_GAP - 2.0 * CARD_PADDING.x;
+            let units = catalogs.units.archetypes().map(|kind| &kind.display_name);
+            let upgrades = catalogs.upgrades.upgrades().map(|kind| &kind.display_name);
+            for name in units.chain(upgrades) {
+                let caption = format!("Q  {name}");
+                let look = (CARD_NAME_SIZE, egui::Color32::WHITE);
+                let name = context
+                    .fonts(|fonts| fitted_name(fonts, &caption, look, (width, CARD_NAME_ROWS)));
+                if !is_whole(&name) {
+                    let rows: Vec<String> = name
+                        .rows
+                        .iter()
+                        .map(egui::epaint::text::Row::text)
+                        .collect();
+                    cut.push(rows.join("|"));
+                }
+            }
+        });
+        assert!(cut.is_empty(), "{cut:#?}");
+    }
+
     /// Draws one frame of `feed` over a world above the command panel. Returns the lowest
     /// point painted and the world's bottom.
     fn feed_frame(context: &egui::Context, feed: &BattleFeed) -> (Option<f32>, f32) {
@@ -1150,8 +1267,8 @@ mod tests {
             "Order rejected: a structure is in the way",
             "Production order rejected: not enough minerals (need 100, have 85) and more",
             "Construction complete",
-            "A unit could not reach its task",
-            "A unit could not reach its task again",
+            "Welder Drone could not reach the minerals",
+            "Welder Drone could not reach the building site",
         ];
         let mut painted = 0;
         for line in lines {

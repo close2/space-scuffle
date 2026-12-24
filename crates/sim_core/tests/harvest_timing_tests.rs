@@ -229,6 +229,53 @@ fn a_gas_worker_leaves_at_once() -> TestResult {
     Ok(())
 }
 
+/// The published bubble names the kind of the worker's load on exactly the ticks it holds one,
+/// for minerals and for gas: empty on the way out, laden from the take to the delivery, empty
+/// again after it.
+#[test]
+fn the_snapshot_publishes_what_a_worker_carries() -> TestResult {
+    for kind in [ResourceKind::Mineral, ResourceKind::Gas] {
+        let (mut world, worker, _) = flat_world(vec![node(kind, (20, 20), 1_000)])?;
+        if kind == ResourceKind::Gas {
+            let (_, _, extractor) = kinds(&world)?;
+            world.spawn_structure(extractor, ME, 19, 19)?;
+        }
+        order(
+            &mut world,
+            vec![worker],
+            UnitOrder::Harvest {
+                target: ResourceNodeId(0),
+            },
+        );
+        let mut seen = Vec::new();
+        for _ in 0..1_500 {
+            let tick = Tick(world.current_tick);
+            let snapshot = world.step(&TickBundle {
+                tick,
+                commands: Vec::new(),
+                state_checksum: None,
+            });
+            let bubble = snapshot
+                .bubbles
+                .iter()
+                .find(|bubble| bubble.entity_id == worker)
+                .ok_or("the worker is published on every tick")?;
+            assert_eq!(
+                bubble.carried,
+                world.entities[&worker].cargo.map(|cargo| cargo.kind)
+            );
+            if seen.last() != Some(&bubble.carried) {
+                seen.push(bubble.carried);
+            }
+        }
+        assert!(
+            seen.starts_with(&[None, Some(kind), None]),
+            "{kind:?}: a whole trip, not {seen:?}"
+        );
+    }
+    Ok(())
+}
+
 /// D-1: the node is drawn down on the tick of the take, not after the wait, and a take that
 /// empties a field removes it then; the worker waits where the field stood.
 #[test]

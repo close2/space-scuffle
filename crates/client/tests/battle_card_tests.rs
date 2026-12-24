@@ -33,23 +33,24 @@ use bevy::input::ButtonState;
 use bevy::prelude::*;
 use bevy_egui::egui;
 use client::battle_hud::card::{
-    CardAction, CardLabel, CardLock, CardPage, CommandCard, NO_MEDIA_TEXT, TRANSFORMING_TEXT,
+    CardAction, CardLabel, CardLock, CardPage, CardSlot, CommandCard, NO_MEDIA_TEXT,
+    TRANSFORMING_TEXT, UNPOWERED_TEXT,
 };
 use client::battle_hud::feed::{BattleFeed, FeedTone};
 use client::battle_hud::model::HudModel;
 use client::battle_hud::placement::{PlacementGhost, PlacementGhostAssets, PlacementPreview};
 use client::battle_hud::planned_sites::PlannedSiteMarker;
-use client::battle_hud::queue::QueuePanel;
+use client::battle_hud::queue::{QueuePanel, QUEUE_ROWS};
 use client::battle_hud::HudGeometry;
 use client::battle_input::command_mode::{placement_cell, CommandMode};
 use client::battle_pipeline::session::BattleSession;
 use client::input_bindings::{
-    CANCEL_KEY, COMMAND_CARD_KEYS, COMMAND_CARD_SLOTS, CONTROL_MODIFIERS, HOLD_POSITION_KEY,
-    SHIFT_MODIFIERS, STOP_KEY,
+    ALERT_JUMP_KEY, CANCEL_BUILD_KEY, CANCEL_KEY, CANCEL_MORPH_KEY, COMMAND_CARD_KEYS,
+    CONTROL_MODIFIERS, HOLD_POSITION_KEY, SHIFT_MODIFIERS, STOP_KEY,
 };
 use client::minimap::alerts::{AlertKind, AlertLog};
 use client::runtime_battle::SKIRMISH_SCENARIO;
-use client::{ClientMode, LabState};
+use client::{ClientMode, LabState, RtsCamera};
 use sim_core::production::construction::CONSTRUCTION_CANCEL_REFUND_PERCENT;
 use sim_types::{
     AutocastKey, EntityId, MatchResult, PlayerCommand, PlayerId, PlayerSlot, ResourceKind,
@@ -63,7 +64,7 @@ use sim_types::{
 #[path = "support/battle_harness.rs"]
 mod battle_harness;
 
-use battle_harness::{assets, Harness, LOCAL_PLAYER};
+use battle_harness::{assets, Harness, PoweredBase, LOCAL_PLAYER};
 
 /// A structure with shipped media whose only prerequisite is the starting base.
 const STRUCTURE: &str = "assembly_bay_dome";
@@ -150,6 +151,10 @@ fn preview(harness: &Harness) -> &PlacementPreview {
     harness.app.world().resource::<PlacementPreview>()
 }
 
+fn model(harness: &Harness) -> &HudModel {
+    harness.app.world().resource::<HudModel>()
+}
+
 fn panel(harness: &Harness) -> &QueuePanel {
     harness.app.world().resource::<QueuePanel>()
 }
@@ -219,6 +224,18 @@ fn click_slot(harness: &mut Harness, position: usize) {
 fn tap_label(harness: &mut Harness, label: CardLabel) {
     let key = key_at(harness, position_of_label(harness, label));
     harness.tap_key(key);
+}
+
+/// The position in the fixed row of the Cancel labelled `label`, and its slot.
+fn cancel_slot(harness: &Harness, label: CardLabel) -> Option<(usize, CardSlot)> {
+    card(harness)
+        .fixed
+        .iter()
+        .enumerate()
+        .find_map(|(position, slot)| {
+            let slot = slot.as_ref().filter(|slot| slot.label == label)?;
+            Some((position, slot.clone()))
+        })
 }
 
 /// Shows the page of the build list holding `structure`, by key, and returns its position.
@@ -381,6 +398,49 @@ fn the_same_flow_works_by_mouse_alone() {
 
     assert_build_at_site(&harness, worker, structure);
     assert_foundation_paid(&mut harness, structure);
+}
+
+/// Shift keeps an armed command for the next order, and only Shift does: once it is released the
+/// next plain click selects again, for an attack as for a building.
+#[test]
+fn a_command_shift_kept_armed_ends_when_shift_is_released() {
+    let mut harness = skirmish();
+    let (worker, site) = worker_and_site(&mut harness);
+    let structure = slug(&harness, STRUCTURE);
+    let build = CommandMode::Place(structure);
+    for armed in [CommandMode::AttackMove, build] {
+        if armed == build {
+            tap_label(&mut harness, CardLabel::Build);
+            let position = turn_to(&mut harness, structure);
+            harness.tap_key(key_at(&harness, position));
+        } else {
+            tap_label(&mut harness, CardLabel::Attack);
+        }
+        // Shift pressed and released without an order keeps what the player has just armed.
+        harness.with_key_held(SHIFT_MODIFIERS[0], |harness| harness.step(1));
+        assert_eq!(mode(&harness), armed);
+
+        let at = harness.ground_on_screen(site);
+        let before = harness.pending_orders();
+        harness.with_key_held(SHIFT_MODIFIERS[0], |harness| {
+            harness.click(MouseButton::Left, at);
+            assert_eq!(mode(harness), armed, "status: {}", harness.status());
+            harness.click(MouseButton::Left, at);
+            assert_eq!(mode(harness), armed, "kept for the next");
+        });
+        let given = harness.pending_orders();
+        assert_eq!(given, before + 2, "status: {}", harness.status());
+        assert!(pending(&harness).iter().all(|command| command.queue));
+        assert_eq!(mode(&harness), CommandMode::Normal, "{armed:?} is over");
+
+        harness.click(MouseButton::Left, at);
+        assert_eq!(
+            harness.pending_orders(),
+            given,
+            "a plain click orders nothing"
+        );
+        harness.select(worker);
+    }
 }
 
 #[test]
@@ -1105,6 +1165,8 @@ fn an_armed_structure_attacks_an_enemy_clicked_in_attack_mode() {
             archetype.is_immobile_by_default()
                 && archetype.stance_armed(None)
                 && archetype.ground_weapon.is_some()
+                // Placed with no power source: one that needs power would hold its weapon.
+                && archetype.capabilities.power_user.is_none()
                 && shows(&harness, archetype.unit_type_id)
         })
         .expect("a presentable armed structure with a ground weapon")
@@ -1254,6 +1316,36 @@ fn a_train_key_issues_exactly_one_job() {
     assert!(matches!(orders[0].order, UnitOrder::Produce { .. }));
 }
 
+/// At the smallest window the game is laid out for, a full queue shows each job's name and its whole
+/// bar beside the card.
+#[test]
+fn a_small_window_shows_the_whole_queue_beside_the_card() {
+    let mut harness = skirmish();
+    let (_, position) = base_and_product(&mut harness);
+    let window = harness.window();
+    let mut entity = harness.app.world_mut().entity_mut(window);
+    let mut window = entity.get_mut::<Window>().expect("a window");
+    window.resolution.set(1024.0, 768.0);
+    harness.step(3);
+    for _ in 0..QUEUE_ROWS {
+        harness.tap_key(key_at(&harness, position));
+        run_ticks(&mut harness, 1);
+    }
+    harness.step(2);
+
+    let shown = geometry(&harness);
+    let card = shown.card_column.expect("the card");
+    assert!(card.right() <= 1024.0, "{card:?}");
+    for (name, bar) in shown.queue.iter().zip(&shown.queue_bars) {
+        let (name, bar) = (name.expect("a job"), bar.expect("its bar"));
+        assert!(name.width() >= 120.0, "{name:?}");
+        assert!(name.right() <= bar.left(), "{name:?} {bar:?}");
+        // The longest word in it, "Needs supply", takes 80 points.
+        assert!(bar.width() >= 90.0, "{bar:?}");
+        assert!(bar.right() <= card.left(), "{bar:?} under {card:?}");
+    }
+}
+
 #[test]
 fn train_goes_to_the_shorter_queue() {
     let mut harness = skirmish();
@@ -1323,10 +1415,10 @@ fn cancelling_a_foundation_refunds_three_quarters() {
     assert!(!harness.world().entities.contains_key(&foundation));
 }
 
-/// The key that trains in the finished structure does nothing destructive while it is raised: the
-/// cancel has the card's last position and its key.
+/// The key that trains in the finished structure does nothing destructive while it is raised: no
+/// key of a card position cancels, only the Cancel's own key and its button beside Hold.
 #[test]
-fn only_the_last_card_key_cancels_an_unfinished_building() {
+fn no_card_position_cancels_an_unfinished_building() {
     let mut harness = skirmish();
     let (_, site) = worker_and_site(&mut harness);
     let structure = slug(&harness, STRUCTURE);
@@ -1339,15 +1431,22 @@ fn only_the_last_card_key_cancels_an_unfinished_building() {
     harness.look_at_unit(foundation);
     harness.select(foundation);
     harness.step(1);
-    let last = COMMAND_CARD_SLOTS - 1;
-    assert_eq!(position_of_label(&harness, CardLabel::CancelBuild), last);
+    for key in COMMAND_CARD_KEYS {
+        harness.tap_key(key);
+        assert!(pending(&harness).is_empty(), "{:?}", pending(&harness));
+        harness.tap_key(CANCEL_KEY);
+    }
 
-    harness.tap_key(COMMAND_CARD_KEYS[0]);
-    assert!(pending(&harness).is_empty(), "{:?}", pending(&harness));
-    harness.tap_key(CANCEL_KEY);
-
-    harness.tap_key(COMMAND_CARD_KEYS[last]);
+    let (position, slot) = cancel_slot(&harness, CardLabel::CancelBuild).expect("Cancel build");
+    assert_eq!(slot.key, CANCEL_BUILD_KEY);
+    harness.tap_key(CANCEL_BUILD_KEY);
+    assert_eq!(pending(&harness).len(), 1);
     assert_eq!(pending(&harness)[0].order, UnitOrder::CancelConstruction);
+    harness.step(1);
+    let button = geometry(&harness).card_fixed[position].expect("drawn");
+    harness.click(MouseButton::Left, point(button));
+    assert_eq!(pending(&harness).len(), 2);
+    assert_eq!(pending(&harness)[1].order, UnitOrder::CancelConstruction);
 }
 
 // --- Ordered and not begun ----------------------------------------------------------------------
@@ -1633,6 +1732,50 @@ fn a_site_no_path_leads_to_is_reported_as_unreachable() {
         drop_line(&mut harness, builder),
         format!("{name} not built: the builder could not reach the site")
     );
+}
+
+/// A worker that cannot get to its field stands idle: the feed says which unit and which task, and
+/// Space leads there.
+#[test]
+fn a_worker_that_cannot_reach_its_minerals_is_named_and_space_leads_to_it() {
+    let mut harness = skirmish();
+    let kind = harness.world().entities[&worker(&harness)].unit_type_id;
+    let name = harness
+        .world()
+        .catalog
+        .get(kind)
+        .unwrap()
+        .display_name
+        .clone();
+    let mesa = SimVec2::new(
+        SimScalar::from_num(MESA_SITE.0) + SimScalar::HALF,
+        SimScalar::from_num(MESA_SITE.1) + SimScalar::HALF,
+    );
+    let stranded = harness
+        .world_mut()
+        .spawn_unit(kind, LOCAL_PLAYER, mesa)
+        .expect("the mesa is open ground");
+    run_ticks(&mut harness, 1);
+    let minerals = UnitOrder::Harvest {
+        target: ResourceNodeId(0),
+    };
+    order(&mut harness, LOCAL_PLAYER, stranded, minerals, false);
+    run_ticks(&mut harness, 2);
+    run_until(&mut harness, "the worker gives up", |harness| {
+        harness.world().entities[&stranded].order_queue.is_empty()
+    });
+    harness.step(2);
+
+    let feed = harness.app.world().resource::<BattleFeed>();
+    let lines: Vec<&str> = feed.lines().map(|line| line.text.as_str()).collect();
+    assert_eq!(lines, [format!("{name} could not reach the minerals")]);
+
+    harness.look_at(Vec2::ZERO);
+    harness.tap_key(ALERT_JUMP_KEY);
+    let at = harness.simulated_position(stranded);
+    let world = harness.app.world_mut();
+    let camera = world.query::<&RtsCamera>().single(world);
+    assert!(camera.target.distance(at) < 1.0, "{:?}", camera.target);
 }
 
 /// Kills `builder` while it walks to the sites of its building orders.
@@ -2402,11 +2545,11 @@ fn a_morph_is_started_from_its_card_shown_in_progress_and_cancelled() {
     );
     assert!(geometry(&harness).morph_line.is_some(), "the line is drawn");
     for slot in card(&harness).slots.iter().flatten() {
-        let usable = matches!(slot.label, CardLabel::Rally { .. } | CardLabel::CancelMorph);
+        let usable = matches!(slot.label, CardLabel::Rally { .. });
         assert_eq!(slot.enabled, usable, "{slot:?}");
     }
 
-    tap_label(&mut harness, CardLabel::CancelMorph);
+    harness.tap_key(CANCEL_MORPH_KEY);
     assert_eq!(pending(&harness)[0].order, UnitOrder::CancelMorph);
     run_ticks(&mut harness, 1);
     harness.step(1);
@@ -2974,7 +3117,7 @@ fn is_changing_form(harness: &Harness, structure: EntityId) -> bool {
         .is_some_and(|job| matches!(job.item, sim_core::production::ProductionItem::Morph(_)))
 }
 
-fn slot_at(harness: &Harness, position: usize) -> &client::battle_hud::card::CardSlot {
+fn slot_at(harness: &Harness, position: usize) -> &CardSlot {
     card(harness).slots[position]
         .as_ref()
         .unwrap_or_else(|| panic!("no slot {position}: {:?}", card(harness).slots))
@@ -3031,9 +3174,8 @@ fn a_gate_changing_form_keeps_its_keys_until_the_morph_ends() {
         assert!(!slot_at(&harness, position).enabled);
     }
     assert_key_only_says_why(&mut harness, 0);
-    let cancel = position_of_label(&harness, CardLabel::CancelMorph);
-    assert_eq!(cancel, COMMAND_CARD_SLOTS - 1);
-    assert!(slot_at(&harness, cancel).enabled);
+    let (_, cancel) = cancel_slot(&harness, CardLabel::CancelMorph).expect("Cancel morph");
+    assert!(cancel.enabled);
 
     run_until(&mut harness, "the morph ends", |harness| {
         harness.world().entities[&gate].unit_type_id == warp
@@ -3277,4 +3419,132 @@ fn a_larva_spawner_changing_form_still_hatches_its_larva() {
     }
     harness.tap_key(slot_at(&harness, hatch).key);
     assert_eq!(pending(&harness).len(), 1, "{}", harness.status());
+}
+
+// --- Structures without power -------------------------------------------------------------------
+
+/// The card position of the action `wanted` accepts, locked for want of power, whose key says so
+/// and issues nothing.
+fn assert_locked_without_power(harness: &mut Harness, wanted: impl Fn(&CardAction) -> bool) {
+    let position = position_of(harness, wanted)
+        .unwrap_or_else(|| panic!("no such entry: {:?}", card(harness).slots));
+    let slot = slot_at(harness, position);
+    assert_eq!(slot.lock, Some(CardLock::Unpowered), "{slot:?}");
+    let key = slot.key;
+    let tooltip = &card(harness).text[position].tooltip;
+    assert!(tooltip.starts_with(UNPOWERED_TEXT), "{tooltip}");
+    harness.tap_key(key);
+    assert!(pending(harness).is_empty(), "{:?}", pending(harness));
+    assert_eq!(mode(harness), CommandMode::Normal);
+}
+
+fn front_progress(harness: &Harness) -> f32 {
+    panel(harness).rows[0].expect("a job is queued").progress
+}
+
+#[test]
+fn a_gate_without_power_says_so_stands_still_and_still_cancels() {
+    let mut harness = skirmish();
+    fund(&mut harness);
+    let near = worker(&harness);
+    let mut base = PoweredBase::spawn(&mut harness, LOCAL_PLAYER, near, &["warp_gate_dome"]);
+    let gate = base.structures[0];
+    let into = morph_target_of(&harness, gate);
+    order(
+        &mut harness,
+        LOCAL_PLAYER,
+        gate,
+        UnitOrder::SetAutocast {
+            ability: AutocastKey::Morph { into },
+            on: false,
+        },
+        false,
+    );
+    research_for_morph(&mut harness, gate);
+    run_ticks(&mut harness, 2);
+    harness.look_at_unit(gate);
+    select_together(&mut harness, &[gate]);
+    let train = position_of(&harness, |a| matches!(a, CardAction::Train(_))).expect("a train");
+    let train_action = slot_at(&harness, train).action.clone();
+    harness.tap_key(key_at(&harness, train));
+    run_ticks(&mut harness, 10);
+    harness.step(1);
+    assert_eq!(model(&harness).power_line, "");
+    assert!(!panel(&harness).unpowered);
+    assert!(front_progress(&harness) > 0.0);
+
+    base.cut(&mut harness);
+    run_ticks(&mut harness, 2);
+    harness.step(1);
+    assert_eq!(model(&harness).power_line, "No power");
+    assert!(geometry(&harness).power_line.is_some(), "the line is drawn");
+    assert!(
+        panel(&harness).unpowered,
+        "the queue's bars are drawn paused"
+    );
+    let stood = front_progress(&harness);
+    run_ticks(&mut harness, 30);
+    harness.step(1);
+    assert!((front_progress(&harness) - stood).abs() < f32::EPSILON);
+    assert_locked_without_power(&mut harness, |action| *action == train_action);
+    assert_locked_without_power(&mut harness, |action| {
+        *action == CardAction::Order(UnitOrder::Morph { into })
+    });
+
+    // Cancel stays: the queue row's click takes the job out.
+    let row = geometry(&harness).queue[0].expect("the row is drawn");
+    harness.click(MouseButton::Left, point(row));
+    run_ticks(&mut harness, 2);
+    harness.step(1);
+    assert_eq!(panel(&harness).rows[0], None, "{}", harness.status());
+
+    base.restore(&mut harness);
+    run_ticks(&mut harness, 2);
+    harness.step(1);
+    assert_eq!(model(&harness).power_line, "");
+    assert!(geometry(&harness).power_line.is_none());
+    assert!(!panel(&harness).unpowered);
+    let train = position_of(&harness, |action| *action == train_action).expect("still there");
+    assert!(
+        slot_at(&harness, train).enabled,
+        "{:?}",
+        card(&harness).slots
+    );
+}
+
+#[test]
+fn research_and_a_weapon_without_power_are_locked() {
+    let mut harness = skirmish();
+    fund(&mut harness);
+    let near = worker(&harness);
+    let slugs = ["templar_conclave_dome", "tesla_sentinel_dome"];
+    let base = PoweredBase::spawn(&mut harness, LOCAL_PLAYER, near, &slugs);
+    let (conclave, sentinel) = (base.structures[0], base.structures[1]);
+    base.cut(&mut harness);
+    run_ticks(&mut harness, 2);
+
+    harness.look_at_unit(conclave);
+    select_together(&mut harness, &[conclave]);
+    let research = |action: &CardAction| matches!(action, CardAction::Research(_));
+    assert_locked_without_power(&mut harness, research);
+    assert!(card(&harness)
+        .slots
+        .iter()
+        .flatten()
+        .filter(|slot| research(&slot.action))
+        .all(|slot| slot.lock == Some(CardLock::Unpowered)));
+
+    harness.look_at_unit(sentinel);
+    harness.select(sentinel);
+    harness.step(1);
+    assert_eq!(model(&harness).power_line, "No power");
+    assert_locked_without_power(&mut harness, |action| {
+        *action == CardAction::Mode(CommandMode::AttackMove)
+    });
+    let stop = card(&harness).fixed.iter().flatten().next().expect("Stop");
+    assert!(stop.enabled, "{stop:?}");
+
+    // Several selected: the line counts them.
+    select_together(&mut harness, &[conclave, sentinel]);
+    assert_eq!(model(&harness).power_line, "No power: 2 of 2 selected");
 }

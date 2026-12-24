@@ -56,6 +56,7 @@ fn bare_order() -> impl Strategy<Value = UnitOrder> {
         Just(UnitOrder::HangarCancelLast),
         Just(UnitOrder::CancelMorph),
         Just(UnitOrder::CancelChannel),
+        Just(UnitOrder::Surrender),
     ]
 }
 

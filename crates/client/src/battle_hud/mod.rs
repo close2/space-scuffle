@@ -45,6 +45,7 @@ pub mod card;
 pub mod catalog;
 pub mod feed;
 pub mod fog;
+pub mod held_back;
 pub mod idle_workers;
 pub mod match_notices;
 pub mod model;
@@ -108,12 +109,16 @@ pub struct HudGeometry {
     pub card_fixed: [Option<egui::Rect>; card::FIXED_SLOTS],
     /// The queue rows, front of the queue first.
     pub queue: [Option<egui::Rect>; queue::QUEUE_ROWS],
+    /// The progress bar of each queue row.
+    pub queue_bars: [Option<egui::Rect>; queue::QUEUE_ROWS],
     /// The button cancelling the selected foundation.
     pub queue_cancel: Option<egui::Rect>,
     /// The notices of the stalemate and reveal rules ([`match_notices`]).
     pub match_notices: Option<egui::Rect>,
     /// The note saying why the site under the pointer is refused.
     pub site_note: Option<egui::Rect>,
+    /// The "No power" line at the top of the selection column.
+    pub power_line: Option<egui::Rect>,
     /// The focused unit's energy line in the selection column.
     pub energy_line: Option<egui::Rect>,
     /// The focused hangar unit's members line in the selection column (plan
@@ -210,6 +215,7 @@ impl Plugin for BattleHudPlugin {
             )
             .init_resource::<result::ResultScreen>()
             .init_resource::<match_notices::MatchNotices>()
+            .init_resource::<held_back::PowerLosses>()
             .add_systems(
                 Update,
                 (
@@ -245,6 +251,11 @@ impl Plugin for BattleHudPlugin {
                         .in_set(BattleSet::PreparePresentation),
                     placement::update_placement_preview.in_set(BattleSet::Present),
                     planned_sites::update_planned_sites.in_set(BattleSet::Present),
+                    // After the minimap's alerts, which empty their log for a new session.
+                    held_back::report_power_losses
+                        .after(crate::minimap::collect_alerts)
+                        .before(crate::minimap::build_minimap_marks)
+                        .in_set(BattleSet::Present),
                     power_rings::update_power_rings.in_set(BattleSet::Present),
                     zone_rings::update_zone_rings.in_set(BattleSet::Present),
                 )

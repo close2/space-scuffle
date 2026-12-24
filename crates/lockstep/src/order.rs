@@ -153,6 +153,7 @@ const fn tag_of(order: &UnitOrder) -> u8 {
         UnitOrder::WarpIn { .. } => 31,
         UnitOrder::CancelChannel => 32,
         UnitOrder::Merge { .. } => 33,
+        UnitOrder::Surrender => 34,
     }
 }
 
@@ -170,7 +171,8 @@ fn write_order(writer: &mut Writer, order: &UnitOrder) {
         | UnitOrder::HangarBuild
         | UnitOrder::HangarCancelLast
         | UnitOrder::CancelMorph
-        | UnitOrder::CancelChannel => {}
+        | UnitOrder::CancelChannel
+        | UnitOrder::Surrender => {}
         UnitOrder::Move { target }
         | UnitOrder::AttackMove { target }
         | UnitOrder::UnloadAt { target } => write_point(writer, *target),
@@ -339,6 +341,7 @@ const fn bare_order(tag: u8) -> Option<UnitOrder> {
         24 => UnitOrder::HangarCancelLast,
         29 => UnitOrder::CancelMorph,
         32 => UnitOrder::CancelChannel,
+        34 => UnitOrder::Surrender,
         _ => return None,
     })
 }

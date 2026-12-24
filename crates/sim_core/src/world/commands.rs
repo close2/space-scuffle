@@ -77,6 +77,16 @@ impl SimWorld {
             });
             return;
         }
+        if cmd.order == UnitOrder::Surrender {
+            let result = self.surrender(cmd.player_id);
+            self.economy.outcomes.push(GameCommandOutcome {
+                tick: Tick(self.current_tick),
+                command_index,
+                player: cmd.player_id,
+                result,
+            });
+            return;
+        }
         if let Some(error) = self
             .untargetable_order_error(cmd)
             .or_else(|| self.occupied_salvage_error(cmd))

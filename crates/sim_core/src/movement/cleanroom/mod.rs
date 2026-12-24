@@ -25,6 +25,7 @@
 //!   bucket grid both scan with;
 //! - [`barrier`] and `barred`: timed round barriers no ground body walks into; hard bodies to
 //!   steering, terrain to contact, unknown to the routes;
+//! - [`free_places`]: the free places round a commanded point that friends hold;
 //! - [`give_way`]: idle friends step aside for a moving friend, between steering and contact;
 //! - [`patience`]: when a `Move` that brings its unit no nearer is given up;
 //! - [`locomotion`] (WP-C6): the body's limits on the committed velocity (B-92's lateral bound,
@@ -47,8 +48,10 @@ pub mod arcs;
 mod barred;
 pub mod barrier;
 pub mod contact;
+pub mod crossing;
 pub mod engagement;
 pub mod fixed;
+pub mod free_places;
 pub mod fronts;
 pub mod give_way;
 pub(crate) mod intent;

@@ -30,7 +30,7 @@
 //!   never while a test measures.
 //! - Every step must leave no diagnostic.
 
-use sim_core::economy::{GameCommandError, TaskEvent, TaskEventKind};
+use sim_core::economy::{GameCommandError, TaskEvent, TaskEventKind, TaskPlace};
 use sim_core::production::construction::BuildRejection;
 use sim_core::SimWorld;
 use sim_map::{CliffLevel, GameMap, MapCell};
@@ -857,7 +857,7 @@ fn a_cast_no_walk_brings_into_range_says_so() -> TestResult {
     let events = field.dropped_over(600);
     assert_eq!(
         only_drop(&field, &events, queen, SEEN)?,
-        TaskEventKind::Unreachable
+        TaskEventKind::Unreachable(TaskPlace::Site)
     );
     assert!(field.world.entities[&queen].order_queue.is_empty());
     assert_eq!(field.tumors(), []);

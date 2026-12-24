@@ -27,6 +27,8 @@
 //   sampled at the frame's UV exactly as before.
 // - Owner's mark (Q0283): the outline of every bubble is a line in its owner's colour, the one
 //   the minimap's dots use, so own and enemy units of one faction tell apart at a glance.
+// - Behind the terrain (Q0287): with BEHIND_TERRAIN the bubble is drawn where higher ground
+//   covers it (client::behind_terrain), faint, its owner's line stronger than its body.
 
 #import bevy_pbr::mesh_view_bindings::{view, globals}
 #import bevy_pbr::forward_io::{Vertex, VertexOutput}
@@ -165,6 +167,11 @@ const OWNER_MARK_WIDTH: f32 = 0.07;
 const OWNER_MARK_MIN_PIXELS: f32 = 1.75;
 const OWNER_MARK_MAX_PIXELS: f32 = 3.5;
 const OWNER_MARK_ALPHA: f32 = 0.95;
+
+// Share of the opacity a bubble keeps where it is seen through the terrain (section 13): of its
+// body and of its owner's mark. Low enough that the ground in front still reads as in front.
+const BEHIND_TERRAIN_BODY: f32 = 0.6;
+const BEHIND_TERRAIN_MARK: f32 = 0.75;
 
 // The layers a bubble shows at one clock time.
 struct FlipbookSample {
@@ -678,5 +685,15 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
             output.a,
         );
     }
+#ifdef BEHIND_TERRAIN
+    // 13. The part of the bubble that higher ground covers. What lies below the bubble's own foot
+    // (a dome's lower half, the sunk part of a burrowed unit) is in the ground, not behind it.
+    let resting = sphere_center.y + shell.shape.x;
+    let foot = select(resting - bubble.radius, resting, bubble.shape_kind == 1u);
+    if (in.world_position.y < foot) {
+        discard;
+    }
+    output.a *= mix(BEHIND_TERRAIN_BODY, BEHIND_TERRAIN_MARK, mark);
+#endif
     return output;
 }

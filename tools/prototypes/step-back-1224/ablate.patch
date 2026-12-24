@@ -1,0 +1,496 @@
+diff --git a/crates/sim_core/src/movement/cleanroom/engagement.rs b/crates/sim_core/src/movement/cleanroom/engagement.rs
+index 212ce3ab8..d10541646 100644
+--- a/crates/sim_core/src/movement/cleanroom/engagement.rs
++++ b/crates/sim_core/src/movement/cleanroom/engagement.rs
+@@ -301,6 +301,8 @@ pub struct EngagementField {
+     places: Vec<Place>,
+     rounds: Vec<Round>,
+     tickets: Vec<(EntityId, u8)>,
++    /// THROWAWAY (step-back-1224, `ABL=minsum`): the place each ticket holder was given.
++    assigned: Vec<(EntityId, u16)>,
+     stage: Stage,
+     pending: Vec<Seeker>,
+     /// The distinct ranks of the targets, highest first.
+@@ -333,6 +335,7 @@ impl EngagementField {
+             places: Vec::new(),
+             rounds: Vec::new(),
+             tickets: Vec::new(),
++            assigned: Vec::new(),
+             stage: Stage::Attack { tier: 0, round: 0 },
+             pending: input.seekers.to_vec(),
+             ranks: distinct_ranks(input.targets),
+@@ -512,6 +515,8 @@ impl EngagementField {
+         let Some(index) = round.label.get(k as usize).copied() else {
+             return Ok(None);
+         };
++        let given = self.assigned.binary_search_by_key(&id, |a| a.0).ok();
++        let index = given.map_or(index, |i| self.assigned[i].1);
+         let Some(&place) = self.places.get(usize::from(index)) else {
+             return Ok(None);
+         };
+@@ -604,6 +609,11 @@ impl EngagementField {
+             })
+             .collect();
+         ranked.sort_unstable();
++        if super::abl("minsum") {
++            self.assign_min_sum(&ranked, round_index);
++            self.rounds.push(round);
++            return;
++        }
+         let mut taken = vec![false; self.places.len()];
+         let mut extra = self.free.len();
+         let mut spill = Vec::new();
+@@ -632,6 +642,45 @@ impl EngagementField {
+         self.rounds.push(round);
+     }
+ 
++    /// THROWAWAY (step-back-1224): the free places go to the pending seekers so that the sum of the
++    /// straight ways is least; who gets none tries the next row.
++    fn assign_min_sum(&mut self, ranked: &[(u32, EntityId, u32)], round_index: u8) {
++        let seekers: Vec<Seeker> = ranked
++            .iter()
++            .filter_map(|&(_, id, _)| self.pending.iter().find(|s| s.id == id).copied())
++            .collect();
++        let mut seekers = seekers;
++        seekers.sort_unstable_by_key(|s| s.id);
++        let free = self.free.clone();
++        let cost: Vec<Vec<i64>> = seekers
++            .iter()
++            .map(|s| {
++                free.iter()
++                    .map(|&i| {
++                        let at = self.places[usize::from(i)].position;
++                        length(at - s.position).raw() >> 12
++                    })
++                    .collect()
++            })
++            .collect();
++        let given = min_sum(&cost, free.len());
++        let mut spill = Vec::new();
++        for (seeker, place) in seekers.iter().zip(given) {
++            match place {
++                Some(j) => {
++                    self.tickets.push((seeker.id, round_index));
++                    self.assigned.push((seeker.id, free[j]));
++                }
++                None => spill.push(*seeker),
++            }
++        }
++        self.tickets.sort_unstable_by_key(|&(id, _)| id);
++        self.assigned.sort_unstable_by_key(|&(id, _)| id);
++        let assigned = &self.assigned;
++        self.free.retain(|&i| !assigned.iter().any(|a| a.1 == i));
++        self.pending = spill;
++    }
++
+     /// The cells near every pending seeker that are open.
+     fn need_mask(&self) -> Vec<bool> {
+         let mut need = vec![false; self.occ.len()];
+@@ -1217,6 +1266,74 @@ fn window_of(input: &FieldInput<'_>) -> Window {
+     }
+ }
+ 
++/// THROWAWAY (step-back-1224): the assignment of rows to `columns` columns with the least sum of
++/// `cost` (the Hungarian method, integer); with more rows than columns, the rows left out get `None`.
++fn min_sum(cost: &[Vec<i64>], columns: usize) -> Vec<Option<usize>> {
++    let rows = cost.len();
++    if rows == 0 || columns == 0 {
++        return vec![None; rows];
++    }
++    // Square the problem with free dummy columns, so that every row is matched.
++    let m = columns.max(rows);
++    let at = |i: usize, j: usize| if j < columns { cost[i][j] } else { 1 << 40 };
++    let mut u = vec![0_i64; rows + 1];
++    let mut v = vec![0_i64; m + 1];
++    let mut p = vec![0_usize; m + 1];
++    let mut way = vec![0_usize; m + 1];
++    for i in 1..=rows {
++        p[0] = i;
++        let mut j0 = 0;
++        let mut minv = vec![i64::MAX; m + 1];
++        let mut used = vec![false; m + 1];
++        loop {
++            used[j0] = true;
++            let i0 = p[j0];
++            let mut delta = i64::MAX;
++            let mut j1 = 0;
++            for j in 1..=m {
++                if !used[j] {
++                    let cur = at(i0 - 1, j - 1) - u[i0] - v[j];
++                    if cur < minv[j] {
++                        minv[j] = cur;
++                        way[j] = j0;
++                    }
++                    if minv[j] < delta {
++                        delta = minv[j];
++                        j1 = j;
++                    }
++                }
++            }
++            for j in 0..=m {
++                if used[j] {
++                    u[p[j]] += delta;
++                    v[j] -= delta;
++                } else {
++                    minv[j] -= delta;
++                }
++            }
++            j0 = j1;
++            if p[j0] == 0 {
++                break;
++            }
++        }
++        loop {
++            let j1 = way[j0];
++            p[j0] = p[j1];
++            j0 = j1;
++            if j0 == 0 {
++                break;
++            }
++        }
++    }
++    let mut given = vec![None; rows];
++    for j in 1..=columns {
++        if p[j] != 0 {
++            given[p[j] - 1] = Some(j - 1);
++        }
++    }
++    given
++}
++
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+diff --git a/crates/sim_core/src/movement/cleanroom/free_places.rs b/crates/sim_core/src/movement/cleanroom/free_places.rs
+index b9c8d398d..9d605e57d 100644
+--- a/crates/sim_core/src/movement/cleanroom/free_places.rs
++++ b/crates/sim_core/src/movement/cleanroom/free_places.rs
+@@ -292,8 +292,9 @@ pub fn free_points(
+             }
+             let point = patch.point(i, j)?;
+             let out = point - search.target;
+-            let key = length(out) - SimScalar::from_raw(out.dot(search.toward).raw() / 2);
+-            candidates.push((shadows.covers(point), key, point.x, point.y));
++            let bias = if super::abl("nobias") { 0 } else { out.dot(search.toward).raw() / 2 };
++            let key = length(out) - SimScalar::from_raw(bias);
++            candidates.push((shadows.covers(point) && !super::abl("noshadow"), key, point.x, point.y));
+         }
+     }
+     candidates.sort_unstable();
+diff --git a/crates/sim_core/src/movement/cleanroom/give_way.rs b/crates/sim_core/src/movement/cleanroom/give_way.rs
+index c8c2eaa0a..b507f3a30 100644
+--- a/crates/sim_core/src/movement/cleanroom/give_way.rs
++++ b/crates/sim_core/src/movement/cleanroom/give_way.rs
+@@ -181,7 +181,7 @@ pub fn asked_step(
+         .sqrt()
+         .unwrap_or(SimScalar::ZERO);
+     let gap = (ahead - half_chord).max(SimScalar::ZERO);
+-    if asker
++    if !super::abl("nostops") && asker
+         .stops_in
+         .is_some_and(|left| stops_before(left, ahead, aside, reach - CLEAR_MARGIN))
+     {
+@@ -201,7 +201,7 @@ pub fn asked_step(
+         return Ok(None);
+     }
+     let stepping = direction.cross_2d(body.last_step);
+-    let begun = body.makes_way && stepping.abs() > LEAST_STEP;
++    let begun = body.makes_way && stepping.abs() > LEAST_STEP && !super::abl("noside");
+     // The asker's way in the ticks the friend needs to get clear. One that has begun goes on for
+     // longer: at the edge of the notice it would step and stand by turns.
+     let notice = mul_toward_zero(short, div_scalar_toward_zero(speed, pace)?)? + speed;
+@@ -212,7 +212,7 @@ pub fn asked_step(
+     let gone = direction.cross_2d(body.off_post);
+     let to_left = if begun {
+         stepping > SimScalar::ZERO
+-    } else if gone.abs() > COMMITTED {
++    } else if gone.abs() > COMMITTED && !super::abl("noside") {
+         gone > SimScalar::ZERO
+     } else if aside == SimScalar::ZERO {
+         body.id.0.is_multiple_of(2)
+@@ -275,10 +275,10 @@ pub fn way_back(
+             .filter_map(|&other| bodies.get(other as usize))
+             .filter(|other| other.id != body.id && other.class.touches(body.class))
+     };
+-    if near().any(|other| comes_through(other, body, post)) {
++    if !super::abl("nocomes") && near().any(|other| comes_through(other, body, post)) {
+         return Ok(WayBack::Wait);
+     }
+-    if near().any(|other| has_taken(other, body, post)) {
++    if !super::abl("notaken") && near().any(|other| has_taken(other, body, post)) {
+         return Ok(WayBack::There);
+     }
+     // Whom it may walk into: not those it squeezes past.
+@@ -287,7 +287,7 @@ pub fn way_back(
+             .filter(|other| !(state.squeezes() && may_be_squeezed(other, body)))
+             .map(|other| (body.position - other.position, body.radius + other.radius))
+     };
+-    if near().any(|other| goes_back_first(other, body, post)) {
++    if !super::abl("nofirst") && near().any(|other| goes_back_first(other, body, post)) {
+         return Ok(WayBack::Wait);
+     }
+     let straight = if left <= body.max_speed {
+@@ -307,6 +307,7 @@ pub fn way_back(
+         Some(obstacle) => Some(step_past(obstacle, way, body)?),
+         None => None,
+     };
++    let past = past.filter(|_| !super::abl("nopast"));
+     let step = match (past.filter(|&step| met(step).is_none()), met(straight)) {
+         (Some(past), _) => past,
+         (None, None) => straight,
+@@ -315,7 +316,7 @@ pub fn way_back(
+             let normal = normalize_or_fallback(from, body.id.0);
+             let tangent = SimVec2::new(-normal.y, normal.x);
+             let slide = scale(tangent, straight.dot(tangent))? + scale(normal, OFF_THE_BODY)?;
+-            if met(slide).is_some() {
++            if met(slide).is_some() || super::abl("notangent") {
+                 return Ok(WayBack::Blocked);
+             }
+             slide
+@@ -595,7 +596,7 @@ fn may_be_asked(asker: &Asker, body: &SnapshotBody) -> bool {
+ /// behind it instead of driving it off its place.
+ #[must_use]
+ pub fn rests_at_the_goal_of(body: &SnapshotBody, group: u32) -> bool {
+-    group != 0 && body.group == group && body.arrived
++    group != 0 && body.group == group && body.arrived && !super::abl("noarrived")
+ }
+ 
+ impl GiveWay {
+@@ -607,8 +608,8 @@ impl GiveWay {
+ 
+     /// Whether the unit squeezes past idle friends on its way back.
+     #[must_use]
+-    pub const fn squeezes(self) -> bool {
+-        self.stuck >= SQUEEZE_FROM && self.stuck < STUCK_LIMIT
++    pub fn squeezes(self) -> bool {
++        !super::abl("nosqueeze") && self.stuck >= SQUEEZE_FROM && self.stuck < STUCK_LIMIT
+     }
+ 
+     /// Whether it is time to walk back: it is off its post and nobody has asked it for
+@@ -622,7 +623,7 @@ impl GiveWay {
+     /// used up.
+     #[must_use]
+     pub fn nudged(self, post: SimVec2) -> Self {
+-        if self.stuck >= STUCK_LIMIT {
++        if self.stuck >= STUCK_LIMIT || super::abl("nonudge") || super::abl("noback") {
+             return self;
+         }
+         Self {
+@@ -669,7 +670,7 @@ impl GiveWay {
+         let moved = Self {
+             given,
+             refusing: 0,
+-            post: Some(post),
++            post: Some(post).filter(|_| !super::abl("noback")),
+             quiet: 0,
+             stuck: 0,
+         };
+diff --git a/crates/sim_core/src/movement/cleanroom/intent.rs b/crates/sim_core/src/movement/cleanroom/intent.rs
+index 7d574f465..6e0f6a99e 100644
+--- a/crates/sim_core/src/movement/cleanroom/intent.rs
++++ b/crates/sim_core/src/movement/cleanroom/intent.rs
+@@ -565,6 +565,9 @@ pub(crate) fn ring_duties(
+         }
+     }
+     let mut duties = BTreeMap::new();
++    if super::abl("noring") {
++        return Ok(duties);
++    }
+     let mut taken: (Option<(EntityId, PlayerId)>, Vec<Standing>) = (None, Vec::new());
+     for ((target, owner, _, unit_type), (ring, waiters)) in rings {
+         let arch = world.catalog.get(unit_type);
+diff --git a/crates/sim_core/src/movement/cleanroom/mod.rs b/crates/sim_core/src/movement/cleanroom/mod.rs
+index d76762e62..7ae038fb5 100644
+--- a/crates/sim_core/src/movement/cleanroom/mod.rs
++++ b/crates/sim_core/src/movement/cleanroom/mod.rs
+@@ -71,6 +71,15 @@ pub(crate) mod tick;
+ pub(crate) use tick::{prepare_ahead, resolve_contact, step};
+ 
+ use sim_types::EntityId;
++
++/// THROWAWAY (step-back-1224): whether the rule `name` is switched off by the environment variable `ABL`.
++#[must_use]
++pub fn abl(name: &str) -> bool {
++    static A: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
++    A.get_or_init(|| std::env::var("ABL").unwrap_or_default().split(',').map(String::from).collect())
++        .iter()
++        .any(|s| s == name)
++}
+ use thiserror::Error;
+ 
+ /// A failure of the movement phase, reported as a movement diagnostic
+diff --git a/crates/sim_core/src/movement/cleanroom/openings.rs b/crates/sim_core/src/movement/cleanroom/openings.rs
+index 47cb03e96..68960839d 100644
+--- a/crates/sim_core/src/movement/cleanroom/openings.rs
++++ b/crates/sim_core/src/movement/cleanroom/openings.rs
+@@ -156,7 +156,7 @@ pub fn assign(
+         .iter()
+         .map(|o| 1 + o.width / sharing.spacing);
+     let waiting = i32::try_from(waiters.len()).unwrap_or(i32::MAX);
+-    if rooms.sum::<i32>() >= waiting.saturating_mul(PLENTY) {
++    if rooms.sum::<i32>() >= waiting.saturating_mul(PLENTY) && !super::abl("noplenty") {
+         return Ok(waiters.iter().map(|w| (w.id, Duty::Approach)).collect());
+     }
+     if !sharing.openings.is_empty() {
+diff --git a/crates/sim_core/src/movement/cleanroom/orders.rs b/crates/sim_core/src/movement/cleanroom/orders.rs
+index a06651a61..dee4cf458 100644
+--- a/crates/sim_core/src/movement/cleanroom/orders.rs
++++ b/crates/sim_core/src/movement/cleanroom/orders.rs
+@@ -393,6 +393,9 @@ fn settle_places(
+         })
+         .collect();
+     for group in due {
++        if super::abl("noedge") {
++            break;
++        }
+         place_group(world, walls, clearance_of, group, Placing::Near)?;
+     }
+     Ok(())
+@@ -431,7 +434,9 @@ fn place_group(
+             continue;
+         }
+         let (holders, firm) = holders(world, owner, air, &members, clearance_of);
+-        slide_spots(&members, &mut spots, air, &firm)?;
++        if !super::abl("noslide") {
++            slide_spots(&members, &mut spots, air, &firm)?;
++        }
+         for (k, (m, _)) in members
+             .iter()
+             .enumerate()
+@@ -443,10 +448,18 @@ fn place_group(
+         free_spots(&members, &mut places, air, target, &holders, walls)?;
+     }
+     for (k, (member, _)) in members.iter().enumerate() {
+-        let most_of_the_way =
+-            shorter_than(places[k] - spots[k], length(places[k] - member.position));
++        let most_of_the_way = super::abl("nomost")
++            || shorter_than(places[k] - spots[k], length(places[k] - member.position));
++        // THROWAWAY (step-back-1224, `ABL=openplace`): an edge place in a passage (less than two world
++        // units from a wall) is no place to rest; the unit keeps its spot and its friends make room.
++        let narrow = super::abl("openplace")
++            && !member.air
++            && places[k] != spots[k]
++            && walls.sample(places[k]) < 128;
+         let place = match placing {
++            Placing::Near if narrow => spots[k],
+             Placing::Near => places[k],
++            Placing::Ordered if super::abl("noedge") => continue,
+             Placing::Ordered if held[k] && !most_of_the_way => spots[k],
+             Placing::Ordered => continue,
+         };
+diff --git a/crates/sim_core/src/movement/cleanroom/snapshot.rs b/crates/sim_core/src/movement/cleanroom/snapshot.rs
+index 7979a5709..4893fa0cf 100644
+--- a/crates/sim_core/src/movement/cleanroom/snapshot.rs
++++ b/crates/sim_core/src/movement/cleanroom/snapshot.rs
+@@ -236,8 +236,8 @@ fn body_of(world: &SimWorld, entity: &crate::Entity) -> Result<SnapshotBody, Cle
+             _ => None,
+         },
+         arrived: memory.arrived,
+-        gives_way: free_to_step(entity) && memory.give_way.willing(),
+-        hurries: memory.give_way.given < give_way.give_way_ahead_ticks(),
++        gives_way: free_to_step(entity) && memory.give_way.willing() && !super::abl("nogive"),
++        hurries: memory.give_way.given < give_way.give_way_ahead_ticks() && !super::abl("nohurry"),
+         off_post: memory
+             .give_way
+             .post
+diff --git a/crates/sim_core/src/movement/cleanroom/steer.rs b/crates/sim_core/src/movement/cleanroom/steer.rs
+index 9224e8e28..015c3e86d 100644
+--- a/crates/sim_core/src/movement/cleanroom/steer.rs
++++ b/crates/sim_core/src/movement/cleanroom/steer.rs
+@@ -496,7 +496,7 @@ pub fn steer(
+ /// gap is worth a step ([`QUEUE_STEP`]), so the small moves of the units before it do not travel
+ /// down the queue; a place that opens does, by a tick a rank.
+ fn queue_speed(speed: SimScalar, gap: SimScalar, last: LastWait) -> Option<SimScalar> {
+-    let least = if last == LastWait::Free {
++    let least = if last == LastWait::Free || super::abl("noqueue") {
+         QUEUE_TOUCH
+     } else {
+         QUEUE_STEP
+@@ -611,7 +611,8 @@ fn scan_neighbours(
+         }
+         // It steps out of the way by itself, off the unit's goal too; a queued unit still waits
+         // its turn behind it.
+-        if friend && o.gives_way && !unit.no_detour && !rests_at_the_goal_of(o, unit.group) {
++        let gives = friend && o.gives_way && !unit.no_detour && !rests_at_the_goal_of(o, unit.group);
++        if gives && !super::abl("roundfirst") {
+             continue;
+         }
+         if kind == Kind::Follow {
+@@ -633,10 +634,10 @@ fn scan_neighbours(
+             scan.adopt_trap = Some(o.trap_ticks_left);
+             return Ok(scan);
+         }
+-        if pushable && arrives_at_pushable(unit, o, distance, radius) {
++        if pushable && !gives && arrives_at_pushable(unit, o, distance, radius) {
+             scan.arrive = true;
+         }
+-        if pushable && group_fills_goal(unit, o) {
++        if pushable && !gives && group_fills_goal(unit, o) {
+             if hit && distance < radius + milli(200) {
+                 scan.arrive = true;
+             }
+@@ -678,7 +679,8 @@ fn scan_neighbours(
+ /// Whether `unit` may go in front of or behind the friend `o` by the rule of crossing ways: both
+ /// move, and the unit is on its way somewhere, not after a target or in a queue.
+ fn minds_crossing(unit: &SteerUnit, o: &SnapshotBody) -> bool {
+-    o.mode == CleanroomMode::Move
++    !super::abl("nocross")
++        && o.mode == CleanroomMode::Move
+         && matches!(unit.kind, TravelKind::Move | TravelKind::AttackMove)
+         && !unit.no_detour
+ }
+@@ -749,7 +751,7 @@ fn yields_to(
+         LastWait::Own => return Ok(Some(Held::Hold)),
+         LastWait::Yielded(wait) if wait.friend == o.id => wait.waited.saturating_add(1),
+         LastWait::Yielded(_) | LastWait::Free => {
+-            if !(stalled && o.blocked > YIELD_STALL_TICKS) {
++            if !(stalled && o.blocked > YIELD_STALL_TICKS) || super::abl("noyield") {
+                 return Ok(None);
+             }
+             1
+@@ -836,6 +838,7 @@ fn arrives_at_pushable(
+ ) -> bool {
+     let travelling = matches!(unit.kind, TravelKind::Move | TravelKind::AttackMove);
+     travelling
++        && !super::abl("noarrpush")
+         && distance < radius + milli(150)
+         && length(unit.goal - o.position)
+             < o.radius + mul_toward_zero(unit.radius, milli(800)).unwrap_or(SimScalar::ZERO)
+@@ -995,6 +998,9 @@ fn pick(
+ /// Keep right: the left side wins only when it is nearer by more than the bias, `θ_left + 1 rad
+ /// < θ_right`.
+ fn biased_left_nearer(frame: &Frame, union: &Union) -> Result<bool, CleanroomMathError> {
++    if super::abl("nokeepright") {
++        return Ok(union.hi < -union.lo);
++    }
+     if union.hi >= KEEP_RIGHT_WRAP {
+         return Ok(false);
+     }
+diff --git a/crates/sim_core/src/movement/cleanroom/tick.rs b/crates/sim_core/src/movement/cleanroom/tick.rs
+index 3135abf49..ab9f53918 100644
+--- a/crates/sim_core/src/movement/cleanroom/tick.rs
++++ b/crates/sim_core/src/movement/cleanroom/tick.rs
+@@ -2258,6 +2258,14 @@ fn out_of_patience(
+ ) -> bool {
+     let progress = Progress::after(memory.progress, left);
+     memory.progress = Some(progress);
++    if super::abl("nopatience") {
++        return false;
++    }
++    if progress.is_exhausted() && super::abl("nopatarr") {
++        ws.outcomes
++            .push((unit.body.id, RouteOutcomeKind::NoProgress));
++        return true;
++    }
+     if progress.is_exhausted() {
+         // Its way ends here: the rest of its group, held up like it, does not ask it for room. (It
+         // would step aside for nothing and then walk back into the press.)
+@@ -2280,7 +2288,7 @@ fn shut_by_friends(
+     let Layer::Ground { route, class, .. } = unit.layer else {
+         return Ok(false);
+     };
+-    if !answer.snapped {
++    if !answer.snapped || super::abl("noshut") {
+         return Ok(false);
+     }
+     let layer = match route {

@@ -58,9 +58,7 @@ use crate::bubble_shader::{
 };
 use crate::effects::catalog::{EffectCatalog, ShellLook};
 use crate::effects::stance::ShellSum;
-use crate::flipbook_clock::{
-    scene_lanes, shown_stance, FlipbookLanes, FlipbookLanesError, FlipbookSpan,
-};
+use crate::flipbook_clock::{scene_lanes, FlipbookLanes, FlipbookLanesError, FlipbookSpan};
 use crate::player_presentation::{PlayerStyle, PresentationContext, PresentationError};
 
 /// Marker of a pooled attack-snapshot bubble: drawn, never a unit. Nothing that picks, selects
@@ -180,7 +178,7 @@ fn still_lanes(
 struct SnapshotFrame {
     /// Main uniform: the image's record with its still lanes.
     uniform: BubbleUniformGpu,
-    /// The unit type's atlas (of the mode it was in), if loaded.
+    /// The unit type's atlas (of the mode it was in, or its load), if loaded.
     texture: Option<Handle<Image>>,
     /// The snapshot look.
     shell: ShellUniformGpu,
@@ -203,19 +201,8 @@ impl SnapshotFrame {
         pool: &AttackSnapshotPool,
         level: u8,
     ) -> Result<Self, PresentationError> {
-        let stance = shown_stance(bubble, |mode| {
-            registry.get_mode(bubble.unit_type, mode).is_some()
-        });
-        let (meta, texture) = match stance
-            .atlas_mode()
-            .and_then(|mode| registry.get_mode(bubble.unit_type, mode))
-        {
-            Some(atlas) => (Some(&atlas.meta), Some(atlas.texture.clone())),
-            None => (
-                registry.get_meta(bubble.unit_type),
-                registry.get_texture(bubble.unit_type),
-            ),
-        };
+        let stance = registry.shown_stance(bubble, held_action(bubble));
+        let (meta, texture) = registry.shown_atlas(bubble.unit_type, stance);
         let lanes = still_lanes(meta, bubble).map_err(|source| PresentationError::Flipbook {
             unit_type: bubble.unit_type,
             action: held_action(bubble),
@@ -536,6 +523,7 @@ mod tests {
             housed: false,
             mode_zone: None,
             cliff_jump: None,
+            carried: None,
         }
     }
 

@@ -86,6 +86,9 @@ pub struct TravelGoal {
     /// The group's arrival radius, world units: a unit stalled within it of its goal counts as
     /// arrived.
     pub arrival: SimScalar,
+    /// Whether the spot is final: the group has come near its goal and every unit whose spot a
+    /// friend held has been given a free place (`super::orders`).
+    pub settled: bool,
 }
 
 /// The trap back-off (CR-§3.3): a trapped unit waits, and the wait doubles each time.
@@ -195,9 +198,9 @@ pub struct CleanroomMemory {
     pub travel: Option<TravelGoal>,
     /// The route group of the current or last travel order (`RouteGroupId`), 0 for none.
     pub group: u32,
-    /// The point the unit's last travel order named, world units, once it arrived there or gave the
-    /// order up where it stands; `None` before that and after any new travel order.
-    pub arrived: Option<SimVec2>,
+    /// Whether the unit arrived at the goal of its last travel order, or gave that order up where it
+    /// stands, and has had no order since.
+    pub arrived: bool,
     /// The yield the unit waited in last tick, if its wait was one (plan Amendment 23): `None`
     /// on every tick it did not yield, including a wait for its own reason.
     pub yielding: Option<YieldWait>,
@@ -251,7 +254,7 @@ mod tests {
         assert_eq!(memory.blocked, 0);
         assert!(memory.travel.is_none());
         assert_eq!(memory.group, 0);
-        assert_eq!(memory.arrived, None);
+        assert!(!memory.arrived);
         assert_eq!(memory.trap, TrapBackoff::default());
         assert!(!memory.latched_wait);
         assert_eq!(memory.retarget_ticks, 0);

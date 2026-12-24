@@ -73,7 +73,7 @@ use crate::selection::ray_sphere_intersect;
 use crate::terrain::{pick_terrain, TerrainState};
 
 use army_select::{archetype_of, is_larva, Clicks};
-use command_mode::{orders_open, CommandMode};
+use command_mode::{orders_open, CommandMode, ShiftKept};
 use context_order::{rally_target, resolve_target, smart_plan, PointerTarget};
 use gesture::{GestureOutcome, SelectionGesture};
 use order_marker::{OrderMarkerKind, OrderMarkers};
@@ -85,7 +85,7 @@ const PICK_RADIUS_PADDING: f32 = 0.15;
 /// Pick radius of a resource billboard in world units, about its authored half diagonal.
 const NODE_PICK_RADIUS: f32 = 1.0;
 
-/// How far in front of a bubble, in world units, terrain must be to count as hiding it.
+/// How far in front of a resource node, in world units, terrain must be to count as hiding it.
 const TERRAIN_OCCLUSION_MARGIN: f32 = 0.05;
 
 /// Fill of the box drawn during a drag.
@@ -102,6 +102,7 @@ impl Plugin for BattleInputPlugin {
         app.init_resource::<BattleSelection>()
             .init_resource::<SelectionGesture>()
             .init_resource::<CommandMode>()
+            .init_resource::<ShiftKept>()
             .add_systems(
                 Startup,
                 (
@@ -114,6 +115,10 @@ impl Plugin for BattleInputPlugin {
             .add_systems(
                 Update,
                 (
+                    command_mode::release_shift_kept_mode
+                        .before(crate::battle_hud::panels::battle_hud_system)
+                        .before(collect_pointer_intent)
+                        .in_set(BattleSet::CollectIntent),
                     (
                         collect_pointer_intent,
                         collect_key_intent,
@@ -392,11 +397,13 @@ impl BattleView<'_, '_> {
         nearest_sphere.or(nearest_pillar)
     }
 
-    /// Returns the nearest unit under `ray` that `viewer` may see.
+    /// Returns the nearest unit under `ray` that `viewer` may see. Terrain in front does not
+    /// count: a unit behind the edge of higher ground is drawn through it
+    /// ([`crate::behind_terrain`]), and what is drawn can be clicked.
     fn pick_unit(&self, world: &SimWorld, viewer: PlayerId, ray: Ray3d) -> Option<PickedUnit> {
         let fog = self.fog.as_deref();
         let looks = self.raised_looks.as_deref();
-        let (unit, distance) = Self::pick_bubble_candidates(
+        Self::pick_bubble_candidates(
             ray,
             looks,
             self.bubbles
@@ -406,11 +413,8 @@ impl BattleView<'_, '_> {
                 })
                 .map(|(transform, bubble, _)| (transform.translation(), &bubble.0)),
             |bubble| Self::can_pick(world, viewer, bubble.entity_id, bubble.owner),
-        )?;
-        let hidden = self
-            .terrain_distance(ray)
-            .is_some_and(|ground| ground + TERRAIN_OCCLUSION_MARGIN < distance);
-        (!hidden).then_some(unit)
+        )
+        .map(|(unit, _)| unit)
     }
 
     // PERFORMANCE RATIONALE:
@@ -586,7 +590,7 @@ pub fn collect_pointer_intent(
     mut selection: ResMut<'_, BattleSelection>,
     mut session: ResMut<'_, BattleSession>,
     mut markers: OrderMarkers<'_, '_>,
-    mut mode: ResMut<'_, CommandMode>,
+    (mut mode, mut kept): (ResMut<'_, CommandMode>, ResMut<'_, ShiftKept>),
     mut presses: RightPresses<'_, '_>,
 ) {
     let owner = view.presentation.controlled;
@@ -635,7 +639,7 @@ pub fn collect_pointer_intent(
             &mouse,
             &view,
             frame,
-            &mut mode,
+            (&mut mode, &mut kept),
             &selection,
             &mut session,
             &mut markers,
@@ -732,13 +736,13 @@ fn issue_right_presses(
 /// unit under the pointer, or aims its cast at the ground or the unit under the pointer
 /// ([`cast_target`]), and a right press cancels the mode.
 ///
-/// Only an accepted order ends the mode, and Shift keeps it for the next site. A refusal leaves it
-/// armed, so the player can try elsewhere. No gesture begins, so the selection stays as it is.
+/// Only an accepted order ends the mode, and Shift keeps it for the next site while it is held
+/// ([`ShiftKept`]). A refusal leaves it armed, so the player can try elsewhere. No gesture begins, so the selection stays as it is.
 fn handle_targeting_pointer(
     mouse: &ButtonInput<MouseButton>,
     view: &BattleView<'_, '_>,
     frame: PointerFrame,
-    mode: &mut CommandMode,
+    (mode, kept): (&mut CommandMode, &mut ShiftKept),
     selection: &BattleSelection,
     session: &mut BattleSession,
     markers: &mut OrderMarkers<'_, '_>,
@@ -758,15 +762,16 @@ fn handle_targeting_pointer(
         (Some(ray), Some(world)) => view.aim_along(world, frame.owner, ray),
         _ => PointerAim::default(),
     };
-    targeting_press(aim, frame, mode, selection, session, markers);
+    targeting_press(aim, frame, (mode, kept), selection, session, markers);
 }
 
 /// A left press at `aim` with `mode` armed: the mode's order there, as the world's click and
-/// the minimap's both issue it. Only an accepted order ends the mode, and Shift keeps it.
+/// the minimap's both issue it. Only an accepted order ends the mode, and Shift keeps it until it is
+/// released.
 pub(crate) fn targeting_press(
     aim: PointerAim,
     frame: PointerFrame,
-    mode: &mut CommandMode,
+    (mode, kept): (&mut CommandMode, &mut ShiftKept),
     selection: &BattleSelection,
     session: &mut BattleSession,
     markers: &mut OrderMarkers<'_, '_>,
@@ -872,7 +877,9 @@ pub(crate) fn targeting_press(
     match result {
         Ok((kind, position)) => {
             markers.show(kind, position);
-            if !frame.shift {
+            if frame.shift {
+                kept.0 = Some(*mode);
+            } else {
                 *mode = CommandMode::Normal;
             }
         }
@@ -1392,6 +1399,7 @@ mod raised_pick_tests {
             housed: false,
             mode_zone: None,
             cliff_jump: None,
+            carried: None,
         };
         let center = Vec3::new(x, altitude + radius, y);
         (center, instance)

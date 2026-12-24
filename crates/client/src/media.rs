@@ -12,6 +12,11 @@
 //! admitted at all. A mode without an atlas shows the default atlas, as before mode media
 //! existed.
 //!
+//! A harvester may also ship one **loaded atlas** per kind of resource, `<slug>-minerals` and
+//! `<slug>-gas` ([`asset_baker::mode_media::load_stances`]): what it shows while it carries that
+//! kind. It is admitted as a mode atlas is, with its own required slices, and is as optional: a
+//! load without an atlas shows the default atlas.
+//!
 //! An identity listed in `media/interim_placeholders.ron` (plan
 //! `2026-12-15-swarm-playable.md`, D-6 and Amendment 2; owner answers Q0223 (b) and
 //! Q0227 (b)) is admitted exactly like any other, from its own files; this module only reads the
@@ -53,7 +58,7 @@ mod residency;
 pub use playback::{PlaybackRates, PlaybackRatesError, MAX_RATE_PERCENT, PLAYBACK_RATES_PATH};
 pub use residency::{apply_media_residency_system, ResidencyRequests};
 
-use crate::bubble_shader::{AtlasOrigin, AtlasSource, FlipbookRegistry, ModeAtlas};
+use crate::bubble_shader::{AtlasOrigin, AtlasSource, AtlasStance, FlipbookRegistry, ModeAtlas};
 use crate::media_budget::{
     AtlasFootprint, MediaBudget, MediaBudgetError, TierChoice, UploadFootprint,
 };
@@ -66,8 +71,8 @@ use asset_baker::{
         MediaLoadError, TextureLimits, UnitMediaFiles,
     },
     media_audit::{MediaAuditRecord, MediaAuditStatus},
-    mode_media::{required_mode_slices, ModeAtlasId},
-    FlipbookAtlasMeta,
+    mode_media::{load_stances, required_mode_slices, ModeAtlasId, REQUIRED_LOAD_SLICES},
+    FlipbookAtlasMeta, SliceKey,
 };
 use asset_baker::{publishable_actions, ActionSet};
 use bevy::image::{ImageSampler, ImageSamplerDescriptor};
@@ -705,7 +710,7 @@ pub fn load_registry(
         entry.publishable = publishable_actions(catalog, archetype);
         entry.creates = archetype.created_units();
         if entry.admission.is_ok() {
-            match register_modes(
+            match register_stances(
                 directory,
                 (archetype, &rates),
                 device,
@@ -714,7 +719,7 @@ pub fn load_registry(
                 &mut registry,
                 &mut residency,
             ) {
-                Ok(modes) => entry.uploads.extend(modes),
+                Ok(uploads) => entry.uploads.extend(uploads),
                 Err(error) => entry.admission = Err(Arc::new(error)),
             }
         }
@@ -1435,15 +1440,16 @@ pub fn atlas_sampler() -> ImageSamplerDescriptor {
     ImageSamplerDescriptor::linear()
 }
 
-/// Admits the mode atlas of each of `archetype`'s modes that ships one (see the module docs)
-/// into `registry.modes_by_id`, keyed by the mode's index (a GPU file into `residency`, which
-/// binds it there while it is resident), and returns their upload keys and footprints.
+/// Admits the mode atlas of each of `archetype`'s modes and the loaded atlas of each of its
+/// loads that ships one (see the module docs) into `registry` under its [`AtlasStance`] (a GPU
+/// file into `residency`, which binds it there while it is resident), and returns their upload
+/// keys and footprints.
 ///
 /// # Errors
-/// The first mode atlas that cannot be loaded, lacks a slice its mode needs, or belongs to a
-/// mode whose index the snapshot cannot publish (more than 256 modes); nothing of that mode is
-/// registered.
-fn register_modes(
+/// The first such atlas that cannot be loaded, lacks a slice its mode or load needs, or belongs
+/// to a mode whose index the snapshot cannot publish (more than 256 modes); nothing of that mode
+/// or load is registered.
+fn register_stances(
     directory: &Path,
     (archetype, rates): (&UnitArchetype, &PlaybackRates),
     device: MediaDevice,
@@ -1453,14 +1459,10 @@ fn register_modes(
     residency: &mut Residency,
 ) -> Result<Vec<(UploadKey, AtlasFootprint)>, MediaLoadError> {
     let mut uploads = Vec::new();
-    // GPU slots join the residency only once every mode is admitted.
+    // GPU slots join the residency only once every mode and load is admitted.
     let mut gpu_slots = Vec::new();
-    for (index, mode) in archetype.modes.iter().enumerate() {
-        let name = ModeAtlasId {
-            slug: &archetype.slug,
-            stance: &mode.mode_name,
-        }
-        .atlas_name();
+    for (stance, atlas, required) in atlas_stances(archetype) {
+        let name = atlas.atlas_name();
         let (png_path, metadata_path) = media_paths(directory, &name)?;
         let gpu = has_gpu_media(directory, &name)?;
         if !gpu && !png_path.exists() && !metadata_path.exists() {
@@ -1475,27 +1477,21 @@ fn register_modes(
             uploads.push(png_upload(&name, &media.png_digest, &media.metadata));
             (media.metadata.clone(), ModeUpload::Png(media))
         };
-        require_slices(
-            &metadata,
-            &metadata_path,
-            &required_mode_slices(archetype, mode),
-        )?;
+        require_slices(&metadata, &metadata_path, &required)?;
         rates.retime(&name, &mut metadata);
-        let index = u8::try_from(index).map_err(|_| MediaLoadError::Representation {
+        let stance = stance.ok_or_else(|| MediaLoadError::Representation {
             path: metadata_path.clone(),
             reason: "a mode index beyond 255 cannot be published by the snapshot".into(),
         })?;
+        let unit_type = archetype.unit_type_id;
         match upload {
             ModeUpload::Gpu((key, footprint)) => {
-                gpu_slots.push((
-                    key.clone(),
-                    name,
-                    Slot::Mode {
-                        unit_type: archetype.unit_type_id,
-                        index,
-                        meta: metadata,
-                    },
-                ));
+                let slot = Slot::Stance {
+                    unit_type,
+                    stance,
+                    meta: metadata,
+                };
+                gpu_slots.push((key.clone(), name, slot));
                 uploads.push((key, footprint));
             }
             ModeUpload::Png(media) => {
@@ -1507,8 +1503,9 @@ fn register_modes(
                     pixels,
                 );
                 registry.atlas_sources.insert(texture.id(), source);
-                registry.modes_by_id.insert(
-                    (archetype.unit_type_id, index),
+                registry.bind_stance(
+                    unit_type,
+                    stance,
                     ModeAtlas {
                         meta: metadata,
                         texture,
@@ -1523,7 +1520,38 @@ fn register_modes(
     Ok(uploads)
 }
 
-/// A mode atlas's files, read and checked, before upload.
+/// Every atlas `archetype` may ship beside its default one, with the slices it must hold: its
+/// modes' in catalog order, then its loads'. The key is `None` for a mode whose index the
+/// snapshot cannot publish.
+fn atlas_stances(
+    archetype: &UnitArchetype,
+) -> impl Iterator<Item = (Option<AtlasStance>, ModeAtlasId<'_>, Vec<SliceKey>)> {
+    let atlas = |stance| ModeAtlasId {
+        slug: &archetype.slug,
+        stance,
+    };
+    let modes = archetype
+        .modes
+        .iter()
+        .enumerate()
+        .map(move |(index, mode)| {
+            (
+                u8::try_from(index).ok().map(AtlasStance::Mode),
+                atlas(mode.mode_name.as_str()),
+                required_mode_slices(archetype, mode),
+            )
+        });
+    let loads = load_stances(archetype).map(move |(kind, stance)| {
+        (
+            Some(AtlasStance::Load(kind)),
+            atlas(stance),
+            REQUIRED_LOAD_SLICES.to_vec(),
+        )
+    });
+    modes.chain(loads)
+}
+
+/// A mode or loaded atlas's files, read and checked, before upload.
 enum ModeUpload {
     /// Its GPU file's upload key and footprint (uploaded by [`residency`]).
     Gpu((UploadKey, AtlasFootprint)),

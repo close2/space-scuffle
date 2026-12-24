@@ -644,6 +644,7 @@ fn showcase_render_instance(
         housed: false,
         mode_zone: None,
         cliff_jump: None,
+        carried: None,
     }
 }
 

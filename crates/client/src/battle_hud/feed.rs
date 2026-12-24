@@ -12,7 +12,8 @@
 //! - [`BattleSession::notices`] carrying a simulation refusal or a refund;
 //! - [`BattleSession::task_events`], how each of the viewer's unit tasks ended;
 //! - [`BattleSession::channel_ends`], why each of the viewer's spell channels was broken (plan
-//!   `2026-12-08-control-spells` §5).
+//!   `2026-12-08-control-spells` §5);
+//! - [`BattleSession::surrenders`], that another player gave the match up.
 //!
 //! The wording comes from [`status`], so the feed and the inspector say the same thing.
 //!
@@ -28,12 +29,12 @@
 //!   not flood the feed.
 //! - A refusal that says what a live one says, its numbers aside, replaces it.
 //! - A task report equal to the newest line renews that line.
-//! - Nothing of another player reaches a line.
+//! - Nothing of another player reaches a line, but that they gave up, which everyone is told.
 //! - Accepted orders are not reported: a working order needs no message.
 
 use bevy::prelude::*;
-use sim_core::economy::{GameCommandReceipt, TaskEventKind};
-use sim_types::{BuildSite, PlayerId};
+use sim_core::economy::{GameCommandReceipt, TaskEvent, TaskEventKind, TaskPlace};
+use sim_types::{BuildSite, EntityId, PlayerId};
 
 use super::model::HudModel;
 use crate::battle_pipeline::driver::AdmissionOutcome;
@@ -307,7 +308,7 @@ impl BattleFeed {
                 continue;
             }
             let line = self.begin_line(task_tone(&event.kind), now);
-            status::write_task_event(line, &event.kind);
+            status::write_task_event(line, &event.kind, task_names(session, event));
             capitalize(line);
             self.fold_repeat();
         }
@@ -321,6 +322,10 @@ impl BattleFeed {
                 line.push_str(text);
                 capitalize(line);
             }
+        }
+        for _ in session.surrenders.iter().filter(|&&who| who != viewer) {
+            self.begin_line(FeedTone::Milestone, now)
+                .push_str("The opponent gives up");
         }
     }
 }
@@ -354,6 +359,24 @@ impl BattleFeed {
     }
 }
 
+/// The unit of `event` and the place it could not get to, by their catalog names.
+fn task_names<'a>(session: &'a BattleSession, event: &TaskEvent) -> (&'a str, &'a str) {
+    let name = |id: EntityId| {
+        let world = session.world()?;
+        let entity = world.entities.get(&id)?;
+        let archetype = world.catalog.get(entity.unit_type_id).ok()?;
+        Some(archetype.display_name.as_str())
+    };
+    let place = match event.kind {
+        TaskEventKind::Unreachable(place @ TaskPlace::Entity(id)) => {
+            status::task_place_name(place, name(id))
+        }
+        TaskEventKind::Unreachable(place) => status::task_place_name(place, None),
+        _ => "",
+    };
+    (name(event.entity).unwrap_or("a unit"), place)
+}
+
 /// How an outcome is reported, or `None` if a player need not hear of it.
 fn outcome_tone(outcome: &AdmissionOutcome) -> Option<FeedTone> {
     let refused = match outcome {
@@ -361,7 +384,9 @@ fn outcome_tone(outcome: &AdmissionOutcome) -> Option<FeedTone> {
         AdmissionOutcome::Production(outcome) => outcome.result.is_err(),
         AdmissionOutcome::Game(outcome) => match outcome.result {
             Err(_) => true,
-            Ok(GameCommandReceipt::Refunded { .. }) => return Some(FeedTone::Notice),
+            Ok(GameCommandReceipt::Refunded { .. } | GameCommandReceipt::Surrendered) => {
+                return Some(FeedTone::Notice);
+            }
             Ok(GameCommandReceipt::Accepted { .. }) => false,
         },
     };
@@ -403,6 +428,8 @@ pub fn collect_battle_feed(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::battle_pipeline::commands::SessionGeneration;
+    use crate::battle_pipeline::session::CommittedBattleMetadata;
 
     fn texts(feed: &BattleFeed) -> Vec<&str> {
         feed.lines().map(|line| line.text.as_str()).collect()
@@ -531,20 +558,45 @@ mod tests {
 
     #[test]
     fn a_sentence_is_capitalized_only_at_its_first_letter() {
-        let mut line = String::from("a unit could not reach its task");
+        let mut line = String::from("a unit is lost");
         capitalize(&mut line);
-        assert_eq!(line, "A unit could not reach its task");
+        assert_eq!(line, "A unit is lost");
         let mut empty = String::new();
         capitalize(&mut empty);
         assert_eq!(empty, "");
     }
 
     #[test]
+    fn an_opponent_who_gives_up_is_told_once_and_the_viewer_is_not_told_of_themself(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let mut world = sim_fixtures::default_battle_sandbox()?;
+        let mut session = BattleSession::prepare(
+            SessionGeneration::FIRST,
+            &mut world,
+            CommittedBattleMetadata::default(),
+        )?;
+        let (viewer, other) = (PlayerId(0), PlayerId(1));
+        session.surrenders = vec![other, viewer];
+        // The feed last read another tick than the session's, which was never published here.
+        let mut feed = BattleFeed {
+            seen_tick: Some(9),
+            ..BattleFeed::default()
+        };
+        feed.ingest(&session, viewer, 1.0);
+        feed.ingest(&session, viewer, 1.1);
+        assert_eq!(texts(&feed), ["The opponent gives up"]);
+        Ok(())
+    }
+
+    #[test]
     fn only_a_completion_is_a_milestone() {
-        assert_eq!(task_tone(&TaskEventKind::Unreachable), FeedTone::Notice);
+        assert_eq!(
+            task_tone(&TaskEventKind::Unreachable(TaskPlace::Site)),
+            FeedTone::Notice
+        );
         assert_eq!(
             task_tone(&TaskEventKind::StructureCompleted {
-                foundation: sim_types::EntityId(1),
+                foundation: EntityId(1),
             }),
             FeedTone::Milestone
         );

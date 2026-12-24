@@ -12,8 +12,10 @@
 //! orders come from the opponents.
 //!
 //! It prints one line per failed match with the words that repeat it alone, then how many matches
-//! ran and how many units were set on legal ground or left standing without any
-//! (`RouteOutcomeKind::Relocated` and `Stranded`), and exits with an error if any match failed.
+//! ran, how many units were set on legal ground or left standing without any
+//! (`RouteOutcomeKind::Relocated` and `Stranded`) and how many task orders were given up because
+//! the unit could not get to its task (`TaskEventKind::Unreachable`), and exits with an error if
+//! any match failed.
 //!
 //! # How it fits
 //! Uses the integration tests' `support/arena.rs`, so it plays the matches they judge, on the
@@ -26,6 +28,7 @@
 mod arena;
 
 use arena::{assets_root, loadouts, map_named, AnyError, Arena};
+use sim_core::economy::TaskEventKind;
 use sim_core::movement::RouteOutcomeKind;
 use sim_types::{EntityId, PlayerCommand, PlayerId, UnitOrder};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -50,6 +53,8 @@ struct Tally {
     ticks: u32,
     relocated: usize,
     stranded: usize,
+    /// Task orders given up because the unit could not get to where the task is.
+    unreachable: usize,
 }
 
 fn main() -> Result<(), AnyError> {
@@ -92,6 +97,7 @@ fn main() -> Result<(), AnyError> {
                             results.0.ticks += tally.ticks;
                             results.0.relocated += tally.relocated;
                             results.0.stranded += tally.stranded;
+                            results.0.unreachable += tally.unreachable;
                         }
                         Err(error) => {
                             results.1 += 1;
@@ -109,11 +115,12 @@ fn main() -> Result<(), AnyError> {
     let (tally, failed) = results.into_inner()?;
     println!(
         "{} matches on {maps:?}, {} ticks in those without an error; {} units set on legal ground, \
-         {} left without any",
+         {} left without any, {} tasks given up as out of reach",
         matches.len(),
         tally.ticks,
         tally.relocated,
-        tally.stranded
+        tally.stranded,
+        tally.unreachable
     );
     if failed > 0 {
         return Err(format!("{failed} matches stopped with a simulation error").into());
@@ -162,6 +169,11 @@ fn play(game: &Match, limit: u32) -> Result<Tally, AnyError> {
                 RouteOutcomeKind::Relocated { .. } => tally.relocated += 1,
                 RouteOutcomeKind::Stranded => tally.stranded += 1,
                 _ => {}
+            }
+        }
+        for event in arena.world.task_events() {
+            if matches!(event.kind, TaskEventKind::Unreachable(_)) {
+                tally.unreachable += 1;
             }
         }
     }

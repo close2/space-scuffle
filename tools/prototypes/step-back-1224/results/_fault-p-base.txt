@@ -1,0 +1,8 @@
+ramp_top   on_ramp:3/4 below:0/0 idle_moved:0/0 idle_far:0/0 unfinished:0/0
+ramp_mouth on_ramp:8/8 below:0/0 idle_moved:0/0 idle_far:0/0.0206 unfinished:0/0
+line_open   fires_at:130/135 end_x:47/47.16 idle:0/0 line_firing:5/5 line_moved:9.341e-05/0.02976
+line_hall   fires_at:9999/9999 end_x:42.34/42.47 idle:0/0 line_firing:3/3 line_moved:0/0
+line_move   fires_at:9999/9999 end_x:42.39/42.58 idle:0/0 line_firing:3/3 line_moved:0/0
+ramp_pass0  last_done:423/443 m_on_ramp:0/0 m_below:0/0 m_far:1.399/1.583 a_on_ramp:0/0 res_moved:4/14 res_far:0.2439/4.157
+ramp_pass   last_done:423/435 m_on_ramp:0/0 m_below:0/0 m_far:1.398/1.44 a_on_ramp:8/8 res_moved:3.5/11 res_far:0.2017/2.528
+ramp_second last_done:283/317 m_on_ramp:8/8 m_below:0/0 m_far:5.48/6.005 a_on_ramp:8/8 res_moved:0/2 res_far:0/0.09871

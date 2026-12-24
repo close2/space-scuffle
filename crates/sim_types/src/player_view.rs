@@ -58,7 +58,9 @@ pub struct PlayerView {
     pub jobs: Vec<QueuedJobView>,
     /// The viewer's carriers, by entity ID.
     pub carriers: Vec<CarrierView>,
-    /// The viewer's units holding cargo, sorted.
+    /// The viewer's units holding cargo, sorted. Another player's load is no secret of the view:
+    /// it is on the unit's bubble ([`crate::BubbleRenderInstance::carried`]), for whoever may see
+    /// that bubble.
     pub laden: Vec<EntityId>,
     /// Types of which the viewer has a completed, living entity outside any carrier, sorted.
     ///
@@ -1370,6 +1372,7 @@ mod tests {
             housed: false,
             mode_zone: None,
             cliff_jump: None,
+            carried: None,
         }
     }
 

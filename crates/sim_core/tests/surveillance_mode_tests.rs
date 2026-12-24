@@ -186,14 +186,16 @@ fn p14_both_switches_take_13_ticks_and_keep_the_cloak() {
 
 /// P-14: in the stance a move order leaves the unit where it is, and an ally that comes to rest
 /// on its spot does not push it; the same ally spreads it aside in the default stance (idle
-/// friendly flyers spread out, moving ones overlap freely; owner answer Q0267).
+/// friendly flyers spread out, moving ones overlap freely; owner answer Q0267). The ally is sent
+/// a short way, from beside the unit: one sent from afar takes the free place beside it and
+/// touches nobody in either stance (`movement::cleanroom::free_places`, Q0284).
 #[test]
 fn p14_the_stance_neither_moves_nor_yields() {
     let mut world = world();
     let eye = spawn(&mut world, OBSERVER, BLUE, 20.5, 30.5);
     steps(&mut world, 2);
     // Control: in the default stance an ally that stops on the spot spreads it aside.
-    let ally = spawn(&mut world, OBSERVER, BLUE, 14.5, 30.5);
+    let ally = spawn(&mut world, OBSERVER, BLUE, 19.5, 30.5);
     let start = world.entities[&eye].position;
     let fly_onto = |world: &mut SimWorld, ally: EntityId, spot: SimVec2| {
         step_with(
@@ -245,7 +247,7 @@ fn p14_the_stance_neither_moves_nor_yields() {
         .spawn_unit(
             world.entities[&ally].unit_type_id,
             BLUE,
-            SimVec2::new(anchored.x - SimScalar::from_num(6), anchored.y),
+            SimVec2::new(anchored.x - SimScalar::ONE, anchored.y),
         )
         .expect("invariant: a free spot");
     fly_onto(&mut world, ally, anchored);

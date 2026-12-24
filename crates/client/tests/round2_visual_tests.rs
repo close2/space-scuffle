@@ -385,7 +385,7 @@ struct FlipbookCoverage {
     /// Flipbooks in `assets/textures` that belong to no catalog archetype.
     non_catalog: BTreeSet<String>,
     /// Mode atlases, `<slug>-<mode>` (plan `2026-11-09-effect-visualization.md` WP13): the media
-    /// of one catalog mode of one catalog unit.
+    /// of one catalog mode, or of one load of a harvester, of one catalog unit.
     #[serde(default)]
     mode_atlases: BTreeSet<String>,
 }
@@ -421,8 +421,9 @@ fn test_flipbook_textures_512_invariants() {
         assert!(
             unit.modes
                 .iter()
-                .any(|candidate| candidate.mode_name == mode),
-            "mode atlas {name} names no catalog mode of {slug}"
+                .any(|candidate| candidate.mode_name == mode)
+                || asset_baker::mode_media::load_stances(unit).any(|(_, word)| word == mode),
+            "mode atlas {name} names no catalog mode or load of {slug}"
         );
         assert!(
             coverage.catalog_units.contains(slug),
@@ -705,6 +706,7 @@ fn test_ground_unit_altitude_never_spawns_air_tether() -> Result<(), Box<dyn std
                     housed: false,
                     mode_zone: None,
                     cliff_jump: None,
+                    carried: None,
                 };
 
                 let parent = commands.spawn(Transform::default()).id();

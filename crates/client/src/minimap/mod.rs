@@ -74,7 +74,7 @@ use crate::player_presentation::PlayerPalette;
 use crate::runtime_battle::MapPresentation;
 use crate::terrain::{TerrainFieldImages, TerrainMaterial, TerrainMaterialHandle, TerrainState};
 use layout::MinimapLayout;
-use sim_core::SimWorld;
+use sim_core::{economy::TaskEventKind, SimWorld};
 use sim_types::{EntityId, PlayerId};
 use style::{FogDarkening, MinimapStyle, MinimapStyleStatus};
 
@@ -814,7 +814,7 @@ pub fn collect_alerts(
         }
     }
     if let (Some(style), Some(viewer)) = (style, viewer) {
-        record_dropped_builds(&inputs.session, &mut log, (style, viewer), tick);
+        record_given_up_tasks(&inputs.session, &mut log, (style, viewer), tick);
     }
     if let Some(style) = style {
         log.prune(style, tick);
@@ -822,8 +822,9 @@ pub fn collect_alerts(
 }
 
 /// Marks on the minimap the site of each building order of `viewer`'s that the frame's ticks
-/// ended without a building. The feed says why.
-fn record_dropped_builds(
+/// ended without a building, and where a unit that could not get to another task now stands. The
+/// feed says why.
+fn record_given_up_tasks(
     session: &BattleSession,
     log: &mut alerts::AlertLog,
     (style, viewer): (&MinimapStyle, PlayerId),
@@ -834,6 +835,11 @@ fn record_dropped_builds(
     };
     for event in session.task_events.iter().filter(|e| e.owner == viewer) {
         let Some(site) = event.build else {
+            let gave_up = matches!(event.kind, TaskEventKind::Unreachable(_));
+            if let Some(unit) = world.entities.get(&event.entity).filter(|_| gave_up) {
+                let at = Vec2::new(unit.position.x.to_f32(), unit.position.y.to_f32());
+                log.record_task_given_up(&style.alerts, at, tick);
+            }
             continue;
         };
         let centre = world

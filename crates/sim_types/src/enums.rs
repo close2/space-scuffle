@@ -87,7 +87,7 @@ impl AnimState {
 }
 
 /// Type of natural resource node, and of the cargo a harvester takes from one.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum ResourceKind {
     /// Standard mineral crystal cluster.
     Mineral,

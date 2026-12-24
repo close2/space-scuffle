@@ -28,6 +28,7 @@ use sim_types::{
 
 use super::catalog::CommandCatalog;
 use super::feed::BattleFeed;
+use super::held_back::write_held_back;
 use super::idle_workers::IdleWorkers;
 use crate::battle_input::command_mode::orders_open;
 use crate::battle_pipeline::clock::SIM_TICK_PERIOD;
@@ -135,6 +136,9 @@ pub struct FocusedUnit {
     /// (plan `2026-12-15-hellbat-archon-battlecruiser` §10): the Singularity Cannon's prep, on
     /// the same bar.
     pub prep: Option<f32>,
+    /// Whether it is one of the viewer's structures standing without power, whose bars stand
+    /// still.
+    pub unpowered: bool,
 }
 
 /// The morph a focused structure or unit is making: what it becomes and how far it has come.
@@ -204,6 +208,14 @@ pub struct HudModel {
     pub cargo_line: String,
     /// The numbers `cargo_line` was written for.
     shown_cargo: Option<CargoLineFacts>,
+    /// The viewer's structures standing without power, by ID ([`held_back`](super::held_back)).
+    pub unpowered: Vec<EntityId>,
+    /// The viewer's units still warping in, by ID.
+    pub arriving: Vec<EntityId>,
+    /// Cached "No power" line of the selection, empty while every selected structure has power.
+    pub power_line: String,
+    /// The selected without power, and selected in all, that `power_line` was written for.
+    shown_power: (usize, usize),
     generation: Option<SessionGeneration>,
     /// Viewer and tick `view` was written for.
     written: Option<(PlayerId, u32)>,
@@ -274,6 +286,9 @@ impl HudModel {
             buffer!("hud.morph_line", self.morph_line),
             buffer!("hud.larva_line", self.larva_line),
             buffer!("hud.cargo_line", self.cargo_line),
+            buffer!("hud.power_line", self.power_line),
+            buffer!("hud.unpowered", self.unpowered),
+            buffer!("hud.arriving", self.arriving),
             buffer!("hud.view.visibility", view.visibility),
             buffer!("hud.view.queues", view.queues),
             buffer!("hud.view.jobs", view.jobs),
@@ -386,6 +401,7 @@ impl HudModel {
                 stance_cannot_move: world.is_some_and(|world| stance_anchored(world, *id)),
             })
         }));
+        self.rewrite_power_line();
         self.selected_types.clear();
         let view = &self.view;
         self.selected_types.extend(
@@ -429,6 +445,38 @@ impl HudModel {
             self.group_count += 1;
             start += run;
         }
+    }
+
+    /// Whether `id` is one of the viewer's structures standing without power.
+    #[must_use]
+    pub fn is_unpowered(&self, id: EntityId) -> bool {
+        self.unpowered.binary_search(&id).is_ok()
+    }
+
+    /// Whether `id` is one of the viewer's units still warping in.
+    #[must_use]
+    pub fn is_arriving(&self, id: EntityId) -> bool {
+        self.arriving.binary_search(&id).is_ok()
+    }
+
+    /// Rewrites `power_line` when the selected without power, or the selected in all, changed.
+    fn rewrite_power_line(&mut self) {
+        let lost = self
+            .facts
+            .iter()
+            .filter(|fact| self.is_unpowered(fact.id))
+            .count();
+        let shown = (lost, self.facts.len());
+        if shown == self.shown_power {
+            return;
+        }
+        self.shown_power = shown;
+        self.power_line.clear();
+        let _ = match shown {
+            (0, _) => Ok(()),
+            (_, 1) => write!(self.power_line, "No power"),
+            (lost, all) => write!(self.power_line, "No power: {lost} of {all} selected"),
+        };
     }
 
     /// Points `focus` at the single selected or inspected unit, from `bubbles`.
@@ -482,6 +530,7 @@ impl HudModel {
                 })
                 .flatten();
             Some(FocusedUnit {
+                unpowered: !foreign && self.is_unpowered(id),
                 unit_type: bubble.unit_type,
                 health: bubble.hp_ratio,
                 shield: (shielded && !foreign).then_some(bubble.shield_ratio),
@@ -817,6 +866,13 @@ pub fn refresh_hud_model(
     let tick_changed = model.written != written;
     if tick_changed {
         world.write_player_view(viewer, &mut model.view);
+        write_held_back(
+            world,
+            viewer,
+            &mut model.view,
+            &mut model.unpowered,
+            &mut model.arriving,
+        );
         crate::raised::lift_attack_snapshots(
             &mut model.view.attack_snapshots,
             session.raised_looks(),
@@ -877,6 +933,7 @@ mod tests {
             cargo: None,
             forming: None,
             prep: None,
+            unpowered: false,
         }
     }
 

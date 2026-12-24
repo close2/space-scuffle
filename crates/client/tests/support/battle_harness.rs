@@ -1019,3 +1019,118 @@ pub fn root_with_catalog_files(files: &[(&str, String)]) -> tempfile::TempDir {
     }
     directory
 }
+
+/// A power source with structures in its field, spawned by [`PoweredBase::spawn`].
+pub struct PoweredBase {
+    owner: PlayerId,
+    /// The power source.
+    pub source: EntityId,
+    source_type: UnitTypeId,
+    cell: (u32, u32),
+    /// The structures that draw on the source, in the order asked for.
+    pub structures: Vec<EntityId>,
+}
+
+impl PoweredBase {
+    /// Spawns a completed power source of `owner` some cells from `near`, and in its field one
+    /// completed structure per slug of `slugs`, each of which needs power.
+    pub fn spawn(harness: &mut Harness, owner: PlayerId, near: EntityId, slugs: &[&str]) -> Self {
+        let origin = harness.simulated_position(near);
+        let world = harness.world_mut();
+        let types: Vec<UnitTypeId> = slugs
+            .iter()
+            .map(|slug| {
+                world
+                    .catalog
+                    .id_by_slug(slug)
+                    .unwrap_or_else(|| panic!("the catalog ships no {slug}"))
+            })
+            .collect();
+        let network = world
+            .catalog
+            .get(types[0])
+            .expect("invariant: the identity came from this catalog")
+            .capabilities
+            .power_user
+            .as_ref()
+            .expect("the structure draws power")
+            .network;
+        let source_type = world
+            .catalog
+            .archetypes()
+            .find(|arch| {
+                arch.capabilities
+                    .power_sources
+                    .iter()
+                    .any(|source| source.network == network && !source.only_while_morphing)
+            })
+            .expect("the catalog has a power source")
+            .unit_type_id;
+        let (cx, cy) = world
+            .map
+            .world_to_cell(sim_position(origin))
+            .expect("on the map");
+        let ring = (8_i64..24).flat_map(|r| {
+            [
+                (r, 0),
+                (0, r),
+                (-r, 0),
+                (0, -r),
+                (r, r),
+                (-r, -r),
+                (r, -r),
+                (-r, r),
+            ]
+        });
+        for (dx, dy) in ring {
+            let x = u32::try_from(i64::from(cx) + dx);
+            let y = u32::try_from(i64::from(cy) + dy);
+            let (Ok(x), Ok(y)) = (x, y) else {
+                continue;
+            };
+            let Ok(source) = world.spawn_structure(source_type, owner, x, y) else {
+                continue;
+            };
+            let mut structures = Vec::new();
+            for &unit_type in &types {
+                // Within these offsets the source's 6.5 radius covers the structure's centre.
+                let found = (-4_i64..=3)
+                    .flat_map(|oy| (-4_i64..=3).map(move |ox| (ox, oy)))
+                    .find_map(|(ox, oy)| {
+                        let x = u32::try_from(i64::from(x) + ox).ok()?;
+                        let y = u32::try_from(i64::from(y) + oy).ok()?;
+                        world.spawn_structure(unit_type, owner, x, y).ok()
+                    });
+                structures.extend(found);
+            }
+            if structures.len() == types.len() {
+                return Self {
+                    owner,
+                    source,
+                    source_type,
+                    cell: (x, y),
+                    structures,
+                };
+            }
+            for id in structures.into_iter().chain([source]) {
+                let spawned = world.entities.get_mut(&id);
+                spawned.expect("invariant: spawned above").hp = SimScalar::ZERO;
+            }
+        }
+        panic!("no room for a powered base near {origin}");
+    }
+
+    /// Destroys the source. The structures lose power on the second tick from here.
+    pub fn cut(&self, harness: &mut Harness) {
+        let source = harness.world_mut().entities.get_mut(&self.source);
+        source.expect("the source stands").hp = SimScalar::ZERO;
+    }
+
+    /// Spawns the source anew where it stood.
+    pub fn restore(&mut self, harness: &mut Harness) {
+        self.source = harness
+            .world_mut()
+            .spawn_structure(self.source_type, self.owner, self.cell.0, self.cell.1)
+            .expect("the dead source's cells are free");
+    }
+}

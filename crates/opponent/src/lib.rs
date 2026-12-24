@@ -44,6 +44,7 @@ mod script;
 mod search;
 mod sight;
 mod spells;
+mod surrender;
 mod turn;
 mod wave;
 
@@ -55,5 +56,5 @@ pub use library::{
 };
 pub use script::{
     ArmyFirst, AttackPlan, CastingPlan, ExpansionPlan, Goal, MilitiaPlan, OpponentScript, Recipe,
-    ScriptGoal, ScriptShare, Share, Strategy, Subject, SCRIPT_FORMAT_VERSION,
+    ScriptGoal, ScriptShare, Share, Strategy, Subject, SurrenderPlan, SCRIPT_FORMAT_VERSION,
 };
