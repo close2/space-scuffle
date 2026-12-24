@@ -308,6 +308,8 @@ pub enum GameCommandReceipt {
         /// Gas returned.
         gas: u32,
     },
+    /// The player gave the match up and is out of it.
+    Surrendered,
 }
 
 /// Result of one command, correlated to its position in the tick bundle.

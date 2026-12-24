@@ -148,7 +148,8 @@ pub fn intent_of(world: &SimWorld, id: EntityId) -> Result<Intent, MovementMathE
             | UnitOrder::WarpIn { .. }
             | UnitOrder::SetAutocast { .. }
             | UnitOrder::CancelChannel
-            | UnitOrder::Merge { .. },
+            | UnitOrder::Merge { .. }
+            | UnitOrder::Surrender,
         ) => Intent::Stand,
         Some(UnitOrder::HoldPosition) => Intent::Hold,
         Some(UnitOrder::Move { target }) => Intent::Travel {

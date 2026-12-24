@@ -12,7 +12,8 @@
 //! - [`BattleSession::notices`] carrying a simulation refusal or a refund;
 //! - [`BattleSession::task_events`], how each of the viewer's unit tasks ended;
 //! - [`BattleSession::channel_ends`], why each of the viewer's spell channels was broken (plan
-//!   `2026-12-08-control-spells` §5).
+//!   `2026-12-08-control-spells` §5);
+//! - [`BattleSession::surrenders`], that another player gave the match up.
 //!
 //! The wording comes from [`status`], so the feed and the inspector say the same thing.
 //!
@@ -28,7 +29,7 @@
 //!   not flood the feed.
 //! - A refusal that says what a live one says, its numbers aside, replaces it.
 //! - A task report equal to the newest line renews that line.
-//! - Nothing of another player reaches a line.
+//! - Nothing of another player reaches a line, but that they gave up, which everyone is told.
 //! - Accepted orders are not reported: a working order needs no message.
 
 use bevy::prelude::*;
@@ -322,6 +323,10 @@ impl BattleFeed {
                 capitalize(line);
             }
         }
+        for _ in session.surrenders.iter().filter(|&&who| who != viewer) {
+            self.begin_line(FeedTone::Milestone, now)
+                .push_str("The opponent gives up");
+        }
     }
 }
 
@@ -361,7 +366,9 @@ fn outcome_tone(outcome: &AdmissionOutcome) -> Option<FeedTone> {
         AdmissionOutcome::Production(outcome) => outcome.result.is_err(),
         AdmissionOutcome::Game(outcome) => match outcome.result {
             Err(_) => true,
-            Ok(GameCommandReceipt::Refunded { .. }) => return Some(FeedTone::Notice),
+            Ok(GameCommandReceipt::Refunded { .. } | GameCommandReceipt::Surrendered) => {
+                return Some(FeedTone::Notice);
+            }
             Ok(GameCommandReceipt::Accepted { .. }) => false,
         },
     };
@@ -403,6 +410,8 @@ pub fn collect_battle_feed(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::battle_pipeline::commands::SessionGeneration;
+    use crate::battle_pipeline::session::CommittedBattleMetadata;
 
     fn texts(feed: &BattleFeed) -> Vec<&str> {
         feed.lines().map(|line| line.text.as_str()).collect()
@@ -537,6 +546,28 @@ mod tests {
         let mut empty = String::new();
         capitalize(&mut empty);
         assert_eq!(empty, "");
+    }
+
+    #[test]
+    fn an_opponent_who_gives_up_is_told_once_and_the_viewer_is_not_told_of_themself(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let mut world = sim_fixtures::default_battle_sandbox()?;
+        let mut session = BattleSession::prepare(
+            SessionGeneration::FIRST,
+            &mut world,
+            CommittedBattleMetadata::default(),
+        )?;
+        let (viewer, other) = (PlayerId(0), PlayerId(1));
+        session.surrenders = vec![other, viewer];
+        // The feed last read another tick than the session's, which was never published here.
+        let mut feed = BattleFeed {
+            seen_tick: Some(9),
+            ..BattleFeed::default()
+        };
+        feed.ingest(&session, viewer, 1.0);
+        feed.ingest(&session, viewer, 1.1);
+        assert_eq!(texts(&feed), ["The opponent gives up"]);
+        Ok(())
     }
 
     #[test]

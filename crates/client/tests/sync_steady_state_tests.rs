@@ -697,8 +697,10 @@ fn queue_jobs_at_town_hall(harness: &mut Harness) -> EntityId {
 /// C-5 says a unit may only touch its material when it turns. The uniform also carries the
 /// flipbook lanes, the action, the bars and the hit flashes, which change on a tick without a
 /// turn, so the rule this file holds the sync to is the general one: no modification unless the
-/// shader would read a different value. The packing is the production [`battle_uniform`], from
-/// the presented record and the bubble's [`FlipbookPhase`] on that frame, and
+/// shader would read a different value or sample a different atlas (a harvester hands over its
+/// load and shows its default atlas again). The packing is the production [`battle_uniform`], from
+/// the presented record, the bubble's [`FlipbookPhase`] on that frame and the atlas that phase
+/// shows ([`FlipbookRegistry::shown_atlas`]), and
 /// [`BubbleUniformGpu::renders_same_as`] ignores the one lane the shader never reads (position).
 /// Ownership and selection do not change within a window, so one fixed style stands for every
 /// owner.
@@ -714,16 +716,12 @@ fn redrawn(before: &Presented, after: &Presented, registry: &FlipbookRegistry) -
             .get(&bubble.entity_id)
             .copied()
             .expect("every presented record has a live bubble");
-        battle_uniform(
-            registry.get_meta(bubble.unit_type),
-            bubble,
-            style,
-            presented.snapshot.tick,
-            phase,
-        )
-        .expect("the shipped media is playable")
+        let (meta, texture) = registry.shown_atlas(bubble.unit_type, phase.stance);
+        let uniform = battle_uniform(meta, bubble, style, presented.snapshot.tick, phase)
+            .expect("the shipped media is playable");
+        (uniform, texture)
     };
-    let drawn: BTreeMap<EntityId, BubbleUniformGpu> = before
+    let drawn: BTreeMap<EntityId, (BubbleUniformGpu, Option<Handle<Image>>)> = before
         .snapshot
         .bubbles
         .iter()
@@ -736,7 +734,10 @@ fn redrawn(before: &Presented, after: &Presented, registry: &FlipbookRegistry) -
         .filter(|bubble| {
             drawn
                 .get(&bubble.entity_id)
-                .is_some_and(|uniform| !uniform.renders_same_as(&pack(after, bubble)))
+                .is_some_and(|(uniform, atlas)| {
+                    let (now, shown) = pack(after, bubble);
+                    !uniform.renders_same_as(&now) || *atlas != shown
+                })
         })
         .count() as u64
 }
