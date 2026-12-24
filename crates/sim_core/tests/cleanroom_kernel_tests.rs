@@ -6,8 +6,10 @@
 //! - T-F1 (property): on generated neighbour sets, including bodies straight behind and exactly
 //!   beside the unit, the union of blocked arcs connected to the desired direction has the same
 //!   edges as an `f64` reference built with `atan2`/`asin`, within 2^-20 rad, except on near-ties
-//!   (a perturbation of the join tolerance or of direction 0 by 1e-7 changes the float choice),
-//!   where any perturbed choice is accepted;
+//!   (a perturbation of the join tolerance, of direction 0 or of the frame's heading by 1e-7
+//!   changes the float choice), where any perturbed choice is accepted. The heading matters for
+//!   an arc end exactly straight behind: rounding decides whether the arc is split at the wrap,
+//!   and the two pieces join other arcs differently from the whole (the union stops at ±180°);
 //! - T-F2 (property): the rounding helpers obey their stated rules for every sign combination;
 //! - pinned outputs: one steering scene and one place ring give fixed raw values, so a change of
 //!   any kernel's rounding shows here.
@@ -216,16 +218,20 @@ fn run_t_f1(dx: i32, dy: i32, neighbours: &[Neighbour], required: u8) -> Result<
     }
     let fixed = merge_connected_to_zero(&mut arcs, PseudoAngle::from_raw(JOIN_RAW), required);
     let heading = to_f64(desired.y).atan2(to_f64(desired.x));
-    let reference = float_arcs(heading, &bodies);
     #[expect(
         clippy::cast_precision_loss,
         reason = "the join constant is below 2^27"
     )]
     let join = JOIN_RAW as f64 / 4_294_967_296.0;
+    // The exact reference first, then the perturbed ones. Turning the frame decides on which
+    // side of ±180° an arc end that lies on the wrap falls, and so whether the arc is split.
     let mut variants = Vec::new();
-    for dj in [0.0, -TIE_EPSILON, TIE_EPSILON] {
-        for dz in [0.0, -TIE_EPSILON, TIE_EPSILON] {
-            variants.push(float_merge(&reference, join + dj, dz, required));
+    for dh in [0.0, -TIE_EPSILON, TIE_EPSILON] {
+        let reference = float_arcs(heading + dh, &bodies);
+        for dj in [0.0, -TIE_EPSILON, TIE_EPSILON] {
+            for dz in [0.0, -TIE_EPSILON, TIE_EPSILON] {
+                variants.push(float_merge(&reference, join + dj, dz, required));
+            }
         }
     }
     let exact = variants[0];
@@ -335,6 +341,50 @@ fn t_f1_hand_cases_ahead_behind_and_beside() -> Result<(), CleanroomMathError> {
     ];
     for (dx, dy, neighbours) in cases {
         run_t_f1(dx, dy, neighbours, 0).map_err(|_| CleanroomMathError::Overflow)?;
+    }
+    Ok(())
+}
+
+/// The case that failed on 2026-12-24: the unit is inside the blocking radius of a body exactly
+/// beside it, so that body's half-plane arc starts exactly straight behind. The kernel splits
+/// it into `[−2, 0]` and the zero-width piece `[2, 2]`, and the other body's arc, which ends
+/// within the join tolerance of straight behind, joins that piece: every direction is blocked
+/// and both edges are the backward vector. The float reference's rounding left the arc whole,
+/// one ulp short of the wrap, which only a perturbed heading reveals as a tie.
+#[test]
+fn t_f1_arc_end_exactly_behind_joins_across_the_tolerance() -> Result<(), CleanroomMathError> {
+    let (dx, dy) = (184, -72);
+    let neighbours = [
+        (Place::General(100, 241), 261, 4u8),
+        (Place::Beside(-1), 198, 4u8),
+    ];
+    let frame = Frame::new(SimVec2::new(w(dx), w(dy)), 0);
+    let mut arcs = Vec::new();
+    for (id, (place, r, flags)) in (0u32..).zip(&neighbours) {
+        push_blocked_arc(
+            &mut arcs,
+            &frame,
+            offset_of(place, dx, dy),
+            w(*r),
+            id,
+            *flags,
+        )?;
+    }
+    assert_eq!(arcs.len(), 3, "the half-plane arc splits at the wrap");
+    let merged = merge_connected_to_zero(&mut arcs, PseudoAngle::from_raw(JOIN_RAW), 0);
+    let back = -frame.forward();
+    assert_eq!(
+        merged,
+        Some(MergedArc {
+            lo: PseudoAngle::BEHIND_FROM_RIGHT,
+            hi: PseudoAngle::BEHIND,
+            lo_edge: back,
+            hi_edge: back,
+            flags: 4,
+        })
+    );
+    for required in [0, 4] {
+        run_t_f1(dx, dy, &neighbours, required).map_err(|_| CleanroomMathError::Overflow)?;
     }
     Ok(())
 }
