@@ -143,6 +143,14 @@ fn a_broken_script_is_refused_by_the_field_at_fault() -> TestResult {
         OpponentError::OutOfRange("casting.area_worth")
     ));
     assert!(matches!(
+        refusal(&|script| {
+            if let Some(plan) = &mut script.surrender {
+                plan.outmatched_percent = 99;
+            }
+        })?,
+        OpponentError::OutOfRange("surrender.outmatched_percent")
+    ));
+    assert!(matches!(
         refusal(&|script| script.goals[0].have = "no_such_thing".to_owned())?,
         OpponentError::UnknownIdentity { role: "goal", .. }
     ));

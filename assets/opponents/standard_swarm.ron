@@ -71,4 +71,14 @@
         defend_radius: 14,
         stray_hunters: 2,
     ),
+    // Without a hall at the start, at most 4 supply of army and 24 in all (workers and what the
+    // minerals would buy included), against more than twice that seen in the last two minutes, all
+    // this for 20 seconds.
+    surrender: Some((
+        army: 4,
+        left: 24,
+        outmatched_percent: 200,
+        memory_ticks: 3000,
+        lasting_ticks: 500,
+    )),
 )

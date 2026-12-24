@@ -593,6 +593,7 @@ pub fn write_outcome(output: &mut String, outcome: &AdmissionOutcome) {
             Ok(GameCommandReceipt::Refunded { minerals, gas }) => {
                 let _ = write!(output, "Cancelled: refunded {minerals} minerals, {gas} gas");
             }
+            Ok(GameCommandReceipt::Surrendered) => output.push_str("You give up"),
             Err(error) => {
                 output.push_str("Order rejected: ");
                 write_game_reason(output, error);

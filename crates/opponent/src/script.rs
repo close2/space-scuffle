@@ -72,6 +72,9 @@ pub struct OpponentScript {
     /// When the army uses its abilities; never when left out.
     #[serde(default)]
     pub casting: Option<CastingPlan>,
+    /// When to give the match up; never when left out.
+    #[serde(default)]
+    pub surrender: Option<SurrenderPlan>,
 }
 
 /// A pause in the growth of the economy, for a player whose workers and fighters come from the same
@@ -205,6 +208,38 @@ impl CastingPlan {
     }
 }
 
+/// When a match is lost: the start base has no hall, and the rest has held for a while. Prefer too
+/// late over too early; nobody minds an opponent that fights on a little.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SurrenderPlan {
+    /// The most army supply standing, whole units. A player who lost its base in a trade of bases
+    /// can still win with its army.
+    pub army: u32,
+    /// The most supply left, whole units: units of every kind, those in the making and what the
+    /// minerals would buy.
+    pub left: u32,
+    /// How much stronger the armed enemies seen together must have been than that, in per cent of
+    /// it; at least 100.
+    pub outmatched_percent: u32,
+    /// Ticks for which enemies that went out of sight are reckoned with.
+    pub memory_ticks: u32,
+    /// Ticks for which all this must have held without a break.
+    pub lasting_ticks: u32,
+}
+
+impl SurrenderPlan {
+    /// [`Self::army`] as supply.
+    pub(crate) fn army(&self) -> Supply {
+        Supply::checked_whole(self.army).unwrap_or(Supply::MAX)
+    }
+
+    /// [`Self::left`] as supply.
+    pub(crate) fn left(&self) -> Supply {
+        Supply::checked_whole(self.left).unwrap_or(Supply::MAX)
+    }
+}
+
 const fn one() -> u32 {
     1
 }
@@ -313,6 +348,8 @@ pub struct Strategy {
     pub stage_distance: SimScalar,
     /// When the army uses its abilities.
     pub casting: Option<CastingPlan>,
+    /// When to give the match up.
+    pub surrender: Option<SurrenderPlan>,
 }
 
 impl OpponentScript {
@@ -383,6 +420,7 @@ impl OpponentScript {
             defend_radius: cells("attack.defend_radius", self.attack.defend_radius)?,
             stage_distance: cells("attack.stage_distance", self.attack.stage_distance)?,
             casting: self.casting,
+            surrender: self.surrender,
         })
     }
 
@@ -425,6 +463,11 @@ impl OpponentScript {
             (
                 "casting.area_worth",
                 self.casting.is_none_or(|plan| plan.area_worth > 0),
+            ),
+            (
+                "surrender.outmatched_percent",
+                self.surrender
+                    .is_none_or(|plan| plan.outmatched_percent >= 100),
             ),
         ];
         fields

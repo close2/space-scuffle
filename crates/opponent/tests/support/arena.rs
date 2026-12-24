@@ -21,7 +21,9 @@ use sim_core::scenario::{
 };
 use sim_core::{SimWorld, SimulationDiagnostic};
 use sim_map::{MapDocument, MapFile};
-use sim_types::{MatchResult, PlayerCommand, PlayerId, RenderSnapshot, Tick, TickBundle};
+use sim_types::{
+    MatchResult, PlayerCommand, PlayerId, RenderSnapshot, Tick, TickBundle, UnitOrder,
+};
 use std::error::Error;
 use std::path::PathBuf;
 
@@ -188,6 +190,20 @@ impl Arena {
     /// Adds `commands` behind those decided for the coming tick.
     pub fn add(&mut self, commands: impl IntoIterator<Item = PlayerCommand>) {
         self.bundle.commands.extend(commands);
+    }
+
+    /// Takes the surrenders out of the commands decided for the coming tick, and says whose they
+    /// were.
+    pub fn withdraw_surrenders(&mut self) -> Vec<PlayerId> {
+        let mut quitters = Vec::new();
+        self.bundle.commands.retain(|command| {
+            let gives_up = command.order == UnitOrder::Surrender;
+            if gives_up {
+                quitters.push(command.player_id);
+            }
+            !gives_up
+        });
+        quitters
     }
 
     /// The commands decided for the coming tick.

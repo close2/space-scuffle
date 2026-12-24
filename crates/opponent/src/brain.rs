@@ -8,7 +8,7 @@
 //! Whoever steps the world calls [`Opponent::decide`] before every tick and puts the commands
 //! into that tick's bundle, beside those of the other players. Order of a decision: trouble at
 //! home and the workers that fight it, supply and workers, then the script's goals, then the army's training, then who gathers, then the army's
-//! abilities and its movement.
+//! abilities and its movement, and at the end whether to give up.
 //!
 //! # Invariants
 //! - The same worlds, script and seed give the same commands. The world is only read, through
@@ -24,11 +24,12 @@ use crate::ground::Ground;
 use crate::militia::Militia;
 use crate::script::Strategy;
 use crate::sight::{Sight, SightBuffers};
+use crate::surrender::Resolve;
 use crate::turn::Turn;
 use rand::SeedableRng;
 use rand_chacha::ChaCha8Rng;
 use sim_core::SimWorld;
-use sim_types::{PlayerCommand, PlayerId, SimVec2};
+use sim_types::{PlayerCommand, PlayerId, SimVec2, UnitOrder};
 
 /// Keeps the opponent's draws apart from the simulation's, which starts from the same seed.
 const SEED_DOMAIN: u64 = 0x6f70_706f_6e65_6e74;
@@ -49,6 +50,7 @@ pub struct Opponent {
     casting: Casting,
     /// Whether the extractor crews mine minerals because the bank holds enough gas.
     gas_rests: bool,
+    resolve: Resolve,
     sight: SightBuffers,
 }
 
@@ -80,6 +82,7 @@ impl Opponent {
             army,
             casting: Casting::default(),
             gas_rests: false,
+            resolve: Resolve::default(),
             sight: SightBuffers::default(),
         }
     }
@@ -140,5 +143,18 @@ impl Opponent {
             last_stand,
             &mut self.rng,
         );
+        // Last, since nothing is admitted after it.
+        let plan = self.strategy.surrender.as_ref();
+        if plan.is_some_and(|plan| {
+            self.resolve
+                .is_broken(turn.sight, &self.ground, plan, self.home)
+        }) {
+            commands.push(PlayerCommand {
+                player_id: self.player,
+                entities: Vec::new(),
+                order: UnitOrder::Surrender,
+                queue: false,
+            });
+        }
     }
 }
