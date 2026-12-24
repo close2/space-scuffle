@@ -71,6 +71,8 @@ pub struct ParticlePool {
     seed: Vec<u32>,
     /// Height each particle started at: it lands when it falls back to it.
     ground: Vec<f32>,
+    /// Terrain height each particle's burst was placed over, world units.
+    built_on: Vec<f32>,
     /// Clip window of each particle.
     clip: Vec<LineClip>,
     /// Whether each particle's clip window is its effect's cut at the viewer's sight (fog plan
@@ -105,6 +107,8 @@ pub struct ParticleView {
     pub fog_clip: bool,
     /// Frontal sector it is drawn within, if its effect has one (B-257).
     pub sector: Option<Sector>,
+    /// Terrain height its burst was placed over, world units ([`super::ground`]).
+    pub built_on: f32,
 }
 
 /// Where and how a burst spawns.
@@ -132,6 +136,8 @@ pub struct Burst {
     /// every other card of the effect, so one that strays past the edge thins out); `None` for
     /// none.
     pub sector: Option<Sector>,
+    /// Terrain height the burst is placed over, world units ([`super::ground`]).
+    pub built_on: f32,
 }
 
 /// The angle a draw `u` in `[0, 1)` stands for: spread over `opening`, or over the whole turn
@@ -154,6 +160,7 @@ impl ParticlePool {
             emitter: Vec::with_capacity(capacity),
             seed: Vec::with_capacity(capacity),
             ground: Vec::with_capacity(capacity),
+            built_on: Vec::with_capacity(capacity),
             clip: Vec::with_capacity(capacity),
             fog_clip: Vec::with_capacity(capacity),
             sector: Vec::with_capacity(capacity),
@@ -215,6 +222,7 @@ impl ParticlePool {
             self.emitter.push(burst.emitter);
             self.seed.push(hash3(burst.seed, index, 8));
             self.ground.push(burst.origin.y + offset.y);
+            self.built_on.push(burst.built_on);
             self.clip.push(burst.clip);
             self.fog_clip.push(burst.fog_clip);
             self.sector.push(burst.sector);
@@ -277,6 +285,7 @@ impl ParticlePool {
         self.emitter.clear();
         self.seed.clear();
         self.ground.clear();
+        self.built_on.clear();
         self.clip.clear();
         self.fog_clip.clear();
         self.sector.clear();
@@ -293,6 +302,7 @@ impl ParticlePool {
         self.emitter.swap_remove(index);
         self.seed.swap_remove(index);
         self.ground.swap_remove(index);
+        self.built_on.swap_remove(index);
         self.clip.swap_remove(index);
         self.fog_clip.swap_remove(index);
         self.sector.swap_remove(index);
@@ -310,6 +320,7 @@ impl ParticlePool {
             clip: self.clip[index],
             fog_clip: self.fog_clip[index],
             sector: self.sector[index],
+            built_on: self.built_on[index],
         })
     }
 }
@@ -361,6 +372,7 @@ mod tests {
             fog_clip: false,
             opening: None,
             sector: None,
+            built_on: 0.0,
         }
     }
 

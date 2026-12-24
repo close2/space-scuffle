@@ -125,6 +125,7 @@ fn a_style_edit_changes_every_prompt_without_a_rebuild() {
                 since: "2026-12-03".to_string(),
                 text: "Flat watercolour look.".to_string(),
                 negative_terms: None,
+                state_texts: std::collections::BTreeMap::new(),
             },
         )]),
     )

@@ -32,7 +32,8 @@ use bevy::prelude::*;
 use sim_types::{EntityId, PlayerCommand, PlayerId, UnitOrder};
 
 use super::card::{
-    derive_card, hangar_cancel_recipient, hatch_recipient, CardAction, CardPage, CommandCard,
+    derive_card, hangar_cancel_recipient, hatch_recipient, CardAction, CardLock, CardPage,
+    CommandCard,
 };
 use super::catalog::ArchetypeCommands;
 use super::model::HudModel;
@@ -40,6 +41,7 @@ use crate::battle_input::command_mode::CommandMode;
 use crate::battle_input::controls_open;
 use crate::battle_pipeline::commands::{BattleCommandQueue, CastOrder, SubmissionError};
 use crate::battle_pipeline::session::BattleSession;
+use crate::battle_pipeline::status::GATE_RECHARGING_REASON;
 use crate::battle_selection::BattleSelection;
 use crate::input_bindings::{
     any_pressed, ALT_MODIFIERS, CANCEL_KEY, CONTROL_MODIFIERS, SHIFT_MODIFIERS,
@@ -292,10 +294,15 @@ fn press_key(key: KeyCode, queued: bool, ctx: &mut CardContext<'_>) {
         let action = slot.action.clone();
         apply_card_action(&action, queued, ctx);
     } else {
-        let reason = ctx.card.text[position].tooltip.clone();
-        ctx.session
-            .commands
-            .reject(&SubmissionError::CardLocked(reason));
+        // The first line is the reason; what follows describes the entry. A recharging gate's
+        // entry gives the simulation's sentence instead of its short one.
+        let tooltip = &ctx.card.text[position].tooltip;
+        let reason = match slot.lock {
+            Some(CardLock::Recharging) => GATE_RECHARGING_REASON,
+            _ => tooltip.lines().next().unwrap_or_default(),
+        };
+        let refusal = SubmissionError::CardLocked(reason.to_owned());
+        ctx.session.commands.reject(&refusal);
     }
 }
 

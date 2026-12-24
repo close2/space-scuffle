@@ -105,7 +105,8 @@ pub struct CleanroomRulesFile {
     pub retarget_period_ticks: u32,
     /// CR-§3.2 (prototype 0.5, shipped 2): it switches to an equal enemy that is out of reach too
     /// only when that one is at least this much nearer, thousandths of a world unit (edge
-    /// distance). An equal enemy in reach is taken at once. 0 to 65535.
+    /// distance). An equal enemy in reach that the tie-break puts first is taken at once. 0 to
+    /// 65535.
     pub retarget_margin_milli: u32,
     /// Owner answer Q0267 (2026-12-21): the most an idle flyer moves per tick while it spreads
     /// out to its `SeparationRadius` from its idle friends, thousandths of a world unit. 1 to
