@@ -141,6 +141,85 @@ fn no_battle_symbol_casts_a_shadow() {
     }
 }
 
+/// The ends, on the map plane, of the order-path lines the frame shows.
+fn order_lines(harness: &mut Harness) -> Vec<Vec2> {
+    let world = harness.app.world_mut();
+    world
+        .query::<(&OrderPathMarker, &Transform, &Visibility)>()
+        .iter(world)
+        .filter(|(marker, _, visibility)| {
+            matches!(marker, OrderPathMarker::Line(_)) && **visibility != Visibility::Hidden
+        })
+        // The unit plane's far end is at local x = 0.5.
+        .map(|(_, line, _)| line.transform_point(Vec3::new(0.5, 0.0, 0.0)).xz())
+        .collect()
+}
+
+/// Q0289: the order lines of a selected army must not cover its fight. Units that fight a target
+/// they found themselves draw none; the player's attack on that target draws one for the group.
+#[test]
+fn only_an_ordered_attack_draws_a_line_and_a_group_shares_it() {
+    let mut harness = Harness::boot_scenario(ClientMode::Skirmish, SKIRMISH_SCENARIO);
+    let worker = harness.local_army()[0];
+    let meeting = harness.open_ground(harness.simulated_position(worker), 8.0);
+    let world = harness.world_mut();
+    let soldier = world
+        .catalog
+        .archetypes()
+        .find(|unit| unit.slug == "pulse_bot")
+        .expect("the catalog has a soldier")
+        .unit_type_id;
+    let mut place = |owner, at: Vec2| {
+        let id = world
+            .spawn_unit(soldier, owner, sim_position(at))
+            .expect("open ground");
+        let unit = world.entities.get_mut(&id).expect("spawned");
+        // Nobody dies during the test.
+        unit.max_hp = SimScalar::from_num(10_000);
+        unit.hp = unit.max_hp;
+        id
+    };
+    let enemy = place(PlayerId(1), meeting);
+    let army = [-1.5, 0.0, 1.5].map(|x| place(LOCAL_PLAYER, meeting + Vec2::new(x, 3.0)));
+    harness.look_at(meeting);
+    harness
+        .app
+        .world_mut()
+        .resource_mut::<client::battle_selection::BattleSelection>()
+        .extend(army.iter().copied());
+    harness.resume();
+    let attacks = |harness: &Harness, wanted: AttackOrigin| {
+        army.iter().all(|id| {
+            matches!(
+                harness.world().entities[id].order_queue.front(),
+                Some(UnitOrder::AttackTarget { target, origin })
+                    if *target == enemy && *origin == wanted
+            )
+        })
+    };
+    let mut frames = 0;
+    while !attacks(&harness, AttackOrigin::Acquired) {
+        frames += 1;
+        assert!(frames < 200, "the army never found the enemy");
+        harness.step(1);
+    }
+    harness.step(3);
+    assert!(attacks(&harness, AttackOrigin::Acquired), "still fighting");
+    assert_eq!(order_lines(&mut harness), [], "nobody ordered this attack");
+
+    let at = harness.unit_on_screen(enemy);
+    harness.click(MouseButton::Right, at);
+    harness.step(5);
+    assert!(
+        attacks(&harness, AttackOrigin::Explicit),
+        "the click's order"
+    );
+    let lines = order_lines(&mut harness);
+    assert_eq!(lines.len(), 1, "one line for the group: {lines:?}");
+    let target = harness.simulated_position(enemy);
+    assert!(lines[0].distance(target) < 1.0, "{lines:?} to {target}");
+}
+
 #[test]
 fn a_click_on_nothing_clears_the_selection() {
     let mut harness = Harness::battle();
