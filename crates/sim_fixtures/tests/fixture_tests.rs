@@ -317,7 +317,9 @@ use std::path::PathBuf;
 /// of a flag, and a crowd comes to rest once.
 /// Re-pinned for checksum schema 107 (106 -> 107): whether a carrier waits for its passengers is
 /// hashed; behaviour unchanged.
-const DEFAULT_SANDBOX_CHECKSUM: u64 = 2_525_532_523_032_703_484;
+/// Re-pinned for checksum schema 108 (107 -> 108): whether a travel goal's spot is final is hashed,
+/// and a group sent from afar onto resting friends takes free places at their edge.
+const DEFAULT_SANDBOX_CHECKSUM: u64 = 12_565_587_878_876_443_357;
 
 fn shipped_catalog_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/catalog")
