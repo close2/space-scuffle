@@ -1068,6 +1068,18 @@ fn free_places(
 /// Fills every gap between `arcs` (the angles a centre may not take: middle and half width) with
 /// centres `spacing` apart, from the gap's first angle on.
 fn pack_gaps(arcs: &[(i32, i32)], spacing: i32, out: &mut Vec<SimAngle>) {
+    for (from, to) in open_spans(arcs) {
+        let mut c = from;
+        while c <= to {
+            out.push(SimAngle::from_raw(wrap(c)));
+            c += spacing;
+        }
+    }
+}
+
+/// The gaps between `arcs` (the angles a centre may not take: middle and half width), each as its
+/// first and its last angle, which may lie past the turn; none when nothing is blocked.
+pub(super) fn open_spans(arcs: &[(i32, i32)]) -> Vec<(i32, i32)> {
     const TURN: i32 = 65_536;
     let mut blocked: Vec<(i32, i32)> = arcs
         .iter()
@@ -1077,23 +1089,21 @@ fn pack_gaps(arcs: &[(i32, i32)], spacing: i32, out: &mut Vec<SimAngle>) {
         })
         .collect();
     blocked.sort_unstable();
+    let mut spans = Vec::new();
     let (Some(&(first, _)), Some(last)) = (blocked.first(), blocked.iter().map(|b| b.1).max())
     else {
-        return;
+        return spans;
     };
     // An arc that runs past the full turn covers the turn's beginning too.
     let mut covered = last - TURN;
     let ends = std::iter::once((first + TURN, first + TURN));
     for (from, to) in blocked.into_iter().chain(ends) {
-        if from > first {
-            let mut c = covered + 1;
-            while c < from {
-                out.push(SimAngle::from_raw(wrap(c)));
-                c += spacing;
-            }
+        if from > first && covered + 1 < from {
+            spans.push((covered + 1, from - 1));
         }
         covered = covered.max(to);
     }
+    spans
 }
 
 /// Adds the arcs of the ring on which terrain or a hard body not attacking `target` leaves no

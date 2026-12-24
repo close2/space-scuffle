@@ -189,7 +189,8 @@ route fields asked for on the same tick is built first. The layers, in order:
 3. **Steering** (`steer.rs`): the unit walks round the neighbours in its way on a side it keeps, waits when boxed in, and
    yields by precedence; its body's acceleration, lateral and turn limits bound the step (`locomotion.rs`). It does not
    walk round idle friends: they step sideways out of its way (`give_way.rs`), about a unit's width and a second at
-   most, and walk back to where they stood once the way is clear.
+   most, and walk back once the way is clear to where the player left them, unless a friend stands there or shuts the
+   way. A unit sent to a point stops behind the friends that were sent there before it once they fill the ground.
 4. **Contact** (`contact.rs`): overlapping friends share a correction by mode and push priority; no unit is moved by an
    enemy, nor while it holds position; of two standing enemies the later one backs out.
 5. **Clamp**: no body ends inside a wall. Terrain always wins.

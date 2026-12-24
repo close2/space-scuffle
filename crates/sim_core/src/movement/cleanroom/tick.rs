@@ -86,12 +86,17 @@ use super::arcs::BlockedArc;
 use super::barred::{break_touched, Barred};
 use super::barrier;
 use super::contact::{self, ContactBody, ContactParams, ContactTerrain};
-use super::fixed::{length, milli, mul_toward_zero, scale, shorter_than, CleanroomMathError};
-use super::give_way::{way_back, Asker, GiveWayParams, GiveWayPass, WayBack};
+use super::fixed::{
+    length, milli, mul_toward_zero, normalize_or_fallback, scale, shorter_than, CleanroomMathError,
+};
+use super::give_way::{
+    brings_nearer, rests_at_the_goal_of, way_back, Asker, GiveWayParams, GiveWayPass, WayBack,
+};
 use super::intent::{self, Engagement, SeekKey, SeekOutcome, SeekTarget, SeekUnit};
 use super::locomotion::{self as limits, Limits};
 use super::memory::{AssignedPlace, CleanroomMemory, CleanroomMode, GiveWay, Progress, Standing};
 use super::neighbours::NeighbourGrid;
+use super::openings::Duty;
 use super::orders::{self, Intent, WeaponBand, ARRIVAL_SPEED_PAD, PURSUIT_STOP, TRAVEL_STOP};
 use super::route::{
     GroupGoal, RouteAnswer, RouteBudget, RouteLayer, RouteMode, RouteQuery, ROUTE_BUDGET_POINTS,
@@ -237,6 +242,8 @@ pub(crate) struct CleanroomWorkspace {
     pending: Vec<(Decision, Option<CleanroomMemory>)>,
     errors: Vec<CleanroomError>,
     engagement: Engagement,
+    /// What the ranged units near a target do that are not in range yet, this tick.
+    ring_duties: BTreeMap<EntityId, Duty>,
     /// The bodies on Hold Position the routes lead round this tick, ascending id.
     holders: Vec<Holder>,
     /// The barriers standing and the bodies they meet.
@@ -333,7 +340,9 @@ fn publish_intent(body: &mut SnapshotBody, decision: &Decision) {
             body.mode = plan.mode;
             body.intent_direction = SimVec2::ZERO;
             body.want_speed = SimScalar::ZERO;
-            body.arrived |= plan.arrived;
+            if plan.arrived {
+                body.arrived = body.sent_to;
+            }
             body.gives_way &= stands_free(plan);
         }
         Decision::Steer(unit, _) => {
@@ -341,7 +350,7 @@ fn publish_intent(body: &mut SnapshotBody, decision: &Decision) {
             body.mode = CleanroomMode::Move;
             body.intent_direction = unit.direction;
             body.want_speed = unit.want;
-            body.arrived = false;
+            body.arrived = None;
             body.gives_way = false;
         }
     }
@@ -421,7 +430,7 @@ fn make_room(
                 position: body.position,
                 radius: body.radius,
                 velocity: plan.velocity,
-                group: body.group,
+                sent_to: body.sent_to,
                 walks_up_to: plan.walks_up_to,
                 hands_on: false,
             });
@@ -452,7 +461,7 @@ fn make_room(
             (Some(entity), Some(plan)) if free_to_step(entity) && stands_free(plan) => {
                 let state = entity.cleanroom.give_way;
                 let mut state = state.after(false, body.position, params);
-                if was_nudged(entity, state) && beside_a_displaced_friend(ws, bodies, body) {
+                if was_nudged(entity, state) && beside_a_friend_making_way(ws, bodies, body) {
                     state = state.nudged(body.position - entity.velocity);
                 }
                 if state.returns(params) {
@@ -474,23 +483,22 @@ fn was_nudged(entity: &crate::Entity, state: GiveWay) -> bool {
     state.post.is_none() && entity.velocity != SimVec2::ZERO && entity.own_velocity == SimVec2::ZERO
 }
 
-/// Whether `body` touches a friend that is off its post: what pushed it is somebody making way
-/// or walking back, and not, say, a group that settles where it arrived.
-fn beside_a_displaced_friend(
+/// Whether `body` touches a friend that makes way: that is what pushed it, and not, say, a group
+/// that settles where it arrived or a friend that walks back.
+fn beside_a_friend_making_way(
     ws: &mut CleanroomWorkspace,
     bodies: &[SnapshotBody],
     body: &SnapshotBody,
 ) -> bool {
     let reach = |other: &SnapshotBody| other.radius + body.radius + TOUCHING;
-    let displaced = |other: &&SnapshotBody| {
-        other.owner == body.owner && other.off_post != SimVec2::ZERO && other.id != body.id
-    };
-    let Some(widest) = bodies.iter().filter(displaced).map(reach).max() else {
+    let makes_way =
+        |other: &&SnapshotBody| other.owner == body.owner && other.makes_way && other.id != body.id;
+    let Some(widest) = bodies.iter().filter(makes_way).map(reach).max() else {
         return false;
     };
     ws.grid.query(body.position, widest, &mut ws.scratch);
     let near = ws.scratch.iter().filter_map(|&i| bodies.get(i as usize));
-    near.filter(displaced)
+    near.filter(makes_way)
         .any(|other| shorter_than(other.position - body.position, reach(other)))
 }
 
@@ -516,10 +524,13 @@ fn walk_back(
             };
             let walls = walls_of(ws.walls.as_ref(), &ws.cliff_walls, plan.terrain)?;
             let step = clear_step(plan, step, walls)?;
-            Ok(if step == SimVec2::ZERO {
-                WayBack::Blocked
-            } else {
+            let nearer = state
+                .post
+                .is_some_and(|post| brings_nearer(step, post - plan.origin));
+            Ok(if nearer {
                 WayBack::Step(step)
+            } else {
+                WayBack::Blocked
             })
         });
     match way {
@@ -646,6 +657,7 @@ fn step_with(
     };
     ws.fresh.clear();
     if let Some(walls) = ws.walls.as_ref() {
+        ws.ring_duties = intent::ring_duties(world, snapshot, &classes, &walls.field)?;
         ws.fresh =
             orders::assign_travel(world, &walls.field, |w, id| spot_clearance(w, &classes, id))?;
     }
@@ -2223,6 +2235,7 @@ fn travel(
         snapped: answer.snapped,
         arrival,
         group: memory.group,
+        sent_to: Some(target),
         target: None,
         ..steer_unit(unit)
     };
@@ -2245,7 +2258,7 @@ fn out_of_patience(
     if progress.is_exhausted() {
         // Its way ends here: the rest of its group, held up like it, does not ask it for room. (It
         // would step aside for nothing and then walk back into the press.)
-        memory.arrived = true;
+        memory.arrived = unit.body.sent_to;
         ws.outcomes
             .push((unit.body.id, RouteOutcomeKind::NoProgress));
     }
@@ -2362,7 +2375,9 @@ fn pursue(
             ..base
         }));
     }
-    approach(world, ws, unit, memory, (target, position, band), false)
+    // A ranged unit without an opening on its firing ring stands behind those that fire.
+    let stands = ws.ring_duties.get(&unit.body.id) == Some(&Duty::Stand);
+    approach(world, ws, unit, memory, (target, position, band), stands)
 }
 
 /// Route toward `target` (a ranged pursuit, or a melee unit queueing without a place). A target
@@ -2427,18 +2442,32 @@ fn approach(
             ..base
         }));
     }
-    let want = want_speed(unit, answer.remaining, stop)?;
+    let mut want = want_speed(unit, answer.remaining, stop)?;
+    let way = match ws.ring_duties.get(&unit.body.id) {
+        Some(Duty::Go(way)) if answer.mode == RouteMode::Straight => Some(way),
+        _ => None,
+    };
+    let (direction, remaining, goal) =
+        way.map_or((answer.direction, answer.remaining, position), |way| {
+            want = want.min(way.leg.max(LAST_STEP));
+            let offset = way.toward - unit.body.position;
+            (
+                normalize_or_fallback(offset, unit.body.id.0),
+                way.remaining,
+                way.place,
+            )
+        });
     let steer_unit = SteerUnit {
-        direction: answer.direction,
+        direction,
         want,
-        remaining: answer.remaining,
+        remaining,
         kind: TravelKind::Pursuit,
-        goal: position,
+        goal,
         target: Some(target),
         no_detour,
         ..steer_unit(unit)
     };
-    memory.intent_direction = answer.direction;
+    memory.intent_direction = direction;
     memory.want_speed = want;
     let heading = no_detour.then(|| heading_to(world, unit, target)).flatten();
     let queued = Plan {
@@ -2927,6 +2956,8 @@ fn steer_unit(unit: &Unit) -> SteerUnit {
         snapped: false,
         arrival: SimScalar::ONE,
         group: 0,
+        sent_to: None,
+        goal_full: false,
         ordinal: unit.ordinal,
         field_guided: false,
         to_stand: false,
@@ -2948,6 +2979,23 @@ fn walls_of<'a>(
     };
     let walls = walls.ok_or(CleanroomError::MissingLayer)?;
     Ok(Some(&walls.field))
+}
+
+/// Whether friends that were sent where `unit` is going, and came before it, leave it no nearer
+/// place ([`steer::crowd_fills`]); asked only once one of them is among its neighbours.
+fn goal_is_full(
+    ws: &mut CleanroomWorkspace,
+    bodies: &[SnapshotBody],
+    unit: &SteerUnit,
+) -> Result<bool, CleanroomMathError> {
+    let met = |o: &SnapshotBody| o.owner == unit.owner && rests_at_the_goal_of(o, unit.sent_to);
+    let Some(point) = unit.sent_to.filter(|_| ws.neighbours.iter().any(met)) else {
+        return Ok(false);
+    };
+    ws.grid
+        .query(point, length(unit.position - point), &mut ws.scratch);
+    let near = ws.scratch.iter().filter_map(|&i| bodies.get(i as usize));
+    steer::crowd_fills(near, unit.owner, point, unit.position)
 }
 
 /// Finds the neighbours, runs layer 3 and turns its outcome into a plan.
@@ -2987,6 +3035,10 @@ fn run_steer(
         }
         ws.barred.add_neighbours(unit, &mut ws.neighbours);
     }
+    let unit = &SteerUnit {
+        goal_full: goal_is_full(ws, snapshot.bodies(), unit)?,
+        ..*unit
+    };
     let walls = walls_of(ws.walls.as_ref(), &ws.cliff_walls, base.terrain)?;
     let terrain = Terrain {
         walls,
@@ -3062,13 +3114,12 @@ fn finish_memory(
     } else if plan.arrived && plan.walk.is_some() {
         end_walk(entity, memory, plan.walk);
     } else if plan.arrived {
-        if matches!(
-            entity.order_queue.front(),
-            Some(UnitOrder::Move { .. } | UnitOrder::AttackMove { .. })
-        ) {
+        if let Some(&(UnitOrder::Move { target } | UnitOrder::AttackMove { target })) =
+            entity.order_queue.front()
+        {
             entity.order_queue.pop_front();
+            memory.arrived = Some(target);
         }
-        memory.arrived = true;
         memory.blocked = 0;
         memory.travel = None;
         memory.progress = None;
@@ -3724,9 +3775,12 @@ mod tests {
             trapped: false,
             trap_ticks_left: 0,
             group: 0,
-            arrived: false,
+            sent_to: None,
+            arrived: None,
             gives_way: false,
             off_post: SimVec2::ZERO,
+            makes_way: false,
+            held_up: false,
             hurries: true,
             queues: false,
         };
