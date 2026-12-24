@@ -995,6 +995,103 @@ fn acquired_target(harness: &mut Harness, unit: EntityId) -> EntityId {
     panic!("{unit:?} acquired nothing: {}", harness.status());
 }
 
+/// The rally entry, then a click on a soldier who stands on the rally spot: the unit built next
+/// goes to the spot and fights an enemy that comes near it. (With the rally hung on the soldier it
+/// followed him, sought no target and stood by.)
+#[test]
+fn a_unit_built_after_a_rally_onto_a_soldier_joins_the_fight_there() {
+    let mut harness = skirmish();
+    fund(&mut harness);
+    let worker = worker(&harness);
+    let fighter = |arch: &sim_core::UnitArchetype| {
+        arch.ground_weapon.is_some()
+            && arch.capabilities.harvester.is_none()
+            && !arch.is_immobile_by_default()
+            && arch.default_locomotion.mover_type == sim_types::MoverType::Ground
+            && shows(&harness, arch.unit_type_id)
+    };
+    let (structure_type, soldier_type) = {
+        let catalog = &harness.world().catalog;
+        catalog
+            .archetypes()
+            .filter(|arch| arch.is_immobile_by_default() && shows(&harness, arch.unit_type_id))
+            .flat_map(|arch| {
+                arch.trains_units
+                    .iter()
+                    .filter_map(|slug| catalog.get(catalog.id_by_slug(slug)?).ok())
+                    .map(move |unit| (arch.unit_type_id, unit))
+            })
+            .filter(|(_, unit)| fighter(unit) && unit.gas_cost == 0)
+            .min_by_key(|(_, unit)| unit.mineral_cost)
+            .map(|(structure, unit)| (structure, unit.unit_type_id))
+            .expect("a presentable structure that trains a soldier")
+    };
+    let structure = structure_near(&mut harness, worker, structure_type, LOCAL_PLAYER);
+    let spot = harness.open_ground(harness.simulated_position(structure), 7.0);
+    let standing = harness
+        .world_mut()
+        .spawn_unit(
+            soldier_type,
+            LOCAL_PLAYER,
+            battle_harness::sim_position(spot),
+        )
+        .expect("open ground");
+    run_ticks(&mut harness, 3);
+    harness.look_at_unit(structure);
+    harness.select(structure);
+    harness.step(1);
+    let rally = position_of(&harness, |action| {
+        matches!(action, CardAction::Mode(CommandMode::Rally { .. }))
+    })
+    .expect("a rally entry");
+    harness.tap_key(key_at(&harness, rally));
+    assert!(matches!(mode(&harness), CommandMode::Rally { .. }));
+    let at = harness.unit_on_screen(standing);
+    harness.click(MouseButton::Left, at);
+    let train = position_of(&harness, |action| {
+        *action == CardAction::Train(soldier_type)
+    })
+    .expect("the soldier's entry");
+    harness.tap_key(key_at(&harness, train));
+    let known: Vec<EntityId> = harness.world().entities.keys().copied().collect();
+    let mut built = None;
+    for _ in 0..200 {
+        run_ticks(&mut harness, 10);
+        built = harness
+            .world()
+            .entities
+            .values()
+            .find(|unit| {
+                unit.owner == LOCAL_PLAYER
+                    && unit.unit_type_id == soldier_type
+                    && !known.contains(&unit.id)
+            })
+            .map(|unit| unit.id);
+        if built.is_some_and(|unit| harness.simulated_position(unit).distance(spot) < 2.5) {
+            break;
+        }
+    }
+    let built = built.unwrap_or_else(|| panic!("a soldier is built: {}", harness.status()));
+    assert!(harness.simulated_position(built).distance(spot) < 2.5);
+    run_ticks(&mut harness, 25);
+
+    let enemy_at = harness.open_ground(spot, 4.0);
+    let enemy = harness
+        .world_mut()
+        .spawn_unit(soldier_type, ENEMY, battle_harness::sim_position(enemy_at))
+        .expect("open ground");
+    let mut fought = false;
+    for _ in 0..50 {
+        run_ticks(&mut harness, 1);
+        fought |= harness.world().entities[&built].current_target == Some(enemy);
+    }
+    assert!(
+        fought,
+        "the new soldier stood by: {:?}",
+        harness.world().entities[&built].order_queue
+    );
+}
+
 /// Plan `2026-11-23-stance-checked-orders` P-5 (B-171): an armed producing structure (found by
 /// property) told to attack one enemy drops that attack on Stop, by key and by its card button,
 /// and then picks the target it picks when idle at the same spot; its production queue and its

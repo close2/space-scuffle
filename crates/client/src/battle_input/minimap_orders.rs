@@ -23,12 +23,15 @@
 //!   open (the match not over), only to the local player's selection, and only at what the
 //!   viewer may pick.
 //! - An armed Attack never aims at one's own unit here, as it may in the world.
+//! - A right press and an armed rally pass over one's own mobile units that carry nobody: one dot
+//!   hides the ground of a whole crowd, and a move would become a follow of one soldier.
 //! - Runs its O(marks) pick only on a frame with a press; other frames return at once.
 
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 
 use super::command_mode::{orders_open, CommandMode, ShiftKept};
+use super::context_order::is_passed_over;
 use super::order_marker::OrderMarkers;
 use super::{issue_pointer_order, targeting_press, BattleView, PointerAim, PointerFrame};
 use crate::battle_pipeline::session::BattleSession;
@@ -37,6 +40,33 @@ use crate::minimap::pick::{aim_at, AimSources};
 use crate::minimap::{MinimapFrame, MinimapIntent};
 use crate::runtime_battle::MapPresentation;
 use crate::terrain::TerrainState;
+
+/// Which of the player's own units a minimap press aims past, at what lies under them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AimPast {
+    /// None: a cast, a pickup or a merge names a unit.
+    Nothing,
+    /// The mobile ones that carry nobody ([`is_passed_over`]).
+    Crowd,
+    /// All of them, structures included.
+    AllOwn,
+}
+
+impl AimPast {
+    /// What a press aims past: `right` for the right button, else the left with `mode` armed.
+    const fn of_press(right: bool, mode: CommandMode) -> Self {
+        if right {
+            return Self::Crowd;
+        }
+        match mode {
+            CommandMode::Rally { .. } => Self::Crowd,
+            // An armed Attack goes to the place, not at one's own building there: a base's marks
+            // hide its ground, and the army sent to defend it would shoot it down.
+            CommandMode::AttackMove => Self::AllOwn,
+            _ => Self::Nothing,
+        }
+    }
+}
 
 /// What a minimap press is resolved against, besides the battle view.
 #[derive(SystemParam)]
@@ -49,13 +79,13 @@ pub struct MinimapAimInputs<'w> {
 
 impl MinimapAimInputs<'_> {
     /// The aim of a press at map point `point`, or `None` before the minimap has a layout.
-    /// `past_own` aims past the player's own units, at the enemy or the ground under them.
+    /// `past` names the player's own units it aims past.
     fn aim(
         &self,
         view: &BattleView<'_, '_>,
         session: &BattleSession,
         point: Vec2,
-        past_own: bool,
+        past: AimPast,
     ) -> Option<PointerAim> {
         let frame = self.frame.as_deref()?;
         let terrain = self.terrain.as_deref()?;
@@ -73,7 +103,12 @@ impl MinimapAimInputs<'_> {
             map: &terrain.map,
         };
         Some(aim_at(&sources, point, |id, unit_owner| {
-            !(past_own && unit_owner == owner) && BattleView::can_pick(world, owner, id, unit_owner)
+            let passed = match past {
+                AimPast::Nothing => false,
+                AimPast::Crowd => is_passed_over(world, owner, id),
+                AimPast::AllOwn => unit_owner == owner,
+            };
+            !passed && BattleView::can_pick(world, owner, id, unit_owner)
         }))
     }
 }
@@ -104,10 +139,8 @@ pub fn collect_minimap_orders(
         *mode = CommandMode::Normal;
         return;
     }
-    // An armed Attack goes to the place, not at one's own building there: on the minimap a base's
-    // marks hide its ground, and the army sent to defend it would shoot it down.
-    let past_own = intent.aim_left.is_some() && *mode == CommandMode::AttackMove;
-    let Some(aim) = inputs.aim(&view, &session, point, past_own) else {
+    let past = AimPast::of_press(intent.aim_right.is_some(), *mode);
+    let Some(aim) = inputs.aim(&view, &session, point, past) else {
         return;
     };
     let frame = PointerFrame {

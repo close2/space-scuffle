@@ -17,7 +17,8 @@
 //!   cancels a middle-button drag.
 //! - M-7: a right press on the minimap is the world's right click at the aim picked there (ground,
 //!   mineral, enemy in sight, enemy in fog, a structure's rally, Shift); a mode aims or is
-//!   cancelled; nothing orders without a selection or after the match.
+//!   cancelled; nothing orders without a selection or after the match; a rally and a right press
+//!   pass over the player's own soldiers.
 //! - M-8: strikes on the viewer's units raise alerts by 5.0.14's overlap rule, with a ping, a feed
 //!   line and the struck flash; Space cycles them; Alt + click and the ping key ping.
 //! - M-9: B-183's attacker snapshot is a square of its owner while the view lists it, never picked.
@@ -91,7 +92,10 @@ use client::{ClientMode, RtsCamera};
 use sim_map::grid::{CellFlags, GameMap, TerrainKind};
 use sim_map::validation::CellRect;
 use sim_types::snapshot::BubbleRenderInstance;
-use sim_types::{Concealment, EntityId, PlayerCommand, PlayerId, UnitOrder, VisibilityState};
+use sim_types::{
+    Concealment, EntityId, PlayerCommand, PlayerId, RallyTarget, ResourceNodeId, UnitOrder,
+    VisibilityState,
+};
 
 fn assets() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets")
@@ -1401,6 +1405,130 @@ fn m7_a_structure_rallies_and_nothing_orders_without_a_selection_or_a_match() {
     let at = on_minimap(&harness, Vec2::new(20.0, 20.0));
     harness.click(MouseButton::Left, at);
     assert!(camera_target(&mut harness).distance(Vec2::new(20.0, 20.0)) < 0.2);
+}
+
+/// The latest order, asserting that the press gave exactly one more than `before`.
+fn new_order(harness: &Harness, before: usize) -> UnitOrder {
+    let orders = pending(harness);
+    assert_eq!(orders.len(), before + 1, "status: {}", harness.status());
+    orders[before].order.clone()
+}
+
+/// On the minimap one dot hides the ground of a whole crowd, so a right press and an armed rally
+/// pass over the player's own mobile units: a rally becomes a point and a soldier's order a move
+/// there. A carrier is still boarded and rallied on, and an own extractor still means its node.
+#[test]
+fn m7_own_soldiers_do_not_catch_a_rally_or_a_move_but_carriers_and_extractors_do() {
+    let mut harness = skirmish();
+    let base = harness.local_structure();
+    let home = harness.simulated_position(base);
+    let soldier_kind = soldier_type(&harness);
+    let carrier_kind = harness
+        .world()
+        .catalog
+        .archetypes()
+        .find(|arch| {
+            arch.capabilities.transport.is_some()
+                && !arch.is_immobile_by_default()
+                && battle_harness::presentable(&assets(), &arch.slug)
+        })
+        .expect("the catalog ships a carrier")
+        .unit_type_id;
+    let spots = [8.0, 12.0, 16.0].map(|distance| harness.open_ground(home, distance));
+    let kinds = [soldier_kind, soldier_kind, carrier_kind];
+    let [standing, other, carrier] = std::array::from_fn(|index| {
+        harness
+            .world_mut()
+            .spawn_unit(
+                kinds[index],
+                LOCAL_PLAYER,
+                battle_harness::sim_position(spots[index]),
+            )
+            .expect("open ground")
+    });
+    let (extractor_kind, node, corner) = {
+        let world = harness.world();
+        let faction = |id: EntityId| {
+            let unit_type = world.entities[&id].unit_type_id;
+            world.catalog.get(unit_type).map(|arch| arch.faction)
+        };
+        let extractor = world
+            .catalog
+            .archetypes()
+            .find(|arch| arch.capabilities.is_gas_extractor && Ok(arch.faction) == faction(base))
+            .expect("the base's faction has an extractor");
+        let origin = world.entities[&base].position;
+        let (index, node) = world
+            .map
+            .resources()
+            .iter()
+            .enumerate()
+            .filter(|(_, node)| node.kind == sim_types::ResourceKind::Gas)
+            .min_by_key(|(_, node)| node.pos.distance_sq(origin))
+            .expect("a geyser");
+        (
+            extractor.unit_type_id,
+            ResourceNodeId(index as u32),
+            (node.cell.0 - 1, node.cell.1 - 1),
+        )
+    };
+    let extractor = harness
+        .world_mut()
+        .spawn_structure(extractor_kind, LOCAL_PLAYER, corner.0, corner.1)
+        .expect("a free geyser");
+    harness.resume();
+    harness.step(3);
+    harness.pause();
+    let pixel = 1.0 / frame(&harness).layout().expect("a layout").scale;
+    let near = |point: sim_types::SimVec2, at: Vec2| {
+        Vec2::new(point.x.to_f32(), point.y.to_f32()).distance(at) < pixel + 0.1
+    };
+
+    harness.look_at_unit(base);
+    harness.select(base);
+    let soldier_at = harness.simulated_position(standing);
+    let carrier_at = harness.simulated_position(carrier);
+    let extractor_at = harness.simulated_position(extractor);
+    for armed in [false, true] {
+        let mut rally_on = |at: Vec2| {
+            let before = pending(&harness).len();
+            let button = if armed {
+                *harness.app.world_mut().resource_mut::<CommandMode>() =
+                    CommandMode::Rally { slot: 0 };
+                harness.step(1);
+                MouseButton::Left
+            } else {
+                MouseButton::Right
+            };
+            let press = on_minimap(&harness, at);
+            harness.click(button, press);
+            match new_order(&harness, before) {
+                UnitOrder::SetRally { target, .. } => target,
+                other => panic!("a rally: {other:?}"),
+            }
+        };
+        let on_soldier = rally_on(soldier_at);
+        assert!(
+            matches!(on_soldier, RallyTarget::Point(point) if near(point, soldier_at)),
+            "armed {armed}: {on_soldier:?} at {soldier_at}"
+        );
+        assert_eq!(rally_on(carrier_at), RallyTarget::Unit(carrier));
+        assert_eq!(rally_on(extractor_at), RallyTarget::Node(node));
+    }
+
+    harness.look_at_unit(other);
+    harness.select(other);
+    assert_eq!(harness.selection().ids(), [other]);
+    let before = pending(&harness).len();
+    right_click_minimap(&mut harness, soldier_at);
+    let order = new_order(&harness, before);
+    assert!(
+        matches!(order, UnitOrder::Move { target } if near(target, soldier_at)),
+        "a move past the soldier: {order:?}"
+    );
+    right_click_minimap(&mut harness, carrier_at);
+    let order = new_order(&harness, before + 1);
+    assert_eq!(order, UnitOrder::Load { carrier });
 }
 
 // --- M-8: alerts, pings and the struck flash -----------------------------------------------------

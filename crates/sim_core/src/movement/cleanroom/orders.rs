@@ -21,7 +21,11 @@
 //! - [`assign_travel`] gives each unit of a route group its stopping spot once, when the group's
 //!   order first becomes active: the commanded point plus the unit's formation offset when the
 //!   group is compact, else a hex-lattice spot round the point (far side filled first), else the
-//!   point itself; and the group's arrival radius. Air bodies and cliff walkers and jumpers,
+//!   point itself; and the group's arrival radius. The lattice of a spot is that of the unit's
+//!   own body: bodies of one size lie 2.2 radii apart whatever else is in the group
+//!   (`lay_by_size`). The size whose bodies arrive first lies round the point, each later size
+//!   in the free places beside those laid before it, on the side it comes from, so that a late
+//!   body does not have to walk through the ones that rest. Air bodies and cliff walkers and jumpers,
 //!   which the shared route groups leave out, are assigned together with every body of their
 //!   owner given the same order on the same tick; an air body's spot takes no wall test (plan
 //!   Amendment 18).
@@ -54,7 +58,10 @@ use sim_map::fields::{sphere_trace, Trace, WallDistanceField};
 use sim_types::{EntityId, SimScalar, SimVec2, UnitOrder};
 
 use super::fixed::CleanroomMathError;
-use super::fixed::{length, milli, mul_toward_zero, normalize_or_fallback, scale, shorter_than};
+use super::fixed::{
+    div_scalar_toward_zero, length, milli, mul_toward_zero, normalize_or_fallback, scale,
+    shorter_than, shr_floor,
+};
 use super::free_places::{free_points, is_held, Holder, Search};
 use super::give_way::CLEAR_MARGIN;
 use super::memory::TravelGoal;
@@ -306,6 +313,8 @@ struct Member {
     clearance: i32,
     /// An air body: its spot takes no wall test (plan Amendment 18, A18-2).
     air: bool,
+    /// Its top speed on the tick of the order, world units per tick; zero when it cannot move.
+    speed: SimScalar,
 }
 
 /// Gives every unit whose active travel order has no spot yet its spot (module
@@ -597,27 +606,20 @@ fn free_spots(
             }),
     );
     let group: Vec<(Member, u32)> = moved.iter().map(|&k| members[k]).collect();
-    let (centre, largest, clearance) = extent(&group);
-    let search = Search {
-        target,
-        spacing: mul_toward_zero(largest, milli(2200))?,
-        radius: largest,
-        toward: (centre - target).normalize().unwrap_or(SimVec2::ZERO),
-        walls: (!air).then_some((walls, clearance)),
-    };
-    let places = free_points(&search, &taken, group.len())?;
-    if places.len() == group.len() {
-        let dir = (target - centre).normalize().unwrap_or(SimVec2::X_AXIS);
-        for (&k, place) in moved.iter().zip(match_columns(&group, places, target, dir)) {
+    let dir = (target - extent(&group).0)
+        .normalize()
+        .unwrap_or(SimVec2::X_AXIS);
+    if let Some(places) = lay_by_size(&group, target, dir, walls, &mut taken)? {
+        for (&k, place) in moved.iter().zip(places) {
             spots[k] = place;
         }
     }
     Ok(())
 }
 
-/// The mean position (world units), largest body radius (world units) and largest terrain
-/// clearance (1/64 world units) of `members`.
-fn extent(members: &[(Member, u32)]) -> (SimVec2, SimScalar, i32) {
+/// The mean position (world units) and largest terrain clearance (1/64 world units) of
+/// `members`.
+fn extent(members: &[(Member, u32)]) -> (SimVec2, i32) {
     let count = i64::try_from(members.len()).unwrap_or(i64::MAX).max(1);
     let mut sum = SimVec2::ZERO;
     for (m, _) in members {
@@ -627,13 +629,8 @@ fn extent(members: &[(Member, u32)]) -> (SimVec2, SimScalar, i32) {
         SimScalar::from_raw(sum.x.raw() / count),
         SimScalar::from_raw(sum.y.raw() / count),
     );
-    let largest = members
-        .iter()
-        .map(|(m, _)| m.radius)
-        .max()
-        .unwrap_or(SimScalar::ZERO);
     let clearance = members.iter().map(|(m, _)| m.clearance).max().unwrap_or(0);
-    (centre, largest, clearance)
+    (centre, clearance)
 }
 
 /// Whether `entity`'s active order is a travel order without a spot for it.
@@ -667,7 +664,13 @@ fn group_members(
     let member = |mid: EntityId, ordinal: u32| {
         let entity = world.entities.get(&mid)?;
         let (radius, clearance) = clearance_of(world, mid)?;
+        let arch = world.catalog.get(entity.unit_type_id).ok()?;
+        let research = world.stance_research();
+        let stance = research.entity_motion(&world.catalog, entity, arch).ok();
+        let speed =
+            stance.and_then(|stance| world.effective_move_speed(entity, arch, &stance).ok());
         Some(Member {
+            speed: speed.unwrap_or(SimScalar::ZERO),
             id: mid,
             ordinal,
             position: entity.position,
@@ -792,23 +795,99 @@ fn hex_spots(
     centre: SimVec2,
     walls: &WallDistanceField,
 ) -> Result<Option<Vec<SimVec2>>, CleanroomMathError> {
-    let n = members.len();
-    let largest = members
-        .iter()
-        .map(|(m, _)| m.radius)
-        .max()
-        .unwrap_or(SimScalar::ZERO);
-    let clearance = members.iter().map(|(m, _)| m.clearance).max().unwrap_or(0);
-    let spacing = mul_toward_zero(largest, milli(2200))?;
-    // An all-air group's spots take no wall test (A18-2); a mixed group's do, for its ground
-    // members.
-    let walls = (!members.iter().all(|(m, _)| m.air)).then_some(walls);
-    let points = open_lattice_points(target, spacing, n, walls, clearance)?;
-    if points.len() < n {
-        return Ok(None);
-    }
     let dir = (target - centre).normalize().unwrap_or(SimVec2::X_AXIS);
-    Ok(Some(match_columns(members, points, target, dir)))
+    let mut laid = Vec::with_capacity(members.len());
+    lay_by_size(members, target, dir, walls, &mut laid)
+}
+
+/// A place round `target` for each of `group`, in member order, clear of the bodies on `taken`,
+/// which the places join; `None` when one size finds too few. Each body size has its own hex
+/// lattice round `target`, 2.2 of its radii wide, so that bodies of one size lie as close as
+/// in a group of them alone. The sizes are laid in the order of their arrival
+/// ([`sizes_by_arrival`]): the first takes the lattice points nearest `target` when nothing is
+/// taken yet, every other the free places beside what is taken ([`free_points`]), on the side
+/// its bodies come from; a body that comes late so finds its place without walking through
+/// those that rest. Within a size the places are matched column by column across `dir`, the
+/// direction of travel ([`match_columns`]). An all-air size takes no wall test (A18-2).
+fn lay_by_size(
+    group: &[(Member, u32)],
+    target: SimVec2,
+    dir: SimVec2,
+    walls: &WallDistanceField,
+    taken: &mut Vec<Holder>,
+) -> Result<Option<Vec<SimVec2>>, CleanroomMathError> {
+    let mut places = vec![target; group.len()];
+    for (radius, index) in sizes_by_arrival(group, target)? {
+        let size: Vec<(Member, u32)> = index.iter().map(|&k| group[k]).collect();
+        let (centre, clearance) = extent(&size);
+        let walls = (!size.iter().all(|(m, _)| m.air)).then_some(walls);
+        let spacing = mul_toward_zero(radius, milli(2200))?;
+        let points = if taken.is_empty() {
+            open_lattice_points(target, spacing, size.len(), walls, clearance)?
+        } else {
+            let search = Search {
+                target,
+                spacing,
+                radius,
+                toward: (centre - target).normalize().unwrap_or(SimVec2::ZERO),
+                walls: walls.map(|walls| (walls, clearance)),
+            };
+            free_points(&search, taken, size.len())?
+        };
+        if points.len() < size.len() {
+            return Ok(None);
+        }
+        taken.extend(points.iter().map(|&at| Holder { at, radius }));
+        for (k, place) in index
+            .into_iter()
+            .zip(match_columns(&size, points, target, dir))
+        {
+            places[k] = place;
+        }
+    }
+    Ok(Some(places))
+}
+
+/// A way that takes longer than any on a map, in the unit of [`sizes_by_arrival`]: a body
+/// that cannot move.
+const NEVER: i64 = i64::MAX / 65_536;
+
+/// The body sizes of `group`: each distinct radius (world units) with the indices of its
+/// members, in the order in which the sizes reach `target`. A size's time is the mean over its
+/// bodies of the straight way over the top speed (1/65536 tick); of two sizes that come
+/// together the larger is first.
+fn sizes_by_arrival(
+    group: &[(Member, u32)],
+    target: SimVec2,
+) -> Result<Vec<(SimScalar, Vec<usize>)>, CleanroomMathError> {
+    let mut radii: Vec<SimScalar> = group.iter().map(|(m, _)| m.radius).collect();
+    radii.sort_unstable_by(|a, b| b.cmp(a));
+    radii.dedup();
+    let mut sizes = Vec::with_capacity(radii.len());
+    for radius in radii {
+        let index: Vec<usize> = (0..group.len())
+            .filter(|&k| group[k].0.radius == radius)
+            .collect();
+        let mut sum = 0i64;
+        for &k in &index {
+            let member = group[k].0;
+            let ticks = if member.speed > SimScalar::ZERO {
+                let way = length(member.position - target);
+                shr_floor(div_scalar_toward_zero(way, member.speed)?.raw(), 16).min(NEVER)
+            } else {
+                NEVER
+            };
+            sum = sum.saturating_add(ticks);
+        }
+        let count = i64::try_from(index.len()).unwrap_or(i64::MAX).max(1);
+        sizes.push((sum / count, radius, index));
+    }
+    // Stable: the radii are in descending order.
+    sizes.sort_by_key(|&(ticks, _, _)| ticks);
+    Ok(sizes
+        .into_iter()
+        .map(|(_, radius, index)| (radius, index))
+        .collect())
 }
 
 /// Gives each of `members` one of as many `points` round `target`, column by column across the
@@ -858,8 +937,9 @@ fn isqrt_round(n: usize) -> usize {
 }
 
 /// The first `n` open hex-lattice points round `target`, nearest first (ties by x, then y),
-/// each clear of walls by `clearance + 0.1` and reachable from `target` by a disc of the
-/// largest member's clearance; every point when `walls` is `None` (an all-air group).
+/// each clear of walls by `clearance + 0.1` and reachable from `target` by a disc of
+/// `clearance` (1/64 world units; the largest among the bodies laid on them); every point
+/// when `walls` is `None` (an all-air size).
 fn open_lattice_points(
     target: SimVec2,
     spacing: SimScalar,
@@ -1034,5 +1114,111 @@ mod tests {
         assert_eq!(isqrt_ceil(1), 1);
         assert_eq!(isqrt_ceil(40), 7);
         assert_eq!(isqrt_ceil(49), 7);
+    }
+
+    /// A ground body of `radius` and top speed `speed` (thousandths) at (`x`, `y`).
+    fn body(id: u32, (x, y): (i32, i32), radius: u32, speed: u32) -> (Member, u32) {
+        let member = Member {
+            id: EntityId(id),
+            ordinal: 0,
+            position: SimVec2::from_i32(x, y),
+            radius: milli(radius),
+            clearance: 24,
+            air: false,
+            speed: milli(speed),
+        };
+        (member, 0)
+    }
+
+    fn open_ground() -> Result<WallDistanceField, Box<dyn std::error::Error>> {
+        let lattice = sim_map::fields::FineLattice::with_points(161, 161)?;
+        Ok(WallDistanceField::build(&sim_map::fields::WallMask::open(
+            lattice,
+        )))
+    }
+
+    /// Twelve small bodies that come from the west, in two rows.
+    fn small_bodies() -> Vec<(Member, u32)> {
+        (0..12)
+            .map(|k| {
+                body(
+                    k,
+                    (
+                        4 + i32::try_from(k / 2).unwrap_or(0),
+                        19 + i32::try_from(k % 2).unwrap_or(0),
+                    ),
+                    375,
+                    200,
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn sizes_are_laid_in_the_order_of_their_arrival() -> Result<(), CleanroomMathError> {
+        let target = SimVec2::from_i32(20, 20);
+        let order = |group: &[(Member, u32)]| -> Result<Vec<SimScalar>, CleanroomMathError> {
+            let sizes = sizes_by_arrival(group, target)?;
+            Ok(sizes.into_iter().map(|(radius, _)| radius).collect())
+        };
+        // 10 away at 0.2 a tick is there before 5 away at 0.05 a tick.
+        let fast_far = [body(1, (10, 20), 375, 200), body(2, (15, 20), 875, 50)];
+        assert_eq!(order(&fast_far)?, [milli(375), milli(875)]);
+        let slow_near = [body(1, (15, 20), 375, 50), body(2, (10, 20), 875, 200)];
+        assert_eq!(order(&slow_near)?, [milli(875), milli(375)]);
+        // Together: the larger first. A body that cannot move: last.
+        let together = [body(1, (10, 20), 375, 200), body(2, (10, 20), 875, 200)];
+        assert_eq!(order(&together)?, [milli(875), milli(375)]);
+        let stuck = [body(1, (19, 20), 875, 0), body(2, (2, 20), 375, 10)];
+        assert_eq!(order(&stuck)?, [milli(375), milli(875)]);
+        // One index list a size, every member in exactly one.
+        let mixed = [fast_far[0], fast_far[1], body(3, (11, 20), 375, 200)];
+        let sizes = sizes_by_arrival(&mixed, target)?;
+        assert_eq!(sizes, [(milli(375), vec![0, 2]), (milli(875), vec![1])]);
+        Ok(())
+    }
+
+    /// The fault of playtest 6: one big body in a group no longer spreads the small ones. They
+    /// get the very places they get alone; the big bodies, which come later, lie beside them
+    /// on the side they come from, and no two places overlap.
+    #[test]
+    fn small_bodies_keep_their_places_when_big_ones_come_with_them(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let walls = open_ground()?;
+        let target = SimVec2::from_i32(20, 20);
+        let centre = SimVec2::from_i32(6, 20);
+        let alone = hex_spots(&small_bodies(), target, centre, &walls)?.ok_or("no places")?;
+        // Bodies of one size: the lattice points nearest the point, 2.2 radii apart.
+        assert!(alone.contains(&target));
+        assert!(alone.iter().all(|&p| shorter_than(p - target, milli(1650))));
+        let mut group = small_bodies();
+        group.push(body(20, (1, 18), 875, 50));
+        group.push(body(21, (1, 22), 875, 50));
+        group.push(body(22, (2, 20), 500, 100));
+        let places = hex_spots(&group, target, centre, &walls)?.ok_or("no places")?;
+        let mut small: Vec<SimVec2> = places[..12].to_vec();
+        let mut expected = alone.clone();
+        small.sort_unstable_by_key(|p| (p.x, p.y));
+        expected.sort_unstable_by_key(|p| (p.x, p.y));
+        assert_eq!(small, expected);
+        for (a, (first, _)) in group.iter().enumerate() {
+            for (b, (second, _)) in group.iter().enumerate().skip(a + 1) {
+                let apart = first.radius + second.radius;
+                assert!(
+                    !shorter_than(places[a] - places[b], apart),
+                    "the places of {a} and {b} overlap: {:?} {:?}",
+                    places[a],
+                    places[b]
+                );
+            }
+        }
+        for late in &places[12..] {
+            assert!(
+                late.x < target.x,
+                "a late body lies at {late:?}, beyond the point"
+            );
+            assert!(shorter_than(*late - target, SimScalar::from_i32(5)));
+        }
+        Ok(())
     }
 }
