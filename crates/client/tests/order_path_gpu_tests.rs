@@ -100,7 +100,7 @@ const PLACE_GAP: (f32, f32) = (5.0, 8.0);
 const PLACE_CLEARANCE: f32 = 2.5;
 /// Half the side of the reticle's patch, in world units: the reticle is 1.6 wide.
 const RETICLE_HALF: f32 = 0.5;
-/// Half the side of the line's patch, in world units: the line is 0.15 wide.
+/// Half the side of the line's patch, in world units: the line is 0.08 wide.
 const LINE_HALF: f32 = 0.3;
 
 /// A pixel counts as changed when one of its channels moves by more than this, in levels of 255.

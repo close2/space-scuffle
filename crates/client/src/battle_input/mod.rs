@@ -38,6 +38,7 @@ pub mod context_order;
 pub mod gesture;
 pub mod minimap_orders;
 pub mod order_marker;
+pub mod order_path_bundles;
 pub mod order_path_marker;
 pub mod rally_marker;
 pub mod right_presses;

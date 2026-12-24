@@ -23,10 +23,10 @@ use sim_core::scenario::{build_world_with_catalogs, ScenarioManifest, StartLoado
 use sim_core::{SimWorld, UnitArchetype, UnitCatalog, UpgradeCatalog};
 use sim_map::{CliffLevel, GameMap, MapCell, MapFile, PlacementFailureReason, ResourceNode};
 use sim_types::{
-    AbilityLockView, CommandOptionView, CommandSubject, EntityId, ForceView, OptionLock,
-    OrderPathKind, PlayerCommand, PlayerId, PlayerSlot, PlayerView, QueuedItem, ResourceKind,
-    ResourceNodeId, ShapeKind, SimScalar, SimVec2, SiteRefusal, Tick, TickBundle, UnitOrder,
-    UnitTypeId, VisibilityState,
+    AbilityLockView, AttackOrigin, CommandOptionView, CommandSubject, EntityId, ForceView,
+    OptionLock, OrderPathKind, PlayerCommand, PlayerId, PlayerSlot, PlayerView, QueuedItem,
+    ResourceKind, ResourceNodeId, ShapeKind, SimScalar, SimVec2, SiteRefusal, Tick, TickBundle,
+    UnitOrder, UnitTypeId, VisibilityState,
 };
 use std::error::Error;
 
@@ -2276,6 +2276,38 @@ fn the_viewers_queued_orders_are_published_and_a_fogged_target_is_not() -> TestR
         "only the viewer's own"
     );
     Ok(())
+}
+
+/// Q0289: a unit on an attack-move that fights an enemy it met lists the attack-move alone, with
+/// its place in the queue; the enemy it chose itself is no order of the player's.
+#[test]
+fn a_target_the_unit_found_itself_is_not_listed() -> TestResult {
+    let (mut world, [home, near, _]) = order_bench("pulse_bot")?;
+    let target = SimVec2::new(SimScalar::from_i32(30), SimScalar::from_i32(10));
+    step(
+        &mut world,
+        vec![command(HOME, vec![home], UnitOrder::AttackMove { target })],
+    );
+    for _ in 0..200 {
+        if matches!(
+            world.entities[&home].order_queue.front(),
+            Some(UnitOrder::AttackTarget { target, origin: AttackOrigin::Acquired })
+                if *target == near
+        ) {
+            let listed: Vec<_> = view_of(&world, HOME)
+                .order_paths
+                .iter()
+                .map(|path| (path.entity, path.index, path.kind, path.point))
+                .collect();
+            assert_eq!(
+                listed,
+                [(home, 1, OrderPathKind::Attack, target.to_f32_array())]
+            );
+            return Ok(());
+        }
+        step(&mut world, Vec::new());
+    }
+    Err("the unit never engaged the enemy on its way".into())
 }
 
 /// Plan `2026-12-03-harvest-yields-to-queued-orders` P-12 (D-6, B-284): a worker harvesting a
