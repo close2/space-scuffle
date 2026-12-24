@@ -315,7 +315,9 @@ use std::path::PathBuf;
 /// Re-pinned for checksum schema 105 (104 -> 105): how far a unit has come on its `Move` is hashed.
 /// Re-pinned for checksum schema 106 (105 -> 106): the point a unit arrived at is hashed in place
 /// of a flag, and a crowd comes to rest once.
-const DEFAULT_SANDBOX_CHECKSUM: u64 = 4_899_892_332_275_122_096;
+/// Re-pinned for checksum schema 107 (106 -> 107): whether a carrier waits for its passengers is
+/// hashed; behaviour unchanged.
+const DEFAULT_SANDBOX_CHECKSUM: u64 = 2_525_532_523_032_703_484;
 
 fn shipped_catalog_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/catalog")

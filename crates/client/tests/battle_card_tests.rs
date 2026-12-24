@@ -1574,7 +1574,7 @@ fn drop_line(harness: &mut Harness, builder: EntityId) -> String {
 }
 
 #[test]
-fn a_site_a_unit_holds_is_reported_as_blocked() {
+fn a_site_a_unit_holds_is_reported_with_what_keeps_it() {
     let mut harness = skirmish();
     let (builder, _) = worker_and_site(&mut harness);
     let structure = slug(&harness, STRUCTURE);
@@ -1612,7 +1612,7 @@ fn a_site_a_unit_holds_is_reported_as_blocked() {
     run_ticks(&mut harness, 2);
     assert_eq!(
         drop_line(&mut harness, builder),
-        format!("{name} not built: the site stayed blocked")
+        format!("{name} not built: a unit on Hold Position stands on the site")
     );
 }
 

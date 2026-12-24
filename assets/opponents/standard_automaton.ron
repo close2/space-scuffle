@@ -27,9 +27,11 @@
         (from_supply: 20, have: "tech_module_pod"),
         (from_supply: 22, have: "combat_shield"),
         (from_supply: 24, have: "assembly_bay_dome", count: 3),
-        (from_supply: 26, have: "machining_plant_dome"),
-        (from_supply: 30, have: "foundry_core_dome", count: 2, new_base: true),
-        (from_supply: 30, have: "mechanics_lab_dome"),
+        // Late, and the lab below too: bought before the first wave they delay the second hall and
+        // the infantry that must hold when the enemy answers.
+        (from_supply: 44, have: "machining_plant_dome"),
+        (from_supply: 24, have: "foundry_core_dome", count: 2, new_base: true),
+        (from_supply: 46, have: "mechanics_lab_dome"),
         (from_supply: 32, have: "infantry_weapons_1"),
         (from_supply: 34, have: "overclock_stim"),
         (from_supply: 36, have: "plasma_siphon_dome", count: 2),
