@@ -2260,7 +2260,8 @@ fn out_of_patience(
     memory.progress = Some(progress);
     if progress.is_exhausted() {
         // Its way ends here: the rest of its group, held up like it, does not ask it for room. (It
-        // would step aside for nothing and then walk back into the press.)
+        // would step aside for nothing and then walk back into the press: the plugged gap of
+        // `crowd_edge_tests.rs`.)
         memory.arrived = true;
         ws.outcomes
             .push((unit.body.id, RouteOutcomeKind::NoProgress));

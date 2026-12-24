@@ -2,7 +2,8 @@
 //!
 //! What units do at the edge of their own crowd: a chaser queued behind friends that fire keeps its
 //! target and stands (CE-7, the owner's answer to Q0089), walks up when the way opens (CE-8), a
-//! plain `Move` into a blocked spot is still given up (CE-9), a unit in a pocket between firing
+//! plain `Move` into a blocked spot is still given up (CE-9), and by a whole group at once, which
+//! then stands (the plugged gap), a unit in a pocket between firing
 //! friends finds its way into range (CE-13), and two rows of shooters form their arc without a
 //! reversal (CE-14; the cases of plan `2026-11-19-crowd-edge-steering` and its successor).
 //!
@@ -596,4 +597,87 @@ fn arrives(world: &mut SimWorld, mover: EntityId, target: SimVec2, least: u64) {
     assert!(ticks > least, "premise: a long way round ({ticks} ticks)");
     let left = (world.entities[&mover].position - target).length().to_f32();
     assert!(left < 0.5, "ended {left} from its goal");
+}
+
+/// A wall across the map at x 30..36 whose only gap, four cells wide, five friends on Hold Position
+/// plug; 24 walkers in three rows, the columns 3 apart so that they reach the plug one after
+/// another, sent through it by one command. Returns the world after that tick and the walkers.
+fn plugged_gap() -> Result<(SimWorld, BlockingMeter, Vec<EntityId>), Box<dyn std::error::Error>> {
+    let mut map = GameMap::new(64, 64, MapCell::default_ground(CliffLevel(0)))?;
+    for y in 0..64 {
+        for x in 30..36 {
+            if !(30..34).contains(&y) {
+                map.cell_mut(x, y)?.flags = CellFlags::empty();
+            }
+        }
+    }
+    let mut world = scratch_world(map)?;
+    let mut holders = Vec::new();
+    for i in 0..5_u8 {
+        let y = 30.375 + 0.8125 * f32::from(i);
+        holders.push(spawn(&mut world, SHORT, BLUE, at(32.0, y))?);
+    }
+    let mut walkers = Vec::new();
+    for column in 0..8_u8 {
+        for row in 0..3_u8 {
+            let spot = at(27.0 - 3.0 * f32::from(column), 31.0 + f32::from(row));
+            walkers.push(spawn(&mut world, SHORT, BLUE, spot)?);
+        }
+    }
+    let mut meter = BlockingMeter::new();
+    let mut commands = order(&holders, UnitOrder::HoldPosition);
+    commands.extend(order(
+        &walkers,
+        UnitOrder::Move {
+            target: at(50.0, 32.0),
+        },
+    ));
+    step(&mut world, &mut meter, commands);
+    Ok((world, meter, walkers))
+}
+
+/// A group held up at a plugged gap ends its move together and then stands: the first to give up
+/// counts as arrived, so the rest, held up like it, stop behind it and do not ask it for room.
+/// (Measured at schema 108: the last order ends at tick 368 and no unit walks more than 1.41 world
+/// units after its own ended. Without "gave up = arrived" the units give up one by one until tick
+/// 1288, each stepping aside for those still pressing and walking back, up to 13.9 units, and the
+/// press puts one walker through the plug.)
+#[test]
+fn a_group_at_a_plugged_gap_gives_up_together_and_stands() -> TestResult {
+    let (mut world, mut meter, walkers) = plugged_gap()?;
+    let place = |world: &SimWorld, unit: EntityId| {
+        let p = world.entities[&unit].position;
+        (f64::from(p.x.to_f32()), f64::from(p.y.to_f32()))
+    };
+    let mut last: Vec<(f64, f64)> = walkers.iter().map(|&u| place(&world, u)).collect();
+    // Per walker: the tick its order ended and the path it has walked since, world units.
+    let mut ended: Vec<Option<(u32, f64)>> = vec![None; walkers.len()];
+    while world.current_tick < 700 {
+        step(&mut world, &mut meter, Vec::new());
+        assert_eq!(world.diagnostics(), [], "tick {}", world.current_tick);
+        for (i, &unit) in walkers.iter().enumerate() {
+            let now = place(&world, unit);
+            let walked = (now.0 - last[i].0).hypot(now.1 - last[i].1);
+            last[i] = now;
+            assert!(now.0 < 32.0, "walker {i} passed the plug: {now:?}");
+            let idle = matches!(
+                world.entities[&unit].order_queue.front(),
+                None | Some(UnitOrder::Idle)
+            );
+            match &mut ended[i] {
+                Some((_, path)) => *path += walked,
+                None if idle => ended[i] = Some((world.current_tick, 0.0)),
+                None => {}
+            }
+        }
+    }
+    for (i, end) in ended.iter().enumerate() {
+        let (tick, path) = end.ok_or_else(|| format!("walker {i} still has its order"))?;
+        assert!(tick <= 450, "walker {i} kept its order until tick {tick}");
+        assert!(
+            path <= 3.0,
+            "walker {i} walked {path:.2} after its order ended"
+        );
+    }
+    Ok(())
 }
