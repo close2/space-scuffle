@@ -650,7 +650,10 @@ fn checks(scene: &Scene, view: &View<'_>, state: &State) -> Vec<(String, String)
             out.push(("big", ratio(count(big, |u| view.arrived(u)), big.len())));
             out.push((
                 "bigWentAround",
-                count(big, |u| view.travel(u) > 44.0).to_string(),
+                // The way through the gap to a place at the goal is 30 to 37 long, the way
+                // round the wall's end 39 to 45; a big body's place may lie up to 6 short of
+                // the goal, on the side it comes from.
+                count(big, |u| view.travel(u) > 38.0).to_string(),
             ));
         }
         Watch::HoldChoke { units, holder } => {

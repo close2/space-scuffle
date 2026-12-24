@@ -1,0 +1,47 @@
+# rest.py
+gp_hall        nn 0.75/0.803  nnmax 0.885/1.4  gap -4.48e-06/-1.05e-05  room 0.194/-4.34e-06  ext 3.36/4.05  far 4.02/4.97  rest 583/598
+gp_join        nn 0.828/0.831  nnmax 1.34/1.42  gap 0.0137/-2.66e-06  room 0.097/0.0946  ext 2.29/2.3  far 3.85/4.2  rest 473/474
+gp_join_plain  nn 0.879/0.911  nnmax 1.38/3.64  gap -1.81e-06/-1.13e-05  ext 3.43/3.85  far 3.12/3.36  rest 116/184
+gp_lead        nn 0.793/0.804  nnmax 0.852/0.959  gap -2.66e-06/-1.01e-05  room 0.114/0.112  ext 3/3.02  far 5.02/5.06  rest 226/228
+gp_many        nn 0.757/0.783  nnmax 0.902/0.978  gap -7.14e-06/-1.03e-05  room 0.194/2.3e-06  ext 4.2/4.51  far 4.62/4.99  rest 472/482
+gp_many_plain  nn 0.757/0.783  nnmax 0.899/0.978  gap -7.34e-06/-1.03e-05  ext 3.55/3.78  far 3.75/4.04  rest 142/146
+gp_matriarch   nn 0.79/0.812  nnmax 0.854/0.892  gap -4.49e-06/-1.01e-05  room 0.575/6.63e-06  ext 3.11/3.19  far 3.4/3.41  rest 470/495
+gp_plain       nn 0.793/0.819  nnmax 0.844/0.956  gap -3.05e-06/-1.01e-05  ext 1.8/2.1  far 1.9/2.3  rest 134/144
+gp_three       nn 0.808/0.812  nnmax 0.938/1.01  gap -2.11e-06/-9.82e-06  room 0.022/-2.32e-06  ext 4.47/4.59  far 5.84/5.85  rest 445/494
+gp_two         nn 0.784/0.805  nnmax 0.861/0.931  gap -5.17e-06/-9.5e-06  room 0.149/-8.82e-06  ext 3.41/3.62  far 4.05/4.28  rest 478/498
+gp_wall        nn 0.789/0.809  nnmax 0.86/1.11  gap -2.95e-06/-8.26e-06  room 0.29/0.0569  ext 2.89/3.02  far 3.4/3.41  rest 472/489
+gp_wall_plain  nn 0.784/0.81  nnmax 0.859/1.17  gap -4.44e-06/-7.6e-06  ext 2.05/2.65  far 2.31/2.85  rest 133/144
+# stir.py
+gp_hall       t1 177/188  big 582/597  moved 0/0  end 0/0  most 0/0.0208  walk 0/0.0208
+gp_join       t1 113/115  big 472/473  moved 0/0  end 0/0  most 0/0  walk 0/0
+gp_lead       t1 235/237  big 125/125  moved 0/0  end 0/0  most 0/0  walk 0/0
+gp_many       t1 150/155  big 471/481  moved 0/1  end 0/1  most 0/0.0579  walk 0/0.0579
+gp_matriarch  t1 146/153  big 469/494  moved 0/0  end 0/0  most 0/0.00719  walk 0/0.0101
+gp_three      t1 140/142  big 444/493  moved 0/0  end 0/0  most 0/0  walk 0/0
+gp_two        t1 134/137  big 476/497  moved 0/1  end 0/1  most 0/0.0537  walk 0/0.0537
+gp_wall       t1 142/153  big 472/488  moved 0/0  end 0/0  most 0/0  walk 0/0
+# metrics.py (movement-step-back)
+== gp_hall
+  late       n=20 zig 7/12  zigU 1/3  rev 7/17  b3 1/5  rest 583/598  after 0/0  push 1.01/2.01
+== gp_join
+  late       n=20 zig 0/4  zigU 0/1  rev 0/4  b3 0/0  rest 473/474  after 0/0  push 0.169/0.186  far 0/0  end 0/0
+== gp_join_plain
+  late       n=20 zig 5/12  zigU 1/3  rev 5.5/12  b3 7/13  rest 162/188  after 46/73  push 0.487/0.84  far 2.45/2.82  end 1.04/1.19
+== gp_lead
+  late       n=20 zig 17.5/22  zigU 1/4  rev 14/17  b3 0/0  rest 226/228  after 0/0  push 0.219/0.275
+== gp_many
+  late       n=20 zig 14.5/22  zigU 2/5  rev 14/20  b3 0.5/4  rest 472/482  after 0/0  push 1/1.27
+== gp_many_plain
+  late       n=20 zig 14/22  zigU 2/5  rev 14.5/20  b3 0/3  rest 142/146  after 0/0  push 1.02/1.27
+== gp_matriarch
+  late       n=20 zig 6/9  zigU 1/1  rev 7.5/9  b3 0/3  rest 470/495  after 0/0  push 0.413/1.13
+== gp_plain
+  late       n=20 zig 6/9  zigU 0/1  rev 8/9  b3 0/3  rest 134/144  after 0/0  push 0.314/1.13
+== gp_three
+  late       n=20 zig 4/5  zigU 1/1  rev 5/7  b3 0/0  rest 445/494  after 0/0  push 0.346/0.42
+== gp_two
+  late       n=20 zig 7/12  zigU 1/2  rev 6/13  b3 0/0  rest 478/498  after 0/0  push 0.442/0.788
+== gp_wall
+  late       n=20 zig 5/7  zigU 0/1  rev 6/9  b3 0/1  rest 472/489  after 0/0  push 0.377/1.17
+== gp_wall_plain
+  late       n=20 zig 5/8  zigU 0/2  rev 6/9  b3 0/0  rest 133/144  after 0/1  push 0.381/1.17

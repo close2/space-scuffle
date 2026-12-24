@@ -1,0 +1,7 @@
+mixed: 20 of 20 runs end with the checksum of main
+stop: 20 of 20 runs end with the checksum of main
+rally: 20 of 20 runs end with the checksum of main
+small25: 20 of 20 runs end with the checksum of main
+large25: 20 of 20 runs end with the checksum of main
+crowd100: 20 of 20 runs end with the checksum of main
+hall_full: 20 of 20 runs end with the checksum of main
