@@ -29,3 +29,23 @@ The two runners, `nectar_worker` and `ghoul_thrall`, would play at double speed,
 After the answer, the agent that made the clips cuts out the chosen ones and commits them with their plates (§0.7, "Delivery").
 
 ## Answer
+
+On 2026-12-23 the owner chose through the agent that makes the clips (media repository, commit `d112a22b` and
+`compare/2026-12-23-carry/log.md`, which dates the choice 2026-12-24):
+
+| Worker | Minerals | Gas |
+|---|---|---|
+| `welder_drone` | take 1 | take 2 |
+| `grav_harvester` | take 2 | take 2 |
+| `nectar_worker` | take 1, at double speed | take 2, at double speed |
+| `ghoul_thrall` | take 2, at double speed | take 2, at double speed |
+
+## Resolution
+
+Six are taken in from media repository `d112a22b` as the loaded atlases `<slug>-minerals` and `<slug>-gas` of
+`welder_drone`, `nectar_worker` and `ghoul_thrall` (commit "media: workers show the minerals and gas they carry"). The four
+loaded runs of `nectar_worker` and `ghoul_thrall` play at 200 % (`assets/catalog/playback_rates.ron`).
+
+`grav_harvester`'s two chosen clips are held back: its load lies outside the circle a bubble shows (about 250 px from the
+centre of the 512 px frame, the circle ends near 240), so only a sliver is seen. Scaling the loaded art down would make the
+drone jump at pick-up. New clips are asked for in `docs/media/missing-media.md` §0.7.

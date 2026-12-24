@@ -10,7 +10,8 @@
     // never queries the device's memory.
     // The whole catalog at the first tier is 2,266 MiB (2026-12-23). An identity of three states costs 26 to 48 MiB at 48
     // pictures a state, where 10 pictures cost 5 to 10: the four units re-baked that day (media repository ad53bb80)
-    // went from 28 to 132 MiB together. A session loads only its own factions' identities.
+    // went from 28 to 132 MiB together. The six loaded atlases of the workers (2026-12-24) add 47 MiB. A session loads
+    // only its own factions' identities.
     budget_mib: 4096,
     // Named budgets a player (or a test) selects with `--media-budget <name>`; the default is
     // `budget_mib`.

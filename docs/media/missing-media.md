@@ -6,7 +6,7 @@ matting). It says, for each missing item, which identity and state it is, how th
 must have, where they go, and which command takes them in. From now on that agent makes media on request of this
 project; this page is the request.
 
-**Open now: §0.7, the workers' loads** (owner, 2026-12-23). §0.1 to §0.6 are delivered and taken in (`ad53bb80` in the media repository). The rest of the page was checked on 2026-12-18 and lists almost only delivered work.
+**Open now: §0.7, the Levitation Drone's two loads** (2026-12-24). §0.1 to §0.6 are delivered and taken in (`ad53bb80` in the media repository), and the other three workers' loads of §0.7 too (`d112a22b`). The rest of the page was checked on 2026-12-18 and lists almost only delivered work.
 Checked on 2026-12-18 against `main` at `facc46ab` (catalog, atlases, `assets/media/interim_placeholders.ron`) and
 the media repository at `239df1a4` (its `main`); every media commit named below was checked to exist there with the
 subject this page gives it. The first version of this page was checked on 2026-12-16 against `main` at `5ff2d790` and
@@ -21,7 +21,7 @@ analogue), `nocturne_coven` (a fourth faction derived from the Swarm rows).
 ## Contents
 
 0. [The demo's two units](#0-the-demos-two-units-owner-2026-12-21) (taken in) and
-   [§0.7: workers that carry minerals or gas](#07-open-request-workers-that-carry-minerals-or-gas-owner-2026-12-23) — **do this first**
+   [§0.7: workers that carry minerals or gas](#07-workers-that-carry-minerals-or-gas-owner-2026-12-23) — **do the `grav_harvester` again**
 1. [The rules every clip follows](#1-the-rules-every-clip-follows)
 2. [Mode atlases (sieged, burrowed, cloaked, ...)](#2-mode-atlases)
 3. [Damaged clips](#3-damaged-clips)
@@ -249,9 +249,18 @@ Matriarch's head.
 under `compare/2026-12-22-brood/`; after the owner's choice, matte the chosen ones and commit them as retakes under their
 usual names, keyframes included. The damaged clip stays as it is.
 
-### 0.7 Open request: workers that carry minerals or gas (owner, 2026-12-23)
+### 0.7 Workers that carry minerals or gas (owner, 2026-12-23)
 
-**This is the work to do now.** A worker looks the same with and without a load. Wanted: each of the four workers moving with a
+**Delivered and taken in** for `welder_drone`, `nectar_worker` and `ghoul_thrall` (media repository `d112a22b`, takes in Q0286):
+their atlases `<slug>-minerals` and `<slug>-gas`, shown while a worker carries and walks.
+
+**Open: `grav_harvester`, both loads.** The delivered clips are not taken in: the load sits below and right of the drone,
+outside the circle a bubble shows, so in the game only a sliver of it is seen. Wanted: two new keyframes and two clips
+(2 takes each), the drone at the same size and place as before, the load **in front of the eye and overlapping the hull**, the
+whole load within 1,000 px of the centre of the 2720 × 1530 keyframe (37 % of its width, also throughout the clip). This
+replaces the `grav_harvester` cell of the table below ("just in front of and below the eye"): the eye may be partly hidden.
+
+When this was asked, a worker looked the same with and without a load. Wanted: each of the four workers moving with a
 load of minerals and with a load of gas. Google Flow with free credits only: 8 keyframes and 8 clips with 2 takes each, about
 192 credits. If they run out, do `welder_drone` and `nectar_worker` first.
 
@@ -294,7 +303,7 @@ with a load.
 **Delivery** as §0.4: both takes of each clip, the keyframes and `log.md` under `compare/2026-12-23-carry/`, and one labelled video for each worker
 with today's walk, minerals and gas side by side, once at normal size and once with the worker about 50 pixels high. After the owner's
 choice, matte the chosen ones (the plates must keep the load and its glow whole) and commit clips, keyframes, log lines, prompts and
-plate sets under the names above. Taking them in, and showing them while a worker carries, is this project's work (**not built yet**).
+plate sets under the names above. Taking them in, and showing them while a worker carries, is this project's work (done).
 
 ---
 

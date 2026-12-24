@@ -1,0 +1,18 @@
+(
+    name: "nectar_worker-minerals",
+    frame_width: 512,
+    frame_height: 512,
+    fps: 24,
+    total_frames: 48,
+    layout: VerticalStrip,
+    actions: {
+        Walk: (
+            start_frame: 0,
+            frame_count: 48,
+            looping: true,
+            hold_last_frame: false,
+            duration_ms: Some(3958),
+        ),
+    },
+    alpha: Straight,
+)
