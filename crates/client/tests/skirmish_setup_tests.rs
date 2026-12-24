@@ -111,6 +111,12 @@ fn choose(harness: &mut Harness, own: usize, opponent: usize, map: usize) {
     press(harness, Some(row));
 }
 
+/// Keeps a loading match from being committed, or lets it go on.
+fn hold_loading(harness: &mut Harness, held: bool) {
+    let mut load = harness.app.world_mut().resource_mut::<MatchLoad>();
+    load.hold(held);
+}
+
 fn start(harness: &mut Harness) {
     let button = controls(harness).start;
     press(harness, button);
@@ -452,10 +458,14 @@ fn a_rematch_keeps_the_match_up_and_draws_a_new_seed() {
 /// Frames go on while a match loads: they show the loading screen, the world takes no input and the
 /// finished match stands still. The game can be left meanwhile. A rematch uses the ground's
 /// textures of the match before.
+///
+/// Each load is held while its loading screen is looked at: the loading thread may otherwise be done
+/// before the few frames are.
 #[test]
 fn the_window_lives_while_a_match_loads_and_a_rematch_keeps_the_textures() {
     let mut harness = Harness::boot_setup(&assets());
     choose(&mut harness, 0, 1, 0);
+    hold_loading(&mut harness, true);
     let button = controls(&harness).start;
     press(&mut harness, button);
     harness.step(1);
@@ -464,6 +474,7 @@ fn the_window_lives_while_a_match_loads_and_a_rematch_keeps_the_textures() {
     assert!(loading.screen.is_some() && loading.exit.is_some());
     assert!(controls(&harness).start.is_none(), "it replaces the setup");
     assert!(session(&harness).world().is_none(), "and nothing plays yet");
+    hold_loading(&mut harness, false);
     harness.finish_loading();
     harness.step(1);
     let loading = harness.app.world().resource::<LoadingGeometry>();
@@ -479,6 +490,7 @@ fn the_window_lives_while_a_match_loads_and_a_rematch_keeps_the_textures() {
     let first = ground(&harness);
     win(&mut harness);
     harness.resume();
+    hold_loading(&mut harness, true);
     let button = hud(&harness).play_again;
     press(&mut harness, button);
     let ended = harness.world().current_tick;
@@ -486,11 +498,13 @@ fn the_window_lives_while_a_match_loads_and_a_rematch_keeps_the_textures() {
     assert!(harness.is_loading());
     assert_eq!(harness.world().current_tick, ended, "the old match waits");
     assert!(!harness.app.world().resource::<InputOwnership>().keyboard);
+    hold_loading(&mut harness, false);
     harness.finish_loading();
     assert_eq!(harness.world().current_tick, 1);
     assert_eq!(ground(&harness), first);
 
     win(&mut harness);
+    hold_loading(&mut harness, true);
     let button = hud(&harness).play_again;
     press(&mut harness, button);
     harness.step(1);

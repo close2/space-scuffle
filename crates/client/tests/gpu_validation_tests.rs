@@ -336,6 +336,30 @@ fn skirmish_passes_vulkan_validation() {
     command.assert_passes_validation("client --skirmish --max-frames 60");
 }
 
+/// `--screenshot-out` saves what the player sees. The setup screen is interface alone, drawn by
+/// `bevy_egui` into the window's own texture, so a picture of the cameras only is black.
+#[test]
+fn a_screenshot_of_the_setup_screen_shows_the_screen() -> Result<(), Box<dyn std::error::Error>> {
+    if gpu_run::gpu_tests_opted_out() {
+        return Ok(());
+    }
+    let directory = tempfile::tempdir()?;
+    let picture = directory.path().join("setup.png");
+    let mut command = gpu_run::virtual_gpu_command(Path::new(env!("CARGO_BIN_EXE_client")));
+    command.args(["--play", "--max-frames", "30", "--screenshot-out"]);
+    command.arg(&picture);
+    command.assert_passes_validation("client --play --screenshot-out");
+
+    // The screen's words are light on a dark panel.
+    let pixels = image::open(&picture)?.to_rgb8();
+    let lettered = pixels
+        .pixels()
+        .filter(|pixel| pixel.0.iter().all(|&channel| channel > 120))
+        .count();
+    assert!(lettered > 1_000, "{lettered} light pixels");
+    Ok(())
+}
+
 // ---------------------------------------------------------------------------------------------
 // Driver selection, the GPU lock and adapter evidence (plan 2026-11-03-gpu-test-harness)
 // ---------------------------------------------------------------------------------------------

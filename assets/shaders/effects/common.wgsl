@@ -53,6 +53,9 @@ struct SpriteInstance {
     sector_right_z: f32,
     sector_left_x: f32,
     sector_left_z: f32,
+    // With FLAG_DRAPED, the terrain a ground card lies on (client::effects::ground::Bed): x the
+    // card's height above it, y its lowest and z its highest point under the card.
+    bed: vec4<f32>,
 }
 
 struct DecalInstance {
@@ -118,6 +121,7 @@ const FLAG_ARC: u32 = 4u;
 const FLAG_DARKEN: u32 = 8u;
 const FLAG_CRESCENT: u32 = 16u;
 const FLAG_FOG_CLIP: u32 = 32u;
+const FLAG_DRAPED: u32 = 64u;
 
 
 // Colour of `ramps` row `row` at luminance `x` (0..1), linearly interpolated between texels.

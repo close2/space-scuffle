@@ -187,6 +187,13 @@
 //!   four passed on the previous values, so no smog code, shader or other output changed. Old
 //!   values: startup `0xccc7_e96e_a35b_fffb`, Visual Lab `0xd29d_428d_888c_9652`, swarm
 //!   `0x4300_2d6c_dbb7_b5fd`, live battle `0x2989_3e82_552d_10a7`.
+//! - The owner's clips of 2026-12-23 (`pulse_bot`, `rhino_beetle`, `razor_mantis`,
+//!   `spore_matriarch`, 48 pictures per state, two Walks at double speed) re-recorded the four
+//!   system goldens (glibc 2.41, `x86_64`): the uniforms of those bubbles name other layers and
+//!   periods. With the four previous atlases and an empty `playback_rates.ron` mounted over the
+//!   new files, all nineteen tests passed on the previous values, so no smog output changed. Old
+//!   values: startup `0xb16e_ff07_21c1_8b57`, Visual Lab `0x2921_7f79_334c_d264`, swarm
+//!   `0xb165_d6c2_fd0f_f19f`, live battle `0x04d3_178e_f045_128d`.
 //! - A golden may only change together with a deliberate, documented change in smog output.
 
 #![allow(
@@ -1067,11 +1074,11 @@ fn require_smog_activity(app: &App) -> usize {
     stats.active_bubbles
 }
 
-const GOLDEN_SYSTEMS_STARTUP: u64 = 0xb16e_ff07_21c1_8b57;
+const GOLDEN_SYSTEMS_STARTUP: u64 = 0x155b_5a32_02a4_2ac7;
 const GOLDEN_SYSTEMS_NOISE: u64 = 0x1fe2_2cc0_e03e_f783;
-const GOLDEN_SYSTEMS_VISUAL_LAB: u64 = 0x2921_7f79_334c_d264;
-const GOLDEN_SYSTEMS_SWARM: u64 = 0xb165_d6c2_fd0f_f19f;
-const GOLDEN_SYSTEMS_LIVE_BATTLE: u64 = 0x04d3_178e_f045_128d;
+const GOLDEN_SYSTEMS_VISUAL_LAB: u64 = 0x62fd_1cf0_821b_745c;
+const GOLDEN_SYSTEMS_SWARM: u64 = 0x7b70_3102_dc3e_0b5b;
+const GOLDEN_SYSTEMS_LIVE_BATTLE: u64 = 0x93ed_9e2d_7c29_c5d1;
 
 /// The headless Visual Lab app after its startup frame (the clock's first update has `dt = 0`).
 fn startup_app() -> Result<App, Box<dyn std::error::Error>> {

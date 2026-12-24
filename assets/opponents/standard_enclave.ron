@@ -41,7 +41,7 @@
         (unit: "warp_strider", share: 2),
         (unit: "void_goliath", share: 2),
         // For its shield, not its beam: once the first wave stands.
-        (unit: "prism_weaver", share: 1, from_supply: 44),
+        (unit: "prism_weaver", share: 1, from_supply: 50),
     ],
     expansion: (
         retake_ticks: 3000,
@@ -54,11 +54,12 @@
         grudge_ticks: 250,
     ),
     attack: (
-        first_wave: 18,
+        // Sooner, it dies in front of the enemy's army and base, and one base cannot make it good.
+        first_wave: 22,
         wave_growth: 10,
         largest_wave: 70,
         jitter: 3,
-        patience_ticks: 7500,
+        patience_ticks: 9750,
         retreat_percent: 30,
         outmatched_percent: 160,
         stage_distance: 24,

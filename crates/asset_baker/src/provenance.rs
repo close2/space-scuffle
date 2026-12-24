@@ -2052,7 +2052,7 @@ fn check_slices(
         }
         if let Some(ledger) = context.ledger {
             if let Some((style_version, message)) =
-                style_problem(ledger, &record.origin, context.styles)
+                style_problem(ledger, (slot, &record.origin), context.styles)
             {
                 reasons.push(UnverifiedReason::StyleGenerationMismatch {
                     slice: slot.label(),
@@ -2212,12 +2212,12 @@ fn sent_texts<'a>(
     }
 }
 
-/// Why a clip whose origin names a style generation does not carry it, as `(generation,
+/// Why a clip of slice `slot` whose origin names a style generation does not carry it, as `(generation,
 /// message)`; `None` when it does or when the origin names none (such a record is checked
 /// exactly as before generations existed). See [`UnverifiedReason::StyleGenerationMismatch`].
 fn style_problem(
     ledger: &[NumberedRecord],
-    origin: &ClipOrigin,
+    (slot, origin): (SliceKey, &ClipOrigin),
     styles: Option<&StyleGenerations>,
 ) -> Option<(String, String)> {
     let named = match origin {
@@ -2237,7 +2237,7 @@ fn style_problem(
         return problem(format!("the ledger line records {recorded:?}"));
     }
     styles
-        .check_sent(named, prompt, negative)
+        .check_sent(named, slot.base_state(), prompt, negative)
         .err()
         .and_then(|error| problem(error.to_string()))
 }
@@ -2890,7 +2890,9 @@ fn check_mode_slice(
     if mode_clip_rejection_stands(ledger, slug, stance, slot, &record.clip_sha256) {
         reasons.push(UnverifiedReason::ModeClipRejected { slot });
     }
-    if let Some((style_version, message)) = style_problem(ledger, &record.origin, context.styles) {
+    if let Some((style_version, message)) =
+        style_problem(ledger, (slot, &record.origin), context.styles)
+    {
         reasons.push(UnverifiedReason::StyleGenerationMismatch {
             slice: slot.to_string(),
             style_version,

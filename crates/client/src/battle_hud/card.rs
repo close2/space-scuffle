@@ -1471,17 +1471,36 @@ fn cargo_stims(view: &PlayerView, id: EntityId) -> bool {
         .is_ok_and(|index| view.carriers[index].cargo_stim)
 }
 
-/// What the selection has of an entry `makes` accepts: `Some(None)` while a producing unit
-/// with power offers it, `Some(Some(CardLock::Unpowered))` while only units without power do
-/// (the simulation refuses them), `Some(Some(CardLock::Transforming))` while only structures
-/// changing form do, and `None` otherwise. A locked entry stays, so that no other entry takes
-/// its key.
+/// What the selection has of an entry: who could make it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Offer {
+    /// A producing unit with power offers it.
+    Producing,
+    /// Only units without power do; the simulation refuses them.
+    Unpowered,
+    /// Only structures changing form do. They keep their entries, locked, so that no other
+    /// entry takes their keys.
+    Changing,
+}
+
+impl Offer {
+    /// The lock this puts on an entry that has no other.
+    fn lock(self) -> Option<CardLock> {
+        match self {
+            Self::Producing => None,
+            Self::Unpowered => Some(CardLock::Unpowered),
+            Self::Changing => Some(CardLock::Transforming),
+        }
+    }
+}
+
+/// Who in the selection offers an entry `makes` accepts, if anyone does.
 fn offer(
     model: &HudModel,
     facts: &[SelectedFact],
     makes: impl Fn(&ArchetypeCommands) -> bool,
-) -> Option<Option<CardLock>> {
-    let mut held = None;
+) -> Option<Offer> {
+    let (mut unpowered, mut changing) = (false, false);
     for fact in facts.iter().filter(|fact| !fact.foundation) {
         let Some(archetype) = model.catalog.archetype(fact.unit_type) else {
             continue;
@@ -1490,16 +1509,18 @@ fn offer(
             continue;
         }
         if morphing(&model.view, fact.id) {
-            if archetype.structure {
-                held = held.or(Some(CardLock::Transforming));
-            }
+            changing |= archetype.structure;
         } else if model.is_unpowered(fact.id) {
-            held = Some(CardLock::Unpowered);
+            unpowered = true;
         } else {
-            return Some(None);
+            return Some(Offer::Producing);
         }
     }
-    held.map(Some)
+    if unpowered {
+        Some(Offer::Unpowered)
+    } else {
+        changing.then_some(Offer::Changing)
+    }
 }
 
 /// Calls `emit` with the units the selection's producing structures make, by training or by
@@ -1510,11 +1531,11 @@ fn made_entries(model: &HudModel, facts: &[SelectedFact], mut emit: impl FnMut(C
     for option in &model.view.options {
         match option.subject {
             CommandSubject::Train(unit_type) => {
-                let Some(changing) = offer(model, facts, |a| a.trains.contains(&unit_type)) else {
+                let Some(from) = offer(model, facts, |a| a.trains.contains(&unit_type)) else {
                     continue;
                 };
                 // A finished structure's warp-in of the unit stands for the locked train.
-                if changing == Some(CardLock::Transforming)
+                if from == Offer::Changing
                     && producing(model, facts).any(|a| a.warps.contains(&unit_type))
                 {
                     continue;
@@ -1525,17 +1546,17 @@ fn made_entries(model: &HudModel, facts: &[SelectedFact], mut emit: impl FnMut(C
                     CardAction::Train(unit_type),
                     CardLabel::Unit(unit_type),
                 );
-                entry.lock = entry.lock.or(changing);
+                entry.lock = entry.lock.or(from.lock());
                 emit(entry);
             }
             // A warp-in arms its targeting mode; the gate is chosen by the simulation (plan
             // D-13). Locked while no selected gate is free.
             CommandSubject::Warp(product) => {
-                let Some(changing) = offer(model, facts, |a| a.warps.contains(&product)) else {
+                let Some(from) = offer(model, facts, |a| a.warps.contains(&product)) else {
                     continue;
                 };
                 // A locked warp-in never doubles the train entry of the same unit.
-                if changing == Some(CardLock::Transforming)
+                if from == Offer::Changing
                     && offer(model, facts, |a| a.trains.contains(&product)).is_some()
                 {
                     continue;
@@ -1548,7 +1569,7 @@ fn made_entries(model: &HudModel, facts: &[SelectedFact], mut emit: impl FnMut(C
                 );
                 entry.lock = entry
                     .lock
-                    .or(changing)
+                    .or(from.lock())
                     .or_else(|| warp_lock(model, facts, product));
                 emit(entry);
             }
@@ -1568,14 +1589,14 @@ fn research_and_morph_entries(
     for option in &model.view.options {
         match option.subject {
             CommandSubject::Research(upgrade) => {
-                if let Some(changing) = offer(model, facts, |a| a.researches.contains(&upgrade)) {
+                if let Some(from) = offer(model, facts, |a| a.researches.contains(&upgrade)) {
                     let mut entry = option_entry(
                         model,
                         option,
                         CardAction::Research(upgrade),
                         CardLabel::Upgrade(upgrade),
                     );
-                    entry.lock = entry.lock.or(changing);
+                    entry.lock = entry.lock.or(from.lock());
                     emit(entry);
                 }
             }
@@ -1609,7 +1630,7 @@ fn morph_entry(
             entry.lock = larva_lock(model, facts, target);
         }
         emit(entry);
-    } else if let Some(changing) = offer(model, facts, |a| a.morphs.contains(&target)) {
+    } else if let Some(from) = offer(model, facts, |a| a.morphs.contains(&target)) {
         let label = if offer(model, facts, |a| a.hatching.contains(&target)).is_some() {
             hatch
         } else {
@@ -1621,7 +1642,7 @@ fn morph_entry(
             CardAction::Order(UnitOrder::Morph { into: target }),
             label,
         );
-        entry.lock = entry.lock.or(changing);
+        entry.lock = entry.lock.or(from.lock());
         // An automatic morph's switch rides on its entry's right click (plan
         // `2026-12-07-autocast-toggle` D-8).
         let key = AutocastKey::Morph { into: target };
@@ -4469,8 +4490,28 @@ mod tests {
     #[test]
     fn an_instant_effect_cast_acts_at_once_and_is_locked_until_researched() -> TestResult {
         let mut world = flat_world()?;
-        let instant = |ability: &sim_types::AbilitySpec| ability.is_self_effect();
-        let unit = unit_where(&mut world, |a| a.abilities.iter().any(instant))?;
+        // Not every such ability has a research: take one that does.
+        let unlocked: Vec<(String, String)> = world
+            .upgrade_catalog
+            .upgrades()
+            .flat_map(|upgrade| &upgrade.effects)
+            .filter_map(|effect| match effect {
+                sim_types::UpgradeEffect::UnlockAbility {
+                    target_slug,
+                    ability_slug,
+                } => Some((target_slug.clone(), ability_slug.clone())),
+                _ => None,
+            })
+            .collect();
+        let instant = |slug: &str, ability: &sim_types::AbilitySpec| {
+            ability.is_self_effect()
+                && unlocked
+                    .iter()
+                    .any(|(unit, name)| unit == slug && *name == ability.name)
+        };
+        let unit = unit_where(&mut world, |a| {
+            a.abilities.iter().any(|ability| instant(&a.slug, ability))
+        })?;
         let casts = |card: &CommandCard| {
             card.slots
                 .iter()
@@ -4492,7 +4533,7 @@ mod tests {
             .abilities
             .iter()
             .enumerate()
-            .find(|(_, ability)| instant(ability))
+            .find(|(_, ability)| instant(&arch.slug, ability))
             .map(|(index, ability)| (index, ability.name.clone()))
             .ok_or("the instant cast")?;
         let slug = arch.slug.clone();

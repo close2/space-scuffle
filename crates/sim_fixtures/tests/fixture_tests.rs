@@ -313,7 +313,11 @@ use std::path::PathBuf;
 /// Re-pinned for checksum schema 104 (103 -> 104): an idle unit that gave way remembers where it
 /// stood, steps sideways and walks back there.
 /// Re-pinned for checksum schema 105 (104 -> 105): how far a unit has come on its `Move` is hashed.
-const DEFAULT_SANDBOX_CHECKSUM: u64 = 1_004_706_845_395_899_742;
+/// Re-pinned for checksum schema 106 (105 -> 106): the point a unit arrived at is hashed in place
+/// of a flag, and a crowd comes to rest once.
+/// Re-pinned for checksum schema 107 (106 -> 107): whether a carrier waits for its passengers is
+/// hashed; behaviour unchanged.
+const DEFAULT_SANDBOX_CHECKSUM: u64 = 2_525_532_523_032_703_484;
 
 fn shipped_catalog_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/catalog")
