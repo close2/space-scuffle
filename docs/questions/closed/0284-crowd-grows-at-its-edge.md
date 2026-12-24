@@ -40,3 +40,8 @@ Recommendation: (a). It also lets us delete two special rules that only exist be
 
 (a) Stop at the free edge — agreed (2026-12-24).
 
+
+## Resolution
+
+(a) is on main: `movement/cleanroom/free_places.rs` and `orders.rs` `place_group` (commits 473cc7271 and a113e09d0,
+branch `free-places`). The numbers above are those of the prototype scenes at the time of the question.
