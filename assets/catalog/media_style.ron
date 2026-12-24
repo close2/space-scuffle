@@ -66,10 +66,14 @@
                 // Further sentences a clip of a state may carry, for a clip whose movement the text above
                 // forbids. Walk: a gallop, whose body leaps, so the prompt asks for a fixed spot and size, not a
                 // still subject (media repository raw/videos_g3/log.md, the note of 2026-12-23 on the owner's
-                // choice, and compare/2026-12-21-demo). The backdrop and the camera are the same.
+                // choice, and compare/2026-12-21-demo). The backdrop and the camera are the same. The
+                // second and third are the same for the loaded runs of the ant and the ghoul, which also
+                // keep clear of the frame edge (prompts/clips_g3.json, compare/2026-12-23-carry/log.md).
                 state_texts: {
                     Walk: [
                         "Static locked-off camera, no camera movement, no zoom, no cuts. The background stays a perfectly flat uniform neutral mid-grey (#808080) throughout: no floor, no shadows, no gradient, no lighting changes. The animal stays in the middle of the frame, but its body bounces, pitches and sways freely around that spot; it keeps its size and its 3/4 view toward the lower right. Stylized hand-painted game art exactly like the start frame. Seamless loop: the last frame matches the first.",
+                        "Static locked-off camera, no camera movement, no zoom, no cuts. The background stays a perfectly flat uniform neutral mid-grey (#808080) throughout: no floor, no shadows, no gradient, no lighting changes. The ant stays in the middle of the frame, but its body bounces, pitches and sways freely around that spot; it keeps its size and its 3/4 view toward the lower right, and it never touches the edge of the frame. Stylized hand-painted game art exactly like the start frame. Seamless loop: the last frame matches the first.",
+                        "Static locked-off camera, no camera movement, no zoom, no cuts. The background stays a perfectly flat uniform neutral mid-grey (#808080) throughout: no floor, no shadows, no gradient, no lighting changes. The ghoul stays in the middle of the frame, but its body bounces, pitches and sways freely around that spot; it keeps its size and its 3/4 view toward the lower right, and it never touches the edge of the frame. Stylized hand-painted game art exactly like the start frame. Seamless loop: the last frame matches the first.",
                     ],
                 },
             ),
@@ -1218,9 +1222,11 @@
         "rhino_beetle": {
             "burrowed": (loops: { Idle: (pin_end: true, seam: Some((scale_lock: true, crossfade_frames: 2))), Walk: (pin_end: true, seam: Some((scale_lock: true, crossfade_frames: 2))), Attack: (pin_end: true, seam: None) }),
         },
+        // The loaded runs of the two animals: a cross-fade of 2 doubles the legs at the restart of a gallop, so it
+        // is 0 (owner decision of 2026-12-15, grey matting plan §A7.16). Both ghoul_thrall runs likewise.
         "nectar_worker": {
-            "minerals": (loops: { Walk: (pin_end: true, seam: Some((scale_lock: true, crossfade_frames: 2))) }),
-            "gas": (loops: { Walk: (pin_end: true, seam: Some((scale_lock: true, crossfade_frames: 2))) }),
+            "minerals": (loops: { Walk: (pin_end: true, seam: Some((scale_lock: true, crossfade_frames: 0))) }),
+            "gas": (loops: { Walk: (pin_end: true, seam: Some((scale_lock: true, crossfade_frames: 0))) }),
             "burrowed": (loops: { Idle: (pin_end: true, seam: Some((scale_lock: true, crossfade_frames: 2))), Attack: (pin_end: true, seam: None), Cast: (pin_end: true, seam: Some((scale_lock: true, crossfade_frames: 2))) }),
         },
         "razor_mantis": {
@@ -1248,8 +1254,8 @@
             "burrowed": (loops: { Idle: (pin_end: true, seam: Some((scale_lock: true, crossfade_frames: 2))) }),
         },
         "ghoul_thrall": {
-            "minerals": (loops: { Walk: (pin_end: true, seam: Some((scale_lock: true, crossfade_frames: 2))) }),
-            "gas": (loops: { Walk: (pin_end: true, seam: Some((scale_lock: true, crossfade_frames: 2))) }),
+            "minerals": (loops: { Walk: (pin_end: true, seam: Some((scale_lock: true, crossfade_frames: 0))) }),
+            "gas": (loops: { Walk: (pin_end: true, seam: Some((scale_lock: true, crossfade_frames: 0))) }),
             "burrowed": (loops: { Idle: (pin_end: true, seam: Some((scale_lock: true, crossfade_frames: 2))), Attack: (pin_end: true, seam: None), Cast: (pin_end: true, seam: Some((scale_lock: true, crossfade_frames: 2))) }),
         },
         "crypt_stalker": {
@@ -1285,9 +1291,12 @@
         // Loaded atlases, "minerals" and "gas" (docs/media/missing-media.md §0.7): what a harvester
         // shows while it carries that resource. Bake-only entries as above, for the Walk alone;
         // two harvesters have theirs beside their burrowed mode.
+        // welder_drone: the scale lock refuses the seam repair of both delivered clips (fitted growth -1.20 %,
+        // largest departure 0.75 % with minerals; 0.54 % and 0.54 % with gas), so it is off (owner decision of
+        // 2026-12-15, grey matting plan §A7.15).
         "welder_drone": {
-            "minerals": (loops: { Walk: (pin_end: true, seam: Some((scale_lock: true, crossfade_frames: 2))) }),
-            "gas": (loops: { Walk: (pin_end: true, seam: Some((scale_lock: true, crossfade_frames: 2))) }),
+            "minerals": (loops: { Walk: (pin_end: true, seam: Some((scale_lock: false, crossfade_frames: 2))) }),
+            "gas": (loops: { Walk: (pin_end: true, seam: Some((scale_lock: false, crossfade_frames: 2))) }),
         },
         "grav_harvester": {
             "minerals": (loops: { Walk: (pin_end: true, seam: Some((scale_lock: true, crossfade_frames: 2))) }),

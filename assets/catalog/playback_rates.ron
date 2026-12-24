@@ -9,5 +9,11 @@
         // 2.8 strides a second.
         "razor_mantis": { Walk: 200 },
         "rhino_beetle": { Walk: 200 },
+        // The loaded runs of the Forager Ant and the Ghoul Thrall, chosen at double speed (2026-12-24). The other
+        // loaded atlases and every unloaded walk play as filmed.
+        "ghoul_thrall-gas": { Walk: 200 },
+        "ghoul_thrall-minerals": { Walk: 200 },
+        "nectar_worker-gas": { Walk: 200 },
+        "nectar_worker-minerals": { Walk: 200 },
     },
 )

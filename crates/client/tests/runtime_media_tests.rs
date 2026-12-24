@@ -76,6 +76,12 @@ fn b388_atlases_are_render_world_only_and_no_portrait_duplicates_a_strip() -> Te
             })
             .collect::<Result<Vec<_>, _>>()?,
     );
+    for (unit_type, kind, atlas_name) in shipped_load_atlases(&catalog) {
+        let atlas = registry
+            .get_load(unit_type, kind)
+            .ok_or_else(|| format!("missing loaded atlas {atlas_name}"))?;
+        named.push((atlas_name, atlas.texture.clone()));
+    }
     for (slug, handle) in &named {
         let image = images
             .get(handle)
@@ -830,6 +836,41 @@ fn shipped_mode_atlases(catalog: &UnitCatalog) -> Vec<(String, UnitTypeId, u8, S
             })
         })
         .collect()
+}
+
+/// Every shipped loaded atlas: its unit, what it shows its unit carrying, and its name.
+fn shipped_load_atlases(catalog: &UnitCatalog) -> Vec<(UnitTypeId, ResourceKind, String)> {
+    catalog
+        .archetypes()
+        .flat_map(|arch| {
+            asset_baker::mode_media::load_stances(arch).filter_map(|(kind, stance)| {
+                let name = asset_baker::mode_media::ModeAtlasId {
+                    slug: &arch.slug,
+                    stance,
+                }
+                .atlas_name();
+                ships_media(&name).then_some((arch.unit_type_id, kind, name))
+            })
+        })
+        .collect()
+}
+
+#[test]
+fn shipped_loaded_atlases_are_admitted_with_their_identity() -> TestResult {
+    let (app, catalog) = shipped_media()?;
+    let atlases = shipped_load_atlases(&catalog);
+    assert!(!atlases.is_empty(), "workers ship loaded atlases");
+    let registry = app.world().resource::<FlipbookRegistry>();
+    for (unit_type, kind, name) in &atlases {
+        presentable(&app, *unit_type)?;
+        let atlas = registry
+            .get_load(*unit_type, *kind)
+            .ok_or_else(|| format!("{name} is not registered"))?;
+        assert_eq!(&atlas.meta.name, name);
+        assert!(atlas.meta.actions.contains_key(&AnimState::Walk), "{name}");
+    }
+    assert_eq!(registry.loads_by_id.len(), atlases.len());
+    Ok(())
 }
 
 #[test]

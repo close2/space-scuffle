@@ -38,3 +38,5 @@ Recommendation: (a). It also lets us delete two special rules that only exist be
 
 ## Answer
 
+(a) Stop at the free edge — agreed (2026-12-24).
+
