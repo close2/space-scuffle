@@ -307,7 +307,13 @@ pub fn primary_light(lights: &OpticsLights<'_, '_>, layers: Option<&RenderLayers
 fn sync_optics(
     style: Option<Res<'_, BubbleOptics>>,
     lights: OpticsLights<'_, '_>,
-    handles: Query<'_, '_, (&MeshMaterial3d<BubbleDomeMaterial>, Option<&RenderLayers>)>,
+    // The image of a bubble behind the terrain shares the bubble's material.
+    handles: Query<
+        '_,
+        '_,
+        (&MeshMaterial3d<BubbleDomeMaterial>, Option<&RenderLayers>),
+        Without<crate::behind_terrain::BehindTerrainImage>,
+    >,
     mut materials: ResMut<'_, Assets<BubbleDomeMaterial>>,
 ) {
     let Some(style) = style else {

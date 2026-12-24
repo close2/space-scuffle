@@ -85,7 +85,7 @@ const PICK_RADIUS_PADDING: f32 = 0.15;
 /// Pick radius of a resource billboard in world units, about its authored half diagonal.
 const NODE_PICK_RADIUS: f32 = 1.0;
 
-/// How far in front of a bubble, in world units, terrain must be to count as hiding it.
+/// How far in front of a resource node, in world units, terrain must be to count as hiding it.
 const TERRAIN_OCCLUSION_MARGIN: f32 = 0.05;
 
 /// Fill of the box drawn during a drag.
@@ -397,11 +397,13 @@ impl BattleView<'_, '_> {
         nearest_sphere.or(nearest_pillar)
     }
 
-    /// Returns the nearest unit under `ray` that `viewer` may see.
+    /// Returns the nearest unit under `ray` that `viewer` may see. Terrain in front does not
+    /// count: a unit behind the edge of higher ground is drawn through it
+    /// ([`crate::behind_terrain`]), and what is drawn can be clicked.
     fn pick_unit(&self, world: &SimWorld, viewer: PlayerId, ray: Ray3d) -> Option<PickedUnit> {
         let fog = self.fog.as_deref();
         let looks = self.raised_looks.as_deref();
-        let (unit, distance) = Self::pick_bubble_candidates(
+        Self::pick_bubble_candidates(
             ray,
             looks,
             self.bubbles
@@ -411,11 +413,8 @@ impl BattleView<'_, '_> {
                 })
                 .map(|(transform, bubble, _)| (transform.translation(), &bubble.0)),
             |bubble| Self::can_pick(world, viewer, bubble.entity_id, bubble.owner),
-        )?;
-        let hidden = self
-            .terrain_distance(ray)
-            .is_some_and(|ground| ground + TERRAIN_OCCLUSION_MARGIN < distance);
-        (!hidden).then_some(unit)
+        )
+        .map(|(unit, _)| unit)
     }
 
     // PERFORMANCE RATIONALE:
