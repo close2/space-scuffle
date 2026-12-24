@@ -46,7 +46,7 @@ use client::battle_input::command_mode::{placement_cell, CommandMode};
 use client::battle_pipeline::session::BattleSession;
 use client::input_bindings::{
     ALERT_JUMP_KEY, CANCEL_BUILD_KEY, CANCEL_KEY, CANCEL_MORPH_KEY, COMMAND_CARD_KEYS,
-    CONTROL_MODIFIERS, HOLD_POSITION_KEY, SHIFT_MODIFIERS, STOP_KEY,
+    COMMAND_CARD_SLOTS, CONTROL_MODIFIERS, HOLD_POSITION_KEY, SHIFT_MODIFIERS, STOP_KEY,
 };
 use client::minimap::alerts::{AlertKind, AlertLog};
 use client::runtime_battle::SKIRMISH_SCENARIO;
@@ -2918,13 +2918,187 @@ fn an_armed_building_outlives_a_builder_and_ends_with_the_last_one() {
 
     assert_eq!(harness.selection().ids(), [soldier]);
     assert_eq!(mode(&harness), CommandMode::Normal);
-    assert_eq!(card(&harness).page, CardPage::HOME, "nothing left to build");
+    assert_eq!(
+        card(&harness).page,
+        page,
+        "the root's commands do not come under the keys of the build list"
+    );
     assert_eq!(
         position_of(&harness, |action| matches!(
             action,
             CardAction::OpenBuildMenu | CardAction::Mode(CommandMode::Place(_))
         )),
         None
+    );
+}
+
+/// The command under each card key, whatever its lock.
+fn keys(harness: &Harness) -> [Option<CardAction>; COMMAND_CARD_SLOTS] {
+    std::array::from_fn(|position| {
+        let slot = card(harness).slots[position].as_ref();
+        slot.map(|slot| slot.action.clone())
+    })
+}
+
+/// Every key of `before` still gives its command or none.
+fn assert_no_key_changed(harness: &Harness, before: &[Option<CardAction>; COMMAND_CARD_SLOTS]) {
+    let after = keys(harness);
+    for (position, (before, after)) in before.iter().zip(&after).enumerate() {
+        assert!(
+            before.is_none() || after.is_none() || before == after,
+            "position {position}: {before:?} became {after:?}"
+        );
+    }
+}
+
+/// Kills `units`, which the local player has selected with others, and shows the loss.
+fn kill(harness: &mut Harness, units: &[EntityId]) {
+    for unit in units {
+        let unit = harness.world_mut().entities.get_mut(unit);
+        unit.expect("the unit lives").hp = SimScalar::ZERO;
+    }
+    run_ticks(harness, 2);
+    harness.step(2);
+    assert!(units
+        .iter()
+        .all(|unit| !harness.selection().ids().contains(unit)));
+}
+
+/// The shipped Coven start, with its pair of ghouls and one of the units that morphs into the
+/// Plague Mortar beside its first worker, and the mortar's type.
+fn coven() -> (Harness, [EntityId; 2], EntityId, UnitTypeId) {
+    let mut harness = Harness::boot_scenario(ClientMode::Skirmish, "scenarios/coven_skirmish.ron");
+    fund(&mut harness);
+    let near = worker(&harness);
+    let position = harness.simulated_position(near);
+    harness.look_at(position);
+    let mortar = slug(&harness, "necro_mortar");
+    let source = harness
+        .world()
+        .catalog
+        .archetypes()
+        .find(|row| {
+            let mut morphs = row.capabilities.morphs.iter();
+            morphs.any(|morph| morph.into == "necro_mortar")
+        })
+        .expect("a unit morphs into the mortar")
+        .unit_type_id;
+    let ghoul = slug(&harness, "crypt_stalker");
+    let ghouls = [ghoul, ghoul].map(|kind| spawn_beside(&mut harness, near, kind, LOCAL_PLAYER));
+    let source = spawn_beside(&mut harness, near, source, LOCAL_PLAYER);
+    (harness, ghouls, source, mortar)
+}
+
+/// Playtest 6, fault 4: with the last ghoul dead, "Morph into Plague Mortar" went from G to F.
+#[test]
+fn the_mortar_morph_keeps_its_key_when_the_last_ghoul_dies() {
+    let (mut harness, ghouls, source, mortar) = coven();
+    select_together(&mut harness, &[ghouls[0], ghouls[1], source]);
+    let before = keys(&harness);
+    let morph = CardAction::Order(UnitOrder::Morph { into: mortar });
+    let place = position_of(&harness, |action| *action == morph).expect("the morph is offered");
+
+    kill(&mut harness, &ghouls[..1]);
+    assert_eq!(keys(&harness), before, "a ghoul is left");
+    kill(&mut harness, &ghouls[1..]);
+
+    assert_eq!(harness.selection().ids(), [source]);
+    assert_no_key_changed(&harness, &before);
+    assert_eq!(
+        position_of(&harness, |action| *action == morph),
+        Some(place)
+    );
+}
+
+/// The same units under a control group: a recall is a new selection, so the card is laid out by
+/// the types that are left, also when the group was selected all along.
+#[test]
+fn a_recalled_group_whose_type_died_is_laid_out_afresh() {
+    let (mut harness, ghouls, source, _) = coven();
+    select_together(&mut harness, &[source]);
+    let alone = keys(&harness);
+    select_together(&mut harness, &[ghouls[0], ghouls[1], source]);
+    harness.with_key_held(CONTROL_MODIFIERS[0], |harness| {
+        harness.tap_key(KeyCode::Digit1);
+    });
+    let before = keys(&harness);
+    kill(&mut harness, &ghouls);
+    assert_no_key_changed(&harness, &before);
+    assert_ne!(keys(&harness), alone, "the ghouls' places are kept");
+
+    harness.tap_key(KeyCode::Digit1);
+    harness.step(1);
+
+    assert_eq!(harness.selection().ids(), [source]);
+    assert_eq!(keys(&harness), alone);
+}
+
+/// A unit that becomes another type while it is selected, through its cocoon: its own entries come
+/// on free keys, and no other entry moves. A new selection lays them out in order.
+#[test]
+fn a_unit_that_morphs_in_the_selection_moves_no_key() {
+    let (mut harness, [ghoul, other], source, _) = coven();
+    meet_morph_requirements(&mut harness, ghoul);
+    let mut bank = harness.world_mut().player_resources.get_mut(LOCAL_PLAYER);
+    bank.as_mut().expect("a player slot").gas = RICH;
+    let kind = harness.world().entities[&ghoul].unit_type_id;
+    let catalog = &harness.world().catalog;
+    let into = &catalog.get(kind).unwrap().capabilities.morphs[0].into;
+    let into = catalog.id_by_slug(into).expect("the morph's target");
+    select_together(&mut harness, &[ghoul, other, source]);
+    let before = keys(&harness);
+    order(
+        &mut harness,
+        LOCAL_PLAYER,
+        ghoul,
+        UnitOrder::Morph { into },
+        false,
+    );
+    run_ticks(&mut harness, 3);
+    harness.step(1);
+    assert!(harness.world().entities[&ghoul].is_morphing());
+    assert_no_key_changed(&harness, &before);
+
+    run_until(&mut harness, "the morph ends", |harness| {
+        harness.world().entities[&ghoul].unit_type_id == into
+    });
+    run_ticks(&mut harness, 2);
+
+    assert_eq!(harness.selection().ids().len(), 3);
+    let after = keys(&harness);
+    for (position, action) in before.iter().enumerate() {
+        assert!(action.is_none() || *action == after[position], "{after:?}");
+    }
+    let own = after.iter().flatten().filter(|action| {
+        let known = |known: &CardAction| known == *action;
+        !before.iter().flatten().any(known)
+    });
+    assert!(own.count() > 0, "the new type's entries came: {after:?}");
+}
+
+/// Playtest 6, fault 4: with the last interceptor dead, Overclock went from F to T, where Assault
+/// Mode had been.
+#[test]
+fn overclock_keeps_its_key_when_the_last_interceptor_dies() {
+    let mut harness = skirmish();
+    let near = worker(&harness);
+    let [soldier, flyer] = [OVERCLOCKED, "vector_interceptor"].map(|name| {
+        let kind = slug(&harness, name);
+        spawn_beside(&mut harness, near, kind, LOCAL_PLAYER)
+    });
+    select_together(&mut harness, &[soldier, flyer]);
+    let before = keys(&harness);
+    let overclock = position_of_label(&harness, CardLabel::Overclock);
+
+    kill(&mut harness, &[flyer]);
+
+    assert_no_key_changed(&harness, &before);
+    assert_eq!(position_of_label(&harness, CardLabel::Overclock), overclock);
+    let mode_left = |action: &CardAction| matches!(action, CardAction::SwitchMode { .. });
+    assert_eq!(
+        position_of(&harness, mode_left),
+        None,
+        "no unit is left for it"
     );
 }
 
