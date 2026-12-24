@@ -97,9 +97,9 @@ impl BattleSelection {
     }
 
     /// How many times the selection has been made or changed: every select, box, recall and
-    /// Shift-click, and a merge that replaces a selected unit. A selected unit that only drops
-    /// out (killed, gone inside a structure or a carrier, taken by another player) is not one,
-    /// so the command card keeps its page then.
+    /// Shift-click. A selected unit that drops out (killed, gone inside a structure or a carrier,
+    /// taken by another player) or merges into another is not one, so the command card keeps its
+    /// page and its keys then.
     #[must_use]
     pub const fn choices(&self) -> u64 {
         self.choices
@@ -159,13 +159,17 @@ impl BattleSelection {
         self.inspected = None;
     }
 
-    /// Adds the local player's units `ids` to the selection.
+    /// Adds the local player's units `ids` to the selection. Units that are all selected already
+    /// (a Shift-box round nothing new) change nothing and are no choice.
     pub fn extend(&mut self, ids: impl IntoIterator<Item = EntityId>) {
-        self.choices += 1;
-        self.inspected = None;
+        let before = self.selected.len();
+        let looking = self.inspected.take().is_some();
         self.selected.extend(ids);
         self.selected.sort_unstable();
         self.selected.dedup();
+        if looking || self.selected.len() != before {
+            self.choices += 1;
+        }
     }
 
     /// Replaces the selection with the local player's unit `id` and the larva conjoined with it
@@ -296,9 +300,6 @@ impl BattleSelection {
         if self.inspected.is_some_and(|id| merge.sources.contains(&id)) {
             self.inspected = None;
         }
-        if self.selected.iter().any(|id| merge.sources.contains(id)) {
-            self.choices += 1;
-        }
         replace_sources(&mut self.selected, merge);
         for group in &mut self.groups {
             replace_sources(group, merge);
@@ -381,7 +382,9 @@ mod tests {
         };
         selection.take_merged(&foreign);
         assert_eq!(selection.ids(), ids(&[4, 7, 9]), "another player's merge");
+        let choices = selection.choices();
         selection.take_merged(&merge);
+        assert_eq!(selection.choices(), choices, "the player chose nothing");
         assert_eq!(selection.ids(), ids(&[9, 12]));
         assert_eq!(selection.group(0), ids(&[2, 12]).as_slice());
         assert_eq!(selection.group(1), ids(&[12]).as_slice());
@@ -403,6 +406,9 @@ mod tests {
         selection.extend(ids(&[9, 3, 9]));
         selection.extend(ids(&[3, 1]));
         assert_eq!(selection.ids(), ids(&[1, 3, 9]));
+        let choices = selection.choices();
+        selection.extend(ids(&[3, 9]));
+        assert_eq!(selection.choices(), choices, "nothing was added");
         assert!(selection.contains(EntityId(3)));
         assert!(!selection.contains(EntityId(2)));
     }
