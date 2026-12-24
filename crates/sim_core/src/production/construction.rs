@@ -65,7 +65,7 @@
 use super::site_clear::HELD_UP_SPEED;
 use super::{PreparedSpawn, ProductionInvariant, STANDARD_SUPPLY_CAP};
 use crate::catalog::VitalStartFactor;
-use crate::economy::{Footprint, GameCommandError, GameCommandReceipt, TaskEventKind};
+use crate::economy::{Footprint, GameCommandError, GameCommandReceipt, TaskEventKind, TaskPlace};
 use crate::world::presentation::StructureAlertRecord;
 use crate::{SimWorld, UnitArchetype};
 use sim_map::PlacementFailureReason;
@@ -965,7 +965,7 @@ impl SimWorld {
         match approach {
             crate::economy::Approach::Walking => return,
             crate::economy::Approach::Unreachable => {
-                self.give_up_site(id, site, TaskEventKind::Unreachable);
+                self.give_up_site(id, site, TaskEventKind::Unreachable(TaskPlace::Site));
                 return;
             }
             crate::economy::Approach::Arrived => {}
@@ -1084,7 +1084,7 @@ impl SimWorld {
         match self.approach_footprint(id, site, Self::approach_edge) {
             crate::economy::Approach::Walking => {}
             crate::economy::Approach::Unreachable => {
-                self.end_task(id, Some(TaskEventKind::Unreachable));
+                self.end_task(id, Some(TaskEventKind::Unreachable(TaskPlace::Site)));
             }
             crate::economy::Approach::Arrived => {
                 if let Some(actor) = self.entities.get_mut(&id) {
@@ -1257,7 +1257,7 @@ impl SimWorld {
             Some(goal) if actor.task.legs < crate::economy::MAX_TASK_LEGS => {
                 self.set_task_goal(id, goal);
             }
-            _ => self.give_up_site(id, site, TaskEventKind::Unreachable),
+            _ => self.give_up_site(id, site, TaskEventKind::Unreachable(TaskPlace::Site)),
         }
     }
 }

@@ -92,7 +92,7 @@
 //!   [`PlacementRules::NONE`](crate::catalog::PlacementRules::NONE)) cannot be gathered: the
 //!   order ends with [`TaskEventKind::NotCapable`].
 
-use super::{Approach, Footprint, GameCommandError, GameCommandReceipt, TaskEventKind};
+use super::{Approach, Footprint, GameCommandError, GameCommandReceipt, TaskEventKind, TaskPlace};
 use crate::entity::Cargo;
 use crate::movement::math::squared_distance;
 use crate::production::ProductionInvariant;
@@ -408,7 +408,10 @@ impl SimWorld {
                 match self.approach_footprint(id, Footprint::cell(cell), Self::approach_cell) {
                     Approach::Walking => return,
                     Approach::Unreachable => {
-                        self.end_task(id, Some(TaskEventKind::Unreachable));
+                        self.end_task(
+                            id,
+                            Some(TaskEventKind::Unreachable(TaskPlace::Resource(kind))),
+                        );
                         return;
                     }
                     Approach::Arrived => {}
@@ -440,7 +443,10 @@ impl SimWorld {
     fn step_wait_for_site(&mut self, id: EntityId, (site, shape): (Footprint, PlacedFootprint)) {
         match self.approach_shape(id, site, &shape) {
             Approach::Walking => {}
-            Approach::Unreachable => self.end_task(id, Some(TaskEventKind::Unreachable)),
+            Approach::Unreachable => {
+                let place = TaskPlace::Resource(ResourceKind::Gas);
+                self.end_task(id, Some(TaskEventKind::Unreachable(place)));
+            }
             Approach::Arrived => {
                 if let Some(actor) = self.entities.get_mut(&id) {
                     actor.task.wait_ticks = actor.task.wait_ticks.saturating_add(1);
@@ -462,9 +468,11 @@ impl SimWorld {
             .map
             .resources()
             .get(target.0 as usize)
-            .and_then(|node| self.catalog.placement_rules().harvest(node.kind))
-            .copied();
-        let Some(harvest) = harvest else {
+            .and_then(|node| {
+                let harvest = self.catalog.placement_rules().harvest(node.kind)?;
+                Some((node.kind, *harvest))
+            });
+        let Some((kind, harvest)) = harvest else {
             self.end_task(id, Some(TaskEventKind::NotCapable));
             return;
         };
@@ -475,7 +483,10 @@ impl SimWorld {
         if !gathering {
             match self.approach_shape(id, site, &shape) {
                 Approach::Walking => {}
-                Approach::Unreachable => self.end_task(id, Some(TaskEventKind::Unreachable)),
+                Approach::Unreachable => {
+                    let place = TaskPlace::Resource(kind);
+                    self.end_task(id, Some(TaskEventKind::Unreachable(place)));
+                }
                 Approach::Arrived => {
                     // It waits its turn: the line is resolved after every task step (D-2).
                     if let Some(actor) = self.entities.get_mut(&id) {
@@ -826,7 +837,10 @@ impl SimWorld {
         match self.approach_shape(id, site, &shape) {
             Approach::Walking => false,
             Approach::Unreachable => {
-                self.end_task(id, Some(TaskEventKind::Unreachable));
+                self.end_task(
+                    id,
+                    Some(TaskEventKind::Unreachable(TaskPlace::Entity(depot))),
+                );
                 false
             }
             Approach::Arrived => self.bank_cargo(id, owner),

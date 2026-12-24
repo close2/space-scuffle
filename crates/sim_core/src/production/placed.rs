@@ -37,7 +37,7 @@
 
 use super::construction::{BuildRejection, Knowledge};
 use super::ProductionInvariant;
-use crate::economy::{Footprint, TaskEventKind};
+use crate::economy::{Footprint, TaskEventKind, TaskPlace};
 use crate::{SimWorld, UnitArchetype};
 use sim_types::{
     AbilityEffectSpec, EntityId, PlaceStructureSpec, PlacementFlags, PlayerId, ShapeKind,
@@ -171,7 +171,7 @@ impl SimWorld {
             return;
         };
         if let Some(build) = self.planned_site(id, order) {
-            self.raise_task_event(id, TaskEventKind::Unreachable, Some(build));
+            self.raise_task_event(id, TaskEventKind::Unreachable(TaskPlace::Site), Some(build));
         }
     }
 

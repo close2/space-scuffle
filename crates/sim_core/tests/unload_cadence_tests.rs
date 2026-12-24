@@ -1011,11 +1011,9 @@ fn an_anchored_carrier_unloads_only_in_reach() -> TestResult {
         .max_speed = SimScalar::ZERO;
     let far = at(20.5 + f64::from(reach.to_f32()) + 2.0, 20.5);
     drop.order(UnitOrder::UnloadAt { target: far }, false);
-    let unreachable = drop
-        .world
-        .task_events()
-        .iter()
-        .any(|event| event.entity == drop.carrier && event.kind == TaskEventKind::Unreachable);
+    let unreachable = drop.world.task_events().iter().any(|event| {
+        event.entity == drop.carrier && matches!(event.kind, TaskEventKind::Unreachable(_))
+    });
     assert!(unreachable, "out of reach is unreachable");
     assert_eq!(drop.aboard().len(), 1);
     assert!(drop.world.entities[&drop.carrier].order_queue.is_empty());

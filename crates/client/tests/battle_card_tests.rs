@@ -40,17 +40,17 @@ use client::battle_hud::feed::{BattleFeed, FeedTone};
 use client::battle_hud::model::HudModel;
 use client::battle_hud::placement::{PlacementGhost, PlacementGhostAssets, PlacementPreview};
 use client::battle_hud::planned_sites::PlannedSiteMarker;
-use client::battle_hud::queue::QueuePanel;
+use client::battle_hud::queue::{QueuePanel, QUEUE_ROWS};
 use client::battle_hud::HudGeometry;
 use client::battle_input::command_mode::{placement_cell, CommandMode};
 use client::battle_pipeline::session::BattleSession;
 use client::input_bindings::{
-    CANCEL_BUILD_KEY, CANCEL_KEY, CANCEL_MORPH_KEY, COMMAND_CARD_KEYS, CONTROL_MODIFIERS,
-    HOLD_POSITION_KEY, SHIFT_MODIFIERS, STOP_KEY,
+    ALERT_JUMP_KEY, CANCEL_BUILD_KEY, CANCEL_KEY, CANCEL_MORPH_KEY, COMMAND_CARD_KEYS,
+    CONTROL_MODIFIERS, HOLD_POSITION_KEY, SHIFT_MODIFIERS, STOP_KEY,
 };
 use client::minimap::alerts::{AlertKind, AlertLog};
 use client::runtime_battle::SKIRMISH_SCENARIO;
-use client::{ClientMode, LabState};
+use client::{ClientMode, LabState, RtsCamera};
 use sim_core::production::construction::CONSTRUCTION_CANCEL_REFUND_PERCENT;
 use sim_types::{
     AutocastKey, EntityId, MatchResult, PlayerCommand, PlayerId, PlayerSlot, ResourceKind,
@@ -398,6 +398,49 @@ fn the_same_flow_works_by_mouse_alone() {
 
     assert_build_at_site(&harness, worker, structure);
     assert_foundation_paid(&mut harness, structure);
+}
+
+/// Shift keeps an armed command for the next order, and only Shift does: once it is released the
+/// next plain click selects again, for an attack as for a building.
+#[test]
+fn a_command_shift_kept_armed_ends_when_shift_is_released() {
+    let mut harness = skirmish();
+    let (worker, site) = worker_and_site(&mut harness);
+    let structure = slug(&harness, STRUCTURE);
+    let build = CommandMode::Place(structure);
+    for armed in [CommandMode::AttackMove, build] {
+        if armed == build {
+            tap_label(&mut harness, CardLabel::Build);
+            let position = turn_to(&mut harness, structure);
+            harness.tap_key(key_at(&harness, position));
+        } else {
+            tap_label(&mut harness, CardLabel::Attack);
+        }
+        // Shift pressed and released without an order keeps what the player has just armed.
+        harness.with_key_held(SHIFT_MODIFIERS[0], |harness| harness.step(1));
+        assert_eq!(mode(&harness), armed);
+
+        let at = harness.ground_on_screen(site);
+        let before = harness.pending_orders();
+        harness.with_key_held(SHIFT_MODIFIERS[0], |harness| {
+            harness.click(MouseButton::Left, at);
+            assert_eq!(mode(harness), armed, "status: {}", harness.status());
+            harness.click(MouseButton::Left, at);
+            assert_eq!(mode(harness), armed, "kept for the next");
+        });
+        let given = harness.pending_orders();
+        assert_eq!(given, before + 2, "status: {}", harness.status());
+        assert!(pending(&harness).iter().all(|command| command.queue));
+        assert_eq!(mode(&harness), CommandMode::Normal, "{armed:?} is over");
+
+        harness.click(MouseButton::Left, at);
+        assert_eq!(
+            harness.pending_orders(),
+            given,
+            "a plain click orders nothing"
+        );
+        harness.select(worker);
+    }
 }
 
 #[test]
@@ -1273,6 +1316,36 @@ fn a_train_key_issues_exactly_one_job() {
     assert!(matches!(orders[0].order, UnitOrder::Produce { .. }));
 }
 
+/// At the smallest window the game is laid out for, a full queue shows each job's name and its whole
+/// bar beside the card.
+#[test]
+fn a_small_window_shows_the_whole_queue_beside_the_card() {
+    let mut harness = skirmish();
+    let (_, position) = base_and_product(&mut harness);
+    let window = harness.window();
+    let mut entity = harness.app.world_mut().entity_mut(window);
+    let mut window = entity.get_mut::<Window>().expect("a window");
+    window.resolution.set(1024.0, 768.0);
+    harness.step(3);
+    for _ in 0..QUEUE_ROWS {
+        harness.tap_key(key_at(&harness, position));
+        run_ticks(&mut harness, 1);
+    }
+    harness.step(2);
+
+    let shown = geometry(&harness);
+    let card = shown.card_column.expect("the card");
+    assert!(card.right() <= 1024.0, "{card:?}");
+    for (name, bar) in shown.queue.iter().zip(&shown.queue_bars) {
+        let (name, bar) = (name.expect("a job"), bar.expect("its bar"));
+        assert!(name.width() >= 120.0, "{name:?}");
+        assert!(name.right() <= bar.left(), "{name:?} {bar:?}");
+        // The longest word in it, "Needs supply", takes 80 points.
+        assert!(bar.width() >= 90.0, "{bar:?}");
+        assert!(bar.right() <= card.left(), "{bar:?} under {card:?}");
+    }
+}
+
 #[test]
 fn train_goes_to_the_shorter_queue() {
     let mut harness = skirmish();
@@ -1659,6 +1732,50 @@ fn a_site_no_path_leads_to_is_reported_as_unreachable() {
         drop_line(&mut harness, builder),
         format!("{name} not built: the builder could not reach the site")
     );
+}
+
+/// A worker that cannot get to its field stands idle: the feed says which unit and which task, and
+/// Space leads there.
+#[test]
+fn a_worker_that_cannot_reach_its_minerals_is_named_and_space_leads_to_it() {
+    let mut harness = skirmish();
+    let kind = harness.world().entities[&worker(&harness)].unit_type_id;
+    let name = harness
+        .world()
+        .catalog
+        .get(kind)
+        .unwrap()
+        .display_name
+        .clone();
+    let mesa = SimVec2::new(
+        SimScalar::from_num(MESA_SITE.0) + SimScalar::HALF,
+        SimScalar::from_num(MESA_SITE.1) + SimScalar::HALF,
+    );
+    let stranded = harness
+        .world_mut()
+        .spawn_unit(kind, LOCAL_PLAYER, mesa)
+        .expect("the mesa is open ground");
+    run_ticks(&mut harness, 1);
+    let minerals = UnitOrder::Harvest {
+        target: ResourceNodeId(0),
+    };
+    order(&mut harness, LOCAL_PLAYER, stranded, minerals, false);
+    run_ticks(&mut harness, 2);
+    run_until(&mut harness, "the worker gives up", |harness| {
+        harness.world().entities[&stranded].order_queue.is_empty()
+    });
+    harness.step(2);
+
+    let feed = harness.app.world().resource::<BattleFeed>();
+    let lines: Vec<&str> = feed.lines().map(|line| line.text.as_str()).collect();
+    assert_eq!(lines, [format!("{name} could not reach the minerals")]);
+
+    harness.look_at(Vec2::ZERO);
+    harness.tap_key(ALERT_JUMP_KEY);
+    let at = harness.simulated_position(stranded);
+    let world = harness.app.world_mut();
+    let camera = world.query::<&RtsCamera>().single(world);
+    assert!(camera.target.distance(at) < 1.0, "{:?}", camera.target);
 }
 
 /// Kills `builder` while it walks to the sites of its building orders.
