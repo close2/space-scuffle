@@ -346,12 +346,12 @@ fn siege_and_tank_mode_by_key() {
     run_ticks(&mut harness, CHANNEL_TICKS);
     assert!(in_mode(&harness, tank), "sieged");
     harness.step(1);
-    assert_eq!(
-        mode_slot(&harness, ModeDirection::Leave),
-        Some(position),
-        "the leave entry takes the enter entry's place"
-    );
     assert_eq!(mode_slot(&harness, ModeDirection::Enter), None);
+    let position = {
+        let leave = mode_slot(&harness, ModeDirection::Leave).expect("the leave entry");
+        assert_eq!(leave, position + 1, "each direction has a place of its own");
+        leave
+    };
 
     harness.tap_key(key_at(&harness, position));
     assert_eq!(pending(&harness).len(), 1);
