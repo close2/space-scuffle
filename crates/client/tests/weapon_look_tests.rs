@@ -25,11 +25,14 @@ use bevy::math::{Vec2, Vec3};
 use client::effects::areas::{
     keep_missiles_seen, lay_spell_impact_seen, AreaLooks, AreaSight, Keep,
 };
+use client::effects::binding::resolve_value;
 use client::effects::catalog::schema::{Binding, EventKind, Priority};
 use client::effects::catalog::{EffectCatalog, EffectId, UnitEffectTables, EFFECTS_CATALOG_PATH};
 use client::effects::placement::WorldLine;
 use client::effects::runtime::EffectRuntime;
-use client::effects::systems::{replaces_legacy, spawn_request, travel_request};
+use client::effects::systems::{
+    replaces_legacy, spawn_request, spawn_request_struck, travel_request,
+};
 use client::ResolvedAssetsRoot;
 use sim_core::catalog::{UnitArchetype, UnitCatalog};
 use sim_types::snapshot::CombatEventVisual;
@@ -293,6 +296,52 @@ fn a_melee_strike_asks_for_its_impact_only() {
         Some(EventKind::Point)
     );
     assert!((impact.anchor - Vec3::new(5.0, 0.5, 5.0)).length() < 1e-5);
+}
+
+/// The outermost radius, world units, of the rings a blow of `unit`'s primary weapon draws on a
+/// bubble of radius `struck`; `None` when its look draws no ring.
+fn blow_radius(
+    (catalog, tables): (&EffectCatalog, &UnitEffectTables),
+    unit: UnitTypeId,
+    struck: f32,
+) -> Option<f32> {
+    let event = CombatEventVisual::MeleeSlashVisual {
+        pos: [5.0, 5.0, 0.5],
+        angle_rad: 0.4,
+        radius: 0.5,
+        owner: PlayerId(0),
+        source: primary(unit),
+        ends: None,
+    };
+    let request = spawn_request_struck(&event, Some(struck), tables, catalog)?;
+    let rings = catalog.effect(request.effect)?.layers.iter();
+    rings
+        .filter_map(|layer| layer.radius)
+        .map(|radius| resolve_value(&radius.to, &request.bound))
+        .reduce(f32::max)
+}
+
+/// Playtest 5: small beasts clawing at a town hall left rakes half as tall as the hall.
+#[test]
+fn a_blow_is_as_large_as_its_attacker_whatever_it_strikes() {
+    let (catalog, units, tables) = shipped();
+    let looks = (&catalog, &tables);
+    let mut marks = Vec::new();
+    for archetype in units.archetypes() {
+        let unit = archetype.unit_type_id;
+        let Some(on_unit) = blow_radius(looks, unit, 0.375) else {
+            continue;
+        };
+        let on_hall = blow_radius(looks, unit, 2.75).expect("the same look");
+        let slug = &archetype.slug;
+        assert_eq!(on_unit, on_hall, "{slug} strikes both alike");
+        let own = archetype.drawn_radius().to_f32();
+        assert!((own..2.0 * own).contains(&on_hall), "{slug}: {on_hall}");
+        marks.push(on_hall);
+    }
+    let smallest = marks.iter().copied().fold(f32::MAX, f32::min);
+    let largest = marks.iter().copied().fold(0.0, f32::max);
+    assert!(largest > 1.5 * smallest, "a large attacker strikes large");
 }
 
 #[test]

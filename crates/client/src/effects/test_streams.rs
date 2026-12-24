@@ -111,6 +111,7 @@ fn bound(seed: u32) -> BoundValues {
         .with(Binding::AreaTotal, 60.0)
         .with(Binding::UnitRadius, 0.5)
         .with(Binding::UnitHeight, 1.0)
+        .with(Binding::AttackerRadius, 0.5)
         .with(Binding::BarrierRatio, unit_float(hash3(seed, 4, 0)))
         .with(
             Binding::Facing,

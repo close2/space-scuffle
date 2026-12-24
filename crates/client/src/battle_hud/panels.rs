@@ -750,7 +750,10 @@ fn draw_slot_text(
         .text_color();
     let look = (CARD_NAME_SIZE, shade(color));
     let space = (room.width(), CARD_NAME_ROWS);
-    let name = ui.fonts(|fonts| fitted_name(fonts, &text.caption, look, space));
+    let mut name = ui.fonts(|fonts| fitted_name(fonts, &text.caption, look, space));
+    if name.elided && !text.short_caption.is_empty() {
+        name = ui.fonts(|fonts| fitted_name(fonts, &text.short_caption, look, space));
+    }
     painter.galley(room.min, name, color);
     let Some(price) = slot.price else {
         return;

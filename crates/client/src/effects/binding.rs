@@ -17,7 +17,7 @@
 use super::catalog::schema::{Binding, EventKind, ValueDef};
 
 /// Number of [`Binding`] variants.
-pub const BINDING_COUNT: usize = 17;
+pub const BINDING_COUNT: usize = 18;
 
 /// Dense index of a binding.
 #[must_use]
@@ -40,6 +40,7 @@ pub const fn binding_index(binding: Binding) -> usize {
         Binding::FlightTime => 14,
         Binding::Facing => 15,
         Binding::SplashArc => 16,
+        Binding::AttackerRadius => 17,
     }
 }
 
@@ -69,6 +70,7 @@ pub const fn provides(event: EventKind, binding: Binding) -> bool {
         B::FlightTime => matches!(event, EventKind::Point | EventKind::Shot),
         B::Facing => matches!(event, EventKind::Point | EventKind::Splash),
         B::SplashArc => matches!(event, EventKind::Splash),
+        B::AttackerRadius => matches!(event, EventKind::Point),
     }
 }
 
@@ -137,6 +139,7 @@ mod tests {
         Binding::FlightTime,
         Binding::Facing,
         Binding::SplashArc,
+        Binding::AttackerRadius,
     ];
 
     #[test]
