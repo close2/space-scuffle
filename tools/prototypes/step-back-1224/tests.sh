@@ -1,7 +1,7 @@
 #!/bin/bash
 # tests.sh: the movement test files under each switch; failing tests per switch into tests-<switch>.txt
-cd ~/space-scuffle/.claude/worktrees/step-back-1224
-export CARGO_TARGET_DIR=/home/spacescuffle/cargo-target/step-back-1224 CARGO_BUILD_JOBS=6
+cd "${REPO:?set REPO to a scratch worktree with ablate.patch applied}"
+export CARGO_TARGET_DIR=$HOME/cargo-target/step-back-1224 CARGO_BUILD_JOBS=6
 T="--test cleanroom_intent_tests --test cleanroom_locomotion_tests --test cleanroom_order_scenes_tests --test cleanroom_orders_tests --test cleanroom_blocked_tests --test cleanroom_choke_tests --test cleanroom_headon_tests --test cleanroom_movers_tests --test crowd_behaviour_tests --test crowd_edge_tests --test stutter_step_tests --test follow_order_tests --test cleanroom_live_tests"
 for a in base noyield noshut nopatarr nopatience roundfirst nonudge nocomes nokeepright noarrpush nosqueeze; do
   [ $a = base ] && x= || x=$a

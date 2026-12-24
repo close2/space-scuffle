@@ -5,8 +5,8 @@ landed. The earlier ones compared other algorithms (`../movement-step-back`, `..
 each present rule off in turn on the Rust simulation and asks which can be deleted. The result with its table is
 `~/scratch/step-back-1224/RESULT.md`; the verdict is **keep the algorithm, delete one special case and what hangs on it**.
 
-**Not for landing.** `ablate.patch` reads the environment variable `ABL` inside `sim_core` (a static, `std::env`), which
-the charter forbids. It applies to 69738285e and is the only change to `crates/`; this branch leaves `crates/` untouched.
+**The patch is not for landing.** `ablate.patch` reads the environment variable `ABL` inside `sim_core` (a static, `std::env`), which
+the charter forbids. It applies to 69738285e and is the only change to `crates/`.
 
 ## Files
 
@@ -19,9 +19,10 @@ the charter forbids. It applies to 69738285e and is the only change to `crates/`
 | `ramp.py`, `fault.py`, `tremble.py` | The ramp scenes; the fault scenes; hull trembling (crossing-groups' `sum.py`) |
 | `tests.sh` | 13 movement test files of `sim_core` under each switch |
 | `results/` | `<variant>.txt` = its `M.txt`; `_noticed.txt` (checksums), `_tests.txt` (failing tests), `_fault-*.txt` |
-| `ring-places/` | The step back on ring places of 23 December, taken over from the branch `ring-places` (8a4d3a7a0) unchanged; its paths name its old place |
+| `ring-places/` | The step back on ring places of 23 December, taken over from the branch `ring-places` (8a4d3a7a0); only the paths (`run.sh`, `tool/Cargo.toml`, the README commands) differ, and `analysis/lay.py` got its docstring |
 
-The scripts name `~/scratch/step-back-1224` (data, scene files, binaries) and this worktree; the measures reuse
+The scripts name `~/scratch/step-back-1224` (data, scene files, binaries) and take the checkout from `REPO` (default
+`~/space-scuffle`); the measures reuse
 `../movement-step-back/metrics.py` and `../places-step-back/mv.py`, `kite.py`. Tunables are switched by a copy of
 `assets/` with another `movement_rules.ron` (`ASSETS=`): `chain1`, `norefuse`, `hullfree`, `quiet1`, `ahead1`.
 

@@ -27,8 +27,8 @@ The scene files (`*.scenario.ron`, `*.board.ron`, maps) are those of the motion-
 `~/scratch/motion-look-2/scenes`; the data of this task is in `~/scratch/ring-places`.
 
 ```
-git apply tools/prototypes/ring-places/experiment.patch          # in a scratch worktree only
-cd tools/prototypes/ring-places/tool && CARGO_TARGET_DIR=... cargo build --release
+git apply tools/prototypes/step-back-1224/ring-places/experiment.patch          # in a scratch worktree only
+cd tools/prototypes/step-back-1224/ring-places/tool && CARGO_TARGET_DIR=... cargo build --release
 RP=KL motion_sim <assets> <scenes dir> <out dir> 20 ring_short 2> duty.log
 python3 analysis/metrics.py <out dir of P> <out dir of KL>
 ```

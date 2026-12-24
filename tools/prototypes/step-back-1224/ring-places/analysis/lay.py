@@ -1,3 +1,4 @@
+"""lay.py <run.csv> <tick>: every unit of one tick by distance from the target (the last unit), with bearing, speed and state."""
 import csv,sys,math,collections
 p,t=sys.argv[1],int(sys.argv[2])
 R={int(r['i']):r for r in csv.DictReader(open(p)) if int(r['tick'])==t}
