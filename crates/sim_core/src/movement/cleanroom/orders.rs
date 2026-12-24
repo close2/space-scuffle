@@ -124,6 +124,9 @@ pub fn intent_of(world: &SimWorld, id: EntityId) -> Result<Intent, MovementMathE
     let Some(entity) = world.entities.get(&id) else {
         return Ok(Intent::Stand);
     };
+    if entity.waits_for_passengers() {
+        return Ok(Intent::Stand);
+    }
     Ok(match entity.order_queue.front() {
         // Every order another phase acts on stands and keeps its order for that phase (A19-6).
         None
@@ -317,7 +320,7 @@ pub fn assign_travel(
                     arrival,
                 });
                 entity.cleanroom.group = group;
-                entity.cleanroom.arrived = false;
+                entity.cleanroom.arrived = None;
                 entity.cleanroom.begin_order();
                 assigned.push(member.id);
             }

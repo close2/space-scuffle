@@ -1639,7 +1639,7 @@ fn an_instant_cast_is_sent_without_a_target_and_runs_on_each_caster() -> TestRes
         effect: AbilityEffectSpec::Effect("scratch_haste".to_owned()),
         leave_name: None,
         cast_backswing_ticks: 0,
-        single_caster: true,
+        single_caster: false,
         target_filter: None,
         origin: None,
         usage: sim_types::AbilityUsage::default(),

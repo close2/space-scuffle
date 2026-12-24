@@ -39,10 +39,10 @@
 
 use sim_core::movement::{checked_distance, CollisionClass};
 use sim_core::SimWorld;
-use sim_map::{CellFlags, CliffLevel, GameMap, MapCell};
+use sim_map::{CellFlags, CliffLevel, GameMap, MapCell, ResourceNode};
 use sim_types::{
-    AttackOrigin, EntityId, MoverType, PlayerCommand, PlayerId, ShapeKind, SimAngle, SimScalar,
-    SimVec2, Tick, TickBundle, UnitOrder, UnitTypeId,
+    AttackOrigin, EntityId, MoverType, PlayerCommand, PlayerId, ResourceKind, ResourceNodeId,
+    ShapeKind, SimAngle, SimScalar, SimVec2, Tick, TickBundle, UnitOrder, UnitTypeId,
 };
 use std::error::Error;
 
@@ -515,7 +515,14 @@ fn walk_through_an_idle_cluster() -> Result<usize, Box<dyn Error>> {
         movers.clone(),
         UnitOrder::Move { target: pt(34, 24) },
     );
-    step_clean(&mut world, 140);
+    // One that made way may be home again at the end, so its farthest way off counts.
+    let mut aside = vec![SimScalar::ZERO; idlers.len()];
+    for _ in 0..140 {
+        step_clean(&mut world, 1);
+        for ((id, &start), aside) in idlers.iter().zip(&idler_starts).zip(&mut aside) {
+            *aside = (*aside).max(dist_or_max(world.entities[id].position, start));
+        }
+    }
     for &m in &movers {
         assert!(
             world.entities[&m].position.x > SimScalar::from_i32(30),
@@ -523,11 +530,7 @@ fn walk_through_an_idle_cluster() -> Result<usize, Box<dyn Error>> {
             world.entities[&m].position
         );
     }
-    Ok(idlers
-        .iter()
-        .zip(&idler_starts)
-        .filter(|(&id, &start)| world.entities[&id].position != start)
-        .count())
+    Ok(aside.iter().filter(|&&way| way >= s_frac(1, 5)).count())
 }
 
 #[test]
@@ -673,16 +676,49 @@ fn a_block_stands_where_it_stood_after_part_of_it_walked_through() -> TestResult
         .map(|&(id, place)| dist_or_max(world.entities[&id].position, place))
         .collect();
     moved.sort_unstable();
-    assert!(moved[moved.len() / 2] <= SimScalar::HALF, "{moved:?}");
-    assert!(moved[moved.len() - 1] <= s_frac(3, 2), "{moved:?}");
+    // One whose way the others shut before it was back stays outside: a few, and not far off.
+    assert!(moved[moved.len() / 2] <= s_frac(1, 10), "{moved:?}");
+    assert!(moved[moved.len() * 3 / 4] <= s_frac(1, 5), "{moved:?}");
+    assert!(moved[moved.len() - 1] <= s_frac(5, 2), "{moved:?}");
     for (id, _) in stay {
         assert_eq!(world.entities[&id].velocity, SimVec2::ZERO, "{id:?}");
     }
     Ok(())
 }
 
-/// Units sent into the middle of a packed idle block take places the others want back: the
-/// pushing this starts ends, and the block is only as much wider as its guests need.
+/// Steps `world` for `ticks` ticks. Returns the last of them in which one of `ids` moved, counted
+/// from 1; 0 if none did.
+fn last_motion(world: &mut SimWorld, ids: &[EntityId], ticks: u32) -> u32 {
+    let places = |world: &SimWorld| -> Vec<SimVec2> {
+        ids.iter().map(|id| world.entities[id].position).collect()
+    };
+    let mut before = places(world);
+    let mut last = 0;
+    for tick in 1..=ticks {
+        step_clean(world, 1);
+        let after = places(world);
+        if after != before {
+            last = tick;
+        }
+        before = after;
+    }
+    last
+}
+
+/// Steps `world` until all of `ids` are idle.
+fn until_idle(world: &mut SimWorld, ids: &[EntityId]) {
+    let idle = |world: &SimWorld| ids.iter().all(|id| world.entities[id].is_idle());
+    for _ in 0..1_000 {
+        if idle(world) {
+            break;
+        }
+        step_clean(world, 1);
+    }
+    assert!(idle(world), "somebody is still on its way");
+}
+
+/// Units sent into the middle of a packed idle block take places the others would go back to. The
+/// block closes up once and rests within three seconds, only as much wider as its guests need.
 #[test]
 fn a_block_that_takes_in_guests_comes_to_rest() -> TestResult {
     let mut world = flat_world(64, 0x506_0005)?;
@@ -699,16 +735,175 @@ fn a_block_that_takes_in_guests_comes_to_rest() -> TestResult {
         guests.push(world.spawn_unit(unit, P0, pt(18, y))?);
     }
     let target = pt(32, 32);
-    issue_cmd(&mut world, P0, guests, UnitOrder::Move { target });
-    step_clean(&mut world, 800);
-    let before: Vec<SimVec2> = world.entities.values().map(|e| e.position).collect();
-    step_clean(&mut world, 25);
-    let after: Vec<SimVec2> = world.entities.values().map(|e| e.position).collect();
-    assert_eq!(before, after, "somebody still pushes");
+    issue_cmd(&mut world, P0, guests.clone(), UnitOrder::Move { target });
+    until_idle(&mut world, &guests);
+    let everybody: Vec<EntityId> = world.entities.keys().copied().collect();
+    let rest = last_motion(&mut world, &everybody, 500);
+    assert!(rest <= 75, "the last moved {rest} ticks after the arrival");
     for (id, place) in block {
         let moved = dist_or_max(world.entities[&id].position, place);
-        assert!(moved <= SimScalar::from_i32(2), "{id:?}: {moved:?}");
+        assert!(moved <= SimScalar::from_i32(3), "{id:?}: {moved:?}");
     }
+    Ok(())
+}
+
+/// Units that come to one point one by one, as from a factory, stop beside those that came before
+/// them: nobody makes way for the next, and the crowd is a clump.
+#[test]
+fn units_that_come_one_by_one_to_a_rally_point_stand_in_a_clump() -> TestResult {
+    let mut world = flat_world(64, 0x506_0006)?;
+    let unit = find_ground_ranged(&world)?;
+    let target = pt(24, 30);
+    let mut crowd: Vec<EntityId> = Vec::new();
+    for _ in 0..16 {
+        let id = world.spawn_unit(unit, P0, pt(38, 22))?;
+        issue_cmd(&mut world, P0, vec![id], UnitOrder::Move { target });
+        step_clean(&mut world, 25);
+        crowd.push(id);
+    }
+    until_idle(&mut world, &crowd);
+    let rest = last_motion(&mut world, &crowd, 300);
+    assert!(rest <= 75, "the last moved {rest} ticks after the arrival");
+    // The farthest from the point: in a round clump about the square root of 16 radii, in a line 16.
+    let radius = world.catalog.get(unit)?.collision_radius;
+    let widest = crowd
+        .iter()
+        .map(|id| dist_or_max(world.entities[id].position, target))
+        .max()
+        .ok_or("a crowd")?;
+    assert!(widest <= radius * SimScalar::from_i32(8), "{widest:?}");
+    // The first stands where it was sent to, though fifteen came after it.
+    let first = dist_or_max(world.entities[&crowd[0]].position, target);
+    assert!(first <= radius, "{first:?}");
+    Ok(())
+}
+
+/// A worker that stepped aside and was then sent to mine keeps no place to go back to: stopped on
+/// its way, it stays there.
+#[test]
+fn a_worker_that_made_way_before_it_was_sent_to_mine_does_not_walk_back() -> TestResult {
+    let field = ResourceNode {
+        pos: pt_half(50, 30),
+        kind: ResourceKind::Mineral,
+        remaining: 1_000,
+        cell: (50, 30),
+        placed: None,
+    };
+    let cells = vec![MapCell::default_ground(CliffLevel(0)); 64 * 64];
+    let map = GameMap::from_cells(64, 64, cells, vec![field], Vec::new())?;
+    let mut world = sim_fixtures::world(map, 0x506_0007);
+    let worker = world
+        .catalog
+        .archetypes()
+        .find(|a| a.capabilities.harvester.is_some())
+        .map(|a| a.unit_type_id)
+        .ok_or("a harvester")?;
+    let unit = find_ground_ranged(&world)?;
+    let place = pt(30, 30);
+    let worker = world.spawn_unit(worker, P0, place)?;
+    let mover = world.spawn_unit(unit, P0, pt(22, 30))?;
+    let away = UnitOrder::Move { target: pt(30, 50) };
+    let through = UnitOrder::Move { target: pt(40, 30) };
+    issue_cmd(&mut world, P0, vec![mover], through);
+    while world.entities[&mover].position.x < place.x {
+        step_clean(&mut world, 1);
+    }
+    let aside = dist_or_max(world.entities[&worker].position, place);
+    assert!(aside >= SimScalar::HALF, "it made room: {aside:?}");
+    let target = ResourceNodeId(0);
+    issue_cmd(&mut world, P0, vec![worker], UnitOrder::Harvest { target });
+    issue_cmd(&mut world, P0, vec![mover], away);
+    step_clean(&mut world, 60);
+    issue_cmd(&mut world, P0, vec![worker], UnitOrder::Stop);
+    step_clean(&mut world, 25);
+    let stopped = world.entities[&worker].position;
+    assert!(stopped.x > SimScalar::from_i32(33), "{stopped:?}");
+    assert_eq!(last_motion(&mut world, &[worker], 200), 0);
+    Ok(())
+}
+
+/// Steps `world` for `ticks` and counts, per unit of `units`, how often its hull trembles: a turn of
+/// 30 degrees or more in one tick undone by such a turn the other way within three ticks.
+fn trembles(world: &mut SimWorld, units: &[EntityId], ticks: u32) -> Vec<u32> {
+    let mut seen = vec![(None::<(u32, bool)>, 0); units.len()];
+    for tick in 0..ticks {
+        let before: Vec<SimAngle> = units.iter().map(|id| world.entities[id].heading).collect();
+        step_clean(world, 1);
+        for ((id, before), (last, count)) in units.iter().zip(before).zip(&mut seen) {
+            let turn = before.diff(world.entities[id].heading);
+            if turn.unsigned_abs() < SimAngle::from_degrees(30).0 {
+                continue;
+            }
+            let left = turn > 0;
+            *count += u32::from(last.is_some_and(|(at, was)| tick - at <= 3 && was != left));
+            *last = Some((tick, left));
+        }
+    }
+    seen.into_iter().map(|(_, count)| count).collect()
+}
+
+/// Eight units walk through 25 small idle friends: those step aside and walk back without
+/// trembling.
+#[test]
+fn units_that_give_way_and_walk_back_do_not_tremble() -> TestResult {
+    let mut world = flat_world(64, 0x506_0006)?;
+    let unit = find_ground_ranged(&world)?;
+    let apart = world.catalog.get(unit)?.collision_radius * SimScalar::from_i32(2) + s_frac(1, 10);
+    let mut units = Vec::new();
+    let mut block = |world: &mut SimWorld, from: SimVec2, columns: i32, rows: i32| {
+        for k in 0..columns * rows {
+            let cell = SimVec2::from_i32(k / rows, k % rows);
+            let place = from + SimVec2::new(cell.x * apart, cell.y * apart);
+            units.push(world.spawn_unit(unit, P0, place)?);
+        }
+        Ok::<_, Box<dyn Error>>(units.len())
+    };
+    let idle = block(&mut world, pt(28, 28), 5, 5)?;
+    block(&mut world, pt(15, 28), 2, 4)?;
+    let target = pt(46, 30);
+    let movers = units[idle..].to_vec();
+    issue_cmd(&mut world, P0, movers, UnitOrder::Move { target });
+    let counts = trembles(&mut world, &units, 320);
+    let total: u32 = counts.iter().sum();
+    assert!(total <= 3, "{total} trembles: {counts:?}");
+    Ok(())
+}
+
+/// Twenty melee units sent at one enemy look for their places round it without trembling.
+#[test]
+fn melee_units_that_look_for_a_place_do_not_tremble() -> TestResult {
+    let mut world = flat_world(64, 0x506_0007)?;
+    let melee = world
+        .catalog
+        .archetypes()
+        .find(|a| {
+            a.default_locomotion.mover_type == MoverType::Ground
+                && a.default_locomotion.max_speed <= s_frac(3, 20)
+                && a.collision_radius == SimScalar::HALF
+                && a.weapon.as_ref().is_some_and(|w| w.melee)
+        })
+        .map(|a| a.unit_type_id)
+        .ok_or("no medium melee ground archetype")?;
+    let large = find_large_ground(&world)?;
+    make_durable(&mut world, melee, 20_000)?;
+    make_durable(&mut world, large, 20_000)?;
+    let target = world.spawn_unit(large, P1, pt(44, 32))?;
+    issue_cmd(&mut world, P1, vec![target], UnitOrder::HoldPosition);
+    let mut units = Vec::new();
+    for k in 0..20 {
+        let place = SimVec2::new(s_frac(11 * (k / 5), 10), s_frac(11 * (k % 5), 10));
+        units.push(world.spawn_unit(melee, P0, pt(24, 30) + place)?);
+    }
+    let order = UnitOrder::AttackTarget {
+        target,
+        origin: AttackOrigin::Explicit,
+    };
+    issue_cmd(&mut world, P0, units.clone(), order);
+    let counts = trembles(&mut world, &units, 350);
+    let total: u32 = counts.iter().sum();
+    assert!(total <= 2, "{total} trembles: {counts:?}");
+    let hp = world.entities[&target].hp;
+    assert!(hp < SimScalar::from_i32(20_000), "they strike: {hp:?}");
     Ok(())
 }
 

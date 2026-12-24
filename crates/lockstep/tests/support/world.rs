@@ -68,7 +68,8 @@ impl Shipped {
         )?)
     }
 
-    /// The scripted player of `slot` in `setup`.
+    /// The scripted player of `slot` in `setup`, at the strongest level: the tests need many
+    /// orders, whatever the default level is tuned to.
     pub fn script(&self, setup: &MatchSetup, slot: u8) -> Result<Opponent, AnyError> {
         let players = players_of(setup);
         let own = players.iter().find(|player| player.player_slot == slot);
@@ -77,7 +78,7 @@ impl Shipped {
         let slots = [OpponentSlot {
             player_slot: slot,
             script: entry.ok_or("a script plays the loadout")?.path.clone(),
-            level: None,
+            level: Some("hard".to_owned()),
         }];
         let loaded = load_opponents(&self.root, &slots, &players, &self.catalogs)?;
         let loaded = loaded.first().ok_or("one slot, one player")?;

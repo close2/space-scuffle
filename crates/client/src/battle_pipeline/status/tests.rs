@@ -2,7 +2,7 @@
 
 use super::*;
 use sim_core::{
-    economy::GameCommandOutcome,
+    economy::{GameCommandOutcome, SiteKeeper},
     movement::{MovementOutcome, MovementReceipt},
     production::{ProductionInvariant, ProductionJob, ProductionOutcome, ProductionReceipt},
     world::merge::MergeAdmissionError,
@@ -518,10 +518,20 @@ fn every_task_event_has_a_presentable_message() {
             PlacementFailureReason::OccupiedByStructure(ID),
         )),
         TaskEventKind::SiteObstructed,
+        TaskEventKind::SiteKept(SiteKeeper::OnHold),
+        TaskEventKind::SiteKept(SiteKeeper::Burrowed),
+        TaskEventKind::SiteKept(SiteKeeper::Sieged),
         TaskEventKind::FoundationLost,
         TaskEventKind::StructureCompleted { foundation: ID },
         TaskEventKind::CarrierUnavailable,
         TaskEventKind::NoUnloadSpace,
+        TaskEventKind::BuilderLost { further: 0 },
+        TaskEventKind::BuilderConsumed { further: 0 },
+        TaskEventKind::CastEnergy {
+            required: 25,
+            available: 10,
+        },
+        TaskEventKind::CastRefused,
     ] {
         let mut text = String::new();
         write_task_event(&mut text, &kind);

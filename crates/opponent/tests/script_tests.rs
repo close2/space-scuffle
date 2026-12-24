@@ -8,7 +8,7 @@
 //! - Reads the shipped `assets/` at their runtime paths. Slugs come from data.
 
 use opponent::{
-    load_opponents, ArmyFirst, LevelSet, OpponentError, OpponentScript, OpponentSlot,
+    load_opponents, ArmyFirst, CastingPlan, LevelSet, OpponentError, OpponentScript, OpponentSlot,
     ScriptLibrary, Strategy,
 };
 use sim_core::catalog::RuntimeCatalogs;
@@ -19,6 +19,14 @@ use std::error::Error;
 use std::path::{Path, PathBuf};
 
 type TestResult = Result<(), Box<dyn Error>>;
+
+const CASTING: CastingPlan = CastingPlan {
+    reaction_ticks: 12,
+    least_enemy: 3,
+    linger_ticks: 75,
+    helped: 4,
+    area_worth: 4,
+};
 
 fn assets() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets")
@@ -115,6 +123,24 @@ fn a_broken_script_is_refused_by_the_field_at_fault() -> TestResult {
             });
         })?,
         OpponentError::OutOfRange("army_first.workers")
+    ));
+    assert!(matches!(
+        refusal(&|script| {
+            script.casting = Some(CastingPlan {
+                least_enemy: 0,
+                ..CASTING
+            });
+        })?,
+        OpponentError::OutOfRange("casting.least_enemy")
+    ));
+    assert!(matches!(
+        refusal(&|script| {
+            script.casting = Some(CastingPlan {
+                area_worth: 0,
+                ..CASTING
+            });
+        })?,
+        OpponentError::OutOfRange("casting.area_worth")
     ));
     assert!(matches!(
         refusal(&|script| script.goals[0].have = "no_such_thing".to_owned())?,
@@ -240,8 +266,10 @@ fn every_level_plays_every_script_and_only_withholds() -> TestResult {
             assert!(weak.reaction_ticks >= strong.reaction_ticks);
             assert!(weak.first_wave_tick >= strong.first_wave_tick);
             assert!(weak.attack.first_wave <= strong.attack.first_wave);
+            assert!(weak.casting.is_none() || weak.casting == strong.casting);
         }
         assert!(played[0].workers < played[played.len() - 2].workers);
+        assert_eq!(played[0].casting, None, "a first game meets no abilities");
     }
     Ok(())
 }

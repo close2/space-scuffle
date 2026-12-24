@@ -140,10 +140,10 @@ pub struct PlayerView {
     /// order paths keeps its serialized bytes.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub order_paths: Vec<OrderPathView>,
-    /// The buildings the viewer's own units are ordered to build and have not begun, front of
-    /// each queue first, sorted by entity ID: the client marks each site until its foundation is
-    /// laid or its order ends. Never holds another player's units. Skipped when empty, so a
-    /// record without building orders keeps its serialized bytes.
+    /// The structures the viewer's own units are ordered to build or to lay by an ability, and
+    /// have not begun, front of each queue first, sorted by entity ID: the client marks each
+    /// site until its foundation is laid or its order ends. Never holds another player's units.
+    /// Skipped when empty, so a record without such orders keeps its serialized bytes.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub planned_sites: Vec<PlannedSiteView>,
     /// The viewer's living, completed units outside any carrier whose archetype has a creep
@@ -263,7 +263,7 @@ pub struct HealingView {
     pub target: EntityId,
 }
 
-/// Where a building order raises its building, and what it raises.
+/// Where an order raises its structure, and what it raises.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BuildSite {
     /// The structure ordered.
@@ -293,10 +293,11 @@ impl BuildSite {
     }
 }
 
-/// One building order of the viewer's unit whose foundation is not laid yet.
+/// One order of the viewer's unit that is to raise a structure, a building order or a cast whose
+/// ability lays one, and whose foundation is not laid yet.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PlannedSiteView {
-    /// The builder holding the order.
+    /// The builder or caster holding the order.
     pub entity: EntityId,
     /// What it is to build, and where.
     pub site: BuildSite,

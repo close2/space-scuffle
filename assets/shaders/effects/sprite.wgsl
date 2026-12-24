@@ -6,7 +6,7 @@
 #import bevy_render::view::View
 #import "shaders/effects/common.wgsl"::{
     SpriteInstance, ORIENT_GROUND, ORIENT_VERTICAL, ORIENT_STRETCHED, ORIENT_UPRIGHT, ORIENT_RIBBON,
-    ORIENT_RIBBON_GROUND, FLAG_MIRROR, FLAG_POLAR, FLAG_ARC, FLAG_DARKEN, FLAG_CRESCENT, FLAG_FOG_CLIP, SHAPE_RADIAL, SHAPE_FRONT, SHAPE_MEMBRANE, ramp_lookup,
+    ORIENT_RIBBON_GROUND, FLAG_MIRROR, FLAG_POLAR, FLAG_ARC, FLAG_DARKEN, FLAG_CRESCENT, FLAG_FOG_CLIP, FLAG_DRAPED, SHAPE_RADIAL, SHAPE_FRONT, SHAPE_MEMBRANE, ramp_lookup,
     erosion_step, breakup_order, self_shade, noise_sample, clip_fade, soft_depth_fade,
     flipbook_sample, premultiply, card_mip_level, derivative_mip_level, darkening_factor, NOWHERE,
     sector_fade,
@@ -62,6 +62,12 @@ const WAVER_SOFT: f32 = 0.5;
 const MEMBRANE_FACE: f32 = 0.12;
 const MEMBRANE_FALLOFF: f32 = 2.0;
 const MEMBRANE_EDGE: f32 = 0.08;
+// A draped card (FLAG_DRAPED) covers ground whose upward normal is at least the second of these
+// and leaves ground steeper than the first bare: ramps are covered, cliff walls are not, so a
+// card across a cliff edge lies on the ground above and below it and is not smeared down the wall.
+const DRAPE_STEEP: vec2<f32> = vec2<f32>(0.3, 0.5);
+// World units by which the drawn terrain may leave the range of heights of a draped card's bed.
+const DRAPE_MARGIN: f32 = 0.2;
 
 struct VertexOutput {
     @builtin(position) position: vec4<f32>,
@@ -80,6 +86,95 @@ fn scene_point(frag_xy: vec2<f32>, ndc_depth: f32) -> vec3<f32> {
     let ndc = vec4<f32>(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, ndc_depth, 1.0);
     let world = view.world_from_clip * ndc;
     return world.xyz / world.w;
+}
+
+// Unit vector from the scene point `world` towards the camera, for both kinds of projection.
+fn towards_camera(world: vec3<f32>) -> vec3<f32> {
+    if (view.clip_from_view[3][3] == 1.0) {
+        return view.world_from_view[2].xyz;
+    }
+    return normalize(view.world_position - world);
+}
+
+// The two axes of a ground card on the horizontal plane, each divided by the card's half side
+// along it: world offsets (x, z) from the centre dotted with them give the card's rolled corner
+// coordinates in -1..1.
+struct GroundAxes {
+    right: vec2<f32>,
+    up: vec2<f32>,
+}
+
+fn ground_axes(card: SpriteInstance) -> GroundAxes {
+    var axes = GroundAxes(vec2<f32>(1.0, 0.0), vec2<f32>(0.0, -1.0));
+    var along = card.half_size;
+    if (card.orient == ORIENT_RIBBON_GROUND) {
+        let run = length(card.axis.xz);
+        axes.up = card.axis.xz / max(run, 1e-4);
+        axes.right = vec2<f32>(axes.up.y, -axes.up.x);
+        along = card.half_size * card.stretch * run;
+    }
+    return GroundAxes(axes.right / max(card.half_size, 1e-4), axes.up / max(along, 1e-4));
+}
+
+// Clip position of corner `corner` (-1..1) of the screen rectangle that bounds a draped card's
+// bed: the box over the card's footprint from the lowest terrain under it to its own height over
+// the highest. It lies at the depth of the box's nearest corner, so the terrain in the box never
+// hides it.
+fn bed_corner(card: SpriteInstance, corner: vec2<f32>) -> vec4<f32> {
+    let axes = ground_axes(card);
+    // The vectors to the footprint's sides, from the axes' reciprocal lengths.
+    let right = axes.right / max(dot(axes.right, axes.right), 1e-8);
+    let up = axes.up / max(dot(axes.up, axes.up), 1e-8);
+    let c = cos(card.rotation);
+    let s = sin(card.rotation);
+    var low = vec3<f32>(1.0);
+    var high = vec3<f32>(-1.0, -1.0, 0.0);
+    for (var index = 0u; index < 8u; index++) {
+        let unrolled = vec2<f32>(select(-1.0, 1.0, (index & 1u) != 0u), select(-1.0, 1.0, (index & 2u) != 0u));
+        let rolled = roll_about(unrolled, vec2<f32>(0.0), c, s);
+        let flat_offset = right * rolled.x + up * rolled.y;
+        let height = select(card.bed.y - DRAPE_MARGIN, card.bed.z + card.bed.x + DRAPE_MARGIN, (index & 4u) != 0u);
+        let clip = view.clip_from_world
+            * vec4<f32>(card.center.x + flat_offset.x, height, card.center.z + flat_offset.y, 1.0);
+        if (clip.w <= 1e-3) {
+            // The box reaches behind the camera: the whole view, at the near plane.
+            return vec4<f32>(corner, 1.0, 1.0);
+        }
+        low = min(low, clip.xyz / clip.w);
+        high = max(high, clip.xyz / clip.w);
+    }
+    let across = mix(low.xy, high.xy, corner * 0.5 + 0.5);
+    return vec4<f32>(clamp(across, vec2<f32>(-1.0), vec2<f32>(1.0)), min(high.z, 1.0), 1.0);
+}
+
+// Where the eye's ray through a pixel meets a draped card, and what of the card is there.
+struct Draped {
+    // The point of the card, in world space.
+    world: vec3<f32>,
+    // The card's own coordinates there, as VertexOutput::uv.
+    uv: vec2<f32>,
+    // 1 on the card, 0 beside it or on a wall.
+    cover: f32,
+}
+
+// `card` over the scene point `ground` whose unit normal is `normal` (upwards): the terrain there
+// taken as a plane, the card lies its lift above that plane. On level ground this is the point
+// the level quad has at the pixel.
+fn drape(card: SpriteInstance, ground: vec3<f32>, normal: vec3<f32>) -> Draped {
+    let eye = towards_camera(ground);
+    let world = ground + eye * (card.bed.x * normal.y / max(dot(eye, normal), 0.1));
+    let axes = ground_axes(card);
+    let offset = world.xz - card.center.xz;
+    let rolled = vec2<f32>(dot(offset, axes.right), dot(offset, axes.up));
+    let corner = roll_about(rolled, vec2<f32>(0.0), cos(card.rotation), -sin(card.rotation));
+    var u = corner.x * 0.5 + 0.5;
+    if ((card.flags & FLAG_MIRROR) != 0u) {
+        u = 1.0 - u;
+    }
+    let on_card = all(abs(corner) <= vec2<f32>(1.0));
+    let in_bed = ground.y >= card.bed.y - DRAPE_MARGIN && ground.y <= card.bed.z + DRAPE_MARGIN;
+    let cover = select(0.0, smoothstep(DRAPE_STEEP.x, DRAPE_STEEP.y, normal.y), on_card && in_bed);
+    return Draped(world, vec2<f32>(u, 0.5 - corner.y * 0.5), cover);
 }
 
 // Corner `index` (0..6) of a two-triangle quad in -1..1.
@@ -153,6 +248,9 @@ fn vertex(@builtin(vertex_index) vertex_index: u32, @builtin(instance_index) ins
     out.world_xz = world.xz;
     out.world_y = world.y;
     out.instance = instance_index;
+    if ((card.flags & FLAG_DRAPED) != 0u) {
+        out.position = bed_corner(card, corner);
+    }
     let darkening = (card.flags & FLAG_DARKEN) != 0u;
 #ifdef DARKEN_PASS
     if (!darkening) {
@@ -382,8 +480,23 @@ fn arc_texel(centred: vec2<f32>, share: f32) -> vec2<f32> {
 }
 
 @fragment
-fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
-    let card = cards[in.instance];
+fn fragment(raster: VertexOutput) -> @location(0) vec4<f32> {
+    let card = cards[raster.instance];
+    let scene = textureLoad(depth_prepass, vec2<i32>(floor(raster.position.xy)), 0);
+    // The scene's normal, from derivatives taken for every card so they stay in uniform control
+    // flow; the far plane is brought in a little to keep them finite.
+    let behind = scene_point(raster.position.xy, max(scene, 1e-6));
+    let facet = normalize(cross(dpdy(behind), dpdx(behind)) + vec3<f32>(0.0, 1e-12, 0.0));
+    var in = raster;
+    var cover = 1.0;
+    if ((card.flags & FLAG_DRAPED) != 0u) {
+        let draped = drape(card, behind, facet * select(1.0, -1.0, facet.y < 0.0));
+        in.uv = draped.uv;
+        in.world_xz = draped.world.xz;
+        in.world_y = draped.world.y;
+        in.view_z = (view.view_from_world * vec4<f32>(draped.world, 1.0)).z;
+        cover = select(0.0, draped.cover, scene > 0.0);
+    }
     let centred = in.uv * 2.0 - 1.0;
     let radius = length(centred);
     let edge = max(fwidth(radius), 1e-4);
@@ -422,10 +535,10 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         );
         order = breakup_order(order, noise, card.noise_amount);
     }
-    var clip = 1.0;
+    var clip = cover;
     let clip_axis = vec2<f32>(card.clip_axis_x, card.clip_axis_z);
     if (dot(clip_axis, clip_axis) > 0.0) {
-        clip = clip_fade(dot(in.world_xz, clip_axis), card.clip_min, card.clip_max, CLIP_EDGE);
+        clip *= clip_fade(dot(in.world_xz, clip_axis), card.clip_min, card.clip_max, CLIP_EDGE);
     }
     if (card.sector_feather > 0.0) {
         // A frontal arc's splash is drawn only within its sector, softly (B-257).
@@ -438,14 +551,12 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
             card.sector_feather,
         );
     }
-    let scene = textureLoad(depth_prepass, vec2<i32>(floor(in.position.xy)), 0);
     if ((card.flags & FLAG_FOG_CLIP) != 0u && dot(clip_axis, clip_axis) > 0.0 && scene > 0.0) {
         // The cut at the viewer's sight is also judged where this pixel's picture falls: the
         // scene point behind it. A card standing above the ground would otherwise cover a few
         // pixels of an unseen cell beside it (fog plan 2026-12-02-fog-of-war-presentation
         // Amendment 1). With nothing behind the pixel (depth 0, the far plane) there is no
         // ground to cover and the card's own cut stands.
-        let behind = scene_point(in.position.xy, scene);
         clip = min(clip, clip_fade(dot(behind.xz, clip_axis), card.clip_min, card.clip_max, CLIP_EDGE));
     }
     let soft = soft_depth_fade(scene, in.view_z, card.soft_depth, view.clip_from_view);

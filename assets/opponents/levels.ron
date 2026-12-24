@@ -9,7 +9,8 @@
 // loadouts, so that a level is as hard with each faction), `decision_percent` of the
 // ticks between two decisions, `wave_percent` of the size of each wave. `reaction_ticks` pass before
 // the army answers an enemy that comes into sight, `first_wave_tick` before any wave leaves (25
-// ticks a second). `army_supply` and `bases` are the most it trains and holds at once.
+// ticks a second). `army_supply` and `bases` are the most it trains and holds at once. With `casts`
+// false the army leaves its abilities alone.
 (
     format_version: 2,
     default: "normal",
@@ -26,17 +27,22 @@
             first_wave_tick: 12000,
             army_supply: 20,
             bases: 1,
+            casts: false,
         ),
         (
             slug: "normal",
             display_name: "Normal",
-            description: "Attacks from about 6:30. Expects a steady economy and army.",
-            workers_percent: 80,
-            decision_percent: 125,
+            description: "Attacks from about 7:00. Expects a steady economy and army.",
+            workers_percent: 72,
+            workers_percent_of: {
+                "standard_automaton": 50,
+                "standard_enclave": 65,
+            },
+            decision_percent: 150,
             reaction_ticks: 40,
-            wave_percent: 85,
-            first_wave_tick: 9750,
-            army_supply: 80,
+            wave_percent: 70,
+            first_wave_tick: 10500,
+            army_supply: 40,
             bases: 2,
         ),
         (

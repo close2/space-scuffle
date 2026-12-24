@@ -9,12 +9,13 @@
 
 use sim_core::economy::{GameCommandError, GameCommandReceipt, TaskEventKind};
 use sim_core::SimWorld;
-use sim_map::{CliffLevel, GameMap, MapCell};
+use sim_map::{CellFlags, CliffLevel, GameMap, MapCell};
 use sim_types::{
-    EntityId, MoverType, PlayerCommand, PlayerId, SimScalar, SimVec2, Tick, TickBundle,
+    EntityId, FollowKind, MoverType, PlayerCommand, PlayerId, SimScalar, SimVec2, Tick, TickBundle,
     TransportSpec, UnitOrder, UnitTypeId,
 };
 use std::error::Error;
+use std::ops::Range;
 
 const ME: PlayerId = PlayerId(0);
 
@@ -35,7 +36,17 @@ struct Fixture {
 }
 
 fn fixture() -> Result<Fixture, Box<dyn Error>> {
-    let map = GameMap::new(40, 40, MapCell::default_ground(CliffLevel(0)))?;
+    fixture_with_chasm(0..0, 0..0)
+}
+
+/// The fixture on a map whose cells of `x` by `y` no ground unit enters, as over a chasm.
+fn fixture_with_chasm(x: Range<u32>, y: Range<u32>) -> Result<Fixture, Box<dyn Error>> {
+    let mut map = GameMap::new(40, 40, MapCell::default_ground(CliffLevel(0)))?;
+    for cx in x {
+        for cy in y.clone() {
+            map.cell_mut(cx, cy)?.flags = CellFlags::UNPASSABLE_CLIFF;
+        }
+    }
     let mut world = sim_fixtures::world(map, 31);
     let (carrier_type, capacity) = world
         .catalog
@@ -395,5 +406,167 @@ fn a_carrier_over_nowhere_keeps_its_passengers_and_reports_it() -> TestResult {
     }
     assert!(reported);
     assert_eq!(f.aboard(), 1);
+    Ok(())
+}
+
+/// The largest number of ticks a boarding over near ground may take here: 8 s.
+const BOARDING_TICKS: u32 = 200;
+
+impl Fixture {
+    /// Steps until `count` passengers are aboard, at most `limit` ticks; the ticks it took.
+    fn board(&mut self, count: usize, limit: u32) -> Result<u32, Box<dyn Error>> {
+        for tick in 0..limit {
+            if self.aboard() >= count {
+                return Ok(tick);
+            }
+            self.idle(1);
+        }
+        Err(format!("{} of {count} aboard after {limit} ticks", self.aboard()).into())
+    }
+
+    /// Eight soldiers in two rows of four, the first at `(x, y)`.
+    fn squad(&mut self, x: i32, y: i32) -> Result<Vec<EntityId>, Box<dyn Error>> {
+        (0..8)
+            .map(|i| {
+                Ok(self
+                    .world
+                    .spawn_unit(self.soldier, ME, at(x + i % 4, y + i / 4))?)
+            })
+            .collect()
+    }
+
+    fn position(&self) -> SimVec2 {
+        self.world.entities[&self.carrier].position
+    }
+
+    /// Steps `ticks` ticks; the units that reported [`TaskEventKind::Unreachable`] meanwhile.
+    fn unreachable_within(&mut self, ticks: u32) -> Vec<EntityId> {
+        let mut told = Vec::new();
+        for _ in 0..ticks {
+            self.idle(1);
+            let events = self.world.task_events().iter();
+            told.extend(
+                events
+                    .filter(|event| event.kind == TaskEventKind::Unreachable)
+                    .map(|event| event.entity),
+            );
+        }
+        told.sort_unstable();
+        told
+    }
+}
+
+/// Fault 3 (a) of playtest 4: soldiers sent aboard a carrier under way with the army get
+/// aboard, and it goes on to where it was sent.
+#[test]
+fn a_carrier_under_way_waits_for_the_passengers_sent_to_it() -> TestResult {
+    let target = at(36, 36);
+    for case in 0..3 {
+        let mut f = fixture()?;
+        let squad = f.squad(6, 10)?;
+        let leader = f.world.spawn_unit(f.soldier, ME, target)?;
+        let order = match case {
+            0 => UnitOrder::Move { target },
+            1 => UnitOrder::AttackMove { target },
+            _ => UnitOrder::Follow {
+                target: leader,
+                kind: FollowKind::Move,
+            },
+        };
+        let carrier = f.carrier;
+        f.order(vec![carrier], order, false);
+        f.idle(10);
+        f.order(squad, UnitOrder::Load { carrier }, false);
+        f.board(8, BOARDING_TICKS)?;
+        f.idle(400);
+        let gap = (f.position() - target).length();
+        assert!(gap < SimScalar::from_num(3), "case {case}: {gap} short");
+    }
+    Ok(())
+}
+
+/// Fault 3 (b) of playtest 4: a carrier hanging over a structure, at its middle or near its
+/// corner, is boarded from beside it, by small and large walkers alike.
+#[test]
+fn a_carrier_over_a_structure_is_boarded_from_beside_it() -> TestResult {
+    for over in [at(20, 20), at(21, 21), at(19, 20)] {
+        let mut f = fixture()?;
+        let kind = f
+            .world
+            .catalog
+            .id_by_slug("assembly_bay_dome")
+            .ok_or("shipped structure")?;
+        f.world.spawn_structure(kind, PlayerId(1), 19, 19)?;
+        let carrier = f.carrier;
+        f.order(vec![carrier], UnitOrder::Move { target: over }, false);
+        f.idle(40);
+        let large = f.large_kind()?;
+        let mut squad = f.squad(6, 10)?;
+        squad.truncate(4);
+        squad.push(f.world.spawn_unit(large, ME, at(8, 14))?);
+        f.order(squad, UnitOrder::Load { carrier }, false);
+        f.board(5, BOARDING_TICKS)?;
+    }
+    Ok(())
+}
+
+/// Nobody is held up for good by a carrier no ground is in reach of: standing over a chasm it
+/// ends the passengers' order with one notice each.
+#[test]
+fn a_carrier_out_of_every_reach_ends_the_order_with_a_notice() -> TestResult {
+    let mut f = fixture_with_chasm(12..29, 12..29)?;
+    let squad = f.squad(4, 10)?;
+    let carrier = f.carrier;
+    f.order(squad.clone(), UnitOrder::Load { carrier }, false);
+    assert_eq!(f.unreachable_within(400), squad);
+    assert_eq!(f.aboard(), 0);
+    for id in squad {
+        assert!(f.world.entities[&id].order_queue.is_empty());
+    }
+    Ok(())
+}
+
+/// A carrier under way that nobody can board where it waits goes on, and its passengers follow
+/// it to where they can.
+#[test]
+fn a_carrier_called_over_a_chasm_is_boarded_past_it() -> TestResult {
+    let mut f = fixture_with_chasm(12..29, 12..29)?;
+    let squad = f.squad(4, 10)?;
+    let carrier = f.carrier;
+    let target = at(20, 36);
+    f.order(vec![carrier], UnitOrder::Move { target }, false);
+    f.order(squad, UnitOrder::Load { carrier }, false);
+    f.board(8, 900)?;
+    f.idle(200);
+    assert!((f.position() - target).length() < SimScalar::ONE);
+    Ok(())
+}
+
+/// An order the carrier gets after its passengers' counts more than waiting for them: a player
+/// flies it out of danger. With nobody on the way any more it waits for nobody either.
+#[test]
+fn a_later_order_ends_the_carriers_wait() -> TestResult {
+    let mut f = fixture()?;
+    let squad = f.squad(1, 1)?;
+    let carrier = f.carrier;
+    let target = at(36, 20);
+    f.order(vec![carrier], UnitOrder::Move { target }, false);
+    f.order(squad.clone(), UnitOrder::Load { carrier }, false);
+    f.idle(25);
+    let waiting_at = f.position();
+    f.idle(10);
+    assert_eq!(f.position(), waiting_at, "it waits");
+    f.order(squad.clone(), UnitOrder::Stop, false);
+    f.idle(25);
+    let resumed_at = f.position();
+    assert_ne!(resumed_at, waiting_at, "nobody comes any more");
+
+    f.order(squad, UnitOrder::Load { carrier }, false);
+    f.order(vec![carrier], UnitOrder::Move { target }, false);
+    f.idle(25);
+    assert!(
+        f.position().x > resumed_at.x + SimScalar::ONE,
+        "it flies on"
+    );
     Ok(())
 }

@@ -36,12 +36,14 @@
 
 use std::collections::BTreeMap;
 
-use sim_map::fields::WallDistanceField;
+use sim_map::fields::{RadiusClass, RadiusClasses, WallDistanceField};
 use sim_types::{
     CollisionClass, EntityId, MoverType, PlayerId, SimAngle, SimScalar, SimVec2, UnitOrder,
     UnitTypeId,
 };
 
+use super::barred::met_attributes;
+use super::barrier::Barrier;
 use super::engagement::{
     half_width, ring_radius, AnchoredArc, EngagementField, FieldInput, FieldTarget, HardBody,
     Seeker, FIELD_PERIOD_TICKS, FIELD_STALE_TICKS, MAX_WINDOW_SIDE, TARGET_REACH, WINDOW_MARGIN,
@@ -49,6 +51,7 @@ use super::engagement::{
 use super::fixed::{length, milli, mul_toward_zero, normalize_or_fallback};
 use super::fronts::{self, FrontSpan};
 use super::memory::CleanroomMode;
+use super::openings::{self, Duty, FiringRing, Standing, Waiter};
 use super::orders::weapon_band;
 use super::route::RouteLayer;
 use super::snapshot::{CleanroomSnapshot, SnapshotBody};
@@ -117,6 +120,8 @@ pub(crate) struct Engagement {
     phases: BTreeMap<EntityId, SimAngle>,
     seekers: BTreeMap<SeekKey, Vec<Seeker>>,
     dirty: bool,
+    /// The standing barriers, stamped like hard bodies for the seekers they stop.
+    barriers: Vec<Barrier>,
     previous_ids: Vec<EntityId>,
     work: u64,
 }
@@ -160,6 +165,15 @@ impl Engagement {
     /// Marks every field stale (someone anchored or released an attack place).
     pub(crate) fn mark_dirty(&mut self) {
         self.dirty = true;
+    }
+
+    /// Takes this tick's standing `barriers`; a change makes every field stale.
+    pub(super) fn set_barriers(&mut self, barriers: &[Barrier]) {
+        if self.barriers != barriers {
+            self.barriers.clear();
+            self.barriers.extend_from_slice(barriers);
+            self.dirty = true;
+        }
     }
 
     /// Records `seeker` as looking for a place under `key` this tick (its field is kept and
@@ -278,7 +292,8 @@ impl Engagement {
                 age >= FIELD_PERIOD_TICKS || (stale && age >= FIELD_STALE_TICKS)
             });
             if rebuild {
-                let field = start_field(world, snapshot, front, walls, &mut self.phases)?;
+                let scene = (world, snapshot, self.barriers.as_slice());
+                let field = start_field(scene, front, walls, &mut self.phases)?;
                 slot.building = Some(field);
                 slot.stale = false;
             }
@@ -335,10 +350,9 @@ fn holds_places(world: &SimWorld, key: &SeekKey, target: &crate::Entity) -> bool
     }
 }
 
-/// Starts the build of `front`'s field from the tick-start state.
+/// Starts the build of `front`'s field from the tick-start state, with the barriers standing.
 fn start_field(
-    world: &SimWorld,
-    snapshot: &CleanroomSnapshot,
+    (world, snapshot, barriers): (&SimWorld, &CleanroomSnapshot, &[Barrier]),
     front: Front<'_>,
     walls: FieldWalls<'_>,
     phases: &mut BTreeMap<EntityId, SimAngle>,
@@ -356,7 +370,19 @@ fn start_field(
             .entry(target.id)
             .or_insert_with(|| SimAngle::atan2(offset.y, offset.x));
     }
-    let (hard, anchored) = hard_bodies(world, snapshot, (front.key.owner, walls.class), &targets)?;
+    let (mut hard, anchored) =
+        hard_bodies(world, snapshot, (front.key.owner, walls.class), &targets)?;
+    // The seekers share their type, so what stops the first stops all.
+    let seeker = seekers.first().and_then(|s| world.entities.get(&s.id));
+    if let Some(attributes) = seeker.and_then(|seeker| met_attributes(world, seeker)) {
+        let stopping = barriers.iter().filter(|barrier| barrier.stops(attributes));
+        hard.extend(stopping.map(|barrier| HardBody {
+            id: EntityId(u32::MAX - barrier.id),
+            position: barrier.centre,
+            radius: barrier.radius,
+            attacking: None,
+        }));
+    }
     let input = FieldInput {
         seekers,
         radius,
@@ -503,6 +529,124 @@ fn hard_bodies(
         });
     }
     Ok((hard, anchored))
+}
+
+/// Units farther than this from the edge of their firing ring are still on their way: they take
+/// no part in the sharing out of its openings, world units.
+const RING_NEAR: SimScalar = SimScalar::from_i32(8);
+
+/// The ranged ground units of one player and type that look for a place round one target, ordered
+/// so that the shorter reach, which stands in front, chooses first.
+type RingKey = (EntityId, PlayerId, SimScalar, UnitTypeId);
+
+/// What every ranged ground unit does that is near its target and not yet in range
+/// ([`openings`]): go to an opening of the firing ring, or stand behind it.
+///
+/// # Errors
+/// A math error of the ring's geometry.
+pub(crate) fn ring_duties(
+    world: &SimWorld,
+    snapshot: &CleanroomSnapshot,
+    classes: &RadiusClasses,
+    walls: &WallDistanceField,
+) -> Result<BTreeMap<EntityId, Duty>, CleanroomError> {
+    let mut rings: BTreeMap<RingKey, (FiringRing, Vec<Waiter>)> = BTreeMap::new();
+    for body in snapshot.bodies() {
+        if let Some((key, ring)) = ring_of(world, body) {
+            let waiter = Waiter {
+                id: body.id,
+                position: body.position,
+            };
+            rings
+                .entry(key)
+                .or_insert((ring, Vec::new()))
+                .1
+                .push(waiter);
+        }
+    }
+    let mut duties = BTreeMap::new();
+    let mut taken: (Option<(EntityId, PlayerId)>, Vec<Standing>) = (None, Vec::new());
+    for ((target, owner, _, unit_type), (ring, waiters)) in rings {
+        let arch = world.catalog.get(unit_type);
+        let locomotion = waiters.first().and_then(|w| {
+            let entity = world.entities.get(&w.id)?;
+            Some(entity.locomotion(arch.ok()?))
+        });
+        let class = locomotion.and_then(|l| classes.class_of(l.terrain_radius));
+        let Some(clearance) = class.map(RadiusClass::clearance) else {
+            continue;
+        };
+        if taken.0 != Some((target, owner)) {
+            taken = (Some((target, owner)), Vec::new());
+        }
+        let mut standing = standing_near(snapshot, owner, target, &ring);
+        standing.extend(&taken.1);
+        let open = |at| walls.sample(at) >= clearance;
+        for (id, duty) in openings::assign(&ring, &standing, &waiters, open)? {
+            if let Duty::Go(way) = duty {
+                taken.1.push(Standing {
+                    position: way.place,
+                    radius: ring.radius,
+                });
+            }
+            duties.insert(id, duty);
+        }
+    }
+    Ok(duties)
+}
+
+/// The firing ring `body` looks for a place on, if it is a ranged ground unit on its way to a
+/// target near it.
+fn ring_of(world: &SimWorld, body: &SnapshotBody) -> Option<(RingKey, FiringRing)> {
+    if body.class == CollisionClass::AIR || body.holding || body.mode == CleanroomMode::Attack {
+        return None;
+    }
+    let target = attack_target(world, body.id)?;
+    if !world.is_entity_available_for_combat(body.owner, target) {
+        return None;
+    }
+    let centre = world.entities.get(&target)?.position;
+    // A unit whose range cannot be computed is reported where it decides.
+    let band = weapon_band(world, body.id, target).ok().flatten()?;
+    let distance = length(body.position - centre);
+    if band.melee || distance <= band.reach || distance > band.reach + RING_NEAR {
+        return None;
+    }
+    let unit_type = world.entities.get(&body.id)?.unit_type_id;
+    let ring = FiringRing {
+        centre,
+        reach: band.reach,
+        radius: body.radius,
+    };
+    Some(((target, body.owner, band.reach, unit_type), ring))
+}
+
+/// The bodies near `ring` that keep their place for `owner`'s units: enemies, attackers and units
+/// on Hold Position.
+fn standing_near(
+    snapshot: &CleanroomSnapshot,
+    owner: PlayerId,
+    target: EntityId,
+    ring: &FiringRing,
+) -> Vec<Standing> {
+    let stands =
+        |o: &&SnapshotBody| o.owner != owner || o.holding || o.mode == CleanroomMode::Attack;
+    let near = |o: &&SnapshotBody| {
+        let offset = o.position - ring.centre;
+        let reach = ring.reach + ring.radius + o.radius;
+        offset.x.abs() < reach && offset.y.abs() < reach
+    };
+    snapshot
+        .bodies()
+        .iter()
+        .filter(|o| o.id != target && o.class != CollisionClass::AIR)
+        .filter(stands)
+        .filter(near)
+        .map(|o| Standing {
+            position: o.position,
+            radius: o.radius,
+        })
+        .collect()
 }
 
 /// The target of `id`'s front attack order.

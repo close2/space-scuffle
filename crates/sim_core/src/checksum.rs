@@ -350,9 +350,13 @@ use std::collections::BTreeMap;
 /// Schema 105 adds how far a unit has come on its `Move`, `CleanroomMemory::progress`, at the end
 /// of that state: an option tag, then the way left at the last progress and on the last tick (each
 /// a `SimScalar` raw) and the ticks since (a `u16`).
+/// Schema 106 replaces the flag that a unit arrived, in the same state, by the point its last travel
+/// order named: an option tag, then two `SimScalar` raws.
+/// Schema 107 adds whether each carrier stops on its way for the passengers told to board it,
+/// `Entity::awaits_passengers` (a `bool`), after `unload_here`.
 /// The numbers are provisional (86 is the cloak/Thor build's, now on this branch's base) and each
 /// step renumbers to the next free number at merge.
-pub const CHECKSUM_SCHEMA_VERSION: u32 = 105;
+pub const CHECKSUM_SCHEMA_VERSION: u32 = 107;
 
 // PERFORMANCE RATIONALE:
 // Why: Serializing a complete world into a temporary byte vector allocates per checksum.

@@ -21,7 +21,7 @@
 //! through commands. No rule here names a unit or faction: builders are found by their
 //! `PeonRule`, structures by the capabilities the test needs.
 
-use sim_core::economy::{GameCommandError, TaskEventKind};
+use sim_core::economy::{GameCommandError, SiteKeeper, TaskEventKind};
 use sim_core::production::construction::Raising;
 use sim_core::{SimWorld, UnitArchetype};
 use sim_map::{CliffLevel, GameMap, MapCell, ResourceKind, ResourceNode};
@@ -755,6 +755,10 @@ fn a_consumed_builder_becomes_its_foundation() -> TestResult {
     let cost = cw.world.catalog.get(cw.rows.builder)?.supply_cost;
     let ticks = cw.world.catalog.get(cw.rows.pool)?.build_time_ticks;
     let (pool, before, _) = lay_pool(&mut cw)?;
+    assert!(
+        cw.world.task_events().is_empty(),
+        "with no building queued behind, becoming the building says nothing"
+    );
     let centre = site_centre(&cw.world, cw.rows.pool, cw.site)?;
     let record = cw.world.entities[&pool]
         .construction
@@ -999,8 +1003,7 @@ fn a_destroyed_foundation_takes_its_builder_with_it() -> TestResult {
 }
 
 /// P-7 (D-4): the builder never obstructs its own site, but another friendly unit holding
-/// position on it makes the builder wait, and after the site's patience the order ends
-/// `SiteObstructed` with the builder visible and its supply intact.
+/// position on it ends the order `SiteKept` with the builder visible and its supply intact.
 #[test]
 fn another_unit_on_the_site_obstructs_a_consumed_builder() -> TestResult {
     let mut cw = creep_world(0)?;
@@ -1021,17 +1024,14 @@ fn another_unit_on_the_site_obstructs_a_consumed_builder() -> TestResult {
     let mut obstructed = false;
     for _ in 0..400 {
         idle_checked(&mut cw.world, 1);
-        if cw
-            .world
-            .task_events()
-            .iter()
-            .any(|event| event.entity == drone && event.kind == TaskEventKind::SiteObstructed)
-        {
+        if cw.world.task_events().iter().any(|event| {
+            event.entity == drone && event.kind == TaskEventKind::SiteKept(SiteKeeper::OnHold)
+        }) {
             obstructed = true;
             break;
         }
     }
-    assert!(obstructed, "the order ended SiteObstructed");
+    assert!(obstructed, "the order ended for the unit on hold");
     assert_eq!(foundations(&cw.world, cw.rows.pool), Vec::<EntityId>::new());
     let builder = &cw.world.entities[&drone];
     assert!(!builder.is_hidden());
@@ -1144,6 +1144,54 @@ fn orders_queued_behind_a_consumed_builder_are_dropped() -> TestResult {
         Vec::<EntityId>::new()
     );
     assert!(cw.world.entities[&drone].is_hidden());
+    Ok(())
+}
+
+/// The buildings queued behind a consumed builder's are reported once, to its owner, on the tick
+/// it becomes its foundation.
+#[test]
+fn a_consumed_builder_reports_the_buildings_it_will_not_raise() -> TestResult {
+    let mut cw = creep_world(0)?;
+    let drone = cw.drones[0];
+    let halls = [(26, 4), (30, 30)];
+    command(
+        &mut cw.world,
+        vec![drone],
+        build(cw.rows.pool, cw.site.0, cw.site.1),
+        false,
+    );
+    command(
+        &mut cw.world,
+        vec![drone],
+        build(cw.rows.extractor, 19, 19),
+        true,
+    );
+    for (x, y) in halls {
+        command(&mut cw.world, vec![drone], build(cw.rows.hall, x, y), true);
+        let outcome = &cw.world.game_command_outcomes()[0].result;
+        assert!(outcome.is_ok(), "the site ({x}, {y}): {outcome:?}");
+    }
+    assert_eq!(cw.world.entities[&drone].order_queue.len(), 4);
+    let mut events = Vec::new();
+    for _ in 0..800 {
+        idle(&mut cw.world, 1);
+        events.extend(cw.world.task_events().iter().cloned());
+        if cw.world.entities[&drone].is_hidden() {
+            break;
+        }
+    }
+    idle(&mut cw.world, 1);
+    assert!(cw.world.task_events().is_empty(), "reported once");
+    let [event] = events.as_slice() else {
+        return Err(format!("one notice, got {events:?}").into());
+    };
+    assert_eq!((event.entity, event.owner), (drone, ME), "the owner only");
+    assert_eq!(event.kind, TaskEventKind::BuilderConsumed { further: 2 });
+    let first = event.build.ok_or("it names a site")?;
+    assert_eq!(
+        (first.structure, first.cell_x, first.cell_y),
+        (cw.rows.extractor, 19, 19)
+    );
     Ok(())
 }
 

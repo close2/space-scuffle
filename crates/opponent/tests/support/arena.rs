@@ -19,7 +19,7 @@ use sim_core::catalog::RuntimeCatalogs;
 use sim_core::scenario::{
     build_world_with_catalogs, PlayerSetup, ScenarioManifest, StartLoadoutCatalog,
 };
-use sim_core::SimWorld;
+use sim_core::{SimWorld, SimulationDiagnostic};
 use sim_map::{MapDocument, MapFile};
 use sim_types::{MatchResult, PlayerCommand, PlayerId, RenderSnapshot, Tick, TickBundle};
 use std::error::Error;
@@ -199,7 +199,12 @@ impl Arena {
     pub fn step(&mut self) -> Result<(), AnyError> {
         self.world.step_into(&self.bundle, &mut self.snapshot);
         let tick = self.world.current_tick;
-        if let Some(diagnostic) = self.world.diagnostics().first() {
+        // A hall rebuilt on its own cells before its brood hatches leaves the brood no room: the
+        // simulation rightly skips it, so that report is no fault of the match.
+        let mut faults = self.world.diagnostics().iter().filter(|diagnostic| {
+            !matches!(diagnostic, SimulationDiagnostic::DeathSpawnBlocked { .. })
+        });
+        if let Some(diagnostic) = faults.next() {
             return Err(format!("tick {tick}: {diagnostic}").into());
         }
         let refused = &mut self.refusals;

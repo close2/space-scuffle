@@ -6,7 +6,13 @@
 //!
 //! # Rules
 //! - `Load` goes to the passengers, who walk to the carrier and board within the carrier's
-//!   `load_range` of its edge (`Range`). A carrier holding still is not required, only reached.
+//!   `load_range` of its edge (`Range`), standing as near it as the ground lets them when it
+//!   hangs over a structure or a chasm.
+//! - A mobile carrier under a move, an attack-move or a follow stops for the passengers of a
+//!   `Load` given after that order and goes on with it once they are aboard
+//!   ([`Entity::awaits_passengers`]). It also goes on once none of them can come any nearer:
+//!   they follow it, and give up (`Unreachable`) only when it has come to rest out of their
+//!   reach. A later order of the carrier's own ends its wait.
 //! - Only ground units board. A passenger fills its archetype's `cargo_size` slots (5.0.14
 //!   `CargoSize`; plan `2026-12-09-bunker-garrison` D-2, B-64); one of size 0 is no cargo and
 //!   every carrier refuses it (`NotCargo`, checked after the passenger list, before the size).
@@ -354,6 +360,11 @@ impl SimWorld {
             self.commit_task_order(id, UnitOrder::Load { carrier }, queue)?;
         }
         self.end_unload_here(carrier);
+        if !queue && self.carrier_moves(carrier) {
+            if let Some(entity) = self.entities.get_mut(&carrier) {
+                entity.awaits_passengers = true;
+            }
+        }
         Ok(GameCommandReceipt::Accepted { recipients: count })
     }
 
@@ -739,7 +750,9 @@ impl SimWorld {
                 }
             } else {
                 let to = target.position;
-                self.pursue_unit(id, to);
+                if !self.passenger_stays_put(id, carrier) {
+                    self.pursue_unit(id, to);
+                }
                 return;
             }
         }
@@ -754,6 +767,61 @@ impl SimWorld {
             return;
         }
         self.board_at_the_door(id, id, carrier);
+    }
+
+    /// Whether passenger `id`, out of `carrier`'s reach, stands where it is this tick because it
+    /// can come no nearer while the carrier waits for others. When the carrier is under way
+    /// instead, the passenger's spent legs are forgotten: it failed to reach a place the carrier
+    /// has left, or will leave. Only a carrier at rest lets the pursuit run out of legs.
+    fn passenger_stays_put(&mut self, id: EntityId, carrier: EntityId) -> bool {
+        if !self.entities.get(&id).is_some_and(out_of_legs) {
+            return false;
+        }
+        let Some(target) = self.entities.get(&carrier) else {
+            return false;
+        };
+        if target.waits_for_passengers() {
+            return true;
+        }
+        if target.order_walks() || target.own_velocity != SimVec2::ZERO {
+            if let Some(passenger) = self.entities.get_mut(&id) {
+                passenger.task.legs = 0;
+            }
+        }
+        false
+    }
+
+    /// Ends the wait ([`Entity::awaits_passengers`]) of every carrier nobody comes to any more:
+    /// each passenger under a `Load` toward it is aboard, has another order, cannot move or has
+    /// no way left to try. `tasked` are the units that began the task phase under a task order.
+    pub(crate) fn settle_boarding_waits(&mut self, tasked: &[EntityId]) {
+        let waiting = self.entities.values().filter(|e| e.awaits_passengers);
+        let deserted: Vec<EntityId> = waiting
+            .map(|carrier| carrier.id)
+            .filter(|&carrier| !tasked.iter().any(|&id| self.comes_aboard(id, carrier)))
+            .collect();
+        for id in deserted {
+            if let Some(carrier) = self.entities.get_mut(&id) {
+                carrier.awaits_passengers = false;
+            }
+        }
+    }
+
+    /// Whether `id` is on its way to board `carrier`, with a leg under way or left to try.
+    fn comes_aboard(&self, id: EntityId, carrier: EntityId) -> bool {
+        self.entities.get(&id).is_some_and(|entity| {
+            entity.is_alive()
+                && !entity.is_loaded_in_transport()
+                && matches!(
+                    entity.order_queue.front(),
+                    Some(UnitOrder::Load { carrier: to }) if *to == carrier
+                )
+                && !out_of_legs(entity)
+                && self
+                    .catalog
+                    .get(entity.unit_type_id)
+                    .is_ok_and(|arch| self.stance_speed_positive(entity, arch))
+        })
     }
 
     /// Whether `carrier` may take a passenger aboard this tick: its load period has run out
@@ -883,7 +951,7 @@ impl SimWorld {
         if !stale {
             return;
         }
-        if actor.task.goal.is_none() && actor.task.legs >= crate::economy::MAX_TASK_LEGS {
+        if out_of_legs(actor) {
             self.end_task(id, Some(TaskEventKind::Unreachable));
             return;
         }
@@ -903,15 +971,19 @@ impl SimWorld {
     }
 
     /// Where `actor` goes to reach a unit at `target_at`. A flyer aims at the point itself,
-    /// moved into its domain; a walker aims at the point's cell, or the nearest free cell
-    /// around it, as a worker approaches a one-cell target ([`Self::approach_cell`]).
+    /// moved into its domain; a walker aims at the middle of the point's cell, or, where nobody
+    /// can stand there (a structure, a chasm), at the point: the route then ends at the point
+    /// nearest it that this walker can reach.
     fn pursuit_goal(&self, actor: &Entity, target_at: SimVec2) -> Option<SimVec2> {
         let arch = self.catalog.get(actor.unit_type_id).ok()?;
         if MovementLayer::from_mover(actor.locomotion(arch).mover_type) == MovementLayer::Air {
             return Some(self.clamp_into_map(target_at, actor.locomotion(arch).terrain_radius));
         }
-        let cell = self.map.world_to_cell(target_at).ok()?;
-        self.approach_cell(actor.position, Footprint::cell(cell))
+        let (x, y) = self.map.world_to_cell(target_at).ok()?;
+        if self.cell_is_walkable(x, y) {
+            return Some(Footprint::cell((x, y)).centre());
+        }
+        Some(target_at)
     }
 
     /// `point` moved, per axis, to at least `radius` (world units) inside the map's edges: the
@@ -1385,6 +1457,11 @@ impl SimWorld {
         }
         best.map(|(_, spot)| spot)
     }
+}
+
+/// Whether `actor` stands without a task leg and has none left to try.
+fn out_of_legs(actor: &Entity) -> bool {
+    actor.task.goal.is_none() && actor.task.legs >= crate::economy::MAX_TASK_LEGS
 }
 
 /// What one step of an unload order did (plan `2026-12-07-transport-unload-cadence` D-4 to D-6).

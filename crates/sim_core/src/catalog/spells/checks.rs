@@ -424,17 +424,20 @@ fn fact(
             anchor,
             initial,
             periodic,
+            barrier,
             ..
         } => {
+            let wall = barrier.map(|barrier| barrier.radius);
             let walk_radius = |id: Option<EffectId>| id.and_then(|id| sync_radius[index(id)]);
-            if anchor == EffectAnchor::TargetPoint {
-                area_radius = max_radius(walk_radius(initial), walk_radius(periodic));
-            }
+            area_radius = max_radius(
+                max_radius(walk_radius(initial), walk_radius(periodic)),
+                wall,
+            );
             if anchor == EffectAnchor::TargetUnit {
                 tether |= periodic.is_some_and(|id| facts[index(id)].reaches_tether);
             }
             let ring = |id: Option<EffectId>| id.and_then(|id| facts[index(id)].targeting_radius);
-            ring(initial).or_else(|| ring(periodic))
+            ring(initial).or_else(|| ring(periodic)).or(wall)
         }
         EffectNode::LaunchMissile { impact, .. } => facts[index(impact)].targeting_radius,
         EffectNode::Displace { tether: own, .. } => {

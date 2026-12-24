@@ -76,14 +76,24 @@ fn the_shipped_files_load_with_the_four_spells() {
     assert_eq!(shroud.area_radius, Some(SimScalar::from_num(3.5)));
     assert_eq!(shroud.targeting_radius, Some(SimScalar::from_num(3.5)));
     assert!(!shroud.needs_origin);
+    let aura = spells
+        .effect_id("guardian_shield")
+        .and_then(|root| spells.facts(root))
+        .expect("invariant: the shipped Guardian Shield tree");
+    assert_eq!(
+        aura.area_radius,
+        Some(SimScalar::from_num(4.5)),
+        "an aura on a unit is an area too"
+    );
+    assert!(!aura.reaches_tether);
     assert_eq!(
         spells.status_count(),
-        20,
+        21,
         "psionic_storm, abducted, abduct_mark, fungal_growth, fungal_growth_slow, \
          blinding_cloud, blinding_cloud_structure, concussive_shells_slow, \
          shadow_stride_attack_delay, lunge, graviton_lift, graviton_beam, graviton_caster, \
-         neural_parasite, frenzy, microbial_shroud and the Fold Jump's fold_charge, fold_out, \
-         fold_transit and fold_in"
+         neural_parasite, frenzy, microbial_shroud, the Fold Jump's fold_charge, fold_out, \
+         fold_transit and fold_in, and guardian_shield"
     );
 }
 
@@ -1072,4 +1082,37 @@ fn filters_and_innate_lists_are_checked_at_load() {
         check_ability(shipped, "x", &ability),
         Err(CatalogError::TooManyFilterStatuses { .. })
     ));
+}
+
+/// A barrier needs a point, a lifetime and bounded numbers; it may then stand with no effect.
+#[test]
+fn a_barrier_out_of_bounds_is_refused() {
+    let barrier = |anchor: &str, count: u16, radius: &str, push: &str| {
+        format!(
+            r#"(name: "b", node: Persistent((anchor: {anchor}, period_ticks: 100.0, count: {count},
+                barrier: Some((radius: {radius}, push_per_tick: {push}, broken_by: [Massive])))))"#
+        )
+    };
+    let good = load("", &barrier("TargetPoint", 1, "16.0", "1.0")).expect("inclusive bounds");
+    let facts = good.effect_id("b").and_then(|root| good.facts(root));
+    assert_eq!(
+        facts.and_then(|facts| facts.area_radius),
+        Some(SimScalar::from_i32(16))
+    );
+    for (anchor, count, radius, push) in [
+        ("TargetUnit", 1, "1.5", "0.25"),
+        ("TargetPoint", 0, "1.5", "0.25"),
+        ("TargetPoint", 1, "0.0", "0.25"),
+        ("TargetPoint", 1, "16.5", "0.25"),
+        ("TargetPoint", 1, "1.5", "0.0"),
+        ("TargetPoint", 1, "1.5", "1.5"),
+    ] {
+        assert!(
+            matches!(
+                error("", &barrier(anchor, count, radius, push)),
+                CatalogError::InvalidBarrier { .. }
+            ),
+            "{anchor} {count} {radius} {push}"
+        );
+    }
 }

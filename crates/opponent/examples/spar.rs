@@ -79,10 +79,12 @@ fn main() -> Result<(), AnyError> {
     let place = |player| raid::hall_of(&arena.world, player).ok_or("a start has a hall");
     let homes = [place(PlayerId(0))?, place(PlayerId(1))?];
     let mut attacks = [None; 2];
+    let mut casts = [Casts::default(); 2];
     while !arena.is_over() && arena.world.current_tick < limit {
         let start = std::time::Instant::now();
         arena.decide();
         note_attacks(&arena, homes, &mut attacks);
+        note_casts(&arena, &mut casts);
         let decided = start.elapsed();
         arena.step()?;
         let stepped = start.elapsed().saturating_sub(decided);
@@ -110,6 +112,7 @@ fn main() -> Result<(), AnyError> {
         arena.world.match_state.result
     );
     println!("first attacks {attacks:?}");
+    println!("casts {casts:?}");
     for player in [PlayerId(0), PlayerId(1)] {
         println!("  {player:?} {}", arena.census(player));
     }
@@ -124,6 +127,31 @@ fn main() -> Result<(), AnyError> {
         println!("  {refusal}");
     }
     Ok(())
+}
+
+/// The units each player had use an ability.
+#[derive(Debug, Clone, Copy, Default)]
+struct Casts {
+    /// The tick of the first.
+    first: Option<u32>,
+    boosts: usize,
+    switches: usize,
+    spells: usize,
+}
+
+/// Adds the coming tick's casts.
+fn note_casts(arena: &Arena, casts: &mut [Casts; 2]) {
+    for command in arena.ordered() {
+        let own = &mut casts[usize::from(command.player_id != PlayerId(0))];
+        let count = match command.order {
+            UnitOrder::UseStim => &mut own.boosts,
+            UnitOrder::SwitchMode { .. } => &mut own.switches,
+            UnitOrder::CastAbility { .. } => &mut own.spells,
+            _ => continue,
+        };
+        *count += command.entities.len();
+        own.first.get_or_insert(arena.world.current_tick);
+    }
 }
 
 /// Notes the first tick on which each player sends units at a place in the other's half.

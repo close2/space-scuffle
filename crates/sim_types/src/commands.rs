@@ -940,8 +940,9 @@ pub struct AbilitySpec {
     /// `2026-11-10-spellcaster-mechanics` D-6, D-7).
     #[serde(default)]
     pub cast_backswing_ticks: u16,
-    /// Whether a non-queued group command is sent to one caster only (`BestUnit`). Read for
-    /// `TargetPosition` and `TargetEntity` abilities only.
+    /// Whether a non-queued group command is sent to one caster only (`BestUnit`). Read for a
+    /// targeted cast ([`Self::is_targeted_cast`]) and an effect tree run on the caster
+    /// ([`Self::is_self_effect`]) only.
     #[serde(default = "default_true")]
     pub single_caster: bool,
     /// The units a `TargetEntity` ability may target.
