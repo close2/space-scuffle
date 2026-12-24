@@ -46,6 +46,24 @@
             bases: 2,
         ),
         (
+            slug: "tough",
+            display_name: "Tough",
+            description: "Attacks from about 6:00. Expects a quick economy and a bigger army.",
+            workers_percent: 80,
+            workers_percent_of: {
+                "standard_automaton": 62,
+                "standard_enclave": 72,
+            },
+            decision_percent: 130,
+            reaction_ticks: 25,
+            wave_percent: 82,
+            first_wave_tick: 9000,
+            army_supply: 65,
+            // Fewer than normal: a second base costs the computer more than it brings at this
+            // level, and only one of the shipped maps has a field for it.
+            bases: 1,
+        ),
+        (
             slug: "hard",
             display_name: "Hard",
             description: "Plays its script in full, holding nothing back.",

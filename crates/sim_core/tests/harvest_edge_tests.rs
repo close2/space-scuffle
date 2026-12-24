@@ -704,3 +704,50 @@ fn sunken_quarrys_cornered_fields_are_mined() -> TestResult {
     }
     Ok(())
 }
+
+/// Sunken Quarry with a depot at cell `hall` and one worker at `from` (world units); the worker
+/// and the id of the mineral field at cell `field`.
+fn quarry_with(
+    hall: (u32, u32),
+    from: (f64, f64),
+    field: (u32, u32),
+) -> Result<(SimWorld, EntityId, ResourceNodeId), Box<dyn Error>> {
+    let doc = MapFile::from_ron_str(QUARRY)?.decode()?;
+    let mut world = sim_fixtures::try_world(doc.to_game_map()?, 7)?;
+    let (worker_type, hall_type) = kinds(&world)?;
+    world.spawn_structure(hall_type, ME, hall.0, hall.1)?;
+    let worker = world.spawn_unit(
+        worker_type,
+        ME,
+        SimVec2::new(SimScalar::from_num(from.0), SimScalar::from_num(from.1)),
+    )?;
+    let node = (0_u32..)
+        .zip(world.map.resources())
+        .find(|(_, n)| n.kind == ResourceKind::Mineral && n.cell == field)
+        .map(|(i, _)| ResourceNodeId(i))
+        .ok_or("the field is on the map")?;
+    Ok((world, worker, node))
+}
+
+#[test]
+fn a_worker_at_full_speed_rounds_the_corner_of_a_field_on_its_way() -> TestResult {
+    // The west base's fields at cells (7, 16), (7, 13) and (7, 10) stand in one column, the row
+    // between them set back. From the first to the third the straight way passes the east face
+    // of the second (x = 9) nearer than the worker's terrain radius, so the worker rounds the
+    // corner (9, 14) on its disc at full speed and must slide on along the face.
+    let (mut world, worker, node) = quarry_with((12, 11), (9.3125, 17.6), (7, 10))?;
+    mines_and_delivers(&mut world, worker, node, 800)
+}
+
+#[test]
+fn a_worker_leaves_the_notch_between_two_fields_along_the_next_face() -> TestResult {
+    // The north base's field at cell (47, 2) lies a row behind its neighbours at (45, 3) and
+    // (49, 3). A worker in the notch in front of it that is sent east walks out past the corner
+    // (49, 4) and along the top face (y = 4) of the field at (49, 3): beside the corner it stands
+    // lower than its terrain radius above that face.
+    for from in [(48.7651, 4.2724), (48.5, 3.3125)] {
+        let (mut world, worker, node) = quarry_with((45, 7), from, (51, 3))?;
+        mines_and_delivers(&mut world, worker, node, 800)?;
+    }
+    Ok(())
+}

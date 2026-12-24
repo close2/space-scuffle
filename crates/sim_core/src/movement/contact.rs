@@ -28,8 +28,8 @@
 //! - Air bodies are untouched: terrain does not reach them.
 
 use super::math::{
-    checked_normalize, checked_vec_add, checked_vec_scale, checked_vec_sub, squared_distance,
-    MovementMathError,
+    checked_normalize, checked_vec_add, checked_vec_scale, checked_vec_sub, distance,
+    squared_distance, MovementMathError,
 };
 use super::tuning::{WALL_CONTACT_PASSES, WALL_CONTACT_TOLERANCE};
 use super::{MotionPolicy, MovementLayer};
@@ -109,6 +109,66 @@ pub(crate) fn project_out(
     Ok(None)
 }
 
+/// The walls a move is settled among: the map, the body's terrain class and terrain radius, and
+/// `allowed`, the clearance the move's start has (world units).
+struct Walls<'a> {
+    map: &'a SimMap,
+    class: TerrainClass,
+    radius: SimScalar,
+    allowed: SimScalar,
+}
+
+/// The end of the move `from` → `to` projected out of the wall `contact` to the start's
+/// clearance, no further from `from` than `to` is; `None` when there is none.
+///
+/// A wall the start's clearance was not measured against (the face behind a convex corner the
+/// body rounds on its disc, or stands a hair low beside) turns the move outward, so the
+/// projected end can lie further from `from` than `to`. The body then slides the same way a
+/// little less far: the aim is drawn back towards `from` by the squared ratio of the two
+/// lengths and projected again, up to [`WALL_CONTACT_PASSES`] times. Without that the move was
+/// refused whole, and a body that kept its speed was refused the same move every tick.
+fn slide_end(
+    walls: &Walls<'_>,
+    pathfinder: &mut Pathfinder,
+    from: SimVec2,
+    to: SimVec2,
+    mut contact: WallContact,
+) -> Result<Option<SimVec2>, MovementMathError> {
+    let Walls {
+        map,
+        class,
+        radius,
+        allowed,
+    } = *walls;
+    let floor = allowed.saturating_sub(WALL_CONTACT_TOLERANCE);
+    let limit = squared_distance(from, to);
+    let mut aim = to;
+    for _ in 0..WALL_CONTACT_PASSES {
+        let Some(end) = project_out(map, pathfinder, class, radius, allowed, aim, contact)? else {
+            return Ok(None);
+        };
+        if squared_distance(from, end) <= limit {
+            return Ok(Some(end));
+        }
+        let ratio = distance(from, to)?
+            .checked_div(distance(from, end)?)
+            .ok_or(MovementMathError::Unrepresentable)?;
+        let shorter = ratio
+            .checked_mul(ratio)
+            .ok_or(MovementMathError::Unrepresentable)?;
+        aim = checked_vec_add(
+            from,
+            checked_vec_scale(checked_vec_sub(aim, from)?, shorter)?,
+        )?;
+        match clearance(map, pathfinder, class, radius, aim) {
+            (reached, _) if reached >= floor => return Ok((aim != from).then_some(aim)),
+            (_, Some(next)) => contact = next,
+            (_, None) => return Ok(None),
+        }
+    }
+    Ok(None)
+}
+
 /// Where a walking move of a ground body from `from` to `to` ends (plan D-1 to D-3), given that
 /// the callers' centre rules already admitted `to`; `None` when the body stays at `from`.
 ///
@@ -116,7 +176,8 @@ pub(crate) fn project_out(
 /// rule from there too, so a tick's whole travel stays walkable. In order:
 /// 1. an air body, a still body, or an end whose clearance is at least the start's (less the
 ///    tolerance) is admitted as it is;
-/// 2. otherwise the end is projected out of the wall to the start's clearance (sliding);
+/// 2. otherwise the end is projected out of the wall to the start's clearance (sliding), the
+///    move shortened where the projection would lengthen it ([`slide_end`]);
 /// 3. otherwise the axis slides from `from` towards `to` are tried with the same test.
 ///
 /// # Errors
@@ -144,8 +205,14 @@ pub(crate) fn settle_on_terrain(
         policy.permits_segment(map, from, end) && policy.permits_segment(map, tick_start, end)
     };
     if let Some(contact) = contact {
-        if let Some(end) = project_out(map, pathfinder, class, radius, allowed, to, contact)? {
-            if squared_distance(from, end) <= squared_distance(from, to) && walkable(end) {
+        let walls = Walls {
+            map,
+            class,
+            radius,
+            allowed,
+        };
+        if let Some(end) = slide_end(&walls, pathfinder, from, to, contact)? {
+            if walkable(end) {
                 return Ok(Some(end));
             }
         }
@@ -257,6 +324,57 @@ mod tests {
             contact,
         );
         assert!(projected.is_err());
+    }
+
+    /// The block of cells 7..9 × 13..14 (a mineral field's footprint) and the terrain radius of a
+    /// worker, 0.3125.
+    fn field_block() -> GameMap {
+        walled(20, |x, y| (7..9).contains(&x) && y == 13)
+    }
+
+    /// Whether `end` is no further from `from` than `to` and at least 99 % as far: the body kept
+    /// its speed.
+    fn slid(from: SimVec2, to: SimVec2, end: SimVec2) -> bool {
+        let (step, moved) = (from.distance(to), from.distance(end));
+        squared_distance(from, end) <= squared_distance(from, to) && moved >= step * s(0.99)
+    }
+
+    /// A body that rounds the convex corner (9, 14) on its disc and steps on beside the east face
+    /// (x = 9), aimed a little inside its radius of it: the projected end lies on the face's
+    /// offset line and a hair further than the step. It slides on at its speed (the stall of
+    /// Sunken Quarry's field 4, unit 3 at tick 2524).
+    #[test]
+    fn a_step_off_a_convex_corner_onto_its_face_slides() {
+        let map = field_block();
+        let mut pathfinder = Pathfinder::new(&map);
+        let from = at(9.304_87, 14.068_63);
+        let to = at(9.300_23, 13.911_2);
+        let end = settle_on_terrain(&map, &mut pathfinder, ground(0.3125), from, from, to)
+            .expect("representable")
+            .expect("the body slides");
+        assert!(
+            slid(from, to, end) && (end.x - s(9.3125)).abs() <= s(1e-5),
+            "{end:?}"
+        );
+    }
+
+    /// A body beside a convex corner, level with the face it is about to walk along and a hair
+    /// nearer than its radius: the step past the corner is lifted onto the face's offset line (the
+    /// notch by Sunken Quarry's field 36, unit 79 at tick 6234).
+    #[test]
+    fn a_step_past_a_convex_corner_a_hair_low_slides() {
+        // The top face is y = 14; the body comes from the west of the west corner (7, 14).
+        let map = field_block();
+        let mut pathfinder = Pathfinder::new(&map);
+        let from = at(6.92, 14.3124);
+        let to = at(7.0775, 14.312_406);
+        let end = settle_on_terrain(&map, &mut pathfinder, ground(0.3125), from, from, to)
+            .expect("representable")
+            .expect("the body slides");
+        assert!(
+            slid(from, to, end) && (end.y - s(14.3125)).abs() <= s(1e-5),
+            "{end:?}"
+        );
     }
 
     /// A seeded uniform draw in `[low, high)` (splitmix64).
