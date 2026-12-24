@@ -27,3 +27,5 @@ units; one more stands on the terrace) and `before-after-structure.png` (a small
 
 ## Answer
 
+A for now — agreed; faintness can be adjusted later once seen in play (2026-12-24).
+
