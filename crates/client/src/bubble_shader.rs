@@ -112,7 +112,8 @@ mod gpu_layout {
     #[repr(C)]
     #[derive(Debug, Clone, Copy, PartialEq, bytemuck::Pod, bytemuck::Zeroable, ShaderType)]
     pub struct BubbleUniformGpu {
-        /// Team Fresnel rim and ground indicator color (RGBA).
+        /// The owner's palette colour, linear RGB with alpha 1: the outline's mark, the film's tint
+        /// and the facing arc.
         pub team_color: Vec4,
         /// Authoritative 3D center position [x, `ground_y`, `altitude_z`].
         pub world_pos: Vec3,

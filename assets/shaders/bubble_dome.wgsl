@@ -25,6 +25,8 @@
 //   in frame pixels. `sample_media` maps the frame's UV into it and returns transparency outside
 //   it, as the untrimmed frame holds there; an atlas of whole frames (all three lanes 0) is
 //   sampled at the frame's UV exactly as before.
+// - Owner's mark (Q0283): the outline of every bubble is a line in its owner's colour, the one
+//   the minimap's dots use, so own and enemy units of one faction tell apart at a glance.
 
 #import bevy_pbr::mesh_view_bindings::{view, globals}
 #import bevy_pbr::forward_io::{Vertex, VertexOutput}
@@ -155,6 +157,14 @@ const ANIM_MODE_ONCE: u32 = 3u;       // plays once, then shows frame_base again
 const ANIM_MODE_MASK: u32 = 3u;
 const ANIM_BLEND_BIT: u32 = 4u;       // bit 2: these lanes ask for frame blending (any mode but fixed)
 const ANIM_NO_WRAP_BIT: u32 = 8u;     // bit 3: a blending loop's last layer does not blend into its first
+
+// The owner's mark (section 11 of the fragment stage): its width as a share of the radius, held
+// between a least and a greatest width in pixels, so the smallest unit keeps a readable line at
+// the farthest zoom and a large structure gets no heavy one; then its opacity.
+const OWNER_MARK_WIDTH: f32 = 0.07;
+const OWNER_MARK_MIN_PIXELS: f32 = 1.75;
+const OWNER_MARK_MAX_PIXELS: f32 = 3.5;
+const OWNER_MARK_ALPHA: f32 = 0.95;
 
 // The layers a bubble shows at one clock time.
 struct FlipbookSample {
@@ -627,6 +637,23 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         final_alpha = mix(final_alpha, 0.8, soil_stain);
     }
 
+    // 11. Owner's mark: a line in the owner's colour on the bubble's outline, over the glass and
+    // the soil; a dome's line also follows its foot, where the ground cuts the outline. The facing
+    // arc stays on top as a lighter stretch of the line, and a veiled (concealed but seen) unit
+    // keeps half of it. An undetected unit has no bubble, hence no mark.
+    let radii_per_pixel = 2.0 * z_c
+        / (view.clip_from_view[1][1] * view.viewport.w * max(bubble.radius, 0.001));
+    let mark_width = clamp(OWNER_MARK_WIDTH, OWNER_MARK_MIN_PIXELS * radii_per_pixel,
+        OWNER_MARK_MAX_PIXELS * radii_per_pixel);
+    var mark = smoothstep(1.0 - mark_width - radii_per_pixel, 1.0 - mark_width, r);
+    if (bubble.shape_kind == 1u) {
+        let height = (in.world_position.y - sphere_center.y) / max(bubble.radius, 0.001);
+        mark = max(mark, 1.0 - smoothstep(mark_width, mark_width + radii_per_pixel, height));
+    }
+    mark *= OWNER_MARK_ALPHA * (1.0 - 0.5 * shell.shape.y);
+    final_rgb = mix(final_rgb, bubble.team_color.rgb + direction_stripe * 0.5, mark);
+    final_alpha = mix(final_alpha, 1.0, mark);
+
     let is_cloaked = ((bubble.feature_flags & FLAG_CLOAKED) != 0u) || (bubble.cloaked == 1u);
     if (is_cloaked && shell.driven.x < 0.5) {
         final_alpha = 0.15 + F * 0.25;
@@ -639,7 +666,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     // HDR cameras tone-map later. The sRGB target performs the output encoding.
     output = tone_mapping(output, view.color_grading);
 #endif
-    // 11. Fog of war (plan 2026-12-02-fog-of-war-presentation D-5, B-278): a snapshot image
+    // 12. Fog of war (plan 2026-12-02-fog-of-war-presentation D-5, B-278): a snapshot image
     // (an attack snapshot or a remembered structure) is shaded by the fog level of its cell with
     // the ground's own term, after the tone mapping as the terrain applies it, so the image sits
     // in the fog at the fog's brightness. A live bubble's darkening is 0 and skips this.

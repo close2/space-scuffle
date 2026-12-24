@@ -30,6 +30,10 @@
 //! - **distortion** (WP7): a disc over a striped ground bends the stripes inside it (many
 //!   pixels change against the control without the disc) and changes no pixel more than 2 px
 //!   outside its projected radius.
+//! - **draped cards**: over a ramp a ground ring and a ground ribbon, and across a cliff edge a
+//!   ring, lie on the terrain over their whole area: every pixel whose terrain point is inside the
+//!   mark is lit and no other, within 2 px; the cliff's wall stays bare. The anchors lie on a map
+//!   whose other ground is level, so every other shot also proves that level ground changes nothing.
 //!
 //! # Invariants verified
 //! As listed; each shot's statistics are printed for the driver comparison.
@@ -70,7 +74,9 @@ use client::effects::systems::EffectCatalogSource;
 use client::effects::EffectsPlugin;
 use client::offscreen::{windowless_plugins, CaptureTarget, OffscreenCanvas};
 use client::render_compatibility::{run_render_app, RenderCompatibilityPlugin};
+use client::terrain::TerrainState;
 use client::ResolvedAssetsRoot;
+use sim_map::{CliffLevel, GameMap, MapCell, RampDir};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 
@@ -114,6 +120,16 @@ const RIBBON_SPACING: f32 = 0.5;
 const RIBBON_FIRST_SEEN: u32 = 3;
 /// World units over which a card clipped at the fog fades in (`CLIP_EDGE` of `sprite.wgsl`).
 const RIBBON_CLIP_EDGE: f32 = 0.1;
+/// Rows (world z) over which the draped shots' terrain rises by [`STEP_HEIGHT`].
+const RAMP_ROWS: (f32, f32) = (20.0, 23.0);
+/// World x over which it rises as a ramp; beside it the step at the ramp's head is a cliff.
+const RAMP_COLUMNS: (f32, f32) = (10.0, 30.0);
+/// Height of one cliff level, world units.
+const STEP_HEIGHT: f32 = 3.0;
+/// The ring draped over the ramp and the one across the cliff.
+const DRAPED_RINGS: [[f32; 3]; 2] = [[18.0, 1.5, 21.5], [35.0, 0.0, 22.5]];
+/// The ends of the ribbon draped over the ramp.
+const DRAPED_LINE: (Vec3, Vec3) = (Vec3::new(22.0, 0.0, 19.0), Vec3::new(22.0, 3.0, 24.0));
 /// Radius of the distortion disc, world units.
 const WARP_RADIUS: f32 = 1.5;
 /// Fewest pixels the distortion must change inside its disc.
@@ -164,9 +180,11 @@ enum Shot {
     Ribbon,
     Warp,
     WarpControl,
+    Ramp,
+    Cliff,
 }
 
-const SHOTS: [Shot; 11] = [
+const SHOTS: [Shot; 13] = [
     Shot::Soft,
     Shot::Hard,
     Shot::Decal,
@@ -178,6 +196,8 @@ const SHOTS: [Shot; 11] = [
     Shot::Ribbon,
     Shot::Warp,
     Shot::WarpControl,
+    Shot::Ramp,
+    Shot::Cliff,
 ];
 
 impl Shot {
@@ -194,6 +214,8 @@ impl Shot {
             Self::Ribbon => "ribbon",
             Self::Warp => "warp",
             Self::WarpControl => "warp_control",
+            Self::Ramp => "ramp",
+            Self::Cliff => "cliff",
         }
     }
 
@@ -209,6 +231,10 @@ impl Shot {
             Self::Ring | Self::Ribbon | Self::Warp | Self::WarpControl => {
                 Transform::from_xyz(0.0, 10.0, 0.0).looking_at(Vec3::ZERO, Vec3::NEG_Z)
             }
+            Self::Ramp => Transform::from_xyz(20.0, 13.0, 13.0)
+                .looking_at(Vec3::new(20.0, 1.5, 21.5), Vec3::Y),
+            Self::Cliff => Transform::from_xyz(35.0, 13.0, 13.0)
+                .looking_at(Vec3::new(35.0, 1.5, 22.5), Vec3::Y),
             Self::Mix | Self::Bubble | Self::BubbleHidden => {
                 Transform::from_xyz(0.0, 0.0, 6.0).looking_at(Vec3::ZERO, Vec3::Y)
             }
@@ -233,6 +259,8 @@ impl Shot {
                 ("strip", [0.0; 3]),
             ],
             Self::Warp => &[("warp", [0.0; 3])],
+            Self::Ramp => &[("halo", DRAPED_RINGS[0]), ("ground_strip", [0.0; 3])],
+            Self::Cliff => &[("halo", DRAPED_RINGS[1])],
         }
     }
 }
@@ -368,6 +396,44 @@ fn spawn_scene(
             ));
         }
     }
+    if matches!(shot, Shot::Ramp | Shot::Cliff) {
+        let material = unlit(
+            materials,
+            Color::linear_rgb(0.1, 0.1, 0.1),
+            AlphaMode::Opaque,
+        );
+        // The low ground, the block of high ground and the ramp between them: the drawn terrain
+        // of `stepped_map`.
+        let run = RAMP_ROWS.1 - RAMP_ROWS.0;
+        let across = RAMP_COLUMNS.1 - RAMP_COLUMNS.0;
+        let parts = [
+            (
+                Mesh::from(Plane3d::default().mesh().size(40.0, 40.0)),
+                Transform::from_xyz(20.0, 0.0, 20.0),
+            ),
+            (
+                Mesh::from(Cuboid::new(40.0, STEP_HEIGHT, 40.0 - RAMP_ROWS.1)),
+                Transform::from_xyz(20.0, STEP_HEIGHT * 0.5, 20.0 + RAMP_ROWS.1 * 0.5),
+            ),
+            (
+                Mesh::from(
+                    Plane3d::default()
+                        .mesh()
+                        .size(across, run.hypot(STEP_HEIGHT)),
+                ),
+                Transform::from_xyz(20.0, STEP_HEIGHT * 0.5, RAMP_ROWS.0 + run * 0.5)
+                    .with_rotation(Quat::from_rotation_x(-STEP_HEIGHT.atan2(run))),
+            ),
+        ];
+        for (mesh, transform) in parts {
+            commands.spawn((
+                ShotEntity,
+                Mesh3d(meshes.add(mesh)),
+                MeshMaterial3d(material.clone()),
+                transform,
+            ));
+        }
+    }
     if shot == Shot::Bubble {
         let material = unlit(
             materials,
@@ -379,6 +445,35 @@ fn spawn_scene(
             Mesh3d(meshes.add(Sphere::new(1.0).mesh().uv(64, 32))),
             MeshMaterial3d(material),
         ));
+    }
+}
+
+/// The map under every shot: level around the origin, with one step of ramp and cliff for the
+/// draped shots.
+fn stepped_map() -> TestResult<GameMap> {
+    let mut map = GameMap::new(40, 40, MapCell::default_ground(CliffLevel(0)))?;
+    for y in 0..40 {
+        for x in 0..40 {
+            let (column, row) = (x as f32, y as f32);
+            let cell = map.cell_mut(x, y)?;
+            if row >= RAMP_ROWS.1 {
+                cell.cliff_level = CliffLevel(1);
+            } else if row >= RAMP_ROWS.0 && column >= RAMP_COLUMNS.0 && column < RAMP_COLUMNS.1 {
+                cell.ramp = Some(RampDir::North);
+            }
+        }
+    }
+    Ok(map)
+}
+
+/// Height of the draped shots' terrain at world `(x, z)`.
+fn stepped_height(x: f32, z: f32) -> f32 {
+    if z >= RAMP_ROWS.1 {
+        STEP_HEIGHT
+    } else if x >= RAMP_COLUMNS.0 && x < RAMP_COLUMNS.1 {
+        STEP_HEIGHT * ((z - RAMP_ROWS.0) / (RAMP_ROWS.1 - RAMP_ROWS.0)).max(0.0)
+    } else {
+        0.0
     }
 }
 
@@ -399,8 +494,12 @@ fn spawn_effects(shot: Shot, catalog: &EffectCatalog, runtime: &mut EffectRuntim
         let effect = catalog
             .effect_id(name)
             .expect("the vocabulary defines every shot's effect");
-        let (anchor, bound, line) = if shot == Shot::Ribbon {
-            let line = ribbon_line(index);
+        let (anchor, bound, line) = if shot == Shot::Ribbon || *name == "ground_strip" {
+            let line = if shot == Shot::Ribbon {
+                ribbon_line(index)
+            } else {
+                WorldLine::whole(DRAPED_LINE.0, DRAPED_LINE.1)
+            };
             let bound = BoundValues::default()
                 .with(Binding::LineLength, line.from.distance(line.to))
                 .with(Binding::LineSpacing, RIBBON_SPACING);
@@ -554,6 +653,7 @@ fn child_app(directory: PathBuf) -> TestResult<App> {
         .insert_resource(idle)
         .insert_resource(EffectCatalogSource(vocabulary))
         .insert_resource(ClearColor(Color::BLACK))
+        .insert_resource(TerrainState::new(stepped_map()?))
         .insert_resource(Stage {
             directory,
             shot: 0,
@@ -858,6 +958,88 @@ fn check_warp(directory: &Path) -> TestResult<String> {
     ))
 }
 
+/// The point of the draped shots' terrain seen through pixel centre `pixel`; `None` for the
+/// cliff's wall and beyond the ground.
+fn terrain_hit(camera: &Transform, pixel: Vec2) -> Option<Vec3> {
+    let eye = camera.translation;
+    let ray = (ground_hit(camera, pixel)? - eye) / eye.y;
+    let height = |t: f32| {
+        let point = eye + ray * t;
+        point.y - stepped_height(point.x, point.z)
+    };
+    let step = 0.02;
+    let mut far = 0.0;
+    while height(far) > 0.0 {
+        far += step;
+    }
+    let mut near = far - step;
+    for _ in 0..20 {
+        let middle = f32::midpoint(near, far);
+        if height(middle) > 0.0 {
+            near = middle;
+        } else {
+            far = middle;
+        }
+    }
+    // On a wall the terrain jumps between two points this close.
+    (height(near) < 0.01).then(|| eye + ray * near)
+}
+
+/// Checks that the marks of a draped shot cover exactly the terrain inside them.
+fn check_draped(directory: &Path, shot: Shot) -> TestResult<String> {
+    let capture = Capture::load(directory, shot)?;
+    let camera = shot.camera();
+    let marked = |point: Vec3| {
+        let ring = Vec3::from_array(DRAPED_RINGS[usize::from(shot == Shot::Cliff)]);
+        let radius = Vec2::new(point.x - ring.x, point.z - ring.z).length();
+        let strip = shot == Shot::Ramp
+            && (point.x - DRAPED_LINE.0.x).abs() <= RIBBON_HALF_WIDTH
+            && (DRAPED_LINE.0.z..=DRAPED_LINE.1.z).contains(&point.z);
+        strip || (RING_RADIUS * (1.0 - RING_THICKNESS)..=RING_RADIUS).contains(&radius)
+    };
+    let wanted: Vec<bool> = (0..WIDTH * HEIGHT)
+        .map(|index| {
+            let pixel = Vec2::new((index % WIDTH) as f32 + 0.5, (index / WIDTH) as f32 + 0.5);
+            terrain_hit(&camera, pixel).is_some_and(marked)
+        })
+        .collect();
+    // Whether every (or any) pixel within the tolerance of `(x, y)` is wanted.
+    let reach = TOLERANCE_PX as i32;
+    let around = |x: u32, y: u32| {
+        let (mut all, mut any) = (true, false);
+        for dy in -reach..=reach {
+            for dx in -reach..=reach {
+                let near = x
+                    .checked_add_signed(dx)
+                    .zip(y.checked_add_signed(dy))
+                    .filter(|(x, y)| *x < WIDTH && *y < HEIGHT)
+                    .is_some_and(|(x, y)| wanted[(y * WIDTH + x) as usize]);
+                all &= near;
+                any |= near;
+            }
+        }
+        (all, any)
+    };
+    let (mut lit, mut missing, mut stray) = (0_u32, 0_u32, 0_u32);
+    for (x, y, pixel) in capture.pixels() {
+        let drawn = pixel[1] - pixel[0] > 100;
+        let (all, any) = around(x, y);
+        lit += u32::from(drawn);
+        missing += u32::from(all && !drawn);
+        stray += u32::from(drawn && !any);
+    }
+    let area = wanted.iter().filter(|wanted| **wanted).count();
+    assert!(area > 1500, "{shot:?}: the marks cover only {area} px");
+    assert!(
+        missing == 0 && stray == 0,
+        "{shot:?}: {missing} px of the terrain in the marks bare, {stray} px lit elsewhere \
+         ({lit} lit, {area} wanted)"
+    );
+    Ok(format!(
+        "draped {shot:?}: {lit} px lit of {area}, none missing or astray"
+    ))
+}
+
 /// Checks that additive and alpha cards mix in one premultiplied pass.
 fn check_mix(directory: &Path) -> TestResult<String> {
     let capture = Capture::load(directory, Shot::Mix)?;
@@ -953,6 +1135,8 @@ fn effect_blocks_render_on_the_gpu() -> TestResult {
         check_bubble(directory.path())?,
         check_ribbon(directory.path())?,
         check_warp(directory.path())?,
+        check_draped(directory.path(), Shot::Ramp)?,
+        check_draped(directory.path(), Shot::Cliff)?,
     ];
     eprintln!(
         "effect GPU statistics on {driver:?}:\n  {}",

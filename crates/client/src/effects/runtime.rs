@@ -50,6 +50,7 @@ use super::catalog::{
     Pool, RibbonLook,
 };
 use super::decal_table::DecalTable;
+use super::ground::EffectGround;
 use super::indices::{OldestHeap, RecentLines};
 use super::instances::{
     DecalInstance, LightInstance, SpriteInstance, FLAG_ARC, FLAG_CRESCENT, FLAG_DARKEN,
@@ -780,6 +781,18 @@ impl EffectRuntime {
     /// Ages every effect to `now` and rebuilds the frame for `camera` (`None` draws every
     /// layer at full detail and sorts nothing).
     pub fn build_frame(&mut self, catalog: &EffectCatalog, now: f64, camera: Option<&CameraView>) {
+        self.build_frame_on(catalog, now, camera, None);
+    }
+
+    /// [`Self::build_frame`] over the terrain `ground`, which the cards that lie or stand on the
+    /// ground follow ([`super::ground`]); without one the ground is level everywhere.
+    pub fn build_frame_on(
+        &mut self,
+        catalog: &EffectCatalog,
+        now: f64,
+        camera: Option<&CameraView>,
+        ground: Option<EffectGround<'_>>,
+    ) {
         #[expect(
             clippy::cast_possible_truncation,
             reason = "a frame step in seconds fits f32"
@@ -793,7 +806,7 @@ impl EffectRuntime {
         self.pool.free_ended(now, |slot| table.mark(slot));
         self.prune_lines(catalog, now);
         self.settle_ledger(catalog, now);
-        self.fire_bursts(catalog, now, camera);
+        self.fire_bursts(catalog, now, camera, ground);
         self.particles.step(dt, &catalog.emitters);
         self.spawn_landings(catalog, now);
         self.table.expire(&self.pool, now);
@@ -809,14 +822,15 @@ impl EffectRuntime {
         self.frame.darkening_decals = self.table.darkening();
         self.stats.critical_overflow += self.table.failed;
         self.table.failed = 0;
-        let overflowed_critical = self.write_layers(catalog, now, camera, Priority::Critical);
-        let overflowed_detail = self.write_layers(catalog, now, camera, Priority::Detail);
+        let overflowed_critical =
+            self.write_layers(catalog, now, (camera, ground), Priority::Critical);
+        let overflowed_detail = self.write_layers(catalog, now, (camera, ground), Priority::Detail);
         self.stats.critical_overflow += u64::from(overflowed_critical);
         self.stats.detail_skipped += u64::from(overflowed_detail);
         if overflowed_detail > 0 {
             self.retire_one(now);
         }
-        self.write_particles(catalog, camera);
+        self.write_particles(catalog, camera, ground);
         self.sort_cards();
     }
 
@@ -1015,7 +1029,13 @@ impl EffectRuntime {
 
     /// Spawns every particle burst that fell due since the previous build: each placed
     /// instance of a particle layer is due at the layer's start plus its placement delay.
-    fn fire_bursts(&mut self, catalog: &EffectCatalog, now: f64, camera: Option<&CameraView>) {
+    fn fire_bursts(
+        &mut self,
+        catalog: &EffectCatalog,
+        now: f64,
+        camera: Option<&CameraView>,
+        ground: Option<EffectGround<'_>>,
+    ) {
         let crowd = camera.map_or(1.0, |camera| {
             let majors = self
                 .pool
@@ -1066,8 +1086,8 @@ impl EffectRuntime {
                     continue;
                 }
                 let window = (through, age);
-                let lod = (crowd, camera);
-                burst(particles, catalog, instance, (layer, index), lod, window);
+                let around = (crowd, camera, ground);
+                burst(particles, catalog, instance, (layer, index), around, window);
             }
         }
     }
@@ -1080,7 +1100,7 @@ fn burst(
     catalog: &EffectCatalog,
     instance: &EffectInstance,
     (layer, layer_index): (&Layer, usize),
-    (crowd, camera): (f32, Option<&CameraView>),
+    (crowd, camera, ground): (f32, Option<&CameraView>, Option<EffectGround<'_>>),
     window: (f32, f32),
 ) {
     let Block::Particles(emitter_id) = layer.block else {
@@ -1126,9 +1146,11 @@ fn burst(
                 instance.anchor + placed.offset,
             );
             let clip = with_fog(own, instance.fog_clip, instance.fog_feather);
+            let origin = instance.anchor + placed.offset;
             let burst = Burst {
                 emitter: emitter_id,
-                origin: instance.anchor + placed.offset,
+                origin,
+                built_on: ground.map_or(origin.y, |ground| ground.built_on(instance, origin)),
                 radius,
                 count,
                 seed,
@@ -1207,7 +1229,7 @@ impl EffectRuntime {
         &mut self,
         catalog: &EffectCatalog,
         now: f64,
-        camera: Option<&CameraView>,
+        (camera, ground): (Option<&CameraView>, Option<EffectGround<'_>>),
         priority: Priority,
     ) -> u32 {
         let mut overflow = 0;
@@ -1274,6 +1296,7 @@ impl EffectRuntime {
                     now,
                     fade,
                     camera,
+                    ground,
                     exit: layer_clock(layer, instance, now, 0.0).map_or(0.0, |clock| clock.exit),
                 };
                 overflow += writer.write_layer(&context, free);
@@ -1481,20 +1504,13 @@ impl Writer<'_> {
         };
         let lean = look.lean * (2.0 * unit_float(hash3(seed, 0x1EA4, 0)) - 1.0);
         let outward = spread_offset(look.spread, position - context.instance.anchor, life, seed);
-        let center = position + Vec3::Y * extent * lift + outward + look.drift * age;
-        let (orient, axis) = match look.orient {
-            Orient::Camera if stretched => (ORIENT_STRETCHED, line_axis),
-            Orient::Ground => (ORIENT_GROUND, Vec3::ZERO),
-            Orient::Upright => (ORIENT_UPRIGHT, Vec3::ZERO),
-            Orient::VerticalAlongLine if line_axis != Vec3::ZERO => (ORIENT_VERTICAL, line_axis),
-            Orient::Camera | Orient::VerticalAlongLine => (ORIENT_CAMERA, Vec3::ZERO),
-        };
-        let shape = match (look.shape, look.mapping) {
-            (CardShape::Radial, _) => SHAPE_RADIAL,
-            (CardShape::Membrane, _) => SHAPE_MEMBRANE,
-            (_, RingMapping::Front) if ring_inner > 0.0 => SHAPE_FRONT,
-            _ => SHAPE_TEXTURE,
-        };
+        let mut center = position + Vec3::Y * extent * lift + outward + look.drift * age;
+        if let (true, Some(ground)) = (standing, context.ground) {
+            let built_on = ground.built_on(context.instance, position);
+            center.y += ground.stand(position, built_on);
+        }
+        let (orient, axis) = card_orient(look.orient, stretched, line_axis);
+        let shape = card_shape(look, ring_inner);
         // A standing card (a clump of spikes) is drawn only at a seen point and kept whole: cut
         // at the fog's edge it would read as half a clump (review round 4, fog capture). Only
         // the line's own ends cut it; ground-hugging cards end where the fog begins.
@@ -1505,7 +1521,7 @@ impl Writer<'_> {
         let clip = with_fog(own, context.instance.fog_clip, context.instance.fog_feather);
         let flags = flags | fog_clip_flag(own, context.instance.fog_clip);
         let surface = Surface::of(look.breakup.as_ref(), seed);
-        let card = SpriteInstance {
+        let mut card = SpriteInstance {
             center: center.to_array(),
             half_size: extent,
             axis: axis.to_array(),
@@ -1546,6 +1562,11 @@ impl Writer<'_> {
             front_seed: seed,
             ..in_sector(surface.card(), context.instance)
         };
+        if let (ORIENT_GROUND, Some(ground)) = (orient, context.ground) {
+            let built_on = ground.built_on(context.instance, center);
+            let half = rolled_half(extent, card.rotation);
+            ground.lay(&mut card, half, built_on);
+        }
         self.push_sorted_card(card, context.camera, look.sort_bias);
         self.frame.card_count += 1;
         Written::Yes
@@ -1643,7 +1664,7 @@ impl Writer<'_> {
         let drawn = head - tail;
         let (center, axis, span) = ribbon_card(line, direction, length, (tail, head));
         let center = center + Vec3::Y * look.height;
-        let card = SpriteInstance {
+        let mut card = SpriteInstance {
             center: center.to_array(),
             half_size: extent,
             axis: axis.to_array(),
@@ -1676,6 +1697,12 @@ impl Writer<'_> {
             flags: fog_flag,
             ..Surface::of(look.breakup.as_ref(), context.instance.seed).card()
         };
+        if let (true, Some(ground)) = (look.ground, context.ground) {
+            let along = Vec2::new(axis.x, axis.z).abs();
+            let half =
+                along * 0.5 * span + Vec2::new(along.y, along.x).normalize_or_zero() * extent;
+            ground.lay(&mut card, half, ground.built_on(context.instance, center));
+        }
         self.push_sorted_card(card, context.camera, look.sort_bias);
         self.frame.card_count += 1;
         Written::Yes
@@ -1702,7 +1729,12 @@ impl Writer<'_> {
 
 impl EffectRuntime {
     /// Writes every live particle as a card.
-    fn write_particles(&mut self, catalog: &EffectCatalog, camera: Option<&CameraView>) {
+    fn write_particles(
+        &mut self,
+        catalog: &EffectCatalog,
+        camera: Option<&CameraView>,
+        ground: Option<EffectGround<'_>>,
+    ) {
         let Self {
             particles, frame, ..
         } = self;
@@ -1758,6 +1790,10 @@ impl EffectRuntime {
             if let Some(sector) = particle.sector {
                 sector.write_card(&mut card);
             }
+            if let (ORIENT_GROUND, Some(ground)) = (orient, ground) {
+                let half = rolled_half(card.half_size, card.rotation);
+                ground.lay(&mut card, half, particle.built_on);
+            }
             let depth = sort_depth(camera.map_or(0.0, |camera| camera.depth(particle.position)));
             frame.cards.push(card);
             frame.depth.push(depth);
@@ -1792,6 +1828,35 @@ impl EffectRuntime {
                 .map(|key| cards[(*key & 0xFFFF_FFFF) as usize]),
         );
     }
+}
+
+/// The `ORIENT_*` code and the axis of a card oriented as `orient`, drawn out along its line or not
+/// (`stretched`); `line_axis` is the line's direction where the card is, zero without a line.
+fn card_orient(orient: Orient, stretched: bool, line_axis: Vec3) -> (u32, Vec3) {
+    match orient {
+        Orient::Camera if stretched => (ORIENT_STRETCHED, line_axis),
+        Orient::Ground => (ORIENT_GROUND, Vec3::ZERO),
+        Orient::Upright => (ORIENT_UPRIGHT, Vec3::ZERO),
+        Orient::VerticalAlongLine if line_axis != Vec3::ZERO => (ORIENT_VERTICAL, line_axis),
+        Orient::Camera | Orient::VerticalAlongLine => (ORIENT_CAMERA, Vec3::ZERO),
+    }
+}
+
+/// The `SHAPE_*` code of a card of `look` whose ring's inner radius is `ring_inner` (0: no ring).
+fn card_shape(look: &CardLook, ring_inner: f32) -> u32 {
+    match (look.shape, look.mapping) {
+        (CardShape::Radial, _) => SHAPE_RADIAL,
+        (CardShape::Membrane, _) => SHAPE_MEMBRANE,
+        (_, RingMapping::Front) if ring_inner > 0.0 => SHAPE_FRONT,
+        _ => SHAPE_TEXTURE,
+    }
+}
+
+/// The half sides, along the world axes, of the square that a ground card of half size `extent`
+/// rolled by `rotation` radians covers.
+fn rolled_half(extent: f32, rotation: f32) -> Vec2 {
+    let (sin, cos) = rotation.sin_cos();
+    Vec2::splat(extent * (sin.abs() + cos.abs()))
 }
 
 /// The ring mask of a card: none for a sprite.
@@ -1890,6 +1955,8 @@ struct LayerContext<'a> {
     fade: f32,
     /// The camera.
     camera: Option<&'a CameraView>,
+    /// The terrain under it, if the scene has one.
+    ground: Option<EffectGround<'a>>,
     /// Share of a released held layer's exit gone (0 otherwise): its erosion is at least this.
     exit: f32,
 }

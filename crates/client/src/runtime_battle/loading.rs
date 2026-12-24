@@ -194,9 +194,19 @@ pub struct MatchLoad {
     rematch_requested: bool,
     /// How the last load ended, until it is taken.
     outcome: Option<Result<(), MatchLoadError>>,
+    /// Keeps a prepared match from being committed ([`Self::hold`]).
+    held: bool,
 }
 
 impl MatchLoad {
+    /// While `held`, the match being loaded is prepared and not committed. For a test that looks
+    /// at the loading screen: how long the loading thread takes says nothing about how many
+    /// frames go by first.
+    #[doc(hidden)]
+    pub fn hold(&mut self, held: bool) {
+        self.held = held;
+    }
+
     /// Asks for another match of the running definition. Ignored while a match is loading.
     pub fn request_rematch(&mut self) {
         if !self.covers_window() {
@@ -479,6 +489,7 @@ pub fn finish_match_load(
     preload: Option<Res<'_, TexturePreload>>,
     status: Option<Res<'_, BattleRenderStatus>>,
 ) {
+    let held = load.held;
     let Phase::Preparing(preparing) = &mut load.phase else {
         return;
     };
@@ -488,7 +499,7 @@ pub fn finish_match_load(
     match advanced.and_then(|all| Ok(sprites? && all)) {
         Ok(false) => return,
         // Textures prepared ahead may still be on their way to the assets.
-        Ok(true) if preload.is_some_and(|preload| preload.is_storing()) => return,
+        Ok(true) if held || preload.is_some_and(|preload| preload.is_storing()) => return,
         Ok(true) => {}
         Err(error) => {
             load.fail(error);
