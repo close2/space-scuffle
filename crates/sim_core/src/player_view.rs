@@ -37,14 +37,14 @@ use crate::{Entity, SimWorld, UnitCatalog};
 use sim_map::PlacementFailureReason;
 use sim_types::Supply;
 use sim_types::{
-    AbilityEffectSpec, AbilityLockView, AttackSnapshotView, AutocastMask, AutocastSource,
-    AutocastView, BuildSite, CarrierView, CastStateView, ChannelStateView, CommandOptionView,
-    CommandSubject, CreepGenerationView, EnergyView, EntityId, HangarView, LarvaSpawnerView,
-    LarvaView, ModeStateView, OptionLock, OrderPathKind, OrderPathView, PlaceStructureSpec,
-    PlacementFlag, PlacementFlags, PlannedSiteView, PlayerId, PlayerView, QueuedItem,
-    QueuedJobView, RallyTarget, RallyView, RememberedStructureView, ResourceNodeId, ShapeKind,
-    SimScalar, SimVec2, SiteRefusal, StructureAlertView, StructureQueueView, Tick, UnitMorphView,
-    UnitOrder, UnitTypeId, VisibilityState, VisibleNodeView, WarpGateView,
+    AbilityEffectSpec, AbilityLockView, AttackOrigin, AttackSnapshotView, AutocastMask,
+    AutocastSource, AutocastView, BuildSite, CarrierView, CastStateView, ChannelStateView,
+    CommandOptionView, CommandSubject, CreepGenerationView, EnergyView, EntityId, HangarView,
+    LarvaSpawnerView, LarvaView, ModeStateView, OptionLock, OrderPathKind, OrderPathView,
+    PlaceStructureSpec, PlacementFlag, PlacementFlags, PlannedSiteView, PlayerId, PlayerView,
+    QueuedItem, QueuedJobView, RallyTarget, RallyView, RememberedStructureView, ResourceNodeId,
+    ShapeKind, SimScalar, SimVec2, SiteRefusal, StructureAlertView, StructureQueueView, Tick,
+    UnitMorphView, UnitOrder, UnitTypeId, VisibilityState, VisibleNodeView, WarpGateView,
 };
 
 impl SimWorld {
@@ -719,7 +719,8 @@ impl SimWorld {
     /// Where `order`, of a unit of `viewer`, leads and how its leg is drawn, if it has a place
     /// the viewer may see: a move or attack-move its point; an attack, follow or load its unit,
     /// only while [`Self::unit_shown_to`] passes, so no enemy in fog leaks; a harvest its node;
-    /// a build its site's centre.
+    /// a build its site's centre. An attack on a target the unit found by itself has none: a path
+    /// shows what the player ordered.
     fn order_place(&self, viewer: PlayerId, order: &UnitOrder) -> Option<(OrderPathKind, SimVec2)> {
         let on_unit = |kind, unit: EntityId| {
             self.unit_shown_to(viewer, unit)
@@ -730,7 +731,15 @@ impl SimWorld {
         match *order {
             UnitOrder::Move { target } => Some((OrderPathKind::Move, target)),
             UnitOrder::AttackMove { target } => Some((OrderPathKind::Attack, target)),
-            UnitOrder::AttackTarget { target, .. } => on_unit(OrderPathKind::Attack, target),
+            UnitOrder::AttackTarget {
+                target,
+                origin: AttackOrigin::Explicit,
+            } => on_unit(OrderPathKind::Attack, target),
+            // Nobody ordered this one, and a fighting army's would cover the fight (Q0289).
+            UnitOrder::AttackTarget {
+                origin: AttackOrigin::Acquired,
+                ..
+            } => None,
             UnitOrder::Follow { target, .. } => on_unit(OrderPathKind::Other, target),
             UnitOrder::LoadUnit { passenger } => on_unit(OrderPathKind::Other, passenger),
             // Plan `2026-12-07-transport-unload-cadence` D-7: where the carrier will drop.

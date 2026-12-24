@@ -138,8 +138,9 @@ pub struct PlayerView {
     /// `(entity, index)` (plan `2026-12-02-small-fixes-round` N-4, B-249): the client draws a
     /// selected unit's order path through them, as 5.0.14 draws its `DefaultPath`. An order on a
     /// unit of another player is listed only while the viewer is shown that unit, so no enemy in
-    /// fog leaks. Never holds another player's units. Skipped when empty, so a record without
-    /// order paths keeps its serialized bytes.
+    /// fog leaks. A target the unit found by itself (`AttackOrigin::Acquired`) is left out: only
+    /// what the player ordered is listed. Never holds another player's units. Skipped when empty,
+    /// so a record without order paths keeps its serialized bytes.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub order_paths: Vec<OrderPathView>,
     /// The structures the viewer's own units are ordered to build or to lay by an ability, and
@@ -654,8 +655,8 @@ pub struct OrderPathView {
     /// The ordered unit, the viewer's own.
     pub entity: EntityId,
     /// The order's position in the unit's queue, 0 for the order it is carrying out. Orders
-    /// without a place, and orders on a unit the viewer is not shown, are left out, so indices
-    /// may skip.
+    /// without a place, orders on a unit the viewer is not shown, and attacks on a target the
+    /// unit found by itself are left out, so indices may skip.
     pub index: u8,
     /// How the leg into this place is drawn.
     pub kind: OrderPathKind,

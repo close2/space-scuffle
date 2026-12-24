@@ -3,17 +3,19 @@
 //!
 //! # Responsibility
 //! Owns a pool of order-path reticles and lines, as [`super::rally_marker`] does for rallies. For
-//! each selected unit of the local player, every place of its queued orders that the view
-//! publishes has a reticle, and a thin ground line runs from the unit's presented position to the
-//! first place and from each place to the next. A leg takes the colour of the order it leads
+//! each group of selected units of the local player that go the same way
+//! ([`super::order_path_bundles`]), every place of the queued orders that the view publishes has
+//! a reticle, and a thin, translucent ground line runs from the group's middle to the first place
+//! and from each place to the next, so an army's orders do not hide its fight (Q0289). A leg takes the colour of the order it leads
 //! into: green for a move and for any order without its own colour, red for an attack-move or an
 //! attack (5.0.14 `core` `AbilData`: `CAbilMove` `OrderArray` 0, :534–539; `CAbilAttack`,
 //! :121–126; the `CAbil` default, :25–30). Every other pooled pair is hidden.
 //!
 //! # How it fits
 //! Reads the published [`PlayerView::order_paths`](sim_types::PlayerView::order_paths) of the HUD
-//! model, which the simulation writes every tick (an order on a unit follows that unit, and one on
-//! an enemy is published only while the viewer is shown it), the selection, the presented bubbles
+//! model, which the simulation writes every tick (an order on a unit follows that unit, one on an
+//! enemy is published only while the viewer is shown it, and a target a unit found by itself is
+//! never published), the selection, the presented bubbles
 //! for the unit's own position, and the world's map for the ground's altitude. It runs in
 //! `BattleSet::Present`, after the HUD model was refreshed for the frame, and writes nothing but
 //! the pool's transforms, visibility and material handles.
@@ -29,6 +31,7 @@ use bevy::pbr::NotShadowCaster;
 use bevy::prelude::*;
 use sim_types::{BubbleRenderInstance, EntityId, OrderPathKind, SimScalar, SimVec2};
 
+use super::order_path_bundles::OrderPathBundles;
 use super::rally_marker::ground_line;
 use crate::battle_hud::model::HudModel;
 use crate::battle_pipeline::session::BattleSession;
@@ -43,9 +46,13 @@ pub const MOVE_PATH_SRGB: [u8; 3] = [0, 255, 0];
 /// `255,255,0,0` (ARGB).
 pub const ATTACK_PATH_SRGB: [u8; 3] = [255, 0, 0];
 
-/// Width of an order-path line in world units: 5.0.14's `DefaultPathLineWidth index="World"`
-/// (`core` `GameUIData`:539).
-const LINE_WIDTH: f32 = 0.15;
+/// Width of an order-path line in world units: about half of 5.0.14's
+/// `DefaultPathLineWidth index="World"` 0.15 (`core` `GameUIData`:539), so that shots and spells
+/// stay visible under it (Q0289).
+const LINE_WIDTH: f32 = 0.08;
+
+/// Opacity of an order-path line, 0 to 1 (Q0289).
+const LINE_ALPHA: f32 = 0.6;
 
 /// Width of an order-path reticle in world units, as the rally reticle's.
 const RETICLE_SIZE: f32 = 1.6;
@@ -81,7 +88,7 @@ pub struct OrderPathMarkerAssets {
 /// One order's place to draw, Bevy world space: where its line starts, the place, and its tint.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ShownPlace {
-    /// The unit's presented position for its first place, else the place before it.
+    /// The middle of the units' presented positions for their first place, else the place before.
     pub from: Vec3,
     /// The place.
     pub to: Vec3,
@@ -127,11 +134,12 @@ pub fn setup_order_path_markers(
     };
     let reticle_materials = [reticle(tints[0]), reticle(tints[1])];
     let mut line = |tint: Vec4| {
-        let color = Color::linear_rgba(tint.x, tint.y, tint.z, tint.w);
+        let color = Color::linear_rgba(tint.x, tint.y, tint.z, LINE_ALPHA);
         materials.add(StandardMaterial {
             base_color: color,
             emissive: LinearRgba::from(color) * 1.5,
             unlit: true,
+            alpha_mode: AlphaMode::Blend,
             ..default()
         })
     };
@@ -154,43 +162,54 @@ type PooledMarker<'a> = (
     Option<&'a mut MeshMaterial3d<StandardMaterial>>,
 );
 
-/// Appends to `shown` every published place of the selected unit `id`, chained from the unit's
-/// presented position (the view lists them sorted by entity and index). Nothing for a unit that
-/// is not presented or not the viewer's.
-fn push_places(
+/// Adds the published path of the selected unit `id`, from its presented position, to `bundles`
+/// (the view lists the places sorted by entity and index). Nothing for a unit that is not
+/// presented or not the viewer's.
+fn push_path(
     model: &HudModel,
     session: &BattleSession,
     id: EntityId,
-    shown: &mut Vec<ShownPlace>,
+    bundles: &mut OrderPathBundles,
 ) {
-    let Some(world) = session.world() else {
-        return;
-    };
     let bubbles = &session.frames.presented().bubbles;
     let Some(bubble) = bubble_at(bubbles, id).filter(|bubble| bubble.owner == model.view.viewer)
     else {
         return;
     };
-    let ground = |[x, y]: [f32; 2]| {
-        let point = SimVec2::new(SimScalar::from_num(x), SimScalar::from_num(y));
-        Vec3::new(
-            x,
-            world.map.terrain_altitude_at(point) + GROUND_CLEARANCE,
-            y,
-        )
-    };
     let paths = &model.view.order_paths;
     let first = paths.partition_point(|path| path.entity < id);
-    let mut from = ground([bubble.world_pos[0], bubble.world_pos[1]]);
-    for path in paths[first..].iter().take_while(|path| path.entity == id) {
-        let to = ground(path.point);
-        shown.push(ShownPlace {
-            from,
-            to,
-            tint: tint_of(path.kind),
-        });
-        from = to;
+    let places = paths[first..].partition_point(|path| path.entity == id);
+    let start = Vec2::new(bubble.world_pos[0], bubble.world_pos[1]);
+    bundles.push(start, first, places);
+}
+
+/// Refills `shown` with the legs of the selected units' paths, one path for each bundle.
+fn collect_places(
+    model: &HudModel,
+    session: &BattleSession,
+    selected: &[EntityId],
+    bundles: &mut OrderPathBundles,
+    shown: &mut Vec<ShownPlace>,
+) {
+    let Some(world) = session.world() else {
+        return;
+    };
+    bundles.clear();
+    for &id in selected {
+        push_path(model, session, id, bundles);
     }
+    let ground = |at: Vec2| {
+        let point = SimVec2::new(SimScalar::from_num(at.x), SimScalar::from_num(at.y));
+        let altitude = world.map.terrain_altitude_at(point);
+        Vec3::new(at.x, altitude + GROUND_CLEARANCE, at.y)
+    };
+    bundles.for_each_leg(&model.view.order_paths, |leg| {
+        shown.push(ShownPlace {
+            from: ground(leg.from),
+            to: ground(leg.to),
+            tint: tint_of(leg.kind),
+        });
+    });
 }
 
 /// The presented bubble of `id`, by binary search.
@@ -201,8 +220,8 @@ fn bubble_at(bubbles: &[BubbleRenderInstance], id: EntityId) -> Option<&BubbleRe
         .and_then(|index| bubbles.get(index))
 }
 
-/// Places a reticle at each published order place of each selected own unit and the chained
-/// lines to them, tinted by the order's kind, and hides the rest.
+/// Places a reticle at each place of each bundle of selected own units and the chained lines to
+/// them, tinted by the order's kind, and hides the rest.
 #[expect(
     clippy::needless_pass_by_value,
     reason = "Bevy passes system parameters by value"
@@ -214,6 +233,7 @@ pub fn update_order_path_markers(
     selection: Res<'_, BattleSelection>,
     assets: Option<ResMut<'_, OrderPathMarkerAssets>>,
     mut markers: Query<'_, '_, PooledMarker<'_>>,
+    mut bundles: Local<'_, OrderPathBundles>,
     mut shown: Local<'_, Vec<ShownPlace>>,
 ) {
     let Some(mut assets) = assets else {
@@ -221,13 +241,12 @@ pub fn update_order_path_markers(
     };
     // PERFORMANCE RATIONALE:
     // Why: This runs every frame of a battle.
-    // What: Refill a retained list of the places to show, then walk the pool once.
-    // Trade-off: The list keeps the capacity of the most places ever shown.
+    // What: Refill retained lists of the paths and of the places to show, then walk the pool
+    // once.
+    // Trade-off: The lists keep the capacity of the most ever shown.
     shown.clear();
     if let (Some(session), Some(model)) = (session.as_deref(), model.as_deref()) {
-        for &id in selection.ids() {
-            push_places(model, session, id, &mut shown);
-        }
+        collect_places(model, session, selection.ids(), &mut bundles, &mut shown);
     }
     let wanted = shown.len();
     while assets.pool < wanted {
