@@ -625,3 +625,56 @@ fn a_structure_of_any_size_is_revealed() -> TestResult {
     }
     Ok(())
 }
+
+/// A surrender names no unit. It ends a match of two on its tick with everything still standing,
+/// and in a larger one takes only that player out of it.
+#[test]
+fn a_player_who_gives_up_is_defeated_with_structures_standing() -> TestResult {
+    for others in [vec![BLUE], vec![BLUE, GREEN]] {
+        let (mut world, dome) = world()?;
+        let red = world.spawn_structure(dome, RED, 2, 2)?;
+        for (x, &player) in (20_u32..).step_by(8).zip(&others) {
+            world.spawn_structure(dome, player, x, 30)?;
+        }
+        step(&mut world, Vec::new());
+        let give_up = || command(RED, Vec::new(), UnitOrder::Surrender);
+        step(&mut world, vec![give_up(), give_up()]);
+        let results: Vec<_> = world.game_command_outcomes().iter().collect();
+        assert_eq!(results[0].result, Ok(GameCommandReceipt::Surrendered));
+        assert_eq!(
+            results[1].result,
+            Err(GameCommandError::PlayerDefeated(RED)),
+            "once is enough"
+        );
+        assert!(world.match_state.is_defeated(RED));
+        assert!(world.entities.contains_key(&red));
+        let tick = Tick(world.current_tick);
+        let expected = if others.len() == 1 {
+            MatchResult::Victory { winner: BLUE, tick }
+        } else {
+            MatchResult::InProgress
+        };
+        assert_eq!(world.match_state.result, expected);
+    }
+    Ok(())
+}
+
+#[test]
+fn only_a_player_of_the_match_can_give_up() -> TestResult {
+    let (mut world, dome) = world()?;
+    world.spawn_structure(dome, RED, 2, 2)?;
+    world.spawn_structure(dome, BLUE, 30, 30)?;
+    step(&mut world, Vec::new());
+    for stranger in [GREEN, PlayerId(9)] {
+        step(
+            &mut world,
+            vec![command(stranger, Vec::new(), UnitOrder::Surrender)],
+        );
+        assert_eq!(
+            world.game_command_outcomes()[0].result,
+            Err(GameCommandError::InvalidPlayer(stranger))
+        );
+    }
+    assert_eq!(world.match_state.defeated, 0);
+    Ok(())
+}

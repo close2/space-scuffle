@@ -1120,8 +1120,9 @@ fn capable(
         }
         // A mode switch is sent and checked again at its tick only by `submit_mode_switch` (plan
         // `2026-11-09-client-mode-commands` D-4; plan
-        // `2026-12-08-liberator-defender-viking-landing` D-1).
-        UnitOrder::SwitchMode { .. } => false,
+        // `2026-12-08-liberator-defender-viking-landing` D-1). A surrender is the player's, not a
+        // unit's.
+        UnitOrder::SwitchMode { .. } | UnitOrder::Surrender => false,
         // Only a targeted effect-tree cast (plan `2026-11-10-spellcaster-mechanics` D-10). A
         // mode toggle is never cast; other abilities have no command yet (B-69).
         UnitOrder::CastAbility {
@@ -1252,6 +1253,7 @@ pub(crate) fn order_subject<'w>(
         | UnitOrder::SetAutocast { .. }
         | UnitOrder::CancelChannel
         | UnitOrder::Merge { .. }
+        | UnitOrder::Surrender
         | UnitOrder::LoadUnit { .. } => return Ok(None),
     };
     let entity = entity.ok_or(SubmissionError::InvalidTarget(aimed_at))?;

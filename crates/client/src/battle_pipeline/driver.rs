@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use bevy::prelude::*;
 use sim_core::{
-    economy::GameCommandOutcome,
+    economy::{GameCommandOutcome, GameCommandReceipt},
     movement::{MovementOutcome, RouteOutcomeKind},
     production::ProductionOutcome,
     SimWorld,
@@ -123,6 +123,7 @@ impl BattleSession {
         self.rejected.clear();
         self.task_events.clear();
         self.channel_ends.clear();
+        self.surrenders.clear();
         self.structure_alerts.clear();
         self.merges.clear();
         self.diagnostics.clear();
@@ -275,6 +276,10 @@ impl BattleSession {
             }
         }
         for outcome in world.drain_game_command_outcomes() {
+            // Every player is told of it, unlike of any other command of another's.
+            if outcome.result == Ok(GameCommandReceipt::Surrendered) {
+                self.surrenders.push(outcome.player);
+            }
             if let Err(error) = self.record_outcome(generation, AdmissionOutcome::Game(outcome)) {
                 failure = Some(error);
             }

@@ -2745,7 +2745,8 @@ mod order_walks_tests {
             | UnitOrder::WarpIn { .. }
             | UnitOrder::SetAutocast { .. }
             | UnitOrder::CancelChannel
-            | UnitOrder::Merge { .. } => false,
+            | UnitOrder::Merge { .. }
+            | UnitOrder::Surrender => false,
         }
     }
 
@@ -3027,7 +3028,8 @@ mod weapon_target_tests {
                 | UnitOrder::WarpIn { .. }
                 | UnitOrder::SetAutocast { .. }
                 | UnitOrder::CancelChannel
-                | UnitOrder::Merge { .. } => {}
+                | UnitOrder::Merge { .. }
+                | UnitOrder::Surrender => {}
             }
         }
         orders

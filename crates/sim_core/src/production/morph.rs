@@ -290,7 +290,7 @@ impl SimWorld {
         for &id in recipients {
             match self.admit_morph(player, &[id], into) {
                 Ok(GameCommandReceipt::Accepted { recipients }) => admitted += recipients,
-                Ok(GameCommandReceipt::Refunded { .. }) => {}
+                Ok(GameCommandReceipt::Refunded { .. } | GameCommandReceipt::Surrendered) => {}
                 Err(GameCommandError::Invariant(error)) => {
                     return Err(GameCommandError::Invariant(error))
                 }

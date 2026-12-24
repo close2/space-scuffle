@@ -1539,7 +1539,8 @@ impl Canonical for UnitOrder {
             | Self::CancelChannel
             | Self::UnloadAt { .. }
             | Self::LoadAll
-            | Self::Merge { .. } => encode_late_order(self, encoder),
+            | Self::Merge { .. }
+            | Self::Surrender => encode_late_order(self, encoder),
         }
     }
 }
@@ -1552,8 +1553,9 @@ impl Canonical for UnitOrder {
 /// (plan `2026-12-08-control-spells` §6, schema 85), the tag 32 alone, an instant command encoded
 /// for exhaustiveness as `CancelMorph` is; and the merge command (plan
 /// `2026-12-15-hellbat-archon-battlecruiser` D-5, §6, schema 94), the tag 33 and its partner as
-/// an option tag then the id, an instant command encoded for exhaustiveness likewise. Any other
-/// order encodes nothing here.
+/// an option tag then the id, an instant command encoded for exhaustiveness likewise; and the
+/// surrender, the tag 34 alone, which no unit ever holds, so it moved no digest and no schema. Any
+/// other order encodes nothing here.
 fn encode_late_order(order: &UnitOrder, encoder: &mut Encoder) {
     match order {
         UnitOrder::UnloadAt { target } => (29_u8, *target).encode(encoder),
@@ -1572,6 +1574,7 @@ fn encode_late_order(order: &UnitOrder, encoder: &mut Encoder) {
             target.encode(encoder);
         }
         UnitOrder::Merge { partner } => (33_u8, *partner).encode(encoder),
+        UnitOrder::Surrender => 34_u8.encode(encoder),
         _ => {}
     }
 }
@@ -2567,6 +2570,7 @@ mod tests {
             UnitOrder::LoadAll,
             UnitOrder::CancelMorph,
             UnitOrder::Stop,
+            UnitOrder::Surrender,
         ] {
             assert_ne!(digest(&pair_selection), digest(&other));
         }

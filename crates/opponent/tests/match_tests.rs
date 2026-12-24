@@ -8,7 +8,7 @@
 //!
 //! # How it fits
 //! Drives `support/arena.rs`; `match/` holds the parts about a base under attack,
-//! about armies held up, about the match's countdowns, and about the levels. These are long; `crates/gate/suites.ron` classes them as slow.
+//! about armies held up, about the match's countdowns, about giving up, and about the levels. These are long; `crates/gate/suites.ron` classes them as slow.
 //!
 //! # Invariants
 //! - No command an opponent gives is refused in these matches, unless a test says why.
@@ -29,6 +29,8 @@ mod levels;
 mod newcomer;
 #[path = "support/raid.rs"]
 mod raid;
+#[path = "match/surrender.rs"]
+mod surrender;
 
 use arena::{
     assets_root, loadouts, map_with_free_fields, shipped_map, with_starts_swapped, AnyError, Arena,
