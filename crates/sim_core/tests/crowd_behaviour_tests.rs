@@ -763,19 +763,55 @@ fn until_idle(world: &mut SimWorld, ids: &[EntityId]) {
     assert!(idle(world), "somebody is still on its way");
 }
 
-/// Units sent into the middle of a packed idle block take places the others would go back to. The
-/// block closes up once and rests within three seconds, only as much wider as its guests need.
-#[test]
-fn a_block_that_takes_in_guests_comes_to_rest() -> TestResult {
-    let mut world = flat_world(64, 0x506_0005)?;
-    let unit = find_ground_ranged(&world)?;
+/// A packed block of `side` x `side` idle units of `unit` whose first corner stands on `corner`,
+/// with the place of each.
+fn idle_block(
+    world: &mut SimWorld,
+    unit: UnitTypeId,
+    corner: SimVec2,
+    side: i32,
+) -> Result<Vec<(EntityId, SimVec2)>, Box<dyn Error>> {
     let apart = world.catalog.get(unit)?.collision_radius * SimScalar::from_i32(2) + s_frac(1, 50);
     let mut block = Vec::new();
-    for k in 0..36 {
-        let cell = SimVec2::new(SimScalar::from_i32(k / 6), SimScalar::from_i32(k % 6));
-        let place = pt(30, 30) + SimVec2::new(cell.x * apart, cell.y * apart);
+    for k in 0..side * side {
+        let cell = SimVec2::new(SimScalar::from_i32(k / side), SimScalar::from_i32(k % side));
+        let place = corner + SimVec2::new(cell.x * apart, cell.y * apart);
         block.push((world.spawn_unit(unit, P0, place)?, place));
     }
+    Ok(block)
+}
+
+/// How far the unit of `block` that moved most stands from its place.
+fn farthest_from_its_place(world: &SimWorld, block: &[(EntityId, SimVec2)]) -> SimScalar {
+    block
+        .iter()
+        .map(|(id, place)| dist_or_max(world.entities[id].position, *place))
+        .max()
+        .unwrap_or(SimScalar::ZERO)
+}
+
+/// Whether no two of `ids` overlap by more than a hundredth of a world unit.
+fn stand_apart(world: &SimWorld, ids: &[EntityId]) -> Result<bool, Box<dyn Error>> {
+    for (k, a) in ids.iter().enumerate() {
+        for b in &ids[k + 1..] {
+            let (a, b) = (&world.entities[a], &world.entities[b]);
+            let touch = world.catalog.get(a.unit_type_id)?.collision_radius
+                + world.catalog.get(b.unit_type_id)?.collision_radius;
+            if dist_or_max(a.position, b.position) < touch - s_frac(1, 100) {
+                return Ok(false);
+            }
+        }
+    }
+    Ok(true)
+}
+
+/// Units sent onto the middle of a packed idle block take the free places at its edge, on the side
+/// they come from: nobody in the block makes way, and all is at rest as soon as the last has arrived.
+#[test]
+fn a_group_sent_onto_a_block_stands_at_its_edge_and_the_block_stays() -> TestResult {
+    let mut world = flat_world(64, 0x506_0005)?;
+    let unit = find_ground_ranged(&world)?;
+    let block = idle_block(&mut world, unit, pt(30, 30), 6)?;
     let mut guests = Vec::new();
     for y in 28..36 {
         guests.push(world.spawn_unit(unit, P0, pt(18, y))?);
@@ -784,17 +820,303 @@ fn a_block_that_takes_in_guests_comes_to_rest() -> TestResult {
     issue_cmd(&mut world, P0, guests.clone(), UnitOrder::Move { target });
     until_idle(&mut world, &guests);
     let everybody: Vec<EntityId> = world.entities.keys().copied().collect();
-    let rest = last_motion(&mut world, &everybody, 500);
-    assert!(rest <= 75, "the last moved {rest} ticks after the arrival");
-    for (id, place) in block {
-        let moved = dist_or_max(world.entities[&id].position, place);
-        assert!(moved <= SimScalar::from_i32(3), "{id:?}: {moved:?}");
+    let rest = last_motion(&mut world, &everybody, 300);
+    assert!(rest <= 10, "the last moved {rest} ticks after the arrival");
+    let moved = farthest_from_its_place(&world, &block);
+    assert!(
+        moved <= s_frac(1, 10),
+        "a unit of the block moved {moved:?}"
+    );
+    assert!(stand_apart(&world, &everybody)?);
+    for id in &guests {
+        // West of the block, where they came from, and no farther from the point than its far corner.
+        let at = world.entities[id].position;
+        assert!(at.x < SimScalar::from_i32(30), "{id:?} at {at:?}");
+        let off = dist_or_max(at, target);
+        assert!(
+            off <= SimScalar::from_i32(5),
+            "{id:?} stands {off:?} from the point"
+        );
     }
     Ok(())
 }
 
+/// A front row ordered a short way back onto its own second row, a third row behind that, goes
+/// there: a free place at the edge would be no nearer to its spot than the row already stands, so
+/// each unit keeps its spot, sets off at once, and the friends on the spots make room for good.
+#[test]
+fn a_front_row_ordered_back_onto_the_row_behind_it_goes_there() -> TestResult {
+    let mut world = flat_world(64, 0x506_0021)?;
+    let unit = find_ground_ranged(&world)?;
+    let archetype = world.catalog.get(unit)?;
+    let (radius, speed) = (
+        archetype.collision_radius,
+        archetype.default_locomotion.max_speed,
+    );
+    let apart = radius * SimScalar::from_i32(2) + s_frac(1, 50);
+    let place = |row: i32, k: i32| {
+        pt(30, 28)
+            + SimVec2::new(
+                apart * SimScalar::from_i32(row),
+                apart * SimScalar::from_i32(k),
+            )
+    };
+    for row in 0..2 {
+        for k in 0..6 {
+            world.spawn_unit(unit, P0, place(row, k))?;
+        }
+    }
+    let mut front = Vec::new();
+    for k in 0..6 {
+        front.push((world.spawn_unit(unit, P0, place(2, k))?, place(1, k)));
+    }
+    step_clean(&mut world, 5);
+    let ids: Vec<EntityId> = front.iter().map(|&(id, _)| id).collect();
+    // The middle of the second row: the row keeps its shape, so each unit's spot is the place of
+    // the friend behind it.
+    let target = place(1, 0) + SimVec2::new(SimScalar::ZERO, apart * s_frac(5, 2));
+    issue_cmd(&mut world, P0, ids.clone(), UnitOrder::Move { target });
+    let ticks = 6;
+    step_clean(&mut world, ticks);
+    for (k, &(id, _)) in front.iter().enumerate() {
+        let back = place(2, i32::try_from(k)?).x - world.entities[&id].position.x;
+        let half_speed = speed * SimScalar::from_i32(i32::try_from(ticks)?) * SimScalar::HALF;
+        assert!(
+            back >= half_speed,
+            "{id:?} went {back:?} back in {ticks} ticks"
+        );
+    }
+    until_idle(&mut world, &ids);
+    let everybody: Vec<EntityId> = world.entities.keys().copied().collect();
+    let rest = last_motion(&mut world, &everybody, 300);
+    assert!(rest <= 80, "the last moved {rest} ticks after the arrival");
+    let off = farthest_from_its_place(&world, &front);
+    assert!(off <= s_frac(1, 4), "a unit of the row stands {off:?} off");
+    assert!(stand_apart(&world, &everybody)?);
+    Ok(())
+}
+
+/// A second group sent to the point a first one is still walking to takes the places round the
+/// first group's: when both have arrived nobody has been pushed, and nobody stands on another.
+#[test]
+fn two_groups_sent_to_one_point_one_after_the_other_share_it() -> TestResult {
+    let mut world = flat_world(64, 0x506_0008)?;
+    let unit = find_ground_ranged(&world)?;
+    let target = pt(32, 32);
+    let mut first = Vec::new();
+    let mut second = Vec::new();
+    for k in 0..9 {
+        first.push(world.spawn_unit(unit, P0, pt(16 + k % 3, 31 + k / 3))?);
+        second.push(world.spawn_unit(unit, P0, pt(31 + k % 3, 14 + k / 3))?);
+    }
+    issue_cmd(&mut world, P0, first.clone(), UnitOrder::Move { target });
+    step_clean(&mut world, 30);
+    issue_cmd(&mut world, P0, second.clone(), UnitOrder::Move { target });
+    until_idle(&mut world, &first);
+    let places: Vec<SimVec2> = first.iter().map(|id| world.entities[id].position).collect();
+    until_idle(&mut world, &second);
+    let everybody: Vec<EntityId> = world.entities.keys().copied().collect();
+    // A unit of the second group may pass one of the first so near that it leans aside and back.
+    let rest = last_motion(&mut world, &everybody, 300);
+    assert!(rest <= 50, "the last moved {rest} ticks after the arrival");
+    for (id, place) in first.iter().zip(places) {
+        let moved = dist_or_max(world.entities[id].position, place);
+        assert!(
+            moved <= s_frac(1, 10),
+            "{id:?} of the first group moved {moved:?}"
+        );
+    }
+    assert!(stand_apart(&world, &everybody)?);
+    for id in &everybody {
+        let off = dist_or_max(world.entities[id].position, target);
+        assert!(
+            off <= SimScalar::from_i32(4),
+            "{id:?} stands {off:?} from the point"
+        );
+    }
+    Ok(())
+}
+
+/// A crowd that is sent away while a group is on its way to where it stood holds no places when the
+/// group comes near: the group stands on the point, not at the edge of a crowd that has left.
+#[test]
+fn a_group_stands_on_the_point_when_the_crowd_there_has_left() -> TestResult {
+    let mut world = flat_world(96, 0x506_0009)?;
+    let unit = find_ground_ranged(&world)?;
+    let block = idle_block(&mut world, unit, pt(58, 30), 6)?;
+    let crowd: Vec<EntityId> = block.iter().map(|(id, _)| *id).collect();
+    let mut group = Vec::new();
+    for k in 0..8 {
+        group.push(world.spawn_unit(unit, P0, pt(20 + k % 2, 30 + k / 2))?);
+    }
+    let target = pt(60, 32);
+    issue_cmd(&mut world, P0, group.clone(), UnitOrder::Move { target });
+    step_clean(&mut world, 50);
+    issue_cmd(
+        &mut world,
+        P0,
+        crowd,
+        UnitOrder::Move { target: pt(60, 70) },
+    );
+    until_idle(&mut world, &group);
+    // The group keeps its shape round the point: two columns of four, a world unit apart.
+    for id in &group {
+        let off = dist_or_max(world.entities[id].position, target);
+        assert!(
+            off <= SimScalar::from_i32(2),
+            "{id:?} stands {off:?} from the point"
+        );
+    }
+    Ok(())
+}
+
+/// A free gap in the middle of a crowd, walled in by friends, is given to nobody: a unit sent onto
+/// it stands outside the crowd, and the crowd does not open for it.
+#[test]
+fn a_gap_that_friends_wall_in_is_left_empty() -> TestResult {
+    let mut world = flat_world(64, 0x506_000a)?;
+    let unit = find_ground_ranged(&world)?;
+    let radius = world.catalog.get(unit)?.collision_radius;
+    let apart = radius * SimScalar::from_i32(2) + s_frac(1, 50);
+    let gap = pt(30, 30) + SimVec2::new(apart, apart) * SimScalar::from_i32(3);
+    let mut ring = Vec::new();
+    for k in (0..49).filter(|&k| k != 24) {
+        let cell = SimVec2::new(SimScalar::from_i32(k / 7), SimScalar::from_i32(k % 7));
+        let place = pt(30, 30) + SimVec2::new(cell.x * apart, cell.y * apart);
+        ring.push((world.spawn_unit(unit, P0, place)?, place));
+    }
+    let guests = [
+        world.spawn_unit(unit, P0, pt(18, 31))?,
+        world.spawn_unit(unit, P0, pt(18, 33))?,
+    ];
+    issue_cmd(
+        &mut world,
+        P0,
+        guests.to_vec(),
+        UnitOrder::Move { target: gap },
+    );
+    until_idle(&mut world, &guests);
+    let everybody: Vec<EntityId> = world.entities.keys().copied().collect();
+    assert!(last_motion(&mut world, &everybody, 200) <= 10);
+    let moved = farthest_from_its_place(&world, &ring);
+    assert!(
+        moved <= s_frac(1, 10),
+        "a unit of the crowd moved {moved:?}"
+    );
+    for id in guests {
+        let off = dist_or_max(world.entities[&id].position, gap);
+        assert!(
+            off > radius * SimScalar::from_i32(6),
+            "{id:?} stands {off:?} from the gap"
+        );
+    }
+    Ok(())
+}
+
+/// A point in a corridor three bodies wide on which a crowd stands, a wall close behind it: the
+/// group stops in the corridor on its own side of the crowd, clear of the walls.
+#[test]
+fn a_group_sent_onto_a_crowd_in_a_narrow_place_stops_on_its_side() -> TestResult {
+    // The corridor: rows 31 to 33 from column 24 on, shut at column 44.
+    let map = walled_map(64, |x, y| x >= 24 && (!(31..=33).contains(&y) || x >= 44))?;
+    let mut world = sim_fixtures::world(map, 0x506_000b);
+    let unit = find_ground_ranged(&world)?;
+    let radius = world.catalog.get(unit)?.collision_radius;
+    let apart = radius * SimScalar::from_i32(2) + s_frac(1, 50);
+    let mut crowd = Vec::new();
+    for k in 0..6 {
+        let place = SimVec2::new(
+            SimScalar::from_i32(40) + apart * SimScalar::from_i32(k / 2),
+            s_frac(65, 2) + apart * (SimScalar::from_i32(k % 2) - SimScalar::HALF),
+        );
+        crowd.push((world.spawn_unit(unit, P0, place)?, place));
+    }
+    let mut group = Vec::new();
+    for k in 0..6 {
+        group.push(world.spawn_unit(unit, P0, pt(12 + k % 2, 31 + k / 2))?);
+    }
+    let target = SimVec2::new(SimScalar::from_i32(40) + apart, s_frac(65, 2));
+    issue_cmd(&mut world, P0, group.clone(), UnitOrder::Move { target });
+    until_idle(&mut world, &group);
+    let everybody: Vec<EntityId> = world.entities.keys().copied().collect();
+    let rest = last_motion(&mut world, &everybody, 200);
+    assert!(rest <= 50, "the last moved {rest} ticks after the arrival");
+    let moved = farthest_from_its_place(&world, &crowd);
+    assert!(
+        moved <= s_frac(1, 10),
+        "a unit of the crowd moved {moved:?}"
+    );
+    assert!(stand_apart(&world, &everybody)?);
+    for id in &group {
+        let at = world.entities[id].position;
+        // In the corridor, west of the crowd, and no farther from the point than six bodies.
+        assert!(
+            at.x > SimScalar::from_i32(24) && at.x < SimScalar::from_i32(40),
+            "{id:?} at {at:?}"
+        );
+        assert!(
+            at.y > SimScalar::from_i32(31) && at.y < SimScalar::from_i32(34),
+            "{id:?} at {at:?}"
+        );
+        let off = dist_or_max(at, target);
+        assert!(
+            off <= radius * SimScalar::from_i32(12),
+            "{id:?} stands {off:?} from the point"
+        );
+    }
+    Ok(())
+}
+
+/// One unit sent onto a friend that holds position stops beside it; one sent onto an enemy is
+/// given no other place than the point, since an enemy holds none.
+#[test]
+fn one_unit_takes_the_place_beside_a_friend_on_hold_but_none_beside_an_enemy() -> TestResult {
+    let mut world = flat_world(64, 0x506_000c)?;
+    let unit = find_ground_ranged(&world)?;
+    make_durable(&mut world, unit, 100_000)?;
+    let radius = world.catalog.get(unit)?.collision_radius;
+    let post = pt(30, 30);
+    let guard = world.spawn_unit(unit, P0, post)?;
+    issue_cmd(&mut world, P0, vec![guard], UnitOrder::HoldPosition);
+    let mover = world.spawn_unit(unit, P0, pt(20, 30))?;
+    issue_cmd(
+        &mut world,
+        P0,
+        vec![mover],
+        UnitOrder::Move { target: post },
+    );
+    until_idle(&mut world, &[mover]);
+    assert_eq!(world.entities[&guard].position, post);
+    let beside = dist_or_max(world.entities[&mover].position, post);
+    assert!(beside >= radius * SimScalar::from_i32(2), "{beside:?}");
+    assert!(beside <= radius * SimScalar::from_i32(3), "{beside:?}");
+    assert!(
+        world.entities[&mover].position.x < post.x,
+        "on the side it came from"
+    );
+
+    let foe_at = pt(30, 44);
+    let foe = world.spawn_unit(unit, P1, foe_at)?;
+    issue_cmd(&mut world, P1, vec![foe], UnitOrder::HoldPosition);
+    let second = world.spawn_unit(unit, P0, pt(20, 44))?;
+    issue_cmd(
+        &mut world,
+        P0,
+        vec![second],
+        UnitOrder::Move { target: foe_at },
+    );
+    step_clean(&mut world, 3);
+    let goal = world.entities[&second]
+        .cleanroom
+        .travel
+        .ok_or("a travel goal")?;
+    assert!(goal.settled);
+    assert_eq!(goal.spot, foe_at);
+    Ok(())
+}
+
 /// Units that come to one point one by one, as from a factory, stop beside those that came before
-/// them: nobody makes way for the next, and the crowd is a clump.
+/// them, on the side they come from: nobody makes way for the next, and the crowd is a clump.
 #[test]
 fn units_that_come_one_by_one_to_a_rally_point_stand_in_a_clump() -> TestResult {
     let mut world = flat_world(64, 0x506_0006)?;
@@ -809,15 +1131,17 @@ fn units_that_come_one_by_one_to_a_rally_point_stand_in_a_clump() -> TestResult 
     }
     until_idle(&mut world, &crowd);
     let rest = last_motion(&mut world, &crowd, 300);
-    assert!(rest <= 75, "the last moved {rest} ticks after the arrival");
-    // The farthest from the point: in a round clump about the square root of 16 radii, in a line 16.
+    assert!(rest <= 50, "the last moved {rest} ticks after the arrival");
+    // The farthest from the point: in a clump that grows on one side of it about ten radii, in a
+    // line thirty-two.
     let radius = world.catalog.get(unit)?.collision_radius;
     let widest = crowd
         .iter()
         .map(|id| dist_or_max(world.entities[id].position, target))
         .max()
         .ok_or("a crowd")?;
-    assert!(widest <= radius * SimScalar::from_i32(8), "{widest:?}");
+    assert!(widest <= radius * SimScalar::from_i32(11), "{widest:?}");
+    assert!(stand_apart(&world, &crowd)?);
     // The first stands where it was sent to, though fifteen came after it.
     let first = dist_or_max(world.entities[&crowd[0]].position, target);
     assert!(first <= radius, "{first:?}");

@@ -838,10 +838,13 @@ fn march_ticks_for(max_speed: SimScalar) -> u32 {
 /// Amendment 4 item 4, evidence §6.4): the property is judged on the settled clump, not on a
 /// spread at a fixed tick. Every unit completes
 /// its order touching the clump (an edge gap below a quarter of a world unit, the harness's near
-/// pair); the clump wraps round the point (no empty arc of bearings from it of 220° or more: a
-/// unit ordered alone stops where it meets the clump and does not walk round it, and the friends
-/// that made way for it walk back to their places);
-/// and no pair overlaps beyond D-α's 1 % at rest.
+/// pair); the clump grows on the side the units come from, about as far as it grows wide (they
+/// take the free places at its edge, `movement::cleanroom::free_places`: nobody walks round the
+/// friend to the far side, so no unit stands beyond the point, and none farther from it than
+/// three and a half bodies, where a queue of the eight would reach eight);
+/// and no pair overlaps beyond D-α's 1 % at rest. Restated again with the free places (owner
+/// question Q0284): before them the units pushed round the point until the clump wrapped it, with
+/// no empty arc of 220° or more.
 #[test]
 fn test_move_command_units_fan_out_and_surround_target_point() {
     let width = 64;
@@ -900,7 +903,6 @@ fn test_move_command_units_fan_out_and_surround_target_point() {
     let mut clump = squad.clone();
     clump.push(center_id);
     let position = |id: &EntityId| world.entities.get(id).unwrap().position;
-    let mut bearings = Vec::new();
     for &id in &squad {
         let entity = world.entities.get(&id).unwrap();
         assert!(
@@ -917,22 +919,18 @@ fn test_move_command_units_fan_out_and_surround_target_point() {
             nearest_gap < 0.25,
             "unit {id:?} is off the clump by {nearest_gap}"
         );
+        // 2. It stands on the side it came from, the west, and near the point.
         let offset = position(&id) - target_pos;
-        bearings.push(offset.y.to_f32().atan2(offset.x.to_f32()).to_degrees());
+        assert!(
+            offset.x.to_f32() < radius,
+            "unit {id:?} stands beyond the point, at {offset:?}"
+        );
+        let off = offset.length().to_f32();
+        assert!(
+            off < 7.0 * radius,
+            "unit {id:?} stands {off} from the point"
+        );
     }
-    // 2. The clump wraps round the point.
-    bearings.sort_by(f32::total_cmp);
-    let widest_gap = bearings
-        .windows(2)
-        .map(|pair| pair[1] - pair[0])
-        .chain(std::iter::once(
-            bearings[0] + 360.0 - bearings[bearings.len() - 1],
-        ))
-        .fold(0.0_f32, f32::max);
-    assert!(
-        widest_gap < 220.0,
-        "the clump leaves an empty arc of {widest_gap}°"
-    );
     // 3. No pair overlaps beyond D-α at rest (1 % of the radius sum).
     for i in 0..clump.len() {
         for j in (i + 1)..clump.len() {

@@ -90,11 +90,11 @@ pub struct SnapshotBody {
     pub trap_ticks_left: u16,
     /// The route group of its current or last travel order, 0 for none.
     pub group: u32,
-    /// The point its current `Move` or `AttackMove` names, world units.
+    /// The point its current `Move` or `AttackMove` names, world units: friends sent to one point do
+    /// not cross each other's way (`super::crossing`).
     pub sent_to: Option<SimVec2>,
-    /// The point its last travel order named, world units, if it arrived there and has not been
-    /// sent anywhere since.
-    pub arrived: Option<SimVec2>,
+    /// Whether it arrived at its last travel goal and has had no order since.
+    pub arrived: bool,
     /// Whether it steps aside for a moving friend (`super::give_way`): it has nothing to do, is
     /// free to be moved and has not been giving way for too long. The tick clears it for a unit
     /// that decides to do anything but stand.

@@ -25,6 +25,18 @@
 //!   which the shared route groups leave out, are assigned together with every body of their
 //!   owner given the same order on the same tick; an air body's spot takes no wall test (plan
 //!   Amendment 18).
+//! - Those spots are where the group would stand on empty ground. When its first unit comes
+//!   within [`PLACES_FROM`] of the commanded point, the places become final (`settle_places`): a
+//!   unit whose spot a friend holds, one that rests there or is on its way to a final place of
+//!   its own, takes a free place at the edge of the crowd instead ([`super::free_places`]), so
+//!   nobody walks into a crowd to push it apart. Friends hold places; enemies do not, nor do
+//!   friends that are busy with anything but standing.
+//! - A unit takes such a place only when it is nearer to its spot than to the unit itself: it then
+//!   does most of what it was told. This is weighed once, on the tick of the order. A unit sent a
+//!   short way onto its friends would be left standing where it is; it keeps its spot instead, the
+//!   spot is final at once, and the friends on it make room ([`super::give_way`]). A spot that
+//!   touches the place of a friend that will not make room, one on Hold Position or with a final
+//!   place of its own, slides off it by the little that takes before any of this is asked.
 //!
 //! The rest of layer 2 — retargeting until the first shot, the leash, the melee engagement field
 //! and its places, lead pursuit — is `super::intent` (WP-C7): a melee pursuit is turned into a
@@ -35,13 +47,16 @@
 //! unit decides, then [`intent_of`] per unit. Spots are hashed state (`CleanroomMemory::travel`).
 //!
 //! # Invariants
-//! - A spot is assigned from tick-start positions only and never changes while its order is
-//!   active; it is keyed by the order's route ordinal.
+//! - A spot is assigned from tick-start positions only and is keyed by the order's route ordinal;
+//!   it changes at most once while its order is active, when it becomes final.
 
 use sim_map::fields::{sphere_trace, Trace, WallDistanceField};
 use sim_types::{EntityId, SimScalar, SimVec2, UnitOrder};
 
-use super::fixed::{length, milli, mul_toward_zero, CleanroomMathError};
+use super::fixed::CleanroomMathError;
+use super::fixed::{length, milli, mul_toward_zero, normalize_or_fallback, scale, shorter_than};
+use super::free_places::{free_points, is_held, Holder, Search};
+use super::give_way::CLEAR_MARGIN;
 use super::memory::TravelGoal;
 use super::steer::TravelKind;
 use crate::movement::math::MovementMathError;
@@ -57,6 +72,17 @@ pub const PURSUIT_STOP: SimScalar = milli(30);
 /// Speed added to the remaining distance when braking into a goal, per tick (prototype
 /// `+ 0.2` per second).
 pub const ARRIVAL_SPEED_PAD: SimScalar = milli(8);
+
+/// How near the commanded point the first unit of a group comes before the group's places become
+/// final, world units: about three seconds' walk, near enough that what rests there then still
+/// rests there when the group arrives, far enough that no unit has begun to steer round the crowd.
+/// An unsourced value.
+pub const PLACES_FROM: SimScalar = SimScalar::from_i32(10);
+
+/// How often the spots of a group are parted from firm places and from each other at most
+/// (`slide_spots`): a bound on the work, reached only where two firm places leave a gap no body
+/// fits into.
+const SLIDE_SWEEPS: usize = 24;
 
 /// What a unit's order asks of the layers this tick.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -286,7 +312,9 @@ struct Member {
 /// documentation). `walls` are the true walls; `clearance_of` maps a unit to its body radius and
 /// terrain clearance in 1/64 world units, `None` as the clearance for an air body, whose spot
 /// takes no wall test (plan Amendment 18, A18-2). Returns the units given a spot, in ascending id
-/// (the tick reports a snapped goal once, on an order's first query; A19-9).
+/// (the tick reports a snapped goal once, on an order's first query; A19-9). A unit of them whose
+/// spot is held and that is not sent far enough to take a free place keeps its spot for good; then
+/// the places of every group that has come near its goal become final (module documentation).
 ///
 /// # Errors
 /// A [`CleanroomMathError`] for positions beyond the map's range.
@@ -311,7 +339,7 @@ pub fn assign_travel(
         let Some(target) = travel_target(world, id) else {
             continue;
         };
-        let members = group_members(world, id, &clearance_of);
+        let members = group_members(world, id, &clearance_of, needs_spot);
         let goals = spots_for(&members, target, walls)?;
         for ((member, _), (spot, arrival, group)) in members.iter().zip(goals) {
             if let Some(entity) = world.entities.get_mut(&member.id) {
@@ -319,16 +347,293 @@ pub fn assign_travel(
                     ordinal: member.ordinal,
                     spot,
                     arrival,
+                    settled: false,
                 });
                 entity.cleanroom.group = group;
-                entity.cleanroom.arrived = None;
+                entity.cleanroom.arrived = false;
                 entity.cleanroom.begin_order();
                 assigned.push(member.id);
             }
         }
+        place_group(world, walls, &clearance_of, (id, target), Placing::Ordered)?;
     }
     assigned.sort_unstable();
+    settle_places(world, walls, &clearance_of)?;
     Ok(assigned)
+}
+
+/// When a group's places are decided.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Placing {
+    /// On the tick of its order: only the units that keep a held spot are placed.
+    Ordered,
+    /// When its first unit has come near the commanded point: every unit left is placed.
+    Near,
+}
+
+/// Makes final the places of every group one of whose units has come within [`PLACES_FROM`] of
+/// the commanded point: a unit whose spot a friend holds takes a free place, the others keep
+/// theirs. One pass over the entities, and for a group that is due one more for the holders and
+/// one search of [`super::free_places`].
+fn settle_places(
+    world: &mut SimWorld,
+    walls: &WallDistanceField,
+    clearance_of: &impl Fn(&SimWorld, EntityId) -> Option<(SimScalar, Option<i32>)>,
+) -> Result<(), CleanroomMathError> {
+    let due: Vec<(EntityId, SimVec2)> = world
+        .entities
+        .values()
+        .filter(|e| e.takes_part_in_movement() && place_is_open(e))
+        .filter_map(|e| Some((e.id, travel_target(world, e.id)?)))
+        .filter(|&(id, target)| {
+            world
+                .entities
+                .get(&id)
+                .is_some_and(|e| shorter_than(e.position - target, PLACES_FROM))
+        })
+        .collect();
+    for group in due {
+        place_group(world, walls, clearance_of, group, Placing::Near)?;
+    }
+    Ok(())
+}
+
+/// Decides places of the group of `id`, sent to `target` (world units), among its units whose
+/// place is still open. Their spots first slide off the firm places (`slide_spots`), then the
+/// free places for the units whose spots are held are searched ([`super::free_places`]).
+/// [`Placing::Near`] makes every unit's place final: the free place, or the spot when it is not
+/// held. [`Placing::Ordered`] makes final only the spot of a unit whose free place is no nearer to
+/// the spot than to the unit, so that going there would not be most of the ordered way; the
+/// friends on a kept spot make room. One pass over the entities for the holders and one search.
+fn place_group(
+    world: &mut SimWorld,
+    walls: &WallDistanceField,
+    clearance_of: &impl Fn(&SimWorld, EntityId) -> Option<(SimScalar, Option<i32>)>,
+    (id, target): (EntityId, SimVec2),
+    placing: Placing,
+) -> Result<(), CleanroomMathError> {
+    let Some(owner) = world.entities.get(&id).filter(|e| place_is_open(e)) else {
+        return Ok(());
+    };
+    let owner = owner.owner;
+    let members = group_members(world, id, clearance_of, place_is_open);
+    let mut spots: Vec<SimVec2> = members
+        .iter()
+        .filter_map(|(m, _)| Some(world.entities.get(&m.id)?.cleanroom.travel?.spot))
+        .collect();
+    if spots.len() != members.len() {
+        return Ok(());
+    }
+    let mut places = spots.clone();
+    let mut held = vec![false; members.len()];
+    for air in [false, true] {
+        if !members.iter().any(|(m, _)| m.air == air) {
+            continue;
+        }
+        let (holders, firm) = holders(world, owner, air, &members, clearance_of);
+        slide_spots(&members, &mut spots, air, &firm)?;
+        for (k, (m, _)) in members
+            .iter()
+            .enumerate()
+            .filter(|(_, (m, _))| m.air == air)
+        {
+            places[k] = spots[k];
+            held[k] = is_held(spots[k], m.radius, &holders);
+        }
+        free_spots(&members, &mut places, air, target, &holders, walls)?;
+    }
+    for (k, (member, _)) in members.iter().enumerate() {
+        let most_of_the_way =
+            shorter_than(places[k] - spots[k], length(places[k] - member.position));
+        let place = match placing {
+            Placing::Near => places[k],
+            Placing::Ordered if held[k] && !most_of_the_way => spots[k],
+            Placing::Ordered => continue,
+        };
+        let travel = world
+            .entities
+            .get_mut(&member.id)
+            .and_then(|e| e.cleanroom.travel.as_mut());
+        if let Some(travel) = travel {
+            travel.spot = place;
+            travel.settled = true;
+        }
+    }
+    Ok(())
+}
+
+/// Whether `entity`'s active order is a travel order whose spot is not final yet.
+fn place_is_open(entity: &crate::Entity) -> bool {
+    matches!(
+        entity.order_queue.front(),
+        Some(UnitOrder::Move { .. } | UnitOrder::AttackMove { .. })
+    ) && entity
+        .cleanroom
+        .travel
+        .is_some_and(|t| t.ordinal == entity.active_route_ordinal() && !t.settled)
+}
+
+/// The places the friends of `owner` outside `members` hold, in the air or on the ground: where
+/// a unit without an order or on Hold Position stands, or the place it gave way from and walks
+/// back to, and the final place of a unit on its last travel order. Ascending id. With them, the
+/// firm ones among them: the places of friends that will not make room, those on Hold Position
+/// and those with a final place.
+fn holders(
+    world: &SimWorld,
+    owner: sim_types::PlayerId,
+    air: bool,
+    members: &[(Member, u32)],
+    clearance_of: &impl Fn(&SimWorld, EntityId) -> Option<(SimScalar, Option<i32>)>,
+) -> (Vec<Holder>, Vec<Holder>) {
+    let held = |e: &crate::Entity| match e.order_queue.front() {
+        None => Some((e.cleanroom.give_way.post.unwrap_or(e.position), false)),
+        Some(UnitOrder::HoldPosition) => Some((e.position, true)),
+        Some(UnitOrder::Move { .. } | UnitOrder::AttackMove { .. }) if e.order_queue.len() == 1 => {
+            e.cleanroom
+                .travel
+                .filter(|t| t.settled && t.ordinal == e.active_route_ordinal())
+                .map(|t| (t.spot, true))
+        }
+        _ => None,
+    };
+    let all: Vec<(Holder, bool)> = world
+        .entities
+        .values()
+        .filter(|e| e.owner == owner && e.takes_part_in_movement())
+        .filter(|e| !world.map.structures().contains_key(&e.id))
+        .filter(|e| members.binary_search_by_key(&e.id, |(m, _)| m.id).is_err())
+        .filter_map(|e| {
+            let (at, firm) = held(e)?;
+            let (radius, clearance) = clearance_of(world, e.id)?;
+            (clearance.is_none() == air).then_some((Holder { at, radius }, firm))
+        })
+        .collect();
+    let firm = all.iter().filter(|(_, firm)| *firm).map(|&(h, _)| h);
+    (all.iter().map(|&(h, _)| h).collect(), firm.collect())
+}
+
+/// Slides the spots (in `spots`, in member order) of the air or ground members off the places
+/// `firm` that they touch, by the little that takes, and a spot moved so off every other spot of
+/// the group it now touches, the two by half each. Spots that touch no firm place stay. Fixed
+/// order, at most [`SLIDE_SWEEPS`] sweeps.
+fn slide_spots(
+    members: &[(Member, u32)],
+    spots: &mut [SimVec2],
+    air: bool,
+    firm: &[Holder],
+) -> Result<(), CleanroomMathError> {
+    if firm.is_empty() {
+        return Ok(());
+    }
+    let layer: Vec<usize> = (0..members.len())
+        .filter(|&k| members[k].0.air == air)
+        .collect();
+    let mut moved = vec![false; members.len()];
+    for _ in 0..SLIDE_SWEEPS {
+        let mut changed = false;
+        for holder in firm {
+            for &k in &layer {
+                let (member, apart) = (members[k].0, holder.radius + members[k].0.radius);
+                let off = spots[k] - holder.at;
+                if shorter_than(off, apart) {
+                    let lack = apart + CLEAR_MARGIN - length(off);
+                    spots[k] += scale(normalize_or_fallback(off, member.id.0), lack)?;
+                    (moved[k], changed) = (true, true);
+                }
+            }
+        }
+        for (n, &a) in layer.iter().enumerate() {
+            for &b in &layer[n + 1..] {
+                let apart = members[a].0.radius + members[b].0.radius;
+                let off = spots[b] - spots[a];
+                if (moved[a] || moved[b]) && shorter_than(off, apart) {
+                    let key = members[a].0.id.0 ^ members[b].0.id.0;
+                    let lack = apart + CLEAR_MARGIN - length(off);
+                    let half = SimScalar::from_raw(lack.raw() / 2);
+                    let out = normalize_or_fallback(off, key);
+                    spots[a] -= scale(out, half)?;
+                    spots[b] += scale(out, lack - half)?;
+                    (moved[a], moved[b], changed) = (true, true, true);
+                }
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    Ok(())
+}
+
+/// Moves the spot (in `spots`, in member order) of every air or ground member that one of
+/// `holders` holds to a free place round `target`; the spots that are free stay and are held in
+/// their turn. When there are fewer free places than such members, every spot stays.
+fn free_spots(
+    members: &[(Member, u32)],
+    spots: &mut [SimVec2],
+    air: bool,
+    target: SimVec2,
+    holders: &[Holder],
+    walls: &WallDistanceField,
+) -> Result<(), CleanroomMathError> {
+    let of_layer = || {
+        members
+            .iter()
+            .zip(spots.iter())
+            .filter(move |((m, _), _)| m.air == air)
+    };
+    let moved: Vec<usize> = (0..members.len())
+        .filter(|&k| members[k].0.air == air && is_held(spots[k], members[k].0.radius, holders))
+        .collect();
+    if moved.is_empty() {
+        return Ok(());
+    }
+    let mut taken = holders.to_vec();
+    taken.extend(
+        of_layer()
+            .filter(|((m, _), &spot)| !is_held(spot, m.radius, holders))
+            .map(|((m, _), &spot)| Holder {
+                at: spot,
+                radius: m.radius,
+            }),
+    );
+    let group: Vec<(Member, u32)> = moved.iter().map(|&k| members[k]).collect();
+    let (centre, largest, clearance) = extent(&group);
+    let search = Search {
+        target,
+        spacing: mul_toward_zero(largest, milli(2200))?,
+        radius: largest,
+        toward: (centre - target).normalize().unwrap_or(SimVec2::ZERO),
+        walls: (!air).then_some((walls, clearance)),
+    };
+    let places = free_points(&search, &taken, group.len())?;
+    if places.len() == group.len() {
+        let dir = (target - centre).normalize().unwrap_or(SimVec2::X_AXIS);
+        for (&k, place) in moved.iter().zip(match_columns(&group, places, target, dir)) {
+            spots[k] = place;
+        }
+    }
+    Ok(())
+}
+
+/// The mean position (world units), largest body radius (world units) and largest terrain
+/// clearance (1/64 world units) of `members`.
+fn extent(members: &[(Member, u32)]) -> (SimVec2, SimScalar, i32) {
+    let count = i64::try_from(members.len()).unwrap_or(i64::MAX).max(1);
+    let mut sum = SimVec2::ZERO;
+    for (m, _) in members {
+        sum += m.position;
+    }
+    let centre = SimVec2::new(
+        SimScalar::from_raw(sum.x.raw() / count),
+        SimScalar::from_raw(sum.y.raw() / count),
+    );
+    let largest = members
+        .iter()
+        .map(|(m, _)| m.radius)
+        .max()
+        .unwrap_or(SimScalar::ZERO);
+    let clearance = members.iter().map(|(m, _)| m.clearance).max().unwrap_or(0);
+    (centre, largest, clearance)
 }
 
 /// Whether `entity`'s active order is a travel order without a spot for it.
@@ -350,14 +655,14 @@ fn travel_target(world: &SimWorld, id: EntityId) -> Option<SimVec2> {
 }
 
 /// The members to assign together: `id`'s route group members whose group order is active and
-/// still without a spot; for a body the shared route groups leave out ([`routes_alone`]: air and
+/// `ready` (still without a spot, or without a final one); for a body the shared route groups leave out ([`routes_alone`]: air and
 /// cliff-crossing bodies, plan Amendment 18), every such body of its owner whose identical front
-/// order is waiting for a spot on the same tick (given together); else `id` alone. In ascending
-/// id.
+/// order is `ready` on the same tick (given together); else `id` alone. In ascending id.
 fn group_members(
     world: &SimWorld,
     id: EntityId,
     clearance_of: &impl Fn(&SimWorld, EntityId) -> Option<(SimScalar, Option<i32>)>,
+    ready: fn(&crate::Entity) -> bool,
 ) -> Vec<(Member, u32)> {
     let member = |mid: EntityId, ordinal: u32| {
         let entity = world.entities.get(&mid)?;
@@ -390,7 +695,7 @@ fn group_members(
             .filter(|e| {
                 e.owner == entity.owner
                     && e.takes_part_in_movement()
-                    && needs_spot(e)
+                    && ready(e)
                     && e.order_queue.front() == order
                     && routes_alone(world, e)
             })
@@ -404,7 +709,7 @@ fn group_members(
         .filter_map(|&(mid, ordinal)| {
             let e = world.entities.get(&mid)?;
             let ready =
-                e.takes_part_in_movement() && e.active_route_ordinal() == ordinal && needs_spot(e);
+                e.takes_part_in_movement() && e.active_route_ordinal() == ordinal && ready(e);
             ready.then(|| member(mid, ordinal)).flatten()
         })
         .map(|m| (m, group.id.0))
@@ -503,6 +808,19 @@ fn hex_spots(
         return Ok(None);
     }
     let dir = (target - centre).normalize().unwrap_or(SimVec2::X_AXIS);
+    Ok(Some(match_columns(members, points, target, dir)))
+}
+
+/// Gives each of `members` one of as many `points` round `target`, column by column across the
+/// direction of travel `dir` (a unit vector), the far side filled first (prototype `spots()`).
+/// The result is in member order. World units.
+fn match_columns(
+    members: &[(Member, u32)],
+    points: Vec<SimVec2>,
+    target: SimVec2,
+    dir: SimVec2,
+) -> Vec<SimVec2> {
+    let n = members.len();
     let lat = |p: SimVec2| dir.cross_2d(p - target);
     let alo = |p: SimVec2| (p - target).dot(dir);
     let mut units: Vec<usize> = (0..n).collect();
@@ -522,7 +840,7 @@ fn hex_spots(
             out[i] = spot;
         }
     }
-    Ok(Some(out))
+    out
 }
 
 /// `round(√n)` for a member count.
