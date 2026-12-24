@@ -720,7 +720,7 @@ impl SimWorld {
     /// the viewer may see: a move or attack-move its point; an attack, follow or load its unit,
     /// only while [`Self::unit_shown_to`] passes, so no enemy in fog leaks; a harvest its node;
     /// a build its site's centre. An attack on a target the unit found by itself has none: a path
-    /// shows what the player ordered.
+    /// shows what the player ordered, and a fighting army's would cover the fight (Q0289).
     fn order_place(&self, viewer: PlayerId, order: &UnitOrder) -> Option<(OrderPathKind, SimVec2)> {
         let on_unit = |kind, unit: EntityId| {
             self.unit_shown_to(viewer, unit)
@@ -735,11 +735,6 @@ impl SimWorld {
                 target,
                 origin: AttackOrigin::Explicit,
             } => on_unit(OrderPathKind::Attack, target),
-            // Nobody ordered this one, and a fighting army's would cover the fight (Q0289).
-            UnitOrder::AttackTarget {
-                origin: AttackOrigin::Acquired,
-                ..
-            } => None,
             UnitOrder::Follow { target, .. } => on_unit(OrderPathKind::Other, target),
             UnitOrder::LoadUnit { passenger } => on_unit(OrderPathKind::Other, passenger),
             // Plan `2026-12-07-transport-unload-cadence` D-7: where the carrier will drop.

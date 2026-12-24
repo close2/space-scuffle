@@ -233,8 +233,7 @@ pub fn update_order_path_markers(
     selection: Res<'_, BattleSelection>,
     assets: Option<ResMut<'_, OrderPathMarkerAssets>>,
     mut markers: Query<'_, '_, PooledMarker<'_>>,
-    mut bundles: Local<'_, OrderPathBundles>,
-    mut shown: Local<'_, Vec<ShownPlace>>,
+    mut lists: Local<'_, (OrderPathBundles, Vec<ShownPlace>)>,
 ) {
     let Some(mut assets) = assets else {
         return;
@@ -244,9 +243,10 @@ pub fn update_order_path_markers(
     // What: Refill retained lists of the paths and of the places to show, then walk the pool
     // once.
     // Trade-off: The lists keep the capacity of the most ever shown.
+    let (bundles, shown) = &mut *lists;
     shown.clear();
     if let (Some(session), Some(model)) = (session.as_deref(), model.as_deref()) {
-        collect_places(model, session, selection.ids(), &mut bundles, &mut shown);
+        collect_places(model, session, selection.ids(), bundles, shown);
     }
     let wanted = shown.len();
     while assets.pool < wanted {
