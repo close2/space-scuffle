@@ -29,9 +29,13 @@
 //!   `2026-12-09-grey-backdrop-ml-matting` Amendment 4).
 
 use asset_baker::manifest::FlipbookAtlasMeta;
-use bevy::pbr::NotShadowCaster;
+use bevy::pbr::{MaterialPipeline, MaterialPipelineKey, NotShadowCaster};
 use bevy::prelude::*;
-use bevy::render::render_resource::{AsBindGroup, ShaderRef};
+use bevy::render::mesh::{MeshVertexAttribute, MeshVertexBufferLayoutRef};
+use bevy::render::render_resource::{
+    AsBindGroup, CompareFunction, RenderPipelineDescriptor, ShaderRef,
+    SpecializedMeshPipelineError, VertexFormat,
+};
 use bevy::render::storage::ShaderStorageBuffer;
 use sim_types::enums::{AnimState, ResourceKind, ShapeKind};
 use sim_types::ids::UnitTypeId;
@@ -624,6 +628,27 @@ impl Material for BubbleDomeMaterial {
     fn alpha_mode(&self) -> AlphaMode {
         self.alpha_mode
     }
+
+    /// A mesh marked with [`ATTRIBUTE_BEHIND_TERRAIN`] is drawn where the depth test of an
+    /// ordinary bubble fails, and by the shader's `BEHIND_TERRAIN` branch.
+    fn specialize(
+        _pipeline: &MaterialPipeline<Self>,
+        descriptor: &mut RenderPipelineDescriptor,
+        layout: &MeshVertexBufferLayoutRef,
+        _key: MaterialPipelineKey<Self>,
+    ) -> Result<(), SpecializedMeshPipelineError> {
+        if !layout.0.contains(ATTRIBUTE_BEHIND_TERRAIN) {
+            return Ok(());
+        }
+        if let Some(depth_stencil) = &mut descriptor.depth_stencil {
+            // The depth buffer is reversed: a smaller depth is farther away.
+            depth_stencil.depth_compare = CompareFunction::Less;
+        }
+        if let Some(fragment) = &mut descriptor.fragment {
+            fragment.shader_defs.push("BEHIND_TERRAIN".into());
+        }
+        Ok(())
+    }
 }
 
 /// Registry storing loaded flipbook manifests and GPU texture arrays.
@@ -928,7 +953,18 @@ pub struct BubbleSharedMeshes {
     pub sphere_mesh: Handle<Mesh>,
     /// Building dome mesh (radius 1.0): a full sphere whose lower half lies below the ground.
     pub dome_mesh: Handle<Mesh>,
+    /// The same sphere marked with [`ATTRIBUTE_BEHIND_TERRAIN`]: drawn with a bubble's material it
+    /// shows the parts of the bubble that stand behind the terrain ([`crate::behind_terrain`]).
+    pub behind_terrain_mesh: Handle<Mesh>,
 }
+
+/// Marks a mesh whose bubble is drawn only where opaque geometry covers it
+/// ([`BubbleDomeMaterial`]'s `specialize`). Its values are never read.
+///
+/// The mark sits on the mesh, not in the material, so the covered image of a bubble shares the
+/// bubble's own material: nothing has to be copied or kept in step.
+pub const ATTRIBUTE_BEHIND_TERRAIN: MeshVertexAttribute =
+    MeshVertexAttribute::new("Bubble_BehindTerrain", 988_540_919, VertexFormat::Float32);
 
 /// Sets up shared meshes and loads all texture array assets dynamically from `CatalogResource`.
 #[expect(
@@ -956,9 +992,15 @@ pub fn setup_bubble_assets_system(
     // the lower half.
     let dome = meshes.add(Sphere::new(1.0).mesh().uv(80, 52));
 
+    // 3. The same sphere, marked for the image of a bubble behind the terrain.
+    let mut behind_terrain = Sphere::new(1.0).mesh().uv(80, 52);
+    let marks = vec![0.0_f32; behind_terrain.count_vertices()];
+    behind_terrain.insert_attribute(ATTRIBUTE_BEHIND_TERRAIN, marks);
+
     commands.insert_resource(BubbleSharedMeshes {
         sphere_mesh: sphere,
         dome_mesh: dome,
+        behind_terrain_mesh: meshes.add(behind_terrain),
     });
 
     let textures_dir = crate::assets::texture_assets_dir(assets_root.as_deref());
