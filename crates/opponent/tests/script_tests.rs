@@ -240,7 +240,8 @@ fn a_slot_must_be_a_player_once_and_match_its_script() -> TestResult {
     Ok(())
 }
 
-/// Three levels or more ship; each plays every script, and a weaker one never has more of anything.
+/// Three levels or more ship; each plays every script, and a weaker one never has more of anything
+/// compared here. Bases are not: a second one does not make every level stronger.
 #[test]
 fn every_level_plays_every_script_and_only_withholds() -> TestResult {
     let (library, catalogs) = (ScriptLibrary::load(&assets())?, catalogs()?);
