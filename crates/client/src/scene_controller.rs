@@ -25,7 +25,7 @@
 //!   modifies a material while time passes (plan `2026-11-04-battle-flipbook-animation`, D-9).
 
 use crate::battle_selection::BattleSelection;
-use crate::bubble_look::{BubbleLook, BubbleStills, StillInstant};
+use crate::bubble_look::{still_signs, BubbleLook, BubbleStills, OwnCast, StillInstant};
 use crate::bubble_shader::{
     sync_bubble_material, BubbleDomeMaterial, BubbleInstance, BubbleSharedMeshes, BubbleUniformGpu,
     FlipbookRegistry, FLAG_ATTACK_APERTURE, FLAG_CLOAKED, FLAG_CRACKS, FLAG_CRT_GLITCH,
@@ -50,6 +50,7 @@ use bevy::prelude::*;
 use sim_core::catalog::{UnitArchetype, UnitCatalog};
 use sim_types::enums::{AnimState, ShapeKind, WeaponVisualKind};
 use sim_types::ids::{EntityId, PlayerId, Tick, UnitTypeId};
+use sim_types::player_view::PlayerView;
 use sim_types::snapshot::BubbleRenderInstance;
 
 pub use crate::render_pool::RenderEntityMap;
@@ -909,21 +910,33 @@ struct LookRules<'a> {
     catalog: Option<&'a CatalogResource>,
     /// Least ticks between two flashes of one bubble at the battle's speed.
     flash_gap: u32,
+    /// What the viewer knows of its own units, for their casts.
+    view: Option<&'a PlayerView>,
 }
 
 impl LookRules<'_> {
+    /// What the viewer knows of its own `unit`'s casting; nothing in the video look.
+    fn cast(&self, unit: EntityId) -> OwnCast {
+        match self.view {
+            Some(view) if self.look != BubbleLook::Video => OwnCast::of(view, unit),
+            _ => OwnCast::default(),
+        }
+    }
+
+    /// The archetype of `kind`.
+    fn archetype(&self, kind: UnitTypeId) -> Option<&UnitArchetype> {
+        self.catalog.and_then(|catalog| catalog.0.get(kind).ok())
+    }
+
     /// Whether a weapon of `kind` aims with a turret.
     fn turreted(&self, kind: UnitTypeId) -> bool {
         self.look != BubbleLook::Video
-            && self
-                .catalog
-                .and_then(|catalog| catalog.0.get(kind).ok())
-                .is_some_and(|kind| {
-                    [&kind.weapon, &kind.ground_weapon, &kind.air_weapon]
-                        .into_iter()
-                        .flatten()
-                        .any(|weapon| weapon.has_turret)
-                })
+            && self.archetype(kind).is_some_and(|kind| {
+                [&kind.weapon, &kind.ground_weapon, &kind.air_weapon]
+                    .into_iter()
+                    .flatten()
+                    .any(|weapon| weapon.has_turret)
+            })
     }
 }
 
@@ -983,14 +996,17 @@ impl<'a> LiveBubbleFrame<'a> {
             || FlipbookPhase::shown(action, stance, damage, presented),
             |phase| phase.observed_shown(action, stance, damage, presented),
         );
+        let cast = rules.cast(instance.entity_id);
         let at = StillInstant {
+            signs: still_signs(instance, rules.archetype(instance.unit_type), cast),
             turreted: rules.turreted(instance.unit_type),
             presented,
             flash_gap: rules.flash_gap,
         };
-        let hits = (instance.hull_hit_flash, instance.shield_hit_flash);
         let phase = FlipbookPhase {
-            still: phase.still.observed(hits, presented, at.flash_gap),
+            still: phase
+                .still
+                .observed(instance, cast, presented, at.flash_gap),
             ..phase
         };
         let mut uniform = battle_uniform(meta, instance, style, presented, phase)
@@ -1243,6 +1259,8 @@ pub struct LookResources<'w> {
     stills: Option<Res<'w, BubbleStills>>,
     /// The unit catalog.
     catalog: Option<Res<'w, CatalogResource>>,
+    /// The HUD's model, for the viewer's own casts; absent in an app without a HUD.
+    hud: Option<Res<'w, crate::battle_hud::model::HudModel>>,
 }
 
 impl LookResources<'_> {
@@ -1255,6 +1273,7 @@ impl LookResources<'_> {
             stills,
             catalog: self.catalog.as_deref(),
             flash_gap: stills.map_or(0, |stills| stills.flash_gap_ticks(speed)),
+            view: self.hud.as_deref().map(|hud| &hud.view),
         }
     }
 }

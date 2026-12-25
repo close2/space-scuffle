@@ -9,8 +9,12 @@
 // Layers, back to front: the plate (the glass's or token's own body), a dark halo that parts the
 // picture from what is behind it, the picture, the light on the ball, and the line in the owner's
 // colour. What the unit does is told by where the light changes, so no two signals look alike:
-// - a shot lights the SIDE towards the target, and throws the picture a little back;
-// - a hit makes the PICTURE blink, white-hot for the hull and blue for the shield;
+// - a shot throws a star of flame out of the SIDE towards the target and the ball back; a blow sweeps
+//   a white blade across that side and throws the ball forward;
+// - a hit inks the PICTURE on a lit plate, red for the hull and blue for the shield, and jolts it;
+// - a nose in the owner's colour ahead: it moves (a walker bounces); four feet: it is anchored; a
+//   broken line: it is hidden; a gem or a drop at its foot: its load; a ring that fills around it: a
+//   cast or a change of mode;
 // - low health lets the body go dark from below and glows slowly at the foot;
 // - the selection is a light line inside the owner's.
 // Coordinates: `disk` spans the bubble's outline as the unit disc, x right and y down; `ball` is the
@@ -24,8 +28,18 @@ struct StillLook {
     edge: vec4<f32>,             // width in radii, least and greatest width in pixels, inner glow
     gloss: vec4<f32>,            // highlight, its sharpness, bounce, halo
     shot: vec4<f32>,             // linear RGB of a shot's flash, its strength
-    times: vec4<f32>,            // shot length, hit length (clock units), kick in radii, hit strength
+    times: vec4<f32>,            // shot length, hit length (clock units), kick in radii, unused
     signs: vec4<f32>,            // selection, danger strength, health it sets in below, bevel
+    fire: vec4<f32>,             // flare of the line, flame beyond it, recoil and lunge in radii
+    blow: vec4<f32>,             // linear RGB of a melee slash, its strength
+    struck: vec4<f32>,           // ink of a struck picture, light of its plate, jolt in radii, unused
+    motion: vec4<f32>,           // tilt in radians, bounce in radii, seconds of a stride, nose in radii
+    work: vec4<f32>,             // nod in radii, seconds of a nod, seconds of a channel's turn, unused
+    crystal: vec4<f32>,          // linear RGB, size of a load in radii
+    gas: vec4<f32>,              // linear RGB, unused
+    clamps: vec4<f32>,           // linear RGB of an anchored unit's feet, their size
+    progress: vec4<f32>,           // linear RGB of a progress ring, its opacity
+    hidden: vec4<f32>,           // dashes, share of a dash that is drawn, opacity of a hidden body, unused
 };
 
 // What the importer knows of one fragment.
@@ -38,6 +52,8 @@ struct StillPoint {
     soft: vec4<f32>,             // the still blurred, straight colour and coverage
     aim: vec2<f32>,              // unit direction to the target on the disc
     shot: f32,                   // the shot's flash, 1 at its release to 0
+    shot_life: f32,              // the same shot's age, 0 at its release to 1
+    melee: bool,                 // it is a blow
     hit: f32,                    // the blink of a hit, 1 to 0
     shielded: bool,              // the shield took that hit
     danger: f32,                 // 0 healthy to 1
@@ -47,6 +63,14 @@ struct StillPoint {
     selected: bool,
     line: f32,                   // coverage of the owner's line
     inner_line: f32,             // coverage of the selection's line
+    ahead: vec2<f32>,            // unit direction it faces on the disc
+    moving: f32,                 // 0 standing to 1 on its way
+    hidden: bool,                // cloaked or burrowed
+    anchored: bool,
+    load: u32,                   // 0 none, 1 crystal, 2 gas
+    progress: f32,               // of a cast or a change of mode, below 0 without one
+    done: f32,                   // since its end, 0 to 1
+    channel: f32,                // phase of a channel without an end, below 0 without one
 };
 
 // One still bubble's colour: premultiplied, the part of it that is picture and plate, and coverage.
@@ -59,6 +83,10 @@ const STILL_LUMA: vec3<f32> = vec3<f32>(0.2126, 0.7152, 0.0722);
 // A struck hull's and a struck shield's blink.
 const HULL_BLINK: vec3<f32> = vec3<f32>(1.0, 0.78, 0.62);
 const SHIELD_BLINK: vec3<f32> = vec3<f32>(0.35, 0.75, 1.0);
+// The white-hot middle of a shot's flame.
+const FLAME_CORE: vec3<f32> = vec3<f32>(1.0, 0.75, 0.2);
+// How far a flash is brighter than white paper: the tone mapping would else dull it to tan and grey.
+const FLASH: f32 = 3.0;
 const DANGER_GLOW: vec3<f32> = vec3<f32>(1.0, 0.22, 0.03);
 
 // Share of a flash left `since` clock units after it began, over a flash of `length` units.
@@ -98,6 +126,110 @@ fn still_light(light: vec3<f32>, below: StillColor) -> StillColor {
     return StillColor(below.color + light, below.alpha + peak * (1.0 - below.alpha));
 }
 
+// `top` over `below`, both premultiplied.
+fn still_join(top: StillColor, below: StillColor) -> StillColor {
+    return StillColor(top.color + below.color * (1.0 - top.alpha), top.alpha + below.alpha * (1.0 - top.alpha));
+}
+
+fn still_ring(r: f32, at: f32, half: f32, pixel: f32) -> f32 {
+    return 1.0 - smoothstep(half - 0.5 * pixel, half + 0.5 * pixel, abs(r - at));
+}
+
+fn still_in(distance: f32, pixel: f32) -> f32 {
+    return 1.0 - smoothstep(-0.5 * pixel, 0.5 * pixel, distance);
+}
+
+// What the unit does, behind its ball: its nose, its feet, the flame of a shot. `drawn` is the point about
+// the resting middle, which a recoil leaves.
+fn still_behind(point: StillPoint, drawn: vec2<f32>, look: StillLook) -> StillColor {
+    var out = StillColor(vec3<f32>(0.0), 0.0);
+    let r = length(drawn);
+    let toward = drawn / max(r, 1e-4);
+    if (point.moving > 0.0) {
+        // A nose in the owner's colour ahead of it: the ball becomes a pointer.
+        let along = dot(drawn, point.ahead);
+        let across = abs(drawn.x * point.ahead.y - drawn.y * point.ahead.x);
+        let nose = max(across * 0.8 + along * 0.6 - 0.6 * (1.0 + look.motion.w * point.moving), 0.5 - along);
+        out = still_over(vec3<f32>(0.01), 0.7 * still_in(nose - 1.1 * point.pixel, point.pixel), out);
+        out = still_over(point.owner, still_in(nose, point.pixel), out);
+    }
+    if (point.anchored) {
+        let corner = abs(drawn) * 1.0;
+        let diagonal = vec2<f32>(corner.x + corner.y, corner.y - corner.x) * 0.70710678;
+        let size = look.clamps.a;
+        let foot = max(abs(diagonal.y) - 0.62 * size, max(diagonal.x - (1.0 + size), 0.8 - diagonal.x));
+        out = still_over(look.clamps.rgb * 0.25, still_in(foot - 1.2 * point.pixel, point.pixel), out);
+        out = still_over(mix(look.clamps.rgb, point.owner, 0.35) * (1.15 - 0.45 * drawn.y), still_in(foot, point.pixel), out);
+    }
+    if (point.shot > 0.0 && !point.melee && look.fire.y > 0.0) {
+        // A star of flame at the muzzle, one long tongue between two short ones: a dark edge parts it
+        // from bright ground, its core is white-hot. On a small bubble it keeps a length in pixels.
+        let at = drawn - 0.78 * point.aim;
+        let along = dot(at, point.aim);
+        let across = abs(at.x * point.aim.y - at.y * point.aim.x);
+        let reach = 0.22 + (0.55 + 0.45 * point.shot) * min(max(look.fire.y, 10.0 * point.pixel), 0.8);
+        let angle = atan2(across, along);
+        let tongue = max(1.0 - angle / 0.42, 0.72 * (1.0 - abs(angle - 0.8) / 0.34));
+        let flame = (length(at) - reach * max(tongue, 0.40)) * 0.55;
+        let fade = min(1.0, 3.0 * point.shot);
+        out = still_over(vec3<f32>(0.10, 0.012, 0.0), 0.85 * fade * still_in(flame - 1.2 * point.pixel, point.pixel), out);
+        out = still_over(look.shot.rgb * FLASH, fade * still_in(flame, point.pixel), out);
+        out = still_over(FLAME_CORE * FLASH, fade * still_in(flame + max(0.07, 0.9 * point.pixel), point.pixel), out);
+    }
+    return out;
+}
+
+// What the unit does, in front of its ball: its load, the progress of a cast.
+fn still_front(point: StillPoint, look: StillLook) -> StillColor {
+    var out = StillColor(vec3<f32>(0.0), 0.0);
+    let r = length(point.disk);
+    if (point.shot > 0.0 && point.melee) {
+        // A blade that sweeps across the target's side.
+        let angle = atan2(point.disk.x * point.aim.y - point.disk.y * point.aim.x, dot(point.disk, point.aim));
+        let head = mix(-0.7, 1.25, min(point.shot_life * 2.0, 1.0));
+        let behind = (head - angle) / 1.9;
+        let half = 0.21 * max(1.0 - behind, 0.0) * smoothstep(0.0, 0.18, behind);
+        let away = abs(r - 1.02) - half;
+        let seen = step(0.02, half) * min(1.0, 3.0 * (1.0 - point.shot_life)) * look.blow.a;
+        out = still_over(vec3<f32>(0.015), 0.85 * seen * still_in(away - 1.3 * point.pixel, point.pixel), out);
+        out = still_over(look.blow.rgb * FLASH, seen * still_in(away, point.pixel), out);
+    }
+    if (point.progress >= 0.0 && point.done <= 0.0) {
+        let turn = fract(atan2(point.disk.x, -point.disk.y) / 6.2831853);
+        let half = max(0.085, 1.2 * point.pixel);
+        let ring = still_ring(r, 1.0 + half, half, point.pixel);
+        let filled = still_in((turn - point.progress) * 6.28, point.pixel);
+        out = still_over(vec3<f32>(0.01, 0.012, 0.02), 0.75 * still_ring(r, 1.0 + half, half + point.pixel, point.pixel), out);
+        out = still_over(look.progress.rgb * 2.0, ring * filled * look.progress.a, out);
+    }
+    if (point.progress >= 0.0 && point.done > 0.0 && point.done < 1.0) {
+        let ring = still_ring(r, 1.0 + 0.45 * point.done, 0.07 * (1.0 - point.done) + 0.5 * point.pixel, point.pixel);
+        out = still_over(look.progress.rgb * 2.0, ring * (1.0 - point.done), out);
+    }
+    if (point.channel >= 0.0) {
+        let turn = fract(atan2(point.disk.x, -point.disk.y) / 6.2831853 - point.channel) * 2.0;
+        let half = max(0.07, 1.1 * point.pixel);
+        let arc = fract(turn) * fract(turn);
+        out = still_over(look.progress.rgb * 2.0, still_ring(r, 1.0 + half, half, point.pixel) * arc * look.progress.a, out);
+    }
+    if (point.load != 0u) {
+        let size = look.crystal.a;
+        let at = point.disk - vec2<f32>(0.66, 0.66);
+        var gem = 0.0;
+        var tone = look.gas.rgb;
+        if (point.load == 1u) {
+            gem = (abs(at.x) * 1.45 + abs(at.y)) / 1.76 - 0.62 * size;
+            tone = look.crystal.rgb * select(0.62, 1.15, at.x < 0.0);
+        } else {
+            gem = length(at) - 0.82 * size;
+        }
+        let shine = 1.0 - smoothstep(0.0, 0.4 * size, length(at + vec2<f32>(0.28, 0.32) * size));
+        out = still_over(vec3<f32>(0.01), still_in(gem - max(0.06, 1.2 * point.pixel), point.pixel), out);
+        out = still_over(mix(tone, vec3<f32>(1.0), 0.75 * shine), still_in(gem, point.pixel), out);
+    }
+    return out;
+}
+
 fn still_shade(point: StillPoint, look: StillLook) -> StillColor {
     let r2 = min(dot(point.disk, point.disk), 1.0);
     let r = sqrt(r2);
@@ -112,6 +244,10 @@ fn still_shade(point: StillPoint, look: StillLook) -> StillColor {
     plate *= ball_shade * (1.0 + look.body.y * exp(-3.5 * r2));
     let below = smoothstep(-0.35, 0.9, point.disk.y);
     plate *= 1.0 - 0.75 * point.danger * below;
+    let blink = select(HULL_BLINK, SHIELD_BLINK, point.shielded);
+    // A large bubble blinks less, as its area would else flash a part of the screen.
+    let struck = clamp(point.hit * mix(0.3, 1.0, smoothstep(0.02, 0.055, point.pixel)), 0.0, 1.0);
+    plate = mix(plate, blink, clamp(struck * look.struck.y, 0.0, 1.0));
     let plate_alpha = mix(look.plate.a, look.body.w, smoothstep(0.15, 1.0, r2));
     var out = StillColor(plate * plate_alpha, plate_alpha);
 
@@ -126,11 +262,10 @@ fn still_shade(point: StillPoint, look: StillLook) -> StillColor {
     let lost = 0.55 * point.danger * below;
     picture = mix(picture, vec3<f32>(dot(picture, STILL_LUMA)) * 0.45, lost);
     picture *= 1.0 + 0.35 * point.shot * look.shot.a;
-    let blink = select(HULL_BLINK, SHIELD_BLINK, point.shielded);
-    // The blink heats the picture up and keeps its drawing: the unit stays recognisable in it.
-    // A large bubble blinks less, as its area would else flash a part of the screen.
-    let struck = clamp(point.hit * look.times.w * mix(0.3, 1.0, smoothstep(0.02, 0.055, point.pixel)), 0.0, 1.0);
-    picture = mix(picture, picture * (1.0 + 1.6 * blink) + blink * 0.12, struck);
+    // The struck picture is inked dark red (blue when the shield took it) on a lit plate: it shows on
+    // pale pictures as on dark ones, and is no light on the rim, as a shot is.
+    let inked = select(vec3<f32>(0.75, 0.02, 0.01), vec3<f32>(0.01, 0.12, 0.75), point.shielded);
+    picture = mix(picture, inked * (0.12 + dot(picture, STILL_LUMA)), clamp(struck * look.struck.x, 0.0, 1.0));
     out = still_over(picture, point.picture.a, out);
 
     // Light on the ball: the highlight, and what it gathers on the far side.
@@ -161,7 +296,16 @@ fn still_shade(point: StillPoint, look: StillLook) -> StillColor {
     let side = max(dot(toward, point.aim), 0.0);
     let spread = side * side * side * side;
     let lobe = spread * smoothstep(0.50 - 0.20 * spread, 0.85, r) * point.shot;
-    let flare = clamp(lobe * look.shot.a, 0.0, 1.0) * (1.0 - 0.85 * point.line);
-    let hot = mix(look.shot.rgb, vec3<f32>(1.0, 0.95, 0.7), flare * flare * 0.45) * 1.35;
-    return still_over(hot, flare, out);
+    let flare = f32(!point.melee) * clamp(lobe * look.shot.a, 0.0, 1.0) * (1.0 - 0.85 * point.line);
+    let hot = FLASH * mix(look.shot.rgb, FLAME_CORE, flare * flare);
+    out = still_over(hot, flare, out);
+    // The line itself flares there, white-hot in the middle of the arc.
+    let arc = smoothstep(0.35, 0.8, dot(toward, point.aim)) * min(1.0, 2.5 * point.shot) * f32(point.shot > 0.0 && !point.melee);
+    let ablaze = FLASH * mix(look.shot.rgb, FLAME_CORE, smoothstep(0.75, 0.97, dot(toward, point.aim)));
+    out = still_over(ablaze, clamp(point.line * arc * look.fire.x, 0.0, 1.0), out);
+    if (point.hidden) {
+        let seen = mix(look.hidden.z, 1.0, point.line);
+        out = StillColor(out.color * seen, out.alpha * seen);
+    }
+    return out;
 }

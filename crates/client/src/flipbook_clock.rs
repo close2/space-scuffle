@@ -643,7 +643,7 @@ pub fn update_flipbook_clock_system(
 // too.
 // What: The phase is spawned with the bubble and overwritten in place with `set_if_neq`, so a
 // frame on which no action, stance or latch changes writes nothing and flags nothing as changed.
-// Trade-off: One more component on every live bubble, about twenty bytes of state the
+// Trade-off: One more component on every live bubble, about forty bytes of state the
 // snapshot lacks.
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FlipbookPhase {
@@ -690,7 +690,7 @@ impl FlipbookPhase {
             since: tick,
             damaged: damage.latched,
             shows_damaged: damage.shown,
-            still: StillTrack { blink: None },
+            still: StillTrack::NEW,
         }
     }
 

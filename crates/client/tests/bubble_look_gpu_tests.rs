@@ -7,7 +7,8 @@
 //! - the videos are what they were once the still looks were worn and left;
 //! - each still look draws another picture than the videos and than the other two, inside the
 //!   bubble only by its outline's colour: the owner's palette colour still leads there;
-//! - a shot lights the side of the bubble towards the target, and hardly the far side.
+//! - a shot lights the side of the bubble towards the target and flares beyond its outline there,
+//!   and hardly the far side.
 //!
 //! # How it fits
 //! The child runs under `support/gpu_run.rs` (charter §7) on `support/gpu_battle.rs`. The lanes
@@ -160,18 +161,19 @@ fn still_looks_differ_flash_at_the_target_and_leave_the_videos_as_they_were() {
             line.distance(palette) < 90.0,
             "{look:?}: the outline {line} is the owner's {palette}"
         );
-        let gain = |side: f32| {
-            let part = |at: Vec2| {
-                (0.7..0.85).contains(&at.length()) && at.normalize().dot(aim) * side > 0.9
-            };
+        let gain = |ring: std::ops::Range<f32>, side: f32| {
+            let part =
+                |at: Vec2| ring.contains(&at.length()) && at.normalize().dot(aim) * side > 0.9;
             (staged.mean(&after, part) - staged.mean(&before, part)).x
         };
-        let (near, far) = (gain(1.0), gain(-1.0));
-        eprintln!("{look:?}: the shot adds {near:.1} towards the target, {far:.1} away from it");
-        assert!(
-            near > FLASH_LEVELS && near > 2.0 * far.abs(),
-            "{look:?}: {near}, {far}"
-        );
+        for (place, ring) in [("inside", 0.7..0.85), ("beyond", 1.08..1.25)] {
+            let (near, far) = (gain(ring.clone(), 1.0), gain(ring, -1.0));
+            eprintln!("{look:?}: {place} the outline the shot adds {near:.1} towards the target, {far:.1} away from it");
+            assert!(
+                near > FLASH_LEVELS && near > 2.0 * far.abs(),
+                "{look:?} {place}: {near}, {far}"
+            );
+        }
     }
 }
 
