@@ -54,7 +54,9 @@ use sim_types::enums::ShapeKind;
 use sim_types::{BubbleRenderInstance, EntityId, PlayerId, ResourceNodeId, SimVec2, UnitOrder};
 
 use crate::battle_hud::model::HudModel;
-use crate::battle_pipeline::commands::{any_recipient, CastOrder, ModeDirection, SubmissionError};
+use crate::battle_pipeline::commands::{
+    any_recipient, no_target_for, CastOrder, ModeDirection, SubmissionError,
+};
 use crate::battle_pipeline::fog::{presence_of, BattleFog};
 use crate::battle_pipeline::session::BattleSession;
 use crate::battle_pipeline::BattleSet;
@@ -807,7 +809,7 @@ pub(crate) fn targeting_press(
     let (world, queue) = session.world_and_commands();
     let result = world.ok_or(SubmissionError::NotReady).and_then(|world| {
         if let Some(key) = mode.cast_key() {
-            let target = cast_target(*mode, aim, ground)?;
+            let target = cast_target(world, *mode, aim, ground)?;
             let cast = CastOrder {
                 key,
                 target_pos: target.pos,
@@ -932,12 +934,13 @@ struct CastAim {
 /// may pick there, with the same fog rules as selection ([`BattleView::pick_unit`]), so a hidden
 /// unit cannot be aimed at. Range is not judged: the caster walks into range.
 fn cast_target(
+    world: &SimWorld,
     mode: CommandMode,
     aim: PointerAim,
     ground: Option<Vec3>,
 ) -> Result<CastAim, SubmissionError> {
-    if let CommandMode::CastOnUnit(_) = mode {
-        let unit = aim.unit.ok_or(SubmissionError::NoCastTarget)?;
+    if let CommandMode::CastOnUnit(key) = mode {
+        let unit = aim.unit.ok_or_else(|| no_target_for(world, key))?;
         return Ok(CastAim {
             pos: None,
             unit: Some(unit.id),

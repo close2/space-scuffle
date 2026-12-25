@@ -1228,6 +1228,7 @@ fn add_hangar_card(app: &mut App, host: sim_types::EntityId) {
         .insert_resource(selection)
         .init_resource::<client::battle_hud::model::HudModel>()
         .init_resource::<client::battle_hud::feed::BattleFeed>()
+        .init_resource::<client::input_policy::InputOwnership>()
         .init_resource::<client::battle_hud::card::CommandCard>()
         .init_resource::<client::battle_input::command_mode::CommandMode>()
         .add_systems(

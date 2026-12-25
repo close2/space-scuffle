@@ -40,7 +40,7 @@
 #import bevy_core_pipeline::tonemapping::tone_mapping
 #endif
 #import "shaders/fog_of_war.wgsl"::{FogOfWarLook, fog_of_war_shade}
-#import "shaders/bubble_still.wgsl"::{StillLook, StillPoint, still_decay, still_shade}
+#import "shaders/bubble_still.wgsl"::{StillLook, StillPoint, StillColor, still_decay, still_shade, still_behind, still_front, still_join, still_shell, still_tile}
 
 struct BubbleUniform {
     team_color: vec4<f32>,
@@ -120,8 +120,15 @@ fn vertex(vertex: Vertex) -> VertexOutput {
 #endif
 #ifdef VERTEX_POSITIONS
     out.world_position = mesh_functions::mesh_position_local_to_world(world_from_local, vec4<f32>(vertex.position, 1.0));
+    let middle = world_from_local[3].xyz;
+    out.world_position = vec4<f32>(middle + (out.world_position.xyz - middle) * still_reach(), out.world_position.w);
     out.world_position.y -= shell.shape.x;
     out.position = position_world_to_clip(out.world_position.xyz);
+    if (still_look() != 0u) {
+        let depth_point = still_depth_point(middle - vec3<f32>(0.0, shell.shape.x, 0.0), out.world_position.xyz);
+        let own = position_world_to_clip(depth_point);
+        out.position.z = own.z / own.w * out.position.w;
+    }
 #endif
 #ifdef VERTEX_UVS_A
     out.uv = vertex.uv;
@@ -166,6 +173,68 @@ const FLAG_LOOK_MASK: u32 = 3u;
 // circle of the frame it shows.
 const STILL_HIT_BIT: u32 = 16u;        // of anim_mode: frame_count holds a hit
 const STILL_SHIELD_BIT: u32 = 32u;     // of anim_mode: the shield took it
+// What the unit does (client::bubble_look::StillSigns), in is_attacking.
+const STILL_MELEE: u32 = 1u;
+const STILL_MOVING: u32 = 2u;          // shield_hit_flash holds the tick it set off or stopped
+const STILL_CRYSTAL: u32 = 4u;
+const STILL_GAS: u32 = 8u;
+const STILL_ANCHORED: u32 = 16u;
+const STILL_CHANNEL: u32 = 32u;
+const STILL_WORKING: u32 = 64u;
+const STILL_FLYING: u32 = 128u;
+const STILL_HIDDEN: u32 = 256u;        // cloaked or burrowed
+const STILL_REACHING: u32 = 62u;       // the signs drawn beyond the outline
+// How far beyond its outline a still bubble with such a sign draws, in radii.
+const STILL_REACH: f32 = 1.85;
+// The same of a building at rest: its tile's corners and its gauge.
+const STILL_TILE_REACH: f32 = 1.35;
+// How far above the foot of a still bubble its lowest part is taken to stand, in radii: clear of the ground.
+const STILL_FOOT_LIFT: f32 = 0.05;
+const STILL_GAUGE: u32 = 512u;         // a building that could work: it has a gauge
+const STILL_WORKS: u32 = 1024u;        // it works: build_progress is the gauge's level
+const STILL_MORPHS: u32 = 2048u;       // that work changes it
+const STILL_UNPOWERED: u32 = 4096u;
+
+// The bubble's look: 0 the videos, else 1 + the index in still_looks.
+fn still_look() -> u32 {
+    return (bubble.feature_flags >> FLAG_LOOK_SHIFT) & FLAG_LOOK_MASK;
+}
+
+// The point whose depth a still bubble has at `drawn`, a point of its mesh, which reaches beyond the
+// bubble while the bubble shows a sign: of a ball its own surface, and beyond its outline, as all over
+// a building's tile, the plane through its middle that faces the camera. So nothing a look draws covers
+// the bar of its own bubble, which stands clear of both (client::indicators::BAR_HEIGHT), and a grown
+// mesh covers no neighbour's. Where that plane dips below the bubble's foot it comes forward just
+// enough to clear the ground.
+fn still_depth_point(middle: vec3<f32>, drawn: vec3<f32>) -> vec3<f32> {
+    let sphere = bubble.shape_kind == 0u;
+    let toward = normalize(view.world_position - middle);
+    let offset = (drawn - middle) / bubble.radius;
+    let aside = offset - toward * dot(offset, toward);
+    let hull = select(0.0, sqrt(max(1.0 - dot(aside, aside), 0.0)), sphere);
+    let foot = select(0.0, -1.0, sphere) + STILL_FOOT_LIFT;
+    let clear_of_ground = (foot - aside.y) / max(toward.y, 0.1);
+    return middle + bubble.radius * (aside + toward * max(hull, clear_of_ground));
+}
+
+// Size of the drawn sphere in radii: a still bubble grows while it draws beyond its outline.
+fn still_reach() -> f32 {
+    let reaching = (bubble.is_attacking & STILL_REACHING) != 0u || bubble.anim_period != 0u
+        || bubble.hull_hit_angle_rad > 0.0 || bubble.shield_hit_flash > 0.0;
+    let resting = select(1.0, STILL_TILE_REACH, bubble.shape_kind == 1u);
+    return select(1.0, select(resting, STILL_REACH, reaching), still_look() != 0u);
+}
+
+// Clock units since the tick `tick`.
+fn still_since(tick: f32) -> f32 {
+    return f32(flipbook_clock.now - u32(max(tick, 0.0)) * 1024u);
+}
+
+// A wave's phase in [0, 1) of `seconds` a turn, the bubble's own.
+fn still_phase(seconds: f32, seed: f32) -> f32 {
+    let period = max(u32(seconds * 25600.0), 1u);
+    return fract(f32(flipbook_clock.now % period) / f32(period) + seed * 0.618);
+}
 
 // Flipbook modes in bits 0-1 of anim_mode (client::flipbook_clock::FlipbookMode)
 const ANIM_MODE_FIXED: u32 = 0u;      // always frame_base
@@ -375,26 +444,29 @@ fn sample_still(uv: vec2<f32>, bias: f32) -> vec4<f32> {
 fn still_fragment(
     in: VertexOutput,
     look: StillLook,
-    disk: vec2<f32>,
-    r2: f32,
+    drawn: vec2<f32>,
     center: vec3<f32>,
     center_depth: f32,
 ) -> vec4<f32> {
     let right = normalize(view.world_from_view[0].xyz);
     let up = normalize(view.world_from_view[1].xyz);
     let back = normalize(view.world_from_view[2].xyz);
-    let r = sqrt(r2);
-    let radii_per_pixel = 2.0 * center_depth
+    let sphere = bubble.shape_kind == 0u;
+    let signs = bubble.is_attacking;
+    let full_pixel = 2.0 * center_depth
         / (view.clip_from_view[1][1] * view.viewport.w * max(bubble.radius, 0.001));
 
+    // A flyer's ball is smaller than its outline, which a clear shell keeps: `disk` and
+    // `radii_per_pixel` are in radii of the ball.
+    let ball_radius = select(1.0, look.flyer.x, sphere && (signs & STILL_FLYING) != 0u);
+    let radii_per_pixel = full_pixel / ball_radius;
+
     var point: StillPoint;
-    point.disk = disk;
-    point.ball = vec3<f32>(disk.x, -disk.y, sqrt(max(1.0 - r2, 0.0)));
     let light = bubble.optics_light.xyz;
     point.light = vec3<f32>(dot(light, right), dot(light, up), dot(light, back));
     point.owner = bubble.team_color.rgb;
     point.selected = bubble.selected == 1u;
-
+    point.melee = (signs & STILL_MELEE) != 0u;
     let aim_world = vec3<f32>(cos(bubble.aim_angle_rad), 0.0, sin(bubble.aim_angle_rad));
     point.aim = normalize(vec2<f32>(dot(aim_world, right), -dot(aim_world, up)) + vec2<f32>(1e-5, 0.0));
     let now = flipbook_clock.now;
@@ -402,6 +474,7 @@ fn still_fragment(
         let phase = bubble.anim_origin % bubble.anim_period;
         let since = (now % bubble.anim_period + bubble.anim_period - phase) % bubble.anim_period;
         point.shot = still_decay(since, look.times.x);
+        point.shot_life = min(f32(since) / look.times.x, 1.0);
     }
     if ((bubble.anim_mode & STILL_HIT_BIT) != 0u) {
         point.hit = still_decay(now - bubble.frame_count, look.times.y);
@@ -410,27 +483,76 @@ fn still_fragment(
     point.danger = look.signs.y * (1.0 - smoothstep(look.signs.z * 0.6, look.signs.z, bubble.hp_ratio));
     point.seed = f32(bubble.seed % 64u);
     point.pixel = radii_per_pixel;
-    point.pulse = 0.5 + 0.5 * sin(globals.time * 4.4 + point.seed);
+    point.pulse = 0.5 + 0.5 * sin(still_phase(1.43, point.seed) * 6.2831853);
+    point.hidden = (signs & STILL_HIDDEN) != 0u;
+
+    // Motion: 0 standing to 1 on its way, eased over a few ticks, and where it goes on the screen.
+    let heading = vec3<f32>(cos(bubble.heading_angle_rad), 0.0, sin(bubble.heading_angle_rad));
+    point.ahead = normalize(vec2<f32>(dot(heading, right), -dot(heading, up)) + vec2<f32>(1e-5, 0.0));
+    let eased = clamp(still_since(bubble.shield_hit_flash) / 6144.0, 0.0, 1.0);
+    let settled = select(1.0 - eased, eased, (signs & STILL_MOVING) != 0u);
+    point.moving = select(0.0, settled, bubble.shield_hit_flash > 0.0);
+
+    // The whole ball moves on the screen: a gun throws it back, a blow throws it at its target,
+    // and a walker bounces along. A dome stands.
+    var shift = vec2<f32>(0.0);
+    var tilt = 0.0;
+    if (!sphere) {
+        // A building stands; only its gun's shot shakes it.
+        shift = -0.4 * look.fire.z * point.shot * f32(!point.melee) * point.aim;
+    }
+    if (sphere) {
+        let lunge = sin(3.14159 * point.shot_life) * f32(bubble.anim_period != 0u);
+        shift += point.aim * select(-look.fire.z * point.shot, look.fire.w * lunge, point.melee);
+        let stride = still_phase(look.motion.z, point.seed) * 6.2831853;
+        let walks = point.moving * f32((signs & STILL_FLYING) == 0u);
+        shift.y -= walks * look.motion.y * abs(sin(stride));
+        tilt = walks * look.motion.x * sin(stride);
+        if ((signs & STILL_WORKING) != 0u) {
+            let swing = still_phase(look.work.y, point.seed);
+            shift += point.ahead * look.work.x * smoothstep(0.55, 0.8, swing) * (1.0 - smoothstep(0.85, 1.0, swing));
+        }
+        shift.x += point.hit * look.struck.z * sin(point.hit * 14.0);
+    }
+    let disk = drawn / ball_radius - shift;
+    let r2 = dot(disk, disk);
+    var r = sqrt(r2);
+    point.disk = disk;
+    point.ball = vec3<f32>(disk.x, -disk.y, sqrt(max(1.0 - r2, 0.0)));
+    if (!sphere) {
+        // A building is a flat tile, hardly domed.
+        r = still_tile(disk, look);
+        point.ball = normalize(vec3<f32>(0.3 * disk.x, -0.3 * disk.y, 1.0));
+        point.building = true;
+        point.raising = bubble.anim_state == 0u;
+        point.morphs = (signs & STILL_MORPHS) != 0u;
+        point.unpowered = (signs & STILL_UNPOWERED) != 0u;
+        point.aura = shell.rim;
+        point.gauge = select(-1.0, 0.0, (signs & STILL_GAUGE) != 0u);
+        if (point.raising || (signs & STILL_WORKS) != 0u) {
+            point.gauge = clamp(bubble.build_progress, 0.0, 1.0);
+        }
+    }
+    point.r = r;
+    // The fragment's own point on the ball: a grown sphere's surface is not the bubble's.
+    var surface = in.world_position.xyz;
+    if (sphere) {
+        surface = center + bubble.radius * ball_radius * (right * disk.x - up * disk.y + back * point.ball.z);
+    } else {
+        surface = center + bubble.radius * (right * disk.x - up * disk.y);
+    }
 
     // The still: its view circle, ten bits each for the centre and the radius.
     let packed = bubble.anim_offset;
     let circle = vec3<f32>(vec3<u32>(packed & 1023u, (packed >> 10u) & 1023u, (packed >> 20u) & 1023u)) / 1023.0;
-    var from_middle = (disk + point.aim * point.shot * look.times.z) * circle.z / look.picture.w;
-    let heading = vec3<f32>(cos(bubble.heading_angle_rad), 0.0, sin(bubble.heading_angle_rad));
+    let turned = vec2<f32>(disk.x * cos(tilt) + disk.y * sin(tilt), disk.y * cos(tilt) - disk.x * sin(tilt));
+    var from_middle = (turned + point.aim * point.shot * look.times.z) * circle.z / select(look.state.x, look.picture.w, sphere);
     if (dot(heading, right) < 0.0) {
         from_middle.x = -from_middle.x;
     }
     let uv = circle.xy + from_middle;
     point.picture = sample_still(uv, -0.5);
     point.soft = sample_still(uv, 2.0);
-    if (bubble.anim_state == 0u) { // Constructing
-        let fill_height = construction_height(in.world_position.y, center.y, bubble.radius, bubble.shape_kind);
-        if (fill_height > bubble.build_progress) {
-            let grid = min(step(0.92, fract(fill_height * 20.0)) + step(0.92, fract(in.uv.x * 20.0)), 1.0);
-            point.picture = vec4<f32>(0.1, 0.6, 1.0, grid);
-            point.soft = point.picture;
-        }
-    }
     if (shell.tint.a > 0.0) {
         let shade = dot(point.picture.rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
         let tinted = shell.tint.rgb * (0.35 + 0.65 * min(shade * 2.0, 1.0));
@@ -441,12 +563,14 @@ fn still_fragment(
     // inside it. A dome's line also follows its foot.
     let width = clamp(look.edge.x, look.edge.y * radii_per_pixel, look.edge.z * radii_per_pixel);
     let inner = max(0.7 * width, 1.25 * radii_per_pixel);
-    var from_edge = 1.0 - r;
-    if (bubble.shape_kind == 1u) {
-        from_edge = min(from_edge, max((in.world_position.y - center.y) / max(bubble.radius, 0.001), 0.0));
-    }
+    let from_edge = 1.0 - r;
     point.line = 1.0 - smoothstep(width, width + radii_per_pixel, from_edge);
     point.inner_line = (1.0 - point.line) * (1.0 - smoothstep(width + inner, width + inner + radii_per_pixel, from_edge));
+    if (point.hidden) {
+        // A hidden unit's line is broken into dashes that wander slowly.
+        let turn = fract(atan2(disk.y, disk.x) / 6.2831853 + still_phase(24.0, 0.0)) * look.hidden.x;
+        point.line *= smoothstep(0.0, 0.12, 0.5 * look.hidden.y - abs(fract(turn) - 0.5));
+    }
 
     let shaded = still_shade(point, look);
     var alpha = shaded.alpha;
@@ -454,13 +578,15 @@ fn still_fragment(
 
     // The effect shell: a veiled bubble keeps its line and a hint of its body.
     if (shell.shape.y > 0.0 || shell.rim.a > 0.0) {
-        let outline = smoothstep(0.78, 0.97, r) * (1.0 - smoothstep(0.985, 1.0, r));
-        alpha = mix(alpha, max(0.18 * alpha, 0.5 * point.line), shell.shape.y);
+        // The light leaves the owner's line its colour, and the gaps in a hidden unit's line open.
+        let outline = smoothstep(0.78, 0.97, r) * (1.0 - smoothstep(0.985, 1.0, r))
+            * (1.0 - 0.85 * point.line) * select(1.0, 0.3, point.hidden);
+        alpha = mix(alpha, max(0.5 * alpha, 0.95 * point.line), shell.shape.y);
         color += shell.rim.rgb * shell.rim.a * outline;
         alpha = max(alpha, shell.rim.a * outline * 0.6);
     }
     if (shell.shape.z > 0.0) {
-        let above = in.world_position.y - shell.shape.w;
+        let above = surface.y - shell.shape.w;
         let ragged = above + (voronoi_cracks(in.uv * 2.0) - 0.5) * 0.3 * shell.shape.z;
         let stain = (1.0 - smoothstep(0.0, shell.shape.z, ragged)) * (1.0 - point.line);
         color = mix(color, shell.tint.rgb * (1.0 - 0.45 * voronoi_cracks(in.uv * 5.0)), stain);
@@ -472,7 +598,38 @@ fn still_fragment(
     // One pixel of the outline is blended away, so the ball's edge is clean without multisampling.
     alpha *= 1.0 - smoothstep(1.0 - radii_per_pixel, 1.0, r) * 0.85;
 
-    var output = vec4<f32>(max(color, vec3<f32>(0.0)), alpha);
+    // What the unit does beyond its outline, behind the ball and in front of it.
+    {
+        alpha *= step(r, 1.0);
+        point.anchored = sphere && (signs & STILL_ANCHORED) != 0u;
+        point.load = select(select(0u, 2u, (signs & STILL_GAS) != 0u), 1u, (signs & STILL_CRYSTAL) != 0u);
+        point.progress = -1.0;
+        if (bubble.hull_hit_angle_rad > 0.0) {
+            // It ends at the tick hull_hit_flash, after hull_hit_angle_rad ticks.
+            let left = (f32(bitcast<i32>(u32(bubble.hull_hit_flash) * 1024u - now))) / 1024.0;
+            point.progress = clamp(1.0 - left / bubble.hull_hit_angle_rad, 0.0, 1.0);
+            point.done = clamp(-left / select(16.0, 8.0, sphere), 0.0, 1.0);
+        }
+        if (!sphere) {
+            // A building's recharge of a warp fills its gauge like any work.
+            if (point.progress >= 0.0 && point.done <= 0.0 && point.gauge <= 0.0) {
+                point.gauge = point.progress;
+            }
+            point.progress = -1.0;
+        }
+        point.channel = select(-1.0, still_phase(look.work.z, 0.0), (signs & STILL_CHANNEL) != 0u);
+        var all = still_join(still_front(point, look), still_join(StillColor(color * alpha, alpha), still_behind(point, drawn / ball_radius, look)));
+        if (ball_radius < 1.0) {
+            all = still_join(all, still_shell(point, drawn, full_pixel, look));
+        }
+        alpha = all.alpha;
+        color = all.color / max(alpha, 1e-4);
+        if (alpha <= 0.0) {
+            discard;
+        }
+    }
+
+    var output = vec4<f32>(max(color, vec3<f32>(0.0)), min(alpha, 1.0));
 #ifdef TONEMAP_IN_SHADER
     output = tone_mapping(output, view.color_grading);
 #endif
@@ -486,8 +643,7 @@ fn still_fragment(
     }
 #ifdef BEHIND_TERRAIN
     let resting = center.y + shell.shape.x;
-    let foot = select(resting - bubble.radius, resting, bubble.shape_kind == 1u);
-    if (in.world_position.y < foot) {
+    if (sphere && in.world_position.y < resting - bubble.radius) {
         discard;
     }
     output.a *= mix(BEHIND_TERRAIN_BODY, BEHIND_TERRAIN_MARK, point.line);
@@ -506,7 +662,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let screen_forward = -normalize(view.world_from_view[2].xyz);
 
     // Exact sphere center in world space
-    let sphere_center = in.world_position.xyz - normal * bubble.radius;
+    let reach = still_reach();
+    let sphere_center = in.world_position.xyz - normal * bubble.radius * reach;
     let p_rel = in.world_position.xyz - view.world_position;
     let c_rel = sphere_center - view.world_position;
 
@@ -525,10 +682,10 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     var r2: f32;
     var r: f32;
 
-    if (bubble.shape_kind == 0u) {
-        // Mobile Units: Discard perspective-stretched elliptical ears outside true 1:1 screen-space circle!
+    if (bubble.shape_kind == 0u || still_look() != 0u) {
+        // Mobile units, and buildings in a still look: Discard perspective-stretched elliptical ears outside true 1:1 screen-space circle!
         let screen_r2 = dot(screen_disk, screen_disk);
-        if (screen_r2 > 1.0) {
+        if (screen_r2 > reach * reach) {
             discard;
         }
         disk = screen_disk;
@@ -544,7 +701,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
 
     let look_index = (bubble.feature_flags >> FLAG_LOOK_SHIFT) & FLAG_LOOK_MASK;
     if (look_index != 0u) {
-        return still_fragment(in, still_looks[look_index - 1u], disk, r2, sphere_center, z_c);
+        return still_fragment(in, still_looks[look_index - 1u], disk, sphere_center, z_c);
     }
 
     let disk_dir = select(vec2<f32>(1.0, 0.0), disk / max(length(disk), 0.0001), length(disk) > 0.0001);

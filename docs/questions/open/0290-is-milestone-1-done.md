@@ -27,3 +27,7 @@ version tested (28c26238a) is green.
 
 ## Answer
 
+1. **Yes**, milestone 1 is done — multiplayer branches (Q0282) may land on `main` next.
+2. **Yes**, the difficulty level is right.
+3. **Use the `ramp-file` rule** so armies use the full ramp instead of leaving nearly in single file (2026-12-25).
+

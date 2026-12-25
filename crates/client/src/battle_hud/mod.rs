@@ -42,6 +42,7 @@
 pub mod actions;
 pub mod attack_snapshots;
 pub mod card;
+pub mod card_names;
 pub mod card_panel;
 pub mod catalog;
 pub mod feed;
@@ -58,6 +59,7 @@ pub mod power_rings;
 pub mod queue;
 pub mod result;
 pub mod selection_panel;
+pub mod squares;
 pub mod zone_rings;
 
 use bevy::prelude::*;
@@ -89,6 +91,8 @@ pub struct HudGeometry {
     pub portrait: Option<egui::Rect>,
     /// The first square of the grid of a selection of many.
     pub first_tile: Option<egui::Rect>,
+    /// The last square of that grid that shows a unit.
+    pub last_tile: Option<egui::Rect>,
     /// The room of the selection's words, bars and grid, right of the portrait.
     pub selection_column: Option<egui::Rect>,
     /// The room of the queue, at the foot of the selection's.
@@ -113,7 +117,7 @@ pub struct HudGeometry {
     pub reset: Option<egui::Rect>,
     /// The filled command card positions, in slot order.
     pub card: [Option<egui::Rect>; COMMAND_CARD_SLOTS],
-    /// Stop and Hold.
+    /// The filled fixed entries of the card, in the order of [`card::CommandCard::fixed`].
     pub card_fixed: [Option<egui::Rect>; card::FIXED_SLOTS],
     /// The queue rows, front of the queue first.
     pub queue: [Option<egui::Rect>; queue::QUEUE_ROWS],
@@ -211,6 +215,17 @@ impl Default for HudLayout {
 /// editor and the headless check present no player.
 pub struct BattleHudPlugin;
 
+/// Reads the HUD's letters and the card's short names when the client starts.
+fn read_authored_files(app: &mut App) {
+    app.init_resource::<look::HudFontFiles>()
+        .init_resource::<card_names::CardNames>()
+        .add_systems(
+            Startup,
+            (look::read_hud_fonts, card_names::read_card_names)
+                .run_if(resource_equals(BattleProfile::Player)),
+        );
+}
+
 impl Plugin for BattleHudPlugin {
     fn build(&self, app: &mut App) {
         // Readers take the fog as an `Option`, and its absence is what keeps `Sandbox` unfiltered.
@@ -218,9 +233,9 @@ impl Plugin for BattleHudPlugin {
             app.init_resource::<BattleFog>()
                 .init_resource::<attack_snapshots::AttackSnapshotPool>();
         }
+        read_authored_files(app);
         app.init_resource::<HudGeometry>()
             .init_resource::<HudLayout>()
-            .init_resource::<look::HudFontFiles>()
             .init_resource::<model::HudModel>()
             .init_resource::<feed::BattleFeed>()
             .init_resource::<planned_sites::PlannedSiteMarkers>()
@@ -233,10 +248,6 @@ impl Plugin for BattleHudPlugin {
             .add_systems(
                 Startup,
                 placement::setup_placement_ghost.run_if(resource_equals(BattleProfile::Player)),
-            )
-            .add_systems(
-                Startup,
-                look::read_hud_fonts.run_if(resource_equals(BattleProfile::Player)),
             )
             .init_resource::<result::ResultScreen>()
             .init_resource::<match_notices::MatchNotices>()

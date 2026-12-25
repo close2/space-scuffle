@@ -16,7 +16,6 @@
 //!   nothing. A rewrite reuses every retained buffer.
 //! - [`HudModel::selected_facts`] holds the selection in its order, less any unit not presented.
 
-use std::cmp::Reverse;
 use std::fmt::Write;
 
 use bevy::prelude::*;
@@ -27,10 +26,12 @@ use sim_types::{
     PlayerId, PlayerView, QueuedItem, Tick, UnitMorphView, UnitTypeId,
 };
 
+use super::card_names::CardNames;
 use super::catalog::CommandCatalog;
 use super::feed::BattleFeed;
 use super::held_back::write_held_back;
 use super::idle_workers::IdleWorkers;
+use super::squares::{KindCount, Moment, SelectionTile, Squares};
 use crate::battle_input::command_mode::orders_open;
 use crate::battle_pipeline::clock::SIM_TICK_PERIOD;
 use crate::battle_pipeline::commands::SessionGeneration;
@@ -38,6 +39,8 @@ use crate::battle_pipeline::session::BattleSession;
 use crate::battle_presentation::BattlePresentation;
 use crate::battle_selection::BattleSelection;
 use crate::bubble_shader::FlipbookRegistry;
+use crate::effects::stance::statuses_of;
+use crate::input_policy::InputOwnership;
 use crate::media::ClientMediaStatus;
 
 /// What stands between the parts of [`HudModel::resource_line`], which the bar colours apart.
@@ -99,30 +102,6 @@ pub fn foundation_paused(world: &SimWorld, id: EntityId) -> bool {
     record.is_some_and(|record| {
         !record.raises_itself() && !record.is_worked_on(Tick(world.current_tick))
     })
-}
-
-/// One selected unit's square in the panel's grid.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct SelectionTile {
-    /// The unit.
-    pub id: EntityId,
-    /// Its catalog identity.
-    pub unit_type: UnitTypeId,
-    /// Health as a share of its maximum, from 0.0 to 1.0.
-    pub health: f32,
-    /// Shield as a share of its maximum; `None` for a type with no shield.
-    pub shield: Option<f32>,
-}
-
-/// One selected kind of the grid, with its count as text.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct KindCount {
-    /// The kind.
-    pub unit_type: UnitTypeId,
-    /// How many of it are selected.
-    pub count: usize,
-    /// Cached display text of `count`.
-    pub text: String,
 }
 
 /// The unit the panel leads with, whose video the portrait plays.
@@ -226,6 +205,12 @@ pub struct HudModel {
     /// `2026-12-01-death-spawns-and-hangar-commands` D-10), rewritten only when one of its
     /// numbers changes; empty when the focus has no hangar of the viewer's.
     pub hangar_line: String,
+    /// How much faster than usual the focused structure works while it bears a status that hurries
+    /// it ("50 % faster"), empty otherwise. The snapshot says which statuses a unit bears, but not
+    /// for how long.
+    pub haste_line: String,
+    /// The per cent `haste_line` was written for.
+    shown_haste: u32,
     /// Cached "Energy 75 / 200" line of the focused unit, rewritten only when one of the two
     /// whole numbers changes; empty when the focus shows no energy.
     pub energy_line: String,
@@ -274,11 +259,8 @@ pub struct HudModel {
     selected_types: Vec<(UnitTypeId, Option<EntityId>)>,
     /// The selection, unit by unit.
     facts: Vec<SelectedFact>,
-    /// See [`Self::tiles`].
-    tiles: Vec<SelectionTile>,
-    /// Retained slots, one per kind of `tiles`, of which the first `kind_count` are live.
-    kinds: Vec<KindCount>,
-    kind_count: usize,
+    /// The places of the panel's grid.
+    squares: Squares,
     /// See [`Self::selection_changes`].
     selection_changes: u64,
     /// [`BattleSelection::choices`] as last seen.
@@ -301,17 +283,23 @@ impl HudModel {
         &self.facts
     }
 
-    /// The selected units in the order the panel's grid shows them: kind by kind, the kind that
-    /// costs most first, and within a kind by ID, so a unit keeps its place while it lives.
+    /// The selected units by their place in the panel's grid, `None` where one was lost since the
+    /// places were laid out ([`squares`](super::squares)).
     #[must_use]
-    pub fn tiles(&self) -> &[SelectionTile] {
-        &self.tiles
+    pub fn places(&self) -> &[Option<SelectionTile>] {
+        self.squares.places()
     }
 
-    /// The kinds of [`Self::tiles`], in its order.
+    /// The selected units in the order of [`Self::places`].
+    pub fn tiles(&self) -> impl Iterator<Item = &SelectionTile> + '_ {
+        self.places().iter().flatten()
+    }
+
+    /// The kinds of [`Self::tiles`] by their place in the view by kinds, one that died out with a
+    /// count of 0.
     #[must_use]
     pub fn kinds(&self) -> &[KindCount] {
-        &self.kinds[..self.kind_count]
+        self.squares.kinds()
     }
 
     /// How many times this model has been rewritten: the change detection of what derives from it.
@@ -352,6 +340,7 @@ impl HudModel {
             buffer!("hud.resource_line", self.resource_line),
             buffer!("hud.clock_line", self.clock_line),
             buffer!("hud.hangar_line", self.hangar_line),
+            buffer!("hud.haste_line", self.haste_line),
             buffer!("hud.energy_line", self.energy_line),
             buffer!("hud.health_line", self.health_line),
             buffer!("hud.shield_line", self.shield_line),
@@ -387,8 +376,6 @@ impl HudModel {
             buffer!("hud.groups", self.groups),
             buffer!("hud.selected_types", self.selected_types),
             buffer!("hud.facts", self.facts),
-            buffer!("hud.tiles", self.tiles),
-            buffer!("hud.kinds", self.kinds),
         ]
         .into_iter()
         .chain(self.idle_workers.retained_buffers())
@@ -397,11 +384,7 @@ impl HudModel {
                 .iter()
                 .map(|group| buffer!("hud.groups.label", group.label)),
         )
-        .chain(
-            self.kinds
-                .iter()
-                .map(|kind| buffer!("hud.kinds.text", kind.text)),
-        )
+        .chain(self.squares.retained_buffers())
     }
 
     /// Whether the summary still describes `selection`, as the player last made it: a choice of the
@@ -423,7 +406,8 @@ impl HudModel {
         bubbles: &[BubbleRenderInstance],
     ) {
         if !self.selection_is_current(selection) {
-            self.rebuild_selection(world, selection, bubbles);
+            // A selection the player did not make waits for the refresh to close its gaps.
+            self.rebuild_selection(world, selection, bubbles, true);
             self.refills += 1;
         }
     }
@@ -453,12 +437,14 @@ impl HudModel {
     }
 
     /// Rebuilds the summary of `selection` from `bubbles`, which are sorted by entity ID, and
-    /// each fact's rule M anchoring from `world` (none without a world).
+    /// each fact's rule M anchoring from `world` (none without a world). `pointed` says whether the
+    /// pointer may be on its way to a square of the grid.
     fn rebuild_selection(
         &mut self,
         world: Option<&SimWorld>,
         selection: &BattleSelection,
         bubbles: &[BubbleRenderInstance],
+        pointed: bool,
     ) {
         let same =
             selection.ids() == self.last_selection && selection.inspected() == self.last_inspected;
@@ -486,7 +472,13 @@ impl HudModel {
             })
         }));
         self.rewrite_power_line();
-        self.rebuild_tiles(bubbles);
+        let moment = Moment {
+            choice: self.seen_choices,
+            tick: world.map_or(self.view.tick.0, |world| world.current_tick),
+            pointed,
+        };
+        self.squares
+            .refresh(&self.facts, &self.catalog, bubbles, moment);
         self.selected_types.clear();
         let view = &self.view;
         self.selected_types.extend(
@@ -529,46 +521,6 @@ impl HudModel {
             }
             self.group_count += 1;
             start += run;
-        }
-    }
-
-    /// Rebuilds the grid from the facts, whose units `bubbles` presents.
-    fn rebuild_tiles(&mut self, bubbles: &[BubbleRenderInstance]) {
-        let catalog = &self.catalog;
-        self.tiles.clear();
-        self.tiles.extend(self.facts.iter().filter_map(|fact| {
-            let bubble = bubble_of(bubbles, fact.id)?;
-            let shielded = catalog
-                .archetype(fact.unit_type)
-                .is_some_and(|archetype| archetype.shielded);
-            Some(SelectionTile {
-                id: fact.id,
-                unit_type: fact.unit_type,
-                health: bubble.hp_ratio,
-                shield: shielded.then_some(bubble.shield_ratio),
-            })
-        }));
-        let worth = |tile: &SelectionTile| {
-            catalog
-                .archetype(tile.unit_type)
-                .map_or(0, |archetype| archetype.worth)
-        };
-        self.tiles
-            .sort_unstable_by_key(|tile| (Reverse(worth(tile)), tile.unit_type, tile.id));
-        self.kind_count = 0;
-        let same_kind = |one: &SelectionTile, next: &SelectionTile| one.unit_type == next.unit_type;
-        for run in self.tiles.chunk_by(same_kind) {
-            if self.kind_count == self.kinds.len() {
-                self.kinds.push(KindCount::default());
-            }
-            let kind = &mut self.kinds[self.kind_count];
-            self.kind_count += 1;
-            kind.unit_type = run[0].unit_type;
-            if kind.count != run.len() {
-                kind.count = run.len();
-                kind.text.clear();
-                let _ = write!(kind.text, "{}", kind.count);
-            }
         }
     }
 
@@ -617,9 +569,10 @@ impl HudModel {
             (None, [id]) => Some((*id, false)),
             (None, _) => None,
         };
+        let first = self.tiles().next().map(|tile| tile.id);
         self.lead = subject
             .map(|(id, _)| id)
-            .or(self.tiles.first().map(|tile| tile.id))
+            .or(first)
             .and_then(|id| bubble_of(bubbles, id))
             .map(|bubble| SelectionLead {
                 id: bubble.entity_id,
@@ -833,6 +786,38 @@ impl HudModel {
         }
     }
 
+    /// Rewrites `haste_line` when the production rate of the statuses the leading unit bears
+    /// (`statuses`, the frame's list) changed.
+    fn rewrite_haste_line(
+        &mut self,
+        spells: &sim_core::catalog::SpellCatalog,
+        statuses: &[sim_types::StatusView],
+    ) {
+        let borne = self
+            .focus
+            .and(self.lead)
+            .map_or(&[][..], |lead| statuses_of(statuses, lead.id));
+        let rate = borne
+            .iter()
+            .filter_map(|view| spells.status(view.status))
+            .fold(1.0_f32, |rate, status| {
+                rate * status.spec.production_rate_factor.to_f32()
+            });
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "a rate is a small number, and a negative share saturates to none"
+        )]
+        let haste = ((rate - 1.0) * 100.0).round() as u32;
+        if haste != self.shown_haste {
+            self.shown_haste = haste;
+            self.haste_line.clear();
+            if haste > 0 {
+                let _ = write!(self.haste_line, "{haste} % faster");
+            }
+        }
+    }
+
     /// Rewrites `hangar_line` when the focused hangar or one of its numbers changed (plan
     /// `2026-12-01-death-spawns-and-hangar-commands` D-10): "<member>s: 6 docked, 2 out, building
     /// 1 (40 %) · auto-build on". The member is named by the catalog.
@@ -991,7 +976,10 @@ pub(crate) fn write_clock(line: &mut String, seconds: u64) {
 }
 
 /// Finds `id` in `bubbles`, which the simulation publishes sorted by entity ID.
-fn bubble_of(bubbles: &[BubbleRenderInstance], id: EntityId) -> Option<&BubbleRenderInstance> {
+pub(super) fn bubble_of(
+    bubbles: &[BubbleRenderInstance],
+    id: EntityId,
+) -> Option<&BubbleRenderInstance> {
     bubbles
         .binary_search_by_key(&id, |bubble| bubble.entity_id)
         .ok()
@@ -1013,9 +1001,9 @@ fn bubble_of(bubbles: &[BubbleRenderInstance], id: EntityId) -> Option<&BubbleRe
 pub fn refresh_hud_model(
     session: Res<'_, BattleSession>,
     presentation: Res<'_, BattlePresentation>,
-    selection: Res<'_, BattleSelection>,
+    (selection, ownership): (Res<'_, BattleSelection>, Res<'_, InputOwnership>),
     registry: Res<'_, FlipbookRegistry>,
-    media: Res<'_, ClientMediaStatus>,
+    (media, names): (Res<'_, ClientMediaStatus>, Option<Res<'_, CardNames>>),
     mut model: ResMut<'_, HudModel>,
     mut feed: ResMut<'_, BattleFeed>,
 ) {
@@ -1040,6 +1028,11 @@ pub fn refresh_hud_model(
         model
             .catalog
             .label_placeholders(|unit_type| media.placeholder_line(unit_type).map(str::to_owned));
+        if let Some(names) = names {
+            model
+                .catalog
+                .shorten(&names, &world.catalog, &world.upgrade_catalog);
+        }
         feed.clear();
     }
     model.viewer = presentation.controlled;
@@ -1073,7 +1066,7 @@ pub fn refresh_hud_model(
         model.idle_workers.refresh(world, viewer, &model.catalog);
     }
     if tick_changed || !model.selection_is_current(&selection) {
-        model.rebuild_selection(Some(world), &selection, bubbles);
+        model.rebuild_selection(Some(world), &selection, bubbles, !ownership.pointer);
         model.refills += 1;
     }
 }
@@ -1098,6 +1091,10 @@ pub fn refresh_hud_focus(
             &selection,
             &session.frames.presented().bubbles,
         );
+        if let Some(world) = session.world() {
+            let statuses = session.frames.presented_statuses();
+            model.rewrite_haste_line(world.catalog.spells(), statuses);
+        }
     } else {
         model.focus = None;
         model.lead = None;
@@ -1105,8 +1102,11 @@ pub fn refresh_hud_focus(
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used)]
 mod tests {
-    use super::{seconds_up, unit_morph_progress, FocusedUnit, HudModel, MorphFocus};
+    use super::{
+        seconds_up, unit_morph_progress, FocusedUnit, HudModel, MorphFocus, SelectionLead,
+    };
     use sim_types::{EntityId, LarvaSpawnerView, Supply, UnitMorphView, UnitTypeId};
 
     fn focused(morph: Option<MorphFocus>, larva: Option<LarvaSpawnerView>) -> FocusedUnit {
@@ -1123,6 +1123,35 @@ mod tests {
             prep: None,
             unpowered: false,
         }
+    }
+
+    /// Only a status that hurries production is told, and only of the unit in focus.
+    #[test]
+    fn the_focused_structure_says_how_much_faster_a_status_makes_it_work() {
+        let catalogs = sim_fixtures::shipped_catalogs();
+        let spells = catalogs.units.spells();
+        let id = |name| spells.status_id(name).expect("invariant: a shipped status");
+        let lead = |id| SelectionLead {
+            id,
+            unit_type: UnitTypeId(1),
+            owner: sim_types::PlayerId(0),
+        };
+        let borne = |entity, status| sim_types::StatusView { entity, status };
+        let (hurried, other) = (EntityId(4), EntityId(7));
+        let statuses = [
+            borne(hurried, id("time_surge")),
+            borne(other, id("shadow_stride_attack_delay")),
+        ];
+        let mut model = HudModel {
+            focus: Some(focused(None, None)),
+            lead: Some(lead(hurried)),
+            ..HudModel::default()
+        };
+        model.rewrite_haste_line(spells, &statuses);
+        assert_eq!(model.haste_line, "50 % faster");
+        model.lead = Some(lead(other));
+        model.rewrite_haste_line(spells, &statuses);
+        assert_eq!(model.haste_line, "");
     }
 
     fn spawner(larva: u8, injects: u8, inject_remaining_ticks: u32) -> LarvaSpawnerView {

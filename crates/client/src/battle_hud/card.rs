@@ -82,15 +82,16 @@
 //! either click. The hangar's build entry switches automatic builds by a right click (D-9). An
 //! autocast that is on is drawn with the accent stroke and "(auto)" after its caption; the
 //! state shown is on only when every selected unit declaring it has it on, and a click sends the
-//! opposite to the whole selection. A locked entry issues nothing by either button. A toggle
+//! opposite to the whole selection. A locked entry issues nothing by either button and shows no
+//! autocast. A toggle
 //! (an autocast whose catalog entry names two captions, 5.0.14 `CAbilBehavior` `Flags Toggle`:
 //! Enable Building Attack; Amendment 1, D-A7) gets one entry captioned with the action it takes,
 //! switched by its left click alone, without the stroke or "(auto)".
 //!
-//! A selection holding production structures ends its root list with one rally entry per rally
-//! slot of their abilities, named by data, each arming [`CommandMode::Rally`] (plan
-//! `2026-11-25-rallies` D-8). Like every entry they take their position's key (S-rally-keys,
-//! Q0115).
+//! A selection holding structures with a rally shows one entry per rally slot of their abilities,
+//! named by data, each arming [`CommandMode::Rally`] (plan `2026-11-25-rallies` D-8). They stand
+//! outside the list too, beside Stop and Hold on every page, each on its own of [`RALLY_KEYS`], so
+//! a rally keeps its key and its button whatever the structure makes or morphs into.
 //!
 //! # Invariants
 //! - Pure: [`derive_card`] depends only on its arguments, and no Bevy type but [`Resource`] is here.
@@ -121,7 +122,7 @@ use crate::input_bindings::{
     BUILD_KEY, BUILD_KEY_LABEL, CANCEL_BUILD_KEY, CANCEL_BUILD_KEY_LABEL, CANCEL_CHANNEL_KEY,
     CANCEL_CHANNEL_KEY_LABEL, CANCEL_MORPH_KEY, CANCEL_MORPH_KEY_LABEL, COMMAND_CARD_KEYS,
     COMMAND_CARD_KEY_LABELS, COMMAND_CARD_SLOTS, HOLD_POSITION_KEY, HOLD_POSITION_KEY_LABEL,
-    STOP_KEY, STOP_KEY_LABEL,
+    RALLY_KEYS, RALLY_KEY_LABELS, STOP_KEY, STOP_KEY_LABEL,
 };
 
 /// Entries on a page that needs [`More`](CardAction::NextPage) or [`Back`](CardAction::Back).
@@ -133,9 +134,12 @@ const MORE_POSITION: usize = PAGED_ENTRIES;
 /// Position of the entry that goes back, on every paged card.
 const BACK_POSITION: usize = PAGED_ENTRIES + 1;
 
-/// Number of fixed entries: Stop, Hold, Build, and the Cancel of a foundation, of a morph and of a
-/// channel.
-pub const FIXED_SLOTS: usize = 6;
+/// Number of fixed entries: Stop, Hold, Build, the Cancel of a foundation, of a morph and of a
+/// channel, and the rally slots.
+pub const FIXED_SLOTS: usize = RALLY_ENTRY + RALLY_KEYS.len();
+
+/// The first rally slot's place among the fixed entries; the others follow.
+pub(super) const RALLY_ENTRY: usize = 6;
 
 /// Tooltip of an identity whose media cannot be presented.
 pub const NO_MEDIA_TEXT: &str = "No approved media";
@@ -455,7 +459,7 @@ pub struct CardSlot {
     /// switch). A locked slot issues it no more than its primary action.
     pub secondary: Option<CardAction>,
     /// The autocast state the slot shows, if it carries a switch: on when every selected unit
-    /// declaring it has it on.
+    /// declaring it has it on and the entry is not locked.
     pub autocast: Option<bool>,
 }
 
@@ -464,9 +468,10 @@ pub struct CardSlot {
 pub struct SlotText {
     /// Key and name, as drawn on the button.
     pub caption: String,
-    /// `caption` without the verb of a morph, for a button too small for both. Empty for any
-    /// other slot.
-    pub short_caption: String,
+    /// The name alone, without its key and verb, as drawn on the button.
+    pub name: String,
+    /// The authored short name, for a button too narrow for `name`. Empty where there is none.
+    pub short_name: String,
     /// The reason it is locked, otherwise its price. Empty when it has neither.
     pub tooltip: String,
     /// The price in minerals, as drawn on the button. Empty without a price.
@@ -481,7 +486,8 @@ pub struct CommandCard {
     /// The fifteen positions, in the reading order of
     /// [`COMMAND_CARD_KEYS`](crate::input_bindings::COMMAND_CARD_KEYS).
     pub slots: [Option<CardSlot>; COMMAND_CARD_SLOTS],
-    /// Stop, Hold, Build and the three Cancels, in this order, each on its own key on every page.
+    /// Stop, Hold, Build, the three Cancels and the rally slots, in this order, each on its own key
+    /// on every page.
     pub fixed: [Option<CardSlot>; FIXED_SLOTS],
     /// The list on show.
     pub page: CardPage,
@@ -1541,7 +1547,7 @@ fn unloads_targeted(model: &HudModel, fact: &SelectedFact, targeted: bool) -> bo
 /// holding such a carrier, a garrison's own entries, Load for a smart-loading structure carrier
 /// (a garrison or a shared hold's exit), and Unload All, a direct order, while one holds
 /// passengers. They come
-/// last, after the rally entries, so the train, morph and rally entries keep their positions
+/// last, after the places of the rally entries, so the train and morph entries keep their positions
 /// (stop rule S-A8); 5.0.14's row 2 has no counterpart in a card filled in order.
 fn structure_carrier_entries(
     model: &HudModel,
@@ -1941,34 +1947,48 @@ fn morph_entry(
     }
 }
 
-/// Calls `emit` with one rally entry per slot index of the selected structures' rally
-/// abilities, foundations among them (5.0.14 rallies a building under construction) (plan `2026-11-25-rallies` D-8), after every other root entry, so the entries take
-/// the positions, and so the keys, that follow (S-rally-keys: Q0115 (a), sanctioned in Q0052).
-/// Each entry is named by the first selected structure that has the slot, and arms
-/// [`CommandMode::Rally`].
-fn rally_entries(model: &HudModel, facts: &[SelectedFact], mut emit: impl FnMut(Place)) {
-    let slots = facts
+/// How many rally slots the selected structures have, foundations among them (5.0.14 rallies a
+/// building under construction).
+fn rally_slots(model: &HudModel, facts: &[SelectedFact]) -> usize {
+    facts
         .iter()
         .filter_map(|fact| model.catalog.archetype(fact.unit_type))
         .map(|archetype| archetype.rally_labels.len())
         .max()
-        .unwrap_or(0);
-    for slot in (0..slots).filter_map(|slot| u8::try_from(slot).ok()) {
-        let named = facts.iter().find(|fact| {
-            model
-                .catalog
-                .archetype(fact.unit_type)
-                .is_some_and(|archetype| archetype.rally_labels.len() > usize::from(slot))
+        .unwrap_or(0)
+}
+
+/// The entry of rally slot `slot`, if a selected structure has it: named by the first that does,
+/// and arming [`CommandMode::Rally`] (plan `2026-11-25-rallies` D-8).
+fn rally_entry(model: &HudModel, facts: &[SelectedFact], slot: u8) -> Option<CardEntry> {
+    let named = facts.iter().find(|fact| {
+        model
+            .catalog
+            .archetype(fact.unit_type)
+            .is_some_and(|archetype| archetype.rally_labels.len() > usize::from(slot))
+    })?;
+    Some(CardEntry::free(
+        CardAction::Mode(CommandMode::Rally { slot }),
+        CardLabel::Rally {
+            structure: named.unit_type,
+            slot,
+        },
+    ))
+}
+
+/// Calls `emit` with a place per rally slot of the selected structures, after every other root
+/// entry but a carrier's. The slots with a key of their own ([`RALLY_KEYS`]) are fixed entries and
+/// leave these places empty: the entries behind them, and a hall's second page, keep the keys they
+/// had when the rally stood in the list.
+fn rally_entries(model: &HudModel, facts: &[SelectedFact], mut emit: impl FnMut(Place)) {
+    for index in 0..rally_slots(model, facts) {
+        let Ok(slot) = u8::try_from(index) else {
+            return;
+        };
+        emit(Place {
+            entry: rally_entry(model, facts, slot).filter(|_| index >= RALLY_KEYS.len()),
+            ..PlaceId::Rally(slot).empty()
         });
-        if let Some(fact) = named {
-            emit(PlaceId::Rally(slot).with(CardEntry::free(
-                CardAction::Mode(CommandMode::Rally { slot }),
-                CardLabel::Rally {
-                    structure: fact.unit_type,
-                    slot,
-                },
-            )));
-        }
     }
 }
 
@@ -1988,7 +2008,7 @@ fn build_entries(model: &HudModel, facts: &[SelectedFact], mut emit: impl FnMut(
     }
 }
 
-fn key_caption(key: KeyCode) -> &'static str {
+pub(super) fn key_caption(key: KeyCode) -> &'static str {
     match key {
         STOP_KEY => STOP_KEY_LABEL,
         BUILD_KEY => BUILD_KEY_LABEL,
@@ -1998,8 +2018,10 @@ fn key_caption(key: KeyCode) -> &'static str {
         CANCEL_CHANNEL_KEY => CANCEL_CHANNEL_KEY_LABEL,
         _ => COMMAND_CARD_KEYS
             .iter()
-            .position(|candidate| *candidate == key)
-            .map_or("", |position| COMMAND_CARD_KEY_LABELS[position]),
+            .zip(COMMAND_CARD_KEY_LABELS)
+            .chain(RALLY_KEYS.iter().zip(RALLY_KEY_LABELS))
+            .find(|(candidate, _)| **candidate == key)
+            .map_or("", |(_, label)| label),
     }
 }
 
@@ -2063,6 +2085,19 @@ fn label_text(label: CardLabel, model: &HudModel) -> &str {
         CardLabel::More => "More",
         CardLabel::Back => "Back",
     }
+}
+
+/// The authored short name of what `label` makes or researches, if it has one.
+fn short_label(label: CardLabel, model: &HudModel) -> &str {
+    if let CardLabel::Upgrade(upgrade) = label {
+        return model
+            .catalog
+            .upgrade(upgrade)
+            .map_or("", |upgrade| upgrade.short.as_str());
+    }
+    product_of(label)
+        .and_then(|unit_type| model.catalog.archetype(unit_type))
+        .map_or("", |archetype| archetype.short.as_str())
 }
 
 fn write_lock(tooltip: &mut String, lock: CardLock, model: &HudModel) {
@@ -2137,7 +2172,8 @@ fn write_spend(tooltip: &mut String, spend: AbilitySpend, lock: Option<CardLock>
 /// Rewrites `text` for `slot`.
 fn write_text(text: &mut SlotText, slot: &CardSlot, model: &HudModel) {
     text.caption.clear();
-    text.short_caption.clear();
+    text.name.clear();
+    text.short_name.clear();
     text.tooltip.clear();
     text.minerals.clear();
     text.gas.clear();
@@ -2160,13 +2196,15 @@ fn write_text(text: &mut SlotText, slot: &CardSlot, model: &HudModel) {
         key_caption(slot.key),
         label_text(slot.label, model)
     );
-    if let CardLabel::Morph(target) = slot.label {
-        let (key, name) = (key_caption(slot.key), model.catalog.label(target));
-        let _ = write!(text.short_caption, "{key}  {name}");
-    }
+    text.name.push_str(label_text(slot.label, model));
+    text.short_name.push_str(short_label(slot.label, model));
     if let CardLabel::Hatch { count, .. } = slot.label {
         if count > 1 {
             let _ = write!(text.caption, " ×{count}");
+            let _ = write!(text.name, " ×{count}");
+            if !text.short_name.is_empty() {
+                let _ = write!(text.short_name, " ×{count}");
+            }
         }
     }
     // The hangar's build entry shows its switch by the stroke alone: its own "Auto-build" entry
@@ -2237,7 +2275,8 @@ fn filled(entry: CardEntry, key: KeyCode) -> CardSlot {
         price: entry.price,
         spend: entry.spend,
         secondary: entry.secondary,
-        autocast: entry.autocast,
+        // What is locked runs no more by itself than by a click.
+        autocast: entry.autocast.map(|on| on && entry.lock.is_none()),
     }
 }
 
@@ -2345,7 +2384,8 @@ pub fn derive_card(model: &HudModel, facts: &[SelectedFact], card: &mut CommandC
     derive_fixed(model, facts, card);
 }
 
-/// The fixed entries: Build while a selected unit [`raises`], the three Cancels ([`cancels`]), and
+/// The fixed entries: Build while a selected unit [`raises`], the three Cancels ([`cancels`]), the
+/// rally slots ([`rally_entry`]), and
 /// Stop and Hold, each shown when a completed selected unit's settled stance accepts it (plan
 /// `2026-11-23-anchored-commands` D-4). A slot whose order no selected unit takes stays empty:
 /// the unit does not have the command, so it is hidden rather than locked. A unit rule M anchors
@@ -2400,6 +2440,11 @@ fn derive_fixed(model: &HudModel, facts: &[SelectedFact], card: &mut CommandCard
     {
         let slot = shown.then(|| filled(CardEntry::free(action, label), key));
         store(position, text, slot, model);
+    }
+    let places = card.fixed.iter_mut().zip(&mut card.fixed_text);
+    for ((slot, key), (position, text)) in (0_u8..).zip(RALLY_KEYS).zip(places.skip(RALLY_ENTRY)) {
+        let entry = rally_entry(model, facts, slot).map(|entry| filled(entry, key));
+        store(position, text, entry, model);
     }
 }
 
@@ -2595,7 +2640,7 @@ mod tests {
         card
     }
 
-    /// The labels of the list in key order, then those of the Cancels.
+    /// The labels of the list in key order, then those of the Cancels and the rally slots.
     fn labels(card: &CommandCard) -> Vec<CardLabel> {
         let cancels = card.fixed.iter().skip(3);
         let shown = card.slots.iter().chain(cancels).flatten();
@@ -2608,13 +2653,11 @@ mod tests {
         slots.position(|slot| slot.as_ref().is_some_and(|slot| wanted(&slot.label)))
     }
 
-    /// `labels` without a trailing Load All: the command hall analogue's last entry (plan
-    /// `2026-12-07-transport-unload-cadence` Amendment 1, D-A11), after its rally.
-    fn labels_before_load_all(card: &CommandCard) -> Vec<CardLabel> {
+    /// `labels` without the Load All of the command hall analogue (plan
+    /// `2026-12-07-transport-unload-cadence` Amendment 1, D-A11).
+    fn labels_without_load_all(card: &CommandCard) -> Vec<CardLabel> {
         let mut shown = labels(card);
-        if shown.last() == Some(&CardLabel::LoadAll) {
-            shown.pop();
-        }
+        shown.retain(|label| *label != CardLabel::LoadAll);
         shown
     }
 
@@ -2725,6 +2768,90 @@ mod tests {
         Ok(())
     }
 
+    /// Playtest 9, F4: the rally took its position's key, so it was T on a hall, R on the hall it
+    /// morphs into, and there T loaded workers and R had started another morph.
+    #[test]
+    fn a_rally_has_one_key_and_place_on_every_structure_and_no_card_has_a_key_twice() -> TestResult
+    {
+        let catalog = flat_world()?.catalog.clone();
+        let mut factions = std::collections::BTreeSet::new();
+        for archetype in catalog.archetypes() {
+            let mut world = flat_world()?;
+            let mate = type_where(&world, |a| {
+                a.faction == archetype.faction && a.capabilities.builder.is_some()
+            });
+            let id = if !is_dome(archetype) {
+                world.spawn_unit(archetype.unit_type_id, ME, SimVec2::from_i32(30, 30))?
+            } else if archetype.capabilities.is_gas_extractor {
+                continue;
+            } else {
+                world.spawn_structure(archetype.unit_type_id, ME, 30, 30)?
+            };
+            let mut selections = vec![vec![id]];
+            if let Ok(mate) = mate {
+                let mate = world.spawn_unit(mate, ME, SimVec2::from_i32(60, 60))?;
+                selections.push(if id < mate {
+                    vec![id, mate]
+                } else {
+                    vec![mate, id]
+                });
+            }
+            for selection in selections {
+                let card = card_for(&world, &selection);
+                let shown = || card.slots.iter().chain(&card.fixed).flatten();
+                let keys: Vec<_> = shown().map(|slot| slot.key).collect();
+                for (index, key) in keys.iter().enumerate() {
+                    assert!(
+                        !keys[index + 1..].contains(key),
+                        "{}: {key:?} twice",
+                        archetype.slug
+                    );
+                }
+                let slots = archetype
+                    .rally
+                    .as_ref()
+                    .map_or(0, |rally| rally.slots.len());
+                for (slot, rally_key) in RALLY_KEYS.into_iter().enumerate().take(slots) {
+                    let action = CardAction::Mode(CommandMode::Rally {
+                        slot: u8::try_from(slot)?,
+                    });
+                    let entries: Vec<_> = shown().filter(|slot| slot.action == action).collect();
+                    assert_eq!(entries.len(), 1, "{}", archetype.slug);
+                    assert_eq!(entries[0].key, rally_key, "{}", archetype.slug);
+                    assert!(entries[0].enabled);
+                }
+                if slots > 0 && selection.len() == 1 {
+                    factions.insert(archetype.faction);
+                    let shown = std::array::from_fn(|entry| card.fixed[entry].is_some());
+                    let (columns, _) = super::super::card_panel::fixed_columns(shown);
+                    assert_eq!(columns[RALLY_ENTRY], 2, "{}", archetype.slug);
+                }
+            }
+        }
+        assert_eq!(factions.len(), 4, "every faction rallies");
+        Ok(())
+    }
+
+    /// What stood behind the rally in the list keeps its key, although the rally left the list.
+    #[test]
+    fn the_load_of_a_hall_keeps_the_key_it_had_behind_the_rally() -> TestResult {
+        let mut world = flat_world()?;
+        let commands = model_of(&world, &[]).catalog;
+        let hall = type_where(&world, |a| {
+            let entry = commands.archetype(a.unit_type_id);
+            a.rally.is_some() && entry.is_some_and(|entry| entry.load_all)
+        })?;
+        let hall = world.spawn_structure(hall, ME, 30, 30)?;
+        let card = card_for(&world, &[hall]);
+        let load = place_of(&card, |label| *label == CardLabel::LoadAll).ok_or("no load")?;
+        assert_eq!(card.slots[load].as_ref().ok_or("slot")?.key, KeyCode::KeyY);
+        assert!(
+            card.slots[load - 1].is_none(),
+            "the rally's old place is empty"
+        );
+        Ok(())
+    }
+
     #[test]
     fn a_position_keeps_its_key_whatever_fills_it() -> TestResult {
         let mut world = flat_world()?;
@@ -2739,7 +2866,7 @@ mod tests {
     }
 
     #[test]
-    fn a_structure_shows_what_it_trains_and_no_fixed_entries() -> TestResult {
+    fn a_structure_shows_what_it_trains_and_its_rally() -> TestResult {
         let mut world = flat_world()?;
         let structure = factory(&mut world, 30)?;
         let card = card_for(&world, &[structure]);
@@ -2759,7 +2886,8 @@ mod tests {
             .filter(|slot| matches!(slot.action, CardAction::Train(_)))
             .count();
         assert_eq!(trains, trained);
-        assert!(card.fixed.iter().all(Option::is_none));
+        let fixed: Vec<_> = card.fixed.iter().flatten().map(|slot| slot.key).collect();
+        assert_eq!(fixed, [RALLY_KEYS[0]]);
         Ok(())
     }
 
@@ -2790,7 +2918,7 @@ mod tests {
         assert!(
             matches!(
                 shown[..],
-                [CardLabel::Rally { slot: 0, .. }, CardLabel::CancelBuild]
+                [CardLabel::CancelBuild, CardLabel::Rally { slot: 0, .. }]
             ),
             "{shown:?}"
         );
@@ -2800,9 +2928,7 @@ mod tests {
                 .action,
             CardAction::Order(UnitOrder::CancelConstruction)
         );
-        let is_rally = |label: &CardLabel| matches!(label, CardLabel::Rally { slot: 0, .. });
-        let place = place_of(&card, is_rally).ok_or("no rally")?;
-        let rally = card.slots[place].as_ref().ok_or("slot")?;
+        let rally = card.fixed[RALLY_ENTRY].as_ref().ok_or("no rally")?;
         assert_eq!(
             rally.action,
             CardAction::Mode(CommandMode::Rally { slot: 0 })
@@ -2811,8 +2937,8 @@ mod tests {
 
         let finished = world.spawn_structure(unit_type, ME, 10, 10)?;
         assert_eq!(
-            place_of(&card_for(&world, &[finished]), is_rally),
-            Some(place),
+            card_for(&world, &[finished]).fixed[RALLY_ENTRY].as_ref(),
+            Some(rally),
             "the rally has its key before the structure is finished"
         );
         let mixed = labels(&card_for(&world, &[structure, finished]));
@@ -2899,7 +3025,7 @@ mod tests {
         let other = worker(&mut world)?;
         let structure = factory(&mut world, 30)?;
         let card = card_for(&world, &[unit, other, structure]);
-        let shown = labels_before_load_all(&card);
+        let shown = labels_without_load_all(&card);
         // The workers' one Repair entry, not repeated (plan `2026-12-16-heal-and-repair` D-10).
         assert!(
             matches!(shown[..2], [CardLabel::Attack, CardLabel::Cast(_)]),
@@ -3121,7 +3247,7 @@ mod tests {
             .ok_or("a carrier")?;
         let bunker = world.spawn_structure(kind, ME, 30, 30)?;
         let tail = |card: &CommandCard, count: usize| {
-            let shown = labels(card);
+            let shown: Vec<_> = card.slots.iter().flatten().map(|slot| slot.label).collect();
             shown[shown.len().saturating_sub(count)..].to_vec()
         };
         let empty = card_for(&world, &[bunker]);
@@ -3186,14 +3312,17 @@ mod tests {
 
     /// Plan `2026-12-07-transport-unload-cadence` Amendment 1, C-A1, S-A8: a command hall shows
     /// Load as a direct `LoadAll`, and, while it holds passengers, Unload as a direct
-    /// `UnloadAll` (no mode), both after its rally, so its train entries keep their positions; a
+    /// `UnloadAll` (no mode), both last, so its train entries keep their positions; a
     /// unit carrier keeps the targeted mode (above).
     #[test]
     fn a_command_hall_offers_load_all_and_a_direct_unload_all() -> TestResult {
         let mut world = flat_world()?;
         let hall = factory(&mut world, 30)?;
         let card = card_for(&world, &[hall]);
-        let empty = labels(&card);
+        let listed = |card: &CommandCard| -> Vec<CardLabel> {
+            card.slots.iter().flatten().map(|slot| slot.label).collect()
+        };
+        let empty = listed(&card);
         assert_eq!(empty.last(), Some(&CardLabel::LoadAll), "{empty:?}");
         let load = slot_with(&card, CardLabel::LoadAll).ok_or("a Load entry")?;
         assert_eq!(load.action, CardAction::Order(UnitOrder::LoadAll));
@@ -3209,7 +3338,7 @@ mod tests {
             .slots_used = 2;
         let mut loaded = CommandCard::default();
         derive_card(&model, &[fact(&world, hall)], &mut loaded);
-        let shown = labels(&loaded);
+        let shown = listed(&loaded);
         assert_eq!(
             shown[..empty.len()],
             empty[..],
@@ -5124,7 +5253,7 @@ mod tests {
         let morphs = morphs_of(&world, source)?;
         assert_ne!(morphs.len(), 0);
         let card = card_for(&world, &[source]);
-        let shown = labels_before_load_all(&card);
+        let shown = labels_without_load_all(&card);
         let first = shown
             .iter()
             .position(|label| matches!(label, CardLabel::Morph(_)))
@@ -5154,8 +5283,7 @@ mod tests {
                 caption.ends_with(&format!("Morph into {}", model.catalog.label(*target))),
                 "{caption}"
             );
-            let short = caption.replacen("Morph into ", "", 1);
-            assert_eq!(card.text[position].short_caption, short);
+            assert_eq!(card.text[position].name, model.catalog.label(*target));
         }
         // With every required structure standing, every morph entry is enabled.
         for (index, (_, _, required)) in morphs.iter().enumerate() {
@@ -5780,6 +5908,12 @@ mod tests {
             !entry.enabled,
             "a locked entry issues nothing by either button"
         );
+        assert_eq!(entry.autocast, Some(false), "nor does it look switched on");
+        let text = card.text.iter().zip(&card.slots);
+        let mut captions = text
+            .filter(|(_, slot)| slot.is_some())
+            .map(|(text, _)| text);
+        assert!(captions.all(|text| !text.caption.ends_with(AUTOCAST_SUFFIX)));
         research_unlocks(&mut world, dasher)?;
         order(&mut world, Vec::new());
         let card = card_for(&world, &[unit]);
@@ -6423,7 +6557,7 @@ mod tests {
             let first = world.spawn_structure(hall, ME, 10, 10)?;
             let second = world.spawn_structure(hall, ME, 30, 10)?;
             let before = keyed_entries(&world, &[first, second]);
-            assert!(before.len() > COMMAND_CARD_SLOTS, "a full card: {before:?}");
+            assert!(before.len() > PAGED_ENTRIES, "a full card: {before:?}");
 
             let raised = world.spawn_structure(hall, ME, 50, 10)?;
             let entity = world.entities.get_mut(&raised).ok_or("absent")?;

@@ -72,6 +72,7 @@ pub(super) fn submission_reason(error: &SubmissionError) -> &'static str {
         SubmissionError::InvalidStructure(_) => "this structure is unavailable",
         SubmissionError::SiteRefused(refusal) => site_reason(*refusal),
         SubmissionError::NoCastTarget => "there is no unit there to cast on",
+        SubmissionError::NoCastStructure => "there is no building there to cast on",
         SubmissionError::CastRefused => "no selected unit can cast that there",
         SubmissionError::Undeliverable(_) => "it could not be sent to the other player",
         SubmissionError::AlreadyWhole => "already at full health",

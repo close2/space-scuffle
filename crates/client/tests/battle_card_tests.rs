@@ -46,7 +46,8 @@ use client::battle_input::command_mode::{placement_cell, CommandMode};
 use client::battle_pipeline::session::BattleSession;
 use client::input_bindings::{
     ALERT_JUMP_KEY, BUILD_KEY, CANCEL_BUILD_KEY, CANCEL_KEY, CANCEL_MORPH_KEY, COMMAND_CARD_KEYS,
-    COMMAND_CARD_SLOTS, CONTROL_MODIFIERS, HOLD_POSITION_KEY, SHIFT_MODIFIERS, STOP_KEY,
+    COMMAND_CARD_SLOTS, CONTROL_MODIFIERS, HOLD_POSITION_KEY, RALLY_KEYS, SHIFT_MODIFIERS,
+    STOP_KEY,
 };
 use client::minimap::alerts::{AlertKind, AlertLog};
 use client::runtime_battle::SKIRMISH_SCENARIO;
@@ -1040,11 +1041,7 @@ fn a_unit_built_after_a_rally_onto_a_soldier_joins_the_fight_there() {
     harness.look_at_unit(structure);
     harness.select(structure);
     harness.step(1);
-    let rally = position_of(&harness, |action| {
-        matches!(action, CardAction::Mode(CommandMode::Rally { .. }))
-    })
-    .expect("a rally entry");
-    harness.tap_key(key_at(&harness, rally));
+    harness.tap_key(RALLY_KEYS[0]);
     assert!(matches!(mode(&harness), CommandMode::Rally { .. }));
     let at = harness.unit_on_screen(standing);
     harness.click(MouseButton::Left, at);
@@ -2294,10 +2291,10 @@ fn a_hidden_enemy_structure_does_not_turn_the_preview_red() {
     assert_ghost_is(&mut harness, false);
 }
 
-/// The positions of the card's rally entries and their slots, in position order.
+/// The fixed positions of the card's rally entries and their slots, in position order.
 fn rally_entries(harness: &Harness) -> Vec<(usize, u8)> {
     card(harness)
-        .slots
+        .fixed
         .iter()
         .enumerate()
         .filter_map(|(position, slot)| match slot.as_ref()?.action {
@@ -2308,7 +2305,7 @@ fn rally_entries(harness: &Harness) -> Vec<(usize, u8)> {
 }
 
 /// Plan `2026-11-25-rallies` D-8 (B-164, B-214): the card shows one rally entry per rally slot of
-/// the selected structures, named by data and on positional keys. A one-slot producer shows one;
+/// the selected structures, named by data, each on a key of its own. A one-slot producer shows one;
 /// a structure with a worker slot shows two, named by its slots' labels; a selection of both
 /// shows the union, two entries, each named by the first selected structure that has the slot.
 /// The shipped structures with a worker slot have no media, so the skirmish base is given that
@@ -2388,7 +2385,7 @@ fn rally_entries_follow_the_selected_structures_slots() {
     let captions = |harness: &Harness| -> Vec<String> {
         rally_entries(harness)
             .iter()
-            .map(|&(position, _)| card(harness).text[position].caption.clone())
+            .map(|&(position, _)| card(harness).fixed_text[position].caption.clone())
             .collect()
     };
 
@@ -2659,8 +2656,13 @@ fn a_morph_is_started_from_its_card_shown_in_progress_and_cancelled() {
     );
     assert!(geometry(&harness).morph_line.is_some(), "the line is drawn");
     for slot in card(&harness).slots.iter().flatten() {
-        let usable = matches!(slot.label, CardLabel::Rally { .. });
-        assert_eq!(slot.enabled, usable, "{slot:?}");
+        assert!(!slot.enabled, "{slot:?}");
+    }
+    let rally = rally_entries(&harness);
+    assert_ne!(rally.len(), 0);
+    for (position, _) in rally {
+        let slot = card(&harness).fixed[position].as_ref().unwrap();
+        assert!(slot.enabled, "{slot:?}");
     }
 
     harness.tap_key(CANCEL_MORPH_KEY);
@@ -3412,10 +3414,12 @@ fn slot_at(harness: &Harness, position: usize) -> &CardSlot {
         .unwrap_or_else(|| panic!("no slot {position}: {:?}", card(harness).slots))
 }
 
-fn rally_position(harness: &Harness) -> Option<usize> {
-    position_of(harness, |action| {
-        matches!(action, CardAction::Mode(CommandMode::Rally { .. }))
-    })
+/// Where the rally's button is drawn.
+fn rally_button(harness: &Harness) -> egui::Rect {
+    let (position, _) = rally_entries(harness)[0];
+    let slot = card(harness).fixed[position].as_ref().unwrap();
+    assert_eq!(slot.key, RALLY_KEYS[0]);
+    geometry(harness).card_fixed[position].expect("drawn")
 }
 
 /// The key at `position` issues nothing and the status line says the structure is changing form.
@@ -3446,8 +3450,8 @@ fn a_gate_changing_form_keeps_its_keys_until_the_morph_ends() {
     let warp = morph_target_of(&harness, gate);
     select_together(&mut harness, &[gate]);
     let trained = made_positions(&harness);
-    let rally = rally_position(&harness);
-    assert!(!trained.is_empty() && rally.is_some());
+    let rally = rally_button(&harness);
+    assert!(!trained.is_empty() && rally.is_positive());
     assert!(slot_at(&harness, 0).enabled);
 
     research_for_morph(&mut harness, gate);
@@ -3458,7 +3462,7 @@ fn a_gate_changing_form_keeps_its_keys_until_the_morph_ends() {
         "the gate morphs by itself"
     );
     assert_eq!(made_positions(&harness), trained);
-    assert_eq!(rally_position(&harness), rally, "rally keeps its key");
+    assert_eq!(rally_button(&harness), rally, "rally keeps its key");
     for &(position, _) in &trained {
         assert!(!slot_at(&harness, position).enabled);
     }
@@ -3728,7 +3732,7 @@ fn a_hall_changing_form_keeps_its_worker_locked_on_its_key() {
     select_together(&mut harness, &[hall]);
     let trained = made_positions(&harness);
     let morph = position_of_label(&harness, CardLabel::Morph(target));
-    let rally = rally_position(&harness);
+    let rally = rally_button(&harness);
 
     order(
         &mut harness,
@@ -3741,7 +3745,7 @@ fn a_hall_changing_form_keeps_its_worker_locked_on_its_key() {
     harness.step(1);
     assert_eq!(made_positions(&harness), trained);
     assert_eq!(position_of_label(&harness, CardLabel::Morph(target)), morph);
-    assert_eq!(rally_position(&harness), rally);
+    assert_eq!(rally_button(&harness), rally);
     assert_key_only_says_why(&mut harness, trained[0].0);
     assert_key_only_says_why(&mut harness, morph);
 }

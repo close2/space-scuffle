@@ -12,8 +12,8 @@ use sim_core::upgrades::OVERCLOCK_ABILITY_SLUG;
 use sim_core::{movement::MovementLayer, Entity, SimWorld, UnitArchetype};
 use sim_types::{
     AbilityEffectSpec, AbilitySpec, AbilityTargetKind, AttackCommand, EntityId, FilterAlliance,
-    FollowKind, HealedVital, PlayerCommand, PlayerId, SimScalar, SimVec2, SiteRefusal, Tick,
-    TickBundle, UnitOrder, UnitTypeId,
+    FollowKind, HealedVital, PlayerCommand, PlayerId, SimScalar, SimVec2, SiteRefusal,
+    StructureRule, Tick, TickBundle, UnitOrder, UnitTypeId,
 };
 
 use crate::battle_input::context_order::SmartPlan;
@@ -110,6 +110,9 @@ pub enum SubmissionError {
     /// A cast that needs a unit was aimed where the viewer sees none.
     #[error("no unit to cast on there")]
     NoCastTarget,
+    /// The same for a cast that takes structures alone.
+    #[error("no structure to cast on there")]
+    NoCastStructure,
     /// No selected caster would take the cast at that target now: the target is invalid,
     /// unseen or refused by the ability's filter.
     #[error("no selected unit can cast that there")]
@@ -1504,6 +1507,20 @@ pub fn cast_ability_index(archetype: &UnitArchetype, name: &str, target: CastTar
         .iter()
         .position(|ability| ability.name == name && cast_of_ability(ability) == Some(target))
         .and_then(|index| u8::try_from(index).ok())
+}
+
+/// The refusal of the unit cast `key` where the viewer sees nothing to cast on: it names what the
+/// ability's filter admits.
+#[must_use]
+pub fn no_target_for(world: &SimWorld, key: CastKey) -> SubmissionError {
+    let filter = key
+        .ability(world)
+        .and_then(|(ability, _)| ability.target_filter.as_ref());
+    if filter.is_some_and(|filter| filter.structures == StructureRule::Only) {
+        SubmissionError::NoCastStructure
+    } else {
+        SubmissionError::NoCastTarget
+    }
 }
 
 /// Whether a member of `selection` owned by `player` is in play and holds the cast `key` names.

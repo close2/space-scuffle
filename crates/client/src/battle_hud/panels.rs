@@ -30,13 +30,18 @@ use sim_types::{EntityId, UnitOrder};
 
 use super::actions::HudIntent;
 use super::card::CommandCard;
-use super::card_panel::{draw_card, CARD_NAME_SIZE, CARD_PRICE_SIZE, TIGHT_NAME_SIZES};
+use super::card_panel::{
+    draw_card, CARD_FOOT_SIZE, CARD_NAME_SIZE, CARD_PRICE_SIZE, LOCK_MARK, LOCK_SIZE,
+    WIDE_FOOT_SIZE,
+};
 use super::feed::{BattleFeed, FeedTone};
 use super::look::{self, HudArt, HudFontFiles, HudFonts};
 use super::model::{HudModel, RESOURCE_SEPARATOR};
 use super::placement::PlacementPreview;
 use super::queue::QueuePanel;
-use super::selection_panel::{draw_portrait, draw_queue, draw_selection, LINE_SIZE, QUEUE_HEIGHT};
+use super::selection_panel::{
+    draw_portrait, draw_queue, draw_selection, JOB_NAME_SIZES, LINE_SIZE, QUEUE_HEIGHT,
+};
 use super::{HudGeometry, HudLayout};
 use crate::battle_input::command_mode::CommandMode;
 use crate::battle_pipeline::session::BattleSession;
@@ -162,6 +167,8 @@ fn warm_glyphs(
     let glyphs: String = (' '..='~').chain(['×', '·', '…', '–']).collect();
     let sizes = [
         CARD_NAME_SIZE,
+        CARD_FOOT_SIZE,
+        WIDE_FOOT_SIZE,
         CARD_PRICE_SIZE,
         RESOURCE_TEXT_SIZE,
         MESSAGE_TEXT_SIZE,
@@ -169,11 +176,13 @@ fn warm_glyphs(
         PAUSED_TEXT_SIZE,
         LINE_SIZE,
     ];
-    for size in sizes.into_iter().chain(TIGHT_NAME_SIZES) {
+    for size in sizes.into_iter().chain(JOB_NAME_SIZES) {
         for font in [fonts.text(size), fonts.strong(size)] {
             ctx.fonts(|laid| laid.layout_no_wrap(glyphs.clone(), font, egui::Color32::WHITE));
         }
     }
+    let font = egui::FontId::proportional(LOCK_SIZE);
+    ctx.fonts(|laid| laid.layout_no_wrap(LOCK_MARK.to_owned(), font, egui::Color32::WHITE));
 }
 
 /// What the HUD dresses its surfaces with.

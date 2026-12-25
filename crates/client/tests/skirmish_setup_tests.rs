@@ -766,29 +766,35 @@ fn a_waiting_surrender_is_not_offered_again() {
     assert!(hud(&harness).menu_setup.is_some());
 }
 
-/// The menu and its question fit between the panels of a small window.
+/// The menu and its question fit between the panels of a small window, with nothing cut off
+/// (playtest 9, F5).
 #[test]
 fn the_match_menu_fits_a_small_window() {
     let mut harness = Harness::boot_scenario(ClientMode::Skirmish, SKIRMISH_SCENARIO);
-    let window = harness.window();
-    let mut window = harness.app.world_mut().get_mut::<Window>(window).unwrap();
-    window.resolution.set(1024.0, 768.0);
-    harness.step(2);
-    let fits = |harness: &Harness| {
-        let geometry = hud(harness);
-        let menu = geometry.menu_window.expect("the menu");
-        let (top, bottom) = (geometry.top.unwrap(), geometry.bottom.unwrap());
-        assert!(menu.top() >= top.bottom(), "{menu:?} {top:?}");
-        assert!(menu.bottom() <= bottom.top(), "{menu:?} {bottom:?}");
-        assert!(menu.left() >= 0.0 && menu.right() <= 1024.0, "{menu:?}");
-    };
     open_menu(&mut harness);
-    fits(&harness);
-    let button = hud(&harness).menu_surrender;
-    press(&mut harness, button);
-    harness.step(1);
-    assert!(hud(&harness).menu_surrender_confirm.is_some());
-    fits(&harness);
+    for (width, height) in [(1024.0, 768.0), (1280.0, 720.0)] {
+        let window = harness.window();
+        let mut window = harness.app.world_mut().get_mut::<Window>(window).unwrap();
+        window.resolution.set(width, height);
+        harness.step(4);
+        let fits = |harness: &Harness| {
+            let geometry = hud(harness);
+            let menu = geometry.menu_window.expect("the menu");
+            let (top, bottom) = (geometry.top.unwrap(), geometry.bottom.unwrap());
+            assert!(menu.top() >= top.bottom(), "{menu:?} {top:?}");
+            assert!(menu.bottom() <= bottom.top(), "{menu:?} {bottom:?}");
+            assert!(menu.left() >= 0.0 && menu.right() <= width, "{menu:?}");
+        };
+        fits(&harness);
+        let button = hud(&harness).menu_surrender;
+        press(&mut harness, button);
+        harness.step(1);
+        assert!(hud(&harness).menu_surrender_confirm.is_some());
+        fits(&harness);
+        let back = hud(&harness).menu_surrender_back;
+        press(&mut harness, back);
+        harness.step(1);
+    }
 }
 
 /// An assets root linking every shipped entry but `maps/`, which the caller fills.

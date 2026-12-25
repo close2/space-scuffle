@@ -68,9 +68,9 @@ const SKY_TEXTURE: &str = "textures/hud/sky.png";
 /// Room around the subject of a still, as a share of its longer side.
 const STILL_MARGIN: f32 = 0.02;
 
-/// How much brighter than its atlas a still is: a creature lit for a close view is a dark smudge at
+/// How much brighter than its atlas the darkest parts of a still are: a creature lit for a close view is a dark smudge at
 /// thirty points.
-const STILL_GAIN: f32 = 1.6;
+const STILL_GAIN: f32 = 2.6;
 
 /// How far a still closes in on a wide or tall subject: the tips of a wing may leave the square, so
 /// that the body between them is seen.
@@ -118,6 +118,20 @@ pub struct Picture {
     pub texture: egui::TextureId,
     /// The part of it the picture fills, `[0, 1]` on each axis.
     pub uv: egui::Rect,
+}
+
+impl Picture {
+    /// The upper middle of the picture: `share` of its width and height.
+    #[must_use]
+    pub fn closer(self, share: f32) -> Self {
+        let size = self.uv.size() * share;
+        let left = self.uv.center().x - size.x / 2.0;
+        let corner = egui::pos2(left, self.uv.top());
+        Self {
+            uv: egui::Rect::from_min_size(corner, size),
+            ..self
+        }
+    }
 }
 
 /// The sheet, the portrait and the panel's own textures.

@@ -19,17 +19,22 @@
 //! - The portrait and the queue's row keep their places whatever is selected.
 //! - A grid square leads to exactly one unit, or, once the selection has more units than squares, a
 //!   square stands for a whole kind and takes no click.
+//! - The squares stand on the places of [`squares`](super::squares), empty ones too, so a death
+//!   neither moves nor resizes one.
+
+use std::sync::Arc;
 
 use bevy_egui::egui::{self, Align2, Color32, Pos2, Rect, Stroke, Vec2};
 use sim_types::{EntityId, QueuedItem, UnitOrder};
 
 use super::actions::HudIntent;
 use super::card::CardAction;
-use super::card_panel::fitted_name;
+use super::card_panel::{is_whole, socket};
 use super::look::{self, HudArt};
-use super::model::{FocusedUnit, HudModel, SelectionTile};
+use super::model::{FocusedUnit, HudModel};
 use super::panels::{visible, CommandSurfaces};
 use super::queue::{item_label, QueuePanel, QUEUE_ROWS};
+use super::squares::SelectionTile;
 use super::HudGeometry;
 use crate::hud_pictures::HudPictures;
 
@@ -56,10 +61,17 @@ const COLUMN_GAP: f32 = 28.0;
 const LINE_GAP: f32 = 3.0;
 
 /// Sides a grid square may have, the largest that shows every unit being taken.
-const TILE_SIDES: [f32; 7] = [44.0, 40.0, 36.0, 32.0, 28.0, 25.0, 22.0];
+const TILE_SIDES: [f32; 14] = [
+    44.0, 40.0, 36.0, 34.0, 32.0, 30.0, 28.0, 27.0, 26.0, 25.0, 24.0, 23.0, 22.0, 21.0,
+];
 
-/// Side of the square of a whole kind.
-const KIND_SIDE: f32 = 48.0;
+/// Side below which a square shows only [`CLOSE_SHARE`] of its picture, the upper middle: at that
+/// size a head and shoulders tell more than a whole body.
+const CLOSE_SIDE: f32 = 29.0;
+const CLOSE_SHARE: f32 = 0.8;
+
+/// Sides the square of a whole kind may have, the largest that shows every kind being taken.
+const KIND_SIDES: [f32; 5] = [72.0, 64.0, 56.0, 48.0, 40.0];
 
 /// Gap between two grid squares.
 const TILE_GAP: f32 = 2.0;
@@ -72,6 +84,9 @@ const WAITING_SIDE: f32 = 34.0;
 
 /// Height the queue takes at the foot of the selection's room: its words and its row.
 pub(super) const QUEUE_HEIGHT: f32 = FRONT_SIDE + LINE_SIZE + 5.0;
+
+/// Text sizes of a research's name in the queue, which has no picture.
+pub(super) const JOB_NAME_SIZES: [f32; 2] = [10.5, 9.5];
 
 /// Size of the button cancelling a foundation.
 const CANCEL_BUTTON: Vec2 = egui::vec2(120.0, 24.0);
@@ -144,7 +159,8 @@ impl Stack<'_> {
         shown.is_positive().then_some(shown)
     }
 
-    /// Words of several lines, as many whole ones as fit above `foot`.
+    /// Sentences, one a line of `words`, as many as fit whole above `foot`; the first is cut with
+    /// an ellipsis where not even it does.
     ///
     /// Where the room has space for two columns the words stand in the second, beside the bars.
     fn paragraph(&self, words: &str, foot: f32, color: Color32) {
@@ -163,9 +179,9 @@ impl Stack<'_> {
             return;
         }
         let width = (self.room.right() - left).min(PROSE_WIDTH);
-        let mut job = egui::text::LayoutJob::simple(words.to_owned(), font, color, width);
-        job.wrap.max_rows = rows;
-        let galley = self.painter.layout_job(job);
+        let galley = self
+            .painter
+            .fonts(|fonts| whole_sentences(fonts, words, &font, (width, rows)));
         look::lettered(&self.painter, egui::pos2(left, top), galley, color);
     }
 
@@ -210,12 +226,16 @@ pub(super) fn draw_selection(
         draw_focused_unit(&mut stack, surfaces, focus, geometry);
         return;
     }
-    if !model.power_line.is_empty() {
-        geometry.power_line = stack.small(&model.power_line, look::WARNING);
-    }
-    let tiles = model.tiles();
-    if tiles.is_empty() {
+    if model.places().is_empty() {
         return;
+    }
+    // Beside the kinds and not above them, so that a loss of power moves no square.
+    if !model.power_line.is_empty() {
+        let font = stack.art.fonts.text(LINE_SIZE);
+        let at = (room.right_top(), Align2::RIGHT_TOP);
+        let line = look::line(&stack.painter, at, &model.power_line, font, look::WARNING);
+        stack.room.max.x = line.left() - 12.0;
+        geometry.power_line = Some(line);
     }
     draw_kinds(&mut stack, model);
     let below = Rect::from_min_max(egui::pos2(room.left(), stack.top + 2.0), room.max);
@@ -250,6 +270,30 @@ fn draw_kinds(stack: &mut Stack<'_>, model: &HudModel) {
     look::lettered(&stack.painter, at, galley, look::BRIGHT);
 }
 
+/// Lays out as many of the sentences of `words`, one a line, as fit whole into `rows` rows of
+/// `width` points. Cutting at the row instead would put an ellipsis behind a full stop.
+fn whole_sentences(
+    fonts: &egui::text::Fonts,
+    mut words: &str,
+    font: &egui::FontId,
+    (width, rows): (f32, usize),
+) -> Arc<egui::Galley> {
+    loop {
+        let mut job = egui::text::LayoutJob::simple(
+            words.to_owned(),
+            font.clone(),
+            Color32::PLACEHOLDER,
+            width,
+        );
+        job.wrap.max_rows = rows;
+        let galley = fonts.layout_job(job);
+        match words.rsplit_once('\n') {
+            Some((shorter, _)) if galley.elided => words = shorter,
+            _ => return galley,
+        }
+    }
+}
+
 /// How many lines of `line` points fit into `height`.
 #[expect(
     clippy::cast_possible_truncation,
@@ -275,10 +319,10 @@ fn fitting(length: f32, side: f32) -> usize {
     ((length + TILE_GAP) / (side + TILE_GAP)).max(0.0) as usize
 }
 
-/// The largest square of which `count` fit into `room`, with how many stand in a row, or `None` if
+/// The largest square of `sides` of which `count` fit into `room`, with how many stand in a row, or `None` if
 /// not even the smallest do.
-fn tile_layout(room: Vec2, count: usize) -> Option<(f32, usize)> {
-    TILE_SIDES.into_iter().find_map(|side| {
+fn tile_layout(room: Vec2, count: usize, sides: &[f32]) -> Option<(f32, usize)> {
+    sides.iter().find_map(|&side| {
         let columns = fitting(room.x, side);
         (columns * fitting(room.y, side) >= count).then_some((side, columns))
     })
@@ -305,14 +349,18 @@ fn draw_grid(
     geometry: &mut HudGeometry,
 ) {
     let model = surfaces.model;
-    let tiles = model.tiles();
+    let places = model.places();
     let lead = model.lead.map(|lead| lead.unit_type);
-    let Some(layout) = tile_layout(room.size(), tiles.len()) else {
+    let Some(layout) = tile_layout(room.size(), places.len(), &TILE_SIDES) else {
         draw_kind_grid(ui, room, surfaces);
         return;
     };
-    for (index, tile) in tiles.iter().enumerate() {
+    for (index, place) in places.iter().enumerate() {
         let rect = square(room.min, index, layout);
+        let Some(tile) = place else {
+            socket(ui.painter(), rect);
+            continue;
+        };
         let id = ui.id().with(("selection_tile", tile.id.0));
         let response = ui.interact(rect, id, egui::Sense::click());
         let leads = Some(tile.unit_type) == lead;
@@ -326,6 +374,7 @@ fn draw_grid(
         if index == 0 {
             geometry.first_tile = visible(&response, ui.clip_rect());
         }
+        geometry.last_tile = visible(&response, ui.clip_rect());
         if response.clicked() {
             intent.tile = Some(tile.id);
         }
@@ -359,6 +408,11 @@ fn draw_tile(
         .pictures
         .and_then(|pictures| pictures.still(tile.unit_type))
     {
+        let still = if rect.width() < CLOSE_SIDE {
+            still.closer(CLOSE_SHARE)
+        } else {
+            still
+        };
         look::picture(painter, rect.shrink(1.0), still, Color32::WHITE);
     }
     let edge = match (hovered, leads) {
@@ -386,23 +440,28 @@ fn draw_tile(
 
 /// Draws each selected kind as one picture with its count and the health of all of it.
 fn draw_kind_grid(ui: &egui::Ui, room: Rect, surfaces: &CommandSurfaces<'_>) {
-    let columns = fitting(room.width(), KIND_SIDE).max(1);
+    let count = surfaces.model.kinds().len();
+    let smallest = KIND_SIDES[KIND_SIDES.len() - 1];
+    let layout = tile_layout(room.size(), count, &KIND_SIDES)
+        .unwrap_or((smallest, fitting(room.width(), smallest).max(1)));
     let (model, art) = (surfaces.model, &surfaces.art);
     let painter = ui.painter().with_clip_rect(room);
-    let kinds = model
-        .tiles()
-        .chunk_by(|one, next| one.unit_type == next.unit_type);
-    for (index, (kind, named)) in kinds.zip(model.kinds()).enumerate() {
-        let Some(first) = kind.first() else {
+    for (index, kind) in model.kinds().iter().enumerate() {
+        let rect = square(room.min, index, layout);
+        let of_it = || {
+            let tiles = model.tiles();
+            tiles.filter(|tile| tile.unit_type == kind.unit_type)
+        };
+        let Some(first) = of_it().next() else {
+            socket(&painter, rect);
             continue;
         };
         #[expect(
             clippy::cast_precision_loss,
             reason = "a selection is a few hundred units"
         )]
-        let mean = |share: fn(&SelectionTile) -> f32| {
-            kind.iter().map(share).sum::<f32>() / kind.len() as f32
-        };
+        let mean =
+            |share: fn(&SelectionTile) -> f32| of_it().map(share).sum::<f32>() / kind.count as f32;
         let whole = SelectionTile {
             health: mean(|tile| tile.health),
             shield: first
@@ -410,20 +469,26 @@ fn draw_kind_grid(ui: &egui::Ui, room: Rect, surfaces: &CommandSurfaces<'_>) {
                 .map(|_| mean(|tile| tile.shield.unwrap_or(0.0))),
             ..*first
         };
-        let rect = square(room.min, index, (KIND_SIDE, columns));
         let leads = model
             .lead
             .is_some_and(|lead| lead.unit_type == first.unit_type);
         draw_tile(&painter, rect, &whole, (leads, false), art);
-        let place = (rect.right_top() + egui::vec2(-4.0, 1.0), Align2::RIGHT_TOP);
-        look::line(
-            &painter,
-            place,
-            &named.text,
-            art.fonts.strong(15.0),
-            look::BRIGHT,
-        );
+        draw_count(&painter, rect, &kind.text, art);
     }
+}
+
+/// How many units a kind's square stands for, on a cap in its top right corner.
+fn draw_count(painter: &egui::Painter, rect: Rect, count: &str, art: &HudArt<'_>) {
+    let font = art.fonts.strong(15.0);
+    let number = painter.layout_no_wrap(count.to_owned(), font, look::BRIGHT);
+    let size = number.size() + egui::vec2(6.0, 0.0);
+    let corner = rect.right_top() + egui::vec2(-size.x - 1.5, 1.5);
+    painter.rect_filled(
+        Rect::from_min_size(corner, size),
+        2.0,
+        Color32::from_black_alpha(185),
+    );
+    look::lettered(painter, corner + egui::vec2(3.0, 0.0), number, look::BRIGHT);
 }
 
 /// Draws the name, the bars and the lines of the one unit in focus.
@@ -592,7 +657,14 @@ fn draw_jobs(
         || (item_label(model, front.item), look::TEXT),
         |why| (why, look::WARNING),
     );
-    stack.small(words, color);
+    let named = stack.small(words, color);
+    let hurried = halted.is_none() && !model.haste_line.is_empty();
+    if let Some(named) = named.filter(|_| hurried) {
+        let at = named.right_top() + egui::vec2(10.0, 0.0);
+        let font = art.fonts.strong(LINE_SIZE);
+        let place = (at, Align2::LEFT_TOP);
+        look::line(&stack.painter, place, &model.haste_line, font, look::ACCENT);
+    }
     let mut corner = egui::pos2(stack.room.left(), stack.room.bottom() - FRONT_SIDE);
     for position in 0..QUEUE_ROWS {
         let side = if position == 0 {
@@ -617,6 +689,8 @@ fn draw_jobs(
             let stands = position == 0 && halted.is_some() || panel.unpowered;
             let color = if stands {
                 look::STANDING
+            } else if hurried {
+                look::ACCENT
             } else {
                 look::PROGRESS
             };
@@ -639,6 +713,29 @@ fn draw_jobs(
         let font = art.fonts.text(LINE_SIZE);
         look::line(&stack.painter, at, &panel.overflow, font, look::MUTED);
     }
+}
+
+/// Lays `text` out in `room`, in at most two rows and the largest of [`JOB_NAME_SIZES`] that shows it
+/// whole and breaks no word; where none does, in the smallest, cut at its end.
+fn fitted_name(
+    fonts: &egui::text::Fonts,
+    text: &str,
+    letters: &look::HudFonts,
+    room: Vec2,
+) -> Arc<egui::Galley> {
+    let lay = |size: f32| {
+        let font = letters.strong(size);
+        let mut job =
+            egui::text::LayoutJob::simple(text.to_owned(), font, Color32::PLACEHOLDER, room.x);
+        job.wrap.max_rows = 2;
+        fonts.layout_job(job)
+    };
+    let [largest, smallest] = JOB_NAME_SIZES;
+    let name = lay(largest);
+    if is_whole(&name) && name.size().y <= room.y {
+        return name;
+    }
+    lay(smallest)
 }
 
 /// The picture of one job: the still of the unit, or the name of a research.
@@ -665,9 +762,8 @@ fn draw_job(
         look::picture(&painter, rect.shrink(1.0), still, Color32::WHITE);
     } else {
         let room = rect.shrink2(egui::vec2(3.0, 2.0));
-        let font = art.fonts.strong(LINE_SIZE - 1.5);
-        let words = (item_label(model, item), 0);
-        let name = ui.fonts(|fonts| fitted_name(fonts, words, &font, room.size()));
+        let words = item_label(model, item);
+        let name = ui.fonts(|fonts| fitted_name(fonts, words, art.fonts, room.size()));
         look::lettered(&painter, room.min, name, look::TEXT);
     }
     let edge = if hovered {
@@ -687,11 +783,34 @@ fn draw_job(
 mod tests {
     use super::*;
 
+    /// Playtest 9, F7: a hall with a queue said "Raises your supply limit by 15....".
+    #[test]
+    fn a_summary_without_room_ends_with_a_whole_sentence() {
+        let fonts = egui::text::Fonts::new(1.0, 1024, egui::FontDefinitions::default());
+        let font = egui::FontId::proportional(LINE_SIZE);
+        let words = "One.\nTwo.\nThree is a long sentence of several rows.\nFour.";
+        let shown = |rows| whole_sentences(&fonts, words, &font, (90.0, rows));
+        let text = |rows| {
+            shown(rows)
+                .rows
+                .iter()
+                .map(egui::epaint::text::Row::text)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(text(1), ["One."]);
+        assert_eq!(text(2), ["One.", "Two."]);
+        assert_eq!(text(3), ["One.", "Two."], "no part of the third");
+        assert!(!shown(3).elided);
+        assert_eq!(text(20).last().map(String::as_str), Some("Four."));
+        let cut = whole_sentences(&fonts, "One sentence of several rows.", &font, (60.0, 1));
+        assert!(cut.elided, "one sentence is cut and says so");
+    }
+
     #[test]
     fn the_grid_takes_the_largest_squares_that_show_every_unit() {
         let room = egui::vec2(230.0, 138.0);
         for count in 1..=60 {
-            let Some((side, columns)) = tile_layout(room, count) else {
+            let Some((side, columns)) = tile_layout(room, count, &TILE_SIDES) else {
                 assert!(count > 45, "{count} units fit as squares");
                 continue;
             };
@@ -705,7 +824,11 @@ mod tests {
                 assert!(fitting(room.x, other) * fitting(room.y, other) < count);
             }
         }
-        assert_eq!(tile_layout(room, 400), None, "an army shows by kind");
-        assert_eq!(tile_layout(Vec2::ZERO, 1), None);
+        assert_eq!(
+            tile_layout(room, 400, &TILE_SIDES),
+            None,
+            "an army shows by kind"
+        );
+        assert_eq!(tile_layout(Vec2::ZERO, 1, &TILE_SIDES), None);
     }
 }
