@@ -348,6 +348,13 @@ pub struct StillCues {
     pub dash_share: f32,
     /// Hidden: opacity left to the body.
     pub hidden_body: f32,
+    /// A flyer: radius of its ball in radii of the bubble. Around it stands a clear shell, through
+    /// which the units below show; 1 is a ball without a shell.
+    pub flyer_ball: f32,
+    /// A flyer: width in radii of the line around its shell, in the owner's colour.
+    pub flyer_line: f32,
+    /// A flyer: opacity of the owner's colour at the shell's edge.
+    pub flyer_tint: f32,
     /// What a building tells.
     pub buildings: BuildingCues,
 }
@@ -377,6 +384,9 @@ impl StillCues {
             ("dashes", self.dashes, 1.0, 40.0),
             ("dash_share", self.dash_share, 0.0, 1.0),
             ("hidden_body", self.hidden_body, 0.0, 1.0),
+            ("flyer_ball", self.flyer_ball, 0.3, 1.0),
+            ("flyer_line", self.flyer_line, 0.0, 0.3),
+            ("flyer_tint", self.flyer_tint, 0.0, 1.0),
         ] {
             check(value, min, max, || format!("cues.{name}"))?;
         }
@@ -459,6 +469,8 @@ mod gpu_layout {
         pub state: Vec4,
         /// Linear RGB of a morphing building's gauge, unused.
         pub morph: Vec4,
+        /// A flyer's ball, width of its shell's line, tint of the shell, unused.
+        pub flyer: Vec4,
     }
 }
 pub use gpu_layout::StillLookGpu;
@@ -531,6 +543,7 @@ impl StillLook {
             tile: Vec4::new(dome.tile.0, dome.tile.1, dome.corner, dome.gauge),
             state: Vec4::new(dome.fill, dome.ghost, dome.finish, dome.unpowered_dim),
             morph: rgb(dome.morph_color, 0.0),
+            flyer: Vec4::new(cues.flyer_ball, cues.flyer_line, cues.flyer_tint, 0.0),
         }
     }
 

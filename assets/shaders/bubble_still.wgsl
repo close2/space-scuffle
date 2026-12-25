@@ -19,6 +19,7 @@
 //   changes it, golden when it is hurried; three dots: it could work and waits; a grey picture with a
 //   bolt: it has no power; a pale plan that fills from below: it is being raised; a white frame that
 //   runs outwards: it finished something;
+// - a flyer is a smaller ball in a clear shell, through which the units below it show;
 // - low health lets the body go dark from below and glows slowly at the foot;
 // - the selection is a light line inside the owner's.
 // Coordinates: `disk` spans the bubble's outline as the unit disc, x right and y down; `ball` is the
@@ -47,6 +48,7 @@ struct StillLook {
     tile: vec4<f32>,             // a building's half width, half height, cut of its corners and gauge width in radii
     state: vec4<f32>,            // its picture's fill, opacity of what is not raised, reach of finished work, light lost without power
     morph: vec4<f32>,            // linear RGB of a morphing building's gauge, unused
+    flyer: vec4<f32>,            // a flyer's ball in radii, width of its shell's line in radii, tint of the shell, unused
 };
 
 // What the importer knows of one fragment.
@@ -206,6 +208,16 @@ fn still_ring(r: f32, at: f32, half: f32, pixel: f32) -> f32 {
 
 fn still_in(distance: f32, pixel: f32) -> f32 {
     return 1.0 - smoothstep(-0.5 * pixel, 0.5 * pixel, distance);
+}
+
+// The clear shell around a flyer's ball, a little denser at its edge, in a line of the owner's. `drawn`
+// and `pixel` are in radii of the shell.
+fn still_shell(point: StillPoint, drawn: vec2<f32>, pixel: f32, look: StillLook) -> StillColor {
+    let r = length(drawn);
+    let half = 0.5 * max(look.flyer.y, 1.5 * pixel);
+    let glass = still_over(point.owner, look.flyer.z * r * r * still_in(r - 1.0, pixel), StillColor(vec3<f32>(0.0), 0.0));
+    let line = still_ring(r, 1.0 - half, half, pixel) * select(1.0, look.hidden.z, point.hidden);
+    return still_over(point.owner, line, glass);
 }
 
 // What the unit does, behind its ball: its nose, its feet, the flame of a shot. `drawn` is the point about

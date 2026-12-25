@@ -72,7 +72,7 @@ mod gpu_layout {
     pub struct ModelLookGpu {
         /// Exposure factor, saturation, light of its own, joints of a pose.
         pub grade: Vec4,
-        /// Strength and exponent of the owner's rim, 0, 0.
+        /// Strength and exponent of the owner's rim, radii of the bubble that a metre takes, 0.
         pub rim: Vec4,
     }
 

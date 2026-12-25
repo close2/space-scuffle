@@ -203,10 +203,9 @@ SuiteCatalog(
             "crates/client/src/bubble_shader.rs",
             "assets/catalog/map_entity_visuals.ron",
         ]),
-        // The looks with a still picture beside the videos: and the 3D models: one offscreen child, nine
-        // shots.
+        // The looks with a still picture beside the videos, and the 3D models: two offscreen children.
         "client/bubble_look_gpu_tests": (class: Gpu, test_threads: Some(1), triggers: [
-            "crates/client/src/{bubble_look.rs,bubble_shader.rs,unit_models/**}",
+            "crates/client/src/{bubble_look.rs,bubble_shader.rs,indicators.rs,unit_models/**}",
             "assets/{shaders/bubble_dome.wgsl,shaders/bubble_still.wgsl,catalog/bubble_stills.ron}",
         ]),
         // A unit behind the edge of higher ground (Q0287): two offscreen children, two shots each.

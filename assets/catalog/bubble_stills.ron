@@ -50,6 +50,7 @@
         feet_color: (0.35, 0.37, 0.4), feet: 0.22,
         progress_color: (0.45, 0.95, 1.0), progress: 1.0,
         dashes: 8.0, dash_share: 0.62, hidden_body: 0.45,
+        flyer_ball: 0.62, flyer_line: 0.05, flyer_tint: 0.15,
         buildings: (
             tile: (0.84, 0.76), corner: 0.31, fill: 0.76, gauge: 0.12,
             morph_color: (0.45, 0.08, 1.0), ghost: 0.4, finish: 0.3, unpowered_dim: 0.6,

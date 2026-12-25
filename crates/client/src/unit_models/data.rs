@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use bevy::math::{Vec2, Vec4};
+use bevy::math::Vec4;
 use serde::Deserialize;
 
 use super::material::{ModelLookGpu, RingLookGpu};
@@ -85,7 +85,7 @@ impl ModelStyle {
                 self.self_light,
                 joints,
             ),
-            rim: Vec2::new(self.rim, self.rim_power).extend(0.0).extend(0.0),
+            rim: Vec4::new(self.rim, self.rim_power, row.scale, 0.0),
         }
     }
 }

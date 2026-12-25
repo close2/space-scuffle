@@ -27,7 +27,7 @@
 // client::unit_models::material::ModelLookGpu.
 struct ModelLook {
     grade: vec4<f32>,            // exposure factor, saturation, light of its own, joints of a pose
-    rim: vec4<f32>,              // strength, exponent, unused
+    rim: vec4<f32>,              // strength, exponent, radii of the bubble that a metre takes, unused
 };
 
 @group(2) @binding(0) var<uniform> look: ModelLook;
@@ -54,6 +54,15 @@ struct ModelVertex {
 // that no part of a model covers another, and less than a cliff.
 const COVERED_LEAN: f32 = 1.4;
 const COVERED_OPACITY: f32 = 0.55;
+
+// A model is taller than its bubble, and the health bar hangs where its head is. So the part that comes
+// nearer to the eye than MODEL_KNEE, in radii in front of the bubble's middle, takes a depth between that and
+// MODEL_NEAREST, in its own order: the bar (client::indicators::BAR_HEIGHT) stands at least 0.85 in front
+// anywhere in the view, and the unit's shots lie between the two (MODEL_SHOT_DEPTH in bubble_dome.wgsl).
+const MODEL_KNEE: f32 = 0.3;
+const MODEL_NEAREST: f32 = 0.75;
+// How far above the feet a part is taken to stand at least, in radii: clear of the ground.
+const MODEL_FOOT_LIFT: f32 = 0.05;
 
 struct Placed {
     world: vec4<f32>,
@@ -92,6 +101,32 @@ fn placed(in: ModelVertex, instance: ModelInstance, slot: u32) -> Placed {
     return out;
 }
 
+// The point whose depth the model has at `world`, on the same line towards the eye. `foot` is the point
+// between its feet. A part behind the knee, or one that would sink into the ground, keeps its own.
+fn depth_point(world: vec3<f32>, foot: vec3<f32>, radius: f32) -> vec3<f32> {
+    let middle = foot + vec3<f32>(0.0, radius, 0.0);
+    let toward = normalize(view.world_position - middle);
+    let offset = (world - middle) / radius;
+    let near = dot(offset, toward);
+    let aside = offset - toward * near;
+    let room = MODEL_NEAREST - MODEL_KNEE;
+    let pressed = MODEL_KNEE + room * (1.0 - exp(-max(near - MODEL_KNEE, 0.0) / room));
+    let clear_of_ground = (MODEL_FOOT_LIFT - 1.0 - aside.y) / max(toward.y, 0.1);
+    return middle + radius * (aside + toward * min(near, max(pressed, clear_of_ground)));
+}
+
+// `world`, a point of the model, in clip space with that depth. The depth prepass of the camera must say
+// the same as the main pass; a directional light's view keeps the true depth, for its shadows.
+fn model_clip(world: vec3<f32>, world_from_local: mat4x4<f32>) -> vec4<f32> {
+    var clip = position_world_to_clip(world);
+    if (view.clip_from_view[3].w != 1.0) {
+        let radius = length(world_from_local[0].xyz) / look.rim.z;
+        let own = position_world_to_clip(depth_point(world, world_from_local[3].xyz, radius));
+        clip.z = own.z / own.w * clip.w;
+    }
+    return clip;
+}
+
 #ifdef PREPASS_PIPELINE
 
 @vertex
@@ -100,7 +135,7 @@ fn vertex(in: ModelVertex) -> VertexOutput {
     let place = placed(in, instances[slot], slot);
     var out: VertexOutput;
     out.world_position = place.world;
-    out.position = position_world_to_clip(place.world.xyz);
+    out.position = model_clip(place.world.xyz, mesh_functions::get_world_from_local(in.instance_index));
 #ifdef DEPTH_CLAMP_ORTHO
     out.clip_position_unclamped = out.position;
     out.position.z = min(out.position.z, 1.0);
@@ -136,7 +171,7 @@ fn vertex(in: ModelVertex) -> ModelVaryings {
     let towards_eye = normalize(view.world_position - place.world.xyz);
     out.position = position_world_to_clip(place.world.xyz + towards_eye * COVERED_LEAN);
 #else
-    out.position = position_world_to_clip(place.world.xyz);
+    out.position = model_clip(place.world.xyz, mesh_functions::get_world_from_local(in.instance_index));
 #endif
     out.world_normal = place.normal;
     out.uv = in.uv;

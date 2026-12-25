@@ -40,7 +40,7 @@
 #import bevy_core_pipeline::tonemapping::tone_mapping
 #endif
 #import "shaders/fog_of_war.wgsl"::{FogOfWarLook, fog_of_war_shade}
-#import "shaders/bubble_still.wgsl"::{StillLook, StillPoint, StillColor, still_decay, still_shade, still_behind, still_front, still_join, still_tile}
+#import "shaders/bubble_still.wgsl"::{StillLook, StillPoint, StillColor, still_decay, still_shade, still_behind, still_front, still_join, still_shell, still_tile}
 
 struct BubbleUniform {
     team_color: vec4<f32>,
@@ -124,17 +124,15 @@ fn vertex(vertex: Vertex) -> VertexOutput {
     out.world_position = vec4<f32>(middle + (out.world_position.xyz - middle) * still_reach(), out.world_position.w);
     out.world_position.y -= shell.shape.x;
     out.position = position_world_to_clip(out.world_position.xyz);
-    if ((bubble.feature_flags & FLAG_MODEL) != 0u) {
-        // Its unit wears a 3D model (client::unit_models): only its shots are drawn, in front of the
-        // model, which is taller than the ball. Without a fight no triangle has an area.
-        let towards_eye = normalize(view.world_position - middle) * MODEL_SHOT_LEAN * bubble.radius;
-        let shots = position_world_to_clip(out.world_position.xyz + towards_eye);
-        out.position = select(vec4<f32>(0.0, 0.0, 0.0, 1.0), shots, bubble.anim_period != 0u);
-    } else if (still_look() != 0u && bubble.shape_kind == 1u) {
-        // A still building is a tile that faces the camera. Its middle is on the ground, so it takes
-        // the depth of a plane this far in front, or the ground would cover its lower half.
-        let front = position_world_to_clip(middle + STILL_TILE_LIFT * bubble.radius * normalize(view.world_from_view[2].xyz));
-        out.position.z = front.z / front.w * out.position.w;
+    if (still_look() != 0u) {
+        let depth_point = still_depth_point(middle - vec3<f32>(0.0, shell.shape.x, 0.0), out.world_position.xyz);
+        let own = position_world_to_clip(depth_point);
+        out.position.z = own.z / own.w * out.position.w;
+    }
+    if ((bubble.feature_flags & FLAG_MODEL) != 0u && bubble.anim_period == 0u) {
+        // Its unit wears a 3D model (client::unit_models): only its shots are drawn here. Without a
+        // fight no triangle has an area.
+        out.position = vec4<f32>(0.0, 0.0, 0.0, 1.0);
     }
 #endif
 #ifdef VERTEX_UVS_A
@@ -196,8 +194,8 @@ const STILL_REACHING: u32 = 62u;       // the signs drawn beyond the outline
 const STILL_REACH: f32 = 1.85;
 // The same of a building at rest: its tile's corners and its gauge.
 const STILL_TILE_REACH: f32 = 1.35;
-// How far in front of its middle, towards the camera, a building's tile is taken to stand, in radii.
-const STILL_TILE_LIFT: f32 = 1.1;
+// How far above the foot of a still bubble its lowest part is taken to stand, in radii: clear of the ground.
+const STILL_FOOT_LIFT: f32 = 0.05;
 const STILL_GAUGE: u32 = 512u;         // a building that could work: it has a gauge
 const STILL_WORKS: u32 = 1024u;        // it works: build_progress is the gauge's level
 const STILL_MORPHS: u32 = 2048u;       // that work changes it
@@ -208,6 +206,26 @@ fn still_look() -> u32 {
     return (bubble.feature_flags >> FLAG_LOOK_SHIFT) & FLAG_LOOK_MASK;
 }
 
+// The point whose depth a still bubble has at `drawn`, a point of its mesh, which reaches beyond the
+// bubble while the bubble shows a sign: of a ball its own surface, and beyond its outline, as all over
+// a building's tile, the plane through its middle that faces the camera. So nothing a look draws covers
+// the bar of its own bubble, which stands clear of both (client::indicators::BAR_HEIGHT), and a grown
+// mesh covers no neighbour's. Where that plane dips below the bubble's foot it comes forward just
+// enough to clear the ground. The shots of a unit with a 3D model lie just in front of the model.
+fn still_depth_point(middle: vec3<f32>, drawn: vec3<f32>) -> vec3<f32> {
+    let sphere = bubble.shape_kind == 0u;
+    let toward = normalize(view.world_position - middle);
+    let offset = (drawn - middle) / bubble.radius;
+    let aside = offset - toward * dot(offset, toward);
+    var hull = select(0.0, sqrt(max(1.0 - dot(aside, aside), 0.0)), sphere);
+    if ((bubble.feature_flags & FLAG_MODEL) != 0u) {
+        hull = MODEL_SHOT_DEPTH;
+    }
+    let foot = select(0.0, -1.0, sphere) + STILL_FOOT_LIFT;
+    let clear_of_ground = (foot - aside.y) / max(toward.y, 0.1);
+    return middle + bubble.radius * (aside + toward * max(hull, clear_of_ground));
+}
+
 // Size of the drawn sphere in radii: a still bubble grows while it draws beyond its outline.
 fn still_reach() -> f32 {
     let reaching = (bubble.is_attacking & STILL_REACHING) != 0u || bubble.anim_period != 0u
@@ -216,8 +234,9 @@ fn still_reach() -> f32 {
     return select(1.0, select(resting, STILL_REACH, reaching), still_look() != 0u);
 }
 
-// How far towards the eye the shots of a unit with a 3D model are drawn, in radii.
-const MODEL_SHOT_LEAN: f32 = 3.0;
+// How far in front of the bubble's middle the shots of a unit with a 3D model are drawn, in radii: before
+// every part of the model (MODEL_NEAREST in unit_model.wgsl) and behind the bubble's bar.
+const MODEL_SHOT_DEPTH: f32 = 0.8;
 
 // Clock units since the tick `tick`.
 fn still_since(tick: f32) -> f32 {
@@ -470,8 +489,13 @@ fn still_fragment(
     let back = normalize(view.world_from_view[2].xyz);
     let sphere = bubble.shape_kind == 0u;
     let signs = bubble.is_attacking;
-    let radii_per_pixel = 2.0 * center_depth
+    let full_pixel = 2.0 * center_depth
         / (view.clip_from_view[1][1] * view.viewport.w * max(bubble.radius, 0.001));
+
+    // A flyer's ball is smaller than its outline, which a clear shell keeps: `disk` and
+    // `radii_per_pixel` are in radii of the ball.
+    let ball_radius = select(1.0, look.flyer.x, sphere && (signs & STILL_FLYING) != 0u);
+    let radii_per_pixel = full_pixel / ball_radius;
 
     var point: StillPoint;
     let light = bubble.optics_light.xyz;
@@ -530,7 +554,7 @@ fn still_fragment(
         }
         shift.x += point.hit * look.struck.z * sin(point.hit * 14.0);
     }
-    let disk = drawn - shift;
+    let disk = drawn / ball_radius - shift;
     let r2 = dot(disk, disk);
     var r = sqrt(r2);
     point.disk = disk;
@@ -553,7 +577,7 @@ fn still_fragment(
     // The fragment's own point on the ball: a grown sphere's surface is not the bubble's.
     var surface = in.world_position.xyz;
     if (sphere) {
-        surface = center + bubble.radius * (right * disk.x - up * disk.y + back * point.ball.z);
+        surface = center + bubble.radius * ball_radius * (right * disk.x - up * disk.y + back * point.ball.z);
     } else {
         surface = center + bubble.radius * (right * disk.x - up * disk.y);
     }
@@ -634,7 +658,10 @@ fn still_fragment(
             point.progress = -1.0;
         }
         point.channel = select(-1.0, still_phase(look.work.z, 0.0), (signs & STILL_CHANNEL) != 0u);
-        let all = still_join(still_front(point, look), still_join(StillColor(color * alpha, alpha), still_behind(point, drawn, look)));
+        var all = still_join(still_front(point, look), still_join(StillColor(color * alpha, alpha), still_behind(point, drawn / ball_radius, look)));
+        if (ball_radius < 1.0) {
+            all = still_join(all, still_shell(point, drawn, full_pixel, look));
+        }
         alpha = all.alpha;
         color = all.color / max(alpha, 1e-4);
         if (alpha <= 0.0) {

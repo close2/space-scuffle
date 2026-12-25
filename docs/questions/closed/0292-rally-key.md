@@ -23,3 +23,9 @@ Picture on the development server: `~/scratch/panel-steady/rally-place.png`.
 
 ## Answer
 
+A (comma for rally on every building, period for Swarm worker rally, as built) — agreed (2026-12-25).
+
+
+## Resolution
+
+Nothing to change: the keys are in the game since 4331fda69. Closed 2026-12-25.
