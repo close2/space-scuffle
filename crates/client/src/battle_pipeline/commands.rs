@@ -10,9 +10,9 @@ use sim_core::production::WarpInAdmissionError;
 use sim_core::upgrades::OVERCLOCK_ABILITY_SLUG;
 use sim_core::{movement::MovementLayer, Entity, SimWorld, UnitArchetype};
 use sim_types::{
-    AbilityEffectSpec, AbilitySpec, AbilityTargetKind, AttackCommand, EntityId, FollowKind,
-    HealedVital, PlayerCommand, PlayerId, SimScalar, SimVec2, SiteRefusal, Tick, TickBundle,
-    UnitOrder, UnitTypeId,
+    AbilityEffectSpec, AbilitySpec, AbilityTargetKind, AttackCommand, EntityId, FilterAlliance,
+    FollowKind, HealedVital, PlayerCommand, PlayerId, SimScalar, SimVec2, SiteRefusal, Tick,
+    TickBundle, UnitOrder, UnitTypeId,
 };
 
 use crate::battle_input::context_order::SmartPlan;
@@ -116,6 +116,18 @@ pub enum SubmissionError {
     /// A healer was aimed at an own unit that misses nothing.
     #[error("the unit is already at full health")]
     AlreadyWhole,
+    /// Every caster lacks the energy, spent since the cast was armed.
+    #[error("not enough energy")]
+    CastEnergy,
+    /// An ability for own units alone was aimed at another player's.
+    #[error("only an own unit or building takes it")]
+    CastNotOwn,
+    /// An ability for finished units was aimed at an own one still under construction.
+    #[error("the target is not finished yet")]
+    CastUnfinished,
+    /// An ability that speeds production up was aimed at an own unit or building that has none.
+    #[error("the target trains and researches nothing")]
+    CastOnIdleKind,
     /// A warp-in was clicked where the player knows the admission would refuse it: the
     /// admission's own reason.
     #[error("the warp-in was refused: {0}")]
@@ -527,7 +539,7 @@ impl BattleCommandQueue {
             }
         }
         let mut last = Err(if holders {
-            refused_cast(world, player, ability, cast.target_entity)
+            refused_cast(world, player, selection, ability, cast.target_entity)
         } else {
             SubmissionError::EmptySelection
         });
@@ -907,15 +919,35 @@ pub fn any_attacker(world: &SimWorld, player: PlayerId, selection: &[EntityId]) 
     })
 }
 
-/// Why no holder of the unit ability `ability` takes it at `target`: an own unit a healer would
-/// mend if it missed anything is already at full health; anything else is refused without a
-/// reason.
+/// Why no holder of the unit ability `ability` in `selection` takes it at `target`: none has the
+/// energy; the ability's filter admits own, finished or producing units alone and the target is
+/// not one; an own unit a healer would mend if it missed anything is already at full health.
+/// Anything else is refused without a reason.
 fn refused_cast(
     world: &SimWorld,
     player: PlayerId,
+    selection: &[EntityId],
     ability: &AbilitySpec,
     target: Option<EntityId>,
 ) -> SubmissionError {
+    let poor = |entity: &Entity| {
+        entity.owner != player
+            || entity.energy < ability.energy_cost
+            || !world
+                .catalog
+                .get(entity.unit_type_id)
+                .is_ok_and(|holder| holder.abilities.iter().any(|a| a.name == ability.name))
+    };
+    if selection
+        .iter()
+        .filter_map(|id| world.entities.get(id))
+        .all(poor)
+    {
+        return SubmissionError::CastEnergy;
+    }
+    if let Some(reason) = refused_by_filter(world, player, ability, target) {
+        return reason;
+    }
     let whole = ability.effect.healer().is_some_and(|healer| {
         let required = ability.target_filter.as_ref();
         healer.vital == HealedVital::Life
@@ -937,6 +969,37 @@ fn refused_cast(
         SubmissionError::AlreadyWhole
     } else {
         SubmissionError::CastRefused
+    }
+}
+
+/// The clause of `ability`'s target filter that refuses `target` and can be told to the player:
+/// whose it is, whether it is finished, whether it produces. Another player's unit tells no more
+/// than its owner.
+fn refused_by_filter(
+    world: &SimWorld,
+    player: PlayerId,
+    ability: &AbilitySpec,
+    target: Option<EntityId>,
+) -> Option<SubmissionError> {
+    let filter = ability.target_filter.as_ref()?;
+    let unit = world.entities.get(&target?)?;
+    let own_only = matches!(
+        filter.alliance,
+        FilterAlliance::Friendly | FilterAlliance::FriendlyButSelf
+    );
+    if unit.owner != player {
+        return own_only.then_some(SubmissionError::CastNotOwn);
+    }
+    let produces = world
+        .catalog
+        .get(unit.unit_type_id)
+        .is_ok_and(UnitArchetype::produces);
+    if filter.produces && !produces {
+        Some(SubmissionError::CastOnIdleKind)
+    } else if filter.completed_only && !unit.is_completed {
+        Some(SubmissionError::CastUnfinished)
+    } else {
+        None
     }
 }
 

@@ -450,6 +450,15 @@ impl UnitArchetype {
         }
     }
 
+    /// Whether it makes something over time: it trains units, researches upgrades or warps units
+    /// in. What a production rate speeds up (`StatusSpec::production_rate_factor`).
+    #[must_use]
+    pub fn produces(&self) -> bool {
+        !self.trains_units.is_empty()
+            || !self.researches_upgrades.is_empty()
+            || self.capabilities.warp_train.is_some()
+    }
+
     /// Returns whether this archetype is immobile by default (e.g. Building Dome or zero max speed).
     #[must_use]
     #[inline]

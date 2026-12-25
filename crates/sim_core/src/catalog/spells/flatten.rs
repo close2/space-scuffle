@@ -167,6 +167,9 @@ fn resolve_status(
     if spec.air_weapon_damage_factor < SimScalar::ZERO {
         return Err(invalid("air_weapon_damage_factor must not be negative"));
     }
+    if spec.production_rate_factor < SimScalar::ZERO {
+        return Err(invalid("production_rate_factor must not be negative"));
+    }
     if spec.range_floor < SimScalar::ZERO {
         return Err(invalid("range_floor must not be negative"));
     }
@@ -434,6 +437,7 @@ impl Builder {
             with_attributes: attribute_flags(&filter.with_attributes),
             completed_only: filter.completed_only,
             spawns_larva: filter.spawns_larva,
+            produces: filter.produces,
             without_cargo: filter.without_cargo,
             not_warping: filter.not_warping,
             without_air_plane: filter.without_air_plane,

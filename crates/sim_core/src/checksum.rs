@@ -356,9 +356,11 @@ use std::collections::BTreeMap;
 /// `Entity::awaits_passengers` (a `bool`), after `unload_here`.
 /// Schema 108 makes that point a flag again (one byte), and adds whether a travel goal's spot is
 /// final at the end of `TravelGoal` (one byte).
+/// Schema 109 adds the ticks of production a unit has earned and not yet counted,
+/// `Entity::production_credit` (a `SimScalar` raw), at the end of the entity.
 /// The numbers are provisional (86 is the cloak/Thor build's, now on this branch's base) and each
 /// step renumbers to the next free number at merge.
-pub const CHECKSUM_SCHEMA_VERSION: u32 = 108;
+pub const CHECKSUM_SCHEMA_VERSION: u32 = 109;
 
 // PERFORMANCE RATIONALE:
 // Why: Serializing a complete world into a temporary byte vector allocates per checksum.

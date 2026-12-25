@@ -413,7 +413,8 @@ pub(crate) enum WarpStep {
     Lost,
 }
 
-/// Counts the gate charge of the living `entity` down by one tick and steps its warp, if it is
+/// Counts the gate charge of the living `entity` down by one tick at its production rate
+/// (5.0.14 `RateMultiplierArray` `Charge`) and steps its warp, if it is
 /// warping (see the module): the progress at its owner's level on the gate's network, the vitals
 /// in proportion, completion at the total. A lost field is returned for the caller.
 ///
@@ -427,8 +428,8 @@ pub(crate) fn step_warp(
     map: &SimMap,
 ) -> Result<WarpStep, ProductionInvariant> {
     if !entity.warp_charge.is_ready() {
-        entity.warp_charge.remaining =
-            (entity.warp_charge.remaining - SimScalar::ONE).max(SimScalar::ZERO);
+        let rate = entity.status_modifiers().production_rate_factor;
+        entity.warp_charge.remaining = (entity.warp_charge.remaining - rate).max(SimScalar::ZERO);
     }
     let Some(warp) = entity.warp else {
         return Ok(WarpStep::Continues);

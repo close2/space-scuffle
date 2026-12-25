@@ -2,8 +2,8 @@
 //! `2026-11-10-spellcaster-mechanics` D-3, §6): stun, movement speed, weapon range, reveal,
 //! the suppressions of detection, collision, boarding, Blink and attacks, and (plan
 //! `2026-12-08-control-spells` D-5 to D-8) the combat plane, command, energy regeneration,
-//! the suppressions of transport and morph, the factor on weapon strikes from the air, and the
-//! change of ranged weapon strikes. Control transfer (D-7) is not a modifier: it moves
+//! the suppressions of transport and morph, the factor on weapon strikes from the air, the
+//! change of ranged weapon strikes, and the rate of production. Control transfer (D-7) is not a modifier: it moves
 //! hashed ownership, which `crate::effects::control` settles beside this fold.
 //!
 //! # Responsibility
@@ -87,6 +87,9 @@ pub struct StatusModifiers {
     /// Sum of the statuses' changes of each ranged weapon strike on the unit, damage points
     /// (saturating).
     pub ranged_weapon_damage_delta: SimScalar,
+    /// Product of the statuses' production rate factors, non-negative (saturating): how many
+    /// ticks of production one tick is worth to the unit.
+    pub production_rate_factor: SimScalar,
     /// The unit takes no damage (plan `2026-12-15-hellbat-archon-battlecruiser` D-8).
     pub invulnerable: bool,
     /// No weapon, acquisition or ability admits the unit as a target (plan D-8).
@@ -123,6 +126,7 @@ impl StatusModifiers {
         suppress_morph: false,
         air_weapon_damage_factor: SimScalar::ONE,
         ranged_weapon_damage_delta: SimScalar::ZERO,
+        production_rate_factor: SimScalar::ONE,
         invulnerable: false,
         untargetable: false,
         suppress_moving: false,
@@ -197,6 +201,9 @@ impl StatusModifiers {
             ranged_weapon_damage_delta: self
                 .ranged_weapon_damage_delta
                 .saturating_add(spec.ranged_weapon_damage_delta),
+            production_rate_factor: self
+                .production_rate_factor
+                .saturating_mul(spec.production_rate_factor),
             invulnerable: self.invulnerable || spec.invulnerable,
             untargetable: self.untargetable || spec.untargetable,
             suppress_moving: self.suppress_moving || spec.suppress_moving,
