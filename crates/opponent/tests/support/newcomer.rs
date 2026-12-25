@@ -418,19 +418,13 @@ impl Newcomer {
         if self.due_goal(world).is_some() {
             return None;
         }
-        let mut wanted: Vec<_> = self
-            .opening
-            .army
-            .iter()
-            .filter_map(|entry| {
-                let kind = world.catalog.get_by_slug(&entry.unit)?.unit_type_id;
-                Some((self.count(kind, false) * 100 / entry.share, kind))
-            })
-            .collect();
-        wanted.sort_unstable();
-        wanted
+        let army = self.opening.army.iter().filter_map(|entry| {
+            let kind = world.catalog.get_by_slug(&entry.unit)?.unit_type_id;
+            Some((kind, self.count(kind, false), entry.share))
+        });
+        most_wanted(army)
             .into_iter()
-            .find_map(|(_, kind)| self.train(world, kind))
+            .find_map(|kind| self.train(world, kind))
     }
 
     /// Orders one `kind` at such a producer, or one from every larva the bank pays for.
@@ -689,9 +683,38 @@ fn size_of(kind: &UnitArchetype) -> Option<(u32, u32)> {
     }
 }
 
+/// The kinds of an army plan, each given with the number owned and its share, the most wanted first:
+/// the fewest owned for its share, and among equals the plan's own order, whatever their IDs.
+fn most_wanted(army: impl Iterator<Item = (UnitTypeId, u32, u32)>) -> Vec<UnitTypeId> {
+    let mut wanted: Vec<_> = army
+        .map(|(kind, owned, share)| (owned * 100 / share, kind))
+        .collect();
+    wanted.sort_by_key(|&(filled, _)| filled);
+    wanted.into_iter().map(|(_, kind)| kind).collect()
+}
+
 fn gathers(unit: &OwnUnitView) -> Option<ResourceNodeId> {
     match unit.order {
         Some(UnitOrder::Harvest { target }) => Some(target),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::most_wanted;
+    use sim_types::UnitTypeId;
+
+    #[test]
+    fn equally_wanted_units_are_taken_in_the_plans_order_whatever_their_ids() {
+        for ids in [[1, 2], [2, 1]] {
+            let [light, heavy] = ids.map(UnitTypeId);
+            let wanted = |owned: [u32; 2]| {
+                most_wanted([(light, owned[0], 1), (heavy, owned[1], 8)].into_iter())
+            };
+            assert_eq!(wanted([0, 0]), [light, heavy]);
+            assert_eq!(wanted([1, 7]), [heavy, light]);
+            assert_eq!(wanted([1, 8]), [light, heavy]);
+        }
     }
 }

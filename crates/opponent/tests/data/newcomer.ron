@@ -5,6 +5,7 @@
 // happens is noticed `notice_ticks` later (25 ticks a second),
 // and it looks at what its buildings make only every `production_ticks`. Goals are read top to bottom: from
 // `from_supply` used supply on, have `count` of `have`. Supply is in whole units.
+// `army` is the mix by `share`s of the numbers owned; equally wanted units are taken in list order.
 (
     action_ticks: (20, 35),
     notice_ticks: 75,
@@ -63,7 +64,7 @@
             ],
             army: [
                 (unit: "razor_mantis", share: 1),
-                (unit: "rhino_beetle", share: 1),
+                (unit: "rhino_beetle", share: 8),
             ],
         ),
         (
@@ -79,7 +80,7 @@
             ],
             army: [
                 (unit: "crypt_stalker", share: 1),
-                (unit: "bone_juggernaut", share: 1),
+                (unit: "bone_juggernaut", share: 8),
             ],
         ),
     ],
