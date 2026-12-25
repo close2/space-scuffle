@@ -22,7 +22,8 @@ struct Picture {
     margin: f32,
     // Bit 0: the shown atlas has alpha. Bit 1: the fit atlas has.
     alpha: u32,
-    // How much brighter than the atlas the picture is.
+    // How much brighter than the atlas the picture's darkest parts are. The curve bends, so that its
+    // brightest parts keep their colour.
     gain: f32,
     // How far the picture closes in on the shorter side of the subject's box, from 0 to 1.
     crop: f32,
@@ -90,7 +91,9 @@ fn picture_vs(@builtin(vertex_index) index: u32) -> Varyings {
     let long = max(extent.x, extent.y);
     let short = min(extent.x, extent.y);
     let side = mix(long, short, picture.crop) * (1.0 + 2.0 * picture.margin);
-    let corner = (subject.xy + subject.zw - side) * 0.5;
+    var corner = (subject.xy + subject.zw - side) * 0.5;
+    // A tall subject that is cropped keeps its head and loses its feet.
+    corner.y = min(corner.y, subject.y - side * picture.margin);
     var out: Varyings;
     out.position = vec4<f32>(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, 0.0, 1.0);
     out.place = corner + uv * side;
@@ -130,5 +133,6 @@ fn picture_fs(in: Varyings) -> @location(0) vec4<f32> {
     }
     sum /= f32(TAPS * TAPS);
     let color = sum.rgb / max(sum.a, 0.001);
-    return vec4<f32>(min(color * picture.gain, vec3<f32>(1.0)), sum.a);
+    let lifted = color * picture.gain / (1.0 + color * (picture.gain - 1.0));
+    return vec4<f32>(min(lifted, vec3<f32>(1.0)), sum.a);
 }

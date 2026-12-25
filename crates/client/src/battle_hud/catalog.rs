@@ -35,6 +35,7 @@ use sim_types::{
     StanceOrders, ToggleNames, UnitTypeId, UpgradeEffect,
 };
 
+use super::card_names::CardNames;
 use crate::battle_pipeline::commands::{
     cast_of_ability, is_armed, mode_of_ability, CastKey, CastTarget, ZoneKey,
 };
@@ -48,6 +49,9 @@ use crate::battle_pipeline::commands::{
 pub struct ArchetypeCommands {
     /// Display name.
     pub label: String,
+    /// The name for a card button too narrow for `label` ([`CardNames`]). Empty where the label
+    /// is short enough.
+    pub short: String,
     /// Whether it can walk or fly.
     pub mobile: bool,
     /// The plain orders (Stop, Hold Position) and the A command it accepts in its default
@@ -260,6 +264,8 @@ pub struct ModeLabels {
 pub struct UpgradeCommand {
     /// Display name.
     pub label: String,
+    /// The name for a card button too narrow for `label`. Empty where the label is short enough.
+    pub short: String,
 }
 
 /// Labels and capabilities of every identity a card can show, from catalog data alone.
@@ -315,7 +321,8 @@ impl CommandCatalog {
                 .upgrades()
                 .map(|upgrade| {
                     let label = upgrade.display_name.clone();
-                    (upgrade.upgrade_id, UpgradeCommand { label })
+                    let short = String::new();
+                    (upgrade.upgrade_id, UpgradeCommand { label, short })
                 })
                 .collect(),
             modes,
@@ -387,6 +394,27 @@ impl CommandCatalog {
     pub fn label_placeholders(&mut self, line: impl Fn(UnitTypeId) -> Option<String>) {
         for (&unit_type, archetype) in &mut self.archetypes {
             archetype.placeholder = line(unit_type);
+        }
+    }
+
+    /// Gives each identity and upgrade its short name from `names`, whose keys are the slugs of
+    /// `units` and `upgrades`.
+    pub fn shorten(&mut self, names: &CardNames, units: &UnitCatalog, upgrades: &UpgradeCatalog) {
+        for unit in units.archetypes() {
+            if let (Some(commands), Some(short)) = (
+                self.archetypes.get_mut(&unit.unit_type_id),
+                names.units.get(&unit.slug),
+            ) {
+                commands.short.clone_from(short);
+            }
+        }
+        for upgrade in upgrades.upgrades() {
+            if let (Some(commands), Some(short)) = (
+                self.upgrades.get_mut(&upgrade.upgrade_id),
+                names.upgrades.get(&upgrade.slug),
+            ) {
+                commands.short.clone_from(short);
+            }
         }
     }
 
@@ -558,6 +586,7 @@ fn commands_of(
             .collect(),
         worth: archetype.mineral_cost + archetype.gas_cost,
         summary: String::new(),
+        short: String::new(),
         unpresentable,
         placeholder: None,
         hangar: archetype.capabilities.hangar.and_then(|spec| {

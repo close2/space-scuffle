@@ -3,25 +3,28 @@
 //! # Responsibility
 //! [`draw_card`] lays the card's entries out in their fixed places and returns nothing: what was
 //! clicked goes into the [`HudIntent`], and where each button stands into the [`HudGeometry`].
-//! [`fitted_name`] also serves the queue, whose names have as little room.
 //!
 //! # How it fits
-//! The card itself, which entries it has and why one is locked, is [`card`](super::card)'s. A
-//! button that makes something shows the still of what it makes
-//! ([`HudPictures`](crate::hud_pictures::HudPictures)); any other button is lettered. Its states:
+//! The card itself, which entries it has and why one is locked, is [`card`](super::card)'s. Every
+//! button has the same places, so that the eye looks for a thing where it always is: the key on a
+//! cap in the top left corner, the price in the top right one. A button that makes something shows
+//! the still of it ([`HudPictures`](crate::hud_pictures::HudPictures)) between them and its name on
+//! the darkened foot; any other has its name alone. Its states:
 //!
 //! | state | look |
 //! |---|---|
-//! | normal | a raised plate |
+//! | normal | a lit plate, the picture in full colour |
 //! | pointed at | a brighter plate and edge |
-//! | pressed | a dark plate, its words one point lower |
+//! | pressed | a dark plate, picture and words one point lower |
 //! | armed | an accent edge on a warm plate |
-//! | unaffordable | a dimmed picture, the missing price in red |
-//! | locked | a flat dark plate, grey words, the picture in the shade |
-//! | autocast on | an accent edge and right corners |
+//! | unaffordable | an unlit plate, a dimmed picture, the missing price in red |
+//! | locked | a flat dark plate, a lock under the key, the picture behind a veil, grey words |
+//! | autocast on | an accent edge with thick corners |
 //!
 //! # Invariants
 //! - No text is formatted here: every string is cached in the card.
+//! - A card has two sizes of letters besides the key's and the price's, which are one: a name under
+//!   a picture or in two lines, and a name alone.
 //! - A locked button takes no click and still says why in its tooltip.
 
 use std::sync::Arc;
@@ -30,12 +33,13 @@ use bevy_egui::egui::{self, Color32, Rect, Stroke};
 use sim_types::snapshot::PlayerStatusView;
 
 use super::actions::HudIntent;
-use super::card::{product_of, CardAction, CardSlot, SlotText, FIXED_SLOTS};
+use super::card::{key_caption, product_of, CardAction, CardSlot, SlotText, FIXED_SLOTS};
 use super::look::{self, HudArt};
 use super::model::HudModel;
 use super::panels::{visible, CommandSurfaces};
 use super::HudGeometry;
 use crate::battle_input::command_mode::CommandMode;
+use crate::hud_pictures::Picture;
 
 /// Positions on one row of the command card.
 pub(super) const CARD_COLUMNS: usize = 5;
@@ -46,31 +50,63 @@ const CARD_ROWS: usize = 4;
 /// Gap between two command card buttons, in egui points.
 pub(super) const CARD_GAP: f32 = 3.0;
 
-/// Text size of a command card button's name, in egui points.
+/// Text size of a name that has its button to itself, in egui points.
 pub(super) const CARD_NAME_SIZE: f32 = 13.5;
 
-/// The smaller sizes tried in turn, in egui points, for a name that does not fit its button whole.
-pub(super) const TIGHT_NAME_SIZES: [f32; 4] = [12.5, 11.5, 10.5, 9.5];
+/// Text size of a name under a picture, or in two lines, in egui points.
+pub(super) const CARD_FOOT_SIZE: f32 = 11.5;
 
 /// Text size of a command card button's price, in egui points.
 pub(super) const CARD_PRICE_SIZE: f32 = 12.0;
 
-/// Most lines a command card button's name takes, which leaves a line for the price.
-pub(super) const CARD_NAME_ROWS: usize = 2;
+/// The same on a button at least [`WIDE_BUTTON`] points wide.
+pub(super) const WIDE_FOOT_SIZE: f32 = 12.5;
 
-/// How far a name's box may reach over its room: the empty foot of its last line.
-const LINE_SLACK: f32 = 3.0;
+/// Width from which a button has room for larger names, in egui points. Every button of a card is
+/// equally wide, but for a last row of six.
+const WIDE_BUTTON: f32 = 110.0;
 
-/// Gap between a command card button's edge and its text, in egui points.
-pub(super) const CARD_PADDING: egui::Vec2 = egui::vec2(5.0, 2.0);
+/// Room between a button's edge and its name, in egui points.
+const NAME_PADDING: f32 = 3.0;
+
+/// Most lines of a name without a picture.
+const NAME_ROWS: usize = 2;
+
+/// Height of the darkened foot a picture's name stands on, in egui points.
+const FOOT_HEIGHT: f32 = 13.0;
+
+/// Width of the cap with the key, in egui points.
+const KEY_CAP: egui::Vec2 = egui::vec2(14.0, 15.0);
+
+/// Room the key and the lock take at the left of a button without a picture, in egui points.
+const KEY_ROOM: f32 = 19.0;
+
+/// How much larger than the button's height a picture is: the subject stands on the foot, its feet
+/// behind the name.
+const PICTURE_OVERSIZE: f32 = 2.0;
+
+/// The mark of a locked button, from egui's own symbol letters.
+pub(super) const LOCK_MARK: &str = "\u{1f512}";
+
+/// Text size of [`LOCK_MARK`], in egui points.
+pub(super) const LOCK_SIZE: f32 = 10.5;
+
+/// The name of a locked button: grey, but still to be read.
+const LOCKED_NAME: Color32 = Color32::from_rgb(134, 142, 146);
+
+/// How far an autocast's thick corners push the words of its button in, in egui points.
+const AUTOCAST_INSET: f32 = 3.0;
 
 /// What the state of a button does to its look.
 struct Face {
     plate: [Color32; 2],
     edge: Stroke,
     name: Color32,
+    /// What the picture is multiplied with.
     picture: Color32,
-    /// How far the words are pressed in, in egui points.
+    /// What lies over the picture.
+    veil: Color32,
+    /// How far picture and words are pressed in, in egui points.
     sunk: f32,
 }
 
@@ -79,48 +115,50 @@ impl Face {
         let rgb = Color32::from_rgb;
         if !slot.enabled {
             return Self {
-                plate: [rgb(23, 26, 29), rgb(19, 22, 25)],
-                edge: Stroke::new(1.0_f32, rgb(44, 50, 54)),
-                name: look::LOCKED,
-                picture: Color32::from_gray(74),
+                plate: [rgb(27, 30, 33), rgb(21, 24, 27)],
+                edge: Stroke::new(1.0_f32, rgb(50, 56, 60)),
+                name: LOCKED_NAME,
+                picture: Color32::from_gray(150),
+                veil: Color32::from_rgba_premultiplied(16, 18, 20, 125),
                 sunk: 0.0,
             };
         }
         let mut face = Self {
-            plate: [rgb(58, 66, 73), rgb(33, 39, 45)],
-            edge: Stroke::new(1.0_f32, rgb(96, 108, 115)),
+            plate: [rgb(98, 112, 122), rgb(40, 47, 53)],
+            edge: Stroke::new(1.0_f32, rgb(112, 126, 134)),
             name: look::BRIGHT,
-            picture: if affordable {
-                Color32::WHITE
-            } else {
-                Color32::from_gray(150)
-            },
+            picture: Color32::WHITE,
+            veil: Color32::TRANSPARENT,
             sunk: 0.0,
         };
+        if !affordable {
+            face.plate = [rgb(46, 52, 57), rgb(30, 34, 38)];
+            face.edge = Stroke::new(1.0_f32, rgb(78, 86, 91));
+            face.name = look::TEXT;
+            face.picture = Color32::from_gray(135);
+        }
         if armed {
-            face.plate = [rgb(96, 76, 40), rgb(56, 44, 26)];
+            face.plate = [rgb(140, 106, 46), rgb(66, 51, 28)];
             face.edge = Stroke::new(1.5_f32, look::ACCENT);
         }
         if response.is_pointer_button_down_on() {
-            face.plate = [rgb(24, 28, 32), rgb(38, 45, 51)];
+            face.plate = [rgb(24, 28, 32), rgb(46, 54, 60)];
             face.sunk = 1.0;
         } else if response.hovered() {
             face.plate = face
                 .plate
-                .map(|color| color.lerp_to_gamma(Color32::WHITE, 0.13));
+                .map(|color| color.lerp_to_gamma(Color32::WHITE, 0.15));
             if !armed {
-                face.edge = Stroke::new(1.0_f32, rgb(190, 204, 210));
+                face.edge = Stroke::new(1.0_f32, rgb(210, 222, 228));
             }
         }
         face
     }
 }
 
-/// One button of the card, in `rect`: its key and name, below them its price, each part in its
-/// resource's colour or in red where the bank falls short, and at its right end the picture of what
-/// it makes. Returns what clicking it does: a left click its action, a right click its secondary
-/// action (an autocast switch, plan `2026-12-07-autocast-toggle` D-8). A disabled button reports
-/// neither.
+/// One button of the card, in `rect`, as the module describes it. Returns what clicking it does: a
+/// left click its action, a right click its secondary action (an autocast switch, plan
+/// `2026-12-07-autocast-toggle` D-8). A disabled button reports neither.
 pub(super) fn draw_slot(
     ui: &mut egui::Ui,
     rect: Rect,
@@ -140,23 +178,27 @@ pub(super) fn draw_slot(
     look::shaded(&painter, rect, look::CUT, face.plate);
     let product = product_of(slot.label);
     let still = product.and_then(|unit| art.pictures?.still(unit));
+    let pressed = rect.translate(egui::vec2(0.0, face.sunk));
     if let Some(still) = still {
-        let inside = rect.shrink(1.5);
-        let side = inside.height();
-        let left = inside.right() - side - 1.0;
-        let square = Rect::from_min_size(egui::pos2(left, inside.top()), egui::Vec2::splat(side));
-        look::picture_fading(&painter, square, still, face.picture);
+        draw_picture(
+            &painter.with_clip_rect(rect.shrink(1.5)),
+            pressed,
+            still,
+            &face,
+        );
     }
-    let edge = if slot.autocast == Some(true) {
-        Stroke::new(1.0_f32, look::ACCENT)
+    let words = if slot.autocast == Some(true) {
+        pressed.shrink2(egui::vec2(AUTOCAST_INSET, 1.0))
     } else {
-        face.edge
+        pressed
     };
-    look::outline(&painter, rect.shrink(0.5), look::CUT, edge);
+    draw_name(&painter, words, text, still.is_some(), &face, art);
+    draw_key(&painter, words, slot, art);
+    draw_price(&painter, words, (slot, text), still.is_some(), bank, art);
+    look::outline(&painter, rect.shrink(0.5), look::CUT, face.edge);
     if slot.autocast == Some(true) {
-        autocast_corners(&painter, rect);
+        autocast_edge(&painter, rect);
     }
-    draw_slot_text(ui, rect, (slot, text), &face, bank, art);
 
     let words = |ui: &mut egui::Ui| {
         let made = product.and_then(|unit| model.catalog.archetype(unit));
@@ -168,61 +210,87 @@ pub(super) fn draw_slot(
     (response, action)
 }
 
-/// The mark of an autocast that is on: a triangle in both right corners, clear of the key and the
-/// price.
-fn autocast_corners(painter: &egui::Painter, rect: Rect) {
-    const SIDE: f32 = 9.0;
-    for (corner, inward) in [
-        (rect.right_top(), egui::vec2(-1.0, 1.0)),
-        (rect.right_bottom(), egui::vec2(-1.0, -1.0)),
-    ] {
-        let along = |x: f32, y: f32| corner + egui::vec2(x * inward.x, y * inward.y);
-        painter.add(egui::Shape::convex_polygon(
-            vec![
-                along(look::CUT, 0.0),
-                along(look::CUT + SIDE, 0.0),
-                along(0.0, look::CUT + SIDE),
-                along(0.0, look::CUT),
-            ],
-            look::ACCENT,
-            Stroke::NONE,
-        ));
-    }
+/// The still of what a button makes, in its middle, and the foot its name stands on.
+fn draw_picture(painter: &egui::Painter, rect: Rect, still: Picture, face: &Face) {
+    let side = rect.height() + PICTURE_OVERSIZE;
+    let corner = egui::pos2(rect.center().x - side / 2.0, rect.top() + 0.5);
+    let square = Rect::from_min_size(corner, egui::Vec2::splat(side));
+    look::picture(painter, square, still, face.picture);
+    painter.rect_filled(rect, 0.0, face.veil);
+    let foot = Rect::from_min_max(
+        egui::pos2(rect.left(), rect.bottom() - FOOT_HEIGHT),
+        rect.max,
+    );
+    look::foot(painter, foot);
 }
 
-/// Lays `text` out in `room`, in at most [`CARD_NAME_ROWS`] rows and the largest of its own size and
-/// [`TIGHT_NAME_SIZES`] that shows it whole and breaks no word; where none does, in the smallest,
-/// cut at its end. The first `accented` bytes keep the accent colour whatever the text is painted in.
-pub(super) fn fitted_name(
+/// The name of a button: on the foot of its picture, or, without one, right of the key, under the
+/// price if there is one.
+fn draw_name(
+    painter: &egui::Painter,
+    rect: Rect,
+    text: &SlotText,
+    pictured: bool,
+    face: &Face,
+    art: &HudArt<'_>,
+) {
+    let name = painter.fonts(|fonts| slot_name(fonts, text, rect.width(), pictured, art));
+    let top = if pictured || !text.minerals.is_empty() {
+        rect.bottom() - name.size().y - 0.5
+    } else {
+        rect.center().y - name.size().y / 2.0
+    };
+    // A short name stands in the middle of the button, a long one makes room for the key.
+    let left = rect.center().x - name.size().x / 2.0;
+    let left = if pictured {
+        left
+    } else {
+        let last = rect.right() - NAME_PADDING - name.size().x;
+        left.max(rect.left() + KEY_ROOM).min(last)
+    };
+    look::lettered(painter, egui::pos2(left, top), name, face.name);
+}
+
+/// Lays out the name of a button `width` points wide. The short name is taken only where the full
+/// one does not fit whole.
+fn slot_name(
     fonts: &egui::text::Fonts,
-    (text, accented): (&str, usize),
-    font: &egui::FontId,
-    room: egui::Vec2,
+    text: &SlotText,
+    width: f32,
+    pictured: bool,
+    art: &HudArt<'_>,
 ) -> Arc<egui::Galley> {
-    let lay = |size: f32| {
-        let mut job = egui::text::LayoutJob::default();
-        job.wrap.max_width = room.x;
-        job.wrap.max_rows = CARD_NAME_ROWS;
-        let (key, rest) = text.split_at(accented);
-        for (part, color) in [(key, look::ACCENT), (rest, Color32::PLACEHOLDER)] {
-            if !part.is_empty() {
-                let font = egui::FontId::new(size, font.family.clone());
-                job.append(part, 0.0, egui::TextFormat::simple(font, color));
-            }
-        }
+    let lay = |words: &str, size: f32, width: f32, rows: usize| {
+        let mut job = egui::text::LayoutJob::simple(
+            words.to_owned(),
+            art.fonts.strong(size),
+            Color32::PLACEHOLDER,
+            width,
+        );
+        job.wrap.max_rows = rows;
         fonts.layout_job(job)
     };
-    let mut name = lay(font.size);
-    for smaller in TIGHT_NAME_SIZES
-        .into_iter()
-        .filter(|&tight| tight < font.size)
-    {
-        if is_whole(&name) && name.size().y <= room.y + LINE_SLACK {
-            break;
+    let (room, rows) = if pictured {
+        (width - 2.0 * NAME_PADDING, 1)
+    } else {
+        (width - KEY_ROOM - NAME_PADDING, NAME_ROWS)
+    };
+    if !pictured && text.minerals.is_empty() {
+        let alone = lay(&text.name, CARD_NAME_SIZE, room, 1);
+        if is_whole(&alone) {
+            return alone;
         }
-        name = lay(smaller);
     }
-    name
+    let size = if width < WIDE_BUTTON {
+        CARD_FOOT_SIZE
+    } else {
+        WIDE_FOOT_SIZE
+    };
+    let full = lay(&text.name, size, room, rows);
+    if is_whole(&full) || text.short_name.is_empty() {
+        return full;
+    }
+    lay(&text.short_name, size, room, rows)
 }
 
 /// Whether `name` is not cut and every row but its last ends between two words.
@@ -235,49 +303,54 @@ pub(super) fn is_whole(name: &egui::Galley) -> bool {
     !name.elided && !name.rows[..before_last].iter().any(broken)
 }
 
-/// Paints the words of a card button over it: the name with its key first, and the price.
-fn draw_slot_text(
-    ui: &egui::Ui,
+/// The key on its cap in the top left corner, and below it the lock of a button that has one.
+fn draw_key(painter: &egui::Painter, rect: Rect, slot: &CardSlot, art: &HudArt<'_>) {
+    let cap = Rect::from_min_size(rect.min + egui::vec2(2.5, 2.5), KEY_CAP);
+    painter.rect_filled(cap, 2.0, Color32::from_black_alpha(170));
+    let color = if slot.enabled {
+        look::ACCENT
+    } else {
+        look::LOCKED
+    };
+    let centred = egui::Align2::CENTER_CENTER;
+    let font = art.fonts.strong(CARD_NAME_SIZE);
+    look::line(
+        painter,
+        (cap.center(), centred),
+        key_caption(slot.key),
+        font,
+        color,
+    );
+    if !slot.enabled {
+        let at = egui::pos2(cap.center().x, cap.bottom() + LOCK_SIZE / 2.0 - 0.5);
+        let font = egui::FontId::proportional(LOCK_SIZE);
+        look::line(painter, (at, centred), LOCK_MARK, font, look::MUTED);
+    }
+}
+
+/// The price in the top right corner, each part in its resource's colour or in red where the bank
+/// falls short: the gas under the minerals beside a picture, on their line over a name.
+fn draw_price(
+    painter: &egui::Painter,
     rect: Rect,
     (slot, text): (&CardSlot, &SlotText),
-    face: &Face,
+    pictured: bool,
     bank: &PlayerStatusView,
     art: &HudArt<'_>,
 ) {
-    let painter = ui.painter();
-    let room = rect
-        .shrink2(CARD_PADDING)
-        .translate(egui::vec2(0.0, face.sunk));
-    let font = art.fonts.strong(CARD_NAME_SIZE);
-    // A price takes the button's last line, and the name's lines must end above it.
-    let height = if slot.price.is_some() {
-        room.height() - CARD_PRICE_SIZE
-    } else {
-        room.height()
-    };
-    let space = egui::vec2(room.width(), height);
-    // The key stands first in the caption, and in the accent it is found at a glance.
-    let fitted = |words: &str| {
-        let key = if slot.enabled {
-            words.find(' ').unwrap_or(0)
-        } else {
-            0
-        };
-        ui.fonts(|fonts| fitted_name(fonts, (words, key), &font, space))
-    };
-    let mut name = fitted(&text.caption);
-    if name.elided && !text.short_caption.is_empty() {
-        name = fitted(&text.short_caption);
-    }
-    look::lettered(painter, room.min, name, face.name);
     let Some(price) = slot.price else {
         return;
     };
-    let mut left = room.left_bottom();
-    for (words, cost, held, color) in [
-        (&text.minerals, price.minerals, bank.minerals, look::MINERAL),
-        (&text.gas, price.gas, bank.gas, look::GAS),
-    ] {
+    let mut at = rect.right_top() + egui::vec2(-5.0, 0.5);
+    let minerals = (&text.minerals, price.minerals, bank.minerals, look::MINERAL);
+    let gas = (&text.gas, price.gas, bank.gas, look::GAS);
+    // On one line the parts are set from the right.
+    let parts = if pictured {
+        [minerals, gas]
+    } else {
+        [gas, minerals]
+    };
+    for (words, cost, held, color) in parts {
         if cost == 0 {
             continue;
         }
@@ -287,9 +360,43 @@ fn draw_slot_text(
             (false, _) => color.lerp_to_gamma(Color32::from_gray(50), 0.55),
         };
         let font = art.fonts.strong(CARD_PRICE_SIZE);
-        let place = (left, egui::Align2::LEFT_BOTTOM);
+        let place = (at, egui::Align2::RIGHT_TOP);
         let drawn = look::line(painter, place, words, font, color);
-        left.x = drawn.right() + 6.0;
+        if pictured {
+            at.y = drawn.bottom() - 3.0;
+        } else {
+            at.x = drawn.left() - 5.0;
+        }
+    }
+}
+
+/// The edge of an autocast that is on: in the accent, thick at the corners, so that it is not taken
+/// for an armed command.
+fn autocast_edge(painter: &egui::Painter, rect: Rect) {
+    const ARM: f32 = 10.0;
+    look::outline(
+        painter,
+        rect.shrink(0.5),
+        look::CUT,
+        Stroke::new(1.0_f32, look::ACCENT),
+    );
+    let inside = rect.shrink(1.5);
+    for (corner, x, y) in [
+        (inside.left_top(), 1.0, 1.0),
+        (inside.right_top(), -1.0, 1.0),
+        (inside.left_bottom(), 1.0, -1.0),
+        (inside.right_bottom(), -1.0, -1.0),
+    ] {
+        let along = |right: f32, down: f32| corner + egui::vec2(right * x, down * y);
+        painter.add(egui::Shape::line(
+            vec![
+                along(ARM, 0.0),
+                along(look::CUT, 0.0),
+                along(0.0, look::CUT),
+                along(0.0, ARM),
+            ],
+            Stroke::new(3.0_f32, look::ACCENT),
+        ));
     }
 }
 
@@ -395,6 +502,10 @@ fn socket(painter: &egui::Painter, rect: Rect) {
 #[allow(clippy::expect_used)]
 mod tests {
     use super::*;
+    use std::collections::BTreeSet;
+
+    use crate::battle_hud::card_names::CardNames;
+    use crate::battle_hud::catalog::CommandCatalog;
     use crate::battle_hud::look::{HudFontFiles, HudFonts};
     use crate::battle_hud::panels::PanelRooms;
     use crate::input_bindings::COMMAND_CARD_KEYS;
@@ -490,8 +601,8 @@ mod tests {
         ]
     }
 
-    /// Every name the card or the queue can show is whole at 1024 points, the smallest width the
-    /// game is laid out for: "Force-..." does not say which unit it is.
+    /// Every name the card can show is whole at 1024 points, the smallest width the game is laid out
+    /// for, if need be in its short form: "Force-..." does not say which unit it is.
     #[test]
     #[expect(clippy::cast_precision_loss, reason = "a small constant")]
     fn every_catalog_name_fits_a_card_button_of_a_small_window() {
@@ -500,6 +611,9 @@ mod tests {
         let mut cut = Vec::new();
         let assets = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
         let mut files = HudFontFiles::read(&assets).expect("invariant: the letters ship");
+        let names = CardNames::read(&assets).expect("invariant: the short names ship");
+        let mut catalog = CommandCatalog::build(&catalogs.units, &catalogs.upgrades, |_| None);
+        catalog.shorten(&names, &catalogs.units, &catalogs.upgrades);
         let mut letters = HudFonts::default();
         for _ in 0..2 {
             let _ = context.run(egui::RawInput::default(), |context| {
@@ -508,29 +622,70 @@ mod tests {
         }
         let font = letters.strong(CARD_NAME_SIZE);
         assert_ne!(font.family, egui::FontFamily::Proportional, "loaded");
+        // Cocoons and the like stand on no card.
+        let makers = catalogs.units.archetypes();
+        let makers = makers.filter_map(|kind| catalog.archetype(kind.unit_type_id));
+        let offered: Vec<_> = makers
+            .flat_map(|maker| {
+                [
+                    &maker.trains,
+                    &maker.raises,
+                    &maker.morphs,
+                    &maker.larva_products,
+                    &maker.warps,
+                ]
+            })
+            .flatten()
+            .copied()
+            .collect();
+        let hangars = catalogs.units.archetypes().filter_map(|kind| {
+            let hangar = catalog.archetype(kind.unit_type_id)?.hangar?;
+            Some(hangar.member)
+        });
+        let offered: BTreeSet<_> = hangars.chain(offered).collect();
+        assert!(offered.len() > 50, "{offered:?}");
+        let units = catalogs.units.archetypes().filter_map(|kind| {
+            let id = kind.unit_type_id;
+            let made = catalog.archetype(id).filter(|_| offered.contains(&id))?;
+            Some((made.label.clone(), made.short.clone(), true))
+        });
+        let upgrades = catalogs.upgrades.upgrades().filter_map(|kind| {
+            let made = catalog.upgrade(kind.upgrade_id)?;
+            Some((made.label.clone(), made.short.clone(), false))
+        });
+        let casts = catalog.cast_ids().filter_map(|id| {
+            let cast = catalog.cast(id)?;
+            Some((cast.name.clone(), String::new(), false))
+        });
+        let modes = catalog.mode_ids().filter_map(|id| catalog.mode(id));
+        let modes = modes
+            .flat_map(|mode| [mode.enter.clone(), mode.leave.clone()])
+            .map(|name| (name, String::new(), false));
+        let shown: Vec<_> = units.chain(upgrades).chain(casts).chain(modes).collect();
         let _ = context.run(egui::RawInput::default(), |context| {
             let area = Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(838.0, 172.0));
             let card = PanelRooms::of(area).card;
-            let width =
-                (card.width() + CARD_GAP) / CARD_COLUMNS as f32 - CARD_GAP - 2.0 * CARD_PADDING.x;
-            let units = catalogs.units.archetypes().map(|kind| &kind.display_name);
-            let upgrades = catalogs.upgrades.upgrades().map(|kind| &kind.display_name);
-            for name in units.chain(upgrades) {
-                let caption = format!("Q  {name}");
-                let name = context.fonts(|fonts| {
-                    fitted_name(fonts, (&caption, 1), &font, egui::vec2(width, 26.0))
-                });
-                if !is_whole(&name) {
-                    let rows: Vec<String> = name
-                        .rows
-                        .iter()
-                        .map(egui::epaint::text::Row::text)
-                        .collect();
-                    cut.push(rows.join("|"));
+            let width = (card.width() + CARD_GAP) / CARD_COLUMNS as f32 - CARD_GAP;
+            let art = HudArt {
+                fonts: &letters,
+                pictures: None,
+            };
+            for (name, short_name, pictured) in &shown {
+                let text = SlotText {
+                    name: name.clone(),
+                    short_name: short_name.clone(),
+                    ..SlotText::default()
+                };
+                let laid = context.fonts(|fonts| slot_name(fonts, &text, width, *pictured, &art));
+                if !is_whole(&laid) {
+                    cut.push(format!("{name} / {short_name}"));
                 }
             }
         });
         assert!(cut.is_empty(), "{cut:#?}");
+        let slugs = |slug: &String| catalogs.units.get_by_slug(slug).is_some();
+        let stray: Vec<_> = names.units.keys().filter(|slug| !slugs(slug)).collect();
+        assert!(stray.is_empty(), "no such identity: {stray:?}");
     }
 
     /// C-5 (plan `2026-12-07-autocast-toggle`): a right click on an entry asks its secondary

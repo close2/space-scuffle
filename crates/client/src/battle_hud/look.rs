@@ -298,22 +298,18 @@ pub fn picture(painter: &egui::Painter, rect: Rect, picture: Picture, tint: Colo
     painter.image(picture.texture, rect, picture.uv, tint);
 }
 
-/// `picture` in `rect`, faded out towards its left edge.
-pub fn picture_fading(painter: &egui::Painter, rect: Rect, picture: Picture, tint: Color32) {
-    let mut mesh = egui::Mesh::with_texture(picture.texture);
-    for (share, alpha) in [(0.0, 0.05), (0.45, 0.95), (1.0, 1.0)] {
-        let color = tint.gamma_multiply(alpha);
-        let x = egui::lerp(rect.x_range(), share);
-        let u = egui::lerp(picture.uv.x_range(), share);
-        for (y, v) in [
-            (rect.top(), picture.uv.top()),
-            (rect.bottom(), picture.uv.bottom()),
-        ] {
-            mesh.vertices.push(egui::epaint::Vertex {
-                pos: egui::pos2(x, y),
-                uv: egui::pos2(u, v),
-                color,
-            });
+/// The darkened foot of a picture, on which its name is read. It fades in over the few points above
+/// `rect`.
+pub fn foot(painter: &egui::Painter, rect: Rect) {
+    const FADE: f32 = 7.0;
+    let mut mesh = egui::Mesh::default();
+    for (y, alpha) in [
+        (rect.top() - FADE, 0),
+        (rect.top() + 2.0, 175),
+        (rect.bottom(), 205),
+    ] {
+        for x in [rect.left(), rect.right()] {
+            mesh.colored_vertex(egui::pos2(x, y), Color32::from_black_alpha(alpha));
         }
     }
     for left in [0, 2] {
