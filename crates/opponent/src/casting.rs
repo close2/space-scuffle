@@ -430,7 +430,7 @@ fn is_locked(sight: Sight<'_>, unit_type: UnitTypeId, ability: u8) -> bool {
 }
 
 /// Whether `unit` can pay for its ability at `ability` and has it ready.
-fn is_ready(sight: Sight<'_>, unit: &OwnUnitView, ability: u8) -> bool {
+pub(crate) fn is_ready(sight: Sight<'_>, unit: &OwnUnitView, ability: u8) -> bool {
     let states = &sight.view.cast_states;
     let found = states
         .binary_search_by_key(&(unit.entity, ability), |state| {
