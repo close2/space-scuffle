@@ -23,8 +23,9 @@ type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
 /// The catalog files that only change how a match looks or sounds. A new file of the catalog
 /// directory belongs here or, if the simulation reads it, into what `rules_files` lists.
-const PRESENTATION: [&str; 12] = [
+const PRESENTATION: [&str; 13] = [
     "bubble_optics.ron",
+    "bubble_stills.ron",
     "creep_look.ron",
     "damaged_look.ron",
     "doodads.ron",
