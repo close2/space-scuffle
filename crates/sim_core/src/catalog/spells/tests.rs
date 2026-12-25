@@ -88,12 +88,12 @@ fn the_shipped_files_load_with_the_four_spells() {
     assert!(!aura.reaches_tether);
     assert_eq!(
         spells.status_count(),
-        21,
+        22,
         "psionic_storm, abducted, abduct_mark, fungal_growth, fungal_growth_slow, \
          blinding_cloud, blinding_cloud_structure, concussive_shells_slow, \
          shadow_stride_attack_delay, lunge, graviton_lift, graviton_beam, graviton_caster, \
          neural_parasite, frenzy, microbial_shroud, the Fold Jump's fold_charge, fold_out, \
-         fold_transit and fold_in, and guardian_shield"
+         fold_transit and fold_in, guardian_shield and time_surge"
     );
 }
 
@@ -1113,6 +1113,36 @@ fn a_barrier_out_of_bounds_is_refused() {
                 CatalogError::InvalidBarrier { .. }
             ),
             "{anchor} {count} {radius} {push}"
+        );
+    }
+}
+
+/// A reveal needs a point, a lifetime and a radius vision can cast; it may stand with no effect.
+#[test]
+fn a_reveal_out_of_bounds_is_refused() {
+    let reveal = |anchor: &str, count: u16, radius: &str| {
+        format!(
+            r#"(name: "r", node: Persistent((anchor: {anchor}, period_ticks: 100.0, count: {count},
+                reveal: Some((radius: {radius})))))"#
+        )
+    };
+    let good = load("", &reveal("TargetPoint", 1, "32.0")).expect("inclusive bounds");
+    let facts = good.effect_id("r").and_then(|root| good.facts(root));
+    let radius = Some(SimScalar::from_i32(32));
+    assert_eq!(facts.and_then(|facts| facts.area_radius), radius);
+    assert_eq!(facts.and_then(|facts| facts.targeting_radius), radius);
+    for (anchor, count, radius) in [
+        ("TargetUnit", 1, "13.0"),
+        ("TargetPoint", 0, "13.0"),
+        ("TargetPoint", 1, "0.0"),
+        ("TargetPoint", 1, "32.5"),
+    ] {
+        assert!(
+            matches!(
+                error("", &reveal(anchor, count, radius)),
+                CatalogError::InvalidReveal { .. }
+            ),
+            "{anchor} {count} {radius}"
         );
     }
 }

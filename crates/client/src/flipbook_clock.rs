@@ -63,6 +63,7 @@ use bevy::render::{Extract, ExtractSchedule, RenderApp};
 use sim_types::{AnimState, BubbleRenderInstance, ResourceKind, Tick};
 
 use crate::battle_pipeline::session::BattleSession;
+use crate::bubble_look::StillTrack;
 use crate::bubble_shader::{AtlasStance, BubbleUniformGpu};
 use crate::damaged_look::DamagedLook;
 use crate::lab_ui::{LabState, LabTab};
@@ -642,7 +643,7 @@ pub fn update_flipbook_clock_system(
 // too.
 // What: The phase is spawned with the bubble and overwritten in place with `set_if_neq`, so a
 // frame on which no action, stance or latch changes writes nothing and flags nothing as changed.
-// Trade-off: One more component on every live bubble, ten bytes of state (padded to twelve) the
+// Trade-off: One more component on every live bubble, about twenty bytes of state the
 // snapshot lacks.
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FlipbookPhase {
@@ -656,6 +657,9 @@ pub struct FlipbookPhase {
     pub damaged: bool,
     /// Whether the shown slice is the damaged variant of `action` ([`shows_damaged`]).
     pub shows_damaged: bool,
+    /// What the bubble has shown in a look with a still picture; kept in every look, so a switch
+    /// repeats no blink.
+    pub still: StillTrack,
 }
 
 impl FlipbookPhase {
@@ -686,6 +690,7 @@ impl FlipbookPhase {
             since: tick,
             damaged: damage.latched,
             shows_damaged: damage.shown,
+            still: StillTrack { blink: None },
         }
     }
 
@@ -725,9 +730,15 @@ impl FlipbookPhase {
                 ..self
             }
         } else if self.action == action && self.stance.changes_only_load(stance) {
-            Self::shown(action, stance, damage, self.since)
+            Self {
+                still: self.still,
+                ..Self::shown(action, stance, damage, self.since)
+            }
         } else {
-            Self::shown(action, stance, damage, tick)
+            Self {
+                still: self.still,
+                ..Self::shown(action, stance, damage, tick)
+            }
         }
     }
 }

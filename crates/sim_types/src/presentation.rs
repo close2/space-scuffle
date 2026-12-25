@@ -349,8 +349,8 @@ pub struct ArcView {
     pub half_angle_rad: f32,
 }
 
-/// A persistent area on the ground (a point-anchored effect persistent that searches, such as a
-/// storm), refreshed every frame.
+/// A persistent area on the ground (a persistent that searches, such as a storm, or that stands as
+/// a barrier or a reveal), refreshed every frame.
 #[derive(Copy, Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AreaView {

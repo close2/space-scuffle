@@ -1537,8 +1537,8 @@ fn a_cast_is_sent_to_the_capable_members_and_revalidated_member_by_member() -> T
 
     assert_eq!(
         queue.submit_cast(&world, ME, &[poor], cast),
-        Err(SubmissionError::CastRefused),
-        "a holder that cannot cast now"
+        Err(SubmissionError::CastEnergy),
+        "a holder that cannot pay now"
     );
     assert_eq!(
         queue.submit_cast(&world, ME, &[bystander], cast),

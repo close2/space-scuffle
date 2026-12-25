@@ -74,6 +74,7 @@ use client::battle_pipeline::fog_field::FogField;
 use client::battle_pipeline::session::BattleSession;
 use client::battle_presentation::BattlePresentation;
 use client::battle_selection::BattleSelection;
+use client::bubble_look::BubbleLook;
 use client::bubble_shader::{BubbleDomeMaterial, BubbleUniformGpu, FlipbookRegistry};
 use client::effects::runtime::EffectRuntime;
 use client::effects::systems::{EffectCatalogSource, EffectLightPool};
@@ -857,48 +858,54 @@ fn running_idle_army_modifies_no_bubble_material() {
             .all(|bubble| bubble.anim_state == sim_types::AnimState::Idle)
     };
     assert!(idle(&presented), "every unit of the skirmish starts idle");
-    let start = harness.world().current_tick;
-    let clock = harness.app.world().resource::<FlipbookClock>().now;
-    let entities = census(&harness);
-    reset(&mut harness);
-    for _ in 0..MOVING_TICKS {
-        harness.step(1);
-        assert!(idle(&self::presented(&harness)), "the army stays idle");
+    // The looks with a still picture write as little as the videos do, after the one write of the
+    // switch.
+    for look in BubbleLook::ALL {
+        *harness.app.world_mut().resource_mut::<BubbleLook>() = look;
+        harness.step(2);
+        let start = harness.world().current_tick;
+        let clock = harness.app.world().resource::<FlipbookClock>().now;
+        let entities = census(&harness);
+        reset(&mut harness);
+        for _ in 0..MOVING_TICKS {
+            harness.step(1);
+            assert!(idle(&self::presented(&harness)), "the army stays idle");
+        }
+        assert_eq!(
+            harness.world().current_tick,
+            start + MOVING_TICKS,
+            "one tick per frame"
+        );
+        assert_eq!(
+            harness.app.world().resource::<FlipbookClock>().now - clock,
+            MOVING_TICKS * client::flipbook_clock::CLOCK_UNITS_PER_TICK,
+            "the clock advanced with every presented tick"
+        );
+        let tally = tallies(&harness);
+        assert_eq!(
+            tally.count(
+                type_name::<Assets<BubbleDomeMaterial>>(),
+                EventKind::Modified
+            ),
+            0,
+            "bubble materials modified while the idle army animated in {look:?}"
+        );
+        let buffers = type_name::<Assets<ShaderStorageBuffer>>();
+        assert_eq!(
+            [
+                EventKind::Added,
+                EventKind::Modified,
+                EventKind::Removed,
+                EventKind::Unused,
+                EventKind::LoadedWithDependencies,
+            ]
+            .map(|kind| tally.count(buffers, kind)),
+            [0; 5],
+            "storage buffer events"
+        );
+        assert_eq!(tally.others(&[]), Vec::new(), "asset events");
+        assert_eq!(census(&harness), entities, "entities spawned or despawned");
     }
-    assert_eq!(
-        harness.world().current_tick,
-        start + MOVING_TICKS,
-        "one tick per frame"
-    );
-    assert_eq!(
-        harness.app.world().resource::<FlipbookClock>().now - clock,
-        MOVING_TICKS * client::flipbook_clock::CLOCK_UNITS_PER_TICK,
-        "the clock advanced with every presented tick"
-    );
-    let tally = tallies(&harness);
-    assert_eq!(
-        tally.count(
-            type_name::<Assets<BubbleDomeMaterial>>(),
-            EventKind::Modified
-        ),
-        0,
-        "bubble materials modified while the idle army animated"
-    );
-    let buffers = type_name::<Assets<ShaderStorageBuffer>>();
-    assert_eq!(
-        [
-            EventKind::Added,
-            EventKind::Modified,
-            EventKind::Removed,
-            EventKind::Unused,
-            EventKind::LoadedWithDependencies,
-        ]
-        .map(|kind| tally.count(buffers, kind)),
-        [0; 5],
-        "storage buffer events"
-    );
-    assert_eq!(tally.others(&[]), Vec::new(), "asset events");
-    assert_eq!(census(&harness), entities, "entities spawned or despawned");
 }
 
 #[test]

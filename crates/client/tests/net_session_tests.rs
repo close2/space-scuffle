@@ -22,6 +22,7 @@ use client::battle_hud::model::HudModel;
 use client::battle_hud::result::{ResultScreen, ViewerResult};
 use client::battle_hud::HudGeometry;
 use client::battle_pipeline::session::BattleSession;
+use client::bubble_look::BubbleLook;
 use client::command_log::MatchRecord;
 use client::content_identity::{build_label, identity};
 use client::net_match::trial::NetTrial;
@@ -334,6 +335,32 @@ fn a_surrender_through_the_menu_decides_the_match_on_both_sides_alike() {
     let (mut ada, mut ben) = playing();
     surrender(&mut ben);
     assert_decided(&mut ada, &mut ben);
+}
+
+/// The look is one client's own choice: it changes nothing of the match, which runs on behind the
+/// menu for both.
+#[test]
+fn the_menu_changes_the_bubbles_of_a_network_match_without_pausing_it() {
+    let (mut ada, mut ben) = playing();
+    click(&mut ben, |hud| hud.menu);
+    ben.step(1);
+    click(&mut ben, |hud| hud.menu_looks[2]);
+    let worn = |client: &Harness| *client.app.world().resource::<BubbleLook>();
+    assert_eq!(worn(&ben), BubbleLook::ALL[2]);
+    assert_eq!(worn(&ada), BubbleLook::Video);
+    assert!(setup(&ben).menu_open);
+
+    let begun = [ada.world().current_tick, ben.world().current_tick];
+    play(&mut [&mut ada, &mut ben], 20, usize::MAX);
+    for (client, begun) in [&ada, &ben].into_iter().zip(begun) {
+        assert!(client.world().current_tick > begun);
+        // A turn may be late on a busy machine; a pause may not stand.
+        let view = net(client).view();
+        assert!(
+            matches!(view, NetView::Playing(stand) if !matches!(stand, Stand::Paused { .. })),
+            "{view:?}"
+        );
+    }
 }
 
 /// Leaving gives the match away, so the menu asks, and only a yes does it.

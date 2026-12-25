@@ -75,6 +75,10 @@ pub(super) fn submission_reason(error: &SubmissionError) -> &'static str {
         SubmissionError::CastRefused => "no selected unit can cast that there",
         SubmissionError::Undeliverable(_) => "it could not be sent to the other player",
         SubmissionError::AlreadyWhole => "already at full health",
+        SubmissionError::CastEnergy => "not enough energy",
+        SubmissionError::CastNotOwn => "that works on your own units and buildings only",
+        SubmissionError::CastUnfinished => "that is not finished yet",
+        SubmissionError::CastOnIdleKind => "that trains and researches nothing",
         SubmissionError::WarpInRefused(rejection) => warp_in_reason(*rejection),
     }
 }

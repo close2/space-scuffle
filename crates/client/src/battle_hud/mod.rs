@@ -42,11 +42,13 @@
 pub mod actions;
 pub mod attack_snapshots;
 pub mod card;
+pub mod card_panel;
 pub mod catalog;
 pub mod feed;
 pub mod fog;
 pub mod held_back;
 pub mod idle_workers;
+pub mod look;
 pub mod match_notices;
 pub mod model;
 pub mod panels;
@@ -55,6 +57,7 @@ pub mod planned_sites;
 pub mod power_rings;
 pub mod queue;
 pub mod result;
+pub mod selection_panel;
 pub mod zone_rings;
 
 use bevy::prelude::*;
@@ -64,6 +67,7 @@ use crate::battle_input::{collect_key_intent, collect_pointer_intent};
 use crate::battle_pipeline::fog::BattleFog;
 use crate::battle_pipeline::BattleSet;
 use crate::battle_presentation::BattleProfile;
+use crate::bubble_look::BubbleLook;
 use crate::input_bindings::COMMAND_CARD_SLOTS;
 
 /// Visible rectangles of HUD surfaces and controls, in egui points, recorded each frame.
@@ -81,9 +85,13 @@ pub struct HudGeometry {
     /// The minimap's square, in the command panel's left part or alone at the bottom left (plan
     /// `2026-12-01-minimap` D-14).
     pub minimap: Option<egui::Rect>,
-    /// The left column of the command panel, right of the minimap.
+    /// The portrait, right of the minimap.
+    pub portrait: Option<egui::Rect>,
+    /// The first square of the grid of a selection of many.
+    pub first_tile: Option<egui::Rect>,
+    /// The room of the selection's words, bars and grid, right of the portrait.
     pub selection_column: Option<egui::Rect>,
-    /// The middle column of the command panel.
+    /// The room of the queue, at the foot of the selection's.
     pub queue_column: Option<egui::Rect>,
     /// The right column of the command panel.
     pub card_column: Option<egui::Rect>,
@@ -153,6 +161,8 @@ pub struct HudGeometry {
     pub menu_window: Option<egui::Rect>,
     /// The button of the match menu that returns to the setup screen.
     pub menu_setup: Option<egui::Rect>,
+    /// The match menu's bubble looks, in the order of [`BubbleLook::ALL`].
+    pub menu_looks: [Option<egui::Rect>; BubbleLook::ALL.len()],
     /// The button of the match menu that closes it.
     pub menu_close: Option<egui::Rect>,
     /// The button of the match menu that asks whether to give the match up.
@@ -210,6 +220,7 @@ impl Plugin for BattleHudPlugin {
         }
         app.init_resource::<HudGeometry>()
             .init_resource::<HudLayout>()
+            .init_resource::<look::HudFontFiles>()
             .init_resource::<model::HudModel>()
             .init_resource::<feed::BattleFeed>()
             .init_resource::<planned_sites::PlannedSiteMarkers>()
@@ -222,6 +233,10 @@ impl Plugin for BattleHudPlugin {
             .add_systems(
                 Startup,
                 placement::setup_placement_ghost.run_if(resource_equals(BattleProfile::Player)),
+            )
+            .add_systems(
+                Startup,
+                look::read_hud_fonts.run_if(resource_equals(BattleProfile::Player)),
             )
             .init_resource::<result::ResultScreen>()
             .init_resource::<match_notices::MatchNotices>()

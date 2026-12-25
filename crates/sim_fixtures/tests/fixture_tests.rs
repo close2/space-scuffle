@@ -319,7 +319,9 @@ use std::path::PathBuf;
 /// hashed; behaviour unchanged.
 /// Re-pinned for checksum schema 108 (107 -> 108): whether a travel goal's spot is final is hashed,
 /// and a group sent from afar onto resting friends takes free places at their edge.
-const DEFAULT_SANDBOX_CHECKSUM: u64 = 12_565_587_878_876_443_357;
+/// Re-pinned for checksum schema 109 (108 -> 109): the production a producer has earned and not
+/// counted is hashed; behaviour unchanged.
+const DEFAULT_SANDBOX_CHECKSUM: u64 = 9_861_324_386_462_628_717;
 
 fn shipped_catalog_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/catalog")

@@ -38,6 +38,7 @@
 //! - `GlassShadowUniformGpu` is 48 bytes, three 16-byte rows, as `struct GlassShadowUniform` in
 //!   `glass_shadow.wgsl`.
 
+use crate::bubble_look::{BubbleLook, BubbleStills};
 use crate::bubble_optics::{primary_light, BubbleOptics, GlassShadowOptics, OpticsLights};
 use crate::bubble_shader::{BubbleDomeMaterial, BubbleInstance, ShellUniformGpu};
 use crate::indicators::SHADOW_LIFT;
@@ -338,6 +339,7 @@ type ShadowingBubbles<'w, 's> = Query<
 )]
 pub fn update_glass_shadows(
     optics: Option<Res<'_, BubbleOptics>>,
+    stills: Option<Res<'_, BubbleStills>>,
     bubble_materials: Option<Res<'_, Assets<BubbleDomeMaterial>>>,
     materials: Option<ResMut<'_, Assets<GlassShadowMaterial>>>,
     lights: OpticsLights<'_, '_>,
@@ -356,11 +358,17 @@ pub fn update_glass_shadows(
         let Ok((mut transform, mut visibility, material)) = decals.get_mut(child.0) else {
             continue;
         };
+        // A look with a still picture casts its own shadow: a solid token's is darker than glass.
+        let look = BubbleLook::of_flags(shown.uniform.feature_flags);
+        let profile = stills
+            .as_deref()
+            .and_then(|stills| stills.look(look))
+            .map_or(&optics.glass_shadow, |look| &look.shadow);
         let pose = GlassShadowPose::of(
             &bubble.0,
             primary_light(&lights, layers).truncate(),
             &shown.shell,
-            &optics.glass_shadow,
+            profile,
         );
         visibility.set_if_neq(pose.visibility);
         if pose.visibility == Visibility::Hidden {

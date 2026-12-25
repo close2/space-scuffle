@@ -112,7 +112,7 @@ fn both_planes() -> Vec<TargetPlane> {
 #[serde(deny_unknown_fields)]
 #[expect(
     clippy::struct_excessive_bools,
-    reason = "independent clauses of the 5.0.14 filter (larva spawner, `HasNoCargo`, \
+    reason = "independent clauses of the 5.0.14 filter (larva spawner, producer, `HasNoCargo`, \
               `NotWarpingIn`, excluded `Air`), each authored on its own in the RON data"
 )]
 pub struct TargetFilter {
@@ -150,6 +150,11 @@ pub struct TargetFilter {
     /// capability, never by name; omitted, `false`.
     #[serde(default)]
     pub spawns_larva: bool,
+    /// Whether only a unit whose archetype trains units, researches upgrades or warps units in
+    /// passes (5.0.14 validator `TimeWarpViableTargets`, a list of the producing structures).
+    /// Read by capability, never by name; omitted, `false`.
+    #[serde(default)]
+    pub produces: bool,
     /// Whether only a unit that carries no passengers passes (5.0.14 validator `HasNoCargo`;
     /// plan `2026-12-08-control-spells` D-2); omitted, `false`.
     #[serde(default)]
@@ -181,6 +186,7 @@ impl Default for TargetFilter {
             with_attributes: Vec::new(),
             completed_only: false,
             spawns_larva: false,
+            produces: false,
             without_cargo: false,
             not_warping: false,
             without_air_plane: false,
@@ -307,9 +313,28 @@ pub struct PersistentDef {
     /// `count` × `period_ticks` is then its lifetime. Omitted, none. Catalog data, not hashed.
     #[serde(default)]
     pub barrier: Option<BarrierDef>,
+    /// The disc around the persistent's point that its owner sees while it lasts (5.0.14
+    /// `RevealRadius` with `RevealFlags`). As a barrier, a reveal needs a `TargetPoint` anchor and
+    /// a `count` of at least 1, and may stand without a periodic effect. Omitted, none. Catalog
+    /// data, not hashed.
+    #[serde(default)]
+    pub reveal: Option<RevealDef>,
     /// Unit validator checked before the node runs.
     #[serde(default)]
     pub require: Option<TargetFilter>,
+}
+
+/// A disc its owner sees with no unit there, from above: neither cliffs nor sight blockers hide
+/// anything in it. No other player sees anything by it.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RevealDef {
+    /// The disc's radius, world units, above 0 and at most the largest sight radius.
+    pub radius: SimScalar,
+    /// Whether the disc also detects, so that cloaked and burrowed units in it are seen (5.0.14
+    /// `RevealFlags Detect`). Omitted, `false`.
+    #[serde(default)]
+    pub detects: bool,
 }
 
 /// A round barrier on the ground that no ground body walks into, of any player (5.0.14: a neutral
@@ -708,6 +733,12 @@ pub struct StatusSpec {
     /// damage never is.
     #[serde(default)]
     pub ranged_weapon_damage_delta: SimScalar,
+    /// How fast the bearer produces: each tick counts as this many ticks for the front job of its
+    /// queue (a unit, a research, a structure's morph), for its warp charge and for its natural
+    /// larva spawn; at least zero, 1 (the default) is the plain speed (5.0.14
+    /// `RateMultiplierArray` `Queueable`, `Progress`, `Morph`, `Charge` and `Spawn`, Chrono Boost).
+    #[serde(default = "one")]
+    pub production_rate_factor: SimScalar,
     /// How the bearer is drawn raised (presentation only: no tick decision reads it, and it is
     /// neither folded nor hashed; plan `2026-12-08-control-spells` D-6, D-11).
     #[serde(default)]
@@ -768,6 +799,7 @@ impl StatusSpec {
             energy_regen_delta_per_tick: SimScalar::ZERO,
             air_weapon_damage_factor: one(),
             ranged_weapon_damage_delta: SimScalar::ZERO,
+            production_rate_factor: one(),
             lift: None,
             transfers_control: false,
             suppress_transport: false,

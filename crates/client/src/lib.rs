@@ -43,6 +43,7 @@ pub mod battle_pipeline;
 pub mod battle_presentation;
 pub mod battle_selection;
 pub mod behind_terrain;
+pub mod bubble_look;
 pub mod bubble_optics;
 pub mod bubble_shader;
 pub mod camera;
@@ -58,6 +59,7 @@ pub mod effects;
 pub mod flipbook_clock;
 pub mod fog_of_war;
 pub mod glass_shadow;
+pub mod hud_pictures;
 pub mod indicators;
 pub mod input_bindings;
 pub mod input_policy;
@@ -560,6 +562,7 @@ fn add_material_and_feature_plugins(app: &mut App) {
         .add_plugins(lab_portrait::LabPortraitPlugin)
         .add_plugins(MaterialPlugin::<SelectionRingMaterial>::default())
         .add_plugins(bubble_optics::BubbleOpticsPlugin)
+        .add_plugins(bubble_look::BubbleLookPlugin)
         .add_plugins(damaged_look::DamagedLookPlugin)
         .add_plugins(glass_shadow::GlassShadowPlugin)
         .add_plugins(behind_terrain::BehindTerrainPlugin)
@@ -569,6 +572,7 @@ fn add_material_and_feature_plugins(app: &mut App) {
         .add_plugins(SmogPlugin)
         .add_plugins(battle_input::BattleInputPlugin)
         .add_plugins(battle_hud::BattleHudPlugin)
+        .add_plugins(hud_pictures::HudPicturesPlugin)
         .add_plugins(skirmish::SkirmishPlugin)
         .add_plugins(fog_of_war::FogOfWarPlugin)
         .add_plugins(creep::CreepPlugin)
@@ -740,12 +744,14 @@ pub fn run_app_with_options(
         screenshot_out,
         &media_budget::BudgetSelection::default(),
         net_match::trial::NetTrial::default(),
+        bubble_look::BubbleLook::default(),
     )
 }
 
 /// [`run_app_with_options`] with the flipbook texture budget the command line selects
-/// (`--media-budget`, `--media-budget-mib`, `--media-tier`; [`media_budget`]), and what a match
-/// over a network is tried out with (`--net-…`).
+/// (`--media-budget`, `--media-budget-mib`, `--media-tier`; [`media_budget`]), what a match over
+/// a network is tried out with (`--net-…`) and the look the bubbles start in (`--bubble-look`;
+/// [`bubble_look`]).
 #[must_use]
 pub fn run_app_with_media_budget(
     mode: ClientMode,
@@ -754,6 +760,7 @@ pub fn run_app_with_media_budget(
     screenshot_out: Option<PathBuf>,
     media_budget: &media_budget::BudgetSelection,
     network: net_match::trial::NetTrial,
+    look: bubble_look::BubbleLook,
 ) -> AppExit {
     if mode == ClientMode::HeadlessCheck {
         return match run_headless_check() {
@@ -778,6 +785,7 @@ pub fn run_app_with_media_budget(
     ) {
         Ok(mut app) => {
             app.insert_resource(network);
+            app.insert_resource(look);
             let media_policy = app.world().resource::<media::MediaFailurePolicy>().clone();
             media_policy.final_exit(render_compatibility::run_render_app(&mut app))
         }

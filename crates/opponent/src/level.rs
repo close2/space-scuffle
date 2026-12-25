@@ -74,6 +74,9 @@ pub struct Level {
     /// Whether the army uses its abilities as the script's `casting` says; it does when left out.
     #[serde(default = "yes")]
     pub casts: bool,
+    /// Whether it spends energy on faster production; it does not when left out.
+    #[serde(default)]
+    pub quickens: bool,
 }
 
 const fn yes() -> bool {
@@ -176,6 +179,7 @@ impl Level {
         strategy.first_wave_tick = self.first_wave_tick;
         strategy.army_supply = Supply::checked_whole(self.army_supply).unwrap_or(Supply::MAX);
         strategy.casting = strategy.casting.filter(|_| self.casts);
+        strategy.quickens &= self.quickens;
         for goal in &mut strategy.goals {
             if goal.new_base {
                 goal.count = goal.count.min(self.bases);
@@ -217,6 +221,7 @@ mod tests {
             army_supply: 200,
             bases: 1,
             casts: true,
+            quickens: false,
         }
     }
 

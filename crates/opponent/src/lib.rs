@@ -15,6 +15,7 @@
 //! - `forces`: units of both sides, weighed.
 //! - `alarm`, `militia`: trouble at home, and the workers that answer it without an army.
 //! - `casting`, `spells`: when the army uses its abilities, and what each is good for.
+//! - `quicken`: energy spent on faster production.
 //! - `economy`, `building`, `expansion`, `army`, `wave`, `search`: the decisions themselves.
 //!
 //! # Invariants
@@ -40,6 +41,7 @@ mod ground;
 mod level;
 mod library;
 mod militia;
+mod quicken;
 mod script;
 mod search;
 mod sight;

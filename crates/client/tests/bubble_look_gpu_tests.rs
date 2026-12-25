@@ -1,0 +1,313 @@
+//! The looks of a bubble with a still picture (`client::bubble_look`) on a real GPU.
+//!
+//! # Responsibility
+//! One offscreen child boots the production client, stages one shooter of the viewer's and one
+//! enemy target on open ground and captures the shooter in every look on the tick before its shot
+//! is released and on the release tick. The parent reads the captures and holds that
+//! - the videos are what they were once the still looks were worn and left;
+//! - each still look draws another picture than the videos and than the other two, inside the
+//!   bubble only by its outline's colour: the owner's palette colour still leads there;
+//! - a shot lights the side of the bubble towards the target, and hardly the far side.
+//!
+//! # How it fits
+//! The child runs under `support/gpu_run.rs` (charter §7) on `support/gpu_battle.rs`. The lanes
+//! behind the pictures, their timing and the flash limit are `bubble_look`'s unit tests.
+
+#![allow(
+    clippy::expect_used,
+    clippy::cast_precision_loss,
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss
+)]
+
+#[allow(
+    dead_code,
+    reason = "shared by several test binaries that each use a subset"
+)]
+#[path = "support/battle_harness.rs"]
+mod battle_harness;
+#[allow(
+    dead_code,
+    reason = "shared by several test binaries that each use a subset"
+)]
+#[path = "support/gpu_battle.rs"]
+mod gpu_battle;
+#[allow(
+    dead_code,
+    reason = "shared by several test binaries that each use a subset"
+)]
+#[path = "support/gpu_run.rs"]
+mod gpu_run;
+
+use std::path::{Path, PathBuf};
+
+use battle_harness::{Harness, LOCAL_PLAYER};
+use bevy::prelude::*;
+use client::battle_pipeline::session::BattleSession;
+use client::bubble_look::BubbleLook;
+use client::player_presentation::PlayerPalette;
+use client::runtime_battle::SKIRMISH_SCENARIO;
+use image::RgbImage;
+use serde::{Deserialize, Serialize};
+use sim_types::{AttackSwing, EntityId, PlayerId, ShapeKind, SimScalar};
+
+/// Environment variable carrying the child's output directory.
+const CHILD_OUT_VAR: &str = "SPACE_SCUFFLE_BUBBLE_LOOK_CHILD_OUT";
+/// The child's libtest name.
+const CHILD_TEST: &str = "bubble_look_child";
+/// File the child writes its [`Staged`] to.
+const REPORT_FILE: &str = "staged.ron";
+/// Canvas size in physical pixels, kept small for `lavapipe`.
+const SIZE: UVec2 = UVec2::new(1280, 720);
+/// The camera's distance in world units: a close look, so the bubble has pixels to read.
+const DISTANCE: f32 = 9.0;
+/// Frames the camera's look height gets to settle.
+const SETTLE_FRAMES: usize = 20;
+/// Ticks the shooter gets to come to its second swing.
+const MOST_TICKS: u32 = 400;
+
+/// Mean channel difference, in levels of 255, two looks lie at least apart inside a bubble.
+const LOOKS_APART: f32 = 2.5;
+/// The most the videos differ inside a bubble before and after the still looks were worn: the few
+/// frames between move the facing arc's pulse.
+const SAME_LOOK: f32 = 1.0;
+/// Levels a shot adds at least to the red channel of the target's side.
+const FLASH_LEVELS: f32 = 12.0;
+
+/// Where the shooter stands on the screen, for the parent.
+#[derive(Debug, Serialize, Deserialize)]
+struct Staged {
+    /// The projected centre, in pixels.
+    centre: [f32; 2],
+    /// The projected radius, in pixels.
+    radius: f32,
+    /// Direction to the target on the screen, a unit vector.
+    aim: [f32; 2],
+    /// The owner's palette colour, 8-bit sRGB levels.
+    palette: [f32; 3],
+}
+
+impl Staged {
+    /// The mean colour of the bubble's pixels whose offset from its centre, in radii, `chosen`
+    /// takes.
+    fn mean(&self, image: &RgbImage, chosen: impl Fn(Vec2) -> bool) -> Vec3 {
+        let (mut sum, mut count) = (Vec3::ZERO, 0.0);
+        for (x, y, pixel) in image.enumerate_pixels() {
+            let at = Vec2::new(x as f32 + 0.5, y as f32 + 0.5) - Vec2::from(self.centre);
+            if chosen(at / self.radius) {
+                sum += Vec3::from(pixel.0.map(f32::from));
+                count += 1.0;
+            }
+        }
+        assert!(count > 0.0, "the bubble is on screen: {self:?}");
+        sum / count
+    }
+
+    /// The mean absolute channel difference of two captures inside the bubble.
+    fn apart(&self, a: &RgbImage, b: &RgbImage) -> f32 {
+        let mut difference = a.clone();
+        for (pixel, other) in difference.pixels_mut().zip(b.pixels()) {
+            for (channel, other) in pixel.0.iter_mut().zip(other.0) {
+                *channel = channel.abs_diff(other);
+            }
+        }
+        self.mean(&difference, |at| at.length() < 0.95)
+            .element_sum()
+            / 3.0
+    }
+}
+
+#[test]
+fn still_looks_differ_flash_at_the_target_and_leave_the_videos_as_they_were() {
+    if gpu_run::gpu_tests_opted_out() {
+        return;
+    }
+    let directory = tempfile::tempdir().expect("a directory");
+    let out = directory.path();
+    let mut command = gpu_run::offscreen_gpu_command(&std::env::current_exe().expect("this test"));
+    command.args(["--ignored", "--exact", "--nocapture", CHILD_TEST]);
+    command.env(CHILD_OUT_VAR, out);
+    command.allow_for_hex_tiling_driver_defect();
+    command.assert_passes_validation("bubble looks");
+    let staged: Staged =
+        ron::from_str(&std::fs::read_to_string(out.join(REPORT_FILE)).expect("a report"))
+            .expect("the child's report");
+    let shot = |name: &str| {
+        image::open(out.join(format!("{name}.png")))
+            .expect("a capture")
+            .to_rgb8()
+    };
+
+    let video = shot("before-video");
+    let again = staged.apart(&video, &shot("before-again"));
+    assert!(again < SAME_LOOK, "the videos after the switch: {again}");
+    let looks = BubbleLook::ALL.map(|look| (look, shot(&format!("before-{}", look.name()))));
+    for (index, (look, image)) in looks.iter().enumerate() {
+        for (other, other_image) in &looks[index + 1..] {
+            let apart = staged.apart(image, other_image);
+            eprintln!("{look:?} and {other:?}: {apart:.1} apart");
+            assert!(apart > LOOKS_APART, "{look:?} and {other:?}: {apart}");
+        }
+    }
+
+    let aim = Vec2::from(staged.aim);
+    let palette = Vec3::from(staged.palette);
+    for look in BubbleLook::STILL {
+        let before = shot(&format!("before-{}", look.name()));
+        let after = shot(&format!("release-{}", look.name()));
+        let line = staged.mean(&before, |at| (0.93..0.98).contains(&at.length()));
+        assert!(
+            line.distance(palette) < 90.0,
+            "{look:?}: the outline {line} is the owner's {palette}"
+        );
+        let gain = |side: f32| {
+            let part = |at: Vec2| {
+                (0.7..0.85).contains(&at.length()) && at.normalize().dot(aim) * side > 0.9
+            };
+            (staged.mean(&after, part) - staged.mean(&before, part)).x
+        };
+        let (near, far) = (gain(1.0), gain(-1.0));
+        eprintln!("{look:?}: the shot adds {near:.1} towards the target, {far:.1} away from it");
+        assert!(
+            near > FLASH_LEVELS && near > 2.0 * far.abs(),
+            "{look:?}: {near}, {far}"
+        );
+    }
+}
+
+/// Wears `look` and draws it.
+fn wear(harness: &mut Harness, look: BubbleLook) {
+    *harness.app.world_mut().resource_mut::<BubbleLook>() = look;
+    harness.step(3);
+}
+
+/// The swing of `id` in the presented snapshot.
+fn swing(harness: &Harness, id: EntityId) -> Option<AttackSwing> {
+    let session = harness.app.world().resource::<BattleSession>();
+    let bubbles = &session.frames.presented().bubbles;
+    bubbles
+        .iter()
+        .find(|bubble| bubble.entity_id == id)?
+        .attack_swing
+}
+
+/// Stages a shooter and its target and returns the shooter: the smallest armed ground unit with
+/// media whose wind-up shows a tick before its shot, chosen by catalog property.
+fn stage(harness: &mut Harness) -> (EntityId, EntityId) {
+    let assets = battle_harness::assets();
+    let at = harness.open_ground(harness.simulated_position(harness.local_structure()), 9.0);
+    let world = harness.world_mut();
+    let kind = world
+        .catalog
+        .archetypes()
+        .filter(|kind| {
+            !matches!(kind.shape, ShapeKind::BuildingDome { .. })
+                && kind.selectable
+                && battle_harness::presentable(&assets, &kind.slug)
+                && kind.weapon.as_ref().is_some_and(|weapon| {
+                    weapon.max_range > SimScalar::from_i32(4)
+                        && weapon.max_range < SimScalar::from_i32(7)
+                })
+        })
+        .min_by_key(|kind| (kind.drawn_radius(), kind.unit_type_id))
+        .expect("the catalog ships a ranged unit with media")
+        .unit_type_id;
+    let shooter = world
+        .spawn_unit(kind, LOCAL_PLAYER, battle_harness::sim_position(at))
+        .expect("open ground");
+    let target = at + Vec2::new(3.0, 0.0);
+    let target = world
+        .spawn_unit(kind, PlayerId(1), battle_harness::sim_position(target))
+        .expect("open ground beside it");
+    let archetype = world.catalog.get(kind).expect("picked").clone();
+    eprintln!("the shooter is {}", archetype.slug);
+    for id in [shooter, target] {
+        let unit = world.entities.get_mut(&id).expect("spawned");
+        unit.max_hp = SimScalar::from_i32(100_000);
+        unit.hp = unit.max_hp;
+    }
+    (shooter, target)
+}
+
+/// The child of the test above.
+#[test]
+#[ignore = "a GPU child of the test above"]
+fn bubble_look_child() {
+    let Some(out) = std::env::var_os(CHILD_OUT_VAR).map(PathBuf::from) else {
+        eprintln!("{CHILD_OUT_VAR} is not set: this child runs only under its parent");
+        return;
+    };
+    let mut harness = gpu_battle::boot_on_gpu(SKIRMISH_SCENARIO, SIZE);
+    gpu_battle::ready(&mut harness);
+    let (shooter, target) = stage(&mut harness);
+    gpu_battle::run_ticks(&mut harness, 2);
+    let at = harness.simulated_position(shooter);
+    {
+        let world = harness.app.world_mut();
+        let mut camera = world.query::<&mut client::RtsCamera>().single_mut(world);
+        camera.target = at;
+        camera.distance = DISTANCE;
+    }
+    harness.step(SETTLE_FRAMES);
+    // To the tick before a release, in the shooter's own rhythm.
+    let mut ticks = 0;
+    while !swing(&harness, shooter).is_some_and(|swing| {
+        let next = swing.elapsed_ticks + 1;
+        next % swing.period_ticks == swing.damage_point_ticks % swing.period_ticks
+    }) {
+        gpu_battle::run_ticks(&mut harness, 1);
+        ticks += 1;
+        assert!(ticks < MOST_TICKS, "the shooter fires");
+    }
+    report(&mut harness, shooter, target, &out);
+    for look in BubbleLook::ALL {
+        wear(&mut harness, look);
+        gpu_battle::capture(&mut harness, &out, &format!("before-{}", look.name()));
+    }
+    wear(&mut harness, BubbleLook::Video);
+    gpu_battle::capture(&mut harness, &out, "before-again");
+    gpu_battle::run_ticks(&mut harness, 1);
+    for look in BubbleLook::STILL {
+        wear(&mut harness, look);
+        gpu_battle::capture(&mut harness, &out, &format!("release-{}", look.name()));
+    }
+}
+
+/// Writes where the shooter and its target stand on the screen into `out`.
+fn report(harness: &mut Harness, shooter: EntityId, target: EntityId, out: &Path) {
+    let pose = |harness: &Harness, id: EntityId| {
+        let session = harness.app.world().resource::<BattleSession>();
+        let bubble = session
+            .frames
+            .presented()
+            .bubbles
+            .iter()
+            .find(|bubble| bubble.entity_id == id)
+            .expect("presented")
+            .clone();
+        let [x, z, ground] = bubble.world_pos;
+        (Vec3::new(x, ground + bubble.radius, z), bubble.radius)
+    };
+    let (centre, radius) = pose(harness, shooter);
+    let (other, _) = pose(harness, target);
+    let middle = harness.screen_position(centre);
+    let edge = harness.screen_position(centre + Vec3::X * radius);
+    let aim = (harness.screen_position(other) - middle).normalize();
+    let style = harness
+        .app
+        .world()
+        .resource::<PlayerPalette>()
+        .resolve(LOCAL_PLAYER)
+        .expect("a seated owner");
+    let staged = Staged {
+        centre: middle.to_array(),
+        radius: middle.distance(edge),
+        aim: aim.to_array(),
+        palette: style.srgb.map(|channel| channel * 255.0),
+    };
+    std::fs::write(
+        out.join(REPORT_FILE),
+        ron::to_string(&staged).expect("plain data"),
+    )
+    .expect("the parent's directory is writable");
+}

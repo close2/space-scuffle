@@ -16,10 +16,11 @@
 //!   nothing. A rewrite reuses every retained buffer.
 //! - [`HudModel::selected_facts`] holds the selection in its order, less any unit not presented.
 
+use std::cmp::Reverse;
 use std::fmt::Write;
 
 use bevy::prelude::*;
-use sim_core::SimWorld;
+use sim_core::{Entity, SimWorld};
 use sim_types::snapshot::{BubbleRenderInstance, PlayerStatusView};
 use sim_types::{
     AnimState, CarrierView, EnergyView, EntityId, HangarView, LarvaSpawnerView, MatchResult,
@@ -100,6 +101,41 @@ pub fn foundation_paused(world: &SimWorld, id: EntityId) -> bool {
     })
 }
 
+/// One selected unit's square in the panel's grid.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SelectionTile {
+    /// The unit.
+    pub id: EntityId,
+    /// Its catalog identity.
+    pub unit_type: UnitTypeId,
+    /// Health as a share of its maximum, from 0.0 to 1.0.
+    pub health: f32,
+    /// Shield as a share of its maximum; `None` for a type with no shield.
+    pub shield: Option<f32>,
+}
+
+/// One selected kind of the grid, with its count as text.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct KindCount {
+    /// The kind.
+    pub unit_type: UnitTypeId,
+    /// How many of it are selected.
+    pub count: usize,
+    /// Cached display text of `count`.
+    pub text: String,
+}
+
+/// The unit the panel leads with, whose video the portrait plays.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SelectionLead {
+    /// The unit: the single selected or inspected one, else the first of the grid.
+    pub id: EntityId,
+    /// Its catalog identity.
+    pub unit_type: UnitTypeId,
+    /// Whose it is.
+    pub owner: PlayerId,
+}
+
 /// The one unit a selection is looking at, for its name and bars.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct FocusedUnit {
@@ -169,6 +205,14 @@ pub struct HudModel {
     pub orders_open: bool,
     /// The single selected or inspected unit, if there is exactly one.
     pub focus: Option<FocusedUnit>,
+    /// The unit the panel leads with, if anything is selected or inspected.
+    pub lead: Option<SelectionLead>,
+    /// Cached "120 / 150" of the focused unit's health in whole points; empty without a focus.
+    pub health_line: String,
+    /// Cached "40 / 80" of the focused unit's shield; empty when it shows none.
+    pub shield_line: String,
+    /// The held and most points of health and shield the two lines were written for.
+    shown_vitals: [Option<(i32, i32)>; 2],
     /// Cached bank and supply text, rewritten only when its numbers change.
     pub resource_line: String,
     /// The viewer's workers with nothing to do.
@@ -230,6 +274,11 @@ pub struct HudModel {
     selected_types: Vec<(UnitTypeId, Option<EntityId>)>,
     /// The selection, unit by unit.
     facts: Vec<SelectedFact>,
+    /// See [`Self::tiles`].
+    tiles: Vec<SelectionTile>,
+    /// Retained slots, one per kind of `tiles`, of which the first `kind_count` are live.
+    kinds: Vec<KindCount>,
+    kind_count: usize,
     /// See [`Self::selection_changes`].
     selection_changes: u64,
     /// [`BattleSelection::choices`] as last seen.
@@ -250,6 +299,19 @@ impl HudModel {
     #[must_use]
     pub fn selected_facts(&self) -> &[SelectedFact] {
         &self.facts
+    }
+
+    /// The selected units in the order the panel's grid shows them: kind by kind, the kind that
+    /// costs most first, and within a kind by ID, so a unit keeps its place while it lives.
+    #[must_use]
+    pub fn tiles(&self) -> &[SelectionTile] {
+        &self.tiles
+    }
+
+    /// The kinds of [`Self::tiles`], in its order.
+    #[must_use]
+    pub fn kinds(&self) -> &[KindCount] {
+        &self.kinds[..self.kind_count]
     }
 
     /// How many times this model has been rewritten: the change detection of what derives from it.
@@ -291,6 +353,8 @@ impl HudModel {
             buffer!("hud.clock_line", self.clock_line),
             buffer!("hud.hangar_line", self.hangar_line),
             buffer!("hud.energy_line", self.energy_line),
+            buffer!("hud.health_line", self.health_line),
+            buffer!("hud.shield_line", self.shield_line),
             buffer!("hud.morph_line", self.morph_line),
             buffer!("hud.larva_line", self.larva_line),
             buffer!("hud.cargo_line", self.cargo_line),
@@ -323,6 +387,8 @@ impl HudModel {
             buffer!("hud.groups", self.groups),
             buffer!("hud.selected_types", self.selected_types),
             buffer!("hud.facts", self.facts),
+            buffer!("hud.tiles", self.tiles),
+            buffer!("hud.kinds", self.kinds),
         ]
         .into_iter()
         .chain(self.idle_workers.retained_buffers())
@@ -330,6 +396,11 @@ impl HudModel {
             self.groups
                 .iter()
                 .map(|group| buffer!("hud.groups.label", group.label)),
+        )
+        .chain(
+            self.kinds
+                .iter()
+                .map(|kind| buffer!("hud.kinds.text", kind.text)),
         )
     }
 
@@ -415,6 +486,7 @@ impl HudModel {
             })
         }));
         self.rewrite_power_line();
+        self.rebuild_tiles(bubbles);
         self.selected_types.clear();
         let view = &self.view;
         self.selected_types.extend(
@@ -460,6 +532,46 @@ impl HudModel {
         }
     }
 
+    /// Rebuilds the grid from the facts, whose units `bubbles` presents.
+    fn rebuild_tiles(&mut self, bubbles: &[BubbleRenderInstance]) {
+        let catalog = &self.catalog;
+        self.tiles.clear();
+        self.tiles.extend(self.facts.iter().filter_map(|fact| {
+            let bubble = bubble_of(bubbles, fact.id)?;
+            let shielded = catalog
+                .archetype(fact.unit_type)
+                .is_some_and(|archetype| archetype.shielded);
+            Some(SelectionTile {
+                id: fact.id,
+                unit_type: fact.unit_type,
+                health: bubble.hp_ratio,
+                shield: shielded.then_some(bubble.shield_ratio),
+            })
+        }));
+        let worth = |tile: &SelectionTile| {
+            catalog
+                .archetype(tile.unit_type)
+                .map_or(0, |archetype| archetype.worth)
+        };
+        self.tiles
+            .sort_unstable_by_key(|tile| (Reverse(worth(tile)), tile.unit_type, tile.id));
+        self.kind_count = 0;
+        let same_kind = |one: &SelectionTile, next: &SelectionTile| one.unit_type == next.unit_type;
+        for run in self.tiles.chunk_by(same_kind) {
+            if self.kind_count == self.kinds.len() {
+                self.kinds.push(KindCount::default());
+            }
+            let kind = &mut self.kinds[self.kind_count];
+            self.kind_count += 1;
+            kind.unit_type = run[0].unit_type;
+            if kind.count != run.len() {
+                kind.count = run.len();
+                kind.text.clear();
+                let _ = write!(kind.text, "{}", kind.count);
+            }
+        }
+    }
+
     /// Whether `id` is one of the viewer's structures standing without power.
     #[must_use]
     pub fn is_unpowered(&self, id: EntityId) -> bool {
@@ -492,13 +604,28 @@ impl HudModel {
         };
     }
 
-    /// Points `focus` at the single selected or inspected unit, from `bubbles`.
-    fn update_focus(&mut self, selection: &BattleSelection, bubbles: &[BubbleRenderInstance]) {
+    /// Points `focus` at the single selected or inspected unit, from `bubbles`, and `lead` at it or
+    /// at the first unit of the grid. `world` gives the focus its points of health and shield.
+    fn update_focus(
+        &mut self,
+        world: Option<&SimWorld>,
+        selection: &BattleSelection,
+        bubbles: &[BubbleRenderInstance],
+    ) {
         let subject = match (selection.inspected(), selection.ids()) {
             (Some(id), _) => Some((id, true)),
             (None, [id]) => Some((*id, false)),
             (None, _) => None,
         };
+        self.lead = subject
+            .map(|(id, _)| id)
+            .or(self.tiles.first().map(|tile| tile.id))
+            .and_then(|id| bubble_of(bubbles, id))
+            .map(|bubble| SelectionLead {
+                id: bubble.entity_id,
+                unit_type: bubble.unit_type,
+                owner: bubble.owner,
+            });
         self.focus = subject.and_then(|(id, foreign)| {
             let bubble = bubble_of(bubbles, id)?;
             let shielded = self
@@ -560,11 +687,52 @@ impl HudModel {
                 prep,
             })
         });
+        let entity = subject.and_then(|(id, _)| world?.entities.get(&id));
+        let shows_shield = self.focus.is_some_and(|focus| focus.shield.is_some());
+        self.rewrite_vitals(world, entity.filter(|_| self.focus.is_some()), shows_shield);
         self.rewrite_energy_line();
         self.rewrite_hangar_line();
         self.rewrite_morph_line();
         self.rewrite_larva_line();
         self.rewrite_cargo_line();
+    }
+
+    /// Rewrites `health_line` and `shield_line` when the points of `entity`, the focused unit,
+    /// changed. A living unit shows at least one point.
+    fn rewrite_vitals(
+        &mut self,
+        world: Option<&SimWorld>,
+        entity: Option<&Entity>,
+        shows_shield: bool,
+    ) {
+        let health = entity.map(|unit| {
+            (
+                unit.hp.0.ceil().to_num::<i32>(),
+                unit.max_hp.0.ceil().to_num::<i32>(),
+            )
+        });
+        let shield = entity.filter(|_| shows_shield).and_then(|unit| {
+            let archetype = world?.catalog.get(unit.unit_type_id).ok()?;
+            Some((
+                unit.shields.0.to_num::<i32>(),
+                archetype.max_shields.0.to_num::<i32>(),
+            ))
+        });
+        let lines = [&mut self.health_line, &mut self.shield_line];
+        for ((line, points), shown) in lines
+            .into_iter()
+            .zip([health, shield])
+            .zip(&mut self.shown_vitals)
+        {
+            if *shown == points {
+                continue;
+            }
+            *shown = points;
+            line.clear();
+            if let Some((held, most)) = points {
+                let _ = write!(line, "{held} / {most}");
+            }
+        }
     }
 
     /// Rewrites `energy_line` when the focused unit's whole energy numbers changed.
@@ -925,9 +1093,14 @@ pub fn refresh_hud_focus(
     mut model: ResMut<'_, HudModel>,
 ) {
     if model.viewer.is_some() {
-        model.update_focus(&selection, &session.frames.presented().bubbles);
+        model.update_focus(
+            session.world(),
+            &selection,
+            &session.frames.presented().bubbles,
+        );
     } else {
         model.focus = None;
+        model.lead = None;
     }
 }
 

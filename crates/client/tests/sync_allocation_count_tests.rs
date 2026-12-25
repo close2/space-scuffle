@@ -1276,6 +1276,15 @@ fn add_staged(app: &mut App, variant: Variant, staged: &Staged) {
     }
 }
 
+/// Counts one fight in a look with a still picture (`client::bubble_look`), beside the videos.
+fn wear_a_still_look(app: &mut App) -> TestResult {
+    let root = app.world().resource::<client::ResolvedAssetsRoot>();
+    let stills = client::bubble_look::BubbleStills::load(root.as_path())?;
+    app.insert_resource(stills)
+        .insert_resource(client::bubble_look::BubbleLook::Solid);
+    Ok(())
+}
+
 /// Builds the app of `variant` with a fixed time step: on the real default battle, paused, or
 /// for a running variant on the shipped skirmish, resumed.
 fn steady_state_app(variant: Variant) -> Result<App, Box<dyn std::error::Error>> {
@@ -1360,6 +1369,9 @@ fn steady_state_app(variant: Variant) -> Result<App, Box<dyn std::error::Error>>
     if variant == Variant::RunningLive {
         add_snapshot_presentation(&mut app)?;
         add_minimap(&mut app)?;
+    }
+    if variant == Variant::BroodCycleLive {
+        wear_a_still_look(&mut app)?;
     }
     if variant == Variant::Planted {
         app.add_systems(Update, planted_allocation);

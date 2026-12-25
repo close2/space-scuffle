@@ -41,7 +41,7 @@ use client::ClientMode;
 use sim_core::{UpgradeCatalog, UpgradeDef};
 use sim_types::{
     AbilityEffectSpec, AbilitySpec, AbilityTargetKind, EntityId, PlayerCommand, PlayerId,
-    ShapeKind, SimScalar, UnitOrder, UnitTypeId, UpgradeEffect,
+    ShapeKind, SimScalar, Supply, UnitOrder, UnitTypeId, UpgradeEffect,
 };
 
 #[allow(
@@ -803,4 +803,116 @@ fn a_repair_on_an_undamaged_unit_says_it_is_at_full_health() {
     let on_screen = harness.unit_on_screen(patient);
     harness.click(MouseButton::Left, on_screen);
     assert_eq!(pending(&harness).len(), 1, "{}", harness.status());
+}
+
+/// Raises `structure` for the local player on the first free site near its first worker.
+fn raise_near_worker(harness: &mut Harness, structure: UnitTypeId) -> EntityId {
+    let near = harness.simulated_position(worker(harness));
+    let (cx, cy) = harness
+        .world()
+        .map
+        .world_to_cell(battle_harness::sim_position(near))
+        .expect("on the map");
+    let id = (6_u32..24)
+        .flat_map(|ring| [(cx + ring, cy), (cx, cy + ring), (cx - ring.min(cx), cy)])
+        .find_map(|(x, y)| {
+            harness
+                .world_mut()
+                .spawn_structure(structure, LOCAL_PLAYER, x, y)
+                .ok()
+        })
+        .expect("room for a structure");
+    run_ticks(harness, 1);
+    id
+}
+
+/// F2 of playtest 8: the hall that had nothing to spend its energy on shows its energy and the
+/// cost of Time Surge; one key and one click speed an own producer up, whose queue bar runs
+/// half as fast again; a wrong target says why and leaves the energy.
+#[test]
+fn a_hall_speeds_a_producer_up_with_one_key_and_one_click() {
+    const SURGE: &str = "Time Surge";
+    let mut harness = skirmish();
+    let hall_type = harness
+        .world()
+        .catalog
+        .archetypes()
+        .find(|archetype| archetype.abilities.iter().any(|a| a.name == SURGE))
+        .expect("a hall that casts it")
+        .unit_type_id;
+    let idle_type = harness
+        .world()
+        .catalog
+        .archetypes()
+        .find(|archetype| {
+            matches!(archetype.shape, ShapeKind::BuildingDome { .. })
+                && archetype.supply_provided > Supply::ZERO
+                && archetype.faction == harness.world().catalog.get(hall_type).unwrap().faction
+                && !archetype.produces()
+                && presentable(&harness, archetype.unit_type_id)
+        })
+        .map(|archetype| archetype.unit_type_id)
+        .expect("a building that produces nothing");
+    let hall = raise_near_worker(&mut harness, hall_type);
+    let idle = raise_near_worker(&mut harness, idle_type);
+    let hall_energy = SimScalar::from_i32(120);
+    let set_energy = |harness: &mut Harness| {
+        harness
+            .world_mut()
+            .entities
+            .get_mut(&hall)
+            .expect("the hall")
+            .energy = hall_energy;
+    };
+    set_energy(&mut harness);
+    run_ticks(&mut harness, 1);
+    harness.look_at_unit(idle);
+    harness.select(hall);
+    harness.step(2);
+    let line = harness
+        .app
+        .world()
+        .resource::<HudModel>()
+        .energy_line
+        .clone();
+    assert_eq!(line, "Energy 120 / 200");
+    assert_eq!(cast_tooltip(&harness, SURGE), "50 energy");
+
+    // A building that produces nothing is refused with the reason, and the mode stays armed.
+    tap_cast(&mut harness, SURGE);
+    let on_screen = harness.unit_on_screen(idle);
+    harness.click(MouseButton::Left, on_screen);
+    assert_eq!(pending(&harness), []);
+    assert!(
+        harness.status().contains("trains and researches nothing"),
+        "{}",
+        harness.status()
+    );
+    assert!(matches!(mode(&harness), CommandMode::CastOnUnit(_)));
+
+    // The hall itself trains: it takes its own boost.
+    let product = harness.world().catalog.get(hall_type).unwrap().trains_units[0].clone();
+    let product = harness.world().catalog.id_by_slug(&product).unwrap();
+    harness
+        .world_mut()
+        .try_queue_production(LOCAL_PLAYER, &[hall], product)
+        .expect("a worker in the queue");
+    harness.look_at_unit(hall);
+    harness.step(1);
+    let on_screen = harness.unit_on_screen(hall);
+    harness.click(MouseButton::Left, on_screen);
+    assert_eq!(pending(&harness).len(), 1, "{}", harness.status());
+    assert_eq!(mode(&harness), CommandMode::Normal, "one click, one cast");
+    run_ticks(&mut harness, 2);
+    assert!(energy(&harness, hall) < SimScalar::from_i32(71));
+    let done = |harness: &Harness| {
+        let model = harness.app.world().resource::<HudModel>();
+        let queue = model.view.queues.iter().find(|q| q.entity == hall);
+        let job = &model.view.jobs[queue.expect("the queue").first_job as usize];
+        job.total_ticks - job.remaining_ticks
+    };
+    let before = done(&harness);
+    run_ticks(&mut harness, 40);
+    harness.step(1);
+    assert_eq!(done(&harness) - before, 60, "the bar runs at the rate");
 }

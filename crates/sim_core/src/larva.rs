@@ -133,11 +133,17 @@ struct SpawnerStep {
 impl LarvaState {
     /// Advances the timers by one tick with `standing` larva standing (plan D-8, D-10): the
     /// natural accumulator while fewer than `cap` stand, the front inject, and the release
-    /// accumulator while larva wait.
-    fn advance(&mut self, spec: &sim_types::LarvaSpec, standing: usize) -> SpawnerStep {
+    /// accumulator while larva wait. The natural spawn alone runs at the spawner's production
+    /// `rate` (5.0.14 `RateMultiplierArray` `Spawn`): an inject is a behaviour's own duration.
+    fn advance(
+        &mut self,
+        spec: &sim_types::LarvaSpec,
+        standing: usize,
+        rate: SimScalar,
+    ) -> SpawnerStep {
         let mut step = SpawnerStep::default();
         if standing < usize::from(spec.natural_cap) {
-            self.spawn_progress += SimScalar::ONE;
+            self.spawn_progress += rate;
             if self.spawn_progress >= spec.period_ticks {
                 self.spawn_progress -= spec.period_ticks;
                 step.natural = true;
@@ -233,6 +239,7 @@ impl SimWorld {
         let Some(entity) = self.entities.get_mut(&spawner) else {
             return Ok(());
         };
+        let rate = entity.status_modifiers().production_rate_factor;
         let (Some(state), Ok(arch)) = (entity.larva.as_mut(), catalog.get(entity.unit_type_id))
         else {
             return Ok(());
@@ -240,7 +247,7 @@ impl SimWorld {
         let Some(spec) = arch.capabilities.larva.as_ref() else {
             return Ok(());
         };
-        let step = state.advance(spec, standing);
+        let step = state.advance(spec, standing, rate);
         if step.natural && self.spawn_larva_now(spawner)?.is_some() {
             self.larva_scratch.stats.spawned += 1;
         }
@@ -481,10 +488,16 @@ mod tests {
     fn the_natural_timer_carries_and_stands_at_the_cap() {
         let spec = spec();
         let mut state = LarvaState::default();
-        let due: Vec<bool> = (0..6).map(|_| state.advance(&spec, 0).natural).collect();
+        let due: Vec<bool> = (0..6)
+            .map(|_| state.advance(&spec, 0, SimScalar::ONE).natural)
+            .collect();
         assert_eq!(due, [false, false, true, false, true, false]);
         let before = state.spawn_progress;
-        assert!(!state.advance(&spec, 3).natural);
+        assert!(!state.advance(&spec, 3, SimScalar::ONE).natural);
+        // At a production rate of 1.5 a fresh timer gains half a tick more.
+        let mut boosted = LarvaState::default();
+        boosted.advance(&spec, 0, SimScalar::from_num(1.5));
+        assert_eq!(boosted.spawn_progress, SimScalar::from_num(1.5));
         assert_eq!(state.spawn_progress, before, "the timer stands at the cap");
     }
 
@@ -503,7 +516,9 @@ mod tests {
                 remaining: SimScalar::from_num(1.75)
             }
         );
-        let releases: Vec<bool> = (0..8).map(|_| state.advance(&spec, 3).release).collect();
+        let releases: Vec<bool> = (0..8)
+            .map(|_| state.advance(&spec, 3, SimScalar::ONE).release)
+            .collect();
         // The first inject expires on update 2 (1.5 - 2 = -0.5) and the second, starting at
         // 1.75 - 0.5 = 1.25, on update 4; the release accumulator runs from update 2 and fires
         // on updates 3 (2 >= 1.5), 4 (0.5 + 1 = 1.5) and 6 (0 + 2 >= 1.5), then rests.

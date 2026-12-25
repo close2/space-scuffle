@@ -36,28 +36,40 @@
 //! - The remembered structures are presentation: refreshed only from a player's own sight
 //!   ([`SimWorld::shown_to`]) and dropped only on it, written to the unhashed presentation
 //!   workspace and read by no tick decision.
-//! - Sight lists are sorted by ID and slot (a zoned unit's reveal after its own sight), with watchtowers at the top of the ID range.
+//! - Sight lists are sorted by [`SightKey`]: entities (a zoned unit's reveal after its own sight),
+//!   then the reveals of effect persistents, then watchtowers.
 //! - A seen structure cell is remembered as unbuildable, and as blocked only while its structure
 //!   blocks ground movement: an open footprint (a burrowed tumor's) is remembered walkable and
 //!   unbuildable. A remembered cell is forgotten only when seen again without what made it
 //!   remembered.
 
+use crate::catalog::EffectNode;
+use crate::effects::PersistentAnchor;
 use crate::world::presentation::RememberedStructureRecord;
 use crate::SimWorld;
 use sim_map::{watchtower_source, CellFlags, VisionSource};
 use sim_types::{EntityId, PerPlayer, PlayerId, PlayerSlot, SimScalar, SimVec2, VisibilityState};
 
-/// [`AppliedSight::slot`] of a structure's reveal to player slot 0; the other players' follow.
+/// [`SightKey::Entity`] slot of a structure's reveal to player slot 0; the other players' follow.
 const FIRST_REVEAL_SLOT: u8 = 2;
+
+/// What a sight source belongs to. Lists of sources sort by it, in the order of the variants.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum SightKey {
+    /// An entity and which of its sources: 0 its own sight, 1 its zone's reveal (plan
+    /// `2026-12-08-liberator-defender-viking-landing` D-3), and from [`FIRST_REVEAL_SLOT`] on the
+    /// reveal of a structure to each player slot.
+    Entity(EntityId, u8),
+    /// The reveal of the effect persistent with this id.
+    Persistent(u32),
+    /// The watchtower at this index of the map.
+    Watchtower(usize),
+}
 
 /// One sight source already counted into a player's vision map.
 #[derive(Clone, Copy)]
 struct AppliedSight {
-    id: EntityId,
-    /// Which of the entity's sources: 0 its own sight, 1 its zone's reveal (plan
-    /// `2026-12-08-liberator-defender-viking-landing` D-3), and from [`FIRST_REVEAL_SLOT`] on the
-    /// reveal of a structure to each player slot. Lists sort by `(id, slot)`.
-    slot: u8,
+    key: SightKey,
     owner: PlayerSlot,
     source: VisionSource,
 }
@@ -70,9 +82,9 @@ struct AppliedSight {
 pub(crate) struct VisionWorkspace {
     /// Ground units able to hold a watchtower this tick, as `(owner, position)`.
     watchtower_units: Vec<(PlayerId, SimVec2)>,
-    /// This tick's sight sources, sorted by (ID, slot); reused across ticks.
+    /// This tick's sight sources, sorted by key; reused across ticks.
     sights: Vec<AppliedSight>,
-    /// Sources currently included in `vision_maps`, sorted by (ID, slot).
+    /// Sources currently included in `vision_maps`, sorted by key.
     counted: Vec<AppliedSight>,
     /// Map cell revision `counted` was cast on; `None` until the first count.
     counted_cell_revision: Option<u64>,
@@ -129,7 +141,7 @@ impl SimWorld {
         }
     }
 
-    /// Lists every sight source for this tick in ID order, watchtowers after all entities. A
+    /// Lists every sight source for this tick in key order: entities, reveals of effects, watchtowers. A
     /// hidden unit sees nothing: cargo, and a gatherer inside a structure (plan
     /// `2026-11-24-hidden-harvesters` D-6, Q0107's default (2a)).
     fn collect_sights(&self, sights: &mut Vec<AppliedSight>) {
@@ -143,8 +155,7 @@ impl SimWorld {
             };
             if let Ok(arch) = self.catalog.get(entity.unit_type_id) {
                 sights.push(AppliedSight {
-                    id: entity.id,
-                    slot: 0,
+                    key: SightKey::Entity(entity.id, 0),
                     owner,
                     source: VisionSource {
                         pos: entity.position,
@@ -190,8 +201,7 @@ impl SimWorld {
                 // watchtower's is.
                 if let Some((pos, sight_radius)) = Self::zone_reveal(entity, arch) {
                     sights.push(AppliedSight {
-                        id: entity.id,
-                        slot: 1,
+                        key: SightKey::Entity(entity.id, 1),
                         owner,
                         source: VisionSource {
                             pos,
@@ -204,19 +214,49 @@ impl SimWorld {
                 self.collect_reveal(entity, sights);
             }
         }
-        // Towers take the top of the ID range, in ascending order to keep the list sorted.
-        for (index, tower) in self.map.watchtowers().iter().enumerate().rev() {
+        self.collect_effect_reveals(sights);
+        for (index, tower) in self.map.watchtowers().iter().enumerate() {
             let Some(owner) = tower.controlling_player.and_then(PlayerId::slot) else {
                 continue;
             };
-            let Ok(offset) = u32::try_from(index) else {
+            sights.push(AppliedSight {
+                key: SightKey::Watchtower(index),
+                owner,
+                source: watchtower_source(tower),
+            });
+        }
+    }
+
+    /// Lists the reveals of the live effect persistents, in id order: each shows its disc to the
+    /// owner of the cast, seen as from the air. A reveal outlives its caster, as its persistent does.
+    fn collect_effect_reveals(&self, sights: &mut Vec<AppliedSight>) {
+        let spells = self.catalog.spells();
+        for persistent in self.effects.persistents() {
+            let (PersistentAnchor::Point(pos), Some(owner)) =
+                (persistent.anchor, persistent.context.owner.slot())
+            else {
+                continue;
+            };
+            let Some(EffectNode::Persistent {
+                reveal: Some(reveal),
+                ..
+            }) = spells.node(persistent.node).map(|node| node.kind)
+            else {
                 continue;
             };
             sights.push(AppliedSight {
-                id: EntityId(u32::MAX - offset),
-                slot: 0,
+                key: SightKey::Persistent(persistent.id),
                 owner,
-                source: watchtower_source(tower),
+                source: VisionSource {
+                    pos,
+                    mover_type: sim_types::MoverType::Air,
+                    sight_radius: reveal.radius,
+                    detection_radius: if reveal.detects {
+                        reveal.radius
+                    } else {
+                        SimScalar::ZERO
+                    },
+                },
             });
         }
     }
@@ -237,8 +277,7 @@ impl SimWorld {
                 continue;
             }
             sights.push(AppliedSight {
-                id: entity.id,
-                slot,
+                key: SightKey::Entity(entity.id, slot),
                 owner: viewer,
                 source: VisionSource {
                     pos: entity.position,
@@ -421,20 +460,16 @@ impl SimWorld {
         })
     }
 
-    /// Walks the old and new ID-sorted source lists together, recasting only the differences.
+    /// Walks the old and new key-sorted source lists together, recasting only the differences.
     fn recast_changed_sights(&mut self, counted: &[AppliedSight], sights: &[AppliedSight]) {
         let (mut old, mut new) = (counted.iter().peekable(), sights.iter().peekable());
         loop {
             match (old.peek().copied(), new.peek().copied()) {
-                (Some(gone), next)
-                    if next.is_none_or(|n| (gone.id, gone.slot) < (n.id, n.slot)) =>
-                {
+                (Some(gone), next) if next.is_none_or(|n| gone.key < n.key) => {
                     self.vision_maps[gone.owner].remove_vision_source(&self.map, &gone.source);
                     old.next();
                 }
-                (Some(before), Some(after))
-                    if (before.id, before.slot) == (after.id, after.slot) =>
-                {
+                (Some(before), Some(after)) if before.key == after.key => {
                     if before.owner != after.owner
                         || !self.sees_the_same(&before.source, &after.source)
                     {

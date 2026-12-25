@@ -393,14 +393,19 @@ fn a_double_click_on_the_pause_signs_leave_does_not_leave() {
     press(&mut harness, leave);
     harness.step(1);
     let yes = hud(&harness).menu_leave_confirm.expect("it asks");
-    assert!(yes.contains(leave.unwrap().center()), "{yes:?} {leave:?}");
-    press(&mut harness, leave);
+    // The second press of a double click where the sign's `Leave` and the yes overlap.
+    let both = leave.map(|leave| yes.intersect(leave));
+    assert!(
+        both.is_some_and(|both| both.is_positive()),
+        "{yes:?} {leave:?}"
+    );
+    press(&mut harness, both);
     harness.step(2);
     assert_eq!(setup(&harness).phase(), SetupPhase::Closed);
     assert!(net(&harness).is_on());
 
     harness.step(PAST_DOUBLE_CLICK);
-    press(&mut harness, leave);
+    press(&mut harness, both);
     harness.step(2);
     assert_eq!(setup(&harness).phase(), SetupPhase::Open);
 }

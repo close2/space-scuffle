@@ -894,6 +894,10 @@ pub struct Entity {
     /// Amendment 1, D-13: a new Warp Gate holds a ready charge); read only on archetypes with a
     /// warp ability. Hashed.
     pub(crate) warp_charge: crate::production::WarpCharge,
+    /// Ticks of production the unit has earned and its queue's front job has not counted yet: what
+    /// a production rate other than 1 leaves over a whole tick (`StatusModifiers`). Zero
+    /// for a producer that never had such a rate, and for an idle one. Hashed (schema 109).
+    pub(crate) production_credit: SimScalar,
     /// The unit's merge (plan `2026-12-15-hellbat-archon-battlecruiser` D-5): the partner it walks
     /// to while it approaches, and the ticks it still forms for once a merge made it. Empty for
     /// every unit that is not merging. Hashed (schema 94).
@@ -1153,6 +1157,7 @@ impl Entity {
             morph: None,
             warp: None,
             warp_charge: crate::production::WarpCharge::READY,
+            production_credit: SimScalar::ZERO,
             merge: crate::world::merge::MergeState::default(),
             holds: crate::world::prep::CastHolds::default(),
             healing: None,

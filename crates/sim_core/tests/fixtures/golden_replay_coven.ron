@@ -35,6 +35,8 @@
 // a geyser is a wall in its whole star-shaped outline.
 // 2026-12-22 on branch movement-fixes, second half: each player has its own share of the route budget, a unit a
 // step off its corridor follows it on, the wall field ends at 4 units, and a unit that steering stops glides.
+// Re-recorded for checksum schema 109 (108 -> 109): each entity's `production_credit` is hashed. No behaviour changed:
+// with the field left out under schema 108 the previous list is reproduced at every checkpoint.
 (
     // Re-recorded for plan 2026-12-12-sc2-mechanic-gaps WP9 (checksum schema 89 -> 90: each
     // entity's salvage countdown is hashed): every checkpoint changed by the schema. The plan's
@@ -72,7 +74,7 @@
     // Re-recorded for checksum schema 102 (WP-C10): the state only the deleted movement code wrote is no
     // longer hashed. Every checkpoint changed by the format only: positions, health, views and results equal
     // those of the tree before.
-    checksum_schema: 108,
+    checksum_schema: 109,
     seed: 0xC0E7_2026_1209,
     total_ticks: 600,
     checkpoint_interval: 50,
@@ -102,17 +104,17 @@
         (tick: 540, squads: ["swarm_pack", "swarm_line"], order: Stop),
     ],
     checksums: [
-        0x9f870c2bd993c7c5,
-        0x0cfe8d0b54635f97,
-        0x3a302349e3ad05e2,
-        0xcb51edbe9bbfa639,
-        0x245b7ae6f9aebdfe,
-        0x24ce9f5af29bc135,
-        0xc779d90f482a9ba3,
-        0xe4ebd52692459ccb,
-        0x90149dcfcbdd2f84,
-        0xcfc00bd487d2cb0a,
-        0x38e4bace57b54c3e,
-        0x6ad20f9c0317adc8,
+        0x7e37c0de8182d071,
+        0xc22ba05c3577f14f,
+        0x612491d32e19b3ab,
+        0xcd351deac32c575d,
+        0x634ac13466f7cf78,
+        0x36e6ccb95ad366f6,
+        0x7d2027d8126cabce,
+        0xa1ff55973f13a377,
+        0x7f3ccd3e3767c86d,
+        0x78df24917bf1e3f3,
+        0x6a527d9ec61b103d,
+        0x39c1d439eaea1778,
     ],
 )

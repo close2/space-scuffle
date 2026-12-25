@@ -473,7 +473,8 @@ fn viewport(harness: &mut Harness) -> (u32, u32, u32, u32) {
     )
 }
 
-/// Images shaped like the minimap's render target.
+/// Images shaped like the minimap's render target, but for the command panel's pictures, which are
+/// labelled.
 fn minimap_like_images(harness: &Harness) -> usize {
     harness
         .app
@@ -481,7 +482,8 @@ fn minimap_like_images(harness: &Harness) -> usize {
         .resource::<Assets<Image>>()
         .iter()
         .filter(|(_, image)| {
-            image.texture_descriptor.format == MINIMAP_FORMAT
+            image.texture_descriptor.label.is_none()
+                && image.texture_descriptor.format == MINIMAP_FORMAT
                 && image
                     .texture_descriptor
                     .usage
@@ -1407,6 +1409,125 @@ fn m7_a_structure_rallies_and_nothing_orders_without_a_selection_or_a_match() {
     let at = on_minimap(&harness, Vec2::new(20.0, 20.0));
     harness.click(MouseButton::Left, at);
     assert!(camera_target(&mut harness).distance(Vec2::new(20.0, 20.0)) < 0.2);
+}
+
+/// F2 of playtest 8: the structure that reveals a place takes one key and a click, in the world or
+/// on the minimap and there into the fog, and the place clears on the player's map.
+#[test]
+fn m7_a_structures_reveal_is_aimed_in_the_world_and_through_the_minimap() {
+    let mut harness = skirmish();
+    let world = harness.world();
+    let spells = world.catalog.spells();
+    let revealer = world
+        .catalog
+        .archetypes()
+        .find(|arch| {
+            matches!(arch.shape, sim_types::ShapeKind::BuildingDome { .. })
+                && arch.abilities.iter().any(|ability| {
+                    let sim_types::AbilityEffectSpec::Effect(root) = &ability.effect else {
+                        return false;
+                    };
+                    let node = spells.effect_id(root).and_then(|root| spells.node(root));
+                    matches!(
+                        node.map(|node| node.kind),
+                        Some(sim_core::catalog::EffectNode::Persistent {
+                            reveal: Some(_),
+                            ..
+                        })
+                    )
+                })
+        })
+        .expect("the catalog ships a structure that reveals a place")
+        .unit_type_id;
+    let (_, enemy_base) = enemy_start_structure(&harness);
+    let home = harness.simulated_position(harness.local_structure());
+    let (cx, cy) = harness
+        .world()
+        .map
+        .world_to_cell(battle_harness::sim_position(home))
+        .expect("on the map");
+    let structure = (7_u32..24)
+        .flat_map(|ring| [(cx + ring, cy), (cx, cy + ring), (cx - ring.min(cx), cy)])
+        .find_map(|(x, y)| {
+            harness
+                .world_mut()
+                .spawn_structure(revealer, LOCAL_PLAYER, x, y)
+                .ok()
+        })
+        .expect("room for a structure");
+    harness
+        .world_mut()
+        .entities
+        .get_mut(&structure)
+        .expect("just spawned")
+        .energy = sim_types::SimScalar::from_i32(100);
+    run_ticks(&mut harness, 1);
+    harness.look_at_unit(structure);
+    harness.select(structure);
+
+    let arm = |harness: &mut Harness| {
+        harness.step(2);
+        let key = harness
+            .app
+            .world()
+            .resource::<client::battle_hud::card::CommandCard>()
+            .slots
+            .iter()
+            .flatten()
+            .find(|slot| matches!(slot.label, client::battle_hud::card::CardLabel::Cast(_)))
+            .expect("the card offers the reveal")
+            .key;
+        harness.tap_key(key);
+        let mode = *harness.app.world().resource::<CommandMode>();
+        assert!(matches!(mode, CommandMode::CastAtPoint(_)), "{mode:?}");
+    };
+    let aimed = |command: &PlayerCommand| {
+        assert_eq!(command.entities, [structure]);
+        let UnitOrder::CastAbility {
+            target_pos: Some(at),
+            target_entity: None,
+            ..
+        } = command.order
+        else {
+            panic!("a point cast: {:?}", command.order);
+        };
+        Vec2::new(at.x.to_f32(), at.y.to_f32())
+    };
+
+    arm(&mut harness);
+    let near = harness.open_ground(harness.simulated_position(structure), 6.0);
+    let on_screen = harness.ground_on_screen(near);
+    harness.click(MouseButton::Left, on_screen);
+    let orders = pending(&harness);
+    assert_eq!(orders.len(), 1, "status: {}", harness.status());
+    assert!(aimed(&orders[0]).distance(near) < 0.5);
+    run_ticks(&mut harness, 2);
+
+    let sees = |harness: &Harness| {
+        let (x, y) = harness
+            .world()
+            .map
+            .world_to_cell(battle_harness::sim_position(enemy_base))
+            .expect("on the map");
+        let slot = LOCAL_PLAYER.slot().expect("a player");
+        harness.world().vision_maps[slot].visibility_at(x, y) == VisibilityState::Visible
+    };
+    assert!(!sees(&harness), "the enemy's base lies in the fog");
+    arm(&mut harness);
+    let at = on_minimap(&harness, enemy_base);
+    harness.click(MouseButton::Left, at);
+    let orders = pending(&harness);
+    let last = orders.last().expect("a cast");
+    let pixel = 1.0 / frame(&harness).layout().expect("a layout").scale;
+    assert!(aimed(last).distance(enemy_base) < pixel + 0.1);
+    assert_eq!(
+        *harness.app.world().resource::<CommandMode>(),
+        CommandMode::Normal
+    );
+    run_ticks(&mut harness, 2);
+    assert!(sees(&harness), "status: {}", harness.status());
+    let energy = harness.world().entities[&structure].energy;
+    assert!(energy < sim_types::SimScalar::ONE, "two casts: {energy:?}");
 }
 
 /// The latest order, asserting that the press gave exactly one more than `before`.

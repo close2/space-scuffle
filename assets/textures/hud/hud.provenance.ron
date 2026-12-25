@@ -1,0 +1,20 @@
+(
+    format_version: 1,
+    // The command panel's own textures, scaled down with a Lanczos filter from textures the repository
+    // ships; their origin is in textures/terrain/orbital_foundry/orbital_foundry.provenance.ron.
+    textures: [
+        (
+            texture: "textures/hud/plate.png",
+            from: "textures/terrain/orbital_foundry/deck_plating_worn_albedo.png",
+            crop: None,
+            size: (512, 512),
+        ),
+        (
+            texture: "textures/hud/sky.png",
+            from: "textures/terrain/orbital_foundry/void_nebula.png",
+            // Left, top, right, bottom, in pixels.
+            crop: Some((520, 560, 1024, 1024)),
+            size: (384, 353),
+        ),
+    ],
+)

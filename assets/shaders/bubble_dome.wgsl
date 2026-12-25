@@ -29,6 +29,8 @@
 //   the minimap's dots use, so own and enemy units of one faction tell apart at a glance.
 // - Behind the terrain (Q0287): with BEHIND_TERRAIN the bubble is drawn where higher ground
 //   covers it (client::behind_terrain), faint, its owner's line stronger than its body.
+// - Still looks (client::bubble_look): a bubble whose feature flags name one is drawn by
+//   still_fragment and bubble_still.wgsl instead; the video look's path is untouched.
 
 #import bevy_pbr::mesh_view_bindings::{view, globals}
 #import bevy_pbr::forward_io::{Vertex, VertexOutput}
@@ -38,6 +40,7 @@
 #import bevy_core_pipeline::tonemapping::tone_mapping
 #endif
 #import "shaders/fog_of_war.wgsl"::{FogOfWarLook, fog_of_war_shade}
+#import "shaders/bubble_still.wgsl"::{StillLook, StillPoint, still_decay, still_shade}
 
 struct BubbleUniform {
     team_color: vec4<f32>,
@@ -102,6 +105,10 @@ struct ShellUniform {
 // 2026-12-02-fog-of-war-presentation D-5).
 @group(2) @binding(5) var<storage, read> fog_look: FogOfWarLook;
 
+// The looks with a still picture (client::bubble_look::STILL_LOOKS_BUFFER), read only by a bubble
+// whose feature flags name one: clear, tinted, solid.
+@group(2) @binding(6) var<storage, read> still_looks: array<StillLook, 3>;
+
 // The mesh vertex of bevy_pbr (mesh.wgsl) without skinning or morph targets, which bubbles never
 // have, moved down by the shell's sink. With no sink it computes exactly what Bevy's does.
 @vertex
@@ -150,6 +157,15 @@ const FLAG_FACING_STRIPE: u32 = 256u; // 1 << 8: Rim-confined facing indicator
 const FLAG_ATTACK_APERTURE: u32 = 512u;// 1 << 9: Target-lock weapon aperture
 const FLAG_FRAME_BLEND: u32 = 1024u;   // 1 << 10: Blend consecutive flipbook layers of a loop
 const FLAG_MEDIA_ALPHA: u32 = 2048u;   // 1 << 11: The atlas carries straight alpha (D-8)
+const FLAG_LOOK_SHIFT: u32 = 12u;      // bits 12-13: 0 the videos, else 1 + the index in still_looks
+const FLAG_LOOK_MASK: u32 = 3u;
+
+// The lanes of a bubble in a still look (client::bubble_look::BubbleStills::restyle), which plays no
+// flipbook: frame_base is the still's layer, anim_period and anim_origin the loop of its shots and
+// the time in it at which one is released, frame_count the time of its last hit, anim_offset the
+// circle of the frame it shows.
+const STILL_HIT_BIT: u32 = 16u;        // of anim_mode: frame_count holds a hit
+const STILL_SHIELD_BIT: u32 = 32u;     // of anim_mode: the shield took it
 
 // Flipbook modes in bits 0-1 of anim_mode (client::flipbook_clock::FlipbookMode)
 const ANIM_MODE_FIXED: u32 = 0u;      // always frame_base
@@ -337,6 +353,148 @@ fn construction_height(world_y: f32, center_y: f32, radius: f32, shape_kind: u32
     return clamp(0.5 * (height + 1.0), 0.0, 1.0);
 }
 
+// One media sample as sample_media takes it, `bias` mip levels coarser.
+fn sample_still(uv: vec2<f32>, bias: f32) -> vec4<f32> {
+    var at = uv;
+    var inside = true;
+    if (bubble.content_frame != 0u) {
+        let frame = unpack_pair(bubble.content_frame);
+        let origin = unpack_pair(bubble.content_origin);
+        let size = unpack_pair(bubble.content_size);
+        at = (uv * frame - origin) / size;
+        inside = all(at >= vec2<f32>(0.0)) && all(at <= vec2<f32>(1.0));
+    }
+    inside = inside && all(uv >= vec2<f32>(0.0)) && all(uv <= vec2<f32>(1.0));
+    let sampled = textureSampleBias(video_texture, video_sampler, at, bubble.frame_base, bias);
+    let media_alpha = (bubble.feature_flags & FLAG_MEDIA_ALPHA) != 0u;
+    return select(vec4<f32>(0.0), vec4<f32>(sampled.rgb, select(1.0, sampled.a, media_alpha)), inside);
+}
+
+// A bubble in a look with a still picture: the still, its lanes' signals, the still looks' shading
+// (bubble_still.wgsl), then what the effects and the fog do to every bubble.
+fn still_fragment(
+    in: VertexOutput,
+    look: StillLook,
+    disk: vec2<f32>,
+    r2: f32,
+    center: vec3<f32>,
+    center_depth: f32,
+) -> vec4<f32> {
+    let right = normalize(view.world_from_view[0].xyz);
+    let up = normalize(view.world_from_view[1].xyz);
+    let back = normalize(view.world_from_view[2].xyz);
+    let r = sqrt(r2);
+    let radii_per_pixel = 2.0 * center_depth
+        / (view.clip_from_view[1][1] * view.viewport.w * max(bubble.radius, 0.001));
+
+    var point: StillPoint;
+    point.disk = disk;
+    point.ball = vec3<f32>(disk.x, -disk.y, sqrt(max(1.0 - r2, 0.0)));
+    let light = bubble.optics_light.xyz;
+    point.light = vec3<f32>(dot(light, right), dot(light, up), dot(light, back));
+    point.owner = bubble.team_color.rgb;
+    point.selected = bubble.selected == 1u;
+
+    let aim_world = vec3<f32>(cos(bubble.aim_angle_rad), 0.0, sin(bubble.aim_angle_rad));
+    point.aim = normalize(vec2<f32>(dot(aim_world, right), -dot(aim_world, up)) + vec2<f32>(1e-5, 0.0));
+    let now = flipbook_clock.now;
+    if (bubble.anim_period != 0u) {
+        let phase = bubble.anim_origin % bubble.anim_period;
+        let since = (now % bubble.anim_period + bubble.anim_period - phase) % bubble.anim_period;
+        point.shot = still_decay(since, look.times.x);
+    }
+    if ((bubble.anim_mode & STILL_HIT_BIT) != 0u) {
+        point.hit = still_decay(now - bubble.frame_count, look.times.y);
+        point.shielded = (bubble.anim_mode & STILL_SHIELD_BIT) != 0u;
+    }
+    point.danger = look.signs.y * (1.0 - smoothstep(look.signs.z * 0.6, look.signs.z, bubble.hp_ratio));
+    point.seed = f32(bubble.seed % 64u);
+    point.pixel = radii_per_pixel;
+    point.pulse = 0.5 + 0.5 * sin(globals.time * 4.4 + point.seed);
+
+    // The still: its view circle, ten bits each for the centre and the radius.
+    let packed = bubble.anim_offset;
+    let circle = vec3<f32>(vec3<u32>(packed & 1023u, (packed >> 10u) & 1023u, (packed >> 20u) & 1023u)) / 1023.0;
+    var from_middle = (disk + point.aim * point.shot * look.times.z) * circle.z / look.picture.w;
+    let heading = vec3<f32>(cos(bubble.heading_angle_rad), 0.0, sin(bubble.heading_angle_rad));
+    if (dot(heading, right) < 0.0) {
+        from_middle.x = -from_middle.x;
+    }
+    let uv = circle.xy + from_middle;
+    point.picture = sample_still(uv, -0.5);
+    point.soft = sample_still(uv, 2.0);
+    if (bubble.anim_state == 0u) { // Constructing
+        let fill_height = construction_height(in.world_position.y, center.y, bubble.radius, bubble.shape_kind);
+        if (fill_height > bubble.build_progress) {
+            let grid = min(step(0.92, fract(fill_height * 20.0)) + step(0.92, fract(in.uv.x * 20.0)), 1.0);
+            point.picture = vec4<f32>(0.1, 0.6, 1.0, grid);
+            point.soft = point.picture;
+        }
+    }
+    if (shell.tint.a > 0.0) {
+        let shade = dot(point.picture.rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
+        let tinted = shell.tint.rgb * (0.35 + 0.65 * min(shade * 2.0, 1.0));
+        point.picture = vec4<f32>(mix(point.picture.rgb, tinted, shell.tint.a), point.picture.a);
+    }
+
+    // The owner's line, held between a least and a greatest width in pixels, and the selection's
+    // inside it. A dome's line also follows its foot.
+    let width = clamp(look.edge.x, look.edge.y * radii_per_pixel, look.edge.z * radii_per_pixel);
+    let inner = max(0.7 * width, 1.25 * radii_per_pixel);
+    var from_edge = 1.0 - r;
+    if (bubble.shape_kind == 1u) {
+        from_edge = min(from_edge, max((in.world_position.y - center.y) / max(bubble.radius, 0.001), 0.0));
+    }
+    point.line = 1.0 - smoothstep(width, width + radii_per_pixel, from_edge);
+    point.inner_line = (1.0 - point.line) * (1.0 - smoothstep(width + inner, width + inner + radii_per_pixel, from_edge));
+
+    let shaded = still_shade(point, look);
+    var alpha = shaded.alpha;
+    var color = shaded.color / max(alpha, 1e-4);
+
+    // The effect shell: a veiled bubble keeps its line and a hint of its body.
+    if (shell.shape.y > 0.0 || shell.rim.a > 0.0) {
+        let outline = smoothstep(0.78, 0.97, r) * (1.0 - smoothstep(0.985, 1.0, r));
+        alpha = mix(alpha, max(0.18 * alpha, 0.5 * point.line), shell.shape.y);
+        color += shell.rim.rgb * shell.rim.a * outline;
+        alpha = max(alpha, shell.rim.a * outline * 0.6);
+    }
+    if (shell.shape.z > 0.0) {
+        let above = in.world_position.y - shell.shape.w;
+        let ragged = above + (voronoi_cracks(in.uv * 2.0) - 0.5) * 0.3 * shell.shape.z;
+        let stain = (1.0 - smoothstep(0.0, shell.shape.z, ragged)) * (1.0 - point.line);
+        color = mix(color, shell.tint.rgb * (1.0 - 0.45 * voronoi_cracks(in.uv * 5.0)), stain);
+        alpha = mix(alpha, 0.8, stain);
+    }
+    if (bubble.cloaked == 1u && shell.driven.x < 0.5) {
+        alpha *= 0.3;
+    }
+    // One pixel of the outline is blended away, so the ball's edge is clean without multisampling.
+    alpha *= 1.0 - smoothstep(1.0 - radii_per_pixel, 1.0, r) * 0.85;
+
+    var output = vec4<f32>(max(color, vec3<f32>(0.0)), alpha);
+#ifdef TONEMAP_IN_SHADER
+    output = tone_mapping(output, view.color_grading);
+#endif
+    let fog_darkening = clamp(shell.driven.w, 0.0, 1.0);
+    if (fog_darkening > 0.0) {
+        let fog = fog_look;
+        output = vec4<f32>(
+            fog_of_war_shade(output.rgb, 1.0 - fog_darkening, in.world_position.xz, globals.time, fog),
+            output.a,
+        );
+    }
+#ifdef BEHIND_TERRAIN
+    let resting = center.y + shell.shape.x;
+    let foot = select(resting - bubble.radius, resting, bubble.shape_kind == 1u);
+    if (in.world_position.y < foot) {
+        discard;
+    }
+    output.a *= mix(BEHIND_TERRAIN_BODY, BEHIND_TERRAIN_MARK, point.line);
+#endif
+    return output;
+}
+
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let view_dir = normalize(view.world_position - in.world_position.xyz);
@@ -382,6 +540,11 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let n_dot_v = max(dot(normal, view_dir), 0.0);
         r2 = clamp(1.0 - n_dot_v * n_dot_v, 0.0, 1.0);
         r = sqrt(r2);
+    }
+
+    let look_index = (bubble.feature_flags >> FLAG_LOOK_SHIFT) & FLAG_LOOK_MASK;
+    if (look_index != 0u) {
+        return still_fragment(in, still_looks[look_index - 1u], disk, r2, sphere_center, z_c);
     }
 
     let disk_dir = select(vec2<f32>(1.0, 0.0), disk / max(length(disk), 0.0001), length(disk) > 0.0001);

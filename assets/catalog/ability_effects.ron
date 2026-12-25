@@ -258,6 +258,15 @@
                 require: Some((alliance: Friendly, structures: Only, spawns_larva: true)),
             )),
         ),
+        // ---- Time Surge ----
+        (
+            // ChronoBoostEnergyCostAB, voidmulti EffectData:1867-1872: applies the buff to the target.
+            name: "time_surge",
+            node: ApplyStatus((
+                status: "time_surge",
+                require: Some((alliance: Friendly, structures: Only, completed_only: true, produces: true)),
+            )),
+        ),
         // ---- Shadow Stride (plan 2026-11-05-sc2-deviation-fixes Amendment 31, R5) ----
         (
             // DarkTemplarBlinkAB, voidmulti EffectData:231-235: the attack delay on the caster,
@@ -384,6 +393,25 @@
                     radius: 1.5,                                // Radius, liberty UnitData:10873
                     push_per_tick: 0.25,                        // ours: the engine's push-out speed is in no data field
                     broken_by: [Massive],
+                )),
+            )),
+        ),
+
+        // ---- Scanner Sweep: liberty EffectData:1861-1867 ----
+        (
+            // ScannerSweep, a CEffectCreatePersistent at the target point (core EffectData:35, the
+            // default WhichLocation). It is a place seen from above: whether cliffs or smoke hide
+            // part of it is in no data field (unconfirmed), and we let nothing hide it, as for our
+            // other reveals of a place; its detection is the plain circle of every detector
+            // (plan 2026-11-24-owner-answers-cliff-and-vision, scope table and closing notes).
+            name: "scanner_sweep",
+            node: Persistent((
+                anchor: TargetPoint,
+                period_ticks: 219.241071,                       // ExpireDelay 12.2775 Normal s, :1863
+                count: 1,
+                reveal: Some((
+                    radius: 13.0,                               // RevealRadius, :1864
+                    detects: true,                              // RevealFlags Unfog and Detect, :1865-1866
                 )),
             )),
         ),

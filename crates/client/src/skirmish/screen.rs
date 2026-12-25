@@ -40,6 +40,7 @@ use crate::battle_hud::HudGeometry;
 use crate::battle_input::command_mode::CommandMode;
 use crate::battle_pipeline::commands::SubmissionError;
 use crate::battle_pipeline::session::BattleSession;
+use crate::bubble_look::BubbleLook;
 use crate::input_bindings::{CANCEL_KEY, PLAYER_CONTROLS};
 use crate::LabState;
 
@@ -460,6 +461,7 @@ pub(super) fn match_menu_system(
     mut session: ResMut<'_, BattleSession>,
     mut lab: ResMut<'_, LabState>,
     mut net: ResMut<'_, NetScreens>,
+    mut look: ResMut<'_, BubbleLook>,
 ) {
     if !setup.menu_open {
         // The resource bar's button closes the menu without `SkirmishSetup::close_menu`.
@@ -513,6 +515,12 @@ pub(super) fn match_menu_system(
                         };
                         draw_menu_buttons(ui, offers, &mut setup, &mut geometry);
                     }
+                }
+                // Drawn beside the question too, so that the window keeps its size and no button
+                // moves under the pointer.
+                ui.separator();
+                if let Some(chosen) = draw_looks(ui, *look, &mut geometry) {
+                    look.set_if_neq(chosen);
                 }
                 ui.separator();
                 draw_controls(ui);
@@ -575,6 +583,29 @@ fn draw_menu_buttons(
     if back.clicked() {
         setup.close_menu();
     }
+}
+
+/// Draws the looks the bubbles can wear with the worn one marked, and returns the one clicked.
+fn draw_looks(
+    ui: &mut egui::Ui,
+    worn: BubbleLook,
+    geometry: &mut HudGeometry,
+) -> Option<BubbleLook> {
+    let mut chosen = None;
+    ui.label("Bubbles");
+    ui.columns(BubbleLook::ALL.len(), |columns| {
+        for (index, look) in BubbleLook::ALL.into_iter().enumerate() {
+            let ui = &mut columns[index];
+            ui.vertical_centered(|ui| {
+                let option = ui.selectable_label(look == worn, look.caption());
+                geometry.menu_looks[index] = visible(&option, ui.clip_rect());
+                if option.clicked() {
+                    chosen = Some(look);
+                }
+            });
+        }
+    });
+    chosen
 }
 
 /// Draws the question that replaces the menu's buttons, and returns whether it was answered yes.

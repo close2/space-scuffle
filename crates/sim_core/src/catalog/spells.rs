@@ -32,8 +32,8 @@ use serde::Deserialize;
 use sim_types::{
     AbilityEffectSpec, AbilitySpec, AbilityTargetKind, AttackVisibility, AttributeBonuses,
     AttributeFlags, DamageResponses, EffectAnchor, EffectDef, EffectId, EffectUnit, FilterAlliance,
-    GarrisonRule, MissileView, SimScalar, StatusId, StatusSpec, StructureRule, VitalChange,
-    MAX_FILTER_STATUSES,
+    GarrisonRule, MissileView, RevealDef, SimScalar, StatusId, StatusSpec, StructureRule,
+    VitalChange, MAX_FILTER_STATUSES,
 };
 use std::collections::BTreeMap;
 use thiserror::Error;
@@ -291,7 +291,15 @@ pub enum CatalogError {
         /// The violated rule.
         reason: &'static str,
     },
-    /// A persistent has neither an initial nor a periodic effect nor a barrier.
+    /// A persistent's reveal is out of bounds, or the persistent cannot hold one.
+    #[error("reveal of '{effect}': {reason}")]
+    InvalidReveal {
+        /// The persistent.
+        effect: String,
+        /// What is wrong.
+        reason: &'static str,
+    },
+    /// A persistent has neither an initial nor a periodic effect, nor a barrier or a reveal.
     #[error("persistent '{effect}' runs nothing")]
     EmptyPersistent {
         /// The persistent.
@@ -555,6 +563,8 @@ pub struct ResolvedFilter {
     pub completed_only: bool,
     /// Whether only a completed unit whose archetype spawns larva passes.
     pub spawns_larva: bool,
+    /// Whether only a unit whose archetype produces passes ([`UnitArchetype::produces`]).
+    pub produces: bool,
     /// Whether only a unit carrying no passengers passes (`HasNoCargo`).
     pub without_cargo: bool,
     /// Whether a unit warping in is refused (`NotWarpingIn`).
@@ -616,6 +626,8 @@ pub enum EffectNode {
         channelled: bool,
         /// The barrier that stands at its point while it lasts.
         barrier: Option<BarrierSpec>,
+        /// The disc its owner sees around its point while it lasts.
+        reveal: Option<RevealDef>,
     },
     /// Launches a missile.
     LaunchMissile {
@@ -734,11 +746,11 @@ pub struct EffectFacts {
     /// Nodes of the longest synchronous chain the node starts, itself included.
     pub sync_depth: u8,
     /// For a persistent: the largest radius of a search its initial or periodic walk reaches,
-    /// about its point or its unit, or its barrier's when that is larger. `None` for every other
+    /// about its point or its unit, or its barrier's or reveal's when that is larger. `None` for every other
     /// node.
     pub area_radius: Option<SimScalar>,
     /// The radius of the first search met in pre-order through sets, persistents and missile
-    /// impacts, or of a barrier met before any search: the targeting ring of an ability rooted
+    /// impacts, or of a barrier or reveal met before any search: the targeting ring of an ability rooted
     /// here.
     pub targeting_radius: Option<SimScalar>,
     /// Whether a displacement is reachable through any edge, status effects included.
@@ -942,6 +954,7 @@ impl SpellCatalog {
             with_attributes: attribute_flags(&filter.with_attributes),
             completed_only: filter.completed_only,
             spawns_larva: filter.spawns_larva,
+            produces: filter.produces,
             without_cargo: filter.without_cargo,
             not_warping: filter.not_warping,
             without_air_plane: filter.without_air_plane,

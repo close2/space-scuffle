@@ -326,3 +326,98 @@ fn windowed_hangar_child() {
     );
     assert!(client::render_compatibility::run_render_app(&mut app).is_success());
 }
+
+/// Name of the libtest entry the portrait test launches as its child.
+const PORTRAIT_CHILD_TEST: &str = "windowed_portrait_child";
+
+/// The portrait image holds the selected unit's video: neither nothing nor a filled square.
+#[test]
+fn the_portrait_plays_the_selected_unit() -> TestResult {
+    if gpu_run::gpu_tests_opted_out() {
+        return Ok(());
+    }
+    let directory = tempfile::tempdir()?;
+    let report_path = directory.path().join("portrait.ron");
+    let mut command = gpu_run::virtual_gpu_command(&std::env::current_exe()?);
+    command.args(["--ignored", "--exact", "--nocapture", PORTRAIT_CHILD_TEST]);
+    command.env(CHILD_OUT_VAR, &report_path);
+    command.run("windowed portrait child");
+
+    let cover: f32 = ron::from_str(&std::fs::read_to_string(&report_path)?)?;
+    assert!(cover < 0.9, "{cover} of it is opaque");
+    Ok(())
+}
+
+/// Selects the viewer's first unit and, once the portrait shows it, has its image read back.
+#[allow(
+    clippy::needless_pass_by_value,
+    reason = "Bevy passes system parameters by value"
+)]
+fn portrait_child(
+    mut asked: Local<'_, bool>,
+    session: Res<'_, BattleSession>,
+    mut selection: ResMut<'_, BattleSelection>,
+    pictures: Res<'_, client::hud_pictures::HudPictures>,
+    mut commands: Commands<'_, '_>,
+) {
+    let Some(world) = session.world().filter(|_| session.is_ready()) else {
+        return;
+    };
+    let viewer = sim_types::PlayerId(0);
+    let unit = world.entities.values().find(|unit| unit.owner == viewer);
+    let unit = unit.expect("the viewer starts with units").id;
+    // The selection binds to its session on the first frames, which clears it.
+    if selection.ids() != [unit] {
+        selection.select_only(unit);
+    }
+    if !*asked && pictures.portrait().is_some() {
+        *asked = true;
+        let image = pictures.portrait_image().expect("a shown portrait");
+        commands
+            .spawn(bevy::render::gpu_readback::Readback::texture(image))
+            .observe(report_cover);
+    }
+}
+
+/// Reports the share of the portrait's texels that are opaque, and ends the child, on the first
+/// copy that holds a picture.
+#[allow(
+    clippy::needless_pass_by_value,
+    reason = "Bevy passes system parameters by value"
+)]
+fn report_cover(
+    trigger: Trigger<'_, bevy::render::gpu_readback::ReadbackComplete>,
+    mut exit: EventWriter<'_, AppExit>,
+) {
+    let (mut opaque, mut texels) = (0_u32, 0_u32);
+    for texel in trigger.event().0.as_chunks::<4>().0 {
+        texels += 1;
+        opaque += u32::from(texel[3] > 128);
+    }
+    // A copy asked for before the image is on the GPU holds next to nothing. A portrait that never
+    // shows anything is ended by the run's own deadline.
+    let cover = opaque as f32 / texels as f32;
+    if cover < 0.1 {
+        return;
+    }
+    let path = std::env::var_os(CHILD_OUT_VAR).expect("the parent test names the file");
+    std::fs::write(path, cover.to_string()).expect("the parent test's directory is writable");
+    exit.send(AppExit::Success);
+}
+
+/// The child of [`the_portrait_plays_the_selected_unit`].
+#[test]
+#[ignore = "launched by the test above on a virtual display"]
+fn windowed_portrait_child() {
+    let mut app = client::build_graphical_app_off_main_thread(
+        ClientMode::Skirmish,
+        Some(CHILD_FRAME_LIMIT),
+        SKIRMISH_SCENARIO.as_ref(),
+    )
+    .expect("the shipped assets must start the client");
+    app.add_systems(
+        Update,
+        portrait_child.in_set(client::battle_pipeline::BattleSet::Present),
+    );
+    assert!(client::render_compatibility::run_render_app(&mut app).is_success());
+}

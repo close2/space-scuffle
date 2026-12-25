@@ -124,6 +124,8 @@ pub struct ArchetypeCommands {
     /// The units its warp ability warps in, in authored order (plan D-13, WP8). Empty for one
     /// without a warp ability.
     pub warps: Vec<UnitTypeId>,
+    /// What it costs, minerals and gas together: the panel leads with the kind worth most.
+    pub worth: u32,
     /// What it is and what it is for, one sentence a line, for the tooltips of the entries that
     /// make it.
     pub summary: String,
@@ -554,6 +556,7 @@ fn commands_of(
             .iter()
             .flat_map(|spec| spec.products.iter().map(|product| product.unit))
             .collect(),
+        worth: archetype.mineral_cost + archetype.gas_cost,
         summary: String::new(),
         unpresentable,
         placeholder: None,

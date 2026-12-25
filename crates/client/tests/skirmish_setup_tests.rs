@@ -29,6 +29,8 @@ use client::battle_input::command_mode::CommandMode;
 use client::battle_pipeline::commands::SubmissionError;
 use client::battle_pipeline::fog::BattleFog;
 use client::battle_pipeline::session::BattleSession;
+use client::bubble_look::BubbleLook;
+use client::bubble_shader::BubbleDomeMaterial;
 use client::bubble_shader::BubbleInstance;
 use client::effects::catalog::{EffectCatalog, EffectId};
 use client::effects::pool::EffectHandle;
@@ -547,6 +549,42 @@ fn a_scenario_match_keeps_its_seed_and_its_menu_leads_to_the_setup_screen() {
 
     start(&mut harness);
     assert_plays_the_choices(&mut harness);
+}
+
+/// The match menu switches the bubbles' look during the match: every live bubble wears it, in the
+/// atlas it had, and the videos come back as they were.
+#[test]
+fn the_match_menu_switches_the_bubbles_look() {
+    let mut harness = Harness::boot_scenario(ClientMode::Skirmish, SKIRMISH_SCENARIO);
+    let worn = |harness: &mut Harness| -> Vec<(BubbleLook, Option<AssetId<Image>>)> {
+        let world = harness.app.world_mut();
+        let mut bubbles =
+            world.query_filtered::<&MeshMaterial3d<BubbleDomeMaterial>, With<LiveBattleBubble>>();
+        let materials = world.resource::<Assets<BubbleDomeMaterial>>();
+        bubbles
+            .iter(world)
+            .filter_map(|handle| materials.get(&handle.0))
+            .map(|material| {
+                (
+                    BubbleLook::of_flags(material.uniform.feature_flags),
+                    material.video_texture.as_ref().map(Handle::id),
+                )
+            })
+            .collect()
+    };
+    let before = worn(&mut harness);
+    assert_ne!(before.len(), 0, "the match shows bubbles");
+    let button = hud(&harness).menu;
+    press(&mut harness, button);
+    harness.step(2);
+    for (index, look) in BubbleLook::ALL.into_iter().enumerate().rev() {
+        let option = hud(&harness).menu_looks[index];
+        press(&mut harness, option);
+        harness.step(2);
+        assert_eq!(*harness.app.world().resource::<BubbleLook>(), look);
+        let expected: Vec<_> = before.iter().map(|(_, atlas)| (look, *atlas)).collect();
+        assert_eq!(worn(&mut harness), expected);
+    }
 }
 
 /// The open menu takes the keys and the clicks meant for the battle, which runs on behind it, and
