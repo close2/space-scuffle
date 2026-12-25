@@ -441,7 +441,9 @@ fn ground_layers(
             continue;
         }
         let v = variant_weight(slot, xz, uv_ground, ao, 1.0) * remaining[info.x];
-        remaining[info.x] = remaining[info.x] - v;
+        // Not `remaining[info.x] = ...`: Windows' shader compiler (FXC) refuses a loop that writes a
+        // vector's component by a computed index.
+        remaining = select(remaining, remaining - v, vec3<u32>(0u, 1u, 2u) == vec3<u32>(info.x));
         t = offer(t, i32(info.z), i32(info.x), splat[info.x] * v);
     }
     for (var kind = 0; kind < 3; kind = kind + 1) {

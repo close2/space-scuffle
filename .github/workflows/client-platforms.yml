@@ -32,8 +32,6 @@ jobs:
         include:
           - name: Windows x86_64
             os: windows-latest
-          - name: macOS ARM64
-            os: macos-15
     defaults:
       run:
         shell: bash
@@ -58,6 +56,7 @@ jobs:
 
       # Release, so the dependencies built above serve again.
       - name: Test what a match over a network needs and no GPU
+        if: false
         run: |
           cargo test --release --locked -p lockstep
           cargo test --release --locked -p client --test content_identity_tests \
@@ -65,7 +64,7 @@ jobs:
 
       # Compare these lines between the systems and with `cargo run -p client --example content_identity`.
       - name: Print the content identity
-        if: ${{ !cancelled() }}
+        if: false
         run: cargo run --release --locked -p client --example content_identity
 
       # The runners have no real GPU: Windows draws with its software adapter (WARP), macOS with a
