@@ -196,7 +196,7 @@ fn a_standing_match_says_whom_it_waits_for_and_can_be_left() -> TestResult {
         ),
         (
             Some(Wait::Loading),
-            Some(("Waiting for Ben", "loading", leave)),
+            Some(("Waiting for Ben", "not accepted yet", leave)),
         ),
         (
             paused(true, false),
@@ -230,6 +230,16 @@ fn a_standing_match_says_whom_it_waits_for_and_can_be_left() -> TestResult {
         assert!(text.contains(part), "{wait:?}: {text}");
         assert_eq!(part.is_empty(), text.is_empty(), "{wait:?}: {text}");
     }
+    Ok(())
+}
+
+/// The host's sign stands from its offer on, the guest's only from its acceptance on.
+#[test]
+fn a_guest_that_waits_for_the_hosts_world_is_told_it_loads() -> TestResult {
+    let mut net = joining()?;
+    net.observe(&report(Phase::Playing(&setup("pit")?), Some(Wait::Loading)));
+    let sign = net.match_sign().ok_or("a sign")?;
+    assert_eq!(sign.lines, ["Their game is still loading."]);
     Ok(())
 }
 

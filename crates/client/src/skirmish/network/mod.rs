@@ -289,6 +289,10 @@ impl NetScreens {
         match &self.view {
             NetView::Playing(stand) => {
                 let mut sign = view::stand_sign(*stand, &self.peer)?;
+                // The guest is here only once it has accepted; the host is here from its offer on.
+                if *stand == Stand::PeerLoads && self.role == Some(Role::Host) {
+                    sign.lines = vec![view::NOT_STARTED_NOTE.into()];
+                }
                 if self.surrender_waits {
                     sign.lines.push(view::SURRENDER_WAITS_NOTE.into());
                 }
