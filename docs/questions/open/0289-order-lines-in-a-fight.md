@@ -17,7 +17,8 @@ shooting at and on to the place it was sent to. With 20 to 30 units the lines hi
   you no longer see at a glance where a selected group is going.
 
 Unchanged: the colours (green for moves, red for attacks) and the rally lines of buildings. On the minimap the lines to
-enemies that the units picked themselves are gone too; the others are drawn there for each unit, as before.
+enemies that the units picked themselves are gone too, and units that stand together and go to the same place share
+one line there as well, drawn under the units' dots.
 
 Is B right, and are the lines too faint, too strong or good?
 

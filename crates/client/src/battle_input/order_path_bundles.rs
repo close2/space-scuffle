@@ -8,7 +8,8 @@
 //!
 //! # How it fits
 //! [`super::order_path_marker`] fills an [`OrderPathBundles`] from the selection on every frame
-//! and draws the legs [`OrderPathBundles::for_each_leg`] hands out.
+//! and draws the legs [`OrderPathBundles::for_each_leg`] hands out; the minimap's marks
+//! ([`crate::minimap::marks`]) do the same when they are rebuilt.
 //!
 //! # Invariants
 //! - Two units share a bundle when their paths have the same kinds in the same order and lie

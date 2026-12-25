@@ -39,6 +39,7 @@ use std::time::Instant;
 
 use bevy::prelude::*;
 use bevy::render::camera::CameraProjection;
+use client::battle_input::order_path_bundles::OrderPathBundles;
 use client::battle_pipeline::commands::SessionGeneration;
 use client::battle_pipeline::fog::BattleFog;
 use client::minimap::frustum::trapezoid_from_rays;
@@ -222,7 +223,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     };
     let (mut marks, mut subjects) = (Vec::new(), Vec::new());
     let (marks, subjects) = (black_box(&mut marks), black_box(&mut subjects));
-    let rebuild = time(|| build_marks(black_box(&sources), marks, subjects));
+    let mut bundles = OrderPathBundles::default();
+    let rebuild = time(|| build_marks(black_box(&sources), &mut bundles, marks, subjects));
     let states = fog.cell_states();
     let darkening = style.fog_darkening;
     #[expect(

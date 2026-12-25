@@ -72,13 +72,14 @@ use bevy::render::render_resource::TextureUsages;
 use bevy::window::CursorMoved;
 use client::battle_hud::{HudGeometry, HudLayout};
 use client::battle_input::command_mode::CommandMode;
+use client::battle_input::order_path_bundles::OrderPathBundles;
 use client::battle_pipeline::fog::BattleFog;
 use client::battle_pipeline::fog_field::FogField;
 use client::battle_pipeline::session::BattleSession;
 use client::battle_selection::BattleSelection;
 use client::fog_of_war::look::FogOfWarLook;
 use client::minimap::layout::{MinimapLayout, EDGE_INSET};
-use client::minimap::marks::{build_marks, MarkSources};
+use client::minimap::marks::{build_marks, MarkSources, MARK_SEGMENT, MARK_SQUARE};
 use client::minimap::style::{MinimapStyle, MinimapStyleError, MINIMAP_STYLE_PATH};
 use client::minimap::terrain::{write_cell_texels, CELL_TEXEL_BYTES};
 use client::minimap::{
@@ -693,8 +694,9 @@ fn build_twice(
     };
     let (mut first, mut second) = (Vec::new(), Vec::new());
     let (mut first_subjects, mut second_subjects) = (Vec::new(), Vec::new());
-    build_marks(&sources, &mut first, &mut first_subjects);
-    build_marks(&sources, &mut second, &mut second_subjects);
+    let mut bundles = OrderPathBundles::default();
+    build_marks(&sources, &mut bundles, &mut first, &mut first_subjects);
+    build_marks(&sources, &mut bundles, &mut second, &mut second_subjects);
     assert_eq!(first_subjects, second_subjects);
     assert_eq!(first_subjects.len(), first.len(), "one subject per mark");
     [first, second]
@@ -1930,7 +1932,7 @@ fn segments(harness: &Harness) -> Vec<([f32; 2], [f32; 2])> {
     frame(harness)
         .marks()
         .iter()
-        .filter(|mark| mark.kind == client::minimap::marks::MARK_SEGMENT)
+        .filter(|mark| mark.kind == MARK_SEGMENT)
         .map(|mark| (mark.a, mark.b))
         .collect()
 }
@@ -2050,7 +2052,7 @@ fn coloured_segments(harness: &Harness) -> Vec<([f32; 2], [f32; 2], [f32; 4])> {
     frame(harness)
         .marks()
         .iter()
-        .filter(|mark| mark.kind == client::minimap::marks::MARK_SEGMENT)
+        .filter(|mark| mark.kind == MARK_SEGMENT)
         .map(|mark| (mark.a, mark.b, mark.color))
         .collect()
 }
@@ -2109,6 +2111,109 @@ fn m15_a_selected_units_queued_moves_are_lines_from_the_unit() {
         .clear();
     harness.step(1);
     assert_eq!(segments(&harness), [], "unselected, no line");
+}
+
+/// The order lines, in minimap pixels, that the builder draws for own units all selected, each
+/// given as where it stands and the places of its moves (world units).
+fn order_lines(harness: &Harness, units: &[(Vec2, &[Vec2])]) -> Vec<([f32; 2], [f32; 2])> {
+    let world = harness.app.world();
+    let template = presented(harness, mobile(harness, LOCAL_PLAYER)[0]).expect("presented");
+    let (mut bubbles, mut selected, mut paths) = (Vec::new(), Vec::new(), Vec::new());
+    for ((at, places), id) in units.iter().zip(1_u32..) {
+        let mut bubble = template.clone();
+        bubble.entity_id = EntityId(id);
+        bubble.world_pos = [at.x, at.y, 0.0];
+        bubbles.push(bubble);
+        selected.push(EntityId(id));
+        paths.extend(
+            places
+                .iter()
+                .zip(0_u8..)
+                .map(|(point, index)| sim_types::OrderPathView {
+                    entity: EntityId(id),
+                    index,
+                    kind: sim_types::OrderPathKind::Move,
+                    point: point.to_array(),
+                }),
+        );
+    }
+    let sources = MarkSources {
+        layout: frame(harness).layout().expect("a layout"),
+        style: world.resource::<MinimapStyle>(),
+        mode: ColorMode::Team,
+        viewer: Some(LOCAL_PLAYER),
+        fog: None,
+        bubbles: &bubbles,
+        catalog: Some(&harness.world().catalog),
+        palette: None,
+        objects: &[],
+        nodes: &[],
+        selected: &selected,
+        snapshots: &[],
+        rallies: &[],
+        order_paths: &paths,
+        alerts: None,
+        tick: 0,
+    };
+    let mut bundles = OrderPathBundles::default();
+    let (mut marks, mut subjects) = (Vec::new(), Vec::new());
+    build_marks(&sources, &mut bundles, &mut marks, &mut subjects);
+    let kinds: Vec<_> = marks.iter().map(|mark| mark.kind).collect();
+    let first_dot = kinds.len() - units.len();
+    assert!(
+        kinds[first_dot..].iter().all(|kind| *kind == MARK_SQUARE),
+        "the units' dots lie above the lines: {kinds:?}"
+    );
+    marks
+        .iter()
+        .filter(|mark| mark.kind == MARK_SEGMENT)
+        .map(|mark| (mark.a, mark.b))
+        .collect()
+}
+
+#[test]
+fn m15_units_that_walk_side_by_side_share_one_order_line() {
+    let harness = skirmish();
+    let layout = frame(&harness).layout().expect("a layout");
+    let pixel = |x: f32, y: f32| layout.to_minimap(Vec2::new(x, y)).to_array();
+    // Six units in a row two apart, each sent to its own place beside the others'.
+    let far: Vec<[Vec2; 1]> = (0_u8..6)
+        .map(|i| [Vec2::new(60.0, 20.0 + f32::from(i))])
+        .collect();
+    let mut units: Vec<(Vec2, &[Vec2])> = far
+        .iter()
+        .zip(0_u8..)
+        .map(|(places, i)| (Vec2::new(20.0, 20.0 + 2.0 * f32::from(i)), &places[..]))
+        .collect();
+    assert_eq!(
+        order_lines(&harness, &units),
+        [(pixel(20.0, 25.0), pixel(60.0, 22.5))]
+    );
+
+    // A second group far from the first one, sent elsewhere, has its own line.
+    let elsewhere = [Vec2::new(60.0, 70.0)];
+    units.extend([
+        (Vec2::new(20.0, 60.0), &elsewhere[..]),
+        (Vec2::new(20.0, 62.0), &elsewhere[..]),
+    ]);
+    let mut lines = order_lines(&harness, &units);
+    lines.sort_by(|a, b| a.0[1].total_cmp(&b.0[1]));
+    let mut expected = [
+        (pixel(20.0, 25.0), pixel(60.0, 22.5)),
+        (pixel(20.0, 61.0), pixel(60.0, 70.0)),
+    ];
+    expected.sort_by(|a, b| a.0[1].total_cmp(&b.0[1]));
+    assert_eq!(lines, expected);
+
+    // One unit keeps its own path, place by place.
+    let queued = [Vec2::new(40.3, 31.7), Vec2::new(12.9, 44.1)];
+    assert_eq!(
+        order_lines(&harness, &[(Vec2::new(17.2, 23.9), &queued[..])]),
+        [
+            (pixel(17.2, 23.9), pixel(40.3, 31.7)),
+            (pixel(40.3, 31.7), pixel(12.9, 44.1)),
+        ]
+    );
 }
 
 // --- M-14: remembered structures (Amendment 1, B-252) -------------------------------------------

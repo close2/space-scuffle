@@ -10,14 +10,16 @@
 //!    see now, as it last saw them, sized and coloured as a live structure, times
 //!    `remembered_alpha` (`FogVisibility Snapshot`; plan Amendment 1, D-17, B-252);
 //! 3. **structures**, then
-//! 4. **units**, so that a unit stays visible on top of a base;
-//! 5. **attack snapshots**: B-183's still image of an attacker the viewer cannot see, one square
+//! 4. **order paths** of the selected own units: from the unit through the place of each queued
+//!    order, coloured by the order's kind (plan `2026-12-02-small-fixes-round` N-4, B-249), one
+//!    path for units that stand together and go to the same place ([`OrderPathBundles`], as in
+//!    the world);
+//! 5. **units**, so that a unit stays visible on top of a base and of the order paths;
+//! 6. **attack snapshots**: B-183's still image of an attacker the viewer cannot see, one square
 //!    sized and coloured from the image's record exactly as a live unit is, times
 //!    `snapshot_alpha`, for exactly as long as the view lists it (D-6, closes B-204);
-//! 6. **rally lines** of the selected own structures: from the structure through each slot's
+//! 7. **rally lines** of the selected own structures: from the structure through each slot's
 //!    waypoints in `(slot, index)` order, in `rally_color` (D-12);
-//! 7. **order paths** of the selected own units: from the unit through the place of each queued
-//!    order, coloured by the order's kind (plan `2026-12-02-small-fixes-round` N-4, B-249);
 //! 8. **rings**: alert and player pings, which the shader animates from the presented tick (D-13).
 //!
 //! One rule decides which units are listed, the world's own: [`presence_of`] must say
@@ -47,6 +49,7 @@
 //! - The output vector is cleared and refilled, so a rebuild at or below its high-water mark
 //!   allocates nothing.
 
+use bevy::math::Vec2;
 use sim_core::catalog::UnitCatalog;
 use sim_map::grid::ResourceNode;
 use sim_types::{
@@ -57,6 +60,7 @@ use super::alerts::AlertLog;
 use super::layout::MinimapLayout;
 use super::style::MinimapStyle;
 use super::{ColorMode, MinimapMark};
+use crate::battle_input::order_path_bundles::OrderPathBundles;
 use crate::battle_pipeline::fog::{presence_of, BattleFog, Presence};
 use crate::player_presentation::PlayerPalette;
 use crate::runtime_battle::MapObjectSnapshot;
@@ -123,7 +127,8 @@ pub struct MarkSources<'a> {
     pub tick: u32,
 }
 
-/// Clears `out` and fills it with the marks of `sources`, in draw order.
+/// Clears `out` and fills it with the marks of `sources`, in draw order. `bundles` is the
+/// retained scratch that groups the selected units' order paths.
 ///
 // PERFORMANCE RATIONALE:
 // Why: The list is rebuilt on every presented tick (25 Hz at normal speed) for up to a few
@@ -135,6 +140,7 @@ pub struct MarkSources<'a> {
 // Trade-off: An unchanged bubble is rewritten on every rebuild.
 pub fn build_marks(
     sources: &MarkSources<'_>,
+    bundles: &mut OrderPathBundles,
     out: &mut Vec<MinimapMark>,
     subjects: &mut Vec<MarkSubject>,
 ) {
@@ -143,10 +149,10 @@ pub fn build_marks(
     push_map_objects(sources, out, subjects);
     push_remembered(sources, out, subjects);
     push_bubbles(sources, out, subjects, true);
+    push_order_paths(sources, bundles, out, subjects);
     push_bubbles(sources, out, subjects, false);
     push_snapshots(sources, out, subjects);
     push_rallies(sources, out, subjects);
-    push_order_paths(sources, out, subjects);
     push_rings(sources, out, subjects);
 }
 
@@ -316,43 +322,43 @@ fn push_rallies(
 // PERFORMANCE RATIONALE:
 // Why: Order paths are rebuilt with the marks on every presented tick.
 // What: The selection and the order paths are both sorted by entity, so one merge walk pairs
-// them, with a binary search into the sorted bubbles for each unit's position.
+// them, with a binary search into the sorted bubbles for each unit's position; the retained
+// `bundles` then group the paths.
 // Trade-off: O(selected + paths + selected units × log bubbles) per rebuild instead of a map,
-// which would allocate.
+// which would allocate, plus the grouping's pairwise pass (see `OrderPathBundles`).
 /// Pushes the order paths of the selected own units (plan `2026-12-02-small-fixes-round` N-4):
 /// from the unit's presented position to its first order's place, then place to place, each leg
-/// in the colour of the order it leads into.
+/// in the colour of the order it leads into. Units that walk side by side share one path.
 fn push_order_paths(
     sources: &MarkSources<'_>,
+    bundles: &mut OrderPathBundles,
     out: &mut Vec<MinimapMark>,
     subjects: &mut Vec<MarkSubject>,
 ) {
-    let mut paths = sources.order_paths;
+    bundles.clear();
+    let paths = sources.order_paths;
+    let mut first = 0;
     for id in sources.selected {
-        let start = paths.partition_point(|path| path.entity < *id);
-        paths = &paths[start..];
-        let end = paths.partition_point(|path| path.entity == *id);
-        let (own, rest) = paths.split_at(end);
-        paths = rest;
-        let Some(mut from) = bubble_at(sources.bubbles, *id)
-            .filter(|bubble| Some(bubble.owner) == sources.viewer)
-            .map(|bubble| [bubble.world_pos[0], bubble.world_pos[1]])
-        else {
-            continue;
-        };
-        for path in own {
-            let color = sources.style.order_paths.of(path.kind).linear;
-            out.push(segment(
-                sources,
-                from,
-                path.point,
-                color,
-                sources.style.order_path_px,
-            ));
-            subjects.push(MarkSubject::Other);
-            from = path.point;
+        first += paths[first..].partition_point(|path| path.entity < *id);
+        let places = paths[first..].partition_point(|path| path.entity == *id);
+        if let Some(bubble) =
+            bubble_at(sources.bubbles, *id).filter(|bubble| Some(bubble.owner) == sources.viewer)
+        {
+            let start = Vec2::new(bubble.world_pos[0], bubble.world_pos[1]);
+            bundles.push(start, first, places);
         }
+        first += places;
     }
+    bundles.for_each_leg(paths, |leg| {
+        out.push(segment(
+            sources,
+            leg.from.to_array(),
+            leg.to.to_array(),
+            sources.style.order_paths.of(leg.kind).linear,
+            sources.style.order_path_px,
+        ));
+        subjects.push(MarkSubject::Other);
+    });
 }
 
 /// The presented bubble of `id`, by binary search.
@@ -403,12 +409,8 @@ fn segment(
 ) -> MinimapMark {
     let layout = sources.layout;
     MinimapMark {
-        a: layout
-            .to_minimap(bevy::math::Vec2::from_array(from))
-            .to_array(),
-        b: layout
-            .to_minimap(bevy::math::Vec2::from_array(to))
-            .to_array(),
+        a: layout.to_minimap(Vec2::from_array(from)).to_array(),
+        b: layout.to_minimap(Vec2::from_array(to)).to_array(),
         color,
         kind: MARK_SEGMENT,
         start_tick: 0,
@@ -456,9 +458,7 @@ fn color_of(sources: &MarkSources<'_>, bubble: &BubbleRenderInstance) -> Option<
 /// at least half the minimum dot size.
 fn square(sources: &MarkSources<'_>, world: [f32; 2], half: f32, color: [f32; 4]) -> MinimapMark {
     let style = sources.style;
-    let pixel = sources
-        .layout
-        .to_minimap(bevy::math::Vec2::from_array(world));
+    let pixel = sources.layout.to_minimap(Vec2::from_array(world));
     let half_px = sources.layout.pixels(half).max(style.min_dot_px * 0.5);
     MinimapMark {
         a: [pixel.x.floor() + 0.5, pixel.y.floor() + 0.5],

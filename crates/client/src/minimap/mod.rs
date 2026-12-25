@@ -58,6 +58,7 @@ use bevy_egui::{egui, EguiContexts};
 
 use crate::assets::ResolvedAssetsRoot;
 use crate::battle_hud::HudLayout;
+use crate::battle_input::order_path_bundles::OrderPathBundles;
 use crate::battle_pipeline::commands::SessionGeneration;
 use crate::battle_pipeline::fog::BattleFog;
 use crate::battle_pipeline::fog_field::{FogField, FogLevels};
@@ -181,6 +182,8 @@ pub struct MinimapFrame {
     subjects: Vec<marks::MarkSubject>,
     marks_generation: u64,
     marks_key: Option<MarksKey>,
+    /// The retained grouping of the selected units' order paths.
+    order_paths: OrderPathBundles,
     selection_seen: Vec<EntityId>,
     fog: Vec<u8>,
     fog_generation: u64,
@@ -679,7 +682,12 @@ pub fn build_minimap_marks(mut frame: ResMut<'_, MinimapFrame>, inputs: MarkInpu
         alerts: inputs.alerts.as_deref(),
         tick: key.tick,
     };
-    marks::build_marks(&sources, &mut frame.marks, &mut frame.subjects);
+    marks::build_marks(
+        &sources,
+        &mut frame.order_paths,
+        &mut frame.marks,
+        &mut frame.subjects,
+    );
     frame.marks_key = Some(key);
     frame.marks_generation += 1;
 }
