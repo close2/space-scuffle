@@ -307,9 +307,28 @@ pub struct PersistentDef {
     /// `count` × `period_ticks` is then its lifetime. Omitted, none. Catalog data, not hashed.
     #[serde(default)]
     pub barrier: Option<BarrierDef>,
+    /// The disc around the persistent's point that its owner sees while it lasts (5.0.14
+    /// `RevealRadius` with `RevealFlags`). As a barrier, a reveal needs a `TargetPoint` anchor and
+    /// a `count` of at least 1, and may stand without a periodic effect. Omitted, none. Catalog
+    /// data, not hashed.
+    #[serde(default)]
+    pub reveal: Option<RevealDef>,
     /// Unit validator checked before the node runs.
     #[serde(default)]
     pub require: Option<TargetFilter>,
+}
+
+/// A disc its owner sees with no unit there, from above: neither cliffs nor sight blockers hide
+/// anything in it. No other player sees anything by it.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RevealDef {
+    /// The disc's radius, world units, above 0 and at most the largest sight radius.
+    pub radius: SimScalar,
+    /// Whether the disc also detects, so that cloaked and burrowed units in it are seen (5.0.14
+    /// `RevealFlags Detect`). Omitted, `false`.
+    #[serde(default)]
+    pub detects: bool,
 }
 
 /// A round barrier on the ground that no ground body walks into, of any player (5.0.14: a neutral

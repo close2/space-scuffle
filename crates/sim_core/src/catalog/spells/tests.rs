@@ -1116,3 +1116,33 @@ fn a_barrier_out_of_bounds_is_refused() {
         );
     }
 }
+
+/// A reveal needs a point, a lifetime and a radius vision can cast; it may stand with no effect.
+#[test]
+fn a_reveal_out_of_bounds_is_refused() {
+    let reveal = |anchor: &str, count: u16, radius: &str| {
+        format!(
+            r#"(name: "r", node: Persistent((anchor: {anchor}, period_ticks: 100.0, count: {count},
+                reveal: Some((radius: {radius})))))"#
+        )
+    };
+    let good = load("", &reveal("TargetPoint", 1, "32.0")).expect("inclusive bounds");
+    let facts = good.effect_id("r").and_then(|root| good.facts(root));
+    let radius = Some(SimScalar::from_i32(32));
+    assert_eq!(facts.and_then(|facts| facts.area_radius), radius);
+    assert_eq!(facts.and_then(|facts| facts.targeting_radius), radius);
+    for (anchor, count, radius) in [
+        ("TargetUnit", 1, "13.0"),
+        ("TargetPoint", 0, "13.0"),
+        ("TargetPoint", 1, "0.0"),
+        ("TargetPoint", 1, "32.5"),
+    ] {
+        assert!(
+            matches!(
+                error("", &reveal(anchor, count, radius)),
+                CatalogError::InvalidReveal { .. }
+            ),
+            "{anchor} {count} {radius}"
+        );
+    }
+}

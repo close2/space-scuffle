@@ -388,6 +388,25 @@
             )),
         ),
 
+        // ---- Scanner Sweep: liberty EffectData:1861-1867 ----
+        (
+            // ScannerSweep, a CEffectCreatePersistent at the target point (core EffectData:35, the
+            // default WhichLocation). It is a place seen from above: whether cliffs or smoke hide
+            // part of it is in no data field (unconfirmed), and we let nothing hide it, as for our
+            // other reveals of a place; its detection is the plain circle of every detector
+            // (plan 2026-11-24-owner-answers-cliff-and-vision, scope table and closing notes).
+            name: "scanner_sweep",
+            node: Persistent((
+                anchor: TargetPoint,
+                period_ticks: 219.241071,                       // ExpireDelay 12.2775 Normal s, :1863
+                count: 1,
+                reveal: Some((
+                    radius: 13.0,                               // RevealRadius, :1864
+                    detects: true,                              // RevealFlags Unfog and Detect, :1865-1866
+                )),
+            )),
+        ),
+
         // ---- Graviton Beam: liberty EffectData:797-805, :1259-1307 (plan 2026-12-08-control-spells D-6) ----
         (
             // GravitonBeam, :1295-1307: a channelled persistent on the target unit (Flags

@@ -4285,6 +4285,7 @@ fn psionic_storm_values_follow_starcraft() -> TestResult {
         period_ticks,
         count: 6,
         barrier: None,
+        reveal: None,
     } = node(root)?
     else {
         return Err("a point persistent of six pulses, liberty EffectData:2072".into());
@@ -4527,6 +4528,7 @@ fn abduct_values_follow_starcraft() -> TestResult {
         period_ticks,
         count: 1,
         barrier: None,
+        reveal: None,
     } = node(child(2)?)?
     else {
         return Err("a one-pulse delay on the target, swarm EffectData:1539-1547".into());
@@ -4851,6 +4853,7 @@ fn neural_parasite_values_follow_starcraft() -> TestResult {
         count: 30,
         channelled: true,
         barrier: None,
+        reveal: None,
     } = node(impact)?
     else {
         return Err("a channelled hold of 30 periods, libertymulti EffectData:158".into());
@@ -4963,6 +4966,7 @@ fn microbial_shroud_values_follow_starcraft() -> TestResult {
         count: 30,
         channelled: false,
         barrier: None,
+        reveal: None,
     } = node(root)?
     else {
         return Err("a cloud of 30 periods, voidmulti EffectData:1573-1579".into());
@@ -5067,6 +5071,7 @@ fn guardian_shield_values_follow_starcraft() -> TestResult {
         count: 36,
         channelled: false,
         barrier: None,
+        reveal: None,
     } = node(spells.effect_id(root).ok_or("the root")?)?
     else {
         return Err("36 periods on the caster, voidmulti EffectData:410-413".into());
@@ -5141,6 +5146,7 @@ fn force_field_values_follow_starcraft() -> TestResult {
         count: 1,
         channelled: false,
         barrier: Some(barrier),
+        reveal: None,
     }) = spells.node(root).map(|node| node.kind)
     else {
         return Err("one barrier at the point, liberty EffectData:2441-2453".into());
@@ -5388,6 +5394,7 @@ fn blinding_cloud_values_follow_starcraft() -> TestResult {
         period_ticks,
         count: 15,
         barrier: None,
+        reveal: None,
     } = node(spells.effect_id(root).ok_or("the root")?)?
     else {
         return Err("a point persistent of 15 pulses, voidmulti EffectData:158".into());

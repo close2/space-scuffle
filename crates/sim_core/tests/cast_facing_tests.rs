@@ -765,8 +765,8 @@ fn shipped(
     Ok((kind, u8::try_from(index)?))
 }
 
-/// D-3 and P-10: the shipped rows carry the 5.0.14 arcs, and only Blink is unrestricted; the
-/// Coven twins of the Queen, Infestor and Viper analogues carry their sources' arcs.
+/// D-3 and P-10: the shipped rows carry the 5.0.14 arcs, and only Blink and Scanner Sweep
+/// (`liberty` AbilData:1383) are unrestricted; the Coven twins of the Queen, Infestor and Viper analogues carry their sources' arcs.
 #[test]
 fn the_shipped_arcs_are_the_5_0_14_arcs() -> TestResult {
     let w = world();
@@ -798,7 +798,10 @@ fn the_shipped_arcs_are_the_5_0_14_arcs() -> TestResult {
         .filter(|(_, a)| a.facing_arc_deg >= n(360))
         .map(|(slug, a)| format!("{slug} {}", a.name))
         .collect();
-    assert_eq!(unrestricted, vec!["warp_strider Blink".to_owned()]);
+    assert_eq!(
+        unrestricted,
+        ["warp_strider Blink", "orbital_relay_dome Scanner Sweep"]
+    );
     Ok(())
 }
 
