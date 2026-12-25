@@ -368,13 +368,13 @@ fn an_accepted_match_is_the_offered_one_and_a_standing_one_can_be_left() {
     assert!(session.world().is_none());
 }
 
-/// In a window of 1600 × 900 the menu's yes stands over the sign's `Leave`.
+/// In a window of 1280 × 720 the menu's yes stands over the sign's `Leave`.
 #[test]
 fn a_double_click_on_the_pause_signs_leave_does_not_leave() {
     let mut harness = boot();
     let window = harness.window();
     let mut window = harness.app.world_mut().get_mut::<Window>(window).unwrap();
-    window.resolution.set(1600.0, 900.0);
+    window.resolution.set(1280.0, 720.0);
     harness.step(3);
     let agreed = joined(&mut harness);
     observe(&mut harness, Phase::Loading(&agreed), None);
