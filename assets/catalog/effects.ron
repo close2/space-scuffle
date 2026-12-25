@@ -3709,6 +3709,37 @@
                 ),
             ],
         ),
+        // Scanner Sweep (Orbital Command analogue): a thin blue line on the true edge of the place it
+        // shows (`Critical`) and a wave that runs out to it again and again. The disc itself stays
+        // clear: seeing what stands in it is the point.
+        "scanner_sweep": (
+            class: Major,
+            event: Area,
+            emit: Some((effect: "scanner_wave", every: 1.6)),
+            layers: [
+                (
+                    block: Ring(texture: "smoke_puff", ramp: "guardian_edge", orient: Ground,
+                        thickness: 0.018, mapping: Front, height: 0.04, edge_noise: 0.0,
+                        breakup: (noise: "noise_tile", scale: 8.0, amount: 0.1, softness: 0.25)),
+                    radius: (from: (bind: AreaRadius, scale: 1.0), to: (bind: AreaRadius, scale: 1.0)),
+                    duration: 0.3, curve: "hold_dense", held: true, exit: 0.4, priority: Critical,
+                ),
+            ],
+        ),
+        // One wave of a scanner sweep, from its middle to its edge.
+        "scanner_wave": (
+            class: Minor,
+            event: Area,
+            layers: [
+                (
+                    block: Ring(texture: "smoke_puff", ramp: "guardian_edge", orient: Ground,
+                        thickness: 0.05, mapping: Front, height: 0.03, edge_noise: 0.0,
+                        breakup: (noise: "noise_tile", scale: 8.0, amount: 0.2, softness: 0.3)),
+                    radius: (from: (bind: AreaRadius, scale: 0.05), to: (bind: AreaRadius, scale: 0.98)),
+                    duration: 1.5, curve: "billow",
+                ),
+            ],
+        ),
         // A lifted unit (Graviton Beam's lift; defaults.status.Lifted): a cold blue light along
         // its outline beating slowly over a faintly blue body. The raise itself is the client's
         // transform of the unit's drawn height (D-11), its shadow left on the ground.

@@ -163,7 +163,23 @@
             researches_upgrades: [],
             ground_weapon: None,
             air_weapon: None,
-            abilities: [],
+            abilities: [
+                (
+                    // ScannerSweep, a CAbilEffectTarget without requirement or cooldown (liberty
+                    // AbilData:1380-1390; libertymulti and swarm add only Flags Transient). It may
+                    // aim into the fog (RequireTargetVision 0, :1389), as every point cast here may.
+                    name: "Scanner Sweep",
+                    target_kind: TargetPosition,
+                    energy_cost: 50.0,                  // Cost Vital Energy 50, liberty :1386
+                    cooldown_ticks: 0,
+                    cast_range: 500.0,                  // Range 500, the whole map, liberty :1382
+                    effect: Effect("scanner_sweep"),
+                    facing_arc_deg: 360.0,              // Arc 360, liberty :1383
+                ),
+            ],
+            effects: (
+                abilities: {"Scanner Sweep": "scanner_sweep"},
+            ),
             veo_prompts: {
                 "Idle": "Orbital Relay Dome: a single massive armored command dome with a broad octagonal base, a short thick uplink mast fixed on its crown with a glowing cyan beacon, blue light strips, one stationary building centred in frame and fully visible with empty space around it, no characters, no vehicles. The beacon glows steadily and small status lights flicker.",
                 "Constructing": "Orbital Relay Dome: a single massive armored command dome with a broad octagonal base, a short thick uplink mast fixed on its crown with a glowing cyan beacon, blue light strips, one stationary building centred in frame and fully visible with empty space around it, no characters, no vehicles.",

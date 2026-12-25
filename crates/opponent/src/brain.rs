@@ -7,8 +7,9 @@
 //! # How it fits
 //! Whoever steps the world calls [`Opponent::decide`] before every tick and puts the commands
 //! into that tick's bundle, beside those of the other players. Order of a decision: trouble at
-//! home and the workers that fight it, supply and workers, then the script's goals, then the army's training, then who gathers, then the army's
-//! abilities and its movement, and at the end whether to give up.
+//! home and the workers that fight it, supply and workers, then the script's goals, then the army's
+//! training, then who gathers, then the energy spent on production, then the army's abilities and
+//! its movement, and at the end whether to give up.
 //!
 //! # Invariants
 //! - The same worlds, script and seed give the same commands. The world is only read, through
@@ -22,6 +23,7 @@ use crate::casting::Casting;
 use crate::economy;
 use crate::ground::Ground;
 use crate::militia::Militia;
+use crate::quicken::Quicken;
 use crate::script::Strategy;
 use crate::sight::{Sight, SightBuffers};
 use crate::surrender::Resolve;
@@ -48,6 +50,7 @@ pub struct Opponent {
     militia: Militia,
     army: Army,
     casting: Casting,
+    quicken: Quicken,
     /// Whether the extractor crews mine minerals because the bank holds enough gas.
     gas_rests: bool,
     resolve: Resolve,
@@ -81,6 +84,7 @@ impl Opponent {
             militia: Militia::default(),
             army,
             casting: Casting::default(),
+            quicken: Quicken::default(),
             gas_rests: false,
             resolve: Resolve::default(),
             sight: SightBuffers::default(),
@@ -131,6 +135,9 @@ impl Opponent {
         let last_stand = army::is_last_stand(&turn);
         if !last_stand {
             economy::assign_workers(&mut turn, &self.strategy, &released, &mut self.gas_rests);
+        }
+        if self.strategy.quickens {
+            self.quicken.run(&mut turn);
         }
         let army = &self.army;
         self.casting

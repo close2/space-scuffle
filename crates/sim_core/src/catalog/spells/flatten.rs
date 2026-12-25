@@ -15,8 +15,8 @@ use super::{
 use sim_types::{
     AttackVisibility, AttributeBonuses, BarrierDef, DamageDef, EffectAnchor, EffectDef, EffectId,
     EffectNodeDef, LaunchMissileDef, MissileMover, MissilePhase, ModifyVitalsDef, PersistentDef,
-    PhaseEnd, SearchDef, SetDef, SimScalar, StatusId, StatusSpec, TargetFilter, TargetPlane,
-    VitalChange, MAX_FILTER_STATUSES,
+    PhaseEnd, RevealDef, SearchDef, SetDef, SimScalar, StatusId, StatusSpec, TargetFilter,
+    TargetPlane, VitalChange, MAX_FILTER_STATUSES,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -664,7 +664,12 @@ impl Builder {
             .as_ref()
             .map(|barrier| barrier_spec(barrier, persistent, &label))
             .transpose()?;
-        if persistent.initial.is_none() && persistent.periodic.is_none() && barrier.is_none() {
+        let reveal = persistent
+            .reveal
+            .map(|reveal| checked_reveal(reveal, persistent, &label))
+            .transpose()?;
+        let stands = barrier.is_some() || reveal.is_some();
+        if persistent.initial.is_none() && persistent.periodic.is_none() && !stands {
             return Err(CatalogError::EmptyPersistent { effect: label });
         }
         let invalid = |reason| CatalogError::InvalidPeriod {
@@ -677,12 +682,12 @@ impl Builder {
         // A channelled persistent may pulse with no effect: its periods time the channel
         // (5.0.14 `NeuralParasitePersistent`, whose one periodic effect destroys itself; plan
         // `2026-12-08-control-spells` D-7). Any other count without a periodic effect does
-        // nothing, and a periodic effect without a count never runs. A barrier's periods time its
-        // stand.
-        let timer = (persistent.channelled || barrier.is_some()) && persistent.periodic.is_none();
+        // nothing, and a periodic effect without a count never runs. The periods of a barrier or
+        // a reveal time its stand.
+        let timer = (persistent.channelled || stands) && persistent.periodic.is_none();
         if persistent.periodic.is_some() != (persistent.count >= 1) && !timer {
             return Err(invalid(
-                "periodic is set exactly when count is at least 1, unless channelled or a barrier",
+                "periodic is set exactly when count is at least 1, unless channelled, a barrier or a reveal",
             ));
         }
         if persistent.count >= 1 && persistent.period_ticks < SimScalar::ONE {
@@ -700,6 +705,7 @@ impl Builder {
                 count: persistent.count,
                 channelled: persistent.channelled,
                 barrier,
+                reveal,
             },
             require,
         })
@@ -778,6 +784,32 @@ fn visibility(value: AttackVisibility, label: &str) -> Result<AttackVisibility, 
         });
     }
     Ok(value)
+}
+
+/// Checks the `reveal` of `persistent` (node `label`).
+fn checked_reveal(
+    reveal: RevealDef,
+    persistent: &PersistentDef,
+    label: &str,
+) -> Result<RevealDef, CatalogError> {
+    let invalid = |reason| CatalogError::InvalidReveal {
+        effect: label.to_owned(),
+        reason,
+    };
+    if reveal.radius <= SimScalar::ZERO
+        || reveal.radius > SimScalar::from_num(sim_map::MAX_SIGHT_RADIUS_CELLS)
+    {
+        return Err(invalid(
+            "radius must be above 0 and at most the largest sight radius",
+        ));
+    }
+    if persistent.anchor != EffectAnchor::TargetPoint {
+        return Err(invalid("a reveal stands at a point"));
+    }
+    if persistent.count == 0 {
+        return Err(invalid("a reveal needs a count of at least 1"));
+    }
+    Ok(reveal)
 }
 
 /// Resolves and checks the barrier of `persistent` (node `label`).
