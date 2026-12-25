@@ -15,6 +15,10 @@
 // - a nose in the owner's colour ahead: it moves (a walker bounces); four feet: it is anchored; a
 //   broken line: it is hidden; a gem or a drop at its foot: its load; a ring that fills around it: a
 //   cast or a change of mode;
+// - a building is a slab with cut corners. A gauge that fills around it: it works, violet when that
+//   changes it, golden when it is hurried; three dots: it could work and waits; a grey picture with a
+//   bolt: it has no power; a pale plan that fills from below: it is being raised; a white frame that
+//   runs outwards: it finished something;
 // - low health lets the body go dark from below and glows slowly at the foot;
 // - the selection is a light line inside the owner's.
 // Coordinates: `disk` spans the bubble's outline as the unit disc, x right and y down; `ball` is the
@@ -40,11 +44,15 @@ struct StillLook {
     clamps: vec4<f32>,           // linear RGB of an anchored unit's feet, their size
     progress: vec4<f32>,           // linear RGB of a progress ring, its opacity
     hidden: vec4<f32>,           // dashes, share of a dash that is drawn, opacity of a hidden body, unused
+    tile: vec4<f32>,             // a building's half width, half height, cut of its corners and gauge width in radii
+    state: vec4<f32>,            // its picture's fill, opacity of what is not raised, reach of finished work, light lost without power
+    morph: vec4<f32>,            // linear RGB of a morphing building's gauge, unused
 };
 
 // What the importer knows of one fragment.
 struct StillPoint {
     disk: vec2<f32>,
+    r: f32,                      // 0 in the middle to 1 at the outline, beyond it on in radii
     ball: vec3<f32>,
     light: vec3<f32>,            // unit direction to the main light, view space
     owner: vec3<f32>,
@@ -71,6 +79,12 @@ struct StillPoint {
     progress: f32,               // of a cast or a change of mode, below 0 without one
     done: f32,                   // since its end, 0 to 1
     channel: f32,                // phase of a channel without an end, below 0 without one
+    building: bool,              // a building's tile
+    gauge: f32,                  // level of its gauge, below 0 without one
+    raising: bool,
+    morphs: bool,
+    unpowered: bool,
+    aura: vec4<f32>,             // light of the effects on it, straight colour and strength
 };
 
 // One still bubble's colour: premultiplied, the part of it that is picture and plate, and coverage.
@@ -131,6 +145,61 @@ fn still_join(top: StillColor, below: StillColor) -> StillColor {
     return StillColor(top.color + below.color * (1.0 - top.alpha), top.alpha + below.alpha * (1.0 - top.alpha));
 }
 
+// The outline's measure of a building's tile, as `r` is a ball's: 1 on the outline, in radii beyond it.
+fn still_tile(at: vec2<f32>, look: StillLook) -> f32 {
+    // A slab with cut corners, like the ground it stands on.
+    let past = abs(at) - look.tile.xy;
+    return 1.0 + max(max(past.x, past.y), (past.x + past.y + look.tile.z) * 0.70710678);
+}
+
+fn still_segment(at: vec2<f32>, a: vec2<f32>, b: vec2<f32>) -> f32 {
+    let along = b - a;
+    return length(at - a - along * clamp(dot(at - a, along) / dot(along, along), 0.0, 1.0));
+}
+
+// What a building does, in front of its tile: its gauge, finished work, its want of power.
+fn still_building(point: StillPoint, look: StillLook) -> StillColor {
+    var out = StillColor(vec3<f32>(0.0), 0.0);
+    let half = max(0.5 * look.tile.w, 1.2 * point.pixel);
+    let at = 1.0 + half;
+    if (point.gauge > 0.0 || point.raising) {
+        // One gauge for all work: it fills clockwise from the top.
+        let turn = fract(atan2(point.disk.x / look.tile.x, -point.disk.y / look.tile.y) / 6.2831853);
+        var tone = mix(look.progress.rgb, look.morph.rgb, f32(point.morphs));
+        tone = mix(tone, point.aura.rgb, step(0.01, point.aura.a)) * 2.0;
+        if (point.unpowered) {
+            tone = vec3<f32>(0.22);
+        }
+        let filled = still_in((turn - point.gauge) * 6.28, point.pixel);
+        out = still_over(vec3<f32>(0.01, 0.012, 0.02), 0.8 * still_ring(point.r, at, half + point.pixel, point.pixel), out);
+        out = still_over(tone, still_ring(point.r, at, half, point.pixel) * filled * look.progress.a, out);
+    }
+    if (point.done > 0.0 && point.done < 1.0) {
+        let ring = still_ring(point.r, at + look.state.z * point.done, 0.09 * (1.0 - point.done) + 0.5 * point.pixel, point.pixel);
+        out = still_over(vec3<f32>(FLASH), ring * (1.0 - point.done), out);
+    }
+    if (point.unpowered) {
+        // A bolt on the grey picture.
+        let size = max(1.0, 16.0 * point.pixel);
+        let mark = (point.disk - vec2<f32>(0.0, look.tile.y - 0.42)) / size;
+        let bolt = min(min(still_segment(mark, vec2<f32>(0.10, -0.30), vec2<f32>(-0.10, 0.03)),
+            still_segment(mark, vec2<f32>(-0.10, 0.03), vec2<f32>(0.10, -0.03))),
+            still_segment(mark, vec2<f32>(0.10, -0.03), vec2<f32>(-0.10, 0.30))) - 0.055;
+        out = still_over(vec3<f32>(0.01), still_in(bolt - 0.06, point.pixel / size), out);
+        out = still_over(vec3<f32>(1.8, 1.2, 0.1), still_in(bolt, point.pixel / size), out);
+    } else if (point.gauge == 0.0 && !point.raising) {
+        // It could work and does not: it waits, "...".
+        // Smaller on a hall, whose tile has the pixels to show it.
+        let size = clamp(60.0 * point.pixel, 0.55, 1.0);
+        let foot = (point.disk - vec2<f32>(0.0, look.tile.y - 0.05 - 0.08 * size)) / size;
+        let fine = point.pixel / size;
+        let dot = length(vec2<f32>(abs(foot.x) - 0.25 * step(0.125, abs(foot.x)), foot.y)) - 0.08;
+        out = still_over(vec3<f32>(0.01), still_in(dot - max(0.05, fine), fine), out);
+        out = still_over(vec3<f32>(1.5), still_in(dot, fine), out);
+    }
+    return out;
+}
+
 fn still_ring(r: f32, at: f32, half: f32, pixel: f32) -> f32 {
     return 1.0 - smoothstep(half - 0.5 * pixel, half + 0.5 * pixel, abs(r - at));
 }
@@ -145,6 +214,11 @@ fn still_behind(point: StillPoint, drawn: vec2<f32>, look: StillLook) -> StillCo
     var out = StillColor(vec3<f32>(0.0), 0.0);
     let r = length(drawn);
     let toward = drawn / max(r, 1e-4);
+    if (point.building) {
+        // The slab's front edge.
+        let edge = still_tile(drawn - vec2<f32>(0.0, 0.09), look) - 1.0;
+        out = still_over(point.owner * 0.22, still_in(edge, point.pixel), out);
+    }
     if (point.moving > 0.0) {
         // A nose in the owner's colour ahead of it: the ball becomes a pointer.
         let along = dot(drawn, point.ahead);
@@ -164,10 +238,11 @@ fn still_behind(point: StillPoint, drawn: vec2<f32>, look: StillLook) -> StillCo
     if (point.shot > 0.0 && !point.melee && look.fire.y > 0.0) {
         // A star of flame at the muzzle, one long tongue between two short ones: a dark edge parts it
         // from bright ground, its core is white-hot. On a small bubble it keeps a length in pixels.
-        let at = drawn - 0.78 * point.aim;
+        let at = drawn - select(0.78, 0.86, point.building) * point.aim;
         let along = dot(at, point.aim);
         let across = abs(at.x * point.aim.y - at.y * point.aim.x);
-        let reach = 0.22 + (0.55 + 0.45 * point.shot) * min(max(look.fire.y, 10.0 * point.pixel), 0.8);
+        // A hall's gun throws no larger flame than a tank's.
+        let reach = select(1.0, clamp(26.0 * point.pixel, 0.4, 1.0), point.building) * (0.22 + (0.55 + 0.45 * point.shot) * min(max(look.fire.y, 10.0 * point.pixel), 0.8));
         let angle = atan2(across, along);
         let tongue = max(1.0 - angle / 0.42, 0.72 * (1.0 - abs(angle - 0.8) / 0.34));
         let flame = (length(at) - reach * max(tongue, 0.40)) * 0.55;
@@ -182,7 +257,7 @@ fn still_behind(point: StillPoint, drawn: vec2<f32>, look: StillLook) -> StillCo
 // What the unit does, in front of its ball: its load, the progress of a cast.
 fn still_front(point: StillPoint, look: StillLook) -> StillColor {
     var out = StillColor(vec3<f32>(0.0), 0.0);
-    let r = length(point.disk);
+    let r = point.r;
     if (point.shot > 0.0 && point.melee) {
         // A blade that sweeps across the target's side.
         let angle = atan2(point.disk.x * point.aim.y - point.disk.y * point.aim.x, dot(point.disk, point.aim));
@@ -193,6 +268,9 @@ fn still_front(point: StillPoint, look: StillLook) -> StillColor {
         let seen = step(0.02, half) * min(1.0, 3.0 * (1.0 - point.shot_life)) * look.blow.a;
         out = still_over(vec3<f32>(0.015), 0.85 * seen * still_in(away - 1.3 * point.pixel, point.pixel), out);
         out = still_over(look.blow.rgb * FLASH, seen * still_in(away, point.pixel), out);
+    }
+    if (point.building) {
+        out = still_join(still_building(point, look), out);
     }
     if (point.progress >= 0.0 && point.done <= 0.0) {
         let turn = fract(atan2(point.disk.x, -point.disk.y) / 6.2831853);
@@ -231,9 +309,9 @@ fn still_front(point: StillPoint, look: StillLook) -> StillColor {
 }
 
 fn still_shade(point: StillPoint, look: StillLook) -> StillColor {
-    let r2 = min(dot(point.disk, point.disk), 1.0);
-    let r = sqrt(r2);
-    let toward = point.disk / max(r, 1e-4);
+    let r = clamp(point.r, 0.0, 1.0);
+    let r2 = r * r;
+    let toward = point.disk / max(length(point.disk), 1e-4);
     let facing = dot(point.ball, point.light);
 
     // The ball's own shading: full on the plate, a third on the picture.
@@ -261,12 +339,28 @@ fn still_shade(point: StillPoint, look: StillLook) -> StillColor {
     var picture = still_grade(point, look) * mix(1.0, lit, look.body.z * 0.35);
     let lost = 0.55 * point.danger * below;
     picture = mix(picture, vec3<f32>(dot(picture, STILL_LUMA)) * 0.45, lost);
+    if (point.unpowered) {
+        picture = vec3<f32>(dot(picture, STILL_LUMA)) * (1.0 - look.state.w);
+    }
     picture *= 1.0 + 0.35 * point.shot * look.shot.a;
     // The struck picture is inked dark red (blue when the shield took it) on a lit plate: it shows on
     // pale pictures as on dark ones, and is no light on the rim, as a shot is.
     let inked = select(vec3<f32>(0.75, 0.02, 0.01), vec3<f32>(0.01, 0.12, 0.75), point.shielded);
     picture = mix(picture, inked * (0.12 + dot(picture, STILL_LUMA)), clamp(struck * look.struck.x, 0.0, 1.0));
-    out = still_over(picture, point.picture.a, out);
+    var cover = point.picture.a;
+    if (point.raising) {
+        // What will stand here is a pale plan; it fills with the real picture from below.
+        let height = 0.5 - 0.5 * point.disk.y / look.tile.y;
+        let open = still_in(point.gauge - height, point.pixel);
+        let plan = look.progress.rgb * (0.15 + 1.6 * dot(picture, STILL_LUMA));
+        picture = mix(picture, plan, open);
+        cover *= mix(1.0, look.state.y, open);
+        out = still_over(picture, cover, out);
+        let level = still_in(abs(height - point.gauge) * look.tile.y * 2.0 - 1.0 * point.pixel, point.pixel);
+        out = still_over(look.progress.rgb * 2.0, level * 0.9, out);
+    } else {
+        out = still_over(picture, cover, out);
+    }
 
     // Light on the ball: the highlight, and what it gathers on the far side.
     // The highlight sits out towards the rim, off the picture's middle, where a face is.
@@ -279,7 +373,9 @@ fn still_shade(point: StillPoint, look: StillLook) -> StillColor {
     // Low health: cracks, where the bubble is large enough to show them, and a slow glow at the foot.
     let cracked = still_cracks(point.disk, point.seed, point.pixel) * point.danger
         * (1.0 - smoothstep(0.055, 0.085, point.pixel)) * smoothstep(0.15, 0.65, r);
-    out = still_over(vec3<f32>(0.85, 0.9, 0.95), 0.6 * cracked, out);
+    // On a building they are thin scars, or they would cover its small picture.
+    let scar = cracked * select(0.6, 0.45 * (1.0 - smoothstep(0.025, 0.04, point.pixel)), point.building);
+    out = still_over(vec3<f32>(0.85, 0.9, 0.95), scar, out);
     let foot = smoothstep(0.35, 1.0, r) * smoothstep(-0.15, 0.8, toward.y);
     out = still_light(DANGER_GLOW * foot * point.danger * (0.35 + 0.65 * point.pulse), out);
 
@@ -296,7 +392,8 @@ fn still_shade(point: StillPoint, look: StillLook) -> StillColor {
     let side = max(dot(toward, point.aim), 0.0);
     let spread = side * side * side * side;
     let lobe = spread * smoothstep(0.50 - 0.20 * spread, 0.85, r) * point.shot;
-    let flare = f32(!point.melee) * clamp(lobe * look.shot.a, 0.0, 1.0) * (1.0 - 0.85 * point.line);
+    // On a building's large tile it is held back: it would light a part of the screen.
+    let flare = select(1.0, 0.6, point.building) * f32(!point.melee) * clamp(lobe * look.shot.a, 0.0, 1.0) * (1.0 - 0.85 * point.line);
     let hot = FLASH * mix(look.shot.rgb, FLAME_CORE, flare * flare);
     out = still_over(hot, flare, out);
     // The line itself flares there, white-hot in the middle of the arc.

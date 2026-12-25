@@ -25,7 +25,9 @@
 //!   modifies a material while time passes (plan `2026-11-04-battle-flipbook-animation`, D-9).
 
 use crate::battle_selection::BattleSelection;
-use crate::bubble_look::{still_signs, BubbleLook, BubbleStills, OwnCast, StillInstant};
+use crate::bubble_look::{
+    still_signs, BubbleLook, BubbleStills, OwnBuilding, OwnCast, StillInstant,
+};
 use crate::bubble_shader::{
     sync_bubble_material, BubbleDomeMaterial, BubbleInstance, BubbleSharedMeshes, BubbleUniformGpu,
     FlipbookRegistry, FLAG_ATTACK_APERTURE, FLAG_CLOAKED, FLAG_CRACKS, FLAG_CRT_GLITCH,
@@ -50,7 +52,6 @@ use bevy::prelude::*;
 use sim_core::catalog::{UnitArchetype, UnitCatalog};
 use sim_types::enums::{AnimState, ShapeKind, WeaponVisualKind};
 use sim_types::ids::{EntityId, PlayerId, Tick, UnitTypeId};
-use sim_types::player_view::PlayerView;
 use sim_types::snapshot::BubbleRenderInstance;
 
 pub use crate::render_pool::RenderEntityMap;
@@ -910,16 +911,34 @@ struct LookRules<'a> {
     catalog: Option<&'a CatalogResource>,
     /// Least ticks between two flashes of one bubble at the battle's speed.
     flash_gap: u32,
-    /// What the viewer knows of its own units, for their casts.
-    view: Option<&'a PlayerView>,
+    /// The HUD's model: what the viewer knows of its own units and buildings, for what they do.
+    hud: Option<&'a crate::battle_hud::model::HudModel>,
 }
 
 impl LookRules<'_> {
-    /// What the viewer knows of its own `unit`'s casting; nothing in the video look.
-    fn cast(&self, unit: EntityId) -> OwnCast {
-        match self.view {
-            Some(view) if self.look != BubbleLook::Video => OwnCast::of(view, unit),
-            _ => OwnCast::default(),
+    /// What the viewer knows of what its own `unit` does beyond the snapshot; nothing in the
+    /// video look.
+    fn cast(&self, unit: &BubbleRenderInstance) -> OwnCast {
+        let Some(hud) = self.hud.filter(|_| self.look != BubbleLook::Video) else {
+            return OwnCast::default();
+        };
+        let id = unit.entity_id;
+        let building = matches!(unit.shape, ShapeKind::BuildingDome { .. })
+            && unit.anim_state != AnimState::Constructing
+            && hud.viewer == Some(unit.owner);
+        if building {
+            OwnCast {
+                building: OwnBuilding::of(
+                    &hud.view,
+                    &hud.catalog,
+                    &hud.unpowered,
+                    id,
+                    unit.unit_type,
+                ),
+                ..OwnCast::of(&hud.view, id)
+            }
+        } else {
+            OwnCast::of(&hud.view, id)
         }
     }
 
@@ -996,7 +1015,7 @@ impl<'a> LiveBubbleFrame<'a> {
             || FlipbookPhase::shown(action, stance, damage, presented),
             |phase| phase.observed_shown(action, stance, damage, presented),
         );
-        let cast = rules.cast(instance.entity_id);
+        let cast = rules.cast(instance);
         let at = StillInstant {
             signs: still_signs(instance, rules.archetype(instance.unit_type), cast),
             turreted: rules.turreted(instance.unit_type),
@@ -1259,7 +1278,7 @@ pub struct LookResources<'w> {
     stills: Option<Res<'w, BubbleStills>>,
     /// The unit catalog.
     catalog: Option<Res<'w, CatalogResource>>,
-    /// The HUD's model, for the viewer's own casts; absent in an app without a HUD.
+    /// The HUD's model, for the viewer's own casts and buildings; absent in an app without a HUD.
     hud: Option<Res<'w, crate::battle_hud::model::HudModel>>,
 }
 
@@ -1273,7 +1292,7 @@ impl LookResources<'_> {
             stills,
             catalog: self.catalog.as_deref(),
             flash_gap: stills.map_or(0, |stills| stills.flash_gap_ticks(speed)),
-            view: self.hud.as_deref().map(|hud| &hud.view),
+            hud: self.hud.as_deref(),
         }
     }
 }

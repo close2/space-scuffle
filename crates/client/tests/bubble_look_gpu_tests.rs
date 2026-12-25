@@ -58,6 +58,8 @@ const CHILD_OUT_VAR: &str = "SPACE_SCUFFLE_BUBBLE_LOOK_CHILD_OUT";
 const CHILD_TEST: &str = "bubble_look_child";
 /// File the child writes its [`Staged`] to.
 const REPORT_FILE: &str = "staged.ron";
+/// File the child writes the foundation's [`Staged`] to.
+const FOUNDATION_FILE: &str = "foundation.ron";
 /// Canvas size in physical pixels, kept small for `lavapipe`.
 const SIZE: UVec2 = UVec2::new(1280, 720);
 /// The camera's distance in world units: a close look, so the bubble has pixels to read.
@@ -119,7 +121,7 @@ impl Staged {
 }
 
 #[test]
-fn still_looks_differ_flash_at_the_target_and_leave_the_videos_as_they_were() {
+fn still_looks_differ_flash_at_the_target_raise_a_foundation_and_leave_the_videos_as_they_were() {
     if gpu_run::gpu_tests_opted_out() {
         return;
     }
@@ -151,6 +153,7 @@ fn still_looks_differ_flash_at_the_target_and_leave_the_videos_as_they_were() {
         }
     }
 
+    check_foundation(out);
     let aim = Vec2::from(staged.aim);
     let palette = Vec3::from(staged.palette);
     for look in BubbleLook::STILL {
@@ -172,6 +175,37 @@ fn still_looks_differ_flash_at_the_target_and_leave_the_videos_as_they_were() {
             assert!(
                 near > FLASH_LEVELS && near > 2.0 * far.abs(),
                 "{look:?} {place}: {near}, {far}"
+            );
+        }
+    }
+}
+
+/// A foundation raised by half: its gauge is full on the right and empty on the left, its picture
+/// stands below and is a pale plan above, and the ground covers no part of its tile.
+fn check_foundation(out: &Path) {
+    let staged: Staged =
+        ron::from_str(&std::fs::read_to_string(out.join(FOUNDATION_FILE)).expect("a report"))
+            .expect("the child's report");
+    let palette = Vec3::from(staged.palette);
+    for look in BubbleLook::STILL {
+        let image = image::open(out.join(format!("foundation-{}.png", look.name())))
+            .expect("a capture")
+            .to_rgb8();
+        let gauge = |side: f32| {
+            let part = |at: Vec2| (0.88..0.92).contains(&(at.x * side)) && at.y.abs() < 0.3;
+            staged.mean(&image, part).element_sum() / 3.0
+        };
+        let (full, empty) = (gauge(1.0), gauge(-1.0));
+        eprintln!("{look:?}: the gauge is {full:.0} on the right, {empty:.0} on the left");
+        assert!(full > empty + 60.0, "{look:?}: {full}, {empty}");
+        for side in [-1.0, 1.0] {
+            let line = staged.mean(&image, |at| {
+                at.x.abs() < 0.3 && (0.70..0.74).contains(&(at.y * side))
+            });
+            // The bevel lights the upper line and darkens the lower one, so only the hue is held.
+            assert!(
+                line.normalize().dot(palette.normalize()) > 0.97,
+                "{look:?}: the outline {line} is the owner's {palette}"
             );
         }
     }
@@ -261,7 +295,7 @@ fn bubble_look_child() {
         ticks += 1;
         assert!(ticks < MOST_TICKS, "the shooter fires");
     }
-    report(&mut harness, shooter, target, &out);
+    report(&mut harness, shooter, target, &out.join(REPORT_FILE));
     for look in BubbleLook::ALL {
         wear(&mut harness, look);
         gpu_battle::capture(&mut harness, &out, &format!("before-{}", look.name()));
@@ -273,9 +307,67 @@ fn bubble_look_child() {
         wear(&mut harness, look);
         gpu_battle::capture(&mut harness, &out, &format!("release-{}", look.name()));
     }
+    let foundation = stage_foundation(&mut harness, at);
+    gpu_battle::run_ticks(&mut harness, 1);
+    let at = harness.simulated_position(foundation);
+    {
+        let world = harness.app.world_mut();
+        let mut camera = world.query::<&mut client::RtsCamera>().single_mut(world);
+        camera.target = at;
+    }
+    harness.step(SETTLE_FRAMES);
+    report(&mut harness, foundation, target, &out.join(FOUNDATION_FILE));
+    for look in BubbleLook::STILL {
+        wear(&mut harness, look);
+        gpu_battle::capture(&mut harness, &out, &format!("foundation-{}", look.name()));
+    }
 }
 
-/// Writes where the shooter and its target stand on the screen into `out`.
+/// Stages the smallest producer with media near `near` as a foundation raised by half.
+fn stage_foundation(harness: &mut Harness, near: Vec2) -> EntityId {
+    let assets = battle_harness::assets();
+    let at = harness.open_ground(near, 7.0);
+    let world = harness.world_mut();
+    let kind = world
+        .catalog
+        .archetypes()
+        .filter(|kind| {
+            matches!(kind.shape, ShapeKind::BuildingDome { .. })
+                && !kind.trains_units.is_empty()
+                && kind.supply_provided.is_zero()
+                && battle_harness::presentable(&assets, &kind.slug)
+        })
+        .min_by_key(|kind| (kind.drawn_radius(), kind.unit_type_id))
+        .expect("the catalog ships a producer with media")
+        .unit_type_id;
+    let id = (0..12_u32)
+        .flat_map(|x| (0..12_u32).map(move |y| (x, y)))
+        .find_map(|(x, y)| {
+            let cell = (at.x as u32 + x - 6, at.y as u32 + y - 6);
+            world
+                .spawn_structure(kind, LOCAL_PLAYER, cell.0, cell.1)
+                .ok()
+        })
+        .expect("room for a structure");
+    let entity = world.entities.get_mut(&id).expect("spawned");
+    entity.construction = Some(sim_core::production::construction::Construction {
+        remaining_ticks: 5_000,
+        total_ticks: 10_000,
+        hp_per_tick: SimScalar::ZERO,
+        final_hp_residue: SimScalar::ZERO,
+        paid_minerals: 0,
+        paid_gas: 0,
+        last_worked_tick: None,
+        raising: sim_core::production::construction::Raising::Builders,
+        consumed_builder: None,
+        shields_per_tick: SimScalar::ZERO,
+        final_shields_residue: SimScalar::ZERO,
+    });
+    entity.current_anim = sim_types::AnimState::Constructing;
+    id
+}
+
+/// Writes where `shooter` and its target stand on the screen into the file `out`.
 fn report(harness: &mut Harness, shooter: EntityId, target: EntityId, out: &Path) {
     let pose = |harness: &Harness, id: EntityId| {
         let session = harness.app.world().resource::<BattleSession>();
@@ -288,7 +380,9 @@ fn report(harness: &mut Harness, shooter: EntityId, target: EntityId, out: &Path
             .expect("presented")
             .clone();
         let [x, z, ground] = bubble.world_pos;
-        (Vec3::new(x, ground + bubble.radius, z), bubble.radius)
+        let dome = matches!(bubble.shape, ShapeKind::BuildingDome { .. });
+        let lift = if dome { 0.0 } else { bubble.radius };
+        (Vec3::new(x, ground + lift, z), bubble.radius)
     };
     let (centre, radius) = pose(harness, shooter);
     let (other, _) = pose(harness, target);
@@ -307,9 +401,6 @@ fn report(harness: &mut Harness, shooter: EntityId, target: EntityId, out: &Path
         aim: aim.to_array(),
         palette: style.srgb.map(|channel| channel * 255.0),
     };
-    std::fs::write(
-        out.join(REPORT_FILE),
-        ron::to_string(&staged).expect("plain data"),
-    )
-    .expect("the parent's directory is writable");
+    std::fs::write(out, ron::to_string(&staged).expect("plain data"))
+        .expect("the parent's directory is writable");
 }

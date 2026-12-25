@@ -23,6 +23,8 @@
 //! - A flash starts at most once per [`BubbleStills::flash_gap_seconds`] of *real* time and bubble,
 //!   also when the battle runs faster (photosensitivity): a weapon that fires faster flashes on
 //!   every n-th shot, and a hit during the gap starts no new blink.
+//! - A building is a tile with cut corners, a unit a ball; what a building does is in
+//!   [`buildings`](self::BuildingCues).
 //! - What a unit does besides ([`still_signs`], [`StillTrack`]) is a few bits and the ticks at which
 //!   a motion or a cast began and ends, so a bubble's material changes with what it does and
 //!   never while it goes on. Events flash; what lasts is a shape or a slow movement.
@@ -51,6 +53,9 @@ use crate::bubble_optics::{GlassShadowOptics, OpticsError};
 use crate::bubble_shader::{BubbleUniformGpu, FLAG_LOOK_MASK, FLAG_LOOK_SHIFT};
 use crate::flipbook_clock::CLOCK_UNITS_PER_TICK;
 use crate::ResolvedAssetsRoot;
+
+mod buildings;
+pub use buildings::{BuildingCues, OwnBuilding};
 
 /// Path of the still looks' data, relative to the assets root.
 pub const BUBBLE_STILLS_PATH: &str = "catalog/bubble_stills.ron";
@@ -328,6 +333,8 @@ pub struct StillCues {
     pub dash_share: f32,
     /// Hidden: opacity left to the body.
     pub hidden_body: f32,
+    /// What a building tells.
+    pub buildings: BuildingCues,
 }
 
 impl StillCues {
@@ -358,7 +365,7 @@ impl StillCues {
         ] {
             check(value, min, max, || format!("cues.{name}"))?;
         }
-        Ok(())
+        self.buildings.validate()
     }
 }
 
@@ -430,6 +437,13 @@ mod gpu_layout {
         pub progress: Vec4,
         /// Dashes of a hidden unit's line, their drawn share, opacity of its body, unused.
         pub hidden: Vec4,
+        /// A building's tile: half its width and height, cut of its corners, width of its gauge.
+        pub tile: Vec4,
+        /// Fill of its picture, opacity of what is not raised yet, reach of finished work, light
+        /// lost without power.
+        pub state: Vec4,
+        /// Linear RGB of a morphing building's gauge, unused.
+        pub morph: Vec4,
     }
 }
 pub use gpu_layout::StillLookGpu;
@@ -454,6 +468,7 @@ impl StillLook {
             signals,
             shadow: _,
         } = self;
+        let dome = &cues.buildings;
         StillLookGpu {
             picture: Vec4::new(
                 picture.exposure_stops,
@@ -498,6 +513,9 @@ impl StillLook {
             clamps: rgb(cues.feet_color, cues.feet),
             progress: rgb(cues.progress_color, cues.progress),
             hidden: Vec4::new(cues.dashes, cues.dash_share, cues.hidden_body, 0.0),
+            tile: Vec4::new(dome.tile.0, dome.tile.1, dome.corner, dome.gauge),
+            state: Vec4::new(dome.fill, dome.ghost, dome.finish, dome.unpowered_dim),
+            morph: rgb(dome.morph_color, 0.0),
         }
     }
 
@@ -667,6 +685,10 @@ pub struct StillTrack {
     pub motion: Option<(Tick, bool)>,
     /// Last tick of the cast or change of mode under way or just ended, and its length in ticks.
     pub progress: Option<(Tick, u16)>,
+    /// Whether it is a building being raised.
+    pub raising: bool,
+    /// Tick the front job of the viewer's own building ends at.
+    pub job: Option<Tick>,
 }
 
 /// Bits of a still bubble's `is_attacking` lane: what the unit does, as `STILL_MELEE` and the
@@ -690,6 +712,14 @@ pub mod still_sign {
     pub const FLYING: u32 = 1 << 7;
     /// It is cloaked or burrowed.
     pub const HIDDEN: u32 = 1 << 8;
+    /// It is a building that could work: it has a gauge, empty while it does nothing.
+    pub const GAUGE: u32 = 1 << 9;
+    /// It trains, researches or morphs: the gauge holds `build_progress`.
+    pub const WORKS: u32 = 1 << 10;
+    /// That work changes the building itself.
+    pub const MORPHS: u32 = 1 << 11;
+    /// It stands without power.
+    pub const UNPOWERED: u32 = 1 << 12;
 }
 
 /// Least ticks a bubble shows that it moves, or stands, before it shows the other: a unit that is
@@ -710,6 +740,8 @@ pub struct OwnCast {
     pub channels: bool,
     /// Last tick and length in ticks of the ability it prepares.
     pub prepares: Option<(Tick, u16)>,
+    /// What its own building does.
+    pub building: OwnBuilding,
 }
 
 impl OwnCast {
@@ -736,7 +768,11 @@ impl OwnCast {
                     length,
                 )
             });
-        Self { channels, prepares }
+        Self {
+            channels,
+            prepares,
+            building: OwnBuilding::default(),
+        }
     }
 }
 
@@ -777,7 +813,7 @@ pub fn still_signs(
     ]
     .into_iter()
     .filter_map(|(bit, set)| set.then_some(bit))
-    .fold(0, |signs, bit| signs | bit)
+    .fold(cast.building.signs, |signs, bit| signs | bit)
 }
 
 impl StillTrack {
@@ -786,6 +822,8 @@ impl StillTrack {
         blink: None,
         motion: None,
         progress: None,
+        raising: false,
+        job: None,
     };
 
     /// The track after a record with the decaying hit flashes `hull` and `shield` (0 to 1) is
@@ -829,6 +867,7 @@ impl StillTrack {
         presented: Tick,
         gap: u32,
     ) -> Self {
+        let building = buildings::is_building(record);
         let hits = (record.hull_hit_flash, record.shield_hit_flash);
         let moves = record.velocity[0].hypot(record.velocity[1]) > MOVING_SPEED;
         let motion = match self.motion {
@@ -848,12 +887,22 @@ impl StillTrack {
         });
         let ended = self.progress.filter(|(end, _)| {
             // One that was broken off shows no end.
-            (end.0.saturating_sub(1)..end.0 + PROGRESS_PULSE_TICKS).contains(&presented.0)
+            let pulse = if building {
+                buildings::FINISH_TICKS
+            } else {
+                PROGRESS_PULSE_TICKS
+            };
+            (end.0.saturating_sub(1)..end.0 + pulse).contains(&presented.0)
         });
-        Self {
+        let track = Self {
             motion,
             progress: changes.or(cast.prepares).or(ended),
             ..self.struck(hits, presented, gap)
+        };
+        if building {
+            track.observed_building(record, cast.building, presented)
+        } else {
+            track
         }
     }
 }
@@ -951,8 +1000,8 @@ impl BubbleStills {
     }
 
     /// `uniform`, the bubble of `record` in the video look, in the still look `look`: the still
-    /// of the atlas `meta`, the flashes of its swing and the blink in `track`. A foundation keeps
-    /// the frame of its progress. The video look gets the uniform back as it is.
+    /// of the atlas `meta`, the flashes of its swing and the blink in `track`. A foundation shows
+    /// the still of what will stand there. The video look gets the uniform back as it is.
     #[must_use]
     pub fn restyle(
         &self,
@@ -969,12 +1018,10 @@ impl BubbleStills {
         let still = meta
             .and_then(|meta| self.stills.get(&meta.name))
             .unwrap_or(&self.default_still);
-        let frame_base = if uniform.anim_state == AnimState::Constructing as u32 {
-            uniform.frame_base
-        } else {
-            still.layer(meta)
-        };
-        let aim_angle_rad = match (swing, at.turreted) {
+        let frame_base = still.layer(meta);
+        // A building never turns its hull.
+        let turreted = at.turreted || uniform.shape_kind == 1;
+        let aim_angle_rad = match (swing, turreted) {
             (None, _) => 0.0,
             (Some(_), true) => uniform.aim_angle_rad,
             (Some(_), false) => uniform.heading_angle_rad,
@@ -1151,7 +1198,7 @@ mod tests {
         assert_eq!(again.blink, Some((Tick(59), true)));
     }
 
-    fn record() -> BubbleRenderInstance {
+    pub(super) fn record() -> BubbleRenderInstance {
         BubbleRenderInstance {
             entity_id: EntityId(1),
             shape: sim_types::ShapeKind::UnitSphere,
@@ -1321,7 +1368,7 @@ mod tests {
     }
 
     #[test]
-    fn the_videos_keep_their_uniform_and_a_foundation_its_progress() {
+    fn the_videos_keep_their_uniform_and_a_foundation_shows_what_will_stand_there() {
         let stills = shipped();
         let at = StillInstant {
             turreted: false,
@@ -1346,7 +1393,7 @@ mod tests {
                 ..uniform
             };
             let still = stills.restyle(look, raised, None, None, track, at);
-            assert_eq!(still.frame_base, 5);
+            assert_eq!(still.frame_base, 0);
         }
     }
 
