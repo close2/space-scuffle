@@ -31,3 +31,11 @@ version tested (28c26238a) is green.
 2. **Yes**, the difficulty level is right.
 3. **Use the `ramp-file` rule** so armies use the full ramp instead of leaving nearly in single file (2026-12-25).
 
+## Resolution
+
+1. `docs/milestone.md` calls milestone 1 done, and the multiplayer branches are on `main` (last of them 2d81b0b1f, merged
+   2026-12-25).
+2. Nothing to change: the opponents' levels stay as they are.
+3. The branch `ramp-file` lands separately.
+
+Closed 2026-12-25.

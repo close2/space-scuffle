@@ -1,0 +1,54 @@
+//! # Lockstep: one match on two machines
+//!
+//! Both machines run the whole simulation and exchange only the players' commands. This crate
+//! decides which commands belong to which tick, so that both worlds get equal input, and proves
+//! by exchanged checksums that they stayed equal (plan `2026-12-22-lockstep-multiplayer`).
+//!
+//! # Parts
+//! - `wire`: integers, bounds and errors of the binary encoding.
+//! - `order`: a [`PlayerCommand`](sim_types::PlayerCommand) on the wire.
+//! - `message`: the datagrams, their version and their integrity tag.
+//! - `identity`: names, slugs, content digests and the agreed [`MatchSetup`].
+//! - `stream`: a reliable stream of turns and checksums over unreliable datagrams.
+//! - `pace`: the input delay and the balance between the two clocks.
+//! - `play`: the turns of a running match, pauses, waiting and desync detection.
+//! - `session`: [`Lockstep`], one side of a match from the handshake to the goodbye.
+//! - `udp`: [`UdpLink`], a session's datagrams over a UDP socket.
+//!
+//! # How it is driven
+//! [`Lockstep`] performs no input or output. Each frame the caller passes in the datagrams that
+//! arrived and the time that passed, runs the ticks it is given, and sends the datagrams that are
+//! due.
+//!
+//! # Invariants
+//! - Given equal calls, a session behaves equally: it reads no clock and draws no randomness.
+//! - Nothing a peer sends can panic, allocate without bound or command another player's units.
+//! - `clippy.toml` bans floats, hashed collections and clocks in this crate.
+
+#![forbid(unsafe_code)]
+#![warn(missing_docs)]
+
+mod identity;
+mod message;
+mod order;
+mod pace;
+mod play;
+mod session;
+mod stream;
+mod udp;
+mod wire;
+
+pub use identity::{Identity, Label, LabelError, MatchSetup, RulesDigest, Seat, Slug};
+pub use message::{Goodbye, Refusal, MAX_DATAGRAM, PROTOCOL_VERSION};
+pub use order::{decode_command, encode_command, CommandError, MAX_ENTITIES_PER_COMMAND};
+pub use pace::{FIRST_DELAY, MAX_DELAY, MIN_DELAY};
+pub use play::{
+    Desync, Step, SubmitError, Turn, Violation, Wait, COMMAND_WINDOW, MAX_COMMANDS_PER_TURN,
+    MAX_COMMANDS_PER_WINDOW, PAUSE_ALLOWANCE, TICK_PERIOD,
+};
+pub use session::{
+    CallError, EndReason, GuestConfig, HostConfig, Lockstep, Phase, JOIN_LIMIT, LOADING_LIMIT,
+    SILENCE_LIMIT, STALL_LIMIT,
+};
+pub use udp::UdpLink;
+pub use wire::WireError;

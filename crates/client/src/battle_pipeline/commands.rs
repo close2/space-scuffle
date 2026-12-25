@@ -6,6 +6,7 @@ use std::collections::VecDeque;
 use std::fmt::Write;
 
 use bevy::prelude::Resource;
+use lockstep::{SubmitError, Turn};
 use sim_core::production::WarpInAdmissionError;
 use sim_core::upgrades::OVERCLOCK_ABILITY_SLUG;
 use sim_core::{movement::MovementLayer, Entity, SimWorld, UnitArchetype};
@@ -116,6 +117,9 @@ pub enum SubmissionError {
     /// unseen or refused by the ability's filter.
     #[error("no selected unit can cast that there")]
     CastRefused,
+    /// The network match cannot take the order to the other player.
+    #[error("the order cannot be sent: {0}")]
+    Undeliverable(SubmitError),
     /// A healer was aimed at an own unit that misses nothing.
     #[error("the unit is already at full health")]
     AlreadyWhole,
@@ -266,6 +270,9 @@ pub struct BattleCommandQueue {
     generation: Option<SessionGeneration>,
     next_sequence: u64,
     pending: VecDeque<PendingCommand>,
+    /// How many commands at the front of `pending` a network match has taken: they are under way
+    /// to their tick and can no longer be refused here. Always 0 without one.
+    sent: usize,
     status: String,
     /// How many submissions [`Self::reject`] has recorded this session.
     refusals: u64,
@@ -282,6 +289,7 @@ impl BattleCommandQueue {
         }
         self.generation = Some(generation);
         self.pending.clear();
+        self.sent = 0;
         self.status.clear();
         self.refusals = 0;
         self.latest_refusal = None;
@@ -294,7 +302,8 @@ impl BattleCommandQueue {
         self.generation
     }
 
-    /// Inspects captured requests in FIFO order without mutating or consuming them.
+    /// Inspects captured requests in FIFO order without mutating or consuming them, in a network
+    /// match those under way to their tick too.
     pub fn pending_commands(&self) -> impl Iterator<Item = (SubmissionSequence, &PlayerCommand)> {
         self.pending
             .iter()
@@ -358,7 +367,7 @@ impl BattleCommandQueue {
     }
 
     /// The surrender of `player` that still waits for its tick.
-    fn pending_surrender(&self, player: PlayerId) -> Option<SubmissionSequence> {
+    pub(crate) fn pending_surrender(&self, player: PlayerId) -> Option<SubmissionSequence> {
         self.pending_commands()
             .find(|(_, command)| {
                 command.player_id == player && command.order == UnitOrder::Surrender
@@ -809,7 +818,7 @@ impl BattleCommandQueue {
         bundle.commands.clear();
         sequences.clear();
         while let Some(mut pending) = self.pending.pop_front() {
-            retain_casters(world, &mut pending);
+            retain_casters(world, &mut pending.command);
             let result = if pending.generation == generation {
                 validate_pending(world, &pending)
             } else {
@@ -828,21 +837,76 @@ impl BattleCommandQueue {
                 bundle.commands.push(pending.command);
             }
         }
-        if !bundle.commands.is_empty() {
-            self.status.clear();
-            super::status::write_order_count(&mut self.status, bundle.commands.len(), "submitted");
-            if let Some(last) = rejected
-                .last()
-                .filter(|_| rejected.len() > previous_rejections)
-            {
-                let _ = write!(
-                    self.status,
-                    "; {} rejected: {}",
-                    rejected.len() - previous_rejections,
-                    super::status::submission_reason(&last.reason)
-                );
+        self.write_execution_status(bundle.commands.len(), &rejected[previous_rejections..]);
+        Ok(())
+    }
+
+    /// Reports a tick's `taken` commands, with those `rejected` instead; keeps the status when
+    /// none was taken.
+    fn write_execution_status(&mut self, taken: usize, rejected: &[RejectedSubmission]) {
+        if taken == 0 {
+            return;
+        }
+        self.status.clear();
+        super::status::write_order_count(&mut self.status, taken, "submitted");
+        if let Some(last) = rejected.last() {
+            let _ = write!(
+                self.status,
+                "; {} rejected: {}",
+                rejected.len(),
+                super::status::submission_reason(&last.reason)
+            );
+        }
+    }
+
+    /// Hands every command not yet under way to `send`, a network match, in FIFO order.
+    ///
+    /// They were checked when they were given. Their tick must not check them again on this side
+    /// alone, so a command `send` takes is answered by the simulation. One it refuses is appended
+    /// to `rejected`.
+    /// # Errors
+    /// [`SubmissionError::NotReady`] without a committed session, which changes nothing.
+    pub(super) fn send_pending(
+        &mut self,
+        rejected: &mut Vec<RejectedSubmission>,
+        mut send: impl FnMut(PlayerCommand) -> Result<(), SubmitError>,
+    ) -> Result<(), SubmissionError> {
+        let generation = self.generation.ok_or(SubmissionError::NotReady)?;
+        while let Some(pending) = self.pending.get(self.sent) {
+            let Err(error) = send(pending.command.clone()) else {
+                self.sent += 1;
+                continue;
+            };
+            let reason = match error {
+                SubmitError::NotPlaying => SubmissionError::MatchOver,
+                other => SubmissionError::Undeliverable(other),
+            };
+            self.write_rejection_status(&reason);
+            if let Some(pending) = self.pending.remove(self.sent) {
+                rejected.push(RejectedSubmission {
+                    generation,
+                    sequence: pending.sequence,
+                    player: pending.command.player_id,
+                    reason,
+                });
             }
         }
+        Ok(())
+    }
+
+    /// Takes the `count` commands under way the longest, whose tick has come, and puts their
+    /// identities into `sequences`, in the order given.
+    /// # Errors
+    /// Fewer are under way: the number there are. Nothing is taken then.
+    pub(super) fn take_sent(
+        &mut self,
+        count: usize,
+        sequences: &mut Vec<SubmissionSequence>,
+    ) -> Result<(), usize> {
+        self.sent = self.sent.checked_sub(count).ok_or(self.sent)?;
+        sequences.clear();
+        sequences.extend(self.pending.drain(..count).map(|pending| pending.sequence));
+        self.write_execution_status(count, &[]);
         Ok(())
     }
 }
@@ -1518,22 +1582,37 @@ pub fn any_zoner(world: &SimWorld, owner: PlayerId, selection: &[EntityId], key:
 /// An earlier cast of the group may have spent a member's energy or started its cooldown
 /// between submission and this tick; the others still cast. The command fails at
 /// [`validate`] only when none is left. A mode switch, and every other order, is untouched.
-fn retain_casters(world: &SimWorld, pending: &mut PendingCommand) {
+fn retain_casters(world: &SimWorld, command: &mut PlayerCommand) {
     let UnitOrder::CastAbility {
         ability_index,
         target_pos,
         target_entity,
-    } = pending.command.order
+    } = command.order
     else {
         return;
     };
-    if pending.mode.is_some() {
-        return;
-    }
-    pending
-        .command
+    command
         .entities
         .retain(|id| world.would_accept_cast_order(*id, ability_index, target_pos, target_entity));
+}
+
+/// Leaves out of both players' commands the recipients that can no longer take them, because they
+/// died, changed owner, went aboard or cast something else while the order travelled (plan
+/// `2026-12-22-lockstep-multiplayer` D-7).
+///
+/// Both machines call this on their equal worlds before the tick, so nothing here may depend on
+/// who the local player is. A command left without recipients stays, and the simulation refuses
+/// it.
+pub(super) fn retain_present_recipients(world: &SimWorld, turn: &mut Turn) {
+    turn.retain_recipients(|player, id| {
+        world
+            .entities
+            .get(&id)
+            .is_some_and(|unit| unit.owner == player && unit.is_alive() && !unit.is_hidden())
+    });
+    for command in &mut turn.bundle.commands {
+        retain_casters(world, command);
+    }
 }
 
 /// Whether `entity` would take a switch of the mode of its ability at `ability_index` in

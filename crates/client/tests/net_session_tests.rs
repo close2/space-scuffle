@@ -1,0 +1,635 @@
+//! Two whole clients find each other over real UDP sockets of this machine and play, from the
+//! setup screen on (plan `2026-12-22-lockstep-multiplayer` §6).
+//!
+//! # Responsibility
+//! What only the wiring between the screens, the session and its socket can get wrong: who is
+//! turned away and what each side reads then, what is loaded and started, and that every way out
+//! closes the socket and tells the other side. The driver under delay and loss is tested in
+//! `net_match_tests.rs`, the words of each case in `src/skirmish/network/`.
+//!
+//! # Limits
+//! Shares the limits of `support/battle_harness.rs`: no window and no renderer. Every socket is
+//! bound to the loopback address, on a port the operating system chooses.
+
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+use std::net::{SocketAddr, UdpSocket};
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+use bevy::prelude::*;
+use client::battle_hud::model::HudModel;
+use client::battle_hud::result::{ResultScreen, ViewerResult};
+use client::battle_hud::HudGeometry;
+use client::battle_pipeline::session::BattleSession;
+use client::bubble_look::BubbleLook;
+use client::command_log::MatchRecord;
+use client::content_identity::{build_label, identity};
+use client::net_match::trial::NetTrial;
+use client::net_match::{NetMatch, RanTick};
+use client::runtime_battle::BattleDefinition;
+use client::skirmish::network::draw::NetGeometry;
+use client::skirmish::network::link::SessionLink;
+use client::skirmish::network::view::Stand;
+use client::skirmish::network::view::{
+    NetButton, NetView, SAME_VERSION_NOTE, SURRENDER_WAITS_NOTE,
+};
+use client::skirmish::network::{NetScreens, Pane};
+use client::skirmish::screen::SetupGeometry;
+use client::skirmish::{SetupPhase, SkirmishSetup};
+use lockstep::{
+    EndReason, GuestConfig, HostConfig, Identity, Label, Lockstep, Phase, Refusal, RulesDigest,
+    Seat, Slug, UdpLink,
+};
+use sim_types::{PlayerCommand, PlayerSlot, SimScalar, SimVec2, UnitOrder};
+
+#[allow(
+    dead_code,
+    reason = "shared by several test binaries that each use a subset"
+)]
+#[path = "support/battle_harness.rs"]
+mod battle_harness;
+
+use battle_harness::{assets, root_with_catalog_files, Harness};
+
+/// The simulated time of one frame of the harness.
+const FRAME: Duration = Duration::from_millis(40);
+
+/// How long anything may take by the clock, loading included.
+const LIMIT: Duration = Duration::from_secs(240);
+
+/// Ticks a whole match runs before it is left.
+const TICKS: usize = 500;
+
+const LOCAL: &str = "127.0.0.1:0";
+
+/// A client on its setup screen, whose host socket is a free port of the loopback address.
+fn boot(root: &Path) -> Harness {
+    let mut harness = Harness::boot_setup(root);
+    harness.app.insert_resource(NetTrial {
+        host_address: Some(LOCAL.parse().unwrap()),
+        ..default()
+    });
+    harness
+}
+
+fn net(harness: &Harness) -> &NetScreens {
+    harness.app.world().resource::<NetScreens>()
+}
+
+fn session(harness: &Harness) -> Option<&NetMatch> {
+    harness.app.world().get_resource::<NetMatch>()
+}
+
+fn setup(harness: &Harness) -> &SkirmishSetup {
+    harness.app.world().resource::<SkirmishSetup>()
+}
+
+fn failure(harness: &Harness) -> &str {
+    setup(harness).failure.as_deref().unwrap_or_default()
+}
+
+fn address(harness: &Harness) -> Option<SocketAddr> {
+    harness.app.world().resource::<SessionLink>().address()
+}
+
+/// Presses the button of the setup screen that hosts or joins as `name`.
+fn ask(harness: &mut Harness, pane: Pane, name: &str, target: &str) {
+    let mut screens = harness.app.world_mut().resource_mut::<NetScreens>();
+    screens.pane = pane;
+    screens.entry.name = name.into();
+    screens.entry.address = target.into();
+    harness.step(2);
+    let start = harness.app.world().resource::<SetupGeometry>().start;
+    let center = start.expect("the button must be drawn").center();
+    harness.click(MouseButton::Left, Vec2::new(center.x, center.y));
+    assert_eq!(failure(harness), "");
+    assert!(net(harness).is_on());
+}
+
+fn press(harness: &mut Harness, button: NetButton) {
+    harness.step(1);
+    let place = harness.app.world().resource::<NetGeometry>().buttons[button as usize];
+    let center = place.expect("the button must be drawn").center();
+    harness.click(MouseButton::Left, Vec2::new(center.x, center.y));
+}
+
+/// Runs both clients at the pace of the clock, because threads open, load and answer meanwhile,
+/// until `done`.
+fn until(clients: &mut [&mut Harness], what: &str, done: impl Fn(&[&mut Harness]) -> bool) {
+    let begun = Instant::now();
+    while !done(clients) {
+        assert!(begun.elapsed() < LIMIT, "never: {what}");
+        let frame = Instant::now();
+        for client in &mut *clients {
+            client.step(1);
+        }
+        std::thread::sleep(FRAME.saturating_sub(frame.elapsed()));
+    }
+}
+
+/// Lets `host` wait for a guest, and returns where.
+fn host(host: &mut Harness) -> SocketAddr {
+    ask(host, Pane::Host, "Ada", "");
+    until(&mut [host], "a socket", |all| address(all[0]).is_some());
+    address(host).unwrap()
+}
+
+/// Lets `guest` ask at `target` until it is offered a match.
+fn offer(host: &mut Harness, guest: &mut Harness, target: SocketAddr) {
+    ask(guest, Pane::Join, "Ben", &target.to_string());
+    until(&mut [host, guest], "an offer", |all| {
+        matches!(net(all[1]).view(), NetView::Agreed { .. })
+    });
+}
+
+/// Whether nothing is left of the session: neither the resource nor a socket on `address`.
+fn assert_closed(harness: &Harness, address: SocketAddr) {
+    assert!(session(harness).is_none());
+    UdpSocket::bind(address).expect("the port must be free again");
+}
+
+/// Lets both clients play until each has run `ticks`, and returns what they ran.
+fn play(clients: &mut [&mut Harness; 2], ticks: usize, march_at: usize) -> [Vec<RanTick>; 2] {
+    let mut ran = [Vec::new(), Vec::new()];
+    let mut ordered = [false; 2];
+    let begun = Instant::now();
+    while ran.iter().any(|ran| ran.len() < ticks) {
+        assert!(begun.elapsed() < LIMIT, "{:?}", ran.map(|ran| ran.len()));
+        let frame = Instant::now();
+        for (side, client) in clients.iter_mut().enumerate() {
+            client.step(1);
+            if let Some(net) = session(client) {
+                assert_eq!(net.end_reason(), None);
+                ran[side].extend_from_slice(net.ran());
+            }
+            if !ordered[side] && ran[side].len() > march_at {
+                ordered[side] = true;
+                march(client);
+            }
+        }
+        if ran.iter().any(Vec::is_empty) {
+            std::thread::sleep(FRAME.saturating_sub(frame.elapsed()));
+        }
+    }
+    ran
+}
+
+/// Sends the local player's walking units towards the middle of the map.
+fn march(harness: &mut Harness) {
+    let player = harness
+        .app
+        .world()
+        .resource::<BattleDefinition>()
+        .scenario
+        .local_player_id()
+        .unwrap();
+    let units = harness.world().entities.values();
+    let entities = units
+        .filter(|unit| unit.owner == player && !unit.is_immobile && !unit.is_hidden())
+        .map(|unit| unit.id)
+        .collect::<Vec<_>>();
+    assert!(entities.len() > 1, "{entities:?}");
+    let middle = SimScalar::from_i32(32);
+    let command = PlayerCommand {
+        player_id: player,
+        entities,
+        order: UnitOrder::Move {
+            target: SimVec2::new(middle, middle),
+        },
+        queue: false,
+    };
+    let mut battle = harness.app.world_mut().resource_mut::<BattleSession>();
+    let (world, queue) = battle.world_and_commands();
+    queue.submit(world.unwrap(), command).unwrap();
+}
+
+#[test]
+fn two_clients_play_from_the_setup_to_a_goodbye() {
+    let records = tempfile::tempdir().unwrap();
+    let (mut ada, mut ben) = (boot(&assets()), boot(&assets()));
+    for client in [&mut ada, &mut ben] {
+        client.app.world_mut().resource_mut::<NetTrial>().record_to = Some(records.path().into());
+    }
+    let place = host(&mut ada);
+    offer(&mut ada, &mut ben, place);
+    press(&mut ben, NetButton::Accept);
+
+    let ran = play(&mut [&mut ada, &mut ben], TICKS, 50);
+    let common = ran[0].len().min(ran[1].len());
+    assert_eq!(ran[0][..common], ran[1][..common]);
+    let given = |player| {
+        let commands = ran[0].iter().flat_map(|tick| &tick.bundle.commands);
+        commands
+            .filter(|command| command.player_id == player)
+            .count()
+    };
+    let mut locals = Vec::new();
+    for client in [&ada, &ben] {
+        let scenario = &client.app.world().resource::<BattleDefinition>().scenario;
+        assert!(scenario.opponents.is_empty(), "nobody is a computer");
+        assert_eq!(setup(client).phase(), SetupPhase::Closed);
+        locals.push(scenario.local_player_id().unwrap());
+        assert_eq!(given(locals[locals.len() - 1]), 1);
+    }
+    assert_ne!(locals[0], locals[1]);
+
+    // Ben goes back to the setup screen as the match menu does.
+    let mut screen = ben.app.world_mut().resource_mut::<SkirmishSetup>();
+    screen.request_open();
+    ben.step(2);
+    assert!(session(&ben).is_none());
+    assert_eq!(setup(&ben).phase(), SetupPhase::Open);
+    until(&mut [&mut ada], "the news", |all| net(all[0]).is_over());
+    let sign = net(&ada).match_sign().unwrap();
+    assert_eq!(sign.title, "Victory");
+    let files = std::fs::read_dir(records.path()).unwrap().count();
+    assert_eq!(files, 2, "each side writes its record");
+    ada.app.world_mut().send_event(AppExit::Success);
+    ada.app.update();
+    ada.app.update();
+    let mut screen = ada.app.world_mut().resource_mut::<SkirmishSetup>();
+    screen.request_open();
+    ada.step(2);
+    assert_closed(&ada, place);
+}
+
+#[test]
+fn a_match_that_comes_apart_ends_on_both_sides_and_is_written_down() {
+    let records = tempfile::tempdir().unwrap();
+    let (mut ada, mut ben) = (boot(&assets()), boot(&assets()));
+    for client in [&mut ada, &mut ben] {
+        client.app.world_mut().resource_mut::<NetTrial>().record_to = Some(records.path().into());
+    }
+    let place = host(&mut ada);
+    offer(&mut ada, &mut ben, place);
+    press(&mut ben, NetButton::Accept);
+    play(&mut [&mut ada, &mut ben], 20, usize::MAX);
+    let unit = ada.world().entities.keys().next().copied().unwrap();
+    let position = &mut ada.world_mut().entities.get_mut(&unit).unwrap().position;
+    position.x += SimScalar::from_i32(1);
+    until(&mut [&mut ada, &mut ben], "the difference", |all| {
+        all.iter().all(|client| net(client).is_over())
+    });
+    for client in [&ada, &ben] {
+        let sign = net(client).match_sign().unwrap();
+        assert_eq!(sign.title, "The two games no longer agree");
+        let named = sign.lines.last().unwrap();
+        let path = named.strip_prefix("The match is recorded in ").unwrap();
+        let record = MatchRecord::read(Path::new(path)).unwrap();
+        assert!(record.desync.is_some());
+    }
+}
+
+fn hud(harness: &Harness) -> &HudGeometry {
+    harness.app.world().resource::<HudGeometry>()
+}
+
+/// Clicks a control of the HUD or of the match menu.
+fn click(harness: &mut Harness, control: fn(&HudGeometry) -> Option<bevy_egui::egui::Rect>) {
+    let place = control(hud(harness)).expect("the control must be drawn");
+    let center = place.center();
+    harness.click(MouseButton::Left, Vec2::new(center.x, center.y));
+    harness.step(1);
+}
+
+/// Surrenders as a player does: the match menu, "Surrender", then yes.
+fn surrender(harness: &mut Harness) {
+    click(harness, |hud| hud.menu);
+    harness.step(1);
+    click(harness, |hud| hud.menu_surrender);
+    click(harness, |hud| hud.menu_surrender_confirm);
+}
+
+fn verdict(harness: &Harness) -> Option<ViewerResult> {
+    harness.app.world().resource::<ResultScreen>().verdict()
+}
+
+/// Waits for both verdicts, and checks that `winner` won and `loser` lost on the same tick.
+fn assert_decided(winner: &mut Harness, loser: &mut Harness) {
+    until(&mut [&mut *winner, &mut *loser], "both verdicts", |all| {
+        all.iter().all(|client| verdict(client).is_some())
+    });
+    assert_eq!(verdict(winner), Some(ViewerResult::Victory));
+    assert_eq!(verdict(loser), Some(ViewerResult::Defeat));
+    let ended = |client: &Harness| client.app.world().resource::<HudModel>().verdict_tick;
+    assert!(ended(winner).is_some());
+    assert_eq!(ended(winner), ended(loser));
+    for client in [winner, loser] {
+        assert_eq!(session(client).and_then(NetMatch::end_reason), None);
+    }
+}
+
+/// Two clients on their way through a match that has run a few ticks.
+fn playing() -> (Harness, Harness) {
+    let (mut ada, mut ben) = (boot(&assets()), boot(&assets()));
+    let place = host(&mut ada);
+    offer(&mut ada, &mut ben, place);
+    press(&mut ben, NetButton::Accept);
+    play(&mut [&mut ada, &mut ben], 20, usize::MAX);
+    (ada, ben)
+}
+
+#[test]
+fn a_surrender_through_the_menu_decides_the_match_on_both_sides_alike() {
+    let (mut ada, mut ben) = playing();
+    surrender(&mut ben);
+    assert_decided(&mut ada, &mut ben);
+}
+
+/// The look is one client's own choice: it changes nothing of the match, which runs on behind the
+/// menu for both.
+#[test]
+fn the_menu_changes_the_bubbles_of_a_network_match_without_pausing_it() {
+    let (mut ada, mut ben) = playing();
+    click(&mut ben, |hud| hud.menu);
+    ben.step(1);
+    click(&mut ben, |hud| hud.menu_looks[2]);
+    let worn = |client: &Harness| *client.app.world().resource::<BubbleLook>();
+    assert_eq!(worn(&ben), BubbleLook::ALL[2]);
+    assert_eq!(worn(&ada), BubbleLook::Video);
+    assert!(setup(&ben).menu_open);
+
+    let begun = [ada.world().current_tick, ben.world().current_tick];
+    play(&mut [&mut ada, &mut ben], 20, usize::MAX);
+    for (client, begun) in [&ada, &ben].into_iter().zip(begun) {
+        assert!(client.world().current_tick > begun);
+        // A turn may be late on a busy machine; a pause may not stand.
+        let view = net(client).view();
+        assert!(
+            matches!(view, NetView::Playing(stand) if !matches!(stand, Stand::Paused { .. })),
+            "{view:?}"
+        );
+    }
+}
+
+/// Leaving gives the match away, so the menu asks, and only a yes does it.
+#[test]
+fn a_leave_through_the_menu_is_asked_about_and_the_other_side_wins() {
+    let (mut ada, mut ben) = playing();
+    click(&mut ben, |hud| hud.menu);
+    ben.step(1);
+    click(&mut ben, |hud| hud.menu_setup);
+    for _ in 0..20 {
+        ada.step(1);
+        ben.step(1);
+    }
+    assert!(session(&ben).is_some(), "it only asked");
+    assert!(!net(&ada).is_over());
+
+    click(&mut ben, |hud| hud.menu_leave_back);
+    click(&mut ben, |hud| hud.menu_setup);
+    // As a player answers: not as the second click of a double click.
+    ben.step(10);
+    click(&mut ben, |hud| hud.menu_leave_confirm);
+    ben.step(2);
+    assert!(session(&ben).is_none());
+    assert_eq!(setup(&ben).phase(), SetupPhase::Open);
+    until(&mut [&mut ada], "the news", |all| net(all[0]).is_over());
+    assert_eq!(net(&ada).match_sign().unwrap().title, "Victory");
+}
+
+#[test]
+fn a_surrender_ends_the_own_pause_and_waits_out_the_other_one_in_sight() {
+    let (mut ada, mut ben) = playing();
+    let paused = |client: &Harness, ours: bool, theirs: bool| matches!(net(client).view(), NetView::Playing(Stand::Paused { by_us, by_peer, .. }) if *by_us == ours && *by_peer == theirs);
+    click(&mut ada, |hud| hud.pause);
+    until(&mut [&mut ada, &mut ben], "one pause", |all| {
+        paused(all[0], true, false) && paused(all[1], false, true)
+    });
+    click(&mut ben, |hud| hud.pause);
+    until(&mut [&mut ada, &mut ben], "both pauses", |all| {
+        paused(all[0], true, true) && paused(all[1], true, true)
+    });
+    let ticks = [ada.world().current_tick, ben.world().current_tick];
+    let notes = |client: &Harness| {
+        let sign = net(client).match_sign().expect("a paused match says so");
+        sign.lines.iter().any(|line| line == SURRENDER_WAITS_NOTE)
+    };
+    assert!(!notes(&ben));
+
+    surrender(&mut ben);
+    until(&mut [&mut ada, &mut ben], "one pause again", |all| {
+        paused(all[0], true, false) && paused(all[1], false, true)
+    });
+    assert!(notes(&ben), "the surrender is not lost");
+    assert!(!notes(&ada));
+    for _ in 0..50 {
+        ada.step(1);
+        ben.step(1);
+    }
+    assert_eq!([ada.world().current_tick, ben.world().current_tick], ticks);
+    assert_eq!((verdict(&ada), verdict(&ben)), (None, None));
+
+    press(&mut ada, NetButton::Resume);
+    assert_decided(&mut ada, &mut ben);
+}
+
+fn label(text: &str) -> Label {
+    Label::new(text).unwrap()
+}
+
+/// What a machine plays with that has these rules, this version and this checksum schema, but was
+/// built from other simulation code: only the digest at the end of the label differs.
+fn other_version() -> Identity {
+    let ours = identity(&assets()).unwrap();
+    assert_eq!(ours.build, build_label());
+    let (same, digest) = ours.build.as_str().rsplit_once(' ').unwrap();
+    let digest: String = digest.chars().rev().collect();
+    let build = label(&format!("{same} {digest}"));
+    assert_ne!(build, ours.build);
+    Identity { build, ..ours }
+}
+
+/// Plays the session of a bare program against `client` until it ends, and returns why it did.
+fn play_bare(client: &mut Harness, mut session: Lockstep, mut link: UdpLink) -> EndReason {
+    let begun = Instant::now();
+    loop {
+        assert!(begun.elapsed() < LIMIT);
+        link.receive(&mut session, FRAME).unwrap();
+        link.send(&mut session).unwrap();
+        client.step(1);
+        std::thread::sleep(Duration::from_millis(2));
+        if let Phase::Ended(reason) = session.phase() {
+            return reason.clone();
+        }
+        if !net(client).is_on() {
+            return EndReason::PeerLeft;
+        }
+    }
+}
+
+#[test]
+fn a_guest_with_another_version_or_other_rules_is_turned_away_and_the_host_waits_on() {
+    let mut ada = boot(&assets());
+    let place = host(&mut ada);
+    let loadout = || Slug::new(setup(&ada).choices.own.as_ref().unwrap()).unwrap();
+    let guest = GuestConfig {
+        identity: other_version(),
+        name: label("Old"),
+        loadout: loadout(),
+    };
+    let seat = Seat {
+        slot: PlayerSlot::ALL[0],
+        name: label("Old"),
+        loadout: loadout(),
+    };
+    let link = UdpLink::join(place).unwrap();
+    let end = play_bare(&mut ada, Lockstep::join(guest, 7), link);
+    assert_eq!(end, EndReason::Refused(Refusal::Build(build_label())));
+    ada.step(1);
+    let turned_away = |client: &Harness, refusal: &Refusal| matches!(net(client).view(), NetView::Hosting { turned_away: Some(last), .. } if last == refusal);
+    assert!(turned_away(&ada, &Refusal::Build(build_label())));
+    let sign = net(&ada).lobby_sign(&setup(&ada).content).unwrap();
+    assert!(
+        sign.lines.iter().any(|line| line == SAME_VERSION_NOTE),
+        "{sign:?}"
+    );
+
+    let rules = std::fs::read_to_string(assets().join("catalog/match_rules.ron")).unwrap();
+    let other = root_with_catalog_files(&[("match_rules.ron", format!("{rules}\n// changed\n"))]);
+    let mut ben = boot(other.path());
+    ask(&mut ben, Pane::Join, "Ben", &place.to_string());
+    until(&mut [&mut ada, &mut ben], "a refusal", |all| {
+        !net(all[1]).is_on()
+    });
+    assert!(
+        failure(&ben).contains("game data differs"),
+        "{}",
+        failure(&ben)
+    );
+    assert!(session(&ben).is_none());
+    ada.step(1);
+    assert!(turned_away(&ada, &Refusal::Rules));
+    assert!(net(&ada).is_on(), "the host waits for the next one");
+
+    // The other way round: a client asks a host with another version.
+    let config = HostConfig {
+        identity: other_version(),
+        guest_loadouts: vec![seat.loadout.clone()],
+        seat,
+        guest_slot: PlayerSlot::ALL[1],
+        map: Slug::new("default_arena").unwrap(),
+        map_digest: RulesDigest(0),
+        seed: 1,
+    };
+    let link = UdpLink::host(LOCAL).unwrap();
+    press(&mut ada, NetButton::Cancel);
+    ada.step(2);
+    assert_closed(&ada, place);
+    let old = link.local_address().unwrap().to_string();
+    ask(&mut ada, Pane::Join, "Ada", &old);
+    play_bare(&mut ada, Lockstep::host(config, 8).unwrap(), link);
+    let theirs = other_version().build;
+    for part in [
+        "another version",
+        theirs.as_str(),
+        build_label().as_str(),
+        SAME_VERSION_NOTE,
+    ] {
+        assert!(failure(&ada).contains(part), "{}", failure(&ada));
+    }
+}
+
+/// The shipped root without the map file of `map`, which every other entry links to.
+fn root_without_map(map: &Path) -> tempfile::TempDir {
+    let directory = tempfile::tempdir().unwrap();
+    let link = |from: &Path, to: &Path, skipped: &Path| {
+        for entry in std::fs::read_dir(from).unwrap() {
+            let entry = entry.unwrap();
+            if entry.path() != skipped {
+                std::os::unix::fs::symlink(entry.path(), to.join(entry.file_name())).unwrap();
+            }
+        }
+    };
+    let shipped = std::fs::canonicalize(assets()).unwrap();
+    let maps = directory.path().join("maps");
+    link(&shipped, directory.path(), &shipped.join("maps"));
+    std::fs::create_dir(&maps).unwrap();
+    link(&shipped.join("maps"), &maps, &shipped.join(map));
+    directory
+}
+
+#[test]
+fn an_offer_is_declined_by_choice_for_want_of_its_map_and_by_the_host_going() {
+    let mut ada = boot(&assets());
+    let place = host(&mut ada);
+    let map = setup(&ada).choices.map.clone().unwrap();
+    let root = root_without_map(&map);
+    let mut ben = boot(root.path());
+    offer(&mut ada, &mut ben, place);
+    ben.step(1);
+    let sign = net(&ben).lobby_sign(&setup(&ben).content).unwrap();
+    assert!(sign.lines[0].contains("missing here"), "{sign:?}");
+    assert_eq!(sign.buttons, [NetButton::Decline]);
+    press(&mut ben, NetButton::Decline);
+    until(&mut [&mut ada, &mut ben], "the answer", |all| {
+        setup(all[0]).phase() == SetupPhase::Open && !net(all[0]).is_on()
+    });
+    let words = failure(&ada);
+    assert!(words.starts_with("Ben does not play this match"), "{words}");
+    let battle = ada.app.world().resource::<BattleSession>();
+    assert!(battle.world().is_none(), "nothing plays behind the screen");
+    ada.step(1);
+    assert_closed(&ada, place);
+    assert!(session(&ben).is_none());
+
+    // The same map name with another content is found out before the match, too.
+    let copy = root.path().join(&map);
+    let text = std::fs::read_to_string(assets().join(&map)).unwrap();
+    std::fs::write(&copy, format!("{text}\n// changed\n")).unwrap();
+    let mut screen = ben.app.world_mut().resource_mut::<SkirmishSetup>();
+    let content = client::skirmish::content::SkirmishContent::discover(
+        root.path(),
+        &BattleDefinition::load(
+            &assets(),
+            client::runtime_battle::SKIRMISH_SCENARIO.as_ref(),
+        )
+        .unwrap()
+        .catalogs
+        .units,
+    );
+    screen.content = content;
+    let place = host(&mut ada);
+    offer(&mut ada, &mut ben, place);
+    ben.step(1);
+    let sign = net(&ben).lobby_sign(&setup(&ben).content).unwrap();
+    assert!(
+        sign.lines[0].contains("not the one the host has"),
+        "{sign:?}"
+    );
+
+    // The host's program ends while the guest reads the offer.
+    ada.app.world_mut().send_event(AppExit::Success);
+    ada.app.update();
+    until(&mut [&mut ben], "the news", |all| !net(all[0]).is_on());
+    assert_eq!(failure(&ben), "Ada left the match.");
+    assert!(session(&ben).is_none());
+}
+
+#[test]
+fn a_host_that_stops_waiting_is_gone_and_a_port_in_use_is_named() {
+    let mut ada = boot(&assets());
+    let place = host(&mut ada);
+    press(&mut ada, NetButton::Cancel);
+    ada.step(2);
+    assert_closed(&ada, place);
+    assert_eq!(setup(&ada).phase(), SetupPhase::Open);
+
+    ask(&mut ada, Pane::Join, "Ada", &place.to_string());
+    until(&mut [&mut ada], "giving up", |all| !net(all[0]).is_on());
+    assert!(
+        failure(&ada).starts_with("Nobody answers"),
+        "{}",
+        failure(&ada)
+    );
+
+    let taken = UdpSocket::bind(LOCAL).unwrap();
+    let occupied = taken.local_addr().unwrap();
+    ada.app.world_mut().resource_mut::<NetTrial>().host_address = Some(occupied);
+    ada.app.world_mut().resource_mut::<SkirmishSetup>().failure = None;
+    ask(&mut ada, Pane::Host, "Ada", "");
+    until(&mut [&mut ada], "the reason", |all| !net(all[0]).is_on());
+    let words = failure(&ada);
+    assert!(words.contains(&occupied.to_string()), "{words}");
+}

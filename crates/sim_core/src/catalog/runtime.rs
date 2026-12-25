@@ -107,6 +107,10 @@ pub enum CatalogLoadError {
 type FileFault = (&'static str, SimCoreError);
 
 impl RuntimeCatalogs {
+    /// The names of the files [`Self::load_from_directory`] reads, in load order. Whoever needs
+    /// to know what decides a match, such as the content digest of a network match, reads it here.
+    pub const FILE_NAMES: [&'static str; 11] = FILES;
+
     /// Loads `factions.ron`, `units.ron`, `structures.ron`, `upgrades.ron`,
     /// `faction_derivations.ron`, `movement_rules.ron`, `placement_rules.ron`,
     /// `creep_rules.ron`, `match_rules.ron`, `statuses.ron` and `ability_effects.ron` from

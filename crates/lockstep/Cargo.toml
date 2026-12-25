@@ -1,0 +1,26 @@
+[package]
+name = "lockstep"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "Deterministic lockstep for two players: wire format, handshake, turns, pacing and desync detection"
+
+[lints]
+workspace = true
+
+[dependencies]
+sim_types.workspace = true
+thiserror.workspace = true
+xxhash-rust.workspace = true
+
+[dev-dependencies]
+# Two real worlds over a simulated network, commanded by the scripted opponents.
+sim_map.workspace = true
+sim_core.workspace = true
+opponent.workspace = true
+proptest.workspace = true
+rand.workspace = true
+rand_chacha.workspace = true

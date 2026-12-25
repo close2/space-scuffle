@@ -25,3 +25,8 @@ Recommendation: (a) for the first playable version, then (b) if people outside o
 
 
 (a) for now: host and join by address (owner, 2026-12-22). Later probably (c), a platform's service, but only one without a fee.
+
+## Resolution
+
+(a) is built: "Host a match" and "Join a match" on the setup screen, bbf77bdc0, with the lockstep core of 0472d6e25. On
+`main` since 2026-12-25. A platform's service without a fee stays a possible later step. Closed 2026-12-25.

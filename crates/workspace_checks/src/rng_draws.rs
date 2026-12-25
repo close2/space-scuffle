@@ -31,11 +31,12 @@ use crate::{code_text, rust_files, CheckError, Finding, Scope};
 use std::path::Path;
 
 /// Crates whose every Rust file is judged: the simulation crates and their test fixtures.
-pub const DRAW_CHECKED_CRATES: [&str; 5] = [
+pub const DRAW_CHECKED_CRATES: [&str; 6] = [
     "sim_types",
     "sim_map",
     "sim_core",
     "opponent",
+    "lockstep",
     "sim_fixtures",
 ];
 

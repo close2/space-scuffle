@@ -20,8 +20,8 @@ Every subsystem's status, the test that shows it working and its known gaps are 
 ## Where it is heading
 
 Active and proposed work is in the [plan index](docs/plans/README.md); decisions waiting for the owner are in
-[`docs/questions/`](docs/questions/). Multiplayer over deterministic lockstep, replays of real matches and a bot
-API are intent, not built.
+[`docs/questions/`](docs/questions/). Two people can play over a network: one hosts a match and the other joins by
+address, over deterministic lockstep. Replays of real matches and a bot API are intent, not built.
 
 ## Build and run
 
@@ -36,6 +36,10 @@ cargo run --release -p client -- --play
 `assets/maps/skirmish.ron` names is preselected), then start. `--skirmish` starts one
 fixed scenario at once, and `--skirmish --scenario <file>` the one in `<file>`; the client logs each match it starts
 from the screen as such a file, seed included.
+
+To play against another person, both start the same version with `--play`. One picks "Host a
+match" and tells the other the address the screen then shows; the other picks "Join a match" and types it. Over the
+internet the host's router must forward UDP port 7250.
 
 Contributors start with the engineering charter, [`AGENTS.md`](AGENTS.md).
 

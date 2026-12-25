@@ -17,6 +17,9 @@
 //! - [`camera`]: `StarCraft` II style RTS camera with 58° pitch, WASD pan, scroll zoom, and hotkey bookmarks.
 //! - [`battle_input`]: Live battle selection, box drag, right-click orders and control groups.
 //! - [`battle_hud`]: The player's resource bar, command panel and message feed.
+//! - [`content_identity`]: The digests and build label two clients compare before a match.
+//! - [`command_log`]: The record of a network match, written when the two games no longer agree.
+//! - [`command_replay`]: Runs such a record again without a window.
 //! - [`minimap`]: The player's minimap: terrain, fog and marks drawn by one render-graph node.
 //! - [`lab_stage`]: Flat stage and lights for the map-less Lab and Swarm scenes.
 //! - [`bubble_shader`]: Custom `BubbleDomeMaterial` and GPU uniform packing for unit spheres and domes.
@@ -45,6 +48,9 @@ pub mod bubble_optics;
 pub mod bubble_shader;
 pub mod camera;
 pub mod camera_drag;
+pub mod command_log;
+pub mod command_replay;
+pub mod content_identity;
 pub mod creep;
 pub mod damaged_look;
 pub mod doodads;
@@ -65,6 +71,7 @@ pub mod media;
 pub mod media_budget;
 pub mod media_working_set;
 pub mod minimap;
+pub mod net_match;
 pub mod offscreen;
 mod parallel;
 pub mod player_presentation;
@@ -613,7 +620,12 @@ fn add_battle_pipeline_systems(app: &mut App) {
     )
     .add_systems(
         Update,
-        battle_pipeline::driver::advance_battle_ticks
+        (
+            net_match::receive_net_match,
+            battle_pipeline::driver::advance_battle_ticks,
+            net_match::send_net_match,
+        )
+            .chain()
             .in_set(battle_pipeline::BattleSet::AdvanceTicks),
     )
     .add_systems(
@@ -731,13 +743,15 @@ pub fn run_app_with_options(
         scenario_path,
         screenshot_out,
         &media_budget::BudgetSelection::default(),
+        net_match::trial::NetTrial::default(),
         bubble_look::BubbleLook::default(),
     )
 }
 
 /// [`run_app_with_options`] with the flipbook texture budget the command line selects
-/// (`--media-budget`, `--media-budget-mib`, `--media-tier`; [`media_budget`]) and the look the
-/// bubbles start in (`--bubble-look`; [`bubble_look`]).
+/// (`--media-budget`, `--media-budget-mib`, `--media-tier`; [`media_budget`]), what a match over
+/// a network is tried out with (`--net-…`) and the look the bubbles start in (`--bubble-look`;
+/// [`bubble_look`]).
 #[must_use]
 pub fn run_app_with_media_budget(
     mode: ClientMode,
@@ -745,6 +759,7 @@ pub fn run_app_with_media_budget(
     scenario_path: &std::path::Path,
     screenshot_out: Option<PathBuf>,
     media_budget: &media_budget::BudgetSelection,
+    network: net_match::trial::NetTrial,
     look: bubble_look::BubbleLook,
 ) -> AppExit {
     if mode == ClientMode::HeadlessCheck {
@@ -769,6 +784,7 @@ pub fn run_app_with_media_budget(
         media_budget,
     ) {
         Ok(mut app) => {
+            app.insert_resource(network);
             app.insert_resource(look);
             let media_policy = app.world().resource::<media::MediaFailurePolicy>().clone();
             media_policy.final_exit(render_compatibility::run_render_app(&mut app))

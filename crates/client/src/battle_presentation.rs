@@ -65,7 +65,8 @@ pub struct BattlePresentation {
     pub map_title: String,
     /// Sorted participants from the scenario rather than fixed UI slots.
     pub players: Vec<PlayerPresentation>,
-    /// Actual owner targeted by micro controls.
+    /// Whose units the person at the screen commands and whose view is shown: the session's local
+    /// player, until the inspector's picker changes it.
     pub controlled: Option<PlayerId>,
     /// Actual other participant used as a destination; no alliance claim is made.
     pub target: Option<PlayerId>,
@@ -109,8 +110,8 @@ pub fn refresh_battle_presentation(
 }
 
 impl BattlePresentation {
-    /// Replaces the participants with the committed session's, with empty rosters, and
-    /// defaults the controlled and target owners to the first two participants.
+    /// Replaces the participants with the committed session's, with empty rosters. The session's
+    /// local player is controlled, and the first other participant is the target.
     fn reset_players(
         &mut self,
         metadata: &crate::battle_pipeline::session::CommittedBattleMetadata,
@@ -129,8 +130,9 @@ impl BattlePresentation {
                 overclock: 0,
             });
         }
-        self.controlled = self.players.first().map(|player| player.owner);
-        self.target = self.players.get(1).map(|player| player.owner);
+        let mut owners = self.players.iter().map(|player| player.owner);
+        self.controlled = metadata.local_player.or_else(|| owners.clone().next());
+        self.target = owners.find(|owner| Some(*owner) != self.controlled);
         self.last_tick = None;
         self.generation = Some(generation);
     }

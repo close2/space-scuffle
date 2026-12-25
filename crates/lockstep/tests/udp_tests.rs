@@ -1,0 +1,89 @@
+//! Two sessions over real UDP sockets on this machine.
+//!
+//! # Responsibility
+//! [`UdpLink`] carries a match, refuses strangers once a guest is in, and never blocks. The
+//! sockets are real; the time is the test's, so nothing depends on the machine's speed.
+
+#[path = "support/network.rs"]
+mod network;
+
+use lockstep::{EndReason, Lockstep, Phase, UdpLink, MAX_DATAGRAM};
+use network::{guest_config, host_config, offered, play_due, TestResult};
+use std::net::{SocketAddr, UdpSocket};
+use std::time::Duration;
+
+const FRAME: Duration = Duration::from_millis(20);
+
+#[test]
+fn a_match_runs_over_local_sockets_and_strangers_are_ignored() -> TestResult {
+    let host_link = UdpLink::host("127.0.0.1:0")?;
+    let address = host_link.local_address()?;
+    let mut links = [host_link, UdpLink::join(address)?];
+    let mut sides = [
+        Lockstep::host(host_config(["a", "b"], 5)?, 1_111)?,
+        Lockstep::join(guest_config("b")?, 2_222),
+    ];
+    let stranger = UdpSocket::bind("127.0.0.1:0")?;
+    let mut ticks = [0_u64; 2];
+    let mut run = |links: &mut [UdpLink; 2], sides: &mut [Lockstep; 2], frames| -> TestResult {
+        for _ in 0..frames {
+            stranger.send_to(b"SL\x01\x00\x01 let me in", address)?;
+            // Windows reports a datagram longer than the buffer as an error of the socket.
+            stranger.send_to(&[0; MAX_DATAGRAM + 100], address)?;
+            for (side, (link, session)) in links.iter_mut().zip(sides.iter_mut()).enumerate() {
+                link.receive(session, FRAME)?;
+                if offered(session).is_some() {
+                    session.begin(0)?;
+                }
+                play_due(session, |_, turn| {
+                    ticks[side] = u64::from(turn.bundle.tick.0);
+                    Ok(ticks[side])
+                })?;
+                link.send(session)?;
+            }
+        }
+        Ok(())
+    };
+    // The local network may deliver after the frame, so the count is generous.
+    run(&mut links, &mut sides, 1_000)?;
+    assert!(matches!(sides[0].phase(), Phase::Playing(_)));
+    assert!(sides[0].tick().is_some_and(|tick| tick.0 > 100));
+    sides[0].leave();
+    run(&mut links, &mut sides, 50)?;
+    assert_eq!(sides[1].phase(), Phase::Ended(&EndReason::PeerLeft));
+    Ok(())
+}
+
+#[test]
+fn a_guest_of_an_absent_host_waits_without_an_error() -> TestResult {
+    // A port that was free a moment ago: the system may answer that nobody listens there.
+    let address = UdpSocket::bind("127.0.0.1:0")?.local_addr()?;
+    let mut link = UdpLink::join(address)?;
+    let mut session = Lockstep::join(guest_config("b")?, 1);
+    for _ in 0..100 {
+        link.receive(&mut session, FRAME)?;
+        link.send(&mut session)?;
+    }
+    assert_eq!(session.phase(), Phase::Joining);
+    Ok(())
+}
+
+#[test]
+fn a_name_with_both_kinds_of_address_is_joined_over_ipv4() -> TestResult {
+    let both: [SocketAddr; 2] = ["[::1]:7250".parse()?, "127.0.0.1:7250".parse()?];
+    let link = UdpLink::join(&both[..])?;
+    assert!(link.local_address()?.is_ipv4());
+    Ok(())
+}
+
+/// Linux refuses a broadcast to a socket that did not ask for the right to it.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_missing_permission_is_told_at_once() -> TestResult {
+    let mut session = Lockstep::join(guest_config("b")?, 1);
+    let mut link = UdpLink::join("127.255.255.255:7250")?;
+    link.receive(&mut session, FRAME * 20)?;
+    let refused = link.send(&mut session).map_err(|error| error.kind());
+    assert_eq!(refused, Err(std::io::ErrorKind::PermissionDenied));
+    Ok(())
+}
