@@ -30,6 +30,7 @@
 //! - A parked render entity ([`ParkedBattleBubble`]) is never written by
 //!   [`update_indicators_system`].
 
+use crate::bubble_look::BubbleLook;
 use crate::bubble_shader::BubbleInstance;
 use crate::lab_ui::LabState;
 use crate::raised::RaisedLooks;
@@ -83,9 +84,9 @@ mod gpu_layout {
 
     /// GPU uniform buffer struct matching `struct SelectionRingUniform` in `selection_ring.wgsl`.
     // PERFORMANCE RATIONALE:
-    // Why: WebGPU uniform buffers require strict 16-byte alignment and explicit std140 padding.
+    // Why: WebGPU uniform buffers require strict 16-byte alignment.
     // What: Fields total exactly 32 bytes (16B Vec4 + 4x 4B fields).
-    // Trade-off: Explicit manual padding for zero runtime alignment faults.
+    // Trade-off: A field more or less must keep the total a multiple of 16 bytes.
     #[repr(C)]
     #[derive(Debug, Clone, Copy, PartialEq, bytemuck::Pod, bytemuck::Zeroable, ShaderType)]
     pub struct SelectionRingUniformGpu {
@@ -97,8 +98,9 @@ mod gpu_layout {
         pub is_selected: u32,
         /// Breathing pulse oscillation speed.
         pub pulse_speed: f32,
-        /// Explicit alignment padding to 32 bytes (16-byte aligned).
-        pub padding: f32,
+        /// 1 round a building drawn as a tile (a still look): only what lies clear of the tile
+        /// is drawn, and it is drawn behind it.
+        pub on_tile: u32,
     }
 }
 pub use gpu_layout::SelectionRingUniformGpu;
@@ -110,7 +112,7 @@ impl Default for SelectionRingUniformGpu {
             radius: 1.0,
             is_selected: 0,
             pulse_speed: 5.0,
-            padding: 0.0,
+            on_tile: 0,
         }
     }
 }
@@ -133,7 +135,12 @@ impl Material for SelectionRingMaterial {
     }
 
     fn depth_bias(&self) -> f32 {
-        0.0
+        // World units towards the camera in the back-to-front sort: a tile covers its own reticle.
+        if self.uniform.on_tile == 1 {
+            -0.1
+        } else {
+            0.0
+        }
     }
 }
 
@@ -395,7 +402,7 @@ impl IndicatorPose {
                 radius: instance.radius,
                 is_selected: u32::from(instance.selected),
                 pulse_speed: RING_PULSE_SPEED,
-                padding: 0.0,
+                on_tile: 0,
             },
             selection,
             bar_root: Transform::from_xyz(0.0, BAR_HEIGHT, 0.0).with_scale(Vec3::splat(inv_r)),
@@ -840,6 +847,7 @@ pub fn update_indicators_system(
         (With<AirTetherMarker>, Without<OverheadHpBarMarker>),
     >,
     lab_state: Option<Res<'_, LabState>>,
+    look: Option<Res<'_, BubbleLook>>,
     raised_looks: Option<Res<'_, RaisedLooks>>,
     assets: Res<'_, IndicatorAssets>,
     instance_query: Query<'_, '_, (&BubbleInstance, &Children), Without<ParkedBattleBubble>>,
@@ -859,6 +867,7 @@ pub fn update_indicators_system(
 ) {
     let opt_brackets = lab_state.as_ref().is_none_or(|s| s.opt_selection_brackets);
     let looks = raised_looks.as_deref();
+    let still = look.is_some_and(|look| *look != BubbleLook::Video);
 
     for (instance_wrapper, children) in instance_query.iter() {
         let instance = &instance_wrapper.0;
@@ -876,6 +885,8 @@ pub fn update_indicators_system(
             Visibility::Hidden
         };
         let target_ring_y = ring_y_offset(instance, looks);
+        let is_dome = matches!(instance.shape, ShapeKind::BuildingDome { .. });
+        let on_tile = u32::from(is_selected && still && is_dome);
 
         for &child in children {
             if let Ok(handle) = tether_query.get(child) {
@@ -900,10 +911,12 @@ pub fn update_indicators_system(
                     let target_is_selected = u32::from(is_selected);
                     if mat.uniform.is_selected != target_is_selected
                         || mat.uniform.team_color != style.linear
+                        || mat.uniform.on_tile != on_tile
                     {
                         if let Some(mat_mut) = ring_materials.get_mut(&ring_mat_handle.0) {
                             mat_mut.uniform.is_selected = target_is_selected;
                             mat_mut.uniform.team_color = style.linear;
+                            mat_mut.uniform.on_tile = on_tile;
                         }
                     }
                 }

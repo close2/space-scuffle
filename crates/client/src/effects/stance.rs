@@ -54,6 +54,7 @@ use super::pool::{EffectHandle, EffectInstance};
 use super::runtime::{layer_clock, layer_strength, EffectRuntime, SpawnRequest};
 use crate::battle_pipeline::fog::{presence_of, BattleFog, Presence};
 use crate::battle_pipeline::session::BattleSession;
+use crate::bubble_look::BubbleLook;
 use crate::bubble_shader::FlipbookRegistry;
 use crate::bubble_shader::{
     sync_bubble_shell, BubbleDomeMaterial, BubbleInstance, ShellUniformGpu,
@@ -333,9 +334,16 @@ pub struct LookContext<'a> {
     pub now: f64,
     /// Seconds of `Time<Virtual>` since the previous frame.
     pub delta: f64,
+    /// Whether the bubbles wear a still look, in which a building is a tile.
+    pub still: bool,
 }
 
 impl LookContext<'_> {
+    /// Whether `bubble` is drawn as a tile.
+    const fn on_tile(&self, bubble: &BubbleRenderInstance) -> bool {
+        self.still && matches!(bubble.shape, ShapeKind::BuildingDome { .. })
+    }
+
     /// Spawns `effect` once at `anchor` with `bound` (what a held status lays or spawns).
     fn spawn(&mut self, effect: EffectId, anchor: Vec3, bound: BoundValues) {
         let request = SpawnRequest {
@@ -425,7 +433,8 @@ pub fn present_looks(
     let (ground, body) = anchors(bubble);
     let unit = BoundValues::default()
         .with(Binding::UnitRadius, bubble.radius)
-        .with(Binding::UnitHeight, bubble.radius * 2.0);
+        .with(Binding::UnitHeight, bubble.radius * 2.0)
+        .drawn_on_tile(context.on_tile(bubble));
     let cover = cover_effect(context.tables, presence, own, bubble.concealment);
     if presence != Presence::Shown {
         context.release(track.stance.take());
@@ -558,7 +567,8 @@ fn keep_named_statuses(
     let bound = BoundValues::default()
         .with(Binding::UnitRadius, bubble.radius)
         .with(Binding::UnitHeight, bubble.radius * 2.0)
-        .with(Binding::BarrierRatio, bubble.barrier_ratio);
+        .with(Binding::BarrierRatio, bubble.barrier_ratio)
+        .drawn_on_tile(context.on_tile(bubble));
     for slot in &mut track.named {
         let Some((status, look)) = *slot else {
             continue;
@@ -856,6 +866,7 @@ pub fn present_stances(
     time: Res<'_, Time<Virtual>>,
     materials: Option<ResMut<'_, Assets<BubbleDomeMaterial>>>,
     session: Option<Res<'_, BattleSession>>,
+    look: Option<Res<'_, BubbleLook>>,
     mut bubbles: StanceQuery<'_, '_>,
 ) {
     // Apps without bubbles (the effect lab) have no bubble materials and nothing to present.
@@ -875,6 +886,7 @@ pub fn present_stances(
         runtime: &mut runtime,
         now: time.elapsed_secs_f64(),
         delta: time.delta_secs_f64(),
+        still: look.is_some_and(|look| *look != BubbleLook::Video),
     };
     for (entity, bubble, track, material) in &mut bubbles {
         let presence = presence_of(fog, &bubble.0);
@@ -1024,6 +1036,7 @@ mod tests {
             runtime,
             now,
             delta: 0.04,
+            still: false,
         };
         let unit = bubble(StatusFlags::default(), 0.0);
         present_looks(track, &unit, statuses, presence, true, false, &mut context);
@@ -1078,6 +1091,76 @@ mod tests {
             track.releasing.contains(&Some(held)),
             "remembered while it erodes"
         );
+    }
+
+    /// Ground cards drawn a moment after `unit` bore `status`, with or without a still look.
+    fn ground_cards(status: StatusId, unit: &BubbleRenderInstance, still: bool) -> usize {
+        let (catalog, tables, _) = shipped();
+        let mut runtime = EffectRuntime::new(&catalog);
+        let mut track = StanceTrack::default();
+        for now in [1.0, 1.5] {
+            let mut context = LookContext {
+                catalog: &catalog,
+                tables: &tables,
+                runtime: &mut runtime,
+                now,
+                delta: 0.04,
+                still,
+            };
+            let statuses = borne(&[status]);
+            let shown = Presence::Shown;
+            let shell = present_looks(
+                &mut track,
+                unit,
+                &statuses,
+                shown,
+                true,
+                false,
+                &mut context,
+            );
+            assert!(now < 1.5 || shell.rim.w > 0.0, "the look's light stays");
+        }
+        runtime.build_frame(&catalog, 1.5, None);
+        let on_ground = |card: &&super::super::instances::SpriteInstance| {
+            card.orient == super::super::instances::ORIENT_GROUND
+        };
+        runtime.frame.sorted.iter().filter(on_ground).count()
+    }
+
+    #[test]
+    fn a_ring_round_a_units_foot_is_not_drawn_across_a_buildings_tile() {
+        let (catalog, _, spells) = shipped();
+        let rings = |look: &EffectId| {
+            catalog.effect(*look).is_some_and(|effect| {
+                effect
+                    .layers
+                    .iter()
+                    .any(super::super::catalog::Layer::rings_foot)
+            })
+        };
+        let (name, _) = catalog
+            .defaults
+            .status_by_name
+            .iter()
+            .find(|(_, look)| rings(look))
+            .expect("a named look rings its unit's foot");
+        let status = spells.status_id(name).expect("a catalog status");
+        let ball = bubble(StatusFlags::default(), 0.0);
+        let building = BubbleRenderInstance {
+            shape: ShapeKind::BuildingDome {
+                footprint_w: 3,
+                footprint_h: 3,
+                shape: sim_types::FootprintShape::Box {
+                    half_width_q: 6,
+                    half_height_q: 6,
+                    chamfer_q: 2,
+                },
+            },
+            ..ball.clone()
+        };
+        assert_eq!(ground_cards(status, &building, false), 1, "a dome");
+        assert_eq!(ground_cards(status, &building, true), 0, "a tile");
+        assert_eq!(ground_cards(status, &ball, true), 1, "a still ball");
     }
 
     #[test]

@@ -49,6 +49,7 @@ use air_crossing::{smallest_air_unit, Crossing, PAST_CELLS, START_CELLS};
 use battle_harness::{Harness, LOCAL_PLAYER};
 use bevy::prelude::*;
 use client::battle_selection::BattleSelection;
+use client::bubble_look::BubbleLook;
 use client::bubble_shader::BubbleInstance;
 use client::indicators::{
     attach_bubble_indicators, setup_indicator_assets_system, update_indicators_system,
@@ -340,6 +341,58 @@ fn the_shadow_follows_a_change_of_altitude() -> TestResult {
         "the air indicators do not follow the record:\n{}",
         failures.join("\n")
     );
+    Ok(())
+}
+
+/// The reticle of a selected building keeps clear of its tile in a still look, and only there.
+#[test]
+fn a_selected_buildings_reticle_knows_its_tile() -> TestResult {
+    let definition =
+        BattleDefinition::load(&battle_harness::assets(), DEFAULT_BATTLE_SCENARIO.as_ref())?;
+    let ball = air_record(&definition)?;
+    let style = definition.palette.resolve(ball.owner)?;
+    let shape = ShapeKind::BuildingDome {
+        footprint_w: 3,
+        footprint_h: 3,
+        shape: sim_types::FootprintShape::Box {
+            half_width_q: 6,
+            half_height_q: 6,
+            chamfer_q: 2,
+        },
+    };
+    for (shape, look, on_tile) in [
+        (shape, BubbleLook::Video, 0),
+        (shape, BubbleLook::Clear, 1),
+        (shape, BubbleLook::Solid, 1),
+        (ball.shape, BubbleLook::Solid, 0),
+    ] {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, TransformPlugin, HierarchyPlugin))
+            .insert_resource(definition.palette.clone())
+            .insert_resource(Fixture(
+                BubbleRenderInstance {
+                    shape,
+                    selected: true,
+                    ..ball.clone()
+                },
+                style,
+            ))
+            .insert_resource(look)
+            .init_resource::<PresentationStatus>()
+            .add_event::<AppExit>()
+            .init_resource::<Assets<Mesh>>()
+            .init_resource::<Assets<StandardMaterial>>()
+            .init_resource::<Assets<SelectionRingMaterial>>()
+            .add_systems(
+                Startup,
+                (setup_indicator_assets_system, spawn_fixture).chain(),
+            )
+            .add_systems(Update, update_indicators_system);
+        app.update();
+        let materials = app.world().resource::<Assets<SelectionRingMaterial>>();
+        let worn: Vec<u32> = materials.iter().map(|(_, m)| m.uniform.on_tile).collect();
+        assert_eq!(worn, [on_tile], "{shape:?} in {look:?}");
+    }
     Ok(())
 }
 
