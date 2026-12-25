@@ -464,9 +464,10 @@ pub struct CardSlot {
 pub struct SlotText {
     /// Key and name, as drawn on the button.
     pub caption: String,
-    /// `caption` without the verb of a morph, for a button too small for both. Empty for any
-    /// other slot.
-    pub short_caption: String,
+    /// The name alone, without its key and verb, as drawn on the button.
+    pub name: String,
+    /// The authored short name, for a button too narrow for `name`. Empty where there is none.
+    pub short_name: String,
     /// The reason it is locked, otherwise its price. Empty when it has neither.
     pub tooltip: String,
     /// The price in minerals, as drawn on the button. Empty without a price.
@@ -1988,7 +1989,7 @@ fn build_entries(model: &HudModel, facts: &[SelectedFact], mut emit: impl FnMut(
     }
 }
 
-fn key_caption(key: KeyCode) -> &'static str {
+pub(super) fn key_caption(key: KeyCode) -> &'static str {
     match key {
         STOP_KEY => STOP_KEY_LABEL,
         BUILD_KEY => BUILD_KEY_LABEL,
@@ -2065,6 +2066,19 @@ fn label_text(label: CardLabel, model: &HudModel) -> &str {
     }
 }
 
+/// The authored short name of what `label` makes or researches, if it has one.
+fn short_label(label: CardLabel, model: &HudModel) -> &str {
+    if let CardLabel::Upgrade(upgrade) = label {
+        return model
+            .catalog
+            .upgrade(upgrade)
+            .map_or("", |upgrade| upgrade.short.as_str());
+    }
+    product_of(label)
+        .and_then(|unit_type| model.catalog.archetype(unit_type))
+        .map_or("", |archetype| archetype.short.as_str())
+}
+
 fn write_lock(tooltip: &mut String, lock: CardLock, model: &HudModel) {
     let _ = match lock {
         CardLock::NoMedia => tooltip.write_str(NO_MEDIA_TEXT),
@@ -2137,7 +2151,8 @@ fn write_spend(tooltip: &mut String, spend: AbilitySpend, lock: Option<CardLock>
 /// Rewrites `text` for `slot`.
 fn write_text(text: &mut SlotText, slot: &CardSlot, model: &HudModel) {
     text.caption.clear();
-    text.short_caption.clear();
+    text.name.clear();
+    text.short_name.clear();
     text.tooltip.clear();
     text.minerals.clear();
     text.gas.clear();
@@ -2160,13 +2175,15 @@ fn write_text(text: &mut SlotText, slot: &CardSlot, model: &HudModel) {
         key_caption(slot.key),
         label_text(slot.label, model)
     );
-    if let CardLabel::Morph(target) = slot.label {
-        let (key, name) = (key_caption(slot.key), model.catalog.label(target));
-        let _ = write!(text.short_caption, "{key}  {name}");
-    }
+    text.name.push_str(label_text(slot.label, model));
+    text.short_name.push_str(short_label(slot.label, model));
     if let CardLabel::Hatch { count, .. } = slot.label {
         if count > 1 {
             let _ = write!(text.caption, " ×{count}");
+            let _ = write!(text.name, " ×{count}");
+            if !text.short_name.is_empty() {
+                let _ = write!(text.short_name, " ×{count}");
+            }
         }
     }
     // The hangar's build entry shows its switch by the stroke alone: its own "Auto-build" entry
@@ -5154,8 +5171,7 @@ mod tests {
                 caption.ends_with(&format!("Morph into {}", model.catalog.label(*target))),
                 "{caption}"
             );
-            let short = caption.replacen("Morph into ", "", 1);
-            assert_eq!(card.text[position].short_caption, short);
+            assert_eq!(card.text[position].name, model.catalog.label(*target));
         }
         // With every required structure standing, every morph entry is enabled.
         for (index, (_, _, required)) in morphs.iter().enumerate() {

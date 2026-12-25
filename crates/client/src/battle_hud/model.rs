@@ -27,6 +27,7 @@ use sim_types::{
     PlayerId, PlayerView, QueuedItem, Tick, UnitMorphView, UnitTypeId,
 };
 
+use super::card_names::CardNames;
 use super::catalog::CommandCatalog;
 use super::feed::BattleFeed;
 use super::held_back::write_held_back;
@@ -38,6 +39,7 @@ use crate::battle_pipeline::session::BattleSession;
 use crate::battle_presentation::BattlePresentation;
 use crate::battle_selection::BattleSelection;
 use crate::bubble_shader::FlipbookRegistry;
+use crate::effects::stance::statuses_of;
 use crate::media::ClientMediaStatus;
 
 /// What stands between the parts of [`HudModel::resource_line`], which the bar colours apart.
@@ -226,6 +228,12 @@ pub struct HudModel {
     /// `2026-12-01-death-spawns-and-hangar-commands` D-10), rewritten only when one of its
     /// numbers changes; empty when the focus has no hangar of the viewer's.
     pub hangar_line: String,
+    /// How much faster than usual the focused structure works while it bears a status that hurries
+    /// it ("50 % faster"), empty otherwise. The snapshot says which statuses a unit bears, but not
+    /// for how long.
+    pub haste_line: String,
+    /// The per cent `haste_line` was written for.
+    shown_haste: u32,
     /// Cached "Energy 75 / 200" line of the focused unit, rewritten only when one of the two
     /// whole numbers changes; empty when the focus shows no energy.
     pub energy_line: String,
@@ -352,6 +360,7 @@ impl HudModel {
             buffer!("hud.resource_line", self.resource_line),
             buffer!("hud.clock_line", self.clock_line),
             buffer!("hud.hangar_line", self.hangar_line),
+            buffer!("hud.haste_line", self.haste_line),
             buffer!("hud.energy_line", self.energy_line),
             buffer!("hud.health_line", self.health_line),
             buffer!("hud.shield_line", self.shield_line),
@@ -833,6 +842,38 @@ impl HudModel {
         }
     }
 
+    /// Rewrites `haste_line` when the production rate of the statuses the leading unit bears
+    /// (`statuses`, the frame's list) changed.
+    fn rewrite_haste_line(
+        &mut self,
+        spells: &sim_core::catalog::SpellCatalog,
+        statuses: &[sim_types::StatusView],
+    ) {
+        let borne = self
+            .focus
+            .and(self.lead)
+            .map_or(&[][..], |lead| statuses_of(statuses, lead.id));
+        let rate = borne
+            .iter()
+            .filter_map(|view| spells.status(view.status))
+            .fold(1.0_f32, |rate, status| {
+                rate * status.spec.production_rate_factor.to_f32()
+            });
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "a rate is a small number, and a negative share saturates to none"
+        )]
+        let haste = ((rate - 1.0) * 100.0).round() as u32;
+        if haste != self.shown_haste {
+            self.shown_haste = haste;
+            self.haste_line.clear();
+            if haste > 0 {
+                let _ = write!(self.haste_line, "{haste} % faster");
+            }
+        }
+    }
+
     /// Rewrites `hangar_line` when the focused hangar or one of its numbers changed (plan
     /// `2026-12-01-death-spawns-and-hangar-commands` D-10): "<member>s: 6 docked, 2 out, building
     /// 1 (40 %) · auto-build on". The member is named by the catalog.
@@ -1015,7 +1056,7 @@ pub fn refresh_hud_model(
     presentation: Res<'_, BattlePresentation>,
     selection: Res<'_, BattleSelection>,
     registry: Res<'_, FlipbookRegistry>,
-    media: Res<'_, ClientMediaStatus>,
+    (media, names): (Res<'_, ClientMediaStatus>, Option<Res<'_, CardNames>>),
     mut model: ResMut<'_, HudModel>,
     mut feed: ResMut<'_, BattleFeed>,
 ) {
@@ -1040,6 +1081,11 @@ pub fn refresh_hud_model(
         model
             .catalog
             .label_placeholders(|unit_type| media.placeholder_line(unit_type).map(str::to_owned));
+        if let Some(names) = names {
+            model
+                .catalog
+                .shorten(&names, &world.catalog, &world.upgrade_catalog);
+        }
         feed.clear();
     }
     model.viewer = presentation.controlled;
@@ -1098,6 +1144,10 @@ pub fn refresh_hud_focus(
             &selection,
             &session.frames.presented().bubbles,
         );
+        if let Some(world) = session.world() {
+            let statuses = session.frames.presented_statuses();
+            model.rewrite_haste_line(world.catalog.spells(), statuses);
+        }
     } else {
         model.focus = None;
         model.lead = None;
@@ -1105,8 +1155,11 @@ pub fn refresh_hud_focus(
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used)]
 mod tests {
-    use super::{seconds_up, unit_morph_progress, FocusedUnit, HudModel, MorphFocus};
+    use super::{
+        seconds_up, unit_morph_progress, FocusedUnit, HudModel, MorphFocus, SelectionLead,
+    };
     use sim_types::{EntityId, LarvaSpawnerView, Supply, UnitMorphView, UnitTypeId};
 
     fn focused(morph: Option<MorphFocus>, larva: Option<LarvaSpawnerView>) -> FocusedUnit {
@@ -1123,6 +1176,35 @@ mod tests {
             prep: None,
             unpowered: false,
         }
+    }
+
+    /// Only a status that hurries production is told, and only of the unit in focus.
+    #[test]
+    fn the_focused_structure_says_how_much_faster_a_status_makes_it_work() {
+        let catalogs = sim_fixtures::shipped_catalogs();
+        let spells = catalogs.units.spells();
+        let id = |name| spells.status_id(name).expect("invariant: a shipped status");
+        let lead = |id| SelectionLead {
+            id,
+            unit_type: UnitTypeId(1),
+            owner: sim_types::PlayerId(0),
+        };
+        let borne = |entity, status| sim_types::StatusView { entity, status };
+        let (hurried, other) = (EntityId(4), EntityId(7));
+        let statuses = [
+            borne(hurried, id("time_surge")),
+            borne(other, id("shadow_stride_attack_delay")),
+        ];
+        let mut model = HudModel {
+            focus: Some(focused(None, None)),
+            lead: Some(lead(hurried)),
+            ..HudModel::default()
+        };
+        model.rewrite_haste_line(spells, &statuses);
+        assert_eq!(model.haste_line, "50 % faster");
+        model.lead = Some(lead(other));
+        model.rewrite_haste_line(spells, &statuses);
+        assert_eq!(model.haste_line, "");
     }
 
     fn spawner(larva: u8, injects: u8, inject_remaining_ticks: u32) -> LarvaSpawnerView {
