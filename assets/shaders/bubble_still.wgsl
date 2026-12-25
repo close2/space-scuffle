@@ -386,7 +386,7 @@ fn still_shade(point: StillPoint, look: StillLook) -> StillColor {
     let cracked = still_cracks(point.disk, point.seed, point.pixel) * point.danger
         * (1.0 - smoothstep(0.055, 0.085, point.pixel)) * smoothstep(0.15, 0.65, r);
     // On a building they are thin scars, or they would cover its small picture.
-    let scar = cracked * select(0.6, 0.45 * (1.0 - smoothstep(0.025, 0.04, point.pixel)), point.building);
+    let scar = cracked * select(0.6, 0.45 * (1.0 - smoothstep(0.014, 0.022, point.pixel)), point.building);
     out = still_over(vec3<f32>(0.85, 0.9, 0.95), scar, out);
     let foot = smoothstep(0.35, 1.0, r) * smoothstep(-0.15, 0.8, toward.y);
     out = still_light(DANGER_GLOW * foot * point.danger * (0.35 + 0.65 * point.pulse), out);
