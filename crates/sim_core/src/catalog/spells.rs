@@ -555,6 +555,8 @@ pub struct ResolvedFilter {
     pub completed_only: bool,
     /// Whether only a completed unit whose archetype spawns larva passes.
     pub spawns_larva: bool,
+    /// Whether only a unit whose archetype produces passes ([`UnitArchetype::produces`]).
+    pub produces: bool,
     /// Whether only a unit carrying no passengers passes (`HasNoCargo`).
     pub without_cargo: bool,
     /// Whether a unit warping in is refused (`NotWarpingIn`).
@@ -942,6 +944,7 @@ impl SpellCatalog {
             with_attributes: attribute_flags(&filter.with_attributes),
             completed_only: filter.completed_only,
             spawns_larva: filter.spawns_larva,
+            produces: filter.produces,
             without_cargo: filter.without_cargo,
             not_warping: filter.not_warping,
             without_air_plane: filter.without_air_plane,

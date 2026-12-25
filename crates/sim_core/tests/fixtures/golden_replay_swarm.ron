@@ -15,6 +15,8 @@
 // a geyser is a wall in its whole star-shaped outline.
 // 2026-12-22 on branch movement-fixes, second half: each player has its own share of the route budget, a unit a
 // step off its corridor follows it on, the wall field ends at 4 units, and a unit that steering stops glides.
+// Re-recorded for checksum schema 109 (108 -> 109): each entity's `production_credit` is hashed. No behaviour changed:
+// with the field left out under schema 108 the previous list is reproduced at every checkpoint.
 (
     // Re-recorded for plan 2026-12-15-hellbat-archon-battlecruiser WP8 (checksum schema 93 -> 94:
     // each entity's merge and cast holds, each effect context's cast point and the merge
@@ -32,7 +34,7 @@
     // Re-recorded for checksum schema 102 (WP-C10): the state only the deleted movement code wrote is no
     // longer hashed. Every checkpoint changed by the format only: positions, health, views and results equal
     // those of the tree before.
-    checksum_schema: 108,
+    checksum_schema: 109,
     start: Some("swarm_skirmish"),
     seed: 2026121501,
     total_ticks: 1000,
@@ -49,25 +51,25 @@
         (tick: 460, squads: ["pack"], order: AttackMove(55, 55)),
     ],
     checksums: [
-        0x93fb46dac35fdf50,
-        0xee94c88e6e10b45b,
-        0x8e9b2e82c6fc2f40,
-        0x780619ceeababd7e,
-        0x44c5a38fe84556e3,
-        0xf86bb031050ea671,
-        0xddee9f8c3eac421f,
-        0xe1a9770135056dc6,
-        0xaeaa4ef008ecaf7b,
-        0xcfb26f686839ab94,
-        0x803433f68c9fdcf5,
-        0xd0402f9708221d29,
-        0x60613c8f83fd152f,
-        0x95dc77fe5b746aca,
-        0xa7625d09207495f2,
-        0x0ef1acd9dbbbf9cc,
-        0x42b526f0c034509b,
-        0x7b408606421b463b,
-        0x11a05e2476dab78e,
-        0x36a93459cbfbcf8f,
+        0xe62f6d2d969acbeb,
+        0x1292bb24a20c751e,
+        0xfaf0b1ad26d71e17,
+        0x4cda5c9914d5c00a,
+        0x30403aacb9bae6a2,
+        0xad1a5d0933c10ff8,
+        0xf95266cf6b955512,
+        0x16e4c7b76597071a,
+        0x46c41697266263ac,
+        0x5396f5e0cb57dc84,
+        0x0b3d292556f1020b,
+        0x576999fe00cd69e7,
+        0x1be8a24499a32922,
+        0xad8e3246a2948153,
+        0xc0f45c0b5eec661d,
+        0x81a22a72eb7bbd9e,
+        0x385517927f9acd15,
+        0x5247a089298bd650,
+        0x045c22ebd4ced4f4,
+        0xc9e015fb3d4ef66f,
     ],
 )

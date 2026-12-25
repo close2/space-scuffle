@@ -88,12 +88,12 @@ fn the_shipped_files_load_with_the_four_spells() {
     assert!(!aura.reaches_tether);
     assert_eq!(
         spells.status_count(),
-        21,
+        22,
         "psionic_storm, abducted, abduct_mark, fungal_growth, fungal_growth_slow, \
          blinding_cloud, blinding_cloud_structure, concussive_shells_slow, \
          shadow_stride_attack_delay, lunge, graviton_lift, graviton_beam, graviton_caster, \
          neural_parasite, frenzy, microbial_shroud, the Fold Jump's fold_charge, fold_out, \
-         fold_transit and fold_in, and guardian_shield"
+         fold_transit and fold_in, guardian_shield and time_surge"
     );
 }
 

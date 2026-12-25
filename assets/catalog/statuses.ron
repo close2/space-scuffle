@@ -249,5 +249,14 @@
             duration_ticks: 10.714286,                          // Duration 0.6 Normal s, :380
             ranged_weapon_damage_delta: -2.0,                   // ModifyAmount -2, :385
         ),
+        (
+            // ChronoBoostEnergyCost buff, voidmulti BehaviorData:777-795: RateMultiplierArray 1.5 for Queueable (units
+            // and research), Progress, Morph, Charge and Cooldown (a warp gate's recharge) and Spawn (a hatchery's own
+            // larva). Creep 1.5 is not modelled. One per unit (MaxStackCount 1, core BehaviorData:43): a second cast
+            // refreshes it. 28 Normal s are 20 s of a match at Faster, 500 ticks.
+            name: "time_surge",
+            duration_ticks: 500.0,                              // Duration 28 Normal s, :783
+            production_rate_factor: 1.5,                        // RateMultiplierArray 1.5, :785-791
+        ),
     ],
 )

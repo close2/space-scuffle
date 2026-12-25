@@ -15,7 +15,7 @@
 //! passenger; every other rule applies.
 
 use super::state::EffectWorld;
-use crate::catalog::{ResolvedFilter, UnitCatalog};
+use crate::catalog::{ResolvedFilter, UnitArchetype, UnitCatalog};
 use crate::entity::Entity;
 use sim_types::{
     EffectContext, EntityId, FilterAlliance, GarrisonRule, MoverType, ShapeKind, StatusId,
@@ -164,6 +164,11 @@ pub(crate) fn passes_filter_on_cargo(
             && catalog
                 .get(entity.unit_type_id)
                 .is_ok_and(|arch| arch.capabilities.larva.is_some()));
+    // 5.0.14's `TimeWarpViableTargets`: a producer by capability.
+    let producer = !filter.produces
+        || catalog
+            .get(entity.unit_type_id)
+            .is_ok_and(UnitArchetype::produces);
     let garrison = match filter.garrison {
         GarrisonRule::Include => true,
         GarrisonRule::Exclude => !is_garrison(entity, catalog),
@@ -178,6 +183,7 @@ pub(crate) fn passes_filter_on_cargo(
         && required
         && completed
         && spawner
+        && producer
         && !warping
         && !cargo
         && filter

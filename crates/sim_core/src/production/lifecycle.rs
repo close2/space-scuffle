@@ -7,15 +7,16 @@
 //! not started takes its supply on the update it first counts down, and waits there, publishing
 //! `ProductionBlock::SupplyWait`, while it does not fit (plan `2026-11-23-production-queue` D-1,
 //! D-2). A job that has not started has not counted down and holds no supply; a queue that
-//! breaks any of this is an invariant failure. Producers start in `EntityId` order, which
-//! decides who takes the last supply.
+//! breaks any of this is an invariant failure. A tick counts a job down by the producer's rate
+//! (`StatusModifiers::production_rate_factor`), exactly over the queue ([`count_down`]).
+//! Producers start in `EntityId` order, which decides who takes the last supply.
 
 use super::{
     CancelledJob, ProductionBlock, ProductionInvariant, ProductionItem, ProductionJob,
     STANDARD_SUPPLY_CAP,
 };
 use crate::{PlayerResources, SimWorld, SimulationDiagnostic};
-use sim_types::{EntityId, ShapeKind, Supply, Tick, UnitTypeId};
+use sim_types::{EntityId, ShapeKind, SimScalar, Supply, Tick, UnitTypeId};
 
 impl SimWorld {
     pub(crate) fn advance_production(&mut self) {
@@ -30,6 +31,8 @@ impl SimWorld {
                 continue;
             }
             if entity.production_queue.is_empty() {
+                // An idle producer keeps no fraction for later.
+                entity.production_credit = SimScalar::ZERO;
                 continue;
             }
             // An unpowered producer's front job stands: it neither starts nor counts down, and
@@ -71,6 +74,8 @@ impl SimWorld {
             let Some(slot) = entity.supply_owner().slot() else {
                 continue;
             };
+            let rate = entity.status_modifiers().production_rate_factor;
+            let mut credit = entity.production_credit;
             let job = match start_front_job(&self.catalog, &mut self.player_resources[slot], entity)
             {
                 Ok(Some(job)) => job,
@@ -89,10 +94,12 @@ impl SimWorld {
                     continue;
                 }
             };
-            job.remaining_ticks = job.remaining_ticks.saturating_sub(1);
+            count_down(job, &mut credit, rate);
+            let ready = job.remaining_ticks == 0;
+            entity.production_credit = credit;
             self.match_state.note_progress(self.current_tick);
-            if job.remaining_ticks == 0 {
-                self.production.ready.push(entity.id);
+            if ready {
+                self.production.ready.push(producer);
             }
         }
     }
@@ -262,7 +269,7 @@ impl SimWorld {
         &self,
         id: EntityId,
         resources: PlayerResources,
-    ) -> Result<(PlayerResources, bool, sim_types::SimScalar), ProductionInvariant> {
+    ) -> Result<(PlayerResources, bool, SimScalar), ProductionInvariant> {
         let entity = self
             .entities
             .get(&id)
@@ -361,6 +368,20 @@ impl SimWorld {
         // D-6).
         Ok((economy, dome, arch.drawn_radius()))
     }
+}
+
+/// Counts `job` down by one tick worth `rate` ticks. A job counts whole ticks; what the rate
+/// leaves over, a fraction or the ticks beyond the job's end, stays in `credit` for the next tick
+/// and the next job, so a queue loses nothing to rounding. A job that is done and waits for its
+/// exit earns nothing.
+fn count_down(job: &mut ProductionJob, credit: &mut SimScalar, rate: SimScalar) {
+    if job.remaining_ticks == 0 {
+        return;
+    }
+    let earned = credit.saturating_add(rate);
+    let counted = earned.saturating_to_u32().min(job.remaining_ticks);
+    job.remaining_ticks -= counted;
+    *credit = earned - SimScalar::from_num(counted);
 }
 
 /// Starts `entity`'s front job if it has not started and its supply fits (plan
@@ -462,7 +483,7 @@ pub(super) fn validate_job_source(
                 entity: entity.id,
                 unit_type: entity.unit_type_id,
             })?;
-    if source.collision_radius <= sim_types::SimScalar::ZERO {
+    if source.collision_radius <= SimScalar::ZERO {
         return Err(ProductionInvariant::InvalidDefinition {
             unit_type: source.unit_type_id,
             field: "collision_radius",
@@ -577,7 +598,7 @@ fn validate_unit_job(
             reason: "queued product is unsupported or differs from reserved supply",
         });
     }
-    if target.collision_radius <= sim_types::SimScalar::ZERO {
+    if target.collision_radius <= SimScalar::ZERO {
         return Err(ProductionInvariant::InvalidDefinition {
             unit_type: target.unit_type_id,
             field: "collision_radius",

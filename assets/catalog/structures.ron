@@ -1097,7 +1097,7 @@
             name: "citadel_nexus_dome",
             faction: "cosmic_enclave",
             display_name: "Citadel Nexus Dome",
-            lore_description: "Central alien pyramid hub warping in harvesters and channeling Energy Recharge.",
+            lore_description: "Central alien pyramid hub warping in harvesters and quickening the work of other domes with Time Surge.",
             sc2_inspiration: Some("Nexus"),
             footprint: (5, 5),
             // 5.0.14 Shape: Footprint5x5Contour (liberty:4186), Footprint:2016 Offsets.
@@ -1141,7 +1141,26 @@
             researches_upgrades: [],
             ground_weapon: None,
             air_weapon: None,
-            abilities: [],
+            abilities: [
+                (
+                    // Chrono Boost, 5.0.14 ChronoBoostEnergyCost (voidmulti AbilData:1542-1557; on the Nexus's card,
+                    // UnitData:1082, :1088): Cost Vital Energy 50 (:1545), Range 500, the whole map (:1548), Arc 360 (:1549),
+                    // no Cooldown, Finish or CastOutroTime. TargetFilters "Structure;Ally,Neutral,Enemy,..." (:1547): the
+                    // caster's own structures, itself included; the effect's validators TimeWarpTargetFilters and
+                    // TimeWarpViableTargets (liberty ValidatorData:1161-1213) refuse one under construction and any that
+                    // is not on a list of the producing and researching structures: `produces`, by capability. A second
+                    // cast on a boosted structure is not refused (IsNotChronoBoosted, void ValidatorData:1004-1007, reads
+                    // the old TimeWarpProduction): it only starts the duration anew.
+                    name: "Time Surge",
+                    target_kind: TargetEntity,
+                    energy_cost: 50.0,
+                    cooldown_ticks: 0,
+                    cast_range: 500.0,
+                    facing_arc_deg: 360.0,
+                    target_filter: Some((alliance: Friendly, structures: Only, completed_only: true, produces: true)),
+                    effect: Effect("time_surge"),
+                ),
+            ],
             // Fast enabler (plan 2026-12-02-morphs-larva-warpin-power D-12):
             // FastEnablerPowerSourceNexus, radius 7, level 2, not onto lower ground, on under
             // construction (void BehaviorData:1116-1176; voidmulti UnitData:1081).
