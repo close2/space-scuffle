@@ -47,6 +47,7 @@ use crate::battle_presentation::BattleProfile;
 use crate::input_policy::{self, UiGeometry};
 use crate::media::ClientMediaStatus;
 use crate::net_match::hang_up_at_exit;
+use crate::net_match::hidden_window::rest_hidden_window;
 use crate::net_match::trial::NetTrial;
 use crate::runtime_battle::loading::{finish_match_load, LoadConditions, MatchLoad, MatchSource};
 use crate::runtime_battle::preload::{preload_textures, TexturePreload};
@@ -304,7 +305,11 @@ impl Plugin for SkirmishPlugin {
             // After the systems of `PostUpdate` that answer a closed window with an exit.
             .add_systems(
                 Last,
-                (hang_up_at_exit, network::link::close_at_exit)
+                (
+                    hang_up_at_exit,
+                    network::link::close_at_exit,
+                    rest_hidden_window,
+                )
                     .run_if(resource_equals(BattleProfile::Player)),
             );
     }

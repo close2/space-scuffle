@@ -32,6 +32,7 @@
 //! [`BattleSet::AdvanceTicks`]: crate::battle_pipeline::BattleSet::AdvanceTicks
 
 mod carrier;
+pub mod hidden_window;
 pub mod trial;
 
 use std::io;
