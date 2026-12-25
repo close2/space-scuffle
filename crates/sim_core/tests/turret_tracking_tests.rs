@@ -701,7 +701,7 @@ fn assert_twins(a: &SimWorld, b: &SimWorld, tick: u32) {
 
 /// The scene of T-1 to T-3 and T-14: a tracker walks east under a Move from (8, 30) to (56, 30),
 /// hull and turret facing east, past two idle enemy workers standing 4 and 5 north of its path at
-/// (30, 34) and (33, 35), within 5 of each other (a call for help would reach the second).
+/// (30, 34) and (33, 35), within 4 of each other (a call for help would reach the second).
 struct Pass {
     world: SimWorld,
     unit: EntityId,

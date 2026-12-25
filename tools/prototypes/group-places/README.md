@@ -79,7 +79,8 @@ one target from its first until it dies, but gets it late, at the median 115 tic
 (a tenth of them after 250), when the nearest enemy is 5.8 away, its own sight. The call for help itself works: on
 the first hit every unit within 5 of the struck one answers at once. But the struck one is a unit that had already
 walked out towards the enemy, 2 from it, so only 8 to 17 of 44 are within 5 of it; those who answer do not call in
-their turn. A task of its own (`target_acquisition.rs` `call_for_help`, `CALL_FOR_HELP_RADIUS_SQ`).
+their turn. Repaired on 2026-12-25: allies that fight pass
+the call on to those that rest beside them (`target_acquisition.rs` `call_for_help`), and the whole crowd then fights.
 
 ## Limits
 

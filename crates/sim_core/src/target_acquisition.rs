@@ -69,12 +69,68 @@ use std::cmp::Ordering;
 use std::collections::BTreeMap;
 
 /// Radius within which a unit under attack calls allies for help, squared, in world units
-/// (centre to centre; [`SimWorld::call_for_help`]). Not in the 5.0.14 data copies the project holds
-/// (plan `2026-11-28-unified-crowd-horizon` §18.3, D10): the project's value, B-13.
-const CALL_FOR_HELP_RADIUS_SQ: i32 = 25;
+/// (centre to centre; [`SimWorld::call_for_help`]): 5.0.14 `CGame` `CallForHelpRadius` 4 (core
+/// `GameData.xml`:12 at `5444e12f13`; no later layer overrides it).
+const CALL_FOR_HELP_RADIUS_SQ: i32 = 16;
+
+/// Reused buffers of [`SimWorld::call_for_help`]; empty between calls.
+#[derive(Debug, Default)]
+pub(crate) struct CallScratch {
+    /// Units that take up the caller's attacker.
+    answering: Vec<EntityId>,
+    /// Resting fighters too far from the caller to hear it, with their positions.
+    resting: Vec<(EntityId, SimVec2)>,
+    /// Where allies that already fight stand, as long as the call has not reached them.
+    fighting: Vec<SimVec2>,
+    /// Where the call is heard from: the caller, then every fighting ally it reached.
+    heard_at: Vec<SimVec2>,
+}
 
 /// Distance a helpless unit flees from its attacker, in world units.
 const HELPLESS_FLEE_DISTANCE: i32 = 5;
+
+impl CallScratch {
+    /// Moves to `answering` every resting unit the call of a unit at `caller` reaches by steps of
+    /// at most the call's radius (`radius_sq`, world units squared) from one fighting ally to the next.
+    fn pass_on(&mut self, caller: SimVec2, radius_sq: SimScalar) {
+        self.heard_at.push(caller);
+        let mut next = 0;
+        while let Some(&from) = self.heard_at.get(next) {
+            next += 1;
+            if self.resting.is_empty() {
+                return;
+            }
+            let Self {
+                answering,
+                resting,
+                fighting,
+                heard_at,
+            } = self;
+            resting.retain(|&(id, at)| {
+                let hears = at.distance_sq(from) <= radius_sq;
+                if hears {
+                    answering.push(id);
+                }
+                !hears
+            });
+            fighting.retain(|&at| {
+                let hears = at.distance_sq(from) <= radius_sq;
+                if hears {
+                    heard_at.push(at);
+                }
+                !hears
+            });
+        }
+    }
+
+    /// Empties the buffers and keeps their memory.
+    fn clear(&mut self) {
+        self.answering.clear();
+        self.resting.clear();
+        self.fighting.clear();
+        self.heard_at.clear();
+    }
+}
 
 /// What acquisition may do for a unit, given its front order.
 #[derive(Clone, Copy)]
@@ -587,8 +643,17 @@ impl SimWorld {
     ///
     /// The victim's own response is the earlier one, unchanged: an idle or empty victim that may
     /// move and can strike the attacker takes the attack as its only order. A helpless victim's
-    /// flight is decided by the caller. The radius is not in the 5.0.14 data copies the project
-    /// holds (D10) and stays the project's (B-13).
+    /// flight is decided by the caller. The radius is 5.0.14's.
+    ///
+    /// **Who fights passes the call on.** A melee unit is struck where it met the enemy, several
+    /// units ahead of the army it left, so the circle round it holds only its fellow fighters. The
+    /// call therefore goes on from every ally that already fights ([`Self::is_fighting`]) and that
+    /// it reaches, by steps of the same radius, to the fighters resting beside them: units with no
+    /// order, not holding, that acquire by themselves (no harvesters). Those who answer pass on only
+    /// later calls, so a call widens the fight by one radius: a single shot draws its first circle, and only
+    /// blow after blow brings a whole army. It never brings a unit farther from the attacker than
+    /// the leash of an automatic chase (`MovementRules::acquire_leash_radius`). Whether 5.0.14's
+    /// recruits pass a call on is not in its data; this is the project's rule.
     fn call_for_help(
         &mut self,
         victim_id: EntityId,
@@ -596,48 +661,61 @@ impl SimWorld {
         victim_pos: SimVec2,
         attacker_id: EntityId,
     ) {
-        let Some((attacker_arch, attacker_plane)) = self.entities.get(&attacker_id).and_then(|a| {
-            let arch = self.catalog.get(a.unit_type_id).ok()?;
-            Some((arch, a.combat_plane(arch)))
-        }) else {
+        let Some(attacker) = self.entities.get(&attacker_id) else {
             return;
         };
+        let Ok(attacker_arch) = self.catalog.get(attacker.unit_type_id) else {
+            return;
+        };
+        let attacker_plane = attacker.combat_plane(attacker_arch);
+        let attacker_pos = attacker.position;
         let call_radius_sq = SimScalar::from_i32(CALL_FOR_HELP_RADIUS_SQ);
-        let mut answering = std::mem::take(&mut self.scratch_neighbors);
-        answering.clear();
+        let leash = self.catalog.movement_rules().acquire_leash_radius();
+        let leash_sq = leash * leash;
+        let mut call = std::mem::take(&mut self.scratch_call);
         for (&id, entity) in &self.entities {
-            if entity.owner != owner
-                || !entity.is_alive()
-                || entity.is_holding_position
-                || entity.is_immobile
-                || entity.is_hidden()
-            {
+            if entity.owner != owner || !entity.is_alive() || entity.is_hidden() {
                 continue;
             }
             let Ok(arch) = self.catalog.get(entity.unit_type_id) else {
                 continue;
             };
-            let called = if id == victim_id {
-                matches!(entity.order_queue.front(), None | Some(UnitOrder::Idle))
+            let idle = matches!(entity.order_queue.front(), None | Some(UnitOrder::Idle));
+            let engagement = Self::engagement_of(entity, arch);
+            let in_leash = entity.position.distance_sq(attacker_pos) <= leash_sq;
+            let (heard, rests) = if id == victim_id {
+                (idle, false)
             } else {
-                matches!(Self::engagement_of(entity, arch), Engagement::Seek)
-                    && entity.position.distance_sq(victim_pos) <= call_radius_sq
+                if in_leash && Self::is_fighting(entity, engagement) {
+                    call.fighting.push(entity.position);
+                }
+                let seeks = matches!(engagement, Engagement::Seek);
+                let near = entity.position.distance_sq(victim_pos) <= call_radius_sq;
+                // A unit that acquires nothing by itself, a harvester left idle, answers only what
+                // it hears from the struck unit itself.
+                let joins = idle && !Self::holds_fire(entity, arch, engagement);
+                (seeks && near, joins && in_leash)
             };
+            if !(heard || rests) || entity.is_holding_position || entity.is_immobile {
+                continue;
+            }
             // Plan `2026-12-07-autocast-toggle` Amendment 1, D-A4: an answer is an automatic
             // attack, so a weapon that excludes the attacker from acquisition does not answer.
-            let can_answer = called
-                && arch
-                    .weapon_in_stance(attacker_plane, entity.stance_weapons(arch))
-                    .is_some_and(|w| {
-                        w.target_flags.intersects(attacker_arch.attributes)
-                            && (!w.acquire_excludes.intersects(attacker_arch.attributes)
-                                || self.acquire_lifted(entity, arch))
-                    });
-            if can_answer {
-                answering.push(id);
+            let can_answer = arch
+                .weapon_in_stance(attacker_plane, entity.stance_weapons(arch))
+                .is_some_and(|w| {
+                    w.target_flags.intersects(attacker_arch.attributes)
+                        && (!w.acquire_excludes.intersects(attacker_arch.attributes)
+                            || self.acquire_lifted(entity, arch))
+                });
+            if can_answer && heard {
+                call.answering.push(id);
+            } else if can_answer {
+                call.resting.push((id, entity.position));
             }
         }
-        for &unit_id in &answering {
+        call.pass_on(victim_pos, call_radius_sq);
+        for &unit_id in &call.answering {
             let Some(unit) = self.entities.get_mut(&unit_id) else {
                 continue;
             };
@@ -653,7 +731,18 @@ impl SimWorld {
                 Self::engage(unit, attacker_id);
             }
         }
-        self.scratch_neighbors = answering;
+        call.clear();
+        self.scratch_call = call;
+    }
+
+    /// Whether `entity`, of the given `engagement`, fights: it carries out an attack, or it holds
+    /// or tracks with an enemy in reach. Such a unit passes a call for help on.
+    fn is_fighting(entity: &Entity, engagement: Engagement) -> bool {
+        match engagement {
+            Engagement::Acquired(_) | Engagement::Explicit(_) => true,
+            Engagement::Hold | Engagement::Track { .. } => entity.current_target.is_some(),
+            Engagement::Seek | Engagement::Busy => false,
+        }
     }
 
     /// Phase 4: Deterministic target acquisition.
@@ -2186,7 +2275,7 @@ mod call_for_help_tests {
         Ok(())
     }
 
-    /// Guard: an attack-mover 6 from the victim (radius 5) does not answer; the idle victim does.
+    /// Guard: an attack-mover 6 from the victim (radius 4) does not answer; the idle victim does.
     #[test]
     fn an_ally_beyond_the_call_radius_does_not_answer() -> TestResult {
         let probe = world(
@@ -2216,6 +2305,67 @@ mod call_for_help_tests {
             .into_iter()
             .collect::<VecDeque<_>>(),
             "the idle victim's own response is unchanged"
+        );
+        Ok(())
+    }
+
+    /// Allies that fight pass a call on to the resting ones beside them, as far as the leash of an
+    /// automatic chase (21) reaches from the attacker. East of the victim stand fighters 3 apart,
+    /// each with a resting unit 2 beside it, out to 30; the attacker is 7 north of the victim.
+    #[test]
+    fn fighting_allies_pass_a_call_on_within_the_leash() -> TestResult {
+        let mut world = world(
+            GameMap::new(64, 32, MapCell::default_ground(CliffLevel(0)))?,
+            3,
+        );
+        let kind = ranged(&world)?;
+        let victim = world.spawn_unit(kind, PlayerId(0), SimVec2::from_i32(10, 10))?;
+        let attacker_at = SimVec2::from_i32(10, 17);
+        let attacker = world.spawn_unit(kind, PlayerId(1), attacker_at)?;
+        let other = world.spawn_unit(kind, PlayerId(1), SimVec2::from_i32(60, 30))?;
+        step(&mut world);
+        let mut resting = Vec::new();
+        for east in (13..=40).step_by(3) {
+            let fighter = world.spawn_unit(kind, PlayerId(0), SimVec2::from_i32(east, 10))?;
+            let unit = world.entities.get_mut(&fighter).ok_or("fighter")?;
+            unit.order_queue = [UnitOrder::AttackTarget {
+                target: other,
+                origin: AttackOrigin::Acquired,
+            }]
+            .into_iter()
+            .collect();
+            resting.push(world.spawn_unit(kind, PlayerId(0), SimVec2::from_i32(east, 8))?);
+        }
+        world.apply_combat_retaliation(victim, attacker);
+        let mut answered = 0;
+        for &id in &resting {
+            let unit = &world.entities[&id];
+            let near = unit.position.distance(attacker_at) <= SimScalar::from_i32(21);
+            assert_eq!(!unit.order_queue.is_empty(), near, "at {:?}", unit.position);
+            answered += usize::from(near);
+        }
+        assert!(
+            (1..resting.len()).contains(&answered),
+            "{answered} answered"
+        );
+        Ok(())
+    }
+
+    /// A resting unit beyond the call's radius of which no ally fights stays at rest: one blow
+    /// draws only the first circle.
+    #[test]
+    fn a_first_call_does_not_run_through_a_resting_crowd() -> TestResult {
+        let (mut world, victim, ally, attacker) = standard(&[])?;
+        let kind = world.entities[&ally].unit_type_id;
+        let behind = world.spawn_unit(kind, PlayerId(0), SimVec2::from_i32(15, 10))?;
+        world.apply_combat_retaliation(victim, attacker);
+        assert_eq!(world.entities[&ally].current_target, Some(attacker));
+        assert_eq!(queue(&world, behind)?, VecDeque::new(), "the first blow");
+        world.apply_combat_retaliation(victim, attacker);
+        assert_eq!(
+            world.entities[&behind].current_target,
+            Some(attacker),
+            "the second"
         );
         Ok(())
     }

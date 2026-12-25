@@ -1339,12 +1339,12 @@ fn help_is_answered_only_when_switched_on() {
         let mut siege = Siege::new(rotation, register_tower);
         let kind = register_excluder(&mut siege.arena.world, on, true);
         let plain = register_target(&mut siege.arena.world);
-        // The ally stands 2 from the tower's edge, inside its reach (6); the excluder 4.8
+        // The ally stands 2.9 from the tower's edge, inside its reach (6); the excluder 3.6
         // further west, beyond the tower's reach and its own scan range (5) of the tower,
-        // within the call radius (5, centre to centre) of the ally.
-        let ally_at = siege.west(2.0, 0.0);
+        // within the call radius (4, centre to centre) of the ally.
+        let ally_at = siege.west(2.9, 0.0);
         let ally = siege.spawn(plain, ME, ally_at);
-        let excluder = siege.spawn(kind, ME, siege.west(6.8, 0.0));
+        let excluder = siege.spawn(kind, ME, siege.west(6.5, 0.0));
         let mut answered = false;
         for _ in 0..100 {
             siege.arena.idle(1);
