@@ -39,7 +39,6 @@ use crate::battle_pipeline::session::BattleSession;
 use crate::battle_presentation::BattlePresentation;
 use crate::battle_selection::BattleSelection;
 use crate::bubble_shader::FlipbookRegistry;
-use crate::effects::stance::statuses_of;
 use crate::input_policy::InputOwnership;
 use crate::media::ClientMediaStatus;
 
@@ -206,11 +205,10 @@ pub struct HudModel {
     /// numbers changes; empty when the focus has no hangar of the viewer's.
     pub hangar_line: String,
     /// How much faster than usual the focused structure works while it bears a status that hurries
-    /// it ("50 % faster"), empty otherwise. The snapshot says which statuses a unit bears, but not
-    /// for how long.
+    /// it, and for how long yet ("50 % faster · 12 s"); empty otherwise.
     pub haste_line: String,
-    /// The per cent `haste_line` was written for.
-    shown_haste: u32,
+    /// The per cent and the seconds `haste_line` was written for.
+    shown_haste: (u32, u64),
     /// Cached "Energy 75 / 200" line of the focused unit, rewritten only when one of the two
     /// whole numbers changes; empty when the focus shows no energy.
     pub energy_line: String,
@@ -786,34 +784,39 @@ impl HudModel {
         }
     }
 
-    /// Rewrites `haste_line` when the production rate of the statuses the leading unit bears
-    /// (`statuses`, the frame's list) changed.
-    fn rewrite_haste_line(
-        &mut self,
-        spells: &sim_core::catalog::SpellCatalog,
-        statuses: &[sim_types::StatusView],
-    ) {
+    /// Rewrites `haste_line` when the production rate of the statuses the leading unit bears, or
+    /// the whole seconds until the first of them runs out, changed.
+    fn rewrite_haste_line(&mut self, spells: &sim_core::catalog::SpellCatalog) {
         let borne = self
             .focus
             .and(self.lead)
-            .map_or(&[][..], |lead| statuses_of(statuses, lead.id));
-        let rate = borne
-            .iter()
-            .filter_map(|view| spells.status(view.status))
-            .fold(1.0_f32, |rate, status| {
-                rate * status.spec.production_rate_factor.to_f32()
-            });
+            .map_or(&[][..], |lead| self.view.status_times_of(lead.id));
+        let (mut rate, mut ticks) = (1.0_f32, u32::MAX);
+        for view in borne {
+            let Some(status) = spells.status(view.status) else {
+                continue;
+            };
+            let factor = status.spec.production_rate_factor;
+            if factor != sim_types::SimScalar::ONE {
+                rate *= factor.to_f32();
+                ticks = ticks.min(view.remaining_ticks);
+            }
+        }
         #[expect(
             clippy::cast_possible_truncation,
             clippy::cast_sign_loss,
             reason = "a rate is a small number, and a negative share saturates to none"
         )]
         let haste = ((rate - 1.0) * 100.0).round() as u32;
-        if haste != self.shown_haste {
-            self.shown_haste = haste;
+        let shown = match haste {
+            0 => (0, 0),
+            _ => (haste, seconds_up(ticks)),
+        };
+        if shown != self.shown_haste {
+            self.shown_haste = shown;
             self.haste_line.clear();
-            if haste > 0 {
-                let _ = write!(self.haste_line, "{haste} % faster");
+            if let (1.., seconds) = shown {
+                let _ = write!(self.haste_line, "{haste} % faster · {seconds} s");
             }
         }
     }
@@ -1092,8 +1095,7 @@ pub fn refresh_hud_focus(
             &session.frames.presented().bubbles,
         );
         if let Some(world) = session.world() {
-            let statuses = session.frames.presented_statuses();
-            model.rewrite_haste_line(world.catalog.spells(), statuses);
+            model.rewrite_haste_line(world.catalog.spells());
         }
     } else {
         model.focus = None;
@@ -1127,7 +1129,7 @@ mod tests {
 
     /// Only a status that hurries production is told, and only of the unit in focus.
     #[test]
-    fn the_focused_structure_says_how_much_faster_a_status_makes_it_work() {
+    fn the_focused_structure_says_how_much_faster_a_status_makes_it_work_and_how_long() {
         let catalogs = sim_fixtures::shipped_catalogs();
         let spells = catalogs.units.spells();
         let id = |name| spells.status_id(name).expect("invariant: a shipped status");
@@ -1136,21 +1138,33 @@ mod tests {
             unit_type: UnitTypeId(1),
             owner: sim_types::PlayerId(0),
         };
-        let borne = |entity, status| sim_types::StatusView { entity, status };
+        let borne = |entity, status, remaining_ticks| sim_types::StatusTimeView {
+            entity,
+            status,
+            remaining_ticks,
+        };
         let (hurried, other) = (EntityId(4), EntityId(7));
-        let statuses = [
-            borne(hurried, id("time_surge")),
-            borne(other, id("shadow_stride_attack_delay")),
-        ];
         let mut model = HudModel {
             focus: Some(focused(None, None)),
             lead: Some(lead(hurried)),
             ..HudModel::default()
         };
-        model.rewrite_haste_line(spells, &statuses);
-        assert_eq!(model.haste_line, "50 % faster");
+        let delay = id("shadow_stride_attack_delay");
+        model.view.status_times = vec![
+            borne(hurried, delay, 3),
+            borne(hurried, id("time_surge"), 500),
+            borne(other, delay, 10),
+        ];
+        model.view.status_times.sort_unstable();
+        model.rewrite_haste_line(spells);
+        assert_eq!(model.haste_line, "50 % faster · 20 s");
+        for time in &mut model.view.status_times {
+            time.remaining_ticks = 26;
+        }
+        model.rewrite_haste_line(spells);
+        assert_eq!(model.haste_line, "50 % faster · 2 s", "rounded up");
         model.lead = Some(lead(other));
-        model.rewrite_haste_line(spells, &statuses);
+        model.rewrite_haste_line(spells);
         assert_eq!(model.haste_line, "");
     }
 

@@ -37,6 +37,7 @@ use super::card::{
 };
 use super::catalog::ArchetypeCommands;
 use super::model::HudModel;
+use super::square_clicks::{PanelClick, Square, SquareClicks};
 use crate::battle_input::command_mode::CommandMode;
 use crate::battle_input::controls_open;
 use crate::battle_pipeline::commands::{BattleCommandQueue, CastOrder, SubmissionError};
@@ -57,8 +58,10 @@ pub struct HudIntent {
     pub action: Option<CardAction>,
     /// A queue row: the structure and the job's position in its queue.
     pub cancel_job: Option<(EntityId, u32)>,
-    /// The unit whose square of the selection's grid was clicked.
-    pub tile: Option<EntityId>,
+    /// Where the selection's part of the panel was clicked, in egui points.
+    pub clicked_at: Option<bevy_egui::egui::Pos2>,
+    /// The square of the selection's grid that was clicked there.
+    pub square: Option<Square>,
     /// The idle worker button, for
     /// [`select_idle_worker`](super::idle_workers::select_idle_worker).
     pub idle_worker: bool,
@@ -256,25 +259,32 @@ pub fn apply_hud_intent(
     mut session: ResMut<'_, BattleSession>,
     mut mode: ResMut<'_, CommandMode>,
     mut card: ResMut<'_, CommandCard>,
+    time: Res<'_, Time<Real>>,
+    mut clicks: Local<'_, SquareClicks>,
 ) {
-    if intent.action.is_none() && intent.cancel_job.is_none() && intent.tile.is_none() {
+    if intent.action.is_none() && intent.cancel_job.is_none() && intent.clicked_at.is_none() {
         return;
     }
     let (action, job) = (intent.action.take(), intent.cancel_job.take());
-    let tile = intent.tile.take();
+    let (clicked_at, square) = (intent.clicked_at.take(), intent.square.take());
     let Some(viewer) = model.viewer.filter(|_| controls_open(&lab, &session)) else {
         return;
     };
     let shift = any_pressed(&keyboard, &SHIFT_MODIFIERS);
-    // As a click on the unit in the world does (`battle_input`): it becomes the selection, and with
-    // Shift it leaves it.
-    if let Some(unit) = tile {
-        if shift {
-            selection.toggle_conjoined(unit, Some(&model.view));
-        } else {
-            selection.select_conjoined(unit, Some(&model.view));
+    if let Some(place) = clicked_at {
+        let click = PanelClick {
+            place,
+            square,
+            now: time.elapsed(),
+            shift,
+            control: any_pressed(&keyboard, &CONTROL_MODIFIERS),
+        };
+        let bubbles = &session.frames.presented().bubbles;
+        // The second click of a double click on a structure's square falls on its queue: it must
+        // cancel no job.
+        if clicks.apply(&click, (&model, viewer), bubbles, &mut selection) {
+            return;
         }
-        return;
     }
     let mut ctx = CardContext {
         session: &mut session,

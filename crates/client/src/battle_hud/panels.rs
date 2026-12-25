@@ -667,6 +667,11 @@ fn draw_command_panel(
             let queue = padded.with_min_y(padded.bottom() - QUEUE_HEIGHT);
             geometry.selection_column = Some(padded);
             geometry.queue_column = Some(queue);
+            intent.clicked_at = ui.input(|input| {
+                let pointer = &input.pointer;
+                let place = pointer.interact_pos().filter(|_| pointer.primary_clicked());
+                place.filter(|place| rooms.selection.contains(*place))
+            });
             draw_selection(ui, padded, surfaces, intent, geometry);
             draw_queue(ui, queue, surfaces, intent, geometry);
             geometry.card_column = Some(rooms.card);

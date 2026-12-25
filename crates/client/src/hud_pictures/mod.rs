@@ -2,7 +2,7 @@
 //!
 //! # Responsibility
 //! Owns [`HudPictures`]: the **sheet**, one image with a square cell for each catalog identity that
-//! holds a still of it, and the **portrait**, one image that plays what the focused unit's bubble
+//! holds a still of it and a second one that holds the still of a locked button, and the **portrait**, one image that plays what the focused unit's bubble
 //! plays. Both show the identity's own admitted atlas and nothing else: an identity whose atlas is
 //! not on the GPU has no picture ([`HudPictures::still`] is `None`), and the panel then shows words.
 //!
@@ -102,6 +102,9 @@ pub struct PictureDraw {
     pub crop: f32,
     /// Whether the shown and the fit atlas carry alpha.
     pub alpha: [bool; 2],
+    /// Whether it is the still of a locked button: grey, and as bright as every other such still
+    /// whatever its atlas is.
+    pub locked: bool,
 }
 
 /// The still of one identity on the sheet.
@@ -141,7 +144,8 @@ pub struct HudPictures {
     portrait: Option<(Handle<Image>, egui::TextureId)>,
     plate: Option<(Handle<Image>, egui::TextureId)>,
     sky: Option<(Handle<Image>, egui::TextureId)>,
-    /// One per catalog identity, sorted by it; the index is the cell.
+    /// One per catalog identity, sorted by it. The index is the sheet's cell of the still, and the
+    /// locked stills follow in the same order.
     cells: Vec<Cell>,
     /// Moves whenever a cell's draw changed.
     generation: u64,
@@ -152,6 +156,26 @@ impl HudPictures {
     /// The still of `unit_type`, if its atlas is on the GPU.
     #[must_use]
     pub fn still(&self, unit_type: UnitTypeId) -> Option<Picture> {
+        self.on_sheet(unit_type, 0)
+    }
+
+    /// The still of `unit_type` for a button that is locked, if its atlas is on the GPU.
+    #[must_use]
+    pub fn locked_still(&self, unit_type: UnitTypeId) -> Option<Picture> {
+        self.on_sheet(unit_type, self.cells.len())
+    }
+
+    /// What each cell of the sheet shows.
+    fn sheet_draws(&self) -> impl Iterator<Item = Option<PictureDraw>> + '_ {
+        let draws = |locked| {
+            let cells = self.cells.iter();
+            cells.map(move |cell| cell.draw.map(|draw| PictureDraw { locked, ..draw }))
+        };
+        draws(false).chain(draws(true))
+    }
+
+    /// The picture `first` cells after the still of `unit_type`.
+    fn on_sheet(&self, unit_type: UnitTypeId, first: usize) -> Option<Picture> {
         let index = self
             .cells
             .binary_search_by_key(&unit_type, |cell| cell.unit_type)
@@ -159,7 +183,7 @@ impl HudPictures {
         self.cells[index].draw?;
         let (_, texture) = self.sheet.as_ref()?;
         let [columns, rows] = sheet_cells(self.cells.len());
-        let index = u32::try_from(index).ok()?;
+        let index = u32::try_from(first + index).ok()?;
         #[expect(
             clippy::cast_precision_loss,
             reason = "a sheet has a few hundred cells"
@@ -208,9 +232,9 @@ fn whole(image: Option<&(Handle<Image>, egui::TextureId)>) -> Option<Picture> {
     })
 }
 
-/// Columns and rows of a sheet for `count` identities.
+/// Columns and rows of a sheet for `count` identities, two cells for each.
 fn sheet_cells(count: usize) -> [u32; 2] {
-    let count = u32::try_from(count).unwrap_or(u32::MAX).max(1);
+    let count = u32::try_from(2 * count).unwrap_or(u32::MAX).max(1);
     [SHEET_COLUMNS, count.div_ceil(SHEET_COLUMNS)]
 }
 
@@ -371,6 +395,7 @@ fn still_draw(registry: &FlipbookRegistry, unit_type: UnitTypeId) -> Option<Pict
         gain: STILL_GAIN,
         crop: STILL_CROP,
         alpha: [has_alpha(meta); 2],
+        locked: false,
     })
 }
 
@@ -468,6 +493,7 @@ mod tests {
             gain: STILL_GAIN,
             crop: STILL_CROP,
             alpha: [true; 2],
+            locked: false,
         };
         let cells = (0..20_u16)
             .map(|index| Cell {
@@ -482,10 +508,20 @@ mod tests {
         };
         assert_eq!(pictures.still(UnitTypeId(1)), None, "not in the catalog");
         assert_eq!(pictures.still(UnitTypeId(12)), None, "no atlas");
-        // The eighteenth identity stands in the second column of the second of two rows.
-        let uv = pictures.still(UnitTypeId(51)).map(|picture| picture.uv);
-        let expected = egui::Rect::from_min_max(egui::pos2(0.0625, 0.5), egui::pos2(0.125, 1.0));
-        assert_eq!(uv, Some(expected));
+        // Twenty identities fill forty cells, three rows of sixteen: the eighteenth stands in the
+        // second column of the second row, its locked still twenty cells on in the third.
+        let at = |column: f32, row: f32| {
+            let corner = |column: f32, row: f32| egui::pos2(column / 16.0, row / 3.0);
+            egui::Rect::from_min_max(corner(column, row), corner(column + 1.0, row + 1.0))
+        };
+        let uv = |picture: Option<Picture>| picture.map(|picture| picture.uv);
+        assert_eq!(uv(pictures.still(UnitTypeId(51))), Some(at(1.0, 1.0)));
+        let locked = pictures.locked_still(UnitTypeId(51));
+        assert_eq!(uv(locked), Some(at(5.0, 2.0)));
+        let draws: Vec<_> = pictures.sheet_draws().collect();
+        assert_eq!(draws.len(), 40);
+        assert_eq!(draws[17], Some(draw));
+        assert!(draws[37].is_some_and(|draw| draw.locked));
         assert_eq!(pictures.portrait(), None, "nobody is in focus");
     }
 }
