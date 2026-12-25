@@ -40,7 +40,7 @@
 #import bevy_core_pipeline::tonemapping::tone_mapping
 #endif
 #import "shaders/fog_of_war.wgsl"::{FogOfWarLook, fog_of_war_shade}
-#import "shaders/bubble_still.wgsl"::{StillLook, StillPoint, StillColor, still_decay, still_shade, still_behind, still_front, still_join}
+#import "shaders/bubble_still.wgsl"::{StillLook, StillPoint, StillColor, still_decay, still_shade, still_behind, still_front, still_join, still_tile}
 
 struct BubbleUniform {
     team_color: vec4<f32>,
@@ -124,6 +124,12 @@ fn vertex(vertex: Vertex) -> VertexOutput {
     out.world_position = vec4<f32>(middle + (out.world_position.xyz - middle) * still_reach(), out.world_position.w);
     out.world_position.y -= shell.shape.x;
     out.position = position_world_to_clip(out.world_position.xyz);
+    if (still_look() != 0u && bubble.shape_kind == 1u) {
+        // A still building is a tile that faces the camera. Its middle is on the ground, so it takes
+        // the depth of a plane this far in front, or the ground would cover its lower half.
+        let front = position_world_to_clip(middle + STILL_TILE_LIFT * bubble.radius * normalize(view.world_from_view[2].xyz));
+        out.position.z = front.z / front.w * out.position.w;
+    }
 #endif
 #ifdef VERTEX_UVS_A
     out.uv = vertex.uv;
@@ -181,13 +187,26 @@ const STILL_HIDDEN: u32 = 256u;        // cloaked or burrowed
 const STILL_REACHING: u32 = 62u;       // the signs drawn beyond the outline
 // How far beyond its outline a still bubble with such a sign draws, in radii.
 const STILL_REACH: f32 = 1.85;
+// The same of a building at rest: its tile's corners and its gauge.
+const STILL_TILE_REACH: f32 = 1.35;
+// How far in front of its middle, towards the camera, a building's tile is taken to stand, in radii.
+const STILL_TILE_LIFT: f32 = 1.1;
+const STILL_GAUGE: u32 = 512u;         // a building that could work: it has a gauge
+const STILL_WORKS: u32 = 1024u;        // it works: build_progress is the gauge's level
+const STILL_MORPHS: u32 = 2048u;       // that work changes it
+const STILL_UNPOWERED: u32 = 4096u;
+
+// The bubble's look: 0 the videos, else 1 + the index in still_looks.
+fn still_look() -> u32 {
+    return (bubble.feature_flags >> FLAG_LOOK_SHIFT) & FLAG_LOOK_MASK;
+}
 
 // Size of the drawn sphere in radii: a still bubble grows while it draws beyond its outline.
 fn still_reach() -> f32 {
-    let still = ((bubble.feature_flags >> FLAG_LOOK_SHIFT) & FLAG_LOOK_MASK) != 0u;
     let reaching = (bubble.is_attacking & STILL_REACHING) != 0u || bubble.anim_period != 0u
         || bubble.hull_hit_angle_rad > 0.0 || bubble.shield_hit_flash > 0.0;
-    return select(1.0, STILL_REACH, still && reaching && bubble.shape_kind == 0u);
+    let resting = select(1.0, STILL_TILE_REACH, bubble.shape_kind == 1u);
+    return select(1.0, select(resting, STILL_REACH, reaching), still_look() != 0u);
 }
 
 // Clock units since the tick `tick`.
@@ -457,6 +476,10 @@ fn still_fragment(
     // and a walker bounces along. A dome stands.
     var shift = vec2<f32>(0.0);
     var tilt = 0.0;
+    if (!sphere) {
+        // A building stands; only its gun's shot shakes it.
+        shift = -0.4 * look.fire.z * point.shot * f32(!point.melee) * point.aim;
+    }
     if (sphere) {
         let lunge = sin(3.14159 * point.shot_life) * f32(bubble.anim_period != 0u);
         shift += point.aim * select(-look.fire.z * point.shot, look.fire.w * lunge, point.melee);
@@ -472,34 +495,43 @@ fn still_fragment(
     }
     let disk = drawn - shift;
     let r2 = dot(disk, disk);
-    let r = sqrt(r2);
+    var r = sqrt(r2);
     point.disk = disk;
     point.ball = vec3<f32>(disk.x, -disk.y, sqrt(max(1.0 - r2, 0.0)));
+    if (!sphere) {
+        // A building is a flat tile, hardly domed.
+        r = still_tile(disk, look);
+        point.ball = normalize(vec3<f32>(0.3 * disk.x, -0.3 * disk.y, 1.0));
+        point.building = true;
+        point.raising = bubble.anim_state == 0u;
+        point.morphs = (signs & STILL_MORPHS) != 0u;
+        point.unpowered = (signs & STILL_UNPOWERED) != 0u;
+        point.aura = shell.rim;
+        point.gauge = select(-1.0, 0.0, (signs & STILL_GAUGE) != 0u);
+        if (point.raising || (signs & STILL_WORKS) != 0u) {
+            point.gauge = clamp(bubble.build_progress, 0.0, 1.0);
+        }
+    }
+    point.r = r;
     // The fragment's own point on the ball: a grown sphere's surface is not the bubble's.
     var surface = in.world_position.xyz;
     if (sphere) {
         surface = center + bubble.radius * (right * disk.x - up * disk.y + back * point.ball.z);
+    } else {
+        surface = center + bubble.radius * (right * disk.x - up * disk.y);
     }
 
     // The still: its view circle, ten bits each for the centre and the radius.
     let packed = bubble.anim_offset;
     let circle = vec3<f32>(vec3<u32>(packed & 1023u, (packed >> 10u) & 1023u, (packed >> 20u) & 1023u)) / 1023.0;
     let turned = vec2<f32>(disk.x * cos(tilt) + disk.y * sin(tilt), disk.y * cos(tilt) - disk.x * sin(tilt));
-    var from_middle = (turned + point.aim * point.shot * look.times.z) * circle.z / look.picture.w;
+    var from_middle = (turned + point.aim * point.shot * look.times.z) * circle.z / select(look.state.x, look.picture.w, sphere);
     if (dot(heading, right) < 0.0) {
         from_middle.x = -from_middle.x;
     }
     let uv = circle.xy + from_middle;
     point.picture = sample_still(uv, -0.5);
     point.soft = sample_still(uv, 2.0);
-    if (bubble.anim_state == 0u) { // Constructing
-        let fill_height = construction_height(surface.y, center.y, bubble.radius, bubble.shape_kind);
-        if (fill_height > bubble.build_progress) {
-            let grid = min(step(0.92, fract(fill_height * 20.0)) + step(0.92, fract(in.uv.x * 20.0)), 1.0);
-            point.picture = vec4<f32>(0.1, 0.6, 1.0, grid);
-            point.soft = point.picture;
-        }
-    }
     if (shell.tint.a > 0.0) {
         let shade = dot(point.picture.rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
         let tinted = shell.tint.rgb * (0.35 + 0.65 * min(shade * 2.0, 1.0));
@@ -510,10 +542,7 @@ fn still_fragment(
     // inside it. A dome's line also follows its foot.
     let width = clamp(look.edge.x, look.edge.y * radii_per_pixel, look.edge.z * radii_per_pixel);
     let inner = max(0.7 * width, 1.25 * radii_per_pixel);
-    var from_edge = 1.0 - r;
-    if (!sphere) {
-        from_edge = min(from_edge, max((surface.y - center.y) / max(bubble.radius, 0.001), 0.0));
-    }
+    let from_edge = 1.0 - r;
     point.line = 1.0 - smoothstep(width, width + radii_per_pixel, from_edge);
     point.inner_line = (1.0 - point.line) * (1.0 - smoothstep(width + inner, width + inner + radii_per_pixel, from_edge));
     if (point.hidden) {
@@ -549,16 +578,23 @@ fn still_fragment(
     alpha *= 1.0 - smoothstep(1.0 - radii_per_pixel, 1.0, r) * 0.85;
 
     // What the unit does beyond its outline, behind the ball and in front of it.
-    if (sphere) {
+    {
         alpha *= step(r, 1.0);
-        point.anchored = (signs & STILL_ANCHORED) != 0u;
+        point.anchored = sphere && (signs & STILL_ANCHORED) != 0u;
         point.load = select(select(0u, 2u, (signs & STILL_GAS) != 0u), 1u, (signs & STILL_CRYSTAL) != 0u);
         point.progress = -1.0;
         if (bubble.hull_hit_angle_rad > 0.0) {
             // It ends at the tick hull_hit_flash, after hull_hit_angle_rad ticks.
             let left = (f32(bitcast<i32>(u32(bubble.hull_hit_flash) * 1024u - now))) / 1024.0;
             point.progress = clamp(1.0 - left / bubble.hull_hit_angle_rad, 0.0, 1.0);
-            point.done = clamp(-left / 8.0, 0.0, 1.0);
+            point.done = clamp(-left / select(16.0, 8.0, sphere), 0.0, 1.0);
+        }
+        if (!sphere) {
+            // A building's recharge of a warp fills its gauge like any work.
+            if (point.progress >= 0.0 && point.done <= 0.0 && point.gauge <= 0.0) {
+                point.gauge = point.progress;
+            }
+            point.progress = -1.0;
         }
         point.channel = select(-1.0, still_phase(look.work.z, 0.0), (signs & STILL_CHANNEL) != 0u);
         let all = still_join(still_front(point, look), still_join(StillColor(color * alpha, alpha), still_behind(point, drawn, look)));
@@ -583,8 +619,7 @@ fn still_fragment(
     }
 #ifdef BEHIND_TERRAIN
     let resting = center.y + shell.shape.x;
-    let foot = select(resting - bubble.radius, resting, bubble.shape_kind == 1u);
-    if (in.world_position.y < foot) {
+    if (sphere && in.world_position.y < resting - bubble.radius) {
         discard;
     }
     output.a *= mix(BEHIND_TERRAIN_BODY, BEHIND_TERRAIN_MARK, point.line);
@@ -623,8 +658,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     var r2: f32;
     var r: f32;
 
-    if (bubble.shape_kind == 0u) {
-        // Mobile Units: Discard perspective-stretched elliptical ears outside true 1:1 screen-space circle!
+    if (bubble.shape_kind == 0u || still_look() != 0u) {
+        // Mobile units, and buildings in a still look: Discard perspective-stretched elliptical ears outside true 1:1 screen-space circle!
         let screen_r2 = dot(screen_disk, screen_disk);
         if (screen_r2 > reach * reach) {
             discard;
