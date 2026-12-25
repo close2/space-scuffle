@@ -548,6 +548,7 @@ impl Screen<'_, '_> {
         self.card
             .slots
             .iter()
+            .chain(&self.card.fixed)
             .flatten()
             .find(|slot| wanted(&slot.action))
             .map(|slot| (slot.key, slot.enabled))

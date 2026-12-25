@@ -18,6 +18,9 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use bevy::prelude::*;
+use client::battle_hud::model::HudModel;
+use client::battle_hud::result::{ResultScreen, ViewerResult};
+use client::battle_hud::HudGeometry;
 use client::battle_pipeline::session::BattleSession;
 use client::command_log::MatchRecord;
 use client::content_identity::{build_label, identity};
@@ -26,7 +29,10 @@ use client::net_match::{NetMatch, RanTick};
 use client::runtime_battle::BattleDefinition;
 use client::skirmish::network::draw::NetGeometry;
 use client::skirmish::network::link::SessionLink;
-use client::skirmish::network::view::{NetButton, NetView, SAME_VERSION_NOTE};
+use client::skirmish::network::view::Stand;
+use client::skirmish::network::view::{
+    NetButton, NetView, SAME_VERSION_NOTE, SURRENDER_WAITS_NOTE,
+};
 use client::skirmish::network::{NetScreens, Pane};
 use client::skirmish::screen::SetupGeometry;
 use client::skirmish::{SetupPhase, SkirmishSetup};
@@ -272,6 +278,98 @@ fn a_match_that_comes_apart_ends_on_both_sides_and_is_written_down() {
         let record = MatchRecord::read(Path::new(path)).unwrap();
         assert!(record.desync.is_some());
     }
+}
+
+fn hud(harness: &Harness) -> &HudGeometry {
+    harness.app.world().resource::<HudGeometry>()
+}
+
+/// Clicks a control of the HUD or of the match menu.
+fn click(harness: &mut Harness, control: fn(&HudGeometry) -> Option<bevy_egui::egui::Rect>) {
+    let place = control(hud(harness)).expect("the control must be drawn");
+    let center = place.center();
+    harness.click(MouseButton::Left, Vec2::new(center.x, center.y));
+    harness.step(1);
+}
+
+/// Surrenders as a player does: the match menu, "Surrender", then yes.
+fn surrender(harness: &mut Harness) {
+    click(harness, |hud| hud.menu);
+    harness.step(1);
+    click(harness, |hud| hud.menu_surrender);
+    click(harness, |hud| hud.menu_surrender_confirm);
+}
+
+fn verdict(harness: &Harness) -> Option<ViewerResult> {
+    harness.app.world().resource::<ResultScreen>().verdict()
+}
+
+/// Waits for both verdicts, and checks that `winner` won and `loser` lost on the same tick.
+fn assert_decided(winner: &mut Harness, loser: &mut Harness) {
+    until(&mut [&mut *winner, &mut *loser], "both verdicts", |all| {
+        all.iter().all(|client| verdict(client).is_some())
+    });
+    assert_eq!(verdict(winner), Some(ViewerResult::Victory));
+    assert_eq!(verdict(loser), Some(ViewerResult::Defeat));
+    let ended = |client: &Harness| client.app.world().resource::<HudModel>().verdict_tick;
+    assert!(ended(winner).is_some());
+    assert_eq!(ended(winner), ended(loser));
+    for client in [winner, loser] {
+        assert_eq!(session(client).and_then(NetMatch::end_reason), None);
+    }
+}
+
+/// Two clients on their way through a match that has run a few ticks.
+fn playing() -> (Harness, Harness) {
+    let (mut ada, mut ben) = (boot(&assets()), boot(&assets()));
+    let place = host(&mut ada);
+    offer(&mut ada, &mut ben, place);
+    press(&mut ben, NetButton::Accept);
+    play(&mut [&mut ada, &mut ben], 20, usize::MAX);
+    (ada, ben)
+}
+
+#[test]
+fn a_surrender_through_the_menu_decides_the_match_on_both_sides_alike() {
+    let (mut ada, mut ben) = playing();
+    surrender(&mut ben);
+    assert_decided(&mut ada, &mut ben);
+}
+
+#[test]
+fn a_surrender_ends_the_own_pause_and_waits_out_the_other_one_in_sight() {
+    let (mut ada, mut ben) = playing();
+    let paused = |client: &Harness, ours: bool, theirs: bool| matches!(net(client).view(), NetView::Playing(Stand::Paused { by_us, by_peer, .. }) if *by_us == ours && *by_peer == theirs);
+    click(&mut ada, |hud| hud.pause);
+    until(&mut [&mut ada, &mut ben], "one pause", |all| {
+        paused(all[0], true, false) && paused(all[1], false, true)
+    });
+    click(&mut ben, |hud| hud.pause);
+    until(&mut [&mut ada, &mut ben], "both pauses", |all| {
+        paused(all[0], true, true) && paused(all[1], true, true)
+    });
+    let ticks = [ada.world().current_tick, ben.world().current_tick];
+    let notes = |client: &Harness| {
+        let sign = net(client).match_sign().expect("a paused match says so");
+        sign.lines.iter().any(|line| line == SURRENDER_WAITS_NOTE)
+    };
+    assert!(!notes(&ben));
+
+    surrender(&mut ben);
+    until(&mut [&mut ada, &mut ben], "one pause again", |all| {
+        paused(all[0], true, false) && paused(all[1], false, true)
+    });
+    assert!(notes(&ben), "the surrender is not lost");
+    assert!(!notes(&ada));
+    for _ in 0..50 {
+        ada.step(1);
+        ben.step(1);
+    }
+    assert_eq!([ada.world().current_tick, ben.world().current_tick], ticks);
+    assert_eq!((verdict(&ada), verdict(&ben)), (None, None));
+
+    press(&mut ada, NetButton::Resume);
+    assert_decided(&mut ada, &mut ben);
 }
 
 fn label(text: &str) -> Label {

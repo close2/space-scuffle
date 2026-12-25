@@ -265,6 +265,13 @@ impl HudModel {
         self.selection_changes
     }
 
+    /// [`BattleSelection::choices`] as of the latest rewrite: moves with every selection the player
+    /// makes, of the same units too, and never with a loss or a morph.
+    #[must_use]
+    pub const fn selection_choices(&self) -> u64 {
+        self.seen_choices
+    }
+
     /// Every growable buffer this model retains, as `(name, address, capacity in elements)`.
     ///
     /// Evidence for the steady-state tests that a refresh reuses storage: the list is the same on
@@ -325,9 +332,12 @@ impl HudModel {
         )
     }
 
-    /// Whether the summary still describes `selection`.
+    /// Whether the summary still describes `selection`, as the player last made it: a choice of the
+    /// same units is a choice all the same.
     fn selection_is_current(&self, selection: &BattleSelection) -> bool {
-        selection.ids() == self.last_selection && selection.inspected() == self.last_inspected
+        selection.ids() == self.last_selection
+            && selection.inspected() == self.last_inspected
+            && selection.choices() == self.seen_choices
     }
 
     /// Catches the summary up with `selection` between two refreshes.
@@ -378,7 +388,9 @@ impl HudModel {
         selection: &BattleSelection,
         bubbles: &[BubbleRenderInstance],
     ) {
-        if !self.selection_is_current(selection) && self.seen_choices != selection.choices() {
+        let same =
+            selection.ids() == self.last_selection && selection.inspected() == self.last_inspected;
+        if !same && self.seen_choices != selection.choices() {
             self.selection_changes += 1;
         }
         self.seen_choices = selection.choices();
@@ -891,8 +903,6 @@ pub fn refresh_hud_model(
         model.rebuild_selection(Some(world), &selection, bubbles);
         model.refills += 1;
     }
-    // A choice of the same units is a choice all the same: a later loss must not pass for it.
-    model.seen_choices = selection.choices();
 }
 
 /// Points the panel at the single selected or inspected unit.

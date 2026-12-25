@@ -25,6 +25,9 @@ use crate::content_identity::{build_label, map_slug};
 use crate::runtime_battle::BattleScenarioFile;
 use crate::skirmish::content::{MapChoice, SkirmishContent};
 
+/// The line of a sign over a match that stands still while this player's surrender waits.
+pub const SURRENDER_WAITS_NOTE: &str = "Your surrender counts when the match goes on.";
+
 /// What two players whose games do not simulate alike can do about it.
 pub const SAME_VERSION_NOTE: &str =
     "Both players need the same version: get the newest one on both computers, then try again.";

@@ -23,7 +23,7 @@ use bevy::prelude::*;
 use bevy_egui::egui;
 use client::battle_hud::feed::BattleFeed;
 use client::battle_hud::model::HudModel;
-use client::battle_hud::result::ResultScreen;
+use client::battle_hud::result::{ResultScreen, ViewerResult};
 use client::battle_hud::HudGeometry;
 use client::battle_input::command_mode::CommandMode;
 use client::battle_pipeline::commands::SubmissionError;
@@ -602,6 +602,155 @@ fn the_match_menu_shuts_the_battle_out_until_it_closes() {
     harness.tap_key(CANCEL_KEY);
     harness.step(1);
     assert!(hud(&harness).menu_window.is_none());
+}
+
+/// Opens the match menu.
+fn open_menu(harness: &mut Harness) {
+    let button = hud(harness).menu;
+    press(harness, button);
+    harness.step(2);
+    assert!(hud(harness).menu_window.is_some());
+}
+
+/// Opens the match menu and presses its Surrender, which only asks.
+fn ask_to_surrender(harness: &mut Harness) {
+    open_menu(harness);
+    let button = hud(harness).menu_surrender;
+    press(harness, button);
+    harness.step(1);
+    assert!(hud(harness).menu_surrender_confirm.is_some(), "it asks");
+    assert_eq!(harness.pending_orders(), 0);
+}
+
+fn paused(harness: &Harness) -> bool {
+    harness.app.world().resource::<LabState>().battle_paused
+}
+
+/// A confirmed surrender is one command of the viewer. It ends the pause, because a paused match
+/// has no tick for it, and the result window shows the defeat.
+#[test]
+fn a_confirmed_surrender_ends_a_paused_match_in_defeat() {
+    let mut harness = Harness::boot_scenario(ClientMode::Skirmish, SKIRMISH_SCENARIO);
+    harness.pause();
+    ask_to_surrender(&mut harness);
+    let tick = harness.world().current_tick;
+    let confirm = hud(&harness).menu_surrender_confirm;
+    press(&mut harness, confirm);
+    // Read from the frame of the press on, whose own tick may already be the surrender's.
+    let mut surrenders = session(&harness).surrenders.clone();
+    for _ in 0..END_FRAMES {
+        let screen = harness.app.world().resource::<ResultScreen>();
+        if screen.verdict().is_some() {
+            break;
+        }
+        harness.step(1);
+        surrenders.extend_from_slice(&session(&harness).surrenders);
+    }
+    assert_eq!(surrenders, [LOCAL_PLAYER]);
+    assert_eq!(session(&harness).outcome_count, 1, "and nothing else");
+    assert!(harness.world().current_tick > tick);
+    assert!(!paused(&harness));
+    let verdict = harness.app.world().resource::<ResultScreen>().verdict();
+    assert_eq!(verdict, Some(ViewerResult::Defeat));
+    harness.step(1);
+    assert!(hud(&harness).menu_window.is_none());
+    assert!(hud(&harness).result.is_some());
+
+    // The next match's menu starts without the question.
+    harness.step(ARM_FRAMES);
+    harness.play_again();
+    harness.pause();
+    open_menu(&mut harness);
+    assert!(hud(&harness).menu_surrender.is_some());
+    assert!(hud(&harness).menu_surrender_confirm.is_none());
+}
+
+/// Taking the question back, a double click on Surrender and every way to close the menu give
+/// nothing up, and the menu opens without the question again.
+#[test]
+fn an_unconfirmed_surrender_sends_nothing_and_is_forgotten() {
+    let mut harness = Harness::boot_scenario(ClientMode::Skirmish, SKIRMISH_SCENARIO);
+    harness.pause();
+
+    open_menu(&mut harness);
+    let button = hud(&harness).menu_surrender;
+    press(&mut harness, button);
+    press(&mut harness, button);
+    harness.step(1);
+    assert!(hud(&harness).menu_surrender.is_some(), "the second is Back");
+    harness.tap_key(CANCEL_KEY);
+    harness.step(1);
+
+    let closers: [fn(&mut Harness); 2] = [
+        |harness| harness.tap_key(CANCEL_KEY),
+        |harness| {
+            let button = hud(harness).menu;
+            press(harness, button);
+        },
+    ];
+    for close in closers {
+        ask_to_surrender(&mut harness);
+        close(&mut harness);
+        harness.step(1);
+        assert!(hud(&harness).menu_window.is_none());
+        open_menu(&mut harness);
+        assert!(hud(&harness).menu_surrender_confirm.is_none());
+        let button = hud(&harness).menu_close;
+        press(&mut harness, button);
+        harness.step(1);
+    }
+
+    assert_eq!(harness.pending_orders(), 0);
+    assert_eq!(session(&harness).outcome_count, 0);
+    assert!(paused(&harness), "an unanswered question leaves the pause");
+}
+
+/// While a surrender waits for its tick, as when the match is paused again at once, the menu
+/// offers no second one.
+#[test]
+fn a_waiting_surrender_is_not_offered_again() {
+    let mut harness = Harness::boot_scenario(ClientMode::Skirmish, SKIRMISH_SCENARIO);
+    harness.pause();
+    let (world, queue) = {
+        let session = harness.app.world_mut().resource_mut::<BattleSession>();
+        session.into_inner().world_and_commands()
+    };
+    let world = world.expect("a match");
+    assert!(queue.can_surrender(world, LOCAL_PLAYER));
+    let first = queue.submit_surrender(world, LOCAL_PLAYER);
+    assert_eq!(queue.submit_surrender(world, LOCAL_PLAYER), first);
+    assert!(!queue.can_surrender(world, LOCAL_PLAYER));
+    assert!(queue.can_surrender(world, ENEMY), "it is the player's own");
+    assert_eq!(harness.pending_orders(), 1);
+
+    open_menu(&mut harness);
+    assert!(hud(&harness).menu_surrender.is_none());
+    assert!(hud(&harness).menu_setup.is_some());
+}
+
+/// The menu and its question fit between the panels of a small window.
+#[test]
+fn the_match_menu_fits_a_small_window() {
+    let mut harness = Harness::boot_scenario(ClientMode::Skirmish, SKIRMISH_SCENARIO);
+    let window = harness.window();
+    let mut window = harness.app.world_mut().get_mut::<Window>(window).unwrap();
+    window.resolution.set(1024.0, 768.0);
+    harness.step(2);
+    let fits = |harness: &Harness| {
+        let geometry = hud(harness);
+        let menu = geometry.menu_window.expect("the menu");
+        let (top, bottom) = (geometry.top.unwrap(), geometry.bottom.unwrap());
+        assert!(menu.top() >= top.bottom(), "{menu:?} {top:?}");
+        assert!(menu.bottom() <= bottom.top(), "{menu:?} {bottom:?}");
+        assert!(menu.left() >= 0.0 && menu.right() <= 1024.0, "{menu:?}");
+    };
+    open_menu(&mut harness);
+    fits(&harness);
+    let button = hud(&harness).menu_surrender;
+    press(&mut harness, button);
+    harness.step(1);
+    assert!(hud(&harness).menu_surrender_confirm.is_some());
+    fits(&harness);
 }
 
 /// An assets root linking every shipped entry but `maps/`, which the caller fills.

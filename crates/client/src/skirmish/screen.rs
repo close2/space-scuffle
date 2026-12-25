@@ -4,8 +4,10 @@
 //! [`skirmish_setup_screen`] covers the window with the faction, strength, map and start controls
 //! while the screen is open, or those of a network match ([`network`](super::network)).
 //! [`match_menu_system`] draws the small window the resource bar's `Menu` button
-//! opens: which match this is, its seed, and the way back to the setup screen. Both only draw and
-//! record what was pressed on [`SkirmishSetup`]; the systems of [`skirmish`](super) act on it.
+//! opens: which match this is, its seed, the way back to the setup screen, and the surrender, which
+//! it asks about once more. Both draw and record what was pressed on [`SkirmishSetup`]; the systems
+//! of [`skirmish`](super) act on it. Only a confirmed surrender goes straight to the session's
+//! command queue.
 //!
 //! # How it fits
 //! Both run after the HUD, so a failure banner keeps its place above the screen, and before
@@ -31,11 +33,15 @@ use super::network::draw::{
 use super::network::view::NetButton;
 use super::network::{NetScreens, Pane};
 use super::{SetupPhase, SkirmishSetup};
+use crate::battle_hud::model::HudModel;
 use crate::battle_hud::panels::visible;
 use crate::battle_hud::result::ResultScreen;
 use crate::battle_hud::HudGeometry;
 use crate::battle_input::command_mode::CommandMode;
+use crate::battle_pipeline::commands::SubmissionError;
+use crate::battle_pipeline::session::BattleSession;
 use crate::input_bindings::{CANCEL_KEY, PLAYER_CONTROLS};
+use crate::LabState;
 
 /// Widest the screen's content grows, in egui points.
 const CONTENT_WIDTH: f32 = 900.0;
@@ -420,7 +426,7 @@ pub(super) fn close_match_menu(
         return;
     }
     if *mode == CommandMode::Normal {
-        setup.menu_open = false;
+        setup.close_menu();
     } else {
         *mode = CommandMode::Normal;
     }
@@ -431,26 +437,49 @@ pub(super) fn close_match_menu(
 ///
 /// [`close_match_menu`] closes it on a key, and so does the end of the match, because the result
 /// window offers the same way back.
+///
+/// A confirmed surrender is one command of the viewer in the queue every order goes through, and
+/// takes effect on the next tick a command given now can reach. A paused match has none, so the
+/// surrender also ends the pause. In a network match it ends only this player's pause; while the
+/// other one's holds, the surrender waits for it and the sign over the match says so.
 #[expect(
     clippy::needless_pass_by_value,
     reason = "Bevy passes system parameters by value"
+)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "each Bevy system parameter is a separate declared data dependency"
 )]
 pub(super) fn match_menu_system(
     mut contexts: EguiContexts<'_, '_>,
     mut setup: ResMut<'_, SkirmishSetup>,
     result: Res<'_, ResultScreen>,
     mut geometry: ResMut<'_, HudGeometry>,
+    model: Res<'_, HudModel>,
+    mut session: ResMut<'_, BattleSession>,
+    mut lab: ResMut<'_, LabState>,
+    mut net: ResMut<'_, NetScreens>,
 ) {
     if !setup.menu_open {
+        // The resource bar's button closes the menu without `SkirmishSetup::close_menu`.
+        if setup.surrender_asked {
+            setup.close_menu();
+        }
         return;
     }
     if result.verdict().is_some() || geometry.failure.is_some() || geometry.top.is_none() {
-        setup.menu_open = false;
+        setup.close_menu();
         return;
     }
     let Some(ctx) = contexts.try_ctx_mut() else {
         return;
     };
+    let surrendering = model.viewer.filter(|&viewer| {
+        let world = session.world();
+        world.is_some_and(|world| session.commands.can_surrender(world, viewer))
+    });
+    setup.surrender_asked &= surrendering.is_some();
+    let mut confirmed = false;
     let window = egui::Window::new("match_menu")
         .title_bar(false)
         .collapsible(false)
@@ -465,19 +494,76 @@ pub(super) fn match_menu_system(
                 if !setup.match_line.is_empty() {
                     ui.label(&setup.match_line);
                 }
-                let leave = ui.button("Leave for match setup");
-                geometry.menu_setup = visible(&leave, ui.clip_rect());
-                if leave.clicked() {
-                    setup.request_open();
-                }
-                let back = ui.button("Keep playing");
-                geometry.menu_close = visible(&back, ui.clip_rect());
-                if back.clicked() {
-                    setup.menu_open = false;
+                if setup.surrender_asked {
+                    confirmed = draw_surrender_question(ui, &mut setup, &mut geometry);
+                } else {
+                    draw_menu_buttons(ui, surrendering.is_some(), &mut setup, &mut geometry);
                 }
                 ui.separator();
                 draw_controls(ui);
             });
         });
     geometry.menu_window = window.map(|shown| shown.response.rect);
+    if let Some(viewer) = surrendering.filter(|_| confirmed) {
+        setup.close_menu();
+        let (world, queue) = session.world_and_commands();
+        let submitted = world
+            .ok_or(SubmissionError::NotReady)
+            .and_then(|world| queue.submit_surrender(world, viewer));
+        match submitted {
+            // The session alone pauses a network match, and ends no pause but our own.
+            Ok(_) if net.is_on() => {
+                if net.paused_by_us() {
+                    net.set_paused(false);
+                }
+            }
+            Ok(_) => lab.battle_paused = false,
+            Err(error) => queue.reject(&error),
+        }
+    }
+}
+
+/// Draws what the match menu offers, with the surrender only if `can_surrender`.
+fn draw_menu_buttons(
+    ui: &mut egui::Ui,
+    can_surrender: bool,
+    setup: &mut SkirmishSetup,
+    geometry: &mut HudGeometry,
+) {
+    let leave = ui.button("Leave for match setup");
+    geometry.menu_setup = visible(&leave, ui.clip_rect());
+    if leave.clicked() {
+        setup.request_open();
+    }
+    if can_surrender {
+        let surrender = ui.button("Surrender");
+        geometry.menu_surrender = visible(&surrender, ui.clip_rect());
+        if surrender.clicked() {
+            setup.surrender_asked = true;
+        }
+    }
+    let back = ui.button("Keep playing");
+    geometry.menu_close = visible(&back, ui.clip_rect());
+    if back.clicked() {
+        setup.close_menu();
+    }
+}
+
+/// Draws the question that replaces the menu's buttons, and returns whether it was answered yes.
+///
+/// `Back` stands where `Surrender` stood, so a double click gives nothing up.
+fn draw_surrender_question(
+    ui: &mut egui::Ui,
+    setup: &mut SkirmishSetup,
+    geometry: &mut HudGeometry,
+) -> bool {
+    ui.label("Give this match up? You will be defeated.");
+    let back = ui.button("Back");
+    geometry.menu_surrender_back = visible(&back, ui.clip_rect());
+    if back.clicked() {
+        setup.surrender_asked = false;
+    }
+    let confirm = ui.button("Yes, surrender");
+    geometry.menu_surrender_confirm = visible(&confirm, ui.clip_rect());
+    confirm.clicked()
 }

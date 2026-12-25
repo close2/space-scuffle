@@ -155,6 +155,12 @@ pub struct HudGeometry {
     pub menu_setup: Option<egui::Rect>,
     /// The button of the match menu that closes it.
     pub menu_close: Option<egui::Rect>,
+    /// The button of the match menu that asks whether to give the match up.
+    pub menu_surrender: Option<egui::Rect>,
+    /// The button that answers the match menu's question with yes.
+    pub menu_surrender_confirm: Option<egui::Rect>,
+    /// The button that takes the match menu's question back.
+    pub menu_surrender_back: Option<egui::Rect>,
     /// The button of the failure banner that returns to the setup screen.
     pub failure_setup: Option<egui::Rect>,
 }

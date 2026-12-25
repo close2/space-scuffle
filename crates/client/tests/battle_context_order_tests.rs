@@ -35,6 +35,7 @@ use bevy::window::PrimaryWindow;
 use client::battle_input::command_mode::CommandMode;
 use client::battle_input::gesture::SelectionGesture;
 use client::battle_input::order_marker::OrderMarkerKind;
+use client::battle_input::rally_marker::RallyMarker;
 use client::battle_pipeline::session::BattleSession;
 use client::input_bindings::{CANCEL_KEY, HOLD_POSITION_KEY, SHIFT_MODIFIERS, STOP_KEY};
 use client::runtime_battle::{MapPresentation, SKIRMISH_SCENARIO};
@@ -1327,17 +1328,132 @@ fn right_click_on_a_node_rallies_to_the_node() {
     assert_eq!(captured_rally(&harness, base), RallyTarget::Node(node));
 }
 
-/// D-10: a right click on one of the player's units rallies to it; on the structure itself it
-/// clears the rally (the simulation's rule, D-3).
+/// The rally reticles and lines shown now, with where each stands in Bevy world space.
+fn drawn_rally(harness: &mut Harness) -> Vec<(RallyMarker, Vec3)> {
+    let world = harness.app.world_mut();
+    world
+        .query::<(&RallyMarker, &Transform, &Visibility)>()
+        .iter(world)
+        .filter(|(_, _, visibility)| **visibility != Visibility::Hidden)
+        .map(|(marker, transform, _)| (*marker, transform.translation))
+        .collect()
+}
+
+/// Asserts that `target` is a point within half a unit of the map position `at`.
+fn assert_rally_point(target: RallyTarget, at: Vec2) {
+    let RallyTarget::Point(point) = target else {
+        panic!("a point rally, not {target:?}");
+    };
+    let point = Vec2::new(point.x.to_f32(), point.y.to_f32());
+    assert!(point.distance(at) < 0.5, "{point} against {at}");
+}
+
+/// A right click on an own soldier or worker rallies to the ground under the pointer, where the
+/// marker shows, and not to the unit: with an army on the rally spot the units built later would
+/// follow one soldier and stand by while it fights. The same click still has a selected soldier
+/// follow, and a carrier still takes the rally itself, so new units board it.
 #[test]
-fn right_click_on_a_friend_or_the_structure_itself_rallies_to_it() {
+fn right_click_on_a_soldier_rallies_to_the_ground_and_on_a_carrier_to_it() {
     let mut harness = skirmish();
-    let base = select_base(&mut harness);
+    let base = harness.local_structure();
     let worker = workers(&harness)[0];
+    let soldier = soldier_beside(&mut harness, worker);
+    let base_at = harness.simulated_position(base);
+    let carrier_type = presentable_type(&harness, |a| a.capabilities.transport.is_some());
+    let carrier_at = harness.open_ground(base_at, 7.0);
+    let carrier = spawn_shown(&mut harness, carrier_type, LOCAL_PLAYER, carrier_at);
+
+    for unit in [worker, soldier] {
+        harness.step(20);
+        select_base(&mut harness);
+        let before = pending(&harness).len();
+        let at = harness.unit_on_screen(unit);
+        let ground = harness.ground_under(at);
+        harness.click(MouseButton::Right, at);
+        let orders = pending(&harness);
+        assert_eq!(orders.len(), before + 1, "captured: {orders:?}");
+        let UnitOrder::SetRally { target, .. } = orders[before].order else {
+            panic!("a rally: {orders:?}");
+        };
+        assert_rally_point(target, ground);
+        let (kind, marked) = harness.marker().expect("a marker");
+        assert_eq!(kind, OrderMarkerKind::Rally);
+        assert!(Vec2::new(marked.x, marked.z).distance(ground) < 0.5);
+    }
+
+    harness.step(20);
+    select_base(&mut harness);
+    let before = pending(&harness).len();
+    let at = harness.unit_on_screen(carrier);
+    harness.click(MouseButton::Right, at);
+    let orders = pending(&harness);
+    assert!(
+        matches!(
+            orders[before..],
+            [PlayerCommand { order: UnitOrder::SetRally { target: RallyTarget::Unit(unit), .. }, .. }]
+                if unit == carrier
+        ),
+        "captured: {orders:?}"
+    );
+
+    // Once the simulation takes it, a rally clicked on the soldier is drawn at the ground clicked.
+    harness.step(20);
+    select_base(&mut harness);
+    let at = harness.unit_on_screen(soldier);
+    let ground = harness.ground_under(at);
+    harness.click(MouseButton::Right, at);
+    harness.resume();
+    harness.step(3);
+    harness.pause();
+    let shown = drawn_rally(&mut harness);
+    assert_eq!(shown.len(), 2, "a reticle and a line: {shown:?}");
+    assert!(
+        shown.iter().any(|(marker, at)| {
+            matches!(marker, RallyMarker::Reticle(_))
+                && Vec2::new(at.x, at.z).distance(ground) < 0.5
+        }),
+        "{shown:?} against {ground}"
+    );
+
+    // A mixed selection: the soldier follows the clicked worker, the base rallies to the ground.
+    select_all(&mut harness, &[base, soldier]);
+    let before = pending(&harness).len();
     let at = harness.unit_on_screen(worker);
     harness.click(MouseButton::Right, at);
-    assert_eq!(captured_rally(&harness, base), RallyTarget::Unit(worker));
+    let orders = &pending(&harness)[before..];
+    assert!(
+        orders.iter().any(|command| command.entities == [soldier]
+            && matches!(command.order, UnitOrder::Follow { target, .. } if target == worker)),
+        "captured: {orders:?}"
+    );
+    assert!(
+        orders.iter().any(|command| command.entities == [base]
+            && matches!(
+                command.order,
+                UnitOrder::SetRally {
+                    target: RallyTarget::Point(_),
+                    ..
+                }
+            )),
+        "captured: {orders:?}"
+    );
+}
 
+/// A soldier standing in front of a mineral field does not hide it from a rally.
+#[test]
+fn a_rally_click_on_a_soldier_before_a_node_rallies_to_the_node() {
+    let mut harness = skirmish();
+    let base = select_base(&mut harness);
+    let node = clear_mineral(&harness, harness.simulated_position(base));
+    node_on_screen(&mut harness, node);
+    let (_, pointer) = blocker_in_front_of(&mut harness, node, LOCAL_PLAYER);
+    harness.click(MouseButton::Right, pointer);
+    assert_eq!(captured_rally(&harness, base), RallyTarget::Node(node));
+}
+
+/// D-10: a right click on the structure itself clears its rally (the simulation's rule, D-3).
+#[test]
+fn right_click_on_the_structure_itself_clears_its_rally() {
     let mut harness = skirmish();
     let base = select_base(&mut harness);
     assert!(
@@ -1440,6 +1556,7 @@ fn shift_right_click_queues_a_rally_waypoint() {
     let at = harness.ground_on_screen(ground);
     harness.click(MouseButton::Right, at);
     let at = harness.unit_on_screen(worker);
+    let second = harness.ground_under(at);
     harness.with_key_held(SHIFT_MODIFIERS[0], |harness| {
         harness.click(MouseButton::Right, at);
     });
@@ -1457,19 +1574,19 @@ fn shift_right_click_queues_a_rally_waypoint() {
         matches!(queued[0], (RallyTarget::Point(_), false)),
         "{queued:?}"
     );
-    assert_eq!(queued[1], (RallyTarget::Unit(worker), true));
+    assert!(queued[1].1, "Shift queues");
+    assert_rally_point(queued[1].0, second);
     harness.resume();
     harness.step(2);
     let waypoints = &harness.world().entities[&base].rallies[0].waypoints;
     assert_eq!(waypoints.len(), 2, "{waypoints:?}");
-    assert_eq!(waypoints[1], RallyTarget::Unit(worker));
+    assert_eq!(waypoints[1], queued[1].0);
 }
 
 /// D-10: while the base is selected its rally reticle stands on the ground at the rally point the
 /// view publishes, with a line to it; once the base is deselected both are hidden.
 #[test]
 fn a_selected_structures_rally_is_drawn_and_hidden_when_deselected() {
-    use client::battle_input::rally_marker::RallyMarker;
     let mut harness = skirmish();
     let base = select_base(&mut harness);
     harness.step(2);
@@ -1478,16 +1595,7 @@ fn a_selected_structures_rally_is_drawn_and_hidden_when_deselected() {
         .world()
         .rally_point(base, slot)
         .expect("the base auto-rallied");
-    let drawn = |harness: &mut Harness| -> Vec<(RallyMarker, Vec3)> {
-        let world = harness.app.world_mut();
-        world
-            .query::<(&RallyMarker, &Transform, &Visibility)>()
-            .iter(world)
-            .filter(|(_, _, visibility)| **visibility != Visibility::Hidden)
-            .map(|(marker, transform, _)| (*marker, transform.translation))
-            .collect()
-    };
-    let shown = drawn(&mut harness);
+    let shown = drawn_rally(&mut harness);
     assert_eq!(shown.len(), 2, "{shown:?}");
     let reticle = shown
         .iter()
@@ -1507,5 +1615,5 @@ fn a_selected_structures_rally_is_drawn_and_hidden_when_deselected() {
         .resource_mut::<client::battle_selection::BattleSelection>()
         .clear();
     harness.step(2);
-    assert_eq!(drawn(&mut harness), Vec::new());
+    assert_eq!(drawn_rally(&mut harness), Vec::new());
 }

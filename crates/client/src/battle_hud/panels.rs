@@ -29,7 +29,7 @@ use sim_types::snapshot::PlayerStatusView;
 use sim_types::{EntityId, UnitOrder};
 
 use super::actions::HudIntent;
-use super::card::{product_of, CardAction, CardSlot, CommandCard, SlotText};
+use super::card::{product_of, CardAction, CardSlot, CommandCard, SlotText, FIXED_SLOTS};
 use super::feed::{BattleFeed, FeedTone};
 use super::model::{FocusedUnit, HudModel, RESOURCE_SEPARATOR};
 use super::placement::PlacementPreview;
@@ -788,7 +788,10 @@ fn draw_slot_text(
         .text_color();
     let look = (CARD_NAME_SIZE, shade(color));
     let space = (room.width(), CARD_NAME_ROWS);
-    let name = ui.fonts(|fonts| fitted_name(fonts, &text.caption, look, space));
+    let mut name = ui.fonts(|fonts| fitted_name(fonts, &text.caption, look, space));
+    if name.elided && !text.short_caption.is_empty() {
+        name = ui.fonts(|fonts| fitted_name(fonts, &text.short_caption, look, space));
+    }
     painter.galley(room.min, name, color);
     let Some(price) = slot.price else {
         return;
@@ -821,7 +824,25 @@ fn slot_click(response: &egui::Response, slot: &CardSlot) -> Option<CardAction> 
     }
 }
 
-/// Draws the card as a grid: three rows of positions, then Stop, Hold and the Cancels.
+/// The column of each fixed entry and the number of columns of their row, from which of them are
+/// shown. Each has its own column but the sixth, the channel's Cancel: it takes the right-most one
+/// that Build or another Cancel leaves free, and the row is cut in six only when all are shown.
+fn fixed_columns(shown: [bool; FIXED_SLOTS]) -> ([usize; FIXED_SLOTS], usize) {
+    let mut columns: [usize; FIXED_SLOTS] = std::array::from_fn(|entry| entry);
+    let channel = FIXED_SLOTS - 1;
+    if !shown[channel] {
+        return (columns, CARD_COLUMNS);
+    }
+    match (2..CARD_COLUMNS).rev().find(|&entry| !shown[entry]) {
+        Some(free) => {
+            columns[channel] = free;
+            (columns, CARD_COLUMNS)
+        }
+        None => (columns, FIXED_SLOTS),
+    }
+}
+
+/// Draws the card as a grid: three rows of positions, then Stop, Hold, Build and the Cancels.
 fn draw_card(
     ui: &mut egui::Ui,
     surfaces: &CommandSurfaces<'_>,
@@ -857,11 +878,18 @@ fn draw_card(
             intent.action = action.or(intent.action.take());
         }
     }
-    let fixed_row = CARD_COLUMNS * (CARD_ROWS - 1);
+    let (columns, row) = fixed_columns(std::array::from_fn(|entry| card.fixed[entry].is_some()));
+    let first = rect_of(CARD_COLUMNS * (CARD_ROWS - 1));
+    #[expect(clippy::cast_precision_loss, reason = "a column is a small number")]
+    let fixed_rect = |column: usize| {
+        let width = area.width() / row as f32;
+        let corner = first.min + egui::vec2(column as f32 * width, 0.0);
+        egui::Rect::from_min_size(corner, egui::vec2(width - CARD_GAP, first.height()))
+    };
     for (position, (slot, text)) in card.fixed.iter().zip(&card.fixed_text).enumerate() {
         if let Some(slot) = slot {
             let (response, action) =
-                draw_slot(ui, rect_of(fixed_row + position), (slot, text), mode, model);
+                draw_slot(ui, fixed_rect(columns[position]), (slot, text), mode, model);
             geometry.card_fixed[position] = visible(&response, ui.clip_rect());
             intent.action = action.or(intent.action.take());
         }
@@ -1103,6 +1131,24 @@ mod tests {
     use sim_types::AutocastKey;
 
     const CENTRE: egui::Pos2 = egui::pos2(60.0, 40.0);
+
+    #[test]
+    fn every_shown_fixed_entry_has_a_column_of_its_own() {
+        for mask in 0..1_u32 << FIXED_SLOTS {
+            let shown: [bool; FIXED_SLOTS] = std::array::from_fn(|entry| mask & (1 << entry) != 0);
+            let (columns, row) = fixed_columns(shown);
+            let used: Vec<usize> = (0..FIXED_SLOTS)
+                .filter(|&entry| shown[entry])
+                .map(|entry| columns[entry])
+                .collect();
+            for (index, column) in used.iter().enumerate() {
+                assert!(*column < row, "{shown:?}");
+                assert!(!used[index + 1..].contains(column), "{shown:?}");
+            }
+            let full = shown[2..].iter().all(|entry| *entry);
+            assert_eq!(row == FIXED_SLOTS, full, "{shown:?}");
+        }
+    }
 
     fn slot(enabled: bool) -> CardSlot {
         CardSlot {

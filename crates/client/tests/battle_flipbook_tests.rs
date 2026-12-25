@@ -638,7 +638,7 @@ fn construction_follows_progress() {
     let worker_at = harness.simulated_position(worker);
     harness.look_at((worker_at + site) * 0.5);
     harness.select(worker);
-    tap_label(&mut harness, CardLabel::Build);
+    harness.tap_key(client::input_bindings::BUILD_KEY);
     let wanted = CardAction::Mode(CommandMode::Place(structure));
     let position = loop {
         if let Some(position) = position_of(&harness, |action| *action == wanted) {

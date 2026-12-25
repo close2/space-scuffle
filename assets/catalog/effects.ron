@@ -3164,7 +3164,8 @@
         ),
         // A psionic blade's strike (Zealot- or Dark-Templar-like): a blue crescent, thick in its
         // middle and pointed at both ends, swept open across the target over its first frames at
-        // any angle, its blue body drawn under its light so it stays blue on bright floors.
+        // any angle, its blue body drawn under its light so it stays blue on bright floors. As large
+        // as the attacker, whatever it strikes.
         "psi_slash": (
             class: Minor,
             event: Point,
@@ -3174,8 +3175,8 @@
                         rotation: Facing, arc: Some((scale: 0.42)), arc_curve: "slash_sweep", crescent: true,
                         erosion: "slash_erode", sort_bias: -0.05,
                         breakup: (noise: "noise_tile", scale: 3.0, amount: 0.35, softness: 0.3)),
-                    placement: Behind(distance: (bind: UnitRadius, scale: 1.15)),
-                    radius: (from: (bind: UnitRadius, scale: 1.4), to: (bind: UnitRadius, scale: 1.52)),
+                    placement: Behind(distance: (bind: AttackerRadius, scale: 1.15)),
+                    radius: (from: (bind: AttackerRadius, scale: 1.4), to: (bind: AttackerRadius, scale: 1.52)),
                     size_curve: "slash_grow",
                     duration: 0.22, curve: "body_flash", priority: Critical,
                 ),
@@ -3184,8 +3185,8 @@
                         rotation: Facing, arc: Some((scale: 0.42)), arc_curve: "slash_sweep", crescent: true,
                         erosion: "slash_erode",
                         breakup: (noise: "noise_tile", scale: 3.0, amount: 0.35, softness: 0.3)),
-                    placement: Behind(distance: (bind: UnitRadius, scale: 1.15)),
-                    radius: (from: (bind: UnitRadius, scale: 1.4), to: (bind: UnitRadius, scale: 1.52)),
+                    placement: Behind(distance: (bind: AttackerRadius, scale: 1.15)),
+                    radius: (from: (bind: AttackerRadius, scale: 1.4), to: (bind: AttackerRadius, scale: 1.52)),
                     size_curve: "slash_grow",
                     duration: 0.22, curve: "flash",
                 ),
@@ -3194,7 +3195,7 @@
         ),
         // A claw's or a mandible's strike (Zergling-, Drone- or Ultralisk-like): three dark rakes
         // swept across the target, each thick in its middle and pointed at both ends, with a
-        // pale edge, and dark flecks thrown off.
+        // pale edge, and dark flecks thrown off. As large as the attacker, whatever it strikes.
         "claw_rake": (
             class: Minor,
             event: Point,
@@ -3204,8 +3205,8 @@
                         rotation: Facing, arc: Some((scale: 0.3)), arc_curve: "slash_sweep", crescent: true,
                         erosion: "slash_erode", sort_bias: -0.05,
                         breakup: (noise: "noise_tile", scale: 3.0, amount: 0.35, softness: 0.3)),
-                    placement: Behind(distance: (bind: UnitRadius, scale: 1.15)),
-                    radius: (from: (bind: UnitRadius, scale: 1.3), to: (bind: UnitRadius, scale: 1.37)),
+                    placement: Behind(distance: (bind: AttackerRadius, scale: 1.15)),
+                    radius: (from: (bind: AttackerRadius, scale: 1.3), to: (bind: AttackerRadius, scale: 1.37)),
                     size_curve: "slash_grow",
                     duration: 0.22, curve: "body_flash", priority: Critical,
                 ),
@@ -3214,8 +3215,8 @@
                         rotation: Facing, arc: Some((scale: 0.3)), arc_curve: "slash_sweep", crescent: true,
                         erosion: "slash_erode", sort_bias: -0.05,
                         breakup: (noise: "noise_tile", scale: 3.0, amount: 0.35, softness: 0.3)),
-                    placement: Behind(distance: (bind: UnitRadius, scale: 1.15)),
-                    radius: (from: (bind: UnitRadius, scale: 1.45), to: (bind: UnitRadius, scale: 1.52)),
+                    placement: Behind(distance: (bind: AttackerRadius, scale: 1.15)),
+                    radius: (from: (bind: AttackerRadius, scale: 1.45), to: (bind: AttackerRadius, scale: 1.52)),
                     size_curve: "slash_grow",
                     duration: 0.22, curve: "body_flash", priority: Critical,
                 ),
@@ -3224,8 +3225,8 @@
                         rotation: Facing, arc: Some((scale: 0.3)), arc_curve: "slash_sweep", crescent: true,
                         erosion: "slash_erode", sort_bias: -0.05,
                         breakup: (noise: "noise_tile", scale: 3.0, amount: 0.35, softness: 0.3)),
-                    placement: Behind(distance: (bind: UnitRadius, scale: 1.15)),
-                    radius: (from: (bind: UnitRadius, scale: 1.6), to: (bind: UnitRadius, scale: 1.67)),
+                    placement: Behind(distance: (bind: AttackerRadius, scale: 1.15)),
+                    radius: (from: (bind: AttackerRadius, scale: 1.6), to: (bind: AttackerRadius, scale: 1.67)),
                     size_curve: "slash_grow",
                     duration: 0.22, curve: "body_flash", priority: Critical,
                 ),
@@ -3234,8 +3235,8 @@
                         rotation: Facing, arc: Some((scale: 0.3)), arc_curve: "slash_sweep", crescent: true,
                         erosion: "slash_erode",
                         breakup: (noise: "noise_tile", scale: 3.0, amount: 0.35, softness: 0.3)),
-                    placement: Behind(distance: (bind: UnitRadius, scale: 1.15)),
-                    radius: (from: (bind: UnitRadius, scale: 1.3), to: (bind: UnitRadius, scale: 1.37)),
+                    placement: Behind(distance: (bind: AttackerRadius, scale: 1.15)),
+                    radius: (from: (bind: AttackerRadius, scale: 1.3), to: (bind: AttackerRadius, scale: 1.37)),
                     size_curve: "slash_grow",
                     duration: 0.22, curve: "flash",
                 ),
@@ -3244,8 +3245,8 @@
                         rotation: Facing, arc: Some((scale: 0.3)), arc_curve: "slash_sweep", crescent: true,
                         erosion: "slash_erode",
                         breakup: (noise: "noise_tile", scale: 3.0, amount: 0.35, softness: 0.3)),
-                    placement: Behind(distance: (bind: UnitRadius, scale: 1.15)),
-                    radius: (from: (bind: UnitRadius, scale: 1.45), to: (bind: UnitRadius, scale: 1.52)),
+                    placement: Behind(distance: (bind: AttackerRadius, scale: 1.15)),
+                    radius: (from: (bind: AttackerRadius, scale: 1.45), to: (bind: AttackerRadius, scale: 1.52)),
                     size_curve: "slash_grow",
                     duration: 0.22, curve: "flash",
                 ),
@@ -3254,8 +3255,8 @@
                         rotation: Facing, arc: Some((scale: 0.3)), arc_curve: "slash_sweep", crescent: true,
                         erosion: "slash_erode",
                         breakup: (noise: "noise_tile", scale: 3.0, amount: 0.35, softness: 0.3)),
-                    placement: Behind(distance: (bind: UnitRadius, scale: 1.15)),
-                    radius: (from: (bind: UnitRadius, scale: 1.6), to: (bind: UnitRadius, scale: 1.67)),
+                    placement: Behind(distance: (bind: AttackerRadius, scale: 1.15)),
+                    radius: (from: (bind: AttackerRadius, scale: 1.6), to: (bind: AttackerRadius, scale: 1.67)),
                     size_curve: "slash_grow",
                     duration: 0.22, curve: "flash",
                 ),

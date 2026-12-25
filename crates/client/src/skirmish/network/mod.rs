@@ -96,6 +96,8 @@ pub struct NetScreens {
     /// The address a guest asked.
     address: String,
     pause_left: Duration,
+    /// Whether the local player's surrender waits for its tick.
+    surrender_waits: bool,
     requests: VecDeque<NetRequest>,
 }
 
@@ -163,6 +165,7 @@ impl NetScreens {
         self.accepted = false;
         self.peer.clear();
         self.pause_left = Duration::ZERO;
+        self.surrender_waits = false;
         self.requests.push_back(request);
     }
 
@@ -274,11 +277,23 @@ impl NetScreens {
         }
     }
 
+    /// Says whether the local player's surrender waits for its tick, so that the sign of a match
+    /// that stands still can say it is not lost.
+    pub fn note_surrender(&mut self, waits: bool) {
+        self.surrender_waits = waits;
+    }
+
     /// What is shown over the match: why it stands still, or how the session ended.
     #[must_use]
     pub fn match_sign(&self) -> Option<Sign> {
         match &self.view {
-            NetView::Playing(stand) => view::stand_sign(*stand, &self.peer),
+            NetView::Playing(stand) => {
+                let mut sign = view::stand_sign(*stand, &self.peer)?;
+                if self.surrender_waits {
+                    sign.lines.push(view::SURRENDER_WAITS_NOTE.into());
+                }
+                Some(sign)
+            }
             NetView::Ended { played: true, .. } => {
                 let (title, lines) = self.end_words()?;
                 Some(Sign {

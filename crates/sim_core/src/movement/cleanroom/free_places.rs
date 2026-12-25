@@ -54,7 +54,8 @@ pub struct Search<'a> {
     pub target: SimVec2,
     /// The distance between two lattice points, world units.
     pub spacing: SimScalar,
-    /// The largest body radius among the units, world units.
+    /// The body radius of the units, world units: one size a search, so that its places lie on
+    /// the lattice of that size.
     pub radius: SimScalar,
     /// The unit vector from the commanded point towards the units, or zero when they stand on it.
     pub toward: SimVec2,

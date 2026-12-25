@@ -86,6 +86,26 @@ fn is_mobile(world: &SimWorld, id: EntityId) -> bool {
         .is_some_and(|archetype| !archetype.is_immobile_by_default())
 }
 
+/// Whether `id` is one of `owner`'s units a rally passes over, and so does a right press on the
+/// minimap: a mobile one that carries no passengers. The click then means what lies under it.
+///
+/// `StarCraft` II rallies onto such a unit, and new units follow it. Here an army standing on the
+/// rally spot would catch every click meant for the ground, and units that follow a soldier seek
+/// no target, so they would stand by while it fights. A carrier keeps the rally: new units board.
+#[must_use]
+pub fn is_passed_over(world: &SimWorld, owner: PlayerId, id: EntityId) -> bool {
+    world.entities.get(&id).is_some_and(|entity| {
+        entity.owner == owner
+            && world
+                .catalog
+                .get(entity.unit_type_id)
+                .is_ok_and(|archetype| {
+                    !archetype.is_immobile_by_default()
+                        && archetype.capabilities.transport.is_none()
+                })
+    })
+}
+
 /// What one right click means for a selection, member by member (B-222; `StarCraft` II 5.0.14
 /// resolves the smart command per unit, plan `2026-12-01-rallies-and-smart-command` D-1).
 #[derive(Debug, Clone, PartialEq)]
@@ -286,10 +306,11 @@ impl PointerTarget {
 
 /// The rally a right click on `target` sets for the selection's production structures (plans
 /// `2026-11-23-production-queue` D-10 and `2026-11-25-rallies` D-8): the ground at a point, a
-/// node, an enemy unit (B-166: the new unit attacks it), and one of the player's units (the
-/// structure itself clears its rally). A completed gas extractor of `owner`'s standing on a node
-/// rallies to that node, the rule `friendly_rows` gives a harvester (B-216: 5.0.14 counts a
-/// refinery as a harvestable resource), so new workers harvest there.
+/// node, an enemy unit (B-166: the new unit attacks it), and one of the player's carriers or
+/// structures (the structure itself clears its rally). The input drops the player's other mobile
+/// units from the aim before it asks ([`is_passed_over`]). A completed gas extractor of `owner`'s
+/// standing on a node rallies to that node, the rule `friendly_rows` gives a harvester (B-216:
+/// 5.0.14 counts a refinery as a harvestable resource), so new workers harvest there.
 #[must_use]
 pub fn rally_target(world: &SimWorld, owner: PlayerId, target: PointerTarget) -> RallyTarget {
     match target {

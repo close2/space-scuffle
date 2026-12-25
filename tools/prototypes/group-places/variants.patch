@@ -1,0 +1,267 @@
+diff --git a/crates/sim_core/src/movement/cleanroom/orders.rs b/crates/sim_core/src/movement/cleanroom/orders.rs
+index a06651a61..34c9d7366 100644
+--- a/crates/sim_core/src/movement/cleanroom/orders.rs
++++ b/crates/sim_core/src/movement/cleanroom/orders.rs
+@@ -54,7 +54,7 @@ use sim_map::fields::{sphere_trace, Trace, WallDistanceField};
+ use sim_types::{EntityId, SimScalar, SimVec2, UnitOrder};
+ 
+ use super::fixed::CleanroomMathError;
+-use super::fixed::{length, milli, mul_toward_zero, normalize_or_fallback, scale, shorter_than};
++use super::fixed::{div_scalar_toward_zero, length, milli, mul_toward_zero, normalize_or_fallback, scale, shorter_than};
+ use super::free_places::{free_points, is_held, Holder, Search};
+ use super::give_way::CLEAR_MARGIN;
+ use super::memory::TravelGoal;
+@@ -306,6 +306,8 @@ struct Member {
+     clearance: i32,
+     /// An air body: its spot takes no wall test (plan Amendment 18, A18-2).
+     air: bool,
++    /// Its top speed now, world units per tick.
++    speed: SimScalar,
+ }
+ 
+ /// Gives every unit whose active travel order has no spot yet its spot (module
+@@ -597,21 +599,41 @@ fn free_spots(
+             }),
+     );
+     let group: Vec<(Member, u32)> = moved.iter().map(|&k| members[k]).collect();
+-    let (centre, largest, clearance) = extent(&group);
+-    let search = Search {
+-        target,
+-        spacing: mul_toward_zero(largest, milli(2200))?,
+-        radius: largest,
+-        toward: (centre - target).normalize().unwrap_or(SimVec2::ZERO),
+-        walls: (!air).then_some((walls, clearance)),
+-    };
+-    let places = free_points(&search, &taken, group.len())?;
+-    if places.len() == group.len() {
+-        let dir = (target - centre).normalize().unwrap_or(SimVec2::X_AXIS);
+-        for (&k, place) in moved.iter().zip(match_columns(&group, places, target, dir)) {
+-            spots[k] = place;
++    let (centre, largest, _) = extent(&group);
++    let toward = (centre - target).normalize().unwrap_or(SimVec2::ZERO);
++    let dir = (target - centre).normalize().unwrap_or(SimVec2::X_AXIS);
++    let mut found: Vec<(usize, SimVec2)> = Vec::with_capacity(group.len());
++    let classes = if gp() == "base" { vec![largest] } else { sizes(&group, target) };
++    for radius in classes {
++        let index: Vec<usize> = (0..group.len())
++            .filter(|&k| gp() == "base" || group[k].0.radius == radius)
++            .collect();
++        let class: Vec<(Member, u32)> = index.iter().map(|&k| group[k]).collect();
++        let clearance = class.iter().map(|(m, _)| m.clearance).max().unwrap_or(0);
++        let toward = if gp() == "late" {
++            (extent(&class).0 - target).normalize().unwrap_or(SimVec2::ZERO)
++        } else {
++            toward
++        };
++        let search = Search {
++            target,
++            spacing: mul_toward_zero(radius, milli(2200))?,
++            radius,
++            toward,
++            walls: (!air).then_some((walls, clearance)),
++        };
++        let places = free_points(&search, &taken, class.len())?;
++        if places.len() != class.len() {
++            return Ok(());
++        }
++        taken.extend(places.iter().map(|&at| Holder { at, radius }));
++        for (k, place) in index.into_iter().zip(match_columns(&class, places, target, dir)) {
++            found.push((moved[k], place));
+         }
+     }
++    for (k, place) in found {
++        spots[k] = place;
++    }
+     Ok(())
+ }
+ 
+@@ -667,7 +689,13 @@ fn group_members(
+     let member = |mid: EntityId, ordinal: u32| {
+         let entity = world.entities.get(&mid)?;
+         let (radius, clearance) = clearance_of(world, mid)?;
++        let arch = world.catalog.get(entity.unit_type_id).ok()?;
++        let stance = world.stance_research().entity_motion(&world.catalog, entity, arch).ok();
++        let speed = stance
++            .and_then(|stance| world.effective_move_speed(entity, arch, &stance).ok())
++            .unwrap_or(SimScalar::ZERO);
+         Some(Member {
++            speed,
+             id: mid,
+             ordinal,
+             position: entity.position,
+@@ -783,32 +811,105 @@ fn clear(walls: &WallDistanceField, from: SimVec2, to: SimVec2, clearance: i32)
+     sphere_trace(walls, from, to, clearance) == Trace::Clear
+ }
+ 
+-/// Distinct hex-lattice spots round `target` for a group that is not compact, matched to the
+-/// members column by column (prototype `spots()`); `None` when too few spots are open. The
+-/// result is in member order.
++/// PROTOTYPE switch (group-places): the order in which bodies take their places.
++fn gp() -> &'static str {
++    static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
++    V.get_or_init(|| std::env::var("GP").unwrap_or_default())
++}
++
++/// The distinct body radii of `members`, largest first (world units).
++fn sizes(members: &[(Member, u32)], target: SimVec2) -> Vec<SimScalar> {
++    let mut radii: Vec<SimScalar> = members.iter().map(|(m, _)| m.radius).collect();
++    radii.sort_unstable_by(|a, b| b.cmp(a));
++    radii.dedup();
++    if gp() == "small" {
++        radii.reverse();
++    }
++    if gp() == "late" {
++        // The size whose bodies arrive first, by the mean of straight way over speed, lies inmost.
++        let eta = |radius: SimScalar| {
++            let (mut sum, mut count) = (0i64, 0i64);
++            for (m, _) in members.iter().filter(|(m, _)| m.radius == radius) {
++                let ticks = div_scalar_toward_zero(length(m.position - target), m.speed)
++                    .map_or(i64::MAX >> 20, |t| t.raw() >> 16);
++                sum = sum.saturating_add(ticks);
++                count += 1;
++            }
++            sum / count.max(1)
++        };
++        radii.sort_by_key(|&r| eta(r));
++    }
++    radii
++}
++
++/// Distinct spots round `target` for a group that is not compact (prototype).
+ fn hex_spots(
+     members: &[(Member, u32)],
+     target: SimVec2,
+     centre: SimVec2,
+     walls: &WallDistanceField,
+ ) -> Result<Option<Vec<SimVec2>>, CleanroomMathError> {
+-    let n = members.len();
+-    let largest = members
+-        .iter()
+-        .map(|(m, _)| m.radius)
+-        .max()
+-        .unwrap_or(SimScalar::ZERO);
+-    let clearance = members.iter().map(|(m, _)| m.clearance).max().unwrap_or(0);
+-    let spacing = mul_toward_zero(largest, milli(2200))?;
+-    // An all-air group's spots take no wall test (A18-2); a mixed group's do, for its ground
+-    // members.
+-    let walls = (!members.iter().all(|(m, _)| m.air)).then_some(walls);
+-    let points = open_lattice_points(target, spacing, n, walls, clearance)?;
+-    if points.len() < n {
+-        return Ok(None);
+-    }
+     let dir = (target - centre).normalize().unwrap_or(SimVec2::X_AXIS);
+-    Ok(Some(match_columns(members, points, target, dir)))
++    let mut out = vec![target; members.len()];
++    let mut laid: Vec<Holder> = Vec::with_capacity(members.len());
++    if gp() == "near" {
++        // Each body in turn, the nearest to the target first, takes the nearest open point of
++        // its own lattice; then the points of a size are matched to its members.
++        let mut order: Vec<usize> = (0..members.len()).collect();
++        order.sort_by_key(|&k| ((members[k].0.position - target).length_sq(), members[k].0.id));
++        let mut taken: Vec<(SimScalar, SimVec2)> = Vec::new();
++        for k in order {
++            let m = members[k].0;
++            let walls = (!m.air).then_some(walls);
++            let points = open_lattice_points(target, m.radius, 1, walls, m.clearance, &laid)?;
++            let Some(&point) = points.first() else {
++                return Ok(None);
++            };
++            laid.push(Holder { at: point, radius: m.radius });
++            taken.push((m.radius, point));
++        }
++        for radius in sizes(members, target) {
++            let index: Vec<usize> = (0..members.len()).filter(|&k| members[k].0.radius == radius).collect();
++            let class: Vec<(Member, u32)> = index.iter().map(|&k| members[k]).collect();
++            let points: Vec<SimVec2> = taken.iter().filter(|t| t.0 == radius).map(|t| t.1).collect();
++            for (k, spot) in index.into_iter().zip(match_columns(&class, points, target, dir)) {
++                out[k] = spot;
++            }
++        }
++        return Ok(Some(out));
++    }
++    let all = [members.iter().map(|(m, _)| m.radius).max().unwrap_or(SimScalar::ZERO)];
++    let classes = if gp() == "base" { all.to_vec() } else { sizes(members, target) };
++    for radius in classes {
++        let index: Vec<usize> = (0..members.len())
++            .filter(|&k| gp() == "base" || members[k].0.radius == radius)
++            .collect();
++        let class: Vec<(Member, u32)> = index.iter().map(|&k| members[k]).collect();
++        let clearance = class.iter().map(|(m, _)| m.clearance).max().unwrap_or(0);
++        // An all-air size's spots take no wall test (A18-2).
++        let walls = (!class.iter().all(|(m, _)| m.air)).then_some(walls);
++        let points = if gp() == "late" && !laid.is_empty() {
++            let (centre, _, _) = extent(&class);
++            let search = Search {
++                target,
++                spacing: mul_toward_zero(radius, milli(2200))?,
++                radius,
++                toward: (centre - target).normalize().unwrap_or(SimVec2::ZERO),
++                walls: walls.map(|w| (w, clearance)),
++            };
++            free_points(&search, &laid, class.len())?
++        } else {
++            open_lattice_points(target, radius, class.len(), walls, clearance, &laid)?
++        };
++        if points.len() < class.len() {
++            return Ok(None);
++        }
++        laid.extend(points.iter().map(|&at| Holder { at, radius }));
++        for (k, spot) in index.into_iter().zip(match_columns(&class, points, target, dir)) {
++            out[k] = spot;
++        }
++    }
++    Ok(Some(out))
+ }
+ 
+ /// Gives each of `members` one of as many `points` round `target`, column by column across the
+@@ -857,18 +958,26 @@ fn isqrt_round(n: usize) -> usize {
+     }
+ }
+ 
+-/// The first `n` open hex-lattice points round `target`, nearest first (ties by x, then y),
+-/// each clear of walls by `clearance + 0.1` and reachable from `target` by a disc of the
+-/// largest member's clearance; every point when `walls` is `None` (an all-air group).
++/// The first `n` open points of the hex lattice of bodies of `radius` round `target`, nearest
++/// first (ties by x, then y), each clear of walls and of the bodies `laid` (prototype).
+ fn open_lattice_points(
+     target: SimVec2,
+-    spacing: SimScalar,
++    radius: SimScalar,
+     n: usize,
+     walls: Option<&WallDistanceField>,
+     clearance: i32,
++    laid: &[Holder],
+ ) -> Result<Vec<SimVec2>, CleanroomMathError> {
+-    let span = i32::try_from(isqrt_ceil(n) + 3).unwrap_or(i32::MAX);
++    let spacing = mul_toward_zero(radius, milli(2200))?;
+     let row = mul_toward_zero(spacing, milli(866))?;
++    let mut reach = SimScalar::ZERO;
++    for holder in laid {
++        let apart = mul_toward_zero(holder.radius + radius, milli(1100))?;
++        reach = reach.max(length(holder.at - target) + apart);
++    }
++    let beyond = i32::try_from(reach.raw() / row.raw().max(1) + i64::from(!laid.is_empty()))
++        .unwrap_or(i32::MAX);
++    let span = i32::try_from(isqrt_ceil(n) + 3).unwrap_or(i32::MAX).saturating_add(beyond).min(96);
+     let mut candidates: Vec<(SimScalar, SimScalar, SimScalar)> = Vec::new();
+     for j in -span..=span {
+         for i in -span..=span {
+@@ -890,9 +999,17 @@ fn open_lattice_points(
+             break;
+         }
+         let p = SimVec2::new(x, y);
+-        let open = walls.is_none_or(|walls| {
++        let mut open = walls.is_none_or(|walls| {
+             walls.sample(p) > clearance + 6 && clear(walls, target, p, clearance)
+         });
++        for holder in laid {
++            let apart = mul_toward_zero(holder.radius + radius, milli(1100))?;
++            open &= if holder.radius == radius {
++                holder.at != p
++            } else {
++                !shorter_than(p - holder.at, apart)
++            };
++        }
+         if open {
+             out.push(p);
+         }

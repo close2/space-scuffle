@@ -38,6 +38,7 @@ pub mod context_order;
 pub mod gesture;
 pub mod minimap_orders;
 pub mod order_marker;
+pub mod order_path_bundles;
 pub mod order_path_marker;
 pub mod rally_marker;
 pub mod right_presses;
@@ -74,7 +75,7 @@ use crate::terrain::{pick_terrain, TerrainState};
 
 use army_select::{archetype_of, is_larva, Clicks};
 use command_mode::{orders_open, CommandMode, ShiftKept};
-use context_order::{rally_target, resolve_target, smart_plan, PointerTarget};
+use context_order::{is_passed_over, rally_target, resolve_target, smart_plan, PointerTarget};
 use gesture::{GestureOutcome, SelectionGesture};
 use order_marker::{OrderMarkerKind, OrderMarkers};
 use right_presses::RightPresses;
@@ -492,6 +493,26 @@ fn pointer_target(
     resolve_target(world, owner, selection, unit, node).or(ground.map(PointerTarget::Ground))
 }
 
+/// Resolves what a rally click at `aim` landed on, as [`pointer_target`] does, but past the
+/// player's own mobile units that carry nobody ([`is_passed_over`]): the node behind such a unit,
+/// or the ground under the pointer.
+fn rally_pointer_target(
+    world: &SimWorld,
+    owner: PlayerId,
+    selection: &[EntityId],
+    aim: PointerAim,
+) -> Option<PointerTarget> {
+    let aim = match aim.unit {
+        Some(unit) if is_passed_over(world, owner, unit.id) => PointerAim {
+            unit: None,
+            ground: aim.ground.or(Some(unit.ground)),
+            ..aim
+        },
+        _ => aim,
+    };
+    pointer_target(world, owner, selection, aim)
+}
+
 impl BattleView<'_, '_> {
     /// Returns whether `bubble` (at world `center`) falls inside screen-space `area`: either its
     /// projected centre (inflated by its projected bubble radius) or, for a raised unit, its
@@ -826,7 +847,7 @@ pub(crate) fn targeting_press(
         // In a rally mode the click rallies the slot on what is under the pointer, as a right
         // click would (plan `2026-11-25-rallies` D-8).
         if let CommandMode::Rally { slot } = *mode {
-            let target = pointer_target(world, frame.owner, selection.ids(), aim)
+            let target = rally_pointer_target(world, frame.owner, selection.ids(), aim)
                 .ok_or(SubmissionError::NoDestination)?;
             let rally = UnitOrder::SetRally {
                 target: rally_target(world, frame.owner, target),
@@ -994,8 +1015,9 @@ pub(crate) fn issue_pointer_order(
     // order. A selection of structures alone submits only the rally, and the click is accepted
     // when either submission is, so a mixed selection reports no refusal its other half was
     // spared.
+    let rally_at = rally_pointer_target(world, owner, selection.ids(), aim).unwrap_or(target);
     let rally = UnitOrder::SetRally {
-        target: rally_target(world, owner, target),
+        target: rally_target(world, owner, rally_at),
         slot: None,
     };
     let rallies = any_recipient(world, owner, selection.ids(), &rally);
@@ -1008,7 +1030,7 @@ pub(crate) fn issue_pointer_order(
             let (kind, position) = plan.marker();
             markers.show(kind, position);
         }
-        (_, Some(Ok(_))) => markers.show(OrderMarkerKind::Rally, plan.marker_at),
+        (_, Some(Ok(_))) => markers.show(OrderMarkerKind::Rally, rally_at.ground()),
         (Some(Err(error)), _) | (None, Some(Err(error))) => queue.reject(&error),
         (None, None) => {}
     }

@@ -284,10 +284,15 @@ pub(in crate::skirmish) fn serve_requests(
 }
 
 /// Tells the screens how the session stands after the frame's ticks.
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "Bevy passes system parameters by value"
+)]
 pub(in crate::skirmish) fn report_session(
     mut screens: ResMut<'_, NetScreens>,
     mut link: ResMut<'_, SessionLink>,
     net: Option<Res<'_, NetMatch>>,
+    battle: Res<'_, BattleSession>,
     (root, trial): (Res<'_, ResolvedAssetsRoot>, Res<'_, NetTrial>),
 ) {
     let Some(net) = net else {
@@ -318,6 +323,10 @@ pub(in crate::skirmish) fn report_session(
     if let (None, Some(error)) = (&link.detail, net.carrier_error()) {
         link.detail = Some(format!("{error}."));
     }
+    let surrender = net
+        .local_slot()
+        .and_then(|slot| battle.commands.pending_surrender(slot.id()));
+    screens.note_surrender(surrender.is_some());
     screens.observe(&SessionReport {
         phase: net.phase(),
         wait: net.wait(),
