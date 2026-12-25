@@ -200,7 +200,7 @@ fn check_foundation(out: &Path) {
         assert!(full > empty + 60.0, "{look:?}: {full}, {empty}");
         for side in [-1.0, 1.0] {
             let line = staged.mean(&image, |at| {
-                at.x.abs() < 0.3 && (0.70..0.74).contains(&(at.y * side))
+                at.x.abs() < 0.3 && (0.73..0.75).contains(&(at.y * side))
             });
             // The bevel lights the upper line and darkens the lower one, so only the hue is held.
             assert!(
