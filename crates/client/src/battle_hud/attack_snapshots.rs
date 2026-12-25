@@ -52,6 +52,7 @@ use crate::battle_pipeline::commands::SessionGeneration;
 use crate::battle_pipeline::fog::BattleFog;
 use crate::battle_pipeline::fog_field::FogField;
 use crate::battle_pipeline::session::BattleSession;
+use crate::bubble_look::{BubbleLook, BubbleStills, StillInstant, StillTrack};
 use crate::bubble_shader::{
     sync_bubble_material, sync_bubble_shell, BubbleDomeMaterial, BubbleInstance,
     BubbleSharedMeshes, BubbleUniformGpu, FlipbookRegistry, ShellUniformGpu,
@@ -244,11 +245,32 @@ type SnapshotQuery<'w, 's> = Query<
 #[derive(bevy::ecs::system::SystemParam)]
 pub struct SnapshotAssets<'w> {
     registry: Res<'w, FlipbookRegistry>,
+    look: Option<Res<'w, BubbleLook>>,
+    stills: Option<Res<'w, BubbleStills>>,
     meshes: Res<'w, BubbleSharedMeshes>,
     materials: ResMut<'w, Assets<BubbleDomeMaterial>>,
 }
 
 impl SnapshotAssets<'_> {
+    /// `frame`, the image `bubble`, in the look the player chose ([`crate::bubble_look`]): it
+    /// shows what the unit is, not what it does, so it neither flashes nor blinks.
+    fn in_chosen_look(&self, bubble: &BubbleRenderInstance, frame: SnapshotFrame) -> SnapshotFrame {
+        let (Some(look), Some(stills)) = (self.look.as_deref(), self.stills.as_deref()) else {
+            return frame;
+        };
+        let stance = self.registry.shown_stance(bubble, held_action(bubble));
+        let (meta, _) = self.registry.shown_atlas(bubble.unit_type, stance);
+        let at = StillInstant {
+            turreted: false,
+            presented: Tick(0),
+            flash_gap: 1,
+        };
+        SnapshotFrame {
+            uniform: stills.restyle(*look, frame.uniform, meta, None, StillTrack::default(), at),
+            ..frame
+        }
+    }
+
     /// The shared mesh for a dome (`is_dome`) or a sphere.
     fn mesh(&self, is_dome: bool) -> &Handle<Mesh> {
         if is_dome {
@@ -291,14 +313,17 @@ pub fn sync_attack_snapshots(
     mut query: SnapshotQuery<'_, '_>,
 ) {
     let catalog_changed = catalog.as_ref().is_some_and(DetectChanges::is_changed);
+    let look_changed = assets.look.as_ref().is_some_and(DetectChanges::is_changed);
     if catalog_changed {
         pool.look = catalog.as_deref().and_then(EffectCatalog::snapshot_look);
+    }
+    if catalog_changed || look_changed {
         for slot in &mut pool.slots {
             slot.shown = None;
         }
     }
     let field_changed = field.as_ref().is_some_and(DetectChanges::is_changed);
-    if !fog.is_changed() && !field_changed && !catalog_changed {
+    if !fog.is_changed() && !field_changed && !catalog_changed && !look_changed {
         return;
     }
     let generation = session.commands.generation();
@@ -336,7 +361,7 @@ pub fn sync_attack_snapshots(
             }
         };
         let frame = match SnapshotFrame::new(bubble, &assets.registry, style, &pool, level) {
-            Ok(frame) => frame,
+            Ok(frame) => assets.in_chosen_look(bubble, frame),
             Err(error) => {
                 owners.reject(error, &mut exit_events);
                 return;

@@ -40,6 +40,7 @@ pub mod battle_pipeline;
 pub mod battle_presentation;
 pub mod battle_selection;
 pub mod behind_terrain;
+pub mod bubble_look;
 pub mod bubble_optics;
 pub mod bubble_shader;
 pub mod camera;
@@ -553,6 +554,7 @@ fn add_material_and_feature_plugins(app: &mut App) {
         .add_plugins(lab_portrait::LabPortraitPlugin)
         .add_plugins(MaterialPlugin::<SelectionRingMaterial>::default())
         .add_plugins(bubble_optics::BubbleOpticsPlugin)
+        .add_plugins(bubble_look::BubbleLookPlugin)
         .add_plugins(damaged_look::DamagedLookPlugin)
         .add_plugins(glass_shadow::GlassShadowPlugin)
         .add_plugins(behind_terrain::BehindTerrainPlugin)
@@ -727,11 +729,13 @@ pub fn run_app_with_options(
         scenario_path,
         screenshot_out,
         &media_budget::BudgetSelection::default(),
+        bubble_look::BubbleLook::default(),
     )
 }
 
 /// [`run_app_with_options`] with the flipbook texture budget the command line selects
-/// (`--media-budget`, `--media-budget-mib`, `--media-tier`; [`media_budget`]).
+/// (`--media-budget`, `--media-budget-mib`, `--media-tier`; [`media_budget`]) and the look the
+/// bubbles start in (`--bubble-look`; [`bubble_look`]).
 #[must_use]
 pub fn run_app_with_media_budget(
     mode: ClientMode,
@@ -739,6 +743,7 @@ pub fn run_app_with_media_budget(
     scenario_path: &std::path::Path,
     screenshot_out: Option<PathBuf>,
     media_budget: &media_budget::BudgetSelection,
+    look: bubble_look::BubbleLook,
 ) -> AppExit {
     if mode == ClientMode::HeadlessCheck {
         return match run_headless_check() {
@@ -762,6 +767,7 @@ pub fn run_app_with_media_budget(
         media_budget,
     ) {
         Ok(mut app) => {
+            app.insert_resource(look);
             let media_policy = app.world().resource::<media::MediaFailurePolicy>().clone();
             media_policy.final_exit(render_compatibility::run_render_app(&mut app))
         }

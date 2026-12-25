@@ -25,6 +25,7 @@
 //!   modifies a material while time passes (plan `2026-11-04-battle-flipbook-animation`, D-9).
 
 use crate::battle_selection::BattleSelection;
+use crate::bubble_look::{BubbleLook, BubbleStills, StillInstant};
 use crate::bubble_shader::{
     sync_bubble_material, BubbleDomeMaterial, BubbleInstance, BubbleSharedMeshes, BubbleUniformGpu,
     FlipbookRegistry, FLAG_ATTACK_APERTURE, FLAG_CLOAKED, FLAG_CRACKS, FLAG_CRT_GLITCH,
@@ -895,6 +896,37 @@ impl BubbleSceneAssets<'_> {
     }
 }
 
+/// The presentation rules every live bubble's frame is resolved by.
+#[derive(Clone, Copy)]
+struct LookRules<'a> {
+    /// The damaged-look rule, if loaded ([`crate::damaged_look`]).
+    damaged: Option<&'a DamagedLook>,
+    /// The look the player chose ([`crate::bubble_look`]).
+    look: BubbleLook,
+    /// The still looks' data, if loaded.
+    stills: Option<&'a BubbleStills>,
+    /// The catalog, for which units aim with a turret.
+    catalog: Option<&'a CatalogResource>,
+    /// Least ticks between two flashes of one bubble at the battle's speed.
+    flash_gap: u32,
+}
+
+impl LookRules<'_> {
+    /// Whether a weapon of `kind` aims with a turret.
+    fn turreted(&self, kind: UnitTypeId) -> bool {
+        self.look != BubbleLook::Video
+            && self
+                .catalog
+                .and_then(|catalog| catalog.0.get(kind).ok())
+                .is_some_and(|kind| {
+                    [&kind.weapon, &kind.ground_weapon, &kind.air_weapon]
+                        .into_iter()
+                        .flatten()
+                        .any(|weapon| weapon.has_turret)
+                })
+    }
+}
+
 /// What one snapshot record contributes to its live render entity this frame.
 struct LiveBubbleFrame<'a> {
     /// The published record, as the simulation produced it.
@@ -931,7 +963,7 @@ impl<'a> LiveBubbleFrame<'a> {
         selected: bool,
         presented: Tick,
         phase: Option<FlipbookPhase>,
-        look: Option<&DamagedLook>,
+        rules: LookRules<'_>,
     ) -> Result<Self, crate::player_presentation::PresentationError> {
         let stance = registry.shown_stance(
             instance,
@@ -939,7 +971,7 @@ impl<'a> LiveBubbleFrame<'a> {
         );
         let (meta, texture) = registry.shown_atlas(instance.unit_type, stance);
         let action = displayed_action(meta, instance);
-        let latched = look.is_some_and(|rule| {
+        let latched = rules.damaged.is_some_and(|rule| {
             damaged_look(
                 phase.map(|phase| phase.damaged),
                 instance.damage_look_ratio(),
@@ -951,7 +983,17 @@ impl<'a> LiveBubbleFrame<'a> {
             || FlipbookPhase::shown(action, stance, damage, presented),
             |phase| phase.observed_shown(action, stance, damage, presented),
         );
-        let uniform = battle_uniform(meta, instance, style, presented, phase)
+        let at = StillInstant {
+            turreted: rules.turreted(instance.unit_type),
+            presented,
+            flash_gap: rules.flash_gap,
+        };
+        let hits = (instance.hull_hit_flash, instance.shield_hit_flash);
+        let phase = FlipbookPhase {
+            still: phase.still.observed(hits, presented, at.flash_gap),
+            ..phase
+        };
+        let mut uniform = battle_uniform(meta, instance, style, presented, phase)
             .map_err(
                 |source| crate::player_presentation::PresentationError::Flipbook {
                     unit_type: instance.unit_type,
@@ -961,6 +1003,10 @@ impl<'a> LiveBubbleFrame<'a> {
             )?
             .with_selection(selected)
             .with_content_window(registry.content_window(texture.as_ref()));
+        if let Some(stills) = rules.stills {
+            let swing = instance.attack_swing;
+            uniform = stills.restyle(rules.look, uniform, meta, swing, phase.still, at);
+        }
         let is_dome = matches!(instance.shape, ShapeKind::BuildingDome { .. });
         let altitude_offset = if is_dome { 0.0 } else { instance.radius };
         let translation = Vec3::new(
@@ -1186,6 +1232,33 @@ fn session_bound(
     )
 }
 
+/// The resources [`LookRules`] are read from.
+#[derive(bevy::ecs::system::SystemParam)]
+pub struct LookResources<'w> {
+    /// The damaged-look rule.
+    damaged: Option<Res<'w, DamagedLook>>,
+    /// The look the player chose; the videos in an app without the choice.
+    look: Option<Res<'w, BubbleLook>>,
+    /// The still looks' data.
+    stills: Option<Res<'w, BubbleStills>>,
+    /// The unit catalog.
+    catalog: Option<Res<'w, CatalogResource>>,
+}
+
+impl LookResources<'_> {
+    /// The rules of a battle that runs at `speed` times real time.
+    fn rules(&self, speed: u32) -> LookRules<'_> {
+        let stills = self.stills.as_deref();
+        LookRules {
+            damaged: self.damaged.as_deref(),
+            look: self.look.as_deref().copied().unwrap_or_default(),
+            stills,
+            catalog: self.catalog.as_deref(),
+            flash_gap: stills.map_or(0, |stills| stills.flash_gap_ticks(speed)),
+        }
+    }
+}
+
 /// Read-only inputs every record of one live frame shares.
 struct LiveSyncFrame<'a> {
     /// Committed owners' styles.
@@ -1198,8 +1271,8 @@ struct LiveSyncFrame<'a> {
     registry: &'a FlipbookRegistry,
     /// Tick of the presented snapshot.
     presented: Tick,
-    /// The damaged-look rule, if loaded ([`crate::damaged_look`]).
-    damaged_look: Option<&'a DamagedLook>,
+    /// The damaged look's rule and the bubbles' look.
+    rules: LookRules<'a>,
 }
 
 /// Brings every record of `records` (the presented snapshot, sorted by id) to its render entity:
@@ -1247,7 +1320,7 @@ fn present_records(
                 selected,
                 presented,
                 phase,
-                frame.damaged_look,
+                frame.rules,
             )?;
             if rebind {
                 let ReuseAccess {
@@ -1269,7 +1342,7 @@ fn present_records(
             selected,
             presented,
             None,
-            frame.damaged_look,
+            frame.rules,
         )?;
         let parked = render_entities.take_parked();
         // A parked entity is reached as parked, or as live when its unit left on this frame
@@ -1324,7 +1397,7 @@ pub fn sync_live_battle_system(
     mut selection: ResMut<'_, BattleSelection>,
     mut render_entities: ResMut<'_, RenderEntityMap>,
     registry: Res<'_, FlipbookRegistry>,
-    damaged_look: Option<Res<'_, DamagedLook>>,
+    looks: LookResources<'_>,
     mut assets: BubbleSceneAssets<'_>,
     mut query: LiveBattleQuery<'_, '_>,
     mut reuse: ReuseAccess<'_, '_>,
@@ -1361,7 +1434,7 @@ pub fn sync_live_battle_system(
         selection: &selection,
         registry: &registry,
         presented: snapshot.tick,
-        damaged_look: damaged_look.as_deref(),
+        rules: looks.rules(lab_state.simulation_speed),
     };
     let presented = present_records(
         &mut commands,

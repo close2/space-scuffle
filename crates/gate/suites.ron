@@ -203,6 +203,11 @@ SuiteCatalog(
             "crates/client/src/bubble_shader.rs",
             "assets/catalog/map_entity_visuals.ron",
         ]),
+        // The looks with a still picture beside the videos: one offscreen child, eight shots.
+        "client/bubble_look_gpu_tests": (class: Gpu, test_threads: Some(1), triggers: [
+            "crates/client/src/{bubble_look.rs,bubble_shader.rs}",
+            "assets/{shaders/bubble_dome.wgsl,shaders/bubble_still.wgsl,catalog/bubble_stills.ron}",
+        ]),
         // A unit behind the edge of higher ground (Q0287): two offscreen children, two shots each.
         "client/behind_terrain_gpu_tests": (class: Gpu, test_threads: Some(2), triggers: [
             "crates/client/src/{behind_terrain.rs,bubble_shader.rs}",
@@ -230,7 +235,7 @@ SuiteCatalog(
         // field's level through `fog_of_war.wgsl`, imported by `bubble_dome.wgsl`.
         "client/attack_snapshot_gpu_tests": (class: Gpu, test_threads: Some(1), shard: Some(2), triggers: [
             "crates/client/src/{battle_hud/**,battle_pipeline/fog.rs,battle_pipeline/fog_field.rs,bubble_shader.rs,effects/catalog/**,fog_of_war/**}",
-            "assets/{catalog/effects.ron,catalog/fog_of_war.ron,shaders/bubble_dome.wgsl,shaders/fog_of_war.wgsl}",
+            "assets/{catalog/effects.ron,catalog/fog_of_war.ron,shaders/bubble_dome.wgsl,shaders/bubble_still.wgsl,shaders/fog_of_war.wgsl}",
         ]),
         // The minimap on the real shader (plan 2026-12-01-minimap G-1 to G-7, M-B2): children that
         // read the minimap texture back and shoot the window. Seven parents, each a whole skirmish

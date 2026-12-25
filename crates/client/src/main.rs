@@ -11,6 +11,7 @@
 use std::path::PathBuf;
 
 use clap::Parser;
+use client::bubble_look::BubbleLook;
 use client::media_budget::BudgetSelection;
 use client::runtime_battle::{DEFAULT_BATTLE_SCENARIO, SKIRMISH_SCENARIO};
 use client::{run_app_with_media_budget, ClientMode};
@@ -74,6 +75,11 @@ pub struct CliArgs {
     /// Forces a tier of `catalog/media_budget.ron`'s ladder for every session.
     #[arg(long)]
     pub media_tier: Option<String>,
+
+    /// How the bubbles look: `video`, or a still picture in `clear` glass, in `tinted` glass or on
+    /// a `solid` token. The match menu switches it during a match.
+    #[arg(long, default_value = "video")]
+    pub bubble_look: BubbleLook,
 }
 
 impl CliArgs {
@@ -127,6 +133,7 @@ fn main() -> bevy::app::AppExit {
         &scenario,
         args.screenshot_out,
         &media_budget,
+        args.bubble_look,
     )
 }
 
@@ -202,6 +209,16 @@ mod tests {
             Some(1536)
         );
         assert!(parse(&["--media-budget-mib", "lots"]).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn the_bubble_look_is_the_videos_unless_one_is_named() -> TestResult {
+        assert_eq!(parse(&[])?.bubble_look, BubbleLook::Video);
+        for look in BubbleLook::ALL {
+            assert_eq!(parse(&["--bubble-look", look.name()])?.bubble_look, look);
+        }
+        assert!(parse(&["--bubble-look", "wood"]).is_err());
         Ok(())
     }
 

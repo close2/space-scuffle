@@ -16,6 +16,9 @@
 //! - Every `BubbleDomeMaterial` binds the shared fog-of-war look at binding 5
 //!   ([`FOG_OF_WAR_LOOK_BUFFER`]); a bubble reads it only when its shell carries a fog darkening,
 //!   which only the snapshot pool writes (plan `2026-12-02-fog-of-war-presentation` D-5).
+//! - Every `BubbleDomeMaterial` binds the still looks' parameters at binding 6
+//!   ([`STILL_LOOKS_BUFFER`]); two bits of the feature flags name a bubble's look
+//!   ([`crate::bubble_look`]), and with both 0 the shader draws the videos.
 //! - Mobile units and building domes share one full UV sphere mesh. A dome is placed with its centre
 //!   on the ground, so its lower half lies below the terrain and only the upper half is seen.
 //! - Missing or malformed media is retained as typed unavailable status; no texture is substituted.
@@ -42,6 +45,7 @@ use sim_types::ids::UnitTypeId;
 use sim_types::snapshot::BubbleRenderInstance;
 use std::collections::BTreeMap;
 
+use crate::bubble_look::{StillLookGpu, STILL_LOOKS_BUFFER};
 use crate::flipbook_clock::{
     shown_stance, FlipbookClockPlugin, FlipbookLanes, ShownStance, FLIPBOOK_CLOCK_BUFFER,
 };
@@ -86,6 +90,11 @@ pub const FLAG_FRAME_BLEND: u32 = 1 << 10;
 /// blends frames premultiplied and lets the media's coverage scale the disc's opacity. Set from
 /// the atlas by [`BubbleUniformGpu::with_media_alpha`], never by a look toggle.
 pub const FLAG_MEDIA_ALPHA: u32 = 1 << 11;
+/// Lowest of the two bits that name a bubble's look
+/// ([`BubbleLook::flag_bits`](crate::bubble_look::BubbleLook::flag_bits)); both 0 is the videos.
+pub const FLAG_LOOK_SHIFT: u32 = 12;
+/// The two bits of a bubble's look.
+pub const FLAG_LOOK_MASK: u32 = 0b11 << FLAG_LOOK_SHIFT;
 
 /// Default active optical features.
 pub const DEFAULT_FEATURE_FLAGS: u32 = FLAG_GLARE
@@ -529,6 +538,10 @@ pub struct BubbleDomeMaterial {
     /// only where the shell's fog darkening is above zero.
     #[storage(5, read_only, visibility(fragment))]
     pub fog_of_war: Handle<ShaderStorageBuffer>,
+    /// The parameters of the looks with a still picture, always [`STILL_LOOKS_BUFFER`]; read only
+    /// by a bubble whose feature flags name such a look ([`crate::bubble_look`]).
+    #[storage(6, read_only, visibility(fragment))]
+    pub still_looks: Handle<ShaderStorageBuffer>,
     /// Transparency blend mode.
     pub alpha_mode: AlphaMode,
 }
@@ -544,6 +557,7 @@ impl BubbleDomeMaterial {
             flipbook_clock: FLIPBOOK_CLOCK_BUFFER,
             shell: ShellUniformGpu::default(),
             fog_of_war: FOG_OF_WAR_LOOK_BUFFER,
+            still_looks: STILL_LOOKS_BUFFER,
             alpha_mode: AlphaMode::Blend,
         }
     }
@@ -590,6 +604,10 @@ impl Plugin for BubbleDomeMaterialPlugin {
             buffers.insert(
                 FOG_OF_WAR_LOOK_BUFFER.id(),
                 ShaderStorageBuffer::from(NEUTRAL_FOG_LOOK),
+            );
+            buffers.insert(
+                STILL_LOOKS_BUFFER.id(),
+                ShaderStorageBuffer::from([StillLookGpu::default(); 3]),
             );
         }
     }
