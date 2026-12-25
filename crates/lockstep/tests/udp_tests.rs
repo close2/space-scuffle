@@ -7,9 +7,9 @@
 #[path = "support/network.rs"]
 mod network;
 
-use lockstep::{EndReason, Lockstep, Phase, UdpLink};
+use lockstep::{EndReason, Lockstep, Phase, UdpLink, MAX_DATAGRAM};
 use network::{guest_config, host_config, offered, play_due, TestResult};
-use std::net::UdpSocket;
+use std::net::{SocketAddr, UdpSocket};
 use std::time::Duration;
 
 const FRAME: Duration = Duration::from_millis(20);
@@ -28,6 +28,8 @@ fn a_match_runs_over_local_sockets_and_strangers_are_ignored() -> TestResult {
     let mut run = |links: &mut [UdpLink; 2], sides: &mut [Lockstep; 2], frames| -> TestResult {
         for _ in 0..frames {
             stranger.send_to(b"SL\x01\x00\x01 let me in", address)?;
+            // Windows reports a datagram longer than the buffer as an error of the socket.
+            stranger.send_to(&[0; MAX_DATAGRAM + 100], address)?;
             for (side, (link, session)) in links.iter_mut().zip(sides.iter_mut()).enumerate() {
                 link.receive(session, FRAME)?;
                 if offered(session).is_some() {
@@ -63,5 +65,13 @@ fn a_guest_of_an_absent_host_waits_without_an_error() -> TestResult {
         link.send(&mut session)?;
     }
     assert_eq!(session.phase(), Phase::Joining);
+    Ok(())
+}
+
+#[test]
+fn a_name_with_both_kinds_of_address_is_joined_over_ipv4() -> TestResult {
+    let both: [SocketAddr; 2] = ["[::1]:7250".parse()?, "127.0.0.1:7250".parse()?];
+    let link = UdpLink::join(&both[..])?;
+    assert!(link.local_address()?.is_ipv4());
     Ok(())
 }

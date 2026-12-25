@@ -40,14 +40,15 @@ impl UdpLink {
         Self::open(UdpSocket::bind(address)?, None)
     }
 
-    /// Opens a socket to the host at `address`.
+    /// Opens a socket to the host at `address`. Of a name with several addresses an IPv4 one is
+    /// taken: a match is hosted on IPv4, and Windows and macOS often name an IPv6 address first.
     ///
     /// # Errors
     /// Fails when `address` names no host, or propagates the operating system's refusal.
     pub fn join(address: impl ToSocketAddrs) -> io::Result<Self> {
         let peer = address
             .to_socket_addrs()?
-            .next()
+            .min_by_key(SocketAddr::is_ipv6)
             .ok_or_else(|| io::Error::new(ErrorKind::NotFound, "the address names no host"))?;
         // A match within one machine opens nothing to the network.
         let own: IpAddr = match (peer.is_ipv4(), peer.ip().is_loopback()) {
@@ -85,7 +86,7 @@ impl UdpLink {
             let (length, sender) = match self.socket.recv_from(&mut buffer) {
                 Ok(received) => received,
                 Err(error) if error.kind() == ErrorKind::WouldBlock => break,
-                Err(error) if is_peers_absence(&error) => continue,
+                Err(error) if is_peers_absence(&error) || is_dropped_datagram(&error) => continue,
                 Err(error) => return Err(error),
             };
             if self.peer.is_some_and(|peer| peer != sender) {
@@ -148,4 +149,11 @@ fn is_peers_absence(error: &io::Error) -> bool {
             | ErrorKind::NetworkDown
             | ErrorKind::Interrupted
     )
+}
+
+/// Whether `error` is Windows telling of one datagram that is lost: one longer than the buffer
+/// (`WSAEMSGSIZE`, where other systems cut it short) or one that lived too long on its way
+/// (`WSAENETRESET`). Anyone may send such a datagram, so neither may end a match.
+fn is_dropped_datagram(error: &io::Error) -> bool {
+    cfg!(windows) && matches!(error.raw_os_error(), Some(10040 | 10052))
 }
