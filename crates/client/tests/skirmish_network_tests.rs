@@ -35,6 +35,9 @@ mod battle_harness;
 
 use battle_harness::{assets, Harness};
 
+/// Frames of the harness's 40 ms after which a click is no second one of a double click.
+const PAST_DOUBLE_CLICK: usize = 10;
+
 /// Frames of the harness's 40 ms after which a sign's buttons take input, with a margin for the
 /// real time they wait by.
 const ARM_LIMIT: usize = 2_000;
@@ -75,6 +78,22 @@ fn pick(harness: &mut Harness, pane: Pane) {
 fn button(harness: &mut Harness, button: NetButton) {
     let place = drawn(harness).buttons[button as usize];
     press(harness, place);
+}
+
+fn hud(harness: &Harness) -> &HudGeometry {
+    harness.app.world().resource::<HudGeometry>()
+}
+
+/// Waits until the buttons of a sign over the match take a press.
+fn arm(harness: &mut Harness) {
+    for _ in 0..ARM_LIMIT {
+        if drawn(harness).ready {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+        harness.step(1);
+    }
+    panic!("the sign never took a press");
 }
 
 /// Puts the text cursor at the end of the short text in `field`.
@@ -302,9 +321,8 @@ fn an_accepted_match_is_the_offered_one_and_a_standing_one_can_be_left() {
     assert_eq!(scenario.local_player_id(), own, "the guest plays the guest");
 
     observe(&mut harness, Phase::Playing(&agreed), None);
-    let hud = harness.app.world().resource::<HudGeometry>();
-    assert!(hud.speed_up.is_none() && hud.speed_down.is_none());
-    let pause = hud.pause;
+    assert!(hud(&harness).speed_up.is_none() && hud(&harness).speed_down.is_none());
+    let pause = hud(&harness).pause;
     assert!(
         drawn(&harness).sign.is_none(),
         "a running match has no sign"
@@ -321,20 +339,87 @@ fn an_accepted_match_is_the_offered_one_and_a_standing_one_can_be_left() {
     observe(&mut harness, Phase::Playing(&agreed), late);
     assert!(drawn(&harness).sign.is_some());
     assert!(!drawn(&harness).ready, "a press meant for the battle");
-    for _ in 0..ARM_LIMIT {
-        if drawn(&harness).ready {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(1));
-        harness.step(1);
-    }
+    arm(&mut harness);
+
+    // The sign's `Leave` only asks, in the match menu.
     button(&mut harness, NetButton::Leave);
+    harness.step(1);
+    assert!(hud(&harness).menu_leave_confirm.is_some(), "it asks");
+    assert!(net(&harness).is_on());
+    let back = hud(&harness).menu_leave_back;
+    press(&mut harness, back);
+    harness.step(1);
+    assert!(hud(&harness).menu_leave_confirm.is_none(), "taken back");
+
+    // The menu's way to the setup screen asks the same, where `Back` then stands.
+    let to_setup = hud(&harness).menu_setup;
+    press(&mut harness, to_setup);
+    harness.step(1);
+    let back = hud(&harness).menu_leave_back;
+    assert!(back.unwrap().contains(to_setup.unwrap().center()));
+    let confirm = hud(&harness).menu_leave_confirm;
+    harness.step(PAST_DOUBLE_CLICK);
+    press(&mut harness, confirm);
     harness.step(2);
     // The way back to the setup screen asks for the leave itself, which the client then serves.
     assert_eq!(setup(&harness).phase(), SetupPhase::Open);
     assert_eq!(*net(&harness).view(), NetView::Off);
     let session = harness.app.world().resource::<BattleSession>();
     assert!(session.world().is_none());
+}
+
+/// In a window of 1600 × 900 the menu's yes stands over the sign's `Leave`.
+#[test]
+fn a_double_click_on_the_pause_signs_leave_does_not_leave() {
+    let mut harness = boot();
+    let window = harness.window();
+    let mut window = harness.app.world_mut().get_mut::<Window>(window).unwrap();
+    window.resolution.set(1600.0, 900.0);
+    harness.step(3);
+    let agreed = joined(&mut harness);
+    observe(&mut harness, Phase::Loading(&agreed), None);
+    button(&mut harness, NetButton::Accept);
+    harness.step(1);
+    harness.finish_loading();
+    harness.step(2);
+    let paused = Some(Wait::Paused {
+        by_us: false,
+        by_peer: true,
+    });
+    observe(&mut harness, Phase::Playing(&agreed), paused);
+    arm(&mut harness);
+
+    let leave = drawn(&harness).buttons[NetButton::Leave as usize];
+    press(&mut harness, leave);
+    harness.step(1);
+    let yes = hud(&harness).menu_leave_confirm.expect("it asks");
+    assert!(yes.contains(leave.unwrap().center()), "{yes:?} {leave:?}");
+    press(&mut harness, leave);
+    harness.step(2);
+    assert_eq!(setup(&harness).phase(), SetupPhase::Closed);
+    assert!(net(&harness).is_on());
+
+    harness.step(PAST_DOUBLE_CLICK);
+    press(&mut harness, leave);
+    harness.step(2);
+    assert_eq!(setup(&harness).phase(), SetupPhase::Open);
+}
+
+#[test]
+fn a_match_that_has_not_begun_is_left_without_a_question() {
+    let mut harness = boot();
+    let agreed = joined(&mut harness);
+    observe(&mut harness, Phase::Loading(&agreed), None);
+    button(&mut harness, NetButton::Accept);
+    harness.step(1);
+    harness.finish_loading();
+    harness.step(2);
+    observe(&mut harness, Phase::Playing(&agreed), Some(Wait::Loading));
+    arm(&mut harness);
+    button(&mut harness, NetButton::Leave);
+    harness.step(2);
+    assert_eq!(setup(&harness).phase(), SetupPhase::Open);
+    assert_eq!(*net(&harness).view(), NetView::Off);
 }
 
 #[test]

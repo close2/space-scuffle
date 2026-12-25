@@ -138,6 +138,15 @@ impl Choices {
     }
 }
 
+/// What the match menu asks about once more before it is done.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MenuQuestion {
+    /// Giving the match up.
+    Surrender,
+    /// Leaving a network match, which the other player then wins.
+    Leave,
+}
+
 /// State of the flow around a skirmish.
 #[derive(Resource, Debug, Default)]
 pub struct SkirmishSetup {
@@ -150,8 +159,8 @@ pub struct SkirmishSetup {
     pub failure: Option<String>,
     /// Whether the menu of a running match is open.
     pub menu_open: bool,
-    /// Whether that menu is asking if the player really gives the match up.
-    surrender_asked: bool,
+    /// The question that menu is asking, if it is asking one.
+    asked: Option<MenuQuestion>,
     /// Map and seed of the running match, as the menu shows them.
     pub match_line: String,
     /// Whether the running match was started from the screen, so a rematch gets a new seed.
@@ -200,7 +209,13 @@ impl SkirmishSetup {
     /// Closes the menu of the running match, and forgets the question it was asking.
     fn close_menu(&mut self) {
         self.menu_open = false;
-        self.surrender_asked = false;
+        self.asked = None;
+    }
+
+    /// Opens the menu of the running network match with the question whether to leave it.
+    fn ask_to_leave(&mut self) {
+        self.menu_open = true;
+        self.asked = Some(MenuQuestion::Leave);
     }
 
     /// Asks for a match of the current choices.

@@ -178,7 +178,7 @@ pub(in crate::skirmish) fn draw_sign(
 }
 
 /// Draws over a network match why it stands still, or how its session ended, and acts on the
-/// buttons.
+/// buttons. Leaving a match that has begun is asked about in the match menu first.
 #[expect(
     clippy::needless_pass_by_value,
     reason = "Bevy passes system parameters by value"
@@ -243,6 +243,7 @@ pub(in crate::skirmish) fn match_sign_system(
         Some(NetButton::Exit) => {
             exit.send(AppExit::Success);
         }
+        Some(NetButton::Leave) if net.leaving_loses() => setup.ask_to_leave(),
         // Opening the setup screen leaves the session.
         Some(_) => setup.request_open(),
         None => {}

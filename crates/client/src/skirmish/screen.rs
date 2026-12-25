@@ -4,8 +4,8 @@
 //! [`skirmish_setup_screen`] covers the window with the faction, strength, map and start controls
 //! while the screen is open, or those of a network match ([`network`](super::network)).
 //! [`match_menu_system`] draws the small window the resource bar's `Menu` button
-//! opens: which match this is, its seed, the way back to the setup screen, and the surrender, which
-//! it asks about once more. Both draw and record what was pressed on [`SkirmishSetup`]; the systems
+//! opens: which match this is, its seed, the way back to the setup screen, and the surrender. It
+//! asks once more about a surrender and about leaving a network match, which gives it away. Both draw and record what was pressed on [`SkirmishSetup`]; the systems
 //! of [`skirmish`](super) act on it. Only a confirmed surrender goes straight to the session's
 //! command queue.
 //!
@@ -32,7 +32,7 @@ use super::network::draw::{
 };
 use super::network::view::NetButton;
 use super::network::{NetScreens, Pane};
-use super::{SetupPhase, SkirmishSetup};
+use super::{MenuQuestion, SetupPhase, SkirmishSetup};
 use crate::battle_hud::model::HudModel;
 use crate::battle_hud::panels::visible;
 use crate::battle_hud::result::ResultScreen;
@@ -391,6 +391,7 @@ fn draw_messages(ui: &mut egui::Ui, setup: &SkirmishSetup, geometry: &mut SetupG
     if let Some(failure) = &setup.failure {
         let line = ui.colored_label(egui::Color32::LIGHT_RED, failure);
         geometry.failure = visible(&line, ui.clip_rect());
+        ui.add_space(8.0);
     }
     if setup.content.problems.is_empty() {
         return;
@@ -462,7 +463,7 @@ pub(super) fn match_menu_system(
 ) {
     if !setup.menu_open {
         // The resource bar's button closes the menu without `SkirmishSetup::close_menu`.
-        if setup.surrender_asked {
+        if setup.asked.is_some() {
             setup.close_menu();
         }
         return;
@@ -478,7 +479,11 @@ pub(super) fn match_menu_system(
         let world = session.world();
         world.is_some_and(|world| session.commands.can_surrender(world, viewer))
     });
-    setup.surrender_asked &= surrendering.is_some();
+    let leaving_loses = net.leaving_loses();
+    setup.asked = setup.asked.filter(|asked| match asked {
+        MenuQuestion::Surrender => surrendering.is_some(),
+        MenuQuestion::Leave => leaving_loses,
+    });
     let mut confirmed = false;
     let window = egui::Window::new("match_menu")
         .title_bar(false)
@@ -494,10 +499,20 @@ pub(super) fn match_menu_system(
                 if !setup.match_line.is_empty() {
                     ui.label(&setup.match_line);
                 }
-                if setup.surrender_asked {
-                    confirmed = draw_surrender_question(ui, &mut setup, &mut geometry);
-                } else {
-                    draw_menu_buttons(ui, surrendering.is_some(), &mut setup, &mut geometry);
+                match setup.asked {
+                    Some(MenuQuestion::Surrender) => {
+                        confirmed = draw_surrender_question(ui, &mut setup, &mut geometry);
+                    }
+                    Some(MenuQuestion::Leave) => {
+                        draw_leave_question(ui, &mut setup, &mut geometry);
+                    }
+                    None => {
+                        let offers = MenuOffers {
+                            surrender: surrendering.is_some(),
+                            leaving_loses,
+                        };
+                        draw_menu_buttons(ui, offers, &mut setup, &mut geometry);
+                    }
                 }
                 ui.separator();
                 draw_controls(ui);
@@ -523,23 +538,36 @@ pub(super) fn match_menu_system(
     }
 }
 
-/// Draws what the match menu offers, with the surrender only if `can_surrender`.
+/// What the running match lets its menu offer.
+#[derive(Debug, Clone, Copy)]
+struct MenuOffers {
+    /// Whether the player can surrender.
+    surrender: bool,
+    /// Whether leaving gives the match away, so that it is asked about.
+    leaving_loses: bool,
+}
+
+/// Draws what the match menu offers.
 fn draw_menu_buttons(
     ui: &mut egui::Ui,
-    can_surrender: bool,
+    offers: MenuOffers,
     setup: &mut SkirmishSetup,
     geometry: &mut HudGeometry,
 ) {
     let leave = ui.button("Leave for match setup");
     geometry.menu_setup = visible(&leave, ui.clip_rect());
     if leave.clicked() {
-        setup.request_open();
+        if offers.leaving_loses {
+            setup.asked = Some(MenuQuestion::Leave);
+        } else {
+            setup.request_open();
+        }
     }
-    if can_surrender {
+    if offers.surrender {
         let surrender = ui.button("Surrender");
         geometry.menu_surrender = visible(&surrender, ui.clip_rect());
         if surrender.clicked() {
-            setup.surrender_asked = true;
+            setup.asked = Some(MenuQuestion::Surrender);
         }
     }
     let back = ui.button("Keep playing");
@@ -561,9 +589,33 @@ fn draw_surrender_question(
     let back = ui.button("Back");
     geometry.menu_surrender_back = visible(&back, ui.clip_rect());
     if back.clicked() {
-        setup.surrender_asked = false;
+        setup.asked = None;
     }
     let confirm = ui.button("Yes, surrender");
     geometry.menu_surrender_confirm = visible(&confirm, ui.clip_rect());
     confirm.clicked()
+}
+
+/// Draws the question whether to leave a network match, in place of the menu's buttons.
+///
+/// `Back` stands where `Leave for match setup` stood, so a double click gives nothing up. The
+/// `Leave` of a sign over the match asks here too and may stand where the yes then does, so the
+/// second press of a double click answers nothing.
+fn draw_leave_question(ui: &mut egui::Ui, setup: &mut SkirmishSetup, geometry: &mut HudGeometry) {
+    let back = ui.button("Back");
+    geometry.menu_leave_back = visible(&back, ui.clip_rect());
+    if back.clicked() {
+        setup.asked = None;
+    }
+    ui.label("Leave this match? You will lose it.");
+    let confirm = ui.button("Yes, leave");
+    geometry.menu_leave_confirm = visible(&confirm, ui.clip_rect());
+    let again = ui.input(|input| {
+        let pointer = &input.pointer;
+        pointer.button_double_clicked(egui::PointerButton::Primary)
+            || pointer.button_triple_clicked(egui::PointerButton::Primary)
+    });
+    if confirm.clicked() && !again {
+        setup.request_open();
+    }
 }

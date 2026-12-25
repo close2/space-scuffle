@@ -213,6 +213,12 @@ impl NetScreens {
         matches!(self.view, NetView::Playing(_)) && !self.pause_left.is_zero()
     }
 
+    /// Whether leaving now gives the match away: it has begun on both sides and is not over.
+    #[must_use]
+    pub const fn leaving_loses(&self) -> bool {
+        matches!(self.view, NetView::Playing(stand) if !matches!(stand, Stand::PeerLoads))
+    }
+
     /// Takes in what the session says on this frame. Allocates nothing while a match runs.
     pub fn observe(&mut self, report: &SessionReport<'_>) {
         let Some(role) = self.role else {

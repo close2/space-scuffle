@@ -336,6 +336,32 @@ fn a_surrender_through_the_menu_decides_the_match_on_both_sides_alike() {
     assert_decided(&mut ada, &mut ben);
 }
 
+/// Leaving gives the match away, so the menu asks, and only a yes does it.
+#[test]
+fn a_leave_through_the_menu_is_asked_about_and_the_other_side_wins() {
+    let (mut ada, mut ben) = playing();
+    click(&mut ben, |hud| hud.menu);
+    ben.step(1);
+    click(&mut ben, |hud| hud.menu_setup);
+    for _ in 0..20 {
+        ada.step(1);
+        ben.step(1);
+    }
+    assert!(session(&ben).is_some(), "it only asked");
+    assert!(!net(&ada).is_over());
+
+    click(&mut ben, |hud| hud.menu_leave_back);
+    click(&mut ben, |hud| hud.menu_setup);
+    // As a player answers: not as the second click of a double click.
+    ben.step(10);
+    click(&mut ben, |hud| hud.menu_leave_confirm);
+    ben.step(2);
+    assert!(session(&ben).is_none());
+    assert_eq!(setup(&ben).phase(), SetupPhase::Open);
+    until(&mut [&mut ada], "the news", |all| net(all[0]).is_over());
+    assert_eq!(net(&ada).match_sign().unwrap().title, "Victory");
+}
+
 #[test]
 fn a_surrender_ends_the_own_pause_and_waits_out_the_other_one_in_sight() {
     let (mut ada, mut ben) = playing();
