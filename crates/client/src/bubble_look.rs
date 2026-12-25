@@ -23,6 +23,11 @@
 //! - A flash starts at most once per [`BubbleStills::flash_gap_seconds`] of *real* time and bubble,
 //!   also when the battle runs faster (photosensitivity): a weapon that fires faster flashes on
 //!   every n-th shot, and a hit during the gap starts no new blink.
+//! - What a unit does besides ([`still_signs`], [`StillTrack`]) is a few bits and the ticks at which
+//!   a motion or a cast began and ends, so a bubble's material changes with what it does and
+//!   never while it goes on. Events flash; what lasts is a shape or a slow movement.
+//! - An enemy's cast shows only as far as the snapshot publishes it: a change of mode. The
+//!   viewer's own channels and prepared abilities come from its `PlayerView`.
 //! - Sustained fire at one attack period keeps the lanes equal from shot to shot, so it modifies no
 //!   material, as in the video look; a blink writes its bubble's uniform once, when it starts.
 //! - The shot is the simulation's own release tick (`AttackSwing`), never a guess.
@@ -36,7 +41,11 @@ use bevy::app::AppExit;
 use bevy::prelude::*;
 use bevy::render::storage::ShaderStorageBuffer;
 use serde::Deserialize;
-use sim_types::{AnimState, AttackSwing, Tick};
+use sim_core::UnitArchetype;
+use sim_types::{
+    AnimState, AttackSwing, BubbleRenderInstance, Concealment, EntityId, PlayerView, ResourceKind,
+    Tick, WeaponVisualKind,
+};
 
 use crate::bubble_optics::{GlassShadowOptics, OpticsError};
 use crate::bubble_shader::{BubbleUniformGpu, FLAG_LOOK_MASK, FLAG_LOOK_SHIFT};
@@ -252,8 +261,6 @@ pub struct StillSignals {
     pub shot_seconds: f32,
     /// How far the picture is thrown back from the target by a shot, in radii.
     pub kick: f32,
-    /// Strength of the blink of a struck picture.
-    pub hit: f32,
     /// Length of that blink, in seconds of game time.
     pub hit_seconds: f32,
     /// Strength of the selection's light line inside the owner's.
@@ -262,6 +269,97 @@ pub struct StillSignals {
     pub danger: f32,
     /// Health ratio below which the low-health look sets in.
     pub danger_below: f32,
+}
+
+/// The cues of what a unit does, alike in all three looks. Lengths are radii of the bubble, times
+/// seconds of game time, colours linear RGB.
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StillCues {
+    /// A shot: how strongly the owner's line flares on the target's side.
+    pub flare: f32,
+    /// A shot: length of the flame beyond the line.
+    pub burst: f32,
+    /// A shot: how far the ball is thrown back.
+    pub recoil: f32,
+    /// A blow: how far the ball is thrown at its target.
+    pub lunge: f32,
+    /// A blow: colour of the slash.
+    pub slash_color: LinearRgb,
+    /// A blow: opacity of the slash.
+    pub slash: f32,
+    /// A hit: share of the picture inked in the blink's colour.
+    pub hit_ink: f32,
+    /// A hit: share of the plate lit.
+    pub hit_plate: f32,
+    /// A hit: how far the ball is jolted.
+    pub hit_jolt: f32,
+    /// Walking: tilt of the picture to either side, in radians.
+    pub tilt: f32,
+    /// Walking: height of the bounce.
+    pub bounce: f32,
+    /// Walking: time of a stride, two bounces.
+    pub stride_seconds: f32,
+    /// Moving: length of the nose ahead.
+    pub nose: f32,
+    /// Working: how far the ball nods at its work.
+    pub nod: f32,
+    /// Working: time of a nod.
+    pub nod_seconds: f32,
+    /// Channelling: time the arc takes round the ball.
+    pub channel_seconds: f32,
+    /// Carrying: colour of a crystal.
+    pub crystal_color: LinearRgb,
+    /// Carrying: colour of gas.
+    pub gas_color: LinearRgb,
+    /// Carrying: size of the load.
+    pub load: f32,
+    /// Anchored: colour of the feet.
+    pub feet_color: LinearRgb,
+    /// Anchored: size of the feet.
+    pub feet: f32,
+    /// Casting and changing mode: colour of the ring that fills.
+    pub progress_color: LinearRgb,
+    /// Casting and changing mode: opacity of that ring.
+    pub progress: f32,
+    /// Hidden: dashes of the owner's line.
+    pub dashes: f32,
+    /// Hidden: drawn share of a dash.
+    pub dash_share: f32,
+    /// Hidden: opacity left to the body.
+    pub hidden_body: f32,
+}
+
+impl StillCues {
+    /// Checks every value's range.
+    fn validate(&self) -> Result<(), BubbleStillsError> {
+        for (name, value, min, max) in [
+            ("flare", self.flare, 0.0, 1.0),
+            ("burst", self.burst, 0.0, 1.0),
+            ("recoil", self.recoil, 0.0, 0.3),
+            ("lunge", self.lunge, 0.0, 0.3),
+            ("slash", self.slash, 0.0, 1.0),
+            ("hit_ink", self.hit_ink, 0.0, 1.0),
+            ("hit_plate", self.hit_plate, 0.0, 1.0),
+            ("hit_jolt", self.hit_jolt, 0.0, 0.3),
+            ("tilt", self.tilt, 0.0, 0.5),
+            ("bounce", self.bounce, 0.0, 0.3),
+            ("stride_seconds", self.stride_seconds, 0.2, 5.0),
+            ("nose", self.nose, 0.0, 0.4),
+            ("nod", self.nod, 0.0, 0.3),
+            ("nod_seconds", self.nod_seconds, 0.2, 5.0),
+            ("channel_seconds", self.channel_seconds, 0.5, 10.0),
+            ("load", self.load, 0.0, 0.6),
+            ("feet", self.feet, 0.0, 0.4),
+            ("progress", self.progress, 0.0, 1.0),
+            ("dashes", self.dashes, 1.0, 40.0),
+            ("dash_share", self.dash_share, 0.0, 1.0),
+            ("hidden_body", self.hidden_body, 0.0, 1.0),
+        ] {
+            check(value, min, max, || format!("cues.{name}"))?;
+        }
+        Ok(())
+    }
 }
 
 /// The parameters of one still look.
@@ -308,10 +406,30 @@ mod gpu_layout {
         pub gloss: Vec4,
         /// Linear RGB of a shot's flash, its strength.
         pub shot: Vec4,
-        /// Shot length, hit length, kick in radii, hit strength.
+        /// Shot length, hit length, kick in radii, unused.
         pub times: Vec4,
         /// Selection strength, danger strength, the health ratio it sets in below, bevel.
         pub signs: Vec4,
+        /// Flare of the line at a shot, flame beyond it, recoil, lunge.
+        pub fire: Vec4,
+        /// Linear RGB of a slash, its opacity.
+        pub blow: Vec4,
+        /// Ink of a struck picture, light of its plate, jolt, unused.
+        pub struck: Vec4,
+        /// Tilt in radians, bounce, seconds of a stride, nose.
+        pub motion: Vec4,
+        /// Nod, its seconds, seconds of a channel's turn, unused.
+        pub work: Vec4,
+        /// Linear RGB of a crystal, size of a load.
+        pub crystal: Vec4,
+        /// Linear RGB of gas, unused.
+        pub gas: Vec4,
+        /// Linear RGB of an anchored unit's feet, their size.
+        pub clamps: Vec4,
+        /// Linear RGB of the progress ring, its opacity.
+        pub progress: Vec4,
+        /// Dashes of a hidden unit's line, their drawn share, opacity of its body, unused.
+        pub hidden: Vec4,
     }
 }
 pub use gpu_layout::StillLookGpu;
@@ -323,7 +441,7 @@ impl StillLook {
         clippy::cast_precision_loss,
         reason = "the clock's units per tick, 1024, are exact in f32"
     )]
-    pub fn gpu(&self) -> StillLookGpu {
+    pub fn gpu(&self, cues: &StillCues) -> StillLookGpu {
         let rgb = |(r, g, b): LinearRgb, w: f32| Vec4::new(r, g, b, w);
         let units = |seconds: f32| {
             seconds * f32::from(sim_types::TICKS_PER_SECOND) * CLOCK_UNITS_PER_TICK as f32
@@ -362,7 +480,7 @@ impl StillLook {
                 units(signals.shot_seconds),
                 units(signals.hit_seconds),
                 signals.kick,
-                signals.hit,
+                0.0,
             ),
             signs: Vec4::new(
                 signals.selection,
@@ -370,6 +488,16 @@ impl StillLook {
                 signals.danger_below,
                 edge.bevel,
             ),
+            fire: Vec4::new(cues.flare, cues.burst, cues.recoil, cues.lunge),
+            blow: rgb(cues.slash_color, cues.slash),
+            struck: Vec4::new(cues.hit_ink, cues.hit_plate, cues.hit_jolt, 0.0),
+            motion: Vec4::new(cues.tilt, cues.bounce, cues.stride_seconds, cues.nose),
+            work: Vec4::new(cues.nod, cues.nod_seconds, cues.channel_seconds, 0.0),
+            crystal: rgb(cues.crystal_color, cues.load),
+            gas: rgb(cues.gas_color, 0.0),
+            clamps: rgb(cues.feet_color, cues.feet),
+            progress: rgb(cues.progress_color, cues.progress),
+            hidden: Vec4::new(cues.dashes, cues.dash_share, cues.hidden_body, 0.0),
         }
     }
 
@@ -411,7 +539,6 @@ impl StillLook {
             ("signals.shot", signals.shot, 0.0, 4.0),
             ("signals.shot_seconds", signals.shot_seconds, 0.05, 1.0),
             ("signals.kick", signals.kick, 0.0, 0.3),
-            ("signals.hit", signals.hit, 0.0, 2.0),
             ("signals.hit_seconds", signals.hit_seconds, 0.05, 1.0),
             ("signals.selection", signals.selection, 0.0, 2.0),
             ("signals.danger", signals.danger, 0.0, 2.0),
@@ -522,6 +649,8 @@ pub struct BubbleStills {
     pub flash_gap_seconds: f32,
     /// The three looks.
     pub looks: StillLooks,
+    /// The cues of what a unit does, alike in the three looks.
+    pub cues: StillCues,
     /// The still of an atlas [`Self::stills`] does not name.
     pub default_still: Still,
     /// The stills by atlas name: the identity's slug, or `<slug>-<mode>` and `<slug>-<load>`.
@@ -533,14 +662,137 @@ pub struct BubbleStills {
 pub struct StillTrack {
     /// Simulation tick of the hit whose blink began last, and whether the shield took it.
     pub blink: Option<(Tick, bool)>,
+    /// Whether the unit is on its way, and the tick it set off or stopped; `None` until it first
+    /// moves.
+    pub motion: Option<(Tick, bool)>,
+    /// Last tick of the cast or change of mode under way or just ended, and its length in ticks.
+    pub progress: Option<(Tick, u16)>,
+}
+
+/// Bits of a still bubble's `is_attacking` lane: what the unit does, as `STILL_MELEE` and the
+/// constants after it in `bubble_dome.wgsl`.
+pub mod still_sign {
+    /// Its weapon strikes at arm's length.
+    pub const MELEE: u32 = 1;
+    /// It is on its way; `shield_hit_flash` holds the tick it set off (or, without the bit, stopped).
+    pub const MOVING: u32 = 1 << 1;
+    /// It carries minerals.
+    pub const CRYSTAL: u32 = 1 << 2;
+    /// It carries gas.
+    pub const GAS: u32 = 1 << 3;
+    /// It stands in a mode that cannot move.
+    pub const ANCHORED: u32 = 1 << 4;
+    /// It channels, with no end the client knows.
+    pub const CHANNEL: u32 = 1 << 5;
+    /// It gathers or builds.
+    pub const WORKING: u32 = 1 << 6;
+    /// It flies.
+    pub const FLYING: u32 = 1 << 7;
+    /// It is cloaked or burrowed.
+    pub const HIDDEN: u32 = 1 << 8;
+}
+
+/// Least ticks a bubble shows that it moves, or stands, before it shows the other: a unit that is
+/// nudged in a crowd does not flicker between the two.
+const MOTION_HOLD_TICKS: u32 = 6;
+/// Way in world units per tick, as records publish velocity, above which a unit shows that it moves.
+const MOVING_SPEED: f32 = 0.012;
+/// Ticks after its end during which a finished cast still shows its ring opening.
+const PROGRESS_PULSE_TICKS: u32 = 8;
+/// Height above its ground, in world units, from which a unit counts as flying.
+const FLYING_HEIGHT: f32 = 0.5;
+
+/// What the viewer's own view tells of its own unit's casting beyond the snapshot: an enemy's cast
+/// is published only as a change of mode and as its effects.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct OwnCast {
+    /// Whether it channels a spell or restores a unit.
+    pub channels: bool,
+    /// Last tick and length in ticks of the ability it prepares.
+    pub prepares: Option<(Tick, u16)>,
+}
+
+impl OwnCast {
+    /// The casting of `unit` in `view`, whose lists are sorted by unit.
+    #[must_use]
+    pub fn of(view: &PlayerView, unit: EntityId) -> Self {
+        let channels = view
+            .channel_states
+            .binary_search_by_key(&unit, |held| held.entity)
+            .is_ok()
+            || view
+                .healings
+                .binary_search_by_key(&unit, |healing| healing.entity)
+                .is_ok();
+        let prepares = view
+            .ability_preps
+            .binary_search_by_key(&unit, |prep| prep.entity)
+            .ok()
+            .map(|index| {
+                let prep = view.ability_preps[index];
+                let length = u16::try_from(prep.total_ticks).unwrap_or(u16::MAX);
+                (
+                    Tick(view.tick.0.saturating_add(prep.remaining_ticks)),
+                    length,
+                )
+            });
+        Self { channels, prepares }
+    }
+}
+
+/// The [`still_sign`] bits of `record`, but for its motion: `kind` is its archetype and `cast` what
+/// its owner knows of its casting.
+#[must_use]
+pub fn still_signs(
+    record: &BubbleRenderInstance,
+    kind: Option<&UnitArchetype>,
+    cast: OwnCast,
+) -> u32 {
+    let anchored = record.stance.transition.is_none()
+        && record.concealment != Concealment::Burrowed
+        && record
+            .stance
+            .mode
+            .and_then(|mode| kind?.modes.get(usize::from(mode)))
+            .is_some_and(|mode| mode.is_immobile);
+    let working = record.anim_state == AnimState::Cast && !cast.channels;
+    [
+        (
+            still_sign::MELEE,
+            record.weapon_visual == WeaponVisualKind::MeleeSlash,
+        ),
+        (
+            still_sign::CRYSTAL,
+            record.carried == Some(ResourceKind::Mineral),
+        ),
+        (still_sign::GAS, record.carried == Some(ResourceKind::Gas)),
+        (still_sign::ANCHORED, anchored),
+        (still_sign::CHANNEL, cast.channels),
+        (still_sign::WORKING, working),
+        (
+            still_sign::FLYING,
+            record.world_pos[2] - record.ground_z > FLYING_HEIGHT,
+        ),
+        (still_sign::HIDDEN, record.concealment.is_concealed()),
+    ]
+    .into_iter()
+    .filter_map(|(bit, set)| set.then_some(bit))
+    .fold(0, |signs, bit| signs | bit)
 }
 
 impl StillTrack {
+    /// The track of a bubble that has shown nothing yet.
+    pub const NEW: Self = Self {
+        blink: None,
+        motion: None,
+        progress: None,
+    };
+
     /// The track after a record with the decaying hit flashes `hull` and `shield` (0 to 1) is
     /// presented at `presented`: a published hit begins a new blink unless the last one began less
     /// than `gap` ticks before it.
     #[must_use]
-    pub fn observed(self, (hull, shield): (f32, f32), presented: Tick, gap: u32) -> Self {
+    pub fn struck(self, (hull, shield): (f32, f32), presented: Tick, gap: u32) -> Self {
         let on_shield = shield > hull;
         let flash = shield.max(hull);
         if flash <= 0.0 {
@@ -559,9 +811,49 @@ impl StillTrack {
         if new {
             Self {
                 blink: Some((Tick(struck), on_shield)),
+                ..self
             }
         } else {
             self
+        }
+    }
+
+    /// The track after `record` is presented at `presented`: its hits ([`Self::struck`]), whether
+    /// it moves, held for [`MOTION_HOLD_TICKS`], and the change of mode it is in or the ability
+    /// `cast` prepares.
+    #[must_use]
+    pub fn observed(
+        self,
+        record: &BubbleRenderInstance,
+        cast: OwnCast,
+        presented: Tick,
+        gap: u32,
+    ) -> Self {
+        let hits = (record.hull_hit_flash, record.shield_hit_flash);
+        let moves = record.velocity[0].hypot(record.velocity[1]) > MOVING_SPEED;
+        let motion = match self.motion {
+            Some((since, moving))
+                if moving != moves && presented.0.saturating_sub(since.0) >= MOTION_HOLD_TICKS =>
+            {
+                Some((presented, moves))
+            }
+            None if moves => Some((presented, true)),
+            held => held,
+        };
+        let changes = record.stance.transition.map(|change| {
+            let end = presented
+                .0
+                .saturating_add(u32::from(change.remaining_ticks));
+            (Tick(end), change.nominal_ticks.max(1))
+        });
+        let ended = self.progress.filter(|(end, _)| {
+            // One that was broken off shows no end.
+            (end.0.saturating_sub(1)..end.0 + PROGRESS_PULSE_TICKS).contains(&presented.0)
+        });
+        Self {
+            motion,
+            progress: changes.or(cast.prepares).or(ended),
+            ..self.struck(hits, presented, gap)
         }
     }
 }
@@ -616,6 +908,7 @@ impl BubbleStills {
                 parameters.validate(look.name())?;
             }
         }
+        data.cues.validate()?;
         data.default_still.view.validate("default_still")?;
         for (atlas, still) in &data.stills {
             still.view.validate(atlas)?;
@@ -638,9 +931,9 @@ impl BubbleStills {
     #[must_use]
     pub fn gpu(&self) -> [StillLookGpu; 3] {
         [
-            self.looks.clear.gpu(),
-            self.looks.tinted.gpu(),
-            self.looks.solid.gpu(),
+            self.looks.clear.gpu(&self.cues),
+            self.looks.tinted.gpu(&self.cues),
+            self.looks.solid.gpu(&self.cues),
         ]
     }
 
@@ -694,7 +987,15 @@ impl BubbleStills {
                 struck.0.wrapping_mul(CLOCK_UNITS_PER_TICK),
             )
         });
+        let moving = track.motion.is_some_and(|(_, moving)| moving);
+        // Ticks are exact in f32 for 186 hours of play; 0 says that nothing is held.
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "a tick stays below 2^24 for 186 hours of play"
+        )]
+        let tick = |tick: Tick| tick.0.max(1) as f32;
         BubbleUniformGpu {
+            is_attacking: at.signs | if moving { still_sign::MOVING } else { 0 },
             feature_flags: uniform.feature_flags & !FLAG_LOOK_MASK | look.flag_bits(),
             frame_base,
             anim_origin,
@@ -704,10 +1005,10 @@ impl BubbleStills {
             anim_offset: still.view.packed(),
             aim_angle_rad,
             // The blink's clock replaces the decaying flashes, which would modify the material on
-            // every tick of their decay.
-            shield_hit_flash: 0.0,
-            hull_hit_flash: 0.0,
-            hull_hit_angle_rad: 0.0,
+            // every tick of their decay; their lanes hold the ticks of the motion and the cast.
+            shield_hit_flash: track.motion.map_or(0.0, |(since, _)| tick(since)),
+            hull_hit_flash: track.progress.map_or(0.0, |(end, _)| tick(end)),
+            hull_hit_angle_rad: track.progress.map_or(0.0, |(_, length)| f32::from(length)),
             ..uniform
         }
     }
@@ -719,6 +1020,8 @@ pub struct StillInstant {
     /// Whether the unit's weapon aims with a turret, so a shot flashes where the turret points;
     /// else it flashes ahead of the hull, which a hull weapon turns to its target.
     pub turreted: bool,
+    /// The unit's [`still_sign`] bits ([`still_signs`]).
+    pub signs: u32,
     /// Tick of the presented snapshot.
     pub presented: Tick,
     /// Least ticks between two flashes of one bubble ([`BubbleStills::flash_gap_ticks`]).
@@ -838,14 +1141,183 @@ mod tests {
     fn a_blink_starts_with_its_hit_and_never_within_the_gap_of_the_last() {
         let gap = 9;
         let quiet = StillTrack::default();
-        assert_eq!(quiet.observed((0.0, 0.0), Tick(50), gap), quiet);
+        assert_eq!(quiet.struck((0.0, 0.0), Tick(50), gap), quiet);
         // First seen two ticks late: the flash has decayed by two eighths.
-        let struck = quiet.observed((0.75, 0.0), Tick(52), gap);
+        let struck = quiet.struck((0.75, 0.0), Tick(52), gap);
         assert_eq!(struck.blink, Some((Tick(50), false)));
-        assert_eq!(struck.observed((0.5, 0.0), Tick(54), gap), struck);
-        assert_eq!(struck.observed((0.0, 1.0), Tick(58), gap), struck);
-        let again = struck.observed((0.0, 1.0), Tick(59), gap);
+        assert_eq!(struck.struck((0.5, 0.0), Tick(54), gap), struck);
+        assert_eq!(struck.struck((0.0, 1.0), Tick(58), gap), struck);
+        let again = struck.struck((0.0, 1.0), Tick(59), gap);
         assert_eq!(again.blink, Some((Tick(59), true)));
+    }
+
+    fn record() -> BubbleRenderInstance {
+        BubbleRenderInstance {
+            entity_id: EntityId(1),
+            shape: sim_types::ShapeKind::UnitSphere,
+            silhouette: sim_types::SilhouetteClass::HeavyHex,
+            unit_type: sim_types::UnitTypeId::default(),
+            owner: sim_types::PlayerId(0),
+            world_pos: [0.0; 3],
+            ground_z: 0.0,
+            radius: 0.45,
+            velocity: [0.0; 2],
+            heading_angle_rad: 0.0,
+            aim_angle_rad: 0.0,
+            is_attacking: false,
+            weapon_visual: WeaponVisualKind::Hitscan,
+            attack_target_pos: None,
+            anim_state: AnimState::Idle,
+            attack_swing: None,
+            hp_ratio: 1.0,
+            construction_hp_ratio: None,
+            raises_itself: false,
+            shield_ratio: 1.0,
+            shield_hit_flash: 0.0,
+            hull_hit_angle_rad: 0.0,
+            hull_hit_flash: 0.0,
+            build_or_queue_progress: None,
+            selected: false,
+            concealment: Concealment::None,
+            speed_boosted: false,
+            stance: sim_types::StanceView::default(),
+            status: sim_types::StatusFlags::default(),
+            barrier_ratio: 0.0,
+            housed: false,
+            mode_zone: None,
+            cliff_jump: None,
+            carried: None,
+        }
+    }
+
+    #[test]
+    fn a_nudge_does_not_make_the_motion_flicker() {
+        let (gap, cast) = (9, OwnCast::default());
+        let still = record();
+        let walking = BubbleRenderInstance {
+            velocity: [0.1, 0.0],
+            ..record()
+        };
+        let rested = StillTrack::NEW.observed(&still, cast, Tick(5), gap);
+        assert_eq!(
+            rested,
+            StillTrack::NEW,
+            "a unit that never moved holds nothing"
+        );
+        let mut track = rested.observed(&walking, cast, Tick(10), gap);
+        assert_eq!(track.motion, Some((Tick(10), true)));
+        track = track.observed(&still, cast, Tick(12), gap);
+        assert_eq!(track.motion, Some((Tick(10), true)), "held");
+        track = track.observed(&still, cast, Tick(16), gap);
+        assert_eq!(track.motion, Some((Tick(16), false)));
+    }
+
+    #[test]
+    fn a_change_of_mode_keeps_its_end_and_only_a_finished_one_shows_it() {
+        let (gap, cast) = (9, OwnCast::default());
+        let changing = |remaining_ticks| BubbleRenderInstance {
+            stance: sim_types::StanceView {
+                mode: None,
+                transition: Some(sim_types::ModeTransitionView {
+                    entering: Some(0),
+                    remaining_ticks,
+                    nominal_ticks: 50,
+                }),
+            },
+            ..record()
+        };
+        let mut track = StillTrack::NEW.observed(&changing(50), cast, Tick(100), gap);
+        for elapsed in 1..50 {
+            track = track.observed(
+                &changing(50 - elapsed),
+                cast,
+                Tick(100 + u32::from(elapsed)),
+                gap,
+            );
+            assert_eq!(
+                track.progress,
+                Some((Tick(150), 50)),
+                "it writes no material"
+            );
+        }
+        let done = track.observed(&record(), cast, Tick(150), gap);
+        assert_eq!(done.progress, Some((Tick(150), 50)));
+        let gone = done.observed(&record(), cast, Tick(150 + PROGRESS_PULSE_TICKS), gap);
+        assert_eq!(gone.progress, None);
+        let begun = StillTrack::NEW.observed(&changing(30), cast, Tick(100), gap);
+        let broken_off = begun.observed(&record(), cast, Tick(101), gap);
+        assert_eq!(broken_off.progress, None);
+    }
+
+    #[test]
+    fn the_viewers_own_casts_are_read_from_its_view() {
+        let view = PlayerView {
+            tick: Tick(40),
+            ability_preps: vec![sim_types::player_view::AbilityPrepView {
+                entity: EntityId(3),
+                ability_index: 0,
+                remaining_ticks: 10,
+                total_ticks: 54,
+            }],
+            healings: vec![sim_types::player_view::HealingView {
+                entity: EntityId(7),
+                ability_index: 0,
+                target: EntityId(8),
+            }],
+            ..PlayerView::default()
+        };
+        assert_eq!(
+            OwnCast::of(&view, EntityId(3)).prepares,
+            Some((Tick(50), 54))
+        );
+        assert!(OwnCast::of(&view, EntityId(7)).channels);
+        assert_eq!(OwnCast::of(&view, EntityId(8)), OwnCast::default());
+    }
+
+    #[test]
+    fn the_signs_tell_the_load_the_hidden_and_the_anchored_apart() {
+        let cast = OwnCast::default();
+        assert_eq!(still_signs(&record(), None, cast), 0);
+        let laden = BubbleRenderInstance {
+            carried: Some(ResourceKind::Gas),
+            weapon_visual: WeaponVisualKind::MeleeSlash,
+            ..record()
+        };
+        assert_eq!(
+            still_signs(&laden, None, cast),
+            still_sign::GAS | still_sign::MELEE
+        );
+        let units = sim_fixtures::shipped_catalogs().units;
+        for kind in units.archetypes() {
+            for (index, mode) in kind.modes.iter().enumerate() {
+                let concealment = match (mode.burrowed, mode.is_cloaked) {
+                    (true, _) => Concealment::Burrowed,
+                    (false, true) => Concealment::Cloaked,
+                    (false, false) => Concealment::None,
+                };
+                let unit = BubbleRenderInstance {
+                    stance: sim_types::StanceView {
+                        mode: u8::try_from(index).ok(),
+                        transition: None,
+                    },
+                    concealment,
+                    ..record()
+                };
+                let signs = still_signs(&unit, Some(kind), cast);
+                // A burrowed unit cannot move either; its mound says so already.
+                assert_eq!(
+                    signs & still_sign::ANCHORED != 0,
+                    mode.is_immobile && !mode.burrowed,
+                    "{} {}",
+                    kind.slug,
+                    mode.mode_name
+                );
+                assert_eq!(
+                    signs & still_sign::HIDDEN != 0,
+                    mode.burrowed || mode.is_cloaked
+                );
+            }
+        }
     }
 
     #[test]
@@ -853,6 +1325,7 @@ mod tests {
         let stills = shipped();
         let at = StillInstant {
             turreted: false,
+            signs: 0,
             presented: Tick(7),
             flash_gap: 9,
         };

@@ -52,7 +52,9 @@ use crate::battle_pipeline::commands::SessionGeneration;
 use crate::battle_pipeline::fog::BattleFog;
 use crate::battle_pipeline::fog_field::FogField;
 use crate::battle_pipeline::session::BattleSession;
-use crate::bubble_look::{BubbleLook, BubbleStills, StillInstant, StillTrack};
+use crate::bubble_look::{
+    still_sign, still_signs, BubbleLook, BubbleStills, OwnCast, StillInstant, StillTrack,
+};
 use crate::bubble_shader::{
     sync_bubble_material, sync_bubble_shell, BubbleDomeMaterial, BubbleInstance,
     BubbleSharedMeshes, BubbleUniformGpu, FlipbookRegistry, ShellUniformGpu,
@@ -262,6 +264,7 @@ impl SnapshotAssets<'_> {
         let (meta, _) = self.registry.shown_atlas(bubble.unit_type, stance);
         let at = StillInstant {
             turreted: false,
+            signs: still_signs(bubble, None, OwnCast::default()) & still_sign::HIDDEN,
             presented: Tick(0),
             flash_gap: 1,
         };
