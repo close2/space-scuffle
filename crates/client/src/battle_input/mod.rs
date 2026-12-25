@@ -42,6 +42,7 @@ pub mod order_path_bundles;
 pub mod order_path_marker;
 pub mod rally_marker;
 pub mod right_presses;
+pub mod warp_in;
 
 use bevy::ecs::system::SystemParam;
 use bevy::input::keyboard::KeyboardInput;
@@ -104,6 +105,7 @@ impl Plugin for BattleInputPlugin {
             .init_resource::<SelectionGesture>()
             .init_resource::<CommandMode>()
             .init_resource::<ShiftKept>()
+            .init_resource::<warp_in::LastWarpIn>()
             .add_systems(
                 Startup,
                 (
@@ -117,6 +119,10 @@ impl Plugin for BattleInputPlugin {
                 Update,
                 (
                     command_mode::release_shift_kept_mode
+                        .before(crate::battle_hud::panels::battle_hud_system)
+                        .before(collect_pointer_intent)
+                        .in_set(BattleSet::CollectIntent),
+                    warp_in::rearm_refused_warp_in
                         .before(crate::battle_hud::panels::battle_hud_system)
                         .before(collect_pointer_intent)
                         .in_set(BattleSet::CollectIntent),
@@ -891,6 +897,7 @@ pub(crate) fn targeting_press(
             return Ok((OrderMarkerKind::Move, unit.ground));
         }
         let ground = ground.ok_or(SubmissionError::NoDestination)?;
+        warp_in::check_click(*mode, world, frame.owner, selection.ids(), ground)?;
         let (order, kind, position) = mode.order_at(world, frame.owner, ground)?;
         queue.submit_selection(world, frame.owner, selection.ids(), order, frame.shift)?;
         Ok((kind, position))

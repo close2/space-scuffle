@@ -3594,6 +3594,104 @@ fn a_recharging_gate_is_said_once_by_the_order_and_by_the_key() {
     assert_eq!(lines(&harness).len(), 1, "{:?}", feed_lines(&harness));
 }
 
+/// Left-clicks the ground at map position `point`.
+fn click_ground(harness: &mut Harness, point: Vec2) {
+    let position = harness.ground_on_screen(point);
+    harness.click(MouseButton::Left, position);
+}
+
+/// Points around `gate`, nearest rings first, where `owner`'s power level is `powered`.
+fn warp_spots(harness: &Harness, gate: EntityId, powered: bool) -> Vec<Vec2> {
+    let at = harness.simulated_position(gate);
+    let world = harness.world();
+    let network = world
+        .catalog
+        .get(world.entities[&gate].unit_type_id)
+        .unwrap()
+        .capabilities
+        .warp_train
+        .as_ref()
+        .expect("a gate warps in")
+        .network;
+    (3_u8..14)
+        .flat_map(|r| {
+            let r = f32::from(r);
+            [(r, 0.0), (-r, 0.0), (0.0, -r), (r, -r), (-r, -r)]
+        })
+        .map(|(x, y)| at + Vec2::new(x, y))
+        .filter(|&point| {
+            let point = battle_harness::sim_position(point);
+            (world.power_level_at(LOCAL_PLAYER, network, point) > 0) == powered
+        })
+        .collect()
+}
+
+/// A refused warp-in keeps its mode and the selection, whether the click knows the reason (no
+/// power field) or only the simulation does (no room); a good click ends the mode.
+#[test]
+fn a_refused_warp_in_stays_armed_and_a_good_click_ends_it() {
+    let mut harness = skirmish();
+    fund(&mut harness);
+    let near = worker(&harness);
+    let gate = powered_gate(&mut harness, near, "phase_gate_dome");
+    select_together(&mut harness, &[gate]);
+    let (position, product) = made_positions(&harness)[0];
+    let key = slot_at(&harness, position).key;
+    let armed = CommandMode::WarpIn(product);
+    let refusals = |harness: &Harness, reason: &str| {
+        let line = format!("Order rejected: {reason}");
+        feed_lines(harness).iter().filter(|l| **l == line).count()
+    };
+    harness.tap_key(key);
+    assert_eq!(mode(&harness), armed);
+
+    // Outside the field: said at the click, and no command leaves.
+    let outside = warp_spots(&harness, gate, false)[0];
+    click_ground(&mut harness, outside);
+    assert_eq!(pending(&harness), []);
+    assert_eq!(mode(&harness), armed);
+    assert_eq!(harness.selection().ids(), [gate]);
+    assert_eq!(
+        refusals(&harness, "must be warped into a power field"),
+        1,
+        "{:?}",
+        feed_lines(&harness)
+    );
+
+    // On the gate itself: only the simulation knows there is no room, and arms the mode again.
+    let on_gate = harness.simulated_position(gate);
+    click_ground(&mut harness, on_gate);
+    assert_eq!(pending(&harness).len(), 1, "{}", harness.status());
+    assert_eq!(mode(&harness), CommandMode::Normal);
+    run_ticks(&mut harness, 1);
+    harness.step(1);
+    assert_eq!(mode(&harness), armed, "{:?}", feed_lines(&harness));
+    assert_eq!(harness.selection().ids(), [gate]);
+    assert_eq!(refusals(&harness, "there is no room to warp in there"), 1);
+
+    // Left by the cancel key, it stays left.
+    harness.tap_key(CANCEL_KEY);
+    harness.step(3);
+    assert_eq!(mode(&harness), CommandMode::Normal);
+    harness.tap_key(key);
+    assert_eq!(mode(&harness), armed);
+
+    // A spot with room takes the unit and ends the mode; one without arms it again.
+    let warped = warp_spots(&harness, gate, true).into_iter().any(|spot| {
+        click_ground(&mut harness, spot);
+        run_ticks(&mut harness, 1);
+        harness.step(1);
+        harness
+            .world()
+            .entities
+            .values()
+            .any(|unit| unit.unit_type_id == product && unit.is_warping())
+    });
+    assert!(warped, "{:?}", feed_lines(&harness));
+    assert_eq!(mode(&harness), CommandMode::Normal);
+    assert_eq!(harness.selection().ids(), [gate]);
+}
+
 #[test]
 fn a_gate_morphing_back_keeps_its_warp_ins_locked_on_their_keys() {
     let mut harness = skirmish();

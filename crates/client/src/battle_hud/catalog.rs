@@ -31,8 +31,8 @@ use sim_core::upgrades::{UpgradeCatalog, ATTACK_DASH_ABILITY_SLUG, OVERCLOCK_ABI
 use sim_core::{UnitArchetype, UnitCatalog};
 use sim_types::enums::ShapeKind;
 use sim_types::{
-    AbilityEffectSpec, AbilitySpec, AutocastKey, AutocastSource, SimScalar, StanceOrders,
-    ToggleNames, UnitTypeId, UpgradeEffect,
+    AbilityEffectSpec, AbilitySpec, AutocastKey, AutocastSource, HealDrain, SimScalar,
+    StanceOrders, ToggleNames, UnitTypeId, UpgradeEffect,
 };
 
 use crate::battle_pipeline::commands::{
@@ -93,6 +93,8 @@ pub struct ArchetypeCommands {
     pub cancelable: bool,
     /// Whether it has a shield to show.
     pub shielded: bool,
+    /// Whether anything of it spends energy ([`spends_energy`]): only then is its energy shown.
+    pub spends_energy: bool,
     /// Mobile units it can train, in catalog order.
     pub trains: Vec<UnitTypeId>,
     /// Catalog IDs of the upgrades it can research, in catalog order.
@@ -444,6 +446,23 @@ fn summary_of(
     lines.join("\n")
 }
 
+/// Whether anything of `archetype` spends its energy: an ability that costs some, a healer that
+/// drains the caster's energy per point restored, or a mode that drains it while it lasts. Every
+/// archetype may hold energy by its data; one with no such use would show a number that means
+/// nothing.
+fn spends_energy(archetype: &UnitArchetype) -> bool {
+    archetype.abilities.iter().any(|ability| {
+        ability.energy_cost > SimScalar::ZERO
+            || ability
+                .effect
+                .healer()
+                .is_some_and(|spec| matches!(spec.drain, HealDrain::CasterEnergy { .. }))
+    }) || archetype
+        .modes
+        .iter()
+        .any(|mode| mode.energy_cost_per_second > SimScalar::ZERO)
+}
+
 fn commands_of(
     archetype: &UnitArchetype,
     units: &UnitCatalog,
@@ -490,6 +509,7 @@ fn commands_of(
         structure: is_structure(archetype),
         cancelable: archetype.foundation.cancelable,
         shielded: archetype.max_shields > SimScalar::ZERO,
+        spends_energy: spends_energy(archetype),
         // Structures in a production list are raised by builders, not trained.
         trains: archetype
             .trains_units
@@ -929,6 +949,66 @@ mod tests {
             shipped_casts + 3,
             "three scratch casts: the shared point zone, the bolt and the unit zone"
         );
+        Ok(())
+    }
+
+    /// Energy is shown for what spends it: a costly ability, a healer paid in energy or a mode
+    /// that drains it, and not for a free ability or for nothing at all.
+    #[test]
+    fn only_an_archetype_with_a_use_for_energy_spends_it() -> TestResult {
+        use sim_types::AbilityTargetKind::TargetPosition;
+        let (mut units, upgrades) = shipped();
+        let pays_healing = |ability: &AbilitySpec| {
+            ability
+                .effect
+                .healer()
+                .is_some_and(|spec| matches!(spec.drain, HealDrain::CasterEnergy { .. }))
+        };
+        let idle = units
+            .archetypes()
+            .find(|a| {
+                a.abilities.is_empty() && a.modes.is_empty() && a.max_energy > SimScalar::ZERO
+            })
+            .ok_or("an archetype that holds energy and can do nothing with it")?
+            .unit_type_id;
+        let healer = units
+            .archetypes()
+            .find_map(|a| a.abilities.iter().find(|ability| pays_healing(ability)))
+            .ok_or("a healer paid in energy")?
+            .clone();
+        let drains = units
+            .archetypes()
+            .find_map(|a| {
+                a.modes
+                    .iter()
+                    .find(|mode| mode.energy_cost_per_second > SimScalar::ZERO)
+            })
+            .ok_or("a mode that drains energy")?
+            .clone();
+        let spends = |units: &UnitCatalog| {
+            CommandCatalog::build(units, &upgrades, |_| None)
+                .archetype(idle)
+                .is_some_and(|commands| commands.spends_energy)
+        };
+        assert!(!spends(&units), "no ability and no mode");
+
+        let free = scratch_cast("Scratch zone", TargetPosition);
+        units.get_mut(idle)?.abilities = vec![free.clone()];
+        assert!(!spends(&units), "an ability that costs nothing");
+
+        let mut costly = free;
+        costly.energy_cost = SimScalar::ONE;
+        units.get_mut(idle)?.abilities = vec![costly];
+        assert!(spends(&units), "a spell");
+
+        assert_eq!(healer.energy_cost, SimScalar::ZERO, "the drain alone");
+        units.get_mut(idle)?.abilities = vec![healer];
+        assert!(spends(&units), "a healer");
+
+        let archetype = units.get_mut(idle)?;
+        archetype.abilities.clear();
+        archetype.modes = vec![drains];
+        assert!(spends(&units), "a mode that drains");
         Ok(())
     }
 
