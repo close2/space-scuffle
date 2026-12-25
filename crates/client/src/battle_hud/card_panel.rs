@@ -33,16 +33,22 @@ use bevy_egui::egui::{self, Color32, Rect, Stroke};
 use sim_types::snapshot::PlayerStatusView;
 
 use super::actions::HudIntent;
-use super::card::{key_caption, product_of, CardAction, CardSlot, SlotText, FIXED_SLOTS};
+use super::card::{
+    key_caption, product_of, CardAction, CardSlot, SlotText, FIXED_SLOTS, RALLY_ENTRY,
+};
 use super::look::{self, HudArt};
 use super::model::HudModel;
 use super::panels::{visible, CommandSurfaces};
 use super::HudGeometry;
 use crate::battle_input::command_mode::CommandMode;
 use crate::hud_pictures::Picture;
+use crate::input_bindings::RALLY_KEYS;
 
 /// Positions on one row of the command card.
 pub(super) const CARD_COLUMNS: usize = 5;
+
+/// The place of the channel's Cancel among the fixed entries.
+const CHANNEL_ENTRY: usize = RALLY_ENTRY - 1;
 
 /// Rows of the command card, counting the row of Stop and Hold.
 const CARD_ROWS: usize = 4;
@@ -77,6 +83,12 @@ const FOOT_HEIGHT: f32 = 13.0;
 
 /// Width of the cap with the key, in egui points.
 const KEY_CAP: egui::Vec2 = egui::vec2(14.0, 15.0);
+
+/// Text size of a comma or a period on the cap, in egui points: at a letter's size it is a speck.
+const POINT_KEY_SIZE: f32 = 26.0;
+
+/// How far such a mark is lifted from its line to the middle of the cap, in egui points.
+const POINT_KEY_LIFT: f32 = 7.0;
 
 /// Room the key and the lock take at the left of a button without a picture, in egui points.
 const KEY_ROOM: f32 = 19.0;
@@ -313,12 +325,16 @@ fn draw_key(painter: &egui::Painter, rect: Rect, slot: &CardSlot, art: &HudArt<'
         look::LOCKED
     };
     let centred = egui::Align2::CENTER_CENTER;
-    let font = art.fonts.strong(CARD_NAME_SIZE);
+    let (size, lift) = if RALLY_KEYS.contains(&slot.key) {
+        (POINT_KEY_SIZE, POINT_KEY_LIFT)
+    } else {
+        (CARD_NAME_SIZE, 0.0)
+    };
     look::line(
         painter,
-        (cap.center(), centred),
+        (cap.center() - egui::vec2(0.0, lift), centred),
         key_caption(slot.key),
-        font,
+        art.fonts.strong(size),
         color,
     );
     if !slot.enabled {
@@ -414,24 +430,40 @@ fn slot_click(response: &egui::Response, slot: &CardSlot) -> Option<CardAction> 
 }
 
 /// The column of each fixed entry and the number of columns of their row, from which of them are
-/// shown. Each has its own column but the sixth, the channel's Cancel: it takes the right-most one
-/// that Build or another Cancel leaves free, and the row is cut in six only when all are shown.
-fn fixed_columns(shown: [bool; FIXED_SLOTS]) -> ([usize; FIXED_SLOTS], usize) {
+/// shown.
+///
+/// Stop, Hold, Build and two Cancels have their own columns. A structure shows none of Build and
+/// Hold, so the first rally slot stands in Build's column and the second in Hold's, where the card
+/// of every structure has them. What finds its column taken, by a unit selected beside the
+/// structure, and the channel's Cancel, which has none, take the right-most one that Build or
+/// another Cancel leaves free; the row is cut finer only when none is left.
+pub(super) fn fixed_columns(shown: [bool; FIXED_SLOTS]) -> ([usize; FIXED_SLOTS], usize) {
     let mut columns: [usize; FIXED_SLOTS] = std::array::from_fn(|entry| entry);
-    let channel = FIXED_SLOTS - 1;
-    if !shown[channel] {
-        return (columns, CARD_COLUMNS);
-    }
-    match (2..CARD_COLUMNS).rev().find(|&entry| !shown[entry]) {
-        Some(free) => {
-            columns[channel] = free;
-            (columns, CARD_COLUMNS)
+    let mut taken = [false; CARD_COLUMNS + FIXED_SLOTS];
+    taken[..CARD_COLUMNS].copy_from_slice(&shown[..CARD_COLUMNS]);
+    let mut row = CARD_COLUMNS;
+    let homes = [
+        (RALLY_ENTRY, Some(2)),
+        (RALLY_ENTRY + 1, Some(1)),
+        (CHANNEL_ENTRY, None),
+    ];
+    for (entry, home) in homes {
+        if !shown[entry] {
+            continue;
         }
-        None => (columns, FIXED_SLOTS),
+        let free = home
+            .filter(|&column| !taken[column])
+            .or_else(|| (2..CARD_COLUMNS).rev().find(|&column| !taken[column]));
+        let column = free.unwrap_or(row);
+        row = row.max(column + 1);
+        taken[column] = true;
+        columns[entry] = column;
     }
+    (columns, row)
 }
 
-/// Draws the card as a grid: three rows of positions, then Stop, Hold, Build and the Cancels. A
+/// Draws the card as a grid: three rows of positions, then Stop, Hold, Build, the Cancels and the
+/// rally points. A
 /// place without an entry is an empty socket, so that a button never seems to have moved.
 pub(super) fn draw_card(
     ui: &mut egui::Ui,
@@ -485,8 +517,8 @@ pub(super) fn draw_card(
     }
 }
 
-/// An empty place of the card.
-fn socket(painter: &egui::Painter, rect: Rect) {
+/// An empty place of the card, or of the grid of selected units.
+pub(super) fn socket(painter: &egui::Painter, rect: Rect) {
     let floor = Color32::from_rgba_premultiplied(8, 10, 12, 96);
     look::shaded(painter, rect, look::CUT, [floor, floor]);
     let edge = Color32::from_rgba_premultiplied(44, 50, 54, 110);
@@ -526,8 +558,20 @@ mod tests {
                 assert!(*column < row, "{shown:?}");
                 assert!(!used[index + 1..].contains(column), "{shown:?}");
             }
-            let full = shown[2..].iter().all(|entry| *entry);
-            assert_eq!(row == FIXED_SLOTS, full, "{shown:?}");
+            let last = used.iter().max().map_or(0, |column| column + 1);
+            assert_eq!(
+                row,
+                last.max(CARD_COLUMNS),
+                "no column for nothing: {shown:?}"
+            );
+            let full = (2..CARD_COLUMNS).all(|column| used.contains(&column));
+            assert!(full || row == CARD_COLUMNS, "{shown:?}");
+            if !shown[2] {
+                assert_eq!(
+                    columns[RALLY_ENTRY],
+                    if shown[RALLY_ENTRY] { 2 } else { RALLY_ENTRY }
+                );
+            }
         }
     }
 

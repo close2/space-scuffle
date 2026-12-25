@@ -27,3 +27,5 @@ Pictures on the development server: `~/scratch/still-bubbles/round-3.png` (all f
 fight).
 
 ## Answer
+
+Not yet sure which style is preferred: leave all four bubble looks as selectable options. Any default at match start is fine (2026-12-25).

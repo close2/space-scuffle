@@ -28,3 +28,9 @@ Pictures on the development server, before on the left, after on the right, 25 s
 
 ## Answer
 
+B — agreed (one thin, semi-transparent line per group for player-issued orders only, as built; line weight can be adjusted later if needed in play) (2026-12-25).
+
+
+## Resolution
+
+Nothing to change: B is in the game since the order-lines work of 2026-12-24. Closed 2026-12-25.

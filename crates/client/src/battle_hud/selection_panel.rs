@@ -19,6 +19,8 @@
 //! - The portrait and the queue's row keep their places whatever is selected.
 //! - A grid square leads to exactly one unit, or, once the selection has more units than squares, a
 //!   square stands for a whole kind and takes no click.
+//! - The squares stand on the places of [`squares`](super::squares), empty ones too, so a death
+//!   neither moves nor resizes one.
 
 use std::sync::Arc;
 
@@ -27,11 +29,12 @@ use sim_types::{EntityId, QueuedItem, UnitOrder};
 
 use super::actions::HudIntent;
 use super::card::CardAction;
-use super::card_panel::is_whole;
+use super::card_panel::{is_whole, socket};
 use super::look::{self, HudArt};
-use super::model::{FocusedUnit, HudModel, SelectionTile};
+use super::model::{FocusedUnit, HudModel};
 use super::panels::{visible, CommandSurfaces};
 use super::queue::{item_label, QueuePanel, QUEUE_ROWS};
+use super::squares::SelectionTile;
 use super::HudGeometry;
 use crate::hud_pictures::HudPictures;
 
@@ -156,7 +159,8 @@ impl Stack<'_> {
         shown.is_positive().then_some(shown)
     }
 
-    /// Words of several lines, as many whole ones as fit above `foot`.
+    /// Sentences, one a line of `words`, as many as fit whole above `foot`; the first is cut with
+    /// an ellipsis where not even it does.
     ///
     /// Where the room has space for two columns the words stand in the second, beside the bars.
     fn paragraph(&self, words: &str, foot: f32, color: Color32) {
@@ -175,9 +179,9 @@ impl Stack<'_> {
             return;
         }
         let width = (self.room.right() - left).min(PROSE_WIDTH);
-        let mut job = egui::text::LayoutJob::simple(words.to_owned(), font, color, width);
-        job.wrap.max_rows = rows;
-        let galley = self.painter.layout_job(job);
+        let galley = self
+            .painter
+            .fonts(|fonts| whole_sentences(fonts, words, &font, (width, rows)));
         look::lettered(&self.painter, egui::pos2(left, top), galley, color);
     }
 
@@ -222,12 +226,16 @@ pub(super) fn draw_selection(
         draw_focused_unit(&mut stack, surfaces, focus, geometry);
         return;
     }
-    if !model.power_line.is_empty() {
-        geometry.power_line = stack.small(&model.power_line, look::WARNING);
-    }
-    let tiles = model.tiles();
-    if tiles.is_empty() {
+    if model.places().is_empty() {
         return;
+    }
+    // Beside the kinds and not above them, so that a loss of power moves no square.
+    if !model.power_line.is_empty() {
+        let font = stack.art.fonts.text(LINE_SIZE);
+        let at = (room.right_top(), Align2::RIGHT_TOP);
+        let line = look::line(&stack.painter, at, &model.power_line, font, look::WARNING);
+        stack.room.max.x = line.left() - 12.0;
+        geometry.power_line = Some(line);
     }
     draw_kinds(&mut stack, model);
     let below = Rect::from_min_max(egui::pos2(room.left(), stack.top + 2.0), room.max);
@@ -260,6 +268,30 @@ fn draw_kinds(stack: &mut Stack<'_>, model: &HudModel) {
     let at = egui::pos2(stack.room.left(), stack.top);
     stack.top += galley.size().y;
     look::lettered(&stack.painter, at, galley, look::BRIGHT);
+}
+
+/// Lays out as many of the sentences of `words`, one a line, as fit whole into `rows` rows of
+/// `width` points. Cutting at the row instead would put an ellipsis behind a full stop.
+fn whole_sentences(
+    fonts: &egui::text::Fonts,
+    mut words: &str,
+    font: &egui::FontId,
+    (width, rows): (f32, usize),
+) -> Arc<egui::Galley> {
+    loop {
+        let mut job = egui::text::LayoutJob::simple(
+            words.to_owned(),
+            font.clone(),
+            Color32::PLACEHOLDER,
+            width,
+        );
+        job.wrap.max_rows = rows;
+        let galley = fonts.layout_job(job);
+        match words.rsplit_once('\n') {
+            Some((shorter, _)) if galley.elided => words = shorter,
+            _ => return galley,
+        }
+    }
 }
 
 /// How many lines of `line` points fit into `height`.
@@ -317,14 +349,18 @@ fn draw_grid(
     geometry: &mut HudGeometry,
 ) {
     let model = surfaces.model;
-    let tiles = model.tiles();
+    let places = model.places();
     let lead = model.lead.map(|lead| lead.unit_type);
-    let Some(layout) = tile_layout(room.size(), tiles.len(), &TILE_SIDES) else {
+    let Some(layout) = tile_layout(room.size(), places.len(), &TILE_SIDES) else {
         draw_kind_grid(ui, room, surfaces);
         return;
     };
-    for (index, tile) in tiles.iter().enumerate() {
+    for (index, place) in places.iter().enumerate() {
         let rect = square(room.min, index, layout);
+        let Some(tile) = place else {
+            socket(ui.painter(), rect);
+            continue;
+        };
         let id = ui.id().with(("selection_tile", tile.id.0));
         let response = ui.interact(rect, id, egui::Sense::click());
         let leads = Some(tile.unit_type) == lead;
@@ -338,6 +374,7 @@ fn draw_grid(
         if index == 0 {
             geometry.first_tile = visible(&response, ui.clip_rect());
         }
+        geometry.last_tile = visible(&response, ui.clip_rect());
         if response.clicked() {
             intent.tile = Some(tile.id);
         }
@@ -409,20 +446,22 @@ fn draw_kind_grid(ui: &egui::Ui, room: Rect, surfaces: &CommandSurfaces<'_>) {
         .unwrap_or((smallest, fitting(room.width(), smallest).max(1)));
     let (model, art) = (surfaces.model, &surfaces.art);
     let painter = ui.painter().with_clip_rect(room);
-    let kinds = model
-        .tiles()
-        .chunk_by(|one, next| one.unit_type == next.unit_type);
-    for (index, (kind, named)) in kinds.zip(model.kinds()).enumerate() {
-        let Some(first) = kind.first() else {
+    for (index, kind) in model.kinds().iter().enumerate() {
+        let rect = square(room.min, index, layout);
+        let of_it = || {
+            let tiles = model.tiles();
+            tiles.filter(|tile| tile.unit_type == kind.unit_type)
+        };
+        let Some(first) = of_it().next() else {
+            socket(&painter, rect);
             continue;
         };
         #[expect(
             clippy::cast_precision_loss,
             reason = "a selection is a few hundred units"
         )]
-        let mean = |share: fn(&SelectionTile) -> f32| {
-            kind.iter().map(share).sum::<f32>() / kind.len() as f32
-        };
+        let mean =
+            |share: fn(&SelectionTile) -> f32| of_it().map(share).sum::<f32>() / kind.count as f32;
         let whole = SelectionTile {
             health: mean(|tile| tile.health),
             shield: first
@@ -430,12 +469,11 @@ fn draw_kind_grid(ui: &egui::Ui, room: Rect, surfaces: &CommandSurfaces<'_>) {
                 .map(|_| mean(|tile| tile.shield.unwrap_or(0.0))),
             ..*first
         };
-        let rect = square(room.min, index, layout);
         let leads = model
             .lead
             .is_some_and(|lead| lead.unit_type == first.unit_type);
         draw_tile(&painter, rect, &whole, (leads, false), art);
-        draw_count(&painter, rect, &named.text, art);
+        draw_count(&painter, rect, &kind.text, art);
     }
 }
 
@@ -744,6 +782,29 @@ fn draw_job(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Playtest 9, F7: a hall with a queue said "Raises your supply limit by 15....".
+    #[test]
+    fn a_summary_without_room_ends_with_a_whole_sentence() {
+        let fonts = egui::text::Fonts::new(1.0, 1024, egui::FontDefinitions::default());
+        let font = egui::FontId::proportional(LINE_SIZE);
+        let words = "One.\nTwo.\nThree is a long sentence of several rows.\nFour.";
+        let shown = |rows| whole_sentences(&fonts, words, &font, (90.0, rows));
+        let text = |rows| {
+            shown(rows)
+                .rows
+                .iter()
+                .map(egui::epaint::text::Row::text)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(text(1), ["One."]);
+        assert_eq!(text(2), ["One.", "Two."]);
+        assert_eq!(text(3), ["One.", "Two."], "no part of the third");
+        assert!(!shown(3).elided);
+        assert_eq!(text(20).last().map(String::as_str), Some("Four."));
+        let cut = whole_sentences(&fonts, "One sentence of several rows.", &font, (60.0, 1));
+        assert!(cut.elided, "one sentence is cut and says so");
+    }
 
     #[test]
     fn the_grid_takes_the_largest_squares_that_show_every_unit() {

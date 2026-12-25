@@ -878,6 +878,18 @@ fn a_hall_speeds_a_producer_up_with_one_key_and_one_click() {
     assert_eq!(line, "Energy 120 / 200");
     assert_eq!(cast_tooltip(&harness, SURGE), "50 energy");
 
+    // The ground is no building, and the reason names what the cast wants (playtest 9, F7).
+    tap_cast(&mut harness, SURGE);
+    let bare = harness.open_ground(harness.simulated_position(idle), 5.0);
+    let bare = harness.ground_on_screen(bare);
+    harness.click(MouseButton::Left, bare);
+    assert!(
+        harness.status().contains("no building there"),
+        "{}",
+        harness.status()
+    );
+    harness.tap_key(client::input_bindings::CANCEL_KEY);
+
     // A building that produces nothing is refused with the reason, and the mode stays armed.
     tap_cast(&mut harness, SURGE);
     let on_screen = harness.unit_on_screen(idle);

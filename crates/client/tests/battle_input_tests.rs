@@ -1751,7 +1751,7 @@ fn the_worker_rally_entry_then_a_left_click_sets_the_worker_slot() {
         .app
         .world()
         .resource::<CommandCard>()
-        .slots
+        .fixed
         .iter()
         .flatten()
         .find(|slot| slot.action == CardAction::Mode(CommandMode::Rally { slot: worker_slot }))
@@ -1759,7 +1759,7 @@ fn the_worker_rally_entry_then_a_left_click_sets_the_worker_slot() {
             panic!(
                 "the worker rally entry on the card: selection {:?}, card {:?}",
                 harness.selection().ids(),
-                harness.app.world().resource::<CommandCard>().slots
+                harness.app.world().resource::<CommandCard>().fixed
             )
         })
         .key;
