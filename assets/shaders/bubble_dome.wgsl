@@ -124,7 +124,13 @@ fn vertex(vertex: Vertex) -> VertexOutput {
     out.world_position = vec4<f32>(middle + (out.world_position.xyz - middle) * still_reach(), out.world_position.w);
     out.world_position.y -= shell.shape.x;
     out.position = position_world_to_clip(out.world_position.xyz);
-    if (still_look() != 0u && bubble.shape_kind == 1u) {
+    if ((bubble.feature_flags & FLAG_MODEL) != 0u) {
+        // Its unit wears a 3D model (client::unit_models): only its shots are drawn, in front of the
+        // model, which is taller than the ball. Without a fight no triangle has an area.
+        let towards_eye = normalize(view.world_position - middle) * MODEL_SHOT_LEAN * bubble.radius;
+        let shots = position_world_to_clip(out.world_position.xyz + towards_eye);
+        out.position = select(vec4<f32>(0.0, 0.0, 0.0, 1.0), shots, bubble.anim_period != 0u);
+    } else if (still_look() != 0u && bubble.shape_kind == 1u) {
         // A still building is a tile that faces the camera. Its middle is on the ground, so it takes
         // the depth of a plane this far in front, or the ground would cover its lower half.
         let front = position_world_to_clip(middle + STILL_TILE_LIFT * bubble.radius * normalize(view.world_from_view[2].xyz));
@@ -167,6 +173,7 @@ const FLAG_FRAME_BLEND: u32 = 1024u;   // 1 << 10: Blend consecutive flipbook la
 const FLAG_MEDIA_ALPHA: u32 = 2048u;   // 1 << 11: The atlas carries straight alpha (D-8)
 const FLAG_LOOK_SHIFT: u32 = 12u;      // bits 12-13: 0 the videos, else 1 + the index in still_looks
 const FLAG_LOOK_MASK: u32 = 3u;
+const FLAG_MODEL: u32 = 16384u;        // 1 << 14: the unit wears a 3D model; only its shots are drawn here
 
 // The lanes of a bubble in a still look (client::bubble_look::BubbleStills::restyle), which plays no
 // flipbook: frame_base is the still's layer, anim_period and anim_origin the loop of its shots and
@@ -208,6 +215,9 @@ fn still_reach() -> f32 {
     let resting = select(1.0, STILL_TILE_REACH, bubble.shape_kind == 1u);
     return select(1.0, select(resting, STILL_REACH, reaching), still_look() != 0u);
 }
+
+// How far towards the eye the shots of a unit with a 3D model are drawn, in radii.
+const MODEL_SHOT_LEAN: f32 = 3.0;
 
 // Clock units since the tick `tick`.
 fn still_since(tick: f32) -> f32 {
@@ -423,6 +433,29 @@ fn sample_still(uv: vec2<f32>, bias: f32) -> vec4<f32> {
     return select(vec4<f32>(0.0), vec4<f32>(sampled.rgb, select(1.0, sampled.a, media_alpha)), inside);
 }
 
+// The flame of a shot, or the blade of a blow, in front of a unit that wears a 3D model.
+fn model_shot(shot: StillPoint, drawn: vec2<f32>, look: StillLook) -> vec4<f32> {
+    var point = shot;
+    point.disk = drawn;
+    point.r = length(drawn);
+    point.progress = -1.0;
+    point.channel = -1.0;
+    let all = still_join(still_front(point, look), still_behind(point, drawn, look));
+#ifdef BEHIND_TERRAIN
+    let seen = false;
+#else
+    let seen = point.shot > 0.0 && all.alpha > 0.0;
+#endif
+    if (!seen) {
+        discard;
+    }
+    var output = vec4<f32>(all.color / all.alpha, min(all.alpha, 1.0));
+#ifdef TONEMAP_IN_SHADER
+    output = tone_mapping(output, view.color_grading);
+#endif
+    return output;
+}
+
 // A bubble in a look with a still picture: the still, its lanes' signals, the still looks' shading
 // (bubble_still.wgsl), then what the effects and the fog do to every bubble.
 fn still_fragment(
@@ -458,6 +491,10 @@ fn still_fragment(
     if ((bubble.anim_mode & STILL_HIT_BIT) != 0u) {
         point.hit = still_decay(now - bubble.frame_count, look.times.y);
         point.shielded = (bubble.anim_mode & STILL_SHIELD_BIT) != 0u;
+    }
+    if ((bubble.feature_flags & FLAG_MODEL) != 0u) {
+        point.pixel = radii_per_pixel;
+        return model_shot(point, drawn, look);
     }
     point.danger = look.signs.y * (1.0 - smoothstep(look.signs.z * 0.6, look.signs.z, bubble.hp_ratio));
     point.seed = f32(bubble.seed % 64u);

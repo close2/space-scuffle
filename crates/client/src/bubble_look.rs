@@ -1,4 +1,5 @@
-//! Which look the bubbles wear: their videos, or one of three looks with a still picture.
+//! Which look the bubbles wear: their videos, one of three looks with a still picture, or 3D models
+//! ([`crate::unit_models`]).
 //!
 //! # Responsibility
 //! - [`BubbleLook`] is the player's choice, a resource: the video look (the default), or a still
@@ -90,11 +91,19 @@ pub enum BubbleLook {
     Tinted,
     /// A still picture on a solid token.
     Solid,
+    /// A 3D model on the ground where the unit has one ([`crate::unit_models`]), else the solid look.
+    Models,
 }
 
 impl BubbleLook {
     /// Every look, in the order the match menu lists them.
-    pub const ALL: [Self; 4] = [Self::Video, Self::Clear, Self::Tinted, Self::Solid];
+    pub const ALL: [Self; 5] = [
+        Self::Video,
+        Self::Clear,
+        Self::Tinted,
+        Self::Solid,
+        Self::Models,
+    ];
     /// The looks with a still picture, in the order of [`STILL_LOOKS_BUFFER`].
     pub const STILL: [Self; 3] = [Self::Clear, Self::Tinted, Self::Solid];
 
@@ -106,6 +115,7 @@ impl BubbleLook {
             Self::Clear => "clear",
             Self::Tinted => "tinted",
             Self::Solid => "solid",
+            Self::Models => "models",
         }
     }
 
@@ -117,14 +127,19 @@ impl BubbleLook {
             Self::Clear => "Still, clear",
             Self::Tinted => "Still, tinted",
             Self::Solid => "Still, solid",
+            Self::Models => "3D models",
         }
     }
 
     /// The look's bits in `BubbleUniformGpu::feature_flags`: 0 for the videos, else one more than
-    /// its index in [`STILL_LOOKS_BUFFER`].
+    /// its index in [`STILL_LOOKS_BUFFER`]. What has no 3D model is a solid token there.
     #[must_use]
     pub const fn flag_bits(self) -> u32 {
-        (self as u32) << FLAG_LOOK_SHIFT
+        let drawn = match self {
+            Self::Models => Self::Solid,
+            look => look,
+        };
+        (drawn as u32) << FLAG_LOOK_SHIFT
     }
 
     /// The look a bubble's feature flags name.
@@ -141,7 +156,7 @@ impl BubbleLook {
 
 /// A look's name that is none of [`BubbleLook::ALL`].
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error("unknown bubble look '{0}': expected video, clear, tinted or solid")]
+#[error("unknown bubble look '{0}': expected video, clear, tinted, solid or models")]
 pub struct UnknownBubbleLook(String);
 
 impl FromStr for BubbleLook {
@@ -972,7 +987,7 @@ impl BubbleStills {
             BubbleLook::Video => None,
             BubbleLook::Clear => Some(&self.looks.clear),
             BubbleLook::Tinted => Some(&self.looks.tinted),
-            BubbleLook::Solid => Some(&self.looks.solid),
+            BubbleLook::Solid | BubbleLook::Models => Some(&self.looks.solid),
         }
     }
 

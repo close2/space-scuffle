@@ -56,7 +56,7 @@ use crate::battle_pipeline::fog::{presence_of, BattleFog, Presence};
 use crate::battle_pipeline::session::BattleSession;
 use crate::bubble_shader::FlipbookRegistry;
 use crate::bubble_shader::{
-    sync_bubble_shell, BubbleDomeMaterial, BubbleInstance, ShellUniformGpu,
+    sync_bubble_shell, BubbleDomeMaterial, BubbleInstance, ShellUniformGpu, FLAG_MODEL,
 };
 use crate::scene_controller::LiveBattleBubble;
 use bevy::ecs::component::ComponentId;
@@ -879,7 +879,11 @@ pub fn present_stances(
     for (entity, bubble, track, material) in &mut bubbles {
         let presence = presence_of(fog, &bubble.0);
         let own = fog.is_none_or(|fog| fog.viewer() == Some(bubble.0.owner));
-        let clip = shows_mode_clip(registry, &bubble.0);
+        // A 3D model has no clip of its own for a mode, so it takes the whole sink of a burrow.
+        let modelled = materials
+            .get(&material.0)
+            .is_some_and(|shown| shown.uniform.feature_flags & FLAG_MODEL != 0);
+        let clip = !modelled && shows_mode_clip(registry, &bubble.0);
         let borne = statuses_of(statuses, bubble.0.entity_id);
         let shell = if let Some(mut track) = track {
             present_looks(
