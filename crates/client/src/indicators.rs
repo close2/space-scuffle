@@ -242,7 +242,9 @@ pub const SHADOW_LIFT: f32 = 0.02;
 /// Scale of the selection reticle plane relative to its bubble.
 const RING_SCALE: f32 = 2.8;
 
-/// Height of the overhead bar root above the bubble's centre, in bubble radii.
+/// Height of the overhead bar root above the bubble's centre, in bubble radii. The bar is opaque and
+/// tested by depth against the bubble below it, so every look keeps the depth of what it draws
+/// within one radius of the centre (`still_depth_point` of `bubble_dome.wgsl`).
 const BAR_HEIGHT: f32 = 1.35;
 
 /// Smallest radius the overhead bar and the air indicators are scaled against, world units.
