@@ -6,6 +6,7 @@ use std::collections::VecDeque;
 use std::fmt::Write;
 
 use bevy::prelude::Resource;
+use sim_core::production::WarpInAdmissionError;
 use sim_core::upgrades::OVERCLOCK_ABILITY_SLUG;
 use sim_core::{movement::MovementLayer, Entity, SimWorld, UnitArchetype};
 use sim_types::{
@@ -115,6 +116,10 @@ pub enum SubmissionError {
     /// A healer was aimed at an own unit that misses nothing.
     #[error("the unit is already at full health")]
     AlreadyWhole,
+    /// A warp-in was clicked where the player knows the admission would refuse it: the
+    /// admission's own reason.
+    #[error("the warp-in was refused: {0}")]
+    WarpInRefused(WarpInAdmissionError),
 }
 
 impl SubmissionError {

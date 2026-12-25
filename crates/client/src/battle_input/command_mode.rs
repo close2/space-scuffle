@@ -307,7 +307,8 @@ impl CommandMode {
                 OrderMarkerKind::Rally,
                 ground,
             )),
-            // Whether the point is powered, seen and free is the simulation's typed answer
+            // The click has already refused a point the player knows to be unpowered or unseen
+            // ([`super::warp_in`]); the rest is the simulation's typed answer
             // (`WarpInAdmissionError`), which the feed reports.
             Self::WarpIn(product) => Ok((
                 UnitOrder::WarpIn {

@@ -110,8 +110,9 @@ pub struct FocusedUnit {
     /// Shield as a ratio of its maximum, from 0.0 to 1.0. `None` for a unit of another player,
     /// and for a type with no shield.
     pub shield: Option<f32>,
-    /// Its energy, for one of the viewer's own units with energy only: `PlayerView` holds no
-    /// other player's.
+    /// Its energy, for one of the viewer's own units with a use for energy only
+    /// ([`ArchetypeCommands::spends_energy`](super::catalog::ArchetypeCommands)): `PlayerView`
+    /// holds no other player's.
     pub energy: Option<EnergyView>,
     /// Its hangar's numbers, for one of the viewer's own hangar units only (plan
     /// `2026-12-01-death-spawns-and-hangar-commands` D-10): `PlayerView` holds no other
@@ -513,7 +514,11 @@ impl HudModel {
                         .map(|index| hangars[index])
                 })
                 .flatten();
-            let energy = (!foreign)
+            let spends_energy = self
+                .catalog
+                .archetype(bubble.unit_type)
+                .is_some_and(|archetype| archetype.spends_energy);
+            let energy = (!foreign && spends_energy)
                 .then(|| {
                     let energies = &self.view.energies;
                     energies

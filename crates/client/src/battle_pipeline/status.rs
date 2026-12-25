@@ -74,6 +74,7 @@ pub(super) fn submission_reason(error: &SubmissionError) -> &'static str {
         SubmissionError::NoCastTarget => "there is no unit there to cast on",
         SubmissionError::CastRefused => "no selected unit can cast that there",
         SubmissionError::AlreadyWhole => "already at full health",
+        SubmissionError::WarpInRefused(rejection) => warp_in_reason(*rejection),
     }
 }
 

@@ -478,6 +478,52 @@ fn a_selected_caster_shows_its_energy_and_the_cost_of_its_spell() {
     assert_eq!(shown(&harness), "");
 }
 
+/// F2 of playtest 8: a structure that holds energy and has nothing to spend it on shows none.
+#[test]
+fn a_selected_structure_with_no_use_for_energy_shows_none() {
+    let mut harness = skirmish();
+    let structure = harness
+        .world()
+        .catalog
+        .archetypes()
+        .find(|archetype| {
+            matches!(archetype.shape, ShapeKind::BuildingDome { .. })
+                && archetype.max_energy > SimScalar::ZERO
+                && archetype.abilities.is_empty()
+                && presentable(&harness, archetype.unit_type_id)
+        })
+        .expect("the catalog ships a structure whose energy nothing spends")
+        .unit_type_id;
+    let near = harness.simulated_position(worker(&harness));
+    let (cx, cy) = harness
+        .world()
+        .map
+        .world_to_cell(battle_harness::sim_position(near))
+        .expect("on the map");
+    let structure = (6_u32..20)
+        .flat_map(|ring| [(cx + ring, cy), (cx, cy + ring), (cx - ring.min(cx), cy)])
+        .find_map(|(x, y)| {
+            harness
+                .world_mut()
+                .spawn_structure(structure, LOCAL_PLAYER, x, y)
+                .ok()
+        })
+        .expect("room for a structure");
+    run_ticks(&mut harness, 1);
+    harness.look_at_unit(structure);
+    harness.select(structure);
+    harness.step(2);
+
+    let model = harness.app.world().resource::<HudModel>();
+    assert_eq!(harness.selection().ids(), [structure]);
+    assert!(model.view.energies.iter().any(|e| e.entity == structure));
+    assert_eq!(model.energy_line, "");
+    assert_eq!(
+        harness.app.world().resource::<HudGeometry>().energy_line,
+        None
+    );
+}
+
 #[test]
 fn energy_cooldown_and_research_lock_the_entry() {
     let mut harness = skirmish();
