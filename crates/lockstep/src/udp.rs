@@ -13,6 +13,8 @@
 //! - A host answers whoever writes to it until the session accepts a guest. From then on the
 //!   socket hears and answers that address only.
 //! - No call blocks, and each reads a bounded number of datagrams.
+//! - UDP may lose any datagram, so an error of the socket is one more loss unless the socket can
+//!   never work again ([`is_final`]). The session's limits on silence judge the rest.
 
 use crate::message::MAX_DATAGRAM;
 use crate::session::{Lockstep, Phase};
@@ -77,8 +79,8 @@ impl UdpLink {
     /// [`Self::send`] after the frame's ticks.
     ///
     /// # Errors
-    /// Propagates a failure of the socket itself. An unreachable peer is no failure here: the
-    /// session notices the silence.
+    /// Propagates a failure that no later attempt can undo, such as a missing permission. An
+    /// unreachable peer or a full queue is none: the session notices the silence.
     pub fn receive(&mut self, session: &mut Lockstep, elapsed: Duration) -> io::Result<()> {
         // One byte more than allowed, so that an overlong datagram is not mistaken for a whole one.
         let mut buffer = [0; MAX_DATAGRAM + 1];
@@ -86,8 +88,8 @@ impl UdpLink {
             let (length, sender) = match self.socket.recv_from(&mut buffer) {
                 Ok(received) => received,
                 Err(error) if error.kind() == ErrorKind::WouldBlock => break,
-                Err(error) if is_peers_absence(&error) || is_dropped_datagram(&error) => continue,
-                Err(error) => return Err(error),
+                Err(error) if is_final(System::HERE, error.raw_os_error()) => return Err(error),
+                Err(_) => continue,
             };
             if self.peer.is_some_and(|peer| peer != sender) {
                 continue;
@@ -127,33 +129,115 @@ impl UdpLink {
             .map_or(Ok(()), |peer| self.send_to(datagram, peer))
     }
 
-    /// Sends one datagram. One that does not fit the socket's buffer is lost like any other.
+    /// Sends one datagram. One that the system cannot take now is lost like any other.
     fn send_to(&self, datagram: &[u8], address: SocketAddr) -> io::Result<()> {
         match self.socket.send_to(datagram, address) {
-            Err(error) if error.kind() != ErrorKind::WouldBlock && !is_peers_absence(&error) => {
-                Err(error)
-            }
+            Err(error) if is_final(System::HERE, error.raw_os_error()) => Err(error),
             _ => Ok(()),
         }
     }
 }
 
-/// Whether `error` reports that an earlier datagram found nobody, or no way for now.
-fn is_peers_absence(error: &io::Error) -> bool {
-    matches!(
-        error.kind(),
-        ErrorKind::ConnectionRefused
-            | ErrorKind::ConnectionReset
-            | ErrorKind::HostUnreachable
-            | ErrorKind::NetworkUnreachable
-            | ErrorKind::NetworkDown
-            | ErrorKind::Interrupted
-    )
+/// A family of operating systems with the same numbers for the errors of a socket.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum System {
+    Linux,
+    /// macOS, and the BSDs it has its numbers from.
+    Bsd,
+    Windows,
 }
 
-/// Whether `error` is Windows telling of one datagram that is lost: one longer than the buffer
-/// (`WSAEMSGSIZE`, where other systems cut it short) or one that lived too long on its way
-/// (`WSAENETRESET`). Anyone may send such a datagram, so neither may end a match.
-fn is_dropped_datagram(error: &io::Error) -> bool {
-    cfg!(windows) && matches!(error.raw_os_error(), Some(10040 | 10052))
+impl System {
+    /// The system this is built for.
+    const HERE: Self = if cfg!(windows) {
+        Self::Windows
+    } else if cfg!(any(target_os = "linux", target_os = "android")) {
+        Self::Linux
+    } else {
+        Self::Bsd
+    };
+}
+
+/// Whether the error `code` of `system` says that this socket, used this way, can never work:
+/// - no permission: `EPERM` (a firewall on this machine), `EACCES`;
+/// - an address of the wrong kind: `EINVAL`, `EDESTADDRREQ`, `EPROTONOSUPPORT`, `EOPNOTSUPP`,
+///   `EPFNOSUPPORT`, `EAFNOSUPPORT`;
+/// - no usable socket or memory: `EBADF`, `EFAULT`, `EPIPE`, `ENOTSOCK`, `ENOTCONN`, `ESHUTDOWN`,
+///   `WSANOTINITIALISED`.
+///
+/// Everything else may pass: a peer asleep, a cable pulled, an address lost for a moment, a full
+/// queue, a datagram too long. An error without a code is the standard library's own refusal of
+/// the arguments, and final.
+fn is_final(system: System, code: Option<i32>) -> bool {
+    let Some(code) = code else {
+        return true;
+    };
+    match system {
+        System::Linux => matches!(
+            code,
+            1 | 9 | 13 | 14 | 22 | 32 | 88 | 89 | 93 | 95 | 96 | 97 | 107 | 108
+        ),
+        System::Bsd => matches!(
+            code,
+            1 | 9 | 13 | 14 | 22 | 32 | 38 | 39 | 43 | 45 | 46 | 47 | 57 | 58 | 102
+        ),
+        System::Windows => matches!(
+            code,
+            10009
+                | 10013
+                | 10014
+                | 10022
+                | 10038
+                | 10039
+                | 10043
+                | 10045
+                | 10046
+                | 10047
+                | 10057
+                | 10058
+                | 10093
+        ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_lost_datagram_ends_no_match_and_a_useless_socket_does() {
+        // In this order: would block, message too long, address not available, network down,
+        // network unreachable, reset by the network, connection reset, no buffer space,
+        // connection refused, host down, host unreachable.
+        let passing = [
+            (
+                System::Linux,
+                [11, 90, 99, 100, 101, 102, 104, 105, 111, 112, 113],
+            ),
+            (System::Bsd, [35, 40, 49, 50, 51, 52, 54, 55, 61, 64, 65]),
+            (
+                System::Windows,
+                [
+                    10035, 10040, 10049, 10050, 10051, 10052, 10054, 10055, 10061, 10064, 10065,
+                ],
+            ),
+        ];
+        for (system, codes) in passing {
+            for code in codes {
+                assert!(!is_final(system, Some(code)), "{system:?} {code}");
+            }
+        }
+        // No permission, bad socket, invalid argument, not a socket, address family.
+        let last = [
+            (System::Linux, [13, 9, 22, 88, 97]),
+            (System::Bsd, [13, 9, 22, 38, 47]),
+            (System::Windows, [10013, 10009, 10022, 10038, 10047]),
+        ];
+        for (system, codes) in last {
+            for code in codes {
+                assert!(is_final(system, Some(code)), "{system:?} {code}");
+            }
+        }
+        assert!(is_final(System::HERE, None));
+    }
 }

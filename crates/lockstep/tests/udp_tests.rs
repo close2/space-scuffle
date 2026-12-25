@@ -75,3 +75,15 @@ fn a_name_with_both_kinds_of_address_is_joined_over_ipv4() -> TestResult {
     assert!(link.local_address()?.is_ipv4());
     Ok(())
 }
+
+/// Linux refuses a broadcast to a socket that did not ask for the right to it.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_missing_permission_is_told_at_once() -> TestResult {
+    let mut session = Lockstep::join(guest_config("b")?, 1);
+    let mut link = UdpLink::join("127.255.255.255:7250")?;
+    link.receive(&mut session, FRAME * 20)?;
+    let refused = link.send(&mut session).map_err(|error| error.kind());
+    assert_eq!(refused, Err(std::io::ErrorKind::PermissionDenied));
+    Ok(())
+}
