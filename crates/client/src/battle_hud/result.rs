@@ -40,6 +40,7 @@ use super::panels::visible;
 use super::HudGeometry;
 use crate::battle_pipeline::session::BattleSession;
 use crate::runtime_battle::MatchLoad;
+use crate::skirmish::network::NetScreens;
 use crate::skirmish::SkirmishSetup;
 
 /// Width of the result window, in egui points.
@@ -62,21 +63,33 @@ pub const RESULT_PRESS_QUIET: Duration = Duration::from_millis(500);
 /// Whether the buttons of the window on screen take input yet.
 ///
 /// Once enabled they stay enabled until the verdict changes or the window goes. A button is only
-/// enabled on a frame with no mouse button down, so every press they see began after that.
-#[derive(Debug, Default)]
-pub struct ResultArming {
-    verdict: Option<ViewerResult>,
+/// enabled on a frame with no mouse button down, so every press they see began after that. The
+/// signs of a network match, whose `V` is not a verdict, wait in the same way.
+#[derive(Debug)]
+pub struct ResultArming<V = ViewerResult> {
+    verdict: Option<V>,
     shown: Duration,
     quiet: Duration,
     armed: bool,
 }
 
-impl ResultArming {
+impl<V> Default for ResultArming<V> {
+    fn default() -> Self {
+        Self {
+            verdict: None,
+            shown: Duration::ZERO,
+            quiet: Duration::ZERO,
+            armed: false,
+        }
+    }
+}
+
+impl<V: PartialEq> ResultArming<V> {
     /// Advances by one frame of `delta` real time, on which the window shows `verdict` and
     /// `mouse_down` says whether any mouse button was down, and returns whether the buttons are
     /// enabled.
-    fn advance(&mut self, verdict: ViewerResult, delta: Duration, mouse_down: bool) -> bool {
-        if self.verdict == Some(verdict) {
+    pub(crate) fn advance(&mut self, verdict: V, delta: Duration, mouse_down: bool) -> bool {
+        if self.verdict.as_ref() == Some(&verdict) {
             self.shown = self.shown.saturating_add(delta);
             self.quiet = self.quiet.saturating_add(delta);
         } else {
@@ -274,7 +287,7 @@ pub fn battle_result_system(
     mut exit: EventWriter<'_, AppExit>,
     time: Res<'_, Time<Real>>,
     mouse: Res<'_, ButtonInput<MouseButton>>,
-    mut arming: Local<'_, ResultArming>,
+    (mut arming, net): (Local<'_, ResultArming>, Res<'_, NetScreens>),
 ) {
     let (Some(verdict), None) = (screen.verdict(), geometry.failure) else {
         *arming = ResultArming::default();
@@ -287,7 +300,13 @@ pub fn battle_result_system(
     let mouse_down =
         mouse.get_pressed().next().is_some() || mouse.get_just_pressed().next().is_some();
     geometry.result_ready = arming.advance(verdict, time.delta(), mouse_down);
-    match draw_result_window(ctx, verdict, screen.length_line(), &mut geometry) {
+    match draw_result_window(
+        ctx,
+        verdict,
+        screen.length_line(),
+        !net.is_on(),
+        &mut geometry,
+    ) {
         Some(ResultChoice::PlayAgain) => load.request_rematch(),
         Some(ResultChoice::Setup) => setup.request_open(),
         Some(ResultChoice::Exit) => {
@@ -297,11 +316,13 @@ pub fn battle_result_system(
     }
 }
 
-/// Draws the window in the middle of the world rectangle, and returns what was pressed.
+/// Draws the window in the middle of the world rectangle, and returns what was pressed. Another
+/// match is offered only if `again`: over a network it would take the other player's consent.
 fn draw_result_window(
     ctx: &egui::Context,
     verdict: ViewerResult,
     length_line: &str,
+    again: bool,
     geometry: &mut HudGeometry,
 ) -> Option<ResultChoice> {
     let mut choice = None;
@@ -326,10 +347,12 @@ fn draw_result_window(
                 ui.add_space(8.0);
                 let ready = geometry.result_ready;
                 let button = |words| egui::Button::new(words).min_size(BUTTON_SIZE);
-                let again = ui.add_enabled(ready, button("Play again"));
-                geometry.play_again = visible(&again, ui.clip_rect());
-                if again.clicked() {
-                    choice = Some(ResultChoice::PlayAgain);
+                if again {
+                    let again = ui.add_enabled(ready, button("Play again"));
+                    geometry.play_again = visible(&again, ui.clip_rect());
+                    if again.clicked() {
+                        choice = Some(ResultChoice::PlayAgain);
+                    }
                 }
                 let setup = ui.add_enabled(ready, button("Match setup"));
                 geometry.setup = visible(&setup, ui.clip_rect());

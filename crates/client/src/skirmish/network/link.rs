@@ -1,0 +1,354 @@
+//! Between the screens of a network match and the session that plays it.
+//!
+//! # Responsibility
+//! [`SessionLink`] opens the socket a [`NetRequest`] asks for, puts the [`NetMatch`] in place and
+//! takes it away again, starts it with the battle that was loaded for it, reports it to
+//! [`NetScreens`], and keeps the [`CommandLog`] that is written when the two games part.
+//!
+//! # How it fits
+//! ```text
+//! CommitSession        serve_requests, after the flow of the setup screen: a match that is left
+//!                      goes together with its battle
+//! PreparePresentation  report_session, once the frame's ticks have run
+//! ```
+//!
+//! # Invariants
+//! - Files are digested, names looked up and sockets opened on a thread of their own, because each
+//!   can take seconds. One that is not wanted any more is dropped with what it opened.
+//! - Nothing is opened before the player asked for it.
+
+use std::io;
+use std::net::{Ipv4Addr, SocketAddr};
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{sync_channel, Receiver, TryRecvError};
+use std::sync::Mutex;
+use std::time::Duration;
+
+use bevy::prelude::*;
+use lockstep::{
+    Desync, EndReason, GuestConfig, HostConfig, Identity, Lockstep, Phase, Seat, UdpLink,
+};
+
+use super::view::SessionReport;
+use super::{NetRequest, NetScreens};
+use crate::battle_pipeline::session::BattleSession;
+use crate::command_log::{log_directory, CommandLog, MatchHeader};
+use crate::content_identity::{identity, map_digest, ContentError};
+use crate::net_match::trial::{NetTrial, RoughLink};
+use crate::net_match::NetMatch;
+use crate::runtime_battle::loading::MatchLoad;
+use crate::skirmish::match_up::fresh_seed;
+use crate::skirmish::{SetupPhase, SkirmishSetup};
+use crate::ResolvedAssetsRoot;
+
+/// A session and its socket, ready to be driven.
+struct Opened {
+    session: Lockstep,
+    socket: UdpLink,
+    identity: Identity,
+}
+
+/// Why no session could be opened.
+#[derive(Debug, thiserror::Error)]
+enum OpenError {
+    #[error("The game's files cannot be compared: {0}.")]
+    Content(#[from] ContentError),
+    #[error("The address {0} cannot be opened here: {1}.")]
+    Port(SocketAddr, #[source] io::Error),
+    #[error("{0} cannot be reached: {1}.")]
+    Address(String, #[source] io::Error),
+    #[error(transparent)]
+    Session(#[from] lockstep::CallError),
+}
+
+/// What accompanies the session of [`NetMatch`].
+#[derive(Resource, Default)]
+pub struct SessionLink {
+    opening: Option<Mutex<Receiver<Result<Opened, OpenError>>>>,
+    identity: Option<Identity>,
+    /// Whether the agreed map differs from the one here, once it was compared.
+    map_differs: Option<bool>,
+    log: Option<CommandLog>,
+    /// Ticks between an order and its effect, as last logged.
+    delay: Option<u32>,
+    /// The local end of the socket.
+    address: Option<SocketAddr>,
+    /// What else the screen should say about the end.
+    detail: Option<String>,
+}
+
+/// Opens what `request` asks for. Runs on its own thread.
+fn open(root: &Path, trial: &NetTrial, request: NetRequest) -> Option<Result<Opened, OpenError>> {
+    Some(match request {
+        NetRequest::Host(request) => (|| {
+            let identity = identity(root)?;
+            let config = HostConfig {
+                identity: identity.clone(),
+                seat: Seat {
+                    slot: request.host_slot,
+                    name: request.name,
+                    loadout: request.loadout,
+                },
+                guest_slot: request.guest_slot,
+                guest_loadouts: request.guest_loadouts,
+                map_digest: map_digest(root, &request.map)?,
+                map: request.map,
+                seed: fresh_seed(),
+            };
+            let session = Lockstep::host(config, fresh_seed())?;
+            let everywhere = SocketAddr::from((Ipv4Addr::UNSPECIFIED, request.port));
+            let address = trial.host_address.unwrap_or(everywhere);
+            let socket = UdpLink::host(address).map_err(|error| OpenError::Port(address, error))?;
+            Ok(Opened {
+                session,
+                socket,
+                identity,
+            })
+        })(),
+        NetRequest::Join(request) => (|| {
+            let identity = identity(root)?;
+            let config = GuestConfig {
+                identity: identity.clone(),
+                name: request.name,
+                loadout: request.loadout,
+            };
+            let address = &request.address;
+            let socket = UdpLink::join((address.host.as_str(), address.port))
+                .map_err(|error| OpenError::Address(address.to_string(), error))?;
+            Ok(Opened {
+                session: Lockstep::join(config, fresh_seed()),
+                socket,
+                identity,
+            })
+        })(),
+        NetRequest::SetPaused(_) | NetRequest::Decline | NetRequest::Leave => return None,
+    })
+}
+
+impl SessionLink {
+    /// Begins to open what `request` asks for, in place of whatever was there.
+    fn begin(&mut self, root: PathBuf, trial: NetTrial, request: NetRequest) {
+        *self = Self::default();
+        let (sender, receiver) = sync_channel(1);
+        self.opening = Some(Mutex::new(receiver));
+        std::thread::spawn(move || {
+            if let Some(opened) = open(&root, &trial, request) {
+                // Nobody listens when the player has given up meanwhile.
+                let _ = sender.send(opened);
+            }
+        });
+    }
+
+    /// The local end of the socket, as long as a session is on. Its port may be the operating
+    /// system's choice.
+    #[must_use]
+    pub const fn address(&self) -> Option<SocketAddr> {
+        self.address
+    }
+
+    /// Ends whatever is there, and writes the match down if every match is recorded.
+    fn close(&mut self, trial: &NetTrial) {
+        self.write_down(None, trial);
+        *self = Self::default();
+    }
+
+    /// Writes the record of a match that is over, if it is wanted, and says where it is.
+    fn write_down(&mut self, desync: Option<Desync>, trial: &NetTrial) {
+        let Some(log) = self.log.take() else {
+            return;
+        };
+        let directory = match (&trial.record_to, desync) {
+            (Some(directory), _) => Ok(directory.clone()),
+            (None, Some(_)) => log_directory(),
+            (None, None) => return,
+        };
+        let written = directory.and_then(|directory| log.write(&directory, desync));
+        let detail = match written {
+            Ok(path) => format!("The match is recorded in {}", path.display()),
+            Err(error) => format!("The match could not be recorded: {error}"),
+        };
+        info!("{detail}");
+        self.detail = Some(detail);
+    }
+
+    /// What has been opened, once it is.
+    fn opened(&mut self) -> Option<Opened> {
+        let receiver = self.opening.as_mut()?.get_mut().ok()?;
+        match receiver.try_recv() {
+            Err(TryRecvError::Empty) => return None,
+            Ok(Ok(opened)) => {
+                self.opening = None;
+                return Some(opened);
+            }
+            Ok(Err(error)) => self.detail = Some(error.to_string()),
+            Err(TryRecvError::Disconnected) => {
+                self.detail = Some("The session could not be opened.".into());
+            }
+        }
+        self.opening = None;
+        None
+    }
+
+    /// Begins `net` in the battle that was loaded for it.
+    fn start(&mut self, net: &mut NetMatch, battle: &BattleSession) {
+        if let Err(error) = net.start(battle) {
+            self.detail = Some(format!("{error}."));
+            net.decline();
+            return;
+        }
+        let parts = (self.identity.as_ref(), net.local_slot(), net.setup());
+        if let ((Some(identity), Some(local), Some(setup)), Some(world)) = (parts, battle.world()) {
+            self.log = Some(CommandLog::new(MatchHeader {
+                build: identity.build.clone(),
+                rules: identity.rules,
+                local,
+                setup: setup.clone(),
+                start_checksum: world.last_checksum(),
+            }));
+        }
+    }
+
+    /// Adds the frame's ticks to the record, and writes it down once the match is over.
+    fn record(&mut self, net: &NetMatch, trial: &NetTrial) {
+        if let Some(log) = &mut self.log {
+            for tick in net.ran() {
+                log.record(&tick.bundle.commands, tick.checksum);
+            }
+        }
+        match net.end_reason() {
+            Some(EndReason::Desync(desync)) => self.write_down(Some(*desync), trial),
+            Some(_) => self.write_down(None, trial),
+            None => {}
+        }
+    }
+}
+
+/// Does what the player asked, and moves the session on to its battle.
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "Bevy passes system parameters by value"
+)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "each Bevy system parameter is a separate declared data dependency"
+)]
+pub(in crate::skirmish) fn serve_requests(
+    mut commands: Commands<'_, '_>,
+    mut screens: ResMut<'_, NetScreens>,
+    mut link: ResMut<'_, SessionLink>,
+    mut net: Option<ResMut<'_, NetMatch>>,
+    setup: Res<'_, SkirmishSetup>,
+    load: Res<'_, MatchLoad>,
+    battle: Res<'_, BattleSession>,
+    (root, trial): (Res<'_, ResolvedAssetsRoot>, Res<'_, NetTrial>),
+) {
+    while let Some(request) = screens.take_request() {
+        match request {
+            NetRequest::Host(_) | NetRequest::Join(_) => {
+                link.begin(root.as_path().to_path_buf(), trial.clone(), request);
+            }
+            NetRequest::SetPaused(paused) => {
+                if let Some(Err(error)) = net.as_mut().map(|net| net.set_paused(paused)) {
+                    warn!("The match goes on: {error}");
+                }
+            }
+            NetRequest::Decline | NetRequest::Leave => {
+                if let (NetRequest::Decline, Some(net)) = (&request, &mut net) {
+                    net.decline();
+                }
+                link.close(&trial);
+                // Its end tells the other side, more than once.
+                commands.remove_resource::<NetMatch>();
+                net = None;
+            }
+        }
+    }
+    if let Some(opened) = link.opened() {
+        link.identity = Some(opened.identity);
+        link.address = opened.socket.local_address().ok();
+        commands.insert_resource(if trial.is_rough() {
+            let rough = RoughLink::new(opened.socket, &trial, fresh_seed());
+            NetMatch::new(opened.session, rough)
+        } else {
+            NetMatch::new(opened.session, opened.socket)
+        });
+        return;
+    }
+    let Some(net) = &mut net else {
+        return;
+    };
+    let shown = setup.phase() == SetupPhase::Closed && !load.covers_window();
+    if shown && screens.is_on() && matches!(net.phase(), Phase::Loading(_)) {
+        link.start(net, &battle);
+    }
+}
+
+/// Tells the screens how the session stands after the frame's ticks.
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "Bevy passes system parameters by value"
+)]
+pub(in crate::skirmish) fn report_session(
+    mut screens: ResMut<'_, NetScreens>,
+    mut link: ResMut<'_, SessionLink>,
+    net: Option<Res<'_, NetMatch>>,
+    battle: Res<'_, BattleSession>,
+    (root, trial): (Res<'_, ResolvedAssetsRoot>, Res<'_, NetTrial>),
+) {
+    let Some(net) = net else {
+        if link.opening.is_none() && link.detail.is_some() {
+            screens.observe(&SessionReport {
+                phase: Phase::Ended(&EndReason::Left),
+                wait: None,
+                pause_left: Duration::ZERO,
+                peer_pause_left: Duration::ZERO,
+                last_refusal: None,
+                map_differs: false,
+                detail: link.detail.as_deref(),
+            });
+        }
+        return;
+    };
+    link.record(&net, &trial);
+    let delay = net.input_delay();
+    if let Some(ticks) = delay.filter(|_| delay != link.delay) {
+        link.delay = delay;
+        info!("Orders take effect after {ticks} ticks");
+    }
+    if let (None, Some(setup)) = (link.map_differs, net.setup()) {
+        // A map that is not here at all is found missing by its name.
+        let here = map_digest(root.as_path(), &setup.map).ok();
+        link.map_differs = Some(here.is_some_and(|digest| digest != setup.map_digest));
+    }
+    if let (None, Some(error)) = (&link.detail, net.carrier_error()) {
+        link.detail = Some(format!("{error}."));
+    }
+    let surrender = net
+        .local_slot()
+        .and_then(|slot| battle.commands.pending_surrender(slot.id()));
+    screens.note_surrender(surrender.is_some());
+    screens.observe(&SessionReport {
+        phase: net.phase(),
+        wait: net.wait(),
+        pause_left: net.pause_left().unwrap_or_default(),
+        peer_pause_left: net.peer_pause_left().unwrap_or_default(),
+        last_refusal: net.last_refusal(),
+        map_differs: link.map_differs.unwrap_or_default(),
+        detail: link.detail.as_deref(),
+    });
+}
+
+/// Writes down a match that the program's end cuts short, if every match is recorded.
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "Bevy passes system parameters by value"
+)]
+pub(in crate::skirmish) fn close_at_exit(
+    exits: EventReader<'_, '_, AppExit>,
+    mut link: ResMut<'_, SessionLink>,
+    trial: Res<'_, NetTrial>,
+) {
+    if !exits.is_empty() {
+        link.close(&trial);
+    }
+}

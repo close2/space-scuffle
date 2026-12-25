@@ -47,6 +47,7 @@ sim_types.workspace = true
 sim_map.workspace = true
 sim_core.workspace = true
 opponent.workspace = true
+lockstep.workspace = true
 asset_baker.workspace = true
 clap = { version = "4.5", features = ["derive"] }
 ron.workspace = true
@@ -54,11 +55,22 @@ serde.workspace = true
 image.workspace = true
 bytemuck = { version = "1.25", features = ["derive"] }
 thiserror.workspace = true
+# The integrity trailer of a match's command log (`src/command_log.rs`).
+xxhash-rust.workspace = true
 # Pure-Rust math with the same bits on every target, for the smog presentation (Q0014,
 # `src/smog/math.rs`). Already locked through bevy's dependencies; nothing new is downloaded.
 libm = "0.2.16"
 
+# The digest of the simulation's code (`build/simulation_sources.rs`).
+[build-dependencies]
+lockstep.workspace = true
+thiserror.workspace = true
+# The release Bevy's macros are built with, so it is compiled once.
+toml_edit = { version = "0.22.27", default-features = false, features = ["parse"] }
+
 [dev-dependencies]
+# `simulation_sources_tests.rs` tries the build script's module.
+toml_edit = { version = "0.22.27", default-features = false, features = ["parse"] }
 # The shipped catalogs and worlds, embedded for tests only; production loads them from disk.
 sim_fixtures.workspace = true
 naga = { version = "23.1.0", features = ["wgsl-in"] }

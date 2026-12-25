@@ -1,0 +1,443 @@
+//! The datagrams of a session.
+//!
+//! # Responsibility
+//! [`Message`] and its encoding, with the version and the integrity tag around it.
+//!
+//! # Layout
+//! ```text
+//! 'S' 'L'  version (2 bytes, little-endian)  kind (1 byte)  body  tag (8 bytes)
+//! ```
+//! The tag is xxHash64 over everything before it, keyed with the token the receiver chose for
+//! this session. It drops damaged datagrams, those of an earlier match and those of a stranger
+//! who has not seen the token. It is no cryptography: someone who can read the traffic can forge.
+//!
+//! # Invariants
+//! - The first five bytes keep their layout in every version, so two versions can tell each
+//!   other apart.
+//! - No datagram is longer than [`MAX_DATAGRAM`], which passes every common link unfragmented.
+
+use crate::identity::{Identity, Label, MatchSetup, RulesDigest, Slug};
+use crate::play::Desync;
+use crate::wire::{Reader, WireError, Writer};
+use sim_types::Tick;
+use xxhash_rust::xxh64::xxh64;
+
+/// Version of the wire format and of the rules of this crate that both sides must share.
+pub const PROTOCOL_VERSION: u16 = 1;
+
+/// Longest datagram, in bytes. IPv6 promises 1,280 bytes on every link, headers included.
+pub const MAX_DATAGRAM: usize = 1_200;
+
+/// Most stream bytes one [`Update`] carries; the rest of [`MAX_DATAGRAM`] is headers.
+pub(crate) const MAX_CHUNK: usize = 1_100;
+
+const MAGIC: [u8; 2] = *b"SL";
+
+/// Bytes before the body.
+const HEADER: usize = 5;
+
+/// Bytes after the body.
+const TAG: usize = 8;
+
+/// The key of a guest's first message, sent before it knows the host's token.
+pub(crate) const OPEN_KEY: u64 = 0;
+
+/// Why a host turns a guest away.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum Refusal {
+    /// The two programs simulate differently.
+    #[error("the host plays version {0}")]
+    Build(Label),
+    /// The rule catalogs differ.
+    #[error("the host's game data differs")]
+    Rules,
+    /// The host does not offer the guest's start loadout.
+    #[error("the host does not offer this faction")]
+    Loadout,
+}
+
+/// Why a side ended the session, as it tells the other.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Goodbye {
+    /// The player left.
+    Left,
+    /// The offered match cannot be built here: the map is missing or differs.
+    Unplayable,
+    /// The worlds differ. `ours` is the sender's checksum.
+    Desync(Desync),
+    /// The receiver broke the protocol.
+    Violation,
+    /// The receiver was silent or stalled for too long.
+    TimedOut,
+}
+
+/// The recurring message of a session: news of the stream and the state of the sender.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Update {
+    /// Counts the sender's updates, so that a late one cannot undo a newer one's state.
+    pub(crate) sequence: u64,
+    /// How many bytes of the receiver's stream have arrived.
+    pub(crate) received: u64,
+    /// Whether the sender has paused the match.
+    pub(crate) paused: bool,
+    /// The fewest turns the sender recently had in hand (`pace`); absent before the first tick.
+    pub(crate) spare: Option<i8>,
+    /// Present when the sender has ended the session.
+    pub(crate) goodbye: Option<Goodbye>,
+    /// Position of `chunk` in the sender's stream.
+    pub(crate) offset: u64,
+    /// Bytes of the sender's stream.
+    pub(crate) chunk: Vec<u8>,
+}
+
+/// One datagram's content.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Message {
+    /// Guest to host: may I play?
+    Hello {
+        /// The token the host is to key its messages with.
+        token: u64,
+        /// What the guest plays with.
+        identity: Identity,
+        /// The guest's name.
+        name: Label,
+        /// The guest's start loadout.
+        loadout: Slug,
+    },
+    /// Host to guest: no.
+    Refuse(Refusal),
+    /// Host to guest: yes, this match.
+    Offer {
+        /// The token the guest is to key its messages with.
+        token: u64,
+        /// The match.
+        setup: MatchSetup,
+    },
+    /// Either way, from the offer to the end.
+    Update(Update),
+}
+
+const HELLO: u8 = 1;
+const REFUSE: u8 = 2;
+const OFFER: u8 = 3;
+const UPDATE: u8 = 4;
+
+/// The protocol version a datagram claims, or `None` when it is no datagram of this game.
+pub(crate) fn version_of(datagram: &[u8]) -> Option<u16> {
+    let (header, _) = datagram.split_first_chunk::<HEADER>()?;
+    (header[..2] == MAGIC).then(|| u16::from_le_bytes([header[2], header[3]]))
+}
+
+/// The answer to a guest of another version: a bare header, whose version says it all.
+pub(crate) fn version_notice() -> Vec<u8> {
+    start(REFUSE).into_bytes()
+}
+
+fn start(kind: u8) -> Writer {
+    let mut writer = Writer::default();
+    writer.raw(&MAGIC);
+    writer.raw(&PROTOCOL_VERSION.to_le_bytes());
+    writer.byte(kind);
+    writer
+}
+
+impl Message {
+    /// The datagram for a receiver whose token is `key`.
+    pub(crate) fn encode(&self, key: u64) -> Vec<u8> {
+        let mut writer = match self {
+            Self::Hello {
+                token,
+                identity,
+                name,
+                loadout,
+            } => {
+                let mut writer = start(HELLO);
+                writer.digest(*token);
+                identity.build.write(&mut writer);
+                writer.digest(identity.rules.0);
+                name.write(&mut writer);
+                loadout.write(&mut writer);
+                writer
+            }
+            Self::Refuse(refusal) => {
+                let mut writer = start(REFUSE);
+                write_refusal(&mut writer, refusal);
+                writer
+            }
+            Self::Offer { token, setup } => {
+                let mut writer = start(OFFER);
+                writer.digest(*token);
+                setup.write(&mut writer);
+                writer
+            }
+            Self::Update(update) => {
+                let mut writer = start(UPDATE);
+                update.write(&mut writer);
+                writer
+            }
+        };
+        let tag = xxh64(writer.as_bytes(), key);
+        writer.digest(tag);
+        writer.into_bytes()
+    }
+
+    /// Reads a datagram of this version addressed to the token `key`.
+    pub(crate) fn decode(datagram: &[u8], key: u64) -> Result<Self, WireError> {
+        if datagram.len() > MAX_DATAGRAM {
+            return Err(WireError::OutOfRange("a datagram's length"));
+        }
+        let (content, tag) = datagram
+            .split_last_chunk::<TAG>()
+            .ok_or(WireError::Truncated)?;
+        if xxh64(content, key) != u64::from_le_bytes(*tag) {
+            return Err(WireError::Tag);
+        }
+        if version_of(content) != Some(PROTOCOL_VERSION) {
+            return Err(WireError::OutOfRange("the header"));
+        }
+        let mut reader = Reader::new(&content[HEADER..]);
+        let message = match content[HEADER - 1] {
+            HELLO => Self::Hello {
+                token: reader.digest()?,
+                identity: Identity {
+                    build: Label::read(&mut reader)?,
+                    rules: RulesDigest(reader.digest()?),
+                },
+                name: Label::read(&mut reader)?,
+                loadout: Slug::read(&mut reader)?,
+            },
+            REFUSE => Self::Refuse(read_refusal(&mut reader)?),
+            OFFER => Self::Offer {
+                token: reader.digest()?,
+                setup: MatchSetup::read(&mut reader)?,
+            },
+            // The chunk is the rest of the datagram.
+            UPDATE => return Update::read(reader).map(Self::Update),
+            tag => {
+                let what = "message";
+                return Err(WireError::Unknown { what, tag });
+            }
+        };
+        reader.finish()?;
+        Ok(message)
+    }
+}
+
+fn write_refusal(writer: &mut Writer, refusal: &Refusal) {
+    match refusal {
+        Refusal::Build(build) => {
+            writer.byte(0);
+            build.write(writer);
+        }
+        Refusal::Rules => writer.byte(1),
+        Refusal::Loadout => writer.byte(2),
+    }
+}
+
+fn read_refusal(reader: &mut Reader<'_>) -> Result<Refusal, WireError> {
+    Ok(match reader.byte()? {
+        0 => Refusal::Build(Label::read(reader)?),
+        1 => Refusal::Rules,
+        2 => Refusal::Loadout,
+        tag => {
+            let what = "refusal";
+            return Err(WireError::Unknown { what, tag });
+        }
+    })
+}
+
+impl Update {
+    fn write(&self, writer: &mut Writer) {
+        writer.unsigned(self.sequence);
+        writer.unsigned(self.received);
+        writer.flag(self.paused);
+        writer.flag(self.spare.is_some());
+        if let Some(spare) = self.spare {
+            writer.signed(i64::from(spare));
+        }
+        match self.goodbye {
+            None => writer.byte(0),
+            Some(Goodbye::Left) => writer.byte(1),
+            Some(Goodbye::Unplayable) => writer.byte(2),
+            Some(Goodbye::Desync(desync)) => {
+                writer.byte(3);
+                writer.unsigned(u64::from(desync.tick.0));
+                writer.digest(desync.ours);
+                writer.digest(desync.theirs);
+            }
+            Some(Goodbye::Violation) => writer.byte(4),
+            Some(Goodbye::TimedOut) => writer.byte(5),
+        }
+        writer.unsigned(self.offset);
+        writer.raw(&self.chunk);
+    }
+
+    fn read(mut reader: Reader<'_>) -> Result<Self, WireError> {
+        let sequence = reader.unsigned()?;
+        let received = reader.unsigned()?;
+        let paused = reader.flag()?;
+        let spare = if reader.flag()? {
+            let spare = i8::try_from(reader.signed()?);
+            Some(spare.map_err(|_| WireError::OutOfRange("the spare turns"))?)
+        } else {
+            None
+        };
+        let goodbye = match reader.byte()? {
+            0 => None,
+            1 => Some(Goodbye::Left),
+            2 => Some(Goodbye::Unplayable),
+            3 => Some(Goodbye::Desync(Desync {
+                tick: Tick(reader.narrow("a tick")?),
+                ours: reader.digest()?,
+                theirs: reader.digest()?,
+            })),
+            4 => Some(Goodbye::Violation),
+            5 => Some(Goodbye::TimedOut),
+            tag => {
+                let what = "goodbye";
+                return Err(WireError::Unknown { what, tag });
+            }
+        };
+        let offset = reader.unsigned()?;
+        let chunk = reader.rest();
+        // The sum of position and length must stay a position.
+        if chunk.len() > MAX_CHUNK || offset.checked_add(MAX_CHUNK as u64).is_none() {
+            return Err(WireError::OutOfRange("a chunk"));
+        }
+        Ok(Self {
+            sequence,
+            received,
+            paused,
+            spare,
+            goodbye,
+            offset,
+            chunk: chunk.to_vec(),
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::identity::Seat;
+    use proptest::prelude::*;
+    use sim_types::PlayerSlot;
+
+    const KEY: u64 = 77;
+
+    fn label(text: &str) -> Result<Label, WireError> {
+        Label::new(text).map_err(|_| WireError::OutOfRange("the test's label"))
+    }
+
+    fn slug(text: &str) -> Result<Slug, WireError> {
+        Slug::new(text).map_err(|_| WireError::OutOfRange("the test's slug"))
+    }
+
+    fn update() -> Update {
+        Update {
+            sequence: u64::MAX,
+            received: u64::MAX,
+            paused: true,
+            spare: Some(-128),
+            goodbye: Some(Goodbye::Desync(Desync {
+                tick: Tick(u32::MAX),
+                ours: 1,
+                theirs: u64::MAX,
+            })),
+            offset: u64::MAX - MAX_CHUNK as u64,
+            chunk: vec![7; MAX_CHUNK],
+        }
+    }
+
+    /// One message of every kind, each as long as its kind gets.
+    fn samples() -> Result<Vec<Message>, WireError> {
+        let seat = |slot: usize| {
+            Ok::<_, WireError>(Seat {
+                slot: PlayerSlot::ALL[slot],
+                name: label(&"n".repeat(64))?,
+                loadout: slug(&"l".repeat(64))?,
+            })
+        };
+        let identity = Identity {
+            build: label("0.1.0+100")?,
+            rules: RulesDigest(5),
+        };
+        Ok(vec![
+            Message::Hello {
+                token: 9,
+                identity,
+                name: label("Ann")?,
+                loadout: slug("start")?,
+            },
+            Message::Refuse(Refusal::Build(label("0.2.0")?)),
+            Message::Refuse(Refusal::Rules),
+            Message::Refuse(Refusal::Loadout),
+            Message::Offer {
+                token: 3,
+                setup: MatchSetup {
+                    map: slug("canyon")?,
+                    map_digest: RulesDigest(1),
+                    seed: u64::MAX,
+                    host: seat(0)?,
+                    guest: seat(7)?,
+                },
+            },
+            Message::Update(update()),
+        ])
+    }
+
+    #[test]
+    fn every_message_survives_the_round_trip_and_fits() -> Result<(), WireError> {
+        for message in samples()? {
+            let datagram = message.encode(KEY);
+            assert!(datagram.len() <= MAX_DATAGRAM, "{}", datagram.len());
+            assert_eq!(Message::decode(&datagram, KEY)?, message);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn another_sessions_and_damaged_datagrams_are_dropped() -> Result<(), WireError> {
+        for message in samples()? {
+            let datagram = message.encode(KEY);
+            assert_eq!(Message::decode(&datagram, KEY + 1), Err(WireError::Tag));
+            for index in 0..datagram.len() {
+                let mut damaged = datagram.clone();
+                damaged[index] ^= 0x10;
+                assert_eq!(Message::decode(&damaged, KEY), Err(WireError::Tag));
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn both_players_cannot_sit_on_one_slot() -> Result<(), WireError> {
+        for message in samples()? {
+            if let Message::Offer { token, mut setup } = message {
+                setup.guest.slot = setup.host.slot;
+                let datagram = Message::Offer { token, setup }.encode(KEY);
+                let refused = Err(WireError::OutOfRange("the guest's slot"));
+                assert_eq!(Message::decode(&datagram, KEY), refused);
+            }
+        }
+        Ok(())
+    }
+
+    proptest! {
+        /// A peer who knows the token and writes nonsense: a valid tag around any body.
+        #[test]
+        fn a_tagged_body_of_any_bytes_never_panics(
+            kind in 0_u8..6,
+            body in proptest::collection::vec(any::<u8>(), 0..300),
+        ) {
+            let mut writer = start(kind);
+            writer.raw(&body);
+            let tag = xxh64(writer.as_bytes(), KEY);
+            writer.digest(tag);
+            let datagram = writer.into_bytes();
+            if let Ok(message) = Message::decode(&datagram, KEY) {
+                prop_assert_eq!(message.encode(KEY), datagram);
+            }
+        }
+    }
+}

@@ -1,0 +1,370 @@
+//! The session's rules without a simulation: handshake, pace, pauses, goodbyes and a bad peer.
+//!
+//! # Responsibility
+//! Drives two sessions over the simulated network with a digest of the commands in place of a
+//! world, so equal digests mean equal bundles, and long matches cost nothing.
+
+#[path = "support/network.rs"]
+mod network;
+
+use lockstep::{
+    CallError, EndReason, GuestConfig, Lockstep, Phase, Refusal, RulesDigest, Step, SubmitError,
+    Turn, Wait, MAX_COMMANDS_PER_TURN, MAX_COMMANDS_PER_WINDOW, MIN_DELAY, PAUSE_ALLOWANCE,
+    PROTOCOL_VERSION,
+};
+use network::{
+    guest_config, host_config, identity, label, offered, play_due, Pair, TestResult, Weather,
+};
+use proptest::prelude::*;
+use sim_types::{EntityId, PlayerCommand, PlayerId, SimScalar, SimVec2, UnitOrder};
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::time::Duration;
+
+const SECOND: Duration = Duration::from_secs(1);
+
+/// A stand-in for a world: a running digest of its input.
+#[derive(Default)]
+struct Ledger {
+    ticks: u32,
+    digest: u64,
+    commands: usize,
+    /// Tick at which each local command took effect.
+    local: Vec<u32>,
+}
+
+impl Ledger {
+    fn take(&mut self, turn: &Turn) -> u64 {
+        let mut hasher = DefaultHasher::new();
+        self.digest.hash(&mut hasher);
+        turn.bundle.tick.hash(&mut hasher);
+        turn.bundle.commands.hash(&mut hasher);
+        self.digest = hasher.finish();
+        self.ticks += 1;
+        self.commands += turn.bundle.commands.len();
+        self.local
+            .extend(turn.local.clone().map(|_| turn.bundle.tick.0));
+        self.digest
+    }
+}
+
+fn walk(side: usize, unit: u32) -> PlayerCommand {
+    let target = SimVec2::new(SimScalar::from_i32(3), SimScalar::from_i32(-4));
+    PlayerCommand {
+        player_id: PlayerId(u8::from(side == 1)),
+        entities: vec![EntityId(unit), EntityId(unit + 1)],
+        order: UnitOrder::Move { target },
+        queue: false,
+    }
+}
+
+fn pair(weather: Weather) -> Result<Pair, network::AnyError> {
+    Pair::new(host_config(["a", "b"], 5)?, guest_config("b")?, weather)
+}
+
+/// Plays `duration` with one command of each side every third tick.
+fn play(pair: &mut Pair, ledgers: &mut [Ledger; 2], duration: Duration) -> TestResult {
+    pair.run(duration, |side, session| {
+        if offered(session).is_some() {
+            session.begin(0)?;
+        }
+        play_due(session, |session, turn| {
+            if turn.bundle.tick.0.is_multiple_of(3) {
+                session.submit(walk(side, turn.bundle.tick.0))?;
+            }
+            Ok(ledgers[side].take(&turn))
+        })
+    })
+}
+
+fn end(session: &Lockstep) -> Option<&EndReason> {
+    match session.phase() {
+        Phase::Ended(reason) => Some(reason),
+        _ => None,
+    }
+}
+
+#[test]
+fn a_match_over_a_poor_network_runs_at_full_speed() -> TestResult {
+    let mut pair = pair(Weather::ROUGH)?;
+    let mut ledgers = <[Ledger; 2]>::default();
+    // The first seconds find the delay.
+    play(&mut pair, &mut ledgers, 10 * SECOND)?;
+    let found = ledgers[0].ticks;
+    play(&mut pair, &mut ledgers, 60 * SECOND)?;
+    let ran = ledgers[0].ticks - found;
+    assert!((1_440..=1_510).contains(&ran), "{ran} ticks in a minute");
+    assert_eq!(pair.sides.each_ref().map(end), [None, None]);
+    assert!(ledgers[1].commands > 1_000);
+    assert!(
+        pair.sides[0].dropped() > 0,
+        "damaged datagrams were counted"
+    );
+    // Both directions together, headers of the network not counted.
+    let rate = pair.network.sent.0 / 70;
+    assert!(rate < 12_000, "{rate} bytes a second");
+    Ok(())
+}
+
+#[test]
+fn on_a_good_network_the_delay_shrinks_to_its_least() -> TestResult {
+    let mut pair = pair(Weather::CLEAR)?;
+    let mut ledgers = <[Ledger; 2]>::default();
+    play(&mut pair, &mut ledgers, 90 * SECOND)?;
+    let delays = pair.sides.each_ref().map(Lockstep::input_delay);
+    assert!(
+        delays.iter().flatten().all(|&delay| delay <= MIN_DELAY + 1),
+        "{delays:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_burst_of_commands_is_spread_and_none_is_lost() -> TestResult {
+    let mut pair = pair(Weather::CLEAR)?;
+    let mut ledgers = <[Ledger; 2]>::default();
+    let mut given = false;
+    pair.run(10 * SECOND, |side, session| {
+        if offered(session).is_some() {
+            session.begin(0)?;
+        }
+        if side == 0 && !given && matches!(session.phase(), Phase::Playing(_)) {
+            for unit in 0..250 {
+                session.submit(walk(side, unit))?;
+            }
+            given = true;
+        }
+        play_due(session, |_, turn| Ok(ledgers[side].take(&turn)))
+    })?;
+    let ticks = &ledgers[0].local;
+    assert_eq!(ticks.len(), 250);
+    assert!(ticks.is_sorted());
+    let most = ticks.chunk_by(|a, b| a == b).map(<[u32]>::len).max();
+    assert_eq!(most, Some(MAX_COMMANDS_PER_TURN));
+    let window = ticks.iter().filter(|&&tick| tick < ticks[0] + 25).count();
+    assert_eq!(window, MAX_COMMANDS_PER_WINDOW);
+    assert_eq!(pair.sides.each_ref().map(end), [None, None]);
+    Ok(())
+}
+
+#[test]
+fn a_short_outage_is_waited_out_and_a_long_one_ends_the_match() -> TestResult {
+    let mut pair = pair(Weather::ROUGH)?;
+    let mut ledgers = <[Ledger; 2]>::default();
+    play(&mut pair, &mut ledgers, 5 * SECOND)?;
+    pair.network.weather.cut = true;
+    play(&mut pair, &mut ledgers, 10 * SECOND)?;
+    let stopped = ledgers[0].ticks;
+    let step = pair.sides[0].next_tick();
+    assert!(
+        matches!(step, Step::Wait(Wait::Peer(waited)) if waited > 8 * SECOND),
+        "{step:?}"
+    );
+    pair.network.weather.cut = false;
+    play(&mut pair, &mut ledgers, 10 * SECOND)?;
+    assert!(ledgers[0].ticks > stopped + 200);
+    pair.network.weather.cut = true;
+    // The limit is 30 seconds.
+    play(&mut pair, &mut ledgers, 28 * SECOND)?;
+    assert_eq!(pair.sides.each_ref().map(end), [None, None]);
+    play(&mut pair, &mut ledgers, 4 * SECOND)?;
+    let lost = Some(&EndReason::TimedOut);
+    assert_eq!(pair.sides.each_ref().map(end), [lost, lost]);
+    Ok(())
+}
+
+#[test]
+fn a_pause_stops_both_and_its_time_is_limited() -> TestResult {
+    let mut pair = pair(Weather::ROUGH)?;
+    let mut ledgers = <[Ledger; 2]>::default();
+    play(&mut pair, &mut ledgers, 5 * SECOND)?;
+    pair.sides[0].set_paused(true)?;
+    play(&mut pair, &mut ledgers, SECOND)?;
+    let stopped = ledgers.each_ref().map(|ledger| ledger.ticks);
+    play(&mut pair, &mut ledgers, 60 * SECOND)?;
+    assert_eq!(ledgers.each_ref().map(|ledger| ledger.ticks), stopped);
+    let (by_us, by_peer) = (false, true);
+    let paused = Step::Wait(Wait::Paused { by_us, by_peer });
+    assert_eq!(pair.sides[1].next_tick(), paused);
+
+    pair.sides[0].set_paused(false)?;
+    play(&mut pair, &mut ledgers, 5 * SECOND)?;
+    assert!(ledgers[1].ticks > stopped[1] + 90);
+
+    // A pause nobody ends ends by itself.
+    pair.sides[0].set_paused(true)?;
+    let resumed = ledgers[1].ticks;
+    play(&mut pair, &mut ledgers, PAUSE_ALLOWANCE)?;
+    assert!(ledgers[1].ticks > resumed + 1_000);
+    assert_eq!(pair.sides[0].set_paused(true), Err(CallError::CannotPause));
+    assert_eq!(pair.sides.each_ref().map(end), [None, None]);
+    Ok(())
+}
+
+#[test]
+fn the_other_side_hears_that_a_player_left() -> TestResult {
+    let mut pair = pair(Weather::ROUGH)?;
+    let mut ledgers = <[Ledger; 2]>::default();
+    play(&mut pair, &mut ledgers, 5 * SECOND)?;
+    // The guest leaves right after a tick of its own, which the host has not reached.
+    let last = ledgers[1].ticks;
+    pair.sides[1].leave();
+    play(&mut pair, &mut ledgers, SECOND)?;
+    assert!(ledgers[0].ticks >= last, "{} of {last}", ledgers[0].ticks);
+    let ends = [Some(&EndReason::PeerLeft), Some(&EndReason::Left)];
+    assert_eq!(pair.sides.each_ref().map(end), ends);
+    assert_eq!(
+        pair.sides[0].submit(walk(0, 1)),
+        Err(SubmitError::NotPlaying)
+    );
+    Ok(())
+}
+
+#[test]
+fn two_sides_that_both_ended_fall_silent() -> TestResult {
+    let mut pair = pair(Weather::ROUGH)?;
+    let differ = |pair: &mut Pair| {
+        pair.run(5 * SECOND, |side, session| {
+            if offered(session).is_some() {
+                session.begin(side as u64)?;
+            }
+            Ok(())
+        })
+    };
+    differ(&mut pair)?;
+    for side in &pair.sides {
+        assert!(matches!(end(side), Some(EndReason::Desync(_))), "{side:?}");
+    }
+    let sent = pair.network.sent;
+    differ(&mut pair)?;
+    assert_eq!(pair.network.sent, sent);
+    Ok(())
+}
+
+#[test]
+fn a_host_that_leaves_while_the_guest_loads_is_noticed() -> TestResult {
+    let mut pair = pair(Weather::CLEAR)?;
+    pair.run(SECOND, |_, _| Ok(()))?;
+    assert!(offered(&pair.sides[1]).is_some());
+    pair.sides[0].leave();
+    pair.run(SECOND, |_, _| Ok(()))?;
+    assert_eq!(end(&pair.sides[1]), Some(&EndReason::PeerLeft));
+    Ok(())
+}
+
+#[test]
+fn a_match_that_cannot_be_built_is_declined() -> TestResult {
+    let mut pair = pair(Weather::CLEAR)?;
+    pair.run(SECOND, |side, session| {
+        if side == 1 && offered(session).is_some() {
+            session.decline();
+        }
+        Ok(())
+    })?;
+    let ends = [
+        Some(&EndReason::PeerUnplayable),
+        Some(&EndReason::Unplayable),
+    ];
+    assert_eq!(pair.sides.each_ref().map(end), ends);
+    Ok(())
+}
+
+#[test]
+fn a_guest_that_does_not_fit_is_told_why_and_the_host_keeps_waiting() -> TestResult {
+    let mut other_build = guest_config("b")?;
+    other_build.identity.build = label("older")?;
+    let mut other_rules = guest_config("b")?;
+    other_rules.identity.rules = RulesDigest(99);
+    let cases: [(GuestConfig, Refusal); 3] = [
+        (other_build, Refusal::Build(identity()?.build)),
+        (other_rules, Refusal::Rules),
+        (guest_config("unknown")?, Refusal::Loadout),
+    ];
+    for (guest, refusal) in cases {
+        let mut pair = Pair::new(host_config(["a", "b"], 5)?, guest, Weather::ROUGH)?;
+        pair.run(3 * SECOND, |_, _| Ok(()))?;
+        assert_eq!(pair.sides[0].phase(), Phase::Waiting);
+        assert_eq!(pair.sides[0].last_refusal(), Some(&refusal));
+        assert_eq!(end(&pair.sides[1]), Some(&EndReason::Refused(refusal)));
+    }
+    Ok(())
+}
+
+#[test]
+fn two_versions_of_the_protocol_tell_each_other_apart() -> TestResult {
+    let mut host = Lockstep::host(host_config(["a", "b"], 5)?, 1)?;
+    let mut guest = Lockstep::join(guest_config("b")?, 2);
+    let mut hello = guest.outgoing().ok_or("a guest asks at once")?;
+    // The version follows the two bytes that name the game.
+    hello[2] ^= 0x40;
+    host.receive(&hello);
+    let mut answer = host.outgoing().ok_or("the host answers any version")?;
+    assert_eq!(host.phase(), Phase::Waiting);
+    let refusal = Refusal::Build(identity()?.build);
+    assert_eq!(host.last_refusal(), Some(&refusal), "the host reads it too");
+    guest.receive(&answer);
+    assert_eq!(guest.phase(), Phase::Joining, "our own version is no news");
+    answer[2] ^= 0x40;
+    guest.receive(&answer);
+    let theirs = PROTOCOL_VERSION ^ 0x40;
+    assert_eq!(end(&guest), Some(&EndReason::Version(theirs)));
+    Ok(())
+}
+
+#[test]
+fn calls_out_of_turn_are_refused() -> TestResult {
+    let mut shared = host_config(["a", "b"], 5)?;
+    shared.guest_slot = shared.seat.slot;
+    assert!(matches!(
+        Lockstep::host(shared, 1),
+        Err(CallError::SharedSlot(_))
+    ));
+    let mut pair = pair(Weather::CLEAR)?;
+    assert_eq!(pair.sides[0].begin(0), Err(CallError::NothingToBegin));
+    assert_eq!(pair.sides[0].next_tick(), Step::Wait(Wait::NoMatch));
+    let mut ledgers = <[Ledger; 2]>::default();
+    play(&mut pair, &mut ledgers, SECOND)?;
+    assert_eq!(pair.sides[0].begin(0), Err(CallError::NothingToBegin));
+    assert_eq!(
+        pair.sides[0].finish_tick(0),
+        Err(CallError::NothingToFinish)
+    );
+    let foreign = Err(SubmitError::NotLocal(PlayerId(1)));
+    assert_eq!(pair.sides[0].submit(walk(1, 1)), foreign);
+    Ok(())
+}
+
+#[test]
+fn a_guest_without_a_host_gives_up() -> TestResult {
+    let mut pair = pair(Weather::CLEAR)?;
+    pair.network.weather.cut = true;
+    pair.run(16 * SECOND, |_, _| Ok(()))?;
+    assert_eq!(end(&pair.sides[1]), Some(&EndReason::NoAnswer));
+    assert_eq!(pair.sides[0].phase(), Phase::Waiting);
+    Ok(())
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(64))]
+
+    /// A stranger, or a broken router: bytes without the session's token change nothing.
+    #[test]
+    fn bytes_from_a_stranger_change_nothing(
+        noise in proptest::collection::vec(proptest::collection::vec(any::<u8>(), 0..1_300), 1..40),
+    ) {
+        let mut pair = pair(Weather::CLEAR).map_err(|e| TestCaseError::fail(e.to_string()))?;
+        let mut ledgers = <[Ledger; 2]>::default();
+        for datagram in &noise {
+            pair.sides[0].receive(datagram);
+            pair.sides[1].receive(datagram);
+        }
+        play(&mut pair, &mut ledgers, SECOND).map_err(|e| TestCaseError::fail(e.to_string()))?;
+        for datagram in &noise {
+            pair.sides[0].receive(datagram);
+            pair.sides[1].receive(datagram);
+        }
+        play(&mut pair, &mut ledgers, SECOND).map_err(|e| TestCaseError::fail(e.to_string()))?;
+        prop_assert!(ledgers[0].ticks > 40);
+        prop_assert_eq!(pair.sides.each_ref().map(end), [None, None]);
+        prop_assert_eq!(pair.sides[0].dropped(), 2 * noise.len() as u64);
+    }
+}

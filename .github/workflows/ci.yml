@@ -404,6 +404,10 @@ jobs:
           cargo test -p sim_types -p sim_map -p sim_core --locked --
           --skip effect_engine_allocates_nothing_in_steady_state
 
+      # Two players meet on different systems, and each system reports socket errors its own way.
+      - name: Test the network protocol (debug profile)
+        run: cargo test -p lockstep --locked
+
       - name: Replay golden fixture (release profile)
         run: cargo test -p sim_core --test golden_replay_tests --locked --release
 

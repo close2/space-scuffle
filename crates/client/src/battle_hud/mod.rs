@@ -176,6 +176,10 @@ pub struct HudGeometry {
     pub menu_surrender_confirm: Option<egui::Rect>,
     /// The button that takes the match menu's question back.
     pub menu_surrender_back: Option<egui::Rect>,
+    /// The button that answers the match menu's question about leaving with yes.
+    pub menu_leave_confirm: Option<egui::Rect>,
+    /// The button that takes the match menu's question about leaving back.
+    pub menu_leave_back: Option<egui::Rect>,
     /// The button of the failure banner that returns to the setup screen.
     pub failure_setup: Option<egui::Rect>,
 }

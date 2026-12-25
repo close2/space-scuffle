@@ -2,9 +2,10 @@
 //!
 //! # Responsibility
 //! [`skirmish_setup_screen`] covers the window with the faction, strength, map and start controls
-//! while the screen is open. [`match_menu_system`] draws the small window the resource bar's `Menu` button
-//! opens: which match this is, its seed, the way back to the setup screen, and the surrender, which
-//! it asks about once more. Both draw and record what was pressed on [`SkirmishSetup`]; the systems
+//! while the screen is open, or those of a network match ([`network`](super::network)).
+//! [`match_menu_system`] draws the small window the resource bar's `Menu` button
+//! opens: which match this is, its seed, the way back to the setup screen, and the surrender. It
+//! asks once more about a surrender and about leaving a network match, which gives it away. Both draw and record what was pressed on [`SkirmishSetup`]; the systems
 //! of [`skirmish`](super) act on it. Only a confirmed surrender goes straight to the session's
 //! command queue.
 //!
@@ -26,7 +27,12 @@ use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts};
 
 use super::content::{FactionChoice, LevelChoice, SkirmishContent};
-use super::{SetupPhase, SkirmishSetup};
+use super::network::draw::{
+    draw_guest_fields, draw_host_fields, draw_panes, draw_sign, NetGeometry,
+};
+use super::network::view::NetButton;
+use super::network::{NetScreens, Pane};
+use super::{MenuQuestion, SetupPhase, SkirmishSetup};
 use crate::battle_hud::model::HudModel;
 use crate::battle_hud::panels::visible;
 use crate::battle_hud::result::ResultScreen;
@@ -86,7 +92,7 @@ pub struct SetupGeometry {
     pub problems: Option<egui::Rect>,
     /// The reason the last start failed.
     pub failure: Option<egui::Rect>,
-    /// The button that starts the match.
+    /// The button that starts the match, or hosts or joins one.
     pub start: Option<egui::Rect>,
     /// The button that leaves the game.
     pub exit: Option<egui::Rect>,
@@ -97,8 +103,11 @@ pub(super) fn skirmish_setup_screen(
     mut contexts: EguiContexts<'_, '_>,
     mut setup: ResMut<'_, SkirmishSetup>,
     mut geometry: ResMut<'_, SetupGeometry>,
+    mut net: ResMut<'_, NetScreens>,
+    mut net_geometry: ResMut<'_, NetGeometry>,
     mut exit: EventWriter<'_, AppExit>,
 ) {
+    *net_geometry = NetGeometry::default();
     // The loading screen replaces this one until the match is there.
     if !setup.covers_window() || setup.phase == SetupPhase::Starting {
         if geometry.start.is_some() {
@@ -127,9 +136,29 @@ pub(super) fn skirmish_setup_screen(
                     }
                     ui.heading("Space Scuffle — Skirmish");
                     ui.add_space(16.0);
-                    draw_choices(ui, &mut setup, &mut geometry);
+                    if let Some(sign) = net.lobby_sign(&setup.content) {
+                        egui::Frame::group(ui.style()).show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            ui.set_min_height(COLUMN_HEIGHT);
+                            match draw_sign(ui, &sign, true, &mut net_geometry) {
+                                Some(NetButton::Accept) => net.accept(),
+                                Some(NetButton::Decline) => net.decline(),
+                                Some(_) => net.leave(),
+                                None => {}
+                            }
+                        });
+                    } else {
+                        let pane = net.pane;
+                        draw_panes(ui, &mut net.pane, &mut net_geometry);
+                        if net.pane != pane {
+                            // What was wrong with one kind of match says nothing about another.
+                            setup.failure = None;
+                        }
+                        ui.add_space(8.0);
+                        draw_choices(ui, &mut setup, &mut net, &mut geometry, &mut net_geometry);
+                    }
                     ui.add_space(20.0);
-                    draw_buttons(ui, &mut setup, &mut geometry, &mut exit);
+                    draw_buttons(ui, &mut setup, &mut net, &mut geometry, &mut exit);
                     ui.add_space(12.0);
                     draw_messages(ui, &setup, &mut geometry);
                     draw_controls(ui);
@@ -138,10 +167,12 @@ pub(super) fn skirmish_setup_screen(
     });
 }
 
-/// Draws `Exit` and `Start` at the two ends of one row, so neither is pressed for the other.
+/// Draws `Exit` and `Start`, or `Host` or `Join`, at the two ends of one row, so neither is
+/// pressed for the other. While a session is being arranged only `Exit` is there.
 fn draw_buttons(
     ui: &mut egui::Ui,
     setup: &mut SkirmishSetup,
+    net: &mut NetScreens,
     geometry: &mut SetupGeometry,
     exit: &mut EventWriter<'_, AppExit>,
 ) {
@@ -151,13 +182,30 @@ fn draw_buttons(
         if leave.clicked() {
             exit.send(AppExit::Success);
         }
+        if net.is_on() {
+            return;
+        }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let ready = setup.choices.match_up(&setup.content).is_some();
-            let start = ui.add_enabled(ready, egui::Button::new("Start").min_size(START_SIZE));
+            // `Host` and `Join` say what is missing when they are pressed.
+            let (word, ready) = match net.pane {
+                Pane::Computer => ("Start", setup.choices.match_up(&setup.content).is_some()),
+                Pane::Host => ("Host", true),
+                Pane::Join => ("Join", true),
+            };
+            let start = ui.add_enabled(ready, egui::Button::new(word).min_size(START_SIZE));
             geometry.start = visible(&start, ui.clip_rect());
-            if start.clicked() {
-                setup.request_start();
+            if !start.clicked() {
+                return;
             }
+            let asked = match net.pane {
+                Pane::Computer => {
+                    setup.request_start();
+                    return;
+                }
+                Pane::Host => net.host(&setup.choices, &setup.content),
+                Pane::Join => net.join(&setup.choices),
+            };
+            setup.failure = asked.err().map(|error| error.to_string());
         });
     });
 }
@@ -196,8 +244,15 @@ fn draw_control_rows(ui: &mut egui::Ui, id: &str, controls: &[(&str, &str)]) {
         });
 }
 
-/// Draws the three lists side by side: the player, the computer and the map.
-fn draw_choices(ui: &mut egui::Ui, setup: &mut SkirmishSetup, geometry: &mut SetupGeometry) {
+/// Draws three columns side by side: the player, whom they play and the map, which the host of a
+/// match picks for both.
+fn draw_choices(
+    ui: &mut egui::Ui,
+    setup: &mut SkirmishSetup,
+    net: &mut NetScreens,
+    geometry: &mut SetupGeometry,
+    net_geometry: &mut NetGeometry,
+) {
     let SkirmishSetup {
         content, choices, ..
     } = setup;
@@ -214,19 +269,31 @@ fn draw_choices(ui: &mut egui::Ui, setup: &mut SkirmishSetup, geometry: &mut Set
                 &mut geometry.own,
             );
         });
-        draw_column(opponent, "Computer opponent", |ui| {
-            draw_factions(
-                ui,
-                "opponent_faction",
-                content,
-                &mut choices.opponent,
-                &mut geometry.opponent,
-            );
-            ui.add_space(12.0);
-            draw_levels(ui, content, &mut choices.level, geometry);
-        });
+        match net.pane {
+            Pane::Computer => draw_column(opponent, "Computer opponent", |ui| {
+                draw_factions(
+                    ui,
+                    "opponent_faction",
+                    content,
+                    &mut choices.opponent,
+                    &mut geometry.opponent,
+                );
+                ui.add_space(12.0);
+                draw_levels(ui, content, &mut choices.level, geometry);
+            }),
+            Pane::Host => draw_column(opponent, "You host", |ui| {
+                draw_host_fields(ui, &mut net.entry, net_geometry);
+            }),
+            Pane::Join => draw_column(opponent, "You join", |ui| {
+                draw_guest_fields(ui, &mut net.entry, net_geometry);
+            }),
+        }
         draw_column(maps, "Map", |ui| {
-            draw_maps(ui, content, &mut choices.map, &mut geometry.maps);
+            if net.pane == Pane::Join {
+                ui.label("The host picks the map. You see it before you accept the match.");
+            } else {
+                draw_maps(ui, content, &mut choices.map, &mut geometry.maps);
+            }
         });
     });
 }
@@ -343,6 +410,7 @@ fn draw_messages(ui: &mut egui::Ui, setup: &SkirmishSetup, geometry: &mut SetupG
     if let Some(failure) = &setup.failure {
         let line = ui.colored_label(egui::Color32::LIGHT_RED, failure);
         geometry.failure = visible(&line, ui.clip_rect());
+        ui.add_space(8.0);
     }
     if setup.content.problems.is_empty() {
         return;
@@ -391,7 +459,9 @@ pub(super) fn close_match_menu(
 /// window offers the same way back.
 ///
 /// A confirmed surrender is one command of the viewer in the queue every order goes through, and
-/// takes effect on the next tick. A paused match has none, so the surrender also ends the pause.
+/// takes effect on the next tick a command given now can reach. A paused match has none, so the
+/// surrender also ends the pause. In a network match it ends only this player's pause; while the
+/// other one's holds, the surrender waits for it and the sign over the match says so.
 #[expect(
     clippy::needless_pass_by_value,
     reason = "Bevy passes system parameters by value"
@@ -408,11 +478,12 @@ pub(super) fn match_menu_system(
     model: Res<'_, HudModel>,
     mut session: ResMut<'_, BattleSession>,
     mut lab: ResMut<'_, LabState>,
+    mut net: ResMut<'_, NetScreens>,
     mut look: ResMut<'_, BubbleLook>,
 ) {
     if !setup.menu_open {
         // The resource bar's button closes the menu without `SkirmishSetup::close_menu`.
-        if setup.surrender_asked {
+        if setup.asked.is_some() {
             setup.close_menu();
         }
         return;
@@ -428,7 +499,11 @@ pub(super) fn match_menu_system(
         let world = session.world();
         world.is_some_and(|world| session.commands.can_surrender(world, viewer))
     });
-    setup.surrender_asked &= surrendering.is_some();
+    let leaving_loses = net.leaving_loses();
+    setup.asked = setup.asked.filter(|asked| match asked {
+        MenuQuestion::Surrender => surrendering.is_some(),
+        MenuQuestion::Leave => leaving_loses,
+    });
     let mut confirmed = false;
     let window = egui::Window::new("match_menu")
         .title_bar(false)
@@ -444,10 +519,20 @@ pub(super) fn match_menu_system(
                 if !setup.match_line.is_empty() {
                     ui.label(&setup.match_line);
                 }
-                if setup.surrender_asked {
-                    confirmed = draw_surrender_question(ui, &mut setup, &mut geometry);
-                } else {
-                    draw_menu_buttons(ui, surrendering.is_some(), &mut setup, &mut geometry);
+                match setup.asked {
+                    Some(MenuQuestion::Surrender) => {
+                        confirmed = draw_surrender_question(ui, &mut setup, &mut geometry);
+                    }
+                    Some(MenuQuestion::Leave) => {
+                        draw_leave_question(ui, &mut setup, &mut geometry);
+                    }
+                    None => {
+                        let offers = MenuOffers {
+                            surrender: surrendering.is_some(),
+                            leaving_loses,
+                        };
+                        draw_menu_buttons(ui, offers, &mut setup, &mut geometry);
+                    }
                 }
                 // Drawn beside the question too, so that the window keeps its size and no button
                 // moves under the pointer.
@@ -473,29 +558,48 @@ pub(super) fn match_menu_system(
             .ok_or(SubmissionError::NotReady)
             .and_then(|world| queue.submit_surrender(world, viewer));
         match submitted {
+            // The session alone pauses a network match, and ends no pause but our own.
+            Ok(_) if net.is_on() => {
+                if net.paused_by_us() {
+                    net.set_paused(false);
+                }
+            }
             Ok(_) => lab.battle_paused = false,
             Err(error) => queue.reject(&error),
         }
     }
 }
 
-/// Draws what the match menu offers, with the surrender only if `can_surrender`.
+/// What the running match lets its menu offer.
+#[derive(Debug, Clone, Copy)]
+struct MenuOffers {
+    /// Whether the player can surrender.
+    surrender: bool,
+    /// Whether leaving gives the match away, so that it is asked about.
+    leaving_loses: bool,
+}
+
+/// Draws what the match menu offers.
 fn draw_menu_buttons(
     ui: &mut egui::Ui,
-    can_surrender: bool,
+    offers: MenuOffers,
     setup: &mut SkirmishSetup,
     geometry: &mut HudGeometry,
 ) {
     let leave = ui.button("Leave for match setup");
     geometry.menu_setup = visible(&leave, ui.clip_rect());
     if leave.clicked() {
-        setup.request_open();
+        if offers.leaving_loses {
+            setup.asked = Some(MenuQuestion::Leave);
+        } else {
+            setup.request_open();
+        }
     }
-    if can_surrender {
+    if offers.surrender {
         let surrender = ui.button("Surrender");
         geometry.menu_surrender = visible(&surrender, ui.clip_rect());
         if surrender.clicked() {
-            setup.surrender_asked = true;
+            setup.asked = Some(MenuQuestion::Surrender);
         }
     }
     let back = ui.button("Keep playing");
@@ -540,9 +644,33 @@ fn draw_surrender_question(
     let back = ui.button("Back");
     geometry.menu_surrender_back = visible(&back, ui.clip_rect());
     if back.clicked() {
-        setup.surrender_asked = false;
+        setup.asked = None;
     }
     let confirm = ui.button("Yes, surrender");
     geometry.menu_surrender_confirm = visible(&confirm, ui.clip_rect());
     confirm.clicked()
+}
+
+/// Draws the question whether to leave a network match, in place of the menu's buttons.
+///
+/// `Back` stands where `Leave for match setup` stood, so a double click gives nothing up. The
+/// `Leave` of a sign over the match asks here too and may stand where the yes then does, so the
+/// second press of a double click answers nothing.
+fn draw_leave_question(ui: &mut egui::Ui, setup: &mut SkirmishSetup, geometry: &mut HudGeometry) {
+    let back = ui.button("Back");
+    geometry.menu_leave_back = visible(&back, ui.clip_rect());
+    if back.clicked() {
+        setup.asked = None;
+    }
+    ui.label("Leave this match? You will lose it.");
+    let confirm = ui.button("Yes, leave");
+    geometry.menu_leave_confirm = visible(&confirm, ui.clip_rect());
+    let again = ui.input(|input| {
+        let pointer = &input.pointer;
+        pointer.button_double_clicked(egui::PointerButton::Primary)
+            || pointer.button_triple_clicked(egui::PointerButton::Primary)
+    });
+    if confirm.clicked() && !again {
+        setup.request_open();
+    }
 }

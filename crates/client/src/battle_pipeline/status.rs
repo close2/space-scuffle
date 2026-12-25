@@ -74,6 +74,7 @@ pub(super) fn submission_reason(error: &SubmissionError) -> &'static str {
         SubmissionError::NoCastTarget => "there is no unit there to cast on",
         SubmissionError::NoCastStructure => "there is no building there to cast on",
         SubmissionError::CastRefused => "no selected unit can cast that there",
+        SubmissionError::Undeliverable(_) => "it could not be sent to the other player",
         SubmissionError::AlreadyWhole => "already at full health",
         SubmissionError::CastEnergy => "not enough energy",
         SubmissionError::CastNotOwn => "that works on your own units and buildings only",
