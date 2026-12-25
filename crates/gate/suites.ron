@@ -455,7 +455,8 @@ SuiteCatalog(
             // C16 and C24 read ci.yml and showcase.yml. No local test runs a workflow: the push's
             // CI run does, and a broken one is fixed forward or reverted within the hour (§4.3).
             name: "CI workflows",
-            paths: [".github/workflows/**"],
+            // `tools/ci/` holds the scripts only workflows run.
+            paths: [".github/workflows/**", "tools/ci/**"],
             targets: ["workspace_checks/@fast"],
         ),
         (

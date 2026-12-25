@@ -48,23 +48,23 @@ struct TerrainParams {
 
 @group(2) @binding(100) var<uniform> params: TerrainParams;
 @group(2) @binding(101) var albedo_array: texture_2d_array<f32>;
-@group(2) @binding(102) var albedo_sampler: sampler;
+// Metal, and so every Mac, takes 16 samplers a stage, of which Bevy's view and standard material have
+// 12: textures that are sampled alike share one. This one is the ground's, for the bindings 101,
+// 103, 105, 116 and 117.
+@group(2) @binding(102) var ground_sampler: sampler;
 @group(2) @binding(103) var normal_array: texture_2d_array<f32>;
-@group(2) @binding(104) var normal_sampler: sampler;
 @group(2) @binding(105) var orm_array: texture_2d_array<f32>;
-@group(2) @binding(106) var orm_sampler: sampler;
 @group(2) @binding(107) var splat_texture: texture_2d<f32>;
-@group(2) @binding(108) var splat_sampler: sampler;
+// The sampler of the textures with one texel a cell: bindings 107, 111 and 114.
+@group(2) @binding(108) var field_sampler: sampler;
 @group(2) @binding(109) var overlay_texture: texture_2d<f32>;
 @group(2) @binding(110) var<uniform> fog_look: FogOfWarLook;
 @group(2) @binding(111) var fog_field: texture_2d<f32>;
-@group(2) @binding(112) var fog_field_sampler: sampler;
 // Creep's looks, one per coverage layer (plan docs/plans/2026-12-16-per-faction-creep.md D-5).
 @group(2) @binding(113) var<storage, read> creep_looks: array<CreepLook>;
 @group(2) @binding(114) var creep_coverage: texture_2d_array<f32>;
-@group(2) @binding(115) var creep_coverage_sampler: sampler;
 // D-3: the macro colour map (linear Rgba8Unorm, channels centred on 0.5), sampled with the
-// albedo sampler. D-4: the detail normal map, sampled with the normal sampler.
+// ground sampler. D-4: the detail normal map, sampled with it too.
 @group(2) @binding(116) var macro_texture: texture_2d<f32>;
 @group(2) @binding(117) var detail_texture: texture_2d<f32>;
 // D-7: terrain decals. Per map cell, the decals that reach it (decal index + 1, 0 = none, in
@@ -231,9 +231,9 @@ struct HexSample {
 // One plain tap of all three maps at `uv` with the gradients `ddx`, `ddy`.
 fn plain_sample(layer: i32, uv: vec2<f32>, ddx: vec2<f32>, ddy: vec2<f32>) -> HexSample {
     var result: HexSample;
-    result.albedo = textureSampleGrad(albedo_array, albedo_sampler, uv, layer, ddx, ddy);
-    result.normal_ts = normalize(textureSampleGrad(normal_array, normal_sampler, uv, layer, ddx, ddy).rgb * 2.0 - 1.0);
-    result.orm = textureSampleGrad(orm_array, orm_sampler, uv, layer, ddx, ddy).rgb;
+    result.albedo = textureSampleGrad(albedo_array, ground_sampler, uv, layer, ddx, ddy);
+    result.normal_ts = normalize(textureSampleGrad(normal_array, ground_sampler, uv, layer, ddx, ddy).rgb * 2.0 - 1.0);
+    result.orm = textureSampleGrad(orm_array, ground_sampler, uv, layer, ddx, ddy).rgb;
     return result;
 }
 
@@ -305,10 +305,10 @@ fn hex_vertex_sample(
     let ddx_r = vec2<f32>(c * ddx.x - s * ddx.y, s * ddx.x + c * ddx.y);
     let ddy_r = vec2<f32>(c * ddy.x - s * ddy.y, s * ddy.x + c * ddy.y);
     var result: HexSample;
-    result.albedo = textureSampleGrad(albedo_array, albedo_sampler, uv_r, layer, ddx_r, ddy_r);
-    let n_raw = textureSampleGrad(normal_array, normal_sampler, uv_r, layer, ddx_r, ddy_r).rgb * 2.0 - 1.0;
+    result.albedo = textureSampleGrad(albedo_array, ground_sampler, uv_r, layer, ddx_r, ddy_r);
+    let n_raw = textureSampleGrad(normal_array, ground_sampler, uv_r, layer, ddx_r, ddy_r).rgb * 2.0 - 1.0;
     result.normal_ts = vec3<f32>(c * n_raw.x + s * n_raw.y, -s * n_raw.x + c * n_raw.y, n_raw.z);
-    result.orm = textureSampleGrad(orm_array, orm_sampler, uv_r, layer, ddx_r, ddy_r).rgb;
+    result.orm = textureSampleGrad(orm_array, ground_sampler, uv_r, layer, ddx_r, ddy_r).rgb;
     return result;
 }
 
@@ -366,7 +366,7 @@ fn hex_vertex_albedo(
     let uv_r = vec2<f32>(c * uv.x - s * uv.y, s * uv.x + c * uv.y) + h;
     let ddx_r = vec2<f32>(c * ddx.x - s * ddx.y, s * ddx.x + c * ddx.y);
     let ddy_r = vec2<f32>(c * ddy.x - s * ddy.y, s * ddy.x + c * ddy.y);
-    return textureSampleGrad(albedo_array, albedo_sampler, uv_r, layer, ddx_r, ddy_r).rgb;
+    return textureSampleGrad(albedo_array, ground_sampler, uv_r, layer, ddx_r, ddy_r).rgb;
 }
 
 // D-3: how much of the far tap a natural layer's albedo takes, from the footprint (base texture
@@ -674,7 +674,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     ) - 0.5) * 0.6;
 
     let splat_uv = (wp.xz + warp) / params.map_size;
-    let splat_raw = textureSample(splat_texture, splat_sampler, splat_uv);
+    let splat_raw = textureSample(splat_texture, field_sampler, splat_uv);
 
     // Gradients for every texture tap, taken here in uniform control flow so the taps below may
     // sit in branches (they use textureSampleGrad).
@@ -726,7 +726,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         + w_ground.y * select(0.0, params.detail_strength[two.kinds.y], live.y);
     let detail_amount = detail_share * (1.0 - smoothstep(DETAIL_FADE_START, DETAIL_FADE_END, footprint));
     if (detail_amount > 0.0) {
-        let raw = textureSampleGrad(detail_texture, normal_sampler, uv_detail, ddx_detail, ddy_detail).rgb;
+        let raw = textureSampleGrad(detail_texture, ground_sampler, uv_detail, ddx_detail, ddy_detail).rgb;
         let detail = normalize(mix(vec3<f32>(0.0, 0.0, 1.0), raw * 2.0 - 1.0, detail_amount));
         ground_normal_ts = reoriented_normal(ground_normal_ts, detail);
     }
@@ -768,7 +768,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     var blended_orm = mix(ground_orm, cliff.orm, cliff_w);
 
     // 6. D-3: the macro colour map as an overlay, centred so the average albedo is kept.
-    let macro_rgb = textureSampleGrad(macro_texture, albedo_sampler, uv_macro, ddx_macro, ddy_macro).rgb;
+    let macro_rgb = textureSampleGrad(macro_texture, ground_sampler, uv_macro, ddx_macro, ddy_macro).rgb;
     var final_albedo = blended_albedo * (1.0 + params.macro_strength * (macro_rgb * 2.0 - 1.0));
 
     // 6b. D-7: the decals' albedo and roughness over the ground (never on cliff faces).
@@ -809,7 +809,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         var emissive_sum = vec3<f32>(0.0);
         for (var layer = 0u; layer < arrayLength(&creep_looks); layer = layer + 1u) {
             let coverage = textureSampleLevel(
-                creep_coverage, creep_coverage_sampler, uv, i32(layer), 0.0,
+                creep_coverage, field_sampler, uv, i32(layer), 0.0,
             ).r;
             if (coverage > 0.0) {
                 let creep = creep_surface(
@@ -924,7 +924,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     // D-2, D-4, D-9).
     if ((params.overlay_flags & 64u) != 0u) {
         let fog_level = fog_field_level(
-            fog_field, fog_field_sampler, wp.xz, params.map_size, fog_look.shape.z,
+            fog_field, field_sampler, wp.xz, params.map_size, fog_look.shape.z,
         );
         out.color = vec4<f32>(
             fog_of_war_shade(out.color.rgb, fog_level, wp.xz, globals.time, fog_look),

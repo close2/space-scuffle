@@ -214,6 +214,38 @@ fn the_terrain_shader_matches_its_uniform_and_holds_the_map_look_functions() {
     }
 }
 
+/// Metal refuses a pipeline with more than 16 samplers in a stage, and the client then stops when a
+/// match starts on a Mac; Vulkan drivers take many more, so no picture test on Linux notices.
+#[test]
+fn the_terrain_binds_no_more_samplers_than_a_mac_takes() {
+    const METAL_SAMPLERS: usize = 16;
+    /// Bevy's mesh view layout binds six samplers and its `StandardMaterial` another six.
+    const BEVY_SAMPLERS: usize = 12;
+    /// The bindings of a material extension start here; those below are `StandardMaterial`'s.
+    const EXTENSION_BINDINGS: u32 = 100;
+    let shader = production_module("terrain.wgsl");
+    let own = shader
+        .module
+        .global_variables
+        .iter()
+        .filter(|(_, global)| {
+            let samples = matches!(
+                shader.module.types[global.ty].inner,
+                naga::TypeInner::Sampler { .. }
+            );
+            let extension = global.binding.as_ref().is_some_and(|resource| {
+                resource.group == 2 && resource.binding >= EXTENSION_BINDINGS
+            });
+            samples && extension
+        })
+        .count();
+    assert!(own > 0, "the terrain's samplers were not found");
+    assert!(
+        own + BEVY_SAMPLERS <= METAL_SAMPLERS,
+        "the terrain binds {own} samplers beside Bevy's {BEVY_SAMPLERS}"
+    );
+}
+
 #[test]
 fn the_doodad_shader_matches_its_uniform_and_has_both_stages() {
     use bevy::render::render_resource::ShaderType;

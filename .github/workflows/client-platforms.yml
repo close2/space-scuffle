@@ -69,18 +69,20 @@ jobs:
         run: cargo run --release --locked -p client --example content_identity
 
       # The runners have no real GPU: Windows draws with its software adapter (WARP), macOS with a
-      # paravirtual Metal device. The example above was built last, so run the client's own binary.
+      # paravirtual Metal device. A run with `--max-frames` hides its window unless told to show it, and
+      # Windows sends a hidden window no redraw, so the run would never end.
       - name: Start the client, take a frame, leave
         if: ${{ !cancelled() }}
         timeout-minutes: 15
         env:
           RUST_BACKTRACE: 1
           NO_COLOR: 1
+          SPACE_SCUFFLE_SHOW_WINDOW: 1
         run: |
           failed=0
           for mode in play skirmish; do
             echo "== --$mode"
             ./target/release/client "--$mode" --max-frames 30 --screenshot-out "frame-$mode.png" || failed=1
-            python tools/ci/frame_summary.py "frame-$mode.png" || failed=1
+            python3 tools/ci/frame_summary.py "frame-$mode.png" || failed=1
           done
           exit $failed
