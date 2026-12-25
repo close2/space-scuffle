@@ -1411,8 +1411,8 @@ fn a_train_key_issues_exactly_one_job() {
     assert!(matches!(orders[0].order, UnitOrder::Produce { .. }));
 }
 
-/// At the smallest window the game is laid out for, a full queue shows each job's name and its whole
-/// bar beside the card.
+/// At the smallest window the game is laid out for, a full queue shows each job's picture with its bar
+/// inside it, side by side, clear of the card.
 #[test]
 fn a_small_window_shows_the_whole_queue_beside_the_card() {
     let mut harness = skirmish();
@@ -1431,13 +1431,16 @@ fn a_small_window_shows_the_whole_queue_beside_the_card() {
     let shown = geometry(&harness);
     let card = shown.card_column.expect("the card");
     assert!(card.right() <= 1024.0, "{card:?}");
-    for (name, bar) in shown.queue.iter().zip(&shown.queue_bars) {
-        let (name, bar) = (name.expect("a job"), bar.expect("its bar"));
-        assert!(name.width() >= 120.0, "{name:?}");
-        assert!(name.right() <= bar.left(), "{name:?} {bar:?}");
-        // The longest word in it, "Needs supply", takes 80 points.
-        assert!(bar.width() >= 90.0, "{bar:?}");
-        assert!(bar.right() <= card.left(), "{bar:?} under {card:?}");
+    let room = shown.queue_column.expect("the queue's room");
+    assert!(room.right() < card.left(), "{room:?} under {card:?}");
+    let mut left = room.left();
+    for (picture, bar) in shown.queue.iter().zip(&shown.queue_bars) {
+        let (picture, bar) = (picture.expect("a job"), bar.expect("its bar"));
+        assert!(picture.left() >= left, "{picture:?} over its neighbour");
+        assert!(room.contains_rect(picture), "{picture:?} outside {room:?}");
+        assert!(picture.width() >= 30.0, "{picture:?} is no target");
+        assert!(picture.contains_rect(bar), "{bar:?} outside {picture:?}");
+        left = picture.right();
     }
 }
 

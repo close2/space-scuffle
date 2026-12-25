@@ -1082,6 +1082,14 @@ SuiteCatalog(
             ],
         ),
         (
+            // The HUD's letters, read when the client starts: whether every name fits its button is
+            // a unit test, and the window tests start the client with them.
+            name: "HUD letters",
+            paths: ["assets/fonts/**"],
+            crates: ["client"],
+            targets: ["client/battle_hud_window_tests"],
+        ),
+        (
             // The shipped atlases: every client test that boots the production client or the
             // Visual Lab draws them, and GPU checks measure their pixels (a footprint share, a
             // body under a furrow, an impact beside a bubble). WP-H4a's plated atlases (grey

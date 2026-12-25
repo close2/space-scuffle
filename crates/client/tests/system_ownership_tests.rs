@@ -134,6 +134,8 @@ const CONCERNS: &[Concern] = &[
             // Fog removes units that have left the player's sight, and, under every profile,
             // housed units (B-357).
             "Update: client::battle_hud::fog::apply_battle_fog",
+            // A click on a unit's square of the command panel's grid.
+            "Update: client::battle_hud::actions::apply_hud_intent",
             // The idle worker button and key.
             "Update: client::battle_hud::idle_workers::select_idle_worker",
             // The battle input systems that select.

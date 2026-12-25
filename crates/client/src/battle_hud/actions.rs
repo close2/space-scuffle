@@ -57,6 +57,8 @@ pub struct HudIntent {
     pub action: Option<CardAction>,
     /// A queue row: the structure and the job's position in its queue.
     pub cancel_job: Option<(EntityId, u32)>,
+    /// The unit whose square of the selection's grid was clicked.
+    pub tile: Option<EntityId>,
     /// The idle worker button, for
     /// [`select_idle_worker`](super::idle_workers::select_idle_worker).
     pub idle_worker: bool,
@@ -250,18 +252,30 @@ pub fn apply_hud_intent(
     keyboard: Res<'_, ButtonInput<KeyCode>>,
     lab: Res<'_, LabState>,
     model: Res<'_, HudModel>,
-    selection: Res<'_, BattleSelection>,
+    mut selection: ResMut<'_, BattleSelection>,
     mut session: ResMut<'_, BattleSession>,
     mut mode: ResMut<'_, CommandMode>,
     mut card: ResMut<'_, CommandCard>,
 ) {
-    if intent.action.is_none() && intent.cancel_job.is_none() {
+    if intent.action.is_none() && intent.cancel_job.is_none() && intent.tile.is_none() {
         return;
     }
     let (action, job) = (intent.action.take(), intent.cancel_job.take());
+    let tile = intent.tile.take();
     let Some(viewer) = model.viewer.filter(|_| controls_open(&lab, &session)) else {
         return;
     };
+    let shift = any_pressed(&keyboard, &SHIFT_MODIFIERS);
+    // As a click on the unit in the world does (`battle_input`): it becomes the selection, and with
+    // Shift it leaves it.
+    if let Some(unit) = tile {
+        if shift {
+            selection.toggle_conjoined(unit, Some(&model.view));
+        } else {
+            selection.select_conjoined(unit, Some(&model.view));
+        }
+        return;
+    }
     let mut ctx = CardContext {
         session: &mut session,
         selection: selection.ids(),
@@ -271,7 +285,7 @@ pub fn apply_hud_intent(
         model: &model,
     };
     if let Some(action) = action {
-        apply_card_action(&action, any_pressed(&keyboard, &SHIFT_MODIFIERS), &mut ctx);
+        apply_card_action(&action, shift, &mut ctx);
     }
     if let Some((structure, job_index)) = job {
         ctx.submit_to(Some(structure), UnitOrder::CancelProduction { job_index });
