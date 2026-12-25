@@ -22,6 +22,8 @@
     extractor: "blood_well",
     gas_workers: 3,
     gas_reserve: 300,
+    // No breeder for its extra larvae: the bank runs dry before the larvae do, and one costs the first
+    // wave 175 minerals and 2 supply (with one, the Swarm lost 7 of 10 hard matches against itself without).
     goals: [
         (have: "crypt_citadel"),
         (from_supply: 11, have: "crypt_citadel", count: 2, new_base: true),

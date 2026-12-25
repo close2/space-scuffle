@@ -348,6 +348,8 @@ pub struct Strategy {
     pub stage_distance: SimScalar,
     /// When the army uses its abilities.
     pub casting: Option<CastingPlan>,
+    /// Whether energy is spent on faster production.
+    pub quickens: bool,
     /// When to give the match up.
     pub surrender: Option<SurrenderPlan>,
 }
@@ -420,6 +422,7 @@ impl OpponentScript {
             defend_radius: cells("attack.defend_radius", self.attack.defend_radius)?,
             stage_distance: cells("attack.stage_distance", self.attack.stage_distance)?,
             casting: self.casting,
+            quickens: true,
             surrender: self.surrender,
         })
     }

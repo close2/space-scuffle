@@ -2,10 +2,11 @@
 //!
 //! # Responsibility
 //! [`spells_of`] sorts the abilities of an archetype into the few kinds the opponent knows how to
-//! use ([`Spell`]) by what their effects do. An ability of no such kind is left alone.
+//! use ([`Spell`]) by what their effects do, and [`surge_of`] finds one that speeds
+//! production up. An ability of no such kind is left alone.
 //!
 //! # How it fits
-//! `casting` holds the rule for each kind and gives the orders.
+//! `casting` and `quicken` hold the rule for each kind and give the orders.
 //!
 //! # Invariants
 //! - No unit or ability is named (charter §3.3): only target kinds, stances and effect trees count.
@@ -80,6 +81,37 @@ impl AreaSpell {
                 StructureRule::Only => is_structure,
             }
     }
+}
+
+/// An ability that makes a structure of the player train and research faster.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Surge {
+    /// Index into the archetype's `abilities`.
+    pub ability: u8,
+    /// How long it lasts.
+    pub ticks: u32,
+}
+
+/// The first ability of `archetype` that is a [`Surge`].
+pub(crate) fn surge_of(archetype: &UnitArchetype, catalog: &SpellCatalog) -> Option<Surge> {
+    let mut abilities = (0_u8..).zip(&archetype.abilities);
+    abilities.find_map(|(ability, spec)| {
+        let AbilityEffectSpec::Effect(name) = &spec.effect else {
+            return None;
+        };
+        if spec.usage.automatic || spec.target_kind != AbilityTargetKind::TargetEntity {
+            return None;
+        }
+        let EffectNode::ApplyStatus { status, .. } = catalog.node(catalog.effect_id(name)?)?.kind
+        else {
+            return None;
+        };
+        let status = &catalog.status(status)?.spec;
+        (status.production_rate_factor > SimScalar::ONE).then(|| Surge {
+            ability,
+            ticks: status.duration_ticks.saturating_to_u32(),
+        })
+    })
 }
 
 /// The abilities of `archetype` that some rule uses.
