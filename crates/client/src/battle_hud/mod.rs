@@ -59,6 +59,7 @@ pub mod power_rings;
 pub mod queue;
 pub mod result;
 pub mod selection_panel;
+pub mod squares;
 pub mod zone_rings;
 
 use bevy::prelude::*;
@@ -90,6 +91,8 @@ pub struct HudGeometry {
     pub portrait: Option<egui::Rect>,
     /// The first square of the grid of a selection of many.
     pub first_tile: Option<egui::Rect>,
+    /// The last square of that grid that shows a unit.
+    pub last_tile: Option<egui::Rect>,
     /// The room of the selection's words, bars and grid, right of the portrait.
     pub selection_column: Option<egui::Rect>,
     /// The room of the queue, at the foot of the selection's.
@@ -114,7 +117,7 @@ pub struct HudGeometry {
     pub reset: Option<egui::Rect>,
     /// The filled command card positions, in slot order.
     pub card: [Option<egui::Rect>; COMMAND_CARD_SLOTS],
-    /// Stop and Hold.
+    /// The filled fixed entries of the card, in the order of [`card::CommandCard::fixed`].
     pub card_fixed: [Option<egui::Rect>; card::FIXED_SLOTS],
     /// The queue rows, front of the queue first.
     pub queue: [Option<egui::Rect>; queue::QUEUE_ROWS],

@@ -16,7 +16,6 @@
 //!   nothing. A rewrite reuses every retained buffer.
 //! - [`HudModel::selected_facts`] holds the selection in its order, less any unit not presented.
 
-use std::cmp::Reverse;
 use std::fmt::Write;
 
 use bevy::prelude::*;
@@ -32,6 +31,7 @@ use super::catalog::CommandCatalog;
 use super::feed::BattleFeed;
 use super::held_back::write_held_back;
 use super::idle_workers::IdleWorkers;
+use super::squares::{KindCount, Moment, SelectionTile, Squares};
 use crate::battle_input::command_mode::orders_open;
 use crate::battle_pipeline::clock::SIM_TICK_PERIOD;
 use crate::battle_pipeline::commands::SessionGeneration;
@@ -40,6 +40,7 @@ use crate::battle_presentation::BattlePresentation;
 use crate::battle_selection::BattleSelection;
 use crate::bubble_shader::FlipbookRegistry;
 use crate::effects::stance::statuses_of;
+use crate::input_policy::InputOwnership;
 use crate::media::ClientMediaStatus;
 
 /// What stands between the parts of [`HudModel::resource_line`], which the bar colours apart.
@@ -101,30 +102,6 @@ pub fn foundation_paused(world: &SimWorld, id: EntityId) -> bool {
     record.is_some_and(|record| {
         !record.raises_itself() && !record.is_worked_on(Tick(world.current_tick))
     })
-}
-
-/// One selected unit's square in the panel's grid.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct SelectionTile {
-    /// The unit.
-    pub id: EntityId,
-    /// Its catalog identity.
-    pub unit_type: UnitTypeId,
-    /// Health as a share of its maximum, from 0.0 to 1.0.
-    pub health: f32,
-    /// Shield as a share of its maximum; `None` for a type with no shield.
-    pub shield: Option<f32>,
-}
-
-/// One selected kind of the grid, with its count as text.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct KindCount {
-    /// The kind.
-    pub unit_type: UnitTypeId,
-    /// How many of it are selected.
-    pub count: usize,
-    /// Cached display text of `count`.
-    pub text: String,
 }
 
 /// The unit the panel leads with, whose video the portrait plays.
@@ -282,11 +259,8 @@ pub struct HudModel {
     selected_types: Vec<(UnitTypeId, Option<EntityId>)>,
     /// The selection, unit by unit.
     facts: Vec<SelectedFact>,
-    /// See [`Self::tiles`].
-    tiles: Vec<SelectionTile>,
-    /// Retained slots, one per kind of `tiles`, of which the first `kind_count` are live.
-    kinds: Vec<KindCount>,
-    kind_count: usize,
+    /// The places of the panel's grid.
+    squares: Squares,
     /// See [`Self::selection_changes`].
     selection_changes: u64,
     /// [`BattleSelection::choices`] as last seen.
@@ -309,17 +283,23 @@ impl HudModel {
         &self.facts
     }
 
-    /// The selected units in the order the panel's grid shows them: kind by kind, the kind that
-    /// costs most first, and within a kind by ID, so a unit keeps its place while it lives.
+    /// The selected units by their place in the panel's grid, `None` where one was lost since the
+    /// places were laid out ([`squares`](super::squares)).
     #[must_use]
-    pub fn tiles(&self) -> &[SelectionTile] {
-        &self.tiles
+    pub fn places(&self) -> &[Option<SelectionTile>] {
+        self.squares.places()
     }
 
-    /// The kinds of [`Self::tiles`], in its order.
+    /// The selected units in the order of [`Self::places`].
+    pub fn tiles(&self) -> impl Iterator<Item = &SelectionTile> + '_ {
+        self.places().iter().flatten()
+    }
+
+    /// The kinds of [`Self::tiles`] by their place in the view by kinds, one that died out with a
+    /// count of 0.
     #[must_use]
     pub fn kinds(&self) -> &[KindCount] {
-        &self.kinds[..self.kind_count]
+        self.squares.kinds()
     }
 
     /// How many times this model has been rewritten: the change detection of what derives from it.
@@ -396,8 +376,6 @@ impl HudModel {
             buffer!("hud.groups", self.groups),
             buffer!("hud.selected_types", self.selected_types),
             buffer!("hud.facts", self.facts),
-            buffer!("hud.tiles", self.tiles),
-            buffer!("hud.kinds", self.kinds),
         ]
         .into_iter()
         .chain(self.idle_workers.retained_buffers())
@@ -406,11 +384,7 @@ impl HudModel {
                 .iter()
                 .map(|group| buffer!("hud.groups.label", group.label)),
         )
-        .chain(
-            self.kinds
-                .iter()
-                .map(|kind| buffer!("hud.kinds.text", kind.text)),
-        )
+        .chain(self.squares.retained_buffers())
     }
 
     /// Whether the summary still describes `selection`, as the player last made it: a choice of the
@@ -432,7 +406,8 @@ impl HudModel {
         bubbles: &[BubbleRenderInstance],
     ) {
         if !self.selection_is_current(selection) {
-            self.rebuild_selection(world, selection, bubbles);
+            // A selection the player did not make waits for the refresh to close its gaps.
+            self.rebuild_selection(world, selection, bubbles, true);
             self.refills += 1;
         }
     }
@@ -462,12 +437,14 @@ impl HudModel {
     }
 
     /// Rebuilds the summary of `selection` from `bubbles`, which are sorted by entity ID, and
-    /// each fact's rule M anchoring from `world` (none without a world).
+    /// each fact's rule M anchoring from `world` (none without a world). `pointed` says whether the
+    /// pointer may be on its way to a square of the grid.
     fn rebuild_selection(
         &mut self,
         world: Option<&SimWorld>,
         selection: &BattleSelection,
         bubbles: &[BubbleRenderInstance],
+        pointed: bool,
     ) {
         let same =
             selection.ids() == self.last_selection && selection.inspected() == self.last_inspected;
@@ -495,7 +472,13 @@ impl HudModel {
             })
         }));
         self.rewrite_power_line();
-        self.rebuild_tiles(bubbles);
+        let moment = Moment {
+            choice: self.seen_choices,
+            tick: world.map_or(self.view.tick.0, |world| world.current_tick),
+            pointed,
+        };
+        self.squares
+            .refresh(&self.facts, &self.catalog, bubbles, moment);
         self.selected_types.clear();
         let view = &self.view;
         self.selected_types.extend(
@@ -538,46 +521,6 @@ impl HudModel {
             }
             self.group_count += 1;
             start += run;
-        }
-    }
-
-    /// Rebuilds the grid from the facts, whose units `bubbles` presents.
-    fn rebuild_tiles(&mut self, bubbles: &[BubbleRenderInstance]) {
-        let catalog = &self.catalog;
-        self.tiles.clear();
-        self.tiles.extend(self.facts.iter().filter_map(|fact| {
-            let bubble = bubble_of(bubbles, fact.id)?;
-            let shielded = catalog
-                .archetype(fact.unit_type)
-                .is_some_and(|archetype| archetype.shielded);
-            Some(SelectionTile {
-                id: fact.id,
-                unit_type: fact.unit_type,
-                health: bubble.hp_ratio,
-                shield: shielded.then_some(bubble.shield_ratio),
-            })
-        }));
-        let worth = |tile: &SelectionTile| {
-            catalog
-                .archetype(tile.unit_type)
-                .map_or(0, |archetype| archetype.worth)
-        };
-        self.tiles
-            .sort_unstable_by_key(|tile| (Reverse(worth(tile)), tile.unit_type, tile.id));
-        self.kind_count = 0;
-        let same_kind = |one: &SelectionTile, next: &SelectionTile| one.unit_type == next.unit_type;
-        for run in self.tiles.chunk_by(same_kind) {
-            if self.kind_count == self.kinds.len() {
-                self.kinds.push(KindCount::default());
-            }
-            let kind = &mut self.kinds[self.kind_count];
-            self.kind_count += 1;
-            kind.unit_type = run[0].unit_type;
-            if kind.count != run.len() {
-                kind.count = run.len();
-                kind.text.clear();
-                let _ = write!(kind.text, "{}", kind.count);
-            }
         }
     }
 
@@ -626,9 +569,10 @@ impl HudModel {
             (None, [id]) => Some((*id, false)),
             (None, _) => None,
         };
+        let first = self.tiles().next().map(|tile| tile.id);
         self.lead = subject
             .map(|(id, _)| id)
-            .or(self.tiles.first().map(|tile| tile.id))
+            .or(first)
             .and_then(|id| bubble_of(bubbles, id))
             .map(|bubble| SelectionLead {
                 id: bubble.entity_id,
@@ -1032,7 +976,10 @@ pub(super) fn write_clock(line: &mut String, seconds: u64) {
 }
 
 /// Finds `id` in `bubbles`, which the simulation publishes sorted by entity ID.
-fn bubble_of(bubbles: &[BubbleRenderInstance], id: EntityId) -> Option<&BubbleRenderInstance> {
+pub(super) fn bubble_of(
+    bubbles: &[BubbleRenderInstance],
+    id: EntityId,
+) -> Option<&BubbleRenderInstance> {
     bubbles
         .binary_search_by_key(&id, |bubble| bubble.entity_id)
         .ok()
@@ -1054,7 +1001,7 @@ fn bubble_of(bubbles: &[BubbleRenderInstance], id: EntityId) -> Option<&BubbleRe
 pub fn refresh_hud_model(
     session: Res<'_, BattleSession>,
     presentation: Res<'_, BattlePresentation>,
-    selection: Res<'_, BattleSelection>,
+    (selection, ownership): (Res<'_, BattleSelection>, Res<'_, InputOwnership>),
     registry: Res<'_, FlipbookRegistry>,
     (media, names): (Res<'_, ClientMediaStatus>, Option<Res<'_, CardNames>>),
     mut model: ResMut<'_, HudModel>,
@@ -1119,7 +1066,7 @@ pub fn refresh_hud_model(
         model.idle_workers.refresh(world, viewer, &model.catalog);
     }
     if tick_changed || !model.selection_is_current(&selection) {
-        model.rebuild_selection(Some(world), &selection, bubbles);
+        model.rebuild_selection(Some(world), &selection, bubbles, !ownership.pointer);
         model.refills += 1;
     }
 }

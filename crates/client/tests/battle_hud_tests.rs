@@ -358,14 +358,14 @@ fn a_click_on_a_grid_square_selects_its_unit_and_shift_takes_it_out() {
         selection.clear();
         selection.extend(crew.iter().copied());
         harness.step(3);
-        assert_eq!(model(harness).tiles().len(), crew.len());
+        assert_eq!(model(harness).tiles().count(), crew.len());
     };
     select_crew(&mut harness);
     assert_eq!(
         model(&harness).lead.unwrap().id,
-        model(&harness).tiles()[0].id
+        model(&harness).tiles().next().unwrap().id
     );
-    let first = model(&harness).tiles()[0].id;
+    let first = model(&harness).tiles().next().unwrap().id;
     let square = point(hud(&harness).first_tile.expect("the grid is drawn"));
     harness.with_key_held(KeyCode::ShiftLeft, |harness| {
         harness.click(MouseButton::Left, square);
@@ -378,6 +378,47 @@ fn a_click_on_a_grid_square_selects_its_unit_and_shift_takes_it_out() {
     assert_eq!(harness.selection().ids(), [first]);
     harness.step(2);
     assert_eq!(hud(&harness).first_tile, None, "one unit shows its bars");
+}
+
+/// Playtest 9, F3: a death moved every later square and could resize them all, so that a click in a
+/// fight took the neighbour. The places stand until the player selects again.
+#[test]
+fn a_death_moves_no_square_until_the_player_selects_again() {
+    let mut harness = skirmish();
+    let crew = workers(&harness, LOCAL_PLAYER);
+    let choose = |harness: &mut Harness, units: &[EntityId]| {
+        let mut selection = harness.app.world_mut().resource_mut::<BattleSelection>();
+        selection.clear();
+        selection.extend(units.iter().copied());
+        harness.step(3);
+    };
+    choose(&mut harness, &crew);
+    let drawn = |harness: &Harness| {
+        let geometry = hud(harness);
+        (geometry.first_tile, geometry.last_tile.expect("the grid"))
+    };
+    let (first, last) = drawn(&harness);
+    let (lost, survivor) = (crew[1], *crew.last().unwrap());
+    let unit = harness.world_mut().entities.get_mut(&lost);
+    unit.expect("alive").hp = SimScalar::ZERO;
+    run_ticks(&mut harness, 2);
+    harness.step(1);
+    assert!(!harness.selection().contains(lost));
+    assert_eq!(drawn(&harness), (first, last));
+    let empty = model(&harness).places()[1];
+    assert_eq!(empty, None);
+
+    // A click on the empty place takes nothing, one on a square its own unit.
+    let (first, side) = (first.unwrap(), last.width());
+    let gap = first.center() + egui::vec2(side + 2.0, 0.0);
+    harness.click(MouseButton::Left, Vec2::new(gap.x, gap.y));
+    assert_eq!(harness.selection().ids().len(), crew.len() - 1);
+    harness.click(MouseButton::Left, point(last));
+    assert_eq!(harness.selection().ids(), [survivor]);
+
+    let left: Vec<_> = crew.iter().copied().filter(|id| *id != lost).collect();
+    choose(&mut harness, &left);
+    assert!(model(&harness).places().iter().all(Option::is_some));
 }
 
 #[test]

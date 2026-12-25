@@ -67,6 +67,8 @@ removes B-214 from the bug register):
 
 - **S-rally-keys:** the rally card entries take the key of the card position they land on, like every other entry.
   StarCraft II 5.0.14's standard keys are Y (rally) and G (worker rally).
+  Changed 2026-12-25 after playtest 9 (F4): the position moved when a hall morphed, so its old key started another
+  morph. The two entries now have one key and one place on every structure, comma and period beside the Cancels.
 
 ## Addendum (2026-11-27): units with no rally leave toward the map's centre, from Q0140
 
