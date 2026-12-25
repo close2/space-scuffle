@@ -473,7 +473,8 @@ fn viewport(harness: &mut Harness) -> (u32, u32, u32, u32) {
     )
 }
 
-/// Images shaped like the minimap's render target.
+/// Images shaped like the minimap's render target, but for the command panel's pictures, which are
+/// labelled.
 fn minimap_like_images(harness: &Harness) -> usize {
     harness
         .app
@@ -481,7 +482,8 @@ fn minimap_like_images(harness: &Harness) -> usize {
         .resource::<Assets<Image>>()
         .iter()
         .filter(|(_, image)| {
-            image.texture_descriptor.format == MINIMAP_FORMAT
+            image.texture_descriptor.label.is_none()
+                && image.texture_descriptor.format == MINIMAP_FORMAT
                 && image
                     .texture_descriptor
                     .usage

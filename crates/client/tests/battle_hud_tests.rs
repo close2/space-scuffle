@@ -34,6 +34,7 @@ use client::battle_hud::{HudGeometry, HudLayout};
 use client::battle_pipeline::commands::{SessionGeneration, SubmissionError};
 use client::battle_pipeline::session::BattleSession;
 use client::battle_pipeline::BattleSet;
+use client::battle_selection::BattleSelection;
 use client::input_policy::{InputOwnership, UiGeometry};
 use client::media::{ClientMediaError, ClientMediaStatus};
 use client::minimap::alerts::{AlertKind, AlertLog};
@@ -315,22 +316,68 @@ fn a_layout_without_the_command_panel_gives_its_room_to_the_world() {
 }
 
 #[test]
-fn the_command_panel_lays_out_three_columns() {
-    let harness = skirmish();
-    let geometry = hud(&harness);
-    let bottom = geometry.bottom.unwrap();
-    let selection = geometry.selection_column.unwrap();
-    let queue = geometry.queue_column.unwrap();
-    let card = geometry.card_column.unwrap();
-    assert!(selection.right() <= queue.left());
-    assert!(queue.right() <= card.left());
-    for column in [selection, queue, card] {
-        assert!(
-            bottom.contains_rect(column),
-            "{column:?} is outside {bottom:?}"
-        );
-        assert!(column.width() > 0.0);
+fn the_parts_of_the_command_panel_stand_side_by_side_and_do_not_move() {
+    let mut harness = skirmish();
+    let rooms = |harness: &Harness| {
+        let hud = hud(harness);
+        [
+            hud.minimap.unwrap(),
+            hud.portrait.unwrap(),
+            hud.selection_column.unwrap(),
+            hud.card_column.unwrap(),
+        ]
+    };
+    let empty = rooms(&harness);
+    let bottom = hud(&harness).bottom.unwrap();
+    for pair in empty.windows(2) {
+        assert!(pair[0].right() < pair[1].left(), "{pair:?}");
     }
+    for room in empty {
+        assert!(bottom.contains_rect(room), "{room:?} is outside {bottom:?}");
+        assert!(room.width() > 100.0, "{room:?}");
+    }
+    let queue = hud(&harness).queue_column.unwrap();
+    assert!(
+        empty[2].contains_rect(queue),
+        "the queue is at the selection's foot"
+    );
+    let base = structure_of(&harness, LOCAL_PLAYER);
+    harness.select(base);
+    harness.step(2);
+    assert_eq!(rooms(&harness), empty, "a selection moves nothing");
+}
+
+/// A square of the grid is its unit: a click selects it alone, and with Shift takes it out, as a
+/// click on the unit in the world does.
+#[test]
+fn a_click_on_a_grid_square_selects_its_unit_and_shift_takes_it_out() {
+    let mut harness = skirmish();
+    let crew = workers(&harness, LOCAL_PLAYER);
+    let select_crew = |harness: &mut Harness| {
+        let mut selection = harness.app.world_mut().resource_mut::<BattleSelection>();
+        selection.clear();
+        selection.extend(crew.iter().copied());
+        harness.step(3);
+        assert_eq!(model(harness).tiles().len(), crew.len());
+    };
+    select_crew(&mut harness);
+    assert_eq!(
+        model(&harness).lead.unwrap().id,
+        model(&harness).tiles()[0].id
+    );
+    let first = model(&harness).tiles()[0].id;
+    let square = point(hud(&harness).first_tile.expect("the grid is drawn"));
+    harness.with_key_held(KeyCode::ShiftLeft, |harness| {
+        harness.click(MouseButton::Left, square);
+    });
+    assert_eq!(harness.selection().ids().len(), crew.len() - 1);
+    assert!(!harness.selection().contains(first));
+
+    select_crew(&mut harness);
+    harness.click(MouseButton::Left, square);
+    assert_eq!(harness.selection().ids(), [first]);
+    harness.step(2);
+    assert_eq!(hud(&harness).first_tile, None, "one unit shows its bars");
 }
 
 #[test]

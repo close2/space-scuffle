@@ -1,0 +1,450 @@
+//! The look of the HUD: its colours, letters and the shapes its surfaces are built from.
+//!
+//! # Responsibility
+//! One place for every colour and measure the resource bar, the command panel and the messages
+//! share, and for the painters of the parts they have in common: the metal plate, the sunken well,
+//! the bar, the picture and the shaded face of a button. It knows nothing of units or orders.
+//!
+//! # How it fits
+//! [`panels`](super::panels), [`selection_panel`](super::selection_panel) and
+//! [`card_panel`](super::card_panel) decide what stands where and call these. Lengths are egui
+//! points. The letters are Barlow Semi Condensed (SIL Open Font License,
+//! `assets/fonts/barlow_semi_condensed/OFL.txt`), narrow enough for a unit's whole name on a button.
+//!
+//! # Invariants
+//! - Nothing here reads input.
+//! - Until egui has loaded the HUD's letters, on its first frame, its own stand in for them.
+
+use std::path::Path;
+
+use bevy::prelude::{error, AppExit, EventWriter, Res, ResMut, Resource};
+use bevy_egui::egui::epaint::text::{FontInsert, FontPriority, InsertFontFamily};
+use bevy_egui::egui::{self, Color32, Pos2, Rect, Stroke, Vec2};
+
+use crate::hud_pictures::{HudPictures, Picture};
+use crate::ResolvedAssetsRoot;
+
+/// The letters of labels, prices and lines, and those of names, keys and numbers, beneath the assets
+/// root.
+const FONT_FILES: [&str; 2] = [
+    "fonts/barlow_semi_condensed/BarlowSemiCondensed-Medium.ttf",
+    "fonts/barlow_semi_condensed/BarlowSemiCondensed-SemiBold.ttf",
+];
+
+/// The bytes of the HUD's two font files, until egui takes them.
+#[derive(Resource, Debug, Default)]
+pub struct HudFontFiles(Option<[Vec<u8>; 2]>);
+
+impl HudFontFiles {
+    /// Reads both files beneath `assets_root`.
+    ///
+    /// # Errors
+    /// The first file that cannot be read.
+    pub fn read(assets_root: &Path) -> std::io::Result<Self> {
+        let [text, strong] = FONT_FILES.map(|file| std::fs::read(assets_root.join(file)));
+        Ok(Self(Some([text?, strong?])))
+    }
+}
+
+/// Reads the HUD's letters at the start, or says why it cannot and ends the app with an error.
+pub fn read_hud_fonts(
+    root: Option<Res<'_, ResolvedAssetsRoot>>,
+    mut files: ResMut<'_, HudFontFiles>,
+    mut exit: EventWriter<'_, AppExit>,
+) {
+    let Some(root) = root else {
+        return;
+    };
+    match HudFontFiles::read(root.as_path()) {
+        Ok(read) => *files = read,
+        Err(error) => {
+            error!("The HUD's letters ({FONT_FILES:?}) cannot be read: {error}");
+            exit.send(AppExit::error());
+        }
+    }
+}
+
+/// Ordinary words.
+pub const TEXT: Color32 = Color32::from_rgb(214, 221, 224);
+/// Names and numbers.
+pub const BRIGHT: Color32 = Color32::from_rgb(244, 246, 244);
+/// Words that matter less.
+pub const MUTED: Color32 = Color32::from_rgb(146, 158, 164);
+/// Words and prices of a button that cannot be used.
+pub const LOCKED: Color32 = Color32::from_rgb(104, 113, 118);
+/// The one accent: keys, the armed command, the focused kind.
+pub const ACCENT: Color32 = Color32::from_rgb(240, 194, 104);
+/// The bank's minerals, and a price in them.
+pub const MINERAL: Color32 = Color32::from_rgb(120, 205, 255);
+/// The bank's gas, and a price in it.
+pub const GAS: Color32 = Color32::from_rgb(125, 225, 130);
+/// Health above two thirds, above one third and below.
+pub const HEALTH: [Color32; 3] = [
+    Color32::from_rgb(78, 176, 88),
+    Color32::from_rgb(214, 170, 62),
+    Color32::from_rgb(210, 76, 58),
+];
+/// Fill of the shield bar.
+pub const SHIELD: Color32 = Color32::from_rgb(74, 146, 222);
+/// Fill of the energy bar.
+pub const ENERGY: Color32 = Color32::from_rgb(166, 104, 210);
+/// Fill of a bar that shows work in progress.
+pub const PROGRESS: Color32 = Color32::from_rgb(196, 148, 62);
+/// Fill of a bar that stands still.
+pub const STANDING: Color32 = Color32::from_gray(105);
+/// A warning about a selected structure.
+pub const WARNING: Color32 = Color32::from_rgb(255, 170, 60);
+/// A refusal, a price the bank cannot pay and a full supply.
+pub const REFUSAL: Color32 = Color32::from_rgb(255, 132, 112);
+
+/// How far the plate is darkened.
+const PLATE_TINT: Color32 = Color32::from_rgb(118, 122, 128);
+/// Points one tile of the plate's texture covers.
+const PLATE_POINTS: f32 = 288.0;
+/// What shows where the plate's texture is not loaded yet.
+const PLATE_FLAT: Color32 = Color32::from_rgb(31, 35, 39);
+/// Floor of a well.
+const WELL: Color32 = Color32::from_rgba_premultiplied(6, 8, 11, 214);
+/// Edge that catches the light, and edge in the shade.
+const EDGE_LIT: Color32 = Color32::from_rgb(98, 111, 118);
+const EDGE_SHADE: Color32 = Color32::from_rgb(7, 9, 11);
+
+/// How much of a well's and a button's corners is cut off.
+pub const CUT: f32 = 5.0;
+
+/// The two families of the HUD's letters.
+#[derive(Debug, Clone)]
+pub struct HudFonts {
+    text: egui::FontFamily,
+    strong: egui::FontFamily,
+    ready: bool,
+}
+
+impl Default for HudFonts {
+    fn default() -> Self {
+        Self {
+            text: egui::FontFamily::Proportional,
+            strong: egui::FontFamily::Proportional,
+            ready: false,
+        }
+    }
+}
+
+impl HudFonts {
+    /// Hands `files` to `ctx` when they are there, and takes the letters up once egui has them.
+    /// Returns whether they changed on this call.
+    pub fn load(&mut self, ctx: &egui::Context, files: &mut HudFontFiles) -> bool {
+        if self.ready {
+            return false;
+        }
+        let families = ["hud-text", "hud-strong"].map(|name| egui::FontFamily::Name(name.into()));
+        if let Some(read) = files.0.take() {
+            for (family, bytes) in families.iter().zip(read) {
+                ctx.add_font(FontInsert::new(
+                    &family.to_string(),
+                    egui::FontData::from_owned(bytes),
+                    vec![InsertFontFamily {
+                        family: family.clone(),
+                        priority: FontPriority::Highest,
+                    }],
+                ));
+            }
+            return false;
+        }
+        let known = ctx.fonts(egui::text::Fonts::families);
+        if families.iter().any(|family| !known.contains(family)) {
+            return false;
+        }
+        [self.text, self.strong] = families;
+        self.ready = true;
+        true
+    }
+
+    /// Letters of labels, prices and lines, `size` points high.
+    #[must_use]
+    pub fn text(&self, size: f32) -> egui::FontId {
+        egui::FontId::new(size, self.text.clone())
+    }
+
+    /// Letters of names, keys and numbers, `size` points high.
+    #[must_use]
+    pub fn strong(&self, size: f32) -> egui::FontId {
+        egui::FontId::new(size, self.strong.clone())
+    }
+}
+
+/// What the painters of the HUD draw with.
+#[derive(Clone, Copy)]
+pub struct HudArt<'a> {
+    /// The letters.
+    pub fonts: &'a HudFonts,
+    /// The pictures, where the battle has them.
+    pub pictures: Option<&'a HudPictures>,
+}
+
+/// The corners of `rect` with `cut` points taken off each, clockwise from the top left.
+fn chamfered(rect: Rect, cut: f32) -> Vec<Pos2> {
+    let Rect { min, max } = rect;
+    vec![
+        egui::pos2(min.x + cut, min.y),
+        egui::pos2(max.x - cut, min.y),
+        egui::pos2(max.x, min.y + cut),
+        egui::pos2(max.x, max.y - cut),
+        egui::pos2(max.x - cut, max.y),
+        egui::pos2(min.x + cut, max.y),
+        egui::pos2(min.x, max.y - cut),
+        egui::pos2(min.x, min.y + cut),
+    ]
+}
+
+/// An outline of `rect` with cut corners.
+pub fn outline(painter: &egui::Painter, rect: Rect, cut: f32, stroke: impl Into<Stroke>) {
+    painter.add(egui::Shape::closed_line(
+        chamfered(rect, cut),
+        stroke.into(),
+    ));
+}
+
+/// `rect` with cut corners, shaded from `top` to `bottom`.
+pub fn shaded(painter: &egui::Painter, rect: Rect, cut: f32, [top, bottom]: [Color32; 2]) {
+    let mut mesh = egui::Mesh::default();
+    let shade = |y: f32| {
+        let share = (y - rect.top()) / rect.height().max(1.0);
+        top.lerp_to_gamma(bottom, share)
+    };
+    for corner in chamfered(rect, cut) {
+        mesh.colored_vertex(corner, shade(corner.y));
+    }
+    for corner in 1..7 {
+        mesh.add_triangle(0, corner, corner + 1);
+    }
+    painter.add(mesh);
+}
+
+/// The metal the bars and the panel are cut from.
+pub fn plate(painter: &egui::Painter, rect: Rect, art: &HudArt<'_>) {
+    let Some(metal) = art.pictures.and_then(HudPictures::plate) else {
+        painter.rect_filled(rect, 0.0, PLATE_FLAT);
+        return;
+    };
+    // In window points, so that the metal of the bar and of the panel is one sheet.
+    let tile = |at: Pos2| egui::pos2(at.x / PLATE_POINTS, at.y / PLATE_POINTS);
+    let uv = Rect::from_min_max(tile(rect.min), tile(rect.max));
+    painter.rect_filled(rect, 0.0, PLATE_FLAT);
+    painter.image(metal.texture, rect, uv, PLATE_TINT);
+}
+
+/// The rim between the metal and the world, along `rect`'s top or bottom.
+pub fn rim(painter: &egui::Painter, rect: Rect, at_top: bool) {
+    let (edge, inward) = if at_top {
+        (rect.top(), 1.0)
+    } else {
+        (rect.bottom(), -1.0)
+    };
+    for (step, color) in [
+        (0.5, EDGE_SHADE),
+        (1.5, Color32::from_rgb(132, 122, 98)),
+        (2.5, Color32::from_rgb(58, 56, 50)),
+        (3.5, EDGE_SHADE),
+    ] {
+        painter.hline(
+            rect.x_range(),
+            edge + inward * step,
+            Stroke::new(1.0_f32, color),
+        );
+    }
+}
+
+/// A sunken well with a dark floor.
+pub fn well(painter: &egui::Painter, rect: Rect) {
+    painter.add(egui::Shape::convex_polygon(
+        chamfered(rect, CUT),
+        WELL,
+        Stroke::NONE,
+    ));
+    well_edge(painter, rect);
+}
+
+/// The edge of a well: in the shade above, lit below.
+pub fn well_edge(painter: &egui::Painter, rect: Rect) {
+    outline(
+        painter,
+        rect.expand(0.5),
+        CUT,
+        Stroke::new(1.0_f32, EDGE_LIT),
+    );
+    outline(
+        painter,
+        rect.shrink(0.5),
+        CUT,
+        Stroke::new(1.0_f32, EDGE_SHADE),
+    );
+}
+
+/// A frame around the image in `rect` that covers none of it.
+pub fn frame(painter: &egui::Painter, rect: Rect) {
+    for (outside, color) in [(0.5, EDGE_SHADE), (1.5, EDGE_LIT)] {
+        outline(
+            painter,
+            rect.expand(outside),
+            0.0,
+            Stroke::new(1.0_f32, color),
+        );
+    }
+}
+
+/// `picture` in `rect`, tinted.
+pub fn picture(painter: &egui::Painter, rect: Rect, picture: Picture, tint: Color32) {
+    painter.image(picture.texture, rect, picture.uv, tint);
+}
+
+/// `picture` in `rect`, faded out towards its left edge.
+pub fn picture_fading(painter: &egui::Painter, rect: Rect, picture: Picture, tint: Color32) {
+    let mut mesh = egui::Mesh::with_texture(picture.texture);
+    for (share, alpha) in [(0.0, 0.05), (0.45, 0.95), (1.0, 1.0)] {
+        let color = tint.gamma_multiply(alpha);
+        let x = egui::lerp(rect.x_range(), share);
+        let u = egui::lerp(picture.uv.x_range(), share);
+        for (y, v) in [
+            (rect.top(), picture.uv.top()),
+            (rect.bottom(), picture.uv.bottom()),
+        ] {
+            mesh.vertices.push(egui::epaint::Vertex {
+                pos: egui::pos2(x, y),
+                uv: egui::pos2(u, v),
+                color,
+            });
+        }
+    }
+    for left in [0, 2] {
+        mesh.add_triangle(left, left + 1, left + 2);
+        mesh.add_triangle(left + 1, left + 2, left + 3);
+    }
+    painter.add(mesh);
+}
+
+/// The colour of a health bar that is `share` full.
+#[must_use]
+pub fn health_color(share: f32) -> Color32 {
+    if share > 2.0 / 3.0 {
+        HEALTH[0]
+    } else if share > 1.0 / 3.0 {
+        HEALTH[1]
+    } else {
+        HEALTH[2]
+    }
+}
+
+/// A bar `share` full.
+pub fn bar(painter: &egui::Painter, rect: Rect, share: f32, color: Color32) {
+    painter.rect_filled(rect, 1.0, EDGE_SHADE);
+    let inside = rect.shrink(1.0);
+    painter.rect_filled(inside, 0.0, color.gamma_multiply(0.22));
+    let width = inside.width() * share.clamp(0.0, 1.0);
+    let full = Rect::from_min_size(inside.min, egui::vec2(width, inside.height()));
+    if full.is_positive() {
+        let bright = color.lerp_to_gamma(Color32::WHITE, 0.22);
+        let dark = color.lerp_to_gamma(Color32::BLACK, 0.28);
+        shaded(painter, full, 0.0, [bright, dark]);
+    }
+}
+
+/// `galley` at `at`, on a shadow that keeps it readable over a picture; `color` is that of the parts
+/// laid out without one. Returns its box.
+#[expect(
+    clippy::must_use_candidate,
+    reason = "it draws; its box is a by-product"
+)]
+pub fn lettered(
+    painter: &egui::Painter,
+    at: Pos2,
+    galley: std::sync::Arc<egui::Galley>,
+    color: Color32,
+) -> Rect {
+    let shadow = Color32::from_black_alpha(220);
+    let rect = Rect::from_min_size(at, galley.size());
+    painter.galley_with_override_text_color(at + Vec2::splat(1.0), galley.clone(), shadow);
+    painter.galley(at, galley, color);
+    rect
+}
+
+/// One line of `text`, placed by `anchor` at `at`, with a shadow. Returns its box.
+#[expect(
+    clippy::must_use_candidate,
+    reason = "it draws; its box is a by-product"
+)]
+pub fn line(
+    painter: &egui::Painter,
+    (at, anchor): (Pos2, egui::Align2),
+    text: &str,
+    font: egui::FontId,
+    color: Color32,
+) -> Rect {
+    let galley = painter.layout_no_wrap(text.to_owned(), font, color);
+    let rect = anchor.anchor_size(at, galley.size());
+    lettered(painter, rect.min, galley, color)
+}
+
+/// A thin bar without a rim: a grid square's health or shield.
+pub fn strip(painter: &egui::Painter, rect: Rect, share: f32, color: Color32) {
+    painter.rect_filled(rect, 0.0, Color32::from_black_alpha(230));
+    let width = rect.width() * share.clamp(0.0, 1.0);
+    let inside = Rect::from_min_size(rect.min, egui::vec2(width, rect.height() - 1.0));
+    painter.rect_filled(inside, 0.0, color);
+}
+
+/// Senses clicks on `rect`, unless it is not `enabled`; it can be pointed at either way. The
+/// surface around it neither grows nor moves for it.
+pub fn pressable(ui: &mut egui::Ui, rect: Rect, enabled: bool) -> egui::Response {
+    let mut place = ui.new_child(egui::UiBuilder::new().max_rect(rect));
+    if !enabled {
+        place.disable();
+    }
+    place.allocate_rect(rect, egui::Sense::click())
+}
+
+/// The words of a tooltip: a title, then `lines`, of which the empty ones are left out.
+pub fn tooltip<'a>(
+    ui: &mut egui::Ui,
+    art: &HudArt<'_>,
+    title: &str,
+    lines: impl IntoIterator<Item = &'a str>,
+) {
+    let title = egui::RichText::new(title).font(art.fonts.strong(15.0));
+    ui.label(title.color(BRIGHT));
+    for line in lines.into_iter().filter(|line| !line.is_empty()) {
+        let line = egui::RichText::new(line).font(art.fonts.text(13.0));
+        ui.label(line.color(TEXT));
+    }
+}
+
+/// A plain lettered button in `rect`.
+pub fn button(
+    ui: &mut egui::Ui,
+    rect: Rect,
+    words: &str,
+    enabled: bool,
+    art: &HudArt<'_>,
+) -> egui::Response {
+    let response = pressable(ui, rect, enabled);
+    let rgb = Color32::from_rgb;
+    let (plate, edge, color) = if !enabled {
+        ([rgb(28, 32, 35); 2], rgb(48, 54, 58), LOCKED)
+    } else if response.is_pointer_button_down_on() {
+        ([rgb(24, 28, 32), rgb(38, 45, 51)], EDGE_LIT, BRIGHT)
+    } else if response.hovered() {
+        (
+            [rgb(84, 92, 98), rgb(56, 63, 69)],
+            rgb(190, 204, 210),
+            BRIGHT,
+        )
+    } else {
+        ([rgb(58, 66, 73), rgb(33, 39, 45)], EDGE_LIT, TEXT)
+    };
+    let painter = ui.painter();
+    shaded(painter, rect, 4.0, plate);
+    outline(painter, rect.shrink(0.5), 4.0, Stroke::new(1.0_f32, edge));
+    let place = (rect.center(), egui::Align2::CENTER_CENTER);
+    line(painter, place, words, art.fonts.strong(13.0), color);
+    response
+}

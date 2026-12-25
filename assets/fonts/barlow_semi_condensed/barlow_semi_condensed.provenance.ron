@@ -1,0 +1,10 @@
+(
+    format_version: 1,
+    font: "Barlow Semi Condensed",
+    license: "SIL Open Font License 1.1 (OFL.txt)",
+    source: "https://github.com/google/fonts/tree/main/ofl/barlowsemicondensed",
+    files: {
+        "BarlowSemiCondensed-Medium.ttf": "4998b693a190b76f2b11315844345a8546c1e2e6a320905507a9eed04edf8b48",
+        "BarlowSemiCondensed-SemiBold.ttf": "bd299f4bc5b44d30be8d42e9bad3a5df7d66af1cd55d0ed72a8b8916360a1424",
+    },
+)
