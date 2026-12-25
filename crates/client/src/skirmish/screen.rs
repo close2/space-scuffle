@@ -64,8 +64,8 @@ const START_SIZE: egui::Vec2 = egui::Vec2::new(200.0, 40.0);
 /// Smallest size of the `Exit` button, in egui points.
 const EXIT_SIZE: egui::Vec2 = egui::Vec2::new(96.0, 40.0);
 
-/// Width of the match menu, in egui points.
-const MENU_WIDTH: f32 = 440.0;
+/// Width of the match menu, in egui points: two columns of controls, in a window 1024 wide.
+const MENU_WIDTH: f32 = 940.0;
 
 /// Visible rectangles of the setup screen's controls, in egui points, recorded each frame.
 ///
@@ -162,15 +162,33 @@ fn draw_buttons(
     });
 }
 
-/// Lists what the mouse and the keys do.
+/// Lists what the mouse and the keys do, one below the other.
 fn draw_controls(ui: &mut egui::Ui) {
     ui.strong("Controls");
     ui.add_space(4.0);
-    egui::Grid::new("player_controls")
+    draw_control_rows(ui, "player_controls", &PLAYER_CONTROLS);
+}
+
+/// Lists the same in two columns, for the match menu, which has the height between the panels of
+/// the smallest window and no more.
+fn draw_controls_in_columns(ui: &mut egui::Ui) {
+    ui.strong("Controls");
+    ui.add_space(4.0);
+    let (first, second) = PLAYER_CONTROLS.split_at(PLAYER_CONTROLS.len().div_ceil(2));
+    ui.horizontal_top(|ui| {
+        draw_control_rows(ui, "player_controls", first);
+        ui.add_space(12.0);
+        draw_control_rows(ui, "more_player_controls", second);
+    });
+}
+
+/// The rows of `controls`, in a grid named `id`.
+fn draw_control_rows(ui: &mut egui::Ui, id: &str, controls: &[(&str, &str)]) {
+    egui::Grid::new(id)
         .num_columns(2)
         .spacing(egui::vec2(16.0, 4.0))
         .show(ui, |ui| {
-            for (control, effect) in PLAYER_CONTROLS {
+            for &(control, effect) in controls {
                 ui.strong(control);
                 ui.label(effect);
                 ui.end_row();
@@ -438,10 +456,16 @@ pub(super) fn match_menu_system(
                     look.set_if_neq(chosen);
                 }
                 ui.separator();
-                draw_controls(ui);
+                draw_controls_in_columns(ui);
             });
+            ui.min_rect()
         });
-    geometry.menu_window = window.map(|shown| shown.response.rect);
+    // The window itself never outgrows its room: what it cannot show stands outside it.
+    geometry.menu_window = window.map(|shown| {
+        shown
+            .inner
+            .map_or(shown.response.rect, |all| all.union(shown.response.rect))
+    });
     if let Some(viewer) = surrendering.filter(|_| confirmed) {
         setup.close_menu();
         let (world, queue) = session.world_and_commands();
