@@ -330,6 +330,45 @@ impl BattleCommandQueue {
         self.capture(generation, command, None)
     }
 
+    /// Whether `player` can give the match up now: it goes on, they are still in it, and no
+    /// surrender of theirs waits for its tick.
+    #[must_use]
+    pub fn can_surrender(&self, world: &SimWorld, player: PlayerId) -> bool {
+        accepts_orders(world, player).is_ok() && self.pending_surrender(player).is_none()
+    }
+
+    /// The surrender of `player` that still waits for its tick.
+    fn pending_surrender(&self, player: PlayerId) -> Option<SubmissionSequence> {
+        self.pending_commands()
+            .find(|(_, command)| {
+                command.player_id == player && command.order == UnitOrder::Surrender
+            })
+            .map(|(sequence, _)| sequence)
+    }
+
+    /// Gives the match up for `player`, on the next tick. While one surrender waits, another call
+    /// adds none and returns the waiting one.
+    /// # Errors
+    /// The typed errors of [`Self::submit`], such as a match that is over.
+    pub fn submit_surrender(
+        &mut self,
+        world: &SimWorld,
+        player: PlayerId,
+    ) -> Result<SubmissionSequence, SubmissionError> {
+        if let Some(waiting) = self.pending_surrender(player) {
+            return Ok(waiting);
+        }
+        self.submit(
+            world,
+            PlayerCommand {
+                player_id: player,
+                entities: Vec::new(),
+                order: UnitOrder::Surrender,
+                queue: false,
+            },
+        )
+    }
+
     /// Appends one admitted command in FIFO order and reports the queue.
     fn capture(
         &mut self,
@@ -1500,7 +1539,11 @@ fn validate(world: &SimWorld, command: &PlayerCommand) -> Result<(), SubmissionE
         return Err(SubmissionError::InvalidPlayer(command.player_id));
     }
     if command.entities.is_empty() {
-        return Err(SubmissionError::EmptySelection);
+        // A surrender is the player's own and names no unit; every other order needs one.
+        return match command.order {
+            UnitOrder::Surrender => Ok(()),
+            _ => Err(SubmissionError::EmptySelection),
+        };
     }
     let subject = order_subject(world, command.player_id, &command.order)?;
     for id in &command.entities {

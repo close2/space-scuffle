@@ -119,6 +119,8 @@ const CONCERNS: &[Concern] = &[
             "Update: client::battle_input::collect_pointer_intent",
             // Orders given on the minimap (plan 2026-12-01-minimap D-7).
             "Update: client::battle_input::minimap_orders::collect_minimap_orders",
+            // Queues the player's confirmed surrender.
+            "Update: client::skirmish::screen::match_menu_system",
             // The inspector's battle controls (restart, step) act on the session.
             "Update: client::lab_ui::lab_ui_system",
             // Ends the match when the player returns to the setup screen.

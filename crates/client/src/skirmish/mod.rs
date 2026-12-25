@@ -143,6 +143,8 @@ pub struct SkirmishSetup {
     pub failure: Option<String>,
     /// Whether the menu of a running match is open.
     pub menu_open: bool,
+    /// Whether that menu is asking if the player really gives the match up.
+    surrender_asked: bool,
     /// Map and seed of the running match, as the menu shows them.
     pub match_line: String,
     /// Whether the running match was started from the screen, so a rematch gets a new seed.
@@ -182,8 +184,14 @@ impl SkirmishSetup {
     pub fn request_open(&mut self) {
         if self.phase == SetupPhase::Closed {
             self.phase = SetupPhase::Opening;
-            self.menu_open = false;
+            self.close_menu();
         }
+    }
+
+    /// Closes the menu of the running match, and forgets the question it was asking.
+    fn close_menu(&mut self) {
+        self.menu_open = false;
+        self.surrender_asked = false;
     }
 
     /// Asks for a match of the current choices.
