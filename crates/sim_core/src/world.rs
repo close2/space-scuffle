@@ -186,6 +186,7 @@ pub struct SimWorld {
     pub(crate) scratch_neighbors: Vec<EntityId>,
     pub(crate) scratch_targets: Vec<(TargetPriorityKey, EntityId)>,
     pub(crate) scratch_acquisitions: Vec<(EntityId, crate::target_acquisition::Acquisition)>,
+    pub(crate) scratch_call: crate::target_acquisition::CallScratch,
     /// Units starting an attack dash this tick, with their dash (`attack_dash`).
     pub(crate) scratch_dashes: Vec<(EntityId, sim_types::AttackDashSpec)>,
     /// Phase 3 bookkeeping derived from `vision_maps`; excluded from the checksum.
@@ -301,6 +302,7 @@ impl SimWorld {
             scratch_neighbors: Vec::with_capacity(32),
             scratch_targets: Vec::with_capacity(64),
             scratch_acquisitions: Vec::with_capacity(64),
+            scratch_call: crate::target_acquisition::CallScratch::default(),
             scratch_dashes: Vec::new(),
             vision: VisionWorkspace::default(),
             effects: crate::effects::EffectWorld::default(),
