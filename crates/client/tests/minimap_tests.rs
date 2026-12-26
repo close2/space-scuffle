@@ -18,7 +18,7 @@
 //! - M-7: a right press on the minimap is the world's right click at the aim picked there (ground,
 //!   mineral, enemy in sight, enemy in fog, a structure's rally, Shift); a mode aims or is
 //!   cancelled; nothing orders without a selection or after the match; a rally and a right press
-//!   pass over the player's own soldiers.
+//!   pass over the player's own soldiers; an armed attack goes to the place under any square.
 //! - M-8: strikes on the viewer's units raise alerts by 5.0.14's overlap rule, with a ping, a feed
 //!   line and the struck flash; Space cycles them; Alt + click and the ping key ping.
 //! - M-9: B-183's attacker snapshot is a square of its owner while the view lists it, never picked.
@@ -1409,6 +1409,66 @@ fn m7_a_structure_rallies_and_nothing_orders_without_a_selection_or_a_match() {
     let at = on_minimap(&harness, Vec2::new(20.0, 20.0));
     harness.click(MouseButton::Left, at);
     assert!(camera_target(&mut harness).distance(Vec2::new(20.0, 20.0)) < 0.2);
+}
+
+/// T3 of playtest 10: an attack ordered on the minimap over the enemy's hall is an attack-move to
+/// the place. As an attack on the hall it made the army walk past a worker without a shot.
+#[test]
+fn m7_an_attack_over_the_enemys_hall_shoots_the_worker_on_the_way() {
+    let mut harness = skirmish();
+    let (hall, hall_at) = enemy_start_structure(&harness);
+    let soldier_kind = soldier_type(&harness);
+    let worker_kind = harness.world().entities[&local_workers(&harness)[0]].unit_type_id;
+    // Far from the hall, with the hall in sight of a scout so that its square is live.
+    scout_at(&mut harness, hall_at);
+    let size = frame(&harness).map_size();
+    let middle = Vec2::new(size.x as f32, size.y as f32) / 2.0;
+    let soldier_at = harness.open_ground(middle, 3.0);
+    let worker_at = harness.open_ground(soldier_at, 4.0);
+    let world = harness.world_mut();
+    let soldier = world
+        .spawn_unit(
+            soldier_kind,
+            LOCAL_PLAYER,
+            battle_harness::sim_position(soldier_at),
+        )
+        .expect("open ground");
+    harness.look_at(soldier_at);
+    run_ticks(&mut harness, 3);
+    harness.select(soldier);
+    assert_eq!(harness.selection().ids(), [soldier]);
+    let color = palette_color(&harness, ENEMY);
+    assert!(
+        mark_of(&harness, hall, color).is_some(),
+        "the hall's square"
+    );
+    *harness.app.world_mut().resource_mut::<CommandMode>() = CommandMode::AttackMove;
+    harness.step(1);
+    let at = on_minimap(&harness, hall_at);
+    harness.click(MouseButton::Left, at);
+    let orders = pending(&harness);
+    assert!(
+        matches!(
+            orders.last().map(|order| &order.order),
+            Some(UnitOrder::AttackMove { .. })
+        ),
+        "{orders:?}, status: {}",
+        harness.status()
+    );
+    let worker = harness
+        .world_mut()
+        .spawn_unit(worker_kind, ENEMY, battle_harness::sim_position(worker_at))
+        .expect("open ground");
+    let health = |harness: &Harness| {
+        harness
+            .world()
+            .entities
+            .get(&worker)
+            .map(|unit| unit.shields + unit.hp)
+    };
+    let before = health(&harness);
+    run_ticks(&mut harness, 50);
+    assert!(health(&harness) < before, "the worker is shot at");
 }
 
 /// F2 of playtest 8: the structure that reveals a place takes one key and a click, in the world or
