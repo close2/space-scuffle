@@ -208,6 +208,31 @@ fn the_players_coverage_is_the_creep_it_knows_never_the_truth() {
     );
 }
 
+/// A match opens on its start creep: the first picture draws it in full, with nothing blending
+/// in, and the first ticks blend only what grows from there.
+#[test]
+fn a_match_opens_with_its_start_creep_drawn_in_full() {
+    let mut harness = Harness::boot_scenario(ClientMode::Skirmish, "scenarios/swarm_skirmish.ron");
+    assert_eq!(harness.world().current_tick, 0, "premise: no tick ran");
+    let coverage = harness.app.world().resource::<CreepCoverage>();
+    let opening = coverage.levels().to_vec();
+    assert!(opening.contains(&FULL_COVERAGE), "the hall stands on creep");
+    assert_eq!(opening, coverage.targets(), "nothing is left to blend");
+    assert_eq!(coverage.blend_steps(), 0, "and nothing was blended");
+    run_ticks(&mut harness, 1);
+    let coverage = harness.app.world().resource::<CreepCoverage>();
+    let grown = coverage.targets().iter().zip(&opening);
+    let (new, held) = grown.fold((0, 0), |(new, held), (now, then)| {
+        let creep = usize::from(*now == FULL_COVERAGE);
+        let before = usize::from(*then == FULL_COVERAGE);
+        (new + creep * (1 - before), held + creep * before)
+    });
+    assert!(
+        new * 10 < held,
+        "the first tick adds a rim at most: {new} new cells, {held} held"
+    );
+}
+
 /// The sandbox shows the truth: its coverage's targets are the world's creep, cell for cell.
 #[test]
 fn the_sandbox_coverage_is_the_true_creep() {
