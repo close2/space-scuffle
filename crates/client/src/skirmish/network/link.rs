@@ -27,7 +27,8 @@ use std::time::Duration;
 
 use bevy::prelude::*;
 use lockstep::{
-    Desync, EndReason, GuestConfig, HostConfig, Identity, Lockstep, Phase, Seat, UdpLink,
+    Desync, EndReason, GuestConfig, HostConfig, Identity, Lockstep, Phase, RulesDigest, Seat, Slug,
+    UdpLink,
 };
 
 use super::view::SessionReport;
@@ -94,8 +95,9 @@ impl OpenError {
 pub struct SessionLink {
     opening: Option<Mutex<Receiver<Result<Opened, OpenError>>>>,
     identity: Option<Identity>,
-    /// Whether the agreed map differs from the one here, once it was compared.
-    map_differs: Option<bool>,
+    /// The map of the match, by its name and digest, and whether the one here differs, once it
+    /// was compared.
+    compared: Option<(Slug, RulesDigest, bool)>,
     log: Option<CommandLog>,
     /// Ticks between an order and its effect, as last logged.
     delay: Option<u32>,
@@ -150,9 +152,10 @@ fn open(root: &Path, trial: &NetTrial, request: NetRequest) -> Option<Result<Ope
                 identity,
             })
         })(),
-        NetRequest::Accept | NetRequest::SetPaused(_) | NetRequest::Decline | NetRequest::Leave => {
-            return None
-        }
+        NetRequest::Answer { .. }
+        | NetRequest::SetPaused(_)
+        | NetRequest::Decline
+        | NetRequest::Leave => return None,
     })
 }
 
@@ -266,6 +269,23 @@ impl SessionLink {
         }
     }
 
+    /// Compares the map of the match with the one here. A guest that asks on may hear of another
+    /// match, when the host has gone back to the setup screen and waits again.
+    fn compare_map(&mut self, phase: Phase<'_>, root: &Path) {
+        let (Phase::Asking(setup) | Phase::Loading(setup)) = phase else {
+            return;
+        };
+        let known = |(map, digest, _): &(Slug, RulesDigest, bool)| {
+            *map == setup.map && *digest == setup.map_digest
+        };
+        if !self.compared.as_ref().is_some_and(known) {
+            // A map that is not here at all is found missing by its name.
+            let here = map_digest(root, &setup.map).ok();
+            let differs = here.is_some_and(|digest| digest != setup.map_digest);
+            self.compared = Some((setup.map.clone(), setup.map_digest, differs));
+        }
+    }
+
     /// Adds the frame's ticks to the record, and writes it down once the match is over.
     fn record(&mut self, net: &NetMatch, trial: &NetTrial) {
         if let Some(log) = &mut self.log {
@@ -306,9 +326,9 @@ pub(in crate::skirmish) fn serve_requests(
             NetRequest::Host(_) | NetRequest::Join(_) => {
                 link.begin(root.as_path().to_path_buf(), trial.clone(), request);
             }
-            NetRequest::Accept => {
+            NetRequest::Answer { question, yes } => {
                 if let Some(net) = &mut net {
-                    net.accept();
+                    net.answer(question, yes);
                 }
             }
             NetRequest::SetPaused(paused) => {
@@ -364,8 +384,8 @@ pub(in crate::skirmish) fn report_session(
                 pause_left: Duration::ZERO,
                 peer_pause_left: Duration::ZERO,
                 waited: Duration::ZERO,
-                last_refusal: None,
-                peer_accepted: false,
+                question: None,
+                last_guest: None,
                 map_differs: false,
                 detail: link.detail.as_deref(),
             });
@@ -381,11 +401,7 @@ pub(in crate::skirmish) fn report_session(
         link.delay = delay;
         info!("Orders take effect after {ticks} ticks");
     }
-    if let (None, Some(setup)) = (link.map_differs, net.setup()) {
-        // A map that is not here at all is found missing by its name.
-        let here = map_digest(root.as_path(), &setup.map).ok();
-        link.map_differs = Some(here.is_some_and(|digest| digest != setup.map_digest));
-    }
+    link.compare_map(net.phase(), root.as_path());
     if let (None, Some(error)) = (&link.detail, net.carrier_error()) {
         link.detail = Some(format!("{error}."));
     }
@@ -400,9 +416,12 @@ pub(in crate::skirmish) fn report_session(
         pause_left: net.pause_left().unwrap_or_default(),
         peer_pause_left: net.peer_pause_left().unwrap_or_default(),
         waited: link.waited,
-        last_refusal: net.last_refusal(),
-        peer_accepted: net.peer_accepted(),
-        map_differs: link.map_differs.unwrap_or_default(),
+        question: net.question(),
+        last_guest: net.last_guest(),
+        map_differs: link
+            .compared
+            .as_ref()
+            .is_some_and(|(_, _, differs)| *differs),
         detail: link.detail.as_deref(),
     });
 }

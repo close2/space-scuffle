@@ -14,15 +14,6 @@ use crate::play::{Fault, Play, Violation};
 use std::collections::VecDeque;
 use std::time::Duration;
 
-/// Who plays the agreed match. A host does from the start, since it is its player's offer.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct Consent {
-    /// Whether this side's player does.
-    pub(crate) ours: bool,
-    /// Whether the peer's player does.
-    pub(crate) theirs: bool,
-}
-
 /// The connection to an accepted peer.
 #[derive(Debug)]
 pub(crate) struct Link {
@@ -32,8 +23,7 @@ pub(crate) struct Link {
     pub(crate) play: Play,
     /// Whether the peer has shown that it knows this side's token.
     pub(crate) answered: bool,
-    pub(crate) consent: Consent,
-    /// How long the offer has waited for the guest's yes or, after it, for the first tick.
+    /// How long the agreed match has waited for its first tick.
     pub(crate) arranging: Duration,
     /// Number of the last update sent.
     sent: u64,
@@ -56,22 +46,10 @@ impl Link {
             play: Play::new(own, peer),
             // An offer is itself an answer.
             answered: !hosting,
-            consent: Consent {
-                ours: hosting,
-                theirs: !hosting,
-            },
             arranging: Duration::ZERO,
             sent: 0,
             newest: 0,
             peer_left: false,
-        }
-    }
-
-    /// Notes that this side's player plays the match.
-    pub(crate) const fn accept(&mut self) {
-        if !self.consent.ours {
-            self.consent.ours = true;
-            self.arranging = Duration::ZERO;
         }
     }
 
@@ -80,10 +58,6 @@ impl Link {
         if update.sequence > self.newest {
             self.newest = update.sequence;
             self.play.observe(update.paused, update.way);
-        }
-        if update.accepted && !self.consent.theirs {
-            self.consent.theirs = true;
-            self.arranging = Duration::ZERO;
         }
         if !self.play.outgoing.confirm(update.received) {
             return Err(Violation::Confirmation.into());
@@ -102,7 +76,6 @@ impl Link {
             let update = Update {
                 sequence: self.sent,
                 received: self.play.received(),
-                accepted: self.consent.ours,
                 paused: self.play.is_paused_here(),
                 way: self.play.way(),
                 goodbye,
@@ -120,7 +93,6 @@ impl Link {
         let update = Update {
             sequence: self.sent,
             received: self.play.received(),
-            accepted: self.consent.ours,
             paused: false,
             way: None,
             goodbye: Some(Goodbye::Heard),

@@ -7,8 +7,8 @@
 #[path = "support/network.rs"]
 mod network;
 
-use lockstep::{EndReason, Lockstep, Phase, UdpLink, MAX_DATAGRAM};
-use network::{guest_config, host_config, offered, play_due, TestResult};
+use lockstep::{EndReason, Lockstep, Phase, UdpLink, MAX_DATAGRAM, PROTOCOL_VERSION};
+use network::{guest_config, host_config, offered, play_due, welcome, TestResult};
 use std::net::{SocketAddr, UdpSocket};
 use std::time::Duration;
 
@@ -32,6 +32,7 @@ fn a_match_runs_over_local_sockets_and_strangers_are_ignored() -> TestResult {
             stranger.send_to(&[0; MAX_DATAGRAM + 100], address)?;
             for (side, (link, session)) in links.iter_mut().zip(sides.iter_mut()).enumerate() {
                 link.receive(session, FRAME)?;
+                welcome(session);
                 if offered(session).is_some() {
                     session.begin(0)?;
                 }
@@ -65,6 +66,7 @@ fn a_host_that_hosts_again_on_its_port_still_says_goodbye_to_the_last_guest() ->
     let mut old = Lockstep::join(guest_config("b")?, 2_222);
     let frame = |link: &mut UdpLink, session: &mut Lockstep| -> TestResult {
         link.receive(session, FRAME)?;
+        welcome(session);
         if offered(session).is_some() {
             session.begin(0)?;
         }
@@ -90,8 +92,10 @@ fn a_host_that_hosts_again_on_its_port_still_says_goodbye_to_the_last_guest() ->
     let mut new = Lockstep::join(guest_config("b")?, 4_444);
     let stranger = UdpSocket::bind("127.0.0.1:0")?;
     stranger.set_nonblocking(true)?;
+    let mut goodbye = b"SL\x00\x00\x04 goodbye".to_vec();
+    goodbye[2..4].copy_from_slice(&PROTOCOL_VERSION.to_le_bytes());
     for _ in 0..500 {
-        stranger.send_to(b"SL\x04\x00\x04 goodbye", address)?;
+        stranger.send_to(&goodbye, address)?;
         frame(&mut host_link, &mut host)?;
         frame(&mut old_link, &mut old)?;
         frame(&mut new_link, &mut new)?;
@@ -151,6 +155,7 @@ fn a_guest_behind_a_restarted_router_is_answered_at_its_new_port() -> TestResult
             }
             for (side, (link, session)) in links.iter_mut().zip(sides.iter_mut()).enumerate() {
                 link.receive(session, FRAME)?;
+                welcome(session);
                 if offered(session).is_some() {
                     session.begin(0)?;
                 }

@@ -7,7 +7,8 @@
 //! # The course of a session
 //! ```text
 //! guest  Joining --Hello--> host Waiting        the host compares build, rules and faction
-//!        Loading <--Offer-- Loading             or answers with a Refusal and stays Waiting
+//!        Asking  <--Asked--      Waiting        its player reads who asks, and answers (`door`)
+//!        Loading <--Offer-- Loading             yes; or a Refusal, and the host stays Waiting
 //!        begin(checksum)    begin(checksum)     each side builds the starting world
 //!        Playing <-Update-> Playing             tick 0 runs when both sides' turn 0 is there
 //!        Ended   <-Update-> Ended               with a goodbye that says why, until it is confirmed
@@ -27,6 +28,7 @@
 //! - The peer may move to another address. Only an update with this session's tag that is newer
 //!   than every one before shows where it is ([`Lockstep::receive_from_elsewhere`]).
 
+use crate::door::{pass_of, Answer, Asking, Door, LastGuest, Question};
 use crate::farewell::{Farewell, Reception};
 use crate::identity::{Identity, Label, MatchSetup, RulesDigest, Seat, Slug};
 use crate::link::Link;
@@ -36,20 +38,19 @@ use crate::message::{
 use crate::play::{Desync, Fault, Play, Step, SubmitError, Violation, Wait};
 use sim_types::{PlayerCommand, PlayerSlot, Tick};
 use std::collections::VecDeque;
+use std::net::IpAddr;
 use std::time::Duration;
 
 /// How long a guest asks before it gives up.
 pub const JOIN_LIMIT: Duration = Duration::from_secs(15);
 
-/// How long a guest has to accept the offered match.
-pub const OFFER_LIMIT: Duration = Duration::from_secs(120);
-
-/// How long the two sides have to build their starting worlds once both players want the match.
+/// How long the two sides have to build their starting worlds once the match is agreed.
 pub const LOADING_LIMIT: Duration = Duration::from_secs(120);
 
-/// How long a guest that has not accepted yet may be silent. Its program only shows the offer and
-/// answers 25 times a second, so it is gone.
-pub const OFFER_SILENCE: Duration = Duration::from_secs(10);
+/// How long a host that has answered a guest may be silent while the guest asks on, and a guest
+/// when it is offered the match. Neither program is busy then, so the silent one is gone. It is
+/// long enough for a host that puts a match away to wait for a player again.
+pub const ASKING_SILENCE: Duration = Duration::from_secs(10);
 
 /// How long a side that builds its starting world may be silent: longer than a slow computer may
 /// stand still over it.
@@ -77,8 +78,12 @@ pub(crate) const LONGEST_STEP: Duration = Duration::from_secs(1);
 /// orders whole armies about.
 const DATAGRAMS_PER_SECOND: u32 = 250;
 
-/// Most refusals waiting to be sent.
+/// Most answers to hellos waiting to be sent.
 const MAX_REPLIES: usize = 8;
+
+/// How often a guest says that it asks no more. Nobody confirms it; if all are lost, its silence
+/// says the same a little later.
+const WITHDRAWALS: usize = 3;
 
 /// What a host decides before anyone joins.
 #[derive(Clone, Debug)]
@@ -123,9 +128,9 @@ pub enum EndReason {
     PeerGaveUp,
     /// The other side cannot build the offered match.
     PeerUnplayable,
-    /// The guest did not accept the offered match within [`OFFER_LIMIT`].
+    /// Guest: the host fell silent before its player had answered.
     Unanswered,
-    /// Both players wanted the match, but it did not start within [`LOADING_LIMIT`].
+    /// The match was agreed, but did not start within [`LOADING_LIMIT`].
     NotLoaded,
     /// The other side was silent or sent no turn for too long, or says so of this one.
     TimedOut,
@@ -146,10 +151,15 @@ pub enum EndReason {
 /// Where a session stands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Phase<'a> {
-    /// Host: nobody has joined yet.
+    /// Host: nobody has joined yet. [`Lockstep::question`] says who wants to.
     Waiting,
     /// Guest: the host has not answered yet.
     Joining,
+    /// Guest: the host's player is asked whether to play this match. The caller may
+    /// [`Lockstep::decline`] it.
+    Asking(&'a MatchSetup),
+    /// Guest: the host has a match, running or over, that it has not put away. This side asks on.
+    Busy,
     /// The match is agreed. The caller builds the starting world and calls [`Lockstep::begin`].
     Loading(&'a MatchSetup),
     /// The match runs.
@@ -178,8 +188,8 @@ pub enum CallError {
 /// The two ways into a session.
 #[derive(Debug)]
 enum Role {
-    Host(HostConfig),
-    Guest(GuestConfig),
+    Host(HostConfig, Door),
+    Guest(GuestConfig, Asking),
 }
 
 #[derive(Debug)]
@@ -214,7 +224,6 @@ pub struct Lockstep {
     /// Position in the running second, and the datagrams read in it.
     second: (Duration, u32),
     dropped: u64,
-    last_refusal: Option<Refusal>,
 }
 
 impl Lockstep {
@@ -226,13 +235,13 @@ impl Lockstep {
         if config.seat.slot == config.guest_slot {
             return Err(CallError::SharedSlot(config.guest_slot));
         }
-        Ok(Self::new(Role::Host(config), token))
+        Ok(Self::new(Role::Host(config, Door::default()), token))
     }
 
     /// A guest that asks to join. `token` must be random and new for every session.
     #[must_use]
     pub fn join(config: GuestConfig, token: u64) -> Self {
-        Self::new(Role::Guest(config), token)
+        Self::new(Role::Guest(config, Asking::default()), token)
     }
 
     fn new(role: Role, token: u64) -> Self {
@@ -246,7 +255,6 @@ impl Lockstep {
             silence: Duration::ZERO,
             second: (Duration::ZERO, 0),
             dropped: 0,
-            last_refusal: None,
         }
     }
 
@@ -254,8 +262,12 @@ impl Lockstep {
     #[must_use]
     pub fn phase(&self) -> Phase<'_> {
         match (&self.stage, &self.role) {
-            (Stage::Open, Role::Host(_)) => Phase::Waiting,
-            (Stage::Open, Role::Guest(_)) => Phase::Joining,
+            (Stage::Open, Role::Host(..)) => Phase::Waiting,
+            (Stage::Open, Role::Guest(_, asking)) => match &asking.setup {
+                _ if asking.busy => Phase::Busy,
+                Some(setup) => Phase::Asking(setup),
+                None => Phase::Joining,
+            },
             (Stage::Linked(link), _) if link.play.has_begun() => Phase::Playing(&link.setup),
             (Stage::Linked(link), _) => Phase::Loading(&link.setup),
             (Stage::Ended { reason, .. }, _) => Phase::Ended(reason),
@@ -329,37 +341,37 @@ impl Lockstep {
         self.dropped
     }
 
-    /// Why the host last turned a guest away.
+    /// Host: what became of the last guest that got no match.
     #[must_use]
-    pub const fn last_refusal(&self) -> Option<&Refusal> {
-        self.last_refusal.as_ref()
-    }
-
-    /// Whether the other player plays the agreed match: a guest once it has accepted, and a host
-    /// from its offer on.
-    #[must_use]
-    pub fn peer_accepted(&self) -> bool {
-        matches!(&self.stage, Stage::Linked(link) if link.consent.theirs)
-    }
-
-    /// Guest: says that the local player wants the offered match, before its world is built.
-    /// Does nothing without an offer.
-    pub fn accept(&mut self) {
-        if let Stage::Linked(link) = &mut self.stage {
-            link.accept();
-            self.due = true;
+    pub const fn last_guest(&self) -> Option<&LastGuest> {
+        match &self.role {
+            Role::Host(_, door) => door.last_guest.as_ref(),
+            Role::Guest(..) => None,
         }
     }
 
-    /// Reports the starting world built and its checksum, which lets the match start. It accepts
-    /// the match, too.
+    /// Host: who wants to play, while the phase is [`Phase::Waiting`].
+    #[must_use]
+    pub fn question(&self) -> Option<Question<'_>> {
+        match (&self.stage, &self.role) {
+            (Stage::Open, Role::Host(_, door)) => door.question(),
+            _ => None,
+        }
+    }
+
+    /// Host: answers the question of this `id`. After a yes the match is agreed as soon as the
+    /// guest is heard again. Does nothing if the question does not stand any more.
+    pub fn answer(&mut self, id: u64, yes: bool) {
+        if let (Stage::Open, Role::Host(_, door)) = (&self.stage, &mut self.role) {
+            door.answer(id, yes);
+        }
+    }
+
+    /// Reports the starting world built and its checksum, which lets the match start.
     ///
     /// # Errors
     /// [`CallError::NothingToBegin`] unless the phase is [`Phase::Loading`].
     pub fn begin(&mut self, checksum: u64) -> Result<(), CallError> {
-        if let Stage::Linked(link) = &mut self.stage {
-            link.accept();
-        }
         let play = self.play_mut().filter(|play| !play.has_begun());
         let result = play.ok_or(CallError::NothingToBegin)?.begin(checksum);
         self.end_on_desync(result);
@@ -436,7 +448,20 @@ impl Lockstep {
             Some(_) => Goodbye::GaveUp,
             None => Goodbye::Left,
         };
+        let withdrawal = self.withdrawal(false);
         self.end(EndReason::Left, Some(goodbye));
+        self.outbox.extend(withdrawal);
+    }
+
+    /// What a guest without an offer tells the host when it goes.
+    fn withdrawal(&self, unplayable: bool) -> Vec<Vec<u8>> {
+        let token = self.token;
+        match (&self.stage, &self.role) {
+            (Stage::Open, Role::Guest(..)) => {
+                vec![Message::Withdraw { token, unplayable }.encode(OPEN_KEY); WITHDRAWALS]
+            }
+            _ => Vec::new(),
+        }
     }
 
     /// Takes what the ended session still has to say to its peer, for whoever keeps the socket.
@@ -449,9 +474,11 @@ impl Lockstep {
         }
     }
 
-    /// Ends the session because the offered match cannot be built here.
+    /// Ends the session because its match cannot be built here.
     pub fn decline(&mut self) {
+        let withdrawal = self.withdrawal(true);
         self.end(EndReason::Unplayable, Some(Goodbye::Unplayable));
+        self.outbox.extend(withdrawal);
     }
 
     fn end_on_desync(&mut self, result: Result<(), Desync>) {
@@ -496,8 +523,15 @@ impl Lockstep {
         let silence = self.silence;
         match &mut self.stage {
             Stage::Open => {
-                if matches!(self.role, Role::Guest(_)) && silence >= JOIN_LIMIT {
-                    self.end(EndReason::NoAnswer, None);
+                let (limit, reason) = match &mut self.role {
+                    Role::Host(_, door) => return door.advance(elapsed),
+                    Role::Guest(_, asking) if asking.is_heard() => {
+                        (ASKING_SILENCE, EndReason::Unanswered)
+                    }
+                    Role::Guest(..) => (JOIN_LIMIT, EndReason::NoAnswer),
+                };
+                if silence >= limit {
+                    self.end(reason, None);
                 }
             }
             Stage::Linked(link) => {
@@ -526,7 +560,11 @@ impl Lockstep {
     /// [`Phase::Waiting`], and to the peer from then on.
     pub fn outgoing(&mut self) -> Option<Vec<u8>> {
         if let Stage::Ended { farewell, .. } = &mut self.stage {
-            return farewell.as_mut()?.outgoing();
+            // Without a farewell only a withdrawal can be left.
+            return match farewell {
+                Some(farewell) => farewell.outgoing(),
+                None => self.outbox.pop_front(),
+            };
         }
         if self.outbox.is_empty() && self.due {
             self.due = false;
@@ -539,9 +577,10 @@ impl Lockstep {
     fn fill_outbox(&mut self) {
         match &mut self.stage {
             Stage::Open => {
-                if let Role::Guest(guest) = &self.role {
+                if let Role::Guest(guest, asking) = &self.role {
                     let hello = Message::Hello {
                         token: self.token,
+                        pass: asking.pass,
                         identity: guest.identity.clone(),
                         name: guest.name.clone(),
                         loadout: guest.loadout.clone(),
@@ -576,7 +615,7 @@ impl Lockstep {
                 let is_peer =
                     matches!(message, Ok(Message::Update(update)) if update.sequence > newest);
                 if is_peer {
-                    self.receive(datagram);
+                    self.receive_update(datagram);
                 }
                 is_peer
             }
@@ -591,15 +630,31 @@ impl Lockstep {
         is_peer
     }
 
-    /// Takes one datagram from the network that came from the peer's address, or from anyone
-    /// while there is no peer. [`Self::receive_from_elsewhere`] takes the others.
-    pub fn receive(&mut self, datagram: &[u8]) {
+    /// The answer to a datagram that [`Self::receive_from_elsewhere`] knows nothing about: a guest
+    /// who asks for a match while this host has one, running or over, hears that it is
+    /// [`Phase::Busy`]. The answer is shorter than any question, and changes nothing here.
+    #[must_use]
+    pub fn answer_elsewhere(&self, datagram: &[u8]) -> Option<Vec<u8>> {
+        let (Stage::Linked(_) | Stage::Ended { .. }, Role::Host(..)) = (&self.stage, &self.role)
+        else {
+            return None;
+        };
+        match Message::decode(datagram, OPEN_KEY) {
+            Ok(Message::Hello { token, .. }) => Some(Message::Busy.encode(token)),
+            _ => None,
+        }
+    }
+
+    /// Takes one datagram from the network that came from the peer, or from anyone while there is
+    /// no peer. `sender` is the machine it came from. [`Self::receive_from_elsewhere`] takes the
+    /// others.
+    pub fn receive(&mut self, sender: IpAddr, datagram: &[u8]) {
         let understood = match (&mut self.stage, &self.role) {
             (Stage::Ended { farewell, .. }, _) => farewell
                 .as_mut()
                 .is_some_and(|farewell| farewell.receive(datagram) != Reception::Foreign),
-            (Stage::Open, Role::Host(_)) => self.receive_hello(datagram),
-            (Stage::Open, Role::Guest(_)) => self.receive_answer(datagram),
+            (Stage::Open, Role::Host(..)) => self.receive_hello(sender, datagram),
+            (Stage::Open, Role::Guest(..)) => self.receive_answer(datagram),
             _ => self.receive_update(datagram),
         };
         if !understood {
@@ -607,50 +662,51 @@ impl Lockstep {
         }
     }
 
-    /// Host without a guest: a hello, which is answered with an offer or a refusal.
-    fn receive_hello(&mut self, datagram: &[u8]) -> bool {
-        let Role::Host(host) = &self.role else {
+    /// Host without a guest: a hello, which is answered with the way its question stands, or a
+    /// withdrawal.
+    fn receive_hello(&mut self, sender: IpAddr, datagram: &[u8]) -> bool {
+        let Role::Host(host, door) = &mut self.role else {
             return false;
         };
         let Some(version) = version_of(datagram) else {
             return false;
         };
         let reply = if version == PROTOCOL_VERSION {
-            let Ok(Message::Hello {
-                token,
-                identity,
-                name,
-                loadout,
-            }) = Message::decode(datagram, OPEN_KEY)
-            else {
-                return false;
+            let (token, pass, identity, name, loadout) = match Message::decode(datagram, OPEN_KEY) {
+                Ok(Message::Hello {
+                    token,
+                    pass,
+                    identity,
+                    name,
+                    loadout,
+                }) => (token, pass, identity, name, loadout),
+                Ok(Message::Withdraw { token, unplayable }) => {
+                    return door.withdraw(sender, token, unplayable);
+                }
+                _ => return false,
             };
-            let refusal = if identity.build != host.identity.build {
-                Refusal::Build(host.identity.build.clone())
-            } else if identity.rules != host.identity.rules {
-                Refusal::Rules
-            } else if !host.guest_loadouts.contains(&loadout) {
-                Refusal::Loadout
+            let own_pass = pass_of(self.token, sender);
+            let answer = if let Some(refusal) = misfit(host, &identity, &loadout) {
+                door.last_guest = Some(LastGuest::TurnedAway(refusal.clone()));
+                Message::Refuse(refusal)
+            } else if pass != own_pass {
+                Message::Pass(own_pass)
             } else {
-                let setup = MatchSetup {
-                    map: host.map.clone(),
-                    map_digest: host.map_digest,
-                    seed: host.seed,
-                    host: host.seat.clone(),
-                    guest: Seat {
-                        slot: host.guest_slot,
-                        name,
-                        loadout,
-                    },
-                };
-                self.connect(Link::new(token, setup, true));
-                return true;
+                match door.hear(sender, token, &name, &loadout) {
+                    Answer::None => Message::Asked(setup_with(host, name, loadout)),
+                    Answer::No => Message::Refuse(Refusal::Declined),
+                    Answer::Yes => {
+                        let setup = setup_with(host, name, loadout);
+                        self.connect(Link::new(token, setup, true));
+                        return true;
+                    }
+                }
             };
-            self.last_refusal = Some(refusal.clone());
-            Message::Refuse(refusal).encode(token)
+            answer.encode(token)
         } else {
             // The bare notice tells the guest; the host's own player reads it here.
-            self.last_refusal = Some(Refusal::Build(host.identity.build.clone()));
+            let refusal = Refusal::Build(host.identity.build.clone());
+            door.last_guest = Some(LastGuest::TurnedAway(refusal));
             version_notice()
         };
         if self.outbox.len() < MAX_REPLIES {
@@ -661,17 +717,38 @@ impl Lockstep {
 
     /// Guest without an offer: the host's answer.
     fn receive_answer(&mut self, datagram: &[u8]) -> bool {
-        let Role::Guest(guest) = &self.role else {
+        let Role::Guest(guest, asking) = &mut self.role else {
             return false;
         };
-        if let Some(version) = version_of(datagram).filter(|&theirs| theirs != PROTOCOL_VERSION) {
+        // Its notice has no tag, so it counts only until the host has shown that it speaks this one.
+        let other = version_of(datagram).filter(|&theirs| theirs != PROTOCOL_VERSION);
+        if let Some(version) = other.filter(|_| !asking.is_heard()) {
             self.end(EndReason::Version(version), None);
             return true;
         }
+        let is_ours = |setup: &MatchSetup| {
+            setup.guest.name == guest.name && setup.guest.loadout == guest.loadout
+        };
         match Message::decode(datagram, self.token) {
             Ok(Message::Refuse(refusal)) => self.end(EndReason::Refused(refusal), None),
+            Ok(Message::Pass(pass)) => {
+                // The first is used at once. A host that gave others would not set the pace.
+                self.due |= asking.pass == 0;
+                asking.pass = pass;
+            }
+            Ok(Message::Asked(setup)) if is_ours(&setup) => {
+                asking.busy = false;
+                if asking.setup.as_deref() != Some(&setup) {
+                    asking.setup = Some(Box::new(setup));
+                }
+                self.silence = Duration::ZERO;
+            }
+            Ok(Message::Busy) => {
+                asking.busy = true;
+                self.silence = Duration::ZERO;
+            }
             Ok(Message::Offer { token, setup }) => {
-                let ours = setup.guest.name == guest.name && setup.guest.loadout == guest.loadout;
+                let ours = is_ours(&setup);
                 self.connect(Link::new(token, setup, false));
                 if !ours {
                     let reason = EndReason::Violation(Violation::Offer);
@@ -694,11 +771,11 @@ impl Lockstep {
     fn receive_update(&mut self, datagram: &[u8]) -> bool {
         let update = match Message::decode(datagram, self.token) {
             Ok(Message::Update(update)) => update,
-            // The host repeats an offer until it is answered.
-            Ok(Message::Offer { .. }) => return true,
-            Ok(Message::Hello { .. } | Message::Refuse(_)) => return false,
-            // The guest repeats a hello until it is answered.
-            Err(_) => return self.is_repeated_hello(datagram),
+            // The host repeats an offer until it is answered, and the offer may overtake what the
+            // host answered to earlier hellos.
+            Ok(Message::Offer { .. } | Message::Asked(_) | Message::Pass(_)) => return true,
+            Ok(_) => return false,
+            Err(_) => return self.receive_late_question(datagram),
         };
         self.second.1 += 1;
         if self.second.1 > DATAGRAMS_PER_SECOND {
@@ -731,26 +808,67 @@ impl Lockstep {
         true
     }
 
-    fn is_repeated_hello(&self, datagram: &[u8]) -> bool {
-        let Ok(Message::Hello { token, .. }) = Message::decode(datagram, OPEN_KEY) else {
+    /// What the guest said before the offer reached it: a repeat of its hello, or that it has gone.
+    fn receive_late_question(&mut self, datagram: &[u8]) -> bool {
+        let Stage::Linked(link) = &self.stage else {
             return false;
         };
-        matches!(&self.stage, Stage::Linked(link) if link.peer_token == token)
+        match Message::decode(datagram, OPEN_KEY) {
+            Ok(Message::Hello { token, .. }) => token == link.peer_token,
+            Ok(Message::Withdraw { token, unplayable })
+                if token == link.peer_token && !link.answered =>
+            {
+                let reason = if unplayable {
+                    EndReason::PeerUnplayable
+                } else {
+                    EndReason::PeerLeft
+                };
+                self.end(reason, None);
+                true
+            }
+            _ => false,
+        }
+    }
+}
+
+/// Why `host` cannot play with a guest that brings `identity` and `loadout`, if it cannot.
+fn misfit(host: &HostConfig, identity: &Identity, loadout: &Slug) -> Option<Refusal> {
+    if identity.build != host.identity.build {
+        Some(Refusal::Build(host.identity.build.clone()))
+    } else if identity.rules != host.identity.rules {
+        Some(Refusal::Rules)
+    } else if !host.guest_loadouts.contains(loadout) {
+        Some(Refusal::Loadout)
+    } else {
+        None
+    }
+}
+
+/// The match of `host` with the guest `name`, who plays `loadout`.
+fn setup_with(host: &HostConfig, name: Label, loadout: Slug) -> MatchSetup {
+    MatchSetup {
+        map: host.map.clone(),
+        map_digest: host.map_digest,
+        seed: host.seed,
+        host: host.seat.clone(),
+        guest: Seat {
+            slot: host.guest_slot,
+            name,
+            loadout,
+        },
     }
 }
 
 /// Why a match that is not on its first tick yet is given up, and what the peer is told, once the
 /// peer has been silent for `silence` or the arrangement of `link` has taken too long.
 fn arrangement_ending(link: &Link, silence: Duration) -> Option<(EndReason, Goodbye)> {
-    let silence_limit = if link.consent.theirs {
+    let silence_limit = if link.answered {
         LOADING_SILENCE
     } else {
-        OFFER_SILENCE
+        ASKING_SILENCE
     };
     if silence >= silence_limit {
         Some((EndReason::TimedOut, Goodbye::TimedOut))
-    } else if !(link.consent.ours && link.consent.theirs) {
-        (link.arranging >= OFFER_LIMIT).then_some((EndReason::Unanswered, Goodbye::Unanswered))
     } else {
         (link.arranging >= LOADING_LIMIT).then_some((EndReason::NotLoaded, Goodbye::NotLoaded))
     }
@@ -763,7 +881,6 @@ const fn reason_of(goodbye: Goodbye) -> Option<EndReason> {
         Goodbye::Left => EndReason::PeerLeft,
         Goodbye::GaveUp => EndReason::PeerGaveUp,
         Goodbye::Unplayable => EndReason::PeerUnplayable,
-        Goodbye::Unanswered => EndReason::Unanswered,
         Goodbye::NotLoaded => EndReason::NotLoaded,
         Goodbye::Desync(theirs) => EndReason::Desync(Desync {
             tick: theirs.tick,

@@ -213,6 +213,18 @@ impl SkirmishSetup {
         }
     }
 
+    /// Goes back to the screen from a match on its way: a load is given up, and what it has
+    /// committed is ended.
+    fn put_match_away(&mut self, load: &mut MatchLoad) {
+        load.abandon();
+        if self.phase == SetupPhase::Starting {
+            self.phase = SetupPhase::Open;
+            self.agreed = None;
+        } else {
+            self.request_open();
+        }
+    }
+
     /// Closes the menu of the running match, and forgets the question it was asking.
     fn close_menu(&mut self) {
         self.menu_open = false;

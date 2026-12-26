@@ -252,12 +252,16 @@ impl Duel {
             clients,
             weather: control,
         };
-        // The host's phase is known at once, the guest's after the offer's journey.
+        // The host says yes at once; the question, the yes and the offer travel first.
         let mut started = [false; 2];
         let mut loading = [0; 2];
         for _ in 0..200 {
             duel.frame();
             for (side, client) in duel.clients.iter_mut().enumerate() {
+                let asked = client.net().question().map(|question| question.id);
+                if let Some(question) = asked {
+                    client.net_mut().answer(question, true);
+                }
                 let started = &mut started[side];
                 if *started || !matches!(client.net().phase(), Phase::Loading(_)) {
                     continue;

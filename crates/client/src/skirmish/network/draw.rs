@@ -50,7 +50,7 @@ const TITLE_SIZE: f32 = 26.0;
 /// Widest the lines of a sign grow before they wrap, in points.
 const LINES_WIDTH: f32 = 900.0;
 
-/// Widest a sign over the match grows before its text wraps, in points.
+/// Width of a sign over the match, in points, unless its buttons need more.
 const SIGN_WIDTH: f32 = 440.0;
 
 /// Smallest size of a sign's buttons, in points.
@@ -175,10 +175,13 @@ pub(in crate::skirmish) fn draw_guest_fields(
     );
 }
 
-/// How much `kind` stands out on a sign: what most players press next is its main button.
-const fn weight(kind: NetButton) -> Weight {
+/// How much `kind` stands out among `buttons`: what most players press next is the main one.
+fn weight(kind: NetButton, buttons: &[NetButton]) -> Weight {
     match kind {
-        NetButton::Accept | NetButton::Resume | NetButton::Setup => Weight::Main,
+        NetButton::Setup if buttons.contains(&NetButton::WaitAgain) => Weight::Plain,
+        NetButton::Accept | NetButton::Resume | NetButton::WaitAgain | NetButton::Setup => {
+            Weight::Main
+        }
         NetButton::Cancel | NetButton::Decline | NetButton::Leave | NetButton::Exit => {
             Weight::Plain
         }
@@ -265,7 +268,8 @@ pub(in crate::skirmish) fn draw_sign(
         ui.allocate_ui(row, |ui| {
             ui.horizontal(|ui| {
                 for &kind in sign.buttons {
-                    let button = forms.button(ui, kind.label(), BUTTON_SIZE, weight(kind), ready);
+                    let weight = weight(kind, sign.buttons);
+                    let button = forms.button(ui, kind.label(), BUTTON_SIZE, weight, ready);
                     geometry.buttons[kind as usize] = visible(&button, ui.clip_rect());
                     if button.clicked() {
                         pressed = Some(kind);
@@ -332,7 +336,12 @@ pub(in crate::skirmish) fn match_sign_system(
         .show(ctx, |ui| {
             // Several lines to read, often over a bright base, so nothing shines through.
             let sheet = forms.sheet(ui, look::RIM, |ui| {
-                ui.set_width(SIGN_WIDTH.min(world.width()));
+                let row = sign
+                    .buttons
+                    .iter()
+                    .map(|_| BUTTON_SIZE.x + 10.0)
+                    .sum::<f32>();
+                ui.set_width(SIGN_WIDTH.max(row).min(world.width()));
                 let sign = (&sign, forms::LINE_SIZE);
                 draw_sign(ui, &forms, sign, &faces, ready, &mut geometry)
             });
@@ -341,6 +350,10 @@ pub(in crate::skirmish) fn match_sign_system(
     geometry.sign = Some(area.response.rect);
     match area.inner {
         Some(NetButton::Resume) => net.set_paused(false),
+        Some(NetButton::WaitAgain) => {
+            net.wait_again();
+            setup.request_open();
+        }
         Some(NetButton::Exit) => {
             exit.send(AppExit::Success);
         }

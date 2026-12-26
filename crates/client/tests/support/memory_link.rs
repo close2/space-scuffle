@@ -88,7 +88,7 @@ impl Carrier for MemoryLink {
         let arriving = &mut wire.under_way[self.end];
         while arriving.front().is_some_and(|(at, _)| *at <= self.now) {
             if let Some((_, datagram)) = arriving.pop_front() {
-                session.receive(&datagram);
+                session.receive(std::net::Ipv4Addr::LOCALHOST.into(), &datagram);
             }
         }
         session.advance(elapsed);

@@ -196,6 +196,8 @@ pub struct MatchLoad {
     outcome: Option<Result<(), MatchLoadError>>,
     /// Keeps a prepared match from being committed ([`Self::hold`]).
     held: bool,
+    /// Keeps a committed match covered ([`Self::hold_picture`]).
+    picture_held: bool,
 }
 
 impl MatchLoad {
@@ -205,6 +207,13 @@ impl MatchLoad {
     #[doc(hidden)]
     pub fn hold(&mut self, held: bool) {
         self.held = held;
+    }
+
+    /// While `held`, a client without a renderer covers the match it commits until the load is
+    /// given up, as one with a renderer does until the first picture. For tests.
+    #[doc(hidden)]
+    pub fn hold_picture(&mut self, held: bool) {
+        self.picture_held = held;
     }
 
     /// Asks for another match of the running definition. Ignored while a match is loading.
@@ -308,6 +317,12 @@ impl MatchLoad {
                 total,
             });
         }
+    }
+
+    /// Gives the load up, if one is on, without an outcome. A match it has committed stays, for
+    /// the caller to end.
+    pub(crate) fn abandon(&mut self) {
+        self.phase = Phase::Idle;
     }
 
     /// Ends the load without a match.
@@ -517,7 +532,7 @@ pub fn finish_match_load(
     stage.commit(&definition, prepared);
     stage.commands.insert_resource(definition);
     let renders = status.is_some_and(|status| status.renders());
-    load.phase = if renders {
+    load.phase = if renders || load.picture_held {
         Phase::Presenting
     } else {
         Phase::Idle

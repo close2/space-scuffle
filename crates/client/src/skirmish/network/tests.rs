@@ -4,7 +4,8 @@
 use std::time::Duration;
 
 use lockstep::{
-    Desync, EndReason, Label, MatchSetup, Phase, Refusal, RulesDigest, Seat, Slug, Violation, Wait,
+    Desync, EndReason, Label, LastGuest, MatchSetup, Phase, Question, Refusal, RulesDigest, Seat,
+    Slug, Violation, Wait,
 };
 use sim_types::{PlayerSlot, Tick};
 
@@ -73,8 +74,8 @@ const fn report(phase: Phase<'_>, wait: Option<Wait>) -> SessionReport<'_> {
         pause_left: Duration::from_secs(100),
         peer_pause_left: Duration::from_millis(60_500),
         waited: Duration::ZERO,
-        last_refusal: None,
-        peer_accepted: false,
+        question: None,
+        last_guest: None,
         map_differs: false,
         detail: None,
     }
@@ -113,7 +114,7 @@ fn playing(wait: Option<Wait>) -> Result<NetScreens, Box<dyn std::error::Error>>
 }
 
 #[test]
-fn a_host_passes_on_an_address_and_reads_why_a_guest_was_turned_away() -> TestResult {
+fn a_host_passes_on_an_address_and_reads_what_became_of_the_last_guest() -> TestResult {
     let mut net = hosting()?;
     let sign = net.lobby_sign(&content()).ok_or("a sign")?;
     assert_eq!(sign.title, "Waiting for a player");
@@ -123,27 +124,30 @@ fn a_host_passes_on_an_address_and_reads_why_a_guest_was_turned_away() -> TestRe
         .iter()
         .any(|line| line.contains("forward UDP port 7250")));
     let known = sign.lines.len();
-    for (refusal, word) in [
-        (Refusal::Build(Label::new("0.0.9")?), "version"),
-        (Refusal::Rules, "data"),
-        (Refusal::Loadout, "faction"),
+    let ben = Label::new("Ben")?;
+    for (last, word) in [
+        (
+            LastGuest::TurnedAway(Refusal::Build(Label::new("0.0.9")?)),
+            "turned away: they have another version",
+        ),
+        (LastGuest::TurnedAway(Refusal::Rules), "game data differs"),
+        (LastGuest::TurnedAway(Refusal::Loadout), "faction"),
+        (LastGuest::Gone(ben.clone()), "Ben does not ask"),
+        (LastGuest::Unplayable(ben), "Ben cannot play this match"),
     ] {
         net.observe(&SessionReport {
-            last_refusal: Some(&refusal),
+            last_guest: Some(&last),
             ..report(Phase::Waiting, None)
         });
         let sign = net.lobby_sign(&content()).ok_or("a sign")?;
-        let advised = matches!(refusal, Refusal::Build(_));
+        let advised = matches!(last, LastGuest::TurnedAway(Refusal::Build(_)));
         assert_eq!(sign.lines.len(), known + 1 + usize::from(advised));
         assert_eq!(
             sign.lines.iter().any(|line| line == SAME_VERSION_NOTE),
             advised
         );
         let line = &sign.lines[known];
-        assert!(
-            line.contains("turned away") && line.contains(word),
-            "{line}"
-        );
+        assert!(line.contains(word), "{line}");
         assert!(net.is_on(), "a refused guest does not end the wait");
     }
     Ok(())
@@ -221,7 +225,7 @@ fn a_host_nobody_reaches_and_its_guest_read_the_same_causes() -> TestResult {
     }
     // Whoever was turned away got through, so nothing is in the way.
     net.observe(&SessionReport {
-        last_refusal: Some(&Refusal::Rules),
+        last_guest: Some(&LastGuest::TurnedAway(Refusal::Rules)),
         ..quiet(QUIET_NOTICE)
     });
     let refused = net.lobby_sign(&content()).ok_or("a sign")?.lines;
@@ -229,16 +233,89 @@ fn a_host_nobody_reaches_and_its_guest_read_the_same_causes() -> TestResult {
     Ok(())
 }
 
+/// What a session reports while `name` wants to play with the host.
+fn asked<'a>(id: u64, name: &'a Label, loadout: &'a Slug, others: usize) -> SessionReport<'a> {
+    SessionReport {
+        question: Some(Question {
+            id,
+            name,
+            loadout,
+            accepted: false,
+            others,
+        }),
+        ..report(Phase::Waiting, None)
+    }
+}
+
 #[test]
-fn a_guest_sees_what_is_offered_before_accepting() -> TestResult {
+fn a_host_reads_who_wants_to_play_and_answers_that_one() -> TestResult {
+    let (ben, cid) = (Label::new(" Ben  Li")?, Label::new("Cid")?);
+    let blues = Slug::new("blues")?;
+    let mut net = hosting()?;
+    while net.take_request().is_some() {}
+    net.answer(true);
+    assert_eq!(net.take_request(), None, "nobody asks");
+
+    net.observe(&asked(7, &ben, &blues, 1));
+    let sign = net.lobby_sign(&content()).ok_or("a sign")?;
+    assert_eq!(sign.title, "Ben Li wants to play");
+    assert_eq!(sign.buttons, [NetButton::Decline, NetButton::Accept]);
+    assert_eq!(
+        sign.lines,
+        [
+            "You play The Reds",
+            "Ben Li plays The Blues",
+            "Another player asks as well."
+        ]
+    );
+    assert_eq!(sign.sides.len(), 2);
+    net.answer(false);
+    let answer = |question, yes| Some(NetRequest::Answer { question, yes });
+    assert_eq!(net.take_request(), answer(7, false));
+
+    net.observe(&asked(8, &cid, &blues, 0));
+    let sign = net.lobby_sign(&content()).ok_or("a sign")?;
+    assert_eq!(sign.title, "Cid wants to play");
+    net.answer(true);
+    assert_eq!(net.take_request(), answer(8, true));
+    let mut accepted = asked(8, &cid, &blues, 0);
+    if let Some(question) = &mut accepted.question {
+        question.accepted = true;
+    }
+    net.observe(&accepted);
+    let sign = net.lobby_sign(&content()).ok_or("a sign")?;
+    assert_eq!((sign.title.as_str(), sign.buttons.len()), ("Cid joins", 0));
+    net.answer(false);
+    assert_eq!(net.take_request(), None, "it is answered");
+
+    // The guest has gone, and the host waits on. Whoever asked got through to this computer.
+    net.observe(&SessionReport {
+        last_guest: Some(&LastGuest::Gone(cid)),
+        waited: QUIET_NOTICE,
+        ..report(Phase::Waiting, None)
+    });
+    let sign = net.lobby_sign(&content()).ok_or("a sign")?;
+    assert_eq!(sign.title, "Waiting for a player");
+    let text = sign.lines.join("\n");
+    assert!(text.contains("Cid does not ask any more."), "{text}");
+    assert!(!text.contains("Nobody has asked"), "{text}");
+    Ok(())
+}
+
+#[test]
+fn a_guest_reads_whom_it_waits_for_and_what_they_would_play() -> TestResult {
     let mut net = joining()?;
     let sign = net.lobby_sign(&content()).ok_or("a sign")?;
     assert!(sign.lines[0].contains("10.0.0.7:7250"), "{sign:?}");
     assert_eq!(sign.buttons, [NetButton::Cancel]);
-
-    net.observe(&report(Phase::Loading(&setup("pit")?), None));
+    net.observe(&report(Phase::Busy, None));
     let sign = net.lobby_sign(&content()).ok_or("a sign")?;
-    assert_eq!(sign.title, "Ada offers a match");
+    assert_eq!(sign.title, "The host is still in a match");
+
+    let mut offer = setup("pit")?;
+    net.observe(&report(Phase::Asking(&offer), None));
+    let sign = net.lobby_sign(&content()).ok_or("a sign")?;
+    assert_eq!(sign.title, "Waiting for Ada to accept");
     let text = sign.lines.join("\n");
     for part in [
         "The Pit, 64 × 32",
@@ -252,29 +329,36 @@ fn a_guest_sees_what_is_offered_before_accepting() -> TestResult {
         .iter()
         .map(|(line, _)| &sign.lines[*line])
         .collect();
-    assert_eq!(sides, ["Ada plays The Reds", "You play The Blues"]);
-    assert_eq!(sign.buttons, [NetButton::Decline, NetButton::Accept]);
+    assert_eq!(sides, ["You play The Blues", "Ada plays The Reds"]);
+    assert_eq!(sign.buttons, [NetButton::Cancel]);
+
+    net.observe(&report(Phase::Busy, None));
+    let sign = net.lobby_sign(&content()).ok_or("a sign")?;
+    assert_eq!(sign.title, "Ada is still in a match");
+    // Somebody else hosts another match there now.
+    offer.host.name = Label::new("Dee")?;
+    offer.host.loadout = Slug::new("blues")?;
+    net.observe(&report(Phase::Asking(&offer), None));
+    let sign = net.lobby_sign(&content()).ok_or("a sign")?;
+    assert_eq!(sign.title, "Waiting for Dee to accept");
+    assert!(sign.lines.join("\n").contains("Dee plays The Blues"));
     Ok(())
 }
 
 #[test]
-fn a_match_that_cannot_be_played_here_can_only_be_declined() -> TestResult {
-    let mut other_faction = setup("pit")?;
-    other_faction.host.loadout = Slug::new("greens")?;
-    for (offer, map_differs, word) in [
-        (setup("moon")?, false, "\"moon\" is missing"),
-        (setup("pit")?, true, "\"The Pit\" here is not the one"),
-        (other_faction, false, "\"greens\" is missing"),
-    ] {
-        let mut net = joining()?;
-        net.observe(&SessionReport {
-            map_differs,
-            ..report(Phase::Loading(&offer), None)
-        });
-        let sign = net.lobby_sign(&content()).ok_or("a sign")?;
-        assert!(sign.lines[0].contains(word), "{sign:?}");
-        assert_eq!(sign.buttons, [NetButton::Decline]);
-    }
+fn a_host_waits_again_after_a_match_with_one_press() -> TestResult {
+    let mut net = hosting()?;
+    let asked = net.take_request();
+    net.observe(&report(Phase::Playing(&setup("pit")?), None));
+    net.wait_again();
+    assert!(net.is_on(), "the guest is still there");
+    net.observe(&report(Phase::Ended(&EndReason::PeerLeft), None));
+    net.wait_again();
+    assert_eq!(net.take_request(), Some(NetRequest::Leave));
+    net.resume_hosting();
+    assert_eq!(net.take_request(), asked, "the same match on the same port");
+    let sign = net.lobby_sign(&content()).ok_or("a sign")?;
+    assert_eq!(sign.lines[0], "Ben left the match.");
     Ok(())
 }
 
@@ -292,7 +376,7 @@ fn a_standing_match_says_whom_it_waits_for_and_can_be_left() -> TestResult {
         (late(2_999), Some(("Waiting for Ben", "", leave))),
         (
             Some(Wait::Loading),
-            Some(("Waiting for Ben", "not accepted the match yet", leave)),
+            Some(("Waiting for Ben", "still loading", leave)),
         ),
         (
             paused(true, false),
@@ -361,26 +445,16 @@ fn an_interrupted_match_says_how_long_it_waits_and_is_left_without_a_loss() -> T
     Ok(())
 }
 
-/// The host's sign stands from its offer on, the guest's only from its acceptance on.
-#[test]
-fn a_guest_that_waits_for_the_hosts_world_is_told_it_loads() -> TestResult {
-    let mut net = joining()?;
-    net.observe(&SessionReport {
-        peer_accepted: true,
-        ..report(Phase::Playing(&setup("pit")?), Some(Wait::Loading))
-    });
-    let sign = net.match_sign().ok_or("a sign")?;
-    assert_eq!(sign.lines, ["Their game is still loading."]);
-    Ok(())
-}
-
 /// Only the host goes on waiting, only for a guest that went away, and only while its player does
 /// nothing else.
 #[test]
 fn a_host_whose_guest_is_gone_waits_for_the_next_one_and_reads_why() -> TestResult {
     let agreed = setup("pit")?;
     for (reason, why) in [
-        (EndReason::Unanswered, "Ben did not accept the match."),
+        (
+            EndReason::PeerUnplayable,
+            "Ben does not play this match. Their game does not have the same map.",
+        ),
         (EndReason::PeerLeft, "Ben left the match."),
         (EndReason::TimedOut, "The connection to Ben was lost."),
     ] {
@@ -409,13 +483,8 @@ fn a_host_whose_guest_is_gone_waits_for_the_next_one_and_reads_why() -> TestResu
     }
     let mut net = joining()?;
     net.observe(&report(Phase::Loading(&agreed), None));
-    net.observe(&report(Phase::Ended(&EndReason::Unanswered), None));
+    net.observe(&report(Phase::Ended(&EndReason::PeerLeft), None));
     assert!(!net.lost_its_guest());
-    let failure = net.failure().ok_or("a failure")?;
-    assert!(
-        failure.starts_with("The offer of Ada has run out. "),
-        "{failure}"
-    );
     Ok(())
 }
 
@@ -464,7 +533,16 @@ fn every_end() -> Result<Vec<End>, Box<dyn std::error::Error>> {
             "Ben left the match",
             "connection was interrupted",
         ),
-        (EndReason::Unanswered, "Ben did not accept the match", ""),
+        (
+            EndReason::Unanswered,
+            "Ben does not answer any more",
+            "stopped waiting",
+        ),
+        (
+            EndReason::Refused(Refusal::Declined),
+            "Ben declined to play",
+            "",
+        ),
         (EndReason::NotLoaded, "The match did not start", "loading"),
         (EndReason::TimedOut, "Connection lost", ""),
         (
@@ -560,7 +638,19 @@ fn a_session_that_ends_in_its_match_says_so_over_it() -> TestResult {
         });
         assert_eq!(net.failure(), None);
         let sign = net.match_sign().ok_or("a sign")?;
-        assert_eq!(sign.buttons, [NetButton::Setup, NetButton::Exit]);
+        let is_guest_gone = matches!(
+            reason,
+            EndReason::PeerLeft
+                | EndReason::PeerGaveUp
+                | EndReason::PeerUnplayable
+                | EndReason::NotLoaded
+                | EndReason::TimedOut
+        );
+        let to_setup = [NetButton::Setup, NetButton::Exit];
+        if is_guest_gone {
+            assert_eq!(sign.buttons[0], NetButton::WaitAgain);
+        }
+        assert_eq!(sign.buttons[usize::from(is_guest_gone)..], to_setup);
         let text = sign.lines.join("\n");
         if reason == EndReason::PeerLeft {
             assert_eq!(sign.title, "Victory");
