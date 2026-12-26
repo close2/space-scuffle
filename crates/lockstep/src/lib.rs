@@ -15,6 +15,7 @@
 //! - `session`: [`Lockstep`], one side of a match from the handshake to the goodbye.
 //! - `door`: who asks a host for a match, and what its player answers.
 //! - `again`: [`MatchKey`] and [`Whereabouts`], for two players who may play once more.
+//! - `rejoin`: [`Handover`], with which a player whose game was closed comes back into the match.
 //! - `link`: the numbered updates to and from the accepted peer.
 //! - `farewell`: [`Farewell`], the goodbye of an ended session until the peer has confirmed it.
 //! - `udp`: [`UdpLink`], a session's datagrams over a UDP socket, and the farewells of earlier ones.
@@ -42,6 +43,7 @@ mod message;
 mod order;
 mod pace;
 mod play;
+mod rejoin;
 mod session;
 mod stream;
 mod udp;
@@ -59,6 +61,7 @@ pub use play::{
     Desync, Step, SubmitError, Turn, Violation, Wait, COMMAND_WINDOW, MAX_COMMANDS_PER_TURN,
     MAX_COMMANDS_PER_WINDOW, PAUSE_ALLOWANCE, TICK_PERIOD,
 };
+pub use rejoin::{Handover, RejoinError};
 pub use session::{
     CallError, EndReason, GuestConfig, HostConfig, Lockstep, Phase, ASKING_SILENCE, JOIN_LIMIT,
     LOADING_LIMIT, LOADING_SILENCE, OUTAGE_LIMIT, OUTAGE_NOTICE,
