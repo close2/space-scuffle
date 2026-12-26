@@ -1402,6 +1402,100 @@ fn the_army_key_selects_the_whole_army_and_nothing_else() {
     }
 }
 
+/// Where the camera looks, on the ground.
+fn camera_target(harness: &mut Harness) -> Vec2 {
+    let world = harness.app.world_mut();
+    let mut cameras = world.query::<&RtsCamera>();
+    cameras.single(world).target
+}
+
+/// A battle with a fighter in control group 1, the camera far from the whole army.
+fn away_from_the_army() -> Harness {
+    let mut harness = Harness::battle();
+    let place = muster(&harness);
+    let fighter = spawn_local(&mut harness, is_fighter, place);
+    present(&mut harness);
+    harness.select(fighter);
+    harness.with_key_held(KeyCode::ControlLeft, |harness| {
+        harness.tap_key(KeyCode::Digit1);
+    });
+    let base = harness.simulated_position(harness.local_structure());
+    let far = harness.open_ground(base, 45.0);
+    harness.look_at(far);
+    harness
+}
+
+#[test]
+fn the_army_key_pressed_twice_looks_at_the_army() {
+    let mut harness = away_from_the_army();
+    let away = camera_target(&mut harness);
+
+    harness.tap_key(ARMY_KEY);
+    assert_eq!(camera_target(&mut harness), away, "one press only selects");
+    harness.tap_key(ARMY_KEY);
+
+    let target = camera_target(&mut harness);
+    let army = harness.selection().ids().to_vec();
+    assert!(
+        army.iter()
+            .any(|id| harness.simulated_position(*id).distance(target) < 1.0),
+        "{target} is at none of the army"
+    );
+}
+
+#[test]
+fn a_late_second_press_of_the_army_key_does_not_move_the_view() {
+    let mut harness = away_from_the_army();
+    let away = camera_target(&mut harness);
+
+    harness.tap_key(ARMY_KEY);
+    // 40 ms a frame: well over the double-press time.
+    harness.step(20);
+    harness.tap_key(ARMY_KEY);
+
+    assert_eq!(camera_target(&mut harness), away);
+}
+
+#[test]
+fn the_army_key_and_a_group_key_are_not_a_double_press() {
+    let mut harness = away_from_the_army();
+    let away = camera_target(&mut harness);
+
+    harness.tap_key(ARMY_KEY);
+    harness.tap_key(KeyCode::Digit1);
+    harness.tap_key(ARMY_KEY);
+    harness.tap_key(KeyCode::Digit1);
+
+    assert_eq!(camera_target(&mut harness), away);
+}
+
+#[test]
+fn the_army_key_pressed_twice_without_an_army_does_not_move_the_view() {
+    let mut harness = Harness::battle();
+    let army = harness.local_army();
+    let world = harness.world_mut();
+    for id in army {
+        let unit_type = world.entities[&id].unit_type_id;
+        let arch = world.catalog.get(unit_type).expect("a unit of the catalog");
+        if arch.capabilities.harvester.is_none() {
+            world.entities.get_mut(&id).expect("the unit lives").hp = SimScalar::ZERO;
+        }
+    }
+    present(&mut harness);
+    let worker = harness.local_army()[0];
+    harness.select(worker);
+    let base = harness.simulated_position(harness.local_structure());
+    let far = harness.open_ground(base, 45.0);
+    harness.look_at(far);
+    let away = camera_target(&mut harness);
+
+    harness.tap_key(ARMY_KEY);
+    harness.tap_key(ARMY_KEY);
+
+    assert_eq!(camera_target(&mut harness), away);
+    assert_eq!(harness.selection().ids(), [worker], "the selection stays");
+}
+
 #[test]
 fn a_box_leaves_larvae_out_of_an_army() {
     let mut harness = Harness::battle();

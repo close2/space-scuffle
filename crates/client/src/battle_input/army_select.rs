@@ -143,11 +143,11 @@ impl BattleView<'_, '_> {
             .collect()
     }
 
-    /// Replaces the selection with the local player's army, the whole map over. Without one the
-    /// selection stays.
-    pub(super) fn select_army(&self, world: &SimWorld, selection: &mut BattleSelection) {
+    /// Replaces the selection with the local player's army, the whole map over, and returns `true`.
+    /// Without one the selection stays.
+    pub(super) fn select_army(&self, world: &SimWorld, selection: &mut BattleSelection) -> bool {
         let Some(owner) = self.owner() else {
-            return;
+            return false;
         };
         let mut army = self
             .shown(owner)
@@ -157,9 +157,11 @@ impl BattleView<'_, '_> {
                     && Self::can_pick(world, owner, id, owner)
             })
             .peekable();
-        if army.peek().is_some() {
+        let found = army.peek().is_some();
+        if found {
             selection.clear();
             selection.extend(army);
         }
+        found
     }
 }
