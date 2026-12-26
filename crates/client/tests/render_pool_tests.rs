@@ -490,6 +490,37 @@ fn a_destroyed_structures_dome_reused_by_a_unit_draws_as_a_fresh_sphere() {
     assert_reuse_is_fresh(at_centre(script(Decoy::Dome, Arrival::Ground, 5)));
 }
 
+// --- No sampler places per unit -----------------------------------------------------------------
+
+/// A `StandardMaterial` binds six samplers, and wgpu's Direct3D 12 backend has room for 2048 in all:
+/// with two such materials to a bubble, a battle of some 170 units ended the client on Windows.
+#[test]
+fn a_larger_army_adds_no_standard_material() {
+    let mut harness = Harness::battle();
+    ready(&mut harness);
+    let kinds = Kinds::find(harness.world_mut(), &battle_harness::assets());
+    let materials = |harness: &Harness| {
+        let world = harness.app.world();
+        world.resource::<Assets<StandardMaterial>>().len()
+    };
+    let bubbles = |harness: &Harness| map(harness).len();
+    run_ticks(&mut harness, 2);
+    let before = (materials(&harness), bubbles(&harness));
+    let at = centre(&harness);
+    for index in 0..10_u8 {
+        for (row, kind) in [kinds.ground[0], kinds.air].into_iter().enumerate() {
+            let place = at + Vec2::new(f32::from(index) - 5.0, if row == 0 { 0.0 } else { 2.0 });
+            harness
+                .world_mut()
+                .spawn_unit(kind, LOCAL_PLAYER, sim_position(place))
+                .expect("open ground");
+        }
+    }
+    run_ticks(&mut harness, 2);
+    assert!(bubbles(&harness) >= before.1 + 20, "the army is drawn");
+    assert_eq!(materials(&harness), before.0, "materials beside the units'");
+}
+
 // --- R-4: picking and selection never see a parked entity --------------------------------------
 
 /// Commands waiting in the queue.

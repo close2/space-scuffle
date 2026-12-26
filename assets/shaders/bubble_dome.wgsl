@@ -36,8 +36,12 @@
 #import bevy_pbr::forward_io::{Vertex, VertexOutput}
 #import bevy_pbr::mesh_functions
 #import bevy_pbr::view_transformations::position_world_to_clip
+// Both modules declare the sampler at one binding, so a shader may take it from one of them only.
 #ifdef TONEMAP_IN_SHADER
 #import bevy_core_pipeline::tonemapping::tone_mapping
+#import bevy_core_pipeline::tonemapping_lut_bindings::dt_lut_sampler
+#else
+#import bevy_pbr::mesh_view_bindings::dt_lut_sampler
 #endif
 #import "shaders/fog_of_war.wgsl"::{FogOfWarLook, fog_of_war_shade}
 #import "shaders/bubble_still.wgsl"::{StillLook, StillPoint, StillColor, still_decay, still_shade, still_behind, still_front, still_join, still_shell, still_tile}
@@ -86,7 +90,8 @@ struct FlipbookClock {
 
 @group(2) @binding(0) var<uniform> bubble: BubbleUniform;
 @group(2) @binding(1) var video_texture: texture_2d_array<f32>;
-@group(2) @binding(2) var video_sampler: sampler;
+// No sampler of its own (client::bubble_shader::BubbleDomeMaterial): the atlas is read through the view's
+// `dt_lut_sampler`, trilinear and clamped to the edge as client::media::atlas_sampler is.
 @group(2) @binding(3) var<storage, read> flipbook_clock: FlipbookClock;
 
 // client::bubble_shader::ShellUniformGpu: the effects' modulation of this bubble.
@@ -344,12 +349,12 @@ fn unpack_pair(lane: u32) -> vec2<f32> {
 // is taken unconditionally, so the texture read stays in the caller's control flow.
 fn sample_media(uv: vec2<f32>, layer: u32) -> vec4<f32> {
     if (bubble.content_frame == 0u) {
-        return textureSample(video_texture, video_sampler, uv, layer);
+        return textureSample(video_texture, dt_lut_sampler, uv, layer);
     }
     let frame = unpack_pair(bubble.content_frame);
     let origin = unpack_pair(bubble.content_origin);
     let size = unpack_pair(bubble.content_size);
-    let sampled = textureSample(video_texture, video_sampler, (uv * frame - origin) / size, layer);
+    let sampled = textureSample(video_texture, dt_lut_sampler, (uv * frame - origin) / size, layer);
     // In frame pixels, where the rectangle's edges are exact integers.
     let point = clamp(uv, vec2<f32>(0.0), vec2<f32>(1.0)) * frame;
     let inside = all(point >= origin) && all(point <= origin + size);
@@ -447,7 +452,7 @@ fn sample_still(uv: vec2<f32>, bias: f32) -> vec4<f32> {
         inside = all(at >= vec2<f32>(0.0)) && all(at <= vec2<f32>(1.0));
     }
     inside = inside && all(uv >= vec2<f32>(0.0)) && all(uv <= vec2<f32>(1.0));
-    let sampled = textureSampleBias(video_texture, video_sampler, at, bubble.frame_base, bias);
+    let sampled = textureSampleBias(video_texture, dt_lut_sampler, at, bubble.frame_base, bias);
     let media_alpha = (bubble.feature_flags & FLAG_MEDIA_ALPHA) != 0u;
     return select(vec4<f32>(0.0), vec4<f32>(sampled.rgb, select(1.0, sampled.a, media_alpha)), inside);
 }

@@ -316,9 +316,15 @@ fn the_picked_strength_is_played_and_kept_by_a_rematch() {
     assert_eq!(Some(&first.map), offered.default_map.as_ref());
     assert_eq!(first.opponents[0].level, picked);
 
+    let materials = standard_materials(&harness);
     win(&mut harness);
     harness.play_again();
     harness.pause();
+    assert_eq!(
+        standard_materials(&harness),
+        materials,
+        "a rematch keeps no material of the match before"
+    );
     let second = definition(&harness).scenario.clone();
     assert_eq!(second.opponents, first.opponents);
     let logged = client::skirmish::match_up::replay_text(&second).unwrap();
@@ -1135,4 +1141,13 @@ fn invalid_maps_are_explained_and_the_next_match_can_be_on_a_larger_map() {
 fn definition_map() -> MapFile {
     let definition = BattleDefinition::load(&assets(), Path::new(SKIRMISH_SCENARIO)).unwrap();
     MapFile::load(&assets().join(definition.scenario.map)).unwrap()
+}
+
+/// The live materials of Bevy's standard kind, each of which holds six samplers on the GPU.
+fn standard_materials(harness: &Harness) -> usize {
+    harness
+        .app
+        .world()
+        .resource::<Assets<StandardMaterial>>()
+        .len()
 }
