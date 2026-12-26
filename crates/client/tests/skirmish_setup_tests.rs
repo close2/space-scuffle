@@ -582,7 +582,9 @@ fn the_match_menu_switches_the_bubbles_look() {
         press(&mut harness, option);
         harness.step(2);
         assert_eq!(*harness.app.world().resource::<BubbleLook>(), look);
-        let expected: Vec<_> = before.iter().map(|(_, atlas)| (look, *atlas)).collect();
+        // What has no 3D model is a solid token in the look of the models.
+        let drawn = BubbleLook::of_flags(look.flag_bits());
+        let expected: Vec<_> = before.iter().map(|(_, atlas)| (drawn, *atlas)).collect();
         assert_eq!(worn(&mut harness), expected);
     }
 }

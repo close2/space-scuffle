@@ -1282,7 +1282,9 @@ impl EffectRuntime {
                     // Decals are written from the retained table (`write_decals`).
                     Pool::Decals | Pool::Particles | Pool::Bubble => continue,
                 };
-                if layer_ended(layer, instance, age) {
+                if layer_ended(layer, instance, age)
+                    || (instance.bound.on_tile() && layer.rings_foot())
+                {
                     continue;
                 }
                 let Some(fade) = marks_fade(instance, layer, fade, now) else {

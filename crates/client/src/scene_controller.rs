@@ -31,8 +31,8 @@ use crate::bubble_look::{
 use crate::bubble_shader::{
     sync_bubble_material, BubbleDomeMaterial, BubbleInstance, BubbleSharedMeshes, BubbleUniformGpu,
     FlipbookRegistry, FLAG_ATTACK_APERTURE, FLAG_CLOAKED, FLAG_CRACKS, FLAG_CRT_GLITCH,
-    FLAG_FACING_STRIPE, FLAG_FRAME_BLEND, FLAG_FRESNEL, FLAG_GLARE, FLAG_INNER_WARP, FLAG_SELECTED,
-    FLAG_SPEED_BOOSTED,
+    FLAG_FACING_STRIPE, FLAG_FRAME_BLEND, FLAG_FRESNEL, FLAG_GLARE, FLAG_INNER_WARP, FLAG_MODEL,
+    FLAG_SELECTED, FLAG_SPEED_BOOSTED,
 };
 use crate::damaged_look::DamagedLook;
 use crate::flipbook_clock::{
@@ -46,6 +46,7 @@ use crate::indicators::{
 use crate::lab_ui::{LabState, LabTab};
 use crate::raised::RaisedLooks;
 use crate::selection::{HeroLineupIndex, SelectionState};
+use crate::unit_models::UnitModels;
 use crate::CatalogResource;
 use bevy::app::AppExit;
 use bevy::prelude::*;
@@ -907,6 +908,8 @@ struct LookRules<'a> {
     look: BubbleLook,
     /// The still looks' data, if loaded.
     stills: Option<&'a BubbleStills>,
+    /// The 3D models, while the look that shows them is worn.
+    models: Option<&'a UnitModels>,
     /// The catalog, for which units aim with a turret.
     catalog: Option<&'a CatalogResource>,
     /// Least ticks between two flashes of one bubble at the battle's speed.
@@ -1041,6 +1044,12 @@ impl<'a> LiveBubbleFrame<'a> {
         if let Some(stills) = rules.stills {
             let swing = instance.attack_swing;
             uniform = stills.restyle(rules.look, uniform, meta, swing, phase.still, at);
+        }
+        if rules
+            .models
+            .is_some_and(|models| models.models.contains_key(&instance.unit_type))
+        {
+            uniform.feature_flags |= FLAG_MODEL;
         }
         let is_dome = matches!(instance.shape, ShapeKind::BuildingDome { .. });
         let altitude_offset = if is_dome { 0.0 } else { instance.radius };
@@ -1276,6 +1285,8 @@ pub struct LookResources<'w> {
     look: Option<Res<'w, BubbleLook>>,
     /// The still looks' data.
     stills: Option<Res<'w, BubbleStills>>,
+    /// The 3D models, once the look that shows them was worn.
+    models: Option<Res<'w, UnitModels>>,
     /// The unit catalog.
     catalog: Option<Res<'w, CatalogResource>>,
     /// The HUD's model, for the viewer's own casts and buildings; absent in an app without a HUD.
@@ -1286,9 +1297,14 @@ impl LookResources<'_> {
     /// The rules of a battle that runs at `speed` times real time.
     fn rules(&self, speed: u32) -> LookRules<'_> {
         let stills = self.stills.as_deref();
+        let look = self.look.as_deref().copied().unwrap_or_default();
         LookRules {
             damaged: self.damaged.as_deref(),
-            look: self.look.as_deref().copied().unwrap_or_default(),
+            look,
+            models: self
+                .models
+                .as_deref()
+                .filter(|_| look == BubbleLook::Models),
             stills,
             catalog: self.catalog.as_deref(),
             flash_gap: stills.map_or(0, |stills| stills.flash_gap_ticks(speed)),

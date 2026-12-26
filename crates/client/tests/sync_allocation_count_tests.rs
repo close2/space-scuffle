@@ -1286,6 +1286,52 @@ fn wear_a_still_look(app: &mut App) -> TestResult {
     Ok(())
 }
 
+/// Gives every unit of the catalog the first model, as the staged kinds may have none.
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "Bevy passes system parameters by value"
+)]
+fn share_a_model(
+    catalog: Res<'_, client::CatalogResource>,
+    mut models: ResMut<'_, client::unit_models::UnitModels>,
+) {
+    let Some(model) = models.models.values().next().cloned() else {
+        return;
+    };
+    for kind in catalog.0.archetypes() {
+        models.models.insert(kind.unit_type_id, model.clone());
+    }
+}
+
+/// Checks that the window of the variant in the 3D look measured units with a model.
+fn check_models_worn(app: &App, variant: Variant) -> TestResult {
+    if variant != Variant::RazingCycleLive {
+        return Ok(());
+    }
+    let worn = app
+        .world()
+        .resource::<client::unit_models::present::ModelInstances>();
+    if worn.rows().is_empty() {
+        return Err("no unit of the window wears a 3D model".into());
+    }
+    Ok(())
+}
+
+/// Counts one fight in the 3D look (`client::unit_models`), beside the videos.
+fn wear_the_models(app: &mut App) -> TestResult {
+    wear_a_still_look(app)?;
+    app.init_asset::<bevy::render::storage::ShaderStorageBuffer>()
+        .init_asset::<client::unit_models::material::UnitModelMaterial>()
+        .init_asset::<client::unit_models::material::UnitRingMaterial>()
+        .add_plugins(client::unit_models::UnitModelsScenePlugin)
+        .add_systems(
+            PreUpdate,
+            share_a_model.run_if(resource_added::<client::unit_models::UnitModels>),
+        )
+        .insert_resource(client::bubble_look::BubbleLook::Models);
+    Ok(())
+}
+
 /// Builds the app of `variant` with a fixed time step: on the real default battle, paused, or
 /// for a running variant on the shipped skirmish, resumed.
 fn steady_state_app(variant: Variant) -> Result<App, Box<dyn std::error::Error>> {
@@ -1373,6 +1419,9 @@ fn steady_state_app(variant: Variant) -> Result<App, Box<dyn std::error::Error>>
     }
     if variant == Variant::BroodCycleLive {
         wear_a_still_look(&mut app)?;
+    }
+    if variant == Variant::RazingCycleLive {
+        wear_the_models(&mut app)?;
     }
     if variant == Variant::Planted {
         app.add_systems(Update, planted_allocation);
@@ -1992,6 +2041,7 @@ fn run_child(variant: Variant) -> TestResult {
             .into());
         }
     }
+    check_models_worn(&app, variant)?;
     if let Some(before) = brood_before {
         return check_brood_window(&app, frames, &before, tick(&app) - ticked_from);
     }
