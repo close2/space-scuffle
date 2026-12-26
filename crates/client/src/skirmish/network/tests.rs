@@ -24,6 +24,7 @@ fn content() -> SkirmishContent {
     let faction = |slug: &str, label: &str| FactionChoice {
         loadout_slug: slug.into(),
         label: label.into(),
+        hall: None,
     };
     SkirmishContent {
         factions: vec![faction("reds", "The Reds"), faction("blues", "The Blues")],
@@ -176,6 +177,8 @@ fn a_host_reads_the_home_addresses_first_and_a_vpn_marked_as_such() -> TestResul
         let sign = hosting_sign(8000, &addresses, None, false);
         let (first, internet) = sign.lines.split_at_checked(expected.len()).ok_or("lines")?;
         assert_eq!(first, expected);
+        assert_eq!(sign.aloud.len(), addresses.len(), "drawn largest");
+        assert!(sign.aloud.iter().all(|it| first.concat().contains(it)));
         assert_eq!(internet.len(), 2, "{internet:?}");
         assert!(internet.iter().all(|line| line.contains("8000")));
     }
@@ -243,6 +246,12 @@ fn a_guest_sees_what_is_offered_before_accepting() -> TestResult {
     ] {
         assert!(text.contains(part), "{part} in {text}");
     }
+    let sides: Vec<_> = sign
+        .sides
+        .iter()
+        .map(|(line, _)| &sign.lines[*line])
+        .collect();
+    assert_eq!(sides, ["Ada plays The Reds", "You play The Blues"]);
     assert_eq!(sign.buttons, [NetButton::Decline, NetButton::Accept]);
     Ok(())
 }

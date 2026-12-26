@@ -42,6 +42,7 @@ use client::runtime_battle::{
     SKIRMISH_SCENARIO,
 };
 use client::scene_controller::LiveBattleBubble;
+use client::skirmish::faces::FactionFaces;
 use client::skirmish::loading_screen::LoadingGeometry;
 use client::skirmish::screen::SetupGeometry;
 use client::skirmish::{SetupPhase, SkirmishSetup};
@@ -64,6 +65,9 @@ const ENEMY: PlayerId = PlayerId(1);
 
 /// Frames allowed for a staged end to reach the screen.
 const END_FRAMES: usize = 200;
+
+/// Frames of at least 5 ms each allowed for the factions' pictures to be read.
+const FACE_LIMIT: usize = 2_000;
 
 /// Frames of the harness's 40 ms after which the result window's buttons take input.
 const ARM_FRAMES: usize = 26;
@@ -766,6 +770,67 @@ fn a_waiting_surrender_is_not_offered_again() {
     open_menu(&mut harness);
     assert!(hud(&harness).menu_surrender.is_none());
     assert!(hud(&harness).menu_setup.is_some());
+}
+
+/// The setup screen has a picture of each faction, and everything on it fits a window of 1280 × 720
+/// with a long reason below it. The list of controls takes the place of the choices and gives it back.
+#[test]
+fn the_setup_screen_fits_a_small_window_and_folds_its_controls_away() {
+    let mut harness = Harness::boot_setup(&assets());
+    let window = harness.window();
+    let mut window = harness.app.world_mut().get_mut::<Window>(window).unwrap();
+    window.resolution.set(1280.0, 720.0);
+    let mut setup_state = harness.app.world_mut().resource_mut::<SkirmishSetup>();
+    setup_state.failure = Some("A long reason with an address in it. ".repeat(9));
+    let halls: Vec<_> = setup(&harness)
+        .content
+        .factions
+        .iter()
+        .map(|it| it.hall)
+        .collect();
+    let pictured = |harness: &Harness| {
+        let faces = harness.app.world().resource::<FactionFaces>();
+        halls.iter().all(|hall| faces.of(*hall).is_some())
+    };
+    for _ in 0..FACE_LIMIT {
+        if pictured(&harness) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        harness.step(1);
+    }
+    assert!(pictured(&harness), "every faction has its picture");
+    harness.step(3);
+
+    let drawn = controls(&harness);
+    let places = [&drawn.own, &drawn.opponent, &drawn.levels, &drawn.maps];
+    let single = [drawn.start, drawn.exit, drawn.controls, drawn.failure];
+    let all: Vec<_> = places.into_iter().flatten().copied().collect();
+    let all = all
+        .into_iter()
+        .chain(single.map(|place| place.expect("drawn")));
+    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 720.0));
+    for place in all {
+        assert!(screen.contains_rect(place), "{place:?}");
+    }
+    let cards = &drawn.own;
+    assert!(
+        cards
+            .iter()
+            .all(|card| (card.height() - cards[0].height()).abs() < 0.5),
+        "none cut off"
+    );
+
+    let (button, start) = (drawn.controls, drawn.start);
+    press(&mut harness, button);
+    harness.step(1);
+    assert!(controls(&harness).control_list.is_some());
+    assert!(controls(&harness).own.is_empty(), "in their place");
+    assert_eq!(controls(&harness).start, start, "no button moved");
+    press(&mut harness, button);
+    harness.step(1);
+    assert!(controls(&harness).control_list.is_none());
+    assert_eq!(controls(&harness).own.len(), halls.len());
 }
 
 /// The menu and its question fit between the panels of a small window, with nothing cut off

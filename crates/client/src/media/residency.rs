@@ -206,7 +206,7 @@ pub(super) struct AtlasRead {
 /// A GPU upload read from its files and ready for [`Residency::install`].
 pub(super) struct ReadAtlas {
     key: UploadKey,
-    array: Image,
+    pub(super) array: Image,
     source: AtlasSource,
     content: Option<ContentWindow>,
 }
@@ -371,7 +371,12 @@ impl Residency {
 
     /// What is needed to read the GPU upload `key` with the levels finer than `first_mip` left
     /// out; `None` for a key no admitted atlas has.
-    fn read_job(&self, key: &UploadKey, tier_name: &str, first_mip: u32) -> Option<AtlasRead> {
+    pub(super) fn read_job(
+        &self,
+        key: &UploadKey,
+        tier_name: &str,
+        first_mip: u32,
+    ) -> Option<AtlasRead> {
         let atlas = self.gpu.get(key)?;
         Some(AtlasRead {
             key: key.clone(),

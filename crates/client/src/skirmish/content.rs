@@ -32,7 +32,7 @@ use sim_core::scenario::{StartLoadout, StartLoadoutCatalog};
 use sim_core::UnitCatalog;
 use sim_map::validation::validate_map;
 use sim_map::{validate_resource_footprints, MapFile};
-use sim_types::FactionId;
+use sim_types::{FactionId, UnitTypeId};
 
 use crate::media_working_set::loadout_factions;
 
@@ -58,6 +58,8 @@ pub struct FactionChoice {
     pub loadout_slug: String,
     /// The name the screen shows.
     pub label: String,
+    /// The town hall it starts with, whose picture stands for it.
+    pub hall: Option<UnitTypeId>,
 }
 
 /// One strength the computer opponent can play at.
@@ -198,6 +200,9 @@ impl SkirmishContent {
                 label: faction
                     .map_or(&loadout.display_name, |def| &def.display_name)
                     .clone(),
+                hall: catalog
+                    .get_by_slug(&loadout.town_hall)
+                    .map(|hall| hall.unit_type_id),
             });
             if loadout.editor_default {
                 self.default_loadout = Some(loadout.slug.clone());
