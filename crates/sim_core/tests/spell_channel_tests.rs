@@ -551,6 +551,37 @@ fn the_player_view_lists_the_viewers_channels() {
     assert_eq!(view(&w, 1).channel_states.len(), 0);
 }
 
+/// Another player's view tells that a unit it is shown channels, and no more: nothing of one out of
+/// its sight or cloaked, nothing once the channel ends, and never a unit of its own.
+#[test]
+fn the_player_view_names_the_others_that_are_seen_to_cast() {
+    let (mut w, kind, slots) = setup();
+    let casters = [(10, 10), (60, 60)].map(|(x, y)| {
+        let caster = spawn(&mut w, kind, 0, x, y);
+        let target = spawn(&mut w, kind, 0, x + 3, y);
+        cast(&mut w, caster, slots.beam, target);
+        caster
+    });
+    spawn(&mut w, kind, 1, 10, 14);
+    step(&mut w);
+    let casting = |w: &SimWorld, player: u8| {
+        let mut out = sim_types::PlayerView::default();
+        w.write_player_view(PlayerId(player), &mut out);
+        out.casting_others
+    };
+    assert!(casters.iter().all(|id| w.entities[id].channel.is_some()));
+    assert_eq!(casting(&w, 1), [casters[0]]);
+    assert_eq!(casting(&w, 0), []);
+    w.entities.get_mut(&casters[0]).expect("listed").is_cloaked = true;
+    assert_eq!(casting(&w, 1), [], "a cloaked caster is not told");
+    w.entities.get_mut(&casters[0]).expect("listed").is_cloaked = false;
+    step_with(
+        &mut w,
+        vec![command(0, casters[0], UnitOrder::CancelChannel, false)],
+    );
+    assert_eq!(casting(&w, 1), [], "its channel has ended");
+}
+
 /// D-2: a status node with `unit: Caster` acts on the context's caster; the target filter's
 /// `not_warping` and `without_cargo` refuse a warping unit and a loaded transport.
 #[test]

@@ -215,6 +215,13 @@ pub struct PlayerView {
     /// serialized bytes.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub channel_states: Vec<ChannelStateView>,
+    /// The other players' units and structures the viewer is shown now that channel a spell, restore
+    /// a unit or prepare an ability, by entity ID. Whoever sees the unit sees that it casts, as in
+    /// `StarCraft II`; what it casts, at whom and for how much longer is its owner's alone to know, so
+    /// only the ID is told. Presentation output, not hashed; skipped when empty, so a record without
+    /// one keeps its serialized bytes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub casting_others: Vec<EntityId>,
     /// The completions of the viewer's enemies' structures that raised an alert on the presented
     /// tick, in completion order (plan `2026-12-09-nydus-network` D-11, Amendment 1; 5.0.14
     /// `NydusDetect`, `Display Enemy 1`, `Self 0`). The owner and its allies get none, and the
@@ -438,6 +445,7 @@ impl PlayerView {
         self.warp_gates.clear();
         self.autocasts.clear();
         self.channel_states.clear();
+        self.casting_others.clear();
         self.forming.clear();
         self.ability_preps.clear();
         self.healings.clear();
@@ -1309,6 +1317,7 @@ mod tests {
                 target: EntityId(56),
                 cancelable: true,
             }],
+            casting_others: vec![EntityId(57)],
             structure_alerts: vec![StructureAlertView {
                 unit_type: UnitTypeId(166),
                 position: [41.5, 41.5],
@@ -1587,12 +1596,14 @@ mod tests {
             with.contains("channel_states"),
             "a non-empty list is written"
         );
+        assert!(with.contains("casting_others"), "{with}");
         let back: PlayerView = ron::from_str(&with).expect("its own output parses");
         assert_eq!(back, view);
         view.channel_states.clear();
+        view.casting_others.clear();
         let text = ron::to_string(&view).expect("the view has no unserializable field");
         assert!(
-            !text.contains("channel_states"),
+            !text.contains("channel_states") && !text.contains("casting_others"),
             "an empty list is skipped: {text}"
         );
         let back: PlayerView = ron::from_str(&text).expect("a missing list reads as empty");

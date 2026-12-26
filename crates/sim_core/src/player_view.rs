@@ -106,6 +106,21 @@ impl SimWorld {
                 })
                 .map(|entity| entity.id),
         );
+        // Entity-ID order, so the list is sorted.
+        out.casting_others.extend(
+            self.entities
+                .values()
+                .filter(|entity| {
+                    entity.owner != viewer
+                        && (entity.channel.is_some()
+                            || entity.healing.is_some()
+                            || entity.holds.prep.is_some())
+                        && entity.is_alive()
+                        && !entity.is_hidden()
+                        && Self::shown_to(&self.map, &self.vision_maps, viewer, entity)
+                })
+                .map(|entity| entity.id),
+        );
         self.record_attack_snapshots(viewer, out);
         self.record_remembered_structures(viewer, out);
         self.record_known_creep(viewer, out);
