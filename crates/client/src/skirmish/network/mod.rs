@@ -26,6 +26,7 @@ pub mod addresses;
 pub mod draw;
 pub mod entry;
 pub mod link;
+pub mod names;
 pub mod view;
 
 use std::collections::VecDeque;
@@ -39,6 +40,7 @@ use super::{Choices, SetupPhase, SkirmishSetup};
 use crate::runtime_battle::loading::MatchLoad;
 use addresses::host_addresses;
 use entry::{Entry, EntryError, HostRequest, JoinAddress, JoinRequest};
+use names::Players;
 use view::{AgreedMatch, NetView, Role, SessionReport, Sign, Stand};
 
 /// Whom the setup screen prepares a match against.
@@ -100,8 +102,8 @@ pub struct NetScreens {
     hosted: Option<HostRequest>,
     /// Why the last guest is gone, once the host is to wait for another.
     host_again: Option<String>,
-    /// The other player's name as shown.
-    peer: String,
+    /// Who plays, once the match is agreed.
+    players: Option<Players>,
     /// The address a guest asked.
     address: JoinAddress,
     pause_left: Duration,
@@ -127,6 +129,19 @@ impl NetScreens {
     #[must_use]
     pub const fn role(&self) -> Option<Role> {
         self.role
+    }
+
+    /// Who plays and what they are called, from the agreement on a match until the session is
+    /// left.
+    #[must_use]
+    pub fn players(&self) -> Option<&Players> {
+        self.players.as_ref().filter(|_| self.is_on())
+    }
+
+    /// The other player's name.
+    fn peer(&self) -> &str {
+        let peer = self.players.as_ref().map(|players| players.peer.shown());
+        peer.unwrap_or("The other player")
     }
 
     /// What is kept of the session.
@@ -211,7 +226,7 @@ impl NetScreens {
         self.view = view;
         self.accepted = false;
         self.host_again = None;
-        self.peer.clear();
+        self.players = None;
         self.pause_left = Duration::ZERO;
         self.surrender_waits = false;
         self.requests.push_back(request);
@@ -284,6 +299,10 @@ impl NetScreens {
         if self.is_over() {
             return;
         }
+        if let (None, Phase::Loading(setup) | Phase::Playing(setup)) = (&self.players, report.phase)
+        {
+            self.players = Some(Players::of(setup, role));
+        }
         match (report.phase, &mut self.view) {
             (
                 Phase::Waiting,
@@ -301,17 +320,13 @@ impl NetScreens {
                 *map_differs = report.map_differs;
             }
             (Phase::Loading(setup), view) => {
-                self.peer = view::shown_name(&view::peer_seat(setup, role).name);
                 *view = NetView::Agreed {
                     setup: Box::new(setup.clone()),
                     map_differs: report.map_differs,
                 };
             }
             (Phase::Playing(_), NetView::Playing(stand)) => *stand = Stand::of(report),
-            (Phase::Playing(setup), view) => {
-                self.peer = view::shown_name(&view::peer_seat(setup, role).name);
-                *view = NetView::Playing(Stand::of(report));
-            }
+            (Phase::Playing(_), view) => *view = NetView::Playing(Stand::of(report)),
             (Phase::Ended(reason), view) => {
                 *view = NetView::Ended {
                     reason: reason.clone(),
@@ -340,11 +355,11 @@ impl NetScreens {
             }
             NetView::Joining { address } => Some(view::joining_sign(address)),
             NetView::Agreed { setup, map_differs } if self.role == Some(Role::Guest) => {
-                Some(view::offer_sign(setup, *map_differs, content))
+                Some(view::offer_sign(setup, self.peer(), *map_differs, content))
             }
             // Shown until the match loads, which the host's does at once.
             NetView::Agreed { .. } => Some(Sign {
-                title: format!("{} joins", self.peer),
+                title: format!("{} joins", self.peer()),
                 ..Sign::default()
             }),
             _ => None,
@@ -362,7 +377,7 @@ impl NetScreens {
     pub fn match_sign(&self) -> Option<Sign> {
         match &self.view {
             NetView::Playing(stand) => {
-                let mut sign = view::stand_sign(*stand, &self.peer)?;
+                let mut sign = view::stand_sign(*stand, self.peer())?;
                 if self.surrender_waits {
                     sign.lines.push(view::SURRENDER_WAITS_NOTE.into());
                 }
@@ -404,15 +419,15 @@ impl NetScreens {
         else {
             return None;
         };
-        let peer = if self.peer.is_empty() {
-            "The other player"
-        } else {
-            &self.peer
-        };
+        let peer = self.peer();
         if (reason, self.role) == (&EndReason::Unanswered, Some(Role::Guest)) {
             return Some(view::unanswered_words(peer));
         }
-        let words = view::end_words(reason, *played, peer, &self.address, detail.as_deref());
+        // Only a match that was played has a winner to name.
+        let players = self.players.as_ref().filter(|_| *played);
+        let winner = players.map(|players| players.own.shown());
+        let detail = detail.as_deref();
+        let words = view::end_words(reason, winner, peer, &self.address, detail);
         Some(words)
     }
 }

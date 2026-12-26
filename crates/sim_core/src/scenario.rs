@@ -623,7 +623,8 @@ pub fn load_scenario_world(
 ///    - Within each ring, cells are visited in perimeter order:
 ///      South edge (X ascending) -> East edge (Y ascending) -> North edge (X descending) -> West edge (Y descending).
 ///    - A loadout's `starting_resources` replace the player's default bank.
-/// 6. Records the match's players and recomputes the world checksum.
+/// 6. Records the match's players and what each of them sees of creep and of others' structures
+///    at tick 0 (presentation only), and recomputes the world checksum.
 ///
 /// Resolves all loadout identities against `catalog`. No catalog files are read and no
 /// embedded definitions are substituted; the catalogs are consumed by the world. Production
@@ -704,8 +705,10 @@ pub fn build_world_with_catalogs(
         )?;
     }
 
-    // 6. Record the match's players, then deterministically recompute the checksum.
+    // 6. Record the match's players and what each knows at tick 0, then deterministically
+    //    recompute the checksum.
     world.update_match_state();
+    world.remember_opening();
     world.last_checksum = world.compute_checksum();
     Ok(world)
 }

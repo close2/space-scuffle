@@ -103,17 +103,37 @@ pub(in crate::skirmish) fn draw_panes(
     });
 }
 
-/// One line to type in, under `title`. Returns where it is.
+/// Stands beside the title of a name of which some letters show as boxes.
+const LACKING_NOTE: &str = "Your name (this computer cannot show every letter)";
+
+/// Draws the field of the player's own name. Returns where it is.
+fn draw_name(ui: &mut egui::Ui, forms: &Forms<'_>, entry: &mut Entry) -> Option<egui::Rect> {
+    let title = if entry.lacks_letters {
+        LACKING_NOTE
+    } else {
+        "Your name"
+    };
+    draw_field(
+        ui,
+        forms,
+        ("name", title),
+        &mut entry.name,
+        ("", NAME_CHARACTERS),
+    )
+}
+
+/// One line to type in, under `title`, which may change while `key` tells it from the others.
+/// Returns where it is.
 fn draw_field(
     ui: &mut egui::Ui,
     forms: &Forms<'_>,
-    title: &str,
+    (key, title): (&str, &str),
     text: &mut String,
     (hint, characters): (&str, usize),
 ) -> Option<egui::Rect> {
     ui.label(forms.words(title, forms::LINE_SIZE, look::MUTED));
     let field = egui::TextEdit::singleline(text)
-        .id_salt(title)
+        .id_salt(key)
         .hint_text(hint)
         .char_limit(characters)
         .font(forms.strong_format(FIELD_SIZE, look::BRIGHT).font_id)
@@ -132,9 +152,9 @@ pub(in crate::skirmish) fn draw_host_fields(
     entry: &mut Entry,
     geometry: &mut NetGeometry,
 ) {
-    let name = (&mut entry.name, ("", NAME_CHARACTERS));
-    geometry.name = draw_field(ui, forms, "Your name", name.0, name.1);
-    geometry.port = draw_field(ui, forms, "Port", &mut entry.port, ("", PORT_CHARACTERS));
+    geometry.name = draw_name(ui, forms, entry);
+    let port = (&mut entry.port, ("", PORT_CHARACTERS));
+    geometry.port = draw_field(ui, forms, ("port", "Port"), port.0, port.1);
     ui.label(HOST_NOTE);
 }
 
@@ -145,12 +165,11 @@ pub(in crate::skirmish) fn draw_guest_fields(
     entry: &mut Entry,
     geometry: &mut NetGeometry,
 ) {
-    let name = (&mut entry.name, ("", NAME_CHARACTERS));
-    geometry.name = draw_field(ui, forms, "Your name", name.0, name.1);
+    geometry.name = draw_name(ui, forms, entry);
     geometry.address = draw_field(
         ui,
         forms,
-        "Address of the host",
+        ("address", "Address of the host"),
         &mut entry.address,
         ("192.168.1.20", ADDRESS_CHARACTERS),
     );

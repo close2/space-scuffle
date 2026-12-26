@@ -276,6 +276,13 @@ impl Plugin for SkirmishPlugin {
                         .run_if(resource_exists::<MinimapPicture>)
                         .before(screen::skirmish_setup_screen)
                         .in_set(BattleSet::CollectIntent),
+                    // Before anything that draws a name.
+                    network::names::fit_names
+                        .before(crate::battle_hud::panels::battle_hud_system)
+                        .in_set(BattleSet::CollectIntent),
+                    network::names::follow_text_field
+                        .after(screen::skirmish_setup_screen)
+                        .in_set(BattleSet::CollectIntent),
                     network::draw::match_sign_system
                         .after(crate::battle_hud::result::battle_result_system)
                         .after(crate::battle_hud::match_notices::draw_match_notices)

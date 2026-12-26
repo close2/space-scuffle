@@ -116,6 +116,16 @@ const BUTTON_TEXT_SIZE: f32 = 13.0;
 /// Height of the resource bar's buttons, in egui points.
 const BAR_BUTTON_HEIGHT: f32 = 19.0;
 
+/// Text sizes of the players' names in the resource bar, in egui points: the largest at which both
+/// fit is taken.
+const NAME_TEXT_SIZES: [f32; 4] = [15.0, 14.0, 13.0, 12.0];
+
+/// What stands between the two names.
+const NAMES_BETWEEN: &str = "vs";
+
+/// Gap between the names and what stands beside and between them, in egui points.
+const NAMES_GAP: f32 = 7.0;
+
 /// Width of the menu button, in egui points.
 const MENU_BUTTON_WIDTH: f32 = 54.0;
 
@@ -248,10 +258,9 @@ pub fn battle_hud_system(
         *intent = MinimapIntent::default();
     }
     // `lab_ui_system` reports a live window without a context.
-    let Some(ctx) = contexts.try_ctx_mut() else {
+    let Some(ctx) = contexts.try_ctx_mut().map(|ctx| &*ctx) else {
         return;
     };
-    let ctx = &*ctx;
     let HudDress {
         pictures,
         palette,
@@ -297,7 +306,8 @@ pub fn battle_hud_system(
             net: &mut net,
             enabled,
         };
-        if draw_resource_bar(ctx, (&model, &art), &mut clock, &mut intent, &mut geometry) {
+        let dress = (&art, palette.as_deref());
+        if draw_resource_bar(ctx, &model, dress, &mut clock, &mut intent, &mut geometry) {
             setup.menu_open = !setup.menu_open;
         }
         let surfaces = CommandSurfaces {
@@ -456,11 +466,13 @@ struct ClockControls<'a> {
     enabled: bool,
 }
 
-/// Draws the bank, the clock, the pause and speed controls and the menu button. Returns whether
+/// Draws the bank, the clock, the pause and speed controls and the menu button, and in a network
+/// match the players' names. Returns whether
 /// the menu button was clicked; the result window replaces the menu once the match is over.
 fn draw_resource_bar(
     ctx: &egui::Context,
-    (model, art): (&HudModel, &HudArt<'_>),
+    model: &HudModel,
+    (art, palette): (&HudArt<'_>, Option<&PlayerPalette>),
     clock: &mut ClockControls<'_>,
     intent: &mut HudIntent,
     geometry: &mut HudGeometry,
@@ -477,7 +489,7 @@ fn draw_resource_bar(
             look::rim(ui.painter(), whole, false);
             // The rim takes the bar's lowest points.
             let middle = whole.center().y - 2.0;
-            let left = draw_bank(ui, egui::pos2(whole.left() + 10.0, middle), model, art);
+            let mut left = draw_bank(ui, egui::pos2(whole.left() + 10.0, middle), model, art);
             if let Some(line) = model.idle_workers.line() {
                 let font = art.fonts.strong(BUTTON_TEXT_SIZE);
                 let words = ui
@@ -489,6 +501,7 @@ fn draw_resource_bar(
                 let idle = look::button(ui, rect, line, true, art);
                 geometry.idle_workers = visible(&idle, ui.clip_rect());
                 intent.idle_worker = idle.clicked();
+                left = rect.right();
             }
             let mut right = BarButtons {
                 right: whole.right() - 8.0,
@@ -501,6 +514,12 @@ fn draw_resource_bar(
             right.right -= 12.0;
             if clock.net.is_on() {
                 draw_network_pause(ui, &mut right, clock, model.orders_open, geometry);
+                if let Some(players) = clock.net.players() {
+                    let names = [&players.own, &players.peer]
+                        .map(|named| (named.shown(), look::owner_color(palette, named.player)));
+                    let ends = [left, right.right].map(|x| egui::pos2(x, middle));
+                    geometry.names = draw_names(ui.painter(), ends, names, art);
+                }
             } else {
                 draw_speed_controls(ui, &mut right, clock.lab, clock.enabled, geometry);
             }
@@ -534,6 +553,49 @@ fn draw_bank(ui: &egui::Ui, at: egui::Pos2, model: &HudModel, art: &HudArt<'_>) 
     let font = art.fonts.strong(RESOURCE_TEXT_SIZE);
     let clock = model.clock_line.as_str();
     look::line(painter, (left, LEFT), clock, font, look::MUTED).right()
+}
+
+/// Draws the names of the two players of a network match, each in its colour, at the right end of
+/// the free part of the bar between the points `left` and `right`: in letters as large as fit, and
+/// cut off with a mark if the smallest do not. Returns where they are.
+fn draw_names(
+    painter: &egui::Painter,
+    [left, right]: [egui::Pos2; 2],
+    names: [(&str, egui::Color32); 2],
+    art: &HudArt<'_>,
+) -> Option<egui::Rect> {
+    let between = painter.layout_no_wrap(
+        NAMES_BETWEEN.to_owned(),
+        art.fonts.text(BUTTON_TEXT_SIZE),
+        look::MUTED,
+    );
+    let room = right.x - left.x - between.size().x - 4.0 * NAMES_GAP;
+    if room <= 0.0 {
+        return None;
+    }
+    let lay = |size: f32, most: f32| {
+        names.map(|(name, color)| {
+            let font = art.fonts.strong(size);
+            let mut job = egui::text::LayoutJob::simple(name.to_owned(), font, color, most);
+            job.wrap.max_rows = 1;
+            job.wrap.break_anywhere = true;
+            painter.layout_job(job)
+        })
+    };
+    let fitting = NAME_TEXT_SIZES
+        .into_iter()
+        .map(|size| lay(size, f32::INFINITY))
+        .find(|[own, peer]| own.size().x + peer.size().x <= room);
+    let [_, _, _, smallest] = NAME_TEXT_SIZES;
+    let [own, peer] = fitting.unwrap_or_else(|| lay(smallest, room / 2.0));
+    let mut at = right - egui::vec2(NAMES_GAP, 0.0);
+    let mut place = egui::Rect::NOTHING;
+    for galley in [peer, between, own] {
+        let corner = at - egui::vec2(galley.size().x, galley.size().y / 2.0);
+        place = place.union(look::lettered(painter, corner, galley, look::TEXT));
+        at.x = corner.x - NAMES_GAP;
+    }
+    Some(place)
 }
 
 /// Anchor of words that start at a point of the bar's middle line.
@@ -893,6 +955,25 @@ mod tests {
             draw_site_note(context, reason, &art(), &mut geometry);
         });
         geometry.site_note.expect("invariant: the note was drawn")
+    }
+
+    /// Between the longest bank with idle workers and the buttons of a 1280 points wide window.
+    #[test]
+    fn the_longest_names_fit_between_the_bank_and_the_buttons() {
+        let context = egui::Context::default();
+        let ends = [560.0, 1140.0].map(|x| egui::pos2(x, 12.0));
+        let wide = "W".repeat(24);
+        for (own, peer) in [("Ada", "Ben"), (&wide, "Ben"), (&wide, &wide)] {
+            let mut place = None;
+            let _ = context.run(egui::RawInput::default(), |context| {
+                let painter = context.debug_painter();
+                let names = [own, peer].map(|name| (name, look::TEXT));
+                place = draw_names(&painter, ends, names, &art());
+            });
+            let place = place.expect("invariant: there is room");
+            assert!(place.left() >= ends[0].x && place.right() <= ends[1].x);
+            assert!(place.height() < RESOURCE_BAR_HEIGHT, "{own} {peer}");
+        }
     }
 
     /// An area offers its content the width it had before, so a reason after a shorter one was
