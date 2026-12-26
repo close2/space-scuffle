@@ -60,6 +60,9 @@ xxhash-rust.workspace = true
 # Pure-Rust math with the same bits on every target, for the smog presentation (Q0014,
 # `src/smog/math.rs`). Already locked through bevy's dependencies; nothing new is downloaded.
 libm = "0.2.16"
+# The addresses of all network interfaces, which a host passes on (`skirmish/network/addresses.rs`);
+# the standard library cannot list them, and this workspace forbids the unsafe calls it takes.
+if-addrs = "0.15.0"
 
 # The digest of the simulation's code (`build/simulation_sources.rs`).
 [build-dependencies]

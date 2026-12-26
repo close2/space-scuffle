@@ -8,8 +8,12 @@ use lockstep::{
 };
 use sim_types::{PlayerSlot, Tick};
 
-use super::draw::ROUTER_NOTE;
-use super::view::{shown_name, NetButton, SessionReport, SAME_VERSION_NOTE};
+use super::addresses::HostAddress;
+use super::entry::JoinAddress;
+use super::view::{
+    end_words, hosting_sign, shown_name, NetButton, NetView, SessionReport, QUIET_NOTICE,
+    SAME_VERSION_NOTE,
+};
 use super::{NetRequest, NetScreens};
 use crate::skirmish::content::{FactionChoice, MapChoice, SkirmishContent};
 use crate::skirmish::Choices;
@@ -66,6 +70,7 @@ const fn report(phase: Phase<'_>, wait: Option<Wait>) -> SessionReport<'_> {
         wait,
         pause_left: Duration::from_secs(100),
         peer_pause_left: Duration::from_millis(60_500),
+        waited: Duration::ZERO,
         last_refusal: None,
         map_differs: false,
         detail: None,
@@ -76,6 +81,13 @@ fn hosting() -> Result<NetScreens, Box<dyn std::error::Error>> {
     let mut net = NetScreens::default();
     net.entry.name = "Ada".into();
     net.host(&choices(), &content())?;
+    // The machine that runs the tests may have no network.
+    if let NetView::Hosting { addresses, .. } = &mut net.view {
+        *addresses = vec![HostAddress {
+            address: ([192, 168, 1, 20], 7250).into(),
+            is_private_network: false,
+        }];
+    }
     Ok(net)
 }
 
@@ -103,7 +115,10 @@ fn a_host_passes_on_an_address_and_reads_why_a_guest_was_turned_away() -> TestRe
     let sign = net.lobby_sign(&content()).ok_or("a sign")?;
     assert_eq!(sign.title, "Waiting for a player");
     assert_eq!(sign.buttons, [NetButton::Cancel]);
-    assert!(sign.lines.iter().any(|line| line == ROUTER_NOTE));
+    assert!(sign
+        .lines
+        .iter()
+        .any(|line| line.contains("forward UDP port 7250")));
     let known = sign.lines.len();
     for (refusal, word) in [
         (Refusal::Build(Label::new("0.0.9")?), "version"),
@@ -128,6 +143,84 @@ fn a_host_passes_on_an_address_and_reads_why_a_guest_was_turned_away() -> TestRe
         );
         assert!(net.is_on(), "a refused guest does not end the wait");
     }
+    Ok(())
+}
+
+/// Four computers: at home with a VPN on, at home, with nothing but a VPN, without any network.
+#[test]
+fn a_host_reads_the_home_addresses_first_and_a_vpn_marked_as_such() -> TestResult {
+    let known = |ip: [u8; 4], is_private_network| HostAddress {
+        address: (ip, 8000).into(),
+        is_private_network,
+    };
+    let home = known([192, 168, 1, 20], false);
+    let wifi = known([192, 168, 1, 21], false);
+    let vpn = known([10, 8, 0, 2], true);
+    let at_home = "In your home network, the other player joins 192.168.1.20:8000";
+    let in_vpn = "Only inside the same VPN or virtual network: 10.8.0.2:8000";
+    for (addresses, expected) in [
+        (
+            vec![home, wifi, vpn],
+            vec![format!("{at_home} or 192.168.1.21:8000"), in_vpn.into()],
+        ),
+        (vec![home], vec![at_home.into()]),
+        (
+            vec![vpn],
+            vec![
+                "This computer has no address in a home network.".into(),
+                in_vpn.into(),
+            ],
+        ),
+    ] {
+        let sign = hosting_sign(8000, &addresses, None, false);
+        let (first, internet) = sign.lines.split_at_checked(expected.len()).ok_or("lines")?;
+        assert_eq!(first, expected);
+        assert_eq!(internet.len(), 2, "{internet:?}");
+        assert!(internet.iter().all(|line| line.contains("8000")));
+    }
+    let alone = hosting_sign(8000, &[], None, true).lines;
+    assert_eq!(alone.len(), 1, "{alone:?}");
+    assert!(alone[0].starts_with("This computer has no address in a network"));
+    Ok(())
+}
+
+/// The three causes, in the same order on both screens.
+#[test]
+fn a_host_nobody_reaches_and_its_guest_read_the_same_causes() -> TestResult {
+    let mut net = hosting()?;
+    let quiet = |waited| SessionReport {
+        waited,
+        ..report(Phase::Waiting, None)
+    };
+    net.observe(&quiet(
+        QUIET_NOTICE.saturating_sub(Duration::from_millis(1)),
+    ));
+    let before = net.lobby_sign(&content()).ok_or("a sign")?.lines;
+    net.observe(&quiet(QUIET_NOTICE));
+    let after = net.lobby_sign(&content()).ok_or("a sign")?.lines;
+    assert_eq!(after.len(), before.len() + 1);
+    let address = JoinAddress::parse("192.168.1.20")?;
+    let (_, guest) = end_words(&EndReason::NoAnswer, false, "", &address, None);
+    for line in [&after[before.len()], &guest[0]] {
+        let places: Vec<_> = [
+            "1. the address",
+            "2. the firewall",
+            "3. outside",
+            "UDP port 7250",
+        ]
+        .iter()
+        .map(|cause| line.find(cause))
+        .collect();
+        assert!(places.iter().all(Option::is_some), "{line}");
+        assert!(places.is_sorted(), "{line}");
+    }
+    // Whoever was turned away got through, so nothing is in the way.
+    net.observe(&SessionReport {
+        last_refusal: Some(&Refusal::Rules),
+        ..quiet(QUIET_NOTICE)
+    });
+    let refused = net.lobby_sign(&content()).ok_or("a sign")?.lines;
+    assert!(!refused.iter().any(|line| line.contains("firewall")));
     Ok(())
 }
 
