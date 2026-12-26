@@ -349,3 +349,54 @@ fn a_world_without_creep_publishes_none() -> TestResult {
     }
     Ok(())
 }
+
+/// A match opens with its start creep known: the view of tick 0 shows a player the creep around
+/// its own hall and none of its enemy's, the first tick has nothing left to tell it, and the
+/// hashed vision maps are as untouched as before.
+#[test]
+fn the_view_of_tick_0_shows_the_own_halls_creep_and_not_the_enemys() -> TestResult {
+    let assets = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
+    let mut world = sim_core::scenario::load_scenario_world(
+        &assets,
+        std::path::Path::new("scenarios/swarm_skirmish.ron"),
+    )?;
+    assert_eq!(world.current_tick, 0);
+    let field = world.creep().field();
+    let truth: Vec<bool> = (0..world.map.width() * world.map.height())
+        .map(|cell| field.has_creep_index(cell))
+        .collect();
+    assert!(truth.contains(&true), "premise: the hall has start creep");
+
+    let own = view_of(&world, OWNER);
+    let seen: Vec<bool> = (0..truth.len()).map(|cell| known(&own, cell)).collect();
+    assert!(seen.contains(&true), "the owner knows its creep at tick 0");
+    assert!(
+        seen.iter().zip(&truth).all(|(known, real)| !known || *real),
+        "nothing is known that is not there"
+    );
+    assert_eq!(own.creep_faction_ids.len(), 1);
+    assert_eq!(
+        view_of(&world, VIEWER).creep,
+        Vec::<u64>::new(),
+        "the enemy's creep is out of sight"
+    );
+    assert!(
+        world.vision_maps.iter().all(|map| map
+            .states()
+            .iter()
+            .all(|s| *s == VisibilityState::Fogged)
+            && map.visible_counter().iter().all(|count| *count == 0)),
+        "the opening sight is not left in the hashed maps"
+    );
+
+    step(&mut world);
+    check_view(&world, OWNER);
+    let first = view_of(&world, OWNER);
+    for cell in 0..truth.len() {
+        assert!(
+            seen[cell] || !truth[cell] || !known(&first, cell),
+            "cell {cell}: the first tick tells only of creep it grew"
+        );
+    }
+    Ok(())
+}

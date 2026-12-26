@@ -19,7 +19,7 @@ screen on both.
 - the client on a real Windows or macOS computer. On GitHub's machines, without a real graphics card, it builds, passes
   the network tests, has the same content identity as on Linux and draws the setup screen, a match and a battle, on
   macOS with its fight (2026-12-26, `client-platforms.yml`, started by hand). Untested there: a real graphics card
-  (Vulkan on Windows; only Direct3D 12 was tried, which ran out of sampler places in a longer battle), its speed,
+  (Vulkan on Windows; only Direct3D 12 was tried), its speed,
   mouse and keyboard, a whole match, and a match between two systems.
 
 **Not in scope until this is done:** searching for differences from StarCraft II, new media work the owner has not asked

@@ -30,6 +30,7 @@
 //! other players it was shown (plan `2026-12-01-minimap` Amendment 1, D-16). It is not part of
 //! phase 3: `step_into` calls it once per tick after the last phase that changes an entity, so a
 //! structure struck in that tick's combat is remembered as the tick's view draws it (R-1).
+//! [`SimWorld::remember_opening`] fills it, and the players' knowledge of creep, once for tick 0.
 //!
 //! # Invariants
 //! - Incremental recasting leaves every counter and state exactly as a full recount would.
@@ -378,6 +379,31 @@ impl SimWorld {
                 .is_ok_and(|(cx, cy)| vision.visibility_at(cx, cy) == VisibilityState::Visible);
             !spot_seen && !Self::snapshot_attacker_shown(map, vision_maps, entities, record)
         });
+    }
+
+    /// Gives every player its knowledge of the match as it is set up: the structures of others and
+    /// the creep that its starting units and structures see, so the view of tick 0 shows them
+    /// instead of learning them on the first tick. Called once, when every start is placed.
+    ///
+    /// The vision maps are hashed and stay as they are, all `Fogged` until the first tick counts
+    /// them: the opening sight is cast into them, read, and taken back. What is kept is the
+    /// unhashed presentation memory alone, so no checksum and no decision of a tick can move.
+    pub(crate) fn remember_opening(&mut self) {
+        let before_first_tick = self.vision_maps.clone();
+        let mut sights = Vec::new();
+        self.collect_sights(&mut sights);
+        for vision in &mut self.vision_maps {
+            vision.begin_tick_update();
+        }
+        for sight in &sights {
+            self.vision_maps[sight.owner].apply_vision_source(&self.map, &sight.source);
+        }
+        for vision in &mut self.vision_maps {
+            vision.end_tick_update();
+        }
+        self.update_remembered_structures();
+        self.update_remembered_creep();
+        self.vision_maps = before_first_tick;
     }
 
     /// Refreshes and drops each player's remembered structures (plan `2026-12-01-minimap`
@@ -800,6 +826,45 @@ mod tests {
             0,
             "shown elsewhere: dropped"
         );
+    }
+
+    /// The opening tells a player of a structure of another's that its starting units see, and
+    /// leaves the hashed state and the first tick's count of sight as they were.
+    #[test]
+    fn the_opening_remembers_what_the_start_sees_and_moves_no_checksum() {
+        let (mut world, structure, spot, scout) = remembered_world();
+        world.presentation = crate::world::presentation::PresentationWorkspace::default();
+        let checksum = world.compute_checksum();
+        world.remember_opening();
+        assert_eq!(view_of(&world).remembered_structures, [], "out of sight");
+        assert_eq!(world.compute_checksum(), checksum);
+
+        world
+            .spawn_unit(scout, PlayerId(0), spot + SimVec2::from_i32(0, 4))
+            .expect("invariant: a free spot");
+        let checksum = world.compute_checksum();
+        world.remember_opening();
+        let known: Vec<_> = view_of(&world)
+            .remembered_structures
+            .iter()
+            .map(|image| image.entity)
+            .collect();
+        assert_eq!(known, [structure]);
+        assert_eq!(world.compute_checksum(), checksum);
+
+        world.update_vision();
+        let counted: Vec<_> = world
+            .vision_maps
+            .iter()
+            .map(|map| map.visible_counter().to_vec())
+            .collect();
+        world.vision.counted_cell_revision = None;
+        world.update_vision();
+        let recounted = world
+            .vision_maps
+            .iter()
+            .map(sim_map::PlayerVisionMap::visible_counter);
+        assert!(counted.iter().map(Vec::as_slice).eq(recounted));
     }
 
     /// R-7: while the viewer keeps an attack snapshot of a remembered structure, the view lists
