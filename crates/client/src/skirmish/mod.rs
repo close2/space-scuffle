@@ -49,6 +49,7 @@ use crate::battle_presentation::BattleProfile;
 use crate::input_policy::{self, UiGeometry};
 use crate::media::ClientMediaStatus;
 use crate::minimap::picture::MinimapPicture;
+use crate::net_match::farewells::Farewells;
 use crate::net_match::hang_up_at_exit;
 use crate::net_match::hidden_window::rest_hidden_window;
 use crate::net_match::trial::NetTrial;
@@ -253,6 +254,7 @@ impl Plugin for SkirmishPlugin {
             .init_resource::<network::draw::NetGeometry>()
             .init_resource::<network::link::SessionLink>()
             .init_resource::<NetTrial>()
+            .init_resource::<Farewells>()
             .init_resource::<screen::SetupGeometry>()
             .init_resource::<faces::FactionFaces>()
             .init_resource::<map_pictures::MapPictures>()

@@ -74,7 +74,9 @@ use client::battle_pipeline::fog_field::FogField;
 use client::battle_pipeline::session::BattleSession;
 use client::battle_presentation::BattlePresentation;
 use client::battle_selection::BattleSelection;
-use client::bubble_look::BubbleLook;
+use client::bubble_look::{
+    still_signs, BubbleLook, BubbleStills, OwnBuilding, OwnCast, StillInstant,
+};
 use client::bubble_shader::{BubbleDomeMaterial, BubbleUniformGpu, FlipbookRegistry};
 use client::effects::runtime::EffectRuntime;
 use client::effects::systems::{EffectCatalogSource, EffectLightPool};
@@ -90,7 +92,7 @@ use client::unit_models::material::{UnitModelMaterial, UnitRingMaterial};
 use client::vfx::{CombatFxMaterial, CombatFxMaterialPool, CombatLightEffect};
 use client::{ClientMode, CombatVisualEvent, SmogGrid3d, SwarmBubble};
 use sim_types::snapshot::BubbleRenderInstance;
-use sim_types::{EntityId, RenderSnapshot};
+use sim_types::{AnimState, EntityId, RenderSnapshot, ShapeKind, Tick};
 
 #[allow(
     dead_code,
@@ -702,46 +704,17 @@ fn queue_jobs_at_town_hall(harness: &mut Harness) -> EntityId {
 /// flipbook lanes, the action, the bars and the hit flashes, which change on a tick without a
 /// turn, so the rule this file holds the sync to is the general one: no modification unless the
 /// shader would read a different value or sample a different atlas (a harvester hands over its
-/// load and shows its default atlas again). The packing is the production [`battle_uniform`], from
-/// the presented record, the bubble's [`FlipbookPhase`] on that frame and the atlas that phase
-/// shows ([`FlipbookRegistry::shown_atlas`]), and
-/// [`BubbleUniformGpu::renders_same_as`] ignores the one lane the shader never reads (position).
-/// Ownership and selection do not change within a window, so one fixed style stands for every
-/// owner.
-fn redrawn(before: &Presented, after: &Presented, registry: &FlipbookRegistry) -> u64 {
-    let style = PlayerStyle {
-        srgb: [1.0; 3],
-        linear: Vec4::ONE,
-        ui: bevy_egui::egui::Color32::WHITE,
-    };
-    let pack = |presented: &Presented, bubble: &BubbleRenderInstance| {
-        let phase = presented
-            .phases
-            .get(&bubble.entity_id)
-            .copied()
-            .expect("every presented record has a live bubble");
-        let (meta, texture) = registry.shown_atlas(bubble.unit_type, phase.stance);
-        let uniform = battle_uniform(meta, bubble, style, presented.snapshot.tick, phase)
-            .expect("the shipped media is playable");
-        (uniform, texture)
-    };
-    let drawn: BTreeMap<EntityId, (BubbleUniformGpu, Option<Handle<Image>>)> = before
-        .snapshot
-        .bubbles
-        .iter()
-        .map(|bubble| (bubble.entity_id, pack(before, bubble)))
-        .collect();
+/// load and shows its default atlas again). [`BubbleUniformGpu::renders_same_as`] ignores the one
+/// lane the shader never reads (position).
+fn redrawn(before: &Presented, after: &Presented) -> u64 {
     after
-        .snapshot
-        .bubbles
+        .drawn
         .iter()
-        .filter(|bubble| {
-            drawn
-                .get(&bubble.entity_id)
-                .is_some_and(|(uniform, atlas)| {
-                    let (now, shown) = pack(after, bubble);
-                    !uniform.renders_same_as(&now) || *atlas != shown
-                })
+        .filter(|(id, (now, shown))| {
+            before
+                .drawn
+                .get(id)
+                .is_some_and(|(uniform, atlas)| !uniform.renders_same_as(now) || atlas != shown)
         })
         .count() as u64
 }
@@ -778,21 +751,32 @@ fn step_counting(harness: &mut Harness, motion: &mut Motion) {
     let before = presented(harness);
     harness.step(1);
     let after = presented(harness);
-    let registry = harness.app.world().resource::<FlipbookRegistry>();
     motion.turned += turned(&before, &after);
-    motion.redrawn += redrawn(&before, &after, registry);
+    motion.redrawn += redrawn(&before, &after);
 }
 
-/// One frame's presented snapshot and the flipbook phase each live bubble held after it.
+/// One frame's presented snapshot and what each live bubble must draw after it.
 struct Presented {
     snapshot: RenderSnapshot,
-    phases: BTreeMap<EntityId, FlipbookPhase>,
+    drawn: BTreeMap<EntityId, (BubbleUniformGpu, Option<Handle<Image>>)>,
 }
 
+/// The packing is the production one: [`battle_uniform`] from the presented record, the bubble's
+/// [`FlipbookPhase`] on that frame and the atlas that phase shows
+/// ([`FlipbookRegistry::shown_atlas`]), then [`BubbleStills::restyle`] into the look worn.
+/// Ownership and selection do not change within a window, so one fixed style stands for every
+/// owner.
 fn presented(harness: &Harness) -> Presented {
+    let style = PlayerStyle {
+        srgb: [1.0; 3],
+        linear: Vec4::ONE,
+        ui: bevy_egui::egui::Color32::WHITE,
+    };
     let world = harness.app.world();
-    let phases = world
-        .resource::<client::RenderEntityMap>()
+    let snapshot = world.resource::<BattleSession>().frames.presented().clone();
+    let entities = world.resource::<client::RenderEntityMap>();
+    let registry = world.resource::<FlipbookRegistry>();
+    let phases: BTreeMap<EntityId, FlipbookPhase> = entities
         .iter()
         .map(|(id, entity)| {
             let phase = *world
@@ -801,9 +785,57 @@ fn presented(harness: &Harness) -> Presented {
             (id, phase)
         })
         .collect();
-    Presented {
-        snapshot: world.resource::<BattleSession>().frames.presented().clone(),
-        phases,
+    let drawn = snapshot
+        .bubbles
+        .iter()
+        .map(|bubble| {
+            let phase = phases
+                .get(&bubble.entity_id)
+                .copied()
+                .expect("every presented record has a live bubble");
+            let (meta, texture) = registry.shown_atlas(bubble.unit_type, phase.stance);
+            let uniform = battle_uniform(meta, bubble, style, snapshot.tick, phase)
+                .expect("the shipped media is playable");
+            let uniform = world.resource::<BubbleStills>().restyle(
+                *world.resource::<BubbleLook>(),
+                uniform,
+                meta,
+                bubble.attack_swing,
+                phase.still,
+                still_instant(world, bubble, snapshot.tick),
+            );
+            (bubble.entity_id, (uniform, texture))
+        })
+        .collect();
+    Presented { snapshot, drawn }
+}
+
+/// What a still look shows of `bubble` at `tick` beside its record: its signs, with what the viewer
+/// knows of its own unit, whether its weapon turns, and the flash limit.
+fn still_instant(world: &World, bubble: &BubbleRenderInstance, tick: Tick) -> StillInstant {
+    let kind = world
+        .resource::<client::CatalogResource>()
+        .0
+        .get(bubble.unit_type)
+        .expect("a presented unit is in the catalog");
+    let hud = world.resource::<HudModel>();
+    let mut cast = OwnCast::of(&hud.view, bubble.entity_id);
+    if matches!(bubble.shape, ShapeKind::BuildingDome { .. })
+        && bubble.anim_state != AnimState::Constructing
+        && hud.viewer == Some(bubble.owner)
+    {
+        let (id, kind) = (bubble.entity_id, bubble.unit_type);
+        cast.building = OwnBuilding::of(&hud.view, &hud.catalog, &hud.unpowered, id, kind);
+    }
+    let speed = world.resource::<client::LabState>().simulation_speed;
+    StillInstant {
+        turreted: [&kind.weapon, &kind.ground_weapon, &kind.air_weapon]
+            .into_iter()
+            .flatten()
+            .any(|weapon| weapon.has_turret),
+        signs: still_signs(bubble, Some(kind), cast),
+        presented: tick,
+        flash_gap: world.resource::<BubbleStills>().flash_gap_ticks(speed),
     }
 }
 
@@ -858,7 +890,7 @@ fn running_idle_army_modifies_no_bubble_material() {
             .snapshot
             .bubbles
             .iter()
-            .all(|bubble| bubble.anim_state == sim_types::AnimState::Idle)
+            .all(|bubble| bubble.anim_state == AnimState::Idle)
     };
     assert!(idle(&presented), "every unit of the skirmish starts idle");
     // The looks with a still picture write as little as the videos do, after the one write of the
@@ -1632,7 +1664,7 @@ fn combat_frames_with_an_effect_stream_reuse_every_effect_buffer() {
 // --- Attack snapshots (plan 2026-11-24-attacker-snapshot P-16) -----------------------------------
 
 /// The local view's attack snapshots, as `(attacker, strike tick)`.
-fn snapshots_listed(harness: &Harness) -> Vec<(EntityId, sim_types::Tick)> {
+fn snapshots_listed(harness: &Harness) -> Vec<(EntityId, Tick)> {
     harness
         .app
         .world()
@@ -2134,9 +2166,8 @@ fn step_membership(
     let before = presented(harness);
     harness.step(1);
     let after = presented(harness);
-    let registry = harness.app.world().resource::<FlipbookRegistry>();
     motion.turned += turned(&before, &after);
-    motion.redrawn += redrawn(&before, &after, registry);
+    motion.redrawn += redrawn(&before, &after);
     let ids = |presented: &Presented| -> BTreeMap<EntityId, bool> {
         presented
             .snapshot

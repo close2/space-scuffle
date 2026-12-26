@@ -146,6 +146,7 @@ fn observe_outage(
         peer_pause_left: Duration::from_secs(180),
         waited: Duration::ZERO,
         last_refusal: None,
+        peer_accepted: true,
         map_differs: false,
         detail: None,
     });
@@ -326,6 +327,7 @@ fn an_accepted_match_is_the_offered_one_and_a_standing_one_can_be_left() {
         "not before a yes"
     );
     button(&mut harness, NetButton::Accept);
+    assert_eq!(take(&mut harness), Some(NetRequest::Accept));
     harness.step(1);
     harness.finish_loading();
     harness.step(2);

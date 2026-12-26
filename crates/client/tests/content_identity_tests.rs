@@ -9,7 +9,7 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use client::content_identity::{
-    build_label, identity, map_digest, map_file, map_slug, rules_digest, rules_files,
+    build_label, identity, map_digest, map_file, map_slug, report, rules_digest, rules_files,
 };
 use lockstep::Slug;
 use opponent::{load_opponents, OpponentSlot, ScriptLibrary};
@@ -197,15 +197,60 @@ fn each_map_has_its_own_digest() -> TestResult {
     Ok(())
 }
 
-/// A checkout or an editor on Windows may end lines with CR LF.
+/// `content` as a checkout or an editor on Windows may leave it: lines end with CR LF.
+fn with_windows_line_ends(content: Vec<u8>) -> Vec<u8> {
+    let text: Vec<u8> = content.into_iter().filter(|&byte| byte != b'\r').collect();
+    text.split(|&byte| byte == b'\n')
+        .collect::<Vec<_>>()
+        .join(&b"\r\n"[..])
+}
+
+/// A program with its assets beside it, here as a package made on Windows holds them, tells the
+/// other computer what `cargo run` in the checkout does. Cargo names the checkout to this test and
+/// so to the program, which must take its own files all the same: they lack one map.
+#[test]
+fn a_package_of_another_system_has_the_identity_of_the_checkout() -> TestResult {
+    let scratch = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    std::fs::create_dir_all(scratch)?;
+    let package = tempfile::tempdir_in(scratch)?;
+    let assets = copy_of_shipped(with_windows_line_ends)?;
+    let left_out = maps()?.remove(0);
+    std::fs::remove_file(assets.path().join(map_file(&left_out)))?;
+    let beside = package.path().join("assets");
+    for directory in ["catalog", "opponents", "maps", "shaders"] {
+        std::fs::create_dir_all(beside.join(directory))?;
+    }
+    for directory in ["catalog", "opponents", "maps"] {
+        for name in names_in(&assets.path().join(directory))? {
+            let file = Path::new(directory).join(name);
+            std::fs::copy(assets.path().join(&file), beside.join(&file))?;
+        }
+    }
+    std::fs::write(beside.join("shaders/bubble_dome.wgsl"), [])?;
+    let program = package
+        .path()
+        .join(format!("game{}", std::env::consts::EXE_SUFFIX));
+    // A link, not a copy: the program with its debug information is large.
+    std::fs::hard_link(env!("CARGO_BIN_EXE_client"), &program)?;
+    let output = std::process::Command::new(&program)
+        .arg("--content-identity")
+        .env_remove("SPACE_SCUFFLE_ASSETS")
+        .output()?;
+    assert!(output.status.success(), "{output:?}");
+    let expected: Vec<String> = report(&shipped())?
+        .lines()
+        .filter(|line| !line.starts_with(&format!("identity map {left_out} ")))
+        .map(str::to_owned)
+        .collect();
+    let printed = String::from_utf8(output.stdout)?;
+    assert_eq!(printed.lines().collect::<Vec<_>>(), expected);
+    assert_eq!(expected.len(), 1 + maps()?.len());
+    Ok(())
+}
+
 #[test]
 fn line_ends_do_not_change_the_digests() -> TestResult {
-    let windows = copy_of_shipped(|content| {
-        let text: Vec<u8> = content.into_iter().filter(|&byte| byte != b'\r').collect();
-        text.split(|&byte| byte == b'\n')
-            .collect::<Vec<_>>()
-            .join(&b"\r\n"[..])
-    })?;
+    let windows = copy_of_shipped(with_windows_line_ends)?;
     assert!(std::fs::read(windows.path().join("catalog/units.ron"))?.contains(&b'\r'));
     assert_eq!(rules_digest(windows.path())?, rules_digest(&shipped())?);
     for map in maps()? {

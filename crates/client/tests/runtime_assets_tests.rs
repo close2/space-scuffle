@@ -4,7 +4,8 @@
 //! shader marker, and the subprocess test proves invalid configuration fails before GPU setup.
 
 use client::assets::{
-    discover_assets_dir, texture_assets_dir, AssetsDirError, InvalidAssetsRoot, ResolvedAssetsRoot,
+    discover_assets_dir, packaged_assets_dir, texture_assets_dir, AssetsDirError,
+    InvalidAssetsRoot, ResolvedAssetsRoot,
 };
 use std::path::{Path, PathBuf};
 
@@ -100,6 +101,23 @@ fn search_root_precedence_and_ancestry_are_deterministic() -> TestResult {
         discover_assets_dir(None, &[second.join("nested/working/directory")])?,
         second_assets
     );
+    Ok(())
+}
+
+#[test]
+fn a_package_is_the_assets_directory_directly_beside_the_program() -> TestResult {
+    let temporary = tempfile::tempdir()?;
+    let assets = make_root(&temporary.path().join("assets"))?;
+    let program = temporary.path().join("program");
+    std::fs::write(&program, [])?;
+    assert_eq!(packaged_assets_dir(&program)?, Some(assets));
+
+    // As `cargo run` starts it: directories below the one that holds `assets`.
+    let built = temporary.path().join("target/release");
+    std::fs::create_dir_all(&built)?;
+    std::fs::write(built.join("client"), [])?;
+    assert_eq!(packaged_assets_dir(&built.join("client"))?, None);
+    assert_eq!(packaged_assets_dir(&built.join("gone"))?, None);
     Ok(())
 }
 
