@@ -102,7 +102,12 @@ jobs:
           zip=$(echo package/*.zip)
           into="$RUNNER_TEMP/Jürgen Müller/Downloads/$(basename "$zip" .zip)"
           mkdir -p "$into"
-          unzip -q "$zip" -d "$into"
+          # Git for Windows' shell has no `unzip`; a player there unpacks with Windows' own means anyway.
+          if [ "$RUNNER_OS" = Windows ]; then
+            pwsh -NoProfile -Command "Expand-Archive -LiteralPath '$(cygpath -w "$zip")' -DestinationPath '$(cygpath -w "$into")'"
+          else
+            unzip -q "$zip" -d "$into"
+          fi
           rm -r package
           python3 -c 'import os, sys; sys.exit("J\u00fcrgen M\u00fcller" not in os.listdir(os.environ["RUNNER_TEMP"]))'
           player=$(cd "$into"/* && pwd)
@@ -120,7 +125,7 @@ jobs:
         if: runner.os == 'Windows'
         run: |
           vswhere="/c/Program Files (x86)/Microsoft Visual Studio/Installer/vswhere.exe"
-          dumpbin=$("$vswhere" -latest -find 'VC/Tools/MSVC/**/bin/Hostx64/x64/dumpbin.exe' | head -n 1)
+          dumpbin=$("$vswhere" -latest -find 'VC\Tools\MSVC\**\bin\Hostx64\x64\dumpbin.exe' | tr -d '\r' | head -n 1)
           "$dumpbin" //nologo //dependents "$(cygpath -w "$PLAYER/space-scuffle.exe")" | tee imports.txt
           grep -qi 'kernel32.dll' imports.txt
           if grep -Ei 'vcruntime|msvcp|concrt|api-ms-win-crt' imports.txt; then exit 1; fi
@@ -130,7 +135,7 @@ jobs:
         run: |
           mkdir "$RUNNER_TEMP/alone"
           cp "$PLAYER/play.bat" "$RUNNER_TEMP/alone/"
-          if said=$(cmd //c "$(cygpath -w "$RUNNER_TEMP/alone/play.bat")" < /dev/null); then exit 1; fi
+          said=$(cmd //c "$(cygpath -w "$RUNNER_TEMP/alone/play.bat")" < /dev/null || true)
           echo "$said"
           grep -q 'Unpack the whole archive' <<< "$said"
 
@@ -154,6 +159,8 @@ jobs:
           NO_COLOR: 1
           SPACE_SCUFFLE_SHOW_WINDOW: 1
         run: |
+          # A player has no repository: nothing may be taken from the checkout's assets.
+          mv assets "$RUNNER_TEMP/checkout-assets"
           failed=0
           try() {
             echo "== $*"

@@ -4,8 +4,9 @@ One player hosts, the other joins by address. The game asks no outside service a
 friend outside your home needs one setting in the host's router (step 4).
 
 1. **Both:** start the same newest version of the game. Switch off any VPN.
-   - Whoever has the repository makes a package with `python3 tools/package/package.py`. It needs what building the
-     game needs, takes some minutes, and prints where it wrote the archive (about 870 MB).
+   - Whoever has the repository makes a package with `python3 tools/package/package.py` (on Windows: `python` in place
+     of `python3`). It needs what building the game needs, takes some minutes, and prints where it wrote the archive
+     (about 870 MB).
    - A package runs only on the kind of system it was made on: a friend with Windows needs one made on Windows. Hand
      it over as you would any large file. The friend unpacks it and opens `play`; `README.txt` in it says what to do
      when the system warns of an unsigned program.
