@@ -26,7 +26,9 @@ use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts};
 use sim_types::{MatchResult, PlayerId, RenderSnapshot};
 
+use super::look::{HudArt, HudFonts};
 use super::model::{write_clock, HudModel};
+use super::panels::message;
 use super::HudGeometry;
 use crate::battle_pipeline::clock::SIM_TICK_PERIOD;
 use crate::battle_pipeline::session::BattleSession;
@@ -34,9 +36,6 @@ use crate::battle_pipeline::session::BattleSession;
 /// Gap between the top of the world and the notices, in egui points. It leaves room above for the
 /// note on a refused site.
 const NOTICE_MARGIN: f32 = 52.0;
-
-/// Text size of a notice, in egui points.
-const NOTICE_TEXT_SIZE: f32 = 15.0;
 
 /// Backdrop of the notices, so they read on any ground.
 const NOTICE_BACKDROP: egui::Color32 = egui::Color32::from_black_alpha(190);
@@ -218,6 +217,7 @@ pub fn refresh_match_notices(
 pub fn draw_match_notices(
     mut contexts: EguiContexts<'_, '_>,
     notices: Res<'_, MatchNotices>,
+    fonts: Res<'_, HudFonts>,
     mut geometry: ResMut<'_, HudGeometry>,
 ) {
     if notices.lines().next().is_none() {
@@ -226,6 +226,10 @@ pub fn draw_match_notices(
     // `lab_ui_system` reports a live window without a context.
     let Some(ctx) = contexts.try_ctx_mut() else {
         return;
+    };
+    let art = HudArt {
+        fonts: &fonts,
+        pictures: None,
     };
     let world = ctx.available_rect();
     let area = egui::Area::new(egui::Id::new("battle_match_notices"))
@@ -239,10 +243,8 @@ pub fn draw_match_notices(
                 .inner_margin(egui::Margin::symmetric(10, 6))
                 .show(ui, |ui| {
                     for line in notices.lines() {
-                        let text = egui::RichText::new(line)
-                            .size(NOTICE_TEXT_SIZE)
-                            .color(NOTICE_COLOR);
-                        ui.add(egui::Label::new(text).selectable(false).extend());
+                        let line = message(line, NOTICE_COLOR, &art);
+                        ui.add(line.extend());
                     }
                 });
         });

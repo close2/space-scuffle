@@ -38,7 +38,7 @@ use super::card::{
 };
 use super::look::{self, HudArt};
 use super::model::HudModel;
-use super::panels::{visible, CommandSurfaces};
+use super::panels::{panel_top, visible, CommandSurfaces};
 use super::HudGeometry;
 use crate::battle_input::command_mode::CommandMode;
 use crate::hud_pictures::Picture;
@@ -215,12 +215,10 @@ pub(super) fn draw_slot(
         autocast_edge(&painter, rect);
     }
 
-    let words = |ui: &mut egui::Ui| {
-        let made = product.and_then(|unit| model.catalog.archetype(unit));
-        let summary = made.map_or("", |made| made.summary.as_str());
-        look::tooltip(ui, art, &text.caption, [text.tooltip.as_str(), summary]);
-    };
-    let response = response.on_hover_ui(words).on_disabled_hover_ui(words);
+    let made = product.and_then(|unit| model.catalog.archetype(unit));
+    let summary = made.map_or("", |made| made.summary.as_str());
+    let lines = [text.tooltip.as_str(), summary];
+    look::tooltip(response.clone(), panel_top(ui), art, &text.caption, lines);
     let action = slot_click(&response, slot);
     (response, action)
 }

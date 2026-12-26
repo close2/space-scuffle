@@ -16,6 +16,7 @@
 //!   kind, the kind that costs most first, and within a kind by ID.
 //! - Between two selections they are laid out again only to close gaps, and only at a calm moment:
 //!   no selected unit was lost or hurt for [`CALM_TICKS`], and the pointer is not on the panel.
+//! - When no selected unit is left, neither is a place.
 //! - A unit that comes without the player's choice (a merged one, a hatched larva) takes the first
 //!   empty place, or a new one at the end.
 //! - Nothing here allocates once warm.
@@ -162,6 +163,11 @@ impl Squares {
         bubbles: &[BubbleRenderInstance],
         moment: Moment,
     ) {
+        if facts.is_empty() {
+            self.places.clear();
+            self.kind_count = 0;
+            return;
+        }
         let mut kept = 0;
         let mut trouble = false;
         for place in &mut self.places {
@@ -385,6 +391,19 @@ mod tests {
         assert_eq!(scene.after(1), [1, 0, 3, 0], "the last place stays too");
         scene.moment.choice += 1;
         assert_eq!(scene.after(1), [1, 3]);
+    }
+
+    #[test]
+    fn the_last_death_leaves_no_place() {
+        let mut scene = Scene::new(&[(1, SMALL), (2, LARGE)]);
+        scene.moment.pointed = true;
+        scene.lose(1);
+        assert_eq!(scene.after(1), [0, 2]);
+        scene.lose(2);
+        assert_eq!(scene.after(1), [0; 0]);
+        assert_eq!(scene.counts(), []);
+        scene.units.push((3, SMALL, 1.0));
+        assert_eq!(scene.after(1), [3], "a hatched one starts anew");
     }
 
     #[test]

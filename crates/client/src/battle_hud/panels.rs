@@ -393,6 +393,11 @@ fn drop_battle_clicks(intent: &mut HudIntent, minimap: Option<&mut MinimapIntent
     }
 }
 
+/// The upper edge of the command panel, which stands at the window's foot, in egui points.
+pub(super) fn panel_top(ui: &egui::Ui) -> f32 {
+    ui.ctx().screen_rect().bottom() - COMMAND_PANEL_HEIGHT
+}
+
 /// The part of `response` inside `clip`, or `None` if nothing of it shows.
 pub(crate) fn visible(response: &egui::Response, clip: egui::Rect) -> Option<egui::Rect> {
     let rect = response.rect.intersect(clip);
@@ -809,7 +814,7 @@ const fn tone_color(tone: FeedTone) -> egui::Color32 {
 }
 
 /// One line shown over the world.
-fn message(text: &str, color: egui::Color32, art: &HudArt<'_>) -> egui::Label {
+pub(super) fn message(text: &str, color: egui::Color32, art: &HudArt<'_>) -> egui::Label {
     message_sized(text, color, MESSAGE_TEXT_SIZE, art)
 }
 

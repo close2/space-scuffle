@@ -164,7 +164,7 @@ pub struct SkirmishSetup {
     pub choices: Choices,
     /// Why the last start failed; shown until the next one.
     pub failure: Option<String>,
-    /// Whether the menu of a running match is open.
+    /// Whether the menu of a running match is open. A match against the computer then stands.
     pub menu_open: bool,
     /// The question that menu is asking, if it is asking one.
     asked: Option<MenuQuestion>,
