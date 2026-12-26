@@ -208,6 +208,10 @@ SuiteCatalog(
         // The capture path (plan 2026-11-17-gpu-test-readback T-1): one lab program as a window
         // child and as an offscreen child, compared pixel for pixel.
         "client/capture_path_gpu_tests": (class: Gpu, test_threads: Some(4), shard: Some(1)),
+        // The bound on frames waiting for the GPU: one child on the physical GPU, 20 frames.
+        "client/frames_in_flight_gpu_tests": (class: Gpu, test_threads: Some(1), shard: Some(1), triggers: [
+            "crates/client/src/render_compatibility.rs",
+        ]),
         "client/combat_fx_slot_gpu_tests": (class: Gpu, test_threads: Some(4)),
         "client/concealment_gpu_tests": (class: Gpu, test_threads: Some(4)),
         // The owner's mark on every bubble's outline (Q0283): one offscreen child, two shots.
