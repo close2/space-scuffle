@@ -22,6 +22,8 @@ from pathlib import Path, PurePosixPath
 
 NAME = "space-scuffle"
 GUIDE = "docs/guides/play-with-a-friend.md"
+# A fresh Windows opens a .txt file with a double-click, a .md file not always.
+GUIDE_COPY = "play-with-a-friend.txt"
 
 # What the client never opens. Everything else under assets/ is packed, so a new kind of file arrives by itself.
 DEVELOPMENT_ONLY = (
@@ -71,10 +73,41 @@ START = {
     ),
     "windows": (
         "play.bat",
-        '@echo off\r\nrem Starts the game from any directory; the window stays open when it failed.\r\n'
-        '"%~dp0space-scuffle.exe" --play %*\r\nif errorlevel 1 pause\r\n',
-        "Unpack the whole archive first, then open `play.bat`. The game is not signed: if Windows shows a blue\n"
-        "warning, choose \"More info\", then \"Run anyway\".\n",
+        # A crash of Windows' own kind ends with a negative status, which `if errorlevel 1` does not see.
+        # Opened from inside the zip, Explorer unpacks the start file alone.
+        "\r\n".join((
+            "@echo off",
+            "rem Starts the game from any directory; the window stays open when it failed.",
+            'if not exist "%~dp0space-scuffle.exe" goto unpack',
+            '"%~dp0space-scuffle.exe" --play %*',
+            'if not "%errorlevel%"=="0" pause',
+            "exit /b %errorlevel%",
+            ":unpack",
+            'echo Unpack the whole archive first: right-click the zip file, choose "Extract All",',
+            "echo then open play.bat in the new folder.",
+            "pause",
+            "exit /b 1",
+            "",
+        )),
+        """1. Unpack the whole archive first: right-click the zip file and choose "Extract All". Starting the game from
+   inside the zip does not work. Open the new folder, and the folder inside it.
+2. Double-click "play" (the file play.bat, of the type "Windows Batch File"). Do not start "space-scuffle"
+   itself: that opens a test screen instead of the game.
+3. The game is not signed, so Windows may warn before the first start. In a blue box "Windows protected your
+   PC", click "More info", then "Run anyway". In a box "Open File - Security Warning", click "Run".
+   If Windows says that Smart App Control blocked it, there is no button to run it anyway: the game then
+   starts only with Smart App Control switched off (Windows Security, "App & browser control"). That switch
+   protects the whole computer, so it is your decision.
+4. A black window with text opens beside the game. Leave it open: closing it ends the game.
+5. If you host a match, Windows asks whether the firewall should let space-scuffle in. Allow it for private
+   networks. If your friend still cannot connect, Windows may take your home network for a public one: in
+   Settings, "Network & internet", open your connection and choose "Private network". If you clicked "Cancel"
+   at the question, allow space-scuffle in Windows Security, "Firewall & network protection", "Allow an app
+   through firewall".
+
+The game needs Windows 10 or 11 (64-bit) and a graphics card with DirectX 12 or Vulkan. There is nothing else
+to install. If the game does not start, the black window stays and says why; a newer graphics driver may help.
+""",
     ),
 }
 
@@ -203,7 +236,7 @@ def write_licences(folder, root, libraries):
 def readme(title, note):
     """The first text a player reads."""
     return (
-        f"{title}\n\n{note}\nTo play against somebody on another computer, read play-with-a-friend.md. Both need a "
+        f"{title}\n\n{note}\nTo play against somebody on another computer, read {GUIDE_COPY}. Both need a "
         "package of the same\nversion; their systems may differ.\n\nThe game is under the licence in LICENSE.txt. The "
         "texts for the libraries in it are in licences/, that of the\nfont Barlow Semi Condensed is beside it in "
         "assets/fonts/. Where the clips, pictures and models come from is told\nby the provenance.ron files beside "
@@ -233,16 +266,20 @@ def write_archive(folder):
 
 
 def summary(archive):
-    """What the archive weighs and which parts of it weigh most, in MB."""
+    """What the archive weighs, which parts of it weigh most, in MB, and the longest path inside it."""
     sizes = {}
+    longest = ""
     with zipfile.ZipFile(archive) as packed:
         for entry in packed.infolist():
+            # Windows' own unpacking ends at 260 characters, the folder the player downloads to included.
+            longest = max(longest, entry.filename, key=len)
             parts = PurePosixPath(entry.filename).parts[1:]
             clips = parts[:2] == ("assets", "textures") and entry.filename.endswith(".ktx2")
             part = "clips of the video look" if clips else "/".join(parts[:2]) if parts[0] == "assets" else "program"
             sizes[part] = sizes.get(part, 0) + entry.compress_size
     lines = [f"{archive}: {archive.stat().st_size / 1e6:.0f} MB"]
     lines += [f"  {size / 1e6:7.1f} MB  {part}" for part, size in sorted(sizes.items(), key=lambda item: -item[1])]
+    lines.append(f"longest path inside: {len(longest)} characters, {longest}")
     return "\n".join(lines)
 
 
@@ -276,7 +313,7 @@ def make_package(out):
     (folder / start).write_bytes(script.encode())
     (folder / start).chmod(0o755)
     (folder / "README.txt").write_text(readme(title, note), encoding="utf-8")
-    shutil.copyfile(root / GUIDE, folder / Path(GUIDE).name)
+    shutil.copyfile(root / GUIDE, folder / GUIDE_COPY)
     write_licences(folder, root, libraries)
 
     identity = content_identity(program)
