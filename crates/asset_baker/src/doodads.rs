@@ -10,8 +10,9 @@
 //!   from ([`SourceOrigin`]). A theme may also name scatter rule sets ([`ScatterRules`]).
 //! - **Validation.** [`DoodadCatalog::validate`] refuses a catalog the renderer could not draw
 //!   faithfully: duplicate or malformed slugs, surfaces outside `G`, `M` and `D`, a decal wider
-//!   than [`DECAL_MAX_SIDE_UNITS`], material numbers outside `[0, 1]`, a sprite taller than its
-//!   class allows, a missing prompt, a malformed origin or a scatter rule set out of range.
+//!   than [`DECAL_MAX_SIDE_UNITS`] or glossy, other material numbers out of range, a
+//!   sprite taller than its class allows, a missing prompt, a malformed origin or a scatter rule
+//!   set out of range.
 //! - **Layout of the baked files.** [`DoodadTheme::decal_layers`] numbers the decal looks in
 //!   catalog order; that number is the look's layer in the client's decal texture arrays, and
 //!   [`DoodadTheme::decal_paths`] names its two baked files. [`DoodadTheme::sprite_layers`] and
@@ -47,6 +48,11 @@ pub const DOODAD_CATALOG_FILE: &str = "catalog/doodads.ron";
 /// The largest side of a decal's square, in world units (one cell is one unit), after its
 /// placement's scale (D-7: a decal covers at most 2×2 cells).
 pub const DECAL_MAX_SIDE_UNITS: f32 = 2.0;
+
+/// The least perceptual roughness of a decal. A glossier one mirrors the sun into the camera from
+/// some places: at 0.25 a dark oil stain was a white splat there, the brightest thing on the
+/// ground, and dark again a few steps on (playtest 10, T4). A mark must stay quieter than units.
+pub const DECAL_MIN_ROUGHNESS: f32 = 0.5;
 
 /// The terrain-kind letters a look may name in `surfaces`, as in the map format's terrain rows
 /// (`G` grass, `M` metal plate, `D` dirt). The abyss (`A`) is never a surface.
@@ -167,7 +173,8 @@ pub enum LookKind {
     Decal {
         /// How strongly the decal's albedo replaces the ground's where its alpha is 1, `[0, 1]`.
         opacity: f32,
-        /// The perceptual roughness the ground moves toward under the decal, `[0, 1]`.
+        /// The perceptual roughness the ground moves toward under the decal,
+        /// `[DECAL_MIN_ROUGHNESS, 1]` ([`DECAL_MIN_ROUGHNESS`]).
         roughness: f32,
         /// Strength of the normal derived from the decal's luminance at bake time, `[0, 8]`
         /// (the scale of [`crate::derive_normal`]).
@@ -545,13 +552,13 @@ impl DoodadLook {
                 self.footprint_units
             ));
         }
-        for (name, value, max) in [
-            ("opacity", opacity, 1.0),
-            ("roughness", roughness, 1.0),
-            ("normal_strength", normal_strength, 8.0),
+        for (name, value, min, max) in [
+            ("opacity", opacity, 0.0, 1.0),
+            ("roughness", roughness, DECAL_MIN_ROUGHNESS, 1.0),
+            ("normal_strength", normal_strength, 0.0, 8.0),
         ] {
-            if !(0.0..=max).contains(&value) {
-                return Err(format!("{name} {value} is not in [0, {max}]"));
+            if !(min..=max).contains(&value) {
+                return Err(format!("{name} {value} is not in [{min}, {max}]"));
             }
         }
         Ok(())
@@ -712,7 +719,7 @@ mod tests {
                 theme(vec![DoodadLook {
                     kind: LookKind::Decal {
                         opacity: 0.5,
-                        roughness: -0.1,
+                        roughness: 0.25,
                         normal_strength: 1.0,
                     },
                     ..look("a")
