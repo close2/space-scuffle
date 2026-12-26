@@ -3,8 +3,9 @@
 //! # Responsibility
 //! - [`UnitModels`] is what the look draws: per unit type its [`UnitModel`] (mesh, material and the
 //!   timing of its clips), read from `assets/catalog/unit_models.ron` ([`data`]) and the reduced
-//!   models it names ([`file`]). It is loaded when [`BubbleLook::Models`] is first worn, so the
-//!   other looks pay nothing.
+//!   models it names ([`file`]). It is loaded on a thread when [`BubbleLook::Models`] is first worn,
+//!   so the other looks pay nothing and no frame waits for it.
+//! - [`drawable`] says when the renderer can draw them; until then every unit wears the solid look.
 //! - [`pose`] says which poses of its clips a unit shows at an instant; [`present`] keeps the
 //!   entities and the per-unit data of every worn model; [`material`] draws them.
 //!
@@ -27,6 +28,7 @@
 //! [`FLAG_MODEL`]: crate::bubble_shader::FLAG_MODEL
 
 pub mod data;
+pub mod drawable;
 pub mod file;
 pub mod material;
 pub mod pose;
@@ -34,6 +36,7 @@ pub mod present;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::{Receiver, Sender, TryRecvError};
 
 use bevy::app::AppExit;
 use bevy::prelude::*;
@@ -96,6 +99,12 @@ pub enum UnitModelsError {
         /// The decoder's failure.
         source: image::ImageError,
     },
+    /// The thread that loads the models could not be started.
+    #[error("cannot start loading the unit models: {0}")]
+    Thread(std::io::Error),
+    /// The thread that loads the models ended without a result.
+    #[error("loading the unit models was broken off")]
+    Lost,
 }
 
 /// One loaded model: what every unit that wears it shares.
@@ -113,6 +122,69 @@ pub struct UnitModel {
     pub row: ModelRow,
     /// How its clips lie in its poses.
     pub clips: pose::ModelClips,
+}
+
+/// What the loading thread made of one model, before it is in the asset stores.
+struct ReadModel {
+    mesh: Mesh,
+    poses: ShaderStorageBuffer,
+    atlas: Image,
+    joints: f32,
+    bounds: Aabb,
+    row: ModelRow,
+    clips: pose::ModelClips,
+}
+
+impl ReadModel {
+    /// Reads the model of `row` under `root`.
+    fn read(root: &Path, row: &ModelRow) -> Result<Self, UnitModelsError> {
+        let read = |extension: &str| {
+            let path = root.join(format!("{}.{extension}", row.media));
+            match std::fs::read(&path) {
+                Ok(bytes) => Ok((path, bytes)),
+                Err(source) => Err(UnitModelsError::Read { path, source }),
+            }
+        };
+        let (path, bytes) = read("unitmodel")?;
+        let model =
+            ModelFile::parse(&bytes).map_err(|source| UnitModelsError::Model { path, source })?;
+        let (path, bytes) = read("png")?;
+        let atlas = image::load_from_memory(&bytes)
+            .map_err(|source| UnitModelsError::Atlas { path, source })?;
+        Ok(Self {
+            mesh: model.mesh(),
+            poses: model.pose_buffer(),
+            atlas: material::atlas_image(atlas.to_rgba8()),
+            joints: model.joints(),
+            bounds: model.bounds(),
+            row: row.clone(),
+            clips: model.clips,
+        })
+    }
+}
+
+/// What the loading thread read: the look's parameters and the models by the slug of their unit.
+struct ReadModels {
+    style: ModelStyle,
+    models: BTreeMap<String, ReadModel>,
+}
+
+impl ReadModels {
+    /// Reads the data under `root` and every model it names.
+    ///
+    /// # Errors
+    /// The first [`UnitModelsError`] met.
+    fn read(root: &Path) -> Result<Self, UnitModelsError> {
+        let data = UnitModelsData::load(root)?;
+        let mut models = BTreeMap::new();
+        for (slug, row) in &data.models {
+            models.insert(slug.clone(), ReadModel::read(root, row)?);
+        }
+        Ok(Self {
+            style: data.style,
+            models,
+        })
+    }
 }
 
 /// The models of the 3D look, once loaded.
@@ -139,75 +211,88 @@ struct ModelStores<'w> {
 }
 
 impl ModelStores<'_> {
-    /// Loads the data under `root` and every model it names for the units of `catalog`.
+    /// Stores what was `read`, for the units of `catalog`.
     ///
     /// # Errors
-    /// The first [`UnitModelsError`] met; what was loaded before it is dropped.
-    fn load(&mut self, root: &Path, catalog: &UnitCatalog) -> Result<UnitModels, UnitModelsError> {
-        let data = UnitModelsData::load(root)?;
+    /// [`UnitModelsError::UnknownUnit`]; what was stored before it is dropped.
+    fn store(
+        &mut self,
+        read: ReadModels,
+        catalog: &UnitCatalog,
+    ) -> Result<UnitModels, UnitModelsError> {
         let mut models = BTreeMap::new();
-        for (slug, row) in &data.models {
-            let kind = catalog
-                .id_by_slug(slug)
-                .ok_or_else(|| UnitModelsError::UnknownUnit(slug.clone()))?;
-            models.insert(kind, self.model(root, row, &data.style)?);
+        for (slug, model) in read.models {
+            let Some(kind) = catalog.id_by_slug(&slug) else {
+                return Err(UnitModelsError::UnknownUnit(slug));
+            };
+            models.insert(kind, self.model(model, &read.style));
         }
         Ok(UnitModels {
-            style: data.style,
             models,
             ring_mesh: self.meshes.add(Plane3d::default().mesh().size(2.0, 2.0)),
             ring: self.rings.add(UnitRingMaterial {
                 instances: material::MODEL_INSTANCES_BUFFER,
-                look: data.style.ring.gpu(),
+                look: read.style.ring.gpu(),
             }),
+            style: read.style,
         })
     }
 
-    /// Loads the model of `row`.
-    fn model(
-        &mut self,
-        root: &Path,
-        row: &ModelRow,
-        style: &ModelStyle,
-    ) -> Result<UnitModel, UnitModelsError> {
-        let path = root.join(format!("{}.unitmodel", row.media));
-        let bytes = std::fs::read(&path).map_err(|source| UnitModelsError::Read {
-            path: path.clone(),
-            source,
-        })?;
-        let model =
-            ModelFile::parse(&bytes).map_err(|source| UnitModelsError::Model { path, source })?;
-        let path = root.join(format!("{}.png", row.media));
-        let bytes = std::fs::read(&path).map_err(|source| UnitModelsError::Read {
-            path: path.clone(),
-            source,
-        })?;
-        let atlas = image::load_from_memory(&bytes)
-            .map_err(|source| UnitModelsError::Atlas { path, source })?;
+    /// Stores one model.
+    fn model(&mut self, model: ReadModel, style: &ModelStyle) -> UnitModel {
         let material = UnitModelMaterial {
-            look: style.gpu(row, model.joints()),
+            look: style.gpu(&model.row, model.joints),
             instances: material::MODEL_INSTANCES_BUFFER,
-            poses: self.buffers.add(model.pose_buffer()),
-            atlas: self.images.add(material::atlas_image(atlas.to_rgba8())),
+            poses: self.buffers.add(model.poses),
+            atlas: self.images.add(model.atlas),
             covered: false,
         };
         let covered = UnitModelMaterial {
             covered: true,
             ..material.clone()
         };
-        Ok(UnitModel {
-            mesh: self.meshes.add(model.mesh()),
+        UnitModel {
+            mesh: self.meshes.add(model.mesh),
             material: self.materials.add(material),
             covered: self.materials.add(covered),
-            bounds: model.bounds(),
-            row: row.clone(),
+            bounds: model.bounds,
+            row: model.row,
             clips: model.clips,
-        })
+        }
     }
 }
 
-/// Loads the models the first time the look is worn and the catalog is there; a failure is logged
-/// and ends the app with an error.
+/// What the loading thread sends.
+type ReadResult = Result<ReadModels, UnitModelsError>;
+
+/// How far the loading of the models is.
+#[derive(Default)]
+enum ModelLoad {
+    /// Nobody has worn the look yet.
+    #[default]
+    Unasked,
+    /// A thread reads them.
+    Reading(Receiver<ReadResult>),
+    /// They are stored, or the app ends with the reason they are not.
+    Over,
+}
+
+/// Starts the thread that reads the models under `root`.
+fn start_reading(root: &Path) -> Result<Receiver<ReadResult>, UnitModelsError> {
+    let (done, read): (Sender<ReadResult>, _) = std::sync::mpsc::channel();
+    let root = root.to_owned();
+    std::thread::Builder::new()
+        .name("unit models".into())
+        .spawn(move || {
+            // Without a receiver the client is closing.
+            let _ = done.send(ReadModels::read(&root));
+        })
+        .map_err(UnitModelsError::Thread)?;
+    Ok(read)
+}
+
+/// Loads the models the first time the look is worn and the catalog is there: a thread reads them, and
+/// the frame it is done in stores them. A failure is logged and ends the app with an error.
 #[expect(
     clippy::needless_pass_by_value,
     reason = "Bevy passes system parameters by value"
@@ -218,19 +303,30 @@ fn load_unit_models(
     catalog: Option<Res<'_, CatalogResource>>,
     mut stores: ModelStores<'_>,
     mut exit: EventWriter<'_, AppExit>,
-    mut failed: Local<'_, bool>,
+    mut load: Local<'_, ModelLoad>,
 ) {
-    let Some(catalog) = catalog.filter(|_| !*failed) else {
+    let Some(catalog) = catalog else {
         return;
     };
-    match stores.load(root.as_path(), &catalog.0) {
-        Ok(models) => commands.insert_resource(models),
-        Err(error) => {
-            error!("{error}");
-            *failed = true;
-            exit.send(AppExit::error());
-        }
-    }
+    let step = match &*load {
+        ModelLoad::Unasked => start_reading(root.as_path()).map(ModelLoad::Reading),
+        ModelLoad::Reading(read) => match read.try_recv() {
+            Err(TryRecvError::Empty) => return,
+            Err(TryRecvError::Disconnected) => Err(UnitModelsError::Lost),
+            Ok(read) => read
+                .and_then(|read| stores.store(read, &catalog.0))
+                .map(|models| {
+                    commands.insert_resource(models);
+                    ModelLoad::Over
+                }),
+        },
+        ModelLoad::Over => return,
+    };
+    *load = step.unwrap_or_else(|error| {
+        error!("{error}");
+        exit.send(AppExit::error());
+        ModelLoad::Over
+    });
 }
 
 /// Registers the 3D look: its materials and its scene.

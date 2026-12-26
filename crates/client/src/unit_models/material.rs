@@ -21,8 +21,10 @@ use bevy::render::storage::{GpuShaderStorageBuffer, ShaderStorageBuffer};
 use bevy::render::{Extract, ExtractSchedule, RenderApp};
 use image::RgbaImage;
 
+use super::drawable::{note_drawable, rehearse, ModelsDrawable, Rehearsal};
 use super::file::{ATTRIBUTE_FINISH, ATTRIBUTE_JOINTS, ATTRIBUTE_PAINT, ATTRIBUTE_WEIGHTS};
 use super::present::ModelInstances;
+use super::UnitModels;
 use crate::glass_shadow::GLASS_SHADOW_SORT_BIAS;
 use crate::terrain::theme_gpu::{downsample_albedo_linear, generate_mip_chain};
 
@@ -86,6 +88,9 @@ mod gpu_layout {
     }
 }
 pub use gpu_layout::{ModelInstanceGpu, ModelLookGpu, RingLookGpu};
+
+/// Shader definition of the pipeline that draws what the terrain covers.
+pub const COVERED_DEFINITION: &str = "COVERED";
 
 /// Bit of [`ModelInstanceGpu::signs`]: the viewer has selected the unit.
 pub const SELECTED: u32 = 1 << 16;
@@ -187,9 +192,12 @@ impl Material for UnitModelMaterial {
         // The sources are open shells drawn from both sides.
         descriptor.primitive.cull_mode = None::<Face>;
         if key.bind_group_data.covered {
-            descriptor.vertex.shader_defs.push("COVERED".into());
+            descriptor
+                .vertex
+                .shader_defs
+                .push(COVERED_DEFINITION.into());
             if let Some(fragment) = &mut descriptor.fragment {
-                fragment.shader_defs.push("COVERED".into());
+                fragment.shader_defs.push(COVERED_DEFINITION.into());
             }
             if let Some(depth_stencil) = &mut descriptor.depth_stencil {
                 // The depth buffer is reversed: a smaller depth is farther away.
@@ -300,7 +308,7 @@ fn upload_instances(
     }
 }
 
-/// Registers the two materials and the buffer of rows with its upload.
+/// Registers the two materials, the buffer of rows with its upload, and the wait for the renderer.
 pub struct UnitModelMaterialPlugin;
 
 impl Plugin for UnitModelMaterialPlugin {
@@ -316,7 +324,14 @@ impl Plugin for UnitModelMaterialPlugin {
             buffers.insert(MODEL_INSTANCES_BUFFER.id(), instances_asset());
         }
         if let Some(render_app) = app.get_sub_app_mut(RenderApp) {
-            render_app.add_systems(ExtractSchedule, upload_instances);
+            render_app.add_systems(ExtractSchedule, (upload_instances, note_drawable));
+            app.init_resource::<ModelsDrawable>().add_systems(
+                Update,
+                rehearse.run_if(
+                    resource_exists::<UnitModels>
+                        .and(resource_added::<UnitModels>.or(any_with_component::<Rehearsal>)),
+                ),
+            );
         }
     }
 }

@@ -18,7 +18,8 @@ mod battle_harness;
 use battle_harness::{Harness, LOCAL_PLAYER};
 use bevy::prelude::*;
 use client::bubble_look::BubbleLook;
-use client::bubble_shader::BubbleInstance;
+use client::bubble_shader::{BubbleDomeMaterial, BubbleInstance, FLAG_MODEL};
+use client::unit_models::drawable::ModelsDrawable;
 use client::unit_models::pose::{Act, ModelClips};
 use client::unit_models::present::WornModel;
 use client::unit_models::UnitModels;
@@ -72,12 +73,49 @@ fn spawn(harness: &mut Harness, kind: UnitTypeId, owner: PlayerId, at: Vec2) -> 
     id
 }
 
+/// Whether the bubble of `id` leaves its body to a model.
+fn bubble_makes_way(harness: &mut Harness, id: EntityId) -> bool {
+    let world = harness.app.world_mut();
+    let mut bubbles = world.query::<(&BubbleInstance, &MeshMaterial3d<BubbleDomeMaterial>)>();
+    let (_, material) = bubbles
+        .iter(world)
+        .find(|(bubble, _)| bubble.0.entity_id == id)
+        .expect("the unit is rendered");
+    let materials = world.resource::<Assets<BubbleDomeMaterial>>();
+    let shown = materials.get(&material.0).expect("a material");
+    shown.uniform.feature_flags & FLAG_MODEL != 0
+}
+
+#[test]
+fn a_unit_keeps_the_solid_look_until_the_renderer_can_draw_its_model() {
+    let mut harness = Harness::battle();
+    harness.wear_models();
+    let (kind, _) = shooter(&harness);
+    // A renderer that is not there yet: the harness has none of its own.
+    harness.app.init_resource::<ModelsDrawable>();
+    let home = harness.simulated_position(harness.local_structure());
+    let at = harness.open_ground(home, 9.0);
+    let unit = spawn(&mut harness, kind, LOCAL_PLAYER, at);
+    harness.resume();
+    harness.step(4);
+    assert!(!bubble_makes_way(&mut harness, unit), "the token stays");
+    assert!(rendered(&mut harness, unit).1.is_none(), "without a model");
+
+    harness.app.world().resource::<ModelsDrawable>().note();
+    harness.step(1);
+    assert!(bubble_makes_way(&mut harness, unit), "the token goes");
+    assert!(
+        model_of(&mut harness, unit).0,
+        "in the frame its model comes"
+    );
+}
+
 #[test]
 fn a_model_shows_turns_and_changes_its_clip_with_what_its_unit_does() {
     let mut harness = Harness::battle();
     assert!(!harness.app.world().contains_resource::<UnitModels>());
-    *harness.app.world_mut().resource_mut::<BubbleLook>() = BubbleLook::Models;
-    harness.step(2);
+    harness.wear_models();
+    harness.step(1);
     let (kind, clips) = shooter(&harness);
     let home = harness.simulated_position(harness.local_structure());
     let at = harness.open_ground(home, 9.0);
