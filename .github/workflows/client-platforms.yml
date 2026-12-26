@@ -30,7 +30,7 @@ jobs:
         include:
           - name: Windows x86_64
             os: windows-latest
-            battle_frames: 260
+            battle_frames: 90
           - name: macOS ARM64
             os: macos-15
             battle_frames: 900
@@ -70,9 +70,10 @@ jobs:
 
       # The runners have no real GPU: Windows draws with its software adapter (WARP), macOS with a
       # paravirtual Metal device. A run with `--max-frames` hides its window unless told to show it, and
-      # Windows sends a hidden window no redraw, so the run would never end. The battle runs until
-      # its fight before the camera is over (about tick 1200), so shots, hits and deaths are drawn too. A frame
-      # is at most five ticks; the faster macOS runner needs more frames for as many.
+      # Windows sends a hidden window no redraw, so the run would never end. On macOS
+      # the battle runs until its fight before the camera is over (about tick 1200). WARP falls many frames
+      # behind, and what those frames hold fills Direct3D's 2048 sampler places after some 200 of them, so
+      # Windows stops before the fight.
       - name: Start the client, take a frame, leave
         if: ${{ !cancelled() }}
         timeout-minutes: 30
