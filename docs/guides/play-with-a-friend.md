@@ -15,8 +15,11 @@ friend outside your home needs one setting in the host's router (step 4).
    often calls this "port forwarding" and asks for the computer's home address, the one from step 2. The guest then
    joins the host's internet address with `:7250` after it. The router's page shows that address, or a web search for
    "what is my IP" on the host's computer, with the VPN off.
-5. **If it does not connect,** the guest reads "Nobody answers at this address" after about 15 seconds, and the host
-   "Nobody has asked to join yet" after 30. Both screens name what to check, in this order:
+5. **To play again,** each of you presses *Play again* below the result. Whoever is first waits and reads where the
+   other one is; the other one reads "… wants to play again". The next match has the same map and factions.
+6. **If it does not connect,** the guest reads "Nobody answers at this address" after about 15 seconds, and the host
+   "Nobody has asked to join yet" after 30. If both of you pressed *Host*, one cancels and joins instead. Both
+   screens name what to check, in this order:
    1. the address the guest typed, and that the host is still waiting;
    2. the firewall of the host's computer, which must let the game in;
    3. outside the host's home, UDP port 7250 in the host's router.
@@ -26,9 +29,9 @@ If the router cannot forward ports, let the other player host.
 The *Menu* of a match also sets how it looks, for you alone: the *Bubbles*, and the *Haze behind units* that move (off at
 first, pale dust, or coloured).
 
-The game remembers these two, your name, port, the address joined last and your picks in the file settings.ron; deleting
-it resets everything. It lies in `~/.config/space-scuffle` (Linux), `%APPDATA%\space-scuffle` (Windows) or
-`~/Library/Application Support/space-scuffle` (macOS).
+The game remembers these two, your name, port, the address joined last, your picks and the page of the setup screen in
+the file settings.ron; deleting it resets everything. It lies in `~/.config/space-scuffle` (Linux),
+`%APPDATA%\space-scuffle` (Windows) or `~/Library/Application Support/space-scuffle` (macOS).
 
 ## Getting the game
 

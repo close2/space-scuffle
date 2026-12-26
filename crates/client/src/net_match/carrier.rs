@@ -25,6 +25,11 @@ pub trait Carrier: Send + Sync + 'static {
     /// As [`Self::receive`].
     fn send(&mut self, session: &mut Lockstep) -> io::Result<()>;
 
+    /// The socket, which may still carry news of earlier sessions. `None` for a carrier without one.
+    fn socket(&mut self) -> Option<&mut UdpLink> {
+        None
+    }
+
     /// Parts from a session that is over and gives the socket on, with what `farewell` still has
     /// to say and what sessions before it have. `None` for a carrier without a socket, whose last
     /// words were said.
@@ -42,6 +47,10 @@ impl Carrier for UdpLink {
 
     fn send(&mut self, session: &mut Lockstep) -> io::Result<()> {
         Self::send(self, session)
+    }
+
+    fn socket(&mut self) -> Option<&mut UdpLink> {
+        Some(self)
     }
 
     fn part(mut self: Box<Self>, farewell: Option<Farewell>) -> Option<UdpLink> {

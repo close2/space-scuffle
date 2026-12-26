@@ -111,6 +111,10 @@ impl Carrier for RoughLink {
         self.release(now)
     }
 
+    fn socket(&mut self) -> Option<&mut UdpLink> {
+        self.link.as_mut()
+    }
+
     /// The goodbyes that follow go straight out.
     fn part(mut self: Box<Self>, farewell: Option<Farewell>) -> Option<UdpLink> {
         self.flush();

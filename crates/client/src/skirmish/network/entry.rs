@@ -13,7 +13,7 @@ use std::fmt;
 use std::net::{Ipv4Addr, Ipv6Addr};
 use std::path::PathBuf;
 
-use lockstep::{Label, LabelError, Slug};
+use lockstep::{Label, LabelError, MatchKey, Slug};
 use sim_types::PlayerSlot;
 
 use crate::content_identity::map_slug;
@@ -206,6 +206,8 @@ pub struct HostRequest {
     pub host_slot: PlayerSlot,
     /// The guest's start position: the map's next.
     pub guest_slot: PlayerSlot,
+    /// The last match, whose guest plays again without a question.
+    pub last_match: Option<MatchKey>,
 }
 
 /// Everything needed to join a match, checked.
@@ -217,6 +219,8 @@ pub struct JoinRequest {
     pub address: JoinAddress,
     /// The guest's start loadout.
     pub loadout: Slug,
+    /// The last match, if it was with this host.
+    pub last_match: Option<MatchKey>,
 }
 
 impl Entry {
@@ -252,6 +256,7 @@ impl Entry {
             map_path: map.path.clone(),
             host_slot: slot(host)?,
             guest_slot: slot(guest)?,
+            last_match: None,
         })
     }
 
@@ -265,6 +270,7 @@ impl Entry {
             name: parse_name(&self.name)?,
             address: JoinAddress::parse(&self.address)?,
             loadout: sendable(own)?,
+            last_match: None,
         })
     }
 }

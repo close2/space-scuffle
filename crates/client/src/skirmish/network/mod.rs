@@ -17,6 +17,7 @@
 //!                          host whose guest is gone waits for the next one there;
 //!                          afterwards a window over the match that says so, from which a host
 //!                          whose guest is gone waits again with one press
+//! a decided match       -> the result window offers another one with the same player ([`again`])
 //! leaving in any way    -> NetRequest::Leave or Decline, view Off
 //! ```
 //!
@@ -26,6 +27,7 @@
 //!   bring back a screen the player has left.
 
 pub mod addresses;
+pub mod again;
 pub mod draw;
 pub mod entry;
 pub mod link;
@@ -42,6 +44,7 @@ use super::content::SkirmishContent;
 use super::{Choices, SetupPhase, SkirmishSetup};
 use crate::runtime_battle::loading::MatchLoad;
 use addresses::host_addresses;
+use again::LastMatch;
 use entry::{Entry, EntryError, HostRequest, JoinAddress, JoinRequest};
 use names::{Named, Players};
 use view::{AgreedMatch, Guest, NetView, Role, SessionReport, Sign, Stand};
@@ -70,6 +73,22 @@ impl Pane {
             Self::Host => "Host a match",
             Self::Join => "Join a match",
         }
+    }
+
+    /// Its name in the player's settings.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Computer => "computer",
+            Self::Host => "host",
+            Self::Join => "join",
+        }
+    }
+
+    /// The one of this [`Self::name`].
+    #[must_use]
+    pub fn named(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|pane| pane.name() == name)
     }
 }
 
@@ -106,6 +125,15 @@ pub struct NetScreens {
     view: NetView,
     /// What this machine hosts, to wait for another guest with.
     hosted: Option<HostRequest>,
+    /// What this machine asked a host for last.
+    joined: Option<JoinRequest>,
+    /// The last decided match, while its two players may still find together again.
+    last: Option<LastMatch>,
+    /// Whether the player asked for another match with the player of the last one.
+    wants_again: bool,
+    /// Whether this session is open to the player of the last match, on the port or at the address
+    /// they know.
+    returns: bool,
     /// Why the last guest is gone, once the host is to wait for another.
     host_again: Option<String>,
     /// Who plays, once this side knows the match.
@@ -179,7 +207,7 @@ impl NetScreens {
             guest: None,
             last_guest: None,
             quiet: false,
-            reached: last_match.is_some(),
+            reached: last_match.is_some() || request.last_match.is_some(),
             last_match,
         };
         self.hosted = Some(request.clone());
@@ -189,6 +217,9 @@ impl NetScreens {
     /// Hosts the same match again if the last guest went away before it began, or the player asked
     /// to wait again, and has done nothing else since.
     fn resume_hosting(&mut self) {
+        if self.resume_again() {
+            return;
+        }
         if let (false, Some(why), Some(request)) =
             (self.is_on(), self.host_again.take(), self.hosted.clone())
         {
@@ -218,19 +249,28 @@ impl NetScreens {
     /// # Errors
     /// As [`Self::host`].
     pub fn join(&mut self, choices: &Choices) -> Result<(), EntryError> {
-        let request = self.entry.join(choices)?;
+        let mut request = self.entry.join(choices)?;
+        request.last_match = self.key_for(&NetRequest::Join(request.clone()));
+        self.ask_host(request);
+        Ok(())
+    }
+
+    /// Asks the host of `request`.
+    fn ask_host(&mut self, request: JoinRequest) {
         self.address = request.address.clone();
         let view = NetView::Joining {
             address: self.address.to_string(),
         };
+        self.joined = Some(request.clone());
         self.begin(Role::Guest, view, NetRequest::Join(request));
-        Ok(())
     }
 
     fn begin(&mut self, role: Role, view: NetView, request: NetRequest) {
         self.role = Some(role);
         self.view = view;
         self.host_again = None;
+        self.wants_again = false;
+        self.returns = self.key_for(&request).is_some();
         self.players = None;
         self.pause_left = Duration::ZERO;
         self.surrender_waits = false;
@@ -267,6 +307,10 @@ impl NetScreens {
                 _ => return,
             };
             self.leave();
+            // Anybody may come now, so everybody asks.
+            if let Some(hosted) = &mut self.hosted {
+                hosted.last_match = None;
+            }
             self.host_again = Some(format!("{why}."));
         }
     }
@@ -284,6 +328,7 @@ impl NetScreens {
     fn close(&mut self, request: NetRequest) {
         if self.role.take().is_some() {
             self.view = NetView::Off;
+            self.part_from_last();
             self.requests.push_back(request);
         }
     }
@@ -451,13 +496,18 @@ impl NetScreens {
             } => {
                 let mut sign = view::hosting_sign(*port, addresses, last_guest.as_ref(), *quiet);
                 sign.lines.splice(0..0, last_match.clone());
+                self.name_expected_guest(&mut sign);
                 Some(sign)
             }
-            NetView::Joining { address } => Some(view::joining_sign(address)),
+            NetView::Joining { address } => {
+                let expected = self.expected_host_sign();
+                Some(expected.unwrap_or_else(|| view::joining_sign(address)))
+            }
             NetView::Asking { setup, .. } => Some(view::asking_sign(setup, self.peer(), content)),
             NetView::Busy => {
                 let host = self.players.as_ref().map(|players| players.peer.shown());
-                Some(view::busy_sign(host))
+                let expected = self.expected_host_sign();
+                Some(expected.unwrap_or_else(|| view::busy_sign(host)))
             }
             // Shown until the match loads, which it does at once.
             NetView::Agreed { .. } => Some(Sign {
@@ -557,6 +607,11 @@ pub(super) fn follow_session(
         net.resume_hosting();
     }
     if !net.is_on() || load.has_outcome() {
+        return;
+    }
+    if let Some(why) = net.waits_in_vain() {
+        net.leave();
+        setup.failure = Some(why);
         return;
     }
     if let Some(failure) = net.failure() {

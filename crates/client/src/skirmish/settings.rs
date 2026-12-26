@@ -38,7 +38,7 @@ use ron::Value;
 
 use super::network::entry::{parse_name, parse_port, JoinAddress};
 use super::network::view::Role;
-use super::network::NetScreens;
+use super::network::{NetScreens, Pane};
 use super::screen::{match_menu_system, skirmish_setup_screen};
 use super::{open_setup, Choices, SetupPhase, SkirmishSetup};
 use crate::battle_pipeline::BattleSet;
@@ -103,13 +103,15 @@ pub struct Remembered {
     pub map: Option<String>,
     /// Name of the bubbles' look ([`BubbleLook::name`]).
     pub bubble_look: Option<String>,
+    /// The page of the setup screen that was used last ([`Pane::name`]).
+    pub page: Option<String>,
     /// Name of the haze behind moving units ([`UnitHaze::name`]).
     pub unit_haze: Option<String>,
 }
 
 impl Remembered {
     /// Every field with its name in the file.
-    fn fields(&mut self) -> [(&'static str, &mut Option<String>); 9] {
+    fn fields(&mut self) -> [(&'static str, &mut Option<String>); 10] {
         [
             ("name", &mut self.name),
             ("port", &mut self.port),
@@ -119,6 +121,7 @@ impl Remembered {
             ("strength", &mut self.strength),
             ("map", &mut self.map),
             ("bubble_look", &mut self.bubble_look),
+            ("page", &mut self.page),
             ("unit_haze", &mut self.unit_haze),
         ]
     }
@@ -127,13 +130,14 @@ impl Remembered {
     /// found out when the screen opens ([`report_unoffered`]).
     fn drop_unusable(&mut self) {
         type Check<'a> = (&'a mut Option<String>, fn(&str) -> bool);
-        let checks: [Check<'_>; 5] = [
+        let checks: [Check<'_>; 6] = [
             (&mut self.name, |text| parse_name(text).is_ok()),
             (&mut self.port, |text| parse_port(text).is_ok()),
             (&mut self.address, |text| JoinAddress::parse(text).is_ok()),
             (&mut self.bubble_look, |text| {
                 text.parse::<BubbleLook>().is_ok()
             }),
+            (&mut self.page, |text| Pane::named(text).is_some()),
             (&mut self.unit_haze, |text| text.parse::<UnitHaze>().is_ok()),
         ];
         for (field, usable) in checks {
@@ -335,7 +339,13 @@ impl PlayerStart {
             .resource_mut::<SkirmishSetup>()
             .choices
             .clone_from(&choices);
-        let entry = &mut world.resource_mut::<NetScreens>().into_inner().entry;
+        let screens = world.resource_mut::<NetScreens>().into_inner();
+        screens.pane = remembered
+            .page
+            .as_deref()
+            .and_then(Pane::named)
+            .unwrap_or_default();
+        let entry = &mut screens.entry;
         for (field, text) in [
             (&mut entry.name, remembered.name),
             (&mut entry.port, remembered.port),
@@ -450,9 +460,11 @@ fn remember_used(
 fn used_since(before: Uses, now: Uses, choices: &Choices, net: &NetScreens) -> Remembered {
     let typed = |text: &str| Some(text.trim().to_owned());
     let map = || Some(choices.map.as_ref()?.to_str()?.to_owned());
+    let page = |pane: Pane| Some(pane.name().to_owned());
     match now.role {
         Some(Role::Host) if now.role != before.role => Remembered {
             name: typed(&net.entry.name),
+            page: page(Pane::Host),
             port: typed(&net.entry.port),
             faction: choices.own.clone(),
             map: map(),
@@ -460,6 +472,7 @@ fn used_since(before: Uses, now: Uses, choices: &Choices, net: &NetScreens) -> R
         },
         Some(Role::Guest) if now.role != before.role => Remembered {
             name: typed(&net.entry.name),
+            page: page(Pane::Join),
             address: typed(&net.entry.address),
             faction: choices.own.clone(),
             ..Remembered::default()
@@ -468,6 +481,7 @@ fn used_since(before: Uses, now: Uses, choices: &Choices, net: &NetScreens) -> R
             faction: choices.own.clone(),
             opponent: choices.opponent.clone(),
             strength: choices.level.clone(),
+            page: page(Pane::Computer),
             map: map(),
             ..Remembered::default()
         },
@@ -487,6 +501,7 @@ mod tests {
             port: Some("7300".into()),
             address: Some("bens-pc.local:99".into()),
             bubble_look: Some("tinted".into()),
+            page: Some("join".into()),
             unit_haze: Some("dust".into()),
             ..Remembered::default()
         };
@@ -606,6 +621,7 @@ mod tests {
             ("port", "7250"),
             ("address", r#""http://a""#),
             ("bubble_look", r#""wood""#),
+            ("page", r#""lobby""#),
             ("unit_haze", r#""Dust""#),
             ("unit_haze", "2"),
             ("map", "None"),

@@ -22,6 +22,7 @@ use sim_types::UnitTypeId;
 use super::addresses::HostAddress;
 use super::entry::{JoinAddress, NAME_CHARACTERS};
 use super::names::Named;
+use super::Pane;
 use crate::battle_hud::model::write_clock;
 use crate::content_identity::{build_label, map_slug};
 use crate::runtime_battle::BattleScenarioFile;
@@ -434,9 +435,11 @@ pub(super) fn hosting_sign(
     };
     if quiet && !addresses.is_empty() {
         lines.push(format!(
-            "Nobody has asked to join yet. If your friend has tried, check 1. the address they \
-             typed; 2. the firewall of this computer, which must let the game in; 3. outside your \
-             home, UDP port {port} in your router."
+            "Nobody has asked to join yet. One of you hosts and the other joins: if both pressed \
+             Host, one of you cancels and picks \"{}\". If your friend has tried to join, check \
+             1. the address they typed; 2. the firewall of this computer, which must let the game \
+             in; 3. outside your home, UDP port {port} in your router.",
+            Pane::Join.label()
         ));
     }
     lines.extend(last_guest.map(last_guest_words));
