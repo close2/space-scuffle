@@ -2,7 +2,8 @@
 //!
 //! # Responsibility
 //! [`UdpLink`] owns a non-blocking socket and moves datagrams between it and a [`Lockstep`]. It
-//! adds nothing to them.
+//! adds nothing to them. It outlives a session: the [`Farewell`]s of earlier ones go on over the
+//! same socket, alone or beside the next session, because their peers know no other address.
 //!
 //! # Why UDP
 //! TCP resends a lost segment after a round trip or more and holds back everything behind it, so
@@ -13,10 +14,13 @@
 //! - A host answers whoever writes to it until the session accepts a guest. From then on each side
 //!   writes to one address only. It changes when a datagram from another one proves to be the
 //!   peer's ([`Lockstep::receive_from_elsewhere`]); no other sender is answered or believed.
+//! - A datagram of an earlier session goes to its farewell and never reaches the current one. The
+//!   session's tag tells them apart, not the address.
 //! - No call blocks, and each reads a bounded number of datagrams.
 //! - UDP may lose any datagram, so an error of the socket is one more loss unless the socket can
 //!   never work again ([`is_final`]). The session's limits on silence judge the rest.
 
+use crate::farewell::{Farewell, Reception};
 use crate::message::MAX_DATAGRAM;
 use crate::session::{Lockstep, Phase};
 use std::io::{self, ErrorKind};
@@ -26,12 +30,17 @@ use std::time::Duration;
 /// Most datagrams read in one call, so that a flood cannot hold up the frame.
 const MAX_READS: usize = 256;
 
-/// A UDP socket that carries one session.
+/// Most farewells kept on one socket; the oldest goes first.
+const MAX_FAREWELLS: usize = 8;
+
+/// A UDP socket that carries one session at a time.
 #[derive(Debug)]
 pub struct UdpLink {
     socket: UdpSocket,
     /// Where the peer was last heard, once there is one: the only address written to.
     peer: Option<SocketAddr>,
+    /// What earlier sessions still say, and where their peers were last heard.
+    farewells: Vec<(SocketAddr, Farewell)>,
 }
 
 impl UdpLink {
@@ -65,7 +74,11 @@ impl UdpLink {
 
     fn open(socket: UdpSocket, peer: Option<SocketAddr>) -> io::Result<Self> {
         socket.set_nonblocking(true)?;
-        Ok(Self { socket, peer })
+        Ok(Self {
+            socket,
+            peer,
+            farewells: Vec::new(),
+        })
     }
 
     /// The local address, whose port the operating system may have chosen.
@@ -85,13 +98,8 @@ impl UdpLink {
     pub fn receive(&mut self, session: &mut Lockstep, elapsed: Duration) -> io::Result<()> {
         // One byte more than allowed, so that an overlong datagram is not mistaken for a whole one.
         let mut buffer = [0; MAX_DATAGRAM + 1];
-        for _ in 0..MAX_READS {
-            let (length, sender) = match self.socket.recv_from(&mut buffer) {
-                Ok(received) => received,
-                Err(error) if error.kind() == ErrorKind::WouldBlock => break,
-                Err(error) if is_final(System::HERE, error.raw_os_error()) => return Err(error),
-                Err(_) => continue,
-            };
+        let mut reads = 0;
+        while let Some((length, sender)) = self.read(&mut buffer, &mut reads)? {
             if self.peer.is_some_and(|peer| peer != sender) {
                 if session.receive_from_elsewhere(&buffer[..length]) {
                     self.peer = Some(sender);
@@ -101,7 +109,7 @@ impl UdpLink {
             session.receive(&buffer[..length]);
             if self.peer.is_none() {
                 while let Some(datagram) = session.outgoing() {
-                    self.send_to(&datagram, sender)?;
+                    send_to(&self.socket, &datagram, sender)?;
                 }
                 if !matches!(session.phase(), Phase::Waiting) {
                     self.peer = Some(sender);
@@ -109,6 +117,81 @@ impl UdpLink {
             }
         }
         session.advance(elapsed);
+        self.tend_farewells(elapsed);
+        Ok(())
+    }
+
+    /// Reads up to the next datagram that is not an earlier session's. `reads` counts what this
+    /// frame has read.
+    fn read(
+        &mut self,
+        buffer: &mut [u8],
+        reads: &mut usize,
+    ) -> io::Result<Option<(usize, SocketAddr)>> {
+        while *reads < MAX_READS {
+            *reads += 1;
+            let (length, sender) = match self.socket.recv_from(buffer) {
+                Ok(received) => received,
+                Err(error) if error.kind() == ErrorKind::WouldBlock => break,
+                Err(error) if is_final(System::HERE, error.raw_os_error()) => return Err(error),
+                Err(_) => continue,
+            };
+            let is_earlier = self.farewells.iter_mut().any(|(address, farewell)| {
+                let reception = farewell.receive(&buffer[..length]);
+                if reception == Reception::New {
+                    *address = sender;
+                }
+                reception != Reception::Foreign
+            });
+            if !is_earlier {
+                return Ok(Some((length, sender)));
+            }
+        }
+        Ok(None)
+    }
+
+    /// Lets `elapsed` time pass for the farewells and sends what they say. One that is over goes,
+    /// and so does one that cannot be sent, since the current session has nothing to do with it.
+    fn tend_farewells(&mut self, elapsed: Duration) {
+        let socket = &self.socket;
+        self.farewells.retain_mut(|(address, farewell)| {
+            farewell.advance(elapsed);
+            while let Some(datagram) = farewell.outgoing() {
+                if send_to(socket, &datagram, *address).is_err() {
+                    return false;
+                }
+            }
+            !farewell.is_over()
+        });
+    }
+
+    /// Parts from the current session, whose `farewell` goes on from here if there is one. The
+    /// socket is then free for a host's next session.
+    pub fn part(&mut self, farewell: Option<Farewell>) {
+        if let Some(pair) = self.peer.take().zip(farewell) {
+            self.farewells.push(pair);
+        }
+        if self.farewells.len() > MAX_FAREWELLS {
+            self.farewells.remove(0);
+        }
+    }
+
+    /// Whether an earlier session still has something to say.
+    #[must_use]
+    pub fn has_farewells(&self) -> bool {
+        !self.farewells.is_empty()
+    }
+
+    /// Goes on with the farewells alone, in place of [`Self::receive`] and [`Self::send`] while
+    /// there is no session. What arrives for no farewell is dropped unanswered.
+    ///
+    /// # Errors
+    /// As [`Self::receive`].
+    pub fn linger(&mut self, elapsed: Duration) -> io::Result<()> {
+        let mut buffer = [0; MAX_DATAGRAM + 1];
+        let mut reads = 0;
+        while self.read(&mut buffer, &mut reads)?.is_some() {}
+        self.tend_farewells(elapsed);
         Ok(())
     }
 
@@ -130,15 +213,15 @@ impl UdpLink {
     /// As [`Self::receive`].
     pub fn send_datagram(&self, datagram: &[u8]) -> io::Result<()> {
         self.peer
-            .map_or(Ok(()), |peer| self.send_to(datagram, peer))
+            .map_or(Ok(()), |peer| send_to(&self.socket, datagram, peer))
     }
+}
 
-    /// Sends one datagram. One that the system cannot take now is lost like any other.
-    fn send_to(&self, datagram: &[u8], address: SocketAddr) -> io::Result<()> {
-        match self.socket.send_to(datagram, address) {
-            Err(error) if is_final(System::HERE, error.raw_os_error()) => Err(error),
-            _ => Ok(()),
-        }
+/// Sends one datagram. One that the system cannot take now is lost like any other.
+fn send_to(socket: &UdpSocket, datagram: &[u8], address: SocketAddr) -> io::Result<()> {
+    match socket.send_to(datagram, address) {
+        Err(error) if is_final(System::HERE, error.raw_os_error()) => Err(error),
+        _ => Ok(()),
     }
 }
 

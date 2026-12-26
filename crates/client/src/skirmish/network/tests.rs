@@ -73,6 +73,7 @@ const fn report(phase: Phase<'_>, wait: Option<Wait>) -> SessionReport<'_> {
         peer_pause_left: Duration::from_millis(60_500),
         waited: Duration::ZERO,
         last_refusal: None,
+        peer_accepted: false,
         map_differs: false,
         detail: None,
     }
@@ -282,7 +283,7 @@ fn a_standing_match_says_whom_it_waits_for_and_can_be_left() -> TestResult {
         (late(2_999), Some(("Waiting for Ben", "", leave))),
         (
             Some(Wait::Loading),
-            Some(("Waiting for Ben", "not accepted yet", leave)),
+            Some(("Waiting for Ben", "not accepted the match yet", leave)),
         ),
         (
             paused(true, false),
@@ -355,9 +356,57 @@ fn an_interrupted_match_says_how_long_it_waits_and_is_left_without_a_loss() -> T
 #[test]
 fn a_guest_that_waits_for_the_hosts_world_is_told_it_loads() -> TestResult {
     let mut net = joining()?;
-    net.observe(&report(Phase::Playing(&setup("pit")?), Some(Wait::Loading)));
+    net.observe(&SessionReport {
+        peer_accepted: true,
+        ..report(Phase::Playing(&setup("pit")?), Some(Wait::Loading))
+    });
     let sign = net.match_sign().ok_or("a sign")?;
     assert_eq!(sign.lines, ["Their game is still loading."]);
+    Ok(())
+}
+
+/// Only the host goes on waiting, only for a guest that went away, and only while its player does
+/// nothing else.
+#[test]
+fn a_host_whose_guest_is_gone_waits_for_the_next_one_and_reads_why() -> TestResult {
+    let agreed = setup("pit")?;
+    for (reason, why) in [
+        (EndReason::Unanswered, "Ben did not accept the match."),
+        (EndReason::PeerLeft, "Ben left the match."),
+        (EndReason::TimedOut, "The connection to Ben was lost."),
+    ] {
+        let mut net = hosting()?;
+        let asked = net.take_request();
+        net.observe(&report(Phase::Playing(&agreed), Some(Wait::Loading)));
+        net.observe(&report(Phase::Ended(&reason), None));
+        assert!(net.lost_its_guest());
+        net.host_again = net.failure();
+        net.leave();
+        assert_eq!(net.take_request(), Some(NetRequest::Leave));
+        net.resume_hosting();
+        assert_eq!(net.take_request(), asked, "the same match on the same port");
+        let sign = net.lobby_sign(&content()).ok_or("a sign")?;
+        assert_eq!(sign.title, "Waiting for a player");
+        assert_eq!(sign.lines[0], why);
+        net.leave();
+        net.resume_hosting();
+        assert!(!net.is_on(), "the player has stopped it");
+    }
+    for reason in [EndReason::Left, EndReason::Rejected] {
+        let mut net = hosting()?;
+        net.observe(&report(Phase::Loading(&agreed), None));
+        net.observe(&report(Phase::Ended(&reason), None));
+        assert!(!net.lost_its_guest());
+    }
+    let mut net = joining()?;
+    net.observe(&report(Phase::Loading(&agreed), None));
+    net.observe(&report(Phase::Ended(&EndReason::Unanswered), None));
+    assert!(!net.lost_its_guest());
+    let failure = net.failure().ok_or("a failure")?;
+    assert!(
+        failure.starts_with("The offer of Ada has run out. "),
+        "{failure}"
+    );
     Ok(())
 }
 
@@ -401,6 +450,13 @@ fn every_end() -> Result<Vec<End>, Box<dyn std::error::Error>> {
             "Ben does not play this match",
             "map",
         ),
+        (
+            EndReason::PeerGaveUp,
+            "Ben left the match",
+            "connection was interrupted",
+        ),
+        (EndReason::Unanswered, "Ben did not accept the match", ""),
+        (EndReason::NotLoaded, "The match did not start", "loading"),
         (EndReason::TimedOut, "Connection lost", ""),
         (
             EndReason::NoAnswer,
@@ -462,6 +518,11 @@ fn a_session_that_ends_before_its_match_leads_back_with_the_reason() -> TestResu
             ..report(Phase::Ended(&reason), None)
         });
         let failure = net.failure().ok_or("a failure")?;
+        let title = if reason == EndReason::TimedOut {
+            "The connection to Ben was lost"
+        } else {
+            title
+        };
         assert!(failure.starts_with(title), "{failure}");
         assert!(failure.contains(part), "{failure}");
         assert!(!failure.contains("winner"), "{failure}");
@@ -501,7 +562,10 @@ fn a_session_that_ends_in_its_match_says_so_over_it() -> TestResult {
         }
         if matches!(
             reason,
-            EndReason::TimedOut | EndReason::Desync(_) | EndReason::Violation(_)
+            EndReason::TimedOut
+                | EndReason::PeerGaveUp
+                | EndReason::Desync(_)
+                | EndReason::Violation(_)
         ) {
             assert!(text.contains("no winner"), "{text}");
             assert!(text.ends_with("Written to a file."), "{text}");
