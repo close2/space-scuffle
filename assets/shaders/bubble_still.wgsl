@@ -103,6 +103,9 @@ const SHIELD_BLINK: vec3<f32> = vec3<f32>(0.35, 0.75, 1.0);
 const FLAME_CORE: vec3<f32> = vec3<f32>(1.0, 0.75, 0.2);
 // How far a flash is brighter than white paper: the tone mapping would else dull it to tan and grey.
 const FLASH: f32 = 3.0;
+// Share of its own light a pixel amid pale ones keeps through the sharpening of a small picture. White
+// armour would else turn every joint beside it to ink, and a pale unit to black and white speckle.
+const PALE_FLOOR: f32 = 0.5;
 const DANGER_GLOW: vec3<f32> = vec3<f32>(1.0, 0.22, 0.03);
 
 // Share of a flash left `since` clock units after it began, over a flash of `length` units.
@@ -113,7 +116,9 @@ fn still_decay(since: u32, length: f32) -> f32 {
 
 // The picture graded: exposure, local contrast against its blurred self, saturation.
 fn still_grade(point: StillPoint, look: StillLook) -> vec3<f32> {
-    let crisp = max(point.picture.rgb + (point.picture.rgb - point.soft.rgb) * look.picture.z, vec3<f32>(0.0));
+    let small = smoothstep(0.02, 0.045, point.pixel);
+    let kept = PALE_FLOOR * small * smoothstep(0.06, 0.2, dot(point.soft.rgb, STILL_LUMA));
+    let crisp = max(point.picture.rgb + (point.picture.rgb - point.soft.rgb) * look.picture.z, point.picture.rgb * kept);
     let grey = vec3<f32>(dot(crisp, STILL_LUMA));
     return max(mix(grey, crisp, look.picture.y), vec3<f32>(0.0)) * exp2(look.picture.x);
 }

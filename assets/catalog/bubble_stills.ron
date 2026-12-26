@@ -3,8 +3,9 @@
 // it needs no rebuild (charter 3.3). Colours are linear RGB, lengths radii of the bubble unless named otherwise.
 //
 // `stills` names, per atlas (an identity, or `<slug>-<mode>` and `<slug>-<load>`), which frame of which clip is its still
-// and the circle of that frame the bubble shows, as shares of the frame. A tall unit shows its upper body, so that its
-// face and weapon read at the match's zoom.
+// and the circle of that frame the bubble shows, as shares of the frame. A ball is 16 to 45 pixels wide at the
+// match's zoom at 1280x720: a tall unit shows its upper body, a small one little more than its face, and one that is known by
+// its long legs shows those.
 (
     format_version: 1,
     // Seconds of real time between the starts of two flashes, or two blinks, of one bubble: below three a second
@@ -98,7 +99,7 @@
         "cathedral_of_night": (state: Idle, frame: 0, view: (centre: (0.523, 0.523), radius: 0.234)),
         "caustic_nursery_dome": (state: Idle, frame: 0, view: (centre: (0.516, 0.555), radius: 0.297)),
         "celestial_beacon_dome": (state: Idle, frame: 0, view: (centre: (0.5, 0.516), radius: 0.266)),
-        "cerebral_elder": (state: Idle, frame: 0, view: (centre: (0.516, 0.5), radius: 0.359)),
+        "cerebral_elder": (state: Idle, frame: 0, view: (centre: (0.485, 0.25), radius: 0.19)),
         "chitin_spire_dome": (state: Idle, frame: 0, view: (centre: (0.492, 0.531), radius: 0.266)),
         "citadel_nexus_dome": (state: Idle, frame: 0, view: (centre: (0.516, 0.547), radius: 0.297)),
         "cloak_gunship": (state: Idle, frame: 0, view: (centre: (0.492, 0.5), radius: 0.266)),
@@ -174,7 +175,7 @@
         "primal_world_tree_dome": (state: Idle, frame: 0, view: (centre: (0.5, 0.508), radius: 0.266)),
         "prism_weaver": (state: Idle, frame: 0, view: (centre: (0.484, 0.516), radius: 0.438)),
         "prismatic_saucer": (state: Idle, frame: 0, view: (centre: (0.516, 0.508), radius: 0.484)),
-        "psi_grey": (state: Idle, frame: 0, view: (centre: (0.492, 0.375), radius: 0.297)),
+        "psi_grey": (state: Idle, frame: 0, view: (centre: (0.5, 0.205), radius: 0.18)),
         "psi_pylon_dome": (state: Idle, frame: 0, view: (centre: (0.5, 0.523), radius: 0.219)),
         "psionic_archives_dome": (state: Idle, frame: 0, view: (centre: (0.5, 0.531), radius: 0.25)),
         "pulse_bot": (state: Idle, frame: 0, view: (centre: (0.492, 0.406), radius: 0.328)),
@@ -203,7 +204,7 @@
         "soul_ferry_shroud": (state: Idle, frame: 0, view: (centre: (0.484, 0.453), radius: 0.281)),
         "soul_lantern": (state: Idle, frame: 0, view: (centre: (0.445, 0.438), radius: 0.453)),
         "spawning_hollow_dome": (state: Idle, frame: 0, view: (centre: (0.5, 0.539), radius: 0.266)),
-        "specter_android": (state: Idle, frame: 0, view: (centre: (0.5, 0.438), radius: 0.156)),
+        "specter_android": (state: Idle, frame: 0, view: (centre: (0.49, 0.345), radius: 0.11)),
         "spectral_lasher": (state: Idle, frame: 0, view: (centre: (0.469, 0.438), radius: 0.406)),
         "spine_den_dome": (state: Idle, frame: 0, view: (centre: (0.5, 0.547), radius: 0.266)),
         "spore_matriarch": (state: Idle, frame: 0, view: (centre: (0.547, 0.516), radius: 0.25)),
@@ -223,7 +224,7 @@
         "thorn_viper": (state: Idle, frame: 0, view: (centre: (0.484, 0.5), radius: 0.234)),
         "thorn_viper-burrowed": (state: Idle, frame: 0, view: (centre: (0.484, 0.562), radius: 0.312)),
         "tongue_chameleon": (state: Idle, frame: 0, view: (centre: (0.492, 0.492), radius: 0.297)),
-        "tripod_annihilator": (state: Idle, frame: 0, view: (centre: (0.469, 0.266), radius: 0.219)),
+        "tripod_annihilator": (state: Idle, frame: 0, view: (centre: (0.5, 0.36), radius: 0.34)),
         "tunnel_maw_dome": (state: Idle, frame: 0, view: (centre: (0.484, 0.523), radius: 0.25)),
         "twin_soul_avatar": (state: Idle, frame: 0, view: (centre: (0.5, 0.422), radius: 0.312)),
         "vampire_bat_fiend": (state: Idle, frame: 0, view: (centre: (0.492, 0.312), radius: 0.5)),
