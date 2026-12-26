@@ -208,7 +208,7 @@ pub const PLAYER_CONTROLS: [(&str, &str); 17] = [
     ("Left click, drag", "Select; Shift adds"),
     (
         "Double click, Ctrl + click",
-        "All of that kind in view; Shift adds",
+        "All of that kind: in view, or of the selection",
     ),
     ("F5", "The whole army"),
     (

@@ -23,6 +23,7 @@
 
 use crate::autocast::AutocastMask;
 use crate::commands::UnitOrder;
+use crate::effects::StatusId;
 use crate::enums::VisibilityState;
 use crate::ids::{EntityId, FactionId, PlayerId, ResourceNodeId, Tick, UnitTypeId};
 use crate::power::PowerNetworkId;
@@ -252,6 +253,25 @@ pub struct PlayerView {
     /// without one keeps its serialized bytes.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub healings: Vec<HealingView>,
+    /// The timed statuses the viewer's living, uncarried units bear, by entity and status: the
+    /// command panel counts one down. The snapshot says of every shown unit which statuses it
+    /// bears ([`crate::StatusView`]); how long one lasts is told of the viewer's own units only.
+    /// Presentation output, not hashed; skipped when empty, so a record without one keeps its
+    /// serialized bytes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub status_times: Vec<StatusTimeView>,
+}
+
+/// How long one of the viewer's units still bears a status. Ticks are simulation ticks (25 per
+/// second).
+#[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct StatusTimeView {
+    /// The bearer.
+    pub entity: EntityId,
+    /// Which catalog status it bears.
+    pub status: StatusId,
+    /// Ticks left until it runs out, rounded up; never 0.
+    pub remaining_ticks: u32,
 }
 
 /// A healing one of the viewer's units performs (plan `2026-12-16-heal-and-repair` §5; 5.0.14
@@ -421,6 +441,7 @@ impl PlayerView {
         self.forming.clear();
         self.ability_preps.clear();
         self.healings.clear();
+        self.status_times.clear();
         self.structure_alerts.clear();
         self.salvages.clear();
         self.larva.clear();
@@ -486,6 +507,16 @@ impl PlayerView {
             .binary_search_by_key(&entity, |view| view.entity)
             .ok()
             .and_then(|index| self.healings.get(index))
+    }
+
+    /// The timed statuses the viewer's unit `entity` bears, by status; empty for a unit that
+    /// bears none and for one of another player.
+    #[must_use]
+    pub fn status_times_of(&self, entity: EntityId) -> &[StatusTimeView] {
+        let times = &self.status_times;
+        let start = times.partition_point(|view| view.entity < entity);
+        let end = times.partition_point(|view| view.entity <= entity);
+        &times[start..end]
     }
 
     /// The spell channel the viewer's unit `entity` holds, if the view lists one (plan
@@ -1307,7 +1338,26 @@ mod tests {
                 ability_index: 0,
                 target: EntityId(44),
             }],
+            status_times: [(12, 3, 7), (45, 1, 500), (45, 4, 20), (46, 1, 9)]
+                .map(|(entity, status, remaining_ticks)| StatusTimeView {
+                    entity: EntityId(entity),
+                    status: StatusId(status),
+                    remaining_ticks,
+                })
+                .to_vec(),
         }
+    }
+
+    #[test]
+    fn the_times_of_a_unit_are_its_own_and_all_of_them() {
+        let view = populated();
+        let ticks = |entity| {
+            let times = view.status_times_of(EntityId(entity)).iter();
+            times.map(|time| time.remaining_ticks).collect::<Vec<_>>()
+        };
+        assert_eq!(ticks(45), [500, 20]);
+        assert_eq!(ticks(46), [9]);
+        assert_eq!(ticks(13), [0; 0]);
     }
 
     /// Plan `2026-12-15-hellbat-archon-battlecruiser` §5: the lookups find a forming unit and a

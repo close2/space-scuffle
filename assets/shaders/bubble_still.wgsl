@@ -15,12 +15,13 @@
 // - a nose in the owner's colour ahead: it moves (a walker bounces); four feet: it is anchored; a
 //   broken line: it is hidden; a gem or a drop at its foot: its load; a ring that fills around it: a
 //   cast or a change of mode;
-// - a building is a slab with cut corners. A gauge that fills around it: it works, violet when that
-//   changes it, golden when it is hurried; three dots: it could work and waits; a grey picture with a
+// - a building is a slab with cut corners. A gauge that fills around it: it works, violet and in links when
+//   that changes it, golden when it is hurried; three dots: it could work and waits; a grey picture with a
 //   bolt: it has no power; a pale plan that fills from below: it is being raised; a white frame that
 //   runs outwards: it finished something;
 // - a flyer is a smaller ball in a clear shell, through which the units below it show;
-// - low health lets the body go dark from below and glows slowly at the foot;
+// - low health lets the body go dark from below and glows slowly at the foot; a building is charred
+//   up to a smouldering line;
 // - the selection is a light line inside the owner's.
 // Coordinates: `disk` spans the bubble's outline as the unit disc, x right and y down; `ball` is the
 // same point's unit normal in view space, x right, y up, z to the viewer. Colours are linear.
@@ -104,6 +105,8 @@ const FLAME_CORE: vec3<f32> = vec3<f32>(1.0, 0.75, 0.2);
 // How far a flash is brighter than white paper: the tone mapping would else dull it to tan and grey.
 const FLASH: f32 = 3.0;
 const DANGER_GLOW: vec3<f32> = vec3<f32>(1.0, 0.22, 0.03);
+// Links of a morphing building's whole gauge.
+const MORPH_LINKS: f32 = 16.0;
 
 // Share of a flash left `since` clock units after it began, over a flash of `length` units.
 fn still_decay(since: u32, length: f32) -> f32 {
@@ -172,7 +175,12 @@ fn still_building(point: StillPoint, look: StillLook) -> StillColor {
         if (point.unpowered) {
             tone = vec3<f32>(0.22);
         }
-        let filled = still_in((turn - point.gauge) * 6.28, point.pixel);
+        var filled = still_in((turn - point.gauge) * 6.28, point.pixel);
+        if (point.morphs) {
+            // Links of a chain: without red or green the violet is the blue of an owner's line.
+            let link = abs(fract(turn * MORPH_LINKS) - 0.5) * 6.28 / MORPH_LINKS;
+            filled *= still_in(link - 3.14 / MORPH_LINKS + max(0.045, 1.4 * point.pixel), point.pixel);
+        }
         out = still_over(vec3<f32>(0.01, 0.012, 0.02), 0.8 * still_ring(point.r, at, half + point.pixel, point.pixel), out);
         out = still_over(tone, still_ring(point.r, at, half, point.pixel) * filled * look.progress.a, out);
     }
@@ -388,8 +396,19 @@ fn still_shade(point: StillPoint, look: StillLook) -> StillColor {
     // On a building they are thin scars, or they would cover its small picture.
     let scar = cracked * select(0.6, 0.45 * (1.0 - smoothstep(0.014, 0.022, point.pixel)), point.building);
     out = still_over(vec3<f32>(0.85, 0.9, 0.95), scar, out);
+    if (point.building && point.danger > 0.0) {
+        // A building is charred up to a ragged line that smoulders: dark and bright tell it where
+        // the ember's red is not seen.
+        let ragged = 0.045 * sin(point.disk.x * 7.0 + point.seed) + 0.02 * sin(point.disk.x * 19.0 + 2.0 * point.seed);
+        let above = 0.5 - 0.5 * point.disk.y / look.tile.y - 0.36 * point.danger - ragged;
+        out = still_over(vec3<f32>(0.012, 0.01, 0.01), 0.8 * still_in(above, 0.08), out);
+        let line = still_in(abs(above) * 2.0 * look.tile.y - max(0.02, 0.8 * point.pixel), point.pixel);
+        out = still_over(FLAME_CORE * mix(0.7, 2.0, point.pulse), 0.9 * line, out);
+    }
     let foot = smoothstep(0.35, 1.0, r) * smoothstep(-0.15, 0.8, toward.y);
-    out = still_light(DANGER_GLOW * foot * point.danger * (0.35 + 0.65 * point.pulse), out);
+    // It would light up what is charred.
+    let ember = select(1.0, 0.35, point.building);
+    out = still_light(DANGER_GLOW * ember * foot * point.danger * (0.35 + 0.65 * point.pulse), out);
 
     // The owner's line, as a round bevel, and the selection's inside it.
     let bevel = dot(toward, normalize(vec2<f32>(point.light.x, -point.light.y) + vec2<f32>(1e-4)));

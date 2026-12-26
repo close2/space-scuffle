@@ -100,8 +100,8 @@ pub use player_view::{
     EnergyView, FormingView, HangarView, HealingView, LarvaSpawnerView, LarvaView, MergedView,
     ModeStateView, OptionLock, OrderPathKind, OrderPathView, PlannedSiteView, PlayerView,
     PowerFieldView, QueuedItem, QueuedJobView, RallyView, RememberedStructureView, SalvageView,
-    SiteRefusal, StructureAlertView, StructureQueueView, UnitMorphView, VisibleNodeView,
-    WarpGateView,
+    SiteRefusal, StatusTimeView, StructureAlertView, StructureQueueView, UnitMorphView,
+    VisibleNodeView, WarpGateView,
 };
 pub use power::{CliffReach, PowerNetworkId, PowerRequirement, PowerSourceSpec, PowerUserSpec};
 pub use presentation::{

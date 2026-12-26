@@ -59,6 +59,7 @@ pub mod power_rings;
 pub mod queue;
 pub mod result;
 pub mod selection_panel;
+pub mod square_clicks;
 pub mod squares;
 pub mod zone_rings;
 
@@ -89,9 +90,9 @@ pub struct HudGeometry {
     pub minimap: Option<egui::Rect>,
     /// The portrait, right of the minimap.
     pub portrait: Option<egui::Rect>,
-    /// The first square of the grid of a selection of many.
+    /// The first square of the grid of a selection of many, a unit's or a kind's.
     pub first_tile: Option<egui::Rect>,
-    /// The last square of that grid that shows a unit.
+    /// The last square of that grid that shows a unit or a kind.
     pub last_tile: Option<egui::Rect>,
     /// The room of the selection's words, bars and grid, right of the portrait.
     pub selection_column: Option<egui::Rect>,

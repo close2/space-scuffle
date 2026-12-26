@@ -34,6 +34,7 @@ use super::look::{self, HudArt};
 use super::model::{FocusedUnit, HudModel};
 use super::panels::{visible, CommandSurfaces};
 use super::queue::{item_label, QueuePanel, QUEUE_ROWS};
+use super::square_clicks::Square;
 use super::squares::SelectionTile;
 use super::HudGeometry;
 use crate::hud_pictures::HudPictures;
@@ -352,7 +353,7 @@ fn draw_grid(
     let places = model.places();
     let lead = model.lead.map(|lead| lead.unit_type);
     let Some(layout) = tile_layout(room.size(), places.len(), &TILE_SIDES) else {
-        draw_kind_grid(ui, room, surfaces);
+        draw_kind_grid(ui, room, surfaces, intent, geometry);
         return;
     };
     for (index, place) in places.iter().enumerate() {
@@ -376,7 +377,7 @@ fn draw_grid(
         }
         geometry.last_tile = visible(&response, ui.clip_rect());
         if response.clicked() {
-            intent.tile = Some(tile.id);
+            intent.square = Some(Square::Unit(tile.id));
         }
         response.on_hover_ui(|ui| {
             look::tooltip(ui, &surfaces.art, model.catalog.label(tile.unit_type), []);
@@ -439,7 +440,13 @@ fn draw_tile(
 }
 
 /// Draws each selected kind as one picture with its count and the health of all of it.
-fn draw_kind_grid(ui: &egui::Ui, room: Rect, surfaces: &CommandSurfaces<'_>) {
+fn draw_kind_grid(
+    ui: &mut egui::Ui,
+    room: Rect,
+    surfaces: &CommandSurfaces<'_>,
+    intent: &mut HudIntent,
+    geometry: &mut HudGeometry,
+) {
     let count = surfaces.model.kinds().len();
     let smallest = KIND_SIDES[KIND_SIDES.len() - 1];
     let layout = tile_layout(room.size(), count, &KIND_SIDES)
@@ -472,8 +479,19 @@ fn draw_kind_grid(ui: &egui::Ui, room: Rect, surfaces: &CommandSurfaces<'_>) {
         let leads = model
             .lead
             .is_some_and(|lead| lead.unit_type == first.unit_type);
-        draw_tile(&painter, rect, &whole, (leads, false), art);
+        let id = ui.id().with(("selection_kind", kind.unit_type.0));
+        let response = ui.interact(rect.intersect(room), id, egui::Sense::click());
+        draw_tile(&painter, rect, &whole, (leads, response.hovered()), art);
         draw_count(&painter, rect, &kind.text, art);
+        let seen = visible(&response, ui.clip_rect());
+        geometry.first_tile = geometry.first_tile.or(seen);
+        geometry.last_tile = seen;
+        if response.clicked() {
+            intent.square = Some(Square::Kind(kind.unit_type));
+        }
+        response.on_hover_ui(|ui| {
+            look::tooltip(ui, art, model.catalog.label(kind.unit_type), []);
+        });
     }
 }
 

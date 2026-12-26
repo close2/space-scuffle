@@ -148,6 +148,13 @@ impl BattleSelection {
         }
     }
 
+    /// Takes every unit out of the selection that `keep` refuses.
+    pub fn keep(&mut self, mut keep: impl FnMut(EntityId) -> bool) {
+        self.choices += 1;
+        self.inspected = None;
+        self.selected.retain(|&id| keep(id));
+    }
+
     /// Replaces the selection with unit `id` of another player, which is only looked at.
     pub fn inspect(&mut self, id: EntityId) {
         self.clear();
