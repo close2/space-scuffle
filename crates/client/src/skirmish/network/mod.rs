@@ -298,8 +298,7 @@ impl NetScreens {
             // Shown until the match loads, which the host's does at once.
             NetView::Agreed { .. } => Some(Sign {
                 title: format!("{} joins", self.peer),
-                lines: Vec::new(),
-                buttons: &[],
+                ..Sign::default()
             }),
             _ => None,
         }
@@ -332,6 +331,7 @@ impl NetScreens {
                     title,
                     lines,
                     buttons: &[view::NetButton::Setup, view::NetButton::Exit],
+                    ..Sign::default()
                 })
             }
             _ => None,
