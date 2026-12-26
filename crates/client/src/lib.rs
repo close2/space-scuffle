@@ -87,6 +87,7 @@ pub mod smog;
 pub mod terrain;
 pub mod transparent_order;
 pub mod unit_models;
+pub mod user_folders;
 pub mod vfx;
 
 pub use assets::{try_resolve_assets_dir, AssetsDirError, ResolvedAssetsRoot};
@@ -747,14 +748,14 @@ pub fn run_app_with_options(
         screenshot_out,
         &media_budget::BudgetSelection::default(),
         net_match::trial::NetTrial::default(),
-        bubble_look::BubbleLook::default(),
+        skirmish::settings::PlayerStart::default(),
     )
 }
 
 /// [`run_app_with_options`] with the flipbook texture budget the command line selects
 /// (`--media-budget`, `--media-budget-mib`, `--media-tier`; [`media_budget`]), what a match over
-/// a network is tried out with (`--net-…`) and the look the bubbles start in (`--bubble-look`;
-/// [`bubble_look`]).
+/// a network is tried out with (`--net-…`) and what the player starts from: the look `--bubble-look`
+/// names and the settings remembered ([`skirmish::settings`]).
 #[must_use]
 pub fn run_app_with_media_budget(
     mode: ClientMode,
@@ -763,7 +764,7 @@ pub fn run_app_with_media_budget(
     screenshot_out: Option<PathBuf>,
     media_budget: &media_budget::BudgetSelection,
     network: net_match::trial::NetTrial,
-    look: bubble_look::BubbleLook,
+    start: skirmish::settings::PlayerStart,
 ) -> AppExit {
     if mode == ClientMode::HeadlessCheck {
         return match run_headless_check() {
@@ -788,7 +789,7 @@ pub fn run_app_with_media_budget(
     ) {
         Ok(mut app) => {
             app.insert_resource(network);
-            app.insert_resource(look);
+            start.apply(&mut app);
             let media_policy = app.world().resource::<media::MediaFailurePolicy>().clone();
             media_policy.final_exit(render_compatibility::run_render_app(&mut app))
         }

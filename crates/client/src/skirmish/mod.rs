@@ -29,6 +29,7 @@
 //! - A start that fails leaves the screen open with the reason on it; a rematch that fails leaves
 //!   the finished match there under the failure banner, which leads back to the screen.
 //! - The systems run only under [`BattleProfile::Player`].
+//! - Nothing here reads or writes the player's settings: [`settings`] does, for the client program.
 
 pub mod content;
 pub mod faces;
@@ -37,6 +38,7 @@ pub mod map_pictures;
 pub mod match_up;
 pub mod network;
 pub mod screen;
+pub mod settings;
 
 use std::path::PathBuf;
 

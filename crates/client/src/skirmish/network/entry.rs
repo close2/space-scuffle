@@ -164,7 +164,7 @@ fn is_host_name(text: &str) -> bool {
 }
 
 /// Reads a port, which 0 is not.
-fn parse_port(text: &str) -> Result<u16, EntryError> {
+pub(in crate::skirmish) fn parse_port(text: &str) -> Result<u16, EntryError> {
     let port = text.trim().parse().map_err(|_| EntryError::Port)?;
     if port == 0 {
         return Err(EntryError::Port);
@@ -173,7 +173,7 @@ fn parse_port(text: &str) -> Result<u16, EntryError> {
 }
 
 /// Checks the player's own name.
-fn parse_name(text: &str) -> Result<Label, EntryError> {
+pub(in crate::skirmish) fn parse_name(text: &str) -> Result<Label, EntryError> {
     let text = text.trim();
     if text.is_empty() {
         return Err(EntryError::NoName);

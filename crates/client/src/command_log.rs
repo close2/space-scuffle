@@ -25,13 +25,14 @@
 //!   has, which still replays from the start.
 //! - Reading a damaged, cut or foreign file is an error, never a panic.
 
-use std::ffi::OsString;
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 
 use lockstep::{decode_command, encode_command, Desync, Label, MatchSetup, RulesDigest, WireError};
 use sim_types::{PlayerCommand, PlayerSlot, Tick};
 use xxhash_rust::xxh64::xxh64;
+
+use crate::user_folders;
 
 /// Most bytes of ticks one record holds. No match between honest players comes near it.
 pub const LOG_LIMIT: usize = 64 << 20;
@@ -53,9 +54,6 @@ const FILE_LIMIT: u64 = LOG_LIMIT as u64 + (64 << 10);
 
 /// Most files of one name before writing gives up.
 const NAME_ATTEMPTS: u32 = 100;
-
-/// The folder of this program within the user's data folder.
-const PROGRAM_FOLDER: &str = "space-scuffle";
 
 /// Why a record cannot be written or read.
 #[derive(Debug, thiserror::Error)]
@@ -429,52 +427,6 @@ impl<'a> Fields<'a> {
 /// # Errors
 /// [`LogError::NoDataFolder`] when the environment names none.
 pub fn log_directory() -> Result<PathBuf, LogError> {
-    let data = data_folder(std::env::consts::OS, |name| std::env::var_os(name));
-    let data = data.ok_or(LogError::NoDataFolder)?;
-    Ok(data.join(PROGRAM_FOLDER).join("desyncs"))
-}
-
-/// The user's data folder on the system `os`, from the environment `variable` reads.
-fn data_folder(os: &str, variable: impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
-    // A relative path would depend on where the program was started from.
-    let path = |name| {
-        variable(name)
-            .map(PathBuf::from)
-            .filter(|path| path.is_absolute())
-    };
-    match os {
-        "windows" => path("LOCALAPPDATA").or_else(|| path("APPDATA")),
-        "macos" => path("HOME").map(|home| home.join("Library/Application Support")),
-        _ => path("XDG_DATA_HOME").or_else(|| path("HOME").map(|home| home.join(".local/share"))),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_data_folder_follows_the_system_and_ignores_relative_paths() {
-        // The paths are absolute on the system running the test.
-        let root = std::env::temp_dir();
-        let [own, home] = ["own", "home"].map(|name| root.join(name));
-        let with = |os, variables: &[(&str, &Path)]| {
-            data_folder(os, |name| {
-                variables
-                    .iter()
-                    .find(|(known, _)| *known == name)
-                    .map(|(_, path)| path.as_os_str().to_owned())
-            })
-        };
-        let both: &[(&str, &Path)] = &[("XDG_DATA_HOME", &own), ("HOME", &home)];
-        assert_eq!(with("linux", both), Some(own.clone()));
-        let relative: &[(&str, &Path)] = &[("XDG_DATA_HOME", Path::new("data")), ("HOME", &home)];
-        assert_eq!(with("linux", relative), Some(home.join(".local/share")));
-        assert_eq!(
-            with("macos", both),
-            Some(home.join("Library/Application Support"))
-        );
-        assert_eq!(with("windows", &[("APPDATA", &own)]), Some(own.clone()));
-        assert_eq!(with("linux", &[]), None);
-    }
+    let data = user_folders::data().ok_or(LogError::NoDataFolder)?;
+    Ok(data.join("desyncs"))
 }
