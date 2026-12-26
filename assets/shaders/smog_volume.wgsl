@@ -17,10 +17,10 @@
 struct SmogVolumeUniform {
     volume_min: vec4<f32>,           // XYZ: volume min, W: soft depth fade distance
     volume_max: vec4<f32>,           // XYZ: volume max, W: global extinction scale
-    base_tint_time: vec4<f32>,       // RGB: ambient smog tint, W: anim time in seconds
+    base_tint_time: vec4<f32>,       // RGB: light of smog of one colour, W: anim time in seconds
     warm_tint_anisotropy: vec4<f32>, // RGB: warm scattering tint, W: Henyey-Greenstein g
     light_dir_intensity: vec4<f32>,  // XYZ: light direction, W: light intensity
-    control_params: vec4<f32>,       // X: active bubbles count, Y: bow-wave rim strength, Z: cavity strength, W: enabled
+    control_params: vec4<f32>,       // X: active bubbles count, Y: bow-wave rim strength, Z: cavity strength, W: colour from 0 nowhere (off), 1 the density texture, 2 base_tint_time
     bubble_pos_radius: array<vec4<f32>, 16>, // XYZ: center, W: radius
     bubble_vel_boost: array<vec4<f32>, 16>,  // XYZ: velocity, W: speed boost / wake factor
 };
@@ -209,7 +209,9 @@ fn fragment(
         let base_hue = mix(tail_perm, sat_color, color_t);
         let core_glow = mix(sat_color, vec3<f32>(1.0, 0.96, 0.85), 0.35) * (glow * 1.65);
         let lit_radiance = base_hue * (0.72 + 0.25 * uvw.y + 0.25 * phase) + core_glow;
-        let voxel_radiance = mix(sat_color * 0.58, lit_radiance, clamp(0.42 + 0.58 * glow, 0.0, 1.0));
+        let own_radiance = mix(sat_color * 0.58, lit_radiance, clamp(0.42 + 0.58 * glow, 0.0, 1.0));
+        let one_radiance = smog.base_tint_time.rgb * (0.90 + 0.10 * uvw.y);
+        let voxel_radiance = select(own_radiance, one_radiance, smog.control_params.w > 1.5);
 
         // Soft depth feathering against scene depth geometry (e.g. bubbles and terrain)
         let depth_fade = smoothstep(0.0, 0.35, scene_distance - t);

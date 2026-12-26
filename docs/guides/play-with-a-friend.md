@@ -3,14 +3,7 @@
 One player hosts, the other joins by address. The game asks no outside service and does not talk to your router, so a
 friend outside your home needs one setting in the host's router (step 4).
 
-1. **Both:** start the same newest version of the game. Switch off any VPN.
-   - Whoever has the repository makes a package with `python3 tools/package/package.py` (on Windows: `python` in place
-     of `python3`). It needs what building the game needs, takes some minutes, and prints where it wrote the archive
-     (about 870 MB).
-   - A package runs only on the kind of system it was made on: a friend with Windows needs one made on Windows. Hand
-     it over as you would any large file. The friend unpacks it and opens `play`; `README.txt` in it says what to do
-     when the system warns of an unsigned program.
-   - A package and `cargo run --release -p client -- --play` play each other when both are of the same commit.
+1. **Both:** get the same version of the game (see "Getting the game" below), start it, and switch off any VPN.
 2. **Host:** choose *Host a match*, pick a faction and a map, type your name and leave the port at 7250. Press *Host*,
    and allow the game if the system's firewall asks. The screen *Waiting for a player* shows the address to read out:
    - "In your home network, the other player joins 192.168.1.20:7250": this one. With several, try them in that order.
@@ -30,9 +23,50 @@ friend outside your home needs one setting in the host's router (step 4).
 
 If the router cannot forward ports, let the other player host.
 
-The game remembers your name, port, the address joined last and your picks in the file settings.ron; deleting it resets
-everything. It lies in `~/.config/space-scuffle` (Linux), `%APPDATA%\space-scuffle` (Windows) or
+The *Menu* of a match also sets how it looks, for you alone: the *Bubbles*, and the *Haze behind units* that move (off at
+first, pale dust, or coloured).
+
+The game remembers these two, your name, port, the address joined last and your picks in the file settings.ron; deleting
+it resets everything. It lies in `~/.config/space-scuffle` (Linux), `%APPDATA%\space-scuffle` (Windows) or
 `~/Library/Application Support/space-scuffle` (macOS).
+
+## Getting the game
+
+For Windows, and for a Mac with an Apple chip, GitHub builds the game and keeps it ready to download:
+
+1. Sign in at github.com. A free account is enough; without one there is no download.
+2. Open https://github.com/close2/space-scuffle/actions/workflows/client-platforms.yml
+3. Click the newest entry with a green check mark that has a list "Artifacts" at the bottom of its page.
+4. In that list, click your file (about 860 MB):
+   - Windows: `space-scuffle-windows-DATE-VERSION.zip`
+   - Mac: `space-scuffle-macos-DATE-VERSION.zip`
+
+A download is kept for 90 days. An Intel Mac cannot run the game from there.
+
+**Same version?** Compare the nine letters and digits at the end of the file name, for example `71785b5c4`. They are
+also in the name of the unpacked folder and in the first line of `README.txt` in it. Two files taken from the same
+entry are always the same version. With different versions the game may refuse the match.
+
+**First start on Windows.** Right-click the zip file, choose "Extract All", open the new folder and the folder inside
+it, and double-click `play` (play.bat). The game is not signed, so Windows may warn: in the blue box "Windows
+protected your PC" click "More info", then "Run anyway". With Smart App Control switched on, Windows refuses the game
+altogether; `README.txt` says more.
+
+**First start on a Mac.** Unpack the zip file. The game is not signed, so macOS refuses it at first: open Terminal,
+type `xattr -dr com.apple.quarantine ` with a space at the end, drag the unpacked folder into the window, press Return,
+then double-click `play.command`. A right-click and "Open" no longer gets past the refusal since macOS 15. Nobody has
+tried this on a person's Mac yet; `README.txt` says what else there is.
+
+## For whoever has the repository
+
+- **A new version for download:** on GitHub open "Actions", "Client on Windows and macOS", press "Run workflow" for
+  `main` with the upload switched on (or `gh workflow run client-platforms.yml`). A run takes about an hour and a
+  quarter. Because the repository is public, everybody with a GitHub account can download what it keeps.
+- **Linux, or without GitHub:** `python3 tools/package/package.py` (on Windows: `python` in place of `python3`) makes a
+  package for the system it runs on and prints where it wrote the zip file. It needs what building the game needs.
+  Hand the file over as you would any large file.
+- **Playing against a download:** check out the commit named in its file name, then
+  `cargo run --release -p client -- --play`.
 
 ## Other messages
 
@@ -45,5 +79,6 @@ everything. It lies in `~/.config/space-scuffle` (Linux), `%APPDATA%\space-scuff
   should leave too: the game cannot tell them.
 - "UDP port 7250 is already in use on this computer": the game is perhaps open twice. Close the other one, or type
   another port; the guest then types that port after the address.
-- "The host has another version of the game" or "The host's game data differs from yours": both get the newest version.
+- "The host has another version of the game" or "The host's game data differs from yours": both take the file from the
+  same entry on GitHub.
 - "This is an IPv6 address": the host has an IPv4 address too, like 192.168.1.20.

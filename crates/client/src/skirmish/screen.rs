@@ -46,6 +46,7 @@ use crate::battle_pipeline::commands::SubmissionError;
 use crate::battle_pipeline::session::BattleSession;
 use crate::bubble_look::BubbleLook;
 use crate::input_bindings::{CANCEL_KEY, PLAYER_CONTROLS};
+use crate::unit_haze::UnitHaze;
 use crate::LabState;
 
 /// Widest the screen's sheet grows, in points: like every length here, of a 1280 × 720 window.
@@ -74,6 +75,9 @@ const CARD_ROWS: f32 = 2.0;
 /// and on the setup screen, which has more height for it.
 const MENU_CONTROLS: [f32; 2] = [14.0, 3.0];
 const SETUP_CONTROLS: [f32; 2] = [16.0, 11.0];
+
+/// Room between the choice of the bubbles' look and that of the haze in the match menu, in points.
+const CHOICES_GAP: f32 = 24.0;
 
 /// Height of one of several options, in points.
 const OPTION_HEIGHT: f32 = 30.0;
@@ -720,7 +724,11 @@ pub(super) fn match_menu_system(
     mut session: ResMut<'_, BattleSession>,
     mut lab: ResMut<'_, LabState>,
     mut net: ResMut<'_, NetScreens>,
-    (mut bubbles, dress): (ResMut<'_, BubbleLook>, ScreenDress<'_>),
+    (mut bubbles, mut haze, dress): (
+        ResMut<'_, BubbleLook>,
+        ResMut<'_, UnitHaze>,
+        ScreenDress<'_>,
+    ),
 ) {
     if !setup.menu_open {
         // The resource bar's button closes the menu without `SkirmishSetup::close_menu`.
@@ -786,9 +794,7 @@ pub(super) fn match_menu_system(
                     // Drawn beside the question too, so that the window keeps its size and no button
                     // moves under the pointer.
                     ui.add_space(6.0);
-                    if let Some(chosen) = draw_looks(ui, &forms, *bubbles, &mut geometry) {
-                        bubbles.set_if_neq(chosen);
-                    }
+                    draw_view_choices(ui, &forms, (&mut bubbles, &mut haze), &mut geometry);
                     ui.add_space(6.0);
                     ui.label(forms.strong("Controls", forms::HEAD_SIZE, look::BRIGHT));
                     draw_controls_in_columns(ui, &forms, MENU_CONTROLS);
@@ -872,27 +878,72 @@ fn draw_menu_buttons(
     }
 }
 
-/// Draws the looks the bubbles can wear with the worn one marked, and returns the one clicked.
-fn draw_looks(
+/// Draws how the match can look, the bubbles beside the haze behind moving units, and takes what is
+/// clicked. All options are equally wide.
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "the match menu offers a handful of options"
+)]
+fn draw_view_choices(
     ui: &mut egui::Ui,
     forms: &Forms<'_>,
-    worn: BubbleLook,
+    (bubbles, haze): (&mut ResMut<'_, BubbleLook>, &mut ResMut<'_, UnitHaze>),
     geometry: &mut HudGeometry,
-) -> Option<BubbleLook> {
-    let mut chosen = None;
-    ui.label(forms.strong("Bubbles", forms::HEAD_SIZE, look::BRIGHT));
-    ui.columns(BubbleLook::ALL.len(), |columns| {
-        for (index, look) in BubbleLook::ALL.into_iter().enumerate() {
-            let ui = &mut columns[index];
-            let size = egui::vec2(ui.available_width(), OPTION_HEIGHT);
-            let option = forms.option(ui, look.caption(), size, look == worn);
-            geometry.menu_looks[index] = visible(&option, ui.clip_rect());
-            if option.clicked() {
-                chosen = Some(look);
-            }
+) {
+    let gap = ui.spacing().item_spacing.x;
+    let (looks, hazes) = (BubbleLook::ALL, UnitHaze::ALL);
+    let count = (looks.len() + hazes.len()) as f32;
+    // A gap within each group between its options, and a wider one between the groups.
+    let room = ui.available_width() - gap * (count - 2.0) - CHOICES_GAP;
+    let width = room / count;
+    let group = |options: usize| (width + gap) * options as f32 - gap;
+    ui.horizontal_top(|ui| {
+        ui.spacing_mut().item_spacing.x = 0.0;
+        let (captions, places) = (looks.map(BubbleLook::caption), &mut geometry.menu_looks);
+        let worn = looks.iter().position(|look| *look == **bubbles);
+        let size = egui::vec2(group(looks.len()), gap);
+        if let Some(index) = draw_choice(ui, forms, ("Bubbles", &captions), size, worn, places) {
+            bubbles.set_if_neq(looks[index]);
+        }
+        ui.add_space(CHOICES_GAP);
+        let (captions, places) = (hazes.map(UnitHaze::caption), &mut geometry.menu_haze);
+        let worn = hazes.iter().position(|choice| *choice == **haze);
+        let size = egui::vec2(group(hazes.len()), gap);
+        let title = "Haze behind units";
+        if let Some(index) = draw_choice(ui, forms, (title, &captions), size, worn, places) {
+            haze.set_if_neq(hazes[index]);
         }
     });
-    chosen
+}
+
+/// Draws one choice under its title with the option `chosen` marked, notes where each option is, and
+/// returns the one clicked. `size` is the choice's width and the gap between its options, in points.
+fn draw_choice(
+    ui: &mut egui::Ui,
+    forms: &Forms<'_>,
+    (title, captions): (&str, &[&str]),
+    size: egui::Vec2,
+    chosen: Option<usize>,
+    places: &mut [Option<egui::Rect>],
+) -> Option<usize> {
+    let mut clicked = None;
+    ui.vertical(|ui| {
+        ui.set_width(size.x);
+        ui.spacing_mut().item_spacing.x = size.y;
+        ui.vertical_centered(|ui| ui.label(forms.strong(title, forms::HEAD_SIZE, look::BRIGHT)));
+        ui.columns(captions.len(), |columns| {
+            for (index, caption) in captions.iter().enumerate() {
+                let ui = &mut columns[index];
+                let size = egui::vec2(ui.available_width(), OPTION_HEIGHT);
+                let option = forms.option(ui, caption, size, chosen == Some(index));
+                places[index] = visible(&option, ui.clip_rect());
+                if option.clicked() {
+                    clicked = Some(index);
+                }
+            }
+        });
+    });
+    clicked
 }
 
 /// Draws the question that replaces the menu's buttons, and returns whether it was answered yes.

@@ -17,6 +17,7 @@ use client::smog::{
     SmogError, SmogGrid3d, SmogPlugin, SmogStats, SmogVolumeUniformGpu, BOUNCING_BUBBLE_COUNT,
     SMOG_DENSITY_MAX,
 };
+use client::unit_haze::UnitHaze;
 use client::ResolvedAssetsRoot;
 use std::mem::{align_of, offset_of, size_of};
 
@@ -877,6 +878,7 @@ fn live_battle_low_ground_and_high_ground_units_preserve_true_world_y(
         opt_smog_volume: true,
         ..Default::default()
     });
+    app.insert_resource(UnitHaze::Coloured);
     app.add_systems(Startup, client::bubble_shader::setup_bubble_assets_system);
     app.add_plugins(SmogPlugin);
     app.insert_resource(client::terrain::TerrainState::new(sim_map::GameMap::new(
@@ -989,6 +991,7 @@ fn production_smog_app(lab: client::LabState) -> Result<App, Box<dyn std::error:
     app.insert_resource(lab);
     app.add_systems(Startup, client::bubble_shader::setup_bubble_assets_system);
     app.add_plugins(SmogPlugin);
+    app.insert_resource(UnitHaze::Coloured);
     add_residency(&mut app);
     Ok(app)
 }
@@ -1292,6 +1295,76 @@ fn live_battle_without_a_loaded_map_does_not_step_smog() -> Result<(), Box<dyn s
         .world_mut()
         .query_filtered::<&Visibility, With<client::SmogVolumeMarker>>();
     assert_eq!(volumes.single(app.world()), Visibility::Hidden);
+    Ok(())
+}
+
+/// Q0293: without haze a moving unit adds nothing to the smog, which is neither stepped, uploaded nor
+/// drawn; either haze starts and ends at once, and what an ended one left never comes back.
+#[test]
+fn a_battle_has_the_haze_the_player_chose() -> Result<(), Box<dyn std::error::Error>> {
+    let mut app = live_battle_smog_app(64, 64, Vec2::new(24.0, 24.0))?;
+    app.insert_resource(UnitHaze::default());
+    let start = Vec3::new(20.0, 0.45, 24.0);
+    let unit = app
+        .world_mut()
+        .spawn((
+            make_test_battle_unit(9001, start, 0.0, 0.45),
+            Transform::from_translation(start),
+            Visibility::Inherited,
+        ))
+        .id();
+    let behind = |unit: Vec3| unit - Vec3::X * 0.6;
+    let shown = |app: &mut App| {
+        let world = app.world_mut();
+        let mut volumes = world.query_filtered::<&Visibility, With<client::SmogVolumeMarker>>();
+        *volumes.single(world) == Visibility::Inherited
+    };
+    let work = |app: &App| {
+        let uploads = app.world().resource::<client::smog::SmogGpuFrame>();
+        (
+            app.world().resource::<SmogStats>().step_count,
+            uploads.generation,
+        )
+    };
+    let density = |app: &App, at| {
+        let grid = app.world().resource::<SmogGrid3d>();
+        grid.sample_density_trilinear(at)
+    };
+
+    for _ in 0..10 {
+        app.update();
+    }
+    assert_eq!(work(&app), (0, 0), "off by default, and idle");
+    assert!(!shown(&mut app));
+
+    for (haze, source) in [(UnitHaze::Dust, 2.0), (UnitHaze::Coloured, 1.0)] {
+        app.insert_resource(haze);
+        let before = work(&app);
+        app.update();
+        assert!(shown(&mut app), "{haze:?} shows at once");
+        assert!(density(&app, behind(start)) > 0.02, "{haze:?}");
+        assert!(work(&app) > before);
+        let uniform = app.world().resource::<client::smog::SmogGpuFrame>().uniform;
+        assert_eq!(uniform.control_params.w, source, "{haze:?}");
+        assert_eq!(app.world().resource::<SmogStats>().active_bubbles, 1);
+    }
+
+    app.insert_resource(UnitHaze::Off);
+    let before = work(&app);
+    app.update();
+    app.update();
+    assert_eq!(work(&app), before, "off again, and idle");
+    assert!(!shown(&mut app));
+    let stats = *app.world().resource::<SmogStats>();
+    assert_eq!((stats.active_bubbles, stats.total_density), (0, 0.0));
+
+    let elsewhere = start + Vec3::new(8.0, 0.0, 5.0);
+    let mut moved = app.world_mut().entity_mut(unit);
+    moved.insert(Transform::from_translation(elsewhere));
+    app.insert_resource(UnitHaze::Dust);
+    app.update();
+    assert!(density(&app, behind(elsewhere)) > 0.02);
+    assert!(density(&app, behind(start)) < 1e-4, "the old trail is gone");
     Ok(())
 }
 

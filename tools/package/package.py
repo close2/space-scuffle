@@ -3,7 +3,8 @@
 Writes a folder and a zip archive of it, `space-scuffle-<version>-<commit>-<system>`, holding the release client,
 a file to start it with (`play`, `play.command` or `play.bat`), the assets the client reads and the licence texts.
 Only committed files of `assets/` are taken. The packed program must then name the same content identity as it
-does with the repository's assets, or no archive is written. Nothing is uploaded.
+does with the repository's assets, or no archive is written. Nothing is uploaded here; the workflow
+`client-platforms.yml` keeps the Windows and macOS archives it makes as downloads of its run.
 
 Usage: python3 tools/package/package.py [--out DIRECTORY]
 Needs what building the client needs, and Python 3.9 or later; standard library only.
@@ -24,6 +25,8 @@ NAME = "space-scuffle"
 GUIDE = "docs/guides/play-with-a-friend.md"
 # A fresh Windows opens a .txt file with a double-click, a .md file not always.
 GUIDE_COPY = "play-with-a-friend.txt"
+# Where GitHub keeps the packages that the workflow made.
+DOWNLOADS = "https://github.com/close2/space-scuffle/actions/workflows/client-platforms.yml"
 
 # What the client never opens. Everything else under assets/ is packed, so a new kind of file arrives by itself.
 DEVELOPMENT_ONLY = (
@@ -67,9 +70,19 @@ START = {
     "macos": (
         "play.command",
         '#!/bin/sh\n# Starts the game from any directory.\ncd "$(dirname "$0")" && exec ./space-scuffle --play "$@"\n',
-        "Open `play.command`. The game is not signed, so macOS refuses it the first time. Open Terminal, type\n"
-        "`xattr -dr com.apple.quarantine ` with a space at the end, drag this folder into the window, press Return\n"
-        "and open `play.command` again.\n",
+        """1. You need a Mac with an Apple chip (M1 or newer). An Intel Mac cannot run this package.
+2. Unpack the zip file with a double-click, if your browser has not done it already.
+3. The game is not signed, so macOS refuses to open what you downloaded. Open Terminal, type
+   `xattr -dr com.apple.quarantine ` with a space at the end, drag this folder into the window and press Return.
+   This takes away the mark "downloaded from the internet" from the files in this folder, and from no others.
+4. Double-click "play.command". A Terminal window opens beside the game; leave it open.
+5. If macOS asks whether space-scuffle may accept incoming connections or find devices on your network, allow it.
+
+Instead of step 3 you can try to open play.command, and after each refusal go to System Settings, "Privacy &
+Security", and press "Open Anyway". Since macOS 15 a right-click and "Open" no longer gets past the refusal.
+The automatic test starts this package on a Mac, but without that mark: nobody has tried these steps on a
+person's Mac.
+""",
     ),
     "windows": (
         "play.bat",
@@ -233,15 +246,27 @@ def write_licences(folder, root, libraries):
     shutil.copyfile(standard, licences / "rust-standard-library.html")
 
 
-def readme(title, note):
-    """The first text a player reads."""
-    return (
-        f"{title}\n\n{note}\nTo play against somebody on another computer, read {GUIDE_COPY}. Both need a "
-        "package of the same\nversion; their systems may differ.\n\nThe game is under the licence in LICENSE.txt. The "
-        "texts for the libraries in it are in licences/, that of the\nfont Barlow Semi Condensed is beside it in "
-        "assets/fonts/. Where the clips, pictures and models come from is told\nby the provenance.ron files beside "
-        "them.\n"
-    )
+def readme(title, commit, note):
+    """The first text a player reads; `commit` names the version."""
+    return f"""{title}
+
+{note}
+PLAYING WITH A FRIEND
+To play against somebody on another computer, read {GUIDE_COPY}. Both need the same version of the game;
+their systems may differ. This package is version {commit}: your friend's folder name must contain the same.
+
+GETTING THE GAME FOR WINDOWS OR FOR A MAC
+1. Sign in at github.com. A free account is enough; without one there is no download.
+2. Open {DOWNLOADS}
+3. Click the newest entry with a green check mark that has a list "Artifacts" at the bottom of its page.
+4. In that list, click the file with "windows" or "macos" in its name. It is large (about 860 MB).
+Friends take their files from the same entry: then both have the same version.
+
+LICENCES
+The game is under the licence in LICENSE.txt. The texts for the libraries in it are in licences/, that of the
+font Barlow Semi Condensed is beside it in assets/fonts/. Where the clips, pictures and models come from is told
+by the provenance.ron files beside them.
+"""
 
 
 def content_identity(program, assets=None):
@@ -312,7 +337,7 @@ def make_package(out):
     start, script, note = START[system]
     (folder / start).write_bytes(script.encode())
     (folder / start).chmod(0o755)
-    (folder / "README.txt").write_text(readme(title, note), encoding="utf-8")
+    (folder / "README.txt").write_text(readme(title, commit, note), encoding="utf-8")
     shutil.copyfile(root / GUIDE, folder / GUIDE_COPY)
     write_licences(folder, root, libraries)
 
