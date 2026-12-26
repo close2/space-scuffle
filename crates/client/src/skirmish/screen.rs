@@ -17,8 +17,8 @@
 //!
 //! # Invariants
 //! - Every name comes from the discovered content; nothing here names a faction, a level or a map.
-//! - The controls stand centred in the window. Their place depends on the window's size alone, so
-//!   no choice moves what is above the text it changes.
+//! - The sheet has one size and stands in the middle of the window, so no choice moves a control. It
+//!   gives way upwards only to a message that has no room below it.
 //! - Content that is not offered is listed with its reason, so an empty list explains itself.
 //! - [`SetupGeometry`] holds only rectangles drawn on the current frame.
 
@@ -28,10 +28,11 @@ use bevy_egui::{egui, EguiContexts};
 
 use super::content::{LevelChoice, SkirmishContent};
 use super::faces::FactionFaces;
+use super::map_pictures::MapPictures;
 use super::network::draw::{
-    draw_guest_fields, draw_host_fields, draw_panes, draw_sign, NetGeometry, PANE_HEIGHT,
+    draw_guest_fields, draw_host_fields, draw_panes, draw_sign, NetGeometry,
 };
-use super::network::view::{NetButton, Sign};
+use super::network::view::{find_map, NetButton, NetView, Sign};
 use super::network::{NetScreens, Pane};
 use super::{MenuQuestion, SetupPhase, SkirmishSetup};
 use crate::battle_hud::forms::{self, Forms, ScreenDress};
@@ -50,18 +51,20 @@ use crate::LabState;
 /// Widest the screen's sheet grows, in points: like every length here, of a 1280 × 720 window.
 const SHEET_WIDTH: f32 = 1130.0;
 
-/// Height of the sheet with the message below it, by which both are centred, in points.
-const CENTRED_HEIGHT: f32 = 670.0;
+/// Height of the sheet, in points. The wells take what the rows above and below them leave, so the
+/// buttons stay where they are whatever is shown.
+const SHEET_HEIGHT: f32 = 560.0;
 
-/// Height of the three wells, in points: all that is chosen, or the sign of a session, or the list of
-/// controls. It is fixed, so the buttons stay where they are whatever is shown.
-const ROOM_HEIGHT: f32 = 372.0;
+/// Room between the sheet and the messages below it, and between either and the window's edge, in
+/// points.
+const MESSAGE_GAP: f32 = 10.0;
+const WINDOW_GAP: f32 = 6.0;
 
 /// Height of a card of the player's own faction with two rows of them, in points.
-const OWN_CARD_HEIGHT: f32 = 157.0;
+const OWN_CARD_HEIGHT: f32 = 163.0;
 
 /// Height of a card of the opponent's, which leaves room for the strengths, in points.
-const OPPONENT_CARD_HEIGHT: f32 = 96.0;
+const OPPONENT_CARD_HEIGHT: f32 = 102.0;
 
 /// Cards side by side, and rows of them before their list scrolls.
 const CARD_COLUMNS: usize = 2;
@@ -75,14 +78,25 @@ const SETUP_CONTROLS: [f32; 2] = [16.0, 11.0];
 /// Height of one of several options, in points.
 const OPTION_HEIGHT: f32 = 30.0;
 
-/// Tallest the list of maps grows before it scrolls, in points.
-const MAPS_HEIGHT: f32 = 220.0;
+/// Tallest the list of maps grows before it scrolls, in points: the picture of the chosen one has the
+/// room below it.
+const MAPS_HEIGHT: f32 = 120.0;
+
+/// Largest share of its well's width the picture of the chosen map takes; its description has the
+/// rest.
+const PICTURE_SHARE: f32 = 0.64;
+
+/// Side of the picture of an offered map, in points.
+const OFFER_PICTURE: f32 = 300.0;
 
 /// Tallest the list of content problems grows before it scrolls, in points.
 const PROBLEMS_HEIGHT: f32 = 44.0;
 
 /// Size of the button that starts, hosts or joins, in points.
 const START_SIZE: egui::Vec2 = egui::Vec2::new(240.0, 46.0);
+
+/// Room between the wells and the buttons below them, in points.
+const FOOT_GAP: f32 = 8.0;
 
 /// Size of the other buttons below the wells, in points.
 const FOOT_SIZE: egui::Vec2 = egui::Vec2::new(110.0, 46.0);
@@ -101,6 +115,8 @@ const MENU_BUTTON: egui::Vec2 = egui::Vec2::new(260.0, 32.0);
 /// Tests aim real pointer events with these. All are empty while the screen is closed.
 #[derive(Resource, Debug, Default)]
 pub struct SetupGeometry {
+    /// The sheet everything but the messages is on.
+    pub sheet: Option<egui::Rect>,
     /// The player's faction rows, in content order.
     pub own: Vec<egui::Rect>,
     /// The opponent's faction rows, in content order.
@@ -111,6 +127,8 @@ pub struct SetupGeometry {
     pub level_description: Option<egui::Rect>,
     /// The map rows, in content order.
     pub maps: Vec<egui::Rect>,
+    /// Where the picture of the chosen or offered map is.
+    pub map_picture: Option<egui::Rect>,
     /// The list of content problems, if there are any.
     pub problems: Option<egui::Rect>,
     /// The reason the last start failed.
@@ -155,7 +173,11 @@ pub(super) fn skirmish_setup_screen(
     mut net: ResMut<'_, NetScreens>,
     mut net_geometry: ResMut<'_, NetGeometry>,
     mut exit: EventWriter<'_, AppExit>,
-    (dress, faces): (ScreenDress<'_>, Res<'_, FactionFaces>),
+    (dress, faces, mut pictures): (
+        ScreenDress<'_>,
+        Res<'_, FactionFaces>,
+        ResMut<'_, MapPictures>,
+    ),
     mut controls: Local<'_, ControlsShown>,
 ) {
     *net_geometry = NetGeometry::default();
@@ -176,6 +198,7 @@ pub(super) fn skirmish_setup_screen(
     let mut screen = Screen {
         forms,
         faces: &faces,
+        pictures: &mut pictures,
         setup: &mut setup,
         net: &mut net,
         geometry: &mut geometry,
@@ -186,18 +209,20 @@ pub(super) fn skirmish_setup_screen(
     let leave = panel.show(ctx, |ui| {
         let window = ui.max_rect();
         forms.backdrop(ui.painter(), window);
-        let top = (window.height() - forms.points(CENTRED_HEIGHT)) / 2.0;
         // A window too small for the content scrolls it.
         let scrolled = egui::ScrollArea::vertical()
             .id_salt("skirmish_setup")
             .auto_shrink(false)
             .show(ui, |ui| {
                 ui.vertical_centered(|ui| {
-                    ui.add_space(top.max(forms.points(6.0)));
                     let width = forms.points(SHEET_WIDTH).min(window.width() - 12.0);
                     ui.set_max_width(width);
+                    let free = window.height() - forms.points(SHEET_HEIGHT);
+                    let below = screen.measure_messages(ui) + forms.points(WINDOW_GAP);
+                    let top = (free / 2.0).min(free - below);
+                    ui.add_space(top.max(forms.points(WINDOW_GAP)).round());
                     let sheet = forms.sheet(ui, look::RIM, |ui| screen.draw(ui));
-                    ui.add_space(forms.points(10.0));
+                    screen.geometry.sheet = Some(sheet.response.rect);
                     forms.dress(ui);
                     screen.draw_messages(ui);
                     sheet.inner
@@ -215,6 +240,7 @@ pub(super) fn skirmish_setup_screen(
 struct Screen<'a> {
     forms: Forms<'a>,
     faces: &'a FactionFaces,
+    pictures: &'a mut MapPictures,
     setup: &'a mut SkirmishSetup,
     net: &'a mut NetScreens,
     geometry: &'a mut SetupGeometry,
@@ -226,16 +252,13 @@ impl Screen<'_> {
     /// Draws the sheet, and returns whether `Exit` was pressed.
     fn draw(&mut self, ui: &mut egui::Ui) -> bool {
         let forms = self.forms;
+        let bottom = ui.cursor().top() + forms.sheet_room(SHEET_HEIGHT);
         ui.label(forms.strong("Space Scuffle — Skirmish", forms::TITLE_SIZE, look::BRIGHT));
         ui.add_space(forms.points(4.0));
         let sign = self.net.lobby_sign(&self.setup.content);
         self.controls
             .follow(sign.as_ref().map_or("", |sign| &sign.title));
-        let mut room = egui::vec2(ui.available_width(), forms.points(ROOM_HEIGHT));
-        if sign.is_some() {
-            // The row of panes is not there, and nothing below moves.
-            room.y += forms.points(PANE_HEIGHT) + ui.spacing().item_spacing.y;
-        } else {
+        if sign.is_none() {
             let pane = self.net.pane;
             draw_panes(ui, &forms, &mut self.net.pane, self.net_geometry);
             if self.net.pane != pane {
@@ -244,6 +267,10 @@ impl Screen<'_> {
                 self.controls.shown = false;
             }
         }
+        let foot =
+            forms.points(START_SIZE.y) + forms.points(FOOT_GAP) + ui.spacing().item_spacing.y;
+        let height = bottom - foot - ui.cursor().top();
+        let room = egui::vec2(ui.available_width(), height);
         if self.controls.shown {
             self.geometry.control_list = Some(forms.well(ui, room, "Controls", |ui| {
                 ui.add_space(forms.points(6.0));
@@ -255,8 +282,34 @@ impl Screen<'_> {
         } else {
             self.draw_choices(ui, room);
         }
-        ui.add_space(forms.points(8.0));
+        ui.add_space(forms.points(FOOT_GAP));
         self.draw_buttons(ui)
+    }
+
+    /// Draws the map a guest is offered at the left of `ui`, and returns the room beside it. Without
+    /// an offer, or if the map would have no picture, that is all of `ui`.
+    fn draw_offered_map(&mut self, ui: &mut egui::Ui) -> egui::Rect {
+        let forms = self.forms;
+        let room = ui.available_rect_before_wrap();
+        let NetView::Agreed {
+            setup,
+            map_differs: false,
+        } = self.net.view()
+        else {
+            return room;
+        };
+        // The pictures are drawn with the textures prepared for the map picked here.
+        let theme = self.setup.chosen_theme();
+        let map = find_map(setup, &self.setup.content);
+        let Some(map) = map.filter(|map| theme == Some(map.theme.as_str())) else {
+            return room;
+        };
+        let side = forms.points(OFFER_PICTURE).min(room.height());
+        let corner = egui::pos2(room.left(), room.center().y - side / 2.0);
+        let place = egui::Rect::from_min_size(corner, egui::Vec2::splat(side));
+        let face = self.pictures.ask(map, forms::pixels(ui, side));
+        self.geometry.map_picture = Some(forms.plan(ui, place, face));
+        room.with_min_x(place.right() + forms.points(12.0))
     }
 
     /// Draws the sign of a session that is being arranged, in the middle of a well of `size`.
@@ -264,15 +317,16 @@ impl Screen<'_> {
         let (forms, faces) = (self.forms, self.faces);
         let pressed = forms.well(ui, size, "", |ui| {
             // Measured unseen first, so that it stands where it stays on the frame it appears.
-            let room = ui.available_rect_before_wrap();
+            let room = self.draw_offered_map(ui);
             let unseen = egui::UiBuilder::new().id_salt("measure").max_rect(room);
             let mut measure = ui.new_child(unseen.invisible());
             let lines = (sign, forms::HEAD_SIZE);
             let mut nowhere = NetGeometry::default();
             draw_sign(&mut measure, &forms, lines, faces, false, &mut nowhere);
             let top = (room.height() - measure.min_rect().height()) / 2.0;
-            ui.add_space(top.max(0.0));
-            draw_sign(ui, &forms, lines, faces, true, self.net_geometry)
+            let place = room.with_min_y(room.top() + top.max(0.0));
+            let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(place));
+            draw_sign(&mut ui, &forms, lines, faces, true, self.net_geometry)
         });
         match pressed {
             Some(NetButton::Accept) => self.net.accept(),
@@ -338,7 +392,7 @@ impl Screen<'_> {
     /// host of a match picks for both.
     fn draw_choices(&mut self, ui: &mut egui::Ui, room: egui::Vec2) {
         let (forms, faces) = (self.forms, self.faces);
-        let geometry = &mut *self.geometry;
+        let (geometry, pictures) = (&mut *self.geometry, &mut *self.pictures);
         let SkirmishSetup {
             content, choices, ..
         } = &mut *self.setup;
@@ -370,15 +424,30 @@ impl Screen<'_> {
                 if pane == Pane::Join {
                     ui.label("The host picks the map. You see it before you accept the match.");
                 } else {
-                    draw_maps(ui, &forms, content, &mut choices.map, &mut geometry.maps);
+                    draw_maps(ui, &forms, content, &mut choices.map, (pictures, geometry));
                 }
             });
         });
     }
 
-    /// Draws why the last start failed and what is wrong with the content that is not offered.
+    /// The height [`Self::draw_messages`] is about to take in `ui`.
+    fn measure_messages(&mut self, ui: &mut egui::Ui) -> f32 {
+        let room = ui.available_rect_before_wrap();
+        let unseen = egui::UiBuilder::new().id_salt("measure").max_rect(room);
+        let layout = egui::Layout::top_down(egui::Align::Center);
+        let mut measure = ui.new_child(unseen.layout(layout).invisible());
+        self.forms.dress(&mut measure);
+        self.draw_messages(&mut measure);
+        measure.min_rect().height()
+    }
+
+    /// Draws why the last start failed and what is wrong with the content that is not offered, if
+    /// there is anything to say.
     fn draw_messages(&mut self, ui: &mut egui::Ui) {
         let forms = self.forms;
+        if self.setup.failure.is_some() || !self.setup.content.problems.is_empty() {
+            ui.add_space(forms.points(MESSAGE_GAP));
+        }
         if let Some(failure) = &self.setup.failure {
             let line = forms.strip(ui, failure, look::REFUSAL);
             self.geometry.failure = visible(&line, ui.clip_rect());
@@ -387,9 +456,12 @@ impl Screen<'_> {
             return;
         }
         ui.label(forms.strong("Not offered:", forms::LINE_SIZE, look::TEXT));
+        let height = forms.points(PROBLEMS_HEIGHT);
         let list = egui::ScrollArea::vertical()
             .id_salt("content_problems")
-            .max_height(forms.points(PROBLEMS_HEIGHT))
+            .max_height(height)
+            // egui gives a list that scrolls 64 points otherwise.
+            .min_scrolled_height(height)
             .show(ui, |ui| {
                 for problem in &self.setup.content.problems {
                     ui.label(forms.words(problem, forms::LINE_SIZE, look::REFUSAL));
@@ -491,20 +563,21 @@ fn draw_factions(
     });
 }
 
-/// Draws one button per map, with the chosen one's size and description below the list.
+/// Draws one button per map, and below the list the chosen one's picture beside its size and
+/// description.
 fn draw_maps(
     ui: &mut egui::Ui,
     forms: &Forms<'_>,
     content: &SkirmishContent,
     chosen: &mut Option<std::path::PathBuf>,
-    rows: &mut Vec<egui::Rect>,
+    (pictures, geometry): (&mut MapPictures, &mut SetupGeometry),
 ) {
     let height = forms.points(MAPS_HEIGHT);
     draw_list(ui, ("maps", height), content.maps.is_empty(), |ui| {
         for map in &content.maps {
             let size = egui::vec2(ui.available_width() / forms.scale(), OPTION_HEIGHT);
             let row = forms.option(ui, &map.title, size, chosen.as_ref() == Some(&map.path));
-            rows.extend(visible(&row, ui.clip_rect()));
+            geometry.maps.extend(visible(&row, ui.clip_rect()));
             if row.clicked() {
                 *chosen = Some(map.path.clone());
             }
@@ -514,12 +587,20 @@ fn draw_maps(
         .maps
         .iter()
         .find(|map| Some(&map.path) == chosen.as_ref());
-    if let Some(map) = shown {
-        ui.add_space(forms.points(6.0));
-        let size = format!("{} × {} cells", map.size.0, map.size.1);
-        ui.label(forms.strong(size, forms::LINE_SIZE, look::BRIGHT));
-        ui.label(&map.description);
-    }
+    let Some(map) = shown else {
+        return;
+    };
+    ui.add_space(forms.points(4.0));
+    let room = ui.available_rect_before_wrap();
+    let side = room.height().min(room.width() * PICTURE_SHARE);
+    let place = egui::Rect::from_min_size(room.min, egui::Vec2::splat(side));
+    let face = pictures.ask(map, forms::pixels(ui, side));
+    geometry.map_picture = Some(forms.plan(ui, place, face));
+    let beside = room.with_min_x(place.right() + forms.points(10.0));
+    let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(beside));
+    let size = format!("{} × {} cells", map.size.0, map.size.1);
+    ui.label(forms.strong(size, forms::LINE_SIZE, look::BRIGHT));
+    ui.label(&map.description);
 }
 
 /// A list named `id` that says so when it is empty, and scrolls once it is taller than `height` egui points.

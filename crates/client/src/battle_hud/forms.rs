@@ -192,6 +192,12 @@ impl<'a> Forms<'a> {
         shown
     }
 
+    /// The height left for the content of a sheet that is `height` points high.
+    #[must_use]
+    pub fn sheet_room(&self, height: f32) -> f32 {
+        self.points(height) - 2.0 * self.points(SHEET_MARGIN)
+    }
+
     /// `content` in a sunken well of `size`, below `title` unless that is empty. The content may use
     /// the whole well but not make it larger.
     pub fn well<R>(
@@ -391,11 +397,38 @@ impl<'a> Forms<'a> {
         );
     }
 
+    /// The plan of a map in the middle of `place`, in its own proportions, on black: an empty frame
+    /// while there is no `picture`. Returns where the frame is, on whole pixels, so that a picture of
+    /// that many [`pixels`] is sharp.
+    #[must_use]
+    pub fn plan(&self, ui: &egui::Ui, place: Rect, picture: Option<Face>) -> Rect {
+        let density = ui.ctx().pixels_per_point();
+        let whole = |at: egui::Pos2| (at * density).round() / density;
+        let place = Rect::from_min_max(whole(place.min), whole(place.max));
+        ui.painter().rect_filled(place, 0.0, Color32::BLACK);
+        if let Some(Face { picture, size }) = picture {
+            let size = size.max(Vec2::splat(1.0));
+            let size = size * (place.width() / size.x).min(place.height() / size.y);
+            let corner = whole(place.center() - size / 2.0);
+            let map = Rect::from_min_size(corner, size);
+            look::picture(ui.painter(), map, picture, Color32::WHITE);
+        }
+        let edge = Stroke::new(1.0_f32, look::EDGE_LIT);
+        look::outline(ui.painter(), place, 0.0, edge);
+        place
+    }
+
     /// A bar of `size` that is `share` full.
     pub fn bar(&self, ui: &mut egui::Ui, size: Vec2, share: f32) {
         let (_, rect) = ui.allocate_space(size * self.scale);
         look::bar(ui.painter(), rect, share, look::PROGRESS);
     }
+}
+
+/// The physical pixels along `points` egui points of `ui`.
+#[must_use]
+pub fn pixels(ui: &egui::Ui, points: f32) -> u32 {
+    crate::minimap::physical_side(points, ui.ctx().pixels_per_point())
 }
 
 /// `galley`, laid out centred, in the middle of `rect`.

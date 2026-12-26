@@ -781,7 +781,8 @@ fn the_setup_screen_fits_a_small_window_and_folds_its_controls_away() {
     let mut window = harness.app.world_mut().get_mut::<Window>(window).unwrap();
     window.resolution.set(1280.0, 720.0);
     let mut setup_state = harness.app.world_mut().resource_mut::<SkirmishSetup>();
-    setup_state.failure = Some("A long reason with an address in it. ".repeat(9));
+    setup_state.failure = Some("A long reason with an address in it. ".repeat(7));
+    setup_state.content.problems = vec!["a map: why it is not offered".into(); 2];
     let halls: Vec<_> = setup(&harness)
         .content
         .factions
@@ -804,7 +805,15 @@ fn the_setup_screen_fits_a_small_window_and_folds_its_controls_away() {
 
     let drawn = controls(&harness);
     let places = [&drawn.own, &drawn.opponent, &drawn.levels, &drawn.maps];
-    let single = [drawn.start, drawn.exit, drawn.controls, drawn.failure];
+    let single = [
+        drawn.start,
+        drawn.exit,
+        drawn.controls,
+        drawn.failure,
+        drawn.problems,
+        drawn.map_picture,
+        drawn.sheet,
+    ];
     let all: Vec<_> = places.into_iter().flatten().copied().collect();
     let all = all
         .into_iter()
@@ -831,6 +840,40 @@ fn the_setup_screen_fits_a_small_window_and_folds_its_controls_away() {
     harness.step(1);
     assert!(controls(&harness).control_list.is_none());
     assert_eq!(controls(&harness).own.len(), halls.len());
+}
+
+/// Whatever the window's proportions, the sheet is in the middle of it and wholly inside, and the
+/// chosen map has a picture's room on it.
+#[test]
+fn the_setup_screen_stands_in_the_middle_of_any_window() {
+    let mut harness = Harness::boot_setup(&assets());
+    let window = harness.window();
+    for (width, height) in [
+        (1280.0, 720.0),
+        (1920.0, 1080.0),
+        (1024.0, 768.0),
+        (3840.0, 1080.0),
+    ] {
+        let mut window = harness.app.world_mut().get_mut::<Window>(window).unwrap();
+        window.resolution.set(width, height);
+        harness.step(4);
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, height));
+        let drawn = controls(&harness);
+        let sheet = drawn.sheet.expect("the sheet");
+        assert!(screen.contains_rect(sheet), "{sheet:?} in {screen:?}");
+        let off = sheet.center() - screen.center();
+        assert!(
+            off.x.abs() <= 1.5 && off.y.abs() <= 1.5,
+            "{off:?} in {screen:?}"
+        );
+        let picture = drawn.map_picture.expect("the map's picture");
+        assert!(sheet.contains_rect(picture) && picture.width() > 150.0);
+        let start = drawn.start.expect("the start button");
+        assert!(
+            picture.bottom() < start.top(),
+            "{picture:?} above {start:?}"
+        );
+    }
 }
 
 /// The menu and its question fit between the panels of a small window, with nothing cut off

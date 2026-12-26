@@ -17,6 +17,9 @@
 //!   pass wrote. It records one render pass into the minimap image: the full-screen terrain
 //!   triangle, then one instanced draw of the marks followed by the frustum's four edges.
 //!
+//! - **Pictures.** A [`MinimapPicture`](super::picture::MinimapPicture) is drawn by the same code
+//!   from a frame of its own, with GPU resources of its own, while it holds one.
+//!
 //! # Failure
 //! A pipeline that fails to compile is an error, never a reason to draw something else (charter
 //! §1.2, plan stop rule 6): [`report_minimap_pipelines`] logs it and marks
@@ -58,6 +61,7 @@ use bevy::render::texture::GpuImage;
 use bevy::render::{Extract, ExtractSchedule, Render, RenderApp, RenderSet};
 
 use super::layout::MinimapLayout;
+use super::picture::MinimapPicture;
 use super::style::{MinimapStyle, MinimapStyleStatus};
 use super::{MinimapFrame, MinimapMark, MINIMAP_FORMAT};
 use crate::creep::look::CreepLooks;
@@ -123,6 +127,7 @@ struct RenderCounters {
     bind_groups: AtomicU64,
     tint_buffers: AtomicU64,
     drawn_marks: AtomicU64,
+    drawn_cells: AtomicU64,
 }
 
 impl MinimapRenderEvidence {
@@ -157,20 +162,36 @@ impl MinimapRenderEvidence {
     pub fn drawn_marks(&self) -> u64 {
         self.0.drawn_marks.load(Ordering::Relaxed)
     }
+
+    /// Generation of the cells drawn by the latest pass; 0 before the first.
+    #[must_use]
+    pub fn drawn_cells(&self) -> u64 {
+        self.0.drawn_cells.load(Ordering::Relaxed)
+    }
 }
+
+/// The evidence of the pictures' passes, in the render world.
+#[derive(Resource)]
+pub struct PictureEvidence(MinimapRenderEvidence);
 
 /// Installs the evidence in the main world, and extraction and preparation in the render world
 /// when one exists (a renderer-less test app has none).
 pub(super) fn build_render(app: &mut App) {
     let evidence = MinimapRenderEvidence::default();
     app.insert_resource(evidence.clone());
+    let picture = MinimapPicture::default();
+    let picture_evidence = PictureEvidence(picture.evidence().clone());
+    app.insert_resource(picture);
     let Some(render) = app.get_sub_app_mut(RenderApp) else {
         return;
     };
     render
         .insert_resource(evidence)
+        .insert_resource(picture_evidence)
         .init_resource::<ExtractedMinimap>()
+        .init_resource::<ExtractedPicture>()
         .init_resource::<MinimapGpu>()
+        .init_resource::<PictureGpu>()
         .add_systems(ExtractSchedule, extract_minimap)
         .add_systems(
             Render,
@@ -217,7 +238,11 @@ pub struct ExtractedMinimap {
     creep_tints_generation: u64,
 }
 
-/// Mirrors the frame, copying a vector only when its generation moved.
+/// [`MinimapPicture`]'s frame as the render world last saw it.
+#[derive(Resource, Debug, Default)]
+pub struct ExtractedPicture(ExtractedMinimap);
+
+/// Mirrors the battle's frame and the picture's, copying a vector only when its generation moved.
 #[expect(
     clippy::needless_pass_by_value,
     reason = "Bevy passes system parameters by value"
@@ -226,10 +251,24 @@ pub fn extract_minimap(
     frame: Extract<'_, '_, Option<Res<'_, MinimapFrame>>>,
     style: Extract<'_, '_, Option<Res<'_, MinimapStyle>>>,
     looks: Extract<'_, '_, Option<Res<'_, CreepLooks>>>,
+    picture: Extract<'_, '_, Option<Res<'_, MinimapPicture>>>,
     mut extracted: ResMut<'_, ExtractedMinimap>,
+    mut extracted_picture: ResMut<'_, ExtractedPicture>,
 ) {
-    let extracted = extracted.as_mut();
-    if let Some(looks) = looks.as_deref() {
+    let (style, looks) = (style.as_deref(), looks.as_deref());
+    mirror(frame.as_deref(), style, looks, &mut extracted);
+    let picture = picture.as_deref().and_then(MinimapPicture::frame);
+    mirror(picture, style, looks, &mut extracted_picture.0);
+}
+
+/// Brings `extracted` up to `frame`; without a frame nothing is drawn.
+fn mirror(
+    frame: Option<&MinimapFrame>,
+    style: Option<&MinimapStyle>,
+    looks: Option<&CreepLooks>,
+    extracted: &mut ExtractedMinimap,
+) {
+    if let Some(looks) = looks {
         if !looks
             .minimap_tints()
             .eq(extracted.creep_tints.iter().copied())
@@ -239,7 +278,7 @@ pub fn extract_minimap(
             extracted.creep_tints_generation += 1;
         }
     }
-    let Some(frame) = frame.as_deref() else {
+    let Some(frame) = frame else {
         extracted.image = None;
         return;
     };
@@ -264,7 +303,7 @@ pub fn extract_minimap(
         extracted.marks.clone_from(&frame.marks);
         extracted.marks_generation = frame.marks_generation;
     }
-    match (style.as_deref(), extracted.style.as_mut()) {
+    match (style, extracted.style.as_mut()) {
         (Some(style), Some(held)) if held != style => held.clone_from(style),
         (Some(style), None) => extracted.style = Some(style.clone()),
         (None, _) => extracted.style = None,
@@ -422,6 +461,10 @@ pub struct MinimapGpu {
     target: Option<TextureView>,
 }
 
+/// The retained GPU resources of the pictures.
+#[derive(Resource, Default)]
+pub struct PictureGpu(MinimapGpu);
+
 /// The identities of what the bind group names, to rebuild it only when one changes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct BoundResources {
@@ -434,7 +477,7 @@ struct BoundResources {
     creep_tints: bevy::render::render_resource::BufferId,
 }
 
-/// Writes the uniform, uploads what changed and keeps the bind group current.
+/// Brings the GPU resources of the battle's minimap and of the picture up to date.
 #[expect(
     clippy::needless_pass_by_value,
     reason = "Bevy passes system parameters by value"
@@ -444,15 +487,36 @@ pub fn prepare_minimap_gpu(
     queue: Res<'_, RenderQueue>,
     images: Res<'_, RenderAssets<GpuImage>>,
     pipeline: Option<Res<'_, MinimapPipeline>>,
-    extracted: Res<'_, ExtractedMinimap>,
-    evidence: Res<'_, MinimapRenderEvidence>,
-    mut gpu: ResMut<'_, MinimapGpu>,
+    (extracted, evidence): (Res<'_, ExtractedMinimap>, Res<'_, MinimapRenderEvidence>),
+    (picture, picture_evidence): (Res<'_, ExtractedPicture>, Res<'_, PictureEvidence>),
+    (mut gpu, mut picture_gpu): (ResMut<'_, MinimapGpu>, ResMut<'_, PictureGpu>),
 ) {
-    let gpu = gpu.as_mut();
+    let Some(pipeline) = pipeline else {
+        return;
+    };
+    for (extracted, evidence, gpu) in [
+        (&*extracted, &*evidence, &mut *gpu),
+        (&picture.0, &picture_evidence.0, &mut picture_gpu.0),
+    ] {
+        let context = (&*device, &*queue, &*images, &*pipeline);
+        prepare_one(context, extracted, &evidence.0, gpu);
+    }
+}
+
+/// Writes the uniform, uploads what changed and keeps the bind group current.
+fn prepare_one(
+    (device, queue, images, pipeline): (
+        &RenderDevice,
+        &RenderQueue,
+        &RenderAssets<GpuImage>,
+        &MinimapPipeline,
+    ),
+    extracted: &ExtractedMinimap,
+    counters: &RenderCounters,
+    gpu: &mut MinimapGpu,
+) {
     gpu.target = None;
-    let (Some(pipeline), Some(layout), Some(style)) =
-        (pipeline, extracted.layout, extracted.style.as_ref())
-    else {
+    let (Some(layout), Some(style)) = (extracted.layout, extracted.style.as_ref()) else {
         return;
     };
     let lookup = |id: Option<AssetId<Image>>| id.and_then(|id| images.get(id));
@@ -464,12 +528,11 @@ pub fn prepare_minimap_gpu(
     ) else {
         return;
     };
-    let counters = &evidence.0;
-    upload_cells(&device, &queue, gpu, counters, &extracted);
-    upload_fog(&device, &queue, gpu, counters, &extracted);
-    upload_marks(&device, &queue, gpu, counters, &extracted);
-    upload_creep_tints(&device, &queue, gpu, counters, &extracted);
-    write_uniform(&device, &queue, gpu, counters, &extracted, layout, style);
+    upload_cells(device, queue, gpu, counters, extracted);
+    upload_fog(device, queue, gpu, counters, extracted);
+    upload_marks(device, queue, gpu, counters, extracted);
+    upload_creep_tints(device, queue, gpu, counters, extracted);
+    write_uniform(device, queue, gpu, counters, extracted, layout, style);
     let (Some(uniform), Some((_, cells, _)), Some((_, fog, _)), Some(marks), Some((tints, _))) = (
         &gpu.uniform,
         &gpu.cells,
@@ -757,7 +820,8 @@ fn upload_creep_tints(
 #[derive(Debug, Hash, PartialEq, Eq, Clone, RenderLabel)]
 pub struct MinimapLabel;
 
-/// Records the minimap pass: terrain, then marks, into the minimap image.
+/// Records the minimap's pass, and the picture's while there is one: terrain, then marks, each into
+/// its own image.
 #[derive(Default)]
 pub struct MinimapNode;
 
@@ -768,52 +832,71 @@ impl Node for MinimapNode {
         render_context: &mut RenderContext<'w>,
         world: &'w World,
     ) -> Result<(), NodeRunError> {
-        let (Some(gpu), Some(pipeline), Some(evidence)) = (
-            world.get_resource::<MinimapGpu>(),
-            world.get_resource::<MinimapPipeline>(),
-            world.get_resource::<MinimapRenderEvidence>(),
-        ) else {
-            return Ok(());
-        };
-        let cache = world.resource::<PipelineCache>();
-        let (Some(target), Some(group), Some(terrain), Some(marks)) = (
-            &gpu.target,
-            &gpu.bind_group,
-            cache.get_render_pipeline(pipeline.terrain),
-            cache.get_render_pipeline(pipeline.marks),
-        ) else {
-            return Ok(());
-        };
-        let diagnostics = render_context.diagnostic_recorder();
-        let mut pass = render_context.begin_tracked_render_pass(RenderPassDescriptor {
-            label: Some("minimap"),
-            color_attachments: &[Some(RenderPassColorAttachment {
-                view: target,
-                resolve_target: None,
-                ops: Operations {
-                    load: LoadOp::Clear(LinearRgba::BLACK.into()),
-                    store: StoreOp::Store,
-                },
-            })],
-            depth_stencil_attachment: None,
-            timestamp_writes: None,
-            occlusion_query_set: None,
-        });
-        let span = diagnostics.pass_span(&mut pass, "minimap");
-        pass.set_bind_group(0, group, &[]);
-        pass.set_render_pipeline(terrain);
-        pass.draw(0..3, 0..1);
-        let instances = gpu.mark_count + if gpu.frustum_on { FRUSTUM_EDGES } else { 0 };
-        if instances > 0 {
-            pass.set_render_pipeline(marks);
-            pass.draw(0..6, 0..instances);
+        let battle = world
+            .get_resource::<MinimapGpu>()
+            .zip(world.get_resource::<MinimapRenderEvidence>());
+        let picture = world
+            .get_resource::<PictureGpu>()
+            .zip(world.get_resource::<PictureEvidence>())
+            .map(|(gpu, evidence)| (&gpu.0, &evidence.0));
+        let passes = [("minimap", battle), ("minimap_picture", picture)];
+        for (label, pass) in passes {
+            if let Some((gpu, evidence)) = pass {
+                record(label, gpu, &evidence.0, render_context, world);
+            }
         }
-        span.end(&mut pass);
-        evidence.0.frames.fetch_add(1, Ordering::Relaxed);
-        evidence
-            .0
-            .drawn_marks
-            .store(u64::from(gpu.mark_count), Ordering::Relaxed);
         Ok(())
     }
+}
+
+/// Records the pass `label` of `gpu`, if everything it needs is ready.
+fn record<'w>(
+    label: &'static str,
+    gpu: &'w MinimapGpu,
+    counters: &RenderCounters,
+    render_context: &mut RenderContext<'w>,
+    world: &'w World,
+) {
+    let Some(pipeline) = world.get_resource::<MinimapPipeline>() else {
+        return;
+    };
+    let cache = world.resource::<PipelineCache>();
+    let (Some(target), Some(group), Some(terrain), Some(marks)) = (
+        &gpu.target,
+        &gpu.bind_group,
+        cache.get_render_pipeline(pipeline.terrain),
+        cache.get_render_pipeline(pipeline.marks),
+    ) else {
+        return;
+    };
+    let diagnostics = render_context.diagnostic_recorder();
+    let mut pass = render_context.begin_tracked_render_pass(RenderPassDescriptor {
+        label: Some(label),
+        color_attachments: &[Some(RenderPassColorAttachment {
+            view: target,
+            resolve_target: None,
+            ops: Operations {
+                load: LoadOp::Clear(LinearRgba::BLACK.into()),
+                store: StoreOp::Store,
+            },
+        })],
+        depth_stencil_attachment: None,
+        timestamp_writes: None,
+        occlusion_query_set: None,
+    });
+    let span = diagnostics.pass_span(&mut pass, label);
+    pass.set_bind_group(0, group, &[]);
+    pass.set_render_pipeline(terrain);
+    pass.draw(0..3, 0..1);
+    let instances = gpu.mark_count + if gpu.frustum_on { FRUSTUM_EDGES } else { 0 };
+    if instances > 0 {
+        pass.set_render_pipeline(marks);
+        pass.draw(0..6, 0..instances);
+    }
+    span.end(&mut pass);
+    counters.frames.fetch_add(1, Ordering::Relaxed);
+    let drawn = u64::from(gpu.mark_count);
+    counters.drawn_marks.store(drawn, Ordering::Relaxed);
+    let cells = gpu.cells_uploaded;
+    counters.drawn_cells.store(cells, Ordering::Relaxed);
 }

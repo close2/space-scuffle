@@ -174,9 +174,7 @@ fn push_map_objects(
                 present.get(index as usize).copied().unwrap_or(false)
             });
             if present {
-                let half = node.placed.map_or(object.size * 0.5, |placed| {
-                    f32::from(placed.footprint.width.max(placed.footprint.height)) * 0.5
-                });
+                let half = node_half(node).unwrap_or(object.size * 0.5);
                 out.push(square(sources, position, half, style.resource.linear));
                 subjects.push(MarkSubject::Node(index));
             }
@@ -190,6 +188,12 @@ fn push_map_objects(
             subjects.push(MarkSubject::Other);
         }
     }
+}
+
+/// Half the larger side of the ground `node` stands on, in world units, once it is placed.
+pub(super) fn node_half(node: &ResourceNode) -> Option<f32> {
+    let footprint = node.placed?.footprint;
+    Some(f32::from(footprint.width.max(footprint.height)) * 0.5)
 }
 
 /// Pushes the listed structures (`structures` true) or units.
@@ -454,12 +458,22 @@ fn color_of(sources: &MarkSources<'_>, bubble: &BubbleRenderInstance) -> Option<
     }
 }
 
+/// [`map_square`] in the layout and style of `sources`.
+fn square(sources: &MarkSources<'_>, world: [f32; 2], half: f32, color: [f32; 4]) -> MinimapMark {
+    map_square(sources.layout, sources.style, world, half, color)
+}
+
 /// A bordered square centred on map point `world` (world units), `half` world units each way,
 /// at least half the minimum dot size.
-fn square(sources: &MarkSources<'_>, world: [f32; 2], half: f32, color: [f32; 4]) -> MinimapMark {
-    let style = sources.style;
-    let pixel = sources.layout.to_minimap(Vec2::from_array(world));
-    let half_px = sources.layout.pixels(half).max(style.min_dot_px * 0.5);
+pub(super) fn map_square(
+    layout: MinimapLayout,
+    style: &MinimapStyle,
+    world: [f32; 2],
+    half: f32,
+    color: [f32; 4],
+) -> MinimapMark {
+    let pixel = layout.to_minimap(Vec2::from_array(world));
+    let half_px = layout.pixels(half).max(style.min_dot_px * 0.5);
     MinimapMark {
         a: [pixel.x.floor() + 0.5, pixel.y.floor() + 0.5],
         b: [half_px, half_px],

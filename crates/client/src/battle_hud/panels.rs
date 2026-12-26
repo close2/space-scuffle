@@ -35,8 +35,8 @@ use super::card_panel::{
     WIDE_FOOT_SIZE,
 };
 use super::feed::{BattleFeed, FeedTone};
-use super::forms::Forms;
-use super::look::{self, HudArt, HudFontFiles, HudFonts};
+use super::forms::{self, Forms};
+use super::look::{self, HudArt, HudFontFiles, HudFonts, Weight};
 use super::model::{HudModel, RESOURCE_SEPARATOR};
 use super::placement::PlacementPreview;
 use super::queue::QueuePanel;
@@ -75,6 +75,9 @@ const SPEED_LABELS: [&str; 4] = ["1×", "2×", "3×", "4×"];
 
 /// Height at which failure text starts to scroll, in egui points.
 const FAILURE_MAX_HEIGHT: f32 = 96.0;
+
+/// Size of the failure banner's buttons, in egui points.
+const FAILURE_BUTTON: egui::Vec2 = egui::Vec2::new(200.0, 32.0);
 
 /// Widest a feed line grows before wrapping, in egui points.
 const FEED_WIDTH: f32 = 420.0;
@@ -278,9 +281,9 @@ pub fn battle_hud_system(
     // A new world can recover a simulation failure. A missing or invalid media bundle cannot be
     // repaired by resetting simulation state, nor can one side of a network match start over.
     let resettable = lab.battle_failure.is_some() && !media_failed && !net.is_on();
-    let in_match = !setup.covers_window();
+    let offers = (resettable, !setup.covers_window());
     let recovery =
-        failure.and_then(|message| draw_failure(ctx, message, resettable, in_match, &mut geometry));
+        failure.and_then(|message| draw_failure(ctx, &art, message, offers, &mut geometry));
     match recovery {
         Some(Recovery::Reset) => lab.battle_reset_requested = true,
         Some(Recovery::Setup) => setup.request_open(),
@@ -400,35 +403,46 @@ enum Recovery {
 /// back to the setup screen.
 fn draw_failure(
     ctx: &egui::Context,
+    art: &HudArt<'_>,
     message: &str,
-    resettable: bool,
-    in_match: bool,
+    (resettable, in_match): (bool, bool),
     geometry: &mut HudGeometry,
 ) -> Option<Recovery> {
+    let forms = Forms::over_a_match(*art);
     let mut recovery = None;
     let panel = egui::TopBottomPanel::top("battle_failure")
         .resizable(false)
+        .show_separator_line(false)
+        .frame(egui::Frame::NONE)
         .show(ctx, |ui| {
-            egui::ScrollArea::vertical()
-                .id_salt("battle_failure_text")
-                .max_height(FAILURE_MAX_HEIGHT)
-                .show(ui, |ui| {
-                    ui.colored_label(egui::Color32::LIGHT_RED, message);
+            forms.sheet(ui, look::REFUSAL, |ui| {
+                ui.set_width(ui.available_width());
+                egui::ScrollArea::vertical()
+                    .id_salt("battle_failure_text")
+                    .max_height(FAILURE_MAX_HEIGHT)
+                    .show(ui, |ui| {
+                        ui.label(forms.words(message, forms::LINE_SIZE, look::REFUSAL));
+                    });
+                ui.horizontal(|ui| {
+                    if resettable {
+                        let size = FAILURE_BUTTON;
+                        let words = "Reset failed battle";
+                        let button = forms.button(ui, words, size, Weight::Main, true);
+                        geometry.reset = visible(&button, ui.clip_rect());
+                        if button.clicked() {
+                            recovery = Some(Recovery::Reset);
+                        }
+                    }
+                    if in_match {
+                        let size = FAILURE_BUTTON;
+                        let setup = forms.button(ui, "Match setup", size, Weight::Plain, true);
+                        geometry.failure_setup = visible(&setup, ui.clip_rect());
+                        if setup.clicked() {
+                            recovery = Some(Recovery::Setup);
+                        }
+                    }
                 });
-            if resettable {
-                let button = ui.button("Reset failed battle");
-                geometry.reset = visible(&button, ui.clip_rect());
-                if button.clicked() {
-                    recovery = Some(Recovery::Reset);
-                }
-            }
-            if in_match {
-                let setup = ui.button("Match setup");
-                geometry.failure_setup = visible(&setup, ui.clip_rect());
-                if setup.clicked() {
-                    recovery = Some(Recovery::Setup);
-                }
-            }
+            });
         });
     geometry.failure = Some(panel.response.rect);
     recovery

@@ -156,6 +156,13 @@ impl KeptTextures {
             .is_some_and(|(theme, _)| theme.slug == slug)
     }
 
+    /// The kept albedo array of the theme `slug`. Its pixels may still be on their way.
+    #[must_use]
+    pub fn albedo(&self, slug: &str) -> Option<&Handle<Image>> {
+        let (theme, textures) = self.theme.as_ref()?;
+        (theme.slug == slug).then_some(&textures.albedo)
+    }
+
     /// Loads every texture of `theme` and of its `doodads` that is not kept yet.
     ///
     /// # Errors
