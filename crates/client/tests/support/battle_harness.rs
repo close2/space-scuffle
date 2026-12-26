@@ -577,6 +577,27 @@ impl Harness {
         }
     }
 
+    /// Wears the 3D look and stops on the first frame drawn in it.
+    ///
+    /// A thread reads the models and the renderer builds their pipelines while frames go by, so the wait
+    /// is bounded by the clock and not by a frame count.
+    pub fn wear_models(&mut self) {
+        use client::unit_models::{drawable::ModelsDrawable, UnitModels};
+        *self.app.world_mut().resource_mut() = client::bubble_look::BubbleLook::Models;
+        let begun = std::time::Instant::now();
+        loop {
+            let world = self.app.world();
+            let drawable = world.get_resource::<ModelsDrawable>();
+            if world.contains_resource::<UnitModels>() && drawable.is_none_or(ModelsDrawable::get) {
+                break;
+            }
+            assert!(begun.elapsed() < LOADING_LIMIT, "the models never loaded");
+            std::thread::sleep(Duration::from_millis(1));
+            self.step(1);
+        }
+        self.step(1);
+    }
+
     /// Runs frames until every atlas of the working set is read and uploaded.
     ///
     /// Threads read the atlases while frames go by and only a few arrive a frame, so the wait is

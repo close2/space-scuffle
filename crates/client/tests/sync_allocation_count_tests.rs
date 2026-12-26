@@ -128,6 +128,8 @@ const FRAMES_ENV: &str = "SPACE_SCUFFLE_STEADY_FRAMES";
 /// Frames run before the measured window, so first-use growth (event queues, render-entity
 /// buffers, schedule initialisation) is outside it.
 const WARM_FRAMES: u32 = 64;
+/// Longest wait for the 3D models, which valgrind reads many times slower.
+const MODELS_LIMIT: std::time::Duration = std::time::Duration::from_secs(300);
 /// The shorter measured window, in frames.
 const SHORT_FRAMES: u32 = 64;
 /// The longer measured window, in frames.
@@ -1939,10 +1941,36 @@ fn measured_steady_frames(app: &mut App, frames: u32) {
     }
 }
 
+/// Runs frames until the 3D models, which a thread reads, are there. The battle stands still meanwhile, so
+/// that both children of the pair measure the same ticks however long the reading takes.
+fn await_models(app: &mut App) -> TestResult {
+    app.world_mut()
+        .resource_mut::<client::LabState>()
+        .battle_paused = true;
+    let begun = std::time::Instant::now();
+    while !app
+        .world()
+        .contains_resource::<client::unit_models::UnitModels>()
+    {
+        if begun.elapsed() > MODELS_LIMIT {
+            return Err("the 3D models never loaded".into());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1));
+        app.update();
+    }
+    app.world_mut()
+        .resource_mut::<client::LabState>()
+        .battle_paused = false;
+    Ok(())
+}
+
 /// Warms the child's app: [`WARM_FRAMES`] frames, or for the Broodlings' children `4 × L_max`
 /// ticks, one tick a frame, a number read from the data, so both children of the pair measure
 /// the same ticks. Fails if the battle failed or, for a presenting child, nothing is presented.
 fn warm_up(app: &mut App, variant: Variant) -> TestResult {
+    if variant == Variant::RazingCycleLive {
+        await_models(app)?;
+    }
     if variant.cycles_hangars() {
         let cycles = |app: &App| app.world().resource::<HangarDriver>().0.cycles;
         let mut frames = 0;
