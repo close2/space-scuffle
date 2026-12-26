@@ -420,7 +420,10 @@ pub fn advance_battle_ticks(
     registry: Res<'_, crate::FlipbookRegistry>,
     mut media: ResMut<'_, crate::media::ClientMediaStatus>,
     retain_failure: Option<Res<'_, RetainBattleFailure>>,
-    load: Option<Res<'_, crate::runtime_battle::MatchLoad>>,
+    (load, setup): (
+        Option<Res<'_, crate::runtime_battle::MatchLoad>>,
+        Option<Res<'_, crate::skirmish::SkirmishSetup>>,
+    ),
     mut net: Option<ResMut<'_, NetMatch>>,
     mut exit: EventWriter<'_, AppExit>,
 ) {
@@ -442,7 +445,9 @@ pub fn advance_battle_ticks(
     // new one, whose first tick is run on the frame that shows it.
     let covered = load.is_some_and(|load| load.covers_window());
     let active = lab.current_tab == crate::LabTab::LiveBattle && !covered && !awaited;
-    let paused = lab.battle_paused;
+    // The open match menu holds a match against the computer. The player's own pause is kept apart,
+    // so closing the menu ends only the menu's.
+    let paused = lab.battle_paused || setup.is_some_and(|setup| setup.menu_open);
     let speed = lab.simulation_speed;
     if session.world().is_none() {
         return;
