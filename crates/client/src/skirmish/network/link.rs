@@ -53,12 +53,30 @@ struct Opened {
 enum OpenError {
     #[error("The game's files cannot be compared: {0}.")]
     Content(#[from] ContentError),
-    #[error("The address {0} cannot be opened here: {1}.")]
-    Port(SocketAddr, #[source] io::Error),
+    #[error(
+        "UDP port {0} is already in use on this computer. Perhaps the game is open twice: close \
+         the other one, or type another port."
+    )]
+    PortInUse(u16),
+    #[error("This computer does not let the game open UDP port {0}. Type another port.")]
+    PortForbidden(u16),
+    #[error("UDP port {0} cannot be opened on this computer: {1}.")]
+    Port(u16, #[source] io::Error),
     #[error("{0} cannot be reached: {1}.")]
     Address(String, #[source] io::Error),
     #[error(transparent)]
     Session(#[from] lockstep::CallError),
+}
+
+impl OpenError {
+    /// Why the UDP port `port` could not be opened.
+    fn port(port: u16, error: io::Error) -> Self {
+        match error.kind() {
+            io::ErrorKind::AddrInUse => Self::PortInUse(port),
+            io::ErrorKind::PermissionDenied => Self::PortForbidden(port),
+            _ => Self::Port(port, error),
+        }
+    }
 }
 
 /// What accompanies the session of [`NetMatch`].
@@ -73,6 +91,8 @@ pub struct SessionLink {
     delay: Option<u32>,
     /// The local end of the socket.
     address: Option<SocketAddr>,
+    /// How long the open socket has waited for a guest.
+    waited: Duration,
     /// What else the screen should say about the end.
     detail: Option<String>,
 }
@@ -98,7 +118,8 @@ fn open(root: &Path, trial: &NetTrial, request: NetRequest) -> Option<Result<Ope
             let session = Lockstep::host(config, fresh_seed())?;
             let everywhere = SocketAddr::from((Ipv4Addr::UNSPECIFIED, request.port));
             let address = trial.host_address.unwrap_or(everywhere);
-            let socket = UdpLink::host(address).map_err(|error| OpenError::Port(address, error))?;
+            let socket =
+                UdpLink::host(address).map_err(|error| OpenError::port(address.port(), error))?;
             Ok(Opened {
                 session,
                 socket,
@@ -294,14 +315,17 @@ pub(in crate::skirmish) fn report_session(
     net: Option<Res<'_, NetMatch>>,
     battle: Res<'_, BattleSession>,
     (root, trial): (Res<'_, ResolvedAssetsRoot>, Res<'_, NetTrial>),
+    time: Res<'_, Time<Real>>,
 ) {
     let Some(net) = net else {
         if link.opening.is_none() && link.detail.is_some() {
             screens.observe(&SessionReport {
                 phase: Phase::Ended(&EndReason::Left),
                 wait: None,
+                outage_left: None,
                 pause_left: Duration::ZERO,
                 peer_pause_left: Duration::ZERO,
+                waited: Duration::ZERO,
                 last_refusal: None,
                 map_differs: false,
                 detail: link.detail.as_deref(),
@@ -310,6 +334,9 @@ pub(in crate::skirmish) fn report_session(
         return;
     };
     link.record(&net, &trial);
+    if matches!(net.phase(), Phase::Waiting) {
+        link.waited += time.delta();
+    }
     let delay = net.input_delay();
     if let Some(ticks) = delay.filter(|_| delay != link.delay) {
         link.delay = delay;
@@ -330,8 +357,10 @@ pub(in crate::skirmish) fn report_session(
     screens.observe(&SessionReport {
         phase: net.phase(),
         wait: net.wait(),
+        outage_left: net.outage_left(),
         pause_left: net.pause_left().unwrap_or_default(),
         peer_pause_left: net.peer_pause_left().unwrap_or_default(),
+        waited: link.waited,
         last_refusal: net.last_refusal(),
         map_differs: link.map_differs.unwrap_or_default(),
         detail: link.detail.as_deref(),

@@ -19,6 +19,11 @@
 //! - A datagram that is damaged, a stranger's or out of place is counted and changes nothing. Only
 //!   one that carries this session's tag can end it, apart from another version's answer to a
 //!   guest that has no peer yet.
+//! - Once a match has begun, a silent peer does not end it before [`OUTAGE_LIMIT`]. Nothing is
+//!   lost meanwhile: both sides keep their worlds and repeat what is unconfirmed, so the match
+//!   goes on with the first datagrams that arrive again.
+//! - The peer may move to another address. Only an update with this session's tag that is newer
+//!   than every one before shows where it is ([`Lockstep::receive_from_elsewhere`]).
 
 use crate::identity::{Identity, Label, MatchSetup, RulesDigest, Seat, Slug};
 use crate::message::{
@@ -35,11 +40,13 @@ pub const JOIN_LIMIT: Duration = Duration::from_secs(15);
 /// How long each side has to build its starting world, and may be silent meanwhile.
 pub const LOADING_LIMIT: Duration = Duration::from_secs(120);
 
-/// How long the peer may be silent before it counts as lost.
-pub const SILENCE_LIMIT: Duration = Duration::from_secs(30);
+/// How long a match that has begun waits for a peer that is silent, or that answers but sends no
+/// turn. A router takes two to four minutes to start again and its line some more. Waiting long
+/// costs nobody anything, since either player may leave at any time.
+pub const OUTAGE_LIMIT: Duration = Duration::from_secs(600);
 
-/// How long a tick waits for a peer that still answers but sends no turn.
-pub const STALL_LIMIT: Duration = Duration::from_secs(30);
+/// How long the peer must be silent, or its turn late, for the match to count as interrupted.
+pub const OUTAGE_NOTICE: Duration = Duration::from_secs(3);
 
 /// Time between two repeats when nothing new is to be said: one tick.
 const REPEAT: Duration = Duration::from_millis(40);
@@ -307,6 +314,16 @@ impl Lockstep {
         self.play().map(Play::peer_pause_left)
     }
 
+    /// How long an interrupted match still waits for the other player before it ends. `None`
+    /// while it is not interrupted: before its first tick, and until the peer has been silent, or
+    /// its turn late, for [`OUTAGE_NOTICE`].
+    #[must_use]
+    pub fn outage_left(&self) -> Option<Duration> {
+        let play = self.play().filter(|play| play.tick() > 0)?;
+        let outage = self.silence.max(play.waited());
+        (outage >= OUTAGE_NOTICE).then(|| OUTAGE_LIMIT.saturating_sub(outage))
+    }
+
     /// Datagrams dropped as damaged, foreign or too many.
     #[must_use]
     pub const fn dropped(&self) -> u64 {
@@ -391,8 +408,15 @@ impl Lockstep {
 
     /// Ends the session for the local player. Keep calling [`Self::advance`] and
     /// [`Self::outgoing`] for a quarter of a second, so that the peer hears of it.
+    ///
+    /// Leaving an interrupted match ([`Self::outage_left`]) gives nothing away: the peer, if it
+    /// hears of it at all, is told that the connection was lost.
     pub fn leave(&mut self) {
-        self.end(EndReason::Left, Some(Goodbye::Left));
+        let goodbye = match self.outage_left() {
+            Some(_) => Goodbye::TimedOut,
+            None => Goodbye::Left,
+        };
+        self.end(EndReason::Left, Some(goodbye));
     }
 
     /// Ends the session because the offered match cannot be built here.
@@ -448,12 +472,12 @@ impl Lockstep {
             }
             Stage::Linked(link) => {
                 link.play.advance(elapsed);
-                let (silent, stalled) = if link.play.tick() == 0 {
-                    (LOADING_LIMIT, LOADING_LIMIT)
+                let limit = if link.play.tick() == 0 {
+                    LOADING_LIMIT
                 } else {
-                    (SILENCE_LIMIT, STALL_LIMIT)
+                    OUTAGE_LIMIT
                 };
-                if silence >= silent || link.play.waited() >= stalled {
+                if silence.max(link.play.waited()) >= limit {
                     self.end(EndReason::TimedOut, Some(Goodbye::TimedOut));
                 }
             }
@@ -503,7 +527,33 @@ impl Lockstep {
         }
     }
 
-    /// Takes one datagram from the network.
+    /// Takes one datagram that came from another address than the peer's, and returns whether the
+    /// peer sent it, so that the caller writes to that address from now on.
+    ///
+    /// A router that starts again, or a computer that wakes in another network, gives the peer a
+    /// new address in the middle of a match. The tag shows that the sender knows the token of
+    /// this session's handshake. That the update is newer than every one before shows that it is
+    /// no copy of an earlier datagram. Anything else is a stranger's and changes nothing.
+    pub fn receive_from_elsewhere(&mut self, datagram: &[u8]) -> bool {
+        let newest = match &self.stage {
+            Stage::Linked(link) => Some(link.newest),
+            Stage::Ended { farewell, .. } => farewell.as_ref().map(|(link, _)| link.newest),
+            Stage::Open => None,
+        };
+        let is_peer = newest.is_some_and(|newest| {
+            let message = Message::decode(datagram, self.token);
+            matches!(message, Ok(Message::Update(update)) if update.sequence > newest)
+        });
+        if is_peer {
+            self.receive(datagram);
+        } else {
+            self.dropped = self.dropped.saturating_add(1);
+        }
+        is_peer
+    }
+
+    /// Takes one datagram from the network that came from the peer's address, or from anyone
+    /// while there is no peer. [`Self::receive_from_elsewhere`] takes the others.
     pub fn receive(&mut self, datagram: &[u8]) {
         let understood = match (&self.stage, &self.role) {
             (Stage::Open, Role::Host(_)) => self.receive_hello(datagram),
@@ -639,7 +689,10 @@ impl Lockstep {
             // Both have ended, so there is nothing left to say.
             Stage::Ended { farewell, .. } if update.goodbye.is_some() => *farewell = None,
             // The peer still plays, so it has missed every goodbye. It is told again.
-            Stage::Ended { left, .. } => {
+            Stage::Ended { farewell, left, .. } => {
+                if let Some((link, _)) = farewell {
+                    link.newest = link.newest.max(update.sequence);
+                }
                 *left = (*left).max(1);
                 self.due |= self.since_sent >= REPEAT;
             }
@@ -693,7 +746,7 @@ impl Link {
     fn take(&mut self, update: &Update) -> Result<(), Fault> {
         if update.sequence > self.newest {
             self.newest = update.sequence;
-            self.play.observe(update.paused, update.spare);
+            self.play.observe(update.paused, update.way);
         }
         if !self.play.outgoing.confirm(update.received) {
             return Err(Violation::Confirmation.into());
@@ -709,7 +762,7 @@ impl Link {
                 sequence: self.sent,
                 received: self.play.received(),
                 paused: self.play.is_paused_here(),
-                spare: self.play.spare(),
+                way: self.play.way(),
                 goodbye,
                 offset,
                 chunk: chunk.to_vec(),

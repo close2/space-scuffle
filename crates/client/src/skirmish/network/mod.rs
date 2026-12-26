@@ -21,6 +21,7 @@
 //! - Reports count only while [`NetScreens::is_on`]: a session that is still saying goodbye cannot
 //!   bring back a screen the player has left.
 
+pub mod addresses;
 pub mod draw;
 pub mod entry;
 pub mod link;
@@ -35,7 +36,8 @@ use lockstep::Phase;
 use super::content::SkirmishContent;
 use super::{Choices, SetupPhase, SkirmishSetup};
 use crate::runtime_battle::loading::MatchLoad;
-use entry::{local_addresses, Entry, EntryError, HostRequest, JoinRequest};
+use addresses::host_addresses;
+use entry::{Entry, EntryError, HostRequest, JoinAddress, JoinRequest};
 use view::{AgreedMatch, NetView, Role, SessionReport, Sign, Stand};
 
 /// Whom the setup screen prepares a match against.
@@ -94,7 +96,7 @@ pub struct NetScreens {
     /// The other player's name as shown.
     peer: String,
     /// The address a guest asked.
-    address: String,
+    address: JoinAddress,
     pause_left: Duration,
     /// Whether the local player's surrender waits for its tick.
     surrender_waits: bool,
@@ -138,8 +140,10 @@ impl NetScreens {
     pub fn host(&mut self, choices: &Choices, content: &SkirmishContent) -> Result<(), EntryError> {
         let request = self.entry.host(choices, content)?;
         let view = NetView::Hosting {
-            addresses: local_addresses(request.port),
+            port: request.port,
+            addresses: host_addresses(request.port),
             turned_away: None,
+            quiet: false,
         };
         self.begin(Role::Host, view, NetRequest::Host(request));
         Ok(())
@@ -151,9 +155,9 @@ impl NetScreens {
     /// As [`Self::host`].
     pub fn join(&mut self, choices: &Choices) -> Result<(), EntryError> {
         let request = self.entry.join(choices)?;
-        self.address = request.address.to_string();
+        self.address = request.address.clone();
         let view = NetView::Joining {
-            address: self.address.clone(),
+            address: self.address.to_string(),
         };
         self.begin(Role::Guest, view, NetRequest::Join(request));
         Ok(())
@@ -213,10 +217,15 @@ impl NetScreens {
         matches!(self.view, NetView::Playing(_)) && !self.pause_left.is_zero()
     }
 
-    /// Whether leaving now gives the match away: it has begun on both sides and is not over.
+    /// Whether leaving now gives the match away: it has begun on both sides, is not over and is
+    /// not interrupted.
     #[must_use]
     pub const fn leaving_loses(&self) -> bool {
-        matches!(self.view, NetView::Playing(stand) if !matches!(stand, Stand::PeerLoads))
+        matches!(
+            self.view,
+            NetView::Playing(stand)
+                if !matches!(stand, Stand::PeerLoads) && stand.outage_left().is_none()
+        )
     }
 
     /// Takes in what the session says on this frame. Allocates nothing while a match runs.
@@ -229,7 +238,13 @@ impl NetScreens {
             return;
         }
         match (report.phase, &mut self.view) {
-            (Phase::Waiting, NetView::Hosting { turned_away, .. }) => {
+            (
+                Phase::Waiting,
+                NetView::Hosting {
+                    turned_away, quiet, ..
+                },
+            ) => {
+                *quiet = report.waited >= view::QUIET_NOTICE;
                 if turned_away.as_ref() != report.last_refusal {
                     *turned_away = report.last_refusal.cloned();
                 }
@@ -266,9 +281,16 @@ impl NetScreens {
     pub fn lobby_sign(&self, content: &SkirmishContent) -> Option<Sign> {
         match &self.view {
             NetView::Hosting {
+                port,
                 addresses,
                 turned_away,
-            } => Some(view::hosting_sign(addresses, turned_away.as_ref())),
+                quiet,
+            } => Some(view::hosting_sign(
+                *port,
+                addresses,
+                turned_away.as_ref(),
+                *quiet,
+            )),
             NetView::Joining { address } => Some(view::joining_sign(address)),
             NetView::Agreed { setup, map_differs } if self.role == Some(Role::Guest) => {
                 Some(view::offer_sign(setup, *map_differs, content))

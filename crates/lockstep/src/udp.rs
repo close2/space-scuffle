@@ -10,8 +10,9 @@
 //! neither the order nor the repeats of TCP.
 //!
 //! # Invariants
-//! - A host answers whoever writes to it until the session accepts a guest. From then on the
-//!   socket hears and answers that address only.
+//! - A host answers whoever writes to it until the session accepts a guest. From then on each side
+//!   writes to one address only. It changes when a datagram from another one proves to be the
+//!   peer's ([`Lockstep::receive_from_elsewhere`]); no other sender is answered or believed.
 //! - No call blocks, and each reads a bounded number of datagrams.
 //! - UDP may lose any datagram, so an error of the socket is one more loss unless the socket can
 //!   never work again ([`is_final`]). The session's limits on silence judge the rest.
@@ -29,7 +30,7 @@ const MAX_READS: usize = 256;
 #[derive(Debug)]
 pub struct UdpLink {
     socket: UdpSocket,
-    /// The only address listened to, once there is one.
+    /// Where the peer was last heard, once there is one: the only address written to.
     peer: Option<SocketAddr>,
 }
 
@@ -92,6 +93,9 @@ impl UdpLink {
                 Err(_) => continue,
             };
             if self.peer.is_some_and(|peer| peer != sender) {
+                if session.receive_from_elsewhere(&buffer[..length]) {
+                    self.peer = Some(sender);
+                }
                 continue;
             }
             session.receive(&buffer[..length]);

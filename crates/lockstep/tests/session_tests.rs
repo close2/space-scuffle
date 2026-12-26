@@ -9,8 +9,8 @@ mod network;
 
 use lockstep::{
     CallError, EndReason, GuestConfig, Lockstep, Phase, Refusal, RulesDigest, Step, SubmitError,
-    Turn, Wait, MAX_COMMANDS_PER_TURN, MAX_COMMANDS_PER_WINDOW, MIN_DELAY, PAUSE_ALLOWANCE,
-    PROTOCOL_VERSION,
+    Turn, Wait, MAX_COMMANDS_PER_TURN, MAX_COMMANDS_PER_WINDOW, MIN_DELAY, OUTAGE_LIMIT,
+    PAUSE_ALLOWANCE, PROTOCOL_VERSION,
 };
 use network::{
     guest_config, host_config, identity, label, offered, play_due, Pair, TestResult, Weather,
@@ -146,29 +146,144 @@ fn a_burst_of_commands_is_spread_and_none_is_lost() -> TestResult {
     Ok(())
 }
 
+/// Both sides run on. The session itself compares their digests and would end if they differed.
+fn assert_goes_on(pair: &mut Pair, ledgers: &mut [Ledger; 2]) -> TestResult {
+    let before = ledgers.each_ref().map(|ledger| ledger.ticks);
+    play(pair, ledgers, 10 * SECOND)?;
+    for (ledger, before) in ledgers.iter().zip(before) {
+        assert!(
+            ledger.ticks > before + 200,
+            "{} after {before}",
+            ledger.ticks
+        );
+    }
+    assert_eq!(pair.sides.each_ref().map(end), [None, None]);
+    assert_eq!(
+        pair.sides.each_ref().map(Lockstep::outage_left),
+        [None, None]
+    );
+    Ok(())
+}
+
 #[test]
-fn a_short_outage_is_waited_out_and_a_long_one_ends_the_match() -> TestResult {
+fn an_outage_of_minutes_is_waited_out_and_an_endless_one_ends_the_match() -> TestResult {
+    let mut pair = pair(Weather::ROUGH)?;
+    let mut ledgers = <[Ledger; 2]>::default();
+    play(&mut pair, &mut ledgers, 5 * SECOND)?;
+    assert_eq!(pair.sides[0].outage_left(), None);
+    pair.network.weather.cut = true;
+    let cut = OUTAGE_LIMIT.saturating_sub(10 * SECOND);
+    play(&mut pair, &mut ledgers, cut)?;
+    let step = pair.sides[0].next_tick();
+    assert!(
+        matches!(step, Step::Wait(Wait::Peer(waited)) if waited > cut / 2),
+        "{step:?}"
+    );
+    for side in &pair.sides {
+        let left = side.outage_left().ok_or("the match is interrupted")?;
+        assert!((9 * SECOND..12 * SECOND).contains(&left), "{left:?}");
+    }
+    pair.network.weather.cut = false;
+    assert_goes_on(&mut pair, &mut ledgers)?;
+
+    pair.network.weather.cut = true;
+    play(&mut pair, &mut ledgers, OUTAGE_LIMIT + 2 * SECOND)?;
+    let lost = Some(&EndReason::TimedOut);
+    assert_eq!(pair.sides.each_ref().map(end), [lost, lost]);
+    Ok(())
+}
+
+#[test]
+fn a_peer_that_returns_from_another_address_is_followed() -> TestResult {
+    for side in 0..2 {
+        let mut pair = pair(Weather::ROUGH)?;
+        let mut ledgers = <[Ledger; 2]>::default();
+        play(&mut pair, &mut ledgers, 5 * SECOND)?;
+        pair.network.weather.cut = true;
+        play(&mut pair, &mut ledgers, 120 * SECOND)?;
+        pair.network.weather.cut = false;
+        pair.address[side] = 7;
+        assert_goes_on(&mut pair, &mut ledgers)?;
+        assert_eq!(pair.peer[1 - side], 7);
+        // Without an outage too, and with late datagrams of the old address behind it.
+        pair.address[side] = 8;
+        assert_goes_on(&mut pair, &mut ledgers)?;
+        assert_eq!(pair.peer[1 - side], 8);
+    }
+    Ok(())
+}
+
+#[test]
+fn a_stranger_cannot_take_the_peers_place() -> TestResult {
+    let mut pair = pair(Weather::CLEAR)?;
+    let mut ledgers = <[Ledger; 2]>::default();
+    play(&mut pair, &mut ledgers, 5 * SECOND)?;
+    // What the guest sends now is read on its way and lost; what it sends later arrives.
+    let mut attempts = Vec::new();
+    for _ in 0..20 {
+        pair.sides[1].advance(Duration::from_millis(40));
+        attempts.extend(std::iter::from_fn(|| pair.sides[1].outgoing()));
+    }
+    assert!(attempts.len() >= 20);
+    play(&mut pair, &mut ledgers, SECOND)?;
+    // The line fails, and the stranger offers copies, a changed copy, and a hello of its own.
+    pair.network.weather.cut = true;
+    play(&mut pair, &mut ledgers, 60 * SECOND)?;
+    let left = pair.sides[0].outage_left();
+    let mut guest = guest_config("b")?;
+    guest.name = label("Eve")?;
+    let mut changed = attempts[0].clone();
+    // The number of the update, which follows five bytes of header.
+    changed[5] ^= 0x7F;
+    attempts.push(changed);
+    attempts.extend(Lockstep::join(guest, 3).outgoing());
+    for datagram in &attempts {
+        assert!(!pair.sides[0].receive_from_elsewhere(datagram));
+    }
+    assert_eq!(pair.sides[0].dropped(), attempts.len() as u64);
+    assert_eq!(pair.sides[0].outage_left(), left, "it is no sign of life");
+    pair.network.weather.cut = false;
+    assert_goes_on(&mut pair, &mut ledgers)
+}
+
+#[test]
+fn a_computer_that_slept_goes_on_without_a_rush() -> TestResult {
+    let mut pair = pair(Weather::ROUGH)?;
+    let mut ledgers = <[Ledger; 2]>::default();
+    play(&mut pair, &mut ledgers, 5 * SECOND)?;
+    pair.asleep[1] = true;
+    play(
+        &mut pair,
+        &mut ledgers,
+        OUTAGE_LIMIT.saturating_sub(10 * SECOND),
+    )?;
+    pair.asleep[1] = false;
+    let before = ledgers[1].ticks;
+    // Its first frame is longer than any limit.
+    play(&mut pair, &mut ledgers, Duration::from_millis(35))?;
+    let rush = ledgers[1].ticks - before;
+    assert!(rush <= 6, "{rush} ticks in the first frame");
+    assert_goes_on(&mut pair, &mut ledgers)
+}
+
+#[test]
+fn leaving_an_interrupted_match_is_a_lost_connection() -> TestResult {
     let mut pair = pair(Weather::ROUGH)?;
     let mut ledgers = <[Ledger; 2]>::default();
     play(&mut pair, &mut ledgers, 5 * SECOND)?;
     pair.network.weather.cut = true;
-    play(&mut pair, &mut ledgers, 10 * SECOND)?;
-    let stopped = ledgers[0].ticks;
-    let step = pair.sides[0].next_tick();
-    assert!(
-        matches!(step, Step::Wait(Wait::Peer(waited)) if waited > 8 * SECOND),
-        "{step:?}"
-    );
+    play(&mut pair, &mut ledgers, 20 * SECOND)?;
+    pair.sides[1].leave();
+    assert_eq!(end(&pair.sides[1]), Some(&EndReason::Left));
+    play(&mut pair, &mut ledgers, 20 * SECOND)?;
+    assert_eq!(end(&pair.sides[0]), None, "nothing told the host");
+    // The guest's program still answers, from a new address.
     pair.network.weather.cut = false;
-    play(&mut pair, &mut ledgers, 10 * SECOND)?;
-    assert!(ledgers[0].ticks > stopped + 200);
-    pair.network.weather.cut = true;
-    // The limit is 30 seconds.
-    play(&mut pair, &mut ledgers, 28 * SECOND)?;
-    assert_eq!(pair.sides.each_ref().map(end), [None, None]);
-    play(&mut pair, &mut ledgers, 4 * SECOND)?;
-    let lost = Some(&EndReason::TimedOut);
-    assert_eq!(pair.sides.each_ref().map(end), [lost, lost]);
+    pair.address[1] = 7;
+    play(&mut pair, &mut ledgers, 2 * SECOND)?;
+    pair.address[1] = 1;
+    play(&mut pair, &mut ledgers, 2 * SECOND)?;
+    assert_eq!(end(&pair.sides[0]), Some(&EndReason::TimedOut));
     Ok(())
 }
 

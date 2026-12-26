@@ -14,12 +14,11 @@ use std::time::Duration;
 
 use lockstep::{
     EndReason, Label, MatchSetup, Phase, Refusal, Seat, Wait, LOADING_LIMIT, PROTOCOL_VERSION,
-    STALL_LIMIT,
 };
 use sim_core::scenario::{PlayerSetup, SCENARIO_FORMAT_VERSION};
 
-use super::draw::ROUTER_NOTE;
-use super::entry::NAME_CHARACTERS;
+use super::addresses::HostAddress;
+use super::entry::{JoinAddress, NAME_CHARACTERS};
 use crate::battle_hud::model::write_clock;
 use crate::content_identity::{build_label, map_slug};
 use crate::runtime_battle::BattleScenarioFile;
@@ -32,6 +31,9 @@ pub const SURRENDER_WAITS_NOTE: &str = "Your surrender counts when the match goe
 /// whether the guest still reads the offer or has accepted and builds the match.
 pub const NOT_STARTED_NOTE: &str = "They have not accepted yet, or their game is still loading.";
 
+/// The line of an interrupted match about leaving it.
+pub const LEAVE_NOTE: &str = "If you leave now, the match has no winner.";
+
 /// What two players whose games do not simulate alike can do about it.
 pub const SAME_VERSION_NOTE: &str =
     "Both players need the same version: get the newest one on both computers, then try again.";
@@ -39,8 +41,9 @@ pub const SAME_VERSION_NOTE: &str =
 /// How long turns may be late before the screen says so.
 pub const LATE_NOTICE: Duration = Duration::from_millis(500);
 
-/// How long turns may be late before the screen counts down to the end of the match.
-pub const COUNTDOWN_NOTICE: Duration = Duration::from_secs(3);
+/// How long a host waits for a first guest before the screen says what may keep one out: longer
+/// than it takes to read out an address and type it.
+pub const QUIET_NOTICE: Duration = Duration::from_secs(30);
 
 /// Which side of the handshake this machine is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -58,10 +61,14 @@ pub struct SessionReport<'a> {
     pub phase: Phase<'a>,
     /// Why no further tick ran on this frame, if one of these is why.
     pub wait: Option<Wait>,
+    /// How long an interrupted match still waits for the other side.
+    pub outage_left: Option<Duration>,
     /// Time this side may still pause.
     pub pause_left: Duration,
     /// Time the other side may still pause.
     pub peer_pause_left: Duration,
+    /// How long this side has waited for a guest.
+    pub waited: Duration,
     /// Why the host last turned a guest away.
     pub last_refusal: Option<&'a Refusal>,
     /// Whether the agreed map is here, but is not the one the host has.
@@ -80,8 +87,8 @@ pub enum Stand {
     PeerLoads,
     /// The other side's turns are late.
     Late {
-        /// Whole seconds until the match ends, once it is time to say so.
-        ends_in: Option<u64>,
+        /// Whole seconds the match still waits, once it counts as interrupted.
+        outage_left: Option<u64>,
     },
     /// A player has paused it.
     Paused {
@@ -91,20 +98,20 @@ pub enum Stand {
         by_peer: bool,
         /// Whole seconds until it goes on by itself.
         left: u64,
+        /// Whole seconds the match still waits for the other side, if it is interrupted too.
+        outage_left: Option<u64>,
     },
 }
 
 impl Stand {
     /// What `report` means for a match that has begun here.
     pub(super) fn of(report: &SessionReport<'_>) -> Self {
+        let outage_left = report.outage_left.map(whole_seconds);
         match report.wait {
             None | Some(Wait::NotDue | Wait::Unfinished | Wait::NoMatch) => Self::Running,
             Some(Wait::Loading) => Self::PeerLoads,
             Some(Wait::Peer(late)) if late < LATE_NOTICE => Self::Running,
-            Some(Wait::Peer(late)) => Self::Late {
-                ends_in: (late >= COUNTDOWN_NOTICE)
-                    .then(|| whole_seconds(STALL_LIMIT.saturating_sub(late))),
-            },
+            Some(Wait::Peer(_)) => Self::Late { outage_left },
             Some(Wait::Paused { by_us, by_peer }) => {
                 let own = report.pause_left * u32::from(by_us);
                 let theirs = report.peer_pause_left * u32::from(by_peer);
@@ -112,8 +119,17 @@ impl Stand {
                     by_us,
                     by_peer,
                     left: whole_seconds(own.max(theirs)),
+                    outage_left,
                 }
             }
+        }
+    }
+
+    /// Whole seconds an interrupted match still waits, or `None` while it is not interrupted.
+    pub(super) const fn outage_left(self) -> Option<u64> {
+        match self {
+            Self::Late { outage_left } | Self::Paused { outage_left, .. } => outage_left,
+            Self::Running | Self::PeerLoads => None,
         }
     }
 }
@@ -131,10 +147,14 @@ pub enum NetView {
     Off,
     /// This player hosts and nobody has joined.
     Hosting {
-        /// The addresses to pass on.
-        addresses: Vec<String>,
+        /// The UDP port that is open.
+        port: u16,
+        /// The addresses to pass on, the likeliest first.
+        addresses: Vec<HostAddress>,
         /// Why the last guest was turned away.
         turned_away: Option<Refusal>,
+        /// Whether this has taken [`QUIET_NOTICE`].
+        quiet: bool,
     },
     /// This player asks a host, who has not answered.
     Joining {
@@ -316,18 +336,62 @@ fn faction_label<'a>(seat: &Seat, content: &'a SkirmishContent) -> Option<&'a st
     named.map(|faction| faction.label.as_str())
 }
 
-/// The sign of a host that nobody has joined.
-pub(super) fn hosting_sign(addresses: &[String], turned_away: Option<&Refusal>) -> Sign {
-    let mut lines = Vec::new();
-    if addresses.is_empty() {
-        lines.push("This computer has no address in a network.".into());
-    } else {
+/// The addresses of `all` that belong to a VPN or virtual machines, or those that do not, as a
+/// guest types them. `None` if there are none.
+fn joined(all: &[HostAddress], is_private_network: bool) -> Option<String> {
+    let texts: Vec<String> = all
+        .iter()
+        .filter(|known| known.is_private_network == is_private_network)
+        .map(|known| known.address.to_string())
+        .collect();
+    (!texts.is_empty()).then(|| texts.join(" or "))
+}
+
+/// What a host on `port` with `addresses` passes on to a friend at home, in a VPN and elsewhere.
+fn ways_to_join(port: u16, addresses: &[HostAddress]) -> Vec<String> {
+    let mut lines = vec![match joined(addresses, false) {
+        Some(home) => format!("In your home network, the other player joins {home}"),
+        None => "This computer has no address in a home network.".into(),
+    }];
+    if let Some(private) = joined(addresses, true) {
         lines.push(format!(
-            "In your home network, the other player joins {}",
-            addresses.join(" or ")
+            "Only inside the same VPN or virtual network: {private}"
         ));
     }
-    lines.push(ROUTER_NOTE.into());
+    lines.push(format!(
+        "For a friend outside your home, forward UDP port {port} in your router to this computer."
+    ));
+    lines.push(format!(
+        "They join your internet address with :{port} after it. Your router's page shows it, or \
+         a web search for \"what is my IP\"."
+    ));
+    lines
+}
+
+/// The sign of a host on `port` that nobody has joined, for [`QUIET_NOTICE`] if `quiet`.
+pub(super) fn hosting_sign(
+    port: u16,
+    addresses: &[HostAddress],
+    turned_away: Option<&Refusal>,
+    quiet: bool,
+) -> Sign {
+    let mut lines = if addresses.is_empty() {
+        vec![
+            "This computer has no address in a network, so nobody can join. Connect it to one, \
+             then host again."
+                .into(),
+        ]
+    } else {
+        ways_to_join(port, addresses)
+    };
+    // Whoever was turned away got through.
+    if quiet && turned_away.is_none() && !addresses.is_empty() {
+        lines.push(format!(
+            "Nobody has asked to join yet. If your friend has tried, check 1. the address they \
+             typed; 2. the firewall of this computer, which must let the game in; 3. outside your \
+             home, UDP port {port} in your router."
+        ));
+    }
     if let Some(refusal) = turned_away {
         lines.push(match refusal {
             Refusal::Build(_) => {
@@ -391,6 +455,19 @@ pub(super) fn offer_sign(setup: &MatchSetup, map_differs: bool, content: &Skirmi
     }
 }
 
+/// Says that the connection to `peer` is interrupted.
+fn interruption(peer: &str) -> String {
+    format!("The connection to {peer} is interrupted.")
+}
+
+/// Says that an interrupted match waits `seconds` more.
+fn patience(seconds: u64) -> String {
+    let mut line = String::from("The match waits for ");
+    write_clock(&mut line, seconds);
+    line.push_str(" more.");
+    line
+}
+
 /// The sign of a match that stands still, or `None` while it runs.
 pub(super) fn stand_sign(stand: Stand, peer: &str) -> Option<Sign> {
     let waiting = |lines| Sign {
@@ -401,14 +478,19 @@ pub(super) fn stand_sign(stand: Stand, peer: &str) -> Option<Sign> {
     Some(match stand {
         Stand::Running => return None,
         Stand::PeerLoads => waiting(vec!["Their game is still loading.".into()]),
-        Stand::Late { ends_in: None } => waiting(Vec::new()),
-        Stand::Late {
-            ends_in: Some(seconds),
-        } => waiting(vec![format!("The match ends in {seconds} s.")]),
+        Stand::Late { outage_left } => waiting(outage_left.map_or_else(Vec::new, |left| {
+            vec![
+                interruption(peer),
+                format!("The match goes on by itself when {peer} is back."),
+                patience(left),
+                LEAVE_NOTE.into(),
+            ]
+        })),
         Stand::Paused {
             by_us,
             by_peer,
             left,
+            outage_left,
         } => {
             let who = match (by_us, by_peer) {
                 (true, true) => format!("You and {peer} paused the match."),
@@ -417,9 +499,13 @@ pub(super) fn stand_sign(stand: Stand, peer: &str) -> Option<Sign> {
             };
             let mut time = String::from("It goes on by itself in ");
             write_clock(&mut time, left);
+            let mut lines = vec![who, time];
+            if let Some(left) = outage_left {
+                lines.extend([interruption(peer), patience(left), LEAVE_NOTE.into()]);
+            }
             Sign {
                 title: "Paused".into(),
-                lines: vec![who, time],
+                lines,
                 buttons: if by_us {
                     &[NetButton::Resume, NetButton::Leave]
                 } else {
@@ -436,7 +522,7 @@ pub(super) fn end_words(
     reason: &EndReason,
     played: bool,
     peer: &str,
-    address: &str,
+    address: &JoinAddress,
     detail: Option<&str>,
 ) -> (String, Vec<String>) {
     let no_winner = || {
@@ -459,8 +545,12 @@ pub(super) fn end_words(
         EndReason::TimedOut => ("Connection lost", no_winner()),
         EndReason::NoAnswer => (
             "Nobody answers at this address",
+            // In the order of the host's own list in `hosting_sign`.
             vec![format!(
-                "Check {address}, and that the host is still waiting."
+                "Check 1. the address, {address}, and that the host is still waiting; 2. the \
+                 firewall of the host's computer, which must let the game in; 3. outside the \
+                 host's home, UDP port {} in the host's router.",
+                address.port
             )],
         ),
         EndReason::Refused(Refusal::Build(version)) => (
