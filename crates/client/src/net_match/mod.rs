@@ -200,6 +200,13 @@ impl NetMatch {
         }
     }
 
+    /// How long an interrupted match still waits for the other player, or `None` while it is not
+    /// interrupted. See [`Lockstep::outage_left`].
+    #[must_use]
+    pub fn outage_left(&self) -> Option<Duration> {
+        self.session.outage_left()
+    }
+
     /// Ticks between giving an order and its effect, for orders given now.
     #[must_use]
     pub fn input_delay(&self) -> Option<u32> {
@@ -270,7 +277,8 @@ impl NetMatch {
         self.battle.is_none() && matches!(self.session.phase(), Phase::Loading(_))
     }
 
-    /// Ends the match for the local player. Does nothing once it has ended.
+    /// Ends the match for the local player, who gives it away unless it is interrupted. Does
+    /// nothing once it has ended.
     pub fn leave(&mut self) {
         self.session.leave();
     }

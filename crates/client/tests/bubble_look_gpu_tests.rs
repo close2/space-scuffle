@@ -70,6 +70,8 @@ const BARS_FILE: &str = "bars.ron";
 const BAR_HEIGHTS: [f32; 3] = [-6.0, 0.0, 6.0];
 /// File the child writes its [`Staged`] to.
 const REPORT_FILE: &str = "staged.ron";
+/// The capture of the first frame that shows the 3D models, in the child's output directory.
+const FIRST_MODELS: &str = "first-models";
 /// File the child writes the foundation's [`Staged`] to.
 const FOUNDATION_FILE: &str = "foundation.ron";
 /// Canvas size in physical pixels, kept small for `lavapipe`.
@@ -161,6 +163,11 @@ fn still_looks_differ_flash_at_the_target_raise_a_foundation_and_leave_the_video
     let video = shot("before-video");
     let again = staged.apart(&video, &shot("before-again"));
     assert!(again < SAME_LOOK, "the videos after the switch: {again}");
+    let first = staged.apart(&shot(FIRST_MODELS), &shot("before-models"));
+    assert!(
+        first < SAME_LOOK,
+        "the first picture of the models: {first}"
+    );
     let looks = BubbleLook::ALL.map(|look| (look, shot(&format!("before-{}", look.name()))));
     for (index, (look, image)) in looks.iter().enumerate() {
         for (other, other_image) in &looks[index + 1..] {
@@ -389,6 +396,9 @@ fn settle(harness: &mut Harness) {
 
 /// Wears `look` and draws it.
 fn wear(harness: &mut Harness, look: BubbleLook) {
+    if look == BubbleLook::Models {
+        harness.wear_models();
+    }
     *harness.app.world_mut().resource_mut::<BubbleLook>() = look;
     harness.step(3);
 }
@@ -473,6 +483,8 @@ fn bubble_look_child() {
         assert!(ticks < MOST_TICKS, "the shooter fires");
     }
     report(&mut harness, shooter, target, &out.join(REPORT_FILE));
+    harness.wear_models();
+    gpu_battle::capture(&mut harness, &out, FIRST_MODELS);
     for look in BubbleLook::ALL {
         wear(&mut harness, look);
         gpu_battle::capture(&mut harness, &out, &format!("before-{}", look.name()));

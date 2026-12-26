@@ -128,11 +128,23 @@ fn ask(harness: &mut Harness) {
 
 /// Reports `phase` and `wait` as the session of this frame.
 fn observe(harness: &mut Harness, phase: Phase<'_>, wait: Option<Wait>) {
+    observe_outage(harness, phase, wait, None);
+}
+
+/// Reports a session whose match still waits `outage_left` for the other player.
+fn observe_outage(
+    harness: &mut Harness,
+    phase: Phase<'_>,
+    wait: Option<Wait>,
+    outage_left: Option<Duration>,
+) {
     net_mut(harness).observe(&SessionReport {
         phase,
         wait,
+        outage_left,
         pause_left: Duration::from_secs(180),
         peer_pause_left: Duration::from_secs(180),
+        waited: Duration::ZERO,
         last_refusal: None,
         map_differs: false,
         detail: None,
@@ -335,7 +347,7 @@ fn an_accepted_match_is_the_offered_one_and_a_standing_one_can_be_left() {
     assert_eq!(take(&mut harness), None);
     conclude(&mut harness, MatchResult::InProgress);
 
-    let late = Some(Wait::Peer(Duration::from_secs(5)));
+    let late = Some(Wait::Peer(Duration::from_secs(2)));
     observe(&mut harness, Phase::Playing(&agreed), late);
     assert!(drawn(&harness).sign.is_some());
     assert!(!drawn(&harness).ready, "a press meant for the battle");
@@ -420,6 +432,25 @@ fn a_match_that_has_not_begun_is_left_without_a_question() {
     harness.finish_loading();
     harness.step(2);
     observe(&mut harness, Phase::Playing(&agreed), Some(Wait::Loading));
+    arm(&mut harness);
+    button(&mut harness, NetButton::Leave);
+    harness.step(2);
+    assert_eq!(setup(&harness).phase(), SetupPhase::Open);
+    assert_eq!(*net(&harness).view(), NetView::Off);
+}
+
+#[test]
+fn an_interrupted_match_is_left_at_once() {
+    let mut harness = boot();
+    let agreed = joined(&mut harness);
+    observe(&mut harness, Phase::Loading(&agreed), None);
+    button(&mut harness, NetButton::Accept);
+    harness.step(1);
+    harness.finish_loading();
+    harness.step(2);
+    let late = Some(Wait::Peer(Duration::from_secs(5)));
+    let left = Some(Duration::from_secs(595));
+    observe_outage(&mut harness, Phase::Playing(&agreed), late, left);
     arm(&mut harness);
     button(&mut harness, NetButton::Leave);
     harness.step(2);

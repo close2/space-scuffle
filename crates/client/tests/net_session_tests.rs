@@ -538,7 +538,7 @@ fn root_without_map(map: &Path) -> tempfile::TempDir {
         for entry in std::fs::read_dir(from).unwrap() {
             let entry = entry.unwrap();
             if entry.path() != skipped {
-                std::os::unix::fs::symlink(entry.path(), to.join(entry.file_name())).unwrap();
+                battle_harness::link(&entry.path(), &to.join(entry.file_name())).unwrap();
             }
         }
     };
@@ -631,5 +631,9 @@ fn a_host_that_stops_waiting_is_gone_and_a_port_in_use_is_named() {
     ask(&mut ada, Pane::Host, "Ada", "");
     until(&mut [&mut ada], "the reason", |all| !net(all[0]).is_on());
     let words = failure(&ada);
-    assert!(words.contains(&occupied.to_string()), "{words}");
+    let port = format!("UDP port {} is already in use", occupied.port());
+    assert!(
+        words.contains(&port) && !words.contains("os error"),
+        "{words}"
+    );
 }

@@ -19,7 +19,7 @@
 //! - What the peer sends is bounded by what an honest peer could have sent by now.
 
 use crate::order::{check_command, CommandError};
-use crate::pace::{Pace, MAX_DELAY};
+use crate::pace::{Pace, MAX_DELAY, PARTS};
 use crate::stream::{Incoming, Outgoing, Record, MAX_ENTITIES_PER_TURN};
 use crate::wire::WireError;
 use sim_types::{
@@ -246,7 +246,10 @@ pub(crate) struct Play {
     own_checksums: VecDeque<u64>,
     peer_checksums: VecDeque<u64>,
     pace: Pace,
-    peer_spare: Option<i8>,
+    /// The peer's longest recent way, as it reported it.
+    peer_way: Option<i8>,
+    /// The peer's tick when it sealed the first of the turns that arrived since time last passed.
+    arrived: Option<u32>,
     /// Time that has passed and no tick has used.
     debt: Duration,
     /// Time since the last beat of `pace`.
@@ -276,7 +279,8 @@ impl Play {
             own_checksums: VecDeque::new(),
             peer_checksums: VecDeque::new(),
             pace: Pace::default(),
-            peer_spare: None,
+            peer_way: None,
+            arrived: None,
             debt: Duration::ZERO,
             beat: Duration::ZERO,
             waited: Duration::ZERO,
@@ -318,9 +322,9 @@ impl Play {
         self.incoming.received()
     }
 
-    /// Lowest recent spare to report.
-    pub(crate) fn spare(&self) -> Option<i8> {
-        self.pace.spare()
+    /// Longest recent way of a turn to report.
+    pub(crate) fn way(&self) -> Option<i8> {
+        self.pace.way()
     }
 
     /// Whether this side's pause holds.
@@ -343,9 +347,9 @@ impl Play {
     }
 
     /// Takes the state in the peer's newest update.
-    pub(crate) const fn observe(&mut self, paused: bool, spare: Option<i8>) {
+    pub(crate) const fn observe(&mut self, paused: bool, way: Option<i8>) {
         self.peer_pause.on = paused;
-        self.peer_spare = spare;
+        self.peer_way = way;
     }
 
     /// Queues a command of the local player for the next turn to be sealed.
@@ -414,6 +418,10 @@ impl Play {
                     }
                     self.peer_budget.spend(commands.len());
                     self.peer_turns.push_back(commands);
+                    // Before its tick `n` the peer has reported the checksums of ticks 0 to `n`.
+                    let reported = self.compared as usize + self.peer_checksums.len();
+                    let sealed_at = u32::try_from(reported.saturating_sub(1)).unwrap_or(u32::MAX);
+                    self.arrived.get_or_insert(sealed_at);
                 }
                 Record::Checksum(checksum) => {
                     let known = self.compared as usize + self.peer_checksums.len();
@@ -433,6 +441,7 @@ impl Play {
         let paused = self.own_pause.holds() || self.peer_pause.holds();
         self.own_pause.pass(elapsed);
         self.peer_pause.pass(elapsed);
+        let arrived = self.arrived.take();
         if paused || !self.begun {
             self.debt = Duration::ZERO;
             self.waited = Duration::ZERO;
@@ -440,6 +449,16 @@ impl Play {
             return;
         }
         let elapsed = self.pace.stretch(elapsed);
+        // Waiting for the other side to load says nothing about the network.
+        if let (Some(sealed_at), 1..) = (arrived, self.tick) {
+            // The tick before the next one was due when `debt` was last zero.
+            let ticks = i64::from(self.tick) - 1 - i64::from(sealed_at);
+            let since = self.waited + self.debt + elapsed;
+            let part = (TICK_PERIOD / PARTS).as_nanos();
+            let parts = i64::try_from(since.as_nanos().div_ceil(part)).unwrap_or(i64::MAX / 2);
+            let way = ticks * i64::from(PARTS) + parts;
+            self.pace.arrive(i32::try_from(way).unwrap_or(i32::MAX));
+        }
         if self.peer_turns.is_empty() && self.debt >= TICK_PERIOD {
             self.waited += elapsed;
             self.debt = TICK_PERIOD;
@@ -448,16 +467,12 @@ impl Play {
             self.debt = (self.debt + elapsed).min(MAX_DEBT);
         }
         if self.tick == 0 {
-            // Waiting for the other side to load says nothing about the network.
             return;
         }
         self.beat += elapsed;
         while self.beat >= TICK_PERIOD {
             self.beat -= TICK_PERIOD;
-            let late = self.waited.as_millis() / TICK_PERIOD.as_millis();
-            let in_hand = i32::try_from(self.peer_turns.len()).unwrap_or(i32::MAX);
-            let spare = in_hand.saturating_sub(i32::try_from(late).unwrap_or(i32::MAX));
-            self.pace.beat(spare, self.peer_spare, TICK_PERIOD);
+            self.pace.beat(self.peer_way, TICK_PERIOD);
         }
     }
 

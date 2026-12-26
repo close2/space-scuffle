@@ -6,12 +6,11 @@
 //! for refusing them ([`EntryError`]).
 //!
 //! # Invariants
-//! - Nothing here looks up a name or sends anything. [`local_addresses`] asks the operating system
-//!   which of its addresses leads outwards, and is called only once a player hosts.
+//! - Nothing here looks up a name or sends anything.
 //! - Only names of files and loadouts that are legal [`Slug`]s are ever sent.
 
 use std::fmt;
-use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
+use std::net::{Ipv4Addr, Ipv6Addr};
 use std::path::PathBuf;
 
 use lockstep::{Label, LabelError, Slug};
@@ -51,6 +50,14 @@ pub enum EntryError {
     /// The address is neither a number nor a name of a computer.
     #[error("This is not an address. It looks like 192.168.1.20 or 192.168.1.20:{DEFAULT_PORT}.")]
     Address,
+    /// The address is written like one of a web page.
+    #[error(
+        "Type the address without \"http://\", like 192.168.1.20 or 192.168.1.20:{DEFAULT_PORT}."
+    )]
+    WebAddress,
+    /// The address is an IPv6 one, on which no match is hosted.
+    #[error("This is an IPv6 address. A host has an IPv4 address, which looks like 192.168.1.20.")]
+    Ipv6,
     /// The port is no number a port can have.
     #[error("The port must be a number from 1 to 65535.")]
     Port,
@@ -84,9 +91,9 @@ impl Default for Entry {
 }
 
 /// Where a host can be reached.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct JoinAddress {
-    /// An IP address, or the name of a computer, which has yet to be looked up.
+    /// An IPv4 address, or the name of a computer, which has yet to be looked up.
     pub host: String,
     /// The host's UDP port.
     pub port: u16,
@@ -102,32 +109,25 @@ impl JoinAddress {
         if text.is_empty() {
             return Err(EntryError::NoAddress);
         }
-        let bare = text
-            .strip_prefix('[')
-            .and_then(|rest| rest.strip_suffix(']'))
-            .unwrap_or(text);
-        if let Ok(ip) = bare.parse::<IpAddr>() {
-            return Ok(Self {
-                host: ip.to_string(),
-                port: DEFAULT_PORT,
-            });
-        }
-        if let Ok(address) = text.parse::<SocketAddr>() {
-            return Ok(Self {
-                host: address.ip().to_string(),
-                port: Some(address.port())
-                    .filter(|&port| port != 0)
-                    .ok_or(EntryError::Port)?,
-            });
+        if text.contains("://") {
+            return Err(EntryError::WebAddress);
         }
         let (host, port) = match text.rsplit_once(':') {
-            Some((host, _)) if !is_host_name(host) => return Err(EntryError::Address),
-            Some((host, port)) => (host, parse_port(port)?),
-            None => (text, DEFAULT_PORT),
+            Some((host, port)) => (host, Some(port)),
+            None => (text, None),
         };
-        if !is_host_name(host) {
+        // Without a port, the last colon is the address's own.
+        let is_ipv6 = |text: &str| {
+            let bare = text.trim_start_matches('[').trim_end_matches(']');
+            bare.parse::<Ipv6Addr>().is_ok()
+        };
+        if is_ipv6(text) || is_ipv6(host) {
+            return Err(EntryError::Ipv6);
+        }
+        if host.parse::<Ipv4Addr>().is_err() && !is_host_name(host) {
             return Err(EntryError::Address);
         }
+        let port = port.map_or(Ok(DEFAULT_PORT), parse_port)?;
         Ok(Self {
             host: host.to_owned(),
             port,
@@ -137,11 +137,7 @@ impl JoinAddress {
 
 impl fmt::Display for JoinAddress {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if self.host.contains(':') {
-            write!(f, "[{}]:{}", self.host, self.port)
-        } else {
-            write!(f, "{}:{}", self.host, self.port)
-        }
+        write!(f, "{}:{}", self.host, self.port)
     }
 }
 
@@ -268,26 +264,6 @@ fn sendable(loadout: &str) -> Result<Slug, EntryError> {
     Slug::new(loadout).map_err(|_| EntryError::Unsendable(loadout.to_owned()))
 }
 
-/// The addresses under which other computers of the home network reach `port` here, as a guest
-/// types them. Empty without a network.
-///
-/// Connecting a UDP socket sends nothing: it only makes the operating system choose the address
-/// it would send from. The target belongs to a range reserved for documentation (RFC 5737).
-#[must_use]
-pub fn local_addresses(port: u16) -> Vec<String> {
-    let chosen = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).and_then(|socket| {
-        socket.connect((Ipv4Addr::new(192, 0, 2, 1), 9))?;
-        socket.local_addr()
-    });
-    chosen
-        .ok()
-        .map(|address| address.ip())
-        .filter(|ip| !ip.is_unspecified() && !ip.is_loopback())
-        .map(|ip| SocketAddr::new(ip, port).to_string())
-        .into_iter()
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -299,9 +275,6 @@ mod tests {
             (" 192.168.1.20:99 ", "192.168.1.20:99"),
             ("bens-pc.local", "bens-pc.local:7250"),
             ("bens-pc:8000", "bens-pc:8000"),
-            ("::1", "[::1]:7250"),
-            ("[fe80::1]", "[fe80::1]:7250"),
-            ("[::1]:80", "[::1]:80"),
         ] {
             let read = JoinAddress::parse(text).map(|address| address.to_string());
             assert_eq!(read.as_deref(), Ok(shown), "{text:?}");
@@ -315,13 +288,20 @@ mod tests {
             ("192.168.1.300", EntryError::Address),
             ("192.168.1", EntryError::Address),
             ("ben's pc", EntryError::Address),
-            ("http://ben:80", EntryError::Address),
+            ("http://192.168.1.20", EntryError::WebAddress),
+            ("http://ben:80", EntryError::WebAddress),
+            ("::1", EntryError::Ipv6),
+            ("[fd00::20]", EntryError::Ipv6),
+            ("[fd00::20]:7250", EntryError::Ipv6),
+            ("192.168.1.300:80", EntryError::Address),
             ("a..b", EntryError::Address),
             (":80", EntryError::Address),
             ("ben:", EntryError::Port),
             ("ben:0", EntryError::Port),
             ("1.2.3.4:0", EntryError::Port),
             ("ben:65536", EntryError::Port),
+            ("192.168.1.20:99999", EntryError::Port),
+            ("192.168.1.20:", EntryError::Port),
         ] {
             assert_eq!(JoinAddress::parse(text), Err(reason), "{text:?}");
         }

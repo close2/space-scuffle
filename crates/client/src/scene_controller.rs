@@ -46,6 +46,7 @@ use crate::indicators::{
 use crate::lab_ui::{LabState, LabTab};
 use crate::raised::RaisedLooks;
 use crate::selection::{HeroLineupIndex, SelectionState};
+use crate::unit_models::drawable::ModelsDrawable;
 use crate::unit_models::UnitModels;
 use crate::CatalogResource;
 use bevy::app::AppExit;
@@ -908,7 +909,7 @@ struct LookRules<'a> {
     look: BubbleLook,
     /// The still looks' data, if loaded.
     stills: Option<&'a BubbleStills>,
-    /// The 3D models, while the look that shows them is worn.
+    /// The 3D models, while the look that shows them is worn and they can be drawn.
     models: Option<&'a UnitModels>,
     /// The catalog, for which units aim with a turret.
     catalog: Option<&'a CatalogResource>,
@@ -1287,6 +1288,8 @@ pub struct LookResources<'w> {
     stills: Option<Res<'w, BubbleStills>>,
     /// The 3D models, once the look that shows them was worn.
     models: Option<Res<'w, UnitModels>>,
+    /// Whether the renderer can draw them yet; absent in an app without a renderer.
+    drawable: Option<Res<'w, ModelsDrawable>>,
     /// The unit catalog.
     catalog: Option<Res<'w, CatalogResource>>,
     /// The HUD's model, for the viewer's own casts and buildings; absent in an app without a HUD.
@@ -1304,7 +1307,8 @@ impl LookResources<'_> {
             models: self
                 .models
                 .as_deref()
-                .filter(|_| look == BubbleLook::Models),
+                .filter(|_| look == BubbleLook::Models)
+                .filter(|_| self.drawable.as_deref().is_none_or(ModelsDrawable::get)),
             stills,
             catalog: self.catalog.as_deref(),
             flash_gap: stills.map_or(0, |stills| stills.flash_gap_ticks(speed)),

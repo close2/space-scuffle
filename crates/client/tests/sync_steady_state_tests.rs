@@ -896,6 +896,11 @@ fn running_idle_army_modifies_no_bubble_material() {
     // The looks with a still picture write as little as the videos do, after the one write of the
     // switch.
     for look in BubbleLook::ALL {
+        if look == BubbleLook::Models {
+            harness.pause();
+            harness.wear_models();
+            harness.resume();
+        }
         *harness.app.world_mut().resource_mut::<BubbleLook>() = look;
         harness.step(2);
         let start = harness.world().current_tick;

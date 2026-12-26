@@ -577,6 +577,27 @@ impl Harness {
         }
     }
 
+    /// Wears the 3D look and stops on the first frame drawn in it.
+    ///
+    /// A thread reads the models and the renderer builds their pipelines while frames go by, so the wait
+    /// is bounded by the clock and not by a frame count.
+    pub fn wear_models(&mut self) {
+        use client::unit_models::{drawable::ModelsDrawable, UnitModels};
+        *self.app.world_mut().resource_mut() = client::bubble_look::BubbleLook::Models;
+        let begun = std::time::Instant::now();
+        loop {
+            let world = self.app.world();
+            let drawable = world.get_resource::<ModelsDrawable>();
+            if world.contains_resource::<UnitModels>() && drawable.is_none_or(ModelsDrawable::get) {
+                break;
+            }
+            assert!(begun.elapsed() < LOADING_LIMIT, "the models never loaded");
+            std::thread::sleep(Duration::from_millis(1));
+            self.step(1);
+        }
+        self.step(1);
+    }
+
     /// Runs frames until every atlas of the working set is read and uploaded.
     ///
     /// Threads read the atlases while frames go by and only a few arrive a frame, so the wait is
@@ -989,18 +1010,34 @@ pub fn root_with_two_rally_slots(slug: &str) -> tempfile::TempDir {
     directory
 }
 
+/// Makes `to` a symbolic link to the file or directory `from`. Windows allows it to an
+/// administrator and in developer mode only.
+///
+/// # Errors
+/// The system's, when `from` is missing or the link cannot be made.
+pub fn link(from: &Path, to: &Path) -> std::io::Result<()> {
+    // A link on Windows may hold neither `/` nor `..`, which the shipped root's path has.
+    let from = std::fs::canonicalize(from)?;
+    #[cfg(unix)]
+    return std::os::unix::fs::symlink(from, to);
+    #[cfg(windows)]
+    return if from.is_dir() {
+        std::os::windows::fs::symlink_dir(from, to)
+    } else {
+        std::os::windows::fs::symlink_file(from, to)
+    };
+}
+
 /// A temporary assets root, the shipped one but for the catalog files `files` names, each
 /// written with its given text (plan `2026-12-16-per-faction-creep` V-5): every other directory
 /// and catalog file links to the shipped one, so nothing under `assets/` is touched. The
-/// directory must outlive whatever is booted from it. Unix only: the mirror is made of symbolic
-/// links.
-#[cfg(unix)]
+/// directory must outlive whatever is booted from it. The mirror is made of symbolic links ([`link`]).
 pub fn root_with_catalog_files(files: &[(&str, String)]) -> tempfile::TempDir {
     let directory = tempfile::tempdir().expect("temporary root");
     for entry in std::fs::read_dir(assets()).expect("shipped root") {
         let entry = entry.expect("shipped root entry");
         if entry.file_name() != "catalog" {
-            std::os::unix::fs::symlink(entry.path(), directory.path().join(entry.file_name()))
+            link(&entry.path(), &directory.path().join(entry.file_name()))
                 .expect("link to a shipped directory");
         }
     }
@@ -1010,7 +1047,7 @@ pub fn root_with_catalog_files(files: &[(&str, String)]) -> tempfile::TempDir {
         let entry = entry.expect("shipped catalog file");
         let replaced = files.iter().any(|(name, _)| entry.file_name() == *name);
         if !replaced {
-            std::os::unix::fs::symlink(entry.path(), catalog.join(entry.file_name()))
+            link(&entry.path(), &catalog.join(entry.file_name()))
                 .expect("link to a shipped catalog file");
         }
     }
