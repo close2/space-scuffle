@@ -79,6 +79,8 @@ class Licences(unittest.TestCase):
 
     def test_an_unknown_licence_without_a_text_stops_the_package(self):
         with tempfile.TemporaryDirectory() as directory:
+            boost = [self.crate(directory, "boost", "BSL-1.0", {})]
+            self.assertIn("boost 1.0.0: BSL-1.0", package.crate_licences(boost, "apache text"))
             with self.assertRaises(package.PackageError):
                 package.crate_licences([self.crate(directory, "odd", "ISC", {})], "apache text")
 

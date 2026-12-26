@@ -98,7 +98,8 @@ jobs:
             "$@" --screenshot-out "$PWD/frame.png" < /dev/null || failed=1
             python3 tools/ci/frame_summary.py frame.png || failed=1
           }
-          player=("$RUNNER_TEMP"/player/*)
+          # `cd` turns the backslashes of Windows into what the pattern needs.
+          player=$(cd "$RUNNER_TEMP/player" && echo "$PWD"/*)
           if [ "$RUNNER_OS" = Windows ]; then
             try cmd //c "$(cygpath -w "$player/play.bat")" --max-frames 30
           else

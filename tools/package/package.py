@@ -35,6 +35,9 @@ DEVELOPMENT_ONLY = (
 # Files that are compressed already; deflating them again costs minutes and saves next to nothing.
 COMPRESSED = (".png", ".jpg", ".ktx2")
 
+# Licences that ask for nothing beside a program without its source: Boost's exempts machine-executable code.
+NO_TEXT_NEEDED = ("CC0-1.0", "BSL-1.0")
+
 LICENCE_FILE = re.compile(r"licen[cs]e|copying|notice|copyright|(^|[-_.])[ou]fl", re.IGNORECASE)
 
 MIT = """Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated
@@ -162,7 +165,7 @@ def crate_licences(crates, apache):
             elif "MIT" in licence:
                 holder = ", ".join(crate["authors"]) or f"the {name} authors"
                 texts.append((name, f"Copyright (c) {holder}\n\n{MIT}"))
-            elif licence != "CC0-1.0":  # CC0 asks for nothing.
+            elif licence not in NO_TEXT_NEEDED:
                 raise PackageError(f"{name} ({licence}) carries no licence text; add one to {Path(__file__).name}")
         for covered, text in texts:
             holders.setdefault(text.replace("\r\n", "\n").strip("\n"), []).append(covered)
@@ -184,14 +187,12 @@ def linked_crates(root, metadata):
     return sorted(crates, key=lambda crate: (crate["name"], crate["version"]))
 
 
-def write_licences(folder, root, metadata):
-    """Puts the licence of the game, of its libraries and of Rust's into `folder`."""
-    apache = (root / "LICENSE").read_text(encoding="utf-8")
+def write_licences(folder, root, libraries):
+    """Puts the licence of the game, of its libraries, the text `libraries`, and of Rust's into `folder`."""
     shutil.copyfile(root / "LICENSE", folder / "LICENSE.txt")
     licences = folder / "licences"
     licences.mkdir()
-    text = crate_licences(linked_crates(root, metadata), apache)
-    (licences / "libraries.txt").write_text(text, encoding="utf-8")
+    (licences / "libraries.txt").write_text(libraries, encoding="utf-8")
     sysroot = Path(run(["rustc", "--print", "sysroot"], cwd=root).strip())
     standard = sysroot / "share/doc/rust/COPYRIGHT-library.html"
     if not standard.is_file():
@@ -257,6 +258,8 @@ def make_package(out):
     machine = {"amd64": "x86_64"}.get(platform.machine().lower(), platform.machine().lower())
     title = f"{NAME}-{version}-{commit}-{system}-{machine}"
 
+    # Before the long build, because a library without a licence text ends here.
+    libraries = crate_licences(linked_crates(root, metadata), (root / "LICENSE").read_text(encoding="utf-8"))
     client = build_client(root, system)
     folder = out / title
     if folder.exists():
@@ -274,7 +277,7 @@ def make_package(out):
     (folder / start).chmod(0o755)
     (folder / "README.txt").write_text(readme(title, note), encoding="utf-8")
     shutil.copyfile(root / GUIDE, folder / Path(GUIDE).name)
-    write_licences(folder, root, metadata)
+    write_licences(folder, root, libraries)
 
     identity = content_identity(program)
     if identity != content_identity(program, root / "assets"):
