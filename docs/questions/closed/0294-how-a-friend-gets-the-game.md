@@ -39,3 +39,10 @@ click. Signing would remove this and costs money; tell me if you want that looke
 ## Answer
 
 (b) GitHub builds the Windows and macOS packages and keeps them as workflow artifacts for download (2026-12-26).
+
+## Resolution
+
+Done in the commit that moves this file: a run of `.github/workflows/client-platforms.yml` on `main` keeps the two
+packages that passed its checks as downloads for 90 days (input `upload`, on unless switched off). No release, no tag,
+no other host, no change of visibility. How a friend downloads is in `docs/guides/play-with-a-friend.md` and in the
+package's `README.txt`.
