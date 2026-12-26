@@ -347,7 +347,7 @@ fn the_menu_changes_the_bubbles_of_a_network_match_without_pausing_it() {
     click(&mut ben, |hud| hud.menu_looks[2]);
     let worn = |client: &Harness| *client.app.world().resource::<BubbleLook>();
     assert_eq!(worn(&ben), BubbleLook::ALL[2]);
-    assert_eq!(worn(&ada), BubbleLook::Video);
+    assert_eq!(worn(&ada), BubbleLook::Solid, "the look a match starts in");
     assert!(setup(&ben).menu_open);
 
     let begun = [ada.world().current_tick, ben.world().current_tick];

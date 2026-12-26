@@ -551,8 +551,8 @@ fn a_scenario_match_keeps_its_seed_and_its_menu_leads_to_the_setup_screen() {
     assert_plays_the_choices(&mut harness);
 }
 
-/// The match menu switches the bubbles' look during the match: every live bubble wears it, in the
-/// atlas it had, and the videos come back as they were.
+/// A match starts in the solid look. The match menu switches the look during the match: every live
+/// bubble wears it, in the atlas it had, and the next match starts in the look chosen last.
 #[test]
 fn the_match_menu_switches_the_bubbles_look() {
     let mut harness = Harness::boot_scenario(ClientMode::Skirmish, SKIRMISH_SCENARIO);
@@ -574,6 +574,7 @@ fn the_match_menu_switches_the_bubbles_look() {
     };
     let before = worn(&mut harness);
     assert_ne!(before.len(), 0, "the match shows bubbles");
+    assert!(before.iter().all(|(look, _)| *look == BubbleLook::Solid));
     let button = hud(&harness).menu;
     press(&mut harness, button);
     harness.step(2);
@@ -587,6 +588,16 @@ fn the_match_menu_switches_the_bubbles_look() {
         let expected: Vec<_> = before.iter().map(|(_, atlas)| (drawn, *atlas)).collect();
         assert_eq!(worn(&mut harness), expected);
     }
+
+    let chosen = BubbleLook::ALL[0];
+    let button = hud(&harness).menu_setup;
+    press(&mut harness, button);
+    harness.step(2);
+    start(&mut harness);
+    assert_eq!(*harness.app.world().resource::<BubbleLook>(), chosen);
+    let next = worn(&mut harness);
+    assert_ne!(next.len(), 0, "the next match shows bubbles");
+    assert!(next.iter().all(|(look, _)| *look == chosen));
 }
 
 /// The open menu takes the keys and the clicks meant for the battle, which runs on behind it, and

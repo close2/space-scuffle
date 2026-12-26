@@ -1297,7 +1297,7 @@ impl LookResources<'_> {
     /// The rules of a battle that runs at `speed` times real time.
     fn rules(&self, speed: u32) -> LookRules<'_> {
         let stills = self.stills.as_deref();
-        let look = self.look.as_deref().copied().unwrap_or_default();
+        let look = self.look.as_deref().copied().unwrap_or(BubbleLook::Video);
         LookRules {
             damaged: self.damaged.as_deref(),
             look,
