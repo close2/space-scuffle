@@ -989,18 +989,34 @@ pub fn root_with_two_rally_slots(slug: &str) -> tempfile::TempDir {
     directory
 }
 
+/// Makes `to` a symbolic link to the file or directory `from`. Windows allows it to an
+/// administrator and in developer mode only.
+///
+/// # Errors
+/// The system's, when `from` is missing or the link cannot be made.
+pub fn link(from: &Path, to: &Path) -> std::io::Result<()> {
+    // A link on Windows may hold neither `/` nor `..`, which the shipped root's path has.
+    let from = std::fs::canonicalize(from)?;
+    #[cfg(unix)]
+    return std::os::unix::fs::symlink(from, to);
+    #[cfg(windows)]
+    return if from.is_dir() {
+        std::os::windows::fs::symlink_dir(from, to)
+    } else {
+        std::os::windows::fs::symlink_file(from, to)
+    };
+}
+
 /// A temporary assets root, the shipped one but for the catalog files `files` names, each
 /// written with its given text (plan `2026-12-16-per-faction-creep` V-5): every other directory
 /// and catalog file links to the shipped one, so nothing under `assets/` is touched. The
-/// directory must outlive whatever is booted from it. Unix only: the mirror is made of symbolic
-/// links.
-#[cfg(unix)]
+/// directory must outlive whatever is booted from it. The mirror is made of symbolic links ([`link`]).
 pub fn root_with_catalog_files(files: &[(&str, String)]) -> tempfile::TempDir {
     let directory = tempfile::tempdir().expect("temporary root");
     for entry in std::fs::read_dir(assets()).expect("shipped root") {
         let entry = entry.expect("shipped root entry");
         if entry.file_name() != "catalog" {
-            std::os::unix::fs::symlink(entry.path(), directory.path().join(entry.file_name()))
+            link(&entry.path(), &directory.path().join(entry.file_name()))
                 .expect("link to a shipped directory");
         }
     }
@@ -1010,7 +1026,7 @@ pub fn root_with_catalog_files(files: &[(&str, String)]) -> tempfile::TempDir {
         let entry = entry.expect("shipped catalog file");
         let replaced = files.iter().any(|(name, _)| entry.file_name() == *name);
         if !replaced {
-            std::os::unix::fs::symlink(entry.path(), catalog.join(entry.file_name()))
+            link(&entry.path(), &catalog.join(entry.file_name()))
                 .expect("link to a shipped catalog file");
         }
     }
