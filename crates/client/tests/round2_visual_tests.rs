@@ -312,11 +312,20 @@ fn test_shader_wgsl_syntax_and_uniform_alignment() {
         ),
         "@binding(1) must be texture_2d_array<f32>, found {texture:?}"
     );
-    let sampler = &shader.module.types[shader.global_at(2, 2).ty].inner;
-    assert!(
-        matches!(sampler, naga::TypeInner::Sampler { comparison: false }),
-        "@binding(2) must be a filtering sampler, found {sampler:?}"
-    );
+    // Every unit has such a material, and Direct3D 12 has 2048 places for bound samplers in all.
+    let samplers = shader
+        .module
+        .global_variables
+        .iter()
+        .filter(|(_, global)| {
+            global.binding.as_ref().is_some_and(|at| at.group == 2)
+                && matches!(
+                    shader.module.types[global.ty].inner,
+                    naga::TypeInner::Sampler { .. }
+                )
+        })
+        .count();
+    assert_eq!(samplers, 0, "a bubble's material must bind no sampler");
 
     for (name, value) in BUBBLE_FLAGS {
         assert_eq!(

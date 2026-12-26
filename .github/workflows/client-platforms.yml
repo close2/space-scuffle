@@ -8,6 +8,11 @@ name: Client on Windows and macOS
 on:
   workflow_dispatch:
     inputs:
+      system:
+        description: The system to try
+        type: choice
+        options: [both, windows, macos]
+        default: both
       tests:
         description: Run the tests too (they build the client's libraries a second time)
         type: boolean
@@ -27,18 +32,12 @@ env:
 jobs:
   client:
     name: Client (${{ matrix.name }})
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ startsWith(matrix.name, 'Windows') && 'windows-latest' || 'macos-15' }}
     timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - name: Windows x86_64
-            os: windows-latest
-            battle_frames: 90
-          - name: macOS ARM64
-            os: macos-15
-            battle_frames: 900
+        name: ${{ fromJSON(inputs.system == 'windows' && '["Windows x86_64"]' || inputs.system == 'macos' && '["macOS ARM64"]' || '["Windows x86_64", "macOS ARM64"]') }}
     defaults:
       run:
         shell: bash
@@ -79,13 +78,12 @@ jobs:
 
       # The runners have no real GPU: Windows draws with its software adapter (WARP), macOS with a
       # paravirtual Metal device. A run with `--max-frames` hides its window unless told to show it, and
-      # Windows sends a hidden window no redraw, so the run would never end. On macOS
-      # the battle runs until its fight before the camera is over (about tick 1200). WARP falls many frames
-      # behind, and what those frames hold fills Direct3D's 2048 sampler places after some 200 of them, so
-      # Windows stops before the fight.
+      # Windows sends a hidden window no redraw, so the run would never end. The battle runs until its
+      # fight before the camera is over (about tick 1200). WARP takes seconds for a frame; a client that let
+      # it fall behind filled Direct3D's 2048 sampler places after some 250 frames, so a run must be longer.
       - name: Start the client, take a frame, leave
         if: ${{ !cancelled() }}
-        timeout-minutes: 30
+        timeout-minutes: 75
         env:
           RUST_BACKTRACE: 1
           NO_COLOR: 1
@@ -106,5 +104,5 @@ jobs:
             try "$player/play.command" --max-frames 30
           fi
           try "$player/space-scuffle" --skirmish --max-frames 30
-          try "$player/space-scuffle" --battle --scenario scenarios/showcase_effects.ron --max-frames ${{ matrix.battle_frames }}
+          try "$player/space-scuffle" --battle --scenario scenarios/showcase_effects.ron --max-frames 900
           exit $failed

@@ -4,6 +4,10 @@
 //! including frames whose camera or screenshot-copy pipelines are still pending.
 //! Initialization precedes camera rendering and never replaces the final scene.
 //!
+//! It bounds the frames that wait for the GPU ([`FRAMES_IN_FLIGHT`]). What a frame binds lives until
+//! the GPU has drawn it, and Direct3D 12 has room for 2048 bound samplers in all, so a renderer that
+//! falls behind without a bound ends the client.
+//!
 //! It also owns the one rule about old software Vulkan that more than one tool needs (Q0009):
 //! [`mesa_release`] reads the Mesa release from `vulkaninfo --summary`, and
 //! [`lavapipe_anisotropy_override`] says whether `lavapipe` of that release needs the terrain
@@ -22,10 +26,10 @@ use bevy::render::render_graph::{
     Node, NodeRunError, RenderGraph, RenderGraphContext, RenderLabel,
 };
 use bevy::render::render_resource::{
-    LoadOp, Operations, RenderPassColorAttachment, RenderPassDescriptor, StoreOp,
+    LoadOp, Maintain, Operations, RenderPassColorAttachment, RenderPassDescriptor, StoreOp,
     TextureViewDescriptor,
 };
-use bevy::render::renderer::RenderContext;
+use bevy::render::renderer::{RenderContext, RenderDevice, RenderQueue};
 use bevy::render::view::ExtractedWindows;
 use bevy::render::RenderApp;
 use bevy::render::{Extract, ExtractSchedule, Render, RenderSet};
@@ -73,10 +77,46 @@ impl Plugin for RenderCompatibilityPlugin {
             .insert_resource(status)
             .init_resource::<FinalRenderFrame>()
             .add_systems(ExtractSchedule, extract_exit_request)
-            .add_systems(Render, finish_final_render.after(RenderSet::PostCleanup));
+            .add_systems(
+                Render,
+                (
+                    wait_for_an_earlier_frame.in_set(RenderSet::Cleanup),
+                    finish_final_render.after(RenderSet::PostCleanup),
+                ),
+            );
         let mut graph = render.world_mut().resource_mut::<RenderGraph>();
         graph.add_node(InitializeAcquiredSurfaces, SurfaceInitializationNode);
         graph.add_node_edge(InitializeAcquiredSurfaces, CameraDriverLabel);
+    }
+}
+
+/// Frames the GPU may still have to draw when the next one is prepared.
+///
+/// One more than Bevy lets a window queue (`desired_maximum_frame_latency`, 2), so a GPU that keeps
+/// up never waits here.
+pub const FRAMES_IN_FLIGHT: usize = 3;
+
+/// Waits, after a frame is submitted, until the GPU has drawn the frame [`FRAMES_IN_FLIGHT`] before it.
+///
+/// The swapchain alone is no bound: wgpu's Direct3D 12 backend waits one second for the GPU to take a
+/// queued frame and then goes on without it, and an offscreen canvas has no swapchain. Polling also
+/// frees what the drawn frames bound.
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "Bevy passes system parameters by value"
+)]
+fn wait_for_an_earlier_frame(
+    device: Res<'_, RenderDevice>,
+    queue: Res<'_, RenderQueue>,
+    mut submitted: Local<'_, [Option<Maintain>; FRAMES_IN_FLIGHT]>,
+    mut frame: Local<'_, usize>,
+) {
+    // Bevy keeps the index of its own submission to itself; an empty one after it marks the frame.
+    let drawn = Maintain::WaitForSubmissionIndex(queue.submit([]));
+    let earlier = submitted[*frame].replace(drawn);
+    *frame = (*frame + 1) % FRAMES_IN_FLIGHT;
+    if let Some(earlier) = earlier {
+        device.poll(earlier);
     }
 }
 
@@ -207,7 +247,7 @@ fn finish_final_render(
     final_frame: Res<'_, FinalRenderFrame>,
     status: Res<'_, ShutdownStatus>,
     mut cache: ResMut<'_, bevy::render::render_resource::PipelineCache>,
-    device: Res<'_, bevy::render::renderer::RenderDevice>,
+    device: Res<'_, RenderDevice>,
 ) {
     if final_frame.0 && drain_pipeline_workers(&mut cache, &device).is_err() {
         status.0.store(true, Ordering::Release);
@@ -216,9 +256,9 @@ fn finish_final_render(
 
 fn drain_pipeline_workers(
     cache: &mut bevy::render::render_resource::PipelineCache,
-    device: &bevy::render::renderer::RenderDevice,
+    device: &RenderDevice,
 ) -> Result<(), RendererShutdownError> {
-    use bevy::render::render_resource::{CachedPipelineState, Maintain};
+    use bevy::render::render_resource::CachedPipelineState;
     let deadline = Instant::now() + Duration::from_secs(30);
     let mut expired = false;
     cache.process_queue();
