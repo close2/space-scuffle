@@ -139,6 +139,10 @@ jobs:
         if: matrix.shard == '4/4'
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
+      - name: Test the packaging tool
+        if: matrix.shard == '4/4'
+        run: python3 -m unittest discover -s tools/package
+
       - name: Disk budget before the test build
         run: |
           df -h "$GITHUB_WORKSPACE"

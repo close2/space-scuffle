@@ -37,6 +37,8 @@
 //! - No unit, structure or loadout is named in Rust: the spec names the source loadout.
 //! - The run fails with a typed error, never a partial report, when the battle fails, the match
 //!   ends early, the scenario has the wrong number of units or too few units are in view.
+//! - The bubbles play their videos, not the look a match starts in: the budget and the recorded
+//!   series were measured with them.
 //! - A report file is never overwritten.
 //! - A run whose environment contradicts its declared display path writes nothing.
 
@@ -593,6 +595,7 @@ pub fn run(options: &FrameBudgetOptions) -> Result<report::FrameBudgetReport, Fr
         &fixture::scenario_path(&scenario.name),
     )?;
     configure_window(&mut app, options.resolution)?;
+    app.insert_resource(client::bubble_look::BubbleLook::Video);
     if options.render_diagnostics {
         app.add_plugins(bevy::render::diagnostic::RenderDiagnosticsPlugin);
     }

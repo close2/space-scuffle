@@ -3,7 +3,13 @@
 One player hosts, the other joins by address. The game asks no outside service and does not talk to your router, so a
 friend outside your home needs one setting in the host's router (step 4).
 
-1. **Both:** get the same newest version of the game from the same place and start it with `--play`. Switch off any VPN.
+1. **Both:** start the same newest version of the game. Switch off any VPN.
+   - Whoever has the repository makes a package with `python3 tools/package/package.py`. It needs what building the
+     game needs, takes some minutes, and prints where it wrote the archive (about 870 MB).
+   - A package runs only on the kind of system it was made on: a friend with Windows needs one made on Windows. Hand
+     it over as you would any large file. The friend unpacks it and opens `play`; `README.txt` in it says what to do
+     when the system warns of an unsigned program.
+   - A package and `cargo run --release -p client -- --play` play each other when both are of the same commit.
 2. **Host:** choose *Host a match*, pick a faction and a map, type your name and leave the port at 7250. Press *Host*,
    and allow the game if the system's firewall asks. The screen *Waiting for a player* shows the address to read out:
    - "In your home network, the other player joins 192.168.1.20:7250": this one. With several, try them in that order.

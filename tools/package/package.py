@@ -1,0 +1,300 @@
+"""Builds the game for the system this runs on and packs it for somebody who has neither Rust nor the repository.
+
+Writes a folder and a zip archive of it, `space-scuffle-<version>-<commit>-<system>`, holding the release client,
+a file to start it with (`play`, `play.command` or `play.bat`), the assets the client reads and the licence texts.
+Only committed files of `assets/` are taken. The packed program must then name the same content identity as it
+does with the repository's assets, or no archive is written. Nothing is uploaded.
+
+Usage: python3 tools/package/package.py [--out DIRECTORY]
+Needs what building the client needs, and Python 3.9 or later; standard library only.
+"""
+
+import argparse
+import json
+import os
+import platform
+import re
+import shutil
+import subprocess
+import sys
+import zipfile
+from pathlib import Path, PurePosixPath
+
+NAME = "space-scuffle"
+GUIDE = "docs/guides/play-with-a-friend.md"
+
+# What the client never opens. Everything else under assets/ is packed, so a new kind of file arrives by itself.
+DEVELOPMENT_ONLY = (
+    "ai_keyframes/",  # pictures the clips were generated from
+    "source_art/",  # pictures the terrain textures were baked from
+    "captures/",  # scripts of the capture tools
+    "media/veo_",  # requests and budget of the media generator
+    "media/media_repository.ron",  # where raw media live
+)
+
+# Files that are compressed already; deflating them again costs minutes and saves next to nothing.
+COMPRESSED = (".png", ".jpg", ".ktx2")
+
+# Licences that ask for nothing beside a program without its source: Boost's exempts machine-executable code.
+NO_TEXT_NEEDED = ("CC0-1.0", "BSL-1.0")
+
+LICENCE_FILE = re.compile(r"licen[cs]e|copying|notice|copyright|(^|[-_.])[ou]fl", re.IGNORECASE)
+
+MIT = """Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the Software without restriction, including without limitation the
+rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to
+permit persons to whom the Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of the
+Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE
+WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+"""
+
+# Per system: the start file, its text, and what a player there must know before the first start.
+START = {
+    "linux": (
+        "play",
+        '#!/bin/sh\n# Starts the game from any directory.\ncd "$(dirname "$0")" && exec ./space-scuffle --play "$@"\n',
+        "Start `play`. The graphics driver must offer Vulkan. If the system reports a missing GLIBC version, it is\n"
+        "older than the one the game was built on.\n",
+    ),
+    "macos": (
+        "play.command",
+        '#!/bin/sh\n# Starts the game from any directory.\ncd "$(dirname "$0")" && exec ./space-scuffle --play "$@"\n',
+        "Open `play.command`. The game is not signed, so macOS refuses it the first time. Open Terminal, type\n"
+        "`xattr -dr com.apple.quarantine ` with a space at the end, drag this folder into the window, press Return\n"
+        "and open `play.command` again.\n",
+    ),
+    "windows": (
+        "play.bat",
+        '@echo off\r\nrem Starts the game from any directory; the window stays open when it failed.\r\n'
+        '"%~dp0space-scuffle.exe" --play %*\r\nif errorlevel 1 pause\r\n',
+        "Unpack the whole archive first, then open `play.bat`. The game is not signed: if Windows shows a blue\n"
+        "warning, choose \"More info\", then \"Run anyway\".\n",
+    ),
+}
+
+
+class PackageError(Exception):
+    """Why no package can be made."""
+
+
+def run(command, **options):
+    """The standard output of `command`; its messages go to the terminal."""
+    done = subprocess.run(command, stdout=subprocess.PIPE, encoding="utf-8", check=False, **options)
+    if done.returncode != 0:
+        raise PackageError(f"`{' '.join(map(str, command[:4]))} …` ended with status {done.returncode}")
+    return done.stdout
+
+
+def system_name():
+    """`linux`, `macos` or `windows`."""
+    name = {"Linux": "linux", "Darwin": "macos", "Windows": "windows"}.get(platform.system())
+    if name is None:
+        raise PackageError(f"no package is known for {platform.system()}")
+    return name
+
+
+def shipped_assets(tracked):
+    """Of the asset files `tracked`, relative to assets/ and written with `/`, those the client reads, sorted."""
+    known = set(tracked)
+
+    def needed(name):
+        if name.startswith(DEVELOPMENT_ONLY) or name.endswith("_tiled_preview.png"):
+            return False
+        # The client never opens the PNG master of an atlas that has a GPU file.
+        return not (name.endswith(".png") and name[: -len(".png")] + ".ktx2" in known)
+
+    return sorted(name for name in known if needed(name))
+
+
+def build_client(root, system):
+    """Builds the release client and returns its path."""
+    cargo_home = Path(os.environ.get("CARGO_HOME") or Path.home() / ".cargo")
+    sysroot = run(["rustc", "--print", "sysroot"], cwd=root).strip()
+    # Panic messages name source files: keep this machine's directories out of them. The last match counts.
+    renamed = {Path.home(): "home", cargo_home: "cargo", sysroot: "rust", root: NAME}
+    flags = [f"--remap-path-prefix={directory}={name}" for directory, name in renamed.items()]
+    if system == "windows":
+        # A player's Windows may lack the Visual C++ runtime.
+        flags += ["-C", "target-feature=+crt-static"]
+    environment = {**os.environ, "CARGO_ENCODED_RUSTFLAGS": "\x1f".join(flags)}
+    command = "cargo build --release --locked -p client --bin client --message-format json-render-diagnostics"
+    for line in run(command.split(), cwd=root, env=environment).splitlines():
+        message = json.loads(line)
+        if message.get("executable") and message["target"]["name"] == "client":
+            return Path(message["executable"])
+    raise PackageError("cargo named no client executable")
+
+
+def licence_files(directory):
+    """The licence texts of the crate in `directory`: its own, and those of the fonts it embeds."""
+    own = [path for path in sorted(directory.iterdir()) if LICENCE_FILE.search(path.name)]
+    nested = [path for path in own if path.is_dir()]
+    texts = [path for path in own if path.is_file()]
+    for folder in nested:
+        texts += sorted(path for path in folder.rglob("*") if path.is_file())
+    fonts = directory / "fonts"
+    if fonts.is_dir():
+        # Hack's licence is `Hack-Regular.txt`, so every text beside a font counts.
+        extra = [path for path in sorted(fonts.iterdir()) if path.suffix == ".txt" or LICENCE_FILE.search(path.name)]
+    else:
+        extra = []
+    return texts, extra
+
+
+def crate_licences(crates, apache):
+    """The licence texts of `crates`, `cargo metadata` packages, as one text; each distinct text stands once."""
+    holders = {}
+    overview = []
+    for crate in crates:
+        name = f"{crate['name']} {crate['version']}"
+        licence = crate["license"] or "see its licence file"
+        overview.append(f"{name}: {licence}")
+        own, fonts = licence_files(Path(crate["manifest_path"]).parent)
+        texts = [(name, path.read_text(encoding="utf-8", errors="replace")) for path in own]
+        texts += [(f"{name} ({path.name})", path.read_text(encoding="utf-8", errors="replace")) for path in fonts]
+        if not own:
+            # Published without its licence text: the standard text of a licence it offers.
+            if "Apache-2.0" in licence:
+                texts.append((name, apache))
+            elif "MIT" in licence:
+                holder = ", ".join(crate["authors"]) or f"the {name} authors"
+                texts.append((name, f"Copyright (c) {holder}\n\n{MIT}"))
+            elif licence not in NO_TEXT_NEEDED:
+                raise PackageError(f"{name} ({licence}) carries no licence text; add one to {Path(__file__).name}")
+        for covered, text in texts:
+            holders.setdefault(text.replace("\r\n", "\n").strip("\n"), []).append(covered)
+    parts = ["The game contains these libraries, under these licences:\n\n" + "\n".join(overview)]
+    parts += [f"{'=' * 100}\nFor {', '.join(dict.fromkeys(names))}:\n\n{text}" for text, names in holders.items()]
+    return "\n\n".join(parts) + "\n"
+
+
+def linked_crates(root, metadata):
+    """The packages of other people that are linked into the client on this system, sorted."""
+    tree = "cargo tree -p client -e normal,no-proc-macro --prefix none --format {p} --locked"
+    linked = {tuple(line.split()[:2]) for line in run(tree.split(), cwd=root).splitlines() if line.strip()}
+    own = set(metadata["workspace_members"])
+    crates = [
+        package
+        for package in metadata["packages"]
+        if (package["name"], "v" + package["version"]) in linked and package["id"] not in own
+    ]
+    return sorted(crates, key=lambda crate: (crate["name"], crate["version"]))
+
+
+def write_licences(folder, root, libraries):
+    """Puts the licence of the game, of its libraries, the text `libraries`, and of Rust's into `folder`."""
+    shutil.copyfile(root / "LICENSE", folder / "LICENSE.txt")
+    licences = folder / "licences"
+    licences.mkdir()
+    (licences / "libraries.txt").write_text(libraries, encoding="utf-8")
+    sysroot = Path(run(["rustc", "--print", "sysroot"], cwd=root).strip())
+    standard = sysroot / "share/doc/rust/COPYRIGHT-library.html"
+    if not standard.is_file():
+        raise PackageError("the Rust toolchain lacks the licence texts of its standard library")
+    shutil.copyfile(standard, licences / "rust-standard-library.html")
+
+
+def readme(title, note):
+    """The first text a player reads."""
+    return (
+        f"{title}\n\n{note}\nTo play against somebody on another computer, read play-with-a-friend.md. Both need a "
+        "package of the same\nversion; their systems may differ.\n\nThe game is under the licence in LICENSE.txt. The "
+        "texts for the libraries in it are in licences/, that of the\nfont Barlow Semi Condensed is beside it in "
+        "assets/fonts/. Where the clips, pictures and models come from is told\nby the provenance.ron files beside "
+        "them.\n"
+    )
+
+
+def content_identity(program, assets=None):
+    """What `program` compares with another player's, with its own assets or with those in `assets`."""
+    outside = {"SPACE_SCUFFLE_ASSETS", "CARGO_MANIFEST_DIR"}
+    environment = {key: value for key, value in os.environ.items() if key not in outside}
+    if assets is not None:
+        environment["SPACE_SCUFFLE_ASSETS"] = str(assets)
+    # From the parent directory: what lies in the current one must not matter.
+    return run([str(program), "--content-identity"], cwd=program.parent.parent, env=environment)
+
+
+def write_archive(folder):
+    """Packs `folder` beside itself and returns the archive; start files stay executable."""
+    archive = folder.with_name(folder.name + ".zip")
+    with zipfile.ZipFile(archive, "w") as packed:
+        for path in sorted(path for path in folder.rglob("*") if path.is_file()):
+            stored = path.suffix in COMPRESSED
+            kind = zipfile.ZIP_STORED if stored else zipfile.ZIP_DEFLATED
+            packed.write(path, path.relative_to(folder.parent).as_posix(), compress_type=kind)
+    return archive
+
+
+def summary(archive):
+    """What the archive weighs and which parts of it weigh most, in MB."""
+    sizes = {}
+    with zipfile.ZipFile(archive) as packed:
+        for entry in packed.infolist():
+            parts = PurePosixPath(entry.filename).parts[1:]
+            clips = parts[:2] == ("assets", "textures") and entry.filename.endswith(".ktx2")
+            part = "clips of the video look" if clips else "/".join(parts[:2]) if parts[0] == "assets" else "program"
+            sizes[part] = sizes.get(part, 0) + entry.compress_size
+    lines = [f"{archive}: {archive.stat().st_size / 1e6:.0f} MB"]
+    lines += [f"  {size / 1e6:7.1f} MB  {part}" for part, size in sorted(sizes.items(), key=lambda item: -item[1])]
+    return "\n".join(lines)
+
+
+def make_package(out):
+    """Builds, fills, checks and packs one package under `out`; returns the archive."""
+    system = system_name()
+    root = Path(run(["git", "rev-parse", "--show-toplevel"], cwd=Path(__file__).parent).strip())
+    metadata = json.loads(run("cargo metadata --format-version 1 --locked".split(), cwd=root))
+    version = next(package["version"] for package in metadata["packages"] if package["name"] == "client")
+    commit = run(["git", "rev-parse", "--short=9", "HEAD"], cwd=root).strip()
+    if run(["git", "status", "--porcelain", "--untracked-files=no"], cwd=root).strip():
+        commit += "-modified"
+    machine = {"amd64": "x86_64"}.get(platform.machine().lower(), platform.machine().lower())
+    title = f"{NAME}-{version}-{commit}-{system}-{machine}"
+
+    # Before the long build, because a library without a licence text ends here.
+    libraries = crate_licences(linked_crates(root, metadata), (root / "LICENSE").read_text(encoding="utf-8"))
+    client = build_client(root, system)
+    folder = out / title
+    if folder.exists():
+        shutil.rmtree(folder)
+    folder.mkdir(parents=True)
+    program = folder / (NAME + client.suffix)
+    shutil.copy2(client, program)
+    tracked = run(["git", "ls-files", "-z", "."], cwd=root / "assets").split("\0")
+    for name in shipped_assets(filter(None, tracked)):
+        target = folder / "assets" / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(root / "assets" / name, target)
+    start, script, note = START[system]
+    (folder / start).write_bytes(script.encode())
+    (folder / start).chmod(0o755)
+    (folder / "README.txt").write_text(readme(title, note), encoding="utf-8")
+    shutil.copyfile(root / GUIDE, folder / Path(GUIDE).name)
+    write_licences(folder, root, libraries)
+
+    identity = content_identity(program)
+    if identity != content_identity(program, root / "assets"):
+        raise PackageError("the package would not be let into a match with the repository's own build")
+    print(identity.strip())
+    return write_archive(folder)
+
+
+def main():
+    """Makes the package the command line asks for."""
+    parser = argparse.ArgumentParser(description="Packs the game for a player without Rust or the repository.")
+    parser.add_argument("--out", type=Path, default=Path("target/package"), help="default: target/package")
+    try:
+        print(summary(make_package(parser.parse_args().out.resolve())))
+    except (PackageError, OSError) as error:
+        sys.exit(f"no package: {error}")
+
+
+if __name__ == "__main__":
+    main()

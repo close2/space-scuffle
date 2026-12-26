@@ -31,3 +31,10 @@ fight).
 ## Answer
 
 Not yet sure which style is preferred: leave all four bubble looks as selectable options. Any default at match start is fine (2026-12-25).
+
+## Resolution
+
+All five looks stay in the match menu and behind `--bubble-look`; no look's code or media is removed. A match, alone or
+over the network, now starts in the solid look: in the ninth playtest it read better than the videos in 7 of 7 pairs of
+pictures. The choice holds from match to match until the game is closed; it is not stored, because the client stores no
+settings yet. Done in the commit that moved this file here.
