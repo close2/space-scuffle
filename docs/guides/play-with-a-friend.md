@@ -28,9 +28,9 @@ friend outside your home needs one setting in the host's router (step 4).
 
 If the router cannot forward ports, let the other player host.
 
-The game remembers your name, port, the address joined last and your picks in one file; deleting it resets everything:
-`~/.config/space-scuffle/settings.ron` (Linux), `%APPDATA%\space-scuffle\settings.ron` (Windows) or
-`~/Library/Application Support/space-scuffle/settings.ron` (macOS).
+The game remembers your name, port, the address joined last and your picks in the file settings.ron; deleting it resets
+everything. It lies in `~/.config/space-scuffle` (Linux), `%APPDATA%\space-scuffle` (Windows) or
+`~/Library/Application Support/space-scuffle` (macOS).
 
 ## Other messages
 
