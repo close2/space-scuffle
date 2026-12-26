@@ -6,7 +6,8 @@
 //! creep there. Once per tick, after the last phase that changes the world
 //! ([`SimWorld::update_remembered_creep`], beside `update_remembered_structures`), each player's
 //! bits take the true creep wherever its vision map shows the cell `Visible` and keep their
-//! value everywhere else:
+//! value everywhere else (a world built from a scenario starts with the same fold on the sight of
+//! its starting units, `SimWorld::remember_opening`, so the view of tick 0 has the start creep):
 //! `known = (known & !visible) | (creep & visible)`, a word at a time. A cell never seen is
 //! never set, since only visible cells are written. [`SimWorld::write_player_view`] publishes
 //! the viewer's bits as `PlayerView::creep`, with `PlayerView::creep_revision`, which changes

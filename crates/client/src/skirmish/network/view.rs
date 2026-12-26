@@ -262,14 +262,6 @@ pub fn shown_name(name: &Label) -> String {
     cut
 }
 
-/// The other player's seat in `setup`, for the side that is `role`.
-pub(super) const fn peer_seat(setup: &MatchSetup, role: Role) -> &Seat {
-    match role {
-        Role::Host => &setup.guest,
-        Role::Guest => &setup.host,
-    }
-}
-
 /// An agreed match that this machine can play.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AgreedMatch {
@@ -444,9 +436,13 @@ pub(super) fn joining_sign(address: &str) -> Sign {
     }
 }
 
-/// The sign of an offered match, on the side of a guest who has not answered.
-pub(super) fn offer_sign(setup: &MatchSetup, map_differs: bool, content: &SkirmishContent) -> Sign {
-    let host = shown_name(&setup.host.name);
+/// The sign of the match that `host` offers, on the side of a guest who has not answered.
+pub(super) fn offer_sign(
+    setup: &MatchSetup,
+    host: &str,
+    map_differs: bool,
+    content: &SkirmishContent,
+) -> Sign {
     let title = format!("{host} offers a match");
     if let Err(problem) = AgreedMatch::find(setup, Role::Guest, map_differs, content) {
         return Sign {
@@ -560,17 +556,18 @@ pub(super) fn unanswered_words(host: &str) -> (String, Vec<String>) {
     )
 }
 
-/// The words for the end of a session: a short title and what follows from it. `address` is the
-/// one a guest asked, and `detail` whatever else is known.
+/// The words for the end of a session: a short title and what follows from it. `own` is this
+/// player's name if the match had begun, `address` the one a guest asked, and `detail` whatever
+/// else is known.
 pub(super) fn end_words(
     reason: &EndReason,
-    played: bool,
+    own: Option<&str>,
     peer: &str,
     address: &JoinAddress,
     detail: Option<&str>,
 ) -> (String, Vec<String>) {
     let no_winner = || {
-        if played {
+        if own.is_some() {
             vec!["The match has no winner.".to_owned()]
         } else {
             Vec::new()
@@ -580,8 +577,13 @@ pub(super) fn end_words(
         // The player who left is not shown this; a socket that failed here ends the match so.
         EndReason::Left => ("The connection failed", no_winner()),
         EndReason::Unplayable => ("This match cannot be played here", Vec::new()),
-        EndReason::PeerLeft if played => ("Victory", vec![format!("{peer} left the match.")]),
-        EndReason::PeerLeft => return (format!("{peer} left the match"), Vec::new()),
+        EndReason::PeerLeft => match own {
+            Some(own) => (
+                "Victory",
+                vec![format!("{peer} left the match."), format!("{own} won.")],
+            ),
+            None => return (format!("{peer} left the match"), Vec::new()),
+        },
         EndReason::PeerUnplayable => {
             let why = "They declined it, or their game does not have the same map.";
             return (format!("{peer} does not play this match"), vec![why.into()]);
@@ -598,8 +600,15 @@ pub(super) fn end_words(
             let why = format!("One of the two games was still loading after {minutes} minutes.");
             return ("The match did not start".into(), vec![why]);
         }
-        EndReason::TimedOut if !played => return (format!("The connection to {peer} was lost"), Vec::new()),
-        EndReason::TimedOut => ("Connection lost", no_winner()),
+        EndReason::TimedOut => {
+            let what = format!("The connection to {peer} was lost");
+            if own.is_none() {
+                return (what, Vec::new());
+            }
+            let mut lines = vec![format!("{what}.")];
+            lines.extend(no_winner());
+            ("Connection lost", lines)
+        }
         EndReason::NoAnswer => (
             "Nobody answers at this address",
             // In the order of the host's own list in `hosting_sign`.

@@ -41,6 +41,7 @@
 
 pub mod actions;
 pub mod attack_snapshots;
+pub mod borrowed_letters;
 pub mod card;
 pub mod card_names;
 pub mod card_panel;
@@ -152,6 +153,8 @@ pub struct HudGeometry {
     pub cargo_line: Option<egui::Rect>,
     /// The window showing how the match ended.
     pub result: Option<egui::Rect>,
+    /// The line of the result window that says by name who won a network match.
+    pub result_names: Option<egui::Rect>,
     /// The button of the result window that starts a new match.
     pub play_again: Option<egui::Rect>,
     /// The button of the result window that returns to the setup screen.
@@ -163,6 +166,8 @@ pub struct HudGeometry {
     pub result_ready: bool,
     /// The resource bar's button that opens the match menu.
     pub menu: Option<egui::Rect>,
+    /// The names of the two players of a network match, in the resource bar.
+    pub names: Option<egui::Rect>,
     /// The match menu ([`crate::skirmish::screen`]).
     pub menu_window: Option<egui::Rect>,
     /// The button of the match menu that returns to the setup screen.
