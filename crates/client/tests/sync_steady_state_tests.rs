@@ -85,9 +85,10 @@ use client::glass_shadow::GlassShadowMaterial;
 use client::indicators::SelectionRingMaterial;
 use client::player_presentation::PlayerStyle;
 use client::runtime_battle::{MapPresentation, SKIRMISH_SCENARIO};
-use client::smog::SmogVolumeMaterial;
+use client::smog::{SmogStats, SmogVolumeMaterial};
 use client::terrain::material::TerrainMaterial;
 use client::terrain::{MesherScratch, TerrainChunks};
+use client::unit_haze::UnitHaze;
 use client::unit_models::material::{UnitModelMaterial, UnitRingMaterial};
 use client::vfx::{CombatFxMaterial, CombatFxMaterialPool, CombatLightEffect};
 use client::{ClientMode, CombatVisualEvent, SmogGrid3d, SwarmBubble};
@@ -875,6 +876,30 @@ fn paused_battle_frames_create_modify_and_remove_nothing() {
     assert_paused_frames_change_nothing(&mut harness);
 }
 
+/// Q0293: whichever haze is chosen, and however often, nothing is made for it.
+#[test]
+fn switching_the_haze_creates_modifies_and_removes_nothing() {
+    let mut harness = skirmish();
+    settle(&mut harness, true);
+    let entities = census(&harness);
+    let buffers = retained_buffers(harness.app.world());
+    let mut steps = Vec::new();
+    for haze in UnitHaze::ALL.into_iter().cycle().take(7) {
+        harness.app.insert_resource(haze);
+        harness.step(5);
+        steps.push(harness.app.world().resource::<SmogStats>().step_count);
+    }
+    let stepped: Vec<_> = steps.windows(2).map(|pair| pair[1] > pair[0]).collect();
+    assert_eq!(stepped, [true, true, false, true, true, false]);
+    assert_eq!(tallies(&harness).others(&[]), Vec::new(), "asset events");
+    assert_eq!(census(&harness), entities, "entities spawned or despawned");
+    assert_eq!(
+        moved(&buffers, &retained_buffers(harness.app.world())),
+        Vec::new(),
+        "retained buffers that moved or grew"
+    );
+}
+
 /// A resumed skirmish whose units all stand idle: the clock advances on every frame, and yet no
 /// bubble material is modified and no storage buffer is touched (plan D-2, D-3: time alone moves
 /// only the shared clock, written in place during extraction).
@@ -1268,6 +1293,7 @@ fn a_gas_trip_in_and_out_of_the_extractor_spawns_nothing() {
 #[test]
 fn marching_frames_touch_only_turning_units() {
     let mut harness = Harness::battle();
+    harness.app.insert_resource(UnitHaze::Coloured);
     settle(&mut harness, true);
     let start = harness.world().current_tick;
     let entities = census(&harness);

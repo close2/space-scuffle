@@ -52,6 +52,7 @@ use client::glass_shadow::{
 use client::runtime_battle::{MapObject, MapPresentation, SKIRMISH_SCENARIO};
 use client::scene_controller::RenderEntityMap;
 use client::smog::SmogStats;
+use client::unit_haze::UnitHaze;
 use client::vfx::{
     BeamVisualComponent, CombatVisualEvent, MeleeSlashComponent, ProjectileVisual, ShatterShard,
 };
@@ -383,6 +384,7 @@ fn own_units_stay_drawn_wherever_they_walk() {
 #[test]
 fn a_hidden_enemy_stirs_no_smog() {
     let mut harness = skirmish();
+    harness.app.insert_resource(UnitHaze::Coloured);
     let foe = mobile(&harness, ENEMY)[0];
     let at = harness.simulated_position(foe);
     harness.look_at(at);
@@ -404,6 +406,7 @@ fn a_hidden_enemy_stirs_no_smog() {
 
     // Control: the developer view of the same place does stir it.
     let mut sandbox = sandbox_skirmish();
+    sandbox.app.insert_resource(UnitHaze::Coloured);
     let foe = mobile(&sandbox, ENEMY)[0];
     let at = sandbox.simulated_position(foe);
     sandbox.look_at(at);

@@ -45,6 +45,7 @@ use crate::bubble_shader::{
     BubbleDomeMaterial, BubbleInstance, BubbleSharedMeshes, BubbleUniformGpu, FlipbookRegistry,
 };
 use crate::scene_controller::{SWARM_MAX_X, SWARM_MAX_Z, SWARM_MIN_X, SWARM_MIN_Z};
+use crate::unit_haze::{HazeColor, UnitHaze};
 use crate::CatalogResource;
 use bevy::prelude::*;
 use bevy::render::render_asset::RenderAssetUsages;
@@ -200,6 +201,18 @@ pub struct SmogStats {
     pub step_count: u64,
 }
 
+impl SmogStats {
+    /// Takes back what was measured of a field that was cleared; the counts of the run stay.
+    fn forget_field(&mut self) {
+        *self = Self {
+            wall_bounces: self.wall_bounces,
+            peer_bounces: self.peer_bounces,
+            step_count: self.step_count,
+            ..Self::default()
+        };
+    }
+}
+
 /// ECS resource retaining persistent handles to dynamic 3D textures and materials.
 #[derive(Resource, Clone)]
 pub struct SmogTextures {
@@ -225,6 +238,7 @@ impl Plugin for SmogPlugin {
         app.init_resource::<SmogConfig>()
             .init_resource::<SmogStats>()
             .init_resource::<SmogGpuFrame>()
+            .init_resource::<UnitHaze>()
             .insert_resource(grid)
             .add_systems(
                 Startup,
@@ -890,20 +904,28 @@ pub(crate) fn update_smog_field_system(
     bubble_query: SmogBubbleQuery<'_, '_>,
     camera_query: Query<'_, '_, &crate::camera::RtsCamera>,
     terrain: Option<Res<'_, crate::terrain::TerrainState>>,
+    haze: Res<'_, UnitHaze>,
 ) {
     if media_status.retain_failure(&mut lab_state) {
         return;
     }
-    let enabled = lab_state.opt_smog_volume;
-
     let current_tab = lab_state.current_tab;
+    let Some(color) = haze_color(current_tab, *haze) else {
+        if view.leave() {
+            grid.clear();
+            stats.forget_field();
+            lab_state.smog_bubble_count = 0;
+        }
+        show_volume_proxy(&mut volume_query, false);
+        return;
+    };
     let target = smog_volume_target(
         current_tab,
         terrain.as_deref(),
         camera_query.iter().next(),
         &bubble_query,
     );
-    let enabled = enabled && target.is_some();
+    let enabled = lab_state.opt_smog_volume && target.is_some();
     if let Some((target_min, target_max)) = target {
         grid.set_bounds_quantized(target_min, target_max);
     }
@@ -972,7 +994,15 @@ pub(crate) fn update_smog_field_system(
     stats.active_bubbles = sources_scratch.len();
     stats.step_count += 1;
 
-    publish_smog_frame(&mut gpu_frame, &volume, &cavities, dt);
+    publish_smog_frame(&mut gpu_frame, &volume, &cavities, color, dt);
+}
+
+/// Colour of the smog on `tab`, or `None` where the player wants none: only a battle asks.
+fn haze_color(tab: crate::LabTab, haze: UnitHaze) -> Option<HazeColor> {
+    match tab {
+        crate::LabTab::LiveBattle => haze.color(),
+        crate::LabTab::VisualLab | crate::LabTab::SwarmStressTest => Some(HazeColor::OfUnits),
+    }
 }
 
 /// Frames a view counts as just entered: the smog of the view before it is measured for one more.
@@ -993,6 +1023,11 @@ pub(crate) struct SmogView {
 }
 
 impl SmogView {
+    /// Forgets the view, so that the next one is fresh, and returns whether there was one.
+    fn leave(&mut self) -> bool {
+        self.tab.take().is_some()
+    }
+
     /// Notes this frame's view and returns whether it was entered in the last
     /// [`FRESH_VIEW_FRAMES`] frames: on another tab or map, or so far away that the window shows
     /// nothing it showed before.
@@ -1133,17 +1168,22 @@ fn sync_volume_proxy(
     volume: &SmogVolumeWindow,
     enabled: bool,
 ) {
-    for (mut vis, mut transform) in volume_query {
-        let target_vis = if enabled {
-            Visibility::Inherited
-        } else {
-            Visibility::Hidden
-        };
-        if *vis != target_vis {
-            *vis = target_vis;
-        }
+    show_volume_proxy(volume_query, enabled);
+    for (_, mut transform) in volume_query {
         transform.translation = volume.center;
         transform.scale = volume.extent;
+    }
+}
+
+/// Shows or hides the volume proxy. Hidden, no ray marches through the smog.
+fn show_volume_proxy(volume_query: &mut SmogVolumeQuery<'_, '_>, shown: bool) {
+    let target = if shown {
+        Visibility::Inherited
+    } else {
+        Visibility::Hidden
+    };
+    for (mut visibility, _) in volume_query {
+        visibility.set_if_neq(target);
     }
 }
 
@@ -1273,7 +1313,7 @@ fn prewarm_wake_trajectories(
     Ok(())
 }
 
-/// Writes this step's volume box, animation time and cavity slots into the uniform and bumps the
+/// Writes this step's volume box, animation time, colour and cavity slots into the uniform and bumps the
 /// generation the render-world upload watches.
 #[expect(
     clippy::cast_precision_loss,
@@ -1283,6 +1323,7 @@ fn publish_smog_frame(
     gpu_frame: &mut SmogGpuFrame,
     volume: &SmogVolumeWindow,
     cavities: &CavitySlots,
+    color: HazeColor,
     dt: f32,
 ) {
     let actual_min = volume.min;
@@ -1292,7 +1333,13 @@ fn publish_smog_frame(
     uniform.volume_max = Vec4::new(actual_max.x, actual_max.y, actual_max.z, 1.15);
     uniform.base_tint_time.w += dt;
     uniform.control_params.x = cavities.len() as f32;
-    uniform.control_params.w = 1.0;
+    uniform.control_params.w = match color {
+        HazeColor::OfUnits => 1.0,
+        HazeColor::One(light) => {
+            uniform.base_tint_time = light.extend(uniform.base_tint_time.w);
+            2.0
+        }
+    };
     uniform.bubble_pos_radius = cavities.pos_radius();
     uniform.bubble_vel_boost = cavities.vel_boost();
     gpu_frame.generation += 1;

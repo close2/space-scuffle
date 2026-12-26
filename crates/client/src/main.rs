@@ -18,6 +18,7 @@ use client::media_budget::BudgetSelection;
 use client::net_match::trial::NetTrial;
 use client::runtime_battle::{DEFAULT_BATTLE_SCENARIO, SKIRMISH_SCENARIO};
 use client::skirmish::settings::{PlayerStart, SettingsFile};
+use client::unit_haze::UnitHaze;
 use client::{run_app_with_media_budget, ClientMode};
 
 /// Command-line arguments configuring the client launch mode.
@@ -90,6 +91,11 @@ pub struct CliArgs {
     /// Without this flag it is the look last chosen there, at first `solid`.
     #[arg(long)]
     pub bubble_look: Option<BubbleLook>,
+
+    /// The haze moving units leave behind them: `off`, `dust` or `coloured`. The match menu switches it
+    /// during a match. Without this flag it is what was last chosen there, at first `off`.
+    #[arg(long)]
+    pub unit_haze: Option<UnitHaze>,
 
     /// What a match over a network is tried out with.
     #[command(flatten)]
@@ -215,6 +221,7 @@ fn main() -> bevy::app::AppExit {
     let media_budget = args.media_budget();
     let start = PlayerStart {
         look: args.bubble_look,
+        haze: args.unit_haze,
         file: args.is_played().then(settings_file).flatten(),
     };
     run_app_with_media_budget(
@@ -311,6 +318,17 @@ mod tests {
             assert_eq!(args.bubble_look, Some(look));
         }
         assert!(parse(&["--bubble-look", "wood"]).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn the_haze_is_left_open_unless_one_is_named() -> TestResult {
+        assert_eq!(parse(&[])?.unit_haze, None);
+        for haze in UnitHaze::ALL {
+            let args = parse(&["--unit-haze", haze.name()])?;
+            assert_eq!(args.unit_haze, Some(haze));
+        }
+        assert!(parse(&["--unit-haze", "pink"]).is_err());
         Ok(())
     }
 

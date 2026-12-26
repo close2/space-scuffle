@@ -74,6 +74,7 @@ use crate::battle_pipeline::BattleSet;
 use crate::battle_presentation::BattleProfile;
 use crate::bubble_look::BubbleLook;
 use crate::input_bindings::COMMAND_CARD_SLOTS;
+use crate::unit_haze::UnitHaze;
 
 /// Visible rectangles of HUD surfaces and controls, in egui points, recorded each frame.
 ///
@@ -174,6 +175,8 @@ pub struct HudGeometry {
     pub menu_setup: Option<egui::Rect>,
     /// The match menu's bubble looks, in the order of [`BubbleLook::ALL`].
     pub menu_looks: [Option<egui::Rect>; BubbleLook::ALL.len()],
+    /// The match menu's choices of haze, in the order of [`UnitHaze::ALL`].
+    pub menu_haze: [Option<egui::Rect>; UnitHaze::ALL.len()],
     /// The button of the match menu that closes it.
     pub menu_close: Option<egui::Rect>,
     /// The button of the match menu that asks whether to give the match up.

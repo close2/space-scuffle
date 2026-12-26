@@ -13,9 +13,10 @@
 //!
 //! # How it fits
 //! ```text
-//! start          PlayerStart::apply fills NetScreens::entry, SkirmishSetup::choices and BubbleLook
+//! start          PlayerStart::apply fills NetScreens::entry, SkirmishSetup::choices, BubbleLook
+//!                and UnitHaze
 //! screen opens   open_setup replaces what is not offered; report_unoffered logs it
-//! a value used   remember_used writes it: a match started, hosted or joined, a look chosen
+//! a value used   remember_used writes it: a match started, hosted or joined, a look or haze chosen
 //! ```
 //!
 //! # Invariants
@@ -26,7 +27,7 @@
 //! - A write changes only the fields that were used, in the file as it is at that moment, and puts
 //!   the new file in place whole. So two clients side by side keep each other's fields, unless
 //!   both write in the same instant, when the last one wins; and neither reads half a file.
-//! - A look named on the command line is never written: it is not chosen in the menu.
+//! - A look or haze named on the command line is never written: it is not chosen in the menu.
 
 use std::collections::BTreeMap;
 use std::io::{self, Write as _};
@@ -42,6 +43,7 @@ use super::screen::{match_menu_system, skirmish_setup_screen};
 use super::{open_setup, Choices, SetupPhase, SkirmishSetup};
 use crate::battle_pipeline::BattleSet;
 use crate::bubble_look::BubbleLook;
+use crate::unit_haze::UnitHaze;
 use crate::user_folders;
 
 /// Name of the file within the program's folder for settings.
@@ -101,11 +103,13 @@ pub struct Remembered {
     pub map: Option<String>,
     /// Name of the bubbles' look ([`BubbleLook::name`]).
     pub bubble_look: Option<String>,
+    /// Name of the haze behind moving units ([`UnitHaze::name`]).
+    pub unit_haze: Option<String>,
 }
 
 impl Remembered {
     /// Every field with its name in the file.
-    fn fields(&mut self) -> [(&'static str, &mut Option<String>); 8] {
+    fn fields(&mut self) -> [(&'static str, &mut Option<String>); 9] {
         [
             ("name", &mut self.name),
             ("port", &mut self.port),
@@ -115,6 +119,7 @@ impl Remembered {
             ("strength", &mut self.strength),
             ("map", &mut self.map),
             ("bubble_look", &mut self.bubble_look),
+            ("unit_haze", &mut self.unit_haze),
         ]
     }
 
@@ -122,13 +127,14 @@ impl Remembered {
     /// found out when the screen opens ([`report_unoffered`]).
     fn drop_unusable(&mut self) {
         type Check<'a> = (&'a mut Option<String>, fn(&str) -> bool);
-        let checks: [Check<'_>; 4] = [
+        let checks: [Check<'_>; 5] = [
             (&mut self.name, |text| parse_name(text).is_ok()),
             (&mut self.port, |text| parse_port(text).is_ok()),
             (&mut self.address, |text| JoinAddress::parse(text).is_ok()),
             (&mut self.bubble_look, |text| {
                 text.parse::<BubbleLook>().is_ok()
             }),
+            (&mut self.unit_haze, |text| text.parse::<UnitHaze>().is_ok()),
         ];
         for (field, usable) in checks {
             if let Some(text) = field.take_if(|text| !usable(text)) {
@@ -300,6 +306,8 @@ impl SettingsFile {
 pub struct PlayerStart {
     /// The bubbles' look for this run, before the remembered one.
     pub look: Option<BubbleLook>,
+    /// The haze behind moving units for this run, before the remembered one.
+    pub haze: Option<UnitHaze>,
     /// Where settings are read from and written to.
     pub file: Option<SettingsFile>,
 }
@@ -309,14 +317,18 @@ impl PlayerStart {
     /// remember what the player uses if there is a file for that.
     pub fn apply(self, app: &mut App) {
         let Some(file) = self.file else {
-            app.insert_resource(self.look.unwrap_or_default());
+            app.insert_resource(self.look.unwrap_or_default())
+                .insert_resource(self.haze.unwrap_or_default());
             return;
         };
         let remembered = file.load();
         info!("Settings are kept in {}", file.path().display());
-        let stored = remembered.bubble_look.as_deref();
-        let stored = stored.and_then(|name| name.parse().ok());
-        app.insert_resource(self.look.or(stored).unwrap_or_default());
+        let look = remembered.bubble_look.as_deref();
+        let look = self.look.or(look.and_then(|name| name.parse().ok()));
+        let haze = remembered.unit_haze.as_deref();
+        let haze = self.haze.or(haze.and_then(|name| name.parse().ok()));
+        app.insert_resource(look.unwrap_or_default())
+            .insert_resource(haze.unwrap_or_default());
         let choices = remembered.choices();
         let world = app.world_mut();
         world
@@ -394,10 +406,11 @@ struct Uses {
     /// Whether a match loads from the setup screen.
     starting: bool,
     look: BubbleLook,
+    haze: UnitHaze,
 }
 
 /// Writes down what the player has just used: the picks of a match against the computer that
-/// starts, what a match is hosted or joined with, and the look chosen in the match menu.
+/// starts, what a match is hosted or joined with, and the look and haze chosen in the match menu.
 #[expect(
     clippy::needless_pass_by_value,
     reason = "Bevy passes system parameters by value"
@@ -408,11 +421,13 @@ fn remember_used(
     setup: Res<'_, SkirmishSetup>,
     net: Res<'_, NetScreens>,
     look: Res<'_, BubbleLook>,
+    haze: Res<'_, UnitHaze>,
 ) {
     let now = Uses {
         role: net.role(),
         starting: setup.phase() == SetupPhase::Starting,
         look: *look,
+        haze: *haze,
     };
     // The first frame shows what this run started with, which nobody chose.
     let before = last.replace(now).unwrap_or(now);
@@ -422,6 +437,9 @@ fn remember_used(
     let mut used = used_since(before, now, &setup.choices, &net);
     if now.look != before.look {
         used.bubble_look = Some(now.look.name().to_owned());
+    }
+    if now.haze != before.haze {
+        used.unit_haze = Some(now.haze.name().to_owned());
     }
     if let Err(error) = keeper.file.remember(used) {
         warn!("The settings are not remembered: {error}");
@@ -469,6 +487,7 @@ mod tests {
             port: Some("7300".into()),
             address: Some("bens-pc.local:99".into()),
             bubble_look: Some("tinted".into()),
+            unit_haze: Some("dust".into()),
             ..Remembered::default()
         };
         for (name, field) in all.fields() {
@@ -587,6 +606,8 @@ mod tests {
             ("port", "7250"),
             ("address", r#""http://a""#),
             ("bubble_look", r#""wood""#),
+            ("unit_haze", r#""Dust""#),
+            ("unit_haze", "2"),
             ("map", "None"),
         ] {
             let mut texts = Vec::new();

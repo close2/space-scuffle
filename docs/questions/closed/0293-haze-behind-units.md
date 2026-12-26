@@ -39,3 +39,9 @@ For the agent who carries it out: `/home/spacescuffle/scratch/haze-ask/patches/`
 
 Make it configurable (a client setting so the player can toggle/choose trailing movement haze; off by default is fine) (2026-12-26).
 
+## Resolution
+
+The *Menu* of a match has a choice *Haze behind units* beside the bubbles: *Off* (what a match starts with), *Dust* (c)
+or *Coloured* (a). It acts at once, also in a paused match, and is remembered like the look of the bubbles;
+`--unit-haze` names one for a single run. Off is (d), so shots, acid, deaths and spells keep their clouds in all three,
+and the computing time is saved, not only the picture. Done in the commit that moved this file here.
