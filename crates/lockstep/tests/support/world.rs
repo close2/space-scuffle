@@ -11,7 +11,7 @@
 
 #![allow(dead_code)]
 
-use super::network::{offered, play_due, AnyError, TestResult};
+use super::network::{offered, play_due, welcome, AnyError, TestResult};
 use lockstep::{Lockstep, MatchSetup, RulesDigest, Turn};
 use opponent::{load_opponents, Opponent, OpponentSlot, ScriptLibrary};
 use sim_core::catalog::RuntimeCatalogs;
@@ -151,6 +151,7 @@ pub fn frame(
     slot: u8,
     session: &mut Lockstep,
 ) -> TestResult {
+    welcome(session);
     if let Some(setup) = offered(session) {
         let built = Player::new(shipped, &setup, slot)?;
         session.begin(built.world.last_checksum())?;

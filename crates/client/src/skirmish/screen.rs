@@ -39,7 +39,7 @@ use crate::battle_hud::forms::{self, Forms, ScreenDress};
 use crate::battle_hud::look::{self, Weight};
 use crate::battle_hud::model::HudModel;
 use crate::battle_hud::panels::visible;
-use crate::battle_hud::result::ResultScreen;
+use crate::battle_hud::result::{ResultArming, ResultScreen};
 use crate::battle_hud::HudGeometry;
 use crate::battle_input::command_mode::CommandMode;
 use crate::battle_pipeline::commands::SubmissionError;
@@ -200,7 +200,10 @@ pub(super) fn skirmish_setup_screen(
         Res<'_, FactionFaces>,
         ResMut<'_, MapPictures>,
     ),
+    (mouse, time): (Res<'_, ButtonInput<MouseButton>>, Res<'_, Time<Real>>),
     mut controls: Local<'_, ControlsShown>,
+    // A press that was meant for `Cancel`, or for the guest before, answers nobody.
+    mut arming: Local<'_, ResultArming<Option<u64>>>,
 ) {
     *net_geometry = NetGeometry::default();
     // The cover of a match that ends comes before it ([`cover_the_ending_match`]), and the loading
@@ -218,6 +221,11 @@ pub(super) fn skirmish_setup_screen(
         return;
     };
     let forms = dress.forms_filling(ctx.screen_rect().size());
+    let mouse_down =
+        mouse.get_pressed().next().is_some() || mouse.get_just_pressed().next().is_some();
+    let question = net.question();
+    let armed = arming.advance(question, time.delta(), mouse_down);
+    let sign_ready = armed || question.is_none();
     let mut screen = Screen {
         forms,
         faces: &faces,
@@ -227,6 +235,7 @@ pub(super) fn skirmish_setup_screen(
         geometry: &mut geometry,
         net_geometry: &mut net_geometry,
         controls: &mut controls,
+        sign_ready,
     };
     let panel = egui::CentralPanel::default().frame(egui::Frame::NONE);
     let leave = panel.show(ctx, |ui| {
@@ -269,6 +278,8 @@ struct Screen<'a> {
     geometry: &'a mut SetupGeometry,
     net_geometry: &'a mut NetGeometry,
     controls: &'a mut ControlsShown,
+    /// Whether the buttons of a sign take a press.
+    sign_ready: bool,
 }
 
 impl Screen<'_> {
@@ -309,12 +320,12 @@ impl Screen<'_> {
         self.draw_buttons(ui)
     }
 
-    /// Draws the map a guest is offered at the left of `ui`, and returns the room beside it. Without
-    /// an offer, or if the map would have no picture, that is all of `ui`.
+    /// Draws the map of the match a guest asks for at the left of `ui`, and returns the room beside
+    /// it. Without one, or if the map would have no picture, that is all of `ui`.
     fn draw_offered_map(&mut self, ui: &mut egui::Ui) -> egui::Rect {
         let forms = self.forms;
         let room = ui.available_rect_before_wrap();
-        let NetView::Agreed {
+        let NetView::Asking {
             setup,
             map_differs: false,
         } = self.net.view()
@@ -349,11 +360,18 @@ impl Screen<'_> {
             let top = (room.height() - measure.min_rect().height()) / 2.0;
             let place = room.with_min_y(room.top() + top.max(0.0));
             let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(place));
-            draw_sign(&mut ui, &forms, lines, faces, true, self.net_geometry)
+            draw_sign(
+                &mut ui,
+                &forms,
+                lines,
+                faces,
+                self.sign_ready,
+                self.net_geometry,
+            )
         });
         match pressed {
-            Some(NetButton::Accept) => self.net.accept(),
-            Some(NetButton::Decline) => self.net.decline(),
+            Some(NetButton::Accept) => self.net.answer(true),
+            Some(NetButton::Decline) => self.net.answer(false),
             Some(_) => self.net.leave(),
             None => {}
         }
@@ -445,7 +463,9 @@ impl Screen<'_> {
             }
             forms.well(maps, size, "Map", |ui| {
                 if pane == Pane::Join {
-                    ui.label("The host picks the map. You see it before you accept the match.");
+                    ui.label(
+                        "The host picks the map. You see it while they read who wants to play.",
+                    );
                 } else {
                     draw_maps(ui, &forms, content, &mut choices.map, (pictures, geometry));
                 }

@@ -13,6 +13,7 @@
 //! - `pace`: the input delay and the balance between the two clocks.
 //! - `play`: the turns of a running match, pauses, waiting and desync detection.
 //! - `session`: [`Lockstep`], one side of a match from the handshake to the goodbye.
+//! - `door`: who asks a host for a match, and what its player answers.
 //! - `link`: the numbered updates to and from the accepted peer.
 //! - `farewell`: [`Farewell`], the goodbye of an ended session until the peer has confirmed it.
 //! - `udp`: [`UdpLink`], a session's datagrams over a UDP socket, and the farewells of earlier ones.
@@ -30,6 +31,7 @@
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
+mod door;
 mod farewell;
 mod identity;
 mod link;
@@ -42,6 +44,7 @@ mod stream;
 mod udp;
 mod wire;
 
+pub use door::{LastGuest, Question, MAX_PER_ADDRESS, QUESTION_SILENCE};
 pub use farewell::Farewell;
 pub use identity::{Identity, Label, LabelError, MatchSetup, RulesDigest, Seat, Slug};
 pub use message::{Goodbye, Refusal, MAX_DATAGRAM, PROTOCOL_VERSION};
@@ -52,8 +55,8 @@ pub use play::{
     MAX_COMMANDS_PER_WINDOW, PAUSE_ALLOWANCE, TICK_PERIOD,
 };
 pub use session::{
-    CallError, EndReason, GuestConfig, HostConfig, Lockstep, Phase, JOIN_LIMIT, LOADING_LIMIT,
-    LOADING_SILENCE, OFFER_LIMIT, OFFER_SILENCE, OUTAGE_LIMIT, OUTAGE_NOTICE,
+    CallError, EndReason, GuestConfig, HostConfig, Lockstep, Phase, ASKING_SILENCE, JOIN_LIMIT,
+    LOADING_LIMIT, LOADING_SILENCE, OUTAGE_LIMIT, OUTAGE_NOTICE,
 };
 pub use udp::UdpLink;
 pub use wire::WireError;

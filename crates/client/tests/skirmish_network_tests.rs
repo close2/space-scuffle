@@ -17,13 +17,15 @@ use bevy_egui::egui;
 use client::battle_hud::HudGeometry;
 use client::battle_pipeline::session::BattleSession;
 use client::battle_pipeline::BattleSet;
+use client::runtime_battle::loading::MatchLoad;
 use client::runtime_battle::BattleDefinition;
+use client::skirmish::loading_screen::LoadingGeometry;
 use client::skirmish::network::draw::NetGeometry;
 use client::skirmish::network::view::{NetButton, NetView, SessionReport};
 use client::skirmish::network::{NetRequest, NetScreens, Pane};
 use client::skirmish::screen::SetupGeometry;
 use client::skirmish::{SetupPhase, SkirmishSetup};
-use lockstep::{EndReason, Label, MatchSetup, Phase, RulesDigest, Seat, Slug, Wait};
+use lockstep::{EndReason, Label, MatchSetup, Phase, Question, RulesDigest, Seat, Slug, Wait};
 use sim_types::{MatchResult, Tick};
 
 #[allow(
@@ -145,8 +147,8 @@ fn observe_outage(
         pause_left: Duration::from_secs(180),
         peer_pause_left: Duration::from_secs(180),
         waited: Duration::ZERO,
-        last_refusal: None,
-        peer_accepted: true,
+        question: None,
+        last_guest: None,
         map_differs: false,
         detail: None,
     });
@@ -317,18 +319,16 @@ fn a_wrong_address_is_refused_and_a_silent_one_leads_back() {
 }
 
 #[test]
-fn an_accepted_match_is_the_offered_one_and_a_standing_one_can_be_left() {
+fn an_accepted_match_is_the_one_asked_for_and_a_standing_one_can_be_left() {
     let mut harness = boot();
     let agreed = joined(&mut harness);
-    observe(&mut harness, Phase::Loading(&agreed), None);
+    observe(&mut harness, Phase::Asking(&agreed), None);
     assert_eq!(
         setup(&harness).phase(),
         SetupPhase::Open,
         "not before a yes"
     );
-    button(&mut harness, NetButton::Accept);
-    assert_eq!(take(&mut harness), Some(NetRequest::Accept));
-    harness.step(1);
+    observe(&mut harness, Phase::Loading(&agreed), None);
     harness.finish_loading();
     harness.step(2);
     assert_eq!(setup(&harness).phase(), SetupPhase::Closed);
@@ -397,8 +397,6 @@ fn a_double_click_on_the_pause_signs_leave_does_not_leave() {
     harness.step(3);
     let agreed = joined(&mut harness);
     observe(&mut harness, Phase::Loading(&agreed), None);
-    button(&mut harness, NetButton::Accept);
-    harness.step(1);
     harness.finish_loading();
     harness.step(2);
     let paused = Some(Wait::Paused {
@@ -434,8 +432,6 @@ fn a_match_that_has_not_begun_is_left_without_a_question() {
     let mut harness = boot();
     let agreed = joined(&mut harness);
     observe(&mut harness, Phase::Loading(&agreed), None);
-    button(&mut harness, NetButton::Accept);
-    harness.step(1);
     harness.finish_loading();
     harness.step(2);
     observe(&mut harness, Phase::Playing(&agreed), Some(Wait::Loading));
@@ -451,8 +447,6 @@ fn an_interrupted_match_is_left_at_once() {
     let mut harness = boot();
     let agreed = joined(&mut harness);
     observe(&mut harness, Phase::Loading(&agreed), None);
-    button(&mut harness, NetButton::Accept);
-    harness.step(1);
     harness.finish_loading();
     harness.step(2);
     let late = Some(Wait::Peer(Duration::from_secs(5)));
@@ -465,30 +459,105 @@ fn an_interrupted_match_is_left_at_once() {
     assert_eq!(*net(&harness).view(), NetView::Off);
 }
 
+fn loading(harness: &Harness) -> &LoadingGeometry {
+    harness.app.world().resource::<LoadingGeometry>()
+}
+
+/// While the match is prepared, and when it is committed and only its picture is missing.
 #[test]
-fn a_declined_match_does_not_load_and_an_end_while_loading_leads_back() {
+fn a_loading_match_is_left_by_a_button_and_by_the_other_side() {
     let mut harness = boot();
     let agreed = joined(&mut harness);
-    observe(&mut harness, Phase::Loading(&agreed), None);
-    button(&mut harness, NetButton::Decline);
-    assert_eq!(take(&mut harness), Some(NetRequest::Decline));
-    assert_eq!(setup(&harness).phase(), SetupPhase::Open);
+    observe(&mut harness, Phase::Asking(&agreed), None);
+    button(&mut harness, NetButton::Cancel);
+    assert_eq!(take(&mut harness), Some(NetRequest::Leave));
     assert!(!harness.is_loading());
 
-    harness.step(1);
+    for (committed, by_us) in [(false, false), (false, true), (true, false), (true, true)] {
+        let mut load = harness.app.world_mut().resource_mut::<MatchLoad>();
+        load.hold(!committed);
+        load.hold_picture(committed);
+        harness.step(PAST_DOUBLE_CLICK);
+        ask(&mut harness);
+        assert!(matches!(take(&mut harness), Some(NetRequest::Join(_))));
+        observe(&mut harness, Phase::Loading(&agreed), None);
+        assert!(harness.is_loading());
+        while committed && !harness.app.world().resource::<MatchLoad>().is_presenting() {
+            assert!(harness.is_loading());
+            std::thread::sleep(Duration::from_millis(1));
+            harness.step(1);
+        }
+        if by_us {
+            let back = loading(&harness).back;
+            press(&mut harness, back);
+            assert_eq!(take(&mut harness), Some(NetRequest::Leave));
+        } else {
+            observe(&mut harness, Phase::Ended(&EndReason::PeerLeft), None);
+        }
+        harness.step(2);
+        assert!(!harness.is_loading(), "it is not loaded to its end");
+        assert_eq!(setup(&harness).phase(), SetupPhase::Open);
+        assert_eq!(*net(&harness).view(), NetView::Off);
+        let failure = setup(&harness).failure.as_deref();
+        assert_eq!(failure, (!by_us).then_some("Ada left the match."));
+        let session = harness.app.world().resource::<BattleSession>();
+        assert!(session.world().is_none());
+    }
+}
+
+#[test]
+fn a_match_that_cannot_be_played_here_is_not_asked_for_any_longer() {
+    let mut harness = boot();
+    let mut offer = joined(&mut harness);
+    offer.map = Slug::new("moon").unwrap();
+    observe(&mut harness, Phase::Asking(&offer), None);
+    assert_eq!(*net(&harness).view(), NetView::Off);
+    let failure = setup(&harness).failure.as_deref().unwrap();
+    for part in ["with Ada", "\"moon\" is missing here"] {
+        assert!(failure.contains(part), "{failure}");
+    }
+    assert!(!net(&harness).is_on());
+}
+
+/// The question comes up under a pointer that may be on its way to `Cancel`.
+#[test]
+fn a_hosts_answer_takes_a_press_only_after_a_moment() {
+    let mut harness = boot();
+    pick(&mut harness, Pane::Host);
+    let field = drawn(&harness).name;
+    type_into(&mut harness, field, "Ada");
     ask(&mut harness);
-    assert!(matches!(take(&mut harness), Some(NetRequest::Join(_))));
-    observe(&mut harness, Phase::Loading(&agreed), None);
+    assert!(matches!(take(&mut harness), Some(NetRequest::Host(_))));
+    let loadout = Slug::new(setup(&harness).choices.own.as_ref().unwrap()).unwrap();
+    let name = Label::new("Ben").unwrap();
+    net_mut(&mut harness).observe(&SessionReport {
+        phase: Phase::Waiting,
+        wait: None,
+        outage_left: None,
+        pause_left: Duration::ZERO,
+        peer_pause_left: Duration::ZERO,
+        waited: Duration::ZERO,
+        question: Some(Question {
+            id: 3,
+            name: &name,
+            loadout: &loadout,
+            accepted: false,
+            others: 0,
+        }),
+        last_guest: None,
+        map_differs: false,
+        detail: None,
+    });
+    harness.step(2);
     button(&mut harness, NetButton::Accept);
-    assert!(harness.is_loading());
-    observe(&mut harness, Phase::Ended(&EndReason::PeerLeft), None);
-    harness.finish_loading();
-    harness.step(3);
-    assert_eq!(setup(&harness).phase(), SetupPhase::Open);
-    let failure = setup(&harness).failure.as_deref();
-    assert_eq!(failure, Some("Ada left the match."));
-    let session = harness.app.world().resource::<BattleSession>();
-    assert!(session.world().is_none());
+    assert_eq!(take(&mut harness), None);
+    arm(&mut harness);
+    button(&mut harness, NetButton::Accept);
+    let yes = NetRequest::Answer {
+        question: 3,
+        yes: true,
+    };
+    assert_eq!(take(&mut harness), Some(yes));
 }
 
 /// Chinese, Japanese and Korean letters are composed in the system's input method, which is on only

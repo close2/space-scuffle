@@ -13,7 +13,8 @@
 //! # Invariants
 //! - A host answers whoever writes to it until the session accepts a guest. From then on each side
 //!   writes to one address only. It changes when a datagram from another one proves to be the
-//!   peer's ([`Lockstep::receive_from_elsewhere`]); no other sender is answered or believed.
+//!   peer's ([`Lockstep::receive_from_elsewhere`]). No other sender is believed, and none is
+//!   answered but a guest that asks for a match ([`Lockstep::answer_elsewhere`]).
 //! - A datagram of an earlier session goes to its farewell and never reaches the current one. The
 //!   session's tag tells them apart, not the address.
 //! - No call blocks, and each reads a bounded number of datagrams.
@@ -103,10 +104,13 @@ impl UdpLink {
             if self.peer.is_some_and(|peer| peer != sender) {
                 if session.receive_from_elsewhere(&buffer[..length]) {
                     self.peer = Some(sender);
+                } else if let Some(answer) = session.answer_elsewhere(&buffer[..length]) {
+                    // That a stranger cannot be answered is no fault of this session's socket.
+                    send_to(&self.socket, &answer, sender).ok();
                 }
                 continue;
             }
-            session.receive(&buffer[..length]);
+            session.receive(sender.ip(), &buffer[..length]);
             if self.peer.is_none() {
                 while let Some(datagram) = session.outgoing() {
                     send_to(&self.socket, &datagram, sender)?;
@@ -136,6 +140,10 @@ impl UdpLink {
                 Err(error) if is_final(System::HERE, error.raw_os_error()) => return Err(error),
                 Err(_) => continue,
             };
+            // Nobody can be answered at port 0: the attempt would look like a useless socket.
+            if sender.port() == 0 {
+                continue;
+            }
             let is_earlier = self.farewells.iter_mut().any(|(address, farewell)| {
                 let reception = farewell.receive(&buffer[..length]);
                 if reception == Reception::New {

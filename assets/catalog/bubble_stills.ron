@@ -44,7 +44,7 @@
     cues: (
         flare: 1.0, burst: 0.6, recoil: 0.13,
         lunge: 0.22, slash_color: (1.0, 1.0, 1.0), slash: 1.0,
-        hit_ink: 0.9, hit_plate: 0.9, hit_jolt: 0.05,
+        hit_ink: 0.9, hit_plate: 0.6, hit_jolt: 0.05, hit_tear: 0.13,
         tilt: 0.12, bounce: 0.1, stride_seconds: 0.7, nose: 0.25,
         nod: 0.24, nod_seconds: 0.8, channel_seconds: 1.6,
         crystal_color: (0.05, 0.45, 1.0), gas_color: (0.1, 0.8, 0.15), load: 0.36,

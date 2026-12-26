@@ -11,10 +11,11 @@
 // colour. What the unit does is told by where the light changes, so no two signals look alike:
 // - a shot throws a star of flame out of the SIDE towards the target and the ball back; a blow sweeps
 //   a white blade across that side and throws the ball forward;
-// - a hit inks the PICTURE on a lit plate, red for the hull and blue for the shield, and jolts it;
+// - a hit inks the PICTURE on a lit plate, red for the hull and blue for the shield, and jolts it; the hull
+//   also tears open from the rim, which tells it from the shield where red is not seen;
 // - a nose in the owner's colour ahead: it moves (a walker bounces); four feet: it is anchored; a
 //   broken line: it is hidden; a gem or a drop at its foot: its load; a ring that fills around it: a
-//   cast or a change of mode;
+//   cast or a change of mode; two arcs that chase each other on the same dark track: a channel;
 // - a building is a slab with cut corners. A gauge that fills around it: it works, violet and in links when
 //   that changes it, golden when it is hurried; three dots: it could work and waits; a grey picture with a
 //   bolt: it has no power; a pale plan that fills from below: it is being raised; a white frame that
@@ -38,7 +39,7 @@ struct StillLook {
     signs: vec4<f32>,            // selection, danger strength, health it sets in below, bevel
     fire: vec4<f32>,             // flare of the line, flame beyond it, recoil and lunge in radii
     blow: vec4<f32>,             // linear RGB of a melee slash, its strength
-    struck: vec4<f32>,           // ink of a struck picture, light of its plate, jolt in radii, unused
+    struck: vec4<f32>,           // ink of a struck picture, light of its plate, jolt in radii, width of a hull hit's tear in radii
     motion: vec4<f32>,           // tilt in radians, bounce in radii, seconds of a stride, nose in radii
     work: vec4<f32>,             // nod in radii, seconds of a nod, seconds of a channel's turn, unused
     crystal: vec4<f32>,          // linear RGB, size of a load in radii
@@ -100,6 +101,8 @@ const STILL_LUMA: vec3<f32> = vec3<f32>(0.2126, 0.7152, 0.0722);
 // A struck hull's and a struck shield's blink.
 const HULL_BLINK: vec3<f32> = vec3<f32>(1.0, 0.78, 0.62);
 const SHIELD_BLINK: vec3<f32> = vec3<f32>(0.35, 0.75, 1.0);
+// The tear a hit opens in the hull.
+const TEAR: vec3<f32> = vec3<f32>(2.2, 1.9, 1.5);
 // The white-hot middle of a shot's flame.
 const FLAME_CORE: vec3<f32> = vec3<f32>(1.0, 0.75, 0.2);
 // How far a flash is brighter than white paper: the tone mapping would else dull it to tan and grey.
@@ -165,6 +168,17 @@ fn still_tile(at: vec2<f32>, look: StillLook) -> f32 {
 fn still_segment(at: vec2<f32>, a: vec2<f32>, b: vec2<f32>) -> f32 {
     let along = b - a;
     return length(at - a - along * clamp(dot(at - a, along) / dot(along, along), 0.0, 1.0));
+}
+
+// Distance in radii to the tear a hit opens in the hull: a jagged wedge from the rim, `width` wide there, to a
+// point past the middle. Each bubble's comes from its own side. Negative inside.
+fn still_tear(disk: vec2<f32>, seed: f32, width: f32) -> f32 {
+    let turn = seed * 2.399;
+    let at = vec2<f32>(disk.x * cos(turn) + disk.y * sin(turn), disk.y * cos(turn) - disk.x * sin(turn));
+    let aside = min(min(still_segment(at, vec2<f32>(0.0, -1.05), vec2<f32>(0.20, -0.48)),
+        still_segment(at, vec2<f32>(0.20, -0.48), vec2<f32>(-0.16, -0.16))),
+        still_segment(at, vec2<f32>(-0.16, -0.16), vec2<f32>(0.12, 0.38)));
+    return aside - width * clamp((0.45 - at.y) / 1.45, 0.0, 1.0);
 }
 
 // What a building does, in front of its tile: its gauge, finished work, its want of power.
@@ -310,9 +324,11 @@ fn still_front(point: StillPoint, look: StillLook) -> StillColor {
         out = still_over(look.progress.rgb * 2.0, ring * (1.0 - point.done), out);
     }
     if (point.channel >= 0.0) {
-        let turn = fract(atan2(point.disk.x, -point.disk.y) / 6.2831853 - point.channel) * 2.0;
-        let half = max(0.07, 1.1 * point.pixel);
-        let arc = fract(turn) * fract(turn);
+        // Two arcs with nothing between them, so it is no progress; the dark track parts them from pale ground.
+        let turn = fract((atan2(point.disk.x, -point.disk.y) / 6.2831853 - point.channel) * 2.0);
+        let half = max(0.085, 1.2 * point.pixel);
+        let arc = still_in((abs(turn - 0.5) - 0.24) * 3.14, point.pixel);
+        out = still_over(vec3<f32>(0.01, 0.012, 0.02), 0.75 * still_ring(r, 1.0 + half, half + point.pixel, point.pixel), out);
         out = still_over(look.progress.rgb * 2.0, still_ring(r, 1.0 + half, half, point.pixel) * arc * look.progress.a, out);
     }
     if (point.load != 0u) {
@@ -385,6 +401,15 @@ fn still_shade(point: StillPoint, look: StillLook) -> StillColor {
         out = still_over(look.progress.rgb * 2.0, level * 0.9, out);
     } else {
         out = still_over(picture, cover, out);
+    }
+
+    if (point.hit > 0.0 && !point.shielded && look.struck.w > 0.0) {
+        // Bright with a dark edge, it shows on pale pictures as on dark ones.
+        let half = clamp(look.struck.w, 1.3 * point.pixel, 3.6 * point.pixel);
+        let tear = still_tear(point.disk, point.seed, half);
+        let seen = min(1.0, 2.5 * point.hit);
+        out = still_over(vec3<f32>(0.03, 0.004, 0.0), 0.9 * seen * still_in(tear - 1.2 * point.pixel, point.pixel), out);
+        out = still_over(TEAR, seen * still_in(tear, point.pixel), out);
     }
 
     // Light on the ball: the highlight, and what it gathers on the far side.

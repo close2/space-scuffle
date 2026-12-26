@@ -43,7 +43,7 @@ pub struct Named {
 }
 
 impl Named {
-    fn new(seat: &Seat, role: Role) -> Self {
+    pub(super) fn new(seat: &Seat, role: Role) -> Self {
         let full = shown_name(&seat.name);
         Self {
             player: seat.slot.id(),
@@ -87,7 +87,7 @@ impl Named {
     }
 }
 
-/// The two players of an agreed match.
+/// The two players of a match, agreed on or asked for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Players {
     /// The player at this machine.
@@ -145,6 +145,10 @@ pub(in crate::skirmish) fn fit_names(
     if is_typing {
         fonts.seek(ctx, &net.entry.name);
         net.entry.lacks_letters = fonts.lacks(ctx, &net.entry.name);
+    }
+    if let Some(guest) = net.view.guest_mut() {
+        fonts.seek(ctx, &guest.full);
+        guest.fit(|letter| fonts.draws(ctx, letter));
     }
     if let Some(players) = &mut net.players {
         for named in [&players.own, &players.peer] {

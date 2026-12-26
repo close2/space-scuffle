@@ -130,7 +130,7 @@ impl Drop for RoughLink {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lockstep::{GuestConfig, HostConfig, Identity, Label, Phase, RulesDigest, Seat, Slug};
+    use lockstep::{GuestConfig, HostConfig, Identity, Label, RulesDigest, Seat, Slug};
     use sim_types::PlayerSlot;
 
     /// Whether a host on this machine hears a guest whose link is as bad as `trial` says, while
@@ -157,8 +157,12 @@ mod tests {
             },
             4,
         )?;
+        // The host notes at once that it turns this guest away.
         let guest = GuestConfig {
-            identity,
+            identity: Identity {
+                build: Label::new("other")?,
+                ..identity
+            },
             name: Label::new("Ben")?,
             loadout,
         };
@@ -169,7 +173,7 @@ mod tests {
         let mut heard = || -> io::Result<bool> {
             std::thread::sleep(Duration::from_millis(20));
             link.receive(&mut host, Duration::ZERO)?;
-            Ok(!matches!(host.phase(), Phase::Waiting))
+            Ok(host.last_guest().is_some())
         };
         let before = heard()?;
         drop(rough);

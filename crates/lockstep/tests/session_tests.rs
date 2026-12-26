@@ -8,12 +8,13 @@
 mod network;
 
 use lockstep::{
-    CallError, EndReason, GuestConfig, Lockstep, Phase, Refusal, RulesDigest, Step, SubmitError,
-    Turn, Wait, LOADING_LIMIT, LOADING_SILENCE, MAX_COMMANDS_PER_TURN, MAX_COMMANDS_PER_WINDOW,
-    MIN_DELAY, OFFER_LIMIT, OFFER_SILENCE, OUTAGE_LIMIT, PAUSE_ALLOWANCE, PROTOCOL_VERSION,
+    CallError, EndReason, GuestConfig, LastGuest, Lockstep, Phase, Refusal, RulesDigest, Step,
+    SubmitError, Turn, Wait, LOADING_LIMIT, LOADING_SILENCE, MAX_COMMANDS_PER_TURN,
+    MAX_COMMANDS_PER_WINDOW, MIN_DELAY, OUTAGE_LIMIT, PAUSE_ALLOWANCE, PROTOCOL_VERSION,
 };
 use network::{
-    guest_config, host_config, identity, label, offered, play_due, Pair, TestResult, Weather,
+    guest_config, host_config, identity, label, machine, offered, play_due, Pair, TestResult,
+    Weather,
 };
 use proptest::prelude::*;
 use sim_types::{EntityId, PlayerCommand, PlayerId, SimScalar, SimVec2, UnitOrder};
@@ -335,7 +336,7 @@ fn a_strangers_goodbye_ends_nothing_and_a_farewell_answers_no_stranger() -> Test
     assert!(goodbyes.len() >= 2);
     for side in &mut honest.sides {
         for goodbye in &goodbyes {
-            side.receive(goodbye);
+            side.receive(machine(7), goodbye);
             assert!(!side.receive_from_elsewhere(goodbye));
         }
         assert_eq!(end(side), None);
@@ -347,11 +348,11 @@ fn a_strangers_goodbye_ends_nothing_and_a_farewell_answers_no_stranger() -> Test
     });
     let read: Vec<_> = read.take(20).collect();
     let guest = &mut honest.sides[1];
-    guest.receive(&read[19]);
+    guest.receive(machine(0), &read[19]);
     guest.leave();
     while guest.outgoing().is_some() {}
     for datagram in read.iter().chain(&goodbyes) {
-        guest.receive(datagram);
+        guest.receive(machine(0), datagram);
         assert!(!guest.receive_from_elsewhere(datagram));
         guest.advance(Duration::from_millis(1));
     }
@@ -360,34 +361,9 @@ fn a_strangers_goodbye_ends_nothing_and_a_farewell_answers_no_stranger() -> Test
 }
 
 #[test]
-fn an_offer_nobody_answers_ends_in_time_and_says_so_on_both_sides() -> TestResult {
+fn an_agreed_match_that_never_loads_is_given_up() -> TestResult {
     let mut pair = pair(Weather::ROUGH)?;
-    let host_only = |pair: &mut Pair, duration| {
-        pair.run(duration, |side, session| {
-            if side == 0 && offered(session).is_some() {
-                session.begin(0)?;
-            }
-            Ok(())
-        })
-    };
-    host_only(&mut pair, OFFER_LIMIT.saturating_sub(5 * SECOND))?;
-    assert!(!pair.sides[0].peer_accepted());
-    assert!(pair.sides[1].peer_accepted(), "a host wants its own match");
-    assert_eq!(pair.sides.each_ref().map(end), [None, None]);
-    host_only(&mut pair, 7 * SECOND)?;
-    let unanswered = Some(&EndReason::Unanswered);
-    assert_eq!(pair.sides.each_ref().map(end), [unanswered, unanswered]);
-    Ok(())
-}
-
-/// A yes in the last moment leaves the whole time to load, and no more.
-#[test]
-fn an_accepted_match_that_never_loads_is_given_up() -> TestResult {
-    let mut pair = pair(Weather::ROUGH)?;
-    pair.run(OFFER_LIMIT.saturating_sub(5 * SECOND), |_, _| Ok(()))?;
-    pair.sides[1].accept();
     pair.run(LOADING_LIMIT.saturating_sub(5 * SECOND), |_, _| Ok(()))?;
-    assert!(pair.sides[0].peer_accepted());
     assert_eq!(pair.sides.each_ref().map(end), [None, None]);
     pair.run(10 * SECOND, |_, _| Ok(()))?;
     let late = Some(&EndReason::NotLoaded);
@@ -396,19 +372,16 @@ fn an_accepted_match_that_never_loads_is_given_up() -> TestResult {
 }
 
 #[test]
-fn a_guest_that_vanishes_is_missed_in_seconds_and_one_that_loads_a_little_later() -> TestResult {
-    for (accepts, limit) in [(false, OFFER_SILENCE), (true, LOADING_SILENCE)] {
+fn a_side_that_vanishes_while_it_loads_is_missed() -> TestResult {
+    for side in 0..2 {
         let mut pair = pair(Weather::ROUGH)?;
         pair.run(3 * SECOND, |_, _| Ok(()))?;
-        if accepts {
-            pair.sides[1].accept();
-            pair.run(SECOND, |_, _| Ok(()))?;
-        }
-        pair.asleep[1] = true;
-        pair.run(limit.saturating_sub(SECOND), |_, _| Ok(()))?;
-        assert_eq!(end(&pair.sides[0]), None);
+        assert!(pair.sides.iter().all(|side| offered(side).is_some()));
+        pair.asleep[side] = true;
+        pair.run(LOADING_SILENCE.saturating_sub(SECOND), |_, _| Ok(()))?;
+        assert_eq!(end(&pair.sides[1 - side]), None);
         pair.run(2 * SECOND, |_, _| Ok(()))?;
-        assert_eq!(end(&pair.sides[0]), Some(&EndReason::TimedOut));
+        assert_eq!(end(&pair.sides[1 - side]), Some(&EndReason::TimedOut));
     }
     Ok(())
 }
@@ -482,13 +455,15 @@ fn two_sides_that_both_ended_fall_silent() -> TestResult {
 }
 
 #[test]
-fn a_host_that_leaves_while_the_guest_loads_is_noticed() -> TestResult {
-    let mut pair = pair(Weather::CLEAR)?;
-    pair.run(SECOND, |_, _| Ok(()))?;
-    assert!(offered(&pair.sides[1]).is_some());
-    pair.sides[0].leave();
-    pair.run(SECOND, |_, _| Ok(()))?;
-    assert_eq!(end(&pair.sides[1]), Some(&EndReason::PeerLeft));
+fn either_side_may_leave_while_the_match_loads_and_the_other_hears_it() -> TestResult {
+    for side in 0..2 {
+        let mut pair = pair(Weather::ROUGH)?;
+        pair.run(3 * SECOND, |_, _| Ok(()))?;
+        assert!(offered(&pair.sides[1 - side]).is_some());
+        pair.sides[side].leave();
+        pair.run(SECOND, |_, _| Ok(()))?;
+        assert_eq!(end(&pair.sides[1 - side]), Some(&EndReason::PeerLeft));
+    }
     Ok(())
 }
 
@@ -524,7 +499,8 @@ fn a_guest_that_does_not_fit_is_told_why_and_the_host_keeps_waiting() -> TestRes
         let mut pair = Pair::new(host_config(["a", "b"], 5)?, guest, Weather::ROUGH)?;
         pair.run(3 * SECOND, |_, _| Ok(()))?;
         assert_eq!(pair.sides[0].phase(), Phase::Waiting);
-        assert_eq!(pair.sides[0].last_refusal(), Some(&refusal));
+        let turned_away = LastGuest::TurnedAway(refusal.clone());
+        assert_eq!(pair.sides[0].last_guest(), Some(&turned_away));
         assert_eq!(end(&pair.sides[1]), Some(&EndReason::Refused(refusal)));
     }
     Ok(())
@@ -537,15 +513,20 @@ fn two_versions_of_the_protocol_tell_each_other_apart() -> TestResult {
     let mut hello = guest.outgoing().ok_or("a guest asks at once")?;
     // The version follows the two bytes that name the game.
     hello[2] ^= 0x40;
-    host.receive(&hello);
+    host.receive(machine(1), &hello);
     let mut answer = host.outgoing().ok_or("the host answers any version")?;
     assert_eq!(host.phase(), Phase::Waiting);
     let refusal = Refusal::Build(identity()?.build);
-    assert_eq!(host.last_refusal(), Some(&refusal), "the host reads it too");
-    guest.receive(&answer);
+    let turned_away = LastGuest::TurnedAway(refusal);
+    assert_eq!(
+        host.last_guest(),
+        Some(&turned_away),
+        "the host reads it too"
+    );
+    guest.receive(machine(0), &answer);
     assert_eq!(guest.phase(), Phase::Joining, "our own version is no news");
     answer[2] ^= 0x40;
-    guest.receive(&answer);
+    guest.receive(machine(0), &answer);
     let theirs = PROTOCOL_VERSION ^ 0x40;
     assert_eq!(end(&guest), Some(&EndReason::Version(theirs)));
     Ok(())
@@ -595,13 +576,13 @@ proptest! {
         let mut pair = pair(Weather::CLEAR).map_err(|e| TestCaseError::fail(e.to_string()))?;
         let mut ledgers = <[Ledger; 2]>::default();
         for datagram in &noise {
-            pair.sides[0].receive(datagram);
-            pair.sides[1].receive(datagram);
+            pair.sides[0].receive(machine(7), datagram);
+            pair.sides[1].receive(machine(7), datagram);
         }
         play(&mut pair, &mut ledgers, SECOND).map_err(|e| TestCaseError::fail(e.to_string()))?;
         for datagram in &noise {
-            pair.sides[0].receive(datagram);
-            pair.sides[1].receive(datagram);
+            pair.sides[0].receive(machine(7), datagram);
+            pair.sides[1].receive(machine(7), datagram);
         }
         play(&mut pair, &mut ledgers, SECOND).map_err(|e| TestCaseError::fail(e.to_string()))?;
         prop_assert!(ledgers[0].ticks > 40);
