@@ -164,6 +164,10 @@ impl ControlsShown {
 /// Hides the window behind the setup screen's backdrop in the frame that ends a match for it. What
 /// was drawn of the match by then would otherwise be seen without the world, which is gone before
 /// the frame is rendered. Runs after everything that draws.
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "Bevy passes system parameters by value"
+)]
 pub(super) fn cover_the_ending_match(
     mut contexts: EguiContexts<'_, '_>,
     setup: Res<'_, SkirmishSetup>,
