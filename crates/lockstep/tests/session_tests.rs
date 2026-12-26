@@ -568,14 +568,22 @@ fn a_guest_without_a_host_gives_up() -> TestResult {
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(64))]
 
-    /// A stranger, or a broken router: bytes without the session's token change nothing.
+    /// A stranger, or a broken router: bytes without the session's token change nothing. Some begin
+    /// like a datagram of the game. Those come only once the match is agreed: before that, another
+    /// version's header ends a guest's session, which `two_versions_...` holds.
     #[test]
     fn bytes_from_a_stranger_change_nothing(
-        noise in proptest::collection::vec(proptest::collection::vec(any::<u8>(), 0..1_300), 1..40),
+        noise in proptest::collection::vec(
+            (any::<bool>(), proptest::collection::vec(any::<u8>(), 0..1_300)).prop_map(
+                |(is_like_ours, bytes)| if is_like_ours { [&b"SL"[..], &bytes].concat() } else { bytes },
+            ),
+            1..40,
+        ),
     ) {
         let mut pair = pair(Weather::CLEAR).map_err(|e| TestCaseError::fail(e.to_string()))?;
         let mut ledgers = <[Ledger; 2]>::default();
-        for datagram in &noise {
+        let foreign = || noise.iter().filter(|datagram| !datagram.starts_with(b"SL"));
+        for datagram in foreign() {
             pair.sides[0].receive(machine(7), datagram);
             pair.sides[1].receive(machine(7), datagram);
         }
@@ -587,6 +595,6 @@ proptest! {
         play(&mut pair, &mut ledgers, SECOND).map_err(|e| TestCaseError::fail(e.to_string()))?;
         prop_assert!(ledgers[0].ticks > 40);
         prop_assert_eq!(pair.sides.each_ref().map(end), [None, None]);
-        prop_assert_eq!(pair.sides[0].dropped(), 2 * noise.len() as u64);
+        prop_assert_eq!(pair.sides[0].dropped(), (foreign().count() + noise.len()) as u64);
     }
 }
