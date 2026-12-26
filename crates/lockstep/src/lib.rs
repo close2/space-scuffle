@@ -48,7 +48,7 @@ pub use play::{
 };
 pub use session::{
     CallError, EndReason, GuestConfig, HostConfig, Lockstep, Phase, JOIN_LIMIT, LOADING_LIMIT,
-    SILENCE_LIMIT, STALL_LIMIT,
+    OUTAGE_LIMIT, OUTAGE_NOTICE,
 };
 pub use udp::UdpLink;
 pub use wire::WireError;

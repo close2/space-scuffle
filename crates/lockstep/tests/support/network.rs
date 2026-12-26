@@ -66,17 +66,20 @@ impl Weather {
     };
 }
 
+/// Where datagrams come from and go to.
+pub type Address = u32;
+
 pub struct Network {
     pub weather: Weather,
     rng: ChaCha8Rng,
-    /// Datagrams under way: when they arrive, at which side, and their bytes.
-    under_way: Vec<(u64, usize, Vec<u8>)>,
+    /// Datagrams under way: when they arrive, from which address, at which, and their bytes.
+    under_way: Vec<(u64, Address, Address, Vec<u8>)>,
     /// Bytes and datagrams sent by both sides.
     pub sent: (usize, usize),
 }
 
 impl Network {
-    fn send(&mut self, now: u64, to: usize, datagram: &[u8]) {
+    fn send(&mut self, now: u64, from: Address, to: Address, datagram: &[u8]) {
         self.sent.0 += datagram.len();
         self.sent.1 += 1;
         let weather = self.weather;
@@ -93,17 +96,20 @@ impl Network {
                 copy[index as usize] ^= 1 << self.rng.gen_range::<u32, _>(0..8);
             }
             let arrival = now + weather.delay + self.rng.gen_range::<u64, _>(0..=weather.jitter);
-            self.under_way.push((arrival, to, copy));
+            self.under_way.push((arrival, from, to, copy));
         }
     }
 
-    fn arrivals(&mut self, now: u64, at: usize) -> Vec<Vec<u8>> {
+    /// Takes what has arrived at `at` by `now`, with its senders.
+    fn arrivals(&mut self, now: u64, at: Address) -> Vec<(Address, Vec<u8>)> {
         let (mut here, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.under_way)
             .into_iter()
-            .partition(|(arrival, to, _)| *arrival <= now && *to == at);
+            .partition(|(arrival, _, to, _)| *arrival <= now && *to == at);
         self.under_way = rest;
-        here.sort_by_key(|(arrival, _, _)| *arrival);
-        here.into_iter().map(|(_, _, datagram)| datagram).collect()
+        here.sort_by_key(|(arrival, _, _, _)| *arrival);
+        here.into_iter()
+            .map(|(_, from, _, datagram)| (from, datagram))
+            .collect()
     }
 }
 
@@ -115,6 +121,15 @@ pub struct Pair {
     pub now: u64,
     /// Milliseconds between two frames of each side.
     pub frame: [u64; 2],
+    /// Where each side is. What is under way to an address it has left is lost.
+    pub address: [Address; 2],
+    /// Where each side last heard the other, and so writes to, as `UdpLink` does.
+    pub peer: [Address; 2],
+    /// Sides whose machine sleeps: no frame runs and what arrives is lost. The first frame after
+    /// it is as long as the sleep.
+    pub asleep: [bool; 2],
+    /// Time of each side's last frame.
+    last: [u64; 2],
 }
 
 pub fn label(text: &str) -> Result<Label, AnyError> {
@@ -170,6 +185,10 @@ impl Pair {
             now: 0,
             // A 60 Hz and a 30 Hz client, as nearly as whole steps allow.
             frame: [15, 35],
+            address: [0, 1],
+            peer: [1, 0],
+            asleep: [false; 2],
+            last: [0; 2],
         })
     }
 
@@ -188,13 +207,24 @@ impl Pair {
                 if !self.now.is_multiple_of(self.frame[side]) {
                     continue;
                 }
-                for datagram in self.network.arrivals(self.now, side) {
-                    self.sides[side].receive(&datagram);
+                let arrivals = self.network.arrivals(self.now, self.address[side]);
+                if self.asleep[side] {
+                    continue;
                 }
-                self.sides[side].advance(Duration::from_millis(self.frame[side]));
+                for (from, datagram) in arrivals {
+                    if from == self.peer[side] {
+                        self.sides[side].receive(&datagram);
+                    } else if self.sides[side].receive_from_elsewhere(&datagram) {
+                        self.peer[side] = from;
+                    }
+                }
+                let passed = self.now - self.last[side];
+                self.last[side] = self.now;
+                self.sides[side].advance(Duration::from_millis(passed));
                 frame(side, &mut self.sides[side])?;
                 while let Some(datagram) = self.sides[side].outgoing() {
-                    self.network.send(self.now, 1 - side, &datagram);
+                    self.network
+                        .send(self.now, self.address[side], self.peer[side], &datagram);
                 }
             }
         }

@@ -24,6 +24,9 @@ If the router cannot forward ports, let the other player host.
 
 ## Other messages
 
+- "The connection to … is interrupted": the match stands and goes on by itself when the line is back, for up to ten
+  minutes. A router may restart meanwhile. Whoever leaves then ends the match without a winner, and the other player
+  should leave too: the game cannot tell them.
 - "UDP port 7250 is already in use on this computer": the game is perhaps open twice. Close the other one, or type
   another port; the guest then types that port after the address.
 - "The host has another version of the game" or "The host's game data differs from yours": both get the newest version.

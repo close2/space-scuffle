@@ -441,6 +441,30 @@ pub fn production_module(file_name: &str) -> ValidatedShader {
 }
 
 impl ValidatedShader {
+    /// Names the functions that write one component of a vector by a computed index.
+    pub fn functions_writing_a_computed_component(&self) -> Vec<String> {
+        let mut found = Vec::new();
+        for (handle, function) in self.module.functions.iter() {
+            let info = &self.info[handle];
+            let mut writes = false;
+            visit_statements(&function.body, &mut |statement| {
+                let Statement::Store { pointer, .. } = statement else {
+                    return;
+                };
+                let component = matches!(
+                    info[*pointer].ty.inner_with(&self.module.types),
+                    TypeInner::ValuePointer { size: None, .. }
+                );
+                let computed = matches!(function.expressions[*pointer], Expression::Access { .. });
+                writes |= component && computed;
+            });
+            if writes {
+                found.push(function.name.clone().unwrap_or_default());
+            }
+        }
+        found
+    }
+
     /// Returns the function of the entry point `name` for `stage`.
     pub fn entry_point(&self, stage: ShaderStage, name: &str) -> &Function {
         self.module

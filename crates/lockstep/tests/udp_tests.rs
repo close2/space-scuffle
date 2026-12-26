@@ -54,6 +54,68 @@ fn a_match_runs_over_local_sockets_and_strangers_are_ignored() -> TestResult {
     Ok(())
 }
 
+/// A router between the two that gives the guest a new port, while a stranger sends copies of
+/// what it passes on.
+#[test]
+fn a_guest_behind_a_restarted_router_is_answered_at_its_new_port() -> TestResult {
+    let host_link = UdpLink::host("127.0.0.1:0")?;
+    let address = host_link.local_address()?;
+    let socket = || -> std::io::Result<UdpSocket> {
+        let socket = UdpSocket::bind("127.0.0.1:0")?;
+        socket.set_nonblocking(true)?;
+        Ok(socket)
+    };
+    let (inside, mut outside, stranger) = (socket()?, socket()?, socket()?);
+    let guest_link = UdpLink::join(inside.local_addr()?)?;
+    let guest_address = guest_link.local_address()?;
+    let mut links = [host_link, guest_link];
+    let mut sides = [
+        Lockstep::host(host_config(["a", "b"], 5)?, 1_111)?,
+        Lockstep::join(guest_config("b")?, 2_222),
+    ];
+    let mut buffer = [0; MAX_DATAGRAM];
+    let mut ticks = [0; 2];
+    for port in 0..3 {
+        let reached = ticks;
+        for _ in 0..500 {
+            while let Ok((length, _)) = inside.recv_from(&mut buffer) {
+                outside.send_to(&buffer[..length], address)?;
+                if port > 0 {
+                    stranger.send_to(&buffer[..length], address)?;
+                }
+            }
+            while let Ok((length, _)) = outside.recv_from(&mut buffer) {
+                inside.send_to(&buffer[..length], guest_address)?;
+            }
+            for (side, (link, session)) in links.iter_mut().zip(sides.iter_mut()).enumerate() {
+                link.receive(session, FRAME)?;
+                if offered(session).is_some() {
+                    session.begin(0)?;
+                }
+                play_due(session, |_, turn| {
+                    ticks[side] = turn.bundle.tick.0;
+                    Ok(u64::from(ticks[side]))
+                })?;
+                link.send(session)?;
+            }
+        }
+        // The local network may deliver after the frame, so the count is generous.
+        assert!(
+            ticks
+                .iter()
+                .zip(reached)
+                .all(|(now, then)| *now > then + 50),
+            "{ticks:?} after {reached:?}"
+        );
+        outside = socket()?;
+    }
+    let heard = stranger
+        .recv_from(&mut buffer)
+        .map_err(|error| error.kind());
+    assert_eq!(heard, Err(std::io::ErrorKind::WouldBlock));
+    Ok(())
+}
+
 #[test]
 fn a_guest_of_an_absent_host_waits_without_an_error() -> TestResult {
     // A port that was free a moment ago: the system may answer that nobody listens there.

@@ -25,19 +25,29 @@ address, over deterministic lockstep. Replays of real matches and a bot API are 
 
 ## Build and run
 
-On Linux with Rust (the toolchain is pinned in [`rust-toolchain.toml`](rust-toolchain.toml)) and the system
-packages CI installs ([`ci.yml`](.github/workflows/ci.yml)):
+With Git, Rust from [rustup.rs](https://rustup.rs) (it fetches the toolchain pinned in
+[`rust-toolchain.toml`](rust-toolchain.toml) by itself) and what the system needs for linking:
+
+- **Linux:** the system packages CI installs ([`ci.yml`](.github/workflows/ci.yml)).
+- **Windows (x86_64):** the Visual Studio Build Tools with "Desktop development with C++". Git's default settings
+  are fine.
+- **macOS (Apple silicon):** Apple's command line tools (`xcode-select --install`).
 
 ```bash
 cargo run --release -p client -- --play
 ```
+
+There are no ready-made programs to download. Windows and macOS are tried by hand on GitHub's machines
+([`client-platforms.yml`](.github/workflows/client-platforms.yml)), not on a player's computer yet.
 
 `--play` opens the setup screen: pick your faction, the computer opponent's and its strength, and a map (the one
 `assets/maps/skirmish.ron` names is preselected), then start. `--skirmish` starts one
 fixed scenario at once, and `--skirmish --scenario <file>` the one in `<file>`; the client logs each match it starts
 from the screen as such a file, seed included.
 
-To play against another person, both start the same version with `--play`. One picks "Host a
+To play against another person, both start the same version with `--play`; their systems may differ. If a match is
+refused because the versions differ, `cargo run --release -p client --example content_identity` prints on each side
+what is compared. One picks "Host a
 match" and tells the other the address the screen then shows; the other picks "Join a match" and types it. Over the
 internet the host's router must forward UDP port 7250.
 
