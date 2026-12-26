@@ -25,8 +25,13 @@ struct Course {
 
 impl Course {
     fn new(weather: Weather, seed: u64) -> Result<Self, AnyError> {
+        let mut pair = Pair::new(host_config(["a", "b"], seed)?, guest_config("b")?, weather)?;
+        // The course begins with the match, which takes a few journeys to agree on.
+        while !pair.sides.iter().all(|side| offered(side).is_some()) {
+            pair.run(Duration::from_millis(100), |_, _| Ok(()))?;
+        }
         Ok(Self {
-            pair: Pair::new(host_config(["a", "b"], seed)?, guest_config("b")?, weather)?,
+            pair,
             delays: Vec::new(),
             stops: 0,
             waiting: [false; 2],

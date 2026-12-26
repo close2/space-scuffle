@@ -28,7 +28,9 @@ use client::content_identity::{build_label, identity};
 use client::net_match::farewells::Farewells;
 use client::net_match::trial::NetTrial;
 use client::net_match::{NetMatch, RanTick};
+use client::runtime_battle::loading::MatchLoad;
 use client::runtime_battle::BattleDefinition;
+use client::skirmish::loading_screen::LoadingGeometry;
 use client::skirmish::network::draw::NetGeometry;
 use client::skirmish::network::link::SessionLink;
 use client::skirmish::network::view::Stand;
@@ -39,8 +41,8 @@ use client::skirmish::network::{NetScreens, Pane};
 use client::skirmish::screen::SetupGeometry;
 use client::skirmish::{SetupPhase, SkirmishSetup};
 use lockstep::{
-    EndReason, GuestConfig, HostConfig, Identity, Label, Lockstep, Phase, Refusal, RulesDigest,
-    Seat, Slug, UdpLink,
+    EndReason, GuestConfig, HostConfig, Identity, Label, LastGuest, Lockstep, Phase, Refusal,
+    RulesDigest, Seat, Slug, UdpLink,
 };
 use sim_types::{PlayerCommand, PlayerSlot, SimScalar, SimVec2, UnitOrder};
 
@@ -136,18 +138,34 @@ fn host(host: &mut Harness) -> SocketAddr {
     address(host).unwrap()
 }
 
-/// Lets `guest` ask at `target` until it is offered a match.
-fn offer(host: &mut Harness, guest: &mut Harness, target: SocketAddr) {
+/// Lets `guest` ask at `target` until both players read of it.
+fn question(host: &mut Harness, guest: &mut Harness, target: SocketAddr) {
     ask(guest, Pane::Join, "Ben", &target.to_string());
-    until(&mut [host, guest], "an offer", |all| {
-        matches!(net(all[1]).view(), NetView::Agreed { .. })
+    until(&mut [host, guest], "a question", |all| {
+        net(all[0]).question().is_some() && matches!(net(all[1]).view(), NetView::Asking { .. })
     });
+}
+
+/// Presses `button` of the host's question once it takes a press.
+fn answer(host: &mut Harness, button: NetButton) {
+    // The screen that is drawn already may be the one before the question.
+    host.step(1);
+    until(&mut [host], "a question to answer", |all| {
+        all[0].app.world().resource::<NetGeometry>().ready
+    });
+    press(host, button);
+}
+
+/// Lets `guest` ask at `target` and the host accept.
+fn agree(host: &mut Harness, guest: &mut Harness, target: SocketAddr) {
+    question(host, guest, target);
+    answer(host, NetButton::Accept);
 }
 
 /// Why the last guest of a host that waits for the next one is gone.
 fn last_guest(harness: &Harness) -> Option<&str> {
     match net(harness).view() {
-        NetView::Hosting { last_guest, .. } => last_guest.as_deref(),
+        NetView::Hosting { last_match, .. } => last_match.as_deref(),
         _ => None,
     }
 }
@@ -235,8 +253,7 @@ fn two_clients_play_from_the_setup_to_a_goodbye() {
         client.app.world_mut().resource_mut::<NetTrial>().record_to = Some(records.path().into());
     }
     let place = host(&mut ada);
-    offer(&mut ada, &mut ben, place);
-    press(&mut ben, NetButton::Accept);
+    agree(&mut ada, &mut ben, place);
 
     let ran = play(&mut [&mut ada, &mut ben], TICKS, 50);
     let common = ran[0].len().min(ran[1].len());
@@ -285,8 +302,7 @@ fn a_match_that_comes_apart_ends_on_both_sides_and_is_written_down() {
         client.app.world_mut().resource_mut::<NetTrial>().record_to = Some(records.path().into());
     }
     let place = host(&mut ada);
-    offer(&mut ada, &mut ben, place);
-    press(&mut ben, NetButton::Accept);
+    agree(&mut ada, &mut ben, place);
     play(&mut [&mut ada, &mut ben], 20, usize::MAX);
     let unit = ada.world().entities.keys().next().copied().unwrap();
     let position = &mut ada.world_mut().entities.get_mut(&unit).unwrap().position;
@@ -347,8 +363,7 @@ fn assert_decided(winner: &mut Harness, loser: &mut Harness) {
 fn playing() -> (Harness, Harness) {
     let (mut ada, mut ben) = (boot(&assets()), boot(&assets()));
     let place = host(&mut ada);
-    offer(&mut ada, &mut ben, place);
-    press(&mut ben, NetButton::Accept);
+    agree(&mut ada, &mut ben, place);
     play(&mut [&mut ada, &mut ben], 20, usize::MAX);
     (ada, ben)
 }
@@ -512,7 +527,7 @@ fn a_guest_with_another_version_or_other_rules_is_turned_away_and_the_host_waits
     let end = play_bare(&mut ada, Lockstep::join(guest, 7), link);
     assert_eq!(end, EndReason::Refused(Refusal::Build(build_label())));
     ada.step(1);
-    let turned_away = |client: &Harness, refusal: &Refusal| matches!(net(client).view(), NetView::Hosting { turned_away: Some(last), .. } if last == refusal);
+    let turned_away = |client: &Harness, refusal: &Refusal| matches!(net(client).view(), NetView::Hosting { last_guest: Some(LastGuest::TurnedAway(last)), .. } if last == refusal);
     assert!(turned_away(&ada, &Refusal::Build(build_label())));
     let sign = net(&ada).lobby_sign(&setup(&ada).content).unwrap();
     assert!(
@@ -584,28 +599,41 @@ fn root_without_map(map: &Path) -> tempfile::TempDir {
     directory
 }
 
+/// Lets `guest` ask at `target` for a match that its client finds it cannot play.
+fn asks_in_vain(host: &mut Harness, guest: &mut Harness, target: SocketAddr, why: &str) {
+    ask(guest, Pane::Join, "Ben", &target.to_string());
+    until(&mut [&mut *host, &mut *guest], "the news", |all| {
+        !net(all[1]).is_on()
+            && matches!(
+                net(all[0]).view(),
+                NetView::Hosting {
+                    last_guest: Some(LastGuest::Unplayable(_)),
+                    guest: None,
+                    ..
+                }
+            )
+    });
+    assert!(failure(guest).contains(why), "{}", failure(guest));
+    guest.step(1);
+    assert!(session(guest).is_none());
+}
+
 #[test]
-fn an_offer_is_declined_by_choice_for_want_of_its_map_and_by_the_host_going() {
+fn a_match_is_not_asked_for_without_its_map_and_the_host_waits_on() {
     let mut ada = boot(&assets());
     let place = host(&mut ada);
     let map = setup(&ada).choices.map.clone().unwrap();
     let root = root_without_map(&map);
     let mut ben = boot(root.path());
-    offer(&mut ada, &mut ben, place);
-    ben.step(1);
-    let sign = net(&ben).lobby_sign(&setup(&ben).content).unwrap();
-    assert!(sign.lines[0].contains("missing here"), "{sign:?}");
-    assert_eq!(sign.buttons, [NetButton::Decline]);
-    press(&mut ben, NetButton::Decline);
-    let place = waits_again(&mut [&mut ada, &mut ben], "Ben does not play this match");
-    assert!(session(&ben).is_none());
+    asks_in_vain(&mut ada, &mut ben, place, "missing here");
 
     // The same map name with another content is found out before the match, too.
     let copy = root.path().join(&map);
     let text = std::fs::read_to_string(assets().join(&map)).unwrap();
     std::fs::write(&copy, format!("{text}\n// changed\n")).unwrap();
     let mut screen = ben.app.world_mut().resource_mut::<SkirmishSetup>();
-    let content = client::skirmish::content::SkirmishContent::discover(
+    screen.failure = None;
+    screen.content = client::skirmish::content::SkirmishContent::discover(
         root.path(),
         &BattleDefinition::load(
             &assets(),
@@ -615,44 +643,116 @@ fn an_offer_is_declined_by_choice_for_want_of_its_map_and_by_the_host_going() {
         .catalogs
         .units,
     );
-    screen.content = content;
-    offer(&mut ada, &mut ben, place);
-    ben.step(1);
-    let sign = net(&ben).lobby_sign(&setup(&ben).content).unwrap();
-    assert!(
-        sign.lines[0].contains("not the one the host has"),
-        "{sign:?}"
-    );
+    asks_in_vain(&mut ada, &mut ben, place, "not the one the host has");
+    assert_eq!(address(&ada), Some(place), "the same socket all the time");
+}
 
-    // The host's program ends while the guest reads the offer.
-    ada.app.world_mut().send_event(AppExit::Success);
-    ada.app.update();
-    until(&mut [&mut ben], "the news", |all| !net(all[0]).is_on());
-    assert_eq!(failure(&ben), "Ada left the match.");
+#[test]
+fn a_guest_that_is_declined_reads_it_and_may_ask_again() {
+    let (mut ada, mut ben) = (boot(&assets()), boot(&assets()));
+    let place = host(&mut ada);
+    question(&mut ada, &mut ben, place);
+    answer(&mut ada, NetButton::Decline);
+    until(&mut [&mut ada, &mut ben], "the no", |all| {
+        !net(all[1]).is_on()
+    });
+    assert_eq!(failure(&ben), "Ada declined to play.");
+    ben.step(1);
     assert!(session(&ben).is_none());
+    assert_eq!(net(&ada).question(), None);
+    assert!(net(&ada).is_on());
+
+    ben.app.world_mut().resource_mut::<SkirmishSetup>().failure = None;
+    agree(&mut ada, &mut ben, place);
+    play(&mut [&mut ada, &mut ben], 20, usize::MAX);
 }
 
 /// A guest's program that is killed says nothing. The harness that is not run plays its part.
 #[test]
-fn a_guest_that_vanishes_from_the_offer_is_missed_and_may_come_back() {
+fn a_guest_that_vanishes_while_the_host_decides_is_missed() {
     let (mut ada, mut ben) = (boot(&assets()), boot(&assets()));
     let place = host(&mut ada);
-    offer(&mut ada, &mut ben, place);
-    let place = waits_again(&mut [&mut ada], "The connection to Ben was lost");
-    until(&mut [&mut ada, &mut ben], "the news", |all| {
-        !net(all[1]).is_on()
+    question(&mut ada, &mut ben, place);
+    until(&mut [&mut ada], "the question to go", |all| {
+        net(all[0]).question().is_none()
     });
-    assert_eq!(failure(&ben), "The connection to Ada was lost.");
-    ben.app.world_mut().resource_mut::<SkirmishSetup>().failure = None;
-    offer(&mut ada, &mut ben, place);
+    let sign = net(&ada).lobby_sign(&setup(&ada).content).unwrap();
+    let gone = "Ben does not ask any more.";
+    assert!(sign.lines.iter().any(|line| line == gone), "{sign:?}");
+}
+
+/// Whoever backs out reads nothing, and the other one at once whose doing it was: the guest on its
+/// setup screen, the host while it waits for the next one.
+#[test]
+fn either_player_backs_out_while_the_match_loads() {
+    let (mut ada, mut ben) = (boot(&assets()), boot(&assets()));
+    let mut place = host(&mut ada);
+    let back_out = |harness: &mut Harness| {
+        // The screen is laid out on its first frame.
+        harness.step(2);
+        let geometry = harness.app.world().resource::<LoadingGeometry>();
+        let center = geometry.back.expect("the way back").center();
+        harness.click(MouseButton::Left, Vec2::new(center.x, center.y));
+        harness.step(1);
+        assert_eq!(setup(harness).phase(), SetupPhase::Open);
+        assert_eq!(failure(harness), "");
+        assert!(session(harness).is_none());
+    };
+    for guest_goes in [true, false] {
+        for client in [&mut ada, &mut ben] {
+            let mut load = client.app.world_mut().resource_mut::<MatchLoad>();
+            load.hold(true);
+        }
+        agree(&mut ada, &mut ben, place);
+        until(&mut [&mut ada, &mut ben], "both loading screens", |all| {
+            let back = |client: &Harness| client.app.world().resource::<LoadingGeometry>().back;
+            all.iter().all(|client| back(client).is_some())
+        });
+        if guest_goes {
+            back_out(&mut ben);
+            place = waits_again(&mut [&mut ada, &mut ben], "Ben left the match");
+            assert!(!ada.is_loading());
+        } else {
+            back_out(&mut ada);
+            until(&mut [&mut ada, &mut ben], "the news", |all| {
+                !net(all[1]).is_on()
+            });
+            assert_eq!(failure(&ben), "Ada left the match.");
+            assert!(!ben.is_loading());
+        }
+    }
+}
+
+/// The guest asks while the host still reads how the match ended, and the host's one press puts
+/// the question before them.
+#[test]
+fn a_guest_that_comes_back_waits_for_the_host_to_wait_again() {
+    let (mut ada, mut ben) = playing();
+    let place = address(&ada).unwrap();
+    ada.app.world_mut().resource_mut::<NetTrial>().host_address = Some(place);
+    let mut screen = ben.app.world_mut().resource_mut::<SkirmishSetup>();
+    screen.request_open();
+    ben.step(2);
+    until(&mut [&mut ada], "the news", |all| net(all[0]).is_over());
+    ask(&mut ben, Pane::Join, "Ben", &place.to_string());
+    until(&mut [&mut ada, &mut ben], "the wait", |all| {
+        matches!(net(all[1]).view(), NetView::Busy)
+            && all[0].app.world().resource::<NetGeometry>().ready
+    });
+    press(&mut ada, NetButton::WaitAgain);
+    until(&mut [&mut ada, &mut ben], "a question", |all| {
+        net(all[0]).question().is_some()
+    });
+    assert_eq!(address(&ada), Some(place), "the same port");
+    answer(&mut ada, NetButton::Accept);
+    play(&mut [&mut ada, &mut ben], 20, usize::MAX);
 }
 
 #[test]
 fn a_host_that_leaves_an_interrupted_match_hosts_again_on_its_port_at_once() {
     let (mut ada, mut ben) = (boot(&assets()), boot(&assets()));
     let place = host(&mut ada);
-    offer(&mut ada, &mut ben, place);
-    press(&mut ben, NetButton::Accept);
+    agree(&mut ada, &mut ben, place);
     play(&mut [&mut ada, &mut ben], 20, usize::MAX);
     // Ben's computer sleeps.
     until(&mut [&mut ada], "an interruption", |all| {
@@ -678,7 +778,7 @@ fn a_host_that_leaves_an_interrupted_match_hosts_again_on_its_port_at_once() {
     let mut screen = ben.app.world_mut().resource_mut::<SkirmishSetup>();
     screen.request_open();
     ben.step(2);
-    offer(&mut ada, &mut ben, place);
+    question(&mut ada, &mut ben, place);
     assert!(!waits(&ada) && !waits(&ben), "everybody knows");
 }
 

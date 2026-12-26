@@ -171,7 +171,7 @@ fn a_surrender_ends_the_match_on_both_machines() -> TestResult {
 fn an_order_outlives_the_units_that_die_on_its_way() -> TestResult {
     let shipped = Shipped::load(MAP)?;
     let mut pair = start(&shipped, Weather::CLEAR, 44)?;
-    pair.run(Duration::from_millis(200), |_, _| Ok(()))?;
+    pair.run(Duration::from_millis(500), |_, _| Ok(()))?;
     let setup = network::offered(&pair.sides[0]).ok_or("the match is agreed")?;
     let mut world = shipped.world(&setup)?;
     let own = world

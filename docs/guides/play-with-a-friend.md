@@ -16,7 +16,8 @@ friend outside your home needs one setting in the host's router (step 4).
    - "In your home network, the other player joins 192.168.1.20:7250": this one. With several, try them in that order.
    - "Only inside the same VPN or virtual network: …": of use only if your friend is in the same VPN.
 3. **Guest in the same home:** choose *Join a match*, pick a faction, type your name and that address without
-   `http://`, press *Join*, then *Accept*.
+   `http://`, and press *Join*. The guest then reads the map and what both play, and waits for the host.
+   The **host** reads "Ben wants to play" and presses *Accept*, which loads the match on both sides, or *Decline*.
 4. **Guest elsewhere:** the host first forwards UDP port 7250 in the router to their own computer. The router's page
    often calls this "port forwarding" and asks for the computer's home address, the one from step 2. The guest then
    joins the host's internet address with `:7250` after it. The router's page shows that address, or a web search for
@@ -35,6 +36,8 @@ everything. It lies in `~/.config/space-scuffle` (Linux), `%APPDATA%\space-scuff
 
 ## Other messages
 
+- "… is still in a match": the host has not left their last match. The guest may simply wait: the host's
+  screen offers *Wait for a player* when a guest has left, and then shows who asks.
 - "The connection to … is interrupted": the match stands and goes on by itself when the line is back, for up to ten
   minutes. A router may restart meanwhile. Whoever leaves then ends the match without a winner, and the other player
   should leave too: the game cannot tell them.

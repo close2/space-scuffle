@@ -22,6 +22,7 @@ use rand::{Rng, SeedableRng};
 use rand_chacha::ChaCha8Rng;
 use sim_types::PlayerSlot;
 use std::error::Error;
+use std::net::IpAddr;
 use std::time::Duration;
 
 pub type AnyError = Box<dyn Error + Send + Sync>;
@@ -69,6 +70,11 @@ impl Weather {
 /// Where datagrams come from and go to.
 pub type Address = u32;
 
+/// The machine at `address`: the last two digits. The rest is its port.
+pub fn machine(address: Address) -> IpAddr {
+    [10, 0, 0, u8::try_from(address % 100).unwrap_or(0)].into()
+}
+
 pub struct Network {
     pub weather: Weather,
     rng: ChaCha8Rng,
@@ -79,7 +85,16 @@ pub struct Network {
 }
 
 impl Network {
-    fn send(&mut self, now: u64, from: Address, to: Address, datagram: &[u8]) {
+    pub fn new(weather: Weather, seed: u64) -> Self {
+        Self {
+            weather,
+            rng: ChaCha8Rng::seed_from_u64(seed),
+            under_way: Vec::new(),
+            sent: (0, 0),
+        }
+    }
+
+    pub fn send(&mut self, now: u64, from: Address, to: Address, datagram: &[u8]) {
         self.sent.0 += datagram.len();
         self.sent.1 += 1;
         let weather = self.weather;
@@ -101,7 +116,7 @@ impl Network {
     }
 
     /// Takes what has arrived at `at` by `now`, with its senders.
-    fn arrivals(&mut self, now: u64, at: Address) -> Vec<(Address, Vec<u8>)> {
+    pub fn arrivals(&mut self, now: u64, at: Address) -> Vec<(Address, Vec<u8>)> {
         let (mut here, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.under_way)
             .into_iter()
             .partition(|(arrival, _, to, _)| *arrival <= now && *to == at);
@@ -128,6 +143,8 @@ pub struct Pair {
     /// Sides whose machine sleeps: no frame runs and what arrives is lost. The first frame after
     /// it is as long as the sleep.
     pub asleep: [bool; 2],
+    /// Whether the host's player says yes to whoever asks, at once.
+    pub welcoming: bool,
     /// Time of each side's last frame.
     last: [u64; 2],
 }
@@ -176,18 +193,14 @@ impl Pair {
         let seed = host.seed;
         Ok(Self {
             sides: [Lockstep::host(host, 1_111)?, Lockstep::join(guest, 2_222)],
-            network: Network {
-                weather,
-                rng: ChaCha8Rng::seed_from_u64(seed),
-                under_way: Vec::new(),
-                sent: (0, 0),
-            },
+            network: Network::new(weather, seed),
             now: 0,
             // A 60 Hz and a 30 Hz client, as nearly as whole steps allow.
             frame: [15, 35],
             address: [0, 1],
             peer: [1, 0],
             asleep: [false; 2],
+            welcoming: true,
             last: [0; 2],
         })
     }
@@ -213,7 +226,7 @@ impl Pair {
                 }
                 for (from, datagram) in arrivals {
                     if from == self.peer[side] {
-                        self.sides[side].receive(&datagram);
+                        self.sides[side].receive(machine(from), &datagram);
                     } else if self.sides[side].receive_from_elsewhere(&datagram) {
                         self.peer[side] = from;
                     }
@@ -221,6 +234,9 @@ impl Pair {
                 let passed = self.now - self.last[side];
                 self.last[side] = self.now;
                 self.sides[side].advance(Duration::from_millis(passed));
+                if self.welcoming {
+                    welcome(&mut self.sides[side]);
+                }
                 frame(side, &mut self.sides[side])?;
                 while let Some(datagram) = self.sides[side].outgoing() {
                     self.network
@@ -229,6 +245,13 @@ impl Pair {
             }
         }
         Ok(())
+    }
+}
+
+/// Says yes to whoever asks to play with `session`.
+pub fn welcome(session: &mut Lockstep) {
+    if let Some(id) = session.question().map(|question| question.id) {
+        session.answer(id, true);
     }
 }
 

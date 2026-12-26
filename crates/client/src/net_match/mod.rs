@@ -8,6 +8,7 @@
 //! # How it fits
 //! ```text
 //! insert NetMatch::new(session, carrier)          the match is not agreed yet
+//! question() -> answer()                          a host's player says who may play
 //! phase() == Loading(setup)  -> build and commit the battle of `setup`, then start(&battle),
 //!                               or decline() when it cannot be built
 //! phase() == Playing(_)      -> the battle's ticks and commands come from the session
@@ -42,8 +43,8 @@ use std::time::Duration;
 
 use bevy::prelude::*;
 use lockstep::{
-    CallError, EndReason, Lockstep, MatchSetup, Phase, Refusal, Seat, Step, SubmitError, Turn,
-    UdpLink, Wait, TICK_PERIOD,
+    CallError, EndReason, LastGuest, Lockstep, MatchSetup, Phase, Question, Seat, Step,
+    SubmitError, Turn, UdpLink, Wait, TICK_PERIOD,
 };
 use sim_types::{PlayerCommand, PlayerSlot, TickBundle};
 
@@ -142,10 +143,21 @@ impl NetMatch {
         self.carrier_error.as_ref()
     }
 
-    /// Host: why the last guest was turned away.
+    /// Host: what became of the last guest that got no match.
     #[must_use]
-    pub const fn last_refusal(&self) -> Option<&Refusal> {
-        self.session.last_refusal()
+    pub const fn last_guest(&self) -> Option<&LastGuest> {
+        self.session.last_guest()
+    }
+
+    /// Host: who wants to play and waits for this player's answer.
+    #[must_use]
+    pub fn question(&self) -> Option<Question<'_>> {
+        self.session.question()
+    }
+
+    /// Host: answers the question of this `id`. See [`Lockstep::answer`].
+    pub fn answer(&mut self, id: u64, yes: bool) {
+        self.session.answer(id, yes);
     }
 
     /// The agreed match, from [`Phase::Loading`] on and after the end too.
@@ -281,18 +293,7 @@ impl NetMatch {
         self.session.leave();
     }
 
-    /// Whether the other player plays the agreed match. See [`Lockstep::peer_accepted`].
-    #[must_use]
-    pub fn peer_accepted(&self) -> bool {
-        self.session.peer_accepted()
-    }
-
-    /// Guest: tells the host that this player plays the offered match, which then loads.
-    pub fn accept(&mut self) {
-        self.session.accept();
-    }
-
-    /// Ends the match because the offered one cannot be built here.
+    /// Ends the match, or a guest's question for it, because it cannot be built here.
     pub fn decline(&mut self) {
         self.session.decline();
     }

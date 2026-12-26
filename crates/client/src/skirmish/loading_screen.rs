@@ -2,7 +2,7 @@
 //!
 //! # Responsibility
 //! [`match_loading_screen`] shows what [`MatchLoad`] is waiting for, how far it is and a way out of
-//! the game. It covers everything, from the moment a match was asked for to its first complete
+//! the game, or of a match against another player, whom it names. It covers everything, from the moment a match was asked for to its first complete
 //! picture, so no half-drawn world is ever seen.
 //!
 //! # How it fits
@@ -14,6 +14,8 @@
 use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts};
 
+use super::network::{back_out, NetScreens};
+use super::SkirmishSetup;
 use crate::battle_hud::forms::{self, ScreenDress};
 use crate::battle_hud::look::{self, Weight};
 use crate::battle_hud::panels::visible;
@@ -28,6 +30,9 @@ const BAR_SIZE: egui::Vec2 = egui::Vec2::new(440.0, 16.0);
 /// Size of the `Exit` button, in the same points.
 const EXIT_SIZE: egui::Vec2 = egui::Vec2::new(120.0, 36.0);
 
+/// Size of the button that leaves a network match, in the same points.
+const BACK_SIZE: egui::Vec2 = egui::Vec2::new(200.0, 36.0);
+
 /// Visible rectangles of the loading screen's controls, in egui points, recorded each frame; empty
 /// while nothing loads.
 #[derive(Resource, Debug, Default)]
@@ -36,6 +41,8 @@ pub struct LoadingGeometry {
     pub screen: Option<egui::Rect>,
     /// The button that leaves the game.
     pub exit: Option<egui::Rect>,
+    /// The button that leaves a match against another player for the setup screen.
+    pub back: Option<egui::Rect>,
 }
 
 /// Draws the loading screen while a match loads.
@@ -45,7 +52,8 @@ pub struct LoadingGeometry {
 )]
 pub(super) fn match_loading_screen(
     mut contexts: EguiContexts<'_, '_>,
-    load: Res<'_, MatchLoad>,
+    mut load: ResMut<'_, MatchLoad>,
+    (mut net, mut setup): (ResMut<'_, NetScreens>, ResMut<'_, SkirmishSetup>),
     mut geometry: ResMut<'_, LoadingGeometry>,
     mut exit: EventWriter<'_, AppExit>,
     dress: ScreenDress<'_>,
@@ -62,6 +70,8 @@ pub(super) fn match_loading_screen(
     };
     let window = ctx.screen_rect();
     let forms = dress.forms_filling(window.size());
+    let peer = net.players().map(|players| players.peer.shown());
+    let mut goes_back = false;
     let area = egui::Area::new(egui::Id::new("match_loading"))
         .order(egui::Order::Foreground)
         .fixed_pos(window.min)
@@ -81,10 +91,26 @@ pub(super) fn match_loading_screen(
                             forms::TITLE_SIZE,
                             look::BRIGHT,
                         ));
+                        if let Some(peer) = peer {
+                            ui.label(format!("Against {peer}"));
+                        }
                         ui.add_space(forms.points(8.0));
                         forms.bar(ui, BAR_SIZE, progress.fraction);
                         ui.label(step_words(progress.step));
                         ui.add_space(forms.points(12.0));
+                        geometry.back = None;
+                        if peer.is_some() {
+                            let back = forms.button(
+                                ui,
+                                "Back to the setup",
+                                BACK_SIZE,
+                                Weight::Plain,
+                                true,
+                            );
+                            geometry.back = visible(&back, ui.clip_rect());
+                            goes_back = back.clicked();
+                            ui.add_space(forms.points(14.0));
+                        }
                         let leave = forms.button(ui, "Exit", EXIT_SIZE, Weight::Plain, true);
                         geometry.exit = visible(&leave, ui.clip_rect());
                         if leave.clicked() {
@@ -96,6 +122,9 @@ pub(super) fn match_loading_screen(
             });
         });
     geometry.screen = Some(area.response.rect);
+    if goes_back {
+        back_out(&mut net, &mut setup, &mut load);
+    }
 }
 
 /// What the player reads about `step`.

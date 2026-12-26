@@ -12,6 +12,8 @@ description = "Deterministic lockstep for two players: wire format, handshake, t
 workspace = true
 
 [dependencies]
+# A keyed one-way function for the pass of a guest's address (`door`).
+rand_chacha.workspace = true
 sim_types.workspace = true
 thiserror.workspace = true
 xxhash-rust.workspace = true
@@ -23,4 +25,3 @@ sim_core.workspace = true
 opponent.workspace = true
 proptest.workspace = true
 rand.workspace = true
-rand_chacha.workspace = true
