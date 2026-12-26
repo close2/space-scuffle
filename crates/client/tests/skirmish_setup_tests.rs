@@ -19,8 +19,11 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
+use bevy::input::ButtonState;
 use bevy::prelude::*;
 use bevy_egui::egui;
+use bevy_egui::egui::epaint::Primitive;
+use bevy_egui::EguiRenderOutput;
 use client::battle_hud::feed::BattleFeed;
 use client::battle_hud::model::HudModel;
 use client::battle_hud::result::{ResultScreen, ViewerResult};
@@ -523,6 +526,98 @@ fn the_window_lives_while_a_match_loads_and_a_rematch_keeps_the_textures() {
     let exit = harness.app.world().resource::<LoadingGeometry>().exit;
     press(&mut harness, exit);
     assert_eq!(harness.app.should_exit(), Some(AppExit::Success));
+}
+
+/// Every frame's picture covers the window, from the setup screen through the loading screen to the
+/// match, into another one and back: where nothing is drawn the window shows the bare clear colour.
+/// Only what egui paints is looked at, so the match itself, which the world draws, is not.
+#[test]
+fn a_loading_match_never_leaves_the_window_bare() {
+    /// Steps one frame at a time until the load begun by the press before has ended.
+    fn watch(harness: &mut Harness, what: &str) {
+        for frame in 0..4 {
+            harness.step(1);
+            assert!(paints_the_window(harness), "{what}: frame {frame} is bare");
+        }
+        assert!(harness.is_loading());
+        hold_loading(harness, false);
+        harness.finish_loading();
+        harness.step(2);
+    }
+    let mut harness = Harness::boot_setup(&assets());
+    choose(&mut harness, 0, 1, 0);
+    assert!(paints_the_window(&mut harness), "the setup screen");
+    hold_loading(&mut harness, true);
+    let button = controls(&harness).start;
+    press(&mut harness, button);
+    assert!(paints_the_window(&mut harness), "the frame of the click");
+    watch(&mut harness, "start");
+    assert!(!paints_the_window(&mut harness), "the match is seen");
+
+    win(&mut harness);
+    harness.resume();
+    hold_loading(&mut harness, true);
+    let button = hud(&harness).play_again;
+    press(&mut harness, button);
+    watch(&mut harness, "play again");
+
+    let button = hud(&harness).menu;
+    press(&mut harness, button);
+    harness.step(2);
+    assert_leaves_covered(&mut harness, |hud| hud.menu_setup);
+    start(&mut harness);
+    win(&mut harness);
+    harness.resume();
+    assert_leaves_covered(&mut harness, |hud| hud.setup);
+}
+
+/// Presses `button`, which leads back to the setup screen, and checks each frame: there is the world
+/// or the interface covers the window.
+fn assert_leaves_covered(
+    harness: &mut Harness,
+    button: impl Fn(&HudGeometry) -> Option<egui::Rect>,
+) {
+    let place = button(hud(harness)).expect("the button is drawn").center();
+    harness.move_cursor(Vec2::new(place.x, place.y));
+    harness.send_mouse(MouseButton::Left, ButtonState::Pressed);
+    for frame in 0..6 {
+        if frame == 0 {
+            harness.send_mouse(MouseButton::Left, ButtonState::Released);
+        } else {
+            harness.step(1);
+        }
+        assert!(
+            session(harness).world().is_some() || paints_the_window(harness),
+            "back to the setup: frame {frame} is bare"
+        );
+    }
+    assert_in_setup(harness);
+}
+
+/// Whether one mesh of the last frame's interface covers the whole window opaquely.
+fn paints_the_window(harness: &mut Harness) -> bool {
+    let window = harness.window();
+    let world = harness.app.world();
+    let size = world.get::<Window>(window).expect("the window").size();
+    let output = world
+        .get::<EguiRenderOutput>(window)
+        .expect("the window has an interface");
+    output.paint_jobs.iter().any(|job| {
+        let Primitive::Mesh(mesh) = &job.primitive else {
+            return false;
+        };
+        // A plate is two triangles, one after the other in the mesh.
+        let triangles: Vec<&[u32]> = mesh.indices.chunks_exact(3).collect();
+        triangles.windows(2).any(|pair| {
+            let has = |x: f32, y: f32| {
+                pair.iter().copied().flatten().any(|&index| {
+                    let v = mesh.vertices[index as usize];
+                    (v.pos.x - x).abs() < 1.0 && (v.pos.y - y).abs() < 1.0 && v.color.a() == 255
+                })
+            };
+            has(0.0, 0.0) && has(size.x, 0.0) && has(0.0, size.y) && has(size.x, size.y)
+        })
+    })
 }
 
 /// A client booted on a scenario file replays the file's seed, and can still reach the screen.

@@ -62,7 +62,17 @@ pub(super) fn match_loading_screen(
     };
     let window = ctx.screen_rect();
     let forms = dress.forms_filling(window.size());
-    let area = egui::Area::new(egui::Id::new("match_loading"))
+    let cover = egui::Id::new("match_loading");
+    // egui measures an area it does not know yet and paints nothing of it, which left the window
+    // bare for the first frame of a client's first load. So an empty one is measured before.
+    if ctx.memory(|memory| memory.area_rect(cover)).is_none() {
+        egui::Area::new(cover)
+            .order(egui::Order::Foreground)
+            .fixed_pos(window.min)
+            .constrain(false)
+            .show(ctx, |ui| ui.allocate_space(window.size()));
+    }
+    let area = egui::Area::new(cover)
         .order(egui::Order::Foreground)
         .fixed_pos(window.min)
         .constrain(false)

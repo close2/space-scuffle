@@ -161,6 +161,28 @@ impl ControlsShown {
     }
 }
 
+/// Hides the window behind the setup screen's backdrop in the frame that ends a match for it. What
+/// was drawn of the match by then would otherwise be seen without the world, which is gone before
+/// the frame is rendered. Runs after everything that draws.
+pub(super) fn cover_the_ending_match(
+    mut contexts: EguiContexts<'_, '_>,
+    setup: Res<'_, SkirmishSetup>,
+    dress: ScreenDress<'_>,
+) {
+    if setup.phase != SetupPhase::Opening {
+        return;
+    }
+    // `lab_ui_system` reports a live window without a context.
+    let Some(ctx) = contexts.try_ctx_mut() else {
+        return;
+    };
+    let window = ctx.screen_rect();
+    let above_all = egui::LayerId::new(egui::Order::Tooltip, egui::Id::new("match_end_cover"));
+    dress
+        .forms_filling(window.size())
+        .backdrop(&ctx.layer_painter(above_all), window);
+}
+
 /// Draws the setup screen while it is open.
 #[expect(
     clippy::too_many_arguments,
@@ -181,8 +203,9 @@ pub(super) fn skirmish_setup_screen(
     mut controls: Local<'_, ControlsShown>,
 ) {
     *net_geometry = NetGeometry::default();
-    // The loading screen replaces this one until the match is there.
-    if !setup.covers_window() || setup.phase == SetupPhase::Starting {
+    // The cover of a match that ends comes before it ([`cover_the_ending_match`]), and the loading
+    // screen replaces it until the match is there.
+    if setup.phase != SetupPhase::Open {
         if geometry.start.is_some() {
             *geometry = SetupGeometry::default();
         }

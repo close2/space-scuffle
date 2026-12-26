@@ -13,7 +13,7 @@
 //! CollectIntent  skirmish_setup_screen and match_menu_system draw and record requests
 //!                hold_world_back, after lab_ui_system: no camera and no world input behind
 //!                the screen
-//! CommitSession  follow_session, open_setup, network::link::serve_requests, start_match,
+//! CommitSession  open_setup, follow_session, network::link::serve_requests, start_match,
 //!                begin_rematch, reseed_rematch, before finish_match_load and
 //!                manage_battle_scene; settle_load after them
 //! ```
@@ -295,15 +295,21 @@ impl Plugin for SkirmishPlugin {
                     screen::close_match_menu
                         .after(crate::battle_hud::actions::collect_card_keys)
                         .in_set(BattleSet::CollectIntent),
-                    (loading_screen::match_loading_screen, hold_world_back)
+                    (
+                        loading_screen::match_loading_screen,
+                        screen::cover_the_ending_match,
+                        hold_world_back,
+                    )
                         .chain()
                         .after(crate::lab_ui_system)
                         .before(input_policy::sample_input_ownership)
                         .before(input_policy::apply_world_viewport)
                         .in_set(BattleSet::CollectIntent),
                     (
-                        network::follow_session,
+                        // First, so that a match is ended only by a frame that was drawn
+                        // knowing it: what the session asks for waits for the next.
                         open_setup,
+                        network::follow_session,
                         network::link::serve_requests,
                         start_match,
                         begin_rematch,
