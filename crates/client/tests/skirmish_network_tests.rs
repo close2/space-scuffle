@@ -490,3 +490,41 @@ fn a_declined_match_does_not_load_and_an_end_while_loading_leads_back() {
     let session = harness.app.world().resource::<BattleSession>();
     assert!(session.world().is_none());
 }
+
+/// Chinese, Japanese and Korean letters are composed in the system's input method, which is on only
+/// while a field has the keyboard: it would swallow the keys of a match.
+#[test]
+fn a_name_is_composed_with_the_input_method_while_its_field_has_the_keyboard() {
+    let mut harness = boot();
+    let window = harness.window();
+    let is_on = |harness: &Harness| {
+        harness
+            .app
+            .world()
+            .get::<Window>(window)
+            .unwrap()
+            .ime_enabled
+    };
+    pick(&mut harness, Pane::Join);
+    assert!(!is_on(&harness));
+    let field = drawn(&harness).name;
+    focus(&mut harness, field);
+    assert!(is_on(&harness));
+    let (value, cursor) = ("李小龍".to_owned(), None);
+    for event in [
+        Ime::Enabled { window },
+        Ime::Preedit {
+            window,
+            value: "li".into(),
+            cursor,
+        },
+        Ime::Commit { window, value },
+    ] {
+        harness.app.world_mut().send_event(event);
+        harness.step(1);
+    }
+    assert_eq!(net(&harness).entry.name, "李小龍");
+    pick(&mut harness, Pane::Computer);
+    harness.step(1);
+    assert!(!is_on(&harness));
+}

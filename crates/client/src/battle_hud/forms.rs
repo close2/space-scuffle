@@ -347,11 +347,11 @@ impl<'a> Forms<'a> {
     /// `face` above `words`, in `size` egui points; `words` alone if there is no face.
     pub fn caption(&self, ui: &mut egui::Ui, size: Vec2, words: &str, face: Option<Face>) {
         let (_, rect) = ui.allocate_space(size);
-        let galley = self.fitted(ui, words, LINE_SIZE, (rect.width() - 6.0, 2));
+        let galley = self.fitted(ui, words, LINE_SIZE, (rect.width() - 6.0, 3));
         let mut foot = rect;
         if let Some(face) = face {
             self.face(ui, rect, face, Color32::WHITE);
-            // Two rows, for a long name, need a higher foot.
+            // Several rows, for a long name, need a higher foot.
             let height = self.points(CARD_FOOT).max(galley.size().y + 4.0);
             foot.min.y = rect.bottom() - height;
             look::foot(ui.painter(), foot);

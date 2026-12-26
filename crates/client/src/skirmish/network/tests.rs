@@ -205,7 +205,7 @@ fn a_host_nobody_reaches_and_its_guest_read_the_same_causes() -> TestResult {
     let after = net.lobby_sign(&content()).ok_or("a sign")?.lines;
     assert_eq!(after.len(), before.len() + 1);
     let address = JoinAddress::parse("192.168.1.20")?;
-    let (_, guest) = end_words(&EndReason::NoAnswer, false, "", &address, None);
+    let (_, guest) = end_words(&EndReason::NoAnswer, None, "", &address, None);
     for line in [&after[before.len()], &guest[0]] {
         let places: Vec<_> = [
             "1. the address",
@@ -564,10 +564,13 @@ fn a_session_that_ends_in_its_match_says_so_over_it() -> TestResult {
         let text = sign.lines.join("\n");
         if reason == EndReason::PeerLeft {
             assert_eq!(sign.title, "Victory");
-            assert!(text.contains("Ben left the match"), "{text}");
+            assert!(text.starts_with("Ben left the match.\nAda won."), "{text}");
         } else {
             assert_eq!(sign.title, title);
             assert!(text.contains(part), "{text}");
+        }
+        if reason == EndReason::TimedOut {
+            assert!(text.contains("connection to Ben was lost."), "{text}");
         }
         if matches!(
             reason,
@@ -608,5 +611,78 @@ fn a_name_from_the_network_is_one_bounded_line() -> TestResult {
     ] {
         assert_eq!(shown_name(&Label::new(name)?), shown);
     }
+    Ok(())
+}
+
+#[test]
+fn both_players_are_named_from_the_agreement_until_the_session_is_left() -> TestResult {
+    let agreed = setup("pit")?;
+    for (mut net, own, slot) in [(hosting()?, "Ada", 1), (joining()?, "Ben", 4)] {
+        assert_eq!(net.players(), None, "nobody has agreed on anything");
+        for phase in [Phase::Loading(&agreed), Phase::Playing(&agreed)] {
+            net.observe(&report(phase, None));
+            let players = net.players().ok_or("the players")?;
+            assert_eq!(players.own.shown(), own);
+            assert_eq!(players.own.player.0, slot);
+            assert_ne!(players.peer.player, players.own.player);
+        }
+        net.observe(&report(Phase::Ended(&EndReason::PeerLeft), None));
+        assert!(net.players().is_some(), "the result names them");
+        net.leave();
+        assert_eq!(net.players(), None);
+    }
+    Ok(())
+}
+
+/// The name is the other machine's data. Line breaks and marks that turn the writing round are
+/// refused with the datagram ([`Label`]); everything else is drawn as it is.
+#[test]
+fn a_hostile_name_stays_one_bounded_line_of_plain_text() -> TestResult {
+    for breaks in ["a\nb", "a\r\nb", "a\u{2028}b", "a\u{85}b", "a\u{202E}b"] {
+        assert!(Label::new(breaks).is_err(), "{breaks:?}");
+    }
+    for (name, shown) in [
+        ("<b>Ben</b> {0} **x** &lt;", "<b>Ben</b> {0} **x** &l…"),
+        ("WWWWWWWWWWWWWWWWWWWWWWWW", "WWWWWWWWWWWWWWWWWWWWWWWW"),
+    ] {
+        let mut agreed = setup("pit")?;
+        agreed.guest.name = Label::new(name)?;
+        let mut net = hosting()?;
+        net.observe(&report(
+            Phase::Playing(&agreed),
+            Some(Wait::Peer(Duration::from_secs(1))),
+        ));
+        let sign = net.match_sign().ok_or("a sign")?;
+        assert_eq!(sign.title, format!("Waiting for {shown}"));
+        assert_eq!(net.players().ok_or("the players")?.peer.shown(), shown);
+    }
+    Ok(())
+}
+
+#[test]
+fn letters_that_cannot_be_drawn_leave_the_rest_of_a_name_or_the_players_part() -> TestResult {
+    let mut agreed = setup("pit")?;
+    agreed.host.name = Label::new("\u{674E} Ada \u{9F8D}")?;
+    agreed.guest.name = Label::new("\u{674E}\u{9F8D}")?;
+    let mut net = joining()?;
+    net.observe(&report(Phase::Loading(&agreed), None));
+    let shown = |net: &NetScreens| {
+        let players = net.players()?;
+        Some([players.own.shown(), players.peer.shown()].map(str::to_owned))
+    };
+    let whole = Some(["\u{674E}\u{9F8D}", "\u{674E} Ada \u{9F8D}"].map(str::to_owned));
+    assert_eq!(shown(&net), whole);
+    let mut fit = |draws: fn(char) -> bool| {
+        if let Some(players) = &mut net.players {
+            players.fit(draws);
+        }
+        shown(&net)
+    };
+    assert_eq!(
+        fit(|letter| letter.is_ascii()),
+        Some(["Guest", "Ada"].map(str::to_owned))
+    );
+    // A font that has them was found.
+    assert_eq!(fit(|_| true), whole);
     Ok(())
 }

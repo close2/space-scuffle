@@ -63,6 +63,11 @@ libm = "0.2.16"
 # The addresses of all network interfaces, which a host passes on (`skirmish/network/addresses.rs`);
 # the standard library cannot list them, and this workspace forbids the unsafe calls it takes.
 if-addrs = "0.15.0"
+# The fonts installed on this computer, for players' names in letters the game does not ship
+# (`src/battle_hud/borrowed_letters.rs`), and the reader egui itself uses, to check them. Both are
+# already locked through bevy's and egui's dependencies; nothing new is downloaded.
+fontdb = "0.16.2"
+ab_glyph = "0.2.32"
 
 # The digest of the simulation's code (`build/simulation_sources.rs`).
 [build-dependencies]
