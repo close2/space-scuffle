@@ -561,7 +561,7 @@ fn root_without_map(map: &Path) -> tempfile::TempDir {
         for entry in std::fs::read_dir(from).unwrap() {
             let entry = entry.unwrap();
             if entry.path() != skipped {
-                std::os::unix::fs::symlink(entry.path(), to.join(entry.file_name())).unwrap();
+                battle_harness::link(&entry.path(), &to.join(entry.file_name())).unwrap();
             }
         }
     };

@@ -274,24 +274,28 @@ pub fn lattice_cells(theme: &TerrainTheme) -> UVec4 {
 }
 
 /// Material extension providing terrain uniform and texture array bindings.
+///
+/// It may bind at most four samplers: Metal takes 16 a shader stage, and Bevy's view and
+/// [`StandardMaterial`](bevy::pbr::StandardMaterial) bind 12. Textures sampled alike therefore
+/// share the sampler of the first of them.
 #[derive(Asset, AsBindGroup, Reflect, Debug, Clone)]
 pub struct TerrainExtension {
     /// Uniform parameters buffer.
     #[uniform(100)]
     pub params: TerrainParams,
-    /// 4-layer 2D array of albedo textures.
+    /// 4-layer 2D array of albedo textures. Its sampler, the ground sampler, also reads `normal`,
+    /// `orm`, `macro_map` and `detail`, whose images ask for the same one.
     #[texture(101, dimension = "2d_array")]
     #[sampler(102)]
     pub albedo: Handle<Image>,
     /// 4-layer 2D array of normal maps.
     #[texture(103, dimension = "2d_array")]
-    #[sampler(104)]
     pub normal: Handle<Image>,
     /// 4-layer 2D array of ORM maps.
     #[texture(105, dimension = "2d_array")]
-    #[sampler(106)]
     pub orm: Handle<Image>,
-    /// Continuous 2D splat weight texture.
+    /// Continuous 2D splat weight texture. Its sampler, the field sampler, also reads `fog_field`
+    /// and `creep_coverage`: all three are bilinear, clamped and without mips.
     #[texture(107)]
     #[sampler(108)]
     pub splat: Handle<Image>,
@@ -304,7 +308,6 @@ pub struct TerrainExtension {
     /// The fog field: one `R8Unorm` level per map cell, sampled bilinearly, read only under
     /// [`OVERLAY_FLAG_FOG_OF_WAR`].
     #[texture(111)]
-    #[sampler(112)]
     pub fog_field: Handle<Image>,
     /// Creep's looks, one per coverage layer, always [`CREEP_LOOKS_BUFFER`]; read only under
     /// [`OVERLAY_FLAG_CREEP`].
@@ -313,13 +316,12 @@ pub struct TerrainExtension {
     /// The creep coverage: an array of one `R8Unorm` layer per look, one byte per map cell,
     /// sampled bilinearly, read only under [`OVERLAY_FLAG_CREEP`].
     #[texture(114, dimension = "2d_array")]
-    #[sampler(115)]
     pub creep_coverage: Handle<Image>,
-    /// The macro colour map (D-3), linear `Rgba8Unorm` with mips; sampled with the albedo
+    /// The macro colour map (D-3), linear `Rgba8Unorm` with mips; sampled with the ground
     /// sampler.
     #[texture(116)]
     pub macro_map: Handle<Image>,
-    /// The detail normal map (D-4), linear `Rgba8Unorm` with mips; sampled with the normal
+    /// The detail normal map (D-4), linear `Rgba8Unorm` with mips; sampled with the ground
     /// sampler.
     #[texture(117)]
     pub detail: Handle<Image>,
