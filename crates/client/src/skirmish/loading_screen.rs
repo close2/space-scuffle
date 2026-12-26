@@ -14,14 +14,19 @@
 use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts};
 
+use crate::battle_hud::forms::{self, ScreenDress};
+use crate::battle_hud::look::{self, Weight};
 use crate::battle_hud::panels::visible;
 use crate::runtime_battle::loading::{LoadStep, MatchLoad};
 
-/// Width of the progress bar, in egui points.
-const BAR_WIDTH: f32 = 360.0;
+/// Width of the sheet, in points of a 1280 × 720 window.
+const SHEET_WIDTH: f32 = 520.0;
 
-/// Smallest size of the `Exit` button, in egui points.
-const EXIT_SIZE: egui::Vec2 = egui::Vec2::new(120.0, 28.0);
+/// Size of the progress bar, in the same points.
+const BAR_SIZE: egui::Vec2 = egui::Vec2::new(440.0, 16.0);
+
+/// Size of the `Exit` button, in the same points.
+const EXIT_SIZE: egui::Vec2 = egui::Vec2::new(120.0, 36.0);
 
 /// Visible rectangles of the loading screen's controls, in egui points, recorded each frame; empty
 /// while nothing loads.
@@ -43,6 +48,7 @@ pub(super) fn match_loading_screen(
     load: Res<'_, MatchLoad>,
     mut geometry: ResMut<'_, LoadingGeometry>,
     mut exit: EventWriter<'_, AppExit>,
+    dress: ScreenDress<'_>,
 ) {
     let Some(progress) = load.progress() else {
         if geometry.screen.is_some() {
@@ -55,6 +61,7 @@ pub(super) fn match_loading_screen(
         return;
     };
     let window = ctx.screen_rect();
+    let forms = dress.forms_filling(window.size());
     let area = egui::Area::new(egui::Id::new("match_loading"))
         .order(egui::Order::Foreground)
         .fixed_pos(window.min)
@@ -62,22 +69,28 @@ pub(super) fn match_loading_screen(
         // The first frame already hides what lies beneath.
         .fade_in(false)
         .show(ctx, |ui| {
-            ui.painter()
-                .rect_filled(window, 0.0, ctx.style().visuals.panel_fill);
+            forms.backdrop(ui.painter(), window);
             ui.allocate_new_ui(egui::UiBuilder::new().max_rect(window), |ui| {
                 ui.vertical_centered(|ui| {
-                    ui.add_space(window.height() * 0.4);
-                    ui.heading("Loading the match");
-                    ui.add_space(12.0);
-                    ui.add(egui::ProgressBar::new(progress.fraction).desired_width(BAR_WIDTH));
-                    ui.add_space(4.0);
-                    ui.label(step_words(progress.step));
-                    ui.add_space(24.0);
-                    let leave = ui.add(egui::Button::new("Exit").min_size(EXIT_SIZE));
-                    geometry.exit = visible(&leave, ui.clip_rect());
-                    if leave.clicked() {
-                        exit.send(AppExit::Success);
-                    }
+                    ui.add_space(window.height() * 0.32);
+                    ui.set_max_width(forms.points(SHEET_WIDTH));
+                    forms.sheet(ui, look::RIM, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.label(forms.strong(
+                            "Loading the match",
+                            forms::TITLE_SIZE,
+                            look::BRIGHT,
+                        ));
+                        ui.add_space(forms.points(8.0));
+                        forms.bar(ui, BAR_SIZE, progress.fraction);
+                        ui.label(step_words(progress.step));
+                        ui.add_space(forms.points(12.0));
+                        let leave = forms.button(ui, "Exit", EXIT_SIZE, Weight::Plain, true);
+                        geometry.exit = visible(&leave, ui.clip_rect());
+                        if leave.clicked() {
+                            exit.send(AppExit::Success);
+                        }
+                    });
                 });
                 ui.allocate_space(ui.available_size());
             });

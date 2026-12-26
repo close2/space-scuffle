@@ -26,13 +26,16 @@ use bevy::input::keyboard::KeyboardInput;
 use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts};
 
-use super::content::{FactionChoice, LevelChoice, SkirmishContent};
+use super::content::{LevelChoice, SkirmishContent};
+use super::faces::FactionFaces;
 use super::network::draw::{
-    draw_guest_fields, draw_host_fields, draw_panes, draw_sign, NetGeometry,
+    draw_guest_fields, draw_host_fields, draw_panes, draw_sign, NetGeometry, PANE_HEIGHT,
 };
-use super::network::view::NetButton;
+use super::network::view::{NetButton, Sign};
 use super::network::{NetScreens, Pane};
 use super::{MenuQuestion, SetupPhase, SkirmishSetup};
+use crate::battle_hud::forms::{self, Forms, ScreenDress};
+use crate::battle_hud::look::{self, Weight};
 use crate::battle_hud::model::HudModel;
 use crate::battle_hud::panels::visible;
 use crate::battle_hud::result::ResultScreen;
@@ -44,34 +47,54 @@ use crate::bubble_look::BubbleLook;
 use crate::input_bindings::{CANCEL_KEY, PLAYER_CONTROLS};
 use crate::LabState;
 
-/// Widest the screen's content grows, in egui points.
-const CONTENT_WIDTH: f32 = 900.0;
+/// Widest the screen's sheet grows, in points: like every length here, of a 1280 × 720 window.
+const SHEET_WIDTH: f32 = 1130.0;
 
-/// Height the content is centred by, in egui points: title, columns, buttons and the list of
-/// mouse and key controls. The reasons for what cannot be played push that list downwards.
-const CENTRED_HEIGHT: f32 = 640.0;
+/// Height of the sheet with the message below it, by which both are centred, in points.
+const CENTRED_HEIGHT: f32 = 670.0;
 
-/// Smallest height of the three columns, in egui points, so the buttons stay where they are while
-/// the text below a list changes.
-const COLUMN_HEIGHT: f32 = 220.0;
+/// Height of the three wells, in points: all that is chosen, or the sign of a session, or the list of
+/// controls. It is fixed, so the buttons stay where they are whatever is shown.
+const ROOM_HEIGHT: f32 = 372.0;
 
-/// Tallest a list of choices grows before it scrolls, in egui points.
-const LIST_HEIGHT: f32 = 240.0;
+/// Height of a card of the player's own faction with two rows of them, in points.
+const OWN_CARD_HEIGHT: f32 = 157.0;
 
-/// Size of the screen's text relative to the HUD's: the screen has the whole window to itself.
-const TEXT_SCALE: f32 = 1.2;
+/// Height of a card of the opponent's, which leaves room for the strengths, in points.
+const OPPONENT_CARD_HEIGHT: f32 = 96.0;
 
-/// Tallest the list of content problems grows before it scrolls, in egui points.
-const PROBLEMS_HEIGHT: f32 = 120.0;
+/// Cards side by side, and rows of them before their list scrolls.
+const CARD_COLUMNS: usize = 2;
+const CARD_ROWS: f32 = 2.0;
 
-/// Smallest size of the `Start` button, in egui points.
-const START_SIZE: egui::Vec2 = egui::Vec2::new(200.0, 40.0);
+/// Text size of the list of controls and the room between its rows, in points: in the match menu,
+/// and on the setup screen, which has more height for it.
+const MENU_CONTROLS: [f32; 2] = [14.0, 3.0];
+const SETUP_CONTROLS: [f32; 2] = [16.0, 11.0];
 
-/// Smallest size of the `Exit` button, in egui points.
-const EXIT_SIZE: egui::Vec2 = egui::Vec2::new(96.0, 40.0);
+/// Height of one of several options, in points.
+const OPTION_HEIGHT: f32 = 30.0;
+
+/// Tallest the list of maps grows before it scrolls, in points.
+const MAPS_HEIGHT: f32 = 220.0;
+
+/// Tallest the list of content problems grows before it scrolls, in points.
+const PROBLEMS_HEIGHT: f32 = 44.0;
+
+/// Size of the button that starts, hosts or joins, in points.
+const START_SIZE: egui::Vec2 = egui::Vec2::new(240.0, 46.0);
+
+/// Size of the other buttons below the wells, in points.
+const FOOT_SIZE: egui::Vec2 = egui::Vec2::new(110.0, 46.0);
 
 /// Width of the match menu, in egui points: two columns of controls, in a window 1024 wide.
 const MENU_WIDTH: f32 = 940.0;
+
+/// What the sheet's edge adds to the menu's width, in egui points.
+const MENU_EDGES: f32 = 42.0;
+
+/// Size of the match menu's buttons, in points.
+const MENU_BUTTON: egui::Vec2 = egui::Vec2::new(260.0, 32.0);
 
 /// Visible rectangles of the setup screen's controls, in egui points, recorded each frame.
 ///
@@ -96,9 +119,35 @@ pub struct SetupGeometry {
     pub start: Option<egui::Rect>,
     /// The button that leaves the game.
     pub exit: Option<egui::Rect>,
+    /// The button that shows the mouse and key controls, or what they cover again.
+    pub controls: Option<egui::Rect>,
+    /// The list of those controls, while it is shown.
+    pub control_list: Option<egui::Rect>,
+}
+
+/// Whether the list of controls stands in place of what is chosen, or of the sign, `over`.
+#[derive(Debug, Default)]
+pub(super) struct ControlsShown {
+    shown: bool,
+    /// Title of the sign it covers; empty over the choices.
+    over: String,
+}
+
+impl ControlsShown {
+    /// Takes in the title of the sign on screen. Another one is news, so it is not left covered.
+    fn follow(&mut self, title: &str) {
+        if self.over != title {
+            title.clone_into(&mut self.over);
+            self.shown = false;
+        }
+    }
 }
 
 /// Draws the setup screen while it is open.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "each Bevy system parameter is a separate declared data dependency"
+)]
 pub(super) fn skirmish_setup_screen(
     mut contexts: EguiContexts<'_, '_>,
     mut setup: ResMut<'_, SkirmishSetup>,
@@ -106,6 +155,8 @@ pub(super) fn skirmish_setup_screen(
     mut net: ResMut<'_, NetScreens>,
     mut net_geometry: ResMut<'_, NetGeometry>,
     mut exit: EventWriter<'_, AppExit>,
+    (dress, faces): (ScreenDress<'_>, Res<'_, FactionFaces>),
+    mut controls: Local<'_, ControlsShown>,
 ) {
     *net_geometry = NetGeometry::default();
     // The loading screen replaces this one until the match is there.
@@ -113,6 +164,7 @@ pub(super) fn skirmish_setup_screen(
         if geometry.start.is_some() {
             *geometry = SetupGeometry::default();
         }
+        *controls = ControlsShown::default();
         return;
     }
     *geometry = SetupGeometry::default();
@@ -120,212 +172,279 @@ pub(super) fn skirmish_setup_screen(
     let Some(ctx) = contexts.try_ctx_mut() else {
         return;
     };
-    egui::CentralPanel::default().show(ctx, |ui| {
-        let available = ui.available_size();
-        let top = ((available.y - CENTRED_HEIGHT) / 2.0).max(0.0);
+    let forms = dress.forms_filling(ctx.screen_rect().size());
+    let mut screen = Screen {
+        forms,
+        faces: &faces,
+        setup: &mut setup,
+        net: &mut net,
+        geometry: &mut geometry,
+        net_geometry: &mut net_geometry,
+        controls: &mut controls,
+    };
+    let panel = egui::CentralPanel::default().frame(egui::Frame::NONE);
+    let leave = panel.show(ctx, |ui| {
+        let window = ui.max_rect();
+        forms.backdrop(ui.painter(), window);
+        let top = (window.height() - forms.points(CENTRED_HEIGHT)) / 2.0;
         // A window too small for the content scrolls it.
-        egui::ScrollArea::vertical()
+        let scrolled = egui::ScrollArea::vertical()
             .id_salt("skirmish_setup")
             .auto_shrink(false)
             .show(ui, |ui| {
                 ui.vertical_centered(|ui| {
-                    ui.add_space(top);
-                    ui.set_max_width(available.x.min(CONTENT_WIDTH));
-                    for font in ui.style_mut().text_styles.values_mut() {
-                        font.size *= TEXT_SCALE;
-                    }
-                    ui.heading("Space Scuffle — Skirmish");
-                    ui.add_space(16.0);
-                    if let Some(sign) = net.lobby_sign(&setup.content) {
-                        egui::Frame::group(ui.style()).show(ui, |ui| {
-                            ui.set_width(ui.available_width());
-                            ui.set_min_height(COLUMN_HEIGHT);
-                            match draw_sign(ui, &sign, true, &mut net_geometry) {
-                                Some(NetButton::Accept) => net.accept(),
-                                Some(NetButton::Decline) => net.decline(),
-                                Some(_) => net.leave(),
-                                None => {}
-                            }
-                        });
-                    } else {
-                        let pane = net.pane;
-                        draw_panes(ui, &mut net.pane, &mut net_geometry);
-                        if net.pane != pane {
-                            // What was wrong with one kind of match says nothing about another.
-                            setup.failure = None;
-                        }
-                        ui.add_space(8.0);
-                        draw_choices(ui, &mut setup, &mut net, &mut geometry, &mut net_geometry);
-                    }
-                    ui.add_space(20.0);
-                    draw_buttons(ui, &mut setup, &mut net, &mut geometry, &mut exit);
-                    ui.add_space(12.0);
-                    draw_messages(ui, &setup, &mut geometry);
-                    draw_controls(ui);
-                });
+                    ui.add_space(top.max(forms.points(6.0)));
+                    let width = forms.points(SHEET_WIDTH).min(window.width() - 12.0);
+                    ui.set_max_width(width);
+                    let sheet = forms.sheet(ui, look::RIM, |ui| screen.draw(ui));
+                    ui.add_space(forms.points(10.0));
+                    forms.dress(ui);
+                    screen.draw_messages(ui);
+                    sheet.inner
+                })
+                .inner
             });
+        scrolled.inner
     });
+    if leave.inner {
+        exit.send(AppExit::Success);
+    }
 }
 
-/// Draws `Exit` and `Start`, or `Host` or `Join`, at the two ends of one row, so neither is
-/// pressed for the other. While a session is being arranged only `Exit` is there.
-fn draw_buttons(
-    ui: &mut egui::Ui,
-    setup: &mut SkirmishSetup,
-    net: &mut NetScreens,
-    geometry: &mut SetupGeometry,
-    exit: &mut EventWriter<'_, AppExit>,
-) {
-    ui.horizontal(|ui| {
-        let leave = ui.add(egui::Button::new("Exit").min_size(EXIT_SIZE));
-        geometry.exit = visible(&leave, ui.clip_rect());
-        if leave.clicked() {
-            exit.send(AppExit::Success);
+/// What the parts of the setup screen draw from and write to.
+struct Screen<'a> {
+    forms: Forms<'a>,
+    faces: &'a FactionFaces,
+    setup: &'a mut SkirmishSetup,
+    net: &'a mut NetScreens,
+    geometry: &'a mut SetupGeometry,
+    net_geometry: &'a mut NetGeometry,
+    controls: &'a mut ControlsShown,
+}
+
+impl Screen<'_> {
+    /// Draws the sheet, and returns whether `Exit` was pressed.
+    fn draw(&mut self, ui: &mut egui::Ui) -> bool {
+        let forms = self.forms;
+        ui.label(forms.strong("Space Scuffle — Skirmish", forms::TITLE_SIZE, look::BRIGHT));
+        ui.add_space(forms.points(4.0));
+        let sign = self.net.lobby_sign(&self.setup.content);
+        self.controls
+            .follow(sign.as_ref().map_or("", |sign| &sign.title));
+        let mut room = egui::vec2(ui.available_width(), forms.points(ROOM_HEIGHT));
+        if sign.is_some() {
+            // The row of panes is not there, and nothing below moves.
+            room.y += forms.points(PANE_HEIGHT) + ui.spacing().item_spacing.y;
+        } else {
+            let pane = self.net.pane;
+            draw_panes(ui, &forms, &mut self.net.pane, self.net_geometry);
+            if self.net.pane != pane {
+                // What was wrong with one kind of match says nothing about another.
+                self.setup.failure = None;
+                self.controls.shown = false;
+            }
         }
-        if net.is_on() {
+        if self.controls.shown {
+            self.geometry.control_list = Some(forms.well(ui, room, "Controls", |ui| {
+                ui.add_space(forms.points(6.0));
+                draw_controls_in_columns(ui, &forms, SETUP_CONTROLS);
+                ui.min_rect()
+            }));
+        } else if let Some(sign) = sign {
+            self.draw_sign(ui, room, &sign);
+        } else {
+            self.draw_choices(ui, room);
+        }
+        ui.add_space(forms.points(8.0));
+        self.draw_buttons(ui)
+    }
+
+    /// Draws the sign of a session that is being arranged, in the middle of a well of `size`.
+    fn draw_sign(&mut self, ui: &mut egui::Ui, size: egui::Vec2, sign: &Sign) {
+        let (forms, faces) = (self.forms, self.faces);
+        let pressed = forms.well(ui, size, "", |ui| {
+            // Measured unseen first, so that it stands where it stays on the frame it appears.
+            let room = ui.available_rect_before_wrap();
+            let unseen = egui::UiBuilder::new().id_salt("measure").max_rect(room);
+            let mut measure = ui.new_child(unseen.invisible());
+            let lines = (sign, forms::HEAD_SIZE);
+            let mut nowhere = NetGeometry::default();
+            draw_sign(&mut measure, &forms, lines, faces, false, &mut nowhere);
+            let top = (room.height() - measure.min_rect().height()) / 2.0;
+            ui.add_space(top.max(0.0));
+            draw_sign(ui, &forms, lines, faces, true, self.net_geometry)
+        });
+        match pressed {
+            Some(NetButton::Accept) => self.net.accept(),
+            Some(NetButton::Decline) => self.net.decline(),
+            Some(_) => self.net.leave(),
+            None => {}
+        }
+    }
+
+    /// Draws `Exit` and `Controls`, and `Start`, `Host` or `Join`, at the two ends of one row, so
+    /// neither is pressed for the other. While a session is being arranged only the first two are
+    /// there. Returns whether `Exit` was pressed.
+    fn draw_buttons(&mut self, ui: &mut egui::Ui) -> bool {
+        let forms = self.forms;
+        let row = egui::vec2(ui.available_width(), forms.points(START_SIZE.y));
+        ui.allocate_ui_with_layout(
+            row,
+            egui::Layout::left_to_right(egui::Align::Center),
+            |ui| {
+                let leave = forms.button(ui, "Exit", FOOT_SIZE, Weight::Plain, true);
+                self.geometry.exit = visible(&leave, ui.clip_rect());
+                let list = forms.option(ui, "Controls", FOOT_SIZE, self.controls.shown);
+                self.geometry.controls = visible(&list, ui.clip_rect());
+                if list.clicked() {
+                    self.controls.shown = !self.controls.shown;
+                }
+                if !self.net.is_on() {
+                    let layout = egui::Layout::right_to_left(egui::Align::Center);
+                    ui.with_layout(layout, |ui| self.draw_start(ui));
+                }
+                leave.clicked()
+            },
+        )
+        .inner
+    }
+
+    /// Draws the button that starts, hosts or joins a match, and does it.
+    fn draw_start(&mut self, ui: &mut egui::Ui) {
+        let (setup, net) = (&mut *self.setup, &mut *self.net);
+        // `Host` and `Join` say what is missing when they are pressed.
+        let (word, ready) = match net.pane {
+            Pane::Computer => ("Start", setup.choices.match_up(&setup.content).is_some()),
+            Pane::Host => ("Host", true),
+            Pane::Join => ("Join", true),
+        };
+        let start = self.forms.button(ui, word, START_SIZE, Weight::Main, ready);
+        self.geometry.start = visible(&start, ui.clip_rect());
+        if !start.clicked() {
             return;
         }
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            // `Host` and `Join` say what is missing when they are pressed.
-            let (word, ready) = match net.pane {
-                Pane::Computer => ("Start", setup.choices.match_up(&setup.content).is_some()),
-                Pane::Host => ("Host", true),
-                Pane::Join => ("Join", true),
-            };
-            let start = ui.add_enabled(ready, egui::Button::new(word).min_size(START_SIZE));
-            geometry.start = visible(&start, ui.clip_rect());
-            if !start.clicked() {
+        let asked = match net.pane {
+            Pane::Computer => {
+                setup.request_start();
                 return;
             }
-            let asked = match net.pane {
-                Pane::Computer => {
-                    setup.request_start();
-                    return;
-                }
-                Pane::Host => net.host(&setup.choices, &setup.content),
-                Pane::Join => net.join(&setup.choices),
+            Pane::Host => net.host(&setup.choices, &setup.content),
+            Pane::Join => net.join(&setup.choices),
+        };
+        setup.failure = asked.err().map(|error| error.to_string());
+    }
+
+    /// Draws three wells side by side in `room`: the player, whom they play and the map, which the
+    /// host of a match picks for both.
+    fn draw_choices(&mut self, ui: &mut egui::Ui, room: egui::Vec2) {
+        let (forms, faces) = (self.forms, self.faces);
+        let geometry = &mut *self.geometry;
+        let SkirmishSetup {
+            content, choices, ..
+        } = &mut *self.setup;
+        let (entry, pane) = (&mut self.net.entry, self.net.pane);
+        ui.columns(3, |columns| {
+            let [own, opponent, maps] = columns else {
+                return;
             };
-            setup.failure = asked.err().map(|error| error.to_string());
+            let size = egui::vec2(own.available_width(), room.y);
+            forms.well(own, size, "Your faction", |ui| {
+                let cards = (&mut choices.own, &mut geometry.own);
+                draw_factions(ui, &forms, content, faces, OWN_CARD_HEIGHT, cards);
+            });
+            match pane {
+                Pane::Computer => forms.well(opponent, size, "Computer opponent", |ui| {
+                    let cards = (&mut choices.opponent, &mut geometry.opponent);
+                    draw_factions(ui, &forms, content, faces, OPPONENT_CARD_HEIGHT, cards);
+                    ui.add_space(forms.points(4.0));
+                    draw_levels(ui, &forms, content, &mut choices.level, geometry);
+                }),
+                Pane::Host => forms.well(opponent, size, "You host", |ui| {
+                    draw_host_fields(ui, &forms, entry, self.net_geometry);
+                }),
+                Pane::Join => forms.well(opponent, size, "You join", |ui| {
+                    draw_guest_fields(ui, &forms, entry, self.net_geometry);
+                }),
+            }
+            forms.well(maps, size, "Map", |ui| {
+                if pane == Pane::Join {
+                    ui.label("The host picks the map. You see it before you accept the match.");
+                } else {
+                    draw_maps(ui, &forms, content, &mut choices.map, &mut geometry.maps);
+                }
+            });
         });
-    });
+    }
+
+    /// Draws why the last start failed and what is wrong with the content that is not offered.
+    fn draw_messages(&mut self, ui: &mut egui::Ui) {
+        let forms = self.forms;
+        if let Some(failure) = &self.setup.failure {
+            let line = forms.strip(ui, failure, look::REFUSAL);
+            self.geometry.failure = visible(&line, ui.clip_rect());
+        }
+        if self.setup.content.problems.is_empty() {
+            return;
+        }
+        ui.label(forms.strong("Not offered:", forms::LINE_SIZE, look::TEXT));
+        let list = egui::ScrollArea::vertical()
+            .id_salt("content_problems")
+            .max_height(forms.points(PROBLEMS_HEIGHT))
+            .show(ui, |ui| {
+                for problem in &self.setup.content.problems {
+                    ui.label(forms.words(problem, forms::LINE_SIZE, look::REFUSAL));
+                }
+            });
+        self.geometry.problems = Some(list.inner_rect);
+    }
 }
 
-/// Lists what the mouse and the keys do, one below the other.
-fn draw_controls(ui: &mut egui::Ui) {
-    ui.strong("Controls");
-    ui.add_space(4.0);
-    draw_control_rows(ui, "player_controls", &PLAYER_CONTROLS);
-}
-
-/// Lists the same in two columns, for the match menu, which has the height between the panels of
-/// the smallest window and no more.
-fn draw_controls_in_columns(ui: &mut egui::Ui) {
-    ui.strong("Controls");
-    ui.add_space(4.0);
+/// Lists what the mouse and the keys do, in two columns.
+fn draw_controls_in_columns(ui: &mut egui::Ui, forms: &Forms<'_>, sizes: [f32; 2]) {
     let (first, second) = PLAYER_CONTROLS.split_at(PLAYER_CONTROLS.len().div_ceil(2));
     ui.horizontal_top(|ui| {
-        draw_control_rows(ui, "player_controls", first);
-        ui.add_space(12.0);
-        draw_control_rows(ui, "more_player_controls", second);
+        draw_control_rows(ui, forms, sizes, ("player_controls", first));
+        ui.add_space(forms.points(16.0));
+        draw_control_rows(ui, forms, sizes, ("more_player_controls", second));
     });
 }
 
 /// The rows of `controls`, in a grid named `id`.
-fn draw_control_rows(ui: &mut egui::Ui, id: &str, controls: &[(&str, &str)]) {
+fn draw_control_rows(
+    ui: &mut egui::Ui,
+    forms: &Forms<'_>,
+    [size, gap]: [f32; 2],
+    (id, controls): (&str, &[(&str, &str)]),
+) {
     egui::Grid::new(id)
         .num_columns(2)
-        .spacing(egui::vec2(16.0, 4.0))
+        .spacing(egui::vec2(forms.points(12.0), forms.points(gap)))
         .show(ui, |ui| {
             for &(control, effect) in controls {
-                ui.strong(control);
-                ui.label(effect);
+                ui.label(forms.strong(control, size, look::ACCENT));
+                ui.label(forms.words(effect, size, look::TEXT));
                 ui.end_row();
             }
         });
-}
-
-/// Draws three columns side by side: the player, whom they play and the map, which the host of a
-/// match picks for both.
-fn draw_choices(
-    ui: &mut egui::Ui,
-    setup: &mut SkirmishSetup,
-    net: &mut NetScreens,
-    geometry: &mut SetupGeometry,
-    net_geometry: &mut NetGeometry,
-) {
-    let SkirmishSetup {
-        content, choices, ..
-    } = setup;
-    ui.columns(3, |columns| {
-        let [own, opponent, maps] = columns else {
-            return;
-        };
-        draw_column(own, "Your faction", |ui| {
-            draw_factions(
-                ui,
-                "own_faction",
-                content,
-                &mut choices.own,
-                &mut geometry.own,
-            );
-        });
-        match net.pane {
-            Pane::Computer => draw_column(opponent, "Computer opponent", |ui| {
-                draw_factions(
-                    ui,
-                    "opponent_faction",
-                    content,
-                    &mut choices.opponent,
-                    &mut geometry.opponent,
-                );
-                ui.add_space(12.0);
-                draw_levels(ui, content, &mut choices.level, geometry);
-            }),
-            Pane::Host => draw_column(opponent, "You host", |ui| {
-                draw_host_fields(ui, &mut net.entry, net_geometry);
-            }),
-            Pane::Join => draw_column(opponent, "You join", |ui| {
-                draw_guest_fields(ui, &mut net.entry, net_geometry);
-            }),
-        }
-        draw_column(maps, "Map", |ui| {
-            if net.pane == Pane::Join {
-                ui.label("The host picks the map. You see it before you accept the match.");
-            } else {
-                draw_maps(ui, content, &mut choices.map, &mut geometry.maps);
-            }
-        });
-    });
-}
-
-/// A framed column under `title`.
-fn draw_column(ui: &mut egui::Ui, title: &str, content: impl FnOnce(&mut egui::Ui)) {
-    egui::Frame::group(ui.style()).show(ui, |ui| {
-        ui.set_width(ui.available_width());
-        ui.set_min_height(COLUMN_HEIGHT);
-        ui.vertical(|ui| {
-            ui.strong(title);
-            ui.separator();
-            content(ui);
-        });
-    });
 }
 
 /// Draws one button per strength of the computer, moves `chosen` to the one that is clicked and
 /// describes the chosen one below them.
 fn draw_levels(
     ui: &mut egui::Ui,
+    forms: &Forms<'_>,
     content: &SkirmishContent,
     chosen: &mut Option<String>,
     geometry: &mut SetupGeometry,
 ) {
-    ui.strong("Strength");
+    ui.label(forms.strong("Strength", forms::HEAD_SIZE, look::BRIGHT));
     ui.horizontal_wrapped(|ui| {
         if content.levels.is_empty() {
-            ui.colored_label(egui::Color32::LIGHT_RED, "None found");
+            ui.colored_label(look::REFUSAL, "None found");
         }
         for LevelChoice { slug, label, .. } in &content.levels {
-            let button = ui.radio(chosen.as_ref() == Some(slug), label);
+            let size = egui::vec2(forms.button_width(ui, label), OPTION_HEIGHT);
+            let button = forms.option(ui, label, size, chosen.as_ref() == Some(slug));
             geometry.levels.extend(visible(&button, ui.clip_rect()));
             if button.clicked() {
                 *chosen = Some(slug.clone());
@@ -342,39 +461,49 @@ fn draw_levels(
     }
 }
 
-/// Draws one row per faction and moves `chosen` to the row that is clicked.
+/// Draws one card of `height` points per faction, two in a row, and moves `chosen` to the one that is
+/// clicked.
 fn draw_factions(
     ui: &mut egui::Ui,
-    id: &str,
+    forms: &Forms<'_>,
     content: &SkirmishContent,
-    chosen: &mut Option<String>,
-    rows: &mut Vec<egui::Rect>,
+    faces: &FactionFaces,
+    height: f32,
+    (chosen, cards): (&mut Option<String>, &mut Vec<egui::Rect>),
 ) {
-    draw_list(ui, id, content.factions.is_empty(), |ui| {
-        for FactionChoice {
-            loadout_slug,
-            label,
-        } in &content.factions
-        {
-            let row = ui.radio(chosen.as_ref() == Some(loadout_slug), label);
-            rows.extend(visible(&row, ui.clip_rect()));
-            if row.clicked() {
-                *chosen = Some(loadout_slug.clone());
-            }
+    let gap = ui.spacing().item_spacing.x;
+    let size = egui::vec2((ui.available_width() - gap) / 2.0, forms.points(height));
+    let shown = CARD_ROWS * (size.y + gap) - gap;
+    draw_list(ui, ("factions", shown), content.factions.is_empty(), |ui| {
+        for row in content.factions.chunks(CARD_COLUMNS) {
+            ui.horizontal(|ui| {
+                for faction in row {
+                    let slug = &faction.loadout_slug;
+                    let face = (faction.label.as_str(), faces.of(faction.hall));
+                    let card = forms.card(ui, size, face, chosen.as_ref() == Some(slug));
+                    cards.extend(visible(&card, ui.clip_rect()));
+                    if card.clicked() {
+                        *chosen = Some(slug.clone());
+                    }
+                }
+            });
         }
     });
 }
 
-/// Draws one row per map, with the chosen one's size and description below the list.
+/// Draws one button per map, with the chosen one's size and description below the list.
 fn draw_maps(
     ui: &mut egui::Ui,
+    forms: &Forms<'_>,
     content: &SkirmishContent,
     chosen: &mut Option<std::path::PathBuf>,
     rows: &mut Vec<egui::Rect>,
 ) {
-    draw_list(ui, "maps", content.maps.is_empty(), |ui| {
+    let height = forms.points(MAPS_HEIGHT);
+    draw_list(ui, ("maps", height), content.maps.is_empty(), |ui| {
         for map in &content.maps {
-            let row = ui.radio(chosen.as_ref() == Some(&map.path), &map.title);
+            let size = egui::vec2(ui.available_width() / forms.scale(), OPTION_HEIGHT);
+            let row = forms.option(ui, &map.title, size, chosen.as_ref() == Some(&map.path));
             rows.extend(visible(&row, ui.clip_rect()));
             if row.clicked() {
                 *chosen = Some(map.path.clone());
@@ -386,45 +515,29 @@ fn draw_maps(
         .iter()
         .find(|map| Some(&map.path) == chosen.as_ref());
     if let Some(map) = shown {
-        ui.add_space(8.0);
-        ui.label(format!("{} × {} cells", map.size.0, map.size.1));
+        ui.add_space(forms.points(6.0));
+        let size = format!("{} × {} cells", map.size.0, map.size.1);
+        ui.label(forms.strong(size, forms::LINE_SIZE, look::BRIGHT));
         ui.label(&map.description);
     }
 }
 
-/// A scrolling list named `id` that says so when it is empty.
-fn draw_list(ui: &mut egui::Ui, id: &str, empty: bool, rows: impl FnOnce(&mut egui::Ui)) {
+/// A list named `id` that says so when it is empty, and scrolls once it is taller than `height` egui points.
+fn draw_list(
+    ui: &mut egui::Ui,
+    (id, height): (&str, f32),
+    empty: bool,
+    rows: impl FnOnce(&mut egui::Ui),
+) {
     egui::ScrollArea::vertical()
         .id_salt(id)
-        .max_height(LIST_HEIGHT)
+        .max_height(height)
         .show(ui, |ui| {
             if empty {
-                ui.colored_label(egui::Color32::LIGHT_RED, "None found");
+                ui.colored_label(look::REFUSAL, "None found");
             }
             rows(ui);
         });
-}
-
-/// Draws why the last start failed and what is wrong with the content that is not offered.
-fn draw_messages(ui: &mut egui::Ui, setup: &SkirmishSetup, geometry: &mut SetupGeometry) {
-    if let Some(failure) = &setup.failure {
-        let line = ui.colored_label(egui::Color32::LIGHT_RED, failure);
-        geometry.failure = visible(&line, ui.clip_rect());
-        ui.add_space(8.0);
-    }
-    if setup.content.problems.is_empty() {
-        return;
-    }
-    ui.strong("Not offered:");
-    let list = egui::ScrollArea::vertical()
-        .id_salt("content_problems")
-        .max_height(PROBLEMS_HEIGHT)
-        .show(ui, |ui| {
-            for problem in &setup.content.problems {
-                ui.colored_label(egui::Color32::LIGHT_RED, problem);
-            }
-        });
-    geometry.problems = Some(list.inner_rect);
 }
 
 /// Leaves what [`CANCEL_KEY`] leaves while the match menu is open: first an armed command mode,
@@ -479,7 +592,7 @@ pub(super) fn match_menu_system(
     mut session: ResMut<'_, BattleSession>,
     mut lab: ResMut<'_, LabState>,
     mut net: ResMut<'_, NetScreens>,
-    mut look: ResMut<'_, BubbleLook>,
+    (mut bubbles, dress): (ResMut<'_, BubbleLook>, ScreenDress<'_>),
 ) {
     if !setup.menu_open {
         // The resource bar's button closes the menu without `SkirmishSetup::close_menu`.
@@ -505,45 +618,52 @@ pub(super) fn match_menu_system(
         MenuQuestion::Leave => leaving_loses,
     });
     let mut confirmed = false;
+    let (forms, room) = (dress.forms(), ctx.available_rect());
     let window = egui::Window::new("match_menu")
         .title_bar(false)
         .collapsible(false)
         .resizable(false)
         .movable(false)
         .default_width(MENU_WIDTH)
-        .constrain_to(ctx.available_rect())
+        .constrain_to(room)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .frame(egui::Frame::NONE)
         .show(ctx, |ui| {
-            ui.vertical_centered(|ui| {
-                ui.heading("Match");
-                if !setup.match_line.is_empty() {
-                    ui.label(&setup.match_line);
-                }
-                match setup.asked {
-                    Some(MenuQuestion::Surrender) => {
-                        confirmed = draw_surrender_question(ui, &mut setup, &mut geometry);
+            let sheet = forms.sheet(ui, look::RIM, |ui| {
+                ui.set_width(MENU_WIDTH.min(room.width() - MENU_EDGES));
+                ui.vertical_centered(|ui| {
+                    ui.label(forms.strong("Match", forms::TITLE_SIZE, look::BRIGHT));
+                    if !setup.match_line.is_empty() {
+                        ui.label(&setup.match_line);
                     }
-                    Some(MenuQuestion::Leave) => {
-                        draw_leave_question(ui, &mut setup, &mut geometry);
+                    match setup.asked {
+                        Some(MenuQuestion::Surrender) => {
+                            confirmed =
+                                draw_surrender_question(ui, &forms, &mut setup, &mut geometry);
+                        }
+                        Some(MenuQuestion::Leave) => {
+                            draw_leave_question(ui, &forms, &mut setup, &mut geometry);
+                        }
+                        None => {
+                            let offers = MenuOffers {
+                                surrender: surrendering.is_some(),
+                                leaving_loses,
+                            };
+                            draw_menu_buttons(ui, &forms, offers, &mut setup, &mut geometry);
+                        }
                     }
-                    None => {
-                        let offers = MenuOffers {
-                            surrender: surrendering.is_some(),
-                            leaving_loses,
-                        };
-                        draw_menu_buttons(ui, offers, &mut setup, &mut geometry);
+                    // Drawn beside the question too, so that the window keeps its size and no button
+                    // moves under the pointer.
+                    ui.add_space(6.0);
+                    if let Some(chosen) = draw_looks(ui, &forms, *bubbles, &mut geometry) {
+                        bubbles.set_if_neq(chosen);
                     }
-                }
-                // Drawn beside the question too, so that the window keeps its size and no button
-                // moves under the pointer.
-                ui.separator();
-                if let Some(chosen) = draw_looks(ui, *look, &mut geometry) {
-                    look.set_if_neq(chosen);
-                }
-                ui.separator();
-                draw_controls_in_columns(ui);
+                    ui.add_space(6.0);
+                    ui.label(forms.strong("Controls", forms::HEAD_SIZE, look::BRIGHT));
+                    draw_controls_in_columns(ui, &forms, MENU_CONTROLS);
+                });
             });
-            ui.min_rect()
+            sheet.response.rect.union(ui.min_rect())
         });
     // The window itself never outgrows its room: what it cannot show stands outside it.
     geometry.menu_window = window.map(|shown| {
@@ -579,15 +699,28 @@ struct MenuOffers {
     leaving_loses: bool,
 }
 
+/// One button of the match menu.
+fn menu_button(
+    ui: &mut egui::Ui,
+    forms: &Forms<'_>,
+    words: &str,
+    weight: Weight,
+) -> (egui::Response, Option<egui::Rect>) {
+    let button = forms.button(ui, words, MENU_BUTTON, weight, true);
+    let place = visible(&button, ui.clip_rect());
+    (button, place)
+}
+
 /// Draws what the match menu offers.
 fn draw_menu_buttons(
     ui: &mut egui::Ui,
+    forms: &Forms<'_>,
     offers: MenuOffers,
     setup: &mut SkirmishSetup,
     geometry: &mut HudGeometry,
 ) {
-    let leave = ui.button("Leave for match setup");
-    geometry.menu_setup = visible(&leave, ui.clip_rect());
+    let (leave, place) = menu_button(ui, forms, "Leave for match setup", Weight::Plain);
+    geometry.menu_setup = place;
     if leave.clicked() {
         if offers.leaving_loses {
             setup.asked = Some(MenuQuestion::Leave);
@@ -596,14 +729,14 @@ fn draw_menu_buttons(
         }
     }
     if offers.surrender {
-        let surrender = ui.button("Surrender");
-        geometry.menu_surrender = visible(&surrender, ui.clip_rect());
+        let (surrender, place) = menu_button(ui, forms, "Surrender", Weight::Plain);
+        geometry.menu_surrender = place;
         if surrender.clicked() {
             setup.asked = Some(MenuQuestion::Surrender);
         }
     }
-    let back = ui.button("Keep playing");
-    geometry.menu_close = visible(&back, ui.clip_rect());
+    let (back, place) = menu_button(ui, forms, "Keep playing", Weight::Main);
+    geometry.menu_close = place;
     if back.clicked() {
         setup.close_menu();
     }
@@ -612,21 +745,21 @@ fn draw_menu_buttons(
 /// Draws the looks the bubbles can wear with the worn one marked, and returns the one clicked.
 fn draw_looks(
     ui: &mut egui::Ui,
+    forms: &Forms<'_>,
     worn: BubbleLook,
     geometry: &mut HudGeometry,
 ) -> Option<BubbleLook> {
     let mut chosen = None;
-    ui.label("Bubbles");
+    ui.label(forms.strong("Bubbles", forms::HEAD_SIZE, look::BRIGHT));
     ui.columns(BubbleLook::ALL.len(), |columns| {
         for (index, look) in BubbleLook::ALL.into_iter().enumerate() {
             let ui = &mut columns[index];
-            ui.vertical_centered(|ui| {
-                let option = ui.selectable_label(look == worn, look.caption());
-                geometry.menu_looks[index] = visible(&option, ui.clip_rect());
-                if option.clicked() {
-                    chosen = Some(look);
-                }
-            });
+            let size = egui::vec2(ui.available_width(), OPTION_HEIGHT);
+            let option = forms.option(ui, look.caption(), size, look == worn);
+            geometry.menu_looks[index] = visible(&option, ui.clip_rect());
+            if option.clicked() {
+                chosen = Some(look);
+            }
         }
     });
     chosen
@@ -637,18 +770,26 @@ fn draw_looks(
 /// `Back` stands where `Surrender` stood, so a double click gives nothing up.
 fn draw_surrender_question(
     ui: &mut egui::Ui,
+    forms: &Forms<'_>,
     setup: &mut SkirmishSetup,
     geometry: &mut HudGeometry,
 ) -> bool {
-    ui.label("Give this match up? You will be defeated.");
-    let back = ui.button("Back");
-    geometry.menu_surrender_back = visible(&back, ui.clip_rect());
+    draw_question(ui, forms, "Give this match up? You will be defeated.");
+    let (back, place) = menu_button(ui, forms, "Back", Weight::Main);
+    geometry.menu_surrender_back = place;
     if back.clicked() {
         setup.asked = None;
     }
-    let confirm = ui.button("Yes, surrender");
-    geometry.menu_surrender_confirm = visible(&confirm, ui.clip_rect());
+    let (confirm, place) = menu_button(ui, forms, "Yes, surrender", Weight::Plain);
+    geometry.menu_surrender_confirm = place;
     confirm.clicked()
+}
+
+/// A question of the match menu, on a row as high as the button it replaces.
+fn draw_question(ui: &mut egui::Ui, forms: &Forms<'_>, question: &str) {
+    let size = egui::vec2(ui.available_width(), MENU_BUTTON.y);
+    let words = forms.strong(question, forms::HEAD_SIZE, look::BRIGHT);
+    ui.add_sized(size, egui::Label::new(words));
 }
 
 /// Draws the question whether to leave a network match, in place of the menu's buttons.
@@ -656,15 +797,20 @@ fn draw_surrender_question(
 /// `Back` stands where `Leave for match setup` stood, so a double click gives nothing up. The
 /// `Leave` of a sign over the match asks here too and may stand where the yes then does, so the
 /// second press of a double click answers nothing.
-fn draw_leave_question(ui: &mut egui::Ui, setup: &mut SkirmishSetup, geometry: &mut HudGeometry) {
-    let back = ui.button("Back");
-    geometry.menu_leave_back = visible(&back, ui.clip_rect());
+fn draw_leave_question(
+    ui: &mut egui::Ui,
+    forms: &Forms<'_>,
+    setup: &mut SkirmishSetup,
+    geometry: &mut HudGeometry,
+) {
+    let (back, place) = menu_button(ui, forms, "Back", Weight::Main);
+    geometry.menu_leave_back = place;
     if back.clicked() {
         setup.asked = None;
     }
-    ui.label("Leave this match? You will lose it.");
-    let confirm = ui.button("Yes, leave");
-    geometry.menu_leave_confirm = visible(&confirm, ui.clip_rect());
+    draw_question(ui, forms, "Leave this match? You will lose it.");
+    let (confirm, place) = menu_button(ui, forms, "Yes, leave", Weight::Plain);
+    geometry.menu_leave_confirm = place;
     let again = ui.input(|input| {
         let pointer = &input.pointer;
         pointer.button_double_clicked(egui::PointerButton::Primary)

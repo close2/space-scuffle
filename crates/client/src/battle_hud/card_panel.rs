@@ -146,7 +146,7 @@ impl Face {
             face.picture = Color32::from_gray(135);
         }
         if armed {
-            face.plate = [rgb(140, 106, 46), rgb(66, 51, 28)];
+            face.plate = look::CHOSEN_PLATE;
             face.edge = Stroke::new(1.5_f32, look::ACCENT);
         }
         if response.is_pointer_button_down_on() {
