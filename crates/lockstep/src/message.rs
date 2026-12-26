@@ -23,7 +23,7 @@ use sim_types::Tick;
 use xxhash_rust::xxh64::xxh64;
 
 /// Version of the wire format and of the rules of this crate that both sides must share.
-pub const PROTOCOL_VERSION: u16 = 4;
+pub const PROTOCOL_VERSION: u16 = 5;
 
 /// Longest datagram, in bytes. IPv6 promises 1,280 bytes on every link, headers included.
 pub const MAX_DATAGRAM: usize = 1_200;
@@ -54,6 +54,9 @@ pub enum Refusal {
     /// The host does not offer the guest's start loadout.
     #[error("the host does not offer this faction")]
     Loadout,
+    /// The host's player said no.
+    #[error("the host does not want to play")]
+    Declined,
 }
 
 /// Why a side ended the session, as it tells the other.
@@ -71,9 +74,7 @@ pub enum Goodbye {
     TimedOut,
     /// The player left while the match was interrupted.
     GaveUp,
-    /// The guest did not accept the offered match in time.
-    Unanswered,
-    /// The match was accepted, but did not start in time.
+    /// The match did not start in time.
     NotLoaded,
     /// The receiver's goodbye has arrived.
     Heard,
@@ -86,9 +87,6 @@ pub(crate) struct Update {
     pub(crate) sequence: u64,
     /// How many bytes of the receiver's stream have arrived.
     pub(crate) received: u64,
-    /// Whether the sender's player plays the agreed match: always from a host, and from a guest
-    /// once it has accepted.
-    pub(crate) accepted: bool,
     /// Whether the sender has paused the match.
     pub(crate) paused: bool,
     /// How long the peer's turns were recently under way at most, in quarters of a tick
@@ -109,6 +107,8 @@ pub(crate) enum Message {
     Hello {
         /// The token the host is to key its messages with.
         token: u64,
+        /// What the host gave the guest's address ([`Message::Pass`]), or 0.
+        pass: u64,
         /// What the guest plays with.
         identity: Identity,
         /// The guest's name.
@@ -127,12 +127,29 @@ pub(crate) enum Message {
     },
     /// Either way, from the offer to the end.
     Update(Update),
+    /// Host to guest: say this with the next hello, to show that you receive at your address.
+    Pass(u64),
+    /// Host to guest: my player is asked whether you may play this match.
+    Asked(MatchSetup),
+    /// Host to guest: my match, running or over, is not put away yet. Ask again.
+    Busy,
+    /// Guest to host: I do not ask any more.
+    Withdraw {
+        /// The token of the guest's hellos.
+        token: u64,
+        /// Whether the match cannot be played there.
+        unplayable: bool,
+    },
 }
 
 const HELLO: u8 = 1;
 const REFUSE: u8 = 2;
 const OFFER: u8 = 3;
 const UPDATE: u8 = 4;
+const PASS: u8 = 5;
+const ASKED: u8 = 6;
+const BUSY: u8 = 7;
+const WITHDRAW: u8 = 8;
 
 /// The protocol version a datagram claims, or `None` when it is no datagram of this game.
 pub(crate) fn version_of(datagram: &[u8]) -> Option<u16> {
@@ -159,12 +176,14 @@ impl Message {
         let mut writer = match self {
             Self::Hello {
                 token,
+                pass,
                 identity,
                 name,
                 loadout,
             } => {
                 let mut writer = start(HELLO);
                 writer.digest(*token);
+                writer.digest(*pass);
                 identity.build.write(&mut writer);
                 writer.digest(identity.rules.0);
                 name.write(&mut writer);
@@ -185,6 +204,23 @@ impl Message {
             Self::Update(update) => {
                 let mut writer = start(UPDATE);
                 update.write(&mut writer);
+                writer
+            }
+            Self::Pass(pass) => {
+                let mut writer = start(PASS);
+                writer.digest(*pass);
+                writer
+            }
+            Self::Asked(setup) => {
+                let mut writer = start(ASKED);
+                setup.write(&mut writer);
+                writer
+            }
+            Self::Busy => start(BUSY),
+            Self::Withdraw { token, unplayable } => {
+                let mut writer = start(WITHDRAW);
+                writer.digest(*token);
+                writer.flag(*unplayable);
                 writer
             }
         };
@@ -211,6 +247,7 @@ impl Message {
         let message = match content[HEADER - 1] {
             HELLO => Self::Hello {
                 token: reader.digest()?,
+                pass: reader.digest()?,
                 identity: Identity {
                     build: Label::read(&mut reader)?,
                     rules: RulesDigest(reader.digest()?),
@@ -225,6 +262,13 @@ impl Message {
             },
             // The chunk is the rest of the datagram.
             UPDATE => return Update::read(reader).map(Self::Update),
+            PASS => Self::Pass(reader.digest()?),
+            ASKED => Self::Asked(MatchSetup::read(&mut reader)?),
+            BUSY => Self::Busy,
+            WITHDRAW => Self::Withdraw {
+                token: reader.digest()?,
+                unplayable: reader.flag()?,
+            },
             tag => {
                 let what = "message";
                 return Err(WireError::Unknown { what, tag });
@@ -243,6 +287,7 @@ fn write_refusal(writer: &mut Writer, refusal: &Refusal) {
         }
         Refusal::Rules => writer.byte(1),
         Refusal::Loadout => writer.byte(2),
+        Refusal::Declined => writer.byte(3),
     }
 }
 
@@ -251,6 +296,7 @@ fn read_refusal(reader: &mut Reader<'_>) -> Result<Refusal, WireError> {
         0 => Refusal::Build(Label::read(reader)?),
         1 => Refusal::Rules,
         2 => Refusal::Loadout,
+        3 => Refusal::Declined,
         tag => {
             let what = "refusal";
             return Err(WireError::Unknown { what, tag });
@@ -262,7 +308,6 @@ impl Update {
     fn write(&self, writer: &mut Writer) {
         writer.unsigned(self.sequence);
         writer.unsigned(self.received);
-        writer.flag(self.accepted);
         writer.flag(self.paused);
         writer.flag(self.way.is_some());
         if let Some(way) = self.way {
@@ -281,9 +326,8 @@ impl Update {
             Some(Goodbye::Violation) => writer.byte(4),
             Some(Goodbye::TimedOut) => writer.byte(5),
             Some(Goodbye::GaveUp) => writer.byte(6),
-            Some(Goodbye::Unanswered) => writer.byte(7),
-            Some(Goodbye::NotLoaded) => writer.byte(8),
-            Some(Goodbye::Heard) => writer.byte(9),
+            Some(Goodbye::NotLoaded) => writer.byte(7),
+            Some(Goodbye::Heard) => writer.byte(8),
         }
         writer.unsigned(self.offset);
         writer.raw(&self.chunk);
@@ -292,7 +336,6 @@ impl Update {
     fn read(mut reader: Reader<'_>) -> Result<Self, WireError> {
         let sequence = reader.unsigned()?;
         let received = reader.unsigned()?;
-        let accepted = reader.flag()?;
         let paused = reader.flag()?;
         let way = if reader.flag()? {
             let way = i8::try_from(reader.signed()?);
@@ -312,9 +355,8 @@ impl Update {
             4 => Some(Goodbye::Violation),
             5 => Some(Goodbye::TimedOut),
             6 => Some(Goodbye::GaveUp),
-            7 => Some(Goodbye::Unanswered),
-            8 => Some(Goodbye::NotLoaded),
-            9 => Some(Goodbye::Heard),
+            7 => Some(Goodbye::NotLoaded),
+            8 => Some(Goodbye::Heard),
             tag => {
                 let what = "goodbye";
                 return Err(WireError::Unknown { what, tag });
@@ -329,7 +371,6 @@ impl Update {
         Ok(Self {
             sequence,
             received,
-            accepted,
             paused,
             way,
             goodbye,
@@ -360,7 +401,6 @@ mod tests {
         Update {
             sequence: u64::MAX,
             received: u64::MAX,
-            accepted: true,
             paused: true,
             way: Some(-128),
             goodbye: Some(Goodbye::Desync(Desync {
@@ -386,9 +426,17 @@ mod tests {
             build: label("0.1.0+100")?,
             rules: RulesDigest(5),
         };
+        let setup = MatchSetup {
+            map: slug("canyon")?,
+            map_digest: RulesDigest(1),
+            seed: u64::MAX,
+            host: seat(0)?,
+            guest: seat(7)?,
+        };
         Ok(vec![
             Message::Hello {
                 token: 9,
+                pass: u64::MAX,
                 identity,
                 name: label("Ann")?,
                 loadout: slug("start")?,
@@ -396,17 +444,19 @@ mod tests {
             Message::Refuse(Refusal::Build(label("0.2.0")?)),
             Message::Refuse(Refusal::Rules),
             Message::Refuse(Refusal::Loadout),
+            Message::Refuse(Refusal::Declined),
             Message::Offer {
                 token: 3,
-                setup: MatchSetup {
-                    map: slug("canyon")?,
-                    map_digest: RulesDigest(1),
-                    seed: u64::MAX,
-                    host: seat(0)?,
-                    guest: seat(7)?,
-                },
+                setup: setup.clone(),
             },
             Message::Update(update()),
+            Message::Pass(8),
+            Message::Asked(setup),
+            Message::Busy,
+            Message::Withdraw {
+                token: 9,
+                unplayable: true,
+            },
         ])
     }
 
@@ -451,7 +501,7 @@ mod tests {
         /// A peer who knows the token and writes nonsense: a valid tag around any body.
         #[test]
         fn a_tagged_body_of_any_bytes_never_panics(
-            kind in 0_u8..6,
+            kind in 0_u8..10,
             body in proptest::collection::vec(any::<u8>(), 0..300),
         ) {
             let mut writer = start(kind);

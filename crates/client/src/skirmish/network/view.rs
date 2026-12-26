@@ -13,7 +13,7 @@
 use std::time::Duration;
 
 use lockstep::{
-    EndReason, Label, MatchSetup, Phase, Refusal, Seat, Wait, LOADING_LIMIT, OFFER_LIMIT,
+    EndReason, Label, LastGuest, MatchSetup, Phase, Question, Refusal, Seat, Wait, LOADING_LIMIT,
     PROTOCOL_VERSION,
 };
 use sim_core::scenario::{PlayerSetup, SCENARIO_FORMAT_VERSION};
@@ -21,6 +21,7 @@ use sim_types::UnitTypeId;
 
 use super::addresses::HostAddress;
 use super::entry::{JoinAddress, NAME_CHARACTERS};
+use super::names::Named;
 use crate::battle_hud::model::write_clock;
 use crate::content_identity::{build_label, map_slug};
 use crate::runtime_battle::BattleScenarioFile;
@@ -67,10 +68,10 @@ pub struct SessionReport<'a> {
     pub peer_pause_left: Duration,
     /// How long this side has waited for a guest.
     pub waited: Duration,
-    /// Why the host last turned a guest away.
-    pub last_refusal: Option<&'a Refusal>,
-    /// Whether the other player plays the agreed match.
-    pub peer_accepted: bool,
+    /// Who wants to play with this host.
+    pub question: Option<Question<'a>>,
+    /// What became of the last guest that got no match with this host.
+    pub last_guest: Option<&'a LastGuest>,
     /// Whether the agreed map is here, but is not the one the host has.
     pub map_differs: bool,
     /// What else to say about the end: where a desync is written down, or what failed here.
@@ -83,11 +84,8 @@ pub enum Stand {
     /// It runs, or waits too briefly to mention.
     #[default]
     Running,
-    /// The other side is not ready to begin.
-    PeerLoads {
-        /// Whether its player has accepted the match, so that it builds its world.
-        accepted: bool,
-    },
+    /// The other side still builds its world.
+    PeerLoads,
     /// The other side's turns are late.
     Late {
         /// Whole seconds the match still waits, once it counts as interrupted.
@@ -112,9 +110,7 @@ impl Stand {
         let outage_left = report.outage_left.map(whole_seconds);
         match report.wait {
             None | Some(Wait::NotDue | Wait::Unfinished | Wait::NoMatch) => Self::Running,
-            Some(Wait::Loading) => Self::PeerLoads {
-                accepted: report.peer_accepted,
-            },
+            Some(Wait::Loading) => Self::PeerLoads,
             Some(Wait::Peer(late)) if late < LATE_NOTICE => Self::Running,
             Some(Wait::Peer(_)) => Self::Late { outage_left },
             Some(Wait::Paused { by_us, by_peer }) => {
@@ -134,7 +130,7 @@ impl Stand {
     pub(super) const fn outage_left(self) -> Option<u64> {
         match self {
             Self::Late { outage_left } | Self::Paused { outage_left, .. } => outage_left,
-            Self::Running | Self::PeerLoads { .. } => None,
+            Self::Running | Self::PeerLoads => None,
         }
     }
 }
@@ -142,6 +138,21 @@ impl Stand {
 /// `time` in seconds, rounded up, so that a countdown reaches zero when the time is over.
 fn whole_seconds(time: Duration) -> u64 {
     time.as_millis().div_ceil(1000).try_into().unwrap_or(0)
+}
+
+/// Someone who wants to play with this host.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Guest {
+    /// The question the player answers.
+    pub question: u64,
+    /// The guest as the screens name them.
+    pub named: Named,
+    /// Their place and what they want to play.
+    pub seat: Seat,
+    /// Whether the player said yes.
+    pub accepted: bool,
+    /// How many others ask behind them.
+    pub others: usize,
 }
 
 /// What the screens keep of a session.
@@ -156,18 +167,31 @@ pub enum NetView {
         port: u16,
         /// The addresses to pass on, the likeliest first.
         addresses: Vec<HostAddress>,
-        /// Why the last guest was turned away.
-        turned_away: Option<Refusal>,
-        /// Why the last guest's match did not begin, if there was one.
-        last_guest: Option<String>,
+        /// Who wants to play.
+        guest: Option<Box<Guest>>,
+        /// What became of the last guest that got no match.
+        last_guest: Option<LastGuest>,
+        /// Why the last guest's match did not begin or go on, if there was one.
+        last_match: Option<String>,
         /// Whether this has taken [`QUIET_NOTICE`].
         quiet: bool,
+        /// Whether anybody has got through to this computer.
+        reached: bool,
     },
     /// This player asks a host, who has not answered.
     Joining {
         /// The address asked.
         address: String,
     },
+    /// The host's player is asked whether this one may play.
+    Asking {
+        /// The match.
+        setup: Box<MatchSetup>,
+        /// Whether the map of this name here is not the host's.
+        map_differs: bool,
+    },
+    /// The host has not put its last match away.
+    Busy,
     /// Both sides know the match and this one's world is not built.
     Agreed {
         /// The match.
@@ -188,20 +212,34 @@ pub enum NetView {
     },
 }
 
+impl NetView {
+    /// The guest whose question a waiting host reads.
+    pub(super) fn guest_mut(&mut self) -> Option<&mut Named> {
+        match self {
+            Self::Hosting {
+                guest: Some(guest), ..
+            } => Some(&mut guest.named),
+            _ => None,
+        }
+    }
+}
+
 /// A button of a [`Sign`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(usize)]
 pub enum NetButton {
     /// Stop hosting or asking.
     Cancel,
-    /// Play the offered match.
+    /// Play with the guest that asks.
     Accept,
-    /// Do not play it.
+    /// Do not.
     Decline,
     /// End the local player's pause.
     Resume,
     /// Leave a match that stands still.
     Leave,
+    /// Wait for a player again after a match whose guest has gone.
+    WaitAgain,
     /// Go back to the setup screen after a match.
     Setup,
     /// Leave the game.
@@ -209,7 +247,7 @@ pub enum NetButton {
 }
 
 /// Number of [`NetButton`]s.
-pub const NET_BUTTONS: usize = 7;
+pub const NET_BUTTONS: usize = 8;
 
 impl NetButton {
     /// The word on the button.
@@ -221,6 +259,7 @@ impl NetButton {
             Self::Decline => "Decline",
             Self::Resume => "Resume",
             Self::Leave => "Leave the match",
+            Self::WaitAgain => "Wait for a player",
             Self::Setup => "Match setup",
             Self::Exit => "Exit",
         }
@@ -376,11 +415,12 @@ fn ways_to_join(port: u16, addresses: &[HostAddress]) -> Vec<String> {
     lines
 }
 
-/// The sign of a host on `port` that nobody has joined, for [`QUIET_NOTICE`] if `quiet`.
+/// The sign of a host on `port` that nobody has joined, for [`QUIET_NOTICE`] if `quiet` and
+/// nobody has got through to it.
 pub(super) fn hosting_sign(
     port: u16,
     addresses: &[HostAddress],
-    turned_away: Option<&Refusal>,
+    last_guest: Option<&LastGuest>,
     quiet: bool,
 ) -> Sign {
     let mut lines = if addresses.is_empty() {
@@ -392,29 +432,16 @@ pub(super) fn hosting_sign(
     } else {
         ways_to_join(port, addresses)
     };
-    // Whoever was turned away got through.
-    if quiet && turned_away.is_none() && !addresses.is_empty() {
+    if quiet && !addresses.is_empty() {
         lines.push(format!(
             "Nobody has asked to join yet. If your friend has tried, check 1. the address they \
              typed; 2. the firewall of this computer, which must let the game in; 3. outside your \
              home, UDP port {port} in your router."
         ));
     }
-    if let Some(refusal) = turned_away {
-        lines.push(match refusal {
-            Refusal::Build(_) => {
-                "The last guest was turned away: they have another version of the game.".into()
-            }
-            Refusal::Rules => {
-                "The last guest was turned away: their game data differs from yours.".into()
-            }
-            Refusal::Loadout => {
-                "The last guest was turned away: their faction is not offered here.".into()
-            }
-        });
-        if matches!(refusal, Refusal::Build(_)) {
-            lines.push(SAME_VERSION_NOTE.into());
-        }
+    lines.extend(last_guest.map(last_guest_words));
+    if let Some(LastGuest::TurnedAway(Refusal::Build(_))) = last_guest {
+        lines.push(SAME_VERSION_NOTE.into());
     }
     Sign {
         title: "Waiting for a player".into(),
@@ -424,6 +451,79 @@ pub(super) fn hosting_sign(
             .iter()
             .map(|known| known.address.to_string())
             .collect(),
+        ..Sign::default()
+    }
+}
+
+/// What a waiting host reads about the last guest that got no match.
+fn last_guest_words(guest: &LastGuest) -> String {
+    match guest {
+        LastGuest::Gone(name) => format!("{} does not ask any more.", shown_name(name)),
+        LastGuest::Unplayable(name) => format!(
+            "{} cannot play this match: their game does not have the same map.",
+            shown_name(name)
+        ),
+        LastGuest::TurnedAway(Refusal::Build(_)) => {
+            "The last guest was turned away: they have another version of the game.".into()
+        }
+        LastGuest::TurnedAway(Refusal::Rules) => {
+            "The last guest was turned away: their game data differs from yours.".into()
+        }
+        LastGuest::TurnedAway(Refusal::Loadout) => {
+            "The last guest was turned away: their faction is not offered here.".into()
+        }
+        // The player has done that, and is not told.
+        LastGuest::TurnedAway(Refusal::Declined) => "You declined the last guest.".into(),
+    }
+}
+
+/// The lines that say what this player and `peer` play, and the place of each among the lines,
+/// which are `before` them.
+fn side_lines(
+    own: &str,
+    (peer, theirs): (&str, &Seat),
+    before: usize,
+    content: &SkirmishContent,
+) -> ([String; 2], Vec<(usize, Option<UnitTypeId>)>) {
+    let mut factions = content.factions.iter();
+    let ours = factions.find(|faction| faction.loadout_slug == own);
+    let theirs = offered_faction(theirs, content);
+    let label = |faction: Option<&FactionChoice>| {
+        faction.map_or_else(String::new, |faction| faction.label.clone())
+    };
+    let hall = |faction: Option<&FactionChoice>| faction.and_then(|faction| faction.hall);
+    (
+        [
+            format!("You play {}", label(ours)),
+            format!("{peer} plays {}", label(theirs)),
+        ],
+        vec![(before, hall(ours)), (before + 1, hall(theirs))],
+    )
+}
+
+/// The sign of a host, whose player plays `own`, that `guest` wants to play with.
+pub(super) fn question_sign(guest: &Guest, own: &str, content: &SkirmishContent) -> Sign {
+    let name = guest.named.shown();
+    let (lines, sides) = side_lines(own, (name, &guest.seat), 0, content);
+    let mut lines = Vec::from(lines);
+    match guest.others {
+        0 => {}
+        1 => lines.push("Another player asks as well.".into()),
+        others => lines.push(format!("{others} other players ask as well.")),
+    }
+    let (title, buttons): (_, &[NetButton]) = if guest.accepted {
+        (format!("{name} joins"), &[])
+    } else {
+        (
+            format!("{name} wants to play"),
+            &[NetButton::Decline, NetButton::Accept],
+        )
+    };
+    Sign {
+        title,
+        lines,
+        buttons,
+        sides,
         ..Sign::default()
     }
 }
@@ -439,45 +539,37 @@ pub(super) fn joining_sign(address: &str) -> Sign {
     }
 }
 
-/// The sign of the match that `host` offers, on the side of a guest who has not answered.
-pub(super) fn offer_sign(
-    setup: &MatchSetup,
-    host: &str,
-    map_differs: bool,
-    content: &SkirmishContent,
-) -> Sign {
-    let title = format!("{host} offers a match");
-    if let Err(problem) = AgreedMatch::find(setup, Role::Guest, map_differs, content) {
-        return Sign {
-            title,
-            lines: vec![problem, "You cannot play this match.".into()],
-            buttons: &[NetButton::Decline],
-            ..Sign::default()
-        };
-    }
+/// The sign of a guest whose question the player `host` reads, with the match of `setup`.
+pub(super) fn asking_sign(setup: &MatchSetup, host: &str, content: &SkirmishContent) -> Sign {
     let mut lines = Vec::new();
     if let Some(map) = find_map(setup, content) {
         let (width, height) = map.size;
         lines.push(format!("Map: {}, {width} × {height} cells", map.title));
         lines.push(map.description.clone());
     }
-    let faction = |seat| faction_label(seat, content).unwrap_or_default();
-    let hall = |seat| offered_faction(seat, content).and_then(|faction| faction.hall);
-    let sides = vec![
-        (lines.len(), hall(&setup.host)),
-        (lines.len() + 1, hall(&setup.guest)),
-    ];
-    lines.push(format!("{host} plays {}", faction(&setup.host)));
-    lines.push(format!("You play {}", faction(&setup.guest)));
-    lines.push(format!(
-        "The host waits for your answer for {} minutes at most.",
-        OFFER_LIMIT.as_secs() / 60
-    ));
+    let own = setup.guest.loadout.as_str();
+    let (named, sides) = side_lines(own, (host, &setup.host), lines.len(), content);
+    lines.extend(named);
+    lines.push(format!("The match loads as soon as {host} accepts."));
     Sign {
-        title,
+        title: format!("Waiting for {host} to accept"),
         lines,
-        buttons: &[NetButton::Decline, NetButton::Accept],
+        buttons: &[NetButton::Cancel],
         sides,
+        ..Sign::default()
+    }
+}
+
+/// The sign of a guest whose host has not put its last match away. `host` is its player's name,
+/// if this guest has heard it.
+pub(super) fn busy_sign(host: Option<&str>) -> Sign {
+    let host = host.unwrap_or("The host");
+    Sign {
+        title: format!("{host} is still in a match"),
+        lines: vec![format!(
+            "Your question waits. {host} reads it when they wait for a player again."
+        )],
+        buttons: &[NetButton::Cancel],
         ..Sign::default()
     }
 }
@@ -505,10 +597,7 @@ pub(super) fn stand_sign(stand: Stand, peer: &str) -> Option<Sign> {
     };
     Some(match stand {
         Stand::Running => return None,
-        Stand::PeerLoads { accepted: true } => waiting(vec!["Their game is still loading.".into()]),
-        Stand::PeerLoads { accepted: false } => {
-            waiting(vec!["They have not accepted the match yet.".into()])
-        }
+        Stand::PeerLoads => waiting(vec!["Their game is still loading.".into()]),
         Stand::Late { outage_left } => waiting(outage_left.map_or_else(Vec::new, |left| {
             vec![
                 interruption(peer),
@@ -548,17 +637,6 @@ pub(super) fn stand_sign(stand: Stand, peer: &str) -> Option<Sign> {
     })
 }
 
-/// The words for a guest whose time to accept the match of `host` is over.
-pub(super) fn unanswered_words(host: &str) -> (String, Vec<String>) {
-    let minutes = OFFER_LIMIT.as_secs() / 60;
-    (
-        format!("The offer of {host} has run out"),
-        vec![format!(
-            "It was not accepted within {minutes} minutes. Join again to get a new one."
-        )],
-    )
-}
-
 /// The words for the end of a session: a short title and what follows from it. `own` is this
 /// player's name if the match had begun, `address` the one a guest asked, and `detail` whatever
 /// else is known.
@@ -588,7 +666,7 @@ pub(super) fn end_words(
             None => return (format!("{peer} left the match"), Vec::new()),
         },
         EndReason::PeerUnplayable => {
-            let why = "They declined it, or their game does not have the same map.";
+            let why = "Their game does not have the same map.";
             return (format!("{peer} does not play this match"), vec![why.into()]);
         }
         EndReason::PeerGaveUp => {
@@ -597,7 +675,13 @@ pub(super) fn end_words(
             lines.extend(detail.map(str::to_owned));
             return (format!("{peer} left the match"), lines);
         }
-        EndReason::Unanswered => return (format!("{peer} did not accept the match"), Vec::new()),
+        EndReason::Unanswered => {
+            let why = "They may have stopped waiting for a player. Ask them, then join again.";
+            return (format!("{peer} does not answer any more"), vec![why.into()]);
+        }
+        EndReason::Refused(Refusal::Declined) => {
+            return (format!("{peer} declined to play"), Vec::new());
+        }
         EndReason::NotLoaded => {
             let minutes = LOADING_LIMIT.as_secs() / 60;
             let why = format!("One of the two games was still loading after {minutes} minutes.");
