@@ -22,7 +22,8 @@
 //! - The world's rules hold: orders only while the battle's controls are open and orders are
 //!   open (the match not over), only to the local player's selection, and only at what the
 //!   viewer may pick.
-//! - An armed Attack never aims at one's own unit here, as it may in the world.
+//! - An armed Attack aims at the place here, never at the unit or structure whose square lies there,
+//!   as it may in the world: an attack-move fights what it meets on the way.
 //! - A right press and an armed rally pass over one's own mobile units that carry nobody: one dot
 //!   hides the ground of a whole crowd, and a move would become a follow of one soldier.
 //! - Runs its O(marks) pick only on a frame with a press; other frames return at once.
@@ -41,15 +42,15 @@ use crate::minimap::{MinimapFrame, MinimapIntent};
 use crate::runtime_battle::MapPresentation;
 use crate::terrain::TerrainState;
 
-/// Which of the player's own units a minimap press aims past, at what lies under them.
+/// Which units a minimap press aims past, at what lies under them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum AimPast {
     /// None: a cast, a pickup or a merge names a unit.
     Nothing,
-    /// The mobile ones that carry nobody ([`is_passed_over`]).
+    /// The player's own mobile ones that carry nobody ([`is_passed_over`]).
     Crowd,
-    /// All of them, structures included.
-    AllOwn,
+    /// Every unit and structure of every player.
+    Everyone,
 }
 
 impl AimPast {
@@ -60,9 +61,10 @@ impl AimPast {
         }
         match mode {
             CommandMode::Rally { .. } => Self::Crowd,
-            // An armed Attack goes to the place, not at one's own building there: a base's marks
-            // hide its ground, and the army sent to defend it would shoot it down.
-            CommandMode::AttackMove => Self::AllOwn,
+            // An armed Attack goes to the place, not at what stands there: a base's marks hide its
+            // ground. An army sent to defend its own base would shoot it down, and one sent to
+            // the enemy's would attack that one building and let everything on the way pass.
+            CommandMode::AttackMove => Self::Everyone,
             _ => Self::Nothing,
         }
     }
@@ -79,7 +81,7 @@ pub struct MinimapAimInputs<'w> {
 
 impl MinimapAimInputs<'_> {
     /// The aim of a press at map point `point`, or `None` before the minimap has a layout.
-    /// `past` names the player's own units it aims past.
+    /// `past` names the units it aims past.
     fn aim(
         &self,
         view: &BattleView<'_, '_>,
@@ -106,7 +108,7 @@ impl MinimapAimInputs<'_> {
             let passed = match past {
                 AimPast::Nothing => false,
                 AimPast::Crowd => is_passed_over(world, owner, id),
-                AimPast::AllOwn => unit_owner == owner,
+                AimPast::Everyone => true,
             };
             !passed && BattleView::can_pick(world, owner, id, unit_owner)
         }))
