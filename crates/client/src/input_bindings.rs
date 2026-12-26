@@ -195,10 +195,10 @@ pub const ACTION_KEYS: [&[KeyCode]; 15] = [
 
 /// One-line summary of the battle controls, shown in the inspector.
 pub const BATTLE_CONTROLS_HELP: &str = "Left click selects, drag boxes, Shift adds; double or \
-Ctrl+click selects all of that type in view, F5 the whole army. Right click: \
+Ctrl+click selects all of that type in view, F5 the whole army (twice jumps to it). Right click: \
 each unit does what it can with the target (moves, attacks, follows, gathers, builds or boards), \
 Shift queues; with a structure it sets the rally, and Shift adds a rally waypoint. H holds, X \
-stops. U opens a worker's build list. O cancels a construction, P a morph, M a channelled spell; comma and period set a structure's rally points. Escape cancels a command mode, and closes the match menu. Ctrl+0-9 assigns a group, Shift+0-9 adds to it, 0-9 recalls it. On the minimap, \
+stops. U opens a worker's build list. O cancels a construction, P a morph, M a channelled spell; comma and period set a structure's rally points. Escape cancels a command mode, and closes the match menu. Ctrl+0-9 assigns a group, Shift+0-9 adds to it, 0-9 recalls it (twice jumps to it). On the minimap, \
 left click moves the camera and right click orders; Space jumps to the latest alert, I to the next idle worker; Alt+click \
 pings; Alt+F and Alt+T toggle colours and terrain.";
 
@@ -210,7 +210,7 @@ pub const PLAYER_CONTROLS: [(&str, &str); 17] = [
         "Double click, Ctrl + click",
         "All of that kind: in view, or of the selection",
     ),
-    ("F5", "The whole army"),
+    ("F5", "The whole army; press twice to look at it"),
     (
         "Right click",
         "Move, attack, gather or repair; sets a building's rally point",

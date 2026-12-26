@@ -243,7 +243,7 @@ const CONCERNS: &[Concern] = &[
             "Update: client::camera::camera_control_system",
             // A minimap press centres the camera (plan 2026-12-01-minimap D-7).
             "Update: client::minimap::apply_minimap_intent",
-            // A control group's key pressed twice centres on the group.
+            // A control group's key or the army key pressed twice centres on those units.
             "Update: client::battle_input::collect_key_intent",
             // The idle worker button and key centre on the worker they select.
             "Update: client::battle_hud::idle_workers::select_idle_worker",

@@ -1046,9 +1046,30 @@ pub(crate) fn issue_pointer_order(
     }
 }
 
-/// Longest time between two presses of a control group's key that centres the camera on the group,
-/// in seconds.
-const GROUP_DOUBLE_PRESS_SECS: f32 = 0.4;
+/// Longest time between two presses of a control group's key, or of the army key, that centres the
+/// camera on the units, in seconds.
+const DOUBLE_PRESS_SECS: f32 = 0.4;
+
+/// The group or army key pressed last and when, in seconds, while a second press may follow it.
+type LastPress = Option<(KeyCode, f32)>;
+
+/// Notes a press of the group or army `key` at `now` seconds, which selected `ids`. A second press
+/// of the same key within [`DOUBLE_PRESS_SECS`] centres the cameras on them.
+fn show_on_second_press(
+    last: &mut LastPress,
+    (key, now): (KeyCode, f32),
+    ids: &[EntityId],
+    bubbles: &[BubbleRenderInstance],
+    cameras: &mut Query<'_, '_, &mut RtsCamera>,
+) {
+    let again = last.is_some_and(|(before, at)| before == key && now - at <= DOUBLE_PRESS_SECS);
+    *last = (!again).then_some((key, now));
+    if let Some(focus) = group_focus(ids, bubbles).filter(|_| again) {
+        for mut camera in cameras.iter_mut() {
+            camera.target = focus;
+        }
+    }
+}
 
 /// Ground position of the member of `ids` nearest to their middle, in world units: a group spread
 /// over the map is shown where one of its units stands, not at an empty spot between them.
@@ -1072,7 +1093,8 @@ fn group_focus(ids: &[EntityId], bubbles: &[BubbleRenderInstance]) -> Option<Vec
 }
 
 /// Reads the keyboard: control groups, the army key, Hold, Stop and leaving a command mode. A
-/// second press of a group's key within [`GROUP_DOUBLE_PRESS_SECS`] centres the camera on the group.
+/// second press of a group's key or of the army key within [`DOUBLE_PRESS_SECS`] centres the camera
+/// on those units.
 ///
 /// Keys are read as ordered events, not from [`ButtonInput`]. At a low frame rate a whole Ctrl+1
 /// chord can arrive within one frame, and by then `ButtonInput` shows Ctrl as already released,
@@ -1086,7 +1108,7 @@ pub fn collect_key_intent(
     mut events: EventReader<'_, '_, KeyboardInput>,
     keyboard: Res<'_, ButtonInput<KeyCode>>,
     (mut control_held, mut shift_held): (Local<'_, bool>, Local<'_, bool>),
-    mut last_recall: Local<'_, Option<(usize, f32)>>,
+    mut last_press: Local<'_, LastPress>,
     time: Res<'_, Time>,
     mut cameras: Query<'_, '_, &mut RtsCamera>,
     view: BattleView<'_, '_>,
@@ -1115,26 +1137,26 @@ pub fn collect_key_intent(
                     selection.recall_group(index);
                     let owner = view.presentation.controlled;
                     selection.join_conjoined(owner.and_then(|owner| view.larva_view(owner)));
-                    let now = time.elapsed_secs();
-                    let again = last_recall.is_some_and(|(before, at)| {
-                        before == index && now - at <= GROUP_DOUBLE_PRESS_SECS
-                    });
-                    *last_recall = (!again).then_some((index, now));
-                    let bubbles = session.frames.presented().bubbles.as_slice();
-                    if let Some(focus) =
-                        group_focus(selection.group(index), bubbles).filter(|_| again)
-                    {
-                        for mut camera in &mut cameras {
-                            camera.target = focus;
-                        }
-                    }
+                    show_on_second_press(
+                        &mut last_press,
+                        (event.key_code, time.elapsed_secs()),
+                        selection.group(index),
+                        &session.frames.presented().bubbles,
+                        &mut cameras,
+                    );
                 }
             } else if event.key_code == CANCEL_KEY {
                 *mode = CommandMode::Normal;
             } else if event.key_code == ARMY_KEY {
-                if let Some(world) = session.world() {
-                    view.select_army(world, &mut selection);
-                }
+                let world = session.world();
+                let found = world.is_some_and(|world| view.select_army(world, &mut selection));
+                show_on_second_press(
+                    &mut last_press,
+                    (event.key_code, time.elapsed_secs()),
+                    if found { selection.ids() } else { &[] },
+                    &session.frames.presented().bubbles,
+                    &mut cameras,
+                );
             } else if open && event.key_code == HOLD_POSITION_KEY {
                 order_selection(&view, &selection, &mut session, UnitOrder::HoldPosition);
             } else if open && event.key_code == STOP_KEY {
