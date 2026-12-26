@@ -357,7 +357,10 @@ pub(in crate::skirmish) fn match_sign_system(
         Some(NetButton::Exit) => {
             exit.send(AppExit::Success);
         }
-        Some(NetButton::Leave) if net.leaving_loses() => setup.ask_to_leave(),
+        Some(NetButton::Leave) => match net.leaving() {
+            Some(leaving) => setup.ask_to_leave(leaving),
+            None => setup.request_open(),
+        },
         // Opening the setup screen leaves the session.
         Some(_) => setup.request_open(),
         None => {}

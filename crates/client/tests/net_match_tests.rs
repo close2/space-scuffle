@@ -524,6 +524,13 @@ fn an_outage_stops_both_and_a_hidden_tab_neither() {
     };
     assert_eq!((Ok(notice.sequence), result_of(notice)), (given, Ok(1)));
     assert_eq!(duel.clients[0].net().peer_late(), None);
+    for client in &duel.clients {
+        let interruption = client.net().interruption().expect("it is over");
+        assert!(
+            interruption.length >= Duration::from_secs(3) && interruption.ago < FRAME * 100,
+            "{interruption:?}"
+        );
+    }
 }
 
 #[test]

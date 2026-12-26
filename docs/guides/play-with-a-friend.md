@@ -76,7 +76,9 @@ tried this on a person's Mac yet; `README.txt` says what else there is.
 - "… is still in a match": the host has not left their last match. The guest may simply wait: the host's
   screen offers *Wait for a player* when a guest has left, and then shows who asks.
 - "The connection to … is interrupted": the match stands and goes on by itself when the line is back, for up to ten
-  minutes. A router may restart meanwhile. Whoever leaves then ends the match without a winner, and the other player
+  minutes. A router may restart and a computer may sleep meanwhile. A game that crashed or was closed cannot come back
+  into its match; then leave, and play a new one. The screen says so when it finds signs of that, such as a friend who
+  asks for a new match, but it cannot be sure and leaves the choice to you. Whoever leaves then ends the match without a winner, and the other player
   should leave too: the game cannot tell them.
 - "UDP port 7250 is already in use on this computer": the game is perhaps open twice. Close the other one, or type
   another port; the guest then types that port after the address.

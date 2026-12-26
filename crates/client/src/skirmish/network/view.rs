@@ -13,8 +13,8 @@
 use std::time::Duration;
 
 use lockstep::{
-    EndReason, Label, LastGuest, MatchSetup, Phase, Question, Refusal, Seat, Wait, LOADING_LIMIT,
-    PROTOCOL_VERSION,
+    EndReason, GoneHint, Label, LastGuest, MatchSetup, Phase, Question, Refusal, Seat, Wait,
+    LOADING_LIMIT, PROTOCOL_VERSION,
 };
 use sim_core::scenario::{PlayerSetup, SCENARIO_FORMAT_VERSION};
 use sim_types::UnitTypeId;
@@ -63,6 +63,8 @@ pub struct SessionReport<'a> {
     pub wait: Option<Wait>,
     /// How long an interrupted match still waits for the other side.
     pub outage_left: Option<Duration>,
+    /// What speaks for the other side's game having been closed.
+    pub gone_hint: Option<GoneHint>,
     /// Time this side may still pause.
     pub pause_left: Duration,
     /// Time the other side may still pause.
@@ -79,6 +81,35 @@ pub struct SessionReport<'a> {
     pub detail: Option<&'a str>,
 }
 
+/// How an interrupted match stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Outage {
+    /// Whole seconds the match still waits for the other side.
+    pub left: u64,
+    /// What speaks for the other side's game having been closed.
+    pub hint: Option<GoneHint>,
+}
+
+/// What becomes of a match that has begun if this player leaves it now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Leaving {
+    /// The other player wins it.
+    Loses,
+    /// It is interrupted, so nobody wins it.
+    NoWinner,
+}
+
+impl Leaving {
+    /// The question before the player leaves.
+    #[must_use]
+    pub const fn question(self) -> &'static str {
+        match self {
+            Self::Loses => "Leave this match? You will lose it.",
+            Self::NoWinner => "Leave this match? It will have no winner.",
+        }
+    }
+}
+
 /// How a running match goes on, or why it stands still.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Stand {
@@ -89,8 +120,8 @@ pub enum Stand {
     PeerLoads,
     /// The other side's turns are late.
     Late {
-        /// Whole seconds the match still waits, once it counts as interrupted.
-        outage_left: Option<u64>,
+        /// How it stands, once it counts as interrupted.
+        outage: Option<Outage>,
     },
     /// A player has paused it.
     Paused {
@@ -100,20 +131,23 @@ pub enum Stand {
         by_peer: bool,
         /// Whole seconds until it goes on by itself.
         left: u64,
-        /// Whole seconds the match still waits for the other side, if it is interrupted too.
-        outage_left: Option<u64>,
+        /// How it stands, if it is interrupted too.
+        outage: Option<Outage>,
     },
 }
 
 impl Stand {
     /// What `report` means for a match that has begun here.
     pub(super) fn of(report: &SessionReport<'_>) -> Self {
-        let outage_left = report.outage_left.map(whole_seconds);
+        let outage = report.outage_left.map(|left| Outage {
+            left: whole_seconds(left),
+            hint: report.gone_hint,
+        });
         match report.wait {
             None | Some(Wait::NotDue | Wait::Unfinished | Wait::NoMatch) => Self::Running,
             Some(Wait::Loading) => Self::PeerLoads,
             Some(Wait::Peer(late)) if late < LATE_NOTICE => Self::Running,
-            Some(Wait::Peer(_)) => Self::Late { outage_left },
+            Some(Wait::Peer(_)) => Self::Late { outage },
             Some(Wait::Paused { by_us, by_peer }) => {
                 let own = report.pause_left * u32::from(by_us);
                 let theirs = report.peer_pause_left * u32::from(by_peer);
@@ -121,16 +155,16 @@ impl Stand {
                     by_us,
                     by_peer,
                     left: whole_seconds(own.max(theirs)),
-                    outage_left,
+                    outage,
                 }
             }
         }
     }
 
-    /// Whole seconds an interrupted match still waits, or `None` while it is not interrupted.
-    pub(super) const fn outage_left(self) -> Option<u64> {
+    /// How an interrupted match stands, or `None` while it is not interrupted.
+    pub(super) const fn outage(self) -> Option<Outage> {
         match self {
-            Self::Late { outage_left } | Self::Paused { outage_left, .. } => outage_left,
+            Self::Late { outage } | Self::Paused { outage, .. } => outage,
             Self::Running | Self::PeerLoads => None,
         }
     }
@@ -577,17 +611,53 @@ pub(super) fn busy_sign(host: Option<&str>) -> Sign {
     }
 }
 
-/// Says that the connection to `peer` is interrupted.
-fn interruption(peer: &str) -> String {
-    format!("The connection to {peer} is interrupted.")
-}
-
-/// Says that an interrupted match waits `seconds` more.
-fn patience(seconds: u64) -> String {
-    let mut line = String::from("The match waits for ");
-    write_clock(&mut line, seconds);
-    line.push_str(" more.");
-    line
+/// What a player reads in a match against `peer` that is interrupted.
+///
+/// Nobody here can know whether the other game still runs, so the lines say what follows if it does
+/// and if it does not, and a hint only changes which is likelier.
+fn outage_lines(Outage { left, hint }: Outage, peer: &str) -> Vec<String> {
+    let mut patience = match hint {
+        None => String::from(
+            "If their game still runs, the match goes on by itself when the line is back. \
+             It waits for ",
+        ),
+        Some(_) => String::from("Should their game still run after all, the match waits for "),
+    };
+    write_clock(&mut patience, left);
+    patience.push_str(" more.");
+    let mut lines = match hint {
+        None => vec![
+            format!("The connection to {peer} is interrupted."),
+            patience,
+            "If their game was closed, it cannot come back into this match. Then leave, and play \
+             a new one."
+                .into(),
+        ],
+        Some(hint) => {
+            let (seen, advice) = match hint {
+                GoneHint::PortClosed => (
+                    format!("{peer}'s computer answers, but their game seems to be closed."),
+                    "A closed game cannot come back into this match. Leave, and play a new one.",
+                ),
+                GoneHint::AsksAgain => (
+                    format!(
+                        "{peer} asks for a new match, so their game was probably started again."
+                    ),
+                    "It cannot come back into this match. Leave, then host again to play with them.",
+                ),
+                GoneHint::Forgotten => (
+                    format!(
+                        "{peer}'s game does not know this match any more. It was probably started \
+                         again."
+                    ),
+                    "It cannot come back into this match. Leave, then join them again.",
+                ),
+            };
+            vec![seen, advice.into(), patience]
+        }
+    };
+    lines.push(LEAVE_NOTE.into());
+    lines
 }
 
 /// The sign of a match that stands still, or `None` while it runs.
@@ -601,19 +671,14 @@ pub(super) fn stand_sign(stand: Stand, peer: &str) -> Option<Sign> {
     Some(match stand {
         Stand::Running => return None,
         Stand::PeerLoads => waiting(vec!["Their game is still loading.".into()]),
-        Stand::Late { outage_left } => waiting(outage_left.map_or_else(Vec::new, |left| {
-            vec![
-                interruption(peer),
-                format!("The match goes on by itself when {peer} is back."),
-                patience(left),
-                LEAVE_NOTE.into(),
-            ]
-        })),
+        Stand::Late { outage } => {
+            waiting(outage.map_or_else(Vec::new, |outage| outage_lines(outage, peer)))
+        }
         Stand::Paused {
             by_us,
             by_peer,
             left,
-            outage_left,
+            outage,
         } => {
             let who = match (by_us, by_peer) {
                 (true, true) => format!("You and {peer} paused the match."),
@@ -623,8 +688,8 @@ pub(super) fn stand_sign(stand: Stand, peer: &str) -> Option<Sign> {
             let mut time = String::from("It goes on by itself in ");
             write_clock(&mut time, left);
             let mut lines = vec![who, time];
-            if let Some(left) = outage_left {
-                lines.extend([interruption(peer), patience(left), LEAVE_NOTE.into()]);
+            if let Some(outage) = outage {
+                lines.extend(outage_lines(outage, peer));
             }
             Sign {
                 title: "Paused".into(),

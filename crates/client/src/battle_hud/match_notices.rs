@@ -1,9 +1,11 @@
-//! The notices at the top of the world: the rules that end a match, and the first hint.
+//! The notices at the top of the world: the rules that end a match, an interruption and the first
+//! hint.
 //!
 //! # Responsibility
 //! Owns the lines at the top of the world that say a stalemate's countdown and why the match was
 //! then a draw, and that a player without a town hall is, or is about to be, revealed
-//! (`sim_core::match_state`), and draws them. Below them stands the line that tells a newcomer how
+//! (`sim_core::match_state`), and draws them. A network match whose connection was interrupted has
+//! a line above them that says for how long. Below them stands the line that tells a newcomer how
 //! to mine, while [`first_hint`](super::first_hint) finds it due.
 //!
 //! # How it fits
@@ -12,9 +14,10 @@
 //! PreparePresentation  refresh_match_notices, after refresh_hud_model
 //! ```
 //! Unlike the lines of the [`feed`](super::feed), which report an event and fade, a notice stands
-//! for as long as its rule applies, with one exception: that an opponent is revealed can last to
+//! for as long as its rule applies, with three exceptions: that an opponent is revealed can last to
 //! the end of the match, so it is said for [`OPPONENT_REVEALED_SECONDS`] when it begins and no
-//! more. It takes no input, so a click on it lands in the world.
+//! more, and an interruption is told for [`INTERRUPTION_TOLD`] once it is over. The first
+//! hint goes when it has done its work. A notice takes no input, so a click on it lands in the world.
 //!
 //! # Invariants
 //! - The notices follow the presented snapshot, so they agree with the clock and the result window.
@@ -22,6 +25,8 @@
 //!   told by the rule itself.
 //! - A frame on which no line changes rewrites nothing and allocates nothing. A running countdown
 //!   rewrites its line in place once a second.
+
+use std::time::Duration;
 
 use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts};
@@ -46,16 +51,23 @@ const NOTICE_BACKDROP: egui::Color32 = egui::Color32::from_black_alpha(190);
 /// Colour of a notice.
 const NOTICE_COLOR: egui::Color32 = egui::Color32::from_rgb(240, 210, 130);
 
-/// Most notices at once: one of the stalemate rule, one of the reveal rule and the first hint.
-const NOTICES: usize = 3;
+/// Most notices at once: one of an interruption, one of the stalemate rule, one of the reveal rule
+/// and the first hint.
+const NOTICES: usize = 4;
 
 /// How long the line about a revealed opponent stays after the reveal begins, in seconds of
 /// real time, as the feed's lines age.
 pub const OPPONENT_REVEALED_SECONDS: f32 = 10.0;
 
+/// How long the line about an interruption stays once the match goes on. Whoever wakes a computer
+/// may have to unlock it first.
+pub const INTERRUPTION_TOLD: Duration = Duration::from_secs(20);
+
 /// What one notice says to the viewer. Times are whole seconds, rounded up.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Notice {
+    /// The connection to the other player was interrupted for this many seconds.
+    Interrupted(u64),
     /// The match is a draw in this many seconds unless somebody makes progress.
     StalemateIn(u64),
     /// The match was a draw because nobody made progress.
@@ -74,6 +86,10 @@ impl Notice {
     /// Appends the notice's words to `line`.
     fn write(self, line: &mut String) {
         match self {
+            Self::Interrupted(seconds) => {
+                line.push_str("The connection was interrupted for ");
+                line.push_str(&length_words(seconds));
+            }
             Self::StalemateIn(seconds) => {
                 line.push_str("Stalemate: draw in ");
                 write_clock(line, seconds);
@@ -98,13 +114,30 @@ impl Notice {
     }
 }
 
+/// `seconds` in words: `58 s`, `2 min`, `1 min 30 s`.
+fn length_words(seconds: u64) -> String {
+    match (seconds / 60, seconds % 60) {
+        (0, rest) => format!("{rest} s"),
+        (minutes, 0) => format!("{minutes} min"),
+        (minutes, rest) => format!("{minutes} min {rest} s"),
+    }
+}
+
+/// What the running match has to tell of an interruption, for a while after it.
+fn interruption(net: &NetMatch) -> Option<Notice> {
+    let latest = net.interruption()?;
+    let seconds = (latest.length + Duration::from_millis(500)).as_secs();
+    (latest.ago < INTERRUPTION_TOLD).then_some(Notice::Interrupted(seconds))
+}
+
 /// `ticks` of match time in seconds, rounded up, so a countdown never shows zero.
 fn seconds_left(ticks: u32) -> u64 {
     let period = u64::from(SIM_TICK_PERIOD.subsec_millis());
     (u64::from(ticks) * period).div_ceil(1_000)
 }
 
-/// What `frame` has to tell `viewer`: the stalemate rule's notice, the reveal rule's, then `hint`.
+/// What `frame` has to tell `viewer`: behind the place of an interruption's notice the stalemate
+/// rule's, the reveal rule's, then `hint`.
 ///
 /// A viewer who is out of the match is told of none of them.
 fn notices(
@@ -119,7 +152,7 @@ fn notices(
     match frame.match_result {
         MatchResult::Victory { .. } => return [None; NOTICES],
         // A stalemate defeats nobody; a draw by falling together defeats the viewer too.
-        MatchResult::Draw { .. } => return [Some(Notice::Stalemate), None, None],
+        MatchResult::Draw { .. } => return [None, Some(Notice::Stalemate), None, None],
         MatchResult::InProgress => {}
     }
     let stalemate = frame
@@ -134,7 +167,7 @@ fn notices(
         let revealed = frame.players.iter().any(|player| player.revealed);
         revealed.then_some(Notice::OpponentRevealed)
     };
-    [stalemate, reveal, hint.map(Notice::Hint)]
+    [None, stalemate, reveal, hint.map(Notice::Hint)]
 }
 
 /// The players other than `viewer` whom `frame` shows revealed, one bit per player slot.
@@ -170,12 +203,13 @@ impl MatchNotices {
             .filter(|line| !line.is_empty())
     }
 
-    /// Shows what `frame` has to tell `viewer` at `now`, seconds since the app started, and `hint`;
-    /// no viewer is told nothing.
+    /// Shows what `frame` has to tell `viewer` at `now`, seconds since the app started, below
+    /// `interruption` while the match is not decided, and `hint`; no viewer is told nothing.
     fn follow(
         &mut self,
         frame: &RenderSnapshot,
         viewer: Option<PlayerId>,
+        interruption: Option<Notice>,
         hint: Option<Hint>,
         now: f32,
     ) {
@@ -185,6 +219,9 @@ impl MatchNotices {
         }
         self.revealed = revealed;
         let mut wanted = viewer.map_or([None; NOTICES], |viewer| notices(frame, viewer, hint));
+        if viewer.is_some() && frame.match_result == MatchResult::InProgress {
+            wanted[0] = interruption;
+        }
         if now >= self.revealed_until {
             for notice in &mut wanted {
                 notice.take_if(|notice| *notice == Notice::OpponentRevealed);
@@ -222,6 +259,7 @@ pub fn refresh_match_notices(
 ) {
     let frame = session.frames.presented();
     let generation = session.commands.generation();
+    let net = net.as_deref();
     let hint = if net.is_some_and(|net| net.drives(generation)) {
         None
     } else {
@@ -229,7 +267,8 @@ pub fn refresh_match_notices(
             .first_hint
             .follow(generation, &model, &frame.resource_nodes)
     };
-    shown.follow(frame, model.viewer, hint, time.elapsed_secs());
+    let interruption = net.and_then(interruption);
+    shown.follow(frame, model.viewer, interruption, hint, time.elapsed_secs());
 }
 
 /// Draws the notices at the top of the world, on an area that takes no input.
@@ -333,7 +372,7 @@ mod tests {
         let mut screen = MatchNotices::default();
         let mut frame = RenderSnapshot::default();
         let mut at = |frame: &RenderSnapshot, now: f32| {
-            screen.follow(frame, Some(VIEWER), None, now);
+            screen.follow(frame, Some(VIEWER), None, None, now);
             screen.lines().map(str::to_owned).collect::<Vec<_>>()
         };
         assert_eq!(at(&frame, 100.0), [""; 0]);
@@ -351,6 +390,42 @@ mod tests {
         assert_eq!(at(&frame, 802.0), [""; 0]);
         frame.players[OTHER].revealed = true;
         assert_eq!(at(&frame, 900.0), [line]);
+    }
+
+    #[test]
+    fn an_interruption_stands_above_the_rules_until_the_match_is_decided() {
+        let mut screen = MatchNotices::default();
+        let mut frame = RenderSnapshot {
+            stalemate_ticks_left: Some(1_500),
+            ..RenderSnapshot::default()
+        };
+        for (seconds, words) in [(4, "4 s"), (58, "58 s"), (120, "2 min"), (90, "1 min 30 s")] {
+            screen.follow(
+                &frame,
+                Some(VIEWER),
+                Some(Notice::Interrupted(seconds)),
+                None,
+                0.0,
+            );
+            let lines: Vec<&str> = screen.lines().collect();
+            assert_eq!(lines.len(), 2);
+            assert_eq!(
+                lines[0],
+                format!("The connection was interrupted for {words}")
+            );
+        }
+        frame.match_result = MatchResult::Victory {
+            winner: VIEWER,
+            tick: Tick(9),
+        };
+        screen.follow(
+            &frame,
+            Some(VIEWER),
+            Some(Notice::Interrupted(4)),
+            None,
+            0.0,
+        );
+        assert_eq!(screen.lines().next(), None);
     }
 
     #[test]

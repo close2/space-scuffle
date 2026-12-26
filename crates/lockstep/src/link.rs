@@ -9,6 +9,7 @@
 //!   one is known whatever order they arrive in.
 
 use crate::again::{MatchKey, Whereabouts};
+use crate::gone::Suspicion;
 use crate::identity::MatchSetup;
 use crate::message::{Goodbye, Message, Update};
 use crate::play::{Fault, Play, Violation};
@@ -34,6 +35,8 @@ pub(crate) struct Link {
     pub(crate) newest: u64,
     /// Whether the other player has left. The turns they sealed before are still run.
     pub(crate) peer_left: bool,
+    /// Whether the silent peer's game seems to be closed.
+    pub(crate) suspicion: Suspicion,
     /// Where this side's player is, once the caller says so.
     pub(crate) place: Option<Whereabouts>,
     /// Where the other player is, by their newest word.
@@ -64,6 +67,7 @@ impl Link {
             sent: 0,
             newest: 0,
             peer_left: false,
+            suspicion: Suspicion::default(),
             place: None,
             peer_place: None,
         }

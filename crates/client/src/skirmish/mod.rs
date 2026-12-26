@@ -64,7 +64,7 @@ use crate::runtime_battle::{
 use crate::{CatalogResource, LabState, ResolvedAssetsRoot};
 use content::{MapChoice, SkirmishContent};
 use match_up::{fresh_seed, replay_text, MatchUp};
-use network::view::AgreedMatch;
+use network::view::{AgreedMatch, Leaving};
 use network::NetScreens;
 
 /// The unit and upgrade rules every match of this client run is played under.
@@ -150,8 +150,8 @@ impl Choices {
 enum MenuQuestion {
     /// Giving the match up.
     Surrender,
-    /// Leaving a network match, which the other player then wins.
-    Leave,
+    /// Leaving a network match, with what becomes of it.
+    Leave(Leaving),
 }
 
 /// State of the flow around a skirmish.
@@ -232,9 +232,23 @@ impl SkirmishSetup {
     }
 
     /// Opens the menu of the running network match with the question whether to leave it.
-    fn ask_to_leave(&mut self) {
+    fn ask_to_leave(&mut self, leaving: Leaving) {
         self.menu_open = true;
-        self.asked = Some(MenuQuestion::Leave);
+        self.asked = Some(MenuQuestion::Leave(leaving));
+    }
+
+    /// Keeps the question whether to leave true to `leaving`, what becomes of the match now. If the
+    /// line is back while the player reads that nobody would win, the menu closes: the match goes
+    /// on, and a yes on its way must not give it away.
+    fn follow_leaving(&mut self, leaving: Option<Leaving>) {
+        let Some(MenuQuestion::Leave(asked)) = self.asked else {
+            return;
+        };
+        if (asked, leaving) == (Leaving::NoWinner, Some(Leaving::Loses)) {
+            self.close_menu();
+        } else {
+            self.asked = leaving.map(MenuQuestion::Leave);
+        }
     }
 
     /// Asks for a match of the current choices.

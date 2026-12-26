@@ -35,6 +35,7 @@
 mod again;
 mod door;
 mod farewell;
+mod gone;
 mod identity;
 mod link;
 mod message;
@@ -49,6 +50,7 @@ mod wire;
 pub use again::{MatchKey, Whereabouts};
 pub use door::{LastGuest, Question, MAX_PER_ADDRESS, QUESTION_SILENCE};
 pub use farewell::Farewell;
+pub use gone::GoneHint;
 pub use identity::{Identity, Label, LabelError, MatchSetup, RulesDigest, Seat, Slug};
 pub use message::{Goodbye, Refusal, MAX_DATAGRAM, PROTOCOL_VERSION};
 pub use order::{decode_command, encode_command, CommandError, MAX_ENTITIES_PER_COMMAND};

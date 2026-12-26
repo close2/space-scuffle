@@ -21,7 +21,7 @@ use client::runtime_battle::loading::MatchLoad;
 use client::runtime_battle::BattleDefinition;
 use client::skirmish::loading_screen::LoadingGeometry;
 use client::skirmish::network::draw::NetGeometry;
-use client::skirmish::network::view::{NetButton, NetView, SessionReport};
+use client::skirmish::network::view::{Leaving, NetButton, NetView, SessionReport};
 use client::skirmish::network::{NetRequest, NetScreens, Pane};
 use client::skirmish::screen::SetupGeometry;
 use client::skirmish::{SetupPhase, SkirmishSetup};
@@ -144,6 +144,7 @@ fn observe_outage(
         phase,
         wait,
         outage_left,
+        gone_hint: None,
         pause_left: Duration::from_secs(180),
         peer_pause_left: Duration::from_secs(180),
         waited: Duration::ZERO,
@@ -442,8 +443,10 @@ fn a_match_that_has_not_begun_is_left_without_a_question() {
     assert_eq!(*net(&harness).view(), NetView::Off);
 }
 
+/// Nobody wins an interrupted match, and the question says so. If the line is back before the
+/// answer, the match goes on, and a yes on its way does not give it away.
 #[test]
-fn an_interrupted_match_is_left_at_once() {
+fn leaving_an_interrupted_match_is_asked_about_and_the_line_takes_the_question_back() {
     let mut harness = boot();
     let agreed = joined(&mut harness);
     observe(&mut harness, Phase::Loading(&agreed), None);
@@ -451,9 +454,38 @@ fn an_interrupted_match_is_left_at_once() {
     harness.step(2);
     let late = Some(Wait::Peer(Duration::from_secs(5)));
     let left = Some(Duration::from_secs(595));
-    observe_outage(&mut harness, Phase::Playing(&agreed), late, left);
-    arm(&mut harness);
-    button(&mut harness, NetButton::Leave);
+    let playing = Phase::Playing(&agreed);
+    let ask = |harness: &mut Harness| {
+        observe_outage(harness, playing, late, left);
+        arm(harness);
+        button(harness, NetButton::Leave);
+        harness.step(PAST_DOUBLE_CLICK);
+        assert_eq!(setup(harness).phase(), SetupPhase::Closed);
+        assert_eq!(net(harness).leaving(), Some(Leaving::NoWinner));
+        hud(harness).menu_leave_confirm.expect("it asks")
+    };
+
+    ask(&mut harness);
+    let back = hud(&harness).menu_leave_back;
+    press(&mut harness, back);
+    harness.step(1);
+    assert!(hud(&harness).menu_leave_confirm.is_none(), "cancelled");
+    assert!(net(&harness).is_on());
+    let close = hud(&harness).menu_close;
+    press(&mut harness, close);
+    harness.step(PAST_DOUBLE_CLICK);
+
+    let yes = ask(&mut harness);
+    observe(&mut harness, playing, None);
+    assert!(!setup(&harness).menu_open, "the match goes on");
+    press(&mut harness, Some(yes));
+    harness.step(2);
+    assert_eq!(setup(&harness).phase(), SetupPhase::Closed);
+    assert!(net(&harness).is_on());
+
+    harness.step(PAST_DOUBLE_CLICK);
+    let yes = ask(&mut harness);
+    press(&mut harness, Some(yes));
     harness.step(2);
     assert_eq!(setup(&harness).phase(), SetupPhase::Open);
     assert_eq!(*net(&harness).view(), NetView::Off);
@@ -534,6 +566,7 @@ fn a_hosts_answer_takes_a_press_only_after_a_moment() {
         phase: Phase::Waiting,
         wait: None,
         outage_left: None,
+        gone_hint: None,
         pause_left: Duration::ZERO,
         peer_pause_left: Duration::ZERO,
         waited: Duration::ZERO,
