@@ -79,13 +79,19 @@ pub const fn provides(event: EventKind, binding: Binding) -> bool {
 pub struct BoundValues {
     /// Values by [`binding_index`]; index 0 is the constant 1.
     values: [f32; BINDING_COUNT],
+    /// Whether the effect's unit is drawn as a tile that hides the ground round its foot
+    /// ([`Self::on_tile`]).
+    on_tile: bool,
 }
 
 impl Default for BoundValues {
     fn default() -> Self {
         let mut values = [0.0; BINDING_COUNT];
         values[0] = 1.0;
-        Self { values }
+        Self {
+            values,
+            on_tile: false,
+        }
     }
 }
 
@@ -101,6 +107,21 @@ impl BoundValues {
         if binding != Binding::Const {
             self.values[binding_index(binding)] = value;
         }
+    }
+
+    /// Whether the effect's unit is drawn as a tile, a building in a still look: a ring laid on the
+    /// ground round its foot ([`super::catalog::Layer::rings_foot`]) would cut across the tile, so it
+    /// is not drawn.
+    #[must_use]
+    pub const fn on_tile(&self) -> bool {
+        self.on_tile
+    }
+
+    /// Builder form that sets [`Self::on_tile`].
+    #[must_use]
+    pub const fn drawn_on_tile(mut self, on_tile: bool) -> Self {
+        self.on_tile = on_tile;
+        self
     }
 
     /// Builder form of [`Self::set`].

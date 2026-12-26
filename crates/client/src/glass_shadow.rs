@@ -40,7 +40,7 @@
 
 use crate::bubble_look::{BubbleLook, BubbleStills};
 use crate::bubble_optics::{primary_light, BubbleOptics, GlassShadowOptics, OpticsLights};
-use crate::bubble_shader::{BubbleDomeMaterial, BubbleInstance, ShellUniformGpu};
+use crate::bubble_shader::{BubbleDomeMaterial, BubbleInstance, ShellUniformGpu, FLAG_MODEL};
 use crate::indicators::SHADOW_LIFT;
 use crate::render_pool::ParkedBattleBubble;
 use bevy::pbr::NotShadowCaster;
@@ -370,6 +370,11 @@ pub fn update_glass_shadows(
             &shown.shell,
             profile,
         );
+        // A 3D model casts its own shadow into the shadow maps.
+        if shown.uniform.feature_flags & FLAG_MODEL != 0 {
+            visibility.set_if_neq(Visibility::Hidden);
+            continue;
+        }
         visibility.set_if_neq(pose.visibility);
         if pose.visibility == Visibility::Hidden {
             continue;

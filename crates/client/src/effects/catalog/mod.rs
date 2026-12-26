@@ -397,6 +397,18 @@ impl Layer {
             .filter(|seconds| *seconds > 0.0 && seconds.is_finite())
             .unwrap_or(self.duration)
     }
+
+    /// Whether the layer is a ring on the ground round its unit's foot: a ground ring whose radius
+    /// ends at a share of the unit's.
+    #[must_use]
+    pub fn rings_foot(&self) -> bool {
+        let on_ground =
+            matches!(&self.block, Block::Ring { look, .. } if look.orient == Orient::Ground);
+        on_ground
+            && self
+                .radius
+                .is_some_and(|radius| radius.to.bind == schema::Binding::UnitRadius)
+    }
 }
 
 /// A ring's radius over its layer's life, resolved.

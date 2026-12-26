@@ -86,6 +86,7 @@ pub mod skirmish;
 pub mod smog;
 pub mod terrain;
 pub mod transparent_order;
+pub mod unit_models;
 pub mod vfx;
 
 pub use assets::{try_resolve_assets_dir, AssetsDirError, ResolvedAssetsRoot};
@@ -566,6 +567,7 @@ fn add_material_and_feature_plugins(app: &mut App) {
         .add_plugins(damaged_look::DamagedLookPlugin)
         .add_plugins(glass_shadow::GlassShadowPlugin)
         .add_plugins(behind_terrain::BehindTerrainPlugin)
+        .add_plugins(unit_models::UnitModelsPlugin)
         .add_plugins(CombatFxPlugin)
         .add_plugins(effects::EffectsPlugin)
         .add_plugins(MaterialPlugin::<SmogVolumeMaterial>::default())

@@ -11,7 +11,7 @@ struct SelectionRingUniform {
     radius: f32,
     is_selected: u32,
     pulse_speed: f32,
-    padding: f32,
+    on_tile: u32,                // 1 round a building drawn as a tile, client::indicators
 };
 
 @group(2) @binding(0) var<uniform> reticle: SelectionRingUniform;
@@ -50,17 +50,21 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     // 5. Inner Ambient Glow Haze
     let haze_inner = exp(-r * 3.5) * 0.22;
 
+    // The inner ring, its ticks and the haze would cut across a tile, whose own line shows the
+    // selection there; the outer ring and its brackets lie clear of it.
+    let inside = select(1.0, 0.0, reticle.on_tile == 1u);
+
     // 6. Tactical Pulse Breathing
     let pulse = 0.85 + 0.15 * sin(globals.time * reticle.pulse_speed);
 
     // Calculate perceptual alpha
-    let ring_alpha = clamp(ring_inner * 0.9 + ring_outer * 0.95 + bracket_mask * 1.0 + tick_mask * 0.9 + haze_inner * 0.35, 0.0, 0.95) * pulse;
+    let ring_alpha = clamp(inside * ring_inner * 0.9 + ring_outer * 0.95 + bracket_mask * 1.0 + inside * tick_mask * 0.9 + inside * haze_inner * 0.35, 0.0, 0.95) * pulse;
     if (ring_alpha < 0.02) {
         discard;
     }
 
     // Composite Additive HDR Glow
-    let total_intensity = (ring_inner * 1.6 + ring_outer * 2.0 + bracket_mask * 3.6 + tick_mask * 1.8 + haze_inner) * pulse;
+    let total_intensity = (inside * ring_inner * 1.6 + ring_outer * 2.0 + bracket_mask * 3.6 + inside * tick_mask * 1.8 + inside * haze_inner) * pulse;
     let final_color = reticle.team_color.rgb * total_intensity;
 
     return vec4<f32>(final_color, ring_alpha);

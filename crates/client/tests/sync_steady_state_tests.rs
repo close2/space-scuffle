@@ -86,6 +86,7 @@ use client::runtime_battle::{MapPresentation, SKIRMISH_SCENARIO};
 use client::smog::SmogVolumeMaterial;
 use client::terrain::material::TerrainMaterial;
 use client::terrain::{MesherScratch, TerrainChunks};
+use client::unit_models::material::{UnitModelMaterial, UnitRingMaterial};
 use client::vfx::{CombatFxMaterial, CombatFxMaterialPool, CombatLightEffect};
 use client::{ClientMode, CombatVisualEvent, SmogGrid3d, SwarmBubble};
 use sim_types::snapshot::BubbleRenderInstance;
@@ -282,6 +283,8 @@ watched_assets!(
     BubbleDomeMaterial,
     SelectionRingMaterial,
     GlassShadowMaterial,
+    UnitModelMaterial,
+    UnitRingMaterial,
     StandardMaterial,
     CombatFxMaterial,
     SmogVolumeMaterial,
