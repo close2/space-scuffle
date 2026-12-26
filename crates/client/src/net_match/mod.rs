@@ -36,14 +36,15 @@
 mod carrier;
 pub mod farewells;
 pub mod hidden_window;
+mod interruption;
 pub mod trial;
 
 use std::io;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use bevy::prelude::*;
 use lockstep::{
-    CallError, EndReason, LastGuest, Lockstep, MatchSetup, Phase, Question, Seat, Step,
+    CallError, EndReason, GoneHint, LastGuest, Lockstep, MatchSetup, Phase, Question, Seat, Step,
     SubmitError, Turn, UdpLink, Wait, TICK_PERIOD,
 };
 use sim_types::{PlayerCommand, PlayerSlot, TickBundle};
@@ -53,6 +54,8 @@ use crate::battle_pipeline::session::BattleSession;
 
 pub use carrier::Carrier;
 use farewells::Farewells;
+pub use interruption::Interruption;
+use interruption::Interruptions;
 
 /// Goodbyes sent at once by [`NetMatch::hang_up`], so that one lost datagram does not leave the
 /// other player waiting.
@@ -102,6 +105,7 @@ pub struct NetMatch {
     /// Why the last frame ran no further tick; `None` when it only reached its limit.
     wait: Option<Wait>,
     ran: Vec<RanTick>,
+    interruptions: Interruptions,
 }
 
 impl NetMatch {
@@ -116,6 +120,7 @@ impl NetMatch {
             battle: None,
             wait: None,
             ran: Vec::new(),
+            interruptions: Interruptions::default(),
         };
         net.note_agreement();
         net
@@ -215,6 +220,19 @@ impl NetMatch {
     #[must_use]
     pub fn outage_left(&self) -> Option<Duration> {
         self.session.outage_left()
+    }
+
+    /// What speaks for the other player's game having been closed, in which case an interrupted
+    /// match cannot go on. See [`Lockstep::gone_hint`].
+    #[must_use]
+    pub fn gone_hint(&self) -> Option<GoneHint> {
+        self.session.gone_hint()
+    }
+
+    /// The latest interruption that is over, as long as the match runs.
+    #[must_use]
+    pub const fn interruption(&self) -> Option<Interruption> {
+        self.interruptions.latest()
     }
 
     /// Ticks between giving an order and its effect, for orders given now.
@@ -329,6 +347,12 @@ impl NetMatch {
             self.check_carrier(result);
         }
         self.note_agreement();
+        self.interruptions.follow(
+            self.session.newest_heard(),
+            self.session.outage_left().is_some(),
+            SystemTime::now(),
+            elapsed,
+        );
     }
 
     /// Sends what is due.

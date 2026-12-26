@@ -5,7 +5,7 @@
 //! while the screen is open, or those of a network match ([`network`](super::network)).
 //! [`match_menu_system`] draws the small window the resource bar's `Menu` button
 //! opens: which match this is, its seed, the way back to the setup screen, and the surrender. It
-//! asks once more about a surrender and about leaving a network match, which gives it away. Both draw and record what was pressed on [`SkirmishSetup`]; the systems
+//! asks once more about a surrender and about leaving a network match, and says what becomes of it. Both draw and record what was pressed on [`SkirmishSetup`]; the systems
 //! of [`skirmish`](super) act on it. Only a confirmed surrender goes straight to the session's
 //! command queue.
 //!
@@ -32,7 +32,7 @@ use super::map_pictures::MapPictures;
 use super::network::draw::{
     draw_guest_fields, draw_host_fields, draw_panes, draw_sign, NetGeometry,
 };
-use super::network::view::{find_map, NetButton, NetView, Sign};
+use super::network::view::{find_map, Leaving, NetButton, NetView, Sign};
 use super::network::{NetScreens, Pane};
 use super::{MenuQuestion, SetupPhase, SkirmishSetup};
 use crate::battle_hud::forms::{self, Forms, ScreenDress};
@@ -740,11 +740,14 @@ pub(super) fn match_menu_system(
         let world = session.world();
         world.is_some_and(|world| session.commands.can_surrender(world, viewer))
     });
-    let leaving_loses = net.leaving_loses();
-    setup.asked = setup.asked.filter(|asked| match asked {
-        MenuQuestion::Surrender => surrendering.is_some(),
-        MenuQuestion::Leave => leaving_loses,
-    });
+    if setup.asked == Some(MenuQuestion::Surrender) && surrendering.is_none() {
+        setup.asked = None;
+    }
+    let leaving = net.leaving();
+    setup.follow_leaving(leaving);
+    if !setup.menu_open {
+        return;
+    }
     let mut confirmed = false;
     let (forms, room) = (dress.forms(), ctx.available_rect());
     let window = egui::Window::new("match_menu")
@@ -769,13 +772,13 @@ pub(super) fn match_menu_system(
                             confirmed =
                                 draw_surrender_question(ui, &forms, &mut setup, &mut geometry);
                         }
-                        Some(MenuQuestion::Leave) => {
-                            draw_leave_question(ui, &forms, &mut setup, &mut geometry);
+                        Some(MenuQuestion::Leave(leaving)) => {
+                            draw_leave_question(ui, &forms, leaving, &mut setup, &mut geometry);
                         }
                         None => {
                             let offers = MenuOffers {
                                 surrender: surrendering.is_some(),
-                                leaving_loses,
+                                leaving,
                             };
                             draw_menu_buttons(ui, &forms, offers, &mut setup, &mut geometry);
                         }
@@ -823,8 +826,8 @@ pub(super) fn match_menu_system(
 struct MenuOffers {
     /// Whether the player can surrender.
     surrender: bool,
-    /// Whether leaving gives the match away, so that it is asked about.
-    leaving_loses: bool,
+    /// What becomes of a match that is asked about before it is left.
+    leaving: Option<Leaving>,
 }
 
 /// One button of the match menu.
@@ -850,10 +853,9 @@ fn draw_menu_buttons(
     let (leave, place) = menu_button(ui, forms, "Leave for match setup", Weight::Plain);
     geometry.menu_setup = place;
     if leave.clicked() {
-        if offers.leaving_loses {
-            setup.asked = Some(MenuQuestion::Leave);
-        } else {
-            setup.request_open();
+        match offers.leaving {
+            Some(leaving) => setup.ask_to_leave(leaving),
+            None => setup.request_open(),
         }
     }
     if offers.surrender {
@@ -928,6 +930,7 @@ fn draw_question(ui: &mut egui::Ui, forms: &Forms<'_>, question: &str) {
 fn draw_leave_question(
     ui: &mut egui::Ui,
     forms: &Forms<'_>,
+    leaving: Leaving,
     setup: &mut SkirmishSetup,
     geometry: &mut HudGeometry,
 ) {
@@ -936,7 +939,7 @@ fn draw_leave_question(
     if back.clicked() {
         setup.asked = None;
     }
-    draw_question(ui, forms, "Leave this match? You will lose it.");
+    draw_question(ui, forms, leaving.question());
     let (confirm, place) = menu_button(ui, forms, "Yes, leave", Weight::Plain);
     geometry.menu_leave_confirm = place;
     let again = ui.input(|input| {

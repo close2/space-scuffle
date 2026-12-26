@@ -15,6 +15,8 @@
 //!   writes to one address only. It changes when a datagram from another one proves to be the
 //!   peer's ([`Lockstep::receive_from_elsewhere`]). No other sender is believed, and none is
 //!   answered but a guest that asks for a match ([`Lockstep::answer_elsewhere`]).
+//! - While a match with a peer in the same home network is interrupted, a [`Knock`] finds out
+//!   whether anything listens at the peer's port. What it hears changes no session's course.
 //! - A datagram of an earlier session goes to its farewell and never reaches the current one. The
 //!   session's tag tells them apart, not the address.
 //! - No call blocks, and each reads a bounded number of datagrams.
@@ -42,6 +44,82 @@ pub struct UdpLink {
     peer: Option<SocketAddr>,
     /// What earlier sessions still say, and where their peers were last heard.
     farewells: Vec<(SocketAddr, Farewell)>,
+    /// Asks the silent peer's computer about its port.
+    knock: Option<Knock>,
+}
+
+/// Time between two knocks. A computer answers only about one datagram a second that finds a port
+/// closed, and the updates of the session arrive there too. So many knocks have a good chance to
+/// be the one that is answered.
+const KNOCK_AGAIN: Duration = Duration::from_millis(20);
+
+/// Knocks at the port of a peer that has fallen silent.
+///
+/// A computer without a program at the port usually says so (ICMP "port unreachable"), and the
+/// system tells a socket that is connected to that one address. The session's own socket is not
+/// connected, because the peer may move. Only a home network is asked: elsewhere a router stands
+/// between the two and says the same of a port it does not forward.
+#[derive(Debug)]
+struct Knock {
+    socket: UdpSocket,
+    peer: SocketAddr,
+    since: Duration,
+}
+
+impl Knock {
+    fn new(peer: SocketAddr) -> io::Result<Self> {
+        let socket = UdpSocket::bind((unspecified_for(peer), 0))?;
+        socket.set_nonblocking(true)?;
+        socket.connect(peer)?;
+        Ok(Self {
+            socket,
+            peer,
+            since: KNOCK_AGAIN,
+        })
+    }
+
+    /// Lets `elapsed` time pass and returns whether the computer has said that the port is closed.
+    fn is_refused(&mut self, elapsed: Duration) -> bool {
+        let refused = |result: io::Result<usize>| {
+            result.is_err_and(|error| {
+                matches!(
+                    error.kind(),
+                    ErrorKind::ConnectionRefused | ErrorKind::ConnectionReset
+                )
+            })
+        };
+        let mut closed = refused(self.socket.recv(&mut [0; 1]));
+        self.since += elapsed;
+        if self.since >= KNOCK_AGAIN {
+            self.since = Duration::ZERO;
+            // The system reports a refusal once, to whichever call comes next.
+            closed |= refused(self.socket.send(&[0]));
+        }
+        closed
+    }
+}
+
+/// Whether `address` is in this computer or its home network.
+fn is_near(address: IpAddr) -> bool {
+    match address {
+        IpAddr::V4(address) => {
+            address.is_loopback() || address.is_private() || address.is_link_local()
+        }
+        IpAddr::V6(address) => {
+            address.is_loopback() || address.is_unique_local() || address.is_unicast_link_local()
+        }
+    }
+}
+
+/// The address a socket that speaks to `peer` is opened on. One that speaks within this machine
+/// opens nothing to the network.
+const fn unspecified_for(peer: SocketAddr) -> IpAddr {
+    match (peer.is_ipv4(), peer.ip().is_loopback()) {
+        (true, true) => IpAddr::V4(Ipv4Addr::LOCALHOST),
+        (true, false) => IpAddr::V4(Ipv4Addr::UNSPECIFIED),
+        (false, true) => IpAddr::V6(Ipv6Addr::LOCALHOST),
+        (false, false) => IpAddr::V6(Ipv6Addr::UNSPECIFIED),
+    }
 }
 
 impl UdpLink {
@@ -63,14 +141,7 @@ impl UdpLink {
             .to_socket_addrs()?
             .min_by_key(SocketAddr::is_ipv6)
             .ok_or_else(|| io::Error::new(ErrorKind::NotFound, "the address names no host"))?;
-        // A match within one machine opens nothing to the network.
-        let own: IpAddr = match (peer.is_ipv4(), peer.ip().is_loopback()) {
-            (true, true) => Ipv4Addr::LOCALHOST.into(),
-            (true, false) => Ipv4Addr::UNSPECIFIED.into(),
-            (false, true) => Ipv6Addr::LOCALHOST.into(),
-            (false, false) => Ipv6Addr::UNSPECIFIED.into(),
-        };
-        Self::open(UdpSocket::bind((own, 0))?, Some(peer))
+        Self::open(UdpSocket::bind((unspecified_for(peer), 0))?, Some(peer))
     }
 
     fn open(socket: UdpSocket, peer: Option<SocketAddr>) -> io::Result<Self> {
@@ -79,6 +150,7 @@ impl UdpLink {
             socket,
             peer,
             farewells: Vec::new(),
+            knock: None,
         })
     }
 
@@ -121,8 +193,31 @@ impl UdpLink {
             }
         }
         session.advance(elapsed);
+        self.knock(session, elapsed);
         self.tend_farewells(elapsed);
         Ok(())
+    }
+
+    /// Tells `session`, while its match is interrupted, if the peer's port is closed. A failure
+    /// here is none of the session's.
+    fn knock(&mut self, session: &mut Lockstep, elapsed: Duration) {
+        let silent = self
+            .peer
+            .filter(|peer| session.outage_left().is_some() && is_near(peer.ip()));
+        let Some(peer) = silent else {
+            self.knock = None;
+            return;
+        };
+        if self.knock.as_ref().is_none_or(|knock| knock.peer != peer) {
+            self.knock = Knock::new(peer).ok();
+        }
+        if self
+            .knock
+            .as_mut()
+            .is_some_and(|knock| knock.is_refused(elapsed))
+        {
+            session.note_closed_port();
+        }
     }
 
     /// Reads up to the next datagram that is not an earlier session's. `reads` counts what this

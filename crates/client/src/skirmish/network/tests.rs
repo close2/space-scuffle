@@ -4,15 +4,15 @@
 use std::time::Duration;
 
 use lockstep::{
-    Desync, EndReason, Label, LastGuest, MatchSetup, Phase, Question, Refusal, RulesDigest, Seat,
-    Slug, Violation, Wait,
+    Desync, EndReason, GoneHint, Label, LastGuest, MatchSetup, Phase, Question, Refusal,
+    RulesDigest, Seat, Slug, Violation, Wait,
 };
 use sim_types::{PlayerSlot, Tick};
 
 use super::addresses::HostAddress;
 use super::entry::JoinAddress;
 use super::view::{
-    end_words, hosting_sign, shown_name, NetButton, NetView, SessionReport, QUIET_NOTICE,
+    end_words, hosting_sign, shown_name, Leaving, NetButton, NetView, SessionReport, QUIET_NOTICE,
     SAME_VERSION_NOTE,
 };
 use super::{NetRequest, NetScreens};
@@ -71,6 +71,7 @@ const fn report(phase: Phase<'_>, wait: Option<Wait>) -> SessionReport<'_> {
         phase,
         wait,
         outage_left: None,
+        gone_hint: None,
         pause_left: Duration::from_secs(100),
         peer_pause_left: Duration::from_millis(60_500),
         waited: Duration::ZERO,
@@ -423,12 +424,12 @@ fn an_interrupted_match_says_how_long_it_waits_and_is_left_without_a_loss() -> T
     };
     for (wait, title) in [(late, "Waiting for Ben"), (paused, "Paused")] {
         let mut net = playing(Some(wait))?;
-        assert!(net.leaving_loses(), "{wait:?}");
+        assert_eq!(net.leaving(), Some(Leaving::Loses), "{wait:?}");
         net.observe(&SessionReport {
             outage_left: Some(Duration::from_millis(594_100)),
             ..report(Phase::Playing(&agreed), Some(wait))
         });
-        assert!(!net.leaving_loses(), "{wait:?}");
+        assert_eq!(net.leaving(), Some(Leaving::NoWinner), "{wait:?}");
         let sign = net.match_sign().ok_or("a sign")?;
         assert_eq!(sign.title, title);
         assert_eq!(sign.buttons, [NetButton::Leave]);
@@ -436,10 +437,35 @@ fn an_interrupted_match_says_how_long_it_waits_and_is_left_without_a_loss() -> T
         for part in [
             "Ben is interrupted",
             "goes on by itself",
+            "If their game still runs",
+            "If their game was closed",
             "9:55",
             "no winner",
         ] {
             assert!(text.contains(part), "{part} in {text}");
+        }
+        for (hint, part) in [
+            (GoneHint::PortClosed, "Ben's computer answers"),
+            (GoneHint::AsksAgain, "Ben asks for a new match"),
+            (GoneHint::Forgotten, "does not know this match any more"),
+        ] {
+            net.observe(&SessionReport {
+                outage_left: Some(Duration::from_secs(500)),
+                gone_hint: Some(hint),
+                ..report(Phase::Playing(&agreed), Some(wait))
+            });
+            let sign = net.match_sign().ok_or("a sign")?;
+            assert_eq!(sign.title, title, "a hint proves nothing");
+            let text = sign.lines.join("\n");
+            for part in [
+                part,
+                "cannot come back",
+                "Should their game",
+                "8:20",
+                "no winner",
+            ] {
+                assert!(text.contains(part), "{part} in {text}");
+            }
         }
     }
     Ok(())

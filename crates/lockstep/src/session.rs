@@ -25,11 +25,14 @@
 //! - Once a match has begun, a silent peer does not end it before [`OUTAGE_LIMIT`]. Nothing is
 //!   lost meanwhile: both sides keep their worlds and repeat what is unconfirmed, so the match
 //!   goes on with the first datagrams that arrive again.
+//! - What speaks for the silent peer's game having been closed is told ([`Lockstep::gone_hint`])
+//!   and ends nothing, since anybody could send it.
 //! - The peer may move to another address. Only an update with this session's tag that is newer
 //!   than every one before shows where it is ([`Lockstep::receive_from_elsewhere`]).
 
 use crate::door::{pass_of, Answer, Asking, Door, LastGuest, Question};
 use crate::farewell::{Farewell, Reception};
+use crate::gone::{GoneHint, Suspicion};
 use crate::identity::{Identity, Label, MatchSetup, RulesDigest, Seat, Slug};
 use crate::link::Link;
 use crate::message::{
@@ -335,6 +338,34 @@ impl Lockstep {
         (outage >= OUTAGE_NOTICE).then(|| OUTAGE_LIMIT.saturating_sub(outage))
     }
 
+    /// What speaks for the other player's game having been closed, in which case the interrupted
+    /// match cannot go on. `None` while it is not interrupted or nothing is known.
+    #[must_use]
+    pub fn gone_hint(&self) -> Option<GoneHint> {
+        self.outage_left()?;
+        match &self.stage {
+            Stage::Linked(link) => link.suspicion.hint(),
+            Stage::Open | Stage::Ended { .. } => None,
+        }
+    }
+
+    /// Takes note that the peer's computer says that no program listens at its port.
+    pub(crate) fn note_closed_port(&mut self) {
+        if let Stage::Linked(link) = &mut self.stage {
+            link.suspicion.note(GoneHint::PortClosed);
+        }
+    }
+
+    /// Number of the newest update of the peer, which grows while the peer is heard. `None`
+    /// unless a match runs and has come past its first tick.
+    #[must_use]
+    pub fn newest_heard(&self) -> Option<u64> {
+        match &self.stage {
+            Stage::Linked(link) if link.play.tick() > 0 => Some(link.newest),
+            _ => None,
+        }
+    }
+
     /// Datagrams dropped as damaged, foreign or too many.
     #[must_use]
     pub const fn dropped(&self) -> u64 {
@@ -578,14 +609,7 @@ impl Lockstep {
         match &mut self.stage {
             Stage::Open => {
                 if let Role::Guest(guest, asking) = &self.role {
-                    let hello = Message::Hello {
-                        token: self.token,
-                        pass: asking.pass,
-                        identity: guest.identity.clone(),
-                        name: guest.name.clone(),
-                        loadout: guest.loadout.clone(),
-                    };
-                    self.outbox.push_back(hello.encode(OPEN_KEY));
+                    self.outbox.push_back(hello(self.token, asking.pass, guest));
                 }
             }
             Stage::Linked(link) if !link.answered => {
@@ -595,7 +619,16 @@ impl Lockstep {
                 };
                 self.outbox.push_back(offer.encode(link.peer_token));
             }
-            Stage::Linked(link) => link.write_updates(None, &mut self.outbox),
+            Stage::Linked(link) => {
+                link.write_updates(None, &mut self.outbox);
+                // A host that was started again answers a hello. Without a pass it is not yet a
+                // question to that host's player, and the host of this match knows its token.
+                if let Role::Guest(guest, _) = &self.role {
+                    if link.play.tick() > 0 && link.suspicion.asks(self.silence) {
+                        self.outbox.push_back(hello(self.token, 0, guest));
+                    }
+                }
+            }
             Stage::Ended { .. } => {}
         }
     }
@@ -632,17 +665,26 @@ impl Lockstep {
 
     /// The answer to a datagram that [`Self::receive_from_elsewhere`] knows nothing about: a guest
     /// who asks for a match while this host has one, running or over, hears that it is
-    /// [`Phase::Busy`]. The answer is shorter than any question, and changes nothing here.
+    /// [`Phase::Busy`]. The answer is shorter than any question. If the guest has the name of the
+    /// one in the match, that is a [`GoneHint`]; nothing else changes here.
     #[must_use]
-    pub fn answer_elsewhere(&self, datagram: &[u8]) -> Option<Vec<u8>> {
-        let (Stage::Linked(_) | Stage::Ended { .. }, Role::Host(..)) = (&self.stage, &self.role)
-        else {
+    pub fn answer_elsewhere(&mut self, datagram: &[u8]) -> Option<Vec<u8>> {
+        if !matches!(self.role, Role::Host(..)) || matches!(self.stage, Stage::Open) {
+            return None;
+        }
+        let Ok(Message::Hello { token, name, .. }) = Message::decode(datagram, OPEN_KEY) else {
             return None;
         };
-        match Message::decode(datagram, OPEN_KEY) {
-            Ok(Message::Hello { token, .. }) => Some(Message::Busy.encode(token)),
-            _ => None,
+        if let Stage::Linked(link) = &mut self.stage {
+            if token == link.peer_token {
+                // The guest of this match, at a new address. Its updates show where it is.
+                return None;
+            }
+            if name == link.setup.guest.name {
+                link.suspicion.note(GoneHint::AsksAgain);
+            }
         }
+        Some(Message::Busy.encode(token))
     }
 
     /// Takes one datagram from the network that came from the peer, or from anyone while there is
@@ -773,7 +815,14 @@ impl Lockstep {
             Ok(Message::Update(update)) => update,
             // The host repeats an offer until it is answered, and the offer may overtake what the
             // host answered to earlier hellos.
-            Ok(Message::Offer { .. } | Message::Asked(_) | Message::Pass(_)) => return true,
+            Ok(Message::Offer { .. } | Message::Asked(_)) => return true,
+            // Or the answer to a hello of an interrupted match, which its host would not give.
+            Ok(Message::Pass(_) | Message::Busy) => {
+                if let Stage::Linked(link) = &mut self.stage {
+                    link.suspicion.note(GoneHint::Forgotten);
+                }
+                return true;
+            }
             Ok(_) => return false,
             Err(_) => return self.receive_late_question(datagram),
         };
@@ -785,6 +834,7 @@ impl Lockstep {
             return false;
         };
         self.silence = Duration::ZERO;
+        link.suspicion = Suspicion::default();
         link.answered = true;
         match link.take(&update) {
             Ok(()) => {}
@@ -809,12 +859,20 @@ impl Lockstep {
     }
 
     /// What the guest said before the offer reached it: a repeat of its hello, or that it has gone.
+    /// Another program at its address that asks for a match is answered as from elsewhere.
     fn receive_late_question(&mut self, datagram: &[u8]) -> bool {
         let Stage::Linked(link) = &self.stage else {
             return false;
         };
         match Message::decode(datagram, OPEN_KEY) {
-            Ok(Message::Hello { token, .. }) => token == link.peer_token,
+            Ok(Message::Hello { token, .. }) if token == link.peer_token => true,
+            Ok(Message::Hello { .. }) => {
+                let answer = self.answer_elsewhere(datagram);
+                let is_answered = answer.is_some();
+                self.outbox
+                    .extend(answer.filter(|_| self.outbox.len() < MAX_REPLIES));
+                is_answered
+            }
             Ok(Message::Withdraw { token, unplayable })
                 if token == link.peer_token && !link.answered =>
             {
@@ -829,6 +887,18 @@ impl Lockstep {
             _ => false,
         }
     }
+}
+
+/// The hello of `guest`, whose session has `token` and was given `pass`, or 0.
+fn hello(token: u64, pass: u64, guest: &GuestConfig) -> Vec<u8> {
+    let hello = Message::Hello {
+        token,
+        pass,
+        identity: guest.identity.clone(),
+        name: guest.name.clone(),
+        loadout: guest.loadout.clone(),
+    };
+    hello.encode(OPEN_KEY)
 }
 
 /// Why `host` cannot play with a guest that brings `identity` and `loadout`, if it cannot.

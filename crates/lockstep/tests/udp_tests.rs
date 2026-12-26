@@ -7,7 +7,7 @@
 #[path = "support/network.rs"]
 mod network;
 
-use lockstep::{EndReason, Lockstep, Phase, UdpLink, MAX_DATAGRAM, PROTOCOL_VERSION};
+use lockstep::{EndReason, GoneHint, Lockstep, Phase, UdpLink, MAX_DATAGRAM, PROTOCOL_VERSION};
 use network::{guest_config, host_config, offered, play_due, welcome, TestResult};
 use std::net::{SocketAddr, UdpSocket};
 use std::time::Duration;
@@ -117,6 +117,49 @@ fn a_host_that_hosts_again_on_its_port_still_says_goodbye_to_the_last_guest() ->
     }
     assert_eq!(host.phase(), Phase::Ended(&EndReason::PeerLeft));
     assert!(!new_link.has_farewells());
+    Ok(())
+}
+
+/// A killed program says no goodbye, but its computer says that its port is closed. One that only
+/// stands still keeps its port.
+#[test]
+fn a_program_that_is_gone_is_told_from_one_that_stands_still() -> TestResult {
+    for gone in 0..2 {
+        let host_link = UdpLink::host("127.0.0.1:0")?;
+        let address = host_link.local_address()?;
+        let mut links = [Some(host_link), Some(UdpLink::join(address)?)];
+        let mut sides = [
+            Lockstep::host(host_config(["a", "b"], 5)?, 1_111)?,
+            Lockstep::join(guest_config("b")?, 2_222),
+        ];
+        let run = |links: &mut [Option<UdpLink>; 2], sides: &mut [Lockstep; 2]| -> TestResult {
+            for _ in 0..500 {
+                for (link, session) in links.iter_mut().zip(sides.iter_mut()) {
+                    let Some(link) = link else {
+                        continue;
+                    };
+                    link.receive(session, FRAME)?;
+                    welcome(session);
+                    if offered(session).is_some() {
+                        session.begin(0)?;
+                    }
+                    play_due(session, |_, turn| Ok(u64::from(turn.bundle.tick.0)))?;
+                    link.send(session)?;
+                }
+            }
+            Ok(())
+        };
+        run(&mut links, &mut sides)?;
+        let left = 1 - gone;
+        let still = links[gone].take();
+        run(&mut links, &mut sides)?;
+        assert!(sides[left].outage_left().is_some());
+        assert_eq!(sides[left].gone_hint(), None, "its port is open");
+        drop(still);
+        run(&mut links, &mut sides)?;
+        assert!(sides[left].outage_left().is_some(), "it ends nothing");
+        assert_eq!(sides[left].gone_hint(), Some(GoneHint::PortClosed));
+    }
     Ok(())
 }
 

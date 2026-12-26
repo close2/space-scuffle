@@ -782,6 +782,42 @@ fn a_host_that_leaves_an_interrupted_match_hosts_again_on_its_port_at_once() {
     assert!(!waits(&ada) && !waits(&ben), "everybody knows");
 }
 
+/// A killed game says no goodbye and cannot come back. Its player starts it again and asks, which
+/// the host reads over the match that waits for the old one.
+#[test]
+fn a_guest_that_was_killed_and_asks_again_is_named_and_played_with_after_a_leave() {
+    let (mut ada, _killed) = playing();
+    let place = address(&ada).unwrap();
+    let said = |client: &Harness, part: &str| {
+        let sign = net(client).match_sign();
+        sign.is_some_and(|sign| sign.lines.iter().any(|line| line.contains(part)))
+    };
+    until(&mut [&mut ada], "an interruption", |all| {
+        said(all[0], "If their game was closed")
+    });
+    let mut ben = boot(&assets());
+    ask(&mut ben, Pane::Join, "Ben", &place.to_string());
+    until(&mut [&mut ada, &mut ben], "the news", |all| {
+        said(all[0], "Ben asks for a new match")
+            && all[0].app.world().resource::<NetGeometry>().ready
+    });
+    assert!(!net(&ada).is_over(), "a stranger could say the same");
+
+    press(&mut ada, NetButton::Leave);
+    ada.step(10);
+    assert!(session(&ada).is_some(), "it only asked");
+    ada.app.world_mut().resource_mut::<NetTrial>().host_address = Some(place);
+    click(&mut ada, |hud| hud.menu_leave_confirm);
+    ada.step(2);
+    assert!(session(&ada).is_none());
+    assert_eq!(host(&mut ada), place);
+    until(&mut [&mut ada, &mut ben], "a question", |all| {
+        net(all[0]).question().is_some()
+    });
+    answer(&mut ada, NetButton::Accept);
+    play(&mut [&mut ada, &mut ben], 20, usize::MAX);
+}
+
 #[test]
 fn a_host_that_stops_waiting_is_gone_and_a_port_in_use_is_named() {
     let mut ada = boot(&assets());

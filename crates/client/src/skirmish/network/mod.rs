@@ -44,7 +44,7 @@ use crate::runtime_battle::loading::MatchLoad;
 use addresses::host_addresses;
 use entry::{Entry, EntryError, HostRequest, JoinAddress, JoinRequest};
 use names::{Named, Players};
-use view::{AgreedMatch, Guest, NetView, Role, SessionReport, Sign, Stand};
+use view::{AgreedMatch, Guest, Leaving, NetView, Role, SessionReport, Sign, Stand};
 
 /// Whom the setup screen prepares a match against.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -310,15 +310,16 @@ impl NetScreens {
         matches!(self.view, NetView::Playing(_)) && !self.pause_left.is_zero()
     }
 
-    /// Whether leaving now gives the match away: it has begun on both sides, is not over and is
-    /// not interrupted.
+    /// What becomes of the match if the player leaves now, which is asked about first. `None`
+    /// unless it has begun on both sides and is not over.
     #[must_use]
-    pub const fn leaving_loses(&self) -> bool {
-        matches!(
-            self.view,
-            NetView::Playing(stand)
-                if !matches!(stand, Stand::PeerLoads) && stand.outage_left().is_none()
-        )
+    pub const fn leaving(&self) -> Option<Leaving> {
+        match self.view {
+            NetView::Playing(Stand::PeerLoads) => None,
+            NetView::Playing(stand) if stand.outage().is_some() => Some(Leaving::NoWinner),
+            NetView::Playing(_) => Some(Leaving::Loses),
+            _ => None,
+        }
     }
 
     /// Takes in what the session says on this frame. Allocates nothing while a match runs.

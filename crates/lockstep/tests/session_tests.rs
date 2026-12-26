@@ -8,8 +8,8 @@
 mod network;
 
 use lockstep::{
-    CallError, EndReason, GuestConfig, LastGuest, Lockstep, Phase, Refusal, RulesDigest, Step,
-    SubmitError, Turn, Wait, LOADING_LIMIT, LOADING_SILENCE, MAX_COMMANDS_PER_TURN,
+    CallError, EndReason, GoneHint, GuestConfig, LastGuest, Lockstep, Phase, Refusal, RulesDigest,
+    Step, SubmitError, Turn, Wait, LOADING_LIMIT, LOADING_SILENCE, MAX_COMMANDS_PER_TURN,
     MAX_COMMANDS_PER_WINDOW, MIN_DELAY, OUTAGE_LIMIT, PAUSE_ALLOWANCE, PROTOCOL_VERSION,
 };
 use network::{
@@ -243,8 +243,99 @@ fn a_stranger_cannot_take_the_peers_place() -> TestResult {
     }
     assert_eq!(pair.sides[0].dropped(), attempts.len() as u64);
     assert_eq!(pair.sides[0].outage_left(), left, "it is no sign of life");
+    // Eve is answered like anybody, and says nothing about Ben.
+    let hello = attempts.last().ok_or("a hello")?;
+    assert!(pair.sides[0].answer_elsewhere(hello).is_some());
+    assert_eq!(pair.sides[0].gone_hint(), None);
+    // As Ben she changes what the host reads, and nothing else.
+    let hello = Lockstep::join(guest_config("b")?, 3).outgoing();
+    let answer = pair.sides[0].answer_elsewhere(&hello.ok_or("a hello")?);
+    assert!(answer.is_some());
+    assert_eq!(pair.sides[0].gone_hint(), Some(GoneHint::AsksAgain));
+    assert_eq!(pair.sides[0].outage_left(), left);
     pair.network.weather.cut = false;
     assert_goes_on(&mut pair, &mut ledgers)
+}
+
+/// A killed game says no goodbye. The new one knows nothing of the match, and asks from the old
+/// address, whose port it may get again, or from another one.
+#[test]
+fn a_guest_that_was_killed_and_asks_again_is_told_from_one_that_is_cut_off() -> TestResult {
+    for address in [1, 7] {
+        let mut pair = pair(Weather::ROUGH)?;
+        let mut ledgers = <[Ledger; 2]>::default();
+        play(&mut pair, &mut ledgers, 5 * SECOND)?;
+        pair.asleep[1] = true;
+        play(&mut pair, &mut ledgers, 8 * SECOND)?;
+        assert!(pair.sides[0].outage_left().is_some());
+        assert_eq!(pair.sides[0].gone_hint(), None, "it may only be cut off");
+
+        pair.sides[1] = Lockstep::join(guest_config("b")?, 4_444);
+        pair.asleep[1] = false;
+        pair.address[1] = address;
+        play(&mut pair, &mut ledgers, 2 * SECOND)?;
+        assert_eq!(pair.sides[0].gone_hint(), Some(GoneHint::AsksAgain));
+        assert!(pair.sides[0].outage_left().is_some(), "a hint ends nothing");
+        assert_eq!(pair.sides[1].phase(), Phase::Busy, "from {address}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_host_that_was_killed_and_hosts_again_is_told_from_one_that_is_cut_off() -> TestResult {
+    let mut pair = pair(Weather::ROUGH)?;
+    let mut ledgers = <[Ledger; 2]>::default();
+    play(&mut pair, &mut ledgers, 5 * SECOND)?;
+    pair.asleep[0] = true;
+    play(&mut pair, &mut ledgers, 8 * SECOND)?;
+    assert_eq!(pair.sides[1].gone_hint(), None);
+
+    pair.sides[0] = Lockstep::host(host_config(["a", "b"], 6)?, 3_333)?;
+    pair.asleep[0] = false;
+    pair.welcoming = false;
+    play(&mut pair, &mut ledgers, 5 * SECOND)?;
+    assert_eq!(pair.sides[1].gone_hint(), Some(GoneHint::Forgotten));
+    assert!(pair.sides[1].outage_left().is_some(), "a hint ends nothing");
+    assert_eq!(pair.sides[0].question(), None, "nobody asked its player");
+    assert_eq!(pair.sides[0].last_guest(), None);
+    Ok(())
+}
+
+/// Only one way of the line fails, so that the guest's questions reach the host of the match.
+#[test]
+fn a_host_that_still_plays_gives_no_hint_and_the_peers_return_takes_one_back() -> TestResult {
+    let mut pair = pair(Weather::CLEAR)?;
+    let mut ledgers = <[Ledger; 2]>::default();
+    play(&mut pair, &mut ledgers, 5 * SECOND)?;
+    pair.address[1] = 7;
+    let (host, there) = (pair.address[0], 9);
+    pair.peer[1] = there;
+    // The guest's datagrams arrive as from a new address; the host's go astray.
+    for _ in 0..1_000 {
+        play(&mut pair, &mut ledgers, Duration::from_millis(5))?;
+        for (_, datagram) in pair.network.arrivals(pair.now, there) {
+            assert_eq!(pair.sides[0].answer_elsewhere(&datagram), None);
+            pair.sides[0].receive_from_elsewhere(&datagram);
+        }
+    }
+    assert!(pair.sides[1].outage_left().is_some());
+    assert_eq!(pair.sides.each_ref().map(Lockstep::gone_hint), [None; 2]);
+
+    let hello = Lockstep::join(guest_config("b")?, 3).outgoing();
+    pair.network.weather.cut = true;
+    play(&mut pair, &mut ledgers, 5 * SECOND)?;
+    assert!(pair.sides[0]
+        .answer_elsewhere(&hello.ok_or("a hello")?)
+        .is_some());
+    assert_eq!(pair.sides[0].gone_hint(), Some(GoneHint::AsksAgain));
+    pair.network.weather.cut = false;
+    pair.peer = [7, host];
+    assert_goes_on(&mut pair, &mut ledgers)?;
+    pair.network.weather.cut = true;
+    play(&mut pair, &mut ledgers, 5 * SECOND)?;
+    assert!(pair.sides[0].outage_left().is_some());
+    assert_eq!(pair.sides[0].gone_hint(), None, "of the outage before");
+    Ok(())
 }
 
 #[test]

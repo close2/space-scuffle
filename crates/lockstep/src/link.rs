@@ -8,6 +8,7 @@
 //! - Updates are numbered from 1 on without a gap, over the end of the session too, so the newest
 //!   one is known whatever order they arrive in.
 
+use crate::gone::Suspicion;
 use crate::identity::MatchSetup;
 use crate::message::{Goodbye, Message, Update};
 use crate::play::{Fault, Play, Violation};
@@ -31,6 +32,8 @@ pub(crate) struct Link {
     pub(crate) newest: u64,
     /// Whether the other player has left. The turns they sealed before are still run.
     pub(crate) peer_left: bool,
+    /// Whether the silent peer's game seems to be closed.
+    pub(crate) suspicion: Suspicion,
 }
 
 impl Link {
@@ -50,6 +53,7 @@ impl Link {
             sent: 0,
             newest: 0,
             peer_left: false,
+            suspicion: Suspicion::default(),
         }
     }
 
