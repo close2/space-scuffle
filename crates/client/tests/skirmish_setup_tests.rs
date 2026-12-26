@@ -946,7 +946,7 @@ fn the_setup_screen_fits_a_small_window_and_folds_its_controls_away() {
         if pictured(&harness) {
             break;
         }
-        std::thread::sleep(std::time::Duration::from_millis(5));
+        std::thread::sleep(Duration::from_millis(5));
         harness.step(1);
     }
     assert!(pictured(&harness), "every faction has its picture");
@@ -1193,7 +1193,7 @@ fn an_atlas_found_damaged_in_play_leaves_the_way_back_open() {
     let begun = std::time::Instant::now();
     while hud(&harness).failure_setup.is_none() {
         assert!(begun.elapsed().as_secs() < 180, "the damage must be found");
-        std::thread::sleep(std::time::Duration::from_millis(1));
+        std::thread::sleep(Duration::from_millis(1));
         harness.app.update();
     }
     assert!(session(&harness).world().is_some(), "the match had begun");
