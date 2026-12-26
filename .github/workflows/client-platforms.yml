@@ -32,8 +32,10 @@ jobs:
         include:
           - name: Windows x86_64
             os: windows-latest
+            battle_frames: 260
           - name: macOS ARM64
             os: macos-15
+            battle_frames: 900
     defaults:
       run:
         shell: bash
@@ -70,8 +72,9 @@ jobs:
 
       # The runners have no real GPU: Windows draws with its software adapter (WARP), macOS with a
       # paravirtual Metal device. A run with `--max-frames` hides its window unless told to show it, and
-      # Windows sends a hidden window no redraw, so the run would never end. The battle is there for the
-      # shots, hits and deaths, whose shaders no other run compiles.
+      # Windows sends a hidden window no redraw, so the run would never end. The battle runs until
+      # its fight before the camera is over (about tick 1200), so shots, hits and deaths are drawn too. A frame
+      # is at most five ticks; the faster macOS runner needs more frames for as many.
       - name: Start the client, take a frame, leave
         if: ${{ !cancelled() }}
         timeout-minutes: 30
@@ -81,10 +84,13 @@ jobs:
           SPACE_SCUFFLE_SHOW_WINDOW: 1
         run: |
           failed=0
-          for run in play:30 skirmish:30 battle:90; do
-            mode=${run%:*}
-            echo "== --$mode"
-            ./target/release/client "--$mode" --max-frames "${run#*:}" --screenshot-out "frame-$mode.png" || failed=1
-            python3 tools/ci/frame_summary.py "frame-$mode.png" || failed=1
-          done
+          try() {
+            echo "== $*"
+            rm -f frame.png
+            ./target/release/client "$@" --screenshot-out frame.png || failed=1
+            python3 tools/ci/frame_summary.py frame.png || failed=1
+          }
+          try --play --max-frames 30
+          try --skirmish --max-frames 30
+          try --battle --scenario scenarios/showcase_effects.ron --max-frames ${{ matrix.battle_frames }}
           exit $failed

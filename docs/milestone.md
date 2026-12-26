@@ -16,7 +16,10 @@ screen on both.
 
 - two computers, over a home network and over the internet;
 - a router with a forwarded port, and the system's firewall prompt;
-- the client on Windows and macOS (CI builds only the simulation crates there).
+- the client on a real Windows or macOS computer. On GitHub's machines, without a real graphics card, it builds, passes
+  the network tests, has the same content identity as on Linux and draws the setup screen, a match and a battle
+  (2026-12-26, `client-platforms.yml`, started by hand). Untested there: a real graphics card, its speed, mouse and
+  keyboard, a whole match, and a match between two systems.
 
 **Not in scope until this is done:** searching for differences from StarCraft II, new media work the owner has not asked
 for, new gate or process tooling, and other ways for two players to find each other (Q0282 leaves them for later).
